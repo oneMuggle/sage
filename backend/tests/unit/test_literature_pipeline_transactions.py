@@ -227,8 +227,40 @@ def test_record_merges_result_parts(tmp_path: Path) -> None:
     })
     outcome = record(rd, "search", _write_result("search", req.request_id, {}))
     assert outcome.code == RecordCode.OK
-    assert (rd / "papers.jsonl").is_file()
-    assert (rd / "query_log.jsonl").is_file()
+    # 合并后的产物内容确实来自各分片，而非仅空文件
+    rows_q = read_jsonl(rd / "query_log.jsonl")
+    assert [r["query"] for r in rows_q] == ["q1"]
+    rows_p = read_jsonl(rd / "papers.jsonl")
+    assert [r["paper_key"] for r in rows_p] == ["p1"]
+
+
+def test_record_part_artifacts_key_override_last_wins(tmp_path: Path) -> None:
+    """同名 artifact 出现在多片 → 按文件名序后者覆盖前者（合并确定性）。"""
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    req = prepare(rd, "search")
+    parts_dir = rd / "provenance" / "search" / "result.parts"
+    write_json(parts_dir / "00.json", {
+        "request_id": req.request_id,
+        "artifacts": {"papers.jsonl": [
+            {"paper_key": "p_old", "title": "old", "authors": []},
+        ]},
+    })
+    write_json(parts_dir / "01.json", {
+        "request_id": req.request_id,
+        "artifacts": {
+            "papers.jsonl": [
+                {"paper_key": "p_new", "title": "new", "authors": []},
+            ],
+            "query_log.jsonl": [
+                {"query": "q", "site_id": "s", "result_count": 1, "at": "now"},
+            ],
+        },
+    })
+    outcome = record(rd, "search", _write_result("search", req.request_id, {}))
+    assert outcome.code == RecordCode.OK
+    rows = read_jsonl(rd / "papers.jsonl")
+    assert [r["paper_key"] for r in rows] == ["p_new"]
 
 
 def test_record_rejects_part_request_id_mismatch(tmp_path: Path) -> None:
@@ -246,8 +278,8 @@ def test_record_rejects_part_request_id_mismatch(tmp_path: Path) -> None:
     assert any(f.code == "part_request_id_mismatch" for f in outcome.findings)
 
 
-def test_record_skips_unreadable_part(tmp_path: Path) -> None:
-    """损坏的 result.parts 分片 → part_unreadable finding，不崩溃。"""
+def test_record_rejects_unreadable_part(tmp_path: Path) -> None:
+    """损坏的 result.parts 分片 → part_unreadable finding（点名真实分片），拒绝。"""
     rd = _make_run(tmp_path)
     write_json(rd / "scope.json", {"answer": "X"})
     req = prepare(rd, "search")
@@ -258,7 +290,9 @@ def test_record_skips_unreadable_part(tmp_path: Path) -> None:
         "query_log.jsonl": "x", "papers.jsonl": "y",
     }))
     assert outcome.code == RecordCode.CONTRACT_REJECTED
-    assert any(f.code == "part_unreadable" for f in outcome.findings)
+    bad = [f for f in outcome.findings if f.code == "part_unreadable"]
+    assert bad
+    assert "00.json" in bad[0].message
 
 
 def test_record_tolerates_corrupt_receipt(tmp_path: Path) -> None:
@@ -375,3 +409,83 @@ def test_record_contains_mark_degraded_failure(tmp_path: Path) -> None:
     assert o2.ok is False
     assert o2.code == RecordCode.CONTRACT_REJECTED
     assert any(f.code == "degrade_marking_failed" for f in o2.findings)
+
+
+def test_record_rejects_conflict_without_partial_write(tmp_path: Path) -> None:
+    """契约 5b 两段式：第二个目标冲突时整批拒绝，第一个目标不得被部分写入。"""
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    req = prepare(rd, "search")
+    # prepare 之后，第二个目标被外部写入不同内容（无 prior receipt）
+    (rd / "papers.jsonl").write_text('{"existing": "external"}\n', encoding="utf-8")
+    outcome = record(rd, "search", _write_result("search", req.request_id, {
+        "query_log.jsonl": "x",
+        "papers.jsonl": "y",
+    }))
+    assert outcome.ok is False
+    assert outcome.code == RecordCode.CONTRACT_REJECTED
+    assert any(f.code == "concurrent_overwrite" for f in outcome.findings)
+    # 第一个目标无冲突，但整批拒绝 → 未被部分写入
+    assert not (rd / "query_log.jsonl").exists()
+    # 第二个目标保持外部内容不变
+    assert (rd / "papers.jsonl").read_text(
+        encoding="utf-8",
+    ) == '{"existing": "external"}\n'
+
+
+def test_record_validators_null_not_idempotent(tmp_path: Path) -> None:
+    """receipt 的 validators 为 null（写一半崩溃）→ 不返回 IDEMPOTENT，重跑校验。"""
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    req = prepare(rd, "search")
+    result = _write_result("search", req.request_id, {
+        "query_log.jsonl": [
+            {"query": "q1", "site_id": "s", "result_count": 1, "at": "now"},
+        ],
+        "papers.jsonl": [
+            {"paper_key": "p1", "title": "T", "authors": ["A"]},
+        ],
+    })
+    o1 = record(rd, "search", result)
+    assert o1.code == RecordCode.OK
+    receipt_path = rd / "provenance" / "search" / "receipt.json"
+    # 模拟「写完 published[] 后、补 validators 前崩溃」：validators 置 null
+    receipt = read_json(receipt_path) or {}
+    receipt["validators"] = None
+    write_json(receipt_path, receipt)
+    o2 = record(rd, "search", result)  # 相同内容、目标全匹配，但 validators 缺失
+    assert o2.code == RecordCode.OK
+    assert o2.code != RecordCode.IDEMPOTENT
+    validators = (read_json(receipt_path) or {}).get("validators")
+    assert isinstance(validators, dict)  # 已补写完整 receipt
+
+
+def test_record_replay_of_failed_record_no_budget_consumption(
+    tmp_path: Path,
+) -> None:
+    """5a 幂等重放上次失败结论：不再扣预算、不降级，receipt.recorded_at 不变。"""
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    record_papers(load_run(rd), [
+        {"paper_key": "p1", "title": "t", "authors": ["a"]},
+    ])
+    req = prepare(rd, "evidence")
+    payload = _write_result("evidence", req.request_id, {
+        "evidence.jsonl": [{
+            "evidence_id": "e1", "paper_key": "ghost",
+            "kind": "quote", "text": "t",
+        }],
+    })
+    o1 = record(rd, "evidence", payload)
+    assert o1.code == RecordCode.PUBLISHED_FAILED
+    receipt_path = rd / "provenance" / "evidence" / "receipt.json"
+    recorded_at = (read_json(receipt_path) or {}).get("recorded_at")
+
+    o2 = record(rd, "evidence", payload)  # 相同内容 → 5a 重放
+    assert o2.code == RecordCode.PUBLISHED_FAILED
+    # 未再扣预算（预算仍停在 1）
+    state = read_json(rd / "provenance" / "_recovery.json") or {}
+    used = state.get("stages", {}).get("evidence", {}).get("used")
+    assert used == 1
+    # receipt 未重记
+    assert (read_json(receipt_path) or {}).get("recorded_at") == recorded_at

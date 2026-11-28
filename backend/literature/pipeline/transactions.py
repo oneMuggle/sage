@@ -184,16 +184,17 @@ def _contract_rejected(
 
 def _load_result_parts(
     run_dir: Path, stage: str,
-) -> Tuple[List[dict], List[Finding]]:
+) -> Tuple[List[Tuple[str, dict]], List[Finding]]:
     """读 provenance/<stage>/result.parts/*.json（按文件名序，最多 64 片）。
 
-    单片损坏（非法 JSON / 读不出 / 编码错误）→ 跳过该片并记一条
-    ``part_unreadable`` finding，绝不让异常击穿 record。
+    返回 ``(文件名, payload)`` 列表，调用方据此在 finding 中标注真实分片名
+    （而非跳过损坏片后重排的下标）。单片损坏（非法 JSON / 读不出 / 编码错误）
+    → 跳过该片并记一条 ``part_unreadable`` finding，绝不让异常击穿 record。
     """
     parts_dir = Path(run_dir) / "provenance" / stage / "result.parts"
     if not parts_dir.is_dir():
         return [], []
-    parts: List[dict] = []
+    parts: List[Tuple[str, dict]] = []
     findings: List[Finding] = []
     for part_path in sorted(parts_dir.glob("*.json"))[:_PARTS_MERGE_LIMIT]:
         try:
@@ -201,12 +202,12 @@ def _load_result_parts(
         except (ValueError, OSError) as exc:
             findings.append(Finding(
                 "part_unreadable",
-                f"result.parts 分片损坏: {part_path.name}: {exc}",
+                f"result.parts 分片 {part_path.name} 损坏: {exc}",
                 (f"provenance/{stage}/result.parts/{part_path.name}",),
             ))
             continue
         if isinstance(raw, dict):
-            parts.append(raw)
+            parts.append((part_path.name, raw))
     return parts, findings
 
 
@@ -271,22 +272,23 @@ def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早�
         ])
 
     # ── 契约 1b: result.parts 分片 request_id 一致，按文件名序合并
-    parts, part_findings = _load_result_parts(rd, stage)
+    named_parts, part_findings = _load_result_parts(rd, stage)
     part_artifacts: Dict[str, Any] = {}
-    for idx, part in enumerate(parts):
+    for name, part in named_parts:
+        rel_path = f"provenance/{stage}/result.parts/{name}"
         if str(part.get("request_id", "")) != request.request_id:
             part_findings.append(Finding(
                 "part_request_id_mismatch",
-                f"result.parts 第 {idx} 片 request_id 不一致",
-                (f"provenance/{stage}/result.parts/",),
+                f"result.parts 分片 {name} request_id 不一致",
+                (rel_path,),
             ))
             continue
         part_arts = part.get("artifacts")
         if not isinstance(part_arts, dict):
             part_findings.append(Finding(
                 "part_artifacts_not_dict",
-                f"result.parts 第 {idx} 片 artifacts 必须是 dict",
-                (f"provenance/{stage}/result.parts/",),
+                f"result.parts 分片 {name} artifacts 必须是 dict",
+                (rel_path,),
             ))
             continue
         part_artifacts.update(part_arts)
@@ -349,17 +351,19 @@ def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早�
         text = _serialize_artifact(key, content)
         pending.append((key, target, text, sha256_text(text)))
 
-    # 5a. 全量幂等重放：receipt 已在且目标文件全部与本次内容一致
-    #     → 不重写文件、不重记 receipt，直接按上次结论返回。
+    # 5a. 全量幂等重放：receipt 已在、request_id 一致、目标文件全部与本次内容一致，
+    #     且上次 receipt 带完整 validators（dict）→ 不重写文件、不重记 receipt，
+    #     直接按上次结论返回。validators 为 null 等非 dict，说明这是「写了一半」
+    #     的 receipt（例如写完 published[] 后、补 validators 前崩溃），不可信，
+    #     落到 5b 重跑校验器、补写完整 receipt（R7-3 两段写）。
     if (pending and receipt is not None
+            and isinstance(receipt.get("validators"), dict)
             and str(receipt.get("request_id", "")) == request.request_id
             and all(
                 target.is_file() and sha256_file(target) == new_sha
                 for _, target, _, new_sha in pending
             )):
-        prior_validators = receipt.get("validators") or {}
-        if not isinstance(prior_validators, dict):
-            prior_validators = {}
+        prior_validators = receipt.get("validators")
         prior_findings = tuple(
             Finding.from_dict(f)
             for f in (prior_validators.get("findings") or [])
@@ -388,28 +392,36 @@ def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早�
             published=prior_published, receipt_path=str(receipt_path),
         )
 
-    # 5b. 逐文件发布。目标已存在且内容不同时，仅当上次 receipt 的
-    #     published[] 记录了该路径的现有哈希（同阶段自我修订）才放行。
-    prov_dir.mkdir(parents=True, exist_ok=True)
+    # 5b. 两段式发布：先全量冲突检查（纯读，不落盘），全部通过后才真正写。
+    #     目标已存在且内容不同时，仅当上次 receipt 的 published[] 记录了该
+    #     路径的现有哈希（同阶段自我修订）才放行；否则整批拒绝，保证「拒绝、
+    #     不落盘」——绝不能先写了部分文件再在中途发现冲突。
     prior_sha_by_path = set()
     if receipt is not None:
         for pub in receipt.get("published") or []:
             if isinstance(pub, dict):
                 prior_sha_by_path.add((pub.get("path"), pub.get("sha256")))
-    published: List[dict] = []
-    for key, target, text, new_sha in pending:
-        target.parent.mkdir(parents=True, exist_ok=True)
+
+    # 5b-1. 冲突检查：任一目标被外部修改 → 整体拒绝，不写任何文件。
+    conflicts: List[Finding] = []
+    for key, target, _text, new_sha in pending:
         if target.is_file():
             existing_sha = sha256_file(target)
             if (existing_sha != new_sha
                     and (key, existing_sha) not in prior_sha_by_path):
-                return _contract_rejected(rd, stage, [
-                    Finding(
-                        "concurrent_overwrite",
-                        f"目标文件被外部修改: {key}",
-                        (key,),
-                    ),
-                ])
+                conflicts.append(Finding(
+                    "concurrent_overwrite",
+                    f"目标文件被外部修改: {key}",
+                    (key,),
+                ))
+    if conflicts:
+        return _contract_rejected(rd, stage, conflicts)
+
+    # 5b-2. 全部无冲突后才落盘。
+    prov_dir.mkdir(parents=True, exist_ok=True)
+    published: List[dict] = []
+    for key, target, text, new_sha in pending:
+        target.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(target, text)
         published.append({"path": key, "sha256": new_sha})
 
