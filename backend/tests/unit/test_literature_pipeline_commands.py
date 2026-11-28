@@ -10,7 +10,11 @@ import pytest
 
 from backend.literature.export import export_run
 from backend.literature.pipeline.commands import run_stage
-from backend.literature.pipeline.phases import EXPORT_ARTIFACTS, GATE_ARTIFACTS
+from backend.literature.pipeline.phases import (
+    EXPORT_ARTIFACTS,
+    GATE_ARTIFACTS,
+    stage_satisfied,
+)
 from backend.literature.pipeline.recovery import (
     has_degraded_banner,
     mark_degraded,
@@ -66,6 +70,18 @@ def _seed_failing_run(rd: Path) -> None:
     record_papers(run, [{"paper_key": "p1", "title": "示例论文", "authors": ["张三"]}])
     save_outline(run, {"title": "综述", "sections": [{"id": "s1", "title": "背景"}]})
     save_draft(run, "# 综述\n\n引用未知 [cite:ghost]。\n")
+
+
+def _seed_gate_artifacts(rd: Path, verification: dict) -> None:
+    """写齐五份 GATE_ARTIFACTS；_gates_ok 只看存在性与 verification.ok。
+
+    其余四份内容不被满足判定读取，空 JSON 即可。
+    """
+    write_json(rd / "verification.json", verification)
+    (rd / "claims.jsonl").write_text("", encoding="utf-8")
+    write_json(rd / "metadata_verification.json", {})
+    write_json(rd / "ledger.json", {})
+    write_json(rd / "export" / "rubric_review.json", {})
 
 
 # ── assemble ─────────────────────────────────────────────────
@@ -210,6 +226,34 @@ def test_gates_failure_consumes_budget_then_degrades(tmp_path: Path) -> None:
     verification = json.loads((rd / "verification.json").read_text(encoding="utf-8"))
     assert verification["ok"] is False
     assert verification["failed_validators"] == ["gate_checks"]
+
+
+def test_gates_invalid_utf8_draft_normalizes(tmp_path: Path) -> None:
+    """损坏草稿（非法 UTF-8）→ PipelineError(gates_failed)，不裸抛解码错误。"""
+    rd = _make_run(tmp_path)
+    _seed_clean_run(rd)
+    (rd / "draft.md").write_bytes(b"\xff\xfe\x00")
+
+    with pytest.raises(PipelineError) as excinfo:
+        run_stage(rd, "gates", [])
+
+    assert excinfo.value.code == "gates_failed"
+
+
+def test_stage_satisfied_gates_false_when_verification_not_ok(tmp_path: Path) -> None:
+    """R8-12: 五份齐全但 verification.ok=false → gates 未满足（重发而非跳过）。"""
+    rd = _make_run(tmp_path)
+    _seed_gate_artifacts(rd, {"ok": False, "errors": ["引用失效"]})
+
+    assert stage_satisfied(rd, "gates") is False
+
+
+def test_stage_satisfied_gates_true_when_verification_ok(tmp_path: Path) -> None:
+    """五份齐全且 verification.ok=true → gates 满足。"""
+    rd = _make_run(tmp_path)
+    _seed_gate_artifacts(rd, {"ok": True, "errors": []})
+
+    assert stage_satisfied(rd, "gates") is True
 
 
 # ── export ───────────────────────────────────────────────────

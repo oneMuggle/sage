@@ -162,17 +162,24 @@ def _gates(
     """跑门禁并产出全部五份 GATE_ARTIFACTS。"""
     rd = Path(run_dir)
     run = _load_run_or_raise(rd)
-    report = run_gates(run)
-
-    # run_gates 只写 verification.json；其余四份按真实配方在此补齐（R8-11）。
-    claims = extract_claims(read_draft(run))
-    paper_keys = {paper.paper_key for paper in list_papers(run)}
-    verified = verify_claims(claims, paper_keys)
-    verified = apply_evidence_support(verified, list_evidence(run))
-    save_claims(run, verified)
-    verify_run_metadata(run, lookups, min_consensus=2)
-    build_ledger(run)
-    review_run(run)  # 读前四份产物，必须最后跑
+    try:
+        report = run_gates(run)
+        # run_gates 只写 verification.json；其余四份按真实配方在此补齐（R8-11）。
+        claims = extract_claims(read_draft(run))
+        paper_keys = {paper.paper_key for paper in list_papers(run)}
+        verified = verify_claims(claims, paper_keys)
+        verified = apply_evidence_support(verified, list_evidence(run))
+        save_claims(run, verified)
+        verify_run_metadata(run, lookups, min_consensus=2)
+        build_ledger(run)
+        review_run(run)  # 读前四份产物，必须最后跑
+    except PipelineError:
+        raise  # 领域错误原样透传，不重复包装
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        # 损坏的磁盘数据（如非法 UTF-8 的 draft.md）不得以裸异常击穿命令层。
+        raise PipelineError(
+            "gates_failed", f"门禁执行失败（数据损坏）: {exc}"
+        ) from exc
 
     meta = read_json_safe(rd / "meta.json", default={}) or {}
     if not isinstance(meta, dict):
