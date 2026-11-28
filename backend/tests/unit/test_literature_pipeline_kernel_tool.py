@@ -407,9 +407,12 @@ def test_e2e_degraded_path_five_markings(tmp_path: Path) -> None:
         "outline.json": {"title": "t", "sections": [{"id": "intro", "title": "引言"}]},
     })
     assert outline.content["ok"] is True
-    _prepare_and_record(tool, run_id, "draft_section_intro", {
+    assert outline.content["code"] == "ok"
+    draft_section = _prepare_and_record(tool, run_id, "draft_section_intro", {
         "draft_sections/intro.md": "# 引言\n\n正文 [cite:p1]",
     })
+    assert draft_section.content["ok"] is True
+    assert draft_section.content["code"] == "ok"
     assembled = tool.execute(action="run", run_id=run_id, payload={"stage": "assemble"})
     assert assembled.success, assembled.error
     assert (run_dir / "draft.md").is_file()
