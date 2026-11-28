@@ -149,11 +149,24 @@ def test_launch_browser_embedded_ws_path_has_bridge_auth(monkeypatch):
     monkeypatch.setenv("SAGE_EMBEDDED_BROWSER_PORT", "43210")
     monkeypatch.setenv("SAGE_EMBEDDED_BROWSER_TOKEN", "tok-123")
     monkeypatch.setattr(browser_cdp, "_manager", browser_cdp.BrowserSessionManager())
-    session = browser_cdp.launch_browser(headless=True, browser_id="sess-1")
+    session = browser_cdp.launch_browser(
+        headless=True, browser_id="sess-1", owner="conv-abc12345"
+    )
     assert session.ws_path.startswith("/devtools/browser/embedded?")
     assert "token=tok-123" in session.ws_path
     assert "session=sess-1" in session.ws_path
     assert "headless=1" in session.ws_path
+    # P2-2：WS 通道携带对话归属，桥侧据此派生持久分区
+    assert "conversation=conv-abc12345" in session.ws_path
+
+
+def test_launch_browser_embedded_ws_path_omits_empty_conversation(monkeypatch):
+    monkeypatch.setenv("SAGE_EMBEDDED_BROWSER", "1")
+    monkeypatch.setenv("SAGE_EMBEDDED_BROWSER_PORT", "43210")
+    monkeypatch.setenv("SAGE_EMBEDDED_BROWSER_TOKEN", "tok-123")
+    monkeypatch.setattr(browser_cdp, "_manager", browser_cdp.BrowserSessionManager())
+    session = browser_cdp.launch_browser(headless=True, browser_id="sess-2")
+    assert "conversation=" not in session.ws_path
 
 
 def test_browser_launch_tool_embedded_starts_tracker(monkeypatch, tmp_path):

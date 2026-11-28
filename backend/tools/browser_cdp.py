@@ -1178,6 +1178,10 @@ def launch_browser(
             f"&session={quote(session_id, safe='')}"
             f"&headless={'1' if headless else '0'}"
         )
+        # P2-2：WS 通道同样携带对话归属，桥侧据此派生持久分区
+        # （HTTP payload 已在 _embedded_command 中透传）。
+        if owner:
+            bridge_query += f"&conversation={quote(owner, safe='')}"
         session = BrowserSession(
             browser_id=session_id,
             executable=EMBEDDED_EXECUTABLE,
