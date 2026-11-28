@@ -1,6 +1,6 @@
 # PPT Master 集成（SVG → 原生可编辑 PPTX）
 
-> 2026-11-28 新增（win7 移植版）。把 ppt-master 技能的确定性工程层（SVG 质量门禁 + SVG → DrawingML 转换）接入 Sage，作为 Office 工作台的「SVG → 可编辑 PPT」能力。Phase 1 只含后端服务与前端对话框，不含 AI 创作与模板系统（见文末路线图）。
+> 2026-11-28 新增（win7 移植版），同日并入 Phase 2 模板系统。把 ppt-master 技能的确定性工程层（SVG 质量门禁 + SVG → DrawingML 转换）接入 Sage，作为 Office 工作台的「SVG → 可编辑 PPT」能力。Phase 1 为后端服务与前端对话框；Phase 2 增加模板库（索引 / 管理 API / 选择器 / 转换前安装）。不含 AI 创作（见文末路线图）。
 
 ## 背景与目标
 
@@ -19,7 +19,8 @@ Sage 的 Office 工作台已经覆盖 Word / Excel / 文档解析，但缺少演
 | 组件 | 文件 | 职责 |
 |------|------|------|
 | 编排服务 | `backend/services/presentation_service.py` | 组装临时项目、先质量门禁后转换、归一化结果 |
-| 适配器 | `backend/services/ppt_master_adapter.py` | 定位技能目录、子进程调用 `attribution_guard.py` / `svg_quality_checker.py` / `svg_to_pptx.py` |
+| 适配器 | `backend/services/ppt_master_adapter.py` | 定位技能目录、子进程调用 `attribution_guard.py` / `apply_template.py` / `svg_quality_checker.py` / `svg_to_pptx.py` |
+| 模板注册表 | `backend/services/presentation_template_registry.py` | 扫描技能目录四类模板落 SQLite（v23），把 kind:id 解析为可信根路径 |
 | API 路由 | `backend/api/presentation_routes.py` | `/api/v1/presentation/*` 三个端点、workspace 与产物路径校验 |
 | 前端对话框 | `src/features/presentation/PresentationDialog.tsx`、`QualityReport.tsx` | SVG 导入/粘贴、页序调整、质量报告展示、任务中心登记 |
 | API 客户端 | `src/shared/api/presentationApi.ts` | 认证传输（`backendRequest`），禁止裸 `fetch` |
@@ -43,13 +44,16 @@ ppt-master 的 `scripts/attribution_guard.py` 会**相对技能根目录**校验
 ### render-svgs（一组 SVG 字符串 → PPTX）
 
 ```
-入参 svg_slides[]（按顺序，每项一页）
+入参 svg_slides[]（按顺序，每项一页）+ 可选 template_ids[]（kind:id）
   -> 写入临时项目 <work>/proj/svg_output/NN.svg（NN 从 01 起）
+  -> template_ids 非空 ? apply_template.py <proj> --root <r1> [--root <r2>]… --skip-validation
+       安装回执落在 <proj>/template_install.json
   -> svg_quality_checker.py --quick-generate --canonical-authoring --stage final --json
        报告固定落在 <proj>/validation/svg_quality_report.json
   -> blocking.count > 0 ? 中止，不转换
   -> svg_to_pptx.py --quick-generate -o <output.pptx>
-  -> 返回 {success, output_path, quality_passed, blocking_errors, warnings, summary, message}
+  -> 返回 {success, output_path, quality_passed, blocking_errors, warnings, summary, message,
+          templates_applied}
 ```
 
 临时目录在请求结束后删除（`finally` 中 `shutil.rmtree`），产物按调用方给定的 `workspace_path/filename` 写出。
@@ -57,6 +61,61 @@ ppt-master 的 `scripts/attribution_guard.py` 会**相对技能根目录**校验
 ### render-project（已有 ppt-master 项目目录 → PPTX）
 
 对已经存在的 ppt-master 项目目录（必须含 `svg_output/`）执行同样的「质量门禁 → 转换」，适用于高级用户手工准备项目的场景。
+
+## 模板系统（Phase 2）
+
+ppt-master 提供四类正交模板：`brand`（品牌）/ `style`（风格）/ `layout`（版式）/ `deck`（整套），分别存放在技能目录 `templates/<kind_dir>/<id>/`。Phase 2 将其索引为本地库，并在转换前按需安装。
+
+### SQLite 表（迁移 v23）
+
+表 `presentation_templates`，主键 `(kind, template_id)`：
+
+| 列 | 说明 |
+|----|------|
+| `kind` | `brand` / `style` / `layout` / `deck`（CHECK 约束） |
+| `template_id` | 模板 ID（即目录名；索引与 design spec 均无 name 字段，展示名即 template_id） |
+| `name` / `summary` | 展示名与摘要（来自 `<kind_dir>_index.json`） |
+| `primary_color` / `canvas_format` / `page_count` | 品牌色、画布规格、页数（可为空） |
+| `page_types` | JSON 数组（如 `["hero_full", …]`） |
+| `root_path` | 模板根绝对路径（`templates/<kind_dir>/<id>`） |
+| `updated_at` | ISO 时间戳 |
+
+附 `kind` 索引。迁移幂等（`CREATE TABLE IF NOT EXISTS`），注册进 `MIGRATIONS`；win7 的迁移文件带 `# ruff: noqa: UP006, UP007, UP035, UP045` 以兼容 py38。
+
+### 扫描与解析
+
+`PresentationTemplateRegistry`（`backend/services/presentation_template_registry.py`）：
+
+- `refresh()`：清空全表后单事务重写（简单可收敛），返回条数；
+- `list_templates(kind=None)`：查询，可按类过滤；
+- `ensure_fresh()`：列表为空时惰性扫描；
+- `resolve_roots(template_ids)`：把客户端提交的 `kind:id` 解析为**可信库内**根路径——客户端只传选择而非路径，避免任意路径安装；未知 ID 或同类多于一个返回 400。
+
+扫描规则：每类依次扫描内置层 `templates/<kind_dir>/` 与可选用户层 `templates/local/<kind_dir>/`，读取 `<kind_dir>_index.json` 作为摘要/品牌色/画布/页类型权威；用户层同名条目覆盖内置层；条目缺少 `templates/design_spec.md` 时跳过并记日志。技能目录缺失时列表端点返回 `available=false`（而非 500）。
+
+### 转换前安装
+
+渲染请求携带 `template_ids` 时，服务端在**质量门禁之前**调用：
+
+```
+apply_template.py <proj> --root <r1> [--root <r2>]… --skip-validation
+```
+
+- 每类最多一个 root，可重复 `--root`；
+- `--skip-validation` 跳过模板自身 SVG 的重复校验（内置库随技能发布即已校验，避免每次渲染多跑一轮质量检查）；
+- 生成 `<proj>/template_install.json` 安装回执（`active_roster` / `files` / `installed_specs` / `roots` / `selection_sha256` 等）；
+- 安装失败则本次渲染失败，错误信息带 stderr。
+
+未携带 `template_ids` 时行为与 Phase 1 完全一致（向后兼容）；`templates_applied` 在各结果路径都会回传。
+
+### 结构化提示（不阻断）
+
+Quick 导出的结构化模式是「全有或全无」：所有页面须携带 `data-pptx-master` / `data-pptx-layout` 等元数据，混入普通扁平 SVG 会报错。选择版式（`layout`）/整套（`deck`）但页面均无 `data-pptx-layout` 时：
+
+- 服务端往 `warnings` 追加一条中文提示（输出仍按扁平导出，不阻断）；
+- 前端在对话框内同步显示内联提示。
+
+品牌/风格模板不改变扁平导出的视觉，只在结构化/按模板创作的页面中生效；界面已如实说明，避免「选了没效果」的误解。
 
 ## 质量门禁语义
 
@@ -73,10 +132,12 @@ ppt-master 的 `scripts/attribution_guard.py` 会**相对技能根目录**校验
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | GET | `/api/v1/presentation/environment` | 技能完整性自检（`attribution_guard` + 解释器版本） |
+| GET | `/api/v1/presentation/templates` | 模板库列表（可选 `?kind=` 过滤） |
+| POST | `/api/v1/presentation/templates/refresh` | 重扫模板库 |
 | POST | `/api/v1/presentation/render-svgs` | 一组 SVG 字符串 → PPTX |
 | POST | `/api/v1/presentation/render-project` | 已有 ppt-master 项目目录 → PPTX |
 
-`RenderSvgRequest`：`workspace_path`、`filename`、`svg_slides[]`（均为必填，字符串非空）。
+`RenderSvgRequest`：`workspace_path`、`filename`、`svg_slides[]`（均为必填，字符串非空）；可选 `template_ids[]`（`kind:id` 形式，每类最多一个）。
 
 `RenderResponse`：
 
@@ -88,18 +149,35 @@ ppt-master 的 `scripts/attribution_guard.py` 会**相对技能根目录**校验
   "blocking_errors": [],
   "warnings": [],
   "summary": {"total": 3, "passed": 3, "warnings": 0, "errors": 0},
-  "message": "生成成功"
+  "message": "生成成功",
+  "templates_applied": ["brand:anthropic"]
 }
 ```
 
 `EnvironmentResponse`：`{ready, skill_root?, python?, error?}`。适配器内部还会探测 `python_version`，但响应只暴露 `skill_root` / `python`；不可用时 `ready=false`，`error` 里给出具体原因（目录缺失 / 校验失败 / 解释器版本过低或不兼容）。
+
+`TemplateListResponse`：
+
+```json
+{
+  "available": true,
+  "error": null,
+  "templates": [
+    {"kind": "layout", "template_id": "editorial_bleed", "name": "editorial_bleed",
+     "summary": "…", "primary_color": null, "canvas_format": "ppt169",
+     "page_count": 10, "page_types": ["hero_full", "…"], "root_path": "/abs/…"}
+  ]
+}
+```
+
+`TemplateRefreshResponse`：`{"available": true, "count": 44}`（真实技能库实测 44 个：品牌 21 / 风格 14 / 版式 7 / 整套 2）。
 
 状态码约定：
 
 | 场景 | 状态码 |
 |------|--------|
 | 正常渲染（含质量门禁不通过） | 200 |
-| 入参非法（页数/大小/文件名越界、workspace 不合法） | 400 |
+| 入参非法（页数/大小/文件名越界、workspace 不合法、模板 ID 未知或同类重复） | 400 |
 | `svg_slides` 为空列表 | 422（pydantic v1 的 `min_length` 不校验 `list`，端点显式拒绝） |
 | 环境不可用时渲染 | 200 + `success=false`（`environment` 端点以 `ready=false` 提前暴露） |
 
@@ -147,31 +225,32 @@ Office 页新增「SVG → 可编辑 PPT」区块，点「打开」弹出 `Prese
 
 - **每次打开重新自检环境**——技能目录/解释器可能被移动或卸载，同时清空上一轮产物与错误；
 - **导入方式**：多选 `.svg` 文件（按添加顺序即页序），或在「或粘贴 SVG 源码」中粘贴含 `<svg>` 的文本；
+- **模板库（可选）**：打开对话框时并行拉取模板列表，按四类分组渲染下拉，每类最多选一个（默认「不使用」）；右上角「刷新模板库」重扫技能目录并重新加载；选中版式/整套且所有 SVG 均无 `data-pptx-layout` 时显示内联提示；
 - **页序管理**：每页可上移/下移/移除，显示文件名与大小；
 - **文件名**：默认 `presentation.pptx`，未以 `.pptx` 结尾时自动补全；
-- **提交**：需绑定工作区、至少一页、环境 `ready` 才可点击「生成 PPTX」；
+- **提交**：需绑定工作区、至少一页、环境 `ready` 才可点击「生成 PPTX」；选中模板时以 `template_ids`（`kind:id`）提交；
 - **任务中心**：渲染期间注册 `presentation:render` 任务，成功/失败如实回写；
-- **质量报告**：`QualityReport` 显示状态标签（生成成功 / 生成未完成 / 质量门禁未通过）、页数统计、阻塞问题与警告（各最多显示 50 条），成功时给出产物路径。
+- **质量报告**：`QualityReport` 显示状态标签（生成成功 / 生成未完成 / 质量门禁未通过）、页数统计、阻塞问题与警告（各最多显示 50 条），成功时给出产物路径；应用了模板时另显示「已应用模板」。
 
 若未绑定工作区，对话框提示“请先绑定工作区后再生成演示文稿”。
 
 ## 测试
 
-- 后端 37 个：适配器 14、服务 13、路由 9、真实冒烟 1。其中 `test_check_environment_ok` 在 Python < 3.9 时跳过，`test_check_environment_rejects_old_python` 仅在 < 3.9 解释器上执行；真实冒烟在 py38 且未设 `SAGE_PPT_MASTER_PYTHON` 时 SKIP；
-- 前端 7 个：对话框导入/校验/提交/质量报告渲染。
+- 后端 72 个：适配器 18、服务 19、路由 18、模板注册表 16、真实冒烟 1。其中 `test_check_environment_ok` 在 Python < 3.9 时跳过，`test_check_environment_rejects_old_python` 仅在 < 3.9 解释器上执行；真实冒烟在 py38 且未设 `SAGE_PPT_MASTER_PYTHON` 时 SKIP；
+- 前端 13 个：对话框导入/校验/提交/质量报告渲染 + 模板选择器（空库隐藏、分组渲染、选中提交、结构化提示、刷新重载）。
 
 ## 已知限制与路线图
 
 **Phase 1（已完成）**
 
 - SVG 由对话/智能体或手工产出，本集成不做 AI 创作；
-- 只走 `--quick-generate` 快速导出路径，模板系统未接入；
+- 只走 `--quick-generate` 快速导出路径（模板系统由 Phase 2 接入）；
 - 不支持 PDF/图片直接转 PPT；
-- win7 后端为 Python 3.8，默认不能直接运行技能脚本，需另配 ≥ 3.9 解释器。
+- win7 后端为 Python 3.8，默认不能直接运行技能脚本，需另配 ≥ 3.9 解释器（同样适用于模板安装步骤）。
 
-**Phase 2（规划）**
+**Phase 2（已完成）**
 
-- 模板系统：SQLite 存储模板、管理 API、模板选择器、内置模板库。
+- 模板系统：SQLite 存储模板（v23）、管理 API（列表/刷新）、对话框内四类模板选择器、转换前安装与 `templates_applied` 回传。
 
 **Phase 3（规划）**
 
