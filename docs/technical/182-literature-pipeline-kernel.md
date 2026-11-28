@@ -25,7 +25,7 @@
       │           复用 run_store / gates / verify / rubric / ledger / export / report
       │
 状态层            <workspace>/.sage/literature_runs/<run_id>/
-                  既有契约文件 ＋ provenance/<stage>/ ＋ run.lock
+                  既有契约文件 ＋ provenance/<stage>/
 ```
 
 依赖方向单向向下：
@@ -59,7 +59,7 @@
 
 ### 登记点
 
-新工具需要六处登记，任一遗漏会导致校验红灯：`backend/domain/tool_names.py`（`LITERATURE_TOOLS` 并入全集）、`backend/tools/permissions.py`（`TOOL_CAPABILITIES`，与全部内置工具名精确相等）、`backend/tools/__init__.py`（懒加载映射）、`backend/tools/tool_bundles.py`（`ToolBundle("literature")`）、`backend/application/kernel/harness_config.py`（不进 focus 的排除集）、`backend/tests/unit/test_tool_bundles_parity.py`（四份清单）。工具只加入 **primary** 画像种子（`profiles.py`），刻意不加进 `researcher`：`user_step` 需要可交互 agent，而 `researcher` 是一次性检索子代理。
+新工具需要**五处登记 + 两处守卫**：`backend/domain/tool_names.py`（`LITERATURE_TOOLS` 并入全集）、`backend/tools/permissions.py`（`TOOL_CAPABILITIES`，与全部内置工具名精确相等）、`backend/tools/__init__.py`（懒加载映射）、`backend/tools/tool_bundles.py`（`ToolBundle("literature")`）、`backend/tests/unit/test_tool_bundles_parity.py`（四份清单）；两处守卫（无需改动）：`backend/application/kernel/harness_config.py`（`focus` 预设的 `excluded_bundles` 默认不含 `literature`）、primary 画像种子 `profiles.py`（工具只加入 primary；`researcher` 是一次性检索子代理，刻意不加）。
 
 ## 二、阶段图与满足判定
 
@@ -121,7 +121,6 @@ run_dir/
       findings.json             # record 拒绝/校验失败时回填给 next
     _recovery.json              # 质量失败计数（磁盘持久化，跨重启）
     degraded.json               # 降级记录 {stage, marked_at, findings}
-  run.lock                      # 咨询锁（pid + 心跳）
 ```
 
 确定性阶段（`assemble` / `gates` / `export`）没有模型参与，不造 request/result 三元组，只写 `provenance/<stage>/receipt.json`（含输入与输出的 sha256）。
@@ -215,7 +214,7 @@ run_dir/
 | `status` | 只读 | — | 返回 `run_id` / `topic` / `status` / `created_at` / `run_status` / `recovery` 预算状态 |
 | `list` | 只读 | — | 列出工作区全部 run（`run_id` / `topic` / `status` / `created_at` / `updated_at`），按最近活动排序 |
 
-只读三件套 `next` / `status` / `list` **零副作用**（不建目录、不写锁、不落盘），单测断言 `next` 两次调用输出完全一致且文件 mtime 不变。工具领域结果在 `content["ok"]` / `content["code"]`；领域错误以 `ToolResult.error` 前缀 `pipeline_error:<code>:` 返回。
+只读三件套 `next` / `status` / `list` **零副作用**（不建目录、不落盘），单测断言 `next` 两次调用输出完全一致且文件 mtime 不变。工具领域结果在 `content["ok"]` / `content["code"]`；领域错误以 `ToolResult.error` 前缀 `pipeline_error:<code>:` 返回。
 
 ## 八、降级交付的五项标记
 
@@ -237,7 +236,9 @@ run_dir/
 - 运行期联合类型用 `from __future__ import annotations` + `Optional[...]`；
 - 时区用 `datetime.timezone.utc` 并在 `strftime`/`fromtimestamp` 处标注 `# noqa: UP017`；
 - 文件顶部统一 `# ruff: noqa: UP006, UP007, UP035, UP045` 以放行旧式 typing 写法；
-- 路径统一按 `PurePosixPath` 语义归一化后比对，落盘再转原生路径（Windows 兼容）。
+- 路径统一按 `PurePosixPath` 语义归一化后比对，落盘再转原生路径（Windows 兼容）；
+- 并发：spec 规划中的同一 run 咨询锁（`run.lock`，pid + 心跳 + 5 分钟接管）**尚未实现**；
+  同一 run 目录应按单写者使用，并发 `record`/`run` 不受锁保护。
 
 ## 十、测试策略
 
@@ -251,6 +252,6 @@ run_dir/
 | `test_literature_pipeline_resilience.py` | 损坏产物 / 坏 JSON / 非 UTF-8 不击穿流水线 |
 | `test_literature_pipeline_kernel_tool.py` | action 分发、只读零副作用、路径越界、`list` 排序 |
 
-另由 `test_tool_bundles_parity` / `test_tool_capabilities` / `test_tool_names` 保证六处登记与全部内置工具名精确相等。架构棘轮将本内核各实现文件纳入基线（按分支实测）。
+另由 `test_tool_bundles_parity` / `test_tool_capabilities` / `test_tool_names` 保证五处登记与全部内置工具名精确相等。架构棘轮将本内核各实现文件纳入基线（按分支实测）。
 
 **M5 真机验收**（真正端到端）要求：全程只用 `literature_pipeline` 工具 + 子 agent（不手打 CLI），receipt 齐全，产出 `export/final.md`，`verification_report.md` 无 fail。上述单测/契约测试**不构成** M5 的替代。
