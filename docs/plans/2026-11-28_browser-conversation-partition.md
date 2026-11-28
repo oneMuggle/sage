@@ -120,7 +120,7 @@ export function agentPartitionFor(conversation?: string | null): string {
 - [x] 步骤 5：面板按对话分区（分区变化重建），新增面板单测（mock electron）
 - [x] 步骤 6：preload / d.ts / BrowserPanel 传 conversationId，前端测试断言
 - [x] 步骤 7：文档 §159 + 用户手册 §54
-- [ ] 步骤 8：本地验证：vitest（electron + browser）、pytest embedded、ruff、
+- [x] 步骤 8：本地验证：vitest（electron + browser）、pytest embedded、ruff、
       `node scripts/architecture-check.mjs`、`npm run build`/tsc
 - [ ] 步骤 9：推分支 → PR（main）→ CI 绿灯 → squash 合并
 - [ ] 步骤 10：cherry-pick 到 release/win7（py38 验证 + 文档 §162 + 棘轮按 win7 实值），

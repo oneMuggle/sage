@@ -54,7 +54,7 @@
     "backend/tests/unit/test_browser_tool.py": 3054,
     "backend/tests/unit/test_web_tool.py": 1835,
     "backend/tools/agent_tool.py": 923,
-    "backend/tools/browser_cdp.py": 1847,
+    "backend/tools/browser_cdp.py": 1854,
     "backend/tools/browser_tool.py": 4266,
     "backend/tools/config_tool.py": 1115,
     "backend/tools/credential_vault.py": 1276,
