@@ -17,9 +17,10 @@ from backend.tools.browser_cdp import BrowserCDPError, BrowserSession, BrowserTy
 pytestmark = pytest.mark.unit
 
 
-def _embedded_session(headless: bool = True) -> BrowserSession:
+def _embedded_session(headless: bool = True, owner: str = "") -> BrowserSession:
     return BrowserSession(
         browser_id="emb",
+        owner=owner,
         executable="(embedded)",
         headless=headless,
         user_data_dir="",
@@ -107,7 +108,10 @@ def test_embedded_command_posts_to_bridge(monkeypatch):
 
     monkeypatch.setattr(browser_cdp.urllib.request, "urlopen", fake_urlopen)
     result = browser_cdp._embedded_command(
-        _embedded_session(headless=True), "Runtime.evaluate", {"expression": "1"}, "t1"
+        _embedded_session(headless=True, owner="conv-abc12345"),
+        "Runtime.evaluate",
+        {"expression": "1"},
+        "t1",
     )
     assert result == {"ok": 1}
     assert captured["url"] == "http://127.0.0.1:43210/command"
@@ -117,6 +121,7 @@ def test_embedded_command_posts_to_bridge(monkeypatch):
         "params": {"expression": "1"},
         "targetId": "t1",
         "session": "emb",
+        "conversation": "conv-abc12345",
         "headless": True,
     }
 
