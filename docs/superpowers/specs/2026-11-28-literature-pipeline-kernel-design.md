@@ -332,7 +332,7 @@ literature_pipeline(
 | 3 | `backend/tools/__init__.py` | 懒加载映射 `"LiteraturePipelineTool": ".literature_pipeline_tool"` |
 | 4 | `backend/tools/tool_bundles.py` | `ToolBundle("literature", _install_literature)` + `BUNDLES` 末尾追加 |
 | 5 | `backend/application/kernel/harness_config.py` | 不进 `focus` 的 `excluded_bundles`：工具本身廉价，focus 已排除 `browser`，再排它只会让 focus 模式无法跑文献 |
-| 6 | `backend/tests/unit/test_tool_bundles_parity.py` | 两处快照清单追加 `literature_pipeline` |
+| 6 | `backend/tests/unit/test_tool_bundles_parity.py` | 四份清单追加 `literature_pipeline` |
 
 ### Agent 画像
 

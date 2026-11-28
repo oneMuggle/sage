@@ -70,6 +70,7 @@ from .git_tool import (
     GitStatusTool,
 )
 from .image_gen_tool import ImageGenerationTool
+from .literature_pipeline_tool import LiteraturePipelineTool
 from .memory_tool import MemorySaveTool, MemorySearchTool
 from .ocr_image_tool import OcrImageTool
 from .office_analyze_tool import OfficeAnalyzeTool
@@ -514,6 +515,11 @@ def _install_design(ctx: ToolInstallContext) -> None:
     ctx.registry.register(DesignEmbedChartTool(policy=policy))
 
 
+def _install_literature(ctx: ToolInstallContext) -> None:
+    # 文献调研流水线内核一等工具（T9）：整面为 WRITE_LOCAL（create/record 落盘）。
+    ctx.registry.register(LiteraturePipelineTool(policy=ctx.policy))
+
+
 #: 内置工具的完整清单。**顺序即注册顺序**，与 R80 之前的平铺实现逐项对齐。
 BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("shell", _install_shell),
@@ -553,6 +559,7 @@ BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("self_status", _install_self_status),
     ToolBundle("profile", _install_profile),
     ToolBundle("profile_backends", _install_profile_backends),
+    ToolBundle("literature", _install_literature),
 )
 
 
