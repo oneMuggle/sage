@@ -214,6 +214,14 @@ def _metadata_integrity_finding(run_dir: Path) -> Optional[Finding]:
     1. papers.jsonl 不存在 → None（尚未发布过，无可比对基准）
     2. 找不到发布记录 → finding（失败闭合）
     3. sha256 一致 → None；不一致 → finding
+
+    ⚠️ 第 2 条依赖 Task 7 的 **receipt-先写顺序**（见 task-7-brief R7-3：
+    先写 receipt 的 published[] → 再跑校验器 → 再补写含 validators 的完整 receipt）。
+    按该顺序，校验器执行时 receipt 已经存在、且 published[] 里已有
+    ``path == "papers.jsonl"`` 的条目，正常流水线路径命中的是第 3 条（比对 sha256），
+    不会误触第 2 条。第 2 条是**故意的失败闭合**：papers.jsonl 存在却找不到任何
+    发布记录 = 无法证明它没被篡改 → 必须判 fail。
+    不要为了「让流水线不炸」放松这一条，也不要随意调换 Task 7 的发布/写 receipt 顺序。
     """
     papers_path = run_dir / "papers.jsonl"
     current_sha = sha256_file(papers_path)

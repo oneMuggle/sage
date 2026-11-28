@@ -568,6 +568,7 @@ def test_read_request_returns_written_request(tmp_path: Path) -> None:
 from backend.literature.pipeline.validators import (
     MIN_EVIDENCE_COVERAGE,
     VALIDATORS,
+    ValidationReport,
     ValidatorSpec,
     run_validators,
 )
@@ -930,6 +931,77 @@ def test_run_validators_contains_crashing_validator(
         f.code == "claim_flagged" and "校验器执行异常" in f.message
         for f in report.findings
     )
+
+
+# ── FXB-1 / FXB-2：损坏 outline.json 不得击穿校验层 / 导航层 ──
+
+
+def _write_corrupt_outline(rd: Path) -> None:
+    """写一份语法损坏的 outline.json（json.loads 会抛 JSONDecodeError）。"""
+    (rd / "outline.json").write_text("{ not json", encoding="utf-8")
+
+
+def _satisfy_up_to_evidence(rd: Path) -> None:
+    """把 scope / search / evidence 三个阶段置为已满足。"""
+    write_json(rd / SCOPE_FILE, {"answer": "是"})
+    append_jsonl(rd / "query_log.jsonl", [{"query": "q1"}])
+    append_jsonl(rd / "papers.jsonl", [
+        {"paper_key": "p1", "title": "t1", "authors": ["a"]},
+        {"paper_key": "p2", "title": "t2", "authors": ["a"]},
+    ])
+    append_jsonl(rd / "evidence.jsonl", [
+        {
+            "evidence_id": f"e{idx}",
+            "paper_key": f"p{1 + idx % 2}",
+            "kind": "finding",
+            "text": "证据正文",
+        }
+        for idx in range(3)
+    ])
+
+
+def test_outline_sections_returns_empty_on_corrupt_json(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _write_corrupt_outline(rd)
+    assert outline_sections(rd) == ()
+
+
+def test_run_validators_survives_corrupt_outline_json(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _write_corrupt_outline(rd)
+    report = run_validators(rd, "gates")
+    assert isinstance(report, ValidationReport)
+
+
+def test_run_validators_survives_structurally_invalid_outline_json(
+    tmp_path: Path,
+) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "outline.json", {"sections": "oops"})
+    report = run_validators(rd, "gates")
+    assert isinstance(report, ValidationReport)
+
+
+def test_next_step_survives_corrupt_outline_json(tmp_path: Path) -> None:
+    from backend.literature.pipeline.navigator import next_step
+    rd = _make_run(tmp_path)
+    _write_corrupt_outline(rd)
+    step = next_step(rd)
+    assert isinstance(step, Step)
+
+
+def test_next_step_survives_corrupt_outline_json_at_outline_stage(
+    tmp_path: Path,
+) -> None:
+    """scope/search/evidence 已满足时，导航器会走到 outline 阶段的
+    stage_satisfied —— 那里同样读 outline.json，损坏时不得抛异常。"""
+    from backend.literature.pipeline.navigator import next_step
+    rd = _make_run(tmp_path)
+    _satisfy_up_to_evidence(rd)
+    _write_corrupt_outline(rd)
+    step = next_step(rd)
+    assert isinstance(step, Step)
+    assert step.stage == "outline"
 
 
 # ── Step 6: recovery ────────────────────────────────────────

@@ -165,7 +165,11 @@ def _evidence_ok(run_dir: Path) -> bool:
 
 
 def _outline_ok(run_dir: Path) -> bool:
-    raw = read_json(run_dir / "outline.json")
+    try:
+        raw = read_json(run_dir / "outline.json")
+    except (ValueError, OSError):
+        # 损坏的 outline.json → 视为「大纲未就绪」，不得让异常击穿导航器。
+        return False
     if not isinstance(raw, dict):
         return False
     try:
@@ -221,7 +225,13 @@ def supports_kernel(run_dir: Path) -> bool:
 
 def outline_sections(run_dir: Path) -> Tuple[str, ...]:
     """从 outline.json 抽取 section id 元组。无效或缺失返回 ()。"""
-    raw = read_json(Path(run_dir) / "outline.json")
+    try:
+        raw = read_json(Path(run_dir) / "outline.json")
+    except (ValueError, OSError):
+        # 损坏的 JSON 或读不到 → 视为「没有大纲」，与 docstring 的
+        # 「无效或缺失返回 ()」一致；不得让异常击穿导航器 / 校验层。
+        # （json.JSONDecodeError 是 ValueError 子类，已被覆盖。）
+        return ()
     if not isinstance(raw, dict):
         return ()
     try:
