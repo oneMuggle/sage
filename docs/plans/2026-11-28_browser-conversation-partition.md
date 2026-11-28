@@ -117,7 +117,7 @@ export function agentPartitionFor(conversation?: string | null): string {
 - [x] 步骤 2：后端 `_embedded_command` 增 `conversation`，单测断言 payload
 - [x] 步骤 3：桥 conversation 透传 + 按分区取 cookies，扩展桥单测
 - [x] 步骤 4：宿主分区缓存 + 导出 `createAgentWindow`，新增宿主单测（mock electron）
-- [ ] 步骤 5：面板按对话分区（分区变化重建），新增面板单测（mock electron）
+- [x] 步骤 5：面板按对话分区（分区变化重建），新增面板单测（mock electron）
 - [ ] 步骤 6：preload / d.ts / BrowserPanel 传 conversationId，前端测试断言
 - [ ] 步骤 7：文档 §159 + 用户手册 §54
 - [ ] 步骤 8：本地验证：vitest（electron + browser）、pytest embedded、ruff、
