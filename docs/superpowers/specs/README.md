@@ -50,6 +50,7 @@
 | 2026-10-27 | [Skill 智能沉淀与技能体系全栈优化设计](./2026-10-27-skill-intelligent-consolidation-design.md) | 主动提示 + 语义匹配 + 执行链路统一 + 编辑器 + 市场 + 门控可视化，覆盖 14 个技能体系缺口 |
 | 2026-11-09 | [侧边栏任务中心 Design](./2026-11-09-sidebar-task-center-design.md) | 闲时目标/后台任务/待办/定时任务六源聚合到侧边栏 + `/tasks` 页面；删除浮动胶囊，补目标完成通知（状态：已实施） |
 | 2026-11-28 | [文献站点知识沉淀与 HTTP 快路径 Design](./2026-11-28-literature-site-knowledge-and-http-fastpath-design.md) | profile `notes[]`/`backends[]` 结构化站点经验 + `references/` 接线 + 下载 HTTP 快路径与合规闸门 |
+| 2026-11-28 | [文献流水线内核 Design](./2026-11-28-literature-pipeline-kernel-design.md) | 迁移 ResearchStudio 的 next 导航器 + 质量契约 + 有界恢复；把已有 `backend/literature/` 暴露为一等工具 |
 
 ## 与其他目录关系
 
