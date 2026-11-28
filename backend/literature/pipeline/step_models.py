@@ -1,7 +1,7 @@
 # ruff: noqa: UP006, UP007, UP035, UP045
 """流水线内核的步骤契约与摘要基元。
 
-纯数据结构 + 哈希工具，无业务规则，不写盘。
+纯数据结构 + 哈希与安全读工具，无业务规则，不写盘。
 """
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.literature.run_store import read_json, read_jsonl
 
 
 class StepKind:
@@ -60,6 +62,27 @@ def sha256_file(path: Path) -> Optional[str]:
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def read_json_safe(path: Path, default: Any = None) -> Any:
+    """读 JSON；文件缺失或语法/编码损坏时返回 default，绝不抛异常。"""
+    try:
+        return read_json(path, default=default)
+    except (ValueError, OSError):
+        return default
+
+
+def read_jsonl_safe(path: Path) -> List[Dict[str, Any]]:
+    """读 JSONL。
+
+    文件缺失 → []；读不出/解码失败 → []；**任一行**语法损坏 → []（整个文件视为不可用，
+    不做部分解析）；只保留 dict 行，非 dict 行丢弃。
+    """
+    try:
+        rows = read_jsonl(path)
+    except (ValueError, OSError):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
 
 
 @dataclass(frozen=True)

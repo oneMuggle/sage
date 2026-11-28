@@ -15,10 +15,9 @@ from backend.literature.run_store import (
     load_run,
     read_draft,
     read_json,
-    read_jsonl,
 )
 
-from .step_models import StepKind
+from .step_models import StepKind, read_json_safe, read_jsonl_safe
 
 # ── 常量 ────────────────────────────────────────────────────
 
@@ -142,13 +141,13 @@ _EXPORT = PhaseSpec(
 
 
 def _scope_ok(run_dir: Path) -> bool:
-    raw = read_json(run_dir / SCOPE_FILE)
+    raw = read_json_safe(run_dir / SCOPE_FILE)
     return isinstance(raw, dict) and bool(str(raw.get("answer") or "").strip())
 
 
 def _search_ok(run_dir: Path) -> bool:
-    queries = read_jsonl(run_dir / "query_log.jsonl")
-    papers = read_jsonl(run_dir / "papers.jsonl")
+    queries = read_jsonl_safe(run_dir / "query_log.jsonl")
+    papers = read_jsonl_safe(run_dir / "papers.jsonl")
     return len(queries) >= 1 and len(papers) >= 1
 
 
@@ -157,7 +156,12 @@ def _evidence_ok(run_dir: Path) -> bool:
         run = load_run(run_dir)
     except Exception:
         return False
-    evidence = list_evidence(run)
+    try:
+        evidence = list_evidence(run)
+    except (ValueError, KeyError, TypeError, OSError):
+        # 损坏的 evidence.jsonl（坏行 / 非对象行 / 缺字段 / 非法 confidence）
+        # → 视为「证据未就绪」，不得让异常击穿流水线。
+        return False
     if len(evidence) < MIN_EVIDENCE_COUNT:
         return False
     paper_keys = {e.paper_key for e in evidence}
@@ -183,7 +187,13 @@ def _draft_section_ok(run_dir: Path, section_id: str) -> bool:
     path = run_dir / DRAFT_DIR / f"{section_id}.md"
     if not path.is_file():
         return False
-    return bool(path.read_text(encoding="utf-8").strip())
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (ValueError, OSError):
+        # 非 UTF-8 字节 → 视为「该分节未就绪」。
+        # （UnicodeDecodeError 是 ValueError 子类，已被覆盖。）
+        return False
+    return bool(text.strip())
 
 
 def _assemble_ok(run_dir: Path) -> bool:
@@ -191,7 +201,12 @@ def _assemble_ok(run_dir: Path) -> bool:
         run = load_run(run_dir)
     except Exception:
         return False
-    draft = read_draft(run)
+    try:
+        draft = read_draft(run)
+    except (ValueError, OSError):
+        # 非 UTF-8 字节的 draft.md → 视为「未 assemble」。
+        # （UnicodeDecodeError 是 ValueError 子类，已被覆盖。）
+        return False
     return bool(draft.strip())
 
 
@@ -219,7 +234,7 @@ _SATISFIED: Dict[str, Callable[[Path], bool]] = {
 
 def supports_kernel(run_dir: Path) -> bool:
     """meta.json 含 contract_version 才算本内核支持的 run。"""
-    raw = read_json(Path(run_dir) / "meta.json")
+    raw = read_json_safe(Path(run_dir) / "meta.json")
     return isinstance(raw, dict) and raw.get("contract_version") == CONTRACT_VERSION
 
 

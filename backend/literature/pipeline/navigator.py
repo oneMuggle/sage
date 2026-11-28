@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional, Tuple
 
-from backend.literature.run_store import load_run, read_json
+from backend.literature.run_store import load_run
 
 from .phases import (
     SCOPE_FILE,
@@ -21,6 +21,7 @@ from .step_models import (
     Step,
     StepKind,
     TerminalState,
+    read_json_safe,
 )
 
 _TERMINAL_STATUSES = frozenset({
@@ -38,7 +39,7 @@ _TERMINAL_KIND_MAP = {
 def _read_findings(run_dir: Path, stage: str) -> Tuple[Finding, ...]:
     """读 provenance/<stage>/findings.json；缺失或无效返回 ()。"""
     path = Path(run_dir) / "provenance" / stage / "findings.json"
-    raw = read_json(path)
+    raw = read_json_safe(path)
     if not isinstance(raw, dict):
         return ()
     items = raw.get("findings") or []
@@ -57,7 +58,7 @@ def _as_int(value, default: int = 0) -> int:
 
 def _recovery_counters(run_dir: Path) -> dict:
     """读 provenance/_recovery.json；缺失或无效返回空 dict。"""
-    raw = read_json(Path(run_dir) / "provenance" / "_recovery.json")
+    raw = read_json_safe(Path(run_dir) / "provenance" / "_recovery.json")
     if not isinstance(raw, dict):
         return {}
     stages = raw.get("stages", {})
@@ -115,7 +116,9 @@ def _build_command_step(stage: str, phase, findings: Tuple[Finding, ...],
     )
 
 
-def next_step(run_dir: Path, query: Optional[str] = None) -> Step:
+def next_step(  # noqa: PLR0911 — 各终止态与各阶段类型各自早退，语义互斥
+    run_dir: Path, query: Optional[str] = None
+) -> Step:
     """返回第一个未满足阶段对应的恰好一步。
 
     只读、幂等、不写任何文件。
@@ -133,7 +136,19 @@ def next_step(run_dir: Path, query: Optional[str] = None) -> Step:
         )
 
     # 2. 已完成/降级/失败/放弃 → TERMINAL
-    run = load_run(rd)
+    try:
+        run = load_run(rd)
+    except (ValueError, KeyError, TypeError, OSError):
+        # 元数据缺失或损坏（meta.json 不是对象 / 缺 run_id 等字段）→
+        # 本内核接管了但元数据坏了，流水线无法继续 → TERMINAL 终端步。
+        # （json.JSONDecodeError ⊂ ValueError；UnicodeDecodeError ⊂ ValueError。）
+        return Step(
+            step_id="terminal",
+            kind=StepKind.TERMINAL,
+            stage="__terminal__",
+            title="运行目录元数据损坏，流水线无法继续",
+            terminal_state=TerminalState.FAILED,
+        )
     if run.status in _TERMINAL_STATUSES:
         return Step(
             step_id="terminal",
