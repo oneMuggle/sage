@@ -307,6 +307,48 @@ def test_find_phase_raises_for_unknown(tmp_path: Path) -> None:
 
 import ast
 
+_FORBIDDEN_MODULES = {
+    "backend.literature.gates",
+    "backend.literature.verify",
+    "backend.literature.rubric",
+    "backend.literature.ledger",
+    "backend.literature.export",
+    "backend.literature.pipeline.transactions",
+    "backend.literature.pipeline.validators",
+}
+_FORBIDDEN_SHORT = {
+    "gates", "verify", "rubric", "ledger", "export",
+    "transactions", "validators",
+}
+
+
+def _forbidden_imports(src: str) -> list[str]:
+    """解析源码，返回命中的禁用导入描述；空列表表示守卫通过。"""
+    tree = ast.parse(src)
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in _FORBIDDEN_MODULES:
+                    hits.append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module in _FORBIDDEN_MODULES:
+                hits.append(module)
+            elif node.level > 0 and not node.module:
+                # 裸名相对导入：禁用短名落在 node.names 上
+                for alias in node.names:
+                    if alias.name in _FORBIDDEN_SHORT:
+                        hits.append(f"{'.' * node.level}{alias.name}")
+            elif node.level > 0 and module in _FORBIDDEN_SHORT:
+                # 相对导入的模块本身是禁用短名
+                hits.append(f"{'.' * node.level}{module}")
+            elif module == "backend.literature":
+                for alias in node.names:
+                    if alias.name in _FORBIDDEN_SHORT:
+                        hits.append(f"backend.literature.{alias.name}")
+    return hits
+
 
 def test_navigator_does_not_import_forbidden_modules() -> None:
     """navigator 只读，禁止导入有副作用的模块。"""
@@ -315,38 +357,34 @@ def test_navigator_does_not_import_forbidden_modules() -> None:
         / "literature" / "pipeline" / "navigator.py"
     )
     src = nav_path.read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    forbidden = {
-        "backend.literature.gates",
-        "backend.literature.verify",
-        "backend.literature.rubric",
-        "backend.literature.ledger",
-        "backend.literature.export",
-        "backend.literature.pipeline.transactions",
-        "backend.literature.pipeline.validators",
-    }
-    forbidden_short = {
-        "gates", "verify", "rubric", "ledger", "export",
-        "transactions", "validators",
-    }
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                assert alias.name not in forbidden, (
-                    f"navigator 不应导入 {alias.name}"
-                )
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module in forbidden:
-                raise AssertionError(f"navigator 不应导入 {module}")
-            if node.level > 0 and module in forbidden_short:
-                raise AssertionError(f"navigator 不应相对导入 {module}")
-            if module == "backend.literature":
-                for alias in node.names:
-                    if alias.name in forbidden_short:
-                        raise AssertionError(
-                            f"navigator 不应导入 backend.literature.{alias.name}"
-                        )
+    assert _forbidden_imports(src) == []
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "from . import gates\n",
+        "from .. import gates\n",
+        "from . import transactions\n",
+        "from backend.literature import gates\n",
+        "from .gates import X\n",
+    ],
+)
+def test_forbidden_imports_detects(src: str) -> None:
+    assert _forbidden_imports(src)
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "from . import phases\n",
+        "from .phases import find_phase\n",
+        "from backend.literature.run_store import load_run\n",
+        "import json\n",
+    ],
+)
+def test_forbidden_imports_allows(src: str) -> None:
+    assert _forbidden_imports(src) == []
 
 
 def test_next_step_legacy_unsupported(tmp_path: Path) -> None:
