@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict
 
 import pytest
 
@@ -14,7 +13,6 @@ from backend.literature.pipeline.step_models import (
     PipelineError,
     ProvenanceRequest,
     RecordCode,
-    RecordOutcome,
     Step,
     StepKind,
     TerminalState,
@@ -22,7 +20,6 @@ from backend.literature.pipeline.step_models import (
     sha256_file,
     sha256_text,
 )
-
 
 # ── Step 1: step_models ──────────────────────────────────────
 
@@ -101,7 +98,8 @@ def test_canonical_json_key_order_stable() -> None:
 def test_sha256_text_deterministic() -> None:
     h1 = sha256_text("hello\nworld")
     h2 = sha256_text("hello\nworld")
-    assert h1 == h2 and len(h1) == 64
+    assert h1 == h2
+    assert len(h1) == 64
 
 
 def test_sha256_file_missing_returns_none(tmp_path: Path) -> None:
@@ -113,7 +111,8 @@ def test_sha256_file_deterministic(tmp_path: Path) -> None:
     p.write_text("hello", encoding="utf-8")
     h1 = sha256_file(p)
     h2 = sha256_file(p)
-    assert h1 == h2 and len(h1) == 64
+    assert h1 == h2
+    assert len(h1) == 64
 
 
 def test_provenance_request_roundtrip() -> None:
@@ -240,7 +239,7 @@ def test_stage_satisfied_search(tmp_path: Path) -> None:
 
 def test_stage_satisfied_evidence(tmp_path: Path) -> None:
     rd = _make_run(tmp_path)
-    from backend.literature.run_store import append_jsonl, record_papers, load_run
+    from backend.literature.run_store import append_jsonl, load_run, record_papers
     record_papers(load_run(rd), [
         {"paper_key": "p1", "title": "t", "authors": ["a"]},
         {"paper_key": "p2", "title": "t2", "authors": ["b"]},
@@ -299,6 +298,5 @@ def test_phases_for_includes_dynamic_sections(tmp_path: Path) -> None:
 
 def test_find_phase_raises_for_unknown(tmp_path: Path) -> None:
     rd = _make_run(tmp_path)
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(PipelineError, match="unknown_stage"):
         find_phase(rd, "nonexistent")
-    assert "unknown_stage" in str(exc_info.value)

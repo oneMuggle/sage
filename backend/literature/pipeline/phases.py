@@ -12,7 +12,6 @@ from typing import Callable, Dict, List, Optional, Tuple
 from backend.literature.pipeline_models import outline_from_dict
 from backend.literature.run_store import (
     list_evidence,
-    list_papers,
     load_run,
     read_draft,
     read_json,
@@ -193,17 +192,11 @@ def _assemble_ok(run_dir: Path) -> bool:
 
 
 def _gates_ok(run_dir: Path) -> bool:
-    for artifact in GATE_ARTIFACTS:
-        if not (run_dir / artifact).is_file():
-            return False
-    return True
+    return all((run_dir / artifact).is_file() for artifact in GATE_ARTIFACTS)
 
 
 def _export_ok(run_dir: Path) -> bool:
-    for artifact in EXPORT_ARTIFACTS:
-        if not (run_dir / artifact).is_file():
-            return False
-    return True
+    return all((run_dir / artifact).is_file() for artifact in EXPORT_ARTIFACTS)
 
 
 _SATISFIED: Dict[str, Callable[[Path], bool]] = {
