@@ -1,25 +1,38 @@
 # ruff: noqa: UP006, UP007, UP035, UP045
 """事务三元组：prepare / record / receipt。
 
-本 task 实现 prepare 与 read_request；record 在 Task 7 实现。
+prepare 为阶段写 request；record 把 result 发布为产物、跑校验器、写 receipt，
+并在质量校验失败预算耗尽时标记降级。
 """
 from __future__ import annotations
 
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from backend.literature.run_store import read_json, write_json
+from backend.literature.run_store import atomic_write_text, read_json, write_json
 
 from .phases import find_phase
 from .prompts import PROMPTS
+from .recovery import (
+    clear_findings,
+    mark_degraded,
+    note_quality_failure,
+    write_findings,
+)
 from .step_models import (
+    Finding,
     PipelineError,
     ProvenanceRequest,
+    RecordCode,
+    RecordOutcome,
+    canonical_json,
+    read_json_safe,
     sha256_file,
     sha256_text,
 )
+from .validators import run_validators
 
 
 def _now_iso() -> str:
@@ -118,3 +131,346 @@ def prepare(run_dir: Path, stage: str) -> ProvenanceRequest:
     )
     write_json(prov_dir / "request.json", request.to_dict())
     return request
+
+
+# ── record：把 result 发布为产物 ─────────────────────────────
+
+_PARTS_MERGE_LIMIT = 64
+
+
+def _normalize_run_relative(path: str, run_dir: Path) -> Path:
+    """把相对路径归一化到 run_dir 内，拒绝绝对路径与越界。"""
+    raw = str(path).replace("\\", "/")
+    # 绝对路径（POSIX "/x" 或 Windows 驱动器 "C:/x"）一律视为越界。
+    if raw.startswith("/") or (len(raw) > 1 and raw[1] == ":"):
+        raise PipelineError("path_escape", f"路径越界: {path}")
+    rel = raw.lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        raise PipelineError("path_escape", f"路径越界: {path}")
+    resolved = (Path(run_dir) / rel).resolve()
+    run_root = Path(run_dir).resolve()
+    try:
+        resolved.relative_to(run_root)
+    except ValueError:
+        raise PipelineError("path_escape", f"路径越界: {path}")
+    return resolved
+
+
+def _serialize_artifact(key: str, content: Any) -> str:
+    """把 result.artifacts 的值序列化成确定性落盘文本。
+
+    str 原样；.jsonl + list → 每行一条 canonical JSON；
+    其余一律 canonical JSON。哈希与落盘都基于同一份文本。
+    """
+    if isinstance(content, str):
+        return content
+    if key.endswith(".jsonl") and isinstance(content, list):
+        return "".join(canonical_json(row) + "\n" for row in content)
+    return canonical_json(content) + "\n"
+
+
+def _contract_rejected(
+    run_dir: Path, stage: str, findings: List[Finding],
+) -> RecordOutcome:
+    """契约拒绝：findings 写回步骤（供 next 回填），不消耗质量预算。"""
+    tuple_findings = tuple(findings)
+    write_findings(run_dir, stage, tuple_findings)
+    return RecordOutcome(
+        ok=False,
+        code=RecordCode.CONTRACT_REJECTED,
+        findings=tuple_findings,
+    )
+
+
+def _load_result_parts(
+    run_dir: Path, stage: str,
+) -> Tuple[List[dict], List[Finding]]:
+    """读 provenance/<stage>/result.parts/*.json（按文件名序，最多 64 片）。
+
+    单片损坏（非法 JSON / 读不出 / 编码错误）→ 跳过该片并记一条
+    ``part_unreadable`` finding，绝不让异常击穿 record。
+    """
+    parts_dir = Path(run_dir) / "provenance" / stage / "result.parts"
+    if not parts_dir.is_dir():
+        return [], []
+    parts: List[dict] = []
+    findings: List[Finding] = []
+    for part_path in sorted(parts_dir.glob("*.json"))[:_PARTS_MERGE_LIMIT]:
+        try:
+            raw = read_json(part_path)
+        except (ValueError, OSError) as exc:
+            findings.append(Finding(
+                "part_unreadable",
+                f"result.parts 分片损坏: {part_path.name}: {exc}",
+                (f"provenance/{stage}/result.parts/{part_path.name}",),
+            ))
+            continue
+        if isinstance(raw, dict):
+            parts.append(raw)
+    return parts, findings
+
+
+def _existing_receipt(run_dir: Path, stage: str) -> Optional[dict]:
+    """读 provenance/<stage>/receipt.json；缺失或损坏均视为没有 receipt。"""
+    path = Path(run_dir) / "provenance" / stage / "receipt.json"
+    try:
+        raw = read_json(path)
+    except (ValueError, OSError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _write_receipt(
+    receipt_path: Path,
+    request_id: str,
+    recorded_at: str,
+    published: List[dict],
+    validators: Optional[dict] = None,
+) -> None:
+    """写 receipt。分两段写：先 published[]，跑完校验器再补 validators。"""
+    write_json(receipt_path, {
+        "request_id": request_id,
+        "recorded_at": recorded_at,
+        "published": published,
+        "validators": validators,
+    })
+
+
+def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早退，语义互斥
+    run_dir: Path, stage: str, result_payload: dict,
+) -> RecordOutcome:
+    """把 result.json 内容发布为产物，跑校验器，写 receipt。
+
+    五条契约任一失败 → 拒绝、不落盘、不消耗重试预算。
+    """
+    rd = Path(run_dir)
+    find_phase(rd, stage)  # 未知 stage → PipelineError("unknown_stage")
+
+    # ── 契约 1: request 存在且 request_id 一致 ────────────────
+    request = read_request(rd, stage)
+    if request is None:
+        return _contract_rejected(rd, stage, [
+            Finding("missing_request", "没有可发布的 request，请先 prepare"),
+        ])
+    payload_rid = str(result_payload.get("request_id", ""))
+    if payload_rid != request.request_id:
+        return _contract_rejected(rd, stage, [
+            Finding(
+                "request_id_mismatch",
+                f"result.request_id={payload_rid!r} != request={request.request_id!r}",
+            ),
+        ])
+
+    # ── 契约 2: stage 与 next 当前一致 ───────────────────────
+    if request.stage != stage:
+        return _contract_rejected(rd, stage, [
+            Finding(
+                "stage_mismatch",
+                f"request.stage={request.stage!r} != record.stage={stage!r}",
+            ),
+        ])
+
+    # ── 契约 1b: result.parts 分片 request_id 一致，按文件名序合并
+    parts, part_findings = _load_result_parts(rd, stage)
+    part_artifacts: Dict[str, Any] = {}
+    for idx, part in enumerate(parts):
+        if str(part.get("request_id", "")) != request.request_id:
+            part_findings.append(Finding(
+                "part_request_id_mismatch",
+                f"result.parts 第 {idx} 片 request_id 不一致",
+                (f"provenance/{stage}/result.parts/",),
+            ))
+            continue
+        part_arts = part.get("artifacts")
+        if not isinstance(part_arts, dict):
+            part_findings.append(Finding(
+                "part_artifacts_not_dict",
+                f"result.parts 第 {idx} 片 artifacts 必须是 dict",
+                (f"provenance/{stage}/result.parts/",),
+            ))
+            continue
+        part_artifacts.update(part_arts)
+    if part_findings:
+        return _contract_rejected(rd, stage, part_findings)
+
+    # ── 契约 3: inputs sha256 未变 ───────────────────────────
+    input_findings: List[Finding] = []
+    for entry in request.inputs:
+        rel = entry["path"]
+        expected = entry["sha256"]
+        current = sha256_file(rd / rel)
+        if current is None:
+            input_findings.append(Finding(
+                "missing_input", f"输入文件缺失: {rel}", (rel,),
+            ))
+        elif current != expected:
+            input_findings.append(Finding(
+                "stale_inputs",
+                f"输入已变更: {rel} (期望 {expected[:12]}… 实际 {current[:12]}…)",
+                (rel,),
+            ))
+    if input_findings:
+        return _contract_rejected(rd, stage, input_findings)
+
+    # ── 契约 4: artifacts 键 ⊆ expected_outputs，路径合法 ───
+    artifacts = result_payload.get("artifacts", {})
+    if not isinstance(artifacts, dict):
+        return _contract_rejected(rd, stage, [
+            Finding("artifacts_not_dict", "result.artifacts 必须是 dict"),
+        ])
+    merged: Dict[str, Any] = {}
+    merged.update(artifacts)
+    merged.update(part_artifacts)
+
+    expected_set = set(request.expected_outputs)
+    key_findings: List[Finding] = []
+    for key in merged:
+        if key not in expected_set:
+            key_findings.append(Finding(
+                "unexpected_artifact",
+                f"不在 expected_outputs 中: {key}",
+                (key,),
+            ))
+            continue
+        try:
+            _normalize_run_relative(key, rd)
+        except PipelineError as e:
+            key_findings.append(Finding("path_escape", e.message, (key,)))
+    if key_findings:
+        return _contract_rejected(rd, stage, key_findings)
+
+    # ── 契约 5: 幂等重放 / 并发覆盖 ─────────────────────────
+    prov_dir = rd / "provenance" / stage
+    receipt_path = prov_dir / "receipt.json"
+    receipt = _existing_receipt(rd, stage)
+    pending: List[tuple] = []  # (key, target, text, new_sha)
+    for key, content in merged.items():
+        target = _normalize_run_relative(key, rd)
+        text = _serialize_artifact(key, content)
+        pending.append((key, target, text, sha256_text(text)))
+
+    # 5a. 全量幂等重放：receipt 已在且目标文件全部与本次内容一致
+    #     → 不重写文件、不重记 receipt，直接按上次结论返回。
+    if (pending and receipt is not None
+            and str(receipt.get("request_id", "")) == request.request_id
+            and all(
+                target.is_file() and sha256_file(target) == new_sha
+                for _, target, _, new_sha in pending
+            )):
+        prior_validators = receipt.get("validators") or {}
+        if not isinstance(prior_validators, dict):
+            prior_validators = {}
+        prior_findings = tuple(
+            Finding.from_dict(f)
+            for f in (prior_validators.get("findings") or [])
+            if isinstance(f, dict)
+        )
+        prior_published = tuple(
+            str(p.get("path", ""))
+            for p in (receipt.get("published") or [])
+            if isinstance(p, dict)
+        )
+        if prior_validators.get("failed"):
+            meta = read_json_safe(rd / "meta.json", default={}) or {}
+            if not isinstance(meta, dict):
+                meta = {}
+            code = (
+                RecordCode.DEGRADED
+                if meta.get("status") == "completed_degraded"
+                else RecordCode.PUBLISHED_FAILED
+            )
+            return RecordOutcome(
+                ok=False, code=code, findings=prior_findings,
+                published=prior_published, receipt_path=str(receipt_path),
+            )
+        return RecordOutcome(
+            ok=True, code=RecordCode.IDEMPOTENT,
+            published=prior_published, receipt_path=str(receipt_path),
+        )
+
+    # 5b. 逐文件发布。目标已存在且内容不同时，仅当上次 receipt 的
+    #     published[] 记录了该路径的现有哈希（同阶段自我修订）才放行。
+    prov_dir.mkdir(parents=True, exist_ok=True)
+    prior_sha_by_path = set()
+    if receipt is not None:
+        for pub in receipt.get("published") or []:
+            if isinstance(pub, dict):
+                prior_sha_by_path.add((pub.get("path"), pub.get("sha256")))
+    published: List[dict] = []
+    for key, target, text, new_sha in pending:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_file():
+            existing_sha = sha256_file(target)
+            if (existing_sha != new_sha
+                    and (key, existing_sha) not in prior_sha_by_path):
+                return _contract_rejected(rd, stage, [
+                    Finding(
+                        "concurrent_overwrite",
+                        f"目标文件被外部修改: {key}",
+                        (key,),
+                    ),
+                ])
+        atomic_write_text(target, text)
+        published.append({"path": key, "sha256": new_sha})
+
+    # ── 发布后质量校验（先写 receipt 的 published[]，再跑校验器，
+    #    最后补写含 validators 的完整 receipt —— 见 R7-3：校验器
+    #    依赖 receipt 里已记录的 sha 判定 papers.jsonl 是否被篡改）──
+    recorded_at = _now_iso()
+    _write_receipt(receipt_path, request.request_id, recorded_at, published)
+    validation = run_validators(rd, stage)
+    _write_receipt(
+        receipt_path, request.request_id, recorded_at, published,
+        validation.to_dict(),
+    )
+
+    published_paths = tuple(p["path"] for p in published)
+    if validation.failed:
+        _, exhausted = note_quality_failure(rd, stage)
+        # findings.json 写全量（给人看，含 warn 级）。
+        write_findings(rd, stage, validation.findings)
+        if exhausted:
+            # 只把 fail 级 findings 写进 degraded.json —— 下游 Task 8 按
+            # findings.code 反推 failed_validators，不得混入 warn 级（R7-8）。
+            failed_names = set(validation.failed)
+            degraded_findings = tuple(
+                f for f in validation.findings if f.code in failed_names
+            )
+            try:
+                mark_degraded(rd, stage, degraded_findings)
+            except PipelineError as exc:
+                # meta.json 缺失/损坏 → 降级标注写不进去。归入契约拒绝分支：
+                # 保留全量发现再追加标记失败，绝不让异常逃出 record()（R7-9）。
+                reject_findings = tuple(validation.findings) + (
+                    Finding("degrade_marking_failed", exc.message, ("meta.json",)),
+                )
+                write_findings(rd, stage, reject_findings)
+                return RecordOutcome(
+                    ok=False,
+                    code=RecordCode.CONTRACT_REJECTED,
+                    findings=reject_findings,
+                    published=published_paths,
+                    receipt_path=str(receipt_path),
+                )
+            return RecordOutcome(
+                ok=False,
+                code=RecordCode.DEGRADED,
+                findings=validation.findings,
+                published=published_paths,
+                receipt_path=str(receipt_path),
+            )
+        return RecordOutcome(
+            ok=False,
+            code=RecordCode.PUBLISHED_FAILED,
+            findings=validation.findings,
+            published=published_paths,
+            receipt_path=str(receipt_path),
+        )
+
+    clear_findings(rd, stage)
+    return RecordOutcome(
+        ok=True,
+        code=RecordCode.OK,
+        published=published_paths,
+        receipt_path=str(receipt_path),
+    )
