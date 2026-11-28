@@ -261,7 +261,7 @@ def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早�
 ) -> RecordOutcome:
     """把 result.json 内容发布为产物，跑校验器，写 receipt。
 
-    五条契约任一失败 → 拒绝、不落盘、不消耗重试预算。
+    五条契约（含 4b：产物非空 / 大纲结构合法）任一失败 → 拒绝、不落盘、不消耗重试预算。
     """
     rd = Path(run_dir)
     _require_llm_stage(rd, stage)  # 未知/非 LLM stage → PipelineError
