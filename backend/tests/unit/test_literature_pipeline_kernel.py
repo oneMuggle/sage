@@ -507,3 +507,56 @@ def test_next_step_all_satisfied_returns_done(tmp_path: Path) -> None:
     step = next_step(rd)
     assert step.kind == StepKind.TERMINAL
     assert step.terminal_state == TerminalState.DONE
+
+
+# ── Step 4: transactions.prepare ─────────────────────────────
+
+from backend.literature.pipeline.transactions import prepare, read_request
+
+
+def test_prepare_writes_request_and_prompt(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    req = prepare(rd, "search")
+    assert req.stage == "search"
+    assert req.request_id.startswith("lit-")
+    assert req.prompt_path == "provenance/search/prompt.md"
+    assert (rd / "provenance" / "search" / "request.json").is_file()
+    assert (rd / "provenance" / "search" / "prompt.md").is_file()
+
+
+def test_prepare_idempotent_when_inputs_unchanged(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    req1 = prepare(rd, "search")
+    req2 = prepare(rd, "search")
+    assert req1.request_id == req2.request_id
+
+
+def test_prepare_new_request_id_when_inputs_change(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    req1 = prepare(rd, "search")
+    write_json(rd / "scope.json", {"answer": "聚焦 Y"})
+    req2 = prepare(rd, "search")
+    assert req1.request_id != req2.request_id
+
+
+def test_prepare_raises_when_input_missing(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    with pytest.raises(PipelineError, match="missing_input"):
+        prepare(rd, "search")
+
+
+def test_read_request_returns_none_when_missing(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    assert read_request(rd, "search") is None
+
+
+def test_read_request_returns_written_request(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    req = prepare(rd, "search")
+    loaded = read_request(rd, "search")
+    assert loaded is not None
+    assert loaded.request_id == req.request_id
