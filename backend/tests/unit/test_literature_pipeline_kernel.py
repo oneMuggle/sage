@@ -443,7 +443,6 @@ def test_next_step_idempotent_does_not_change_mtimes(tmp_path: Path) -> None:
     ("status", "expected"),
     [
         ("completed", TerminalState.DONE),
-        ("completed_degraded", TerminalState.COMPLETED_DEGRADED),
         ("failed", TerminalState.FAILED),
         ("abandoned", TerminalState.DO_NOT_GENERATE),
     ],
@@ -459,6 +458,77 @@ def test_next_step_terminal_statuses(
     step = next_step(rd)
     assert step.kind == StepKind.TERMINAL
     assert step.terminal_state == expected
+
+
+def _mark_degraded(tmp_path: Path, stage: str, **meta_extra) -> Path:
+    """建一个 status=completed_degraded 的 run，并写 provenance/degraded.json。"""
+    rd = _make_run(tmp_path)
+    meta = json.loads((rd / "meta.json").read_text(encoding="utf-8"))
+    meta["status"] = "completed_degraded"
+    meta.update(meta_extra)
+    write_json(rd / "meta.json", meta)
+    write_json(rd / "provenance" / "degraded.json", {"stage": stage})
+    return rd
+
+
+def _satisfy_scope_search(rd: Path) -> None:
+    """满足 scope + search 两个阶段。"""
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    append_jsonl(rd / "query_log.jsonl", [{"q": "x"}])
+    append_jsonl(rd / "papers.jsonl", [
+        {"paper_key": "p1", "title": "t1", "authors": ["a"]},
+        {"paper_key": "p2", "title": "t2", "authors": ["b"]},
+    ])
+
+
+def test_next_step_degraded_skips_degraded_stage(tmp_path: Path) -> None:
+    """降级 run：被标记降级的 evidence 阶段被跳过，next 前进到 outline（不是 terminal）。"""
+    rd = _mark_degraded(tmp_path, "evidence")
+    _satisfy_scope_search(rd)
+    # evidence 未满足（无 evidence.jsonl），但它正是 degraded.json 的 stage → 跳过后
+    # 第一个未满足的是 outline。
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert step.kind == StepKind.LLM_STEP
+    assert step.stage == "outline"
+
+
+def test_next_step_degraded_reaches_export_then_terminal(tmp_path: Path) -> None:
+    """降级 run 除 export 外全部满足：next 返回 export，补齐导出件后 TERMINAL(COMPLETED_DEGRADED)。"""
+    rd = _mark_degraded(tmp_path, "gates")
+    _satisfy_scope_search(rd)
+    append_jsonl(rd / "evidence.jsonl", [
+        {"evidence_id": "e1", "paper_key": "p1", "kind": "finding", "text": "x"},
+        {"evidence_id": "e2", "paper_key": "p1", "kind": "finding", "text": "y"},
+        {"evidence_id": "e3", "paper_key": "p2", "kind": "quote", "text": "z"},
+    ])
+    write_json(rd / "outline.json", {
+        "title": "t",
+        "sections": [{"id": "intro", "title": "引言"}],
+    })
+    draft_sec = rd / "draft_sections" / "intro.md"
+    draft_sec.parent.mkdir(parents=True, exist_ok=True)
+    draft_sec.write_text("## 引言\n\n内容", encoding="utf-8")
+    (rd / "draft.md").write_text("# 全文", encoding="utf-8")
+    # 五份 GATE_ARTIFACTS 齐备；verification.json 为降级预期的 ok=false。
+    for art in _phases_mod.GATE_ARTIFACTS:
+        if art == "verification.json":
+            continue
+        (rd / art).parent.mkdir(parents=True, exist_ok=True)
+        (rd / art).write_text("{}", encoding="utf-8")
+    write_json(rd / "verification.json", {"ok": False})
+
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert step.kind == StepKind.COMMAND
+    assert step.stage == "export"
+
+    for art in _phases_mod.EXPORT_ARTIFACTS:
+        (rd / art).parent.mkdir(parents=True, exist_ok=True)
+        (rd / art).write_text("{}", encoding="utf-8")
+    step = next_step(rd)
+    assert step.kind == StepKind.TERMINAL
+    assert step.terminal_state == TerminalState.COMPLETED_DEGRADED
 
 
 def test_next_step_surfaces_findings(tmp_path: Path) -> None:

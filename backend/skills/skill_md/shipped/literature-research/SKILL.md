@@ -194,8 +194,8 @@ literature_pipeline(action="run", run_id=<run_id>, payload={"stage": "<command.s
 - `done`：读取 `export/final.md` 与 `export/references.json`，按 `paper-writing` 的约定用
   `office_create` 生成 GB/T 7714 引用的 docx，再 `office_lint_word` 自检。不要在本技能里重复实现 docx 排版。
 - `completed_degraded`：**仍然交付** `export/final.md`（可以交接 paper-writing），
-  但必须明确告诉用户「本次运行已降级，原因见 `export/verification_report.md` 首行」，
-  并把该首行的原因一并转述。
+  但必须明确告诉用户「本次运行已降级」，具体失败校验器见 `verification.json.failed_validators`；
+  `export/verification_report.md` 首行是统一警示横幅，其后才是报告正文。
 - `failed`：停下，向用户报告失败原因（可读 `verification.json` / `provenance/*/findings.json`），
   不要伪造产物、不要交付。
 - `do_not_generate`：运行已被放弃/标记为不生成，停止，不产出文档。
@@ -205,8 +205,9 @@ literature_pipeline(action="run", run_id=<run_id>, payload={"stage": "<command.s
 ## 检索子流程（`search` 步的「照做」）
 
 检索属于**另一个子系统**（站点 profile + 受控浏览器），在 `execute_code` 里通过
-`SageToolDriver(sage.call)` 调用；它**不写运行目录**，检索结果随后由你通过
-`prepare` / `record` 交给流水线（`query_log.jsonl` + `papers.jsonl`）。
+`SageToolDriver(sage.call)` 调用；检索子系统**不写流水线产物**（`query_log.jsonl` /
+`papers.jsonl` 只经 `prepare` / `record` 落盘）。下载的 PDF 建议放 `<run_dir>/pdf/`
+仅作过程缓存，不属于流水线产物。
 
 1. 取检索指导：
 

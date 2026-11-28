@@ -138,12 +138,15 @@ def mark_degraded(
     rd = Path(run_dir)
     meta = _read_meta_strict(rd)
     meta["status"] = "completed_degraded"
-    write_json(rd / "meta.json", meta)
+    # 先写 provenance/degraded.json，再写 meta.json：navigator 依赖
+    # 「status 已是 completed_degraded ⇒ degraded.json 可读」。崩溃时先留 provenance，
+    # 下次 record 会重新 mark 自愈；反向顺序则会 status 已降级但 degraded.json 缺失 → 永久卡住。
     write_json(rd / "provenance" / "degraded.json", {
         "stage": stage,
         "marked_at": _now_iso(),
         "findings": [f.to_dict() for f in findings],
     })
+    write_json(rd / "meta.json", meta)
 
 
 def assert_degraded_complete(

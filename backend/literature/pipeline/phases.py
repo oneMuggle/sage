@@ -213,6 +213,13 @@ def _assemble_ok(run_dir: Path) -> bool:
 def _gates_ok(run_dir: Path) -> bool:
     if not all((run_dir / artifact).is_file() for artifact in GATE_ARTIFACTS):
         return False
+    # 降级收尾：status 已是 completed_degraded 时 verification.ok=false 属预期
+    # （降级横幅与 references.json.degraded 由后续 export 写出），门禁视为已收尾。
+    # 否则继续用 ok 判定会让 next 对降级 run 无限重发 gates 而到不了 export。
+    # 此放宽**仅**对降级 run 生效，正常 run 仍以 ok 判定（不在放宽门禁）。
+    meta = read_json_safe(run_dir / "meta.json")
+    if isinstance(meta, dict) and meta.get("status") == "completed_degraded":
+        return True
     # 五份齐备还不够：门禁报告本身 ok=false（或 verification.json 损坏）视为未通过，
     # 让 next 重发 gates 命令步，而不是直接产出无降级标注的成品（R8-12）。
     raw = read_json_safe(run_dir / "verification.json", default={}) or {}

@@ -256,6 +256,21 @@ def test_stage_satisfied_gates_true_when_verification_ok(tmp_path: Path) -> None
     assert stage_satisfied(rd, "gates") is True
 
 
+def test_stage_satisfied_gates_true_for_degraded_run(tmp_path: Path) -> None:
+    """降级 run 五份齐备即便 verification.ok=false，gates 也视为已收尾（仅对降级生效）。"""
+    rd = _make_run(tmp_path)
+    _seed_gate_artifacts(rd, {"ok": False, "failed_validators": ["evidence_keys_resolve"]})
+    meta = json.loads((rd / "meta.json").read_text(encoding="utf-8"))
+    meta["status"] = "completed_degraded"
+    write_json(rd / "meta.json", meta)
+
+    assert stage_satisfied(rd, "gates") is True
+    # 同产物、状态改回 active → 放宽不生效，仍是 False。
+    meta["status"] = "active"
+    write_json(rd / "meta.json", meta)
+    assert stage_satisfied(rd, "gates") is False
+
+
 # ── export ───────────────────────────────────────────────────
 
 

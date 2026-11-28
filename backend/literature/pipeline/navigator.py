@@ -24,9 +24,10 @@ from .step_models import (
     read_json_safe,
 )
 
-_TERMINAL_STATUSES = frozenset({
-    "completed", "completed_degraded", "failed", "abandoned",
-})
+# 只有真正终止的 status 会早退为 TERMINAL。降级态（completed_degraded）不在此列：
+# 降级 run 仍需沿着阶段导航走到 export，由其写出降级横幅与 references.json.degraded，
+# 全部阶段满足后才返回 TERMINAL(COMPLETED_DEGRADED)。
+_TERMINAL_STATUSES = frozenset({"completed", "failed", "abandoned"})
 
 _TERMINAL_KIND_MAP = {
     "completed": TerminalState.DONE,
@@ -34,6 +35,17 @@ _TERMINAL_KIND_MAP = {
     "failed": TerminalState.FAILED,
     "abandoned": TerminalState.DO_NOT_GENERATE,
 }
+
+
+def _degraded_stage(run_dir: Path) -> Optional[str]:
+    """读 provenance/degraded.json 的 stage；缺失/损坏返回 None。"""
+    raw = read_json_safe(Path(run_dir) / "provenance" / "degraded.json")
+    if not isinstance(raw, dict):
+        return None
+    stage = raw.get("stage")
+    if isinstance(stage, str) and stage:
+        return stage
+    return None
 
 
 def _read_findings(run_dir: Path, stage: str) -> Tuple[Finding, ...]:
@@ -136,7 +148,7 @@ def next_step(  # noqa: PLR0911 — 各终止态与各阶段类型各自早退�
             terminal_state=TerminalState.LEGACY_UNSUPPORTED,
         )
 
-    # 2. 已完成/降级/失败/放弃 → TERMINAL
+    # 2. 失败/放弃/已完成 → TERMINAL；降级不早退，继续按阶段导航到 export。
     try:
         run = load_run(rd)
     except (ValueError, KeyError, TypeError, OSError):
@@ -158,10 +170,16 @@ def next_step(  # noqa: PLR0911 — 各终止态与各阶段类型各自早退�
             title=f"流水线已 {run.status}",
             terminal_state=_TERMINAL_KIND_MAP[run.status],
         )
+    # 降级 run：被标记降级的那个阶段「产物已发布但校验失败」，降级后不再要求修订，
+    # 导航时跳过它，下游从已落盘产物继续；其余阶段照常判定，直至走到 export。
+    degraded = run.status == "completed_degraded"
+    skipped = _degraded_stage(rd) if degraded else None
 
     # 3. 逐阶段找第一个未满足的
     recovery = _recovery_counters(rd)
     for phase in phases_for(rd):
+        if phase.stage == skipped:
+            continue
         if stage_satisfied(rd, phase.stage):
             continue
         findings = _read_findings(rd, phase.stage)
@@ -171,7 +189,15 @@ def next_step(  # noqa: PLR0911 — 各终止态与各阶段类型各自早退�
             return _build_user_step(phase.stage, phase, findings, recovery)
         return _build_command_step(phase.stage, phase, findings, recovery)
 
-    # 4. 全部满足 → TERMINAL done
+    # 4. 全部满足 → TERMINAL：降级 run 返回 COMPLETED_DEGRADED，否则 DONE。
+    if degraded:
+        return Step(
+            step_id="terminal",
+            kind=StepKind.TERMINAL,
+            stage="__terminal__",
+            title=f"流水线已 {run.status}",
+            terminal_state=TerminalState.COMPLETED_DEGRADED,
+        )
     return Step(
         step_id="terminal",
         kind=StepKind.TERMINAL,

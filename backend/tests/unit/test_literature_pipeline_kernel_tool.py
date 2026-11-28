@@ -402,6 +402,12 @@ def test_e2e_degraded_path_five_markings(tmp_path: Path) -> None:
     # 标记 2/5：provenance/degraded.json 由 mark_degraded 写出。
     assert (run_dir / "provenance" / "degraded.json").is_file()
 
+    # 降级后仍沿 next 前进：evidence 阶段被跳过，返回 outline 的 LLM 步（不是 terminal）。
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["kind"] == "llm_step"
+    assert step.content["stage"] == "outline"
+
     # 下游产出：outline + 分节稿 → assemble → draft.md（gates/export 的输入契约）。
     outline = _prepare_and_record(tool, run_id, "outline", {
         "outline.json": {"title": "t", "sections": [{"id": "intro", "title": "引言"}]},
@@ -413,9 +419,22 @@ def test_e2e_degraded_path_five_markings(tmp_path: Path) -> None:
     })
     assert draft_section.content["ok"] is True
     assert draft_section.content["code"] == "ok"
+
+    # outline + 分节稿记录后，next 前进到 assemble 命令步。
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["kind"] == "command"
+    assert step.content["stage"] == "assemble"
+
     assembled = tool.execute(action="run", run_id=run_id, payload={"stage": "assemble"})
     assert assembled.success, assembled.error
     assert (run_dir / "draft.md").is_file()
+
+    # assemble 完成后，next 前进到 gates 命令步。
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["kind"] == "command"
+    assert step.content["stage"] == "gates"
 
     # gates：verification.json 被强制改写为 ok=false，failed_validators 从 degraded.json 反推。
     gates = tool.execute(action="run", run_id=run_id, payload={"stage": "gates"})
@@ -426,6 +445,12 @@ def test_e2e_degraded_path_five_markings(tmp_path: Path) -> None:
     assert verification["ok"] is False
     # 标记 4/5：failed_validators 非空且含证据校验器（不要求全等：门禁失败会额外并入 gate_checks）。
     assert "evidence_keys_resolve" in verification["failed_validators"]
+
+    # gates 完成后，next 前进到 export 命令步（降级 run 不再重发 gates）。
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["kind"] == "command"
+    assert step.content["stage"] == "export"
 
     # export：补最后两项标记。
     exported = tool.execute(action="run", run_id=run_id, payload={"stage": "export"})
@@ -438,3 +463,9 @@ def test_e2e_degraded_path_five_markings(tmp_path: Path) -> None:
         (run_dir / "export" / "references.json").read_text(encoding="utf-8")
     )
     assert references["degraded"] is True
+
+    # export 完成后全部阶段满足，next 返回降级终态。
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["kind"] == "terminal"
+    assert step.content["terminal_state"] == "completed_degraded"
