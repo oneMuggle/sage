@@ -211,7 +211,12 @@ def _assemble_ok(run_dir: Path) -> bool:
 
 
 def _gates_ok(run_dir: Path) -> bool:
-    return all((run_dir / artifact).is_file() for artifact in GATE_ARTIFACTS)
+    if not all((run_dir / artifact).is_file() for artifact in GATE_ARTIFACTS):
+        return False
+    # 五份齐备还不够：门禁报告本身 ok=false（或 verification.json 损坏）视为未通过，
+    # 让 next 重发 gates 命令步，而不是直接产出无降级标注的成品（R8-12）。
+    raw = read_json_safe(run_dir / "verification.json", default={}) or {}
+    return isinstance(raw, dict) and raw.get("ok") is not False
 
 
 def _export_ok(run_dir: Path) -> bool:

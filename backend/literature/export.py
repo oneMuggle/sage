@@ -12,6 +12,7 @@ from .run_store import (
     atomic_write_text,
     list_papers,
     read_draft,
+    read_json,
     write_json,
 )
 
@@ -56,10 +57,25 @@ def build_handoff(run: LiteratureRun) -> Dict[str, Any]:
     return {"references": references, "draft_path": str(run.run_dir / "draft.md")}
 
 
-def export_run(run: LiteratureRun, style: str = "gbt7714") -> Dict[str, Path]:
-    report = run_gates(run)
-    if not report.ok:
-        raise ValueError("门禁未通过，无法导出: " + "; ".join(report.errors))
+def export_run(
+    run: LiteratureRun, style: str = "gbt7714", allow_failed_gates: bool = False
+) -> Dict[str, Path]:
+    if allow_failed_gates:
+        # 不跑门禁：verification.json 的唯一写入点是确定性 gates 阶段，
+        # 二次 run_gates 会覆写降级标记。citations 从已落盘报告读回。
+        try:
+            raw = read_json(run.run_dir / "verification.json", default={}) or {}
+        except (ValueError, OSError):
+            raw = {}
+        if isinstance(raw, dict):
+            citations = [str(key) for key in (raw.get("citations") or [])]
+        else:
+            citations = []
+    else:
+        report = run_gates(run)
+        if not report.ok:
+            raise ValueError("门禁未通过，无法导出: " + "; ".join(report.errors))
+        citations = report.citations
 
     papers = list_papers(run)
     draft = read_draft(run)
@@ -71,5 +87,5 @@ def export_run(run: LiteratureRun, style: str = "gbt7714") -> Dict[str, Path]:
     bib_path = export_dir / "papers.bib"
     atomic_write_text(final_path, final)
     write_json(refs_path, {"style": style, "entries": entries})
-    atomic_write_text(bib_path, build_bibtex(papers, report.citations))
+    atomic_write_text(bib_path, build_bibtex(papers, citations))
     return {"final": final_path, "references": refs_path, "bibtex": bib_path}
