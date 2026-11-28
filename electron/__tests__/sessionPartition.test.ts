@@ -11,12 +11,8 @@ describe('agentPartitionFor', () => {
   });
 
   it('derives a per-conversation partition from a regular id', () => {
-    expect(agentPartitionFor('conv-20261128-abcd')).toBe(
-      'persist:sage-agent-conv-20261128-abcd',
-    );
-    expect(agentPartitionFor('  0123456789abcdef ')).toBe(
-      'persist:sage-agent-0123456789abcdef',
-    );
+    expect(agentPartitionFor('conv-20261128-abcd')).toBe('persist:sage-agent-conv-20261128-abcd');
+    expect(agentPartitionFor('  0123456789abcdef ')).toBe('persist:sage-agent-0123456789abcdef');
   });
 
   it('is stable per conversation and isolated across conversations', () => {
