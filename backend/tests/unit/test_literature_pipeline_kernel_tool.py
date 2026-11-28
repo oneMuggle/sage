@@ -13,6 +13,8 @@ from pathlib import Path
 
 from backend.domain.risk import RiskClass
 from backend.domain.tool_policy import ToolPolicy
+from backend.literature.pipeline.recovery import degraded_banner_line
+from backend.tools.base import ToolResult
 from backend.tools.literature_pipeline_tool import LiteraturePipelineTool
 
 
@@ -247,3 +249,189 @@ def test_lazy_export_and_bundle_registration() -> None:
     register_all_tools(registry)
     assert "literature_pipeline" in registry.list_names()
     assert registry.risk_of("literature_pipeline") is RiskClass.WRITE_LOCAL
+
+
+# ── Step 10: e2e 契约测试 ────────────────────────────────────
+
+
+def _prepare_and_record(
+    tool: LiteraturePipelineTool, run_id: str, stage: str, artifacts: dict,
+) -> ToolResult:
+    """prepare → record 一个 LLM 阶段；工具层失败即断言失败，返回 record 结果。
+
+    只断言**工具层**（``success``）；领域层结论（``ok`` / ``code``）由调用方断言，
+    两层语义互不替代（R10-2）。
+    """
+    prepared = tool.execute(action="prepare", run_id=run_id, payload={"stage": stage})
+    assert prepared.success, prepared.error
+    request_id = prepared.content["request_id"]
+    recorded = tool.execute(
+        action="record",
+        run_id=run_id,
+        payload={
+            "stage": stage,
+            "result": {"request_id": request_id, "artifacts": artifacts},
+        },
+    )
+    assert recorded.success, recorded.error
+    return recorded
+
+
+def test_e2e_full_flow_until_assemble(tmp_path: Path) -> None:
+    """正常全流程：create → scope → search → evidence → outline → 分节 → assemble。"""
+    tool = _tool(tmp_path)
+    run_id = _create(tool)
+    run_dir = tmp_path / ".sage" / "literature_runs" / run_id
+
+    # scope_confirm：写入答复后 next 推进到 search。
+    (run_dir / "scope.json").write_text(
+        json.dumps({"answer": "聚焦 X"}, ensure_ascii=False), encoding="utf-8",
+    )
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["stage"] == "search"
+
+    # search：papers 必须含 p1、p2 —— evidence 满足门槛要求 ≥2 个不同 paper_key（R10-3）。
+    search = _prepare_and_record(tool, run_id, "search", {
+        "query_log.jsonl": [
+            {"query": "q", "site_id": "s", "result_count": 2, "at": "now"},
+        ],
+        "papers.jsonl": [
+            {"paper_key": "p1", "title": "T1", "authors": ["A"]},
+            {"paper_key": "p2", "title": "T2", "authors": ["B"]},
+        ],
+    })
+    assert search.content["ok"] is True
+    assert search.content["code"] == "ok"
+
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["stage"] == "evidence"
+
+    # evidence：≥3 条且 ≥2 个不同 paper_key，至少一条指向 p2（R10-3）。
+    evidence = _prepare_and_record(tool, run_id, "evidence", {
+        "evidence.jsonl": [
+            {"evidence_id": "e1", "paper_key": "p1", "kind": "finding", "text": "x"},
+            {"evidence_id": "e2", "paper_key": "p1", "kind": "finding", "text": "y"},
+            {"evidence_id": "e3", "paper_key": "p2", "kind": "quote", "text": "z"},
+        ],
+    })
+    assert evidence.content["ok"] is True
+    assert evidence.content["code"] == "ok"
+
+    # evidence 满足门槛后 next 必须推进到 outline（R10-3 的核心断言）。
+    step = tool.execute(action="next", run_id=run_id)
+    assert step.success, step.error
+    assert step.content["stage"] == "outline"
+
+    # outline
+    outline = _prepare_and_record(tool, run_id, "outline", {
+        "outline.json": {"title": "t", "sections": [{"id": "intro", "title": "引言"}]},
+    })
+    assert outline.content["ok"] is True
+    assert outline.content["code"] == "ok"
+
+    # draft_section_intro（动态阶段）
+    draft_section = _prepare_and_record(tool, run_id, "draft_section_intro", {
+        "draft_sections/intro.md": "# 引言\n\n正文 [cite:p1]",
+    })
+    assert draft_section.content["ok"] is True
+    assert draft_section.content["code"] == "ok"
+
+    # assemble（命令阶段，run action）
+    assembled = tool.execute(action="run", run_id=run_id, payload={"stage": "assemble"})
+    assert assembled.success, assembled.error
+    assert assembled.content["ok"] is True
+    assert (run_dir / "draft.md").is_file()
+
+
+def test_e2e_degraded_path_five_markings(tmp_path: Path) -> None:
+    """降级路径：evidence 两连败耗尽质量预算 → 五项降级标记齐全（R10-4/R10-5）。
+
+    五项标记缺一不可，且**不得**在测试里手工补写任何标记文件 —— 缺项即实现缺陷（R10-5）。
+    """
+    tool = _tool(tmp_path)
+    run_id = _create(tool)
+    run_dir = tmp_path / ".sage" / "literature_runs" / run_id
+    meta_path = run_dir / "meta.json"
+
+    (run_dir / "scope.json").write_text(
+        json.dumps({"answer": "聚焦 P"}, ensure_ascii=False), encoding="utf-8",
+    )
+
+    # search：合法文献池（p1、p2）。
+    search = _prepare_and_record(tool, run_id, "search", {
+        "query_log.jsonl": [
+            {"query": "q", "site_id": "s", "result_count": 2, "at": "now"},
+        ],
+        "papers.jsonl": [
+            {"paper_key": "p1", "title": "T1", "authors": ["A"]},
+            {"paper_key": "p2", "title": "T2", "authors": ["B"]},
+        ],
+    })
+    assert search.content["ok"] is True
+    assert search.content["code"] == "ok"
+
+    # evidence 第 1 次失败：指向不存在的 ghost → 已发布但校验失败，不降级（预算 1/2）。
+    prepared = tool.execute(action="prepare", run_id=run_id, payload={"stage": "evidence"})
+    assert prepared.success, prepared.error
+    ev_rid = prepared.content["request_id"]
+    first = tool.execute(action="record", run_id=run_id, payload={
+        "stage": "evidence",
+        "result": {"request_id": ev_rid, "artifacts": {"evidence.jsonl": [
+            {"evidence_id": "e1", "paper_key": "ghost", "kind": "finding", "text": "x"},
+        ]}},
+    })
+    assert first.success, first.error
+    assert first.content["ok"] is False
+    assert first.content["code"] == "published_failed_validation"
+    assert json.loads(meta_path.read_text(encoding="utf-8"))["status"] == "active"
+
+    # evidence 第 2 次失败：换成**不同内容** ghost2，避免命中 5a 幂等重放而不消耗预算。
+    second = tool.execute(action="record", run_id=run_id, payload={
+        "stage": "evidence",
+        "result": {"request_id": ev_rid, "artifacts": {"evidence.jsonl": [
+            {"evidence_id": "e1", "paper_key": "ghost2", "kind": "finding", "text": "x"},
+        ]}},
+    })
+    assert second.success, second.error
+    assert second.content["ok"] is False
+    assert second.content["code"] == "degraded"
+    # 标记 1/5：meta.status 由 mark_degraded 写出。
+    assert json.loads(meta_path.read_text(encoding="utf-8"))["status"] == "completed_degraded"
+    # 标记 2/5：provenance/degraded.json 由 mark_degraded 写出。
+    assert (run_dir / "provenance" / "degraded.json").is_file()
+
+    # 下游产出：outline + 分节稿 → assemble → draft.md（gates/export 的输入契约）。
+    outline = _prepare_and_record(tool, run_id, "outline", {
+        "outline.json": {"title": "t", "sections": [{"id": "intro", "title": "引言"}]},
+    })
+    assert outline.content["ok"] is True
+    _prepare_and_record(tool, run_id, "draft_section_intro", {
+        "draft_sections/intro.md": "# 引言\n\n正文 [cite:p1]",
+    })
+    assembled = tool.execute(action="run", run_id=run_id, payload={"stage": "assemble"})
+    assert assembled.success, assembled.error
+    assert (run_dir / "draft.md").is_file()
+
+    # gates：verification.json 被强制改写为 ok=false，failed_validators 从 degraded.json 反推。
+    gates = tool.execute(action="run", run_id=run_id, payload={"stage": "gates"})
+    assert gates.success, gates.error
+    assert gates.content["ok"] is False
+    verification = json.loads((run_dir / "verification.json").read_text(encoding="utf-8"))
+    # 标记 3/5：verification.json.ok == false。
+    assert verification["ok"] is False
+    # 标记 4/5：failed_validators 非空且含证据校验器（不要求全等：门禁失败会额外并入 gate_checks）。
+    assert "evidence_keys_resolve" in verification["failed_validators"]
+
+    # export：补最后两项标记。
+    exported = tool.execute(action="run", run_id=run_id, payload={"stage": "export"})
+    assert exported.success, exported.error
+    # 标记 5a/5：核验报告首行严格等于降级横幅（R10-7：不得用 in / startswith）。
+    report_md = (run_dir / "export" / "verification_report.md").read_text(encoding="utf-8")
+    assert report_md.splitlines()[0] == degraded_banner_line()
+    # 标记 5b/5：references.json.degraded 严格为 True。
+    references = json.loads(
+        (run_dir / "export" / "references.json").read_text(encoding="utf-8")
+    )
+    assert references["degraded"] is True
