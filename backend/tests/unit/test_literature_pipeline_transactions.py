@@ -85,6 +85,24 @@ def test_read_request_returns_written_request(tmp_path: Path) -> None:
     assert loaded.request_id == req.request_id
 
 
+@pytest.mark.parametrize("stage", ["assemble", "scope_confirm"])
+def test_prepare_rejects_non_llm_stage(tmp_path: Path, stage: str) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    with pytest.raises(PipelineError) as err:
+        prepare(rd, stage)
+    assert err.value.code == "not_llm_stage"
+    assert not (rd / "provenance" / stage).exists()
+
+
+def test_prepare_rejects_invalid_dynamic_section_id(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    with pytest.raises(PipelineError) as err:
+        prepare(rd, "draft_section_../escape")
+    assert err.value.code == "invalid_section_id"
+    assert not (rd.parent / "escape").exists()
+
+
 # ── Step 7: transactions.record ──────────────────────────────
 
 
@@ -346,42 +364,93 @@ def test_record_degraded_after_two_failures(tmp_path: Path) -> None:
     assert (rd / "provenance" / "degraded.json").is_file()
 
 
-def test_degraded_findings_exclude_warn_level(tmp_path: Path) -> None:
-    """R7-8：degraded.json 只含 fail 级 finding，warn 级（reference_style 等）不得混入。"""
+@pytest.mark.parametrize("stage", ["assemble", "scope_confirm"])
+def test_record_rejects_non_llm_stage(tmp_path: Path, stage: str) -> None:
     rd = _make_run(tmp_path)
-    write_json(rd / "outline.json", {
-        "title": "T",
-        "sections": [{"id": "s1", "title": "S1", "summary": "", "source_keys": []}],
-    })
-    req = prepare(rd, "assemble")  # 快照 outline.json
-    # draft 引用 ghost 文献 → reference_style(warn)；s1 分节稿缺失 → outline_covers_draft(fail)
-    draft_v1 = _write_result("assemble", req.request_id, {
-        "draft.md": "# 草稿 [cite:ghost] v1",
-    })
-    o1 = record(rd, "assemble", draft_v1)
-    assert o1.ok is False
+    with pytest.raises(PipelineError) as err:
+        record(rd, stage, {"request_id": "x", "artifacts": {}})
+    assert err.value.code == "not_llm_stage"
+    # 在写 findings.json 之前就拒绝（不入库、不落盘）
+    assert not (rd / "provenance" / stage / "findings.json").exists()
+
+
+def test_record_rejects_empty_artifacts(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    req = prepare(rd, "search")
+    outcome = record(rd, "search", _write_result("search", req.request_id, {}))
+    assert outcome.code == RecordCode.CONTRACT_REJECTED
+    assert any(f.code == "empty_artifacts" for f in outcome.findings)
+    assert not (rd / "papers.jsonl").exists()
+    # 契约拒绝不消耗质量预算
+    assert not (rd / "provenance" / "_recovery.json").exists()
+
+
+@pytest.mark.parametrize("bad_outline", [
+    {"title": "T", "sections": [{"id": "../evil", "title": "x"}]},  # 注入 id
+    "not-json",                                                      # 非法 JSON 字符串
+])
+def test_record_rejects_invalid_outline_structure(tmp_path: Path, bad_outline) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    record_papers(load_run(rd), [{"paper_key": "p1", "title": "t", "authors": ["a"]}])
+    (rd / "evidence.jsonl").write_text(
+        '{"evidence_id": "e1", "paper_key": "p1", "kind": "quote", "text": "t"}\n',
+        encoding="utf-8",
+    )
+    req = prepare(rd, "outline")
+    outcome = record(rd, "outline", _write_result("outline", req.request_id, {
+        "outline.json": bad_outline,
+    }))
+    assert outcome.code == RecordCode.CONTRACT_REJECTED
+    assert any(f.code == "invalid_outline" for f in outcome.findings)
+    assert not (rd / "outline.json").exists()
+
+
+def test_degraded_findings_exclude_warn_level(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fail 进 degraded.json，warn 只进 findings.json（R7-8）。"""
+    from backend.literature.pipeline import transactions as _tx
+    from backend.literature.pipeline.step_models import Finding
+    from backend.literature.pipeline.validators import ValidationReport
+
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "X"})
+    record_papers(load_run(rd), [{"paper_key": "p1", "title": "t", "authors": ["a"]}])
+    req = prepare(rd, "evidence")
+
+    report = ValidationReport(
+        passed=(),
+        warned=("evidence_coverage",),
+        failed=("evidence_keys_resolve",),
+        findings=(
+            Finding("evidence_keys_resolve", "ghost key", ("evidence.jsonl",)),
+            Finding("evidence_coverage", "low coverage", ("evidence.jsonl",)),
+        ),
+    )
+    monkeypatch.setattr(_tx, "run_validators", lambda _rd, _stage: report)
+
+    def res(text: str) -> dict:
+        return _write_result("evidence", req.request_id, {
+            "evidence.jsonl": [{
+                "evidence_id": "e1", "paper_key": "p1",
+                "kind": "quote", "text": text,
+            }],
+        })
+
+    o1 = record(rd, "evidence", res("v1"))
     assert o1.code == RecordCode.PUBLISHED_FAILED
-    # findings.json 写全量：fail 与 warn 级都要给人看到
-    findings_full = read_json(
-        rd / "provenance" / "assemble" / "findings.json",
-    ) or {}
+    findings_full = read_json(rd / "provenance" / "evidence" / "findings.json") or {}
     full_codes = {f["code"] for f in findings_full.get("findings", [])}
-    assert "outline_covers_draft" in full_codes  # fail 级
-    assert "reference_style" in full_codes  # warn 级
+    assert "evidence_keys_resolve" in full_codes
+    assert "evidence_coverage" in full_codes
 
-    # 第二轮：内容不同避免幂等重放 → 预算耗尽 → 降级
-    draft_v2 = _write_result("assemble", req.request_id, {
-        "draft.md": "# 草稿 [cite:ghost] v2",
-    })
-    o2 = record(rd, "assemble", draft_v2)
-    assert o2.ok is False
+    o2 = record(rd, "evidence", res("v2"))
     assert o2.code == RecordCode.DEGRADED
-
     degraded = read_json(rd / "provenance" / "degraded.json") or {}
     codes = {f["code"] for f in degraded.get("findings", [])}
-    assert "outline_covers_draft" in codes  # fail 级保留
-    for warn_name in ("evidence_coverage", "reference_style", "claim_flagged"):
-        assert warn_name not in codes  # warn 级不得混入
+    assert codes == {"evidence_keys_resolve"}
 
 
 def test_record_contains_mark_degraded_failure(tmp_path: Path) -> None:

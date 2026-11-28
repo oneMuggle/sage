@@ -177,14 +177,25 @@ def test_prepare_and_record_roundtrip(tmp_path: Path) -> None:
     recorded = tool.execute(
         action="record",
         run_id=run_id,
-        payload={"stage": "search", "result": {"request_id": request_id}},
+        payload={
+            "stage": "search",
+            "result": {
+                "request_id": request_id,
+                "artifacts": {
+                    "query_log.jsonl": [
+                        {"query": "q", "site_id": "xueshu789",
+                         "result_count": 1, "at": "now"},
+                    ],
+                },
+            },
+        },
     )
 
     assert recorded.success, recorded.error
-    # 空 artifacts → 发布零产物；metadata_not_tampered 校验通过 → code == "ok"。
+    # 发布一个真实产物；papers.jsonl 不存在 → metadata_not_tampered 校验通过 → code == "ok"。
     assert recorded.content["ok"] is True
     assert recorded.content["code"] == "ok"
-    assert recorded.content["published"] == []
+    assert recorded.content["published"] == ["query_log.jsonl"]
     assert (rd / "provenance" / "search" / "receipt.json").is_file()
 
 

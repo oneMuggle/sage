@@ -42,7 +42,7 @@
 | --- | --- | --- | --- |
 | `step_models.py` | ~217 | `Step` / `StepKind` / `TerminalState` / `ProvenanceRequest` / `RecordOutcome` / `Finding` 纯 dataclass，加哈希与安全读工具 | 不含业务规则，不写盘 |
 | `phases.py` | ~314 | 阶段图声明 `PhaseSpec` + `stage_satisfied` / `phases_for` 满足判定 | 不判断「现在该干嘛」，不写盘 |
-| `navigator.py` | ~207 | `next_step(run_dir, query=None) -> Step`：返回第一个未满足阶段的**恰好一步** | 只读、幂等、不写任何文件 |
+| `navigator.py` | ~207 | `next_step(run_dir) -> Step`：返回第一个未满足阶段的**恰好一步** | 只读、幂等、不写任何文件 |
 | `transactions.py` | ~488 | 三元组 `prepare` / `record` / receipt；五条发布契约；发布后跑校验 | 不判质量（委托 `validators`） |
 | `validators.py` | ~467 | 校验器注册表 `(name, severity, check_fn)`，产出 `passed/warned/failed/findings` | 不修改产物（「gate reports, author writes」） |
 | `recovery.py` | ~191 | 有界恢复（磁盘计数）+ 降级标记 + 降级五项自检 | 不猜该改什么，只决定「再试 / 降级 / 终止」 |
@@ -55,7 +55,7 @@
 
 - 运行根目录固定为 `<workspace_root>/.sage/literature_runs/`，由 `ToolPolicy.workspace_root` 解析。未绑定工作区 → `workspace_unavailable`。
 - 工具对 `run_id` 与所有产物路径做归一化与越界检查，任何逃逸出 run-dir 的路径一律拒绝（`path_escape`）。
-- 整面 `literature_pipeline` 归 `ToolCapability.WRITE`（风险等级 `RiskClass.WRITE_LOCAL`）：`create` 建目录、`record` / `run` / `validate` 落盘，不存在纯只读的 action 面。三个只读 action（`next` / `status` / `list`）零副作用，但能力仍整体按写面登记。
+- 整面 `literature_pipeline` 归 `ToolCapability.WRITE`（风险等级 `RiskClass.WRITE_LOCAL`）：`create` 建目录、`prepare` / `record` / `run` 落盘；`validate` 只重跑校验器不落盘；**四个只读 action（`next` / `status` / `list` / `validate`）** 零副作用，但能力仍整体按写面登记。
 
 ### 登记点
 
@@ -129,6 +129,8 @@ run_dir/
 
 `prepare(run_dir, stage)` 为阶段写 `prompt.md`（若该阶段有模板）与 `request.json`。`request_id` 形如 `lit-<YYYYMMDDTHHMMSSZ>-<hex6>`，全局唯一。`inputs[]` 记录每个输入路径的 sha256（缺失即 `missing_input` 报错）。**幂等**：已存在 request 且输入 sha256 集合与 `expected_outputs` 都匹配时直接返回旧 request；输入变了则签发新 `request_id`。
 
+`prepare` / `record` 只接受 LLM 阶段（含动态 `draft_section_<sid>`）；`scope_confirm` 由用户答复直接写 `scope.json`，确定性阶段走 `run`；其它阶段调用报 `not_llm_stage`，`section.id` 非法报 `invalid_section_id`。
+
 ```jsonc
 // request.json
 { "request_id": "lit-20261128T120000Z-3f9a2c",
@@ -163,7 +165,7 @@ run_dir/
 1. `request.json` 存在，且 result 的 `request_id` 与 request **完全一致**（`request_id_mismatch`）。
 2. request 的 `stage` 与 `record` 的 `stage` 一致（防止用旧步骤的授权写新阶段，`stage_mismatch`）。
 3. `inputs[]` 的 sha256 全部仍等于 prepare 时的值（上游未变，`stale_inputs` / `missing_input`）。
-4. artifact 的键 ⊆ `expected_outputs`（`unexpected_artifact`），且路径归一化后仍在 run-dir 内（`path_escape`）。
+4. artifact 的键 ⊆ `expected_outputs`（`unexpected_artifact`），且路径归一化后仍在 run-dir 内（`path_escape`）；产物内容结构合法（`outline.json` 必须可被 `outline_from_dict` 解析、`section.id` 仅含 `[A-Za-z0-9_-]`），且 `artifacts` 与 `result.parts` 合并后不得为空（`empty_artifacts` / `invalid_outline`）。
 5. 目标文件若已存在且内容不同 → 视为**并发覆盖**，整批拒绝（`concurrent_overwrite`）；内容相同 → **幂等重放**，直接返回 `idempotent`，不重写文件、不重复记 receipt。
 
 契约 5 分两段实现：先全量冲突检查（纯读，不落盘），全部无冲突后才真正写。同阶段自我修订时，只要上次 receipt 的 `published[]` 记录了该路径的现有哈希就放行，从而允许「原地修补后重新发布」。
@@ -206,15 +208,15 @@ run_dir/
 | action | 只读? | 关键 payload | 行为 |
 | --- | --- | --- | --- |
 | `create` | 写 | `topic`、`site_id`（默认 `xueshu789`） | 建 run 目录并写 `meta.json`（含 `contract_version:1`）；同秒撞目录自动 `-2`/`-3` 重试。返回 `run_id` / `run_dir` |
-| `next` | 只读 | —（可选 `query`） | 返回恰好一步 `Step` |
+| `next` | 只读 | — | 返回恰好一步 `Step` |
 | `prepare` | 写 | `stage` | 写 `prompt.md` + `request.json`，返回 `request_id` |
 | `record` | 写 | `stage`、`result={request_id, artifacts}` | 五条契约校验 → 发布 → 跑校验器 → 写 receipt，返回 `ok/code/findings/published` |
 | `run` | 写 | `stage ∈ {assemble, gates, export}` | 执行确定性阶段，返回 `{stage, ok, artifacts, errors, warnings, degraded}` |
-| `validate` | 写 | `stage` | 重跑该阶段的校验器，返回 `passed/warned/failed/findings` |
+| `validate` | 只读 | `stage` | 重跑该阶段校验器（纯读，不写 verification.json），返回 passed/warned/failed/findings |
 | `status` | 只读 | — | 返回 `run_id` / `topic` / `status` / `created_at` / `run_status` / `recovery` 预算状态 |
 | `list` | 只读 | — | 列出工作区全部 run（`run_id` / `topic` / `status` / `created_at` / `updated_at`），按最近活动排序 |
 
-只读三件套 `next` / `status` / `list` **零副作用**（不建目录、不落盘），单测断言 `next` 两次调用输出完全一致且文件 mtime 不变。工具领域结果在 `content["ok"]` / `content["code"]`；领域错误以 `ToolResult.error` 前缀 `pipeline_error:<code>:` 返回。
+只读四件套 `next` / `status` / `list` / `validate` **零副作用**（不建目录、不落盘），单测断言 `next` 两次调用输出完全一致且文件 mtime 不变。工具领域结果在 `content["ok"]` / `content["code"]`；领域错误以 `ToolResult.error` 前缀 `pipeline_error:<code>:` 返回。
 
 ## 八、降级交付的五项标记
 

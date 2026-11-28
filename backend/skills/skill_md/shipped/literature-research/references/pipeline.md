@@ -188,7 +188,7 @@ EvidenceLedger 统计；由 `report` 命令生成，可直接作为 artifact 预
 }
 ```
 
-`sections` 非空；`id` 唯一；`source_keys` 必须存在于 papers.jsonl。
+`sections` 非空；`id` 唯一且仅含 `[A-Za-z0-9_-]`（防路径注入）；`source_keys` 必须存在于 papers.jsonl。
 
 ## draft.md 与引用语法
 

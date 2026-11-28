@@ -6,14 +6,16 @@ prepare 为阶段写 request；record 把 result 发布为产物、跑校验器�
 """
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.literature.pipeline_models import outline_from_dict
 from backend.literature.run_store import atomic_write_text, read_json, write_json
 
-from .phases import find_phase
+from .phases import find_phase, validate_section_id
 from .prompts import PROMPTS
 from .recovery import (
     clear_findings,
@@ -27,6 +29,7 @@ from .step_models import (
     ProvenanceRequest,
     RecordCode,
     RecordOutcome,
+    StepKind,
     canonical_json,
     read_json_safe,
     sha256_file,
@@ -91,6 +94,22 @@ def read_request(run_dir: Path, stage: str) -> Optional[ProvenanceRequest]:
         return None
 
 
+def _require_llm_stage(rd: Path, stage: str):
+    """prepare/record 只驱动 LLM 阶段；确定性阶段走 run，scope 由用户答复直接落盘。"""
+    if stage.startswith("draft_section_"):
+        sid = stage[len("draft_section_"):]
+        if not validate_section_id(sid):
+            raise PipelineError("invalid_section_id", f"section.id 非法: {sid!r}")
+    phase = find_phase(rd, stage)
+    if phase.kind != StepKind.LLM_STEP:
+        raise PipelineError(
+            "not_llm_stage",
+            f"阶段 {stage!r} 不是 LLM 阶段（kind={phase.kind}）；"
+            "确定性阶段请用 run，scope_confirm 由用户答复直接写 scope.json",
+        )
+    return phase
+
+
 def prepare(run_dir: Path, stage: str) -> ProvenanceRequest:
     """为阶段 prepare 请求：写 prompt.md + request.json。
 
@@ -98,7 +117,7 @@ def prepare(run_dir: Path, stage: str) -> ProvenanceRequest:
     输入变更 → 新 request_id。
     """
     rd = Path(run_dir)
-    phase = find_phase(rd, stage)
+    phase = _require_llm_stage(rd, stage)
 
     inputs = _snapshot_inputs(rd, phase.inputs)
 
@@ -245,7 +264,7 @@ def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早�
     五条契约任一失败 → 拒绝、不落盘、不消耗重试预算。
     """
     rd = Path(run_dir)
-    find_phase(rd, stage)  # 未知 stage → PipelineError("unknown_stage")
+    _require_llm_stage(rd, stage)  # 未知/非 LLM stage → PipelineError
 
     # ── 契约 1: request 存在且 request_id 一致 ────────────────
     request = read_request(rd, stage)
@@ -340,6 +359,32 @@ def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早�
             key_findings.append(Finding("path_escape", e.message, (key,)))
     if key_findings:
         return _contract_rejected(rd, stage, key_findings)
+
+    # ── 契约 4b: 产物不得为空；outline.json 必须结构合法 ─────
+    if not merged:
+        return _contract_rejected(rd, stage, [
+            Finding(
+                "empty_artifacts",
+                "result 未提供任何产物（artifacts 与 result.parts 合并后为空）",
+            ),
+        ])
+
+    if "outline.json" in merged:
+        outline_content = merged["outline.json"]
+        raw_outline: Any = outline_content
+        if isinstance(outline_content, str):
+            try:
+                raw_outline = json.loads(outline_content)
+            except ValueError:
+                raw_outline = None
+        try:
+            if not isinstance(raw_outline, dict):
+                raise ValueError("outline 必须是对象")
+            outline_from_dict(raw_outline)
+        except ValueError as exc:
+            return _contract_rejected(rd, stage, [
+                Finding("invalid_outline", str(exc), ("outline.json",)),
+            ])
 
     # ── 契约 5: 幂等重放 / 并发覆盖 ─────────────────────────
     prov_dir = rd / "provenance" / stage

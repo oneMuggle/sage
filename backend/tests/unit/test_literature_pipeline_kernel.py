@@ -297,6 +297,17 @@ def test_phases_for_includes_dynamic_sections(tmp_path: Path) -> None:
     assert stages.index("draft_section_intro") < stages.index("assemble")
 
 
+def test_phases_for_skips_outline_with_unsafe_section_id(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "outline.json", {
+        "title": "x",
+        "sections": [{"id": "../evil", "title": "t"}],
+    })
+    stages = [p.stage for p in phases_for(rd)]
+    assert not any(s.startswith("draft_section_") for s in stages)
+    assert stage_satisfied(rd, "draft_section_../evil") is False
+
+
 def test_find_phase_raises_for_unknown(tmp_path: Path) -> None:
     rd = _make_run(tmp_path)
     with pytest.raises(PipelineError, match="unknown_stage"):

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from backend.domain.risk import RiskClass
 from backend.literature.pipeline import (
@@ -22,6 +22,7 @@ from backend.literature.pipeline import (
     transactions as _transactions,
     validators as _validators,
 )
+from backend.literature.pipeline.phases import CONTRACT_VERSION as _CONTRACT_VERSION
 from backend.literature.pipeline.step_models import PipelineError
 from backend.literature.run_store import (
     create_run as _create_run,
@@ -58,7 +59,7 @@ class LiteraturePipelineTool(BaseTool):
             description=(
                 "文献调研流水线一等工具。"
                 "action ∈ {create, next, prepare, record, run, validate, status, list}。"
-                "payload 承载 action 所需字段（topic/site_id/stage/result/query）。"
+                "payload 承载 action 所需字段（topic/site_id/stage/result）。"
             ),
             parameters={
                 "type": "object",
@@ -75,7 +76,6 @@ class LiteraturePipelineTool(BaseTool):
                             "site_id": {"type": "string"},
                             "stage": {"type": "string"},
                             "result": {"type": "object"},
-                            "query": {"type": "string"},
                         },
                     },
                 },
@@ -172,7 +172,7 @@ class LiteraturePipelineTool(BaseTool):
         return ToolResult(success=True, content={
             "run_id": run.run_id,
             "run_dir": str(run.run_dir),
-            "contract_version": 1,
+            "contract_version": _CONTRACT_VERSION,
         })
 
     def _do_next(self, kwargs: Dict[str, Any]) -> ToolResult:
@@ -180,10 +180,7 @@ class LiteraturePipelineTool(BaseTool):
         if not run_id:
             return ToolResult(success=False, error="run_id 必填")
         rd = self._resolve_run_dir(run_id)
-        query: Optional[str] = self._payload(kwargs).get("query")  # type: ignore[assignment]
-        if query is not None:
-            query = str(query)
-        step = _navigator.next_step(rd, query=query)
+        step = _navigator.next_step(rd)
         return ToolResult(success=True, content=step.to_dict())
 
     def _do_prepare(self, kwargs: Dict[str, Any]) -> ToolResult:

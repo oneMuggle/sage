@@ -99,15 +99,16 @@ class TestPipelineModels:
 
     def test_outline_rejects_duplicate_section_ids(self):
         with pytest.raises(ValueError, match="重复"):
-            outline_from_dict(
-                {
-                    "title": "x",
-                    "sections": [
-                        {"id": "s1", "title": "a"},
-                        {"id": "s1", "title": "b"},
-                    ],
-                }
-            )
+            outline_from_dict({"title": "x", "sections": [{"id": "s1", "title": "a"}, {"id": "s1", "title": "b"}]})
+
+    def test_outline_from_dict_rejects_unsafe_section_ids(self):
+        for bad_id in ("../escape", "a/b", "has space", ""):
+            with pytest.raises(ValueError, match="section.id"):
+                outline_from_dict({"title": "x", "sections": [{"id": bad_id, "title": "t"}]})
+
+    def test_outline_from_dict_accepts_safe_section_id(self):
+        ok = outline_from_dict({"title": "x", "sections": [{"id": "sec-2_1", "title": "t"}]})
+        assert ok.sections[0].id == "sec-2_1"
 
     def test_gate_report_to_dict(self):
         report = GateReport(ok=False, errors=["bad"], warnings=["warn"], citations=["p1"])

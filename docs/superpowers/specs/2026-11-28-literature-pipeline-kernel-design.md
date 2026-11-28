@@ -114,8 +114,9 @@ ResearchStudio 的 IdeaSpark 用 **`run.py next --dir $RUN_DIR`** 解决了同�
 任何逃逸出 run-dir 的路径一律拒绝。
 
 **能力分级**：整个 `literature_pipeline` 归 `ToolCapability.WRITE`。
-理由：`validate` 会经 `run_gates()` 写 `verification.json`，`run` 会写出产物，
-`create` 会建目录 —— 不存在纯只读的 action 面；拆成两个工具得不偿失。
+理由：`create` 会建目录，`record` / `run` 会写出产物；`next` / `status` / `list` / `validate`
+只读（`validate` 只重跑校验器、不写 `verification.json`），但能力仍按整面写面登记，
+拆成两个工具得不偿失。
 
 ## 二、组件与职责
 
@@ -125,7 +126,7 @@ ResearchStudio 的 IdeaSpark 用 **`run.py next --dir $RUN_DIR`** 解决了同�
 |---|---|---|
 | `step_models.py` | `Step` / `StepKind` / `ProvenanceRequest` / `RecordOutcome` 纯 dataclass 契约 | 不含业务逻辑，不读盘 |
 | `phases.py` | 阶段图声明：`PhaseSpec(stage_id, is_satisfied(run), kind, inputs, outputs, validators)` | 不判断"现在该干嘛" |
-| `navigator.py` | `next(run_dir, query=None) -> Step`：返回第一个未满足阶段对应的**恰好一步**；只读、幂等 | 不写任何文件 |
+| `navigator.py` | `next(run_dir) -> Step`：返回第一个未满足阶段对应的**恰好一步**；只读、幂等 | 不写任何文件 |
 | `transactions.py` | 三元组 `prepare` / `record` / receipt | 不判质量（校验委托给 `validators`） |
 | `validators.py` | 校验器注册表 `(name, severity, check_fn)`；产出 `fail[]` / `warn[]` | 不修改产物（"gate reports, author writes"） |
 | `recovery.py` | 有界恢复状态机（磁盘计数） | 不猜该改什么，只决定"再试 / 降级 / 终止" |
@@ -223,7 +224,7 @@ run_dir/
 1. `request.json` 存在，且 `request_id` 与 result 中**完全一致**。
 2. `stage` 与 `next` 刚发出的步骤一致（防止"用旧步骤的授权写新阶段"）。
 3. `inputs[]` 的 sha256 全部仍等于 prepare 时的值（上游未变）。
-4. artifact 的键 ⊆ `expected_outputs`，且路径归一化后仍在 run-dir 内。
+4. artifact 的键 ⊆ `expected_outputs`，且路径归一化后仍在 run-dir 内；产物内容结构合法（`outline.json` 必须可被 `outline_from_dict` 解析、`section.id` 仅含 `[A-Za-z0-9_-]`；`artifacts` 与 `result.parts` 合并后不得为空 → `empty_artifacts` / `invalid_outline`）。
 5. 目标文件若已存在，其 sha256 必须等于本次要发布的内容之一——不等即视为**并发覆盖**，拒绝；
    相等即幂等重放，直接返回成功（不重写文件、不重复记 receipt）。
 
@@ -250,8 +251,10 @@ run_dir/
 ### 状态机
 
 ```
-in_progress → user_gate | completed | completed_degraded | failed | abandoned
+active → completed_degraded | failed | abandoned
 ```
+
+正常走完全部阶段时 status 保持 active，由 next「全部阶段满足」判定 done。
 
 降级要求（全部成立才算合规降级）：
 
@@ -318,8 +321,8 @@ literature_pipeline(
 ```
 
 - 工具**永不调用 LLM**；`next` 返回的 `LLM_STEP` 由主 agent 自行 spawn 子 agent。
-- 只读三件套：`next` / `status` / `list` **零副作用**（不建目录、不写锁、不落盘）；
-  其余五个 action（`create` / `prepare` / `record` / `run` / `validate`）预期写盘。
+- 只读四件套：`next` / `status` / `list` / `validate` **零副作用**（不建目录、不落盘）；
+  其余四个 action（`create` / `prepare` / `record` / `run`）预期写盘。
 - `status` 复用 `run_store.run_status()`，附加各阶段状态与恢复预算。
 - `list` 列出工作区下全部 run（`run_id` / `topic` / `status` / `updated_at`）。
 

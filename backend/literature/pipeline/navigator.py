@@ -16,6 +16,7 @@ from .phases import (
     stage_satisfied,
     supports_kernel,
 )
+from .recovery import QUALITY_BUDGET
 from .step_models import (
     Finding,
     Step,
@@ -93,7 +94,7 @@ def _build_llm_step(stage: str, phase, findings: Tuple[Finding, ...],
         output_path=f"provenance/{stage}/result.json",
         routing_signal=stage,
         needs_work=findings,
-        recovery_budget=2,
+        recovery_budget=QUALITY_BUDGET,
         recovery_used=_as_int(stage_recovery.get("used", 0)),
     )
 
@@ -109,7 +110,7 @@ def _build_user_step(stage: str, phase, findings: Tuple[Finding, ...],
         question_spec={"type": "confirm_scope", "topic_key": "topic"},
         answer_path=SCOPE_FILE,
         needs_work=findings,
-        recovery_budget=2,
+        recovery_budget=QUALITY_BUDGET,
         recovery_used=_as_int(stage_recovery.get("used", 0)),
     )
 
@@ -124,13 +125,13 @@ def _build_command_step(stage: str, phase, findings: Tuple[Finding, ...],
         title=phase.title,
         command={"action": "run", "stage": stage},
         needs_work=findings,
-        recovery_budget=2,
+        recovery_budget=QUALITY_BUDGET,
         recovery_used=_as_int(stage_recovery.get("used", 0)),
     )
 
 
 def next_step(  # noqa: PLR0911 — 各终止态与各阶段类型各自早退，语义互斥
-    run_dir: Path, query: Optional[str] = None
+    run_dir: Path
 ) -> Step:
     """返回第一个未满足阶段对应的恰好一步。
 

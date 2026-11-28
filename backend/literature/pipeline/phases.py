@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from backend.literature.pipeline_models import outline_from_dict
+from backend.literature.pipeline_models import outline_from_dict, validate_section_id
 from backend.literature.run_store import (
     list_evidence,
     load_run,
@@ -39,10 +39,6 @@ EXPORT_ARTIFACTS: Tuple[str, ...] = (
     "export/final.md",
     "export/references.json",
     "export/papers.bib",
-)
-
-SECTION_ID_RE_CHARS = set(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 )
 
 # ── PhaseSpec ────────────────────────────────────────────────
@@ -265,13 +261,6 @@ def outline_sections(run_dir: Path) -> Tuple[str, ...]:
         return tuple(s.id for s in outline_from_dict(raw).sections)
     except ValueError:
         return ()
-
-
-def validate_section_id(section_id: str) -> bool:
-    """section.id 只能含 [A-Za-z0-9_-]，空字符串不合法。"""
-    if not section_id:
-        return False
-    return all(c in SECTION_ID_RE_CHARS for c in section_id)
 
 
 def stage_satisfied(run_dir: Path, stage: str) -> bool:

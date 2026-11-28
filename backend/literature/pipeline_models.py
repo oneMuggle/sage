@@ -127,6 +127,18 @@ class Outline:
         }
 
 
+SECTION_ID_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+)
+
+
+def validate_section_id(section_id: str) -> bool:
+    """section.id 只能含 [A-Za-z0-9_-]，空字符串不合法。"""
+    if not section_id:
+        return False
+    return all(c in SECTION_ID_CHARS for c in section_id)
+
+
 def outline_from_dict(raw: Dict[str, Any]) -> Outline:
     if not isinstance(raw, dict):
         raise ValueError("outline 必须是对象")
@@ -139,6 +151,10 @@ def outline_from_dict(raw: Dict[str, Any]) -> Outline:
         if not isinstance(item, dict):
             raise ValueError("outline.sections 元素必须是对象")
         section_id = _require_str(item.get("id"), "section.id")
+        if not validate_section_id(section_id):
+            raise ValueError(
+                f"section.id 只能含 [A-Za-z0-9_-]（防路径注入）: {section_id!r}"
+            )
         if section_id in seen:
             raise ValueError(f"section.id 重复: {section_id}")
         seen.add(section_id)
