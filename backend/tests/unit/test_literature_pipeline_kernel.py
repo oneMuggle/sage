@@ -644,3 +644,50 @@ def test_run_validators_runs_phase_validators(tmp_path: Path) -> None:
     rd = _make_run(tmp_path)
     report = run_validators(rd, "search")
     assert "metadata_not_tampered" in report.passed
+
+
+# ── Step 6: recovery ────────────────────────────────────────
+
+from backend.literature.pipeline.recovery import (
+    QUALITY_BUDGET,
+    clear_findings,
+    mark_degraded,
+    note_quality_failure,
+    quality_failures,
+    write_findings,
+)
+
+
+def test_quality_budget_is_two() -> None:
+    assert QUALITY_BUDGET == 2
+
+
+def test_note_quality_failure_increments_and_exhausts(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    assert quality_failures(rd, "search") == 0
+    used1, exhausted1 = note_quality_failure(rd, "search")
+    assert used1 == 1
+    assert exhausted1 is False
+    used2, exhausted2 = note_quality_failure(rd, "search")
+    assert used2 == 2
+    assert exhausted2 is True
+
+
+def test_write_and_clear_findings(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_findings(rd, "search", (Finding(code="x", message="y"),))
+    p = rd / "provenance" / "search" / "findings.json"
+    assert p.is_file()
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    assert len(raw["findings"]) == 1
+    clear_findings(rd, "search")
+    raw2 = json.loads(p.read_text(encoding="utf-8"))
+    assert raw2["findings"] == []
+
+
+def test_mark_degraded_sets_meta_status(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    mark_degraded(rd, "search", ())
+    meta = json.loads((rd / "meta.json").read_text(encoding="utf-8"))
+    assert meta["status"] == "completed_degraded"
+    assert (rd / "provenance" / "degraded.json").is_file()
