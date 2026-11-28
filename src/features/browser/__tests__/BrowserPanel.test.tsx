@@ -203,6 +203,7 @@ describe('BrowserPanel', () => {
     installElectronApi(panel);
     const { unmount } = renderPanel();
     await waitFor(() => expect(panel.show).toHaveBeenCalledTimes(1));
+    expect(panel.show).toHaveBeenCalledWith(undefined);
     await waitFor(() => expect(panel.setBounds).toHaveBeenCalled());
     expect((panel.setBounds.mock.calls[0] as unknown[])[0]).toMatchObject({
       x: 0,
@@ -211,6 +212,24 @@ describe('BrowserPanel', () => {
       height: 0,
     });
     unmount();
+    expect(panel.hide).toHaveBeenCalled();
+  });
+
+  it('passes the conversation id to show so the panel lands in the conversation partition', async () => {
+    installElectronApi(panel);
+    const { rerender } = render(
+      <I18nProvider>
+        <BrowserPanel toolCalls={[]} sessionId="conv-20261128-aaaa" />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(panel.show).toHaveBeenCalledWith('conv-20261128-aaaa'));
+
+    rerender(
+      <I18nProvider>
+        <BrowserPanel toolCalls={[]} sessionId="conv-20261128-bbbb" />
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(panel.show).toHaveBeenCalledWith('conv-20261128-bbbb'));
     expect(panel.hide).toHaveBeenCalled();
   });
 
