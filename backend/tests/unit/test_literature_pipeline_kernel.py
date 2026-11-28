@@ -560,3 +560,87 @@ def test_read_request_returns_written_request(tmp_path: Path) -> None:
     loaded = read_request(rd, "search")
     assert loaded is not None
     assert loaded.request_id == req.request_id
+
+
+# ── Step 5: validators ──────────────────────────────────────
+
+from backend.literature.pipeline.validators import (
+    VALIDATORS,
+    run_validators,
+)
+
+
+def test_validators_registry_has_8_entries() -> None:
+    assert len(VALIDATORS) == 8
+    assert VALIDATORS["citation_keys_resolve"].severity == "fail"
+    assert VALIDATORS["evidence_coverage"].severity == "warn"
+
+
+def test_citation_keys_resolve_passes_when_no_draft(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    ok, findings = VALIDATORS["citation_keys_resolve"].check(rd)
+    assert ok is True
+    assert findings == ()
+
+
+def test_citation_keys_resolve_fails_on_missing_key(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    from backend.literature.run_store import load_run, record_papers, save_draft
+    record_papers(load_run(rd), [{"paper_key": "p1", "title": "t", "authors": ["a"]}])
+    save_draft(load_run(rd), "正文 [cite:p1, p_missing] 结束")
+    ok, findings = VALIDATORS["citation_keys_resolve"].check(rd)
+    assert ok is False
+    assert any("p_missing" in f.message for f in findings)
+
+
+def test_claims_verdicts_clean_passes_on_good_claims(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    from backend.literature.run_store import append_jsonl
+    append_jsonl(rd / "claims.jsonl", [
+        {"claim_id": "c1", "section": "s", "text": "t",
+         "citation_keys": ["p1"], "verdict": "supported"},
+    ])
+    ok, _ = VALIDATORS["claims_verdicts_clean"].check(rd)
+    assert ok is True
+
+
+def test_claims_verdicts_clean_fails_on_unsupported(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    from backend.literature.run_store import append_jsonl
+    append_jsonl(rd / "claims.jsonl", [
+        {"claim_id": "c1", "section": "s", "text": "t",
+         "citation_keys": [], "verdict": "unsupported"},
+    ])
+    ok, findings = VALIDATORS["claims_verdicts_clean"].check(rd)
+    assert ok is False
+
+
+def test_metadata_not_tampered_passes_without_receipt(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    from backend.literature.run_store import load_run, record_papers
+    record_papers(load_run(rd), [{"paper_key": "p1", "title": "t", "authors": ["a"]}])
+    ok, _ = VALIDATORS["metadata_not_tampered"].check(rd)
+    assert ok is True
+
+
+def test_outline_covers_draft_passes_when_no_outline(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    ok, _ = VALIDATORS["outline_covers_draft"].check(rd)
+    assert ok is True
+
+
+def test_outline_covers_draft_fails_when_section_missing(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "outline.json", {
+        "title": "t",
+        "sections": [{"id": "intro", "title": "引言"}],
+    })
+    ok, findings = VALIDATORS["outline_covers_draft"].check(rd)
+    assert ok is False
+    assert any("intro" in f.message for f in findings)
+
+
+def test_run_validators_runs_phase_validators(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    report = run_validators(rd, "search")
+    assert "metadata_not_tampered" in report.passed
