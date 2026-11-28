@@ -1,0 +1,154 @@
+# ruff: noqa: UP006, UP007, UP035, UP045
+"""只读导航器 — 回答「下一步做什么」。
+
+不写盘、不调 gates、不调校验器。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional, Tuple
+
+from backend.literature.run_store import load_run, read_json
+
+from .phases import (
+    SCOPE_FILE,
+    phases_for,
+    stage_satisfied,
+    supports_kernel,
+)
+from .step_models import (
+    Finding,
+    Step,
+    StepKind,
+    TerminalState,
+)
+
+_TERMINAL_STATUSES = frozenset({
+    "completed", "completed_degraded", "failed", "abandoned",
+})
+
+_TERMINAL_KIND_MAP = {
+    "completed": TerminalState.DONE,
+    "completed_degraded": TerminalState.COMPLETED_DEGRADED,
+    "failed": TerminalState.FAILED,
+    "abandoned": TerminalState.DO_NOT_GENERATE,
+}
+
+
+def _read_findings(run_dir: Path, stage: str) -> Tuple[Finding, ...]:
+    """读 provenance/<stage>/findings.json；缺失或无效返回 ()。"""
+    path = Path(run_dir) / "provenance" / stage / "findings.json"
+    raw = read_json(path)
+    if not isinstance(raw, dict):
+        return ()
+    items = raw.get("findings") or []
+    if not isinstance(items, list):
+        return ()
+    return tuple(Finding.from_dict(f) for f in items if isinstance(f, dict))
+
+
+def _recovery_counters(run_dir: Path) -> dict:
+    """读 provenance/_recovery.json；缺失返回空 dict。"""
+    raw = read_json(Path(run_dir) / "provenance" / "_recovery.json")
+    if not isinstance(raw, dict):
+        return {}
+    return raw.get("stages", {}) or {}
+
+
+def _build_llm_step(stage: str, phase, findings: Tuple[Finding, ...],
+                     recovery: dict) -> Step:
+    stage_recovery = recovery.get(stage, {})
+    return Step(
+        step_id=stage,
+        kind=StepKind.LLM_STEP,
+        stage=stage,
+        title=phase.title,
+        prompt_path=f"provenance/{stage}/prompt.md",
+        input_paths=phase.inputs,
+        output_path=f"provenance/{stage}/result.json",
+        routing_signal=stage,
+        needs_work=findings,
+        recovery_budget=2,
+        recovery_used=int(stage_recovery.get("used", 0)),
+    )
+
+
+def _build_user_step(stage: str, phase, findings: Tuple[Finding, ...],
+                      recovery: dict) -> Step:
+    stage_recovery = recovery.get(stage, {})
+    return Step(
+        step_id=stage,
+        kind=StepKind.USER_STEP,
+        stage=stage,
+        title=phase.title,
+        question_spec={"type": "confirm_scope", "topic_key": "topic"},
+        answer_path=SCOPE_FILE,
+        needs_work=findings,
+        recovery_budget=2,
+        recovery_used=int(stage_recovery.get("used", 0)),
+    )
+
+
+def _build_command_step(stage: str, phase, findings: Tuple[Finding, ...],
+                         recovery: dict) -> Step:
+    stage_recovery = recovery.get(stage, {})
+    return Step(
+        step_id=stage,
+        kind=StepKind.COMMAND,
+        stage=stage,
+        title=phase.title,
+        command={"action": "run", "stage": stage},
+        needs_work=findings,
+        recovery_budget=2,
+        recovery_used=int(stage_recovery.get("used", 0)),
+    )
+
+
+def next_step(run_dir: Path, query: Optional[str] = None) -> Step:
+    """返回第一个未满足阶段对应的恰好一步。
+
+    只读、幂等、不写任何文件。
+    """
+    rd = Path(run_dir)
+
+    # 1. 不支持内核 → TERMINAL legacy_unsupported
+    if not supports_kernel(rd):
+        return Step(
+            step_id="terminal",
+            kind=StepKind.TERMINAL,
+            stage="__terminal__",
+            title="旧运行目录，本内核不接管",
+            terminal_state=TerminalState.LEGACY_UNSUPPORTED,
+        )
+
+    # 2. 已完成/降级/失败/放弃 → TERMINAL
+    run = load_run(rd)
+    if run.status in _TERMINAL_STATUSES:
+        return Step(
+            step_id="terminal",
+            kind=StepKind.TERMINAL,
+            stage="__terminal__",
+            title=f"流水线已 {run.status}",
+            terminal_state=_TERMINAL_KIND_MAP[run.status],
+        )
+
+    # 3. 逐阶段找第一个未满足的
+    recovery = _recovery_counters(rd)
+    for phase in phases_for(rd):
+        if stage_satisfied(rd, phase.stage):
+            continue
+        findings = _read_findings(rd, phase.stage)
+        if phase.kind == StepKind.LLM_STEP:
+            return _build_llm_step(phase.stage, phase, findings, recovery)
+        if phase.kind == StepKind.USER_STEP:
+            return _build_user_step(phase.stage, phase, findings, recovery)
+        return _build_command_step(phase.stage, phase, findings, recovery)
+
+    # 4. 全部满足 → TERMINAL done
+    return Step(
+        step_id="terminal",
+        kind=StepKind.TERMINAL,
+        stage="__terminal__",
+        title="流水线完成",
+        terminal_state=TerminalState.DONE,
+    )

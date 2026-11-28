@@ -152,6 +152,7 @@ def test_pipeline_error_carries_code_and_findings() -> None:
 from backend.literature.pipeline import phases as _phases_mod
 from backend.literature.pipeline.phases import (
     CONTRACT_VERSION,
+    SCOPE_FILE,
     find_phase,
     outline_sections,
     phases_for,
@@ -300,3 +301,113 @@ def test_find_phase_raises_for_unknown(tmp_path: Path) -> None:
     rd = _make_run(tmp_path)
     with pytest.raises(PipelineError, match="unknown_stage"):
         find_phase(rd, "nonexistent")
+
+
+# ── Step 3: navigator ──────────────────────────────────────
+
+import ast
+
+
+def test_navigator_does_not_import_forbidden_modules() -> None:
+    """navigator 只读，禁止导入有副作用的模块。"""
+    src = Path("backend/literature/pipeline/navigator.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    forbidden = {
+        "backend.literature.gates",
+        "backend.literature.verify",
+        "backend.literature.rubric",
+        "backend.literature.ledger",
+        "backend.literature.export",
+        "backend.literature.pipeline.transactions",
+        "backend.literature.pipeline.validators",
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name not in forbidden, (
+                    f"navigator 不应导入 {alias.name}"
+                )
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.module
+            and node.module in forbidden
+        ):
+            raise AssertionError(f"navigator 不应导入 {node.module}")
+
+
+def test_next_step_legacy_unsupported(tmp_path: Path) -> None:
+    rd = tmp_path / "legacy"
+    rd.mkdir()
+    write_json(rd / "meta.json", {
+        "run_id": "x", "topic": "t", "site_id": "s",
+        "created_at": "now", "status": "active",
+    })
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert step.kind == StepKind.TERMINAL
+    assert step.terminal_state == TerminalState.LEGACY_UNSUPPORTED
+
+
+def test_next_step_first_unsatisfied_is_scope(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert step.kind == StepKind.USER_STEP
+    assert step.stage == "scope_confirm"
+    assert step.answer_path == SCOPE_FILE
+
+
+def test_next_step_advances_after_scope(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert step.kind == StepKind.LLM_STEP
+    assert step.stage == "search"
+    assert step.output_path == "provenance/search/result.json"
+
+
+def test_next_step_idempotent_does_not_change_mtimes(tmp_path: Path) -> None:
+    """两次 next_step 后所有文件 mtime 不变。"""
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    from backend.literature.pipeline.navigator import next_step
+
+    def _mtimes():
+        result = {}
+        for p in rd.rglob("*"):
+            if p.is_file():
+                result[str(p)] = p.stat().st_mtime_ns
+        return result
+
+    before = _mtimes()
+    next_step(rd)
+    after_first = _mtimes()
+    next_step(rd)
+    after_second = _mtimes()
+    assert before == after_first == after_second
+
+
+def test_next_step_completed_returns_terminal(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    meta = json.loads((rd / "meta.json").read_text(encoding="utf-8"))
+    meta["status"] = "completed"
+    write_json(rd / "meta.json", meta)
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert step.kind == StepKind.TERMINAL
+    assert step.terminal_state == TerminalState.DONE
+
+
+def test_next_step_surfaces_findings(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    findings_dir = rd / "provenance" / "search"
+    findings_dir.mkdir(parents=True)
+    write_json(findings_dir / "findings.json", {
+        "findings": [{"code": "stale", "message": "旧输入"}],
+    })
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert len(step.needs_work) == 1
+    assert step.needs_work[0].code == "stale"
