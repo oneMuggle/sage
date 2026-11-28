@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Tuple
 
 from backend.literature.run_store import read_json, write_json
 
-from .step_models import Finding, PipelineError
+from .step_models import Finding, PipelineError, read_json_safe
 
 QUALITY_BUDGET = 2
 
@@ -41,14 +41,6 @@ def has_degraded_banner(text: str) -> bool:
 
 def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()  # noqa: UP017 — datetime.timezone.utc for Py3.8/3.10 compat
-
-
-def _read_json_safe(path: Path, default: Any = None) -> Any:
-    """读 JSON；文件缺失或语法损坏时返回 default，绝不抛异常。"""
-    try:
-        return read_json(path, default=default)
-    except (ValueError, OSError):
-        return default
 
 
 def _read_meta_strict(rd: Path) -> Dict[str, Any]:
@@ -84,7 +76,7 @@ def load_state(run_dir: Path) -> Dict[str, Any]:
     会被保留，其余顶层键在回写时丢弃。``stages`` 及其成员必须是 dict，否则按缺省
     处理（不抛异常）。
     """
-    raw = _read_json_safe(_state_path(run_dir), default={}) or {}
+    raw = read_json_safe(_state_path(run_dir), default={}) or {}
     if not isinstance(raw, dict):
         raw = {}
     stages = raw.get("stages")
@@ -163,12 +155,12 @@ def assert_degraded_complete(
     """
     rd = Path(run_dir)
     missing: List[str] = []
-    meta = _read_json_safe(rd / "meta.json", default={}) or {}
+    meta = read_json_safe(rd / "meta.json", default={}) or {}
     if not isinstance(meta, dict):
         meta = {}
     if meta.get("status") != "completed_degraded":
         missing.append("meta.status != completed_degraded")
-    vg = _read_json_safe(rd / "verification.json", default={}) or {}
+    vg = read_json_safe(rd / "verification.json", default={}) or {}
     if not isinstance(vg, dict):
         vg = {}
     if vg.get("ok") is not False:
@@ -188,7 +180,7 @@ def assert_degraded_complete(
             missing.append("verification_report.md 缺降级横幅")
     else:
         missing.append("export/verification_report.md missing")
-    refs = _read_json_safe(rd / "export" / "references.json", default={}) or {}
+    refs = read_json_safe(rd / "export" / "references.json", default={}) or {}
     if not isinstance(refs, dict):
         refs = {}
     if refs.get("degraded") is not True:

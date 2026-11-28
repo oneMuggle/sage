@@ -18,6 +18,8 @@ from backend.literature.pipeline.step_models import (
     StepKind,
     TerminalState,
     canonical_json,
+    read_json_safe,
+    read_jsonl_safe,
     sha256_file,
     sha256_text,
 )
@@ -1304,7 +1306,6 @@ def test_note_quality_failure_drops_unknown_top_level_keys(tmp_path: Path) -> No
 # ── Task 5x：损坏产物不得击穿导航器与阶段判定 ─────────────────
 
 from backend.literature.pipeline.navigator import next_step
-from backend.literature.pipeline.step_models import read_json_safe, read_jsonl_safe
 
 
 def _write_corrupt_json(path: Path) -> None:
@@ -1475,6 +1476,19 @@ def test_next_step_treats_corrupt_recovery_json_as_zero_used(tmp_path: Path) -> 
     rd = _make_run(tmp_path)
     write_json(rd / SCOPE_FILE, {"answer": "聚焦 X"})
     _write_corrupt_json(rd / "provenance" / "_recovery.json")
+    step = next_step(rd)
+    assert step.kind == StepKind.LLM_STEP
+    assert step.stage == "search"
+    assert step.recovery_used == 0
+
+
+def test_next_step_survives_non_dict_recovery_stage(tmp_path: Path) -> None:
+    """_recovery.json 的 stage 项不是 dict → 丢弃该项，恢复计数回落 0。"""
+    rd = _make_run(tmp_path)
+    write_json(rd / SCOPE_FILE, {"answer": "聚焦 X"})
+    prov = rd / "provenance"
+    prov.mkdir(parents=True, exist_ok=True)
+    write_json(prov / "_recovery.json", {"stages": {"search": 123}})
     step = next_step(rd)
     assert step.kind == StepKind.LLM_STEP
     assert step.stage == "search"

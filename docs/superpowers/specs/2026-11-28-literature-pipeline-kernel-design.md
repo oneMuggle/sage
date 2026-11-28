@@ -51,7 +51,7 @@ ResearchStudio 的 IdeaSpark 用 **`run.py next --dir $RUN_DIR`** 解决了同�
 - 不放宽 `execute_code` 的 `-I` 隔离语义，不把 `backend` 装进 site-packages。
 - 不改既有 run-dir 契约文件（只新增 `provenance/`、`run.lock`、`meta.contract_version`）。
 - 不改 `gates.py` / `rubric.py` 的判定逻辑，只做包装与编排。
-- 不接管旧 run（无 `contract_version` 的目录 → `TERMINAL(legacy_unsupported)`）。
+- 不接管无契约目录（无 `contract_version` 或元数据不可读的目录 → `TERMINAL(legacy_unsupported)`）。
 - 不做 UI、不做多源检索增强、不做选题生成、不做衍生物料（分属 P1–P3）。
 
 ## 增强路线与推荐
@@ -76,7 +76,7 @@ ResearchStudio 的 IdeaSpark 用 **`run.py next --dir $RUN_DIR`** 解决了同�
 | 首条落地路径 | 迁移先行 —— 现有 `literature-research` 流水线作为第一个消费者 |
 | 桥接层形态 | 一等工具：`ToolBundle("literature")` → `literature_pipeline`（in-process，非 RPC 嵌套） |
 | 用户确认步骤 | 纳入导航器（`USER_STEP`），重启后仍可恢复 |
-| 旧 run | 不接管；`next` 遇无 `contract_version` 的目录返回 `TERMINAL(legacy_unsupported)` |
+| 旧 run | 不接管；`next` 遇无 `contract_version` 或元数据不可读的目录返回 `TERMINAL(legacy_unsupported)` |
 | LLM 步骤执行 | 子 agent：主 agent 只传文件路径，子 agent 读写磁盘并回 ≤250 字 |
 
 ---
@@ -347,7 +347,7 @@ literature_pipeline(
 |---|---|
 | **Python 3.8**（`release/win7`） | 纯 dataclass；无 `match`；运行期联合类型用 `Optional`/`from __future__ import annotations` |
 | **架构棘轮** | 新文件进入 `architecture-baseline.json`；数字**按分支实测**，不得跨分支复制 |
-| **旧 run** | `meta.json` 无 `contract_version` → `TERMINAL(legacy_unsupported)`；旧 run 仍可用现有 CLI / 导出读取 |
+| **无契约目录** | `meta.json` 无 `contract_version` 或不可读 → `TERMINAL(legacy_unsupported)`；旧 run 仍可用现有 CLI / 导出读取 |
 | **`gates.py` 有副作用** | `run_gates()` 会写 `verification.json` —— 因此 `validate` 必须传播为 WRITE 能力，且 `next` 绝不调用它 |
 | **Windows 路径** | 产物路径统一 `PurePosixPath` 归一化后比对，落盘再转原生路径 |
 | **大产物** | 单文件超过 256 KB 时建议 `result.parts/NN.json`；`record` 按文件名序合并 |
@@ -402,7 +402,7 @@ M5 是硬验收：任何"用 bash 跑 `python -m backend.literature.cli` 补一�
 | ResearchStudio | Sage（本设计） |
 |---|---|
 | `run.py next --dir` | `literature_pipeline(action="next")` |
-| `run_contract.json` 拒绝无契约目录 | `meta.contract_version` 缺失 → `legacy_unsupported` |
+| `run_contract.json` 拒绝无契约目录 | `meta.contract_version` 缺失或不可读 → `legacy_unsupported` |
 | `.quality/<stage>/request.json` | `provenance/<stage>/request.json` |
 | `result.json` 信封（request_id + artifacts） | 同形 |
 | `quality_record` 发布 + receipt | `transactions.record` |

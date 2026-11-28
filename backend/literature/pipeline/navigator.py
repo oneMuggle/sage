@@ -64,7 +64,8 @@ def _recovery_counters(run_dir: Path) -> dict:
     stages = raw.get("stages", {})
     if not isinstance(stages, dict):
         return {}
-    return stages
+    # 每个 stage 项也必须是 dict：否则 stage_recovery.get("used", 0) 会抛 AttributeError。
+    return {k: v for k, v in stages.items() if isinstance(v, dict)}
 
 
 def _build_llm_step(stage: str, phase, findings: Tuple[Finding, ...],
@@ -131,7 +132,7 @@ def next_step(  # noqa: PLR0911 — 各终止态与各阶段类型各自早退�
             step_id="terminal",
             kind=StepKind.TERMINAL,
             stage="__terminal__",
-            title="旧运行目录，本内核不接管",
+            title="运行目录不受本内核支持（无 contract_version 或元数据不可读），本内核不接管",
             terminal_state=TerminalState.LEGACY_UNSUPPORTED,
         )
 
