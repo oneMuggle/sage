@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Tuple
 
 import pytest
 
@@ -565,7 +566,9 @@ def test_read_request_returns_written_request(tmp_path: Path) -> None:
 # ── Step 5: validators ──────────────────────────────────────
 
 from backend.literature.pipeline.validators import (
+    MIN_EVIDENCE_COVERAGE,
     VALIDATORS,
+    ValidatorSpec,
     run_validators,
 )
 
@@ -615,10 +618,9 @@ def test_claims_verdicts_clean_fails_on_unsupported(tmp_path: Path) -> None:
     assert ok is False
 
 
-def test_metadata_not_tampered_passes_without_receipt(tmp_path: Path) -> None:
+def test_metadata_not_tampered_passes_without_papers(tmp_path: Path) -> None:
+    """尚未发布过 papers.jsonl → 无可比对基准 → pass（FX-5 分支 1）。"""
     rd = _make_run(tmp_path)
-    from backend.literature.run_store import load_run, record_papers
-    record_papers(load_run(rd), [{"paper_key": "p1", "title": "t", "authors": ["a"]}])
     ok, _ = VALIDATORS["metadata_not_tampered"].check(rd)
     assert ok is True
 
@@ -644,6 +646,290 @@ def test_run_validators_runs_phase_validators(tmp_path: Path) -> None:
     rd = _make_run(tmp_path)
     report = run_validators(rd, "search")
     assert "metadata_not_tampered" in report.passed
+
+
+# ── Task 5 修复轮 1：FX-11 补测试 ───────────────────────────────
+
+
+def _seed_papers(rd: Path, keys: Tuple[str, ...]) -> None:
+    from backend.literature.run_store import load_run, record_papers
+    record_papers(
+        load_run(rd),
+        [{"paper_key": k, "title": f"title-{k}", "authors": ["a"]} for k in keys],
+    )
+
+
+def _seed_evidence(rd: Path, paper_key: str, evidence_id: str = "e1") -> None:
+    from backend.literature.run_store import append_jsonl
+    append_jsonl(rd / "evidence.jsonl", [{
+        "evidence_id": evidence_id,
+        "paper_key": paper_key,
+        "kind": "finding",
+        "text": "证据正文",
+    }])
+
+
+def _seed_draft(rd: Path, text: str) -> None:
+    from backend.literature.run_store import load_run, save_draft
+    save_draft(load_run(rd), text)
+
+
+def _seed_claims(rd: Path, verdicts: Tuple[str, ...]) -> None:
+    from backend.literature.run_store import append_jsonl
+    append_jsonl(rd / "claims.jsonl", [
+        {
+            "claim_id": f"c{idx}",
+            "section": "s",
+            "text": "t",
+            "citation_keys": [],
+            "verdict": verdict,
+        }
+        for idx, verdict in enumerate(verdicts, start=1)
+    ])
+
+
+def _write_receipt(rd: Path, stage: str, receipt: dict) -> None:
+    write_json(rd / "provenance" / stage / "receipt.json", receipt)
+
+
+# ── evidence_keys_resolve ────────────────────────────────────
+
+
+def test_evidence_keys_resolve_passes_when_evidence_points_to_known_paper(
+    tmp_path: Path,
+) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    _seed_evidence(rd, "p1")
+    report = run_validators(rd, "evidence")
+    assert "evidence_keys_resolve" in report.passed
+    assert "evidence_keys_resolve" not in report.failed
+
+
+def test_evidence_keys_resolve_fails_when_evidence_points_to_unknown_paper(
+    tmp_path: Path,
+) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    _seed_evidence(rd, "p_ghost")
+    report = run_validators(rd, "evidence")
+    assert "evidence_keys_resolve" in report.failed
+    assert any(f.code == "evidence_keys_resolve" for f in report.findings)
+
+
+# ── evidence_coverage ────────────────────────────────────────
+
+
+def test_evidence_coverage_passes_at_threshold(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1", "p2"))
+    _seed_evidence(rd, "p1")
+    _seed_draft(rd, "正文 [cite:p1] 与 [cite:p2] 结束")
+    report = run_validators(rd, "gates")
+    assert "evidence_coverage" in report.passed
+    assert "evidence_coverage" not in report.warned
+
+
+def test_evidence_coverage_warns_below_threshold(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1", "p2", "p3"))
+    _seed_evidence(rd, "p1")
+    _seed_draft(rd, "正文 [cite:p1] [cite:p2] [cite:p3] 结束")
+    report = run_validators(rd, "gates")
+    assert "evidence_coverage" in report.warned
+    assert any(f.code == "evidence_coverage" for f in report.findings)
+
+
+def test_min_evidence_coverage_constant_is_half() -> None:
+    assert MIN_EVIDENCE_COVERAGE == 0.5
+
+
+# ── reference_style ──────────────────────────────────────────
+
+
+def test_reference_style_passes_when_all_citations_resolve(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1", "p2"))
+    _seed_draft(rd, "正文 [cite:p1] [cite:p2] 结束")
+    report = run_validators(rd, "assemble")
+    assert "reference_style" in report.passed
+    assert "reference_style" not in report.warned
+
+
+def test_reference_style_warns_on_partially_unresolvable_citations(
+    tmp_path: Path,
+) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    _seed_draft(rd, "正文 [cite:p1] [cite:p_ghost] 结束")
+    report = run_validators(rd, "assemble")
+    assert "reference_style" in report.warned
+    assert any(f.code == "reference_style" for f in report.findings)
+
+
+# ── claim_flagged ────────────────────────────────────────────
+
+
+def test_claim_flagged_passes_without_flagged_claims(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _seed_claims(rd, ("supported", "supported"))
+    report = run_validators(rd, "gates")
+    assert "claim_flagged" in report.passed
+    assert "claim_flagged" not in report.warned
+
+
+def test_claim_flagged_warns_on_flagged_claim(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _seed_claims(rd, ("supported", "flagged"))
+    report = run_validators(rd, "gates")
+    assert "claim_flagged" in report.warned
+    assert any(f.code == "claim_flagged" for f in report.findings)
+
+
+# ── 崩溃回归（FX-2 / FX-4 / FX-5）────────────────────────────
+
+
+def test_run_validators_survives_malformed_evidence_row(tmp_path: Path) -> None:
+    """evidence.jsonl 缺 kind 字段 → 不抛异常，落 failed + finding。"""
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    from backend.literature.run_store import append_jsonl
+    append_jsonl(rd / "evidence.jsonl", [{
+        "evidence_id": "e1", "paper_key": "p1", "text": "缺 kind",
+    }])
+    report = run_validators(rd, "evidence")
+    assert "evidence_keys_resolve" in report.failed
+    assert any(f.code == "evidence_keys_resolve" for f in report.findings)
+
+
+def test_run_validators_survives_malformed_claims_jsonl(tmp_path: Path) -> None:
+    """claims.jsonl 含非法 JSON 行 → 不抛异常，返回 report。"""
+    rd = _make_run(tmp_path)
+    (rd / "claims.jsonl").write_text("{不是合法 JSON\n", encoding="utf-8")
+    report = run_validators(rd, "gates")
+    assert "claims_verdicts_clean" in report.failed
+    assert "claim_flagged" in report.warned
+    assert any(f.code == "claims_verdicts_clean" for f in report.findings)
+
+
+def test_metadata_not_tampered_fails_when_papers_exist_without_provenance(
+    tmp_path: Path,
+) -> None:
+    """papers.jsonl 已存在但找不到发布记录 → 失败闭合（FX-5 分支 2）。"""
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    report = run_validators(rd, "search")
+    assert "metadata_not_tampered" in report.failed
+    assert any(f.code == "metadata_not_tampered" for f in report.findings)
+
+
+# ── FX-6：「最近 receipt」口径 ────────────────────────────────
+
+
+def test_metadata_not_tampered_prefers_latest_recorded_at_over_stage_order(
+    tmp_path: Path,
+) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    sha = sha256_file(rd / "papers.jsonl")
+    assert sha is not None
+    _write_receipt(rd, "aaa", {
+        "recorded_at": "2026-02-01T00:00:00+00:00",
+        "published": [{"path": "papers.jsonl", "sha256": sha}],
+    })
+    _write_receipt(rd, "zzz", {
+        "recorded_at": "2026-01-01T00:00:00+00:00",
+        "published": [{"path": "papers.jsonl", "sha256": "deadbeef"}],
+    })
+    ok, findings = VALIDATORS["metadata_not_tampered"].check(rd)
+    assert ok is True
+    assert findings == ()
+
+
+def test_metadata_not_tampered_falls_back_to_stage_name_without_recorded_at(
+    tmp_path: Path,
+) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    sha = sha256_file(rd / "papers.jsonl")
+    assert sha is not None
+    _write_receipt(rd, "aaa", {
+        "published": [{"path": "papers.jsonl", "sha256": "deadbeef"}],
+    })
+    _write_receipt(rd, "zzz", {
+        "published": [{"path": "papers.jsonl", "sha256": sha}],
+    })
+    ok, _ = VALIDATORS["metadata_not_tampered"].check(rd)
+    assert ok is True
+
+
+def test_metadata_not_tampered_fails_when_sha_mismatch(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    _seed_papers(rd, ("p1",))
+    _write_receipt(rd, "search", {
+        "recorded_at": "2026-01-01T00:00:00+00:00",
+        "published": [{"path": "papers.jsonl", "sha256": "deadbeef"}],
+    })
+    ok, findings = VALIDATORS["metadata_not_tampered"].check(rd)
+    assert ok is False
+    assert any(f.code == "metadata_not_tampered" for f in findings)
+
+
+# ── FX-3：尚未初始化 vs 读取失败 ─────────────────────────────
+
+
+def test_validators_pass_when_run_not_initialized(tmp_path: Path) -> None:
+    """run 目录没有 meta.json → 尚未初始化 → 无可校验对象 → pass。"""
+    rd = tmp_path / "not-initialized"
+    rd.mkdir()
+    report = run_validators(rd, "gates")
+    assert report.failed == ()
+    assert report.warned == ()
+    assert set(report.passed) == {
+        "citation_keys_resolve",
+        "claims_verdicts_clean",
+        "evidence_keys_resolve",
+        "metadata_not_tampered",
+        "reference_style",
+        "evidence_coverage",
+        "claim_flagged",
+    }
+
+
+def test_validators_report_unreadable_when_meta_corrupted(tmp_path: Path) -> None:
+    """meta.json 存在但内容损坏 → 「无法判定」finding，不是静默通过。"""
+    rd = _make_run(tmp_path)
+    (rd / "meta.json").write_text("{坏掉的 JSON", encoding="utf-8")
+    report = run_validators(rd, "gates")
+    assert "citation_keys_resolve" in report.failed
+    assert any(
+        f.code == "citation_keys_resolve" and "无法判定" in f.message
+        for f in report.findings
+    )
+
+
+# ── FX-4：run_validators 兜住单个校验器崩溃 ──────────────────
+
+
+def test_run_validators_contains_crashing_validator(
+    tmp_path: Path, monkeypatch
+) -> None:
+    rd = _make_run(tmp_path)
+
+    def _boom(run_dir: Path):
+        raise RuntimeError("boom")
+
+    monkeypatch.setitem(
+        VALIDATORS,
+        "claim_flagged",
+        ValidatorSpec("claim_flagged", "warn", _boom),
+    )
+    report = run_validators(rd, "gates")
+    assert "claim_flagged" in report.warned
+    assert any(
+        f.code == "claim_flagged" and "校验器执行异常" in f.message
+        for f in report.findings
+    )
 
 
 # ── Step 6: recovery ────────────────────────────────────────
