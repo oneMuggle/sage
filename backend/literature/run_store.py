@@ -101,6 +101,7 @@ def create_run(
         "site_id": site_id.strip(),
         "created_at": _now_iso(),
         "status": "active",
+        "contract_version": 1,
     }
     write_json(run_dir / "meta.json", meta)
     return LiteratureRun(run_id, run_dir, meta["topic"], meta["site_id"], meta["created_at"])
