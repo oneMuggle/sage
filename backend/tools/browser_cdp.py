@@ -1330,6 +1330,9 @@ def _embedded_command(
             "params": params or {},
             "targetId": target_id or "",
             "session": session.browser_id,
+            # P2-2：对话归属贯通到 Electron，用于按对话派生持久分区
+            # （cookie/localStorage 隔离）；空值回落旧共享分区。
+            "conversation": getattr(session, "owner", "") or "",
             "headless": (
                 bool(headless_override)
                 if headless_override is not None
