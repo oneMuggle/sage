@@ -47,12 +47,23 @@ def _read_findings(run_dir: Path, stage: str) -> Tuple[Finding, ...]:
     return tuple(Finding.from_dict(f) for f in items if isinstance(f, dict))
 
 
+def _as_int(value, default: int = 0) -> int:
+    """尽力把 value 转成 int；失败回落 default。"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _recovery_counters(run_dir: Path) -> dict:
-    """读 provenance/_recovery.json；缺失返回空 dict。"""
+    """读 provenance/_recovery.json；缺失或无效返回空 dict。"""
     raw = read_json(Path(run_dir) / "provenance" / "_recovery.json")
     if not isinstance(raw, dict):
         return {}
-    return raw.get("stages", {}) or {}
+    stages = raw.get("stages", {})
+    if not isinstance(stages, dict):
+        return {}
+    return stages
 
 
 def _build_llm_step(stage: str, phase, findings: Tuple[Finding, ...],
@@ -69,7 +80,7 @@ def _build_llm_step(stage: str, phase, findings: Tuple[Finding, ...],
         routing_signal=stage,
         needs_work=findings,
         recovery_budget=2,
-        recovery_used=int(stage_recovery.get("used", 0)),
+        recovery_used=_as_int(stage_recovery.get("used", 0)),
     )
 
 
@@ -85,7 +96,7 @@ def _build_user_step(stage: str, phase, findings: Tuple[Finding, ...],
         answer_path=SCOPE_FILE,
         needs_work=findings,
         recovery_budget=2,
-        recovery_used=int(stage_recovery.get("used", 0)),
+        recovery_used=_as_int(stage_recovery.get("used", 0)),
     )
 
 
@@ -100,7 +111,7 @@ def _build_command_step(stage: str, phase, findings: Tuple[Finding, ...],
         command={"action": "run", "stage": stage},
         needs_work=findings,
         recovery_budget=2,
-        recovery_used=int(stage_recovery.get("used", 0)),
+        recovery_used=_as_int(stage_recovery.get("used", 0)),
     )
 
 

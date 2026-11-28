@@ -160,7 +160,7 @@ from backend.literature.pipeline.phases import (
     supports_kernel,
     validate_section_id,
 )
-from backend.literature.run_store import create_run, write_json
+from backend.literature.run_store import append_jsonl, create_run, write_json
 
 
 def _make_run(tmp_path: Path, topic: str = "test topic") -> Path:
@@ -310,7 +310,11 @@ import ast
 
 def test_navigator_does_not_import_forbidden_modules() -> None:
     """navigator 只读，禁止导入有副作用的模块。"""
-    src = Path("backend/literature/pipeline/navigator.py").read_text(encoding="utf-8")
+    nav_path = (
+        Path(__file__).resolve().parents[2]
+        / "literature" / "pipeline" / "navigator.py"
+    )
+    src = nav_path.read_text(encoding="utf-8")
     tree = ast.parse(src)
     forbidden = {
         "backend.literature.gates",
@@ -321,18 +325,28 @@ def test_navigator_does_not_import_forbidden_modules() -> None:
         "backend.literature.pipeline.transactions",
         "backend.literature.pipeline.validators",
     }
+    forbidden_short = {
+        "gates", "verify", "rubric", "ledger", "export",
+        "transactions", "validators",
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 assert alias.name not in forbidden, (
                     f"navigator 不应导入 {alias.name}"
                 )
-        elif (
-            isinstance(node, ast.ImportFrom)
-            and node.module
-            and node.module in forbidden
-        ):
-            raise AssertionError(f"navigator 不应导入 {node.module}")
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module in forbidden:
+                raise AssertionError(f"navigator 不应导入 {module}")
+            if node.level > 0 and module in forbidden_short:
+                raise AssertionError(f"navigator 不应相对导入 {module}")
+            if module == "backend.literature":
+                for alias in node.names:
+                    if alias.name in forbidden_short:
+                        raise AssertionError(
+                            f"navigator 不应导入 backend.literature.{alias.name}"
+                        )
 
 
 def test_next_step_legacy_unsupported(tmp_path: Path) -> None:
@@ -388,15 +402,26 @@ def test_next_step_idempotent_does_not_change_mtimes(tmp_path: Path) -> None:
     assert before == after_first == after_second
 
 
-def test_next_step_completed_returns_terminal(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("completed", TerminalState.DONE),
+        ("completed_degraded", TerminalState.COMPLETED_DEGRADED),
+        ("failed", TerminalState.FAILED),
+        ("abandoned", TerminalState.DO_NOT_GENERATE),
+    ],
+)
+def test_next_step_terminal_statuses(
+    tmp_path: Path, status: str, expected: str
+) -> None:
     rd = _make_run(tmp_path)
     meta = json.loads((rd / "meta.json").read_text(encoding="utf-8"))
-    meta["status"] = "completed"
+    meta["status"] = status
     write_json(rd / "meta.json", meta)
     from backend.literature.pipeline.navigator import next_step
     step = next_step(rd)
     assert step.kind == StepKind.TERMINAL
-    assert step.terminal_state == TerminalState.DONE
+    assert step.terminal_state == expected
 
 
 def test_next_step_surfaces_findings(tmp_path: Path) -> None:
@@ -411,3 +436,36 @@ def test_next_step_surfaces_findings(tmp_path: Path) -> None:
     step = next_step(rd)
     assert len(step.needs_work) == 1
     assert step.needs_work[0].code == "stale"
+
+
+def test_next_step_all_satisfied_returns_done(tmp_path: Path) -> None:
+    rd = _make_run(tmp_path)
+    write_json(rd / "scope.json", {"answer": "聚焦 X"})
+    append_jsonl(rd / "query_log.jsonl", [{"q": "x"}])
+    append_jsonl(rd / "papers.jsonl", [
+        {"paper_key": "p1", "title": "t1", "authors": ["a"]},
+        {"paper_key": "p2", "title": "t2", "authors": ["b"]},
+    ])
+    append_jsonl(rd / "evidence.jsonl", [
+        {"evidence_id": "e1", "paper_key": "p1", "kind": "finding", "text": "x"},
+        {"evidence_id": "e2", "paper_key": "p1", "kind": "finding", "text": "y"},
+        {"evidence_id": "e3", "paper_key": "p2", "kind": "quote", "text": "z"},
+    ])
+    write_json(rd / "outline.json", {
+        "title": "t",
+        "sections": [{"id": "intro", "title": "引言"}],
+    })
+    draft_sec = rd / "draft_sections" / "intro.md"
+    draft_sec.parent.mkdir(parents=True, exist_ok=True)
+    draft_sec.write_text("## 引言\n\n内容", encoding="utf-8")
+    (rd / "draft.md").write_text("# 全文", encoding="utf-8")
+    for art in _phases_mod.GATE_ARTIFACTS:
+        (rd / art).parent.mkdir(parents=True, exist_ok=True)
+        (rd / art).write_text("{}", encoding="utf-8")
+    for art in _phases_mod.EXPORT_ARTIFACTS:
+        (rd / art).parent.mkdir(parents=True, exist_ok=True)
+        (rd / art).write_text("{}", encoding="utf-8")
+    from backend.literature.pipeline.navigator import next_step
+    step = next_step(rd)
+    assert step.kind == StepKind.TERMINAL
+    assert step.terminal_state == TerminalState.DONE
