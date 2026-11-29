@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from backend.api import presentation_routes as routes
 from backend.main import app
-from backend.services.ppt_master_adapter import PptMasterEnvError
+from backend.services.ppt_master_adapter import MotionOptions, PptMasterEnvError
 from backend.services.presentation_service import PresentationInputError, RenderResult
 from backend.services.presentation_template_registry import TemplateEntry
 
@@ -44,7 +44,7 @@ class FakeService:
         self._result = result or RenderResult(success=True, quality_passed=True)
         self._render_error = render_error
         self._env_error = env_error
-        self.render_svgs_calls: list[tuple[list[str], Path, list[Path]]] = []
+        self.render_svgs_calls: list[tuple[list[str], Path, list[Path], object]] = []
         self.render_project_calls: list[tuple[Path, Path, list[Path]]] = []
 
     def check_environment(self) -> dict:
@@ -52,11 +52,13 @@ class FakeService:
             raise self._env_error
         return {"skill_root": "/fake/skill", "python": "/fake/python"}
 
-    def render_from_svgs(self, svg_slides, output_path: Path, template_roots=()) -> RenderResult:
+    def render_from_svgs(
+        self, svg_slides, output_path: Path, template_roots=(), motion=None
+    ) -> RenderResult:
         if self._render_error is not None:
             raise self._render_error
         self.render_svgs_calls.append(
-            (list(svg_slides), Path(output_path), [Path(r) for r in template_roots])
+            (list(svg_slides), Path(output_path), [Path(r) for r in template_roots], motion)
         )
         return self._result
 
@@ -328,6 +330,97 @@ def test_render_project_passes_resolved_template_roots(client, tmp_path: Path):
     )
     assert resp.status_code == 200
     assert service.render_project_calls[0][2] == [root]
+
+
+# --------------------------------------------------------------------------- #
+# 动效与备注（P3.1）
+# --------------------------------------------------------------------------- #
+def _motion_body(tmp_path: Path, **motion) -> dict:
+    return {
+        "workspace_path": str(tmp_path),
+        "filename": "deck.pptx",
+        "svg_slides": ["<svg>1</svg>", "<svg>2</svg>"],
+        "motion": motion,
+    }
+
+
+def test_render_svgs_without_motion_passes_none(client, tmp_path: Path):
+    service = FakeService()
+    resp = client(service).post(
+        f"{_PREFIX}/render-svgs",
+        json={
+            "workspace_path": str(tmp_path),
+            "filename": "deck.pptx",
+            "svg_slides": ["<svg/>"],
+        },
+    )
+    assert resp.status_code == 200
+    assert service.render_svgs_calls[0][3] is None
+    assert resp.json()["motion_applied"] == {}
+
+
+def test_render_svgs_passes_motion_options(client, tmp_path: Path):
+    service = FakeService()
+    resp = client(service).post(
+        f"{_PREFIX}/render-svgs",
+        json=_motion_body(
+            tmp_path,
+            transition="fade",
+            transition_duration=0.5,
+            auto_advance=3.0,
+            notes=["第 1 页", "第 2 页"],
+        ),
+    )
+    assert resp.status_code == 200
+    motion = service.render_svgs_calls[0][3]
+    assert isinstance(motion, MotionOptions)
+    assert motion.transition == "fade"
+    assert motion.transition_duration == 0.5
+    assert motion.auto_advance == 3.0
+    assert motion.notes == ("第 1 页", "第 2 页")
+
+
+def test_render_svgs_unknown_transition_is_400(client, tmp_path: Path):
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/render-svgs",
+        json=_motion_body(tmp_path, transition="bogus"),
+    )
+    assert resp.status_code == 400
+    assert "转场" in resp.json()["detail"]
+
+
+def test_render_svgs_duration_out_of_range_is_400(client, tmp_path: Path):
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/render-svgs",
+        json=_motion_body(tmp_path, transition_duration=9.0),
+    )
+    assert resp.status_code == 400
+    assert "转场时长" in resp.json()["detail"]
+
+
+def test_render_svgs_notes_length_mismatch_is_400(client, tmp_path: Path):
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/render-svgs",
+        json=_motion_body(tmp_path, notes=["只有一条"]),
+    )
+    assert resp.status_code == 400
+    assert "备注" in resp.json()["detail"]
+
+
+def test_render_svgs_response_includes_motion_applied(client, tmp_path: Path):
+    service = FakeService(
+        result=RenderResult(
+            success=True,
+            quality_passed=True,
+            motion_applied={"transition": "fade", "notes_count": 2},
+        )
+    )
+    resp = client(service).post(
+        f"{_PREFIX}/render-svgs",
+        json=_motion_body(tmp_path, transition="fade", notes=["a", "b"]),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["motion_applied"] == {"transition": "fade", "notes_count": 2}
 
 
 # --------------------------------------------------------------------------- #

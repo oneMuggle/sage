@@ -51,7 +51,7 @@ Phase 1 建立了「SVG → 质量门禁 → 原生可编辑 PPTX」的确定性
 - `transition`：枚举取常用子集（`none / fade / push / wipe / split / morph / cut / zoom`），服务端白名单校验，非法值 400。
 - `transition_duration`：0.1–3.0 秒。
 - `auto_advance`：`null` = 手动换片；数值 = 每页秒数（P3.2 启用旁白时禁用此项，改由旁白时长驱动）。
-- `animate_elements`：对象动画开关。**注意**：`-a/--animation` 仅在 native shapes 模式且 SVG 含顶层 `<g id>` 分组时生效，`quick-generate` 下的支持度未经真机验证 → 先做 spike，不达标则整项降级为「不可用」并提示，不进 v1 主路径。
+- `animate_elements`：对象动画开关，映射为 `-a auto`。M5 spike 已实测：`quick-generate` 扁平导出下，含顶层 `<g id>` 分组的 SVG 会产出 `<p:timing>`（`p:animEffect` + entr 预设，默认 0.5s 级联）；不带 `-a` 则无任何 timing → 支持，进 v1 主路径（UI 提供复选框）。
 - `notes`：与 `svg_slides` 等长；非空时给 convert 传 `--with-notes`（Quick 模式下备注默认关闭，必须显式开启）。
 
 ### 3.2 实现要点
@@ -63,11 +63,11 @@ Phase 1 建立了「SVG → 质量门禁 → 原生可编辑 PPTX」的确定性
 
 ### 3.3 里程碑
 
-- [ ] M1：adapter 参数扩展 + 单测（argv 组装、非法参数拒绝）
-- [ ] M2：service/route 透传 + 单测（默认行为不变、notes 落盘）
-- [ ] M3：Dialog 动效面板 + 备注编辑 + 前端测试
-- [ ] M4：真机冒烟（转场 + 自动换片 + 备注可在 PowerPoint 查看）
-- [ ] M5（探针）：对象动画 spike（1 页含 `<g id>` 的 SVG + `-a auto`），结论决定是否保留 `animate_elements`
+- [x] M1：adapter 参数扩展 + 单测（argv 组装、非法参数拒绝）
+- [x] M2：service/route 透传 + 单测（默认行为不变、notes 落盘）
+- [x] M3：Dialog 动效面板 + 备注编辑 + 前端测试
+- [x] M4：真机冒烟（程序化导出验证：`p:transition p14:dur="600" advTm="2000"` + `<p:timing>` 对象动画 + `notesSlide1.xml` 备注文本均落盘）
+- [x] M5（探针）：对象动画 spike（1 页含 `<g id>` 的 SVG + `-a auto`），结论：支持 → `animate_elements` 映射 `-a auto` 并开放 UI 复选框
 
 ## 4. P3.2 音频旁白（参数层）
 

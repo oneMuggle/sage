@@ -72,13 +72,17 @@ def _make_skill(
         )
     (scripts / "svg_quality_checker.py").write_text(checker, encoding="utf-8")
 
-    converter = "import sys, time\n" "from pathlib import Path\n" f"time.sleep({converter_delay})\n"
+    converter = (
+        "import json, sys, time\n" "from pathlib import Path\n" f"time.sleep({converter_delay})\n"
+    )
     if converter_ok:
         converter += (
             "args = sys.argv[1:]\n"
             "out = Path(args[args.index('-o') + 1])\n"
             "out.parent.mkdir(parents=True, exist_ok=True)\n"
             "out.write_bytes(b'PK\\x03\\x04fake')\n"
+            "(out.parent / 'convert_args.json').write_text("
+            "json.dumps({'argv': args}), encoding='utf-8')\n"
         )
     else:
         converter += "sys.exit(2)\n"
@@ -192,6 +196,89 @@ def test_convert_failure(tmp_path: Path):
     with pytest.raises(PptMasterRunError, match="转换失败"):
         adapter.convert_to_pptx(tmp_path / "proj", out)
     assert not out.exists()
+
+
+def _convert_argv(out: Path) -> list[str]:
+    import json
+
+    return json.loads((out.parent / "convert_args.json").read_text(encoding="utf-8"))["argv"]
+
+
+def test_convert_default_argv_unchanged(tmp_path: Path):
+    """不传 motion 时 argv 与 Phase 1/2 完全一致（默认行为不变）。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    out = tmp_path / "deck.pptx"
+    project = tmp_path / "proj"
+    adapter.convert_to_pptx(project, out)
+
+    assert _convert_argv(out) == [str(project), "--quick-generate", "-o", str(out)]
+
+
+def test_convert_maps_motion_flags(tmp_path: Path):
+    adapter = _adapter(_make_skill(tmp_path))
+    out = tmp_path / "deck.pptx"
+    motion = ppm.MotionOptions(
+        transition="morph",
+        transition_duration=0.8,
+        auto_advance=5.0,
+        notes=("第一页备注", "第二页备注"),
+    )
+    adapter.convert_to_pptx(tmp_path / "proj", out, motion=motion)
+
+    argv = _convert_argv(out)
+    assert argv[argv.index("-t") + 1] == "morph"
+    assert argv[argv.index("--transition-duration") + 1] == "0.8"
+    assert argv[argv.index("--auto-advance") + 1] == "5"
+    assert "--with-notes" in argv
+
+
+def test_convert_maps_animate_elements_to_auto(tmp_path: Path):
+    """对象动画已在 quick-generate 下实测可用（M5 spike），映射为 ``-a auto``。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    out = tmp_path / "deck.pptx"
+    adapter.convert_to_pptx(tmp_path / "proj", out, motion=ppm.MotionOptions(animate_elements=True))
+
+    argv = _convert_argv(out)
+    assert argv[argv.index("-a") + 1] == "auto"
+
+
+def test_convert_without_animate_elements_omits_animation(tmp_path: Path):
+    adapter = _adapter(_make_skill(tmp_path))
+    out = tmp_path / "deck.pptx"
+    adapter.convert_to_pptx(tmp_path / "proj", out, motion=ppm.MotionOptions(transition="fade"))
+
+    argv = _convert_argv(out)
+    assert "-a" not in argv
+    assert "--animation" not in argv
+
+
+def test_convert_motion_without_notes_omits_with_notes(tmp_path: Path):
+    adapter = _adapter(_make_skill(tmp_path))
+    out = tmp_path / "deck.pptx"
+    adapter.convert_to_pptx(tmp_path / "proj", out, motion=ppm.MotionOptions(transition="fade"))
+
+    argv = _convert_argv(out)
+    assert argv[argv.index("-t") + 1] == "fade"
+    assert "--with-notes" not in argv
+    assert "--transition-duration" not in argv
+    assert "--auto-advance" not in argv
+
+
+def test_motion_options_rejects_unknown_transition():
+    with pytest.raises(ValueError, match="转场"):
+        ppm.MotionOptions(transition="bogus")
+
+
+def test_motion_options_rejects_duration_out_of_range():
+    with pytest.raises(ValueError, match="转场时长"):
+        ppm.MotionOptions(transition_duration=10.0)
+    with pytest.raises(ValueError, match="转场时长"):
+        ppm.MotionOptions(transition_duration=0.0)
+
+
+def test_motion_options_rejects_negative_auto_advance():
+    with pytest.raises(ValueError, match="自动换片"):
+        ppm.MotionOptions(auto_advance=-1.0)
 
 
 # --------------------------------------------------------------------------- #
