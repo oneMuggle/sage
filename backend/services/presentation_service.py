@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 from backend.services.ppt_master_adapter import (
-    ConversionOutcome,
     MAX_NARRATION_SLIDES,
+    ConversionOutcome,
     MotionOptions,
     NarrationOptions,
     PptMasterAdapter,

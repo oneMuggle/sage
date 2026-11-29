@@ -29,7 +29,6 @@ from backend.office.errors import OfficePathError
 from backend.office.path_safety import resolve_within
 from backend.office.storage import validate_workspace
 from backend.services.ppt_master_adapter import (
-    MAX_NARRATION_SLIDES,
     MotionOptions,
     NarrationOptions,
     PptMasterEnvError,
