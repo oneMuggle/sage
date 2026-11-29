@@ -30,6 +30,7 @@ from backend.office.path_safety import resolve_within
 from backend.office.storage import validate_workspace
 from backend.services.ppt_master_adapter import (
     MotionOptions,
+    NarrationOptions,
     PptMasterEnvError,
     PptMasterRunError,
 )
@@ -59,12 +60,22 @@ class MotionPayload(BaseModel):
     notes: List[str] = Field(default_factory=list)
 
 
+class NarrationPayload(BaseModel):
+    """P3.2 旁白参数（provider 目前仅支持 edge）。"""
+
+    provider: str = "edge"
+    voice: str = "zh-CN-XiaoxiaoNeural"
+    rate: str = "+0%"
+    auto_advance_by_audio: bool = True
+
+
 class RenderSvgRequest(BaseModel):
     workspace_path: str = Field(..., min_length=1)
     filename: str = Field(..., min_length=1)
     svg_slides: List[str] = Field(..., min_length=1)
     template_ids: List[str] = Field(default_factory=list)
     motion: Optional[MotionPayload] = None
+    narration: Optional[NarrationPayload] = None
 
 
 class RenderProjectRequest(BaseModel):
@@ -84,6 +95,7 @@ class RenderResponse(BaseModel):
     message: str = ""
     templates_applied: List[str] = Field(default_factory=list)
     motion_applied: dict = Field(default_factory=dict)
+    narration_applied: dict = Field(default_factory=dict)
 
 
 class EnvironmentResponse(BaseModel):
@@ -91,6 +103,7 @@ class EnvironmentResponse(BaseModel):
     skill_root: Optional[str] = None
     python: Optional[str] = None
     error: Optional[str] = None
+    narration_ready: Optional[bool] = None
 
 
 class TemplateItem(BaseModel):
@@ -158,6 +171,7 @@ def _to_response(result: RenderResult) -> RenderResponse:
         message=result.message,
         templates_applied=list(result.templates_applied),
         motion_applied=dict(result.motion_applied),
+        narration_applied=dict(result.narration_applied),
     )
 
 
@@ -196,6 +210,7 @@ def get_environment() -> EnvironmentResponse:
         ready=True,
         skill_root=info.get("skill_root"),
         python=info.get("python"),
+        narration_ready=info.get("narration_ready"),
     )
 
 
@@ -230,13 +245,30 @@ def render_svgs_endpoint(req: RenderSvgRequest) -> RenderResponse:
     output_path = _resolve_output(req.workspace_path, req.filename)
     template_roots = _resolve_template_roots(req.template_ids)
     motion = _resolve_motion(req.motion, len(req.svg_slides))
+    narration = _resolve_narration(req.narration)
     try:
         result = _service.render_from_svgs(
-            req.svg_slides, output_path, template_roots=template_roots, motion=motion
+            req.svg_slides,
+            output_path,
+            template_roots=template_roots,
+            motion=motion,
+            narration=narration,
         )
     except PresentationInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _to_response(result)
+
+
+def _resolve_narration(payload: Optional[NarrationPayload]) -> Optional[NarrationOptions]:
+    """把请求旁白载荷校验成 NarrationOptions；非法值一律 400。"""
+    if payload is None:
+        return None
+    if payload.provider != "edge":
+        raise HTTPException(
+            status_code=400,
+            detail=f"旁白 provider 仅支持 edge（当前：{payload.provider}）",
+        )
+    return NarrationOptions(voice=payload.voice, rate=payload.rate)
 
 
 @router.post("/render-project", response_model=RenderResponse)

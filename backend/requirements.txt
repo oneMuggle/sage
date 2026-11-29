@@ -100,3 +100,7 @@ Pillow>=10.0
 # certifi: provides Mozilla CA bundle for httpx / requests / curl SSL verification
 # (LTS Pin 2024.7.4, matches release/win7 PR #348 / PR #347 lxml wheel strategy)
 certifi>=2024.7.4
+
+# edge-tts: Microsoft Edge TTS（P3.2 音频旁白）— main 通道 only。
+# notes_to_audio.py 调用；缺库时旁白功能不可用（narration_ready=false），不影响基础导出。
+edge-tts>=7.3.1

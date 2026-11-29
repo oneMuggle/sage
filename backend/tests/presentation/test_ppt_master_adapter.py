@@ -99,6 +99,23 @@ def _make_skill(
     if not apply_ok:
         apply_script += "sys.exit(3)\n"
     (scripts / "apply_template.py").write_text(apply_script, encoding="utf-8")
+
+    notes_to_audio = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "proj = Path(sys.argv[1])\n"
+        "svg_dir = proj / 'svg_output'\n"
+        "svgs = sorted(svg_dir.glob('*.svg')) if svg_dir.is_dir() else []\n"
+        "audio_dir = proj / 'audio'\n"
+        "audio_dir.mkdir(parents=True, exist_ok=True)\n"
+        "slides = [{'index': i+1, 'audio_file': str(audio_dir / f'{i+1:02d}.mp3'), "
+        "'duration': 1.0} for i in range(len(svgs))]\n"
+        "manifest = {'slides': slides}\n"
+        "(audio_dir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')\n"
+        "for s in svgs:\n"
+        "    (audio_dir / f'{s.stem}.mp3').write_bytes(b'fake')\n"
+    )
+    (scripts / "notes_to_audio.py").write_text(notes_to_audio, encoding="utf-8")
     return root
 
 
@@ -131,6 +148,7 @@ def test_check_environment_ok(tmp_path: Path):
     info = _adapter(root).check_environment()
     assert info["skill_root"] == str(root.resolve())
     assert info["python"] == sys.executable
+    assert "narration_ready" in info
 
 
 def test_check_environment_guard_failure(tmp_path: Path):
@@ -335,3 +353,87 @@ def test_run_timeout(tmp_path: Path):
     adapter = _adapter(_make_skill(tmp_path, converter_delay=5), timeout_s=0.2)
     with pytest.raises(PptMasterRunError, match="超时"):
         adapter.convert_to_pptx(tmp_path / "proj", tmp_path / "deck.pptx")
+
+
+# --------------------------------------------------------------------------- #
+# 旁白（P3.2）
+# --------------------------------------------------------------------------- #
+def test_check_environment_includes_narration_ready(tmp_path: Path):
+    root = _make_skill(tmp_path)
+    info = _adapter(root).check_environment()
+    # edge-tts 是否安装取决于运行环境，只验证字段存在且为布尔值
+    assert isinstance(info["narration_ready"], bool)
+
+
+def test_synthesize_narration_success(tmp_path: Path):
+    adapter = _adapter(_make_skill(tmp_path))
+    project = tmp_path / "proj"
+    svg_dir = project / "svg_output"
+    svg_dir.mkdir(parents=True)
+    (svg_dir / "01.svg").write_text("<svg/>", encoding="utf-8")
+    (svg_dir / "02.svg").write_text("<svg/>", encoding="utf-8")
+    notes_dir = project / "notes"
+    notes_dir.mkdir(parents=True)
+    (notes_dir / "01.md").write_text("第一页", encoding="utf-8")
+    (notes_dir / "02.md").write_text("第二页", encoding="utf-8")
+
+    outcome = adapter.synthesize_narration(project, voice="zh-CN-YunxiNeural", rate="+10%")
+
+    assert outcome.slide_count == 2
+    assert outcome.audio_dir == project / "audio"
+    assert len(outcome.manifest["slides"]) == 2
+
+
+def test_synthesize_narration_manifest_mismatch(tmp_path: Path):
+    """manifest slides 数量与 svg_output 不一致时抛 PptMasterRunError。"""
+    root = tmp_path / "skill"
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    # guard
+    (scripts / "attribution_guard.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+    # 写一份只有 1 条 slide 的 manifest，但项目里有 2 个 SVG
+    bad_notes_to_audio = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "proj = Path(sys.argv[1])\n"
+        "audio_dir = proj / 'audio'\n"
+        "audio_dir.mkdir(parents=True, exist_ok=True)\n"
+        "manifest = {'slides': [{'index': 1, 'audio_file': '01.mp3', 'duration': 1.0}]}\n"
+        "(audio_dir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')\n"
+    )
+    (scripts / "notes_to_audio.py").write_text(bad_notes_to_audio, encoding="utf-8")
+    (scripts / "svg_to_pptx.py").write_text("import sys\n", encoding="utf-8")
+    (scripts / "svg_quality_checker.py").write_text("import sys\n", encoding="utf-8")
+
+    adapter = _adapter(root)
+    project = tmp_path / "proj"
+    svg_dir = project / "svg_output"
+    svg_dir.mkdir(parents=True)
+    (svg_dir / "01.svg").write_text("<svg/>", encoding="utf-8")
+    (svg_dir / "02.svg").write_text("<svg/>", encoding="utf-8")
+
+    with pytest.raises(PptMasterRunError, match="manifest 页数"):
+        adapter.synthesize_narration(project)
+
+
+def test_convert_with_narration_argv(tmp_path: Path):
+    """带旁白时 convert argv 必须包含 --narration-audio-dir 和 --use-narration-timings。"""
+    import json
+
+    adapter = _adapter(_make_skill(tmp_path))
+    project = tmp_path / "proj"
+    project.mkdir(parents=True)
+    audio_dir = project / "audio"
+    audio_dir.mkdir()
+    out = tmp_path / "deck.pptx"
+
+    adapter.convert_to_pptx(
+        project, out, narration_audio_dir=audio_dir, use_narration_timings=True
+    )
+
+    # converter stub 把 argv 写到 out.parent/convert_args.json
+    argv = json.loads((tmp_path / "convert_args.json").read_text(encoding="utf-8"))["argv"]
+    assert "--narration-audio-dir" in argv
+    idx = argv.index("--narration-audio-dir")
+    assert argv[idx + 1] == str(audio_dir)
+    assert "--use-narration-timings" in argv
