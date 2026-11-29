@@ -10,7 +10,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import yaml
 
@@ -180,9 +180,7 @@ class VerifierRegistry:
             inner = _factory_for(spec.type)
             if inner is None:
                 continue
-            verifiers.append(
-                CachingVerifier(inner=inner, store=store, network_ok=network_ok)
-            )
+            verifiers.append(CachingVerifier(inner=inner, store=store, network_ok=network_ok))
         return verifiers
 
 

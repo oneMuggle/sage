@@ -167,12 +167,13 @@ class TestDetectEnvironment:
         assert detect_environment(use_cache=False) == NetworkEnvironment.EXTERNAL
 
     def test_probe_failure_is_offline(self):
+        import os
+
         from backend.literature.verifiers import (
             NetworkEnvironment,
             detect_environment,
             reset_environment_cache,
         )
-        import os
 
         old = os.environ.pop("SAGE_LITERATURE_NETWORK", None)
         try:
