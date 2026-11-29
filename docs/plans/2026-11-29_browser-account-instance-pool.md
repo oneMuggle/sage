@@ -206,17 +206,17 @@
 
 ## 实施步骤
 
-- [ ] 步骤 1：`BrowserSession.account_id` + `browser_account_service` 迁移
+- [x] 步骤 1：`BrowserSession.account_id` + `browser_account_service` 迁移
       （get_active/switch/delete/snapshot）+ `get_status` 输出，单测
-- [ ] 步骤 2：`/browser/status` 账号标签补全 + switch `conversation_id` 归属校验，API 单测
-- [ ] 步骤 3：`_login_browser_id` 纯函数 + 同对话并发守卫锁 + `close_on_finish`，
+- [x] 步骤 2：`/browser/status` 账号标签补全 + switch `conversation_id` 归属校验，API 单测
+- [x] 步骤 3：`_login_browser_id` 纯函数 + 同对话并发守卫锁 + `close_on_finish`，
       登录工具单测（同账号互斥 / 不同账号并行 / 关闭释放）
-- [ ] 步骤 4：`SiteLoginJobs` 多 worker + 登录键并发规则 + 伪 owner，单测
+- [x] 步骤 4：`SiteLoginJobs` 多 worker + 登录键并发规则 + 伪 owner，单测
       （同键复用 / 同键异 URL 409 / 异键并行）
-- [ ] 步骤 5：`browser_launch(account_id)` 注入 + 失败清理，单测
-- [ ] 步骤 6：前端 status 类型 + 实例面板账号徽章/切换，组件测试
-- [ ] 步骤 7：设置页账号「登录」按钮 + i18n（zh/en），组件测试
-- [ ] 步骤 8：文档 §159 + 用户手册 §54 + 已知限制更新
+- [x] 步骤 5：`browser_launch(account_id)` 注入 + 失败清理，单测
+- [x] 步骤 6：前端 status 类型 + 实例面板账号徽章/切换，组件测试
+- [x] 步骤 7：设置页账号「登录」按钮 + i18n（zh/en），组件测试
+- [x] 步骤 8：文档 §159 + 用户手册 §54 + 已知限制更新
 - [ ] 步骤 9：本地验证：相关 pytest（sage-backend 环境）、vitest、ruff、
       `node scripts/architecture-check.mjs`（按实测更新基线）、tsc/build
 - [ ] 步骤 10：推分支 → PR（main）→ CI 绿灯 → squash 合并
