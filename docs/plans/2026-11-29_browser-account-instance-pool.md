@@ -217,7 +217,7 @@
 - [x] 步骤 6：前端 status 类型 + 实例面板账号徽章/切换，组件测试
 - [x] 步骤 7：设置页账号「登录」按钮 + i18n（zh/en），组件测试
 - [x] 步骤 8：文档 §159 + 用户手册 §54 + 已知限制更新
-- [ ] 步骤 9：本地验证：相关 pytest（sage-backend 环境）、vitest、ruff、
+- [x] 步骤 9：本地验证：相关 pytest（sage-backend 环境）、vitest、ruff、
       `node scripts/architecture-check.mjs`（按实测更新基线）、tsc/build
 - [ ] 步骤 10：推分支 → PR（main）→ CI 绿灯 → squash 合并
 - [ ] 步骤 11：cherry-pick 到 release/win7（py38 验证 + 文档 §162/§55 + 棘轮按
