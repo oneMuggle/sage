@@ -8,6 +8,7 @@ import pytest
 
 from backend.services.ppt_master_adapter import (
     ConversionOutcome,
+    MotionOptions,
     PptMasterEnvError,
     PptMasterRunError,
     QualityOutcome,
@@ -36,8 +37,19 @@ class FakeAdapter:
         self._apply_error = apply_error
         self.quality_calls: list[Path] = []
         self.convert_calls: list[tuple[Path, Path]] = []
+        self.convert_motions: list[MotionOptions | None] = []
         self.apply_calls: list[tuple[Path, list[Path]]] = []
         self.seen_svgs: list[str] = []
+        # 质量门禁时刻 / 转换时刻的 notes 目录快照（用于验证写入时机）
+        self.notes_at_quality: dict[str, str] | None = None
+        self.notes_at_convert: dict[str, str] | None = None
+
+    @staticmethod
+    def _read_notes(project_dir: Path) -> dict[str, str]:
+        notes_dir = Path(project_dir) / "notes"
+        if not notes_dir.is_dir():
+            return {}
+        return {p.name: p.read_text(encoding="utf-8") for p in sorted(notes_dir.glob("*.md"))}
 
     def apply_templates(self, project_dir: Path, roots) -> None:
         if self._apply_error is not None:
@@ -49,14 +61,19 @@ class FakeAdapter:
             raise self._quality_error
         project_dir = Path(project_dir)
         self.quality_calls.append(project_dir)
+        self.notes_at_quality = self._read_notes(project_dir)
         self.seen_svgs = sorted(p.name for p in (project_dir / "svg_output").glob("*.svg"))
         return self._quality
 
-    def convert_to_pptx(self, project_dir: Path, output_path: Path) -> ConversionOutcome:
+    def convert_to_pptx(
+        self, project_dir: Path, output_path: Path, *, motion: MotionOptions | None = None
+    ) -> ConversionOutcome:
         if self._convert_error is not None:
             raise self._convert_error
         output_path = Path(output_path)
         self.convert_calls.append((Path(project_dir), output_path))
+        self.convert_motions.append(motion)
+        self.notes_at_convert = self._read_notes(project_dir)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"PK\\x03\\x04fake")
         return ConversionOutcome(output_path=output_path, postflight_report_path=None, stdout="")
@@ -227,6 +244,117 @@ def test_no_template_roots_skips_install(tmp_path: Path):
     assert result.success is True
     assert adapter.apply_calls == []
     assert result.templates_applied == []
+
+
+# --------------------------------------------------------------------------- #
+# 动效与备注（P3.1）
+# --------------------------------------------------------------------------- #
+def test_default_render_has_no_motion(tmp_path: Path):
+    """不传 motion 时行为与 Phase 1/2 完全一致：无 notes 目录、无动效参数。"""
+    adapter = FakeAdapter()
+    result = PresentationService(adapter).render_from_svgs(["<svg/>"], tmp_path / "deck.pptx")
+
+    assert result.success is True
+    assert result.motion_applied == {}
+    assert adapter.convert_motions == [None]
+    assert adapter.notes_at_quality == {}
+    assert adapter.notes_at_convert == {}
+
+
+def test_notes_written_after_gate_before_convert(tmp_path: Path):
+    adapter = FakeAdapter()
+    motion = MotionOptions(notes=("第一页备注", "第二页备注"))
+    result = PresentationService(adapter).render_from_svgs(
+        ["<svg>1</svg>", "<svg>2</svg>"], tmp_path / "deck.pptx", motion=motion
+    )
+
+    assert result.success is True
+    # 门禁时还没有备注文件；转换时已按 NN.md 落盘
+    assert adapter.notes_at_quality == {}
+    assert adapter.notes_at_convert == {"01.md": "第一页备注", "02.md": "第二页备注"}
+    assert adapter.convert_motions == [motion]
+
+
+def test_blank_notes_are_skipped(tmp_path: Path):
+    adapter = FakeAdapter()
+    motion = MotionOptions(transition="fade", notes=("第一页", "   ", ""))
+    result = PresentationService(adapter).render_from_svgs(
+        ["<svg>1</svg>", "<svg>2</svg>", "<svg>3</svg>"], tmp_path / "deck.pptx", motion=motion
+    )
+
+    assert adapter.notes_at_convert == {"01.md": "第一页"}
+    assert result.motion_applied["notes_count"] == 1
+
+
+def test_all_blank_notes_drop_with_notes(tmp_path: Path):
+    """全空备注时不带 notes 给 adapter（避免无谓 --with-notes）。"""
+    adapter = FakeAdapter()
+    motion = MotionOptions(transition="fade", notes=("  ", ""))
+    result = PresentationService(adapter).render_from_svgs(
+        ["<svg>1</svg>", "<svg>2</svg>"], tmp_path / "deck.pptx", motion=motion
+    )
+
+    assert adapter.notes_at_convert == {}
+    passed = adapter.convert_motions[0]
+    assert passed is not None
+    assert passed.transition == "fade"
+    assert passed.notes == ()
+    assert result.motion_applied["notes_count"] == 0
+
+
+def test_motion_applied_reports_effective_params(tmp_path: Path):
+    adapter = FakeAdapter()
+    motion = MotionOptions(
+        transition="push",
+        transition_duration=0.6,
+        auto_advance=4.0,
+        animate_elements=False,
+        notes=("p1",),
+    )
+    result = PresentationService(adapter).render_from_svgs(
+        ["<svg/>"], tmp_path / "deck.pptx", motion=motion
+    )
+
+    assert result.motion_applied == {
+        "transition": "push",
+        "transition_duration": 0.6,
+        "auto_advance": 4.0,
+        "animate_elements": False,
+        "notes_count": 1,
+    }
+
+
+def test_notes_length_mismatch_is_input_error(tmp_path: Path):
+    motion = MotionOptions(notes=("only one",))
+    with pytest.raises(PresentationInputError, match="备注"):
+        PresentationService(FakeAdapter()).render_from_svgs(
+            ["<svg>1</svg>", "<svg>2</svg>"], tmp_path / "deck.pptx", motion=motion
+        )
+
+
+def test_blocked_quality_never_writes_notes(tmp_path: Path):
+    adapter = FakeAdapter(quality=_blocked_quality())
+    motion = MotionOptions(notes=("不会落盘",))
+    result = PresentationService(adapter).render_from_svgs(
+        ["<svg/>"], tmp_path / "deck.pptx", motion=motion
+    )
+
+    assert result.success is False
+    assert result.motion_applied == {}
+    assert adapter.convert_calls == []
+    # 门禁时刻快照即证明：门禁前未写备注
+    assert adapter.notes_at_quality == {}
+
+
+def test_convert_error_reports_empty_motion_applied(tmp_path: Path):
+    adapter = FakeAdapter(convert_error=PptMasterRunError("boom"))
+    motion = MotionOptions(transition="fade", notes=("p1",))
+    result = PresentationService(adapter).render_from_svgs(
+        ["<svg/>"], tmp_path / "deck.pptx", motion=motion
+    )
+
+    assert result.success is False
+    assert result.motion_applied == {}
 
 
 # --------------------------------------------------------------------------- #

@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from backend.services.ppt_master_adapter import (
     ConversionOutcome,
+    MotionOptions,
     PptMasterAdapter,
     PptMasterEnvError,
     PptMasterRunError,
@@ -56,6 +57,7 @@ class RenderResult:
     summary: dict = field(default_factory=dict)
     message: str = ""
     templates_applied: list = field(default_factory=list)
+    motion_applied: dict = field(default_factory=dict)
 
 
 class PresentationService:
@@ -78,10 +80,12 @@ class PresentationService:
         svg_slides: Sequence[str],
         output_path: Path,
         template_roots: Sequence[Path] = (),
+        motion: Optional[MotionOptions] = None,
     ) -> RenderResult:
         """把一组 SVG 字符串（按顺序，每项一页）渲染成一份 PPTX。
 
         ``template_roots`` 非空时，先安装这些模板库 workspace 再走质量门禁。
+        ``motion`` 为 None 时行为与 Phase 1/2 完全一致（不写备注、不加动效参数）。
         """
         _validate_svgs(svg_slides)
         output_path = _safe_output_path(output_path)
@@ -99,6 +103,7 @@ class PresentationService:
                 output_path,
                 template_roots=template_roots,
                 svg_slides=svg_slides,
+                motion=motion,
             )
         finally:
             shutil.rmtree(work_root, ignore_errors=True)
@@ -132,6 +137,7 @@ class PresentationService:
         output_path: Path,
         template_roots: Sequence[Path] = (),
         svg_slides: Optional[Sequence[str]] = None,
+        motion: Optional[MotionOptions] = None,
     ) -> RenderResult:
         applied: List[str] = []
         if template_roots:
@@ -164,8 +170,11 @@ class PresentationService:
                 templates_applied=applied,
             )
 
+        effective_motion, notes_written = _prepare_motion(project_dir, motion, svg_slides)
         try:
-            conversion: ConversionOutcome = self.adapter.convert_to_pptx(project_dir, output_path)
+            conversion: ConversionOutcome = self.adapter.convert_to_pptx(
+                project_dir, output_path, motion=effective_motion
+            )
         except (PptMasterEnvError, PptMasterRunError) as exc:
             return RenderResult(
                 success=False,
@@ -186,7 +195,57 @@ class PresentationService:
             summary=quality.summary,
             message="生成成功",
             templates_applied=applied,
+            motion_applied=_describe_motion(effective_motion, notes_written),
         )
+
+
+def _prepare_motion(
+    project_dir: Path,
+    motion: Optional[MotionOptions],
+    svg_slides: Optional[Sequence[str]],
+) -> Tuple[Optional[MotionOptions], int]:
+    """把备注正文落盘为 ``notes/NN.md``，返回（实际传给 adapter 的动效, 写入条数）。
+
+    备注仅支持 SVG 列表路径（需要页数校验）。全空备注不写文件，并从备注元组中
+    剔除，避免给 convert 传无谓的 ``--with-notes``。
+    """
+    if motion is None:
+        return None, 0
+    if svg_slides is None:
+        raise PresentationInputError("动效备注仅支持 render_from_svgs 路径")
+
+    notes = motion.notes
+    if notes and len(notes) != len(svg_slides):
+        raise PresentationInputError(f"备注条数（{len(notes)}）必须与页数（{len(svg_slides)}）一致")
+
+    notes_dir = Path(project_dir) / "notes"
+    written = 0
+    for idx, note in enumerate(notes, start=1):
+        if not isinstance(note, str):
+            raise PresentationInputError(f"第 {idx} 页备注必须为字符串")
+        text = note.strip()
+        if not text:
+            continue
+        notes_dir.mkdir(parents=True, exist_ok=True)
+        (notes_dir / f"{idx:02d}.md").write_text(text, encoding="utf-8")
+        written += 1
+
+    if written == 0 and notes:
+        motion = replace(motion, notes=())
+    return motion, written
+
+
+def _describe_motion(motion: Optional[MotionOptions], notes_written: int) -> dict:
+    """成功时报告实际生效的动效参数；未启用动效时返回空 dict。"""
+    if motion is None:
+        return {}
+    return {
+        "transition": motion.transition,
+        "transition_duration": motion.transition_duration,
+        "auto_advance": motion.auto_advance,
+        "animate_elements": motion.animate_elements,
+        "notes_count": notes_written,
+    }
 
 
 _STRUCTURAL_TEMPLATE_DIRS = frozenset({"layouts", "decks"})

@@ -14,9 +14,11 @@ import { toast } from 'sonner';
 import { presentationApi } from '../../shared/api/presentationApi';
 import type {
   PresentationEnvironment,
+  PresentationMotion,
   PresentationRenderResult,
   PresentationTemplate,
   PresentationTemplateKind,
+  PresentationTransition,
 } from '../../shared/api/presentationApi';
 import { Button } from '../../shared/ui/Button';
 import { Modal } from '../../shared/ui/Modal';
@@ -40,6 +42,18 @@ const TEMPLATE_GROUPS: Array<{ kind: PresentationTemplateKind; label: string }> 
 /** 依赖页面结构解析的模板种类：缺少结构元数据时按扁平方式导出。 */
 const STRUCTURAL_TEMPLATE_KINDS: ReadonlySet<string> = new Set(['layout', 'deck']);
 const STRUCTURE_MARKER = 'data-pptx-layout';
+
+/** 页面转场选项（与后端白名单一致）。 */
+const TRANSITION_OPTIONS: Array<{ value: PresentationTransition; label: string }> = [
+  { value: 'fade', label: '淡入淡出' },
+  { value: 'push', label: '推入' },
+  { value: 'wipe', label: '擦除' },
+  { value: 'split', label: '分割' },
+  { value: 'morph', label: '形变' },
+  { value: 'zoom', label: '缩放' },
+  { value: 'cut', label: '直接切换' },
+  { value: 'none', label: '无转场' },
+];
 
 interface SlideEntry {
   id: string;
@@ -77,6 +91,14 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** 空串/非法输入一律视为「未设置」。 */
+function parseOptionalNumber(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 export function PresentationDialog({ isOpen, onClose, workspacePath }: PresentationDialogProps) {
   const [slides, setSlides] = useState<SlideEntry[]>([]);
   const [filename, setFilename] = useState(DEFAULT_FILENAME);
@@ -92,6 +114,11 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [templatesRefreshing, setTemplatesRefreshing] = useState(false);
   const [selected, setSelected] = useState<Partial<Record<PresentationTemplateKind, string>>>({});
+  const [motionTransition, setMotionTransition] = useState<PresentationTransition | ''>('');
+  const [transitionDuration, setTransitionDuration] = useState('');
+  const [autoAdvance, setAutoAdvance] = useState('');
+  const [animateElements, setAnimateElements] = useState(false);
+  const [notesBySlide, setNotesBySlide] = useState<Record<string, string>>({});
 
   const registerTask = useTaskCenterStore((s) => s.registerTask);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -103,6 +130,11 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
     setResult(null);
     setError(null);
     setSelected({});
+    setMotionTransition('');
+    setTransitionDuration('');
+    setAutoAdvance('');
+    setAnimateElements(false);
+    setNotesBySlide({});
     setEnvLoading(true);
     setEnvError(null);
     presentationApi
@@ -218,9 +250,38 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
       ? '所选的版式/整套模板依赖页面的结构化元数据（data-pptx-layout），当前 SVG 未检测到，导出可能不应用其版式。'
       : null;
 
+  /** 仅在用户真正改动动效/备注时才产出 motion；否则保持 Phase 1/2 的默认请求。 */
+  const buildMotion = (): PresentationMotion | undefined => {
+    const transition = motionTransition === '' ? undefined : motionTransition;
+    const duration = parseOptionalNumber(transitionDuration);
+    const autoAdvanceSeconds = parseOptionalNumber(autoAdvance);
+    const notes = slides.map((slide) => notesBySlide[slide.id] ?? '');
+    const hasNotes = notes.some((note) => note.trim().length > 0);
+
+    if (
+      transition === undefined &&
+      autoAdvanceSeconds === undefined &&
+      !animateElements &&
+      !hasNotes
+    ) {
+      return undefined;
+    }
+
+    const motion: PresentationMotion = {};
+    if (transition !== undefined) motion.transition = transition;
+    if (transition !== undefined && transition !== 'none' && duration !== undefined) {
+      motion.transition_duration = duration;
+    }
+    if (autoAdvanceSeconds !== undefined) motion.auto_advance = autoAdvanceSeconds;
+    if (animateElements) motion.animate_elements = true;
+    if (hasNotes) motion.notes = notes;
+    return motion;
+  };
+
   const handleRender = async () => {
     if (!canSubmit) return;
     const outputName = ensurePptxSuffix(filename);
+    const motion = buildMotion();
     setBusy(true);
     setResult(null);
     setError(null);
@@ -231,6 +292,7 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
         filename: outputName,
         svg_slides: slides.map((s) => s.content),
         ...(selectedTemplateIds.length > 0 ? { template_ids: selectedTemplateIds } : {}),
+        ...(motion ? { motion } : {}),
       });
       setResult(res);
       if (res.success) {
@@ -476,6 +538,110 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
         ) : (
           <p className="text-xs text-muted">还没有幻灯片，请添加 SVG 文件或粘贴源码。</p>
         )}
+
+        {/* 动效与备注（可选）：不做任何改动时导出结果与默认完全一致 */}
+        <details
+          className="rounded border border-border bg-bg-subtle"
+          data-testid="presentation-motion"
+        >
+          <summary className="cursor-pointer select-none px-3 py-2 text-sm text-text">
+            动效与备注（可选）
+          </summary>
+          <div className="border-t border-border p-3 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="block text-xs text-text-secondary">
+                页面转场
+                <select
+                  className={`${inputClass} mt-1`}
+                  value={motionTransition}
+                  onChange={(e) =>
+                    setMotionTransition(e.target.value as PresentationTransition | '')
+                  }
+                  disabled={busy}
+                  data-testid="presentation-motion-transition"
+                >
+                  <option value="">保持默认</option>
+                  {TRANSITION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-xs text-text-secondary">
+                转场时长（秒，0.1–3）
+                <input
+                  type="number"
+                  className={`${inputClass} mt-1`}
+                  min={0.1}
+                  max={3}
+                  step={0.1}
+                  value={transitionDuration}
+                  onChange={(e) => setTransitionDuration(e.target.value)}
+                  placeholder="留空 = 默认"
+                  disabled={busy}
+                  data-testid="presentation-motion-duration"
+                />
+              </label>
+              <label className="block text-xs text-text-secondary">
+                自动换片（秒/页）
+                <input
+                  type="number"
+                  className={`${inputClass} mt-1`}
+                  min={0.5}
+                  step={0.5}
+                  value={autoAdvance}
+                  onChange={(e) => setAutoAdvance(e.target.value)}
+                  placeholder="留空 = 手动换片"
+                  disabled={busy}
+                  data-testid="presentation-motion-auto-advance"
+                />
+              </label>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-text-secondary">
+              <input
+                type="checkbox"
+                checked={animateElements}
+                onChange={(e) => setAnimateElements(e.target.checked)}
+                disabled={busy}
+                data-testid="presentation-motion-animate"
+              />
+              为顶层元素分组添加自动对象动画（进场淡入/飞入）
+            </label>
+
+            {slides.length > 0 ? (
+              <div className="space-y-2">
+                <span className="block text-xs font-medium text-text-secondary">
+                  每页演讲者备注（写入 PowerPoint 备注栏）
+                </span>
+                {slides.map((slide, index) => (
+                  <label
+                    key={slide.id}
+                    className="block text-xs text-text-secondary"
+                    title={slide.name}
+                  >
+                    第 {index + 1} 页 · {slide.name}
+                    <textarea
+                      className={`${inputClass} mt-1 h-16 resize-y`}
+                      value={notesBySlide[slide.id] ?? ''}
+                      onChange={(e) =>
+                        setNotesBySlide((prev) => ({ ...prev, [slide.id]: e.target.value }))
+                      }
+                      placeholder="可留空；填写后随导出写入演讲者备注"
+                      disabled={busy}
+                      data-testid={`presentation-motion-notes-${index}`}
+                    />
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted">添加幻灯片后可填写每页备注。</p>
+            )}
+
+            <p className="text-xs text-muted">不修改此处时，导出结果与默认完全一致。</p>
+          </div>
+        </details>
 
         {/* 错误 */}
         {error ? (
