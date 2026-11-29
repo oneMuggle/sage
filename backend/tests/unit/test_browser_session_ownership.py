@@ -435,3 +435,24 @@ class TestExternalSharedTabLock:
             # 普通实例不占用 external 锁
             assert browser_tool._EXTERNAL_ACTION_LOCK.acquire(blocking=False) is True
             browser_tool._EXTERNAL_ACTION_LOCK.release()
+
+
+# ---------------------------------------------------------------------------
+# 实例账号归属（P2-3）
+# ---------------------------------------------------------------------------
+
+
+class TestSessionAccountStatus:
+    def test_status_includes_account_id(self, manager, tmp_path):
+        session = _session("a1", tmp_path, owner="conv-a")
+        session.account_id = "acct-1"
+        manager.register(session)
+
+        entry = next(s for s in manager.get_status()["sessions"] if s["id"] == "a1")
+        assert entry["account_id"] == "acct-1"
+
+    def test_status_defaults_empty_account_id(self, manager, tmp_path):
+        manager.register(_session("a1", tmp_path))
+
+        entry = next(s for s in manager.get_status()["sessions"] if s["id"] == "a1")
+        assert entry["account_id"] == ""
