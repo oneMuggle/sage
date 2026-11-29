@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-185；本索引以目录中的实际文件为准。
+> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-186；本索引以目录中的实际文件为准。
 
 
 ## 章节目录
@@ -126,6 +126,7 @@
 | 183 | [事实侦察区块](./183-fact-recon-block.md) | lite scout 事实结构化解析（12 条上限）+ plan_progress.detail 实时下发 + client_meta 落库回读 + FactReconBlock 折叠区块（全文不截断 / 来源 chip / 侦察过程二级折叠） |
 | 184 | [文献站点知识沉淀与 HTTP 快路径](./184-literature-site-knowledge.md) | profile `notes[]`/`backends[]` + `references/` 接线 + 下载 HTTP 快路径与合规闸门 |
 | 185 | [PPT Master 集成](./185-ppt-master-integration.md) | 原位调用 ppt-master 技能（不拷贝，守卫相对技能根校验）+ 质量门禁阻塞即停（200 + success=false）+ SVG → DrawingML 原生可编辑 PPTX + 四类模板库（SQLite v23 / 选择器 / 转换前安装）+ Office 页对话框与任务中心接入 + win7 的 Python 3.8 → ≥3.9 解释器守卫与空列表 422 |
+| 186 | [文献调研流水线内核](./186-literature-pipeline-kernel.md) | 一等工具 literature_pipeline（8 action）+ 只读导航器问 next 逐步推进 + prepare/record/receipt 三元组与五条发布契约 + 八校验器（5 fail / 3 warn）+ 有界恢复（预算 2）与降级五项标记 + 旧 run 不接管 |
 ---
 
 ## 核心章节（基础架构）
@@ -154,7 +155,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-185                                               |
+| 横切关注点 | 本目录 15-186                                               |
 
 ---
 

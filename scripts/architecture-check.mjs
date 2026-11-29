@@ -42,6 +42,7 @@ const SKIP_DIR_NAMES = new Set([
   'coverage',
   '__pycache__',
   'export_assets',
+  'data', // gitignored runtime data (absent in CI clean checkout); skip to keep local == CI semantics
 ]);
 
 function shouldSkipDir(name) {
