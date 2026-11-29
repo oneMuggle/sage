@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 import pytest
 
 from backend.research_project.models import (
-    PhaseRecord,
     PhaseStatus,
     ResearchPhase,
 )
@@ -36,10 +35,11 @@ def test_build_next_phase_record():
     assert record.status == PhaseStatus.ACTIVE
     assert record.entered_at is not None
     assert record.completed_at is None
+    assert record.artifacts == ()
 
 
 def test_build_completed_phase_record():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)  # noqa: UP017
     record = build_next_phase_record(
         ResearchPhase.TOPIC_SELECTION,
         completed=True,
@@ -47,3 +47,19 @@ def test_build_completed_phase_record():
     )
     assert record.status == PhaseStatus.COMPLETED
     assert record.completed_at == now
+    assert record.artifacts == ()
+
+
+def test_validate_transition_unknown_phase():
+    with pytest.raises(InvalidPhaseTransition):
+        validate_transition(ResearchPhase.TOPIC_SELECTION, "unknown_phase")  # type: ignore[arg-type]
+
+
+def test_validate_transition_same_phase():
+    with pytest.raises(InvalidPhaseTransition):
+        validate_transition(ResearchPhase.TOPIC_SELECTION, ResearchPhase.TOPIC_SELECTION)
+
+
+def test_validate_transition_from_last_phase():
+    with pytest.raises(InvalidPhaseTransition):
+        validate_transition(ResearchPhase.OUTPUT, ResearchPhase.TOPIC_SELECTION)

@@ -12,7 +12,7 @@ from backend.research_project.models import (
 )
 
 
-class InvalidPhaseTransition(Exception):
+class InvalidPhaseTransition(Exception):  # noqa: N818
     """阶段转换不合法时抛出。"""
 
 
@@ -37,7 +37,7 @@ def build_next_phase_record(
     completed_at: datetime | None = None,
 ) -> PhaseRecord:
     """构建下一阶段记录。"""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)  # noqa: UP017
     status = PhaseStatus.COMPLETED if completed else PhaseStatus.ACTIVE
     return PhaseRecord(
         phase=phase,
