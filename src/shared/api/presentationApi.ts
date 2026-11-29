@@ -22,6 +22,8 @@ export interface PresentationEnvironment {
   skill_root?: string | null;
   python?: string | null;
   error?: string | null;
+  /** edge-tts 是否可 import；false 或缺省时旁白控件禁用。 */
+  narration_ready?: boolean | null;
 }
 
 /** 模板种类：品牌 / 风格 / 版式 / 整套。 */
@@ -59,6 +61,8 @@ export interface PresentationRenderRequest {
   template_ids?: string[];
   /** 动效与演讲者备注；缺省表示与 Phase 1/2 完全一致的默认导出。 */
   motion?: PresentationMotion;
+  /** 旁白；缺省表示不启用音频旁白。 */
+  narration?: PresentationNarration;
 }
 
 /** svg_to_pptx.py 支持的转场子集（服务端白名单一致）。 */
@@ -84,6 +88,17 @@ export interface PresentationMotion {
   notes?: string[];
 }
 
+/** P3.2 旁白参数（provider 目前仅支持 edge）。 */
+export interface PresentationNarration {
+  provider?: 'edge';
+  /** edge-tts 语音名，如 zh-CN-XiaoxiaoNeural。 */
+  voice?: string;
+  /** 语速，如 "+0%" / "+20%" / "-10%"。 */
+  rate?: string;
+  /** 按音频时长自动换片（默认 true）。 */
+  auto_advance_by_audio?: boolean;
+}
+
 export interface PresentationRenderResult {
   success: boolean;
   output_path?: string | null;
@@ -95,6 +110,8 @@ export interface PresentationRenderResult {
   templates_applied: string[];
   /** 实际生效的动效参数（含 notes_count）；未启用动效时为空对象。 */
   motion_applied?: Record<string, unknown>;
+  /** 实际生效的旁白参数（含 audio_dir / slide_count）；未启用旁白时为空对象。 */
+  narration_applied?: Record<string, unknown>;
 }
 
 function asIssueList(value: unknown): PresentationIssue[] {
@@ -109,6 +126,7 @@ function normalizeResult(raw: PresentationRenderResult): PresentationRenderResul
     summary: raw.summary ?? {},
     templates_applied: Array.isArray(raw.templates_applied) ? raw.templates_applied : [],
     motion_applied: raw.motion_applied ?? {},
+    narration_applied: raw.narration_applied ?? {},
   };
 }
 
