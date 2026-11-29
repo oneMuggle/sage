@@ -28,7 +28,11 @@ from pydantic import BaseModel, Field
 from backend.office.errors import OfficePathError
 from backend.office.path_safety import resolve_within
 from backend.office.storage import validate_workspace
-from backend.services.ppt_master_adapter import PptMasterEnvError, PptMasterRunError
+from backend.services.ppt_master_adapter import (
+    MotionOptions,
+    PptMasterEnvError,
+    PptMasterRunError,
+)
 from backend.services.presentation_service import (
     PresentationInputError,
     PresentationService,
@@ -45,11 +49,22 @@ _service = PresentationService()
 _registry = PresentationTemplateRegistry()
 
 
+class MotionPayload(BaseModel):
+    """P3.1 动效参数（服务端白名单 + 范围校验，非法返回 400）。"""
+
+    transition: Optional[str] = None
+    transition_duration: Optional[float] = None
+    auto_advance: Optional[float] = None
+    animate_elements: bool = False
+    notes: List[str] = Field(default_factory=list)
+
+
 class RenderSvgRequest(BaseModel):
     workspace_path: str = Field(..., min_length=1)
     filename: str = Field(..., min_length=1)
     svg_slides: List[str] = Field(..., min_length=1)
     template_ids: List[str] = Field(default_factory=list)
+    motion: Optional[MotionPayload] = None
 
 
 class RenderProjectRequest(BaseModel):
@@ -68,6 +83,7 @@ class RenderResponse(BaseModel):
     summary: dict = Field(default_factory=dict)
     message: str = ""
     templates_applied: List[str] = Field(default_factory=list)
+    motion_applied: dict = Field(default_factory=dict)
 
 
 class EnvironmentResponse(BaseModel):
@@ -110,6 +126,27 @@ def _resolve_output(workspace_path: str, filename: str) -> Path:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def _resolve_motion(payload: Optional[MotionPayload], slide_count: int) -> Optional[MotionOptions]:
+    """把请求动效载荷校验成 MotionOptions；非法值一律 400。"""
+    if payload is None:
+        return None
+    if payload.notes and len(payload.notes) != slide_count:
+        raise HTTPException(
+            status_code=400,
+            detail=f"备注条数（{len(payload.notes)}）必须与页数（{slide_count}）一致",
+        )
+    try:
+        return MotionOptions(
+            transition=payload.transition,
+            transition_duration=payload.transition_duration,
+            auto_advance=payload.auto_advance,
+            animate_elements=payload.animate_elements,
+            notes=tuple(payload.notes),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 def _to_response(result: RenderResult) -> RenderResponse:
     return RenderResponse(
         success=result.success,
@@ -120,6 +157,7 @@ def _to_response(result: RenderResult) -> RenderResponse:
         summary=result.summary,
         message=result.message,
         templates_applied=list(result.templates_applied),
+        motion_applied=dict(result.motion_applied),
     )
 
 
@@ -194,9 +232,10 @@ def render_svgs_endpoint(req: RenderSvgRequest) -> RenderResponse:
         raise HTTPException(status_code=422, detail="svg_slides 不能为空")
     output_path = _resolve_output(req.workspace_path, req.filename)
     template_roots = _resolve_template_roots(req.template_ids)
+    motion = _resolve_motion(req.motion, len(req.svg_slides))
     try:
         result = _service.render_from_svgs(
-            req.svg_slides, output_path, template_roots=template_roots
+            req.svg_slides, output_path, template_roots=template_roots, motion=motion
         )
     except PresentationInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

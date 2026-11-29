@@ -57,6 +57,31 @@ export interface PresentationRenderRequest {
   svg_slides: string[];
   /** ``kind:id`` 选择；缺省或空数组表示不使用模板库。 */
   template_ids?: string[];
+  /** 动效与演讲者备注；缺省表示与 Phase 1/2 完全一致的默认导出。 */
+  motion?: PresentationMotion;
+}
+
+/** svg_to_pptx.py 支持的转场子集（服务端白名单一致）。 */
+export type PresentationTransition =
+  | 'none'
+  | 'fade'
+  | 'push'
+  | 'wipe'
+  | 'split'
+  | 'morph'
+  | 'cut'
+  | 'zoom';
+
+export interface PresentationMotion {
+  transition?: PresentationTransition;
+  /** 转场时长（秒），0.1–3.0。 */
+  transition_duration?: number;
+  /** 每页自动换片秒数；缺省为手动换片。 */
+  auto_advance?: number;
+  /** 对象动画：为顶层 <g id> 分组生成原生进场动画（映射为 -a auto）。 */
+  animate_elements?: boolean;
+  /** 每页演讲者备注，长度须与 svg_slides 一致；空串表示该页无备注。 */
+  notes?: string[];
 }
 
 export interface PresentationRenderResult {
@@ -68,6 +93,8 @@ export interface PresentationRenderResult {
   summary: Record<string, unknown>;
   message: string;
   templates_applied: string[];
+  /** 实际生效的动效参数（含 notes_count）；未启用动效时为空对象。 */
+  motion_applied?: Record<string, unknown>;
 }
 
 function asIssueList(value: unknown): PresentationIssue[] {
@@ -81,6 +108,7 @@ function normalizeResult(raw: PresentationRenderResult): PresentationRenderResul
     warnings: asIssueList(raw.warnings),
     summary: raw.summary ?? {},
     templates_applied: Array.isArray(raw.templates_applied) ? raw.templates_applied : [],
+    motion_applied: raw.motion_applied ?? {},
   };
 }
 

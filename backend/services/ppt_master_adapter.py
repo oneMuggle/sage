@@ -27,7 +27,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 __all__ = [
     "PptMasterAdapter",
@@ -35,12 +35,18 @@ __all__ = [
     "PptMasterRunError",
     "QualityOutcome",
     "ConversionOutcome",
+    "MotionOptions",
 ]
 
 _DEFAULT_TIMEOUT_S = 180.0
 _GUARD_MARKER = "attribution_guard.py"
 # 技能脚本内部使用 PEP 604（`str | int`）等 3.9+ 语法，3.8 解释器会直接 TypeError。
 _MIN_PYTHON = (3, 9)
+
+# svg_to_pptx.py -t/--transition 的常用子集（原生转场键，全部由技能支持）。
+SUPPORTED_TRANSITIONS = frozenset({"none", "fade", "push", "wipe", "split", "morph", "cut", "zoom"})
+MIN_TRANSITION_DURATION = 0.1
+MAX_TRANSITION_DURATION = 3.0
 
 
 class PptMasterEnvError(RuntimeError):
@@ -70,6 +76,38 @@ class ConversionOutcome:
     output_path: Path
     postflight_report_path: Optional[Path]
     stdout: str
+
+
+@dataclass(frozen=True)
+class MotionOptions:
+    """P3.1 动效参数。
+
+    adapter 只消费 ``transition`` / ``transition_duration`` /
+    ``auto_advance`` / ``animate_elements`` / ``notes``（非空 -> ``--with-notes``）；
+    ``notes`` 的正文由服务层写进项目 ``notes/NN.md``，adapter 不读取其内容。
+    ``animate_elements`` 映射为 ``-a auto``：M5 spike 已实测 quick-generate
+    扁平导出下对顶层 ``<g id>`` 分组产出原生对象动画。
+    """
+
+    transition: Optional[str] = None
+    transition_duration: Optional[float] = None
+    auto_advance: Optional[float] = None
+    animate_elements: bool = False
+    notes: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.transition is not None and self.transition not in SUPPORTED_TRANSITIONS:
+            raise ValueError(f"不支持的转场：{self.transition}")
+        duration = self.transition_duration
+        if duration is not None and not (
+            MIN_TRANSITION_DURATION <= duration <= MAX_TRANSITION_DURATION
+        ):
+            raise ValueError(
+                f"转场时长需在 {MIN_TRANSITION_DURATION}–"
+                f"{MAX_TRANSITION_DURATION} 秒之间：{duration}"
+            )
+        if self.auto_advance is not None and self.auto_advance <= 0:
+            raise ValueError(f"自动换片秒数必须大于 0：{self.auto_advance}")
 
 
 def _resolve_skill_root(explicit: Optional[Path]) -> Path:
@@ -214,25 +252,32 @@ class PptMasterAdapter:
     # ------------------------------------------------------------------ #
     # 转换
     # ------------------------------------------------------------------ #
-    def convert_to_pptx(self, project_dir: Path, output_path: Path) -> ConversionOutcome:
+    def convert_to_pptx(
+        self,
+        project_dir: Path,
+        output_path: Path,
+        *,
+        motion: Optional[MotionOptions] = None,
+    ) -> ConversionOutcome:
         """把 project/svg_output/*.svg 转成原生可编辑 PPTX。
 
         前置条件：质量门禁已通过且报告写在默认路径（convert 会校验它）。
+        ``motion`` 为 None 时 argv 与 Phase 1/2 完全一致（不加任何动效参数）。
         """
         project_dir = Path(project_dir)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         converter = self.skill_root / "scripts" / "svg_to_pptx.py"
-        result = self._run(
-            [
-                self.python_executable,
-                str(converter),
-                str(project_dir),
-                "--quick-generate",
-                "-o",
-                str(output_path),
-            ]
-        )
+        argv = [
+            self.python_executable,
+            str(converter),
+            str(project_dir),
+            "--quick-generate",
+            "-o",
+            str(output_path),
+        ]
+        argv.extend(_motion_args(motion))
+        result = self._run(argv)
         if result.returncode != 0 or not output_path.is_file():
             raise PptMasterRunError(
                 "SVG->PPTX 转换失败。"
@@ -296,6 +341,28 @@ class PptMasterAdapter:
             raise PptMasterRunError(
                 f"ppt-master 调用超时（>{self.timeout_s}s）：{argv[1]}"
             ) from exc
+
+
+def _motion_args(motion: Optional[MotionOptions]) -> list[str]:
+    """把动效参数映射为 svg_to_pptx.py 的 argv 片段（None 时为空）。"""
+    if motion is None:
+        return []
+    argv: list[str] = []
+    if motion.transition is not None:
+        argv.extend(["-t", motion.transition])
+    if motion.transition_duration is not None:
+        argv.extend(["--transition-duration", _format_seconds(motion.transition_duration)])
+    if motion.auto_advance is not None:
+        argv.extend(["--auto-advance", _format_seconds(motion.auto_advance)])
+    if motion.animate_elements:
+        argv.extend(["-a", "auto"])
+    if motion.notes:
+        argv.append("--with-notes")
+    return argv
+
+
+def _format_seconds(value: float) -> str:
+    return f"{value:g}"
 
 
 def _load_json(path: Path) -> Optional[dict]:

@@ -304,6 +304,123 @@ describe('PresentationDialog', () => {
     expect(screen.queryByTestId('presentation-template-hint')).toBeNull();
   });
 
+  it('设置转场、时长与自动换片后提交 motion', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedRender.mockResolvedValue(SUCCESS_RESULT);
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    addPastedSlide(SVG_A);
+
+    fireEvent.change(screen.getByTestId('presentation-motion-transition'), {
+      target: { value: 'fade' },
+    });
+    fireEvent.change(screen.getByTestId('presentation-motion-duration'), {
+      target: { value: '0.6' },
+    });
+    fireEvent.change(screen.getByTestId('presentation-motion-auto-advance'), {
+      target: { value: '4' },
+    });
+    fireEvent.click(screen.getByText('生成 PPTX'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender).toHaveBeenCalledWith({
+      workspace_path: '/ws',
+      filename: 'presentation.pptx',
+      svg_slides: [SVG_A],
+      motion: { transition: 'fade', transition_duration: 0.6, auto_advance: 4 },
+    });
+  });
+
+  it('转场选择“无”时不携带时长', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedRender.mockResolvedValue(SUCCESS_RESULT);
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    addPastedSlide(SVG_A);
+
+    fireEvent.change(screen.getByTestId('presentation-motion-transition'), {
+      target: { value: 'none' },
+    });
+    fireEvent.change(screen.getByTestId('presentation-motion-duration'), {
+      target: { value: '1.2' },
+    });
+    fireEvent.click(screen.getByText('生成 PPTX'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender).toHaveBeenCalledWith({
+      workspace_path: '/ws',
+      filename: 'presentation.pptx',
+      svg_slides: [SVG_A],
+      motion: { transition: 'none' },
+    });
+  });
+
+  it('备注按页序打包，空页以空串补齐', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedRender.mockResolvedValue(SUCCESS_RESULT);
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    addPastedSlide(SVG_A);
+    addPastedSlide(SVG_B);
+
+    fireEvent.change(screen.getByTestId('presentation-motion-notes-1'), {
+      target: { value: '第二页讲述要点' },
+    });
+    fireEvent.click(screen.getByText('生成 PPTX'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender).toHaveBeenCalledWith({
+      workspace_path: '/ws',
+      filename: 'presentation.pptx',
+      svg_slides: [SVG_A, SVG_B],
+      motion: { notes: ['', '第二页讲述要点'] },
+    });
+  });
+
+  it('勾选对象动画后提交 animate_elements', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedRender.mockResolvedValue(SUCCESS_RESULT);
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    addPastedSlide(SVG_A);
+
+    fireEvent.click(screen.getByTestId('presentation-motion-animate'));
+    fireEvent.click(screen.getByText('生成 PPTX'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender).toHaveBeenCalledWith({
+      workspace_path: '/ws',
+      filename: 'presentation.pptx',
+      svg_slides: [SVG_A],
+      motion: { animate_elements: true },
+    });
+  });
+
+  it('仅空白备注且无其他动效改动时不携带 motion', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedRender.mockResolvedValue(SUCCESS_RESULT);
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    addPastedSlide(SVG_A);
+
+    fireEvent.change(screen.getByTestId('presentation-motion-notes-0'), {
+      target: { value: '   ' },
+    });
+    fireEvent.click(screen.getByText('生成 PPTX'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender).toHaveBeenCalledWith({
+      workspace_path: '/ws',
+      filename: 'presentation.pptx',
+      svg_slides: [SVG_A],
+    });
+  });
+
   it('刷新模板库后重新加载列表', async () => {
     mockedEnv.mockResolvedValue(READY_ENV);
     mockedTemplates.mockResolvedValueOnce({
