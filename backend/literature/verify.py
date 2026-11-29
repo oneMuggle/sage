@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 from .models import PaperRecord, SiteProfile
 from .pipeline_models import Claim, ClaimVerdict
 from .run_store import LiteratureRun, list_papers, write_json
+from .verifiers import build_lookups as _build_lookups
+from .verifiers.adapter import AdapterCitationVerifier, enrich_verdicts_with_adapter_urls
 
 _USER_AGENT = "SageLiterature/1.0 (local research assistant)"
 _TIMEOUT_S = 8.0
@@ -344,12 +346,16 @@ def verify_run_metadata(
     run: LiteratureRun,
     lookups: Optional[Sequence[MetadataLookup]] = None,
     min_consensus: int = 2,
+    adapter_verifiers: Optional[Sequence[AdapterCitationVerifier]] = None,
 ) -> Dict[str, Any]:
-    lookups = list(lookups) if lookups is not None else default_lookups()
+    lookups = list(lookups) if lookups is not None else _build_lookups()
+    papers = list_papers(run)
     verdicts = [
         verify_paper_metadata(paper, lookups, min_consensus)
-        for paper in list_papers(run)
+        for paper in papers
     ]
+    if adapter_verifiers:
+        enrich_verdicts_with_adapter_urls(papers, verdicts, adapter_verifiers)
     report = {
         "min_consensus": min_consensus,
         "items": [verdict.to_dict() for verdict in verdicts],
