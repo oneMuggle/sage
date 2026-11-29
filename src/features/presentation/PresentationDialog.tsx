@@ -692,7 +692,10 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
               </label>
 
               {env?.narration_ready !== true && (
-                <p className="text-xs text-warning" data-testid="presentation-narration-unavailable">
+                <p
+                  className="text-xs text-warning"
+                  data-testid="presentation-narration-unavailable"
+                >
                   旁白功能不可用：edge-tts 未安装或后端环境异常。
                 </p>
               )}

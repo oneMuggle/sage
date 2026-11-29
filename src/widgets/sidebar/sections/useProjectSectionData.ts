@@ -45,6 +45,12 @@ export function useProjectSectionData({ onOpenSession }: UseProjectSectionDataPr
   const loadSessions = useStore((s) => s.loadSessions);
   const currentSessionId = useStore((s) => s.currentSessionId);
   const messages = useStore((s) => s.messages);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   /** 项目清单加载失败的错误信息；供页面显示「加载失败 + 重试」横幅。 */
@@ -75,9 +81,12 @@ export function useProjectSectionData({ onOpenSession }: UseProjectSectionDataPr
 
   const refresh = useCallback(async () => {
     try {
-      setProjects(await projectApi.list());
+      const result = await projectApi.list();
+      if (!mountedRef.current) return;
+      setProjects(result);
       setError(null);
     } catch (err) {
+      if (!mountedRef.current) return;
       const message = errorMessage(err);
       setError(message);
       toast.error(t('sider.project.open_failed').replace('{message}', message));

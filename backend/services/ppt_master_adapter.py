@@ -299,10 +299,10 @@ class PptMasterAdapter:
             )
         audio_dir = project_dir / "audio"
         svg_count = len(list((project_dir / "svg_output").glob("*.svg")))
-        slides = manifest.get("slides") if isinstance(manifest.get("slides"), list) else []
-        if len(slides) != svg_count:
+        audio_count = len(list(audio_dir.glob("*.mp3")))
+        if audio_count != svg_count:
             raise PptMasterRunError(
-                f"manifest 页数（{len(slides)}）与 SVG 页数（{svg_count}）不一致"
+                f"audio 页数（{audio_count}）与 SVG 页数（{svg_count}）不一致"
             )
         return NarrationOutcome(audio_dir=audio_dir, manifest=manifest, slide_count=svg_count)
 

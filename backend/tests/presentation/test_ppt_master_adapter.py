@@ -108,9 +108,7 @@ def _make_skill(
         "svgs = sorted(svg_dir.glob('*.svg')) if svg_dir.is_dir() else []\n"
         "audio_dir = proj / 'audio'\n"
         "audio_dir.mkdir(parents=True, exist_ok=True)\n"
-        "slides = [{'index': i+1, 'audio_file': str(audio_dir / f'{i+1:02d}.mp3'), "
-        "'duration': 1.0} for i in range(len(svgs))]\n"
-        "manifest = {'slides': slides}\n"
+        "manifest = {'schema': 'ppt-master.narration.v1', 'provider': 'edge'}\n"
         "(audio_dir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')\n"
         "for s in svgs:\n"
         "    (audio_dir / f'{s.stem}.mp3').write_bytes(b'fake')\n"
@@ -397,25 +395,26 @@ def test_synthesize_narration_success(tmp_path: Path):
 
     assert outcome.slide_count == 2
     assert outcome.audio_dir == project / "audio"
-    assert len(outcome.manifest["slides"]) == 2
+    assert outcome.manifest.get("schema") == "ppt-master.narration.v1"
 
 
 def test_synthesize_narration_manifest_mismatch(tmp_path: Path):
-    """manifest slides 数量与 svg_output 不一致时抛 PptMasterRunError。"""
+    """audio mp3 数量与 svg_output 不一致时抛 PptMasterRunError。"""
     root = tmp_path / "skill"
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
     # guard
     (scripts / "attribution_guard.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
-    # 写一份只有 1 条 slide 的 manifest，但项目里有 2 个 SVG
+    # 只写 1 个 mp3 文件，但项目里有 2 个 SVG
     bad_notes_to_audio = (
         "import json, sys\n"
         "from pathlib import Path\n"
         "proj = Path(sys.argv[1])\n"
         "audio_dir = proj / 'audio'\n"
         "audio_dir.mkdir(parents=True, exist_ok=True)\n"
-        "manifest = {'slides': [{'index': 1, 'audio_file': '01.mp3', 'duration': 1.0}]}\n"
+        "manifest = {'schema': 'ppt-master.narration.v1'}\n"
         "(audio_dir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')\n"
+        "(audio_dir / '01.mp3').write_bytes(b'fake')\n"
     )
     (scripts / "notes_to_audio.py").write_text(bad_notes_to_audio, encoding="utf-8")
     (scripts / "svg_to_pptx.py").write_text("import sys\n", encoding="utf-8")
@@ -428,7 +427,7 @@ def test_synthesize_narration_manifest_mismatch(tmp_path: Path):
     (svg_dir / "01.svg").write_text("<svg/>", encoding="utf-8")
     (svg_dir / "02.svg").write_text("<svg/>", encoding="utf-8")
 
-    with pytest.raises(PptMasterRunError, match="manifest 页数"):
+    with pytest.raises(PptMasterRunError, match="audio 页数"):
         adapter.synthesize_narration(project)
 
 
