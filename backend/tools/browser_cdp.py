@@ -1178,6 +1178,10 @@ def launch_browser(
             f"&session={quote(session_id, safe='')}"
             f"&headless={'1' if headless else '0'}"
         )
+        # P2-2：WS 通道同样携带对话归属，桥侧据此派生持久分区
+        # （HTTP payload 已在 _embedded_command 中透传）。
+        if owner:
+            bridge_query += f"&conversation={quote(owner, safe='')}"
         session = BrowserSession(
             browser_id=session_id,
             executable=EMBEDDED_EXECUTABLE,
@@ -1432,6 +1436,9 @@ def _embedded_command(
             "params": params or {},
             "targetId": target_id or "",
             "session": session.browser_id,
+            # P2-2：对话归属贯通到 Electron，用于按对话派生持久分区
+            # （cookie/localStorage 隔离）；空值回落旧共享分区。
+            "conversation": getattr(session, "owner", "") or "",
             "headless": (
                 bool(headless_override)
                 if headless_override is not None

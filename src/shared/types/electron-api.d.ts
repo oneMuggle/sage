@@ -28,7 +28,8 @@ import type { LogLevel } from '../log/levels';
 export type UnlistenFn = () => void;
 
 export interface BrowserPanelElectronApiBridge {
-  show(): Promise<{ ok: boolean }>;
+  /** conversationId 决定面板所在持久分区（与 agent 浏览器一致；省略回落旧共享分区）。 */
+  show(conversationId?: string): Promise<{ ok: boolean }>;
   hide(): Promise<{ ok: boolean }>;
   setBounds(rect: {
     x: number;

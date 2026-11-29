@@ -78,8 +78,10 @@ export interface BridgeDeps {
   createWindow(
     visible: boolean,
     session?: string,
+    conversation?: string,
   ): Promise<BridgeWindow> | BridgeWindow;
-  getSession(): BridgeSession;
+  /** 按对话返回分区 session；省略/空 conversation 时返回旧共享分区会话。 */
+  getSession(conversation?: string): BridgeSession;
   randomId(): string;
   log?(message: string): void;
   /** 订阅 Electron will-download；session 标明下载所属的浏览器实例。 */
@@ -95,6 +97,8 @@ export interface BridgeRequest {
   headless?: boolean;
   /** 后端 BrowserSession.browser_id；目标表按它隔离（渲染池/登录/交互互不串页）。 */
   session?: string;
+  /** 后端 BrowserSession.owner（聊天对话 id）；派生 Electron 持久分区。 */
+  conversation?: string;
 }
 
 interface TargetEntry {
@@ -182,11 +186,21 @@ export class AgentBrowserBridge {
     (message: Record<string, unknown>) => void,
     string | undefined
   >();
+  /** browser session → 对话归属；WS 通道后续消息缺省时回查。 */
+  private readonly sessionConversations = new Map<string, string>();
 
   constructor(private readonly deps: BridgeDeps) {
-    deps.onDownload?.((method, params, session) =>
-      this.emitEvent({ method, params }, session),
-    );
+    deps.onDownload?.((method, params, session) => this.emitEvent({ method, params }, session));
+  }
+
+  /** 记录已知归属并返回生效的 conversation（显式值优先，其次历史映射）。 */
+  private conversationFor(session: string, explicit?: string): string {
+    const value = String(explicit ?? '').trim();
+    if (value) {
+      this.sessionConversations.set(session, value);
+      return value;
+    }
+    return this.sessionConversations.get(session) || '';
   }
 
   /** 注册 WS 事件客户端；session 非空时只接收该浏览器实例的事件。 */
@@ -229,18 +243,21 @@ export class AgentBrowserBridge {
     const mode = modeOf(request);
     const params = request.params ?? {};
     const session = String(request.session || 'default');
+    const conversation = this.conversationFor(session, request.conversation);
     const scope = this.scope(mode, session);
 
     switch (method) {
       case 'Target.getTargets':
         return this.getTargets(scope);
-      case 'Target.createTarget':
-        return this.createTarget(scope, mode, String(params.url || 'about:blank'), session);
+      case 'Target.createTarget': {
+        const url = String(params.url || 'about:blank');
+        return this.createTarget(scope, mode, url, session, conversation);
+      }
       case 'Target.closeTarget':
         return this.closeTarget(scope, String(params.targetId || ''));
       case 'Target.attachToTarget': {
         const targetId = String(params.targetId ?? request.targetId ?? '');
-        const entry = await this.resolveTarget(scope, mode, session, targetId, false);
+        const entry = await this.resolveTarget(scope, mode, session, targetId, false, conversation);
         return { sessionId: `sage-${entry.id}` };
       }
       case 'Browser.getVersion':
@@ -251,12 +268,14 @@ export class AgentBrowserBridge {
         };
       case 'Browser.setDownloadBehavior': {
         const downloadPath = typeof params.downloadPath === 'string' ? params.downloadPath : '';
-        if (downloadPath) this.deps.getSession().setDownloadPath?.(downloadPath, session);
+        if (downloadPath) {
+          this.deps.getSession(conversation).setDownloadPath?.(downloadPath, session);
+        }
         return {};
       }
       case 'Storage.getCookies':
       case 'Network.getCookies': {
-        const cookies = await this.deps.getSession().cookies.get({});
+        const cookies = await this.deps.getSession(conversation).cookies.get({});
         return { cookies: cookies.map(toCdpCookie) };
       }
       case 'Storage.setCookies': {
@@ -264,14 +283,21 @@ export class AgentBrowserBridge {
         for (const cookie of cookies) {
           if (cookie && typeof cookie === 'object') {
             await this.deps
-              .getSession()
+              .getSession(conversation)
               .cookies.set(toElectronCookie(cookie as Record<string, unknown>));
           }
         }
         return {};
       }
       case 'Page.captureScreenshot': {
-        const entry = await this.resolveTarget(scope, mode, session, request.targetId, false);
+        const entry = await this.resolveTarget(
+          scope,
+          mode,
+          session,
+          request.targetId,
+          false,
+          conversation,
+        );
         const image = await entry.win.webContents.capturePage();
         return { data: Buffer.from(image.toPNG()).toString('base64') };
       }
@@ -282,12 +308,26 @@ export class AgentBrowserBridge {
       case 'Page.getNavigationHistory':
       case 'Runtime.evaluate':
       case 'Runtime.enable': {
-        const entry = await this.resolveTarget(scope, mode, session, request.targetId, true);
+        const entry = await this.resolveTarget(
+          scope,
+          mode,
+          session,
+          request.targetId,
+          true,
+          conversation,
+        );
         return this.sendToDebugger(entry, method, params);
       }
       default:
         if (DEBUGGER_PREFIXES.some((prefix) => method.startsWith(prefix))) {
-          const entry = await this.resolveTarget(scope, mode, session, request.targetId, true);
+          const entry = await this.resolveTarget(
+            scope,
+            mode,
+            session,
+            request.targetId,
+            true,
+            conversation,
+          );
           return this.sendToDebugger(entry, method, params);
         }
         throw new Error(`unsupported method: ${method}`);
@@ -300,6 +340,7 @@ export class AgentBrowserBridge {
     session: string,
     headless: boolean,
     send: (message: Record<string, unknown>) => void,
+    conversation?: string,
   ): Promise<void> {
     let message: Record<string, unknown>;
     try {
@@ -329,6 +370,7 @@ export class AgentBrowserBridge {
           params: (message.params as Record<string, unknown>) || {},
           session,
           headless,
+          conversation,
         });
       }
       send({ id, result });
@@ -429,13 +471,18 @@ export class AgentBrowserBridge {
     mode: Mode,
     url: string,
     session: string,
+    conversation: string,
   ): Promise<{ targetId: string }> {
     const targetUrl = url || 'about:blank';
     if (!/^(https?:\/\/|about:blank)/i.test(targetUrl)) {
       throw new Error(`unsupported url scheme: ${targetUrl.slice(0, 32)}`);
     }
     const id = this.deps.randomId();
-    const win = await this.deps.createWindow(mode === 'visible', session);
+    const win = await this.deps.createWindow(
+      mode === 'visible',
+      session,
+      conversation || undefined,
+    );
     const entry: TargetEntry = { id, win, attached: false };
     // 先登记再加载：加载失败/超时也必须能按 targetId 回收窗口
     scope.set(id, entry);
@@ -472,6 +519,7 @@ export class AgentBrowserBridge {
     session: string,
     targetId: string | undefined,
     createIfMissing: boolean,
+    conversation: string,
   ): Promise<TargetEntry> {
     if (targetId) {
       const entry = scope.get(targetId);
@@ -482,7 +530,7 @@ export class AgentBrowserBridge {
       if (!entry.win.isDestroyed()) return entry;
     }
     if (!createIfMissing) throw new Error('no page target');
-    const created = await this.createTarget(scope, mode, 'about:blank', session);
+    const created = await this.createTarget(scope, mode, 'about:blank', session, conversation);
     const entry = scope.get(created.targetId);
     if (!entry) throw new Error('failed to create target');
     return entry;
@@ -618,13 +666,14 @@ export function startAgentBrowserBridge(
     }
     const session = url.searchParams.get('session') || 'default';
     const headless = url.searchParams.get('headless') === '1';
+    const conversation = url.searchParams.get('conversation') || undefined;
     wss.handleUpgrade(req, socket as Duplex, head, (ws) => {
       const send = (message: Record<string, unknown>): void => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
       };
       const unsubscribe = bridge.attachEventClient(send, session);
       ws.on('message', (data) => {
-        void bridge.handleSocketMessage(String(data), session, headless, send);
+        void bridge.handleSocketMessage(String(data), session, headless, send, conversation);
       });
       ws.on('close', unsubscribe);
       ws.on('error', unsubscribe);

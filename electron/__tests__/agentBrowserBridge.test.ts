@@ -54,11 +54,15 @@ function makeWindow(visible: boolean): FakeWindow {
 function makeDeps(cookieStore: Record<string, unknown>[] = [], failLoad = false) {
   const windows: FakeWindow[] = [];
   const windowSessions: Array<string | undefined> = [];
+  const windowConversations: Array<string | undefined> = [];
+  const sessionLookups: Array<string | undefined> = [];
   const downloadPaths: Array<{ path: string; session?: string }> = [];
   let counter = 0;
   const deps: BridgeDeps & {
     windows: FakeWindow[];
     windowSessions: Array<string | undefined>;
+    windowConversations: Array<string | undefined>;
+    sessionLookups: Array<string | undefined>;
     downloadPaths: Array<{ path: string; session?: string }>;
     cookieStore: Record<string, unknown>[];
     downloadHandler:
@@ -67,11 +71,14 @@ function makeDeps(cookieStore: Record<string, unknown>[] = [], failLoad = false)
   } = {
     windows,
     windowSessions,
+    windowConversations,
+    sessionLookups,
     downloadPaths,
     cookieStore,
     downloadHandler: null,
-    createWindow: (visible: boolean, session?: string) => {
+    createWindow: (visible: boolean, session?: string, conversation?: string) => {
       windowSessions.push(session);
+      windowConversations.push(conversation);
       const win = makeWindow(visible);
       if (failLoad) {
         win.webContents.loadURL = vi.fn(async () => {
@@ -81,17 +88,20 @@ function makeDeps(cookieStore: Record<string, unknown>[] = [], failLoad = false)
       windows.push(win);
       return win;
     },
-    getSession: () => ({
-      cookies: {
-        get: async () => cookieStore as never,
-        set: async (details: Record<string, unknown>) => {
-          cookieStore.push(details);
+    getSession: (conversation?: string) => {
+      sessionLookups.push(conversation);
+      return {
+        cookies: {
+          get: async () => cookieStore as never,
+          set: async (details: Record<string, unknown>) => {
+            cookieStore.push(details);
+          },
         },
-      },
-      setDownloadPath: (path: string, session?: string) => {
-        downloadPaths.push({ path, session });
-      },
-    }),
+        setDownloadPath: (path: string, session?: string) => {
+          downloadPaths.push({ path, session });
+        },
+      };
+    },
     randomId: () => `t${++counter}`,
     log: () => undefined,
     onDownload: (handler) => {
@@ -413,9 +423,71 @@ describe('AgentBrowserBridge', () => {
     });
 
     expect(deps.windowSessions).toEqual(['s1']);
-    expect(deps.downloadPaths).toEqual([
-      { path: '/tmp/sage-downloads-s1', session: 's1' },
-    ]);
+    expect(deps.downloadPaths).toEqual([{ path: '/tmp/sage-downloads-s1', session: 's1' }]);
+  });
+
+  it('passes conversation to createWindow and reuses it for partition lookups', async () => {
+    const deps = makeDeps();
+    const bridge = new AgentBrowserBridge(deps);
+
+    await bridge.dispatch({
+      method: 'Target.createTarget',
+      params: { url: 'about:blank' },
+      headless: true,
+      session: 's1',
+      conversation: 'conv-abc12345',
+    });
+    // 后续请求省略 conversation 时按 session 历史映射回查
+    await bridge.dispatch({ method: 'Storage.getCookies', headless: true, session: 's1' });
+    await bridge.dispatch({
+      method: 'Storage.setCookies',
+      params: {
+        cookies: [{ name: 'T', value: '1', domain: '.example.com', path: '/' }],
+      },
+      session: 's1',
+    });
+    await bridge.dispatch({
+      method: 'Browser.setDownloadBehavior',
+      params: { downloadPath: '/tmp/dl' },
+      session: 's1',
+    });
+
+    expect(deps.windowSessions).toEqual(['s1']);
+    expect(deps.windowConversations).toEqual(['conv-abc12345']);
+    expect(deps.sessionLookups).toEqual(['conv-abc12345', 'conv-abc12345', 'conv-abc12345']);
+  });
+
+  it('falls back to the legacy partition when no conversation is known', async () => {
+    const deps = makeDeps();
+    const bridge = new AgentBrowserBridge(deps);
+    await bridge.dispatch({
+      method: 'Storage.getCookies',
+      headless: true,
+      session: 'render-pool',
+    });
+    expect(deps.sessionLookups).toEqual(['']);
+  });
+
+  it('routes the WS conversation into target creation', async () => {
+    const deps = makeDeps();
+    const bridge = new AgentBrowserBridge(deps);
+    const sent: Array<Record<string, unknown>> = [];
+    await bridge.handleSocketMessage(
+      JSON.stringify({
+        id: 1,
+        method: 'Target.createTarget',
+        params: { url: 'about:blank' },
+      }),
+      's1',
+      true,
+      (message) => sent.push(message),
+      'conv-ws-12345',
+    );
+
+    expect(deps.windowSessions).toEqual(['s1']);
+    expect(deps.windowConversations).toEqual(['conv-ws-12345']);
+    expect(sent[0]).toMatchObject({ id: 1 });
+    expect(sent[0].error).toBeUndefined();
   });
 
   it('routes WS sessionId commands to the target debugger', async () => {
@@ -578,6 +650,36 @@ describe('startAgentBrowserBridge', () => {
         setTimeout(() => reject(new Error('ws timeout')), 3000);
       });
       expect(reply).toMatchObject({ id: 1, result: { targetInfos: [] } });
+    } finally {
+      ws.close();
+      await handle.close();
+    }
+  });
+
+  it('threads the WS conversation query into partition creation', async () => {
+    const deps = makeDeps();
+    const handle = await startAgentBrowserBridge(deps, { token: 'ws-token' });
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${handle.port}/devtools/browser/embedded` +
+        `?token=ws-token&session=s1&headless=1&conversation=conv-ws-99`,
+    );
+    try {
+      const reply = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        ws.once('open', () =>
+          ws.send(
+            JSON.stringify({
+              id: 1,
+              method: 'Target.createTarget',
+              params: { url: 'https://example.com/' },
+            }),
+          ),
+        );
+        ws.once('message', (data) => resolve(JSON.parse(String(data)) as Record<string, unknown>));
+        ws.once('error', reject);
+        setTimeout(() => reject(new Error('ws timeout')), 3000);
+      });
+      expect(reply).toMatchObject({ id: 1, result: { targetId: 't1' } });
+      expect(deps.windowConversations).toEqual(['conv-ws-99']);
     } finally {
       ws.close();
       await handle.close();

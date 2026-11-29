@@ -117,10 +117,10 @@ const electronAPI = {
 
   /** P2 应用内浏览器面板（BrowserView，主进程持有）。 */
   browserPanel: {
-    show(): Promise<{ ok: boolean }> {
+    show(conversationId?: string): Promise<{ ok: boolean }> {
       return ipcRenderer.invoke('sage:invoke', {
         cmd: 'browser_panel',
-        args: { action: 'show' },
+        args: { action: 'show', conversationId },
       }) as Promise<{ ok: boolean }>;
     },
     hide(): Promise<{ ok: boolean }> {
