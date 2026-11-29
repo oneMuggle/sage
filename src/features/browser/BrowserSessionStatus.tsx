@@ -212,7 +212,7 @@ export function BrowserSessionStatus() {
                         <span
                           data-testid={`browser-session-account-badge-${session.id}`}
                           title={session.account_label}
-                          className="shrink-0 max-w-24 truncate flex items-center gap-1 rounded-radius-sm bg-bg-hover px-1 py-0.5 text-[10px] text-text-secondary"
+                          className="shrink-0 max-w-24 truncate flex items-center gap-1 rounded-radius-sm bg-bg-hover px-1 py-0.5 text-ui-xs text-text-secondary"
                         >
                           <span
                             className="inline-block h-1.5 w-1.5 rounded-full"
