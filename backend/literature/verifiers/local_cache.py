@@ -46,11 +46,11 @@ def citation_cache_key_for(paper: Any) -> str:
     doi = (getattr(paper, "doi", None) or "").strip().lower()
     if doi:
         if doi.startswith("http://doi.org/"):
-            doi = doi[len("http://doi.org/"):]
+            doi = doi[len("http://doi.org/") :]
         elif doi.startswith("https://doi.org/"):
-            doi = doi[len("https://doi.org/"):]
+            doi = doi[len("https://doi.org/") :]
         elif doi.startswith("doi:"):
-            doi = doi[len("doi:"):]
+            doi = doi[len("doi:") :]
         return f"doi:{doi.strip()}"
 
     key = (getattr(paper, "paper_key", "") or "").strip()
