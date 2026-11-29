@@ -20,7 +20,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from backend.services.ppt_master_adapter import (
     ConversionOutcome,
@@ -203,7 +203,7 @@ def _prepare_motion(
     project_dir: Path,
     motion: Optional[MotionOptions],
     svg_slides: Optional[Sequence[str]],
-) -> tuple[Optional[MotionOptions], int]:
+) -> Tuple[Optional[MotionOptions], int]:
     """把备注正文落盘为 ``notes/NN.md``，返回（实际传给 adapter 的动效, 写入条数）。
 
     备注仅支持 SVG 列表路径（需要页数校验）。全空备注不写文件，并从备注元组中

@@ -343,11 +343,11 @@ class PptMasterAdapter:
             ) from exc
 
 
-def _motion_args(motion: Optional[MotionOptions]) -> list[str]:
+def _motion_args(motion: Optional[MotionOptions]) -> List[str]:
     """把动效参数映射为 svg_to_pptx.py 的 argv 片段（None 时为空）。"""
     if motion is None:
         return []
-    argv: list[str] = []
+    argv: List[str] = []
     if motion.transition is not None:
         argv.extend(["-t", motion.transition])
     if motion.transition_duration is not None:
