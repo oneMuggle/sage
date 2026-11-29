@@ -255,6 +255,8 @@ class TestBuiltinToolDeclarations:
             "cancel_scheduled_task": RiskClass.WRITE_LOCAL,
             # MinerU 解析在 engine=auto/mineru 时把文档上传到内网服务
             "parse_document": RiskClass.EXTERNAL,
+            # 文献流水线内核一等工具：整面写面（create/record 落盘）
+            "literature_pipeline": RiskClass.WRITE_LOCAL,
         }
         for name, risk in expected.items():
             assert registry.risk_of(name) is risk, f"{name} risk mismatch"

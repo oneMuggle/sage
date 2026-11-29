@@ -188,7 +188,7 @@ EvidenceLedger 统计；由 `report` 命令生成，可直接作为 artifact 预
 }
 ```
 
-`sections` 非空；`id` 唯一；`source_keys` 必须存在于 papers.jsonl。
+`sections` 非空；`id` 唯一且仅含 `[A-Za-z0-9_-]`（防路径注入）；`source_keys` 必须存在于 papers.jsonl。
 
 ## draft.md 与引用语法
 
@@ -269,3 +269,8 @@ search:
 `interactive` 模式字段（`entry_url` / `input_selectors` / `submit_key` / `wait_after_s`）
 的规范见 `backend/literature/README.md`；具体站点的选择器与实测要点写在该站点
 profile 的注释与模板 README 中，不要写进本数据契约文档。
+
+## 站点经验
+
+站点查询构造、反爬与合规要点、站点能力与限制等**方法论层**经验见 `sites.md`；
+具体站点的 CSS 选择器与 URL 写在站点 profile 里，不写进本数据契约文档。

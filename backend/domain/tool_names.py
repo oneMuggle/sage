@@ -293,6 +293,11 @@ DESIGN_TOOLS = (
 # 仅赋给 primary 主助手；子代理白名单不得纳入 —— 与 CONFIG_TOOLS 同一边界。
 SELF_STATUS_TOOLS = ("sage_self_status", "sage_doctor", "sage_usage")
 
+# 文献调研流水线内核一等工具（2026-11-28 feat/literature-pipeline-kernel T9）：
+# 单一工具 ``literature_pipeline`` 承载 create/next/prepare/record/run/
+# validate/status/list 全部 action；落在 WRITE_LOCAL 风险面。
+LITERATURE_TOOLS = ("literature_pipeline",)
+
 #: 全部静态注册的内置工具名（排序去重）。新增内置工具时把名字加进对应
 #: 分组即可；tests/unit/test_tool_names.py 会对照 register_all_tools 的
 #: 实际注册面校验本清单无遗漏、无多余。
@@ -325,6 +330,7 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(WORKLOG_TOOLS)
         | set(DESIGN_TOOLS)
         | set(SELF_STATUS_TOOLS)
+        | set(LITERATURE_TOOLS)
     )
 )
 
@@ -583,6 +589,7 @@ __all__ = [
     "FILE_TOOLS",
     "GIT_TOOLS",
     "JOURNAL_TOOLS",
+    "LITERATURE_TOOLS",
     "MCP_TOOL_PREFIX",
     "MEMORY_TOOLS",
     "MULTIMODAL_TOOLS",

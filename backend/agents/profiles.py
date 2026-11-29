@@ -21,6 +21,7 @@ from backend.domain.tool_names import (
     EXEC_TOOLS,
     GIT_TOOLS,
     JOURNAL_TOOLS,
+    LITERATURE_TOOLS,
     MEMORY_TOOLS,
     MULTIMODAL_TOOLS,
     OFFICE_TOOLS,
@@ -212,6 +213,11 @@ _PRIMARY_SEED_TOOLS = (
     # 成本、安装环境检查）。全部 READ，零持久化副作用；与 CONFIG_TOOLS /
     # SCHEDULE_TOOLS 同模式 coordinator-only，子代理白名单不纳入。
     *SELF_STATUS_TOOLS,
+    # 2026-11-28 feat/literature-pipeline-kernel: 文献调研流水线工具
+    # literature_pipeline —— create/next/prepare/record/run 的薄封装内核。
+    # WRITE_LOCAL（create/record 落盘 run 目录）；coordinator-only，
+    # 子代理白名单不纳入（与 CONFIG_TOOLS / SCHEDULE_TOOLS 同模式）。
+    *LITERATURE_TOOLS,
     # 2026-10-27 feat/zotero-llm-visible: MCP 工具命名空间通配。primary 作为
     # 用户交互入口，必须能看见运行期注册的 MCP 工具（Zotero 文献库 /
     # drawio 图表等）—— 此前白名单只认内置精确名与插件通配，``mcp__*``
