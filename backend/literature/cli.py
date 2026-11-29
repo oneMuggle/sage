@@ -27,8 +27,10 @@ from .gates import (
     verify_claims,
 )
 from .guidance import render_search_guidance
+from .integrity import run_integrity_gate
 from .ledger import build_ledger, ledger_stats
 from .models import profile_from_dict
+from .passport import export_passport, verify_passport
 from .profile_store import get_default_store
 from .recording import write_profile_draft
 from .report import build_verification_report
@@ -122,6 +124,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     gate = sub.add_parser("gate")
     gate.add_argument("--run", required=True)
+
+    integrity = sub.add_parser("integrity-gate", help="跨产物一致性审计（只读）")
+    integrity.add_argument("--run", required=True)
+
+    passport = sub.add_parser("passport", help="导出材料护照（manifest + 文件哈希）")
+    passport.add_argument("--run", required=True)
+    passport.add_argument("--no-zip", action="store_true")
+
+    verify_passport_cmd = sub.add_parser("verify-passport", help="校验材料护照哈希")
+    verify_passport_cmd.add_argument("--path", required=True)
 
     extract = sub.add_parser("extract-claims")
     extract.add_argument("--run", required=True)
@@ -252,6 +264,11 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911 — 每个子�
         _print({"ok": True, "path": str(target), "total": len(merged)})
         return 0
 
+    if args.command == "verify-passport":
+        result = verify_passport(Path(args.path))
+        _print(result)
+        return 0 if result["ok"] else 1
+
     run = load_run(Path(args.run))
 
     if args.command == "record-query":
@@ -283,6 +300,11 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911 — 每个子�
         report = run_gates(run)
         _print(report.to_dict())
         return 0 if report.ok else 1
+
+    if args.command == "integrity-gate":
+        integrity_report = run_integrity_gate(run)
+        _print(integrity_report.to_dict())
+        return 0 if integrity_report.ok else 1
 
     if args.command == "extract-claims":
         claims = extract_claims(read_draft(run))
@@ -379,6 +401,19 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911 — 每个子�
     if args.command == "export":
         paths = export_run(run, style=args.style)
         _print({"ok": True, "paths": {key: str(value) for key, value in paths.items()}})
+        return 0
+
+    if args.command == "passport":
+        manifest = export_passport(run, make_zip=not args.no_zip)
+        _print(
+            {
+                "ok": True,
+                "files": len(manifest.get("files") or []),
+                "counts": manifest.get("counts"),
+                "integrity": manifest.get("integrity"),
+                "paths": manifest.get("paths"),
+            }
+        )
         return 0
 
     if args.command == "status":
