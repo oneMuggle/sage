@@ -1,0 +1,121 @@
+"""研究项目 REST API 路由（CRUD + 阶段推进）。"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Callable
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from backend.research_project.models import (
+    OutputType,
+    ResearchPhase,
+    ResearchProject,
+)
+from backend.research_project.state_machine import (
+    InvalidPhaseTransition,
+    build_next_phase_record,
+    validate_transition,
+)
+from backend.research_project.store import ResearchProjectRepository
+
+
+class CreateProjectRequest(BaseModel):
+    title: str
+    output_type: str = "paper"
+    workspace_id: str | None = None
+
+
+class AdvancePhaseRequest(BaseModel):
+    target_phase: str
+
+
+def create_research_router(
+    repo_provider: Callable[[], ResearchProjectRepository],
+) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/research-projects", tags=["research-projects"])
+
+    @router.post("", status_code=201)
+    def create_project(body: CreateProjectRequest):
+        repo = repo_provider()
+        try:
+            output_type = OutputType(body.output_type)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail=f"无效的成果类型: {body.output_type}"
+            ) from exc
+        project_id = uuid.uuid4()
+        project = ResearchProject(
+            id=project_id,
+            title=body.title,
+            output_type=output_type,
+            current_phase=ResearchPhase.TOPIC_SELECTION,
+            workspace_id=body.workspace_id,
+            phases=(),
+        )
+        repo.create(project)
+        loaded = repo.get(project_id)
+        return _project_to_dict(loaded)
+
+    @router.get("")
+    def list_projects(limit: int = 50):
+        repo = repo_provider()
+        projects = repo.list_projects(limit=limit)
+        return [_project_to_dict(p) for p in projects]
+
+    @router.get("/{project_id}")
+    def get_project(project_id: uuid.UUID):
+        repo = repo_provider()
+        project = repo.get(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="研究项目不存在")
+        return _project_to_dict(project)
+
+    @router.post("/{project_id}/advance-phase")
+    def advance_phase(project_id: uuid.UUID, body: AdvancePhaseRequest):
+        repo = repo_provider()
+        project = repo.get(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="研究项目不存在")
+        try:
+            target = ResearchPhase(body.target_phase)
+            validate_transition(project.current_phase, target)
+        except (ValueError, InvalidPhaseTransition) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        completed_record = build_next_phase_record(
+            project.current_phase,
+            completed=True,
+            completed_at=datetime.now(timezone.utc),  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+        )
+        repo.update_phase(project_id, completed_record)
+        repo.advance_phase(project_id, target)
+        next_record = build_next_phase_record(target)
+        repo.update_phase(project_id, next_record)
+        updated = repo.get(project_id)
+        return _project_to_dict(updated)
+
+    return router
+
+
+def _project_to_dict(project: ResearchProject) -> dict:
+    return {
+        "id": str(project.id),
+        "title": project.title,
+        "output_type": project.output_type.value,
+        "current_phase": project.current_phase.value,
+        "workspace_id": project.workspace_id,
+        "phases": [
+            {
+                "phase": p.phase.value,
+                "status": p.status.value,
+                "entered_at": p.entered_at.isoformat() if p.entered_at else None,
+                "completed_at": p.completed_at.isoformat() if p.completed_at else None,
+                "artifacts": list(p.artifacts),
+            }
+            for p in project.phases
+        ],
+        "created_at": project.created_at.isoformat(),
+        "updated_at": project.updated_at.isoformat(),
+    }
