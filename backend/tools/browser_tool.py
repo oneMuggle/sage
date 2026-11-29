@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import functools
+import hashlib
 import io
 import json
 import logging
@@ -3357,8 +3358,49 @@ class BrowserCookiesTool(BaseTool):
         )
 
 
-#: browser_login 使用的持久 profile 名（区别于 render pool 的 "render-default"）
+#: browser_login 使用的持久 profile 名（无账号 / 默认账号；区别于 render
+#: pool 的 "render-default"）
 _LOGIN_PROFILE_NAME = "login-default"
+
+#: 带账号登录的浏览器 id 前缀：login-<account 派生 slug>
+_LOGIN_BROWSER_PREFIX = "login-"
+
+#: 同一对话同一时刻仅一个登录窗口（内嵌模式下同对话共用一个分区，并行登录
+#: 会互相覆盖 cookie）。空 owner（REST / 单测）归入匿名键共享同一把锁。
+_LOGIN_ANONYMOUS_OWNER_KEY = "__anonymous__"
+_LOGIN_OWNER_LOCKS_GUARD = threading.Lock()
+_LOGIN_OWNER_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _login_browser_id(account_id: Optional[str]) -> str:
+    """按账号派生登录浏览器 id：无账号 → ``login-default``（兼容旧行为）。
+
+    账号 id 通常是 uuid，安全字符直接进 id 便于调试；含特殊字符或超长时
+    用 sha1 短哈希，保证可作为 profile 目录名且账号间不碰撞。
+    """
+    raw = (account_id or "").strip()
+    if not raw:
+        return _LOGIN_PROFILE_NAME
+    safe = "".join(ch for ch in raw if ch.isalnum() or ch in "-_")[:40]
+    if safe != raw or not safe:
+        safe = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+    return f"{_LOGIN_BROWSER_PREFIX}{safe}"
+
+
+def _acquire_login_owner_lock(owner: str) -> Optional[threading.Lock]:
+    """非阻塞获取 owner 的登录窗口锁；已被占用返回 ``None``。"""
+    key = owner or _LOGIN_ANONYMOUS_OWNER_KEY
+    with _LOGIN_OWNER_LOCKS_GUARD:
+        lock = _LOGIN_OWNER_LOCKS.setdefault(key, threading.Lock())
+    if lock.acquire(blocking=False):
+        return lock
+    return None
+
+
+def _release_login_owner_lock(lock: threading.Lock) -> None:
+    """释放 ``_acquire_login_owner_lock`` 返回的锁（仅锁持有者可调用）。"""
+    lock.release()
+
 
 #: 登录完成检测轮询间隔（秒）
 _LOGIN_POLL_INTERVAL = 2.0
@@ -3587,6 +3629,8 @@ class BrowserLoginTool(BaseTool):
         timeout_seconds: int = _LOGIN_DEFAULT_TIMEOUT,
         account_id: Optional[str] = None,
         account_label: Optional[str] = None,
+        owner: str = "",
+        close_on_finish: bool = False,
         **kwargs: Any,
     ) -> ToolResult:
         if kwargs:
@@ -3677,41 +3721,31 @@ class BrowserLoginTool(BaseTool):
                 f"site_blocked: 用户已禁止该站点 {browser_safety.domain_of(url)}"
             )
 
-        # 检查是否已有活跃的登录浏览器（避免重复启动）
-        owner = _current_owner()
+        # 同一对话同一时刻仅一个登录窗口：内嵌模式下同对话共用一个分区，
+        # 并行登录会互相覆盖 cookie（同账号跨对话互斥由实例复用判定兜底）。
+        owner = (owner or "").strip() or _current_owner()
+        owner_lock = _acquire_login_owner_lock(owner)
+        if owner_lock is None:
+            return _abort_and_cleanup("login_busy: 当前对话已有登录窗口在等待操作")
         manager = get_browser_manager()
-        existing = manager.get(_LOGIN_PROFILE_NAME)
-        if existing is not None and existing.is_alive():
-            if owner and existing.owner and existing.owner != owner:
-                return _abort_and_cleanup(
-                    "login_busy: 另一个会话正在使用登录浏览器，请等待其完成后再试"
-                )
-            # 复用已有浏览器，直接导航到目标 URL
-            session = existing
-            reuse = True
-        else:
-            # 启动新的可见持久浏览器（归属当前会话；profile 被占用时给可读错误）
-            try:
-                session = launch_browser(
-                    headless=False,
-                    browser_id=_LOGIN_PROFILE_NAME,
-                    persistent=True,
-                    profile_name=_LOGIN_PROFILE_NAME,
-                    owner=owner,
-                )
-            except BrowserCDPError as exc:
-                return _abort_and_cleanup(
-                    f"browser_launch_failed: 无法启动浏览器（{exc}）"
-                )
-            reuse = False
-        _lease_session(session)
-
-        # 登录会话同样确保下载目录已设置（登录后可能直接触发下载）。
-        _apply_download_behavior(session, self._policy.workspace_root)
+        # 登录浏览器按账号派生：不同账号各自独立窗口（可并行），无账号沿用
+        # login-default（兼容旧行为）。
+        login_browser_id = _login_browser_id(account_id)
+        session, reuse = self._open_login_browser(
+            login_browser_id, owner, _abort_and_cleanup
+        )
+        if session is None:
+            _release_login_owner_lock(owner_lock)
+            return reuse  # 失败 ToolResult（busy / launch_failed）
 
         # 创建新标签页并导航到目标 URL
         target_id: Optional[str] = None
         try:
+            _lease_session(session)
+
+            # 登录会话同样确保下载目录已设置（登录后可能直接触发下载）。
+            _apply_download_behavior(session, self._policy.workspace_root)
+
             created = cdp_command(session, "Target.createTarget", {"url": url})
             target_id = created.get("targetId")
             if not target_id:
@@ -3754,6 +3788,8 @@ class BrowserLoginTool(BaseTool):
             )
 
             if saved_domains:
+                if account_id:
+                    session.account_id = account_id
                 return ToolResult(
                     success=True,
                     content={
@@ -3785,6 +3821,8 @@ class BrowserLoginTool(BaseTool):
                     session, target_host, target_id or "", account_id=account_id
                 )
                 if saved_domains:
+                    if account_id:
+                        session.account_id = account_id
                     return ToolResult(
                         success=True,
                         content={
@@ -3805,11 +3843,51 @@ class BrowserLoginTool(BaseTool):
                 pass
             return _abort_and_cleanup(f"browser_error: {exc}")
         finally:
-            # 关闭标签页但保持浏览器运行（用户可能还要操作其他页面）
+            # 关闭标签页；close_on_finish（设置页登录任务）再关闭整个登录
+            # 浏览器，释放实例池名额与持久 profile 占用。
             if target_id:
-                import contextlib
                 with contextlib.suppress(BrowserCDPError):
                     cdp_command(session, "Target.closeTarget", {"targetId": target_id})
+            if close_on_finish:
+                from .browser_cdp import _terminate_session
+
+                with contextlib.suppress(Exception):
+                    manager.remove(session.browser_id)
+                with contextlib.suppress(Exception):
+                    _terminate_session(session)
+            _release_login_owner_lock(owner_lock)
+
+    def _open_login_browser(
+        self,
+        login_browser_id: str,
+        owner: str,
+        abort_and_cleanup: Any,
+    ) -> Tuple[Optional[BrowserSession], Any]:
+        """解析登录浏览器：复用同 owner 存活实例或启动新窗口。
+
+        失败时第二项为已构造好的失败 ``ToolResult``（调用方直接 return）。
+        """
+        manager = get_browser_manager()
+        existing = manager.get(login_browser_id)
+        if existing is not None and existing.is_alive():
+            if owner and existing.owner and existing.owner != owner:
+                return None, abort_and_cleanup(
+                    "login_busy: 该账号的登录浏览器正被另一个会话使用，请等待其完成后再试"
+                )
+            return existing, True
+        try:
+            session = launch_browser(
+                headless=False,
+                browser_id=login_browser_id,
+                persistent=True,
+                profile_name=login_browser_id,
+                owner=owner,
+            )
+        except BrowserCDPError as exc:
+            return None, abort_and_cleanup(
+                f"browser_launch_failed: 无法启动浏览器（{exc}）"
+            )
+        return session, False
 
     def _export_cookies(
         self,
