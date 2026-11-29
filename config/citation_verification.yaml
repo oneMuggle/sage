@@ -1,0 +1,26 @@
+# 引用核验验证器配置
+#
+# 优先级数值越小越先执行。languages 为空表示不限语种（例如 DOI 核验）；
+# 非空时只对指定语种的文献生效。
+#
+# 文件缺失时回退到内置默认（crossref / openalex / semantic_scholar）。
+
+verifiers:
+  - name: crossref
+    type: crossref
+    priority: 10
+    enabled: true
+    languages: []
+
+  - name: openalex
+    type: openalex
+    priority: 20
+    enabled: true
+    languages: []
+
+  - name: semantic_scholar
+    type: semantic_scholar
+    priority: 30
+    enabled: true
+    languages:
+      - en
