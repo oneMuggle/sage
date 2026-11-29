@@ -135,7 +135,7 @@
 | `browser_tabs` | WRITE_LOCAL | `action`(list/create/switch/close)、`url`、`tab_id`、`index`(1-based)、`browser_id` | create/switch 后活动标签页改变，后续工具作用于活动页；create 在创建前走站点门禁 |
 | `browser_downloads` | READ | `browser_id`、`wait_for_complete`、`timeout`(默认 60s) | 查看下载：url/文件名/状态/字节数/最终路径；路径可直接交给 `read_file` / office 工具 |
 | `browser_cookies` | WRITE_LOCAL | `action`(export/list/delete/set_header)、`domain`、`header_name`、`header_value`、`ttl_seconds`、`browser_id` | 导出登录态到加密凭据档案，供 `web_fetch` / `http_download` 以 `credential_domain` 引用；`set_header` 保存头部型凭据，值不回显 |
-| `browser_login` | EXTERNAL | `url`(必填)、`timeout_seconds`(默认 300) | 打开**可见**窗口让用户手动登录，完成后自动保存 cookie 到加密档案；仅应用站点策略的 block 部分 |
+| `browser_login` | EXTERNAL | `url`(必填)、`timeout_seconds`(默认 300)、`account_id` / `account_label`(二选一) | 打开**可见**窗口让用户手动登录，完成后自动保存 cookie 到加密档案；仅应用站点策略的 block 部分。P2-3 起登录窗口按账号派生（`login-<account>`），不同账号可并行登录，同对话（owner）互斥（`login_busy`），`close_on_finish` 时保存后自动关闭窗口 |
 
 ### 观察层 v2 细节
 
@@ -359,9 +359,9 @@
 
 | 端点 | 用途 |
 |---|---|
-| `GET /api/v1/browser/status` | 返回 `{active, max, lruEvict, sessions: [{id, name, browser_type, last_used_at, owner, busy}, ...]}`。`sessions` 过滤掉保留渲染池 |
+| `GET /api/v1/browser/status` | 返回 `{active, max, lruEvict, sessions: [{id, name, browser_type, last_used_at, owner, busy, account_id?, account_label?, account_color?}, ...]}`。`sessions` 过滤掉保留渲染池；账号字段仅对已绑定账号的实例出现 |
 | `PATCH /api/v1/browser/{id}` | 重命名会话；`body = {name: str}` |
-| `GET /api/v1/browser/config` / `PATCH /api/v1/browser/config` | 读取 / 写入 `browser_config` JSON 字段（含 `maxSessions` / `lruEvict`） |
+| `GET /api/v1/browser/config` / `PUT /api/v1/browser/config` | 读取 / 写入 `browser_config` JSON 字段（含 `maxSessions` / `lruEvict`） |
 
 **标题栏状态组件**：`src/features/browser/BrowserSessionStatus.tsx`。5 秒轮询 `/browser/status`，
 显示 `活跃/上限`；无实例时隐藏。点击展开面板，可重命名实例或把实例绑定到当前会话
@@ -421,7 +421,33 @@ IndexedDB 随分区隔离：
 产品行为变化（有意为之）：登录态不再跨对话复用——每个对话需独立登录目标站点。
 
 已知限制（P2 计划）：分区磁盘数据的 TTL / 删除清理——当前无会话删除到 Electron 的
-回传通道，每对话一份持久分区目录会持续累积；并行多账号实例池（另一项 P2，另行计划）。
+回传通道，每对话一份持久分区目录会持续累积。
+
+**P2-3（2026-11-29）**：并行多账号实例池——同一网站多账号不再串行排队：
+
+- **登录浏览器按账号派生**：`browser_login` 的登录窗口 id 由账号派生
+  （`browser_tool._login_browser_id`）：无账号 → `login-default`；安全字符账号 id →
+  `login-<id>`（截断 40 字符）；异常/超长 id 取 sha1 前 12 位（`login-<sha1>`）。同一
+  账号复用该登录浏览器，凭据按 `domain::account_id` 落加密档案。
+- **按 owner 互斥**：登录以 owner 去重（空 owner 归入匿名键）——同一对话（同一 owner）
+  同时只允许一个登录窗口，冲突返回 `login_busy: …`；不同账号、不同对话可并行登录，
+  各自弹独立窗口。`close_on_finish=True` 时保存凭据后自动关闭登录窗口并注销实例。
+- **登录任务并行**：`site_login_jobs` 线程池上限 `DEFAULT_LOGIN_WORKERS = 3`；任务键为
+  `acct:<account_id>` / `label:<account_label>` / `default`——同键同 URL 幂等复用
+  job_id，同键不同 URL 返回 409 `login_in_progress`，不同键并行执行。任务记录携带
+  `login_key`，runner 以 `login-job:<key>` 作为伪 owner（与对话内登录窗口互不干扰）。
+- **实例启动即绑定账号**：`browser_launch` 新增 `account_id` 参数，启动成功后自动
+  `switch_account(account_id, browser_id, owner)`；切换失败关闭该实例并返回
+  `account_apply_failed: <原因>`，成功时结果含 `account_id` / `account_label`。
+- **状态与切换 API**：`GET /browser/status` 的 `sessions[]` 增加 `account_id` /
+  `account_label` / `account_color`（经账号服务映射，映射失败不影响状态返回）；
+  `POST /api/v1/browser-accounts/switch` 接受可选 `conversation_id`，非空时校验实例
+  归属（他人会话的实例拒绝切换）。按账号登录走 `POST /api/v1/browser-accounts/login`
+  （`account_id` 与 `account_label` 二选一）。
+- **前端**：实例面板为已绑定账号的实例显示色点徽章，并提供按实例的「切换账号」菜单
+  （他会话占用 / 无当前会话时禁用）；设置页账号列表每行新增「登录」按钮——按账号
+  domain 启动登录任务并轮询结果，409 / job 失败含 `login_busy` 时显示专用提示。并行
+  登录窗口计入 `maxSessions` 名额。
 
 ## 知网 KNS 5.5 真机验收清单
 

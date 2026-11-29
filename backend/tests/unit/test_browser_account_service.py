@@ -9,9 +9,12 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from backend.services.browser_account_service import BrowserAccountService
+from backend.tools import browser_cdp, credential_vault
 from backend.tools.credential_vault import (
     delete_credential,
     find_credential_for_host,
@@ -261,4 +264,135 @@ def test_ensure_legacy_accounts_with_existing_named_account(repo):
     assert len(accounts) == 2
     default_accounts = [a for a in accounts if a.is_default]
     assert len(default_accounts) == 1
+
+
+# ── 实例级账号归属（P2-3：_active → BrowserSession.account_id）──────
+
+
+class _FakeManager:
+    """最小 manager：只实现账号服务用到的解析接口。"""
+
+    def __init__(self, sessions):
+        self._sessions = list(sessions)
+
+    def get(self, browser_id=None):
+        if browser_id:
+            for session in self._sessions:
+                if session.browser_id == browser_id:
+                    return session
+            return None
+        return self._sessions[0] if self._sessions else None
+
+    def require(self, browser_id, owner=""):
+        session = self.get(browser_id)
+        if session is None:
+            raise browser_cdp.BrowserCDPError("not found")
+        return session
+
+    def resolve_owned(self, owner):
+        found = [s for s in self._sessions if s.owner == owner]
+        if len(found) != 1:
+            raise browser_cdp.BrowserCDPError("ambiguous")
+        return found[0]
+
+    def all_sessions(self):
+        return list(self._sessions)
+
+
+def _fake_session(browser_id="b1", account_id="", owner=""):
+    return SimpleNamespace(browser_id=browser_id, account_id=account_id, owner=owner)
+
+
+def _bind_manager(monkeypatch, sessions):
+    fake = _FakeManager(sessions)
+    monkeypatch.setattr(browser_cdp, "get_browser_manager", lambda: fake)
+    return fake
+
+
+def _stub_switch_deps(monkeypatch, service):
+    """开关切换的 vault / CDP 依赖：空凭据 + 应用状态记账。"""
+    monkeypatch.setattr(credential_vault, "load_credential", lambda *a, **k: None)
+    monkeypatch.setattr(credential_vault, "load_storage_origins", lambda *a, **k: [])
+    applied = []
+    monkeypatch.setattr(
+        service,
+        "_apply_state",
+        lambda session, account, cookies, origins: applied.append(
+            (session.browser_id, account.id)
+        )
+        or [account.domain],
+    )
+    return applied
+
+
+class TestSessionAccountBinding:
+    def test_switch_account_records_account_on_session(self, monkeypatch):
+        service = BrowserAccountService()
+        account = service.create_account(label="工作号", domain=".example.com")
+        session = _fake_session()
+        _bind_manager(monkeypatch, [session])
+        applied = _stub_switch_deps(monkeypatch, service)
+
+        result = service.switch_account(account.id, browser_id="b1", owner="conv-a")
+
+        assert result.ok is True
+        assert session.account_id == account.id
+        assert applied == [("b1", account.id)]
+
+    def test_switch_snapshot_reads_previous_session_account(self, monkeypatch):
+        service = BrowserAccountService()
+        previous = service.create_account(label="旧号", domain=".example.com")
+        target = service.create_account(label="新号", domain=".example.com")
+        session = _fake_session(account_id=previous.id)
+        _bind_manager(monkeypatch, [session])
+        _stub_switch_deps(monkeypatch, service)
+        snapshots = []
+        monkeypatch.setattr(
+            service,
+            "snapshot_account_state",
+            lambda account_id, session=None: snapshots.append(
+                (account_id, session.browser_id)
+            )
+            or [],
+        )
+
+        result = service.switch_account(target.id, browser_id="b1")
+
+        assert result.ok is True
+        assert snapshots == [(previous.id, "b1")]
+        assert session.account_id == target.id
+
+    def test_get_active_account_reads_session_field(self, monkeypatch):
+        service = BrowserAccountService()
+        account = service.create_account(label="工作号", domain=".example.com")
+        session = _fake_session(account_id=account.id)
+        _bind_manager(monkeypatch, [session])
+
+        active = service.get_active_account("b1")
+        assert active is not None
+        assert active.id == account.id
+
+        session.account_id = ""
+        assert service.get_active_account("b1") is None
+        assert service.get_active_account("missing") is None
+
+    def test_delete_account_clears_bound_sessions(self, monkeypatch):
+        service = BrowserAccountService()
+        account = service.create_account(label="工作号", domain=".example.com")
+        other = _fake_session(browser_id="b2", account_id="other-acct")
+        session = _fake_session(account_id=account.id)
+        _bind_manager(monkeypatch, [session, other])
+        cleared = []
+        monkeypatch.setattr(
+            service,
+            "_clear_open_page_storage",
+            lambda sess, domain: cleared.append((sess.browser_id, domain)),
+        )
+        monkeypatch.setattr(browser_cdp, "cdp_command", lambda *a, **k: {})
+
+        assert service.delete_account(account.id) is True
+
+        assert session.account_id == ""
+        assert other.account_id == "other-acct"
+        assert cleared == [("b1", ".example.com")]
 

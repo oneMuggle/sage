@@ -7,7 +7,7 @@
  * 轮询失败（后端未就绪 / 401）时静默保留上次快照，不打扰用户。
  */
 
-import { Check, Globe, Pencil } from 'lucide-react';
+import { Check, Globe, Pencil, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -17,6 +17,11 @@ import {
   type BrowserSessionInfo,
   type BrowserStatusResponse,
 } from '../../shared/api/browserSettingsClient';
+import {
+  fetchBrowserAccounts,
+  switchBrowserAccount,
+  type BrowserAccount,
+} from '../../shared/api/webAccessClient';
 import { useI18n } from '../../shared/lib/i18n';
 import { useStore } from '../../shared/lib/store';
 
@@ -24,12 +29,25 @@ import { rememberBrowserSession, useBrowserSessionStore } from './browserSession
 
 const POLL_MS = 5000;
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function fill(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in vars ? String(vars[key]) : match,
+  );
+}
+
 export function BrowserSessionStatus() {
   const { t } = useI18n();
   const [status, setStatus] = useState<BrowserStatusResponse | null>(null);
   const [open, setOpen] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
+  const [accountMenuId, setAccountMenuId] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<BrowserAccount[] | null>(null);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const currentSessionId = useStore((s) => s.currentSessionId);
@@ -62,6 +80,10 @@ export function BrowserSessionStatus() {
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [open]);
 
+  useEffect(() => {
+    if (!open) setAccountMenuId(null);
+  }, [open]);
+
   if (!status || status.active <= 0) return null;
 
   const bind = (sessionId: string): void => {
@@ -79,6 +101,43 @@ export function BrowserSessionStatus() {
       await refresh();
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const toggleAccountMenu = async (sessionId: string): Promise<void> => {
+    if (accountMenuId === sessionId) {
+      setAccountMenuId(null);
+      return;
+    }
+    setAccountMenuId(sessionId);
+    try {
+      setAccounts(await fetchBrowserAccounts());
+    } catch (cause) {
+      toast.error(errorText(cause));
+      setAccountMenuId(null);
+    }
+  };
+
+  const applyAccount = async (
+    session: BrowserSessionInfo,
+    account: BrowserAccount,
+  ): Promise<void> => {
+    if (!currentSessionId) return;
+    setSwitchingId(session.id);
+    try {
+      const result = await switchBrowserAccount(account.id, session.id, currentSessionId);
+      if (!result.ok) throw new Error(result.message || 'switch_failed');
+      toast.success(
+        fill(t('settings.network.accounts.switch_success'), { label: account.label }),
+      );
+      setAccountMenuId(null);
+      await refresh();
+    } catch (cause) {
+      toast.error(
+        fill(t('settings.network.accounts.switch_failed'), { error: errorText(cause) }),
+      );
+    } finally {
+      setSwitchingId(null);
     }
   };
 
@@ -149,6 +208,34 @@ export function BrowserSessionStatus() {
                           {displayName}
                         </span>
                       )}
+                      {session.account_label && (
+                        <span
+                          data-testid={`browser-session-account-badge-${session.id}`}
+                          title={session.account_label}
+                          className="shrink-0 max-w-24 truncate flex items-center gap-1 rounded-radius-sm bg-bg-hover px-1 py-0.5 text-ui-xs text-text-secondary"
+                        >
+                          <span
+                            className="inline-block h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: session.account_color || '#9ca3af' }}
+                          />
+                          {session.account_label}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={!currentSessionId || ownedByOther}
+                        aria-label={t('settings.network.browser.panel_account_switch')}
+                        title={
+                          ownedByOther
+                            ? t('settings.network.browser.panel_owned_by_other')
+                            : t('settings.network.browser.panel_account_switch')
+                        }
+                        onClick={() => void toggleAccountMenu(session.id)}
+                        className="p-1 rounded-radius-sm text-muted hover:bg-bg-hover hover:text-text disabled:opacity-40 transition-colors"
+                        data-testid={`browser-session-account-switch-${session.id}`}
+                      >
+                        <UserRound className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         aria-label={t('settings.network.browser.panel_rename')}
@@ -186,6 +273,39 @@ export function BrowserSessionStatus() {
                     <div className="text-xs text-muted mt-0.5">
                       {t('settings.network.browser.panel_last_used')}: {session.last_used_at || '—'}
                     </div>
+                    {accountMenuId === session.id && accounts && (
+                      <div
+                        data-testid={`browser-session-account-menu-${session.id}`}
+                        className="mt-1 border-t border-border pt-1 space-y-0.5"
+                      >
+                        {accounts.length === 0 ? (
+                          <div className="px-1 py-1 text-xs text-muted">
+                            {t('settings.network.accounts.empty')}
+                          </div>
+                        ) : (
+                          accounts.map((account) => {
+                            const isCurrent = account.id === session.account_id;
+                            return (
+                              <button
+                                key={account.id}
+                                type="button"
+                                disabled={isCurrent || switchingId === session.id}
+                                onClick={() => void applyAccount(session, account)}
+                                className="flex w-full items-center gap-1.5 rounded-radius-sm px-1 py-1 text-left text-xs text-text hover:bg-bg-hover disabled:opacity-40 transition-colors"
+                                data-testid={`browser-session-account-option-${session.id}-${account.id}`}
+                              >
+                                <span
+                                  className="inline-block h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: account.color || '#9ca3af' }}
+                                />
+                                <span className="flex-1 min-w-0 truncate">{account.label}</span>
+                                {isCurrent && <Check className="w-3 h-3 text-primary" />}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}

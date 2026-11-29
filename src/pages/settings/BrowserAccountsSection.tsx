@@ -1,4 +1,4 @@
-import { Globe, Plus, Shuffle, Trash2 } from 'lucide-react';
+import { Globe, LogIn, Plus, Shuffle, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -6,7 +6,10 @@ import {
   createBrowserAccount,
   deleteBrowserAccount,
   fetchBrowserAccounts,
+  isLoginInProgressError,
+  startAccountLogin,
   switchBrowserAccount,
+  waitForSiteLogin,
   type BrowserAccount,
 } from '../../shared/api/webAccessClient';
 import { useI18n } from '../../shared/lib/i18n';
@@ -35,6 +38,7 @@ export function BrowserAccountsSection() {
   const [domain, setDomain] = useState('');
   const [creating, setCreating] = useState(false);
   const [switching, setSwitching] = useState('');
+  const [logins, setLogins] = useState<Record<string, boolean>>({});
 
   const reload = (): void => {
     fetchBrowserAccounts()
@@ -94,6 +98,41 @@ export function BrowserAccountsSection() {
       reload();
     } catch (error) {
       toast.error(errorText(error));
+    }
+  };
+
+  const loginAccount = async (account: BrowserAccount): Promise<void> => {
+    const site = account.domain.replace(/^\./, '');
+    const url = /^https?:\/\//i.test(site) ? site : `https://${site}`;
+    setLogins((prev) => ({ ...prev, [account.id]: true }));
+    try {
+      const { jobId } = await startAccountLogin({
+        url,
+        accountId: account.id,
+        accountLabel: account.label,
+      });
+      toast.success(t('settings.network.accounts.login_started'));
+      const job = await waitForSiteLogin(jobId);
+      if (job.status !== 'success') {
+        throw new Error(job.error || 'login_failed');
+      }
+      toast.success(t('settings.network.accounts.login_success'));
+      reload();
+    } catch (error) {
+      const message = errorText(error);
+      toast.error(
+        isLoginInProgressError(error)
+          ? t('settings.network.accounts.login_in_progress')
+          : message.includes('login_busy')
+            ? t('settings.network.accounts.login_busy')
+            : fill(t('settings.network.accounts.login_failed'), { error: message }),
+      );
+    } finally {
+      setLogins((prev) => {
+        const next = { ...prev };
+        delete next[account.id];
+        return next;
+      });
     }
   };
 
@@ -174,6 +213,20 @@ export function BrowserAccountsSection() {
                       <span className="text-text-secondary truncate max-w-40">{account.notes}</span>
                     )}
                     <span className="ml-auto flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid={`account-login-${account.id}`}
+                        disabled={Boolean(logins[account.id])}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 text-xs border border-border rounded-radius-sm hover:bg-bg-muted disabled:opacity-50"
+                        onClick={() => void loginAccount(account)}
+                      >
+                        <LogIn className="w-3 h-3" />
+                        {t(
+                          logins[account.id]
+                            ? 'settings.network.accounts.logging_in'
+                            : 'settings.network.accounts.login',
+                        )}
+                      </button>
                       <button
                         type="button"
                         data-testid={`account-switch-${account.id}`}
