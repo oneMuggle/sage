@@ -108,8 +108,8 @@ export function agentPartitionFor(conversation?: string | null): string {
 | `electron/__tests__/browserPanel.test.ts` | 新增（mock electron）：面板分区切换 |
 | `src/features/browser/__tests__/BrowserPanel.test.tsx` | show 参数断言 |
 | `backend/tests/unit/test_browser_cdp_embedded.py` | payload 断言 |
-| `docs/technical/159-controlled-browser-use.md` | 分区语义、已知限制 |
-| `docs/user-manual/54-browser-use.md` | 每对话独立登录说明 |
+| `docs/technical/162-controlled-browser-use.md` | 分区语义、已知限制 |
+| `docs/user-manual/55-browser-use.md` | 每对话独立登录说明 |
 
 ## 实施步骤
 
@@ -119,10 +119,10 @@ export function agentPartitionFor(conversation?: string | null): string {
 - [x] 步骤 4：宿主分区缓存 + 导出 `createAgentWindow`，新增宿主单测（mock electron）
 - [x] 步骤 5：面板按对话分区（分区变化重建），新增面板单测（mock electron）
 - [x] 步骤 6：preload / d.ts / BrowserPanel 传 conversationId，前端测试断言
-- [x] 步骤 7：文档 §159 + 用户手册 §54
-- [ ] 步骤 8：本地验证：vitest（electron + browser）、pytest embedded、ruff、
+- [x] 步骤 7：文档 §162 + 用户手册 §55
+- [x] 步骤 8：本地验证：vitest（electron + browser）、pytest embedded、ruff、
       `node scripts/architecture-check.mjs`、`npm run build`/tsc
-- [ ] 步骤 9：推分支 → PR（main）→ CI 绿灯 → squash 合并
+- [x] 步骤 9：推分支 → PR（main）→ CI 绿灯 → squash 合并
 - [ ] 步骤 10：cherry-pick 到 release/win7（py38 验证 + 文档 §162 + 棘轮按 win7 实值），
       PR → CI 绿灯 → 合并
 - [ ] 步骤 11：双分支删除计划文档（PR）、清理分支/worktree、更新记忆
