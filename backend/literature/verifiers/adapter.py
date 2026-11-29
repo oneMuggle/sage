@@ -14,8 +14,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
-from .base import CitationVerifier
-
 _logger = logging.getLogger(__name__)
 
 
@@ -70,8 +68,8 @@ def build_adapter_verifiers(
     """
     seen: set[str] = set()
     verifiers: List[AdapterCitationVerifier] = []
-    for site in source_sites:
-        site = site.strip()
+    for raw_site in source_sites:
+        site = raw_site.strip()
         if not site or site in seen:
             continue
         seen.add(site)

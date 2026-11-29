@@ -34,7 +34,7 @@ class VerificationResult:
         source: str,
         confidence: float,
         metadata: Optional[Dict[str, Any]] = None,
-    ) -> "VerificationResult":
+    ) -> VerificationResult:
         return cls(
             verified=True,
             confidence=confidence,
@@ -47,7 +47,7 @@ class VerificationResult:
         cls,
         source: str,
         metadata: Optional[Dict[str, Any]] = None,
-    ) -> "VerificationResult":
+    ) -> VerificationResult:
         return cls(
             verified=False,
             confidence=0.0,
@@ -56,7 +56,7 @@ class VerificationResult:
         )
 
     @classmethod
-    def error_result(cls, source: str, message: str) -> "VerificationResult":
+    def error_result(cls, source: str, message: str) -> VerificationResult:
         return cls(
             verified=False,
             confidence=0.0,
@@ -65,7 +65,7 @@ class VerificationResult:
         )
 
     @classmethod
-    def unverified(cls, reason: str) -> "VerificationResult":
+    def unverified(cls, reason: str) -> VerificationResult:
         return cls(
             verified=False,
             confidence=0.0,

@@ -48,9 +48,7 @@ def _parse_env(value: Optional[str]) -> Optional[NetworkEnvironment]:
 def _default_probe(timeout: float = _DEFAULT_TIMEOUT_S) -> bool:
     """公共学术 API 是否可达（DNS + TCP 握手）。"""
     try:
-        with socket.create_connection(
-            (_DEFAULT_PROBE_HOST, _DEFAULT_PROBE_PORT), timeout=timeout
-        ):
+        with socket.create_connection((_DEFAULT_PROBE_HOST, _DEFAULT_PROBE_PORT), timeout=timeout):
             return True
     except OSError:
         return False
