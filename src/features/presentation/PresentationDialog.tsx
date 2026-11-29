@@ -15,6 +15,7 @@ import { presentationApi } from '../../shared/api/presentationApi';
 import type {
   PresentationEnvironment,
   PresentationMotion,
+  PresentationNarration,
   PresentationRenderResult,
   PresentationTemplate,
   PresentationTemplateKind,
@@ -53,6 +54,23 @@ const TRANSITION_OPTIONS: Array<{ value: PresentationTransition; label: string }
   { value: 'zoom', label: '缩放' },
   { value: 'cut', label: '直接切换' },
   { value: 'none', label: '无转场' },
+];
+
+/** P3.2 旁白语音选项（edge-tts 中文语音子集）。 */
+const VOICE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'zh-CN-XiaoxiaoNeural', label: '晓晓（女声）' },
+  { value: 'zh-CN-YunxiNeural', label: '云希（男声）' },
+  { value: 'zh-CN-YunjianNeural', label: '云健（男声·新闻）' },
+  { value: 'zh-CN-XiaoyiNeural', label: '晓伊（女声·柔和）' },
+];
+
+/** 语速选项（edge-tts rate 格式）。 */
+const RATE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '-20%', label: '较慢 (-20%)' },
+  { value: '-10%', label: '稍慢 (-10%)' },
+  { value: '+0%', label: '正常' },
+  { value: '+10%', label: '稍快 (+10%)' },
+  { value: '+20%', label: '较快 (+20%)' },
 ];
 
 interface SlideEntry {
@@ -119,6 +137,9 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
   const [autoAdvance, setAutoAdvance] = useState('');
   const [animateElements, setAnimateElements] = useState(false);
   const [notesBySlide, setNotesBySlide] = useState<Record<string, string>>({});
+  const [narrationEnabled, setNarrationEnabled] = useState(false);
+  const [narrationVoice, setNarrationVoice] = useState('zh-CN-XiaoxiaoNeural');
+  const [narrationRate, setNarrationRate] = useState('+0%');
 
   const registerTask = useTaskCenterStore((s) => s.registerTask);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -135,6 +156,9 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
     setAutoAdvance('');
     setAnimateElements(false);
     setNotesBySlide({});
+    setNarrationEnabled(false);
+    setNarrationVoice('zh-CN-XiaoxiaoNeural');
+    setNarrationRate('+0%');
     setEnvLoading(true);
     setEnvError(null);
     presentationApi
@@ -278,10 +302,24 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
     return motion;
   };
 
+  /** 旁白启用且有备注时产出 narration；否则 undefined。 */
+  const buildNarration = (): PresentationNarration | undefined => {
+    if (!narrationEnabled) return undefined;
+    const hasNotes = slides.some((slide) => (notesBySlide[slide.id] ?? '').trim().length > 0);
+    if (!hasNotes) return undefined;
+    return {
+      provider: 'edge',
+      voice: narrationVoice,
+      rate: narrationRate,
+      auto_advance_by_audio: true,
+    };
+  };
+
   const handleRender = async () => {
     if (!canSubmit) return;
     const outputName = ensurePptxSuffix(filename);
     const motion = buildMotion();
+    const narration = buildNarration();
     setBusy(true);
     setResult(null);
     setError(null);
@@ -293,6 +331,7 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
         svg_slides: slides.map((s) => s.content),
         ...(selectedTemplateIds.length > 0 ? { template_ids: selectedTemplateIds } : {}),
         ...(motion ? { motion } : {}),
+        ...(narration ? { narration } : {}),
       });
       setResult(res);
       if (res.success) {
@@ -638,6 +677,66 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
             ) : (
               <p className="text-xs text-muted">添加幻灯片后可填写每页备注。</p>
             )}
+
+            {/* P3.2 旁白（音频） */}
+            <div className="space-y-2 border-t border-border pt-3">
+              <label className="flex items-center gap-2 text-xs text-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={narrationEnabled}
+                  onChange={(e) => setNarrationEnabled(e.target.checked)}
+                  disabled={busy || env?.narration_ready !== true}
+                  data-testid="presentation-narration-enabled"
+                />
+                为每页备注生成音频旁白（edge-tts 在线合成）
+              </label>
+
+              {env?.narration_ready !== true && (
+                <p className="text-xs text-warning" data-testid="presentation-narration-unavailable">
+                  旁白功能不可用：edge-tts 未安装或后端环境异常。
+                </p>
+              )}
+
+              {narrationEnabled && env?.narration_ready === true && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-6">
+                  <label className="block text-xs text-text-secondary">
+                    语音
+                    <select
+                      className={`${inputClass} mt-1`}
+                      value={narrationVoice}
+                      onChange={(e) => setNarrationVoice(e.target.value)}
+                      disabled={busy}
+                      data-testid="presentation-narration-voice"
+                    >
+                      {VOICE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-xs text-text-secondary">
+                    语速
+                    <select
+                      className={`${inputClass} mt-1`}
+                      value={narrationRate}
+                      onChange={(e) => setNarrationRate(e.target.value)}
+                      disabled={busy}
+                      data-testid="presentation-narration-rate"
+                    >
+                      {RATE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="text-xs text-muted sm:col-span-2">
+                    启用旁白后，每页备注将合成为音频，PPT 按音频时长自动换片。
+                  </p>
+                </div>
+              )}
+            </div>
 
             <p className="text-xs text-muted">不修改此处时，导出结果与默认完全一致。</p>
           </div>
