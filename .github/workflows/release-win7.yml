@@ -233,6 +233,24 @@ jobs:
           node-version: '22.12'
           cache: 'npm'
 
+      # Must match the 'Sync version from git tag to package.json' step in
+      # build-windows: without it electron-builder names the Cython installer
+      # after the stale in-repo package.json version (e.g. alpha.88 exe inside
+      # an alpha.89 release).
+      - name: Sync version from git tag to package.json
+        run: |
+          $tagVersion = "${{ github.ref_name }}"
+          $pkgVersion = $tagVersion -replace '^v', ''
+          Write-Host "Syncing package.json version to $pkgVersion (from tag $tagVersion)"
+          npm version $pkgVersion --no-git-tag-version --allow-same-version
+          # Verify
+          $actual = node -p "require('./package.json').version"
+          if ($actual -ne $pkgVersion) {
+            Write-Error "::error::Version mismatch: package.json=$actual, expected=$pkgVersion"
+            exit 1
+          }
+          Write-Host "✓ package.json version synced to $pkgVersion"
+
       - name: Setup Python 3.8.10 (Win7 LTS bundling)
         uses: actions/setup-python@v5
         with:
