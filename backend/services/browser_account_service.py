@@ -18,7 +18,6 @@ py3.8 纪律：本模块同时服务 main 与 release/win7 — stdlib only。
 from __future__ import annotations
 
 import logging
-import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -93,14 +92,9 @@ def _row_to_account(row: Any) -> BrowserAccount:
 class BrowserAccountService:
     """账号注册表 CRUD + 浏览器 cookie/localStorage 热切换编排。
 
-    进程级单例：``browser_account_service``。``_active`` 按 ``browser_id``
-    追踪当前激活账号（进程内状态，后端重启后清空，首次切换时重建）。
+    进程级单例：``browser_account_service``。实例级账号归属以
+    ``BrowserSession.account_id`` 为单一事实源（不在本服务另存状态）。
     """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        #: browser_id → account_id（当前激活账号）
-        self._active: Dict[str, str] = {}
 
     # ── 内部工具 ──────────────────────────────────────────────
 
@@ -313,15 +307,20 @@ class BrowserAccountService:
         account = self.get_account(account_id)
         if account is None:
             return False
-        # 先处理激活中的浏览器会话（尽力而为，不阻断删除）
-        with self._lock:
-            active_browsers = [
-                browser_id
-                for browser_id, active_id in self._active.items()
-                if active_id == account_id
+        # 先处理绑定该账号的浏览器会话（尽力而为，不阻断删除）
+        try:
+            from backend.tools.browser_cdp import get_browser_manager
+
+            bound_browsers = [
+                session.browser_id
+                for session in get_browser_manager().all_sessions()
+                if getattr(session, "account_id", "") == account_id
             ]
-        if active_browsers:
-            self._clear_active_browser(account, active_browsers)
+        except Exception:  # noqa: BLE001 — 会话枚举失败不阻断删除
+            logger.warning("枚举浏览器会话失败，跳过账号会话清理", exc_info=True)
+            bound_browsers = []
+        if bound_browsers:
+            self._clear_active_browser(account, bound_browsers)
         with _SQLITE_LOCK:
             conn = self._conn()
             conn.execute("DELETE FROM browser_accounts WHERE id = ?", (account_id,))
@@ -333,16 +332,16 @@ class BrowserAccountService:
                 delete_credential(account.domain, account_id=account_id)
             except Exception:  # noqa: BLE001 — 凭据清理失败不阻断注册表删除
                 logger.warning("删除账号凭据失败: %s", account_id, exc_info=True)
-        with self._lock:
-            for browser_id, active_id in list(self._active.items()):
-                if active_id == account_id:
-                    del self._active[browser_id]
         return True
 
     def _clear_active_browser(
         self, account: BrowserAccount, browser_ids: List[str]
     ) -> None:
-        """尽力清空激活该账号的浏览器中的 cookie（浏览器级）与域名 localStorage。"""
+        """尽力清空绑定该账号的浏览器中的 cookie（浏览器级）与域名 localStorage。
+
+        清理成功后把会话的 ``account_id`` 置空 —— 账号已删/解绑，实例回到
+        未绑定态。
+        """
         import contextlib
 
         from backend.tools.browser_cdp import BrowserCDPError, cdp_command, get_browser_manager
@@ -355,13 +354,18 @@ class BrowserAccountService:
                     continue
                 cdp_command(session, "Network.clearBrowserCookies", {})
                 self._clear_open_page_storage(session, account.domain)
+                session.account_id = ""
 
     # ── 激活状态追踪 ──────────────────────────────────────────
 
     def get_active_account(self, browser_id: str) -> Optional[BrowserAccount]:
-        """返回某浏览器当前激活的账号（进程内追踪）。"""
-        with self._lock:
-            account_id = self._active.get(browser_id or "")
+        """返回某浏览器当前激活的账号（读 ``BrowserSession.account_id``）。"""
+        if not browser_id:
+            return None
+        from backend.tools.browser_cdp import get_browser_manager
+
+        session = get_browser_manager().get(browser_id)
+        account_id = getattr(session, "account_id", "") if session is not None else ""
         if not account_id:
             return None
         return self.get_account(account_id)
@@ -418,7 +422,7 @@ class BrowserAccountService:
             )
 
         # 1. 快照当前激活账号状态（失败不阻断切换，仅告警）
-        current_id = self._active.get(session.browser_id)
+        current_id = getattr(session, "account_id", "") or ""
         snapshot_error = ""
         if current_id and current_id != account.id:
             try:
@@ -457,9 +461,8 @@ class BrowserAccountService:
                 message=message,
             )
 
-        # 4. 追踪激活状态
-        with self._lock:
-            self._active[session.browser_id] = account.id
+        # 4. 记录实例级账号归属（BrowserSession.account_id 为单一事实源）
+        session.account_id = account.id
 
         message = f"已切换到「{account.label}」（{account.domain}）"
         if not cookies:

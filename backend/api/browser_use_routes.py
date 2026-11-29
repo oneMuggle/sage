@@ -30,6 +30,7 @@ from backend.api.permission_routes import forbidden_origin_response
 from backend.data import browser_action_repo
 from backend.data.settings_repo import SettingsRepository
 from backend.services import browser_safety
+from backend.services.browser_account_service import browser_account_service
 from backend.services.browser_control import (
     ACTION_TO_STATE,
     VALID_CONTROL_ACTIONS,
@@ -434,12 +435,26 @@ def set_browser_config(request: Request, body: BrowserConfigBody) -> Any:
 
 @router.get("/browser/status")
 def get_browser_status(request: Request) -> Any:
-    """获取浏览器状态摘要（状态栏指示器用）。"""
+    """获取浏览器状态摘要（状态栏指示器用；实例附带账号标签）。"""
     guard = _origin_guard(request)
     if guard is not None:
         return guard
     manager = get_browser_manager()
-    return manager.get_status()
+    status = manager.get_status()
+    # P2-3: 实例面板账号徽章 —— 一次读取 id → 账号映射（失败不阻塞状态接口）
+    sessions = status.get("sessions") or []
+    accounts: Dict[str, Any] = {}
+    if any(entry.get("account_id") for entry in sessions):
+        try:
+            accounts = {a.id: a for a in browser_account_service.list_accounts()}
+        except Exception:  # noqa: BLE001 — 账号表异常不阻塞状态接口
+            logger.warning("读取账号列表失败，状态接口跳过账号标签", exc_info=True)
+            accounts = {}
+    for entry in sessions:
+        account = accounts.get(entry.get("account_id") or "")
+        entry["account_label"] = account.label if account else None
+        entry["account_color"] = (account.color or None) if account else None
+    return status
 
 
 @router.patch("/browser/{browser_id}")

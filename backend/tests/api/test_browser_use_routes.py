@@ -488,3 +488,111 @@ async def test_confirmation_resolve_does_not_steal_active_takeover(
     assert resp.status_code == 200
     assert resp.json()["control_state"] == "user_takeover"
     assert get_browser_control().get_state("s1") is BrowserControlState.USER_TAKEOVER
+
+
+# ---------------------------------------------------------------------------
+# P2-3 多账号实例池：状态账号标签 + 切换归属校验
+# ---------------------------------------------------------------------------
+
+
+class _StatusManager:
+    def __init__(self, sessions: List[dict]) -> None:
+        self._status = {
+            "active": len(sessions),
+            "max": 4,
+            "lruEvict": False,
+            "sessions": sessions,
+        }
+
+    def get_status(self):
+        return self._status
+
+
+def _status_entry(session_id: str, account_id: str = "") -> dict:
+    return {
+        "id": session_id,
+        "name": "",
+        "last_used_at": "",
+        "alive": True,
+        "persistent": False,
+        "profile_name": "",
+        "owner": "conv-a",
+        "busy": False,
+        "account_id": account_id,
+    }
+
+
+async def test_browser_status_enriches_account_label(client, monkeypatch):
+    from backend.services.browser_account_service import browser_account_service
+
+    sessions = [
+        _status_entry("b1", account_id="acct-1"),
+        _status_entry("b2"),
+    ]
+    monkeypatch.setattr(
+        routes, "get_browser_manager", lambda: _StatusManager(sessions)
+    )
+    accounts = [SimpleNamespace(id="acct-1", label="工作号", color="green")]
+    monkeypatch.setattr(
+        browser_account_service, "list_accounts", lambda *a, **k: accounts
+    )
+
+    resp = await client.get(f"{BASE_M4}/status")
+
+    assert resp.status_code == 200
+    payload = {s["id"]: s for s in resp.json()["sessions"]}
+    assert payload["b1"]["account_label"] == "工作号"
+    assert payload["b1"]["account_color"] == "green"
+    assert payload["b2"]["account_label"] is None
+    assert payload["b2"]["account_color"] is None
+
+
+async def test_switch_route_passes_conversation_id_as_owner(client, monkeypatch):
+    from backend.services.browser_account_service import (
+        SwitchResult,
+        browser_account_service,
+    )
+
+    captured = {}
+
+    def fake_switch(account_id, browser_id=None, owner=""):
+        captured.update(account_id=account_id, browser_id=browser_id, owner=owner)
+        return SwitchResult(ok=True, account_id=account_id, message="ok")
+
+    monkeypatch.setattr(browser_account_service, "switch_account", fake_switch)
+
+    resp = await client.post(
+        "/api/v1/browser-accounts/switch",
+        json={
+            "account_id": "acct-1",
+            "browser_id": "b1",
+            "conversation_id": "conv-a",
+        },
+    )
+
+    assert resp.status_code == 200
+    assert captured == {"account_id": "acct-1", "browser_id": "b1", "owner": "conv-a"}
+
+
+async def test_switch_route_without_conversation_keeps_empty_owner(
+    client, monkeypatch
+):
+    from backend.services.browser_account_service import (
+        SwitchResult,
+        browser_account_service,
+    )
+
+    captured = {}
+
+    def fake_switch(account_id, browser_id=None, owner=""):
+        captured.update(account_id=account_id, owner=owner)
+        return SwitchResult(ok=True, account_id=account_id, message="ok")
+
+    monkeypatch.setattr(browser_account_service, "switch_account", fake_switch)
+
+    resp = await client.post(
+        "/api/v1/browser-accounts/switch", json={"account_id": "acct-1"}
+    )
+
+    assert resp.status_code == 200
+    assert captured == {"account_id": "acct-1", "owner": ""}

@@ -339,6 +339,9 @@ class BrowserSession:
     #: 启动该实例的聊天会话 id（ToolExecutionContext.session_id）。
     #: "" = 无归属（REST 设置页 / 内部基础设施 / 旧调用方），保持旧解析语义。
     owner: str = ""
+    #: P2-3: 实例当前绑定的浏览器账号 id（"" = 未绑定）。
+    #: 账号归属以实例为单位，切换 = 清空该实例 cookie 后注入目标账号。
+    account_id: str = ""
     #: 工具执行期间的活动租约数；>0 时上限/LRU 淘汰必须跳过该实例。
     lease_count: int = 0
 
@@ -671,6 +674,7 @@ class BrowserSessionManager:
                     "persistent": s.persistent,
                     "profile_name": s.profile_name,
                     "owner": s.owner,
+                    "account_id": s.account_id,
                     "busy": s.is_leased(),
                 }
                 for s in self._sessions.values()
