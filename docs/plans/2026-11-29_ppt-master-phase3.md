@@ -69,6 +69,8 @@ Phase 1 建立了「SVG → 质量门禁 → 原生可编辑 PPTX」的确定性
 - [x] M4：真机冒烟（程序化导出验证：`p:transition p14:dur="600" advTm="2000"` + `<p:timing>` 对象动画 + `notesSlide1.xml` 备注文本均落盘）
 - [x] M5（探针）：对象动画 spike（1 页含 `<g id>` 的 SVG + `-a auto`），结论：支持 → `animate_elements` 映射 `-a auto` 并开放 UI 复选框
 
+**P3.1 交付**（2026-11-29）：main PR #3374（squash `0af0f3af2`，CI run 46218103651 All Checks pass）+ win7 PR #3375（squash `ae06b1243`，CI run 46219098677 All Checks pass，含 py38 兼容修复 `typing.List`/`typing.Tuple` + `check_py38_compat.py` 0 违规）；后端测试 main 94 / win7 94（win7 2 个跳过：`test_check_environment_ok` + real smoke on py38），前端 18；P3.1 内容并入技术手册 181/185 与用户手册 64/65（P3.2–P3.4 未完成，本计划文档保留至 Phase 3 全部完成后再删除）。
+
 ## 4. P3.2 音频旁白（参数层）
 
 ### 4.1 契约

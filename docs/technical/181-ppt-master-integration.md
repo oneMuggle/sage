@@ -1,6 +1,6 @@
 # PPT Master 集成（SVG → 原生可编辑 PPTX）
 
-> 2026-11-28 新增，同日并入 Phase 2 模板系统。把 ppt-master 技能的确定性工程层（SVG 质量门禁 + SVG → DrawingML 转换）接入 Sage，作为 Office 工作台的「SVG → 可编辑 PPT」能力。Phase 1 为后端服务与前端对话框；Phase 2 增加模板库（索引 / 管理 API / 选择器 / 转换前安装）。不含 AI 创作（见文末路线图）。
+> 2026-11-28 新增，同日并入 Phase 2 模板系统；2026-11-29 并入 Phase 3 首批（P3.1）动效与演讲者备注。把 ppt-master 技能的确定性工程层（SVG 质量门禁 + SVG → DrawingML 转换）接入 Sage，作为 Office 工作台的「SVG → 可编辑 PPT」能力。Phase 1 为后端服务与前端对话框；Phase 2 增加模板库（索引 / 管理 API / 选择器 / 转换前安装）；P3.1 增加转场、自动换片、对象动画与备注。不含 AI 创作（见文末路线图）。
 
 ## 背景与目标
 
@@ -51,9 +51,10 @@ ppt-master 的 `scripts/attribution_guard.py` 会**相对技能根目录**校验
   -> svg_quality_checker.py --quick-generate --canonical-authoring --stage final --json
        报告固定落在 <proj>/validation/svg_quality_report.json
   -> blocking.count > 0 ? 中止，不转换
-  -> svg_to_pptx.py --quick-generate -o <output.pptx>
+  -> motion 含非空备注 ? 写 <proj>/notes/NN.md（与页号对齐，空白条目跳过）
+  -> svg_to_pptx.py --quick-generate -o <output.pptx> [动效参数…]
   -> 返回 {success, output_path, quality_passed, blocking_errors, warnings, summary, message,
-          templates_applied}
+          templates_applied, motion_applied}
 ```
 
 临时目录在请求结束后删除（`finally` 中 `shutil.rmtree`），产物按调用方给定的 `workspace_path/filename` 写出。
@@ -117,6 +118,31 @@ Quick 导出的结构化模式是「全有或全无」：所有页面须携带 `
 
 品牌/风格模板不改变扁平导出的视觉，只在结构化/按模板创作的页面中生效；界面已如实说明，避免「选了没效果」的误解。
 
+## 动效与演讲者备注（P3.1）
+
+Phase 3 首批（P3.1）在 `render-svgs` 请求上增加可选 `motion` 对象。**缺省（或 `motion` 为空对象）时行为与 Phase 1/2 完全一致**——不写备注、不加任何动效参数，适配器有单测把默认 argv 精确锁定为 `[<proj>, --quick-generate, -o, <out>]`。
+
+| 字段 | 类型 | 语义 | 映射到技能 CLI |
+|------|------|------|----------------|
+| `transition` | string | 转场效果 | `-t <value>` |
+| `transition_duration` | number | 转场时长（秒） | `--transition-duration <seconds>` |
+| `auto_advance` | number / null | 自动换片秒数；缺省或 null 为手动换片 | `--auto-advance <seconds>` |
+| `animate_elements` | bool | 为顶层 `<g id>` 分组生成原生进场动画 | `-a auto` |
+| `notes` | string[] | 每页演讲者备注，长度必须等于 `svg_slides` | `--with-notes`（正文由服务层落盘） |
+
+校验与错误（非法输入抛 `ValueError`，端点统一转 400）：
+
+- 转场白名单：`none` / `fade` / `push` / `wipe` / `split` / `morph` / `cut` / `zoom`，其余值拒绝；
+- `transition_duration` 只接受 0.1–3.0 秒；
+- `auto_advance` 必须大于 0；
+- `notes` 条数不等于页数时拒绝，错误信息同时给出两个数字。
+
+备注落盘发生在**质量门禁通过之后、转换之前**，写入 `<proj>/notes/NN.md`（NN 与 `svg_output/NN.svg` 的词干对齐，两位数字），使技能脚本按页发现备注。全空/纯空白的备注条目不写文件；若所有条目都为空，则从传给适配器的元组中整体剔除，不触发 `--with-notes`。备注仅支持 `render-svgs` 路径（需要页数对齐），`render-project` 不接受 `motion`。
+
+成功路径通过 `motion_applied` 回传实际生效的参数与写入条数（`notes_count`）；未启用动效时为空对象。
+
+对象动画（`animate_elements`）默认关闭。M5 spike 实测：quick-generate 扁平导出下 `-a auto` 会对**顶层 `<g id>` 分组**生成原生进场动画；没有分组 id 的页面不会产生动画，但也不会报错。
+
 ## 质量门禁语义
 
 质量报告由 `svg_quality_checker.py` 产出，适配器把它归一为三层结果：
@@ -137,7 +163,7 @@ Quick 导出的结构化模式是「全有或全无」：所有页面须携带 `
 | POST | `/api/v1/presentation/render-svgs` | 一组 SVG 字符串 → PPTX |
 | POST | `/api/v1/presentation/render-project` | 已有 ppt-master 项目目录 → PPTX |
 
-`RenderSvgRequest`：`workspace_path`、`filename`、`svg_slides[]`（均为必填，字符串非空）；可选 `template_ids[]`（`kind:id` 形式，每类最多一个）。
+`RenderSvgRequest`：`workspace_path`、`filename`、`svg_slides[]`（均为必填，字符串非空）；可选 `template_ids[]`（`kind:id` 形式，每类最多一个）；可选 `motion`（字段语义见上节，缺省即传统行为）。
 
 `RenderResponse`：
 
@@ -150,9 +176,18 @@ Quick 导出的结构化模式是「全有或全无」：所有页面须携带 `
   "warnings": [],
   "summary": {"total": 3, "passed": 3, "warnings": 0, "errors": 0},
   "message": "生成成功",
-  "templates_applied": ["brand:anthropic"]
+  "templates_applied": ["brand:anthropic"],
+  "motion_applied": {
+    "transition": "fade",
+    "transition_duration": 0.8,
+    "auto_advance": 5.0,
+    "animate_elements": true,
+    "notes_count": 2
+  }
 }
 ```
+
+`motion_applied` 在未启用动效时为空对象；`notes_count` 是实际写盘的备注页数（空白条目不计）。
 
 `EnvironmentResponse`：`{ready, skill_root?, python?, error?}`。
 
@@ -177,7 +212,7 @@ Quick 导出的结构化模式是「全有或全无」：所有页面须携带 `
 | 场景 | 状态码 |
 |------|--------|
 | 正常渲染（含质量门禁不通过） | 200 |
-| 入参非法（页数/大小/文件名越界、workspace 不合法、模板 ID 未知或同类重复） | 400 |
+| 入参非法（页数/大小/文件名越界、workspace 不合法、模板 ID 未知或同类重复、动效参数越界或备注条数不符） | 400 |
 | 环境不可用时渲染 | 200 + `success=false`（`environment` 端点以 `ready=false` 提前暴露） |
 
 端点为同步 `def`，由 FastAPI 放入线程池执行，避免阻塞事件循环（子进程调用是阻塞的）。
@@ -217,6 +252,7 @@ Office 页新增「SVG → 可编辑 PPT」区块，点「打开」弹出 `Prese
 - **每次打开重新自检环境**——技能目录/解释器可能被移动或卸载，同时清空上一轮产物与错误；
 - **导入方式**：多选 `.svg` 文件（按添加顺序即页序），或在「或粘贴 SVG 源码」中粘贴含 `<svg>` 的文本；
 - **模板库（可选）**：打开对话框时并行拉取模板列表，按四类分组渲染下拉，每类最多选一个（默认「不使用」）；右上角「刷新模板库」重扫技能目录并重新加载；选中版式/整套且所有 SVG 均无 `data-pptx-layout` 时显示内联提示；
+- **动效与备注（可选，P3.1）**：折叠面板内设置转场（默认「不使用」）、转场时长、自动换片秒数、对象动画开关；备注按页填写，条数与页数对齐（增删页时同步）；只有改动过配置才提交 `motion`，未改动时请求体与传统行为一致；
 - **页序管理**：每页可上移/下移/移除，显示文件名与大小；
 - **文件名**：默认 `presentation.pptx`，未以 `.pptx` 结尾时自动补全；
 - **提交**：需绑定工作区、至少一页、环境 `ready` 才可点击「生成 PPTX」；选中模板时以 `template_ids`（`kind:id`）提交；
@@ -227,8 +263,8 @@ Office 页新增「SVG → 可编辑 PPT」区块，点「打开」弹出 `Prese
 
 ## 测试
 
-- 后端 71 个：适配器 17、服务 19、路由 18、模板注册表 16、真实冒烟 1。真实冒烟需要真实技能目录（`SAGE_PPT_MASTER_ROOT`），不具备时自动 SKIP；
-- 前端 13 个：对话框导入/校验/提交/质量报告渲染 + 模板选择器（空库隐藏、分组渲染、选中提交、结构化提示、刷新重载）。
+- 后端 94 个：适配器 26（其中 1 个验证低版本解释器拒绝分支，Python ≥ 3.9 环境下跳过）、服务 27、路由 24、模板注册表 16、真实冒烟 1。真实冒烟需要真实技能目录（`SAGE_PPT_MASTER_ROOT`），不具备时自动 SKIP；
+- 前端 18 个：对话框导入/校验/提交/质量报告渲染 + 模板选择器（空库隐藏、分组渲染、选中提交、结构化提示、刷新重载）+ 动效面板（转场/时长/自动换片/对象动画/备注映射、未改动时不提交 `motion`）。
 
 ## 已知限制与路线图
 
@@ -242,6 +278,7 @@ Office 页新增「SVG → 可编辑 PPT」区块，点「打开」弹出 `Prese
 
 - 模板系统：SQLite 存储模板（v23）、管理 API（列表/刷新）、对话框内四类模板选择器、转换前安装与 `templates_applied` 回传。
 
-**Phase 3（规划）**
+**Phase 3（进行中）**
 
-- 编辑美化、图片转 PPT、音频旁白、动画。
+- P3.1（已完成，2026-11-29）：转场（8 种白名单）、转场时长、自动换片、对象动画（`-a auto`，默认关闭）、演讲者备注（`notes/NN.md` → `--with-notes`），`motion_applied` 回执；
+- 待办：音频旁白（P3.2）、编辑美化、图片转 PPT 等后续子项。
