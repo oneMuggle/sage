@@ -24,7 +24,9 @@ from typing import List, Optional, Sequence
 
 from backend.services.ppt_master_adapter import (
     ConversionOutcome,
+    MAX_NARRATION_SLIDES,
     MotionOptions,
+    NarrationOptions,
     PptMasterAdapter,
     PptMasterEnvError,
     PptMasterRunError,
@@ -58,6 +60,7 @@ class RenderResult:
     message: str = ""
     templates_applied: list = field(default_factory=list)
     motion_applied: dict = field(default_factory=dict)
+    narration_applied: dict = field(default_factory=dict)
 
 
 class PresentationService:
@@ -81,13 +84,17 @@ class PresentationService:
         output_path: Path,
         template_roots: Sequence[Path] = (),
         motion: Optional[MotionOptions] = None,
+        narration: Optional[NarrationOptions] = None,
     ) -> RenderResult:
         """把一组 SVG 字符串（按顺序，每项一页）渲染成一份 PPTX。
 
         ``template_roots`` 非空时，先安装这些模板库 workspace 再走质量门禁。
         ``motion`` 为 None 时行为与 Phase 1/2 完全一致（不写备注、不加动效参数）。
+        ``narration`` 非 None 时要求每页有备注、页数 ≤ 30，合成音频后嵌入 PPTX。
         """
         _validate_svgs(svg_slides)
+        if narration is not None:
+            _validate_narration(svg_slides, motion)
         output_path = _safe_output_path(output_path)
 
         work_root = Path(tempfile.mkdtemp(prefix="sage-pptm-"))
@@ -104,6 +111,7 @@ class PresentationService:
                 template_roots=template_roots,
                 svg_slides=svg_slides,
                 motion=motion,
+                narration=narration,
             )
         finally:
             shutil.rmtree(work_root, ignore_errors=True)
@@ -138,6 +146,7 @@ class PresentationService:
         template_roots: Sequence[Path] = (),
         svg_slides: Optional[Sequence[str]] = None,
         motion: Optional[MotionOptions] = None,
+        narration: Optional[NarrationOptions] = None,
     ) -> RenderResult:
         applied: List[str] = []
         if template_roots:
@@ -171,9 +180,35 @@ class PresentationService:
             )
 
         effective_motion, notes_written = _prepare_motion(project_dir, motion, svg_slides)
+
+        narration_applied: dict = {}
+        narration_audio_dir = None
+        if narration is not None:
+            try:
+                outcome = self.adapter.synthesize_narration(
+                    project_dir, voice=narration.voice, rate=narration.rate
+                )
+                narration_audio_dir = outcome.audio_dir
+                narration_applied = _describe_narration(narration, outcome)
+            except (PptMasterEnvError, PptMasterRunError) as exc:
+                return RenderResult(
+                    success=False,
+                    quality_passed=True,
+                    blocking_errors=quality.blocking_errors,
+                    warnings=warnings,
+                    summary=quality.summary,
+                    message=str(exc),
+                    templates_applied=applied,
+                    motion_applied=_describe_motion(effective_motion, notes_written),
+                )
+
         try:
             conversion: ConversionOutcome = self.adapter.convert_to_pptx(
-                project_dir, output_path, motion=effective_motion
+                project_dir,
+                output_path,
+                motion=effective_motion,
+                narration_audio_dir=narration_audio_dir,
+                use_narration_timings=narration is not None,
             )
         except (PptMasterEnvError, PptMasterRunError) as exc:
             return RenderResult(
@@ -184,6 +219,8 @@ class PresentationService:
                 summary=quality.summary,
                 message=str(exc),
                 templates_applied=applied,
+                motion_applied=_describe_motion(effective_motion, notes_written),
+                narration_applied=narration_applied,
             )
 
         return RenderResult(
@@ -196,6 +233,7 @@ class PresentationService:
             message="生成成功",
             templates_applied=applied,
             motion_applied=_describe_motion(effective_motion, notes_written),
+            narration_applied=narration_applied,
         )
 
 
@@ -245,6 +283,33 @@ def _describe_motion(motion: Optional[MotionOptions], notes_written: int) -> dic
         "auto_advance": motion.auto_advance,
         "animate_elements": motion.animate_elements,
         "notes_count": notes_written,
+    }
+
+
+def _validate_narration(
+    svg_slides: Sequence[str], motion: Optional[MotionOptions]
+) -> None:
+    """旁白要求每页有备注、页数 ≤ MAX_NARRATION_SLIDES。"""
+    if len(svg_slides) > MAX_NARRATION_SLIDES:
+        raise PresentationInputError(
+            f"旁白页数超限（{len(svg_slides)} > {MAX_NARRATION_SLIDES}）"
+        )
+    if motion is None or not motion.notes:
+        raise PresentationInputError("启用旁白时必须为每页填写备注")
+    non_empty = [note for note in motion.notes if note.strip()]
+    if len(non_empty) != len(svg_slides):
+        raise PresentationInputError(
+            f"启用旁白时每页备注不能为空（非空 {len(non_empty)} / 总 {len(svg_slides)}）"
+        )
+
+
+def _describe_narration(narration: NarrationOptions, outcome) -> dict:
+    """成功时报告实际生效的旁白参数。"""
+    return {
+        "voice": narration.voice,
+        "rate": narration.rate,
+        "slide_count": outcome.slide_count,
+        "audio_dir": str(outcome.audio_dir),
     }
 
 

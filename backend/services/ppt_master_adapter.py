@@ -36,15 +36,21 @@ __all__ = [
     "QualityOutcome",
     "ConversionOutcome",
     "MotionOptions",
+    "NarrationOptions",
+    "NarrationOutcome",
 ]
 
 _DEFAULT_TIMEOUT_S = 180.0
+_NARRATION_TIMEOUT_S = 600.0
 _GUARD_MARKER = "attribution_guard.py"
 
 # svg_to_pptx.py -t/--transition 的常用子集（原生转场键，全部由技能支持）。
 SUPPORTED_TRANSITIONS = frozenset({"none", "fade", "push", "wipe", "split", "morph", "cut", "zoom"})
 MIN_TRANSITION_DURATION = 0.1
 MAX_TRANSITION_DURATION = 3.0
+
+# 旁白（P3.2）：edge-tts 在线合成 + 按音频时长自动换片；页数硬限避免大文档长时间阻塞。
+MAX_NARRATION_SLIDES = 30
 
 
 class PptMasterEnvError(RuntimeError):
@@ -108,6 +114,27 @@ class MotionOptions:
             raise ValueError(f"自动换片秒数必须大于 0：{self.auto_advance}")
 
 
+@dataclass(frozen=True)
+class NarrationOptions:
+    """P3.2 旁白参数。
+
+    voice 与 rate 直接传给 ``notes_to_audio.py --voice/--rate``；
+    provider 固定为 ``edge``（路由层校验），本层不再重复。
+    """
+
+    voice: str = "zh-CN-XiaoxiaoNeural"
+    rate: str = "+0%"
+
+
+@dataclass
+class NarrationOutcome:
+    """一次旁白合成的结果。"""
+
+    audio_dir: Path
+    manifest: dict
+    slide_count: int
+
+
 def _resolve_skill_root(explicit: Optional[Path]) -> Path:
     """定位 skills/ppt-master 目录（含 scripts/attribution_guard.py）。
 
@@ -164,11 +191,13 @@ class PptMasterAdapter:
         """校验技能完整性（attribution_guard）与脚本存在性。
 
         返回描述性 dict；任何问题抛 PptMasterEnvError。
+        ``narration_ready`` 标记 edge-tts 是否可用（不影响 ready 本身）。
         """
         guard = self.skill_root / "scripts" / _GUARD_MARKER
         converter = self.skill_root / "scripts" / "svg_to_pptx.py"
         checker = self.skill_root / "scripts" / "svg_quality_checker.py"
-        for required in (guard, converter, checker):
+        notes_to_audio = self.skill_root / "scripts" / "notes_to_audio.py"
+        for required in (guard, converter, checker, notes_to_audio):
             if not required.is_file():
                 raise PptMasterEnvError(f"技能目录缺少必需脚本：{required}")
 
@@ -181,7 +210,67 @@ class PptMasterAdapter:
         return {
             "skill_root": str(self.skill_root),
             "python": self.python_executable,
+            "narration_ready": self.check_narration_ready(),
         }
+
+    def check_narration_ready(self) -> bool:
+        """旁白能力探测：edge-tts 是否可在当前后端环境 import。
+
+        不影响 ``ready`` 本身（无旁白时仍能走 Phase 1/2/3.1 流程）。
+        """
+        try:
+            import edge_tts  # noqa: F401
+        except ImportError:
+            return False
+        return True
+
+    def synthesize_narration(
+        self,
+        project_dir: Path,
+        *,
+        voice: str = "zh-CN-XiaoxiaoNeural",
+        rate: str = "+0%",
+    ) -> NarrationOutcome:
+        """调用 ``notes_to_audio.py`` 把 ``notes/NN.md`` 合成为音频。
+
+        前置条件：服务层已把备注写入 ``<proj>/notes/NN.md``，且至少有一条非空。
+        脚本产出 ``<proj>/audio/manifest.json`` 与音频文件；校验 manifest 条目数
+        与 ``svg_output/*.svg`` 页数一致，不一致视为失败。
+        """
+        project_dir = Path(project_dir)
+        script = self.skill_root / "scripts" / "notes_to_audio.py"
+        if not script.is_file():
+            raise PptMasterEnvError(f"技能目录缺少旁白脚本：{script}")
+        argv = [
+            self.python_executable,
+            str(script),
+            str(project_dir),
+            "--voice",
+            voice,
+            "--rate",
+            rate,
+        ]
+        result = self._run_with_timeout(argv, timeout_s=_NARRATION_TIMEOUT_S)
+        if result.returncode != 0:
+            raise PptMasterRunError(
+                "旁白合成失败。"
+                f"退出码={result.returncode} "
+                f"stdout={result.stdout.strip()} stderr={result.stderr.strip()}"
+            )
+        manifest_path = project_dir / "audio" / "manifest.json"
+        manifest = _load_json(manifest_path)
+        if manifest is None:
+            raise PptMasterRunError(
+                f"旁白脚本未产出可解析的 manifest：{manifest_path}"
+            )
+        audio_dir = project_dir / "audio"
+        svg_count = len(list((project_dir / "svg_output").glob("*.svg")))
+        slides = manifest.get("slides") if isinstance(manifest.get("slides"), list) else []
+        if len(slides) != svg_count:
+            raise PptMasterRunError(
+                f"manifest 页数（{len(slides)}）与 SVG 页数（{svg_count}）不一致"
+            )
+        return NarrationOutcome(audio_dir=audio_dir, manifest=manifest, slide_count=svg_count)
 
     # ------------------------------------------------------------------ #
     # 质量门禁
@@ -224,11 +313,15 @@ class PptMasterAdapter:
         output_path: Path,
         *,
         motion: Optional[MotionOptions] = None,
+        narration_audio_dir: Optional[Path] = None,
+        use_narration_timings: bool = False,
     ) -> ConversionOutcome:
         """把 project/svg_output/*.svg 转成原生可编辑 PPTX。
 
         前置条件：质量门禁已通过且报告写在默认路径（convert 会校验它）。
         ``motion`` 为 None 时 argv 与 Phase 1/2 完全一致（不加任何动效参数）。
+        ``narration_audio_dir`` 非空时追加 ``--narration-audio-dir``；搭配
+        ``use_narration_timings=True`` 追加 ``--use-narration-timings``。
         """
         project_dir = Path(project_dir)
         output_path = Path(output_path)
@@ -243,6 +336,7 @@ class PptMasterAdapter:
             str(output_path),
         ]
         argv.extend(_motion_args(motion))
+        argv.extend(_narration_args(narration_audio_dir, use_narration_timings))
         result = self._run(argv)
         if result.returncode != 0 or not output_path.is_file():
             raise PptMasterRunError(
@@ -290,6 +384,11 @@ class PptMasterAdapter:
     # 内部
     # ------------------------------------------------------------------ #
     def _run(self, argv: Sequence[str]) -> subprocess.CompletedProcess:
+        return self._run_with_timeout(argv, timeout_s=self.timeout_s)
+
+    def _run_with_timeout(
+        self, argv: Sequence[str], *, timeout_s: float
+    ) -> subprocess.CompletedProcess:
         try:
             return subprocess.run(
                 list(argv),
@@ -298,14 +397,14 @@ class PptMasterAdapter:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=self.timeout_s,
+                timeout=timeout_s,
                 check=False,
             )
         except FileNotFoundError as exc:
             raise PptMasterEnvError(f"解释器不可用：{argv[0]}（{exc}）") from exc
         except subprocess.TimeoutExpired as exc:
             raise PptMasterRunError(
-                f"ppt-master 调用超时（>{self.timeout_s}s）：{argv[1]}"
+                f"ppt-master 调用超时（>{timeout_s}s）：{argv[1]}"
             ) from exc
 
 
@@ -324,6 +423,18 @@ def _motion_args(motion: Optional[MotionOptions]) -> list[str]:
         argv.extend(["-a", "auto"])
     if motion.notes:
         argv.append("--with-notes")
+    return argv
+
+
+def _narration_args(
+    audio_dir: Optional[Path], use_narration_timings: bool
+) -> list[str]:
+    """把旁白参数映射为 svg_to_pptx.py 的 argv 片段（无旁白时为空）。"""
+    if audio_dir is None:
+        return []
+    argv: list[str] = ["--narration-audio-dir", str(audio_dir)]
+    if use_narration_timings:
+        argv.append("--use-narration-timings")
     return argv
 
 

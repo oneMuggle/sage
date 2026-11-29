@@ -9,6 +9,8 @@ import pytest
 from backend.services.ppt_master_adapter import (
     ConversionOutcome,
     MotionOptions,
+    NarrationOptions,
+    NarrationOutcome,
     PptMasterEnvError,
     PptMasterRunError,
     QualityOutcome,
@@ -30,15 +32,19 @@ class FakeAdapter:
         convert_error: Exception | None = None,
         quality_error: Exception | None = None,
         apply_error: Exception | None = None,
+        narration_error: Exception | None = None,
     ) -> None:
         self._quality = quality or _passed_quality()
         self._convert_error = convert_error
         self._quality_error = quality_error
         self._apply_error = apply_error
+        self._narration_error = narration_error
         self.quality_calls: list[Path] = []
         self.convert_calls: list[tuple[Path, Path]] = []
         self.convert_motions: list[MotionOptions | None] = []
+        self.convert_narration: list[tuple[object, bool]] = []
         self.apply_calls: list[tuple[Path, list[Path]]] = []
+        self.narration_calls: list[tuple[Path, str, str]] = []
         self.seen_svgs: list[str] = []
         # 质量门禁时刻 / 转换时刻的 notes 目录快照（用于验证写入时机）
         self.notes_at_quality: dict[str, str] | None = None
@@ -66,17 +72,38 @@ class FakeAdapter:
         return self._quality
 
     def convert_to_pptx(
-        self, project_dir: Path, output_path: Path, *, motion: MotionOptions | None = None
+        self,
+        project_dir: Path,
+        output_path: Path,
+        *,
+        motion: MotionOptions | None = None,
+        narration_audio_dir=None,
+        use_narration_timings: bool = False,
     ) -> ConversionOutcome:
         if self._convert_error is not None:
             raise self._convert_error
         output_path = Path(output_path)
         self.convert_calls.append((Path(project_dir), output_path))
         self.convert_motions.append(motion)
+        self.convert_narration.append((narration_audio_dir, use_narration_timings))
         self.notes_at_convert = self._read_notes(project_dir)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"PK\\x03\\x04fake")
         return ConversionOutcome(output_path=output_path, postflight_report_path=None, stdout="")
+
+    def synthesize_narration(
+        self, project_dir: Path, *, voice: str = "zh-CN-XiaoxiaoNeural", rate: str = "+0%"
+    ) -> NarrationOutcome:
+        if self._narration_error is not None:
+            raise self._narration_error
+        project_dir = Path(project_dir)
+        self.narration_calls.append((project_dir, voice, rate))
+        svg_count = len(self.seen_svgs)
+        return NarrationOutcome(
+            audio_dir=project_dir / "audio",
+            manifest={"slides": [{"index": i + 1} for i in range(svg_count)]},
+            slide_count=svg_count,
+        )
 
 
 def _passed_quality() -> QualityOutcome:
@@ -354,7 +381,9 @@ def test_convert_error_reports_empty_motion_applied(tmp_path: Path):
     )
 
     assert result.success is False
-    assert result.motion_applied == {}
+    # 转换失败时 motion_applied 仍反映已写入的备注（notes 已落盘，只是 convert 抛了）
+    assert result.motion_applied["transition"] == "fade"
+    assert result.motion_applied["notes_count"] == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -396,3 +425,70 @@ def test_safe_output_path_rejects_backslash_name():
     # 天然带反斜杠影响——旧实现会误杀所有 Windows 绝对路径）。
     with pytest.raises(PresentationInputError, match="非法"):
         _safe_output_path(Path("evil\\name.pptx"))
+
+
+# --------------------------------------------------------------------------- #
+# 旁白（P3.2）
+# --------------------------------------------------------------------------- #
+def test_narration_called_with_correct_voice_rate(tmp_path: Path):
+    adapter = FakeAdapter()
+    narration = NarrationOptions(voice="zh-CN-YunxiNeural", rate="+20%")
+    motion = MotionOptions(notes=("第一页", "第二页"))
+    PresentationService(adapter).render_from_svgs(
+        ["<svg>1</svg>", "<svg>2</svg>"],
+        tmp_path / "deck.pptx",
+        motion=motion,
+        narration=narration,
+    )
+    assert len(adapter.narration_calls) == 1
+    _, voice, rate = adapter.narration_calls[0]
+    assert voice == "zh-CN-YunxiNeural"
+    assert rate == "+20%"
+
+
+def test_narration_passes_audio_dir_to_convert(tmp_path: Path):
+    adapter = FakeAdapter()
+    narration = NarrationOptions()
+    motion = MotionOptions(notes=("p1", "p2"))
+    PresentationService(adapter).render_from_svgs(
+        ["<svg>1</svg>", "<svg>2</svg>"],
+        tmp_path / "deck.pptx",
+        motion=motion,
+        narration=narration,
+    )
+    audio_dir, use_timings = adapter.convert_narration[0]
+    assert audio_dir is not None
+    assert use_timings is True
+
+
+def test_narration_without_notes_is_error(tmp_path: Path):
+    with pytest.raises(PresentationInputError, match="启用旁白时必须为每页填写备注"):
+        PresentationService(FakeAdapter()).render_from_svgs(
+            ["<svg>1</svg>"],
+            tmp_path / "deck.pptx",
+            narration=NarrationOptions(),
+        )
+
+
+def test_narration_exceeds_slide_limit(tmp_path: Path):
+    from backend.services.ppt_master_adapter import MAX_NARRATION_SLIDES
+
+    svgs = [f"<svg>{i}</svg>" for i in range(MAX_NARRATION_SLIDES + 1)]
+    notes = tuple(f"note{i}" for i in range(MAX_NARRATION_SLIDES + 1))
+    with pytest.raises(PresentationInputError, match="旁白页数超限"):
+        PresentationService(FakeAdapter()).render_from_svgs(
+            svgs, tmp_path / "deck.pptx", motion=MotionOptions(notes=notes),
+            narration=NarrationOptions(),
+        )
+
+
+def test_narration_response_includes_applied(tmp_path: Path):
+    adapter = FakeAdapter()
+    narration = NarrationOptions(voice="zh-CN-XiaoxiaoNeural", rate="+0%")
+    motion = MotionOptions(notes=("p1",))
+    result = PresentationService(adapter).render_from_svgs(
+        ["<svg>1</svg>"], tmp_path / "deck.pptx", motion=motion, narration=narration
+    )
+    assert result.success is True
+    assert result.narration_applied["voice"] == "zh-CN-XiaoxiaoNeural"
+    assert result.narration_applied["slide_count"] == 1

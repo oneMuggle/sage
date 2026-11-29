@@ -50,15 +50,15 @@ class FakeService:
     def check_environment(self) -> dict:
         if self._env_error is not None:
             raise self._env_error
-        return {"skill_root": "/fake/skill", "python": "/fake/python"}
+        return {"skill_root": "/fake/skill", "python": "/fake/python", "narration_ready": True}
 
     def render_from_svgs(
-        self, svg_slides, output_path: Path, template_roots=(), motion=None
+        self, svg_slides, output_path: Path, template_roots=(), motion=None, narration=None
     ) -> RenderResult:
         if self._render_error is not None:
             raise self._render_error
         self.render_svgs_calls.append(
-            (list(svg_slides), Path(output_path), [Path(r) for r in template_roots], motion)
+            (list(svg_slides), Path(output_path), [Path(r) for r in template_roots], motion, narration)
         )
         return self._result
 
@@ -421,6 +421,71 @@ def test_render_svgs_response_includes_motion_applied(client, tmp_path: Path):
     )
     assert resp.status_code == 200
     assert resp.json()["motion_applied"] == {"transition": "fade", "notes_count": 2}
+
+
+# --------------------------------------------------------------------------- #
+# 旁白（P3.2）
+# --------------------------------------------------------------------------- #
+def test_environment_returns_narration_ready(client):
+    resp = client(FakeService()).get(f"{_PREFIX}/environment")
+    assert resp.status_code == 200
+    assert resp.json()["narration_ready"] is True
+
+
+def test_render_svgs_passes_narration(client, tmp_path: Path):
+    service = FakeService(
+        result=RenderResult(
+            success=True,
+            quality_passed=True,
+            narration_applied={"voice": "zh-CN-XiaoxiaoNeural", "slide_count": 2},
+        )
+    )
+    body = {
+        "workspace_path": str(tmp_path),
+        "filename": "deck.pptx",
+        "svg_slides": ["<svg>1</svg>", "<svg>2</svg>"],
+        "motion": {"notes": ["a", "b"]},
+        "narration": {"provider": "edge", "voice": "zh-CN-XiaoxiaoNeural", "rate": "+0%"},
+    }
+    resp = client(service).post(f"{_PREFIX}/render-svgs", json=body)
+    assert resp.status_code == 200
+    # render_svgs_calls[0][4] 是 narration
+    narration = service.render_svgs_calls[0][4]
+    assert narration is not None
+    assert narration.voice == "zh-CN-XiaoxiaoNeural"
+    assert resp.json()["narration_applied"]["voice"] == "zh-CN-XiaoxiaoNeural"
+
+
+def test_render_svgs_narration_without_notes_is_400(client, tmp_path: Path):
+    """路由层不做备注校验（交给 service 层），但空 motion + narration 时 service 会 400。
+    此处用 FakeService 模拟 service 层抛 PresentationInputError。"""
+    service = FakeService(render_error=PresentationInputError("启用旁白时必须为每页填写备注"))
+    resp = client(service).post(
+        f"{_PREFIX}/render-svgs",
+        json={
+            "workspace_path": str(tmp_path),
+            "filename": "deck.pptx",
+            "svg_slides": ["<svg>1</svg>"],
+            "narration": {"provider": "edge"},
+        },
+    )
+    assert resp.status_code == 400
+    assert "备注" in resp.json()["detail"]
+
+
+def test_render_svgs_narration_provider_not_edge_is_400(client, tmp_path: Path):
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/render-svgs",
+        json={
+            "workspace_path": str(tmp_path),
+            "filename": "deck.pptx",
+            "svg_slides": ["<svg>1</svg>"],
+            "motion": {"notes": ["a"]},
+            "narration": {"provider": "openai"},
+        },
+    )
+    assert resp.status_code == 400
+    assert "provider" in resp.json()["detail"]
 
 
 # --------------------------------------------------------------------------- #
