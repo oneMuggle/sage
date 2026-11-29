@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .models import PaperRecord
 from .pipeline_models import (
@@ -101,6 +101,7 @@ def create_run(
         "site_id": site_id.strip(),
         "created_at": _now_iso(),
         "status": "active",
+        "contract_version": 1,
     }
     write_json(run_dir / "meta.json", meta)
     return LiteratureRun(run_id, run_dir, meta["topic"], meta["site_id"], meta["created_at"])
@@ -278,3 +279,25 @@ def run_status(run: LiteratureRun) -> Dict[str, Any]:
         ).is_file(),
         "has_rubric_review": (run.run_dir / "export" / "rubric_review.md").is_file(),
     }
+
+
+def list_runs(root: Path) -> Tuple[List[LiteratureRun], int]:
+    """列出 root 下所有 run；返回 ``(runs, skipped)``。
+
+    只扫描直接子目录：含可解析 ``meta.json`` 的目录算一个 run，损坏/缺
+    ``meta.json`` 的目录跳过并计入 ``skipped``。结果按 ``created_at`` 倒序。
+    """
+    root = Path(root)
+    if not root.is_dir():
+        return [], 0
+    runs: List[LiteratureRun] = []
+    skipped = 0
+    for child in root.iterdir():
+        if not child.is_dir():
+            continue
+        try:
+            runs.append(load_run(child))
+        except (ValueError, KeyError, TypeError, OSError):
+            skipped += 1
+    runs.sort(key=lambda run: run.created_at, reverse=True)
+    return runs, skipped
