@@ -156,3 +156,6 @@ types-PyYAML==6.0.12.20240311
 
 # Scheduled tasks (M3)
 apscheduler==3.10.4
+
+# PPT 旁白 (P3.2) — edge-tts 在线合成音频;py38 兼容(纯 Python asyncio)
+edge-tts>=7.3.1
