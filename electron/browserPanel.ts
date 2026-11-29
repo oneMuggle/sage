@@ -1,8 +1,9 @@
 /**
  * 应用内浏览器面板（P2）：右栏「浏览器」Tab 的 Electron BrowserView 宿主。
  *
- * - 与内置 Agent 浏览器共享 `persist:sage-agent-browser` 分区：面板里登录一次，
- *   agent 的 embedded 通道立即复用同一 cookie/localStorage；
+ * - P2-2 起按对话落分区（`agentPartitionFor(conversationId)`）：与发起该对话的
+ *   agent 浏览器共用同一持久分区，面板里登录一次 agent 立即可复用；不同对话
+ *   互相隔离。无 conversationId 时回落旧共享分区 `persist:sage-agent-browser`；
  * - bounds 由渲染层 `getBoundingClientRect` 上报，主进程钳制到窗口内容区域；
  * - 安全基线：sandbox / contextIsolation / no Node / 拒绝权限请求 / 仅 http(s)。
  *
@@ -11,14 +12,18 @@
 
 import { BrowserView, BrowserWindow, session, type WebContents } from 'electron';
 
-const PANEL_PARTITION = 'persist:sage-agent-browser';
+import { agentPartitionFor } from './sessionPartition';
 
 interface PanelState {
   view: BrowserView;
+  /** 当前 view 所在持久分区；切换对话时据此判断是否重建。 */
+  partition: string;
   bounds: { x: number; y: number; width: number; height: number };
 }
 
 const panels = new WeakMap<BrowserWindow, PanelState>();
+/** 已挂过权限拒绝的分区（同一分区只挂一次）。 */
+const hardenedPartitions = new Set<string>();
 
 function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value.trim());
@@ -36,20 +41,47 @@ function clampRect(
   return { x, y, width, height };
 }
 
-function ensurePanel(win: BrowserWindow): PanelState {
+function ensurePartitionHardened(partition: string): void {
+  if (hardenedPartitions.has(partition)) return;
+  session
+    .fromPartition(partition)
+    .setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  hardenedPartitions.add(partition);
+}
+
+/** 销毁面板 view 并从窗口摘除（分区切换与 hide 共用）。 */
+function destroyPanelView(win: BrowserWindow, state: PanelState): void {
+  win.removeBrowserView(state.view);
+  const contents = state.view.webContents as unknown as {
+    close?: () => void;
+    destroy?: () => void;
+  };
+  if (typeof contents.close === 'function') contents.close();
+  else contents.destroy?.();
+}
+
+function ensurePanel(win: BrowserWindow, partition: string): PanelState {
+  // 同一 BrowserWindow 只挂一个 view：对话切换（分区变化）时销毁旧 view 并按
+  // 新分区重建；重建沿用旧 bounds，避免新面板先闪一帧 0x0。
+  let bounds: PanelState['bounds'] = { x: 0, y: 0, width: 1, height: 1 };
   const existing = panels.get(win);
-  if (existing && !existing.view.webContents.isDestroyed()) return existing;
+  if (existing && !existing.view.webContents.isDestroyed()) {
+    if (existing.partition === partition) return existing;
+    bounds = existing.bounds;
+    destroyPanelView(win, existing);
+    panels.delete(win);
+  } else if (existing) {
+    panels.delete(win);
+  }
 
-  const partition = session.fromPartition(PANEL_PARTITION);
-  partition.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-
+  ensurePartitionHardened(partition);
   const view = new BrowserView({
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
-      partition: PANEL_PARTITION,
+      partition,
     },
   });
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -58,10 +90,7 @@ function ensurePanel(win: BrowserWindow): PanelState {
   });
   view.setAutoResize({ width: true, height: true });
 
-  const state: PanelState = {
-    view,
-    bounds: { x: 0, y: 0, width: 1, height: 1 },
-  };
+  const state: PanelState = { view, partition, bounds };
   panels.set(win, state);
   return state;
 }
@@ -85,7 +114,9 @@ export function handleBrowserPanelCommand(
 
   switch (action) {
     case 'show': {
-      const state = ensurePanel(win);
+      // 渲染层传入当前对话 id；分区与 agent 浏览器一致，切换对话即切换分区。
+      const conversationId = String(args.conversationId ?? '').trim();
+      const state = ensurePanel(win, agentPartitionFor(conversationId));
       win.setBrowserView(state.view);
       state.view.setBounds(clampRect(win, state.bounds));
       return { ok: true, url: state.view.webContents.getURL() };
@@ -93,13 +124,7 @@ export function handleBrowserPanelCommand(
     case 'hide': {
       const state = panels.get(win);
       if (state) {
-        win.removeBrowserView(state.view);
-        const contents = state.view.webContents as unknown as {
-          close?: () => void;
-          destroy?: () => void;
-        };
-        if (typeof contents.close === 'function') contents.close();
-        else contents.destroy?.();
+        destroyPanelView(win, state);
         panels.delete(win);
       }
       return { ok: true };

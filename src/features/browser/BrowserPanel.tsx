@@ -267,8 +267,10 @@ export function BrowserPanel({
   useEffect(() => {
     const apiRef = panelApi();
     if (!apiRef) return;
+    // 面板下落分区与 agent 浏览器一致：同对话共享登录，切换对话（分区变化）
+    // 由主进程销毁旧 view 并按新分区重建。
     void apiRef
-      .show()
+      .show(conversationId ?? undefined)
       .then(() => reportBounds())
       .catch(() => undefined);
     const observer = new ResizeObserver(() => reportBounds());
@@ -290,7 +292,7 @@ export function BrowserPanel({
       window.clearInterval(interval);
       void apiRef.hide().catch(() => undefined);
     };
-  }, [reportBounds]);
+  }, [conversationId, reportBounds]);
 
   // C2：时间线数据源 = 持久化消息里的 tool_calls + 实时流式切片（去重、按序）。
   // step_done（finalizeStep）与 DONE（resetToolCalls）清空切片后，持久化

@@ -402,9 +402,26 @@
 `BrowserPanel` 以对话维度轮询并透传 `conversation_id`，旧条目回退按
 `session_id` 归属过滤。
 
-已知限制（P2 计划）：内嵌浏览器（Electron）所有窗口仍共享
-`persist:sage-agent-browser` 分区，cookie/localStorage 跨会话；并行多账号
-实例池。
+**P2-2（2026-11-28）**：内嵌浏览器（Electron）按对话落持久分区——分区名由
+`agentPartitionFor(conversation)` 派生（`electron/sessionPartition.ts`）：常规对话 id
+（`[A-Za-z0-9_-]{8,48}`）原样拼接为 `persist:sage-agent-<id>`，异常/超长/过短 id 取
+sha1 前 16 位摘要（防路径穿越与分区名冲突）；无归属（`owner` 为空：web_fetch 渲染池、
+旧调用方）回落旧共享分区 `persist:sage-agent-browser`。cookie / localStorage /
+IndexedDB 随分区隔离：
+
+- **Agent 窗口与 CDP 桥**：后端 `_embedded_command` 的 payload 增加 `conversation`，
+  WS 通道同样携带 `&conversation=`；桥维护 session→conversation 映射（WS 消息缺省
+  时回退），cookie 读写落在对应分区的 Electron session；
+- **右栏手动面板**：渲染层 `browserPanel.show(conversationId)` 透传当前对话，主进程
+  按同一 `agentPartitionFor` 派生分区；分区变化（切换对话）时销毁旧 `BrowserView`
+  并按新分区重建（沿用 bounds）；同对话内「面板登录 → agent 复用」语义保留；
+- **弹窗子窗口**：`window.open` 强制继承当前对话分区；每个分区只挂一次权限拒绝与
+  下载转发处理器。
+
+产品行为变化（有意为之）：登录态不再跨对话复用——每个对话需独立登录目标站点。
+
+已知限制（P2 计划）：分区磁盘数据的 TTL / 删除清理——当前无会话删除到 Electron 的
+回传通道，每对话一份持久分区目录会持续累积；并行多账号实例池（另一项 P2，另行计划）。
 
 ## 知网 KNS 5.5 真机验收清单
 
