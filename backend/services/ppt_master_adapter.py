@@ -462,11 +462,11 @@ def _motion_args(motion: Optional[MotionOptions]) -> List[str]:
 
 def _narration_args(
     audio_dir: Optional[Path], use_narration_timings: bool
-) -> list[str]:
+) -> List[str]:
     """把旁白参数映射为 svg_to_pptx.py 的 argv 片段（无旁白时为空）。"""
     if audio_dir is None:
         return []
-    argv: list[str] = ["--narration-audio-dir", str(audio_dir)]
+    argv: List[str] = ["--narration-audio-dir", str(audio_dir)]
     if use_narration_timings:
         argv.append("--use-narration-timings")
     return argv
