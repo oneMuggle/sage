@@ -254,10 +254,15 @@ export async function deleteBrowserAccount(accountId: string): Promise<void> {
 export async function switchBrowserAccount(
   accountId: string,
   browserId?: string,
+  conversationId?: string,
 ): Promise<AccountSwitchResult> {
   return requestJson<AccountSwitchResult>('/api/v1/browser-accounts/switch', {
     method: 'POST',
-    body: JSON.stringify({ account_id: accountId, browser_id: browserId }),
+    body: JSON.stringify({
+      account_id: accountId,
+      browser_id: browserId,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+    }),
   });
 }
 

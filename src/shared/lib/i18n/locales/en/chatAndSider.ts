@@ -583,6 +583,15 @@ export const enChatAndSider = {
   'settings.network.accounts.switch_failed': 'Switch failed: {error}',
   'settings.network.accounts.created': 'Account "{label}" created',
   'settings.network.accounts.deleted': 'Account deleted',
+  // 2026-11-29: P2-3 per-account login (parallel login windows + instance binding)
+  'settings.network.accounts.login': 'Log in',
+  'settings.network.accounts.logging_in': 'Waiting for login…',
+  'settings.network.accounts.login_started': 'Login window opened — finish signing in there',
+  'settings.network.accounts.login_success': 'Login complete — credentials saved',
+  'settings.network.accounts.login_failed': 'Login failed: {error}',
+  'settings.network.accounts.login_in_progress':
+    'This account already has a login window waiting for you',
+  'settings.network.accounts.login_busy': 'This chat already has a login window waiting for you',
   'settings.network.advanced': 'Advanced: manual import & diagnostics',
   'settings.network.advanced.hint':
     'For advanced users and developers. Normal use does not require changing anything here.',

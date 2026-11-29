@@ -591,6 +591,14 @@ export const zhChatAndSider = {
   'settings.network.accounts.switch_failed': '切换失败：{error}',
   'settings.network.accounts.created': '账号「{label}」已创建',
   'settings.network.accounts.deleted': '账号已删除',
+  // 2026-11-29: P2-3 按账号登录（并行登录窗口 + 实例账号绑定）
+  'settings.network.accounts.login': '登录',
+  'settings.network.accounts.logging_in': '等待登录…',
+  'settings.network.accounts.login_started': '登录窗口已打开，请在浏览器中完成登录',
+  'settings.network.accounts.login_success': '登录成功，已保存凭据',
+  'settings.network.accounts.login_failed': '登录失败：{error}',
+  'settings.network.accounts.login_in_progress': '该账号已有登录窗口在等待操作',
+  'settings.network.accounts.login_busy': '当前会话已有登录窗口在等待操作',
   'settings.network.extension': '日常浏览器扩展',
   'settings.network.extension.hint':
     '在你自己的 Chrome/Edge 中共享一个已登录标签页，Sage 就能直接读取；随时可以停止共享。',
@@ -906,6 +914,7 @@ export const zhChatAndSider = {
   'settings.network.browser.panel_bind': '绑定',
   'settings.network.browser.panel_bound': '已绑定',
   'settings.network.browser.panel_owned_by_other': '其他对话',
+  'settings.network.browser.panel_account_switch': '切换账号',
   'settings.network.browser.panel_rename': '重命名',
   'settings.network.browser.panel_last_used': '最近使用',
   'settings.network.browser.rename_saved': '已重命名',
