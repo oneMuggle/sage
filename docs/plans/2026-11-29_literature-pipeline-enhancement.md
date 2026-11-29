@@ -36,7 +36,7 @@
   - 为 CNKI 等站点生成人工核验 URL（不参与 consensus）
   - `enrich_verdicts_with_adapter_urls` 作为后处理注入 verdict checks
   - `verify_run_metadata` 新增可选参数 `adapter_verifiers`
-- [x] M1.8 测试 — `tests/unit/test_literature_verifiers.py`（47 测试全绿）
+- [x] M1.8 测试 — `tests/unit/test_literature_verifiers.py`（33 测试全绿）
 
 ### 待实现（后续 PR）
 
@@ -87,7 +87,7 @@
 | `backend/literature/cli.py` | 新增 `integrity-gate` / `passport` / `verify-passport` 子命令 |
 | `backend/literature/pipeline/commands.py` | `_gates()` 末尾接入 `run_integrity_gate` |
 | `config/citation_verification.yaml` | 验证器配置 |
-| `backend/tests/unit/test_literature_verifiers.py` | M1 测试（47 passed） |
+| `backend/tests/unit/test_literature_verifiers.py` | M1 测试（33 passed） |
 | `backend/tests/unit/test_literature_integrity.py` | M3 测试（16 passed） |
 | `backend/tests/unit/test_literature_passport.py` | M4 测试（11 passed） |
 
