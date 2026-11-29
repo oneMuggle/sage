@@ -55,7 +55,7 @@ class TopicSelectionService:
         return [
             ResearchGap(
                 description=item["description"],
-                evidence_refs=tuple(item.get("evidence_refs", ())),
+                evidence_refs=_as_tuple(item.get("evidence_refs")),
                 theme=item.get("theme", ""),
             )
             for item in raw_items
@@ -82,22 +82,41 @@ class TopicSelectionService:
             TopicCard(
                 title=item["title"],
                 research_question=item["research_question"],
-                gap_evidence=tuple(item.get("gap_evidence", ())),
+                gap_evidence=_as_tuple(item.get("gap_evidence")),
                 matched_pattern=item["matched_pattern"],
                 feasibility=Feasibility(**item["feasibility"]),
-                closest_prior_art=tuple(item.get("closest_prior_art", ())),
+                closest_prior_art=_as_tuple(item.get("closest_prior_art")),
                 risk_notes=item.get("risk_notes", ""),
             )
             for item in raw_items
         ]
 
 
+def _as_tuple(value: Any) -> tuple[str, ...]:
+    """把 LLM 返回的 list-ish 字段归一化为 tuple；标量字符串包成单元素元组。"""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    return tuple(value)
+
+
+def _strip_fence(text: str) -> str:
+    """去掉 markdown 代码块围栏，返回围栏内的内容（可带前置说明文字）。"""
+    first = text.find("```")
+    newline = text.find("\n", first)
+    body_start = newline + 1 if newline != -1 else first + 3
+    close = text.find("```", body_start)
+    return text[body_start:close] if close != -1 else text[body_start:]
+
+
 def _extract_json(text: str) -> str:
-    """从 LLM 响应中提取 JSON（处理 markdown 代码块包裹）。"""
+    """从 LLM 响应中提取 JSON 数组（兼容前置说明文字 + markdown 代码块包裹）。"""
     text = text.strip()
-    if text.startswith("```"):
-        lines = text.split("\n")
-        start = next(i for i, line in enumerate(lines) if line.strip().startswith("["))
-        end = next(i for i, line in enumerate(reversed(lines)) if line.strip().endswith("]"))
-        return "\n".join(lines[start : len(lines) - end])
-    return text
+    if "```" in text:
+        text = _strip_fence(text)
+    start = text.find("[")
+    end = text.rfind("]")
+    if start != -1 and end != -1 and end > start:
+        return text[start : end + 1]
+    return text.strip()

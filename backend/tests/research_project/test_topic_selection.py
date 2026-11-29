@@ -65,7 +65,7 @@ async def test_generate_topic_cards_returns_cards(service, mock_llm):
     assert cards[0].feasibility.data_access == "high"
 
 
-async def test_generate_topic_cards_validates_pattern_name(service, mock_llm):
+async def test_matched_pattern_passed_through_unvalidated(service, mock_llm):
     mock_llm.chat.return_value = """
 [
   {
@@ -82,3 +82,53 @@ async def test_generate_topic_cards_validates_pattern_name(service, mock_llm):
     gaps = [ResearchGap(description="gap", evidence_refs=(), theme="t")]
     cards = await service.generate_topic_cards(gaps)
     assert cards[0].matched_pattern == "不存在的模式"
+
+
+async def test_identify_gaps_handles_prose_then_fenced_json(service, mock_llm):
+    mock_llm.chat.return_value = (
+        "Here is the result:\n"
+        "```json\n"
+        "[\n"
+        "  {\n"
+        '    "description": "空白 A",\n'
+        '    "evidence_refs": ["paper_010"],\n'
+        '    "theme": "主题 A"\n'
+        "  }\n"
+        "]\n"
+        "```\n"
+    )
+    gaps = await service.identify_gaps("paper_010: ...")
+    assert len(gaps) == 1
+    assert gaps[0].theme == "主题 A"
+    assert gaps[0].evidence_refs == ("paper_010",)
+
+
+async def test_identify_gaps_wraps_scalar_string_evidence(service, mock_llm):
+    mock_llm.chat.return_value = """
+[
+  {
+    "description": "空白 B",
+    "evidence_refs": "paper_020",
+    "theme": "主题 B"
+  }
+]
+"""
+    gaps = await service.identify_gaps("paper_020: ...")
+    assert gaps[0].evidence_refs == ("paper_020",)
+
+
+async def test_generate_topic_cards_prompt_contains_inputs(service, mock_llm):
+    mock_llm.chat.return_value = "[]"
+    gaps = [
+        ResearchGap(
+            description="独特空白描述 XYZ",
+            evidence_refs=("p1",),
+            theme="独特主题",
+        ),
+    ]
+    await service.generate_topic_cards(gaps, domain_hint="独特领域提示")
+    kwargs = mock_llm.chat.call_args.kwargs
+    assert "方法迁移" in kwargs["system"]
+    assert "独特领域提示" in kwargs["user"]
+    assert "独特空白描述 XYZ" in kwargs["user"]
+    assert "独特主题" in kwargs["user"]
