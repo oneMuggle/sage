@@ -12,7 +12,7 @@ verdict 的 ``checks`` 列表。
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 _logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ def build_adapter_verifiers(
 
     重复或空字符串会被静默跳过（构造时不检查可用性，运行时检查）。
     """
-    seen: set[str] = set()
+    seen: Set[str] = set()
     verifiers: List[AdapterCitationVerifier] = []
     for raw_site in source_sites:
         site = raw_site.strip()
