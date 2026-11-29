@@ -1436,6 +1436,13 @@ class BrowserLaunchTool(BaseTool):
                         "type": "string",
                         "description": "持久 profile 名称（不传时自动选择可用目录）",
                     },
+                    "account_id": {
+                        "type": "string",
+                        "description": (
+                            "启动后把该账号已保存的登录态注入新实例"
+                            "（从 browser_list_accounts 获取账号 id）"
+                        ),
+                    },
                 },
                 "required": [],
             },
@@ -1447,6 +1454,7 @@ class BrowserLaunchTool(BaseTool):
         headless: bool = True,
         persistent: bool = False,
         profile_name: str = "",
+        account_id: str = "",
         **kwargs: Any,
     ) -> ToolResult:
         if kwargs:
@@ -1454,7 +1462,7 @@ class BrowserLaunchTool(BaseTool):
                 success=False,
                 error=(
                     f"未知参数: {', '.join(sorted(kwargs))}"
-                    "（合法参数: headless, persistent, profile_name）"
+                    "（合法参数: headless, persistent, profile_name, account_id）"
                 ),
             )
         try:
@@ -1484,6 +1492,34 @@ class BrowserLaunchTool(BaseTool):
                 tracker.error,
             )
 
+        # P2-3：启动即绑定账号 —— 把该账号已保存的登录态注入新实例。
+        # 注入失败则关闭实例（半绑定实例没有意义，且会白占池名额）。
+        account_id = str(account_id or "").strip()
+        account_label = ""
+        if account_id:
+            from backend.services.browser_account_service import (
+                browser_account_service,
+            )
+
+            switch = browser_account_service.switch_account(
+                account_id,
+                browser_id=session.browser_id,
+                owner=_current_owner(),
+            )
+            if not switch.ok:
+                from .browser_cdp import _terminate_session
+
+                with contextlib.suppress(Exception):
+                    get_browser_manager().remove(session.browser_id)
+                with contextlib.suppress(Exception):
+                    _terminate_session(session)
+                reason = (switch.message or "").strip() or "unknown"
+                return ToolResult(
+                    success=False,
+                    error=f"account_apply_failed: {reason[:300]}",
+                )
+            account_label = switch.label
+
         if getattr(session, "browser_type", "") == "embedded":
             note = "使用 Sage 内置浏览器；cookie/localStorage 共享持久分区，browser_close 不会清除。"
         else:
@@ -1491,19 +1527,20 @@ class BrowserLaunchTool(BaseTool):
             if session.persistent:
                 note += "持久 profile 关闭后登录态保留。"
 
-        return ToolResult(
-            success=True,
-            content={
-                "browser_id": session.browser_id,
-                "executable": session.executable,
-                "headless": session.headless,
-                "persistent": session.persistent,
-                "profile_dir": session.user_data_dir,
-                "download_dir": str(download_dir),
-                "download_tracking": bool(tracker is not None and tracker.connected),
-                "note": note,
-            },
-        )
+        content: Dict[str, Any] = {
+            "browser_id": session.browser_id,
+            "executable": session.executable,
+            "headless": session.headless,
+            "persistent": session.persistent,
+            "profile_dir": session.user_data_dir,
+            "download_dir": str(download_dir),
+            "download_tracking": bool(tracker is not None and tracker.connected),
+            "note": note,
+        }
+        if account_id:
+            content["account_id"] = account_id
+            content["account_label"] = account_label
+        return ToolResult(success=True, content=content)
 
 
 class BrowserNavigateTool(BaseTool):
