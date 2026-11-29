@@ -1765,6 +1765,71 @@
       "controls": "pinned lockfile; glob patterns originate from repository config, not user requests; dependency audit reviewed quarterly; upstream fix tracked (no fixed 2.x release exists; 4.x fix requires picomatch >4.0.7 and a separately tested dev-toolchain upgrade)",
       "exception": "temporary exception pending a compatible upstream release and separately tested dev-toolchain upgrade",
       "notes": "2026-11-18 triage: GHSA-fc5q-39xc-vjpf (ReDoS via single-branch repeated extglobs, CWE-1333) published upstream. npm reports no fixed version for the 2.x line (2.3.2 is terminal) and the 4.x line needs >4.0.7 (registry latest is 4.0.7 at triage time). Build-time only; re-evaluate by 2027-01-01."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "aiohttp",
+      "advisory": "PYSEC-2026-29947",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-29947",
+      "affected_path": "transitive dependency (not directly imported); aiohttp is not in requirements.txt or requirements-py38.txt",
+      "actual_reachability": "not directly reachable; aiohttp is a transitive dependency pulled in by other packages, not imported by Sage backend code",
+      "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly; upstream fix requires aiohttp >= 4.0.0",
+      "exception": "temporary exception pending upstream dependency resolution or aiohttp 4.x stabilization",
+      "notes": "pre-existing win7 baseline issue unrelated to P3.2 edge-tts. aiohttp is not directly used by Sage; CVEs affect versions < 4.0.0 but package is not in our direct dependency tree."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "aiohttp",
+      "advisory": "PYSEC-2026-29943",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-29943",
+      "affected_path": "transitive dependency (not directly imported); aiohttp is not in requirements.txt or requirements-py38.txt",
+      "actual_reachability": "not directly reachable; aiohttp is a transitive dependency pulled in by other packages, not imported by Sage backend code",
+      "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
+      "exception": "temporary exception pending upstream dependency resolution",
+      "notes": "pre-existing win7 baseline issue unrelated to P3.2. Same rationale as PYSEC-2026-29947."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "aiohttp",
+      "advisory": "PYSEC-2026-29942",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-29942",
+      "affected_path": "transitive dependency (not directly imported); aiohttp is not in requirements.txt or requirements-py38.txt",
+      "actual_reachability": "not directly reachable; aiohttp is a transitive dependency pulled in by other packages, not imported by Sage backend code",
+      "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
+      "exception": "temporary exception pending upstream dependency resolution",
+      "notes": "pre-existing win7 baseline issue unrelated to P3.2. Same rationale as PYSEC-2026-29947."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "aiohttp",
+      "advisory": "PYSEC-2026-29946",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-29946",
+      "affected_path": "transitive dependency (not directly imported); aiohttp is not in requirements.txt or requirements-py38.txt",
+      "actual_reachability": "not directly reachable; aiohttp is a transitive dependency pulled in by other packages, not imported by Sage backend code",
+      "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
+      "exception": "temporary exception pending upstream dependency resolution",
+      "notes": "pre-existing win7 baseline issue unrelated to P3.2. Same rationale as PYSEC-2026-29947."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "aiohttp",
+      "advisory": "PYSEC-2026-29941",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-29941",
+      "affected_path": "transitive dependency (not directly imported); aiohttp is not in requirements.txt or requirements-py38.txt",
+      "actual_reachability": "not directly reachable; aiohttp is a transitive dependency pulled in by other packages, not imported by Sage backend code",
+      "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
+      "exception": "temporary exception pending upstream dependency resolution",
+      "notes": "pre-existing win7 baseline issue unrelated to P3.2. Same rationale as PYSEC-2026-29947."
     }
   ]
 }
