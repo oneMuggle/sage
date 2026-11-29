@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional, Sequence
 
 from backend.literature.export import export_run
 from backend.literature.gates import extract_claims, run_gates, verify_claims
+from backend.literature.integrity import run_integrity_gate
 from backend.literature.ledger import build_ledger
 from backend.literature.pipeline_models import GateReport, outline_from_dict
 from backend.literature.report import build_verification_report
@@ -173,6 +174,7 @@ def _gates(
         verify_run_metadata(run, lookups, min_consensus=2)
         build_ledger(run)
         review_run(run)  # 读前四份产物，必须最后跑
+        run_integrity_gate(run)  # 只读审计，额外写 integrity_gate.json
     except PipelineError:
         raise  # 领域错误原样透传，不重复包装
     except (ValueError, KeyError, TypeError, OSError) as exc:
