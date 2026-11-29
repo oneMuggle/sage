@@ -17,6 +17,16 @@ vi.mock('../../../shared/api/browserSettingsClient', () => ({
   updateSessionName: apiMocks.updateSessionName,
 }));
 
+const accountMocks = vi.hoisted(() => ({
+  fetchBrowserAccounts: vi.fn(),
+  switchBrowserAccount: vi.fn(),
+}));
+
+vi.mock('../../../shared/api/webAccessClient', () => ({
+  fetchBrowserAccounts: accountMocks.fetchBrowserAccounts,
+  switchBrowserAccount: accountMocks.switchBrowserAccount,
+}));
+
 const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock('sonner', () => ({ toast: { success: toastMocks.success, error: toastMocks.error } }));
@@ -27,6 +37,9 @@ interface SessionSeed {
   last_used_at?: string;
   owner?: string;
   busy?: boolean;
+  account_id?: string;
+  account_label?: string;
+  account_color?: string;
 }
 
 function makeStatus(
@@ -84,6 +97,20 @@ beforeEach(() => {
   apiMocks.updateSessionName.mockReset();
   apiMocks.fetchBrowserStatus.mockResolvedValue(makeStatus());
   apiMocks.updateSessionName.mockResolvedValue({ ok: true, browser_id: 'x', name: 'y' });
+  accountMocks.fetchBrowserAccounts.mockReset();
+  accountMocks.switchBrowserAccount.mockReset();
+  accountMocks.fetchBrowserAccounts.mockResolvedValue([
+    { id: 'acct-a', label: '工作号', domain: 'cnki.net', color: '#2563eb', is_default: true },
+    { id: 'acct-b', label: '小号', domain: 'cnki.net', color: null, is_default: false },
+  ]);
+  accountMocks.switchBrowserAccount.mockResolvedValue({
+    ok: true,
+    account_id: 'acct-b',
+    label: '小号',
+    domain: 'cnki.net',
+    swapped_domains: [],
+    message: '',
+  });
   toastMocks.success.mockReset();
   toastMocks.error.mockReset();
 });
@@ -216,5 +243,73 @@ describe('BrowserSessionStatus', () => {
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(useBrowserSessionStore.getState().byConversation).toEqual({});
+  });
+
+  it('shows an account badge on instances bound to an account', async () => {
+    apiMocks.fetchBrowserStatus.mockResolvedValue(
+      makeStatus({
+        sessions: [
+          {
+            id: 'sess-one-aaaa',
+            name: '账号A',
+            account_id: 'acct-a',
+            account_label: '工作号',
+            account_color: '#2563eb',
+          },
+        ],
+      }),
+    );
+    renderStatus();
+    await openPanel();
+    expect(
+      screen.getByTestId('browser-session-account-badge-sess-one-aaaa').textContent,
+    ).toContain('工作号');
+  });
+
+  it('omits the account badge for instances without an account', async () => {
+    renderStatus();
+    await openPanel();
+    expect(screen.queryByTestId('browser-session-account-badge-sess-one-aaaa')).toBeNull();
+  });
+
+  it('switches an instance to another account from the panel', async () => {
+    renderStatus();
+    await openPanel();
+    fireEvent.click(screen.getByTestId('browser-session-account-switch-sess-one-aaaa'));
+    await waitFor(() => expect(accountMocks.fetchBrowserAccounts).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('browser-session-account-option-sess-one-aaaa-acct-b'));
+    await waitFor(() =>
+      expect(accountMocks.switchBrowserAccount).toHaveBeenCalledWith(
+        'acct-b',
+        'sess-one-aaaa',
+        'conv-1',
+      ),
+    );
+    await waitFor(() => expect(apiMocks.fetchBrowserStatus).toHaveBeenCalledTimes(2));
+    expect(toastMocks.success).toHaveBeenCalled();
+  });
+
+  it('surfaces account switch failures through a toast', async () => {
+    accountMocks.switchBrowserAccount.mockRejectedValueOnce(new Error('switch_busy'));
+    renderStatus();
+    await openPanel();
+    fireEvent.click(screen.getByTestId('browser-session-account-switch-sess-one-aaaa'));
+    await waitFor(() => expect(accountMocks.fetchBrowserAccounts).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('browser-session-account-option-sess-one-aaaa-acct-b'));
+    await waitFor(() =>
+      expect(toastMocks.error).toHaveBeenCalledWith(expect.stringContaining('switch_busy')),
+    );
+  });
+
+  it('disables the account switcher for sessions owned by another conversation', async () => {
+    apiMocks.fetchBrowserStatus.mockResolvedValue(
+      makeStatus({ sessions: [{ id: 'sess-other', name: '他人', owner: 'conv-2' }] }),
+    );
+    renderStatus();
+    await openPanel();
+    const button = screen.getByTestId(
+      'browser-session-account-switch-sess-other',
+    ) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
   });
 });

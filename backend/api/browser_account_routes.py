@@ -78,6 +78,8 @@ class SwitchAccountBody(BaseModel):
 
     account_id: str
     browser_id: Optional[str] = None
+    #: 前端面板传当前对话 id → 服务端按 owner 校验实例归属（设置页不传）。
+    conversation_id: Optional[str] = None
 
     class Config:
         extra = Extra.forbid
@@ -179,7 +181,9 @@ async def switch_account(request: Request, body: SwitchAccountBody) -> Any:
     if guard:
         return guard
     result = browser_account_service.switch_account(
-        body.account_id, browser_id=(body.browser_id or None)
+        body.account_id,
+        browser_id=(body.browser_id or None),
+        owner=(body.conversation_id or "").strip(),
     )
     if not result.ok:
         return JSONResponse(

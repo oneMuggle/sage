@@ -52,6 +52,10 @@ export interface BrowserSessionInfo {
   owner?: string;
   /** 是否有浏览器工具正在使用该实例。 */
   busy?: boolean;
+  /** 实例绑定的浏览器账号（P2-3）；无账号注入时缺省。 */
+  account_id?: string;
+  account_label?: string;
+  account_color?: string;
 }
 
 export interface BrowserStatusResponse {

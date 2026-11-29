@@ -156,6 +156,100 @@ class TestLaunchToolPersistence:
         assert result.success is True  # 下载配置失败不影响启动
 
 
+# ---------- browser_launch 启动即绑定账号（P2-3） ----------
+
+
+class TestLaunchToolAccountBinding:
+    def _fake_launch(self, tmp_path):
+        def _launch(headless, browser_id=None, persistent=False, profile_name=None, owner=""):
+            session = _session(tmp_path, persistent)
+            session.browser_id = "b7"
+            return session
+
+        return _launch
+
+    def test_launch_with_account_injects_login_state(self, tmp_path, monkeypatch):
+        from backend.services import browser_account_service as module
+
+        class _FakeService:
+            def __init__(self):
+                self.calls: List[Dict[str, Any]] = []
+
+            def switch_account(self, account_id, browser_id=None, owner=""):
+                self.calls.append(
+                    {"account_id": account_id, "browser_id": browser_id, "owner": owner}
+                )
+                return SimpleNamespace(
+                    ok=True, account_id=account_id, label="工作账号", message=""
+                )
+
+        service = _FakeService()
+        monkeypatch.setattr(browser_tool, "launch_browser", self._fake_launch(tmp_path))
+        monkeypatch.setattr(browser_tool, "cdp_command", lambda *a, **k: {})
+        monkeypatch.setattr(browser_tool, "_current_owner", lambda: "conv-1")
+        monkeypatch.setattr(module, "browser_account_service", service)
+        tool = BrowserLaunchTool(policy=ToolPolicy(workspace_root=str(tmp_path)))
+        result = tool.execute(account_id="acct-a")
+
+        assert result.success is True
+        assert result.content["account_id"] == "acct-a"
+        assert result.content["account_label"] == "工作账号"
+        assert service.calls == [
+            {"account_id": "acct-a", "browser_id": "b7", "owner": "conv-1"}
+        ]
+
+    def test_launch_without_account_skips_injection(self, tmp_path, monkeypatch):
+        from backend.services import browser_account_service as module
+
+        class _FakeService:
+            def switch_account(self, *a, **k):  # pragma: no cover - 不应被调用
+                raise AssertionError("无账号启动不应触发账号切换")
+
+        monkeypatch.setattr(browser_tool, "launch_browser", self._fake_launch(tmp_path))
+        monkeypatch.setattr(browser_tool, "cdp_command", lambda *a, **k: {})
+        monkeypatch.setattr(module, "browser_account_service", _FakeService())
+        tool = BrowserLaunchTool(policy=ToolPolicy(workspace_root=str(tmp_path)))
+        result = tool.execute()
+
+        assert result.success is True
+        assert "account_id" not in result.content
+
+    def test_launch_account_apply_failure_closes_instance(self, tmp_path, monkeypatch):
+        from backend.services import browser_account_service as module
+
+        class _FailingService:
+            def switch_account(self, account_id, browser_id=None, owner=""):
+                return SimpleNamespace(ok=False, message="cookie 注入失败")
+
+        removed: List[str] = []
+        terminated: List[str] = []
+        manager = SimpleNamespace(remove=lambda bid: removed.append(bid))
+        monkeypatch.setattr(browser_tool, "launch_browser", self._fake_launch(tmp_path))
+        monkeypatch.setattr(browser_tool, "cdp_command", lambda *a, **k: {})
+        monkeypatch.setattr(browser_tool, "get_browser_manager", lambda: manager)
+        monkeypatch.setattr(
+            browser_cdp,
+            "_terminate_session",
+            lambda session: terminated.append(session.browser_id),
+        )
+        monkeypatch.setattr(module, "browser_account_service", _FailingService())
+        tool = BrowserLaunchTool(policy=ToolPolicy(workspace_root=str(tmp_path)))
+        result = tool.execute(account_id="acct-a")
+
+        assert result.success is False
+        assert (result.error or "").startswith("account_apply_failed: ")
+        assert "cookie 注入失败" in result.error
+        # 半绑定实例没有意义：从池中移除并终止进程
+        assert removed == ["b7"]
+        assert terminated == ["b7"]
+
+    def test_launch_unknown_param_mentions_account_id(self, tmp_path):
+        tool = BrowserLaunchTool(policy=ToolPolicy(workspace_root=str(tmp_path)))
+        result = tool.execute(bogus=1)
+        assert result.success is False
+        assert "account_id" in (result.error or "")
+
+
 # ---------- cdp_command 浏览器级路由 ----------
 
 
