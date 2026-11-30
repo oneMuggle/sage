@@ -1136,7 +1136,11 @@ async def test_overflow_mid_stream_skips_first_aid(monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_high_water_proactive_compaction(monkeypatch):
-    """迭代边界高水位预防：估算超预算 → 先压缩再调 LLM（无溢出也生效）。"""
+    """迭代边界高水位预防：估算超预算 → 先压缩再调 LLM（无溢出也生效）。
+
+    不变式：迭代边界只做**保结构**压缩 —— 不删消息，条数/顺序/role 不变
+        （run_loop 只追加本轮 assistant 回复）；早期 tool 结果被截断并留标记。
+    """
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "1")  # 阈值压到极小触发压缩
     agent = SageAgent()
     agent.llm_client = MagicMock()
@@ -1144,13 +1148,26 @@ async def test_high_water_proactive_compaction(monkeypatch):
     agent.llm_client.chat = chat
 
     messages = _long_history()
+    original_roles = [m.get("role") for m in messages]
+    original_len = len(messages)
     events = []
     async for evt in agent.run_loop(messages):
         events.append(evt)
 
     assert AgentState.DONE in [e.state for e in events]
     assert chat.await_count == 1
-    assert messages[2]["content"].endswith("[已压缩：早期工具结果]")
+    # 保结构压缩：不删消息，只追加本轮 assistant 回复
+    assert len(messages) == original_len + 1
+    assert [m.get("role") for m in messages[:original_len]] == original_roles
+    # 早期 tool 结果被截断并留下标记
+    early_tool = next(m for m in messages if m.get("tool_call_id") == "call_0")
+    assert early_tool["content"].endswith("[已压缩：早期工具结果]")
+    has_compression_marker = any(
+        "[已压缩" in str(m.get("content", ""))
+        for m in messages
+        if isinstance(m, dict)
+    )
+    assert has_compression_marker
 
 
 @pytest.mark.asyncio()

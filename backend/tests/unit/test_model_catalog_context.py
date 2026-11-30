@@ -345,3 +345,68 @@ class TestCheckRequestWithinWindow:
         with pytest.raises(HTTPException) as exc:
             _check_request_within_window(messages, 4096)
         assert exc.value.status_code == 400
+
+
+class TestModelContextWindows:
+    """M7: 常见模型上下文窗口静态映射。
+
+    当 catalog 没有显式窗口配置时，通过模型名查表得到合理默认值，
+    避免 128K+ 模型被硬编码 4096 严重低估。
+    """
+
+    def test_exact_match_returns_known_window(self):
+        """精确匹配已知模型 → 返回映射值。"""
+        from backend.model_catalog.context import model_context_window
+
+        assert model_context_window("gpt-4o") == 128_000
+        assert model_context_window("claude-sonnet-4") == 200_000
+        assert model_context_window("gemini-1.5-pro") == 2_097_152
+
+    def test_prefix_match_returns_known_window(self):
+        """前缀匹配已知模型 → 返回映射值。"""
+        from backend.model_catalog.context import model_context_window
+
+        assert model_context_window("gpt-4o-2024-08-06") == 128_000
+        assert model_context_window("claude-3-5-sonnet-20241022") == 200_000
+
+    def test_unknown_model_returns_default(self):
+        """未知模型 → 回退 4096。"""
+        from backend.model_catalog.context import model_context_window
+
+        assert model_context_window("totally-unknown-model") == 4096
+
+    def test_none_model_returns_default(self):
+        """model_id=None → 回退 4096。"""
+        from backend.model_catalog.context import model_context_window
+
+        assert model_context_window(None) == 4096
+
+    def test_effective_window_with_model_id_uses_mapping(self):
+        """effective_window(automatic=True, no known limits, model_id=...) 用映射。"""
+        from backend.model_catalog.context import effective_window
+
+        assert effective_window(
+            ContextLimits(), True, 4096, model_id="gpt-4o"
+        ) == 128_000
+
+    def test_effective_window_with_model_id_prefix_match(self):
+        """effective_window 支持前缀匹配。"""
+        from backend.model_catalog.context import effective_window
+
+        assert effective_window(
+            ContextLimits(), True, 4096, model_id="claude-sonnet-4-20250514"
+        ) == 200_000
+
+    def test_effective_window_backward_compatible_no_model_id(self):
+        """不传 model_id 时，行为与旧版一致（回退 4096）。"""
+        from backend.model_catalog.context import effective_window
+
+        assert effective_window(ContextLimits(), True, 128000) == 4096
+
+    def test_known_limits_take_precedence_over_model_id(self):
+        """有 catalog 配置时，model_id 映射不生效。"""
+        from backend.model_catalog.context import effective_window
+
+        assert effective_window(
+            ContextLimits(service=8192), True, 4096, model_id="gpt-4o"
+        ) == 8192
