@@ -1,5 +1,7 @@
 """Choose a safe effective context window from resolved limits."""
 
+from __future__ import annotations
+
 from typing import Optional
 
 from .schemas import ContextLimits
