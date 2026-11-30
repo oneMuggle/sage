@@ -1577,6 +1577,20 @@ from backend.api.search_routes import router as search_router
 
 app.include_router(search_router, prefix="/api/v1")
 
+# 学术研究项目全流程管理（/api/v1/research-projects/*）
+# 含选题、阶段推进、可行性报告；router 自带 prefix。
+from backend.research_project.router import create_research_router
+from backend.research_project.store import ResearchProjectRepository
+
+
+def _research_repo() -> ResearchProjectRepository:
+    repo = ResearchProjectRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
+app.include_router(create_research_router(_research_repo))
+
 # Workspace MCP Server 管理端点: /api/v1/remote-mcp/*（受 local_auth 保护；
 # MCP 监听器本身在独立端口 127.0.0.1:8767，默认关闭）
 # 见 docs/plans/2026-09-26-workspace-mcp-server.md
@@ -1684,20 +1698,6 @@ from backend.api.v1.design_progress_routes import (
 )
 
 app.include_router(design_progress_router, prefix="/api/v1")
-
-# Research projects: /api/v1/research-projects (CRUD + 阶段推进)
-# 仓储按请求惰性构建，避免导入 backend.main 时即建库（xdist 并发建默认库会 database is locked）
-from backend.research_project.router import create_research_router
-from backend.research_project.store import ResearchProjectRepository
-
-
-def _research_repo() -> ResearchProjectRepository:
-    repo = ResearchProjectRepository(get_database())
-    repo.ensure_schema()
-    return repo
-
-
-app.include_router(create_research_router(_research_repo))
 
 
 @app.get("/health/proof")
