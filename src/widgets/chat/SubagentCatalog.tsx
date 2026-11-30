@@ -14,9 +14,9 @@ import * as Popover from '@radix-ui/react-popover';
 import { Network } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
 import type { TaskBoardState } from '../../features/send-message/chatStreamStore';
 import type { TaskStatusEvent } from '../../shared/api';
-import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
 import { useStore } from '../../shared/lib/store';
 
 // ---------------------------------------------------------------------------
