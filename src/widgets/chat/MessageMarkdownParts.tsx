@@ -260,17 +260,16 @@ export function ThinkingPanel({
     setThinkingExpanded(variantKey, next);
   };
 
-  // 折叠态展示首行摘要，让用户不用点开也能确认思考内容仍在。
-  const preview = isExpanded
-    ? ''
-    : (
-        reasoning
-          .trim()
-          .split('\n')
-          .find((line) => line.trim().length > 0) ?? ''
-      )
-        .trim()
-        .slice(0, 60);
+  // 折叠态展示摘要，让用户不用点开也能确认思考内容仍在。
+  // 流式期间展示最新一行（跟随进度），完成后展示首行（稳定摘要）。
+  const nonEmptyLines = reasoning
+    .trim()
+    .split('\n')
+    .filter((line) => line.trim().length > 0);
+  const previewSource = isStreaming
+    ? (nonEmptyLines[nonEmptyLines.length - 1] ?? '')
+    : (nonEmptyLines[0] ?? '');
+  const preview = isExpanded ? '' : previewSource.trim().slice(0, 60);
 
   return (
     <div className="mb-2 border border-border/50 rounded-radius-sm overflow-hidden">

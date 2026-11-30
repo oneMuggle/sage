@@ -10,6 +10,8 @@ import { useState } from 'react';
 
 import type { ToolCall } from '../../../shared/lib/store';
 
+import { getToolVariantConfig } from './variants';
+
 export type ToolStatus = 'running' | 'success' | 'error';
 
 /** 推断工具调用状态：无 result → running；result 含 "error"/"failed" → error */
@@ -36,6 +38,8 @@ const STATUS_COLOR: Record<ToolStatus, string> = {
 
 interface ToolCallCardProps {
   tc: ToolCall;
+  /** 工具名称，用于获取变体样式 */
+  toolName?: string;
   /** 标题区域（左侧，在状态图标右侧） */
   title: React.ReactNode;
   /** 可选摘要（右侧，折叠时可见） */
@@ -48,6 +52,7 @@ interface ToolCallCardProps {
 
 export function ToolCallCard({
   tc,
+  toolName,
   title,
   summary,
   children,
@@ -58,9 +63,22 @@ export function ToolCallCard({
   const StatusIcon = STATUS_ICON[status];
   const statusColor = STATUS_COLOR[status];
 
+  // 获取工具变体配置
+  const variantConfig = toolName ? getToolVariantConfig(toolName) : null;
+  const VariantIcon = variantConfig?.icon;
+  const variantColor = variantConfig?.color ?? '';
+  const variantBg = variantConfig?.bgColor ?? '';
+  const variantBorder = variantConfig?.borderColor ?? '';
+
+  // 生成自动变体摘要
+  const variantSummary =
+    !summary && toolName && variantConfig
+      ? variantConfig.summarize(tc.args ?? {})
+      : undefined;
+
   return (
     <div
-      className="rounded border border-border bg-bg-subtle text-ui-sm overflow-hidden"
+      className={`rounded border bg-bg-subtle text-ui-sm overflow-hidden ${variantBorder || 'border-border'}`}
       data-testid="tool-call-card"
     >
       {/* Header — 可点击折叠；用 div[role=button] 以允许标题内含独立按钮
@@ -75,7 +93,7 @@ export function ToolCallCard({
             setCollapsed((prev) => !prev);
           }
         }}
-        className="w-full flex items-center gap-1.5 px-2 py-1.5 text-left hover:bg-bg-hover transition-colors cursor-pointer"
+        className={`w-full flex items-center gap-1.5 px-2 py-1.5 text-left hover:bg-bg-hover transition-colors cursor-pointer ${variantBg}`}
         aria-expanded={!collapsed}
       >
         {collapsed ? (
@@ -83,11 +101,18 @@ export function ToolCallCard({
         ) : (
           <ChevronDown className="w-3 h-3 text-text-muted shrink-0" />
         )}
+        {/* 状态图标 */}
         <StatusIcon
           className={`w-3.5 h-3.5 shrink-0 ${statusColor} ${status === 'running' ? 'animate-spin' : ''}`}
         />
+        {/* 变体图标（如果存在） */}
+        {VariantIcon && status !== 'running' && (
+          <VariantIcon className={`w-3.5 h-3.5 shrink-0 ${variantColor}`} />
+        )}
         <span className="flex-1 min-w-0">{title}</span>
-        {summary && <span className="text-text-muted shrink-0">{summary}</span>}
+        {(summary || variantSummary) && (
+          <span className="text-text-muted shrink-0">{summary ?? variantSummary}</span>
+        )}
       </div>
 
       {/* Body — 折叠时隐藏 */}

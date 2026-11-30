@@ -3,8 +3,10 @@ export type { ToolStatus } from './ToolCallCard';
 export { BashToolRenderer } from './BashToolRenderer';
 export { FileWriteToolRenderer, isFileWriteTool } from './FileWriteToolRenderer';
 export { WebSearchToolRenderer } from './WebSearchToolRenderer';
-export { resolveToolRenderer } from './registry';
+export { resolveToolRenderer, resolveToolVariant } from './registry';
 export type { ToolRenderer, ToolRendererProps } from './registry';
+export { getToolVariant, getToolVariantConfig, VARIANT_CONFIGS } from './variants';
+export type { ToolVariant, ToolVariantConfig } from './variants';
 
 export interface ToolRenderersBarrelAuditInput {
   exportedRendererCount: number;

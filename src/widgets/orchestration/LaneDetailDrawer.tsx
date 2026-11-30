@@ -11,12 +11,15 @@
  * Degradation: acceptance-check loading failure only empties that section —
  * it never blocks the decision zone.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
+import { useRunControlStore } from '../../entities/orchestration/runControlStore';
 import { orchestrationClient } from '../../shared/api/orchestrationClient';
 import type { Lane, LaneEvent } from '../../shared/api/types';
 import { useI18n } from '../../shared/lib/i18n';
+
+import { TaskDependencyGraph } from './TaskDependencyGraph';
 
 interface AcceptanceCheckView {
   name: string;
@@ -189,6 +192,16 @@ export function LaneDetailDrawer({ lane, open, onClose }: LaneDetailDrawerProps)
     typeof meta.review_assertion_count === 'number' ? meta.review_assertion_count : null;
   const canDecide = lane.status === 'succeeded' && acceptedAt === null && rejectedAt === null;
 
+  // M3: find tasks for dependency graph — look up the run containing this lane's task_id
+  const peerTasks = useMemo(() => {
+    const runs = useRunControlStore.getState().runs;
+    for (const run of runs.values()) {
+      const match = run.tasks.find((t) => t.task_id === lane.task_id);
+      if (match) return run.tasks;
+    }
+    return [];
+  }, [lane.task_id]);
+
   const handleDecision = async (decision: 'accept' | 'reject') => {
     setBusy(true);
     setError(null);
@@ -229,6 +242,17 @@ export function LaneDetailDrawer({ lane, open, onClose }: LaneDetailDrawerProps)
       </div>
 
       <div className="flex-1 overflow-y-auto">
+        {/* M3: Task dependency graph */}
+        {peerTasks.length > 1 && (
+          <div className="px-4 py-3 border-b border-border">
+            <div className="text-xs text-text-muted mb-2">任务依赖关系</div>
+            <TaskDependencyGraph
+              tasks={peerTasks}
+              activeTaskId={lane.task_id}
+            />
+          </div>
+        )}
+
         {/* Delivery package */}
         <div className="px-4 py-3 border-b border-border">
           <div className="text-xs text-text-muted mb-2">

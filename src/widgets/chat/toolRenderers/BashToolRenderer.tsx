@@ -26,6 +26,7 @@ export function BashToolRenderer({ tc }: { tc: ToolCall }) {
   return (
     <ToolCallCard
       tc={tc}
+      toolName={tc.name}
       title={
         <span className="flex items-center gap-1.5">
           <Terminal className="w-3.5 h-3.5 text-primary shrink-0" />

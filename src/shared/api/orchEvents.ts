@@ -126,6 +126,10 @@ export interface TaskSummary {
   error: string | null;
   /** Monotonic counter bumped on every task event (CAS baseline for steer). */
   revision?: number;
+  /** Planner-declared dependencies — task_ids that must complete before this one. */
+  blocked_by?: string[];
+  /** Human-readable task label (from planner decomposition). */
+  label?: string;
 }
 
 // ---------------------------------------------------------------------------
