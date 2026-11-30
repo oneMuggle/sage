@@ -18,6 +18,7 @@ vi.mock('../../../shared/api/presentationApi', () => ({
     getTemplates: vi.fn(),
     refreshTemplates: vi.fn(),
     renderFromSvgs: vi.fn(),
+    convertDocument: vi.fn(),
   },
 }));
 
@@ -25,6 +26,7 @@ const mockedEnv = vi.mocked(presentationApi.getEnvironment);
 const mockedTemplates = vi.mocked(presentationApi.getTemplates);
 const mockedRefresh = vi.mocked(presentationApi.refreshTemplates);
 const mockedRender = vi.mocked(presentationApi.renderFromSvgs);
+const mockedConvert = vi.mocked(presentationApi.convertDocument);
 const mockedToastSuccess = vi.mocked(toast.success);
 
 const SVG_A = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
@@ -88,6 +90,7 @@ beforeEach(() => {
   mockedRender.mockReset();
   mockedTemplates.mockReset();
   mockedRefresh.mockReset();
+  mockedConvert.mockReset();
   mockedToastSuccess.mockReset();
   mockedTemplates.mockResolvedValue(NO_TEMPLATES);
   useTaskCenterStore.setState({ tasks: {} });
@@ -540,5 +543,129 @@ describe('PresentationDialog', () => {
       const options = screen.getByTestId('presentation-template-brand').querySelectorAll('option');
       expect(options).toHaveLength(3); // 不使用 + acme + beta
     });
+  });
+  // ------------------------------------------------------------------ //
+  // Layer B：源文档 -> Markdown
+  // ------------------------------------------------------------------ //
+  it('选择源文档后展示文件名并可触发转换', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedConvert.mockResolvedValue({
+      markdown_text: '# 转换结果\n\n正文',
+      markdown_path: '/ws/_source_md/output.md',
+      source_type: 'pdf',
+      images_dir: null,
+    });
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+
+    const input = screen.getByTestId('presentation-source-file-input') as HTMLInputElement;
+    const file = new File(['%PDF-1.4 fake'], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('presentation-source-file-name')).toHaveTextContent('report.pdf'),
+    );
+
+    fireEvent.click(screen.getByTestId('presentation-source-convert'));
+
+    await waitFor(() => expect(mockedConvert).toHaveBeenCalledTimes(1));
+    const [ws, sentFile, sentType] = mockedConvert.mock.calls[0];
+    expect(ws).toBe('/ws');
+    expect(sentFile.name).toBe('report.pdf');
+    expect(sentType).toBe('auto');
+  });
+
+  it('转换成功展示 Markdown 文本', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedConvert.mockResolvedValue({
+      markdown_text: '# 转换结果\n\n正文',
+      markdown_path: '/ws/_source_md/output.md',
+      source_type: 'pdf',
+      images_dir: null,
+    });
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+
+    const input = screen.getByTestId('presentation-source-file-input') as HTMLInputElement;
+    const file = new File(['%PDF-1.4 fake'], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(screen.getByTestId('presentation-source-convert'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('presentation-source-markdown')).toHaveValue('# 转换结果\n\n正文'),
+    );
+  });
+
+  it('切换源类型后按选定类型提交', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedConvert.mockResolvedValue({
+      markdown_text: '# x',
+      markdown_path: '/ws/_source_md/output.md',
+      source_type: 'pdf',
+      images_dir: null,
+    });
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByTestId('presentation-source-type'), {
+      target: { value: 'pdf' },
+    });
+
+    const input = screen.getByTestId('presentation-source-file-input') as HTMLInputElement;
+    const file = new File(['fake'], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(screen.getByTestId('presentation-source-convert'));
+
+    await waitFor(() => expect(mockedConvert).toHaveBeenCalledTimes(1));
+    expect(mockedConvert.mock.calls[0][2]).toBe('pdf');
+  });
+
+  it('转换失败展示错误信息', async () => {
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedConvert.mockRejectedValue(new Error('转换超时'));
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+
+    const input = screen.getByTestId('presentation-source-file-input') as HTMLInputElement;
+    const file = new File(['fake'], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(screen.getByTestId('presentation-source-convert'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('presentation-source-error')).toHaveTextContent('转换超时'),
+    );
+  });
+
+  it('复制按钮把 Markdown 写入剪贴板', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    mockedEnv.mockResolvedValue(READY_ENV);
+    mockedConvert.mockResolvedValue({
+      markdown_text: '# 转换结果',
+      markdown_path: '/ws/_source_md/output.md',
+      source_type: 'pdf',
+      images_dir: null,
+    });
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+
+    const input = screen.getByTestId('presentation-source-file-input') as HTMLInputElement;
+    const file = new File(['fake'], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(screen.getByTestId('presentation-source-convert'));
+
+    await waitFor(() => expect(screen.getByTestId('presentation-source-markdown')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('presentation-source-copy'));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('# 转换结果'));
   });
 });

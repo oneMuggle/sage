@@ -7,12 +7,13 @@
  * POST /api/v1/presentation/render-svgs。
  */
 
-import { FileImage, Plus, Trash2 } from 'lucide-react';
+import { FileImage, FileText, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { presentationApi } from '../../shared/api/presentationApi';
 import type {
+  PresentationConvertDocumentResult,
   PresentationEnvironment,
   PresentationMotion,
   PresentationNarration,
@@ -97,6 +98,18 @@ const RATE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '+20%', label: '较快 (+20%)' },
 ];
 
+/** Layer B：源文档类型（与后端 SUPPORTED_SOURCE_TYPES 白名单一致）。 */
+const SOURCE_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'auto', label: '自动识别' },
+  { value: 'pdf', label: 'PDF' },
+  { value: 'doc', label: 'Word' },
+  { value: 'excel', label: 'Excel' },
+  { value: 'pptx', label: 'PowerPoint' },
+  { value: 'markdown', label: 'Markdown' },
+  { value: 'text', label: '纯文本' },
+  { value: 'web', label: '网页' },
+];
+
 interface SlideEntry {
   id: string;
   name: string;
@@ -166,9 +179,17 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
   const [narrationVoice, setNarrationVoice] = useState('zh-CN-XiaoxiaoNeural');
   const [narrationVoiceId, setNarrationVoiceId] = useState('');
   const [narrationRate, setNarrationRate] = useState('+0%');
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sourceType, setSourceType] = useState('auto');
+  const [sourceDocBusy, setSourceDocBusy] = useState(false);
+  const [sourceDocError, setSourceDocError] = useState<string | null>(null);
+  const [sourceDocResult, setSourceDocResult] = useState<PresentationConvertDocumentResult | null>(
+    null,
+  );
 
   const registerTask = useTaskCenterStore((s) => s.registerTask);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const sourceFileInputRef = useRef<HTMLInputElement>(null);
 
   // 每次打开都重新自检环境（技能目录/解释器可能被移动或卸载），
   // 同时清空上一轮的产物与错误，避免残留状态误导用户。
@@ -187,6 +208,10 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
     setNarrationVoice('zh-CN-XiaoxiaoNeural');
     setNarrationVoiceId('');
     setNarrationRate('+0%');
+    setSourceFile(null);
+    setSourceType('auto');
+    setSourceDocError(null);
+    setSourceDocResult(null);
     setEnvLoading(true);
     setEnvError(null);
     presentationApi
@@ -352,6 +377,42 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
       rate: isEdge ? narrationRate : '+0%',
       auto_advance_by_audio: true,
     };
+  };
+
+  const handleSourceFileSelected = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setSourceFile(fileList[0]);
+    setSourceDocResult(null);
+    setSourceDocError(null);
+    if (sourceFileInputRef.current) sourceFileInputRef.current.value = '';
+  };
+
+  const handleConvertDocument = async () => {
+    if (!sourceFile || !workspacePath) return;
+    setSourceDocBusy(true);
+    setSourceDocError(null);
+    setSourceDocResult(null);
+    try {
+      const res = await presentationApi.convertDocument(workspacePath, sourceFile, sourceType);
+      setSourceDocResult(res);
+      toast.success('已转换为 Markdown');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setSourceDocError(msg);
+      toast.error(`转换失败：${msg}`);
+    } finally {
+      setSourceDocBusy(false);
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    if (!sourceDocResult) return;
+    try {
+      await navigator.clipboard.writeText(sourceDocResult.markdown_text);
+      toast.success('Markdown 已复制');
+    } catch {
+      toast.error('复制失败，请手动选择文本');
+    }
   };
 
   const handleRender = async () => {
@@ -525,6 +586,95 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
             模板库不可用：{templateError}
           </p>
         ) : null}
+
+        {/* Layer B：源文档 → Markdown（转换结果复制到对话，驱动 AI 生成幻灯片） */}
+        <details
+          className="rounded border border-border bg-bg-subtle"
+          data-testid="presentation-source-doc"
+        >
+          <summary className="cursor-pointer select-none px-3 py-2 text-sm text-text">
+            从源文档提取内容（可选）
+          </summary>
+          <div className="border-t border-border p-3 space-y-2">
+            <p className="text-xs text-muted">
+              上传 PDF / Word / Excel / PPTX / Markdown，转换为 Markdown 后可复制到对话中，用于驱动
+              AI 生成幻灯片内容。
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block text-xs text-text-secondary">
+                源类型
+                <select
+                  className={`${inputClass} mt-1`}
+                  value={sourceType}
+                  onChange={(e) => setSourceType(e.target.value)}
+                  disabled={sourceDocBusy}
+                  data-testid="presentation-source-type"
+                >
+                  {SOURCE_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <input
+                ref={sourceFileInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.md,.markdown,.txt"
+                className="hidden"
+                onChange={(e) => handleSourceFileSelected(e.target.files)}
+                data-testid="presentation-source-file-input"
+              />
+              <Button
+                variant="secondary"
+                onClick={() => sourceFileInputRef.current?.click()}
+                disabled={sourceDocBusy}
+              >
+                <FileText className="w-4 h-4 mr-1" />
+                选择源文档
+              </Button>
+              {sourceFile ? (
+                <span className="text-xs text-muted" data-testid="presentation-source-file-name">
+                  {sourceFile.name}（{formatSize(sourceFile.size)}）
+                </span>
+              ) : null}
+              <Button
+                onClick={() => void handleConvertDocument()}
+                disabled={sourceDocBusy || !sourceFile || !workspacePath}
+                data-testid="presentation-source-convert"
+              >
+                {sourceDocBusy ? '转换中…' : '转换为 Markdown'}
+              </Button>
+            </div>
+
+            {sourceDocError ? (
+              <div
+                className="rounded border border-error/30 bg-error/10 px-3 py-2 text-xs text-error"
+                data-testid="presentation-source-error"
+              >
+                {sourceDocError}
+              </div>
+            ) : null}
+
+            {sourceDocResult ? (
+              <div className="space-y-1">
+                <textarea
+                  className={`${inputClass} font-mono h-40 resize-y`}
+                  value={sourceDocResult.markdown_text}
+                  readOnly
+                  data-testid="presentation-source-markdown"
+                />
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleCopyMarkdown()}
+                  data-testid="presentation-source-copy"
+                >
+                  复制 Markdown
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </details>
 
         {/* 导入 SVG */}
         <div className="flex flex-wrap items-center gap-2">
@@ -731,7 +881,10 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
               </label>
 
               {!hasAvailableProvider && (
-                <p className="text-xs text-warning" data-testid="presentation-narration-unavailable">
+                <p
+                  className="text-xs text-warning"
+                  data-testid="presentation-narration-unavailable"
+                >
                   旁白功能不可用：未检测到可用的 TTS 后端（edge-tts 未安装或后端环境异常）。
                 </p>
               )}
@@ -743,7 +896,9 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
                     <select
                       className={`${inputClass} mt-1`}
                       value={narrationProvider}
-                      onChange={(e) => setNarrationProvider(e.target.value as PresentationTtsProvider)}
+                      onChange={(e) =>
+                        setNarrationProvider(e.target.value as PresentationTtsProvider)
+                      }
                       disabled={busy}
                       data-testid="presentation-narration-provider"
                     >
