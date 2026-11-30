@@ -1,13 +1,12 @@
-"""研究方向项目的 SQLite 仓储（沿用 CatalogRepository 的加锁事务模式）。"""
-
 from __future__ import annotations
 
 import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import Optional
 
-from backend.data.database import _SQLITE_LOCK, Database
+from backend.data.database import Database, _SQLITE_LOCK
 from backend.research_project.models import (
     OutputType,
     PhaseRecord,
@@ -24,8 +23,6 @@ class ResearchProjectRepository:
     def ensure_schema(self) -> None:
         with _SQLITE_LOCK:
             conn = self.db.get_connection()
-            # 若调用方已开启事务，DDL 归其所有，绝不在此处提前提交。
-            caller_owns_transaction = conn.in_transaction
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS research_projects (
                     id TEXT PRIMARY KEY,
@@ -39,18 +36,12 @@ class ResearchProjectRepository:
                     updated_at TEXT NOT NULL
                 )
             """)
-            if not caller_owns_transaction:
-                conn.commit()
+            conn.commit()
 
     @contextmanager
     def _transaction(self):
         with _SQLITE_LOCK:
             conn = self.db.get_connection()
-            # 绝不在另一仓库/调用方拥有的事务里再开事务（与 CatalogRepository 一致）。
-            if conn.in_transaction:
-                raise RuntimeError(
-                    "research_project repository requires an idle database connection"
-                )
             conn.execute("BEGIN IMMEDIATE")
             try:
                 yield conn
@@ -60,7 +51,16 @@ class ResearchProjectRepository:
                 raise
 
     def create(self, project: ResearchProject) -> None:
-        phases_json = self._serialize_phases(project.phases)
+        phases_json = json.dumps([
+            {
+                "phase": p.phase.value,
+                "status": p.status.value,
+                "entered_at": p.entered_at.isoformat() if p.entered_at else None,
+                "completed_at": p.completed_at.isoformat() if p.completed_at else None,
+                "artifacts": list(p.artifacts),
+            }
+            for p in project.phases
+        ])
         with self._transaction() as conn:
             conn.execute(
                 """INSERT INTO research_projects
@@ -80,7 +80,7 @@ class ResearchProjectRepository:
                 ),
             )
 
-    def get(self, project_id: uuid.UUID) -> ResearchProject | None:
+    def get(self, project_id: uuid.UUID) -> Optional[ResearchProject]:
         conn = self.db.get_connection()
         row = conn.execute(
             "SELECT * FROM research_projects WHERE id = ?", (str(project_id),)
@@ -98,19 +98,23 @@ class ResearchProjectRepository:
         return [self._row_to_project(r) for r in rows]
 
     def update_phase(self, project_id: uuid.UUID, record: PhaseRecord) -> None:
-        # 读改写整体在 BEGIN IMMEDIATE + _SQLITE_LOCK 内完成（与 CatalogRepository
-        # 纪律一致），否则并发写会基于同一快照重写整份 phases_json 而丢更新。
+        project = self.get(project_id)
+        if project is None:
+            raise ValueError(f"Project {project_id} not found")
+        new_phases = [p for p in project.phases if p.phase != record.phase]
+        new_phases.append(record)
+        phases_json = json.dumps([
+            {
+                "phase": p.phase.value,
+                "status": p.status.value,
+                "entered_at": p.entered_at.isoformat() if p.entered_at else None,
+                "completed_at": p.completed_at.isoformat() if p.completed_at else None,
+                "artifacts": list(p.artifacts),
+            }
+            for p in new_phases
+        ])
+        now = datetime.now(timezone.utc).isoformat()
         with self._transaction() as conn:
-            row = conn.execute(
-                "SELECT * FROM research_projects WHERE id = ?", (str(project_id),)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"Project {project_id} not found")
-            project = self._row_to_project(row)
-            new_phases = [p for p in project.phases if p.phase != record.phase]
-            new_phases.append(record)
-            phases_json = self._serialize_phases(new_phases)
-            now = datetime.now(timezone.utc).isoformat()  # noqa: UP017 — datetime.UTC 仅 Py3.11+
             conn.execute(
                 """UPDATE research_projects
                    SET phases_json = ?, updated_at = ?
@@ -119,31 +123,14 @@ class ResearchProjectRepository:
             )
 
     def advance_phase(self, project_id: uuid.UUID, new_phase: ResearchPhase) -> None:
-        now = datetime.now(timezone.utc).isoformat()  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+        now = datetime.now(timezone.utc).isoformat()
         with self._transaction() as conn:
-            cursor = conn.execute(
+            conn.execute(
                 """UPDATE research_projects
                    SET current_phase = ?, updated_at = ?
                    WHERE id = ?""",
                 (new_phase.value, now, str(project_id)),
             )
-            if cursor.rowcount == 0:
-                raise ValueError(f"Project {project_id} not found")
-
-    @staticmethod
-    def _serialize_phases(phases) -> str:
-        return json.dumps(
-            [
-                {
-                    "phase": p.phase.value,
-                    "status": p.status.value,
-                    "entered_at": p.entered_at.isoformat() if p.entered_at else None,
-                    "completed_at": p.completed_at.isoformat() if p.completed_at else None,
-                    "artifacts": list(p.artifacts),
-                }
-                for p in phases
-            ]
-        )
 
     @staticmethod
     def _row_to_project(row) -> ResearchProject:
@@ -153,9 +140,7 @@ class ResearchProjectRepository:
                 phase=ResearchPhase(p["phase"]),
                 status=PhaseStatus(p["status"]),
                 entered_at=datetime.fromisoformat(p["entered_at"]) if p["entered_at"] else None,
-                completed_at=datetime.fromisoformat(p["completed_at"])
-                if p["completed_at"]
-                else None,
+                completed_at=datetime.fromisoformat(p["completed_at"]) if p["completed_at"] else None,
                 artifacts=tuple(p.get("artifacts", [])),
             )
             for p in phases_data
