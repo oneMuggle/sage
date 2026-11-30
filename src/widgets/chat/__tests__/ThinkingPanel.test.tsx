@@ -21,17 +21,20 @@ describe('ThinkingPanel — variant key + streaming auto-expand gating', () => {
   });
 
   it('mode="trace" + isStreaming stays collapsed', () => {
-    const reasoning = 'B-first-line\nB-second-detail-trace-should-stay-hidden';
+    const reasoning =
+      'B-first-line\nB-second-detail-trace-should-stay-hidden\nB-streaming-tail';
     const { container } = render(
       <ThinkingPanel reasoning={reasoning} isStreaming mode="trace" defaultExpanded={false} />,
     );
     const header = screen.getByRole('button', { name: /思考过程/ });
     expect(header).toHaveAttribute('aria-expanded', 'false');
+    // 折叠态 preview 取流式末行（B-streaming-tail）；中间 detail 行不应出现在 DOM 中。
     expect(container.textContent).not.toContain('B-second-detail-trace-should-stay-hidden');
   });
 
   it('isolates expansion state per mode and resets on mode switch', () => {
-    const reasoning = 'C-first-line\nC-second-detail-variant-switch';
+    const reasoning =
+      'C-first-line\nC-second-detail-variant-switch\nC-streaming-tail';
     const { container, rerender } = render(
       <ThinkingPanel reasoning={reasoning} isStreaming mode="detail" defaultExpanded={false} />,
     );
@@ -47,6 +50,7 @@ describe('ThinkingPanel — variant key + streaming auto-expand gating', () => {
       'aria-expanded',
       'false',
     );
+    // 折叠态 preview 取末行（C-streaming-tail）；中间 detail 行不出现在 DOM 中。
     expect(container.textContent).not.toContain('C-second-detail-variant-switch');
 
     // switch back to detail → memory remembers the detail key → expanded again
