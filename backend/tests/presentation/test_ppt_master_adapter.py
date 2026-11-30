@@ -116,6 +116,26 @@ def _make_skill(
         "    (audio_dir / f'{s.stem}.mp3').write_bytes(b'fake')\n"
     )
     (scripts / "notes_to_audio.py").write_text(notes_to_audio, encoding="utf-8")
+
+    # Layer B：source_to_md.py stub — 把 argv 写到 <output>.args.json，然后生成一份假 md
+    source_to_md = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "# 解析 -o 参数拿到输出路径\n"
+        "out_path = None\n"
+        "for i, a in enumerate(args):\n"
+        "    if a == '-o' and i + 1 < len(args):\n"
+        "        out_path = Path(args[i + 1])\n"
+        "        break\n"
+        "if out_path is None:\n"
+        "    sys.exit(4)\n"
+        "out_path.parent.mkdir(parents=True, exist_ok=True)\n"
+        "out_path.write_text('# 假文档\\n\\n源文件：' + args[0] + '\\n', encoding='utf-8')\n"
+        "(out_path.parent / (out_path.name + '.args.json')).write_text("
+        "json.dumps({'argv': args}), encoding='utf-8')\n"
+    )
+    (scripts / "source_to_md.py").write_text(source_to_md, encoding="utf-8")
     return root
 
 
@@ -555,3 +575,71 @@ def test_check_tts_providers_reflects_edge_and_api_keys(tmp_path: Path, monkeypa
     assert providers_with_key["openai"] is True
     # 其他未设置的仍 false
     assert providers_with_key["elevenlabs"] is False
+
+
+# --------------------------------------------------------------------------- #
+# 文档 → Markdown（Layer B）
+# --------------------------------------------------------------------------- #
+def test_convert_source_to_markdown_success(tmp_path: Path):
+    """PDF 文档走 source_to_md.py 成功，产出 md 文件且 argv 含 -t / -o。"""
+    import json
+
+    adapter = _adapter(_make_skill(tmp_path))
+    source = tmp_path / "paper.pdf"
+    source.write_bytes(b"%PDF-1.4 fake")
+    out_dir = tmp_path / "md_out"
+
+    outcome = adapter.convert_source_to_markdown(source, out_dir, source_type="pdf")
+
+    assert outcome.markdown_path == out_dir / "paper.md"
+    assert outcome.markdown_path.is_file()
+    assert "# 假文档" in outcome.markdown_text
+    assert outcome.source_type == "pdf"
+    # argv 记录
+    argv = json.loads(
+        (out_dir / "paper.md.args.json").read_text(encoding="utf-8")
+    )["argv"]
+    assert "-t" in argv
+    assert argv[argv.index("-t") + 1] == "pdf"
+    assert "-o" in argv
+    assert argv[argv.index("-o") + 1] == str(out_dir / "paper.md")
+
+
+def test_convert_source_to_markdown_auto_detects_type(tmp_path: Path):
+    """source_type 默认 'auto'，不指定时 argv 带 -t auto。"""
+    import json
+
+    adapter = _adapter(_make_skill(tmp_path))
+    source = tmp_path / "report.docx"
+    source.write_bytes(b"PK\x03\x04fake")
+    out_dir = tmp_path / "md_out"
+
+    outcome = adapter.convert_source_to_markdown(source, out_dir)
+
+    assert outcome.source_type == "auto"
+    argv = json.loads(
+        (out_dir / "report.md.args.json").read_text(encoding="utf-8")
+    )["argv"]
+    assert argv[argv.index("-t") + 1] == "auto"
+
+
+def test_convert_source_to_markdown_unsupported_type_raises(tmp_path: Path):
+    """不支持的 source_type 在 adapter 层直接抛 PptMasterRunError。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    source = tmp_path / "whatever.xyz"
+    source.write_text("nope", encoding="utf-8")
+
+    with pytest.raises(PptMasterRunError, match="不支持的源类型"):
+        adapter.convert_source_to_markdown(
+            source, tmp_path / "md_out", source_type="xyz"
+        )
+
+
+def test_convert_source_to_markdown_missing_source_raises(tmp_path: Path):
+    """源文件不存在时抛 PptMasterRunError。"""
+    adapter = _adapter(_make_skill(tmp_path))
+
+    with pytest.raises(PptMasterRunError, match="源文件不存在"):
+        adapter.convert_source_to_markdown(
+            tmp_path / "does_not_exist.pdf", tmp_path / "md_out"
+        )

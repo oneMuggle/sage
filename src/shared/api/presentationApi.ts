@@ -127,6 +127,14 @@ export interface PresentationRenderResult {
   narration_applied?: Record<string, unknown>;
 }
 
+/** Layer B：文档 → Markdown 转换结果。 */
+export interface PresentationConvertDocumentResult {
+  markdown_text: string;
+  markdown_path: string;
+  source_type: string;
+  images_dir?: string | null;
+}
+
 function asIssueList(value: unknown): PresentationIssue[] {
   return Array.isArray(value) ? (value as PresentationIssue[]) : [];
 }
@@ -201,4 +209,40 @@ export const presentationApi = {
       throw handleApiError(error);
     }
   },
+
+  /** Layer B：上传源文档（PDF/DOCX/PPTX/...）→ Markdown。 */
+  async convertDocument(
+    workspacePath: string,
+    file: File,
+    sourceType: string = 'auto',
+  ): Promise<PresentationConvertDocumentResult> {
+    try {
+      const fileBase64 = await fileToBase64(file);
+      return await backendRequest<PresentationConvertDocumentResult>({
+        path: '/api/v1/presentation/convert-document',
+        method: 'POST',
+        body: {
+          workspace_path: workspacePath,
+          source_type: sourceType,
+          filename: file.name,
+          file_base64: fileBase64,
+        },
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
 };
+
+async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      const commaIndex = result.indexOf(',');
+      resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}

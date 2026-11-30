@@ -7,6 +7,7 @@
     POST /presentation/templates/refresh  重扫模板库并重写索引
     POST /presentation/render-svgs     一组 SVG 字符串 -> PPTX
     POST /presentation/render-project  已有 ppt-master 项目目录 -> PPTX
+    POST /presentation/convert-document  源文档（PDF/DOCX/...）→ Markdown（Layer B）
 
 设计要点：
 
@@ -31,6 +32,7 @@ from backend.office.storage import validate_workspace
 from backend.services.ppt_master_adapter import (
     MotionOptions,
     NarrationOptions,
+    SUPPORTED_SOURCE_TYPES,
     PptMasterEnvError,
     PptMasterRunError,
     SUPPORTED_TTS_PROVIDERS,
@@ -132,6 +134,24 @@ class TemplateRefreshResponse(BaseModel):
     available: bool
     count: int = 0
     error: Optional[str] = None
+
+
+class ConvertDocumentRequest(BaseModel):
+    """Layer B：上传源文档请求（base64 编码文件内容）。"""
+
+    workspace_path: str
+    filename: str
+    file_base64: str
+    source_type: str = "auto"
+
+
+class ConvertDocumentResponse(BaseModel):
+    """Layer B：文档 → Markdown 转换结果。"""
+
+    markdown_text: str
+    markdown_path: str
+    source_type: str
+    images_dir: Optional[str] = None
 
 
 def _resolve_output(workspace_path: str, filename: str) -> Path:
@@ -304,3 +324,40 @@ def render_project_endpoint(req: RenderProjectRequest) -> RenderResponse:
     except PresentationInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _to_response(result)
+
+
+@router.post("/convert-document", response_model=ConvertDocumentResponse)
+def convert_document_endpoint(req: ConvertDocumentRequest) -> ConvertDocumentResponse:
+    """Layer B：上传源文档（PDF/DOCX/PPTX/...）→ Markdown。
+
+    流程：把 base64 解码后写入 workspace/_source_md/in/<filename>，然后调用
+    adapter.convert_source_to_markdown 转为 Markdown，返回 markdown 内容
+    与路径，供前端展示给用户复制/粘贴到对话中。
+    """
+    if req.source_type not in SUPPORTED_SOURCE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的源类型 '{req.source_type}'；支持：{sorted(SUPPORTED_SOURCE_TYPES)}",
+        )
+    try:
+        workspace = validate_workspace(Path(req.workspace_path))
+    except OfficePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    import base64
+
+    incoming_dir = workspace / "_source_md" / "in"
+    incoming_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(req.filename).name
+    source_path = incoming_dir / safe_name
+    try:
+        raw = base64.b64decode(req.file_base64, validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"文件 base64 解码失败：{exc}") from exc
+    source_path.write_bytes(raw)
+    try:
+        outcome = _service.convert_document(
+            workspace, source_path, source_type=req.source_type
+        )
+    except PresentationInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ConvertDocumentResponse(**outcome)

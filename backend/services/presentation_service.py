@@ -137,6 +137,40 @@ class PresentationService:
         return self.adapter.check_environment()
 
     # ------------------------------------------------------------------ #
+    # Layer B：文档 → Markdown → 对话驱动 → SVG → PPTX
+    # ------------------------------------------------------------------ #
+    def convert_document(
+        self,
+        workspace_path: Path,
+        source_path: Path,
+        *,
+        source_type: str = "auto",
+    ) -> dict:
+        """把源文档（PDF/DOCX/...）转为 Markdown，输出到 workspace 的 _source_md/ 子目录。
+
+        返回 dict：markdown_text / markdown_path / source_type / images_dir。
+        """
+        workspace_path = Path(workspace_path)
+        source_path = Path(source_path)
+        if not workspace_path.is_dir():
+            raise PresentationInputError(f"工作区不存在：{workspace_path}")
+        output_dir = workspace_path / "_source_md"
+        try:
+            outcome = self.adapter.convert_source_to_markdown(
+                source_path, output_dir, source_type=source_type
+            )
+        except PptMasterEnvError as exc:
+            raise PresentationInputError(str(exc)) from exc
+        except PptMasterRunError as exc:
+            raise PresentationInputError(str(exc)) from exc
+        return {
+            "markdown_text": outcome.markdown_text,
+            "markdown_path": str(outcome.markdown_path),
+            "source_type": outcome.source_type,
+            "images_dir": str(outcome.images_dir) if outcome.images_dir else None,
+        }
+
+    # ------------------------------------------------------------------ #
     # 内部
     # ------------------------------------------------------------------ #
     def _render_project_core(

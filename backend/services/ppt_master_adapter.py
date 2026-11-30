@@ -38,8 +38,10 @@ __all__ = [
     "MotionOptions",
     "NarrationOptions",
     "NarrationOutcome",
+    "SourceConversionOutcome",
     "SUPPORTED_TTS_PROVIDERS",
     "TTS_PROVIDER_API_KEY_ENV",
+    "SUPPORTED_SOURCE_TYPES",
 ]
 
 _DEFAULT_TIMEOUT_S = 180.0
@@ -66,6 +68,9 @@ TTS_PROVIDER_API_KEY_ENV = {
     "cosyvoice": "DASHSCOPE_API_KEY",
     "openai": "OPENAI_API_KEY",
 }
+
+# Layer B：文档直转 Markdown（source_to_md.py 支持的类型）
+SUPPORTED_SOURCE_TYPES = frozenset({"auto", "pdf", "doc", "excel", "pptx", "web", "markdown", "text"})
 
 
 class PptMasterEnvError(RuntimeError):
@@ -155,6 +160,16 @@ class NarrationOutcome:
     audio_dir: Path
     manifest: dict
     slide_count: int
+
+
+@dataclass
+class SourceConversionOutcome:
+    """Layer B：一次文档 → Markdown 转换的结果。"""
+
+    markdown_path: Path
+    markdown_text: str
+    source_type: str
+    images_dir: Optional[Path]
 
 
 def _resolve_skill_root(explicit: Optional[Path]) -> Path:
@@ -321,6 +336,57 @@ class PptMasterAdapter:
                 f"audio 页数（{audio_count}）与 SVG 页数（{svg_count}）不一致"
             )
         return NarrationOutcome(audio_dir=audio_dir, manifest=manifest, slide_count=svg_count)
+
+    # ------------------------------------------------------------------ #
+    # 文档 → Markdown（Layer B）
+    # ------------------------------------------------------------------ #
+    def convert_source_to_markdown(
+        self,
+        source_path: Path,
+        output_dir: Path,
+        *,
+        source_type: str = "auto",
+    ) -> SourceConversionOutcome:
+        """调用 ``source_to_md.py`` 把源文档（PDF/DOCX/PPTX/...）转为 Markdown。
+
+        输出写到 ``<output_dir>/<stem>.md``；提取的图片落在同级
+        ``<output_dir>/<stem>_images/``（若脚本产出）。
+        """
+        source_path = Path(source_path)
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if not source_path.is_file():
+            raise PptMasterRunError(f"源文件不存在：{source_path}")
+        if source_type not in SUPPORTED_SOURCE_TYPES:
+            raise PptMasterRunError(f"不支持的源类型：{source_type}")
+        script = self.skill_root / "scripts" / "source_to_md.py"
+        if not script.is_file():
+            raise PptMasterEnvError(f"技能目录缺少 source_to_md.py：{script}")
+        md_path = output_dir / f"{source_path.stem}.md"
+        argv = [
+            self.python_executable,
+            str(script),
+            str(source_path),
+            "-t", source_type,
+            "-o", str(md_path),
+        ]
+        result = self._run_with_timeout(argv, timeout_s=_NARRATION_TIMEOUT_S)
+        if result.returncode != 0:
+            raise PptMasterRunError(
+                "文档 → Markdown 转换失败。"
+                f"退出码={result.returncode} "
+                f"stdout={result.stdout.strip()} stderr={result.stderr.strip()}"
+            )
+        if not md_path.is_file():
+            raise PptMasterRunError(f"source_to_md.py 未产出 Markdown：{md_path}")
+        markdown_text = md_path.read_text(encoding="utf-8", errors="replace")
+        images_dir = output_dir / f"{source_path.stem}_images"
+        return SourceConversionOutcome(
+            markdown_path=md_path,
+            markdown_text=markdown_text,
+            source_type=source_type,
+            images_dir=images_dir if images_dir.is_dir() else None,
+        )
 
     # ------------------------------------------------------------------ #
     # 质量门禁
