@@ -1,6 +1,6 @@
 # PPT Master 集成（SVG → 原生可编辑 PPTX）
 
-> 2026-11-28 新增，同日并入 Phase 2 模板系统；2026-11-29 并入 Phase 3 首批（P3.1）动效与演讲者备注。把 ppt-master 技能的确定性工程层（SVG 质量门禁 + SVG → DrawingML 转换）接入 Sage，作为 Office 工作台的「SVG → 可编辑 PPT」能力。Phase 1 为后端服务与前端对话框；Phase 2 增加模板库（索引 / 管理 API / 选择器 / 转换前安装）；P3.1 增加转场、自动换片、对象动画与备注。不含 AI 创作（见文末路线图）。
+> 2026-11-28 新增，同日并入 Phase 2 模板系统；2026-11-29 并入 Phase 3 首批（P3.1）动效与演讲者备注，以及 P3.2 音频旁白。把 ppt-master 技能的确定性工程层（SVG 质量门禁 + SVG → DrawingML 转换）接入 Sage，作为 Office 工作台的「SVG → 可编辑 PPT」能力。Phase 1 为后端服务与前端对话框；Phase 2 增加模板库（索引 / 管理 API / 选择器 / 转换前安装）；P3.1 增加转场、自动换片、对象动画与备注；P3.2 用 edge-tts 把每页备注合成为音频并按音频时长自动换片。不含 AI 创作（见文末路线图）。
 
 ## 背景与目标
 
@@ -143,6 +143,39 @@ Phase 3 首批（P3.1）在 `render-svgs` 请求上增加可选 `motion` 对象�
 
 对象动画（`animate_elements`）默认关闭。M5 spike 实测：quick-generate 扁平导出下 `-a auto` 会对**顶层 `<g id>` 分组**生成原生进场动画；没有分组 id 的页面不会产生动画，但也不会报错。
 
+## 音频旁白（P3.2）
+
+P3.2 在 `render-svgs` 请求上增加可选 `narration` 对象：把每页的演讲者备注经 **edge-tts**（微软 Edge 在线语音）合成为 mp3，再嵌入 PPTX 并按每页音频时长自动换片。**缺省（`narration` 为 null）时行为与 P3.1 完全一致**，不合成音频、不加任何旁白参数。
+
+| 字段 | 类型 | 语义 | 约束 |
+|------|------|------|------|
+| `provider` | string | 合成引擎 | 目前仅 `edge`，其他值 400 |
+| `voice` | string | 语音 | 默认 `zh-CN-XiaoxiaoNeural`；前端提供晓晓 / 云希 / 云健 / 晓伊 4 个中文语音，接口不限制取值 |
+| `rate` | string | 语速（edge-tts 格式） | 默认 `+0%`；前端提供 −20% / −10% / +0% / +10% / +20% 5 档 |
+| `auto_advance_by_audio` | bool | 按音频时长自动换片 | 默认 `true`；前端固定 `true` |
+
+前置校验（`PresentationInputError` → 端点统一转 400）：
+
+- 页数不得超过 `MAX_NARRATION_SLIDES = 30`（在线合成逐页耗时，硬限避免大文档长时间阻塞）；
+- **必须同时携带 `motion.notes`，且每页备注非空**——备注既是演讲者备注，也是旁白文本来源。启用旁白却缺备注或存在空白页时直接拒绝，错误信息给出「非空 / 总数」两个数字。
+
+处理顺序（质量门禁通过之后）：
+
+```
+-> 备注写入 <proj>/notes/NN.md（与 P3.1 相同）
+-> synthesize_narration() 调用 notes_to_audio.py <proj> --voice <v> --rate <r>
+      产出 <proj>/audio/manifest.json + audio/*.mp3
+-> 校验 audio/*.mp3 文件数 == svg_output/*.svg 页数（不一致视为失败）
+-> svg_to_pptx.py 追加 --narration-audio-dir <audio> 与 --use-narration-timings
+```
+
+说明：
+
+- 旁白走 **edge-tts 在线合成，需要联网**；离线环境请勿启用。
+- 页数校验以 `audio/*.mp3` 实际文件数为准，**不依赖 manifest 内的 slides 数组**——`notes_to_audio.py` 只把元数据（schema / provider / voice_ref / 音频格式）写入 manifest，不写逐页数组（M5 真机踩坑）。
+- `narration_applied` 回执包含 `voice` / `rate` / `slide_count` / `audio_dir`；`audio_dir` 指向临时合成目录，请求结束后随临时项目一并清理，仅供排障参考。
+- 旁白仅支持 `render-svgs` 路径（需要逐页备注对齐页数），`render-project` 不接受旁白。
+
 ## 质量门禁语义
 
 质量报告由 `svg_quality_checker.py` 产出，适配器把它归一为三层结果：
@@ -163,7 +196,7 @@ Phase 3 首批（P3.1）在 `render-svgs` 请求上增加可选 `motion` 对象�
 | POST | `/api/v1/presentation/render-svgs` | 一组 SVG 字符串 → PPTX |
 | POST | `/api/v1/presentation/render-project` | 已有 ppt-master 项目目录 → PPTX |
 
-`RenderSvgRequest`：`workspace_path`、`filename`、`svg_slides[]`（均为必填，字符串非空）；可选 `template_ids[]`（`kind:id` 形式，每类最多一个）；可选 `motion`（字段语义见上节，缺省即传统行为）。
+`RenderSvgRequest`：`workspace_path`、`filename`、`svg_slides[]`（均为必填，字符串非空）；可选 `template_ids[]`（`kind:id` 形式，每类最多一个）；可选 `motion`（字段语义见 P3.1 节）；可选 `narration`（字段语义见 P3.2 节）。`motion` 与 `narration` 缺省即传统行为。
 
 `RenderResponse`：
 
@@ -183,13 +216,19 @@ Phase 3 首批（P3.1）在 `render-svgs` 请求上增加可选 `motion` 对象�
     "auto_advance": 5.0,
     "animate_elements": true,
     "notes_count": 2
+  },
+  "narration_applied": {
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "rate": "+0%",
+    "slide_count": 3,
+    "audio_dir": "/tmp/ppt-master-xxxx/proj/audio"
   }
 }
 ```
 
-`motion_applied` 在未启用动效时为空对象；`notes_count` 是实际写盘的备注页数（空白条目不计）。
+`motion_applied` 在未启用动效时为空对象；`notes_count` 是实际写盘的备注页数（空白条目不计）。`narration_applied` 在未启用旁白时为空对象；`audio_dir` 为临时合成目录，请求结束后清理。
 
-`EnvironmentResponse`：`{ready, skill_root?, python?, error?}`。
+`EnvironmentResponse`：`{ready, skill_root?, python?, error?, narration_ready?}`。`narration_ready` 标记当前后端能否 `import edge_tts`（旁白能否启用），**不影响 `ready` 本身**——未装 edge-tts 时仍可正常做无旁白的渲染。
 
 `TemplateListResponse`：
 
@@ -212,7 +251,7 @@ Phase 3 首批（P3.1）在 `render-svgs` 请求上增加可选 `motion` 对象�
 | 场景 | 状态码 |
 |------|--------|
 | 正常渲染（含质量门禁不通过） | 200 |
-| 入参非法（页数/大小/文件名越界、workspace 不合法、模板 ID 未知或同类重复、动效参数越界或备注条数不符） | 400 |
+| 入参非法（页数/大小/文件名越界、workspace 不合法、模板 ID 未知或同类重复、动效参数越界或备注条数不符、旁白 provider 非 edge 或启用旁白却缺备注/超 30 页） | 400 |
 | 环境不可用时渲染 | 200 + `success=false`（`environment` 端点以 `ready=false` 提前暴露） |
 
 端点为同步 `def`，由 FastAPI 放入线程池执行，避免阻塞事件循环（子进程调用是阻塞的）。
@@ -232,7 +271,7 @@ Phase 3 首批（P3.1）在 `render-svgs` 请求上增加可选 `motion` 对象�
 | `SAGE_PPT_MASTER_ROOT` | 技能目录或其仓库根 | 先试 `~/project/ppt-master/skills/ppt-master`，再试 `/opt/agent-skills/ppt-master` |
 | `SAGE_PPT_MASTER_PYTHON` | 调用技能脚本的解释器 | 后端进程的 `sys.executable` |
 
-依赖：`python-pptx==0.6.23`（转换核心）。`XlsxWriter` / `skia-pathops` / `uharfbuzz` 为可选增强；`PyMuPDF` 仅在 pdf_to_md 工具校验流程中使用（AGPL），因此**不捆绑**技能，只做原位调用。
+依赖：`python-pptx==0.6.23`（转换核心）。`XlsxWriter` / `skia-pathops` / `uharfbuzz` 为可选增强；`PyMuPDF` 仅在 pdf_to_md 工具校验流程中使用（AGPL），因此**不捆绑**技能，只做原位调用。P3.2 旁白额外依赖 `edge-tts>=7.3.1`（纯 Python asyncio，py38 兼容，已加入 main `requirements.txt` 与 win7 `requirements-py38.txt`）。
 
 常见错误对照：
 
@@ -242,6 +281,9 @@ Phase 3 首批（P3.1）在 `render-svgs` 请求上增加可选 `motion` 对象�
 | `ready=false`，提示“完整性校验失败” | 技能目录被改动/不完整 | 恢复完整官方技能目录（守卫按相对路径校验） |
 | `ready=false`，提示解释器不可用 | `SAGE_PPT_MASTER_PYTHON` 指向不存在 | 修正解释器路径 |
 | 运行时报 `ModuleNotFoundError: pptx` | 解释器环境缺 `python-pptx` | 在该解释器环境安装依赖或改用后端环境 |
+| `environment` 返回 `narration_ready=false`，前端旁白开关置灰 | 后端环境未安装 `edge-tts` | 在 `sage-backend` 环境 `pip install edge-tts>=7.3.1` |
+| 旁白合成失败，报音频页数与 SVG 页数不一致 | 某页备注为空，`notes_to_audio.py` 跳过该页未产出 mp3 | 启用旁白前确保每页都有非空备注 |
+| 旁白合成超时 / 网络错误 | edge-tts 需联网，离线或被墙 | 联网后重试；离线环境不启用旁白 |
 
 > 技能脚本要求 Python ≥ 3.9。若用较低版本的解释器调用（例如 `release/win7` 的 Python 3.8 后端），技能脚本会因运行时语法不兼容而失败，须把 `SAGE_PPT_MASTER_PYTHON` 指向 ≥ 3.9 的解释器。
 
@@ -253,6 +295,7 @@ Office 页新增「SVG → 可编辑 PPT」区块，点「打开」弹出 `Prese
 - **导入方式**：多选 `.svg` 文件（按添加顺序即页序），或在「或粘贴 SVG 源码」中粘贴含 `<svg>` 的文本；
 - **模板库（可选）**：打开对话框时并行拉取模板列表，按四类分组渲染下拉，每类最多选一个（默认「不使用」）；右上角「刷新模板库」重扫技能目录并重新加载；选中版式/整套且所有 SVG 均无 `data-pptx-layout` 时显示内联提示；
 - **动效与备注（可选，P3.1）**：折叠面板内设置转场（默认「不使用」）、转场时长、自动换片秒数、对象动画开关；备注按页填写，条数与页数对齐（增删页时同步）；只有改动过配置才提交 `motion`，未改动时请求体与传统行为一致；
+- **音频旁白（可选，P3.2）**：折叠面板内的开关「为每页备注生成音频旁白」，仅在 `environment.narration_ready === true` 时可勾选，否则置灰并提示「edge-tts 未安装或后端环境异常」；勾选后可选语音（晓晓 / 云希 / 云健 / 晓伊）与语速（5 档），提交时携带 `narration`（`provider: edge`、`auto_advance_by_audio: true`）。未勾选或所有备注为空时不提交 `narration`；
 - **页序管理**：每页可上移/下移/移除，显示文件名与大小；
 - **文件名**：默认 `presentation.pptx`，未以 `.pptx` 结尾时自动补全；
 - **提交**：需绑定工作区、至少一页、环境 `ready` 才可点击「生成 PPTX」；选中模板时以 `template_ids`（`kind:id`）提交；
@@ -263,8 +306,8 @@ Office 页新增「SVG → 可编辑 PPT」区块，点「打开」弹出 `Prese
 
 ## 测试
 
-- 后端 94 个：适配器 26（其中 1 个验证低版本解释器拒绝分支，Python ≥ 3.9 环境下跳过）、服务 27、路由 24、模板注册表 16、真实冒烟 1。真实冒烟需要真实技能目录（`SAGE_PPT_MASTER_ROOT`），不具备时自动 SKIP；
-- 前端 18 个：对话框导入/校验/提交/质量报告渲染 + 模板选择器（空库隐藏、分组渲染、选中提交、结构化提示、刷新重载）+ 动效面板（转场/时长/自动换片/对象动画/备注映射、未改动时不提交 `motion`）。
+- 后端 104 个：适配器 29（其中 1 个验证低版本解释器拒绝分支，Python ≥ 3.9 环境下跳过；含旁白 4）、服务 32（含旁白 5：语音/语速透传、audio_dir 传给 convert、缺备注报错、超 30 页报错、回执字段）、路由 28（含旁白 4：`environment` 回传 `narration_ready`、`narration` 透传、缺备注 400、provider 非 edge 400）、模板注册表 14、真实冒烟 1。真实冒烟需要真实技能目录（`SAGE_PPT_MASTER_ROOT`），不具备时自动 SKIP；
+- 前端 18 个：对话框导入/校验/提交/质量报告渲染 + 模板选择器（空库隐藏、分组渲染、选中提交、结构化提示、刷新重载）+ 动效面板（转场/时长/自动换片/对象动画/备注映射、未改动时不提交 `motion`）。旁白面板（P3.2）暂无独立前端单测，后端契约由上述 13 个旁白后端测试覆盖。
 
 ## 已知限制与路线图
 
@@ -281,4 +324,5 @@ Office 页新增「SVG → 可编辑 PPT」区块，点「打开」弹出 `Prese
 **Phase 3（进行中）**
 
 - P3.1（已完成，2026-11-29）：转场（8 种白名单）、转场时长、自动换片、对象动画（`-a auto`，默认关闭）、演讲者备注（`notes/NN.md` → `--with-notes`），`motion_applied` 回执；
-- 待办：音频旁白（P3.2）、编辑美化、图片转 PPT 等后续子项。
+- P3.2（已完成，2026-11-29）：音频旁白——edge-tts 在线合成每页备注为 mp3，按音频时长自动换片；要求每页备注非空、页数 ≤ 30，`narration_applied` 回执，`environment.narration_ready` 探测；
+- 待办：编辑美化、图片转 PPT 等后续子项。
