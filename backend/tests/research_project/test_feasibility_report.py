@@ -1,5 +1,7 @@
 """Tests for render_feasibility_report: Markdown feasibility report generation."""
 
+from __future__ import annotations
+
 from backend.research_project.feasibility_report import render_feasibility_report
 from backend.research_project.models import Feasibility, ResearchGap, TopicCard
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Callable
+from typing import Callable, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -25,7 +25,7 @@ from backend.research_project.store import ResearchProjectRepository
 class CreateProjectRequest(BaseModel):
     title: str
     output_type: str = "paper"
-    workspace_id: str | None = None
+    workspace_id: Optional[str] = None
 
 
 class AdvancePhaseRequest(BaseModel):
