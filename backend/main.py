@@ -1699,20 +1699,6 @@ from backend.api.v1.design_progress_routes import (
 
 app.include_router(design_progress_router, prefix="/api/v1")
 
-# Research projects: /api/v1/research-projects (CRUD + 阶段推进)
-# 仓储按请求惰性构建，避免导入 backend.main 时即建库（xdist 并发建默认库会 database is locked）
-from backend.research_project.router import create_research_router
-from backend.research_project.store import ResearchProjectRepository
-
-
-def _research_repo() -> ResearchProjectRepository:
-    repo = ResearchProjectRepository(get_database())
-    repo.ensure_schema()
-    return repo
-
-
-app.include_router(create_research_router(_research_repo))
-
 
 @app.get("/health/proof")
 async def health_proof(request: Request):
