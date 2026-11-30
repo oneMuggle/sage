@@ -235,29 +235,42 @@ def render_from_document(
 
 **文件**：`backend/api/presentation_routes.py`
 
-**新增端点**：
+**新增端点**（实现态，与初版 spec 的差异见下方说明）：
 
 ```python
 class ConvertDocumentRequest(BaseModel):
     workspace_path: str
-    source_paths: List[str]        # 上传的文件路径列表
-    source_type: str = "auto"       # auto/pdf/doc/excel/pptx/web/markdown/text
-    extract_images: bool = True
+    filename: str = ""
+    file_base64: Optional[str] = None   # 前端上传（Dialog 面板）
+    source_path: Optional[str] = None    # 工作区内相对路径（Agent 规程）
+    source_type: str = "auto"            # auto/pdf/doc/excel/pptx/web/markdown/text
 
 class ConvertDocumentResponse(BaseModel):
-    success: bool
-    markdown_path: Optional[str] = None
-    message: str = ""
-    error: Optional[str] = None
+    markdown_text: str
+    markdown_path: str
+    source_type: str
+    images_dir: Optional[str] = None
 
 @router.post("/convert-document", response_model=ConvertDocumentResponse)
 def convert_document_endpoint(req: ConvertDocumentRequest) -> ConvertDocumentResponse:
     ...
 ```
 
+**与初版 spec 的差异（实现时收敛）**：
+
+| 初版 spec | 实现态 | 原因 |
+|---|---|---|
+| `source_paths: List[str]` | `file_base64` / `source_path` 二选一 | 两条真实调用链不同：Dialog 走上传（base64），Agent 走工作区已有文件（相对路径）。列表形态无实际调用方 |
+| `extract_images: bool` | 移除 | ppt-master 的 `source_to_md.py --images` 参数当前固定 `all`，未暴露开关 |
+| 响应 `success/message/error` 信封 | `markdown_text/markdown_path/source_type/images_dir` | 转换失败走 HTTP 400（`PresentationInputError`），成功即有数据，不需要 success 布尔位 |
+
 ### 2.4 Agent skill 规程（对话驱动核心）
 
-**新建文件**：`docs/skills/presentation-from-document.md`（或 `~/.sage/skills/` 运行时目录）
+**新建文件**：`backend/skills/skill_md/shipped/presentation-from-document/SKILL.md`
+
+> **位置调整**：初版写 `docs/skills/*.md`。该目录在 sage 里不可被 agent 发现——
+> 技能装载只扫 `backend/skills/skill_md/shipped/*/SKILL.md`（`loader.py:131-144`）
+> 与用户运行时目录 `~/.sage/skills/`。故规程文档放在 shipped 目录。
 
 **内容结构**（skill-like markdown）：
 
@@ -343,12 +356,12 @@ export const presentationApi = {
 
 ### 2.6 里程碑
 
-- [ ] **M1**：adapter `convert_source_to_markdown` + 单元测试（mock subprocess）
-- [ ] **M2**：service `render_from_document` + 单元测试
-- [ ] **M3**：routes `/convert-document` 端点 + 单元测试
-- [ ] **M4**：前端 API client 扩展 + 测试
-- [ ] **M5**：skill-like markdown 规程文档
-- [ ] **M6**：真机端到端（上传 PDF → Markdown → 对话生成 SVG → 导出 PPTX）
+- [x] **M1**：adapter `convert_source_to_markdown` + 单元测试（mock subprocess）— `backend/services/ppt_master_adapter.py`，argv 组装与输出解析已覆盖
+- [x] **M2**：service `render_from_document` + 单元测试 — 实现为 `PresentationService.convert_document()`（返回 dict），编排 + 错误折叠已覆盖
+- [x] **M3**：routes `/convert-document` 端点 + 单元测试 — 9 个 routes 测试（上传成功 / source_path 成功 / 类型不支持 400 / base64 非法 400 / workspace 不存在 400 / 越界 400 / 源文件不存在 400 / 缺来源 400 / auto 类型成功）
+- [x] **M4**：前端 API client 扩展 + 测试 — `presentationApi.convertDocument()` + `fileToBase64()`；Dialog 面板 5 个新测试
+- [x] **M5**：skill-like markdown 规程文档 — `backend/skills/skill_md/shipped/presentation-from-document/SKILL.md`（随包 shipped 技能，运行时可发现）+ 单测
+- [ ] **M6**：真机端到端（上传 PDF → Markdown → 对话生成 SVG → 导出 PPTX）— 待双分支合并后在真机验证
 
 ### 2.7 win7/py38 兼容性
 
@@ -368,7 +381,7 @@ export const presentationApi = {
 
 #### 3.1.1 Agent skill 规程
 
-**新建文件**：`docs/skills/presentation-from-images.md`
+**新建文件**：`backend/skills/skill_md/shipped/presentation-from-images/SKILL.md`
 
 **内容结构**：
 
@@ -528,7 +541,7 @@ def roundtrip_export_endpoint(req: RoundtripExportRequest) -> RenderResponse:
 
 #### 3.2.4 Agent skill 规程
 
-**新建文件**：`docs/skills/presentation-edit-native.md`
+**新建文件**：`backend/skills/skill_md/shipped/presentation-edit-native/SKILL.md`
 
 **内容结构**：
 
@@ -674,15 +687,19 @@ Layer A（Phase 3 收尾）
 | 文件 | Layer C | Layer B | Layer A |
 |------|---------|---------|---------|
 | `src/shared/api/presentationApi.ts` | 修改（PresentationNarration + PresentationEnvironment） | 新增方法（convertDocument） | 新增方法（roundtripImport + roundtripExport） |
-| `src/features/presentation/PresentationDialog.tsx` | 修改（旁白面板增加 provider 选择器） | 无改动（对话驱动，不加 UI） | 无改动（对话驱动，不加 UI） |
+| `src/features/presentation/PresentationDialog.tsx` | 修改（旁白面板增加 provider 选择器） | 新增「文档转 Markdown」面板（选文件 + 类型 + 转换 + 预览 + 复制） | 无改动（对话驱动，不加 UI） |
 
 ### 6.3 技能规程文档
 
 | 文件 | Layer | 用途 |
 |------|-------|------|
-| `docs/skills/presentation-from-document.md` | Layer B | 文档转 PPT 规程 |
-| `docs/skills/presentation-from-images.md` | Layer A (P3.3) | 图片转 PPT 规程 |
-| `docs/skills/presentation-edit-native.md` | Layer A (P3.4) | 编辑原生 PPT 规程 |
+| `backend/skills/skill_md/shipped/presentation-from-document/SKILL.md` | Layer B | 文档转 PPT 规程 |
+| `backend/skills/skill_md/shipped/presentation-from-images/SKILL.md` | Layer A (P3.3) | 图片转 PPT 规程 |
+| `backend/skills/skill_md/shipped/presentation-edit-native/SKILL.md` | Layer A (P3.4) | 编辑原生 PPT 规程 |
+
+> **位置调整**：初版计划写 `docs/skills/*.md`。该目录在 sage 里不可被 agent 发现
+> ——技能装载只扫 `backend/skills/skill_md/shipped/*/SKILL.md`（`loader.py:131-144`）
+> 与用户运行时目录 `~/.sage/skills/`。规程文档改放 shipped 目录，随包分发、运行时可发现。
 
 ### 6.4 测试
 
@@ -741,10 +758,10 @@ Layer A（Phase 3 收尾）
 
 ### Layer B
 
-- [ ] 上传 PDF → Markdown 转换成功
-- [ ] 对话生成 SVG → 导出 PPTX 成功
-- [ ] 文字内容与源文档一致（人工校验）
-- [ ] 技能规程文档完成
+- [x] 上传 PDF → Markdown 转换成功（routes 单测 + Dialog 测试覆盖）
+- [ ] 对话生成 SVG → 导出 PPTX 成功（真机，M6）
+- [ ] 文字内容与源文档一致（人工校验，真机）
+- [x] 技能规程文档完成
 
 ### Layer A (P3.3)
 

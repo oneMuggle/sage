@@ -137,11 +137,18 @@ class TemplateRefreshResponse(BaseModel):
 
 
 class ConvertDocumentRequest(BaseModel):
-    """Layer B：上传源文档请求（base64 编码文件内容）。"""
+    """Layer B：源文档转 Markdown 请求。
+
+    两种来源二选一：
+
+    - ``file_base64``：前端上传的文件内容（Dialog 面板用）；
+    - ``source_path``：工作区内的相对路径（Agent 规程用，聊天附件已在工作区）。
+    """
 
     workspace_path: str
-    filename: str
-    file_base64: str
+    filename: str = ""
+    file_base64: Optional[str] = None
+    source_path: Optional[str] = None
     source_type: str = "auto"
 
 
@@ -328,11 +335,12 @@ def render_project_endpoint(req: RenderProjectRequest) -> RenderResponse:
 
 @router.post("/convert-document", response_model=ConvertDocumentResponse)
 def convert_document_endpoint(req: ConvertDocumentRequest) -> ConvertDocumentResponse:
-    """Layer B：上传源文档（PDF/DOCX/PPTX/...）→ Markdown。
+    """Layer B：源文档（PDF/DOCX/PPTX/...）→ Markdown。
 
-    流程：把 base64 解码后写入 workspace/_source_md/in/<filename>，然后调用
-    adapter.convert_source_to_markdown 转为 Markdown，返回 markdown 内容
-    与路径，供前端展示给用户复制/粘贴到对话中。
+    文件来源二选一：``file_base64``（前端上传）或 ``source_path``
+    （工作区内已存在的文件，Agent 规程走这条）。转换产物落在
+    workspace/_source_md/，返回 Markdown 内容与路径，供用户确认后
+    复制到对话中驱动 AI 生成幻灯片。
     """
     if req.source_type not in SUPPORTED_SOURCE_TYPES:
         raise HTTPException(
@@ -343,17 +351,31 @@ def convert_document_endpoint(req: ConvertDocumentRequest) -> ConvertDocumentRes
         workspace = validate_workspace(Path(req.workspace_path))
     except OfficePathError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    import base64
 
-    incoming_dir = workspace / "_source_md" / "in"
-    incoming_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = Path(req.filename).name
-    source_path = incoming_dir / safe_name
-    try:
-        raw = base64.b64decode(req.file_base64, validate=True)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"文件 base64 解码失败：{exc}") from exc
-    source_path.write_bytes(raw)
+    if req.file_base64:
+        import base64
+
+        incoming_dir = workspace / "_source_md" / "in"
+        incoming_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = Path(req.filename).name
+        if not safe_name:
+            raise HTTPException(status_code=400, detail="缺少文件名")
+        source_path = incoming_dir / safe_name
+        try:
+            raw = base64.b64decode(req.file_base64, validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"文件 base64 解码失败：{exc}") from exc
+        source_path.write_bytes(raw)
+    elif req.source_path:
+        try:
+            source_path = resolve_within(workspace, workspace / req.source_path)
+        except OfficePathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not source_path.is_file():
+            raise HTTPException(status_code=400, detail=f"源文件不存在：{req.source_path}")
+    else:
+        raise HTTPException(status_code=400, detail="需要提供 file_base64 或 source_path 之一")
+
     try:
         outcome = _service.convert_document(
             workspace, source_path, source_type=req.source_type

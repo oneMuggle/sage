@@ -740,3 +740,86 @@ def test_convert_document_auto_type_success(client, tmp_path: Path):
     body = resp.json()
     assert body["source_type"] == "auto"
     assert body["markdown_text"] == "# Auto-detected\n\nContent."
+
+
+def test_convert_document_source_path_success(client, tmp_path: Path):
+    """source_path（工作区内已有文件）→ 200 + markdown_text。"""
+    workspace = tmp_path / "workspace"
+    (workspace / "docs").mkdir(parents=True)
+    (workspace / "docs" / "paper.pdf").write_bytes(b"%PDF-1.4 fake")
+    fake_service = FakeService()
+    fake_service._convert_document_result = {
+        "markdown_text": "# Paper\n\nContent.",
+        "markdown_path": str(workspace / "_source_md" / "paper.md"),
+        "source_type": "pdf",
+        "images_dir": None,
+    }
+
+    resp = client(fake_service).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_path": "docs/paper.pdf",
+            "source_type": "pdf",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["markdown_text"] == "# Paper\n\nContent."
+    assert len(fake_service.convert_document_calls) == 1
+    _, resolved, source_type = fake_service.convert_document_calls[0]
+    assert resolved == (workspace / "docs" / "paper.pdf").resolve()
+    assert source_type == "pdf"
+
+
+def test_convert_document_source_path_escaping_workspace_is_400(client, tmp_path: Path):
+    """source_path 越出 workspace → 400。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (tmp_path / "outside.pdf").write_bytes(b"%PDF-1.4 fake")
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_path": "../outside.pdf",
+            "source_type": "pdf",
+        },
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]
+
+
+def test_convert_document_source_path_missing_file_is_400(client, tmp_path: Path):
+    """source_path 指向不存在的文件 → 400。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_path": "docs/missing.pdf",
+            "source_type": "pdf",
+        },
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "源文件不存在" in detail
+
+
+def test_convert_document_without_source_is_400(client, tmp_path: Path):
+    """既无 file_base64 也无 source_path → 400。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_type": "auto",
+        },
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "需要提供" in detail
