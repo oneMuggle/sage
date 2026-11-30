@@ -438,9 +438,9 @@ P3.3 完全复用现有 `render-svgs` 流程，**不需要新增后端代码**�
 
 #### 3.1.3 里程碑
 
-- [ ] **M1**：skill-like markdown 规程文档
-- [ ] **M2**：能力 spike（3 张真实截图 → SVG → 质量门禁通过率评估）
-- [ ] **M3**：真机端到端（3 页截图 → 可编辑 PPTX）
+- [x] **M1**：skill-like markdown 规程文档 — `backend/skills/skill_md/shipped/presentation-from-images/SKILL.md`
+- [ ] **M2**：能力 spike（3 张真实截图 → SVG → 质量门禁通过率评估）— 待真机验证
+- [ ] **M3**：真机端到端（3 页截图 → 可编辑 PPTX）— 待真机验证
 
 ### 3.2 P3.4 编辑/美化（roundtrip 服务）
 
@@ -613,12 +613,12 @@ export const presentationApi = {
 
 #### 3.2.6 里程碑
 
-- [ ] **M1**：adapter roundtrip 方法 + 单元测试
-- [ ] **M2**：service roundtrip 编排 + 单元测试
-- [ ] **M3**：routes roundtrip 端点 + 单元测试
-- [ ] **M4**：前端 API client 扩展 + 测试
-- [ ] **M5**：skill-like markdown 规程文档
-- [ ] **M6**：真机端到端（上传 PPTX → 编辑 3 页 → 导出 → 未改页一致性校验）
+- [x] **M1**：adapter roundtrip 方法 + 单元测试 — `import_pptx_for_roundtrip` + `export_roundtrip` + 5 helper，8 个 adapter 测试
+- [x] **M2**：service roundtrip 编排 + 单元测试 — `roundtrip_import` + `roundtrip_export`，页数上限 60，质量门禁不阻断
+- [x] **M3**：routes roundtrip 端点 + 单元测试 — `POST /roundtrip-import` + `POST /roundtrip-export`（file_base64 / source_path）
+- [x] **M4**：前端 API client 扩展 + 测试 — `roundtripImport` + `roundtripExport` + `RoundtripSlide`/`RoundtripImportResult` 类型
+- [x] **M5**：skill-like markdown 规程文档 — `backend/skills/skill_md/shipped/presentation-edit-native/SKILL.md`
+- [ ] **M6**：真机端到端（上传 PPTX → 编辑 3 页 → 导出 → 未改页一致性校验）— 待真机验证
 
 ---
 
@@ -765,14 +765,14 @@ Layer A（Phase 3 收尾）
 
 ### Layer A (P3.3)
 
-- [ ] 上传 3 张截图 → 生成 SVG → 导出 PPTX 成功
-- [ ] 文字内容与源图一致（人工校验）
-- [ ] 技能规程文档完成
+- [x] 技能规程文档完成（`presentation-from-images/SKILL.md`）
+- [ ] 上传 3 张截图 → 生成 SVG → 导出 PPTX 成功（待真机）
+- [ ] 文字内容与源图一致（人工校验，待真机）
 
 ### Layer A (P3.4)
 
-- [ ] 上传 PPTX → roundtrip 导入成功
-- [ ] 编辑 3 页 → 导出 PPTX 成功
+- [ ] 上传 PPTX → roundtrip 导入成功（待真机）
+- [ ] 编辑 3 页 → 导出 PPTX 成功（待真机）
 - [ ] 未改页一致性校验通过（后端自动）
 - [ ] 技能规程文档完成
 
