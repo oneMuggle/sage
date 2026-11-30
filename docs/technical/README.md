@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-182 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-182；本索引以目录中的实际文件为准。
+> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-183 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-183；本索引以目录中的实际文件为准。
 
 ---
 
@@ -160,6 +160,7 @@
 | 180 | [文献站点知识沉淀与 HTTP 快路径](./180-literature-site-knowledge.md) | profile `notes[]`/`backends[]` + `references/` 接线 + 下载 HTTP 快路径与合规闸门 |
 | 181 | [PPT Master 集成](./181-ppt-master-integration.md) | 原位调用 ppt-master 技能（不拷贝，守卫相对技能根校验）+ 质量门禁阻塞即停（200 + success=false）+ SVG → DrawingML 原生可编辑 PPTX + 四类模板库（SQLite v23 / 选择器 / 转换前安装）+ Office 页对话框与任务中心接入 + 动效（转场/时长/自动换片/对象动画）与演讲者备注 + 音频旁白（edge-tts 在线合成、按音频时长自动换片、≤30 页且每页需备注） |
 | 182 | [文献调研流水线内核](./182-literature-pipeline-kernel.md) | 一等工具 literature_pipeline（8 action）+ 只读导航器问 next 逐步推进 + prepare/record/receipt 三元组与五条发布契约 + 八校验器（5 fail / 3 warn）+ 有界恢复（预算 2）与降级五项标记 + 旧 run 不接管 |
+| 183 | [智能体编排展示增强](./183-agent-orchestration-enhancement.md) | 工具变体系统（8 种变体 / 图标颜色摘要）+ ThinkingPanel 流式末行/完成首行折叠预览 + TaskDependencyGraph SVG DAG + ReportTool 子智能体报告 |
 ---
 
 ## 核心章节（基础架构）
