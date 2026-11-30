@@ -1,0 +1,60 @@
+patterns:
+  - id: method_transfer
+    name: 方法迁移
+    description: 将领域 A 中成熟的方法应用到领域 B 的新场景
+    trigger_signals:
+      - 某方法在领域 A 有大量验证，领域 B 尚未应用
+      - 领域 B 的问题结构与领域 A 已有方法的输入输出匹配
+    examples:
+      - 将 LLM Agent 引入专利先验检索
+      - 将 Transformer 架构应用于蛋白质折叠预测
+
+  - id: problem_reframing
+    name: 问题重构
+    description: 使用新工具或新数据重新审视经典问题
+    trigger_signals:
+      - 经典问题有新的数据源或计算工具可用
+      - 现有解法受限于当时的技术条件
+    examples:
+      - 用向量检索重新审视文献综述方法
+      - 用大规模语料重新验证语言学假说
+
+  - id: comparative_evaluation
+    name: 对比评估
+    description: 对多种方案在特定场景下进行系统性对比
+    trigger_signals:
+      - 存在多个竞争性方案，缺乏统一基准对比
+      - 新场景出现，现有方案的相对优势未知
+    examples:
+      - 三种 RAG 架构在法律文档问答中的对比
+      - 不同嵌入模型在中文专利语义检索中的性能对比
+
+  - id: deficiency_repair
+    name: 缺陷修补
+    description: 针对现有方案的已知短板提出改进
+    trigger_signals:
+      - 文献中多次提及某方法的特定失效模式
+      - 某方案在非理想条件下性能显著退化
+    examples:
+      - 解决 RAG 在长文档中的上下文丢失问题
+      - 改善 LLM 在低资源语言上的生成质量
+
+  - id: combination_innovation
+    name: 组合创新
+    description: 将两个独立技术的互补优势结合
+    trigger_signals:
+      - 两项技术分别解决不同子问题，组合可覆盖完整场景
+      - 一项技术的输出恰好是另一项技术的输入
+    examples:
+      - 结合知识图谱的结构化推理与 LLM 的生成能力
+      - 结合传统 IR 的精确度与神经检索的泛化能力
+
+  - id: scalability_validation
+    name: 规模化验证
+    description: 在更大规模或更复杂条件下验证已有方法
+    trigger_signals:
+      - 方法在小规模数据集上有效，未见大规模验证
+      - 实际部署场景的复杂度远超实验设置
+    examples:
+      - 将某推荐算法从万级用户扩展到千万级
+      - 在真实工业流水线上验证离线算法效果
