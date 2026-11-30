@@ -109,6 +109,7 @@ import {
   writeSync,
   writeFileSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   mkdirSync,
   renameSync,
@@ -165,11 +166,7 @@ import { createIncrementalUtf8Decoder } from './incrementalUtf8Decoder';
 import { BackendNotReadyError, invokeBackend } from './invoke';
 import { runDoctorCheck } from './doctor';
 import { runRuntimeChecks, showRuntimeMissingDialog, isLegacyWindows } from './runtime-check';
-import {
-  resolveSageDbPath,
-  resolveSageModelsDir,
-  resolveSageUserDataDir,
-} from './userDataPaths';
+import { resolveSageDbPath, resolveSageModelsDir, resolveSageUserDataDir } from './userDataPaths';
 import { appendCrashEvent, buildCrashEvent } from './crashJournal';
 import {
   bumpLevel,
@@ -2429,6 +2426,46 @@ async function registerIpcHandlers(): Promise<void> {
     } catch (err) {
       logger.error('main: failed to read CHANGELOG', { error: String(err) });
       throw new Error(`无法读取更新日志: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  ipcMain.handle('sage:changelog:read-release-notes', (evt, version: string) => {
+    if (!isTrustedRenderer(evt.sender)) {
+      throw new Error('未授权的窗口请求');
+    }
+    try {
+      const isPackaged = app.isPackaged;
+      const baseDir = isPackaged
+        ? join(process.resourcesPath, 'release-notes')
+        : join(__dirname, '..', '..', 'release-notes');
+      const filePath = join(baseDir, `v${version}.md`);
+      if (!existsSync(filePath)) {
+        return null;
+      }
+      return readFileSync(filePath, 'utf-8');
+    } catch (err) {
+      logger.warn('main: failed to read release-notes', { version, error: String(err) });
+      return null;
+    }
+  });
+
+  ipcMain.handle('sage:changelog:list-release-notes', (evt) => {
+    if (!isTrustedRenderer(evt.sender)) {
+      throw new Error('未授权的窗口请求');
+    }
+    try {
+      const isPackaged = app.isPackaged;
+      const baseDir = isPackaged
+        ? join(process.resourcesPath, 'release-notes')
+        : join(__dirname, '..', '..', 'release-notes');
+      if (!existsSync(baseDir)) {
+        return [];
+      }
+      const files = readdirSync(baseDir);
+      return files.filter((f) => f.startsWith('v') && f.endsWith('.md')).map((f) => f.slice(1, -3));
+    } catch (err) {
+      logger.warn('main: failed to list release-notes', { error: String(err) });
+      return [];
     }
   });
 
