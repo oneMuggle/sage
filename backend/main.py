@@ -1579,12 +1579,16 @@ app.include_router(search_router, prefix="/api/v1")
 
 # 学术研究项目全流程管理（/api/v1/research-projects/*）
 # 含选题、阶段推进、可行性报告；router 自带 prefix。
-from backend.data.database import get_database
 from backend.research_project.router import create_research_router
 from backend.research_project.store import ResearchProjectRepository
 
-_research_repo = ResearchProjectRepository(get_database())
-_research_repo.ensure_schema()
+
+def _research_repo() -> ResearchProjectRepository:
+    repo = ResearchProjectRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
 app.include_router(create_research_router(_research_repo))
 
 # Workspace MCP Server 管理端点: /api/v1/remote-mcp/*（受 local_auth 保护；

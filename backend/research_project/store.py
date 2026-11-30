@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
-from backend.data.database import Database, _SQLITE_LOCK
+from backend.data.database import _SQLITE_LOCK, Database
 from backend.research_project.models import (
     OutputType,
     PhaseRecord,
@@ -113,7 +113,7 @@ class ResearchProjectRepository:
             }
             for p in new_phases
         ])
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc).isoformat()  # noqa: UP017
         with self._transaction() as conn:
             conn.execute(
                 """UPDATE research_projects
@@ -123,7 +123,10 @@ class ResearchProjectRepository:
             )
 
     def advance_phase(self, project_id: uuid.UUID, new_phase: ResearchPhase) -> None:
-        now = datetime.now(timezone.utc).isoformat()
+        project = self.get(project_id)
+        if project is None:
+            raise ValueError(f"Project {project_id} not found")
+        now = datetime.now(timezone.utc).isoformat()  # noqa: UP017
         with self._transaction() as conn:
             conn.execute(
                 """UPDATE research_projects
