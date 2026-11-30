@@ -66,6 +66,11 @@ extraResources:
   # CHANGELOG.md — 更新日志，供帮助页面显示
   - from: "CHANGELOG.md"
     to: "CHANGELOG.md"
+  # release-notes/ — 用户友好的版本更新说明，供帮助页面和更新弹窗显示
+  - from: "release-notes"
+    to: "release-notes"
+    filter:
+      - "**/*.md"
   # Python embedded runtime + backend code.
   # - main: bundled by scripts/bundle-python-main.ps1 (Python 3.11 + requirements.txt)
   # - release/win7: bundled by scripts/bundle-python.ps1 (Python 3.8 + requirements-py38.txt)
