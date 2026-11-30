@@ -38,9 +38,7 @@ export function WebSearchToolRenderer({ tc }: { tc: ToolCall }) {
         </span>
       }
       summary={
-        resultCount !== null ? (
-          <span className="text-ui-xs">{resultCount} results</span>
-        ) : undefined
+        resultCount !== null ? <span className="text-ui-xs">{resultCount} results</span> : undefined
       }
       defaultCollapsed
     >

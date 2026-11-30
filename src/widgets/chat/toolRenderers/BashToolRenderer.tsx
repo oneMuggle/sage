@@ -100,8 +100,6 @@ export function evaluateBashToolRendererAudit(
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function exportBashToolRendererAuditJson(
-  input: BashToolRendererAuditInput,
-): string {
+export function exportBashToolRendererAuditJson(input: BashToolRendererAuditInput): string {
   return JSON.stringify(evaluateBashToolRendererAudit(input));
 }

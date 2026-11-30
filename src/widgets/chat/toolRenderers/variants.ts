@@ -7,18 +7,9 @@
  * - Summary function: Generates concise text from tool arguments
  */
 
-import type { ComponentType } from 'react';
 import type { LucideProps } from 'lucide-react';
-import {
-  Search,
-  Eye,
-  FileEdit,
-  GitCompare,
-  Code2,
-  Globe,
-  Brain,
-  Wrench,
-} from 'lucide-react';
+import { Search, Eye, FileEdit, GitCompare, Code2, Globe, Brain, Wrench } from 'lucide-react';
+import type { ComponentType } from 'react';
 
 export type ToolVariant =
   | 'search'
@@ -240,9 +231,7 @@ export interface ToolVariantAuditReport {
   issueCodes: string[];
 }
 
-export function evaluateToolVariantAudit(
-  input: ToolVariantAuditInput,
-): ToolVariantAuditReport {
+export function evaluateToolVariantAudit(input: ToolVariantAuditInput): ToolVariantAuditReport {
   const toolName = input.toolName.trim();
   const issueCodes: string[] = [];
 

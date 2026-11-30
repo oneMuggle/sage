@@ -72,9 +72,7 @@ export function ToolCallCard({
 
   // 生成自动变体摘要
   const variantSummary =
-    !summary && toolName && variantConfig
-      ? variantConfig.summarize(tc.args ?? {})
-      : undefined;
+    !summary && toolName && variantConfig ? variantConfig.summarize(tc.args ?? {}) : undefined;
 
   return (
     <div

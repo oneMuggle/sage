@@ -138,7 +138,12 @@ function computeLayers(tasks: TaskSummary[]): Map<string, number> {
   return layerOf;
 }
 
-function layoutGraph(tasks: TaskSummary[]): { nodes: LaidOutNode[]; edges: Edge[]; width: number; height: number } {
+function layoutGraph(tasks: TaskSummary[]): {
+  nodes: LaidOutNode[];
+  edges: Edge[];
+  width: number;
+  height: number;
+} {
   if (tasks.length === 0) {
     return { nodes: [], edges: [], width: 0, height: 0 };
   }
@@ -199,9 +204,7 @@ export const TaskDependencyGraph = memo(function TaskDependencyGraph({
   const { nodes, edges, width, height } = useMemo(() => layoutGraph(tasks), [tasks]);
 
   if (tasks.length === 0) {
-    return (
-      <div className="text-ui-sm text-muted py-4 text-center">暂无任务依赖数据</div>
-    );
+    return <div className="text-ui-sm text-muted py-4 text-center">暂无任务依赖数据</div>;
   }
 
   return (
@@ -239,14 +242,7 @@ export const TaskDependencyGraph = memo(function TaskDependencyGraph({
 
         {/* Arrowhead marker */}
         <defs>
-          <marker
-            id="arrowhead"
-            markerWidth="6"
-            markerHeight="5"
-            refX="5"
-            refY="2.5"
-            orient="auto"
-          >
+          <marker id="arrowhead" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto">
             <polygon points="0 0, 6 2.5, 0 5" fill="#94a3b8" />
           </marker>
         </defs>
