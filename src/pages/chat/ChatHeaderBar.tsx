@@ -9,6 +9,7 @@ import { RightPanelToggle } from '../../widgets/chat/RightPanelToggle';
 import { SessionIdBadge } from '../../widgets/chat/SessionIdBadge';
 import { SessionModelPicker } from '../../widgets/chat/SessionModelPicker';
 import { SessionParticipantsStrip } from '../../widgets/chat/SessionParticipantsStrip';
+import { SubagentCatalog } from '../../widgets/chat/SubagentCatalog';
 import { WorkspaceBranchPicker } from '../../widgets/chat/WorkspaceBranchPicker';
 
 import { DisplayModeSwitch } from './DisplayModeSwitch';
@@ -69,6 +70,7 @@ export function ChatHeaderBar({
       </div>
       <div className="flex items-center gap-1.5 flex-wrap" data-testid="chat-header-controls">
         <SessionParticipantsStrip />
+        <SubagentCatalog />
         <SessionModelPicker sessionId={currentSessionId} placement="bottom" />
         <div className="flex items-center gap-1 text-ui-xs">
           <label
