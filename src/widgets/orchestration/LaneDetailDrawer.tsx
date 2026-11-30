@@ -11,12 +11,15 @@
  * Degradation: acceptance-check loading failure only empties that section —
  * it never blocks the decision zone.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
+import { useRunControlStore } from '../../entities/orchestration/runControlStore';
 import { orchestrationClient } from '../../shared/api/orchestrationClient';
 import type { Lane, LaneEvent } from '../../shared/api/types';
 import { useI18n } from '../../shared/lib/i18n';
+
+import { TaskDependencyGraph } from './TaskDependencyGraph';
 
 interface AcceptanceCheckView {
   name: string;
@@ -174,6 +177,17 @@ export function LaneDetailDrawer({ lane, open, onClose }: LaneDetailDrawerProps)
     };
   }, [open, laneId]);
 
+  // M3: find tasks for dependency graph — look up the run containing this lane's task_id
+  const peerTasks = useMemo(() => {
+    if (!lane) return [];
+    const runs = useRunControlStore.getState().runs;
+    for (const run of runs.values()) {
+      const match = run.tasks.find((t) => t.task_id === lane.task_id);
+      if (match) return run.tasks;
+    }
+    return [];
+  }, [lane?.task_id]);
+
   if (!open || !lane) {
     return null;
   }
@@ -229,11 +243,17 @@ export function LaneDetailDrawer({ lane, open, onClose }: LaneDetailDrawerProps)
       </div>
 
       <div className="flex-1 overflow-y-auto">
+        {/* M3: Task dependency graph */}
+        {peerTasks.length > 1 && (
+          <div className="px-4 py-3 border-b border-border">
+            <div className="text-xs text-text-muted mb-2">任务依赖关系</div>
+            <TaskDependencyGraph tasks={peerTasks} activeTaskId={lane.task_id} />
+          </div>
+        )}
+
         {/* Delivery package */}
         <div className="px-4 py-3 border-b border-border">
-          <div className="text-xs text-text-muted mb-2">
-            {t('orchestration.drawer.delivery')}
-          </div>
+          <div className="text-xs text-text-muted mb-2">{t('orchestration.drawer.delivery')}</div>
           <div className="flex items-center gap-2 mb-2" data-testid="acceptance-state">
             {acceptedAt !== null ? (
               <span className="text-xs px-2 py-0.5 rounded bg-success/15 text-success">
@@ -366,9 +386,7 @@ export function LaneDetailDrawer({ lane, open, onClose }: LaneDetailDrawerProps)
                 <span
                   className={
                     'text-xs px-2 py-0.5 rounded ' +
-                    (tddEvidence.redSeen
-                      ? 'bg-error/15 text-error'
-                      : 'bg-bg-hover text-text-muted')
+                    (tddEvidence.redSeen ? 'bg-error/15 text-error' : 'bg-bg-hover text-text-muted')
                   }
                   data-testid="tdd-red-badge"
                 >
@@ -436,9 +454,7 @@ export function LaneDetailDrawer({ lane, open, onClose }: LaneDetailDrawerProps)
         {/* Review verdict (A4: dispatcher 写回，无复核则整段隐藏) */}
         {reviewVerdict !== null && (
           <div className="px-4 py-3 border-b border-border">
-            <div className="text-xs text-text-muted mb-2">
-              {t('orchestration.drawer.review')}
-            </div>
+            <div className="text-xs text-text-muted mb-2">{t('orchestration.drawer.review')}</div>
             <div className="flex items-center gap-2" data-testid="review-verdict">
               {reviewVerdict === 'pass' ? (
                 <span className="text-xs px-2 py-0.5 rounded bg-success/15 text-success">
