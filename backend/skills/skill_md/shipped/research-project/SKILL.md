@@ -43,7 +43,39 @@ triggers: [学术研究, 选题, 文献调研, 可行性报告, research-project
 ## API 端点
 
 研究项目通过 REST API 管理：
-- `POST /api/v1/research-projects` — 创建研究项目
-- `GET /api/v1/research-projects` — 列出所有项目
-- `GET /api/v1/research-projects/{id}` — 获取项目详情
-- `POST /api/v1/research-projects/{id}/advance-phase` — 推进到下一阶段
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `POST` | `/api/v1/research-projects` | 创建项目 |
+| `GET` | `/api/v1/research-projects` | 列出项目 |
+| `GET` | `/api/v1/research-projects/{id}` | 获取单个项目 |
+| `POST` | `/api/v1/research-projects/{id}/advance-phase` | 推进阶段 |
+
+### 请求体示例
+
+创建项目：
+```json
+{"title": "LLM 驱动专利检索研究", "output_type": "paper"}
+```
+
+推进阶段：
+```json
+{"target_phase": "literature_review"}
+```
+
+### 阶段顺序
+
+`topic_selection` → `literature_review` → `planning` → `implementation` → `output`
+
+## 研究模式（patterns）
+
+系统内置 6 种研究模式：
+
+| ID | 名称 | 说明 |
+|----|------|------|
+| `method_transfer` | 方法迁移 | 将领域 A 的方法应用到领域 B |
+| `problem_reframing` | 问题重构 | 用新工具/数据重新审视经典问题 |
+| `comparative_evaluation` | 对比评估 | 多方案系统性对比 |
+| `deficiency_repair` | 缺陷修补 | 针对已知短板改进 |
+| `combination_innovation` | 组合创新 | 两项技术的互补结合 |
+| `scalability_validation` | 规模化验证 | 在更大规模条件下验证已有方法 |
