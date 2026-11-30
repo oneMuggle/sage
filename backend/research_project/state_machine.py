@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Optional
 
 from backend.research_project.models import (
     PHASE_ORDER,
@@ -34,7 +35,7 @@ def validate_transition(current: ResearchPhase, target: ResearchPhase) -> None:
 def build_next_phase_record(
     phase: ResearchPhase,
     completed: bool = False,
-    completed_at: datetime | None = None,
+    completed_at: Optional[datetime] = None,
 ) -> PhaseRecord:
     """构建下一阶段记录。"""
     now = datetime.now(timezone.utc)  # noqa: UP017

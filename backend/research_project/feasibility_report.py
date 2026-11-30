@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Dict, List
+
 from backend.research_project.models import ResearchGap, TopicCard
 
 _FEASIBILITY_LABEL = {
@@ -18,8 +20,8 @@ def _escape_text(text: str) -> str:
 
 def render_feasibility_report(
     project_title: str,
-    gaps: list[ResearchGap],
-    cards: list[TopicCard],
+    gaps: List[ResearchGap],
+    cards: List[TopicCard],
     literature_summary: str = "",
 ) -> str:
     sections = [
@@ -40,10 +42,10 @@ def render_feasibility_report(
     return "\n".join(sections)
 
 
-def _render_literature_summary(gaps: list[ResearchGap]) -> str:
+def _render_literature_summary(gaps: List[ResearchGap]) -> str:
     if not gaps:
         return "（暂无文献分析数据）\n"
-    themes: dict[str, list[ResearchGap]] = {}
+    themes: Dict[str, List[ResearchGap]] = {}
     for g in gaps:
         themes.setdefault(g.theme, []).append(g)
     lines = []
@@ -56,7 +58,7 @@ def _render_literature_summary(gaps: list[ResearchGap]) -> str:
     return "\n".join(lines)
 
 
-def _render_gaps(gaps: list[ResearchGap]) -> str:
+def _render_gaps(gaps: List[ResearchGap]) -> str:
     if not gaps:
         return "（暂无识别到的研究空白）\n"
     lines = []
@@ -67,7 +69,7 @@ def _render_gaps(gaps: list[ResearchGap]) -> str:
     return "\n".join(lines)
 
 
-def _render_cards(cards: list[TopicCard]) -> str:
+def _render_cards(cards: List[TopicCard]) -> str:
     if not cards:
         return "（暂无选题卡片）\n"
     lines = []
@@ -84,7 +86,7 @@ def _render_cards(cards: list[TopicCard]) -> str:
     return "\n".join(lines)
 
 
-def _render_prior_art_table(cards: list[TopicCard]) -> str:
+def _render_prior_art_table(cards: List[TopicCard]) -> str:
     if not cards:
         return "（暂无数据）\n"
     lines = ["| 选题 | Closest Prior Art | 关键差异 |", "|---|---|---|"]
@@ -99,7 +101,7 @@ def _render_prior_art_table(cards: list[TopicCard]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_feasibility(cards: list[TopicCard]) -> str:
+def _render_feasibility(cards: List[TopicCard]) -> str:
     if not cards:
         return "（暂无数据）\n"
     lines = ["| 选题 | 数据可及性 | 计算资源 | 专业门槛 | 时间需求 |", "|---|---|---|---|---|"]

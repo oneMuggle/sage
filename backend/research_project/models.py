@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+from typing import Optional, Tuple
 
 
 class OutputType(str, Enum):
@@ -31,7 +31,7 @@ class PhaseStatus(str, Enum):
     BLOCKED = "blocked"
 
 
-PHASE_ORDER: tuple[ResearchPhase, ...] = (
+PHASE_ORDER: Tuple[ResearchPhase, ...] = (
     ResearchPhase.TOPIC_SELECTION,
     ResearchPhase.LITERATURE_REVIEW,
     ResearchPhase.PLANNING,
@@ -46,7 +46,7 @@ class PhaseRecord:
     status: PhaseStatus
     entered_at: datetime
     completed_at: Optional[datetime]
-    artifacts: tuple[str, ...] = ()
+    artifacts: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class ResearchProject:
     output_type: OutputType
     current_phase: ResearchPhase
     workspace_id: Optional[str]
-    phases: tuple[PhaseRecord, ...]
+    phases: Tuple[PhaseRecord, ...]
     knowledge_scope: Optional[str] = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
@@ -75,7 +75,7 @@ class Feasibility:
 @dataclass(frozen=True)
 class ResearchGap:
     description: str
-    evidence_refs: tuple[str, ...]
+    evidence_refs: Tuple[str, ...]
     theme: str
 
 
@@ -83,8 +83,8 @@ class ResearchGap:
 class TopicCard:
     title: str
     research_question: str
-    gap_evidence: tuple[str, ...]
+    gap_evidence: Tuple[str, ...]
     matched_pattern: str
     feasibility: Feasibility
-    closest_prior_art: tuple[str, ...]
+    closest_prior_art: Tuple[str, ...]
     risk_notes: str = ""
