@@ -19,6 +19,8 @@ vi.mock('../../../shared/api/presentationApi', () => ({
     refreshTemplates: vi.fn(),
     renderFromSvgs: vi.fn(),
     convertDocument: vi.fn(),
+    roundtripImport: vi.fn(),
+    roundtripExport: vi.fn(),
   },
 }));
 

@@ -125,6 +125,8 @@ export interface PresentationRenderResult {
   motion_applied?: Record<string, unknown>;
   /** 实际生效的旁白参数（含 audio_dir / slide_count）；未启用旁白时为空对象。 */
   narration_applied?: Record<string, unknown>;
+  /** P3.4 roundtrip 导出回执（receipt / quality_gate / verification）；非 roundtrip 路径为空对象。 */
+  roundtrip?: Record<string, unknown>;
 }
 
 /** Layer B：文档 → Markdown 转换结果。 */
@@ -133,6 +135,32 @@ export interface PresentationConvertDocumentResult {
   markdown_path: string;
   source_type: string;
   images_dir?: string | null;
+}
+
+/** P3.4：roundtrip 页清单中的单页摘要。 */
+export interface RoundtripSlide {
+  index: number;
+  file: string;
+  /** 工作区相对路径（前端渲染用）。 */
+  svg_path: string;
+  text_summary: string;
+  viewBox?: string | null;
+  text_elements: number;
+  text_characters: number;
+  images: number;
+  semantic_tables: number;
+  semantic_shapes: number;
+}
+
+/** P3.4：roundtrip 导入结果（页清单 + 上游摘要）。 */
+export interface RoundtripImportResult {
+  /** roundtrip 工作区绝对路径（后端产物目录）。 */
+  project_dir: string;
+  slide_count: number;
+  slides: RoundtripSlide[];
+  authoring_summary: Record<string, unknown>;
+  manifest: Record<string, unknown>;
+  sources_path?: string | null;
 }
 
 function asIssueList(value: unknown): PresentationIssue[] {
@@ -148,6 +176,7 @@ function normalizeResult(raw: PresentationRenderResult): PresentationRenderResul
     templates_applied: Array.isArray(raw.templates_applied) ? raw.templates_applied : [],
     motion_applied: raw.motion_applied ?? {},
     narration_applied: raw.narration_applied ?? {},
+    roundtrip: raw.roundtrip ?? {},
   };
 }
 
@@ -228,6 +257,55 @@ export const presentationApi = {
           file_base64: fileBase64,
         },
       });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** P3.4：上传 PPTX → roundtrip 工作区（解析出可编辑 SVG + 页清单）。 */
+  async roundtripImport(
+    workspacePath: string,
+    file: File,
+  ): Promise<RoundtripImportResult> {
+    try {
+      const fileBase64 = await fileToBase64(file);
+      const raw = await backendRequest<RoundtripImportResult>({
+        path: '/api/v1/presentation/roundtrip-import',
+        method: 'POST',
+        body: {
+          workspace_path: workspacePath,
+          filename: file.name,
+          file_base64: fileBase64,
+        },
+      });
+      return {
+        ...raw,
+        slides: Array.isArray(raw.slides) ? raw.slides : [],
+        authoring_summary: raw.authoring_summary ?? {},
+        manifest: raw.manifest ?? {},
+      };
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** P3.4：roundtrip 工作区 → PPTX（编辑后导出）。 */
+  async roundtripExport(
+    workspacePath: string,
+    projectPath: string,
+    filename: string,
+  ): Promise<PresentationRenderResult> {
+    try {
+      const raw = await backendRequest<PresentationRenderResult>({
+        path: '/api/v1/presentation/roundtrip-export',
+        method: 'POST',
+        body: {
+          workspace_path: workspacePath,
+          project_path: projectPath,
+          filename,
+        },
+      });
+      return normalizeResult(raw);
     } catch (error) {
       throw handleApiError(error);
     }

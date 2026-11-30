@@ -31,6 +31,8 @@ from backend.services.ppt_master_adapter import (
     PptMasterEnvError,
     PptMasterRunError,
     QualityOutcome,
+    RoundtripExportOutcome,
+    RoundtripImportOutcome,
 )
 
 __all__ = [
@@ -61,6 +63,7 @@ class RenderResult:
     templates_applied: list = field(default_factory=list)
     motion_applied: dict = field(default_factory=dict)
     narration_applied: dict = field(default_factory=dict)
+    roundtrip: dict = field(default_factory=dict)
 
 
 class PresentationService:
@@ -169,6 +172,120 @@ class PresentationService:
             "source_type": outcome.source_type,
             "images_dir": str(outcome.images_dir) if outcome.images_dir else None,
         }
+
+    # ------------------------------------------------------------------ #
+    # Layer A / P3.4：roundtrip（PPTX → 编辑 SVG → PPTX）
+    # ------------------------------------------------------------------ #
+    def roundtrip_import(
+        self,
+        workspace_path: Path,
+        pptx_path: Path,
+    ) -> dict:
+        """PPTX → roundtrip 工作区，返回页清单与结构摘要。
+
+        产物落到 ``workspace/_roundtrip/<stem>/``，返回 dict 含：
+        ``project_dir`` / ``slide_count`` / ``slides``（每页 ``index``/
+        ``file``/``svg_path``（workspace 相对）/ ``text_summary`` / 上游
+        计数）/ ``authoring_summary`` / ``manifest``。
+        """
+        workspace_path = Path(workspace_path)
+        pptx_path = Path(pptx_path)
+        if not workspace_path.is_dir():
+            raise PresentationInputError(f"工作区不存在：{workspace_path}")
+        if not pptx_path.is_file():
+            raise PresentationInputError(f"PPTX 不存在：{pptx_path}")
+
+        output_dir = workspace_path / "_roundtrip" / pptx_path.stem
+        try:
+            outcome: RoundtripImportOutcome = self.adapter.import_pptx_for_roundtrip(
+                pptx_path, output_dir
+            )
+        except PptMasterEnvError as exc:
+            raise PresentationInputError(str(exc)) from exc
+
+        slides_rel: List[dict] = []
+        for slide in outcome.slides:
+            svg_abs = slide.get("svg_path") or ""
+            try:
+                svg_rel = str(Path(svg_abs).relative_to(workspace_path)) if svg_abs else ""
+            except ValueError:
+                svg_rel = svg_abs
+            entry = dict(slide)
+            entry["svg_path"] = svg_rel
+            slides_rel.append(entry)
+
+        return {
+            "project_dir": str(outcome.project_dir),
+            "slide_count": outcome.slide_count,
+            "slides": slides_rel,
+            "authoring_summary": outcome.authoring_summary,
+            "manifest": outcome.manifest,
+            "sources_path": (
+                str(outcome.sources_path) if outcome.sources_path else None
+            ),
+        }
+
+    def roundtrip_export(
+        self,
+        workspace_path: Path,
+        project_dir: Path,
+        output_path: Path,
+    ) -> RenderResult:
+        """Roundtrip 工作区 → PPTX：刷新 + 质量门禁 + 导出 + 一致性校验。
+
+        导出总是产出文件；质量失败不阻断，但 ``success=False`` 且
+        ``quality_passed=False``，调用方据此决定是否要求用户重编辑。
+        ``roundtrip`` 字段携带 receipt / quality_gate /
+        unchanged_pages_verified / verification，前端可直接显示。
+        """
+        workspace_path = Path(workspace_path)
+        project_dir = Path(project_dir)
+        output_path = _safe_output_path(output_path)
+        if not workspace_path.is_dir():
+            raise PresentationInputError(f"工作区不存在：{workspace_path}")
+        if not project_dir.is_dir():
+            raise PresentationInputError(f"roundtrip 项目目录不存在：{project_dir}")
+        try:
+            project_dir.relative_to(workspace_path)
+        except ValueError as exc:
+            raise PresentationInputError(
+                f"project_dir 必须位于 workspace 内：{project_dir}"
+            ) from exc
+
+        try:
+            outcome: RoundtripExportOutcome = self.adapter.export_roundtrip(
+                project_dir, output_path
+            )
+        except PptMasterEnvError as exc:
+            raise PresentationInputError(str(exc)) from exc
+
+        success = outcome.quality_passed and outcome.unchanged_pages_verified
+        message = (
+            "导出成功"
+            if success
+            else (
+                "导出完成但质量或一致性未通过"
+                if outcome.output_path.is_file()
+                else "导出失败"
+            )
+        )
+        return RenderResult(
+            success=success,
+            output_path=outcome.output_path,
+            quality_passed=outcome.quality_passed,
+            blocking_errors=list(outcome.blocking_errors),
+            warnings=list(outcome.warnings),
+            message=message,
+            roundtrip={
+                "receipt": dict(outcome.receipt),
+                "quality_gate": outcome.quality_gate,
+                "unchanged_pages_verified": outcome.unchanged_pages_verified,
+                "verification": dict(outcome.verification),
+                "report_path": (
+                    str(outcome.report_path) if outcome.report_path else None
+                ),
+            },
+        )
 
     # ------------------------------------------------------------------ #
     # 内部

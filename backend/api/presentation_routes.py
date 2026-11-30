@@ -30,13 +30,13 @@ from backend.office.errors import OfficePathError
 from backend.office.path_safety import resolve_within
 from backend.office.storage import validate_workspace
 from backend.services.ppt_master_adapter import (
-    MotionOptions,
-    NarrationOptions,
     SUPPORTED_SOURCE_TYPES,
-    PptMasterEnvError,
-    PptMasterRunError,
     SUPPORTED_TTS_PROVIDERS,
     TTS_PROVIDER_API_KEY_ENV,
+    MotionOptions,
+    NarrationOptions,
+    PptMasterEnvError,
+    PptMasterRunError,
 )
 from backend.services.presentation_service import (
     PresentationInputError,
@@ -101,6 +101,7 @@ class RenderResponse(BaseModel):
     templates_applied: List[str] = Field(default_factory=list)
     motion_applied: dict = Field(default_factory=dict)
     narration_applied: dict = Field(default_factory=dict)
+    roundtrip: dict = Field(default_factory=dict)
 
 
 class EnvironmentResponse(BaseModel):
@@ -203,6 +204,7 @@ def _to_response(result: RenderResult) -> RenderResponse:
         templates_applied=list(result.templates_applied),
         motion_applied=dict(result.motion_applied),
         narration_applied=dict(result.narration_applied),
+        roundtrip=dict(result.roundtrip),
     )
 
 
@@ -383,3 +385,119 @@ def convert_document_endpoint(req: ConvertDocumentRequest) -> ConvertDocumentRes
     except PresentationInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ConvertDocumentResponse(**outcome)
+
+
+# --------------------------------------------------------------------------- #
+# P3.4：roundtrip（PPTX → 编辑 SVG → PPTX）
+# --------------------------------------------------------------------------- #
+class RoundtripImportRequest(BaseModel):
+    """Layer A / P3.4：导入 PPTX 至 roundtrip 工作区。
+
+    与 convert-document 类似支持两种来源：``file_base64``（前端上传）
+    或 ``source_path``（工作区内已存在的 PPTX，Agent 规程用）。
+    """
+
+    workspace_path: str
+    filename: str = ""
+    file_base64: Optional[str] = None
+    source_path: Optional[str] = None
+
+
+class SlideRosterItem(BaseModel):
+    """一页 SVG 的摘要（前端渲染页清单用）。"""
+
+    index: int
+    file: str
+    svg_path: str
+    text_summary: str = ""
+    viewBox: Optional[str] = None  # noqa: N815  # 与上游 ppt-master schema 对齐
+    text_elements: int = 0
+    text_characters: int = 0
+    images: int = 0
+    semantic_tables: int = 0
+    semantic_shapes: int = 0
+
+
+class RoundtripImportResponse(BaseModel):
+    """Layer A / P3.4：roundtrip 导入结果。"""
+
+    project_dir: str
+    slide_count: int
+    slides: List[SlideRosterItem] = Field(default_factory=list)
+    authoring_summary: dict = Field(default_factory=dict)
+    manifest: dict = Field(default_factory=dict)
+    sources_path: Optional[str] = None
+
+
+class RoundtripExportRequest(BaseModel):
+    """Layer A / P3.4：导出 PPTX。"""
+
+    workspace_path: str
+    project_path: str
+    filename: str
+
+
+@router.post("/roundtrip-import", response_model=RoundtripImportResponse)
+def roundtrip_import_endpoint(req: RoundtripImportRequest) -> RoundtripImportResponse:
+    """PPTX → roundtrip 工作区（解析出可编辑 SVG + 页清单）。
+
+    前端上传 ``file_base64`` 或传入工作区内相对路径 ``source_path``。
+    产物落到 ``workspace/_roundtrip/<stem>/``，返回每页 SVG 路径
+    （workspace 相对）与摘要，供前端展示编辑面板。
+    """
+    try:
+        workspace = validate_workspace(Path(req.workspace_path))
+    except OfficePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if req.file_base64:
+        import base64
+
+        incoming_dir = workspace / "_roundtrip" / "in"
+        incoming_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = Path(req.filename).name
+        if not safe_name or not safe_name.lower().endswith(".pptx"):
+            raise HTTPException(status_code=400, detail="缺少 .pptx 文件名")
+        pptx_path = incoming_dir / safe_name
+        try:
+            raw = base64.b64decode(req.file_base64, validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"文件 base64 解码失败：{exc}") from exc
+        pptx_path.write_bytes(raw)
+    elif req.source_path:
+        try:
+            pptx_path = resolve_within(workspace, workspace / req.source_path)
+        except OfficePathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not pptx_path.is_file():
+            raise HTTPException(status_code=400, detail=f"PPTX 不存在：{req.source_path}")
+    else:
+        raise HTTPException(
+            status_code=400, detail="需要提供 file_base64 或 source_path 之一"
+        )
+
+    try:
+        outcome = _service.roundtrip_import(workspace, pptx_path)
+    except PresentationInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return RoundtripImportResponse(**outcome)
+
+
+@router.post("/roundtrip-export", response_model=RenderResponse)
+def roundtrip_export_endpoint(req: RoundtripExportRequest) -> RenderResponse:
+    """Roundtrip 工作区 → PPTX（编辑后导出）。
+
+    质量失败不阻断导出（ppt-master 仍然产出文件），但 ``success=false``
+    且 ``roundtrip.quality_gate`` 反映实际状态，前端据此提示用户修复。
+    """
+    try:
+        workspace = validate_workspace(Path(req.workspace_path))
+        project_dir = resolve_within(workspace, Path(req.project_path))
+    except OfficePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    output_path = _resolve_output(req.workspace_path, req.filename)
+    try:
+        result = _service.roundtrip_export(workspace, project_dir, output_path)
+    except PresentationInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _to_response(result)
