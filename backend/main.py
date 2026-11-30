@@ -1577,6 +1577,16 @@ from backend.api.search_routes import router as search_router
 
 app.include_router(search_router, prefix="/api/v1")
 
+# 学术研究项目全流程管理（/api/v1/research-projects/*）
+# 含选题、阶段推进、可行性报告；router 自带 prefix。
+from backend.data.database import get_database
+from backend.research_project.router import create_research_router
+from backend.research_project.store import ResearchProjectRepository
+
+_research_repo = ResearchProjectRepository(get_database())
+_research_repo.ensure_schema()
+app.include_router(create_research_router(_research_repo))
+
 # Workspace MCP Server 管理端点: /api/v1/remote-mcp/*（受 local_auth 保护；
 # MCP 监听器本身在独立端口 127.0.0.1:8767，默认关闭）
 # 见 docs/plans/2026-09-26-workspace-mcp-server.md
