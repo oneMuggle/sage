@@ -22,8 +22,10 @@ export interface PresentationEnvironment {
   skill_root?: string | null;
   python?: string | null;
   error?: string | null;
-  /** edge-tts 是否可 import；false 或缺省时旁白控件禁用。 */
+  /** edge-tts 是否可 import；false 或缺省时 edge 旁白控件禁用。 */
   narration_ready?: boolean | null;
+  /** 各 TTS provider 是否可用（provider → ready）；缺省时只回退到 edge。 */
+  tts_providers?: Record<string, boolean> | null;
 }
 
 /** 模板种类：品牌 / 风格 / 版式 / 整套。 */
@@ -88,12 +90,23 @@ export interface PresentationMotion {
   notes?: string[];
 }
 
-/** P3.2 旁白参数（provider 目前仅支持 edge）。 */
+/** P3.2/Layer C 旁白参数；provider 决定语音与语速的语义。 */
+export type PresentationTtsProvider =
+  | 'edge'
+  | 'elevenlabs'
+  | 'minimax'
+  | 'qwen'
+  | 'cosyvoice'
+  | 'openai';
+
 export interface PresentationNarration {
-  provider?: 'edge';
-  /** edge-tts 语音名，如 zh-CN-XiaoxiaoNeural。 */
+  /** TTS 后端；缺省 edge。 */
+  provider?: PresentationTtsProvider;
+  /** edge-tts 语音名，如 zh-CN-XiaoxiaoNeural。非 edge provider 忽略此字段。 */
   voice?: string;
-  /** 语速，如 "+0%" / "+20%" / "-10%"。 */
+  /** provider 专属语音 ID（如 ElevenLabs 的 voice_id）；非空时优先于 voice。 */
+  voice_id?: string;
+  /** 语速，如 "+0%" / "+20%" / "-10%"；仅 edge 支持。 */
   rate?: string;
   /** 按音频时长自动换片（默认 true）。 */
   auto_advance_by_audio?: boolean;

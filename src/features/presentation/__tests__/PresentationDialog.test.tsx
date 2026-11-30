@@ -421,6 +421,102 @@ describe('PresentationDialog', () => {
     });
   });
 
+  it('无可用 TTS 后端时禁用旁白开关', async () => {
+    mockedEnv.mockResolvedValue({ ...READY_ENV, tts_providers: { edge: false } });
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    expect(screen.getByTestId('presentation-narration-enabled')).toHaveProperty('disabled', true);
+    expect(screen.getByTestId('presentation-narration-unavailable')).toBeTruthy();
+  });
+
+  it('默认使用 edge provider 并提交语音与语速', async () => {
+    mockedEnv.mockResolvedValue({
+      ...READY_ENV,
+      narration_ready: true,
+      tts_providers: { edge: true, cosyvoice: true, elevenlabs: false },
+    });
+    mockedRender.mockResolvedValue(SUCCESS_RESULT);
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    addPastedSlide(SVG_A);
+    fireEvent.change(screen.getByTestId('presentation-motion-notes-0'), {
+      target: { value: '第一页讲述要点' },
+    });
+    fireEvent.click(screen.getByTestId('presentation-narration-enabled'));
+    fireEvent.click(screen.getByText('生成 PPTX'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender).toHaveBeenCalledWith({
+      workspace_path: '/ws',
+      filename: 'presentation.pptx',
+      svg_slides: [SVG_A],
+      motion: { notes: ['第一页讲述要点'] },
+      narration: {
+        provider: 'edge',
+        voice: 'zh-CN-XiaoxiaoNeural',
+        rate: '+0%',
+        auto_advance_by_audio: true,
+      },
+    });
+  });
+
+  it('切换到非 edge provider 后提交 voice_id 且不带语速', async () => {
+    mockedEnv.mockResolvedValue({
+      ...READY_ENV,
+      narration_ready: true,
+      tts_providers: { edge: true, cosyvoice: true, elevenlabs: false },
+    });
+    mockedRender.mockResolvedValue(SUCCESS_RESULT);
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    addPastedSlide(SVG_A);
+    fireEvent.change(screen.getByTestId('presentation-motion-notes-0'), {
+      target: { value: '第一页讲述要点' },
+    });
+    fireEvent.click(screen.getByTestId('presentation-narration-enabled'));
+    fireEvent.change(screen.getByTestId('presentation-narration-provider'), {
+      target: { value: 'cosyvoice' },
+    });
+    fireEvent.change(screen.getByTestId('presentation-narration-voice-id'), {
+      target: { value: 'longxiaochun' },
+    });
+    fireEvent.click(screen.getByText('生成 PPTX'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender).toHaveBeenCalledWith({
+      workspace_path: '/ws',
+      filename: 'presentation.pptx',
+      svg_slides: [SVG_A],
+      motion: { notes: ['第一页讲述要点'] },
+      narration: {
+        provider: 'cosyvoice',
+        voice: '',
+        voice_id: 'longxiaochun',
+        rate: '+0%',
+        auto_advance_by_audio: true,
+      },
+    });
+  });
+
+  it('未配置 API Key 的 provider 在选择器中禁用', async () => {
+    mockedEnv.mockResolvedValue({
+      ...READY_ENV,
+      narration_ready: true,
+      tts_providers: { edge: true, cosyvoice: true, elevenlabs: false },
+    });
+    renderDialog();
+
+    await waitFor(() => expect(mockedEnv).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId('presentation-narration-enabled'));
+    const option = screen
+      .getByTestId('presentation-narration-provider')
+      .querySelector('option[value="elevenlabs"]');
+    expect(option).toHaveProperty('disabled', true);
+  });
+
   it('刷新模板库后重新加载列表', async () => {
     mockedEnv.mockResolvedValue(READY_ENV);
     mockedTemplates.mockResolvedValueOnce({

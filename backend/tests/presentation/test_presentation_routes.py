@@ -50,7 +50,12 @@ class FakeService:
     def check_environment(self) -> dict:
         if self._env_error is not None:
             raise self._env_error
-        return {"skill_root": "/fake/skill", "python": "/fake/python", "narration_ready": True}
+        return {
+            "skill_root": "/fake/skill",
+            "python": "/fake/python",
+            "narration_ready": True,
+            "tts_providers": {"edge": True, "openai": False},
+        }
 
     def render_from_svgs(
         self, svg_slides, output_path: Path, template_roots=(), motion=None, narration=None
@@ -432,6 +437,12 @@ def test_environment_returns_narration_ready(client):
     assert resp.json()["narration_ready"] is True
 
 
+def test_environment_returns_tts_providers(client):
+    resp = client(FakeService()).get(f"{_PREFIX}/environment")
+    assert resp.status_code == 200
+    assert resp.json()["tts_providers"] == {"edge": True, "openai": False}
+
+
 def test_render_svgs_passes_narration(client, tmp_path: Path):
     service = FakeService(
         result=RenderResult(
@@ -473,7 +484,7 @@ def test_render_svgs_narration_without_notes_is_400(client, tmp_path: Path):
     assert "备注" in resp.json()["detail"]
 
 
-def test_render_svgs_narration_provider_not_edge_is_400(client, tmp_path: Path):
+def test_render_svgs_narration_unknown_provider_is_400(client, tmp_path: Path):
     resp = client(FakeService()).post(
         f"{_PREFIX}/render-svgs",
         json={
@@ -481,11 +492,49 @@ def test_render_svgs_narration_provider_not_edge_is_400(client, tmp_path: Path):
             "filename": "deck.pptx",
             "svg_slides": ["<svg>1</svg>"],
             "motion": {"notes": ["a"]},
-            "narration": {"provider": "openai"},
+            "narration": {"provider": "not-a-provider"},
         },
     )
     assert resp.status_code == 400
     assert "provider" in resp.json()["detail"]
+
+
+def test_render_svgs_narration_missing_api_key_is_400(client, tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/render-svgs",
+        json={
+            "workspace_path": str(tmp_path),
+            "filename": "deck.pptx",
+            "svg_slides": ["<svg>1</svg>"],
+            "motion": {"notes": ["a"]},
+            "narration": {"provider": "openai", "voice_id": "alloy"},
+        },
+    )
+    assert resp.status_code == 400
+    assert "OPENAI_API_KEY" in resp.json()["detail"]
+
+
+def test_render_svgs_narration_with_api_key_is_accepted(
+    client, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    service = FakeService()
+    resp = client(service).post(
+        f"{_PREFIX}/render-svgs",
+        json={
+            "workspace_path": str(tmp_path),
+            "filename": "deck.pptx",
+            "svg_slides": ["<svg>1</svg>"],
+            "motion": {"notes": ["a"]},
+            "narration": {"provider": "openai", "voice_id": "alloy"},
+        },
+    )
+    assert resp.status_code == 200
+    narration = service.render_svgs_calls[0][4]
+    assert narration is not None
+    assert narration.provider == "openai"
+    assert narration.voice_id == "alloy"
 
 
 # --------------------------------------------------------------------------- #

@@ -110,6 +110,8 @@ def _make_skill(
         "audio_dir.mkdir(parents=True, exist_ok=True)\n"
         "manifest = {'schema': 'ppt-master.narration.v1', 'provider': 'edge'}\n"
         "(audio_dir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')\n"
+        "(proj / 'narration_args.json').write_text("
+        "json.dumps({'argv': sys.argv[1:]}), encoding='utf-8')\n"
         "for s in svgs:\n"
         "    (audio_dir / f'{s.stem}.mp3').write_bytes(b'fake')\n"
     )
@@ -436,3 +438,120 @@ def test_convert_with_narration_argv(tmp_path: Path):
     idx = argv.index("--narration-audio-dir")
     assert argv[idx + 1] == str(audio_dir)
     assert "--use-narration-timings" in argv
+
+
+# --------------------------------------------------------------------------- #
+# 多 TTS provider（Layer C）
+# --------------------------------------------------------------------------- #
+def _narration_project(tmp_path: Path) -> Path:
+    """构造一个最小可合成旁白的项目（2 页 SVG + 2 页备注）。"""
+    import json as _json
+
+    project = tmp_path / "proj"
+    svg_dir = project / "svg_output"
+    svg_dir.mkdir(parents=True)
+    (svg_dir / "01.svg").write_text("<svg/>", encoding="utf-8")
+    (svg_dir / "02.svg").write_text("<svg/>", encoding="utf-8")
+    notes_dir = project / "notes"
+    notes_dir.mkdir(parents=True)
+    (notes_dir / "01.md").write_text("第一页", encoding="utf-8")
+    (notes_dir / "02.md").write_text("第二页", encoding="utf-8")
+    return project
+
+
+def _read_narration_argv(tmp_path: Path) -> list:
+    import json as _json
+
+    return _json.loads((tmp_path / "proj" / "narration_args.json").read_text(encoding="utf-8"))[
+        "argv"
+    ]
+
+
+def test_synthesize_narration_cosyvoice_passes_provider_and_voice_id(tmp_path: Path):
+    """非 edge provider：argv 须含 --provider cosyvoice + --voice-id，不带 --rate。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    project = _narration_project(tmp_path)
+
+    adapter.synthesize_narration(
+        project, provider="cosyvoice", voice_id="longxiaochun"
+    )
+
+    argv = _read_narration_argv(tmp_path)
+    assert "--provider" in argv
+    assert argv[argv.index("--provider") + 1] == "cosyvoice"
+    assert "--voice-id" in argv
+    assert argv[argv.index("--voice-id") + 1] == "longxiaochun"
+    assert "--voice" not in argv
+    assert "--rate" not in argv
+
+
+def test_synthesize_narration_edge_uses_voice_and_rate(tmp_path: Path):
+    """edge provider：argv 须含 --voice 与 --rate，不带 --voice-id。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    project = _narration_project(tmp_path)
+
+    adapter.synthesize_narration(
+        project, provider="edge", voice="zh-CN-YunxiNeural", rate="+20%"
+    )
+
+    argv = _read_narration_argv(tmp_path)
+    assert argv[argv.index("--provider") + 1] == "edge"
+    assert "--voice" in argv
+    assert argv[argv.index("--voice") + 1] == "zh-CN-YunxiNeural"
+    assert "--rate" in argv
+    assert argv[argv.index("--rate") + 1] == "+20%"
+    assert "--voice-id" not in argv
+
+
+def test_synthesize_narration_voice_id_takes_precedence_over_voice(tmp_path: Path):
+    """同时传 voice_id 与 voice 时，argv 仅带 --voice-id（voice_id 优先）。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    project = _narration_project(tmp_path)
+
+    adapter.synthesize_narration(
+        project,
+        provider="elevenlabs",
+        voice="ignored-named-voice",
+        voice_id="21m00Tcm4TlvDq8ikWAM",
+    )
+
+    argv = _read_narration_argv(tmp_path)
+    assert argv[argv.index("--provider") + 1] == "elevenlabs"
+    assert "--voice-id" in argv
+    assert argv[argv.index("--voice-id") + 1] == "21m00Tcm4TlvDq8ikWAM"
+    assert "--voice" not in argv
+
+
+def test_synthesize_narration_unsupported_provider_raises(tmp_path: Path):
+    """未注册的 provider 在 adapter 层直接抛 PptMasterRunError，不发起 subprocess。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    project = _narration_project(tmp_path)
+
+    with pytest.raises(PptMasterRunError, match="不支持的 TTS provider"):
+        adapter.synthesize_narration(project, provider="nonexistent-tts")
+
+
+def test_check_tts_providers_reflects_edge_and_api_keys(tmp_path: Path, monkeypatch):
+    """check_tts_providers：edge 反映 narration_ready；其他按 env 变量判定。"""
+    adapter = _adapter(_make_skill(tmp_path))
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    providers = adapter.check_tts_providers()
+
+    # edge 是 bool（取决于 edge_tts 是否装）；其他 provider 因 env 缺失全 false
+    assert isinstance(providers["edge"], bool)
+    assert providers["elevenlabs"] is False
+    assert providers["minimax"] is False
+    assert providers["openai"] is False
+    # cosyvoice / qwen 共享 DASHSCOPE_API_KEY
+    assert providers["cosyvoice"] is False
+    assert providers["qwen"] is False
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-synthetic-for-test")
+    providers_with_key = adapter.check_tts_providers()
+    assert providers_with_key["openai"] is True
+    # 其他未设置的仍 false
+    assert providers_with_key["elevenlabs"] is False

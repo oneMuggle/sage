@@ -186,7 +186,11 @@ class PresentationService:
         if narration is not None:
             try:
                 outcome = self.adapter.synthesize_narration(
-                    project_dir, voice=narration.voice, rate=narration.rate
+                    project_dir,
+                    provider=narration.provider,
+                    voice=narration.voice,
+                    voice_id=narration.voice_id,
+                    rate=narration.rate,
                 )
                 narration_audio_dir = outcome.audio_dir
                 narration_applied = _describe_narration(narration, outcome)
@@ -306,7 +310,9 @@ def _validate_narration(
 def _describe_narration(narration: NarrationOptions, outcome) -> dict:
     """成功时报告实际生效的旁白参数。"""
     return {
+        "provider": narration.provider,
         "voice": narration.voice,
+        "voice_id": narration.voice_id,
         "rate": narration.rate,
         "slide_count": outcome.slide_count,
         "audio_dir": str(outcome.audio_dir),

@@ -33,6 +33,8 @@ from backend.services.ppt_master_adapter import (
     NarrationOptions,
     PptMasterEnvError,
     PptMasterRunError,
+    SUPPORTED_TTS_PROVIDERS,
+    TTS_PROVIDER_API_KEY_ENV,
 )
 from backend.services.presentation_service import (
     PresentationInputError,
@@ -61,10 +63,11 @@ class MotionPayload(BaseModel):
 
 
 class NarrationPayload(BaseModel):
-    """P3.2 旁白参数（provider 目前仅支持 edge）。"""
+    """P3.2 旁白参数（provider 支持 edge/elevenlabs/minimax/qwen/cosyvoice/openai）。"""
 
     provider: str = "edge"
     voice: str = "zh-CN-XiaoxiaoNeural"
+    voice_id: str = ""
     rate: str = "+0%"
     auto_advance_by_audio: bool = True
 
@@ -104,6 +107,7 @@ class EnvironmentResponse(BaseModel):
     python: Optional[str] = None
     error: Optional[str] = None
     narration_ready: Optional[bool] = None
+    tts_providers: Optional[dict] = None
 
 
 class TemplateItem(BaseModel):
@@ -211,6 +215,7 @@ def get_environment() -> EnvironmentResponse:
         skill_root=info.get("skill_root"),
         python=info.get("python"),
         narration_ready=info.get("narration_ready"),
+        tts_providers=info.get("tts_providers"),
     )
 
 
@@ -263,12 +268,26 @@ def _resolve_narration(payload: Optional[NarrationPayload]) -> Optional[Narratio
     """把请求旁白载荷校验成 NarrationOptions；非法值一律 400。"""
     if payload is None:
         return None
-    if payload.provider != "edge":
+    if payload.provider not in SUPPORTED_TTS_PROVIDERS:
         raise HTTPException(
             status_code=400,
-            detail=f"旁白 provider 仅支持 edge（当前：{payload.provider}）",
+            detail=f"不支持的 TTS provider：{payload.provider}（支持：{sorted(SUPPORTED_TTS_PROVIDERS)}）",
         )
-    return NarrationOptions(voice=payload.voice, rate=payload.rate)
+    # 非 edge provider 需要对应 API key
+    api_key_env = TTS_PROVIDER_API_KEY_ENV.get(payload.provider)
+    if api_key_env:
+        import os
+        if not os.environ.get(api_key_env):
+            raise HTTPException(
+                status_code=400,
+                detail=f"TTS provider '{payload.provider}' 需要环境变量 {api_key_env}",
+            )
+    return NarrationOptions(
+        provider=payload.provider,
+        voice=payload.voice,
+        voice_id=payload.voice_id,
+        rate=payload.rate,
+    )
 
 
 @router.post("/render-project", response_model=RenderResponse)
