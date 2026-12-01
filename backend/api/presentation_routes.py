@@ -7,6 +7,7 @@
     POST /presentation/templates/refresh  重扫模板库并重写索引
     POST /presentation/render-svgs     一组 SVG 字符串 -> PPTX
     POST /presentation/render-project  已有 ppt-master 项目目录 -> PPTX
+    POST /presentation/convert-document  源文档（PDF/DOCX/...）→ Markdown（Layer B）
 
 设计要点：
 
@@ -29,6 +30,9 @@ from backend.office.errors import OfficePathError
 from backend.office.path_safety import resolve_within
 from backend.office.storage import validate_workspace
 from backend.services.ppt_master_adapter import (
+    SUPPORTED_SOURCE_TYPES,
+    SUPPORTED_TTS_PROVIDERS,
+    TTS_PROVIDER_API_KEY_ENV,
     MotionOptions,
     NarrationOptions,
     PptMasterEnvError,
@@ -61,10 +65,11 @@ class MotionPayload(BaseModel):
 
 
 class NarrationPayload(BaseModel):
-    """P3.2 旁白参数（provider 目前仅支持 edge）。"""
+    """P3.2 旁白参数（provider 支持 edge/elevenlabs/minimax/qwen/cosyvoice/openai）。"""
 
     provider: str = "edge"
     voice: str = "zh-CN-XiaoxiaoNeural"
+    voice_id: str = ""
     rate: str = "+0%"
     auto_advance_by_audio: bool = True
 
@@ -96,6 +101,7 @@ class RenderResponse(BaseModel):
     templates_applied: List[str] = Field(default_factory=list)
     motion_applied: dict = Field(default_factory=dict)
     narration_applied: dict = Field(default_factory=dict)
+    roundtrip: dict = Field(default_factory=dict)
 
 
 class EnvironmentResponse(BaseModel):
@@ -104,6 +110,7 @@ class EnvironmentResponse(BaseModel):
     python: Optional[str] = None
     error: Optional[str] = None
     narration_ready: Optional[bool] = None
+    tts_providers: Optional[dict] = None
 
 
 class TemplateItem(BaseModel):
@@ -128,6 +135,31 @@ class TemplateRefreshResponse(BaseModel):
     available: bool
     count: int = 0
     error: Optional[str] = None
+
+
+class ConvertDocumentRequest(BaseModel):
+    """Layer B：源文档转 Markdown 请求。
+
+    两种来源二选一：
+
+    - ``file_base64``：前端上传的文件内容（Dialog 面板用）；
+    - ``source_path``：工作区内的相对路径（Agent 规程用，聊天附件已在工作区）。
+    """
+
+    workspace_path: str
+    filename: str = ""
+    file_base64: Optional[str] = None
+    source_path: Optional[str] = None
+    source_type: str = "auto"
+
+
+class ConvertDocumentResponse(BaseModel):
+    """Layer B：文档 → Markdown 转换结果。"""
+
+    markdown_text: str
+    markdown_path: str
+    source_type: str
+    images_dir: Optional[str] = None
 
 
 def _resolve_output(workspace_path: str, filename: str) -> Path:
@@ -172,6 +204,7 @@ def _to_response(result: RenderResult) -> RenderResponse:
         templates_applied=list(result.templates_applied),
         motion_applied=dict(result.motion_applied),
         narration_applied=dict(result.narration_applied),
+        roundtrip=dict(result.roundtrip),
     )
 
 
@@ -211,6 +244,7 @@ def get_environment() -> EnvironmentResponse:
         skill_root=info.get("skill_root"),
         python=info.get("python"),
         narration_ready=info.get("narration_ready"),
+        tts_providers=info.get("tts_providers"),
     )
 
 
@@ -263,12 +297,26 @@ def _resolve_narration(payload: Optional[NarrationPayload]) -> Optional[Narratio
     """把请求旁白载荷校验成 NarrationOptions；非法值一律 400。"""
     if payload is None:
         return None
-    if payload.provider != "edge":
+    if payload.provider not in SUPPORTED_TTS_PROVIDERS:
         raise HTTPException(
             status_code=400,
-            detail=f"旁白 provider 仅支持 edge（当前：{payload.provider}）",
+            detail=f"不支持的 TTS provider：{payload.provider}（支持：{sorted(SUPPORTED_TTS_PROVIDERS)}）",
         )
-    return NarrationOptions(voice=payload.voice, rate=payload.rate)
+    # 非 edge provider 需要对应 API key
+    api_key_env = TTS_PROVIDER_API_KEY_ENV.get(payload.provider)
+    if api_key_env:
+        import os
+        if not os.environ.get(api_key_env):
+            raise HTTPException(
+                status_code=400,
+                detail=f"TTS provider '{payload.provider}' 需要环境变量 {api_key_env}",
+            )
+    return NarrationOptions(
+        provider=payload.provider,
+        voice=payload.voice,
+        voice_id=payload.voice_id,
+        rate=payload.rate,
+    )
 
 
 @router.post("/render-project", response_model=RenderResponse)
@@ -282,6 +330,174 @@ def render_project_endpoint(req: RenderProjectRequest) -> RenderResponse:
     template_roots = _resolve_template_roots(req.template_ids)
     try:
         result = _service.render_project(project_dir, output_path, template_roots=template_roots)
+    except PresentationInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _to_response(result)
+
+
+@router.post("/convert-document", response_model=ConvertDocumentResponse)
+def convert_document_endpoint(req: ConvertDocumentRequest) -> ConvertDocumentResponse:
+    """Layer B：源文档（PDF/DOCX/PPTX/...）→ Markdown。
+
+    文件来源二选一：``file_base64``（前端上传）或 ``source_path``
+    （工作区内已存在的文件，Agent 规程走这条）。转换产物落在
+    workspace/_source_md/，返回 Markdown 内容与路径，供用户确认后
+    复制到对话中驱动 AI 生成幻灯片。
+    """
+    if req.source_type not in SUPPORTED_SOURCE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的源类型 '{req.source_type}'；支持：{sorted(SUPPORTED_SOURCE_TYPES)}",
+        )
+    try:
+        workspace = validate_workspace(Path(req.workspace_path))
+    except OfficePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if req.file_base64:
+        import base64
+
+        incoming_dir = workspace / "_source_md" / "in"
+        incoming_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = Path(req.filename).name
+        if not safe_name:
+            raise HTTPException(status_code=400, detail="缺少文件名")
+        source_path = incoming_dir / safe_name
+        try:
+            raw = base64.b64decode(req.file_base64, validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"文件 base64 解码失败：{exc}") from exc
+        source_path.write_bytes(raw)
+    elif req.source_path:
+        try:
+            source_path = resolve_within(workspace, workspace / req.source_path)
+        except OfficePathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not source_path.is_file():
+            raise HTTPException(status_code=400, detail=f"源文件不存在：{req.source_path}")
+    else:
+        raise HTTPException(status_code=400, detail="需要提供 file_base64 或 source_path 之一")
+
+    try:
+        outcome = _service.convert_document(
+            workspace, source_path, source_type=req.source_type
+        )
+    except PresentationInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ConvertDocumentResponse(**outcome)
+
+
+# --------------------------------------------------------------------------- #
+# P3.4：roundtrip（PPTX → 编辑 SVG → PPTX）
+# --------------------------------------------------------------------------- #
+class RoundtripImportRequest(BaseModel):
+    """Layer A / P3.4：导入 PPTX 至 roundtrip 工作区。
+
+    与 convert-document 类似支持两种来源：``file_base64``（前端上传）
+    或 ``source_path``（工作区内已存在的 PPTX，Agent 规程用）。
+    """
+
+    workspace_path: str
+    filename: str = ""
+    file_base64: Optional[str] = None
+    source_path: Optional[str] = None
+
+
+class SlideRosterItem(BaseModel):
+    """一页 SVG 的摘要（前端渲染页清单用）。"""
+
+    index: int
+    file: str
+    svg_path: str
+    text_summary: str = ""
+    viewBox: Optional[str] = None  # noqa: N815  # 与上游 ppt-master schema 对齐
+    text_elements: int = 0
+    text_characters: int = 0
+    images: int = 0
+    semantic_tables: int = 0
+    semantic_shapes: int = 0
+
+
+class RoundtripImportResponse(BaseModel):
+    """Layer A / P3.4：roundtrip 导入结果。"""
+
+    project_dir: str
+    slide_count: int
+    slides: List[SlideRosterItem] = Field(default_factory=list)
+    authoring_summary: dict = Field(default_factory=dict)
+    manifest: dict = Field(default_factory=dict)
+    sources_path: Optional[str] = None
+
+
+class RoundtripExportRequest(BaseModel):
+    """Layer A / P3.4：导出 PPTX。"""
+
+    workspace_path: str
+    project_path: str
+    filename: str
+
+
+@router.post("/roundtrip-import", response_model=RoundtripImportResponse)
+def roundtrip_import_endpoint(req: RoundtripImportRequest) -> RoundtripImportResponse:
+    """PPTX → roundtrip 工作区（解析出可编辑 SVG + 页清单）。
+
+    前端上传 ``file_base64`` 或传入工作区内相对路径 ``source_path``。
+    产物落到 ``workspace/_roundtrip/<stem>/``，返回每页 SVG 路径
+    （workspace 相对）与摘要，供前端展示编辑面板。
+    """
+    try:
+        workspace = validate_workspace(Path(req.workspace_path))
+    except OfficePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if req.file_base64:
+        import base64
+
+        incoming_dir = workspace / "_roundtrip" / "in"
+        incoming_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = Path(req.filename).name
+        if not safe_name or not safe_name.lower().endswith(".pptx"):
+            raise HTTPException(status_code=400, detail="缺少 .pptx 文件名")
+        pptx_path = incoming_dir / safe_name
+        try:
+            raw = base64.b64decode(req.file_base64, validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"文件 base64 解码失败：{exc}") from exc
+        pptx_path.write_bytes(raw)
+    elif req.source_path:
+        try:
+            pptx_path = resolve_within(workspace, workspace / req.source_path)
+        except OfficePathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not pptx_path.is_file():
+            raise HTTPException(status_code=400, detail=f"PPTX 不存在：{req.source_path}")
+    else:
+        raise HTTPException(
+            status_code=400, detail="需要提供 file_base64 或 source_path 之一"
+        )
+
+    try:
+        outcome = _service.roundtrip_import(workspace, pptx_path)
+    except PresentationInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return RoundtripImportResponse(**outcome)
+
+
+@router.post("/roundtrip-export", response_model=RenderResponse)
+def roundtrip_export_endpoint(req: RoundtripExportRequest) -> RenderResponse:
+    """Roundtrip 工作区 → PPTX（编辑后导出）。
+
+    质量失败不阻断导出（ppt-master 仍然产出文件），但 ``success=false``
+    且 ``roundtrip.quality_gate`` 反映实际状态，前端据此提示用户修复。
+    """
+    try:
+        workspace = validate_workspace(Path(req.workspace_path))
+        project_dir = resolve_within(workspace, Path(req.project_path))
+    except OfficePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    output_path = _resolve_output(req.workspace_path, req.filename)
+    try:
+        result = _service.roundtrip_export(workspace, project_dir, output_path)
     except PresentationInputError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _to_response(result)
