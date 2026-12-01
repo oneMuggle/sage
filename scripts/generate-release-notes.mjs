@@ -171,7 +171,7 @@ function cleanText(text) {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[#\d+\]/g, '')
     .replace(/#\d+/g, '')
-    .replace(/\(\s*[,，、]?\s*\)/g, '')
+    .replace(/[(（][\s,，、]*[)）]/g, '')
     .replace(/\[\s*\]/g, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([,.;:，。；：])/g, '$1')
