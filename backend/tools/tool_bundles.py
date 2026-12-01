@@ -349,8 +349,10 @@ def _install_subagent(ctx: ToolInstallContext) -> None:
     # 依赖 ``backend.core.legacy.agent`` → ``backend.tools``，模块级 import
     # 会在包尚未完成绑定时触发 ImportError（issue #484，Python 3.11）。
     from .agent_tool import AgentTool
+    from .report_tool import ReportTool
 
     ctx.registry.register(AgentTool(policy=ctx.policy))
+    ctx.registry.register(ReportTool(policy=ctx.policy))
 
 
 def _install_file_summary(ctx: ToolInstallContext) -> None:

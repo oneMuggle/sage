@@ -15,6 +15,7 @@ import type { ToolCall } from '../../../shared/lib/store';
 import { BashToolRenderer } from './BashToolRenderer';
 import { FileWriteToolRenderer } from './FileWriteToolRenderer';
 import { WebSearchToolRenderer } from './WebSearchToolRenderer';
+import { getToolVariant, type ToolVariant } from './variants';
 
 export type ToolRendererProps = { tc: ToolCall };
 export type ToolRenderer = ComponentType<ToolRendererProps>;
@@ -41,6 +42,14 @@ const REGISTRY: Readonly<Record<string, ToolRenderer>> = {
  */
 export function resolveToolRenderer(toolName: string): ToolRenderer | null {
   return REGISTRY[toolName] ?? null;
+}
+
+/**
+ * 获取工具名对应的视觉变体。
+ * 用于通用卡片显示工具类型图标和颜色。
+ */
+export function resolveToolVariant(toolName: string): ToolVariant {
+  return getToolVariant(toolName);
 }
 
 export interface ToolRendererRegistryAuditInput {

@@ -233,6 +233,9 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     # run_loop、发网络请求、占 worker 线程至多 SUBAGENT_TIMEOUT_S），
     # 开放性比 skill 更强。
     "agent": ToolCapability.EXECUTE,
+    # report 归 READ —— 子智能体提交执行报告，仅回传结构化数据，
+    # 无文件/配置/网络副作用（与 structured_output 同口径）。
+    "report": ToolCapability.READ,
     # --- 自管理（生效面受 SELF_MODIFY_TOOLS 逐次审批约束） ---
     "read_sage_config": ToolCapability.READ,
     "diagnose_sage_config": ToolCapability.READ,
