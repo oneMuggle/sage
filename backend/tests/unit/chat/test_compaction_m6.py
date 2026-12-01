@@ -16,12 +16,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from backend.chat.compaction import (
-    CompactionError,
     COMPACTION_INSTRUCTION_ZH,
+    CompactionError,
     compact_messages_with_prefix,
 )
 from backend.chat.context_pipeline import ContextPipeline
-
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
 

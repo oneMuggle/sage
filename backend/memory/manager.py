@@ -19,11 +19,11 @@ from backend.agents.memory_policy import (
     parse_memory_policy,
     resolve_write_agent_id,
 )
-from backend.memory import scope as memory_scope
 from backend.chat.memory_budget import (
     MAX_MEMORY_PREVIEW_CHARS,
     compute_memory_budget_detail,
 )
+from backend.memory import scope as memory_scope
 from backend.memory.episodic import EpisodicMemory
 from backend.memory.semantic import SemanticMemory
 from backend.memory.summary import SessionSummaryStore
