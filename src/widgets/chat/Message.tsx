@@ -29,6 +29,7 @@ import { ContextMenu } from '../../shared/ui/ContextMenu/ContextMenu';
 
 import { BlockedCard } from './BlockedCard';
 import { CompactBanner } from './CompactBanner';
+import { AgentToolGroup, groupToolCallsByAgent } from './AgentToolGroup';
 import { FactReconBlock } from './FactReconBlock';
 import { MediaPdfPreview } from './MediaPdfPreview';
 import { MessageActionBar } from './MessageActionBar';
@@ -196,6 +197,8 @@ function MessageComponent({
     }
     return list.map(normalizeToolCallEnvelope);
   }, [message.tool_calls]);
+  // M2 (2026-12-01): 多智能体分组——当工具调用携带 agentId 时按智能体分组渲染
+  const agentGroups = useMemo(() => groupToolCallsByAgent(toolCalls), [toolCalls]);
   // R111: 转录通用卡的插件归属后缀供数（仅带工具调用的消息启用；
   // 名单经模块级缓存合并取数，读不到则不标）。
   const pluginNames = usePluginNames(toolCalls.length > 0);
@@ -416,143 +419,148 @@ function MessageComponent({
               />
             )}
             {showToolCards &&
-              toolCalls.map((tc, idx) => {
-                const hasImage = tc.metadata?.imageData;
-                // P1: richMedia 是 URL-only 引用；与 mediaRefs 同 id 的已在下方渲染，跳过避免双渲染
-                const mediaRefIds = new Set((tc.metadata?.mediaRefs ?? []).map((ref) => ref.id));
-                const extraRichMedia = (tc.metadata?.richMedia ?? []).filter(
-                  (media) => !mediaRefIds.has(media.id),
-                );
-                // right-panel R5: 写文件工具的内联 diff 卡片（展开懒加载,
-                // 点击面板按钮直达右侧变更 Tab）
-                const changePaths = message.session_id ? fileChangePaths(tc) : [];
-                const isBlocked = Boolean(tc.metadata?.blockReason);
-                const SpecializedRenderer = resolveToolRenderer(tc.name);
-                const pluginOwner = findPluginToolOwner(tc.name, pluginNames);
+              (() => {
+                const renderOne = (tc: ToolCall, idx: number) => {
+                  const hasImage = tc.metadata?.imageData;
+                  const mediaRefIds = new Set((tc.metadata?.mediaRefs ?? []).map((ref) => ref.id));
+                  const extraRichMedia = (tc.metadata?.richMedia ?? []).filter(
+                    (media) => !mediaRefIds.has(media.id),
+                  );
+                  const changePaths = message.session_id ? fileChangePaths(tc) : [];
+                  const isBlocked = Boolean(tc.metadata?.blockReason);
+                  const SpecializedRenderer = resolveToolRenderer(tc.name);
+                  const pluginOwner = findPluginToolOwner(tc.name, pluginNames);
 
-                // Artifact chips / image / media refs — 无论是否使用专用渲染器都渲染
-                const extras = (
-                  <>
-                    {tc.id && artifactsByToolCall?.[tc.id]?.length ? (
-                      <div className="flex flex-wrap gap-1 px-2 pb-1.5">
-                        {artifactsByToolCall[tc.id].map((art) => (
-                          <button
-                            key={art.id}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border bg-surface hover:bg-bg-hover text-ui-2xs text-primary transition-colors"
-                            onClick={() => useRightPanelStore.getState().selectArtifact(art.id)}
-                            title="在右侧面板中查看"
-                            data-testid="message-artifact-chip"
-                          >
-                            <FileText className="w-3 h-3 shrink-0" />
-                            <span className="truncate max-w-48">{art.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                    {hasImage && (
-                      <div className="px-2 pb-2">
-                        <img
-                          src={tc.metadata!.imageData}
-                          alt={`Diagram from ${tc.name}`}
-                          className="max-w-full rounded border border-border"
-                          style={{ maxHeight: '400px', backgroundColor: '#ffffff' }}
-                        />
-                      </div>
-                    )}
-                    {tc.metadata?.mediaRefs && tc.metadata.mediaRefs.length > 0 && (
-                      <div className="px-2 pb-2">
-                        {tc.metadata.mediaRefs.map((ref, refIdx) => (
-                          <MediaAttachment
-                            key={ref.id || refIdx}
-                            url={ref.api_url ?? `/api/v1/media/${ref.id}`}
-                            mimeType={ref.mime_type}
-                            caption={`${ref.kind} — ${ref.source || tc.name}`}
+                  const extras = (
+                    <>
+                      {tc.id && artifactsByToolCall?.[tc.id]?.length ? (
+                        <div className="flex flex-wrap gap-1 px-2 pb-1.5">
+                          {artifactsByToolCall[tc.id].map((art) => (
+                            <button
+                              key={art.id}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border bg-surface hover:bg-bg-hover text-ui-2xs text-primary transition-colors"
+                              onClick={() => useRightPanelStore.getState().selectArtifact(art.id)}
+                              title="在右侧面板中查看"
+                              data-testid="message-artifact-chip"
+                            >
+                              <FileText className="w-3 h-3 shrink-0" />
+                              <span className="truncate max-w-48">{art.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      {hasImage && (
+                        <div className="px-2 pb-2">
+                          <img
+                            src={tc.metadata!.imageData}
+                            alt={`Diagram from ${tc.name}`}
+                            className="max-w-full rounded border border-border"
+                            style={{ maxHeight: '400px', backgroundColor: '#ffffff' }}
                           />
-                        ))}
-                      </div>
-                    )}
-                    {extraRichMedia.length > 0 && (
-                      <div className="px-2 pb-2">
-                        {extraRichMedia.map((media) =>
-                          isInteractiveDiagram(media) ? (
-                            <SvgDiagramViewer
-                              key={media.id}
-                              apiUrl={media.api_url}
-                              mimeType={media.mime_type}
-                              title={media.title ?? undefined}
-                            />
-                          ) : (
+                        </div>
+                      )}
+                      {tc.metadata?.mediaRefs && tc.metadata.mediaRefs.length > 0 && (
+                        <div className="px-2 pb-2">
+                          {tc.metadata.mediaRefs.map((ref, refIdx) => (
                             <MediaAttachment
-                              key={media.id}
-                              url={media.api_url}
-                              mimeType={media.mime_type}
-                              caption={media.title ?? undefined}
+                              key={ref.id || refIdx}
+                              url={ref.api_url ?? `/api/v1/media/${ref.id}`}
+                              mimeType={ref.mime_type}
+                              caption={`${ref.kind} — ${ref.source || tc.name}`}
                             />
-                          ),
-                        )}
-                      </div>
-                    )}
-                  </>
-                );
+                          ))}
+                        </div>
+                      )}
+                      {extraRichMedia.length > 0 && (
+                        <div className="px-2 pb-2">
+                          {extraRichMedia.map((media) =>
+                            isInteractiveDiagram(media) ? (
+                              <SvgDiagramViewer
+                                key={media.id}
+                                apiUrl={media.api_url}
+                                mimeType={media.mime_type}
+                                title={media.title ?? undefined}
+                              />
+                            ) : (
+                              <MediaAttachment
+                                key={media.id}
+                                url={media.api_url}
+                                mimeType={media.mime_type}
+                                caption={media.title ?? undefined}
+                              />
+                            ),
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
 
-                // 专用渲染器（ZCode-inspired） — 替代通用卡片头部+结果区
-                if (SpecializedRenderer && !isBlocked) {
+                  if (SpecializedRenderer && !isBlocked) {
+                    return (
+                      <div key={`${tc.name}-${idx}`} className="flex flex-col gap-1.5">
+                        <SpecializedRenderer tc={tc} />
+                        {changePaths.length > 0 && (
+                          <FileChangeCards sessionId={message.session_id} paths={changePaths} />
+                        )}
+                        {extras}
+                      </div>
+                    );
+                  }
+
                   return (
-                    <div key={`${tc.name}-${idx}`} className="flex flex-col gap-1.5">
-                      <SpecializedRenderer tc={tc} />
+                    <div
+                      key={`${tc.name}-${idx}`}
+                      className="flex flex-col gap-1.5 rounded border border-border bg-bg-subtle text-ui-sm"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
+                        <Wrench className="w-3 h-3 text-primary shrink-0" />
+                        <ToolCallTitle name={tc.name} args={tc.args} />
+                        <span className="font-mono text-ui-xs text-muted">{tc.name}</span>
+                        {pluginOwner ? (
+                          <span
+                            className="text-ui-xs text-muted shrink-0"
+                            data-testid={`tool-call-plugin-owner-${idx}`}
+                          >
+                            {t('permission.from_plugin')}: {pluginOwner}
+                          </span>
+                        ) : null}
+                      </div>
                       {changePaths.length > 0 && (
                         <FileChangeCards sessionId={message.session_id} paths={changePaths} />
+                      )}
+                      {isBlocked && (
+                        <BlockedCard
+                          blockReason={tc.metadata!.blockReason!}
+                          blockedUrl={tc.metadata?.blockedUrl}
+                          suggestedActions={tc.metadata?.suggestedActions}
+                          errorMessage={typeof tc.result === 'string' ? tc.result : undefined}
+                          onAction={onBlockedAction}
+                        />
+                      )}
+                      {!isBlocked && tc.result !== undefined && tc.result !== '' && !hasImage && (
+                        <div className="px-2 pb-1.5">
+                          <ToolCallResult result={tc.result} />
+                        </div>
                       )}
                       {extras}
                     </div>
                   );
-                }
+                };
 
-                // 通用卡片（未注册专用渲染器 or 被拦截时走旧路径）
-                return (
-                  <div
-                    key={`${tc.name}-${idx}`}
-                    className="flex flex-col gap-1.5 rounded border border-border bg-bg-subtle text-ui-sm"
-                  >
-                    {/* Tool call header — U8: humanized title + 弱化的原始工具名(调试用) */}
-                    <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
-                      <Wrench className="w-3 h-3 text-primary shrink-0" />
-                      <ToolCallTitle name={tc.name} args={tc.args} />
-                      <span className="font-mono text-ui-xs text-muted">{tc.name}</span>
-                      {pluginOwner ? (
-                        <span
-                          className="text-ui-xs text-muted shrink-0"
-                          data-testid={`tool-call-plugin-owner-${idx}`}
-                        >
-                          {t('permission.from_plugin')}: {pluginOwner}
-                        </span>
-                      ) : null}
-                    </div>
-                    {/* right-panel R5/R6: 文件修改卡组（<3 个平铺,≥3 个折叠为汇总条） */}
-                    {changePaths.length > 0 && (
-                      <FileChangeCards sessionId={message.session_id} paths={changePaths} />
-                    )}
-                    {/* R19-W1: 拦截卡片 — 网页访问被反爬/登录墙/网络错误拦截时，
-                      渲染可视化卡片（原因 + 目标 URL + 建议动作按钮）代替原始错误文本 */}
-                    {isBlocked && (
-                      <BlockedCard
-                        blockReason={tc.metadata!.blockReason!}
-                        blockedUrl={tc.metadata?.blockedUrl}
-                        suggestedActions={tc.metadata?.suggestedActions}
-                        errorMessage={typeof tc.result === 'string' ? tc.result : undefined}
-                        onAction={onBlockedAction}
-                      />
-                    )}
-                    {/* Tool result — 大文件内容可折叠（拦截卡片已承载错误信息时跳过裸文本） */}
-                    {!isBlocked && tc.result !== undefined && tc.result !== '' && !hasImage && (
-                      <div className="px-2 pb-1.5">
-                        <ToolCallResult result={tc.result} />
-                      </div>
-                    )}
-                    {extras}
-                  </div>
-                );
-              })}
+                if (agentGroups) {
+                  return agentGroups.map((group) => (
+                    <AgentToolGroup
+                      key={group.agentId}
+                      agentId={group.agentId}
+                      count={group.toolCalls.length}
+                      hasRunning={group.hasRunning}
+                    >
+                      {group.toolCalls.map(({ tc, idx }) => renderOne(tc, idx))}
+                    </AgentToolGroup>
+                  ));
+                }
+                return toolCalls.map((tc, idx) => renderOne(tc, idx));
+              })()}
           </div>
         )}
 
