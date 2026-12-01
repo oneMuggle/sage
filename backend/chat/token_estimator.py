@@ -16,7 +16,6 @@ tiktoken 未安装时 graceful fallback 到启发式，不抛错。
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 

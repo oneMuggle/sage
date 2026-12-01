@@ -34,8 +34,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from backend.chat.tool_pairing import find_balanced_cut
 from backend.chat.token_estimator import estimate_messages_tokens
+from backend.chat.tool_pairing import find_balanced_cut
 
 logger = logging.getLogger(__name__)
 

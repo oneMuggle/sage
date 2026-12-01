@@ -50,10 +50,7 @@ def _call_ids(msg: Any) -> Set[str]:
         return set()
     ids: Set[str] = set()
     for call in calls:
-        if isinstance(call, dict):
-            cid = call.get("id")
-        else:
-            cid = getattr(call, "id", None)
+        cid = call.get("id") if isinstance(call, dict) else getattr(call, "id", None)
         if cid:
             ids.add(str(cid))
     return ids
