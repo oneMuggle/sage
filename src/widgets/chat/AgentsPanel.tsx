@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 
 import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
 import { useStore } from '../../shared/lib/store';
+
 import {
   buildCatalogEntries,
   flattenCatalogTree,
