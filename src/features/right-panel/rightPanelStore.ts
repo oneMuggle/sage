@@ -15,7 +15,13 @@ import { create } from 'zustand';
 import { useStore } from '../../shared/lib/store';
 import { useArtifactEventsStore } from '../artifacts/artifactEventsStore';
 
-export type RightPanelTab = 'progress' | 'artifacts' | 'changes' | 'outline' | 'browser';
+export type RightPanelTab =
+  | 'progress'
+  | 'artifacts'
+  | 'changes'
+  | 'outline'
+  | 'browser'
+  | 'ideation';
 
 const TAB_KEY = 'right-panel-tab';
 const OPEN_KEY = 'right-panel-open';
@@ -26,6 +32,7 @@ const VALID_TABS: readonly RightPanelTab[] = [
   'changes',
   'outline',
   'browser',
+  'ideation',
 ];
 
 /**
