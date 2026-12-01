@@ -6,7 +6,7 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Tuple
 
 from backend.data.database import _SQLITE_LOCK, Database
 from backend.research_ideation.models import (
@@ -108,7 +108,7 @@ class IdeationSessionRepository:
                 raise ValueError(f"Ideation session {session.id} not found")
 
     @staticmethod
-    def _serialize_turns(turns: tuple[IdeationTurn, ...]) -> str:
+    def _serialize_turns(turns: Tuple[IdeationTurn, ...]) -> str:
         return json.dumps(
             [
                 {

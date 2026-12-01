@@ -11,7 +11,7 @@ import logging
 import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from backend.core.legacy.llm_client import LLMClient
 from backend.research_ideation.intent_detector import detect_intent
@@ -166,7 +166,7 @@ class ResearchIdeationAgent:
     async def _call_llm(
         self,
         session: IdeationSession,
-        extra_turns: tuple[IdeationTurn, ...] = (),
+        extra_turns: Tuple[IdeationTurn, ...] = (),
     ) -> str:
         remaining = session.max_turns - len(session.turns) - len(extra_turns)
         messages: List[dict] = [
