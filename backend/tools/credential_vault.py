@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP038, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035, UP038 — release/win7 Python 3.8 兼容，保留 typing 注解
 """站点凭据档案（方案 2026-09-13 §2.5 cookie 桥 + Round 5 §2.4 AU1/AU2/AU4）。
 
 CDP 浏览器里导出的 cookie（或用户显式设置的头部凭据）经 SecretBox 静态加密落

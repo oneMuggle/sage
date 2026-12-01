@@ -131,7 +131,7 @@ def build_session_payload(
     payload: Dict[str, Any] = {
         "hook_event_name": event,
         "session_id": session_id,
-        "timestamp": datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — py3.10 不支持 datetime.UTC
+        "timestamp": datetime.now(timezone.utc).isoformat()# noqa: UP017 — py3.10 不支持 datetime.UTC
     }
     if workspace:
         payload["workspace"] = workspace
@@ -162,7 +162,7 @@ def build_error_payload(
         "hook_event_name": "error_occurred",
         "error_type": error_type,
         "error_message": error_message,
-        "timestamp": datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — py3.10 不支持 datetime.UTC
+        "timestamp": datetime.now(timezone.utc).isoformat()# noqa: UP017 — py3.10 不支持 datetime.UTC
     }
     if tool_name:
         payload["tool_name"] = tool_name

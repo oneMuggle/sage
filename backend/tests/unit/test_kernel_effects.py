@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """EffectScope 单测：逆序、级联、异步并发、幂等、异常聚合。"""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """U19 workspace_revert 纯函数单测：hunk 切分 / 补丁重建 / 路径守卫。"""
 
 from __future__ import annotations

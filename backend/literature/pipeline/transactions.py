@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """事务三元组：prepare / record / receipt。
 
 prepare 为阶段写 request；record 把 result 发布为产物、跑校验器、写 receipt，

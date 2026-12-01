@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """C2 (对话阅读体验第二轮): 回答版本仓储 —— 归档 / 列出 / 切换，以及 producer 接线辅助。
 
 关注点: 事件日志投影（模型可见历史）与 messages 表同步、message_count、恢复用新 id、

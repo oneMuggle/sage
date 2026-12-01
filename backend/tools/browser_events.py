@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP038, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035, UP038 — release/win7 Python 3.8 兼容，保留 typing 注解
 """浏览器事件订阅（Round 5 §2.2 SN3：下载跟踪）。
 
 ``browser_cdp`` 的命令通道是"一次调用一条短连接、丢弃事件帧"，结构上收不到

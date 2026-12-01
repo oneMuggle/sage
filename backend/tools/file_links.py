@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP038, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035, UP038 — release/win7 Python 3.8 兼容，保留 typing 注解
 """网页内候选文件链接嗅探（Round 5 §2.2 SN2，``web_fetch mode=files``）。
 
 从 HTML（静态或渲染后）里抽取"可能是文件"的链接并打分，输出可直接喂

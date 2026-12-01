@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """DL2 后台下载任务管理器（Round 21）：ThreadPoolExecutor + 线程安全任务表。
 
 - 任务表进程内存态（重启清零，与 web_metrics 同口径）；完成后结果保留供
@@ -14,7 +14,7 @@ from __future__ import annotations
 import threading
 import uuid
 from concurrent.futures import (
-    Future,  # noqa: F401 — re-export 语义清晰
+    Future# noqa: F401 — re-export 语义清晰
     ThreadPoolExecutor,
 )
 from typing import Any, Dict, Optional

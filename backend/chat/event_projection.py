@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """会话事件日志 → LLM 请求历史投影（DSH 对标 R1，SE1）。
 
 对标 deepseek-harness 的 "Model-visible ⟺ logged"：模型可见历史是

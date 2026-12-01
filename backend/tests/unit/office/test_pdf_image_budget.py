@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """M6c：PDF 内嵌图片提取的**有界性**与**安全性**测试。
 
 覆盖两份复审判 BLOCK 的两个根因：

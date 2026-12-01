@@ -149,7 +149,7 @@ def _format_json(
 ) -> str:
     """JSON 报告(机器可读)。"""
     payload: dict = {
-        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),  # noqa: UP017 — datetime.timezone.utc for Py3.8/3.10 compat
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()# noqa: UP017 — datetime.timezone.utc for Py3.8/3.10 compat
         "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
         "platform": platform.system().lower(),
         "checks": [r.to_dict() for r in results],

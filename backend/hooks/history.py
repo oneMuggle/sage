@@ -72,7 +72,7 @@ def make_record(
         hook_id = command[:64] + ("…" if len(command) > 64 else "")
     return HookExecutionRecord(
         id=str(uuid.uuid4()),
-        occurred_at=datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — py3.10 不支持 datetime.UTC
+        occurred_at=datetime.now(timezone.utc).isoformat()# noqa: UP017 — py3.10 不支持 datetime.UTC
         hook_id=hook_id,
         hook_type=hook_type,
         event=event,

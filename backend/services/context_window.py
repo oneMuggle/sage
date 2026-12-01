@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """上下文窗口解析服务（从 chat_request_policy 抽出，避免 services→api 逆向依赖）。
 
 ``resolve_effective_window`` 原先嵌在 ``backend.api.chat_request_policy`` 中，

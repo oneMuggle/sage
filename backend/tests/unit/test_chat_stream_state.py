@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """chat_stream_state 单测（C2c，DSH 对标 R28）。
 
 interrupt_stream / interrupt_run 的内存注册表行为契约——

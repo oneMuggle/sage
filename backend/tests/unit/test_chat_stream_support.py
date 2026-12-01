@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """chat_stream_support 纯函数直测（T1，DSH 对标 R33）。
 
 R31 迁出的支撑函数此前只有经 producer 的间接覆盖；本文件补齐纯函数

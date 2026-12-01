@@ -101,8 +101,8 @@ class TestDesignProject:
                 template_id="x",
                 brief="x",
                 status="invalid_status",
-                created_at=datetime.now(timezone.utc),  # noqa: UP017
-                updated_at=datetime.now(timezone.utc),  # noqa: UP017
+                created_at=datetime.now(timezone.utc)# noqa: UP017
+                updated_at=datetime.now(timezone.utc)# noqa: UP017
             )
 
 

@@ -76,7 +76,7 @@ class SageUsageTool(BaseTool):
     def execute(
         self,
         scope: str = "global",
-        range: str = "today",  # noqa: A002 —— 与 usage_tracker 公开 API 的命名对齐
+        range: str = "today"# noqa: A002 —— 与 usage_tracker 公开 API 的命名对齐
         session_id: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:

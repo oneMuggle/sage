@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """专家/数字员工 system prompt 分层组装。
 
 优先级（高→低）：

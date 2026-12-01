@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Round 2 单元测试：反爬路由指引（G1）+ UA 现代化（U1）+ TTL 缓存（C1）。"""
 
 from unittest.mock import patch

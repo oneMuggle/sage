@@ -28,7 +28,7 @@ pytestmark = pytest.mark.unit
 def _record(trace_id="t1", url="https://up/v1"):
     return TraceRecord(
         trace_id=trace_id,
-        ts=datetime(2026, 9, 26, 12, 0, 0, tzinfo=timezone.utc),  # noqa: UP017 — py38 兼容
+        ts=datetime(2026, 9, 26, 12, 0, 0, tzinfo=timezone.utc)# noqa: UP017 — py38 兼容
         endpoint="/v1/chat",
         upstream_url=url,
         upstream_method="POST",

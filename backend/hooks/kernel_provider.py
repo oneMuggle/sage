@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """Hook 生命周期收编到插件内核（R79）。
 
 **为什么放在 ``backend/hooks`` 而不是内核里**：内核只负责"挂载 / 依赖 / 服务 / 事件"

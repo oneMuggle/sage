@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """post-execute 段测试（DSH 对标 R7，GT3）。
 
 覆盖 `_post_tool_observe`：tool 消息落历史（capped）、post_tool_use

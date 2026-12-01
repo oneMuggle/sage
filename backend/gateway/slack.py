@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Slack 消息网关（Round 16：BaseGateway 平台适配器之三）
 
 「随身 agent」Slack 通道：Web API ``conversations.history`` 轮询

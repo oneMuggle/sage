@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """活跃聊天流状态注册表（C2c，DSH 对标 R28，自 legacy_routes.py 迁出）。
 
 三张纯内存注册表 + 两个中断纯函数的唯一归属：

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """L8 用量落库 + F5 花费限额 + F6 用户级规则 (批次 C) 后端单元测试。"""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """literature_pipeline 一等工具。
 
 action = create | next | prepare | record | run | validate | status | list
@@ -272,5 +272,5 @@ class LiteraturePipelineTool(BaseTool):
         except OSError:
             return run.created_at
         return datetime.datetime.fromtimestamp(
-            mtime, datetime.timezone.utc,  # noqa: UP017 — py38 兼容
+            mtime, datetime.timezone.utc# noqa: UP017 — py38 兼容
         ).isoformat()

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """perf 预算测试共享夹具（R48）：CI runner 环境容忍系数。
 
 GitHub 共享 runner 性能方差大（CPU 争抢 / 冷缓存），绝对预算断言在

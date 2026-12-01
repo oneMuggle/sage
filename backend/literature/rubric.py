@@ -278,7 +278,7 @@ def review_run(run: LiteratureRun) -> Dict[str, Any]:
     ]
     total = sum(dimension["score"] for dimension in dimensions)
     review: Dict[str, Any] = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — py38 兼容
+        "generated_at": datetime.now(timezone.utc).isoformat()# noqa: UP017 — py38 兼容
         "total_score": total,
         "max_score": MAX_TOTAL_SCORE,
         "band": _band(total),

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Agent API 路由组（C2e，DSH 对标 R30，自 legacy_routes.py 迁出）。
 
 7 个 /agents* 端点（list/get/patch/toggle/create/import-files/export）。

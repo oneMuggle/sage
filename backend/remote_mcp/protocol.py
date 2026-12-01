@@ -218,7 +218,7 @@ class RemoteMcpService:
         session.window_calls += 1
         return session.window_calls > CALLS_PER_SECOND
 
-    def _call_tool(self, workspace: Dict[str, Any], session: Session, req_id: Any,  # noqa: PLR0911
+    def _call_tool(self, workspace: Dict[str, Any], session: Session, req_id: Any# noqa: PLR0911
                    params: Dict[str, Any]) -> Dict[str, Any]:
         name = params.get("name")
         args = params.get("arguments") or {}

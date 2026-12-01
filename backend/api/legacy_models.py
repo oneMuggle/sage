@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """legacy API 请求/响应模型（C1e，DSH 对标 R27，自 legacy_routes.py 迁出）。
 
 13 个 Pydantic DTO（会话 / 聊天 / 消息 / agent / 中断 / steering / learn）

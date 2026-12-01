@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Python 3.8 兼容垫片（win7 LTS 支持用）。
 
 - ``to_thread``：asyncio.to_thread 是 3.9+ 才有的标准库 API；

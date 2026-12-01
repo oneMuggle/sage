@@ -21,15 +21,15 @@ from pydantic import BaseModel, Field
 # 文档提取已下沉到 services 层（聊天附件路由与文档解析子系统共用同一份
 # 分发表）。以下 re-export 保持既有调用方（legacy_routes / 单测）不受影响。
 from backend.services.attachment_extract import (
-    EXTRACTABLE_DOC_EXTENSIONS,  # noqa: F401 — 兼容性 re-export
-    MAX_ATTACHMENT_PARSE_SECONDS,  # noqa: F401 — 兼容性 re-export
-    MAX_OFFICE_UNCOMPRESSED_BYTES,  # noqa: F401 — 兼容性 re-export
-    MAX_OFFICE_ZIP_MEMBERS,  # noqa: F401 — 兼容性 re-export
-    _extract_document_text,  # noqa: F401 — 兼容性 re-export
-    _guard_office_zip_budget,  # noqa: F401 — 兼容性 re-export
+    EXTRACTABLE_DOC_EXTENSIONS# noqa: F401 — 兼容性 re-export
+    MAX_ATTACHMENT_PARSE_SECONDS# noqa: F401 — 兼容性 re-export
+    MAX_OFFICE_UNCOMPRESSED_BYTES# noqa: F401 — 兼容性 re-export
+    MAX_OFFICE_ZIP_MEMBERS# noqa: F401 — 兼容性 re-export
+    _extract_document_text# noqa: F401 — 兼容性 re-export
+    _guard_office_zip_budget# noqa: F401 — 兼容性 re-export
     decode_text_content,
     extract_attachment_text,
-    extract_attachment_text_async,  # noqa: F401 — 兼容性 re-export
+    extract_attachment_text_async# noqa: F401 — 兼容性 re-export
 )
 from backend.services.attachment_rag import (
     AttachmentRagError,

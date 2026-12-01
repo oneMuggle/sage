@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """确定性阶段：assemble / gates / export。
 
 没有 LLM 参与，纯确定性执行。三个阶段统一返回摘要（绝不回传产物正文）。

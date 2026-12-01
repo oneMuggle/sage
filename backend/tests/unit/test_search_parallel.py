@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """web_search 并行聚合单元测试（Round 8 P1）。
 
 默认关闭（串行 fallback 语义不变，由既有用例锁定）；开启后链上前 N 个

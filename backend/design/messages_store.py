@@ -80,7 +80,7 @@ class MessageStore:
             content=content,
             artifact_id=artifact_id,
             artifact_version=artifact_version,
-            created_at=datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            created_at=datetime.now(timezone.utc).isoformat()# noqa: UP017
         )
         with self._lock:
             messages = self.list(project_id)

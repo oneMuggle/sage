@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """/chat/stream 对话阅读体验第二轮：C1 生成统计落库、C2 原位重新生成与版本切换。
 
 harness 与 test_chat_stream_persist.py 相同：patch ``legacy_routes.SageAgent``，

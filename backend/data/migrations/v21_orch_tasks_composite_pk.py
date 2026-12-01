@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """v21：``orch_tasks`` 主键改为复合 ``(run_id, task_id)``，外键同步复合化。
 
 背景（M4.3b 遗留，计划文档 §15）：``orch_tasks`` 原主键是 ``task_id``，

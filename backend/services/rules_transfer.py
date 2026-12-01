@@ -146,7 +146,7 @@ def build_rules_export_envelope(
     return {
         "format": SAGE_RULES_FORMAT,
         "version": SAGE_RULES_VERSION,
-        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # noqa: UP017 — py3.8 compat
+        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")# noqa: UP017 — py3.8 compat
         "project": _project_meta(project),
         "layers": layers,
     }

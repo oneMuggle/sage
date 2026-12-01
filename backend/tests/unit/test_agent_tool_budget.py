@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """L7 run_loop 守卫（每-run 工具调用数上限 + 参数 JSON 解析错误回传）单元测试。"""
 
 from __future__ import annotations

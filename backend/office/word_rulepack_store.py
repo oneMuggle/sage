@@ -169,7 +169,7 @@ def save_rulepack(workspace: Path, pack: WordRulePack) -> WordRulePack:
     record = {
         "version": 1,
         "pack": pack.model_dump(mode="json"),
-        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),  # noqa: UP017 — py38
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")# noqa: UP017 — py38
     }
     text = json.dumps(record, ensure_ascii=False, indent=2)
     if len(text.encode("utf-8")) > _MAX_RULEPACK_BYTES:

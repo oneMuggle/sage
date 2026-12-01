@@ -1,5 +1,5 @@
 # backend/tests/unit/test_literature_pipeline_resilience.py
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """文献流水线损坏容错 — 单元 + 契约测试。"""
 from __future__ import annotations
 

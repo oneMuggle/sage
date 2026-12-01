@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """P3 规则仓库：规则组 / 规则的 SQLite CRUD。"""
 
 from __future__ import annotations

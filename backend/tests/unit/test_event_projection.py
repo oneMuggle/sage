@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """事件投影 parity 测试（DSH 对标 R1，SE1）。
 
 核心契约：**同一会话经 MessageRepository 写入后，

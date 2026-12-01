@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP038, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035, UP038 — release/win7 Python 3.8 兼容，保留 typing 注解
 """AB3 TLS/HTTP2 指纹传输器（Round 27；可选依赖 ``curl_cffi``，main only）。
 
 网络策略校验、重定向编排、AB5 重试、响应缓冲全部仍在 web_tool 的 httpx

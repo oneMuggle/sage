@@ -14,7 +14,7 @@ from backend.services.llm_trace.recorder import TraceRecord
 def _empty_record() -> TraceRecord:
     return TraceRecord(
         trace_id="t-empty",
-        ts=datetime.now(timezone.utc),  # noqa: UP017
+        ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://internal-llm.example/v1/chat/completions",
         upstream_method="POST",
@@ -163,7 +163,7 @@ def test_trace_jsonl_reverse_chronological_order() -> None:
     records = [
         TraceRecord(
             trace_id="t-oldest",
-            ts=datetime(2026, 9, 11, 10, 0, 0, tzinfo=timezone.utc),  # noqa: UP017
+            ts=datetime(2026, 9, 11, 10, 0, 0, tzinfo=timezone.utc)# noqa: UP017
             endpoint="/api/v1/chat/completions",
             upstream_url="https://x/v1/chat/completions",
             upstream_method="POST",
@@ -177,7 +177,7 @@ def test_trace_jsonl_reverse_chronological_order() -> None:
         ),
         TraceRecord(
             trace_id="t-middle",
-            ts=datetime(2026, 9, 11, 11, 0, 0, tzinfo=timezone.utc),  # noqa: UP017
+            ts=datetime(2026, 9, 11, 11, 0, 0, tzinfo=timezone.utc)# noqa: UP017
             endpoint="/api/v1/chat/completions",
             upstream_url="https://x/v1/chat/completions",
             upstream_method="POST",
@@ -191,7 +191,7 @@ def test_trace_jsonl_reverse_chronological_order() -> None:
         ),
         TraceRecord(
             trace_id="t-newest",
-            ts=datetime(2026, 9, 11, 12, 0, 0, tzinfo=timezone.utc),  # noqa: UP017
+            ts=datetime(2026, 9, 11, 12, 0, 0, tzinfo=timezone.utc)# noqa: UP017
             endpoint="/api/v1/chat/completions",
             upstream_url="https://x/v1/chat/completions",
             upstream_method="POST",
@@ -222,7 +222,7 @@ def test_serialize_json_response_body_in_body_text() -> None:
     """JSON 响应体应序列化回字符串出现在 body_text,不应是 null。"""
     rec = TraceRecord(
         trace_id="t-json-resp",
-        ts=datetime.now(timezone.utc),  # noqa: UP017
+        ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://x/v1/chat/completions",
         upstream_method="POST",
@@ -258,7 +258,7 @@ def test_serialize_binary_response_body_as_base64() -> None:
     binary_data = b"\x89PNG\r\n\x1a\n\x00\x00\x00"
     rec = TraceRecord(
         trace_id="t-binary-resp",
-        ts=datetime.now(timezone.utc),  # noqa: UP017
+        ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://x/v1/chat/completions",
         upstream_method="POST",
@@ -291,7 +291,7 @@ def test_extract_error_message_from_json_error_field() -> None:
     """上游 4xx 响应含 {"error":{"message":"..."}} 时,response.error 应提取该消息。"""
     rec = TraceRecord(
         trace_id="t-err",
-        ts=datetime.now(timezone.utc),  # noqa: UP017
+        ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://x/v1/chat/completions",
         upstream_method="POST",
@@ -325,7 +325,7 @@ def test_extract_error_message_redacts_non_string_message() -> None:
     }).encode("utf-8")
     rec = TraceRecord(
         trace_id="t-nested-err",
-        ts=datetime.now(timezone.utc),  # noqa: UP017
+        ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://x/v1/chat/completions",
         upstream_method="POST",
@@ -365,7 +365,7 @@ MAX_RECORD_BYTES = 1 * 1024 * 1024
 def _large_record(body_size: int) -> TraceRecord:
     return TraceRecord(
         trace_id="t-big",
-        ts=datetime.now(timezone.utc),  # noqa: UP017
+        ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://x/v1/chat/completions",
         upstream_method="POST",
@@ -395,7 +395,7 @@ def test_body_truncated_marker_when_exceeds_512kb() -> None:
 def test_record_body_dropped_when_exceeds_1mb() -> None:
     rec = TraceRecord(
         trace_id="t-huge",
-        ts=datetime.now(timezone.utc),  # noqa: UP017
+        ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://x/v1/chat/completions",
         upstream_method="POST",

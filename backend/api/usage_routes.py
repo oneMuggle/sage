@@ -346,7 +346,7 @@ async def get_usage_trend(
 
 @router.get("/export.csv", response_class=PlainTextResponse)
 async def export_usage_csv(
-    range: str = Query("total", pattern="^(today|7d|30d|total)$"),  # noqa: A002
+    range: str = Query("total", pattern="^(today|7d|30d|total)$")# noqa: A002
     session_id: Optional[str] = Query(None),
 ) -> str:
     """L8 PR-C (2026-09-09): 导出 usage_events 为 CSV。

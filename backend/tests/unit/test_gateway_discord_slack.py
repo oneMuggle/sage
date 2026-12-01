@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Discord / Slack 网关适配器测试（Round 16）。
 
 覆盖：双源配置（env 优先 / settings 兜底 / kill-switch）、fetch_updates

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """2026-11-17 记忆详情化 —— 单条记忆编辑端点。
 
 ``PUT /memory/{memory_id}``：更新 content / title / tags / importance。

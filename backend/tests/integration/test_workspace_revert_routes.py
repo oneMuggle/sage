@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """U19 逐文件/逐 hunk 撤销端点集成测试（POST /sessions/{id}/workspace/changes/revert[-hunks]）。
 
 沿用 test_workspace_changes_routes.py 的 fixture 模式（内存 DB + ASGITransport

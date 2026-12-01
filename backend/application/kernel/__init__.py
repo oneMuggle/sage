@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """插件内核（R78 骨架）。
 
 对外只暴露四件东西：

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """D-1 (round5 批次 D): fallback model 降级测试。
 
 主模型可重试类错误（429）重试耗尽后，配了 fallback_model 的 client 应

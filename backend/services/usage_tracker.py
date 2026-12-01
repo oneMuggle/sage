@@ -304,7 +304,7 @@ class UsageTracker:
             completion_tokens=int(completion_tokens),
             estimated_cost_usd=cost,
             # noqa UP017: datetime.UTC 需 py3.11+, timezone.utc 是 py3.8 兼容写法
-            at=datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            at=datetime.now(timezone.utc).isoformat()# noqa: UP017
             cached_tokens=cached,
             cache_read_tokens=read,
             cache_creation_tokens=creation,

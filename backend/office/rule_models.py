@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """P3 规则管理的 pydantic 模型（规则 / 规则组 / 规则包 / 审计结果）。"""
 
 from __future__ import annotations

@@ -26,12 +26,12 @@ from backend.tools.base import BaseTool, ToolResult, ToolSchema
 logger = logging.getLogger(__name__)
 
 
-TodoServiceGetter = Callable[[], Optional[TodoService]]  # noqa: UP045 — Py3.8 compat (UP007/UP035 already disabled)
+TodoServiceGetter = Callable[[], Optional[TodoService]]  # noqa:  — Py3.8 compat (UP007/UP035 already disabled)
 
 NO_SERVICE_ERROR = "待办服务未初始化，无法执行本操作。"
 
 
-def _default_todo_service_getter() -> Optional[TodoService]:  # noqa: UP045 — Py3.8 compat
+def _default_todo_service_getter() -> Optional[TodoService]:  # noqa:  — Py3.8 compat
     """Return no service unless the application composition root injects one.
 
     Tools are wired up via ``register_all_tools(..., todo_service_getter=...)``.
@@ -52,8 +52,8 @@ class _TodoServiceMixin:
     def __init__(
         self,
         *,
-        policy: Optional[ToolPolicy] = None,  # noqa: UP045 — Py3.8 compat
-        todo_service_getter: Optional[TodoServiceGetter] = None,  # noqa: UP045 — Py3.8 compat
+        policy: Optional[ToolPolicy] = None# noqa:  — Py3.8 compat
+        todo_service_getter: Optional[TodoServiceGetter] = None# noqa:  — Py3.8 compat
         **kwargs: Any,
     ) -> None:
         # Forward to BaseTool.__init__ (which accepts policy). Extra kwargs are
@@ -63,7 +63,7 @@ class _TodoServiceMixin:
             todo_service_getter or _default_todo_service_getter
         )
 
-    def _get_service(self) -> Optional[TodoService]:  # noqa: UP045 — Py3.8 compat
+    def _get_service(self) -> Optional[TodoService]:  # noqa:  — Py3.8 compat
         """Resolve the service lazily (per execute call)."""
         return self._todo_service_getter()
 

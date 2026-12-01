@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — Python 3.8 兼容
 """``report`` 工具 —— 子智能体在完成时提交结构化执行报告。
 
 报告字段:

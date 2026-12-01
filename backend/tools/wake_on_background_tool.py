@@ -90,7 +90,7 @@ class WakeOnBackgroundTool(BaseTool):
                 wake = Wake.create(
                     session_id,
                     WakeKind.TIMER,
-                    fire_at=to_utc_iso(datetime.now(timezone.utc)),  # noqa: UP017
+                    fire_at=to_utc_iso(datetime.now(timezone.utc))# noqa: UP017
                     note=note,
                 )
                 store.add_wake(wake)

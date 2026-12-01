@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """会话生命周期装配（C2d，DSH 对标 R29，自 legacy_routes.py 迁出）。
 
 压缩/分叉路径的装配层唯一归属：压缩摘要 LLM 客户端装配、压缩结果落盘、

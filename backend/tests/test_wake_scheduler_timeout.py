@@ -28,7 +28,7 @@ def sample_wake():
         session_id="session-abc",
         kind=WakeKind.TIMER,
         state=WakeState.DUE,  # Ready to be consumed
-        fire_at=to_utc_iso(datetime.now(timezone.utc) - timedelta(minutes=1)),  # noqa: UP017 — py3.8 无 datetime.UTC
+        fire_at=to_utc_iso(datetime.now(timezone.utc) - timedelta(minutes=1))# noqa: UP017 — py3.8 无 datetime.UTC
         note="test",
     )
 
@@ -137,7 +137,7 @@ async def test_wake_scheduler_multiple_wakes(mock_store, sample_wake):
         session_id="session-def",
         kind=WakeKind.TIMER,
         state=WakeState.DUE,
-        fire_at=to_utc_iso(datetime.now(timezone.utc) - timedelta(minutes=1)),  # noqa: UP017 — py3.8 无 datetime.UTC
+        fire_at=to_utc_iso(datetime.now(timezone.utc) - timedelta(minutes=1))# noqa: UP017 — py3.8 无 datetime.UTC
         note="test2",
     )
     mock_store.get_due_wakes.return_value = [wake1, wake2]

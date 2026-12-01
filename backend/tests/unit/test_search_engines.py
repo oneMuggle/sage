@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """web_search 多引擎链单元测试（方案 2026-09-13 批次 1）。
 
 覆盖：Bing/DDG HTML 解析（含跳转 URL 还原）、Tavily/智谱 API 引擎、

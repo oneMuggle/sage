@@ -82,8 +82,8 @@ def mock_design_studio(tmp_path):
         template_id="test-template",
         brief="Test brief",
         status="draft",
-        created_at=datetime.now(timezone.utc),  # noqa: UP017
-        updated_at=datetime.now(timezone.utc),  # noqa: UP017
+        created_at=datetime.now(timezone.utc)# noqa: UP017
+        updated_at=datetime.now(timezone.utc)# noqa: UP017
     )
     mock_repo.create_project.return_value = mock_project
     mock_repo.get_project.return_value = mock_project
@@ -101,7 +101,7 @@ def mock_design_studio(tmp_path):
         kind="html",
         export_formats=["html"],
         source_prompt="Test prompt",
-        created_at=datetime.now(timezone.utc),  # noqa: UP017
+        created_at=datetime.now(timezone.utc)# noqa: UP017
     )
     mock_repo.get_latest_artifact.return_value = mock_artifact
 
@@ -327,7 +327,7 @@ def test_design_embed_chart_execute(mock_design_studio, monkeypatch):
         kind="html",
         export_formats=["html"],
         source_prompt="Test prompt",
-        created_at=datetime.now(timezone.utc),  # noqa: UP017
+        created_at=datetime.now(timezone.utc)# noqa: UP017
     )
     mock_design_studio.add_artifact = MagicMock(return_value=new_artifact)
 

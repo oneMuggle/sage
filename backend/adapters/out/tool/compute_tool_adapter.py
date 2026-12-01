@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional
 from sage_core import ComputeRequest, ComputeResult, ToolResult, ToolSpec
 from sage_core.repositories import (
     ComputePort,
-    ToolPort,  # noqa: F401  (structural typing target)
+    ToolPort# noqa: F401  (structural typing target)
 )
 
 from backend.domain.tool_policy import ToolPolicy

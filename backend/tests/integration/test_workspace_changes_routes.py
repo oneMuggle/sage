@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """U1 变更面板数据源（GET /sessions/{id}/workspace/changes[/diff]）集成测试。
 
 沿用 test_workspace_routes.py 的 fixture 模式（内存 DB + ASGITransport），

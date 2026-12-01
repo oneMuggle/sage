@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """B2 声明式并行调度测试（DSH 对标 R3）。
 
 覆盖：_plan_execution_groups 分组语义（全池 / write 屏障切分 /

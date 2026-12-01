@@ -225,7 +225,7 @@ def _memory_search(ctx: Any, args: Dict[str, Any]) -> Dict[str, Any]:
             "results": json.loads(json.dumps(results, ensure_ascii=False, default=str))}
 
 
-def build_tools(RemoteTool: Any, _schema: Callable[..., Dict[str, Any]],  # noqa: N803
+def build_tools(RemoteTool: Any, _schema: Callable[..., Dict[str, Any]]# noqa: N803
                 _PATH: Dict[str, Any]) -> List[Any]:  # noqa: N803
     """由 tools.py 注入 RemoteTool/_schema，避免循环导入。"""
     return [

@@ -61,7 +61,7 @@ class JournalLLMAdapter:
         *,
         system_prompt: str,
         user_prompt: str,
-        output_schema: Any = None,  # noqa: ARG002 — API 契约保留字段
+        output_schema: Any = None# noqa: ARG002 — API 契约保留字段
         **kwargs: Any,
     ) -> Any:
         """生成论文内容。

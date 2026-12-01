@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """录制 → 回放 → 事件日志 → 投影 全链路确定性测试（DSH 对标 R12，B3b）。
 
 把 R8（录制/回放）与 SE1/SE2（事件日志 + 投影 + 读取切换）串联：

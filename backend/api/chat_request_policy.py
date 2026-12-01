@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """聊天请求窗口策略（C2b，DSH 对标 R26）。
 
 ``_resolve_effective_window`` / ``_check_request_within_window`` 此前在

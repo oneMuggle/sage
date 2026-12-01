@@ -258,7 +258,7 @@ async def test_tick_skips_future_timer_wakes():
         Wake.create(
             "s",
             WakeKind.TIMER,
-            fire_at=to_utc_iso(datetime.now(timezone.utc) + timedelta(hours=1)),  # noqa: UP017
+            fire_at=to_utc_iso(datetime.now(timezone.utc) + timedelta(hours=1))# noqa: UP017
         )
     )
     resumer = RecordingResumer()

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """插件内核契约（纯领域模型，无 I/O）。
 
 本模块只定义**数据与规则**，不含任何运行时行为，供 ``backend.ports.plugin``

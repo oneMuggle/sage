@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """会话历史 → LLM 请求消息（对标增强第二轮 L1，docs/plans/2026-09-06-parity-round2）。
 
 此前 legacy ``/chat/stream`` producer 每次只组装 ``[system, attachments?, user]``

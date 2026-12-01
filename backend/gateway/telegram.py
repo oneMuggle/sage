@@ -20,8 +20,8 @@ from typing import Any, Dict, List, Optional
 
 from backend.gateway.base import (
     BaseGateway,
-    GatewayStats,  # noqa: F401 — 兼容旧导入
-    history_budget as _history_budget,  # noqa: F401 — 兼容旧导入
+    GatewayStats# noqa: F401 — 兼容旧导入
+    history_budget as _history_budget# noqa: F401 — 兼容旧导入
 )
 
 logger = logging.getLogger(__name__)

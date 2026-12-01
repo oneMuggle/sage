@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """浏览器一次性目录生命周期单元测试（2026-09-18 %TEMP% 泄漏修复）。
 
 覆盖：一次性目录落数据根而非 %TEMP%、启动清扫按 mtime 判龄、

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """literature_pipeline 一等工具的行为测试（T9）。
 
 覆盖：create/next/status/list 的正常路径、workspace 缺省、越界 run_id、

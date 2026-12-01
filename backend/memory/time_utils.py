@@ -12,7 +12,7 @@
   既有契约，保持不变）。
 """
 
-# ruff: noqa: UP045 — release/win7 需保持 Python 3.8 可解析的类型注解
+
 
 from __future__ import annotations
 

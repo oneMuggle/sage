@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """插件内核端口（Protocol 契约）。
 
 应用层只依赖这里的抽象，具体实现由 ``backend.application.kernel`` 提供，

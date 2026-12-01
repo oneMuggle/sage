@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """Fiber / PluginHost 单测：状态机、依赖驱动、级联卸载、副作用回收。"""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """分发前门控链测试（DSH 对标 R5，GT1）。
 
 覆盖 `_pre_dispatch_gate`：白名单拒绝（含 enforcer 仍被调用的顺序保持）、

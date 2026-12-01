@@ -43,7 +43,7 @@ def test_research_project_creation():
         output_type=OutputType.PAPER,
         current_phase=ResearchPhase.TOPIC_SELECTION,
         workspace_id=None,
-        phases=tuple(),  # noqa: C408 — 与 brief 逐字用例保持一致（空 tuple 断言）
+        phases=tuple()# noqa: C408 — 与 brief 逐字用例保持一致（空 tuple 断言）
     )
     assert project.id == project_id
     assert project.title == "测试研究项目"
@@ -58,7 +58,7 @@ def test_phase_record_creation():
         status=PhaseStatus.ACTIVE,
         entered_at=now,
         completed_at=None,
-        artifacts=tuple(),  # noqa: C408 — 与 brief 逐字用例保持一致（空 tuple）
+        artifacts=tuple()# noqa: C408 — 与 brief 逐字用例保持一致（空 tuple）
     )
     assert record.phase == ResearchPhase.TOPIC_SELECTION
     assert record.status == PhaseStatus.ACTIVE

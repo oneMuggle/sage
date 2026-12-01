@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """聊天流支撑函数（C2f，DSH 对标 R31，自 legacy_routes.py 迁出）。
 
 producer 与聊天路由共用的纯支撑逻辑唯一归属：orch run 终态闭环、

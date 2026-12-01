@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """从 preferences KV 加载搜索配置（引擎链顺序 + 可选 API 引擎的 key）。
 
 存储位置是 ``preferences`` 表的 ``search_config`` key（JSON 字符串），与

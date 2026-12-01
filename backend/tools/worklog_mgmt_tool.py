@@ -27,12 +27,12 @@ from backend.tools.base import BaseTool, ToolResult, ToolSchema
 logger = logging.getLogger(__name__)
 
 
-WorklogServiceGetter = Callable[[], Optional[WorklogService]]  # noqa: UP045 — Py3.8 compat (UP007/UP035 already disabled)
+WorklogServiceGetter = Callable[[], Optional[WorklogService]]  # noqa:  — Py3.8 compat (UP007/UP035 already disabled)
 
 NO_SERVICE_ERROR = "工作日志服务未初始化，无法执行本操作。"
 
 
-def _default_worklog_service_getter() -> Optional[WorklogService]:  # noqa: UP045 — Py3.8 compat
+def _default_worklog_service_getter() -> Optional[WorklogService]:  # noqa:  — Py3.8 compat
     """Return no service unless the application composition root injects one.
 
     Mirrors ``todo_mgmt_tool._default_todo_service_getter``: tools are wired
@@ -54,8 +54,8 @@ class _WorklogServiceMixin:
     def __init__(
         self,
         *,
-        policy: Optional[ToolPolicy] = None,  # noqa: UP045 — Py3.8 compat
-        worklog_service_getter: Optional[WorklogServiceGetter] = None,  # noqa: UP045 — Py3.8 compat
+        policy: Optional[ToolPolicy] = None# noqa:  — Py3.8 compat
+        worklog_service_getter: Optional[WorklogServiceGetter] = None# noqa:  — Py3.8 compat
         **kwargs: Any,
     ) -> None:
         # Forward to BaseTool.__init__ (which accepts policy). Extra kwargs are
@@ -65,7 +65,7 @@ class _WorklogServiceMixin:
             worklog_service_getter or _default_worklog_service_getter
         )
 
-    def _get_service(self) -> Optional[WorklogService]:  # noqa: UP045 — Py3.8 compat
+    def _get_service(self) -> Optional[WorklogService]:  # noqa:  — Py3.8 compat
         """Resolve the service lazily (per execute call)."""
         return self._worklog_service_getter()
 

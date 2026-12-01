@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """``llm_client._retry_settings()`` 行为测试。
 
 2026-11-03 回归点（用户报告「设置页设了参数但分析说未设置」）：

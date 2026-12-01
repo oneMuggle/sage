@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """Deterministic conflict pre-filter for the Office rules workspace (P3).
 
 Rules can only collide when they share the same ``scope`` and ``check_mode``.

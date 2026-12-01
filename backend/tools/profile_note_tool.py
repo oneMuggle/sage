@@ -109,7 +109,7 @@ class ProfileRecordNoteTool(BaseTool):
             "workaround": str(workaround or "").strip(),
             "severity": str(severity or "").strip(),
             "applies_to": [str(item) for item in (applies_to or [])],
-            "learned_at": datetime.now(timezone.utc).date().isoformat(),  # noqa: UP017 — py38
+            "learned_at": datetime.now(timezone.utc).date().isoformat()# noqa: UP017 — py38
             "verified_at": "",
             "source_run": str(source_run or "").strip(),
         }

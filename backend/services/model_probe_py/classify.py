@@ -40,7 +40,7 @@ def collectModelFields(  # noqa: N802
     path: str = "$",
     out: Optional[List[Dict]] = None,
     depth: int = 0,
-    maxDepth: int = 12,  # noqa: N803
+    maxDepth: int = 12# noqa: N803
 ) -> List[Dict]:
     """Recursively traverse JSON, collect all string values for model-key fields."""
     if out is None:

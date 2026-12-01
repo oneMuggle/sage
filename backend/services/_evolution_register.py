@@ -113,7 +113,7 @@ def _parse_yaml_overrides(
 
 
 def _register_evolution_tasks(
-    scheduler_service: "SchedulerService",  # type: ignore[name-defined]  # noqa: F821
+    scheduler_service: "SchedulerService"# type: ignore[name-defined]  # noqa: F821
     config_path: Optional[Path] = None,
 ) -> Dict[str, str]:
     """注册全部 evolution 任务到 scheduler_service。返回 name → cron 映射。

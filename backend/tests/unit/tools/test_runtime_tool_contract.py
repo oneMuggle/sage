@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """runtime 三工具的输出契约测试。
 
 ``runtime_probe`` / ``project_diagnose`` / ``runtime_exec`` 同时设置两个字段：

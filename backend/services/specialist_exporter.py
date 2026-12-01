@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """专家包导出服务（M1-D / M4-T1，spec §8.3）。
 
 将专家数据打包为 ``.sage`` zip 格式（实际 MIME 为 ``application/zip``，

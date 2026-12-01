@@ -60,7 +60,7 @@ def _row_to_constraint(row) -> ProjectConstraint:  # noqa: ANN001 — sqlite3.Ro
         trigger_pattern=row["trigger_pattern"],
         priority=row["priority"],
         enabled=bool(row["enabled"]),
-        source=row["source"] if "source" in row.keys() else "user",  # noqa: SIM118
+        source=row["source"] if "source" in row.keys() else "user"# noqa: SIM118
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

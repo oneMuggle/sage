@@ -54,7 +54,7 @@ def _build_manifest(
             "trace_count": trace_count,
             "include_prompts": include_prompts,
             "include_hostname": include_hostname,
-            "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),  # noqa: UP017
+            "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")# noqa: UP017
         },
         ensure_ascii=False,
     ).encode("utf-8")

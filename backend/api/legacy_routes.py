@@ -321,7 +321,7 @@ from backend.api.chat_session_lifecycle import (  # noqa: F401 — 再导出面
 # C2e (DSH 对标 R30): Agent API 迁出至 legacy_agent_routes.py
 # （纯物理拆分，路径/行为零变更；与 C1a/b/c/d 同款 include 模式）。
 from backend.api.legacy_agent_routes import (  # noqa: F401 — 经 include 挂载
-    _VALID_AGENT_ROLES,  # noqa: F401 — 再导出（测试经 legacy_routes 导入）
+    _VALID_AGENT_ROLES# noqa: F401 — 再导出（测试经 legacy_routes 导入）
     router as legacy_agent_routes_router,
 )
 
@@ -362,7 +362,7 @@ router.include_router(global_rules_routes_router)
 # C2g (DSH 对标 R32): 非流式聊天/attach/interrupt/steer/进化/learn 端点迁出至
 # legacy_chat_routes.py（纯物理拆分，路径/行为零变更；include 模式同前）。
 from backend.api.legacy_chat_routes import (  # noqa: F401 — include 挂载 + 再导出面
-    get_active_chat_stream,  # noqa: F401 — 测试经 legacy_routes 导入
+    get_active_chat_stream# noqa: F401 — 测试经 legacy_routes 导入
     router as legacy_chat_routes_router,
 )
 

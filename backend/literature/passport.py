@@ -158,7 +158,7 @@ def export_passport(
 
     manifest: Dict[str, Any] = {
         "schema_version": PASSPORT_SCHEMA_VERSION,
-        "generated_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — py38 兼容
+        "generated_at": datetime.now(timezone.utc).isoformat()# noqa: UP017 — py38 兼容
         "run_id": run.run_id,
         "topic": run.topic,
         "site_id": run.site_id,

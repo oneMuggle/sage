@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """重试退避期间 heartbeat 事件发射单元测试。
 
 2026-10-26: 后端在 LLM 重试退避等待期间每 5s 发一次 heartbeat 事件,

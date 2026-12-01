@@ -1,5 +1,5 @@
 # backend/tests/unit/test_literature_pipeline_kernel.py
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """文献流水线内核 — 单元 + 契约测试（分阶段追加）。"""
 from __future__ import annotations
 

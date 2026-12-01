@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """R79 单测：hook 生命周期收编 + 旧/内核双路径对照。
 
 对照测试是本轮的验收门：同一组 ``HookConfig`` 在两套派发路径下必须产生

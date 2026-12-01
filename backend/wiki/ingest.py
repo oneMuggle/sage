@@ -662,7 +662,7 @@ def _store_page_vectors(
         vector_store = open_vector_store(project_root, dim)
         vector_store.upsert_chunks(
             wiki_page_path,
-            [(idx, chunk, vec) for idx, (chunk, vec) in enumerate(zip(chunks, vectors))],  # noqa: B905 — strict keyword is unavailable on Python 3.8
+            [(idx, chunk, vec) for idx, (chunk, vec) in enumerate(zip(chunks, vectors))]# noqa: B905 — strict keyword is unavailable on Python 3.8
         )
     except Exception as exc:  # 写库失败同样不阻断导入
         logger.warning(

@@ -119,19 +119,18 @@ def _row_to_project(row) -> Project:  # noqa: ANN001 — sqlite3.Row
         last_opened_at=row["last_opened_at"],
         allowed_paths=allowed_paths,
         # M3: 新列可能不存在（旧 schema）或为 NULL（旧行）
-        description=row["description"] if "description" in row.keys() else None,  # noqa: SIM118,
-        instructions=row["instructions"] if "instructions" in row.keys() else None,  # noqa: SIM118
+        description=row["description"] if "description" in row.keys() else None# noqa: SIM118        instructions=row["instructions"] if "instructions" in row.keys() else None# noqa: SIM118
         # Project type classification (2026-09-24): 新列可能不存在（旧 schema）
-        project_type=row["project_type"] if "project_type" in row.keys() else None,  # noqa: SIM118
-        project_stage=row["project_stage"] if "project_stage" in row.keys() else None,  # noqa: SIM118
-        vcs_mode=row["vcs_mode"] if "vcs_mode" in row.keys() and row["vcs_mode"] else "builtin",  # noqa: SIM118
-        detected_type=row["detected_type"] if "detected_type" in row.keys() else None,  # noqa: SIM118
-        project_sub_type=row["project_sub_type"] if "project_sub_type" in row.keys() else None,  # noqa: SIM118
-        bootstrap_state=row["bootstrap_state"] if "bootstrap_state" in row.keys() else None,  # noqa: SIM118
-        playbook_state=row["playbook_state"] if "playbook_state" in row.keys() else None,  # noqa: SIM118
-        parent_id=row["parent_id"] if "parent_id" in row.keys() else None,  # noqa: SIM118
-        discovery_source=row["discovery_source"] if "discovery_source" in row.keys() else None,  # noqa: SIM118
-        status=row["status"] if "status" in row.keys() and row["status"] else "active",  # noqa: SIM118
+        project_type=row["project_type"] if "project_type" in row.keys() else None# noqa: SIM118
+        project_stage=row["project_stage"] if "project_stage" in row.keys() else None# noqa: SIM118
+        vcs_mode=row["vcs_mode"] if "vcs_mode" in row.keys() and row["vcs_mode"] else "builtin"# noqa: SIM118
+        detected_type=row["detected_type"] if "detected_type" in row.keys() else None# noqa: SIM118
+        project_sub_type=row["project_sub_type"] if "project_sub_type" in row.keys() else None# noqa: SIM118
+        bootstrap_state=row["bootstrap_state"] if "bootstrap_state" in row.keys() else None# noqa: SIM118
+        playbook_state=row["playbook_state"] if "playbook_state" in row.keys() else None# noqa: SIM118
+        parent_id=row["parent_id"] if "parent_id" in row.keys() else None# noqa: SIM118
+        discovery_source=row["discovery_source"] if "discovery_source" in row.keys() else None# noqa: SIM118
+        status=row["status"] if "status" in row.keys() and row["status"] else "active"# noqa: SIM118
     )
 
 

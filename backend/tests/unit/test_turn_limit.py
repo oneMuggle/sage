@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Task 7: ``context_turn_limit`` setting → build_request_messages 流水线接入测试。
 
 验证 ``build_request_messages`` 接受 ``turn_limit`` 参数并按 user 轮数截断历史。

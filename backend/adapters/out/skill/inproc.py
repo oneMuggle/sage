@@ -155,7 +155,7 @@ class InprocSkillAdapter:
                 allowed_roots=list(skill_dirs),
             )
             from backend.skills import (
-                register_skill_md_skills,  # noqa: F401  (kept for other callers)
+                register_skill_md_skills# noqa: F401  (kept for other callers)
             )
 
             # Build registration dirs = user roots + shipped fallback (dedup by resolved path).

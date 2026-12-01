@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """LLM 流录制 / 回放测试（DSH 对标 R8，B3）。
 
 覆盖：录制 tee（原事件透传 + NDJSON 落盘）、回放按序还原（含

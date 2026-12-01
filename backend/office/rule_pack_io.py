@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """Rule pack export/import for the Office rules workspace (P3).
 
 Export snapshots selected groups (with their rules) into a transportable
@@ -42,7 +42,7 @@ def build_rule_pack(
         name=name,
         version=version,
         groups=groups,
-        exported_at=datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — timezone.utc is py38-safe
+        exported_at=datetime.now(timezone.utc).isoformat()# noqa: UP017 — timezone.utc is py38-safe
         exported_by=exported_by,
     )
 

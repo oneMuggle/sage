@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """settings / preferences 路由组（C1d，DSH 对标 R25，自 legacy_routes.py 迁出）。
 
 - ``GET/PUT /settings``：应用设置读写（camelCase 翻译 + 白名单校验 + 脱敏）

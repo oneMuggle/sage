@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """D1b：R9/R2 代码路径的性能预算（迁移应用 + 存量回填 + 事件追加）。
 
 延续 R10 的方法论（按用户路径、合成负载、预算写死常量 ×10 余量），

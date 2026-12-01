@@ -172,7 +172,7 @@ async def test_full_m1_workflow(repo, topic_service, mock_llm):
         phase=ResearchPhase.TOPIC_SELECTION,
         status=PhaseStatus.COMPLETED,
         entered_at=project.created_at,
-        completed_at=datetime.now(timezone.utc),  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+        completed_at=datetime.now(timezone.utc)# noqa: UP017 — datetime.UTC 仅 Py3.11+
         artifacts=("feasibility_report.md",),
     )
     repo.update_phase(project_id, ts_record)

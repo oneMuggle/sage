@@ -61,8 +61,8 @@ def test_classify_probe_defaults_to_unknown() -> None:
 def test_probe_backend_uses_classification() -> None:
     status, reason = probe_backend(
         "https://demo.example/dbItem/1",
-        lambda url: "检索结果",  # noqa: ARG005
-        lambda url: "代理访问失败",  # noqa: ARG005
+        lambda url: "检索结果"# noqa: ARG005
+        lambda url: "代理访问失败"# noqa: ARG005
     )
     assert status == "unavailable"
     assert reason
@@ -72,8 +72,8 @@ def test_probe_backend_blocked_is_never_auto_retried() -> None:
     """blocked 状态必须带原因，便于提示用户人工介入。"""
     status, reason = probe_backend(
         "https://demo.example/dbItem/2",
-        lambda url: "安全验证",  # noqa: ARG005
-        lambda url: "请完成验证码",  # noqa: ARG005
+        lambda url: "安全验证"# noqa: ARG005
+        lambda url: "请完成验证码"# noqa: ARG005
     )
     assert status == "blocked"
     assert reason

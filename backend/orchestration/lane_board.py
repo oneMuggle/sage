@@ -77,7 +77,7 @@ class LaneFreshness:
         lane_id: str,
         age_ms: Optional[int],
         last_heartbeat_at: Optional[int] = None,
-        now_ms: Optional[int] = None,  # noqa: ARG003 — kept for API symmetry
+        now_ms: Optional[int] = None# noqa: ARG003 — kept for API symmetry
     ) -> LaneFreshness:
         """Compute freshness from an explicit age in ms (or None = no heartbeat)."""
         if age_ms is None:

@@ -785,7 +785,7 @@ async def proxy_to_llm(path: str, request: Request) -> Response:
                     # still recording the failed upstream call before it propagates.
                     _safe_record_trace(TraceRecord(
                         trace_id=_trace_id,
-                        ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+                        ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
                         endpoint=_trace_endpoint,
                         upstream_url=upstream_url,
                         upstream_method=_trace_method,
@@ -801,7 +801,7 @@ async def proxy_to_llm(path: str, request: Request) -> Response:
                     raise
                 _safe_record_trace(TraceRecord(
                     trace_id=_trace_id,
-                    ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+                    ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
                     endpoint=_trace_endpoint,
                     upstream_url=upstream_url,
                     upstream_method=_trace_method,
@@ -898,7 +898,7 @@ async def proxy_to_llm(path: str, request: Request) -> Response:
     # 这里只覆盖成功调用(2xx);调用方拿到的 response body 字节与未改前完全一致。
     _safe_record_trace(TraceRecord(
         trace_id=_trace_id,
-        ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+        ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
         endpoint=_trace_endpoint,
         upstream_url=upstream_url,
         upstream_method=_trace_method,
@@ -1059,7 +1059,7 @@ async def _proxy_streaming(
             except ValueError as exc:
                 _safe_record_trace(TraceRecord(
                     trace_id=trace_id,
-                    ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+                    ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
                     endpoint=trace_endpoint,
                     upstream_url=upstream_url,
                     upstream_method=method,
@@ -1084,7 +1084,7 @@ async def _proxy_streaming(
             else:
                 _safe_record_trace(TraceRecord(
                     trace_id=trace_id,
-                    ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+                    ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
                     endpoint=trace_endpoint,
                     upstream_url=upstream_url,
                     upstream_method=method,
@@ -1188,7 +1188,7 @@ async def _proxy_streaming(
                 if trace_id:
                     _safe_record_trace(TraceRecord(
                         trace_id=trace_id,
-                        ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+                        ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
                         endpoint=trace_endpoint,
                         upstream_url=upstream_url,
                         upstream_method=method,

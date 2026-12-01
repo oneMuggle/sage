@@ -269,7 +269,7 @@ async def create_project(req: CreateProjectRequest) -> ProjectInfo:
         id=project_id,
         name=req.name,
         path=str(project_path),
-        created_at=datetime.now(tz=timezone.utc).isoformat(),  # noqa: DTZ011, UP017
+        created_at=datetime.now(tz=timezone.utc).isoformat()# noqa: DTZ011, UP017
         has_content=False,
     )
 
@@ -319,7 +319,7 @@ async def open_project(req: OpenProjectRequest) -> ProjectInfo:
         id=project_id,
         name=project_path.name,
         path=str(project_path),
-        created_at=datetime.now(tz=timezone.utc).isoformat(),  # noqa: DTZ011, UP017
+        created_at=datetime.now(tz=timezone.utc).isoformat()# noqa: DTZ011, UP017
         has_content=has_content,
     )
 
@@ -362,7 +362,7 @@ async def list_projects(base_path: str = "") -> List[ProjectInfo]:
                 id=project_id,
                 name=item.name,
                 path=str(item),
-                created_at=datetime.now(tz=timezone.utc).isoformat(),  # noqa: DTZ011, UP017
+                created_at=datetime.now(tz=timezone.utc).isoformat()# noqa: DTZ011, UP017
                 has_content=has_content,
             )
         )

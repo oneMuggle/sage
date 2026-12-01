@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """Rule execution engine for the Office rules workspace (P3).
 
 Independent of ``word_audit`` (which consumes ``WordRulePack``). Blocks come

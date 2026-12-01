@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """StreamEventSink 单测（C2a，DSH 对标 R24）。
 
 覆盖原内联闭包的行为契约：会话过滤、队列满静默降级、

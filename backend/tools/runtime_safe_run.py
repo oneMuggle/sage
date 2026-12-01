@@ -79,8 +79,8 @@ def safe_run(
             cwd=str(cwd) if cwd else None,
             env=sanitized_env,
             stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
-            stdout=open(stdout_path, "wb"),  # noqa: SIM115
-            stderr=open(stderr_path, "wb"),  # noqa: SIM115
+            stdout=open(stdout_path, "wb")# noqa: SIM115
+            stderr=open(stderr_path, "wb")# noqa: SIM115
             start_new_session=True,
             shell=False,
         )

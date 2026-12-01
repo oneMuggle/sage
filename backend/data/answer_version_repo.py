@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """回答版本仓储（对话阅读体验第二轮 C2，docs/mcp-chat-reading-nav-optimization.md §10.6）。
 
 会话最后一轮「重新生成」时，旧回答整轮（锚点 user 消息之后的全部消息行）归档到

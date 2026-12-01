@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Windows 工具链环境快照（PR1：环境事实前置可见）。
 
 背景：win7 机器上 PowerShell 常为 2.0（不支持 PS 5.0+ 参数），系统

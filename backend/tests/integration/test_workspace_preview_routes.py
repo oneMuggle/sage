@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """工作区文件预览 / 批量解析端点集成测试。
 
 覆盖 ``GET /sessions/{id}/workspace/preview`` 与 ``POST /sessions/{id}/workspace/resolve``：

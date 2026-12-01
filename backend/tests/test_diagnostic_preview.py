@@ -23,7 +23,7 @@ def client():
 def _record_with_url(url: str, ts_offset_sec: int = 0) -> TraceRecord:
     return TraceRecord(
         trace_id=f"t-{url}-{ts_offset_sec}",
-        ts=datetime.now(timezone.utc) + timedelta(seconds=ts_offset_sec),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+        ts=datetime.now(timezone.utc) + timedelta(seconds=ts_offset_sec)# noqa: UP017 — py38: datetime.UTC is 3.11+
         endpoint="/api/v1/chat/completions",
         upstream_url=url,
         upstream_method="POST",

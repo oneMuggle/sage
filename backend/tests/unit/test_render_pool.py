@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """渲染实例池测试（R24 多槽 LRU / R42 自动扩槽）。
 
 从 test_web_render.py 拆出（架构 800 行门禁）：只保留实例池相关用例。

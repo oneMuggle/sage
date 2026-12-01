@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """D1c：性能预算扩展——压缩遍历 / 事件投影大规模 / 回填幂等 / 迁移空转。
 
 延续 R10（D1a）与 R13（D1b）方法论，覆盖剩余核心路径：

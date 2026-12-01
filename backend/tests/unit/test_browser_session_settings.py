@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """浏览器会话配置 / LRU 回收 / 命名单元测试（2026-11-20 浏览器多账号优化）。
 
 覆盖：

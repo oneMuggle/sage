@@ -236,7 +236,7 @@ def build_export_envelope(
     return {
         "format": "sage.playbook",
         "schema_version": normalized["schema_version"],
-        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),  # noqa: UP017 — py3.8 compat
+        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")# noqa: UP017 — py3.8 compat
         "exporter": {"app": "Sage", "version": str(app_version)},
         "playbook": normalized,
         "scaffold": scaffold,

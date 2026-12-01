@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """环境上下文 / 技能清单注入（对标增强第二轮批次 B L5）。
 
 主流编码代理（Claude Code `<env>` 块、Qoder Context Engine）都会在 system

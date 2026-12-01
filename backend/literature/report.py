@@ -82,7 +82,7 @@ def build_verification_report(run: LiteratureRun) -> Dict[str, Any]:
     metadata = read_json(run.run_dir / "metadata_verification.json", default={}) or {}
     ledger = load_ledger(run)
     report = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — py38 兼容
+        "generated_at": datetime.now(timezone.utc).isoformat()# noqa: UP017 — py38 兼容
         "summary": summary,
         "groups": groups,
         "metadata": metadata,

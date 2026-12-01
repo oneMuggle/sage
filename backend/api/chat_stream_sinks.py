@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """活跃聊天流事件汇（C2a，DSH 对标 R24）。
 
 ``legacy_routes.chat_stream_create`` 此前内联定义四个事件推送闭包

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """浏览器持久 profile + 下载黑洞修复单元测试（方案 2026-09-13 批次 3）。
 
 覆盖：持久 profile 终止保留 / 临时目录照删、profile 目录解析、

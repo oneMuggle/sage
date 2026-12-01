@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """B-2 (round5 批次 B): 发送前自动快照单元测试。
 
 _auto_checkpoint_if_enabled 的分支：缺省/"1"+绑定→快照 id；显式 "0"→None；

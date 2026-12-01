@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 # ruff: noqa: UP006, UP007, UP035 — pydantic v1 + Python 3.8 兼容：
 # pydantic v1 resolve_annotations 用 eval() 处理 forward refs，
 # eval 在 Python 3.8 上无法解析 PEP 585 (List[X]) 和 PEP 604 (X | Y)，
@@ -639,7 +639,7 @@ class LegacyPreferenceItem(BaseModel):
 # ==================== M3/M4: 技能存储与导出 ====================
 # 抽离到独立模块，避免本文件越过 800 行架构上限。
 from backend.api.skill_storage_export_routes import (
-    router as _skill_storage_export_router,  # noqa: E402
+    router as _skill_storage_export_router# noqa: E402
 )
 
 router.include_router(_skill_storage_export_router)

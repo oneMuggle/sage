@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """渲染深度单元测试（方案 2026-09-13 批次 5：R1 links/tables + R2 wait_for + R3 懒加载）。"""
 
 import json

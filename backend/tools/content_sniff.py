@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """内容嗅探 —— 按魔数 / Content-Type / 文件名判定响应体类型（Round 5 B1：DL3 / SN1）。
 
 两个消费方：

@@ -32,7 +32,7 @@ def _reset_singleton():
 def _make_record(idx: int = 0) -> TraceRecord:
     return TraceRecord(
         trace_id=f"t-{idx}",
-        ts=datetime.now(timezone.utc),  # noqa: UP017 (datetime.UTC is Py3.11+)
+        ts=datetime.now(timezone.utc)# noqa: UP017 (datetime.UTC is Py3.11+)
         endpoint="/api/v1/chat/completions",
         upstream_url="https://internal-llm.example/v1/chat/completions",
         upstream_method="POST",
@@ -104,7 +104,7 @@ def test_count_returns_zero_when_empty():
 
 def test_append_redacts_request_body_secrets_before_storage():
     LlmTraceRecorder.append(TraceRecord(
-        trace_id="r-1", ts=datetime.now(timezone.utc),  # noqa: UP017
+        trace_id="r-1", ts=datetime.now(timezone.utc)# noqa: UP017
         endpoint="/api/v1/chat/completions",
         upstream_url="https://internal-llm.example/v1/chat/completions",
         upstream_method="POST",

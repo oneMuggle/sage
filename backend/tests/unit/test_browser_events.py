@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """browser_events 下载跟踪单测（Round 5 B4 / SN3）。
 
 DownloadTracker 纯状态机直接测；事件通道用本地迷你 WS 服务端对拍

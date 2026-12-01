@@ -82,7 +82,7 @@ class DesignStudio:
         self._progress[project_id] = {
             "stage": stage,
             "message": message,
-            "updated_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            "updated_at": datetime.now(timezone.utc).isoformat()# noqa: UP017
         }
 
     def get_progress(self, project_id: str) -> dict:

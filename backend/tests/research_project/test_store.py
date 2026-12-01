@@ -22,7 +22,7 @@ def _dt(day: int, hour: int = 0) -> datetime:
         1,
         day,
         hour,
-        tzinfo=timezone.utc,  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+        tzinfo=timezone.utc# noqa: UP017 — datetime.UTC 仅 Py3.11+
     )
 
 

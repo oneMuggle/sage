@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Unit tests for office_create / office_update self-check readback (plan 3.4).
 
 覆盖（tractable subset：工具级生成/编辑自校验回读）：

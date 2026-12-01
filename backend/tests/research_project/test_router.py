@@ -119,8 +119,8 @@ def test_advance_phase_success(client, mock_repo):
             PhaseRecord(
                 phase=ResearchPhase.TOPIC_SELECTION,
                 status=PhaseStatus.COMPLETED,
-                entered_at=datetime.now(timezone.utc),  # noqa: UP017 — datetime.UTC 仅 Py3.11+
-                completed_at=datetime.now(timezone.utc),  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+                entered_at=datetime.now(timezone.utc)# noqa: UP017 — datetime.UTC 仅 Py3.11+
+                completed_at=datetime.now(timezone.utc)# noqa: UP017 — datetime.UTC 仅 Py3.11+
                 artifacts=(),
             ),
         ),

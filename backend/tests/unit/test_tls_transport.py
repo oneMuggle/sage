@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """tls_transport 单测（R27 / AB3：TLS/HTTP2 指纹传输器）。
 
 curl_cffi 不进测试依赖 —— 用 sys.modules 注入假模块测适配层；

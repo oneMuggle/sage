@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """内置专家模板库（M4-Task 2，spec §9 模板库）。
 
 6 套内置模板以目录形式存放于 ``specialist_templates/<template_id>/``，

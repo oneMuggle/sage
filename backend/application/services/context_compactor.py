@@ -576,7 +576,7 @@ class ContextCompactor:
 
     @staticmethod
     def build_summary_prompt(
-        recent_messages: List[Dict[str, Any]],  # noqa: ARG004 — kept for API symmetry
+        recent_messages: List[Dict[str, Any]]# noqa: ARG004 — kept for API symmetry
     ) -> str:
         """构造 LLM 会话摘要 prompt（Layer 3）。
 

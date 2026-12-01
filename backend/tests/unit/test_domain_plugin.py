@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """契约层单测：枚举、能力声明、校验器（R78）。"""
 
 from __future__ import annotations

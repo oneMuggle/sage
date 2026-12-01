@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """ServiceRegistry 单测：提供/读取/冲突/变更通知/幂等撤销。"""
 
 from __future__ import annotations

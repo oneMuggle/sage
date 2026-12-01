@@ -32,7 +32,7 @@ def client():
 
 def _seed_one_401():
     LlmTraceRecorder.append(TraceRecord(
-        trace_id="t-401", ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+        trace_id="t-401", ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
         endpoint="/api/v1/chat/completions",
         upstream_url="http://wrong-host.example/v1/chat/completions",
         upstream_method="POST",
@@ -72,7 +72,7 @@ def test_export_zip_contains_redacted_auth_and_visible_upstream_url(client):
 
 def test_export_with_include_prompts_true_keeps_prompt_text(client):
     LlmTraceRecorder.append(TraceRecord(
-        trace_id="t-p", ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+        trace_id="t-p", ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
         endpoint="/api/v1/chat/completions",
         upstream_url="http://x/v1/chat/completions", upstream_method="POST",
         request_headers={},
@@ -88,7 +88,7 @@ def test_export_with_include_prompts_true_keeps_prompt_text(client):
 
 def test_export_with_include_prompts_false_redacts_prompt(client):
     LlmTraceRecorder.append(TraceRecord(
-        trace_id="t-p", ts=datetime.now(timezone.utc),  # noqa: UP017 — py38: datetime.UTC is 3.11+
+        trace_id="t-p", ts=datetime.now(timezone.utc)# noqa: UP017 — py38: datetime.UTC is 3.11+
         endpoint="/api/v1/chat/completions",
         upstream_url="http://x/v1/chat/completions", upstream_method="POST",
         request_headers={},

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """上下文压力计量（DSH 对标 R4，TM1）。
 
 对标 deepseek-harness 的 token-meter：对**已装配**的请求消息做确定性

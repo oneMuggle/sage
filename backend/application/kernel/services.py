@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """命名服务注册表（ServiceRegistry）。
 
 对应 Cordis 的 ``ctx.tools`` / ``ctx.llm`` / ``ctx.metrics``：插件把自己提供的

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """按用户路径的性能预算基准（DSH 对标 R10，D1 第一刀）。
 
 对标 deepseek-harness benchmarks 方法论：按用户路径（非微基准）、合成

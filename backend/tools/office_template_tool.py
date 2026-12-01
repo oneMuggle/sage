@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Office Word template tool wrappers for the LLM tool loop (Parity Batch-1).
 
 把 HTTP 端点已验证的 2 个 Word 模板能力接入 LLM 工具面

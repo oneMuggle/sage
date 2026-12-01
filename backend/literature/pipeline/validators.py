@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """校验器注册表 — 发布后质量评判。
 
 8 个校验器：5 fail + 3 warn。

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007 — release/win7 Python 3.8 兼容，保留 typing 注解
 """wiki 图谱洞察（insights）行为测试（Round 17）。
 
 覆盖：三类惊人联系启发式（跨社区 / 类型不匹配 / 边缘-中心）、

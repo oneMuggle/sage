@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """Cordis（DeepSeek Harness）名称映射表——**只读常量，R78 不参与运行时**。
 
 存在意义：把"如果我们哪天要接 dsh 插件，名字怎么对"这件事**固化成数据**，

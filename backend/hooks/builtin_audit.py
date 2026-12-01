@@ -61,7 +61,7 @@ async def audit_logger(
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
         record = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — py3.10 不支持 datetime.UTC
+            "timestamp": datetime.now(timezone.utc).isoformat()# noqa: UP017 — py3.10 不支持 datetime.UTC
             "event": payload.get("hook_event_name", "post_tool_use"),
             "tool_name": payload.get("tool_name", ""),
             "tool_input": payload.get("tool_input"),

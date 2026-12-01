@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP038, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035, UP038 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Per-host 出网指标（Round 15 X2 延伸）：线程安全滚动记录，进程内存态。
 
 - key = URL host（小写）；每域名 deque(maxlen=100)，全局域名 LRU 上限 200；

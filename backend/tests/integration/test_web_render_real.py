@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """web_render 真实浏览器渲染链集成测试（R35，总账 §3 P3 第三项）。
 
 补单测 stub 与真实 CDP 行为之间的缝隙：本地 fixture HTTP 服务器 + 真

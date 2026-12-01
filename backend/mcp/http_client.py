@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """Streamable-HTTP MCP 传输客户端 (L10, 批次 C-3)。
 
 与 stdio 版 :class:`~backend.mcp.client.McpClient` 同一鸭子类型接口

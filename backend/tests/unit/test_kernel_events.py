@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """EventBus 单测：四模式语义、优先级、撤销、异常聚合、超时。"""
 
 from __future__ import annotations

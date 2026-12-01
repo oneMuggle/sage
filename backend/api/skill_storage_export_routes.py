@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """M3/M4: 技能存储可见性与导出路由。
 
 从 ``legacy_skills_routes.py`` 抽离，避免该文件越过 800 行架构上限。

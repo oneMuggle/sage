@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """存量会话事件回填测试（DSH 对标 R2，SE2）。
 
 覆盖：legacy 行（绕过双写钩子、直接 SQL 插入）→ backfill → 投影

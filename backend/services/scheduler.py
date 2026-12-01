@@ -318,7 +318,7 @@ class SchedulerService:
     def register_evolution_task(
         self,
         name: str,
-        task: "BaseEvolutionTask",  # noqa: UP037
+        task: "BaseEvolutionTask"# noqa: UP037
         cron_expr: str | None = None,
         *,
         hour: int | None = None,

@@ -67,12 +67,12 @@ MAX_CODE_BYTES = 1024 * 1024
 @dataclass
 class _PendingReplCleanup:
     process: Any
-    collectors: Optional[Tuple[BoundedOutputCollector, BoundedOutputCollector]]  # noqa: UP045
+    collectors: Optional[Tuple[BoundedOutputCollector, BoundedOutputCollector]]  # noqa: 
     stdout_path: str
     stderr_path: str
     stdout_identity: Optional[Tuple[int, int]] = None
     stderr_identity: Optional[Tuple[int, int]] = None
-    process_group_id: Optional[int] = None  # noqa: UP045
+    process_group_id: Optional[int] = None  # noqa: 
     leader_exit_observed: bool = False
     process_group_killed: bool = False
 
@@ -108,7 +108,7 @@ def _timeout_validation_error(timeout: object) -> Optional[str]:
 
 def _attempt_process_group_kill(
     process: Any,
-    process_group_id: Optional[int],  # noqa: UP045
+    process_group_id: Optional[int]# noqa: 
     leader_exit_observed: bool,
     process_group_killed: bool,
 ) -> Tuple[bool, bool]:
@@ -217,10 +217,10 @@ def _ensure_cleanup_timer() -> None:
 
 def _retain_pending_cleanup(
     process: Any,
-    collectors: Optional[Tuple[BoundedOutputCollector, BoundedOutputCollector]],  # noqa: UP045
+    collectors: Optional[Tuple[BoundedOutputCollector, BoundedOutputCollector]]# noqa: 
     stdout_path: str,
     stderr_path: str,
-    process_group_id: Optional[int],  # noqa: UP045
+    process_group_id: Optional[int]# noqa: 
     *,
     stdout_identity: Optional[Tuple[int, int]] = None,
     stderr_identity: Optional[Tuple[int, int]] = None,

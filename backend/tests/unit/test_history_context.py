@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容，保留 typing 注解
 """L1 会话历史注入（backend/chat/history_context.py）单元测试。
 
 纯函数测试，不触碰 SQLite：行对象用 session_repo.Message 构造。

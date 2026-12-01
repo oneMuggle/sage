@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """web_render 事件状态/通道接线测试（R22 批次 2 / R23 / R24）。
 
 从 test_web_render.py 拆出（架构 800 行门禁）：只保留渲染事件化相关

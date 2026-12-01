@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """LLM 步骤的提示词模板（供 prepare 写入 provenance/<stage>/prompt.md）。"""
 from __future__ import annotations
 

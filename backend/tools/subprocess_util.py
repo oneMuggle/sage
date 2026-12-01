@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 # Python 3.8 compatibility requires Optional annotations in this module.
-# ruff: noqa: UP045
 import contextlib
 import locale
 import logging

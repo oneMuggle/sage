@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """Regression test: ContextVar propagation through executor dispatch.
 
 Verifies that ``current_tool_context()`` returns a non-None value inside

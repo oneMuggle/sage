@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """v20：usage_events.run_id 归因列 + 历史用量归因回填（M4.3b）。
 
 - 旧库补 ``usage_events.run_id``（新库由 init_db 防御块先行 ALTER）；

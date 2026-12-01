@@ -472,7 +472,7 @@ def _capture_price_snapshot(
             source="catalog",
             currency=getattr(price, "currency", "USD") or "USD",
             method="basic_io",
-            computed_at=datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — datetime.UTC 是 Py 3.11+, sage-backend 跑 3.10
+            computed_at=datetime.now(timezone.utc).isoformat()# noqa: UP017 — datetime.UTC 是 Py 3.11+, sage-backend 跑 3.10
         )
     except Exception:
         return None  # fail-open: catalog unavailable

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """只读导航器 — 回答「下一步做什么」。
 
 不写盘、不调 gates、不调校验器。

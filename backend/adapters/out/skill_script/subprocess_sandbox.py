@@ -126,7 +126,7 @@ class SubprocessSandboxAdapter:
         )
 
     async def _collect_output(
-        self, process: asyncio.subprocess.Process, stdin_data: Optional[bytes]  # noqa: UP045
+        self, process: asyncio.subprocess.Process, stdin_data: Optional[bytes]  # noqa: 
     ) -> Tuple[bytes, bytes, bool]:
         """并发增量读取；任一流超限即停止等待并由调用方终止进程树。"""
         if not isinstance(process.stdout, asyncio.StreamReader) or not isinstance(

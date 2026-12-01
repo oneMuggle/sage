@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """Rules-management API routes (Office AI Workbench P3).
 
 CRUD for rule groups and rules, plus AI-assisted rule extraction from a

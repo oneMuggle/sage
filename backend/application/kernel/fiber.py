@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """插件实例的运行时（Fiber）与宿主（PluginHost）。
 
 对应 Cordis 的 Fiber 状态机与依赖驱动加载：

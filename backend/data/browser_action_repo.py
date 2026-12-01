@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """受控浏览器动作审计仓储（browser_action_log）。
 
 只记录动作元数据（会话 / 工具 / 动作 / 站点 / 元素定位与描述 / 结果 /

@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045
+# ruff: noqa: UP006, UP007, UP035
 """运行目录日志扩展（spec §7.4 / §5.5）+ ``list_runs`` 直测。"""
 from __future__ import annotations
 

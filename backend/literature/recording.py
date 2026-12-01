@@ -19,7 +19,7 @@ def _with_defaults(raw: Dict[str, Any]) -> Dict[str, Any]:
     data.setdefault("version", "0.1.0")
     data.setdefault(
         "last_verified_at",
-        datetime.now(timezone.utc).strftime("%Y-%m-%d"),  # noqa: UP017 — py38 兼容
+        datetime.now(timezone.utc).strftime("%Y-%m-%d")# noqa: UP017 — py38 兼容
     )
     data.setdefault(
         "compliance", {"note": "仅本人账号/机构授权", "default_enabled": False}

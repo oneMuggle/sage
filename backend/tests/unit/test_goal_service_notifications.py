@@ -62,7 +62,7 @@ async def test_execute_loop_completed_pushes_notification(service):
                 AsyncMock(
                     return_value=ExecutionRound(
                         round_number=1,
-                        started_at=datetime.now(tz=timezone.utc),  # noqa: UP017 — datetime.UTC 是 Py 3.11+, win7 跑 3.8
+                        started_at=datetime.now(tz=timezone.utc)# noqa: UP017 — datetime.UTC 是 Py 3.11+, win7 跑 3.8
                         tasks_executed=1,
                         tasks_succeeded=1,
                     )

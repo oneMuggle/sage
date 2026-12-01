@@ -30,7 +30,7 @@ from backend.orchestration.lane_board import (
     LaneBoardSnapshot,
     LaneFreshness,
     ProjectionRequest,
-    UnsupportedViewError as UnsupportedView,  # noqa: N818
+    UnsupportedViewError as UnsupportedView# noqa: N818
 )
 
 # ============================================================================

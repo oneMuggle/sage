@@ -69,7 +69,7 @@ def _record(
         "source": source,
         "evidence": evidence or [],
         "updated_at": updated_at
-        or datetime.now(timezone.utc).isoformat(timespec="seconds"),  # noqa: UP017 — py38
+        or datetime.now(timezone.utc).isoformat(timespec="seconds")# noqa: UP017 — py38
     }
 
 

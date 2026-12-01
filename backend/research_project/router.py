@@ -87,7 +87,7 @@ def create_research_router(
         completed_record = build_next_phase_record(
             project.current_phase,
             completed=True,
-            completed_at=datetime.now(timezone.utc),  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+            completed_at=datetime.now(timezone.utc)# noqa: UP017 — datetime.UTC 仅 Py3.11+
         )
         repo.update_phase(project_id, completed_record)
         repo.advance_phase(project_id, target)
