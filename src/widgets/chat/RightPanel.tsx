@@ -6,7 +6,6 @@ import type { Artifact } from '../../features/artifacts/artifactApi';
 import { revealArtifact } from '../../features/artifacts/artifactApi';
 import { useArtifacts } from '../../features/artifacts/useArtifacts';
 import { BrowserPanel } from '../../features/browser/BrowserPanel';
-import { IdeationPanel } from '../../features/research-ideation/IdeationPanel';
 import { useChangesListStore } from '../../features/changes/changesListStore';
 import { requestMessageJump } from '../../features/chat/messageJumpStore';
 import {
@@ -14,6 +13,7 @@ import {
   type OutlineItem,
 } from '../../features/chat/useConversationOutline';
 import { useConversationTurns, type TurnItem } from '../../features/chat/useConversationTurns';
+import { IdeationPanel } from '../../features/research-ideation/IdeationPanel';
 import {
   isArtifactAutoOpenEnabled,
   isAutoCollapseSidebarEnabled,
