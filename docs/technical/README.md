@@ -123,6 +123,7 @@
 | 144 | [Win7 内网救援工具（Rescue Doctor）](./144-win7-rescue-doctor.md) | 不依赖前端的 CLI（体检/端点配置/修复/诊断包/放行清单）+ 启动看门狗（last-run/崩溃 journal/心跳/原生恢复对话框）+ 兼容档位 L0–L3 + 遗留管控软件处置（备份/恢复/审计） |
 | 145 | [记忆质量优化（Phase 1–4）](./145-memory-quality-optimization.md) | 提取门槛升级 + 否定词 NOOP 修复 + 写入冲突消解（ADD/UPDATE/NOOP）+ 已知事实过滤 + 主题簇巩固 + 五维质量评分器 + 质量可视化/批量清理/来源会话追踪/记忆级反馈 + P0 修复 PR-A（枚举串号 / recall 访问计数 / 组长方向与整组保护 / LLM 缺失标记 `skipped_no_llm`） |
 | 146 | [渲染层 BackendNotReadyError 自愈](./146-backend-ready-renderer-recovery.md) | 方案 A 队列之上的渲染层兜底：`backendReadySignal` 单例订阅 `backend:ready` 事件 + `useBackendReadyTick` 驱动 Chat/Sidebar/SessionWorkspaceProvider 启动期失败自动重放；`desktopInvoke` 剥离 IPC 包装前缀；`ProjectsOverview` 错误横幅 + 重试按钮 |
+| 154 | [Web Fallback 模式（Win7 兼容）](./154-web-fallback-mode.md) | Win7 管控环境下 Electron 被拦截时的浏览器降级方案：启动器按优先级选出兼容浏览器 + `/api/v1/web/compat` 诊断与 `/api/v1/web/open-browser` 一键换浏览器 + 兜底 ES5 面板 |
 | 183 | [事实侦察区块](./183-fact-recon-block.md) | lite scout 事实结构化解析（12 条上限）+ plan_progress.detail 实时下发 + client_meta 落库回读 + FactReconBlock 折叠区块（全文不截断 / 来源 chip / 侦察过程二级折叠） |
 | 184 | [文献站点知识沉淀与 HTTP 快路径](./184-literature-site-knowledge.md) | profile `notes[]`/`backends[]` + `references/` 接线 + 下载 HTTP 快路径与合规闸门 |
 | 185 | [PPT Master 集成](./185-ppt-master-integration.md) | 原位调用 ppt-master 技能（不拷贝，守卫相对技能根校验）+ 质量门禁阻塞即停（200 + success=false）+ SVG → DrawingML 原生可编辑 PPTX + 四类模板库（SQLite v23 / 选择器 / 转换前安装）+ Office 页对话框与任务中心接入 + win7 的 Python 3.8 → ≥3.9 解释器守卫与空列表 422 + 动效（转场/时长/自动换片/对象动画）与演讲者备注 + 音频旁白（edge-tts 在线合成、按音频时长自动换片、≤30 页且每页需备注） |
