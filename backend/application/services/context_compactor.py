@@ -57,7 +57,7 @@ import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from backend.application.services.branch_summarizer import BranchSummarizer
-from backend.memory.working import estimate_tokens as _shared_estimate_tokens
+from backend.chat.token_estimator import estimate_tokens as _shared_estimate_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -118,8 +118,9 @@ Summarizer = Callable[[List[Dict[str, Any]], str], Awaitable[str]]
 
 
 def _rough_estimate(text: str) -> int:
-    """token 估算——委托全仓统一口径 ``backend.memory.working.estimate_tokens``
-    （中文按字符、其余 4 字符≈1 token），非空文本保底 1。此前本模块独立的
+    """token 估算——委托全仓统一口径 ``backend.chat.token_estimator.estimate_tokens``
+    （校准后的中英混合估算：中文 0.7 tok/字、其余 3.5 字符≈1 token），
+    非空文本保底 1。此前本模块独立的
     len/4 粗估对中文严重低估,与压缩/截断主链路口径漂移。"""
     if not text:
         return 0

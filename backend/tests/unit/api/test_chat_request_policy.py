@@ -142,7 +142,7 @@ def test_resolve_catalog_success_auto_true(monkeypatch):
     monkeypatch.setattr(db_mod, "get_database", lambda: SimpleNamespace())
     monkeypatch.setattr(repo_mod, "CatalogRepository", _FakeCatalogRepo)
     monkeypatch.setattr(
-        ctx_mod, "effective_window", lambda limits, automatic, fixed: 64_000
+        ctx_mod, "effective_window", lambda limits, automatic, fixed, model_id=None: 64_000
     )
     _patch_settings_with_endpoints(monkeypatch)
     result = _resolve_effective_window(model_id="m", auto_context=True)
@@ -169,7 +169,7 @@ def test_resolve_catalog_auto_true_clamped_by_max_context(monkeypatch):
     monkeypatch.setattr(db_mod, "get_database", lambda: SimpleNamespace())
     monkeypatch.setattr(repo_mod, "CatalogRepository", _FakeCatalogRepo)
     monkeypatch.setattr(
-        ctx_mod, "effective_window", lambda limits, automatic, fixed: 64_000
+        ctx_mod, "effective_window", lambda limits, automatic, fixed, model_id=None: 64_000
     )
     _patch_settings_with_endpoints(monkeypatch)
     result = _resolve_effective_window(model_id="m", max_context=8000, auto_context=True)

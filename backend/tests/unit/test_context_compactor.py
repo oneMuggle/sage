@@ -45,16 +45,16 @@ class TestTokenEstimation:
         assert compactor.estimate_tokens([]) == 0
 
     def test_estimate_tokens_string_content(self):
-        """字符串内容：len / 4"""
+        """字符串内容：校准口径（中文 0.7 tok/字，其余 len/3.5）"""
         compactor = ContextCompactor()
         messages = [_msg("user", "x" * 400)]
-        assert compactor.estimate_tokens(messages) == 100
+        assert compactor.estimate_tokens(messages) == 114
 
     def test_estimate_tokens_list_blocks(self):
         """list 形式 content 的 text 块"""
         compactor = ContextCompactor()
         messages = [_msg("user", [{"type": "text", "text": "y" * 40}])]
-        assert compactor.estimate_tokens(messages) == 10
+        assert compactor.estimate_tokens(messages) == 11
 
     def test_estimate_tokens_none_content(self):
         """content 为 None 不报错"""
@@ -63,15 +63,15 @@ class TestTokenEstimation:
         assert compactor.estimate_tokens(messages) == 0
 
     def test_estimate_tokens_chinese_uses_shared_caliber(self):
-        """口径统一：中文按字符计（旧 len/4 会把 200 汉字估成 50 → 严重低估）"""
+        """口径统一：中文按 0.7 tok/字计（旧 len/4 会把 200 汉字估成 50 → 严重低估）"""
         compactor = ContextCompactor()
         messages = [_msg("user", "汉" * 200)]
-        assert compactor.estimate_tokens(messages) == 200
+        assert compactor.estimate_tokens(messages) == 140
 
     def test_should_compact_below_threshold(self):
-        """未超阈值 → False（400 chars = 100 tokens，阈值恰好 100）"""
+        """未超阈值 → False（340 chars ≈ 97 tokens，阈值恰好 100）"""
         compactor = ContextCompactor(context_window=200, compact_threshold_ratio=0.5)
-        messages = [_msg("user", "x" * 400)]
+        messages = [_msg("user", "x" * 340)]
         assert compactor.should_compact(messages) is False
 
     def test_should_compact_above_threshold(self):

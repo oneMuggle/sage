@@ -24,7 +24,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.chat.context_sources import SOURCE_MARKERS, TRIM_NOTE_FMT, _find_blocks
-from backend.memory.working import estimate_tokens
+from backend.chat.token_estimator import estimate_tokens
 
 logger = logging.getLogger(__name__)
 
