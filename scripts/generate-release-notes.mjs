@@ -171,7 +171,7 @@ function cleanText(text) {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[#\d+\]/g, '')
     .replace(/#\d+/g, '')
-    .replace(/\(\s*\)/g, '')
+    .replace(/[(（][\s,，、]*[)）]/g, '')
     .replace(/\[\s*\]/g, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([,.;:，。；：])/g, '$1')
@@ -192,11 +192,23 @@ function generateReleaseNotes(entry) {
   if (entry.major.length > 0) {
     lines.push('## ✨ 新功能');
     lines.push('');
+    let inList = false;
     for (const item of entry.major) {
-      lines.push(`### ${featureName(item)}`);
+      const name = featureName(item);
+      if (name === item.trim()) {
+        lines.push(`- ${sentence(item)}`);
+        inList = true;
+        continue;
+      }
+      if (inList) {
+        lines.push('');
+        inList = false;
+      }
+      lines.push(`### ${name}`);
       lines.push(sentence(item));
       lines.push('');
     }
+    if (inList) lines.push('');
   }
 
   if (entry.improvements.length > 0) {
@@ -229,7 +241,7 @@ function generateReleaseNotes(entry) {
   lines.push('---');
   lines.push('');
   lines.push(
-    '**完整技术变更** → [GitHub CHANGELOG](https://github.com/oneMuggle/sage/blob/main/CHANGELOG.md)',
+    `**完整技术变更** → [GitHub CHANGELOG](https://github.com/oneMuggle/sage/blob/${changelogBranch(version)}/CHANGELOG.md)`,
   );
 
   return lines.join('\n');
@@ -242,12 +254,25 @@ function releaseTypeOf(version) {
   return '稳定版';
 }
 
+/** Win7 版本的 CHANGELOG 位于 release/win7 分支。 */
+function changelogBranch(version) {
+  return version.includes('-win7') ? 'release/win7' : 'main';
+}
+
 /** Short heading for a feature entry. */
 function featureName(text) {
-  const parts = text.split(/\s+[—–]\s+|\s*:\s*|\s*[,，]\s*|\s+\+\s+/);
+  const parts = text.split(/\s+[—–]\s+|\s*:\s*|\s*[,，]\s*/);
   let name = (parts[0] || text).trim();
-  if (name.length > 48) name = `${name.slice(0, 48).trim()}…`;
+  if (!isBalanced(name)) name = text.trim();
+  if (name.length > 48 && isBalanced(name.slice(0, 48))) name = `${name.slice(0, 48).trim()}…`;
   return name;
+}
+
+/** 括号是否配对——切分点落在括号内部时回退到完整文本。 */
+function isBalanced(text) {
+  const open = (text.match(/[（(]/g) || []).length;
+  const close = (text.match(/[）)]/g) || []).length;
+  return open === close;
 }
 
 /** Ensure the entry reads as a complete sentence. */
