@@ -126,7 +126,7 @@ def _extract_svg_text(
     except ET.ParseError:
         return ""
     root = tree.getroot()
-    texts: list[str] = []
+    texts: List[str] = []
     for elem in root.iter(f"{_SVG_NS}text"):
         t = (elem.text or "").strip()
         if t:
