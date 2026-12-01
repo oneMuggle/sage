@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.90] - 2026-12-01
+
 ### Added
 - feat(chat): M1-M4 上下文管理优化（Spill + KV-cache 压缩 + MicroCompact 配置化） (#3418)
 - feat(research-ideation): 添加 Skill Trigger SKILL.md (#3417)
@@ -25,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - feat(literature): 文献流水线增强 M1 引用核验 + M3 完整性门禁 + M4 材料护照 (#3389)
 
 ### Fixed
+- fix(changelog): 修正 release-notes 版本号 v 前缀错配 (#3427)
 - fix(research): 还原 store.py 事务守卫（#3399 squash 回归） (#3401)
 - fix(presentation): 旁白页数校验改用 mp3 文件计数 (#3386)
 - fix(test): useProjectSectionData 添加 mountedRef 守卫消除 teardown 竞态 (#3390)
