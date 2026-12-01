@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045, SIM117 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035, SIM117 — release/win7 Python 3.8 兼容
 # （py38 不支持括号多上下文 with）
 """2026-11-26: LLMClient 跨端点故障转移测试（非流式）。"""
 

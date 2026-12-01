@@ -1700,6 +1700,31 @@ def _research_repo() -> ResearchProjectRepository:
 app.include_router(create_research_router(_research_repo))
 
 
+# Research ideation: /api/v1/research-ideation (选题对话 + RQ Brief)
+from backend.research_ideation.router import create_ideation_router
+from backend.research_ideation.store import IdeationSessionRepository
+
+
+def _ideation_repo() -> IdeationSessionRepository:
+    repo = IdeationSessionRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
+def _ideation_agent():
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+    from backend.research_ideation.agent import ResearchIdeationAgent
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    repo = _ideation_repo()
+    return ResearchIdeationAgent(llm, repo)
+
+
+app.include_router(create_ideation_router(_ideation_repo, _ideation_agent))
+
+
 @app.get("/health/proof")
 async def health_proof(request: Request):
     """Return a token-bound proof; the ownership token itself never leaves backend."""
