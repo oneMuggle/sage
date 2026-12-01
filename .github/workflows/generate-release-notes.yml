@@ -1,0 +1,86 @@
+name: Generate Release Notes
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  generate-release-notes:
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.ref, '-lts') }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "Extracted version: ${VERSION}"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Generate release notes draft
+        run: |
+          node scripts/generate-release-notes.mjs ${{ steps.version.outputs.version }}
+
+      - name: Check if file was created
+        id: check
+        run: |
+          FILE="release-notes/v${{ steps.version.outputs.version }}.md"
+          if [ -f "$FILE" ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "✅ Release notes generated: $FILE"
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "⚠️ Release notes file not created"
+          fi
+
+      - name: Create Pull Request
+        if: steps.check.outputs.exists == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "docs(release-notes): add v${{ steps.version.outputs.version }} release notes"
+          branch: "docs/release-notes-win7-${{ steps.version.outputs.tag }}"
+          base: release/win7
+          title: "docs: Release notes for ${{ steps.version.outputs.tag }}"
+          body: |
+            ## Summary
+
+            Auto-generated user-friendly release notes for **${{ steps.version.outputs.tag }}**.
+
+            ### Generated file
+            - `release-notes/v${{ steps.version.outputs.version }}.md`
+
+            ### Review checklist
+            - [ ] Verify content accuracy against CHANGELOG.md
+            - [ ] Check tone and readability for end users
+            - [ ] Adjust feature names and descriptions as needed
+            - [ ] Remove any technical jargon
+
+            ### Next steps
+            1. Review and edit the draft
+            2. Merge this PR
+            3. The release notes will be included in the next build
+
+            ---
+            *Auto-generated from CHANGELOG.md by `scripts/generate-release-notes.mjs`*
+          labels: |
+            documentation
+            release
+          draft: false

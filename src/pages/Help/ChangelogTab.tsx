@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 
 import { parseChangelog, generateSummary } from '../../lib/changelogParser';
 
@@ -17,7 +18,13 @@ export function ChangelogTab() {
       if (!content) throw new Error('无法读取更新日志');
       return content;
     },
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: availableReleaseNotes = [] } = useQuery({
+    queryKey: ['release-notes-list'],
+    queryFn: () => window.electronAPI?.changelogAPI?.listReleaseNotes() ?? Promise.resolve([]),
+    staleTime: 5 * 60 * 1000,
   });
 
   if (isLoading) {
@@ -61,6 +68,8 @@ export function ChangelogTab() {
     });
   };
 
+  const hasReleaseNotes = (version: string) => availableReleaseNotes.includes(version);
+
   return (
     <div className="max-w-4xl mx-auto px-8 py-8">
       {/* Current Version Summary */}
@@ -73,58 +82,61 @@ export function ChangelogTab() {
             <span className="text-sm text-text-secondary">📅 {summary.currentVersion.date}</span>
           </div>
 
-          {/* Major Features */}
-          {summary.highlightsByCategory.major.length > 0 && (
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold mb-3 text-text flex items-center gap-2">
-                <span>🚀</span>
-                <span>重大功能 ({summary.highlightsByCategory.major.length})</span>
-              </h3>
-              <ul className="space-y-2">
-                {summary.highlightsByCategory.major.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-text">
-                    <span className="text-primary mt-1">•</span>
-                    <span className="flex-1">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {hasReleaseNotes(summary.currentVersion.version) ? (
+            <ReleaseNotesContent version={summary.currentVersion.version} />
+          ) : (
+            <>
+              {summary.highlightsByCategory.major.length > 0 && (
+                <div className="mb-6">
+                  <h3 className="text-lg font-semibold mb-3 text-text flex items-center gap-2">
+                    <span>🚀</span>
+                    <span>重大功能 ({summary.highlightsByCategory.major.length})</span>
+                  </h3>
+                  <ul className="space-y-2">
+                    {summary.highlightsByCategory.major.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2 text-text">
+                        <span className="text-primary mt-1">•</span>
+                        <span className="flex-1">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-          {/* Improvements */}
-          {summary.highlightsByCategory.improvements.length > 0 && (
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold mb-3 text-text flex items-center gap-2">
-                <span>✨</span>
-                <span>改进 ({summary.highlightsByCategory.improvements.length})</span>
-              </h3>
-              <ul className="space-y-2">
-                {summary.highlightsByCategory.improvements.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-text">
-                    <span className="text-primary mt-1">•</span>
-                    <span className="flex-1">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+              {summary.highlightsByCategory.improvements.length > 0 && (
+                <div className="mb-6">
+                  <h3 className="text-lg font-semibold mb-3 text-text flex items-center gap-2">
+                    <span>✨</span>
+                    <span>改进 ({summary.highlightsByCategory.improvements.length})</span>
+                  </h3>
+                  <ul className="space-y-2">
+                    {summary.highlightsByCategory.improvements.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2 text-text">
+                        <span className="text-primary mt-1">•</span>
+                        <span className="flex-1">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-          {/* Fixes */}
-          {summary.highlightsByCategory.fixes.length > 0 && (
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold mb-3 text-text flex items-center gap-2">
-                <span>🐛</span>
-                <span>修复 ({summary.highlightsByCategory.fixes.length})</span>
-              </h3>
-              <ul className="space-y-2">
-                {summary.highlightsByCategory.fixes.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-text">
-                    <span className="text-primary mt-1">•</span>
-                    <span className="flex-1">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+              {summary.highlightsByCategory.fixes.length > 0 && (
+                <div className="mb-6">
+                  <h3 className="text-lg font-semibold mb-3 text-text flex items-center gap-2">
+                    <span>🐛</span>
+                    <span>修复 ({summary.highlightsByCategory.fixes.length})</span>
+                  </h3>
+                  <ul className="space-y-2">
+                    {summary.highlightsByCategory.fixes.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2 text-text">
+                        <span className="text-primary mt-1">•</span>
+                        <span className="flex-1">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
@@ -152,14 +164,19 @@ export function ChangelogTab() {
                     </span>
                     <span className="font-semibold text-text">v{entry.version}</span>
                     <span className="text-sm text-text-secondary">{entry.date}</span>
+                    {hasReleaseNotes(entry.version) && (
+                      <span className="px-2 py-0.5 rounded bg-primary/10 text-primary text-xs">
+                        用户说明
+                      </span>
+                    )}
                   </div>
                   <div className="flex gap-2 text-xs">
-                    {entry.highlights.major.length > 0 && (
+                    {!hasReleaseNotes(entry.version) && entry.highlights.major.length > 0 && (
                       <span className="px-2 py-1 rounded bg-primary/10 text-primary">
                         {entry.highlights.major.length} 功能
                       </span>
                     )}
-                    {entry.highlights.fixes.length > 0 && (
+                    {!hasReleaseNotes(entry.version) && entry.highlights.fixes.length > 0 && (
                       <span className="px-2 py-1 rounded bg-success/10 text-success">
                         {entry.highlights.fixes.length} 修复
                       </span>
@@ -168,10 +185,14 @@ export function ChangelogTab() {
                 </button>
                 {expandedVersions.has(entry.version) && (
                   <div className="px-4 py-3 bg-bg border-t border-border">
-                    {entry.raw && (
-                      <pre className="text-xs text-text-secondary whitespace-pre-wrap font-sans">
-                        {entry.raw}
-                      </pre>
+                    {hasReleaseNotes(entry.version) ? (
+                      <ReleaseNotesContent version={entry.version} />
+                    ) : (
+                      entry.raw && (
+                        <pre className="text-xs text-text-secondary whitespace-pre-wrap font-sans">
+                          {entry.raw}
+                        </pre>
+                      )
                     )}
                   </div>
                 )}
@@ -184,14 +205,88 @@ export function ChangelogTab() {
       {/* View Full Changelog Link */}
       <div className="mt-8 text-center">
         <a
-          href="https://github.com/oneMuggle/sage/blob/main/CHANGELOG.md"
+          href="https://github.com/oneMuggle/sage/blob/release/win7/CHANGELOG.md"
           target="_blank"
           rel="noopener noreferrer"
           className="text-primary hover:underline text-sm"
         >
-          查看完整更新日志 →
+          查看完整技术变更日志 →
         </a>
       </div>
+    </div>
+  );
+}
+
+function ReleaseNotesContent({ version }: { version: string }) {
+  const { data: content, isLoading } = useQuery({
+    queryKey: ['release-notes', version],
+    queryFn: () =>
+      window.electronAPI?.changelogAPI?.readReleaseNotes(version) ?? Promise.resolve(null),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  if (isLoading) {
+    return <div className="animate-pulse text-text-secondary text-sm">加载中...</div>;
+  }
+
+  if (!content) {
+    return null;
+  }
+
+  return (
+    <div className="prose prose-sm dark:prose-invert max-w-none">
+      <ReactMarkdown
+        components={{
+          h1: ({ children }) => (
+            <h1 className="text-xl font-semibold text-text mb-2">{children}</h1>
+          ),
+          h2: ({ children }) => (
+            <h2 className="text-lg font-semibold text-text mt-4 mb-2 flex items-center gap-2">
+              {children}
+            </h2>
+          ),
+          h3: ({ children }) => (
+            <h3 className="text-base font-medium text-text mt-3 mb-1">{children}</h3>
+          ),
+          p: ({ children }) => <p className="text-text-secondary mb-2">{children}</p>,
+          ul: ({ children }) => (
+            <ul className="list-disc list-inside text-text-secondary mb-2">{children}</ul>
+          ),
+          li: ({ children }) => <li className="mb-1">{children}</li>,
+          table: ({ children }) => (
+            <div className="overflow-x-auto mb-3">
+              <table className="min-w-full text-sm border border-border rounded">{children}</table>
+            </div>
+          ),
+          thead: ({ children }) => <thead className="bg-surface">{children}</thead>,
+          th: ({ children }) => (
+            <th className="px-3 py-2 text-left font-medium text-text border-b border-border">
+              {children}
+            </th>
+          ),
+          td: ({ children }) => (
+            <td className="px-3 py-2 text-text-secondary border-b border-border">{children}</td>
+          ),
+          hr: () => <hr className="my-4 border-border" />,
+          blockquote: ({ children }) => (
+            <blockquote className="border-l-4 border-primary/30 pl-4 text-text-secondary italic my-2">
+              {children}
+            </blockquote>
+          ),
+          a: ({ href, children }) => (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary hover:underline"
+            >
+              {children}
+            </a>
+          ),
+        }}
+      >
+        {content}
+      </ReactMarkdown>
     </div>
   );
 }
