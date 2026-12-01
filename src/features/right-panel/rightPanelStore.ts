@@ -21,7 +21,8 @@ export type RightPanelTab =
   | 'changes'
   | 'outline'
   | 'browser'
-  | 'ideation';
+  | 'ideation'
+  | 'agents';
 
 const TAB_KEY = 'right-panel-tab';
 const OPEN_KEY = 'right-panel-open';
@@ -33,6 +34,7 @@ const VALID_TABS: readonly RightPanelTab[] = [
   'outline',
   'browser',
   'ideation',
+  'agents',
 ];
 
 /**

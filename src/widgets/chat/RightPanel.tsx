@@ -27,6 +27,7 @@ import type { TaskBoard } from '../../features/send-message/useChat';
 import type { ToolCall } from '../../shared/lib/store';
 import { useResizablePanel } from '../../shared/lib/useResizablePanel';
 
+import { AgentsPanel } from './AgentsPanel';
 import { ConversationOutline } from './ConversationOutline';
 import { TurnList } from './TurnList';
 import { ArtifactViewer } from './artifacts/ArtifactViewer';
@@ -70,6 +71,7 @@ const RIGHT_PANEL_TABS: readonly RightPanelTab[] = [
   'artifacts',
   'browser',
   'ideation',
+  'agents',
 ];
 
 const TAB_LABELS: Record<RightPanelTab, string> = {
@@ -79,6 +81,7 @@ const TAB_LABELS: Record<RightPanelTab, string> = {
   outline: '目录',
   browser: '浏览器',
   ideation: '构思',
+  agents: '智能体',
 };
 
 /** 宽度档位（right-panel R1 批次 D，对齐 Claude 的小/中/大三档） */
@@ -609,6 +612,8 @@ function RightPanelInner({
           </>
         ) : tab === 'ideation' ? (
           <IdeationPanel />
+        ) : tab === 'agents' ? (
+          <AgentsPanel />
         ) : (
           <ArtifactsSection
             artifacts={artifacts}

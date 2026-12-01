@@ -322,6 +322,8 @@ export interface SessionStreamSlots {
    * 让用户在"继续"后看到的轮次是接续上次的进度而非重置。
    */
   iterationOffset: number;
+  /** M1 (2026-12-01): 工具调用计时——记录每个 tool_call.id 的起始时间戳 */
+  toolCallTimings: Map<string, number>;
 }
 
 const EMPTY_SLOTS: SessionStreamSlots = {
@@ -341,6 +343,7 @@ const EMPTY_SLOTS: SessionStreamSlots = {
   queuePaused: false,
   pendingSteer: [],
   iterationOffset: 0,
+  toolCallTimings: new Map(),
 };
 
 /** 空槽位工厂：构造/打桩槽位时用它展开，新增字段不会再漏（浅拷贝即可，
@@ -691,15 +694,41 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
     }),
 
   resetToolCalls: (sessionId) =>
-    set((prev) => ({ sessions: writeSlots(prev.sessions, sessionId, { streamingToolCalls: [] }) })),
+    set((prev) => ({
+      sessions: writeSlots(prev.sessions, sessionId, {
+        streamingToolCalls: [],
+        toolCallTimings: new Map(),
+      }),
+    })),
 
   appendOrUpdateToolCall: (sessionId, tc) =>
     set((prev) => {
       const slots = selectSessionSlots(prev, sessionId);
       const tcs = slots.streamingToolCalls;
-      const idx = tc.id ? tcs.findIndex((t) => t.id === tc.id) : -1;
-      const next = idx < 0 ? [...tcs, tc] : tcs.map((t, i) => (i === idx ? { ...t, ...tc } : t));
-      return { sessions: writeSlots(prev.sessions, sessionId, { streamingToolCalls: next }) };
+      const timings = new Map(slots.toolCallTimings);
+      const tcId = tc.id;
+
+      let durationMs = tc.durationMs;
+      if (tcId) {
+        if (!timings.has(tcId)) {
+          timings.set(tcId, Date.now());
+        }
+        if (tc.result !== undefined && timings.has(tcId) && durationMs === undefined) {
+          durationMs = Date.now() - timings.get(tcId)!;
+          timings.delete(tcId);
+        }
+      }
+
+      const enriched = durationMs !== undefined ? { ...tc, durationMs } : tc;
+      const idx = tcId ? tcs.findIndex((t) => t.id === tcId) : -1;
+      const next =
+        idx < 0 ? [...tcs, enriched] : tcs.map((t, i) => (i === idx ? { ...t, ...enriched } : t));
+      return {
+        sessions: writeSlots(prev.sessions, sessionId, {
+          streamingToolCalls: next,
+          toolCallTimings: timings,
+        }),
+      };
     }),
 
   setTaskBoard: (sessionId, board) =>
