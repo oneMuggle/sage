@@ -95,6 +95,7 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
             # stand-in positive int — its value is discarded.
             window = effective_window(
                 resolved.limits, automatic=True, fixed=4096,
+                model_id=model_id,
             )
             if max_context:
                 window = min(window, max_context)
@@ -103,11 +104,13 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
         if auto_context is False and max_context:
             return effective_window(
                 resolved.limits, automatic=False, fixed=max_context,
+                model_id=model_id,
             )
         # auto_context=None (or False without max_context): resolve from
         # catalog, 4096 default ceiling.
         return effective_window(
             resolved.limits, automatic=True, fixed=4096,
+            model_id=model_id,
         )
     except Exception:
         return max_context if max_context else None

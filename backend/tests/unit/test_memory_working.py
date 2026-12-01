@@ -99,8 +99,8 @@ def test_estimate_tokens_handles_chinese_and_english() -> None:
     wm = WorkingMemory()
     n_zh = wm._estimate_tokens("你好世界")
     n_en = wm._estimate_tokens("hello world")
-    assert n_zh >= 4
-    assert n_en >= 0
+    assert n_zh == 2  # 4 cjk × 0.7 tok/字
+    assert n_en == 3  # 11 chars / 3.5
 
 
 def test_unknown_role_default() -> None:

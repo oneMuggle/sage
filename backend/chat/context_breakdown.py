@@ -20,8 +20,9 @@ payload（messages + tools）按类别估算,响应回来后按实报 ``prompt_t
 - ``current_input``    最后一条 user 消息（本轮输入;agent 循环后续迭代
                        中它仍是"本轮"的锚点）
 
-估算口径复用 ``backend.memory.working.estimate_tokens``（中文按字符、其余
-4 字符≈1 token）,与压缩/截断同一口径;多模态图片部分按固定常数计。校准
+估算口径复用 ``backend.chat.token_estimator.estimate_tokens``（校准后的
+中英混合估算：中文 0.7 tok/字、其余 3.5 字符≈1 token）,与压缩/截断同一
+口径;多模态图片部分按固定常数计。校准
 后 ``categories`` 之和恰等于 provider 实报 prompt_tokens,残差体现在各类
 放大系数上而非独立桶。
 """
@@ -32,7 +33,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from backend.memory.working import estimate_tokens
+from backend.chat.token_estimator import estimate_tokens
 
 #: 技能清单块标记（与 backend.chat.env_context.build_skills_block 对齐）
 _SKILLS_OPEN = "<available-skills>"

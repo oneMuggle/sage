@@ -30,10 +30,10 @@ pytestmark = pytest.mark.unit
 
 
 def test_estimate_text_tokens_same_semantics_as_working():
-    """公式与 working.estimate_tokens 逐字一致：cjk + other//4。"""
+    """公式与 working.estimate_tokens 逐字一致（校准后的中英混合口径）。"""
     assert _estimate_text_tokens("") == 0
-    assert _estimate_text_tokens("你好世界") == 4  # 4 cjk + 0 other//4
-    assert _estimate_text_tokens("abcdefgh") == 2  # 0 cjk + 8 other//4
+    assert _estimate_text_tokens("你好世界") == 2  # 4 cjk × 0.7 tok/字
+    assert _estimate_text_tokens("abcdefgh") == 2  # 8 chars / 3.5
 
 
 def test_estimate_messages_tokens_counts_role_and_content():

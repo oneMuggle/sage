@@ -4,9 +4,9 @@ run_loop 迭代之间历史只增不减，唯一防膨胀是工具结果字符�
 超出模型上下文窗口（LLM 返回 400/413 overflow）时，此前唯一出路是整个
 run 直接 FAILED。本模块提供**就地机械压缩**作为急救手段：
 
-- ``estimate_messages_tokens``：与 ``backend.memory.working.estimate_tokens``
-  同口径的启发式估算（中文按字符、其余按 4 字符 ≈ 1 token）。内联实现，
-  避免 core 层依赖 memory 层。
+- ``estimate_messages_tokens``：委托全仓统一口径
+  ``backend.chat.token_estimator``（校准后的中英混合估算），与
+  WorkingMemory / ContextPipeline 保持同一口径。
 - ``first_aid_compact``：就地截断早期消息内容，**绝不增删消息**——保持
   assistant(tool_calls) ↔ tool 配对完整，压缩后的列表仍能通过任何
   OpenAI 兼容 API 的消息结构校验。
@@ -24,6 +24,8 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
+
+from backend.chat.token_estimator import estimate_tokens as _estimate_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -61,16 +63,12 @@ _PROSE_TRUNCATION_MARK = "\n[已压缩：早期内容]"
 
 
 def _estimate_text_tokens(text: str) -> int:
-    """单段文本 token 估算：中文按字符、其余按 4 字符 ≈ 1 token。
+    """单段文本 token 估算（委托全仓统一口径）。
 
-    与 ``backend.memory.working.estimate_tokens`` 逐字同公式（内联实现，
-    避免 core → memory 跨层依赖）。
+    ``backend.chat.token_estimator`` 是零依赖叶子模块（不 import 任何
+    ``backend.*`` 内部模块），故不构成 core → chat 跨层耦合。
     """
-    if not text:
-        return 0
-    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
-    other = len(text) - cjk
-    return cjk + other // 4
+    return _estimate_tokens(text)
 
 
 def estimate_messages_tokens(messages: List[Dict[str, Any]]) -> int:

@@ -26,15 +26,14 @@ from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
+from backend.chat.token_estimator import estimate_messages_tokens
 from backend.core.errors import LLMError, LLMErrorType
 from backend.core.exceptions import AgentError, ToolCallError
 from backend.core.legacy.agent_state import AgentEvent, AgentState, ToolCallRequest, ToolCallResult
 from backend.core.legacy.context_first_aid import (
-    estimate_messages_tokens,
     first_aid_compact,
     run_ctx_budget_tokens,
 )
-from backend.core.legacy.context_microcompact import micro_compact
 from backend.core.legacy.iteration_budget import (
     BudgetConfig,
     BudgetLevel,
@@ -1957,17 +1956,15 @@ class SageAgent:
         iteration: int,
         failures: int,
     ) -> int:
-        """迭代边界预防性压缩：三级级联 + 熔断计数。就地改写 ``messages``。
+        """迭代边界预防性压缩：ContextPipeline 编排 + 熔断计数。就地改写 ``messages``。
 
-        级联顺序按「省得多少 / 代价多大」排列，每级都先验一次是否真能省下
-        东西，不做无用改写：
+        委托给 ``ContextPipeline.prepare()``（5 层渐进式压缩），比原 2 级级联
+        多出 inject_budget 和 sliding_window 两层。每步完成后检查压力，低于阈值
+        即停止，避免不必要的压缩。
 
-        1. :func:`micro_compact` —— 清空白名单工具的**旧**结果为哨兵串。
-           无 LLM，省得最多，但信息不可恢复，所以只动白名单且保底 256 token。
-        2. :func:`first_aid_compact` —— 早期消息保头尾截断。信息损失小，
-           但单条省得有限，对超长单条内容无能为力。
-        3. 都不够则不再预防——交给已有的溢出急救环（``_MAX_FIRST_AID_ATTEMPTS``）
-           和更激进的手段处理，避免在迭代边界反复消耗。
+        迭代边界用 ``preserve_structure=True`` —— 只做保结构的原地压缩
+        （microcompact / first_aid），不删消息：删消息会破坏
+        assistant(tool_calls) ↔ tool 配对与系统提示词。
 
         返回更新后的连续失败计数（供调用方决定是否继续尝试）。
         """
@@ -1990,17 +1987,28 @@ class SageAgent:
             )
             return failures
 
-        _, after = micro_compact(messages)
-        if after > budget:
-            _, after = first_aid_compact(messages)
+        # M1: 使用 ContextPipeline 统一编排（5 层渐进式压缩）
+        from backend.chat.context_pipeline import ContextPipeline
 
-        logger.info(
-            "run_loop 迭代 %s 高水位压缩：估算 token %d → %d (预算 %d)",
-            iteration,
-            before,
-            after,
-            budget,
+        context_window = getattr(self.llm_config, "context_window", None) or 0
+        # threshold_ratio=1.0：压到预算以内即停，与上面的 `before <= budget`
+        # 门控同口径（pipeline 用 budget 而非完整窗口做分母）。
+        pipeline = ContextPipeline(
+            context_window=int(context_window),
+            budget_tokens=budget,
+            threshold_ratio=1.0,
         )
+        messages[:], report = pipeline.prepare(messages, preserve_structure=True)
+        after = report.final_tokens
+
+        if report.layers_applied:
+            logger.info(
+                "run_loop 迭代 %s ContextPipeline 压缩: %d → %d tok (layers: %s)",
+                iteration,
+                before,
+                after,
+                ", ".join(report.layers_applied),
+            )
 
         # 只有"压完仍超预算"才算失败并计入熔断。压不下去通常意味着本轮
         # 灌入了超大内容，重复压缩无益。
@@ -2536,7 +2544,8 @@ class SageAgent:
                 # Task 8 (M5): 临时视觉反馈不得进入压缩输入 —— 压缩前先移除。
                 self._clear_tool_image_feedback(messages)
                 # RT2 (round7) + 2026-09-28 双层压缩: 迭代边界高水位预防 ——
-                # micro → first_aid 两级级联（见 _compact_if_over_budget）。
+                # ContextPipeline 编排（micro → first_aid 保结构级联，
+                # 见 _compact_if_over_budget）。
                 # 阈值按模型实际窗口派生；env SAGE_RUN_CTX_BUDGET_TOKENS=0 关闭。
                 _compact_failures = self._compact_if_over_budget(
                     messages, i, _compact_failures
