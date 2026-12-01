@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 PER_FILE_CHAR_CAP = 8_000
 TOTAL_CHAR_CAP = 16_000
 
+# M1 (2026-12-01): CONTEXT.md / ARCHITECTURE.md 独立预算控制
+CONTEXT_MD_CHAR_CAP = 4_000
+ARCH_MD_CHAR_CAP = 4_000
+
 # P4 上下文级联 (2026-11-05 项目管理增强, 设计 §8.4): 单文件仍用
 # PER_FILE_CHAR_CAP; 每层保底 2000 防止某层被完全挤掉; 总预算 20000
 # 约 5k token。超预算从最外层开始截断。
@@ -44,8 +48,12 @@ CASCADE_PROJECT_LOOKUP_LIMIT = 1_000
 SOURCE_SAGE_MD = "sage_md"
 SOURCE_CLAUDE_MD = "claude_md"
 SOURCE_AGENTS_MD = "agents_md"
+SOURCE_CONTEXT_MD = "context_md"
+SOURCE_ARCH_MD = "architecture_md"
 
 RENDER_HEADER = "项目指令 (SAGE.md/CLAUDE.md/AGENTS.md):"
+CONTEXT_GLOSSARY_HEADER = "领域词汇表 (CONTEXT.md):"
+ARCHITECTURE_NAV_HEADER = "架构导航 (ARCHITECTURE.md):"
 
 # M3 (2026-09-15): 项目概览与资料注入使用的独立 marker, 与 SAGE/CLAUDE.md
 # 向上发现解耦。优先级低于应用安全规则 (system 头), 高于全局风格偏好 (尾
@@ -553,22 +561,121 @@ def build_constraints_block(
         return ""
 
 
+# ── M1: CONTEXT.md / ARCHITECTURE.md 发现与渲染 (2026-12-01) ────────────────────
+
+
+def discover_context_glossary(workspace_root: Union[str, Path]) -> Optional[ContextEntry]:
+    """发现并读取工作区根目录的 CONTEXT.md (领域词汇表)。
+
+    与约束文件 (SAGE.md/CLAUDE.md/AGENTS.md) 不同，CONTEXT.md 是参考信息，
+    只在工作区根目录发现（不向上遍历）。遵守独立预算 CONTEXT_MD_CHAR_CAP。
+    任何失败返回 None，永不抛异常。
+    """
+    try:
+        root = Path(os.path.realpath(str(workspace_root)))
+        if not root.is_dir():
+            return None
+        candidate = root / "CONTEXT.md"
+        content = _read_candidate_text(candidate)
+        if content is None or not content.strip():
+            return None
+        truncated = False
+        if len(content) > CONTEXT_MD_CHAR_CAP:
+            content = content[:CONTEXT_MD_CHAR_CAP]
+            truncated = True
+        return ContextEntry(
+            path=str(candidate),
+            source=SOURCE_CONTEXT_MD,
+            content=content,
+            truncated=truncated,
+        )
+    except Exception as exc:
+        logger.debug("context glossary discovery skip: %s", exc)
+        return None
+
+
+def discover_architecture_nav(workspace_root: Union[str, Path]) -> Optional[ContextEntry]:
+    """发现并读取工作区根目录的 ARCHITECTURE.md (架构导航)。
+
+    与约束文件 (SAGE.md/CLAUDE.md/AGENTS.md) 不同，ARCHITECTURE.md 是参考信息，
+    只在工作区根目录发现（不向上遍历）。遵守独立预算 ARCH_MD_CHAR_CAP。
+    任何失败返回 None，永不抛异常。
+    """
+    try:
+        root = Path(os.path.realpath(str(workspace_root)))
+        if not root.is_dir():
+            return None
+        candidate = root / "ARCHITECTURE.md"
+        content = _read_candidate_text(candidate)
+        if content is None or not content.strip():
+            return None
+        truncated = False
+        if len(content) > ARCH_MD_CHAR_CAP:
+            content = content[:ARCH_MD_CHAR_CAP]
+            truncated = True
+        return ContextEntry(
+            path=str(candidate),
+            source=SOURCE_ARCH_MD,
+            content=content,
+            truncated=truncated,
+        )
+    except Exception as exc:
+        logger.debug("architecture nav discovery skip: %s", exc)
+        return None
+
+
+def build_context_glossary_block(workspace_root: Union[str, Path]) -> str:
+    """渲染 CONTEXT.md (领域词汇表) 为可注入 system prompt 的文本块。
+
+    词汇表用于定义项目专有术语，减少沟通歧义。
+    文件不存在/不可读 → 空串。
+    """
+    entry = discover_context_glossary(workspace_root)
+    if entry is None:
+        return ""
+    note = " [截断]" if entry.truncated else ""
+    return f"{CONTEXT_GLOSSARY_HEADER}\n{entry.content.rstrip()}{note}"
+
+
+def build_architecture_nav_block(workspace_root: Union[str, Path]) -> str:
+    """渲染 ARCHITECTURE.md (架构导航) 为可注入 system prompt 的文本块。
+
+    架构导航用于引导 AI 理解项目结构，告知"读这个前先读哪个"。
+    文件不存在/不可读 → 空串。
+    """
+    entry = discover_architecture_nav(workspace_root)
+    if entry is None:
+        return ""
+    note = " [截断]" if entry.truncated else ""
+    return f"{ARCHITECTURE_NAV_HEADER}\n{entry.content.rstrip()}{note}"
+
+
 __all__ = [
+    "ARCH_MD_CHAR_CAP",
+    "ARCHITECTURE_NAV_HEADER",
     "CONSTRAINTS_HEADER",
+    "CONTEXT_GLOSSARY_HEADER",
+    "CONTEXT_MD_CHAR_CAP",
     "MATERIALS_HEADER",
     "METADATA_HEADER",
     "PER_FILE_CHAR_CAP",
     "RENDER_HEADER",
     "SOURCE_AGENTS_MD",
+    "SOURCE_ARCH_MD",
     "SOURCE_CLAUDE_MD",
+    "SOURCE_CONTEXT_MD",
     "SOURCE_SAGE_MD",
-    "TOTAL_CHAR_CAP",
     "STAGE_MILESTONES_HEADER",
+    "TOTAL_CHAR_CAP",
+    "build_architecture_nav_block",
     "build_constraints_block",
-    "build_project_stage_milestones_block",
-    "extract_active_files_from_text",
+    "build_context_glossary_block",
     "build_project_materials_block",
     "build_project_materials_block_semantic",
     "build_project_metadata_block",
+    "build_project_stage_milestones_block",
+    "discover_architecture_nav",
+    "discover_context_glossary",
     "discover_project_context",
+    "extract_active_files_from_text",
 ]
