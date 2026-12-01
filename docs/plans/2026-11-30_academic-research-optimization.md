@@ -1,7 +1,7 @@
 # sage 学术科研功能优化方案
 
 > **创建日期**: 2026-11-30
-> **状态**: M1 已交付（main #3408/#3414/#3417；win7 #3420，2026-12-01）
+> **状态**: M1 已交付（main #3408/#3414/#3417；win7 #3420/#3419，2026-12-01）
 > **参考项目**: `/home/fz/project/ResearchStudio`（Microsoft，IdeaSpark + Paper2Reel）
 > **参考项目**: `/home/fz/project/academic-research-skills`（ARS v3.24.5，全流程 10 阶段）
 > **前置文档**: `docs/plans/2026-11-29_literature-pipeline-enhancement.md`（已规划 P0–P4）
@@ -136,7 +136,7 @@ PR #3394 / #3399 交付 `backend/research_project/` 模块，作为本计划 M1�
 - [x] **Skill Trigger**
   - 文件：`backend/skills/skill_md/shipped/research-ideation/SKILL.md`
 
-**交付 PR**：main #3408（后端）/#3414（前端）/#3417（Skill）；release/win7 #3420（同步，cherry-pick + py38 兼容回退）
+**交付 PR**：main #3408（后端）/#3414（前端）/#3417（Skill）；release/win7 #3420（后端+Skill，cherry-pick + py38 兼容回退）/#3419（前端同步）
 
 **验证标准**：
 - 探索型对话不会在用户仍在探索时强行收敛
