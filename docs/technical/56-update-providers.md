@@ -10,12 +10,14 @@
 
 把"硬编码 `https://updates.sage.app`"的更新源解耦成 4 平台 pluggable provider 系统：
 
-- **generic-http**：内置官方源（RSA-SHA256 签名 manifest）
-- **github**：GitHub Releases API（公开仓库无需 token，私有用 Bearer）
+- **github**：**内置官方源**（`oneMuggle/sage`，公开仓库无需 token，私有用 Bearer；下载完整性用 asset `digest` 的 sha256 校验）
+- **generic-http**：用户可自建的通用 HTTP 源（RSA-SHA256 签名 manifest；旧版内置源走此路径，现已不带内置）
 - **gitee**：码云 Releases API v5（`?access_token=` query string）
 - **gitlab**：GitLab Releases API v4（`PRIVATE-TOKEN` header，支持自建 baseUrl）
 
-用户可在 Settings → 更新源 tab 添加、设为默认、测试连接、删除自定义源；官方源作为不可删除的兜底（`isDefault=true`）。
+用户可在 Settings → 更新源 tab 添加、设为默认、测试连接、删除自定义源；内置官方源（GitHub `oneMuggle/sage`）作为不可删除的兜底（不落 store，`id='__builtin__'` 纯内存标识）。
+
+> **2026-12 变更**：内置默认源从 `https://updates.sage.app`（generic-http，域名已失效）切换为 GitHub Releases（`oneMuggle/sage`）。`updates.sage.app` 仅保留在 legacy manifest 路径（provider 缺失时的兜底），且当前 DNS 不可解析。修复细节见 §6.2。
 
 ### 阶段交付
 
@@ -90,7 +92,7 @@
 | `providers/base.ts` | `UpdateProvider` interface（`checkForUpdates` / `downloadAsset` / `ping`），`NormalisedRelease` / `ProviderChannel` / `ProviderError` |
 | `providers/registry.ts` | `ProviderRegistry` — 工厂注册表 (`register(type, factoryFn)`) |
 | `providers/genericHttp.ts` | generic-http 实现（RSA-SHA256 签名校验 + 进度回调 + 错误映射） |
-| `providers/github.ts` | GitHub Releases API（stable=`/releases/latest`, prerelease=`/releases?per_page=10` + `pickNewestPrerelease`） |
+| `providers/github.ts` | GitHub Releases API（**统一** `/releases?per_page=10` 列表端点 + 按 `prerelease` 布尔客户端过滤 + `excludeTagPatterns` 正则排除 + asset `digest`→sha256 checksum 填充 + 资产排序） |
 | `providers/gitee.ts` | Gitee Releases API v5（access_token query string） |
 | `providers/gitlab.ts` | GitLab Releases API v4（PRIVATE-TOKEN header + URL-encoded projectId + upcoming_release 字段） |
 | `providerStore.ts` | electron-store + safeStorage 加密存储（token 等敏感字段） |
@@ -161,6 +163,11 @@ interface NormalisedRelease {
     name: string;              // 平台过滤: .exe/.dmg/.AppImage 或 'Setup'
     size: number;
     downloadUrl: string;
+    signature?: string;        // generic-http RSA 签名（GitHub 路径不使用）
+    checksum?: {               // GitHub 路径由 asset.digest 填充
+      algo: 'sha256' | 'sha512';
+      value: string;
+    };
   }>;
   raw: unknown;                // 原始响应（调试用）
 }
@@ -168,14 +175,16 @@ interface NormalisedRelease {
 
 ### 4.3 `channelMap` 语义（统一所有平台）
 
-`channelMap` 的值表示 **该 channel 是否允许 prerelease**：
+`channelMap` 的值表示 **该 channel 是否允许 prerelease**。GitHub provider **统一走列表端点** `GET /releases?per_page=10`，客户端按 `prerelease` 布尔过滤（不再用 `/releases/latest`——后者在当前"全部版本都是 prerelease"的现实下会命中远古 stable）：
 
 | channel | channelMap 值 | 平台行为 |
 |---|---|---|
-| `stable` | `false`（默认） | `/releases/latest` 或 `/releases`（list）+ 过滤 prerelease |
-| `alpha`/`beta` | `true` | `/releases?per_page=10` + 选 prerelease |
+| `stable` | `false`（默认，用户自建源） | `/releases?per_page=10` + 过滤 `prerelease !== true` |
+| `alpha`/`beta` | `true` | `/releases?per_page=10` + 含 prerelease |
 
 GitHub / Gitee 用 `prerelease` 布尔字段区分；GitLab 用 `upcoming_release` 字段区分。
+
+> **内置 GitHub 源**：`BUILTIN_GITHUB_CONFIG.channelMap = { stable: true, beta: true, alpha: true }`。因为官方发布全部是 prerelease 形态（`v0.4.9-alpha.N`），把三条通道都映射到 prerelease 集合，默认通道（stable）才能拿到最新官方构建。用户自建 GitHub provider 仍可用 `channelMap` 做严格通道隔离。
 
 ### 4.4 IPC 命令（`window.electronAPI.providers.*`）
 
@@ -243,10 +252,30 @@ class ProviderError extends Error {
 
 ```ts
 const wantPrerelease = cfg.channelMap[channel] ?? false;
+// 1) 拉取 /releases?per_page=10（GitHub 按 created_at desc 返回）
+// 2) 按 excludeTagPatterns 正则排除 tag（如 '-win7$'）
+// 3) 过滤：wantPrerelease ? 全部 : prerelease !== true
+// 4) 取首个候选（GitHub 默认已排序）
 ```
 
-- `wantPrerelease === false`：取 list endpoint，过滤 `prerelease !== true`
-- `wantPrerelease === true`：取 list endpoint，`pickNewestPrerelease`（按 publishedAt 降序排，取第一个 prerelease）
+- `wantPrerelease === false`：过滤 `prerelease !== true`
+- `wantPrerelease === true`：含 prerelease，取最新一条
+
+### 6.2 内置 GitHub 源与 v2 修复（2026-12）
+
+内置默认源改为 GitHub `oneMuggle/sage`（`featureFlag.ts:BUILTIN_GITHUB_CONFIG`），修掉真机实测发现的可插拔链路 5 处断点：
+
+| 断点 | 修复 |
+|---|---|
+| 内置源指向死域名 `updates.sage.app` | `init()` 无用户默认 provider 时回退到内置 GitHub provider |
+| stable 通道命中 2022 年 `v0.2.0-lts` | 统一列表端点 + 客户端 prerelease 过滤（不再用 `/releases/latest`） |
+| provider 路径缺版本比较（会推降级） | `performProviderCheck` 增加 `isNewerVersion(release.version, currentVersion)` 守卫；解析失败静默按"无更新"处理 |
+| alpha 通道给 main 用户推 win7 包 | `GithubConfig.excludeTagPatterns=['-win7$']` 排除 win7 LTS 构建（win7 分支同步时该字段语义相反，见工作树备注） |
+| GitHub provider 无完整性校验 | 解析 asset `digest`→sha256 `checksum`；下载后校验，不匹配删除临时文件并拒绝；无 checksum 且 `requireArtifactSignature` → fail-closed 拒绝 |
+
+**下载完整性**：`performProviderDownload` 对 `type==='github'` 的活跃 provider 生效。`requireArtifactSignature` 解析顺序：用户 store 配置的 github 源取自身值；内置源取 `BUILTIN_GITHUB_CONFIG.config.requireArtifactSignature`（`true`）。generic-http 源仍走 RSA 签名校验（其 manifest 不带 checksum）。
+
+**资产排序**（`normalise` 的 `rankAssets`）：完整版（含版本号、无 `-core`/`-cython`/`-latest`）> 变体（`-core`/`-cython`）> `-latest` 别名，避免把 win7-core 或 latest 别名当正式包交付。
 
 ---
 
@@ -255,7 +284,7 @@ const wantPrerelease = cfg.channelMap[channel] ?? false;
 | 场景 | 行为 |
 |---|---|
 | `ENABLE_UPDATE_PROVIDERS_UI()` 关 | `providerIpc` 不挂载 → 调用 `window.electronAPI.providers.*` 直接 undefined → UI 静默（Settings tab 不显示） |
-| Provider 注册失败（`create(cfg)` throw） | `UpdateManager.init()` catch 后 log error + 切到内置 generic-http 兜底 |
+| Provider 注册失败（`create(cfg)` throw） | `UpdateManager.init()` catch 后 log error + 切到内置 GitHub 兜底（`oneMuggle/sage`） |
 | provider checkForUpdates 返回 401/403/404 | `ProviderError` 抛出 → UI 显示 "凭证无效" 弹窗，**不**自动回退到内置源（让用户主动修） |
 | provider checkForUpdates 返回 null | UI 显示 "已是最新" |
 | 多个用户源 + 默认源被删 | `setDefault` 自动迁移到第一个 enabled user source；都没有 → 退回内置 |
@@ -302,8 +331,8 @@ mock 通过 `page.addInitScript` 注入 `window.electronAPI.providers.{list,get,
 | `electron/update/providerConfig.ts` | ~80 | 4 平台配置类型 + 类型守卫 |
 | `electron/update/providers/base.ts` | ~50 | UpdateProvider interface |
 | `electron/update/providers/registry.ts` | ~30 | 工厂注册表 |
-| `electron/update/providers/genericHttp.ts` | ~250 | 内置官方源（RSA-SHA256） |
-| `electron/update/providers/github.ts` | ~170 | GitHub API |
+| `electron/update/providers/genericHttp.ts` | ~250 | 通用 HTTP 源（RSA-SHA256；用户自建，非内置） |
+| `electron/update/providers/github.ts` | ~205 | GitHub API（内置官方源；列表端点 + 排除 + checksum + 排序） |
 | `electron/update/providers/gitee.ts` | ~140 | Gitee API |
 | `electron/update/providers/gitlab.ts` | ~140 | GitLab API |
 | `electron/update/providerStore.ts` | ~150 | electron-store + safeStorage |

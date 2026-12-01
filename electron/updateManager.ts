@@ -15,8 +15,8 @@ import { fetchCompat } from './fetchCompat';
 import type { UpdateProvider, NormalisedRelease } from './update/providers/base';
 import type { ProviderRegistry } from './update/providers/registry';
 import type { ProviderStore } from './update/providerStore';
-import { BUILTIN_GENERIC_CONFIG } from './update/featureFlag';
-import { createGenericHttpProvider } from './update/providers/genericHttp';
+import { BUILTIN_GITHUB_CONFIG } from './update/featureFlag';
+import { createGithubReleasesProvider } from './update/providers/github';
 import { logger } from './logger';
 import { clearRunOnce, registerRunOnceCommand } from './update/runOnce';
 
@@ -176,8 +176,8 @@ export class UpdateManager {
    * Task 1.7: initialise the active provider from the provider store.
    *
    * If the user has configured a default provider, build it via the registry.
-   * Otherwise fall back to the built-in `updates.sage.app` generic-http
-   * provider so the app keeps working without any user configuration.
+   * Otherwise fall back to the built-in GitHub provider (oneMuggle/sage) so
+   * the app keeps working without any user configuration.
    *
    * Must be called once after construction (and after app.isReady, so electron-
    * store has a writable userData directory) before `checkForUpdates()` or
@@ -195,12 +195,12 @@ export class UpdateManager {
       this.activeProvider = this.deps.providerRegistry.build(def);
       logger.info(`active provider = user-configured ${def.displayName} (${def.type})`);
     } else {
-      this.activeProvider = createGenericHttpProvider({
-        id: BUILTIN_GENERIC_CONFIG.id,
-        displayName: BUILTIN_GENERIC_CONFIG.displayName,
-        config: BUILTIN_GENERIC_CONFIG.config,
+      this.activeProvider = createGithubReleasesProvider({
+        id: BUILTIN_GITHUB_CONFIG.id,
+        displayName: BUILTIN_GITHUB_CONFIG.displayName,
+        config: BUILTIN_GITHUB_CONFIG.config,
       });
-      logger.warn('No user default provider, falling back to built-in updates.sage.app');
+      logger.warn('No user default provider, falling back to built-in GitHub (oneMuggle/sage)');
     }
   }
 
@@ -315,6 +315,21 @@ export class UpdateManager {
         this.lastNormalisedRelease = null;
         return { updateAvailable: false };
       }
+      // Version guard: never offer a downgrade. Mirrors the legacy manifest
+      // path, which applies isNewerVersion before reporting an update.
+      const state = await this.stateManager.getState();
+      let isNewer: boolean;
+      try {
+        isNewer = this.isNewerVersion(release.version, state.currentVersion);
+      } catch {
+        // Unparseable version - silently report no update rather than
+        // surfacing a provider/config problem as an update failure.
+        isNewer = false;
+      }
+      if (!isNewer) {
+        this.lastNormalisedRelease = null;
+        return { updateAvailable: false };
+      }
       this.lastNormalisedRelease = release;
       const firstAsset = release.assets[0];
       return {
@@ -360,21 +375,43 @@ export class UpdateManager {
     }
     try {
       const downloadedPath = await this.activeProvider.downloadAsset(release, firstAsset.id);
+      // Integrity verification.
+      //
+      // GitHub providers carry a sha256 `checksum` (parsed from the asset's
+      // `digest` field by github.ts). Fail-closed when requireArtifactSignature
+      // is set and the asset exposes no checksum — an unverified installer is
+      // arbitrary code execution.
+      //
+      // generic-http providers use RSA signatures instead (verified below);
+      // their manifests are not expected to carry a checksum.
+      const activeRequireSignature =
+        this.activeProvider.type === 'github'
+          ? storeCfg?.type === 'github'
+            ? (storeCfg.config as { requireArtifactSignature?: boolean }).requireArtifactSignature
+            : activeId === BUILTIN_GITHUB_CONFIG.id
+              ? BUILTIN_GITHUB_CONFIG.config.requireArtifactSignature
+              : false
+          : false;
+      if (firstAsset.checksum) {
+        const fileBuf = await fs.readFile(downloadedPath);
+        const actual = crypto.createHash('sha256').update(fileBuf).digest('hex');
+        if (actual !== firstAsset.checksum.value) {
+          await fs.unlink(downloadedPath).catch(() => {});
+          throw new Error('安装包完整性校验失败（sha256 不匹配），已拒绝安装');
+        }
+      } else if (activeRequireSignature) {
+        await fs.unlink(downloadedPath).catch(() => {});
+        throw new Error('Asset 无 checksum，拒绝更新（fail-closed）');
+      }
       // Signature verification: only invoke verifyArtifact when the active
       // provider exposes it AND a generic-http config carries a publicKey.
-      // 2026-09 修复: 内置 provider (__builtin__) 不在 store 里, storeCfg 为
-      // null —— 此前校验被静默跳过, 更新安全模型整段旁路。publicKey 回退到
-      // BUILTIN_GENERIC_CONFIG; requireArtifactSignature 为 true 时缺签名
-      // 直接拒绝。
+      // 2026-12: 内置 provider 已换为 GitHub (oneMuggle/sage). GitHub 路径
+      // 的完整性由上方 sha256 checksum 校验承担, 此处签名块仅对用户自建的
+      // generic-http provider 生效 (需 publicKey + RSA 签名).
       const genericCfg: { publicKey?: string; requireArtifactSignature?: boolean } | null =
         storeCfg?.type === 'generic-http'
           ? (storeCfg.config as { publicKey?: string; requireArtifactSignature?: boolean })
-          : activeId === BUILTIN_GENERIC_CONFIG.id
-            ? (BUILTIN_GENERIC_CONFIG.config as {
-                publicKey?: string;
-                requireArtifactSignature?: boolean;
-              })
-            : null;
+          : null;
       if (this.activeProvider.verifyArtifact && genericCfg?.publicKey) {
         if (!firstAsset.signature && genericCfg.requireArtifactSignature !== false) {
           throw new Error('Update asset has no signature; refusing this update');

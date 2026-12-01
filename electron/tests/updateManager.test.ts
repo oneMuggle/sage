@@ -1616,7 +1616,7 @@ interface UpdateStateLike {
   cachedRollbackPackage?: { path?: string; sha512?: string } | null;
 }
 
-describe('UpdateManager — 内置 provider 签名校验 + 下载完整性 (2026-09 修复)', () => {
+describe('UpdateManager — 内置 GitHub provider 下载完整性校验 (sha256 checksum)', () => {
   beforeEach(async () => {
     await fs.mkdir(mockUserData, { recursive: true });
     await fs.rm(`${mockUserData}/update-state.json`, { force: true });
@@ -1676,7 +1676,10 @@ describe('UpdateManager — 内置 provider 签名校验 + 下载完整性 (2026
     return new StateManager().getState() as Promise<UpdateStateLike>;
   }
 
-  function makeRelease(signature?: string) {
+  function makeRelease(opts?: {
+    signature?: string;
+    checksum?: { algo: 'sha256' | 'sha512'; value: string };
+  }) {
     return {
       version: '9.9.9',
       channel: 'stable',
@@ -1687,7 +1690,8 @@ describe('UpdateManager — 内置 provider 签名校验 + 下载完整性 (2026
           name: 'Sage-Setup-9.9.9.exe',
           size: 11,
           downloadUrl: 'https://updates.sage.app/dl/Sage-Setup-9.9.9.exe',
-          signature,
+          signature: opts?.signature,
+          checksum: opts?.checksum,
         },
       ],
     };
@@ -1701,27 +1705,25 @@ describe('UpdateManager — 内置 provider 签名校验 + 下载完整性 (2026
     return { filePath, bytes };
   }
 
-  it('内置 provider: verifyArtifact 以 BUILTIN publicKey 调用, 下载物入 userData 管理目录且 sha512 落账', async () => {
+  it('GitHub provider: sha256 校验通过 → 下载物入 userData 管理目录且 sha512 落账', async () => {
     const { filePath, bytes } = await makeInstallerFile();
-    const verifyArtifact = vi.fn().mockResolvedValue(true);
+    const checksum = {
+      algo: 'sha256' as const,
+      value: crypto.createHash('sha256').update(bytes).digest('hex'),
+    };
     const fakeProvider = {
-      type: 'generic-http',
+      type: 'github',
       id: '__builtin__',
-      displayName: 'Fake builtin',
+      displayName: 'Fake builtin GitHub',
       channels: [],
-      checkForUpdates: vi.fn().mockResolvedValue(makeRelease('sig-data')),
+      checkForUpdates: vi.fn().mockResolvedValue(makeRelease({ checksum })),
       downloadAsset: vi.fn().mockResolvedValue(filePath),
-      verifyArtifact,
       ping: vi.fn(),
     };
     const { manager } = await createProviderManager(() => fakeProvider);
     await manager.checkForUpdates();
 
     await manager.downloadUpdate();
-
-    expect(verifyArtifact).toHaveBeenCalledTimes(1);
-    const [, , usedKey] = verifyArtifact.mock.calls[0];
-    expect(usedKey).toContain('BEGIN PUBLIC KEY');
 
     const state = await updateManagerState(manager);
     expect(state.pendingUpdate?.sha512).toBe(
@@ -1744,41 +1746,42 @@ describe('UpdateManager — 内置 provider 签名校验 + 下载完整性 (2026
     expect(meta.filename).toBe('Sage-Setup-9.9.9.exe');
   });
 
-  it('内置 provider: 签名校验失败 → 下载被拒绝', async () => {
+  it('GitHub provider: sha256 不匹配 → 下载被拒绝且临时文件删除', async () => {
     const { filePath } = await makeInstallerFile();
+    const badChecksum = { algo: 'sha256' as const, value: 'a'.repeat(64) };
     const fakeProvider = {
-      type: 'generic-http',
+      type: 'github',
       id: '__builtin__',
-      displayName: 'Fake builtin',
+      displayName: 'Fake builtin GitHub',
       channels: [],
-      checkForUpdates: vi.fn().mockResolvedValue(makeRelease('sig-data')),
+      checkForUpdates: vi.fn().mockResolvedValue(makeRelease({ checksum: badChecksum })),
       downloadAsset: vi.fn().mockResolvedValue(filePath),
-      verifyArtifact: vi.fn().mockResolvedValue(false),
       ping: vi.fn(),
     };
     const { manager } = await createProviderManager(() => fakeProvider);
     await manager.checkForUpdates();
 
-    await expect(manager.downloadUpdate()).rejects.toThrow(/Signature verification failed/);
+    await expect(manager.downloadUpdate()).rejects.toThrow(/sha256 不匹配/);
+    await expect(fs.stat(filePath)).rejects.toThrow();
   });
 
-  it('内置 provider: 缺签名且 requireArtifactSignature=true → 直接拒绝', async () => {
+  it('GitHub provider: 无 checksum 且 requireArtifactSignature=true → fail-closed 拒绝', async () => {
     const { filePath } = await makeInstallerFile();
-    const release = makeRelease(undefined);
+    const verifyArtifact = vi.fn();
     const fakeProvider = {
-      type: 'generic-http',
+      type: 'github',
       id: '__builtin__',
-      displayName: 'Fake builtin',
+      displayName: 'Fake builtin GitHub',
       channels: [],
-      checkForUpdates: vi.fn().mockResolvedValue(release),
+      checkForUpdates: vi.fn().mockResolvedValue(makeRelease(undefined)),
       downloadAsset: vi.fn().mockResolvedValue(filePath),
-      verifyArtifact: vi.fn(),
+      verifyArtifact,
       ping: vi.fn(),
     };
     const { manager } = await createProviderManager(() => fakeProvider);
     await manager.checkForUpdates();
 
-    await expect(manager.downloadUpdate()).rejects.toThrow(/no signature/);
-    expect(fakeProvider.verifyArtifact).not.toHaveBeenCalled();
+    await expect(manager.downloadUpdate()).rejects.toThrow(/无 checksum|fail-closed/);
+    expect(verifyArtifact).not.toHaveBeenCalled();
   });
 });
