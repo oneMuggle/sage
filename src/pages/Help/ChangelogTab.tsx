@@ -77,7 +77,7 @@ export function ChangelogTab() {
         <section className="mb-8">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-2xl font-semibold text-text">
-              当前版本: v{summary.currentVersion.version}
+              当前版本: {summary.currentVersion.version}
             </h2>
             <span className="text-sm text-text-secondary">📅 {summary.currentVersion.date}</span>
           </div>
@@ -162,7 +162,7 @@ export function ChangelogTab() {
                     <span className="text-text-secondary">
                       {expandedVersions.has(entry.version) ? '▼' : '▶'}
                     </span>
-                    <span className="font-semibold text-text">v{entry.version}</span>
+                    <span className="font-semibold text-text">{entry.version}</span>
                     <span className="text-sm text-text-secondary">{entry.date}</span>
                     {hasReleaseNotes(entry.version) && (
                       <span className="px-2 py-0.5 rounded bg-primary/10 text-primary text-xs">
