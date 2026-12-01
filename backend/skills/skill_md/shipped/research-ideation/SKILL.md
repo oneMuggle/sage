@@ -4,7 +4,7 @@ description: 苏格拉底式研究选题对话，从模糊研究方向收敛到�
 license: MIT
 compatibility: all
 when_to_use: 用户提到研究构思、选题方向、探索课题、RQ Brief，或表达模糊研究兴趣但尚未形成明确研究问题
-allowed-tools: []
+allowed-tools: ""
 triggers: [研究构思, 选题, 研究方向, ideation, RQ Brief, 苏格拉底]
 ---
 
