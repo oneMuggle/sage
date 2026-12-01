@@ -9,22 +9,752 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- feat(orchestration): 规划过程实时可见 — `plan_progress` 统一事件协议 + 气泡内 PlanningTimeline 时间线
+- feat(chat): M1-M4 上下文管理优化（Spill + KV-cache 压缩 + MicroCompact 配置化） (#3418)
+- feat(research-ideation): 添加 Skill Trigger SKILL.md (#3417)
+- feat(release-notes): 自动生成用户友好更新说明草稿 (#3416)
+- feat(orchestration): 智能体编排展示 UX 增强 M1-M3 (#3415)
+- feat(research-ideation): M1.4 前端面板 + Zustand store + IPC (#3414)
+- feat(research-ideation): M1 苏格拉底式选题对话后端 (#3408)
+- feat(constraint-system): 新增 CONTEXT.md/ARCHITECTURE.md 支持 (#3409)
+- feat(presentation): ppt-master 优化三层（Layer A+B+C） (#3407)
+- feat(context): M1-M8 上下文管理优化全流程 (#3405)
+- feat(orchestration): M1–M4 智能体编排展示增强 (#3400)
+- feat(research): 学术研究全流程 M1 管线 — 选题 + 文献调研 + 可行性报告 (#3394, #3399)
+- feat(chat): 子智能体目录树 SubagentCatalog (#3396)
+- feat(changelog): 用户友好的 release-notes 双层更新日志系统 (#3397)
+- feat(literature): 文献流水线增强 M1 引用核验 + M3 完整性门禁 + M4 材料护照 (#3389)
+
+### Fixed
+- fix(research): 还原 store.py 事务守卫（#3399 squash 回归） (#3401)
+- fix(presentation): 旁白页数校验改用 mp3 文件计数 (#3386)
+- fix(test): useProjectSectionData 添加 mountedRef 守卫消除 teardown 竞态 (#3390)
+
+## [v0.4.9-alpha.89] - 2026-11-29
+
+### Added
+- feat(presentation): M4 旁白 UI 前端（语音/语速选择 + edge-tts 状态探测） (#3384) (#3385)
+- feat(presentation): 音频旁白 P3.2 后端（adapter + service + routes）(#3382)
+- feat(browser): 并行多账号实例池（P2-3） (#3376)
+- feat(presentation): 动效与演讲者备注（ppt-master P3.1） (#3374)
+- feat(literature): literature_pipeline 一等工具——next 导航器 + 五契约内核 + 有界恢复 (#3367)
+- feat(browser): 内嵌浏览器按对话 Electron 分区 (#3366)
+- feat(presentation): ppt-master 模板系统（索引 + 选择器 + 渲染前安装） (#3362)
+- feat(browser): 确认项服务端按对话二次校验（多会话隔离 P2-1） (#3358)
+- feat(presentation): 集成 ppt-master 确定性工程层（SVG → 原生可编辑 PPTX） (#3353)
+- feat(literature): 站点知识沉淀 + HTTP 下载快路径 + 文献库枚举 (#3351)
+- feat(chat): 事实侦察区块化 —— 结构化事实清单 + 可折叠核对面板 (#3346)
+- feat(todo): 待办交互欠账清零 + 拖拽排序/嵌套 + 工作日志 + 日报周报（P0–P3） (#3340)
+- feat(office): Word 版式 P0——整块结构填充 / 行号与节级页眉 / .doc 转换 (#3334)
+- feat(failover): endpoint priority failover with health monitoring (#3332)
+
+### Fixed
+- fix(office): Word P0 OOXML 子元素顺序与转换健壮性 (#3343)
+
+## [v0.4.9-alpha.88] - 2026-11-26
+
+### Added
+- feat(evolution): 运行体验 P1——完成通知 / 协作式取消 / 任务中心集成 (#3328)
+- feat(browser): 多会话隔离 P1——前端归属作用域、下载事件路由与串行化 (#3327)
+- feat(evolution): 进化任务进度可见与状态持久化 (#3323)
+- feat(planning): 规划可见性 P2/P3 — 调研实时化 + 流式拆解 + 前哨优化（前哨小任务默认关闭推理模型思考） (#3313)
+- feat(browser): 多会话隔离 P0——会话归属、执行租约与 profile 互斥 (#3319)
+- feat(orchestration): 规划过程实时可见 — `plan_progress` 统一事件协议 + 气泡内 PlanningTimeline 时间线 (#3305)
+- feat(literature): 支持从结果链接声明式推导详情/摘要页 URL (#3314)
+- feat(rule-extraction): Phase 3 — 草稿持久化 + 筛选批量 + 手动添加 + 追加已有组 (#3311)
+- feat(service): 自部署服务通用化框架（DrawIO 激活 + 富媒体契约 + 声明式注册） (#3307)
+
+### Fixed
+- fix(literature): xueshu789 下载中间页主机回退（oversea→kns） (#3329)
+- fix(web-fallback): 强制静态资源 JS MIME，修复 Windows 注册表污染导致的内网白屏 (#3320)
+
+## [v0.4.9-alpha.87] - 2026-11-25
+
+### Added
+- feat(rule-extraction): 草稿审阅 + AI 精炼工作流 (#3301)
+- feat(skills): 技能进化机制 M1-M4 — 结构化去重 + 质量评分 + 渐进式发现 + 自进化 (#3299)
+- feat(chat-layout): 用量/响应速度/上下文统计下沉到输入框下方状态条 (#3293)
+
+### Fixed
+- fix(out-of-scope): 修复 4 个范围外代码缺陷 (#3297)
+- fix(memory): 修剪扫描窗口随 max_memories 放大 + 质量合并软失效补 invalid_at (#3295)
+
+## [v0.4.9-alpha.86] - 2026-11-25
+
+### Added
+- feat(office): M6b PDF 复杂表格兜底——诊断 / 无边框探测 / docling 路由 (#3238)
+- feat(design): Design Studio Office 融合前端入口（M7 item 4） (#3276)
+- feat(web-tools): 补齐 web 工具 cookie 支持缺口（G1–G3） (#3271)
+- feat(office): M7 前端一致性——生成内联预览、模板缩略图、孤儿清理 (#3269)
+- feat(office): PDF 复杂表格兜底——auto 回退 + Docling 结构化表格输出（M6g） (#3266)
+- feat(office): Excel/PPT 基础规则审校——范围/锚点/只读（M6f） (#3263)
+- feat(office): Word 样式模板 M2——Markdown 命名样式/样式模板持久化/LLM 工具/前端入口 (#3258)
+- feat(office): Word 模板 Profile/填充前端入口（M6e） (#3255)
+- feat(orchestration): orch_tasks 复合主键 (run_id, task_id) + v21 迁移（M4.3b 遗留修复） (#3253)
+- feat(office): M6d Excel 图表数值 + PPT 内嵌图片结构化预览渲染 (#3245)
+- feat(mineru): 离线包构建与鉴权修复 + 部署文档校正（轨道 B M8） (#3248)
+- feat(document-parse): MinerU 文档解析适配子系统（轨道 A：M0–M7） (#3242)
+- feat(orchestration): 成本透明——usage_events run_id 归因 + 账本聚合金额展示（M4.3b）
+- feat(office): M6b 前端批次——文档对比入口 / 读侧 extras 渲染 / Office chip 点击预览 (#3232)
+- feat(office): Word 样式模板系统——按级字体/命名预设/参考文档/规则包转换/已有文档套用 (#3231)
+- feat(orchestration): 统一运行视图——canonical run 目录 + TaskCenter/右栏收敛（M4.2）
+- feat(browser): main 同步 Firefox 多浏览器支持（发现/启动/握手/cookie 兼容）
+- feat(orchestration): 编排 run 通知 + 任务深链（M4.3a） (#3225)
+- feat(orchestration): 工具耗时 + transcript 全文引用（M4.1） (#3223)
+- feat(orchestration): 计划卡预估轮次/复杂度 + 深层拆分开关（M3.3） (#3219)
+
+### Fixed
+- fix(memory): 近重复分组的组长应选最优副本而非最差副本 (#3282)
+- fix(attachment): 错误真实透传 + GBK 兼容 + 无点文件名白名单 (#3278)
+- fix(web-fallback): 网页模式配置端点误报「上游 401: API Key 无效」 (#3272)
+- fix(memory): 记忆系统 P0 修复 PR-A——机制接通与枚举串号 (#3275)
+- fix(orchestration): transcript 落盘前脱敏工具参数密钥（M4.1 遗留） (#3241)
+- fix(office): M6c PDF 内嵌图片提取——过滤器白名单/零枚举/预算剥离安全返工 (#3222)
+
+## [v0.4.9-alpha.85] - 2026-11-22
+
+### Added
+- feat(orchestration): 失败驱动 re-plan 提示注入（M3.2） (#3215)
+- feat(orchestration): agent 工具 subagent_type 角色注册表（M3.1） (#3210)
+- feat(literature): M2c 收尾——Rubric 四维评审 + IEEE 引用样式 (#3209)
+- feat(literature): M2c semantic claim support, ledger, and four-state report (#3203)
+- feat(browser): CDP 全帧巡检——跨域/frameset 子 frame 快照与交互（KNS 5.5 结果读取） (#3195)
+- feat(web-fallback): 安装包内置 dist-web + SageWeb.cmd 启动器 (#3198)
+- feat(orchestration): task/run 级暂停与恢复（M2.5） (#3197)
+- feat(literature): M2b 外部元数据 2-of-3 + 证据级 claim 支持 (#3196)
+- feat(literature): M2a Claims 账本 + 存在性/元数据核验 (#3193)
+- feat(orchestration): 子代理线程定位 + TaskCenter 任务级条目（M2.4） (#3191)
+- feat(orchestration): 子代理继续对话——followup 端点 + 详情页续聊输入（M2.3） (#3188)
+- feat(orchestration): agent 后台模式 + 同轮并发 + 完成通知注入（M2a） (#3184)
+- feat(office): M6b extraction registry and document compare — light/markitdown/docling backends, tool surface (#3182)
+- feat(literature): interactive search profiles + sage browser driver (xueshu789) (#3181)
+- feat(orchestration): 子代理 transcript 一等化——消息级过程落盘 + 任务详情对话视图（M1） (#3180)
+- feat(design): 后续增强 A/B/C——评审修复 / Tweaks 预设 / 数据源预览 / 多系列图表 / 方向卡片 / 版本对比 / 真流式进度 (#3174)
+- feat(office): M5 OOXML 底层通道 + Office Skills（安全归档/结构校验/run 合并） (#3176)
+- feat(literature): M1a 文献调研最小闭环（运行目录/门禁/导出/检索执行器/技能） (#3175)
+- feat(office): Office 文档 AI 能力升级 M1–M4 + M6a（渲染校验/PPT/Word 修订/Excel/PDF） (#3171)
+- feat(literature): 可插拔文献站点 profile（xueshu789 适配样例） (#3170)
+- feat(design): M8 辅助增强——快速简报 / 模板示例预览 / 质量评审 (#3166)
+- feat(browser): 浏览器多账号管理同步到 main（cherry-pick #3156） (#3165)
+- feat(design): M7 素材面板——Word 大纲 / 数据源绑定 / 图表嵌入 UI (#3163)
+- feat(design): M6 生成流式进度——阶段事件 + 进度条 (#3160)
+- feat(browser): 会话上限可配 + LRU 回收 + 命名面板 + 标题栏指示器（main 同步） (#3158)
+- feat(browser): AJAX 网络空闲等待 + same-origin iframe 快照遍历 (#3147)
+- feat(design): M5 Tweaks 微调面板——实时覆盖设计系统 token (#3152)
+- feat(workspace): 默认工作区语义重构（"不绑定项目"→"~/Sage/"） (#3151)
+- feat(design): 设计工作台减负——单屏创作器 + 版本历史/恢复 + 导出直达（同步至 main）(#3146)
+- feat(todo): 阶段 3——专家专属/热力图/snooze（cherry-pick #3139 到 main） (#3144)
+
+### Fixed
+- fix(electron): 本地导入模型写入 userData/models，修复打包版语义模型导入无效 (#3204)
+- fix(literature): xueshu789 download via a.downloadlink ddata (verified) (#3186)
+- fix(ci): raise bundle-size budget to 2.25MB for design feature growth (#3183)
+- fix(orchestration): 接通编排事件订阅与插话通道，补取消反馈与计划待批准持久化（M0） (#3172)
+- fix(browser): 放行 http(s) 弹窗 + 下载目录自动落盘（知网类入口与下载） (#3167)
+- fix(project-health): 消除 scan_all 排序测试的时间炸弹 (#3148)
+- fix(sidebar): 会话列表实时排序（运行即置顶 + 新会话即时入列） (#3138)
+
+## [v0.4.9-alpha.84] - 2026-11-19
+
+### Added
+- feat(todo): 阶段 2——对话待办提炼 + AI 简报 + 周回顾（cherry-pick #3119 到 main） (#3127)
+- feat(browser): 同步受控浏览器功能到 main（#3115 改编） (#3126)
+- feat(memory): 记忆页面详情化——全文展开、结构化标题与单条编辑（main 同步） (#3125)
+
+### Fixed
+- fix(memory): 用户画像记忆治理（会话级快照 + upsert-supersede + 词表对齐） (#3134)
+- fix(ui): 清理全部无效嵌套 Tailwind 颜色 token（188 处 / 62 文件）(#3140)
+- fix(browser): 残留安全项同步到 main（block 置 PAUSED / 截图与 cookies 站点复检 / 失败信封收窄） (#3137)
+- fix(deps): 修复依赖审计对嵌套 node_modules 与多版本条目的误判 (#3133)
+- fix(ui): 修复无效 Tailwind token 导致的背景静默透明（18 处） (#3131)
+- fix(memory): 同步记忆进化修复到 main（时间单位/补跑/存量整理） (#3118)
+- fix(artifacts): fork 继承产物 + 消息蓝链 404 修复 (#3116) (#3122)
+
+## [v0.4.9-alpha.83] - 2026-11-17
+
+### Added
+- feat(todo): 阶段 1b——自定义提醒档位 + ASR 语音录入（cherry-pick #3111 到 main） (#3113)
+- feat(startup): 分层就绪与后台自检（会话三态 + /health/ready + MCP 后台发现） (#3099) (#3110)
+- feat(todo): 阶段 1a——多标签/智能视图/自然语言快速录入（cherry-pick #3105 到 main） (#3107)
+- feat(todo): 待办 AI 原生化阶段 0（cherry-pick #3098 到 main） (#3100)
+- feat(chat): PDF 页码引用与图表内联引用（main 同步 #3093） (#3097)
+- feat(chat): 聊天附件支持 PPTX 并修复 XLSX 发送侧注入 (#3090) (#3096)
+- feat(settings): 主题模式三态开关（浅色/深色/跟随系统） (#3095)
+- feat(wiki): 嵌入模型改为可选并支持自适应维度（对齐 llm_wiki） (#3089)
+
+### Fixed
+- fix(settings): 修复 设置-网络 浏览器列表 401 / 内置选项 / 实例上限自愈 (#3106) (#3109)
+- fix(win7): 恢复桌宠 off 透明并加 DWM 合成保护（#3031 回归） (#3104) (#3108)
+- fix(office): 修复打包版文档高保真预览被生产 CSP 拦截（main 同步） (#3102)
+- fix(chat): 视觉能力未知时放行并支持手动纠正 (#3088)
+- fix(chat): 修复拖入文件后拖放遮罩卡死、无法输入 (#3085) (#3087)
+- fix(wiki): 导入失败事件归一化，修复错误对象渲染导致的白屏 (#3084)
+
+## [v0.4.9-alpha.82] - 2026-11-15
+
+### Added
+- feat(office): 模板规则抽取补充标题和特殊样式的段落格式 (#3075)
+- feat(project-health): 项目健康 UI 美化（看板重构 + 摘要增强 + 顾问卡收敛） (#3080)
+- feat(project-health): M1-M3 项目健康监控与 AI 辅助规程定制 (#3068)
+
+### Fixed
+- fix: 会话模型覆盖路由到正确端点（双保险修复） (#3074)
+
+## [v0.4.9-alpha.81] - 2026-11-14
+
+### Added
+- feat(wiki): LLM 交互层优化（任务路由 / 推理模式 / purpose 注入 / source 监听 / 操作日志） (#3060)
+- feat: browser path selection for browser_login (#3057)
+- feat(models): 本地 AI 模型内置 + 离线导入通道 (#3056)
+- feat(design): M1–M5 Design Studio 全链路（导出 / 内容库+Lint / PPTX / 前端工作台 / Office 融合） (#3043)
+- feat: web fallback mode for Win7 environments (#3042)
+- feat(pet): Win7 桌宠 UX 优化三特性 (#3040)
+- feat(design): Design Studio 内容库扩充 + Craft 工艺规范层 (#3033)
+- feat(tdd): TDD Subagent Workflow（M1-M5） (#3023)
+
+### Fixed
+- fix(chat): 修正多模态模型被误判为不支持视觉 (#3059)
+- fix(browser_login): 凭据导出改用浏览器级 CDP + 跨子域兜底 (#3055)
+- fix(scheduled): IPC 拆包——UI 保存定时任务不再 422 (#3048)
+- fix(orchestration): PlanCard guard against agent-task-* synthetic boards (#3047)
+- fix(projects): AI 分析不阻塞事件循环 + 缓存 + 超时保护 (#3037)
+- fix(pet): Win7 桌宠强制不透明，避免透明窗口不可见 (#3031)
+- fix(office): Word 高保真预览改用静态导入（main 同步） (#3032)
+- fix(lint): UP012 — bytes literal 替代 .encode() (#3029)
+- fix(electron): 心跳超时误判 + 204 空 body 解析修复 [main sync] (#3027)
+- fix(artifacts): 产物追踪去重 + HTML 统一 + 浏览器面板高度修复 (#3026)
+
+## [v0.4.9-alpha.80] - 2026-11-11
+
+### Added
+- feat(office): 规则抽取按钮加载态增强（spinner + toast） (#3018)
+- feat(office): 模板规则抽取覆盖 heading/特殊样式 + LLM 增强 (#3014)
+- feat(permission): 审批对话框标注来源会话 + 长命令完整展示 (#3006)
+- feat: 侧边栏任务中心（闲时目标可见性修复 + 六源统一） (#3001)
+- feat(project-workbench): 项目工作台 UI 优化（列表重做 + 五章 IA + 文件章中文化） (#2996)
+
+### Fixed
+- fix(orch): 编排计划确认状态跨会话持久化 (#3008)
+- fix(office): 修复「从当前文档抽取规则」422 错误 (#3004)
+- fix(pet): 兼容档位 L1+ 桌宠 IPC 调用静默降级 (#2999)
 
 ### Changed
-- perf(orchestration): 规划前哨小任务（模式/复杂度分类、澄清、侦察）默认关闭推理模型思考；任务拆解改为流式展示
+- perf(startup): Phase 3.5 惰性化 docx/lxml 导入（启动 −20%） (#3002)
 
-### Added(office)
-- **文档版本一致性（F1/F2，方案 `docs/plans/2026-09-26_office-doc-revision.md`）**：新增
-  `backend/office/revision.py`（内容哈希 revision、单文档进程内写锁、有界幂等台账）；
-  `/office/update/preview` 返回 `source_revision` / `ops_hash` / `preview_id`；
-  `/office/doc/{id}/update` 支持 `expected_revision`（陈旧写入 → 409，原文件零改动）与
-  `idempotency_key`（重试重放，不重复追加）；新增 `GET /office/doc/{id}/revision`；
-  `office_update` 工具同享该语义（冲突返回 `revision_conflict`，成功回带 `revision`）。
-  前端预览缓存键由 `id:file_size_bytes` 改为内容 revision（同大小改动不再命中旧渲染），
-  DOCX 原生预览随 revision 重渲染，迟到的转换响应按 key 丢弃；编辑对话框在 409 时提示
-  并自动重新预览。**边界**：进程内锁不约束外部 Word/WPS（靠版本校验兜底），幂等台账
-  不持久化，重启后退化为普通（仍做版本校验的）写入。
+## [v0.4.9-alpha.79] - 2026-11-10
+
+### Added
+- feat(office): 文档工作台 IA 重组 + 3 个 UI 缺陷修复 (#2975)
+- feat(office): 文档库工具栏补上常驻的上传入口 (#2973)
+- feat(memory): port quality Phase 1-4 from release/win7 to main (#2967)
+- feat(recap): M2 自动触发 — 窗口回归 recap + compaction toast 双按钮 (#2966)
+- feat(specialists): 专家向导支持工具能力选择 (#2960)
+- feat(rescue): Win7 内网通用自检修入口与启动看门狗 (#2954)
+
+### Fixed
+- fix(office): AI 侧栏动作气泡即时回显 + 审校路径按 doc_id 派生 (#2988)
+- fix(chat,sidebar,workspace): 渲染层自愈 + 错误文案去噪 (#2984)
+- fix(ipc): 后端就绪前 IPC 请求入队，修复启动期会话列表为空与工作台错误横幅 (#2980)
+- fix(ci): win7-sync 补装 ruff，修复合并干净后门禁 No module named ruff (#2979)
+- fix(backend-launcher): SAGE_PYTHON 分支补 PYTHONPATH，消除后端 ModuleNotFoundError (#2970)
+- fix(runtime-check): 门控 KB 检测为 Win7-only，消除 Win10+/Server 2019 误报 (#2968)
+- fix(rules): AI 规则删除操作需二次确认 (#2964)
+- fix: 收尾任务测试隔离全局 lifecycle，drain 只等当前事件循环 (#2961)
+
+### Changed
+- perf(startup): Phase 3 Python 导入优化（backend.main 导入 −25%） (#2981)
+- perf(startup): 并行启动 + 后端延迟初始化 + 修复启动阻塞（首次 UI 24s → 完全就绪 28s） (#2976)
+
+## [v0.4.9-alpha.78] - 2026-11-08
+
+### Added
+- feat(rules): 项目工作台治理中心（五段式 shell + 规则中心 + 导入导出） (#2952)
+- feat(office): 文档库复用全局侧栏，消除低分辨率下双列挤压 (#2951)
+- feat(specialists): Sage 向导专家（sage-guide） (#2945)
+- feat(chat): 新增 /recap 进度总结命令（M1 手动触发） (#2947)
+- feat(office): P3 工作台 — 规则管理 + 生成工作台 (#2944)
+- feat(chat): 插话暂存区 — 可撤回、消费回执与 409 窗口修复 (#2941)
+- feat(specialists): 私聊/群聊（M1 概念分层 + M2 群聊 MVP） (#2933)
+- feat(office): AI 文档工作台 P2 — AI 侧栏（选区改写/对话/审校/指令式修改） (#2931)
+- feat(specialists): P2 完整交付 — 知识数/批量操作/最近使用/详情页/排序置顶 (#2929)
+- feat(specialists): P1 信息架构优化 — 来源筛选 + 搜索 + 空态增强 (#2927)
+- feat(background-task-phase5): TaskCenter 后台任务聚合面板 (#2920)
+- feat(specialists): P0 卡片 UX 优化 — 主操作放大 + 色调 + 禁用态增强 (#2918)
+- feat(background-task-phase4): PID 强校验 + Webhook 签名与重试 (#2916)
+- feat(office): AI 文档工作台 P1 — 三栏布局 + 统一画布 + 高保真默认 (#2914)
+- feat(scheduled-tasks): 定时任务自动执行 + 结果可见 (#2898)
+- feat(skills): 技能页信息架构重构 + 草稿链路修复 + 导出/目录定位 + 汉化 (#2902)
+- feat(specialists): 专家资产中心 —— 私有记忆/知识绑定/技能统一管理 (#2905)
+- feat(background-task-phase3): Windows 持久化 / 后台输出流 / Webhook 外发 (#2901)
+- feat(office): 文档工作台 Phase 1 — 搜索/筛选/排序 + 重复清理 + 规范书库 + AI 审校修订 (#2896)
+- feat(background-task-phase2): 后台 shell 注册表跨重启持久化 (#2897)
+- feat(specialist): 专家（数字员工）M0–M4 同步到 main (#2889)
+- feat(background-task-phase1): 后台任务一等公民 —— 完成唤醒与通知 (#2894)
+- feat(settings): P0 端点限额用量统计 + 模型上下文档位输入 (#1131)
+- feat(background-task-phase0): 后台任务通知与空闲轮询优化 (#2887)
+- feat(self-transparency): M1 自透明补齐 (#2879)
+- feat(project): 项目嵌套 + 模板 + 文件引用 P1–P5 (#2886)
+- feat(chat): 会话标题自动生成优化 —— 100% 命名率 + 事件链路修复 + 启动回补 + 专用标题模型 (#2597)
+
+### Fixed
+- fix(permissions): 补齐渐进式授权设置键白名单（缺陷 F） (#2938)
+- fix(test): 放宽 py38 CI async 超时，修复 flaky done-not-blocked 测试 (#2940)
+- fix(specialists): 修复新建专家向导第一步死锁 (#2900)
+- fix(chat): 长对话会话历史完整显示（非破坏性压缩）· main 同步 (#2890)
+- fix(ci): win7-sync 推送改用 PAT 并给 parity 门禁分级（P0） (#2232)
+- fix(markdown): BtwOverlay/HelpTab 走共享 KaTeX 管线补 remark-math (#2269)
+
+## [v0.4.9-alpha.77] - 2026-11-05
+
+### Added
+- feat(office): 格式规范书库 + AI 综合审校（M2.5 + M3）（#2881）
+- feat(chat): 动态预算延长持久提示 + dynamic 错误指引 (M5 · W5) (#2875)
+- feat(permissions): M0 权限能力表 111 名全覆盖 + 自管理审批闸 + RPC 静态拒绝面 (#2873)
+- feat(orchestration): LLM 预估任务复杂度分级 (M4 · W4) (#2874)
+- feat(office): AI 文档工作台 Phase 0 — 统一导入 / 历史可点 / 预览修复 / 导入去重 MVP (#2869)
+- feat(agent): unified iteration ceiling with judgement turn (M3 · W2) (#2870)
+- feat(preview): 富预览渲染 — 权限默认拒绝 + HTML 交互预览 + Mermaid 查看器 (#2868)
+- feat(settings): 迭代预算模式显式开关 budgetMode 取代 maxIterations==25 哨兵 (M2)
+
+### Fixed
+- fix(lint): ignore .worktrees/** in lint and lint:fix (#784)
+
+## [v0.4.9-alpha.76] - 2026-11-04
+
+### Added
+- feat: 迭代上限单一真相源 + 智能体页错误透出 (M1) (#2861)
+- feat(chat): 聊天附件链路修复 —— 读得到 + 看得见 + 预检 + 整页拖放 (#2855)
+- feat: skip workspace binding when user chooses "不绑定项目" (#2857)
+
+### Fixed
+- fix(sidebar): Git 面板上下文对齐 + 后端解析去重 (#2854)
+- fix(chat): 非流式模式下步骤占位文案残留 (#2852)
+- fix(pet): 修复窗口关闭后进程残留和点击状态同步问题 (#2850)
+
+## [v0.4.9-alpha.75] - 2026-11-04
+
+### Added
+- feat(project-workbench): 项目工作台 UX 重构 M1–M6 (#2844)
+- feat(timezone): 默认本地时区，失败回退北京时间 (#2835)
+- feat(reasoning): per-endpoint 思考过程参数透传 (win7 #2831 同步)
+- feat(playbook): 术语去技术化 + Word/PDF 文档导入 (M1+M2) (#2829)
+- feat(retry): 双阶段可视化 + 累计已等待 + 预算收紧 + 即时清除 (win7 #2827 同步)
+- feat(pet): multi-session follow mode with attention/activity split (#2823)
+- feat(display-mode): 三档思考过程展示 (detail/trace/result) + 三级作用域 (#2822)
+
+### Fixed
+- fix(installer): 覆盖安装优雅关闭 + 进度提示 + 安装后自动重启 (#2841)
+- fix(ci): 钉 coverage!=7.17.1，修复 pytest-cov combine 崩溃 (#2842)
+- fix(settings): LLM 重试配置可见性 + 默认值合理性 (#2836)
+- fix(markdown): decode percent-encoded file paths in local file links (#2830)
+- fix(chat): 思考即时流式 + DONE 收尾解耦（win7 #2820 同步） (#2821)
+- fix: LLM 重试预算可见性 + 设置保存失败提示 (#2812)
+
+## [v0.4.9-alpha.74] - 2026-11-02
+
+### Added
+- feat: 工作区外文件访问放宽（读任意路径 + 写审批制） (#2800)
+- feat(progress): 进度面板三层信息架构重构（P1–P6） (#2799)
+- feat(markdown): unify renderer across chat/artifacts/wiki (M1-M5) (#2805)
+- feat(office): /office 页面信息架构重构 —— 顶层 Tab + LaTeX 二级分组 (#2797)
+- feat(playbook): 最近活动视图 + 文档收尾 (#2798)
+- feat(office): Word M5c 前端面板 — 渲染校验 + 批量审校 (#2795)
+- feat(playbook): P2 使用埋点 — playbook_events 表 + 查询/聚合 API (#2792)
+- feat(tools): Word 批量审校与渲染审计工具（M6b） (#2791)
+- feat(tools): Word 规则包审校/修复/抽取/修订工具（M6a） (#2789)
+
+### Fixed
+- fix: render system messages in chat (scheduled task reports) (#2793)
+- fix(pet): 状态面板与桌宠一样始终置顶（focusable:false） (#2788)
+
+## [v0.4.9-alpha.73] - 2026-11-01
+
+### Added
+- feat(playbook): 规程 UI 文案 i18n（zh/en） (#2782)
+- feat(word): 批量审校与报告（M5b） (#2784)
+- feat(word): 渲染级校验（M5a） (#2781)
+- feat(word): 修订生成前端入口（M4c） (#2779)
+- feat(settings): 标题层级与整体视觉统一 (#2776)
+- feat(word): 原生修订写入（M4b） (#2775)
+- feat(playbook): 表单 a11y 与归类主链路 E2E (#2773)
+- feat(word): 确定性语义规则（M4a） (#2772)
+- feat(ui): 欢迎页接入斜杠命令与技能菜单 (#2771)
+- feat(word): LLM 语义候选抽取（M3b） (#2769)
+- feat(playbook): 导入逐项 diff 与全局规程库管理 (#2766)
+- feat(ui): N2 思考过程保留 + 使用统计曲线图 (#2767)
+- feat(word): 规则抽取复核 UI（M3c） (#2765)
+- feat(ui): N1 体验修复（数字输入/hover 误触/会话标题/压缩归档） (#2763)
+- feat(word): 规范/范本文档规则抽取（M3a） (#2762)
+- feat(word): 前端审校面板与点击定位（M2c） (#2761)
+- feat(playbook): 未知文件归类与批量移动/撤销 (#2755)
+- feat(word): 规则包确定性修复与复检（M2b） (#2758)
+- feat(ocr): PDF OCR 前端入口、批处理生命周期治理与 Tesseract CI smoke (#2754)
+- feat(agent): 动态迭代预算 P1（设置页 + 子代理接入 + 交互继续） (#2752)
+- feat(word): 规则包与确定性审校（M2a） (#2753)
+- feat(ocr): PDF 页批处理、持久化队列与模型下载取消 (#2746)
+- feat(agent): 动态迭代预算与进度审计（自动延长 / 卡死停止） (#2741)
+- feat(pet): 本地只读状态 API（默认关闭，127.0.0.1 + Bearer token） (#2745)
+- feat(word): 模板图片槽位与 InlineImage 渲染（M1c） (#2743)
+- feat(playbook): 全局规程库（保存/列表/绑定/导入入库） (#2744)
+- feat(word): 模板 Jinja 控制流混合渲染与页眉页脚（M1b） (#2740)
+- feat(ocr): P1 消息历史展示、真实引擎 CI、模型下载与评测增强 (#2738)
+- feat(playbook): 表单编辑器支持阶段规则、推荐里程碑与退出条件 (#2736)
+- feat(word): 模板 Profile 与保格式填充（M1a） (#2735)
+- feat(pet): 多宠物 — 每只独立动画包/大小/位置（1–3 只） (#2734)
+- feat(word): 只读文档画像 DocumentProfile（M0a） (#2733)
+- feat(playbook): P1 性能与 AI 体验（文件索引 / docx-pdf 提取 / 去除重复卡片 / 里程碑播种） (#2731)
+- feat(latex): 路径原生选择与拖拽（工作流 UX） (#2730)
+- feat(latex): 模板 .bib 文献槽位与复制 (#2727)
+- feat(ocr): main 安装包捆绑 RapidOCR、Office 开关与注入上限 (#2726)
+- feat(playbook): P0 正确性补全（阶段同步/豁免/条件/完整性/规则来源/版本/解绑） (#2725)
+- feat(latex): 期刊规范档案库与指南抽取 (#2722)
+- feat(web-access): 外部日常浏览器扩展桥（Manus 模式） (#2721)
+- feat(latex): 投稿合规检查（源码 + PDF 规范档案） (#2718)
+- feat(pet): 独立编排 run 与定时任务失败接入后台任务面板 (#2720)
+- feat(pet): 自定义动画包导入/导出 — zip 校验 + sage-pet:// 协议 + 设置页管理 (#2719)
+- feat(pet): Task Center 后台任务聚合 — 面板与空闲状态联动 (#2716)
+- feat(latex): 模板图片槽位与图片复制（L4c） (#2715)
+- feat(latex): PDF 版式/字体/DPI 审计（L4b） (#2714)
+- feat(pet): 应用内角落形态 — displayMode in-app/both 落地 (#2705)
+- feat(latex): 项目 zip 安全导入与主文件识别（L4a） (#2712)
+- feat(playbook): 绑定/推进阶段时幂等投影规程规则到项目约束 (#2711)
+
+### Fixed
+- fix(pet): 状态面板改为独立窗口，消除开合面板时精灵跳动 (#2783)
+- fix: 桌宠运行时修复 + 设置就绪判断（hasApiKey） (#2778)
+
+## [v0.4.9-alpha.72] - 2026-10-31
+
+### Added
+- feat(ocr): 支持 SAGE_TESSERACT_PATH 指定可执行文件 (#2708)
+- feat(latex): 编译与红字版（L3b） (#2702)
+- feat(web-access): 站点登录态检查（渲染探针 + 设置页检查按钮） (#2703) (#2706)
+- feat(playbook): 项目规程（阶段 / 完整性 / AI 定制 / 导出导入） (#2694)
+- feat(ocr): 本地 OCR 子系统与无视觉模型聊天兜底 (#2696)
+- feat(web-access): 站点登录任务走 PermissionEnforcer（main 同步） (#2701)
+- feat(latex): 源码审校 L3a（规则/issue/REST/工具/UI） (#2700)
+- feat(pet): 导入完整 109 个动画包并支持待机轮播 (#2699)
+- feat(latex): 读取与语义预览（L0+L1） (#2695)
+- feat(pet): P2 互动/提示音 — 摸头、连戳生气与陪伴数据 (#2697)
+- feat(web-access): 同步 P0–P2 登录体验 / 内置浏览器 / 浏览器面板到 main (#2693)
+- feat(pet): 桌面宠物 P0+P1 — 大肥鱼状态联动与状态面板 (#2692)
+- feat(wiki): P2 收尾 — PDF FTS/Adamic-Adar/文献聚合/后台队列/HNSW (#2687)
+- feat(chat): 会话内文件引用可点击并打开右栏预览（win7 #2673 同步） (#2684)
+- feat(usage): 今日用量持久化 + 趋势图分时段 hover 详情 (#2685)
+- feat(settings): 设置页信息架构整理 P0–P3（去重 + 单一 registry + 降噪） (#2657)
+- feat(ui): 右键菜单 P2（Todo / 提示词模板 / 技能卡 / Git 变更行） (#2680)
+- feat(settings): 自动重试总时长预算改为 UI 可配置（0–1800s，0=不限） (#2679)
+- feat: 重试可见性增强 + 会话状态徽章（重试中/后台运行中） (#2666)
+- feat(ui): 右键上下文菜单体系（Radix 基座 + 全界面接入 + Electron 原生编辑菜单） (#2661)
+- feat(projects): 同步项目管理体验优化到 main — 右键菜单 / AI 初始化 / 6→3 Tab / Wiki 与顾问修复 (#2667)
+- feat(session): hex 归档列表 parity + 文档归档 (#2665)
+
+### Fixed
+- fix(wiki): 同步 Wiki 与文献库修复到 main（PR #2674） (#2681)
+- fix(gateway): 修复未配置时 config 500 与前端请求循环，网关改为懒启动 (#2672) (#2677)
+
+## [v0.4.9-alpha.71] - 2026-10-30
+
+### Added
+- feat(feedback): 内置用户反馈双向会话 + 管理员侧转发脚本 (#2654)
+- feat(workspace): 默认工作区决策链集中化 + 工作区切换器（P0/P1/P2） (#2641)
+- feat(smart-model-routing): 智能模型路由 — 13 Tasks 全量实现 (#2640)
+- feat(plan): 复杂度驱动规划 + 深度调研 + 智能确认（Plan Mode 增强）[main port] (#2633)
+
+### Fixed
+- fix(changes-artifacts): 修复变更面板路径解析、产物追踪与 Word 预览 (#2656) (#2660)
+- fix(sidebar): 会话列表支持滚动分页与手动归档 (#2655)
+- fix(chat): 迭代上限错误携带 agent/source + 中间态占位符不再覆盖已流式正文 (#2650)
+- fix(session): 4 UX issues — failed banner, collapse sync, iteration offset, scroll button (#2646)
+- fix(database): init_db 不再隐式打开全局默认库，消除 xdist WAL 竞态 (#2645)
+- fix(welcome): 欢迎页四项 UX 缺陷修复 (#2643)
+- fix(file-reference): 修复新会话页文件引用三项 UX 缺陷 (#2639)
+
+## [v0.4.9-alpha.70] - 2026-10-28
+
+### Added
+- feat(settings): LLM 代理超时可配置 + 流式输出开关真正生效 (#2634)
+- feat(settings): 新增 maxOutputTokens 输出长度上限设置 (#2627)
+- feat(settings): ask_user_question 提问限制可在 UI 动态配置 (#2622)
+- feat(performance): 性能统计 — 会话用时 + 模型调用延迟 (#2619)
+- feat(ui): plugin owners in hook history rows (R115) (#2618)
+- feat(ui): plugin owners on orchestration live rows (R114) (#2614)
+- feat(idle-deferred-tasks): 闲时延迟执行系统 — cherry-pick to main (#2612)
+- feat: enhance LLM config tools with endpoints and modelSelections CRUD (#2609)
+- feat(skills): 技能智能沉淀 M0 同步到 main (#2608)
+- feat(zotero): 让 LLM 真正看到 Zotero 文献库（M1–M5 + 归档） (#2605)
+
+## [v0.4.9-alpha.69] - 2026-10-27
+
+### Added
+- feat(settings): 新增全局规则 Tab，可在 UI 内读写 ~/.sage/SAGE.md (#2593)
+- feat: AI 项目治理 — 两级类型分类 + LLM 分析向导 + 规则生成 (#2594)
+- feat(ui): plugin owners on collapsed tool-group header (R113) (#2589)
+- feat(ui): plugin owner suffix on transcript tool cards (R111) (#2576)
+- feat(ui): plugin owner in audit & shadowed session rules in chat popover (R110) (#2566)
+- feat(orchestration): 编排计划体验优化 + 确认窗口计划编辑失效修复 (#2567)
+- feat(ui): annotate saved rules shadowed by higher-precedence rules (R109) (#2557)
+
+### Fixed
+- fix(governance): 修复 PR #2594 引入的 CI 门禁失败 (#2602)
+- fix(settings): 修复编排 Tab 400 回归 + 新增 Scout/Planner 迭代预算旋钮 (#2592) (#2598)
+- fix(llm): RemoteProtocolError/ReadError/WriteError 归入 NETWORK 触发重试 (main 同步 #2574) (#2578)
+- fix(project-type): clear copy-feedback timers on ProjectArchetypeStudio unmount (#2569)
+- fix(ui): 修复多个 Drawer 及面板背景透明问题 (#2558)
+
+## [v0.4.9-alpha.68] - 2026-10-26
+
+### Added
+- feat(chat): 首字等待改为品牌化思考指示器 + 计时器 (#2559)
+- feat(ui): show owning plugin in approval dialog & notification (R108) (#2552)
+- feat(chat): 运行中消息投递三通道（排队 / 插话 / 打断并发送） (#1334)
+- feat(self-evolution): observability + feedback loop (P0-1/2/3) (#2548)
+- feat(ui): annotate unpublished plugin entries in agent tool allowlist (R107) (#2545)
+- feat(permissions): view & revoke session-remembered rules (R106) (#2530)
+- feat(todo): Notion-style todo UI enhancement (Phase 1) (#2535)
+
+### Fixed
+- fix(chat): 动态 watchdog 超时 + 重试退避心跳防止误杀流 (#2533)
+
+## [v0.4.9-alpha.67] - 2026-10-26
+
+### Added
+- feat(permissions): remember approvals for this session only (R105) (#2511)
+- feat(permissions): delete orphan rules with no plugin record (R104) (#2504)
+- feat(plugins): surface and clear orphan permission rules on plugin cards (R103) (#2500)
+- feat(governance): phase P194 chat banners & wiki panels audit contracts (#2496)
+- feat(permissions): delete saved rules by plugin ownership (R102) (#2493)
+- feat(governance): phase P193 chat surface widgets audit contracts (#2488)
+- feat(permissions): annotate saved rules with plugin ownership (R101) (#2484)
+- feat(governance): phase P192 arena consoles & skill management widgets audit contracts (#2481)
+- feat(permissions): clear all remembered rules from settings (R100) (#2474)
+- feat(chat): 滚动按钮重构 + 输入历史 + ActiveAgentIndicator 占位修复 (#2479)
+- feat(usage): 趋势图单调三次插值平滑 + 本地时区桶对齐 (#2473)
+- feat(governance): phase P191 memory widgets & welcome surface audit contracts (#2475)
+- feat(governance): phase P190 project-type managers, widgets & creation wizard audit contracts (#2470)
+- feat(governance): phase P189 send-message hook, shared api clients & project-type editors audit contracts (#2468)
+- feat(permissions): deduplicate remembered rules and delete by content (R99) (#2452)
+- feat(welcome): add session options toolbar (#2467)
+- feat(governance): phase P188 shared api clients, harness & project contracts governance audit contracts (#2460)
+- feat(P119): LLM 配置顾问 — 让 LLM 看到配置并基于运行数据给优化建议 (#2455)
+- feat(governance): phase P187 chat diff review, progress tree & session fork governance audit contracts (#2450)
+- feat(chat): R96 非 running 会话切换时自动展开全部历史消息 (#2449)
+- feat(profiles): match plugin allowlist wildcards by published identity (R98) (#2440)
+- feat(governance): Phase P186 chat widgets audit contracts (#2445)
+- feat(governance): Phase P185 arena, autonomous-goals & chat widgets audit contracts (#2443)
+- feat(governance): phase P184 shared ui primitives & agents widget governance audit contracts (#2441)
+- feat(governance): phase P183 shared i18n, zh locales, log, wiki & confirm governance audit contracts (#2438)
+- feat(governance): phase P182 shared i18n & english locale governance audit contracts (#2436)
+- feat(governance): implement Phase P181 shared lib & hooks governance audit contracts (#2434)
+- feat(governance): implement Phase P180 shared lib governance audit contracts (#2431)
+- feat(settings): 上限类错误透出上限值 + LLM 总耗时上限消歧与 UI 可配置 (#2354)
+- feat(governance): implement Phase P179 shared lib governance audit contracts (#2423)
+- feat(governance): implement Phase P178 shared lib governance audit contracts (#2421)
+- feat(permissions): manage remembered permission rules (R97) (#2418)
+- feat(shared-api): phase P177 runtime, scheduled, settings, themeCss, todo, windowControls, workspace & wiki governance audit contracts (#2419)
+- feat(shared-api): phase P176 journal, knowledge, learn, llmStream, media, memory & orchestration governance audit contracts (#2415)
+- feat(permissions): match plugin rules by published identity (R96) (#2413)
+- feat(plugins): remember approvals per plugin (R95) (#2412)
+- feat(plugins): add running plugin tool picker (R94) (#2407)
+- feat(shared-api): phase P175 shared API clients, demo runtime & desktop IPC governance audit contracts (#2405)
+- feat(settings): phase P174 settings helpers & shared utility/API governance audit contracts (#2403)
+- feat(pages): phase P173 project governance page & settings tabs governance audit contracts (#2401)
+- feat(pages): phase P172 welcome, chat header & settings tab governance audit contracts (#2399)
+- feat(governance): phase P171 top-level pages governance audit contracts (#2396)
+
+### Fixed
+- fix(chat): 重试横幅延迟隐藏 + 空响应误报修复 + 动态超时 (#2510)
+- fix(agent): 空响应守卫计数器在有效响应后重置 (#2447)
+- fix(dev): Vite dev server watch 排除 worktree 目录 — inotify 耗尽导致白屏 (#2430)
+
+## [v0.4.9-alpha.66] - 2026-10-23
+
+### Added
+- feat(governance): phase P170 theme, welcome, wiki, workspace & lib governance audit contracts (#2394)
+- feat(governance): phase P169 task-center, terminal-panel & theme governance audit contracts (#2391)
+- feat(project): complete Phase P168 send-message and task-brief governance audit (#2387)
+- feat(project): complete Phase P167 scheduled and send-message governance audit (#2384)
+- feat(project): complete Phase P166 onboarding, project-type and right-panel governance audit (#2382)
+- feat(project): complete Phase P165 office remaining modules governance audit (#2380)
+- feat(project): complete Phase P164 office workbench components governance audit (#2375)
+- feat(project): complete Phase P163 journal, manage-endpoints & manage-settings governance audit (#2373)
+- feat(project): complete Phase P162 diagnostic & journal governance audit (#2371)
+- feat(project): complete Phase P161 chat hooks governance audit (#2369)
+- feat(project): complete Phase P160 chat reading & navigation governance audit (#2367)
+- feat(plugins): scoped plugin-tool wildcards for agent profiles (R92) (#2360)
+- feat(project): complete Phase P159 changes & chat features governance audit (#2365)
+- feat(project): complete Phase P158 artifacts, attention & autonomous goals governance audit (#2363)
+- feat(project): complete Phase P157 wiki stores, app panels & artifact governance audit (#2361)
+- feat(project): complete Phase P156 theme, todo, welcome & wiki entity governance audit (#2358)
+- feat(project): complete Phase P155 entity setting & decorative preset governance audit (#2349)
+- feat(governance): phase P154 orchestration, permission, question, scheduled & setting governance audit (#2346)
+- feat(plugins): bridge running plugin tools into chat registry (R90) (#2327)
+- feat(governance): phase P153 goal types, btw state, provider registry, font & catalog governance audit (#2335)
+- feat(governance): phase P152 components, vision, arena and goal store governance audit (#2333)
+- feat(governance): phase P151 application providers layer governance audit (#2331)
+- feat(skill-settings): T-3 script execution toggle + T-4 directory import (#2296)
+- feat(governance): phase P150 chat, layout & sidebar widget governance (#2328)
+
+### Fixed
+- fix(design): normalize run_sync timeout exception (#2377)
+- fix(agent): 上限类错误透出具体上限值 + 修复失败原因落库丢失 (#2345)
+- fix(skills): preserve native skills_dir path semantics on Windows (R91) (#2337)
+- fix(sandbox): keep rejected output exit code nonzero (#2348)
+- fix(e2e): 补齐 renderer 崩溃诊断 — 失败时导出 main 进程现场 (#2339)
+
+## [v0.4.9-alpha.64] - 2026-10-22
+
+### Added
+- feat(governance): phase P149 shared ui attn badge, brand logo, live dot, dropdown, error/loading state & select governance (#2322)
+- feat(governance): phase P148 archetype blueprints, api utils, tabs, tooltip & right panel governance (#2319)
+- feat(governance): phase P147 Progress, Textarea, ConfirmDialogHost, Dialog/ErrorState/LoadingState barrels, Lightbox & PageSkeleton audit (#2316)
+- feat(governance): phase P146 skillsApi, usageApi, worktreeApi, zoteroClient, chat/domain/template types & shared/ui barrel audit (#2314)
+- feat(governance): phase P145 orchEventStream, orchEvents, orchRunControlClient, permissionApi, promptApi, runtimeApi, sessionApi & skillDraftsApi audit (#2312)
+- feat(governance): phase P144 chatApi, demo fixtures/handlers, shared/api barrel, mcpClient & messageApi audit (#2310)
+- feat(governance): phase P143 Chat page, settings tabs/sections & agentsApi audit (#2308)
+- feat(governance): phase P142 OfficeStructuredPreviews, Memory/Office/pages-barrel, PlanApprovalBar & chat/settings audit (#2306)
+- feat(governance): phase P141 office subforms, chatStreamRuntime, Help tabs & Knowledge audit (#2304)
+- feat(widgets): phase P140 delivery drawer, wiki widgets/barrel & task-brief governance audit (#2302)
+- feat(widgets): phase P139 session/skills/permission barrels & status banner governance audit (#2300)
+- feat(widgets): phase P138 help sidebar, layout shell & barrel governance audit (#2294)
+- feat(widgets): phase P137 tool renderer registry, command & evolution governance audit (#2286)
+- feat(widgets): phase P136 chat turn group, preview & tool renderer governance audit (#2284)
+- feat(widgets): add Phase P135 chat widget audit diagnostics (#2282)
+- feat(widgets): add Phase P134 autonomous-goals & chat widget audit diagnostics (#2280)
+- feat(widgets): add Phase P133 agents, arena & chat widget audit diagnostics (#2277)
+- feat(governance): phase P132 office capability/snapshot/pdf, project-type/workspace barrels & send-message audit diagnostics (#2272)
+- feat(governance): phase P131 chat/diagnostic barrels, journal panel/editors & preference/office forms audit diagnostics (#2270)
+- feat(plugin): R78–R86 插件内核、进程外宿主与生态工具链 (#2206)
+- feat(governance): phase P130 settings registry, theme presets, attention barrel, autonomous goals & chat entity/media audit diagnostics (#2267)
+- feat(governance): phase P129 app providers, error boundary, query client, toast, arena entity & provider registry audit diagnostics (#2265)
+- feat(governance): phase P128 i18n provider, wiki types, badge, button, card, input, modal & page header audit diagnostics (#2263)
+- feat(governance): phase P127 i18n aggregator and domain locale dictionaries audit diagnostics (#2261)
+- feat(governance): phase P126 inline marks, command palette event, product messages, shortcuts, workspace context, paused memory/retry banner i18n & wiki api audit diagnostics (#2259)
+- feat(governance): phase P125 viewport mobile, resizable panel/sidebar, text truncate, session draft, reading i18n, log levels & confirm service audit diagnostics (#2257)
+- feat(governance): phase P124 demo runtime, git status, runtime types, file lang, template, logger, model windows & elapsed timer audit diagnostics (#2255)
+- feat(governance): phase P123 placeholder, terminal panel, wiki ingest, changelog, feature flag, review diff & task tree audit diagnostics (#2253)
+- feat(governance): execute phase P122 wiki, artifact, chat, diagnostic & studio audit diagnostics (#2250)
+- feat(governance): execute phase P121 settings, wiki stores & orch subscription audit diagnostics (#2248)
+- feat(governance): complete Phase P120 theme/vision/autonomous-goals/font/catalog/settings audit snapshots (#2246)
+- feat(governance): complete Phase P119 office/api/ui/chat/sidebar audit snapshots (#2241)
+- feat(harness): 阶段 1 — Harness 组件可观测性（M1-M9） (#2214)
+- feat(governance): complete Phase P118 chat/settings/shared logic & hook audit snapshots (#2239)
+- feat(agent): max_iterations 可配置 + 会话失败原因透出 + 会话 ID 徽章 (#2190)
+- feat(governance): add diagnostic summary/JSON formatters to shared demoFlag, desktopEvent, desktopInvoke, gateway, journal, knowledge, learn & media APIs (Phase P117) (#2235)
+- feat(governance): add diagnostic summary/JSON formatters to chat memory pause, confirmed preference, preview revision, skill link, task brief & settings presentation utilities (Phase P116) (#2230)
+- feat(governance): add diagnostic summary/JSON formatters to shared diff, navigation, keybindings, upload, client log, diffHunks & forkTree utilities (Phase P115) (#2228)
+- feat(governance): add diagnostic summary/JSON formatters to shared lib modules (Phase P114) (#2225)
+- feat(governance): add diagnostic summary/JSON formatters to shared memory, office, scheduled, settings, theme, todo, window & workspace APIs (Phase P113) (#2223)
+- feat(governance): Phase P112 settingsSearch/logger/backend/demo/fileSearch/llmStream/orch helpers (#2220)
+- feat(governance): Phase P111 sessionNotify/taskCenter/theme/welcome/wiki/cookie helpers (#2218)
+- feat(governance): Phase P110 endpoints/settings/office/right-panel/send-message helpers (#2215)
+- feat(governance): add audit snapshots & JSON helpers to artifact, chat & journal hooks (Phase P109) (#2212)
+- feat(retry): 让 LLM 重试过程前端可见 — RetryBanner 横幅组件 (#2180)
+- feat(governance): add audit snapshots & JSON helpers to catalog, session, setting, theme, artifact & cron modules (Phase P108) (#2210)
+- feat(governance): add audit snapshots & JSON export to chat reading, search & speech modules (Phase P107) (#2207)
+- feat(governance): add audit snapshots & JSON export to panel, attention, changes & chat stores (Phase P106) (#2204)
+- feat(governance): complete Phase P105 audit snapshot & JSON export across 8 stores (#2202)
+- feat(governance): complete Phase P104 audit snapshot & JSON export across 8 modules (#2200)
+- feat(governance): phase P103 provider, font, settings & chat audit snapshots (#2198)
+- feat(shared-ui): add Phase P102 audit snapshot and JSON export across 8 shared UI primitives (#2195)
+- feat(skills): skill script dispatch reachability + snapshot mirror (#2187)
+- feat(widgets): add Phase P101 audit snapshot and JSON export across sidebar, layout & chat widgets (#2193)
+- feat(governance): add audit snapshot & JSON export to governance, theme, diagnostic & sidebar components (Phase P100) (#2191)
+- feat(settings,office): add Phase P99 audit snapshot and JSON export to settings tabs and office panels (#2188)
+- feat(settings): add MD/JSON audit export to Arena, Skills & settings tabs (Phase P98) (#2185)
+- feat(governance): Phase P97 MD/JSON audit export for ModelCatalog, Orchestration, Welcome, Settings & Widgets (#2183)
+- feat(governance): Phase P96 MD/JSON audit export for AtFileMenu, Scheduled, Theme, WorkspaceGuard & Chat controls (#2181)
+- feat(Export): add Phase P95 update, office, onboarding, governance & task brief MD/JSON export (#2178)
+
+### Fixed
+- fix(electron): allow two loadFile retries (#2318)
+- fix(backend): normalize logical paths to POSIX so Windows unit tests pass (R88) (#2293)
+- fix(electron): retry loadFile to deflake smoke test (#2276)
+- fix(settings): 透传 LLM 重试参数到后端 (llmRetry* 白名单) (#2238)
+- fix(chat): derivedMessages step_index 去重防止 step 重复渲染 (#2244)
+- fix(memory): FTS5 回填 bug + auto-tag 标签稀疏性修复 + docs 归档 (#2209)
+
+## [v0.4.9-alpha.63] - 2026-10-20
+
+### Added
+- feat(widgets): add MD/JSON export to chat, memory, session, skill & welcome widgets (Phase P94) (#2174)
+- feat(memory): Phase 2 死模块接入 + FTS5 基准测试 (#2149)
+- feat(governance): implement Phase P93 chat badges, banners, notice stack, question dialog & /btw MD/JSON export (#2172)
+- feat(governance): implement Phase P92 journal, office, diagnostic, arena, settings & chat MD/JSON export (#2170)
+- feat(project): Phase P91 PlanCard, ProgressSection, UsageTrend, System & Arena MD/JSON export (#2165)
+- feat(governance): Phase P90 TaskTree, SubagentDrawer, EventTimeline, RunHistory, ReviewAll, SplitDiff & ContextMeter MD/JSON export (#2163)
+- feat(governance): Phase P89 RunSummary, Outline, Artifacts, Rewind & Permission Approval MD/JSON export (#2161)
+- feat(governance): Phase P88 Diagnostics, Usage, Session Modals & Model Catalog MD/JSON export (#2159)
+- feat(agents,skills): add Phase P87 MD/JSON clipboard export (#2156)
+- feat(todo,scheduled,task-center,orchestration): Phase P86 MD/JSON clipboard export (#2154)
+- feat(memory,todo): Phase P85 memory browser, profile, modal & todo item MD/JSON export (#2152)
+- feat(project-type): add Phase P84 Wiki chat/graph/community/panels/ingest MD & JSON export (#2150)
+- feat(project-type): add Phase P83 Wiki research/editor/sources/toolbar MD & JSON export (#2147)
+- feat(project-type): add Phase P82 Wiki activity/search/card MD & JSON export (#2145)
+- feat(project-type): add Phase P81 Wiki lint/review/insights/queue MD & JSON export (#2143)
+- feat(project-type): add Phase P80 chat badge blueprint/workspace bind/hook history & card export (#2141)
+- feat(project-type): add Phase P79 sidebar git/studio/branch picker/hooks JSON & MD export (#2139)
+- feat(project-type): add Phase P78 profile/wiki/workbench/selector JSON & MD export (#2137)
+- feat(project-type): add Phase P77 workbench/detection/badge/hooks JSON & MD export (#2135)
+- feat(project-type): add Phase P76 workbench JSON/row MD copy, selector JSON/suite MD, git sider batch L3/milestone & studio JSON/positioning (#2133)
+- feat(project-type): add Phase P75 workbench stats milestone/L2, detection confidence/signal MD copy & editor JSON/reset (#2131)
+- feat(project-type): add Phase P74 workbench scaffold/copy, selector positioning copy, studio VCS/milestone & overview stages L2 (#2128)
+- feat(memory): 记忆系统召回优化（6 项改进） (#2125)
+- feat(project-type): add Phase P73 governance enhancements & cap PyMuPDF<2.0.0 (#2126)
+- feat(project-type): add Phase P72 detection details MD, editor glob/stage helpers & milestone stage dist L3/L4 (#2123)
+- feat(project-type): add Phase P71 blueprint-to-L2, stage pipeline L3/L4, preset pack & search query actions (#2121)
+- feat(project-type): workbench stats L4/registry L2, row milestone/L2, git commits L2 & selector VCS copy (Phase P70) (#2119)
+- feat(project-type): workbench row L3/L4 archive, git sider batch L4/single L3 & editor field actions (Phase P69) (#2117)
+- feat(project-governance): implement Phase P68 studio, overview, constraint & milestone L4/milestone bridges (#2115)
+- feat(project-governance): implement Phase P67 workbench, git sider & L3/L4 bridge actions (#2112)
+- feat(project-type): add Phase P66 studio blueprint/dir/stage actions, overview pillar L3/L4 archive, constraint cat L3 & milestone completed L4 (#2110)
+- feat(project-type): add Phase P65 git branch/L3 actions, decompose pillar/stage tools, M2 session/milestone actions & editor content helpers (#2108)
+- feat(workspace): auto-workspace binding — 三层递进消除 403 报错 (#2103)
+- feat(project-type): Phase P64 workbench stats, sidebar git guards, and profile pillar seeding (#2106)
+- feat(project-type): Phase P63 overview pillar actions and summary L3/L4 bridges (#2104)
+- feat(project-type): Phase P62 studio blueprint matrix & L4 save, advisor batch risk milestone/L3 & suggestion L3, knowledge selected copy & filter select, milestone/constraint editor helpers (#2101)
+- feat(project-type): Phase P61 workbench ledger L3/L4 & path copy, L3 profile preset seed & cat stats, Git widget file guard/copy & milestone, detection/selector copy (#2099)
+- feat(project-type): Phase P60 sidebar Git L3/L4 archive & file ingest, overview dir/constraint seed, milestone risk L2 & constraint summary actions (#2097)
+
+### Fixed
+- fix(llm-proxy): unify route prefix to /api/v1/llm (#2169)
+- fix(orchestration): raise default tool-call budget 25 → 100 and eliminate magic sentinel (#2167)
+
+## [v0.4.9-alpha.62] - 2026-10-19
+
+### Added
+- feat(project-type): Phase P59 studio blueprint copy & quick scaffold, advisor batch constraint/L4, and detection/selector copies (#2095)
+- feat(project-type): Phase P58 semantic pillar search & stats L3 archive, profile pillar append, and sidebar L2/milestone promotion (#2090)
+- feat(project-type): add Phase P57 summary top-rule/milestone promotions, git commit L4 archive, and stage milestone seed (#2087)
+- feat(project-type): add Phase P56 decompose L3 batch archive, pillar appends, and wizard/selector copies (#2083)
+- feat(project-type): add Phase P55 knowledge L3/invert, advisor risk L4/batch milestone, milestone pillar append, and detection milestone copy (#2081)
+- feat(project-type): add Phase P54 wiki symbol L3/file L4, batch constraint/milestone cross-conversion, and L3 pillar presets (#2078)
+- feat(project): phase P53 git commit-to-L3, milestone summary-to-L4, rule copy & stage decompose (#2076)
+- feat(project): phase P52 advisor item-to-L3, decompose node-to-L4 & blueprint pillars copy (#2074)
+- feat(project-type): add M2/M4 L4 & milestone actions and editor blueprint presets (Phase P51) (#2072)
+- feat(project-type): add overview stage constraint and widget L3/L4 archive actions (Phase P50) (#2070)
+- feat(project-type): add studio/wiki/manager L4 archive and milestone conversion actions (Phase P49) (#2068)
+- feat(project-type): add advisor/decompose L3/L2 conversion and detection/selector copy actions (Phase P48) (#2064)
+- feat(autonomous-goals): 闲时自主目标执行系统 (#2061)
+- feat(project-type): add editor/widget L4 archive and cross-layer constraint/milestone conversion (Phase P47) (#2062)
+- feat(project-type): add Phase P46 M4/M2/Git/Overview cross-layer governance bridges (#2058)
+- feat(project-type): add Phase P45 cross-layer L2/L3/L4/L5 governance bridges (#2056)
+- feat(project): constraint/milestone conversions & batch L3 archive, selector & detection suite preview/export (Phase P44) (#2054)
+- feat(project): summary L3 archive & stage filter, advisor L4 & milestone conversion, decompose L4 & L2 guard (Phase P43) (#2052)
+- feat(project): overview stage L3 save & rollback, git guard & commit L3 save, editor conversions (Phase P42) (#2050)
+- feat(project): add L3/M2 milestone conversion, M4 top-K & batch L2 constraints, M5 language filter & symbol guard (Phase P41) (#2048)
+- feat(project): add L3 promotion & single copy for constraints/milestones, style bar MD copy & wizard summary copy (Phase P40) (#2046)
+- feat(project-type): add Phase P39 widget category filter, stage distribution bar, risk guard-all and decompose reasoning save (#2044)
+- feat(project-type): add Phase P38 profile batch promote, M2 category filter, M4 batch save and M5 symbol export (#2042)
+- feat(project-type): add Phase P37 editor glob test, sort presets, detection details and stage advance (#2040)
+- feat(project): Git batch L4 ingest & SHA copy, sidebar L4 filter & L2 promotion, selector summary, and hook audit export (Phase P36) (#2038)
+- feat(project): creation wizard rule-pack toggle & custom L5 path, constraint/milestone summary filters, and profile high-importance filter (Phase P35) (#2035)
+
+### Fixed
+- fix(ci): add shell: bash to version sync step in release.yml (#2094)
+- fix(checkpoint): catch asyncio.TimeoutError on py3.10 (#2067)
+- fix(scheduler): 同步长时任务健壮性优化到 main (#2060)
+- fix(ci): sync package.json version from git tag (#2033)
+
 
 ## [v0.4.9-alpha.61] - 2026-10-16
 
@@ -65,6 +795,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - feat(projects): P15 — quick governance actions in constraint/milestone summary widgets、wizard baseline checkpointing (#1970)
 - feat(projects): P14 — L4 materials discovery/batch/preview、charter checkpointing、polymorphic VCS overview (#1968)
 - feat(projects): P13 — archive 5-layer context in checkpoints、checkpoint deletion、personal zettelkasten timeline (#1966)
+
+## [v0.4.9-alpha.59] - 2026-10-11
+
+### Added
+- feat(projects): add 5-layer synthesized context preview and stage advance action (Phase P12) (#1961)
+- feat(projects): add L2 metadata co-editor and builtin checkpoint preview (Phase P11) (#1959)
+- feat(project): add L1 SAGE.md charter editor and archetype allowed_paths presets (Phase P10) (#1957)
+- feat(project): add builtin checkpoint restore, coding hooks scaffold, and L4 materials studio tab (Phase P9) (#1955)
+- feat(project): implement Phase P8 archetype milestone blueprints, coding hooks governance bar, and wizard template selector (#1953)
+- feat(project): implement Phase P7 builtin version checkpoints timeline and research citation/tone switcher (#1950)
+- feat(project): add VCS mode switcher, checkpoint overview stats and deadline capsule (Phase P6) (#1948)
+- feat(project): add L3 profile studio tab, file material import bar and personal GTD template (Phase P5) (#1946)
+- feat(project): add runtime/hooks diagnose endpoint, overview widgets slot, and dossier review recorder (Phase P4) (#1944)
+- feat(project): complete phase P3 dynamic trigger constraints, stage context, and workspace file pinning (#1942)
+- feat(projects): add material source pinning, 5-layer context budget watermark, and polymorphic archetype cards (Phase P2) (#1938)
+- feat(projects): implement multi-archetype project workbench and scaffold governance (#1936)
+- feat(ui,arch): Round 3 UI PageHeader parity & zero >800-line src/ baseline (#1934)
+- feat(ui): Round 2 UI polish, zero font-scale baseline & zero >800-line src/ debt (UI-R2-P0~P2) (#1932)
+- feat(settings): 工具调用预算开放 UI 可调 (maxToolCallsPerRun) (#1930)
+- feat: LLM 调用总 wall-clock 超时 + 前端 watchdog 日志增强 (#1928)
+- feat(ui): P2 Batch 3 — split Chat, Message & OfficeEditPreviewDialog below 800-line cap (#1927)
+- feat(ui): P0 Batch 1 — Chat top header session controls, single-row composer, zero native alerts/prompts, mobile nav & right panel (#1922)
+- feat(roadmap-p2): deliver U5, U3, L2-R188/R189 (19/19 repo tests), L5 office_routes exit baseline & F5 task budget/skill guard (#1920)
+
+### Fixed
+- fix(backend): narrow checkpoint JSON parse exception in project_workspace_inspector (#1952)
+- fix(memory): 向量表 schema 升级防护 + 画像路由分类兼容 (#1941)
+
+## [v0.4.9-alpha.58] - 2026-10-08
+
+### Added
+- feat(roadmap): P1 Batch 2 — L2 data repo tests, L3 silent-exception ratchet, F4 TrajectoryPane v2 & U2 sidebar (#1917)
+- feat(roadmap-p1): zero IPC known gaps (F3) & Python 3.8 AST gate (L4)（F2 Office doc revision guard 详见下方 Added(office)） (#1912)
+- feat(roadmap-p0): IPC route split (L1), Office artifact delivery bridge (F1/R186) & UI polish (U1/U3/U4) (#1910)
+- feat(arch-check): --tighten / --max-slack，并一次性收紧基线（方案 L4） (#1891)
+- feat(product): 可信底座与成果导向入口（产品路线批次 A/B） (#1867)
+- feat(chat): 模型轨迹查看器——右侧面板轨迹 Tab：时间线/搜索/角色/工具 payload（F3 对标） (#1828)
+- feat(office): Round D——读缓存层（P8）+ 沙箱评审材料（P9）+ 扫描件 PDF→Word OCR 回退（P10） (#1209)
+- feat(skills): wire PatternDetector into ReviewQueue as repeated_pattern trigger (#793)
+- feat(ui): 主流 AI UX 优化 P0/P1 全批次 + P2-1/2/5/6（记忆入口收敛、撤销可反悔、技能审计回滚、渐进式授权、运行后摘要） (#1869)
+- feat(ui): ??????? + rail ??????(UX-IA R3 ?? B + ?? D UI ??) (#1873)
+- feat(attention): ????????(UX-IA R3 ?? D ???) (#1871)
+- feat(ui): ?????? + ???????(UX-IA R3 ?? 0/A) (#1870)
+- feat(context): relevance-aware trimming, hex path budget, activated-skills source (UX-IA R2 batch D) (#1864)
+- feat(context): surface budget truncation in ContextMeter sources (UX-IA R2 batch C) (#1861)
+- feat(context): 注入上下文统一预算 + 按优先级截断（UX-IA R2 批次 B） (#1858)
+- feat(context): per-source breakdown of injected context (UX-IA R2 batch A) (#1855)
+- feat(chat): move model/context/permission controls into composer (UX-IA R1 batch D) (#1850)
+- feat(chat): 输入框「+」工具菜单（UX-IA R1 批次 C） (#1845)
+- feat(chat): UX-IA R1 批次 B——会话级提示按优先级合并（错误 > 中断 > 话题切换）+ 内联错误条抽出 (#1842)
+- feat(ui): UX-IA R1 批次 A——侧栏主操作条（新建对话/搜索）+ 设置移至页脚 + 项目优先与低频分组默认折叠 (#1839)
+- feat(chat): 轮次导航器——目录 Tab 顶部按用户输入切分的轮次列表（U1 对标） (#1817)
+- feat(agent): 上下文预算双层压缩 + 流式滚动合帧 + 覆盖率口径修正 (#1784)
+- feat(data): DSH-R23 C3b v4——memories_episodic 表散落 ALTER 防御块收编进迁移框架 (#1734)
+- feat(orch,chat): BU24 per-agent token 分布 + RD25 formatOffset 负偏移防护 (#1727)
+
+### Added(office)
+- **文档版本一致性（F1/F2，方案 `docs/plans/2026-09-26_office-doc-revision.md`）**：新增
+  `backend/office/revision.py`（内容哈希 revision、单文档进程内写锁、有界幂等台账）；
+  `/office/update/preview` 返回 `source_revision` / `ops_hash` / `preview_id`；
+  `/office/doc/{id}/update` 支持 `expected_revision`（陈旧写入 → 409，原文件零改动）与
+  `idempotency_key`（重试重放，不重复追加）；新增 `GET /office/doc/{id}/revision`；
+  `office_update` 工具同享该语义（冲突返回 `revision_conflict`，成功回带 `revision`）。
+  前端预览缓存键由 `id:file_size_bytes` 改为内容 revision（同大小改动不再命中旧渲染），
+  DOCX 原生预览随 revision 重渲染，迟到的转换响应按 key 丢弃；编辑对话框在 409 时提示
+  并自动重新预览。**边界**：进程内锁不约束外部 Word/WPS（靠版本校验兜底），幂等台账
+  不持久化，重启后退化为普通（仍做版本校验的）写入。
+
+### Fixed
+- fix(chat): 多轮会话连续重复 user 消息去重 (#1918) (#1919)
+- fix(dep-audit): 修复 npm meta-vulnerability 解析并打通双轨 Audit Watch (#1905)
+- fix(dep-audit): main 轨修掉可修的 2 条，其余 10 条写明阻塞后续期 (#1884)
+- fix(ci-rerun): 补 desktop-build 矩阵，让单条 dispatch 报齐 win7 全部必需 check (#1881)
+- fix(deps): bump brace-expansion patch versions to clear audit gate (#1853)
+- fix(security): Win7 LTS 下缓解 Electron 21 新公告 + undici 升级（解除审计门禁） (#1846)
+- fix(orchestration): restore_runs AttributeError on non-empty orch_events (#1826)
+- fix(ci): R74——依赖审计门漂移治理：fast-uri policy 登记 + moderate 缺节点分级跳过 + pip-audit 入口自愈 (#1812)
+- fix(test): vitest exclude 排除 reference/**——gitignore 借鉴代码的 8 个幻影失败（本地/CI 语义对齐） (#1791)
+- fix(chat): 修复两条 pre-existing 前端测试失败 (#1785)
+- fix(test): conventions 工厂 dict() 改字面量——修 #1736 引入的 C408 lint 红 (#1741)
+- fix(core): ConventionManager 对 sqlite3.Row 做项赋值崩溃 + 17 例单测补齐 (#1736)
+- fix(wiki): ast.unparse py38 兼容——py_compat.ast_unparse 降级实现 + 扫描器 R2b 规则（wiki 文档生成 win7 崩溃修复） (#1733)
+- fix(ci): 行数基线补账——chat_dispatcher 2258 / test_chat_dispatcher_budget 969（BU24 增长） (#1730)
+
+## [v0.4.9-alpha.57] - 2026-09-27
+
+### Added
+- feat(remote-mcp): M5b Office 只读 + 记忆/Wiki 检索 (#1644)
+- feat(remote-mcp): M5a 审批模式 + token 静态加密 (#1641)
+- feat(remote-mcp): M4 公网隧道 + 急停快捷键 + 远程工作区设置页 (#1639)
+
+### Fixed
+- fix: startup orphan messages cleanup before backfill (#1723)
+- fix(backfill): transaction rollback on per-session failure (#1722)
+- fix(release): sync package-lock root version to 0.4.9-alpha.56 (#1721)
+
 
 ## [v0.4.9-alpha.56] - 2026-09-27
 
