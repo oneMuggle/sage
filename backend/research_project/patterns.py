@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+<<<<<<< HEAD
 from typing import Optional, Tuple
+=======
+>>>>>>> origin/main
 
 import yaml
 
@@ -19,6 +22,7 @@ class ResearchPattern:
     id: str
     name: str
     description: str
+<<<<<<< HEAD
     trigger_signals: Tuple[str, ...]
     examples: Tuple[str, ...]
 
@@ -27,6 +31,16 @@ _PATTERNS_CACHE: Optional[Tuple[ResearchPattern, ...]] = None
 
 
 def load_patterns() -> Tuple[ResearchPattern, ...]:
+=======
+    trigger_signals: tuple[str, ...]
+    examples: tuple[str, ...]
+
+
+_PATTERNS_CACHE: tuple[ResearchPattern, ...] | None = None
+
+
+def load_patterns() -> tuple[ResearchPattern, ...]:
+>>>>>>> origin/main
     """加载 patterns.yaml 并返回冻结的 ResearchPattern 元组（带缓存）。"""
     global _PATTERNS_CACHE
     if _PATTERNS_CACHE is not None:

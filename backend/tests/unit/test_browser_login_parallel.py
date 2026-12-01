@@ -21,7 +21,11 @@ from backend.services import browser_account_service as account_service_module
 from backend.tools import browser_cdp, browser_tool
 from backend.tools.browser_tool import BrowserLoginTool
 
+<<<<<<< HEAD
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("_online_network_settings")]
+=======
+pytestmark = [pytest.mark.unit]
+>>>>>>> origin/main
 
 
 # ── 登录浏览器 id 派生 ────────────────────────────────────────

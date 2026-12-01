@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 
 import type { UpdateState } from '../../electron/updateState';
 import { useI18n } from '../shared/lib/i18n';
@@ -70,6 +71,7 @@ export function UpdateDialog() {
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isInFlight, setIsInFlight] = useState(false);
+  const [localReleaseNotes, setLocalReleaseNotes] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -132,6 +134,19 @@ export function UpdateDialog() {
 
     return unlisten;
   }, []);
+
+  useEffect(() => {
+    const version = state?.availableUpdate?.version ?? state?.pendingUpdate?.version;
+    if (!version) return;
+    window.electronAPI?.changelogAPI
+      ?.readReleaseNotes(version)
+      .then((content) => {
+        if (mountedRef.current) setLocalReleaseNotes(content);
+      })
+      .catch(() => {
+        /* ignore */
+      });
+  }, [state?.availableUpdate?.version, state?.pendingUpdate?.version]);
 
   // ── Helpers ────────────────────────────────────────────────────────────
   const runWithGuard = useCallback(
@@ -252,6 +267,8 @@ export function UpdateDialog() {
   // ── Phase 1: Update available (not yet downloaded) ──────────────────────
   const version = state?.availableUpdate?.version ?? '';
   const releaseNotes = state?.availableUpdate?.releaseNotes;
+  const effectiveReleaseNotes = releaseNotes || localReleaseNotes || null;
+  const isLocalNotes = !releaseNotes && !!localReleaseNotes;
   return (
     <DialogShell
       ariaLabel={t('updateDialog.newVersion').replace('{version}', version)}
@@ -265,10 +282,66 @@ export function UpdateDialog() {
         <p className="text-xs text-text-secondary font-medium mb-1">
           {t('updateDialog.releaseNotes')}
         </p>
-        {releaseNotes ? (
-          <pre className="text-xs text-text-secondary whitespace-pre-wrap break-words font-sans leading-relaxed">
-            {releaseNotes}
-          </pre>
+        {effectiveReleaseNotes ? (
+          isLocalNotes ? (
+            <div className="prose prose-xs dark:prose-invert max-w-none text-xs text-text-secondary leading-relaxed">
+              <ReactMarkdown
+                components={{
+                  h1: ({ children }) => (
+                    <h1 className="text-sm font-semibold text-text mb-1">{children}</h1>
+                  ),
+                  h2: ({ children }) => (
+                    <h2 className="text-xs font-semibold text-text mt-2 mb-1">{children}</h2>
+                  ),
+                  h3: ({ children }) => (
+                    <h3 className="text-xs font-medium text-text mt-1 mb-0.5">{children}</h3>
+                  ),
+                  p: ({ children }) => <p className="mb-1">{children}</p>,
+                  ul: ({ children }) => <ul className="list-disc list-inside mb-1">{children}</ul>,
+                  li: ({ children }) => <li className="mb-0.5">{children}</li>,
+                  table: ({ children }) => (
+                    <div className="overflow-x-auto mb-1">
+                      <table className="min-w-full text-xs border border-border rounded">
+                        {children}
+                      </table>
+                    </div>
+                  ),
+                  th: ({ children }) => (
+                    <th className="px-2 py-1 text-left font-medium text-text border-b border-border">
+                      {children}
+                    </th>
+                  ),
+                  td: ({ children }) => (
+                    <td className="px-2 py-1 text-text-secondary border-b border-border">
+                      {children}
+                    </td>
+                  ),
+                  hr: () => <hr className="my-2 border-border" />,
+                  blockquote: ({ children }) => (
+                    <blockquote className="border-l-2 border-primary/30 pl-2 italic my-1">
+                      {children}
+                    </blockquote>
+                  ),
+                  a: ({ href, children }) => (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary hover:underline"
+                    >
+                      {children}
+                    </a>
+                  ),
+                }}
+              >
+                {localReleaseNotes}
+              </ReactMarkdown>
+            </div>
+          ) : (
+            <pre className="text-xs text-text-secondary whitespace-pre-wrap break-words font-sans leading-relaxed">
+              {effectiveReleaseNotes}
+            </pre>
+          )
         ) : (
           <p className="text-xs text-muted italic" data-testid="update-dialog-no-notes">
             {t('updateDialog.noReleaseNotes')}

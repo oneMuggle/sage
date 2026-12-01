@@ -833,9 +833,14 @@ const electronAPI = {
 
   /**
    * Changelog API (2026-09-13): 读取 CHANGELOG.md。
+   * Extended (2026-11-30): 支持用户友好的 release-notes 读取。
    */
   changelogAPI: {
     read: (): Promise<string> => ipcRenderer.invoke('sage:changelog:read') as Promise<string>,
+    readReleaseNotes: (version: string): Promise<string | null> =>
+      ipcRenderer.invoke('sage:changelog:read-release-notes', version) as Promise<string | null>,
+    listReleaseNotes: (): Promise<string[]> =>
+      ipcRenderer.invoke('sage:changelog:list-release-notes') as Promise<string[]>,
   },
 
   /**

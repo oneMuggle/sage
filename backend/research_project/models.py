@@ -6,7 +6,11 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+<<<<<<< HEAD
 from typing import Optional, Tuple
+=======
+from typing import Optional
+>>>>>>> origin/main
 
 
 class OutputType(str, Enum):
@@ -31,7 +35,11 @@ class PhaseStatus(str, Enum):
     BLOCKED = "blocked"
 
 
+<<<<<<< HEAD
 PHASE_ORDER: Tuple[ResearchPhase, ...] = (
+=======
+PHASE_ORDER: tuple[ResearchPhase, ...] = (
+>>>>>>> origin/main
     ResearchPhase.TOPIC_SELECTION,
     ResearchPhase.LITERATURE_REVIEW,
     ResearchPhase.PLANNING,
@@ -46,7 +54,11 @@ class PhaseRecord:
     status: PhaseStatus
     entered_at: datetime
     completed_at: Optional[datetime]
+<<<<<<< HEAD
     artifacts: Tuple[str, ...] = ()
+=======
+    artifacts: tuple[str, ...] = ()
+>>>>>>> origin/main
 
 
 @dataclass(frozen=True)
@@ -56,7 +68,11 @@ class ResearchProject:
     output_type: OutputType
     current_phase: ResearchPhase
     workspace_id: Optional[str]
+<<<<<<< HEAD
     phases: Tuple[PhaseRecord, ...]
+=======
+    phases: tuple[PhaseRecord, ...]
+>>>>>>> origin/main
     knowledge_scope: Optional[str] = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
@@ -75,7 +91,11 @@ class Feasibility:
 @dataclass(frozen=True)
 class ResearchGap:
     description: str
+<<<<<<< HEAD
     evidence_refs: Tuple[str, ...]
+=======
+    evidence_refs: tuple[str, ...]
+>>>>>>> origin/main
     theme: str
 
 
@@ -83,8 +103,15 @@ class ResearchGap:
 class TopicCard:
     title: str
     research_question: str
+<<<<<<< HEAD
     gap_evidence: Tuple[str, ...]
     matched_pattern: str
     feasibility: Feasibility
     closest_prior_art: Tuple[str, ...]
+=======
+    gap_evidence: tuple[str, ...]
+    matched_pattern: str
+    feasibility: Feasibility
+    closest_prior_art: tuple[str, ...]
+>>>>>>> origin/main
     risk_notes: str = ""

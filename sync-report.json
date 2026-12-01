@@ -1,21 +1,95 @@
 {
-  "timestamp": "2026-11-09T13:52:03",
+  "timestamp": "2026-12-01T12:05:03",
   "source": "origin/main",
   "target": "origin/release/win7",
   "branch": "sync/win7-main",
-  "status": "CONFLICT（2 个文件需人工处理）",
+  "status": "CONFLICT（20 个文件需人工处理）",
   "conflicts": [
     {
       "path": "architecture-baseline.json",
       "cls": "A"
     },
     {
+      "path": "backend/api/presentation_routes.py",
+      "cls": "B"
+    },
+    {
+      "path": "backend/literature/verifiers/adapter.py",
+      "cls": "A"
+    },
+    {
       "path": "backend/main.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/model_catalog/context.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/research_project/feasibility_report.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/research_project/models.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/research_project/patterns.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/research_project/state_machine.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/research_project/store.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/research_project/topic_selection.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/services/ppt_master_adapter.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/services/ppt_master_roundtrip.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/services/presentation_service.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/tests/presentation/test_ppt_master_adapter.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/tests/presentation/test_ppt_master_real_smoke.py",
+      "cls": "A"
+    },
+    {
+      "path": "backend/tests/unit/test_browser_login_parallel.py",
+      "cls": "A"
+    },
+    {
+      "path": "docs/technical/README.md",
+      "cls": "A"
+    },
+    {
+      "path": "docs/user-manual/README.md",
+      "cls": "A"
+    },
+    {
+      "path": "src/widgets/chat/toolRenderers/ToolCallCard.tsx",
       "cls": "A"
     }
   ],
-  "auto_resolved": [],
-  "source_sha": "6c0ab03d",
-  "target_sha": "afb537a5",
-  "commits_behind": 3
+  "auto_resolved": [
+    "backend/requirements.txt"
+  ],
+  "source_sha": "ea339e632",
+  "target_sha": "0cd8eb74b",
+  "commits_behind": 38
 }
