@@ -75,30 +75,327 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <!-- Old-browser guard: Windows 7 ships IE, which ignores `<script type=module>`
+    <!-- Old-browser guard: Windows 7 ships IE, which ignores ES module scripts
          entirely and leaves an empty #root — previously an unrecoverable white
-         page. Plain ES5 so the message itself still renders there. -->
+         page. Plain ES5 so the panel itself still renders there.
+         The panel queries the backend over XMLHttpRequest (IE has no fetch) so
+         the user can one-click switch to a compatible browser instead of
+         hunting for the URL printed in the console window.
+
+         NOTE: do not name the script tag literally in this comment. The CSP
+         plugin in vite.config.ts hashes inline scripts with a regex that would
+         otherwise match the tag named here and compute the wrong digest. -->
     <script>
       (function () {
+        var TOKEN_KEY = 'sage_auth_token';
+        var COMPAT_URL = '/api/v1/web/compat';
+        var OPEN_URL = '/api/v1/web/open-browser';
+        var PANEL_ID = 'sage-compat-panel';
+
+        var LIGHT = { bg: '#ffffff', fg: '#333333', muted: '#666666' };
+        var DARK = { bg: '#16181d', fg: '#e6e6e6', muted: '#9aa0aa' };
+
+        function palette() {
+          try {
+            if (document.documentElement.getAttribute('data-theme') === 'dark') {
+              return DARK;
+            }
+          } catch (e) {
+            // Fall through to the light palette.
+          }
+          return LIGHT;
+        }
+
+        function escapeHtml(value) {
+          return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        function readToken() {
+          try {
+            return window.localStorage.getItem(TOKEN_KEY) || '';
+          } catch (e) {
+            return '';
+          }
+        }
+
+        function pageOrigin() {
+          return window.location.protocol + '//' + window.location.host;
+        }
+
+        /* Feature probes keyed by the capability names the backend reports in
+           /api/v1/web/compat -> server.requires. */
+        var CAPABILITY_PROBES = {
+          'ES Modules': function () {
+            return 'noModule' in document.createElement('script');
+          },
+          fetch: function () {
+            return typeof window.fetch === 'function';
+          },
+          AbortController: function () {
+            return typeof window.AbortController === 'function';
+          },
+          ResizeObserver: function () {
+            return typeof window.ResizeObserver === 'function';
+          }
+        };
+
+        function detectMissing(required) {
+          var missing = [];
+          for (var i = 0; i < required.length; i++) {
+            var name = required[i];
+            if (!Object.prototype.hasOwnProperty.call(CAPABILITY_PROBES, name)) continue;
+            var ok = false;
+            try {
+              ok = !!CAPABILITY_PROBES[name]();
+            } catch (e) {
+              ok = false;
+            }
+            if (!ok) missing.push(name);
+          }
+          return missing;
+        }
+
+        function request(method, url, body, onSuccess, onError) {
+          var xhr = new XMLHttpRequest();
+          var token = readToken();
+          xhr.open(method, url, true);
+          if (token) {
+            xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+          }
+          if (body !== null) {
+            xhr.setRequestHeader('Content-Type', 'application/json');
+          }
+          xhr.onreadystatechange = function () {
+            if (xhr.readyState !== 4) return;
+            if (xhr.status >= 200 && xhr.status < 300) {
+              var data = null;
+              try {
+                data = JSON.parse(xhr.responseText);
+              } catch (e) {
+                data = null;
+              }
+              onSuccess(data);
+            } else {
+              var detail = '';
+              try {
+                var err = JSON.parse(xhr.responseText);
+                if (err && err.detail) detail = String(err.detail);
+              } catch (e) {
+                detail = '';
+              }
+              onError(xhr.status, detail);
+            }
+          };
+          xhr.send(body === null ? null : body);
+        }
+
+        function removePanel() {
+          var el = document.getElementById(PANEL_ID);
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+
+        function setStatus(message) {
+          var el = document.getElementById('sage-compat-status');
+          if (el) el.innerHTML = escapeHtml(message);
+        }
+
+        function buildPanel() {
+          removePanel();
+          var c = palette();
+          var panel = document.createElement('div');
+          panel.id = PANEL_ID;
+          panel.style.cssText =
+            'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;' +
+            'overflow:auto;background:' + c.bg + ';color:' + c.fg + ';';
+          panel.innerHTML =
+            '<div style="max-width:560px;margin:12vh auto;padding:0 24px;' +
+            'font-family:system-ui,Segoe UI,Microsoft YaHei,sans-serif;line-height:1.7">' +
+            '<h2 style="font-size:20px;margin:0 0 12px">当前浏览器无法加载 Sage</h2>' +
+            '<div id="sage-compat-missing"></div>' +
+            '<div id="sage-compat-browsers" style="margin-top:16px"></div>' +
+            '<div id="sage-compat-actions" style="margin-top:16px"></div>' +
+            '<p id="sage-compat-status" style="margin:12px 0 0;color:' + c.muted + '"></p>' +
+            '</div>';
+          document.body.appendChild(panel);
+          return {
+            missing: document.getElementById('sage-compat-missing'),
+            browsers: document.getElementById('sage-compat-browsers'),
+            actions: document.getElementById('sage-compat-actions')
+          };
+        }
+
+        function renderMissing(host, missing) {
+          if (!host) return;
+          if (!missing.length) {
+            host.innerHTML =
+              '<p style="margin:0">未能自动识别缺失的能力，但页面依然无法加载。</p>';
+            return;
+          }
+          var html =
+            '<p style="margin:0 0 6px">当前浏览器缺少以下能力：</p>' +
+            '<ul style="margin:0;padding-left:22px">';
+          for (var i = 0; i < missing.length; i++) {
+            html += '<li>' + escapeHtml(missing[i]) + '</li>';
+          }
+          host.innerHTML = html + '</ul>';
+        }
+
+        function renderBrowsers(host, detected, failed) {
+          if (!host) return;
+          if (failed) {
+            host.innerHTML = '';
+            return;
+          }
+          if (!detected.length) {
+            host.innerHTML =
+              '<p style="margin:0">未检测到本机已安装的 Chrome / Edge / Firefox。' +
+              '请先安装其中之一（Chrome 109+ / Edge 109+ / Firefox 102+），' +
+              '再重新打开「Sage 网页模式」。</p>';
+            return;
+          }
+          var html =
+            '<p style="margin:0 0 8px">已检测到本机浏览器，点击即可用它打开 Sage：</p>' +
+            '<ul style="list-style:none;margin:0;padding:0">';
+          for (var i = 0; i < detected.length; i++) {
+            var item = detected[i];
+            var version = item.version ? escapeHtml(item.version) : '版本未知';
+            var label = escapeHtml(item.name) + ' ' + version;
+            if (item.compatible) {
+              html +=
+                '<li style="margin:0 0 8px">' +
+                '<button type="button" data-browser-id="' + escapeHtml(item.id) + '" ' +
+                'style="padding:6px 14px;font-size:14px;cursor:pointer">' +
+                '用 ' + label + ' 打开</button></li>';
+            } else {
+              html +=
+                '<li style="margin:0 0 8px;color:' + LIGHT.muted + '">' + label +
+                '（版本过低，不建议使用）</li>';
+            }
+          }
+          host.innerHTML = html + '</ul>';
+          var buttons = host.getElementsByTagName('button');
+          for (var j = 0; j < buttons.length; j++) {
+            buttons[j].onclick = openInBrowser(buttons[j]);
+          }
+        }
+
+        function openInBrowser(button) {
+          return function () {
+            var browserId = button.getAttribute('data-browser-id');
+            button.disabled = true;
+            setStatus('正在启动 ' + browserId + '…');
+            request(
+              'POST',
+              OPEN_URL,
+              JSON.stringify({ browser_id: browserId }),
+              function (data) {
+                var name = data && data.name ? data.name : browserId;
+                setStatus('已用 ' + name + ' 打开 Sage，请在新窗口中继续。');
+              },
+              function (status, detail) {
+                button.disabled = false;
+                setStatus(
+                  detail
+                    ? '启动失败：' + detail
+                    : '启动失败（HTTP ' + status + '），请手动复制下方地址。'
+                );
+              }
+            );
+          };
+        }
+
+        function copyToClipboard(text) {
+          var field = null;
+          try {
+            field = document.createElement('textarea');
+            field.value = text;
+            field.setAttribute('readonly', 'readonly');
+            field.style.position = 'absolute';
+            field.style.left = '-9999px';
+            field.style.top = '0';
+            document.body.appendChild(field);
+            field.select();
+            if (field.setSelectionRange) field.setSelectionRange(0, text.length);
+            return document.execCommand('copy');
+          } catch (e) {
+            return false;
+          } finally {
+            if (field && field.parentNode) field.parentNode.removeChild(field);
+          }
+        }
+
+        function renderActions(host) {
+          if (!host) return;
+          var token = readToken();
+          var url = pageOrigin() + '/';
+          if (token) url += '?token=' + encodeURIComponent(token);
+          host.innerHTML =
+            '<p style="margin:0 0 6px;color:' + LIGHT.muted + '">手动打开地址：</p>' +
+            '<input type="text" readonly value="' + escapeHtml(url) + '" ' +
+            'style="width:100%;box-sizing:border-box;padding:6px 8px;font-size:13px">' +
+            '<button type="button" id="sage-compat-copy" ' +
+            'style="margin-top:8px;padding:6px 14px;font-size:14px;cursor:pointer">' +
+            '复制地址</button>';
+          var copy = document.getElementById('sage-compat-copy');
+          if (!copy) return;
+          copy.onclick = function () {
+            setStatus(
+              copyToClipboard(url) ? '地址已复制。' : '复制失败，请手动选中上方地址复制。'
+            );
+          };
+        }
+
+        /* The SPA may still mount after the guard fired (slow network). Drop the
+           panel as soon as it does, so the real app wins. */
+        function watchForSpa() {
+          var timer = setInterval(function () {
+            var root = document.getElementById('root');
+            if (root && root.childElementCount > 0) {
+              clearInterval(timer);
+              removePanel();
+            }
+          }, 1000);
+        }
+
         setTimeout(function () {
           try {
             var root = document.getElementById('root');
             if (!root || root.childElementCount > 0) return;
-            root.innerHTML =
-              '<div style="max-width:560px;margin:12vh auto;padding:0 24px;font-family:' +
-              'system-ui,Segoe UI,Microsoft YaHei,sans-serif;color:#333;line-height:1.7">' +
-              '<h2 style="font-size:20px;margin:0 0 12px">当前浏览器无法加载 Sage</h2>' +
-              '<p style="margin:0 0 12px">网页模式需要以下任一浏览器：</p>' +
-              '<ul style="margin:0 0 12px;padding-left:22px">' +
-              '<li>Google Chrome 109 及以上</li>' +
-              '<li>Mozilla Firefox ESR 102 及以上</li>' +
-              '<li>Microsoft Edge 109 及以上</li>' +
-              '</ul>' +
-              '<p style="margin:0;color:#666">Windows 7 自带的 Internet Explorer 不受支持，' +
-              '请安装上述任一浏览器后，重新打开「Sage 网页模式」。</p>' +
-              '</div>';
+            var panel = buildPanel();
+            if (!panel) return;
+            watchForSpa();
+
+            renderMissing(panel.missing, detectMissing(Object.keys(CAPABILITY_PROBES)));
+            renderActions(panel.actions);
+            setStatus('正在检测本机浏览器…');
+
+            request(
+              'GET',
+              COMPAT_URL,
+              null,
+              function (data) {
+                var server = (data && data.server) || {};
+                var detected = (data && data.detected) || [];
+                var required = server.requires || Object.keys(CAPABILITY_PROBES);
+                renderMissing(panel.missing, detectMissing(required));
+                renderBrowsers(panel.browsers, detected, false);
+                setStatus(detected.length ? '' : '未检测到可用的浏览器。');
+              },
+              function (status) {
+                renderBrowsers(panel.browsers, [], true);
+                setStatus(
+                  status === 401
+                    ? '授权凭据已失效，请重新启动「Sage 网页模式」。'
+                    : '无法获取浏览器列表（HTTP ' + status + '），请手动复制下方地址。'
+                );
+              }
+            );
           } catch (e) {
-            // Nothing else to do — leave the page as-is.
+            // Never let the guard break the page load.
           }
         }, 8000);
       })();

@@ -151,6 +151,7 @@ from backend.api.usage_routes import router as usage_router
 from backend.api.v1 import updates as updates_router_module
 from backend.api.wake_router import build_router as build_wake_router
 from backend.api.web_access_routes import router as web_access_router
+from backend.api.web_compat_routes import router as web_compat_router
 from backend.api.wiki_routes import router as wiki_router
 from backend.api.worklog_router import build_router as build_worklog_router
 from backend.api.workspace_default_routes import router as workspace_default_router
@@ -1532,6 +1533,8 @@ app.include_router(rules_import_router, prefix="/api/v1")
 # M1 工具安全加固: /api/v1/permissions/{pending, <id>/answer}
 app.include_router(permission_router, prefix="/api/v1")
 app.include_router(web_access_router, prefix="/api/v1")
+# Web 兼容诊断端点: /api/v1/web/compat, /api/v1/web/open-browser
+app.include_router(web_compat_router, prefix="/api/v1")
 # 浏览器多账号: /api/v1/browser-accounts[/{id}, /switch, /login]
 app.include_router(browser_account_router, prefix="/api/v1")
 # M3 受控浏览器控制面: /api/v1/browser/control[/{session_id}]
