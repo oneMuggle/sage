@@ -229,7 +229,7 @@ function generateReleaseNotes(entry) {
   lines.push('---');
   lines.push('');
   lines.push(
-    '**完整技术变更** → [GitHub CHANGELOG](https://github.com/oneMuggle/sage/blob/main/CHANGELOG.md)',
+    '**完整技术变更** → [GitHub CHANGELOG](https://github.com/oneMuggle/sage/blob/release/win7/CHANGELOG.md)',
   );
 
   return lines.join('\n');

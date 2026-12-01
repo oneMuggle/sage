@@ -205,7 +205,7 @@ export function ChangelogTab() {
       {/* View Full Changelog Link */}
       <div className="mt-8 text-center">
         <a
-          href="https://github.com/oneMuggle/sage/blob/main/CHANGELOG.md"
+          href="https://github.com/oneMuggle/sage/blob/release/win7/CHANGELOG.md"
           target="_blank"
           rel="noopener noreferrer"
           className="text-primary hover:underline text-sm"

@@ -56,8 +56,8 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: "docs(release-notes): add v${{ steps.version.outputs.version }} release notes"
-          branch: "docs/release-notes-${{ steps.version.outputs.tag }}"
-          base: main
+          branch: "docs/release-notes-win7-${{ steps.version.outputs.tag }}"
+          base: release/win7
           title: "docs: Release notes for ${{ steps.version.outputs.tag }}"
           body: |
             ## Summary
