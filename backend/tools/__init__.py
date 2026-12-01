@@ -122,6 +122,7 @@ _LAZY_TOOL_EXPORTS: Dict[str, str] = {
     "ParseDocumentTool": ".parse_document_tool",
     "ProjectDiagnoseTool": ".project_diagnose",
     "ReadFileTool": ".file_tool",
+    "ReadSpillTool": ".read_spill_tool",
     "ReadSageConfigTool": ".config_tool",
     "ReplTool": ".repl_tool",
     "RuntimeExecTool": ".runtime_exec",
