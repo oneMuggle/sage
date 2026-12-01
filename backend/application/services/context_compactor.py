@@ -398,16 +398,9 @@ class ContextCompactor:
         return ""
 
     def _micro_compact_text(self, text: str, tool_name: str) -> str:
-        """按工具类型分发到具体截断策略。"""
-        if len(text) <= MAX_RESULT_CHARS:
-            return text
-        if tool_name in _READ_TOOLS:
-            return self._truncate_read_output(text)
-        if tool_name in _ERROR_AWARE_TOOLS:
-            return self._truncate_error_aware(text)
-        if tool_name in _HEAD_TAIL_TOOLS:
-            return self._truncate_head_tail(text)
-        return self._truncate_generic(text)
+        """委托 prune_config 配置表执行裁剪（M3 配置化）。"""
+        from backend.chat.prune_config import prune_tool_result
+        return prune_tool_result(tool_name, text)
 
     @staticmethod
     def _truncate_read_output(text: str) -> str:
