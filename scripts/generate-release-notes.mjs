@@ -126,7 +126,7 @@ function classifyBullet(raw, sectionName) {
   const match = text.match(CONVENTIONAL_RE);
 
   if (match) {
-    const [, type, , bang, description] = match;
+    const [, type, , , description] = match;
     if (INTERNAL_TYPES.has(type)) return null;
 
     const cleaned = cleanText(description);
