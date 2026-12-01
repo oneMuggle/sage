@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from backend.data.database import Database
 from backend.core.legacy.llm_client import LLMResponse
+from backend.data.database import Database
 from backend.research_ideation.agent import ResearchIdeationAgent
 from backend.research_ideation.models import UserIntent
 from backend.research_ideation.store import IdeationSessionRepository
@@ -37,7 +37,7 @@ def _make_llm_client(response_text: str) -> MagicMock:
     return client
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_start_creates_session_with_first_turn(repo):
     llm_client = _make_llm_client("你好！你对哪个方向感兴趣？")
     agent = ResearchIdeationAgent(llm_client, repo)
@@ -52,7 +52,7 @@ async def test_start_creates_session_with_first_turn(repo):
     assert session.turns[0].turn_number == 1
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_start_persists_session(repo):
     llm_client = _make_llm_client("导师问候")
     agent = ResearchIdeationAgent(llm_client, repo)
@@ -65,7 +65,7 @@ async def test_start_persists_session(repo):
     assert len(loaded.turns) == 1
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_turn_appends_user_and_agent(repo):
     llm_client = _make_llm_client("导师回复")
     agent = ResearchIdeationAgent(llm_client, repo)
@@ -80,7 +80,7 @@ async def test_turn_appends_user_and_agent(repo):
     assert updated.turns[2].content == "导师回复"
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_turn_nonexistent_session_raises(repo):
     llm_client = _make_llm_client("回复")
     agent = ResearchIdeationAgent(llm_client, repo)
@@ -88,7 +88,7 @@ async def test_turn_nonexistent_session_raises(repo):
         await agent.turn(uuid.uuid4(), "消息")
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_turn_on_finalized_session_raises(repo):
     llm_client = _make_llm_client("回复")
     agent = ResearchIdeationAgent(llm_client, repo)
@@ -101,7 +101,7 @@ async def test_turn_on_finalized_session_raises(repo):
         await agent.turn(session.id, "消息")
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_finalize_generates_brief(repo):
     brief_json = json.dumps({
         "research_question": "如何检测 LLM 幻觉？",
@@ -132,7 +132,7 @@ async def test_finalize_generates_brief(repo):
     assert finalized.brief.seed_literature[0].authors == ("张三",)
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_finalize_invalid_json_raises(repo):
     llm_client = _make_llm_client("not valid json")
     agent = ResearchIdeationAgent(llm_client, repo)
@@ -142,7 +142,7 @@ async def test_finalize_invalid_json_raises(repo):
         await agent.finalize(session.id)
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_finalize_already_final_returns_same(repo):
     brief_json = json.dumps({
         "research_question": "q",

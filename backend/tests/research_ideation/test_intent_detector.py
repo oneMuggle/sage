@@ -22,7 +22,7 @@ def _make_turns(n: int) -> list[IdeationTurn]:
     ]
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_detect_intent_exploring_stays_exploring():
     llm_client = MagicMock()
     llm_client.chat = AsyncMock(
@@ -33,7 +33,7 @@ async def test_detect_intent_exploring_stays_exploring():
     assert result == UserIntent.EXPLORING
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_detect_intent_exploring_to_converging():
     llm_client = MagicMock()
     llm_client.chat = AsyncMock(
@@ -44,7 +44,7 @@ async def test_detect_intent_exploring_to_converging():
     assert result == UserIntent.CONVERGING
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_detect_intent_converging_stays_converging():
     llm_client = MagicMock()
     llm_client.chat = AsyncMock(
@@ -55,7 +55,7 @@ async def test_detect_intent_converging_stays_converging():
     assert result == UserIntent.CONVERGING
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_detect_intent_invalid_json_returns_current():
     llm_client = MagicMock()
     llm_client.chat = AsyncMock(return_value=_make_response("not json"))
@@ -64,7 +64,7 @@ async def test_detect_intent_invalid_json_returns_current():
     assert result == UserIntent.EXPLORING
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_detect_intent_uses_last_six_turns():
     llm_client = MagicMock()
     llm_client.chat = AsyncMock(

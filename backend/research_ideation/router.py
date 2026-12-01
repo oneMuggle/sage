@@ -24,7 +24,6 @@ from backend.research_ideation.models import (
 )
 from backend.research_ideation.store import IdeationSessionRepository
 
-
 # ── Request / Response schemas ────────────────────────────────────────
 
 

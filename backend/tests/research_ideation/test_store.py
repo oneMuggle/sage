@@ -40,14 +40,14 @@ def repo(db):
 
 
 def _make_session(**overrides) -> IdeationSession:
-    defaults = dict(
-        id=uuid.uuid4(),
-        workspace_id=None,
-        status=UserIntent.EXPLORING,
-        initial_direction="NLP 幻觉检测",
-        turns=(),
-        brief=None,
-    )
+    defaults = {
+        "id": uuid.uuid4(),
+        "workspace_id": None,
+        "status": UserIntent.EXPLORING,
+        "initial_direction": "NLP 幻觉检测",
+        "turns": (),
+        "brief": None,
+    }
     defaults.update(overrides)
     return IdeationSession(**defaults)
 

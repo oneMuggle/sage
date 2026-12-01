@@ -19,7 +19,7 @@ _SYSTEM_PROMPT = (
     "你是一个研究意图分类器。根据最近的对话，判断用户当前处于哪种状态：\n"
     "- exploring：仍在探索，尚未确定具体方向\n"
     "- converging：已有明确方向，正在收敛到具体研究问题\n\n"
-    "只输出一个 JSON 对象，格式：{\"intent\": \"exploring\" 或 \"converging\"}\n"
+    '只输出一个 JSON 对象，格式：{"intent": "exploring" 或 "converging"}\n'
     "不要输出其他内容。"
 )
 
