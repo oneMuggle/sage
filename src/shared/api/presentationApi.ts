@@ -263,10 +263,7 @@ export const presentationApi = {
   },
 
   /** P3.4：上传 PPTX → roundtrip 工作区（解析出可编辑 SVG + 页清单）。 */
-  async roundtripImport(
-    workspacePath: string,
-    file: File,
-  ): Promise<RoundtripImportResult> {
+  async roundtripImport(workspacePath: string, file: File): Promise<RoundtripImportResult> {
     try {
       const fileBase64 = await fileToBase64(file);
       const raw = await backendRequest<RoundtripImportResult>({

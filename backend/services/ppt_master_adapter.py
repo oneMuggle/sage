@@ -25,10 +25,9 @@ import json
 import os
 import subprocess
 import sys
-import xml.etree.ElementTree as ET  # noqa: N817
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 __all__ = [
     "PptMasterAdapter",
@@ -50,7 +49,6 @@ __all__ = [
 
 _DEFAULT_TIMEOUT_S = 180.0
 _NARRATION_TIMEOUT_S = 600.0
-_ROUNDTRIP_TIMEOUT_S = 600.0
 _GUARD_MARKER = "attribution_guard.py"
 
 # svg_to_pptx.py -t/--transition 的常用子集（原生转场键，全部由技能支持）。
@@ -76,28 +74,6 @@ TTS_PROVIDER_API_KEY_ENV = {
 
 # Layer B：文档直转 Markdown（source_to_md.py 支持的类型）
 SUPPORTED_SOURCE_TYPES = frozenset({"auto", "pdf", "doc", "excel", "pptx", "web", "markdown", "text"})
-
-# Layer A / P3.4：roundtrip（PPTX → 可编辑 SVG → PPTX）。页数硬限，避免超大文件
-# 把桌面端内存与导出时间拖垮。
-MAX_ROUNDTRIP_SLIDES = 60
-
-#: 导出回执里固定的计数字段（ppt-master stdout: "Round-trip export summary: ..."）。
-_ROUNDTRIP_RECEIPT_KEYS = (
-    "output_pages",
-    "passthrough",
-    "cloned_passthrough",
-    "patched",
-    "rebuilt",
-)
-
-#: roundtrip 工作区里由 ppt-master 固定写出的目录名。
-_ROUNDTRIP_AUTHORING_DIR = "authoring-svg-flat"
-_ROUNDTRIP_MANIFEST_REL = "analysis/roundtrip_manifest.json"
-_ROUNDTRIP_SUMMARY_REL = "authoring-svg-flat/authoring_summary.json"
-_ROUNDTRIP_SOURCE_REL = "sources/source.pptx"
-
-_SVG_NS = "{http://www.w3.org/2000/svg}"
-_TEXT_SUMMARY_MAX_CHARS = 200
 
 
 class PptMasterEnvError(RuntimeError):
@@ -197,45 +173,6 @@ class SourceConversionOutcome:
     markdown_text: str
     source_type: str
     images_dir: Optional[Path]
-
-
-@dataclass
-class RoundtripImportOutcome:
-    """Layer A / P3.4：一次 PPTX → roundtrip 工作区 导入的结果。
-
-    ``slides`` 是页清单：每项带 SVG 相对/绝对路径、可见文字摘要，以及
-    ppt-master ``authoring_summary.json`` 里的结构计数（文本元素、图片、
-    表格、语义形状）。上游摘要**只有计数、没有文字正文**，所以文字摘要
-    由 sage 自己从 SVG 的 ``<text>`` 抽取。
-    """
-
-    project_dir: Path
-    slide_count: int
-    slides: List[Dict[str, object]] = field(default_factory=list)
-    authoring_summary: Dict[str, object] = field(default_factory=dict)
-    manifest: Dict[str, object] = field(default_factory=dict)
-    sources_path: Optional[Path] = None
-
-
-@dataclass
-class RoundtripExportOutcome:
-    """Layer A / P3.4：一次 roundtrip 工作区 → PPTX 导出的结果。
-
-    ``receipt`` 是 ppt-master 的导出回执（output_pages / passthrough /
-    cloned_passthrough / patched / rebuilt）。``unchanged_pages_verified``
-    表示"没动过的页是否全部走了 passthrough（原 XML 原样保留）"。
-    """
-
-    output_path: Path
-    receipt: Dict[str, int] = field(default_factory=dict)
-    quality_gate: str = "not-provided"
-    quality_passed: bool = False
-    blocking_errors: list = field(default_factory=list)
-    warnings: list = field(default_factory=list)
-    unchanged_pages_verified: bool = False
-    verification: Dict[str, object] = field(default_factory=dict)
-    report_path: Optional[Path] = None
-    stdout: str = ""
 
 
 def _resolve_skill_root(explicit: Optional[Path]) -> Path:
@@ -535,205 +472,30 @@ class PptMasterAdapter:
 
     # ------------------------------------------------------------------ #
     # P3.4：roundtrip（导入 PPTX → 编辑 SVG → 导出 PPTX）
+    # 实现已拆到 ppt_master_roundtrip.py；这里只保留签名，做参数绑定。
     # ------------------------------------------------------------------ #
     def import_pptx_for_roundtrip(
         self, pptx_path: Path, output_dir: Path
     ) -> RoundtripImportOutcome:
-        """PPTX → roundtrip 工作区：SVG + 结构 + 页清单。
-
-        调用 ``pptx_to_svg.py <pptx> -o <output_dir> --inheritance-mode both
-        --roundtrip``，产出：
-
-        - ``sources/source.pptx``（原文件副本）
-        - ``authoring-svg-flat/slide_XX.svg``（可编辑 SVG，一页一文件）
-        - ``authoring-svg-flat/authoring_summary.json``（结构计数，无文字内容）
-        - ``analysis/roundtrip_manifest.json``（页序、sha256、part 映射）
-
-        sage 自己从 SVG 抽 ``<text>`` 作为每页文字摘要。页数超过
-        ``MAX_ROUNDTRIP_SLIDES`` 时直接拒绝（避免大文件拖垮桌面端）。
-        """
-        pptx_path = Path(pptx_path)
-        output_dir = Path(output_dir)
-        if not pptx_path.is_file():
-            raise PptMasterEnvError(f"PPTX 不存在：{pptx_path}")
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        script = self.skill_root / "scripts" / "pptx_to_svg.py"
-        if not script.is_file():
-            raise PptMasterEnvError(f"技能目录缺少 roundtrip 入口脚本：{script}")
-
-        argv = [
-            self.python_executable,
-            str(script),
-            str(pptx_path),
-            "-o",
-            str(output_dir),
-            "--inheritance-mode",
-            "both",
-            "--roundtrip",
-        ]
-        result = self._run_with_timeout(argv, timeout_s=_ROUNDTRIP_TIMEOUT_S)
-        if result.returncode != 0:
-            raise PptMasterRunError(
-                "PPTX→SVG roundtrip 导入失败。"
-                f"退出码={result.returncode} "
-                f"stdout={result.stdout.strip()} stderr={result.stderr.strip()}"
-            )
-
-        authoring_dir = output_dir / _ROUNDTRIP_AUTHORING_DIR
-        summary_path = authoring_dir / "authoring_summary.json"
-        manifest_path = output_dir / _ROUNDTRIP_MANIFEST_REL.lstrip("/")
-        sources_path = output_dir / _ROUNDTRIP_SOURCE_REL.lstrip("/")
-
-        summary = _load_json(summary_path) or {}
-        manifest = _load_json(manifest_path) or {}
-        documents = list(summary.get("documents") or [])
-
-        if len(documents) > MAX_ROUNDTRIP_SLIDES:
-            raise PptMasterRunError(
-                f"PPTX 页数 {len(documents)} 超过上限 {MAX_ROUNDTRIP_SLIDES}。"
-            )
-
-        roster = _build_roundtrip_roster(authoring_dir, summary)
-        return RoundtripImportOutcome(
-            project_dir=output_dir,
-            slide_count=len(documents),
-            slides=roster,
-            authoring_summary=summary,
-            manifest=manifest,
-            sources_path=sources_path if sources_path.is_file() else None,
+        """PPTX → roundtrip 工作区：SVG + 结构 + 页清单。"""
+        return _roundtrip_import(
+            pptx_path=pptx_path,
+            output_dir=output_dir,
+            skill_root=self.skill_root,
+            python_executable=self.python_executable,
+            run_fn=self._run_with_timeout,
         )
 
     def export_roundtrip(
         self, project_dir: Path, output_path: Path
     ) -> RoundtripExportOutcome:
-        """Roundtrip 工作区 → PPTX：先刷新摘要 + 质量检查 + 导出。
-
-        调用顺序（与上游 ``workflows/edit-native-pptx.md`` 一致）：
-
-        1. ``svg_authoring_view.py <authoring-svg-flat> --refresh-summary``
-           （best-effort；脚本缺失或失败不阻断）
-        2. ``svg_quality_checker.py <project_dir> --roundtrip --json``
-        3. ``svg_to_pptx.py <project_dir> --roundtrip -o <output_path>``
-
-        导出总是产出文件；质量失败不阻断，但会通过 ``quality_passed=False``
-        与 ``blocking_errors`` 返回。调用方（service）决定是否允许继续。
-
-        导出后解析 stdout 的 receipt 行（``Round-trip export summary: ...``）
-        与 ``validation/<stem>.report.json`` 里的 ``authoring_roundtrip`` 结构，
-        做一致性校验：未改动的页必须全部在
-        ``source_slide_passthrough.slides[]``。
-        """
-        project_dir = Path(project_dir)
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        authoring_dir = project_dir / _ROUNDTRIP_AUTHORING_DIR
-        if not authoring_dir.is_dir():
-            raise PptMasterEnvError(
-                f"roundtrip 工作区缺失 authoring 目录：{authoring_dir}"
-            )
-
-        refresh_script = self.skill_root / "scripts" / "svg_authoring_view.py"
-        if refresh_script.is_file():
-            self._run_with_timeout(
-                [
-                    self.python_executable,
-                    str(refresh_script),
-                    str(authoring_dir),
-                    "--refresh-summary",
-                ],
-                timeout_s=_ROUNDTRIP_TIMEOUT_S,
-            )
-
-        quality_script = self.skill_root / "scripts" / "svg_quality_checker.py"
-        quality_report_path: Optional[Path] = None
-        quality_report: dict = {}
-        if quality_script.is_file():
-            self._run_with_timeout(
-                [
-                    self.python_executable,
-                    str(quality_script),
-                    str(project_dir),
-                    "--roundtrip",
-                    "--json",
-                ],
-                timeout_s=_ROUNDTRIP_TIMEOUT_S,
-            )
-            candidate = project_dir / "validation" / "svg_quality_report.json"
-            if candidate.is_file():
-                quality_report_path = candidate
-                quality_report = _load_json(candidate) or {}
-
-        quality_outcome = (
-            _interpret_quality(quality_report, quality_report_path)
-            if quality_report_path is not None
-            else QualityOutcome(
-                passed=True,
-                blocking_errors=[],
-                warnings=[],
-                summary={},
-                report_path=None,
-                raw={},
-            )
-        )
-
-        checks = (
-            quality_report.get("checks")
-            if isinstance(quality_report.get("checks"), dict)
-            else {}
-        )
-        quality_gate = (
-            checks.get("quality_gate")
-            if isinstance(checks.get("quality_gate"), str)
-            else "not-provided"
-        )
-
-        converter = self.skill_root / "scripts" / "svg_to_pptx.py"
-        argv = [
-            self.python_executable,
-            str(converter),
-            str(project_dir),
-            "--roundtrip",
-            "-o",
-            str(output_path),
-        ]
-        result = self._run_with_timeout(argv, timeout_s=_ROUNDTRIP_TIMEOUT_S)
-        if result.returncode != 0 or not output_path.is_file():
-            raise PptMasterRunError(
-                "Roundtrip 导出失败。"
-                f"退出码={result.returncode} "
-                f"stdout={result.stdout.strip()} stderr={result.stderr.strip()}"
-            )
-
-        receipt = _parse_roundtrip_receipt(result.stdout)
-        report_path = project_dir / "validation" / f"{output_path.stem}.report.json"
-        postflight = _load_json(report_path) or {}
-
-        postflight_checks = (
-            postflight.get("checks")
-            if isinstance(postflight.get("checks"), dict)
-            else {}
-        )
-        if isinstance(postflight_checks.get("quality_gate"), str):
-            quality_gate = postflight_checks["quality_gate"]
-        quality_passed = (
-            quality_gate in {"passed", "not-provided"}
-            and quality_outcome.passed
-        )
-
-        verification = _verify_unchanged_pages(postflight)
-
-        return RoundtripExportOutcome(
+        """Roundtrip 工作区 → PPTX：先刷新摘要 + 质量检查 + 导出。"""
+        return _roundtrip_export(
+            project_dir=project_dir,
             output_path=output_path,
-            receipt=receipt,
-            quality_gate=quality_gate,
-            quality_passed=quality_passed,
-            blocking_errors=list(quality_outcome.blocking_errors),
-            warnings=list(quality_outcome.warnings),
-            unchanged_pages_verified=bool(verification.get("verified")),
-            verification=verification,
-            report_path=report_path if report_path.is_file() else None,
-            stdout=result.stdout,
+            skill_root=self.skill_root,
+            python_executable=self.python_executable,
+            run_fn=self._run_with_timeout,
         )
 
     # ------------------------------------------------------------------ #
@@ -867,145 +629,14 @@ def _interpret_quality(report: dict, report_path: Path) -> QualityOutcome:
     )
 
 
-def _extract_svg_text(
-    svg_path: Path, *, max_chars: int = _TEXT_SUMMARY_MAX_CHARS
-) -> str:
-    """从 SVG 的 ``<text>`` 元素里抽出可见文字，截断到 ``max_chars``。
-
-    上游 ``authoring_summary.json`` 只有计数没有正文，sage 用这个函数自
-    行从 SVG 抽文字给前端当预览摘要。解析失败返回空字符串（不抛异常，
-    摘要缺失不阻断导入）。
-    """
-    try:
-        tree = ET.parse(svg_path)
-    except (OSError, ET.ParseError):
-        return ""
-    root = tree.getroot()
-    chunks: List[str] = []
-    total = 0
-    for text_el in root.iter(f"{_SVG_NS}text"):
-        piece = "".join(text_el.itertext()).strip()
-        if not piece:
-            continue
-        chunks.append(piece)
-        total += len(piece)
-        if total >= max_chars:
-            break
-    joined = " · ".join(chunks) if chunks else ""
-    if len(joined) > max_chars:
-        return joined[: max_chars - 1] + "…"
-    return joined
-
-
-def _build_roundtrip_roster(
-    authoring_dir: Path, summary: dict
-) -> List[Dict[str, object]]:
-    """按 ``authoring_summary.json`` 的 ``documents[]`` 顺序构造页清单。
-
-    每页字段：
-
-    - ``index``：1-based 页序（与上游 ``source_slide`` 对齐）
-    - ``file``：SVG 文件名（``slide_01.svg``）
-    - ``svg_path``：绝对路径（service 层再转工作区相对路径）
-    - ``text_summary``：前 ``_TEXT_SUMMARY_MAX_CHARS`` 个字符
-    - ``viewBox`` / ``text_elements`` / ``text_characters`` / ``images``
-      / ``semantic_tables`` / ``semantic_shapes``：直接来自上游 summary
-    """
-    documents = list(summary.get("documents") or [])
-    roster: List[Dict[str, object]] = []
-    for i, doc in enumerate(documents, start=1):
-        if not isinstance(doc, dict):
-            continue
-        file_name = str(doc.get("file") or "")
-        svg_path = authoring_dir / file_name if file_name else None
-        text_summary = (
-            _extract_svg_text(svg_path)
-            if svg_path is not None and svg_path.is_file()
-            else ""
-        )
-        roster.append(
-            {
-                "index": i,
-                "file": file_name,
-                "svg_path": str(svg_path) if svg_path is not None else "",
-                "text_summary": text_summary,
-                "viewBox": doc.get("viewBox"),
-                "text_elements": int(doc.get("text_elements") or 0),
-                "text_characters": int(doc.get("text_characters") or 0),
-                "images": int(doc.get("images") or 0),
-                "semantic_tables": int(doc.get("semantic_tables") or 0),
-                "semantic_shapes": int(doc.get("semantic_shapes") or 0),
-            }
-        )
-    return roster
-
-
-def _parse_roundtrip_receipt(stdout: str) -> Dict[str, int]:
-    """从 stdout 中提取 ``Round-trip export summary: ...`` 行的键值对。
-
-    上游导出固定输出一行形如
-    ``Round-trip export summary: output_pages=2 passthrough=1 ...``，
-    只提取 ``_ROUNDTRIP_RECEIPT_KEYS`` 中声明的字段，缺失的填 0。
-    """
-    receipt: Dict[str, int] = {key: 0 for key in _ROUNDTRIP_RECEIPT_KEYS}
-    for line in stdout.splitlines():
-        marker = "Round-trip export summary:"
-        idx = line.find(marker)
-        if idx < 0:
-            continue
-        tail = line[idx + len(marker) :]
-        for token in tail.split():
-            if "=" not in token:
-                continue
-            key, _, raw = token.partition("=")
-            if key in _ROUNDTRIP_RECEIPT_KEYS:
-                try:
-                    receipt[key] = int(raw)
-                except ValueError:
-                    receipt[key] = 0
-        break
-    return receipt
-
-
-def _verify_unchanged_pages(report: dict) -> Dict[str, object]:
-    """校验"未改动的页"一致性。
-
-    规则：``source.authoring_roundtrip.documents[]`` 中
-    ``document_unchanged=True`` 的每一条，其 ``source_slide`` 必须出现在
-    ``source_slide_passthrough.slides[]`` 中。返回
-    ``{unchanged_pages, passthrough_pages, missing_pages, verified}``。
-    """
-    source = report.get("source") if isinstance(report.get("source"), dict) else {}
-    ar = (
-        source.get("authoring_roundtrip")
-        if isinstance(source.get("authoring_roundtrip"), dict)
-        else {}
-    )
-    documents = list(ar.get("documents") or [])
-    passthrough = (
-        ar.get("source_slide_passthrough")
-        if isinstance(ar.get("source_slide_passthrough"), dict)
-        else {}
-    )
-    passthrough_slides = set(passthrough.get("slides") or [])
-
-    unchanged_pages: List[int] = []
-    missing_pages: List[int] = []
-    for doc in documents:
-        if not isinstance(doc, dict):
-            continue
-        if not doc.get("document_unchanged"):
-            continue
-        slide_idx = doc.get("source_slide")
-        if not isinstance(slide_idx, int):
-            continue
-        unchanged_pages.append(slide_idx)
-        if slide_idx not in passthrough_slides:
-            missing_pages.append(slide_idx)
-
-    return {
-        "unchanged_pages": unchanged_pages,
-        "passthrough_pages": sorted(passthrough_slides),
-        "missing_pages": missing_pages,
-        "verified": not missing_pages,
-    }
+# --------------------------------------------------------------------------- #
+# Roundtrip re-exports（放在模块末尾避免循环导入：ppt_master_roundtrip 依赖本
+# 模块的异常/辅助函数，必须等它们先定义完才能 import）。
+# --------------------------------------------------------------------------- #
+from backend.services.ppt_master_roundtrip import (  # noqa: F401, E402
+    MAX_ROUNDTRIP_SLIDES,
+    RoundtripExportOutcome,
+    RoundtripImportOutcome,
+    roundtrip_export as _roundtrip_export,
+    roundtrip_import as _roundtrip_import,
+)

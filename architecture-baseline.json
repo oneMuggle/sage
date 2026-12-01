@@ -104,6 +104,8 @@
     "backend/tests/unit/test_browser_account_service.py": 399,
     "backend/tests/integration/test_office_generate_routes.py": 858,
     "src/shared/api/demoOfficeAndSystemHandlers.ts": 856,
-    "src/shared/api/officeApi.ts": 954
+    "src/shared/api/officeApi.ts": 954,
+    "backend/tests/presentation/test_presentation_routes.py": 826,
+    "src/features/presentation/PresentationDialog.tsx": 1003
   }
 }
