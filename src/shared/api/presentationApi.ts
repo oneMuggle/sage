@@ -22,8 +22,10 @@ export interface PresentationEnvironment {
   skill_root?: string | null;
   python?: string | null;
   error?: string | null;
-  /** edge-tts 是否可 import；false 或缺省时旁白控件禁用。 */
+  /** edge-tts 是否可 import；false 或缺省时 edge 旁白控件禁用。 */
   narration_ready?: boolean | null;
+  /** 各 TTS provider 是否可用（provider → ready）；缺省时只回退到 edge。 */
+  tts_providers?: Record<string, boolean> | null;
 }
 
 /** 模板种类：品牌 / 风格 / 版式 / 整套。 */
@@ -88,12 +90,23 @@ export interface PresentationMotion {
   notes?: string[];
 }
 
-/** P3.2 旁白参数（provider 目前仅支持 edge）。 */
+/** P3.2/Layer C 旁白参数；provider 决定语音与语速的语义。 */
+export type PresentationTtsProvider =
+  | 'edge'
+  | 'elevenlabs'
+  | 'minimax'
+  | 'qwen'
+  | 'cosyvoice'
+  | 'openai';
+
 export interface PresentationNarration {
-  provider?: 'edge';
-  /** edge-tts 语音名，如 zh-CN-XiaoxiaoNeural。 */
+  /** TTS 后端；缺省 edge。 */
+  provider?: PresentationTtsProvider;
+  /** edge-tts 语音名，如 zh-CN-XiaoxiaoNeural。非 edge provider 忽略此字段。 */
   voice?: string;
-  /** 语速，如 "+0%" / "+20%" / "-10%"。 */
+  /** provider 专属语音 ID（如 ElevenLabs 的 voice_id）；非空时优先于 voice。 */
+  voice_id?: string;
+  /** 语速，如 "+0%" / "+20%" / "-10%"；仅 edge 支持。 */
   rate?: string;
   /** 按音频时长自动换片（默认 true）。 */
   auto_advance_by_audio?: boolean;
@@ -112,6 +125,42 @@ export interface PresentationRenderResult {
   motion_applied?: Record<string, unknown>;
   /** 实际生效的旁白参数（含 audio_dir / slide_count）；未启用旁白时为空对象。 */
   narration_applied?: Record<string, unknown>;
+  /** P3.4 roundtrip 导出回执（receipt / quality_gate / verification）；非 roundtrip 路径为空对象。 */
+  roundtrip?: Record<string, unknown>;
+}
+
+/** Layer B：文档 → Markdown 转换结果。 */
+export interface PresentationConvertDocumentResult {
+  markdown_text: string;
+  markdown_path: string;
+  source_type: string;
+  images_dir?: string | null;
+}
+
+/** P3.4：roundtrip 页清单中的单页摘要。 */
+export interface RoundtripSlide {
+  index: number;
+  file: string;
+  /** 工作区相对路径（前端渲染用）。 */
+  svg_path: string;
+  text_summary: string;
+  viewBox?: string | null;
+  text_elements: number;
+  text_characters: number;
+  images: number;
+  semantic_tables: number;
+  semantic_shapes: number;
+}
+
+/** P3.4：roundtrip 导入结果（页清单 + 上游摘要）。 */
+export interface RoundtripImportResult {
+  /** roundtrip 工作区绝对路径（后端产物目录）。 */
+  project_dir: string;
+  slide_count: number;
+  slides: RoundtripSlide[];
+  authoring_summary: Record<string, unknown>;
+  manifest: Record<string, unknown>;
+  sources_path?: string | null;
 }
 
 function asIssueList(value: unknown): PresentationIssue[] {
@@ -127,6 +176,7 @@ function normalizeResult(raw: PresentationRenderResult): PresentationRenderResul
     templates_applied: Array.isArray(raw.templates_applied) ? raw.templates_applied : [],
     motion_applied: raw.motion_applied ?? {},
     narration_applied: raw.narration_applied ?? {},
+    roundtrip: raw.roundtrip ?? {},
   };
 }
 
@@ -188,4 +238,86 @@ export const presentationApi = {
       throw handleApiError(error);
     }
   },
+
+  /** Layer B：上传源文档（PDF/DOCX/PPTX/...）→ Markdown。 */
+  async convertDocument(
+    workspacePath: string,
+    file: File,
+    sourceType: string = 'auto',
+  ): Promise<PresentationConvertDocumentResult> {
+    try {
+      const fileBase64 = await fileToBase64(file);
+      return await backendRequest<PresentationConvertDocumentResult>({
+        path: '/api/v1/presentation/convert-document',
+        method: 'POST',
+        body: {
+          workspace_path: workspacePath,
+          source_type: sourceType,
+          filename: file.name,
+          file_base64: fileBase64,
+        },
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** P3.4：上传 PPTX → roundtrip 工作区（解析出可编辑 SVG + 页清单）。 */
+  async roundtripImport(workspacePath: string, file: File): Promise<RoundtripImportResult> {
+    try {
+      const fileBase64 = await fileToBase64(file);
+      const raw = await backendRequest<RoundtripImportResult>({
+        path: '/api/v1/presentation/roundtrip-import',
+        method: 'POST',
+        body: {
+          workspace_path: workspacePath,
+          filename: file.name,
+          file_base64: fileBase64,
+        },
+      });
+      return {
+        ...raw,
+        slides: Array.isArray(raw.slides) ? raw.slides : [],
+        authoring_summary: raw.authoring_summary ?? {},
+        manifest: raw.manifest ?? {},
+      };
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** P3.4：roundtrip 工作区 → PPTX（编辑后导出）。 */
+  async roundtripExport(
+    workspacePath: string,
+    projectPath: string,
+    filename: string,
+  ): Promise<PresentationRenderResult> {
+    try {
+      const raw = await backendRequest<PresentationRenderResult>({
+        path: '/api/v1/presentation/roundtrip-export',
+        method: 'POST',
+        body: {
+          workspace_path: workspacePath,
+          project_path: projectPath,
+          filename,
+        },
+      });
+      return normalizeResult(raw);
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
 };
+
+async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      const commaIndex = result.indexOf(',');
+      resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}

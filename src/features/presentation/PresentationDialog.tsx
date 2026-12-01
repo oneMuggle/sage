@@ -7,12 +7,13 @@
  * POST /api/v1/presentation/render-svgs。
  */
 
-import { FileImage, Plus, Trash2 } from 'lucide-react';
+import { FileImage, FileText, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { presentationApi } from '../../shared/api/presentationApi';
 import type {
+  PresentationConvertDocumentResult,
   PresentationEnvironment,
   PresentationMotion,
   PresentationNarration,
@@ -20,6 +21,7 @@ import type {
   PresentationTemplate,
   PresentationTemplateKind,
   PresentationTransition,
+  PresentationTtsProvider,
 } from '../../shared/api/presentationApi';
 import { Button } from '../../shared/ui/Button';
 import { Modal } from '../../shared/ui/Modal';
@@ -64,6 +66,29 @@ const VOICE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'zh-CN-XiaoyiNeural', label: '晓伊（女声·柔和）' },
 ];
 
+/** Layer C：可选 TTS 后端（服务端白名单一致）。 */
+const TTS_PROVIDER_OPTIONS: Array<{
+  value: PresentationTtsProvider;
+  label: string;
+  hint: string;
+}> = [
+  { value: 'edge', label: 'edge-tts（免费在线）', hint: '微软语音，中文自然，无需 API Key' },
+  { value: 'cosyvoice', label: 'CosyVoice（阿里云）', hint: '中文音色自然，需 DASHSCOPE_API_KEY' },
+  { value: 'qwen', label: '通义千问（DashScope）', hint: '多语种，需 DASHSCOPE_API_KEY' },
+  { value: 'elevenlabs', label: 'ElevenLabs', hint: '英文音质佳，需 ELEVENLABS_API_KEY' },
+  { value: 'minimax', label: 'MiniMax', hint: '需 MINIMAX_API_KEY' },
+  { value: 'openai', label: 'OpenAI TTS', hint: '多语种低延迟，需 OPENAI_API_KEY' },
+];
+
+/** 非 edge provider 的语音 ID 输入提示。 */
+const VOICE_ID_PLACEHOLDER: Record<string, string> = {
+  cosyvoice: 'longxiaochun / longwan 等音色名',
+  qwen: 'Cherry / Serena 等音色名',
+  elevenlabs: '如 21m00Tcm4TlvDq8ikWAM',
+  minimax: '如 female-shaonv / male-qingse',
+  openai: '如 alloy / echo / onyx',
+};
+
 /** 语速选项（edge-tts rate 格式）。 */
 const RATE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '-20%', label: '较慢 (-20%)' },
@@ -71,6 +96,18 @@ const RATE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '+0%', label: '正常' },
   { value: '+10%', label: '稍快 (+10%)' },
   { value: '+20%', label: '较快 (+20%)' },
+];
+
+/** Layer B：源文档类型（与后端 SUPPORTED_SOURCE_TYPES 白名单一致）。 */
+const SOURCE_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'auto', label: '自动识别' },
+  { value: 'pdf', label: 'PDF' },
+  { value: 'doc', label: 'Word' },
+  { value: 'excel', label: 'Excel' },
+  { value: 'pptx', label: 'PowerPoint' },
+  { value: 'markdown', label: 'Markdown' },
+  { value: 'text', label: '纯文本' },
+  { value: 'web', label: '网页' },
 ];
 
 interface SlideEntry {
@@ -138,11 +175,21 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
   const [animateElements, setAnimateElements] = useState(false);
   const [notesBySlide, setNotesBySlide] = useState<Record<string, string>>({});
   const [narrationEnabled, setNarrationEnabled] = useState(false);
+  const [narrationProvider, setNarrationProvider] = useState<PresentationTtsProvider>('edge');
   const [narrationVoice, setNarrationVoice] = useState('zh-CN-XiaoxiaoNeural');
+  const [narrationVoiceId, setNarrationVoiceId] = useState('');
   const [narrationRate, setNarrationRate] = useState('+0%');
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sourceType, setSourceType] = useState('auto');
+  const [sourceDocBusy, setSourceDocBusy] = useState(false);
+  const [sourceDocError, setSourceDocError] = useState<string | null>(null);
+  const [sourceDocResult, setSourceDocResult] = useState<PresentationConvertDocumentResult | null>(
+    null,
+  );
 
   const registerTask = useTaskCenterStore((s) => s.registerTask);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const sourceFileInputRef = useRef<HTMLInputElement>(null);
 
   // 每次打开都重新自检环境（技能目录/解释器可能被移动或卸载），
   // 同时清空上一轮的产物与错误，避免残留状态误导用户。
@@ -157,8 +204,14 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
     setAnimateElements(false);
     setNotesBySlide({});
     setNarrationEnabled(false);
+    setNarrationProvider('edge');
     setNarrationVoice('zh-CN-XiaoxiaoNeural');
+    setNarrationVoiceId('');
     setNarrationRate('+0%');
+    setSourceFile(null);
+    setSourceType('auto');
+    setSourceDocError(null);
+    setSourceDocResult(null);
     setEnvLoading(true);
     setEnvError(null);
     presentationApi
@@ -302,17 +355,64 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
     return motion;
   };
 
+  /** 各 TTS provider 的可用性；后端未回传时回退到 edge 的 narration_ready。 */
+  const ttsAvailability = (): Record<string, boolean> =>
+    env?.tts_providers ?? { edge: env?.narration_ready === true };
+
+  const isProviderAvailable = (provider: PresentationTtsProvider): boolean =>
+    ttsAvailability()[provider] === true;
+
+  const hasAvailableProvider = TTS_PROVIDER_OPTIONS.some((opt) => isProviderAvailable(opt.value));
+
   /** 旁白启用且有备注时产出 narration；否则 undefined。 */
   const buildNarration = (): PresentationNarration | undefined => {
     if (!narrationEnabled) return undefined;
     const hasNotes = slides.some((slide) => (notesBySlide[slide.id] ?? '').trim().length > 0);
     if (!hasNotes) return undefined;
+    const isEdge = narrationProvider === 'edge';
     return {
-      provider: 'edge',
-      voice: narrationVoice,
-      rate: narrationRate,
+      provider: narrationProvider,
+      voice: isEdge ? narrationVoice : '',
+      ...(isEdge || !narrationVoiceId ? {} : { voice_id: narrationVoiceId }),
+      rate: isEdge ? narrationRate : '+0%',
       auto_advance_by_audio: true,
     };
+  };
+
+  const handleSourceFileSelected = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setSourceFile(fileList[0]);
+    setSourceDocResult(null);
+    setSourceDocError(null);
+    if (sourceFileInputRef.current) sourceFileInputRef.current.value = '';
+  };
+
+  const handleConvertDocument = async () => {
+    if (!sourceFile || !workspacePath) return;
+    setSourceDocBusy(true);
+    setSourceDocError(null);
+    setSourceDocResult(null);
+    try {
+      const res = await presentationApi.convertDocument(workspacePath, sourceFile, sourceType);
+      setSourceDocResult(res);
+      toast.success('已转换为 Markdown');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setSourceDocError(msg);
+      toast.error(`转换失败：${msg}`);
+    } finally {
+      setSourceDocBusy(false);
+    }
+  };
+
+  const handleCopyMarkdown = async () => {
+    if (!sourceDocResult) return;
+    try {
+      await navigator.clipboard.writeText(sourceDocResult.markdown_text);
+      toast.success('Markdown 已复制');
+    } catch {
+      toast.error('复制失败，请手动选择文本');
+    }
   };
 
   const handleRender = async () => {
@@ -486,6 +586,95 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
             模板库不可用：{templateError}
           </p>
         ) : null}
+
+        {/* Layer B：源文档 → Markdown（转换结果复制到对话，驱动 AI 生成幻灯片） */}
+        <details
+          className="rounded border border-border bg-bg-subtle"
+          data-testid="presentation-source-doc"
+        >
+          <summary className="cursor-pointer select-none px-3 py-2 text-sm text-text">
+            从源文档提取内容（可选）
+          </summary>
+          <div className="border-t border-border p-3 space-y-2">
+            <p className="text-xs text-muted">
+              上传 PDF / Word / Excel / PPTX / Markdown，转换为 Markdown 后可复制到对话中，用于驱动
+              AI 生成幻灯片内容。
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block text-xs text-text-secondary">
+                源类型
+                <select
+                  className={`${inputClass} mt-1`}
+                  value={sourceType}
+                  onChange={(e) => setSourceType(e.target.value)}
+                  disabled={sourceDocBusy}
+                  data-testid="presentation-source-type"
+                >
+                  {SOURCE_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <input
+                ref={sourceFileInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.md,.markdown,.txt"
+                className="hidden"
+                onChange={(e) => handleSourceFileSelected(e.target.files)}
+                data-testid="presentation-source-file-input"
+              />
+              <Button
+                variant="secondary"
+                onClick={() => sourceFileInputRef.current?.click()}
+                disabled={sourceDocBusy}
+              >
+                <FileText className="w-4 h-4 mr-1" />
+                选择源文档
+              </Button>
+              {sourceFile ? (
+                <span className="text-xs text-muted" data-testid="presentation-source-file-name">
+                  {sourceFile.name}（{formatSize(sourceFile.size)}）
+                </span>
+              ) : null}
+              <Button
+                onClick={() => void handleConvertDocument()}
+                disabled={sourceDocBusy || !sourceFile || !workspacePath}
+                data-testid="presentation-source-convert"
+              >
+                {sourceDocBusy ? '转换中…' : '转换为 Markdown'}
+              </Button>
+            </div>
+
+            {sourceDocError ? (
+              <div
+                className="rounded border border-error/30 bg-error/10 px-3 py-2 text-xs text-error"
+                data-testid="presentation-source-error"
+              >
+                {sourceDocError}
+              </div>
+            ) : null}
+
+            {sourceDocResult ? (
+              <div className="space-y-1">
+                <textarea
+                  className={`${inputClass} font-mono h-40 resize-y`}
+                  value={sourceDocResult.markdown_text}
+                  readOnly
+                  data-testid="presentation-source-markdown"
+                />
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleCopyMarkdown()}
+                  data-testid="presentation-source-copy"
+                >
+                  复制 Markdown
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </details>
 
         {/* 导入 SVG */}
         <div className="flex flex-wrap items-center gap-2">
@@ -678,62 +867,101 @@ export function PresentationDialog({ isOpen, onClose, workspacePath }: Presentat
               <p className="text-xs text-muted">添加幻灯片后可填写每页备注。</p>
             )}
 
-            {/* P3.2 旁白（音频） */}
+            {/* P3.2/Layer C 旁白（音频） */}
             <div className="space-y-2 border-t border-border pt-3">
               <label className="flex items-center gap-2 text-xs text-text-secondary">
                 <input
                   type="checkbox"
                   checked={narrationEnabled}
                   onChange={(e) => setNarrationEnabled(e.target.checked)}
-                  disabled={busy || env?.narration_ready !== true}
+                  disabled={busy || !hasAvailableProvider}
                   data-testid="presentation-narration-enabled"
                 />
-                为每页备注生成音频旁白（edge-tts 在线合成）
+                为每页备注生成音频旁白
               </label>
 
-              {env?.narration_ready !== true && (
+              {!hasAvailableProvider && (
                 <p
                   className="text-xs text-warning"
                   data-testid="presentation-narration-unavailable"
                 >
-                  旁白功能不可用：edge-tts 未安装或后端环境异常。
+                  旁白功能不可用：未检测到可用的 TTS 后端（edge-tts 未安装或后端环境异常）。
                 </p>
               )}
 
-              {narrationEnabled && env?.narration_ready === true && (
+              {narrationEnabled && hasAvailableProvider && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-6">
                   <label className="block text-xs text-text-secondary">
-                    语音
+                    TTS 后端
                     <select
                       className={`${inputClass} mt-1`}
-                      value={narrationVoice}
-                      onChange={(e) => setNarrationVoice(e.target.value)}
+                      value={narrationProvider}
+                      onChange={(e) =>
+                        setNarrationProvider(e.target.value as PresentationTtsProvider)
+                      }
                       disabled={busy}
-                      data-testid="presentation-narration-voice"
+                      data-testid="presentation-narration-provider"
                     >
-                      {VOICE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
+                      {TTS_PROVIDER_OPTIONS.map((opt) => (
+                        <option
+                          key={opt.value}
+                          value={opt.value}
+                          disabled={!isProviderAvailable(opt.value)}
+                        >
                           {opt.label}
+                          {isProviderAvailable(opt.value) ? '' : '（未配置）'}
                         </option>
                       ))}
                     </select>
                   </label>
-                  <label className="block text-xs text-text-secondary">
-                    语速
-                    <select
-                      className={`${inputClass} mt-1`}
-                      value={narrationRate}
-                      onChange={(e) => setNarrationRate(e.target.value)}
-                      disabled={busy}
-                      data-testid="presentation-narration-rate"
-                    >
-                      {RATE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {narrationProvider === 'edge' ? (
+                    <>
+                      <label className="block text-xs text-text-secondary">
+                        语音
+                        <select
+                          className={`${inputClass} mt-1`}
+                          value={narrationVoice}
+                          onChange={(e) => setNarrationVoice(e.target.value)}
+                          disabled={busy}
+                          data-testid="presentation-narration-voice"
+                        >
+                          {VOICE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-xs text-text-secondary">
+                        语速
+                        <select
+                          className={`${inputClass} mt-1`}
+                          value={narrationRate}
+                          onChange={(e) => setNarrationRate(e.target.value)}
+                          disabled={busy}
+                          data-testid="presentation-narration-rate"
+                        >
+                          {RATE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  ) : (
+                    <label className="block text-xs text-text-secondary">
+                      语音 ID
+                      <input
+                        className={`${inputClass} mt-1`}
+                        value={narrationVoiceId}
+                        onChange={(e) => setNarrationVoiceId(e.target.value)}
+                        placeholder={VOICE_ID_PLACEHOLDER[narrationProvider] ?? 'provider 语音 ID'}
+                        disabled={busy}
+                        data-testid="presentation-narration-voice-id"
+                      />
+                    </label>
+                  )}
                   <p className="text-xs text-muted sm:col-span-2">
                     启用旁白后，每页备注将合成为音频，PPT 按音频时长自动换片。
                   </p>
