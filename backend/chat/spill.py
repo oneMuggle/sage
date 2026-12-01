@@ -50,7 +50,7 @@ class SpillRef:
         """生成模型可见的提示文本，附加在截断内容末尾。"""
         return (
             f"\n\n[完整内容已存储 ({self.bytes_count} bytes): {self.locator}]\n"
-            f"需要时调用 read_spill(locator=\"{self.locator}\") 分页读回。"
+            f'需要时调用 read_spill(locator="{self.locator}") 分页读回。'
         )
 
 
