@@ -12,8 +12,8 @@ import pytest
 from backend.chat.project_context import (
     ARCH_MD_CHAR_CAP,
     ARCHITECTURE_NAV_HEADER,
-    CONTEXT_MD_CHAR_CAP,
     CONTEXT_GLOSSARY_HEADER,
+    CONTEXT_MD_CHAR_CAP,
     PER_FILE_CHAR_CAP,
     RENDER_HEADER,
     SOURCE_ARCH_MD,
