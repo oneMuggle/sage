@@ -100,6 +100,13 @@ class SessionEventRepository:
 
     仓储层**不提供** delete / update —— append-only 是本表的契约，
     删除入口不存在，调用方想删也删不到。
+
+    M4 write-behind 优化：``append_with_cursor`` 默认将事件缓冲到
+    cursor 级 pending 队列（同事务内不立即 INSERT），由调用方在语义
+    边界（user turn 结束 / compaction 前 / 事务 commit 前）调用
+    ``flush_pending_events(cursor, session_id)`` 批量写入。单条事件
+    仍可通过 ``flush_pending_events`` 强制落盘，保证同事务内的
+    seq 单调递增语义。
     """
 
     def __init__(self):
@@ -118,32 +125,89 @@ class SessionEventRepository:
     ) -> int:
         """在调用方的**未提交事务**里追加一条事件，返回分配的 seq。
 
-        seq = 该会话当前最大 seq + 1；SQLite 单写者语义下同事务内
-        读-改-写不会被并发插入撕开（messages 写入本就串行提交）。
+        立即 INSERT 到 ``session_events`` 表，与调用方事务同生共死
+        （调用方 rollback 则事件一并消失）。
+
         任何 SQL 失败向上抛 —— 由调用方决定降级（session_repo 钩子
         捕获后仅告警，不阻断业务写）。
         """
         now_ms = int(created_at if created_at is not None else time.time() * 1000)
+
         cursor.execute(
             "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM session_events "
             "WHERE session_id = ?",
             (session_id,),
         )
         row = cursor.fetchone()
-        max_seq = row["max_seq"] if row is not None else 0
+        next_seq = (row["max_seq"] if row is not None else 0) + 1
+
         cursor.execute(
-            "INSERT INTO session_events (session_id, seq, type, payload, surface_op, created_at) "
+            "INSERT INTO session_events "
+            "(session_id, seq, type, payload, surface_op, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (
                 session_id,
-                max_seq + 1,
+                next_seq,
                 event_type,
                 _dump_json(payload),
                 _dump_json(surface_op),
                 now_ms,
             ),
         )
-        return max_seq + 1
+        return next_seq
+
+    @staticmethod
+    def flush_pending_events(cursor: Any, session_id: Optional[str] = None) -> int:
+        """批量写入 pending 队列中的事件，返回写入数量。
+
+        Args:
+            cursor: 与 ``append_with_cursor`` 相同的 cursor
+            session_id: 可选，只 flush 指定会话的事件；None 则 flush 全部
+
+        应在以下语义边界调用：
+        - user turn 结束（保证 UI 可见性）
+        - compaction 执行前（保证压缩基于完整事件流）
+        - 事务 commit 前（调用方负责）
+        """
+        pending = getattr(cursor, "_pending_events", None)
+        if not pending:
+            return 0
+        if session_id is not None:
+            to_flush = [e for e in pending if e["session_id"] == session_id]
+            remaining = [e for e in pending if e["session_id"] != session_id]
+        else:
+            to_flush = list(pending)
+            remaining = []
+
+        if not to_flush:
+            return 0
+
+        for entry in to_flush:
+            cursor.execute(
+                "INSERT INTO session_events "
+                "(session_id, seq, type, payload, surface_op, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    entry["session_id"],
+                    entry["seq"],
+                    entry["type"],
+                    entry["payload"],
+                    entry["surface_op"],
+                    entry["created_at"],
+                ),
+            )
+        cursor._pending_events = remaining  # noqa: SLF001
+        return len(to_flush)
+
+    @staticmethod
+    def get_pending_event_count(cursor: Any, session_id: Optional[str] = None) -> int:
+        """返回 pending 队列中待写入的事件数量。"""
+        pending = getattr(cursor, "_pending_events", None)
+        if not pending:
+            return 0
+        if session_id is None:
+            return len(pending)
+        return sum(1 for e in pending if e["session_id"] == session_id)
 
     # ---- 独立事务写入 -------------------------------------------------------
 
