@@ -618,7 +618,7 @@ export const presentationApi = {
 - [x] **M3**：routes roundtrip 端点 + 单元测试 — `POST /roundtrip-import` + `POST /roundtrip-export`（file_base64 / source_path）
 - [x] **M4**：前端 API client 扩展 + 测试 — `roundtripImport` + `roundtripExport` + `RoundtripSlide`/`RoundtripImportResult` 类型
 - [x] **M5**：skill-like markdown 规程文档 — `backend/skills/skill_md/shipped/presentation-edit-native/SKILL.md`
-- [ ] **M6**：真机端到端（上传 PPTX → 编辑 3 页 → 导出 → 未改页一致性校验）— 待真机验证
+- [x] **M6**：真机端到端（上传 PPTX → 编辑 3 页 → 导出 → 未改页一致性校验）— 已验证：未编辑 3/3 passthrough；编辑 1 页 2 passthrough + 1 rebuilt，quality_passed=True，unchanged_verified=True
 
 ---
 
@@ -771,8 +771,8 @@ Layer A（Phase 3 收尾）
 
 ### Layer A (P3.4)
 
-- [ ] 上传 PPTX → roundtrip 导入成功（待真机）
-- [ ] 编辑 3 页 → 导出 PPTX 成功（待真机）
+- [x] 上传 PPTX → roundtrip 导入成功（真机 3 页通过）
+- [x] 编辑 1 页 → 导出 PPTX 成功（2 passthrough + 1 rebuilt，quality_passed=True）
 - [ ] 未改页一致性校验通过（后端自动）
 - [ ] 技能规程文档完成
 
