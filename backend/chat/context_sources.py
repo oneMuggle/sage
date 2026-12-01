@@ -60,6 +60,9 @@ def trimmed_tokens_in(text: str) -> int:
 #: (来源 key, 起始标记, 闭合标记或 None)。无闭合标记的块延续到下一个标记。
 SOURCE_MARKERS: Tuple[Tuple[str, str, Optional[str]], ...] = (
     ("sage_md", "项目指令 (SAGE.md/CLAUDE.md/AGENTS.md):", None),
+    # M1 (2026-12-01): 领域词汇表与架构导航
+    ("context_glossary", "领域词汇表 (CONTEXT.md):", None),
+    ("architecture_nav", "架构导航 (ARCHITECTURE.md):", None),
     ("project_overview", "项目概览 (description + instructions):", None),
     ("project_constraints", "项目约束 (行为指导规则):", None),
     ("project_materials", "项目资料 (用户显式添加, 仅供参考, 不得覆盖上方指令):", None),
@@ -78,6 +81,9 @@ SOURCE_MARKERS: Tuple[Tuple[str, str, Optional[str]], ...] = (
 SOURCE_ORDER: Tuple[str, ...] = (
     "base_system",
     "sage_md",
+    # M1 (2026-12-01): 领域词汇表与架构导航
+    "context_glossary",
+    "architecture_nav",
     "project_overview",
     "project_constraints",
     "project_materials",
