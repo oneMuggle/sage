@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+from typing import Optional, Tuple
 
 
 class UserIntent(str, Enum):
@@ -26,7 +26,7 @@ class SeedLiterature:
     """
 
     title: str
-    authors: tuple[str, ...]
+    authors: Tuple[str, ...]
     year: Optional[int]
     url: Optional[str]
     relevance_note: str
@@ -37,10 +37,10 @@ class RQBrief:
     """Research Question Brief：选题对话收敛后的结构化产出。"""
 
     research_question: str
-    hypotheses: tuple[str, ...]
-    key_concepts: tuple[str, ...]
-    method_hints: tuple[str, ...]
-    seed_literature: tuple[SeedLiterature, ...]
+    hypotheses: Tuple[str, ...]
+    key_concepts: Tuple[str, ...]
+    method_hints: Tuple[str, ...]
+    seed_literature: Tuple[SeedLiterature, ...]
     user_intent: str  # "exploratory" | "goal_oriented"
 
 
@@ -62,7 +62,7 @@ class IdeationSession:
     workspace_id: Optional[str]
     status: UserIntent
     initial_direction: str
-    turns: tuple[IdeationTurn, ...]
+    turns: Tuple[IdeationTurn, ...]
     brief: Optional[RQBrief]
     max_turns: int = 10
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
