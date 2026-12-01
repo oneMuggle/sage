@@ -86,6 +86,7 @@ import { readLogTimezone, writeLogTimezone } from './logTimezone';
 import { setLogTimezone } from './logger';
 import { detectProjectRoot } from './projectDetector';
 import { registerProjectIpc } from './projectIpc';
+import { releaseNotesFileName, releaseNotesVersionFromFile } from './releaseNotesPaths';
 import { installPermissionPolicy } from './permissionPolicy';
 import { createBackendReadyQueue } from './backendReadyQueue';
 logger.info('main: process started', {
@@ -2438,7 +2439,7 @@ async function registerIpcHandlers(): Promise<void> {
       const baseDir = isPackaged
         ? join(process.resourcesPath, 'release-notes')
         : join(__dirname, '..', '..', 'release-notes');
-      const filePath = join(baseDir, `v${version}.md`);
+      const filePath = join(baseDir, releaseNotesFileName(version));
       if (!existsSync(filePath)) {
         return null;
       }
@@ -2462,7 +2463,9 @@ async function registerIpcHandlers(): Promise<void> {
         return [];
       }
       const files = readdirSync(baseDir);
-      return files.filter((f) => f.startsWith('v') && f.endsWith('.md')).map((f) => f.slice(1, -3));
+      return files
+        .map((f) => releaseNotesVersionFromFile(f))
+        .filter((v): v is string => v !== null);
     } catch (err) {
       logger.warn('main: failed to list release-notes', { error: String(err) });
       return [];
