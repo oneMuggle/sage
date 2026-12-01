@@ -14,6 +14,22 @@ import { getToolVariantConfig } from './variants';
 
 export type ToolStatus = 'running' | 'success' | 'error';
 
+/** 格式化耗时毫秒为人类可读字符串：< 1s 返回 null（不显示） */
+export function formatDuration(ms: number): string | null {
+  if (ms < 1000) return null;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const min = Math.floor(ms / 60_000);
+  const sec = Math.round((ms % 60_000) / 1000);
+  return `${min}m ${sec}s`;
+}
+
+/** 根据耗时返回颜色 class：> 120s 红，> 30s 黄，否则灰 */
+function durationColor(ms: number): string {
+  if (ms >= 120_000) return 'text-error';
+  if (ms >= 30_000) return 'text-warning';
+  return 'text-text-muted';
+}
+
 /** 推断工具调用状态：无 result → running；result 含 "error"/"failed" → error */
 // eslint-disable-next-line react-refresh/only-export-components
 export function inferToolStatus(tc: ToolCall): ToolStatus {
@@ -74,6 +90,8 @@ export function ToolCallCard({
   const variantSummary =
     !summary && toolName && variantConfig ? variantConfig.summarize(tc.args ?? {}) : undefined;
 
+  const durationLabel = tc.durationMs != null ? formatDuration(tc.durationMs) : null;
+
   return (
     <div
       className={`rounded border bg-bg-subtle text-ui-sm overflow-hidden ${variantBorder || 'border-border'}`}
@@ -110,6 +128,11 @@ export function ToolCallCard({
         <span className="flex-1 min-w-0">{title}</span>
         {(summary || variantSummary) && (
           <span className="text-text-muted shrink-0">{summary ?? variantSummary}</span>
+        )}
+        {durationLabel && tc.durationMs != null && (
+          <span className={`shrink-0 text-ui-2xs tabular-nums ${durationColor(tc.durationMs)}`}>
+            {durationLabel}
+          </span>
         )}
       </div>
 
