@@ -1,7 +1,7 @@
 # sage 学术科研功能优化方案
 
 > **创建日期**: 2026-11-30
-> **状态**: 规划草案（底座已交付，见 §0）
+> **状态**: M1 已交付（main #3408/#3414/#3417；win7 #3420，2026-12-01）
 > **参考项目**: `/home/fz/project/ResearchStudio`（Microsoft，IdeaSpark + Paper2Reel）
 > **参考项目**: `/home/fz/project/academic-research-skills`（ARS v3.24.5，全流程 10 阶段）
 > **前置文档**: `docs/plans/2026-11-29_literature-pipeline-enhancement.md`（已规划 P0–P4）
@@ -111,27 +111,32 @@ PR #3394 / #3399 交付 `backend/research_project/` 模块，作为本计划 M1�
 
 **实施步骤**：
 
-- [ ] **M1.1** 定义 `RQBrief` Schema
-  - 文件：`backend/research/ideation/models.py`
+- [x] **M1.1** 定义 `RQBrief` Schema
+  - 文件：`backend/research_ideation/models.py`
   - 字段：`research_question`, `hypotheses[]`, `key_concepts[]`, `method_hints[]`, `seed_literature[]`, `user_intent`（exploratory|goal_oriented）
 
-- [ ] **M1.2** 实现 `ResearchIdeationAgent`
-  - 文件：`backend/research/ideation/agent.py`
+- [x] **M1.2** 实现 `ResearchIdeationAgent`
+  - 文件：`backend/research_ideation/agent.py`
   - 核心：苏格拉底对话 + 意图检测（每 3 轮判断用户是想继续探索还是收敛）
-  - 复用：`backend/literature/search.py` 做文献种子检索
+  - M1 范围：`seed_literature` 为 LLM 建议（非真实检索），真实检索留给 M2
 
-- [ ] **M1.3** 意图检测逻辑（参考 ARS Socratic Mentor）
+- [x] **M1.3** 意图检测逻辑（参考 ARS Socratic Mentor）
   - 探索型：禁用自动收敛，提高最大轮数，不主动建议写总结
   - 目标型：标准收敛行为，主动推进到 RQ Brief 生成
 
-- [ ] **M1.4** 前端对话框（嵌入现有聊天界面）
-  - 组件：`ResearchIdeationPanel.tsx`
+- [x] **M1.4** 前端对话框（嵌入现有聊天界面）
+  - 组件：`src/features/research-ideation/IdeationPanel.tsx` + `ideationStore.ts`
   - 状态：`exploring` / `converging` / `brief_ready`
 
-- [ ] **M1.5** API 路由
-  - `POST /api/v1/research/ideation/start` — 开始对话
-  - `POST /api/v1/research/ideation/turn` — 用户输入一轮
-  - `POST /api/v1/research/ideation/finalize` — 生成 RQ Brief
+- [x] **M1.5** API 路由
+  - `POST /api/v1/research-ideation/start` — 开始对话
+  - `POST /api/v1/research-ideation/turn` — 用户输入一轮
+  - `POST /api/v1/research-ideation/finalize` — 生成 RQ Brief
+
+- [x] **Skill Trigger**
+  - 文件：`backend/skills/skill_md/shipped/research-ideation/SKILL.md`
+
+**交付 PR**：main #3408（后端）/#3414（前端）/#3417（Skill）；release/win7 #3420（同步，cherry-pick + py38 兼容回退）
 
 **验证标准**：
 - 探索型对话不会在用户仍在探索时强行收敛
