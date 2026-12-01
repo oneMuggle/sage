@@ -38,6 +38,13 @@ __all__ = [
     "MotionOptions",
     "NarrationOptions",
     "NarrationOutcome",
+    "SourceConversionOutcome",
+    "RoundtripImportOutcome",
+    "RoundtripExportOutcome",
+    "SUPPORTED_TTS_PROVIDERS",
+    "TTS_PROVIDER_API_KEY_ENV",
+    "SUPPORTED_SOURCE_TYPES",
+    "MAX_ROUNDTRIP_SLIDES",
 ]
 
 _DEFAULT_TIMEOUT_S = 180.0
@@ -53,6 +60,22 @@ MAX_TRANSITION_DURATION = 3.0
 
 # 旁白（P3.2）：edge-tts 在线合成 + 按音频时长自动换片；页数硬限避免大文档长时间阻塞。
 MAX_NARRATION_SLIDES = 30
+
+# Layer C：多 TTS 后端支持（ppt-master 的 notes_to_audio.py 已实现 6 种 provider）
+SUPPORTED_TTS_PROVIDERS = frozenset({
+    "edge", "elevenlabs", "minimax", "qwen", "cosyvoice", "openai"
+})
+# provider → 必需的环境变量名（edge 不需要 API key）
+TTS_PROVIDER_API_KEY_ENV = {
+    "elevenlabs": "ELEVENLABS_API_KEY",
+    "minimax": "MINIMAX_API_KEY",
+    "qwen": "DASHSCOPE_API_KEY",
+    "cosyvoice": "DASHSCOPE_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
+
+# Layer B：文档直转 Markdown（source_to_md.py 支持的类型）
+SUPPORTED_SOURCE_TYPES = frozenset({"auto", "pdf", "doc", "excel", "pptx", "web", "markdown", "text"})
 
 
 class PptMasterEnvError(RuntimeError):
@@ -121,11 +144,18 @@ class NarrationOptions:
     """P3.2 旁白参数。
 
     voice 与 rate 直接传给 ``notes_to_audio.py --voice/--rate``；
-    provider 固定为 ``edge``（路由层校验），本层不再重复。
+    provider 指定 TTS 后端（edge/elevenlabs/minimax/qwen/cosyvoice/openai）；
+    voice_id 用于 provider-specific 的语音 ID（如 ElevenLabs 的 voice_id）。
     """
 
+    provider: str = "edge"
     voice: str = "zh-CN-XiaoxiaoNeural"
+    voice_id: str = ""
     rate: str = "+0%"
+
+    def __post_init__(self) -> None:
+        if self.provider not in SUPPORTED_TTS_PROVIDERS:
+            raise ValueError(f"不支持的 TTS provider：{self.provider}")
 
 
 @dataclass
@@ -135,6 +165,16 @@ class NarrationOutcome:
     audio_dir: Path
     manifest: dict
     slide_count: int
+
+
+@dataclass
+class SourceConversionOutcome:
+    """Layer B：一次文档 → Markdown 转换的结果。"""
+
+    markdown_path: Path
+    markdown_text: str
+    source_type: str
+    images_dir: Optional[Path]
 
 
 def _resolve_skill_root(explicit: Optional[Path]) -> Path:
@@ -194,6 +234,7 @@ class PptMasterAdapter:
 
         返回描述性 dict；任何问题抛 PptMasterEnvError。
         ``narration_ready`` 标记 edge-tts 是否可用（不影响 ready 本身）。
+        ``tts_providers`` 标记各 TTS provider 是否可用（API key 是否存在）。
         """
         guard = self.skill_root / "scripts" / _GUARD_MARKER
         converter = self.skill_root / "scripts" / "svg_to_pptx.py"
@@ -222,6 +263,7 @@ class PptMasterAdapter:
             "python": self.python_executable,
             "python_version": f"{version[0]}.{version[1]}",
             "narration_ready": self.check_narration_ready(),
+            "tts_providers": self.check_tts_providers(),
         }
 
     def _interpreter_version(self) -> tuple:
@@ -258,11 +300,24 @@ class PptMasterAdapter:
             return False
         return True
 
+    def check_tts_providers(self) -> dict:
+        """探测各 TTS provider 是否可用。
+
+        edge 总是可用（无需 API key）；其他 provider 检查对应环境变量是否存在。
+        """
+        edge_ready = self.check_narration_ready()
+        providers = {"edge": edge_ready}
+        for provider, env_var in TTS_PROVIDER_API_KEY_ENV.items():
+            providers[provider] = bool(os.environ.get(env_var))
+        return providers
+
     def synthesize_narration(
         self,
         project_dir: Path,
         *,
+        provider: str = "edge",
         voice: str = "zh-CN-XiaoxiaoNeural",
+        voice_id: str = "",
         rate: str = "+0%",
     ) -> NarrationOutcome:
         """调用 ``notes_to_audio.py`` 把 ``notes/NN.md`` 合成为音频。
@@ -270,20 +325,33 @@ class PptMasterAdapter:
         前置条件：服务层已把备注写入 ``<proj>/notes/NN.md``，且至少有一条非空。
         脚本产出 ``<proj>/audio/manifest.json`` 与音频文件；校验 manifest 条目数
         与 ``svg_output/*.svg`` 页数一致，不一致视为失败。
+
+        provider 支持 edge/elevenlabs/minimax/qwen/cosyvoice/openai；
+        非 edge provider 需要对应 API key 环境变量（由路由层校验）。
+        voice_id 用于 provider-specific 的语音 ID（如 ElevenLabs），
+        非空时优先于 voice 参数。
         """
         project_dir = Path(project_dir)
         script = self.skill_root / "scripts" / "notes_to_audio.py"
         if not script.is_file():
             raise PptMasterEnvError(f"技能目录缺少旁白脚本：{script}")
+        if provider not in SUPPORTED_TTS_PROVIDERS:
+            raise PptMasterRunError(f"不支持的 TTS provider：{provider}")
         argv = [
             self.python_executable,
             str(script),
             str(project_dir),
-            "--voice",
-            voice,
-            "--rate",
-            rate,
+            "--provider",
+            provider,
         ]
+        # voice_id 优先于 voice（provider-specific ID）
+        if voice_id:
+            argv.extend(["--voice-id", voice_id])
+        elif voice:
+            argv.extend(["--voice", voice])
+        # rate 参数仅对 edge provider 有效
+        if provider == "edge":
+            argv.extend(["--rate", rate])
         result = self._run_with_timeout(argv, timeout_s=_NARRATION_TIMEOUT_S)
         if result.returncode != 0:
             raise PptMasterRunError(
@@ -305,6 +373,57 @@ class PptMasterAdapter:
                 f"audio 页数（{audio_count}）与 SVG 页数（{svg_count}）不一致"
             )
         return NarrationOutcome(audio_dir=audio_dir, manifest=manifest, slide_count=svg_count)
+
+    # ------------------------------------------------------------------ #
+    # 文档 → Markdown（Layer B）
+    # ------------------------------------------------------------------ #
+    def convert_source_to_markdown(
+        self,
+        source_path: Path,
+        output_dir: Path,
+        *,
+        source_type: str = "auto",
+    ) -> SourceConversionOutcome:
+        """调用 ``source_to_md.py`` 把源文档（PDF/DOCX/PPTX/...）转为 Markdown。
+
+        输出写到 ``<output_dir>/<stem>.md``；提取的图片落在同级
+        ``<output_dir>/<stem>_images/``（若脚本产出）。
+        """
+        source_path = Path(source_path)
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if not source_path.is_file():
+            raise PptMasterRunError(f"源文件不存在：{source_path}")
+        if source_type not in SUPPORTED_SOURCE_TYPES:
+            raise PptMasterRunError(f"不支持的源类型：{source_type}")
+        script = self.skill_root / "scripts" / "source_to_md.py"
+        if not script.is_file():
+            raise PptMasterEnvError(f"技能目录缺少 source_to_md.py：{script}")
+        md_path = output_dir / f"{source_path.stem}.md"
+        argv = [
+            self.python_executable,
+            str(script),
+            str(source_path),
+            "-t", source_type,
+            "-o", str(md_path),
+        ]
+        result = self._run_with_timeout(argv, timeout_s=_NARRATION_TIMEOUT_S)
+        if result.returncode != 0:
+            raise PptMasterRunError(
+                "文档 → Markdown 转换失败。"
+                f"退出码={result.returncode} "
+                f"stdout={result.stdout.strip()} stderr={result.stderr.strip()}"
+            )
+        if not md_path.is_file():
+            raise PptMasterRunError(f"source_to_md.py 未产出 Markdown：{md_path}")
+        markdown_text = md_path.read_text(encoding="utf-8", errors="replace")
+        images_dir = output_dir / f"{source_path.stem}_images"
+        return SourceConversionOutcome(
+            markdown_path=md_path,
+            markdown_text=markdown_text,
+            source_type=source_type,
+            images_dir=images_dir if images_dir.is_dir() else None,
+        )
 
     # ------------------------------------------------------------------ #
     # 质量门禁
@@ -383,6 +502,34 @@ class PptMasterAdapter:
             output_path=output_path,
             postflight_report_path=postflight if postflight.is_file() else None,
             stdout=result.stdout,
+        )
+
+    # ------------------------------------------------------------------ #
+    # P3.4：roundtrip（导入 PPTX → 编辑 SVG → 导出 PPTX）
+    # 实现已拆到 ppt_master_roundtrip.py；这里只保留签名，做参数绑定。
+    # ------------------------------------------------------------------ #
+    def import_pptx_for_roundtrip(
+        self, pptx_path: Path, output_dir: Path
+    ) -> RoundtripImportOutcome:
+        """PPTX → roundtrip 工作区：SVG + 结构 + 页清单。"""
+        return _roundtrip_import(
+            pptx_path=pptx_path,
+            output_dir=output_dir,
+            skill_root=self.skill_root,
+            python_executable=self.python_executable,
+            run_fn=self._run_with_timeout,
+        )
+
+    def export_roundtrip(
+        self, project_dir: Path, output_path: Path
+    ) -> RoundtripExportOutcome:
+        """Roundtrip 工作区 → PPTX：先刷新摘要 + 质量检查 + 导出。"""
+        return _roundtrip_export(
+            project_dir=project_dir,
+            output_path=output_path,
+            skill_root=self.skill_root,
+            python_executable=self.python_executable,
+            run_fn=self._run_with_timeout,
         )
 
     # ------------------------------------------------------------------ #
@@ -514,3 +661,16 @@ def _interpret_quality(report: dict, report_path: Path) -> QualityOutcome:
         report_path=report_path,
         raw=report,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Roundtrip re-exports（放在模块末尾避免循环导入：ppt_master_roundtrip 依赖本
+# 模块的异常/辅助函数，必须等它们先定义完才能 import）。
+# --------------------------------------------------------------------------- #
+from backend.services.ppt_master_roundtrip import (  # noqa: F401, E402
+    MAX_ROUNDTRIP_SLIDES,
+    RoundtripExportOutcome,
+    RoundtripImportOutcome,
+    roundtrip_export as _roundtrip_export,
+    roundtrip_import as _roundtrip_import,
+)

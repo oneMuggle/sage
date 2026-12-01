@@ -44,7 +44,7 @@ class FakeAdapter:
         self.convert_motions: list[MotionOptions | None] = []
         self.convert_narration: list[tuple[object, bool]] = []
         self.apply_calls: list[tuple[Path, list[Path]]] = []
-        self.narration_calls: list[tuple[Path, str, str]] = []
+        self.narration_calls: list[tuple[Path, str, str, str, str]] = []
         self.seen_svgs: list[str] = []
         # 质量门禁时刻 / 转换时刻的 notes 目录快照（用于验证写入时机）
         self.notes_at_quality: dict[str, str] | None = None
@@ -92,12 +92,18 @@ class FakeAdapter:
         return ConversionOutcome(output_path=output_path, postflight_report_path=None, stdout="")
 
     def synthesize_narration(
-        self, project_dir: Path, *, voice: str = "zh-CN-XiaoxiaoNeural", rate: str = "+0%"
+        self,
+        project_dir: Path,
+        *,
+        provider: str = "edge",
+        voice: str = "zh-CN-XiaoxiaoNeural",
+        voice_id: str = "",
+        rate: str = "+0%",
     ) -> NarrationOutcome:
         if self._narration_error is not None:
             raise self._narration_error
         project_dir = Path(project_dir)
-        self.narration_calls.append((project_dir, voice, rate))
+        self.narration_calls.append((project_dir, provider, voice, voice_id, rate))
         svg_count = len(self.seen_svgs)
         return NarrationOutcome(
             audio_dir=project_dir / "audio",
@@ -441,9 +447,28 @@ def test_narration_called_with_correct_voice_rate(tmp_path: Path):
         narration=narration,
     )
     assert len(adapter.narration_calls) == 1
-    _, voice, rate = adapter.narration_calls[0]
+    _, provider, voice, voice_id, rate = adapter.narration_calls[0]
+    assert provider == "edge"
     assert voice == "zh-CN-YunxiNeural"
+    assert voice_id == ""
     assert rate == "+20%"
+
+
+def test_narration_passes_provider_and_voice_id(tmp_path: Path):
+    adapter = FakeAdapter()
+    narration = NarrationOptions(
+        provider="elevenlabs", voice="ignored", voice_id="voice_abc", rate="+0%"
+    )
+    motion = MotionOptions(notes=("p1", "p2"))
+    PresentationService(adapter).render_from_svgs(
+        ["<svg>1</svg>", "<svg>2</svg>"],
+        tmp_path / "deck.pptx",
+        motion=motion,
+        narration=narration,
+    )
+    _, provider, _voice, voice_id, _rate = adapter.narration_calls[0]
+    assert provider == "elevenlabs"
+    assert voice_id == "voice_abc"
 
 
 def test_narration_passes_audio_dir_to_convert(tmp_path: Path):

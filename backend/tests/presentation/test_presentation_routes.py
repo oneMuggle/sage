@@ -46,11 +46,19 @@ class FakeService:
         self._env_error = env_error
         self.render_svgs_calls: list[tuple[list[str], Path, list[Path], object]] = []
         self.render_project_calls: list[tuple[Path, Path, list[Path]]] = []
+        self.convert_document_calls: list[tuple[Path, Path, str]] = []
+        self._convert_document_result: dict | None = None
+        self._convert_document_error: Exception | None = None
 
     def check_environment(self) -> dict:
         if self._env_error is not None:
             raise self._env_error
-        return {"skill_root": "/fake/skill", "python": "/fake/python", "narration_ready": True}
+        return {
+            "skill_root": "/fake/skill",
+            "python": "/fake/python",
+            "narration_ready": True,
+            "tts_providers": {"edge": True, "openai": False},
+        }
 
     def render_from_svgs(
         self, svg_slides, output_path: Path, template_roots=(), motion=None, narration=None
@@ -71,6 +79,21 @@ class FakeService:
             (Path(project_dir), Path(output_path), [Path(r) for r in template_roots])
         )
         return self._result
+
+    def convert_document(
+        self, workspace_path: Path, source_path: Path, *, source_type: str = "auto"
+    ) -> dict:
+        if self._convert_document_error is not None:
+            raise self._convert_document_error
+        self.convert_document_calls.append(
+            (Path(workspace_path), Path(source_path), source_type)
+        )
+        return self._convert_document_result or {
+            "markdown_text": "# Fake Markdown\n\nConverted content.",
+            "markdown_path": "/fake/workspace/_source_md/output.md",
+            "source_type": source_type,
+            "images_dir": None,
+        }
 
 
 class FakeRegistry:
@@ -432,6 +455,12 @@ def test_environment_returns_narration_ready(client):
     assert resp.json()["narration_ready"] is True
 
 
+def test_environment_returns_tts_providers(client):
+    resp = client(FakeService()).get(f"{_PREFIX}/environment")
+    assert resp.status_code == 200
+    assert resp.json()["tts_providers"] == {"edge": True, "openai": False}
+
+
 def test_render_svgs_passes_narration(client, tmp_path: Path):
     service = FakeService(
         result=RenderResult(
@@ -473,7 +502,7 @@ def test_render_svgs_narration_without_notes_is_400(client, tmp_path: Path):
     assert "备注" in resp.json()["detail"]
 
 
-def test_render_svgs_narration_provider_not_edge_is_400(client, tmp_path: Path):
+def test_render_svgs_narration_unknown_provider_is_400(client, tmp_path: Path):
     resp = client(FakeService()).post(
         f"{_PREFIX}/render-svgs",
         json={
@@ -481,11 +510,49 @@ def test_render_svgs_narration_provider_not_edge_is_400(client, tmp_path: Path):
             "filename": "deck.pptx",
             "svg_slides": ["<svg>1</svg>"],
             "motion": {"notes": ["a"]},
-            "narration": {"provider": "openai"},
+            "narration": {"provider": "not-a-provider"},
         },
     )
     assert resp.status_code == 400
     assert "provider" in resp.json()["detail"]
+
+
+def test_render_svgs_narration_missing_api_key_is_400(client, tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/render-svgs",
+        json={
+            "workspace_path": str(tmp_path),
+            "filename": "deck.pptx",
+            "svg_slides": ["<svg>1</svg>"],
+            "motion": {"notes": ["a"]},
+            "narration": {"provider": "openai", "voice_id": "alloy"},
+        },
+    )
+    assert resp.status_code == 400
+    assert "OPENAI_API_KEY" in resp.json()["detail"]
+
+
+def test_render_svgs_narration_with_api_key_is_accepted(
+    client, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    service = FakeService()
+    resp = client(service).post(
+        f"{_PREFIX}/render-svgs",
+        json={
+            "workspace_path": str(tmp_path),
+            "filename": "deck.pptx",
+            "svg_slides": ["<svg>1</svg>"],
+            "motion": {"notes": ["a"]},
+            "narration": {"provider": "openai", "voice_id": "alloy"},
+        },
+    )
+    assert resp.status_code == 200
+    narration = service.render_svgs_calls[0][4]
+    assert narration is not None
+    assert narration.provider == "openai"
+    assert narration.voice_id == "alloy"
 
 
 # --------------------------------------------------------------------------- #
@@ -542,3 +609,217 @@ def test_refresh_templates_env_missing_is_200_unavailable(client):
     body = resp.json()
     assert body["available"] is False
     assert body["count"] == 0
+
+
+# --------------------------------------------------------------------------- #
+# /convert-document (Layer B)
+# --------------------------------------------------------------------------- #
+
+
+def test_convert_document_success(client, tmp_path: Path):
+    """成功上传 → 200 + markdown_text。"""
+    import base64
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fake_service = FakeService()
+    fake_service._convert_document_result = {
+        "markdown_text": "# Test Document\n\nConverted content here.",
+        "markdown_path": str(workspace / "_source_md" / "output.md"),
+        "source_type": "pdf",
+        "images_dir": None,
+    }
+    file_content = b"%PDF-1.4 fake pdf content"
+    file_b64 = base64.b64encode(file_content).decode("ascii")
+
+    resp = client(fake_service).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "filename": "test.pdf",
+            "file_base64": file_b64,
+            "source_type": "pdf",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["markdown_text"] == "# Test Document\n\nConverted content here."
+    assert body["source_type"] == "pdf"
+    assert "markdown_path" in body
+    assert len(fake_service.convert_document_calls) == 1
+
+
+def test_convert_document_unsupported_source_type_is_400(client, tmp_path: Path):
+    """不支持的 source_type → 400。"""
+    import base64
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    file_b64 = base64.b64encode(b"fake content").decode("ascii")
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "filename": "test.xyz",
+            "file_base64": file_b64,
+            "source_type": "unsupported_type",
+        },
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "不支持的源类型" in detail
+    assert "unsupported_type" in detail
+
+
+def test_convert_document_invalid_base64_is_400(client, tmp_path: Path):
+    """非法 base64 → 400。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "filename": "test.pdf",
+            "file_base64": "not-valid-base64!!!",
+            "source_type": "auto",
+        },
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "base64 解码失败" in detail
+
+
+def test_convert_document_missing_workspace_is_400(client, tmp_path: Path):
+    """workspace 不存在 → 400。"""
+    import base64
+
+    workspace = tmp_path / "nonexistent"
+    file_b64 = base64.b64encode(b"fake content").decode("ascii")
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "filename": "test.pdf",
+            "file_base64": file_b64,
+            "source_type": "auto",
+        },
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "does not exist" in detail or "not exist" in detail
+
+
+def test_convert_document_auto_type_success(client, tmp_path: Path):
+    """source_type=auto 时后端自动推断。"""
+    import base64
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fake_service = FakeService()
+    fake_service._convert_document_result = {
+        "markdown_text": "# Auto-detected\n\nContent.",
+        "markdown_path": str(workspace / "_source_md" / "output.md"),
+        "source_type": "auto",
+        "images_dir": None,
+    }
+    file_b64 = base64.b64encode(b"fake docx content").decode("ascii")
+
+    resp = client(fake_service).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "filename": "test.docx",
+            "file_base64": file_b64,
+            "source_type": "auto",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["source_type"] == "auto"
+    assert body["markdown_text"] == "# Auto-detected\n\nContent."
+
+
+def test_convert_document_source_path_success(client, tmp_path: Path):
+    """source_path（工作区内已有文件）→ 200 + markdown_text。"""
+    workspace = tmp_path / "workspace"
+    (workspace / "docs").mkdir(parents=True)
+    (workspace / "docs" / "paper.pdf").write_bytes(b"%PDF-1.4 fake")
+    fake_service = FakeService()
+    fake_service._convert_document_result = {
+        "markdown_text": "# Paper\n\nContent.",
+        "markdown_path": str(workspace / "_source_md" / "paper.md"),
+        "source_type": "pdf",
+        "images_dir": None,
+    }
+
+    resp = client(fake_service).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_path": "docs/paper.pdf",
+            "source_type": "pdf",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["markdown_text"] == "# Paper\n\nContent."
+    assert len(fake_service.convert_document_calls) == 1
+    _, resolved, source_type = fake_service.convert_document_calls[0]
+    assert resolved == (workspace / "docs" / "paper.pdf").resolve()
+    assert source_type == "pdf"
+
+
+def test_convert_document_source_path_escaping_workspace_is_400(client, tmp_path: Path):
+    """source_path 越出 workspace → 400。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (tmp_path / "outside.pdf").write_bytes(b"%PDF-1.4 fake")
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_path": "../outside.pdf",
+            "source_type": "pdf",
+        },
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"]
+
+
+def test_convert_document_source_path_missing_file_is_400(client, tmp_path: Path):
+    """source_path 指向不存在的文件 → 400。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_path": "docs/missing.pdf",
+            "source_type": "pdf",
+        },
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "源文件不存在" in detail
+
+
+def test_convert_document_without_source_is_400(client, tmp_path: Path):
+    """既无 file_base64 也无 source_path → 400。"""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    resp = client(FakeService()).post(
+        f"{_PREFIX}/convert-document",
+        json={
+            "workspace_path": str(workspace),
+            "source_type": "auto",
+        },
+    )
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "需要提供" in detail
