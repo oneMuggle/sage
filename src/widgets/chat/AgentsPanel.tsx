@@ -3,8 +3,8 @@
  * 展示当前编排 run 的所有子智能体任务状态、耗时、token 用量和实时步骤。
  * 复用 SubagentCatalog 的树构建逻辑，但渲染为持久面板（非 Popover）。
  */
-import { useEffect, useState } from 'react';
 import { Network } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
 import { useStore } from '../../shared/lib/store';

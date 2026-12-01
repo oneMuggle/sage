@@ -27,9 +27,9 @@ import { useAgentDirectory } from '../../shared/lib/useAgentDirectory';
 import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 import { ContextMenu } from '../../shared/ui/ContextMenu/ContextMenu';
 
+import { AgentToolGroup, groupToolCallsByAgent } from './AgentToolGroup';
 import { BlockedCard } from './BlockedCard';
 import { CompactBanner } from './CompactBanner';
-import { AgentToolGroup, groupToolCallsByAgent } from './AgentToolGroup';
 import { FactReconBlock } from './FactReconBlock';
 import { MediaPdfPreview } from './MediaPdfPreview';
 import { MessageActionBar } from './MessageActionBar';

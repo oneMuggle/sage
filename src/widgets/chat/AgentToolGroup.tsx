@@ -2,10 +2,11 @@
  * AgentToolGroup — 多智能体并行时，将同一 agent 产生的工具调用分组展示。
  * 可折叠容器，头部显示智能体名称 + 工具调用数。
  */
-import { useState } from 'react';
 import { ChevronDown, ChevronRight, Brain, Search, Code2, BookOpen } from 'lucide-react';
-import type { ComponentType } from 'react';
 import type { LucideProps } from 'lucide-react';
+import { useState } from 'react';
+import type { ComponentType } from 'react';
+
 import type { ToolCall } from '../../shared/lib/store';
 
 const AGENT_LABEL: Record<string, string> = {
