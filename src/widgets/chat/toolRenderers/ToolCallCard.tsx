@@ -130,7 +130,7 @@ export function ToolCallCard({
           <span className="text-text-muted shrink-0">{summary ?? variantSummary}</span>
         )}
         {durationLabel && tc.durationMs != null && (
-          <span className={`shrink-0 text-[11px] tabular-nums ${durationColor(tc.durationMs)}`}>
+          <span className={`shrink-0 text-ui-2xs tabular-nums ${durationColor(tc.durationMs)}`}>
             {durationLabel}
           </span>
         )}
