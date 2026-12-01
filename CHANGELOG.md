@@ -19,6 +19,8 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.90-win7] - 2026-12-01
+
 ### Added
 - feat(release-notes): 用户友好更新日志系统 + 自动生成工作流（win7 同步） (#3421)
 - feat(research-ideation): 学术研究 M1 选题对话后端 + Skill Trigger（win7 同步） (#3420)
@@ -29,6 +31,7 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 - feat(literature): 引用核验 M1 + M3 完整性门禁 + M4 材料护照（win7 同步） (#3392)
 
 ### Fixed
+- fix(changelog): 修正 release-notes 版本号 v 前缀错配（win7 同步） (#3428)
 - fix(research): py38 兼容（typing.Tuple/List/Dict/Optional） (#3398)
 - fix(presentation): 旁白页数校验改用 mp3 文件计数（win7 同步） (#3387)
 
