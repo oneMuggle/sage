@@ -1712,9 +1712,12 @@ def _ideation_repo() -> IdeationSessionRepository:
 
 
 def _ideation_agent():
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
     from backend.research_ideation.agent import ResearchIdeationAgent
 
-    llm = get_llm_client()
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
     repo = _ideation_repo()
     return ResearchIdeationAgent(llm, repo)
 
