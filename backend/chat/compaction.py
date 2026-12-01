@@ -185,17 +185,11 @@ def should_compact(
     return estimate_messages_tokens(messages) >= effective_threshold
 
 
-def build_compaction_prompt(messages: Sequence[MessageLike]) -> str:
-    """构造让 LLM 生成结构化摘要的中文 prompt。
-
-    摘要要求四段式（目标 / 决策 / 关键事实 / 待办），风格与
-    scheduler/evolution.py 的中文摘要 prompt 保持一致（简洁指令 + 原文 + 输出锚点）。
-    """
-    transcript_lines = [
-        f"[{_msg_role(msg)}]: {_msg_content(msg)}" for msg in messages
-    ]
-    transcript = "\n".join(transcript_lines)
-    return f"""请将以下对话历史压缩为一份结构化摘要，作为后续对话的上下文续接。
+#: 固定摘要指令前缀（KV cache 复用关键：此段在所有摘要调用中完全相同，
+#: provider 可缓存该前缀的 KV，只对 transcript 部分重新编码）。
+#: 参考 deepseek-harness compaction-basic/src/summarizer.ts 的
+#: COMPACTION_INSTRUCTION 策略——固定指令 + 对话前缀 → cache hit。
+_COMPACTION_SYSTEM_PREFIX = """请将以下对话历史压缩为一份结构化摘要，作为后续对话的上下文续接。
 
 要求：
 1. 用中文输出，控制在 400 字以内；
@@ -211,9 +205,36 @@ def build_compaction_prompt(messages: Sequence[MessageLike]) -> str:
 3. 只输出摘要本身，不要寒暄、不要重复原文。
 
 对话历史：
-{transcript}
+"""
 
-摘要:"""
+
+def build_compaction_prompt(messages: Sequence[MessageLike]) -> str:
+    """构造让 LLM 生成结构化摘要的 prompt（M2：KV cache 复用优化）。
+
+    Prompt 结构：
+    1. 固定指令前缀（``_COMPACTION_SYSTEM_PREFIX``，所有调用完全相同
+       → provider 可对该前缀做 KV cache 命中）
+    2. 对话 transcript（按 role 分段，每条消息截断至 800 chars 防止
+       prompt 本身超窗口）
+    3. 尾部输出锚点（"摘要:"）
+
+    四段式摘要格式（目标 / 决策 / 关键事实 / 待办）与 scheduler/evolution.py
+    保持一致。
+    """
+    transcript_lines = []
+    for msg in messages:
+        role = _msg_role(msg)
+        content = _msg_content(msg)
+        # 每条消息截断至 800 chars：摘要不需要完整原文，保留头尾即可
+        if len(content) > 800:
+            content = content[:500] + "\n...[truncated]...\n" + content[-200:]
+        transcript_lines.append(f"[{role}]: {content}")
+    transcript = "\n".join(transcript_lines)
+    return (
+        _COMPACTION_SYSTEM_PREFIX
+        + f"{transcript}\n\n"
+        + "摘要:"
+    )
 
 
 def continuation_message(digest: str) -> str:
