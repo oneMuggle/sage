@@ -23,6 +23,7 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.compaction import estimate_messages_tokens
+from backend.chat.tool_pairing import find_balanced_cut
 
 logger = logging.getLogger(__name__)
 
@@ -149,8 +150,9 @@ def truncate_history(
     """按 token 预算截断历史：保留最近、丢弃最旧。
 
     从最新一条向前累积估算 token，超出预算即停；前面的整段丢弃。
-    历史里没有 tool 往返行（见 ``db_rows_to_history``），任意消息边界都是
-    安全切点，无需配对修补。
+    截断后调用 ``find_balanced_cut`` 将切割点向前（更旧方向）回退到
+    tool pairing 平衡位置——保证不拆分 assistant(tool_calls) ↔ tool 配对。
+    干净历史（无 tool 往返）find_balanced_cut 直接返回原切割点，行为等价。
 
     Returns:
         ``(kept, omitted_count)``；全部放得下时 ``omitted_count == 0``。
@@ -170,6 +172,12 @@ def truncate_history(
         used += cost
     kept_reversed.reverse()
     omitted = len(messages) - len(kept_reversed)
+    # 调整切割点到 tool pairing 平衡位置：find_balanced_cut 返回 <= omitted
+    # 的最近平衡点（可能需要多保留几条以凑齐完整的 tool 序列）
+    balanced_cut = find_balanced_cut(list(messages), omitted)
+    if balanced_cut < omitted:
+        kept_reversed = list(messages[balanced_cut:])
+        omitted = balanced_cut
     return kept_reversed, omitted
 
 

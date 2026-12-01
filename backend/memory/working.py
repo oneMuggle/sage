@@ -21,6 +21,7 @@ import time
 from collections import deque
 from typing import Any, Dict, List, Optional
 
+from backend.chat.token_estimator import estimate_tokens as _estimate_tokens
 from backend.data.database import _SQLITE_LOCK
 
 logger = logging.getLogger(__name__)
@@ -37,10 +38,11 @@ def normalize_session_id(session_id: Optional[str]) -> str:
 
 def estimate_tokens(text: str) -> int:
     """
-    估算文本的 Token 数量（中文约 1 字符 = 1 Token，英文约 4 字符 = 1 Token）
+    估算文本的 Token 数量（中文 0.7 tok/字，英文 3.5 字符/tok，校准后）
 
-    模块级函数，供 WorkingMemory 与会话压缩 (backend/chat/compaction.py)
-    共用同一套估算口径，避免多处实现漂移。
+    委托给 ``backend.chat.token_estimator.estimate_tokens``——全系统唯一
+    口径，避免多处实现漂移。需要 ±2% 精度时直接调用 token_estimator
+    并传 ``precise=True``。
 
     Args:
         text: 输入文本
@@ -48,10 +50,7 @@ def estimate_tokens(text: str) -> int:
     Returns:
         估算的 Token 数量
     """
-    # 简单估算：中文按字符计，英文按单词计
-    chinese_chars = sum(1 for c in text if "\u4e00" <= c <= "\u9fff")
-    other_chars = len(text) - chinese_chars
-    return chinese_chars + other_chars // 4
+    return _estimate_tokens(text)
 
 
 class WorkingMemory:

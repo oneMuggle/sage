@@ -19,6 +19,10 @@ from backend.agents.memory_policy import (
     parse_memory_policy,
     resolve_write_agent_id,
 )
+from backend.chat.memory_budget import (
+    MAX_MEMORY_PREVIEW_CHARS,
+    compute_memory_budget_detail,
+)
 from backend.memory import scope as memory_scope
 from backend.memory.episodic import EpisodicMemory
 from backend.memory.semantic import SemanticMemory
@@ -722,6 +726,7 @@ class MemoryManager:
         segment_id: Optional[int] = None,
         agent_id: Optional[str] = None,
         include_private: bool = True,
+        memory_budget_tokens: Optional[int] = None,
     ) -> str:
         """获取上下文用于 Agent（仅文本；需结构化命中用
         :meth:`get_context_with_hits`）。"""
@@ -731,6 +736,7 @@ class MemoryManager:
             segment_id,
             agent_id=agent_id,
             include_private=include_private,
+            memory_budget_tokens=memory_budget_tokens,
         )
         return text
 
@@ -741,6 +747,7 @@ class MemoryManager:
         segment_id: Optional[int] = None,
         agent_id: Optional[str] = None,
         include_private: bool = True,
+        memory_budget_tokens: Optional[int] = None,
     ) -> Tuple[str, List[Dict[str, str]]]:
         """
         获取上下文用于 Agent，同时返回实际注入的结构化记忆命中。
@@ -757,6 +764,8 @@ class MemoryManager:
                 ``None`` → 返回该会话全部段（向后兼容）。
             agent_id: M3 当前专家（私有 ∪ 共享）；None 不限制（历史行为）
             include_private: 策略收窄——False 时仅返回共享行
+            memory_budget_tokens: M5 动态记忆预算（token）。提供时按预算
+                计算各类别条目上限替代硬编码 3；未提供时保持默认行为。
 
         Returns:
             ``(格式化的上下文字符串, 实际注入的结构化记忆命中列表)`` ——
@@ -767,6 +776,21 @@ class MemoryManager:
         # R99: 与 parts 同步收集实际注入的记忆条目（id 缺失的来源合成稳定 id，
         # 前端 memory_used 校验要求每项有字符串 id）。
         hits: List[Dict[str, str]] = []
+
+        # M5: 动态记忆预算 —— 提供 budget 时按剩余窗口分配各类别条目上限,
+        # 未提供时退化为硬编码默认（per_category=3, preview=100 chars）。
+        _NUM_CATEGORIES = 3
+        if memory_budget_tokens is not None and memory_budget_tokens > 0:
+            _budget_detail = compute_memory_budget_detail(
+                context_window=memory_budget_tokens + 16384,
+                system_prompt_tokens=0,
+                history_tokens=0,
+            )
+            per_category_limit = max(1, _budget_detail.max_items // _NUM_CATEGORIES)
+            preview_chars = MAX_MEMORY_PREVIEW_CHARS
+        else:
+            per_category_limit = 3
+            preview_chars = 100
 
         # 用户画像（USER.md 概念）: 持久画像快照置于上下文顶部（best-effort）。
         # 让 legacy SageAgent（经 memory_manager.get_context）与 hex
@@ -817,12 +841,12 @@ class MemoryManager:
             for msg in working_context:
                 role = msg.get("role", "unknown")
                 content = msg.get("content", "")
-                parts.append(f"- [{role}]: {content[:100]}...")
+                parts.append(f"- [{role}]: {content[:preview_chars]}...")
                 hits.append(
                     {
                         "id": f"working-{len(hits)}",
                         "memory_type": "working",
-                        "preview": f"[{role}]: {content[:100]}",
+                        "preview": f"[{role}]: {content[:preview_chars]}",
                     }
                 )
 
@@ -845,7 +869,7 @@ class MemoryManager:
                     {
                         "id": f"summary-{getattr(latest_ready, 'id', len(hits))}",
                         "memory_type": "summary",
-                        "preview": latest_ready.content[:100],
+                        "preview": latest_ready.content[:preview_chars],
                     }
                 )
 
@@ -854,7 +878,7 @@ class MemoryManager:
         try:
             recent_episodic = (
                 self.episodic.get_recent(
-                    limit=3,
+                    limit=per_category_limit,
                     session_id=session_id,
                     agent_id=agent_id,
                     include_private=read_include_private,
@@ -870,7 +894,7 @@ class MemoryManager:
             if recent_episodic:
                 parts.append("\n【相关经历】")
                 for mem in recent_episodic:
-                    summary = mem.get("summary", mem.get("content", ""))[:100]
+                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
                     parts.append(f"- {summary}...")
                     hits.append(
                         {
@@ -889,7 +913,7 @@ class MemoryManager:
         try:
             recent_semantic = (
                 self.semantic.get_recent(
-                    limit=3,
+                    limit=per_category_limit,
                     session_id=session_id,
                     agent_id=agent_id,
                     include_private=read_include_private,
@@ -900,7 +924,7 @@ class MemoryManager:
             if recent_semantic:
                 parts.append("\n【相关知识】")
                 for mem in recent_semantic:
-                    summary = mem.get("summary", mem.get("content", ""))[:100]
+                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
                     parts.append(f"- {summary}...")
                     hits.append(
                         {

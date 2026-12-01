@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.memory.working import estimate_tokens
+from backend.chat.token_estimator import estimate_tokens
 
 #: 预算截断说明（由 context_budget 写入被截断块的尾部）。R2-C 据此在来源明细中标注截断量。
 TRIM_NOTE_FMT = "…[已按上下文预算截断约 {n} tokens]"
