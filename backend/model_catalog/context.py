@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Dict, Optional
 
 from .schemas import ContextLimits
 
@@ -12,7 +12,7 @@ _UNKNOWN_AUTOMATIC_WINDOW = 4096
 #: 当 catalog 没有显式窗口配置时，用这张表替代硬编码 4096，
 #: 避免 128K+ 模型被严重低估。
 #: 数据来源：各 provider 官方文档（2026-11）。
-MODEL_CONTEXT_WINDOWS: dict[str, int] = {
+MODEL_CONTEXT_WINDOWS: Dict[str, int] = {
     # OpenAI
     "gpt-4o": 128_000,
     "gpt-4o-mini": 128_000,
