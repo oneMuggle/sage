@@ -77,6 +77,10 @@ export interface ToolCall {
   name: string;
   args: Record<string, unknown>;
   result?: string;
+  /** M1 (2026-12-01): 前端计时——工具调用耗时毫秒（result 到达时计算） */
+  durationMs?: number;
+  /** M2 (2026-12-01): 产生此工具调用的智能体 ID（多智能体分组渲染用） */
+  agentId?: string;
   metadata?: {
     imageData?: string; // base64 data URL for inline image display
     imageFormat?: string; // 'svg' | 'png'

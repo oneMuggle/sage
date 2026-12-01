@@ -1,4 +1,4 @@
-export { ToolCallCard, inferToolStatus } from './ToolCallCard';
+export { ToolCallCard, inferToolStatus, formatDuration } from './ToolCallCard';
 export type { ToolStatus } from './ToolCallCard';
 export { BashToolRenderer } from './BashToolRenderer';
 export { FileWriteToolRenderer, isFileWriteTool } from './FileWriteToolRenderer';
