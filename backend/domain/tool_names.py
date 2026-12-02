@@ -61,7 +61,9 @@ MEMORY_TOOLS = ("memory_search", "memory_save")
 
 # Round 2 (session_search): 跨会话历史对话原文检索 —— 记忆库存抽取条目，
 # 本工具补原始对话的检索入口（对标 hermes session search）。
-SESSION_SEARCH_TOOLS = ("session_search",)
+# v2 (2026-12): 新增 session_read —— 分页读取单会话消息历史，
+# 与 session_search 互补（召回 → 深入阅读）。
+SESSION_SEARCH_TOOLS = ("session_search", "session_read")
 
 # Office CRUD 七件套（PR-3 补 office_archive — soft-delete，与 office_restore 配对）
 # + 2026-09 Office Parity Batch-1：把 HTTP 端点已验证的 PDF 三类能力

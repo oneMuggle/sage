@@ -112,6 +112,8 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "memory_search": ToolCapability.READ,
     "memory_save": ToolCapability.WRITE,
     "session_search": ToolCapability.READ,
+    # v2 (2026-12): session_read — 分页读取单会话消息历史（READ 级）
+    "session_read": ToolCapability.READ,
     # --- Office 只读面 ---
     "office_list": ToolCapability.READ,
     "office_read": ToolCapability.READ,

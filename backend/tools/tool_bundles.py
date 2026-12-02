@@ -141,6 +141,7 @@ from .schedule_tool import (
 )
 from .search_tools import GlobSearchTool, GrepSearchTool
 from .self_status_tool import SageSelfStatusTool
+from .session_read_tool import SessionReadTool
 from .session_search_tool import SessionSearchTool
 from .skill_save_tool import SkillSaveTool
 from .skill_tool import SkillTool
@@ -194,6 +195,8 @@ def _install_memory(ctx: ToolInstallContext) -> None:
     ctx.registry.register(MemorySearchTool(policy=policy))
     # Round 2 (session_search): 跨会话对话原文检索（READ 级）
     ctx.registry.register(SessionSearchTool(policy=policy))
+    # v2 上下文管理 (2026-12): 分页读取指定会话消息，与 session_search 互补
+    ctx.registry.register(SessionReadTool(policy=policy))
 
 
 def _install_code_exec(ctx: ToolInstallContext) -> None:

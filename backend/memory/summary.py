@@ -299,6 +299,55 @@ def list_summaries_for_session(
     return [_row_to_summary(r) for r in rows]
 
 
+def search_summaries(
+    db: Database,
+    query: str,
+    limit: int = 5,
+    status: str = READY,
+) -> List[SessionSummary]:
+    """跨会话摘要级检索。
+
+    在 ``session_summaries.content`` 上做 LIKE 搜索，按时间倒序返回
+    ``status='ready'`` 的匹配行。默认只返回 READY —— 与
+    :meth:`SessionSummaryStore.get_latest_ready` 同语义，
+    避免 FAILED/PENDING 行污染检索结果。
+
+    对标 deepseek-harness session-projections 的摘要级检索：
+    让 agent 能跨会话搜"上次我们讨论 X 时的结论"，而
+    :mod:`backend.tools.session_search_tool` 的 FTS 检索是消息级。
+    两者互补：摘要级召回"相关会话"，消息级召回"具体对话"。
+
+    Args:
+        db: 数据库实例（同 :class:`SessionSummaryStore` 构造入参）
+        query: 搜索关键词（非空字符串）
+        limit: 返回上限，clamp 到 [1, 20]，默认 5
+        status: 状态过滤，默认只返回 READY
+
+    Returns:
+        匹配行列表，按 ``created_at_ms DESC`` 排序
+    """
+    if not query or not str(query).strip():
+        return []
+    try:
+        limit = max(1, min(int(limit), 20))
+    except (TypeError, ValueError):
+        limit = 5
+    _validate_status(status)
+
+    pattern = f"%{str(query).strip().replace('%', '%%')}%"
+    cursor = db.get_connection().cursor()
+    rows = cursor.execute(
+        """
+        SELECT * FROM session_summaries
+        WHERE status = ? AND content LIKE ?
+        ORDER BY created_at_ms DESC
+        LIMIT ?
+        """,
+        (status, pattern, limit),
+    ).fetchall()
+    return [_row_to_summary(r) for r in rows]
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Generation hook (spec §4.3 step 4)
 # ──────────────────────────────────────────────────────────────────────
@@ -440,4 +489,5 @@ __all__ = [
     "generate_summary",
     "list_summaries_for_session",
     "persist_summary",
+    "search_summaries",
 ]

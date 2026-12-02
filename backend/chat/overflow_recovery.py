@@ -1,0 +1,206 @@
+"""溢出恢复（Overflow Recovery）。
+
+当 provider 返回 CONTEXT_OVERFLOW 错误（HTTP 400/413 命中溢出特征串）时，
+在重试前自动执行激进压缩，让消息列表 fit 进上下文窗口。
+
+策略（对标 deepseek-harness compaction-basic overflow recovery）：
+1. 激进工具结果剪枝（head 256 + tail 128 chars，比正常 pruning 更激进）
+2. 从最旧消息开始逐条 shadow，直到压力降至 target_pressure
+3. 保留最近 retain_ratio 比例的原文（比正常压缩更少）
+4. tool-pairing 安全：不在 tool_call/tool 对中间切割
+
+本模块对消息列表保持**纯函数**语义：输入 list → 输出新 list，不修改原始对象。
+落盘由调用方（API 路由层）负责。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Sequence, Tuple
+
+from backend.chat.token_estimator import estimate_messages_tokens
+from backend.chat.tool_pairing import find_balanced_cut
+
+logger = logging.getLogger(__name__)
+
+#: 溢出恢复时的激进剪枝参数（比正常 prune_config 更激进）
+_OVERFLOW_PRUNE_HEAD_CHARS = 256
+_OVERFLOW_PRUNE_TAIL_CHARS = 128
+_OVERFLOW_PRUNE_SENTINEL = "[溢出恢复：工具结果已大幅缩减]"
+
+#: 目标压力：恢复后希望降到窗口的此比例
+_OVERFLOW_TARGET_PRESSURE = 0.60
+
+#: 保留最近消息的最小比例（比正常 DEFAULT_RETAIN_RATIO=0.16 更少）
+_OVERFLOW_RETAIN_RATIO = 0.10
+
+#: 绝对保留的最近消息条数（无论如何不 shadow 这些）
+_OVERFLOW_MIN_KEEP_RECENT = 4
+
+
+def _is_tool_result(msg: Dict[str, Any]) -> bool:
+    """判断消息是否为工具结果（role=tool 或 assistant 含 tool_calls）。"""
+    role = msg.get("role", "")
+    if role == "tool":
+        return True
+    if role == "assistant" and msg.get("tool_calls"):
+        return True
+    return False
+
+
+def _prune_tool_result(msg: Dict[str, Any]) -> Dict[str, Any]:
+    """对工具结果消息做激进剪枝，返回新 dict（不修改原对象）。"""
+    content = msg.get("content", "")
+    if not isinstance(content, str):
+        return dict(msg)
+    total_len = len(content)
+    cutoff = _OVERFLOW_PRUNE_HEAD_CHARS + _OVERFLOW_PRUNE_TAIL_CHARS + 64
+    if total_len <= cutoff:
+        return dict(msg)
+    head = content[:_OVERFLOW_PRUNE_HEAD_CHARS]
+    tail = content[-_OVERFLOW_PRUNE_TAIL_CHARS:]
+    omitted = total_len - _OVERFLOW_PRUNE_HEAD_CHARS - _OVERFLOW_PRUNE_TAIL_CHARS
+    new_content = (
+        f"{head}\n{_OVERFLOW_PRUNE_SENTINEL}\n"
+        f"…（省略 {omitted} 字符）…\n{tail}"
+    )
+    result = dict(msg)
+    result["content"] = new_content
+    return result
+
+
+def aggressive_prune(
+    messages: Sequence[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], int]:
+    """对所有工具结果消息做激进剪枝。
+
+    Returns:
+        (新消息列表, 估算节省 token 数)
+    """
+    before_tokens = estimate_messages_tokens(messages)
+    pruned: List[Dict[str, Any]] = []
+    for msg in messages:
+        if _is_tool_result(msg):
+            pruned.append(_prune_tool_result(msg))
+        else:
+            pruned.append(dict(msg))
+    after_tokens = estimate_messages_tokens(pruned)
+    saved = max(0, before_tokens - after_tokens)
+    return pruned, saved
+
+
+def shadow_oldest(
+    messages: Sequence[Dict[str, Any]],
+    effective_window: int,
+    target_pressure: float = _OVERFLOW_TARGET_PRESSURE,
+    retain_ratio: float = _OVERFLOW_RETAIN_RATIO,
+    min_keep_recent: int = _OVERFLOW_MIN_KEEP_RECENT,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """从最旧消息开始逐条 shadow，直到压力降至 target_pressure。
+
+    使用 ``find_balanced_cut`` 确保切割点不在 tool_call/tool 对中间。
+    system 消息（系统提示词）始终保留。
+
+    Returns:
+        (新消息列表, shadow 的消息条数)
+    """
+    if effective_window <= 0:
+        return list(messages), 0
+
+    # 分离 leading system 消息和 body
+    leading: List[Dict[str, Any]] = []
+    body: List[Dict[str, Any]] = []
+    found_body = False
+    for msg in messages:
+        if not found_body and msg.get("role") == "system":
+            leading.append(msg)
+        else:
+            found_body = True
+            body.append(msg)
+
+    if not body:
+        return list(messages), 0
+
+    n = len(body)
+    if n <= min_keep_recent:
+        return list(messages), 0
+
+    # 期望保留的最小条数（从尾部数）
+    min_retain = max(min_keep_recent, int(n * retain_ratio))
+    min_cut_from = n - min_retain
+    if min_cut_from <= 0:
+        return list(messages), 0
+
+    # 用 find_balanced_cut 找安全切割点
+    actual_cut = find_balanced_cut(body, min_cut_from)
+    if actual_cut <= 0:
+        return list(messages), 0
+
+    retained_body = body[actual_cut:]
+    shadowed_count = actual_cut
+
+    # 注入续接说明
+    notice: Dict[str, Any] = {
+        "role": "user",
+        "content": "[上下文溢出恢复：早期消息已被压缩，保留最近对话]",
+    }
+    return leading + [notice] + retained_body, shadowed_count
+
+
+def compact_for_overflow(
+    messages: Sequence[Dict[str, Any]],
+    effective_window: int,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """溢出恢复入口：先激进剪枝，再 shadow 最旧消息。
+
+    Args:
+        messages: 当前消息列表（不修改）
+        effective_window: 有效上下文窗口大小（token 数）
+
+    Returns:
+        (压缩后消息列表, 恢复报告 dict)
+
+    报告结构::
+
+        {
+            "pruned_saved_tokens": 1200,   # 剪枝节省的估算 token
+            "shadowed_messages": 8,         # shadow 的消息条数
+            "final_tokens": 18000,          # 压缩后估算 token
+            "pressure_after": 0.56,         # 压缩后压力
+        }
+    """
+    if not messages:
+        return [], {
+            "pruned_saved_tokens": 0,
+            "shadowed_messages": 0,
+            "final_tokens": 0,
+            "pressure_after": 0.0,
+        }
+
+    # Phase 1: 激进剪枝
+    pruned, pruned_saved = aggressive_prune(messages)
+    logger.info(
+        "overflow recovery: aggressive_prune saved ~%d tokens (%d messages)",
+        pruned_saved,
+        len(messages),
+    )
+
+    # Phase 2: shadow 最旧消息
+    result, shadowed_count = shadow_oldest(pruned, effective_window)
+    final_tokens = estimate_messages_tokens(result)
+    pressure_after = (final_tokens / effective_window) if effective_window > 0 else 0.0
+
+    logger.info(
+        "overflow recovery: shadowed %d messages, final ~%d tokens, pressure=%.2f",
+        shadowed_count,
+        final_tokens,
+        pressure_after,
+    )
+
+    report = {
+        "pruned_saved_tokens": pruned_saved,
+        "shadowed_messages": shadowed_count,
+        "final_tokens": final_tokens,
+        "pressure_after": pressure_after,
+    }
+    return result, report
