@@ -1,4 +1,8 @@
-"""pending 通知端点包含 goal_notifications 键的回归测试。"""
+"""pending 通知端点包含 goal_notifications 键的回归测试（TEC M0.8）。
+
+goal 终态通知已从进程内 deque 迁入持久化 ``notification_outbox``：
+拉取不再自动消费，消费方需调 ``POST /scheduled/notifications/ack`` 回执。
+"""
 
 from unittest.mock import MagicMock
 
@@ -8,10 +12,7 @@ from fastapi.testclient import TestClient
 import backend.services.scheduler as scheduler_mod
 from backend.domain.autonomous_goals import Goal, GoalStatus
 from backend.main import app
-from backend.services.goal_notifications import (
-    get_goal_notification_queue,
-    reset_goal_notification_queue,
-)
+from backend.services import notification_outbox
 from backend.services.scheduler import SchedulerService
 
 
@@ -32,14 +33,6 @@ def scheduler(monkeypatch, tmp_path):
     return svc
 
 
-@pytest.fixture(autouse=True)
-def _clean_queue():
-    """每个用例前后清空进程级目标通知单例，避免用例间串味。"""
-    reset_goal_notification_queue()
-    yield
-    reset_goal_notification_queue()
-
-
 def test_pending_notifications_includes_goal_key():
     client = TestClient(app)
     resp = client.get("/api/v1/scheduled/notifications/pending")
@@ -47,15 +40,15 @@ def test_pending_notifications_includes_goal_key():
     body = resp.json()
     assert "goal_notifications" in body
     assert isinstance(body["goal_notifications"], list)
-    # 既有三键语义不变
+    # 既有键语义不变
     assert "scheduled_tasks" in body
     assert "todo_reminders" in body
     assert "background_tasks" in body
 
 
-def test_pending_notifications_drains_goal_notifications():
-    """队列里的目标终态通知经端点排空并原样返回。"""
-    get_goal_notification_queue().push(
+def test_pending_notifications_returns_goal_outbox_items():
+    """outbox 里的 goal 终态通知经端点以 goal_notifications 键返回。"""
+    notification_outbox.push_goal_notification(
         Goal(id="g-route-1", name="路由目标", description="", status=GoalStatus.COMPLETED)
     )
 
@@ -66,7 +59,36 @@ def test_pending_notifications_drains_goal_notifications():
     assert len(items) == 1
     assert items[0]["goal_id"] == "g-route-1"
     assert items[0]["status"] == "succeeded"
+    assert items[0]["outbox_id"]
 
-    # 端点是排空语义：第二次拉取为空
-    resp2 = client.get("/api/v1/scheduled/notifications/pending")
-    assert resp2.json()["goal_notifications"] == []
+
+def test_ack_marks_goal_notification_delivered():
+    """拉取不消费：未回执时重复返回；回执后不再出现。"""
+    notification_outbox.push_goal_notification(
+        Goal(id="g-route-2", name="待回执目标", description="", status=GoalStatus.FAILED)
+    )
+
+    client = TestClient(app)
+    first = client.get("/api/v1/scheduled/notifications/pending").json()
+    outbox_id = first["goal_notifications"][0]["outbox_id"]
+
+    # 未回执 → 再次拉取仍在（at-least-once）
+    again = client.get("/api/v1/scheduled/notifications/pending").json()
+    assert any(it["outbox_id"] == outbox_id for it in again["goal_notifications"])
+
+    ack = client.post(
+        "/api/v1/scheduled/notifications/ack",
+        json={"outbox_ids": [outbox_id]},
+    )
+    assert ack.status_code == 200
+    assert ack.json()["acknowledged"] == 1
+
+    after = client.get("/api/v1/scheduled/notifications/pending").json()
+    assert after["goal_notifications"] == []
+
+
+def test_ack_empty_is_ok():
+    client = TestClient(app)
+    resp = client.post("/api/v1/scheduled/notifications/ack", json={"outbox_ids": []})
+    assert resp.status_code == 200
+    assert resp.json()["acknowledged"] == 0

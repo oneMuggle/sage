@@ -58,6 +58,12 @@ class UpdateTaskIn(BaseModel):
         extra = "forbid"
 
 
+class AckNotificationsIn(BaseModel):
+    """通知回执：把已展示的 outbox 条目标记为已投递。"""
+
+    outbox_ids: List[str] = Field(default_factory=list)
+
+
 class TaskOut(BaseModel):
     id: str
     name: str
@@ -275,13 +281,10 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
     def drain_pending_notifications(
         svc: SchedulerService = Depends(service_dep),
     ) -> Dict[str, Any]:
-        # 局部导入:todo_reminder / background_notifications 依赖工具层,
+        # 局部导入:todo_reminder / notification_outbox 依赖工具层,
         # 避免模块加载顺序耦合。
         from backend.scheduler.todo_reminder import get_todo_reminder_scheduler
-        from backend.services.background_notifications import (
-            get_background_notification_queue,
-        )
-        from backend.services.goal_notifications import get_goal_notification_queue
+        from backend.services.notification_outbox import drain_outbox
         from backend.services.orch_run_notifications import (
             get_orch_run_notification_queue,
         )
@@ -295,17 +298,34 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             if reminder_scheduler is not None
             else []
         )
+        # TEC M0.8：goal / background / evolution 通知已迁入持久化 outbox。
+        # 拉取 ≠ 消费 —— Electron 显示后回执 ack 才写 delivered_at，
+        # 后端重启不会吞掉未展示的通知（at-least-once）。
+        outbox_items = drain_outbox()
+        goal_items = [item for item in outbox_items if item.get("kind") == "goal"]
+        background_items = [item for item in outbox_items if item.get("kind") != "goal"]
         return {
             "scheduled_tasks": svc.drain_pending_notifications(),
             "todo_reminders": todo_items,
-            # 2026-11-06 Phase 1: 后台 Bash 任务完成通知
-            "background_tasks": get_background_notification_queue().drain(),
-            # 2026-11-09: 闲时目标终态通知（独立队列，不混入 background_tasks）
-            "goal_notifications": get_goal_notification_queue().drain(),
+            # 后台 Bash 任务 + 手动进化任务终态（kind: background_task / evolution_task）
+            "background_tasks": background_items,
+            # 闲时目标终态（kind: goal）
+            "goal_notifications": goal_items,
             # 2026-11-14 M1: 项目健康告警（逾期 / 阻塞）
             "project_health": get_project_health_notification_queue().drain(),
             # 2026-11-23 M4.3a: 编排 run 终态 / 等待审批通知
             "orch_runs": get_orch_run_notification_queue().drain(),
         }
+
+    @router.post("/scheduled/notifications/ack")
+    def ack_notifications(payload: AckNotificationsIn) -> Dict[str, Any]:
+        """回执：标记已展示的通知（写 ``delivered_at``）。
+
+        outbox 语义是 at-least-once：不 ack 的通知会在下次轮询时重投，
+        所以消费方拉取后必须回执（即便某条因无标题而跳过展示）。
+        """
+        from backend.services.notification_outbox import mark_delivered
+
+        return {"acknowledged": mark_delivered(payload.outbox_ids)}
 
     return router

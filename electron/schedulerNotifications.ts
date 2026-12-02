@@ -2,10 +2,12 @@
 //
 // 后台任务完成通知轮询器（2026-11-05）。
 //
-// 后端把"定时任务触发/失败"、"待办提醒"、"后台任务完成"与"闲时目标终态"累积在四个内存队列里；
-// GET /api/v1/scheduled/notifications/pending 原子排空它们。
-// 本模块在主进程每 15s 拉一次，转成 OS 通知——不依赖 renderer 是否
-// 在运行，因此最小化/关闭到托盘后仍能收到提醒。
+// 后端把"定时任务触发/失败"、"待办提醒"、"后台任务完成"与"闲时目标终态"累积在持久化
+// ``notification_outbox`` 表里；GET /api/v1/scheduled/notifications/pending 返回未投递
+// 通知（不删除），Electron 展示后 POST /scheduled/notifications/ack 回执，后端据此写
+// ``delivered_at``。语义是 at-least-once：Electron 必须回执每一条收到的条目，
+// 否则后端会反复重投。本模块在主进程每 4s 拉一次，转成 OS 通知——不依赖 renderer
+// 是否在运行，因此最小化/关闭到托盘后仍能收到提醒。
 //
 // 抽成独立模块便于单测：所有外部依赖（fetch/通知/偏好）由调用方注入。
 
@@ -21,6 +23,12 @@ export interface PendingNotificationItem {
   /** 2026-11-23 M4.3a: 编排深链锚点（点击通知跳到对应 run / task） */
   run_id?: string;
   task_id?: string;
+  /**
+   * TEC M0.8: outbox 行 ID（后端回执用）。
+   * 每条从 outbox 拉到的条目都带此字段；Electron 展示后连同它一起 POST 回执，
+   * 后端据此写 ``delivered_at``。缺失（如来自旧版 deque）= 不回执。
+   */
+  outbox_id?: string;
 }
 
 export interface PendingNotificationsPayload {
@@ -43,6 +51,11 @@ export interface SchedulerNotificationPollerDeps {
   notify: (item: PendingNotificationItem) => void;
   /** 2026-11-06 Phase 3: 每条通知额外投递（Webhook / Slack），可选。 */
   deliver?: (item: PendingNotificationItem) => void;
+  /**
+   * TEC M0.8: 回执 outbox 条目。
+   * 轮询结束后一次性 POST 本次拉到的所有 outbox_id。回执失败只记日志，不中断轮询。
+   */
+  ack?: (outboxIds: string[]) => Promise<void> | void;
   intervalMs?: number;
   log?: (event: string, details?: Record<string, unknown>) => void;
 }
@@ -65,6 +78,38 @@ export function collectNotificationItems(
 }
 
 /**
+ * 汇总六路队列里所有 outbox_id（不去重）。
+ *
+ * 与 ``collectNotificationItems`` 的区别：这里**不过滤无标题条目**。
+ * 后端 at-least-once 语义要求回执每一条拉到的条目，否则无标题但已写 outbox
+ * 的条目会被反复重投。
+ */
+export function collectOutboxIds(
+  payload: PendingNotificationsPayload | null | undefined,
+): string[] {
+  if (!payload) return [];
+  const ids: string[] = [];
+  const lists: Array<PendingNotificationItem[] | undefined> = [
+    payload.scheduled_tasks,
+    payload.todo_reminders,
+    payload.background_tasks,
+    payload.goal_notifications,
+    payload.project_health,
+    payload.orch_runs,
+  ];
+  for (const list of lists) {
+    if (!list) continue;
+    for (const item of list) {
+      const id = item.outbox_id;
+      if (typeof id === 'string' && id.length > 0) {
+        ids.push(id);
+      }
+    }
+  }
+  return ids;
+}
+
+/**
  * 启动轮询器；返回停止函数。
  *
  * - `isEnabled()` 为 false 时跳过整轮（连请求都不发）。
@@ -82,10 +127,24 @@ export function startSchedulerNotificationPoller(
     busy = true;
     try {
       const payload = await deps.fetchPending();
-      for (const item of collectNotificationItems(payload)) {
+      const items = collectNotificationItems(payload);
+      for (const item of items) {
         deps.notify(item);
         // fire-and-forget 外发；deliver 内部自行隔离异常
         deps.deliver?.(item);
+      }
+      // TEC M0.8: 回执本次拉到的所有 outbox 条目 —— 不回执会被反复重投。
+      // 即使因无标题被过滤，也要回执；回执失败只记日志，不抛。
+      const outboxIds = collectOutboxIds(payload);
+      if (outboxIds.length > 0 && deps.ack) {
+        try {
+          await deps.ack(outboxIds);
+        } catch (ackErr) {
+          deps.log?.('scheduler-notifications: ack failed', {
+            error: String(ackErr),
+            count: outboxIds.length,
+          });
+        }
       }
     } catch (err) {
       deps.log?.('scheduler-notifications: poll failed', { error: String(err) });

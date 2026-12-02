@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   collectNotificationItems,
+  collectOutboxIds,
   startSchedulerNotificationPoller,
   type PendingNotificationsPayload,
 } from '../schedulerNotifications';
@@ -155,6 +156,144 @@ describe('startSchedulerNotificationPoller', () => {
     expect(fetchPending).toHaveBeenCalledTimes(1);
     resolvePending({});
     await vi.advanceTimersByTimeAsync(0);
+    stop();
+  });
+});
+
+describe('collectOutboxIds', () => {
+  it('汇总六路队列里所有 outbox_id（不去重，保留无标题条目）', () => {
+    const payload: PendingNotificationsPayload = {
+      scheduled_tasks: [{ outbox_id: 'notif_scheduled_s1' }],
+      todo_reminders: [{ outbox_id: 'notif_todo_t1' }],
+      background_tasks: [
+        { title: '✅ 后台完成', outbox_id: 'notif_bg_b1' },
+        { body: 'no title — 也要回执', outbox_id: 'notif_bg_b2' },
+      ],
+      goal_notifications: [{ outbox_id: 'notif_goal_g1' }],
+      project_health: [{ outbox_id: 'notif_health_h1' }],
+      orch_runs: [{ outbox_id: 'notif_orch_o1' }],
+    };
+    expect(collectOutboxIds(payload)).toEqual([
+      'notif_scheduled_s1',
+      'notif_todo_t1',
+      'notif_bg_b1',
+      'notif_bg_b2',
+      'notif_goal_g1',
+      'notif_health_h1',
+      'notif_orch_o1',
+    ]);
+  });
+
+  it('跳过没有 outbox_id 或 outbox_id 为空字符串的条目', () => {
+    const payload: PendingNotificationsPayload = {
+      scheduled_tasks: [{ title: 'A' }, { outbox_id: '' }, { outbox_id: 'notif_ok' }],
+    };
+    expect(collectOutboxIds(payload)).toEqual(['notif_ok']);
+  });
+
+  it('容忍空 / null / undefined 载荷与缺失队列', () => {
+    expect(collectOutboxIds(null)).toEqual([]);
+    expect(collectOutboxIds(undefined)).toEqual([]);
+    expect(collectOutboxIds({})).toEqual([]);
+    expect(collectOutboxIds({ scheduled_tasks: [] })).toEqual([]);
+  });
+});
+
+describe('startSchedulerNotificationPoller ack 流程', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('拉取后把所有 outbox_id 一次性回执', async () => {
+    const fetchPending = vi.fn().mockResolvedValue({
+      goal_notifications: [{ title: '✅ 完成', outbox_id: 'notif_goal_g1' }],
+      background_tasks: [
+        { title: '✅ 完成', outbox_id: 'notif_bg_b1' },
+        { body: 'no title 也要回执', outbox_id: 'notif_bg_b2' },
+      ],
+    });
+    const ack = vi.fn().mockResolvedValue(undefined);
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      notify: vi.fn(),
+      ack,
+      intervalMs: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledWith(['notif_bg_b1', 'notif_bg_b2', 'notif_goal_g1']);
+    stop();
+  });
+
+  it('没有 outbox_id 时不触发 ack 调用', async () => {
+    const fetchPending = vi.fn().mockResolvedValue({
+      scheduled_tasks: [{ title: 'A' }], // 无 outbox_id
+    });
+    const ack = vi.fn();
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      notify: vi.fn(),
+      ack,
+      intervalMs: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ack).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('ack 失败只记日志，不阻断后续轮询', async () => {
+    const fetchPending = vi
+      .fn()
+      .mockResolvedValueOnce({
+        goal_notifications: [{ outbox_id: 'notif_g1' }],
+      })
+      .mockResolvedValueOnce({
+        todo_reminders: [{ title: '恢复' }],
+      });
+    const ack = vi.fn().mockRejectedValueOnce(new Error('network down'));
+    const log = vi.fn();
+    const notify = vi.fn();
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      notify,
+      ack,
+      log,
+      intervalMs: 1000,
+    });
+    // 第一轮：fetch OK + ack fail → 记日志 + notify 不触发（payload 里无 title）
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(log).toHaveBeenCalledWith(
+      'scheduler-notifications: ack failed',
+      expect.objectContaining({ count: 1 }),
+    );
+    // 第二轮：fetch 再次正常（busy flag 已释放）
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: '恢复' }));
+    stop();
+  });
+
+  it('不传 ack 时不抛异常（可选依赖）', async () => {
+    const fetchPending = vi.fn().mockResolvedValue({
+      goal_notifications: [{ outbox_id: 'notif_g1' }],
+    });
+    const log = vi.fn();
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      notify: vi.fn(),
+      // 故意不传 ack
+      log,
+      intervalMs: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    // 没有 ack 时不应走 ack 分支，也不记 ack failed
+    expect(log).not.toHaveBeenCalled();
     stop();
   });
 });
