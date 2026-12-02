@@ -87,4 +87,39 @@ describe('PlanningTimeline', () => {
     expect(timeline).toHaveTextContent('规划失败');
     expect(timeline).not.toHaveTextContent('规划完成');
   });
+
+  it('总耗时显示：各阶段 elapsed_ms 累加，单位 s 保留一位小数', () => {
+    const store = useChatStreamStore.getState();
+    store.startStream('s1', 'm1');
+    store.setPlanProgress('s1', {
+      stage: 'complexity_classify',
+      status: 'done',
+      kind: 'message',
+      text: 'medium',
+      elapsed_ms: 1230,
+    });
+    store.setPlanProgress('s1', {
+      stage: 'scout',
+      status: 'done',
+      kind: 'message',
+      text: 'facts',
+      elapsed_ms: 3470,
+    });
+    render(<PlanningTimeline sessionId="s1" messageId="m1" />);
+    const total = screen.getByTestId('planning-timeline-total-elapsed');
+    expect(total).toHaveTextContent('4.7s');
+  });
+
+  it('总耗时为 0 时不渲染 total-elapsed span', () => {
+    const store = useChatStreamStore.getState();
+    store.startStream('s1', 'm1');
+    store.setPlanProgress('s1', {
+      stage: 'complexity_classify',
+      status: 'progress',
+      kind: 'thinking',
+      text: 'working',
+    });
+    render(<PlanningTimeline sessionId="s1" messageId="m1" />);
+    expect(screen.queryByTestId('planning-timeline-total-elapsed')).not.toBeInTheDocument();
+  });
 });
