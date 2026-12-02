@@ -42,6 +42,9 @@ from backend.data.migrations.v22_rule_extraction_metadata import (
 from backend.data.migrations.v23_presentation_templates import (
     _v23_presentation_templates,
 )
+from backend.data.migrations.v24_task_claim_columns_and_outbox import (
+    _v24_task_claim_columns_and_outbox,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -605,6 +608,9 @@ register_migration(20, "usage_events_run_id", _v20_usage_events_run_id)
 register_migration(21, "orch_tasks_composite_pk", _v21_orch_tasks_composite_pk)
 register_migration(22, "rule_extraction_metadata", _v22_rule_extraction_metadata)
 register_migration(23, "presentation_templates", _v23_presentation_templates)
+register_migration(
+    24, "task_claim_columns_and_outbox", _v24_task_claim_columns_and_outbox
+)
 
 
 def ensure_version_table(conn: Any) -> None:

@@ -52,12 +52,23 @@ class FakeStore:
 
 
 @pytest.fixture()
-def fresh_queue(monkeypatch):
-    from backend.services import background_notifications as bn
+def fresh_queue():
+    """outbox 版 ``drain()`` 适配器（保留原 deque 的破坏性排空语义）。"""
 
-    queue = bn.BackgroundNotificationQueue()
-    monkeypatch.setattr(bn, "_global_queue", queue)
-    return queue
+    class _OutboxDrainer:
+        def drain(self):
+            from backend.services import notification_outbox
+
+            items = [
+                it
+                for it in notification_outbox.drain_outbox()
+                if it.get("kind") == "background_task"
+            ]
+            if items:
+                notification_outbox.mark_delivered([it["outbox_id"] for it in items])
+            return items
+
+    return _OutboxDrainer()
 
 
 def _spawn_live(seconds: int = 60):

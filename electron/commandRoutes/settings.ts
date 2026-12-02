@@ -209,6 +209,13 @@ export const settingsRoutes: Record<string, CommandRoute> = {
     method: 'GET',
     path: () => '/api/v1/scheduled/notifications/pending',
   },
+  // TEC M0.8: 主进程通知轮询器回执 outbox 条目 —— 后端据此写 delivered_at。
+  // 不回执会被反复重投（at-least-once）。
+  scheduled_ack_notifications: {
+    method: 'POST',
+    path: () => '/api/v1/scheduled/notifications/ack',
+    body: (a) => ({ outbox_ids: a.outbox_ids }),
+  },
   // 2026-11-06 Phase 3: 后台 shell 列表（ProgressSection 后台任务区块）
   shell_list: {
     method: 'GET',

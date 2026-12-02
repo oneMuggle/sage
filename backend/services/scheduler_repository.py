@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional
 
 from backend.data.database import _SQLITE_LOCK, Database
@@ -137,3 +138,80 @@ class ScheduledTaskRepository:
                 "migrated_at=excluded.migrated_at, imported=excluded.imported",
                 (source, now_ms, imported),
             )
+
+    # ─── 认领层（TEC M0.4）──────────────────────────────────────────────
+    # 与 autonomous_goals 同构：SQL 级 CAS 单飞认领（claim_running 0→1）。
+    # 进程内的 ``SchedulerService._running`` 只能防本进程重入；SQL 认领
+    # 额外覆盖"多实例 / 上次进程崩溃后认领残留"场景。
+
+    def try_claim(self, task_id: str, lease_seconds: int = 900) -> bool:
+        """SQL 级单飞认领（CAS: claim_running 0→1）。
+
+        返回 True 表示认领成功；False 表示已被其他 worker 持有或任务不存在。
+        """
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=lease_seconds)
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET claim_running = 1, claimed_at = ?, lease_expires_at = ?
+                WHERE id = ? AND claim_running = 0
+                """,
+                (now.isoformat(), expires.isoformat(), task_id),
+            )
+            return cursor.rowcount > 0
+
+    def release_claim(self, task_id: str) -> None:
+        """释放认领（触发结束或失败时调用）。"""
+        with self._transaction() as conn:
+            conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET claim_running = 0, claimed_at = NULL, lease_expires_at = NULL
+                WHERE id = ?
+                """,
+                (task_id,),
+            )
+
+    def heartbeat_lease(self, task_id: str, lease_seconds: int = 900) -> None:
+        """续约 lease。"""
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=lease_seconds)
+        with self._transaction() as conn:
+            conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET lease_expires_at = ?
+                WHERE id = ? AND claim_running = 1
+                """,
+                (expires.isoformat(), task_id),
+            )
+
+    def find_expired_claims(self) -> List[str]:
+        """返回 lease 过期的已认领任务 ID（崩溃恢复扫描用）。"""
+        now = datetime.now(timezone.utc).isoformat()
+        with _SQLITE_LOCK:
+            rows = self.db.get_connection().execute(
+                """
+                SELECT id FROM scheduled_tasks
+                WHERE claim_running = 1
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at < ?
+                """,
+                (now,),
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def reset_claim(self, task_id: str) -> bool:
+        """崩溃恢复：释放过期认领（不改任务本身的状态字段）。"""
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET claim_running = 0, claimed_at = NULL, lease_expires_at = NULL
+                WHERE id = ? AND claim_running = 1
+                """,
+                (task_id,),
+            )
+            return cursor.rowcount > 0

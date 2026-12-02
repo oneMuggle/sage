@@ -55,11 +55,9 @@ def _notify_manual_finish(name: str, trigger: str, state: str, summary: str) -> 
     if trigger != "manual":
         return
     try:
-        from backend.services.background_notifications import (
-            get_background_notification_queue,
-        )
+        from backend.services.notification_outbox import push_evolution_notification
 
-        get_background_notification_queue().push_evolution(
+        push_evolution_notification(
             name=name,
             label=EVOLUTION_TASK_LABELS.get(name, name),
             status=state,

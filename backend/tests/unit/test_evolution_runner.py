@@ -12,7 +12,7 @@ from backend.scheduler.evolution_run_registry import (
     get_evolution_run_registry,
 )
 from backend.scheduler.evolution_runner import run_evolution_task
-from backend.services.background_notifications import get_background_notification_queue
+from backend.services import notification_outbox
 
 pytestmark = pytest.mark.unit
 
@@ -49,10 +49,8 @@ class _FakeTask:
 @pytest.fixture(autouse=True)
 def _reset_state():
     get_evolution_run_registry().reset()
-    get_background_notification_queue().drain()
     yield
     get_evolution_run_registry().reset()
-    get_background_notification_queue().drain()
 
 
 def test_manual_success_registers_state_and_notifies() -> None:
@@ -65,7 +63,7 @@ def test_manual_success_registers_state_and_notifies() -> None:
     assert snap["state"] == STATE_SUCCEEDED
     assert snap["result"] == {"deduped": 2, "merged": 1}
 
-    items = get_background_notification_queue().drain()
+    items = notification_outbox.drain_outbox()
     assert len(items) == 1
     assert items[0]["kind"] == "evolution_task"
     assert items[0]["title"] == "✅ 记忆整理完成"
@@ -76,7 +74,7 @@ def test_manual_success_registers_state_and_notifies() -> None:
 def test_cron_success_does_not_notify() -> None:
     run_evolution_task("memory_reflection", _FakeTask({"total": 1}), trigger="scheduled")
 
-    assert get_background_notification_queue().drain() == []
+    assert notification_outbox.drain_outbox() == []
     snap = get_evolution_run_registry().snapshot("memory_reflection")
     assert snap["state"] == STATE_SUCCEEDED
     assert snap["trigger"] == "scheduled"
@@ -90,7 +88,7 @@ def test_cancel_registers_cancelled_state_and_notifies() -> None:
     assert snap["state"] == STATE_CANCELLED
     assert snap["phase_label"] == "已取消"
 
-    items = get_background_notification_queue().drain()
+    items = notification_outbox.drain_outbox()
     assert items[0]["title"] == "⏹ 记忆整理已取消"
 
 
@@ -104,7 +102,7 @@ def test_failure_registers_failed_state_and_notifies() -> None:
     assert snap["state"] == STATE_FAILED
     assert "boom" in (snap["error"] or "")
 
-    items = get_background_notification_queue().drain()
+    items = notification_outbox.drain_outbox()
     assert items[0]["title"] == "❌ 记忆修剪失败"
     assert "boom" in items[0]["body"]
 
