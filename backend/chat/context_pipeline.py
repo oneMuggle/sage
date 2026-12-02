@@ -36,6 +36,11 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.tool_pairing import find_balanced_cut
+from backend.model_catalog.context import (
+    DEFAULT_COMPACT_RETAIN_RATIO,
+    DEFAULT_COMPACT_THRESHOLD_RATIO,
+    CompactPolicy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +48,10 @@ logger = logging.getLogger(__name__)
 # ── 默认参数 ─────────────────────────────────────────────────────────────────
 
 #: 触发压缩的压力阈值（80% 窗口占用）
-DEFAULT_THRESHOLD_RATIO = 0.8
+DEFAULT_THRESHOLD_RATIO = DEFAULT_COMPACT_THRESHOLD_RATIO
 
 #: 保留最近上下文比例（16%）
-DEFAULT_RETAIN_RATIO = 0.16
+DEFAULT_RETAIN_RATIO = DEFAULT_COMPACT_RETAIN_RATIO
 
 #: 第一层（inject_budget）后压力仍高于此值才继续下一层
 _BUDGET_EFFECTIVE_THRESHOLD = 0.6
@@ -123,6 +128,7 @@ class ContextPipeline:
         threshold_ratio: float = DEFAULT_THRESHOLD_RATIO,
         retain_ratio: float = DEFAULT_RETAIN_RATIO,
         keep_recent: int = DEFAULT_KEEP_RECENT,
+        policy: Optional[CompactPolicy] = None,
     ):
         """初始化编排器。
 
@@ -136,12 +142,17 @@ class ContextPipeline:
                 当占用超过 80% 窗口时触发。
             retain_ratio: LLM 摘要时保留最近上下文的比例。默认 0.16。
             keep_recent: sliding_window 保留的最近消息条数。
+            policy: Per-model 策略覆盖（v2 新增）。给定且非 None 时，
+                其 ``threshold_ratio`` / ``retain_ratio`` 覆盖上面的同名
+                入参。用于按模型窗口大小做精细化调优
+                （见 ``backend.model_catalog.context.MODEL_COMPACT_POLICIES``）。
         """
         self.context_window = context_window
         self.budget_tokens = budget_tokens
-        self.threshold_ratio = threshold_ratio
-        self.retain_ratio = retain_ratio
+        self.threshold_ratio = policy.threshold_ratio if policy else threshold_ratio
+        self.retain_ratio = policy.retain_ratio if policy else retain_ratio
         self.keep_recent = keep_recent
+        self.policy = policy
 
     # ── 压力计算 ──────────────────────────────────────────────────────────
 
@@ -290,6 +301,42 @@ class ContextPipeline:
             logger.warning("LLM 摘要失败，降级到滑动窗口: %s", exc)
             return self._layer_sliding_window(messages)
 
+    # ── 溢出恢复（v2） ────────────────────────────────────────────────────
+
+    def overflow_recovery(
+        self,
+        messages: List[Dict[str, Any]],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """上下文溢出恢复：provider 报 context_length_exceeded 后调用。
+
+        与 :meth:`prepare` 的渐进式压缩不同，这条路径是**事后补救**：
+        消息已经装不进窗口了，所以直接走最激进的路线 —— 工具结果大幅剪枝
+        + shadow 掉最旧的一批消息。
+
+        对标 deepseek-harness compaction-basic 的 overflow recovery：
+        绕过常规阈值，剪枝后做一次最大化平衡头部缩减。
+
+        Args:
+            messages: 溢出时的完整消息列表
+
+        Returns:
+            ``(压缩后消息列表, 恢复报告)``
+        """
+        from backend.chat.overflow_recovery import compact_for_overflow
+
+        window = self._effective_window or self.context_window
+        result, report = compact_for_overflow(messages, window)
+        logger.warning(
+            "ContextPipeline.overflow_recovery: %d → %d tokens, "
+            "shadowed %d messages, pressure %.2f → %.2f",
+            estimate_messages_tokens(messages),
+            report["final_tokens"],
+            report["shadowed_messages"],
+            estimate_messages_tokens(messages) / window if window else 0.0,
+            report["pressure_after"],
+        )
+        return result, report
+
     # ── 主入口 ────────────────────────────────────────────────────────────
 
     def prepare(
@@ -435,6 +482,7 @@ class ContextPipeline:
 
 
 __all__ = [
+    "CompactPolicy",
     "CompressionReport",
     "ContextPipeline",
     "DEFAULT_KEEP_RECENT",
