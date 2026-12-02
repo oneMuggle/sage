@@ -87,17 +87,17 @@
 
 ### M0 止血（本次实施）
 
-- [ ] M0.1 数据库迁移：`autonomous_goals` 表加 `claim_running` / `claimed_at` / `lease_expires_at` 三列
-- [ ] M0.2 `goal_service.py::start_execution` 改为单飞认领（`claim_running=0` 校验 + lease 心跳）
-- [ ] M0.3 `_execute_loop` 终态写入改用 `WHERE status NOT IN (terminal)`
-- [ ] M0.4 同构处理 `scheduled_tasks`（`scheduler.py`）
-- [ ] M0.5 新增 `backend/services/task_recovery.py`（扫描 lease 过期 + 进程内无对应 task 的 RUNNING 目标，回退 pending）
-- [ ] M0.6 `main.py` 启动 hook 调用恢复扫描
-- [ ] M0.7 `goal_service.py:409` 用真实 LLM usage 替换 `tasks_executed * 1000`
+- [x] M0.1 数据库迁移：`autonomous_goals` 表加 `claim_running` / `claimed_at` / `lease_expires_at` 三列
+- [x] M0.2 `goal_service.py::start_execution` 改为单飞认领（`claim_running=0` 校验 + lease 心跳）
+- [x] M0.3 `_execute_loop` 终态写入改用 `WHERE status NOT IN (terminal)`
+- [x] M0.4 同构处理 `scheduled_tasks`（`scheduler.py`）
+- [x] M0.5 新增 `backend/services/task_recovery.py`（扫描 lease 过期 + 进程内无对应 task 的 RUNNING 目标，回退 pending）
+- [x] M0.6 `main.py` 启动 hook 调用恢复扫描
+- [x] M0.7 `goal_service.py:409` 用真实 LLM usage 替换 `tasks_executed * 1000`
 - [x] M0.8 新增 `notification_outbox` 表 + `NotificationOutbox` 类替换两个 deque
 - [x] M0.9 Electron 侧适配（pull → 回执 `delivered_at`）
 - [x] M0.10 单元/集成测试（单飞并发、恢复扫描、outbox 幂等、崩溃后重试）
-- [ ] M0.11 win7 分支同步（cherry-pick，py38 兼容适配）
+- [x] M0.11 win7 分支同步（cherry-pick，py38 兼容适配）
 
 ### M1 续跑驱动（后续）
 
