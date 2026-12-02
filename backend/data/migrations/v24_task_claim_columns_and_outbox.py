@@ -21,38 +21,46 @@ def _v24_task_claim_columns_and_outbox(conn: Any) -> None:
     cursor = conn.cursor()
 
     # ── autonomous_goals: claim columns ───────────────────────────────
-    cursor.execute("PRAGMA table_info(autonomous_goals)")
-    goal_cols = {row["name"] for row in cursor.fetchall()}
-    if "claim_running" not in goal_cols:
-        cursor.execute(
-            "ALTER TABLE autonomous_goals "
-            "ADD COLUMN claim_running INTEGER NOT NULL DEFAULT 0"
-        )
-    if "claimed_at" not in goal_cols:
-        cursor.execute(
-            "ALTER TABLE autonomous_goals ADD COLUMN claimed_at TEXT"
-        )
-    if "lease_expires_at" not in goal_cols:
-        cursor.execute(
-            "ALTER TABLE autonomous_goals ADD COLUMN lease_expires_at TEXT"
-        )
+    cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='autonomous_goals'"
+    )
+    if cursor.fetchone():
+        cursor.execute("PRAGMA table_info(autonomous_goals)")
+        goal_cols = {row["name"] for row in cursor.fetchall()}
+        if "claim_running" not in goal_cols:
+            cursor.execute(
+                "ALTER TABLE autonomous_goals "
+                "ADD COLUMN claim_running INTEGER NOT NULL DEFAULT 0"
+            )
+        if "claimed_at" not in goal_cols:
+            cursor.execute(
+                "ALTER TABLE autonomous_goals ADD COLUMN claimed_at TEXT"
+            )
+        if "lease_expires_at" not in goal_cols:
+            cursor.execute(
+                "ALTER TABLE autonomous_goals ADD COLUMN lease_expires_at TEXT"
+            )
 
     # ── scheduled_tasks: claim columns ────────────────────────────────
-    cursor.execute("PRAGMA table_info(scheduled_tasks)")
-    sched_cols = {row["name"] for row in cursor.fetchall()}
-    if "claim_running" not in sched_cols:
-        cursor.execute(
-            "ALTER TABLE scheduled_tasks "
-            "ADD COLUMN claim_running INTEGER NOT NULL DEFAULT 0"
-        )
-    if "claimed_at" not in sched_cols:
-        cursor.execute(
-            "ALTER TABLE scheduled_tasks ADD COLUMN claimed_at TEXT"
-        )
-    if "lease_expires_at" not in sched_cols:
-        cursor.execute(
-            "ALTER TABLE scheduled_tasks ADD COLUMN lease_expires_at TEXT"
-        )
+    cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='scheduled_tasks'"
+    )
+    if cursor.fetchone():
+        cursor.execute("PRAGMA table_info(scheduled_tasks)")
+        sched_cols = {row["name"] for row in cursor.fetchall()}
+        if "claim_running" not in sched_cols:
+            cursor.execute(
+                "ALTER TABLE scheduled_tasks "
+                "ADD COLUMN claim_running INTEGER NOT NULL DEFAULT 0"
+            )
+        if "claimed_at" not in sched_cols:
+            cursor.execute(
+                "ALTER TABLE scheduled_tasks ADD COLUMN claimed_at TEXT"
+            )
+        if "lease_expires_at" not in sched_cols:
+            cursor.execute(
+                "ALTER TABLE scheduled_tasks ADD COLUMN lease_expires_at TEXT"
+            )
 
     # ── notification_outbox 表 ────────────────────────────────────────
     # 替代 background_notifications + goal_notifications 进程内 deque。

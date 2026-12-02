@@ -19,8 +19,7 @@ import pytest
 from backend.data import goal_repository as goal_repository_module
 from backend.data.goal_repository import GoalRepository
 from backend.domain.autonomous_goals import DegradationLevel, Goal, GoalStatus
-from backend.services import notification_outbox
-from backend.services import task_recovery
+from backend.services import notification_outbox, task_recovery
 from backend.utils.timezones import utc_now
 
 GOALS_TABLE = """

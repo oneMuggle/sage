@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, Iterator, List, Optional
 
 from backend.data.database import _SQLITE_LOCK, Database
@@ -149,7 +149,7 @@ class ScheduledTaskRepository:
 
         返回 True 表示认领成功；False 表示已被其他 worker 持有或任务不存在。
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expires = now + timedelta(seconds=lease_seconds)
         with self._transaction() as conn:
             cursor = conn.execute(
@@ -176,7 +176,7 @@ class ScheduledTaskRepository:
 
     def heartbeat_lease(self, task_id: str, lease_seconds: int = 900) -> None:
         """续约 lease。"""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expires = now + timedelta(seconds=lease_seconds)
         with self._transaction() as conn:
             conn.execute(
@@ -190,7 +190,7 @@ class ScheduledTaskRepository:
 
     def find_expired_claims(self) -> List[str]:
         """返回 lease 过期的已认领任务 ID（崩溃恢复扫描用）。"""
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         with _SQLITE_LOCK:
             rows = self.db.get_connection().execute(
                 """
