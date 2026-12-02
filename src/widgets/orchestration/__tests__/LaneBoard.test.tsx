@@ -9,6 +9,8 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Lane } from '../../../shared/api/types';
+import { I18nProvider } from '../../../shared/lib/i18n';
+import { LaneBoard } from '../LaneBoard';
 
 const { laneState, taskState } = vi.hoisted(() => ({
   laneState: {
@@ -29,9 +31,6 @@ vi.mock('../../../entities/orchestration/laneBoardStore', () => ({
 vi.mock('../../../features/task-center/taskCenterStore', () => ({
   useTaskCenterStore: (selector: (s: typeof taskState) => unknown) => selector(taskState),
 }));
-
-import { LaneBoard } from '../LaneBoard';
-import { I18nProvider } from '../../../shared/lib/i18n';
 
 const BASE = new Date('2026-12-02T10:00:00Z').getTime();
 
