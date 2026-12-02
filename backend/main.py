@@ -582,6 +582,16 @@ async def _deferred_startup_init(
             config_path=Path(__file__).parent / "config.yaml",
             hooks=hooks,
         )
+        # 事件驱动触发器：把 scheduler_service 注入全局单例，让
+        # lifecycle 的 on_turn_complete 能通过触发器请求增量进化任务。
+        try:
+            from backend.scheduler.evolution_trigger import (
+                set_evolution_trigger_scheduler,
+            )
+
+            set_evolution_trigger_scheduler(scheduler_service)
+        except Exception:
+            logger.exception("evolution trigger scheduler wiring failed (ignored)")
         logger.info(
             "[deferred] SchedulerService 已启动; Evolution tasks: %d — %s",
             len(_evo_registered),
