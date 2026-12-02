@@ -8,11 +8,48 @@ Tests the complete web fallback flow:
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import os
+import re
+from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+
+#: Repo root — the real ``index.html`` that ships with the app.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _read_repo_index_html() -> str:
+    """Read the real ``index.html`` from the repo root."""
+    return (_REPO_ROOT / "index.html").read_text(encoding="utf-8")
+
+
+def _loopback_request(method, url, *, client=("127.0.0.1", 50000), **kwargs):
+    """Issue a request against the live app with a declared peer address.
+
+    Starlette 0.35's ``TestClient`` hardcodes ``scope["client"] = None``, so the
+    loopback-only guard on ``/api/v1/web/*`` rejects every request routed
+    through it (403 "Web compat endpoint is loopback-only"). httpx's
+    ``ASGITransport`` lets us declare the peer address explicitly — which is
+    exactly what a browser on 127.0.0.1 would present.
+
+    The app object is resolved at call time because the fixture reloads
+    ``backend.main`` after the environment has been set up; ``importlib.reload``
+    mutates the module in place, so the lookup always sees the live app.
+    """
+    app = importlib.import_module("backend.main").app
+
+    async def _run():
+        transport = httpx.ASGITransport(app=app, client=client)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1"
+        ) as http_client:
+            return await http_client.request(method, url, **kwargs)
+
+    return asyncio.run(_run())
 
 
 @pytest.fixture(scope="module")
@@ -214,3 +251,123 @@ class TestWebModePublicPaths:
         response = web_mode_client.get("/api/v1/unknown-endpoint")
         # Should be 401 (auth required) or 404 (not found), but not 200
         assert response.status_code in (401, 404)
+
+
+class TestWebCompatFallbackPage:
+    """Tests for the ES5/XHR fallback panel (sage-compat-panel) and endpoints.
+
+    The fallback panel is rendered when the SPA fails to load (e.g. IE on Win7).
+    It must be pure ES5 + XHR (no fetch, no ES modules), read localStorage for
+    the auth token, and call /api/v1/web/compat and /api/v1/web/open-browser.
+    """
+
+    # ── static shape of the real repo index.html ──────────────────────────
+
+    def test_fallback_page_uses_xmlhttprequest_not_fetch(self):
+        """The panel must use XMLHttpRequest (IE 11 has no fetch)."""
+        html = _read_repo_index_html()
+        assert "XMLHttpRequest" in html
+        # A `fetch(` call inside the panel would break on IE; the SPA bundle
+        # is external so the only in-page script is the panel itself.
+        assert "fetch(" not in html
+
+    def test_fallback_page_references_both_compat_endpoints(self):
+        """The panel must call both compat endpoints."""
+        html = _read_repo_index_html()
+        assert "/api/v1/web/compat" in html
+        assert "/api/v1/web/open-browser" in html
+
+    def test_fallback_page_reads_local_storage_token(self):
+        """The panel must authenticate with localStorage['sage_auth_token']."""
+        html = _read_repo_index_html()
+        assert "sage_auth_token" in html
+
+    def test_fallback_page_renders_browser_buttons_and_copy_url(self):
+        """The panel must offer one-click browser buttons and a copy-URL action."""
+        html = _read_repo_index_html()
+        assert "复制地址" in html
+        assert "sage-compat-panel" in html
+
+    def test_fallback_page_keeps_module_entry_point(self):
+        """The SPA entry point must survive — the panel is a fallback, not a replacement."""
+        html = _read_repo_index_html()
+        assert '<script type="module"' in html
+        assert '<div id="root">' in html
+
+    def test_fallback_page_has_no_literal_script_tag_in_comments(self):
+        """CSP hash trap regression.
+
+        vite.config.ts's cspInjectionPlugin() hashes inline scripts with
+        /<script(?![^>]*\\bsrc=)[^>]*>([\\s\\S]*?)<\\/script>/g. A literal
+        script tag inside an HTML comment would be matched by that regex and
+        the computed digest would belong to the wrong bytes, so production CSP
+        would block the real inline scripts.
+        """
+        html = _read_repo_index_html()
+        for comment in re.findall(r"<!--([\s\S]*?)-->", html):
+            assert "<script" not in comment, (
+                "HTML comment contains a literal script tag — the CSP plugin "
+                "would hash the wrong bytes"
+            )
+
+    # ── endpoint behaviour ────────────────────────────────────────────────
+
+    def test_compat_endpoint_requires_auth(self, web_mode_client):
+        """GET /api/v1/web/compat should return 401 without token."""
+        response = web_mode_client.get("/api/v1/web/compat")
+        assert response.status_code == 401
+
+    def test_compat_endpoint_returns_server_and_detected(self, web_mode_client):
+        """GET /api/v1/web/compat with valid token should return detection info."""
+        response = _loopback_request(
+            "GET", "/api/v1/web/compat?token=integration-test-token"
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert "server" in data
+        assert "requires" in data["server"]
+        assert "detected" in data
+        assert isinstance(data["detected"], list)
+
+    def test_compat_endpoint_rejects_non_loopback(self, web_mode_client):
+        """A peer that is not loopback must be refused with 403."""
+        response = _loopback_request(
+            "GET",
+            "/api/v1/web/compat?token=integration-test-token",
+            client=("203.0.113.7", 44321),
+        )
+        assert response.status_code == 403
+        assert "loopback" in response.json().get("detail", "")
+
+    def test_open_browser_endpoint_requires_auth(self, web_mode_client):
+        """POST /api/v1/web/open-browser should return 401 without token."""
+        response = web_mode_client.post(
+            "/api/v1/web/open-browser", json={"browser_id": "chrome"}
+        )
+        assert response.status_code == 401
+
+    def test_open_browser_endpoint_rejects_unknown_browser(self, web_mode_client):
+        """POST /api/v1/web/open-browser should reject browser_id not in detection."""
+        response = _loopback_request(
+            "POST",
+            "/api/v1/web/open-browser?token=integration-test-token",
+            json={"browser_id": "nonexistent-browser"},
+        )
+        # Should be 404 (not found in detected list)
+        assert response.status_code == 404
+
+    def test_open_browser_response_does_not_contain_token(self, web_mode_client):
+        """POST /api/v1/web/open-browser response should not include the token.
+
+        Security: LocalAuthMiddleware convention is that the capability token
+        is never returned by an API endpoint.
+        """
+        # ``nonexistent-browser`` is guaranteed absent from the detection
+        # result, so the endpoint answers 404 without launching anything.
+        response = _loopback_request(
+            "POST",
+            "/api/v1/web/open-browser?token=integration-test-token",
+            json={"browser_id": "nonexistent-browser"},
+        )
+        assert response.status_code == 404
+        assert "integration-test-token" not in response.text
