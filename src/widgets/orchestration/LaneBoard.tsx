@@ -3,7 +3,8 @@
  *
  * Displays lanes grouped by status (active / blocked / finished) with
  * real-time updates via the laneBoardStore. Each lane card shows the
- * lane ID, bound agent, status badge, and heartbeat freshness.
+ * lane ID, bound agent, status badge, heartbeat freshness, elapsed time,
+ * and pulse indicator for running lanes.
  */
 import { useEffect, useMemo, useState } from 'react';
 
@@ -16,6 +17,17 @@ import type {
   LaneStatus,
 } from '../../shared/api/types';
 import { useI18n, type TranslationKey } from '../../shared/lib/i18n';
+
+function formatElapsed(ms: number): string {
+  const totalSeconds = Math.floor(ms / 1000);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return `${minutes}m ${seconds}s`;
+  const hours = Math.floor(minutes / 60);
+  const remainMinutes = minutes % 60;
+  return `${hours}h ${remainMinutes}m`;
+}
 
 const STATUS_COLORS: Record<LaneStatus, string> = {
   created: 'bg-bg-subtle text-text-secondary',
@@ -30,14 +42,13 @@ const STATUS_COLORS: Record<LaneStatus, string> = {
 
 interface LaneCardProps {
   lane: Lane;
+  now: number;
   onCancel: (laneId: string) => void;
   onSelect: (laneId: string) => void;
 }
 
-function LaneCard({ lane, onCancel, onSelect }: LaneCardProps) {
+function LaneCard({ lane, now, onCancel, onSelect }: LaneCardProps) {
   const { t } = useI18n();
-  // Status labels are built inside the component so the translated
-  // strings track the active locale (module-level maps can't call t()).
   const statusLabels: Record<LaneStatus, string> = {
     created: t('orchestration.status.created'),
     ready: t('orchestration.status.ready'),
@@ -50,7 +61,6 @@ function LaneCard({ lane, onCancel, onSelect }: LaneCardProps) {
   };
   const statusLabel = statusLabels[lane.status] ?? lane.status;
   const statusColor = STATUS_COLORS[lane.status] ?? 'bg-bg-subtle text-text-secondary';
-  // M5: planner / sub-agent lanes carry a metadata.source marker.
   const source = typeof lane.metadata?.source === 'string' ? lane.metadata.source : null;
 
   const heartbeatLabel = useMemo(() => {
@@ -64,6 +74,14 @@ function LaneCard({ lane, onCancel, onSelect }: LaneCardProps) {
   }, [lane.heartbeat, t]);
 
   const isTerminal = ['succeeded', 'failed', 'stopped', 'cancelled'].includes(lane.status);
+  const isRunning = lane.status === 'running';
+
+  const elapsedLabel = useMemo(() => {
+    if (isRunning && lane.started_at) return formatElapsed(now - lane.started_at);
+    if (isTerminal && lane.started_at && lane.completed_at)
+      return formatElapsed(lane.completed_at - lane.started_at);
+    return null;
+  }, [isRunning, isTerminal, lane.started_at, lane.completed_at, now]);
 
   return (
     <div
@@ -74,6 +92,13 @@ function LaneCard({ lane, onCancel, onSelect }: LaneCardProps) {
       <div className="flex items-center justify-between gap-1 mb-1">
         <span className="font-mono text-xs text-text-muted truncate">{lane.lane_id}</span>
         <span className="flex items-center gap-1 shrink-0">
+          {isRunning && (
+            <span
+              data-testid="lane-pulse"
+              className="inline-block w-2 h-2 rounded-full bg-success animate-pulse"
+              title={t('orchestration.status.running')}
+            />
+          )}
           {source === 'subagent' && (
             <span
               data-testid="lane-source-badge"
@@ -102,8 +127,19 @@ function LaneCard({ lane, onCancel, onSelect }: LaneCardProps) {
         <span>
           {t('orchestration.lane.agent')} {lane.agent_id ?? t('orchestration.heartbeat.none')}
         </span>
-        <span title={lane.heartbeat?.status ?? t('orchestration.heartbeat.noHeartbeat')}>
-          {heartbeatLabel}
+        <span className="flex items-center gap-2">
+          {elapsedLabel && (
+            <span
+              data-testid="lane-elapsed"
+              className="tabular-nums"
+              title={isRunning ? t('orchestration.lane.elapsed') : t('orchestration.lane.duration')}
+            >
+              {elapsedLabel}
+            </span>
+          )}
+          <span title={lane.heartbeat?.status ?? t('orchestration.heartbeat.noHeartbeat')}>
+            {heartbeatLabel}
+          </span>
         </span>
       </div>
       {lane.error && (
@@ -129,6 +165,7 @@ function LaneCard({ lane, onCancel, onSelect }: LaneCardProps) {
 interface ColumnProps {
   title: string;
   lanes: Lane[];
+  now: number;
   onCancel: (laneId: string) => void;
   onSelect: (laneId: string) => void;
 }
@@ -174,7 +211,7 @@ function FreshnessBadge({ summary }: { summary: FreshnessSummaryInfo }) {
     </div>
   );
 }
-function Column({ title, lanes, onCancel, onSelect }: ColumnProps) {
+function Column({ title, lanes, now, onCancel, onSelect }: ColumnProps) {
   const { t } = useI18n();
   return (
     <div className="flex-1 min-w-0">
@@ -189,10 +226,67 @@ function Column({ title, lanes, onCancel, onSelect }: ColumnProps) {
           </div>
         ) : (
           lanes.map((lane) => (
-            <LaneCard key={lane.lane_id} lane={lane} onCancel={onCancel} onSelect={onSelect} />
+            <LaneCard
+              key={lane.lane_id}
+              lane={lane}
+              now={now}
+              onCancel={onCancel}
+              onSelect={onSelect}
+            />
           ))
         )}
       </div>
+    </div>
+  );
+}
+
+interface BoardSummaryBarProps {
+  lanes: Lane[];
+}
+
+function BoardSummaryBar({ lanes }: BoardSummaryBarProps) {
+  const { t } = useI18n();
+  const total = lanes.length;
+  const done = lanes.filter((l) => l.status === 'succeeded').length;
+  const failed = lanes.filter((l) => l.status === 'failed').length;
+  const running = lanes.filter((l) => l.status === 'running').length;
+
+  if (total === 0) return null;
+
+  return (
+    <div
+      data-testid="board-summary-bar"
+      className="flex items-center gap-3 text-xs text-text-secondary mb-3 px-1"
+    >
+      <span>
+        {t('orchestration.board.total')}:{' '}
+        <span data-testid="board-summary-total" className="font-medium text-text-primary">
+          {total}
+        </span>
+      </span>
+      <span className="text-success">
+        {t('orchestration.board.done')}:{' '}
+        <span data-testid="board-summary-done" className="font-medium">
+          {done}
+        </span>
+      </span>
+      {failed > 0 && (
+        <span className="text-error">
+          {t('orchestration.board.failed')}:{' '}
+          <span data-testid="board-summary-failed" className="font-medium">
+            {failed}
+          </span>
+        </span>
+      )}
+      {running > 0 && (
+        <span className="text-success flex items-center gap-1">
+          <span className="inline-block w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+          {t('orchestration.board.running')}:{' '}
+          <span data-testid="board-summary-running" className="font-medium">
+            {running}
+          </span>
+        </span>
+      )}
     </div>
   );
 }
@@ -206,8 +300,15 @@ export function LaneBoard() {
   const load = useLaneBoardStore((s) => s.load);
   const cancel = useLaneBoardStore((s) => s.cancel);
   const [teamId] = useState<string | undefined>(undefined);
-  // A4: 点击卡片经全局交付抽屉打开验收（DeliveryDrawerHost 渲染）。
   const openDelivery = useTaskCenterStore((s) => s.openDelivery);
+
+  const hasRunning = useMemo(() => lanes.some((l) => l.status === 'running'), [lanes]);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!hasRunning) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasRunning]);
 
   useEffect(() => {
     void load(teamId);
@@ -253,6 +354,7 @@ export function LaneBoard() {
 
   return (
     <div className="p-4">
+      <BoardSummaryBar lanes={lanes} />
       <div className="flex items-center justify-between gap-2 mb-3">
         <div>{boardSummary && <FreshnessBadge summary={boardSummary} />}</div>
         <div className="flex items-center gap-1.5">
@@ -262,18 +364,21 @@ export function LaneBoard() {
         <Column
           title={t('orchestration.column.active')}
           lanes={board.active}
+          now={now}
           onCancel={handleCancel}
           onSelect={handleSelect}
         />
         <Column
           title={t('orchestration.column.blocked')}
           lanes={board.blocked}
+          now={now}
           onCancel={handleCancel}
           onSelect={handleSelect}
         />
         <Column
           title={t('orchestration.column.finished')}
           lanes={board.finished}
+          now={now}
           onCancel={handleCancel}
           onSelect={handleSelect}
         />
