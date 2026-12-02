@@ -1728,6 +1728,30 @@ def _ideation_agent():
 app.include_router(create_ideation_router(_ideation_repo, _ideation_agent))
 
 
+# Research writing: /api/v1/research-writing (论文结构化写作)
+from backend.research_writing.outline import OutlineArchitect
+from backend.research_writing.router import create_writing_router
+from backend.research_writing.store import WritingSessionRepository
+
+
+def _writing_repo() -> WritingSessionRepository:
+    repo = WritingSessionRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
+def _outline_agent() -> OutlineArchitect:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    return OutlineArchitect(llm)
+
+
+app.include_router(create_writing_router(_writing_repo, _ideation_repo, _outline_agent))
+
+
 @app.get("/health/proof")
 async def health_proof(request: Request):
     """Return a token-bound proof; the ownership token itself never leaves backend."""
