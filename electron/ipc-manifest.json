@@ -341,6 +341,7 @@
     "runtime_exec": { "method": "POST", "path": "/api/v1/runtime/exec" },
     "runtime_probe": { "method": "POST", "path": "/api/v1/runtime/probe" },
     "save_memory": { "method": "POST", "path": "/api/v1/memory/save" },
+    "scheduled_ack_notifications": { "method": "POST", "path": "/api/v1/scheduled/notifications/ack" },
     "scheduled_create_task": { "method": "POST", "path": "/api/v1/scheduled/tasks" },
     "scheduled_delete_task": { "method": "DELETE", "path": "/api/v1/scheduled/tasks/{id}" },
     "scheduled_evolution_cancel": { "method": "POST", "path": "/api/v1/scheduled/evolution/{name}/cancel" },
