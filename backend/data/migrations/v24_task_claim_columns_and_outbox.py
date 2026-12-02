@@ -1,4 +1,4 @@
-# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
 """v24：任务认领列 + 通知 Outbox（TEC M0.1）。
 
 对标 ZCode ``BEGIN IMMEDIATE`` + ``claim_running 0→1`` 单飞认领：
@@ -64,7 +64,7 @@ def _v24_task_claim_columns_and_outbox(conn: Any) -> None:
 
     # ── notification_outbox 表 ────────────────────────────────────────
     # 替代 background_notifications + goal_notifications 进程内 deque。
-    # kind: 'background_task' | 'goal' | 'evolution_task'
+    # kind 取值：background_task / goal / evolution_task
     # payload: JSON（含 title/body/shell_id/goal_id/status/exit_code 等）
     # delivered_at IS NULL → 未投递；非 NULL → 已投递（回执时间戳）。
     cursor.execute(
