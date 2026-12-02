@@ -198,12 +198,13 @@ def test_naive_created_at_scores_same_as_aware_utc():
 
 def test_naive_created_at_does_not_nuke_other_sessions():
     """One malformed timestamp must not wipe out the whole result set."""
+    naive = (datetime.now(timezone.utc) - timedelta(days=2)).replace(tzinfo=None).isoformat()  # noqa: UP017 — datetime.UTC 是 Py 3.11+
     repo = FakeRepo(
         [
             {
                 "session_id": "naive",
                 "title": "sage 编排",
-                "created_at": "2026-12-01T00:00:00",
+                "created_at": naive,
                 "summary": None,
             },
             _session("aware", "sage 编排"),
