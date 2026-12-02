@@ -669,6 +669,17 @@ async def _deferred_startup_init(
             scheduler_service,
             config_path=Path(__file__).parent / "config.yaml",
         )
+        # 事件驱动触发器：把 scheduler_service 注入全局单例，让
+        # MemoryAdapter 的写入路径（store/_resolve_conflict）通过触发器
+        # 请求增量进化任务。
+        try:
+            from backend.scheduler.evolution_trigger import (
+                set_evolution_trigger_scheduler,
+            )
+
+            set_evolution_trigger_scheduler(scheduler_service)
+        except Exception:
+            logger.exception("evolution trigger scheduler wiring failed (ignored)")
         logger.info(
             "[deferred] SchedulerService 已启动; Evolution tasks: %d — %s",
             len(_evo_registered),
