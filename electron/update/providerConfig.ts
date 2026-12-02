@@ -22,6 +22,8 @@ export interface GithubConfig {
   token?: string;
   channelMap: Record<string, boolean>;
   requireArtifactSignature: boolean;
+  /** Regex patterns to exclude matching tags from update candidates (e.g. ['-win7$']). */
+  excludeTagPatterns?: string[];
 }
 
 export interface GiteeConfig {
