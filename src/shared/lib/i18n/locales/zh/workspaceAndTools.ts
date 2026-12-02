@@ -444,6 +444,12 @@ export const zhWorkspaceAndTools = {
   'orchestration.board.level.fresh': '新鲜',
   'orchestration.board.level.stale': '陈旧',
   'orchestration.board.level.dead': '失联',
+  'orchestration.board.total': '总计',
+  'orchestration.board.done': '已完成',
+  'orchestration.board.failed': '失败',
+  'orchestration.board.running': '运行中',
+  'orchestration.lane.elapsed': '已耗时',
+  'orchestration.lane.duration': '总耗时',
 
   // ─── A4 交付包验收抽屉 ─────
   'orchestration.drawer.close': '关闭',

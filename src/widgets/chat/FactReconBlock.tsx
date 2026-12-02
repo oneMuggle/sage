@@ -14,8 +14,8 @@
  * 数据源优先级：实时 store（scout 阶段 facts + lines）> 落库回读的
  * `client_meta.scout_facts`（刷新会话后仍可见）。
  */
-import { ChevronDown, ListChecks } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Brain, ChevronDown, FileText, Globe, Link2, ListChecks, Wrench } from 'lucide-react';
+import { useEffect, useState, type ComponentType } from 'react';
 
 import {
   selectSessionSlots,
@@ -30,6 +30,46 @@ export interface FactReconBlockProps {
   messageId?: string;
   /** 落库回读的事实清单（`message.client_meta.scout_facts`）。 */
   persistedFacts?: ScoutFactsMeta | null;
+}
+
+type SourceKind = 'file' | 'web' | 'memory' | 'tool' | 'other';
+
+const SOURCE_ICONS: Record<SourceKind, ComponentType<{ className?: string }>> = {
+  file: FileText,
+  web: Globe,
+  memory: Brain,
+  tool: Wrench,
+  other: Link2,
+};
+
+/**
+ * 从来源文本推断来源类型 —— 侦察事实的来源标注是自由文本（后端解析自
+ * 行尾的 "(source: X)"），这里按关键字归类，纯展示用途，判不准时落到 other。
+ */
+export function classifySource(source: string): SourceKind {
+  const s = source.toLowerCase();
+  if (/(https?:\/\/|www\.|web|网页|网站|internet)/.test(s)) return 'web';
+  if (/(memory|记忆|memories|用户偏好|preference)/.test(s)) return 'memory';
+  if (/(tool|工具|read_file|grep|search|browser)/.test(s)) return 'tool';
+  if (/(\.py|\.ts|\.tsx|\.js|\.md|\.json|\.ya?ml|\.txt|\.csv|src\/|docs\/|\/)/.test(s)) {
+    return 'file';
+  }
+  return 'other';
+}
+
+function SourceChip({ source }: { source: string }) {
+  const kind = classifySource(source);
+  const SourceIcon = SOURCE_ICONS[kind];
+  return (
+    <span
+      data-testid="fact-recon-source"
+      data-source-kind={kind}
+      className="mt-0.5 inline-flex items-center gap-1 max-w-full px-1 py-0.5 rounded bg-bg-hover text-ui-2xs text-text-muted"
+    >
+      <SourceIcon className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="break-words">来源：{source}</span>
+    </span>
+  );
 }
 
 function isScoutActive(stage: PlanStageState | undefined): boolean {
@@ -129,14 +169,7 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
                     <div className="whitespace-pre-wrap break-words text-ui-sm text-text">
                       {fact.text}
                     </div>
-                    {fact.source && (
-                      <span
-                        data-testid="fact-recon-source"
-                        className="mt-0.5 inline-block max-w-full px-1 py-0.5 rounded bg-bg-hover text-ui-2xs text-text-muted break-words"
-                      >
-                        来源：{fact.source}
-                      </span>
-                    )}
+                    {fact.source && <SourceChip source={fact.source} />}
                   </div>
                 </li>
               ))}

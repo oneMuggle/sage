@@ -456,6 +456,12 @@ export const enWorkspaceAndTools = {
   'orchestration.board.level.fresh': 'fresh',
   'orchestration.board.level.stale': 'stale',
   'orchestration.board.level.dead': 'dead',
+  'orchestration.board.total': 'Total',
+  'orchestration.board.done': 'Done',
+  'orchestration.board.failed': 'Failed',
+  'orchestration.board.running': 'Running',
+  'orchestration.lane.elapsed': 'elapsed',
+  'orchestration.lane.duration': 'total duration',
 
   // ─── A4 delivery-package decision drawer ─────
   'orchestration.drawer.close': 'Close',
