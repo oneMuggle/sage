@@ -76,6 +76,20 @@ def test_time_decay_penalizes_old_sessions():
     assert results[0].session_id == "recent"
 
 
+def test_decay_orders_recent_above_older_within_window():
+    """Time decay must rank a fresher session above an older one inside the window."""
+    repo = FakeRepo(
+        [
+            _session("older", "sage 编排", days_ago=25),
+            _session("recent", "sage 编排", days_ago=1),
+        ]
+    )
+    resolver = SessionReferenceResolver(repo)
+    results = resolver.resolve("sage 编排", max_age_days=30)
+    assert [r.session_id for r in results] == ["recent", "older"]
+    assert results[0].score > results[1].score
+
+
 def test_max_age_days_filters_old():
     repo = FakeRepo(
         [
