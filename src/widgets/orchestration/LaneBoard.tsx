@@ -257,7 +257,7 @@ function BoardSummaryBar({ lanes }: BoardSummaryBarProps) {
     >
       <span>
         {t('orchestration.board.total')}:{' '}
-        <span data-testid="board-summary-total" className="font-medium text-text-primary">
+        <span data-testid="board-summary-total" className="font-medium text-text">
           {total}
         </span>
       </span>
