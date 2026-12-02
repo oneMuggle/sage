@@ -1,0 +1,58 @@
+id: imrad
+name: IMRaD 实证研究
+description: 标准实证研究结构（引言—相关工作—方法—结果—讨论—结论），适用于实验类、量化类研究。
+sections:
+  - id: introduction
+    title: 引言
+    order: 0
+    guidance: 交代研究背景与研究问题、现有研究的缺口、本文的贡献与结构安排。研究问题须与 RQ Brief 保持一致。
+    target_words:
+      min: 600
+      max: 1200
+    requires_citations: true
+    min_sources: 5
+  - id: related_work
+    title: 相关工作
+    order: 1
+    guidance: 梳理与本研究最相关的已有工作，指出其局限及与本文的差异，避免简单罗列文献。
+    target_words:
+      min: 600
+      max: 1500
+    requires_citations: true
+    min_sources: 8
+  - id: methodology
+    title: 研究方法
+    order: 2
+    guidance: 说明研究设计、数据来源、变量定义、实验设置与可复现所需信息。
+    target_words:
+      min: 500
+      max: 1200
+    requires_citations: false
+    min_sources: 0
+  - id: results
+    title: 实验结果
+    order: 3
+    guidance: 客观陈述实验结果，配合图表与统计指标，不在本节展开解释。
+    target_words:
+      min: 500
+      max: 1500
+    requires_citations: false
+    min_sources: 0
+  - id: discussion
+    title: 讨论
+    order: 4
+    guidance: 解释结果的含义、与研究假设的对应关系，以及同已有研究的异同及其原因。
+    target_words:
+      min: 400
+      max: 1000
+    requires_citations: true
+    min_sources: 3
+  - id: conclusion
+    title: 结论
+    order: 5
+    guidance: 总结主要发现与贡献，说明研究局限并指出后续工作方向。
+    target_words:
+      min: 200
+      max: 600
+    requires_citations: false
+    min_sources: 0
