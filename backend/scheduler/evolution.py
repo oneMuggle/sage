@@ -34,6 +34,7 @@ from backend.scheduler.evolution_log import (
     elapsed_ms,
     record_evolution_log,
 )
+from backend.scheduler.evolution_registry import EvolutionTaskRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -1892,6 +1893,10 @@ class MemoryReflectionTask(BaseEvolutionTask):
     #: 单条内容截断长度 —— 160 字会截掉长句后半段，模型据此判重/合并时
     #: 看不到关键限定语（"……不使用 ruff……"），合并产物容易丢约束。
     LLM_CONTENT_TRUNC = 300
+    #: 单轮反思最多处理的候选条数 —— 防止高活跃用户一轮写入 200+ 条记忆
+    #: 后反思任务跑超 LLM 预算。按优先级（access_count + created_at）截断，
+    #: 超出部分留到下一轮（backlog 游标机制保证最终覆盖）。
+    MAX_PER_RUN = 50
     #: 主题簇聚类阈值（语义嵌入器可用时用余弦，否则退化为字面相似度）
     CLUSTER_SIMILARITY = 0.75
     #: 少于 3 条不生成主题摘要 —— 2 条同主题更接近重复，交给去重/MERGE
@@ -1920,16 +1925,17 @@ class MemoryReflectionTask(BaseEvolutionTask):
 
         conn = self.db.get_connection()
         rows: List[dict] = []
-        # semantic 表没有 memory_category 列 —— 用 NULL 对齐结果形状，
+        # semantic 表没有 memory_category / access_count 列 —— 用 NULL/0 对齐结果形状，
         # 主题簇巩固只处理情景层（有分类轴的记忆）。
-        for layer, table, extra, category_expr in (
-            ("episodic", "memories_episodic", "AND is_valid = 1", "memory_category"),
-            ("semantic", "memories_semantic", "", "NULL"),
+        for layer, table, extra, category_expr, access_expr in (
+            ("episodic", "memories_episodic", "AND is_valid = 1", "memory_category", "access_count"),
+            ("semantic", "memories_semantic", "", "NULL", "0"),
         ):
             try:
                 cursor = conn.execute(
                     f"SELECT id, content, created_at, scope, project_key, "
-                    f"{category_expr} AS memory_category "
+                    f"{category_expr} AS memory_category, "
+                    f"{access_expr} AS access_count "
                     f"FROM {table} "
                     f"WHERE invalid_at IS NULL AND created_at >= ? {extra} "
                     f"ORDER BY created_at DESC LIMIT ?",
@@ -2001,14 +2007,15 @@ class MemoryReflectionTask(BaseEvolutionTask):
             batch_limit = self.DEFAULT_BACKLOG_BATCH_LIMIT
         conn = self.db.get_connection()
         rows: List[dict] = []
-        for layer, table, extra, category_expr in (
-            ("episodic", "memories_episodic", "AND is_valid = 1", "memory_category"),
-            ("semantic", "memories_semantic", "", "NULL"),
+        for layer, table, extra, category_expr, access_expr in (
+            ("episodic", "memories_episodic", "AND is_valid = 1", "memory_category", "access_count"),
+            ("semantic", "memories_semantic", "", "NULL", "0"),
         ):
             try:
                 cursor = conn.execute(
                     f"SELECT id, content, created_at, scope, project_key, "
-                    f"{category_expr} AS memory_category "
+                    f"{category_expr} AS memory_category, "
+                    f"{access_expr} AS access_count "
                     f"FROM {table} "
                     f"WHERE invalid_at IS NULL AND created_at < ? {extra} "
                     f"ORDER BY created_at DESC LIMIT ?",
@@ -2053,6 +2060,22 @@ class MemoryReflectionTask(BaseEvolutionTask):
             seen.add(key)
             merged.append(row)
 
+        # 优先级排序：access_count 高 → 常被召回的记忆更值得整合；
+        # 同分按 created_at 降序（新记忆优先于旧记忆）。
+        merged.sort(
+            key=lambda r: (
+                int(r.get("access_count") or 0),
+                int(r.get("created_at") or 0),
+            ),
+            reverse=True,
+        )
+
+        # 超 MAX_PER_RUN 的候选截断 —— backlog 游标保证下一轮继续覆盖
+        truncated = 0
+        if len(merged) > self.MAX_PER_RUN:
+            truncated = len(merged) - self.MAX_PER_RUN
+            merged = merged[: self.MAX_PER_RUN]
+
         if mode in ("backlog", "both"):
             if backlog:
                 oldest = min(int(r.get("created_at") or 0) for r in backlog)
@@ -2062,10 +2085,13 @@ class MemoryReflectionTask(BaseEvolutionTask):
         else:
             next_cursor = cursor
 
-        return merged, {
+        stats: Dict[str, int] = {
             "recent_scanned": len(recent),
             "backlog_scanned": len(backlog),
-        }, next_cursor
+        }
+        if truncated:
+            stats["truncated"] = truncated
+        return merged, stats, next_cursor
 
     @staticmethod
     def _group_by_attribution(rows: List[dict]) -> Dict[tuple, List[dict]]:
@@ -2639,81 +2665,49 @@ class MemoryReflectionTask(BaseEvolutionTask):
         return stats
 
 
+# ---------------------------------------------------------------------------
+# EvolutionTaskRegistry — 任务注册表
+# ---------------------------------------------------------------------------
+
+_default_registry: Optional[EvolutionTaskRegistry] = None
+
+
+def get_registry() -> EvolutionTaskRegistry:
+    """返回全局 EvolutionTaskRegistry 单例（首次调用时构造并注册默认任务）。"""
+    global _default_registry  # noqa: PLW0603
+    if _default_registry is None:
+        reg = EvolutionTaskRegistry()
+        reg.register("daily_summary", DailySummaryTask, ("0", "3", "*"))
+        reg.register("memory_pruning", MemoryPruningTask, ("30", "3", "*"))
+        reg.register("preference_learning", PreferenceLearningTask, ("0", "2", "*"))
+        reg.register("importance_reevaluation", ImportanceReevaluationTask, ("0", "4", "0"))
+        reg.register("skill_consolidation", SkillConsolidationTask, ("30", "5", "6"))
+        reg.register(
+            "memory_consolidation", MemoryConsolidationTask,
+            ("30", "4", "0"), needs_memory_manager=True,
+        )
+        reg.register(
+            "memory_reflection", MemoryReflectionTask,
+            ("0", "5", "1"), needs_memory_manager=True, takes_hooks=False,
+        )
+        _default_registry = reg
+    return _default_registry
+
+
 def create_evolution_tasks(
     config: dict = None, hooks: Any = None
 ) -> Dict[str, BaseEvolutionTask]:
-    """
-    创建所有进化任务
+    """创建所有进化任务（委托给 EvolutionTaskRegistry）。
 
     Args:
         config: 配置字典
-        hooks: 可选 HookRegistry（Task 4 / Gap A）— 透传给每个任务，
+        hooks: 可选 HookRegistry — 透传给每个任务，
             任务成功后发 ``evolution_completed`` 事件
 
     Returns:
         任务名称到任务的映射
     """
-    db = get_database()
-    config = config or {}
-
-    tasks = {}
-
-    # 每日摘要任务
-    if config.get("daily_summary", {}).get("enabled", True):
-        tasks["daily_summary"] = DailySummaryTask(db=db, config=config.get("daily_summary", {}), hooks=hooks)
-
-    # 记忆修剪任务
-    if config.get("memory_pruning", {}).get("enabled", True):
-        tasks["memory_pruning"] = MemoryPruningTask(db=db, config=config.get("memory_pruning", {}), hooks=hooks)
-
-    # 偏好学习任务
-    if config.get("preference_learning", {}).get("enabled", True):
-        tasks["preference_learning"] = PreferenceLearningTask(
-            db=db, config=config.get("preference_learning", {}),
-            hooks=hooks,
-        )
-
-    # 重要性重评估任务
-    if config.get("importance_reevaluation", {}).get("enabled", True):
-        tasks["importance_reevaluation"] = ImportanceReevaluationTask(
-            db=db, config=config.get("importance_reevaluation", {}),
-            hooks=hooks,
-        )
-
-    # 技能巡检任务 (Round 5/7) — 默认启用，每周运行；无 LLM 时 no-op
-    if config.get("skill_consolidation", {}).get("enabled", True):
-        tasks["skill_consolidation"] = SkillConsolidationTask(
-            db=db, config=config.get("skill_consolidation", {}),
-            hooks=hooks,
-        )
-
-    # 共享 MemoryManager 单例（memory_consolidation / memory_reflection 都依赖）
-    mm = None
-    try:
-        from backend.memory.registry import get_memory_manager
-
-        mm = get_memory_manager()
-    except Exception:
-        pass
-
-    # 记忆整合任务（"做梦"）— 默认启用，每周运行
-    if config.get("memory_consolidation", {}).get("enabled", True):
-        tasks["memory_consolidation"] = MemoryConsolidationTask(
-            db=db,
-            memory_manager=mm,
-            config=config.get("memory_consolidation", {}),
-            hooks=hooks,
-        )
-
-    # P4 记忆反思 — 默认启用，每周一 05:00；无 LLM 时仅走启发式近重复去重
-    if config.get("memory_reflection", {}).get("enabled", True):
-        tasks["memory_reflection"] = MemoryReflectionTask(
-            db=db,
-            memory_manager=mm,
-            config=config.get("memory_reflection", {}),
-        )
-
-    return tasks
+    return get_registry().create_all(config, hooks)
 
 
 def get_evolution_logs(db, limit: int = 50, offset: int = 0) -> List[dict]:

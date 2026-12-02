@@ -25,6 +25,7 @@ from backend.chat.memory_budget import (
 )
 from backend.memory import scope as memory_scope
 from backend.memory.episodic import EpisodicMemory
+from backend.memory.recall_pruner import prune_for_context, prune_recall_results
 from backend.memory.semantic import SemanticMemory
 from backend.memory.summary import SessionSummaryStore
 from backend.memory.working import WorkingMemory, normalize_session_id
@@ -717,6 +718,15 @@ class MemoryManager:
                 include_private=read_include_private,
             )
 
+        # 裁剪长记忆：单条 episodic/semantic 内容直接注入 system prompt
+        # 时可能吃掉 500+ token，挤占其他记忆预算。budget=200 字符 ≈ 80 token。
+        results["episodic"] = prune_recall_results(
+            results["episodic"], budget_per_item=200
+        )
+        results["semantic"] = prune_recall_results(
+            results["semantic"], budget_per_item=200
+        )
+
         return results
 
     def get_context(
@@ -894,7 +904,8 @@ class MemoryManager:
             if recent_episodic:
                 parts.append("\n【相关经历】")
                 for mem in recent_episodic:
-                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+                    raw_summary = mem.get("summary", mem.get("content", ""))
+                    summary = prune_for_context(raw_summary, preview_chars)
                     parts.append(f"- {summary}...")
                     hits.append(
                         {
@@ -924,7 +935,8 @@ class MemoryManager:
             if recent_semantic:
                 parts.append("\n【相关知识】")
                 for mem in recent_semantic:
-                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+                    raw_summary = mem.get("summary", mem.get("content", ""))
+                    summary = prune_for_context(raw_summary, preview_chars)
                     parts.append(f"- {summary}...")
                     hits.append(
                         {
