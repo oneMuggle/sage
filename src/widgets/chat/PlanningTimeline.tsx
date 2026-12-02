@@ -47,6 +47,7 @@ export function PlanningTimeline({ sessionId, messageId }: PlanningTimelineProps
   const settled = stages.filter(
     (stage) => stage.status === 'done' || stage.status === 'skipped',
   ).length;
+  const totalElapsedMs = stages.reduce((sum, stage) => sum + (stage.elapsedMs ?? 0), 0);
 
   return (
     <div
@@ -57,6 +58,12 @@ export function PlanningTimeline({ sessionId, messageId }: PlanningTimelineProps
       <div className="flex items-center justify-between gap-2">
         <span className="text-text-muted">
           {active ? '规划中' : failed ? '规划失败' : '规划完成'} · {settled}/{stages.length} 步
+          {totalElapsedMs > 0 && (
+            <span data-testid="planning-timeline-total-elapsed">
+              {' '}
+              · 总耗时 {(totalElapsedMs / 1000).toFixed(1)}s
+            </span>
+          )}
         </span>
         <button
           type="button"

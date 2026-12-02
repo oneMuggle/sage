@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
 import type { ScoutFactsMeta } from '../../../shared/api/types/chatAndEventTypes';
-import { FactReconBlock } from '../FactReconBlock';
+import { FactReconBlock, classifySource } from '../FactReconBlock';
 
 const PERSISTED: ScoutFactsMeta = {
   facts: [
@@ -174,5 +174,68 @@ describe('FactReconBlock', () => {
     );
     fireEvent.click(screen.getByTestId('fact-recon-toggle'));
     expect(screen.getByTestId('fact-recon-truncated')).toBeInTheDocument();
+  });
+
+  it('来源 chip 按 source 关键字归类到 data-source-kind 属性', () => {
+    render(
+      <FactReconBlock
+        sessionId="s1"
+        messageId="m1"
+        persistedFacts={{
+          facts: [
+            { text: 'a', source: 'src/foo.py' },
+            { text: 'b', source: 'https://example.com/x' },
+            { text: 'c', source: 'memory / 用户偏好' },
+            { text: 'd', source: 'tool: read_file' },
+            { text: 'e', source: '来自用户输入' },
+          ],
+          fact_count: 5,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    const chips = screen.getAllByTestId('fact-recon-source');
+    expect(chips.map((c) => c.dataset.sourceKind)).toEqual([
+      'file',
+      'web',
+      'memory',
+      'tool',
+      'other',
+    ]);
+  });
+});
+
+describe('classifySource', () => {
+  it('web: URL / web / 网页关键字', () => {
+    expect(classifySource('https://arxiv.org/abs/2026.0101')).toBe('web');
+    expect(classifySource('http://www.cnki.net/')).toBe('web');
+    expect(classifySource('www.google.com')).toBe('web');
+    expect(classifySource('网页来源')).toBe('web');
+    expect(classifySource('internet search')).toBe('web');
+  });
+
+  it('memory: 记忆 / 用户偏好关键字', () => {
+    expect(classifySource('memory')).toBe('memory');
+    expect(classifySource('用户偏好')).toBe('memory');
+    expect(classifySource('memories/user-profile')).toBe('memory');
+  });
+
+  it('tool: tool 关键字 / 工具名', () => {
+    expect(classifySource('tool: grep')).toBe('tool');
+    expect(classifySource('read_file(src/main.ts)')).toBe('tool');
+    expect(classifySource('browser navigate to page')).toBe('tool');
+  });
+
+  it('file: 带扩展名或路径特征', () => {
+    expect(classifySource('src/foo.py')).toBe('file');
+    expect(classifySource('/abs/path.tsx')).toBe('file');
+    expect(classifySource('docs/architecture.md')).toBe('file');
+    expect(classifySource('config.json')).toBe('file');
+  });
+
+  it('other: 无法归类时', () => {
+    expect(classifySource('')).toBe('other');
+    expect(classifySource('unknown source')).toBe('other');
+    expect(classifySource('来自用户输入')).toBe('other');
   });
 });
