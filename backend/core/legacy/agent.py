@@ -134,6 +134,11 @@ DEFAULT_ORCH_MAX_ITERATIONS = 25
 #: 原错误面终止——同一请求盲目重试必然复现，压缩是唯一出路。
 _MAX_FIRST_AID_ATTEMPTS = 2
 
+#: v2: 溢出恢复（第三级）的最大尝试次数。first_aid 两轮都压不下时，
+#: 改走 ``overflow_recovery`` —— 工具结果激进剪枝 + shadow 最旧消息。
+#: 对标 deepseek-harness compaction-basic 的 overflow recovery。
+_MAX_OVERFLOW_RECOVERY_ATTEMPTS = 1
+
 #: 预防性压缩的熔断阈值：连续这么多次迭代压不下来（压完仍超预算）就停止
 #: 继续尝试，把 token 花在真正的 LLM 调用上而不是反复改写历史。
 #: 对标 ZCode ``compact/policy.ts`` 的 MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES。
@@ -1950,6 +1955,23 @@ class SageAgent:
 
         return resolve_tool_call_budget(policy_value)
 
+    def _overflow_recover(
+        self,
+        messages: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """v2 第三级溢出恢复：就地改写 ``messages``，返回恢复报告。
+
+        first_aid 两轮都压不下时调用 —— 工具结果激进剪枝（head 256 +
+        tail 128 chars）+ shadow 掉最旧的一批消息。对标 deepseek-harness
+        compaction-basic 的 overflow recovery。
+        """
+        from backend.chat.overflow_recovery import compact_for_overflow
+
+        context_window = int(getattr(self.llm_config, "context_window", None) or 0)
+        result, report = compact_for_overflow(messages, context_window)
+        messages[:] = result
+        return report
+
     def _compact_if_over_budget(
         self,
         messages: List[Dict[str, Any]],
@@ -1989,14 +2011,18 @@ class SageAgent:
 
         # M1: 使用 ContextPipeline 统一编排（5 层渐进式压缩）
         from backend.chat.context_pipeline import ContextPipeline
+        from backend.model_catalog.context import compact_policy_for
 
         context_window = getattr(self.llm_config, "context_window", None) or 0
         # threshold_ratio=1.0：压到预算以内即停，与上面的 `before <= budget`
         # 门控同口径（pipeline 用 budget 而非完整窗口做分母）。
+        # v2: per-model 策略覆盖阈值 —— 小窗口模型留更大余量（更早停），
+        # 大窗口模型可以压得更贴近预算。
         pipeline = ContextPipeline(
             context_window=int(context_window),
             budget_tokens=budget,
             threshold_ratio=1.0,
+            policy=compact_policy_for(getattr(self.llm_config, "model", None)),
         )
         messages[:], report = pipeline.prepare(messages, preserve_structure=True)
         after = report.final_tokens
@@ -2575,6 +2601,8 @@ class SageAgent:
                 # 仍溢出按原错误面终止。重试对生成端透明：压缩标记直接嵌在被截断
                 # 的消息里，模型可自察上下文被治理过。
                 _first_aid_attempts = 0
+                # v2: 溢出恢复（第三级）尝试计数
+                _overflow_recovery_attempts = 0
                 # 2026-11-03: 提到 while 外层 —— 流式→非流式回退时也要能看到
                 # 已经下发过哪些 reasoning 增量，避免整段 reasoning 被重复发送。
                 stream_reasoning_parts: List[str] = []
@@ -2752,23 +2780,40 @@ class SageAgent:
                     except LLMError as overflow_err:
                         if (
                             overflow_err.type is LLMErrorType.CONTEXT_OVERFLOW
-                            and _first_aid_attempts < _MAX_FIRST_AID_ATTEMPTS
                             and not getattr(overflow_err, "_saw_content_delta", False)
                         ):
-                            _first_aid_attempts += 1
-                            _keep_recent = 6 if _first_aid_attempts == 1 else 2
-                            _before, _after = first_aid_compact(
-                                messages, keep_recent=_keep_recent
-                            )
-                            logger.warning(
-                                "run_loop 上下文溢出，第 %d 次急救压缩后重试："
-                                "估算 token %d → %d (iteration %s)",
-                                _first_aid_attempts,
-                                _before,
-                                _after,
-                                i,
-                            )
-                            continue
+                            if _first_aid_attempts < _MAX_FIRST_AID_ATTEMPTS:
+                                _first_aid_attempts += 1
+                                _keep_recent = 6 if _first_aid_attempts == 1 else 2
+                                _before, _after = first_aid_compact(
+                                    messages, keep_recent=_keep_recent
+                                )
+                                logger.warning(
+                                    "run_loop 上下文溢出，第 %d 次急救压缩后重试："
+                                    "估算 token %d → %d (iteration %s)",
+                                    _first_aid_attempts,
+                                    _before,
+                                    _after,
+                                    i,
+                                )
+                                continue
+                            # v2 第三级：溢出恢复（激进剪枝 + shadow 最旧消息）
+                            if (
+                                _overflow_recovery_attempts
+                                < _MAX_OVERFLOW_RECOVERY_ATTEMPTS
+                            ):
+                                _overflow_recovery_attempts += 1
+                                _ov_report = self._overflow_recover(messages)
+                                logger.warning(
+                                    "run_loop 上下文溢出，溢出恢复后重试："
+                                    "shadow %d 条消息，估算 token → %d，"
+                                    "压力 %.2f (iteration %s)",
+                                    _ov_report["shadowed_messages"],
+                                    _ov_report["final_tokens"],
+                                    _ov_report["pressure_after"],
+                                    i,
+                                )
+                                continue
                         raise
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system

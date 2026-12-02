@@ -1101,8 +1101,8 @@ async def test_overflow_persists_after_max_first_aid_attempts(monkeypatch):
     with pytest.raises(LLMError) as exc_info:
         await _consume()
     assert exc_info.value.type == LLMErrorType.CONTEXT_OVERFLOW
-    # 初始 1 次 + 2 次急救重试 = 3 次调用
-    assert agent.llm_client.chat.await_count == 3
+    # 初始 1 次 + 2 次急救重试 + 1 次溢出恢复 = 4 次调用
+    assert agent.llm_client.chat.await_count == 4
 
 
 @pytest.mark.asyncio()
