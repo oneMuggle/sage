@@ -57,6 +57,11 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 
+# TEC M0.4：定时任务的 SQL 认领租约。定时任务是一次阻塞式执行（无心跳
+# 机会），租约要覆盖最长的单次执行；进程崩溃后认领残留由
+# ``task_recovery`` 在租约过期后回收。
+SCHEDULED_TASK_CLAIM_LEASE_SECONDS = 900
+
 
 def _run_evolution_task(
     name: str, task: Any, trigger: str = "scheduled", run_id: str = ""
@@ -561,6 +566,10 @@ class SchedulerService:
             if task.id not in self._tasks:
                 return
             self._running.add(task.id)
+        if not self._acquire_claim(task.id):
+            with self._lock:
+                self._running.discard(task.id)
+            raise ValidationError("task is already running")
         error = None
         outcome_message_id: Optional[str] = None
         outcome_duration_ms: Optional[int] = None
@@ -609,7 +618,37 @@ class SchedulerService:
             finally:
                 with self._lock:
                     self._running.discard(task.id)
+                self._release_claim(task.id)
                 self._push_notification(task, error)
+
+    def _acquire_claim(self, task_id: str) -> bool:
+        """SQL 级单飞认领（TEC M0.4）。
+
+        进程内的 ``self._running`` 只能防本进程重入；SQL 认领额外覆盖
+        "多实例 / 上次进程崩溃后认领残留"场景。认领失败时返回 False，
+        调用方按"已在运行"处理。
+
+        SQLite 不可用时降级为"不认领但继续执行"——可用性优先，进程内
+        的 ``_running`` 仍能挡住同进程重入。
+        """
+        if self._repository is None:
+            return True
+        try:
+            return self._repository.try_claim(
+                task_id, lease_seconds=SCHEDULED_TASK_CLAIM_LEASE_SECONDS
+            )
+        except Exception:  # noqa: BLE001 — 认领失败不得阻断定时任务
+            logger.exception("task %s: SQL claim failed, firing without claim", task_id)
+            return True
+
+    def _release_claim(self, task_id: str) -> None:
+        """释放 SQL 认领（触发结束或失败时调用）。"""
+        if self._repository is None:
+            return
+        try:
+            self._repository.release_claim(task_id)
+        except Exception:  # noqa: BLE001 — 释放失败留给崩溃恢复扫描兜底
+            logger.exception("task %s: SQL claim release failed", task_id)
 
     def _push_notification(self, task: ScheduledTask, error: Optional[str]) -> None:
         """Queue a desktop-notification payload for this fire (best effort).

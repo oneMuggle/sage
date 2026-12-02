@@ -2848,6 +2848,16 @@ async function registerIpcHandlers(): Promise<void> {
         >['fetchImpl'],
         log: (event, details) => logger.warn(event, details),
       }),
+      // TEC M0.8: 回执 outbox 条目 —— 后端据此写 delivered_at。
+      // 失败只记日志（轮询继续），不抛：丢失回执 → 下次轮询会重投，符合 at-least-once。
+      ack: async (outboxIds) => {
+        await invokeBackend(
+          'scheduled_ack_notifications',
+          { outbox_ids: outboxIds },
+          BACKEND_URL,
+          backendAuthToken ?? undefined,
+        );
+      },
       intervalMs: SCHEDULER_NOTIFICATION_POLL_MS,
       log: (event, details) => logger.warn(event, details),
     });

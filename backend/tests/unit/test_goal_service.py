@@ -34,9 +34,14 @@ class MockGoalRepository:
 
     def __init__(self):
         self.goals = {}
+        self._claimed = set()  # goal_ids that have claim_running=1
+        # 模拟 DB 的 status 列：Goal 对象是同一个可变引用，调用方就地改
+        # status 不会自动落库，真实仓库要等 update()/终态写入才持久化。
+        self._persisted_status = {}
 
     def create(self, goal):
         self.goals[goal.id] = goal
+        self._persisted_status[goal.id] = goal.status.value
         return goal
 
     def get(self, goal_id):
@@ -50,6 +55,7 @@ class MockGoalRepository:
 
     def update(self, goal):
         self.goals[goal.id] = goal
+        self._persisted_status[goal.id] = goal.status.value
         return goal
 
     def delete(self, goal_id):
@@ -57,6 +63,57 @@ class MockGoalRepository:
             del self.goals[goal_id]
             return True
         return False
+
+    # ─── TEC L1 claim 层（Mock 实现）──────────────────────────────────
+    def claim_and_start(self, goal_id, new_status="running", started_at=None, lease_seconds=120):
+        goal = self.goals.get(goal_id)
+        if goal is None:
+            return None
+        if goal_id in self._claimed:
+            return None  # 已被其他进程认领
+        if goal.status.value not in ("pending", "paused"):
+            return None
+        from backend.domain.autonomous_goals import GoalStatus
+        goal.status = GoalStatus(new_status)
+        if started_at:
+            from backend.utils.timezones import ensure_utc
+            goal.started_at = ensure_utc(datetime.fromisoformat(started_at))
+        self._claimed.add(goal_id)
+        self._persisted_status[goal_id] = new_status
+        return goal
+
+    def release_claim(self, goal_id):
+        self._claimed.discard(goal_id)
+
+    def heartbeat_lease(self, goal_id, lease_seconds=120):
+        pass  # Mock 无操作
+
+    def try_update_terminal_status(
+        self, goal_id, new_status, completed_at=None, last_error=None, degradation_level=None
+    ):
+        goal = self.goals.get(goal_id)
+        if goal is None:
+            return False
+        # 终态判据读 DB 的 status 列，而不是调用方就地改过的内存态
+        if self._persisted_status.get(goal_id, goal.status.value) in (
+            "completed",
+            "failed",
+            "cancelled",
+        ):
+            return False  # 已在终态，拒绝写入
+        from backend.domain.autonomous_goals import GoalStatus
+        goal.status = GoalStatus(new_status)
+        if completed_at:
+            from backend.utils.timezones import ensure_utc
+            goal.completed_at = ensure_utc(datetime.fromisoformat(completed_at))
+        if last_error is not None:
+            goal.last_error = last_error
+        if degradation_level is not None:
+            from backend.domain.autonomous_goals import DegradationLevel
+            goal.degradation_level = DegradationLevel(degradation_level)
+        self._claimed.discard(goal_id)
+        self._persisted_status[goal_id] = new_status
+        return True
 
 
 class TestGoalServiceCRUD:

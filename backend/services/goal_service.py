@@ -25,7 +25,8 @@ from backend.domain.execution_conditions import (
     TriggerMode,
 )
 from backend.services.checkpoint_manager import CheckpointManager, CheckpointReport
-from backend.services.goal_notifications import get_goal_notification_queue
+from backend.services.notification_outbox import push_goal_notification
+from backend.services.task_recovery import register_loop_task, unregister_loop_task
 from backend.services.time_window_manager import TimeWindowManager
 from backend.utils.timezones import ensure_utc, utc_now
 
@@ -109,35 +110,32 @@ class GoalService:
 
     async def start_execution(self, goal_id: str) -> Goal:
         """
-        启动目标执行
+        启动目标执行（TEC L1 单飞认领）
 
-        1. 检查目标状态（必须 PENDING 或 PAUSED）
-        2. 检查时间窗口（如果不在闲时，等待或立即执行）
-        3. 启动执行循环
+        1. 原子 SQL：status → running + claim_running 0→1 + 设置 lease
+        2. 并发第二次调用 rowcount=0 → raise ConflictError
+        3. 启动 asyncio.Task 执行循环（同时注册到 task_recovery 跟踪表）
         """
-        goal = self.goal_repo.get(goal_id)
-        if not goal:
-            raise ValueError(f"Goal not found: {goal_id}")
-
-        if goal.status not in (GoalStatus.PENDING, GoalStatus.PAUSED):
+        now = utc_now()
+        goal = self.goal_repo.claim_and_start(
+            goal_id, new_status="running", started_at=now.isoformat(),
+        )
+        if goal is None:
+            existing = self.goal_repo.get(goal_id)
+            if existing is None:
+                raise ValueError(f"Goal not found: {goal_id}")
             raise ValueError(
-                f"Cannot start goal in status {goal.status.value}. "
-                f"Expected PENDING or PAUSED."
+                f"Cannot start goal in status {existing.status.value}. "
+                f"Expected PENDING or PAUSED (not already claimed)."
             )
 
-        # 更新状态
-        goal.status = GoalStatus.RUNNING
-        goal.started_at = utc_now()
-        self.goal_repo.update(goal)
-
-        # 启动执行循环（异步）
-        asyncio.create_task(self._execute_loop(goal_id))
-
-        logger.info(f"Started execution for goal: {goal_id}")
+        loop_task = asyncio.create_task(self._execute_loop(goal_id))
+        register_loop_task(goal_id, loop_task)
+        logger.info(f"Started execution for goal: {goal_id} (single-flight claim)")
         return goal
 
     async def pause_execution(self, goal_id: str) -> Goal:
-        """暂停目标执行"""
+        """暂停目标执行（同时释放 claim）"""
         goal = self.goal_repo.get(goal_id)
         if not goal:
             raise ValueError(f"Goal not found: {goal_id}")
@@ -146,40 +144,43 @@ class GoalService:
             raise ValueError(f"Cannot pause goal in status {goal.status.value}")
 
         goal.status = GoalStatus.PAUSED
+        self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
 
         logger.info(f"Paused execution for goal: {goal_id}")
         return goal
 
     async def cancel_execution(self, goal_id: str) -> Goal:
-        """取消目标执行"""
+        """取消目标执行（终态不可逆 + 释放 claim）"""
         goal = self.goal_repo.get(goal_id)
         if not goal:
             raise ValueError(f"Goal not found: {goal_id}")
 
-        goal.status = GoalStatus.CANCELLED
-        goal.completed_at = utc_now()
-        self.goal_repo.update(goal)
+        self.goal_repo.try_update_terminal_status(
+            goal_id, "cancelled", completed_at=utc_now().isoformat(),
+        )
+        self.goal_repo.release_claim(goal_id)
 
         logger.info(f"Cancelled execution for goal: {goal_id}")
-        return goal
+        return self.goal_repo.get(goal_id) or goal
 
     # ─── 执行循环 ──────────────────────────────────────────────────
 
     async def _execute_loop(self, goal_id: str) -> None:
         """
-        主执行循环
+        主执行循环（TEC L1 heartbeat + L2 终态不可逆写入）
 
         while not terminated:
           1. 时间窗口检查
           2. 执行一轮
-          3. 检查点验证
-          4. 完成度审查
-          5. 决策：继续/停止/降级
+          3. heartbeat lease 续约（每轮一次）
+          4. 检查点验证
+          5. 完成度审查
+          6. 决策：继续/停止/降级
         """
         goal = self.goal_repo.get(goal_id)
         if not goal:
-            logger.error(f"Goal {goal_id} not found in execute_loop")
+            logger.error("Goal %s not found in execute_loop", goal_id)
             return
 
         try:
@@ -190,28 +191,30 @@ class GoalService:
                     wait_seconds = (next_time - utc_now()).total_seconds()
 
                     logger.info(
-                        f"Goal {goal_id}: outside time window, "
-                        f"waiting {wait_seconds:.0f}s until {next_time}"
+                        "Goal %s: outside time window, waiting %.0fs until %s",
+                        goal_id, wait_seconds, next_time,
                     )
                     goal.status = GoalStatus.PAUSED
+                    self.goal_repo.release_claim(goal_id)
                     self.goal_repo.update(goal)
 
-                    # 等待到下次执行时间（最多等 1 小时，避免长睡眠）
                     await asyncio.sleep(min(wait_seconds, 3600))
 
-                    # 重新加载目标（可能被用户修改）
                     goal = self.goal_repo.get(goal_id)
                     if not goal or goal.status == GoalStatus.CANCELLED:
                         break
 
                     goal.status = GoalStatus.RUNNING
+                    self.goal_repo.heartbeat_lease(goal_id)
                     self.goal_repo.update(goal)
                     continue
 
                 # 2. 执行一轮
                 round_result = await self.execute_round(goal_id)
 
-                # 重新加载目标
+                # 3. heartbeat lease 续约（防止被 task_recovery 误回收）
+                self.goal_repo.heartbeat_lease(goal_id)
+
                 goal = self.goal_repo.get(goal_id)
                 if not goal:
                     break
@@ -220,42 +223,55 @@ class GoalService:
                 goal.current_round += 1
                 goal.total_tokens_used += round_result.tokens_used
 
-                # 3. 检查点验证
+                # 4. 检查点验证
                 checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
                 goal.completion_percentage = checkpoint_report.progress_percentage
 
-                # 4. 完成度审查（Phase 3: LLM 审查）
+                # 5. 完成度审查（Phase 3: LLM 审查）
                 is_complete = await self._review_completion(goal, checkpoint_report)
 
                 if is_complete:
-                    goal.status = GoalStatus.COMPLETED
-                    # 2026-11-09: 目标完成通知（独立队列，Electron 经
-                    # notifications/pending 的 goal_notifications 键消费）
-                    get_goal_notification_queue().push(goal)
-                    goal.completed_at = utc_now()
-                    self.goal_repo.update(goal)
-                    logger.info(f"Goal {goal_id} completed at round {goal.current_round}")
+                    # D3 终态不可逆：先写终态，迟到写回静默丢弃
+                    committed = self.goal_repo.try_update_terminal_status(
+                        goal_id, "completed", completed_at=utc_now().isoformat(),
+                    )
+                    if committed:
+                        # 重新加载 goal 以获取终态快照（通知正文依赖 status）
+                        goal = self.goal_repo.get(goal_id) or goal
+                        push_goal_notification(goal)
+                        logger.info(
+                            "Goal %s completed at round %d", goal_id, goal.current_round,
+                        )
+                    # 释放 claim（终态后不再需要）
+                    self.goal_repo.release_claim(goal_id)
                     break
 
-                # 5. 保存进度
+                # 6. 保存进度
                 self.goal_repo.update(goal)
 
-                # 6. 短暂间隔（避免过快循环）
+                # 7. 短暂间隔（避免过快循环）
                 await asyncio.sleep(5)
 
         except Exception as e:
-            logger.error(f"Goal {goal_id} execution failed: {e}")
+            logger.error("Goal %s execution failed: %s", goal_id, e)
             goal = self.goal_repo.get(goal_id)
             if goal:
-                goal.status = GoalStatus.FAILED
-                goal.last_error = str(e)
-                goal.completed_at = utc_now()
                 await self._apply_degradation(goal, e)
-                self.goal_repo.update(goal)
-                # 2026-11-09: 目标失败通知。放在 last_error / 持久化之后，
-                # 这样通知正文能带上失败原因；_apply_degradation 内的守卫
-                # 保证同一次失败不会推两条。
-                get_goal_notification_queue().push(goal)
+                # D3 终态不可逆写入（迟到写回 rowcount=0 静默丢弃）
+                committed = self.goal_repo.try_update_terminal_status(
+                    goal_id, "failed",
+                    completed_at=utc_now().isoformat(),
+                    last_error=str(e),
+                    degradation_level=goal.degradation_level.value,
+                )
+                if committed:
+                    # 重新加载 goal 以获取终态快照（含 last_error / completed_at）
+                    goal = self.goal_repo.get(goal_id) or goal
+                    push_goal_notification(goal)
+                # 释放 claim
+                self.goal_repo.release_claim(goal_id)
+        finally:
+            unregister_loop_task(goal_id)
 
     async def _should_continue(self, goal: Goal) -> bool:
         """判断是否应该继续执行"""
@@ -353,6 +369,17 @@ class GoalService:
             scratch_root = data_dir / "scratch" / f"goal-{goal.id}"
             scratch_root.mkdir(parents=True, exist_ok=True)
 
+            # 记录真实 token 用量起点（UsageTracker 注入 session_id 后记录）
+            from backend.services.usage_tracker import UsageTracker
+
+            since_ms = int(started_at.timestamp() * 1000)
+            tracker = UsageTracker()
+            tokens_before = (
+                tracker.session_usage_since(goal.session_id, since_ms)
+                if goal.session_id
+                else 0
+            )
+
             # 为每个 task 创建 lane 并执行
             execution_results = []
 
@@ -406,8 +433,13 @@ class GoalService:
                         "error": str(task_error),
                     })
 
-            # 估算 token 消耗（简单启发式：每任务约 1000 tokens）
-            tokens_used = tasks_executed * 1000
+            # M0.7 真实 token 消耗：UsageTracker delta（替代 tasks_executed * 1000 启发式）
+            tokens_after = (
+                tracker.session_usage_since(goal.session_id, since_ms)
+                if goal.session_id
+                else 0
+            )
+            tokens_used = max(0, tokens_after - tokens_before)
 
             checkpoints_verified = sum(1 for c in goal.checkpoints if c.verified)
 
@@ -637,18 +669,14 @@ class GoalService:
             logger.info("Degradation: task simplify")
 
         else:
-            # 第三次失败：停止
+            # 第三次失败：停止。设置终态（内存态），通知由 _execute_loop
+            # 的终态不可逆写入统一发出，避免重复推送。
             goal.degradation_level = DegradationLevel.STOPPED
-            # 仅当本次调用真正把目标推入 FAILED 终态时才发通知；
-            # _execute_loop 的异常分支已先置 FAILED，那里由它负责推送，
-            # 此处再推会重复。
-            newly_failed = goal.status != GoalStatus.FAILED
             goal.status = GoalStatus.FAILED
             goal.completed_at = utc_now()
-            if newly_failed:
-                get_goal_notification_queue().push(goal)
             logger.warning(
-                f"Goal {goal.id}: {consecutive_failures} consecutive failures, stopping"
+                "Goal %s: %d consecutive failures, stopping",
+                goal.id, consecutive_failures,
             )
 
     # ─── 辅助方法 ──────────────────────────────────────────────────

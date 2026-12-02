@@ -319,11 +319,11 @@ class BashSessionRegistry:
 
         def _notify(finished_shell_id: str, exit_code: Optional[int]) -> None:
             try:
-                from backend.services.background_notifications import (
-                    get_background_notification_queue,
+                from backend.services.notification_outbox import (
+                    push_background_notification,
                 )
 
-                get_background_notification_queue().push(
+                push_background_notification(
                     shell_id=finished_shell_id,
                     command=command,
                     exit_code=exit_code,
@@ -452,11 +452,11 @@ class BashSessionRegistry:
 
     def _notify_restored_exit(self, rec: Any) -> None:
         try:
-            from backend.services.background_notifications import (
-                get_background_notification_queue,
+            from backend.services.notification_outbox import (
+                push_background_notification,
             )
 
-            get_background_notification_queue().push(
+            push_background_notification(
                 shell_id=rec.shell_id,
                 command=rec.command,
                 exit_code=None,

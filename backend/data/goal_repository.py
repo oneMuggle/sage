@@ -186,6 +186,192 @@ class GoalRepository:
             logger.error(f"Failed to delete goal {goal_id}: {e}")
             raise
 
+    # ─── 认领层（TEC L1）───────────────────────────────────────────────
+    # 对标 ZCode `BEGIN IMMEDIATE` + `claim_running 0→1` 单飞认领。
+    # 同一 goal 只允许一个进程持有 claim_running=1；并发 start_execution
+    # 第二次调用 rowcount=0 → 返回 None。
+
+    def try_claim(self, goal_id: str, lease_seconds: int = 120) -> Optional[Goal]:
+        """SQL 级单飞认领（CAS: claim_running 0→1）。
+
+        成功返回 Goal（已刷新）；已被其他进程认领或目标不存在则返回 None。
+        lease_seconds：lease 有效期，到期后可被 task_recovery 回收。
+        """
+        from datetime import timedelta
+
+        from backend.utils.timezones import utc_now
+
+        conn = self.db.get_connection()
+        now = utc_now()
+        expires = now + timedelta(seconds=lease_seconds)
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET claim_running = 1,
+                claimed_at = ?,
+                lease_expires_at = ?
+            WHERE id = ? AND claim_running = 0
+            """,
+            (now.isoformat(), expires.isoformat(), goal_id),
+        )
+        conn.commit()
+        if cursor.rowcount == 0:
+            return None
+        return self.get(goal_id)
+
+    def claim_and_start(
+        self,
+        goal_id: str,
+        new_status: str = "running",
+        started_at: Optional[str] = None,
+        lease_seconds: int = 120,
+    ) -> Optional[Goal]:
+        """原子性：状态变更 + claim_running 0→1 + 设置 lease（start_execution 专用）。
+
+        WHERE 条件要求 claim_running=0 **且** status IN ('pending','paused')，
+        防止并发 start 和已完成目标的竞态。成功返回刷新后的 Goal；失败返回 None。
+        """
+        from datetime import timedelta
+
+        from backend.utils.timezones import utc_now
+
+        conn = self.db.get_connection()
+        now = utc_now()
+        expires = now + timedelta(seconds=lease_seconds)
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = ?,
+                started_at = COALESCE(?, started_at),
+                claim_running = 1,
+                claimed_at = ?,
+                lease_expires_at = ?
+            WHERE id = ?
+              AND claim_running = 0
+              AND status IN ('pending', 'paused')
+            """,
+            (
+                new_status,
+                started_at,
+                now.isoformat(),
+                expires.isoformat(),
+                goal_id,
+            ),
+        )
+        conn.commit()
+        if cursor.rowcount == 0:
+            return None
+        return self.get(goal_id)
+
+    def release_claim(self, goal_id: str) -> None:
+        """释放认领（执行结束或暂停时调用）。"""
+        conn = self.db.get_connection()
+        conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET claim_running = 0, claimed_at = NULL, lease_expires_at = NULL
+            WHERE id = ?
+            """,
+            (goal_id,),
+        )
+        conn.commit()
+
+    def heartbeat_lease(self, goal_id: str, lease_seconds: int = 120) -> None:
+        """续约 lease（执行循环每轮调用）。"""
+        from datetime import timedelta
+
+        from backend.utils.timezones import utc_now
+
+        expires = utc_now() + timedelta(seconds=lease_seconds)
+        conn = self.db.get_connection()
+        conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET lease_expires_at = ?
+            WHERE id = ? AND claim_running = 1
+            """,
+            (expires.isoformat(), goal_id),
+        )
+        conn.commit()
+
+    def try_update_terminal_status(
+        self,
+        goal_id: str,
+        new_status: str,
+        completed_at: Optional[str] = None,
+        last_error: Optional[str] = None,
+        degradation_level: Optional[str] = None,
+    ) -> bool:
+        """终态不可逆写入（D3）。
+
+        仅当当前状态非终态（completed/failed/cancelled）时才写入。
+        迟到写回 rowcount=0 → 返回 False，静默丢弃（不抛错）。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = ?,
+                completed_at = ?,
+                last_error = COALESCE(?, last_error),
+                degradation_level = COALESCE(?, degradation_level)
+            WHERE id = ?
+              AND status NOT IN ('completed', 'failed', 'cancelled')
+            """,
+            (
+                new_status,
+                completed_at,
+                last_error,
+                degradation_level,
+                goal_id,
+            ),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def reset_running_to_pending(self, goal_id: str) -> bool:
+        """崩溃恢复：将 RUNNING 目标回退到 PENDING（释放 claim）。"""
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = 'pending',
+                claim_running = 0,
+                claimed_at = NULL,
+                lease_expires_at = NULL
+            WHERE id = ? AND status = 'running'
+            """,
+            (goal_id,),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def find_expired_claims(self) -> List[Goal]:
+        """返回 lease 过期的 RUNNING 目标（task_recovery 扫描用）。"""
+        from backend.utils.timezones import utc_now
+
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            SELECT * FROM autonomous_goals
+            WHERE status = 'running'
+              AND claim_running = 1
+              AND lease_expires_at IS NOT NULL
+              AND lease_expires_at < ?
+            """,
+            (utc_now().isoformat(),),
+        )
+        return [self._row_to_goal(row) for row in cursor.fetchall()]
+
+    def find_orphaned_running(self, active_goal_ids: set) -> List[Goal]:
+        """返回 RUNNING 但不在 active_goal_ids 中的目标（进程内无对应 task）。"""
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            "SELECT * FROM autonomous_goals WHERE status = 'running' AND claim_running = 1",
+        )
+        all_running = [self._row_to_goal(row) for row in cursor.fetchall()]
+        return [g for g in all_running if g.id not in active_goal_ids]
+
     def _row_to_goal(self, row: sqlite3.Row) -> Goal:
         """将数据库行转换为 Goal 对象"""
         time_window_data = json.loads(row["time_window"]) if row["time_window"] else {}

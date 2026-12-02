@@ -1032,6 +1032,35 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         logger.exception("session event backfill failed (ignored)")
+        # A3: 显式 rollback 避免未回滚事务在 SQLite WAL 模式下持有 RESERVED 锁，
+        # 阻塞后续所有数据库操作（database is locked 连锁故障）。
+        try:
+            db.get_connection().rollback()
+        except Exception:
+            logger.error("rollback failed after backfill error", exc_info=True)
+    # TEC M0.6: 崩溃恢复扫描 — 进程启动时扫描 SQLite 中卡死的 RUNNING 目标，
+    # 回退到 PENDING（释放 claim），避免目标因上一次进程崩溃永久无法恢复。
+    # fail-safe：任何异常仅告警，不阻断启动。
+    try:
+        from backend.services.task_recovery import recover_interrupted_goals
+
+        _recovered = recover_interrupted_goals()
+        if _recovered:
+            logger.info("task recovery: restored %d interrupted goal(s) to PENDING", _recovered)
+    except Exception:
+        logger.exception("task recovery scan failed (ignored)")
+    # TEC M0.4: 定时任务认领租约过期的回收（进程崩溃时 _fire 的 finally 不会执行）。
+    try:
+        from backend.services.task_recovery import recover_interrupted_scheduled_tasks
+
+        _recovered_tasks = recover_interrupted_scheduled_tasks()
+        if _recovered_tasks:
+            logger.info(
+                "task recovery: released %d expired scheduled task claim(s)",
+                _recovered_tasks,
+            )
+    except Exception:
+        logger.exception("scheduled task claim recovery failed (ignored)")
     # Task 4: load builtin seed data if catalog is empty (no network access)
     # fail-safe — must not crash startup if seed parsing or DB write fails
     try:
