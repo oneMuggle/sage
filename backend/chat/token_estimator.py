@@ -180,11 +180,10 @@ def estimate_messages_tokens(messages, *, precise: bool = False, include_reasoni
             role = str(msg.get("role") or "")
         else:
             role = str(getattr(msg, "role", "") or "")
-        # role
-        total += estimate_tokens(role, precise=precise)
         # content（排除 reasoning 块，当需要单独估算时）
         content = _content_text(msg, exclude_reasoning=include_reasoning)
-        total += estimate_tokens(content, precise=precise)
+        # role + content 合并估算（保持与原口径一致，避免舍入漂移）
+        total += estimate_tokens(role + content, precise=precise)
         # reasoning（单独桶）
         if include_reasoning:
             reasoning = _extract_reasoning(msg)
