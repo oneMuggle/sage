@@ -23,7 +23,6 @@ from backend.model_catalog.context import CompactPolicy
 from backend.tools.session_read_tool import SessionReadTool
 from backend.tools.session_search_tool import SessionSearchTool
 
-
 # ─────────────────────────────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────────────────────────────
@@ -107,7 +106,6 @@ class TestPipelineWithPolicy:
             keep_recent=4,
         )
         msgs = _make_messages(30, content_len=300)
-        initial_tokens = sum(len(m["content"]) for m in msgs) // 4  # 粗估
 
         compressed, report = pipeline.prepare(msgs)
 

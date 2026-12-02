@@ -158,6 +158,6 @@ def _as_bool(value: Any) -> bool:
         return value
     if isinstance(value, str):
         return value.strip().lower() in {"true", "1", "yes", "on"}
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
         return bool(value)
     return True  # 缺省行为 = 开启摘要召回

@@ -23,7 +23,6 @@ from backend.memory.summary import (
 from backend.tools.session_read_tool import SessionReadTool
 from backend.tools.session_search_tool import SessionSearchTool, _as_bool
 
-
 # ─────────────────────────────────────────────────────────────────────
 # Fixtures
 # ─────────────────────────────────────────────────────────────────────
@@ -122,7 +121,7 @@ class TestSearchSummaries:
         assert len(results_30) <= 20  # 上限 20
 
     def test_invalid_status_raises(self, mem_db):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="status"):
             search_summaries(mem_db, "test", status="invalid")
 
     def test_percent_in_query_escaped(self, mem_db):
@@ -296,5 +295,5 @@ class TestSessionSearchToolIncludeSummaries:
         """LLM 传字符串 'false' 时应关闭摘要召回"""
         tool = SessionSearchTool(index=FakeIndex([{"message_id": "m1"}]))
         with patch.object(SessionSearchTool, "_search_summaries") as mock_search:
-            result = tool.execute(query="test", include_summaries="false")
+            tool.execute(query="test", include_summaries="false")
         mock_search.assert_not_called()
