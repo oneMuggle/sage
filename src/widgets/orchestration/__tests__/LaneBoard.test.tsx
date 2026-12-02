@@ -85,9 +85,24 @@ describe('LaneBoard — observability enhancements', () => {
   it('BoardSummaryBar 显示各状态计数', () => {
     laneState.lanes = [
       makeLane({ lane_id: 'l1', status: 'running', started_at: BASE - 5000 }),
-      makeLane({ lane_id: 'l2', status: 'succeeded', started_at: BASE - 10000, completed_at: BASE - 2000 }),
-      makeLane({ lane_id: 'l3', status: 'succeeded', started_at: BASE - 10000, completed_at: BASE - 3000 }),
-      makeLane({ lane_id: 'l4', status: 'failed', started_at: BASE - 1000, completed_at: BASE - 500 }),
+      makeLane({
+        lane_id: 'l2',
+        status: 'succeeded',
+        started_at: BASE - 10000,
+        completed_at: BASE - 2000,
+      }),
+      makeLane({
+        lane_id: 'l3',
+        status: 'succeeded',
+        started_at: BASE - 10000,
+        completed_at: BASE - 3000,
+      }),
+      makeLane({
+        lane_id: 'l4',
+        status: 'failed',
+        started_at: BASE - 1000,
+        completed_at: BASE - 500,
+      }),
     ];
     renderBoard();
     const bar = screen.getByTestId('board-summary-bar');

@@ -177,10 +177,7 @@ const FRESHNESS_LEVEL_COLORS: Record<FreshnessSummaryInfo['overall_level'], stri
   dead: 'bg-error/15 text-error',
 };
 
-const FRESHNESS_LEVEL_I18N: Record<
-  FreshnessSummaryInfo['overall_level'],
-  TranslationKey
-> = {
+const FRESHNESS_LEVEL_I18N: Record<FreshnessSummaryInfo['overall_level'], TranslationKey> = {
   fresh: 'orchestration.board.level.fresh',
   stale: 'orchestration.board.level.stale',
   dead: 'orchestration.board.level.dead',
@@ -357,8 +354,7 @@ export function LaneBoard() {
       <BoardSummaryBar lanes={lanes} />
       <div className="flex items-center justify-between gap-2 mb-3">
         <div>{boardSummary && <FreshnessBadge summary={boardSummary} />}</div>
-        <div className="flex items-center gap-1.5">
-        </div>
+        <div className="flex items-center gap-1.5"></div>
       </div>
       <div className="flex gap-4">
         <Column
