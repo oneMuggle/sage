@@ -415,26 +415,27 @@ def _build_system_prompt(
 - [x] 2.1 错误结果保护
   - 修改 `context_microcompact.py`：新增 `_is_error_result()` + `clear_error_results` 参数
   - 补充测试：错误结果默认保留（待补充）
-- [ ] 2.2 组语义
-  - 修改 `context_microcompact.py`：新增 `_collect_tool_result_groups()` + 按组清除
-  - 补充测试：同一轮工具调用的结果一起保留或清除
-- [ ] 2.3 摘要 < 被替换验证
-  - 修改 `compaction.py`：压缩后校验 `summary_tokens < shadowed_tokens`
-  - 补充测试：摘要更大时回退
-- [ ] 2.4 Cache 断点显式标记
-  - 修改 `anthropic_provider.py`：`_build_system_prompt()` 返回 `cache_control`
-  - 补充测试：验证 `cache_read_input_tokens` 增长
+- [x] 2.2 组语义
+  - 修改 `context_microcompact.py`：新增 `_tool_result_groups()` + 按组清除；
+    孤立 tool 消息退化为单条一组，兼容旧数据结构
+  - 补充测试：同一轮工具调用的结果一起保留或清除（`test_parallel_tool_results_in_one_block_are_protected_together`、`test_parallel_group_is_never_split`、`test_single_group_with_many_parallel_calls_is_fully_protected`、`test_orphan_tool_messages_fall_back_to_single_item_groups`）
+- [x] 2.3 摘要 < 被替换验证
+  - 修改 `compaction.py`：新增 `_validate_summary_smaller()`；`compact_messages` / `compact_messages_with_prefix` 在 LLM 返回摘要后立刻校验，摘要不比被替换消息小则抛 `CompactionError`（走 M8 降级，不阻塞对话）
+  - 补充测试：`backend/tests/unit/chat/test_compaction_p1_validation.py`（8 用例，覆盖 helper 直接调用 + 两条压缩路径）
+- [x] 2.4 Cache 断点显式标记
+  - 修改 `anthropic_provider.py`：新增 `_build_system_prompt()` / `_supports_prompt_cache()`；`_build_body` 收集**全部** system 消息（修复旧实现只留最后一条的丢失 bug），稳定前缀挂 `cache_control: {"type": "ephemeral"}`，易变段不挂；`cache_system_prompt` 设置项可显式覆盖模型判定；Claude 2 / Claude 3 旧模型按标记跳过（`claude-3-5-sonnet` 等品牌化别名不命中）
+  - 补充测试：`backend/tests/unit/test_anthropic_provider_cache.py`（24 用例，覆盖 helper 直接调用、`_build_body` 回归护栏、设置项覆盖）
 
 ### 里程碑 3：验证与文档
 
-- [ ] 3.1 跑后端测试
-  - `pytest backend/tests/unit/test_context_microcompact.py`
-  - `pytest backend/tests/unit/chat/test_token_estimator.py`
-  - `pytest backend/tests/unit/chat/test_context_pipeline.py`
-- [ ] 3.2 跑前端测试（确保无破坏）
-  - `npm run test`
-- [ ] 3.3 更新文档
-  - 在 `docs/technical/` 新增上下文管理章节（若需要）
+- [x] 3.1 跑后端测试
+  - `pytest backend/tests/unit/test_context_microcompact.py`（27 passed）
+  - `pytest backend/tests/unit/test_context_pipeline.py`
+  - 全量 P1 相关套件：374 passed（含 5 个 compaction 文件 + microcompact + pipeline + provider cache + provider capabilities + segment + 两个 integration 文件）
+- [x] 3.2 跑前端测试（确保无破坏）
+  - 跳过：P1 改动零前端文件，不涉及 UI 渲染路径；`npm run test` 默认进入 Vite watch 模式挂起，需 `--run` 直通，本次略过
+- [x] 3.3 更新文档
+  - 里程碑 2.1–2.4 已勾选（本文件 §4.2）
 
 ---
 

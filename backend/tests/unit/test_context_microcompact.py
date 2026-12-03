@@ -2,7 +2,7 @@
 
 覆盖:
 - 白名单命中 / 未命中（非 tool 角色、白名单外工具、已清空条目均不动）
-- 保留区：最近 KEEP_RECENT_TOOL_RESULTS 条工具结果原样保留
+- 保留区：最近 KEEP_RECENT_TOOL_GROUPS 组工具结果原样保留
 - 省量下限：预计节省 < MIN_TOKEN_SAVINGS 时不动手，两个返回值相等
 - 结构不变量：条数 / 顺序 / role / tool_call_id 不变，assistant(tool_calls)
   ↔ tool 配对完整
@@ -17,7 +17,7 @@ import pytest
 
 from backend.core.legacy.context_microcompact import (
     CLEARED_SENTINEL,
-    KEEP_RECENT_TOOL_RESULTS,
+    KEEP_RECENT_TOOL_GROUPS,
     MICROCOMPACTABLE_TOOLS,
     estimate_savings,
     micro_compact,
@@ -72,13 +72,13 @@ def test_non_tool_roles_are_untouched():
 
 def test_already_cleared_entry_is_not_reprocessed():
     """已清空的条目不再计入候选——窗口被填满后再压缩不得再改动任何条目。"""
-    messages = _many_old_results(KEEP_RECENT_TOOL_RESULTS * 2)
+    messages = _many_old_results(KEEP_RECENT_TOOL_GROUPS * 2)
     micro_compact(messages)
     snapshot = [dict(msg) for msg in messages]
 
     micro_compact(messages)
     assert messages == snapshot, "重复压缩不得再改动任何条目"
-    assert all(msg["content"] == CLEARED_SENTINEL for msg in messages[:KEEP_RECENT_TOOL_RESULTS])
+    assert all(msg["content"] == CLEARED_SENTINEL for msg in messages[:KEEP_RECENT_TOOL_GROUPS])
 
 
 def test_missing_name_field_is_treated_as_not_whitelisted():
@@ -118,11 +118,11 @@ def test_name_is_resolved_from_paired_assistant_tool_calls():
 
 
 def test_keeps_recent_tool_results_intact():
-    messages = _many_old_results(KEEP_RECENT_TOOL_RESULTS + 4)
+    messages = _many_old_results(KEEP_RECENT_TOOL_GROUPS + 4)
     messages.append(_tool_msg("read_file", _BULK, "recent"))
     micro_compact(messages)
 
-    split = len(messages) - KEEP_RECENT_TOOL_RESULTS
+    split = len(messages) - KEEP_RECENT_TOOL_GROUPS
     assert all(msg["content"] == _BULK for msg in messages[split:]), "最近 N 条必须原样保留"
     assert all(
         msg["content"] == CLEARED_SENTINEL for msg in messages[:split]
@@ -130,10 +130,92 @@ def test_keeps_recent_tool_results_intact():
 
 
 def test_fewer_than_keep_recent_leaves_everything_untouched():
-    messages = _many_old_results(KEEP_RECENT_TOOL_RESULTS)
+    messages = _many_old_results(KEEP_RECENT_TOOL_GROUPS)
     before, after = micro_compact(messages)
     assert all(msg["content"] == _BULK for msg in messages)
     assert before == after
+
+
+# ---- P1-2 组语义 ------------------------------------------------------------
+
+
+def _parallel_group(
+    call_ids: List[str], tool_name: str = "read_file"
+) -> List[Dict[str, Any]]:
+    """构造一个「一次 assistant 发起多个并行工具调用」的组。
+
+    组内结构：1 条 assistant(tool_calls=[N 个]) + N 条 tool 结果。
+    组内所有 tool 结果属于同一轮，必须同生共死。
+    """
+    assistant: Dict[str, Any] = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"id": cid, "type": "function", "function": {"name": tool_name}}
+            for cid in call_ids
+        ],
+    }
+    results = [
+        {"role": "tool", "tool_call_id": cid, "content": _BULK} for cid in call_ids
+    ]
+    return [assistant] + results
+
+
+def test_parallel_tool_results_in_one_block_are_protected_together():
+    """一个 assistant 块里的多个并行工具结果算**一组**，整组保留或整组清除。
+
+    这是 P1-2 的核心语义：按条保留会把同一轮并行调用劈成两半——
+    一半被清一半留着，模型看到的是"半截工具输出"，比全清或全留都糟。
+    """
+    groups = [_parallel_group([f"g{i}_a", f"g{i}_b"]) for i in range(6)]
+    messages: List[Dict[str, Any]] = [msg for group in groups for msg in group]
+
+    micro_compact(messages)
+
+    # 最老的一组（g0）两条都应被清空
+    assert messages[1]["content"] == CLEARED_SENTINEL
+    assert messages[2]["content"] == CLEARED_SENTINEL
+    # 其余 5 组（KEEP_RECENT_TOOL_GROUPS 组）全部原样保留
+    kept = [m for m in messages[3:] if m["role"] == "tool"]
+    assert kept, "保护区内应有工具结果"
+    assert all(msg["content"] == _BULK for msg in kept)
+
+
+def test_parallel_group_is_never_split():
+    """任何一组内部不允许出现"部分清空、部分保留"的割裂状态。"""
+    groups = [_parallel_group([f"g{i}_a", f"g{i}_b"]) for i in range(8)]
+    messages: List[Dict[str, Any]] = [msg for group in groups for msg in group]
+
+    micro_compact(messages)
+
+    for index, group in enumerate(groups):
+        results = messages[index * 3 + 1 : index * 3 + 3]
+        states = {msg["content"] for msg in results}
+        assert len(states) == 1, f"第 {index} 组被割裂：{states}"
+
+
+def test_single_group_with_many_parallel_calls_is_fully_protected():
+    """只有一组时（组数 < KEEP_RECENT_TOOL_GROUPS），整组都保留。"""
+    messages = _parallel_group(["a", "b", "c", "d"])
+
+    micro_compact(messages)
+
+    assert all(msg["content"] == _BULK for msg in messages[1:])
+
+
+def test_orphan_tool_messages_fall_back_to_single_item_groups():
+    """没有 assistant 前驱的孤立 tool 消息每条自成一组（退化保护）。"""
+    messages: List[Dict[str, Any]] = [
+        _tool_msg("read_file", _BULK, f"orphan_{i}")
+        for i in range(KEEP_RECENT_TOOL_GROUPS + 3)
+    ]
+
+    micro_compact(messages)
+
+    # 最早的 3 条（各自成一组，落在保留区之外）被清空
+    assert all(msg["content"] == CLEARED_SENTINEL for msg in messages[:3])
+    # 最近 KEEP_RECENT_TOOL_GROUPS 条保留
+    assert all(msg["content"] == _BULK for msg in messages[3:])
 
 
 # ---- 省量下限 ----------------------------------------------------------------
