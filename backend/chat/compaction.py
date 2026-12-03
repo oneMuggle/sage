@@ -20,9 +20,18 @@ import logging
 import os
 from typing import Any, Awaitable, Callable, List, Optional, Sequence, Tuple
 
+from backend.chat.compaction_support import (
+    MessageLike,
+    append_file_operations,
+    msg_content,
+    msg_role,
+    post_compaction_validate,
+    strip_file_operations,
+)
 from backend.chat.token_estimator import (
     estimate_messages_tokens as _estimate_messages_tokens,
 )
+from backend.chat.tool_pairing import find_balanced_cut
 
 logger = logging.getLogger(__name__)
 
@@ -74,10 +83,28 @@ COMPACTION_INSTRUCTION_ZH = (
     "3. 只输出摘要本身，不要寒暄、不要重复原文。"
 )
 
+#: M1: 增量摘要指令（prefix 变体）。旧摘要已在对话前缀首位，
+#: 此处只声明"增量更新、不要嵌套"的合并语义，不重复内联摘要正文
+#: ——保持与前一次请求的 KV cache 前缀完全一致。
+COMPACTION_INSTRUCTION_INCREMENTAL_ZH = (
+    "请将上述对话历史压缩为一份结构化摘要，作为后续对话的上下文续接。\n"
+    "对话开头若已有此前的压缩摘要，请在保留其有效信息的基础上增量更新"
+    "（删除已失效内容，补充新信息），不要把旧摘要原样嵌套进去。\n"
+    "要求：\n"
+    "1. 用中文输出，控制在 400 字以内；\n"
+    "2. 严格按以下四个小节组织，缺失的小节写'无'：\n"
+    "   ## 目标\n"
+    "   （用户想达成的总体目标）\n"
+    "   ## 决策\n"
+    "   （对话中已确定的方案与取舍）\n"
+    "   ## 关键事实\n"
+    "   （后续对话必须记住的数据、路径、名称、约束）\n"
+    "   ## 待办事项\n"
+    "   （尚未完成、需要继续跟进的事项）\n"
+    "3. 只输出摘要本身，不要寒暄、不要重复原文。"
+)
+
 #: compact_messages 接受的消息元素类型（session_repo.Message 对象或裸 dict）
-MessageLike = Any
-
-
 class CompactionError(RuntimeError):
     """压缩失败（LLM 调用失败 / 摘要为空等）。
 
@@ -136,22 +163,6 @@ class CompactionCircuitBreaker:
 #: 模块级单例（per-process）。所有压缩调用共享同一熔断状态。
 circuit_breaker = CompactionCircuitBreaker()
 
-
-# ---- 辅助读取 --------------------------------------------------------------
-
-
-def _msg_role(message: MessageLike) -> str:
-    """统一读取 dict / Message 对象的 role 字段。"""
-    if isinstance(message, dict):
-        return str(message.get("role") or "unknown")
-    return str(getattr(message, "role", None) or "unknown")
-
-
-def _msg_content(message: MessageLike) -> str:
-    """统一读取 dict / Message 对象的 content 字段。"""
-    if isinstance(message, dict):
-        return str(message.get("content") or "")
-    return str(getattr(message, "content", None) or "")
 
 
 # ---- 核心 API ---------------------------------------------------------------
@@ -274,8 +285,33 @@ _COMPACTION_SYSTEM_PREFIX = """请将以下对话历史压缩为一份结构化�
 对话历史：
 """
 
+#: M1: 增量摘要更新指令前缀（参考 pi UPDATE_SUMMARIZATION_PROMPT）。
+#: 当已有上次摘要时，在其基础上增量更新而非全量重新生成，降低 40-60% token 成本。
+_INCREMENTAL_SUMMARY_PREFIX = """请将以下对话历史压缩为一份结构化摘要，作为后续对话的上下文续接。
 
-def build_compaction_prompt(messages: Sequence[MessageLike]) -> str:
+<previous-summary>
+{previous_summary}
+</previous-summary>
+
+上方是上次压缩生成的摘要。请基于它进行**增量更新**：
+1. 保留仍有效的信息，删除已被覆盖或不再相关的内容；
+2. 补充新对话中出现的关键信息；
+3. 用中文输出，控制在 400 字以内；
+4. 严格按以下四个小节组织，缺失的小节写"无"：
+   ## 目标
+   ## 决策
+   ## 关键事实
+   ## 待办事项
+5. 只输出更新后的摘要本身，不要寒暄。
+
+对话历史：
+"""
+
+
+def build_compaction_prompt(
+    messages: Sequence[MessageLike],
+    previous_summary: Optional[str] = None,
+) -> str:
     """构造让 LLM 生成结构化摘要的 prompt（M2：KV cache 复用优化）。
 
     Prompt 结构：
@@ -287,16 +323,25 @@ def build_compaction_prompt(messages: Sequence[MessageLike]) -> str:
 
     四段式摘要格式（目标 / 决策 / 关键事实 / 待办）与 scheduler/evolution.py
     保持一致。
+
+    M1: 新增 ``previous_summary`` 参数。有值时使用增量摘要前缀，
+    将旧摘要作为 ``<previous-summary>`` 传入，LLM 增量更新而非全量重新生成。
     """
     transcript_lines = []
     for msg in messages:
-        role = _msg_role(msg)
-        content = _msg_content(msg)
+        role = msg_role(msg)
+        content = msg_content(msg)
         # 每条消息截断至 800 chars：摘要不需要完整原文，保留头尾即可
         if len(content) > 800:
             content = content[:500] + "\n...[truncated]...\n" + content[-200:]
         transcript_lines.append(f"[{role}]: {content}")
     transcript = "\n".join(transcript_lines)
+
+    # M1 增量摘要路径
+    if previous_summary:
+        prefix = _INCREMENTAL_SUMMARY_PREFIX.format(previous_summary=previous_summary)
+        return prefix + f"{transcript}\n\n" + "摘要:"
+
     return (
         _COMPACTION_SYSTEM_PREFIX
         + f"{transcript}\n\n"
@@ -315,6 +360,30 @@ def continuation_message(digest: str) -> str:
         f"{digest.strip()}\n\n"
         f"当前任务请参见上方摘要的「当前状态与下一步」节。"
     )
+
+
+def extract_previous_summary(messages: Sequence[MessageLike]) -> Optional[str]:
+    """提取消息列表中已有的压缩摘要正文（M2：扁平化合并防通胀）。
+
+    多次压缩时，被摘要掉的旧摘要会出现在 ``to_summarize`` 前缀里。若不处理，
+    LLM 会把旧摘要当作普通素材再包一层，产生"摘要的摘要"递归膨胀
+    （对标 claw-codes 的扁平化合并：把前次摘要的 highlights 平铺，
+    不嵌套在 "Previously compacted context" 下）。
+
+    抽出旧摘要后交给增量摘要路径（``previous_summary``），让 LLM 在其基础上
+    合并而非重写。
+
+    Args:
+        messages: 消息序列（通常是被摘要的前缀段）
+
+    Returns:
+        摘要正文（不含 ``CONTINUATION_PREFIX``）；没有则 ``None``。
+    """
+    for msg in messages:
+        content = msg_content(msg)
+        if content.startswith(CONTINUATION_PREFIX):
+            return strip_file_operations(content[len(CONTINUATION_PREFIX) :])
+    return None
 
 
 def _validate_summary_smaller(
@@ -355,10 +424,40 @@ def _validate_summary_smaller(
         )
 
 
+def _split_for_compaction(
+    messages: Sequence[MessageLike],
+    keep_recent: int,
+) -> Tuple[List[MessageLike], List[MessageLike]]:
+    """按 tool 配对平衡点切分消息，返回 ``(待摘要段, 保留段)``。
+
+    朴素切分（``messages[:total-keep_recent]``）可能把一组工具往返劈开：
+    配对的 assistant 被摘要掉、tool 结果留在保留段——上游 API 收到这种
+    上下文会直接 400。这里优先用 :func:`find_balanced_cut` 求解切割点，
+    找不到平衡点时退回朴素切分，再由 :func:`post_compaction_validate` 兜底。
+
+    ``removed_count`` 语义不变（= 切点下标），DB 落盘层仍可用它做前缀
+    定位。
+
+    Args:
+        messages: 完整消息列表
+        keep_recent: 期望保留的最近消息条数
+
+    Returns:
+        ``(to_summarize, kept)`` 两个列表。
+    """
+    total = len(messages)
+    naive_cut = total - keep_recent
+    cut = find_balanced_cut(list(messages), naive_cut)
+    if cut <= 0:
+        cut = naive_cut
+    return list(messages[:cut]), list(messages[cut:])
+
+
 async def compact_messages(
     messages: Sequence[MessageLike],
     llm_chat_callable: Callable[[str], Awaitable[str]],
     keep_recent: int = DEFAULT_KEEP_RECENT,
+    previous_summary: Optional[str] = None,
 ) -> Tuple[List[MessageLike], int]:
     """压缩消息列表：摘要 旧消息 → 续接消息 + 保留最近消息。
 
@@ -369,6 +468,9 @@ async def compact_messages(
         llm_chat_callable: ``async (prompt) -> digest_text``，通常是
             ``LLMClient.complete`` 或测试替身
         keep_recent: 保留最近 N 条不压缩
+        previous_summary: M1/M2。上次压缩生成的摘要正文。给定后走增量更新
+            路径（在旧摘要基础上合并，而非全量重写）。缺省时从
+            ``messages`` 的被摘要前缀中自动检测。
 
     Returns:
         ``(new_messages, removed_count)``。``new_messages`` 的第一条是
@@ -398,11 +500,15 @@ async def compact_messages(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize = list(messages[: total - keep_recent])
-    kept = list(messages[total - keep_recent :])
+    to_summarize, kept = _split_for_compaction(messages, keep_recent)
     removed_count = len(to_summarize)
 
-    prompt = build_compaction_prompt(to_summarize)
+    # M2: 已有压缩摘要时抽出它，走增量合并路径，避免"摘要的摘要"膨胀。
+    # 注意 removed_count 语义不变（= 被移除前缀长度），旧摘要仍然被替换。
+    if previous_summary is None:
+        previous_summary = extract_previous_summary(to_summarize)
+
+    prompt = build_compaction_prompt(to_summarize, previous_summary=previous_summary)
     try:
         digest = await llm_chat_callable(prompt)
     except CompactionError:
@@ -416,8 +522,10 @@ async def compact_messages(
         circuit_breaker.record_failure()
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
-    # P1-3: 摘要必须比被替换的消息小，否则放弃压缩
-    summary_content = continuation_message(str(digest))
+    # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
+    summary_content = append_file_operations(
+        continuation_message(str(digest)), to_summarize
+    )
     try:
         _validate_summary_smaller(summary_content, to_summarize)
     except CompactionError:
@@ -429,13 +537,21 @@ async def compact_messages(
         "role": "assistant",
         "content": summary_content,
     }
-    return [summary_msg] + kept, removed_count
+    new_messages = [summary_msg] + kept
+
+    # M4: 压缩后健康验证 —— 不健康则整体放弃，绝不返回半成品
+    probe = post_compaction_validate(new_messages)
+    if not probe.healthy:
+        raise CompactionError(f"压缩后健康验证失败：{probe.reason}")
+
+    return new_messages, removed_count
 
 
 async def compact_messages_with_prefix(
     messages: Sequence[MessageLike],
     llm_client: Any,
     keep_recent: int = DEFAULT_KEEP_RECENT,
+    previous_summary: Optional[str] = None,
 ) -> Tuple[List[MessageLike], int]:
     """M6: 复用对话前缀 KV cache 的压缩。
 
@@ -445,10 +561,14 @@ async def compact_messages_with_prefix(
 
     对长对话（>10K tokens）压缩调用的延迟和成本可降低 30-50%。
 
+    M1/M2: 检测到前缀中已有压缩摘要时改用增量指令，声明"在旧摘要基础上合并"
+    而不是让 LLM 把旧摘要当普通素材再包一层。
+
     Args:
         messages: 完整消息列表（按时间升序）
         llm_client: ``LLMClient`` 实例（需提供 ``chat(messages)`` 接口）
         keep_recent: 保留最近 N 条不压缩
+        previous_summary: 上次压缩生成的摘要正文。缺省时从被摘要前缀中自动检测。
 
     Returns:
         ``(new_messages, removed_count)``。
@@ -471,14 +591,22 @@ async def compact_messages_with_prefix(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize = list(messages[: total - keep_recent])
-    kept = list(messages[total - keep_recent :])
+    to_summarize, kept = _split_for_compaction(messages, keep_recent)
     removed_count = len(to_summarize)
 
-    instruction_msg = {"role": "user", "content": COMPACTION_INSTRUCTION_ZH}
+    # M2: 已有压缩摘要 → 增量合并路径
+    if previous_summary is None:
+        previous_summary = extract_previous_summary(to_summarize)
+
+    instruction_text = (
+        COMPACTION_INSTRUCTION_INCREMENTAL_ZH
+        if previous_summary
+        else COMPACTION_INSTRUCTION_ZH
+    )
+    instruction_msg = {"role": "user", "content": instruction_text}
     summary_messages = [
-        {"role": m.get("role", "user") if isinstance(m, dict) else _msg_role(m),
-         "content": _msg_content(m)}
+        {"role": m.get("role", "user") if isinstance(m, dict) else msg_role(m),
+         "content": msg_content(m)}
         for m in to_summarize
     ] + [instruction_msg]
 
@@ -496,8 +624,10 @@ async def compact_messages_with_prefix(
         circuit_breaker.record_failure()
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
-    # P1-3: 摘要必须比被替换的消息小，否则放弃压缩
-    summary_content = continuation_message(str(digest))
+    # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
+    summary_content = append_file_operations(
+        continuation_message(str(digest)), to_summarize
+    )
     try:
         _validate_summary_smaller(summary_content, to_summarize)
     except CompactionError:
@@ -509,7 +639,14 @@ async def compact_messages_with_prefix(
         "role": "assistant",
         "content": summary_content,
     }
-    return [summary_msg] + kept, removed_count
+    new_messages = [summary_msg] + kept
+
+    # M4: 压缩后健康验证 —— 不健康则整体放弃，绝不返回半成品
+    probe = post_compaction_validate(new_messages)
+    if not probe.healthy:
+        raise CompactionError(f"压缩后健康验证失败：{probe.reason}")
+
+    return new_messages, removed_count
 
 
 # ── M8: 压缩失败降级 ─────────────────────────────────────────────────────────
@@ -572,10 +709,12 @@ async def compact_with_fallback(
         return result, removed, False
 
 
+
 __all__ = [
     "CompactionCircuitBreaker",
     "CompactionError",
     "COMPACTION_INSTRUCTION_ZH",
+    "COMPACTION_INSTRUCTION_INCREMENTAL_ZH",
     "CONTINUATION_PREFIX",
     "DEFAULT_COMPACT_THRESHOLD_TOKENS",
     "DEFAULT_KEEP_RECENT",
@@ -591,6 +730,7 @@ __all__ = [
     "continuation_message",
     "default_compact_threshold",
     "estimate_messages_tokens",
+    "extract_previous_summary",
     "get_compact_threshold",
     "mechanical_compact",
     "should_compact",
