@@ -4,6 +4,8 @@ The resolver feeds the planner with pointers to related past sessions. It must
 never break the planner: every failure mode has to degrade to an empty list.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 

@@ -372,7 +372,10 @@ async def run_plan_preflight(
                         {
                             "state": "research_complete",
                             "research_report": report.to_dict(),
-                            "facts": [f.to_dict() for f in report.findings],
+                            "facts": [
+                                f.to_dict() if hasattr(f, "to_dict") else str(f)
+                                for f in report.findings
+                            ],
                         },
                     )
                     result["research_report"] = report.to_dict()
