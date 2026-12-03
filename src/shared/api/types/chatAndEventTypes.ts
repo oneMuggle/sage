@@ -464,7 +464,10 @@ export type AgentState =
   | 'awaiting_step_confirm'
   // 2026-11-07: 插话消费回执 —— run_loop 在迭代边界排空 steering 队列后推送,
   // 载荷见 AgentEvent.steer_info; 前端据此移除输入框上方的暂存 chip。
-  | 'steer_consumed';
+  | 'steer_consumed'
+  // 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时每波开始/完成时推送,
+  // 载荷见 WaveProgressEvent。
+  | 'wave_progress';
 
 /**
  * TM2 (DSH 对标 R11): 上下文水位计量快照 —— 随 `state: 'context_pressure'`
@@ -651,6 +654,16 @@ export interface TaskStatusEvent {
   // 中改过目标 / 新增 / 取消该任务时携带，任务树渲染"已调整"徽章（可追溯哪些
   // 任务偏离了初始计划）。普通任务无此键。
   adjusted?: boolean;
+}
+
+// 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时,每波开始/完成各推送一次。
+// 前端据此渲染 wave 进度条（当前波 / 总波数）及波次内的任务归属。
+export interface WaveProgressEvent {
+  state: 'wave_progress';
+  wave_phase: 'started' | 'completed';
+  wave_index: number;
+  total_waves: number;
+  task_ids: string[];
 }
 
 // ─── live-events P0 (2026-09-06): 子代理实时执行镜像 ───────────────────
@@ -895,6 +908,12 @@ export interface AgentEvent {
   // 2026-11-07: state === 'steer_consumed' 时携带被消费的插话 id 列表。
   // 前端据此移除暂存区 chip 并按 id 落聊天区（与撤回竞态的去重依据）。
   steer_info?: { ids: string[] };
+  // 编排可观测性 (2026-12): state === 'wave_progress' 时的 wave 载荷。
+  // 前端据此渲染多波次编排进度（当前波 / 总波数 / 波内任务）。
+  wave_phase?: 'started' | 'completed';
+  wave_index?: number;
+  total_waves?: number;
+  task_ids?: string[];
   // Multi-Agent Orchestration (2026-08-11): 宽松字段（与 llmStream.ts AgentEvent 同步）
   run_id?: string;
   plan?: TaskPlanItem[];

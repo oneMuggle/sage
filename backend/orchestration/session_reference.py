@@ -144,7 +144,7 @@ def _parse_datetime(raw: Any) -> Optional[datetime]:
         return raw
     if isinstance(raw, bool):
         return None
-    if isinstance(raw, (int, float)):
+    if isinstance(raw, (int, float)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
         return _from_epoch_millis(raw)
     if isinstance(raw, str):
         return _from_iso_text(raw)

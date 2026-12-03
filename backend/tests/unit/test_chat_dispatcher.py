@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 from contextlib import ExitStack
+from typing import List
 from unittest.mock import patch
 
 import pytest
