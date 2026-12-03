@@ -18,6 +18,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.chat.compaction import compact_messages, should_compact
+from backend.chat.compaction_guard import CompactionGuard
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
 from backend.memory import get_memory_manager
@@ -41,6 +42,27 @@ def _safe_log_field(value: object, max_length: int = 64) -> str:
 #
 # 压缩逻辑本体在 backend/chat/compaction.py（对 DB 纯净，便于单测）；
 # 本节只负责装配 LLM 客户端 + 落盘编排。
+
+#: M3: 会话级压缩守卫表 —— 记录每个会话的压缩节奏，用于识别
+#: "压缩→生成→再压缩"的 rapid refill 循环（典型症状：模型单轮输出
+#: 过长，压缩完上下文立刻又被填满）。只做**检测与告警**，不跳过压缩
+#: ——跳过会让超预算的上下文直接进 LLM 请求，代价是用户可见报错。
+_AUTO_COMPACT_GUARDS: Dict[str, CompactionGuard] = {}
+
+#: 守卫表上限。超出后按插入顺序淘汰最早的条目，避免长期运行后无限增长。
+_MAX_TRACKED_COMPACTION_GUARDS = 64
+
+
+def _get_compaction_guard(session_id: str) -> CompactionGuard:
+    """取（必要时创建）会话级压缩守卫。"""
+    guard = _AUTO_COMPACT_GUARDS.get(session_id)
+    if guard is None:
+        if len(_AUTO_COMPACT_GUARDS) >= _MAX_TRACKED_COMPACTION_GUARDS:
+            oldest = next(iter(_AUTO_COMPACT_GUARDS))
+            _AUTO_COMPACT_GUARDS.pop(oldest, None)
+        guard = CompactionGuard()
+        _AUTO_COMPACT_GUARDS[session_id] = guard
+    return guard
 
 
 def _build_compaction_llm_callable(
@@ -250,6 +272,20 @@ async def _maybe_auto_compact_session(
     after = await to_thread(
         lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
     )
+    # M3: 记录压缩节奏，识别 rapid refill（压完又被快速填满）。
+    guard = _get_compaction_guard(session_id)
+    if guard.rapid_refill():
+        logger.warning(
+            "[M3] session=%s 压缩后上下文被快速回填，压缩收益可能有限",
+            _safe_log_field(session_id),
+        )
+    guard.record()
+    if guard.is_looping():
+        logger.warning(
+            "[M3] session=%s 近期连续压缩多次（疑似 rapid refill 死循环），"
+            "建议开启新会话",
+            _safe_log_field(session_id),
+        )
     logger.info(
         "[M4] session=%s 自动压缩完成: removed=%s after=%s",
         _safe_log_field(session_id),

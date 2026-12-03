@@ -573,6 +573,11 @@ class SageAgent:
         # L7: 每-run 工具调用数守卫的配置来源（register_all_tools 透传同一
         # policy;此处自留一份供 run_loop 读 max_tool_calls_per_run）。
         self.tool_policy = policy or ToolPolicy()
+        # M3: 压缩守卫（rapid refill 防护）—— 记录本轮 run 内压缩节奏，
+        # 用于识别"压缩→生成→再压缩"的快速回填循环。
+        from backend.chat.compaction_guard import CompactionGuard
+
+        self._compact_guard = CompactionGuard()
 
         # 加载 agent profile (阶段 1: Profile → 运行时)
         # 从 SQLite 读最新版本, 用户刚 PATCH 的 enabled/system_prompt 立即生效
@@ -2038,6 +2043,14 @@ class SageAgent:
         # 灌入了超大内容，重复压缩无益。
         if after > budget:
             return failures + 1
+        # M3: 记录本轮压缩节奏，识别 rapid refill（压完又被快速填满）。
+        self._compact_guard.record()
+        if self._compact_guard.is_looping():
+            logger.warning(
+                "run_loop 迭代 %s 近期连续压缩多次（疑似 rapid refill 死循环），"
+                "建议开启新会话",
+                iteration,
+            )
         if before > 0 and after > before * _RAPID_REFILL_RATIO:
             # 压到预算内了，但回收不足 10%——单次压缩几乎白做，后续迭代
             # 大概率再次触发。只告警不熔断：预算内就是安全的。
@@ -2110,6 +2123,8 @@ class SageAgent:
 
         # 每次 run_loop 重置未应答计数(跨会话不累积)
         self._consecutive_unanswered = 0
+        # M3: 每-run 重置压缩守卫（跨 run 不累积）
+        self._compact_guard.reset()
         # L12-lite: 本轮 run 的中断事件 (fresh, 绑定当前事件循环)
         self._interrupt_event = asyncio.Event()
         # RT5: run 活跃窗口 —— steering 注入仅在窗口内被接受。
