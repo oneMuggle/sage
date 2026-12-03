@@ -33,6 +33,15 @@ class TaskState(str, Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
 
+    def __str__(self) -> str:
+        """固定为枚举值。
+
+        Python 3.11 起 ``Enum.__format__`` 改用 ``__str__``，mixin 枚举
+        （``str, Enum``）的 f-string 输出会变成 ``"TaskState.RUNNING"``。
+        显式覆写使 3.8/3.10/3.11+ 的字符串表现一致。
+        """
+        return self.value
+
     @property
     def is_terminal(self) -> bool:
         """该状态是否为终态（不可逆）。"""
@@ -55,6 +64,10 @@ class TaskKind(str, Enum):
     REMINDER = "reminder"
     HEALTH_CHECK = "health_check"
     SCHEDULED = "scheduled"
+
+    def __str__(self) -> str:
+        """固定为枚举值（与 TaskState 一致，见其 __str__ 说明）。"""
+        return self.value
 
 
 @dataclass(frozen=True)
