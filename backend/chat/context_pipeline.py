@@ -59,6 +59,46 @@ _BUDGET_EFFECTIVE_THRESHOLD = 0.6
 #: sliding_window 默认保留的最近消息条数
 DEFAULT_KEEP_RECENT = 6
 
+#: provider usage 与估算偏差超过此阈值时切换到 provider 实报
+_PROVIDER_USAGE_DEVIATION_THRESHOLD = 0.15
+
+
+# ── 工具函数 ─────────────────────────────────────────────────────────────────
+
+
+def _resolve_token_count(
+    estimated: int,
+    provider_usage: Optional[Dict[str, Any]],
+) -> Tuple[int, str]:
+    """Provider 实报优先（偏差 >15% 时切换）。
+
+    当 provider 报告的 prompt_tokens 与估算值偏差超过 15% 时，采用 provider 值，
+    因为 provider 实报更准确（考虑了 cache、reasoning 等估算无法覆盖的因素）。
+
+    Args:
+        estimated: 估算 token 数
+        provider_usage: provider 返回的 usage 字典，含 prompt_tokens 字段
+
+    Returns:
+        (token_count, source): source 为 "estimate" 或 "provider_usage"
+    """
+    if not provider_usage:
+        return estimated, "estimate"
+    provider_tokens = provider_usage.get("prompt_tokens", 0)
+    if not isinstance(provider_tokens, int) or provider_tokens <= 0:
+        return estimated, "estimate"
+    # 偏差 > 15% 时采用 provider 值
+    deviation = abs(provider_tokens - estimated) / max(estimated, 1)
+    if deviation > _PROVIDER_USAGE_DEVIATION_THRESHOLD:
+        logger.info(
+            "provider usage override: estimated=%d, provider=%d, deviation=%.2f",
+            estimated,
+            provider_tokens,
+            deviation,
+        )
+        return provider_tokens, "provider_usage"
+    return estimated, "estimate"
+
 
 # ── 数据类 ───────────────────────────────────────────────────────────────────
 
@@ -347,6 +387,7 @@ class ContextPipeline:
         dynamic_parts: Optional[List[str]] = None,
         query: Optional[str] = None,
         preserve_structure: bool = False,
+        provider_usage: Optional[Dict[str, Any]] = None,
     ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
         """同步压缩（Layer 0-2，无 LLM 调用）。
 
@@ -361,13 +402,21 @@ class ContextPipeline:
                 （microcompact / first_aid），不执行 sliding_window ——
                 消息条数与顺序保持不变。run_loop 迭代边界用它，
                 因为删消息会破坏 tool_call ↔ tool 配对与系统提示词。
+            provider_usage: provider 返回的 usage 字典（含 prompt_tokens）。
+                偏差 >15% 时切换到 provider 实报，更准确。
 
         Returns:
             ``(compressed_messages, report)``
         """
         dynamic_parts = dynamic_parts or []
+        # Provider usage 优先（偏差 >15% 时切换）
+        estimated_initial = estimate_messages_tokens(messages)
+        initial_tokens, token_source = _resolve_token_count(estimated_initial, provider_usage)
+        if token_source == "provider_usage":
+            logger.debug("using provider usage for initial token count: %d", initial_tokens)
+
         report = CompressionReport(
-            initial_tokens=estimate_messages_tokens(messages),
+            initial_tokens=initial_tokens,
             context_window=self.context_window,
             budget_tokens=self.budget_tokens,
         )
@@ -384,7 +433,8 @@ class ContextPipeline:
 
         # 压力检查：inject_budget 后已足够则停止。
         # 窗口/预算未知时不做门控 —— 继续走确定性压缩层。
-        current_tokens = estimate_messages_tokens(messages)
+        # 扣除 inject_budget 节省量（provider usage 优先）
+        current_tokens = initial_tokens - report.layer_savings.get("inject_budget", 0)
         if (
             self._effective_window > 0
             and self._pressure(current_tokens) < _BUDGET_EFFECTIVE_THRESHOLD
@@ -436,6 +486,7 @@ class ContextPipeline:
         query: Optional[str] = None,
         preserve_structure: bool = False,
         llm_client: Any = None,
+        provider_usage: Optional[Dict[str, Any]] = None,
     ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
         """异步压缩（Layer 0-3，含 LLM 摘要）。
 
@@ -452,6 +503,8 @@ class ContextPipeline:
             llm_client: M6。传入 ``LLMClient`` 实例后，Layer 3 改用
                 ``compact_messages_with_prefix`` 复用对话前缀的 KV cache。
                 不传则走原有 ``compact_messages`` 行为。
+            provider_usage: provider 返回的 usage 字典（含 prompt_tokens）。
+                偏差 >15% 时切换到 provider 实报，更准确。
 
         Returns:
             ``(compressed_messages, report)``
@@ -463,6 +516,7 @@ class ContextPipeline:
             dynamic_parts=dynamic_parts,
             query=query,
             preserve_structure=preserve_structure,
+            provider_usage=provider_usage,
         )
 
         # 压力仍高则尝试 LLM 摘要

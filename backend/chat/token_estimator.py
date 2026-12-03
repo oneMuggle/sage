@@ -78,6 +78,72 @@ def _calibrated_heuristic(text: str) -> int:
     return max(1, int(cjk * _CJK_TOKENS_PER_CHAR + other / _CHARS_PER_TOKEN))
 
 
+def _extract_reasoning(msg) -> str:
+    """提取 reasoning / thinking 内容。
+
+    支持两种格式：
+    - Claude: msg.content 是 list，其中 type="thinking" 或 type="reasoning" 块
+    - OpenAI: msg.reasoning 字段
+
+    Args:
+        msg: 消息（dict 或对象）
+
+    Returns:
+        reasoning 文本，若无则返回空字符串
+    """
+    content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
+    # Claude: content 是 list，其中 thinking/reasoning 块
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict):
+                block_type = block.get("type", "")
+                if block_type in ("thinking", "reasoning"):
+                    text = block.get("thinking", "") or block.get("text", "")
+                    if text:
+                        parts.append(str(text))
+        return "\n".join(parts)
+    # OpenAI: reasoning 字段
+    reasoning = msg.get("reasoning") if isinstance(msg, dict) else getattr(msg, "reasoning", None)
+    if reasoning:
+        return str(reasoning)
+    return ""
+
+
+def _content_text(msg, *, exclude_reasoning: bool = False) -> str:
+    """提取 content 文本。
+
+    Args:
+        msg: 消息（dict 或对象）
+        exclude_reasoning: 是否排除 reasoning 块（当 reasoning 单独估算时）
+
+    Returns:
+        content 文本
+    """
+    content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
+    if not content:
+        return ""
+    # content 是 list（多模态或带 reasoning）
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict):
+                block_type = block.get("type", "")
+                # 排除 reasoning 块（当需要单独估算时）
+                if exclude_reasoning and block_type in ("thinking", "reasoning"):
+                    continue
+                # 文本块
+                if block_type == "text" or "text" in block:
+                    text = block.get("text", "")
+                    if text:
+                        parts.append(str(text))
+            elif isinstance(block, str):
+                parts.append(block)
+        return "\n".join(parts)
+    # content 是字符串
+    return str(content)
+
+
 def _tool_calls_text(tool_calls) -> str:
     """把 tool_calls 归一成可估算的文本。
 
@@ -93,24 +159,38 @@ def _tool_calls_text(tool_calls) -> str:
     return json.dumps(tool_calls, ensure_ascii=False, default=str)
 
 
-def estimate_messages_tokens(messages, *, precise: bool = False) -> int:
-    """估算消息列表总 token 数（role + content + tool_calls）。
+def estimate_messages_tokens(messages, *, precise: bool = False, include_reasoning: bool = True) -> int:
+    """估算消息列表总 token 数（role + content + tool_calls + reasoning）。
 
     替代 ``backend.chat.compaction.estimate_messages_tokens`` 和
     ``backend.core.legacy.context_first_aid.estimate_messages_tokens``，
     统一口径。dict 与对象（``session_repo.Message``）两种形态都支持。
+
+    Args:
+        messages: 消息列表
+        precise: True 时用 tiktoken（±2%，需安装），否则用校准启发式（±10%）
+        include_reasoning: 是否单独计入 reasoning blocks（默认 True）
+
+    Returns:
+        估算 token 数
     """
     total = 0
     for msg in messages:
         if isinstance(msg, dict):
             role = str(msg.get("role") or "")
-            content = str(msg.get("content") or "")
-            tool_calls = msg.get("tool_calls")
         else:
             role = str(getattr(msg, "role", "") or "")
-            content = str(getattr(msg, "content", "") or "")
-            tool_calls = getattr(msg, "tool_calls", None)
+        # content（排除 reasoning 块，当需要单独估算时）
+        content = _content_text(msg, exclude_reasoning=include_reasoning)
+        # role + content 合并估算（保持与原口径一致，避免舍入漂移）
         total += estimate_tokens(role + content, precise=precise)
+        # reasoning（单独桶）
+        if include_reasoning:
+            reasoning = _extract_reasoning(msg)
+            if reasoning:
+                total += estimate_tokens(reasoning, precise=precise)
+        # tool_calls
+        tool_calls = msg.get("tool_calls") if isinstance(msg, dict) else getattr(msg, "tool_calls", None)
         raw = _tool_calls_text(tool_calls)
         if raw:
             total += estimate_tokens(raw, precise=precise)
