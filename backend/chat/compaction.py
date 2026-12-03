@@ -39,7 +39,10 @@ MIN_COMPACT_MESSAGE_COUNT = 12
 DEFAULT_KEEP_RECENT = 6
 
 #: 续接消息前缀（claw-code continuation-message 模式）
-CONTINUATION_PREFIX = "[上下文已压缩] 此前对话摘要："
+#: M3: 增加定向引导，帮助 LLM 快速定位当前工作状态
+CONTINUATION_PREFIX = (
+    "[上下文已压缩] 此前对话摘要如下。请基于摘要继续工作，不要重复已完成的任务。"
+)
 
 #: settings KV 白名单 key（见 backend/data/settings_repo.py:KEYS）
 SETTINGS_KEY = "compact_threshold_tokens"
@@ -48,19 +51,26 @@ SETTINGS_KEY = "compact_threshold_tokens"
 ENV_THRESHOLD_KEY = "SAGE_COMPACT_THRESHOLD"
 
 #: M6: 压缩指令（追加到对话前缀后，provider 对前缀 KV cache 可复用）
+#: H4: 7 节结构化摘要（借鉴 ZCode 9 节 + deepseek-harness 7 节）
 COMPACTION_INSTRUCTION_ZH = (
     "请将上述对话历史压缩为一份结构化摘要，作为后续对话的上下文续接。\n"
     "要求：\n"
-    "1. 用中文输出，控制在 400 字以内；\n"
-    "2. 严格按以下四个小节组织，缺失的小节写'无'：\n"
+    "1. 用中文输出，控制在 600 字以内；\n"
+    "2. 严格按以下七个小节组织，缺失的小节写'无'：\n"
     "   ## 目标\n"
     "   （用户想达成的总体目标）\n"
     "   ## 决策\n"
     "   （对话中已确定的方案与取舍）\n"
+    "   ## 涉及文件与代码\n"
+    "   （修改/创建的文件路径、关键函数名、重要代码片段）\n"
+    "   ## 错误与修复\n"
+    "   （遇到的问题及已采用的解决方案，避免重复踩坑）\n"
     "   ## 关键事实\n"
     "   （后续对话必须记住的数据、路径、名称、约束）\n"
     "   ## 待办事项\n"
     "   （尚未完成、需要继续跟进的事项）\n"
+    "   ## 当前状态与下一步\n"
+    "   （当前工作进度、下一步具体操作）\n"
     "3. 只输出摘要本身，不要寒暄、不要重复原文。"
 )
 
@@ -75,6 +85,56 @@ class CompactionError(RuntimeError):
     - 手动路由 → 502 + DB 不动
     - 自动压缩 → log + 继续未压缩的聊天（压缩失败永不阻塞对话）
     """
+
+
+# ── H3: 压缩熔断器 ──────────────────────────────────────────────────────────
+# 借鉴 ZCode compact/policy.ts MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3。
+# 连续 N 次 LLM 压缩失败后熔断，降级到 mechanical_compact()，防止雪崩。
+
+
+class CompactionCircuitBreaker:
+    """连续失败计数器，达到上限后熔断。
+
+    用法::
+
+        breaker = CompactionCircuitBreaker()
+        if breaker.is_open():
+            # 跳过 LLM，直接降级
+        try:
+            result = await llm_call()
+            breaker.record_success()
+        except Exception:
+            breaker.record_failure()
+
+    测试用 :meth:`reset` 清零（模块级单例跨测试用例会积累状态）。
+    """
+
+    MAX_FAILURES: int = 3
+
+    def __init__(self) -> None:
+        self._consecutive_failures: int = 0
+
+    def record_failure(self) -> None:
+        self._consecutive_failures += 1
+
+    def record_success(self) -> None:
+        self._consecutive_failures = 0
+
+    def is_open(self) -> bool:
+        """True 表示已连续失败 MAX_FAILURES 次，应跳过 LLM 调用。"""
+        return self._consecutive_failures >= self.MAX_FAILURES
+
+    @property
+    def failure_count(self) -> int:
+        return self._consecutive_failures
+
+    def reset(self) -> None:
+        """测试用：重置计数器。"""
+        self._consecutive_failures = 0
+
+
+#: 模块级单例（per-process）。所有压缩调用共享同一熔断状态。
+circuit_breaker = CompactionCircuitBreaker()
 
 
 # ---- 辅助读取 --------------------------------------------------------------
@@ -189,19 +249,26 @@ def should_compact(
 #: provider 可缓存该前缀的 KV，只对 transcript 部分重新编码）。
 #: 参考 deepseek-harness compaction-basic/src/summarizer.ts 的
 #: COMPACTION_INSTRUCTION 策略——固定指令 + 对话前缀 → cache hit。
+#: H4: 7 节结构化摘要（借鉴 ZCode 9 节 + deepseek-harness 7 节）
 _COMPACTION_SYSTEM_PREFIX = """请将以下对话历史压缩为一份结构化摘要，作为后续对话的上下文续接。
 
 要求：
-1. 用中文输出，控制在 400 字以内；
-2. 严格按以下四个小节组织，缺失的小节写"无"：
+1. 用中文输出，控制在 600 字以内；
+2. 严格按以下七个小节组织，缺失的小节写"无"：
    ## 目标
    （用户想达成的总体目标）
    ## 决策
    （对话中已确定的方案与取舍）
+   ## 涉及文件与代码
+   （修改/创建的文件路径、关键函数名、重要代码片段）
+   ## 错误与修复
+   （遇到的问题及已采用的解决方案，避免重复踩坑）
    ## 关键事实
    （后续对话必须记住的数据、路径、名称、约束）
    ## 待办事项
    （尚未完成、需要继续跟进的事项）
+   ## 当前状态与下一步
+   （当前工作进度、下一步具体操作）
 3. 只输出摘要本身，不要寒暄、不要重复原文。
 
 对话历史：
@@ -238,8 +305,16 @@ def build_compaction_prompt(messages: Sequence[MessageLike]) -> str:
 
 
 def continuation_message(digest: str) -> str:
-    """生成替换旧消息的续接内容（claw-code continuation-message 模式）。"""
-    return f"{CONTINUATION_PREFIX}\n{digest.strip()}"
+    """生成替换旧消息的续接内容（claw-code continuation-message 模式）。
+
+    M3: 末尾加定向提示，引导 LLM 参考"当前状态与下一步"节，
+    减少压缩后 LLM 迷失方向或重复已完成任务的概率。
+    """
+    return (
+        f"{CONTINUATION_PREFIX}\n\n"
+        f"{digest.strip()}\n\n"
+        f"当前任务请参见上方摘要的「当前状态与下一步」节。"
+    )
 
 
 def _validate_summary_smaller(
@@ -304,9 +379,18 @@ async def compact_messages(
         CompactionError: 没有可压缩的消息、LLM 调用失败、摘要为空，
             或 P1-3 校验发现摘要不比被替换内容小。
             绝不返回半成品——失败时调用方应整体跳过。
+            熔断器打开时（连续失败 >= MAX_FAILURES）也抛此异常，
+            消息为 ``"circuit_breaker_open"``。
     """
     if keep_recent < 0:
         raise CompactionError(f"keep_recent must be >= 0, got {keep_recent}")
+
+    # H3: 熔断器打开时跳过 LLM，调用方降级到 mechanical_compact
+    if circuit_breaker.is_open():
+        raise CompactionError(
+            f"circuit_breaker_open: 连续 {circuit_breaker.failure_count} 次失败，"
+            "跳过 LLM 调用"
+        )
 
     total = len(messages)
     if total <= keep_recent:
@@ -322,17 +406,25 @@ async def compact_messages(
     try:
         digest = await llm_chat_callable(prompt)
     except CompactionError:
+        circuit_breaker.record_failure()
         raise
     except Exception as exc:
+        circuit_breaker.record_failure()
         raise CompactionError(f"LLM 摘要调用失败: {exc}") from exc
 
     if not digest or not str(digest).strip():
+        circuit_breaker.record_failure()
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
     # P1-3: 摘要必须比被替换的消息小，否则放弃压缩
     summary_content = continuation_message(str(digest))
-    _validate_summary_smaller(summary_content, to_summarize)
+    try:
+        _validate_summary_smaller(summary_content, to_summarize)
+    except CompactionError:
+        circuit_breaker.record_failure()
+        raise
 
+    circuit_breaker.record_success()
     summary_msg = {
         "role": "assistant",
         "content": summary_content,
@@ -364,7 +456,15 @@ async def compact_messages_with_prefix(
     Raises:
         CompactionError: 没有可压缩的消息、LLM 调用失败、摘要为空，
             或 P1-3 校验发现摘要不比被替换内容小。
+            熔断器打开时也抛此异常（消息为 ``"circuit_breaker_open"``）。
     """
+    # H3: 熔断器打开时跳过 LLM
+    if circuit_breaker.is_open():
+        raise CompactionError(
+            f"circuit_breaker_open: 连续 {circuit_breaker.failure_count} 次失败，"
+            "跳过 LLM 调用"
+        )
+
     total = len(messages)
     if total <= keep_recent:
         raise CompactionError(
@@ -386,17 +486,25 @@ async def compact_messages_with_prefix(
         response = await llm_client.chat(summary_messages)
         digest = response.content
     except CompactionError:
+        circuit_breaker.record_failure()
         raise
     except Exception as exc:
+        circuit_breaker.record_failure()
         raise CompactionError(f"LLM 摘要调用失败: {exc}") from exc
 
     if not digest or not str(digest).strip():
+        circuit_breaker.record_failure()
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
     # P1-3: 摘要必须比被替换的消息小，否则放弃压缩
     summary_content = continuation_message(str(digest))
-    _validate_summary_smaller(summary_content, to_summarize)
+    try:
+        _validate_summary_smaller(summary_content, to_summarize)
+    except CompactionError:
+        circuit_breaker.record_failure()
+        raise
 
+    circuit_breaker.record_success()
     summary_msg = {
         "role": "assistant",
         "content": summary_content,
@@ -465,6 +573,7 @@ async def compact_with_fallback(
 
 
 __all__ = [
+    "CompactionCircuitBreaker",
     "CompactionError",
     "COMPACTION_INSTRUCTION_ZH",
     "CONTINUATION_PREFIX",
@@ -475,6 +584,7 @@ __all__ = [
     "MIN_COMPACT_MESSAGE_COUNT",
     "SETTINGS_KEY",
     "build_compaction_prompt",
+    "circuit_breaker",
     "compact_messages",
     "compact_messages_with_prefix",
     "compact_with_fallback",
