@@ -7,7 +7,7 @@
     "backend/core": 1,
     "backend/data": 0,
     "backend/domain": 0,
-    "backend/memory": 2,
+    "backend/memory": 1,
     "backend/office": 2,
     "backend/orchestration": 0,
     "backend/scheduler": 1,

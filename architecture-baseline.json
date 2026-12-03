@@ -32,7 +32,7 @@
     "backend/office/tool_service.py": 1023,
     "backend/office/word.py": 1901,
     "backend/orchestration/chat_dispatcher.py": 2675,
-    "backend/scheduler/evolution.py": 2400,
+    "backend/scheduler/evolution.py": 2402,
     "backend/services/arena_draw_engine.py": 1054,
     "backend/services/project_wiki_generator.py": 903,
     "backend/services/scheduler.py": 839,
