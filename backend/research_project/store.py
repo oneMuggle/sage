@@ -6,6 +6,7 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import Optional
 
 from backend.data.database import _SQLITE_LOCK, Database
 from backend.research_project.models import (
@@ -37,6 +38,14 @@ class ResearchProjectRepository:
                     phases_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS research_writing_links (
+                    project_id TEXT NOT NULL,
+                    writing_session_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (project_id, writing_session_id)
                 )
             """)
             if not caller_owns_transaction:
@@ -129,6 +138,30 @@ class ResearchProjectRepository:
             )
             if cursor.rowcount == 0:
                 raise ValueError(f"Project {project_id} not found")
+
+    def bind_writing_session(
+        self, project_id: uuid.UUID, writing_session_id: str
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+        with self._transaction() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO research_writing_links
+                   (project_id, writing_session_id, created_at)
+                   VALUES (?, ?, ?)""",
+                (str(project_id), writing_session_id, now),
+            )
+
+    def get_bound_writing_session(self, project_id: uuid.UUID) -> Optional[str]:
+        conn = self.db.get_connection()
+        row = conn.execute(
+            """SELECT writing_session_id FROM research_writing_links
+               WHERE project_id = ?
+               ORDER BY created_at DESC LIMIT 1""",
+            (str(project_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        return row["writing_session_id"]
 
     @staticmethod
     def _serialize_phases(phases) -> str:
