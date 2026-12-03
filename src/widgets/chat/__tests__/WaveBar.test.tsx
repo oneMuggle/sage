@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
 import { WaveBar } from '../WaveBar';
 

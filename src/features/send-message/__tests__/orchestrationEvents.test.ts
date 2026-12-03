@@ -696,7 +696,7 @@ describe('applyOrchestrationEventToBoard — Task 10 (orch_preflight legacy + wa
   it('orch_preflight with legacy "phase" key updates preflightPhase if value is a valid preflight phase', () => {
     useChatStreamStore.getState().setTaskBoard(SID, { runId: 'r1', plan: [], statuses: {} });
     const handled = applyOrchestrationEventToBoard(
-      evt({ state: 'orch_preflight', phase: 'clarify' as any }),
+      evt({ state: 'orch_preflight', phase: 'clarify' }),
       SID,
     );
     expect(handled).toBe(true);

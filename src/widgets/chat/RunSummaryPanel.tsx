@@ -1,7 +1,7 @@
 // src/widgets/chat/RunSummaryPanel.tsx
+import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ChevronDown, FileCode2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { clsx } from 'clsx';
 
 import { useChangesListStore } from '../../features/changes/changesListStore';
 import {

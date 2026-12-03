@@ -128,8 +128,6 @@ export function evaluateSubagentLivePanelAudit(
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function exportSubagentLivePanelAuditJson(
-  input: SubagentLivePanelAuditInput,
-): string {
+export function exportSubagentLivePanelAuditJson(input: SubagentLivePanelAuditInput): string {
   return JSON.stringify(evaluateSubagentLivePanelAudit(input));
 }
