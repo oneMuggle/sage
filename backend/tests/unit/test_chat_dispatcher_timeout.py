@@ -15,7 +15,7 @@ from backend.core.legacy.agent_state import AgentEvent, AgentState
 from backend.orchestration.chat_dispatcher import ChatDispatcher
 from backend.orchestration.orch_settings import OrchSettings
 from backend.tests.unit.test_chat_dispatcher import (
-    _collect_events,
+    _collect_task_status_events,
     _make_queue,
     _patch_subagents,
 )
@@ -59,7 +59,7 @@ async def test_task_timeout_marks_failed():
 
     assert slow.cancelled is True
     assert "task_timeout" in aggregated
-    events = _collect_events(queue, 3)
+    events = _collect_task_status_events(queue)
     assert events[-1]["status"] == "failed"
     assert "task_timeout" in events[-1]["error"]
 
@@ -121,5 +121,5 @@ async def test_task_timeout_disabled_when_zero():
         )
 
     assert "最终完成" in aggregated
-    events = _collect_events(queue, 3)
+    events = _collect_task_status_events(queue)
     assert events[-1]["status"] == "done"

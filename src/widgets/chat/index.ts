@@ -8,6 +8,7 @@ export { ActiveAgentIndicator } from './ActiveAgentIndicator';
 export { SubagentLivePanel } from './SubagentLivePanel';
 
 export { RunSummaryPanel } from './RunSummaryPanel';
+export { WaveBar } from './WaveBar';
 
 export interface ChatWidgetBarrelAuditInput {
   exportedComponentCount: number;

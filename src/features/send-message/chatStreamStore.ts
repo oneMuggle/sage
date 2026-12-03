@@ -230,6 +230,17 @@ export interface BudgetCheckpointInfo {
   reasons?: string[];
 }
 
+/**
+ * Task 9 (2026-12-02): 波次进度状态 — 多波次执行时显示当前波次信息。
+ * waveIndex 0-based（与后端 wave_index 一致），显示层格式化在 T11 处理。
+ */
+export interface WaveProgressState {
+  waveIndex: number;
+  totalWaves: number;
+  phase: 'started' | 'completed';
+  taskIds: string[];
+}
+
 /** 单个会话的流式槽位（S2 键控） */
 export interface SessionStreamSlots {
   streaming: StreamingState | null;
@@ -324,6 +335,11 @@ export interface SessionStreamSlots {
   iterationOffset: number;
   /** M1 (2026-12-01): 工具调用计时——记录每个 tool_call.id 的起始时间戳 */
   toolCallTimings: Map<string, number>;
+  /**
+   * Task 9 (2026-12-02): 波次进度 — 多波次执行时显示当前波次信息。
+   * null = 无波次执行（单波次或非编排任务）。
+   */
+  waveProgress: WaveProgressState | null;
 }
 
 const EMPTY_SLOTS: SessionStreamSlots = {
@@ -344,6 +360,7 @@ const EMPTY_SLOTS: SessionStreamSlots = {
   pendingSteer: [],
   iterationOffset: 0,
   toolCallTimings: new Map(),
+  waveProgress: null,
 };
 
 /** 空槽位工厂：构造/打桩槽位时用它展开，新增字段不会再漏（浅拷贝即可，
@@ -422,6 +439,8 @@ interface ChatStreamStoreState {
   ) => void;
   /** 2026-11-25: 合并一条 plan_progress 到会话的规划时间线。 */
   setPlanProgress: (sessionId: string, item: PlanProgressItem) => void;
+  /** Task 9 (2026-12-02): 写入/清空波次进度（多波次执行指示）。 */
+  setWaveProgress: (sessionId: string, progress: WaveProgressState | null) => void;
   /**
    * 2026-10-28 (Plan Mode 增强): 写入/清空计划模式的执行模式推荐。
    * 由 `plan_execution_mode` 事件驱动（该事件在 DONE 之前到达）。
@@ -558,6 +577,8 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
         // 本轮规划过程的瞬态；preflightPhase 此前遗漏重置，会跨轮残留。
         planProgress: null,
         preflightPhase: null,
+        // Task 9 (2026-12-02): 新一轮清掉上一轮的波次进度指示。
+        waveProgress: null,
       }),
     })),
 
@@ -746,6 +767,11 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
         }),
       };
     }),
+
+  setWaveProgress: (sessionId, progress) =>
+    set((prev) => ({
+      sessions: writeSlots(prev.sessions, sessionId, { waveProgress: progress }),
+    })),
 
   setExecutionModeRecommendation: (sessionId, recommendation) =>
     set((prev) => ({

@@ -17,6 +17,7 @@ import type {
   TaskProgressEvent,
   TaskReviewEvent,
   TaskStatusEvent,
+  WaveProgressEvent,
 } from '../../shared/api/types';
 import { bumpArtifactEvent } from '../artifacts/artifactEventsStore';
 import { useChangesListStore } from '../changes/changesListStore';
@@ -258,6 +259,19 @@ export function applyOrchestrationEventToBoard(evt: AgentEvent, sid: string): bo
     const segId = typeof evt.segment_id === 'number' ? evt.segment_id : 0;
     const reason = typeof evt.reason === 'string' ? evt.reason : '';
     board.setShiftInfo(sid, { segmentId: segId, reason, createdAt: Date.now() });
+    return true;
+  }
+
+  // 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时每波开始/完成各推送一次。
+  // 写入 waveProgress 槽位供 WaveBar 组件渲染（Task 11）。
+  if (evt.state === 'wave_progress') {
+    const wp = evt as WaveProgressEvent;
+    board.setWaveProgress(sid, {
+      waveIndex: wp.wave_index,
+      totalWaves: wp.total_waves,
+      phase: wp.wave_phase,
+      taskIds: wp.task_ids ?? [],
+    });
     return true;
   }
 
