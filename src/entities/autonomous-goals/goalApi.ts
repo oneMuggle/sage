@@ -6,6 +6,7 @@
 import { backendRequest } from '../../shared/api/backendRequest';
 
 import type {
+  ContinuationStatus,
   CreateGoalInput,
   ExecutionReport,
   GenerateCheckpointsResponse,
@@ -105,6 +106,30 @@ export async function generateCheckpoints(goalId: string): Promise<GenerateCheck
   return backendRequest<GenerateCheckpointsResponse>({
     method: 'POST',
     path: `${BASE}/${goalId}/generate-checkpoints`,
+  });
+}
+
+/** 授权会话续跑该目标（用户显式 resume） */
+export async function continueGoal(goalId: string): Promise<ContinuationStatus> {
+  return backendRequest<ContinuationStatus>({
+    method: 'POST',
+    path: `${BASE}/${goalId}/continue`,
+  });
+}
+
+/** 撤销会话续跑授权 */
+export async function disarmGoal(goalId: string): Promise<ContinuationStatus> {
+  return backendRequest<ContinuationStatus>({
+    method: 'POST',
+    path: `${BASE}/${goalId}/disarm`,
+  });
+}
+
+/** 查询目标所在会话的续跑状态 */
+export async function getContinuation(goalId: string): Promise<ContinuationStatus> {
+  return backendRequest<ContinuationStatus>({
+    method: 'GET',
+    path: `${BASE}/${goalId}/continuation`,
   });
 }
 

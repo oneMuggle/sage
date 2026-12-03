@@ -7,7 +7,13 @@ import { toast } from 'sonner';
 import { create } from 'zustand';
 
 import * as goalApi from './goalApi';
-import type { CreateGoalInput, Goal, GoalStatus, UpdateGoalInput } from './types';
+import type {
+  ContinuationStatus,
+  CreateGoalInput,
+  Goal,
+  GoalStatus,
+  UpdateGoalInput,
+} from './types';
 
 interface GoalState {
   goals: Goal[];
@@ -25,6 +31,8 @@ interface GoalState {
   start: (goalId: string) => Promise<Goal>;
   pause: (goalId: string) => Promise<Goal>;
   cancel: (goalId: string) => Promise<Goal>;
+  resume: (goalId: string) => Promise<ContinuationStatus>;
+  disarmContinuation: (goalId: string) => Promise<ContinuationStatus>;
   refreshOne: (goalId: string) => Promise<void>;
   clearError: () => void;
 }
@@ -136,6 +144,30 @@ export const useGoalStore = create<GoalState>((set, get) => ({
     } catch (error: unknown) {
       set({ error: getErrorMessage(error) });
       toast.error('取消目标失败');
+      throw error;
+    }
+  },
+
+  async resume(goalId: string) {
+    try {
+      const status = await goalApi.continueGoal(goalId);
+      toast.success('已开启会话续跑');
+      return status;
+    } catch (error: unknown) {
+      set({ error: getErrorMessage(error) });
+      toast.error('开启续跑失败');
+      throw error;
+    }
+  },
+
+  async disarmContinuation(goalId: string) {
+    try {
+      const status = await goalApi.disarmGoal(goalId);
+      toast.success('已停止会话续跑');
+      return status;
+    } catch (error: unknown) {
+      set({ error: getErrorMessage(error) });
+      toast.error('停止续跑失败');
       throw error;
     }
   },

@@ -608,6 +608,15 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 )
             except Exception as status_err:  # noqa: BLE001 — fail-open
                 logger.debug("会话运行态(running)写入失败: %s", status_err)
+            # TEC M1.2: 用户回合开始 → 目标续跑驱动让路（用户活动优先于自动续跑）。
+            try:
+                from backend.services.goal_continuation_driver import (
+                    get_continuation_driver,
+                )
+
+                get_continuation_driver().notify_user_run_started(data.session_id)
+            except Exception as cont_err:  # noqa: BLE001 — fail-open
+                logger.debug("续跑让路通知失败: %s", cont_err)
             # 2026-11-19 实时排序：running 落库后推送 run_started，前端据此把
             # 会话即时置顶（SQL 已按 run_status 排序，此前运行期间无刷新信号，
             # 侧栏要等流结束 loadSessions 才重排）。伪会话（无 sessions 行）
@@ -1225,7 +1234,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             _PENDING_RUN_CANCELLATIONS.discard(run_id)
                             agent.interrupt()
                             dispatcher.cancel()
-                    agent.tool_registry.register(DispatchSubagentsTool(dispatcher))
+                    # TEC M3.2: 续跑防自派生 —— 当主 agent 的 policy 禁止后台派发，
+                    # DispatchSubagentsTool 同样拒绝 background=true。
+                    from backend.domain.tool_policy import BACKGROUND_DENY
+
+                    _deny_bg = getattr(
+                        getattr(agent, "tool_policy", None), "background_mode", None
+                    ) == BACKGROUND_DENY
+                    agent.tool_registry.register(
+                        DispatchSubagentsTool(dispatcher, deny_background=_deny_bg)
+                    )
                     # BD (round12): 后台派发的收集侧工具（与 dispatch 配对）。
                     agent.tool_registry.register(CollectSubagentsTool(dispatcher))
                     if (
@@ -3160,6 +3178,19 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     _terminal_status,
                     _terminal_error,
                 )
+                # TEC M1.2: 回合正常落定（完成/被取消回 idle）→ 若该会话挂着
+                # active 续跑目标，唤醒驱动安排下一轮。suspended/failed 不续跑。
+                if _terminal_status in ("completed", "idle"):
+                    try:
+                        from backend.services.goal_continuation_driver import (
+                            get_continuation_driver,
+                        )
+
+                        get_continuation_driver().notify_session_settled(
+                            data.session_id
+                        )
+                    except Exception as cont_err:  # noqa: BLE001 — fail-open
+                        logger.debug("续跑调度触发失败: %s", cont_err)
             except Exception as status_err:  # noqa: BLE001 — fail-open
                 logger.debug("会话运行态(%s)写入失败: %s", _terminal_status, status_err)
             # C2a: 注销四路事件监听（sink 持有 entry/queue 引用，不注销
