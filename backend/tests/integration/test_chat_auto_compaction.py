@@ -97,7 +97,7 @@ async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
 
     # 2026-11-05 非破坏压缩：14 条历史全部保留（前 8 条标记 compacted_at），
     # 另加 1 条续接摘要；会话页面可见完整记录。
-    assert any(c.startswith("[上下文已压缩] 此前对话摘要：") for c in contents)
+    assert any(c.startswith("[上下文已压缩] 此前对话摘要如下。") for c in contents)
     assert sum(1 for c in contents if c.startswith("历史消息内容")) == 14
     compacted = [r for r in rows if getattr(r, "compacted_at", None) is not None]
     assert len(compacted) == 8
@@ -112,7 +112,7 @@ async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
 
     # R38 (2026-09-18): 续接行携带 compact_info，重载后前端据此渲染压缩横幅。
     continuation = next(
-        r for r in rows if r.content.startswith("[上下文已压缩] 此前对话摘要：")
+        r for r in rows if r.content.startswith("[上下文已压缩] 此前对话摘要如下。")
     )
     info = continuation.to_dict()["compact_info"]
     assert info is not None
