@@ -1,4 +1,5 @@
 // src/widgets/chat/SubagentLivePanel.tsx
+import { clsx } from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -6,6 +7,7 @@ import {
   selectSessionSlots,
   useChatStreamStore,
 } from '../../features/send-message/chatStreamStore';
+import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
 
 export function SubagentLivePanel({ sessionId }: { sessionId: string | null | undefined }) {
@@ -59,10 +61,20 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
         <ul className="mt-1 space-y-0.5 max-h-32 overflow-y-auto">
           {rows.map(({ item, live }) => (
             <li key={item.task_id} className="flex items-center gap-2 min-w-0">
-              <span className="text-primary animate-pulse shrink-0">◐</span>
-              <span className="text-text-muted shrink-0">
-                [{item.task_id} · {item.agent_id}]
-              </span>
+              <span
+                data-testid="agent-dot"
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: agentColorHex(item.agent_id) }}
+                aria-hidden="true"
+              />
+              <span
+                className={clsx(
+                  'w-1.5 h-1.5 rounded-full shrink-0',
+                  getStatusLampClass(taskBoard.statuses[item.task_id]?.status ?? 'queued'),
+                )}
+                aria-hidden="true"
+              />
+              <span className="text-text-muted shrink-0">{item.agent_id}</span>
               <span className="text-text-secondary truncate">{live!.liveStep}</span>
             </li>
           ))}
