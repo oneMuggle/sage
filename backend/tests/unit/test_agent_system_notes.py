@@ -43,6 +43,33 @@ def test_inject_system_note_queued_when_window_open():
     assert list(agent._pending_system_notes) == ["【后台子代理完成】调研结论"]
 
 
+def test_system_notes_survive_steer_window_cycle():
+    """TEC M5: 上一 run 未消费的系统通知必须留到下一 run 送达。
+
+    唤醒触发的完成通知常在迭代边界之后才到达 —— 若开/关注入窗口时清空
+    队列，通知会静默消失（用户再也收不到"后台任务已完成"）。
+    """
+    agent = SageAgent()
+    agent.begin_accept_steer()
+    assert agent.inject_system_note("【后台子代理完成】调研结论") is True
+
+    agent.end_accept_steer()
+    assert list(agent._pending_system_notes) == ["【后台子代理完成】调研结论"]
+
+    agent.begin_accept_steer()
+    assert list(agent._pending_system_notes) == ["【后台子代理完成】调研结论"]
+
+
+def test_user_messages_still_cleared_on_steer_window_cycle():
+    """过期插话无意义 —— 用户插话仍按原语义清空。"""
+    agent = SageAgent()
+    agent.begin_accept_steer()
+    agent.inject_user_message("补充一句")
+
+    agent.end_accept_steer()
+    assert len(agent._pending_user_messages) == 0
+
+
 @pytest.mark.asyncio()
 async def test_system_note_injected_at_iteration_boundary():
     agent = SageAgent()

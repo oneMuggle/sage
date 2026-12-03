@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import threading
 import time
 import uuid
@@ -43,6 +44,8 @@ from apscheduler.triggers.interval import IntervalTrigger
 from croniter import croniter
 
 from backend.domain.scheduler import (
+    DEFAULT_MISFIRE_POLICY,
+    MisfirePolicy,
     RunOutcome,
     ScheduledTask,
     ScheduledTaskNotFoundError,
@@ -60,6 +63,23 @@ SCHEMA_VERSION = 1
 # 机会），租约要覆盖最长的单次执行；进程崩溃后认领残留由
 # ``task_recovery`` 在租约过期后回收。
 SCHEDULED_TASK_CLAIM_LEASE_SECONDS = 900
+
+# TEC M4.3：瞬态失败指数退避参数。
+# ``_consecutive_failures`` 内存计数器跟踪每个任务的连续失败次数，
+# 每次成功执行后清零。超过 ``RETRY_MAX_ATTEMPTS`` 后 recurring 任务被禁用。
+RETRY_BASE_MS = 30_000       # 30s
+RETRY_CAP_MS = 900_000       # 15min
+RETRY_MAX_ATTEMPTS = 5
+
+
+def _compute_backoff(attempt: int) -> int:
+    """指数退避 + 25% 抖动。
+
+    ``attempt`` 从 0 开始（第一次重试），返回毫秒数。
+    """
+    delay = min(RETRY_BASE_MS * (2 ** max(0, attempt)), RETRY_CAP_MS)
+    jitter = random.randint(0, max(1, delay // 4))
+    return delay + jitter
 
 
 def _run_evolution_task(
@@ -81,14 +101,20 @@ TaskNotFoundError = ScheduledTaskNotFoundError
 ValidationError = ScheduledTaskValidationError
 
 __all__ = [
+    "DEFAULT_MISFIRE_POLICY",
     "MAX_PENDING_NOTIFICATIONS",
-    "SCHEMA_VERSION",
+    "MisfirePolicy",
+    "RETRY_BASE_MS",
+    "RETRY_CAP_MS",
+    "RETRY_MAX_ATTEMPTS",
     "RunOutcome",
+    "SCHEMA_VERSION",
     "ScheduledTask",
     "SchedulerService",
     "TaskNotFoundError",
     "TaskRunner",
     "ValidationError",
+    "_compute_backoff",
     "get_scheduler_service",
     "init_scheduler_service",
 ]
@@ -111,6 +137,7 @@ class SchedulerService:
         message_repo: Any,
         session_repo: Any,
         db: Any = None,
+        misfire_policy: Optional[MisfirePolicy] = None,
     ) -> None:
         self._store_path = Path(store_path)
         self._message_repo = message_repo
@@ -118,6 +145,10 @@ class SchedulerService:
         self._lock = threading.Lock()
         self._tasks: Dict[str, ScheduledTask] = {}
         self._running = set()
+        # TEC M4：misfire 策略（全局，不持久化）。
+        self._misfire_policy = misfire_policy or DEFAULT_MISFIRE_POLICY
+        # TEC M4.3：内存态连续失败计数器（task_id -> count），成功时清零。
+        self._consecutive_failures: Dict[str, int] = {}
         # Desktop-notification payloads for fired tasks. Electron drains this
         # via the pending-notifications endpoint; nothing here is persisted.
         self._pending_notifications: Deque[Dict[str, Any]] = deque(
@@ -600,10 +631,57 @@ class SchedulerService:
             current = self._tasks.get(task.id)
             if current is None or not current.enabled or current.schedule != task.schedule:
                 return
+        # TEC M4.2：misfire 检查（仅 APScheduler 触发的 scheduled  firing）。
+        # run_now() 手动触发不受 misfire 策略约束。
+        if current.next_run is not None:
+            now_ms = int(time.time() * 1000)
+            overdue_ms = now_ms - current.next_run
+            policy = self._misfire_policy
+            if overdue_ms > policy.grace_ms:
+                if policy.on_miss == "skip":
+                    logger.info(
+                        "task %s misfire skipped (overdue %dms > grace %dms)",
+                        current.id, overdue_ms, policy.grace_ms,
+                    )
+                    self._record_run(current, error="misfire: grace period exceeded (skip)")
+                    return
+                if policy.on_miss == "expire":
+                    logger.warning(
+                        "task %s misfire expired (overdue %dms > grace %dms)",
+                        current.id, overdue_ms, policy.grace_ms,
+                    )
+                    self._expire_task(current)
+                    return
+                # "run_late" — 仍然执行，但标记迟到
+                logger.warning(
+                    "task %s firing late (overdue %dms), proceeding per run_late policy",
+                    current.id, overdue_ms,
+                )
         try:
             self._fire(current)
         except ValidationError:
             logger.info("task %s already running; skip overlapping automatic callback", task.id)
+
+    def _expire_task(self, task: ScheduledTask) -> None:
+        """禁用任务并标记为 expired（misfire "expire" 策略）。"""
+        with self._lock:
+            if task.id not in self._tasks:
+                return
+            current = self._tasks[task.id]
+            now = int(time.time() * 1000)
+            self._tasks[task.id] = replace(
+                current,
+                enabled=False,
+                last_attempt=now,
+                last_status="expired",
+                last_error="misfire: grace period exceeded (expired)",
+                next_run=None,
+            )
+            with suppress(JobLookupError):
+                self._scheduler.remove_job(current.id)
+            self._persist(self._tasks[task.id])
+        self._consecutive_failures.pop(task.id, None)
+        logger.info("task %s expired due to misfire policy", task.id)
 
     def _fire(self, task: ScheduledTask) -> None:
         """Record delivery success separately from failures; never blindly retry."""
@@ -743,27 +821,74 @@ class SchedulerService:
                 return
             current = self._tasks[task.id]
             now = int(time.time() * 1000)
-            # Failed one-shots are paused, NOT completed. No automatic replay:
-            # a failed response can be ambiguous after a successful commit.
             new_run_count = current.run_count if error else current.run_count + 1
             budget_reached = (
                 error is None
                 and current.max_runs is not None
                 and new_run_count >= current.max_runs
             )
-            enabled = (current.enabled and not budget_reached) if current.type == "recurring" else False
-            self._tasks[task.id] = replace(
-                current, enabled=enabled,
-                last_attempt=now, last_status="failed" if error else "succeeded",
-                last_error=error, last_run=current.last_run if error else now,
-                next_run=self._next_run_for(current.schedule, enabled),
-                run_count=new_run_count,
-                last_result_message_id=message_id,
-                last_duration_ms=duration_ms,
-            )
-            if current.type == "once" or budget_reached:
-                with suppress(JobLookupError):
-                    self._scheduler.remove_job(current.id)
+
+            if error:
+                # TEC M4.3：连续失败计数 + 指数退避。
+                consecutive = self._consecutive_failures.get(task.id, 0) + 1
+                self._consecutive_failures[task.id] = consecutive
+
+                if current.type == "recurring" and consecutive < RETRY_MAX_ATTEMPTS:
+                    backoff_ms = _compute_backoff(consecutive - 1)
+                    next_run = now + backoff_ms
+                    enabled = current.enabled
+                    annotated_error = (
+                        f"{error} [retry {consecutive}/{RETRY_MAX_ATTEMPTS},"
+                        f" backoff {backoff_ms // 1000}s]"
+                    )
+                else:
+                    # one-shot 失败 / recurring 超过重试上限：禁用。
+                    next_run = None
+                    enabled = False
+                    if consecutive >= RETRY_MAX_ATTEMPTS:
+                        annotated_error = (
+                            f"{error} [max retries {RETRY_MAX_ATTEMPTS} exceeded]"
+                        )
+                    else:
+                        annotated_error = error
+                self._tasks[task.id] = replace(
+                    current,
+                    enabled=enabled,
+                    last_attempt=now,
+                    last_status="failed",
+                    last_error=annotated_error,
+                    last_run=current.last_run,
+                    next_run=next_run,
+                    run_count=new_run_count,
+                    last_result_message_id=message_id,
+                    last_duration_ms=duration_ms,
+                )
+                if not enabled:
+                    with suppress(JobLookupError):
+                        self._scheduler.remove_job(current.id)
+            else:
+                # 成功：清零连续失败计数，回到正常 cron 调度。
+                self._consecutive_failures.pop(task.id, None)
+                enabled = (
+                    (current.enabled and not budget_reached)
+                    if current.type == "recurring"
+                    else False
+                )
+                self._tasks[task.id] = replace(
+                    current,
+                    enabled=enabled,
+                    last_attempt=now,
+                    last_status="succeeded",
+                    last_error=None,
+                    last_run=now,
+                    next_run=self._next_run_for(current.schedule, enabled),
+                    run_count=new_run_count,
+                    last_result_message_id=message_id,
+                    last_duration_ms=duration_ms,
+                )
+                if current.type == "once" or budget_reached:
+                    with suppress(JobLookupError):
+                        self._scheduler.remove_job(current.id)
             self._persist(self._tasks[task.id])
 
     # ---------- persistence ----------
@@ -871,6 +996,7 @@ def init_scheduler_service(
     message_repo: Any,
     session_repo: Any,
     db: Any = None,
+    misfire_policy: Optional[MisfirePolicy] = None,
 ) -> SchedulerService:
     """Initialise the global service. Must be called once during app startup."""
     global _global_service
@@ -879,5 +1005,6 @@ def init_scheduler_service(
         message_repo=message_repo,
         session_repo=session_repo,
         db=db,
+        misfire_policy=misfire_policy,
     )
     return _global_service
