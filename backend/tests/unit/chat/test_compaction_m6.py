@@ -31,9 +31,10 @@ from backend.chat.context_pipeline import ContextPipeline
 
 
 def _paired_messages(n: int) -> List[Dict[str, Any]]:
-    """构造 n 条 user/assistant 交替消息。"""
+    """构造 n 条 user/assistant 交替消息（内容足够长以通过 P1-3 校验）。"""
     return [
-        {"role": "user" if i % 2 == 0 else "assistant", "content": f"msg-{i}"}
+        {"role": "user" if i % 2 == 0 else "assistant",
+         "content": f"这是一条用于测试压缩的消息内容编号{i}，包含了足够的上下文信息。"}
         for i in range(n)
     ]
 

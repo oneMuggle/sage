@@ -1,19 +1,20 @@
-# 185 · 上下文管理优化（v1–v3 · 对标 DSH / ZCode）
+# 185 · 上下文管理优化（v1–v4 · 对标 DSH / ZCode）
 
 > 2026-11-30 ~ 2026-12-03 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 · win7 PR #3455 / #3458 / #3461
 > 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）
 
 ## 1. 背景
 
-Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/legacy` 与 `backend/application/services`，触发条件各异、token 估算粗糙、截断会拆散 `tool_call ↔ tool` 配对、未知模型回退 4096 浪费 128K+ 窗口。三轮优化把它们收敛成一条 5 层渐进压缩管线。
+Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/legacy` 与 `backend/application/services`，触发条件各异、token 估算粗糙、截断会拆散 `tool_call ↔ tool` 配对、未知模型回退 4096 浪费 128K+ 窗口。四轮优化把它们收敛成一条 5 层渐进压缩管线。
 
-### 1.1 三轮演进总览
+### 1.1 四轮演进总览
 
 | 轮 | 主题 | 交付 |
 |---|---|---|
 | v1 | 统一编排 + 估算精度 + 安全截断 | M1–M8（#3405） |
 | v2 | 大结果可取回 + KV cache 复用 + 跨会话检索 + 溢出恢复 + per-model 策略 | Spill / Cache-reusing summarization / MicroCompact 配置化 / 跨会话检索 / 溢出恢复 / Per-model policy（#3418 + #3444 v2） |
 | v3 | 对标 DSH / ZCode 的 P0（4 项）+ P1（4 项） | #3454（P0）+ #3457/#3460（P1） |
+| v4 | 对标 DSH / ZCode 的 H1（估算自校准）+ H3（熔断）+ H4（7 节摘要）+ M3（续接定向） | 见 §7 |
 
 ## 2. 5 层压缩管线
 
@@ -35,7 +36,7 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 - **microcompact**：清除白名单工具（`read_file` / `view` / `run_shell` 等）的旧结果到哨兵串 `[旧工具结果已清除]`。零 LLM 调用。
 - **first_aid**：overflow（400/413）时的就地机械压缩。零 LLM 调用。
 - **sliding_window**：保留最近 N 条，超长截断内容到 800 字符。零 LLM 调用。
-- **llm_compact**：LLM 摘要，失败降级到 sliding_window（见 §2.3）。
+- **llm_compact**：LLM 摘要，失败降级到 sliding_window（见 §3.8）。
 
 ## 3. v1：统一编排与精度（M1–M8）
 
@@ -69,7 +70,7 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 - `ShadowClaim` —— 记录一次压缩产生的 token 声称。
 - `SurfaceTracker` —— O(1) 表面 token 增量跟踪：压缩时 claim，替换时消费，差值即 net delta。
 
-**实现状态**：已实现但**尚未接线到 run_loop**（作为 P2 技术债保留；见 §7）。
+**实现状态**：已实现但**尚未接线到 run_loop**（作为 P2 技术债保留；见 §8）。
 
 ### 3.5 M5 · 动态记忆预算
 
@@ -221,7 +222,62 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 - `_build_body` 重写：收集**全部** system 消息（旧实现只保留最后一条，会把基础系统提示词整段丢掉 —— latent bug，本次顺带修复）。
 - 设置项 `cache_system_prompt` 可显式覆盖模型判定（`True` / `False` / `None` 自动）。
 
-## 7. 已知技术债（P2 接线）
+## 7. v4 · H1 / H3 / H4 / M3 —— 对标 DSH / ZCode
+
+### 7.1 H1 · TokenMeter 锚定校准（`RunningEstimator`）
+
+`backend/chat/token_meter.py`：
+
+- `RunningEstimator(alpha=0.2)` —— 跨请求 EMA 校准器。每次 provider 返回实际 `prompt_tokens` 时更新偏差比：
+  `ratio = provider_tokens / estimated`；`_correction_ratio = 0.8 * _ratio + 0.2 * ratio`。
+- `corrected_estimate(raw)` —— 返回乘以校准比后的估算值。
+- 锚定护栏：`estimated <= 0` / `provider_tokens <= 0` 忽略；偏差比超出 `[0.5, 2.0]` 视为异常值忽略（防止 provider 侧抖动把校准带飞）。
+- `session_estimator` —— 模块级单例。
+
+`backend/chat/context_pipeline.py` 的 `prepare()`：拿到 `provider_usage["prompt_tokens"]` 后先 `session_estimator.anchor(estimated, provider_tokens)`，再用 `corrected_estimate()` 修正初始估算，再交给 `_resolve_token_count()` 做 provider/估算二选一。
+
+与 §5.2 的关系：`_resolve_token_count` 是**单次**偏差判断（偏差 > 15% 用 provider 值），`RunningEstimator` 是**跨请求**持续校准（EMA 平滑），两者互补。
+
+### 7.2 H3 · 压缩熔断器（`CompactionCircuitBreaker`）
+
+`backend/chat/compaction.py`：
+
+- `CompactionCircuitBreaker` —— `MAX_FAILURES = 3`，`record_failure()` / `record_success()` / `is_open()` / `reset()`。
+- `circuit_breaker` —— 模块级单例（per-process）。
+- 接入 `compact_messages` 与 `compact_messages_with_prefix`：入口处 `is_open()` 为真则抛 `CompactionError("circuit_breaker_open: ...")`，**不发起 LLM 调用**；LLM 异常 / 空摘要 / P1-3 校验失败均记一次失败；成功则清零。
+- 动机：provider 故障时压缩会反复重试并每次都消耗 LLM 预算，熔断后由调用方降级到 §3.8 的 `mechanical_compact`。
+
+### 7.3 H4 · 7 节结构化摘要
+
+摘要 prompt 从 4 节扩到 7 节（`_COMPACTION_SYSTEM_PREFIX` 与 `COMPACTION_INSTRUCTION_ZH` 同步更新）：
+
+| 小节 | 内容 |
+|---|---|
+| `## 目标` | 用户想达成的总体目标 |
+| `## 决策` | 已确定的方案与取舍 |
+| `## 涉及文件与代码` | 修改/创建的文件路径、关键函数名、重要代码片段（**新增**） |
+| `## 错误与修复` | 遇到的问题及已采用的解决方案（**新增**，避免重复踩坑） |
+| `## 关键事实` | 后续必须记住的数据、路径、名称、约束 |
+| `## 待办事项` | 尚未完成、需继续跟进的事项 |
+| `## 当前状态与下一步` | 当前进度、下一步具体操作（**新增**） |
+
+字数上限 400 → 600（7 节需要更多空间）。§6.3 的 P1-3 校验（摘要必须小于被替换内容）保持不变——7 节摘要若反而更大照样拒绝。
+
+### 7.4 M3 · 压缩后续接定向提示
+
+`continuation_message(digest)` 从单行前缀改为三段式：
+
+```
+[上下文已压缩] 此前对话摘要如下。请基于摘要继续工作，不要重复已完成的任务。
+
+{digest}
+
+当前任务请参见上方摘要的「当前状态与下一步」节。
+```
+
+前缀显式禁止"重复已完成的任务"，末尾指向 §7.3 的「当前状态与下一步」节——压缩后 LLM 的两个典型失败模式是重复劳动与不知从何继续。
+
+## 8. 已知技术债（P2 接线）
 
 | 项 | 实现状态 | 接线状态 |
 |---|---|---|
@@ -232,7 +288,7 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 
 上述项作为独立 PR 推进，不在本期范围。
 
-## 8. 测试
+## 9. 测试
 
 | 套件 | 用例数 | 文件 |
 |---|---|---|
@@ -240,17 +296,24 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 | `test_anthropic_provider_cache` | 24 | `backend/tests/unit/test_anthropic_provider_cache.py` |
 | `test_compaction_p1_validation` | 8 | `backend/tests/unit/chat/test_compaction_p1_validation.py` |
 | `test_compaction_m6` | 6 | `backend/tests/unit/chat/test_compaction_m6.py` |
+| `test_compaction_v4`（H3/H4/M3） | 37 | `backend/tests/unit/chat/test_compaction_v4.py` |
+| `test_token_meter_v4`（H1） | 17 | `backend/tests/unit/chat/test_token_meter_v4.py` |
 | context pipeline 整体 | ~370 | 含 `test_context_pipeline.py` / `test_compaction_segment.py` / provider 测试等 |
 
 所有 P1 套件在 py38 环境下本地验证通过（59/59）；win7 strict py38 兼容检查器 0 violations。
 
-## 9. 关键文件
+v4 轮新增套件（`test_compaction_v4` + `test_token_meter_v4` = 54 例）在 `sage-backend` 环境本地全绿；`backend/tests/unit/chat/` 整目录 282 例全绿。
+
+模块级单例（熔断器 / 估算校准器）跨用例会积累状态，因此在 `backend/tests/conftest.py` 加了 autouse fixture `_reset_compaction_singletons`，每个用例前后各重置一次。
+
+## 10. 关键文件
 
 | 文件 | 用途 |
 |---|---|
 | `backend/chat/context_pipeline.py` | 5 层管线编排 |
-| `backend/chat/compaction.py` | LLM 摘要 + KV cache 复用 + 失败降级 + P1-3 摘要验证 |
+| `backend/chat/compaction.py` | LLM 摘要 + KV cache 复用 + 失败降级 + P1-3 摘要验证 + 熔断器 + 7 节摘要 |
 | `backend/chat/token_estimator.py` | 统一 token 估算（reasoning 块 / tiktoken 可选） |
+| `backend/chat/token_meter.py` | TokenMeter 锚定校准（`RunningEstimator` EMA） |
 | `backend/chat/tool_pairing.py` | tool_call ↔ tool 配对安全截断 |
 | `backend/chat/surface_tracker.py` | O(1) surface token 增量跟踪 |
 | `backend/chat/memory_budget.py` | 动态记忆预算 |
@@ -266,8 +329,9 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 | `backend/memory/summary.py` | 跨会话摘要级检索 |
 | `backend/model_catalog/context.py` | Per-model compact policy + 未知模型窗口映射 |
 
-## 10. 与项目级规则的关系
+## 11. 与项目级规则的关系
 
-- **双分支策略**：v3 两个 PR 已双分支合并（main #3454/#3457/#3460、win7 #3455/#3458/#3461）。
+- **双分支策略**：v3 两个 PR 已双分支合并（main #3454/#3457/#3460、win7 #3455/#3458/#3461）。v4 轮同样双分支交付（cherry-pick 同步到 `release/win7`）。
 - **Python 3.8 兼容**：`anthropic_provider.py` 全程用 `typing.List/Dict/Union`（无 PEP 604 `X | Y`）；所有改动模块已声明 `from __future__ import annotations`。
 - **tiktoken 可选**：不在 `requirements.txt`，未安装时 graceful fallback 到启发式。双分支一致（win7 不引入新依赖）。
+- **模块级单例**：v4 的熔断器与估算校准器都是 per-process 单例，跨用例会串味 —— 测试层用 `backend/tests/conftest.py` 的 autouse fixture 兜底重置。

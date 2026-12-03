@@ -60,6 +60,23 @@ def _ensure_usable_event_loop():
 
 
 @pytest.fixture(autouse=True)
+def _reset_compaction_singletons():
+    """H3/H1: 重置 compaction 熔断器与 token 估算校准器。
+
+    模块级单例跨测试用例会积累状态（连续失败计数 / EMA ratio），
+    导致无关测试看到意外的 "circuit_breaker_open" 或偏移的 token 估算。
+    """
+    from backend.chat.compaction import circuit_breaker
+    from backend.chat.token_meter import session_estimator
+
+    circuit_breaker.reset()
+    session_estimator.reset()
+    yield
+    circuit_breaker.reset()
+    session_estimator.reset()
+
+
+@pytest.fixture(autouse=True)
 def _allow_http_site_gate_in_tests(monkeypatch):
     """HTTP 出网站点策略闸测试期默认放行。
 
