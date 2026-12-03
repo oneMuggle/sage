@@ -163,8 +163,9 @@ def test_build_compaction_prompt_structure():
 
 def test_continuation_message_format():
     text = continuation_message("  摘要正文  ")
-    assert text == f"{CONTINUATION_PREFIX}\n摘要正文"
-    assert text.startswith("[上下文已压缩] 此前对话摘要：")
+    assert text.startswith(CONTINUATION_PREFIX)
+    assert "摘要正文" in text
+    assert text.endswith("当前任务请参见上方摘要的「当前状态与下一步」节。")
 
 
 # ---- compact_messages ----------------------------------------------------------
