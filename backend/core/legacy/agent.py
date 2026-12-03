@@ -676,6 +676,17 @@ class SageAgent:
                         _skill_patterns,
                         _injected,
                     )
+            # TEC M3.1: 续跑派发禁用工具 —— 从注册表摘除，LLM 不可见也调不到。
+            # denylist 空集时直接返回 []（无副作用，向后兼容）。
+            _denied = self.tool_registry.apply_denylist(
+                self.tool_policy.denied_tools
+            )
+            if _denied:
+                logger.info(
+                    "TEC M3.1 禁用工具已生效: 移除 %d 个 (%s)",
+                    len(_denied),
+                    ", ".join(_denied),
+                )
             logger.info(f"工具注册表初始化完成，已注册 {len(self.tool_registry.list())} 个工具")
 
         # M1 工具安全加固: 权限执行器注入点。

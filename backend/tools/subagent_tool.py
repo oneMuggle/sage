@@ -163,12 +163,14 @@ class CollectSubagentsTool(BaseTool):
 class DispatchSubagentsTool(BaseTool):
     """把子任务派发给 ChatDispatcher 的异步工具。"""
 
-    def __init__(self, dispatcher: Any) -> None:
+    def __init__(self, dispatcher: Any, deny_background: bool = False) -> None:
         """Args:
             dispatcher: 实现了 ``async dispatch(tasks) -> str`` 的 ChatDispatcher。
+            deny_background: TEC M3.2 续跑防自派生 —— True 时拒绝后台派发请求。
         """
         super().__init__()
         self._dispatcher = dispatcher
+        self._deny_background = deny_background
 
     def _build_schema(self) -> ToolSchema:
         return ToolSchema(
@@ -193,6 +195,16 @@ class DispatchSubagentsTool(BaseTool):
                 notify(str(tool_call_id))
         # BD (round12): 后台派发 —— 启动即返回，conductor 可先做其他工作，
         # 再用 collect_subagents 取聚合结果。
+        # TEC M3.2: 续跑派发收窄 —— deny_background 为 True 时拒绝后台派发。
+        if kwargs.get("background") and self._deny_background:
+            return ToolResult(
+                success=False,
+                error=(
+                    "background_dispatch_denied: 当前调度策略禁止后台派发"
+                    "（TEC M3.2 续跑防自派生）。dispatch_subagents 无法以 "
+                    "background=true 启动"
+                ),
+            )
         if kwargs.get("background"):
             started = getattr(self._dispatcher, "start_background_dispatch", None)
             if not callable(started):
