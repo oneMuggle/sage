@@ -156,7 +156,7 @@ python -m backend.literature.cli export --run runs/<id> --style ieee
 python -m backend.literature.cli corpus-summary --run-dir runs/<id>
 ```
 
-注意该子命令用 `--run-dir`（指向运行目录本身），其他子命令用 `--run`（指向运行目录内的某个 id 目录）。
+注意该子命令用 `--run-dir`，其他子命令用 `--run`；两者指向的都是 `runs/<id>/` 这个运行目录本身。
 
 详细说明见 `docs/technical/186-research-pipeline-evidence-loop.md`。
 

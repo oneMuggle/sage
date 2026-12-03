@@ -2,7 +2,7 @@
 
 > 2026-12-03 新增。把文献调研流水线（`backend/literature/`）产出的**证据**，从"只能在 passport 里看到文件哈希"升级为"可分级、可追溯、可被下游写作直接消费"。核心目标：claim 语义分级 → passport 累积区 → research_project 与 research_writing 打通 → CLI 预览。
 
-设计规格见 `docs/plans/2026-12-03_research-pipeline-evidence-loop.md`。
+本文即该功能的完整设计规格与实现说明（实施计划在并入本章节后已删除）。
 
 ## 背景与定位
 
@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS research_writing_links (
 `corpus-summary` 子命令让使用者在**不导出护照**的前提下看到累积区内容：
 
 ```bash
-python -m backend.literature.cli corpus-summary --run runs/<id>
+python -m backend.literature.cli corpus-summary --run-dir runs/<id>
 ```
 
 输出 JSON：
@@ -209,7 +209,7 @@ python -m backend.literature.cli corpus-summary --run runs/<id>
 }
 ```
 
-注意该子命令用 `--run-dir`（指向运行目录本身），而其他子命令用 `--run`（指向运行目录内的某个 id 目录）。
+注意该子命令用 `--run-dir`，其他子命令用 `--run`；两者指向的都是 `runs/<id>/` 这个运行目录本身。
 
 ## 六、使用流程
 
