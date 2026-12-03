@@ -317,7 +317,9 @@ export function PlanApprovalBar({
                   ? '正在分析任务复杂度…'
                   : preflightPhase === 'execution_mode_classify'
                     ? '正在推荐执行模式…'
-                    : '正在侦察收集事实…（随后生成任务计划）'}
+                    : preflightPhase === 'scout_deep'
+                      ? '正在深度侦察（检索外部来源）…'
+                      : '正在快速侦察收集事实…（随后生成任务计划）'}
             </span>
           </div>
         </div>
