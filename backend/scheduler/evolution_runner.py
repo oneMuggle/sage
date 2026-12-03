@@ -81,7 +81,9 @@ def run_evolution_task(
     from backend.scheduler.evolution import EvolutionTaskCancelled
     from backend.scheduler.evolution_log import (
         reset_evolution_trigger,
+        reset_evolution_trigger_condition,
         set_evolution_trigger,
+        set_evolution_trigger_condition,
     )
     from backend.scheduler.evolution_run_registry import (
         get_evolution_run_registry,
@@ -95,7 +97,8 @@ def run_evolution_task(
             logger.info("Evolution task %s already running, skip duplicate run", name)
             return None
 
-    token = set_evolution_trigger(trigger)
+    trigger_token = set_evolution_trigger(trigger)
+    condition_token = set_evolution_trigger_condition(f"source={trigger}")
     task.set_progress_reporter(
         lambda phase, label, extra: registry.update(name, run_id, phase, label, extra)
     )
@@ -122,4 +125,5 @@ def run_evolution_task(
     finally:
         task.set_progress_reporter(None)
         task.set_cancel_check(None)
-        reset_evolution_trigger(token)
+        reset_evolution_trigger_condition(condition_token)
+        reset_evolution_trigger(trigger_token)
