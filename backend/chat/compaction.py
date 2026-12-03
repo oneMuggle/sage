@@ -242,6 +242,44 @@ def continuation_message(digest: str) -> str:
     return f"{CONTINUATION_PREFIX}\n{digest.strip()}"
 
 
+def _validate_summary_smaller(
+    summary_text: str,
+    shadowed_messages: Sequence[MessageLike],
+) -> None:
+    """P1-3: 校验摘要 token 数小于被替换消息的 token 数。
+
+    压缩的目的是省 token，如果摘要反而更大，说明 LLM 生成的摘要不够精炼，
+    继续压缩只会浪费上下文窗口。此时应放弃本次压缩并记 warning。
+
+    以 ``CompactionError`` 表达失败，与本模块既有的错误契约一致——
+    调用方（producer / 路由层）统一 try/except，压缩失败只记日志、
+    绝不阻塞聊天。**不能**改成"返回原消息 + removed_count=0"：
+    调用方会无条件持久化，removed_count=0 会把全部消息重复插入。
+
+    Args:
+        summary_text: LLM 生成的摘要文本（已含续接前缀）
+        shadowed_messages: 被摘要替换的原始消息列表
+
+    Raises:
+        CompactionError: 摘要 token 数 >= 被替换消息 token 数。
+    """
+    summary_tokens = estimate_messages_tokens(
+        [{"role": "assistant", "content": summary_text}]
+    )
+    shadowed_tokens = estimate_messages_tokens(shadowed_messages)
+
+    if summary_tokens >= shadowed_tokens:
+        logger.warning(
+            "P1-3 摘要验证失败：summary=%d tokens >= shadowed=%d tokens，放弃压缩",
+            summary_tokens,
+            shadowed_tokens,
+        )
+        raise CompactionError(
+            f"摘要不比被替换内容小：summary={summary_tokens} tokens "
+            f">= shadowed={shadowed_tokens} tokens"
+        )
+
+
 async def compact_messages(
     messages: Sequence[MessageLike],
     llm_chat_callable: Callable[[str], Awaitable[str]],
@@ -263,7 +301,8 @@ async def compact_messages(
         （保持传入的元素类型不变）。
 
     Raises:
-        CompactionError: 没有可压缩的消息、LLM 调用失败或摘要为空。
+        CompactionError: 没有可压缩的消息、LLM 调用失败、摘要为空，
+            或 P1-3 校验发现摘要不比被替换内容小。
             绝不返回半成品——失败时调用方应整体跳过。
     """
     if keep_recent < 0:
@@ -290,9 +329,13 @@ async def compact_messages(
     if not digest or not str(digest).strip():
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
+    # P1-3: 摘要必须比被替换的消息小，否则放弃压缩
+    summary_content = continuation_message(str(digest))
+    _validate_summary_smaller(summary_content, to_summarize)
+
     summary_msg = {
         "role": "assistant",
-        "content": continuation_message(str(digest)),
+        "content": summary_content,
     }
     return [summary_msg] + kept, removed_count
 
@@ -317,6 +360,10 @@ async def compact_messages_with_prefix(
 
     Returns:
         ``(new_messages, removed_count)``。
+
+    Raises:
+        CompactionError: 没有可压缩的消息、LLM 调用失败、摘要为空，
+            或 P1-3 校验发现摘要不比被替换内容小。
     """
     total = len(messages)
     if total <= keep_recent:
@@ -346,9 +393,13 @@ async def compact_messages_with_prefix(
     if not digest or not str(digest).strip():
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
+    # P1-3: 摘要必须比被替换的消息小，否则放弃压缩
+    summary_content = continuation_message(str(digest))
+    _validate_summary_smaller(summary_content, to_summarize)
+
     summary_msg = {
         "role": "assistant",
-        "content": continuation_message(str(digest)),
+        "content": summary_content,
     }
     return [summary_msg] + kept, removed_count
 

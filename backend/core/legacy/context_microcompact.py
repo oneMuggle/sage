@@ -56,9 +56,11 @@ MICROCOMPACTABLE_TOOLS = frozenset(
     }
 )
 
-#: 保留原样的最近 N 条工具结果——当前迭代正在依赖它们，清掉等于让模型
-#: 立刻失明重查。
-KEEP_RECENT_TOOL_RESULTS = 5
+#: 保留原样的最近 N **组**工具结果——按 assistant tool_calls 块分组。
+#: 同一轮工具调用的结果一起保留或清除，避免同批次部分被清、部分保留的割裂。
+#: 当 assistant 每轮只调用一个工具时，行为与旧版 KEEP_RECENT_TOOL_RESULTS 等价；
+#: 并行调用多工具时，自动保留更多条目（5 组 × K 条/组）。
+KEEP_RECENT_TOOL_GROUPS = 5
 
 #: 预计节省不足此 token 数则不动手。改写历史本身有成本（重写消息列表、
 #: 丢弃已算好的估算），省两三个 token 不值当，还会引发逐轮抖动。
@@ -102,6 +104,52 @@ def _tool_name_of(msg: Dict[str, Any], name_index: Dict[str, str]) -> str:
         return name
     call_id = msg.get("tool_call_id")
     return name_index.get(call_id, "") if isinstance(call_id, str) else ""
+
+
+def _tool_result_groups(
+    messages: List[Dict[str, Any]],
+) -> List[List[int]]:
+    """将 tool 消息按 assistant tool_calls 块分组。
+
+    每个 assistant tool_calls 块后面的连续 tool 消息为一组。
+    返回每个组的 **消息索引列表**。
+
+    P1-2 组语义：同一轮工具调用的结果一起保留或清除，避免割裂。
+
+    边界情况：
+    - 没有 assistant tool_calls 前驱的孤立 tool 消息，每条自成一组
+      （退化为逐条保护，兼容旧测试与异常数据结构）。
+    - 非 tool / 非 assistant 消息（user 等）会打断分组。
+    """
+    groups: List[List[int]] = []
+    current: List[int] = []
+    after_assistant = False
+    for i, msg in enumerate(messages):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role", "")
+        if role == "assistant" and msg.get("tool_calls"):
+            if current:
+                groups.append(current)
+                current = []
+            after_assistant = True
+        elif role == "tool":
+            if after_assistant:
+                current.append(i)
+            else:
+                # 孤立 tool 消息：自成一组（退化为逐条）
+                if current:
+                    groups.append(current)
+                    current = []
+                groups.append([i])
+        else:
+            if current:
+                groups.append(current)
+                current = []
+            after_assistant = False
+    if current:
+        groups.append(current)
+    return groups
 
 
 def _resolve_trigger(
@@ -159,7 +207,11 @@ def _clearable_indexes(
     *,
     clear_error_results: bool = False,
 ) -> List[int]:
-    """可清空的 tool 消息下标（已排除最近 N 条、已清空的、媒体块、错误结果）。"""
+    """可清空的 tool 消息下标（已排除最近 N 组、已清空的、媒体块、错误结果）。
+
+    P1-2 组语义：保护最近 ``KEEP_RECENT_TOOL_GROUPS`` 组（按 assistant tool_calls
+    块分组）中的所有 tool 消息，而非最近 N 条独立结果。
+    """
     name_index = _tool_name_index(messages)
     candidates = []
     for index, msg in enumerate(messages):
@@ -176,7 +228,12 @@ def _clearable_indexes(
         if not clear_error_results and _is_error_result(msg):
             continue
         candidates.append(index)
-    protected: Set[int] = set(candidates[-KEEP_RECENT_TOOL_RESULTS:]) if candidates else set()
+    # P1-2: 按组保护最近 N 组
+    groups = _tool_result_groups(messages)
+    protected_groups = groups[-KEEP_RECENT_TOOL_GROUPS:]
+    protected: Set[int] = set()
+    for group in protected_groups:
+        protected.update(group)
     return [index for index in candidates if index not in protected]
 
 
@@ -215,7 +272,8 @@ def micro_compact(
     行为约定：
 
     - 只动 ``role="tool"`` 且工具名在白名单内的条目；
-    - 保留最近 ``KEEP_RECENT_TOOL_RESULTS`` 条工具结果原样；
+    - P1-2: 保留最近 ``KEEP_RECENT_TOOL_GROUPS`` **组**工具结果（按 assistant
+      tool_calls 块分组），同一轮工具调用的结果一起保留或清除；
     - P0-3: 空闲 >60min 后首次请求触发（即使 token pressure 未达阈值）；
     - P0-4: 保护 image/video/file 媒体块不被清除；
     - P1-1: 错误结果默认保留（clear_error_results=False）；
