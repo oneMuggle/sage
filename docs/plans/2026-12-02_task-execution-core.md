@@ -120,7 +120,7 @@
 
 ### M4 统一调度（后续）
 
-- [ ] M4.1 收编 `evolution.py` / `todo_reminder.py` / `project_health_scheduler.py`
+- [x] M4.1 收编 `evolution.py` / `todo_reminder.py` / `project_health_scheduler.py`
 - [ ] M4.2 统一 TaskState 枚举
 - [ ] M4.3 Run Ledger + 事件时间线 UI
 
