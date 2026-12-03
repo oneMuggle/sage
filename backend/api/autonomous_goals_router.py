@@ -34,6 +34,7 @@ from backend.domain.execution_conditions import (
     ExecutionCondition,
     TriggerMode,
 )
+from backend.domain.session_target import BLOCKED_AFTER_CONSECUTIVE_ROUNDS
 from backend.services.checkpoint_manager import CheckpointManager
 from backend.services.goal_service import GoalService
 
@@ -231,6 +232,25 @@ class GenerateCheckpointsOut(BaseModel):
     goal_id: str
     generated_count: int
     checkpoints: List[CheckpointOut]
+
+
+class ContinuationStatusOut(BaseModel):
+    """会话续跑状态（TEC M1）"""
+
+    goal_id: str
+    session_id: Optional[str] = None
+    phase: Optional[str] = Field(
+        default=None, description="durable 相位: active/paused/blocked/complete"
+    )
+    armed: bool = Field(default=False, description="进程内是否已授权续跑")
+    halted: bool = Field(default=False, description="是否因用户回合让路中")
+    inflight: bool = Field(default=False, description="是否有续跑轮次在跑")
+    consecutive_blocked: int = 0
+    blocked_threshold: int = Field(
+        default=BLOCKED_AFTER_CONSECUTIVE_ROUNDS,
+        description="连续无推进多少轮后标成 blocked",
+    )
+    last_continued_at: Optional[str] = None
 
 
 # ─── 服务工厂 ─────────────────────────────────────────────────────────
@@ -451,6 +471,76 @@ async def cancel_goal(goal_id: str) -> GoalOut:
         return GoalOut.from_goal(goal)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ─── 续跑控制端点（TEC M1）────────────────────────────────────────────
+
+
+async def _resolve_continuation_goal(goal_id: str):
+    """取目标并校验其已绑定会话（续跑以会话为单位）。"""
+    service = _get_goal_service()
+    goal = await service.get_goal(goal_id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    if not goal.session_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Goal is not bound to a session; continuation requires a session",
+        )
+    return goal
+
+
+def _continuation_status_out(
+    goal_id: str, session_id: str
+) -> ContinuationStatusOut:
+    from backend.services.goal_continuation_driver import get_continuation_driver
+
+    status = get_continuation_driver().continuation_status(session_id)
+    target = status.get("target") or {}
+    return ContinuationStatusOut(
+        goal_id=goal_id,
+        session_id=session_id,
+        phase=target.get("phase"),
+        armed=status["armed"],
+        halted=status["halted"],
+        inflight=status["inflight"],
+        consecutive_blocked=target.get("consecutive_blocked", 0),
+        blocked_threshold=BLOCKED_AFTER_CONSECUTIVE_ROUNDS,
+        last_continued_at=target.get("last_continued_at"),
+    )
+
+
+@router.post("/{goal_id}/continue", response_model=ContinuationStatusOut)
+async def continue_goal(goal_id: str) -> ContinuationStatusOut:
+    """授权会话续跑该目标（用户显式 resume）。
+
+    进程重启/会话分叉不会自动继承续跑权，必须经由本端点再次授权。
+    """
+    goal = await _resolve_continuation_goal(goal_id)
+    from backend.services.goal_continuation_driver import get_continuation_driver
+
+    driver = get_continuation_driver()
+    driver.arm(goal.session_id, goal_id)
+    # 会话此刻多半空闲——踢一轮；若正在跑用户回合，驱动会自行让路。
+    driver.notify_session_settled(goal.session_id)
+    return _continuation_status_out(goal_id, goal.session_id)
+
+
+@router.post("/{goal_id}/disarm", response_model=ContinuationStatusOut)
+async def disarm_goal(goal_id: str) -> ContinuationStatusOut:
+    """撤销会话续跑授权（保留 durable 相位记录用于展示）。"""
+    goal = await _resolve_continuation_goal(goal_id)
+    from backend.services.goal_continuation_driver import get_continuation_driver
+
+    get_continuation_driver().disarm(goal.session_id)
+    return _continuation_status_out(goal_id, goal.session_id)
+
+
+@router.get("/{goal_id}/continuation", response_model=ContinuationStatusOut)
+async def get_goal_continuation(goal_id: str) -> ContinuationStatusOut:
+    """查询目标所在会话的续跑状态。"""
+    goal = await _resolve_continuation_goal(goal_id)
+    return _continuation_status_out(goal_id, goal.session_id)
 
 
 # ─── 报告与辅助端点 ────────────────────────────────────────────────────

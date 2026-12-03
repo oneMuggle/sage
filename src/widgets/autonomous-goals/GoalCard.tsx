@@ -7,7 +7,7 @@
  * - 进度条（GoalProgress）
  * - 操作按钮（start/pause/cancel/delete）
  */
-import { Play, Pause, XCircle, Trash2, ChevronRight } from 'lucide-react';
+import { Play, Pause, XCircle, Trash2, ChevronRight, RotateCcw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import { useGoalStore } from '../../entities/autonomous-goals/goalStore';
@@ -45,6 +45,7 @@ export function GoalCard({ goal }: GoalCardProps) {
   const start = useGoalStore((s) => s.start);
   const pause = useGoalStore((s) => s.pause);
   const cancel = useGoalStore((s) => s.cancel);
+  const resume = useGoalStore((s) => s.resume);
   const remove = useGoalStore((s) => s.delete);
 
   const handleNavigate = () => navigate(`/goals/${goal.id}`);
@@ -99,6 +100,12 @@ export function GoalCard({ goal }: GoalCardProps) {
             <Button size="sm" variant="secondary" onClick={() => void pause(goal.id)}>
               <Pause className="w-3.5 h-3.5 mr-1" />
               暂停
+            </Button>
+          )}
+          {goal.status === 'paused' && goal.session_id && (
+            <Button size="sm" variant="primary" onClick={() => void resume(goal.id)}>
+              <RotateCcw className="w-3.5 h-3.5 mr-1" />
+              续跑
             </Button>
           )}
           {(goal.status === 'running' || goal.status === 'paused') && (

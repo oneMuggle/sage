@@ -104,6 +104,22 @@ export interface GenerateCheckpointsResponse {
   checkpoints: Checkpoint[];
 }
 
+// ---------- 会话续跑（TEC M1）----------
+
+export type ContinuationPhase = 'active' | 'paused' | 'blocked' | 'complete';
+
+export interface ContinuationStatus {
+  goal_id: string;
+  session_id: string | null;
+  phase: ContinuationPhase | null;
+  armed: boolean;
+  halted: boolean;
+  inflight: boolean;
+  consecutive_blocked: number;
+  blocked_threshold: number;
+  last_continued_at: string | null; // ISO 8601
+}
+
 // ---------- 请求体 ----------
 
 export interface CreateGoalInput {
