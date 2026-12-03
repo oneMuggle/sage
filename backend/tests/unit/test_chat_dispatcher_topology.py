@@ -12,7 +12,6 @@ from backend.orchestration.chat_dispatcher import (
 )
 from backend.orchestration.models import RecoveryPolicy
 from backend.tests.unit.test_chat_dispatcher import (
-    _collect_events,
     _FakeSageAgent,
     _make_queue,
     _patch_subagents,
@@ -55,6 +54,11 @@ def _drain_events(queue) -> List[dict]:
     return events
 
 
+def _collect_task_status_events(queue) -> List[dict]:
+    """排空队列并过滤，只返回 task_status 事件（过滤掉 wave_progress 等）。"""
+    return [e for e in _drain_events(queue) if e.get("state") == "task_status"]
+
+
 @pytest.mark.asyncio()
 async def test_dependent_task_starts_after_upstream_done():
     """t2 依赖 t1 → t2 的首个 running 事件必须在 t1 done 之后（分波串行）。"""
@@ -75,7 +79,7 @@ async def test_dependent_task_starts_after_upstream_done():
             ]
         )
 
-    events = _collect_events(queue, 6)  # 2 任务 × queued/running/done
+    events = _collect_task_status_events(queue)
     seq = [(e["task_id"], e["status"]) for e in events]
     assert seq.index(("t1", "done")) < seq.index(("t2", "running")), seq
     assert seq.count(("t2", "done")) == 1
@@ -131,7 +135,7 @@ async def test_upstream_failure_cascades_without_running_downstream():
             ]
         )
 
-    events = _drain_events(queue)
+    events = _collect_task_status_events(queue)
     by_task = {}
     for e in events:
         by_task.setdefault(e["task_id"], []).append(e["status"])
@@ -173,7 +177,7 @@ async def test_transitive_cascade_attributes_direct_upstream():
             ]
         )
 
-    events = _drain_events(queue)
+    events = _collect_task_status_events(queue)
     errors = {
         e["task_id"]: e["error"]
         for e in events
@@ -223,6 +227,6 @@ async def test_no_deps_batch_backward_compatible():
             ]
         )
 
-    events = _collect_events(queue, 6)
+    events = _collect_task_status_events(queue)
     statuses = [e["status"] for e in events]
     assert statuses == ["queued", "queued", "running", "running", "done", "done"]

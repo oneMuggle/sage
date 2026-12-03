@@ -188,6 +188,31 @@ describe('RunSummaryPanel (P2-6)', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('终态时列出所有任务（花名册）并附 agent dot', () => {
+    seedBoard({
+      plan: [
+        { task_id: 't1', agent_id: 'coder', goal: '实现登录' },
+        { task_id: 't2', agent_id: 'tester', goal: '补充测试' },
+      ],
+      statuses: {
+        t1: { state: 'task_status', run_id: 'r1', task_id: 't1', status: 'done', agent_id: 'coder', goal: '实现登录', error: null, output_preview: null },
+        t2: { state: 'task_status', run_id: 'r1', task_id: 't2', status: 'done', agent_id: 'tester', goal: '补充测试', error: null, output_preview: null },
+      },
+      progress: { total: 2, done: 2, running: 0, queued: 0, failed: 0, cancelled: 0 },
+    });
+    render(<RunSummaryPanel sessionId={SESSION} />);
+    const roster = screen.getByTestId('run-summary-roster');
+    expect(roster).toHaveTextContent('coder');
+    expect(roster).toHaveTextContent('tester');
+    expect(roster.querySelectorAll('[data-testid="agent-dot"]').length).toBe(2);
+  });
+
+  it('三个维度全空且无花名册时不渲染空壳（扩展）', () => {
+    seedBoard();
+    const { container } = render(<RunSummaryPanel sessionId={SESSION} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it('终态时才拉取工作区变更，运行中不拉', async () => {
     const fetch = vi.fn().mockResolvedValue(undefined);
     useChangesListStore.setState({ fetch } as never);

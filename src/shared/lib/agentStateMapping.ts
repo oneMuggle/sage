@@ -101,6 +101,7 @@ export function agentStateToText(state: AgentState, toolName?: string): string |
     case 'attachments_processed': // P0 (2026-11-04): 附件处理状态,不进气泡占位
     case 'workspace_changed': // right-panel R5: 变更信号进 changesListStore,不进气泡占位
     case 'sources_used': // R81: 参考来源写入消息 sources,不进气泡占位
+    case 'wave_progress': // 编排可观测性 (2026-12): wave 推进事件进 store,不进气泡占位
       return null;
     case 'suspended': // A4 Suspend-Resume: 挂起等 wake, 不渲染气泡占位 (2026-09 补齐)
     case 'subagent_event': // live-events P0: 子代理镜像进任务板 live 态,不进消息气泡
@@ -184,6 +185,7 @@ export function agentStateToPhase(state: AgentState | null | undefined): PhaseDi
     case 'research_complete': // 2026-10-28 Plan Mode 增强 Phase 2: 调研报告进 store,无独立 UI 阶段
     case 'awaiting_step_confirm': // 2026-10-28 Plan Mode 增强 Phase 3: 步骤确认由 StepConfirmDialog 承载,无独立 UI 阶段
     case 'steer_consumed': // 2026-11-07: 插话消费回执,暂存 chip 移除,无独立 UI 阶段
+    case 'wave_progress': // 编排可观测性 (2026-12): wave 推进由 WaveBar 展示,无独立 UI 阶段
       return null;
     case 'retry': // 2026-10-20: LLM 重试 — 指示器显示"重试中"+ 旋转图标
     case 'heartbeat': // 2026-10-26: 退避心跳 — 指示器复用"重试中"(后端仍在重试退避等待)

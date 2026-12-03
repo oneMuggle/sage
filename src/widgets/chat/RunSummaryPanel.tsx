@@ -1,4 +1,5 @@
 // src/widgets/chat/RunSummaryPanel.tsx
+import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ChevronDown, FileCode2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -8,6 +9,7 @@ import {
   useChatStreamStore,
 } from '../../features/send-message/chatStreamStore';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
+import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
 interface RunSummaryPanelProps {
   sessionId: string | null | undefined;
@@ -46,8 +48,13 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
   );
   const fileCount = changes?.changes.length ?? 0;
 
-  // 三个维度全空 → 没有可汇报的内容，不渲染空壳。
-  if (!progress && failedTasks.length === 0 && fileCount === 0 && !changesError) return null;
+  const roster = taskBoard.plan.map((item) => ({
+    item,
+    status: taskBoard.statuses[item.task_id]?.status ?? 'queued',
+  }));
+
+  // 四个维度全空 → 没有可汇报的内容，不渲染空壳。
+  if (!progress && failedTasks.length === 0 && fileCount === 0 && !changesError && roster.length === 0) return null;
 
   /* v8 ignore start */
 
@@ -154,6 +161,27 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
                 {fileCount > 8 ? (
                   <li className="text-text-muted">其余 {fileCount - 8} 个见右侧变更面板</li>
                 ) : null}
+              </ul>
+            </div>
+          ) : null}
+
+          {roster.length > 0 ? (
+            <div data-testid="run-summary-roster">
+              <div className="mb-0.5 text-text-muted">任务清单</div>
+              <ul className="space-y-0.5">
+                {roster.map(({ item, status }) => (
+                  <li key={item.task_id} className="flex items-center gap-1.5">
+                    <span
+                      data-testid="agent-dot"
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: agentColorHex(item.agent_id) }}
+                      aria-hidden="true"
+                    />
+                    <span className={clsx('w-1.5 h-1.5 rounded-full shrink-0', getStatusLampClass(status))} aria-hidden="true" />
+                    <span className="text-text-muted shrink-0">{item.agent_id}</span>
+                    <span className="text-text-secondary truncate">{item.goal}</span>
+                  </li>
+                ))}
               </ul>
             </div>
           ) : null}

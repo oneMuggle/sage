@@ -261,6 +261,7 @@ async def run_plan_preflight(
             {
                 "state": "orch_preflight",
                 "phase": "complexity_classify",
+                "preflight_phase": "complexity_classify",
                 "complexity": classification.complexity,
             },
         )
@@ -293,7 +294,11 @@ async def run_plan_preflight(
                 logger.info("plan_preflight: complexity=complex，调用 scout_deep")
                 await _emit(
                     emit,
-                    {"state": "orch_preflight", "phase": "scout_deep"},
+                    {
+                        "state": "orch_preflight",
+                        "phase": "scout_deep",
+                        "preflight_phase": "scout_deep",
+                    },
                 )
 
                 async def _fallback_scout_lite() -> None:
@@ -367,6 +372,10 @@ async def run_plan_preflight(
                         {
                             "state": "research_complete",
                             "research_report": report.to_dict(),
+                            "facts": [
+                                f.to_dict() if hasattr(f, "to_dict") else str(f)
+                                for f in report.findings
+                            ],
                         },
                     )
                     result["research_report"] = report.to_dict()
@@ -425,7 +434,14 @@ async def _clarify(
         # gate 未装配（极早启动/测试隔离场景）→ 按无人应答处理，不挂起。
         return []
 
-    await _emit(emit, {"state": "orch_preflight", "phase": "clarify"})
+    await _emit(
+        emit,
+        {
+            "state": "orch_preflight",
+            "phase": "clarify",
+            "preflight_phase": "clarify",
+        },
+    )
 
     # 动态加载单轮澄清提问数上限
     max_clarify = _load_max_clarify_questions_per_round()
@@ -555,7 +571,14 @@ async def _scout(
     ``fallback_client``（一般是不带思考参数的普通客户端）：首客户端以非超时
     异常失败时，用它再试一次 —— 覆盖上游拒绝 utility 客户端思考参数的场景。
     """
-    await _emit(emit, {"state": "orch_preflight", "phase": "scout"})
+    await _emit(
+        emit,
+        {
+            "state": "orch_preflight",
+            "phase": "scout",
+            "preflight_phase": "scout",
+        },
+    )
 
     goal = message
     if clarifications:
