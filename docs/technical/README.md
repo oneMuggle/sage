@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-183 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-183；本索引以目录中的实际文件为准。
+> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-185 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-185；本索引以目录中的实际文件为准。
 
 ---
 
@@ -162,6 +162,7 @@
 | 182 | [文献调研流水线内核](./182-literature-pipeline-kernel.md) | 一等工具 literature_pipeline（8 action）+ 只读导航器问 next 逐步推进 + prepare/record/receipt 三元组与五条发布契约 + 八校验器（5 fail / 3 warn）+ 有界恢复（预算 2）与降级五项标记 + 旧 run 不接管 |
 | 183 | [智能体编排展示增强](./183-agent-orchestration-enhancement.md) | 工具变体系统（8 种变体 / 图标颜色摘要）+ ThinkingPanel 流式末行/完成首行折叠预览 + TaskDependencyGraph SVG DAG + ReportTool 子智能体报告 |
 | 184 | [记忆与自进化契约化改造](./184-memory-evolution-contract.md) | `evolution_log` 补齐 `tokens_used`/`trigger_condition` 写入点 + `MemoryPolicy.retention_days` 接入修剪 + MemoryManager 单例化（`allowed_tiers` contextvar 化）+ FTS 写入口收口 + 召回不可信快照边界 + 裁剪响亮降级 |
+| 185 | [上下文管理优化（v1–v3 · 对标 DSH / ZCode）](./185-context-management-optimization.md) | 5 层渐进压缩管线（inject_budget → microcompact → first_aid → sliding_window → llm_compact）；v1 统一编排+token 精度+安全截断+Shadow Price+动态记忆预算+KV 复用+失败降级；v2 Spill 可取回+跨会话检索+溢出恢复+per-model 策略；v3 P0 reasoning/provider usage/时间触发/媒体保护 + P1 错误保护/组语义/摘要验证/Cache 断点 |
 ---
 
 ## 核心章节（基础架构）
@@ -190,7 +191,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-182                                               |
+| 横切关注点 | 本目录 15-185                                               |
 
 ---
 
