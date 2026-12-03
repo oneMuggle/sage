@@ -28,9 +28,27 @@ class GoalStatus(str, Enum):
     PENDING = "pending"          # 等待执行
     RUNNING = "running"          # 执行中
     PAUSED = "paused"            # 暂停（用户手动或预算暂停）
+    BLOCKED = "blocked"          # 被阻塞（附原因码，不自动续轮）
+    DISARMED = "disarmed"        # 解除自动续轮（状态保留，不自动执行）
     COMPLETED = "completed"      # 已完成
     FAILED = "failed"            # 失败
     CANCELLED = "cancelled"      # 已取消
+
+
+@dataclass
+class BlockReason:
+    """目标被阻塞的原因。"""
+    code: str       # "no-progress" | "round-limit" | "dependency-missing" | "user-request"
+    detail: str     # 人类可读描述
+
+    def to_dict(self) -> Dict[str, str]:
+        return {"code": self.code, "detail": self.detail}
+
+    @classmethod
+    def from_dict(cls, data: Optional[Dict[str, str]]) -> Optional[BlockReason]:
+        if data is None:
+            return None
+        return cls(code=data["code"], detail=data.get("detail", ""))
 
 
 class PricingTier(str, Enum):
@@ -242,6 +260,8 @@ class Goal:
     # 降级与错误
     degradation_level: DegradationLevel = DegradationLevel.NONE
     last_error: Optional[str] = None       # 最后错误信息
+    #: 被阻塞时的原因（``BlockReason.to_dict()`` 形态）；非 BLOCKED 态为 None。
+    block_reason: Optional[Dict[str, str]] = None
 
     # 触发模式与执行条件（闲时延迟执行）
     trigger_mode: TriggerMode = TriggerMode.IMMEDIATE  # 立即/条件触发
@@ -267,6 +287,7 @@ class Goal:
             "completion_percentage": self.completion_percentage,
             "degradation_level": self.degradation_level.value,
             "last_error": self.last_error,
+            "block_reason": self.block_reason,
             "trigger_mode": self.trigger_mode.value,
             "execution_conditions": [c.to_dict() for c in self.execution_conditions],
         }
@@ -292,6 +313,7 @@ class Goal:
             completion_percentage=data.get("completion_percentage", 0.0),
             degradation_level=DegradationLevel(data.get("degradation_level", "none")),
             last_error=data.get("last_error"),
+            block_reason=data.get("block_reason"),
             trigger_mode=TriggerMode(data.get("trigger_mode", "immediate")),
             execution_conditions=[
                 ExecutionCondition.from_dict(c)

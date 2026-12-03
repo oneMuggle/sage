@@ -55,6 +55,7 @@ from backend.orchestration.llm_factory import (
     load_session_model_overrides,
 )
 from backend.services.default_workspace import DefaultWorkspaceResolver
+from backend.services.job_registry import get_job_registry
 
 # S7-3/L1 (P8): 本模块自持 with_db_lock 绑定 —— make_with_db_lock 会把
 # wrapper.__globals__ 重绑到调用方模块, FastAPI 在该命名空间解析 body 模型
@@ -297,6 +298,8 @@ def delete_session(session_id: str, repo: SessionRepository = Depends(get_sessio
         raise HTTPException(status_code=404, detail="会话不存在")
     # Phase 2: session_stop 生命周期钩子 (observe-only, fail-open)
     _fire_session_hook("session_stop", session_id)
+    # M2.4 owner 生命周期绑定：会话没了，其名下在飞后台作业一并中止。
+    get_job_registry().on_owner_disposed(session_id)
     return {"status": "ok"}
 
 

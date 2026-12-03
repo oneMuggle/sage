@@ -16,6 +16,8 @@ import logging
 import uuid
 from typing import Any, Dict, Optional
 
+from backend.domain.job import JobKind, JobSpec
+from backend.services.job_registry import get_job_registry
 from backend.tools.base import ToolResult
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,8 @@ MAX_BACKGROUND_AGENTS_PER_STREAM = 4
 _BACKGROUND_TASKS: Dict[str, asyncio.Task[Any]] = {}
 #: 每 stream 的后台子代理在飞计数。
 _BACKGROUND_COUNTS: Dict[str, int] = {}
+#: handle_id → JobRegistry 的 job_id（供生命周期绑定与查询）。
+_BACKGROUND_JOB_IDS: Dict[str, str] = {}
 
 
 def resolve_main_agent(resolver: Any, stream_id: Optional[str]) -> Any:
@@ -64,6 +68,7 @@ async def start_background(
 
     ctx = current_tool_context()
     stream_id = ctx.stream_id if ctx is not None else None
+    session_id = ctx.session_id if ctx is not None else None
     main_agent = resolve_main_agent(resolver, stream_id)
     if not stream_id or main_agent is None:
         return ToolResult(
@@ -85,6 +90,7 @@ async def start_background(
         _run_background(tool, handle_id, stream_id, description, prompt, subagent_type, main_agent)
     )
     _BACKGROUND_TASKS[handle_id] = task
+    _register_job(handle_id, session_id, stream_id, description, task)
     logger.info(
         "后台子代理已派发 handle=%s stream=%s running=%d",
         handle_id,
@@ -105,6 +111,55 @@ async def start_background(
     )
 
 
+def _register_job(
+    handle_id: str,
+    session_id: Optional[str],
+    stream_id: str,
+    description: str,
+    task: asyncio.Task[Any],
+) -> None:
+    """把后台子代理登记进 JobRegistry。
+
+    owner 取 ``session_id``（会话生命周期即作业生命周期）；``stream_id``
+    只作为元数据留档。登记失败不影响后台子代理本身——它照常执行，只是
+    失去统一可观测性。
+    """
+    if not session_id:
+        return
+    try:
+        registry = get_job_registry()
+        job_id = registry.register(
+            JobSpec(
+                kind=JobKind.AGENT,
+                label=description,
+                owner_session_id=session_id,
+                metadata={"handle_id": handle_id, "stream_id": stream_id},
+            )
+        )
+    except Exception:  # noqa: BLE001 — 注册失败不阻断后台执行
+        logger.debug("后台子代理 JobRegistry 登记失败 handle=%s", handle_id, exc_info=True)
+        return
+    registry.attach_task(job_id, task)
+    _BACKGROUND_JOB_IDS[handle_id] = job_id
+
+
+def _finish_job(handle_id: str, status: str, summary: Optional[str] = None) -> None:
+    """回写 JobRegistry 的作业终态。"""
+    job_id = _BACKGROUND_JOB_IDS.pop(handle_id, None)
+    if job_id is None:
+        return
+    try:
+        registry = get_job_registry()
+        if status == "completed":
+            registry.complete(job_id, summary)
+        elif status == "failed":
+            registry.fail(job_id, summary)
+        else:
+            registry.kill(job_id, summary)
+    except Exception:  # noqa: BLE001 — 回写失败不影响任务收尾
+        logger.debug("后台子代理 JobRegistry 回写失败 handle=%s", handle_id, exc_info=True)
+
+
 async def _run_background(
     tool: Any,
     handle_id: str,
@@ -123,12 +178,14 @@ async def _run_background(
         )
     except asyncio.CancelledError:
         _notify_main_agent(main_agent, f"【后台子代理已取消】任务：{description}")
+        _finish_job(handle_id, "killed", "cancelled")
         raise
     except Exception as exc:  # noqa: BLE001 — 后台崩溃转通知，不冒泡
         logger.exception("后台子代理崩溃 handle=%s", handle_id)
         _notify_main_agent(
             main_agent, f"【后台子代理失败】任务：{description}\n错误：{exc}"
         )
+        _finish_job(handle_id, "failed", str(exc))
         return
     finally:
         _BACKGROUND_TASKS.pop(handle_id, None)
@@ -141,11 +198,13 @@ async def _run_background(
     if result.success:
         payload = result.content if isinstance(result.content, dict) else {}
         answer = payload.get("answer", result.content)
+        _finish_job(handle_id, "completed", str(answer)[:2000])
         _notify_main_agent(
             main_agent,
             f"【后台子代理完成】任务：{description}\n结果：{str(answer)[:2000]}",
         )
     else:
+        _finish_job(handle_id, "failed", result.error or "unknown")
         _notify_main_agent(
             main_agent,
             f"【后台子代理失败】任务：{description}\n错误：{result.error or 'unknown'}",

@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from backend.data.goal_repository import GoalRepository
 from backend.domain.autonomous_goals import (
+    BlockReason,
     DegradationLevel,
     ExecutionBudget,
     ExecutionRound,
@@ -181,6 +182,77 @@ class GoalService:
 
         logger.info(f"Cancelled execution for goal: {goal_id}")
         return self.goal_repo.get(goal_id) or goal
+
+    # ─── 细粒度生命周期（BLOCKED / DISARMED） ────────────────────────
+
+    async def block_execution(
+        self, goal_id: str, reason: BlockReason
+    ) -> Goal:
+        """阻塞目标执行（附原因码，不自动续轮）。"""
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
+
+        if goal.status not in (GoalStatus.PENDING, GoalStatus.RUNNING):
+            raise ValueError(
+                f"Cannot block goal in status {goal.status.value}"
+            )
+
+        goal.status = GoalStatus.BLOCKED
+        goal.block_reason = reason.to_dict()
+        self.goal_repo.release_claim(goal_id)
+        self.goal_repo.update(goal)
+
+        logger.info(
+            "Blocked goal %s: [%s] %s", goal_id, reason.code, reason.detail
+        )
+        return goal
+
+    async def disarm_execution(self, goal_id: str) -> Goal:
+        """解除自动续轮（状态保留，不自动执行，用户可手动 resume）。"""
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
+
+        if goal.status not in (
+            GoalStatus.PENDING,
+            GoalStatus.PAUSED,
+            GoalStatus.BLOCKED,
+        ):
+            raise ValueError(
+                f"Cannot disarm goal in status {goal.status.value}"
+            )
+
+        goal.status = GoalStatus.DISARMED
+        goal.block_reason = None
+        self.goal_repo.release_claim(goal_id)
+        self.goal_repo.update(goal)
+
+        logger.info("Disarmed goal %s", goal_id)
+        return goal
+
+    async def resume_execution(self, goal_id: str) -> Goal:
+        """恢复被 BLOCKED / DISARMED / PAUSED 的目标到 PENDING。"""
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
+
+        if goal.status not in (
+            GoalStatus.BLOCKED,
+            GoalStatus.DISARMED,
+            GoalStatus.PAUSED,
+        ):
+            raise ValueError(
+                f"Cannot resume goal in status {goal.status.value}"
+            )
+
+        goal.status = GoalStatus.PENDING
+        goal.last_error = None
+        goal.block_reason = None
+        self.goal_repo.update(goal)
+
+        logger.info("Resumed goal %s → PENDING", goal_id)
+        return goal
 
     # ─── 执行循环 ──────────────────────────────────────────────────
 

@@ -163,10 +163,11 @@ from backend.application.services.chat_service import ChatService
 from backend.application.services.wake_store import get_wake_store
 from backend.data.database import Database, get_database
 from backend.data.session_repo import MessageRepository, SessionRepository
+from backend.domain.active_agent_registry import resolve_main_agent_for_session
 from backend.domain.wake import Wake
 from backend.memory import get_memory_manager
 from backend.model_catalog.repository import CatalogRepository
-from backend.orchestration.wake_scheduler import WakeScheduler
+from backend.orchestration.wake_scheduler import WakeScheduler, format_wake_note
 from backend.scheduler.todo_reminder import (
     init_todo_reminder_scheduler,
 )
@@ -776,6 +777,11 @@ async def _deferred_startup_init(
         # ── Wake scheduler ──
         app.state.wake_store = get_wake_store()
 
+        # 唤醒触发的回合：resumer 契约要求"快速返回"，长回合自行 spawn ——
+        # 否则一个跑几分钟的回合会把整个唤醒消费循环堵死（其他会话的 wake
+        # 全部排队等待），且会被 WakeScheduler 的投递超时取消。
+        _wake_turn_tasks = set()
+
         async def _resume_session_from_wake(wake: Wake) -> None:
             chat_service = getattr(app.state, "chat_service", None)
             if chat_service is None:
@@ -785,16 +791,52 @@ async def _deferred_startup_init(
                     wake.session_id,
                 )
                 return
-            content = (
-                f"[系统唤醒: {wake.kind.value}] {wake.note or '继续之前挂起的任务。'}"
+            task = asyncio.create_task(
+                chat_service.run_turn(
+                    wake.session_id,
+                    Message(role=Role.USER, content=format_wake_note(wake)),
+                ),
+                name=f"wake-turn-{wake.id}",
             )
-            await chat_service.run_turn(
-                wake.session_id, Message(role=Role.USER, content=content)
-            )
+            # 持引用防止 task 被 GC；完成即移除。
+            _wake_turn_tasks.add(task)
+            task.add_done_callback(_wake_turn_tasks.discard)
+
+            def _log_wake_turn_failure(finished: "asyncio.Task") -> None:
+                if finished.cancelled():
+                    return
+                exc = finished.exception()
+                if exc is not None:
+                    logger.error(
+                        "wake %s 触发的回合失败 (session=%s): %s",
+                        wake.id,
+                        wake.session_id,
+                        exc,
+                        exc_info=exc,
+                    )
+
+            task.add_done_callback(_log_wake_turn_failure)
+
+        def _inject_wake_note(wake: Wake) -> bool:
+            """主 agent 正在跑时把唤醒通知注入当前轮；未在跑返回 False。
+
+            ``inject_system_note`` 只在 agent 接受 steer 时返回 True —— 因此
+            注入成功本身就等价于"agent 正在跑"，无需另查运行态。
+            """
+            agent = resolve_main_agent_for_session(wake.session_id)
+            inject = getattr(agent, "inject_system_note", None)
+            if not callable(inject):
+                return False
+            try:
+                return bool(inject(format_wake_note(wake)))
+            except Exception:  # noqa: BLE001 — 注入失败降级为 followup
+                logger.exception("wake %s 注入失败 (session=%s)", wake.id, wake.session_id)
+                return False
 
         app.state.wake_scheduler = WakeScheduler(
             store=app.state.wake_store,
             resumer=_resume_session_from_wake,
+            injector=_inject_wake_note,
             tick_seconds=15.0,
         )
         app.state.wake_scheduler.start()
@@ -1063,6 +1105,15 @@ async def lifespan(app: FastAPI):
     if _stale_orch_runs:
         logger.info("启动恢复: %d 个遗留 running 编排 run 已标记为 failed", _stale_orch_runs)
 
+    # Off-Peak 闲时任务：上次进程被杀时 running 任务滞留，统一收口为 queued
+    # 等下次空闲时重新 dispatch。fail-open —— 失败不阻塞启动。
+    try:
+        from backend.services.off_peak_service import init_off_peak_service
+
+        init_off_peak_service()
+    except Exception:
+        logger.exception("Off-Peak 任务恢复失败(忽略, 不影响启动)")
+
     # C2 (2026-09-09): 审批决策 run/task 归属解析器注册（依赖反转）——
     # services 层不得 import orchestration（六边形 import 契约），故由
     # 顶层装配注入回查回调；子代理审批决策落库时经它归因 run/task。
@@ -1191,6 +1242,27 @@ async def lifespan(app: FastAPI):
     # M4: 定时任务 execute 模式装配 —— 把 ChatService 桥接到 APScheduler 后台线程。
     # 任一依赖缺失会降级为 deliver（不阻塞启动）。
     _wire_scheduler_executor(app, main_loop)
+
+    # Off-Peak 闲时任务：把 ChatService 桥接到 dispatch_due_tasks 执行器。
+    # 装配时机：必须在 app.state.chat_service 就绪之后。失败不阻塞启动 ——
+    # 未装配时执行器为 None，任务会被直接 mark_failed（见 OffPeakService）。
+    try:
+        from sage_core import Message, Role
+
+        from backend.services.off_peak_service import get_off_peak_service
+
+        _chat_svc = app.state.chat_service
+
+        async def _off_peak_chat_executor(session_id: str, prompt: str) -> None:
+            await _chat_svc.run_turn_tracked(
+                session_id,
+                Message(role=Role.USER, content=prompt),
+                max_iterations=8,
+            )
+
+        get_off_peak_service().set_chat_executor(_off_peak_chat_executor)
+    except Exception:
+        logger.exception("Off-Peak chat executor 装配失败(降级: 任务将直接失败)")
 
     # M7 (2026-10-21): Harness 自进化埋点装配——工具/技能每次调用写入
     # harness_components 累积 effectiveness 指标（usage_count / success_rate
@@ -1775,6 +1847,12 @@ def _outline_agent() -> OutlineArchitect:
 
 
 app.include_router(create_writing_router(_writing_repo, _ideation_repo, _outline_agent))
+
+
+# Off-Peak 闲时任务: /api/v1/off-peak
+from backend.api.off_peak_router import router as off_peak_router
+
+app.include_router(off_peak_router, prefix="/api/v1")
 
 
 @app.get("/health/proof")
