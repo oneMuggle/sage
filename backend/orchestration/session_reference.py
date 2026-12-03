@@ -87,8 +87,8 @@ class SessionReferenceResolver:
             if overlap == 0:
                 continue
 
-            created_at_raw = _read_field(record, "created_at")
-            age_days = _age_days(created_at_raw, now)
+            updated_at_raw = _read_field(record, "updated_at")
+            age_days = _age_days(updated_at_raw, now)
             if age_days > max_age_days:
                 continue
 
@@ -98,7 +98,7 @@ class SessionReferenceResolver:
                 SessionReference(
                     session_id=_read_session_id(record),
                     title=title,
-                    created_at=_format_created_at(created_at_raw),
+                    created_at=_format_created_at(updated_at_raw),
                     score=round(overlap * decay, 3),
                     snippet=title[:_SNIPPET_CHARS],
                 )

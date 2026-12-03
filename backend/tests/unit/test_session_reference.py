@@ -31,6 +31,7 @@ class ObjectSession:
     id: str
     title: str
     created_at: int
+    updated_at: int | None = None
 
 
 def _session(sid, title, days_ago=0):
@@ -38,6 +39,7 @@ def _session(sid, title, days_ago=0):
         "session_id": sid,
         "title": title,
         "created_at": (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(),  # noqa: UP017 — datetime.UTC 是 Py 3.11+, win7 LTS 跑 3.8
+        "updated_at": (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(),  # noqa: UP017
         "summary": None,
     }
 
@@ -157,6 +159,7 @@ def test_naive_created_at_is_treated_as_utc():
                 "session_id": "naive",
                 "title": "sage 编排",
                 "created_at": naive,
+                "updated_at": naive,
                 "summary": None,
             }
         ]
@@ -177,6 +180,7 @@ def test_naive_created_at_scores_same_as_aware_utc():
                 "session_id": "naive",
                 "title": "sage 编排",
                 "created_at": moment.replace(tzinfo=None).isoformat(),
+                "updated_at": moment.replace(tzinfo=None).isoformat(),
                 "summary": None,
             }
         ]
@@ -187,6 +191,7 @@ def test_naive_created_at_scores_same_as_aware_utc():
                 "session_id": "aware",
                 "title": "sage 编排",
                 "created_at": moment.isoformat(),
+                "updated_at": moment.isoformat(),
                 "summary": None,
             }
         ]
@@ -205,6 +210,7 @@ def test_naive_created_at_does_not_nuke_other_sessions():
                 "session_id": "naive",
                 "title": "sage 编排",
                 "created_at": naive,
+                "updated_at": naive,
                 "summary": None,
             },
             _session("aware", "sage 编排"),
@@ -222,6 +228,7 @@ def test_unparsable_created_at_keeps_session_without_decay():
                 "session_id": "broken",
                 "title": "sage 编排",
                 "created_at": "not-a-timestamp",
+                "updated_at": "not-a-timestamp",
                 "summary": None,
             }
         ]
@@ -256,8 +263,8 @@ def test_object_style_session_record_is_supported():
 def test_epoch_millis_created_at_is_aged():
     repo = FakeRepo(
         [
-            ObjectSession(id="recent", title="sage 编排", created_at=_epoch_ms(days_ago=1)),
-            ObjectSession(id="old", title="sage 编排", created_at=_epoch_ms(days_ago=60)),
+            ObjectSession(id="recent", title="sage 编排", created_at=_epoch_ms(days_ago=1), updated_at=_epoch_ms(days_ago=1)),
+            ObjectSession(id="old", title="sage 编排", created_at=_epoch_ms(days_ago=60), updated_at=_epoch_ms(days_ago=60)),
         ]
     )
     resolver = SessionReferenceResolver(repo)
@@ -267,6 +274,6 @@ def test_epoch_millis_created_at_is_aged():
 
 
 def test_missing_title_is_skipped():
-    repo = FakeRepo([{"session_id": "s1", "title": None, "created_at": "2026-12-01T00:00:00"}])
+    repo = FakeRepo([{"session_id": "s1", "title": None, "created_at": "2026-12-01T00:00:00", "updated_at": "2026-12-01T00:00:00"}])
     resolver = SessionReferenceResolver(repo)
     assert resolver.resolve("sage 编排") == []

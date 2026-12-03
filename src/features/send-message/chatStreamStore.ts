@@ -577,6 +577,8 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
         // 本轮规划过程的瞬态；preflightPhase 此前遗漏重置，会跨轮残留。
         planProgress: null,
         preflightPhase: null,
+        // Task 9 (2026-12-02): 新一轮清掉上一轮的波次进度指示。
+        waveProgress: null,
       }),
     })),
 

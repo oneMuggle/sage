@@ -28,10 +28,6 @@ from backend.orchestration.events import EventRecorder
 from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.lane_registry import LaneRegistry
 from backend.orchestration.models import Lane, RecoveryPolicy, Task, TaskPacket
-from backend.orchestration.wave_progress import (
-    wave_completed_event,
-    wave_started_event,
-)
 from backend.orchestration.orch_settings import OrchSettings, load_orch_settings
 from backend.orchestration.pause_state import PauseState
 from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_hierarchy
@@ -50,6 +46,10 @@ from backend.orchestration.topology import (
     find_cycle,
 )
 from backend.orchestration.transcript import TaskTranscriptRecorder
+from backend.orchestration.wave_progress import (
+    wave_completed_event,
+    wave_started_event,
+)
 from backend.services.usage_tracker import set_current_run_id, set_current_task_id
 
 logger = logging.getLogger(__name__)
