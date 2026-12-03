@@ -39,6 +39,7 @@ from apscheduler.jobstores.base import JobLookupError
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from croniter import croniter
 
 from backend.domain.scheduler import (
@@ -480,6 +481,50 @@ class SchedulerService:
 
     def is_running(self) -> bool:
         return self._scheduler.running
+
+    # ---------- TEC M4.1 — shared job registration ----------
+    # These let sub-schedulers (e.g. todo_reminder) register jobs on the
+    # single shared BackgroundScheduler instead of spawning their own,
+    # consolidating all periodic/one-shot scheduling into one process thread.
+
+    def add_interval_job(
+        self,
+        fn: Any,
+        minutes: int,
+        job_id: str,
+        **kwargs: Any,
+    ) -> None:
+        """Register an interval-based job on the shared BackgroundScheduler."""
+        self._scheduler.add_job(
+            fn,
+            IntervalTrigger(minutes=minutes),
+            id=job_id,
+            replace_existing=True,
+            **kwargs,
+        )
+
+    def add_oneshot_job(
+        self,
+        fn: Any,
+        run_date: datetime,
+        job_id: str,
+        **kwargs: Any,
+    ) -> None:
+        """Register a one-shot DateTrigger job on the shared BackgroundScheduler."""
+        self._scheduler.add_job(
+            fn,
+            DateTrigger(run_date=run_date),
+            id=job_id,
+            replace_existing=True,
+            **kwargs,
+        )
+
+    def remove_shared_job(self, job_id: str) -> None:
+        """Remove a job by id from the shared BackgroundScheduler (no-op if absent)."""
+        import contextlib
+
+        with contextlib.suppress(JobLookupError):
+            self._scheduler.remove_job(job_id)
 
     # ---------- internal helpers ----------
 

@@ -610,7 +610,9 @@ async def _deferred_startup_init(
         logger.info("[deferred] TodoService initialised")
         _startup_mark("todo_service")
 
-        todo_reminder_scheduler = init_todo_reminder_scheduler(todo_service)
+        todo_reminder_scheduler = init_todo_reminder_scheduler(
+            todo_service, scheduler_service=scheduler_service
+        )
         app.state.todo_reminder_scheduler = todo_reminder_scheduler
         logger.info("[deferred] TodoReminderScheduler started")
         _startup_mark("todo_reminder_scheduler")
