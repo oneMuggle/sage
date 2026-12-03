@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import logging
 import sqlite3
@@ -31,6 +32,13 @@ from backend.memory.summary import SessionSummaryStore
 from backend.memory.working import WorkingMemory, normalize_session_id
 
 logger = logging.getLogger(__name__)
+
+#: G4：contextvar 化的 allowed_tiers 覆写。单例 MemoryManager 跨 agent 共享时，
+#: 每个 agent 在自身请求上下文中通过 ``set_allowed_tiers()`` 设置该 contextvar，
+#: 使读权限收窄仅作用于当前 agent 的调用树，不会泄漏到其他 agent 的请求。
+_ALLOWED_TIERS_OVERRIDE: contextvars.ContextVar[Optional[Set[str]]] = (
+    contextvars.ContextVar("memory_allowed_tiers", default=None)
+)
 
 
 def classify_memory_type(memory_type: str, importance: int, content: str) -> str:
@@ -136,22 +144,37 @@ class MemoryManager:
     # M0: 记忆读层权限（memory_access）
     # ------------------------------------------------------------------ #
 
-    def set_allowed_tiers(self, tiers: Optional[Iterable[str]]) -> None:
-        """设置允许读取的记忆层。
+    def set_allowed_tiers(self, tiers: Optional[Iterable[str]]) -> contextvars.Token:
+        """设置允许读取的记忆层（G4 contextvar 化）。
+
+        调用方作用域语义：设置当前上下文（协程/线程）的 allowed_tiers 覆写，
+        不影响其他并发请求。单例 MemoryManager 跨 agent 共享时，每个 agent
+        在自己的请求上下文中调用此方法收窄权限，互不干扰。
 
         Args:
             tiers: ``working`` / ``episodic`` / ``semantic`` 的任意组合；
-                ``None`` = 不限制；空列表 = 禁止一切记忆读取。
+                ``None`` = 清除覆写（回落实例默认）；
+                空列表 = 禁止一切记忆读取。
+
+        Returns:
+            contextvars.Token，供高级场景 reset 使用（通常不需要）。
         """
         if tiers is None:
-            self.allowed_tiers = None
-            return
-        self.allowed_tiers = {
-            str(t).strip().lower() for t in tiers if str(t).strip()
-        }
+            normalized: Optional[Set[str]] = None
+        else:
+            normalized = {
+                str(t).strip().lower() for t in tiers if str(t).strip()
+            }
+        return _ALLOWED_TIERS_OVERRIDE.set(normalized)
 
     def _tier_allowed(self, tier: str) -> bool:
-        """该记忆层当前是否可读。``allowed_tiers is None`` → 恒真。"""
+        """该记忆层当前是否可读。
+
+        优先级：contextvar 覆写（G4）> 实例 allowed_tiers > 默认允许。
+        """
+        override = _ALLOWED_TIERS_OVERRIDE.get()
+        if override is not None:
+            return tier.lower() in override
         if self.allowed_tiers is None:
             return True
         return tier.lower() in self.allowed_tiers
@@ -676,7 +699,8 @@ class MemoryManager:
 
         # M0 (2026-11-03): 读层权限闸门 —— 专家无权读取的记忆层在此
         # 直接剔除，不下发到检索后端。
-        if self.allowed_tiers is not None:
+        # G4: contextvar 覆写也需检查。
+        if self.allowed_tiers is not None or _ALLOWED_TIERS_OVERRIDE.get() is not None:
             memory_types = [
                 t for t in memory_types if self._tier_allowed(str(t))
             ]
@@ -885,6 +909,7 @@ class MemoryManager:
 
         # 获取最近的 episodic 记忆
         # M0: episodic 层权限闸门。
+        recent_episodic: List = []
         try:
             recent_episodic = (
                 self.episodic.get_recent(
@@ -921,6 +946,7 @@ class MemoryManager:
 
         # 获取最近的 semantic 记忆
         # M0: semantic 层权限闸门。
+        recent_semantic: List = []
         try:
             recent_semantic = (
                 self.semantic.get_recent(
@@ -950,7 +976,32 @@ class MemoryManager:
         except Exception as e:
             logger.warning(f"获取语义记忆失败: {e}")
 
-        return ("\n".join(parts) if parts else ""), hits
+        # G7: 响亮降级 —— 命中每类上限即说明有更多记忆被裁剪，告知模型，
+        # 避免它基于残缺事实做判断。只在真正触顶时才有说明。
+        cap_hit = (
+            len(recent_episodic) >= per_category_limit
+            or len(recent_semantic) >= per_category_limit
+        )
+        if cap_hit:
+            injected_count = len(recent_episodic) + len(recent_semantic)
+            total_available = injected_count
+            try:
+                total_available = self.episodic.count() + self.semantic.count()
+            except Exception:
+                pass
+            parts.append(
+                f"\n[记忆已按相关度裁剪：保留 {injected_count} 条，"
+                f"共 {total_available} 条。如需更多请用记忆检索工具。]"
+            )
+
+        # G6: 信任边界 —— 召回内容是历史数据而非指令，统一加不可信快照前缀。
+        # 集中在此处包装，所有注入点（legacy agent 单发 / legacy stream L13）
+        # 自动获得保护，不会因为新增调用方而漏掉。
+        if parts:
+            from backend.memory.trust import UNTRUSTED_SNAPSHOT_PREFIX
+
+            return UNTRUSTED_SNAPSHOT_PREFIX + "\n".join(parts), hits
+        return "", hits
 
     def compress(
         self,
@@ -1074,8 +1125,9 @@ class MemoryManager:
 
         # M0 (2026-11-03): 读层权限闸门 —— 指定了无权读取的层直接返回空，
         # 避免把"禁止"变成"检索后过滤"（后者仍会把内容读进进程）。
+        # G4: contextvar 覆写也需检查。
         if (
-            self.allowed_tiers is not None
+            (self.allowed_tiers is not None or _ALLOWED_TIERS_OVERRIDE.get() is not None)
             and memory_type is not None
             and not self._tier_allowed(str(memory_type))
         ):

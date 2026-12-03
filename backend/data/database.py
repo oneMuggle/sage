@@ -1558,8 +1558,9 @@ class Database:
                 completed_at INTEGER
             )
         """)
-        # P0-1 进化日志结构化: 老库补两列。duration_ms 是任务耗时,
-        # metrics_json 是该次执行的量化指标(JSON 文本)。新装库建表已含。
+        # P0-1 进化日志结构化: 老库补三列。duration_ms 是任务耗时,
+        # metrics_json 是该次执行的量化指标(JSON 文本),
+        # tokens_used 是本次执行的 LLM token 消耗。新装库建表已含。
         # 同款双进程防御: try/except 包住 ALTER(两个 worktree 共用同一
         # data/sage.db 时可能同时执行 ALTER)。
         cursor.execute("PRAGMA table_info(evolution_log)")
@@ -1567,6 +1568,7 @@ class Database:
         for _evo_col, _evo_type in (
             ("duration_ms", "INTEGER"),
             ("metrics_json", "TEXT"),
+            ("tokens_used", "INTEGER"),
         ):
             if _evo_col not in _evo_cols:
                 try:

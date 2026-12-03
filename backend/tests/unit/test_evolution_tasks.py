@@ -11,6 +11,7 @@
     after_content, reason, created_at
 """
 
+import json
 import logging
 import time
 import uuid
@@ -24,6 +25,13 @@ from backend.scheduler.evolution import (
     MemoryConsolidationTask,
     MemoryPruningTask,
     _write_evolution_log,
+)
+from backend.scheduler.evolution_log import (
+    LlmUsageTracker,
+    format_trigger_condition,
+    record_evolution_log,
+    reset_evolution_trigger_condition,
+    set_evolution_trigger_condition,
 )
 from backend.tests.conftest import ensure_session
 
@@ -45,6 +53,7 @@ def _insert_episodic(
     created_at=None,
     expires_at=None,
     session_id=None,
+    agent_id=None,
 ):
     """直接插入一条 episodic 记忆行，返回记忆 id"""
     memory_id = str(uuid.uuid4())
@@ -53,8 +62,8 @@ def _insert_episodic(
         """
         INSERT INTO memories_episodic
         (id, session_id, content, summary, memory_type, importance, source, tags,
-         created_at, access_count, is_valid, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+         created_at, access_count, is_valid, expires_at, agent_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         """,
         (
             memory_id,
@@ -68,10 +77,25 @@ def _insert_episodic(
             created,
             access_count,
             expires_at,
+            agent_id,
         ),
     )
     db.get_connection().commit()
     return memory_id
+
+
+def _insert_agent(db, agent_id, retention_days=None):
+    """插入一个带记忆策略的专家，返回 agent_id。"""
+    policy = {} if retention_days is None else {"retention_days": retention_days}
+    db.get_connection().execute(
+        """
+        INSERT INTO agents (id, name, role, memory_policy, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (agent_id, agent_id, "specialist", json.dumps(policy), _now_ms()),
+    )
+    db.get_connection().commit()
+    return agent_id
 
 
 def _fetch_episodic(db, memory_id):
@@ -617,3 +641,193 @@ class TestMemoryConsolidationDecayMilliseconds:
         await task.run_async()
 
         assert _fetch_episodic(db, mid)["importance"] == 6
+
+
+def _fetch_task_logs(db, evolution_type=None):
+    """读取任务级 evolution_log（与记忆级 memories_evolution_log 区分）。"""
+    conn = db.get_connection()
+    if evolution_type:
+        rows = conn.execute(
+            "SELECT * FROM evolution_log WHERE evolution_type = ?"
+            " ORDER BY created_at DESC, rowid DESC",
+            [evolution_type],
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM evolution_log ORDER BY created_at DESC, rowid DESC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+class _FakeChatLLM:
+    """带 chat() 的 LLM stub，返回 usage —— 覆盖 token 采集路径。"""
+
+    def __init__(self, content="测试摘要：对话讨论了记忆系统", total_tokens=123):
+        self._content = content
+        self._total_tokens = total_tokens
+
+    async def chat(self, messages, **kwargs):
+        return SimpleNamespace(
+            content=self._content, usage={"total_tokens": self._total_tokens}
+        )
+
+
+class TestEvolutionLogContract:
+    """G1/G2：tokens_used 与 trigger_condition 必须真正落库。"""
+
+    async def test_record_writes_tokens_and_condition(self, setup_test_db):
+        db = setup_test_db
+        record_evolution_log(
+            db,
+            evolution_type="unit_probe",
+            description="契约探针",
+            tokens_used=42,
+            trigger_condition="source=manual,actor=ui",
+        )
+        row = _fetch_task_logs(db, "unit_probe")[0]
+        assert row["tokens_used"] == 42
+        assert row["trigger_condition"] == "source=manual,actor=ui"
+
+    async def test_record_falls_back_to_context_condition(self, setup_test_db):
+        db = setup_test_db
+        token = set_evolution_trigger_condition("source=catch_up")
+        try:
+            record_evolution_log(
+                db, evolution_type="unit_ctx", description="上下文条件回退"
+            )
+        finally:
+            reset_evolution_trigger_condition(token)
+        row = _fetch_task_logs(db, "unit_ctx")[0]
+        assert row["trigger_condition"] == "source=catch_up"
+
+    async def test_llm_usage_tracker_three_states(self):
+        # 无调用 → 0（纯规则路径）
+        assert LlmUsageTracker().tokens_used == 0
+
+        # 有调用且 provider 返回 usage → 累加整数
+        tracker = LlmUsageTracker()
+        tracker.record(SimpleNamespace(usage={"total_tokens": 10}))
+        tracker.record(SimpleNamespace(usage={"total_tokens": 5}))
+        assert tracker.tokens_used == 15
+
+        # 有调用但 provider 不返回 usage → None（不臆造）
+        silent = LlmUsageTracker()
+        silent.record(SimpleNamespace(usage=None))
+        assert silent.tokens_used is None
+        assert silent.metrics() == {"llm_calls": 1}
+
+    async def test_daily_summary_success_log_records_tokens(self, setup_test_db):
+        db = setup_test_db
+        now = _now_ms()
+        session_id = "sess-usage"
+        conn = db.get_connection()
+        conn.execute(
+            """
+            INSERT INTO sessions
+            (id, title, created_at, updated_at, last_message_at, message_count)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (session_id, "用量会话", now - 2 * MS_PER_DAY, now, now, 3),
+        )
+        for idx, (role, content) in enumerate(
+            [("user", "消息1"), ("assistant", "消息2"), ("user", "消息3")]
+        ):
+            conn.execute(
+                "INSERT INTO messages (id, session_id, role, content, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (f"u-{idx}", session_id, role, content, now - 1000 + idx),
+            )
+        conn.commit()
+
+        await DailySummaryTask(db=db, llm_client=_FakeChatLLM(total_tokens=123)).run_async()
+
+        row = _fetch_task_logs(db, "daily_summary")[0]
+        assert row["status"] == "success"
+        assert row["tokens_used"] == 123
+        assert "sessions_scanned=" in (row["trigger_condition"] or "")
+
+    async def test_memory_pruning_logs_zero_tokens_and_threshold(self, setup_test_db):
+        db = setup_test_db
+        _insert_episodic(db, content="低价值记忆", importance=1, access_count=0,
+                         created_at=_now_ms() - 40 * MS_PER_DAY)
+        task = MemoryPruningTask(db=db)
+
+        await task.run_async()
+
+        row = _fetch_task_logs(db, "memory_pruning")[0]
+        assert row["tokens_used"] == 0
+        assert "threshold_days=30" in (row["trigger_condition"] or "")
+
+    async def test_memory_consolidation_writes_task_log(self, setup_test_db):
+        db = setup_test_db
+        _insert_episodic(db, content="高频记忆", access_count=6)
+        task = MemoryConsolidationTask(
+            db=db, memory_manager=SimpleNamespace(semantic=SemanticMemory(db=db))
+        )
+
+        await task.run_async()
+
+        rows = _fetch_task_logs(db, "memory_consolidation")
+        assert rows, "记忆整合任务必须写任务级 evolution_log（补跑器依赖）"
+        assert rows[0]["tokens_used"] == 0
+        assert "promotion_threshold=" in (rows[0]["trigger_condition"] or "")
+
+
+class TestMemoryPruningRetention:
+    """G3：MemoryPolicy.retention_days 必须真正驱动修剪。"""
+
+    async def test_retention_keeps_memory_beyond_default_threshold(self, setup_test_db):
+        """retention_days=365 的专家记忆，40 天后仍不得被默认 30 天硬规则删除。"""
+        db = setup_test_db
+        _insert_agent(db, "agent-long", retention_days=365)
+        mid = _insert_episodic(
+            db,
+            content="专家私有旧记忆",
+            importance=1,
+            access_count=0,
+            created_at=_now_ms() - 40 * MS_PER_DAY,
+            agent_id="agent-long",
+        )
+
+        await MemoryPruningTask(db=db).run_async()
+
+        assert _fetch_episodic(db, mid)["is_valid"] == 1
+
+    async def test_retention_invalidates_expired_memory(self, setup_test_db):
+        """超出专家 retention_days 的记忆应被软失效（is_valid=0）并留审计。"""
+        db = setup_test_db
+        _insert_agent(db, "agent-short", retention_days=7)
+        mid = _insert_episodic(
+            db,
+            content="专家私有超期记忆",
+            importance=5,
+            access_count=3,
+            created_at=_now_ms() - 40 * MS_PER_DAY,
+            agent_id="agent-short",
+        )
+
+        await MemoryPruningTask(db=db).run_async()
+
+        row = _fetch_episodic(db, mid)
+        assert row["is_valid"] == 0
+        assert row["invalid_at"] is not None
+        reasons = [log["reason"] for log in _fetch_evolution_logs(db, "prune")]
+        assert "memory_pruning:retention" in reasons
+
+    async def test_retention_none_keeps_forever(self, setup_test_db):
+        """retention_days=None（默认）应永久保留，默认硬规则不得删。"""
+        db = setup_test_db
+        _insert_agent(db, "agent-forever", retention_days=None)
+        mid = _insert_episodic(
+            db,
+            content="永久保留记忆",
+            importance=1,
+            access_count=0,
+            created_at=_now_ms() - 100 * MS_PER_DAY,
+            agent_id="agent-forever",
+        )
+
+        await MemoryPruningTask(db=db).run_async()
+
+        assert _fetch_episodic(db, mid)["is_valid"] == 1
+

@@ -67,14 +67,7 @@ from backend.hooks.config import HookConfig, load_hooks
 from backend.hooks.runner import build_payload, run_event_hooks, validate_modified_args
 
 # ===== M6 HOOKS END =====
-from backend.memory import (
-    ConsolidationPipeline,
-    EpisodicMemory,
-    MemoryManager,
-    SemanticMemory,
-    SessionSummaryStore,
-    WorkingMemory,
-)
+from backend.memory import ConsolidationPipeline
 from backend.orchestration.complexity_classifier import estimate_budget_level
 from backend.services.permission_gate import (
     DEFAULT_APPROVAL_TIMEOUT_S,
@@ -622,17 +615,12 @@ class SageAgent:
             self.memory_manager = None
             self.tool_registry = ToolRegistry()
         else:
-            # 初始化记忆系统
-            db = get_database()
-            working = WorkingMemory(max_size=20, max_tokens=4000)
-            episodic = EpisodicMemory(db)
-            semantic = SemanticMemory(db)
-            self.memory_manager = MemoryManager(
-                working,
-                episodic,
-                semantic,
-                summary_store=SessionSummaryStore(db),
-            )
+            # G4：复用全局 MemoryManager 单例（与 hex 路径共享），使 WorkingMemory
+            # 跨请求持久化、跨路径可见。set_allowed_tiers() 改为 contextvar 化，
+            # 专家读权限收窄仅作用于当前 agent 的请求上下文，不泄漏到其他请求。
+            from backend.memory.registry import get_memory_manager
+
+            self.memory_manager = get_memory_manager()
             # M0 (2026-11-03): 专家记忆读权限 —— 把 profile.memory_access
             # 下发到记忆层闸门（read-layer filtering）。
             # 空列表 = "未声明"（历史 agent 与 API 创建的 agent 默认都是
@@ -658,11 +646,10 @@ class SageAgent:
             )
             # 注入记忆管理器：register_all_tools 创建的 MemorySearchTool /
             # MemorySaveTool 默认 self.memory=None，runtime 调用会返回
-            # "未初始化"。agent 路径直接把已构造的 self.memory_manager
-            # 灌进去（不是再走 get_memory_manager 单例）以保证 agent 内
-            # 显式记忆栈是工具可见的唯一来源。注入逻辑统一在
-            # ``inject_memory_manager``，仅使用 ``ToolRegistry`` 公开 API
-            # （list_names + get），不触碰私有字典。
+            # "未初始化"。G4 后 self.memory_manager 是全局单例，但工具仍需
+            # 显式注入以保证 agent 内记忆栈是工具可见的唯一来源。注入逻辑
+            # 统一在 ``inject_memory_manager``，仅使用 ``ToolRegistry`` 公开
+            # API（list_names + get），不触碰私有字典。
             from backend.tools.memory_tool import inject_memory_manager
 
             inject_memory_manager(self.tool_registry, self.memory_manager)
