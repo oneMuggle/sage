@@ -347,7 +347,15 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911 — 每个子�
         updated = apply_claim_support(load_claims(run), judgments)
         save_claims(run, updated)
         summary = summarize_claim_support(updated)
-        _print({"ok": True, "claims": len(updated), "verdicts": summary})
+        levels = summary.pop("levels", {})
+        _print(
+            {
+                "ok": True,
+                "claims": len(updated),
+                "verdicts": summary,
+                "levels": levels,
+            }
+        )
         return 1 if summary.get("unsupported") or summary.get("unresolved") else 0
 
     if args.command == "build-ledger":
