@@ -46,6 +46,7 @@ from backend.data.migrations.v24_task_claim_columns_and_outbox import (
     _v24_task_claim_columns_and_outbox,
 )
 from backend.data.migrations.v25_session_target import _v25_session_target
+from backend.data.migrations.v26_task_run_ledger import _v26_task_run_ledger
 
 logger = logging.getLogger(__name__)
 
@@ -613,6 +614,7 @@ register_migration(
     24, "task_claim_columns_and_outbox", _v24_task_claim_columns_and_outbox
 )
 register_migration(25, "session_target", _v25_session_target)
+register_migration(26, "task_run_ledger", _v26_task_run_ledger)
 
 
 def ensure_version_table(conn: Any) -> None:
