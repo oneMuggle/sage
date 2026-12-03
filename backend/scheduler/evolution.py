@@ -31,6 +31,8 @@ from backend.memory.quality_scorer import (
 from backend.memory.time_utils import now_ms
 from backend.memory.vector_store import prune_orphan_vectors
 from backend.scheduler.evolution_log import (
+    STATUS_FAILED,
+    STATUS_SKIPPED,
     STATUS_SKIPPED_NO_LLM,
     LlmUsageTracker,
     elapsed_ms,
