@@ -55,11 +55,27 @@ STARTUP_SCAN_DELAY_SECONDS = 0.5
 
 
 class TodoReminderScheduler:
-    """Hybrid reminder scheduler for todos."""
+    """Hybrid reminder scheduler for todos.
 
-    def __init__(self, todo_service: TodoService) -> None:
+    TEC M4.1: when ``scheduler_service`` is provided, jobs are registered on
+    the shared ``SchedulerService`` BackgroundScheduler instead of a private
+    one. This consolidates all periodic/one-shot scheduling into a single
+    scheduler thread. When ``scheduler_service`` is ``None`` (legacy/tests),
+    a private ``BackgroundScheduler`` is created for backward compatibility.
+    """
+
+    def __init__(
+        self,
+        todo_service: TodoService,
+        scheduler_service: Any = None,
+    ) -> None:
         self.todo_service = todo_service
-        self.scheduler = BackgroundScheduler(daemon=True)
+        self._scheduler_service = scheduler_service
+        # Private scheduler only when no shared service is provided.
+        if scheduler_service is None:
+            self.scheduler = BackgroundScheduler(daemon=True)
+        else:
+            self.scheduler = None  # type: ignore[assignment]
         self._precise_job_ids: Dict[int, str] = {}
         self._pending_notifications: Deque[Dict[str, Any]] = deque(
             maxlen=MAX_PENDING_NOTIFICATIONS
@@ -76,6 +92,27 @@ class TodoReminderScheduler:
 
     def start(self) -> None:
         """Register the periodic and startup scans, then start the scheduler."""
+        if self._scheduler_service is not None:
+            # TEC M4.1: register on the shared SchedulerService.
+            svc = self._scheduler_service
+            svc.add_interval_job(
+                self._periodic_scan,
+                minutes=SCAN_INTERVAL_MINUTES,
+                job_id="todo_periodic_scan",
+            )
+            svc.add_oneshot_job(
+                self._periodic_scan,
+                run_date=datetime.now()
+                + timedelta(seconds=STARTUP_SCAN_DELAY_SECONDS),
+                job_id="todo_startup_scan",
+            )
+            logger.info(
+                "TodoReminderScheduler registered on shared SchedulerService "
+                "(%d-min scan)",
+                SCAN_INTERVAL_MINUTES,
+            )
+            return
+
         if self.scheduler.running:
             return
         self.scheduler.add_job(
@@ -106,6 +143,15 @@ class TodoReminderScheduler:
 
     def stop(self) -> None:
         """Shut the scheduler down without waiting for running jobs."""
+        if self._scheduler_service is not None:
+            # TEC M4.1: remove our jobs from the shared scheduler.
+            svc = self._scheduler_service
+            svc.remove_shared_job("todo_periodic_scan")
+            svc.remove_shared_job("todo_startup_scan")
+            for job_id in self._precise_job_ids.values():
+                svc.remove_shared_job(job_id)
+            self._precise_job_ids.clear()
+            return
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
 
@@ -245,12 +291,19 @@ class TodoReminderScheduler:
             trigger_time = datetime.now() + timedelta(seconds=10)
 
         job_id = f"todo_precise_{todo.id}"
-        self.scheduler.add_job(
-            lambda: self._fire_precise_reminder(todo.id),
-            DateTrigger(run_date=trigger_time),
-            id=job_id,
-            replace_existing=True,
-        )
+        if self._scheduler_service is not None:
+            self._scheduler_service.add_oneshot_job(
+                lambda: self._fire_precise_reminder(todo.id),
+                run_date=trigger_time,
+                job_id=job_id,
+            )
+        else:
+            self.scheduler.add_job(
+                lambda: self._fire_precise_reminder(todo.id),
+                DateTrigger(run_date=trigger_time),
+                id=job_id,
+                replace_existing=True,
+            )
         self._precise_job_ids[todo.id] = job_id
 
     def _fire_precise_reminder(self, todo_id: int) -> None:
@@ -298,9 +351,16 @@ def get_todo_reminder_scheduler() -> Optional[TodoReminderScheduler]:
     return _global_scheduler
 
 
-def init_todo_reminder_scheduler(todo_service: TodoService) -> TodoReminderScheduler:
-    """Initialise and start the global reminder scheduler."""
+def init_todo_reminder_scheduler(
+    todo_service: TodoService,
+    scheduler_service: Any = None,
+) -> TodoReminderScheduler:
+    """Initialise and start the global reminder scheduler.
+
+    TEC M4.1: pass ``scheduler_service`` to register jobs on the shared
+    APScheduler instance instead of a private one.
+    """
     global _global_scheduler
-    _global_scheduler = TodoReminderScheduler(todo_service)
+    _global_scheduler = TodoReminderScheduler(todo_service, scheduler_service)
     _global_scheduler.start()
     return _global_scheduler

@@ -101,28 +101,28 @@
 
 ### M1 续跑驱动（后续）
 
-- [ ] M1.1 新增 `session_target` 表 + `goal_continuation_driver.py`
-- [ ] M1.2 接 `agent/status → 'idle'` 事件
-- [ ] M1.3 会话级独占认领
-- [ ] M1.4 前端 resume 控件 + 状态显示
+- [x] M1.1 新增 `session_target` 表 + `goal_continuation_driver.py`
+- [x] M1.2 接 `agent/status → 'idle'` 事件
+- [x] M1.3 会话级独占认领
+- [x] M1.4 前端 resume 控件 + 状态显示
 
 ### M2 Verifier 闸门（后续）
 
-- [ ] M2.1 `goal_verifier.py`（tool-less、独立 max_tokens）
-- [ ] M2.2 `blockedAfterConsecutiveRounds=3`
-- [ ] M2.3 prompt：完成审计清单
-- [ ] M2.4 阻塞阈值 UI
+- [x] M2.1 `goal_verifier.py`（tool-less、独立 max_tokens）
+- [x] M2.2 `blockedAfterConsecutiveRounds=3`
+- [x] M2.3 prompt：完成审计清单
+- [x] M2.4 阻塞阈值 UI
 
 ### M3 工具策略（后续）
 
-- [ ] M3.1 idle/continuation 派发 toolDenylist
-- [ ] M3.2 子代理 `background:"deny"`
+- [x] M3.1 idle/continuation 派发 toolDenylist
+- [x] M3.2 子代理 `background:"deny"`
 
 ### M4 统一调度（后续）
 
-- [ ] M4.1 收编 `evolution.py` / `todo_reminder.py` / `project_health_scheduler.py`
-- [ ] M4.2 统一 TaskState 枚举
-- [ ] M4.3 Run Ledger + 事件时间线 UI
+- [x] M4.1 收编 `evolution.py` / `todo_reminder.py` / `project_health_scheduler.py`
+- [x] M4.2 统一 TaskState 枚举
+- [x] M4.3 Run Ledger + 事件时间线 UI
 
 ## 风险评估
 

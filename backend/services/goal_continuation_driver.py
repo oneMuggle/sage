@@ -1,0 +1,253 @@
+# ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
+"""会话内目标续跑驱动（TEC M1，G5 最大缺口）。
+
+对标 deepseek ``goal-round-driver`` / ZCode ``continueActiveTargetIfIdle``：
+当某会话的聊天回合结束（run_status 由 running 落定）时，如果该会话挂着
+一条 ``active`` 的 ``session_target``，就自动再跑目标的一轮，直到目标完成、
+预算耗尽、或用户重新开始对话（用户回合优先，驱动让路）。
+
+关键设计（见 docs/plans/2026-12-02_task-execution-core.md D1/D2/D3）：
+- **durable phase**（session_target.phase，落库）与 **process-local armed**
+  （本驱动的 ``_armed``，重启即清空）分离：进程重启/会话分叉绝不自动继承
+  续跑权，必须由人再次显式 ``arm``（resume）。
+- **会话级单飞认领**：同一会话同一时刻只有一轮续跑在跑（``try_claim`` CAS）。
+- **用户优先**：``notify_user_run_started`` 让驱动在当轮结束后不再调度下一轮；
+  调度前也会检查 ``sessions.run_status``，避免与进行中的用户回合抢会话。
+- 每跑一轮就 ``heartbeat_lease`` 续约（goal + session_target 双 lease）。
+- 一轮返回 ``continued`` 且仍 armed / active 时，短暂停顿后自调度下一轮，
+  直到 complete / 预算 paused / 用户活动打断。
+
+本驱动为进程内单例；``get_continuation_driver()`` 取用。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import suppress
+from typing import Callable, Dict, Optional, Set
+
+from backend.data.session_target_repository import SessionTargetRepository
+from backend.domain.session_target import (
+    BLOCKED_AFTER_CONSECUTIVE_ROUNDS,
+    PHASE_BLOCKED,
+    PHASE_COMPLETE,
+    PHASE_PAUSED,
+    SessionTarget,
+)
+from backend.services.goal_service import GoalService
+
+logger = logging.getLogger(__name__)
+
+#: 一轮续跑返回这些结果时停止本会话的自动连跑。
+_STOP_OUTCOMES = ("paused", "failed", "deferred", "skipped")
+
+
+class GoalContinuationDriver:
+    """会话空闲结算 → 自动续跑目标一轮的驱动器。"""
+
+    def __init__(
+        self,
+        target_repo: Optional[SessionTargetRepository] = None,
+        goal_service_factory: Optional[Callable[[], GoalService]] = None,
+        lease_seconds: int = 120,
+        poll_seconds: float = 5.0,
+        heartbeat_interval: float = 30.0,
+    ) -> None:
+        self._target_repo = target_repo or SessionTargetRepository()
+        self._goal_service_factory = goal_service_factory or GoalService
+        self._lease_seconds = lease_seconds
+        self._poll_seconds = poll_seconds
+        self._heartbeat_interval = heartbeat_interval
+        # 进程内授权：仅显式 arm 的会话才会续跑。
+        self._armed: Set[str] = set()
+        # 用户回合进行中/刚结束的会话，暂时让路。
+        self._halted: Set[str] = set()
+        # 每会话至多一个在飞的驱动循环。
+        self._inflight: Dict[str, asyncio.Task] = {}
+
+    # ─── 授权（armed，进程内）──────────────────────────────────────
+
+    def arm(self, session_id: str, goal_id: str) -> SessionTarget:
+        """显式授权续跑：落 durable active 记录 + 进程内 arm。"""
+        target = self._target_repo.upsert(session_id, goal_id)
+        self._armed.add(session_id)
+        self._halted.discard(session_id)
+        logger.info("continuation armed: session=%s goal=%s", session_id, goal_id)
+        return target
+
+    def disarm(self, session_id: str) -> None:
+        """撤销授权（不删 durable 记录，保留可见性）。"""
+        self._armed.discard(session_id)
+        self._halted.discard(session_id)
+        logger.info("continuation disarmed: session=%s", session_id)
+
+    def is_armed(self, session_id: str) -> bool:
+        return session_id in self._armed
+
+    def reset(self) -> None:
+        """清空全部进程内状态（测试/关停用）。"""
+        self._armed.clear()
+        self._halted.clear()
+        self._inflight.clear()
+
+    # ─── 事件入口 ──────────────────────────────────────────────────
+
+    def notify_session_settled(self, session_id: str) -> None:
+        """会话回合结束/空闲结算：若已授权则调度续跑（fire-and-forget）。"""
+        self._halted.discard(session_id)
+        if not self.is_armed(session_id):
+            return
+        self._schedule(session_id, delay=0.0)
+
+    def notify_user_run_started(self, session_id: str) -> None:
+        """用户开始新回合：让路直到该回合再次结算。"""
+        self._halted.add(session_id)
+
+    def continuation_status(self, session_id: str) -> dict:
+        target = self._target_repo.get(session_id)
+        task = self._inflight.get(session_id)
+        return {
+            "session_id": session_id,
+            "armed": self.is_armed(session_id),
+            "halted": session_id in self._halted,
+            "inflight": bool(task is not None and not task.done()),
+            "target": target.to_dict() if target else None,
+        }
+
+    # ─── 内部调度 ──────────────────────────────────────────────────
+
+    def _schedule(self, session_id: str, delay: float) -> None:
+        existing = self._inflight.get(session_id)
+        if existing is not None and not existing.done():
+            return
+        try:
+            task = asyncio.create_task(self._drive(session_id, delay))
+        except RuntimeError:  # 无运行中的事件循环（同步语境）——静默放弃
+            logger.debug("continuation: no running loop, skip scheduling %s", session_id)
+            return
+        self._inflight[session_id] = task
+        task.add_done_callback(lambda t, sid=session_id: self._on_done(sid, t))
+
+    def _on_done(self, session_id: str, task: asyncio.Task) -> None:
+        if self._inflight.get(session_id) is task:
+            self._inflight.pop(session_id, None)
+
+    async def _drive(self, session_id: str, delay: float) -> None:
+        """驱动循环：每轮至多跑一个目标回合，直到终止条件。"""
+        try:
+            if delay > 0:
+                await asyncio.sleep(delay)
+            while self.is_armed(session_id) and session_id not in self._halted:
+                target = self._target_repo.get(session_id)
+                if target is None or not target.is_active:
+                    return
+                if self._session_is_running(session_id):
+                    # 用户回合进行中——让路，等它结算再触发。
+                    self._halted.add(session_id)
+                    return
+                if not self._target_repo.try_claim(session_id, self._lease_seconds):
+                    # 已有另一轮在跑（或刚被认领）→ 放弃本次。
+                    return
+                outcome = await self._run_one_claimed_round(session_id, target.goal_id)
+                if outcome == "completed":
+                    self._target_repo.set_phase(session_id, PHASE_COMPLETE)
+                    self.disarm(session_id)
+                    return
+                if outcome == "blocked":
+                    if self._record_blocked_round(session_id):
+                        return
+                elif outcome in _STOP_OUTCOMES:
+                    if outcome == "paused":
+                        self._target_repo.set_phase(session_id, PHASE_PAUSED)
+                    # failed 已在 run_single_round 写终态；deferred/skipped 保持 active
+                    self.disarm(session_id)
+                    return
+                else:
+                    self._target_repo.set_blocked_count(session_id, 0)
+                self._target_repo.touch_continued(session_id)
+                await asyncio.sleep(self._poll_seconds)
+        except asyncio.CancelledError:  # pragma: no cover — 关停取消
+            raise
+        except Exception as e:  # noqa: BLE001 — fire-and-forget 绝不能冒泡
+            logger.error("continuation driver crashed for session %s: %s", session_id, e)
+
+    def _record_blocked_round(self, session_id: str) -> bool:
+        """累计一次"本轮无推进"；达到阈值就落 blocked 相位并停手。
+
+        返回 True 表示已达阈值、驱动应当结束本会话的连跑。
+        """
+        current = self._target_repo.get(session_id)
+        consecutive = (current.consecutive_blocked if current else 0) + 1
+        self._target_repo.set_blocked_count(session_id, consecutive)
+
+        if consecutive < BLOCKED_AFTER_CONSECUTIVE_ROUNDS:
+            logger.info(
+                "continuation blocked round %d/%d (session=%s)",
+                consecutive, BLOCKED_AFTER_CONSECUTIVE_ROUNDS, session_id,
+            )
+            return False
+
+        self._target_repo.set_phase(session_id, PHASE_BLOCKED)
+        self.disarm(session_id)
+        logger.info(
+            "continuation blocked after %d consecutive no-progress rounds (session=%s)",
+            consecutive, session_id,
+        )
+        return True
+
+    async def _run_one_claimed_round(self, session_id: str, goal_id: str) -> str:
+        """在已认领会话的前提下跑一轮，返回 run_single_round 结果。"""
+        heartbeat = asyncio.create_task(self._heartbeat(session_id, goal_id))
+        try:
+            service = self._goal_service_factory()
+            return await service.run_single_round(goal_id)
+        except Exception as e:  # noqa: BLE001 — 单轮异常不拖垮驱动
+            logger.error(
+                "continuation round error (session=%s goal=%s): %s",
+                session_id, goal_id, e,
+            )
+            return "failed"
+        finally:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat
+            self._target_repo.release_claim(session_id)
+
+    async def _heartbeat(self, session_id: str, goal_id: str) -> None:
+        """轮次期间续约双 lease，防止被 recovery 回收。"""
+        from backend.data.goal_repository import GoalRepository
+
+        goal_repo = GoalRepository()
+        while True:
+            await asyncio.sleep(self._heartbeat_interval)
+            with suppress(Exception):
+                self._target_repo.heartbeat_lease(session_id, self._lease_seconds)
+            with suppress(Exception):
+                goal_repo.heartbeat_lease(goal_id, self._lease_seconds)
+
+    def _session_is_running(self, session_id: str) -> bool:
+        from backend.data.session_repo import SessionRepository
+
+        session = SessionRepository().get(session_id)
+        return bool(
+            session is not None
+            and getattr(session, "run_status", None) == "running"
+        )
+
+
+_driver: Optional[GoalContinuationDriver] = None
+
+
+def get_continuation_driver() -> GoalContinuationDriver:
+    """取进程内单例驱动。"""
+    global _driver
+    if _driver is None:
+        _driver = GoalContinuationDriver()
+    return _driver
+
+
+def reset_continuation_driver() -> None:
+    """重置单例（测试用）。"""
+    global _driver
+    _driver = None
