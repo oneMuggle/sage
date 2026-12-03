@@ -700,6 +700,16 @@ class TestEvolutionLogContract:
         row = _fetch_task_logs(db, "unit_ctx")[0]
         assert row["trigger_condition"] == "source=catch_up"
 
+    async def test_format_trigger_condition_is_machine_parseable(self):
+        # 稳定格式：<key>=<value>[,<key>=<value>...]
+        assert format_trigger_condition(a=1, b="x") == "a=1,b=x"
+        # 上下文里的 source= 前缀优先
+        token = set_evolution_trigger_condition("source=catch_up")
+        try:
+            assert format_trigger_condition(executed=3) == "source=catch_up,executed=3"
+        finally:
+            reset_evolution_trigger_condition(token)
+
     async def test_llm_usage_tracker_three_states(self):
         # 无调用 → 0（纯规则路径）
         assert LlmUsageTracker().tokens_used == 0

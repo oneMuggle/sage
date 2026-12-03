@@ -985,10 +985,8 @@ class MemoryManager:
         if cap_hit:
             injected_count = len(recent_episodic) + len(recent_semantic)
             total_available = injected_count
-            try:
+            with contextlib.suppress(Exception):
                 total_available = self.episodic.count() + self.semantic.count()
-            except Exception:
-                pass
             parts.append(
                 f"\n[记忆已按相关度裁剪：保留 {injected_count} 条，"
                 f"共 {total_available} 条。如需更多请用记忆检索工具。]"
