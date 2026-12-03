@@ -4310,16 +4310,22 @@ class SageAgent:
         独立 LLM 调用，1-3 秒）造成的时间窗口：此间注入的插话缓存进队列，
         等 run_loop 首个迭代边界消费，而不是回 409 让前端静默降级为排队。
         队列在此处清空，避免上一 run 的残留跨 run 泄漏。
+
+        TEC M5: **系统通知不清空** —— 上一 run 结束时未被消费的通知
+        （如后台任务刚好在迭代边界之后完成）必须留到下一 run 送达，
+        清掉即等于丢通知（唤醒触发的完成通知会静默消失）。
         """
         self._pending_user_messages.clear()
-        self._pending_system_notes.clear()
         self._accepts_steer = True
 
     def end_accept_steer(self) -> None:
-        """关闭 steering 注入窗口（run 未启动即失败的路径调用）。"""
+        """关闭 steering 注入窗口（run 未启动即失败的路径调用）。
+
+        TEC M5: 与 ``begin_accept_steer`` 对称 —— 系统通知保留待下一 run
+        送达，用户插话仍然清空（过期插话无意义）。
+        """
         self._accepts_steer = False
         self._pending_user_messages.clear()
-        self._pending_system_notes.clear()
 
     def inject_system_note(self, content: str) -> bool:
         """M2: 向运行中的主 agent 注入系统通知（后台子代理完成/失败）。

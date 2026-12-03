@@ -28,6 +28,7 @@ from contextlib import suppress
 from typing import Callable, Dict, Optional, Set
 
 from backend.data.session_target_repository import SessionTargetRepository
+from backend.domain.autonomous_goals import GoalStatus
 from backend.domain.session_target import (
     BLOCKED_AFTER_CONSECUTIVE_ROUNDS,
     PHASE_BLOCKED,
@@ -43,6 +44,14 @@ logger = logging.getLogger(__name__)
 _STOP_OUTCOMES = ("paused", "failed", "deferred", "skipped")
 
 
+def _resolve_goal_status(goal_id: str) -> Optional[GoalStatus]:
+    """从仓储读目标状态；目标不存在时返回 ``None``。"""
+    from backend.data.goal_repository import GoalRepository
+
+    goal = GoalRepository().get(goal_id)
+    return goal.status if goal is not None else None
+
+
 class GoalContinuationDriver:
     """会话空闲结算 → 自动续跑目标一轮的驱动器。"""
 
@@ -53,12 +62,14 @@ class GoalContinuationDriver:
         lease_seconds: int = 120,
         poll_seconds: float = 5.0,
         heartbeat_interval: float = 30.0,
+        goal_status_resolver: Optional[Callable[[str], Optional[GoalStatus]]] = None,
     ) -> None:
         self._target_repo = target_repo or SessionTargetRepository()
         self._goal_service_factory = goal_service_factory or GoalService
         self._lease_seconds = lease_seconds
         self._poll_seconds = poll_seconds
         self._heartbeat_interval = heartbeat_interval
+        self._goal_status_resolver = goal_status_resolver or _resolve_goal_status
         # 进程内授权：仅显式 arm 的会话才会续跑。
         self._armed: Set[str] = set()
         # 用户回合进行中/刚结束的会话，暂时让路。
@@ -140,7 +151,7 @@ class GoalContinuationDriver:
                 await asyncio.sleep(delay)
             while self.is_armed(session_id) and session_id not in self._halted:
                 target = self._target_repo.get(session_id)
-                if target is None or not target.is_active:
+                if not self._target_is_runnable(session_id, target):
                     return
                 if self._session_is_running(session_id):
                     # 用户回合进行中——让路，等它结算再触发。
@@ -195,6 +206,42 @@ class GoalContinuationDriver:
             consecutive, session_id,
         )
         return True
+
+    #: 目标处于这些状态时不再自动续轮。
+    _NON_EXECUTABLE_STATUSES = frozenset(
+        {
+            GoalStatus.BLOCKED,
+            GoalStatus.DISARMED,
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.CANCELLED,
+        }
+    )
+
+    def _target_is_runnable(
+        self, session_id: str, target: Optional[SessionTarget]
+    ) -> bool:
+        """目标是否仍可续跑。
+
+        目标被 BLOCKED / DISARMED / 进入终态时不再自动续轮，并解除本会话
+        的续跑授权（进程内 armed）。
+        """
+        if target is None or not target.is_active:
+            return False
+        if self._goal_is_non_executable(target.goal_id):
+            self.disarm(session_id)
+            return False
+        return True
+
+    def _goal_is_non_executable(self, goal_id: str) -> bool:
+        """检查目标是否处于不可执行状态（BLOCKED/DISARMED/终态）。
+
+        目标不存在（``None``）同样视为不可执行——已经没有东西可跑了。
+        """
+        status = self._goal_status_resolver(goal_id)
+        if status is None:
+            return True
+        return status in self._NON_EXECUTABLE_STATUSES
 
     async def _run_one_claimed_round(self, session_id: str, goal_id: str) -> str:
         """在已认领会话的前提下跑一轮，返回 run_single_round 结果。"""
