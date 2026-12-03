@@ -28,6 +28,10 @@ from backend.orchestration.events import EventRecorder
 from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.lane_registry import LaneRegistry
 from backend.orchestration.models import Lane, RecoveryPolicy, Task, TaskPacket
+from backend.orchestration.wave_progress import (
+    wave_completed_event,
+    wave_started_event,
+)
 from backend.orchestration.orch_settings import OrchSettings, load_orch_settings
 from backend.orchestration.pause_state import PauseState
 from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_hierarchy
@@ -1561,13 +1565,16 @@ class ChatDispatcher:
 
         by_id = {s.task_id: s for s in states}
         cumulative_failed: Set[str] = set()
-        for wave in waves:
+        total_waves = len(waves)
+        for wave_idx, wave in enumerate(waves):
+            self._emit_wave(wave_started_event(wave_idx, total_waves, wave))
             runnable = [
                 by_id[tid]
                 for tid in wave
                 if by_id[tid].status not in ("failed", "cancelled")
             ]
             await asyncio.gather(*(_run_one(s) for s in runnable))
+            self._emit_wave(wave_completed_event(wave_idx, total_waves, wave))
             if self._cancelled.is_set():
                 continue
             newly_failed = {
@@ -2078,6 +2085,13 @@ class ChatDispatcher:
         # 绝不阻塞聊天进度推送。
         self._persist_task_state(state)
         self._publish_task_lifecycle(state, event_type=lifecycle_override)
+
+    def _emit_wave(self, event: Dict[str, Any]) -> None:
+        """推 wave_progress 事件；队列满/关闭静默降级（进度尽力而为）。"""
+        try:
+            self.entry_queue.put_nowait(event)
+        except Exception:  # noqa: BLE001
+            logger.debug("wave_progress 推送失败（队列满/关闭），忽略")
 
     # ==================== live-events P0/P1 ====================
 

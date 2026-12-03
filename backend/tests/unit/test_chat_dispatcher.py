@@ -102,6 +102,31 @@ def _collect_events(queue: asyncio.Queue, n: int) -> list[dict]:
     return [queue.get_nowait() for _ in range(n)]
 
 
+def _drain_events(queue: asyncio.Queue) -> List[dict]:
+    items: List[dict] = []
+    while not queue.empty():
+        items.append(queue.get_nowait())
+    return items
+
+
+def _collect_task_status_events(queue: asyncio.Queue) -> List[dict]:
+    return [e for e in _drain_events(queue) if e.get("state") == "task_status"]
+
+
+def _inject_plan(dispatcher, tasks_with_deps):
+    """注入计划权威索引（绕过 DB）。tasks_with_deps: [(task_id, goal, agent_id, deps)]"""
+    dispatcher._plan_by_id = {
+        tid: {
+            "task_id": tid,
+            "agent_id": aid,
+            "goal": goal,
+            "depends_on": list(deps),
+        }
+        for tid, goal, aid, deps in tasks_with_deps
+    }
+    dispatcher._plan_loaded = True
+
+
 def _patch_subagents(fake):
     """Enter both subagent patches on an ExitStack so the returned object can be
     used directly as ``with _patch_subagents(fake):``（py3.10 元组不可直接作 CM）。"""
@@ -133,7 +158,7 @@ async def test_dispatch_parallel_runs_and_pushes_statuses():
             ]
         )
 
-    events = _collect_events(queue, 6)
+    events = _collect_task_status_events(queue)
     statuses = [e["status"] for e in events]
     assert statuses == ["queued", "queued", "running", "running", "done", "done"]
     assert {e["state"] for e in events} == {"task_status"}
@@ -164,7 +189,7 @@ async def test_dispatch_retry_exhausted_isolated():
             ]
         )
 
-    events = _collect_events(queue, 6)
+    events = _collect_task_status_events(queue)
     done = {e["task_id"] for e in events if e["status"] == "done"}
     failed = {e["task_id"] for e in events if e["status"] == "failed"}
     assert done == {"t1"}
@@ -213,7 +238,7 @@ async def test_dispatch_lane_mirrored_with_retry_count():
             [{"agent_id": "researcher", "goal": "一次失败后成功"}]
         )
 
-    events = _collect_events(queue, 3)
+    events = _collect_task_status_events(queue)
     assert events[-1]["status"] == "done"
     assert events[-1]["retry_count"] == 1  # fail 1 次 → 重试 1 次
 
@@ -1061,3 +1086,41 @@ def test_prune_worktree_helper_real_git(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     assert prune_worktrees(repo) is True
     assert prune_worktrees(tmp_path / "not-a-dir") is False
+
+
+@pytest.mark.asyncio()
+async def test_dispatcher_emits_wave_progress_events():
+    """两波任务（t1→t2）应发出 wave_started/wave_completed 各两次。"""
+    queue = _make_queue()
+    dispatcher = ChatDispatcher(
+        stream_id="s1", entry_queue=queue, run_id="orch-wave"
+    )
+    fake = _FakeSageAgent(results=["结果一", "结果二"])
+    _inject_plan(
+        dispatcher,
+        [
+            ("t1", "第一步", "researcher", []),
+            ("t2", "第二步", "writer", ["t1"]),
+        ],
+    )
+
+    with _patch_subagents(fake):
+        await dispatcher.dispatch(
+            [
+                {"task_id": "t1", "agent_id": "researcher", "goal": "第一步"},
+                {"task_id": "t2", "agent_id": "writer", "goal": "第二步"},
+            ]
+        )
+
+    wave_events = [
+        e for e in _drain_events(queue) if e.get("state") == "wave_progress"
+    ]
+    assert len(wave_events) == 4, f"expected 4 wave events, got {len(wave_events)}"
+    assert wave_events[0]["wave_phase"] == "started"
+    assert wave_events[0]["wave_index"] == 0
+    assert wave_events[1]["wave_phase"] == "completed"
+    assert wave_events[1]["wave_index"] == 0
+    assert wave_events[2]["wave_phase"] == "started"
+    assert wave_events[2]["wave_index"] == 1
+    assert wave_events[3]["wave_phase"] == "completed"
+    assert wave_events[3]["wave_index"] == 1
