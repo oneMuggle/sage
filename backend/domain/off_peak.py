@@ -1,0 +1,157 @@
+"""Off-Peak 闲时任务域模型。
+
+用户或 LLM 提交"闲时执行"任务，任务排队等待 idle level 满足后自动 dispatch。
+与 ScheduledTask（定时触发）、Goal（目标驱动）并列的第三种任务类型。
+
+状态机::
+
+    QUEUED ──(idle level 满足 + claim)──▶ RUNNING ──▶ COMPLETED
+                                            │            │
+                                            └──▶ FAILED  │
+                                                         │
+    QUEUED ──(用户取消)──▶ CANCELLED            RUNNING ──┘
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+
+from backend.domain.execution_conditions import IdleLevel
+from backend.domain.time_utils import utc_now
+
+
+class OffPeakStatus(str, Enum):
+    """Off-Peak 任务状态。"""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+    def __str__(self) -> str:
+        return self.value
+
+    @property
+    def is_terminal(self) -> bool:
+        return self in _TERMINAL_STATES
+
+
+_TERMINAL_STATES = frozenset(
+    {OffPeakStatus.COMPLETED, OffPeakStatus.FAILED, OffPeakStatus.CANCELLED}
+)
+
+
+@dataclass
+class OffPeakTask:
+    """Off-Peak 闲时任务。
+
+    Attributes:
+        task_id: 唯一标识（UUID v4）。
+        session_id: 创建任务的会话 ID。
+        title: 任务标题（人类可读）。
+        prompt: 要执行的 prompt 内容。
+        status: 当前状态。
+        idle_level_required: 需要的最低空闲等级。
+        created_at: 创建时间（UTC）。
+        started_at: 开始执行时间（UTC），None 表示尚未开始。
+        completed_at: 完成时间（UTC），None 表示未完成。
+        error: 失败原因，仅 FAILED 状态有值。
+        resume_session: 是否恢复已有会话（True）还是新建会话（False）。
+        retry_count: 已重试次数。
+        max_retries: 最大重试次数。
+    """
+
+    task_id: str
+    session_id: str
+    title: str
+    prompt: str
+    status: OffPeakStatus
+    idle_level_required: IdleLevel
+    created_at: datetime
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    error: Optional[str] = None
+    resume_session: bool = False
+    retry_count: int = 0
+    max_retries: int = 3
+
+    def to_dict(self) -> dict:
+        """转换为字典（用于 JSON 序列化）。"""
+        return {
+            "task_id": self.task_id,
+            "session_id": self.session_id,
+            "title": self.title,
+            "prompt": self.prompt,
+            "status": self.status.value,
+            "idle_level_required": self.idle_level_required.value,
+            "created_at": self.created_at.isoformat(),
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "completed_at": (
+                self.completed_at.isoformat() if self.completed_at else None
+            ),
+            "error": self.error,
+            "resume_session": self.resume_session,
+            "retry_count": self.retry_count,
+            "max_retries": self.max_retries,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> OffPeakTask:
+        """从字典创建。"""
+        return cls(
+            task_id=data["task_id"],
+            session_id=data["session_id"],
+            title=data["title"],
+            prompt=data["prompt"],
+            status=OffPeakStatus(data["status"]),
+            idle_level_required=IdleLevel(data["idle_level_required"]),
+            created_at=datetime.fromisoformat(data["created_at"]),
+            started_at=(
+                datetime.fromisoformat(data["started_at"])
+                if data.get("started_at")
+                else None
+            ),
+            completed_at=(
+                datetime.fromisoformat(data["completed_at"])
+                if data.get("completed_at")
+                else None
+            ),
+            error=data.get("error"),
+            resume_session=data.get("resume_session", False),
+            retry_count=data.get("retry_count", 0),
+            max_retries=data.get("max_retries", 3),
+        )
+
+
+def create_off_peak_task(
+    session_id: str,
+    title: str,
+    prompt: str,
+    idle_level_required: IdleLevel = IdleLevel.DEEP,
+    resume_session: bool = False,
+    max_retries: int = 3,
+) -> OffPeakTask:
+    """创建新的 Off-Peak 任务。"""
+    return OffPeakTask(
+        task_id=str(uuid.uuid4()),
+        session_id=session_id,
+        title=title,
+        prompt=prompt,
+        status=OffPeakStatus.QUEUED,
+        idle_level_required=idle_level_required,
+        created_at=utc_now(),
+        resume_session=resume_session,
+        max_retries=max_retries,
+    )
+
+
+__all__ = [
+    "OffPeakStatus",
+    "OffPeakTask",
+    "create_off_peak_task",
+]

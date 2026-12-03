@@ -85,6 +85,25 @@ class RunOutcome:
 TaskRunner = Callable[[ScheduledTask], RunOutcome]
 
 
+@dataclass(frozen=True)
+class MisfirePolicy:
+    """定时任务错过触发点后的处置策略。
+
+    ``grace_ms`` 宽限窗口内仍视为正常（如 APScheduler 线程池短暂饱和）。
+    超出后按 ``on_miss`` 策略处理：
+
+    - ``"skip"``    — 跳过本次，推进到下一个 cron 触发点（默认）
+    - ``"run_late"`` — 仍然执行，记日志标记迟到
+    - ``"expire"``  — 禁用任务，标记 expired，等用户手动处理
+    """
+
+    grace_ms: int = 300_000
+    on_miss: Literal["skip", "run_late", "expire"] = "skip"
+
+
+DEFAULT_MISFIRE_POLICY = MisfirePolicy()
+
+
 class SchedulerServicePort(Protocol):
     """Minimal scheduler contract consumed by the LLM tools."""
 
