@@ -1059,6 +1059,33 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                     _level = _complexity_info.get("complexity")
                                     if isinstance(_level, str):
                                         preflight_complexity = _level
+                            # Task 6 (2026-12-02): 注入 session_references
+                            # 供 planner 在拆解时参考相关历史会话。
+                            # 任何失败降级为空列表，不阻断编排流程。
+                            if not isinstance(preflight_context, dict):
+                                preflight_context = {}
+                            try:
+                                from backend.orchestration.session_reference import (
+                                    SessionReferenceResolver,
+                                )
+                                _sr_resolver = SessionReferenceResolver(
+                                    get_session_repo()
+                                )
+                                _sr_refs = _sr_resolver.resolve(
+                                    data.message, limit=3
+                                )
+                                preflight_context["session_references"] = [
+                                    {
+                                        "session_id": r.session_id,
+                                        "title": r.title,
+                                        "created_at": r.created_at,
+                                        "score": r.score,
+                                        "snippet": r.snippet,
+                                    }
+                                    for r in _sr_refs
+                                ]
+                            except Exception:
+                                preflight_context["session_references"] = []
                             decompose_progress = make_stream_progress_emitter(
                                 entry.queue.put, stage=PLAN_STAGE_DECOMPOSE
                             )

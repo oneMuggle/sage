@@ -571,6 +571,7 @@ class Planner:
         """
         clarifications: List[str] = []
         scout_facts = ""
+        session_references: List[Dict[str, Any]] = []
         rest: Dict[str, Any] = {}
         if isinstance(context, dict):
             for key, value in context.items():
@@ -578,6 +579,8 @@ class Planner:
                     clarifications = [str(item) for item in value if str(item).strip()]
                 elif key == "scout_facts" and isinstance(value, str) and value.strip():
                     scout_facts = value.strip()
+                elif key == "session_references" and isinstance(value, list):
+                    session_references = value
                 else:
                     rest[key] = value
 
@@ -587,6 +590,13 @@ class Planner:
         if clarifications:
             bullets = "\n".join(f"- {item}" for item in clarifications)
             sections.append(f"用户澄清结论（必须遵守，不得偏离）:\n{bullets}")
+        if session_references:
+            ref_lines = ["\n## 相关历史会话\n"]
+            for ref in session_references:
+                title = ref.get("title", "")
+                sid = ref.get("session_id", "")
+                ref_lines.append(f"- {title}（会话 {sid}）")
+            sections.append("\n".join(ref_lines))
         if rest:
             sections.append(f"其他上下文: {json.dumps(rest, indent=2, ensure_ascii=False)}")
         context_str = "\n\n".join(sections) if sections else "None"

@@ -670,3 +670,32 @@ async def test_preflight_events_emit_both_phase_keys(monkeypatch):
     # 四个 emit 点全部覆盖，确保修复无遗漏位点
     phases = {evt["phase"] for evt in orch_events}
     assert {"complexity_classify", "clarify", "scout_deep", "scout"} <= phases, phases
+
+
+# ---------------------------------------------------------------------------
+# Planner prompt — session_references 渲染（Task 6: 2026-12-02）
+# ---------------------------------------------------------------------------
+
+
+def test_build_decomposition_prompt_includes_session_references():
+    """当 context 含非空 session_references 时，prompt 中出现「相关历史会话」段。"""
+    refs = [
+        {"session_id": "s1", "title": "编排优化", "created_at": "2026-12-01T00:00:00Z",
+         "score": 1.5, "snippet": "编排优化"},
+    ]
+    prompt = _bare_planner()._build_decomposition_prompt(
+        "优化编排",
+        context={"session_references": refs},
+    )
+    assert "相关历史会话" in prompt
+    assert "编排优化" in prompt
+    assert "s1" in prompt
+
+
+def test_build_decomposition_prompt_omits_section_when_empty():
+    """session_references 为空列表时，不渲染该段。"""
+    prompt = _bare_planner()._build_decomposition_prompt(
+        "新任务",
+        context={"session_references": []},
+    )
+    assert "相关历史会话" not in prompt
