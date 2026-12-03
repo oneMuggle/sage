@@ -115,8 +115,8 @@
 
 ### M3 工具策略（后续）
 
-- [ ] M3.1 idle/continuation 派发 toolDenylist
-- [ ] M3.2 子代理 `background:"deny"`
+- [x] M3.1 idle/continuation 派发 toolDenylist
+- [x] M3.2 子代理 `background:"deny"`
 
 ### M4 统一调度（后续）
 

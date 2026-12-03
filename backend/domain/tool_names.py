@@ -37,7 +37,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional
+from typing import Any, FrozenSet, Iterable, Optional
 
 # 执行三件套：bash 起进程（run_in_background=true 返回 shell_id），
 # bash_output 轮询输出，kill_shell 终止。暴露 bash 的白名单必须三件
@@ -340,6 +340,41 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(LITERATURE_TOOLS)
         | set(REPORT_TOOLS)
     )
+)
+
+# ---------------------------------------------------------------------------
+# TEC M3.1 续跑派发禁用工具清单（防自派生）
+#
+# 闲时 / 会话续跑派发的子代理是"无人值守"的：没有人在旁边盯着它决定
+# 要不要再开一个后台任务、改一下自己的配置、或者派一个子代理出去。
+# ZCode 对应做法是 ``toolDenylist`` —— 被禁工具在注册表里直接摘除，
+# LLM 看不见它们的 schema，也调不到它们（不是"调用时报错"，是不存在）。
+#
+# 这里列的是两类：
+# 1. 自派生类：agent / dispatch_subagents / collect_subagents / observe_subagents
+#    —— 允许一个 agent 无上限地再生出 agent 或后台任务 = fork bomb。
+# 2. 持久化未来行为类：schedule_task / cancel_scheduled_task / wake_session_at /
+#    wake_on_background / update_sage_config / wait_background
+#    —— 允许无人值守的 agent 修改"下次该做什么" = 擅自改写计划。
+#
+# ``dispatch_subagents`` / ``collect_subagents`` / ``observe_subagents`` 是动态
+# 注册的（见 backend/api/legacy_routes.py），不在 ALL_BUILTIN_TOOL_NAMES 里，
+# 但同样要禁 —— 所以这个清单独立于内置工具清单维护。
+CONTINUATION_DENIED_TOOLS: FrozenSet[str] = frozenset(
+    {
+        # 自派生
+        "agent",
+        "dispatch_subagents",
+        "collect_subagents",
+        "observe_subagents",
+        # 持久化未来行为
+        "update_sage_config",
+        "schedule_task",
+        "cancel_scheduled_task",
+        "wake_session_at",
+        "wake_on_background",
+        "wait_background",
+    }
 )
 
 # ---------------------------------------------------------------------------

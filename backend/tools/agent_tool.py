@@ -60,7 +60,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from backend.domain.network_policy import NetworkPolicy
-from backend.domain.tool_policy import DEFAULT_MAX_TOOL_CALLS_PER_RUN, ToolPolicy
+from backend.domain.tool_policy import BACKGROUND_DENY, DEFAULT_MAX_TOOL_CALLS_PER_RUN, ToolPolicy
 from backend.orchestration.depth import (
     current_subagent_depth,
     is_nesting_allowed,
@@ -514,6 +514,15 @@ class AgentTool(BaseTool):
 
         # M2: 后台模式 —— 立即返回句柄；子代理完成后经主 agent 的系统通知
         # 队列在下一迭代边界回传结果（不阻塞主循环）。实现见 agent_background。
+        # TEC M3.2: 续跑派发收窄 —— 当 policy.background_mode == "deny"，拒绝后台派发。
+        if background and self._policy.background_mode == BACKGROUND_DENY:
+            return ToolResult(
+                success=False,
+                error=(
+                    "background_dispatch_denied: 当前调度策略禁止后台派发"
+                    "（TEC M3.2 续跑防自派生）。子代理无法以 background=true 启动"
+                ),
+            )
         if background:
             from backend.tools.agent_background import start_background
 

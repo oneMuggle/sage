@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import builtins
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from backend.domain.risk import RiskClass, RiskOverrides, classify as classify_risk
 from backend.domain.tool_names import tool_name_in_allowlist
@@ -72,6 +72,26 @@ class ToolRegistry:
             logger.info(f"取消注册工具: {name}")
             return True
         return False
+
+    def apply_denylist(self, names: Iterable[str]) -> List[str]:
+        """按名称禁用已注册工具（TEC M3.1 防自派生）。
+
+        被禁工具从注册表**摘除**：LLM 拿到的 tool schema 里不再有它，
+        执行期也调不到 —— 不是"调用时报错"，而是根本不存在。
+
+        Args:
+            names: 待禁用的工具名（可迭代；重复与不存在的名字自动忽略）
+
+        Returns:
+            实际被摘除的工具名列表（注册表里本来就没有的名字不计）
+        """
+        removed: List[str] = []
+        for name in sorted(set(names)):
+            if self.unregister(name):
+                removed.append(name)
+        if removed:
+            logger.info(f"按禁用清单摘除工具: {', '.join(removed)}")
+        return removed
 
     def get(self, name: str) -> BaseTool | None:
         """

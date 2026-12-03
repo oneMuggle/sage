@@ -14,14 +14,14 @@ import contextlib
 import dataclasses
 import json
 import logging
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, Iterable, List, Optional
 
 from backend.agents.profiles import get_enabled_agent
 from backend.chat.specialist_binding import PRIMARY_AGENT_ID, resolve_bound_specialist
 from backend.chat.specialist_prompt_composer import compose_system_prompt
 from backend.core.lazy import load_attr, module_getattr
 from backend.core.legacy.agent_state import AgentEvent
-from backend.domain.tool_policy import ToolPolicy
+from backend.domain.tool_policy import BACKGROUND_ALLOW, ToolPolicy
 from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.models import Lane
 from backend.orchestration.orch_settings import resolve_tool_call_budget
@@ -155,6 +155,36 @@ def extract_json_payload(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def build_child_tool_policy(
+    policy_root: Optional[str],
+    guard: Optional[Any],
+    denied_tools: Optional[FrozenSet[str]] = None,
+    background_mode: str = BACKGROUND_ALLOW,
+) -> Optional[ToolPolicy]:
+    """构造子 agent 的 ToolPolicy（TEC M3 防自派生扩展）。
+
+    与历史行为一致：``policy_root is None`` 时返回 ``None``（不注入策略），
+    除非续跑调度方显式要求收紧 —— ``denied_tools`` 非空或 ``background_mode``
+    不是 ``"allow"``。
+
+    设计点：
+    - ``resolve_tool_call_budget()`` 保持 UI 设置 > env > 默认值的优先级。
+    - 拒绝策略（denied_tools / background deny）从 SubagentRunner 注入，
+      不依赖 UI 配置 —— 续跑调度方主动决定收窄子 agent 的权限面。
+    """
+    denied = denied_tools or frozenset()
+    has_restriction = bool(denied) or background_mode != BACKGROUND_ALLOW
+    if policy_root is None and not has_restriction:
+        return None
+    return ToolPolicy(
+        workspace_root=policy_root,
+        max_tool_calls_per_run=resolve_tool_call_budget(),
+        tdd_guard=guard,
+        denied_tools=denied,
+        background_mode=background_mode,
+    )
+
+
 class SubagentRunner:
     """经 ``LaneExecutor.agent_runner`` 契约执行单个编排子任务。"""
 
@@ -169,6 +199,12 @@ class SubagentRunner:
         context_task_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         pause_state: Optional[Any] = None,
+        # TEC M3.1: 续跑派发禁用工具 —— 注入到子 agent 的 ToolPolicy.denied_tools。
+        # None = 不禁用（保持历史行为）。
+        denied_tools: Optional[Iterable[str]] = None,
+        # TEC M3.2: 子代理后台派发策略 —— "allow"（默认，历史行为）/ "deny"。
+        # "deny" 时子 agent 构造的子 agent 不能再开后台任务。
+        background_mode: str = BACKGROUND_ALLOW,
     ) -> None:
         self._llm_config = llm_config
         # P0-3 (2026-08-20): 取消事件 —— ChatDispatcher._cancelled 传入，
@@ -200,6 +236,10 @@ class SubagentRunner:
         # M2.5: 任务级暂停控制器 —— ChatDispatcher 每任务一份，透传给子
         # SageAgent.run_loop（迭代边界 wait_if_paused）。
         self._pause_state = pause_state
+        # TEC M3.1: 续跑派发禁用工具 —— 透传到子 agent 的 ToolPolicy.denied_tools。
+        self._denied_tools: FrozenSet[str] = frozenset(denied_tools or ())
+        # TEC M3.2: 子代理后台派发策略 —— 透传到子 agent 的 ToolPolicy.background_mode。
+        self._background_mode = background_mode
 
     async def __call__(self, task: Any, agent_id: Optional[str]) -> Dict[str, Any]:
         """Run one subtask via SageAgent.run_loop; return executor-usable dict.
@@ -233,16 +273,11 @@ class SubagentRunner:
             if workflow_mode == "tdd":
                 guard = TddGuard(mode="tdd")
 
-        policy = (
-            ToolPolicy(
-                workspace_root=policy_root,
-                # 修复：子 agent 通道此前完全忽略 UI 设置，恒为默认 25 ——
-                # 即使主 agent 预算调到 100 子 agent 仍卡 25 次。
-                max_tool_calls_per_run=resolve_tool_call_budget(),
-                tdd_guard=guard,
-            )
-            if policy_root
-            else None
+        policy = build_child_tool_policy(
+            policy_root,
+            guard,
+            self._denied_tools,
+            self._background_mode,
         )
 
         # 把 guard 写回 parameters，让 executor 在 agent_runner 返回后

@@ -1233,7 +1233,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             _PENDING_RUN_CANCELLATIONS.discard(run_id)
                             agent.interrupt()
                             dispatcher.cancel()
-                    agent.tool_registry.register(DispatchSubagentsTool(dispatcher))
+                    # TEC M3.2: 续跑防自派生 —— 当主 agent 的 policy 禁止后台派发，
+                    # DispatchSubagentsTool 同样拒绝 background=true。
+                    from backend.domain.tool_policy import BACKGROUND_DENY
+
+                    _deny_bg = getattr(
+                        getattr(agent, "tool_policy", None), "background_mode", None
+                    ) == BACKGROUND_DENY
+                    agent.tool_registry.register(
+                        DispatchSubagentsTool(dispatcher, deny_background=_deny_bg)
+                    )
                     # BD (round12): 后台派发的收集侧工具（与 dispatch 配对）。
                     agent.tool_registry.register(CollectSubagentsTool(dispatcher))
                     if (

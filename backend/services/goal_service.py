@@ -331,6 +331,10 @@ class GoalService:
         from pathlib import Path
 
         from backend.data.database import get_database
+
+        # TEC M3: 续跑派发收窄 —— 禁用子 agent 自派生 + 后台派发。
+        from backend.domain.tool_names import CONTINUATION_DENIED_TOOLS
+        from backend.domain.tool_policy import BACKGROUND_DENY
         from backend.orchestration.llm_factory import load_llm_config_from_settings
         from backend.orchestration.models import RecoveryPolicy, TaskPacket
         from backend.orchestration.planner import Planner
@@ -417,10 +421,14 @@ class GoalService:
 
                 # 创建 SubagentRunner 并执行
                 interrupt_event = asyncio.Event()
+                # TEC M3: 续跑派发收窄 —— 禁用自派生工具 + 禁止后台派发。
+                # idle/continuation 调度的子 agent 不应再 fork 子代理或开后台任务。
                 agent_runner = SubagentRunner(
                     llm_config,
                     interrupt_event=interrupt_event,
                     session_id=goal.session_id,
+                    denied_tools=CONTINUATION_DENIED_TOOLS,
+                    background_mode=BACKGROUND_DENY,
                 )
 
                 try:
