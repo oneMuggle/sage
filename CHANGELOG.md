@@ -19,6 +19,8 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.91-win7] - 2026-12-03
+
 ### Added
 - refactor(memory): 记忆与自进化契约化改造（win7 同步） —— `evolution_log.tokens_used`/`trigger_condition` 首次有写入点；`MemoryPolicy.retention_days` 接入修剪（软失效优先）；`MemoryManager` 单例化 + `allowed_tiers` contextvar 化；FTS 写入口收口；召回加不可信快照前缀（G6 信任边界）；裁剪响亮降级（G7）
 
