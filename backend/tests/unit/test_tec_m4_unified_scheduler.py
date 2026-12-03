@@ -14,7 +14,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from backend.scheduler.todo_reminder import (
-    PRECISE_LEAD_MINUTES,
     SCAN_INTERVAL_MINUTES,
     TodoReminderScheduler,
 )
@@ -74,7 +73,10 @@ class TestSchedulerServiceSharedJobs:
 
     def test_add_interval_job(self) -> None:
         svc = _FakeSchedulerService()
-        fn = lambda: None
+
+        def fn() -> None:
+            pass
+
         svc.add_interval_job(fn, minutes=15, job_id="test_interval")
 
         assert "test_interval" in svc.jobs
@@ -83,7 +85,10 @@ class TestSchedulerServiceSharedJobs:
 
     def test_add_oneshot_job(self) -> None:
         svc = _FakeSchedulerService()
-        fn = lambda: None
+
+        def fn() -> None:
+            pass
+
         run_date = datetime.now() + timedelta(minutes=5)
         svc.add_oneshot_job(fn, run_date=run_date, job_id="test_oneshot")
 
