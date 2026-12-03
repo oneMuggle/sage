@@ -617,7 +617,17 @@ async def test_complex_nonempty_scout_deep_emits_research_complete(monkeypatch):
     assert result is not None
     assert result["research_report"]["confidence"] == 0.8
     assert "OAuth2" in result["scout_facts"]
-    assert any(e.get("state") == "research_complete" for e in events)
+    research_events = [e for e in events if e.get("state") == "research_complete"]
+    assert research_events, "expected research_complete event"
+    evt = research_events[0]
+    assert "facts" in evt
+    assert isinstance(evt["facts"], list)
+    assert len(evt["facts"]) == 1
+    fact = evt["facts"][0]
+    assert fact["title"] == "OAuth2 最佳实践"
+    assert fact["summary"] == "用 PKCE"
+    assert fact["relevance"] == "high"
+    assert fact["sources"] == []
 
 
 # ---------------------------------------------------------------------------
