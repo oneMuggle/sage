@@ -7,8 +7,8 @@ import {
   selectSessionSlots,
   useChatStreamStore,
 } from '../../features/send-message/chatStreamStore';
-import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
+import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
 export function SubagentLivePanel({ sessionId }: { sessionId: string | null | undefined }) {
   const taskBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
