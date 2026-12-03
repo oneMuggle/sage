@@ -29,7 +29,8 @@ MIN_TOKEN_SAVINGS / 哨兵串三个机制）。
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Set, Tuple
+import time
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.core.legacy.context_first_aid import _estimate_text_tokens, estimate_messages_tokens
 
@@ -67,6 +68,10 @@ MIN_TOKEN_SAVINGS = 256
 #: 实现会拒绝该条 tool 消息。
 CLEARED_SENTINEL = "[旧工具结果已清除]"
 
+#: 空闲时间触发阈值（分钟）。超过此时间未收到新请求时，首次请求触发 microcompact
+#: 即使 token pressure 未达到阈值。对标 ZCode idleThresholdMinutes = 60。
+MICROCOMPACT_IDLE_THRESHOLD_MINUTES = 60
+
 
 def _tool_name_index(messages: List[Dict[str, Any]]) -> Dict[str, str]:
     """建立 ``tool_call_id → 工具名`` 索引。
@@ -99,17 +104,78 @@ def _tool_name_of(msg: Dict[str, Any], name_index: Dict[str, str]) -> str:
     return name_index.get(call_id, "") if isinstance(call_id, str) else ""
 
 
-def _clearable_indexes(messages: List[Dict[str, Any]]) -> List[int]:
-    """可清空的 tool 消息下标（已排除最近 N 条与已清空的）。"""
+def _resolve_trigger(
+    *,
+    last_completed_at_ms: Optional[int],
+    now_ms: Optional[int],
+) -> Optional[str]:
+    """决定触发类型。
+
+    时间触发优先于 token pressure 触发（pressure 由调用方检查）。
+
+    Args:
+        last_completed_at_ms: 上次助手完成时间戳（毫秒）
+        now_ms: 当前时间戳（毫秒），默认 time.time() * 1000
+
+    Returns:
+        "time_based" | None
+    """
+    if last_completed_at_ms is not None:
+        elapsed_ms = (now_ms or int(time.time() * 1000)) - last_completed_at_ms
+        if elapsed_ms > MICROCOMPACT_IDLE_THRESHOLD_MINUTES * 60_000:
+            return "time_based"
+    return None
+
+
+def _has_media_content(content: Any) -> bool:
+    """检测是否包含受保护的媒体块（image/video/file）。
+
+    ZCode 有 hasMediaToolResultContent，sage 对标。
+    """
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict):
+                block_type = block.get("type", "")
+                if block_type in ("image", "video", "file"):
+                    return True
+    return False
+
+
+def _is_error_result(msg: Dict[str, Any]) -> bool:
+    """检测是否为错误结果。
+
+    错误结果默认保留（clear_error_results=False），因为用户可能需要看错误信息。
+    """
+    # OpenAI: msg.is_error 字段
+    if msg.get("is_error"):
+        return True
+    # 内容包含错误标志
+    content = str(msg.get("content") or "")
+    return content.startswith("Error:") or content.startswith("错误:")
+
+
+def _clearable_indexes(
+    messages: List[Dict[str, Any]],
+    *,
+    clear_error_results: bool = False,
+) -> List[int]:
+    """可清空的 tool 消息下标（已排除最近 N 条、已清空的、媒体块、错误结果）。"""
     name_index = _tool_name_index(messages)
-    candidates = [
-        index
-        for index, msg in enumerate(messages)
-        if isinstance(msg, dict)
-        and msg.get("role") == "tool"
-        and _tool_name_of(msg, name_index) in MICROCOMPACTABLE_TOOLS
-        and msg.get("content") != CLEARED_SENTINEL
-    ]
+    candidates = []
+    for index, msg in enumerate(messages):
+        if not isinstance(msg, dict) or msg.get("role") != "tool":
+            continue
+        if _tool_name_of(msg, name_index) not in MICROCOMPACTABLE_TOOLS:
+            continue
+        if msg.get("content") == CLEARED_SENTINEL:
+            continue
+        # P0-4: 媒体保护
+        if _has_media_content(msg.get("content")):
+            continue
+        # P1-1: 错误结果保护
+        if not clear_error_results and _is_error_result(msg):
+            continue
+        candidates.append(index)
     protected: Set[int] = set(candidates[-KEEP_RECENT_TOOL_RESULTS:]) if candidates else set()
     return [index for index in candidates if index not in protected]
 
@@ -119,14 +185,18 @@ def _total_estimate(messages: List[Dict[str, Any]]) -> int:
     return estimate_messages_tokens(messages)
 
 
-def estimate_savings(messages: List[Dict[str, Any]]) -> int:
+def estimate_savings(
+    messages: List[Dict[str, Any]],
+    *,
+    clear_error_results: bool = False,
+) -> int:
     """估算清空白名单旧结果能省下的 token 数（不做任何改动）。
 
     供调用方在真正动手前预判收益，避免无谓的历史改写。
     """
     sentinel_cost = _estimate_text_tokens(CLEARED_SENTINEL)
     saved = 0
-    for index in _clearable_indexes(messages):
+    for index in _clearable_indexes(messages, clear_error_results=clear_error_results):
         content = str(messages[index].get("content") or "")
         saved += _estimate_text_tokens(content) - sentinel_cost
     return max(0, saved)
@@ -135,6 +205,10 @@ def estimate_savings(messages: List[Dict[str, Any]]) -> int:
 def micro_compact(
     messages: List[Dict[str, Any]],
     min_token_savings: int = MIN_TOKEN_SAVINGS,
+    *,
+    last_completed_at_ms: Optional[int] = None,
+    now_ms: Optional[int] = None,
+    clear_error_results: bool = False,
 ) -> Tuple[int, int]:
     """就地清空白名单工具的旧结果，返回 (压缩前 token 估算, 压缩后估算)。
 
@@ -142,24 +216,43 @@ def micro_compact(
 
     - 只动 ``role="tool"`` 且工具名在白名单内的条目；
     - 保留最近 ``KEEP_RECENT_TOOL_RESULTS`` 条工具结果原样；
-    - 预计节省不足 ``min_token_savings`` 时**不动手**，两个返回值都等于
-      当前总量——调用方据此可判断"这轮没省到东西"并降级到下一层；
+    - P0-3: 空闲 >60min 后首次请求触发（即使 token pressure 未达阈值）；
+    - P0-4: 保护 image/video/file 媒体块不被清除；
+    - P1-1: 错误结果默认保留（clear_error_results=False）；
+    - 预计节省不足 ``min_token_savings`` 时**不动手**（时间触发时忽略此阈值），
+      两个返回值都等于当前总量——调用方据此可判断"这轮没省到东西"并降级到下一层；
     - 绝不增删消息，``tool_call_id`` 与条目顺序原样保留。
 
     绝不抛错：单条消息写入失败（非法结构等）跳过该条继续——它跑在
     run_loop 的迭代边界，失败不应中断整轮对话。
+
+    Args:
+        messages: 消息列表（就地修改）
+        min_token_savings: 最小节省 token 数（时间触发时忽略）
+        last_completed_at_ms: 上次助手完成时间戳（毫秒），用于时间触发
+        now_ms: 当前时间戳（毫秒），默认 time.time() * 1000
+        clear_error_results: 是否清除错误结果（默认 False，保留错误）
     """
     if not messages:
         return (0, 0)
 
-    clearable = _clearable_indexes(messages)
+    # P0-3: 时间触发检查
+    trigger = _resolve_trigger(
+        last_completed_at_ms=last_completed_at_ms,
+        now_ms=now_ms,
+    )
+    is_time_based = trigger == "time_based"
+
+    clearable = _clearable_indexes(messages, clear_error_results=clear_error_results)
     if not clearable:
         total = _total_estimate(messages)
         return (total, total)
 
     before = _total_estimate(messages)
-    savings = estimate_savings(messages)
-    if savings < min_token_savings:
+    savings = estimate_savings(messages, clear_error_results=clear_error_results)
+
+    # 时间触发时忽略 min_token_savings 阈值（P0-3）
+    if not is_time_based and savings < min_token_savings:
         logger.debug(
             "microcompact 跳过：预计节省 %d token < 阈值 %d（%d 条可清空）",
             savings,
@@ -177,7 +270,13 @@ def micro_compact(
             logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)
 
     if cleared:
-        logger.info("microcompact 清空 %d 条旧工具结果，预计节省 %d token", cleared, savings)
+        trigger_label = "（时间触发）" if is_time_based else ""
+        logger.info(
+            "microcompact 清空 %d 条旧工具结果%s，预计节省 %d token",
+            cleared,
+            trigger_label,
+            savings,
+        )
 
     # 少数条目写入失败时 before - savings 不再等于实际值，重测更稳。
     return (before, _total_estimate(messages))
