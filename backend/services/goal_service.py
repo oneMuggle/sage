@@ -25,12 +25,28 @@ from backend.domain.execution_conditions import (
     TriggerMode,
 )
 from backend.services.checkpoint_manager import CheckpointManager, CheckpointReport
+from backend.services.goal_verifier import GoalVerifier, VerifierVerdict, heuristic_complete
 from backend.services.notification_outbox import push_goal_notification
 from backend.services.task_recovery import register_loop_task, unregister_loop_task
 from backend.services.time_window_manager import TimeWindowManager
 from backend.utils.timezones import ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
+
+
+def _round_made_no_progress(
+    previous_percentage: float,
+    checkpoint_report: CheckpointReport,
+    round_result: ExecutionRound,
+) -> bool:
+    """本轮是否毫无推进 —— 检查点完成度没涨，且一个子任务都没成功。
+
+    这是 M2.2 "连续多轮无推进即阻塞"的机械判据：不用 LLM 判断，
+    只看客观计数，避免模型把"卡住"说成"还在努力"。
+    """
+    if checkpoint_report.progress_percentage > previous_percentage:
+        return False
+    return round_result.tasks_succeeded <= 0
 
 
 class GoalService:
@@ -41,10 +57,12 @@ class GoalService:
         goal_repository: Optional[GoalRepository] = None,
         checkpoint_manager: Optional[CheckpointManager] = None,
         time_window_manager: Optional[TimeWindowManager] = None,
+        verifier: Optional[GoalVerifier] = None,
     ) -> None:
         self.goal_repo = goal_repository or GoalRepository()
         self.checkpoint_mgr = checkpoint_manager or CheckpointManager()
         self.time_window_mgr = time_window_manager or TimeWindowManager()
+        self.verifier = verifier or GoalVerifier()
 
     # ─── CRUD ───────────────────────────────────────────────────────
 
@@ -476,35 +494,150 @@ class GoalService:
                 error_message=str(e),
             )
 
+    async def run_single_round(self, goal_id: str) -> str:  # noqa: PLR0911
+        """续跑驱动调用的单轮执行（TEC M1）。
+
+        与 ``_execute_loop`` 的区别：只跑一轮即返回，由 ``GoalContinuationDriver``
+        在每次会话空闲结算时驱动下一轮。轮与轮之间目标 status 回落 PAUSED，
+        避免 ``task_recovery`` 把长驻 RUNNING 误判为僵尸进程而回收。
+
+        返回：
+          completed —— 本轮后判定完成（已写终态 + 通知）
+          continued —— 本轮有进展但未完成（状态回落 paused，可继续）
+          blocked   —— 本轮毫无推进（完成度未涨且无任务成功），交由驱动累计阻塞轮次
+          paused    —— 预算耗尽，需人工上调预算后 resume
+          deferred  —— 当前不在时间窗内（本轮未执行）
+          skipped   —— 不可续跑（不存在 / 终态 / 已被其它执行者认领）
+          failed    —— 执行异常（已写终态 + 通知）
+        """
+        goal = self.goal_repo.get(goal_id)
+        if goal is None:
+            return "skipped"
+        if goal.status in (
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.CANCELLED,
+        ):
+            return "skipped"
+
+        if not self.time_window_mgr.should_execute_now(goal):
+            logger.info("Goal %s: continuation deferred (outside time window)", goal_id)
+            return "deferred"
+
+        if not await self._should_continue(goal):
+            goal.status = GoalStatus.PAUSED
+            goal.last_error = "达到执行预算上限，续跑已暂停"
+            self.goal_repo.update(goal)
+            return "paused"
+
+        # goal 级单飞认领：与手动 _execute_loop 互斥
+        claimed = self.goal_repo.try_claim(goal_id)
+        if claimed is None:
+            logger.info("Goal %s: continuation skipped (already claimed)", goal_id)
+            return "skipped"
+
+        try:
+            goal = claimed
+            goal.status = GoalStatus.RUNNING
+            self.goal_repo.update(goal)
+
+            round_result = await self.execute_round(goal_id)
+            self.goal_repo.heartbeat_lease(goal_id)
+
+            goal = self.goal_repo.get(goal_id) or goal
+            goal.rounds.append(round_result)
+            goal.current_round += 1
+            goal.total_tokens_used += round_result.tokens_used
+
+            previous_percentage = goal.completion_percentage
+            checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
+            goal.completion_percentage = checkpoint_report.progress_percentage
+
+            if await self._review_completion(goal, checkpoint_report):
+                committed = self.goal_repo.try_update_terminal_status(
+                    goal_id, "completed", completed_at=utc_now().isoformat(),
+                )
+                if committed:
+                    goal = self.goal_repo.get(goal_id) or goal
+                    push_goal_notification(goal)
+                    logger.info(
+                        "Goal %s completed (continuation) at round %d",
+                        goal_id, goal.current_round,
+                    )
+                return "completed"
+
+            goal.status = GoalStatus.PAUSED
+            self.goal_repo.update(goal)
+
+            if _round_made_no_progress(previous_percentage, checkpoint_report, round_result):
+                logger.info(
+                    "Goal %s: round %d made no progress (%.1f%%, %d tasks succeeded)",
+                    goal_id, goal.current_round,
+                    checkpoint_report.progress_percentage, round_result.tasks_succeeded,
+                )
+                return "blocked"
+
+            return "continued"
+        except Exception as e:  # noqa: BLE001 — 单轮异常收口为 failed 终态
+            logger.error("Goal %s continuation round failed: %s", goal_id, e)
+            goal = self.goal_repo.get(goal_id) or goal
+            committed = self.goal_repo.try_update_terminal_status(
+                goal_id,
+                "failed",
+                completed_at=utc_now().isoformat(),
+                last_error=str(e),
+                degradation_level=goal.degradation_level.value,
+            )
+            if committed:
+                goal = self.goal_repo.get(goal_id) or goal
+                push_goal_notification(goal)
+            return "failed"
+        finally:
+            self.goal_repo.release_claim(goal_id)
+
     async def _review_completion(
         self,
         goal: Goal,
         checkpoint_report: CheckpointReport,
     ) -> bool:
-        """
-        审查完成度
+        """完成判定 + M2 Verifier 闸门。
 
         基础逻辑：
         - 检查点全部通过 → 完成
         - 完成度 >= 95% → 完成
         - 否则 → 未完成
 
-        Phase 3 增强：如果有 LLM，可以用 LLM 做最终判断
+        启发式判为完成后，再交给 tool-less verifier 独立审计一次：
+        verifier 只能**否决**，不能把未达成的目标抬成完成（防 LLM 幻觉造成提前完成）。
+        无可用 LLM 端点或调用失败时 verifier 降级为启发式判定，不阻断流程。
         """
-        # 基础版：检查点全部通过即完成
-        if checkpoint_report.total > 0 and checkpoint_report.passed == checkpoint_report.total:
-            logger.info(f"Goal {goal.id}: all checkpoints passed, marking as complete")
-            return True
+        if not heuristic_complete(checkpoint_report):
+            return False
 
-        # 完成度超过 95% 也视为完成（允许少量检查点失败）
-        if checkpoint_report.progress_percentage >= 95.0:
+        verdict = await self.verifier.verify(goal, checkpoint_report)
+        self._record_verdict(goal, verdict)
+
+        if verdict.vetoes():
             logger.info(
-                f"Goal {goal.id}: completion {checkpoint_report.progress_percentage:.1f}% >= 95%, "
-                "marking as complete"
+                "Goal %s: verifier vetoed completion (confidence %.2f): %s",
+                goal.id, verdict.confidence, verdict.reasoning,
             )
-            return True
+            return False
 
-        return False
+        logger.info("Goal %s: checkpoints satisfied, marking as complete", goal.id)
+        return True
+
+    def _record_verdict(self, goal: Goal, verdict: VerifierVerdict) -> None:
+        """把 verifier 的审计理由写进本轮记录，便于事后追责。"""
+        if not goal.rounds:
+            return
+        last_round = goal.rounds[-1]
+        detail = verdict.reasoning or "（无理由）"
+        if verdict.blocked_checks:
+            detail = f"{detail}｜受阻检查点：{', '.join(verdict.blocked_checks)}"
+        last_round.llm_review = (
+            f"[verifier/{verdict.source}] {detail}"
+        )
 
     async def review_completion_with_llm(
         self,

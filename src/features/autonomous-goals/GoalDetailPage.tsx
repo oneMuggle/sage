@@ -6,13 +6,19 @@
  * - 进度 + 检查点列表
  * - 执行报告（轮次、任务成功/失败、token 消耗）
  */
-import { ArrowLeft, Play, Pause, XCircle, Loader2, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Play, Pause, XCircle, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import * as goalApi from '../../entities/autonomous-goals/goalApi';
 import { useGoalStore } from '../../entities/autonomous-goals/goalStore';
-import type { Checkpoint, Goal, GoalStatus } from '../../entities/autonomous-goals/types';
+import type {
+  Checkpoint,
+  ContinuationPhase,
+  ContinuationStatus,
+  Goal,
+  GoalStatus,
+} from '../../entities/autonomous-goals/types';
 import { formatDateTime } from '../../shared/lib/timeFormatter';
 import { PageHeader } from '../../shared/ui';
 import { Badge } from '../../shared/ui/Badge';
@@ -38,6 +44,13 @@ const STATUS_VARIANT: Record<GoalStatus, 'default' | 'secondary' | 'outline' | '
   cancelled: 'outline',
 };
 
+const PHASE_LABEL: Record<ContinuationPhase, string> = {
+  active: '续跑中',
+  paused: '已暂停',
+  blocked: '受阻',
+  complete: '已完成',
+};
+
 export function GoalDetailPage() {
   const { goalId } = useParams<{ goalId: string }>();
   const navigate = useNavigate();
@@ -46,6 +59,7 @@ export function GoalDetailPage() {
   const [goal, setGoal] = useState<Goal | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [continuation, setContinuation] = useState<ContinuationStatus | null>(null);
 
   // Execution report state (loaded separately)
   const [report, setReport] = useState<{
@@ -68,6 +82,12 @@ export function GoalDetailPage() {
       ]);
       setGoal(g);
       setReport(r);
+      if (g.session_id) {
+        const cont = await goalApi.getContinuation(goalId).catch(() => null);
+        setContinuation(cont);
+      } else {
+        setContinuation(null);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -79,15 +99,15 @@ export function GoalDetailPage() {
     void loadData();
   }, [loadData]);
 
-  // Auto-refresh for running goals (every 5s)
+  // Auto-refresh for running goals or active continuation (every 5s)
   useEffect(() => {
-    if (goal?.status !== 'running') return;
+    if (goal?.status !== 'running' && !continuation?.armed) return;
     const interval = setInterval(() => {
-      void refreshOne(goal.id);
+      if (goal?.id) void refreshOne(goal.id);
       void loadData();
     }, 5000);
     return () => clearInterval(interval);
-  }, [goal?.status, goal?.id, refreshOne, loadData]);
+  }, [goal?.status, goal?.id, continuation?.armed, refreshOne, loadData]);
 
   if (loading) {
     return (
@@ -115,6 +135,9 @@ export function GoalDetailPage() {
       </div>
     );
   }
+
+  const canResume =
+    goal.status !== 'completed' && goal.status !== 'cancelled' && goal.status !== 'failed';
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -166,6 +189,62 @@ export function GoalDetailPage() {
             <p className="text-sm text-text-muted">{goal.description}</p>
           </CardContent>
         </Card>
+
+        {/* 会话续跑（TEC M1） */}
+        {goal.session_id && (
+          <Card>
+            <CardHeader>
+              <CardTitle>会话续跑</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-sm space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-text-muted">状态</span>
+                    <Badge variant={continuation?.armed ? 'default' : 'outline'}>
+                      {continuation?.phase ? PHASE_LABEL[continuation.phase] : '未开启'}
+                    </Badge>
+                    {continuation?.armed && <Badge variant="secondary">已授权</Badge>}
+                    {continuation?.inflight && <Badge variant="secondary">执行一轮中</Badge>}
+                  </div>
+                  {continuation?.halted && (
+                    <p className="text-ui-xs text-text-muted">用户回合进行中，续跑暂时让路</p>
+                  )}
+                  {continuation && continuation.consecutive_blocked > 0 && (
+                    <p className="text-ui-xs text-text-muted">
+                      连续无推进: {continuation.consecutive_blocked} / {continuation.blocked_threshold} 轮
+                    </p>
+                  )}
+                  {continuation?.phase === 'blocked' && (
+                    <p className="text-ui-xs text-destructive">
+                      连续多轮无推进，续跑已停止。调整目标后重新开启续跑。
+                    </p>
+                  )}
+                  {continuation?.last_continued_at && (
+                    <p className="text-ui-xs text-text-muted">
+                      上次续跑:{' '}
+                      {formatDateTime(new Date(continuation.last_continued_at).getTime())}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {!continuation?.armed && canResume && (
+                    <Button size="sm" variant="primary" onClick={() => void handleResume()}>
+                      <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                      开启续跑
+                    </Button>
+                  )}
+                  {continuation?.armed && (
+                    <Button size="sm" variant="ghost" onClick={() => void handleDisarm()}>
+                      <XCircle className="w-3.5 h-3.5 mr-1" />
+                      停止续跑
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Progress */}
         {goal.status !== 'pending' && (
@@ -322,6 +401,26 @@ export function GoalDetailPage() {
     try {
       const updated = await goalApi.cancelGoal(goalId);
       setGoal(updated);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleResume() {
+    if (!goalId) return;
+    try {
+      const status = await goalApi.continueGoal(goalId);
+      setContinuation(status);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleDisarm() {
+    if (!goalId) return;
+    try {
+      const status = await goalApi.disarmGoal(goalId);
+      setContinuation(status);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     }
