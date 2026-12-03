@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from backend.chat.token_estimator import estimate_messages_tokens
+from backend.chat.token_meter import session_estimator
 from backend.chat.tool_pairing import find_balanced_cut
 from backend.model_catalog.context import (
     DEFAULT_COMPACT_RETAIN_RATIO,
@@ -411,7 +412,15 @@ class ContextPipeline:
         dynamic_parts = dynamic_parts or []
         # Provider usage 优先（偏差 >15% 时切换）
         estimated_initial = estimate_messages_tokens(messages)
-        initial_tokens, token_source = _resolve_token_count(estimated_initial, provider_usage)
+        # H1: 用 provider 实报校准 RunningEstimator（EMA）
+        if provider_usage:
+            provider_tokens = provider_usage.get("prompt_tokens", 0)
+            if isinstance(provider_tokens, int) and provider_tokens > 0:
+                session_estimator.anchor(estimated_initial, provider_tokens)
+        corrected_initial = session_estimator.corrected_estimate(estimated_initial)
+        initial_tokens, token_source = _resolve_token_count(
+            corrected_initial, provider_usage
+        )
         if token_source == "provider_usage":
             logger.debug("using provider usage for initial token count: %d", initial_tokens)
 
