@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- refactor(memory): 记忆与自进化契约化改造 —— `evolution_log.tokens_used`/`trigger_condition` 首次有写入点；`MemoryPolicy.retention_days` 接入修剪（软失效优先）；`MemoryManager` 单例化 + `allowed_tiers` contextvar 化；FTS 写入口收口；召回加不可信快照前缀（G6 信任边界）；裁剪响亮降级（G7）
+
+### Fixed
+- fix(memory): `/memory/import` 与 `/memory/export` 500 —— 改用 `get_memory_manager()` 单例；收窄 `safety.py` 的 `assistant:` 正则误报（行首匹配）
+
 ## [v0.4.9-alpha.90] - 2026-12-01
 
 ### Added

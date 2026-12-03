@@ -247,6 +247,10 @@ def run_overdue_tasks(
                 status="success" if not failed else "failed",
                 error_message=", ".join(failed) if failed else None,
                 trigger_type="catch_up",
+                trigger_condition=(
+                    f"source=catch_up,executed={len(executed)},"
+                    f"failed={len(failed)},overdue={len(overdue)}"
+                ),
                 metrics={"executed": executed, "failed": failed, "overdue": overdue},
             )
         return executed

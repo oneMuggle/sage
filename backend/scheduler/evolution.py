@@ -12,10 +12,11 @@ import os
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from backend.agents.memory_policy import parse_memory_policy
 from backend.data.database import get_database
-from backend.memory.episodic import sync_fts_row_for_id
+from backend.memory.episodic import EpisodicMemory
 from backend.memory.preference_labels import (
     PREFERENCE_DIMENSION_LABELS,
     PREFERENCE_VALUE_LABELS,
@@ -29,7 +30,9 @@ from backend.memory.time_utils import now_ms
 from backend.memory.vector_store import prune_orphan_vectors
 from backend.scheduler.evolution_log import (
     STATUS_SKIPPED_NO_LLM,
+    LlmUsageTracker,
     elapsed_ms,
+    format_trigger_condition,
     record_evolution_log,
 )
 
@@ -143,6 +146,29 @@ class BaseEvolutionTask:
         self._llm_cache_resolved = True
         return self._llm_cache
 
+    async def _complete_text(self, llm, prompt: str, tracker=None) -> Optional[str]:
+        """单轮补全，并（尽力）把 token 用量记进 ``tracker``。
+
+        生产 ``LLMClient`` 有 ``chat()``，返回带 ``usage`` 的 ``LLMResponse``；
+        测试注入的 client 往往只有 ``complete() -> str``（无 usage 信息）。
+        优先走 ``chat()`` 以拿到 ``tokens_used``，不可用时回退 ``complete()``
+        —— 此时 ``tracker`` 只能计 ``llm_calls``，token 数按 None 落库（不臆造）。
+        """
+        chat = getattr(llm, "chat", None)
+        if callable(chat):
+            response = await chat(messages=[{"role": "user", "content": prompt}])
+            if tracker is not None:
+                tracker.record(response)
+            content = getattr(response, "content", None)
+            if content is None and isinstance(response, dict):
+                content = response.get("content")
+            text = content if isinstance(content, str) else str(content or "")
+            return text.strip() or None
+        result = await llm.complete(prompt)
+        if tracker is not None:
+            tracker.record(result)
+        return result.strip() if result else None
+
     def run(self):
         """同步执行任务（带 wall-clock 超时保护）"""
         loop = asyncio.new_event_loop()
@@ -242,6 +268,7 @@ class DailySummaryTask(BaseEvolutionTask):
         """执行每日摘要"""
         logger.info("开始执行每日摘要任务...")
         _started = time.monotonic()
+        tracker = LlmUsageTracker()
 
         llm = self._resolve_llm()
         if llm is None:
@@ -251,8 +278,10 @@ class DailySummaryTask(BaseEvolutionTask):
                 evolution_type="daily_summary",
                 description="跳过: LLM 不可用",
                 status=STATUS_SKIPPED_NO_LLM,
+                trigger_condition=format_trigger_condition(llm_available=False),
+                tokens_used=tracker.tokens_used,
                 duration_ms=elapsed_ms(_started),
-                metrics={"llm_available": False},
+                metrics={"llm_available": False, **tracker.metrics()},
             )
             return 0
 
@@ -281,6 +310,10 @@ class DailySummaryTask(BaseEvolutionTask):
         logger.info(f"今日会话数量: {len(sessions)}")
 
         processed = 0
+
+        # G5：唯一写入口 —— 走 EpisodicMemory.save() 而非直写 SQL，
+        # INSERT 与 FTS 同步由其内部完成。
+        episodic = EpisodicMemory(self.db)
 
         for session in sessions:
             session_id = session["id"]
@@ -316,34 +349,21 @@ class DailySummaryTask(BaseEvolutionTask):
                 continue
 
             # 3. 生成摘要
-            summary = await self._generate_summary(messages, llm)
+            summary = await self._generate_summary(messages, llm, tracker)
 
             if not summary:
                 continue
 
-            # 4. 保存到情景记忆
-            memory_id = str(uuid.uuid4())
-            cursor.execute(
-                """
-                INSERT INTO memories_episodic
-                (id, session_id, content, summary, memory_type, importance, source, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-                (
-                    memory_id,
-                    session_id,
-                    f"每日摘要: {summary}",
-                    summary,
-                    "daily_summary",
-                    6,  # importance=6
-                    "evolution",
-                    now_ts,
-                ),
+            # 4. 保存到情景记忆 —— 走 EpisodicMemory.save() 这一唯一写入口，
+            #    INSERT 与 FTS 同步在其内部完成，调用方不会再漏同步。
+            episodic.save(
+                content=f"每日摘要: {summary}",
+                summary=summary,
+                importance=6,  # importance=6
+                memory_type="daily_summary",
+                session_id=session_id,
+                source="evolution",
             )
-
-            # 4b. 同步 FTS 索引（绕开 EpisodicMemory.save() 直写时必须显式同步，
-            # 否则新记忆必须等下次 _backfill_fts() 才能被 FTS 检索到）
-            sync_fts_row_for_id(conn, memory_id)
 
             # 5. 标记会话已摘要
             cursor.execute(
@@ -367,17 +387,20 @@ class DailySummaryTask(BaseEvolutionTask):
             evolution_type="daily_summary",
             description=f"每日摘要完成，处理了 {processed} 个会话",
             status="success",
+            trigger_condition=format_trigger_condition(sessions_scanned=len(sessions)),
+            tokens_used=tracker.tokens_used,
             duration_ms=elapsed_ms(_started),
             metrics={
                 "sessions_scanned": len(sessions),
                 "sessions_summarized": processed,
                 "llm_available": True,
+                **tracker.metrics(),
             },
         )
 
         return processed
 
-    async def _generate_summary(self, messages: List[dict], llm) -> str | None:
+    async def _generate_summary(self, messages: List[dict], llm, tracker=None) -> str | None:
         """
         生成对话摘要（仅 LLM 路；无 LLM 时 run_async 已跳过整轮）。
         """
@@ -399,8 +422,7 @@ class DailySummaryTask(BaseEvolutionTask):
 
 摘要:"""
 
-            result = await llm.complete(prompt)
-            return result.strip() if result else None
+            return await self._complete_text(llm, prompt, tracker)
         except Exception as e:
             logger.error(f"LLM 生成摘要失败: {e}")
             return None
@@ -469,7 +491,8 @@ class MemoryPruningTask(BaseEvolutionTask):
             )
         cursor.execute(
             f"""
-            SELECT id, content, importance, access_count, created_at, accessed_at, tags
+            SELECT id, content, importance, access_count, created_at, accessed_at, tags,
+                   agent_id
             FROM memories_episodic
             {base_where}
             ORDER BY created_at DESC
@@ -488,6 +511,112 @@ class MemoryPruningTask(BaseEvolutionTask):
         if len(rows) < 2:
             return {}
         return find_duplicate_leaders(rows)
+
+    # ------------------------------------------------------------------ #
+    # 专家保留策略（G3：MemoryPolicy.retention_days 的消费点）
+    # ------------------------------------------------------------------ #
+
+    def _load_agent_retention_days(self) -> Dict[str, Optional[int]]:
+        """``agent_id`` → 保留天数；``None`` = 永久。
+
+        读取 ``agents.memory_policy`` 并解析为 :class:`MemoryPolicy`。任何
+        解析/读取失败都回退到空映射（全部交给默认硬规则），坏配置不阻断修剪。
+        """
+        try:
+            rows = (
+                self.db.get_connection()
+                .execute("SELECT id, memory_policy FROM agents")
+                .fetchall()
+            )
+        except Exception:  # noqa: BLE001 — 策略读取失败按“无策略”处理
+            logger.warning("读取专家记忆策略失败，修剪回退默认规则", exc_info=True)
+            return {}
+        result: Dict[str, Optional[int]] = {}
+        for row in rows:
+            try:
+                policy = parse_memory_policy(row["memory_policy"])
+            except Exception:  # noqa: BLE001 — 单条坏策略不影响其他 agent
+                logger.debug("解析记忆策略失败 agent=%s", row["id"], exc_info=True)
+                continue
+            result[row["id"]] = policy.retention_days
+        return result
+
+    def _partition_by_retention(
+        self,
+        rows: List[Dict],
+        retention_days_by_agent: Dict[str, Optional[int]],
+        now_ts: int,
+    ) -> Tuple[set, List[Dict]]:
+        """按专家保留策略把待评估行拆成（未到期受保护, 已到期待失效）。
+
+        只处理带 ``agent_id`` 且该专家显式配置了策略的行；未配置策略或
+        ``agent_id`` 为空的行不在拆分范围内，交给默认硬规则。
+        """
+        protected: set = set()
+        expired: List[Dict] = []
+        for row in rows:
+            agent_id = row.get("agent_id")
+            if not agent_id or agent_id not in retention_days_by_agent:
+                continue
+            days = retention_days_by_agent[agent_id]
+            if days is None:
+                # None = 永久保留
+                protected.add(row["id"])
+                continue
+            cutoff = now_ts - int(days) * 24 * 3600 * 1000
+            if int(row.get("created_at") or 0) < cutoff:
+                expired.append(row)
+            else:
+                protected.add(row["id"])
+        return protected, expired
+
+    def _prune_by_agent_retention(self, rows: List[Dict], now_ts: int) -> int:
+        """对超出专家保留天数的记忆做软失效（先失效，硬删留待后续周期）。
+
+        与质量合并同口径：``invalid_at`` + ``is_valid=0`` + 清向量，可恢复
+        可审计。硬删除推迟是为了不打断 ``memory_consolidation`` 的 supersedes
+        链 —— 被删行可能仍需可查。
+        """
+        if not rows:
+            return 0
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        invalidated = 0
+        for row in rows:
+            memory_id = row.get("id")
+            cursor.execute(
+                """
+                UPDATE memories_episodic
+                SET invalid_at = ?, is_valid = 0
+                WHERE id = ? AND is_valid = 1 AND invalid_at IS NULL
+                """,
+                (now_ts, memory_id),
+            )
+            if cursor.rowcount <= 0:
+                # 已被前面的硬规则删除
+                continue
+            try:
+                cursor.execute(
+                    "DELETE FROM memories_vec WHERE memory_id = ?", (memory_id,)
+                )
+            except Exception:  # noqa: BLE001 — 向量清理失败不阻断软失效
+                logger.warning(
+                    "向量索引删除失败 (memory_id=%s)", memory_id, exc_info=True
+                )
+            invalidated += 1
+            _write_evolution_log(
+                self.db,
+                memory_type="episodic",
+                memory_id=memory_id,
+                operation="prune",
+                before_content=str(row.get("content") or "")[:500],
+                after_content="(invalidated)",
+                reason="memory_pruning:retention",
+            )
+        if invalidated:
+            conn.commit()
+            logger.info("专家保留策略到期软失效: %d 条", invalidated)
+        return invalidated
 
     # ------------------------------------------------------------------ #
     # 质量合并
@@ -624,6 +753,16 @@ class MemoryPruningTask(BaseEvolutionTask):
         protected_ids = {lid for lid, n in group_sizes.items() if n > 1}
         if protected_ids:
             logger.info(f"近重复分组: {len(protected_ids)} 组组长受保护")
+
+        # G3：专家保留策略 —— 未到期的记忆纳入保护集（默认硬规则跳过），
+        # 已到期的在默认规则之后做软失效。
+        retention_days_by_agent = self._load_agent_retention_days()
+        retention_protected, retention_expired = self._partition_by_retention(
+            prunable_rows, retention_days_by_agent, now_ts
+        )
+        if retention_protected:
+            protected_ids |= retention_protected
+            logger.info(f"专家保留策略保护 {len(retention_protected)} 条未到期记忆")
         # 受保护的组长不参与后面的清理
         protect_sql = ""
         protect_params: List = []
@@ -723,6 +862,10 @@ class MemoryPruningTask(BaseEvolutionTask):
 
         conn.commit()
 
+        # 5.5 专家保留策略到期软失效（先失效，硬删留待后续周期）
+        retention_deleted = self._prune_by_agent_retention(retention_expired, now_ts)
+        total_deleted += retention_deleted
+
         # 6. 质量合并 —— 删掉"低质 + 陈旧 + 有更优副本"的冗余记忆。
         #    放在最后：前面的规则已经清掉的行不必再评一次分。
         quality_deleted = self._prune_low_quality(prunable_rows, leaders, now_ts)
@@ -741,14 +884,23 @@ class MemoryPruningTask(BaseEvolutionTask):
             description=(
                 f"记忆修剪完成，删除了 {total_deleted} 条记忆，"
                 f"当前记忆数: {initial_count - total_deleted}，"
-                f"清理孤儿向量: {orphan_vectors} 条"
+                f"清理孤儿向量: {orphan_vectors} 条，"
+                f"专家保留策略软失效: {retention_deleted} 条"
             ),
             status="success",
+            trigger_condition=format_trigger_condition(
+                threshold_days=30,
+                max_memories=self.max_memories,
+                retention_agents=len(retention_days_by_agent),
+            ),
+            tokens_used=0,
             duration_ms=elapsed_ms(_started),
             metrics={
                 "memories_deleted": total_deleted,
                 "memories_remaining": initial_count - total_deleted,
                 "orphan_vectors_cleaned": orphan_vectors,
+                "retention_invalidated": retention_deleted,
+                "llm_calls": 0,
             },
         )
 
@@ -783,6 +935,7 @@ class PreferenceLearningTask(BaseEvolutionTask):
         """
         logger.info("开始执行偏好学习任务...")
         _started = time.monotonic()
+        tracker = LlmUsageTracker()
 
         conn = self.db.get_connection()
         cursor = conn.cursor()
@@ -815,7 +968,7 @@ class PreferenceLearningTask(BaseEvolutionTask):
         if llm is not None:
             recent_messages = self._fetch_recent_user_messages(cursor)
             llm_preferences = await self._analyze_preferences_with_llm(
-                llm, recent_messages
+                llm, recent_messages, tracker
             )
             if llm_preferences:
                 logger.info(f"LLM 偏好抽取命中 {len(llm_preferences)} 个维度")
@@ -844,10 +997,33 @@ class PreferenceLearningTask(BaseEvolutionTask):
         # 生成一条无信息量的"用户偏好总结"（语义记忆噪音）。
         if not feedback_messages and not llm_preferences:
             logger.info("没有发现新的反馈（关键词与 LLM 采样均无信号），跳过")
+            record_evolution_log(
+                self.db,
+                evolution_type="preference_learning",
+                description="跳过: 关键词与 LLM 采样均无偏好信号",
+                status=STATUS_SKIPPED,
+                trigger_condition=format_trigger_condition(evidence=0),
+                tokens_used=tracker.tokens_used,
+                duration_ms=elapsed_ms(_started),
+                metrics={"preferences_learned": 0, **tracker.metrics()},
+            )
             return 0
 
         if not preferences:
             logger.info("无法分析出明确偏好")
+            record_evolution_log(
+                self.db,
+                evolution_type="preference_learning",
+                description="跳过: 未解析出明确偏好维度",
+                status=STATUS_SKIPPED,
+                trigger_condition=format_trigger_condition(
+                    feedback_messages=len(feedback_messages),
+                    llm_dimensions=len(llm_preferences),
+                ),
+                tokens_used=tracker.tokens_used,
+                duration_ms=elapsed_ms(_started),
+                metrics={"preferences_learned": 0, **tracker.metrics()},
+            )
             return 0
 
         # 3. 保存到语义记忆
@@ -929,10 +1105,16 @@ class PreferenceLearningTask(BaseEvolutionTask):
             ),
             status="success",
             after_state=profile_text,
+            trigger_condition=format_trigger_condition(
+                feedback_messages=len(feedback_messages),
+                llm_available=llm_available,
+            ),
+            tokens_used=tracker.tokens_used,
             duration_ms=elapsed_ms(_started),
             metrics={
                 "preferences_learned": len(preferences),
                 "llm_available": llm_available,
+                **tracker.metrics(),
             },
         )
 
@@ -1015,7 +1197,7 @@ class PreferenceLearningTask(BaseEvolutionTask):
         return cursor.fetchall()
 
     async def _analyze_preferences_with_llm(
-        self, llm, recent_messages: List[dict]
+        self, llm, recent_messages: List[dict], tracker=None
     ) -> Dict[str, str]:
         """LLM 抽取稳定偏好（只输出有明确证据的维度，宽容解析）
 
@@ -1061,6 +1243,8 @@ class PreferenceLearningTask(BaseEvolutionTask):
                 response_msg = await llm.chat(
                     messages=[Message(role="user", content=prompt)]
                 )
+                if tracker is not None:
+                    tracker.record(response_msg)
                 content = (
                     response_msg.content
                     if hasattr(response_msg, "content")
@@ -1070,6 +1254,8 @@ class PreferenceLearningTask(BaseEvolutionTask):
                 response = await llm.chat(
                     messages=[{"role": "user", "content": prompt}]
                 )
+                if tracker is not None:
+                    tracker.record(response)
                 content = (
                     response if isinstance(response, str) else response.get("content", "")
                 )
@@ -1230,8 +1416,12 @@ class ImportanceReevaluationTask(BaseEvolutionTask):
             evolution_type="importance_reevaluation",
             description=f"重要性重评估完成，调整了 {total_adjusted} 条记忆",
             status="success",
+            trigger_condition=format_trigger_condition(
+                demote_after_days=7, promote_after_days=30
+            ),
+            tokens_used=0,
             duration_ms=elapsed_ms(_started),
-            metrics={"memories_adjusted": total_adjusted},
+            metrics={"memories_adjusted": total_adjusted, "llm_calls": 0},
         )
 
         return total_adjusted
@@ -1260,6 +1450,7 @@ class MemoryConsolidationTask(BaseEvolutionTask):
     async def run_async(self):
         """执行记忆整合"""
         logger.info("开始执行记忆整合任务（做梦）...")
+        _started = time.monotonic()
 
         conn = self.db.get_connection()
         cursor = conn.cursor()
@@ -1352,6 +1543,31 @@ class MemoryConsolidationTask(BaseEvolutionTask):
         conn.commit()
         logger.info(f"记忆整合完成，共处理 {total_consolidated} 条记忆")
 
+        # 记录进化日志（纯规则路径，tokens_used=0）。此前本任务不写任务级
+        # evolution_log，补跑器永远看不到"已完成"而反复补跑；补上后同时
+        # 让晋升/衰减阈值随日志留存，便于调参后回溯。
+        record_evolution_log(
+            self.db,
+            evolution_type="memory_consolidation",
+            description=(
+                f"记忆整合完成，晋升 {promoted} 条、衰减 {decayed} 条，"
+                f"共处理 {total_consolidated} 条"
+            ),
+            status="success",
+            trigger_condition=format_trigger_condition(
+                promotion_threshold=self.promotion_threshold,
+                decay_days=self.decay_days,
+            ),
+            tokens_used=0,
+            duration_ms=elapsed_ms(_started),
+            metrics={
+                "promoted": promoted,
+                "decayed": decayed,
+                "total": total_consolidated,
+                "llm_calls": 0,
+            },
+        )
+
         return {
             "promoted": promoted,
             "decayed": decayed,
@@ -1394,6 +1610,17 @@ class SkillConsolidationTask(BaseEvolutionTask):
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("巡检模块导入失败，跳过: %s", exc)
+            record_evolution_log(
+                self.db,
+                evolution_type="skill_consolidation",
+                description=f"失败: 巡检模块导入失败 ({exc})",
+                status=STATUS_FAILED,
+                error_message=str(exc),
+                trigger_condition=format_trigger_condition(reason="import_failed"),
+                tokens_used=0,
+                duration_ms=elapsed_ms(_started),
+                metrics={"llm_calls": 0},
+            )
             return 0
 
         service = get_consolidation_service()
@@ -1404,14 +1631,26 @@ class SkillConsolidationTask(BaseEvolutionTask):
                 evolution_type="skill_consolidation",
                 description="跳过: LLM provider 未装配",
                 status=STATUS_SKIPPED_NO_LLM,
+                trigger_condition=format_trigger_condition(llm_available=False),
+                tokens_used=0,
                 duration_ms=elapsed_ms(_started),
-                metrics={"llm_available": False},
+                metrics={"llm_available": False, "llm_calls": 0},
             )
             return 0
 
         skills = collect_active_skills()
         if not skills:
             logger.info("无 active 技能，巡检跳过")
+            record_evolution_log(
+                self.db,
+                evolution_type="skill_consolidation",
+                description="跳过: 无 active 技能",
+                status=STATUS_SKIPPED,
+                trigger_condition=format_trigger_condition(active_skills=0),
+                tokens_used=0,
+                duration_ms=elapsed_ms(_started),
+                metrics={"skills_scanned": 0, "llm_calls": 0},
+            )
             return 0
 
         pinned = self._pinned_names()
@@ -1460,11 +1699,16 @@ class SkillConsolidationTask(BaseEvolutionTask):
             evolution_type="skill_consolidation",
             description=f"技能巡检完成: {len(skills)} 个技能, {recorded} 条建议",
             status="success",
+            trigger_condition=format_trigger_condition(active_skills=len(skills)),
+            # LLM 调用封装在 consolidator service 内，usage 无法回传 ——
+            # 不臆造 token 数（写 None），用标记说明"有调用但用量不可得"。
+            tokens_used=None,
             duration_ms=elapsed_ms(_started),
             metrics={
                 "skills_scanned": len(skills),
                 "suggestions_recorded": recorded,
                 "drafts_created": drafts_created,
+                "token_usage_unavailable": True,
             },
         )
         logger.info(f"技能巡检完成: {recorded} 条建议, {drafts_created} 个草稿")
@@ -1766,7 +2010,9 @@ class MemoryReflectionTask(BaseEvolutionTask):
 
     # ---- LLM 路：MERGE / INVALIDATE ----------------------------------------
 
-    async def _run_llm_ops(self, groups: Dict[tuple, List[dict]]) -> Dict[str, int]:
+    async def _run_llm_ops(
+        self, groups: Dict[tuple, List[dict]], tracker=None
+    ) -> Dict[str, int]:
         stats = {"merged": 0, "invalidated": 0}
         llm = self._resolve_llm()
         if llm is None:
@@ -1795,7 +2041,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 "规则：只在列表内部操作，编号必须真实存在；主题不同不要强行合并；"
                 "没有值得整理的就输出 []。只输出 JSON，无其他文字。\n\n" + "\n".join(lines)
             )
-            content = await self._chat(llm, prompt)
+            content = await self._chat(llm, prompt, tracker)
             for op_obj in self._parse_ops(content):
                 self._apply_llm_op(op_obj, sample, (scope, project_key), stats)
             done += 1
@@ -1914,12 +2160,14 @@ class MemoryReflectionTask(BaseEvolutionTask):
 
     # ---- LLM 客户端 / 调用（与 PreferenceLearningTask 同模式） ----------------
 
-    async def _chat(self, llm, prompt: str) -> str:
+    async def _chat(self, llm, prompt: str, tracker=None) -> str:
         try:
             try:
                 from backend.domain.message import Message
 
                 response_msg = await llm.chat(messages=[Message(role="user", content=prompt)])
+                if tracker is not None:
+                    tracker.record(response_msg)
                 return (
                     response_msg.content
                     if hasattr(response_msg, "content")
@@ -1927,6 +2175,8 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 )
             except (ImportError, TypeError, AttributeError):
                 response = await llm.chat(messages=[{"role": "user", "content": prompt}])
+                if tracker is not None:
+                    tracker.record(response)
                 return response if isinstance(response, str) else str(response.get("content", ""))
         except Exception as exc:  # noqa: BLE001 — LLM 故障降级
             logger.warning(f"记忆反思 LLM 调用失败，本轮跳过模型整理: {exc}")
@@ -1956,6 +2206,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
     async def run_async(self) -> Dict[str, int]:
         logger.info("开始执行记忆反思任务...")
         _started = time.monotonic()
+        tracker = LlmUsageTracker()
         stats = {"scanned": 0, "deduped": 0, "merged": 0, "invalidated": 0}
         try:
             self._check_cancelled()
@@ -1966,6 +2217,8 @@ class MemoryReflectionTask(BaseEvolutionTask):
                     evolution_type="memory_reflection",
                     description="跳过: 无 memory_manager",
                     status="skipped",
+                    trigger_condition=format_trigger_condition(reason="no_memory_manager"),
+                    tokens_used=0,
                     duration_ms=elapsed_ms(_started),
                     metrics=stats,
                 )
@@ -1997,7 +2250,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
                     key: [r for r in v if r["id"] not in deduped_ids]
                     for key, v in groups.items()
                 }
-            llm_stats = await self._run_llm_ops(groups)
+            llm_stats = await self._run_llm_ops(groups, tracker)
             self._check_cancelled()
             self._report_progress("finalize", "写入结果")
             stats["merged"] = llm_stats["merged"]
@@ -2017,8 +2270,13 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 evolution_type="memory_reflection",
                 description=description,
                 status="success",
+                trigger_condition=format_trigger_condition(
+                    scan_mode=self.config.get("scan_mode", "both"),
+                    llm_available=stats["llm_available"],
+                ),
+                tokens_used=tracker.tokens_used,
                 duration_ms=elapsed_ms(_started),
-                metrics=stats,
+                metrics={**stats, **tracker.metrics()},
             )
             logger.info(description)
         except EvolutionTaskCancelled:
@@ -2032,8 +2290,10 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 description=f"记忆反思失败: {exc}",
                 status="failed",
                 error_message=str(exc),
+                trigger_condition=format_trigger_condition(scan_mode=self.config.get("scan_mode", "both")),
+                tokens_used=tracker.tokens_used,
                 duration_ms=elapsed_ms(_started),
-                metrics=stats,
+                metrics={**stats, **tracker.metrics()},
             )
         return stats
 

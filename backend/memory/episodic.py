@@ -179,6 +179,7 @@ class EpisodicMemory:
         agent_id: Optional[str] = None,
         summary: Optional[str] = None,
         title: Optional[str] = None,
+        source: Optional[str] = None,
     ) -> str:
         """
         保存情景记忆
@@ -195,6 +196,7 @@ class EpisodicMemory:
             agent_id: M3 专家维度。None（默认）= 共享层，所有专家可见；
                 非空 = 该专家私有（读取过滤为「私有 ∪ 共享」）
             summary: 预生成的摘要；None 时从 content 自动生成
+            source: 写入来源标记（如 ``evolution``）；None 时沿用列默认 ``auto``
 
         Returns:
             生成的记忆 ID
@@ -228,10 +230,10 @@ class EpisodicMemory:
         cursor.execute(
             """
             INSERT INTO memories_episodic
-            (id, content, title, summary, session_id, memory_type, importance, tags,
-             created_at, is_valid, scope, project_key, supersedes_id,
+            (id, content, title, summary, session_id, memory_type, importance,
+             source, tags, created_at, is_valid, scope, project_key, supersedes_id,
              source_turn_id, source_message_id, memory_category, agent_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'auto'), ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 memory_id,
@@ -241,6 +243,7 @@ class EpisodicMemory:
                 session_id,
                 memory_type,
                 importance,
+                source,
                 tags,
                 now,
                 scope,
