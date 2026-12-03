@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from backend.domain.autonomous_goals import (
+    BlockReason,
     Checkpoint,
     ExecutionBudget,
     Goal,
@@ -171,6 +172,9 @@ class GoalOut(BaseModel):
     completion_percentage: float
     degradation_level: str
     last_error: Optional[str] = None
+    block_reason: Optional[Dict[str, str]] = Field(
+        default=None, description="被阻塞时的原因码与描述"
+    )
     trigger_mode: str = Field(default="immediate", description="触发模式")
     execution_conditions: List[Dict[str, Any]] = Field(
         default_factory=list, description="执行条件列表"
@@ -195,6 +199,7 @@ class GoalOut(BaseModel):
             completion_percentage=goal.completion_percentage,
             degradation_level=goal.degradation_level.value,
             last_error=goal.last_error,
+            block_reason=goal.block_reason,
             trigger_mode=goal.trigger_mode.value,
             execution_conditions=[c.to_dict() for c in goal.execution_conditions],
         )
@@ -232,6 +237,13 @@ class GenerateCheckpointsOut(BaseModel):
     goal_id: str
     generated_count: int
     checkpoints: List[CheckpointOut]
+
+
+class BlockGoalIn(BaseModel):
+    """阻塞目标请求"""
+
+    code: str = Field(min_length=1, max_length=50, description="原因码: no-progress | round-limit | dependency-missing | user-request")
+    detail: str = Field(default="", max_length=500, description="人类可读描述")
 
 
 class ContinuationStatusOut(BaseModel):
@@ -473,6 +485,29 @@ async def cancel_goal(goal_id: str) -> GoalOut:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/{goal_id}/block", response_model=GoalOut)
+async def block_goal(goal_id: str, payload: BlockGoalIn) -> GoalOut:
+    """阻塞目标执行（附原因码，不自动续轮）"""
+    service = _get_goal_service()
+    try:
+        reason = BlockReason(code=payload.code, detail=payload.detail)
+        goal = await service.block_execution(goal_id, reason)
+        return GoalOut.from_goal(goal)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{goal_id}/resume", response_model=GoalOut)
+async def resume_goal(goal_id: str) -> GoalOut:
+    """恢复被阻塞/解除/暂停的目标到 PENDING"""
+    service = _get_goal_service()
+    try:
+        goal = await service.resume_execution(goal_id)
+        return GoalOut.from_goal(goal)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # ─── 续跑控制端点（TEC M1）────────────────────────────────────────────
 
 
@@ -528,11 +563,13 @@ async def continue_goal(goal_id: str) -> ContinuationStatusOut:
 
 @router.post("/{goal_id}/disarm", response_model=ContinuationStatusOut)
 async def disarm_goal(goal_id: str) -> ContinuationStatusOut:
-    """撤销会话续跑授权（保留 durable 相位记录用于展示）。"""
+    """撤销会话续跑授权 + 设置目标状态为 DISARMED（不自动执行）。"""
     goal = await _resolve_continuation_goal(goal_id)
     from backend.services.goal_continuation_driver import get_continuation_driver
 
     get_continuation_driver().disarm(goal.session_id)
+    service = _get_goal_service()
+    await service.disarm_execution(goal_id)
     return _continuation_status_out(goal_id, goal.session_id)
 
 

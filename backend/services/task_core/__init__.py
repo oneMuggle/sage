@@ -64,6 +64,7 @@ class TaskKind(str, Enum):
     REMINDER = "reminder"
     HEALTH_CHECK = "health_check"
     SCHEDULED = "scheduled"
+    OFF_PEAK = "off_peak"
 
     def __str__(self) -> str:
         """固定为枚举值（与 TaskState 一致，见其 __str__ 说明）。"""

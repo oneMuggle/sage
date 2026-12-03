@@ -40,6 +40,7 @@ from backend.application.services.chat_service import ChatService
 from backend.application.services.session_service import SessionService
 from backend.chat.executors import resolve_attachments
 from backend.chat.specialist_binding import resolve_bound_specialist
+from backend.services.job_registry import get_job_registry
 from backend.tools.context import (
     ToolExecutionContext,
     reset_tool_context,
@@ -165,6 +166,41 @@ async def chat(
         )
     )
     try:
+        # TEC M5: 用户回合开始 → 重置该会话的自动唤醒预算（wake 风暴保护），
+        # 并把预算耗尽时暂存的唤醒通知并入本轮上下文（不丢通知）。
+        wake_notes_taken: List[str] = []
+
+        def _restore_wake_notes() -> None:
+            """本轮失败 → 通知放回暂存区，等下一轮交互或下一条 wake 再送。"""
+            if not wake_notes_taken:
+                return
+            try:
+                _sched = getattr(request.app.state, "wake_scheduler", None)
+                if _sched is not None:
+                    _sched.restore_deferred_notes(req.session_id, wake_notes_taken)
+            except Exception as wake_err:  # noqa: BLE001 — fail-open
+                logger.debug("唤醒通知放回暂存区失败: %s", wake_err)
+
+        try:
+            _wake_scheduler = getattr(request.app.state, "wake_scheduler", None)
+            if _wake_scheduler is not None:
+                _wake_scheduler.reset_wake_budget(req.session_id)
+                wake_notes_taken = _wake_scheduler.take_deferred_notes(req.session_id)
+                if wake_notes_taken:
+                    _wake_block = Message(
+                        role=Role.SYSTEM,
+                        content=(
+                            "[待送达的自动唤醒通知]\n"
+                            + "\n".join(wake_notes_taken)
+                        ),
+                    )
+                    extra_system_messages = (
+                        [_wake_block]
+                        if extra_system_messages is None
+                        else extra_system_messages + [_wake_block]
+                    )
+        except Exception as wake_err:  # noqa: BLE001 — fail-open
+            logger.debug("唤醒预算重置失败: %s", wake_err)
         try:
             msgs = await svc.run_turn(
                 req.session_id,
@@ -172,6 +208,7 @@ async def chat(
                 extra_system_messages=extra_system_messages,
             )
         except LLMError as exc:
+            _restore_wake_notes()
             logger.warning(
                 f"[HEX REQ {request_id}] /chat LLM error: type={exc.type.value}, "
                 f"message={exc.message}"
@@ -186,6 +223,7 @@ async def chat(
                 },
             ) from exc
         except Exception:
+            _restore_wake_notes()
             logger.exception(f"[HEX REQ {request_id}] /chat unexpected error")
             raise HTTPException(
                 status_code=500,
@@ -613,6 +651,8 @@ async def delete_session(
     ok = await svc.delete_session(session_id)
     if not ok:
         raise HTTPException(status_code=404, detail="会话不存在")
+    # M2.4 owner 生命周期绑定：会话没了，其名下在飞后台作业一并中止。
+    get_job_registry().on_owner_disposed(session_id)
     return {"status": "ok"}
 
 

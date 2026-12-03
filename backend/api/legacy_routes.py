@@ -581,6 +581,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
         # todo_write 写入时推送，重启/重开会话后任务板为空。get() 命中
         # session_todos 持久层（缓存 miss 回填），恢复上次任务清单。
         await sink.push_persisted_todo()
+        # TEC M5: 本轮并入上下文的"待送达唤醒通知"（预算耗尽时暂存的）。
+        # 前置声明 —— 失败路径（finally）要把它放回暂存区，不能因未赋值而崩。
+        wake_notes_taken: List[str] = []
         try:
             # P0-4 (2026-08-20): 终态变量前置到 try 顶部 —— finally 无条件读取
             # 它们，若留在数百行之后声明，早期异常（如 resolve_attachments 抛错、
@@ -617,6 +620,13 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 get_continuation_driver().notify_user_run_started(data.session_id)
             except Exception as cont_err:  # noqa: BLE001 — fail-open
                 logger.debug("续跑让路通知失败: %s", cont_err)
+            # TEC M5: 用户回合开始 → 重置该会话的自动唤醒预算（wake 风暴保护）。
+            try:
+                _wake_scheduler = getattr(request.app.state, "wake_scheduler", None)
+                if _wake_scheduler is not None:
+                    _wake_scheduler.reset_wake_budget(data.session_id)
+            except Exception as wake_err:  # noqa: BLE001 — fail-open
+                logger.debug("唤醒预算重置失败: %s", wake_err)
             # 2026-11-19 实时排序：running 落库后推送 run_started，前端据此把
             # 会话即时置顶（SQL 已按 run_status 排序，此前运行期间无刷新信号，
             # 侧栏要等流结束 loadSessions 才重排）。伪会话（无 sessions 行）
@@ -1547,6 +1557,21 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # build_request_messages(trailing_system=...) 注入到历史之后的
             # 尾部独立 system 消息,让"稳定 system + 追加式历史"保持缓存前缀。
             dynamic_context_parts: List[str] = []
+            # TEC M5: 预算耗尽时暂存的唤醒通知 —— 并入本轮尾部上下文，
+            # 避免通知永久滞留（此后既没有新 wake、用户也不再交互）。
+            # 该块无 source marker，不受 apply_context_budget 截断。
+            try:
+                _wake_scheduler = getattr(request.app.state, "wake_scheduler", None)
+                if _wake_scheduler is not None:
+                    wake_notes_taken = _wake_scheduler.take_deferred_notes(
+                        data.session_id
+                    )
+                    if wake_notes_taken:
+                        dynamic_context_parts.append(
+                            "[待送达的自动唤醒通知]\n" + "\n".join(wake_notes_taken)
+                        )
+            except Exception as wake_err:  # noqa: BLE001 — fail-open
+                logger.debug("唤醒通知并入失败: %s", wake_err)
             # 专家技能允许集（M1，spec §5.1）：从 agent.profile 解析一次，
             # L5 技能清单 + R38 自动激活共用。None = 不受限（主助手）。
             # 首次调用 _get_skill_adapter 会同步扫盘，用 to_thread 包裹。
@@ -3198,6 +3223,17 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     _terminal_error = (
                         str(_exc_info[1]) if _exc_info and _exc_info[0] else "运行失败"
                     )
+            # TEC M5: 本轮失败 → 把已取出但未送达的唤醒通知放回暂存区，
+            # 等下一轮交互或下一条 wake 再送（不丢通知）。
+            if _terminal_status == "failed" and wake_notes_taken:
+                try:
+                    _wake_scheduler = getattr(request.app.state, "wake_scheduler", None)
+                    if _wake_scheduler is not None:
+                        _wake_scheduler.restore_deferred_notes(
+                            data.session_id, wake_notes_taken
+                        )
+                except Exception as wake_err:  # noqa: BLE001 — fail-open
+                    logger.debug("唤醒通知放回暂存区失败: %s", wake_err)
             try:
                 await to_thread(
                     SessionRepository().update_run_status,

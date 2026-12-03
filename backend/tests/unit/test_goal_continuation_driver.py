@@ -24,6 +24,7 @@ from unittest.mock import patch
 import pytest
 
 from backend.data import session_repo as session_repo_module
+from backend.domain.autonomous_goals import GoalStatus
 from backend.domain.session_target import (
     BLOCKED_AFTER_CONSECUTIVE_ROUNDS,
     PHASE_ACTIVE,
@@ -176,6 +177,15 @@ class FakeGoalService:
         return "continued"
 
 
+def _always_runnable_status(goal_id: str) -> GoalStatus:
+    """默认状态解析器替身：目标一律视为可执行（RUNNING）。
+
+    真实驱动读 DB 的目标状态；测试里目标并不落库，故显式注入这个替身，
+    避免"目标不存在 → 不可执行"的判定把续跑提前掐断。
+    """
+    return GoalStatus.RUNNING
+
+
 def _driver_with(repo: FakeTargetRepo, outcomes: Sequence[str]) -> GoalContinuationDriver:
     """构造测试用驱动：注入假仓库 + 可控 outcome 的 GoalService 工厂。"""
     service = FakeGoalService(outcomes)
@@ -185,6 +195,7 @@ def _driver_with(repo: FakeTargetRepo, outcomes: Sequence[str]) -> GoalContinuat
         lease_seconds=120,
         poll_seconds=0.0,  # 测试不要等
         heartbeat_interval=3600.0,  # 测试不要触发心跳
+        goal_status_resolver=_always_runnable_status,
     ), service
 
 
@@ -195,7 +206,9 @@ def _driver_with(repo: FakeTargetRepo, outcomes: Sequence[str]) -> GoalContinuat
 class TestArmDisarmAndQueries:
     async def test_arm_creates_target_and_marks_armed(self):
         repo = FakeTargetRepo()
-        driver = GoalContinuationDriver(target_repo=repo)
+        driver = GoalContinuationDriver(
+            target_repo=repo, goal_status_resolver=_always_runnable_status
+        )
         try:
             target = driver.arm("sess-1", "goal-1")
             assert target.session_id == "sess-1"
@@ -208,7 +221,9 @@ class TestArmDisarmAndQueries:
 
     async def test_disarm_clears_armed_but_keeps_durable(self):
         repo = FakeTargetRepo()
-        driver = GoalContinuationDriver(target_repo=repo)
+        driver = GoalContinuationDriver(
+            target_repo=repo, goal_status_resolver=_always_runnable_status
+        )
         try:
             driver.arm("sess-1", "goal-1")
             driver.disarm("sess-1")
@@ -219,7 +234,9 @@ class TestArmDisarmAndQueries:
 
     async def test_reset_clears_everything(self):
         repo = FakeTargetRepo()
-        driver = GoalContinuationDriver(target_repo=repo)
+        driver = GoalContinuationDriver(
+            target_repo=repo, goal_status_resolver=_always_runnable_status
+        )
         driver.arm("sess-1", "goal-1")
         driver.notify_user_run_started("sess-1")
         driver.reset()
@@ -406,6 +423,7 @@ class TestRoundFailure:
             goal_service_factory=lambda: ExplodingService(),
             poll_seconds=0.0,
             heartbeat_interval=3600.0,
+            goal_status_resolver=_always_runnable_status,
         )
         try:
             driver.arm("sess-1", "goal-1")
@@ -426,7 +444,9 @@ class TestRoundFailure:
 class TestContinuationStatus:
     async def test_status_reports_target_and_armed(self):
         repo = FakeTargetRepo()
-        driver = GoalContinuationDriver(target_repo=repo)
+        driver = GoalContinuationDriver(
+            target_repo=repo, goal_status_resolver=_always_runnable_status
+        )
         try:
             driver.arm("sess-1", "goal-1")
             status = driver.continuation_status("sess-1")
@@ -440,7 +460,9 @@ class TestContinuationStatus:
 
     async def test_status_returns_none_target_for_unknown_session(self):
         repo = FakeTargetRepo()
-        driver = GoalContinuationDriver(target_repo=repo)
+        driver = GoalContinuationDriver(
+            target_repo=repo, goal_status_resolver=_always_runnable_status
+        )
         try:
             status = driver.continuation_status("sess-unknown")
             assert status["armed"] is False
@@ -490,7 +512,9 @@ class TestRecordBlockedRound:
     def _setup(self):
         repo = FakeTargetRepo()
         repo.upsert("sess-1", "goal-1")
-        driver = GoalContinuationDriver(target_repo=repo)
+        driver = GoalContinuationDriver(
+            target_repo=repo, goal_status_resolver=_always_runnable_status
+        )
         driver.arm("sess-1", "goal-1")
         return repo, driver
 

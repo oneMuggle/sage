@@ -56,9 +56,15 @@ class AutonomousGoalScheduler:
         逻辑：
         - IMMEDIATE 模式：检查时间窗口（现有行为）
         - CONDITIONAL 模式：评估 execution_conditions（AND 语义）
+        - Off-Peak：dispatch 满足 idle level 的闲时任务
 
         返回：本次启动的目标数量
         """
+        started_count = 0
+
+        # Off-Peak 闲时任务 dispatch（在 goal 扫描之前，优先级较低）
+        started_count += await self._dispatch_off_peak_tasks()
+
         # 获取所有 pending 状态的目标
         pending_goals = await self.goal_service.list_goals(
             status=GoalStatus.PENDING, limit=100
@@ -106,6 +112,19 @@ class AutonomousGoalScheduler:
             logger.info(f"Auto-started {started_count} autonomous goal(s)")
 
         return started_count
+
+    async def _dispatch_off_peak_tasks(self) -> int:
+        """Dispatch 满足 idle level 的 Off-Peak 闲时任务。"""
+        try:
+            from backend.services.off_peak_service import get_off_peak_service
+
+            service = get_off_peak_service()
+            idle_level = self.idle_detector.get_idle_level()
+            claimed = await service.dispatch_due_tasks(idle_level=idle_level)
+            return len(claimed)
+        except Exception as exc:
+            logger.debug("Off-peak dispatch skipped: %s", exc)
+            return 0
 
     def register_to_scheduler(self, scheduler_service, cron_expr: str = "*/5 * * * *") -> None:
         """

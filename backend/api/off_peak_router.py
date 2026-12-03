@@ -1,0 +1,147 @@
+"""Off-Peak 闲时任务 REST API。
+
+端点:
+- POST   /off-peak/            — 创建闲时任务
+- GET    /off-peak/            — 列出任务（按 session 过滤）
+- GET    /off-peak/{task_id}   — 获取任务详情
+- POST   /off-peak/{task_id}/cancel — 取消任务
+- DELETE /off-peak/{task_id}   — 删除任务（仅终态）
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import List, Optional
+
+from fastapi import APIRouter, HTTPException, Query, status
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from backend.domain.execution_conditions import IdleLevel
+from backend.domain.off_peak import OffPeakStatus
+from backend.services.off_peak_service import get_off_peak_service
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/off-peak", tags=["off-peak"])
+
+
+class CreateOffPeakPayload(BaseModel):
+    """创建闲时任务请求。"""
+
+    session_id: str
+    title: str = Field(min_length=1, max_length=200)
+    prompt: str = Field(min_length=1)
+    idle_level_required: str = Field(default="deep")
+    resume_session: bool = False
+    max_retries: int = Field(default=3, ge=0, le=10)
+
+
+class OffPeakTaskResponse(BaseModel):
+    """闲时任务响应。"""
+
+    task_id: str
+    session_id: str
+    title: str
+    prompt: str
+    status: str
+    idle_level_required: str
+    created_at: str
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    error: Optional[str] = None
+    resume_session: bool
+    retry_count: int
+    max_retries: int
+
+
+@router.post("/", status_code=status.HTTP_201_CREATED)
+async def create_off_peak_task(
+    payload: CreateOffPeakPayload,
+) -> OffPeakTaskResponse:
+    """创建闲时任务。"""
+    service = get_off_peak_service()
+
+    try:
+        idle_level = IdleLevel(payload.idle_level_required)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid idle_level: {payload.idle_level_required}. "
+            f"Must be one of: none, short, deep",
+        )
+
+    task = service.create_task(
+        session_id=payload.session_id,
+        title=payload.title,
+        prompt=payload.prompt,
+        idle_level_required=idle_level,
+        resume_session=payload.resume_session,
+        max_retries=payload.max_retries,
+    )
+    return OffPeakTaskResponse(**task.to_dict())
+
+
+@router.get("/")
+async def list_off_peak_tasks(
+    session_id: str = Query(..., description="会话 ID"),
+    status_filter: Optional[str] = Query(
+        None, alias="status", description="状态过滤"
+    ),
+    limit: int = Query(50, ge=1, le=200),
+) -> List[OffPeakTaskResponse]:
+    """列出闲时任务。"""
+    service = get_off_peak_service()
+
+    status_enum = None
+    if status_filter:
+        try:
+            status_enum = OffPeakStatus(status_filter)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid status: {status_filter}",
+            )
+
+    tasks = service.list_tasks(
+        session_id=session_id,
+        status=status_enum,
+        limit=limit,
+    )
+    return [OffPeakTaskResponse(**t.to_dict()) for t in tasks]
+
+
+@router.get("/{task_id}")
+async def get_off_peak_task(task_id: str) -> OffPeakTaskResponse:
+    """获取任务详情。"""
+    service = get_off_peak_service()
+    task = service.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return OffPeakTaskResponse(**task.to_dict())
+
+
+@router.post("/{task_id}/cancel")
+async def cancel_off_peak_task(task_id: str) -> dict:
+    """取消任务（仅 QUEUED 状态）。"""
+    service = get_off_peak_service()
+    success = service.cancel_task(task_id)
+    if not success:
+        raise HTTPException(
+            status_code=409,
+            detail="Task is not in QUEUED state or does not exist",
+        )
+    return {"task_id": task_id, "status": "cancelled"}
+
+
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_off_peak_task(task_id: str) -> Response:
+    """删除任务（仅终态可删除）。"""
+    service = get_off_peak_service()
+    success = service.delete_task(task_id)
+    if not success:
+        raise HTTPException(
+            status_code=409,
+            detail="Task is not in terminal state or does not exist",
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
