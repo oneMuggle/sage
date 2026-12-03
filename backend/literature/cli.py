@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
+from .corpus import build_claim_audit, build_corpus_entries, read_scope_answer
 from .export import export_run
 from .gates import (
     SUPPORTED_REFERENCE_STYLES,
@@ -42,6 +43,7 @@ from .run_store import (
     load_claims,
     load_run,
     read_draft,
+    read_jsonl,
     record_evidence,
     record_papers,
     record_query,
@@ -189,6 +191,11 @@ def _build_parser() -> argparse.ArgumentParser:
     discover.add_argument("--entry-url", default="", help="库清单页 URL")
     discover.add_argument("--backend-id", default="", help="只探测这一个后端")
 
+    corpus = sub.add_parser(
+        "corpus-summary", help="输出语料与 claim 审计摘要（passport v2 累积区预览）"
+    )
+    corpus.add_argument("--run-dir", required=True, help="文献运行目录")
+
     return parser
 
 
@@ -268,6 +275,27 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911 — 每个子�
         result = verify_passport(Path(args.path))
         _print(result)
         return 0 if result["ok"] else 1
+
+    if args.command == "corpus-summary":
+        run_dir = Path(args.run_dir)
+        if not run_dir.is_dir():
+            raise ValueError(f"运行目录不存在: {run_dir}")
+        _print(
+            {
+                "ok": True,
+                "scope_answer": read_scope_answer(run_dir),
+                "corpus": build_corpus_entries(
+                    read_jsonl(run_dir / "papers.jsonl"),
+                    read_jsonl(run_dir / "query_log.jsonl"),
+                    inclusion_criterion=read_scope_answer(run_dir),
+                ),
+                "claim_audit": build_claim_audit(
+                    read_jsonl(run_dir / "claims.jsonl"),
+                    read_jsonl(run_dir / "evidence.jsonl"),
+                ),
+            }
+        )
+        return 0
 
     run = load_run(Path(args.run))
 
