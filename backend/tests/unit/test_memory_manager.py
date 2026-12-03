@@ -235,3 +235,116 @@ def test_classify_low_importance_short() -> None:
 def test_classify_default_episodic() -> None:
     mgr = MemoryManager.__new__(MemoryManager)
     assert mgr._classify_memory_type("x" * 300, 5) == "episodic"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# G4: contextvar 化 allowed_tiers
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_g4_contextvar_overrides_instance_default(manager: MemoryManager) -> None:
+    """contextvar 覆写优先于实例 allowed_tiers。"""
+    # 实例默认允许所有层
+    assert manager._tier_allowed("episodic") is True
+    assert manager._tier_allowed("semantic") is True
+
+    # 设置 contextvar 覆写
+    manager.set_allowed_tiers(["episodic"])
+    try:
+        assert manager._tier_allowed("episodic") is True
+        assert manager._tier_allowed("semantic") is False
+    finally:
+        # 清除 contextvar（设为 None 表示清除覆写）
+        manager.set_allowed_tiers(None)
+
+
+def test_g4_contextvar_isolation_across_async_tasks(
+    manager: MemoryManager,
+) -> None:
+    """不同 async 任务的 contextvar 互不影响。"""
+    import asyncio
+
+    results = []
+
+    async def task_a() -> None:
+        # 任务 A 收窄到 episodic
+        manager.set_allowed_tiers(["episodic"])
+        await asyncio.sleep(0.01)  # 模拟并发
+        results.append(("A", manager._tier_allowed("episodic"), manager._tier_allowed("semantic")))
+
+    async def task_b() -> None:
+        # 任务 B 不设置 contextvar，使用实例默认（允许所有）
+        await asyncio.sleep(0.005)
+        results.append(("B", manager._tier_allowed("episodic"), manager._tier_allowed("semantic")))
+
+    async def run() -> None:
+        await asyncio.gather(task_a(), task_b())
+
+    asyncio.run(run())
+
+    # 任务 A 受限，任务 B 不受限
+    results_dict = {r[0]: (r[1], r[2]) for r in results}
+    assert results_dict["A"] == (True, False)  # episodic allowed, semantic denied
+    assert results_dict["B"] == (True, True)  # both allowed (instance default)
+
+
+def test_g4_singleton_sharing_between_legacy_and_hex_paths(
+    tmp_db_path: str,
+) -> None:
+    """legacy agent 与 hex 路径共享同一 MemoryManager 单例。"""
+    from backend.memory.registry import get_memory_manager, reset_memory_manager
+
+    # 清理单例状态
+    reset_memory_manager()
+
+    try:
+        # hex 路径获取单例
+        hex_manager = get_memory_manager()
+
+        # legacy 路径也获取单例（实际代码中通过 get_memory_manager() 获取）
+        legacy_manager = get_memory_manager()
+
+        # 两者是同一实例
+        assert hex_manager is legacy_manager
+
+        # WorkingMemory 持久化（有 _db）
+        assert hex_manager.working._db is not None
+    finally:
+        reset_memory_manager()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# G6 + G7: 召回信任边界与响亮降级
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_g6_get_context_is_wrapped_with_untrusted_prefix(manager: MemoryManager) -> None:
+    """召回文本统一带不可信快照前缀。"""
+    from backend.memory.trust import UNTRUSTED_SNAPSHOT_PREFIX
+
+    manager.add_to_working("user", "hi")
+    ctx = manager.get_context(limit=5)
+    assert ctx.startswith(UNTRUSTED_SNAPSHOT_PREFIX)
+
+
+def test_g6_empty_context_has_no_prefix(manager: MemoryManager) -> None:
+    """无召回内容时不注入空前缀。"""
+    assert manager.get_context() == ""
+
+
+def test_g7_truncation_note_present_when_cap_hit(manager: MemoryManager) -> None:
+    """episodic 条目数超过每类上限时附裁剪说明。"""
+    for i in range(6):
+        manager.episodic.save(f"episode-{i}")
+
+    ctx = manager.get_context(limit=10)
+    assert "[记忆已按相关度裁剪" in ctx
+    assert "保留 3 条" in ctx
+    assert "共 6 条" in ctx
+
+
+def test_g7_no_note_when_under_cap(manager: MemoryManager) -> None:
+    """未触顶时不加裁剪说明。"""
+    manager.episodic.save("only-one")
+    ctx = manager.get_context(limit=10)
+    assert "[记忆已按相关度裁剪" not in ctx
