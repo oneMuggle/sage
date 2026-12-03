@@ -687,3 +687,30 @@ describe('restoreRunToBoard — retry_of 映射 (RT26)', () => {
     expect(parsed.endedAt).toBe(2_000);
   });
 });
+
+// ============================================================================
+// Task 10 (2026-12): legacy phase key fallback + wave_progress handler
+// ============================================================================
+
+describe('applyOrchestrationEventToBoard — Task 10 (orch_preflight legacy + wave_progress)', () => {
+  it('orch_preflight with legacy "phase" key updates preflightPhase if value is a valid preflight phase', () => {
+    useChatStreamStore.getState().setTaskBoard(SID, { runId: 'r1', plan: [], statuses: {} });
+    const handled = applyOrchestrationEventToBoard(
+      evt({ state: 'orch_preflight', phase: 'clarify' }),
+      SID,
+    );
+    expect(handled).toBe(true);
+    expect(useChatStreamStore.getState().sessions[SID].preflightPhase).toBe('clarify');
+  });
+
+  it('wave_progress event writes to waveProgress slot', () => {
+    useChatStreamStore.getState().setTaskBoard(SID, { runId: 'r1', plan: [], statuses: {} });
+    const handled = applyOrchestrationEventToBoard(
+      evt({ state: 'wave_progress', wave_phase: 'started', wave_index: 0, total_waves: 3, task_ids: ['t1'] }),
+      SID,
+    );
+    expect(handled).toBe(true);
+    const wp = useChatStreamStore.getState().sessions[SID].waveProgress;
+    expect(wp).toEqual({ waveIndex: 0, totalWaves: 3, phase: 'started', taskIds: ['t1'] });
+  });
+});

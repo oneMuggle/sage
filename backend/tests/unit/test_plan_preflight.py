@@ -617,4 +617,95 @@ async def test_complex_nonempty_scout_deep_emits_research_complete(monkeypatch):
     assert result is not None
     assert result["research_report"]["confidence"] == 0.8
     assert "OAuth2" in result["scout_facts"]
-    assert any(e.get("state") == "research_complete" for e in events)
+    research_events = [e for e in events if e.get("state") == "research_complete"]
+    assert research_events, "expected research_complete event"
+    evt = research_events[0]
+    assert "facts" in evt
+    assert isinstance(evt["facts"], list)
+    assert len(evt["facts"]) == 1
+    fact = evt["facts"][0]
+    assert fact["title"] == "OAuth2 最佳实践"
+    assert fact["summary"] == "用 PKCE"
+    assert fact["relevance"] == "high"
+    assert fact["sources"] == []
+
+
+# ---------------------------------------------------------------------------
+# 双键 emit（前端读 preflight_phase，后端原仅发 phase —— 修双键）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_preflight_events_emit_both_phase_keys(monkeypatch):
+    """每个 orch_preflight 事件必须同时含 phase 和 preflight_phase，值相同。
+
+    走复杂任务路径（complexity=complex + scout_deep 空报告回落 scout_lite），
+    使四个 emit 点（complexity_classify / clarify / scout_deep / scout）全部触发，
+    从而覆盖全部双键修复位点。
+    """
+    from backend.orchestration import scout_deep
+    from backend.orchestration.research_report import ResearchReport
+
+    client = FakeLLM(_COMPLEX_RESPONSE, _NO_CLARIFY_JSON)
+    _enable(monkeypatch, client=client)
+    monkeypatch.setattr(
+        plan_preflight, "_resolve_preflight_workspace", lambda _sid: MagicMock()
+    )
+    monkeypatch.setattr(
+        plan_preflight, "get_question_gate", lambda: UserQuestionGate()
+    )
+
+    async def _empty_research(**_kwargs):
+        return ResearchReport(topic="设计认证系统", confidence=0, estimated_effort="中")
+
+    monkeypatch.setattr(scout_deep, "research", _empty_research)
+
+    async def _fake_scout_agent(_client, _goal, max_iterations=4):
+        return "1. 工作区含 backend/auth 目录"
+
+    monkeypatch.setattr(plan_preflight, "_run_scout_agent", _fake_scout_agent)
+
+    events: list = []
+    await plan_preflight.run_plan_preflight(
+        "设计认证系统", emit=await _collect_emit(events), session_id="s1"
+    )
+
+    orch_events = [e for e in events if e.get("state") == "orch_preflight"]
+    assert orch_events, "expected at least one orch_preflight event"
+    for evt in orch_events:
+        assert "phase" in evt, f"missing 'phase' key in {evt}"
+        assert "preflight_phase" in evt, f"missing 'preflight_phase' key in {evt}"
+        assert evt["phase"] == evt["preflight_phase"]
+
+    # 四个 emit 点全部覆盖，确保修复无遗漏位点
+    phases = {evt["phase"] for evt in orch_events}
+    assert {"complexity_classify", "clarify", "scout_deep", "scout"} <= phases, phases
+
+
+# ---------------------------------------------------------------------------
+# Planner prompt — session_references 渲染（Task 6: 2026-12-02）
+# ---------------------------------------------------------------------------
+
+
+def test_build_decomposition_prompt_includes_session_references():
+    """当 context 含非空 session_references 时，prompt 中出现「相关历史会话」段。"""
+    refs = [
+        {"session_id": "s1", "title": "编排优化", "created_at": "2026-12-01T00:00:00Z",
+         "score": 1.5, "snippet": "编排优化"},
+    ]
+    prompt = _bare_planner()._build_decomposition_prompt(
+        "优化编排",
+        context={"session_references": refs},
+    )
+    assert "相关历史会话" in prompt
+    assert "编排优化" in prompt
+    assert "s1" in prompt
+
+
+def test_build_decomposition_prompt_omits_section_when_empty():
+    """session_references 为空列表时，不渲染该段。"""
+    prompt = _bare_planner()._build_decomposition_prompt(
+        "新任务",
+        context={"session_references": []},
+    )
+    assert "相关历史会话" not in prompt
