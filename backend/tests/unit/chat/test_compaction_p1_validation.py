@@ -62,7 +62,7 @@ def test_validate_rejects_summary_equal_to_shadowed():
 # ---- compact_messages 路径 ---------------------------------------------------
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_compact_messages_succeeds_when_summary_smaller():
     """摘要比被替换内容小时，正常返回压缩结果。"""
     messages = _long_messages(10)
@@ -78,7 +78,7 @@ async def test_compact_messages_succeeds_when_summary_smaller():
     assert "完成测试" in new_messages[0]["content"]
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_compact_messages_raises_when_summary_larger():
     """摘要比被替换内容更大时，抛 CompactionError——调用方据此跳过压缩。"""
     messages = _short_messages(4)
@@ -90,7 +90,7 @@ async def test_compact_messages_raises_when_summary_larger():
         await compact_messages(messages, _llm, keep_recent=1)
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_compact_messages_empty_digest_still_raises_before_validation():
     """空摘要仍然走原有分支（摘要为空），不被 P1-3 校验掩盖。"""
     messages = _long_messages(10)
@@ -118,7 +118,7 @@ class _FakeClient:
         return _FakeResponse(self._content)
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_compact_messages_with_prefix_succeeds_when_summary_smaller():
     """前缀复用路径：摘要更小时正常压缩。"""
     messages = _long_messages(10)
@@ -131,7 +131,7 @@ async def test_compact_messages_with_prefix_succeeds_when_summary_smaller():
     assert "完成测试" in new_messages[0]["content"]
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio()
 async def test_compact_messages_with_prefix_raises_when_summary_larger():
     """前缀复用路径：摘要更大时同样拒绝压缩。"""
     messages = _short_messages(4)

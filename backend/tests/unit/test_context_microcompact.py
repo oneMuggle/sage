@@ -188,7 +188,7 @@ def test_parallel_group_is_never_split():
 
     micro_compact(messages)
 
-    for index, group in enumerate(groups):
+    for index, _group in enumerate(groups):
         results = messages[index * 3 + 1 : index * 3 + 3]
         states = {msg["content"] for msg in results}
         assert len(states) == 1, f"第 {index} 组被割裂：{states}"
