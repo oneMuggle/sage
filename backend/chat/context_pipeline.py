@@ -170,6 +170,7 @@ class ContextPipeline:
         retain_ratio: float = DEFAULT_RETAIN_RATIO,
         keep_recent: int = DEFAULT_KEEP_RECENT,
         policy: Optional[CompactPolicy] = None,
+        compaction_guard: Any = None,
     ):
         """初始化编排器。
 
@@ -187,6 +188,10 @@ class ContextPipeline:
                 其 ``threshold_ratio`` / ``retain_ratio`` 覆盖上面的同名
                 入参。用于按模型窗口大小做精细化调优
                 （见 ``backend.model_catalog.context.MODEL_COMPACT_POLICIES``）。
+            compaction_guard: M3。``CompactionGuard`` 实例（来自
+                ``backend.chat.compaction``）。用于在 LLM 摘要层加冷却期，
+                防止"压缩→生成→再压缩"的 rapid refill 死循环。
+                缺省新建一个（跨调用共享需由调用方传入同一实例）。
         """
         self.context_window = context_window
         self.budget_tokens = budget_tokens
@@ -194,6 +199,11 @@ class ContextPipeline:
         self.retain_ratio = policy.retain_ratio if policy else retain_ratio
         self.keep_recent = keep_recent
         self.policy = policy
+        if compaction_guard is None:
+            from backend.chat.compaction_guard import CompactionGuard
+
+            compaction_guard = CompactionGuard()
+        self.compaction_guard = compaction_guard
 
     # ── 压力计算 ──────────────────────────────────────────────────────────
 
@@ -530,16 +540,29 @@ class ContextPipeline:
 
         # 压力仍高则尝试 LLM 摘要
         if not self._should_stop(report.final_tokens):
-            before_tokens = report.final_tokens
-            messages, omitted = await self._layer_llm_compact(
-                messages, llm_chat, llm_client=llm_client
-            )
-            report.final_tokens = estimate_messages_tokens(messages)
-            if omitted > 0:
-                report.layers_applied.append("llm_compact")
-                report.layer_savings["llm_compact"] = max(
-                    0, before_tokens - report.final_tokens
+            # M3: 冷却期内跳过 LLM 摘要层 —— 防止"压缩→生成→再压缩"死循环。
+            # 只跳 LLM 层，前面的 microcompact / first_aid / sliding_window
+            # 已跑完，上下文照样收缩。
+            skip_reason = self.compaction_guard.should_skip()
+            if skip_reason:
+                logger.warning("LLM 摘要层跳过：%s", skip_reason)
+            else:
+                before_tokens = report.final_tokens
+                messages, omitted = await self._layer_llm_compact(
+                    messages, llm_chat, llm_client=llm_client
                 )
+                report.final_tokens = estimate_messages_tokens(messages)
+                if omitted > 0:
+                    report.layers_applied.append("llm_compact")
+                    report.layer_savings["llm_compact"] = max(
+                        0, before_tokens - report.final_tokens
+                    )
+                    self.compaction_guard.record()
+                    if self.compaction_guard.is_looping():
+                        logger.warning(
+                            "近期 LLM 压缩次数过多（疑似 rapid refill 死循环），"
+                            "建议开启新会话"
+                        )
 
         return messages, report
 
