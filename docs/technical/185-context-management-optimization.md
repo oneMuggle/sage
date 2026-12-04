@@ -1,7 +1,7 @@
 # 185 · 上下文管理优化（v1–v7 · 对标 DSH / ZCode / hermes-agent）
 
 > 2026-11-30 ~ 2026-12-04 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 / #3474 · win7 PR #3455 / #3458 / #3461 / #3476
-> v6: PR #3467 / #3468 · v7 P0: worktree `feat/context-mgmt-v7-p0`（待 PR）
+> v6: PR #3467 / #3468 · v7 P0: main PR #3492 · win7 分支 `feat/context-mgmt-v7-p0-win7`
 > 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）、pi（增量摘要 / 文件操作追踪）、claw-codes（健康探针 / 扁平化合并防通胀）、opencode（Context Epoch 快照）、hermes-agent（compaction 管线 benchmark）
 
 ## 1. 背景
@@ -317,6 +317,11 @@ v4 轮新增套件（`test_compaction_v4` + `test_token_meter_v4` = 54 例）在
 | `backend/chat/compaction.py` | LLM 摘要 + KV cache 复用 + 失败降级 + P1-3 摘要验证 + 熔断器 + 7 节摘要 + v5 M1/M2 增量摘要 |
 | `backend/chat/compaction_support.py` | M4 `HealthProbe` + M5 `FileOperations` + 消息字段读取辅助 |
 | `backend/chat/compaction_guard.py` | M3 Rapid Refill 防护（`CompactionGuard` + 冷却期/循环计数） |
+| `backend/chat/compaction_events.py` | 压缩事件记录（`CompactionEvent` / `CompactionEventKind`） |
+| `backend/chat/prepared_compaction.py` | 压缩预计算（`PreparedCompaction` / `PreparedSummary`） |
+| `backend/chat/tail_demotion.py` | Layer 1.6 尾部工具结果降级（`demote_stale_tail_tools`） |
+| `backend/chat/native_compaction.py` | 原生 provider 压缩衔接 |
+| `backend/chat/tool_result_cap.py` | P0-2 工具结果截断 + Spill 联动（`cap_tool_result_for_context`） |
 | `backend/chat/token_estimator.py` | 统一 token 估算（reasoning 块 / tiktoken 可选） |
 | `backend/chat/token_meter.py` | TokenMeter 锚定校准（`RunningEstimator` EMA） |
 | `backend/chat/tool_pairing.py` | tool_call ↔ tool 配对安全截断 |
@@ -400,7 +405,7 @@ M1–M6 合入后 `compaction.py` 超过 800 行架构棘轮上限，拆出两�
 ## 13 · v7 P0 · 结构性缺口修复（2026-12-04）
 
 > 对标 hermes-agent / deepseek-harness / ZCode / pi / opencode / openclaw / claw-code / minimax-code 调研后的 P0 批次。
-> worktree: `feat/context-mgmt-v7-p0`，基线 main `692c25965`。
+> worktree: `feat/context-mgmt-v7-p0`，基线 main `692c25965`（win7 侧基线 `92486093d`）。
 
 ### 13.1 P0-3 · Token 估算补全（媒体块 + 工具 schema）
 
@@ -441,9 +446,18 @@ M1–M6 合入后 `compaction.py` 超过 800 行架构棘轮上限，拆出两�
 
 | 测试文件 | 测试数 | 覆盖模块 |
 |---|---|---|
-| `test_prepared_compaction.py` | 5 | `message_identity` / `PreparedSummary` / 常量 |
+| `test_prepared_compaction.py` | 6 | `message_identity` / `PreparedSummary` / `PreparedCompaction` 初始态 / 常量 |
 | `test_tail_demotion.py` | 10 | `_count_rounds_from_tail` / `_extract_tool_name` / `DemotionConfig` / `demote_stale_tail_tools` |
 | `test_compaction_events.py` | 5 | `CompactionEventKind` / `CompactionTrigger` / `CompactionOutcome` / `CompactionEvent` / `_empty_stats` |
+
+v7 新增套件（P0-1 ~ P0-5 自身用例）：
+
+| 测试文件 | 测试数 | 覆盖模块 |
+|---|---|---|
+| `test_compaction_summary_budget.py` | 7 | `sample_messages_for_summary` 三层采样 / `build_compaction_prompt` 上界 |
+| `test_token_estimation_v7.py` | 7 | `MEDIA_PART_TOKENS` / `estimate_tools_tokens` / `run_ctx_budget_tokens(overhead_tokens)` |
+| `test_tool_result_cap.py` | 7 | `cap_tool_result_for_context` head/tail 分割 / Spill 联动 / `SKIP_SPILL_TOOLS` |
+| `test_overflow_recovery_v3.py` | 9 | `usage_prompt_tokens`（OpenAI / Anthropic / DeepSeek） / `strip_media_for_retry` |
 
 ### 13.7 架构棘轮更新
 
