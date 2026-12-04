@@ -99,6 +99,41 @@ def _is_image_unsupported_text(text: str) -> bool:
     return any(marker in lowered for marker in _IMAGE_UNSUPPORTED_MARKERS)
 
 
+def _detect_native_compaction_rejection(
+    exc: Exception, body_text: str, model_id: str = "",
+) -> None:
+    """M5(v6)：检测 provider 拒绝 context_management 参数并标记模型。
+
+    优先使用调用方传入的 ``model_id``；若未提供，则从 httpx 异常的请求
+    body 中提取 model 字段。若错误文本命中 native compaction rejection
+    模式，则标记该模型，后续请求跳过注入。
+    任何解析失败静默忽略（旁路检测，不影响主错误处理）。
+    """
+    try:
+        from backend.chat.native_compaction import (
+            is_structured_context_management_rejection,
+            mark_native_compaction_rejected,
+        )
+    except ImportError:
+        return
+    if not is_structured_context_management_rejection(body_text):
+        return
+    model = model_id
+    if not model:
+        try:
+            import json as _json
+
+            request = getattr(getattr(exc, "response", None), "request", None)
+            raw_body = getattr(request, "content", None)
+            if raw_body:
+                parsed = _json.loads(raw_body)
+                model = parsed.get("model", "")
+        except Exception:  # noqa: BLE001
+            return
+    if model:
+        mark_native_compaction_rejected(model)
+
+
 def _retry_settings() -> Tuple[int, float, float, float]:
     """读重试配置：委托给 ``resolve_retry_settings()``，env > app_settings > 默认。
 
@@ -611,7 +646,7 @@ class LLMClient:
         self._hop_clients.clear()
 
     @staticmethod
-    def _raise_classified_error(exc: Exception) -> None:
+    def _raise_classified_error(exc: Exception, model_id: str = "") -> None:
         """把底层异常映射为分类的 ``LLMError`` 并抛出。
 
         ``chat`` 与 ``chat_stream`` 共享同一套分类规则
@@ -706,6 +741,9 @@ class LLMClient:
                         "以启用视觉理解模型或本地 OCR 回退。",
                         status_code=status,
                     )
+                # M5(v6)：检测 provider 拒绝 context_management 参数。
+                # 命中时标记该模型，后续请求不再注入原生压缩参数。
+                _detect_native_compaction_rejection(exc, body_text, model_id=model_id)
             raise LLMError(LLMErrorType.UNKNOWN, f"LLM HTTP 错误: {status}", status_code=status)
         if isinstance(exc, (ValueError, KeyError)):  # noqa: UP038  (Py3.8: isinstance 不支持 X | Y)
             logger.error(f"LLM 响应解析失败: {exc}")
@@ -907,8 +945,13 @@ class LLMClient:
         *,
         stream: bool,
         include_usage: bool,
-    ) -> Dict[str, Any]:
-        """按 hop 构造请求体（chat 与流式共用）。"""
+    ) -> Tuple[Dict[str, Any], Dict[str, str]]:
+        """按 hop 构造请求体（chat 与流式共用）。
+
+        Returns:
+            ``(body, native_headers)`` —— body 是请求体；native_headers 是
+            provider 原生压缩所需的额外 HTTP headers（无需时为空 dict）。
+        """
         body: Dict[str, Any] = {
             "model": hop.model,
             "messages": self._convert_messages(messages),
@@ -928,7 +971,36 @@ class LLMClient:
             body["reasoning_effort"] = hop.reasoning_effort
         if hop.thinking_budget is not None:
             body["thinking_budget"] = hop.thinking_budget
-        return body
+        native_headers = self._inject_native_compaction(body, hop.model)
+        return body, native_headers
+
+    def _inject_native_compaction(
+        self, body: Dict[str, Any], model: str,
+    ) -> Dict[str, str]:
+        """M5(v6)：向请求体注入 provider 原生压缩参数（实验性）。
+
+        仅当模型在 ``MODEL_NATIVE_COMPACTION`` 中配置且 ``enabled=True``
+        时注入。注入失败或 provider 拒绝过该模型时静默跳过。
+
+        Returns:
+            额外 HTTP headers（如 Anthropic beta header），调用方需合并到请求中。
+            无需额外 headers 时返回空 dict。
+        """
+        try:
+            from backend.chat.native_compaction import build_native_compaction_body
+            from backend.model_catalog.context import (
+                DEFAULT_COMPACT_THRESHOLD_RATIO,
+                model_context_window,
+            )
+        except ImportError:
+            return {}
+        window = self.config.context_window or model_context_window(model)
+        local_trigger = int(window * DEFAULT_COMPACT_THRESHOLD_RATIO)
+        fragment = build_native_compaction_body(model, local_trigger)
+        if fragment is None:
+            return {}
+        body.update(fragment.get("body", {}))
+        return dict(fragment.get("headers", {}))
 
     async def chat(
         self,
@@ -963,7 +1035,7 @@ class LLMClient:
                 if hop_index == 0 and self._hop_matches_config(hop)
                 else self._get_client_for_hop(hop)
             )
-            body = self._build_request_body(
+            body, native_headers = self._build_request_body(
                 hop, messages, tools, tool_choice, stream=False, include_usage=False
             )
 
@@ -1002,13 +1074,17 @@ class LLMClient:
                         attempt_timeout = min(dynamic_timeout, remaining_now)
                     client.timeout = httpx.Timeout(attempt_timeout)
                     try:
-                        response = await client.post("/v1/chat/completions", json=body)
+                        response = await client.post(
+                            "/v1/chat/completions",
+                            json=body,
+                            **({"headers": native_headers} if native_headers else {}),
+                        )
                         response.raise_for_status()
                         data = response.json()
                         break
                     except Exception as e:
                         try:
-                            self._raise_classified_error(e)  # 总是抛出
+                            self._raise_classified_error(e, model_id=hop.model)  # 总是抛出
                         except LLMError as llm_err:
                             last_llm_err = llm_err
                             has_failed_once = True
@@ -1230,6 +1306,7 @@ class LLMClient:
             body["reasoning_effort"] = self.config.reasoning_effort
         if self.config.thinking_budget is not None:
             body["thinking_budget"] = self.config.thinking_budget
+        native_headers = self._inject_native_compaction(body, self.config.model)
 
         # ===== M6 USAGE BEGIN: 流式 usage 捕获 (final chunk 若携带 usage) =====
         stream_model: str = self.config.model
@@ -1241,7 +1318,11 @@ class LLMClient:
         # ===== M6 USAGE END =====
 
         try:
-            async with client.stream("POST", "/v1/chat/completions", json=body) as response:
+            async with client.stream(
+                "POST", "/v1/chat/completions",
+                json=body,
+                **({"headers": native_headers} if native_headers else {}),
+            ) as response:
                 response.raise_for_status()
 
                 async for line in response.aiter_lines():
@@ -1291,7 +1372,7 @@ class LLMClient:
             # ===== M6 USAGE END =====
 
         except Exception as e:
-            self._raise_classified_error(e)
+            self._raise_classified_error(e, model_id=self.config.model)
 
     async def chat_stream_events(
         self,
@@ -1371,7 +1452,7 @@ class LLMClient:
                 if hop_index == 0 and self._hop_matches_config(hop)
                 else self._get_client_for_hop(hop)
             )
-            body = self._build_request_body(
+            body, native_headers = self._build_request_body(
                 hop, messages, tools, tool_choice, stream=True, include_usage=True
             )
 
@@ -1437,7 +1518,8 @@ class LLMClient:
                     client.timeout = httpx.Timeout(attempt_timeout)
                     try:
                         async with client.stream(
-                            "POST", "/v1/chat/completions", json=body
+                            "POST", "/v1/chat/completions", json=body,
+                            **({"headers": native_headers} if native_headers else {}),
                         ) as response:
                             if response.status_code >= 400:
                                 # 预读错误体：代理的 upstream_timeout 标记在 body 里；
@@ -1489,7 +1571,7 @@ class LLMClient:
 
                     except Exception as e:
                         try:
-                            self._raise_classified_error(e)  # 总是抛出
+                            self._raise_classified_error(e, model_id=hop.model)  # 总是抛出
                         except LLMError as llm_err:
                             last_llm_err = llm_err
                             has_failed_once = True

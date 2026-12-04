@@ -2008,7 +2008,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         )
 
                 compact_result = await _maybe_auto_compact_session(
-                    data.session_id, llm_config, retry_callback=_compact_retry_cb
+                    data.session_id, llm_config, retry_callback=_compact_retry_cb,
+                    query=data.message,
                 )
             except Exception as compact_err:
                 logger.warning(
