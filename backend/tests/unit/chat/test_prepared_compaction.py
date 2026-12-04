@@ -41,6 +41,14 @@ def test_message_identity_includes_role():
     assert id_user != id_assistant
 
 
+def test_prepared_compaction_initial_state():
+    compaction = PreparedCompaction("sess_123")
+    assert compaction.has_candidate is False
+    assert compaction.pass_running is False
+    # 未进入准备区时不应触发预计算
+    assert compaction.in_prepare_band(current_tokens=100, threshold_tokens=1000) is False
+
+
 def test_prepared_summary_dataclass():
     summary = PreparedSummary(
         session_id="sess_123",
