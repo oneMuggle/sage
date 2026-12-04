@@ -1,0 +1,44 @@
+{
+  "id": "feature-implementation",
+  "name": "功能实现",
+  "description": "明确需求 → 设计方案 → 实现 → 补测试",
+  "match_keywords": [
+    "新功能",
+    "功能实现",
+    "新增功能",
+    "添加功能",
+    "加一个功能",
+    "实现",
+    "develop",
+    "implement",
+    "new feature",
+    "feature request",
+    "add support"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "goal": "明确需求边界与验收标准：{request}",
+      "acceptance": "列出输入、输出、边界条件与可验证的验收标准",
+      "depends_on": []
+    },
+    {
+      "id": "t2",
+      "goal": "设计实现方案与接口：{request}",
+      "acceptance": "给出改动文件清单、接口签名与数据流走向",
+      "depends_on": ["t1"]
+    },
+    {
+      "id": "t3",
+      "goal": "实现功能本体：{request}",
+      "acceptance": "功能可运行，主路径与边界路径均被处理",
+      "depends_on": ["t2"]
+    },
+    {
+      "id": "t4",
+      "goal": "补充自动化测试：{request}",
+      "acceptance": "新增测试覆盖主路径与至少一个边界场景",
+      "depends_on": ["t3"]
+    }
+  ]
+}

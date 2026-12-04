@@ -14,7 +14,7 @@
  * 数据源优先级：实时 store（scout 阶段 facts + lines）> 落库回读的
  * `client_meta.scout_facts`（刷新会话后仍可见）。
  */
-import { Brain, ChevronDown, FileText, Globe, Link2, ListChecks, Wrench } from 'lucide-react';
+import { Brain, ChevronDown, Eye, FileText, Globe, Link2, ListChecks, Wrench } from 'lucide-react';
 import { useEffect, useState, type ComponentType } from 'react';
 
 import {
@@ -23,6 +23,7 @@ import {
 } from '../../features/send-message/chatStreamStore';
 import type { PlanStageState } from '../../features/send-message/planProgress';
 import type { ScoutFact, ScoutFactsMeta } from '../../shared/api/types/chatAndEventTypes';
+import { FactLedgerPanel } from '../orchestration/FactLedgerPanel';
 
 export interface FactReconBlockProps {
   sessionId: string | null | undefined;
@@ -86,6 +87,9 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   // 用户手动切换优先于自动展开策略（manual !== null ? manual : auto）。
   const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
   const [manualProcessExpanded, setManualProcessExpanded] = useState<boolean | null>(null);
+  // 「事实账本」侧面板开关 —— 仅当本会话有 sessionId 时可打开
+  // （ledger 以 sessionId 为 scope，没 sessionId 就无处可查）。
+  const [ledgerOpen, setLedgerOpen] = useState(false);
 
   // 实时数据只挂在当前流式消息上 —— 否则每条历史气泡都会重复渲染。
   const isStreamingMessage = Boolean(messageId) && streamingMessageId === messageId;
@@ -215,7 +219,25 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
               )}
             </div>
           )}
+
+          {sessionId && (
+            <div className="pt-1 border-t border-border">
+              <button
+                type="button"
+                data-testid="fact-recon-ledger-open"
+                onClick={() => setLedgerOpen(true)}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-text-muted hover:text-text hover:bg-bg-hover transition-colors text-ui-2xs"
+              >
+                <Eye className="w-3 h-3" aria-hidden="true" />
+                <span>事实账本</span>
+              </button>
+            </div>
+          )}
         </div>
+      )}
+
+      {ledgerOpen && sessionId && (
+        <FactLedgerPanel scope={sessionId} onClose={() => setLedgerOpen(false)} />
       )}
     </div>
   );

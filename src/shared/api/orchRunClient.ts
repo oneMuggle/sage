@@ -99,6 +99,34 @@ export interface CancelRunResponse {
   status: string;
 }
 
+// ---------------------------------------------------------------------------
+// M8（2026-12-04）：计划生命周期 —— 修订历史 + markdown 导出。
+// ---------------------------------------------------------------------------
+
+/** 计划快照（plan_json 解析后的形状；解析失败时后端原样返回字符串）。 */
+export interface PlanSnapshot {
+  tasks?: TaskPlanItem[];
+  reasoning?: string;
+  /** message 级复杂度结论（simple|medium|complex）—— 与任务级 low|medium|high 不同量纲。 */
+  complexity?: string | null;
+}
+
+export interface PlanRevision {
+  revision_id: string;
+  run_id: string;
+  /** 从 1 起，按 run 内自增 */
+  revision: number;
+  plan: PlanSnapshot | string;
+  reason: string | null;
+  /** epoch ms */
+  created_at: number;
+}
+
+export interface PlanRevisionsResponse {
+  run_id: string;
+  revisions: PlanRevision[];
+}
+
 export const orchRunClient = {
   cancelRun(runId: string): Promise<CancelRunResponse> {
     return invoke<CancelRunResponse>('orchestration_cancel_run', { run_id: runId });
@@ -115,6 +143,21 @@ export const orchRunClient = {
       plan,
       reasoning,
     });
+  },
+  // M8（2026-12-04）：计划修订历史 —— 每次 updatePlan 落一条，revision 从 1 起
+  // 按 run 内自增。后端 404 = run 不存在。
+  getPlanRevisions(runId: string): Promise<PlanRevisionsResponse> {
+    return invoke<PlanRevisionsResponse>('orchestration_get_plan_revisions', {
+      run_id: runId,
+    });
+  },
+  // M8（2026-12-04）：计划 markdown 导出 —— 后端写 docs/plans/<run_id>-plan.md
+  // 并返回仓库相对路径。后端 500 = 落盘失败（辅助功能，不阻断确认流程）。
+  exportPlanMarkdown(runId: string): Promise<{ ok: boolean; run_id: string; path: string }> {
+    return invoke<{ ok: boolean; run_id: string; path: string }>(
+      'orchestration_export_plan_markdown',
+      { run_id: runId },
+    );
   },
   // R55 (round55): 单 run 详情（含 RT24/RT26 字段）。
   getRun(
@@ -220,6 +263,8 @@ export function auditOrchRunClientGovernance(): string {
         'confirmRun',
         'rerunFailed',
         'planItemsFromText',
+        'getPlanRevisions',
+        'exportPlanMarkdown',
       ],
       sampleSummary: formatOrchRunDetailSummary({
         run_id: 'r1',

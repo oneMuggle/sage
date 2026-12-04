@@ -18,7 +18,12 @@ planner context，由 ``Planner._build_decomposition_prompt`` 具名渲染。
 
 lite scout 另附 ``scout_facts_detail``（结构化事实清单）—— 只给前端展示与
 落库用，调用方须从 planner context 里摘除，避免与 ``scout_facts`` 原文重复
-进 prompt。scout_deep 成功时**不产出**该键（调研报告走 ResearchSummaryCard）。
+进 prompt。scout_deep 成功时该键的 ``facts`` 为空（调研报告走
+ResearchSummaryCard），但仍带 M9 的 ``research_report`` 路由元数据。
+
+M9（2026-12-04）新增：按问题类型路由到不同侦察后端 —— ``academic`` 走
+scout_deep 管线，``code``/``web`` 走只读 scout_lite（带后端专属 system
+prompt）。路由结果写入 ``scout_facts_detail["research_report"]``。
 
 降级纪律（硬约束）：preflight 是增强不是门槛 —— 总闸/旋钮关闭、无 LLM
 配置、歧义判定失败、gate 缺失、提问超时、侦察超时或异常 → 跳过对应步骤，
@@ -38,10 +43,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from backend.orchestration.orch_settings import load_orch_settings
 from backend.orchestration.plan_progress import (
-    KIND_MESSAGE,
     KIND_THINKING,
     KIND_TOOL_CALL,
-    KIND_TOOL_RESULT,
     PLAN_STAGE_CLARIFY,
     PLAN_STAGE_COMPLEXITY_CLASSIFY,
     PLAN_STAGE_SCOUT,
@@ -50,6 +53,18 @@ from backend.orchestration.plan_progress import (
     emit_plan_progress,
     emit_planning_skipped,
     run_planning_stage,
+)
+from backend.orchestration.research_router import (
+    classify_research_backend,
+    research_backend_label,
+    research_backend_system_prompt,
+    research_routing_report,
+)
+from backend.orchestration.scout_fact_pipeline import (
+    build_scout_cache_service,
+    ingest_tool_facts,
+    scout_event_to_progress as _scout_event_to_progress,
+    tool_name as _tool_name,
 )
 from backend.orchestration.scout_facts import to_detail as _scout_facts_detail
 from backend.services.question_gate import QuestionRequest, get_question_gate
@@ -277,125 +292,75 @@ async def run_plan_preflight(
         if clarifications:
             result["clarifications"] = clarifications
 
-        # === 根据复杂度决定 scout 策略 ===
+        # === 研究后端路由 + scout 派发（M9: 2026-12-04）===
+        # 路由器取代「complexity=complex → scout_deep / medium → scout_lite」
+        # 的粗粒度分发：academic → scout_deep；code/web → scout_lite + 后端
+        # 专属 system prompt。complexity=="simple" 仍跳过 scout（路由器仅记录）。
         if settings.plan_scout_enabled:
+            research_backend = classify_research_backend(message)
+            research_label = research_backend_label(research_backend)
+            research_prompt = research_backend_system_prompt(research_backend)
+            routing_report = research_routing_report(research_backend)
+            logger.info(
+                "plan_preflight: 路由 decision=%s（label=%s）",
+                research_backend,
+                research_label,
+            )
+
+            # M9：实际执行的后端在进度流里以 tool_call 标注（academic /
+            # code / web 一致）。标注挂在真正运行的 stage 上，避免 academic
+            # 路径留下永不结束的 scout 进度。
+            if classification.complexity != "simple":
+                scout_stage = (
+                    PLAN_STAGE_SCOUT_DEEP
+                    if research_backend == "academic"
+                    else PLAN_STAGE_SCOUT
+                )
+                await emit_plan_progress(
+                    emit,
+                    stage=scout_stage,
+                    status=STATUS_PROGRESS,
+                    kind=KIND_TOOL_CALL,
+                    text=f"研究后端: {research_label}",
+                )
+
             if classification.complexity == "simple":
-                # simple → 跳过 scout
+                # simple → 跳过 scout；路由结果仍写入 scout_facts_detail，
+                # 前端可展示"若启用侦察本会走哪个后端"的诊断信息。
                 await emit_planning_skipped(
                     emit,
                     stages=[PLAN_STAGE_SCOUT, PLAN_STAGE_SCOUT_DEEP],
                     reason="简单任务无需事实侦察",
                 )
-                logger.info("plan_preflight: complexity=simple，跳过 scout")
-            elif classification.complexity == "complex":
-                # complex → scout_deep（Phase 2: 2026-10-28）
-                from backend.orchestration import scout_deep
-
-                logger.info("plan_preflight: complexity=complex，调用 scout_deep")
-                await _emit(
-                    emit,
-                    {
-                        "state": "orch_preflight",
-                        "phase": "scout_deep",
-                        "preflight_phase": "scout_deep",
-                    },
+                logger.info(
+                    "plan_preflight: complexity=simple，跳过 scout（路由=%s）",
+                    research_backend,
+                )
+                result["scout_facts_detail"] = {
+                    "facts": [],
+                    "fact_count": 0,
+                    "truncated": False,
+                    "research_report": routing_report,
+                }
+            elif research_backend == "academic":
+                from backend.orchestration.plan_preflight_academic import (
+                    dispatch_academic_scout,
                 )
 
-                async def _fallback_scout_lite() -> None:
-                    """scout_deep 不可用 → 回落轻量侦察（保留既有行为）。"""
-                    facts = await run_planning_stage(
-                        emit,
-                        stage=PLAN_STAGE_SCOUT,
-                        runner=lambda: _scout(
-                            scout_client,
-                            message,
-                            emit,
-                            clarifications,
-                            max_iterations=settings.max_scout_iterations,
-                            fallback_client=client,
-                        ),
-                        describe_result=lambda value: (
-                            "已收集事实" if value else "未收集到事实"
-                        ),
-                        detail_result=lambda facts: _scout_facts_detail(facts),
-                    )
-                    if facts:
-                        result["scout_facts"] = facts
-                        # 结构化事实清单（仅 lite scout）—— 供前端展示与落库。
-                        # 与 scout_facts 原文分开存：scout_deep 成功时
-                        # scout_facts 装的是调研报告上下文，语义不同。
-                        result["scout_facts_detail"] = _scout_facts_detail(facts)
-
-                report = None
-                try:
-                    report = await run_planning_stage(
-                        emit,
-                        stage=PLAN_STAGE_SCOUT_DEEP,
-                        runner=lambda: asyncio.wait_for(
-                            scout_deep.research(
-                                topic=message,
-                                project_path=_resolve_preflight_workspace(session_id),
-                                settings=settings,
-                                progress=lambda payload: emit_plan_progress(
-                                    emit,
-                                    stage=PLAN_STAGE_SCOUT_DEEP,
-                                    status=STATUS_PROGRESS,
-                                    kind=KIND_MESSAGE,
-                                    text=str(payload.get("text", "")),
-                                ),
-                            ),
-                            timeout=scout_deep.SCOUT_DEEP_TIMEOUT_S,
-                        ),
-                        describe_result=lambda value: (
-                            "调研无结果"
-                            if value is None
-                            else f"调研完成 confidence={getattr(value, 'confidence', 0)}"
-                        ),
-                    )
-                except TIMEOUT_ERRORS:
-                    logger.warning(
-                        "plan_preflight: scout_deep 超时（%ss），降级为 scout_lite",
-                        scout_deep.SCOUT_DEEP_TIMEOUT_S,
-                    )
-                except Exception as exc:  # noqa: BLE001 — scout_deep 失败降级
-                    logger.warning(
-                        "plan_preflight: scout_deep 失败，降级为 scout_lite: %s",
-                        exc,
-                    )
-
-                # 空报告（confidence=0 / findings 空）等同失败：不推
-                # research_complete（避免前端弹空 ResearchSummaryCard），
-                # 回落 scout_lite 保证 planner 仍有事实注入。
-                if report is not None and report.confidence > 0 and report.findings:
-                    await _emit(
-                        emit,
-                        {
-                            "state": "research_complete",
-                            "research_report": report.to_dict(),
-                            "facts": [
-                                f.to_dict() if hasattr(f, "to_dict") else str(f)
-                                for f in report.findings
-                            ],
-                        },
-                    )
-                    result["research_report"] = report.to_dict()
-                    planner_ctx = report.to_planner_context(SCOUT_FACTS_MAX_CHARS)
-                    if planner_ctx:
-                        result["scout_facts"] = planner_ctx
-                    logger.info(
-                        "plan_preflight: scout_deep 完成 confidence=%.2f findings=%d",
-                        report.confidence,
-                        len(report.findings),
-                    )
-                else:
-                    if report is not None:
-                        logger.warning(
-                            "plan_preflight: scout_deep 空报告（confidence=0），"
-                            "降级为 scout_lite"
-                        )
-                    await _fallback_scout_lite()
+                await dispatch_academic_scout(
+                    emit=emit,
+                    message=message,
+                    settings=settings,
+                    session_id=session_id,
+                    scout_client=scout_client,
+                    client=client,
+                    clarifications=clarifications,
+                    result=result,
+                    routing_report=routing_report,
+                    resolve_workspace=lambda: _resolve_preflight_workspace(session_id),
+                )
             else:
-                # medium → scout_lite（现有逻辑）
+                # code / web → scout_lite + 后端专属 system prompt
                 facts = await run_planning_stage(
                     emit,
                     stage=PLAN_STAGE_SCOUT,
@@ -406,6 +371,8 @@ async def run_plan_preflight(
                         clarifications,
                         max_iterations=settings.max_scout_iterations,
                         fallback_client=client,
+                        session_id=session_id,
+                        system_prompt=research_prompt,
                     ),
                     describe_result=lambda value: (
                         "已收集事实" if value else "未收集到事实"
@@ -414,8 +381,9 @@ async def run_plan_preflight(
                 )
                 if facts:
                     result["scout_facts"] = facts
-                    # 结构化事实清单（仅 lite scout）—— 供前端展示与落库。
-                    result["scout_facts_detail"] = _scout_facts_detail(facts)
+                    detail = _scout_facts_detail(facts)
+                    detail["research_report"] = routing_report
+                    result["scout_facts_detail"] = detail
 
         return result or None
     except Exception:  # noqa: BLE001 — preflight 永不阻塞编排
@@ -530,32 +498,14 @@ def _parse_clarify_response(raw: Any) -> List[Dict[str, Any]]:
     return valid
 
 
-def _tool_name(tool_call: Any) -> str:
-    if isinstance(tool_call, dict):
-        name = tool_call.get("name")
-        return str(name) if name else ""
-    return str(getattr(tool_call, "name", "") or "")
+def _build_scout_cache_service() -> Optional[Any]:
+    """构造 ScoutCacheService（M4）。settings 读取走本模块的 load_orch_settings。"""
+    return build_scout_cache_service(load_orch_settings)
 
 
-def _scout_event_to_progress(event: Any) -> Optional[Dict[str, str]]:
-    """把侦察子代理事件映射为一条 plan_progress 载荷；无需展示返回 None。"""
-    state = getattr(event, "state", None)
-    state_value = getattr(state, "value", state)
-    if state_value in ("thinking", "reasoning", "reasoning_delta"):
-        text = (
-            getattr(event, "reasoning", "") or getattr(event, "content", "") or ""
-        ).strip()
-        if text:
-            return {"kind": KIND_THINKING, "text": text}
-        return None
-    if state_value == "acting":
-        name = _tool_name(getattr(event, "tool_call", None))
-        if name:
-            return {"kind": KIND_TOOL_CALL, "text": name}
-        return None
-    if state_value == "observing" and getattr(event, "tool_result", None):
-        return {"kind": KIND_TOOL_RESULT, "text": "工具返回结果"}
-    return None
+def _ingest_tool_facts(session_id: Optional[str], facts: list) -> None:
+    """工具事实入账（M4）。settings 读取走本模块的 load_orch_settings。"""
+    ingest_tool_facts(session_id, facts, load_orch_settings)
 
 
 async def _scout(
@@ -565,11 +515,17 @@ async def _scout(
     clarifications: List[str],
     max_iterations: int = SCOUT_MAX_ITERATIONS,
     fallback_client: Optional[Any] = None,
+    session_id: Optional[str] = None,
+    system_prompt: Optional[str] = None,
 ) -> str:
     """只读侦察：产出分点事实清单（截断至 SCOUT_FACTS_MAX_CHARS，失败为空）。
 
     ``fallback_client``（一般是不带思考参数的普通客户端）：首客户端以非超时
     异常失败时，用它再试一次 —— 覆盖上游拒绝 utility 客户端思考参数的场景。
+
+    ``session_id``：缓存 scope。侦察结果缓存命中时跳过 LLM 调用（M4）。
+
+    M9: ``system_prompt`` 覆盖默认侦察人设 —— 路由到代码 / web 专属 scout。
     """
     await _emit(
         emit,
@@ -585,9 +541,41 @@ async def _scout(
         bullets = "\n".join(f"- {item}" for item in clarifications)
         goal = f"{message}\n\n用户澄清结论（侦察时一并核实）:\n{bullets}"
 
+    # M4: 侦察缓存 —— 命中则跳过 LLM 调用，直接复用缓存 payload
+    cache_service = _build_scout_cache_service()
+    if cache_service is not None:
+        cached = cache_service.get(goal)
+        if cached is not None:
+            cached_facts = str(cached.get("facts") or "").strip()[:SCOUT_FACTS_MAX_CHARS]
+            await _emit(
+                emit,
+                {
+                    "state": "orch_preflight",
+                    "phase": "scout",
+                    "preflight_phase": "scout",
+                    "skip_reason": "scout_cache_hit",
+                },
+            )
+            logger.debug("scout 缓存命中，跳过 LLM 调用")
+            return cached_facts
+
+    def _finalize(raw_facts: Optional[str]) -> str:
+        result = (raw_facts or "").strip()[:SCOUT_FACTS_MAX_CHARS]
+        if result and cache_service is not None:
+            cache_service.put(
+                goal=goal,
+                scope=session_id or "global",
+                payload={"facts": result},
+            )
+        return result
+
     try:
         facts = await asyncio.wait_for(
-            _run_scout_agent(client, goal, max_iterations, emit=emit), timeout=_scout_timeout_s()
+            _run_scout_agent(
+                client, goal, max_iterations, emit=emit,
+                session_id=session_id, system_prompt=system_prompt,
+            ),
+            timeout=_scout_timeout_s()
         )
     except TIMEOUT_ERRORS:
         logger.warning(
@@ -599,15 +587,18 @@ async def _scout(
         if fallback_client is not None and fallback_client is not client:
             try:
                 facts = await asyncio.wait_for(
-                    _run_scout_agent(fallback_client, goal, max_iterations, emit=emit),
+                    _run_scout_agent(
+                        fallback_client, goal, max_iterations, emit=emit,
+                        session_id=session_id, system_prompt=system_prompt,
+                    ),
                     timeout=_scout_timeout_s(),
                 )
             except Exception as exc2:  # noqa: BLE001 — 回退也失败则跳过事实注入
                 logger.warning("plan_preflight 侦察回退失败，跳过: %s", exc2)
                 return ""
-            return (facts or "").strip()[:SCOUT_FACTS_MAX_CHARS]
+            return _finalize(facts)
         return ""
-    return (facts or "").strip()[:SCOUT_FACTS_MAX_CHARS]
+    return _finalize(facts)
 
 
 async def _run_scout_agent(
@@ -615,6 +606,8 @@ async def _run_scout_agent(
     goal: str,
     max_iterations: int = SCOUT_MAX_ITERATIONS,
     emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
+    session_id: Optional[str] = None,
+    system_prompt: Optional[str] = None,
 ) -> str:
     """驱动只读侦察子代理到完成，返回最终答案文本。
 
@@ -622,6 +615,12 @@ async def _run_scout_agent(
     栈与全量注册表，结构性换装只读注册表；LLM client 注入（生产为
     settings 装配，测试可 monkeypatch 本函数整体替换）。不镜像 Task/Lane
     ——侦察发生在 run 存在之前，不污染编排历史。
+
+    M4: ``session_id`` 非空时，每轮工具结果自动提取结构化事实入账。
+
+    M9: ``system_prompt`` 覆盖模块级 ``_SCOUT_SYSTEM_PROMPT`` —— 路由到
+    代码 / web 专属 scout 时通过此参数注入不同人设，academic 走 scout_deep
+    不经过本函数。
 
     Raises:
         任何异常向上抛出，由 ``_scout`` 统一兜底（含 wait_for 取消）。
@@ -641,7 +640,7 @@ async def _run_scout_agent(
     subagent.llm_client = client
 
     messages = [
-        {"role": "system", "content": _SCOUT_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt or _SCOUT_SYSTEM_PROMPT},
         {
             "role": "user",
             "content": (
@@ -650,6 +649,11 @@ async def _run_scout_agent(
             ),
         },
     ]
+
+    # M4: 工具事实提取 —— 收集提取到的 NormalizedFact，循环结束后统一入账
+    last_tool_name: Optional[str] = None
+    extracted_normalized: list = []
+    seen_tool_results: set = set()
 
     try:
         answer = ""
@@ -662,6 +666,25 @@ async def _run_scout_agent(
         async for event in subagent.run_loop(messages, max_iterations=max_iterations):
             state = getattr(event, "state", None)
             state_value = getattr(state, "value", state)
+            # M4: 记录最近工具名（tool_call 事件）
+            tool_call = getattr(event, "tool_call", None)
+            if tool_call is not None:
+                last_tool_name = _tool_name(tool_call) or None
+            # M4: 工具结果自动提取事实。同一 tool_result 可能随多个事件重复
+            # 投递（状态迁移 + 结果回放），按对象 id 去重，避免重复入账。
+            if session_id and last_tool_name:
+                tool_result = getattr(event, "tool_result", None)
+                if tool_result is not None and id(tool_result) not in seen_tool_results:
+                    seen_tool_results.add(id(tool_result))
+                    content = getattr(tool_result, "content", "") or ""
+                    if content:
+                        from backend.orchestration.tool_fact_extractor import (
+                            extract_facts_from_tool,
+                        )
+
+                        extracted_normalized.extend(
+                            extract_facts_from_tool(last_tool_name, content)
+                        )
             mapped = _scout_event_to_progress(event)
             if mapped is not None:
                 if mapped["kind"] == KIND_THINKING:
@@ -695,6 +718,8 @@ async def _run_scout_agent(
                 break
             if state_value == "failed":
                 break
+        # M4: 工具事实入账（fail-open：异常不阻塞侦察收尾）
+        _ingest_tool_facts(session_id, extracted_normalized)
         return answer
     finally:
         _cleanup_subagent_workspace(getattr(subagent, "_owned_workspace_root", None))

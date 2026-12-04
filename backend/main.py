@@ -126,6 +126,10 @@ from backend.api.office_routes import (
     register_office_exception_handlers,
     router as office_router,
 )
+
+# 2026-12-04 M11: 跨平台 SSE 进度推送 /api/v1/orchestration/runs/{run_id}/events
+from backend.api.orchestration_events_router import router as orchestration_events_router
+from backend.api.orchestration_facts_router import router as orchestration_facts_router
 from backend.api.orchestration_router import build_router as build_orchestration_router
 from backend.api.permission_routes import router as permission_router
 from backend.api.playbook_routes import router as playbook_router
@@ -1049,6 +1053,21 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         logger.exception("ledger orphan recovery failed (ignored)")
+    # M7 (2026-12-04): 孤儿 lane 对账 —— 进程崩溃后 SQLite 里的 RUNNING lane
+    # 心跳超时，启动期置 failed 并标其所属 run 为 interrupted（不自动续跑）。
+    # fail-safe：任何异常仅告警，不阻断启动。
+    try:
+        from backend.orchestration.lane_recovery import reconcile_orphaned_lanes
+
+        _recovery_result = reconcile_orphaned_lanes()
+        if _recovery_result.orphaned_lane_ids:
+            logger.warning(
+                "孤儿 lane 对账：%d lane(s) → failed, %d run(s) → interrupted",
+                len(_recovery_result.orphaned_lane_ids),
+                len(_recovery_result.interrupted_run_ids),
+            )
+    except Exception:
+        logger.exception("orphaned lane reconciliation failed (ignored)")
     # Task 4: load builtin seed data if catalog is empty (no network access)
     # fail-safe — must not crash startup if seed parsing or DB write fails
     try:
@@ -1665,10 +1684,14 @@ app.include_router(plugin_router, prefix="/api/v1")
 # M2 part B: /api/v1/questions/{pending, <id>/answer}（AskUserQuestion）
 app.include_router(question_router, prefix="/api/v1")
 app.include_router(build_orchestration_router(), prefix="/api/v1")
+# 2026-12-03 M2: 事实账本（Fact Ledger）REST 端点
+app.include_router(orchestration_facts_router, prefix="/api/v1")
 # Phase 1 observability: run snapshot + NDJSON event stream
 from backend.api.orch_run_control import router as orch_run_router
 
 app.include_router(orch_run_router, prefix="/api/v1")
+# M11: 跨平台 SSE 进度推送（Web / 远程客户端不再依赖 Electron IPC）
+app.include_router(orchestration_events_router, prefix="/api/v1")
 app.include_router(wiki_router, prefix="/api/v1")
 # M6 生态扩展: 用量/成本面板 (内存态 tracker, 与 API_MODE 无关)
 app.include_router(usage_router, prefix="/api/v1")

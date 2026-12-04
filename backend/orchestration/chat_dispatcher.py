@@ -24,13 +24,20 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.data.database import get_database
 from backend.domain.orch_events import RunEvent, make_event
+from backend.orchestration.cascade import (
+    CASCADE_POLICIES,
+    TERMINAL_STATUSES as _TERMINAL_STATUSES,
+    apply_cascade_failure,
+)
 from backend.orchestration.events import EventRecorder
 from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.lane_registry import LaneRegistry
 from backend.orchestration.models import Lane, RecoveryPolicy, Task, TaskPacket
 from backend.orchestration.orch_settings import OrchSettings, load_orch_settings
 from backend.orchestration.pause_state import PauseState
+from backend.orchestration.plan_approval_gate import enforce_plan_approval
 from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_hierarchy
+from backend.orchestration.prompt_cache_gate import PromptCacheGate
 from backend.orchestration.report_schema import Assertion
 from backend.orchestration.subagent_events import SubagentEventSink
 from backend.orchestration.subagent_runner import (
@@ -42,7 +49,6 @@ from backend.orchestration.task_registry import TaskRegistry
 from backend.orchestration.topology import (
     DependencyCycleError,
     build_waves,
-    downstream_closure,
     find_cycle,
 )
 from backend.orchestration.transcript import TaskTranscriptRecorder
@@ -76,9 +82,6 @@ MAX_OUTPUT_PREVIEW_CHARS = 500
 #: Wave 2 Minor 2 fix (2026-08-14): 防御性 retry 循环上限 —— 防未来 executor
 #: 退化（一直返回 retrying）导致 _run_subagent 无限循环 hang。
 MAX_LANE_ITERATIONS = 8
-
-#: 级联失败错误前缀 —— 下游任务因上游 failed/stopped 未启动即置 failed。
-_CASCADE_ERROR_PREFIX = "blocked_by_failed:"
 
 #: L2 (2026-08-23): followup 降级提示 —— 追加到聚合 markdown 对应子任务块尾部，
 #: 让 conductor 明确"拿到的是新任务结果而非续聊上下文"，避免误以为续聊已生效。
@@ -127,7 +130,7 @@ STEP_CONFIRM_TIMEOUT_SECONDS = 600
 #: Phase 3 (2026-10-28): 终态集合 —— ``in_flight`` 计算、级联取消、
 #: ``task_status`` 终态分支统一引用。``skipped``（用户跳过 auto_confirm 步骤）
 #: 必须与 done/failed/cancelled 同属终态，否则 dispatcher 会误判"仍在并行运行"。
-_TERMINAL_STATUSES: frozenset = frozenset({"done", "failed", "cancelled", "skipped"})
+#: 定义迁至 ``orchestration.cascade``（M7），与级联策略共用同一事实源。
 
 
 async def _classify_orchestration_mode(
@@ -219,6 +222,9 @@ class ChatTaskState:
     # 续聊父任务（由 followup_of 解析而来）：与计划层级父任务是两个概念 ——
     # 只有它构成隐式执行依赖并继承父任务对话历史。
     followup_parent_id: Optional[str] = None
+    # M7（2026-12-04）：本任务的级联策略覆盖（fail/skip/continue）。
+    # None = 跟随 ``OrchSettings.cascade_policy`` 全局默认。
+    cascade_policy: Optional[str] = None
 
 
 def build_acceptance_block(states: Iterable[ChatTaskState]) -> str:
@@ -310,6 +316,11 @@ class ChatDispatcher:
         self._states: Dict[str, ChatTaskState] = {}
         self._histories: Dict[str, List[Dict[str, Any]]] = {}
         self._semaphore = asyncio.Semaphore(self.settings.max_concurrent_subagents)
+        # M5 (2026-12-04): 前缀缓存闸门 —— 串行化 wave 首批派发，让首个请求把
+        # 共享前缀写入 provider prompt cache，其余任务命中缓存降低 token 成本。
+        self._cache_gate = PromptCacheGate(
+            enabled=self.settings.prompt_cache_gate_enabled
+        )
         # F1 (2026-08-12): run 内全局递增的 task 计数器。修复前每次 dispatch
         # 调用都从 t1 重编号，与 producer 计划的全局编号 t1..tN 错位 —— 前端
         # 按 task_id 合并 status，计划 t4-t6 永远收不到更新（UI 恒显 3/6）。
@@ -1183,17 +1194,13 @@ class ChatDispatcher:
     async def dispatch(self, tasks: List[Dict[str, str]]) -> str:
         """并行执行子任务，返回聚合 markdown（截断后进 conductor 上下文）。
 
-        P2-7 (2026-08-14): 三态路由 —— task_id 匹配计划 → goal/agent 以计划
-        为准（计划权威，DB 单源）；未知 task_id → 回退 tool-passed 值（允许
-        conductor 动态加任务）；缺 task_id → 自分配（计数器仅作缺省，跳过计划
-        已占编号）。匹配计划的 task_id 与 producer 的 task_plan 编号 t1..tN 对齐。
+        P2-7 (2026-08-14): 三态路由 —— task_id 匹配计划 → 计划权威（DB 单源；
+        与 producer 的 t1..tN 对齐）；未知 task_id → 回退 tool-passed 值；
+        缺 task_id → 自分配（计数器仅作缺省）。
 
         Args:
             tasks: ``[{"task_id": ..., "agent_id": ..., "goal": ...}]``。
-
-        Returns:
-            聚合 markdown：每个子结果截断 MAX_SUBAGENT_RESULT_CHARS 后拼接；
-            单任务失败以错误摘要参与聚合，其余任务继续（错误隔离）。
+        Returns: 聚合 markdown（截断后进 conductor 上下文，错误隔离聚合）。
         """
         # BU2 (round11): 预算触顶后拒绝后续批次 —— conductor 收到明确错误
         # 可停止重试派发（错误文本随工具结果进上下文）。
@@ -1207,6 +1214,7 @@ class ChatDispatcher:
                 f"wall_clock_exceeded: 本 run 墙钟上限（{self._wall_clock_limit_min} 分钟）"
                 "已到，派发被拒绝。请直接基于已有结果输出最终汇总。"
             )
+        enforce_plan_approval(self.run_id)
         # Wave 2 P1-4: 首次 dispatch 时间戳（放函数开头，resume 场景多轮
         # dispatch 只记第一次）。P1-5: 同步落库 dispatched_at —— update_plan
         # 据此返回 409（编辑生效窗口 = 首次派发前）。落库失败降级不阻塞。
@@ -1286,6 +1294,15 @@ class ChatDispatcher:
                 agent_id = self._states[parent_task_id].agent_id
                 # 续聊 goal 是新的 user 消息，不能被计划中的原始 goal 覆盖。
                 goal = str(raw.get("goal", ""))
+            # M7（2026-12-04）：任务级级联策略覆盖 —— 非法值一律忽略，
+            # 回落 ``OrchSettings.cascade_policy`` 全局默认。
+            raw_cascade = raw.get("cascade_policy")
+            cascade_policy = (
+                raw_cascade
+                if isinstance(raw_cascade, str)
+                and raw_cascade in CASCADE_POLICIES
+                else None
+            )
             state = ChatTaskState(
                 task_id=task_id,
                 agent_id=agent_id,
@@ -1296,6 +1313,7 @@ class ChatDispatcher:
                 followup_parent_id=parent_task_id,
                 followup_degraded=followup_degraded,
                 parent_tool_call_id=self._current_tool_call_id,
+                cascade_policy=cascade_policy,
             )
             if followup_of is not None and state.followup_parent_id is None:
                 logger.warning(
@@ -1358,16 +1376,28 @@ class ChatDispatcher:
                 + "。请修正 depends_on 后重新派发。"
             )
 
+        def _register_cancel_events(state: ChatTaskState) -> None:
+            """登记任务的 skip / merged 取消事件档案（B3 单任务跳过通道）。
+
+            M5 (2026-12-04): 前缀缓存闸门串行化 wave 首批派发，第二个任务
+            的 ``_run_one`` 要等首个跑完才开始。若事件档案也随 ``_run_one``
+            懒登记，排队中的任务在首个完成前无法被 ``cancel_task`` 受理 ——
+            故改为派发前整波预登记。
+            """
+            if state.task_id in self._task_skip_events:
+                return
+            self._task_skip_events[state.task_id] = asyncio.Event()
+            self._task_cancel_events[state.task_id] = asyncio.Event()
+
         async def _run_one(state: ChatTaskState) -> None:
             # B3 (2026-09-09): 单任务跳过 —— 每任务一对事件：``skip``（用户
             # 单任务跳过信号，cancel_task 置位）与 ``merged``（run 级取消 ∨
             # skip 的合并事件）。SubagentRunner 的 interrupt watcher 只收
             # 单个事件，故经 relay 把两个源都汇入 merged；runner 拿 merged
             # 后，run 级取消与单任务跳过走同一条软中断通道。
-            skip = asyncio.Event()
-            merged = asyncio.Event()
-            self._task_skip_events[state.task_id] = skip
-            self._task_cancel_events[state.task_id] = merged
+            _register_cancel_events(state)
+            skip = self._task_skip_events[state.task_id]
+            merged = self._task_cancel_events[state.task_id]
 
             async def _relay(src: asyncio.Event) -> None:
                 await src.wait()
@@ -1573,7 +1603,14 @@ class ChatDispatcher:
                 for tid in wave
                 if by_id[tid].status not in ("failed", "cancelled")
             ]
-            await asyncio.gather(*(_run_one(s) for s in runnable))
+            # M5: 闸门串行化首批派发 —— 取消事件档案须在派发前整波登记，
+            # 否则排队中的任务在首个任务完成前无法被 cancel_task 受理。
+            for state in runnable:
+                _register_cancel_events(state)
+            await self._cache_gate.gather(
+                [_run_one(s) for s in runnable],
+                prefix_key=f"wave-{wave_idx}",
+            )
             self._emit_wave(wave_completed_event(wave_idx, total_waves, wave))
             if self._cancelled.is_set():
                 continue
@@ -1582,25 +1619,17 @@ class ChatDispatcher:
             }
             if not newly_failed:
                 continue
-            cumulative_failed |= newly_failed
-            for tid in sorted(downstream_closure(deps_by_id, newly_failed)):
-                downstream = by_id.get(tid)
-                if downstream is None:
-                    continue
-                if downstream.status in _TERMINAL_STATUSES:
-                    continue
-                culprits = [
-                    d for d in deps_by_id.get(tid, []) if d in cumulative_failed
-                ]
-                downstream.status = "failed"
-                downstream.error = _CASCADE_ERROR_PREFIX + (
-                    ",".join(culprits) if culprits else "upstream"
-                )
-                # 级联置 failed 的任务并入累计失败集 —— 更下游才能引用到
-                # 直接上游 id（否则多级链 t1→t2→t3 中 t3 拿不到 t2）。
-                cumulative_failed.add(tid)
-                downstream.finished_at = time.time()
-                self._emit_task_status(downstream)
+            # M7（2026-12-04）：级联策略下沉到 ``orchestration.cascade`` ——
+            # fail（下游判死，默认）/ skip（下游标记跳过）/ continue
+            #（仅记录不阻断，下游照常执行）。
+            apply_cascade_failure(
+                by_id,
+                deps_by_id,
+                newly_failed,
+                cumulative_failed,
+                self._emit_task_status,
+                policy=self.settings.cascade_policy,
+            )
         # RP1 (round34): 本次请求的任务全部已被取消 —— 直接回错误，不跑聚合
         # 与 reviewer（空 states 会让复核收到无意义载荷）。
         if not states and skipped_cancelled:
@@ -2123,16 +2152,28 @@ class ChatDispatcher:
         丢弃。这里把 task_status 迁移同步投影为 task.queued/started/
         succeeded/failed/cancelled，让 step/审批事件有归属的 task 实体。
         发布失败全吞（观测尽力而为，绝不阻塞派发循环）。
+
+        M6（2026-12-04）：payload 扩展 —— 所有事件携带 ``retry_count`` 与
+        ``parent_task_id``（供前端渲染父子关系与重派链），终态事件额外携带
+        ``used_tokens`` / ``duration_ms`` / ``model``（供 LaneCard 徽章与
+        BoardSummaryBar 聚合；查询均 fail-open，缺失时不带键）。
         """
         event_type = event_type or self._TASK_LIFECYCLE_EVENTS.get(state.status)
         publisher = self._make_publisher()
         if event_type is None or publisher is None:
             return
         payload: Dict[str, Any] = {"goal": state.goal, "agent_id": state.agent_id}
+        # M6：所有事件携带层级与重试信息。
+        payload["retry_count"] = state.retry_count
+        if state.parent_task_id is not None:
+            payload["parent_task_id"] = state.parent_task_id
         if state.status == "done":
             payload["output_preview"] = self._preview(state)
         elif state.status == "failed":
             payload["error"] = state.error
+        # M6：终态事件附带可观测性数据（token / 时长 / 模型）。
+        if state.status in _TERMINAL_STATUSES:
+            payload.update(self._terminal_observability(state))
         event = make_event(
             run_id=self.run_id,
             seq=0,
@@ -2153,6 +2194,46 @@ class ChatDispatcher:
             asyncio.get_running_loop().create_task(_run())
         except RuntimeError:  # pragma: no cover — 均在协程上下文调用
             return
+
+    def _terminal_observability(self, state: ChatTaskState) -> Dict[str, Any]:
+        """M6：终态任务的可观测性 payload（``used_tokens`` / ``duration_ms`` / ``model``）。
+
+        查询均 fail-open（异常 / 缺失条件 → 不带对应键，不阻断事件发布）。
+        - ``duration_ms``：两脚时间戳齐备才计算（``started_at`` + ``finished_at``）。
+        - ``used_tokens``：经 ``UsageTracker.task_usage_since`` 查 ``usage_events``
+          表按 ``(session_id, task_id)`` 归因的累计 token。
+        - ``model``：取本任务最近一次 LLM 调用的模型名（同一 ``usage_events`` 行）。
+        """
+        result: Dict[str, Any] = {}
+        if state.started_at and state.finished_at:
+            result["duration_ms"] = int((state.finished_at - state.started_at) * 1000)
+        if not self.session_id or not self._first_dispatch_at:
+            return result
+        try:
+            from backend.services.usage_tracker import UsageTracker
+
+            result["used_tokens"] = UsageTracker().task_usage_since(
+                self.session_id,
+                state.task_id,
+                int(self._first_dispatch_at * 1000),
+            )
+        except Exception:  # noqa: BLE001 — 增强字段，失败不带键
+            logger.debug("terminal_observability: task_usage_since skipped", exc_info=True)
+        try:
+            from backend.data.database import _SQLITE_LOCK, get_database
+
+            with _SQLITE_LOCK:
+                row = get_database().get_connection().execute(
+                    "SELECT model FROM usage_events"
+                    " WHERE session_id = ? AND task_id = ?"
+                    " ORDER BY created_at DESC LIMIT 1",
+                    (self.session_id, state.task_id),
+                ).fetchone()
+            if row and row["model"]:
+                result["model"] = row["model"]
+        except Exception:  # noqa: BLE001 — 增强字段，失败不带键
+            logger.debug("terminal_observability: model lookup skipped", exc_info=True)
+        return result
 
     def set_approval_mode(self, mode: str) -> bool:
         """切换本 run 的子代理审批模式（"ask" | "auto"）；非法值返回 False。
