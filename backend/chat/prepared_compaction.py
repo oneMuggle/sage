@@ -253,7 +253,9 @@ class PreparedCompaction:
                 to_summarize, identities, end, llm_complete, previous_summary, focus_topic
             )
         )
-        self._task.add_done_callback(self._on_task_done)
+        # 槽位释放在 done callback 里做（而非 _run_pass 的 finally），
+        # 保证任务被 cancel 但尚未启动时 finally 不执行也不泄漏槽位。
+        self._task.add_done_callback(self._on_task_done_release)
         return True
 
     async def _run_pass(
@@ -299,11 +301,14 @@ class PreparedCompaction:
             logger.warning(
                 "prepared compaction: session=%s 预计算失败: %s", self._session_id, exc
             )
-        finally:
-            _release_slot()
 
-    def _on_task_done(self, task: asyncio.Future) -> None:
-        """取出后台任务的异常，避免 asyncio 的 "never retrieved" 告警。"""
+    def _on_task_done_release(self, task: asyncio.Future) -> None:
+        """取出后台任务的异常 + 释放槽位。
+
+        槽位在此释放（而非 _run_pass 的 finally），保证任务被 cancel 但
+        尚未进入事件循环时 finally 不执行也不会泄漏。
+        """
+        _release_slot()
         if task.cancelled():
             return
         exc = task.exception()

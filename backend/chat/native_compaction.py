@@ -56,6 +56,7 @@ _REJECTION_PATTERNS = (
     re.compile(r"not\s+(?:a\s+)?valid\s+param", re.IGNORECASE),
     re.compile(r"unsupported\s+param", re.IGNORECASE),
     re.compile(r"unrecognized\s+param", re.IGNORECASE),
+    re.compile(r"extra\s+inputs?\s+(?:are\s+)?not\s+permitted", re.IGNORECASE),
 )
 
 #: 进程内拒绝集：``{model_id}`` 的模型已被 provider 拒绝注入过。

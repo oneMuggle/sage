@@ -230,6 +230,20 @@ class TestIsStructuredContextManagementRejection:
         text = "context_management threshold too low"
         assert is_structured_context_management_rejection(text) is False
 
+    def test_anthropic_extra_inputs_rejection(self):
+        """Anthropic 返回 'Extra inputs are not permitted'，应匹配。"""
+        text = (
+            "messages.0.content.0.context_management: "
+            "Extra inputs are not permitted"
+        )
+        assert is_structured_context_management_rejection(text) is True
+
+    def test_extra_inputs_without_context_management_is_not_rejection(self):
+        """'Extra inputs' 文本必须同时提到 context_management 才算命中。"""
+        assert is_structured_context_management_rejection(
+            "Extra inputs are not permitted"
+        ) is False
+
 
 # ── mark / clear rejections ─────────────────────────────────────────────
 
