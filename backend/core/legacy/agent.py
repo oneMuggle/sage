@@ -2026,6 +2026,7 @@ class SageAgent:
             budget_tokens=budget,
             threshold_ratio=1.0,
             policy=compact_policy_for(getattr(self.llm_config, "model", None)),
+            session_id=getattr(self, "_current_session_id", None),
         )
         messages[:], report = pipeline.prepare(messages, preserve_structure=True)
         after = report.final_tokens

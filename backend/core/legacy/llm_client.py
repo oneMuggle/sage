@@ -99,6 +99,39 @@ def _is_image_unsupported_text(text: str) -> bool:
     return any(marker in lowered for marker in _IMAGE_UNSUPPORTED_MARKERS)
 
 
+def _detect_native_compaction_rejection(
+    exc: Exception, body_text: str,
+) -> None:
+    """M5(v6)：检测 provider 拒绝 context_management 参数并标记模型。
+
+    从 httpx 异常中提取请求 body 的 model 字段，若错误文本命中
+    native compaction rejection 模式，则标记该模型，后续请求跳过注入。
+    任何解析失败静默忽略（旁路检测，不影响主错误处理）。
+    """
+    try:
+        from backend.chat.native_compaction import (
+            is_structured_context_management_rejection,
+            mark_native_compaction_rejected,
+        )
+    except ImportError:
+        return
+    if not is_structured_context_management_rejection(body_text):
+        return
+    model = ""
+    try:
+        import json as _json
+
+        request = getattr(getattr(exc, "response", None), "request", None)
+        raw_body = getattr(request, "content", None)
+        if raw_body:
+            parsed = _json.loads(raw_body)
+            model = parsed.get("model", "")
+    except Exception:  # noqa: BLE001
+        return
+    if model:
+        mark_native_compaction_rejected(model)
+
+
 def _retry_settings() -> Tuple[int, float, float, float]:
     """读重试配置：委托给 ``resolve_retry_settings()``，env > app_settings > 默认。
 
@@ -706,6 +739,9 @@ class LLMClient:
                         "以启用视觉理解模型或本地 OCR 回退。",
                         status_code=status,
                     )
+                # M5(v6)：检测 provider 拒绝 context_management 参数。
+                # 命中时标记该模型，后续请求不再注入原生压缩参数。
+                _detect_native_compaction_rejection(exc, body_text)
             raise LLMError(LLMErrorType.UNKNOWN, f"LLM HTTP 错误: {status}", status_code=status)
         if isinstance(exc, (ValueError, KeyError)):  # noqa: UP038  (Py3.8: isinstance 不支持 X | Y)
             logger.error(f"LLM 响应解析失败: {exc}")
@@ -928,7 +964,31 @@ class LLMClient:
             body["reasoning_effort"] = hop.reasoning_effort
         if hop.thinking_budget is not None:
             body["thinking_budget"] = hop.thinking_budget
+        self._inject_native_compaction(body, hop.model)
         return body
+
+    def _inject_native_compaction(
+        self, body: Dict[str, Any], model: str,
+    ) -> None:
+        """M5(v6)：向请求体注入 provider 原生压缩参数（实验性）。
+
+        仅当模型在 ``MODEL_NATIVE_COMPACTION`` 中配置且 ``enabled=True``
+        时注入。注入失败或 provider 拒绝过该模型时静默跳过。
+        """
+        try:
+            from backend.chat.native_compaction import build_native_compaction_body
+            from backend.model_catalog.context import (
+                DEFAULT_COMPACT_THRESHOLD_RATIO,
+                model_context_window,
+            )
+        except ImportError:
+            return
+        window = self.config.context_window or model_context_window(model)
+        local_trigger = int(window * DEFAULT_COMPACT_THRESHOLD_RATIO)
+        fragment = build_native_compaction_body(model, local_trigger)
+        if fragment is None:
+            return
+        body.update(fragment.get("body", {}))
 
     async def chat(
         self,
@@ -1230,6 +1290,7 @@ class LLMClient:
             body["reasoning_effort"] = self.config.reasoning_effort
         if self.config.thinking_budget is not None:
             body["thinking_budget"] = self.config.thinking_budget
+        self._inject_native_compaction(body, self.config.model)
 
         # ===== M6 USAGE BEGIN: 流式 usage 捕获 (final chunk 若携带 usage) =====
         stream_model: str = self.config.model

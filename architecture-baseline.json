@@ -16,7 +16,7 @@
     "backend/api/wiki_routes.py": 1858,
     "backend/application/services/chat_service.py": 1601,
     "backend/core/legacy/agent.py": 4455,
-    "backend/core/legacy/llm_client.py": 1727,
+    "backend/core/legacy/llm_client.py": 1787,
     "backend/data/database.py": 2925,
     "backend/data/session_repo.py": 1279,
     "backend/data/settings_canonicalizer.py": 1146,
@@ -108,6 +108,8 @@
     "src/shared/api/demoOfficeAndSystemHandlers.ts": 856,
     "src/shared/api/officeApi.ts": 954,
     "backend/tests/presentation/test_presentation_routes.py": 826,
-    "src/features/presentation/PresentationDialog.tsx": 1003
+    "src/features/presentation/PresentationDialog.tsx": 1003,
+    "backend/chat/native_compaction.py": 175,
+    "backend/tests/unit/chat/test_native_compaction.py": 251
   }
 }

@@ -31,9 +31,17 @@ Phase 1 (Tool Result Pruner, model-free) → Phase 2 (LLM Summarizer) 的两阶�
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from backend.chat.compaction_events import (
+    CompactionEvent,
+    CompactionEventKind,
+    CompactionOutcome,
+    CompactionTrigger,
+    safe_record_compaction_event,
+)
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.token_meter import session_estimator
 from backend.chat.tool_pairing import find_balanced_cut
@@ -171,6 +179,7 @@ class ContextPipeline:
         keep_recent: int = DEFAULT_KEEP_RECENT,
         policy: Optional[CompactPolicy] = None,
         compaction_guard: Any = None,
+        session_id: Optional[str] = None,
     ):
         """初始化编排器。
 
@@ -192,6 +201,9 @@ class ContextPipeline:
                 ``backend.chat.compaction``）。用于在 LLM 摘要层加冷却期，
                 防止"压缩→生成→再压缩"的 rapid refill 死循环。
                 缺省新建一个（跨调用共享需由调用方传入同一实例）。
+            session_id: M4。当前会话 id。给定且本次压缩真的省了 token 时，
+                会往 ``compaction_events`` 表写一条 content-free 遥测事件
+                （机械压缩层）。None 表示不记事件。
         """
         self.context_window = context_window
         self.budget_tokens = budget_tokens
@@ -199,6 +211,7 @@ class ContextPipeline:
         self.retain_ratio = policy.retain_ratio if policy else retain_ratio
         self.keep_recent = keep_recent
         self.policy = policy
+        self.session_id = session_id
         if compaction_guard is None:
             from backend.chat.compaction_guard import CompactionGuard
 
@@ -277,6 +290,31 @@ class ContextPipeline:
         from backend.core.legacy.context_first_aid import first_aid_compact
 
         return first_aid_compact(messages)
+
+    def _layer_tail_demotion(
+        self, messages: List[Dict[str, Any]]
+    ) -> Tuple[int, int]:
+        """Layer 1.6: Tail 工具结果降级（M2）。
+
+        对 tail 区（保留的最近 ``keep_recent`` 条消息）中超过 6 轮的旧工具
+        结果替换为单行恢复提示，保留前 80 字符预览。
+        """
+        from backend.chat.tail_demotion import demote_stale_tail_tools
+
+        tail_start = max(0, len(messages) - self.keep_recent)
+        # 从尾部数轮次：最近一条 assistant 消息为第 0 轮
+        current_round = 0
+        for msg in reversed(messages):
+            if msg.get("role") == "assistant":
+                current_round += 1
+                break
+        # 若没有 assistant 消息，current_round 保持 0（所有 tool 消息都不降级）
+
+        before_tokens = estimate_messages_tokens(messages)
+        demoted, _saved = demote_stale_tail_tools(messages, tail_start, current_round)
+        messages[:] = demoted
+        after_tokens = estimate_messages_tokens(messages)
+        return before_tokens, after_tokens
 
     def _layer_sliding_window(
         self, messages: List[Dict[str, Any]]
@@ -402,7 +440,8 @@ class ContextPipeline:
     ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
         """同步压缩（Layer 0-2，无 LLM 调用）。
 
-        适用于 run_loop 迭代边界的预防性压缩，或 LLM 请求前的预算整理。
+        在 :meth:`_prepare_layers` 之外包一层，用于在压缩真的发生后记一条
+        content-free 遥测事件（M4）。
 
         Args:
             messages: 完整消息列表（按时间升序）
@@ -415,6 +454,40 @@ class ContextPipeline:
                 因为删消息会破坏 tool_call ↔ tool 配对与系统提示词。
             provider_usage: provider 返回的 usage 字典（含 prompt_tokens）。
                 偏差 >15% 时切换到 provider 实报，更准确。
+
+        Returns:
+            ``(compressed_messages, report)``
+        """
+        messages, report = self._prepare_layers(
+            messages,
+            system_content=system_content,
+            dynamic_parts=dynamic_parts,
+            query=query,
+            preserve_structure=preserve_structure,
+            provider_usage=provider_usage,
+        )
+        self._record_event(report)
+        return messages, report
+
+    def _prepare_layers(
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        system_content: str = "",
+        dynamic_parts: Optional[List[str]] = None,
+        query: Optional[str] = None,
+        preserve_structure: bool = False,
+        provider_usage: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
+        """执行 Layer 0-2 的机械压缩（不做遥测，不做 LLM 摘要）。
+
+        Args:
+            messages: 完整消息列表（按时间升序）
+            system_content: 基础系统提示词
+            dynamic_parts: 动态注入块（记忆、技能等）
+            query: 本轮用户输入（用于相关度截断）
+            preserve_structure: True 时只做保结构原地压缩
+            provider_usage: provider 返回的 usage 字典（含 prompt_tokens）
 
         Returns:
             ``(compressed_messages, report)``
@@ -481,6 +554,16 @@ class ContextPipeline:
             report.final_tokens = after
             return messages, report
 
+        # Layer 1.6: tail_demotion（M2）
+        before, after = self._layer_tail_demotion(messages)
+        if after < before:
+            report.layers_applied.append("tail_demotion")
+            report.layer_savings["tail_demotion"] = before - after
+
+        if self._should_stop(after):
+            report.final_tokens = after
+            return messages, report
+
         # Layer 2: sliding_window
         if not preserve_structure:
             before_tokens = estimate_messages_tokens(messages)
@@ -529,7 +612,7 @@ class ContextPipeline:
             ``(compressed_messages, report)``
         """
         # 先做同步层
-        messages, report = self.prepare(
+        messages, report = self._prepare_layers(
             messages,
             system_content=system_content,
             dynamic_parts=dynamic_parts,
@@ -564,7 +647,34 @@ class ContextPipeline:
                             "建议开启新会话"
                         )
 
+        self._record_event(report)
         return messages, report
+
+    def _record_event(self, report: CompressionReport) -> None:
+        """把本次压缩记成一条 content-free 遥测事件（M4）。
+
+        只在**真的压了**（``layers_applied`` 非空）且 ``session_id`` 已知时
+        写入 —— 没有会话归属的全局机械压缩不产生噪音。
+        """
+        if not self.session_id or not report.layers_applied:
+            return
+        kind = (
+            CompactionEventKind.SUMMARY
+            if "llm_compact" in report.layers_applied
+            else CompactionEventKind.MECHANICAL
+        )
+        safe_record_compaction_event(
+            CompactionEvent(
+                kind=kind,
+                trigger=CompactionTrigger.TURN_THRESHOLD,
+                outcome=CompactionOutcome.COMMITTED,
+                tokens_before=report.initial_tokens,
+                tokens_after=report.final_tokens,
+                layers_applied=tuple(report.layers_applied),
+                timestamp=time.time(),
+                session_id=self.session_id,
+            )
+        )
 
 
 __all__ = [
