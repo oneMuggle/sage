@@ -10,6 +10,15 @@
 - evidence / metadata / ledger 是否引用了文献池之外的 key
 
 输出 ``integrity_gate.json``，``ok`` 仅取决于是否存在 error 级问题。
+
+与 ``research_pipeline/integrity_modes.py`` 的关系：
+- **本模块**：做**跨产物一致性审计**（引用键解析、claim 核验、元数据一致性）
+- **``integrity_modes.py``**：做**内容质量检查**（基于 Lu et al. 2026 的 7 模式
+  AI 失败清单，由 LLM 判定 PASS/FAIL/SUSPECTED）
+
+两者互补，共同构成完整的完整性门禁。``integrity_modes`` 在 PRE_INTEGRITY
+（Stage 2.5）与 POST_INTEGRITY（Stage 4.5）被调用；本模块在文献导出阶段
+被调用。
 """
 
 from __future__ import annotations
