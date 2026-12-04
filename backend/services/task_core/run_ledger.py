@@ -76,7 +76,8 @@ class TaskRunLedger:
 
         run_id = str(uuid.uuid4())
         now_ms = started_at or int(time.time() * 1000)
-        self._db.get_connection().execute(
+        conn = self._db.get_connection()
+        conn.execute(
             """
             INSERT INTO task_run_ledger
                 (id, task_kind, task_name, state, started_at, session_id, created_at)
@@ -92,6 +93,9 @@ class TaskRunLedger:
                 now_ms,
             ),
         )
+        # 与 notification_outbox 一致：写后立即提交，避免把共享连接留在
+        # 未提交事务里（其他仓库的 _transaction() 要求连接空闲）。
+        conn.commit()
         logger.debug(
             "RunLedger: begin %s/%s (run_id=%s)", kind.value, name, run_id
         )
@@ -123,7 +127,8 @@ class TaskRunLedger:
         import time
 
         now_ms = ended_at or int(time.time() * 1000)
-        cursor = self._db.get_connection().execute(
+        conn = self._db.get_connection()
+        cursor = conn.execute(
             """
             UPDATE task_run_ledger
             SET state = ?, ended_at = ?, tokens_used = ?, seconds_used = ?
@@ -140,6 +145,7 @@ class TaskRunLedger:
                 TaskState.CANCELLED.value,
             ),
         )
+        conn.commit()
         updated = cursor.rowcount > 0 if hasattr(cursor, "rowcount") else False
         if updated:
             logger.debug(
@@ -163,7 +169,8 @@ class TaskRunLedger:
         import time
 
         now_ms = ended_at or int(time.time() * 1000)
-        cursor = self._db.get_connection().execute(
+        conn = self._db.get_connection()
+        cursor = conn.execute(
             """
             UPDATE task_run_ledger
             SET state = ?, ended_at = ?, tokens_used = ?, seconds_used = ?, error = ?
@@ -181,6 +188,7 @@ class TaskRunLedger:
                 TaskState.CANCELLED.value,
             ),
         )
+        conn.commit()
         updated = cursor.rowcount > 0 if hasattr(cursor, "rowcount") else False
         if updated:
             logger.debug("RunLedger: fail %s (error=%s)", run_id, error[:100])
@@ -221,6 +229,36 @@ class TaskRunLedger:
 
         rows = self._db.get_connection().execute(query, tuple(params)).fetchall()
         return [self._row_to_record(r) for r in rows]
+
+    def fail_all_running(self, error: str) -> int:
+        """崩溃恢复：批量把 ``state='running'`` 行标记为 ``failed``。
+
+        进程崩溃时 ``begin()`` 已写入但 ``finish()/fail()`` 未来得及执行，
+        行会滞留在 ``'running'``。下次启动由本方法统一收口为 ``'failed'``。
+
+        Returns:
+            影响的行数。
+        """
+        import time
+
+        now_ms = int(time.time() * 1000)
+        conn = self._db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE task_run_ledger
+            SET state = ?, ended_at = ?, error = ?
+            WHERE state = 'running'
+            """,
+            (TaskState.FAILED.value, now_ms, error),
+        )
+        conn.commit()
+        updated = cursor.rowcount if hasattr(cursor, "rowcount") else 0
+        if updated:
+            logger.warning(
+                "RunLedger: fail_all_running marked %d orphaned row(s) as failed",
+                updated,
+            )
+        return updated
 
     @staticmethod
     def _row_to_record(row: Any) -> TaskRunRecord:

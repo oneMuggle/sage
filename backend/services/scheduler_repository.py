@@ -215,3 +215,53 @@ class ScheduledTaskRepository:
                 (task_id,),
             )
             return cursor.rowcount > 0
+
+    # ─── last_status 可见性（TEC v2 B2 advance-before-execute）────────────
+    # 前端已支持 last_status='running' 渲染（ScheduledTasks.tsx:173 executing
+    # 徽章、TaskCenterRuntimeHost.tsx:72 持续轮询）。后端在 _fire() 执行前写入，
+    # 崩溃恢复时把滞留 running 行批量收口为 failed。
+
+    def set_last_status_running(self, task_id: str) -> bool:
+        """advance-before-execute：把 ``last_status`` 写成 ``'running'``。
+
+        CAS 守卫：仅对已启用的任务生效（``enabled=1``），禁用任务不进执行路径。
+        返回 rowcount > 0。失败仅告警，不阻断执行。
+        """
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET last_status = 'running', last_error = NULL
+                WHERE id = ? AND enabled = 1
+                """,
+                (task_id,),
+            )
+            return cursor.rowcount > 0
+
+    def find_running_last_status(self) -> List[str]:
+        """启动期扫描：返回所有 ``last_status='running'`` 的 task_id。
+
+        仅用于崩溃恢复诊断日志，不修改状态。
+        """
+        with _SQLITE_LOCK:
+            rows = self.db.get_connection().execute(
+                "SELECT id FROM scheduled_tasks WHERE last_status = 'running'"
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def set_last_status_failed_for_running(self, error: str) -> int:
+        """启动期恢复：把滞留 ``last_status='running'`` 的行批量回退到 ``'failed'``。
+
+        返回影响的行数。进程崩溃时 ``_fire()`` 的 finally 未执行，``last_status``
+        会滞留在 ``'running'``；下次启动由本方法收口为 ``'failed'``。
+        """
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET last_status = 'failed', last_error = ?
+                WHERE last_status = 'running'
+                """,
+                (error,),
+            )
+            return cursor.rowcount if hasattr(cursor, "rowcount") else 0

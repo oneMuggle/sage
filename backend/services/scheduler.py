@@ -731,6 +731,16 @@ class SchedulerService:
                 self._running.discard(task.id)
             self._record_claim_failure(task.id)
             raise ValidationError("task is already running")
+        # ── B2 advance-before-execute（前端已支持 last_status='running' 渲染）──
+        try:
+            if self._repository is not None:
+                self._repository.set_last_status_running(task.id)
+        except Exception:  # noqa: BLE001 — advance 失败不得阻断执行
+            logger.debug("advance-before-execute failed for %s", task.id, exc_info=True)
+        # ── B2 ledger begin（认领成功之后才记行，避免 phantom row） ──
+        from backend.services.scheduler_ledger_bridge import bridge_begin_run
+
+        ledger_run_id = bridge_begin_run(task.id, task.name, task.session_id)
         error = None
         outcome_message_id: Optional[str] = None
         outcome_duration_ms: Optional[int] = None
@@ -777,6 +787,10 @@ class SchedulerService:
                     message_id=outcome_message_id, duration_ms=outcome_duration_ms,
                 )
             finally:
+                # ── B2 ledger finish ──
+                from backend.services.scheduler_ledger_bridge import bridge_finish_run
+
+                bridge_finish_run(ledger_run_id, error, outcome_duration_ms)
                 with self._lock:
                     self._running.discard(task.id)
                 self._release_claim(task.id)
@@ -843,6 +857,9 @@ class SchedulerService:
             tasks_snapshot = list(self._tasks.values())
             misfire_log_snapshot = list(self._misfire_log)
             claim_failures_snapshot = list(self._claim_failures)
+            # B2 T7：暴露连续失败计数 + 当前正在运行的任务 ID
+            consecutive_failures_snapshot = dict(self._consecutive_failures)
+            currently_running = list(self._running)
 
         enabled_tasks = [t for t in tasks_snapshot if t.enabled]
         disabled_tasks = [t for t in tasks_snapshot if not t.enabled]
@@ -885,6 +902,9 @@ class SchedulerService:
             "misfire_log": misfire_log_snapshot,
             "claim_failures": claim_failures_snapshot,
             "next_fires": next_fires,
+            # B2 T7：连续失败计数 + 当前运行中任务
+            "consecutive_failures_snapshot": consecutive_failures_snapshot,
+            "currently_running": currently_running,
         }
 
     def _record_run(
