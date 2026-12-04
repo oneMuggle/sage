@@ -136,7 +136,7 @@ export function applyOrchestrationEventToBoard(evt: AgentEvent, sid: string): bo
     const runId = evt.run_id;
     const plan = evt.plan;
     const revision = evt.revision;
-    const changedTaskId = evt.change?.task_id;
+    const changedTaskId = evt.plan_change?.task_id;
     board.updateTaskBoard(sid, runId, (prev) => {
       if (!prev || prev.runId !== runId) return prev;
       if (

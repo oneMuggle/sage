@@ -924,7 +924,7 @@ export interface AgentEvent {
   plan?: TaskPlanItem[];
   // 编排闭环 M13 (2026-12-04): 计划演进事件载荷（与 llmStream.ts 同步）。
   revision?: number;
-  change?: {
+  plan_change?: {
     action: 'add' | 'update' | 'cancel';
     task_id: string;
     goal?: string;

@@ -50,7 +50,7 @@ async def test_update_pending_task_emits_plan_updated(tmp_path, monkeypatch):
     evt = d.entry_queue.get_nowait()
     assert evt["state"] == "plan_updated"
     assert evt["revision"] == 1
-    assert evt["change"]["action"] == "update"
+    assert evt["plan_change"]["action"] == "update"
     assert evt["plan"][0]["goal"] == "G1-new"
     await asyncio.sleep(0)  # 让 canonical 发布协程跑起来
     assert hub.events
@@ -64,7 +64,7 @@ async def test_add_task_to_plan_emits_add_event(tmp_path, monkeypatch):
     out = d.add_task_to_plan("t2", goal="G2", agent_id="coder", depends_on=["t1"])
     assert out["success"] is True
     evt = d.entry_queue.get_nowait()
-    assert evt["change"]["action"] == "add"
+    assert evt["plan_change"]["action"] == "add"
     assert any(item["task_id"] == "t2" for item in evt["plan"])
 
 
@@ -79,7 +79,7 @@ async def test_cancel_pending_task_emits_cancel_event(tmp_path, monkeypatch):
         events.append(d.entry_queue.get_nowait())
     plan_events = [e for e in events if e.get("state") == "plan_updated"]
     assert plan_events
-    assert plan_events[-1]["change"]["action"] == "cancel"
+    assert plan_events[-1]["plan_change"]["action"] == "cancel"
 
 
 @pytest.mark.asyncio()

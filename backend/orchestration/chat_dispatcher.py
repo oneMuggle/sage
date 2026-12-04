@@ -765,7 +765,7 @@ class ChatDispatcher:
         self._plan_revision += 1
         payload: Dict[str, Any] = {
             "revision": self._plan_revision,
-            "change": change,
+            "plan_change": change,
             "plan": list(self._plan_by_id.values()),
         }
         self._emit_chat_event(
