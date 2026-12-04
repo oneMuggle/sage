@@ -1,5 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../orchestration/FactLedgerPanel', () => ({
+  FactLedgerPanel: ({ scope, onClose }: { scope?: string; onClose: () => void }) => (
+    <div data-testid="mock-fact-ledger-panel" data-scope={scope}>
+      <button type="button" data-testid="mock-ledger-close" onClick={onClose}>
+        关闭
+      </button>
+    </div>
+  ),
+}));
 
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
 import type { ScoutFactsMeta } from '../../../shared/api/types/chatAndEventTypes';
@@ -202,6 +212,28 @@ describe('FactReconBlock', () => {
       'tool',
       'other',
     ]);
+  });
+
+  it('有 sessionId 时展开态出现「事实账本」入口按钮', () => {
+    render(<FactReconBlock sessionId="s1" messageId="m1" persistedFacts={PERSISTED} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-ledger-open')).toBeInTheDocument();
+  });
+
+  it('无 sessionId 时不渲染「事实账本」入口（账本以 sessionId 为 scope）', () => {
+    render(<FactReconBlock sessionId={null} messageId="m1" persistedFacts={PERSISTED} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.queryByTestId('fact-recon-ledger-open')).not.toBeInTheDocument();
+  });
+
+  it('点击入口打开账本面板并透传 scope；关闭后卸载', () => {
+    render(<FactReconBlock sessionId="s1" messageId="m1" persistedFacts={PERSISTED} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    fireEvent.click(screen.getByTestId('fact-recon-ledger-open'));
+    const panel = screen.getByTestId('mock-fact-ledger-panel');
+    expect(panel).toHaveAttribute('data-scope', 's1');
+    fireEvent.click(screen.getByTestId('mock-ledger-close'));
+    expect(screen.queryByTestId('mock-fact-ledger-panel')).not.toBeInTheDocument();
   });
 });
 

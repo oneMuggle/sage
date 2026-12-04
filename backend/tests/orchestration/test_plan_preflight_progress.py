@@ -96,7 +96,14 @@ def test_medium_task_wraps_scout(monkeypatch):
         return []
 
     async def fake_scout(
-        client, message, emit, clarifications, max_iterations=3, fallback_client=None
+        client,
+        message,
+        emit,
+        clarifications,
+        max_iterations=3,
+        fallback_client=None,
+        session_id=None,
+        system_prompt=None,
     ):
         return "- fact"
 
@@ -131,7 +138,14 @@ def test_medium_scout_done_event_carries_fact_detail(monkeypatch):
         return []
 
     async def fake_scout(
-        client, message, emit, clarifications, max_iterations=3, fallback_client=None
+        client,
+        message,
+        emit,
+        clarifications,
+        max_iterations=3,
+        fallback_client=None,
+        session_id=None,
+        system_prompt=None,
     ):
         return "- 事实甲在这里（来源：文档 A）\n- 事实乙在这里"
 
@@ -171,7 +185,14 @@ def test_medium_result_carries_structured_fact_detail(monkeypatch):
         return []
 
     async def fake_scout(
-        client, message, emit, clarifications, max_iterations=3, fallback_client=None
+        client,
+        message,
+        emit,
+        clarifications,
+        max_iterations=3,
+        fallback_client=None,
+        session_id=None,
+        system_prompt=None,
     ):
         return "- 事实甲在这里（来源：文档 A）\n- 事实乙在这里"
 
@@ -193,12 +214,9 @@ def test_medium_result_carries_structured_fact_detail(monkeypatch):
     assert "事实甲在这里" in result["scout_facts"]
 
 
-def test_scout_deep_success_does_not_emit_fact_detail(monkeypatch):
-    """scout_deep 成功 → 不产出 scout_facts_detail（调研报告走 ResearchSummaryCard）。
-
-    scout_deep 成功时 ``scout_facts`` 装的是调研报告上下文（语义与 lite scout
-    的事实清单不同），若复用同一键会把调研内容误标成事实清单。
-    """
+def test_scout_deep_success_emits_empty_fact_detail_with_routing_report(monkeypatch):
+    """scout_deep 成功 → scout_facts_detail.facts 为空（调研报告走 ResearchSummaryCard），
+    但 ``research_report`` 路由元数据照常挂载（供前端/落库展示走了哪个后端）。"""
     import backend.orchestration.scout_deep as scout_deep_module
 
     classifier_module = _patch_common(monkeypatch)
@@ -229,12 +247,16 @@ def test_scout_deep_success_does_not_emit_fact_detail(monkeypatch):
     monkeypatch.setattr(scout_deep_module, "research", fake_research)
 
     events, emit = _collect()
-    result = asyncio.run(plan_preflight.run_plan_preflight("复杂调研", emit=emit))
+    result = asyncio.run(
+        plan_preflight.run_plan_preflight("复杂调研任务的文献综述", emit=emit)
+    )
 
     assert result is not None
-    assert "scout_facts_detail" not in result, (
-        "scout_deep 成功时不应产出 lite scout 的事实清单"
+    detail = result.get("scout_facts_detail") or {}
+    assert not detail.get("facts"), (
+        "scout_deep 成功时 facts 应为空（调研报告上下文走 scout_facts，不混入事实清单）"
     )
+    assert detail.get("research_report", {}).get("backend") == "academic"
     assert result["scout_facts"] == "调研报告上下文"
 
 
@@ -332,7 +354,7 @@ def test_scout_retries_with_fallback_client_on_failure(monkeypatch):
     """首客户端非超时失败 → 用 fallback_client 再试一次并返回其事实。"""
     calls = []
 
-    async def fake_run_agent(client, goal, max_iterations=3, emit=None):
+    async def fake_run_agent(client, goal, max_iterations=3, emit=None, session_id=None, system_prompt=None):
         calls.append(client)
         if client == "bad":
             raise RuntimeError("thinking_effort unsupported")
@@ -353,7 +375,7 @@ def test_scout_retries_with_fallback_client_on_failure(monkeypatch):
 def test_scout_returns_empty_when_both_clients_fail(monkeypatch):
     """回退也失败 → 返回空串（跳过事实注入，不阻塞拆解）。"""
 
-    async def fake_run_agent(client, goal, max_iterations=3, emit=None):
+    async def fake_run_agent(client, goal, max_iterations=3, emit=None, session_id=None, system_prompt=None):
         raise RuntimeError("down")
 
     monkeypatch.setattr(plan_preflight, "_run_scout_agent", fake_run_agent)
@@ -369,7 +391,7 @@ def test_scout_without_fallback_returns_empty(monkeypatch):
     """未提供 fallback_client → 首客户端失败即返回空串，不再重试。"""
     calls = []
 
-    async def fake_run_agent(client, goal, max_iterations=3, emit=None):
+    async def fake_run_agent(client, goal, max_iterations=3, emit=None, session_id=None, system_prompt=None):
         calls.append(client)
         raise RuntimeError("down")
 
@@ -467,3 +489,108 @@ def test_run_scout_agent_caps_thinking_emits(monkeypatch):
     assert len(thinking) == 2
     assert [p["text"] for p in thinking] == ["想法0", "想法1"]
 
+
+
+# ---------------------------------------------------------------------------
+# M9: 研究后端路由标注（academic / code / web 一致）
+# ---------------------------------------------------------------------------
+
+
+def test_routing_annotation_emitted_on_scout_stage_for_web(monkeypatch):
+    """非 academic 路由 → 在 scout 阶段以 tool_call 标注「研究后端: <label>」。"""
+    classifier_module = _patch_common(monkeypatch)
+
+    async def fake_classify(message, context=None):
+        return ComplexityClassification(
+            complexity="medium", research_needed=True, reasoning=""
+        )
+
+    async def fake_clarify(client, message, emit):
+        return []
+
+    async def fake_scout(
+        client,
+        message,
+        emit,
+        clarifications,
+        max_iterations=3,
+        fallback_client=None,
+        session_id=None,
+        system_prompt=None,
+    ):
+        return "- fact"
+
+    monkeypatch.setattr(classifier_module, "classify_complexity", fake_classify)
+    monkeypatch.setattr(plan_preflight, "_clarify", fake_clarify)
+    monkeypatch.setattr(plan_preflight, "_scout", fake_scout)
+
+    events, emit = _collect()
+    asyncio.run(plan_preflight.run_plan_preflight("整理一份说明材料", emit=emit))
+
+    annotations = [
+        e["plan_progress"]
+        for e in events
+        if e["state"] == "plan_progress"
+        and e["plan_progress"]["stage"] == "scout"
+        and e["plan_progress"]["kind"] == "tool_call"
+        and e["plan_progress"]["text"].startswith("研究后端:")
+    ]
+    assert annotations, events
+    assert annotations[0]["text"] == "研究后端: 通用 web 检索"
+    assert annotations[0]["status"] == "progress"
+
+
+def test_routing_annotation_emitted_on_scout_deep_stage_for_academic(monkeypatch):
+    """academic 路由 → 标注挂在真正运行的 scout_deep 阶段（不留悬空 scout 进度）。"""
+    import backend.orchestration.scout_deep as scout_deep_module
+
+    classifier_module = _patch_common(monkeypatch)
+
+    async def fake_classify(message, context=None):
+        return ComplexityClassification(
+            complexity="complex", research_needed=True, reasoning=""
+        )
+
+    async def fake_clarify(client, message, emit):
+        return []
+
+    class _FakeReport:
+        confidence = 0.8
+        findings = ["发现一"]
+
+        def to_dict(self):
+            return {"confidence": 0.8, "findings": ["发现一"]}
+
+        def to_planner_context(self, limit):
+            return "调研报告上下文"
+
+    async def fake_research(**kwargs):
+        return _FakeReport()
+
+    monkeypatch.setattr(classifier_module, "classify_complexity", fake_classify)
+    monkeypatch.setattr(plan_preflight, "_clarify", fake_clarify)
+    monkeypatch.setattr(scout_deep_module, "research", fake_research)
+
+    events, emit = _collect()
+    asyncio.run(
+        plan_preflight.run_plan_preflight("复杂调研任务的文献综述", emit=emit)
+    )
+
+    annotations = [
+        e["plan_progress"]
+        for e in events
+        if e["state"] == "plan_progress"
+        and e["plan_progress"]["stage"] == "scout_deep"
+        and e["plan_progress"]["kind"] == "tool_call"
+        and e["plan_progress"]["text"] == "研究后端: 文献调研管线"
+    ]
+    assert annotations, events
+    # 不应在 scout 阶段留下悬空进度（academic 路径不走 scout_lite）
+    scout_progress = [
+        e
+        for e in events
+        if e["state"] == "plan_progress"
+        and e["plan_progress"]["stage"] == "scout"
+        and e["plan_progress"]["kind"] == "tool_call"
+    ]
+    assert scout_progress == []

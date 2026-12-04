@@ -146,7 +146,12 @@ def _patch_subagents(fake):
 
 @pytest.mark.asyncio()
 async def test_dispatch_parallel_runs_and_pushes_statuses():
-    """2 个子任务 → 事件序 queued→running→done 各 2 次，聚合含两子结果。"""
+    """2 个子任务 → 事件序 queued→running→done 各 2 次，聚合含两子结果。
+
+    M5 前缀缓存闸门：wave 内首个任务先跑完（把共享前缀写入 provider 缓存），
+    其余任务在首个完成后并发 —— 故 running/done 的交错由
+    "running running done done" 变为 "running done running done"。
+    """
     queue = _make_queue()
     dispatcher = ChatDispatcher(stream_id="s1", entry_queue=queue, run_id="orch-test")
     fake = _FakeSageAgent(results=["研究结果 A", "研究结果 B"])
@@ -161,10 +166,10 @@ async def test_dispatch_parallel_runs_and_pushes_statuses():
 
     events = _collect_task_status_events(queue)
     statuses = [e["status"] for e in events]
-    assert statuses == ["queued", "queued", "running", "running", "done", "done"]
+    assert statuses == ["queued", "queued", "running", "done", "running", "done"]
     assert {e["state"] for e in events} == {"task_status"}
     assert all(e["run_id"] == "orch-test" for e in events)
-    assert [e["task_id"] for e in events] == ["t1", "t2", "t1", "t2", "t1", "t2"]
+    assert [e["task_id"] for e in events] == ["t1", "t2", "t1", "t1", "t2", "t2"]
     assert all(e["retry_count"] == 0 for e in events)
 
     assert "研究结果 A" in aggregated

@@ -460,8 +460,13 @@ export const enWorkspaceAndTools = {
   'orchestration.board.done': 'Done',
   'orchestration.board.failed': 'Failed',
   'orchestration.board.running': 'Running',
+  'orchestration.board.tokens': 'Tokens',
+  'orchestration.board.elapsed': 'Elapsed',
   'orchestration.lane.elapsed': 'elapsed',
   'orchestration.lane.duration': 'total duration',
+  'orchestration.lane.tokens': 'Tokens used',
+  'orchestration.lane.parent': 'Parent task',
+  'orchestration.lane.retries': 'Retry count',
 
   // ─── A4 delivery-package decision drawer ─────
   'orchestration.drawer.close': 'Close',

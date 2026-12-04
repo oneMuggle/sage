@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-189；本索引以目录中的实际文件为准。
+> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-191；本索引以目录中的实际文件为准。
 
 
 ## 章节目录
@@ -132,6 +132,7 @@
 | 188 | [记忆与自进化契约化改造](./188-memory-evolution-contract.md) | `evolution_log` 补齐 `tokens_used`/`trigger_condition` 写入点 + `MemoryPolicy.retention_days` 接入修剪 + MemoryManager 单例化（`allowed_tiers` contextvar 化）+ FTS 写入口收口 + 召回不可信快照边界 + 裁剪响亮降级 |
 | 189 | [上下文管理优化（v1–v5 · 对标 DSH / ZCode）](./189-context-management-optimization.md) | 5 层渐进压缩管线（inject_budget → microcompact → first_aid → sliding_window → llm_compact）；v1 统一编排+token 精度+安全截断+Shadow Price+动态记忆预算+KV 复用+失败降级；v2 Spill 可取回+跨会话检索+溢出恢复+per-model 策略；v3 P0 reasoning/provider usage/时间触发/媒体保护 + P1 错误保护/组语义/摘要验证/Cache 断点；v4 估算自校准（EMA 锚定）+压缩熔断器+7 节结构化摘要+压缩后续接定向；v5 增量摘要（previous_summary）+扁平化合并防通胀+Rapid Refill 防护（CompactionGuard）+压缩后健康验证+文件操作元数据追踪+compaction.py 800 行棘轮拆分 |
 | 190 | [科研流水线证据闭环](./190-research-pipeline-evidence-loop.md) | claim 语义分级（6 类 semantic_class + 三档 support_level）+ 强制 locator + rubric 逻辑维三级扣分；passport v2 三个证据累积区（literature_corpus / experiment_provenance / claim_audit_results）；research_project ↔ research_writing 桥接（WRITING 阶段 + 护照解析 + writing-session 端点）；CLI `corpus-summary` 预览 |
+| 191 | [智能体能力优化](./191-agent-capability-optimization.md) | 事实账本（(scope,subject,predicate) 唯一 + 时序 + 矛盾标 contested + 软失效）+ 侦察缓存（TTL + topic hash）+ 工具事实提取 + PrefixGate 前缀缓存共享 + 级联策略（fail/skip/continue）+ 启动期 lane 对账 + Plan 生命周期（复杂任务强制审批 + 修订历史 + markdown）+ 研究技能路由 + Plan 模板库（4 JSON）+ SSE 跨平台进度流（after_seq 重放） |
 ---
 
 ## 核心章节（基础架构）
@@ -160,7 +161,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-189                                               |
+| 横切关注点 | 本目录 15-191                                               |
 
 ---
 

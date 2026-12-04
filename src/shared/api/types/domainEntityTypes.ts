@@ -739,6 +739,13 @@ export interface Lane {
   error: string | null;
   permission_preset: string;
   metadata: Record<string, unknown>;
+  // M6（2026-12-04）：canonical RunEvent 可观测性扩展，由 applyCanonicalEvent
+  // 从 task.* 事件 payload 写入。缺省 = 事件尚未携带该字段（旧事件 / queued 态）。
+  used_tokens?: number;
+  model?: string;
+  duration_ms?: number;
+  parent_task_id?: string | null;
+  retry_count?: number;
 }
 
 export interface Task {

@@ -21,6 +21,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.orchestration.llm_factory import build_llm_client_from_settings
 from backend.orchestration.models import Task, Team
+from backend.orchestration.plan_templates import (
+    fill_template_plan,
+    match_plan_template,
+)
 from backend.orchestration.task_registry import TaskRegistry
 from backend.orchestration.team_registry import TeamRegistry
 from backend.orchestration.workflow_mode import resolve_workflow_mode
@@ -331,7 +335,7 @@ class Planner:
 
         # Decompose using LLM or fallback to single-task decomposition.
         if self.llm_client is not None:
-            tasks, reasoning = await self._decompose_with_llm(
+            tasks, reasoning = await self._decompose_with_plan_template(
                 request, context, progress
             )
         else:
@@ -478,6 +482,33 @@ class Planner:
             original_request=request,
             reasoning=f"template: {template_id}",
         )
+
+    async def _decompose_with_plan_template(
+        self,
+        request: str,
+        context: Optional[Dict[str, Any]] = None,
+        progress: Optional[Callable[[str, str], Any]] = None,
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """M10 —— 模板命中则用模板骨架 + LLM 填充；未命中走原 LLM 分解路径。
+
+        模板命中但填充失败（LLM 报错 / 返回不可解析 / 拼不出任务）时回退到
+        原 ``_decompose_with_llm`` —— 模板是优化项，失败不改变既有行为。
+        """
+        template = match_plan_template(request)
+        if template is not None:
+            filled = await fill_template_plan(
+                template=template,
+                request=request,
+                base_prompt=self._build_decomposition_prompt(request, context),
+                llm_client=self.llm_client,
+                parse_response=self._parse_llm_response,
+                sanitize=self._sanitize_tasks,
+                stream=self._stream_decomposition,
+                progress=progress,
+            )
+            if filled is not None:
+                return filled
+        return await self._decompose_with_llm(request, context, progress)
 
     async def _decompose_with_llm(
         self,
