@@ -80,3 +80,18 @@ def test_tools_tokens_scales_with_schema_size():
 def test_tools_tokens_empty_is_zero():
     assert estimate_tools_tokens(None) == 0
     assert estimate_tools_tokens([]) == 0
+
+
+def test_run_ctx_budget_subtracts_overhead(monkeypatch):
+    from backend.core.legacy import context_first_aid
+
+    monkeypatch.setenv(context_first_aid.ENV_RUN_CTX_BUDGET, "100000")
+    assert context_first_aid.run_ctx_budget_tokens(overhead_tokens=30000) == 70000
+    assert context_first_aid.run_ctx_budget_tokens() == 100000
+
+
+def test_run_ctx_budget_overhead_never_negative(monkeypatch):
+    from backend.core.legacy import context_first_aid
+
+    monkeypatch.setenv(context_first_aid.ENV_RUN_CTX_BUDGET, "1000")
+    assert context_first_aid.run_ctx_budget_tokens(overhead_tokens=5000) == 0
