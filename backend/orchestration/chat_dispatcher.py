@@ -1926,6 +1926,19 @@ class ChatDispatcher:
             exit_subagent_depth,
         )
 
+        # M15 (2026-12-04): 聊天子任务写入统一执行账本（fail-open）。
+        from backend.orchestration.subtask_ledger import (
+            begin_subtask_ledger,
+            finish_subtask_ledger,
+            task_tokens,
+        )
+
+        ledger_run_id = begin_subtask_ledger(
+            self.run_id, state.task_id, self.session_id
+        )
+        _ledger_started = time.time()
+        _ledger_error: Optional[str] = None
+        _ledger_cancelled = False
         depth_token = enter_subagent_depth(current_subagent_depth() + 1)
         try:
             # RT10: backoff 仅对接受该 kwarg 的实现传递 —— 测试桩常见
@@ -1957,8 +1970,31 @@ class ChatDispatcher:
                     )
                 else:
                     result = await run_lane_with_retry(executor, lane, state.agent_id)
+            # M15: 失败/异常状态在 try 内登记错误，供 finally 写 ledger
+            # （后续 raise 发生在 finally 之后，不重复入账）。
+            if result.get("status") == "failed":
+                _ledger_error = str(result.get("error", "subtask failed"))
+            elif result.get("status") != "succeeded":
+                _ledger_error = (
+                    f"subtask unexpected status: {result.get('status')}"
+                )
+        except asyncio.CancelledError:
+            _ledger_cancelled = True
+            raise
+        except Exception as exc:  # noqa: BLE001 — 先记账再原样抛出
+            _ledger_error = str(exc)
+            raise
         finally:
             exit_subagent_depth(depth_token)
+            finish_subtask_ledger(
+                ledger_run_id,
+                error=_ledger_error,
+                cancelled=_ledger_cancelled,
+                seconds_used=time.time() - _ledger_started,
+                tokens_used=task_tokens(
+                    self.session_id, state.task_id, _ledger_started
+                ),
+            )
 
         # 重试信息回填 state → task_status 事件携带
         state.retry_count = lane.metadata.get("retry_count", 0) if lane.metadata else 0
