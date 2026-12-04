@@ -25,7 +25,7 @@ _DOUBLE_QUOTED = re.compile(r'"([a-z][a-z0-9_]+)"')
 # office_delete 是执行面工具，刻意不放进办公包（需在高级白名单单独添加）。
 # literature_pipeline 是主会话（primary）专用一等工具，设计文档 §Agent画像
 # 明确「只加进 primary、不进 researcher」，因此不归入任何专家能力包。
-_INTENTIONALLY_UNPACKED = {"office_delete", "literature_pipeline", "report"}
+_INTENTIONALLY_UNPACKED = {"office_delete", "literature_pipeline", "report", "enqueue_off_peak"}
 
 
 def _pack_tools() -> Set[str]:
