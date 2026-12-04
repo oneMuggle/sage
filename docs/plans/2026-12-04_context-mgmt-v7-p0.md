@@ -56,7 +56,7 @@
 - Produces: `estimate_tools_tokens(tools: Optional[Sequence[Any]]) -> int`；模块常量 `MEDIA_PART_TOKENS = 1000`。
 - `estimate_messages_tokens` 对含媒体块的消息自动加算（无需调用方改动）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 from backend.chat.token_estimator import (
@@ -105,8 +105,8 @@ def test_tools_tokens_empty_is_zero():
     assert estimate_tools_tokens([]) == 0
 ```
 
-- [ ] **Step 2: 运行确认失败**：`pytest backend/tests/unit/chat/test_token_estimation_v7.py -q` → ImportError。
-- [ ] **Step 3: 实现**
+- [x] **Step 2: 运行确认失败**：`pytest backend/tests/unit/chat/test_token_estimation_v7.py -q` → ImportError。
+- [x] **Step 3: 实现**
 
 ```python
 MEDIA_PART_TOKENS = 1000  # 单张图片/视频块固定估算（与 context_breakdown 口径一致）
@@ -132,8 +132,8 @@ def estimate_tools_tokens(tools) -> int:
 
 在 `estimate_messages_tokens` 循环里加 `total += _media_tokens(msg)`；更新 `__all__`。
 
-- [ ] **Step 4: 测试通过**。
-- [ ] **Step 5: 提交**：`git add ... && git commit -m "feat(context): token 估算计入媒体块与工具 schema（v7 P0-3）"`。
+- [x] **Step 4: 测试通过**。
+- [x] **Step 5: 提交**：`git add ... && git commit -m "feat(context): token 估算计入媒体块与工具 schema（v7 P0-3）"`。
 
 ---
 
@@ -148,7 +148,7 @@ def estimate_tools_tokens(tools) -> int:
 - `Agent._compact_if_over_budget(messages, iteration, failures, *, provider_prompt_tokens=0)`。
 - Consumes Task 1 的 `estimate_tools_tokens`。
 
-- [ ] **Step 1: 测试**（加入 `test_token_estimation_v7.py`）
+- [x] **Step 1: 测试**（加入 `test_token_estimation_v7.py`）
 
 ```python
 def test_run_ctx_budget_subtracts_overhead(monkeypatch):
@@ -160,8 +160,8 @@ def test_run_ctx_budget_subtracts_overhead(monkeypatch):
     assert clear == 100000
 ```
 
-- [ ] **Step 2: 确认失败**。
-- [ ] **Step 3: 实现**
+- [x] **Step 2: 确认失败**。
+- [x] **Step 3: 实现**
 
 ```python
 def run_ctx_budget_tokens(context_window=None, max_output_tokens=None, overhead_tokens=0):
@@ -190,8 +190,8 @@ def _compact_if_over_budget(self, messages, iteration, failures, *, provider_pro
 
 run_loop 中：循环前 `_last_prompt_tokens = 0`；每次 LLM 成功返回后更新 `_last_prompt_tokens = int((response.usage or {}).get("prompt_tokens") or 0)`；下一次 `_compact_if_over_budget(..., provider_prompt_tokens=_last_prompt_tokens)`。**注意**：`provider_usage` 只在 > 0 时传，避免把 0 当实报。
 
-- [ ] **Step 4: 相关测试通过**：`pytest backend/tests/unit/chat/test_token_estimation_v7.py backend/tests/unit/test_context_first_aid.py -q`（若文件名不同，先 `ls` 确认）。
-- [ ] **Step 5: 提交**。
+- [x] **Step 4: 相关测试通过**：`pytest backend/tests/unit/chat/test_token_estimation_v7.py backend/tests/unit/test_context_first_aid.py -q`（若文件名不同，先 `ls` 确认）。
+- [x] **Step 5: 提交**。
 
 ---
 
@@ -205,7 +205,7 @@ run_loop 中：循环前 `_last_prompt_tokens = 0`；每次 LLM 成功返回后�
 - Produces: `sample_messages_for_summary(messages, max_chars=DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS) -> Tuple[List[str], int]`（渲染后的行 + 省略条数），以及常量 `DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS = 160_000`。
 - `build_compaction_prompt(..., max_transcript_chars=...)` 使用采样结果。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
 
 ```python
 from backend.chat.compaction import (
@@ -247,8 +247,8 @@ def test_default_cap_constant_used():
     assert DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS >= 100_000
 ```
 
-- [ ] **Step 2: 确认失败**。
-- [ ] **Step 3: 实现**（要点）
+- [x] **Step 2: 确认失败**。
+- [x] **Step 3: 实现**（要点）
 
 ```python
 DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS = 160_000
@@ -315,8 +315,8 @@ def sample_messages_for_summary(messages, max_chars=DEFAULT_MAX_SUMMARY_TRANSCRI
 
 `build_compaction_prompt` 改为 `transcript_lines, _ = sample_messages_for_summary(messages, max_transcript_chars)`，随后 `"\n".join(...)`。
 
-- [ ] **Step 4: 测试通过** + 既有 compaction 套件回归：`pytest backend/tests/unit/chat/test_compaction*.py -q`。
-- [ ] **Step 5: 提交**。
+- [x] **Step 4: 测试通过** + 既有 compaction 套件回归：`pytest backend/tests/unit/chat/test_compaction*.py -q`。
+- [x] **Step 5: 提交**。
 
 ---
 
@@ -346,7 +346,7 @@ def cap_tool_result_for_context(
 ) -> Tuple[str, int]:  # (进入上下文的文本, 计入预算的字符数)
 ```
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
 
 ```python
 from backend.chat.spill import SpillStore
@@ -405,12 +405,12 @@ def test_read_spill_output_is_never_respilled(tmp_path):
     assert "spill://" not in text
 ```
 
-- [ ] **Step 2: 确认失败（模块不存在）**。
-- [ ] **Step 3: 实现 `tool_result_cap.py`**（要点：开关解析 `os.environ.get("SAGE_TOOL_RESULT_SPILL","1") != "0"`；`remaining_budget <= 0` 且 spill 不可用时返回"未注入"提示；spill 成功时返回 `head(preview_chars) + ref.to_notice()`，`charged=len(result)`；异常时 `logger.warning` 并走旧截断）。
-- [ ] **Step 4: agent.py 委托**（保留 `_pending_tool_image_feedback` 旁路赋值；闭包改为调用新函数并扣减 `remaining_budget`；若调用点能拿到工具名则传入，拿不到则默认空串）。
-- [ ] **Step 5: tail_demotion**：`DEFAULT_RECOVERY_HINT = "[工具输出已折叠，完整内容在会话历史中（可用 session_search 检索）]"`，同步 docstring 示例。
-- [ ] **Step 6: 测试通过** + `pytest backend/tests/unit/chat/test_tool_result_cap.py -q`。
-- [ ] **Step 7: 提交**。
+- [x] **Step 2: 确认失败（模块不存在）**。
+- [x] **Step 3: 实现 `tool_result_cap.py`**（要点：开关解析 `os.environ.get("SAGE_TOOL_RESULT_SPILL","1") != "0"`；`remaining_budget <= 0` 且 spill 不可用时返回"未注入"提示；spill 成功时返回 `head(preview_chars) + ref.to_notice()`，`charged=len(result)`；异常时 `logger.warning` 并走旧截断）。
+- [x] **Step 4: agent.py 委托**（保留 `_pending_tool_image_feedback` 旁路赋值；闭包改为调用新函数并扣减 `remaining_budget`；若调用点能拿到工具名则传入，拿不到则默认空串）。
+- [x] **Step 5: tail_demotion**：`DEFAULT_RECOVERY_HINT = "[工具输出已折叠，完整内容在会话历史中（可用 session_search 检索）]"`，同步 docstring 示例。
+- [x] **Step 6: 测试通过** + `pytest backend/tests/unit/chat/test_tool_result_cap.py -q`。
+- [x] **Step 7: 提交**。
 
 ---
 
@@ -425,7 +425,7 @@ def test_read_spill_output_is_never_respilled(tmp_path):
 **Interfaces:**
 - Produces: `strip_media_for_retry(messages) -> Tuple[List[Dict[str, Any]], int]`；`usage_prompt_tokens(usage: Optional[Dict[str, Any]]) -> int`。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
 
 ```python
 from backend.chat.overflow_recovery import strip_media_for_retry, usage_prompt_tokens
@@ -466,12 +466,12 @@ def test_new_overflow_markers_detected():
     assert _is_context_overflow_text("request entity too large")
 ```
 
-- [ ] **Step 2: 确认失败**。
-- [ ] **Step 3: 实现**（overflow_recovery：替换媒体块为 `{"type":"text","text":"[图片已省略以缩小请求体]"}`，返回新列表与新 dict；usage 提取按 prompt_tokens → input_tokens + cache_read_input_tokens / prompt_cache_hit_tokens 口径，与 `extract_cached_tokens` 对齐）。
-- [ ] **Step 4: 接入 agent 溢出重试环**：在 `except LLMError` 内、first_aid 之前增加 `_media_strip_attempts`（上限 1）；命中计数 + `strip_media_for_retry(messages)` 有改动则 `continue` 重试。
-- [ ] **Step 5: llm_client 特征串扩充**：`"request too large", "request_too_large", "payload too large", "payload_too_large", "request entity too large", "input is too large", "content too large"`。
-- [ ] **Step 6: 测试通过** + `pytest backend/tests/unit/chat/test_overflow_recovery*.py backend/tests/unit/chat/test_native_compaction_client.py -q`。
-- [ ] **Step 7: 提交**。
+- [x] **Step 2: 确认失败**。
+- [x] **Step 3: 实现**（overflow_recovery：替换媒体块为 `{"type":"text","text":"[图片已省略以缩小请求体]"}`，返回新列表与新 dict；usage 提取按 prompt_tokens → input_tokens + cache_read_input_tokens / prompt_cache_hit_tokens 口径，与 `extract_cached_tokens` 对齐）。
+- [x] **Step 4: 接入 agent 溢出重试环**：在 `except LLMError` 内、first_aid 之前增加 `_media_strip_attempts`（上限 1）；命中计数 + `strip_media_for_retry(messages)` 有改动则 `continue` 重试。
+- [x] **Step 5: llm_client 特征串扩充**：`"request too large", "request_too_large", "payload too large", "payload_too_large", "request entity too large", "input is too large", "content too large"`。
+- [x] **Step 6: 测试通过** + `pytest backend/tests/unit/chat/test_overflow_recovery*.py backend/tests/unit/chat/test_native_compaction_client.py -q`。
+- [x] **Step 7: 提交**。
 
 ---
 
@@ -484,7 +484,7 @@ def test_new_overflow_markers_detected():
 
 **前置**：`pytest.ini` 已配置 `asyncio_mode = auto`；DB 测试使用 conftest 的 `setup_test_db` fixture。
 
-- [ ] **Step 1: prepared_compaction 测试**（要点）
+- [x] **Step 1: prepared_compaction 测试**（要点）
 
 ```python
 import asyncio
@@ -537,8 +537,8 @@ async def test_background_pass_hit_and_single_use():
 
 （另加：take 指纹失配返回 None；空摘要进入退避；`_acquire_slot/_release_slot` 计数不越界。）
 
-- [ ] **Step 2: tail_demotion 测试**（要点：构造 8+ 轮消息，验证 6 轮前的旧 tool 结果被折叠、近轮保留、assistant tool_calls 不动、dict 不被修改、`saved_tokens > 0`）。
-- [ ] **Step 3: compaction_events 测试**（要点：`tokens_saved` 非负；record + stats roundtrip；`safe_record` 在 monkeypatch 抛 `sqlite3.Error` 时返回 False）。DB 用例：
+- [x] **Step 2: tail_demotion 测试**（要点：构造 8+ 轮消息，验证 6 轮前的旧 tool 结果被折叠、近轮保留、assistant tool_calls 不动、dict 不被修改、`saved_tokens > 0`）。
+- [x] **Step 3: compaction_events 测试**（要点：`tokens_saved` 非负；record + stats roundtrip；`safe_record` 在 monkeypatch 抛 `sqlite3.Error` 时返回 False）。DB 用例：
 
 ```python
 def test_record_and_stats_roundtrip(setup_test_db):
@@ -558,8 +558,8 @@ def test_record_and_stats_roundtrip(setup_test_db):
     assert stats["success_rate"] == 1.0
 ```
 
-- [ ] **Step 4: 运行**：`pytest backend/tests/unit/chat/test_prepared_compaction.py backend/tests/unit/chat/test_tail_demotion.py backend/tests/unit/chat/test_compaction_events.py -q`。
-- [ ] **Step 5: 提交**。
+- [x] **Step 4: 运行**：`pytest backend/tests/unit/chat/test_prepared_compaction.py backend/tests/unit/chat/test_tail_demotion.py backend/tests/unit/chat/test_compaction_events.py -q`。
+- [x] **Step 5: 提交**。
 
 ---
 
@@ -570,15 +570,15 @@ def test_record_and_stats_roundtrip(setup_test_db):
 - Modify: `architecture-baseline.json`（agent.py / llm_client.py 实际行数）
 - Modify: 本计划文件（实施步骤全部勾选）
 
-- [ ] **Step 1: 技术文档**：写 v7 P0 五项能力、关键文件、测试套件、已知限制（媒体估算为固定 1000 token；摘要采样为确定性分层采样）。
-- [ ] **Step 2: 棘轮**：`node scripts/architecture-check.mjs`，按输出更新 `architecture-baseline.json` 中增长文件的值（agent.py、llm_client.py 等；其余不新增条目）。
-- [ ] **Step 3: 全量验证**：
+- [x] **Step 1: 技术文档**：写 v7 P0 五项能力、关键文件、测试套件、已知限制（媒体估算为固定 1000 token；摘要采样为确定性分层采样）。
+- [x] **Step 2: 棘轮**：`node scripts/architecture-check.mjs`，按输出更新 `architecture-baseline.json` 中增长文件的值（agent.py、llm_client.py 等；其余不新增条目）。
+- [x] **Step 3: 全量验证**：
   - `pytest backend/tests/unit/chat/ -q`
   - `pytest backend/tests/unit/test_context_first_aid.py backend/tests/unit/test_context_microcompact.py -q`（文件名按实际存在为准）
   - py38 严格检查：`python scripts/check_py38_compat.py`（以仓库实际脚本名为准）
   - `node scripts/architecture-check.mjs`
-- [ ] **Step 4: 提交**：`docs: 归档上下文管理 v7 P0 到 §185 + 棘轮基线`。
-- [ ] **Step 5: 实施完成后**：把计划文件中的 `[ ]` 全部改为 `[x]`；功能合并后再按文档规范删除计划文件（不在本 PR 删除）。
+- [x] **Step 4: 提交**：`docs: 归档上下文管理 v7 P0 到 §185 + 棘轮基线`。
+- [x] **Step 5: 实施完成后**：把计划文件中的 `[ ]` 全部改为 `[x]`；功能合并后再按文档规范删除计划文件（不在本 PR 删除）。
 
 ---
 
