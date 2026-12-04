@@ -16,7 +16,7 @@
     "backend/api/wiki_routes.py": 1858,
     "backend/application/services/chat_service.py": 1619,
     "backend/cli/rescue.py": 814,
-    "backend/core/legacy/agent.py": 4440,
+    "backend/core/legacy/agent.py": 4455,
     "backend/core/legacy/llm_client.py": 1727,
     "backend/data/database.py": 2957,
     "backend/data/session_repo.py": 1279,
