@@ -175,3 +175,59 @@ def effective_window(
             return min(known)
         return model_context_window(model_id)
     return min([fixed, *known])
+
+
+# ── Provider Native Compaction (M5, 实验性) ─────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class NativeCompactionConfig:
+    """Provider 端原生压缩配置。
+
+    部分 provider（OpenAI Responses API、Anthropic Messages API）支持在服务端
+    直接压缩上下文，比客户端摘要更省 token、延迟更低。此配置控制是否对
+    特定模型启用此能力。
+
+    **默认全部 ``enabled=False``**：Sage 当前只走 ``/v1/chat/completions``，
+    OpenAI 的 ``context_management`` 仅 Responses API 支持，Anthropic 需
+    beta header；绝大多数代理网关不转发这两个参数，硬注入会 400。
+    当用户的网关支持转发时，才把 ``enabled`` 改为 True。
+
+    Attributes:
+        enabled: 是否启用。默认 False。
+        compact_threshold: 触发原生压缩的 token 阈值。0 表示按本地压缩阈值
+            减去安全边距自动推导。
+        safety_margin: 本地触发阈值的安全边距，确保原生压缩先于本地压缩。
+        dialect: 协议方言。``"openai_responses"`` 用 OpenAI Responses API 的
+            ``[{"type":"compaction",...}]`` 格式；``"anthropic_messages"``
+            用 Anthropic Messages API 的 ``{"edits":[...]}`` 格式。
+    """
+
+    enabled: bool = False
+    compact_threshold: int = 0
+    safety_margin: int = 8_192
+    dialect: str = "openai_responses"
+
+
+#: 默认不开启原生压缩。需要时按模型前缀加入。
+MODEL_NATIVE_COMPACTION: Dict[str, NativeCompactionConfig] = {}
+
+
+def native_compaction_for(model_id: Optional[str]) -> Optional[NativeCompactionConfig]:
+    """查模型对应的原生压缩配置。
+
+    匹配规则同 ``compact_policy_for``（精确 > 最长前缀）。
+    未命中返回 None。只返回 ``enabled=True`` 的配置。
+    """
+    if not model_id:
+        return None
+    if model_id in MODEL_NATIVE_COMPACTION:
+        cfg = MODEL_NATIVE_COMPACTION[model_id]
+        return cfg if cfg.enabled else None
+    best: Optional[NativeCompactionConfig] = None
+    best_len = 0
+    for key, cfg in MODEL_NATIVE_COMPACTION.items():
+        if model_id.startswith(key) and len(key) > best_len:
+            best = cfg if cfg.enabled else None
+            best_len = len(key)
+    return best

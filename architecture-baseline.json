@@ -14,11 +14,11 @@
     "backend/api/project_routes.py": 1420,
     "backend/api/project_schemas.py": 868,
     "backend/api/wiki_routes.py": 1858,
-    "backend/application/services/chat_service.py": 1619,
-    "backend/cli/rescue.py": 814,
+    "backend/application/services/chat_service.py": 1618,
+    "backend/cli/rescue.py": 813,
     "backend/core/legacy/agent.py": 4455,
-    "backend/core/legacy/llm_client.py": 1727,
-    "backend/data/database.py": 2957,
+    "backend/core/legacy/llm_client.py": 1808,
+    "backend/data/database.py": 2958,
     "backend/data/session_repo.py": 1279,
     "backend/data/settings_canonicalizer.py": 1146,
     "backend/main.py": 2322,
@@ -111,6 +111,8 @@
     "src/shared/api/officeApi.ts": 954,
     "backend/tests/presentation/test_presentation_routes.py": 826,
     "src/features/presentation/PresentationDialog.tsx": 1003,
-    "backend/services/goal_service.py": 928
+    "backend/chat/native_compaction.py": 177,
+    "backend/tests/unit/chat/test_native_compaction.py": 266,
+    "backend/services/goal_service.py": 927
   }
 }

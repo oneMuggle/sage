@@ -15,10 +15,26 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from backend.chat.compaction import compact_messages, should_compact
+from backend.chat.compaction import (
+    MIN_COMPACT_MESSAGE_COUNT,
+    build_summary_message,
+    compact_messages,
+    default_compact_threshold,
+    estimate_messages_tokens,
+    should_compact,
+)
+from backend.chat.compaction_events import (
+    CompactionEvent,
+    CompactionEventKind,
+    CompactionOutcome,
+    CompactionTrigger,
+    safe_record_compaction_event,
+)
 from backend.chat.compaction_guard import CompactionGuard
+from backend.chat.compaction_support import post_compaction_validate
+from backend.chat.prepared_compaction import PreparedCompaction
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
 from backend.memory import get_memory_manager
@@ -51,6 +67,26 @@ _AUTO_COMPACT_GUARDS: Dict[str, CompactionGuard] = {}
 
 #: 守卫表上限。超出后按插入顺序淘汰最早的条目，避免长期运行后无限增长。
 _MAX_TRACKED_COMPACTION_GUARDS = 64
+
+#: M1(v6): 会话级预计算压缩状态表 —— 保存每个会话的后台摘要预计算候选。
+_PREPARED_COMPACTIONS: Dict[str, PreparedCompaction] = {}
+
+#: 预计算状态表上限。与守卫表同口径，超出后淘汰最早的会话。
+_MAX_TRACKED_PREPARED_COMPACTIONS = 64
+
+
+def _get_prepared_compaction(session_id: str) -> PreparedCompaction:
+    """取（必要时创建）会话级预计算压缩状态。"""
+    prepared = _PREPARED_COMPACTIONS.get(session_id)
+    if prepared is None:
+        if len(_PREPARED_COMPACTIONS) >= _MAX_TRACKED_PREPARED_COMPACTIONS:
+            oldest = next(iter(_PREPARED_COMPACTIONS))
+            stale = _PREPARED_COMPACTIONS.pop(oldest, None)
+            if stale is not None:
+                stale.discard("会话表淘汰")
+        prepared = PreparedCompaction(session_id)
+        _PREPARED_COMPACTIONS[session_id] = prepared
+    return prepared
 
 
 def _get_compaction_guard(session_id: str) -> CompactionGuard:
@@ -126,6 +162,30 @@ def _build_compaction_llm_callable(
         return await client.complete(prompt, retry_callback=retry_callback)
 
     return _complete_with_retry
+
+
+def _resolve_compaction_llm_callable(
+    llm_config: Optional[Dict],
+    retry_callback: Optional[Callable[[Any], None]] = None,
+):
+    """装配压缩摘要用的 LLM complete 回调。
+
+    与 :func:`_build_compaction_llm_callable` 共享同一份"本次请求自带配置
+    优先、否则回退持久化 settings"的语义，只是把两条来源收敛到一处 ——
+    同步压缩与 M1(v6) 的后台预计算都要用到它。
+    """
+    if llm_config:
+        from backend.core.legacy.llm_client import LLMClient, LLMConfig
+
+        compaction_client = LLMClient(LLMConfig(**llm_config))
+        if retry_callback is None:
+            return compaction_client.complete
+
+        async def _complete_with_retry(prompt: str) -> str:
+            return await compaction_client.complete(prompt, retry_callback=retry_callback)
+
+        return _complete_with_retry
+    return _build_compaction_llm_callable(retry_callback)
 
 
 def _persist_compaction(
@@ -209,10 +269,52 @@ def _persist_compaction(
     return after
 
 
+def _try_splice_prepared(
+    prepared: PreparedCompaction,
+    messages: List[DbMessage],
+) -> Optional[Tuple[List[Any], int]]:
+    """尝试用预计算摘要拼装压缩结果（M1(v6)）。
+
+    命中条件：预计算覆盖的前缀消息身份未变（durable id / 内容摘要一致）。
+    命中时摘要替换的是**那一个固定前缀**，其后到达的消息原样留在尾部 ——
+    切点不再重算，预计算摘要也就无需重做。
+
+    任何环节失败（指纹不匹配 / P1-3 摘要不够小 / 健康验证不通过）都返回
+    ``None``，由调用方退回同步压缩，绝不返回半成品。
+
+    Returns:
+        ``(new_messages, removed_count)``；未命中返回 ``None``。
+    """
+    entry = prepared.take(messages)
+    if entry is None:
+        return None
+    shadowed = list(messages[: entry.compress_end])
+    try:
+        summary_msg = build_summary_message(entry.digest, shadowed)
+    except Exception as exc:
+        logger.warning(
+            "[M1] session=%s 预计算摘要不可用(%s)，退回同步压缩",
+            _safe_log_field(entry.session_id),
+            exc,
+        )
+        return None
+    new_messages = [summary_msg] + list(messages[entry.compress_end :])
+    probe = post_compaction_validate(new_messages)
+    if not probe.healthy:
+        logger.warning(
+            "[M1] session=%s 预计算压缩后健康验证失败(%s)，退回同步压缩",
+            _safe_log_field(entry.session_id),
+            probe.reason,
+        )
+        return None
+    return new_messages, entry.compress_end
+
+
 async def _maybe_auto_compact_session(
     session_id: str,
     llm_config: Optional[Dict],
     retry_callback: Optional[Callable[[Any], None]] = None,
+    query: Optional[str] = None,
 ) -> Optional[Dict[str, int]]:
     """聊天请求层的自动压缩钩子（M4）。
 
@@ -226,6 +328,13 @@ async def _maybe_auto_compact_session(
 
     本函数**可以抛 CompactionError / 其他异常**——调用方（producer）
     统一 try/except：压缩失败只记日志，绝不阻塞聊天。
+
+    Args:
+        session_id: 会话 id
+        llm_config: LLM 配置（与聊天同配置）
+        retry_callback: 重试回调
+        query: M3。本轮用户输入。用于提取 focus_topic，让摘要优先保留
+            与该主题相关的信息。None 或空串时跳过 focus 指令。
 
     Returns:
         压缩成功时返回 ``{"before": int, "after": int, "removed": int}``；
@@ -241,7 +350,33 @@ async def _maybe_auto_compact_session(
     # 直接跑在事件循环上会冻结所有并发流的 NDJSON attach 与 HTTP 路由。
     # py_compat.to_thread: py3.8 无 asyncio.to_thread（win7 同步预铺）
     messages = await to_thread(lambda: message_repo.get_active_segment(session_id))
-    if not should_compact(messages):
+    threshold = default_compact_threshold()
+    prepared = _get_prepared_compaction(session_id)
+
+    # M3(v6)：从用户 query 提取焦点主题，让摘要优先保留相关信息
+    focus_topic = None
+    if query:
+        from backend.chat.focus_topic import extract_focus_topic
+        focus_topic = extract_focus_topic(query)
+
+    if not should_compact(messages, threshold=threshold):
+        # M1(v6)：还没到压缩阈值，但已进入"准备区"（阈值以下 12% 以内）——
+        # 后台异步预计算一次摘要，让下一轮真正触发压缩时能直接复用，
+        # 省掉一次同步 LLM 等待（压缩调用实测可达数十秒）。
+        if (
+            len(messages) >= MIN_COMPACT_MESSAGE_COUNT
+            and prepared.should_prepare(estimate_messages_tokens(messages), threshold)
+        ):
+            llm_complete = _resolve_compaction_llm_callable(llm_config, retry_callback)
+            if llm_complete is not None:
+                await prepared.maybe_start_background_pass(
+                    messages, llm_complete, focus_topic=focus_topic
+                )
+            else:
+                logger.info(
+                    "[M1] session=%s 进入准备区但无 LLM 配置，跳过预计算",
+                    _safe_log_field(session_id),
+                )
         return None
 
     if llm_config:
@@ -265,12 +400,68 @@ async def _maybe_auto_compact_session(
             "[M4] session=%s 达到压缩阈值但无 LLM 配置, 跳过自动压缩",
             _safe_log_field(session_id),
         )
+        safe_record_compaction_event(
+            CompactionEvent(
+                kind=CompactionEventKind.SUMMARY,
+                trigger=CompactionTrigger.TURN_THRESHOLD,
+                outcome=CompactionOutcome.SKIPPED,
+                tokens_before=estimate_messages_tokens(messages),
+                layers_applied=(),
+                timestamp=time.time(),
+                session_id=session_id,
+            )
+        )
         return None
 
     before_count = len(messages)
-    new_messages, removed_count = await compact_messages(messages, llm_complete)
-    after = await to_thread(
-        lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
+    tokens_before = estimate_messages_tokens(messages)
+    spliced = _try_splice_prepared(prepared, messages)
+    kind = (
+        CompactionEventKind.PREPARED
+        if spliced is not None
+        else CompactionEventKind.SUMMARY
+    )
+    trigger = (
+        CompactionTrigger.PREPARED_SPLICE
+        if spliced is not None
+        else CompactionTrigger.TURN_THRESHOLD
+    )
+    layers = ("prepared_splice",) if spliced is not None else ("llm_compact",)
+    try:
+        if spliced is not None:
+            new_messages, removed_count = spliced
+        else:
+            new_messages, removed_count = await compact_messages(
+                messages, llm_complete, focus_topic=focus_topic
+            )
+        after = await to_thread(
+            lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
+        )
+    except Exception:
+        safe_record_compaction_event(
+            CompactionEvent(
+                kind=kind,
+                trigger=trigger,
+                outcome=CompactionOutcome.FAILED,
+                tokens_before=tokens_before,
+                tokens_after=tokens_before,
+                layers_applied=(),
+                timestamp=time.time(),
+                session_id=session_id,
+            )
+        )
+        raise
+    safe_record_compaction_event(
+        CompactionEvent(
+            kind=kind,
+            trigger=trigger,
+            outcome=CompactionOutcome.COMMITTED,
+            tokens_before=tokens_before,
+            tokens_after=estimate_messages_tokens(new_messages),
+            layers_applied=layers,
+            timestamp=time.time(),
+            session_id=session_id,
+        )
     )
     # M3: 记录压缩节奏，识别 rapid refill（压完又被快速填满）。
     guard = _get_compaction_guard(session_id)
