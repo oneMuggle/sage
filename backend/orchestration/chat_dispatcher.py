@@ -1756,6 +1756,13 @@ class ChatDispatcher:
             "scratch_dir": str(scratch_dir),
             "workspace_dir": str(workspace_dir) if workspace_dir else None,
         }
+        # M12 (2026-12-04): 事实账本回读 —— 规划期已确认的事实随任务包下发
+        # 给子代理，减少重复侦察。账本不可用/无事实时保持原 prompt 不变。
+        from backend.orchestration.fact_context import load_fact_context
+
+        _fact_context = load_fact_context(self.session_id)
+        if _fact_context:
+            parameters["fact_context"] = _fact_context
         self._apply_retry_inheritance(state, parameters)
         if state.followup_parent_id is not None:
             parameters["history"] = self._histories.get(state.followup_parent_id, [])
