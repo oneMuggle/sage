@@ -33,6 +33,7 @@ from typing import Awaitable, Callable, Optional, Sequence, Tuple
 
 from backend.chat.compaction import (
     DEFAULT_KEEP_RECENT,
+    DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS,
     build_compaction_prompt,
     extract_previous_summary,
     split_for_compaction,
@@ -276,7 +277,10 @@ class PreparedCompaction:
                 else extract_previous_summary(to_summarize)
             )
             prompt = build_compaction_prompt(
-                to_summarize, previous_summary=prev, focus_topic=focus_topic
+                to_summarize,
+                previous_summary=prev,
+                focus_topic=focus_topic,
+                max_transcript_chars=DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS,
             )
             digest = await llm_complete(prompt)
             if not digest or not str(digest).strip():
