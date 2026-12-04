@@ -12,15 +12,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Optional
-from unittest.mock import AsyncMock, MagicMock, patch
+from typing import Any, List, Optional
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from backend.domain.autonomous_goals import (
     DegradationLevel,
-    ExecutionRound,
     Goal,
     GoalStatus,
 )
@@ -64,7 +62,7 @@ def _make_goal(
     )
 
 
-def _rows(ledger: Any, **kwargs: Any) -> list[TaskRunRecord]:
+def _rows(ledger: Any, **kwargs: Any) -> List[TaskRunRecord]:
     return ledger.list_recent(limit=100, **kwargs)
 
 
