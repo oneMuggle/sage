@@ -232,3 +232,48 @@ def usage_prompt_tokens(usage: Optional[Dict[str, Any]]) -> int:
     if isinstance(cache_read, (int, float)) and cache_read > 0:
         total += int(cache_read)
     return total
+
+
+def strip_media_for_retry(
+    messages: Sequence[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """移除消息列表中的所有媒体块（图片/视频），保留文本（v7 P0-5）。
+
+    用于溢出恢复重试前降低请求体积。媒体块是上下文窗口的重量级消耗
+    （单张图片 ~1000 token），移除后可能让原本超限的请求 fit 进窗口。
+
+    Args:
+        messages: 消息列表（不修改原列表）
+
+    Returns:
+        新消息列表，媒体块已移除
+    """
+    if not messages:
+        return []
+
+    media_types = frozenset(("image", "image_url", "input_image", "video"))
+    result: List[Dict[str, Any]] = []
+
+    for msg in messages:
+        if not isinstance(msg, dict):
+            result.append(msg)
+            continue
+
+        content = msg.get("content")
+        if not isinstance(content, list):
+            # 字符串内容或其他格式，原样保留
+            result.append(dict(msg))
+            continue
+
+        # 过滤掉媒体块
+        filtered_parts = [
+            part for part in content
+            if not (isinstance(part, dict) and part.get("type") in media_types)
+        ]
+
+        new_msg = dict(msg)
+        new_msg["content"] = filtered_parts
+        result.append(new_msg)
+
+    return result
+
