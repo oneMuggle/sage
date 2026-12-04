@@ -1,0 +1,45 @@
+{
+  "id": "bug-fix",
+  "name": "缺陷修复",
+  "description": "复现定位 → 最小修复 → 回归验证",
+  "match_keywords": [
+    "修复",
+    "修一下",
+    "报错",
+    "报错了",
+    "崩溃",
+    "崩溃了",
+    "缺陷",
+    "故障",
+    "不生效",
+    "不工作",
+    "无法启动",
+    "bug",
+    "fix the",
+    "crash",
+    "broken",
+    "regression",
+    "stack trace",
+    "堆栈"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "goal": "复现并定位问题根因：{request}",
+      "acceptance": "给出稳定复现步骤，根因定位到具体文件与函数",
+      "depends_on": []
+    },
+    {
+      "id": "t2",
+      "goal": "实施最小修复：{request}",
+      "acceptance": "根因处被修复，不新增冗余的错误处理分支",
+      "depends_on": ["t1"]
+    },
+    {
+      "id": "t3",
+      "goal": "回归验证修复效果：{request}",
+      "acceptance": "复现用例通过，相关既有测试全部通过",
+      "depends_on": ["t2"]
+    }
+  ]
+}

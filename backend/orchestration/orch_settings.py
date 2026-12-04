@@ -13,6 +13,7 @@ from typing import Optional
 
 from backend.data.settings_repo import SettingsRepository
 from backend.domain.tool_policy import DEFAULT_MAX_TOOL_CALLS_PER_RUN
+from backend.orchestration.cascade import CASCADE_POLICIES as _CASCADE_POLICIES
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,15 @@ _RAW_KEYS = {
     "maxOptionsPerQuestion": "max_options_per_question",
     "maxClarifyQuestionsInPrompt": "max_clarify_questions_in_prompt",
     "maxClarifyQuestionsPerRound": "max_clarify_questions_per_round",
+    # 2026-12-03: 智能体能力优化（事实账本 / 侦察缓存 / 前缀缓存闸门 /
+    # 复杂任务强制审批）。键名与前端 OrchSettings 逐字一致。
+    "factLedgerEnabled": "fact_ledger_enabled",
+    "scoutCacheEnabled": "scout_cache_enabled",
+    "scoutCacheTtlHours": "scout_cache_ttl_hours",
+    "promptCacheGateEnabled": "prompt_cache_gate_enabled",
+    "requirePlanApprovalComplex": "require_plan_approval_complex",
+    # 2026-12-04: 级联失败策略（fail / skip / continue）。
+    "cascadePolicy": "cascade_policy",
 }
 
 #: 迭代预算类 int 字段的下界。0/负值会让 ReAct 循环零次执行
@@ -86,14 +96,23 @@ _INT_MIN_BOUNDS = {
     "budget_long": 1,
     "budget_hard_cap": 1,
     "budget_max_extensions": 0,
+    # 2026-12-03: 侦察缓存 TTL 下界 1 小时。0/负值会让缓存永不过期
+    # （expires_at <= now 恒真 → 永 miss）或立即全失效，无中间态。
+    "scout_cache_ttl_hours": 1,
 }
 
 #: str 枚举字段 —— 不走 ``_sanitize_scratch_root``（该清洗面向目录名，
 #: 枚举语义由 load_orch_settings 末尾的白名单校验兜底）。
-_STR_ENUM_FIELDS = frozenset({"subagent_approval_mode", "budget_mode"})
+_STR_ENUM_FIELDS = frozenset(
+    {"subagent_approval_mode", "budget_mode", "cascade_policy"}
+)
 
 #: 预算模式值域：auto = 任务分级 + 自动延长；fixed = max_iterations 硬上限。
 BUDGET_MODES = ("auto", "fixed")
+
+#: 级联失败策略值域（定义源在 ``orchestration.cascade``）——
+#: fail = 下游判死（默认）；skip = 下游标记跳过；continue = 仅记录不阻断。
+CASCADE_POLICIES = _CASCADE_POLICIES
 
 
 @dataclass
@@ -183,6 +202,22 @@ class OrchSettings:
     max_clarify_questions_in_prompt: int = 2
     #: 计划前置澄清步骤每轮最多提问数。默认 3。
     max_clarify_questions_per_round: int = 3
+    #: 2026-12-03: 事实账本开关。开启后 scout 侦察到的结构化事实写入
+    #: ``orch_facts``，支持跨会话复用与矛盾检测。关闭则只走原有一次性列表。
+    fact_ledger_enabled: bool = True
+    #: 2026-12-03: 侦察结果缓存开关。命中缓存时跳过 scout LLM 调用。
+    scout_cache_enabled: bool = True
+    #: 2026-12-03: 侦察缓存有效期（小时）。默认 24。
+    scout_cache_ttl_hours: int = 24
+    #: 2026-12-03: 前缀缓存闸门。开启后 wave 内首批派发串行化一个，
+    #: 让首个请求把共享前缀写入 provider prompt cache，后续请求命中。
+    prompt_cache_gate_enabled: bool = True
+    #: 2026-12-03: 复杂任务强制审批。开启后 complexity 判定为 complex 的
+    #: 计划必须经用户确认才能派发。默认关闭（保持既有行为）。
+    require_plan_approval_complex: bool = False
+    #: 2026-12-04: 级联失败策略（fail / skip / continue）。默认 fail ——
+    #: 上游失败时下游直接判死，与接入前行为一致。
+    cascade_policy: str = "fail"
 
 
 def load_orch_settings() -> OrchSettings:
@@ -238,6 +273,10 @@ def load_orch_settings() -> OrchSettings:
             settings,
             budget_mode="auto" if settings.dynamic_budget_enabled else "fixed",
         )
+    # 2026-12-04: 级联策略白名单校验 —— 非法值回落 fail（下游判死），
+    # 与接入前行为一致，避免脏配置把下游任务全部放行。
+    if settings.cascade_policy not in CASCADE_POLICIES:
+        settings = replace(settings, cascade_policy="fail")
     return settings
 
 

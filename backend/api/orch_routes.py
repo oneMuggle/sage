@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 from backend.api.orch_pause_routes import router as _pause_router
+from backend.api.orchestration_plans_router import router as _plans_router
 from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由测试与文档语义保留
     _SQLITE_LOCK,
     make_with_db_lock,
@@ -26,9 +27,11 @@ from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由测试与�
 from backend.data.orch_run_repo import OrchRun, OrchRunRepository
 from backend.data.orch_task_repo import OrchTaskRepository
 from backend.data.usage_cost_repo import UsageCostRepository
+from backend.orchestration.plan_revisions import write_plan_markdown
 
 router = APIRouter(prefix="/orch", tags=["orchestration-runs"])
 router.include_router(_pause_router)
+router.include_router(_plans_router)
 
 
 def with_db_lock(func):
@@ -66,20 +69,6 @@ class SessionRunsResponse(BaseModel):
     """C1 (2026-09-09): 会话编排 run 列表（历史任务板恢复数据源）。"""
 
     runs: List[OrchRunDetail]
-
-
-class PlanUpdateRequest(BaseModel):
-    plan: List[Dict[str, Any]] = Field()  # ≥1 行守卫
-    # 修订通道（2026-10-26）：前端"应用修订"拿到的新 reasoning 随之落库；
-    # 为 None 时保留库里原有 reasoning（仅编辑 goal 不应清空规划思路）。
-    reasoning: Optional[str] = None
-
-    @field_validator("plan")
-    @classmethod
-    def _require_plan(cls, value: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        if not value:
-            raise ValueError("plan must contain at least one item")
-        return value
 
 
 def _run_detail(run: OrchRun) -> OrchRunDetail:
@@ -320,28 +309,6 @@ def rerun_failed(
     )
 
 
-@router.post("/runs/{run_id}/plan")
-@with_db_lock
-def update_plan(run_id: str, body: PlanUpdateRequest) -> Dict[str, Any]:
-    repo = OrchRunRepository()
-    run = repo.get(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="run not found")
-    if run.dispatched_at is not None or run.status != "running":
-        raise HTTPException(status_code=409, detail="plan locked after dispatch")
-    existing_reasoning = ""
-    try:
-        prev = json.loads(run.plan_json or "{}")
-        if isinstance(prev, dict) and isinstance(prev.get("reasoning"), str):
-            existing_reasoning = prev["reasoning"]
-    except (json.JSONDecodeError, TypeError):
-        pass
-    reasoning = body.reasoning if body.reasoning is not None else existing_reasoning
-    run.plan_json = json.dumps({"tasks": body.plan, "reasoning": reasoning}, ensure_ascii=False)
-    repo.upsert(run)
-    return {"ok": True, "run_id": run_id, "plan": body.plan}
-
-
 class CancelRunRequest(BaseModel):
     reason: str = "user_cancelled"
 
@@ -512,6 +479,8 @@ class ConfirmRunResponse(BaseModel):
     run_id: str
     # 2026-11-10: 前端据此把确认时间戳写入 store，恢复锁定态。
     confirmed_at: int
+    # M8（2026-12-04）：确认时落地的 markdown 路径（前端可用于展示 / 下载）。
+    plan_markdown_path: Optional[str] = None
 
 
 @router.post("/runs/{run_id}/confirm", response_model=ConfirmRunResponse)
@@ -555,7 +524,12 @@ def confirm_run(run_id: str) -> ConfirmRunResponse:
 
     confirmed_at = int(_time.time() * 1000)
     repo.mark_confirmed(run_id, confirmed_at)
-    return ConfirmRunResponse(ok=True, run_id=run_id, confirmed_at=confirmed_at)
+    # M8（2026-12-04）：确认时把当前计划落地为 markdown 文档。
+    plan_markdown_path = write_plan_markdown(run_id, run.plan_json)
+    return ConfirmRunResponse(
+        ok=True, run_id=run_id, confirmed_at=confirmed_at,
+        plan_markdown_path=plan_markdown_path,
+    )
 
 
 # ---------------------------------------------------------------------------

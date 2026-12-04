@@ -448,8 +448,13 @@ export const zhWorkspaceAndTools = {
   'orchestration.board.done': '已完成',
   'orchestration.board.failed': '失败',
   'orchestration.board.running': '运行中',
+  'orchestration.board.tokens': 'Token 总量',
+  'orchestration.board.elapsed': '总耗时',
   'orchestration.lane.elapsed': '已耗时',
   'orchestration.lane.duration': '总耗时',
+  'orchestration.lane.tokens': '已用 Token',
+  'orchestration.lane.parent': '父任务',
+  'orchestration.lane.retries': '重试次数',
 
   // ─── A4 交付包验收抽屉 ─────
   'orchestration.drawer.close': '关闭',

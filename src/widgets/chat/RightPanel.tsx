@@ -13,7 +13,6 @@ import {
   type OutlineItem,
 } from '../../features/chat/useConversationOutline';
 import { useConversationTurns, type TurnItem } from '../../features/chat/useConversationTurns';
-import { IdeationPanel } from '../../features/research-ideation/IdeationPanel';
 import {
   isArtifactAutoOpenEnabled,
   isAutoCollapseSidebarEnabled,
@@ -70,7 +69,6 @@ const RIGHT_PANEL_TABS: readonly RightPanelTab[] = [
   'changes',
   'artifacts',
   'browser',
-  'ideation',
   'agents',
 ];
 
@@ -80,7 +78,6 @@ const TAB_LABELS: Record<RightPanelTab, string> = {
   changes: '变更',
   outline: '目录',
   browser: '浏览器',
-  ideation: '构思',
   agents: '智能体',
 };
 
@@ -610,8 +607,6 @@ function RightPanelInner({
               onSelect={handleOutlineSelect}
             />
           </>
-        ) : tab === 'ideation' ? (
-          <IdeationPanel />
         ) : tab === 'agents' ? (
           <AgentsPanel />
         ) : (
