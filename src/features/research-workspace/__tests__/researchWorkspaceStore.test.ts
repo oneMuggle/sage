@@ -1,0 +1,386 @@
+/**
+ * researchWorkspaceStore 单元测试（M6）。
+ *
+ * 覆盖：项目打开（get/init 兜底/失败）、阶段推进、资料乐观更新与回滚、
+ * 大纲增删改移、draft/审稿报告/修订会话共享态、关闭重置。
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ProjectMaterial } from '../../../shared/api/projectApi';
+import { projectApi } from '../../../shared/api/projectApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
+import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
+import type { PipelineStateView } from '../types';
+
+vi.mock('../../../shared/api/researchPipelineApi', () => ({
+  researchPipelineApi: {
+    get: vi.fn(),
+    init: vi.fn(),
+    advance: vi.fn(),
+    integrityCheck: vi.fn(),
+  },
+}));
+
+vi.mock('../../../shared/api/projectApi', () => ({
+  projectApi: {
+    listMaterials: vi.fn(),
+    updateMaterial: vi.fn(),
+    addMaterial: vi.fn(),
+    removeMaterial: vi.fn(),
+  },
+}));
+
+const mockPipeline = vi.mocked(researchPipelineApi);
+const mockProject = vi.mocked(projectApi);
+
+function makeState(overrides: Partial<PipelineStateView> = {}): PipelineStateView {
+  return {
+    project_id: 'project-1',
+    current_stage: 'ideation',
+    status: 'active',
+    revision_round: 0,
+    checkpoints: [],
+    created_at: '2026-12-04T00:00:00Z',
+    updated_at: '2026-12-04T00:00:00Z',
+    next_stage_hint: null,
+    ...overrides,
+  };
+}
+
+function makeMaterial(overrides: Partial<ProjectMaterial> = {}): ProjectMaterial {
+  return {
+    id: 'm1',
+    projectId: 'project-1',
+    sourceMessageId: null,
+    contentHash: 'hash-1',
+    content: '示例文献文本',
+    status: 'ready',
+    wikiPagePath: null,
+    errorMessage: null,
+    createdAt: 1,
+    enabled: true,
+    ...overrides,
+  };
+}
+
+describe('researchWorkspaceStore', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useResearchWorkspaceStore.setState({
+      activeProjectId: null,
+      pipelineState: null,
+      sourcePanelOpen: true,
+      viewingStage: null,
+      loading: false,
+      error: null,
+      materials: [],
+      materialsLoading: false,
+      materialsError: null,
+      outline: [],
+      draft: '',
+      peerReviewReport: null,
+      revisionSession: null,
+    });
+  });
+
+  describe('openProject', () => {
+    it('拉取已有流水线状态', async () => {
+      const state = makeState({ current_stage: 'planning' });
+      mockPipeline.get.mockResolvedValue(state);
+
+      await useResearchWorkspaceStore.getState().openProject('project-1');
+
+      const store = useResearchWorkspaceStore.getState();
+      expect(mockPipeline.get).toHaveBeenCalledWith('project-1');
+      expect(mockPipeline.init).not.toHaveBeenCalled();
+      expect(store.activeProjectId).toBe('project-1');
+      expect(store.pipelineState).toEqual(state);
+      expect(store.loading).toBe(false);
+      expect(store.error).toBeNull();
+    });
+
+    it('get 失败时回退到 init', async () => {
+      const state = makeState();
+      mockPipeline.get.mockRejectedValue(new Error('not found'));
+      mockPipeline.init.mockResolvedValue(state);
+
+      await useResearchWorkspaceStore.getState().openProject('project-1');
+
+      expect(mockPipeline.init).toHaveBeenCalledWith('project-1');
+      expect(useResearchWorkspaceStore.getState().pipelineState).toEqual(state);
+    });
+
+    it('get 与 init 都失败时记录错误', async () => {
+      mockPipeline.get.mockRejectedValue(new Error('not found'));
+      mockPipeline.init.mockRejectedValue(new Error('init boom'));
+
+      await useResearchWorkspaceStore.getState().openProject('project-1');
+
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.pipelineState).toBeNull();
+      expect(store.error).toBe('init boom');
+      expect(store.loading).toBe(false);
+    });
+
+    it('打开新项目时重置上一个项目的本地态', () => {
+      useResearchWorkspaceStore.setState({
+        draft: '旧稿',
+        outline: [{ id: 'o1', title: '旧大纲', level: 1 }],
+        viewingStage: 'writing',
+      });
+      mockPipeline.get.mockResolvedValue(makeState());
+
+      void useResearchWorkspaceStore.getState().openProject('project-2');
+
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.draft).toBe('');
+      expect(store.outline).toEqual([]);
+      expect(store.viewingStage).toBeNull();
+    });
+  });
+
+  describe('advanceStage', () => {
+    it('无激活项目时是 no-op', async () => {
+      await useResearchWorkspaceStore.getState().advanceStage({ integrityPassed: true });
+      expect(mockPipeline.advance).not.toHaveBeenCalled();
+    });
+
+    it('成功推进后替换状态并清空 viewingStage', async () => {
+      const next = makeState({ current_stage: 'literature' });
+      mockPipeline.advance.mockResolvedValue(next);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        viewingStage: 'ideation',
+      });
+
+      await useResearchWorkspaceStore.getState().advanceStage({ integrityPassed: true });
+
+      const store = useResearchWorkspaceStore.getState();
+      expect(mockPipeline.advance).toHaveBeenCalledWith('project-1', { integrityPassed: true });
+      expect(store.pipelineState).toEqual(next);
+      expect(store.viewingStage).toBeNull();
+      expect(store.loading).toBe(false);
+    });
+
+    it('推进失败时记录错误并结束 loading', async () => {
+      mockPipeline.advance.mockRejectedValue(new Error('reject 决策无法推进'));
+      useResearchWorkspaceStore.setState({ activeProjectId: 'project-1' });
+
+      await useResearchWorkspaceStore.getState().advanceStage({ decision: 'reject' });
+
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.error).toBe('reject 决策无法推进');
+      expect(store.loading).toBe(false);
+    });
+  });
+
+  describe('UI 状态', () => {
+    it('setViewingStage 切换查看阶段', () => {
+      useResearchWorkspaceStore.getState().setViewingStage('review');
+      expect(useResearchWorkspaceStore.getState().viewingStage).toBe('review');
+
+      useResearchWorkspaceStore.getState().setViewingStage(null);
+      expect(useResearchWorkspaceStore.getState().viewingStage).toBeNull();
+    });
+
+    it('toggleSourcePanel 翻转侧栏', () => {
+      useResearchWorkspaceStore.getState().toggleSourcePanel();
+      expect(useResearchWorkspaceStore.getState().sourcePanelOpen).toBe(false);
+      useResearchWorkspaceStore.getState().toggleSourcePanel();
+      expect(useResearchWorkspaceStore.getState().sourcePanelOpen).toBe(true);
+    });
+
+    it('closeWorkspace 清空项目与本地态', () => {
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        pipelineState: makeState(),
+        viewingStage: 'writing',
+        draft: '稿件',
+        outline: [{ id: 'o1', title: '章', level: 1 }],
+        peerReviewReport: {
+          project_id: 'project-1',
+          paper_title: 'T',
+          decision: 'accept',
+          rationale: '',
+          roadmap: [],
+          reviewer_reports: [],
+          created_at: '2026-12-04T00:00:00Z',
+        },
+        revisionSession: null,
+      });
+
+      useResearchWorkspaceStore.getState().closeWorkspace();
+
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.activeProjectId).toBeNull();
+      expect(store.pipelineState).toBeNull();
+      expect(store.viewingStage).toBeNull();
+      expect(store.draft).toBe('');
+      expect(store.outline).toEqual([]);
+      expect(store.peerReviewReport).toBeNull();
+    });
+  });
+
+  describe('资料库', () => {
+    it('loadMaterials 成功缓存资料', async () => {
+      const materials = [makeMaterial()];
+      mockProject.listMaterials.mockResolvedValue(materials);
+      useResearchWorkspaceStore.setState({ activeProjectId: 'project-1' });
+
+      await useResearchWorkspaceStore.getState().loadMaterials();
+
+      expect(useResearchWorkspaceStore.getState().materials).toEqual(materials);
+      expect(useResearchWorkspaceStore.getState().materialsLoading).toBe(false);
+    });
+
+    it('loadMaterials 失败记录错误', async () => {
+      mockProject.listMaterials.mockRejectedValue(new Error('网络错误'));
+      useResearchWorkspaceStore.setState({ activeProjectId: 'project-1' });
+
+      await useResearchWorkspaceStore.getState().loadMaterials();
+
+      expect(useResearchWorkspaceStore.getState().materialsError).toBe('网络错误');
+      expect(useResearchWorkspaceStore.getState().materialsLoading).toBe(false);
+    });
+
+    it('setMaterialEnabled 成功后采用服务端返回值', async () => {
+      const updated = makeMaterial({ enabled: false });
+      mockProject.updateMaterial.mockResolvedValue(updated);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        materials: [makeMaterial({ enabled: true })],
+      });
+
+      await useResearchWorkspaceStore.getState().setMaterialEnabled('m1', false);
+
+      expect(useResearchWorkspaceStore.getState().materials[0]).toEqual(updated);
+      expect(useResearchWorkspaceStore.getState().materialsError).toBeNull();
+    });
+
+    it('setMaterialEnabled 失败回滚开关并记录错误', async () => {
+      mockProject.updateMaterial.mockRejectedValue(new Error('更新失败'));
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        materials: [makeMaterial({ enabled: true })],
+      });
+
+      await useResearchWorkspaceStore.getState().setMaterialEnabled('m1', false);
+
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.materials[0].enabled).toBe(true);
+      expect(store.materialsError).toBe('更新失败');
+    });
+
+    it('addMaterial 忽略空白输入', async () => {
+      useResearchWorkspaceStore.setState({ activeProjectId: 'project-1' });
+
+      await useResearchWorkspaceStore.getState().addMaterial('   ');
+
+      expect(mockProject.addMaterial).not.toHaveBeenCalled();
+    });
+
+    it('addMaterial 对已存在的 id 不重复追加', async () => {
+      const existing = makeMaterial();
+      mockProject.addMaterial.mockResolvedValue(existing);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        materials: [existing],
+      });
+
+      await useResearchWorkspaceStore.getState().addMaterial('新内容');
+
+      expect(useResearchWorkspaceStore.getState().materials).toHaveLength(1);
+    });
+
+    it('removeMaterial 成功后从列表移除', async () => {
+      mockProject.removeMaterial.mockResolvedValue(true);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        materials: [makeMaterial({ id: 'm1' }), makeMaterial({ id: 'm2' })],
+      });
+
+      await useResearchWorkspaceStore.getState().removeMaterial('m1');
+
+      expect(useResearchWorkspaceStore.getState().materials.map((m) => m.id)).toEqual(['m2']);
+    });
+  });
+
+  describe('大纲', () => {
+    it('addOutlineItem 追加节点并修剪标题', () => {
+      useResearchWorkspaceStore.getState().addOutlineItem('  引言  ', 1);
+      const outline = useResearchWorkspaceStore.getState().outline;
+      expect(outline).toHaveLength(1);
+      expect(outline[0].title).toBe('引言');
+      expect(outline[0].level).toBe(1);
+      expect(outline[0].id).toBeTruthy();
+    });
+
+    it('updateOutlineItem 与 removeOutlineItem', () => {
+      useResearchWorkspaceStore.setState({ outline: [{ id: 'a', title: '旧', level: 1 }] });
+
+      useResearchWorkspaceStore.getState().updateOutlineItem('a', '新');
+      expect(useResearchWorkspaceStore.getState().outline[0].title).toBe('新');
+
+      useResearchWorkspaceStore.getState().removeOutlineItem('a');
+      expect(useResearchWorkspaceStore.getState().outline).toEqual([]);
+    });
+
+    it('moveOutlineItem 交换相邻节点并忽略越界', () => {
+      useResearchWorkspaceStore.setState({
+        outline: [
+          { id: 'a', title: 'A', level: 1 },
+          { id: 'b', title: 'B', level: 1 },
+        ],
+      });
+
+      useResearchWorkspaceStore.getState().moveOutlineItem('b', -1);
+      expect(useResearchWorkspaceStore.getState().outline.map((i) => i.id)).toEqual(['b', 'a']);
+
+      useResearchWorkspaceStore.getState().moveOutlineItem('b', -1);
+      expect(useResearchWorkspaceStore.getState().outline.map((i) => i.id)).toEqual(['b', 'a']);
+
+      useResearchWorkspaceStore.getState().moveOutlineItem('a', 1);
+      expect(useResearchWorkspaceStore.getState().outline.map((i) => i.id)).toEqual(['b', 'a']);
+    });
+  });
+
+  describe('阶段间共享态', () => {
+    it('setDraft 更新稿件', () => {
+      useResearchWorkspaceStore.getState().setDraft('# 标题');
+      expect(useResearchWorkspaceStore.getState().draft).toBe('# 标题');
+    });
+
+    it('setPeerReviewReport / setRevisionSession 可写入与清空', () => {
+      const report = {
+        project_id: 'project-1',
+        paper_title: '论文',
+        decision: 'minor',
+        rationale: '理由',
+        roadmap: [],
+        reviewer_reports: [],
+        created_at: '2026-12-04T00:00:00Z',
+      };
+      useResearchWorkspaceStore.getState().setPeerReviewReport(report);
+      expect(useResearchWorkspaceStore.getState().peerReviewReport).toEqual(report);
+
+      useResearchWorkspaceStore.getState().setPeerReviewReport(null);
+      expect(useResearchWorkspaceStore.getState().peerReviewReport).toBeNull();
+
+      const session = {
+        id: 's1',
+        project_id: 'project-1',
+        paper_title: '论文',
+        status: 'active',
+        current_round: 1,
+        roadmap: [],
+        turns: [],
+        rounds: [],
+        created_at: '2026-12-04T00:00:00Z',
+        updated_at: '2026-12-04T00:00:00Z',
+      };
+      useResearchWorkspaceStore.getState().setRevisionSession(session);
+      expect(useResearchWorkspaceStore.getState().revisionSession).toEqual(session);
+    });
+  });
+});
