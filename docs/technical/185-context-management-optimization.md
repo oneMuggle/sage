@@ -1,7 +1,7 @@
-# 185 · 上下文管理优化（v1–v4 · 对标 DSH / ZCode）
+# 185 · 上下文管理优化（v1–v5 · 对标 DSH / ZCode）
 
-> 2026-11-30 ~ 2026-12-03 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 · win7 PR #3455 / #3458 / #3461
-> 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）
+> 2026-11-30 ~ 2026-12-03 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 / #3474 · win7 PR #3455 / #3458 / #3461 / #3476
+> 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）、pi（增量摘要 / 文件操作追踪）、claw-codes（健康探针 / 扁平化合并防通胀）、opencode（Context Epoch 快照）
 
 ## 1. 背景
 
@@ -15,6 +15,7 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 | v2 | 大结果可取回 + KV cache 复用 + 跨会话检索 + 溢出恢复 + per-model 策略 | Spill / Cache-reusing summarization / MicroCompact 配置化 / 跨会话检索 / 溢出恢复 / Per-model policy（#3418 + #3444 v2） |
 | v3 | 对标 DSH / ZCode 的 P0（4 项）+ P1（4 项） | #3454（P0）+ #3457/#3460（P1） |
 | v4 | 对标 DSH / ZCode 的 H1（估算自校准）+ H3（熔断）+ H4（7 节摘要）+ M3（续接定向） | 见 §7 |
+| v5 | 对标 pi/claw-codes/ZCode 的 M1（增量摘要）+ M2（防通胀）+ M3（Rapid Refill 防护）+ M4（健康验证）+ M5（文件操作追踪）+ 800 行棘轮拆分 | 见 §12 |
 
 ## 2. 5 层压缩管线
 
@@ -297,6 +298,7 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 | `test_compaction_p1_validation` | 8 | `backend/tests/unit/chat/test_compaction_p1_validation.py` |
 | `test_compaction_m6` | 6 | `backend/tests/unit/chat/test_compaction_m6.py` |
 | `test_compaction_v4`（H3/H4/M3） | 37 | `backend/tests/unit/chat/test_compaction_v4.py` |
+| `test_compaction_v5`（M1–M6） | 37 | `backend/tests/unit/chat/test_compaction_v5.py` |
 | `test_token_meter_v4`（H1） | 17 | `backend/tests/unit/chat/test_token_meter_v4.py` |
 | context pipeline 整体 | ~370 | 含 `test_context_pipeline.py` / `test_compaction_segment.py` / provider 测试等 |
 
@@ -311,7 +313,9 @@ v4 轮新增套件（`test_compaction_v4` + `test_token_meter_v4` = 54 例）在
 | 文件 | 用途 |
 |---|---|
 | `backend/chat/context_pipeline.py` | 5 层管线编排 |
-| `backend/chat/compaction.py` | LLM 摘要 + KV cache 复用 + 失败降级 + P1-3 摘要验证 + 熔断器 + 7 节摘要 |
+| `backend/chat/compaction.py` | LLM 摘要 + KV cache 复用 + 失败降级 + P1-3 摘要验证 + 熔断器 + 7 节摘要 + v5 M1/M2 增量摘要 |
+| `backend/chat/compaction_support.py` | M4 `HealthProbe` + M5 `FileOperations` + 消息字段读取辅助 |
+| `backend/chat/compaction_guard.py` | M3 Rapid Refill 防护（`CompactionGuard` + 冷却期/循环计数） |
 | `backend/chat/token_estimator.py` | 统一 token 估算（reasoning 块 / tiktoken 可选） |
 | `backend/chat/token_meter.py` | TokenMeter 锚定校准（`RunningEstimator` EMA） |
 | `backend/chat/tool_pairing.py` | tool_call ↔ tool 配对安全截断 |
@@ -331,7 +335,61 @@ v4 轮新增套件（`test_compaction_v4` + `test_token_meter_v4` = 54 例）在
 
 ## 11. 与项目级规则的关系
 
-- **双分支策略**：v3 两个 PR 已双分支合并（main #3454/#3457/#3460、win7 #3455/#3458/#3461）。v4 轮同样双分支交付（cherry-pick 同步到 `release/win7`）。
+- **双分支策略**：v3 两个 PR 已双分支合并（main #3454/#3457/#3460、win7 #3455/#3458/#3461）。v4 轮同样双分支交付（cherry-pick 同步到 `release/win7`）。v5 轮双分支交付（main PR #3474、win7 PR #3476）。
 - **Python 3.8 兼容**：`anthropic_provider.py` 全程用 `typing.List/Dict/Union`（无 PEP 604 `X | Y`）；所有改动模块已声明 `from __future__ import annotations`。
 - **tiktoken 可选**：不在 `requirements.txt`，未安装时 graceful fallback 到启发式。双分支一致（win7 不引入新依赖）。
 - **模块级单例**：v4 的熔断器与估算校准器都是 per-process 单例，跨用例会串味 —— 测试层用 `backend/tests/conftest.py` 的 autouse fixture 兜底重置。
+
+## 12. v5 · 增量摘要 / 防通胀 / 防循环 / 健康验证 / 文件操作追踪（#3474 / #3476）
+
+v5 轮对标 pi、opencode、claw-codes、ZCode 四个参考实现，补齐 v1–v4 未覆盖的五项差距：摘要无增量更新、无防循环机制、摘要通胀、文件操作上下文丢失、压缩后无健康验证。目标降低 40–60% 摘要 token 成本。
+
+### 12.1 M1 · 增量摘要更新
+
+压缩不再每次全量重述，而是把上一轮摘要作为 `<previous-summary>` 传入 `build_compaction_prompt(messages, previous_summary=...)`，由 LLM 增量更新。
+
+- `compact_messages` / `compact_messages_with_prefix` 新增 `previous_summary: Optional[str]` 参数
+- prefix 变体使用 `COMPACTION_INSTRUCTION_INCREMENTAL_ZH`，保持 KV cache 前缀不变
+- 旧摘要仅作 fallback，provider 不兼容时退回全量重述
+
+### 12.2 M2 · 扁平化摘要合并防通胀
+
+多次压缩若直接嵌套旧摘要，会出现"摘要的摘要"递归膨胀。
+
+- `extract_previous_summary(messages)` 检测并提取已有的 `[上下文已压缩]` 摘要
+- 命中时 highlights 直接平铺，不嵌套
+- `removed_count` 语义保持不变（DB 落盘层依赖它做前缀定位）
+
+### 12.3 M3 · Rapid Refill 防护
+
+压缩后模型快速消耗 token 会触发"压缩 → 生成 → 再压缩"死循环。
+
+- `CompactionGuard`（`backend/chat/compaction_guard.py`）记录压缩时间戳与次数
+- 冷却期 30 秒内不再触发 LLM 摘要层；前面的 microcompact / first_aid / sliding_window 照跑
+- 滑动窗口 300 秒内连续压缩超过 3 次 → `is_looping()` 返回真，记录 warning 并建议开新 session
+- 接线点：`backend/chat/context_pipeline.py`、`backend/core/legacy/agent.py`、`backend/api/chat_session_lifecycle.py`
+
+### 12.4 M4 · 压缩后健康验证
+
+- `HealthProbe`（`healthy: bool` / `reason: str`）由 `post_compaction_validate(messages)` 产出
+- 检查项：消息列表非空、首条为 system/assistant、tool_call 与 tool 消息配对完整
+- 不健康时 `compact_messages*` 抛 `CompactionError`，绝不返回半成品
+- 切割点改走 `find_balanced_cut`（tool 配对平衡），健康验证作为兜底
+
+### 12.5 M5 · 文件操作元数据追踪
+
+- `extract_file_operations(messages) -> FileOperations` 从 tool_calls 提取 `read_file` / `write_file` / `edit_file` 的路径参数；`apply_patch` 走 `patches[].file_path`
+- `format_file_operations` 渲染 `<read-files>` / `<modified-files>` 块附加到摘要末尾
+- `strip_file_operations` 在提取旧摘要时剥离该块，避免嵌套
+
+### 12.6 拆分重构：compaction.py 瘦身
+
+M1–M6 合入后 `compaction.py` 超过 800 行架构棘轮上限，拆出两个支撑模块：
+
+| 模块 | 行数 | 职责 |
+|---|---|---|
+| `backend/chat/compaction_support.py` | 327 | 消息字段读取 + M4 `HealthProbe` + M5 `FileOperations` |
+| `backend/chat/compaction_guard.py` | 118 | M3 `CompactionGuard` + 3 常量 |
+| `backend/chat/compaction.py` | 737 | 主模块（瘦身前 1141） |
+
+3 处调用方（`agent.py` / `chat_session_lifecycle.py` / `context_pipeline.py`）与测试文件已重定向到新模块。架构棘轮 baseline 两分支独立实值（main: `agent.py` 4455、win7: 4455）。

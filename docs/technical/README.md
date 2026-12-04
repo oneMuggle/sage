@@ -162,7 +162,7 @@
 | 182 | [文献调研流水线内核](./182-literature-pipeline-kernel.md) | 一等工具 literature_pipeline（8 action）+ 只读导航器问 next 逐步推进 + prepare/record/receipt 三元组与五条发布契约 + 八校验器（5 fail / 3 warn）+ 有界恢复（预算 2）与降级五项标记 + 旧 run 不接管 |
 | 183 | [智能体编排展示增强](./183-agent-orchestration-enhancement.md) | 工具变体系统（8 种变体 / 图标颜色摘要）+ ThinkingPanel 流式末行/完成首行折叠预览 + TaskDependencyGraph SVG DAG + ReportTool 子智能体报告 |
 | 184 | [记忆与自进化契约化改造](./184-memory-evolution-contract.md) | `evolution_log` 补齐 `tokens_used`/`trigger_condition` 写入点 + `MemoryPolicy.retention_days` 接入修剪 + MemoryManager 单例化（`allowed_tiers` contextvar 化）+ FTS 写入口收口 + 召回不可信快照边界 + 裁剪响亮降级 |
-| 185 | [上下文管理优化（v1–v4 · 对标 DSH / ZCode）](./185-context-management-optimization.md) | 5 层渐进压缩管线（inject_budget → microcompact → first_aid → sliding_window → llm_compact）；v1 统一编排+token 精度+安全截断+Shadow Price+动态记忆预算+KV 复用+失败降级；v2 Spill 可取回+跨会话检索+溢出恢复+per-model 策略；v3 P0 reasoning/provider usage/时间触发/媒体保护 + P1 错误保护/组语义/摘要验证/Cache 断点；v4 估算自校准（EMA 锚定）+压缩熔断器+7 节结构化摘要+压缩后续接定向 |
+| 185 | [上下文管理优化（v1–v5 · 对标 DSH / ZCode）](./185-context-management-optimization.md) | 5 层渐进压缩管线（inject_budget → microcompact → first_aid → sliding_window → llm_compact）；v1 统一编排+token 精度+安全截断+Shadow Price+动态记忆预算+KV 复用+失败降级；v2 Spill 可取回+跨会话检索+溢出恢复+per-model 策略；v3 P0 reasoning/provider usage/时间触发/媒体保护 + P1 错误保护/组语义/摘要验证/Cache 断点；v4 估算自校准（EMA 锚定）+压缩熔断器+7 节结构化摘要+压缩后续接定向；v5 增量摘要（previous_summary）+扁平化合并防通胀+Rapid Refill 防护（CompactionGuard）+压缩后健康验证+文件操作元数据追踪+compaction.py 800 行棘轮拆分 |
 ---
 
 ## 核心章节（基础架构）
