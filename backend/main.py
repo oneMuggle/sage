@@ -1849,6 +1849,35 @@ def _outline_agent() -> OutlineArchitect:
 app.include_router(create_writing_router(_writing_repo, _ideation_repo, _outline_agent))
 
 
+# Research pipeline / peer review / revision coach:
+# - /api/v1/research-pipeline  (9 阶段状态机 + 完整性门禁)
+# - /api/v1/peer-review        (4-agent 模拟审稿)
+# - /api/v1/revision-coach     (苏格拉底式修订教练)
+from backend.peer_review.router import create_peer_review_router
+from backend.research_pipeline.router import create_research_pipeline_router
+from backend.revision_coach.router import create_revision_coach_router
+
+
+def _research_llm_call():
+    """构造 prompt → text 的异步 LLM 调用，供审稿 / 修订教练 / 完整性检查使用。"""
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+
+    async def _call(prompt: str) -> str:
+        response = await llm.chat(messages=[{"role": "user", "content": prompt}])
+        return response.content
+
+    return _call
+
+
+app.include_router(create_research_pipeline_router(llm_provider=_research_llm_call))
+app.include_router(create_peer_review_router(llm_provider=_research_llm_call))
+app.include_router(create_revision_coach_router(llm_provider=_research_llm_call))
+
+
 # Off-Peak 闲时任务: /api/v1/off-peak
 from backend.api.off_peak_router import router as off_peak_router
 
