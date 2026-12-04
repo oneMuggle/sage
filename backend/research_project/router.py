@@ -9,6 +9,7 @@ from typing import Callable, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from backend.research_project.links import resolve_passport_dir
 from backend.research_project.models import (
     OutputType,
     ResearchPhase,
@@ -30,6 +31,10 @@ class CreateProjectRequest(BaseModel):
 
 class AdvancePhaseRequest(BaseModel):
     target_phase: str
+
+
+class BindWritingSessionRequest(BaseModel):
+    workspace_path: str
 
 
 def create_research_router(
@@ -95,6 +100,40 @@ def create_research_router(
         repo.update_phase(project_id, next_record)
         updated = repo.get(project_id)
         return _project_to_dict(updated)
+
+    @router.post("/{project_id}/writing-session", status_code=201)
+    def bind_writing_session_endpoint(
+        project_id: uuid.UUID, body: BindWritingSessionRequest
+    ):
+        repo = repo_provider()
+        project = repo.get(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="研究项目不存在")
+        passport_dir = resolve_passport_dir(project, body.workspace_path)
+        if passport_dir is None:
+            raise HTTPException(
+                status_code=400,
+                detail="在 workspace 下未找到含 manifest.json 的护照目录",
+            )
+        session_id = uuid.uuid4()
+        repo.bind_writing_session(project_id, str(session_id))
+        return {
+            "project_id": str(project_id),
+            "writing_session_id": str(session_id),
+            "passport_dir": passport_dir,
+        }
+
+    @router.get("/{project_id}/writing-session")
+    def get_writing_session(project_id: uuid.UUID):
+        repo = repo_provider()
+        project = repo.get(project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="研究项目不存在")
+        session_id = repo.get_bound_writing_session(project_id)
+        return {
+            "project_id": str(project_id),
+            "writing_session_id": session_id,
+        }
 
     return router
 

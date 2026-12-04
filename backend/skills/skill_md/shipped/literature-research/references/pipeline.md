@@ -113,7 +113,10 @@ Semantic Scholar；至少 `min_consensus`（默认 2）家标题/年份/作者�
     "claim_id": "c0001",
     "support": "supported",
     "rationale": "证据 e1 的发现直接支持该句",
-    "evidence_refs": ["e1"]
+    "evidence_refs": ["e1"],
+    "locators": [
+      {"evidence_id": "e1", "locator": "p.5", "quote": "原文片段"}
+    ]
   }
 ]
 ```
@@ -121,6 +124,12 @@ Semantic Scholar；至少 `min_consensus`（默认 2）家标题/年份/作者�
 `support`：`supported` / `flagged` / `unsupported` / `unclear`。
 `apply-claim-support` 校验并合并到 claims.jsonl；`unresolved` / `unsupported`
 的 claim 不被覆盖。
+
+**`locators` 是 `supported` 的必备字段**：每条 `supported` 判定都必须给出至少
+一个可定位引用（`evidence_id` + `locator` 页码/位置 + `quote` 原文片段）。
+缺少 locator 的 `supported` 会被降级为 `flagged`（语义分类 `unlocatable`）；
+`quote` 与主张方向相反时降级为 `unsupported`（`direction_mismatch`）；
+引文与主张对不上时降级为 `flagged`（`partial_scope`）。
 
 ## ledger.json（M2c）
 

@@ -21,6 +21,7 @@ class ResearchPhase(str, Enum):
     LITERATURE_REVIEW = "literature_review"
     PLANNING = "planning"
     IMPLEMENTATION = "implementation"
+    WRITING = "writing"
     OUTPUT = "output"
 
 
@@ -36,6 +37,7 @@ PHASE_ORDER: tuple[ResearchPhase, ...] = (
     ResearchPhase.LITERATURE_REVIEW,
     ResearchPhase.PLANNING,
     ResearchPhase.IMPLEMENTATION,
+    ResearchPhase.WRITING,
     ResearchPhase.OUTPUT,
 )
 
