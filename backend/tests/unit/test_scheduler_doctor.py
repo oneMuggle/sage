@@ -103,7 +103,7 @@ class TestDoctorSnapshotAggregation:
             assert snap["outbox_kinds"]["scheduled_task"] == 2
 
     def test_does_not_return_prompt_or_content(self):
-        """安全约束：诊断快照不含 prompt / content 等载荷。"""
+        """安全约束：诊断快照不含 prompt / content 等载荷（含 B2 ledger 字段）。"""
         scheduler_snap = {
             "scheduler_started": True,
             "executor_injected": True,
@@ -114,6 +114,28 @@ class TestDoctorSnapshotAggregation:
             "misfire_log": [],
             "claim_failures": [],
             "next_fires": [],
+            "consecutive_failures_snapshot": {},
+            "currently_running": [],
+        }
+        ledger_stats = {
+            "ledger_recent_runs": [
+                {
+                    "id": "run-1",
+                    "task_kind": "scheduled",
+                    "task_name": "daily_report",
+                    "state": "failed",
+                    "started_at": 1700000000000,
+                    "ended_at": 1700000001000,
+                    "tokens_used": None,
+                    "seconds_used": 1.0,
+                    "session_id": "sess-abc",
+                    "created_at": 1700000000000,
+                    "error": "[redacted]",
+                }
+            ],
+            "ledger_orphan_running_count": 0,
+            "ledger_kind_counts": {"scheduled": 1},
+            "ledger_avg_seconds": 1.0,
         }
         with patch(
             "backend.services.scheduler_doctor._get_scheduler_snapshot",
@@ -121,11 +143,20 @@ class TestDoctorSnapshotAggregation:
         ), patch(
             "backend.services.scheduler_doctor._get_outbox_stats",
             return_value={"outbox_pending": 0, "outbox_kinds": {}},
+        ), patch(
+            "backend.services.scheduler_doctor.get_ledger_stats",
+            return_value=ledger_stats,
         ):
             from backend.services.scheduler_doctor import get_snapshot
 
             snap = get_snapshot()
-            # 快照 key 不应包含 content / prompt
+            # B2 新字段必须存在
+            assert "ledger_recent_runs" in snap
+            assert "ledger_kind_counts" in snap
+            assert "ledger_orphan_running_count" in snap
+            assert "consecutive_failures_snapshot" in snap
+            assert "currently_running" in snap
+            # 快照 key（含 ledger 嵌套结构）不应包含 content / prompt
             snap_keys = set()
             for value in snap.values():
                 if isinstance(value, list):
