@@ -1,7 +1,8 @@
-# 185 · 上下文管理优化（v1–v5 · 对标 DSH / ZCode）
+# 185 · 上下文管理优化（v1–v7 · 对标 DSH / ZCode / hermes-agent）
 
-> 2026-11-30 ~ 2026-12-03 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 / #3474 · win7 PR #3455 / #3458 / #3461 / #3476
-> 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）、pi（增量摘要 / 文件操作追踪）、claw-codes（健康探针 / 扁平化合并防通胀）、opencode（Context Epoch 快照）
+> 2026-11-30 ~ 2026-12-04 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 / #3474 · win7 PR #3455 / #3458 / #3461 / #3476
+> v6: PR #3467 / #3468 · v7 P0: worktree `feat/context-mgmt-v7-p0`（待 PR）
+> 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）、pi（增量摘要 / 文件操作追踪）、claw-codes（健康探针 / 扁平化合并防通胀）、opencode（Context Epoch 快照）、hermes-agent（compaction 管线 benchmark）
 
 ## 1. 背景
 
@@ -393,3 +394,61 @@ M1–M6 合入后 `compaction.py` 超过 800 行架构棘轮上限，拆出两�
 | `backend/chat/compaction.py` | 737 | 主模块（瘦身前 1141） |
 
 3 处调用方（`agent.py` / `chat_session_lifecycle.py` / `context_pipeline.py`）与测试文件已重定向到新模块。架构棘轮 baseline 两分支独立实值（main: `agent.py` 4455、win7: 4455）。
+
+---
+
+## 13 · v7 P0 · 结构性缺口修复（2026-12-04）
+
+> 对标 hermes-agent / deepseek-harness / ZCode / pi / opencode / openclaw / claw-code / minimax-code 调研后的 P0 批次。
+> worktree: `feat/context-mgmt-v7-p0`，基线 main `692c25965`。
+
+### 13.1 P0-3 · Token 估算补全（媒体块 + 工具 schema）
+
+- `token_estimator.py` 新增 `MEDIA_PART_TOKENS = 1000`；`estimate_messages_tokens` 对含 `image` / `image_url` / `input_image` / `video` 类型块的消息自动加算
+- 新增 `estimate_tools_tokens(tools)`：按 OpenAI function-calling schema 估算工具定义开销（name + description + parameters JSON 结构）
+- `context_first_aid.py` 的 `run_ctx_budget_tokens` 增加 `overhead_tokens` 参数，调用方传入工具 schema 估算值
+
+### 13.2 P0-1 · 摘要输入上界（分层采样）
+
+- `compaction.py` 新增 `DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS = 160_000`（~45k tokens CJK 混合）
+- `sample_messages_for_summary(messages, max_chars)` 三层采样：近 50% / 早 10% / 中 25%，空位插入 `[... 已省略 N 条历史消息 ...]` 标记
+- `build_compaction_prompt` 接受 `max_transcript_chars` 参数，`compact_messages` 内部传入上界
+- 环境变量 `SAGE_MAX_SUMMARY_TRANSCRIPT_CHARS` 可覆盖默认值
+
+### 13.3 P0-2 · 工具结果截断 + Spill 联动
+
+- 新建 `backend/chat/tool_result_cap.py`：纯函数 `cap_tool_result_for_context(content, max_chars, tool_name, spill_store, session_id)`
+- 默认上限 `DEFAULT_TOOL_RESULT_CAP_CHARS = 50_000`，head 70% / tail 30% 分割
+- Spill 联动：截断时将完整内容写入 `SpillStore`（若可用），返回预览 + 引用标记
+- `SKIP_SPILL_TOOLS = frozenset({"read_spill"})` 防止递归
+- `agent.py` 委托截断逻辑到新模块，闭包改为调用函数并扣减 `remaining_budget`
+- `tail_demotion.py` 的 `DEFAULT_RECOVERY_HINT` 更新为指向 `read_spill` / `session_search`
+
+### 13.4 P0-4a · Provider usage 后验 + 溢出特征串扩充
+
+- `overflow_recovery.py` 新增 `usage_prompt_tokens(usage)`：从 provider usage 字典提取实际输入 token 数
+  - OpenAI 系：`prompt_tokens`
+  - Anthropic：`input_tokens + cache_read_input_tokens`
+  - DeepSeek：`prompt_tokens`（已含 `prompt_cache_hit_tokens`）
+- `llm_client.py` 的 `_CONTEXT_OVERFLOW_MARKERS` 扩充 7 条：`request too large` / `request_too_large` / `payload too large` / `payload_too_large` / `request entity too large` / `input is too large` / `content too large`
+
+### 13.5 P0-5 · 溢出恢复扩展（媒体剥离）
+
+- `overflow_recovery.py` 新增 `strip_media_for_retry(messages)`：移除消息列表中的 `image` / `image_url` / `input_image` / `video` 块
+- 用于溢出恢复重试前降低请求体积（单张图片 ~1000 token）
+
+### 13.6 P0-5 · v6 模块测试补齐
+
+| 测试文件 | 测试数 | 覆盖模块 |
+|---|---|---|
+| `test_prepared_compaction.py` | 5 | `message_identity` / `PreparedSummary` / 常量 |
+| `test_tail_demotion.py` | 10 | `_count_rounds_from_tail` / `_extract_tool_name` / `DemotionConfig` / `demote_stale_tail_tools` |
+| `test_compaction_events.py` | 5 | `CompactionEventKind` / `CompactionTrigger` / `CompactionOutcome` / `CompactionEvent` / `_empty_stats` |
+
+### 13.7 架构棘轮更新
+
+| 文件 | 旧 baseline | 新 baseline | 增量 |
+|---|---|---|---|
+| `backend/core/legacy/agent.py` | 4456 | 4490 | +34 |
+| `backend/core/legacy/llm_client.py` | 1809 | 1817 | +8 |
+| `backend/chat/compaction.py` | — | 934 | 新增条目（超 800 行阈值） |
