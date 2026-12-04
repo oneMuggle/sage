@@ -4,7 +4,7 @@
     "backend/adapters/out/skill/inproc.py": 1178,
     "backend/agents/profiles.py": 1314,
     "backend/api/arena_routes.py": 873,
-    "backend/api/legacy_routes.py": 3306,
+    "backend/api/legacy_routes.py": 3307,
     "backend/api/llm_proxy_routes.py": 1216,
     "backend/api/office_routes.py": 876,
     "backend/api/orchestration_router.py": 807,
@@ -15,8 +15,8 @@
     "backend/api/project_schemas.py": 868,
     "backend/api/wiki_routes.py": 1858,
     "backend/application/services/chat_service.py": 1601,
-    "backend/core/legacy/agent.py": 4455,
-    "backend/core/legacy/llm_client.py": 1787,
+    "backend/core/legacy/agent.py": 4456,
+    "backend/core/legacy/llm_client.py": 1788,
     "backend/data/database.py": 2925,
     "backend/data/session_repo.py": 1279,
     "backend/data/settings_canonicalizer.py": 1146,
@@ -109,7 +109,7 @@
     "src/shared/api/officeApi.ts": 954,
     "backend/tests/presentation/test_presentation_routes.py": 826,
     "src/features/presentation/PresentationDialog.tsx": 1003,
-    "backend/chat/native_compaction.py": 175,
-    "backend/tests/unit/chat/test_native_compaction.py": 251
+    "backend/chat/native_compaction.py": 176,
+    "backend/tests/unit/chat/test_native_compaction.py": 252
   }
 }
