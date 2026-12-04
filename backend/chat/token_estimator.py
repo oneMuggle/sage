@@ -24,6 +24,14 @@ _CJK_TOKENS_PER_CHAR = 0.7
 #: 非中文每 token 字符数（cl100k_base 校准）
 _CHARS_PER_TOKEN = 3.5
 
+#: 单张图片/视频块的固定 token 估算。各系模型实际在 765~1600 之间，
+#: 取中位粗估 —— 与 ``context_breakdown._IMAGE_PART_TOKENS`` 口径一致。
+#: 媒体块的 base64 文本不计入启发式估算（否则会严重高估）。
+MEDIA_PART_TOKENS = 1000
+
+#: 媒体块类型白名单（OpenAI image_url / Anthropic image / 通用 video）
+_MEDIA_PART_TYPES = frozenset(("image", "image_url", "input_image", "video"))
+
 _encoder = None
 _encoder_tried = False
 
@@ -159,6 +167,37 @@ def _tool_calls_text(tool_calls) -> str:
     return json.dumps(tool_calls, ensure_ascii=False, default=str)
 
 
+def _media_tokens(msg) -> int:
+    """统计消息内媒体块（图片/视频）的固定 token 开销。
+
+    启发式把 ``content`` 列表里的文本块拼接后按字符估算 —— 媒体块的
+    base64 负载既不是自然语言、体积又巨大，必须按块数固定计价，否则
+    含图消息会被严重低估（v7 P0-3）。
+    """
+    content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
+    if not isinstance(content, list):
+        return 0
+    count = 0
+    for part in content:
+        if isinstance(part, dict) and part.get("type") in _MEDIA_PART_TYPES:
+            count += 1
+    return count * MEDIA_PART_TOKENS
+
+
+def estimate_tools_tokens(tools) -> int:
+    """估算工具 schema 列表进入请求的 token 成本。
+
+    工具定义（名字/描述/JSON Schema）随每个请求发送，但此前没有任何
+    预算计入——工具越多（尤其 MCP），压缩触发越偏晚。整包 JSON 序列化
+    后按统一启发式估算（v7 P0-3）。
+    """
+    if not tools:
+        return 0
+    import json
+
+    return estimate_tokens(json.dumps(list(tools), ensure_ascii=False, default=str))
+
+
 def estimate_messages_tokens(messages, *, precise: bool = False, include_reasoning: bool = True) -> int:
     """估算消息列表总 token 数（role + content + tool_calls + reasoning）。
 
@@ -194,7 +233,14 @@ def estimate_messages_tokens(messages, *, precise: bool = False, include_reasoni
         raw = _tool_calls_text(tool_calls)
         if raw:
             total += estimate_tokens(raw, precise=precise)
+        # 媒体块（图片/视频）按块数固定计价，正文不含其 base64 负载
+        total += _media_tokens(msg)
     return total
 
 
-__all__ = ["estimate_messages_tokens", "estimate_tokens"]
+__all__ = [
+    "MEDIA_PART_TOKENS",
+    "estimate_messages_tokens",
+    "estimate_tools_tokens",
+    "estimate_tokens",
+]

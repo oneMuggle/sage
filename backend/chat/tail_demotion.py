@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 #: 默认降级配置
 DEFAULT_STALE_ROUNDS_THRESHOLD = 6
 DEFAULT_KEEP_HEAD_CHARS = 80
-DEFAULT_RECOVERY_HINT = "[工具输出已折叠，完整内容在会话历史中]"
+DEFAULT_RECOVERY_HINT = "[工具输出已折叠。如需完整内容，可用 read_spill 读取溢出存档，或用 session_search 检索历史对话]"
 
 
 @dataclass(frozen=True)

@@ -1306,6 +1306,9 @@ def test_compact_if_over_budget_resets_on_success(monkeypatch):
     """压到预算内即清零失败计数（预算必须可达——1 永远压不下）。"""
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "10000")
     agent = SageAgent()
+    # v7：预算按"历史 + 工具 schema"共享；置空工具集让 10k 预算只衡量历史，
+    # 否则默认工具集 schema 开销会吃掉整个预算、压到 6.3k 后仍判超限。
+    agent.get_available_tools = MagicMock(return_value=[])
     agent.llm_config = MagicMock()
     agent.llm_config.context_window = None
     agent.llm_config.max_tokens = 4096
