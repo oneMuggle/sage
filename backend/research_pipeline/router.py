@@ -11,11 +11,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+
+from backend.orchestration._lazy_lock import LazyLock
 
 from .checkpoints import (
     CheckpointError,
@@ -97,7 +98,9 @@ class StateStore:
 
     def __init__(self) -> None:
         self._states: Dict[str, PipelineState] = {}
-        self._lock = asyncio.Lock()
+        # 懒建锁：router 工厂在 main.py import 期调用，此时 py3.8（win7）
+        # 尚无运行中的 event loop，构造 asyncio.Lock() 会直接 RuntimeError。
+        self._lock = LazyLock()
 
     async def save(self, state: PipelineState) -> PipelineState:
         async with self._lock:

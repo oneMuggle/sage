@@ -12,11 +12,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+
+from backend.orchestration._lazy_lock import LazyLock
 
 from .coach import CoachError, coach_turn, complete_round, next_round, start_session
 from .models import LLMCallable, RevisionSession
@@ -75,7 +76,9 @@ class SessionStore:
 
     def __init__(self) -> None:
         self._sessions: Dict[str, RevisionSession] = {}
-        self._lock = asyncio.Lock()
+        # 懒建锁：router 工厂在 main.py import 期调用，此时 py3.8（win7）
+        # 尚无运行中的 event loop，构造 asyncio.Lock() 会直接 RuntimeError。
+        self._lock = LazyLock()
 
     async def save(self, session: RevisionSession) -> RevisionSession:
         async with self._lock:
