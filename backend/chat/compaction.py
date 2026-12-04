@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Awaitable, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.compaction_support import (
     MessageLike,
@@ -102,6 +102,13 @@ COMPACTION_INSTRUCTION_INCREMENTAL_ZH = (
     "   ## 待办事项\n"
     "   （尚未完成、需要继续跟进的事项）\n"
     "3. 只输出摘要本身，不要寒暄、不要重复原文。"
+)
+
+#: M3: focus-topic 引导指令（v6）。压缩时优先保留与当前用户关注主题相关的信息。
+#: 放在 transcript **之后** —— 固定指令前缀才能命中 provider KV cache。
+FOCUS_INSTRUCTION_TEMPLATE = (
+    "【优先保留】当前用户关注主题为「{topic}」，"
+    "压缩时请优先保留与该主题相关的决策、代码和上下文。\n\n"
 )
 
 #: compact_messages 接受的消息元素类型（session_repo.Message 对象或裸 dict）
@@ -311,6 +318,7 @@ _INCREMENTAL_SUMMARY_PREFIX = """请将以下对话历史压缩为一份结构�
 def build_compaction_prompt(
     messages: Sequence[MessageLike],
     previous_summary: Optional[str] = None,
+    focus_topic: Optional[str] = None,
 ) -> str:
     """构造让 LLM 生成结构化摘要的 prompt（M2：KV cache 复用优化）。
 
@@ -319,13 +327,17 @@ def build_compaction_prompt(
        → provider 可对该前缀做 KV cache 命中）
     2. 对话 transcript（按 role 分段，每条消息截断至 800 chars 防止
        prompt 本身超窗口）
-    3. 尾部输出锚点（"摘要:"）
+    3. focus 指令（v6，可选）—— 放在 transcript 之后，保持前缀稳定
+    4. 尾部输出锚点（"摘要:"）
 
     四段式摘要格式（目标 / 决策 / 关键事实 / 待办）与 scheduler/evolution.py
     保持一致。
 
     M1: 新增 ``previous_summary`` 参数。有值时使用增量摘要前缀，
     将旧摘要作为 ``<previous-summary>`` 传入，LLM 增量更新而非全量重新生成。
+
+    M3(v6): 新增 ``focus_topic`` 参数。给定非空时在 transcript 之后追加
+    focus 指令，引导 LLM 优先保留该主题相关的信息。
     """
     transcript_lines = []
     for msg in messages:
@@ -337,14 +349,19 @@ def build_compaction_prompt(
         transcript_lines.append(f"[{role}]: {content}")
     transcript = "\n".join(transcript_lines)
 
+    focus_block = ""
+    if focus_topic and focus_topic.strip():
+        focus_block = FOCUS_INSTRUCTION_TEMPLATE.format(topic=focus_topic.strip())
+
     # M1 增量摘要路径
     if previous_summary:
         prefix = _INCREMENTAL_SUMMARY_PREFIX.format(previous_summary=previous_summary)
-        return prefix + f"{transcript}\n\n" + "摘要:"
+        return prefix + f"{transcript}\n\n" + focus_block + "摘要:"
 
     return (
         _COMPACTION_SYSTEM_PREFIX
         + f"{transcript}\n\n"
+        + focus_block
         + "摘要:"
     )
 
@@ -424,7 +441,33 @@ def _validate_summary_smaller(
         )
 
 
-def _split_for_compaction(
+def build_summary_message(
+    digest: str,
+    shadowed_messages: Sequence[MessageLike],
+) -> Dict[str, Any]:
+    """把 LLM 摘要正文包装成续接消息（M5 文件操作元数据 + P1-3 校验）。
+
+    抽出为公开函数，让预计算压缩（``backend.chat.prepared_compaction``）
+    能复用同一条"摘要正文 → 续接消息"路径，避免两处逻辑漂移。
+
+    Args:
+        digest: LLM 生成的摘要正文（不含续接前缀）
+        shadowed_messages: 被摘要替换的原始消息列表
+
+    Returns:
+        ``{"role": "assistant", "content": <续接摘要>}``
+
+    Raises:
+        CompactionError: P1-3 校验发现摘要不比被替换内容小。
+    """
+    summary_content = append_file_operations(
+        continuation_message(str(digest)), shadowed_messages
+    )
+    _validate_summary_smaller(summary_content, shadowed_messages)
+    return {"role": "assistant", "content": summary_content}
+
+
+def split_for_compaction(
     messages: Sequence[MessageLike],
     keep_recent: int,
 ) -> Tuple[List[MessageLike], List[MessageLike]]:
@@ -458,6 +501,7 @@ async def compact_messages(
     llm_chat_callable: Callable[[str], Awaitable[str]],
     keep_recent: int = DEFAULT_KEEP_RECENT,
     previous_summary: Optional[str] = None,
+    focus_topic: Optional[str] = None,
 ) -> Tuple[List[MessageLike], int]:
     """压缩消息列表：摘要 旧消息 → 续接消息 + 保留最近消息。
 
@@ -471,6 +515,8 @@ async def compact_messages(
         previous_summary: M1/M2。上次压缩生成的摘要正文。给定后走增量更新
             路径（在旧摘要基础上合并，而非全量重写）。缺省时从
             ``messages`` 的被摘要前缀中自动检测。
+        focus_topic: M3(v6)。当前用户关注主题。非空时在摘要 prompt 中追加
+            focus 指令，引导 LLM 优先保留该主题相关的信息。
 
     Returns:
         ``(new_messages, removed_count)``。``new_messages`` 的第一条是
@@ -500,7 +546,7 @@ async def compact_messages(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize, kept = _split_for_compaction(messages, keep_recent)
+    to_summarize, kept = split_for_compaction(messages, keep_recent)
     removed_count = len(to_summarize)
 
     # M2: 已有压缩摘要时抽出它，走增量合并路径，避免"摘要的摘要"膨胀。
@@ -508,7 +554,9 @@ async def compact_messages(
     if previous_summary is None:
         previous_summary = extract_previous_summary(to_summarize)
 
-    prompt = build_compaction_prompt(to_summarize, previous_summary=previous_summary)
+    prompt = build_compaction_prompt(
+        to_summarize, previous_summary=previous_summary, focus_topic=focus_topic
+    )
     try:
         digest = await llm_chat_callable(prompt)
     except CompactionError:
@@ -523,20 +571,13 @@ async def compact_messages(
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
     # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
-    summary_content = append_file_operations(
-        continuation_message(str(digest)), to_summarize
-    )
     try:
-        _validate_summary_smaller(summary_content, to_summarize)
+        summary_msg = build_summary_message(str(digest), to_summarize)
     except CompactionError:
         circuit_breaker.record_failure()
         raise
 
     circuit_breaker.record_success()
-    summary_msg = {
-        "role": "assistant",
-        "content": summary_content,
-    }
     new_messages = [summary_msg] + kept
 
     # M4: 压缩后健康验证 —— 不健康则整体放弃，绝不返回半成品
@@ -552,6 +593,7 @@ async def compact_messages_with_prefix(
     llm_client: Any,
     keep_recent: int = DEFAULT_KEEP_RECENT,
     previous_summary: Optional[str] = None,
+    focus_topic: Optional[str] = None,
 ) -> Tuple[List[MessageLike], int]:
     """M6: 复用对话前缀 KV cache 的压缩。
 
@@ -569,6 +611,8 @@ async def compact_messages_with_prefix(
         llm_client: ``LLMClient`` 实例（需提供 ``chat(messages)`` 接口）
         keep_recent: 保留最近 N 条不压缩
         previous_summary: 上次压缩生成的摘要正文。缺省时从被摘要前缀中自动检测。
+        focus_topic: M3(v6)。当前用户关注主题。非空时在压缩指令中追加
+            focus 指令，引导 LLM 优先保留该主题相关的信息。
 
     Returns:
         ``(new_messages, removed_count)``。
@@ -591,7 +635,7 @@ async def compact_messages_with_prefix(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize, kept = _split_for_compaction(messages, keep_recent)
+    to_summarize, kept = split_for_compaction(messages, keep_recent)
     removed_count = len(to_summarize)
 
     # M2: 已有压缩摘要 → 增量合并路径
@@ -603,6 +647,10 @@ async def compact_messages_with_prefix(
         if previous_summary
         else COMPACTION_INSTRUCTION_ZH
     )
+    # M3(v6): focus 指令追加在压缩指令尾部 —— 指令消息本身不进 KV cache 前缀，
+    # 变化不影响原始消息前缀的命中率。
+    if focus_topic and focus_topic.strip():
+        instruction_text += FOCUS_INSTRUCTION_TEMPLATE.format(topic=focus_topic.strip())
     instruction_msg = {"role": "user", "content": instruction_text}
     summary_messages = [
         {"role": m.get("role", "user") if isinstance(m, dict) else msg_role(m),
@@ -625,20 +673,13 @@ async def compact_messages_with_prefix(
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
     # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
-    summary_content = append_file_operations(
-        continuation_message(str(digest)), to_summarize
-    )
     try:
-        _validate_summary_smaller(summary_content, to_summarize)
+        summary_msg = build_summary_message(str(digest), to_summarize)
     except CompactionError:
         circuit_breaker.record_failure()
         raise
 
     circuit_breaker.record_success()
-    summary_msg = {
-        "role": "assistant",
-        "content": summary_content,
-    }
     new_messages = [summary_msg] + kept
 
     # M4: 压缩后健康验证 —— 不健康则整体放弃，绝不返回半成品
@@ -719,10 +760,12 @@ __all__ = [
     "DEFAULT_COMPACT_THRESHOLD_TOKENS",
     "DEFAULT_KEEP_RECENT",
     "ENV_THRESHOLD_KEY",
+    "FOCUS_INSTRUCTION_TEMPLATE",
     "MessageLike",
     "MIN_COMPACT_MESSAGE_COUNT",
     "SETTINGS_KEY",
     "build_compaction_prompt",
+    "build_summary_message",
     "circuit_breaker",
     "compact_messages",
     "compact_messages_with_prefix",
@@ -734,4 +777,5 @@ __all__ = [
     "get_compact_threshold",
     "mechanical_compact",
     "should_compact",
+    "split_for_compaction",
 ]
