@@ -412,6 +412,7 @@ M1–M6 合入后 `compaction.py` 超过 800 行架构棘轮上限，拆出两�
 - `token_estimator.py` 新增 `MEDIA_PART_TOKENS = 1000`；`estimate_messages_tokens` 对含 `image` / `image_url` / `input_image` / `video` 类型块的消息自动加算
 - 新增 `estimate_tools_tokens(tools)`：按 OpenAI function-calling schema 估算工具定义开销（name + description + parameters JSON 结构）
 - `context_first_aid.py` 的 `run_ctx_budget_tokens` 增加 `overhead_tokens` 参数，调用方传入工具 schema 估算值
+- 扣除契约：返回 0 仅表示显式关闭（env=0）；schema 开销 ≥ 预算时 floor 到 1（保持"始终超限→始终压缩"，避免工具多的 agent 静默失去预防性压缩）
 
 ### 13.2 P0-1 · 摘要输入上界（分层采样）
 
@@ -455,7 +456,7 @@ v7 新增套件（P0-1 ~ P0-5 自身用例）：
 | 测试文件 | 测试数 | 覆盖模块 |
 |---|---|---|
 | `test_compaction_summary_budget.py` | 7 | `sample_messages_for_summary` 三层采样 / `build_compaction_prompt` 上界 |
-| `test_token_estimation_v7.py` | 7 | `MEDIA_PART_TOKENS` / `estimate_tools_tokens` / `run_ctx_budget_tokens(overhead_tokens)` |
+| `test_token_estimation_v7.py` | 8 | `MEDIA_PART_TOKENS` / `estimate_tools_tokens` / `run_ctx_budget_tokens(overhead_tokens)` 扣除与 floor（0 仅表显式关闭） |
 | `test_tool_result_cap.py` | 7 | `cap_tool_result_for_context` head/tail 分割 / Spill 联动 / `SKIP_SPILL_TOOLS` |
 | `test_overflow_recovery_v3.py` | 9 | `usage_prompt_tokens`（OpenAI / Anthropic / DeepSeek） / `strip_media_for_retry` |
 
