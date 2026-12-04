@@ -1,0 +1,168 @@
+"""模拟审稿系统：领域模型。
+
+四个审稿 agent 的输出结构、严重度分级、编辑决策与修订路线图。
+
+参考 ARS v3.24.5 的多 agent 评审面板（methodology / domain / devil's advocate
++ editorial synthesizer），用 frozen dataclass 强约束输出结构，避免 LLM
+自由文本导致的解析歧义。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Dict, List, Optional, Tuple
+
+from backend.research_pipeline.models import LLMCallable
+
+
+class ReviewerRole(str, Enum):
+    """审稿 agent 角色。"""
+
+    METHODOLOGY = "methodology_reviewer"
+    DOMAIN = "domain_reviewer"
+    DEVILS_ADVOCATE = "devils_advocate"
+    EDITORIAL_SYNTHESIZER = "editorial_synthesizer"
+
+
+class Severity(str, Enum):
+    """问题严重度。"""
+
+    CRITICAL = "critical"
+    MAJOR = "major"
+    MINOR = "minor"
+    COMMENT = "comment"
+
+
+class ReviewDecision(str, Enum):
+    """编辑决策。
+
+    与 ``research_pipeline.PipelineStage`` 的 REVIEW 阶段决策语义一致：
+    ``accept`` 直通 FINALIZE，``minor``/``major`` 进入 REVISION，
+    ``reject`` 终止流水线。
+    """
+
+    ACCEPT = "accept"
+    MINOR = "minor"
+    MAJOR = "major"
+    REJECT = "reject"
+
+
+SEVERITY_ORDER: Dict[Severity, int] = {
+    Severity.CRITICAL: 0,
+    Severity.MAJOR: 1,
+    Severity.MINOR: 2,
+    Severity.COMMENT: 3,
+}
+
+
+@dataclass(frozen=True)
+class Finding:
+    """单条审稿意见。"""
+
+    role: ReviewerRole
+    severity: Severity
+    title: str
+    detail: str
+    suggestion: str = ""
+    location: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "role": self.role.value,
+            "severity": self.severity.value,
+            "title": self.title,
+            "detail": self.detail,
+            "suggestion": self.suggestion,
+            "location": self.location,
+        }
+
+
+@dataclass(frozen=True)
+class ReviewerReport:
+    """单个审稿 agent 的报告。"""
+
+    role: ReviewerRole
+    findings: Tuple[Finding, ...] = ()
+    summary: str = ""
+    # 反驳强度 1-5，仅 devils_advocate 使用
+    rebuttal_strength: int = 0
+
+    @property
+    def max_severity(self) -> Optional[Severity]:
+        """本报告中最高严重度（无意见时返回 None）。"""
+        if not self.findings:
+            return None
+        return min(self.findings, key=lambda f: SEVERITY_ORDER[f.severity]).severity
+
+    def to_dict(self) -> dict:
+        return {
+            "role": self.role.value,
+            "summary": self.summary,
+            "rebuttal_strength": self.rebuttal_strength,
+            "findings": [f.to_dict() for f in self.findings],
+        }
+
+
+@dataclass(frozen=True)
+class RoadmapItem:
+    """修订路线图条目。"""
+
+    priority: int  # 1 = 最高优先级
+    description: str
+
+    def to_dict(self) -> dict:
+        return {"priority": self.priority, "description": self.description}
+
+
+@dataclass(frozen=True)
+class PeerReviewReport:
+    """完整的模拟审稿报告（4 agent 面板 + 编辑决策）。"""
+
+    project_id: str
+    paper_title: str
+    decision: ReviewDecision
+    rationale: str = ""
+    reviewer_reports: Tuple[ReviewerReport, ...] = ()
+    roadmap: Tuple[RoadmapItem, ...] = ()
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
+
+    @property
+    def all_findings(self) -> List[Finding]:
+        """按严重度排序的全部意见。"""
+        findings: List[Finding] = []
+        for report in self.reviewer_reports:
+            findings.extend(report.findings)
+        return sorted(findings, key=lambda f: SEVERITY_ORDER[f.severity])
+
+    @property
+    def critical_findings(self) -> List[Finding]:
+        return [f for f in self.all_findings if f.severity == Severity.CRITICAL]
+
+    def findings_by_severity(self, severity: Severity) -> List[Finding]:
+        return [f for f in self.all_findings if f.severity == severity]
+
+    def to_dict(self) -> dict:
+        return {
+            "project_id": self.project_id,
+            "paper_title": self.paper_title,
+            "decision": self.decision.value,
+            "rationale": self.rationale,
+            "roadmap": [r.to_dict() for r in self.roadmap],
+            "reviewer_reports": [r.to_dict() for r in self.reviewer_reports],
+            "created_at": self.created_at.isoformat(),
+        }
+
+
+__all__ = [
+    "LLMCallable",
+    "Finding",
+    "PeerReviewReport",
+    "ReviewDecision",
+    "ReviewerReport",
+    "ReviewerRole",
+    "RoadmapItem",
+    "SEVERITY_ORDER",
+    "Severity",
+]
