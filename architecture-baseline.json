@@ -97,7 +97,7 @@
     "src/shared/api/projectApiTypes.ts": 1799,
     "src/shared/api/types.ts": 944,
     "src/shared/api/types/chatAndEventTypes.ts": 1112,
-    "src/shared/api/types/domainEntityTypes.ts": 916,
+    "src/shared/api/types/domainEntityTypes.ts": 923,
     "src/shared/lib/i18n/locales/en/chatAndSider.ts": 936,
     "src/shared/lib/i18n/locales/zh/chatAndSider.ts": 973,
     "src/shared/types/electron-api.d.ts": 1041,

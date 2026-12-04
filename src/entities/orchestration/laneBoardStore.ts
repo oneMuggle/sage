@@ -7,10 +7,7 @@
 import { create } from 'zustand';
 
 import type { RunEvent } from '../../shared/api/orchEvents';
-import {
-  orchestrationClient,
-  type LaneDecisionResult,
-} from '../../shared/api/orchestrationClient';
+import { orchestrationClient, type LaneDecisionResult } from '../../shared/api/orchestrationClient';
 import type {
   CreateLanesResponse,
   FreshnessSummaryInfo,
@@ -238,19 +235,32 @@ export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
     if (index === -1) return; // 未知 lane（API 直建/已清理）—— 忽略
 
     const existing = lanes[index] as Lane;
-    const terminal = newStatus === 'succeeded' || newStatus === 'failed' || newStatus === 'cancelled';
+    const terminal =
+      newStatus === 'succeeded' || newStatus === 'failed' || newStatus === 'cancelled';
+    // M6（2026-12-04）：从 canonical payload 读取可观测性字段。
+    // 终态事件携带 used_tokens / duration_ms / model；所有事件携带 retry_count / parent_task_id。
+    const p = (event.payload ?? {}) as Record<string, unknown>;
     const updated: Lane = {
       ...existing,
       status: newStatus,
       error:
         event.event_type === 'task.failed'
-          ? String(event.payload?.error ?? existing.error ?? '')
+          ? String(p.error ?? existing.error ?? '')
           : existing.error,
       completed_at: terminal ? event.occurred_at : existing.completed_at,
       started_at:
         newStatus === 'running' && existing.started_at == null
           ? event.occurred_at
           : existing.started_at,
+      // M6 可观测性扩展：payload 有值则覆盖，否则保留既有（running 期间旧值）。
+      used_tokens: typeof p.used_tokens === 'number' ? p.used_tokens : existing.used_tokens,
+      model: typeof p.model === 'string' ? p.model : existing.model,
+      duration_ms: typeof p.duration_ms === 'number' ? p.duration_ms : existing.duration_ms,
+      parent_task_id:
+        p.parent_task_id !== undefined
+          ? (p.parent_task_id as string | null)
+          : existing.parent_task_id,
+      retry_count: typeof p.retry_count === 'number' ? p.retry_count : existing.retry_count,
     };
     set({ lanes: lanes.map((l, i) => (i === index ? updated : l)) });
   },
@@ -269,9 +279,7 @@ export interface LaneBoardStoreAuditInput {
   overallLevel?: string | null;
 }
 
-export function buildLaneBoardStoreAuditSnapshot(
-  input: LaneBoardStoreAuditInput = {},
-): string {
+export function buildLaneBoardStoreAuditSnapshot(input: LaneBoardStoreAuditInput = {}): string {
   const laneCount = Math.max(0, input.laneCount ?? 0);
   const runningCount = Math.max(0, input.runningCount ?? 0);
   const blockedCount = Math.max(0, input.blockedCount ?? 0);
@@ -281,9 +289,7 @@ export function buildLaneBoardStoreAuditSnapshot(
   return `lanes:${laneCount}|running:${runningCount}|blocked:${blockedCount}|loading:${loading ? 'yes' : 'no'}|err:${hasError ? 'yes' : 'no'}|freshness:${overallLevel}`;
 }
 
-export function buildLaneBoardStoreAuditJson(
-  input: LaneBoardStoreAuditInput = {},
-): string {
+export function buildLaneBoardStoreAuditJson(input: LaneBoardStoreAuditInput = {}): string {
   const laneCount = Math.max(0, input.laneCount ?? 0);
   const runningCount = Math.max(0, input.runningCount ?? 0);
   const blockedCount = Math.max(0, input.blockedCount ?? 0);

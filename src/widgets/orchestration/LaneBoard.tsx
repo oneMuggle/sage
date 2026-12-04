@@ -29,6 +29,13 @@ function formatElapsed(ms: number): string {
   return `${hours}h ${remainMinutes}m`;
 }
 
+/** M6（2026-12-04）：token 数人类可读格式 —— 1.2K / 3.4M。 */
+function formatTokens(n: number): string {
+  if (n < 1_000) return String(n);
+  if (n < 1_000_000) return `${(n / 1_000).toFixed(1)}K`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
 const STATUS_COLORS: Record<LaneStatus, string> = {
   created: 'bg-bg-subtle text-text-secondary',
   ready: 'bg-info/15 text-info',
@@ -147,6 +154,48 @@ function LaneCard({ lane, now, onCancel, onSelect }: LaneCardProps) {
           {lane.error}
         </div>
       )}
+      {/* M6（2026-12-04）：可观测性徽章 —— token / 模型 / 父任务 / 重试次数。 */}
+      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        {lane.used_tokens != null && lane.used_tokens > 0 && (
+          <span
+            data-testid="lane-tokens"
+            className="px-1.5 py-0.5 text-xs rounded bg-bg-subtle text-text-secondary tabular-nums"
+            title={t('orchestration.lane.tokens')}
+          >
+            {formatTokens(lane.used_tokens)}
+          </span>
+        )}
+        {lane.model && (
+          <span
+            data-testid="lane-model"
+            className="px-1.5 py-0.5 text-xs rounded bg-bg-subtle text-text-secondary truncate max-w-[120px]"
+            title={lane.model}
+          >
+            {lane.model.length > 15 ? `${lane.model.slice(0, 15)}…` : lane.model}
+          </span>
+        )}
+        {lane.parent_task_id && (
+          <span
+            data-testid="lane-parent"
+            className="px-1.5 py-0.5 text-xs rounded bg-role-purple/15 text-role-purple-text truncate max-w-[100px]"
+            title={`${t('orchestration.lane.parent')}: ${lane.parent_task_id}`}
+          >
+            ↳{' '}
+            {lane.parent_task_id.length > 8
+              ? `${lane.parent_task_id.slice(0, 8)}…`
+              : lane.parent_task_id}
+          </span>
+        )}
+        {(lane.retry_count ?? 0) > 0 && (
+          <span
+            data-testid="lane-retry"
+            className="px-1.5 py-0.5 text-xs rounded bg-warning/15 text-warning"
+            title={t('orchestration.lane.retries')}
+          >
+            {lane.retry_count}×
+          </span>
+        )}
+      </div>
       {!isTerminal && (
         <button
           onClick={(e) => {
@@ -248,12 +297,26 @@ function BoardSummaryBar({ lanes }: BoardSummaryBarProps) {
   const failed = lanes.filter((l) => l.status === 'failed').length;
   const running = lanes.filter((l) => l.status === 'running').length;
 
+  // M6（2026-12-04）：总 token / 总耗时聚合。
+  // 总 token：仅计入有明确 used_tokens 的 lane（终态或 running 期间上报）。
+  // 总耗时：running lane 按 now - started_at；已终态按 completed_at - started_at。
+  const totalTokens = lanes.reduce(
+    (sum, l) => sum + (typeof l.used_tokens === 'number' ? l.used_tokens : 0),
+    0,
+  );
+  const nowMs = Date.now();
+  const totalElapsedMs = lanes.reduce((sum, l) => {
+    if (!l.started_at) return sum;
+    const endMs = l.completed_at ?? (l.status === 'running' ? nowMs : 0);
+    return sum + (endMs > l.started_at ? endMs - l.started_at : 0);
+  }, 0);
+
   if (total === 0) return null;
 
   return (
     <div
       data-testid="board-summary-bar"
-      className="flex items-center gap-3 text-xs text-text-secondary mb-3 px-1"
+      className="flex items-center gap-3 text-xs text-text-secondary mb-3 px-1 flex-wrap"
     >
       <span>
         {t('orchestration.board.total')}:{' '}
@@ -281,6 +344,22 @@ function BoardSummaryBar({ lanes }: BoardSummaryBarProps) {
           {t('orchestration.board.running')}:{' '}
           <span data-testid="board-summary-running" className="font-medium">
             {running}
+          </span>
+        </span>
+      )}
+      {totalTokens > 0 && (
+        <span className="text-text-secondary">
+          {t('orchestration.board.tokens')}:{' '}
+          <span data-testid="board-summary-tokens" className="font-medium tabular-nums">
+            {formatTokens(totalTokens)}
+          </span>
+        </span>
+      )}
+      {totalElapsedMs > 0 && (
+        <span className="text-text-secondary">
+          {t('orchestration.board.elapsed')}:{' '}
+          <span data-testid="board-summary-elapsed" className="font-medium tabular-nums">
+            {formatElapsed(totalElapsedMs)}
           </span>
         </span>
       )}
