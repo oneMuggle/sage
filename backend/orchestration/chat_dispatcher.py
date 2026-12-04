@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.data.database import get_database
-from backend.domain.orch_events import RunEvent, make_event
+from backend.domain.orch_events import RunEvent, RunEventType, make_event
 from backend.orchestration.cascade import (
     CASCADE_POLICIES,
     TERMINAL_STATUSES as _TERMINAL_STATUSES,
@@ -354,6 +354,9 @@ class ChatDispatcher:
         # 计划建索引；_dispatched_plan_ids 记录已派发的计划 task_id（review 门用）。
         self._plan_by_id: Dict[str, dict] = {}
         self._plan_loaded = False
+        # M13 (2026-12-04): 计划修订序号 —— 每次 LLM 动态调整 +1，随
+        # chat plan_updated / canonical run.plan.updated 下发并持久化。
+        self._plan_revision = 0
         self._dispatched_plan_ids: Set[str] = set()
         # RP1 (round34, 2026-09-19): LLM 动态调整计划（re-plan Phase 1）——
         # conductor 经 update/cancel/add 三工具在 run 中调整计划层。
@@ -746,10 +749,50 @@ class ChatDispatcher:
                 except (ValueError, TypeError):
                     raw = {}
             raw["tasks"] = list(self._plan_by_id.values())
+            raw["revision"] = self._plan_revision
             run.plan_json = json.dumps(raw, ensure_ascii=False)
             self._orch_run_repo.upsert(run)
         except Exception as exc:  # noqa: BLE001 — 降级铁律
             logger.warning("plan 回写失败 run_id=%s err=%s", self.run_id, exc)
+
+    def _publish_plan_updated(self, change: Dict[str, Any]) -> None:
+        """计划修订 → chat ``plan_updated`` + canonical ``run.plan.updated``。
+
+        M13 (2026-12-04): 计划被 LLM 动态调整后前端/编排页需要即时可见。
+        chat 事件走 entry_queue（与 task_status 同通道）；canonical 事件走
+        EventHub（快照/回放）。两者均尽力而为，绝不阻塞工具返回。
+        """
+        self._plan_revision += 1
+        payload: Dict[str, Any] = {
+            "revision": self._plan_revision,
+            "change": change,
+            "plan": list(self._plan_by_id.values()),
+        }
+        self._emit_chat_event(
+            {"state": "plan_updated", "run_id": self.run_id, **payload}
+        )
+        publisher = self._make_publisher()
+        if publisher is None:
+            return
+        event = make_event(
+            run_id=self.run_id,
+            seq=0,
+            event_type=RunEventType.RUN_PLAN_UPDATED.value,
+            producer="chat-dispatcher",
+            entity={"task_id": str(change.get("task_id", ""))},
+            payload=payload,
+        )
+
+        async def _run() -> None:
+            try:
+                await publisher(event)
+            except Exception as exc:  # noqa: BLE001 — 观测尽力而为
+                logger.debug("run.plan.updated 发布失败: %s", exc)
+
+        try:
+            asyncio.get_running_loop().create_task(_run())
+        except RuntimeError:  # 同步上下文（工具调用/测试）无事件循环
+            return
 
     def update_pending_task(
         self,
@@ -794,6 +837,15 @@ class ChatDispatcher:
             item["agent_id"] = agent_id
             updated.append("agent_id")
         self._mark_plan_adjusted(task_id)
+        self._publish_plan_updated(
+            {
+                "action": "update",
+                "task_id": task_id,
+                "updated_fields": updated,
+                "goal": item.get("goal"),
+                "agent_id": item.get("agent_id"),
+            }
+        )
         self._persist_plan()
         return {
             "success": True,
@@ -830,6 +882,9 @@ class ChatDispatcher:
                     "error": f"任务 {task_id} 取消信号置位失败（可能刚进终态），请重试",
                 }
             self._mark_plan_adjusted(task_id)
+            self._publish_plan_updated(
+                {"action": "cancel", "task_id": task_id, "reason": reason}
+            )
             return {
                 "success": True,
                 "task_id": task_id,
@@ -843,6 +898,9 @@ class ChatDispatcher:
         self._mark_plan_adjusted(task_id)
         if reason:
             item["cancel_reason"] = reason
+        self._publish_plan_updated(
+            {"action": "cancel", "task_id": task_id, "reason": reason}
+        )
         self._persist_plan()
         # RP1: 未派发任务从未进过任务树 —— 补一条 cancelled 事件让前端即时
         # 可见（否则用户看到的是任务凭空消失，无法区分"取消"与"遗漏"）。
@@ -961,8 +1019,18 @@ class ChatDispatcher:
             candidate["task_id"]: candidate for candidate in normalized_plan
         }
         self._mark_plan_adjusted(task_id)
-        self._persist_plan()
         normalized_item = self._plan_by_id[task_id]
+        self._publish_plan_updated(
+            {
+                "action": "add",
+                "task_id": task_id,
+                "goal": goal,
+                "agent_id": agent_id,
+                "depends_on": deps,
+                "parent_task_id": normalized_item.get("parent_task_id"),
+            }
+        )
+        self._persist_plan()
         return {
             "success": True,
             "task_id": task_id,
@@ -996,6 +1064,8 @@ class ChatDispatcher:
                     for t in tasks
                     if isinstance(t, dict) and t.get("task_id")
                 }
+                if isinstance(raw, dict):
+                    self._plan_revision = int(raw.get("revision", 0) or 0)
         except Exception as exc:  # noqa: BLE001 — 读库失败降级，不阻塞派发
             logger.warning("计划权威索引构建失败 run=%s err=%s", self.run_id, exc)
 
