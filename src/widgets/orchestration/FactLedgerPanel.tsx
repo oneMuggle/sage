@@ -38,8 +38,8 @@ const STATUS_META: Record<
   FactStatus,
   { label: string; color: string; icon: ComponentType<{ className?: string }> }
 > = {
-  active: { label: '生效中', color: 'text-text-success', icon: CheckCircle2 },
-  contested: { label: '矛盾', color: 'text-text-warning', icon: AlertTriangle },
+  active: { label: '生效中', color: 'text-success', icon: CheckCircle2 },
+  contested: { label: '矛盾', color: 'text-warning', icon: AlertTriangle },
   superseded: { label: '已取代', color: 'text-text-muted', icon: Archive },
   retracted: { label: '已撤回', color: 'text-text-muted', icon: Archive },
 };
@@ -79,7 +79,7 @@ function FactItem({ fact, index }: { fact: Fact; index: number }) {
       data-testid={testId}
       data-fact-status={fact.status}
       className={`flex items-start gap-2 px-2 py-1.5 rounded-radius-sm ${
-        isContested ? 'bg-bg-warning/40 border border-border-warning' : 'hover:bg-bg-hover'
+        isContested ? 'bg-warning/40 border border-warning' : 'hover:bg-bg-hover'
       }`}
     >
       <Icon className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${meta.color}`} aria-hidden="true" />
@@ -171,7 +171,7 @@ export function FactLedgerPanel({ scope, onClose }: FactLedgerPanelProps) {
         >
           <span>共 {stats.total}</span>
           <span>生效 {stats.active}</span>
-          {stats.contested > 0 && <span className="text-text-warning">矛盾 {stats.contested}</span>}
+          {stats.contested > 0 && <span className="text-warning">矛盾 {stats.contested}</span>}
           <span>取代 {stats.superseded}</span>
           <span>撤回 {stats.retracted}</span>
         </div>
@@ -206,7 +206,7 @@ export function FactLedgerPanel({ scope, onClose }: FactLedgerPanelProps) {
         )}
 
         {!loading && error && (
-          <div data-testid="fact-ledger-error" className="p-3 text-ui-xs text-text-error">
+          <div data-testid="fact-ledger-error" className="p-3 text-ui-xs text-error">
             加载失败：{error}
           </div>
         )}

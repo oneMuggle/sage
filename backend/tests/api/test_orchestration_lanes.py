@@ -153,13 +153,16 @@ class TestCreateLanes:
 
     @pytest.mark.usefixtures("mock_planner_llm", "_stub_background_exec")
     async def test_explicit_agent_pins_all_lanes(self, client):
-        """?agent=researcher → every lane bound to researcher."""
+        """?agent=researcher → every lane bound to researcher.
+
+        M10（2026-12-04）：「research stuff」命中 research 模板 → 3 个任务。
+        """
         resp = await client.post(
             "/api/v1/orchestration/lanes", json={"goal": "research stuff", "agent": "researcher"}
         )
         assert resp.status_code == 200
         body = resp.json()
-        assert len(body["lanes"]) == 2
+        assert len(body["lanes"]) == 3
         assert all(lane["agent_id"] == "researcher" for lane in body["lanes"])
 
     @pytest.mark.usefixtures("_no_llm")
