@@ -298,6 +298,61 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
 
         return scheduler_doctor.get_snapshot()
 
+    # ---------- ledger runs（TEC v2 B2 读取面） ----------
+    # 查询 task_run_ledger 表的历史运行记录，供前端展示与排查。
+
+    @router.get("/scheduled/runs")
+    def list_runs(
+        limit: int = 50,
+        task_kind: Optional[str] = None,
+        state: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """查询 task_run_ledger 最近运行记录（TEC v2 B2）。
+
+        返回字段：
+        - ``runs``：脱敏后的运行记录列表（error 截断 + 载荷泄漏检测）
+        - ``count``：本次返回的记录数
+
+        Query 参数：
+        - ``limit``：最大返回条数（上限 200）
+        - ``task_kind``：按任务来源过滤（scheduled/off_peak/evolution/goal/background_task）
+        - ``state``：按状态过滤（running/completed/failed/cancelled）
+        """
+        from backend.services.scheduler_doctor import sanitize_run_record
+        from backend.services.task_core import TaskKind, TaskState
+        from backend.services.task_core.run_ledger import get_task_run_ledger
+
+        ledger = get_task_run_ledger()
+        if ledger is None:
+            raise HTTPException(status_code=503, detail="ledger not initialized")
+
+        kind_enum: Optional[TaskKind] = None
+        state_enum: Optional[TaskState] = None
+        if task_kind:
+            try:
+                kind_enum = TaskKind(task_kind)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"invalid task_kind: {task_kind}",
+                ) from exc
+        if state:
+            try:
+                state_enum = TaskState(state)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"invalid state: {state}",
+                ) from exc
+
+        records = ledger.list_recent(
+            limit=min(limit, 200), task_kind=kind_enum, state=state_enum
+        )
+        return {
+            "runs": [sanitize_run_record(r) for r in records],
+            "count": len(records),
+        }
+
     @router.get("/scheduled/notifications/pending")
     def drain_pending_notifications() -> Dict[str, Any]:
         # 局部导入:todo_reminder / notification_outbox 依赖工具层,

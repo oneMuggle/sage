@@ -106,14 +106,18 @@ class OffPeakService:
         委托给装配期注入的 ``chat_executor``。
         成功即标记 COMPLETED；抛异常触发重试计数 + 超限时落 FAILED。
         终态写入持久化 outbox（TEC v2 G4），进程重启后通知不丢。
+        每次执行（含重试）在 ``task_run_ledger`` 独立记一对 begin/finish-fail
+        （TEC v2 B2），便于事后归因与可观测。
         """
         executor = self._chat_executor
+        ledger_run_id = self._begin_ledger_run(task)
         if executor is None:
             logger.warning(
                 "Off-peak task %s skipped: no chat_executor configured",
                 task.task_id,
             )
             self.repo.mark_failed(task.task_id, "no chat executor configured")
+            self._end_ledger_run(ledger_run_id, error="no chat executor configured")
             self._notify(task, "no chat executor configured")
             return
 
@@ -121,6 +125,7 @@ class OffPeakService:
             await executor(task.session_id, task.prompt)
             self.repo.mark_completed(task.task_id)
             logger.info("Off-peak task %s completed", task.task_id)
+            self._end_ledger_run(ledger_run_id, error=None)
             self._notify(task, None)
         except Exception as exc:
             logger.warning("Off-peak task %s failed: %s", task.task_id, exc)
@@ -130,7 +135,51 @@ class OffPeakService:
                 # 且 outbox id 是确定性的（按 task_id），成功 push 会 REPLACE
                 # 之前的失败行 —— 若任务后续重试成功，用户看到成功通知是合理的。
                 self.repo.mark_failed(task.task_id, str(exc))
+                self._end_ledger_run(ledger_run_id, error=str(exc))
                 self._notify(task, str(exc))
+            else:
+                # 重试中：本次尝试失败但任务未终态，仍然在 ledger 留下记录。
+                self._end_ledger_run(ledger_run_id, error=str(exc))
+
+    # ─── Ledger helpers（B2 per-attempt 接线）────────────────────────────
+
+    @staticmethod
+    def _begin_ledger_run(task: OffPeakTask) -> Optional[str]:
+        """在 ``task_run_ledger`` 记录本次尝试开始；ledger 不可用时静默降级。"""
+        try:
+            from backend.services.task_core import TaskKind
+            from backend.services.task_core.run_ledger import get_task_run_ledger
+
+            ledger = get_task_run_ledger()
+            if ledger is None:
+                return None
+            return ledger.begin(
+                TaskKind.OFF_PEAK,
+                task.title or task.task_id,
+                session_id=task.session_id,
+            )
+        except Exception:  # noqa: BLE001 — ledger 故障不得阻断任务执行
+            logger.debug("off-peak ledger begin failed", exc_info=True)
+            return None
+
+    @staticmethod
+    def _end_ledger_run(run_id: Optional[str], *, error: Optional[str]) -> None:
+        """在 ``task_run_ledger`` 记录本次尝试终态；ledger 不可用时静默降级。"""
+        if run_id is None:
+            return
+        try:
+            from backend.services.task_core import TaskState
+            from backend.services.task_core.run_ledger import get_task_run_ledger
+
+            ledger = get_task_run_ledger()
+            if ledger is None:
+                return
+            if error is None:
+                ledger.finish(run_id, TaskState.COMPLETED)
+            else:
+                ledger.fail(run_id, error)
+        except Exception:  # noqa: BLE001 — ledger 故障不得阻断任务执行
+            logger.debug("off-peak ledger end failed", exc_info=True)
 
     @staticmethod
     def _notify(task: OffPeakTask, error: Optional[str]) -> None:
