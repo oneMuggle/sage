@@ -99,7 +99,7 @@ describe('FactLedgerPanel', () => {
     // contested 的 index 是「组内序号」—— 过滤切换后仍稳定。
     const contestedItem = screen.getByTestId('fact-ledger-item-contested-0');
     expect(contestedItem).toBeInTheDocument();
-    expect(contestedItem.className).toContain('bg-bg-warning');
+    expect(contestedItem.className).toContain('bg-warning');
     expect(contestedItem).toHaveAttribute('data-fact-status', 'contested');
     expect(screen.getByTestId('fact-ledger-item-f-a')).toBeInTheDocument();
   });

@@ -12,31 +12,23 @@ describe('M8 plan lifecycle IPC routes', () => {
   it('orchestration_get_plan_revisions is GET /api/v1/orch/runs/{run_id}/plan/revisions', () => {
     const route = COMMAND_ROUTES['orchestration_get_plan_revisions'];
     expect(route.method).toBe('GET');
-    expect(route.path({ run_id: 'orch-abc' })).toBe(
-      '/api/v1/orch/runs/orch-abc/plan/revisions',
-    );
+    expect(route.path({ run_id: 'orch-abc' })).toBe('/api/v1/orch/runs/orch-abc/plan/revisions');
   });
 
   it('orchestration_get_plan_revisions accepts camelCase runId', () => {
     const route = COMMAND_ROUTES['orchestration_get_plan_revisions'];
-    expect(route.path({ runId: 'orch-abc' })).toBe(
-      '/api/v1/orch/runs/orch-abc/plan/revisions',
-    );
+    expect(route.path({ runId: 'orch-abc' })).toBe('/api/v1/orch/runs/orch-abc/plan/revisions');
   });
 
   it('orchestration_export_plan_markdown is POST /api/v1/orch/runs/{run_id}/plan/markdown', () => {
     const route = COMMAND_ROUTES['orchestration_export_plan_markdown'];
     expect(route.method).toBe('POST');
-    expect(route.path({ run_id: 'orch-abc' })).toBe(
-      '/api/v1/orch/runs/orch-abc/plan/markdown',
-    );
+    expect(route.path({ run_id: 'orch-abc' })).toBe('/api/v1/orch/runs/orch-abc/plan/markdown');
   });
 
   it('orchestration_export_plan_markdown accepts camelCase runId', () => {
     const route = COMMAND_ROUTES['orchestration_export_plan_markdown'];
-    expect(route.path({ runId: 'orch-abc' })).toBe(
-      '/api/v1/orch/runs/orch-abc/plan/markdown',
-    );
+    expect(route.path({ runId: 'orch-abc' })).toBe('/api/v1/orch/runs/orch-abc/plan/markdown');
   });
 
   it('revision and markdown routes stay siblings of the update_plan route', () => {
