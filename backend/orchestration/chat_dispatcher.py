@@ -2144,6 +2144,12 @@ class ChatDispatcher:
             "parent_task_id": state.parent_task_id,
             "depth": state.depth,
         }
+        # M14 (2026-12-04): 失败任务附带结构化恢复动作 —— 前端运行摘要
+        # 据此渲染恢复 chips（重试/跳过/审批…），不再只有错误文本。
+        if state.status == "failed":
+            from backend.orchestration.failure_recovery import classify_failure
+
+            event.update(classify_failure(state.error))
         # RD13+ (round15): 重派任务向前端透出 retry_of —— 任务树可标注
         # "重派"徽章（用户可追溯哪些任务是重做的）。None 时不带键。
         if state.retry_of:
@@ -2248,6 +2254,10 @@ class ChatDispatcher:
             payload["output_preview"] = self._preview(state)
         elif state.status == "failed":
             payload["error"] = state.error
+            # M14 (2026-12-04): canonical task.failed 同步携带恢复动作。
+            from backend.orchestration.failure_recovery import classify_failure
+
+            payload.update(classify_failure(state.error))
         # M6：终态事件附带可观测性数据（token / 时长 / 模型）。
         if state.status in _TERMINAL_STATUSES:
             payload.update(self._terminal_observability(state))
