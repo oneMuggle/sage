@@ -67,7 +67,7 @@ export const PipelineStepper = memo(function PipelineStepper() {
               title={STAGE_LABELS[stage]}
             >
               <span
-                className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${
+                className={`flex h-5 w-5 items-center justify-center rounded-full text-ui-xs ${
                   isCompleted
                     ? 'bg-success text-white'
                     : isCurrent
