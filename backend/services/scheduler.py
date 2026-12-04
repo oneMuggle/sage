@@ -95,8 +95,11 @@ def _run_evolution_task(
 
     return run_evolution_task(name, task, trigger=trigger, run_id=run_id)
 
-#: Undrained desktop notifications are capped so a missing consumer cannot leak memory.
-MAX_PENDING_NOTIFICATIONS = 100
+#: TEC v2 (G4)：桌面通知已迁入持久化 outbox，不再有内存队列需要限长。
+#: 原 ``MAX_PENDING_NOTIFICATIONS`` 常量随内存队列一并移除。
+
+#: TEC v2 (G7)：诊断环形缓冲容量（misfire 跳过 / 认领失败各保留最近 N 条）。
+DOCTOR_LOG_CAPACITY = 50
 
 
 TaskNotFoundError = ScheduledTaskNotFoundError
@@ -104,7 +107,7 @@ ValidationError = ScheduledTaskValidationError
 
 __all__ = [
     "DEFAULT_MISFIRE_POLICY",
-    "MAX_PENDING_NOTIFICATIONS",
+    "DOCTOR_LOG_CAPACITY",
     "MisfirePolicy",
     "RETRY_BASE_MS",
     "RETRY_CAP_MS",
@@ -151,11 +154,12 @@ class SchedulerService:
         self._misfire_policy = misfire_policy or DEFAULT_MISFIRE_POLICY
         # TEC M4.3：内存态连续失败计数器（task_id -> count），成功时清零。
         self._consecutive_failures: Dict[str, int] = {}
-        # Desktop-notification payloads for fired tasks. Electron drains this
-        # via the pending-notifications endpoint; nothing here is persisted.
-        self._pending_notifications: Deque[Dict[str, Any]] = deque(
-            maxlen=MAX_PENDING_NOTIFICATIONS
-        )
+        # TEC v2 (G4)：定时任务通知已迁入持久化 outbox（notification_outbox.py），
+        # 进程重启后未投递的通知不再丢失。原内存队列 `_pending_notifications` 已删除。
+        # TEC v2 (G7)：诊断环形缓冲 —— 记录 misfire 跳过与认领失败，
+        # 供 ``GET /scheduled/doctor`` 回答"为什么没跑"。
+        self._misfire_log: Deque[Dict[str, Any]] = deque(maxlen=DOCTOR_LOG_CAPACITY)
+        self._claim_failures: Deque[Dict[str, Any]] = deque(maxlen=DOCTOR_LOG_CAPACITY)
         # 显式设置本地时区, 让 cron/interval 触发时间与日志、趋势图一致
         # (2026-11-03). 不设置时 APScheduler 用其内部默认 (系统本地),
         # 但行为依赖 tzlocal 是否可用, 显式传入更稳.
@@ -641,6 +645,7 @@ class SchedulerService:
                         "task %s misfire skipped (overdue %dms > grace %dms)",
                         current.id, overdue_ms, policy.grace_ms,
                     )
+                    self._record_misfire(current, overdue_ms, "skip")
                     self._record_run(current, error="misfire: grace period exceeded (skip)")
                     return
                 if policy.on_miss == "expire":
@@ -648,6 +653,7 @@ class SchedulerService:
                         "task %s misfire expired (overdue %dms > grace %dms)",
                         current.id, overdue_ms, policy.grace_ms,
                     )
+                    self._record_misfire(current, overdue_ms, "expire")
                     self._expire_task(current)
                     return
                 # "run_late" — 仍然执行，但标记迟到
@@ -655,10 +661,41 @@ class SchedulerService:
                     "task %s firing late (overdue %dms), proceeding per run_late policy",
                     current.id, overdue_ms,
                 )
+                # MEDIUM-2 修正：run_late 也是用户诊断 "为什么我的任务晚了" 的关键事件
+                self._record_misfire(current, overdue_ms, "run_late")
         try:
             self._fire(current)
         except ValidationError:
             logger.info("task %s already running; skip overlapping automatic callback", task.id)
+
+    def _record_misfire(
+        self, task: ScheduledTask, overdue_ms: int, action: Literal["skip", "expire", "run_late"]
+    ) -> None:
+        """记录 misfire 事件到诊断环形缓冲（TEC v2 G7）。"""
+        from backend.utils.timezones import utc_now
+
+        try:
+            self._misfire_log.append({
+                "task_id": task.id,
+                "task_name": task.name,
+                "at": utc_now().isoformat(),
+                "overdue_ms": overdue_ms,
+                "action": action,
+            })
+        except Exception:  # noqa: BLE001 — 诊断记录失败不得阻断任务
+            logger.debug("misfire log append failed", exc_info=True)
+
+    def _record_claim_failure(self, task_id: str) -> None:
+        """记录 SQL 认领失败到诊断环形缓冲（TEC v2 G7）。"""
+        from backend.utils.timezones import utc_now
+
+        try:
+            self._claim_failures.append({
+                "task_id": task_id,
+                "at": utc_now().isoformat(),
+            })
+        except Exception:  # noqa: BLE001 — 诊断记录失败不得阻断任务
+            logger.debug("claim failure log append failed", exc_info=True)
 
     def _expire_task(self, task: ScheduledTask) -> None:
         """禁用任务并标记为 expired（misfire "expire" 策略）。"""
@@ -692,6 +729,7 @@ class SchedulerService:
         if not self._acquire_claim(task.id):
             with self._lock:
                 self._running.discard(task.id)
+            self._record_claim_failure(task.id)
             raise ValidationError("task is already running")
         error = None
         outcome_message_id: Optional[str] = None
@@ -774,37 +812,80 @@ class SchedulerService:
             logger.exception("task %s: SQL claim release failed", task_id)
 
     def _push_notification(self, task: ScheduledTask, error: Optional[str]) -> None:
-        """Queue a desktop-notification payload for this fire (best effort).
+        """持久化定时任务终态通知到 outbox（TEC v2 G4）。
 
-        Delivery is Electron's job: the main process drains
-        ``GET /api/v1/scheduled/notifications/pending`` on a timer and posts
-        an OS notification, gated by the user's notification preferences.
+        原实现写入内存 ``_pending_notifications`` deque，进程重启即丢；
+        新实现通过 ``notification_outbox.push_scheduled_notification`` 持久化，
+        由 Electron 通过 ``GET /scheduled/notifications/pending`` 拉取。
         """
-        body = (error or task.content or "")[:120]
-        with self._lock:
-            self._pending_notifications.append(
-                {
-                    "kind": "scheduled_task",
-                    "task_id": task.id,
-                    "task_name": task.name,
-                    "session_id": task.session_id,
-                    "status": "failed" if error else "succeeded",
-                    "title": (
-                        f"❌ 定时任务失败：{task.name}"
-                        if error
-                        else f"✅ 定时任务已完成：{task.name}"
-                    ),
-                    "body": body,
-                    "created_at": datetime.now().isoformat(),
-                }
-            )
+        from backend.services.notification_outbox import push_scheduled_notification
 
-    def drain_pending_notifications(self) -> List[Dict[str, Any]]:
-        """Drain and return queued desktop-notification payloads."""
+        try:
+            push_scheduled_notification(
+                task_id=task.id,
+                task_name=task.name,
+                session_id=task.session_id,
+                error=error,
+            )
+        except Exception:  # noqa: BLE001 — 通知写入失败不得阻断定时任务
+            logger.exception("task %s: outbox push failed", task.id)
+
+    def get_doctor_snapshot(self) -> Dict[str, Any]:
+        """只读诊断快照（TEC v2 G7），供 ``GET /scheduled/doctor`` 回答"为什么没跑"。
+
+        聚合：任务总数/启用数/禁用数、APScheduler 作业数、最近 misfire 跳过、
+        最近 SQL 认领失败、接下来 24 小时内将 fire 的任务列表。
+        不涉及执行路径、不返回 prompt / content 等载荷。
+        """
+        from datetime import timedelta
+
         with self._lock:
-            pending = list(self._pending_notifications)
-            self._pending_notifications.clear()
-            return pending
+            tasks_snapshot = list(self._tasks.values())
+            misfire_log_snapshot = list(self._misfire_log)
+            claim_failures_snapshot = list(self._claim_failures)
+
+        enabled_tasks = [t for t in tasks_snapshot if t.enabled]
+        disabled_tasks = [t for t in tasks_snapshot if not t.enabled]
+
+        # APScheduler 作业数（线程安全）。
+        try:
+            apscheduler_jobs = len(self._scheduler.get_jobs())
+        except Exception:  # noqa: BLE001 — scheduler 未启动时降级
+            apscheduler_jobs = 0
+
+        # 接下来 24 小时内将 fire 的任务（next_run 为 epoch ms）。
+        now_ms = int(time.time() * 1000)
+        window_end_ms = now_ms + int(timedelta(hours=24).total_seconds() * 1000)
+        next_fires: List[Dict[str, Any]] = []
+        for t in enabled_tasks:
+            if t.next_run is None:
+                continue
+            if now_ms <= t.next_run <= window_end_ms:
+                try:
+                    next_run_iso = datetime.fromtimestamp(
+                        t.next_run / 1000, tz=_UTC
+                    ).isoformat()
+                except (OSError, OverflowError, ValueError):
+                    continue
+                next_fires.append({
+                    "task_id": t.id,
+                    "task_name": t.name,
+                    "next_run": next_run_iso,
+                    "in_next_5m": (t.next_run - now_ms) <= 5 * 60 * 1000,
+                })
+        next_fires.sort(key=lambda x: x["next_run"])
+
+        return {
+            "scheduler_started": self.is_running(),
+            "executor_injected": self._executor is not None,
+            "total_tasks": len(tasks_snapshot),
+            "enabled_tasks": len(enabled_tasks),
+            "disabled_tasks": len(disabled_tasks),
+            "apscheduler_jobs": apscheduler_jobs,
+            "misfire_log": misfire_log_snapshot,
+            "claim_failures": claim_failures_snapshot,
+            "next_fires": next_fires,
+        }
 
     def _record_run(
         self,

@@ -259,15 +259,36 @@ class TestEndpoints:
                 "session_id": "sess-1",
                 "title": "t",
                 "prompt": "p",
-                "idle_level_required": "none",
+                # HIGH-4 修正：idle_level="none" 被拒绝（闲时任务不能立即执行）
+                "idle_level_required": "short",
             },
         )
 
         assert resp.status_code == 201
         body = resp.json()
         assert body["status"] == "queued"
-        assert body["idle_level_required"] == "none"
+        assert body["idle_level_required"] == "short"
         assert "task_id" in body
+
+    @pytest.mark.asyncio()
+    async def test_create_endpoint_rejects_idle_level_none(self, client, monkeypatch):
+        """HIGH-4：闲时任务不接受 idle_level="none"（语义冲突）。"""
+        from backend.api import off_peak_router as router_mod
+
+        svc = OffPeakService(repo=OffPeakRepository())
+        monkeypatch.setattr(router_mod, "get_off_peak_service", lambda: svc)
+
+        resp = await client.post(
+            "/api/v1/off-peak/",
+            json={
+                "session_id": "sess-1",
+                "title": "t",
+                "prompt": "p",
+                "idle_level_required": "none",
+            },
+        )
+
+        assert resp.status_code == 400
 
     @pytest.mark.asyncio()
     async def test_list_endpoint_by_session(self, client, monkeypatch):

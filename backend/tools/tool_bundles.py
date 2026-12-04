@@ -73,6 +73,7 @@ from .image_gen_tool import ImageGenerationTool
 from .literature_pipeline_tool import LiteraturePipelineTool
 from .memory_tool import MemorySaveTool, MemorySearchTool
 from .ocr_image_tool import OcrImageTool
+from .off_peak import EnqueueOffPeakTool
 from .office_analyze_tool import OfficeAnalyzeTool
 from .office_archive_tool import OfficeArchiveTool
 from .office_bibtex_tool import OfficeBibTexTool
@@ -525,6 +526,16 @@ def _install_literature(ctx: ToolInstallContext) -> None:
     ctx.registry.register(LiteraturePipelineTool(policy=ctx.policy))
 
 
+def _install_off_peak(ctx: ToolInstallContext) -> None:
+    # TEC v2 G3: 闲时任务 LLM 入队工具（WRITE_LOCAL，审批）。
+    # 复用 OffPeakService 全局单例，service_getter 延迟解析避免启动期依赖。
+    from backend.services.off_peak_service import get_off_peak_service
+
+    ctx.registry.register(
+        EnqueueOffPeakTool(policy=ctx.policy, service_getter=get_off_peak_service)
+    )
+
+
 #: 内置工具的完整清单。**顺序即注册顺序**，与 R80 之前的平铺实现逐项对齐。
 BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("shell", _install_shell),
@@ -565,6 +576,7 @@ BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("profile", _install_profile),
     ToolBundle("profile_backends", _install_profile_backends),
     ToolBundle("literature", _install_literature),
+    ToolBundle("off_peak", _install_off_peak),
 )
 
 
