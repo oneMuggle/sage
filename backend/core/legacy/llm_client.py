@@ -65,6 +65,14 @@ _CONTEXT_OVERFLOW_MARKERS = (
     "exceeds the maximum",
     "reduce the length",
     "input length exceeds",
+    # v7 P0-5: 扩展特征串（对标 pi/openclaw 的 payload-too-large 检测）
+    "request too large",
+    "request_too_large",
+    "payload too large",
+    "payload_too_large",
+    "request entity too large",
+    "input is too large",
+    "content too large",
     # LLM 代理(llm_proxy_routes)对上游 4xx 做脱敏后只保留结构化的
     # detail.type;命中溢出特征串时代理把它标为 "context_overflow"。
     # 这里认得该标记, 走代理的链路才能触发溢出急救压缩。

@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.tool_pairing import find_balanced_cut
@@ -204,3 +204,76 @@ def compact_for_overflow(
         "pressure_after": pressure_after,
     }
     return result, report
+
+
+def usage_prompt_tokens(usage: Optional[Dict[str, Any]]) -> int:
+    """从 provider usage 字典提取"本次输入实际占用的 token 数"（v7 P0-4a）。
+
+    口径优先级：
+    - OpenAI 系：``prompt_tokens``（已含缓存命中部分）
+    - Anthropic 原生 / 兼容网关：``input_tokens`` + ``cache_read_input_tokens``
+      （Anthropic 的 input_tokens 不含缓存读取部分）
+    - DeepSeek：``prompt_tokens``（其 usage 同时给出 prompt_cache_hit_tokens，
+      已包含在 prompt_tokens 中，不再重复相加）
+
+    静默溢出检测用它回答"provider 认为这次输入到底多大"——某些上游在
+    接近/超过窗口时仍返回成功（静默截断），只看本地估算会漏判。
+    """
+    if not isinstance(usage, dict):
+        return 0
+    prompt = usage.get("prompt_tokens")
+    if isinstance(prompt, (int, float)) and prompt > 0:  # noqa: UP038 — py38 运行期 isinstance 不支持 X | Y
+        return int(prompt)
+    input_tokens = usage.get("input_tokens")
+    cache_read = usage.get("cache_read_input_tokens")
+    total = 0
+    if isinstance(input_tokens, (int, float)) and input_tokens > 0:  # noqa: UP038 — py38 运行期 isinstance 不支持 X | Y
+        total += int(input_tokens)
+    if isinstance(cache_read, (int, float)) and cache_read > 0:  # noqa: UP038 — py38 运行期 isinstance 不支持 X | Y
+        total += int(cache_read)
+    return total
+
+
+def strip_media_for_retry(
+    messages: Sequence[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """移除消息列表中的所有媒体块（图片/视频），保留文本（v7 P0-5）。
+
+    用于溢出恢复重试前降低请求体积。媒体块是上下文窗口的重量级消耗
+    （单张图片 ~1000 token），移除后可能让原本超限的请求 fit 进窗口。
+
+    Args:
+        messages: 消息列表（不修改原列表）
+
+    Returns:
+        新消息列表，媒体块已移除
+    """
+    if not messages:
+        return []
+
+    media_types = frozenset(("image", "image_url", "input_image", "video"))
+    result: List[Dict[str, Any]] = []
+
+    for msg in messages:
+        if not isinstance(msg, dict):
+            result.append(msg)
+            continue
+
+        content = msg.get("content")
+        if not isinstance(content, list):
+            # 字符串内容或其他格式，原样保留
+            result.append(dict(msg))
+            continue
+
+        # 过滤掉媒体块
+        filtered_parts = [
+            part for part in content
+            if not (isinstance(part, dict) and part.get("type") in media_types)
+        ]
+
+        new_msg = dict(msg)
+        new_msg["content"] = filtered_parts
+        result.append(new_msg)
+
+    return result
+

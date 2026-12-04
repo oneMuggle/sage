@@ -59,6 +59,139 @@ SETTINGS_KEY = "compact_threshold_tokens"
 #: env 覆盖开关
 ENV_THRESHOLD_KEY = "SAGE_COMPACT_THRESHOLD"
 
+#: v7 P0-1: 摘要 prompt 的 transcript 总字符上限。对标 hermes-agent
+#: ``MAX_TRANSCRIPT_CHARS`` 与 deepseek-harness compaction-basic 的输入预算。
+#: 160k 字符 ≈ 45k token（中英混合），足够保留长对话关键信息同时避免
+#: 摘要请求本身超窗口。env ``SAGE_MAX_SUMMARY_TRANSCRIPT_CHARS`` 可覆盖。
+DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS = 160_000
+
+#: env 覆盖键
+ENV_MAX_SUMMARY_TRANSCRIPT_CHARS = "SAGE_MAX_SUMMARY_TRANSCRIPT_CHARS"
+
+#: 分层采样配比（v7 P0-1）：最近 50% 预算、早期 10%、中间 25%
+#: 剩余 15% 留给省略标记和指令前缀。对标 pi/openclaw 的"保头保尾采中间"。
+_SAMPLE_RECENT_RATIO = 0.50
+_SAMPLE_EARLY_RATIO = 0.10
+_SAMPLE_MIDDLE_RATIO = 0.25
+
+#: 省略标记模板
+_OMISSION_MARKER_TEMPLATE = "[... 已省略 {count} 条历史消息 ...]"
+
+
+def sample_messages_for_summary(
+    messages: Sequence[MessageLike],
+    max_chars: int = DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS,
+) -> Tuple[List[str], int]:
+    """从消息列表中分层采样，生成摘要 transcript 行列表（v7 P0-1）。
+
+    策略：按预算 ``max_chars`` 分三段采样 ——
+    - 最近 50%：保留尾部消息（最新上下文最重要）
+    - 早期 10%：保留头部消息（初始目标/决策）
+    - 中间 25%：均匀采样中间段（避免长对话中间信息完全丢失）
+    - 剩余 15%：留给省略标记
+
+    每条消息格式化为 ``"[{role}]: {content}"``，content 超 800 字符时
+    截断为 head 500 + tail 200（与原 ``build_compaction_prompt`` 口径一致）。
+
+    Args:
+        messages: 消息序列（dict 或 session_repo.Message）
+        max_chars: transcript 总字符上限
+
+    Returns:
+        (格式化后的行列表, 被省略的消息条数)
+    """
+    import os
+
+    # env 覆盖
+    raw = os.environ.get(ENV_MAX_SUMMARY_TRANSCRIPT_CHARS, "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                max_chars = value
+        except ValueError:
+            pass
+
+    if not messages:
+        return [], 0
+
+    # 先格式化所有消息（每条截断至 800 chars）
+    formatted: List[str] = []
+    for msg in messages:
+        role = msg_role(msg)
+        content = msg_content(msg)
+        if len(content) > 800:
+            content = content[:500] + "\n...[truncated]...\n" + content[-200:]
+        formatted.append(f"[{role}]: {content}")
+
+    # 计算总字符，若未超限则全保留
+    total_chars = sum(len(line) for line in formatted)
+    if total_chars <= max_chars:
+        return formatted, 0
+
+    n = len(formatted)
+    # 三段采样索引
+    recent_budget = int(max_chars * _SAMPLE_RECENT_RATIO)
+    early_budget = int(max_chars * _SAMPLE_EARLY_RATIO)
+    middle_budget = int(max_chars * _SAMPLE_MIDDLE_RATIO)
+
+    # 最近段：从尾部向前取，直到耗尽预算
+    recent_lines: List[str] = []
+    recent_chars = 0
+    for i in range(n - 1, -1, -1):
+        line = formatted[i]
+        if recent_chars + len(line) > recent_budget:
+            break
+        recent_lines.append(line)
+        recent_chars += len(line)
+    recent_lines.reverse()
+    recent_start = n - len(recent_lines)
+
+    # 早期段：从头部向后取
+    early_lines: List[str] = []
+    early_chars = 0
+    early_end = 0
+    for i in range(n):
+        if i >= recent_start:
+            break
+        line = formatted[i]
+        if early_chars + len(line) > early_budget:
+            break
+        early_lines.append(line)
+        early_chars += len(line)
+        early_end = i + 1
+
+    # 中间段：均匀采样
+    middle_lines: List[str] = []
+    middle_chars = 0
+    middle_start = early_end
+    middle_end = recent_start
+    step = 1
+    if middle_start < middle_end and middle_budget > 0:
+        step = max(1, (middle_end - middle_start) * 200 // middle_budget)
+        for i in range(middle_start, middle_end, step):
+            line = formatted[i]
+            if middle_chars + len(line) > middle_budget:
+                break
+            middle_lines.append(line)
+            middle_chars += len(line)
+
+    # 合并三段
+    result = early_lines + middle_lines + recent_lines
+
+    # 计算被省略的消息数
+    kept_count = len(early_lines) + len(middle_lines) + len(recent_lines)
+    omitted = n - kept_count
+
+    # 插入省略标记
+    if omitted > 0:
+        marker = _OMISSION_MARKER_TEMPLATE.format(count=omitted)
+        # 在早期段后、中间段前插入一个标记
+        insert_pos = len(early_lines)
+        result.insert(insert_pos, marker)
+
+    return result, omitted
+
 #: M6: 压缩指令（追加到对话前缀后，provider 对前缀 KV cache 可复用）
 #: H4: 7 节结构化摘要（借鉴 ZCode 9 节 + deepseek-harness 7 节）
 COMPACTION_INSTRUCTION_ZH = (
@@ -319,14 +452,15 @@ def build_compaction_prompt(
     messages: Sequence[MessageLike],
     previous_summary: Optional[str] = None,
     focus_topic: Optional[str] = None,
+    max_transcript_chars: Optional[int] = None,
 ) -> str:
     """构造让 LLM 生成结构化摘要的 prompt（M2：KV cache 复用优化）。
 
     Prompt 结构：
     1. 固定指令前缀（``_COMPACTION_SYSTEM_PREFIX``，所有调用完全相同
        → provider 可对该前缀做 KV cache 命中）
-    2. 对话 transcript（按 role 分段，每条消息截断至 800 chars 防止
-       prompt 本身超窗口）
+    2. 对话 transcript（按 role 分段，v7 P0-1 起经 ``sample_messages_for_summary``
+       分层采样，总字符受 ``max_transcript_chars`` 约束）
     3. focus 指令（v6，可选）—— 放在 transcript 之后，保持前缀稳定
     4. 尾部输出锚点（"摘要:"）
 
@@ -338,15 +472,30 @@ def build_compaction_prompt(
 
     M3(v6): 新增 ``focus_topic`` 参数。给定非空时在 transcript 之后追加
     focus 指令，引导 LLM 优先保留该主题相关的信息。
+
+    v7 P0-1: 新增 ``max_transcript_chars`` 参数。给定非空时委托
+    ``sample_messages_for_summary`` 做分层采样，摘要请求输入有界。
     """
-    transcript_lines = []
-    for msg in messages:
-        role = msg_role(msg)
-        content = msg_content(msg)
-        # 每条消息截断至 800 chars：摘要不需要完整原文，保留头尾即可
-        if len(content) > 800:
-            content = content[:500] + "\n...[truncated]...\n" + content[-200:]
-        transcript_lines.append(f"[{role}]: {content}")
+    if max_transcript_chars is not None:
+        transcript_lines, omitted = sample_messages_for_summary(
+            messages, max_chars=max_transcript_chars
+        )
+        if omitted > 0:
+            logger.info(
+                "摘要输入有界化：采样 %d/%d 条消息，省略 %d 条",
+                len(transcript_lines),
+                len(messages),
+                omitted,
+            )
+    else:
+        transcript_lines = []
+        for msg in messages:
+            role = msg_role(msg)
+            content = msg_content(msg)
+            # 每条消息截断至 800 chars：摘要不需要完整原文，保留头尾即可
+            if len(content) > 800:
+                content = content[:500] + "\n...[truncated]...\n" + content[-200:]
+            transcript_lines.append(f"[{role}]: {content}")
     transcript = "\n".join(transcript_lines)
 
     focus_block = ""
@@ -555,7 +704,10 @@ async def compact_messages(
         previous_summary = extract_previous_summary(to_summarize)
 
     prompt = build_compaction_prompt(
-        to_summarize, previous_summary=previous_summary, focus_topic=focus_topic
+        to_summarize,
+        previous_summary=previous_summary,
+        focus_topic=focus_topic,
+        max_transcript_chars=DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS,
     )
     try:
         digest = await llm_chat_callable(prompt)
