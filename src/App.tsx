@@ -100,6 +100,13 @@ const DesignStudio = lazy(() =>
   import('./pages/DesignStudio').then((m) => ({ default: m.DesignStudio })),
 );
 
+// M1 (2026-12-04): 科研工作区 — 9 阶段流水线全生命周期 UI
+const ResearchWorkspace = lazy(() =>
+  import('./features/research-workspace/ResearchWorkspace').then((m) => ({
+    default: m.ResearchWorkspace,
+  })),
+);
+
 // ChatRoute 内直接调用 hook 形式的 useStore setter 会引入条件调用问题,
 // 用 getState() 命令式写入更直白(与 App useEffect 里的用法一致)。
 const setCurrentSessionIdFromStore = (id: string) => useStore.getState().setCurrentSessionId(id);
@@ -361,6 +368,10 @@ function App() {
             <Route path="office" element={<Office />} />
             {/* M4 (2026-11-13): 设计工作台 */}
             <Route path="design" element={<DesignStudio />} />
+            {/* M1 (2026-12-04): 科研工作区 — 9 阶段流水线 */}
+            <Route path="research" element={<ResearchWorkspace />} />
+            {/* M1 (2026-12-04): 科研工作区 — 9 阶段流水线 */}
+            <Route path="research" element={<ResearchWorkspace />} />
             <Route path="projects/governance/:projectId" element={<ProjectGovernance />} />
             <Route path="projects" element={<ProjectsOverview />} />
             <Route path="knowledge" element={<Knowledge />} />

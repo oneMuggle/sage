@@ -46,9 +46,9 @@ describe('panelRegistry', () => {
     expect(slotGeometry('left-list').exclusive).toBe(true);
   });
 
-  it('right 槽位容纳四套右栏实现且互斥', () => {
+  it('right 槽位容纳三套右栏实现且互斥', () => {
     const ids = panelsForSlot('right').map((p) => p.id);
-    expect(ids).toEqual(['chat-inspector', 'wiki-inspector', 'model-catalog-detail', 'research-ideation']);
+    expect(ids).toEqual(['chat-inspector', 'wiki-inspector', 'model-catalog-detail']);
     expect(slotGeometry('right').exclusive).toBe(true);
   });
 
@@ -98,9 +98,9 @@ describe('panelRegistry governance audit helpers (Phase P106)', () => {
     expect(defaultSnap.slotCount).toBe(5);
     expect(defaultSnap.exclusiveSlotCount).toBe(4);
     expect(defaultSnap.maximizableSlotCount).toBe(2);
-    expect(defaultSnap.panelCount).toBe(10);
-    expect(defaultSnap.batchCountMap).toEqual({ A: 0, B: 4, C: 6, D: 0 });
-    expect(defaultSnap.signature).toBe('5|4|2|10|0,4,6,0');
+    expect(defaultSnap.panelCount).toBe(9);
+    expect(defaultSnap.batchCountMap).toEqual({ A: 0, B: 4, C: 5, D: 0 });
+    expect(defaultSnap.signature).toBe('5|4|2|9|0,4,5,0');
 
     const customSnap = buildPanelRegistryAuditSnapshot([
       { id: 'custom-a', slot: 'right', label: 'A', migrationBatch: 'A' },

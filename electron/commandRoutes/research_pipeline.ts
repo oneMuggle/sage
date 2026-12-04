@@ -1,0 +1,41 @@
+/**
+ * Research pipeline IPC command routes.
+ *
+ * 四个命令对应 backend/research_pipeline/router.py 的四个端点：
+ * - init: 初始化项目流水线
+ * - get: 获取项目流水线状态
+ * - advance: 推进到下一阶段
+ * - integrity_check: 运行完整性门禁
+ */
+import type { CommandRoute } from '../commands';
+
+export const researchPipelineRoutes: Record<string, CommandRoute> = {
+  research_pipeline_init: {
+    method: 'POST',
+    path: () => '/api/v1/research-pipeline/init',
+  },
+  research_pipeline_get: {
+    method: 'GET',
+    path: (args) => `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}`,
+  },
+  research_pipeline_advance: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/advance`,
+    // project_id 走 path，不进 body（后端 AdvanceRequest 无此字段）
+    body: (args) => ({
+      target_stage: args.target_stage,
+      decision: args.decision,
+      integrity_passed: args.integrity_passed,
+    }),
+  },
+  research_pipeline_integrity_check: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/integrity-check`,
+    body: (args) => ({
+      paper_content: args.paper_content,
+      stage: args.stage,
+    }),
+  },
+};
