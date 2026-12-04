@@ -2014,7 +2014,7 @@ class SageAgent:
 
         before = estimate_messages_tokens(messages)
         # 静默溢出：provider 实报输入超过预算时，即使本地估算偏小也要压。
-        usage_before = max(before, max(0, int(provider_prompt_tokens or 0)))
+        usage_before = max(before, 0, int(provider_prompt_tokens or 0))
         if usage_before <= budget:
             return 0  # 本迭代没压过，历史是干净的
 

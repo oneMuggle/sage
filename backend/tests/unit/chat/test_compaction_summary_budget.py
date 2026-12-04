@@ -72,6 +72,11 @@ def test_three_tier_sampling():
     assert any(i > 150 for i in indices), "缺少最近采样"
 
 
+def test_default_max_transcript_chars_is_bounded():
+    # 默认上界应在 100k~200k 字符区间（约 30k~50k tokens，CJK 混合）
+    assert 100_000 <= DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS <= 200_000
+
+
 def test_build_compaction_prompt_respects_max_chars():
     msgs = [_msg("user", f"msg-{i:03d} " + "x" * 490) for i in range(100)]
     prompt = build_compaction_prompt(msgs, max_transcript_chars=5000)

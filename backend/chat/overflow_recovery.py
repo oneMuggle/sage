@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.tool_pairing import find_balanced_cut
@@ -222,14 +222,14 @@ def usage_prompt_tokens(usage: Optional[Dict[str, Any]]) -> int:
     if not isinstance(usage, dict):
         return 0
     prompt = usage.get("prompt_tokens")
-    if isinstance(prompt, (int, float)) and prompt > 0:
+    if isinstance(prompt, (int, float)) and prompt > 0:  # noqa: UP038 — py38 运行期 isinstance 不支持 X | Y
         return int(prompt)
     input_tokens = usage.get("input_tokens")
     cache_read = usage.get("cache_read_input_tokens")
     total = 0
-    if isinstance(input_tokens, (int, float)) and input_tokens > 0:
+    if isinstance(input_tokens, (int, float)) and input_tokens > 0:  # noqa: UP038 — py38 运行期 isinstance 不支持 X | Y
         total += int(input_tokens)
-    if isinstance(cache_read, (int, float)) and cache_read > 0:
+    if isinstance(cache_read, (int, float)) and cache_read > 0:  # noqa: UP038 — py38 运行期 isinstance 不支持 X | Y
         total += int(cache_read)
     return total
 
