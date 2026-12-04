@@ -90,8 +90,17 @@ def test_run_ctx_budget_subtracts_overhead(monkeypatch):
     assert context_first_aid.run_ctx_budget_tokens() == 100000
 
 
-def test_run_ctx_budget_overhead_never_negative(monkeypatch):
+def test_run_ctx_budget_overhead_floor_keeps_enabled(monkeypatch):
+    """schema 开销吃光预算 → floor 到 1（始终压缩），不得误判为关闭。"""
     from backend.core.legacy import context_first_aid
 
     monkeypatch.setenv(context_first_aid.ENV_RUN_CTX_BUDGET, "1000")
+    assert context_first_aid.run_ctx_budget_tokens(overhead_tokens=5000) == 1
+
+
+def test_run_ctx_budget_env_zero_still_disables_with_overhead(monkeypatch):
+    """env=0 显式关闭的语义不受 overhead 影响。"""
+    from backend.core.legacy import context_first_aid
+
+    monkeypatch.setenv(context_first_aid.ENV_RUN_CTX_BUDGET, "0")
     assert context_first_aid.run_ctx_budget_tokens(overhead_tokens=5000) == 0

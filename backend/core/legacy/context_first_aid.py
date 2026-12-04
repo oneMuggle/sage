@@ -117,19 +117,24 @@ def run_ctx_budget_tokens(
 
     ``overhead_tokens``（v7 P0-3）：随每个请求发送但不属于消息历史的固定
     开销（典型为工具 schema）。窗口与历史共享同一预算，必须先从预算中
-    扣除，否则工具越多压缩触发越晚。扣除后为负时 clamp 到 0。
+    扣除，否则工具越多压缩触发越晚。扣除后 <=0 时 floor 到 1 —— 预算被
+    固定开销吃光说明上下文几乎必然超限，应保持"始终压缩"；返回 0 仅表示
+    显式关闭（env=0），二者不可混淆，否则工具多的 agent 会静默失去预防性
+    压缩（v7 CI 回归：env=1/900 的强制压缩用例被 schema 开销扣成 0 后失效）。
     """
     raw = os.environ.get(ENV_RUN_CTX_BUDGET, "").strip()
     if raw:
         try:
             value = int(raw)
             if value >= 0:
-                return max(0, value - max(0, int(overhead_tokens)))
+                if value == 0:
+                    return 0  # 显式关闭
+                return max(1, value - max(0, int(overhead_tokens)))
         except ValueError:
             logger.warning("env %s=%r 不是合法整数，回退默认预算", ENV_RUN_CTX_BUDGET, raw)
     derived = effective_budget_tokens(context_window, max_output_tokens)
     base = derived if derived > 0 else DEFAULT_RUN_CTX_BUDGET_TOKENS
-    return max(0, base - max(0, int(overhead_tokens)))
+    return max(1, base - max(0, int(overhead_tokens)))
 
 
 def _truncate_prose(content: str) -> str:
