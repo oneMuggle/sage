@@ -467,7 +467,9 @@ export type AgentState =
   | 'steer_consumed'
   // 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时每波开始/完成时推送,
   // 载荷见 WaveProgressEvent。
-  | 'wave_progress';
+  | 'wave_progress'
+  // 编排闭环 M13 (2026-12-04): LLM 动态调整计划后的演进事件。
+  | 'plan_updated';
 
 /**
  * TM2 (DSH 对标 R11): 上下文水位计量快照 —— 随 `state: 'context_pressure'`
@@ -917,6 +919,18 @@ export interface AgentEvent {
   // Multi-Agent Orchestration (2026-08-11): 宽松字段（与 llmStream.ts AgentEvent 同步）
   run_id?: string;
   plan?: TaskPlanItem[];
+  // 编排闭环 M13 (2026-12-04): 计划演进事件载荷（与 llmStream.ts 同步）。
+  revision?: number;
+  change?: {
+    action: 'add' | 'update' | 'cancel';
+    task_id: string;
+    goal?: string;
+    agent_id?: string;
+    updated_fields?: string[];
+    depends_on?: string[];
+    parent_task_id?: string | null;
+    reason?: string;
+  };
   task_id?: string;
   status?: TaskStatusValue;
   goal?: string;
