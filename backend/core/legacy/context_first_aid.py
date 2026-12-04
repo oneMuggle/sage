@@ -108,24 +108,28 @@ def effective_budget_tokens(
 def run_ctx_budget_tokens(
     context_window: Optional[int] = None,
     max_output_tokens: Optional[int] = None,
+    overhead_tokens: int = 0,
 ) -> int:
     """读取 run 级高水位预算。优先级：env 覆盖 > 窗口派生 > 默认常量。
 
     返回 0 表示关闭预防性压缩。窗口参数缺省时退化为旧行为（固定 100k 常量），
     调用方无需改造即可继续工作。
+
+    ``overhead_tokens``（v7 P0-3）：随每个请求发送但不属于消息历史的固定
+    开销（典型为工具 schema）。窗口与历史共享同一预算，必须先从预算中
+    扣除，否则工具越多压缩触发越晚。扣除后为负时 clamp 到 0。
     """
     raw = os.environ.get(ENV_RUN_CTX_BUDGET, "").strip()
     if raw:
         try:
             value = int(raw)
             if value >= 0:
-                return value
+                return max(0, value - max(0, int(overhead_tokens)))
         except ValueError:
             logger.warning("env %s=%r 不是合法整数，回退默认预算", ENV_RUN_CTX_BUDGET, raw)
     derived = effective_budget_tokens(context_window, max_output_tokens)
-    if derived > 0:
-        return derived
-    return DEFAULT_RUN_CTX_BUDGET_TOKENS
+    base = derived if derived > 0 else DEFAULT_RUN_CTX_BUDGET_TOKENS
+    return max(0, base - max(0, int(overhead_tokens)))
 
 
 def _truncate_prose(content: str) -> str:

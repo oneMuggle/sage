@@ -1980,6 +1980,8 @@ class SageAgent:
         messages: List[Dict[str, Any]],
         iteration: int,
         failures: int,
+        *,
+        provider_prompt_tokens: int = 0,
     ) -> int:
         """迭代边界预防性压缩：ContextPipeline 编排 + 熔断计数。就地改写 ``messages``。
 
@@ -1991,17 +1993,29 @@ class SageAgent:
         （microcompact / first_aid），不删消息：删消息会破坏
         assistant(tool_calls) ↔ tool 配对与系统提示词。
 
+        v7 P0-3：工具 schema 随每个请求发送，必须从预算里扣除，否则模型
+        工具越多（尤其 MCP），压缩触发越晚。
+        v7 P0-4a：``provider_prompt_tokens`` 是上一轮 provider 实报的
+        prompt_tokens。某些上游在接近/超过窗口时静默成功，本地估算会漏判；
+        实报值超预算时同样视为需要压缩，并把实报值传给 pipeline 做压力校准。
+
         返回更新后的连续失败计数（供调用方决定是否继续尝试）。
         """
+        from backend.chat.token_estimator import estimate_tools_tokens
+
+        tools_tokens = estimate_tools_tokens(self.get_available_tools())
         budget = run_ctx_budget_tokens(
             context_window=getattr(self.llm_config, "context_window", None),
             max_output_tokens=getattr(self.llm_config, "max_tokens", None),
+            overhead_tokens=tools_tokens,
         )
         if budget <= 0:
             return 0
 
         before = estimate_messages_tokens(messages)
-        if before <= budget:
+        # 静默溢出：provider 实报输入超过预算时，即使本地估算偏小也要压。
+        usage_before = max(before, max(0, int(provider_prompt_tokens or 0)))
+        if usage_before <= budget:
             return 0  # 本迭代没压过，历史是干净的
 
         if failures >= _MAX_CONSECUTIVE_COMPACT_FAILURES:
@@ -2028,7 +2042,14 @@ class SageAgent:
             policy=compact_policy_for(getattr(self.llm_config, "model", None)),
             session_id=getattr(self, "_current_session_id", None),
         )
-        messages[:], report = pipeline.prepare(messages, preserve_structure=True)
+        provider_usage = (
+            {"prompt_tokens": int(provider_prompt_tokens)}
+            if provider_prompt_tokens and provider_prompt_tokens > 0
+            else None
+        )
+        messages[:], report = pipeline.prepare(
+            messages, preserve_structure=True, provider_usage=provider_usage
+        )
         after = report.final_tokens
 
         if report.layers_applied:
@@ -2147,6 +2168,10 @@ class SageAgent:
         empty_response_retries = 0
         # 预防性压缩的连续失败计数（每 run fresh，达阈值熔断）
         _compact_failures = 0
+        # v7 P0-4a: 上一轮 provider 实报 prompt_tokens（静默溢出检测用）
+        from backend.chat.overflow_recovery import usage_prompt_tokens
+
+        _last_prompt_tokens = 0
         # B2 工具复读守卫配置与状态（对标 hermes repetition_guard）:
         # 相同 (工具名, 规范化参数) 签名重复出现 → 软限注入提醒, 硬限拦截执行。
         try:
@@ -2588,7 +2613,10 @@ class SageAgent:
                 # 见 _compact_if_over_budget）。
                 # 阈值按模型实际窗口派生；env SAGE_RUN_CTX_BUDGET_TOKENS=0 关闭。
                 _compact_failures = self._compact_if_over_budget(
-                    messages, i, _compact_failures
+                    messages,
+                    i,
+                    _compact_failures,
+                    provider_prompt_tokens=_last_prompt_tokens,
                 )
 
                 # Task 8 (M5): 压缩后、记录本轮消息起点前注入临时视觉/OCR
@@ -2829,6 +2857,12 @@ class SageAgent:
                                 )
                                 continue
                         raise
+
+                # v7 P0-4a: provider 实报 usage —— 下一轮压缩判定用它识别静默
+                # 溢出（本地估算偏小但 provider 输入已接近/超过窗口）。
+                _last_prompt_tokens = usage_prompt_tokens(
+                    getattr(response, "usage", None)
+                )
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
                 # 提示后重试（最多 empty_response_max 次, <=0 = 关闭保持旧行为）;

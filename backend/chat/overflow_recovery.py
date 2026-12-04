@@ -204,3 +204,31 @@ def compact_for_overflow(
         "pressure_after": pressure_after,
     }
     return result, report
+
+
+def usage_prompt_tokens(usage: Optional[Dict[str, Any]]) -> int:
+    """从 provider usage 字典提取"本次输入实际占用的 token 数"（v7 P0-4a）。
+
+    口径优先级：
+    - OpenAI 系：``prompt_tokens``（已含缓存命中部分）
+    - Anthropic 原生 / 兼容网关：``input_tokens`` + ``cache_read_input_tokens``
+      （Anthropic 的 input_tokens 不含缓存读取部分）
+    - DeepSeek：``prompt_tokens``（其 usage 同时给出 prompt_cache_hit_tokens，
+      已包含在 prompt_tokens 中，不再重复相加）
+
+    静默溢出检测用它回答"provider 认为这次输入到底多大"——某些上游在
+    接近/超过窗口时仍返回成功（静默截断），只看本地估算会漏判。
+    """
+    if not isinstance(usage, dict):
+        return 0
+    prompt = usage.get("prompt_tokens")
+    if isinstance(prompt, (int, float)) and prompt > 0:
+        return int(prompt)
+    input_tokens = usage.get("input_tokens")
+    cache_read = usage.get("cache_read_input_tokens")
+    total = 0
+    if isinstance(input_tokens, (int, float)) and input_tokens > 0:
+        total += int(input_tokens)
+    if isinstance(cache_read, (int, float)) and cache_read > 0:
+        total += int(cache_read)
+    return total
