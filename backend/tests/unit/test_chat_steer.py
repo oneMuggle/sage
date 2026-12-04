@@ -414,6 +414,9 @@ async def test_no_compaction_without_steering_at_same_budget(monkeypatch):
 
     agent = SageAgent()
     agent.begin_accept_steer()
+    # v7：预算按"历史 + 工具 schema"共享；置空工具集让 900 预算只衡量历史，
+    # 否则默认工具集 schema 开销会吃掉整个预算、历史未超也会被压。
+    agent.get_available_tools = MagicMock(return_value=[])
     agent.llm_client = MagicMock()
     tool_call = LLMToolCall(id="c1", name="calculator", arguments="{}")
     calls = {"n": 0}
