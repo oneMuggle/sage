@@ -119,7 +119,9 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         # v20 usage_events.run_id 归因回填；v21 orch_tasks 复合主键重建；
         # v23 presentation_templates 模板库索引；v24 TEC 认领列+outbox；
         # v25 session_target 会话续跑目标；v26 task_run_ledger 任务执行账本；
-        # v27 off_peak_tasks 闲时任务表；v28 compaction_events 压缩事件遥测）
+        # v27 off_peak_tasks 闲时任务表；v28 compaction_events 压缩事件遥测；
+        # v29 orch_facts 事实账本 + orch_scout_cache 侦察缓存
+        #     + orch_plan_revisions 计划修订历史）
         assert versions == {
             1,
             2,
@@ -149,6 +151,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             26,
             27,
             28,
+            29,
         }
         # schema_version 表已建（账本就绪）
     finally:
@@ -552,5 +555,103 @@ def test_v21_rebuilds_orch_tasks_with_composite_pk() -> None:
             conn.execute("SELECT COUNT(*) FROM orch_context_messages").fetchone()[0]
             == 1
         )
+    finally:
+        conn.close()
+
+
+def test_v29_creates_fact_ledger_cache_and_revision_tables() -> None:
+    """v29：新建 orch_facts / orch_scout_cache / orch_plan_revisions 三表，
+    字段与索引齐备；二次执行幂等（IF NOT EXISTS）。"""
+    import sqlite3
+
+    from backend.data.migrations.runner import MIGRATIONS, _v29_fact_ledger
+
+    assert (29, "fact_ledger") in [(v, name) for v, name, _fn in MIGRATIONS]
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        _v29_fact_ledger(conn)
+
+        tables = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert {
+            "orch_facts",
+            "orch_scout_cache",
+            "orch_plan_revisions",
+        } <= tables
+
+        fact_cols = {row["name"] for row in conn.execute("PRAGMA table_info(orch_facts)")}
+        assert {
+            "fact_id",
+            "scope",
+            "subject",
+            "predicate",
+            "value",
+            "source",
+            "confidence",
+            "status",
+            "valid_from",
+            "valid_to",
+            "superseded_by",
+            "created_at",
+        } <= fact_cols
+
+        cache_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(orch_scout_cache)")
+        }
+        assert {
+            "cache_key",
+            "scope",
+            "goal",
+            "payload_json",
+            "created_at",
+            "expires_at",
+        } <= cache_cols
+
+        rev_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(orch_plan_revisions)")
+        }
+        assert {
+            "revision_id",
+            "run_id",
+            "revision",
+            "plan_json",
+            "reason",
+            "created_at",
+        } <= rev_cols
+
+        indexes = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert {
+            "idx_orch_facts_scope",
+            "idx_orch_facts_lookup",
+            "idx_orch_facts_status",
+            "idx_orch_scout_cache_expiry",
+            "idx_orch_plan_revisions_run",
+        } <= indexes
+
+        # 唯一约束：(scope, subject, predicate, valid_from)
+        conn.execute(
+            "INSERT INTO orch_facts (fact_id, scope, subject, predicate, value,"
+            " valid_from, created_at) VALUES ('f1','s','a','p','v',1,1)"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO orch_facts (fact_id, scope, subject, predicate, value,"
+                " valid_from, created_at) VALUES ('f2','s','a','p','v2',1,1)"
+            )
+
+        # 幂等重跑不报错、不丢数据
+        _v29_fact_ledger(conn)
+        assert conn.execute("SELECT COUNT(*) FROM orch_facts").fetchone()[0] == 1
     finally:
         conn.close()

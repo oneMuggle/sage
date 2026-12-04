@@ -6,11 +6,12 @@ from typing import List
 
 import pytest
 
+from backend.orchestration.cascade import CASCADE_ERROR_PREFIX
 from backend.orchestration.chat_dispatcher import (
-    _CASCADE_ERROR_PREFIX,
     ChatDispatcher,
 )
 from backend.orchestration.models import RecoveryPolicy
+from backend.orchestration.orch_settings import OrchSettings
 from backend.tests.unit.test_chat_dispatcher import (
     _FakeSageAgent,
     _make_queue,
@@ -88,10 +89,20 @@ async def test_dependent_task_starts_after_upstream_done():
 
 @pytest.mark.asyncio()
 async def test_same_wave_tasks_still_parallel():
-    """同波任务仍并行（max_active ≥ 2）。"""
+    """同波任务仍并行（max_active ≥ 2）。
+
+    M5 前缀缓存闸门会串行化同波首批派发（首个任务独占），2 任务波次因此
+    退化为完全串行 —— 本用例校验的是**分波调度器**的并行能力，故关闭闸门
+    （闸门自身语义见 ``test_chat_dispatcher_prompt_cache.py``）。
+    """
     queue = _make_queue()
     fake = _FakeSageAgent(results=["ok"] * 3, delay=0.05)
-    dispatcher = ChatDispatcher(stream_id="s1", entry_queue=queue, run_id="orch-p")
+    dispatcher = ChatDispatcher(
+        stream_id="s1",
+        entry_queue=queue,
+        run_id="orch-p",
+        settings=OrchSettings(prompt_cache_gate_enabled=False),
+    )
     _inject_plan(
         dispatcher,
         [
@@ -143,7 +154,7 @@ async def test_upstream_failure_cascades_without_running_downstream():
     assert by_task["t2"][-1] == "failed"
     t2_events = [e for e in events if e["task_id"] == "t2"]
     t2_error = next(e["error"] for e in t2_events if e["status"] == "failed")
-    assert t2_error.startswith(_CASCADE_ERROR_PREFIX)
+    assert t2_error.startswith(CASCADE_ERROR_PREFIX)
     assert "t1" in t2_error
     assert "blocked_by_failed" in aggregated
     # t2 从未进入 running（未派发子代理）
@@ -185,8 +196,8 @@ async def test_transitive_cascade_attributes_direct_upstream():
     }
     assert set(errors) == {"t1", "t2", "t3"}
     # 级联置 failed 的 t2 并入累计失败集 → t3 能引用到直接上游 t2
-    assert errors["t2"] == f"{_CASCADE_ERROR_PREFIX}t1"
-    assert errors["t3"] == f"{_CASCADE_ERROR_PREFIX}t2"
+    assert errors["t2"] == f"{CASCADE_ERROR_PREFIX}t1"
+    assert errors["t3"] == f"{CASCADE_ERROR_PREFIX}t2"
     assert fake.calls <= 3  # 只有 t1 的重试链真正派遣过子代理
 
 
@@ -214,10 +225,19 @@ async def test_cycle_rejected_before_any_dispatch():
 
 @pytest.mark.asyncio()
 async def test_no_deps_batch_backward_compatible():
-    """无依赖批次退化为原全并行行为：queued×N → running×N → done×N。"""
+    """无依赖批次退化为原全并行行为：queued×N → running×N → done×N。
+
+    "向后兼容"指闸门关闭时的原有序 —— M5 前缀缓存闸门开启时同波首批
+    会串行化（见 ``test_chat_dispatcher_prompt_cache.py``）。
+    """
     queue = _make_queue()
     fake = _FakeSageAgent(results=["A", "B"])
-    dispatcher = ChatDispatcher(stream_id="s1", entry_queue=queue, run_id="orch-z")
+    dispatcher = ChatDispatcher(
+        stream_id="s1",
+        entry_queue=queue,
+        run_id="orch-z",
+        settings=OrchSettings(prompt_cache_gate_enabled=False),
+    )
 
     with _patch_subagents(fake):
         await dispatcher.dispatch(

@@ -1346,7 +1346,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             dispatcher.init_orch_run(
                                 session_id=data.session_id,
                                 plan_json=json.dumps(
-                                    {"tasks": plan_items, "reasoning": reasoning},
+                                    {"tasks": plan_items, "reasoning": reasoning, "complexity": preflight_complexity},
                                     ensure_ascii=False,
                                 ),
                                 # Wave 3 A9: resume 恢复流逐字重发原始请求。
