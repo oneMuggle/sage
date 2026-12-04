@@ -421,6 +421,10 @@ class GoalService:
         round_number = goal.current_round + 1
         started_at = utc_now()
 
+        # B3: per-round ledger — 本轮执行在 task_run_ledger 留一行记录
+        from backend.services.goal_ledger_bridge import bridge_begin_round
+        ledger_run_id = bridge_begin_round(goal_id, goal.name, goal.session_id)
+
         logger.info(f"Goal {goal_id}: starting round {round_number}")
 
         tasks_executed = 0
@@ -546,6 +550,14 @@ class GoalService:
                 f"{tasks_succeeded}/{tasks_executed} tasks succeeded"
             )
 
+            # B3: ledger finish — 记录本轮成功终态
+            from backend.services.goal_ledger_bridge import bridge_finish_round
+            _seconds = (utc_now() - started_at).total_seconds()
+            bridge_finish_round(
+                ledger_run_id, error=None,
+                tokens_used=tokens_used, seconds_used=_seconds,
+            )
+
             return ExecutionRound(
                 round_number=round_number,
                 started_at=started_at,
@@ -562,6 +574,13 @@ class GoalService:
 
         except Exception as e:
             logger.error(f"Goal {goal_id} round {round_number} failed: {e}")
+            # B3: ledger fail — 记录本轮失败终态
+            from backend.services.goal_ledger_bridge import bridge_finish_round
+            _seconds = (utc_now() - started_at).total_seconds()
+            bridge_finish_round(
+                ledger_run_id, error=str(e),
+                tokens_used=tokens_used, seconds_used=_seconds,
+            )
             return ExecutionRound(
                 round_number=round_number,
                 started_at=started_at,
