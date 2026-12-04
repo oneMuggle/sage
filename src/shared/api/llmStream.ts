@@ -78,6 +78,9 @@ export interface TaskStatusEvent {
   depth?: number;
   // RP1 (round34, 2026-09-19): 被 LLM 动态调整过计划的任务（与 types.ts 同形）。
   adjusted?: boolean;
+  // 编排闭环 M14 (2026-12-04): 失败分类与恢复动作（与 chatAndEventTypes.ts 同步）。
+  failure_class?: string;
+  recovery_actions?: { action: string; label: string }[];
 }
 
 /** 进度可视化 P0-2 (2026-08-12): 整盘概览,与 types.ts TaskProgressEvent 同形。 */

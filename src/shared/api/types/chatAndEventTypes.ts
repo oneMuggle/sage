@@ -656,6 +656,9 @@ export interface TaskStatusEvent {
   // 中改过目标 / 新增 / 取消该任务时携带，任务树渲染"已调整"徽章（可追溯哪些
   // 任务偏离了初始计划）。普通任务无此键。
   adjusted?: boolean;
+  // 编排闭环 M14 (2026-12-04): 失败分类与恢复动作（与 llmStream.ts 同步）。
+  failure_class?: string;
+  recovery_actions?: { action: string; label: string }[];
 }
 
 // 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时,每波开始/完成各推送一次。
