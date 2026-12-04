@@ -4,7 +4,7 @@
     "backend/adapters/out/skill/inproc.py": 1178,
     "backend/agents/profiles.py": 1323,
     "backend/api/arena_routes.py": 873,
-    "backend/api/legacy_routes.py": 3326,
+    "backend/api/legacy_routes.py": 3327,
     "backend/api/llm_proxy_routes.py": 1216,
     "backend/api/office_routes.py": 876,
     "backend/api/orchestration_router.py": 807,
@@ -14,11 +14,11 @@
     "backend/api/project_routes.py": 1420,
     "backend/api/project_schemas.py": 868,
     "backend/api/wiki_routes.py": 1858,
-    "backend/application/services/chat_service.py": 1618,
-    "backend/cli/rescue.py": 813,
-    "backend/core/legacy/agent.py": 4455,
-    "backend/core/legacy/llm_client.py": 1808,
-    "backend/data/database.py": 2958,
+    "backend/application/services/chat_service.py": 1619,
+    "backend/cli/rescue.py": 814,
+    "backend/core/legacy/agent.py": 4456,
+    "backend/core/legacy/llm_client.py": 1809,
+    "backend/data/database.py": 2959,
     "backend/data/session_repo.py": 1279,
     "backend/data/settings_canonicalizer.py": 1146,
     "backend/main.py": 2322,
@@ -37,7 +37,7 @@
     "backend/services/arena_draw_engine.py": 1054,
     "backend/services/project_wiki_generator.py": 903,
     "backend/services/scheduler.py": 1090,
-    "backend/services/goal_service.py": 927,
+    "backend/services/goal_service.py": 928,
     "backend/services/usage_tracker.py": 1070,
     "backend/tests/api/test_permission_routes.py": 831,
     "backend/tests/integration/test_llm_proxy_routes.py": 1154,
@@ -112,7 +112,6 @@
     "backend/tests/presentation/test_presentation_routes.py": 826,
     "src/features/presentation/PresentationDialog.tsx": 1003,
     "backend/chat/native_compaction.py": 177,
-    "backend/tests/unit/chat/test_native_compaction.py": 266,
-    "backend/services/goal_service.py": 927
+    "backend/tests/unit/chat/test_native_compaction.py": 266
   }
 }
