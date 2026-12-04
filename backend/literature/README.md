@@ -140,6 +140,26 @@ python -m backend.literature.cli rubric --run runs/<id>
 python -m backend.literature.cli export --run runs/<id> --style ieee
 ```
 
+## 材料护照 v2 证据累积区（M7）
+
+`passport` 导出的 manifest 在 v2（`schema_version: "2"`）除文件哈希清单外，追加三个证据累积区：
+
+- `literature_corpus`：每条文献的纳入判据、来源站点、检索式溯源（`discovered_by` 列出命中的 query id）。
+- `experiment_provenance`：`provenance/<stage>/` 下各阶段产物的 sha256 与字节数。
+- `claim_audit_results`：每条 claim 的判定、语义分类（`semantic_class`）、支撑级别（`support_level`）与引文定位符。
+
+三个累积区只消费既有产物，缺文件时返回空列表，流水线早期阶段也能导出护照。
+
+`corpus-summary` 子命令可在**不导出护照**的前提下预览语料与 claim 审计：
+
+```bash
+python -m backend.literature.cli corpus-summary --run-dir runs/<id>
+```
+
+注意该子命令用 `--run-dir`，其他子命令用 `--run`；两者指向的都是 `runs/<id>/` 这个运行目录本身。
+
+详细说明见 `docs/technical/186-research-pipeline-evidence-loop.md`。
+
 ## 设计规则
 
 - 站点差异只写在 profile（`notes` / `backends` / `pdf.*` / `search.*`）；通用机制写在本文件与 skill `references/`
