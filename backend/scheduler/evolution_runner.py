@@ -103,20 +103,24 @@ def run_evolution_task(
         lambda phase, label, extra: registry.update(name, run_id, phase, label, extra)
     )
     task.set_cancel_check(lambda: registry.is_cancel_requested(name, run_id))
+    ledger_run_id = _begin_ledger(name)
     try:
         result = task.run()
     except EvolutionTaskCancelled:
         registry.finish(name, run_id, cancelled=True)
+        _end_ledger(ledger_run_id, state="cancelled")
         logger.info("Evolution task %s cancelled", name)
         _notify_manual_finish(name, trigger, "cancelled", "")
         return None
     except Exception as exc:  # noqa: BLE001 — 单任务失败只记日志并落终态
         registry.finish(name, run_id, error=str(exc))
+        _end_ledger(ledger_run_id, state="failed", error=str(exc))
         logger.exception("Evolution task %s failed", name)
         _notify_manual_finish(name, trigger, "failed", str(exc))
         return None
     else:
         registry.finish(name, run_id, result=result)
+        _end_ledger(ledger_run_id, state="succeeded")
         logger.info("Evolution task %s completed: %s", name, result)
         _notify_manual_finish(
             name, trigger, "succeeded", _result_summary(serialize_evolution_result(result))
@@ -127,3 +131,47 @@ def run_evolution_task(
         task.set_cancel_check(None)
         reset_evolution_trigger_condition(condition_token)
         reset_evolution_trigger(trigger_token)
+
+
+# ─── Ledger helpers（B2 per-run 接线）───────────────────────────────────
+
+
+def _begin_ledger(name: str) -> Optional[str]:
+    """在 ``task_run_ledger`` 记录本次进化任务开始；ledger 不可用时静默降级。"""
+    try:
+        from backend.services.task_core import TaskKind
+        from backend.services.task_core.run_ledger import get_task_run_ledger
+
+        ledger = get_task_run_ledger()
+        if ledger is None:
+            return None
+        return ledger.begin(TaskKind.EVOLUTION, name)
+    except Exception:  # noqa: BLE001 — ledger 故障不得阻断任务执行
+        logger.debug("evolution ledger begin failed", exc_info=True)
+        return None
+
+
+def _end_ledger(
+    ledger_run_id: Optional[str],
+    *,
+    state: str,
+    error: Optional[str] = None,
+) -> None:
+    """在 ``task_run_ledger`` 记录本次进化任务终态；ledger 不可用时静默降级。"""
+    if ledger_run_id is None:
+        return
+    try:
+        from backend.services.task_core import TaskState
+        from backend.services.task_core.run_ledger import get_task_run_ledger
+
+        ledger = get_task_run_ledger()
+        if ledger is None:
+            return
+        if state == "succeeded":
+            ledger.finish(ledger_run_id, TaskState.COMPLETED)
+        elif state == "cancelled":
+            ledger.finish(ledger_run_id, TaskState.CANCELLED)
+        else:
+            ledger.fail(ledger_run_id, error or "unknown error")
+    except Exception:  # noqa: BLE001 — ledger 故障不得阻断任务执行
+        logger.debug("evolution ledger end failed", exc_info=True)

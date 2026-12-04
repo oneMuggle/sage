@@ -96,25 +96,71 @@ def recover_interrupted_goals(
 def recover_interrupted_scheduled_tasks(
     scheduler_repo: Optional[ScheduledTaskRepository] = None,
 ) -> int:
-    """回收租约过期的定时任务认领（TEC M0.4）。
+    """回收租约过期的定时任务认领（TEC M0.4）+ 滞留 ``last_status='running'`` 恢复（B2）。
 
     定时任务没有状态机，只有 claim 租约：进程崩溃时 ``_fire`` 的 finally
     不会执行，认领会一直残留 —— 该任务将永远无法被再次触发。租约过期后
     在此释放认领。
 
-    返回本次释放的认领数量。
+    同时处理 B2 advance-before-execute 滞留（TEC v2 B2）：进程崩溃时
+    ``last_status='running'`` 行无法进入终态，启动期统一收口为 ``'failed'``。
+
+    返回本次释放的认领数量 + 恢复的滞留 running 数量。
     """
     repo = scheduler_repo or ScheduledTaskRepository(get_database())
-    recovered = 0
+    claims_released = 0
     for task_id in repo.find_expired_claims():
         if repo.reset_claim(task_id):
             logger.warning(
                 "Recovered lease-expired scheduled task %s (lease_expires_at passed)",
                 task_id,
             )
-            recovered += 1
-    if recovered > 0:
+            claims_released += 1
+    # B2 advance-before-execute 滞留恢复：把 last_status='running' 行
+    # 批量回退到 'failed'。进程崩溃时 _fire() 的 finally 未执行。
+    interrupted = 0
+    try:
+        interrupted = repo.set_last_status_failed_for_running("进程中断")
+        if interrupted:
+            logger.warning(
+                "Task recovery: marked %d scheduled task(s) with "
+                "last_status='running' as failed",
+                interrupted,
+            )
+    except Exception:  # noqa: BLE001 — 滞留恢复失败不得阻断启动
+        logger.exception("scheduled task last_status recovery failed (ignored)")
+    total = claims_released + interrupted
+    if total > 0:
         logger.info(
-            "Task recovery: released %d scheduled task claim(s)", recovered
+            "Task recovery: released %d scheduled task claim(s), "
+            "recovered %d last_status='running'",
+            claims_released,
+            interrupted,
         )
-    return recovered
+    return total
+
+
+def recover_orphaned_ledger_runs() -> int:
+    """启动期把 ``task_run_ledger`` 中滞留的 ``state='running'`` 行标记为 ``failed``。
+
+    进程崩溃时 ``begin()`` 已写入但 ``finish()/fail()`` 未来得及执行，
+    行会滞留在 ``'running'``。fail-safe：任何失败仅告警，不阻断启动。
+
+    Returns:
+        本次恢复的行数。
+    """
+    from backend.services.task_core.run_ledger import get_task_run_ledger
+
+    ledger = get_task_run_ledger()
+    if ledger is None:
+        return 0
+    try:
+        count = ledger.fail_all_running("进程中断/未正常终结")
+        if count:
+            logger.warning(
+                "Ledger recovery: marked %d orphaned run(s) as failed", count
+            )
+        return count
+    except Exception:  # noqa: BLE001 — 滞留恢复失败不得阻断启动
+        logger.exception("ledger orphan recovery failed (ignored)")
+        return 0

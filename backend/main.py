@@ -1042,6 +1042,12 @@ async def lifespan(app: FastAPI):
     db.init_db()
     app.state.db = db
     app.state.catalog_repo = CatalogRepository(db)
+    # TEC v2 B2: 初始化任务执行账本单例 —— scheduler / off-peak / evolution
+    # 三条执行路径在运行时写入 task_run_ledger，doctor 与 /scheduled/runs
+    # 读取它。必须在 db.init_db() 之后（表由迁移 v26 创建）。
+    from backend.services.task_core.run_ledger import init_task_run_ledger
+
+    init_task_run_ledger(db)
     # SE0: 孤儿 messages 清理 —— 2026-08-10 PR #290 启用 PRAGMA foreign_keys=ON
     # 之前可能遗留的历史悬挂行(session 不存在但 messages 带其 session_id)。
     # 必须在 backfill_session_events 之前执行 —— 否则 backfill 的 INSERT INTO
@@ -1105,6 +1111,20 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         logger.exception("scheduled task claim recovery failed (ignored)")
+    # TEC v2 B2: task_run_ledger 中滞留 state='running' 的孤儿行收口为 failed。
+    # 进程崩溃时 begin() 已写入但 finish()/fail() 未来得及执行。
+    # fail-safe：任何异常仅告警，不阻断启动。
+    try:
+        from backend.services.task_recovery import recover_orphaned_ledger_runs
+
+        _recovered_runs = recover_orphaned_ledger_runs()
+        if _recovered_runs:
+            logger.info(
+                "task recovery: marked %d orphaned ledger run(s) as failed",
+                _recovered_runs,
+            )
+    except Exception:
+        logger.exception("ledger orphan recovery failed (ignored)")
     # Task 4: load builtin seed data if catalog is empty (no network access)
     # fail-safe — must not crash startup if seed parsing or DB write fails
     try:
