@@ -105,6 +105,7 @@ class OffPeakService:
 
         委托给装配期注入的 ``chat_executor``。
         成功即标记 COMPLETED；抛异常触发重试计数 + 超限时落 FAILED。
+        终态写入持久化 outbox（TEC v2 G4），进程重启后通知不丢。
         """
         executor = self._chat_executor
         if executor is None:
@@ -113,17 +114,37 @@ class OffPeakService:
                 task.task_id,
             )
             self.repo.mark_failed(task.task_id, "no chat executor configured")
+            self._notify(task, "no chat executor configured")
             return
 
         try:
             await executor(task.session_id, task.prompt)
             self.repo.mark_completed(task.task_id)
             logger.info("Off-peak task %s completed", task.task_id)
+            self._notify(task, None)
         except Exception as exc:
             logger.warning("Off-peak task %s failed: %s", task.task_id, exc)
             new_count = self.repo.increment_retry(task.task_id)
             if new_count < 0:
+                # MEDIUM-4 修正：只在终态失败时发通知，重试中的异常不打扰用户。
+                # 且 outbox id 是确定性的（按 task_id），成功 push 会 REPLACE
+                # 之前的失败行 —— 若任务后续重试成功，用户看到成功通知是合理的。
                 self.repo.mark_failed(task.task_id, str(exc))
+                self._notify(task, str(exc))
+
+    @staticmethod
+    def _notify(task: OffPeakTask, error: Optional[str]) -> None:
+        """写入闲时任务终态通知到 outbox（失败不阻断任务流）。"""
+        try:
+            from backend.services.notification_outbox import push_off_peak_notification
+
+            push_off_peak_notification(
+                task_id=task.task_id,
+                title=task.title,
+                error=error,
+            )
+        except Exception:  # noqa: BLE001 — 通知写入失败不得阻断任务流
+            logger.exception("Off-peak task %s: outbox push failed", task.task_id)
 
     def recover_interrupted(self) -> List[str]:
         """启动时恢复被中断的任务。

@@ -277,10 +277,29 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
     # Electron 主进程每 15s 轮询本端点,把排空的通知转成 OS 通知。
     # 两类来源共用同一个消费节奏:定时任务触发/失败 + 待办提醒。
 
+    # ---------- doctor 只读诊断（TEC v2 G7） ----------
+    # 回答"为什么没跑"：聚合 scheduler 内存态 + outbox 未投递统计。
+
+    @router.get("/scheduled/doctor")
+    def scheduled_doctor() -> Dict[str, Any]:
+        """只读诊断快照（TEC v2 G7）。
+
+        不触发任何执行、不修改状态。聚合：
+        - scheduler 启动状态、executor 注入状态
+        - 任务总数/启用数/禁用数、APScheduler 作业数
+        - 最近 misfire 跳过列表（环形缓冲 50 条）
+        - 最近 SQL 认领失败列表（环形缓冲 50 条）
+        - 接下来 24h 内将 fire 的任务
+        - outbox 总未投递数 + 按 kind 分组计数
+
+        不返回 prompt / content 等任务载荷。
+        """
+        from backend.services import scheduler_doctor
+
+        return scheduler_doctor.get_snapshot()
+
     @router.get("/scheduled/notifications/pending")
-    def drain_pending_notifications(
-        svc: SchedulerService = Depends(service_dep),
-    ) -> Dict[str, Any]:
+    def drain_pending_notifications() -> Dict[str, Any]:
         # 局部导入:todo_reminder / notification_outbox 依赖工具层,
         # 避免模块加载顺序耦合。
         from backend.scheduler.todo_reminder import get_todo_reminder_scheduler
@@ -298,14 +317,27 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             if reminder_scheduler is not None
             else []
         )
-        # TEC M0.8：goal / background / evolution 通知已迁入持久化 outbox。
+        # TEC v2 (G4)：定时任务通知也迁入持久化 outbox，按 kind 分桶拉取。
         # 拉取 ≠ 消费 —— Electron 显示后回执 ack 才写 delivered_at，
         # 后端重启不会吞掉未展示的通知（at-least-once）。
+        #
+        # 单次 drain 后按 kind 分区 —— drain_outbox 不会 mark delivered，
+        # 多次调用会返回重叠的行集，导致 Electron 端重复显示 OS 通知
+        # (HIGH-1) 并挤占 50 条 drain 预算 (HIGH-2)。
         outbox_items = drain_outbox()
+        scheduled_items = [
+            item for item in outbox_items if item.get("kind") == "scheduled_task"
+        ]
         goal_items = [item for item in outbox_items if item.get("kind") == "goal"]
-        background_items = [item for item in outbox_items if item.get("kind") != "goal"]
+        # 闲时任务终态 (off_peak_task) 目前归入 background_tasks 桶 ——
+        # Electron 尚无独立队列，等 Electron 加队列后再拆。
+        background_items = [
+            item
+            for item in outbox_items
+            if item.get("kind") not in ("scheduled_task", "goal")
+        ]
         return {
-            "scheduled_tasks": svc.drain_pending_notifications(),
+            "scheduled_tasks": scheduled_items,
             "todo_reminders": todo_items,
             # 后台 Bash 任务 + 手动进化任务终态（kind: background_task / evolution_task）
             "background_tasks": background_items,

@@ -18,7 +18,11 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from backend.domain.execution_conditions import IdleLevel
-from backend.domain.off_peak import OffPeakStatus
+from backend.domain.off_peak import (
+    ALLOWED_SUBMIT_IDLE_LEVELS,
+    MAX_QUEUED_PER_SESSION,
+    OffPeakStatus,
+)
 from backend.services.off_peak_service import get_off_peak_service
 
 logger = logging.getLogger(__name__)
@@ -62,14 +66,16 @@ async def create_off_peak_task(
     """创建闲时任务。"""
     service = get_off_peak_service()
 
-    try:
-        idle_level = IdleLevel(payload.idle_level_required)
-    except ValueError:
+    # 闲时任务不接受 idle_level="none"（闲时语义 = 用户空闲时执行）
+    if payload.idle_level_required not in ALLOWED_SUBMIT_IDLE_LEVELS:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid idle_level: {payload.idle_level_required}. "
-            f"Must be one of: none, short, deep",
+            detail=(
+                f"Invalid idle_level: {payload.idle_level_required}. "
+                f"Must be one of: {sorted(ALLOWED_SUBMIT_IDLE_LEVELS)}"
+            ),
         )
+    idle_level = IdleLevel(payload.idle_level_required)
 
     task = service.create_task(
         session_id=payload.session_id,
@@ -80,6 +86,68 @@ async def create_off_peak_task(
         max_retries=payload.max_retries,
     )
     return OffPeakTaskResponse(**task.to_dict())
+
+
+class SubmitOffPeakPayload(BaseModel):
+    """简化版创建闲时任务（TEC v2 G3）：面向 LLM / CLI 快速提交。"""
+
+    session_id: str
+    title: str = Field(min_length=1, max_length=80)
+    prompt: str = Field(min_length=1, max_length=4000)
+    idle_level: str = Field(default="deep")
+    resume_session: bool = False
+
+
+@router.post("/submit", status_code=status.HTTP_201_CREATED)
+async def submit_off_peak_task(
+    payload: SubmitOffPeakPayload,
+) -> dict:
+    """简化提交（TEC v2 G3）：只返回 task_id + status，不暴露完整字段。
+
+    与 ``POST /off-peak/`` 的区别：
+    - 字段更少（idle_level 而非 idle_level_required）
+    - 不返回 prompt 全文（安全）
+    - 与 ``EnqueueOffPeakTool`` LLM 工具共享参数校验逻辑
+    """
+    service = get_off_peak_service()
+
+    # HIGH-4 修正：submit 端点不接受 idle_level="none"（闲时任务不能在用户活跃时立即执行）
+    if payload.idle_level not in ALLOWED_SUBMIT_IDLE_LEVELS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Invalid idle_level: {payload.idle_level}. "
+                f"Must be one of: {sorted(ALLOWED_SUBMIT_IDLE_LEVELS)}"
+            ),
+        )
+    idle_level = IdleLevel(payload.idle_level)
+
+    # QUEUED 上限检查（与 LLM 工具一致，防刷队列）
+    queued = service.list_tasks(
+        session_id=payload.session_id,
+        status=OffPeakStatus.QUEUED,
+        limit=MAX_QUEUED_PER_SESSION + 1,
+    )
+    if len(queued) >= MAX_QUEUED_PER_SESSION:
+        raise HTTPException(
+            status_code=409,
+            detail="闲时任务队列已满（当前会话最多 5 个排队任务）。",
+        )
+
+    task = service.create_task(
+        session_id=payload.session_id,
+        title=payload.title,
+        prompt=payload.prompt,
+        idle_level_required=idle_level,
+        resume_session=payload.resume_session,
+    )
+    return {
+        "task_id": task.task_id,
+        "title": task.title,
+        "status": task.status.value,
+        "idle_level": payload.idle_level,
+        "session_id": task.session_id,
+    }
 
 
 @router.get("/")

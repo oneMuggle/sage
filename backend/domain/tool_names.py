@@ -300,6 +300,12 @@ SELF_STATUS_TOOLS = ("sage_self_status", "sage_doctor", "sage_usage")
 # validate/status/list 全部 action；落在 WRITE_LOCAL 风险面。
 LITERATURE_TOOLS = ("literature_pipeline",)
 
+# 闲时任务入队工具（2026-12-04 feat/task-system-next-optimization G3）：
+# ``enqueue_off_peak`` 把"等闲下来再做"的任务排进 OffPeakService 队列，
+# 落在 WRITE_LOCAL 风险面。与 SCHEDULE_TOOLS 同属"持久化未来行为"族，
+# coordinator-only，子代理白名单不纳入。
+OFF_PEAK_TOOLS = ("enqueue_off_peak",)
+
 # 子智能体执行报告工具（2026-11-30 feat/agent-orchestration-enhancement M4）：
 # ``report`` 由子智能体在任务完成时调用，提交结构化摘要/改动文件/遗留问题。
 # 与 ``agent`` 同组（ORCH_TOOLS）—— 都服务于 in-loop 编排面。
@@ -338,6 +344,7 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(DESIGN_TOOLS)
         | set(SELF_STATUS_TOOLS)
         | set(LITERATURE_TOOLS)
+        | set(OFF_PEAK_TOOLS)
         | set(REPORT_TOOLS)
     )
 )
@@ -374,6 +381,7 @@ CONTINUATION_DENIED_TOOLS: FrozenSet[str] = frozenset(
         "wake_session_at",
         "wake_on_background",
         "wait_background",
+        "enqueue_off_peak",
     }
 )
 

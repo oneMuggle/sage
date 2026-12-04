@@ -1,4 +1,4 @@
-"""通知持久化 Outbox（TEC M0.8，G7 止血）。
+"""通知持久化 Outbox（TEC M0.8，G7 止血；v2 增加幂等 push + 多 kind 支持）。
 
 替代 ``background_notifications`` 与 ``goal_notifications`` 的进程内 deque：
 将终态通知持久化到 SQLite ``notification_outbox`` 表，进程重启后未投递
@@ -7,14 +7,26 @@
 消费方（Electron / scheduled_router）通过 :func:`drain_outbox` 拉取未投递
 通知，成功后调用 :func:`mark_delivered` 写回执 ``delivered_at``。
 
-幂等性：同一 ``notification_id`` 重复 push 被 UNIQUE 约束拦截（静默忽略）。
+幂等性（v2）：``_make_outbox_id`` 改为确定性 ``notif_{kind}_{ref_id}``，
+相同 (kind, ref_id) 的二次 push 走 ``INSERT OR REPLACE`` 覆盖原行 ——
+不产生重复行。同一实体（如同一 scheduled task）的多次触发仅保留最新通知。
+
+**设计取舍（HIGH-3）**：确定性 id 让"同一实体的多次事件"坍缩为单行 ——
+例如定时任务 10:00 失败、11:00 成功，10:00 的失败通知会被 11:00 的成功
+覆盖。这与 at-least-once 的目标有张力，但符合"用户只关心最终状态"的 UX
+预期。旧内存 deque 方案（``MAX_PENDING_NOTIFICATIONS=100``）能保留每个 fire
+事件，但进程重启即丢失。如需 per-fire 持久化通知，应在 ``ref_id`` 中附加
+fire 时间戳（如 ``{task_id}:{fire_epoch_ms}``）。
+
+支持的 kind：
+- ``goal`` / ``background_task`` / ``evolution_task``（M0.8 已有）
+- ``scheduled_task`` / ``off_peak_task``（v2 新增）
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import uuid
 from typing import Any, Dict, List, Optional
 
 from backend.data.database import get_database
@@ -25,28 +37,44 @@ logger = logging.getLogger(__name__)
 #: 单次 pull 最大条数（防止消费方慢导致一次性灌爆内存）。
 DRAIN_BATCH_SIZE = 50
 
+#: 支持的 kind 白名单（防御性校验，避免拼写错误悄悄入库）。
+SUPPORTED_KINDS = frozenset(
+    {"goal", "background_task", "evolution_task", "scheduled_task", "off_peak_task"}
+)
+
 
 def _make_outbox_id(kind: str, ref_id: str) -> str:
-    """生成 outbox 行 ID：``notif_{kind}_{ref_id}_{ts}_{hex4}``。"""
-    ts = utc_now().strftime("%Y%m%d%H%M%S")
-    suffix = uuid.uuid4().hex[:4]
-    return f"notif_{kind}_{ref_id}_{ts}_{suffix}"
+    """生成 outbox 行 ID：``notif_{kind}_{ref_id}``（确定性，幂等键）。
+
+    相同 (kind, ref_id) 多次 push 共享同一行 id，配合 ``INSERT OR REPLACE``
+    实现幂等覆盖（v2 改造）。旧格式 ``notif_{kind}_{ref_id}_{ts}_{hex4}``
+    不再产生，但与已存在旧行不冲突（旧行 id 不同，自然 drain 后退出）。
+    """
+    return f"notif_{kind}_{ref_id}"
 
 
 def push_notification(kind: str, ref_id: str, payload: Dict[str, Any]) -> None:
-    """持久化一条通知到 outbox。
+    """持久化一条通知到 outbox（幂等：相同 (kind, ref_id) 覆盖）。
 
     Args:
-        kind: 通知类型（``goal`` / ``background_task`` / ``evolution_task``）
-        ref_id: 关联实体 ID（goal_id / shell_id / task_name）
-        payload: 通知正文（将 JSON 序列化存入 ``payload`` 列）
+        kind: 通知类型，见 :data:`SUPPORTED_KINDS`。
+        ref_id: 关联实体 ID（goal_id / shell_id / task_id / task_name）。
+        payload: 通知正文（将 JSON 序列化存入 ``payload`` 列）。
     """
+    if kind not in SUPPORTED_KINDS:
+        logger.warning(
+            "Outbox push rejected: unknown kind=%s (ref=%s)", kind, ref_id
+        )
+        return
     outbox_id = _make_outbox_id(kind, ref_id)
     conn = get_database().get_connection()
     try:
+        # INSERT OR REPLACE：相同 id 的行被覆盖；created_at 重置为本次 push 时间。
+        # 对 scheduled_task 等"每次 fire 都是新事件"的场景语义正确。
         conn.execute(
             """
-            INSERT INTO notification_outbox (id, kind, payload, created_at, attempts)
+            INSERT OR REPLACE INTO notification_outbox
+                (id, kind, payload, created_at, attempts)
             VALUES (?, ?, ?, ?, 0)
             """,
             (outbox_id, kind, json.dumps(payload, ensure_ascii=False), utc_now().isoformat()),
@@ -126,22 +154,95 @@ def push_evolution_notification(
     push_notification("evolution_task", name, payload)
 
 
-def drain_outbox(limit: int = DRAIN_BATCH_SIZE) -> List[Dict[str, Any]]:
+def push_scheduled_notification(
+    task_id: str,
+    task_name: str,
+    session_id: str,
+    error: Optional[str] = None,
+) -> None:
+    """便利函数：定时任务终态通知（替代 scheduler._pending_notifications 内存队列）。
+
+    v2 新增：把 scheduled 通知从进程内队列迁移到持久化 outbox，
+    进程重启后未投递的通知不再丢失。
+    """
+    succeeded = error is None
+    payload = {
+        "kind": "scheduled_task",
+        "task_id": task_id,
+        "task_name": task_name,
+        "session_id": session_id,
+        "status": "succeeded" if succeeded else "failed",
+        "title": (
+            f"✅ 定时任务已完成：{task_name}"
+            if succeeded
+            else f"❌ 定时任务失败：{task_name}"
+        ),
+        "body": (error or "")[:120],
+        "created_at": utc_now().isoformat(),
+    }
+    push_notification("scheduled_task", task_id, payload)
+
+
+def push_off_peak_notification(
+    task_id: str,
+    title: str,
+    error: Optional[str] = None,
+) -> None:
+    """便利函数：闲时任务终态通知。v2 新增。"""
+    succeeded = error is None
+    display_title = (
+        f"✅ 闲时任务已完成：{title}"
+        if succeeded
+        else f"❌ 闲时任务失败：{title}"
+    )
+    payload = {
+        "kind": "off_peak_task",
+        "task_id": task_id,
+        "status": "succeeded" if succeeded else "failed",
+        # Electron `collectNotificationItems` 用 ``item.title`` 作为显示文本；
+        # 与 ``push_scheduled_notification`` 对齐，title 放格式化字符串。
+        "title": display_title,
+        "body": (error or "")[:120],
+        "created_at": utc_now().isoformat(),
+    }
+    push_notification("off_peak_task", task_id, payload)
+
+
+def drain_outbox(
+    limit: int = DRAIN_BATCH_SIZE,
+    kind: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     """拉取未投递通知（``delivered_at IS NULL``）。
+
+    Args:
+        limit: 单次最多返回条数。
+        kind: 可选过滤；仅返回该 kind 的通知。None = 全部 kind。
 
     返回通知列表（每条含 ``outbox_id`` 供回执使用）。不自动标记已投递。
     """
     conn = get_database().get_connection()
-    cursor = conn.execute(
-        """
-        SELECT id, kind, payload, created_at
-        FROM notification_outbox
-        WHERE delivered_at IS NULL
-        ORDER BY created_at ASC
-        LIMIT ?
-        """,
-        (limit,),
-    )
+    if kind is not None:
+        cursor = conn.execute(
+            """
+            SELECT id, kind, payload, created_at
+            FROM notification_outbox
+            WHERE delivered_at IS NULL AND kind = ?
+            ORDER BY created_at ASC
+            LIMIT ?
+            """,
+            (kind, limit),
+        )
+    else:
+        cursor = conn.execute(
+            """
+            SELECT id, kind, payload, created_at
+            FROM notification_outbox
+            WHERE delivered_at IS NULL
+            ORDER BY created_at ASC
+            LIMIT ?
+            """,
+            (limit,),
+        )
     results = []
     for row in cursor.fetchall():
         try:
@@ -199,10 +300,30 @@ def increment_attempts(outbox_ids: List[str]) -> int:
     return cursor.rowcount
 
 
-def pending_count() -> int:
-    """当前未投递通知数（诊断用）。"""
+def pending_count(kind: Optional[str] = None) -> int:
+    """当前未投递通知数（诊断用）。可按 kind 过滤。"""
+    conn = get_database().get_connection()
+    if kind is not None:
+        cursor = conn.execute(
+            "SELECT COUNT(*) FROM notification_outbox "
+            "WHERE delivered_at IS NULL AND kind = ?",
+            (kind,),
+        )
+    else:
+        cursor = conn.execute(
+            "SELECT COUNT(*) FROM notification_outbox WHERE delivered_at IS NULL"
+        )
+    return cursor.fetchone()[0]
+
+
+def pending_counts_by_kind() -> Dict[str, int]:
+    """按 kind 分组的未投递通知数（doctor 诊断用）。"""
     conn = get_database().get_connection()
     cursor = conn.execute(
-        "SELECT COUNT(*) FROM notification_outbox WHERE delivered_at IS NULL"
+        "SELECT kind, COUNT(*) AS cnt FROM notification_outbox "
+        "WHERE delivered_at IS NULL GROUP BY kind"
     )
-    return cursor.fetchone()[0]
+    result = {k: 0 for k in SUPPORTED_KINDS}
+    for row in cursor.fetchall():
+        result[row["kind"]] = row["cnt"]
+    return result
