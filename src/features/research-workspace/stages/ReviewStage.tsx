@@ -1,0 +1,235 @@
+/**
+ * 模拟审稿阶段：3 专业角色 + 编辑综合的评审面板。
+ *
+ * 展示决策、改进路线图与各审稿人 findings（severity 标注），
+ * 按审稿决策推进流水线（accept → 定稿；minor/major → 修订；reject 终止）。
+ */
+
+import { memo, useEffect, useState } from 'react';
+
+import { peerReviewApi } from '../../../shared/api/peerReviewApi';
+import { StageShell } from '../components/StageShell';
+import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
+import type { ReviewFinding } from '../types';
+
+const ROLE_LABELS: Record<string, string> = {
+  methodology_reviewer: '方法论审稿人',
+  domain_reviewer: '领域专家',
+  devils_advocate: '对抗审稿人',
+  editorial_synthesizer: '编辑综合',
+};
+
+const DECISION_LABELS: Record<string, string> = {
+  accept: '接收',
+  minor: '小修',
+  major: '大修',
+  reject: '拒稿',
+};
+
+const SEVERITY_LABELS: Record<string, string> = {
+  critical: '严重',
+  major: '重要',
+  minor: '次要',
+  comment: '建议',
+};
+
+const SEVERITY_CLASS: Record<string, string> = {
+  critical: 'text-error',
+  major: 'text-error',
+  minor: 'text-primary',
+  comment: 'text-text-muted',
+};
+
+export const ReviewStage = memo(function ReviewStage() {
+  const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
+  const draft = useResearchWorkspaceStore((s) => s.draft);
+  const report = useResearchWorkspaceStore((s) => s.peerReviewReport);
+  const setPeerReviewReport = useResearchWorkspaceStore((s) => s.setPeerReviewReport);
+  const advanceStage = useResearchWorkspaceStore((s) => s.advanceStage);
+  const setViewingStage = useResearchWorkspaceStore((s) => s.setViewingStage);
+
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [roles, setRoles] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    peerReviewApi
+      .roles()
+      .then((list) => {
+        if (!cancelled) setRoles(list);
+      })
+      .catch(() => {
+        /* 角色列表仅用于展示，失败时静默降级 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hasDraft = draft.trim().length > 0;
+  const isRejected = report?.decision === 'reject';
+
+  const runReview = async () => {
+    if (!activeProjectId || !hasDraft || running) return;
+    setRunning(true);
+    setRunError(null);
+    try {
+      setPeerReviewReport(await peerReviewApi.run(activeProjectId, draft));
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : '运行审稿失败');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const actions = (
+    <>
+      <button
+        className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
+        onClick={() => void runReview()}
+        disabled={!hasDraft || running}
+      >
+        {running ? '审稿中...' : report ? '重新审稿' : '运行审稿'}
+      </button>
+      <button
+        className="rounded bg-primary px-2 py-1 text-xs text-white disabled:opacity-50"
+        onClick={() => {
+          if (report && !isRejected) void advanceStage({ decision: report.decision });
+        }}
+        disabled={!report || isRejected || running}
+      >
+        按决策推进
+      </button>
+    </>
+  );
+
+  return (
+    <StageShell
+      title="模拟审稿"
+      description="3 个专业审稿角色 + 编辑综合，给出决策与改进路线图。"
+      actions={actions}
+    >
+      <div className="flex-1 overflow-y-auto p-4">
+        {!hasDraft && (
+          <p className="mb-3 rounded bg-bg-hover p-3 text-sm text-text-muted">
+            稿件为空，无法审稿。
+            <button
+              className="ml-1 text-primary underline"
+              onClick={() => setViewingStage('writing')}
+            >
+              前往写作阶段
+            </button>
+          </p>
+        )}
+        {roles.length > 0 && (
+          <div className="mb-3 flex flex-wrap gap-1">
+            {roles.map((role) => (
+              <span
+                key={role}
+                className="rounded bg-bg-hover px-1.5 py-0.5 text-xs text-text-muted"
+              >
+                {ROLE_LABELS[role] ?? role}
+              </span>
+            ))}
+          </div>
+        )}
+        {runError && (
+          <p className="mb-3 rounded border border-error/30 bg-error/5 p-2 text-sm text-error">
+            {runError}
+          </p>
+        )}
+
+        {report ? (
+          <div className="flex flex-col gap-4">
+            <div className="rounded border border-border bg-surface p-3">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-text-muted">编辑决策</span>
+                <span className="text-sm font-medium text-text">
+                  {DECISION_LABELS[report.decision] ?? report.decision}
+                </span>
+                {isRejected && <span className="text-xs text-error">拒稿决策终止流水线</span>}
+              </div>
+              {report.rationale && (
+                <p className="mt-2 whitespace-pre-wrap text-xs text-text-muted">
+                  {report.rationale}
+                </p>
+              )}
+            </div>
+
+            {report.roadmap.length > 0 && (
+              <section>
+                <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-text-muted">
+                  改进路线图
+                </h3>
+                <ol className="space-y-1">
+                  {[...report.roadmap]
+                    .sort((a, b) => a.priority - b.priority)
+                    .map((item) => (
+                      <li
+                        key={`${item.priority}-${item.description}`}
+                        className="text-sm text-text"
+                      >
+                        <span className="mr-2 text-text-muted">{item.priority}.</span>
+                        {item.description}
+                      </li>
+                    ))}
+                </ol>
+              </section>
+            )}
+
+            <section className="flex flex-col gap-3">
+              <h3 className="text-xs font-medium uppercase tracking-wide text-text-muted">
+                审稿人意见
+              </h3>
+              {report.reviewer_reports.map((review) => (
+                <div key={review.role} className="rounded border border-border bg-surface p-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-text">
+                      {ROLE_LABELS[review.role] ?? review.role}
+                    </span>
+                    <span className="text-xs text-text-muted">
+                      反驳强度 {review.rebuttal_strength}/5
+                    </span>
+                  </div>
+                  {review.summary && (
+                    <p className="mt-1 text-xs text-text-muted">{review.summary}</p>
+                  )}
+                  {review.findings.length > 0 && (
+                    <ul className="mt-2 space-y-2">
+                      {review.findings.map((finding, idx) => (
+                        <FindingRow key={idx} finding={finding} />
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </section>
+          </div>
+        ) : (
+          <p className="py-6 text-center text-sm text-text-muted">
+            {running ? '审稿面板运行中...' : '点击「运行审稿」开始。'}
+          </p>
+        )}
+      </div>
+    </StageShell>
+  );
+});
+
+function FindingRow({ finding }: { finding: ReviewFinding }) {
+  return (
+    <li className="rounded bg-bg p-2">
+      <div className="flex items-center gap-2">
+        <span className={`text-xs font-medium ${SEVERITY_CLASS[finding.severity] ?? ''}`}>
+          [{SEVERITY_LABELS[finding.severity] ?? finding.severity}]
+        </span>
+        <span className="text-sm text-text">{finding.title}</span>
+        {finding.location && (
+          <span className="ml-auto text-xs text-text-muted">{finding.location}</span>
+        )}
+      </div>
+      {finding.detail && <p className="mt-1 text-xs text-text-muted">{finding.detail}</p>}
+      {finding.suggestion && <p className="mt-1 text-xs text-text">建议：{finding.suggestion}</p>}
+    </li>
+  );
+}
