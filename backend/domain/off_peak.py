@@ -45,6 +45,16 @@ _TERMINAL_STATES = frozenset(
     {OffPeakStatus.COMPLETED, OffPeakStatus.FAILED, OffPeakStatus.CANCELLED}
 )
 
+#: 每个 owner session 同时 QUEUED 的闲时任务上限（防模型刷队列）。
+#: 同时被 LLM 工具 (``EnqueueOffPeakTool``) 与 REST 端点 (``POST /off-peak/submit``)
+#: 引用；改一处即双端生效。
+MAX_QUEUED_PER_SESSION: int = 5
+
+#: 提交端点允许的 ``idle_level`` 值。
+#: ``"none"`` 被排除 —— 闲时任务的语义是"用户空闲时执行"，
+#: 接受 ``none`` 会让任务在用户活跃时立即 claim，违背功能初衷。
+ALLOWED_SUBMIT_IDLE_LEVELS: frozenset[str] = frozenset({"short", "deep"})
+
 
 @dataclass
 class OffPeakTask:
@@ -154,4 +164,6 @@ __all__ = [
     "OffPeakStatus",
     "OffPeakTask",
     "create_off_peak_task",
+    "MAX_QUEUED_PER_SESSION",
+    "ALLOWED_SUBMIT_IDLE_LEVELS",
 ]
