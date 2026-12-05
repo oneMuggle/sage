@@ -1963,6 +1963,18 @@ class ChatDispatcher:
         self._apply_retry_inheritance(state, parameters)
         if state.followup_parent_id is not None:
             parameters["history"] = self._histories.get(state.followup_parent_id, [])
+        elif state.parent_task_id:
+            # P2: 规划层级父任务 → 子代理结构化交接（有界、仅供参考）。
+            # 无父任务历史时保持 prompt 与旧版逐字一致。
+            from backend.orchestration.handoff_context import (
+                build_handoff_for_parent,
+            )
+
+            _handoff = build_handoff_for_parent(
+                self._histories, state.parent_task_id
+            )
+            if _handoff:
+                parameters["handoff_context"] = _handoff
         if state.output_schema is not None:
             parameters["output_schema"] = state.output_schema
 
