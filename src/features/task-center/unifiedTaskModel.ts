@@ -3,6 +3,8 @@
 // 统一任务模型：六种异构任务源 → 单一 UnifiedTaskEntry。
 // 只在 features 层（shared 不得导入 features，见 eslint.config.js FSD 规则）。
 import type { Goal, GoalStatus } from '../../entities/autonomous-goals/types';
+import type { JobSnapshot, JobStatus } from '../../shared/api/jobsApi';
+import type { OffPeakStatus, OffPeakTask } from '../../shared/api/offPeakApi';
 import type {
   DirectoryRun,
   DirectoryRunStatus,
@@ -24,7 +26,9 @@ export type UnifiedTaskSource =
   | 'goal'
   | 'todo'
   | 'scheduled'
-  | 'evolution';
+  | 'evolution'
+  | 'off_peak'
+  | 'job';
 
 /**
  * 点击语义覆盖：缺省（null）表示"走 detailPath 路由跳转"。
@@ -88,6 +92,34 @@ export const SCHEDULED_STATUS_MAP: Readonly<
   succeeded: 'succeeded',
   failed: 'failed',
 };
+
+/** Phase 1 batch 2d: Off-Peak 任务状态 → 任务中心状态。 */
+export const OFF_PEAK_STATUS_MAP: Readonly<Record<OffPeakStatus, TaskCenterStatus>> = {
+  queued: 'queued',
+  running: 'running',
+  completed: 'succeeded',
+  failed: 'failed',
+  cancelled: 'cancelled',
+};
+
+/** Phase 1 batch 2d: JobRegistry 作业状态 → 任务中心状态。 */
+export const JOB_STATUS_MAP: Readonly<Record<JobStatus, TaskCenterStatus>> = {
+  pending: 'queued',
+  running: 'running',
+  completed: 'succeeded',
+  failed: 'failed',
+  killed: 'cancelled',
+};
+
+/** 只有排队/运行/失败的闲时任务进入任务中心（完成属历史噪音）。 */
+export function isOffPeakVisible(status: OffPeakStatus): boolean {
+  return status === 'queued' || status === 'running' || status === 'failed';
+}
+
+/** 后台作业同理：pending/running/failed 可见。 */
+export function isJobVisible(status: JobStatus): boolean {
+  return status === 'pending' || status === 'running' || status === 'failed';
+}
 
 export const LANE_STATUS_MAP: Readonly<Record<LaneStatus, TaskCenterStatus>> = {
   created: 'queued',
@@ -521,6 +553,59 @@ export function normalizeScheduledTask(task: ScheduledTask): UnifiedTaskEntry | 
     openTarget: null,
     cancelRef: null,
     meta: { enabled: task.enabled ? 1 : 0, mode: task.mode ?? 'deliver' },
+  };
+}
+
+/** Phase 1 batch 2d: 闲时任务 → 任务中心行（排队可取消）。 */
+export function normalizeOffPeakTask(task: OffPeakTask): UnifiedTaskEntry | null {
+  if (!isOffPeakVisible(task.status)) return null;
+  return {
+    id: `off_peak:${task.task_id}`,
+    source: 'off_peak',
+    title: nonEmpty(task.title, task.task_id),
+    status: OFF_PEAK_STATUS_MAP[task.status],
+    startedAt: safeIsoToMs(task.started_at),
+    updatedAt: safeIsoToMs(task.completed_at ?? task.next_retry_at),
+    percent: null,
+    error: task.error ?? null,
+    cancellable: task.status === 'queued',
+    detailPath: null,
+    openTarget: null,
+    cancelRef:
+      task.status === 'queued'
+        ? { source: 'off_peak', rawId: task.task_id }
+        : null,
+    meta: {
+      sessionId: task.session_id,
+      idleLevel: task.idle_level_required,
+      retryCount: task.retry_count,
+      resumeSession: task.resume_session ? 1 : 0,
+    },
+  };
+}
+
+/** Phase 1 batch 2d: JobRegistry 作业 → 任务中心行（运行中可取消）。 */
+export function normalizeJobTask(job: JobSnapshot): UnifiedTaskEntry | null {
+  if (!isJobVisible(job.status)) return null;
+  const cancellable = job.status === 'pending' || job.status === 'running';
+  return {
+    id: `job:${job.job_id}`,
+    source: 'job',
+    title: nonEmpty(job.label, job.job_id),
+    status: JOB_STATUS_MAP[job.status],
+    startedAt: safeIsoToMs(job.started_at),
+    updatedAt: null,
+    percent: null,
+    error: job.status === 'failed' ? (job.result_summary ?? null) : null,
+    cancellable,
+    detailPath: null,
+    openTarget: null,
+    cancelRef: cancellable ? { source: 'job', rawId: job.job_id } : null,
+    meta: {
+      kind: job.kind,
+      ownerSessionId: job.owner_session_id,
+      elapsedMs: job.elapsed_ms,
+    },
   };
 }
 

@@ -6,6 +6,7 @@ import { clsx } from 'clsx';
 import {
   AlertCircle,
   Bot,
+  Briefcase,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -13,6 +14,7 @@ import {
   ListTodo,
   Loader2,
   MessageSquare,
+  Moon,
   Network,
   PauseCircle,
   Play,
@@ -40,6 +42,8 @@ const SOURCE_ICON: Record<UnifiedTaskSource, LucideIcon> = {
   todo: ListTodo,
   scheduled: CalendarClock,
   evolution: Sparkles,
+  off_peak: Moon,
+  job: Briefcase,
 };
 
 const STATUS_ICON: Record<TaskCenterStatus, LucideIcon> = {
