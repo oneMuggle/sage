@@ -139,11 +139,7 @@ export function applyOrchestrationEventToBoard(evt: AgentEvent, sid: string): bo
     const changedTaskId = evt.plan_change?.task_id;
     board.updateTaskBoard(sid, runId, (prev) => {
       if (!prev || prev.runId !== runId) return prev;
-      if (
-        revision != null &&
-        prev.planRevision != null &&
-        revision < prev.planRevision
-      ) {
+      if (revision != null && prev.planRevision != null && revision < prev.planRevision) {
         return prev;
       }
       const statuses = { ...prev.statuses };
