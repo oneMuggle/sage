@@ -20,13 +20,16 @@ import logging
 import os
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
+from backend.chat.compaction_breaker import CompactionCircuitBreaker, circuit_breaker
 from backend.chat.compaction_support import (
     MessageLike,
     append_file_operations,
     msg_content,
-    msg_role,
     post_compaction_validate,
+    render_summary_message,
+    render_summary_transcript,
     strip_file_operations,
+    summary_messages_for_compaction,
 )
 from backend.chat.token_estimator import (
     estimate_messages_tokens as _estimate_messages_tokens,
@@ -115,14 +118,10 @@ def sample_messages_for_summary(
     if not messages:
         return [], 0
 
-    # 先格式化所有消息（每条截断至 800 chars）
+    # 先格式化所有消息（含工具调用/结果，每条截断至 800 chars）
     formatted: List[str] = []
     for msg in messages:
-        role = msg_role(msg)
-        content = msg_content(msg)
-        if len(content) > 800:
-            content = content[:500] + "\n...[truncated]...\n" + content[-200:]
-        formatted.append(f"[{role}]: {content}")
+        formatted.extend(render_summary_message(msg))
 
     # 计算总字符，若未超限则全保留
     total_chars = sum(len(line) for line in formatted)
@@ -254,55 +253,8 @@ class CompactionError(RuntimeError):
     """
 
 
-# ── H3: 压缩熔断器 ──────────────────────────────────────────────────────────
-# 借鉴 ZCode compact/policy.ts MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3。
-# 连续 N 次 LLM 压缩失败后熔断，降级到 mechanical_compact()，防止雪崩。
-
-
-class CompactionCircuitBreaker:
-    """连续失败计数器，达到上限后熔断。
-
-    用法::
-
-        breaker = CompactionCircuitBreaker()
-        if breaker.is_open():
-            # 跳过 LLM，直接降级
-        try:
-            result = await llm_call()
-            breaker.record_success()
-        except Exception:
-            breaker.record_failure()
-
-    测试用 :meth:`reset` 清零（模块级单例跨测试用例会积累状态）。
-    """
-
-    MAX_FAILURES: int = 3
-
-    def __init__(self) -> None:
-        self._consecutive_failures: int = 0
-
-    def record_failure(self) -> None:
-        self._consecutive_failures += 1
-
-    def record_success(self) -> None:
-        self._consecutive_failures = 0
-
-    def is_open(self) -> bool:
-        """True 表示已连续失败 MAX_FAILURES 次，应跳过 LLM 调用。"""
-        return self._consecutive_failures >= self.MAX_FAILURES
-
-    @property
-    def failure_count(self) -> int:
-        return self._consecutive_failures
-
-    def reset(self) -> None:
-        """测试用：重置计数器。"""
-        self._consecutive_failures = 0
-
-
-#: 模块级单例（per-process）。所有压缩调用共享同一熔断状态。
-circuit_breaker = CompactionCircuitBreaker()
-
+# ── H3: 压缩熔断器（P0 抽取到独立模块，加冷却半开）─────────────────────────
+# 公开路径保持可用：backend.chat.compaction.circuit_breaker 仍可导入。
 
 
 # ---- 核心 API ---------------------------------------------------------------
@@ -487,16 +439,10 @@ def build_compaction_prompt(
                 len(messages),
                 omitted,
             )
+        transcript = "\n".join(transcript_lines)
     else:
-        transcript_lines = []
-        for msg in messages:
-            role = msg_role(msg)
-            content = msg_content(msg)
-            # 每条消息截断至 800 chars：摘要不需要完整原文，保留头尾即可
-            if len(content) > 800:
-                content = content[:500] + "\n...[truncated]...\n" + content[-200:]
-            transcript_lines.append(f"[{role}]: {content}")
-    transcript = "\n".join(transcript_lines)
+        # P0-5: transcript 含 assistant tool_calls 与工具结果（按条封顶）
+        transcript = render_summary_transcript(messages)
 
     focus_block = ""
     if focus_topic and focus_topic.strip():
@@ -804,11 +750,7 @@ async def compact_messages_with_prefix(
     if focus_topic and focus_topic.strip():
         instruction_text += FOCUS_INSTRUCTION_TEMPLATE.format(topic=focus_topic.strip())
     instruction_msg = {"role": "user", "content": instruction_text}
-    summary_messages = [
-        {"role": m.get("role", "user") if isinstance(m, dict) else msg_role(m),
-         "content": msg_content(m)}
-        for m in to_summarize
-    ] + [instruction_msg]
+    summary_messages = summary_messages_for_compaction(to_summarize) + [instruction_msg]
 
     try:
         response = await llm_client.chat(summary_messages)

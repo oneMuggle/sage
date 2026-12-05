@@ -26,11 +26,15 @@ from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
+from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
+from backend.chat.token_meter import UsageAnchor
+from backend.chat.tool_result_cap import cap_tool_result_for_context
 from backend.core.errors import LLMError, LLMErrorType
 from backend.core.exceptions import AgentError, ToolCallError
 from backend.core.legacy.agent_state import AgentEvent, AgentState, ToolCallRequest, ToolCallResult
 from backend.core.legacy.context_first_aid import (
+    BUFFER_TOKENS,
     first_aid_compact,
     run_ctx_budget_tokens,
 )
@@ -1982,6 +1986,7 @@ class SageAgent:
         failures: int,
         *,
         provider_prompt_tokens: int = 0,
+        usage_anchor: Optional[UsageAnchor] = None,
     ) -> int:
         """迭代边界预防性压缩：ContextPipeline 编排 + 熔断计数。就地改写 ``messages``。
 
@@ -1998,6 +2003,10 @@ class SageAgent:
         v7 P0-4a：``provider_prompt_tokens`` 是上一轮 provider 实报的
         prompt_tokens。某些上游在接近/超过窗口时静默成功，本地估算会漏判；
         实报值超预算时同样视为需要压缩，并把实报值传给 pipeline 做压力校准。
+        P0: 传入 ``usage_anchor`` 时以 provider 实报 usage 为锚点（完整请求
+        口径，含 system/tools），只对锚点之后的新增消息做估算；此时预算
+        把为 system/tools/估算误差预留的 ``BUFFER_TOKENS`` 与工具 schema
+        开销加回来（锚点口径已包含这些固定开销）。
 
         返回更新后的连续失败计数（供调用方决定是否继续尝试）。
         """
@@ -2012,10 +2021,21 @@ class SageAgent:
         if budget <= 0:
             return 0
 
-        before = estimate_messages_tokens(messages)
+        estimated_now = estimate_messages_tokens(messages)
+        anchored = (
+            usage_anchor.total_request_tokens(messages)
+            if usage_anchor is not None
+            else None
+        )
         # 静默溢出：provider 实报输入超过预算时，即使本地估算偏小也要压。
-        usage_before = max(before, 0, int(provider_prompt_tokens or 0))
-        if usage_before <= budget:
+        if anchored is not None:
+            before = max(anchored, int(provider_prompt_tokens or 0))
+            # 锚点是完整请求口径；把预算中扣除的固定开销加回来再比较。
+            gate_budget = budget + BUFFER_TOKENS + max(0, tools_tokens)
+        else:
+            before = max(estimated_now, int(provider_prompt_tokens or 0))
+            gate_budget = budget
+        if before <= gate_budget:
             return 0  # 本迭代没压过，历史是干净的
 
         if failures >= _MAX_CONSECUTIVE_COMPACT_FAILURES:
@@ -2037,16 +2057,17 @@ class SageAgent:
         # 大窗口模型可以压得更贴近预算。
         pipeline = ContextPipeline(
             context_window=int(context_window),
-            budget_tokens=budget,
+            budget_tokens=gate_budget,
             threshold_ratio=1.0,
             policy=compact_policy_for(getattr(self.llm_config, "model", None)),
             session_id=getattr(self, "_current_session_id", None),
         )
-        provider_usage = (
-            {"prompt_tokens": int(provider_prompt_tokens)}
-            if provider_prompt_tokens and provider_prompt_tokens > 0
-            else None
-        )
+        if anchored is not None:
+            provider_usage = {"prompt_tokens": before}
+        elif provider_prompt_tokens and provider_prompt_tokens > 0:
+            provider_usage = {"prompt_tokens": int(provider_prompt_tokens)}
+        else:
+            provider_usage = None
         messages[:], report = pipeline.prepare(
             messages, preserve_structure=True, provider_usage=provider_usage
         )
@@ -2063,7 +2084,7 @@ class SageAgent:
 
         # 只有"压完仍超预算"才算失败并计入熔断。压不下去通常意味着本轮
         # 灌入了超大内容，重复压缩无益。
-        if after > budget:
+        if after > gate_budget:
             return failures + 1
         # M3: 记录本轮压缩节奏，识别 rapid refill（压完又被快速填满）。
         self._compact_guard.record()
@@ -2172,6 +2193,8 @@ class SageAgent:
         from backend.chat.overflow_recovery import usage_prompt_tokens
 
         _last_prompt_tokens = 0
+        # P0: provider usage 锚点（每次成功响应后捕获，下次迭代压缩门控用）
+        _usage_anchor = UsageAnchor()
         # B2 工具复读守卫配置与状态（对标 hermes repetition_guard）:
         # 相同 (工具名, 规范化参数) 签名重复出现 → 软限注入提醒, 硬限拦截执行。
         try:
@@ -2379,26 +2402,23 @@ class SageAgent:
         tool_cap_chars = int(os.getenv("SAGE_TOOL_RESULT_CAP_CHARS", "102400"))
         remaining_budget = int(os.getenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "512000"))
 
-        def cap_result_for_context(content: str) -> str:
-            """按单结果上限 + run 级累计预算截断进 LLM 上下文的工具结果。"""
+        spill_store = SpillStore()
+
+        def cap_result_for_context(content: str, tool_name: str = "") -> str:
+            """按单结果上限 + run 级累计预算截断，截断前先写 Spill。"""
             nonlocal remaining_budget
             # Task 8 (M5): 截图 data URL 走旁路保存原值（截断后仍可注入）。
             self._pending_tool_image_feedback = _tool_image_payload_from_content(content)
-            if len(content) <= tool_cap_chars and len(content) <= remaining_budget:
-                remaining_budget -= len(content)
-                return content
-            allowed = min(tool_cap_chars, remaining_budget)
-            if allowed <= 0:
-                return (
-                    f"[已截断] 工具结果超出 run 内上下文预算, "
-                    f"原始长度 {len(content)} 字符, 本次未注入上下文。"
-                )
-            remaining_budget -= allowed
-            return (
-                content[:allowed]
-                + f"\n[已截断: 原始长度 {len(content)} 字符, 保留前 {allowed} 字符, "
-                f"如需其余部分请用更精确的查询/offset 重试]"
+            text, consumed = cap_tool_result_for_context(
+                content,
+                tool_cap_chars,
+                remaining_budget=remaining_budget,
+                session_id=session_id or "unassigned",
+                tool_name=tool_name,
+                spill_store=spill_store,
             )
+            remaining_budget = max(0, remaining_budget - consumed)
+            return text
 
         # 2026-11-05 M3: auto / fixed 共用一条「到达上限」路径 —— 审计 →
         # plan_ceiling → 延长 / 判定轮 / 询问 / 停止。判定轮需要额外一步，
@@ -2617,6 +2637,7 @@ class SageAgent:
                     i,
                     _compact_failures,
                     provider_prompt_tokens=_last_prompt_tokens,
+                    usage_anchor=_usage_anchor,
                 )
 
                 # Task 8 (M5): 压缩后、记录本轮消息起点前注入临时视觉/OCR
@@ -2863,6 +2884,10 @@ class SageAgent:
                 _last_prompt_tokens = usage_prompt_tokens(
                     getattr(response, "usage", None)
                 )
+                # P0: 捕获本次成功响应的 provider usage，作为下次迭代压缩门控
+                # 的锚点（完整请求口径，含 system/tools）。
+                if response is not None:
+                    _usage_anchor.capture(messages, response.usage)
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
                 # 提示后重试（最多 empty_response_max 次, <=0 = 关闭保持旧行为）;
@@ -3107,7 +3132,7 @@ class SageAgent:
                                 {
                                     "role": "tool",
                                     "tool_call_id": tc_p.id,
-                                    "content": cap_result_for_context(content_p),
+                                    "content": cap_result_for_context(content_p, tc_p.name),
                                 }
                             )
                             # Phase 3: 钩子反馈注入 (并行路径)
@@ -3272,7 +3297,7 @@ class SageAgent:
                                 {
                                     "role": "tool",
                                     "tool_call_id": tc_a.id,
-                                    "content": cap_result_for_context(content_a),
+                                    "content": cap_result_for_context(content_a, tc_a.name),
                                 }
                             )
                             await self._maybe_fire_error_hook(
@@ -4039,7 +4064,7 @@ class SageAgent:
             {
                 "role": "tool",
                 "tool_call_id": tc.id,
-                "content": cap_fn(result_content),
+                "content": cap_fn(result_content, tc.name),
             }
         )
 

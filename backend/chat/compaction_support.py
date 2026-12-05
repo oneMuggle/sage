@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 #: 压缩管线接受的消息元素类型（session_repo.Message 对象或裸 dict）
 MessageLike = Any
@@ -310,11 +310,95 @@ def append_file_operations(summary_content: str, messages: Sequence[MessageLike]
     return f"{summary_content}\n\n{block}"
 
 
+# ── P0-5: 摘要 transcript 的工具上下文 ──────────────────────────────────────
+
+#: 摘要 transcript 的单条消息截断上限（保头尾）
+SUMMARY_MESSAGE_CAP_CHARS = 800
+SUMMARY_MESSAGE_HEAD_CHARS = 500
+SUMMARY_MESSAGE_TAIL_CHARS = 200
+#: 工具调用参数与工具结果的截断上限
+SUMMARY_TOOL_ARGS_CAP_CHARS = 300
+SUMMARY_TOOL_RESULT_CAP_CHARS = 400
+
+
+def _truncate_summary_text(text: str, cap: int, head: int, tail: int) -> str:
+    if len(text) <= cap:
+        return text
+    return text[:head] + "\n...[truncated]...\n" + (text[-tail:] if tail else "")
+
+
+def render_summary_message(msg: MessageLike) -> List[str]:
+    """渲染单条消息的摘要 transcript 行（含工具调用与工具结果，按条封顶）。"""
+    role = msg_role(msg)
+    content = _truncate_summary_text(
+        msg_content(msg),
+        SUMMARY_MESSAGE_CAP_CHARS,
+        SUMMARY_MESSAGE_HEAD_CHARS,
+        SUMMARY_MESSAGE_TAIL_CHARS,
+    )
+    lines: List[str] = []
+    if role == "assistant":
+        for call in msg_field(msg, "tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            if not isinstance(function, dict):
+                continue
+            name = str(function.get("name") or "tool")
+            args = str(function.get("arguments") or "")
+            if len(args) > SUMMARY_TOOL_ARGS_CAP_CHARS:
+                args = args[:SUMMARY_TOOL_ARGS_CAP_CHARS] + "..."
+            lines.append(f"[tool_call:{name}]: {args}")
+    elif role == "tool" and len(content) > SUMMARY_TOOL_RESULT_CAP_CHARS:
+        content = content[:SUMMARY_TOOL_RESULT_CAP_CHARS] + "...[truncated]"
+    lines.append(f"[{role}]: {content}")
+    return lines
+
+
+def render_summary_transcript(messages: Sequence[MessageLike]) -> str:
+    """渲染摘要用 transcript：包含 assistant tool_calls 与 tool 结果（封顶）。
+
+    此前只渲染 role+content，工具调用与工具结果在压缩后完全丢失，
+    模型下一轮无法知晓上一轮做过什么。这里把工具名、参数摘要和结果
+    头段一并带给摘要模型，帮助其保留任务连续性。
+    """
+    lines: List[str] = []
+    for msg in messages:
+        lines.extend(render_summary_message(msg))
+    return "\n".join(lines)
+
+
+def summary_messages_for_compaction(
+    messages: Sequence[MessageLike],
+) -> List[Dict[str, Any]]:
+    """把消息转成带 tool_calls / tool_call_id 的摘要请求消息（P0-5）。
+
+    保留工具配对字段是 OpenAI 兼容 API 的硬性要求：role=tool 的消息
+    必须能对应到前一条 assistant 的 tool_call，否则摘要请求本身会 400。
+    """
+    rendered: List[Dict[str, Any]] = []
+    for msg in messages:
+        item: Dict[str, Any] = {"role": msg_role(msg), "content": msg_content(msg)}
+        tool_calls = msg_field(msg, "tool_calls")
+        if tool_calls:
+            item["tool_calls"] = tool_calls
+        tool_call_id = msg_field(msg, "tool_call_id")
+        if tool_call_id:
+            item["tool_call_id"] = tool_call_id
+        rendered.append(item)
+    return rendered
+
+
 __all__ = [
     "FileOperations",
     "HealthProbe",
     "MessageLike",
     "READ_TOOLS",
+    "SUMMARY_MESSAGE_CAP_CHARS",
+    "SUMMARY_MESSAGE_HEAD_CHARS",
+    "SUMMARY_MESSAGE_TAIL_CHARS",
+    "SUMMARY_TOOL_ARGS_CAP_CHARS",
+    "SUMMARY_TOOL_RESULT_CAP_CHARS",
     "WRITE_TOOLS",
     "append_file_operations",
     "extract_file_operations",
@@ -323,5 +407,8 @@ __all__ = [
     "msg_field",
     "msg_role",
     "post_compaction_validate",
+    "render_summary_message",
+    "render_summary_transcript",
     "strip_file_operations",
+    "summary_messages_for_compaction",
 ]
