@@ -33,6 +33,10 @@ from backend.chat.compaction_support import (
     strip_file_operations,
     summary_messages_for_compaction,
 )
+from backend.chat.context_budget_model import (
+    DEFAULT_COMPACT_THRESHOLD_TOKENS,
+    resolve_history_budget,
+)
 from backend.chat.token_estimator import (
     estimate_messages_tokens as _estimate_messages_tokens,
 )
@@ -42,9 +46,9 @@ logger = logging.getLogger(__name__)
 
 # ---- 常量 -----------------------------------------------------------------
 
-#: 默认 token 阈值（settings key ``compact_threshold_tokens`` 可覆盖，
-#: env ``SAGE_COMPACT_THRESHOLD`` 优先级最高）
-DEFAULT_COMPACT_THRESHOLD_TOKENS = 6000
+#: 默认 token 阈值由 ``backend.chat.context_budget_model`` 提供（P1-5），
+#: settings key ``compact_threshold_tokens`` / env ``SAGE_COMPACT_THRESHOLD``
+#: 仍为显式覆盖（见 :func:`get_compact_threshold`）。
 
 #: 消息数地板：少于此数量的会话永不压缩（短对话压缩只会丢信息）
 MIN_COMPACT_MESSAGE_COUNT = 12
@@ -327,13 +331,8 @@ def default_compact_threshold() -> int:
             return get_compact_threshold()
     except Exception:  # noqa: BLE001 — DB 不可用时按无覆盖处理
         logger.debug("compaction threshold settings lookup skipped", exc_info=True)
-    try:
-        # 延迟导入：history_context 模块级 import 了本模块，反向依赖必须惰性
-        from backend.chat.history_context import history_token_budget
-
-        return history_token_budget()
-    except Exception:  # noqa: BLE001 — 预算推导失败回退硬默认
-        return DEFAULT_COMPACT_THRESHOLD_TOKENS
+    # 无显式覆盖：历史预算口径（无窗口时为 max(6000×3, 18000)=18000）
+    return resolve_history_budget(None)
 
 
 def resolve_prefix_compact_max_input_tokens() -> int:
