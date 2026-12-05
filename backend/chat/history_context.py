@@ -19,10 +19,13 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.compaction import estimate_messages_tokens
+from backend.chat.context_budget_model import (
+    DEFAULT_COMPACT_THRESHOLD_TOKENS,
+    resolve_history_budget,
+)
 from backend.chat.tool_pairing import find_balanced_cut
 
 logger = logging.getLogger(__name__)
@@ -32,14 +35,7 @@ logger = logging.getLogger(__name__)
 #: （裸 ReAct 中间态，不入库）防御性跳过。
 _HISTORY_ROLES = ("user", "assistant")
 
-#: 历史 token 预算默认值的下限 —— 即使压缩阈值被调小，历史也不会被砍到
-#: 无法承载基本多轮对话（约等于 compact 默认阈值的 3 倍）。
-_MIN_HISTORY_TOKEN_BUDGET = 18000
-
-#: 历史 token 预算 = max(compact 阈值 × 倍数, 下限)；env ``SAGE_HISTORY_TOKEN_BUDGET``
-#: 显式覆盖（合法正整数才生效，fail-safe）。
-_HISTORY_BUDGET_MULTIPLIER = 3
-_ENV_HISTORY_BUDGET = "SAGE_HISTORY_TOKEN_BUDGET"
+# 历史预算公式统一由 ``backend.chat.context_budget_model`` 提供（P1-5）。
 
 #: 截断发生时注入 system prompt 的说明（透明原则：让模型知道开头不完整）
 _TRUNCATION_NOTICE = (
@@ -61,29 +57,19 @@ def history_token_budget(
         effective_window: catalog-resolved context window; None = use legacy fallback.
         reserve: tokens reserved for system/tools/output (default 16384).
     """
-    # Env override still wins for backward compatibility
-    env_raw = os.environ.get(_ENV_HISTORY_BUDGET)
-    if env_raw:
-        try:
-            value = int(env_raw.strip())
-            if value > 0:
-                return value
-        except ValueError:
-            logger.warning(
-                "env %s=%r 不是合法正整数，回退默认预算", _ENV_HISTORY_BUDGET, env_raw
-            )
-
-    # Task 5: use catalog-resolved window if available
     if effective_window is not None and effective_window > 0:
-        return max(0, int(effective_window) - int(reserve))
+        return resolve_history_budget(effective_window, reserve_tokens=reserve)
 
-    # Legacy fallback: compact_threshold * 3, min 18000
+    # Legacy fallback: 仅无窗口时读阈值（保持原 DB 读取时机）
     try:
         from backend.chat.compaction import get_compact_threshold
 
-        return max(get_compact_threshold() * _HISTORY_BUDGET_MULTIPLIER, _MIN_HISTORY_TOKEN_BUDGET)
+        threshold = get_compact_threshold()
     except Exception:  # noqa: BLE001 — 阈值读取失败时用硬下限
-        return _MIN_HISTORY_TOKEN_BUDGET
+        threshold = DEFAULT_COMPACT_THRESHOLD_TOKENS
+    return resolve_history_budget(
+        None, reserve_tokens=reserve, explicit_compact_threshold=threshold
+    )
 
 
 def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, str]]:
