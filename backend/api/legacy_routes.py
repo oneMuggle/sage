@@ -919,18 +919,15 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             if data.plan_mode:
                 system_content += _PLAN_MODE_DIRECTIVE
                 # M12 (2026-12-04): 计划模式同样消费事实账本 —— 已确认事实
-                # 免重复调研；账本不可用时静默降级。
-                try:
-                    from backend.orchestration.fact_context import load_fact_context
+                # 免重复调研；load_fact_context 自身 fail-open。
+                from backend.orchestration.fact_context import load_fact_context
 
-                    _fact_block = load_fact_context(data.session_id)
-                    if _fact_block:
-                        system_content += (
-                            "\n\n## 事实账本（此前规划期已确认，供调研参考）\n"
-                            + _fact_block
-                        )
-                except Exception:  # noqa: BLE001 — 增强失败不阻断计划模式
-                    pass
+                _fact_block = load_fact_context(data.session_id)
+                if _fact_block:
+                    system_content += (
+                        "\n\n## 事实账本（此前规划期已确认，供调研参考）\n"
+                        + _fact_block
+                    )
 
             # ===== Multi-Agent Orchestration (spec 2026-08-11) =====
             # tool-toggle 门: 语义判定（独立轻量 LLM 二分类）决定 mode。
@@ -1075,16 +1072,14 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 )
                                 # M12 (2026-12-04): 事实账本回读 —— 把同会话
                                 # 已入账的 active/contested 事实注入拆解上下文。
-                                try:
-                                    from backend.orchestration.fact_context import (
-                                        load_fact_context,
-                                    )
+                                # load_fact_context 自身 fail-open（返回空串）。
+                                from backend.orchestration.fact_context import (
+                                    load_fact_context,
+                                )
 
-                                    preflight_context["fact_context"] = (
-                                        load_fact_context(data.session_id)
-                                    )
-                                except Exception:  # noqa: BLE001 — 增强失败不阻断规划
-                                    pass
+                                preflight_context["fact_context"] = load_fact_context(
+                                    data.session_id
+                                )
                                 if isinstance(_scout_detail, dict):
                                     scout_facts_client_meta_json = (
                                         build_scout_client_meta_json(_scout_detail)
