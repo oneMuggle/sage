@@ -1,4 +1,4 @@
-import { BookOpen, Wrench, ChevronDown, FileText, Zap } from 'lucide-react';
+import { BookOpen, Wrench, ChevronDown, FileText, Zap, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { memo, useMemo, useRef, useState } from 'react';
 
 import type { Artifact } from '../../features/artifacts/artifactApi';
@@ -51,7 +51,7 @@ import { ToolGroupToggle } from './ToolGroupToggle';
 import { TruncationNotice } from './TruncationNotice';
 import { FileChangeCards } from './changes/FileChangeCard';
 import { buildMessageContextMenuItems } from './messageContextMenu';
-import { formatDuration, resolveToolRenderer } from './toolRenderers';
+import { formatDuration, inferToolStatus, resolveToolRenderer } from './toolRenderers';
 
 interface MessageProps {
   message: MessageType;
@@ -434,6 +434,9 @@ function MessageComponent({
                   // 通用卡此前不渲染（仅专用卡有）。复用既有格式化（<1s 不显示）。
                   const durationLabel =
                     tc.durationMs != null ? formatDuration(tc.durationMs) : null;
+                  // D1（2026-12-05）：通用工具卡补运行态 —— running 显示
+                  // spinner，完成/失败切换对勾/红叉（专用卡已有同款状态）。
+                  const toolStatus = inferToolStatus(tc);
 
                   const extras = (
                     <>
@@ -517,6 +520,25 @@ function MessageComponent({
                       className="flex flex-col gap-1.5 rounded border border-border bg-bg-subtle text-ui-sm"
                     >
                       <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
+                        {toolStatus === 'running' ? (
+                          <Loader2
+                            data-testid="tool-status"
+                            aria-label="运行中"
+                            className="w-3 h-3 text-info animate-spin shrink-0"
+                          />
+                        ) : toolStatus === 'error' ? (
+                          <XCircle
+                            data-testid="tool-status"
+                            aria-label="失败"
+                            className="w-3 h-3 text-error shrink-0"
+                          />
+                        ) : (
+                          <CheckCircle2
+                            data-testid="tool-status"
+                            aria-label="完成"
+                            className="w-3 h-3 text-success shrink-0"
+                          />
+                        )}
                         <Wrench className="w-3 h-3 text-primary shrink-0" />
                         <ToolCallTitle name={tc.name} args={tc.args} />
                         <span className="font-mono text-ui-xs text-muted">{tc.name}</span>

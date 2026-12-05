@@ -69,7 +69,7 @@ def test_update_plan_before_dispatch_succeeds(client):
     assert updated is not None
     assert updated.plan_json == json.dumps(
         {"tasks": [{"task_id": "t1", "agent_id": "primary", "goal": "g"}],
-         "reasoning": "", "complexity": None},
+         "reasoning": "", "complexity": None, "revision": 1},
         ensure_ascii=False,
     )
 
