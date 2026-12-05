@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+from backend.literature.run_store import is_valid_run_id
 from backend.research_project.store import ResearchProjectRepository
 
 
@@ -20,6 +21,9 @@ def resolve_passport_dir(
 
     搜索 ``**/passport``（要求含 manifest.json），按 mtime 倒序取最新。
     找不到返回 None，由调用方给出明确错误而非让用户手工拼路径。
+
+    注意：这是 legacy 回退路径（多项目共用 workspace 时可能绑错）；
+    新路径应使用显式绑定 ``bind_passport`` / ``get_bound_passport``。
     """
     root = Path(workspace_path).expanduser().resolve() / ".sage"
     if not root.is_dir():
@@ -33,6 +37,27 @@ def resolve_passport_dir(
         return None
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return str(candidates[0])
+
+
+def resolve_run_passport_dir(
+    workspace_path: str, run_id: str
+) -> Optional[str]:
+    """把 literature run 的护照目录解析出来（``export/passport``）。
+
+    ``run_id`` 必须合法且不越出 ``.sage/literature_runs``；护照未生成返回 None。
+    """
+    if not is_valid_run_id(run_id or ""):
+        return None
+    run_root = Path(workspace_path).expanduser().resolve() / ".sage" / "literature_runs"
+    run_dir = (run_root / run_id).resolve()
+    try:
+        run_dir.relative_to(run_root.resolve())
+    except ValueError:
+        return None
+    passport = run_dir / "export" / "passport"
+    if not (passport / "manifest.json").is_file():
+        return None
+    return str(passport)
 
 
 def bind_writing_session(

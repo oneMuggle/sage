@@ -59,4 +59,26 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       stage: args.stage,
     }),
   },
+  research_pipeline_record_artifact: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/artifacts`,
+    body: (args) => ({
+      stage: args.stage,
+      kind: args.kind,
+      path: args.path,
+      sha256: args.sha256,
+      metadata: args.metadata,
+    }),
+  },
+  research_pipeline_list_artifacts: {
+    method: 'GET',
+    path: (args) => {
+      const base = `/api/v1/research-pipeline/${encodeURIComponent(
+        String(args.project_id),
+      )}/artifacts`;
+      if (args.stage == null) return base;
+      return `${base}?stage=${encodeURIComponent(String(args.stage))}`;
+    },
+  },
 };

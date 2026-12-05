@@ -59,6 +59,7 @@ class PassportBundle:
     metadata_status: Dict[str, str]
     evidence: Tuple[Dict[str, Any], ...]
     outline_hint: Optional[Dict[str, Any]]
+    claims: Tuple[Dict[str, Any], ...] = ()
 
     @property
     def paper_keys(self) -> Tuple[str, ...]:
@@ -148,12 +149,18 @@ def load_passport(passport_dir: str, workspace_path: str) -> PassportBundle:
     outline_raw = read_json(resolved / "outline.json", default=None)
     outline_hint = outline_raw if isinstance(outline_raw, dict) else None
 
+    claims: List[Dict[str, Any]] = []
+    claims_path = resolved / "claims.jsonl"
+    if claims_path.is_file():
+        claims = [row for row in read_jsonl(claims_path) if isinstance(row, dict)]
+
     return PassportBundle(
         passport_dir=str(resolved),
         papers=tuple(papers),
         metadata_status=metadata_status,
         evidence=tuple(evidence),
         outline_hint=outline_hint,
+        claims=tuple(claims),
     )
 
 

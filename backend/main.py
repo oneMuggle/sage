@@ -1931,6 +1931,10 @@ app.include_router(create_writing_router(_writing_repo, _ideation_repo, _outline
 # - /api/v1/peer-review        (4-agent 模拟审稿)
 # - /api/v1/revision-coach     (苏格拉底式修订教练)
 from backend.peer_review.router import create_peer_review_router
+from backend.research_pipeline.artifacts import (
+    PipelineArtifactRepository,
+    SqliteArtifactStore,
+)
 from backend.research_pipeline.router import create_research_pipeline_router
 from backend.research_pipeline.store import PipelineStateRepository, SqliteStateStore
 from backend.revision_coach.router import create_revision_coach_router
@@ -1941,6 +1945,13 @@ def _pipeline_store() -> SqliteStateStore:
     repo = PipelineStateRepository(get_database())
     repo.ensure_schema()
     return SqliteStateStore(repo)
+
+
+def _pipeline_artifacts_store() -> SqliteArtifactStore:
+    """流水线阶段产物 SQLite 仓储（产物链 / handoff 记录）。"""
+    repo = PipelineArtifactRepository(get_database())
+    repo.ensure_schema()
+    return SqliteArtifactStore(repo)
 
 
 def _research_llm_call():
@@ -1962,6 +1973,7 @@ app.include_router(
     create_research_pipeline_router(
         llm_provider=_research_llm_call,
         store_factory=_pipeline_store,
+        artifact_store_factory=_pipeline_artifacts_store,
     )
 )
 app.include_router(create_peer_review_router(llm_provider=_research_llm_call))

@@ -14,6 +14,7 @@ import {
   type LiteratureStep,
 } from '../../../shared/api/literatureApi';
 import { projectApi } from '../../../shared/api/projectApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import { LiteratureStage } from '../stages/LiteratureStage';
 
@@ -33,6 +34,19 @@ vi.mock('../../../shared/api/literatureApi', () => ({
   },
 }));
 
+vi.mock('../../../shared/api/researchPipelineApi', () => ({
+  researchPipelineApi: {
+    get: vi.fn(),
+    init: vi.fn(),
+    advance: vi.fn(),
+    confirmCheckpoint: vi.fn(),
+    skipCheckpoint: vi.fn(),
+    integrityCheck: vi.fn(),
+    recordArtifact: vi.fn(),
+    listArtifacts: vi.fn(),
+  },
+}));
+
 vi.mock('../../../shared/api/projectApi', () => ({
   projectApi: {
     getLocation: vi.fn(),
@@ -45,6 +59,7 @@ vi.mock('../../../shared/api/projectApi', () => ({
 
 const mockLiterature = vi.mocked(literatureApi);
 const mockProject = vi.mocked(projectApi);
+const mockPipeline = vi.mocked(researchPipelineApi);
 
 const RUN_ID = 'run-1';
 
@@ -156,6 +171,16 @@ describe('LiteratureStage', () => {
       skipped: 0,
     });
     mockLiterature.getRun.mockResolvedValue(makeStatus());
+    mockPipeline.recordArtifact.mockResolvedValue({
+      id: 'artifact-1',
+      project_id: 'project-1',
+      stage: 'ideation',
+      kind: 'rq_brief',
+      path: null,
+      sha256: null,
+      metadata: {},
+      created_at: '2026-12-05T08:00:00+00:00',
+    });
   });
 
   it('解析工作区并展示运行列表', async () => {
@@ -252,5 +277,42 @@ describe('LiteratureStage', () => {
     expect((await screen.findAllByText('流水线完成')).length).toBeGreaterThan(0);
     expect(screen.getByText('确认文献调研，进入规划阶段')).toBeEnabled();
     expect(screen.getByText('生成护照')).toBeInTheDocument();
+  });
+
+  it('生成护照后登记产物链（literature_run + passport）', async () => {
+    mockLiterature.nextStep.mockResolvedValue(
+      makeStep({
+        step_id: 'terminal',
+        kind: 'terminal',
+        stage: '__terminal__',
+        title: '流水线完成',
+        terminal_state: 'done',
+      }),
+    );
+    mockLiterature.exportPassport.mockResolvedValue({
+      schema_version: '2',
+      run_id: RUN_ID,
+      topic: 'LLM 幻觉检测',
+      counts: { papers: 5, evidence: 3, claims: 1, queries: 2 },
+      paths: { zip: '/ws/export/passport.zip' },
+      files: [],
+    });
+    await openFirstRun();
+
+    fireEvent.click(await screen.findByText('生成护照'));
+
+    await waitFor(() => expect(mockPipeline.recordArtifact).toHaveBeenCalledTimes(2));
+    expect(mockPipeline.recordArtifact).toHaveBeenCalledWith('project-1', {
+      stage: 'literature',
+      kind: 'literature_run',
+      path: RUN_ID,
+      metadata: { topic: 'LLM 幻觉检测' },
+    });
+    expect(mockPipeline.recordArtifact).toHaveBeenCalledWith('project-1', {
+      stage: 'literature',
+      kind: 'passport',
+      path: '/ws/export/passport.zip',
+      metadata: { papers: 5, evidence: 3, claims: 1, queries: 2 },
+    });
   });
 });

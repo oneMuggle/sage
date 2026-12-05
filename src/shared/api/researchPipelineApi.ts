@@ -12,6 +12,17 @@ import type {
 import { invoke } from './desktopInvoke';
 import { handleApiError } from './utils';
 
+export interface PipelineArtifactView {
+  id: string;
+  project_id: string;
+  stage: string;
+  kind: string;
+  path: string | null;
+  sha256: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
 export const researchPipelineApi = {
   async init(projectId: string, startStage?: string): Promise<PipelineStateView> {
     try {
@@ -94,6 +105,47 @@ export const researchPipelineApi = {
         paper_content: paperContent,
         stage: stage ?? '',
       });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async recordArtifact(
+    projectId: string,
+    artifact: {
+      stage: string;
+      kind: string;
+      path?: string;
+      sha256?: string;
+      metadata?: Record<string, unknown>;
+    },
+  ): Promise<PipelineArtifactView> {
+    try {
+      return await invoke<PipelineArtifactView>('research_pipeline_record_artifact', {
+        project_id: projectId,
+        stage: artifact.stage,
+        kind: artifact.kind,
+        path: artifact.path ?? null,
+        sha256: artifact.sha256 ?? null,
+        metadata: artifact.metadata ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async listArtifacts(
+    projectId: string,
+    stage?: string,
+  ): Promise<{ artifacts: PipelineArtifactView[] }> {
+    try {
+      return await invoke<{ artifacts: PipelineArtifactView[] }>(
+        'research_pipeline_list_artifacts',
+        {
+          project_id: projectId,
+          stage: stage ?? null,
+        },
+      );
     } catch (error) {
       throw handleApiError(error);
     }

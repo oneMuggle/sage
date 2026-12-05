@@ -63,8 +63,13 @@ def build_outline_generation_messages(
     template: PaperTemplate,
     papers,
     outline_hint=None,
+    claims=None,
 ) -> List[Dict[str, str]]:
-    """构造「大纲生成」对话的 messages。"""
+    """构造「大纲生成」对话的 messages。
+
+    ``claims``（可选）：来自材料护照的 claim 账本（含 verdict），
+    摘要注入以帮助大纲要点对齐已核验/被标记的证据；最多 20 条、每条截断 120 字。
+    """
     user = _format_brief(brief)
     user += "\n\n## 模板结构\n"
     for section in template.sections:
@@ -78,6 +83,10 @@ def build_outline_generation_messages(
         year = paper.year or "?"
         venue = paper.venue or ""
         user += f"- [{paper.paper_key}] {paper.title} ({year}) {venue}\n"
+    claim_lines = _format_claims(claims)
+    if claim_lines:
+        user += "\n## 已核验 claims（供大纲要点参考）\n"
+        user += claim_lines
     if outline_hint:
         user += "\n## 文献流水线先验（可参考）\n"
         user += json.dumps(outline_hint, ensure_ascii=False)
@@ -85,6 +94,26 @@ def build_outline_generation_messages(
         {"role": "system", "content": SYSTEM_OUTLINE_GENERATION},
         {"role": "user", "content": user},
     ]
+
+
+def _format_claims(claims, limit: int = 20, max_chars: int = 120) -> str:
+    """把 claim 账本渲染为提示词行（verdict + 截断文本）。"""
+    if not claims:
+        return ""
+    lines: List[str] = []
+    for row in claims:
+        if not isinstance(row, dict):
+            continue
+        text = str(row.get("text") or "").strip()
+        if not text:
+            continue
+        verdict = str(row.get("verdict") or "unverified")
+        if len(text) > max_chars:
+            text = text[:max_chars] + "…"
+        lines.append(f"- [{verdict}] {text}\n")
+        if len(lines) >= limit:
+            break
+    return "".join(lines)
 
 
 def _format_brief(brief: RQBrief) -> str:
