@@ -130,6 +130,27 @@ export function applyOrchestrationEventToBoard(evt: AgentEvent, sid: string): bo
     return true;
   }
 
+  // 编排闭环 M13 (2026-12-04): 计划演进（LLM 动态调整）——整盘替换计划，
+  // 标记被调整任务；revision 倒退的事件直接丢弃（乱序/重放保护）。
+  if (evt.state === 'plan_updated' && evt.run_id && evt.plan) {
+    const runId = evt.run_id;
+    const plan = evt.plan;
+    const revision = evt.revision;
+    const changedTaskId = evt.plan_change?.task_id;
+    board.updateTaskBoard(sid, runId, (prev) => {
+      if (!prev || prev.runId !== runId) return prev;
+      if (revision != null && prev.planRevision != null && revision < prev.planRevision) {
+        return prev;
+      }
+      const statuses = { ...prev.statuses };
+      if (changedTaskId && statuses[changedTaskId]) {
+        statuses[changedTaskId] = { ...statuses[changedTaskId], adjusted: true };
+      }
+      return { ...prev, plan, planRevision: revision, statuses };
+    });
+    return true;
+  }
+
   // task_status → 按 run_id 匹配合并 + 重算 progress 5 元组。
   if (evt.state === 'task_status' && evt.run_id && evt.task_id) {
     const runId = evt.run_id;

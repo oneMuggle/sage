@@ -54,7 +54,14 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
   }));
 
   // 四个维度全空 → 没有可汇报的内容，不渲染空壳。
-  if (!progress && failedTasks.length === 0 && fileCount === 0 && !changesError && roster.length === 0) return null;
+  if (
+    !progress &&
+    failedTasks.length === 0 &&
+    fileCount === 0 &&
+    !changesError &&
+    roster.length === 0
+  )
+    return null;
 
   /* v8 ignore start */
 
@@ -117,6 +124,34 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
                         {task.error}
                       </span>
                     ) : null}
+                    {task.recovery_actions?.length ? (
+                      <span
+                        className="flex w-full flex-wrap gap-1"
+                        data-testid="run-summary-recovery"
+                      >
+                        {task.recovery_actions.map((action) => {
+                          const clickable =
+                            action.action === 'retry' || action.action === 'retry_upstream';
+                          return clickable && onRerunFailed ? (
+                            <button
+                              key={action.action}
+                              type="button"
+                              onClick={onRerunFailed}
+                              className="rounded border border-border px-1 text-ui-2xs text-text-secondary hover:bg-bg-hover"
+                            >
+                              {action.label}
+                            </button>
+                          ) : (
+                            <span
+                              key={action.action}
+                              className="rounded bg-bg-subtle px-1 text-ui-2xs text-text-muted"
+                            >
+                              {action.label}
+                            </span>
+                          );
+                        })}
+                      </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -177,7 +212,13 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
                       style={{ backgroundColor: agentColorHex(item.agent_id) }}
                       aria-hidden="true"
                     />
-                    <span className={clsx('w-1.5 h-1.5 rounded-full shrink-0', getStatusLampClass(status))} aria-hidden="true" />
+                    <span
+                      className={clsx(
+                        'w-1.5 h-1.5 rounded-full shrink-0',
+                        getStatusLampClass(status),
+                      )}
+                      aria-hidden="true"
+                    />
                     <span className="text-text-muted shrink-0">{item.agent_id}</span>
                     <span className="text-text-secondary truncate">{item.goal}</span>
                   </li>
