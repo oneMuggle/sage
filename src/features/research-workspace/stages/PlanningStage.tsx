@@ -10,6 +10,7 @@
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';
 
+import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore, type OutlineItem } from '../researchWorkspaceStore';
 
@@ -164,6 +165,10 @@ export const PlanningStage = memo(function PlanningStage() {
           </ul>
         )}
       </div>
+      <StageGateBar
+        confirmLabel="确认大纲，进入写作阶段"
+        disabledReason={outline.length === 0 ? '大纲为空' : null}
+      />
     </StageShell>
   );
 });
