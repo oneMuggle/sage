@@ -49,22 +49,45 @@ def format_fact_context(
 
 
 def load_fact_context(
-    session_id: Optional[str], limit: int = FACT_CONTEXT_MAX_FACTS
+    session_id: Optional[str],
+    limit: int = FACT_CONTEXT_MAX_FACTS,
+    run_id: Optional[str] = None,
 ) -> str:
-    """按会话读取 active + contested 事实；任何异常返回空串。"""
-    if not session_id:
+    """读取 active + contested 事实；run scope 优先，其次会话；任何异常返回空串。
+
+    C2（2026-12-05）：运行期工具事实回写到 ``scope=run_id``，后续任务派发时
+    应能读到；与 session scope 合并后按 ``(subject, predicate)`` 去重（run 优先）。
+    """
+    if not session_id and not run_id:
         return ""
     try:
         repo = _repo()
-        active, _ = repo.list_facts(
-            scope=session_id, status=STATUS_ACTIVE, limit=limit
-        )
-        contested, _ = repo.list_facts(
-            scope=session_id,
-            status=STATUS_CONTESTED,
-            limit=max(1, limit // 4),
-        )
-        return format_fact_context(list(active) + list(contested))
+        facts: List[Fact] = []
+        for scope in (run_id, session_id):
+            if not scope:
+                continue
+            active, _ = repo.list_facts(
+                scope=scope, status=STATUS_ACTIVE, limit=limit
+            )
+            contested, _ = repo.list_facts(
+                scope=scope,
+                status=STATUS_CONTESTED,
+                limit=max(1, limit // 4),
+            )
+            facts.extend(active)
+            facts.extend(contested)
+
+        merged: List[Fact] = []
+        seen = set()
+        for fact in facts:
+            key = (fact.subject, fact.predicate)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(fact)
+            if len(merged) >= limit:
+                break
+        return format_fact_context(merged)
     except Exception:  # noqa: BLE001 — 账本故障不得阻塞规划
         logger.debug("fact_context 读取失败，跳过", exc_info=True)
         return ""

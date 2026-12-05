@@ -123,7 +123,7 @@ async def test_preset_without_marker_runs_normally(tmp_path, monkeypatch):
 # ---- RV2: rerun-failed 端点 ---------------------------------------------------
 
 
-def _seed_run_with_tasks(run_id: str, statuses: list):
+def _seed_run_with_tasks(run_id: str, statuses: list, run_status: str = "failed"):
     import json
     import time
 
@@ -137,7 +137,7 @@ def _seed_run_with_tasks(run_id: str, statuses: list):
     run = OrchRun(
         run_id=run_id,
         session_id="sess-rerun",
-        status="failed",
+        status=run_status,
         created_at=int(time.time() * 1000),
         plan_json=json.dumps({"tasks": plan_tasks, "reasoning": ""}, ensure_ascii=False),
         original_request="做一个网站",
@@ -177,6 +177,31 @@ async def test_rerun_failed_endpoint_builds_override(tmp_path, monkeypatch):
     assert override[0]["preset_output"] == "结果预览1"  # done → 回放
     assert "preset_output" not in override[1]  # failed → 重建
     assert "preset_output" not in override[2]
+
+
+@pytest.mark.asyncio()
+async def test_rerun_interrupted_run_with_running_tasks(tmp_path, monkeypatch):
+    """C3（2026-12-05）：interrupted run 的 running 任务也可续跑（不重复 done）。"""
+    from httpx import ASGITransport
+
+    from backend.main import app
+
+    _init_tmp_db(tmp_path, monkeypatch)
+    _seed_run_with_tasks(
+        "orch-rerun-int", ["done", "running"], run_status="interrupted"
+    )
+
+    async with __import__("httpx").AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.post(
+            "/api/v1/orch/runs/orch-rerun-int/rerun-failed"
+        )
+
+    assert resp.status_code == 200
+    override = resp.json()["plan_override"]
+    assert override[0]["preset_output"] == "结果预览1"  # done 回放
+    assert "preset_output" not in override[1]  # running 重建
 
 
 @pytest.mark.asyncio()

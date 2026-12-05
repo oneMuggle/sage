@@ -17,6 +17,13 @@ interface RunSummaryPanelProps {
   onRerunFailed?: () => void;
 }
 
+/** C5（2026-12-05）：验证三态 → 徽章配色。 */
+const VERIFICATION_COLORS: Record<string, string> = {
+  PASS: 'bg-success/15 text-success',
+  PARTIAL: 'bg-warning/15 text-warning',
+  FAIL: 'bg-error/15 text-error',
+};
+
 export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelProps) {
   const taskBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
   const isRunning = useChatStreamStore((s) => {
@@ -59,7 +66,8 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
     failedTasks.length === 0 &&
     fileCount === 0 &&
     !changesError &&
-    roster.length === 0
+    roster.length === 0 &&
+    !taskBoard.verification
   )
     return null;
 
@@ -86,6 +94,18 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
             {progress.failed > 0 ? ` · 失败 ${progress.failed}` : ''}
             {progress.cancelled > 0 ? ` · 取消 ${progress.cancelled}` : ''}
             {(progress.skipped ?? 0) > 0 ? ` · 跳过 ${progress.skipped}` : ''}
+          </span>
+        ) : null}
+        {taskBoard.verification ? (
+          <span
+            data-testid="run-summary-verification"
+            className={`px-2 py-0.5 rounded-full font-normal whitespace-nowrap ${
+              VERIFICATION_COLORS[taskBoard.verification.status] ??
+              'bg-bg-subtle text-text-secondary'
+            }`}
+            title={taskBoard.verification.evidence?.join('；') || undefined}
+          >
+            验证 {taskBoard.verification.status}
           </span>
         ) : null}
         <div className="ml-auto flex items-center gap-1">

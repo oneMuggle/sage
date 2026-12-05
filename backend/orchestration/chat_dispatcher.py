@@ -80,6 +80,10 @@ MAX_AGGREGATE_CHARS = 120 * 1024
 #: task_status.output_preview 上限（UI 展开预览）。
 MAX_OUTPUT_PREVIEW_CHARS = 500
 
+#: C1（2026-12-05）：上游任务结果注入下游 prompt —— 单条 / 总体字符上限。
+UPSTREAM_ITEM_MAX_CHARS = 1200
+UPSTREAM_TOTAL_MAX_CHARS = 4000
+
 #: Wave 2 Minor 2 fix (2026-08-14): 防御性 retry 循环上限 —— 防未来 executor
 #: 退化（一直返回 retrying）导致 _run_subagent 无限循环 hang。
 MAX_LANE_ITERATIONS = 8
@@ -354,6 +358,8 @@ class ChatDispatcher:
         # P2-7 (2026-08-14): 计划权威 —— 首 dispatch 从 orch_runs.plan_json 读权威
         # 计划建索引；_dispatched_plan_ids 记录已派发的计划 task_id（review 门用）。
         self._plan_by_id: Dict[str, dict] = {}
+        # C5（2026-12-05）：计划级验证记录（reviewer 结论回写 plan_json）。
+        self._plan_verification: Optional[Dict[str, Any]] = None
         self._plan_loaded = False
         # M13 (2026-12-04): 计划修订序号 —— 每次 LLM 动态调整 +1，随
         # chat plan_updated / canonical run.plan.updated 下发并持久化。
@@ -738,6 +744,57 @@ class ChatDispatcher:
         """记录"被 LLM 调整过"的 task_id（前端展示标记）。"""
         self._adjusted_plan_ids.add(task_id)
 
+    def _record_plan_failure(self, state: ChatTaskState) -> None:
+        """C4（2026-12-05）：最终失败回写计划 + 修订历史。
+
+        ``_plan_by_id[task_id]`` 写入 ``execution_status`` / ``failure`` 并落库；
+        同错误重复触发时跳过（幂等）。失败/异常只记 debug —— 计划回写是增强，
+        绝不阻塞执行收口。
+        """
+        try:
+            if state.status != "failed":
+                return
+            self._ensure_plan_loaded()
+            item = self._plan_by_id.get(state.task_id)
+            if not isinstance(item, dict):
+                return
+            error = (state.error or "unknown")[:500]
+            existing = item.get("failure")
+            if isinstance(existing, dict) and existing.get("error") == error:
+                return
+            item["execution_status"] = "failed"
+            item["failure"] = {
+                "error": error,
+                "at": int(time.time() * 1000),
+            }
+            self._persist_plan(f"llm_failure:{state.task_id}")
+            self._publish_plan_updated(
+                {
+                    "action": "failure",
+                    "task_id": state.task_id,
+                    "error": error,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 — 计划回写增强不阻塞执行
+            logger.debug(
+                "plan failure 回写失败 task=%s: %s", state.task_id, exc
+            )
+
+    def _record_plan_verification(self, verification: Dict[str, Any]) -> None:
+        """C5（2026-12-05）：reviewer 结论写入 plan_json + 修订 + 事件。
+
+        fail-open：验证记录是增强信息，绝不阻塞聚合结果返回。
+        """
+        try:
+            self._plan_verification = verification
+            status = str(verification.get("status") or "FAIL")
+            self._persist_plan(f"verify:{status}")
+            self._publish_plan_updated(
+                {"action": "verify", "verification": verification}
+            )
+        except Exception as exc:  # noqa: BLE001 — 验证回写不阻塞收口
+            logger.debug("plan verification 回写失败: %s", exc)
+
     def _persist_plan(self, reason: Optional[str] = None) -> None:
         """把内存计划回写 orch_runs.plan_json（动态调整持久化）。
 
@@ -761,6 +818,8 @@ class ChatDispatcher:
                     raw = {}
             raw["tasks"] = list(self._plan_by_id.values())
             raw["revision"] = self._plan_revision
+            if self._plan_verification is not None:
+                raw["verification"] = self._plan_verification
             run.plan_json = json.dumps(raw, ensure_ascii=False)
             self._orch_run_repo.upsert(run)
             try:
@@ -785,6 +844,8 @@ class ChatDispatcher:
             "plan_change": change,
             "plan": list(self._plan_by_id.values()),
         }
+        if self._plan_verification is not None:
+            payload["verification"] = self._plan_verification
         self._emit_chat_event(
             {"state": "plan_updated", "run_id": self.run_id, **payload}
         )
@@ -1629,6 +1690,7 @@ class ChatDispatcher:
                     self._emit_task_status(state)
                     # M3.2: 失败终态 → 向 conductor 注入带失败上下文的 re-plan 提示
                     if state.status == "failed":
+                        self._record_plan_failure(state)
                         self._inject_replan_hint(state)
                     # BU2 (round11): 每任务终态后预算守门 —— 超限置位
                     # _cancelled，同批 queued 任务经既有 merged 守卫收口。
@@ -1761,6 +1823,15 @@ class ChatDispatcher:
                         review["verdict"],
                         review["assertion_count"],
                     )
+                    # C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL +
+                    # evidence）写回 plan_json 与 plan_updated。
+                    from backend.orchestration.review import (
+                        build_plan_verification,
+                    )
+
+                    self._record_plan_verification(
+                        build_plan_verification(review)
+                    )
                 except Exception as exc:  # noqa: BLE001 — 复核失败降级
                     logger.warning("编排复核失败，跳过验证: %s", exc)
         # RP1 (round34): 部分跳过时显式告知 —— 否则 conductor 看到"已收到
@@ -1825,6 +1896,40 @@ class ChatDispatcher:
             )
             await self._remove_worktree_best_effort(state, workspace_dir)
 
+    def _upstream_results_block(self, task_id: str) -> str:
+        """C1（2026-12-05）：直接依赖任务的已完成输出 → 下游 prompt 区块。
+
+        只收集计划 ``depends_on`` 直接依赖：done 任务给输出正文（单条截断
+        ``UPSTREAM_ITEM_MAX_CHARS``），失败任务给错误摘要；整体截断
+        ``UPSTREAM_TOTAL_MAX_CHARS``。无依赖/无可收集结果 → 空串，调用方
+        不加参数（旧 prompt 逐字不变）。
+        """
+        self._ensure_plan_loaded()
+        item = self._plan_by_id.get(task_id)
+        if not isinstance(item, dict):
+            return ""
+        deps = item.get("depends_on")
+        if not isinstance(deps, list) or not deps:
+            return ""
+        parts: List[str] = []
+        for dep in deps:
+            state = self._states.get(str(dep))
+            if state is None:
+                continue
+            if state.status == "done" and state.output:
+                parts.append(
+                    f"### {state.task_id}（{state.agent_id}）\n"
+                    f"{state.output[:UPSTREAM_ITEM_MAX_CHARS]}"
+                )
+            elif state.status == "failed":
+                err = (state.error or "unknown")[:200]
+                parts.append(
+                    f"### {state.task_id}（{state.agent_id}）[失败]\n{err}"
+                )
+        if not parts:
+            return ""
+        return "\n\n".join(parts)[:UPSTREAM_TOTAL_MAX_CHARS]
+
     async def _run_subagent_impl(
         self, state: ChatTaskState, workspace_dir: Optional[Path]
     ) -> str:
@@ -1847,9 +1952,14 @@ class ChatDispatcher:
         # 给子代理，减少重复侦察。账本不可用/无事实时保持原 prompt 不变。
         from backend.orchestration.fact_context import load_fact_context
 
-        _fact_context = load_fact_context(self.session_id)
+        _fact_context = load_fact_context(self.session_id, run_id=self.run_id)
         if _fact_context:
             parameters["fact_context"] = _fact_context
+        # C1（2026-12-05）：直接依赖任务的输出随任务包下发，建立真正的
+        # 信息流（此前 depends_on 只决定执行顺序）。
+        _upstream = self._upstream_results_block(state.task_id)
+        if _upstream:
+            parameters["upstream_results"] = _upstream
         self._apply_retry_inheritance(state, parameters)
         if state.followup_parent_id is not None:
             parameters["history"] = self._histories.get(state.followup_parent_id, [])

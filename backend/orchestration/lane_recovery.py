@@ -22,6 +22,7 @@ from typing import List, Optional
 
 from backend.data.database import get_database
 from backend.data.orch_run_repo import OrchRunRepository
+from backend.data.orch_task_repo import OrchTaskRepository
 from backend.orchestration.lane_registry import LaneRegistry
 from backend.orchestration.models import LaneStatus
 
@@ -86,6 +87,19 @@ def reconcile_orphaned_lanes(
         run_id = lane.run_id or _get_run_id_by_task_id(lane.task_id)
         if run_id:
             affected_run_ids.add(run_id)
+            # C3（2026-12-05）：同步任务行失败 —— interrupted run 的未完成
+            # 任务经 rerun-failed 续跑依赖任务状态可见。对账增强，fail-open。
+            try:
+                OrchTaskRepository().mark_failed(
+                    run_id, lane.task_id, "orphaned_after_restart"
+                )
+            except Exception as task_exc:  # noqa: BLE001 — 任务行对账不阻塞 run 对账
+                logger.debug(
+                    "孤儿任务行对账失败 run=%s task=%s: %s",
+                    run_id,
+                    lane.task_id,
+                    task_exc,
+                )
         logger.warning(
             "孤儿 lane 对账：lane_id=%s task_id=%s → failed (orphaned_after_restart)",
             lane.lane_id,

@@ -255,7 +255,13 @@ def rerun_failed(
         if (
             closure is not None
             and tid not in closure
-            and status in ("failed", "cancelled", "blocked", "pending")
+            and status in (
+                "failed",
+                "cancelled",
+                "blocked",
+                "running",
+                "pending",
+            )
         ):
             excluded_count += 1
             continue
@@ -283,7 +289,9 @@ def rerun_failed(
                 or "[已完成，结果未留存预览]"
             )
             done_count += 1
-        elif status in ("failed", "cancelled", "blocked"):
+        elif status in ("failed", "cancelled", "blocked", "running", "pending"):
+            # C3（2026-12-05）：running/pending 也计入可续跑集合 ——
+            # interrupted run 的未完成任务在崩溃后常停在 running/pending。
             failed_count += 1
         override.append(entry)
     if failed_count == 0:
