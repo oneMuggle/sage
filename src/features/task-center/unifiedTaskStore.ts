@@ -8,6 +8,8 @@ import { create } from 'zustand';
 
 import { listGoals } from '../../entities/autonomous-goals/goalApi';
 import type { Goal } from '../../entities/autonomous-goals/types';
+import { jobsApi, type JobSnapshot } from '../../shared/api/jobsApi';
+import { offPeakApi, type OffPeakTask } from '../../shared/api/offPeakApi';
 import { scheduledClient } from '../../shared/api/scheduledClient';
 import { todoClient } from '../../shared/api/todoClient';
 import type { ScheduledTask, Todo } from '../../shared/api/types';
@@ -18,6 +20,8 @@ interface UnifiedTaskState {
   goals: Goal[];
   todos: Todo[];
   scheduledTasks: ScheduledTask[];
+  offPeakTasks: OffPeakTask[];
+  jobs: JobSnapshot[];
   loading: boolean;
   error: string | null;
   lastFetchedAt: number | null;
@@ -25,6 +29,8 @@ interface UnifiedTaskState {
   refreshGoals: () => Promise<void>;
   refreshTodos: () => Promise<void>;
   refreshScheduled: () => Promise<void>;
+  refreshOffPeak: () => Promise<void>;
+  refreshJobs: () => Promise<void>;
 }
 
 function toMessage(err: unknown): string {
@@ -35,6 +41,8 @@ export const useUnifiedTaskStore = create<UnifiedTaskState>((set, get) => ({
   goals: [],
   todos: [],
   scheduledTasks: [],
+  offPeakTasks: [],
+  jobs: [],
   loading: false,
   error: null,
   lastFetchedAt: null,
@@ -44,11 +52,13 @@ export const useUnifiedTaskStore = create<UnifiedTaskState>((set, get) => ({
     if (get().loading) return;
     set({ loading: true, error: null });
 
-    // 三源互不阻断：任一失败只记 error，其余照常落库
-    const [goalsR, todosR, scheduledR] = await Promise.allSettled([
+    // 五源互不阻断：任一失败只记 error，其余照常落库
+    const [goalsR, todosR, scheduledR, offPeakR, jobsR] = await Promise.allSettled([
       listGoals(undefined, FULL_LIMIT, 0),
       todoClient.list({ limit: FULL_LIMIT, offset: 0, include_completed: true }),
       scheduledClient.list(),
+      offPeakApi.listAll({ limit: FULL_LIMIT }),
+      jobsApi.list(),
     ]);
 
     const errors: string[] = [];
@@ -63,10 +73,18 @@ export const useUnifiedTaskStore = create<UnifiedTaskState>((set, get) => ({
     const scheduledTasks = scheduledR.status === 'fulfilled' ? scheduledR.value : [];
     if (scheduledR.status === 'rejected') errors.push(toMessage(scheduledR.reason));
 
+    const offPeakTasks = offPeakR.status === 'fulfilled' ? offPeakR.value : [];
+    if (offPeakR.status === 'rejected') errors.push(toMessage(offPeakR.reason));
+
+    const jobs = jobsR.status === 'fulfilled' ? jobsR.value : [];
+    if (jobsR.status === 'rejected') errors.push(toMessage(jobsR.reason));
+
     set({
       goals,
       todos,
       scheduledTasks,
+      offPeakTasks,
+      jobs,
       loading: false,
       error: errors.length > 0 ? errors.join('; ') : null,
       lastFetchedAt: Date.now(),
@@ -103,6 +121,24 @@ export const useUnifiedTaskStore = create<UnifiedTaskState>((set, get) => ({
       set({ error: toMessage(err) });
     }
   },
+
+  async refreshOffPeak() {
+    try {
+      const tasks = await offPeakApi.listAll({ limit: FULL_LIMIT });
+      set({ offPeakTasks: tasks });
+    } catch (err) {
+      set({ error: toMessage(err) });
+    }
+  },
+
+  async refreshJobs() {
+    try {
+      const jobs = await jobsApi.list();
+      set({ jobs });
+    } catch (err) {
+      set({ error: toMessage(err) });
+    }
+  },
 }));
 
 /** 测试与 M6 归档用：重置到初始态。 */
@@ -111,6 +147,8 @@ export function resetUnifiedTaskStore(): void {
     goals: [],
     todos: [],
     scheduledTasks: [],
+    offPeakTasks: [],
+    jobs: [],
     loading: false,
     error: null,
     lastFetchedAt: null,

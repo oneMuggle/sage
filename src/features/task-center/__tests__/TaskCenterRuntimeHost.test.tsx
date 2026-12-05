@@ -26,6 +26,8 @@ function mockUnifiedRefreshers() {
     refreshGoals: vi.spyOn(state, 'refreshGoals').mockResolvedValue(undefined),
     refreshTodos: vi.spyOn(state, 'refreshTodos').mockResolvedValue(undefined),
     refreshScheduled: vi.spyOn(state, 'refreshScheduled').mockResolvedValue(undefined),
+    refreshOffPeak: vi.spyOn(state, 'refreshOffPeak').mockResolvedValue(undefined),
+    refreshJobs: vi.spyOn(state, 'refreshJobs').mockResolvedValue(undefined),
   };
 }
 
@@ -189,5 +191,22 @@ describe('TaskCenterRuntimeHost', () => {
       await vi.advanceTimersByTimeAsync(SLOW_SOURCE_POLL_MS);
       expect(refreshScheduled, `last_status=${lastStatus} 不应触发刷新`).not.toHaveBeenCalled();
     }
+  });
+
+  it('off_peak / jobs 轮询：存在活动条目时按 10s 刷新', async () => {
+    vi.mocked(listShells).mockResolvedValue([]);
+    const { refreshOffPeak, refreshJobs } = mockUnifiedRefreshers();
+    useUnifiedTaskStore.setState({
+      offPeakTasks: [{ task_id: 'o1', title: 'o', status: 'queued' } as never],
+      jobs: [{ job_id: 'j1', label: 'j', status: 'running' } as never],
+    });
+
+    render(<TaskCenterRuntimeHost />);
+    await vi.advanceTimersByTimeAsync(10_000 - 1);
+    expect(refreshOffPeak).not.toHaveBeenCalled();
+    expect(refreshJobs).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refreshOffPeak).toHaveBeenCalledTimes(1);
+    expect(refreshJobs).toHaveBeenCalledTimes(1);
   });
 });

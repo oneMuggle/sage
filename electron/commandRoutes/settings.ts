@@ -230,6 +230,34 @@ export const settingsRoutes: Record<string, CommandRoute> = {
       return `/api/v1/scheduled/occurrences${qs ? `?${qs}` : ''}`;
     },
   },
+  // Phase 1 batch 2d: task-center sources (JobRegistry + Off-Peak cross-session).
+  jobs_list: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams();
+      if (typeof a?.owner === 'string' && a.owner) params.set('owner', a.owner);
+      const qs = params.toString();
+      return `/api/v1/jobs${qs ? `?${qs}` : ''}`;
+    },
+  },
+  jobs_cancel: {
+    method: 'POST',
+    path: (a) => `/api/v1/jobs/${encodeURIComponent(String(a.id))}/cancel`,
+  },
+  off_peak_list_all: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams();
+      if (typeof a?.status === 'string' && a.status) params.set('status', a.status);
+      if (a?.limit !== undefined && a?.limit !== null) params.set('limit', String(a.limit));
+      const qs = params.toString();
+      return `/api/v1/off-peak/all${qs ? `?${qs}` : ''}`;
+    },
+  },
+  off_peak_cancel: {
+    method: 'POST',
+    path: (a) => `/api/v1/off-peak/${encodeURIComponent(String(a.id))}/cancel`,
+  },
   // 2026-11-05: 主进程通知轮询器排空后端内存队列（定时任务 + 待办提醒）。
   scheduled_pending_notifications: {
     method: 'GET',

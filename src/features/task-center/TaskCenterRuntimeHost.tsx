@@ -13,6 +13,7 @@ import { useUnifiedTaskStore } from './unifiedTaskStore';
 
 const SHELL_TASK_POLL_MS = 3_000;
 const GOAL_POLL_MS = 10_000;
+const OFF_PEAK_POLL_MS = 10_000;
 const SLOW_SOURCE_POLL_MS = 30_000;
 
 /** M4.2: canonical run 目录轮询 cadence —— 与 shell 轮询同频（实时性优先）。 */
@@ -71,6 +72,21 @@ export function TaskCenterRuntimeHost(): null {
       if (todos.some((t) => t.status === 'in_progress')) void refreshTodos();
       if (scheduledTasks.some((t) => t.last_status === 'running')) void refreshScheduled();
     }, SLOW_SOURCE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Phase 1 batch 2d: off-peak / jobs 10s 轮询，仅在存在活动条目时继续
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const { offPeakTasks, jobs, refreshOffPeak, refreshJobs } =
+        useUnifiedTaskStore.getState();
+      if (offPeakTasks.some((t) => t.status === 'queued' || t.status === 'running')) {
+        void refreshOffPeak();
+      }
+      if (jobs.some((j) => j.status === 'pending' || j.status === 'running')) {
+        void refreshJobs();
+      }
+    }, OFF_PEAK_POLL_MS);
     return () => window.clearInterval(timer);
   }, []);
 

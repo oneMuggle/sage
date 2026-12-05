@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from backend.services.job_registry import get_job_registry
 
@@ -25,3 +25,15 @@ def list_jobs(
     registry = get_job_registry()
     items = [snapshot.to_dict() for snapshot in registry.list_jobs(owner)]
     return {"jobs": items}
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> Dict[str, Any]:
+    """请求取消后台作业（任务中心动作）。
+
+    作业不存在或已终态返回 404；成功返回 ``{"cancelled": true}``。
+    """
+    registry = get_job_registry()
+    if not registry.cancel(job_id):
+        raise HTTPException(status_code=404, detail="job not found or already finished")
+    return {"cancelled": True}

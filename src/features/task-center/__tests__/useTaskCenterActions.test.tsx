@@ -19,12 +19,20 @@ vi.mock('../../../entities/orchestration/laneBoardStore', () => ({
 vi.mock('../../../shared/api/scheduledClient', () => ({
   scheduledClient: { runNow: vi.fn() },
 }));
+vi.mock('../../../shared/api/offPeakApi', () => ({
+  offPeakApi: { cancel: vi.fn() },
+}));
+vi.mock('../../../shared/api/jobsApi', () => ({
+  jobsApi: { cancel: vi.fn() },
+}));
 vi.mock('../../send-message/useChat', () => ({ cancelSessionStream: vi.fn() }));
 
 import { cancelGoal, pauseGoal, startGoal } from '../../../entities/autonomous-goals/goalApi';
 import { useEvolutionRunStore } from '../../../entities/evolution/evolutionRunStore';
 import { useOrchestrationFocusStore } from '../../../entities/orchestration/orchestrationFocusStore';
 import { invoke } from '../../../shared/api/desktopInvoke';
+import { jobsApi } from '../../../shared/api/jobsApi';
+import { offPeakApi } from '../../../shared/api/offPeakApi';
 import { scheduledClient } from '../../../shared/api/scheduledClient';
 import { cancelSessionStream } from '../../send-message/useChat';
 import { useTaskCenterStore } from '../taskCenterStore';
@@ -105,6 +113,40 @@ describe('useTaskCenterActions', () => {
     const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
     await act(() => result.current.cancel(entry({})));
     expect(cancelGoal).toHaveBeenCalledWith('g1');
+  });
+
+  it('off_peak cancel 调 offPeakApi.cancel', async () => {
+    vi.mocked(offPeakApi.cancel).mockResolvedValue(undefined as never);
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    await act(() =>
+      result.current.cancel(
+        entry({
+          id: 'off_peak:o1',
+          source: 'off_peak',
+          status: 'queued',
+          detailPath: null,
+          cancelRef: { source: 'off_peak', rawId: 'o1' },
+        }),
+      ),
+    );
+    expect(offPeakApi.cancel).toHaveBeenCalledWith('o1');
+  });
+
+  it('job cancel 调 jobsApi.cancel', async () => {
+    vi.mocked(jobsApi.cancel).mockResolvedValue(undefined as never);
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    await act(() =>
+      result.current.cancel(
+        entry({
+          id: 'job:j1',
+          source: 'job',
+          status: 'running',
+          detailPath: null,
+          cancelRef: { source: 'job', rawId: 'j1' },
+        }),
+      ),
+    );
+    expect(jobsApi.cancel).toHaveBeenCalledWith('j1');
   });
 
   it('goal pause / resume 调 pauseGoal / startGoal', async () => {

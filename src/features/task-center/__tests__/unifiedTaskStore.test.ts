@@ -9,8 +9,16 @@ vi.mock('../../../shared/api/todoClient', () => ({
 vi.mock('../../../shared/api/scheduledClient', () => ({
   scheduledClient: { list: vi.fn() },
 }));
+vi.mock('../../../shared/api/offPeakApi', () => ({
+  offPeakApi: { listAll: vi.fn() },
+}));
+vi.mock('../../../shared/api/jobsApi', () => ({
+  jobsApi: { list: vi.fn() },
+}));
 
 import { listGoals } from '../../../entities/autonomous-goals/goalApi';
+import { jobsApi } from '../../../shared/api/jobsApi';
+import { offPeakApi } from '../../../shared/api/offPeakApi';
 import { scheduledClient } from '../../../shared/api/scheduledClient';
 import { todoClient } from '../../../shared/api/todoClient';
 import { resetUnifiedTaskStore, useUnifiedTaskStore } from '../unifiedTaskStore';
@@ -18,14 +26,18 @@ import { resetUnifiedTaskStore, useUnifiedTaskStore } from '../unifiedTaskStore'
 const goal = { id: 'g1', name: 'g', status: 'pending' } as never;
 const todo = { id: 1, title: 't', status: 'pending' } as never;
 const task = { id: 's1', name: 's', last_status: 'never' } as never;
+const offPeak = { task_id: 'o1', title: 'o', status: 'queued' } as never;
+const job = { job_id: 'j1', label: 'j', status: 'running' } as never;
 
 describe('unifiedTaskStore', () => {
   beforeEach(() => {
     resetUnifiedTaskStore();
     vi.resetAllMocks();
+    vi.mocked(offPeakApi.listAll).mockResolvedValue([] as never);
+    vi.mocked(jobsApi.list).mockResolvedValue([] as never);
   });
 
-  it('refresh 同时拉三源并解包两种返回形状', async () => {
+  it('refresh 同时拉五源并解包两种返回形状', async () => {
     vi.mocked(listGoals).mockResolvedValue({
       items: [goal],
       total: 1,
@@ -39,6 +51,8 @@ describe('unifiedTaskStore', () => {
       offset: 0,
     } as never);
     vi.mocked(scheduledClient.list).mockResolvedValue([task] as never);
+    vi.mocked(offPeakApi.listAll).mockResolvedValue([offPeak] as never);
+    vi.mocked(jobsApi.list).mockResolvedValue([job] as never);
 
     await useUnifiedTaskStore.getState().refresh();
 
@@ -46,6 +60,8 @@ describe('unifiedTaskStore', () => {
     expect(s.goals).toEqual([goal]);
     expect(s.todos).toEqual([todo]);
     expect(s.scheduledTasks).toEqual([task]);
+    expect(s.offPeakTasks).toEqual([offPeak]);
+    expect(s.jobs).toEqual([job]);
     expect(s.loading).toBe(false);
     expect(s.error).toBeNull();
     expect(s.lastFetchedAt).toBeTypeOf('number');
@@ -69,9 +85,11 @@ describe('unifiedTaskStore', () => {
       offset: 0,
       include_completed: true,
     });
+    expect(offPeakApi.listAll).toHaveBeenCalledWith({ limit: 200 });
+    expect(jobsApi.list).toHaveBeenCalledWith();
   });
 
-  it('单源失败不阻断其余两源（部分失败语义）', async () => {
+  it('单源失败不阻断其余源（部分失败语义）', async () => {
     vi.mocked(listGoals).mockRejectedValue(new Error('goal down'));
     vi.mocked(todoClient.list).mockResolvedValue({
       items: [todo],

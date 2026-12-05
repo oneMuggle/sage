@@ -12,11 +12,14 @@ import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
 import { useOrchestrationFocusStore } from '../../entities/orchestration/orchestrationFocusStore';
 import { useRunDirectoryStore } from '../../entities/orchestration/runDirectoryStore';
 import { invoke } from '../../shared/api/desktopInvoke';
+import { jobsApi } from '../../shared/api/jobsApi';
+import { offPeakApi } from '../../shared/api/offPeakApi';
 import { scheduledClient } from '../../shared/api/scheduledClient';
 import { useRightPanelStore } from '../right-panel/rightPanelStore';
 
 import { useTaskCenterStore } from './taskCenterStore';
 import type { UnifiedTaskEntry } from './unifiedTaskModel';
+import { useUnifiedTaskStore } from './unifiedTaskStore';
 
 export interface TaskCenterActions {
   cancel: (entry: UnifiedTaskEntry) => Promise<void>;
@@ -61,6 +64,12 @@ export function useTaskCenterActions(): TaskCenterActions {
         } else if (source === 'evolution') {
           // 2026-11-26 P1: 进化任务协作式取消（任务在检查点响应）。
           await useEvolutionRunStore.getState().cancel(rawId);
+        } else if (source === 'off_peak') {
+          await offPeakApi.cancel(rawId);
+          void useUnifiedTaskStore.getState().refreshOffPeak();
+        } else if (source === 'job') {
+          await jobsApi.cancel(rawId);
+          void useUnifiedTaskStore.getState().refreshJobs();
         }
       } catch (err) {
         toast.error(toMessage(err));
