@@ -45,6 +45,8 @@ def _old_json_row(**overrides):
         "last_error": None,
         "run_count": 0,
         "max_runs": None,
+        "pending_occurrence_run_id": None,
+        "pending_occurrence_scheduled_at": None,
     }
     row.update(overrides)
     return row

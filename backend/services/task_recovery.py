@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Dict, Optional, Set
+from datetime import timedelta
+from typing import Any, Dict, Optional, Set
 
 from backend.data.database import get_database
 from backend.data.goal_repository import GoalRepository
 from backend.services.scheduler_repository import ScheduledTaskRepository
+from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +140,35 @@ def recover_interrupted_scheduled_tasks(
             interrupted,
         )
     return total
+
+
+def recover_interrupted_occurrences(
+    occurrence_repo: Optional[Any] = None,
+    cutoff_seconds: int = 900,
+) -> int:
+    """启动期把滞留 ``running`` 的槽位标记 ``unknown``（Phase 1）。
+
+    进程崩溃时 ``SchedulerService._fire`` 的 finally 未执行，occurrence 会
+    滞留在 running。槽位账本的 at-most-once 语义要求它们不再被重跑 ——
+    标记 unknown 后可被诊断，但 ``begin()`` 会拒绝再次认领。
+    """
+    from backend.data.scheduled_occurrence_repository import (
+        ScheduledOccurrenceRepository,
+    )
+
+    try:
+        repo = occurrence_repo or ScheduledOccurrenceRepository(get_database())
+        cutoff = (utc_now() - timedelta(seconds=cutoff_seconds)).isoformat()
+        count = repo.fail_stale_running(cutoff)
+    except Exception:  # noqa: BLE001 — 恢复失败不阻断启动
+        logger.exception("occurrence recovery failed (ignored)")
+        return 0
+    if count:
+        logger.warning(
+            "Occurrence recovery: marked %d stale running slot(s) as unknown",
+            count,
+        )
+    return count
 
 
 def recover_orphaned_ledger_runs() -> int:

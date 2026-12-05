@@ -45,6 +45,14 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from croniter import croniter
 
+from backend.data.scheduled_occurrence_repository import (
+    STATUS_COMPLETED,
+    STATUS_FAILED,
+    STATUS_MISSED,
+    STATUS_SKIPPED,
+    ScheduledOccurrenceRepository,
+    make_run_id,
+)
 from backend.domain.scheduler import (
     DEFAULT_MISFIRE_POLICY,
     MisfirePolicy,
@@ -166,6 +174,22 @@ class SchedulerService:
         self._scheduler = BackgroundScheduler(daemon=True, timezone=local_timezone())
         self._evolution_tasks: Dict[str, "BaseEvolutionTask"] = {}  # noqa: UP037
         self._repository = ScheduledTaskRepository(db) if db is not None else None
+        # Phase 1：槽位级 occurrence 账本（仅 SQLite 模式）。JSON/单测模式为
+        # None，行为退化为 Phase 0（任务级认领）。构造后顺手清理 30 天前记录。
+        self._occurrence_repository = (
+            ScheduledOccurrenceRepository(db) if db is not None else None
+        )
+        if self._occurrence_repository is not None:
+            try:
+                from datetime import timedelta
+
+                from backend.utils.timezones import utc_now
+
+                self._occurrence_repository.prune(
+                    (utc_now() - timedelta(days=30)).isoformat()
+                )
+            except Exception:  # noqa: BLE001 — 清理失败不得阻断启动
+                logger.debug("occurrence prune failed", exc_info=True)
         # 注入的任务执行器（由 main.py lifespan 装配后调用 ``set_executor``
         # 填入）。为 ``None`` 时 ``_fire`` 降级到 ``deliver`` 行为，保证启动
         # 顺序不影响基础功能。
@@ -695,10 +719,23 @@ class SchedulerService:
             current = self._tasks.get(task.id)
             if current is None or not current.enabled or current.schedule != task.schedule:
                 return
+        now_ms = int(time.time() * 1000)
+        # Phase 1：确定槽位归属。失败退避重试沿用持久化的 pending 槽位；
+        # 普通触发用 next_run（计划发生时刻）作 scheduled_at，使 run_id 稳定。
+        if (
+            current.pending_occurrence_run_id is not None
+            and current.pending_occurrence_scheduled_at is not None
+        ):
+            occurrence_run_id = current.pending_occurrence_run_id
+            scheduled_at = current.pending_occurrence_scheduled_at
+        else:
+            scheduled_at = (
+                current.next_run if current.next_run is not None else now_ms
+            )
+            occurrence_run_id = make_run_id(current.id, scheduled_at)
         # TEC M4.2：misfire 检查（仅 APScheduler 触发的 scheduled  firing）。
         # run_now() 手动触发不受 misfire 策略约束。
         if current.next_run is not None:
-            now_ms = int(time.time() * 1000)
             overdue_ms = now_ms - current.next_run
             policy = self._misfire_policy
             if overdue_ms > policy.grace_ms:
@@ -708,7 +745,13 @@ class SchedulerService:
                         current.id, overdue_ms, policy.grace_ms,
                     )
                     self._record_misfire(current, overdue_ms, "skip")
-                    self._record_run(current, error="misfire: grace period exceeded (skip)")
+                    self._record_missed_slot(
+                        current,
+                        "skip",
+                        overdue_ms,
+                        occurrence_run_id,
+                        scheduled_at,
+                    )
                     return
                 if policy.on_miss == "expire":
                     logger.warning(
@@ -716,6 +759,13 @@ class SchedulerService:
                         current.id, overdue_ms, policy.grace_ms,
                     )
                     self._record_misfire(current, overdue_ms, "expire")
+                    self._record_terminal_occurrence(
+                        current,
+                        occurrence_run_id,
+                        scheduled_at,
+                        STATUS_MISSED,
+                        f"misfire: grace period exceeded (expire, overdue {overdue_ms}ms)",
+                    )
                     self._expire_task(current)
                     return
                 # "run_late" — 仍然执行，但标记迟到
@@ -726,7 +776,11 @@ class SchedulerService:
                 # MEDIUM-2 修正：run_late 也是用户诊断 "为什么我的任务晚了" 的关键事件
                 self._record_misfire(current, overdue_ms, "run_late")
         try:
-            self._fire(current)
+            self._fire(
+                current,
+                occurrence_run_id=occurrence_run_id,
+                scheduled_at=scheduled_at,
+            )
         except ValidationError:
             logger.info("task %s already running; skip overlapping automatic callback", task.id)
 
@@ -759,6 +813,93 @@ class SchedulerService:
         except Exception:  # noqa: BLE001 — 诊断记录失败不得阻断任务
             logger.debug("claim failure log append failed", exc_info=True)
 
+    def _record_terminal_occurrence(
+        self,
+        task: ScheduledTask,
+        run_id: str,
+        scheduled_at: int,
+        status: str,
+        error: Optional[str],
+    ) -> None:
+        """把未执行/中断的槽位直接落终态（skipped / missed / unknown）。"""
+        if self._occurrence_repository is None:
+            return
+        try:
+            self._occurrence_repository.record_terminal(
+                task.id,
+                scheduled_at,
+                run_id,
+                status,
+                error=error,
+            )
+        except Exception:  # noqa: BLE001 — 账本故障不得阻断调度
+            logger.exception("task %s: occurrence terminal write failed", task.id)
+
+    def _clear_pending_occurrence(self, task_id: str) -> None:
+        """槽位已终态：清 pending 并恢复常规 cron 调度。"""
+        updated: Optional[ScheduledTask] = None
+        with self._lock:
+            current = self._tasks.get(task_id)
+            if current is None or current.pending_occurrence_run_id is None:
+                return
+            updated = replace(
+                current,
+                next_run=self._next_run_for(current.schedule, current.enabled),
+                pending_occurrence_run_id=None,
+                pending_occurrence_scheduled_at=None,
+            )
+            self._tasks[task_id] = updated
+            self._persist(updated)
+        if updated is not None and updated.enabled:
+            self._schedule_job(updated)
+
+    def _record_missed_slot(
+        self,
+        task: ScheduledTask,
+        action: str,
+        overdue_ms: int,
+        run_id: str,
+        scheduled_at: int,
+    ) -> None:
+        """misfire skip：落 ``skipped`` 账并推进到下一个 cron 点。
+
+        与失败不同：错过槽位不计入连续失败、不触发退避重试（hermes
+        "错过不补"语义）；用户可在 occurrences 端点回看缺口。
+        """
+        self._record_terminal_occurrence(
+            task,
+            run_id,
+            scheduled_at,
+            STATUS_SKIPPED,
+            f"misfire: grace period exceeded ({action}, overdue {overdue_ms}ms)",
+        )
+        updated: Optional[ScheduledTask] = None
+        with self._lock:
+            current = self._tasks.get(task.id)
+            if current is None:
+                return
+            now = int(time.time() * 1000)
+            keep_enabled = current.enabled and current.type == "recurring"
+            updated = replace(
+                current,
+                enabled=keep_enabled,
+                last_attempt=now,
+                last_status="missed",
+                last_error=f"misfire: grace period exceeded ({action})",
+                next_run=self._next_run_for(current.schedule, keep_enabled),
+                pending_occurrence_run_id=None,
+                pending_occurrence_scheduled_at=None,
+            )
+            self._tasks[task.id] = updated
+            self._persist(updated)
+        self._consecutive_failures.pop(task.id, None)
+        if updated is not None and updated.enabled:
+            self._schedule_job(updated)
+        logger.info(
+            "task %s: missed slot recorded and advanced (action=%s)",
+            task.id, action,
+        )
+
     def _expire_task(self, task: ScheduledTask) -> None:
         """禁用任务并标记为 expired（misfire "expire" 策略）。"""
         with self._lock:
@@ -773,6 +914,8 @@ class SchedulerService:
                 last_status="expired",
                 last_error="misfire: grace period exceeded (expired)",
                 next_run=None,
+                pending_occurrence_run_id=None,
+                pending_occurrence_scheduled_at=None,
             )
             with suppress(JobLookupError):
                 self._scheduler.remove_job(current.id)
@@ -780,7 +923,12 @@ class SchedulerService:
         self._consecutive_failures.pop(task.id, None)
         logger.info("task %s expired due to misfire policy", task.id)
 
-    def _fire(self, task: ScheduledTask) -> None:
+    def _fire(
+        self,
+        task: ScheduledTask,
+        occurrence_run_id: Optional[str] = None,
+        scheduled_at: Optional[int] = None,
+    ) -> None:
         """Record delivery success separately from failures; never blindly retry."""
         with self._lock:
             if task.id in self._running:
@@ -793,6 +941,44 @@ class SchedulerService:
                 self._running.discard(task.id)
             self._record_claim_failure(task.id)
             raise ValidationError("task is already running")
+        # ── Phase 1：槽位级认领（at-most-once）──────────────────────────
+        # begin() 返回 None 表示该槽位已完成/跳过/未知或正被其它执行者持有：
+        # 放弃本次触发，不写 last_status、不发通知。数据库故障时 fail-open
+        # （继续执行，但不写槽位账本）。
+        occurrence_active = False
+        is_scheduled_fire = occurrence_run_id is not None
+        if self._occurrence_repository is not None:
+            if occurrence_run_id is None:
+                scheduled_at = int(time.time() * 1000)
+                occurrence_run_id = f"{task.id}:manual:{scheduled_at}"
+            elif scheduled_at is None:
+                scheduled_at = int(time.time() * 1000)
+            try:
+                occurrence = self._occurrence_repository.begin(
+                    task.id, scheduled_at, run_id=occurrence_run_id
+                )
+            except Exception:  # noqa: BLE001 — 账本故障 fail-open
+                logger.exception(
+                    "task %s: occurrence claim failed (continuing without ledger)",
+                    task.id,
+                )
+                occurrence_run_id = None
+                scheduled_at = None
+            else:
+                if occurrence is None:
+                    with self._lock:
+                        self._running.discard(task.id)
+                    self._release_claim(task.id)
+                    logger.info(
+                        "task %s: slot %s already handled; skipping duplicate fire",
+                        task.id, occurrence_run_id,
+                    )
+                    if is_scheduled_fire:
+                        # 该槽位已终态（completed/skipped/missed/unknown）：
+                        # 清掉持久化的 pending 槽位并恢复常规 cron 节奏。
+                        self._clear_pending_occurrence(task.id)
+                    return
+                occurrence_active = True
         # ── B2 advance-before-execute（前端已支持 last_status='running' 渲染）──
         try:
             if self._repository is not None:
@@ -847,8 +1033,25 @@ class SchedulerService:
                 self._record_run(
                     task, error,
                     message_id=outcome_message_id, duration_ms=outcome_duration_ms,
+                    occurrence_run_id=(
+                        occurrence_run_id if occurrence_active else None
+                    ),
+                    occurrence_scheduled_at=(
+                        scheduled_at if occurrence_active else None
+                    ),
                 )
             finally:
+                if occurrence_active and occurrence_run_id is not None:
+                    try:
+                        self._occurrence_repository.finish(
+                            occurrence_run_id,
+                            status=STATUS_FAILED if error else STATUS_COMPLETED,
+                            error=error,
+                        )
+                    except Exception:  # noqa: BLE001 — 收尾失败留待诊断
+                        logger.exception(
+                            "task %s: occurrence finish failed", task.id
+                        )
                 # ── B2 ledger finish ──
                 from backend.services.scheduler_ledger_bridge import bridge_finish_run
 
@@ -906,6 +1109,22 @@ class SchedulerService:
         except Exception:  # noqa: BLE001 — 通知写入失败不得阻断定时任务
             logger.exception("task %s: outbox push failed", task.id)
 
+    def list_occurrences(
+        self,
+        task_id: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """只读槽位账本查询（诊断 / API）。"""
+        if self._occurrence_repository is None:
+            return []
+        try:
+            return self._occurrence_repository.list_recent(
+                task_id=task_id, limit=limit
+            )
+        except Exception:  # noqa: BLE001 — 查询失败返回空列表
+            logger.exception("list_occurrences failed")
+            return []
+
     def get_doctor_snapshot(self) -> Dict[str, Any]:
         """只读诊断快照（TEC v2 G7），供 ``GET /scheduled/doctor`` 回答"为什么没跑"。
 
@@ -954,6 +1173,18 @@ class SchedulerService:
                 })
         next_fires.sort(key=lambda x: x["next_run"])
 
+        # Phase 1：槽位账本诊断（最近 20 条 + 状态计数）。
+        recent_occurrences: List[Dict[str, Any]] = []
+        occurrence_status_counts: Dict[str, int] = {}
+        if self._occurrence_repository is not None:
+            try:
+                recent_occurrences = self._occurrence_repository.list_recent(limit=20)
+                occurrence_status_counts = (
+                    self._occurrence_repository.counts_by_status()
+                )
+            except Exception:  # noqa: BLE001 — 诊断失败不影响快照
+                logger.debug("occurrence snapshot failed", exc_info=True)
+
         return {
             "scheduler_started": self.is_running(),
             "executor_injected": self._executor is not None,
@@ -967,6 +1198,9 @@ class SchedulerService:
             # B2 T7：连续失败计数 + 当前运行中任务
             "consecutive_failures_snapshot": consecutive_failures_snapshot,
             "currently_running": currently_running,
+            # Phase 1：occurrence 账本
+            "recent_occurrences": recent_occurrences,
+            "occurrence_status_counts": occurrence_status_counts,
         }
 
     def _record_run(
@@ -976,6 +1210,8 @@ class SchedulerService:
         *,
         message_id: Optional[str] = None,
         duration_ms: Optional[int] = None,
+        occurrence_run_id: Optional[str] = None,
+        occurrence_scheduled_at: Optional[int] = None,
     ) -> None:
         with self._lock:
             if task.id not in self._tasks:
@@ -1023,6 +1259,13 @@ class SchedulerService:
                     run_count=new_run_count,
                     last_result_message_id=message_id,
                     last_duration_ms=duration_ms,
+                    # 退避重试沿用原槽位；禁用/一次性失败则清空。
+                    pending_occurrence_run_id=(
+                        occurrence_run_id if enabled else None
+                    ),
+                    pending_occurrence_scheduled_at=(
+                        occurrence_scheduled_at if enabled else None
+                    ),
                 )
                 self._tasks[task.id] = updated
                 if enabled and current.type == "recurring" and next_run is not None:
@@ -1050,6 +1293,8 @@ class SchedulerService:
                     run_count=new_run_count,
                     last_result_message_id=message_id,
                     last_duration_ms=duration_ms,
+                    pending_occurrence_run_id=None,
+                    pending_occurrence_scheduled_at=None,
                 )
                 if current.type == "once" or budget_reached:
                     with suppress(JobLookupError):
