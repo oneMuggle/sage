@@ -8,6 +8,7 @@
 import { memo, useEffect, useState } from 'react';
 
 import { peerReviewApi } from '../../../shared/api/peerReviewApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
@@ -75,7 +76,26 @@ export const ReviewStage = memo(function ReviewStage() {
     setRunning(true);
     setRunError(null);
     try {
-      setPeerReviewReport(await peerReviewApi.run(activeProjectId, draft));
+      const next = await peerReviewApi.run(activeProjectId, draft);
+      setPeerReviewReport(next);
+      // 产物链：审稿报告摘要登记（报告本身不落盘，metadata 为快照）。
+      const findings = next.reviewer_reports.reduce(
+        (count, reviewer) => count + reviewer.findings.length,
+        0,
+      );
+      void researchPipelineApi
+        .recordArtifact(activeProjectId, {
+          stage: 'review',
+          kind: 'review_report',
+          metadata: {
+            decision: next.decision,
+            findings,
+            roadmap: next.roadmap.length,
+          },
+        })
+        .catch(() => {
+          /* 产物记录失败不影响主流程 */
+        });
     } catch (err) {
       setRunError(err instanceof Error ? err.message : '运行审稿失败');
     } finally {

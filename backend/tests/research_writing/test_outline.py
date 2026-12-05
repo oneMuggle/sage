@@ -217,3 +217,26 @@ def test_parse_section_plan_source_keys_not_list():
         _parse_section_plan(
             {"id": "intro", "title": "T", "summary": "S", "source_keys": "bad"}, 0
         )
+
+
+def test_outline_prompt_includes_claims():
+    from backend.research_writing.prompts import build_outline_generation_messages
+
+    messages = build_outline_generation_messages(
+        _make_brief(),
+        _make_template(),
+        [_make_paper("p1")],
+        claims=[
+            {"text": "幻觉率随温度上升", "verdict": "supported"},
+            {"text": "x" * 200, "verdict": "flagged"},
+        ],
+    )
+    user = messages[1]["content"]
+    assert "已核验 claims" in user
+    assert "[supported] 幻觉率随温度上升" in user
+    assert "…" in user  # 超长 claim 被截断
+
+    no_claims = build_outline_generation_messages(
+        _make_brief(), _make_template(), [_make_paper("p1")]
+    )
+    assert "已核验 claims" not in no_claims[1]["content"]

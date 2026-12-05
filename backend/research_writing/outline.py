@@ -66,6 +66,7 @@ class OutlineArchitect:
         template: PaperTemplate,
         papers,
         outline_hint: Optional[Dict[str, Any]] = None,
+        claims=None,
     ) -> WritingOutline:
         """调用 LLM 生成大纲，并强校验 source_keys。"""
         messages = build_outline_generation_messages(
@@ -73,6 +74,7 @@ class OutlineArchitect:
             template,
             papers,
             outline_hint=outline_hint,
+            claims=claims,
         )
         response = await self.llm.chat(messages=messages)
         try:

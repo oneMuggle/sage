@@ -88,3 +88,43 @@ def test_error_hierarchy_status_codes():
 def test_input_error_is_exception():
     assert issubclass(InputError, Exception)
     assert issubclass(InvalidInputError, InputError)
+
+
+def test_load_passport_includes_claims(tmp_path):
+    """护照中的 claims.jsonl 随 PassportBundle 一起装载（供大纲提示词消费）。"""
+    import json
+
+    from backend.literature.passport import export_passport
+    from backend.literature.run_store import create_run
+    from backend.research_writing.inputs import load_passport
+
+    workspace = tmp_path
+    run_root = workspace / ".sage" / "literature_runs"
+    run_root.mkdir(parents=True)
+    run = create_run(
+        run_root, topic="LLM 幻觉检测", site_id="test-site", run_id="run-1"
+    )
+    (run.run_dir / "papers.jsonl").write_text(
+        json.dumps({"paper_key": "p1", "title": "Paper", "authors": []}) + "\n",
+        encoding="utf-8",
+    )
+    (run.run_dir / "claims.jsonl").write_text(
+        json.dumps(
+            {
+                "claim_id": "c1",
+                "section": "intro",
+                "text": "幻觉率随温度上升",
+                "citation_keys": ["p1"],
+                "verdict": "supported",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    manifest = export_passport(run, make_zip=False)
+
+    bundle = load_passport(manifest["paths"]["dir"], str(workspace))
+    assert len(bundle.papers) == 1
+    assert len(bundle.claims) == 1
+    assert bundle.claims[0]["verdict"] == "supported"
+    assert bundle.claims[0]["text"] == "幻觉率随温度上升"
