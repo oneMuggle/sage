@@ -26,6 +26,8 @@ _COLUMNS = (
     "last_error", "run_count", "max_runs",
     # M2 新增（参见方案 docs/plans/2026-11-06_scheduled-task-auto-execute.md §3.4）
     "mode", "last_result_message_id", "last_duration_ms",
+    # Phase 1 槽位账本：失败退避重试跨重启归属原 occurrence。
+    "pending_occurrence_run_id", "pending_occurrence_scheduled_at",
 )
 
 # ``schedule`` is stored as JSON text; every other column maps 1:1.

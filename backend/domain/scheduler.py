@@ -40,6 +40,9 @@ class ScheduledTask:
     mode: Literal["execute", "deliver"] = "deliver"
     last_result_message_id: Optional[str] = None
     last_duration_ms: Optional[int] = None
+    #: 失败退避重试跨重启归属的槽位（Phase 1 occurrence ledger）。
+    pending_occurrence_run_id: Optional[str] = None
+    pending_occurrence_scheduled_at: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -65,6 +68,12 @@ class ScheduledTask:
             mode=raw.get("mode", "deliver"),  # type: ignore[arg-type]
             last_result_message_id=raw.get("last_result_message_id"),
             last_duration_ms=int(raw["last_duration_ms"]) if raw.get("last_duration_ms") is not None else None,
+            pending_occurrence_run_id=raw.get("pending_occurrence_run_id"),
+            pending_occurrence_scheduled_at=(
+                int(raw["pending_occurrence_scheduled_at"])
+                if raw.get("pending_occurrence_scheduled_at") is not None
+                else None
+            ),
         )
 
 
