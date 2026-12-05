@@ -308,6 +308,14 @@ class SubagentRunner:
                 f"{retry_hint.get('last_error')}\n"
                 "请调整方法，避免重蹈覆辙。\n\n" + user_content
             )
+        # M12 (2026-12-04): 事实账本回读 —— 规划期已确认的事实随任务包下发，
+        # 子代理可直接作为依据，避免重复侦察。缺省键时 prompt 与旧版逐字一致。
+        fact_context = task.parameters.get("fact_context")
+        if isinstance(fact_context, str) and fact_context.strip():
+            user_content = (
+                "【事实账本 · 规划期已确认（可作为事实依据）】\n"
+                f"{fact_context.strip()}\n\n" + user_content
+            )
 
         agent_cls = load_attr(_AGENT_MODULE, "SageAgent", globals())
         child_kwargs: Dict[str, Any] = {"agent_id": agent_id, "policy": policy}

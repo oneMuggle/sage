@@ -918,6 +918,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 前端经普通消息衔接执行。
             if data.plan_mode:
                 system_content += _PLAN_MODE_DIRECTIVE
+                # M12 (2026-12-04): 计划模式同样消费事实账本 —— 已确认事实
+                # 免重复调研；load_fact_context 自身 fail-open。
+                from backend.orchestration.fact_context import load_fact_context
+
+                _fact_block = load_fact_context(data.session_id)
+                if _fact_block:
+                    system_content += (
+                        "\n\n## 事实账本（此前规划期已确认，供调研参考）\n"
+                        + _fact_block
+                    )
 
             # ===== Multi-Agent Orchestration (spec 2026-08-11) =====
             # tool-toggle 门: 语义判定（独立轻量 LLM 二分类）决定 mode。
@@ -1059,6 +1069,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 # 需要原文那份）。
                                 _scout_detail = preflight_context.pop(
                                     "scout_facts_detail", None
+                                )
+                                # M12 (2026-12-04): 事实账本回读 —— 把同会话
+                                # 已入账的 active/contested 事实注入拆解上下文。
+                                # load_fact_context 自身 fail-open（返回空串）。
+                                from backend.orchestration.fact_context import (
+                                    load_fact_context,
+                                )
+
+                                preflight_context["fact_context"] = load_fact_context(
+                                    data.session_id
                                 )
                                 if isinstance(_scout_detail, dict):
                                     scout_facts_client_meta_json = (

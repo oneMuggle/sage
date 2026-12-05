@@ -317,3 +317,46 @@ main 合并后 cherry-pick 到 `release/win7`，适配点：
 | 事实误判 | 拆不出不入账，只计 `unparsed`；矛盾标 `contested` 不自动取代 |
 | SSE 连接泄漏 | 客户端断连时 `finally` 取消订阅任务 |
 | 依赖审计 | 零新增 pip / npm 依赖（手写最小校验器，不引入 `jsonschema`） |
+
+## 16. M12–M15 编排闭环增强（2026-12-04）
+
+> 对照 `/home/fz/project/agent` 八个参考项目（hermes-agent / OpenClaw / OpenCode / deepseek-harness / ZCode / claw-code / minimax-code / pi）的差距分析后落地的四项闭环补强。
+
+### 16.1 M12 事实账本回读
+
+`backend/orchestration/fact_context.py`：按会话 scope 读取 active + contested 事实（`FactLedgerRepository.list_facts`），格式化为「事实账本」区块。接入点：
+
+- `planner.py::_build_decomposition_prompt` 消费 context 键 `fact_context`（与 `scout_facts` 并列）；
+- `legacy_routes.py` preflight 后注入 `fact_context`，plan_mode 系统提示追加同区块；
+- `chat_dispatcher.py::_run_subagent_impl` 写入 `parameters["fact_context"]`，`subagent_runner.py` 将其前置到子代理 user prompt。
+
+全部 fail-open：账本不可用 → 空串，prompt 与旧版逐字一致。
+
+### 16.2 M13 计划演进事件
+
+`ChatDispatcher._publish_plan_updated`：`update_pending_task` / `add_task_to_plan` / `cancel_pending_task` 成功后递增 `plan_revision`，发：
+
+- chat 事件 `plan_updated`（`{revision, plan_change, plan}`）——前端 `orchestrationEvents.ts` 整盘替换任务板计划、标记 adjusted、丢弃 revision 倒退事件；
+- canonical `run.plan.updated`（EventHub，entity.task_id，payload 同源）——供编排页/回放消费。
+
+`plan_revision` 随 `orch_runs.plan_json.revision` 持久化，resume 后继续递增。载荷键用 `plan_change`（`change` 已被 `workspace_changed` 占用）。
+
+### 16.3 M14 结构化失败恢复
+
+`backend/orchestration/failure_recovery.py::classify_failure(error)` → `{failure_class, recovery_actions[{action,label}]}`，规则：timeout / permission / budget / blocked_by_failed / context_overflow / acceptance / unknown。
+
+`task_status(failed)` 与 canonical `task.failed` 载荷均携带；`RunSummaryPanel` 在失败任务下渲染 chips，`retry` / `retry_upstream` 复用既有 rerun-failed 通路，其余为信息性标签。
+
+### 16.4 M15 聊天子任务执行账本
+
+`TaskKind.CHAT_SUBTASK` + `backend/orchestration/subtask_ledger.py`：`_run_subagent_impl` 每次执行 begin 一条 `task_run_ledger` 记录（name `chat:<run>:<task>`），finally 按完成/失败/取消三态收口，携带秒数与 per-task token（`UsageTracker.task_usage_since`）。与 B2/B3 的 scheduler/off-peak/evolution/GOAL 路径共同构成统一执行审计；崩溃恢复沿用 `task_recovery.fail_all_running`。
+
+### 16.5 验证
+
+- 后端：`test_fact_context` / `test_planner_fact_context` / `test_subagent_runner_fact_context` / `test_chat_dispatcher_plan_events` / `test_failure_recovery` / `test_subtask_ledger` + `test_chat_dispatcher*` 套件 110 passed；
+- 前端：typecheck 通过；`orchestrationEvents*.test.ts` / `RunSummaryPanel*.test.tsx` 51 passed；ESLint 改动文件 0 error；架构棘轮全绿；
+- 基线更新：`chat_dispatcher.py` 2893、`legacy_routes.py` 3332、`chatStreamStore.ts` 1033、`chatAndEventTypes.ts` 1129。
+
+### 16.6 win7 同步注意
+
+新模块只用 `typing.Optional/List/Dict/Tuple/Sequence`，无 PEP 585 注解、无 `X | Y`；`subtask_ledger` 通过 `backend.services.task_core` 延迟导入，避免循环依赖。cherry-pick 后需按 win7 实值更新 `architecture-baseline.json`。
