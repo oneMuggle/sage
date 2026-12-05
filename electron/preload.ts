@@ -735,10 +735,11 @@ const electronAPI = {
     }>;
   },
 
-  /** 2026-11-05: 通知偏好读取（总开关 + 后台任务通知 + Webhook）。 */
+  /** 2026-11-05: 通知偏好读取（总开关 + 后台任务通知 + 闲时任务通知 + Webhook）。 */
   getNotificationPrefs(): Promise<{
     enabled: boolean;
     backgroundTasks: boolean;
+    offPeakTasks: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;
@@ -746,6 +747,7 @@ const electronAPI = {
     return ipcRenderer.invoke('sage:notification-prefs:get') as Promise<{
       enabled: boolean;
       backgroundTasks: boolean;
+      offPeakTasks: boolean;
       webhookUrl: string;
       slackWebhookUrl: string;
       webhookSecret: string;
@@ -756,6 +758,7 @@ const electronAPI = {
   setNotificationPrefs(prefs: {
     enabled: boolean;
     backgroundTasks: boolean;
+    offPeakTasks?: boolean;
     webhookUrl?: string;
     slackWebhookUrl?: string;
     webhookSecret?: string;
@@ -763,6 +766,7 @@ const electronAPI = {
     ok: boolean;
     enabled: boolean;
     backgroundTasks: boolean;
+    offPeakTasks: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;
@@ -771,6 +775,7 @@ const electronAPI = {
       ok: boolean;
       enabled: boolean;
       backgroundTasks: boolean;
+      offPeakTasks: boolean;
       webhookUrl: string;
       slackWebhookUrl: string;
       webhookSecret: string;

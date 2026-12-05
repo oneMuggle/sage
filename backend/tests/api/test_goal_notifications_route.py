@@ -62,6 +62,22 @@ def test_pending_notifications_returns_goal_outbox_items():
     assert items[0]["outbox_id"]
 
 
+def test_pending_notifications_splits_off_peak_tasks():
+    """Phase 1: off_peak_task 通知独立成桶，不再混入 background_tasks。"""
+    notification_outbox.push_off_peak_notification(
+        task_id="op-route-1", title="路线闲时任务", error=None
+    )
+
+    client = TestClient(app)
+    resp = client.get("/api/v1/scheduled/notifications/pending")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert any(it["task_id"] == "op-route-1" for it in body["off_peak_tasks"])
+    assert all(
+        it.get("kind") != "off_peak_task" for it in body["background_tasks"]
+    )
+
+
 def test_ack_marks_goal_notification_delivered():
     """拉取不消费：未回执时重复返回；回执后不再出现。"""
     notification_outbox.push_goal_notification(

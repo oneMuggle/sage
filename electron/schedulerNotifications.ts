@@ -38,6 +38,8 @@ export interface PendingNotificationsPayload {
   background_tasks?: PendingNotificationItem[];
   /** 2026-11-09: 闲时目标终态通知（独立队列，不混入 background_tasks） */
   goal_notifications?: PendingNotificationItem[];
+  /** Phase 1: 闲时任务终态通知（off_peak_task，独立开关） */
+  off_peak_tasks?: PendingNotificationItem[];
   /** 2026-11-14 M1: 项目健康告警（逾期 / 阻塞） */
   project_health?: PendingNotificationItem[];
   /** 2026-11-23 M4.3a: 编排 run 终态 / 等待审批通知 */
@@ -49,6 +51,11 @@ export interface SchedulerNotificationPollerDeps {
   isEnabled: () => boolean;
   /** 2026-11-23 M4.3a: 收整条 item（深链锚点随行），不再只收 title/body。 */
   notify: (item: PendingNotificationItem) => void;
+  /**
+   * Phase 1: 逐项通知门控。返回 false 的条目只回执、不展示/不外发。
+   * 用于按 kind 应用独立开关（off_peak_task）。
+   */
+  shouldNotify?: (item: PendingNotificationItem) => boolean;
   /** 2026-11-06 Phase 3: 每条通知额外投递（Webhook / Slack），可选。 */
   deliver?: (item: PendingNotificationItem) => void;
   /**
@@ -62,7 +69,7 @@ export interface SchedulerNotificationPollerDeps {
 
 export const SCHEDULER_NOTIFICATION_POLL_MS = 4_000;
 
-/** 合并六路队列并丢弃没有标题的条目。 */
+/** 合并七路队列并丢弃没有标题的条目。 */
 export function collectNotificationItems(
   payload: PendingNotificationsPayload | null | undefined,
 ): PendingNotificationItem[] {
@@ -71,6 +78,7 @@ export function collectNotificationItems(
     ...(payload?.todo_reminders ?? []),
     ...(payload?.background_tasks ?? []),
     ...(payload?.goal_notifications ?? []),
+    ...(payload?.off_peak_tasks ?? []),
     ...(payload?.project_health ?? []),
     ...(payload?.orch_runs ?? []),
   ];
@@ -94,6 +102,7 @@ export function collectOutboxIds(
     payload.todo_reminders,
     payload.background_tasks,
     payload.goal_notifications,
+    payload.off_peak_tasks,
     payload.project_health,
     payload.orch_runs,
   ];
@@ -129,6 +138,8 @@ export function startSchedulerNotificationPoller(
       const payload = await deps.fetchPending();
       const items = collectNotificationItems(payload);
       for (const item of items) {
+        // Phase 1: 按 kind 门控（off_peak_task 独立开关）；被跳过也照常回执。
+        if (deps.shouldNotify && !deps.shouldNotify(item)) continue;
         deps.notify(item);
         // fire-and-forget 外发；deliver 内部自行隔离异常
         deps.deliver?.(item);

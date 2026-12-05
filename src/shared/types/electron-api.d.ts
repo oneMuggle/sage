@@ -928,10 +928,11 @@ export interface ElectronAPI {
   /** E-2 (round5 批次 E): 关闭即隐藏到托盘偏好读写 */
   getCloseToTray?: () => Promise<{ enabled: boolean }>;
   setCloseToTray?: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
-  /** 2026-11-05: 通知偏好（总开关 + 后台任务通知 + Webhook） */
+  /** 2026-11-05: 通知偏好（总开关 + 后台任务通知 + 闲时任务通知 + Webhook） */
   getNotificationPrefs?: () => Promise<{
     enabled: boolean;
     backgroundTasks: boolean;
+    offPeakTasks: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;
@@ -939,6 +940,7 @@ export interface ElectronAPI {
   setNotificationPrefs?: (prefs: {
     enabled: boolean;
     backgroundTasks: boolean;
+    offPeakTasks?: boolean;
     webhookUrl?: string;
     slackWebhookUrl?: string;
     webhookSecret?: string;
@@ -946,6 +948,7 @@ export interface ElectronAPI {
     ok: boolean;
     enabled: boolean;
     backgroundTasks: boolean;
+    offPeakTasks: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;

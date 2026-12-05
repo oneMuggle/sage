@@ -9,16 +9,17 @@ import {
 } from '../schedulerNotifications';
 
 describe('collectNotificationItems', () => {
-  it('合并定时任务、待办提醒、后台任务、闲时目标、项目健康与编排六路队列', () => {
+  it('合并定时任务、待办提醒、后台任务、闲时目标、闲时任务、项目健康与编排七路队列', () => {
     const payload: PendingNotificationsPayload = {
       scheduled_tasks: [{ title: '✅ 定时任务已完成：日报', body: '内容' }],
       todo_reminders: [{ title: '⏰ 待办紧急', body: '写周报' }],
       background_tasks: [{ title: '✅ 后台任务完成：pytest -q', body: 'exit=0' }],
       goal_notifications: [{ title: '✅ 闲时目标完成：整理文献', status: 'succeeded' }],
+      off_peak_tasks: [{ title: '✅ 闲时任务已完成：整理笔记', kind: 'off_peak_task' }],
       project_health: [{ title: '⚠️ 项目健康告警', body: '任务逾期' }],
       orch_runs: [{ title: '✅ 编排运行完成：orch-1', body: '3 个任务' }],
     };
-    expect(collectNotificationItems(payload)).toHaveLength(6);
+    expect(collectNotificationItems(payload)).toHaveLength(7);
   });
 
   it('编排通知保留深链锚点（run_id / task_id / session_id）', () => {
@@ -114,6 +115,32 @@ describe('startSchedulerNotificationPoller', () => {
     expect(deliver).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'C', kind: 'background_task' }),
     );
+    stop();
+  });
+
+  it('shouldNotify=false 的条目跳过展示但照常回执', async () => {
+    const fetchPending = vi.fn().mockResolvedValue({
+      off_peak_tasks: [
+        { title: 'off-peak done', kind: 'off_peak_task', outbox_id: 'o-1' },
+      ],
+      background_tasks: [
+        { title: 'shell done', kind: 'background_task', outbox_id: 'b-1' },
+      ],
+    });
+    const notify = vi.fn();
+    const ack = vi.fn();
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      shouldNotify: (item) => item.kind !== 'off_peak_task',
+      notify,
+      ack,
+      intervalMs: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'shell done' }));
+    expect(ack).toHaveBeenCalledWith(expect.arrayContaining(['o-1', 'b-1']));
     stop();
   });
 
