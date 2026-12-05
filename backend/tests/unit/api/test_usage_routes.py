@@ -40,7 +40,8 @@ CREATE TABLE usage_events (
     endpoint_id TEXT,
     price_snapshot REAL,
     first_token_ms INTEGER,
-    latency_ms INTEGER
+    latency_ms INTEGER,
+    task_id TEXT
 )
 """
 
@@ -426,3 +427,69 @@ async def test_export_csv_error_degrades(monkeypatch):
     text = await ur.export_usage_csv(range="total", session_id=None)
     assert text.startswith("# export failed:")
     assert "kaput" in text
+
+
+# ---------------------------------------------------------------------------
+# P2: prompt cache 破坏归因（UsageTracker）
+# ---------------------------------------------------------------------------
+
+
+def _tracker_attribution(monkeypatch, rows, compaction_ts=None):
+    conn = _install_db(monkeypatch, rows)
+    conn.execute(
+        "CREATE TABLE compaction_events (session_id TEXT, created_at INTEGER)"
+    )
+    if compaction_ts is not None:
+        conn.execute(
+            "INSERT INTO compaction_events (session_id, created_at) VALUES (?, ?)",
+            ("sess-a", compaction_ts),
+        )
+    conn.commit()
+    from backend.services.usage_tracker import UsageTracker
+
+    return UsageTracker().prompt_cache_attribution("sess-a")
+
+
+def test_prompt_cache_attribution_unknown_break(monkeypatch):
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+            ),
+        ],
+    )
+    assert out["kind"] == "break"
+    assert out["reason"] == "unknown"
+
+
+def test_prompt_cache_attribution_compaction_reason(monkeypatch):
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+            ),
+        ],
+        compaction_ts=NOW_MS - 30_000,
+    )
+    assert out["kind"] == "break"
+    assert out["reason"] == "compaction"

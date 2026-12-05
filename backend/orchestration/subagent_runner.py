@@ -324,6 +324,11 @@ class SubagentRunner:
                 f"{retry_hint.get('last_error')}\n"
                 "请调整方法，避免重蹈覆辙。\n\n" + user_content
             )
+        # P2: 父任务交接背景（规划层级父任务）——仅供参考，不是新指令。
+        # 缺省键时 prompt 与旧版逐字一致。
+        handoff_context = task.parameters.get("handoff_context")
+        if isinstance(handoff_context, str) and handoff_context.strip():
+            user_content = handoff_context.strip() + "\n\n" + user_content
         # M12 (2026-12-04): 事实账本回读 —— 规划期已确认的事实随任务包下发，
         # 子代理可直接作为依据，避免重复侦察。缺省键时 prompt 与旧版逐字一致。
         fact_context = task.parameters.get("fact_context")
