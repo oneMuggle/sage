@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useScheduledTaskStore } from '../entities/scheduled/taskStore';
 import { requestMessageJump } from '../features/chat/messageJumpStore';
 import { CreateTaskModal } from '../features/scheduled/CreateTaskModal';
+import { ScheduledDiagnostics } from '../features/scheduled/ScheduledDiagnostics';
 import { describeSchedule } from '../features/scheduled/cronValidator';
 import { summarizeTaskSkillHealth } from '../features/scheduled/skillLink';
 import { skillsApi } from '../shared/api/skillsApi';
@@ -276,6 +277,8 @@ export function ScheduledTasks() {
             ))}
           </ul>
         )}
+
+        <ScheduledDiagnostics />
 
         <CreateTaskModal
           open={createOpen}
