@@ -81,7 +81,9 @@ def reconcile_orphaned_lanes(
             continue
         registry.mark_failed(lane.lane_id, error="orphaned_after_restart")
         orphaned_lane_ids.append(lane.lane_id)
-        run_id = _get_run_id_by_task_id(lane.task_id)
+        # v30（2026-12-05）：lane 自带 run_id 时直接使用，避免 task_id 反查在
+        # 并发 run 同名任务下归属不定；旧行（run_id 为 NULL）回退反查。
+        run_id = lane.run_id or _get_run_id_by_task_id(lane.task_id)
         if run_id:
             affected_run_ids.add(run_id)
         logger.warning(

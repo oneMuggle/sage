@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { RunEvent, RunEventType } from '../../../shared/api/orchEvents';
 import type { Lane } from '../../../shared/api/types';
-import { useLaneBoardStore } from '../laneBoardStore';
+import { MAX_STEPS_PER_LANE, useLaneBoardStore } from '../laneBoardStore';
 
 function makeLane(overrides: Partial<Lane> = {}): Lane {
   return {
@@ -51,7 +51,155 @@ function seed(lanes: Lane[]): void {
 }
 
 beforeEach(() => {
-  useLaneBoardStore.setState({ lanes: [], boardSummary: null, error: null });
+  useLaneBoardStore.setState({
+    lanes: [],
+    boardSummary: null,
+    planRevisionsByRun: {},
+    stepByLane: {},
+    error: null,
+  });
+});
+
+describe('laneBoardStore run.plan.updated (B7)', () => {
+  it('records the latest plan revision per run', () => {
+    useLaneBoardStore.getState().applyCanonicalEvent(
+      makeEvent('run.plan.updated', 't1', {
+        payload: {
+          revision: 3,
+          plan_change: { action: 'update', task_id: 't1' },
+        },
+      }),
+    );
+
+    expect(useLaneBoardStore.getState().planRevisionsByRun['orch-test']).toMatchObject({
+      revision: 3,
+      action: 'update',
+    });
+  });
+
+  it('keeps revisions isolated per run', () => {
+    const store = useLaneBoardStore.getState();
+    store.applyCanonicalEvent(makeEvent('run.plan.updated', 't1', { payload: { revision: 1 } }));
+    store.applyCanonicalEvent(
+      makeEvent('run.plan.updated', 't1', {
+        run_id: 'run-b',
+        payload: { revision: 2 },
+      }),
+    );
+
+    const revisions = useLaneBoardStore.getState().planRevisionsByRun;
+    expect(revisions['orch-test'].revision).toBe(1);
+    expect(revisions['run-b'].revision).toBe(2);
+  });
+});
+
+describe('laneBoardStore run-scoped lane ids (v30)', () => {
+  it('resolves lane-<run_id>-<task_id>', () => {
+    seed([
+      makeLane({
+        lane_id: 'lane-orch-test-t1',
+        task_id: 'task-t1',
+        run_id: 'orch-test',
+      }),
+    ]);
+
+    useLaneBoardStore.getState().applyCanonicalEvent(makeEvent('task.started', 't1'));
+
+    expect(useLaneBoardStore.getState().lanes[0].status).toBe('running');
+  });
+
+  it('falls back to legacy lane-<task_id>', () => {
+    seed([makeLane()]); // lane-t1
+
+    useLaneBoardStore
+      .getState()
+      .applyCanonicalEvent(makeEvent('task.started', 't1', { run_id: 'other-run' }));
+
+    expect(useLaneBoardStore.getState().lanes[0].status).toBe('running');
+  });
+
+  it('does not cross-match lanes of different runs', () => {
+    seed([makeLane({ lane_id: 'lane-run-a-t1', task_id: 'task-t1', run_id: 'run-a' })]);
+
+    useLaneBoardStore
+      .getState()
+      .applyCanonicalEvent(makeEvent('task.started', 't1', { run_id: 'run-b' }));
+
+    expect(useLaneBoardStore.getState().lanes[0].status).toBe('created');
+  });
+});
+
+describe('laneBoardStore task.step.* (B5)', () => {
+  const lane = () =>
+    makeLane({
+      lane_id: 'lane-orch-test-t1',
+      task_id: 'task-t1',
+      run_id: 'orch-test',
+      status: 'running',
+    });
+
+  it('projects started → running and completed → done with duration', () => {
+    seed([lane()]);
+    const store = useLaneBoardStore.getState();
+    const entity = { task_id: 't1', step_id: 'tool-1', step_name: 'web_search' };
+
+    store.applyCanonicalEvent(makeEvent('task.step.started', 't1', { entity }));
+
+    let steps = useLaneBoardStore.getState().stepByLane['lane-orch-test-t1'];
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({
+      step_id: 'tool-1',
+      name: 'web_search',
+      status: 'running',
+    });
+
+    store.applyCanonicalEvent(
+      makeEvent('task.step.completed', 't1', {
+        entity,
+        payload: { step_id: 'tool-1', duration_ms: 1200, preview: 'ok' },
+      }),
+    );
+
+    steps = useLaneBoardStore.getState().stepByLane['lane-orch-test-t1'];
+    expect(steps[0]).toMatchObject({
+      status: 'done',
+      duration_ms: 1200,
+      preview: 'ok',
+    });
+  });
+
+  it('caps the timeline per lane', () => {
+    seed([lane()]);
+    const store = useLaneBoardStore.getState();
+    for (let i = 0; i < MAX_STEPS_PER_LANE + 3; i += 1) {
+      store.applyCanonicalEvent(
+        makeEvent('task.step.started', 't1', {
+          entity: { task_id: 't1', step_id: `s${i}`, step_name: `step${i}` },
+        }),
+      );
+    }
+
+    const steps = useLaneBoardStore.getState().stepByLane['lane-orch-test-t1'];
+    expect(steps).toHaveLength(MAX_STEPS_PER_LANE);
+    expect(steps[steps.length - 1].step_id).toBe(`s${MAX_STEPS_PER_LANE + 2}`);
+  });
+
+  it('marks failed steps', () => {
+    seed([lane()]);
+    const store = useLaneBoardStore.getState();
+    const entity = { task_id: 't1', step_id: 'tool-2', step_name: 'bash' };
+
+    store.applyCanonicalEvent(makeEvent('task.step.started', 't1', { entity }));
+    store.applyCanonicalEvent(
+      makeEvent('task.step.failed', 't1', {
+        entity,
+        payload: { step_id: 'tool-2', error: 'exit 1' },
+      }),
+    );
+
+    const steps = useLaneBoardStore.getState().stepByLane['lane-orch-test-t1'];
+    expect(steps[0]).toMatchObject({ status: 'failed', preview: 'exit 1' });
+  });
 });
 
 describe('laneBoardStore.applyCanonicalEvent', () => {
@@ -96,12 +244,14 @@ describe('laneBoardStore.applyCanonicalEvent', () => {
     const before = useLaneBoardStore.getState().lanes;
 
     useLaneBoardStore.getState().applyCanonicalEvent(makeEvent('task.started', 't9'));
-    useLaneBoardStore.getState().applyCanonicalEvent(
-      makeEvent('run.started', 't1', { entity: {} }),
-    );
-    useLaneBoardStore.getState().applyCanonicalEvent(
-      makeEvent('task.step.started', 't1', { entity: { task_id: 't1', step_id: 's1' } }),
-    );
+    useLaneBoardStore
+      .getState()
+      .applyCanonicalEvent(makeEvent('run.started', 't1', { entity: {} }));
+    useLaneBoardStore
+      .getState()
+      .applyCanonicalEvent(
+        makeEvent('task.step.started', 't1', { entity: { task_id: 't1', step_id: 's1' } }),
+      );
     expect(useLaneBoardStore.getState().lanes).toEqual(before);
   });
 

@@ -16,6 +16,21 @@ const { laneState, taskState } = vi.hoisted(() => ({
   laneState: {
     lanes: [] as Lane[],
     boardSummary: null as unknown,
+    planRevisionsByRun: {} as Record<
+      string,
+      { revision: number; action?: string; updatedAt: number }
+    >,
+    stepByLane: {} as Record<
+      string,
+      {
+        step_id: string;
+        name: string;
+        status: 'running' | 'done' | 'failed';
+        started_at: number;
+        duration_ms?: number;
+        preview?: string;
+      }[]
+    >,
     loading: false,
     error: null as string | null,
     load: vi.fn(async () => {}),
@@ -66,6 +81,8 @@ describe('LaneBoard — observability enhancements', () => {
     vi.setSystemTime(BASE);
     laneState.lanes = [];
     laneState.boardSummary = null;
+    laneState.planRevisionsByRun = {};
+    laneState.stepByLane = {};
     laneState.loading = false;
     laneState.error = null;
     laneState.load.mockClear();
@@ -75,6 +92,55 @@ describe('LaneBoard — observability enhancements', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('2026-12-05: task.step.* 后显示最近一步与耗时', () => {
+    laneState.lanes = [
+      makeLane({
+        lane_id: 'lane-1',
+        status: 'running',
+        started_at: BASE - 5000,
+      }),
+    ];
+    laneState.stepByLane = {
+      'lane-1': [
+        {
+          step_id: 's1',
+          name: 'web_search',
+          status: 'done',
+          started_at: BASE - 1000,
+          duration_ms: 1200,
+        },
+      ],
+    };
+
+    renderBoard();
+
+    const step = screen.getByTestId('lane-step');
+    expect(step).toHaveTextContent('web_search');
+    expect(step).toHaveTextContent('1.2s');
+    expect(step).toHaveAttribute('data-status', 'done');
+  });
+
+  it('2026-12-05: run.plan.updated 后显示计划修订徽章', () => {
+    laneState.lanes = [
+      makeLane({
+        lane_id: 'lane-run-1-t1',
+        task_id: 'task-t1',
+        run_id: 'run-1',
+        status: 'running',
+        started_at: BASE - 5000,
+      }),
+    ];
+    laneState.planRevisionsByRun = {
+      'run-1': { revision: 2, action: 'update', updatedAt: BASE },
+    };
+
+    renderBoard();
+
+    const badge = screen.getByTestId('lane-plan-revision');
+    expect(badge).toHaveTextContent('rev 2');
+    expect(badge).toHaveAttribute('title', '计划已调整（update）');
   });
 
   it('无 lane 时不渲染 BoardSummaryBar', () => {

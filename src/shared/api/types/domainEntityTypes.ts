@@ -729,6 +729,8 @@ export interface LaneHeartbeat {
 export interface Lane {
   lane_id: string;
   task_id: string;
+  /** v30（2026-12-05）：所属编排 run；聊天子任务 lane_id 形如 lane-<run_id>-<task_id>。 */
+  run_id?: string | null;
   agent_id: string | null;
   status: LaneStatus;
   created_at: number;

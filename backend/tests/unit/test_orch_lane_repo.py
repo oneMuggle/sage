@@ -70,6 +70,38 @@ class TestOrchLaneRepository:
         assert len(rows) == 1
         assert rows[0].agent_id == "b"
 
+    def test_run_id_roundtrip_and_list_by_run(self, db):
+        repo = _repo()
+        repo.create(Lane(lane_id="lane-r1-t1", task_id="t1", run_id="r1"))
+
+        got = repo.get("lane-r1-t1")
+        assert got is not None
+        assert got.run_id == "r1"
+        assert [lane.lane_id for lane in repo.list_by_run("r1")] == ["lane-r1-t1"]
+
+    def test_same_task_id_in_two_runs_not_overwritten(self, db):
+        """并发 run 的同名任务（t1）必须各占一行（v30 回归）。"""
+        repo = _repo()
+        repo.create(Lane(lane_id="lane-r1-t1", task_id="t1", run_id="r1"))
+        repo.create(Lane(lane_id="lane-r2-t1", task_id="t1", run_id="r2"))
+
+        assert repo.get("lane-r1-t1") is not None
+        assert repo.get("lane-r2-t1") is not None
+        assert {lane.run_id for lane in repo.list_by_task("t1")} == {"r1", "r2"}
+
+    def test_legacy_row_without_run_id_reads_none(self, db):
+        conn = db.get_connection()
+        conn.execute(
+            "INSERT INTO orch_lanes "
+            "(lane_id, task_id, status, created_at, permission_preset, metadata) "
+            "VALUES ('lane-old', 't1', 'created', 1, 'implement', '{}')"
+        )
+        conn.commit()
+
+        got = _repo().get("lane-old")
+        assert got is not None
+        assert got.run_id is None
+
     def test_update_changes_fields(self, db):
         repo = _repo()
         lane = Lane(lane_id="lane-1", task_id="t1", agent_id="writer")

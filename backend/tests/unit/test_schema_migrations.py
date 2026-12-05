@@ -124,7 +124,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         #     + orch_plan_revisions 计划修订历史）
         # v30 任务系统正确性字段（goal trigger_mode/conditions/block_reason；
         #     off_peak next_retry_at/result_session_id）
-        # v31 scheduled_occurrences 槽位账本 + scheduled_tasks pending occurrence 列
+        # v31 scheduled_occurrences 槽位账本 + scheduled_tasks pending occurrence 列；
+        # v32 orch_lanes.run_id 并发隔离）
         assert versions == {
             1,
             2,
@@ -157,6 +158,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             29,
             30,
             31,
+            32,
         }
         # schema_version 表已建（账本就绪）
     finally:
@@ -658,5 +660,59 @@ def test_v29_creates_fact_ledger_cache_and_revision_tables() -> None:
         # 幂等重跑不报错、不丢数据
         _v29_fact_ledger(conn)
         assert conn.execute("SELECT COUNT(*) FROM orch_facts").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_v32_adds_run_id_to_orch_lanes() -> None:
+    """v32：orch_lanes 增加 run_id 列 + (run_id, task_id) 索引；重复执行幂等。"""
+    import sqlite3
+
+    from backend.data.migrations.runner import MIGRATIONS, _v32_lane_run_id
+
+    assert (32, "lane_run_id") in [(v, name) for v, name, _fn in MIGRATIONS]
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute(
+            "CREATE TABLE orch_lanes ("
+            "lane_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'created', created_at INTEGER NOT NULL)"
+        )
+        _v32_lane_run_id(conn)
+
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(orch_lanes)")}
+        assert "run_id" in cols
+
+        indexes = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert "idx_orch_lanes_by_run" in indexes
+
+        # 幂等重跑
+        _v32_lane_run_id(conn)
+        cols_after = {row["name"] for row in conn.execute("PRAGMA table_info(orch_lanes)")}
+        assert cols_after == cols
+    finally:
+        conn.close()
+
+
+def test_v31_tolerates_missing_orch_lanes_table() -> None:
+    """旧库最小 schema 无 orch_lanes —— 迁移跳过而非报错（v10 升级路径回归）。"""
+    import sqlite3
+
+    from backend.data.migrations.runner import _v32_lane_run_id
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        _v32_lane_run_id(conn)  # 不应抛 OperationalError
+        tables = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "orch_lanes" not in tables
     finally:
         conn.close()

@@ -52,7 +52,8 @@ export type RunEventType =
   | 'run.completed'
   | 'run.failed'
   | 'run.cancelled'
-  | 'run.paused';
+  | 'run.paused'
+  | 'run.plan.updated';
 
 // ---------------------------------------------------------------------------
 // RunEvent — the unified envelope
@@ -89,6 +90,8 @@ export interface RunEventEntity {
   task_id?: string;
   lane_id?: string;
   step_id?: string;
+  /** 2026-12-05：子代理 step 事件带的人类可读步骤名（后端 _entity_step）。 */
+  step_name?: string;
   agent_id?: string;
 }
 

@@ -291,6 +291,32 @@ describe('TaskDetailView', () => {
     expect(screen.getByTestId('task-detail-events')).toHaveTextContent('返回 · 1.2s');
   });
 
+  it('2026-12-05: budget_extended 阶段显示预算延长文案', () => {
+    const board = buildBoard({
+      live: {
+        t1: {
+          liveStep: null,
+          waitingApproval: null,
+          events: [
+            {
+              state: 'subagent_event',
+              run_id: 'run-1',
+              task_id: 't1',
+              agent_id: 'researcher',
+              goal: '搜集资料',
+              phase: 'budget_extended',
+              live_step: '⏫ 迭代预算 4→6（第 1 次自动延长）',
+              ts: Date.now(),
+            },
+          ],
+        } as SubagentLiveState,
+      },
+    });
+    render(<TaskDetailView board={board} taskId="t1" onBack={() => {}} />);
+
+    expect(screen.getByTestId('task-detail-events')).toHaveTextContent('迭代预算 4→6');
+  });
+
   it('无事件时显示空提示', () => {
     const board = buildBoard();
     render(<TaskDetailView board={board} taskId="t1" onBack={() => {}} />);

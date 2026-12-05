@@ -51,7 +51,7 @@ import { ToolGroupToggle } from './ToolGroupToggle';
 import { TruncationNotice } from './TruncationNotice';
 import { FileChangeCards } from './changes/FileChangeCard';
 import { buildMessageContextMenuItems } from './messageContextMenu';
-import { resolveToolRenderer } from './toolRenderers';
+import { formatDuration, resolveToolRenderer } from './toolRenderers';
 
 interface MessageProps {
   message: MessageType;
@@ -430,6 +430,10 @@ function MessageComponent({
                   const isBlocked = Boolean(tc.metadata?.blockReason);
                   const SpecializedRenderer = resolveToolRenderer(tc.name);
                   const pluginOwner = findPluginToolOwner(tc.name, pluginNames);
+                  // 2026-12-05：耗时已在 chatStreamStore 打点写入 durationMs，
+                  // 通用卡此前不渲染（仅专用卡有）。复用既有格式化（<1s 不显示）。
+                  const durationLabel =
+                    tc.durationMs != null ? formatDuration(tc.durationMs) : null;
 
                   const extras = (
                     <>
@@ -516,6 +520,14 @@ function MessageComponent({
                         <Wrench className="w-3 h-3 text-primary shrink-0" />
                         <ToolCallTitle name={tc.name} args={tc.args} />
                         <span className="font-mono text-ui-xs text-muted">{tc.name}</span>
+                        {durationLabel && (
+                          <span
+                            data-testid="tool-duration"
+                            className="text-ui-2xs tabular-nums text-muted shrink-0"
+                          >
+                            {durationLabel}
+                          </span>
+                        )}
                         {pluginOwner ? (
                           <span
                             className="text-ui-xs text-muted shrink-0"

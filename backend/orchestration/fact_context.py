@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from backend.orchestration.fact_ledger import (
     STATUS_ACTIVE,
@@ -68,3 +68,19 @@ def load_fact_context(
     except Exception:  # noqa: BLE001 — 账本故障不得阻塞规划
         logger.debug("fact_context 读取失败，跳过", exc_info=True)
         return ""
+
+
+def attach_fact_context(
+    context: Optional[Dict[str, Any]], session_id: Optional[str]
+) -> Dict[str, Any]:
+    """确保 planning context 为 dict 并注入事实账本区块（fail-open）。
+
+    2026-12-05：此前注入写在 ``isinstance(preflight_context, dict)`` 分支内，
+    preflight 返回 None（无 LLM / 总闸关 / 侦察异常）时 planner 拿不到既有
+    账本事实。本函数把"归一化 + 注入"收敛为一步，调用方无条件使用。
+
+    返回新 dict（不改原对象，保持不可变偏好）。
+    """
+    merged: Dict[str, Any] = dict(context) if isinstance(context, dict) else {}
+    merged["fact_context"] = load_fact_context(session_id)
+    return merged

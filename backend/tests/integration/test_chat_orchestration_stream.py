@@ -714,9 +714,13 @@ async def test_multi_mode_passes_preflight_context_to_planner(monkeypatch):
 
     states = [e["state"] for e in events]
     assert "task_plan" in states, f"multi 必出 task_plan: {states}"
-    assert captured["context"] == preflight_context, (
-        "preflight 产出必须透传 decompose_request 的 context 参数"
-    )
+    # 2026-12-05：attach_fact_context 改为返回新 dict（不再就地改 preflight
+    # 产出），断言改为"preflight 键透传 + 注入键存在"。
+    passed_context = captured["context"]
+    assert passed_context["clarifications"] == preflight_context["clarifications"]
+    assert passed_context["scout_facts"] == preflight_context["scout_facts"]
+    assert "fact_context" in passed_context
+    assert "session_references" in passed_context
     assert captured["preflight_session_id"] == "s", (
         "preflight 必须拿到会话 id（scout_deep 定位会话工作区）"
     )
