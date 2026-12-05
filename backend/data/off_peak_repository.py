@@ -77,8 +77,8 @@ class OffPeakRepository:
             INSERT INTO off_peak_tasks (
                 task_id, session_id, title, prompt, status,
                 idle_level_required, created_at, resume_session,
-                retry_count, max_retries, next_retry_at, result_session_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                retry_count, max_retries, priority, next_retry_at, result_session_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.task_id,
@@ -91,6 +91,7 @@ class OffPeakRepository:
                 1 if task.resume_session else 0,
                 task.retry_count,
                 task.max_retries,
+                int(task.priority),
                 (
                     task.next_retry_at.isoformat()
                     if task.next_retry_at
@@ -189,6 +190,7 @@ class OffPeakRepository:
         idle_level_required: IdleLevel,
         resume_session: bool,
         max_retries: int,
+        priority: Optional[int] = None,
     ) -> bool:
         """更新 QUEUED 任务的执行参数（保持 created_at 队列位置）。"""
         conn = self.db.get_connection()
@@ -196,7 +198,7 @@ class OffPeakRepository:
             """
             UPDATE off_peak_tasks
             SET prompt = ?, idle_level_required = ?, resume_session = ?,
-                max_retries = ?
+                max_retries = ?, priority = COALESCE(?, priority)
             WHERE task_id = ? AND status = 'queued'
             """,
             (
@@ -204,6 +206,7 @@ class OffPeakRepository:
                 idle_level_required.value,
                 1 if resume_session else 0,
                 int(max_retries),
+                int(priority) if priority is not None else None,
                 task_id,
             ),
         )
@@ -245,7 +248,7 @@ class OffPeakRepository:
                 WHERE status = 'queued'
                   AND idle_level_required IN ({placeholders})
                   AND (next_retry_at IS NULL OR next_retry_at <= ?)
-                ORDER BY created_at ASC
+                ORDER BY priority DESC, created_at ASC
                 LIMIT ?
                 """,
                 (*eligible_levels, now_iso, max(int(limit) * FAIRNESS_WINDOW_FACTOR, int(limit))),
@@ -467,6 +470,7 @@ class OffPeakRepository:
             resume_session=bool(row["resume_session"]),
             retry_count=row["retry_count"],
             max_retries=row["max_retries"],
+            priority=int(row["priority"] or 0),
             next_retry_at=(
                 datetime.fromisoformat(row["next_retry_at"])
                 if row["next_retry_at"]
