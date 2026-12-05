@@ -48,6 +48,31 @@ beforeEach(() => {
 });
 
 describe('plan_updated', () => {
+  it('C5: merges verification payload from plan_updated', () => {
+    applyOrchestrationEventToBoard(
+      evt({
+        state: 'plan_updated',
+        run_id: 'orch-1',
+        revision: 2,
+        plan_change: { action: 'verify', task_id: 't1' },
+        plan: [
+          { task_id: 't1', agent_id: 'writer', goal: 'G1' },
+          { task_id: 't2', agent_id: 'coder', goal: 'G2' },
+        ],
+        verification: {
+          status: 'PARTIAL',
+          verdict: 'fail',
+          assertion_count: 1,
+          evidence: ['e1'],
+        },
+      }),
+      SID,
+    );
+
+    expect(slots().taskBoard?.verification?.status).toBe('PARTIAL');
+    expect(slots().taskBoard?.verification?.evidence).toEqual(['e1']);
+  });
+
   it('replaces plan and marks adjusted task', () => {
     const consumed = applyOrchestrationEventToBoard(
       evt({

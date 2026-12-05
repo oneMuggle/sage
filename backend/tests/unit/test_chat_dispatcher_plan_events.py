@@ -91,6 +91,73 @@ async def test_revision_persisted_round_trip(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio()
+async def test_review_verification_written_to_plan(tmp_path, monkeypatch):
+    """C5（2026-12-05）：reviewer 验证三态写入 plan_json + 事件 + 修订。"""
+    from backend.orchestration.plan_revisions import list_plan_revisions
+
+    d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
+    verification = {
+        "status": "PARTIAL",
+        "verdict": "fail",
+        "assertion_count": 1,
+        "evidence": ["e1"],
+        "at": 1,
+    }
+
+    d._record_plan_verification(verification)
+
+    raw = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
+    assert raw["verification"]["status"] == "PARTIAL"
+    revisions = list_plan_revisions(d.run_id)
+    assert revisions[-1]["reason"] == "verify:PARTIAL"
+    events = []
+    while not d.entry_queue.empty():
+        events.append(d.entry_queue.get_nowait())
+    plan_events = [e for e in events if e.get("state") == "plan_updated"]
+    assert plan_events
+    assert plan_events[-1]["verification"]["status"] == "PARTIAL"
+
+
+@pytest.mark.asyncio()
+async def test_failed_task_writes_plan_failure(tmp_path, monkeypatch):
+    """C4（2026-12-05）：失败回写 plan_json.failure + 修订历史（幂等）。"""
+    from backend.orchestration.chat_dispatcher import ChatTaskState
+    from backend.orchestration.plan_revisions import list_plan_revisions
+
+    d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
+    state = ChatTaskState(task_id="t1", agent_id="writer", goal="G1")
+    state.status = "failed"
+    state.error = "boom"
+
+    d._record_plan_failure(state)
+
+    raw = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
+    assert raw["tasks"][0]["execution_status"] == "failed"
+    assert raw["tasks"][0]["failure"]["error"] == "boom"
+    revisions = list_plan_revisions(d.run_id)
+    assert revisions[-1]["reason"] == "llm_failure:t1"
+
+    # 同错误重复触发 → 不重复写修订
+    before = len(revisions)
+    d._record_plan_failure(state)
+    assert len(list_plan_revisions(d.run_id)) == before
+
+
+@pytest.mark.asyncio()
+async def test_successful_task_does_not_write_plan_failure(tmp_path, monkeypatch):
+    from backend.orchestration.chat_dispatcher import ChatTaskState
+
+    d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
+    state = ChatTaskState(task_id="t1", agent_id="writer", goal="G1")
+    state.status = "done"
+
+    d._record_plan_failure(state)
+
+    raw = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
+    assert "failure" not in raw["tasks"][0]
+
+
+@pytest.mark.asyncio()
 async def test_llm_revisions_persisted_to_revision_table(tmp_path, monkeypatch):
     """2026-12-05：运行中 LLM 修订必须写 orch_plan_revisions（此前只回写 plan_json）。"""
     from backend.orchestration.plan_revisions import list_plan_revisions

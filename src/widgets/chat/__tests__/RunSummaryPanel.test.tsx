@@ -43,6 +43,23 @@ beforeEach(() => {
 });
 
 describe('RunSummaryPanel (P2-6)', () => {
+  it('C5: 显示计划级验证徽章（三态 + evidence title）', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        verdict: 'fail',
+        assertion_count: 1,
+        evidence: ['e1', 'e2'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    const badge = screen.getByTestId('run-summary-verification');
+    expect(badge).toHaveTextContent('验证 PARTIAL');
+    expect(badge).toHaveAttribute('title', 'e1；e2');
+  });
+
   it('运行中不渲染 —— 与 SubagentLivePanel 互斥', () => {
     seedBoard(
       { progress: { total: 2, done: 1, running: 1, queued: 0, failed: 0, cancelled: 0 } },
@@ -195,8 +212,26 @@ describe('RunSummaryPanel (P2-6)', () => {
         { task_id: 't2', agent_id: 'tester', goal: '补充测试' },
       ],
       statuses: {
-        t1: { state: 'task_status', run_id: 'r1', task_id: 't1', status: 'done', agent_id: 'coder', goal: '实现登录', error: null, output_preview: null },
-        t2: { state: 'task_status', run_id: 'r1', task_id: 't2', status: 'done', agent_id: 'tester', goal: '补充测试', error: null, output_preview: null },
+        t1: {
+          state: 'task_status',
+          run_id: 'r1',
+          task_id: 't1',
+          status: 'done',
+          agent_id: 'coder',
+          goal: '实现登录',
+          error: null,
+          output_preview: null,
+        },
+        t2: {
+          state: 'task_status',
+          run_id: 'r1',
+          task_id: 't2',
+          status: 'done',
+          agent_id: 'tester',
+          goal: '补充测试',
+          error: null,
+          output_preview: null,
+        },
       },
       progress: { total: 2, done: 2, running: 0, queued: 0, failed: 0, cancelled: 0 },
     });

@@ -77,6 +77,25 @@ def test_no_stalled_lanes_returns_empty():
 
 
 @patch("backend.orchestration.lane_recovery.OrchRunRepository")
+@patch("backend.orchestration.lane_recovery.OrchTaskRepository")
+def test_orphaned_lane_marks_task_row_failed(mock_task_repo_cls, mock_run_repo_cls):
+    """C3：孤儿 lane 对账同步任务行 failed（interrupted 续跑可见性）。"""
+    lane = _FakeLane(
+        lane_id="lane-run-9-t1", task_id="task-t1", run_id="run-9"
+    )
+    registry = _FakeRegistry(stalled=[lane])
+    fake_run_repo = _FakeRunRepo({"run-9": _FakeRun("run-9", "running")})
+    mock_run_repo_cls.return_value = fake_run_repo
+
+    result = reconcile_orphaned_lanes(registry=registry)
+
+    assert result.orphaned_lane_ids == ["lane-run-9-t1"]
+    mock_task_repo_cls.return_value.mark_failed.assert_called_once_with(
+        "run-9", "task-t1", "orphaned_after_restart"
+    )
+
+
+@patch("backend.orchestration.lane_recovery.OrchRunRepository")
 @patch("backend.orchestration.lane_recovery._get_run_id_by_task_id")
 def test_lane_run_id_preferred_over_task_lookup(mock_lookup, mock_run_repo_cls):
     """v30（2026-12-05）：lane 自带 run_id 时不再经 task_id 反查（并发 run 归属不定）。"""

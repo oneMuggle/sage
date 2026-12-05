@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 from backend.orchestration.executor import LaneExecutor
@@ -161,4 +162,43 @@ async def run_review(
             review_note or f"{verdict}（{len(assertions)} 条 assertion）",
         )
     logger.info("编排复核完成: verdict=%s, assertions=%d", verdict, len(assertions))
-    return {"verdict": verdict, "block": block, "assertion_count": len(assertions)}
+    return {
+        "verdict": verdict,
+        "block": block,
+        "assertion_count": len(assertions),
+        # C5（2026-12-05）：断言明细（附加键，兼容既有消费方）—— 计划级
+        # 验证记录据此生成 evidence。
+        "assertions": [a.to_dict() for a in assertions],
+    }
+
+
+def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
+    """C5（2026-12-05）：review 结论 → 计划级验证记录。
+
+    三态映射：verdict=pass → PASS；fail 且有断言 → PARTIAL（有证据但未过）；
+    无断言 → FAIL。evidence 取前 3 条断言陈述；``at`` 为 Unix 毫秒。
+    """
+    verdict = str(review.get("verdict") or "fail")
+    try:
+        count = int(review.get("assertion_count") or 0)
+    except (TypeError, ValueError):
+        count = 0
+    if verdict == "pass":
+        status = "PASS"
+    elif count > 0:
+        status = "PARTIAL"
+    else:
+        status = "FAIL"
+    assertions = review.get("assertions") or []
+    evidence = [
+        str(item.get("statement"))
+        for item in assertions[:3]
+        if isinstance(item, dict) and item.get("statement")
+    ]
+    return {
+        "status": status,
+        "verdict": verdict,
+        "assertion_count": count,
+        "evidence": evidence,
+        "at": int(time.time() * 1000),
+    }

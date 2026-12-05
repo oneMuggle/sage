@@ -119,6 +119,22 @@ def _resolve_workflow_mode(task: Any) -> str:
     return resolve_workflow_mode(explicit=explicit)
 
 
+def _with_upstream_results(user_content: str, task: Any) -> str:
+    """C1（2026-12-05）：上游依赖任务结果前置到 user prompt。
+
+    缺省/空键时原样返回（旧 prompt 逐字不变）；非 str 视为未声明。
+    """
+    upstream = None
+    if hasattr(task, "parameters") and isinstance(task.parameters, dict):
+        upstream = task.parameters.get("upstream_results")
+    if isinstance(upstream, str) and upstream.strip():
+        return (
+            "【上游任务结果（可直接引用，无需重复执行）】\n"
+            f"{upstream.strip()}\n\n" + user_content
+        )
+    return user_content
+
+
 def extract_json_payload(text: str) -> Optional[Dict[str, Any]]:
     """从 LLM 输出文本提取 JSON object；三种形态依次尝试，失败返回 None。
 
@@ -316,6 +332,10 @@ class SubagentRunner:
                 "【事实账本 · 规划期已确认（可作为事实依据）】\n"
                 f"{fact_context.strip()}\n\n" + user_content
             )
+
+        # C1（2026-12-05）：上游依赖任务的输出注入 —— 让 DAG 的依赖真正
+        # 传递信息，而不只是执行顺序。缺省键时 prompt 与旧版逐字一致。
+        user_content = _with_upstream_results(user_content, task)
 
         agent_cls = load_attr(_AGENT_MODULE, "SageAgent", globals())
         child_kwargs: Dict[str, Any] = {"agent_id": agent_id, "policy": policy}

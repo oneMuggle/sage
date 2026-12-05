@@ -146,7 +146,14 @@ export function applyOrchestrationEventToBoard(evt: AgentEvent, sid: string): bo
       if (changedTaskId && statuses[changedTaskId]) {
         statuses[changedTaskId] = { ...statuses[changedTaskId], adjusted: true };
       }
-      return { ...prev, plan, planRevision: revision, statuses };
+      return {
+        ...prev,
+        plan,
+        planRevision: revision,
+        statuses,
+        // C5（2026-12-05）：验证记录随演进事件更新（旧事件无该字段时保留）。
+        verification: evt.verification ?? prev.verification,
+      };
     });
     return true;
   }

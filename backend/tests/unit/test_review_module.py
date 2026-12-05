@@ -3,7 +3,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from backend.orchestration.review import parse_assertions, run_review
+from backend.orchestration.review import (
+    build_plan_verification,
+    parse_assertions,
+    run_review,
+)
 
 
 def test_parse_assertions_module_function():
@@ -41,5 +45,46 @@ async def test_run_review_success_path():
         review_mod.run_lane_with_retry = orig
     assert outcome["verdict"] == "pass"
     assert outcome["assertion_count"] == 1
+    assert outcome["assertions"][0]["type"] == "fact"
     assert "复核结果" in outcome["block"]
     assert emitted  # emit_review 被调用
+
+
+class TestPlanVerification:
+    def test_pass_maps_to_pass_with_evidence(self):
+        verification = build_plan_verification(
+            {
+                "verdict": "pass",
+                "assertion_count": 4,
+                "assertions": [
+                    {"statement": "A"},
+                    {"statement": "B"},
+                    {"statement": "C"},
+                    {"statement": "D"},
+                ],
+            }
+        )
+
+        assert verification["status"] == "PASS"
+        assert verification["evidence"] == ["A", "B", "C"]
+        assert verification["at"] > 0
+
+    def test_fail_with_assertions_maps_to_partial(self):
+        verification = build_plan_verification(
+            {
+                "verdict": "fail",
+                "assertion_count": 1,
+                "assertions": [{"statement": "X"}],
+            }
+        )
+
+        assert verification["status"] == "PARTIAL"
+        assert verification["evidence"] == ["X"]
+
+    def test_fail_without_assertions_maps_to_fail(self):
+        verification = build_plan_verification(
+            {"verdict": "fail", "assertion_count": 0, "assertions": []}
+        )
+
+        assert verification["status"] == "FAIL"
+        assert verification["evidence"] == []

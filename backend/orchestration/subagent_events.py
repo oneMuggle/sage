@@ -186,6 +186,20 @@ class SubagentEventSink:
                 "duration_ms": duration_ms,
             },
         )
+        # C2（2026-12-05）：运行期工具事实 → run 级账本，供同 run 后续任务
+        # 复用（scope=run_id 隔离并发 run）。失败全吞，绝不影响执行。
+        try:
+            from backend.orchestration.scout_fact_pipeline import (
+                ingest_runtime_tool_facts,
+            )
+
+            ingest_runtime_tool_facts(
+                self._run_id, tool_name or "", tr.content or ""
+            )
+        except Exception as exc:  # noqa: BLE001 — 事实回写不阻塞执行
+            logger.debug(
+                "runtime fact ingest 失败 task=%s: %s", self._task_id, exc
+            )
 
     # -- 审批请求（修复审批黑洞） ---------------------------------------
 
