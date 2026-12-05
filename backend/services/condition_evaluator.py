@@ -108,6 +108,38 @@ class ConditionEvaluator:
         logger.debug(f"All {len(conditions)} conditions satisfied")
         return True
 
+    async def evaluate_async(
+        self,
+        condition: ExecutionCondition,
+        now: Optional[datetime] = None,
+    ) -> bool:
+        """异步评估单条件。
+
+        NO_ACTIVE_TASKS 需要查询 GoalService（异步 API），必须走这里；
+        其余条件复用同步实现。
+        """
+        if condition.type == ConditionType.NO_ACTIVE_TASKS:
+            return await self._evaluate_no_active_tasks_async()
+        return self.evaluate(condition, now)
+
+    async def evaluate_all_async(
+        self,
+        conditions: List[ExecutionCondition],
+        now: Optional[datetime] = None,
+    ) -> bool:
+        """异步评估所有条件（AND 语义）。调度器应使用本方法。"""
+        if not conditions:
+            return True
+        for condition in conditions:
+            if not await self.evaluate_async(condition, now):
+                logger.debug(
+                    "Condition %s not satisfied, blocking execution",
+                    condition.type.value,
+                )
+                return False
+        logger.debug("All %d conditions satisfied", len(conditions))
+        return True
+
     def evaluate_with_details(
         self,
         conditions: List[ExecutionCondition],
@@ -187,23 +219,46 @@ class ConditionEvaluator:
         return True
 
     def _evaluate_no_active_tasks(self) -> bool:
-        """评估无活动任务条件
+        """评估无活动任务条件（同步路径）。
 
-        检查是否有 RUNNING 状态的 Goal。
-        如果 goal_service 未注入，乐观返回 True。
+        ``GoalService.list_goals`` 是异步 API，同步路径无法等待——此处保守
+        返回 False（不能证明"没有活动任务"就不自动启动），调度器请改用
+        ``evaluate_all_async``（真正的异步实现见
+        ``_evaluate_no_active_tasks_async``）。
+
+        未注入 goal_service 时保持旧的乐观默认 True（单元测试/轻量场景）。
         """
         if self._goal_service is None:
             return True  # 未注入时乐观默认
+        logger.warning(
+            "NO_ACTIVE_TASKS evaluated synchronously; use evaluate_all_async "
+            "to query running goals"
+        )
+        return False
+
+    async def _evaluate_no_active_tasks_async(self) -> bool:
+        """异步评估无活动任务条件：查询 RUNNING 状态的目标。
+
+        查询失败时保守返回 False —— "无法确认没有活动任务"不应触发新的
+        自动执行。
+        """
+        if self._goal_service is None:
+            return True
+
+        from backend.domain.autonomous_goals import GoalStatus
 
         try:
-            running_goals = [
-                g for g in self._goal_service.list_goals()
-                if g.status.value == "running"
-            ]
+            running_goals = await self._goal_service.list_goals(
+                status=GoalStatus.RUNNING,
+            )
             return len(running_goals) == 0
-        except Exception:
-            logger.warning("Failed to check running goals, assuming none")
-            return True
+        except Exception:  # noqa: BLE001 — 查询失败保守阻塞
+            logger.warning(
+                "Failed to check running goals; treating NO_ACTIVE_TASKS "
+                "as unsatisfied",
+                exc_info=True,
+            )
+            return False
 
     def _get_condition_detail(self, condition: ExecutionCondition) -> str:
         """获取条件当前的详细状态描述"""
@@ -231,14 +286,7 @@ class ConditionEvaluator:
         return "未知条件"
 
     def _describe_active_tasks(self) -> str:
-        """描述当前运行中目标数量"""
+        """描述当前运行中目标数量（同步路径，无法等待异步查询）。"""
         if self._goal_service is None:
             return "未配置 goal_service（乐观默认）"
-        try:
-            running = len([
-                g for g in self._goal_service.list_goals()
-                if g.status.value == "running"
-            ])
-            return f"运行中目标数: {running}"
-        except Exception:
-            return "检查失败（乐观默认）"
+        return "检查失败（同步路径不能等待异步查询，请用异步评估）"

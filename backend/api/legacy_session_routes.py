@@ -300,6 +300,13 @@ def delete_session(session_id: str, repo: SessionRepository = Depends(get_sessio
     _fire_session_hook("session_stop", session_id)
     # M2.4 owner 生命周期绑定：会话没了，其名下在飞后台作业一并中止。
     get_job_registry().on_owner_disposed(session_id)
+    # 后台 shell 也绑定 owner：终止该会话启动的 shell 进程组，避免孤儿。
+    try:
+        from backend.tools.bash_session import get_registry as _get_bash_registry
+
+        _get_bash_registry().terminate_owner_sessions(session_id)
+    except Exception:  # noqa: BLE001 — 清理失败不阻断会话删除
+        logger.debug("终止会话后台 shell 失败: %s", session_id, exc_info=True)
     return {"status": "ok"}
 
 
