@@ -219,6 +219,7 @@ class PreparedCompaction:
         keep_recent: int = DEFAULT_KEEP_RECENT,
         previous_summary: Optional[str] = None,
         focus_topic: Optional[str] = None,
+        keep_recent_tokens: Optional[int] = None,
     ) -> bool:
         """在准备区启动一次后台预计算。
 
@@ -229,6 +230,7 @@ class PreparedCompaction:
                 切点对不上，指纹永远不命中）。
             previous_summary: 增量合并用的旧摘要。
             focus_topic: M3 焦点主题。
+            keep_recent_tokens: P1。保留区 token 预算，须与真正压缩时一致。
 
         Returns:
             True 表示已启动后台任务；False 表示本次不启动（已有候选 /
@@ -239,7 +241,9 @@ class PreparedCompaction:
         if time.monotonic() < self._retry_after:
             return False
 
-        to_summarize, _kept = split_for_compaction(messages, keep_recent)
+        to_summarize, _kept = split_for_compaction(
+            messages, keep_recent, keep_recent_tokens
+        )
         if not to_summarize:
             return False
         end = len(to_summarize)
