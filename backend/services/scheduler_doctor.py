@@ -86,6 +86,9 @@ def _empty_scheduler_snapshot(reason: str) -> Dict[str, Any]:
         # B2 T7
         "consecutive_failures_snapshot": {},
         "currently_running": [],
+        # Phase 1：occurrence 槽位账本（scheduler 未初始化时为空）
+        "recent_occurrences": [],
+        "occurrence_status_counts": {},
     }
 
 

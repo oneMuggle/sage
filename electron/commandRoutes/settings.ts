@@ -204,6 +204,32 @@ export const settingsRoutes: Record<string, CommandRoute> = {
     method: 'POST',
     path: (a) => `/api/v1/scheduled/tasks/${encodeURIComponent(String(a.id))}/run`,
   },
+  // Phase 1 observability: scheduler diagnostics / ledger runs / occurrence slots.
+  scheduled_doctor: {
+    method: 'GET',
+    path: () => '/api/v1/scheduled/doctor',
+  },
+  scheduled_runs: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams();
+      if (a?.limit !== undefined && a?.limit !== null) params.set('limit', String(a.limit));
+      if (typeof a?.task_kind === 'string' && a.task_kind) params.set('task_kind', a.task_kind);
+      if (typeof a?.state === 'string' && a.state) params.set('state', a.state);
+      const qs = params.toString();
+      return `/api/v1/scheduled/runs${qs ? `?${qs}` : ''}`;
+    },
+  },
+  scheduled_occurrences: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams();
+      if (typeof a?.task_id === 'string' && a.task_id) params.set('task_id', a.task_id);
+      if (a?.limit !== undefined && a?.limit !== null) params.set('limit', String(a.limit));
+      const qs = params.toString();
+      return `/api/v1/scheduled/occurrences${qs ? `?${qs}` : ''}`;
+    },
+  },
   // 2026-11-05: 主进程通知轮询器排空后端内存队列（定时任务 + 待办提醒）。
   scheduled_pending_notifications: {
     method: 'GET',
