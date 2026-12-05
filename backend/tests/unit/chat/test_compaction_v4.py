@@ -74,6 +74,31 @@ class TestCompactionCircuitBreaker:
         assert CompactionCircuitBreaker.MAX_FAILURES == 3
 
 
+class TestCircuitBreakerCooldown:
+    """P0: 冷却半开——熔断打开后经过冷却窗口应放行一次探测。"""
+
+    def test_half_open_after_cooldown(self):
+        breaker = CompactionCircuitBreaker(cooldown_seconds=60.0)
+        for _ in range(3):
+            breaker.record_failure(now=100.0)
+        assert breaker.is_open(now=130.0) is True
+        # 冷却期满：半开放行一次，计数器清零
+        assert breaker.is_open(now=161.0) is False
+        assert breaker.failure_count == 0
+        breaker.record_failure(now=200.0)
+        assert breaker.is_open(now=200.0) is False
+        assert breaker.failure_count == 1
+
+    def test_success_clears_open_state(self):
+        breaker = CompactionCircuitBreaker(cooldown_seconds=60.0)
+        for _ in range(3):
+            breaker.record_failure(now=10.0)
+        assert breaker.is_open(now=20.0) is True
+        breaker.record_success()
+        assert breaker.is_open(now=20.0) is False
+        assert breaker.failure_count == 0
+
+
 class TestCircuitBreakerIntegration:
     """熔断器接入 compact_messages 的集成测试。"""
 

@@ -15,7 +15,7 @@
 一条 assistant tool_call —— 降级后配对关系仍然成立。
 
 **轮次计算**：从消息列表末尾向前数，每条 assistant 消息算一轮。工具结果
-的"年龄"= 当前轮次 - 该工具结果所在轮次。超过 6 轮视为"旧"。
+的"年龄" = 距最新 assistant 的轮数（0 = 最新一轮）。超过 6 轮视为"旧"。
 
 降级格式
 --------
@@ -125,7 +125,6 @@ def _format_demoted_content(
 def demote_stale_tail_tools(
     messages: Sequence[MessageLike],
     tail_start: int,
-    current_round: int,
     config: Optional[DemotionConfig] = None,
 ) -> Tuple[List[MessageLike], int]:
     """对 tail 区中过期工具结果做降级。
@@ -133,7 +132,6 @@ def demote_stale_tail_tools(
     Args:
         messages: 完整消息列表（可以是 ORM 对象或 dict）。
         tail_start: tail 区起始索引（之前的消息不动）。
-        current_round: 当前轮次（从 0 计数）。
         config: 降级配置。None 时使用默认配置。
 
     Returns:
@@ -142,8 +140,9 @@ def demote_stale_tail_tools(
         - saved_tokens: 降级节省的 token 数（估算）。
 
     Note:
-        只处理 ``role=tool`` 且距当前轮次 > stale_rounds_threshold 的消息。
-        其他消息原样保留。
+        年龄 = 距最新 assistant 的轮数（0 = 最新一轮）。只处理
+        ``role=tool`` 且年龄 > stale_rounds_threshold 的消息，其他消息
+        原样保留。
     """
     if config is None:
         config = DemotionConfig()
@@ -151,7 +150,7 @@ def demote_stale_tail_tools(
     if tail_start < 0 or tail_start >= len(messages):
         return list(messages), 0
 
-    # 计算每条消息的轮次
+    # 计算每条消息距最新 assistant 的轮次
     rounds = _count_rounds_from_tail(messages)
 
     new_messages = list(messages)
@@ -164,8 +163,7 @@ def demote_stale_tail_tools(
         if role != "tool":
             continue
 
-        msg_round = rounds[i]
-        age = current_round - msg_round
+        age = rounds[i]
         if age <= config.stale_rounds_threshold:
             continue
 

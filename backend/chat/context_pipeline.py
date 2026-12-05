@@ -302,12 +302,9 @@ class ContextPipeline:
         from backend.chat.tail_demotion import demote_stale_tail_tools
 
         tail_start = max(0, len(messages) - self.keep_recent)
-        # 轮次 = 消息列表中全部 assistant 消息数（0 表示没有 assistant，
-        # 所有 tool 消息都不降级）
-        current_round = sum(1 for m in messages if m.get("role") == "assistant")
 
         before_tokens = estimate_messages_tokens(messages)
-        demoted, _saved = demote_stale_tail_tools(messages, tail_start, current_round)
+        demoted, _saved = demote_stale_tail_tools(messages, tail_start)
         messages[:] = demoted
         after_tokens = estimate_messages_tokens(messages)
         return before_tokens, after_tokens

@@ -934,7 +934,7 @@ def _tool_messages(llm_mock) -> list:
 
 
 @pytest.mark.asyncio()
-async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
+async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch, tmp_path):
     """超过 SAGE_TOOL_RESULT_CAP_CHARS 的工具结果在 LLM 上下文中被截断。
 
     UI 事件 (AgentEvent.tool_result.content) 保留全文; 进 LLM 的 tool
@@ -942,6 +942,7 @@ async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
     后续每轮迭代重复全额发送。
     """
     monkeypatch.setenv("SAGE_TOOL_RESULT_CAP_CHARS", "200")
+    monkeypatch.setenv("SAGE_USER_DATA_DIR", str(tmp_path))
 
     big_text = "x" * 5000
     tool_call = LLMToolCall(id="call_big", name="read_file", arguments="{}")
@@ -968,8 +969,8 @@ async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
     tool_msgs = _tool_messages(agent.llm_client)
     assert len(tool_msgs) == 1
     ctx_content = tool_msgs[0]["content"]
-    assert "[已截断" in ctx_content
-    assert "保留前 200 字符" in ctx_content
+    assert "工具结果已缩减" in ctx_content
+    assert "spill://" in ctx_content
     assert len(ctx_content) < 600
 
     # UI 事件保留全文 (工具结果经 json.dumps 序列化后下发)
@@ -978,7 +979,7 @@ async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
 
 
 @pytest.mark.asyncio()
-async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatch):
+async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatch, tmp_path):
     """run 级累计预算耗尽后, 后续工具结果不再注入上下文, 以占位说明替代。
 
     预算 10 字符: 第一个结果 (json 后 ~52 字符) 只注入前 10 字符并耗尽
@@ -986,6 +987,7 @@ async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatc
     """
     monkeypatch.setenv("SAGE_TOOL_RESULT_CAP_CHARS", "10000")
     monkeypatch.setenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "10")
+    monkeypatch.setenv("SAGE_USER_DATA_DIR", str(tmp_path))
 
     def _tool(name: str, body: str) -> LLMToolCall:
         return LLMToolCall(id=f"call_{name}", name=name, arguments="{}")
@@ -1022,7 +1024,7 @@ async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatc
                  if m.get("role") == "tool"]
     assert len(tool_msgs) == 2
     # 第一个: 部分注入 (预算 10 字符) + 截断说明; 第二个: 预算耗尽 → 全占位
-    assert "保留前 10 字符" in tool_msgs[0]["content"]
+    assert "工具结果已缩减" in tool_msgs[0]["content"]
     assert "未注入上下文" in tool_msgs[1]["content"]
 
 
