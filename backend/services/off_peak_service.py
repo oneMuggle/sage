@@ -54,11 +54,12 @@ class OffPeakService:
         idle_level_required: IdleLevel = IdleLevel.DEEP,
         resume_session: bool = False,
         max_retries: int = 3,
+        priority: int = 0,
     ) -> OffPeakTask:
         """创建新的闲时任务。
 
         同会话同标题已有 QUEUED 任务时复用该行并更新执行参数（"最新胜"），
-        避免 LLM 重试/重复提交导致同一任务被排多次。
+        避免 LLM 重试/重复提交导致同一任务被排多次。``priority`` 越大越先调度。
         """
         existing = self.repo.find_queued_by_title(session_id, title)
         if existing is not None:
@@ -68,6 +69,7 @@ class OffPeakService:
                 idle_level_required,
                 resume_session,
                 max_retries,
+                priority=priority,
             )
             if updated:
                 refreshed = self.repo.get(existing.task_id)
@@ -85,6 +87,7 @@ class OffPeakService:
             idle_level_required=idle_level_required,
             resume_session=resume_session,
             max_retries=max_retries,
+            priority=priority,
         )
         return self.repo.create(task)
 
