@@ -21,6 +21,10 @@ interface LaneBoardState {
   lanes: Lane[];
   /** P2-5: board 快照的整体新鲜度摘要；board 拉取失败时置 null（不阻塞 lanes 渲染）。 */
   boardSummary: FreshnessSummaryInfo | null;
+  /** 2026-12-05（B7）：run.plan.updated → 每 run 的最新计划修订（lane 卡徽章）。 */
+  planRevisionsByRun: Record<string, PlanRevisionInfo>;
+  /** 2026-12-05（B5）：task.step.* → 每 lane 最近步骤时间线（卡片末条展示）。 */
+  stepByLane: Record<string, LaneStepView[]>;
   loading: boolean;
   error: string | null;
   teamIdFilter: string | null;
@@ -64,6 +68,45 @@ const CANONICAL_TASK_STATUS: Record<string, LaneStatus> = {
   'task.cancelled': 'cancelled',
 };
 
+/** 2026-12-05（B5）：`task.step.*` 投影出的 lane 步骤视图（每 lane 保留最近 5 条）。 */
+export interface LaneStepView {
+  step_id: string;
+  name: string;
+  status: 'running' | 'done' | 'failed';
+  started_at: number;
+  duration_ms?: number;
+  preview?: string;
+}
+
+export const MAX_STEPS_PER_LANE = 5;
+
+/** 2026-12-05（B7）：`run.plan.updated` 投影出的 run 级计划修订摘要。 */
+export interface PlanRevisionInfo {
+  revision: number;
+  action?: string;
+  updatedAt: number;
+}
+
+/**
+ * 2026-12-05（v30）：canonical 事件的 lane 键解析。
+ *
+ * 聊天子任务的 lane_id 为 `lane-<run_id>-<task_id>`（并发 run 隔离）；
+ * API 直建/旧数据可能是 `lane-<task_id>`。run 前缀优先，旧格式回退，
+ * 两者都不命中返回 null（未知 lane 忽略，不触发 refresh 防风暴）。
+ */
+export function resolveLaneId(
+  lanes: readonly Lane[],
+  event: Pick<RunEvent, 'run_id' | 'entity'>,
+): string | null {
+  const taskId = event.entity?.task_id;
+  if (!taskId) return null;
+  const scoped = `lane-${event.run_id}-${taskId}`;
+  if (lanes.some((lane) => lane.lane_id === scoped)) return scoped;
+  const legacy = `lane-${taskId}`;
+  if (lanes.some((lane) => lane.lane_id === legacy)) return legacy;
+  return null;
+}
+
 const ACTIVE_STATUSES: ReadonlySet<LaneStatus> = new Set(['created', 'ready', 'running']);
 
 const BLOCKED_STATUSES: ReadonlySet<LaneStatus> = new Set(['blocked']);
@@ -78,6 +121,79 @@ const FINISHED_STATUSES: ReadonlySet<LaneStatus> = new Set([
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+/**
+ * 2026-12-05（B5）：`task.step.*` → lane 步骤时间线。
+ *
+ * started 追加/重置同 step_id；completed/failed 就地更新（迟到订阅时补一条
+ * 终态记录，避免时间线丢事件）；每 lane 保留最近 MAX_STEPS_PER_LANE 条。
+ */
+function applyStepEvent(
+  set: (partial: Partial<LaneBoardState>) => void,
+  get: () => LaneBoardState,
+  laneId: string,
+  event: RunEvent,
+): void {
+  const payload = (event.payload ?? {}) as Record<string, unknown>;
+  const stepId = String(event.entity?.step_id ?? payload.step_id ?? '');
+  if (!stepId) return;
+  const name = String(event.entity?.step_name ?? payload.step_name ?? 'step');
+  const current = get().stepByLane[laneId] ?? [];
+
+  if (event.event_type === 'task.step.started') {
+    const view: LaneStepView = {
+      step_id: stepId,
+      name,
+      status: 'running',
+      started_at: event.occurred_at,
+    };
+    const next = [...current.filter((step) => step.step_id !== stepId), view].slice(
+      -MAX_STEPS_PER_LANE,
+    );
+    set({ stepByLane: { ...get().stepByLane, [laneId]: next } });
+    return;
+  }
+
+  const failed = event.event_type === 'task.step.failed' || payload.is_error === true;
+  const duration = typeof payload.duration_ms === 'number' ? payload.duration_ms : undefined;
+  const preview =
+    typeof payload.preview === 'string'
+      ? payload.preview
+      : typeof payload.error === 'string'
+        ? payload.error
+        : undefined;
+  const nextStatus: LaneStepView['status'] = failed ? 'failed' : 'done';
+  const existingIndex = current.findIndex((step) => step.step_id === stepId);
+  let next = current.map((step) =>
+    step.step_id === stepId
+      ? {
+          ...step,
+          status: nextStatus,
+          duration_ms: duration ?? step.duration_ms,
+          preview: preview ?? step.preview,
+        }
+      : step,
+  );
+  if (existingIndex < 0) {
+    next = [
+      ...next,
+      {
+        step_id: stepId,
+        name,
+        status: nextStatus,
+        started_at: event.occurred_at,
+        duration_ms: duration,
+        preview,
+      },
+    ];
+  }
+  set({
+    stepByLane: {
+      ...get().stepByLane,
+      [laneId]: next.slice(-MAX_STEPS_PER_LANE),
+    },
+  });
 }
 
 function groupLanes(lanes: readonly Lane[]): LaneBoardGroup {
@@ -101,6 +217,8 @@ function groupLanes(lanes: readonly Lane[]): LaneBoardGroup {
 export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
   lanes: [],
   boardSummary: null,
+  planRevisionsByRun: {},
+  stepByLane: {},
   loading: false,
   error: null,
   teamIdFilter: null,
@@ -225,11 +343,37 @@ export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
   },
 
   applyCanonicalEvent(event: RunEvent) {
+    // 2026-12-05（B7）：run 级计划演进 —— 写入每 run 的修订摘要，
+    // LaneCard 按 lane.run_id 展示徽章；不参与任务状态投影。
+    if (event.event_type === 'run.plan.updated') {
+      const payload = (event.payload ?? {}) as Record<string, unknown>;
+      const change = (payload.plan_change ?? {}) as Record<string, unknown>;
+      const revision = typeof payload.revision === 'number' ? payload.revision : 0;
+      const info: PlanRevisionInfo = {
+        revision,
+        action: typeof change.action === 'string' ? change.action : undefined,
+        updatedAt: event.occurred_at,
+      };
+      set({
+        planRevisionsByRun: {
+          ...get().planRevisionsByRun,
+          [event.run_id]: info,
+        },
+      });
+      return;
+    }
     const newStatus = CANONICAL_TASK_STATUS[event.event_type];
-    if (!newStatus) return;
-    const taskId = event.entity?.task_id;
-    if (!taskId) return;
-    const laneId = `lane-${taskId}`;
+    const isStepEvent = event.event_type.startsWith('task.step.');
+    if (!isStepEvent && !newStatus) return;
+    const laneId = resolveLaneId(get().lanes, event);
+    if (!laneId) return; // 未知 lane（API 直建/已清理/其他 run）—— 忽略
+
+    // 2026-12-05（B5）：task.step.* → lane 步骤时间线（不参与状态投影）。
+    if (isStepEvent) {
+      applyStepEvent(set, get, laneId, event);
+      return;
+    }
+
     const { lanes } = get();
     const index = lanes.findIndex((l) => l.lane_id === laneId);
     if (index === -1) return; // 未知 lane（API 直建/已清理）—— 忽略

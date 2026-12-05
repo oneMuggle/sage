@@ -73,12 +73,15 @@ class HeartbeatMonitor:
         """Check all running lanes for heartbeat health."""
         running_lanes = self.lane_registry.list_lanes_by_status(LaneStatus.RUNNING)
 
-        now = time.time()
+        # LaneHeartbeat.last_ping_at 是毫秒（见 models.py:199），阈值构造参数是
+        # 秒 —— 统一换算到毫秒比较。2026-12-05 修复：此前用 time.time()（秒）
+        # 直接相减，age 恒为负，monitor 永不触发。
+        now_ms = int(time.time() * 1000)
         for lane in running_lanes:
             if lane.heartbeat is None:
                 continue
 
-            age = now - lane.heartbeat.last_ping_at
+            age_ms = now_ms - lane.heartbeat.last_ping_at
 
             # Check if transport is dead
             if not lane.heartbeat.transport_alive:
@@ -89,7 +92,7 @@ class HeartbeatMonitor:
                 continue
 
             # Check if dead (no heartbeat for too long)
-            if age > self.dead_after:
+            if age_ms > self.dead_after * 1000:
                 lane.heartbeat.status = HeartbeatStatus.TRANSPORT_DEAD
                 self.lane_registry.update_lane(lane)
                 if self.on_dead:
@@ -97,7 +100,7 @@ class HeartbeatMonitor:
                 continue
 
             # Check if stalled (no heartbeat for a while)
-            if age > self.stalled_after:
+            if age_ms > self.stalled_after * 1000:
                 lane.heartbeat.status = HeartbeatStatus.STALLED
                 self.lane_registry.update_lane(lane)
                 if self.on_stalled:

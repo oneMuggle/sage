@@ -56,6 +56,7 @@ from backend.data.migrations.v30_task_system_correctness import (
 from backend.data.migrations.v31_scheduled_occurrences import (
     _v31_scheduled_occurrences,
 )
+from backend.data.migrations.v32_lane_run_id import _v32_lane_run_id
 
 logger = logging.getLogger(__name__)
 
@@ -633,6 +634,7 @@ register_migration(
 register_migration(
     31, "scheduled_occurrences", _v31_scheduled_occurrences
 )
+register_migration(32, "lane_run_id", _v32_lane_run_id)
 
 
 def ensure_version_table(conn: Any) -> None:

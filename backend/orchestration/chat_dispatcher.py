@@ -37,6 +37,7 @@ from backend.orchestration.orch_settings import OrchSettings, load_orch_settings
 from backend.orchestration.pause_state import PauseState
 from backend.orchestration.plan_approval_gate import enforce_plan_approval
 from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_hierarchy
+from backend.orchestration.plan_revisions import record_plan_revision
 from backend.orchestration.prompt_cache_gate import PromptCacheGate
 from backend.orchestration.report_schema import Assertion
 from backend.orchestration.subagent_events import SubagentEventSink
@@ -523,10 +524,18 @@ class ChatDispatcher:
     def _is_lane_acceptance_pending(self, task_id: str) -> bool:
         """task 目录是否对应待验收 lane；查询失败按非留存处理（fail-open 清扫）。"""
         try:
-            lane = self.lane_registry.get_lane(f"lane-{task_id}")
+            lane = self.lane_registry.get_lane(self._lane_id_for(task_id))
         except Exception:  # noqa: BLE001 — 注册表异常不阻塞清扫
             return False
         return bool(lane is not None and (lane.metadata or {}).get("acceptance_pending"))
+
+    def _lane_id_for(self, task_id: str) -> str:
+        """聊天子任务 lane 键：run 前缀隔离并发 run 的同名任务（t1..tN）。
+
+        2026-12-05：此前为 ``lane-<task_id>``，两个并发 run 的 t1 会经
+        ``INSERT OR REPLACE`` 互相覆盖。run_id 已通过白名单校验（无路径分隔符）。
+        """
+        return f"lane-{self.run_id}-{task_id}"
 
     def _prune_after_sweep(self) -> None:
         """rmtree 成功后清理 git worktree 管理元数据（best-effort，全吞降级）。"""
@@ -729,12 +738,14 @@ class ChatDispatcher:
         """记录"被 LLM 调整过"的 task_id（前端展示标记）。"""
         self._adjusted_plan_ids.add(task_id)
 
-    def _persist_plan(self) -> None:
+    def _persist_plan(self, reason: Optional[str] = None) -> None:
         """把内存计划回写 orch_runs.plan_json（动态调整持久化）。
 
         保留原 JSON 的其他字段（team / reasoning 等），只替换 tasks ——
-        resume 端点据此重建调整后的计划。失败降级（logger.warning）：
-        调整已生效于内存态，持久化是增强而非必需。
+        resume 端点据此重建调整后的计划。成功后追加一条
+        ``orch_plan_revisions``（2026-12-05：此前运行中 LLM 修订在修订面板
+        不可见）。失败降级（logger.warning）：调整已生效于内存态，持久化是
+        增强而非必需。
         """
         try:
             run = self._orch_run_repo.get(self.run_id)
@@ -752,6 +763,12 @@ class ChatDispatcher:
             raw["revision"] = self._plan_revision
             run.plan_json = json.dumps(raw, ensure_ascii=False)
             self._orch_run_repo.upsert(run)
+            try:
+                record_plan_revision(self.run_id, run.plan_json, reason=reason)
+            except Exception as rev_exc:  # noqa: BLE001 — 修订落库不阻塞计划调整
+                logger.warning(
+                    "plan 修订落库失败 run_id=%s err=%s", self.run_id, rev_exc
+                )
         except Exception as exc:  # noqa: BLE001 — 降级铁律
             logger.warning("plan 回写失败 run_id=%s err=%s", self.run_id, exc)
 
@@ -846,7 +863,7 @@ class ChatDispatcher:
                 "agent_id": item.get("agent_id"),
             }
         )
-        self._persist_plan()
+        self._persist_plan(f"llm_update:{task_id}")
         return {
             "success": True,
             "task_id": task_id,
@@ -901,7 +918,7 @@ class ChatDispatcher:
         self._publish_plan_updated(
             {"action": "cancel", "task_id": task_id, "reason": reason}
         )
-        self._persist_plan()
+        self._persist_plan(f"llm_cancel:{task_id}")
         # RP1: 未派发任务从未进过任务树 —— 补一条 cancelled 事件让前端即时
         # 可见（否则用户看到的是任务凭空消失，无法区分"取消"与"遗漏"）。
         self._emit_task_status(
@@ -1030,7 +1047,7 @@ class ChatDispatcher:
                 "parent_task_id": normalized_item.get("parent_task_id"),
             }
         )
-        self._persist_plan()
+        self._persist_plan(f"llm_add:{task_id}")
         return {
             "success": True,
             "task_id": task_id,
@@ -1792,7 +1809,7 @@ class ChatDispatcher:
         self, state: ChatTaskState, workspace_dir: Path
     ) -> None:
         """A4：成功 lane 的 worktree 留存待验收；标记失败则回落清理。"""
-        lane_id = f"lane-{state.task_id}"
+        lane_id = self._lane_id_for(state.task_id)
         try:
             lane = self.lane_registry.get_lane(lane_id)
             if lane is None:
@@ -1816,7 +1833,7 @@ class ChatDispatcher:
         子 agent 优先使用 worktree 的 ToolPolicy 根目录；不可用时回落 scratch。
         """
         task_id = f"task-{state.task_id}"
-        lane_id = f"lane-{state.task_id}"
+        lane_id = self._lane_id_for(state.task_id)
         scratch_dir = self._scratch_dir_for(state)
         scratch_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1860,6 +1877,7 @@ class ChatDispatcher:
         lane = Lane(
             lane_id=lane_id,
             task_id=task_id,
+            run_id=self.run_id,
             agent_id=state.agent_id,
             worktree=str(workspace_dir) if workspace_dir else None,
             metadata={"task_id": state.task_id},
@@ -2841,7 +2859,7 @@ class ChatDispatcher:
         子 lane（``lane-<task_id>``）与 review lane 自身都写；lane 缺失
         或更新失败只记 debug，不影响聚合返回（调用方 try 已兜底）。
         """
-        lane_ids = [f"lane-{s.task_id}" for s in states]
+        lane_ids = [self._lane_id_for(s.task_id) for s in states]
         lane_ids.append(f"lane-review-{self.run_id}")
         for lane_id in lane_ids:
             try:

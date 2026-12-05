@@ -38,6 +38,7 @@ class LaneRegistry:
         task_id: Union[str, Lane],
         worktree: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        run_id: Optional[str] = None,
     ) -> Lane:
         """
         Create a new lane for a task.
@@ -76,6 +77,7 @@ class LaneRegistry:
             lane = Lane(
                 lane_id=f"lane-{uuid.uuid4().hex[:12]}",
                 task_id=task_id,
+                run_id=run_id,
                 worktree=worktree,
                 metadata=dict(metadata or {}),
             )

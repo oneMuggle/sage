@@ -1070,25 +1070,31 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 _scout_detail = preflight_context.pop(
                                     "scout_facts_detail", None
                                 )
-                                # M12 (2026-12-04): 事实账本回读 —— 把同会话
-                                # 已入账的 active/contested 事实注入拆解上下文。
-                                # load_fact_context 自身 fail-open（返回空串）。
-                                from backend.orchestration.fact_context import (
-                                    load_fact_context,
-                                )
+                            else:
+                                # preflight 失败/降级为 None —— 归一化为空 dict，
+                                # 后续事实账本注入与会话引用仍然生效。
+                                preflight_context = {}
+                                _scout_detail = None
+                            # M12 + 2026-12-05：事实账本**无条件**回读 ——
+                            # preflight 未产出 context 时也要把同会话已入账的
+                            # active/contested 事实注入拆解上下文。
+                            # load_fact_context 自身 fail-open（返回空串）。
+                            from backend.orchestration.fact_context import (
+                                attach_fact_context,
+                            )
 
-                                preflight_context["fact_context"] = load_fact_context(
-                                    data.session_id
+                            preflight_context = attach_fact_context(
+                                preflight_context, data.session_id
+                            )
+                            if isinstance(_scout_detail, dict):
+                                scout_facts_client_meta_json = (
+                                    build_scout_client_meta_json(_scout_detail)
                                 )
-                                if isinstance(_scout_detail, dict):
-                                    scout_facts_client_meta_json = (
-                                        build_scout_client_meta_json(_scout_detail)
-                                    )
-                                _complexity_info = preflight_context.get("complexity")
-                                if isinstance(_complexity_info, dict):
-                                    _level = _complexity_info.get("complexity")
-                                    if isinstance(_level, str):
-                                        preflight_complexity = _level
+                            _complexity_info = preflight_context.get("complexity")
+                            if isinstance(_complexity_info, dict):
+                                _level = _complexity_info.get("complexity")
+                                if isinstance(_level, str):
+                                    preflight_complexity = _level
                             # Task 6 (2026-12-02): 注入 session_references
                             # 供 planner 在拆解时参考相关历史会话。
                             # 任何失败降级为空列表，不阻断编排流程。

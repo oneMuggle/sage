@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
+import type { LaneStepView, PlanRevisionInfo } from '../../entities/orchestration/laneBoardStore';
 import { useTaskCenterStore } from '../../features/task-center/taskCenterStore';
 import type {
   FreshnessSummaryInfo,
@@ -36,6 +37,12 @@ function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+/** 2026-12-05（B5）：步骤耗时 —— 850ms / 1.2s。 */
+function formatStepDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
 const STATUS_COLORS: Record<LaneStatus, string> = {
   created: 'bg-bg-subtle text-text-secondary',
   ready: 'bg-info/15 text-info',
@@ -52,9 +59,13 @@ interface LaneCardProps {
   now: number;
   onCancel: (laneId: string) => void;
   onSelect: (laneId: string) => void;
+  /** 2026-12-05（B7）：所属 run 的最新计划修订（lane.run_id 命中时展示）。 */
+  planRevision?: PlanRevisionInfo;
+  /** 2026-12-05（B5）：该 lane 最近的步骤时间线（末条展示）。 */
+  steps?: LaneStepView[];
 }
 
-function LaneCard({ lane, now, onCancel, onSelect }: LaneCardProps) {
+function LaneCard({ lane, now, onCancel, onSelect, planRevision, steps }: LaneCardProps) {
   const { t } = useI18n();
   const statusLabels: Record<LaneStatus, string> = {
     created: t('orchestration.status.created'),
@@ -154,6 +165,31 @@ function LaneCard({ lane, now, onCancel, onSelect }: LaneCardProps) {
           {lane.error}
         </div>
       )}
+      {/* 2026-12-05（B5）：最近一步（来自 task.step.* canonical 事件）。 */}
+      {steps &&
+        steps.length > 0 &&
+        (() => {
+          const last = steps[steps.length - 1];
+          const color =
+            last.status === 'failed'
+              ? 'text-error'
+              : last.status === 'running'
+                ? 'text-success'
+                : 'text-text-muted';
+          return (
+            <div
+              data-testid="lane-step"
+              data-status={last.status}
+              className={`mt-1 text-xs truncate ${color}`}
+              title={last.preview || last.name}
+            >
+              {last.status === 'running' ? '🔧' : last.status === 'failed' ? '✗' : '✓'} {last.name}
+              {last.status !== 'running' && last.duration_ms != null
+                ? ` · ${formatStepDuration(last.duration_ms)}`
+                : ''}
+            </div>
+          );
+        })()}
       {/* M6（2026-12-04）：可观测性徽章 —— token / 模型 / 父任务 / 重试次数。 */}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         {lane.used_tokens != null && lane.used_tokens > 0 && (
@@ -195,6 +231,15 @@ function LaneCard({ lane, now, onCancel, onSelect }: LaneCardProps) {
             {lane.retry_count}×
           </span>
         )}
+        {planRevision && (
+          <span
+            data-testid="lane-plan-revision"
+            className="px-1.5 py-0.5 text-xs rounded bg-info/15 text-info"
+            title={planRevision.action ? `计划已调整（${planRevision.action}）` : '计划已调整'}
+          >
+            计划已调整 rev {planRevision.revision}
+          </span>
+        )}
       </div>
       {!isTerminal && (
         <button
@@ -217,6 +262,8 @@ interface ColumnProps {
   now: number;
   onCancel: (laneId: string) => void;
   onSelect: (laneId: string) => void;
+  planRevisionsByRun: Record<string, PlanRevisionInfo>;
+  stepByLane: Record<string, LaneStepView[]>;
 }
 
 /** P2-5: overall_level → 色徽章映射（fresh=green / stale=yellow / dead=red）。 */
@@ -257,7 +304,15 @@ function FreshnessBadge({ summary }: { summary: FreshnessSummaryInfo }) {
     </div>
   );
 }
-function Column({ title, lanes, now, onCancel, onSelect }: ColumnProps) {
+function Column({
+  title,
+  lanes,
+  now,
+  onCancel,
+  onSelect,
+  planRevisionsByRun,
+  stepByLane,
+}: ColumnProps) {
   const { t } = useI18n();
   return (
     <div className="flex-1 min-w-0">
@@ -278,6 +333,8 @@ function Column({ title, lanes, now, onCancel, onSelect }: ColumnProps) {
               now={now}
               onCancel={onCancel}
               onSelect={onSelect}
+              planRevision={lane.run_id ? planRevisionsByRun[lane.run_id] : undefined}
+              steps={stepByLane[lane.lane_id]}
             />
           ))
         )}
@@ -371,6 +428,8 @@ export function LaneBoard() {
   const { t } = useI18n();
   const lanes = useLaneBoardStore((s) => s.lanes);
   const boardSummary = useLaneBoardStore((s) => s.boardSummary);
+  const planRevisionsByRun = useLaneBoardStore((s) => s.planRevisionsByRun);
+  const stepByLane = useLaneBoardStore((s) => s.stepByLane);
   const loading = useLaneBoardStore((s) => s.loading);
   const error = useLaneBoardStore((s) => s.error);
   const load = useLaneBoardStore((s) => s.load);
@@ -442,6 +501,8 @@ export function LaneBoard() {
           now={now}
           onCancel={handleCancel}
           onSelect={handleSelect}
+          planRevisionsByRun={planRevisionsByRun}
+          stepByLane={stepByLane}
         />
         <Column
           title={t('orchestration.column.blocked')}
@@ -449,6 +510,8 @@ export function LaneBoard() {
           now={now}
           onCancel={handleCancel}
           onSelect={handleSelect}
+          planRevisionsByRun={planRevisionsByRun}
+          stepByLane={stepByLane}
         />
         <Column
           title={t('orchestration.column.finished')}
@@ -456,6 +519,8 @@ export function LaneBoard() {
           now={now}
           onCancel={handleCancel}
           onSelect={handleSelect}
+          planRevisionsByRun={planRevisionsByRun}
+          stepByLane={stepByLane}
         />
       </div>
     </div>
