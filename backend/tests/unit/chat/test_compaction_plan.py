@@ -38,3 +38,8 @@ def test_resolve_keep_recent_tokens_bounds():
     assert resolve_keep_recent_tokens(100_000) <= 20_000
     assert resolve_keep_recent_tokens(10_000) >= 2_000
     assert resolve_keep_recent_tokens(None) > 0
+
+
+def test_small_threshold_does_not_swallow_whole_history():
+    # 小阈值（测试/小窗口）下保留预算必须小于阈值，否则永远无可压缩前缀
+    assert resolve_keep_recent_tokens(100) < 100

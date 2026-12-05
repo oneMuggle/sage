@@ -22,7 +22,11 @@ ENV_KEEP_RECENT_TOKENS = "SAGE_COMPACT_KEEP_RECENT_TOKENS"
 
 
 def resolve_keep_recent_tokens(threshold: Optional[int] = None) -> int:
-    """保留预算：env > 阈值/5（夹在 [2k, 20k]）> 默认 12k。"""
+    """保留预算：env > 阈值/5（夹在 [2k, 20k]）> 默认 12k。
+
+    小阈值（测试/小窗口）下 2k 地板可能吞掉整段历史，导致永远无可压缩
+    前缀；因此下限同时不超过阈值的三分之一。
+    """
     raw = os.environ.get(ENV_KEEP_RECENT_TOKENS, "").strip()
     if raw:
         try:
@@ -32,9 +36,9 @@ def resolve_keep_recent_tokens(threshold: Optional[int] = None) -> int:
         except ValueError:
             pass
     if threshold and threshold > 0:
-        return max(
-            MIN_KEEP_RECENT_TOKENS, min(threshold // 5, MAX_KEEP_RECENT_TOKENS)
-        )
+        preferred = min(threshold // 5, MAX_KEEP_RECENT_TOKENS)
+        floor = min(MIN_KEEP_RECENT_TOKENS, max(1, threshold // 3))
+        return max(floor, preferred)
     return DEFAULT_KEEP_RECENT_TOKENS
 
 
