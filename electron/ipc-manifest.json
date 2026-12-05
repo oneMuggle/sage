@@ -349,6 +349,8 @@
     "research_pipeline_get": { "method": "GET", "path": "/api/v1/research-pipeline/{project_id}" },
     "research_pipeline_init": { "method": "POST", "path": "/api/v1/research-pipeline/init" },
     "research_pipeline_integrity_check": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/integrity-check" },
+    "research_pipeline_list_artifacts": { "method": "GET", "path": "/api/v1/research-pipeline/{project_id}/artifacts" },
+    "research_pipeline_record_artifact": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/artifacts" },
     "research_pipeline_skip_checkpoint": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/checkpoints/{checkpoint_id}/skip" },
     "revision_coach_complete_round": { "method": "POST", "path": "/api/v1/revision-coach/complete-round" },
     "revision_coach_get": { "method": "GET", "path": "/api/v1/revision-coach/{session_id}" },

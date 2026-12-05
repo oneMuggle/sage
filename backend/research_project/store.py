@@ -48,6 +48,15 @@ class ResearchProjectRepository:
                     PRIMARY KEY (project_id, writing_session_id)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS research_project_passports (
+                    project_id TEXT PRIMARY KEY,
+                    passport_dir TEXT NOT NULL,
+                    run_id TEXT,
+                    manifest_sha256 TEXT,
+                    bound_at TEXT NOT NULL
+                )
+            """)
             if not caller_owns_transaction:
                 conn.commit()
 
@@ -162,6 +171,39 @@ class ResearchProjectRepository:
         if row is None:
             return None
         return row["writing_session_id"]
+
+    def bind_passport(
+        self,
+        project_id: uuid.UUID,
+        passport_dir: str,
+        run_id: Optional[str] = None,
+        manifest_sha256: Optional[str] = None,
+    ) -> None:
+        """显式绑定项目 ↔ 材料护照目录（一个项目一个绑定，后者覆盖前者）。"""
+        now = datetime.now(timezone.utc).isoformat()  # noqa: UP017
+        with self._transaction() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO research_project_passports
+                   (project_id, passport_dir, run_id, manifest_sha256, bound_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (str(project_id), passport_dir, run_id, manifest_sha256, now),
+            )
+
+    def get_bound_passport(self, project_id: uuid.UUID) -> Optional[dict]:
+        """返回项目绑定的护照信息；未绑定返回 None。"""
+        conn = self.db.get_connection()
+        row = conn.execute(
+            """SELECT * FROM research_project_passports WHERE project_id = ?""",
+            (str(project_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "passport_dir": row["passport_dir"],
+            "run_id": row["run_id"],
+            "manifest_sha256": row["manifest_sha256"],
+            "bound_at": row["bound_at"],
+        }
 
     @staticmethod
     def _serialize_phases(phases) -> str:

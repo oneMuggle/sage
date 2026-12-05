@@ -22,6 +22,7 @@ import {
   type LiteratureStep,
 } from '../../../shared/api/literatureApi';
 import { projectApi } from '../../../shared/api/projectApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { MaterialsPanel } from '../components/literature/MaterialsPanel';
@@ -187,7 +188,31 @@ export const LiteratureStage = memo(function LiteratureStage() {
     setBusy(true);
     setError(null);
     try {
-      setPassport(await literatureApi.exportPassport(workspacePath, selectedRunId));
+      const manifest = await literatureApi.exportPassport(workspacePath, selectedRunId);
+      setPassport(manifest);
+      // 产物链：文献 run 与护照登记到流水线（失败静默，不阻塞主流程）。
+      if (activeProjectId) {
+        void researchPipelineApi
+          .recordArtifact(activeProjectId, {
+            stage: 'literature',
+            kind: 'literature_run',
+            path: selectedRunId,
+            metadata: { topic: runStatus?.topic ?? '' },
+          })
+          .catch(() => {
+            /* 静默 */
+          });
+        void researchPipelineApi
+          .recordArtifact(activeProjectId, {
+            stage: 'literature',
+            kind: 'passport',
+            path: manifest.paths.zip ?? manifest.paths.dir ?? '',
+            metadata: { ...manifest.counts },
+          })
+          .catch(() => {
+            /* 静默 */
+          });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '生成护照失败');
     } finally {

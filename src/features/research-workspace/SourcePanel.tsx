@@ -1,12 +1,18 @@
 /**
  * 工作区左侧导航栏（SourcePanel）。
  *
- * 三块内容：
+ * 四块内容：
  * - 阶段导航：点击回看已完成/当前阶段
  * - 按阶段切换的资源列表（文献库 / 章节大纲 / 提示）
+ * - 产物链：本项目各阶段登记的产物（handoff 记录）
  */
 
-import { memo, useEffect } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
+
+import {
+  researchPipelineApi,
+  type PipelineArtifactView,
+} from '../../shared/api/researchPipelineApi';
 
 import { useResearchWorkspaceStore } from './researchWorkspaceStore';
 import { PIPELINE_STAGES, type PipelineStageValue } from './types';
@@ -43,6 +49,26 @@ export const SourcePanel = memo(function SourcePanel() {
   const currentStage: PipelineStageValue = pipelineState?.current_stage ?? 'ideation';
   const activeStage = viewingStage ?? currentStage;
   const currentIdx = PIPELINE_STAGES.indexOf(currentStage);
+
+  const projectId = pipelineState?.project_id ?? null;
+  const [artifacts, setArtifacts] = useState<PipelineArtifactView[]>([]);
+
+  const loadArtifacts = useCallback(async () => {
+    if (!projectId) {
+      setArtifacts([]);
+      return;
+    }
+    try {
+      const result = await researchPipelineApi.listArtifacts(projectId);
+      setArtifacts(result.artifacts);
+    } catch {
+      /* 产物链加载失败静默降级，不阻塞工作区 */
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadArtifacts();
+  }, [loadArtifacts, pipelineState?.current_stage, pipelineState?.updated_at]);
 
   useEffect(() => {
     if (activeStage === 'literature' && materials.length === 0 && !materialsLoading) {
@@ -106,10 +132,54 @@ export const SourcePanel = memo(function SourcePanel() {
         ) : (
           <p className="text-xs text-text-muted">{STAGE_LABELS[activeStage]}阶段暂无侧栏资源。</p>
         )}
+
+        <div className="mt-4 border-t border-border pt-3">
+          <h3 className="mb-2 flex items-center justify-between text-xs font-medium uppercase tracking-wide text-text-muted">
+            产物链
+            <button
+              className="font-normal normal-case text-text-muted hover:text-text"
+              onClick={() => void loadArtifacts()}
+            >
+              刷新
+            </button>
+          </h3>
+          {artifacts.length === 0 ? (
+            <p className="text-xs text-text-muted">尚无阶段产物</p>
+          ) : (
+            <ul className="space-y-1">
+              {artifacts.map((artifact) => (
+                <li
+                  key={artifact.id}
+                  className="truncate rounded px-1 py-0.5 text-xs text-text"
+                  title={artifact.path ?? JSON.stringify(artifact.metadata)}
+                >
+                  <span className="text-text-muted">
+                    [{STAGE_LABELS[artifact.stage as PipelineStageValue] ?? artifact.stage}]{' '}
+                  </span>
+                  {artifact.kind}
+                  {artifactSummary(artifact) ? (
+                    <span className="text-text-muted"> · {artifactSummary(artifact)}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
     </aside>
   );
 });
+
+function artifactSummary(artifact: PipelineArtifactView): string {
+  if (artifact.path) {
+    const parts = artifact.path.split(/[\\/]/).filter(Boolean);
+    return parts[parts.length - 1] ?? artifact.path;
+  }
+  const entries = Object.entries(artifact.metadata)
+    .slice(0, 2)
+    .map(([key, value]) => `${key}=${String(value)}`);
+  return entries.join(', ');
+}
 
 function ResourceList({
   title,

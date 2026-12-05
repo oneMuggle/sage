@@ -14,13 +14,14 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Protocol
+from typing import Any, Callable, Dict, List, Optional, Protocol
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.orchestration._lazy_lock import LazyLock
 
+from .artifacts import ArtifactRecord, MemoryArtifactStore
 from .checkpoints import (
     CheckpointError,
     advance_pipeline,
@@ -29,6 +30,7 @@ from .checkpoints import (
     init_pipeline,
     skip_stage_checkpoint,
 )
+from .handoff import validate_stage_kind
 from .integrity_modes import (
     IntegrityModesReport,
     ModeCheckResult,
@@ -52,6 +54,47 @@ class PipelineStore(Protocol):
     async def save(self, state: PipelineState) -> PipelineState: ...
 
     async def get(self, project_id: str) -> Optional[PipelineState]: ...
+
+
+class ArtifactStore(Protocol):
+    """阶段产物仓库协议。"""
+
+    async def record(
+        self,
+        project_id: str,
+        stage: str,
+        kind: str,
+        path: Optional[str] = None,
+        sha256: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> ArtifactRecord: ...
+
+    async def list(
+        self, project_id: str, stage: Optional[str] = None
+    ) -> List[ArtifactRecord]: ...
+
+
+class RecordArtifactRequest(BaseModel):
+    stage: str
+    kind: str
+    path: Optional[str] = None
+    sha256: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class ArtifactDTO(BaseModel):
+    id: str
+    project_id: str
+    stage: str
+    kind: str
+    path: Optional[str] = None
+    sha256: Optional[str] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+
+
+class ArtifactListResponse(BaseModel):
+    artifacts: List[ArtifactDTO] = Field(default_factory=list)
 
 
 class InitPipelineRequest(BaseModel):
@@ -140,6 +183,8 @@ def create_research_pipeline_router(
     llm_provider: Optional[Callable[[], LLMCallable]] = None,
     store: Optional[PipelineStore] = None,
     store_factory: Optional[Callable[[], PipelineStore]] = None,
+    artifact_store: Optional[ArtifactStore] = None,
+    artifact_store_factory: Optional[Callable[[], ArtifactStore]] = None,
 ) -> APIRouter:
     """创建流水线路由。
 
@@ -164,6 +209,17 @@ def create_research_pipeline_router(
             assert store_factory is not None
             state_store = store_factory()
         return state_store
+
+    artifact_state: Optional[ArtifactStore] = artifact_store
+    if artifact_state is None and artifact_store_factory is None:
+        artifact_state = MemoryArtifactStore()
+
+    def _artifact_store() -> ArtifactStore:
+        nonlocal artifact_state
+        if artifact_state is None:
+            assert artifact_store_factory is not None
+            artifact_state = artifact_store_factory()
+        return artifact_state
 
     router = APIRouter(
         prefix="/api/v1/research-pipeline",
@@ -265,6 +321,41 @@ def create_research_pipeline_router(
         )
         return _to_integrity_response(report)
 
+    @router.post("/{project_id}/artifacts", response_model=ArtifactDTO)
+    async def record_artifact_endpoint(project_id: str, body: RecordArtifactRequest):
+        await _require_state(_store(), project_id)
+        try:
+            stage = validate_stage_kind(body.stage, body.kind)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record = await _artifact_store().record(
+            project_id=project_id,
+            stage=stage.value,
+            kind=body.kind,
+            path=(body.path or None),
+            sha256=(body.sha256 or None),
+            metadata=body.metadata or {},
+        )
+        return _artifact_dto(record)
+
+    @router.get(
+        "/{project_id}/artifacts", response_model=ArtifactListResponse
+    )
+    async def list_artifacts_endpoint(
+        project_id: str, stage: Optional[str] = Query(None)
+    ):
+        await _require_state(_store(), project_id)
+        stage_value: Optional[str] = None
+        if stage is not None:
+            try:
+                stage_value = PipelineStage(stage).value
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"未知流水线阶段: {stage}"
+                ) from exc
+        records = await _artifact_store().list(project_id, stage=stage_value)
+        return ArtifactListResponse(artifacts=[_artifact_dto(r) for r in records])
+
     return router
 
 
@@ -361,8 +452,25 @@ def _mode_verdict_dto(result: ModeCheckResult) -> ModeVerdictDTO:
     )
 
 
+def _artifact_dto(record: ArtifactRecord) -> ArtifactDTO:
+    data = record.to_dict()
+    return ArtifactDTO(
+        id=data["id"],
+        project_id=data["project_id"],
+        stage=data["stage"],
+        kind=data["kind"],
+        path=data.get("path"),
+        sha256=data.get("sha256"),
+        metadata=data.get("metadata") or {},
+        created_at=data["created_at"],
+    )
+
+
 __all__ = [
     "AdvanceRequest",
+    "ArtifactDTO",
+    "ArtifactListResponse",
+    "ArtifactStore",
     "CheckpointDTO",
     "ConfirmCheckpointRequest",
     "InitPipelineRequest",
@@ -371,6 +479,7 @@ __all__ = [
     "ModeVerdictDTO",
     "PipelineStateDTO",
     "PipelineStore",
+    "RecordArtifactRequest",
     "SkipCheckpointRequest",
     "StateStore",
     "create_research_pipeline_router",
