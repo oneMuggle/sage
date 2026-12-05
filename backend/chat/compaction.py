@@ -20,6 +20,7 @@ import logging
 import os
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
+from backend.chat.compaction_breaker import CompactionCircuitBreaker, circuit_breaker
 from backend.chat.compaction_support import (
     MessageLike,
     append_file_operations,
@@ -254,55 +255,8 @@ class CompactionError(RuntimeError):
     """
 
 
-# ── H3: 压缩熔断器 ──────────────────────────────────────────────────────────
-# 借鉴 ZCode compact/policy.ts MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3。
-# 连续 N 次 LLM 压缩失败后熔断，降级到 mechanical_compact()，防止雪崩。
-
-
-class CompactionCircuitBreaker:
-    """连续失败计数器，达到上限后熔断。
-
-    用法::
-
-        breaker = CompactionCircuitBreaker()
-        if breaker.is_open():
-            # 跳过 LLM，直接降级
-        try:
-            result = await llm_call()
-            breaker.record_success()
-        except Exception:
-            breaker.record_failure()
-
-    测试用 :meth:`reset` 清零（模块级单例跨测试用例会积累状态）。
-    """
-
-    MAX_FAILURES: int = 3
-
-    def __init__(self) -> None:
-        self._consecutive_failures: int = 0
-
-    def record_failure(self) -> None:
-        self._consecutive_failures += 1
-
-    def record_success(self) -> None:
-        self._consecutive_failures = 0
-
-    def is_open(self) -> bool:
-        """True 表示已连续失败 MAX_FAILURES 次，应跳过 LLM 调用。"""
-        return self._consecutive_failures >= self.MAX_FAILURES
-
-    @property
-    def failure_count(self) -> int:
-        return self._consecutive_failures
-
-    def reset(self) -> None:
-        """测试用：重置计数器。"""
-        self._consecutive_failures = 0
-
-
-#: 模块级单例（per-process）。所有压缩调用共享同一熔断状态。
-circuit_breaker = CompactionCircuitBreaker()
-
+# ── H3: 压缩熔断器（P0 抽取到独立模块，加冷却半开）─────────────────────────
+# 公开路径保持可用：backend.chat.compaction.circuit_breaker 仍可导入。
 
 
 # ---- 核心 API ---------------------------------------------------------------
