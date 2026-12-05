@@ -18,6 +18,10 @@ import { feedbackRoutes } from './feedback';
 import { literatureRoutes } from './literature';
 import { researchIdeationRoutes } from './research_ideation';
 import { researchPipelineRoutes } from './research_pipeline';
+<<<<<<< HEAD
+=======
+import { researchWritingRoutes } from './research_writing';
+>>>>>>> origin/main
 import { peerReviewRoutes } from './peer_review';
 import { revisionCoachRoutes } from './revision_coach';
 import { integrationRoutes } from './integrations';
@@ -49,6 +53,10 @@ export const DOMAIN_ROUTES: Record<string, CommandRoute> = {
   ...literatureRoutes,
   ...researchIdeationRoutes,
   ...researchPipelineRoutes,
+<<<<<<< HEAD
+=======
+  ...researchWritingRoutes,
+>>>>>>> origin/main
   ...peerReviewRoutes,
   ...revisionCoachRoutes,
 };

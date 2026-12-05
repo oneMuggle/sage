@@ -402,12 +402,23 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             item for item in outbox_items if item.get("kind") == "scheduled_task"
         ]
         goal_items = [item for item in outbox_items if item.get("kind") == "goal"]
+<<<<<<< HEAD
         # 闲时任务终态 (off_peak_task) 目前归入 background_tasks 桶 ——
         # Electron 尚无独立队列，等 Electron 加队列后再拆。
         background_items = [
             item
             for item in outbox_items
             if item.get("kind") not in ("scheduled_task", "goal")
+=======
+        # Phase 1: 闲时任务终态通知独立成桶，Electron 有独立开关（不再混入后台桶）。
+        off_peak_items = [
+            item for item in outbox_items if item.get("kind") == "off_peak_task"
+        ]
+        background_items = [
+            item
+            for item in outbox_items
+            if item.get("kind") not in ("scheduled_task", "goal", "off_peak_task")
+>>>>>>> origin/main
         ]
         return {
             "scheduled_tasks": scheduled_items,
@@ -416,6 +427,11 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             "background_tasks": background_items,
             # 闲时目标终态（kind: goal）
             "goal_notifications": goal_items,
+<<<<<<< HEAD
+=======
+            # 闲时任务终态（kind: off_peak_task）
+            "off_peak_tasks": off_peak_items,
+>>>>>>> origin/main
             # 2026-11-14 M1: 项目健康告警（逾期 / 阻塞）
             "project_health": get_project_health_notification_queue().drain(),
             # 2026-11-23 M4.3a: 编排 run 终态 / 等待审批通知

@@ -1,0 +1,58 @@
+id: theoretical
+name: 理论研究
+description: 理论建构结构（引言—理论框架—模型构建—命题推演—讨论—结论），适用于概念化与机制研究。
+sections:
+  - id: introduction
+    title: 引言
+    order: 0
+    guidance: 交代研究问题、理论意义与实践意义，以及本文的理论贡献定位。
+    target_words:
+      min: 500
+      max: 1100
+    requires_citations: true
+    min_sources: 4
+  - id: theoretical_framework
+    title: 理论框架
+    order: 1
+    guidance: 界定核心概念、梳理相关理论并说明本文采纳的理论视角。
+    target_words:
+      min: 600
+      max: 1500
+    requires_citations: true
+    min_sources: 6
+  - id: model_construction
+    title: 模型构建
+    order: 2
+    guidance: 在前述理论基础上构建概念模型或分析框架，明确变量与关系。
+    target_words:
+      min: 500
+      max: 1300
+    requires_citations: true
+    min_sources: 3
+  - id: proposition_derivation
+    title: 命题推演
+    order: 3
+    guidance: 由模型逐条推导可检验的命题或假设，并给出逻辑依据。
+    target_words:
+      min: 500
+      max: 1300
+    requires_citations: true
+    min_sources: 3
+  - id: discussion
+    title: 讨论
+    order: 4
+    guidance: 讨论模型的理论贡献、边界条件与可能的实证检验路径。
+    target_words:
+      min: 400
+      max: 1000
+    requires_citations: true
+    min_sources: 2
+  - id: conclusion
+    title: 结论
+    order: 5
+    guidance: 总结理论贡献、局限与后续研究议程。
+    target_words:
+      min: 200
+      max: 600
+    requires_citations: false
+    min_sources: 0

@@ -6,7 +6,11 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+<<<<<<< HEAD
 from typing import List, Optional
+=======
+from typing import Optional
+>>>>>>> origin/main
 
 from backend.data.database import _SQLITE_LOCK, Database
 from backend.research_project.models import (
@@ -98,7 +102,11 @@ class ResearchProjectRepository:
                 ),
             )
 
+<<<<<<< HEAD
     def get(self, project_id: uuid.UUID) -> Optional[ResearchProject]:
+=======
+    def get(self, project_id: uuid.UUID) -> ResearchProject | None:
+>>>>>>> origin/main
         conn = self.db.get_connection()
         row = conn.execute(
             "SELECT * FROM research_projects WHERE id = ?", (str(project_id),)
@@ -107,7 +115,11 @@ class ResearchProjectRepository:
             return None
         return self._row_to_project(row)
 
+<<<<<<< HEAD
     def list_projects(self, limit: int = 50) -> List[ResearchProject]:
+=======
+    def list_projects(self, limit: int = 50) -> list[ResearchProject]:
+>>>>>>> origin/main
         conn = self.db.get_connection()
         rows = conn.execute(
             "SELECT * FROM research_projects ORDER BY updated_at DESC LIMIT ?",

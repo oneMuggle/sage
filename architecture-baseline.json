@@ -2,9 +2,15 @@
   "version": 1,
   "files": {
     "backend/adapters/out/skill/inproc.py": 1178,
+<<<<<<< HEAD
     "backend/agents/profiles.py": 1323,
     "backend/api/arena_routes.py": 873,
     "backend/api/legacy_routes.py": 3393,
+=======
+    "backend/agents/profiles.py": 1320,
+    "backend/api/arena_routes.py": 873,
+    "backend/api/legacy_routes.py": 3375,
+>>>>>>> origin/main
     "backend/api/llm_proxy_routes.py": 1216,
     "backend/api/office_routes.py": 876,
     "backend/api/orchestration_router.py": 809,
@@ -14,6 +20,7 @@
     "backend/api/project_routes.py": 1420,
     "backend/api/project_schemas.py": 868,
     "backend/api/wiki_routes.py": 1858,
+<<<<<<< HEAD
     "backend/application/services/chat_service.py": 1619,
     "backend/cli/rescue.py": 814,
     "backend/core/legacy/agent.py": 4515,
@@ -22,16 +29,30 @@
     "backend/data/session_repo.py": 1279,
     "backend/data/settings_canonicalizer.py": 1146,
     "backend/main.py": 2432,
+=======
+    "backend/application/services/chat_service.py": 1601,
+    "backend/core/legacy/agent.py": 4516,
+    "backend/core/legacy/llm_client.py": 1817,
+    "backend/data/database.py": 2925,
+    "backend/data/session_repo.py": 1279,
+    "backend/data/settings_canonicalizer.py": 1146,
+    "backend/main.py": 2126,
+>>>>>>> origin/main
     "backend/mcp/pool.py": 967,
     "backend/memory/episodic.py": 984,
     "backend/memory/semantic.py": 805,
+<<<<<<< HEAD
     "backend/memory/manager.py": 1532,
+=======
+    "backend/memory/manager.py": 1513,
+>>>>>>> origin/main
     "backend/office/edit.py": 1768,
     "backend/office/excel.py": 1262,
     "backend/office/staging_quarantine.py": 1383,
     "backend/office/template_library.py": 1259,
     "backend/office/tool_service.py": 1023,
     "backend/office/word.py": 1901,
+<<<<<<< HEAD
     "backend/orchestration/chat_dispatcher.py": 3021,
     "backend/scheduler/evolution.py": 3006,
     "backend/services/arena_draw_engine.py": 1054,
@@ -39,6 +60,15 @@
     "backend/services/scheduler.py": 1424,
     "backend/services/goal_service.py": 1074,
     "backend/services/usage_tracker.py": 1070,
+=======
+    "backend/orchestration/chat_dispatcher.py": 3033,
+    "backend/scheduler/evolution.py": 2402,
+    "backend/services/arena_draw_engine.py": 1054,
+    "backend/services/project_wiki_generator.py": 903,
+    "backend/services/scheduler.py": 1426,
+    "backend/services/goal_service.py": 1074,
+    "backend/services/usage_tracker.py": 1136,
+>>>>>>> origin/main
     "backend/tests/api/test_permission_routes.py": 831,
     "backend/tests/integration/test_llm_proxy_routes.py": 1154,
     "backend/tests/integration/test_model_catalog_routes.py": 901,
@@ -48,13 +78,18 @@
     "backend/tests/unit/test_agent_run_loop.py": 1321,
     "backend/tests/unit/test_branch_summarizer.py": 857,
     "backend/tests/unit/test_chat_dispatcher.py": 1133,
+<<<<<<< HEAD
     "backend/tests/unit/test_chat_dispatcher_budget.py": 991,
+=======
+    "backend/tests/unit/test_chat_dispatcher_budget.py": 990,
+>>>>>>> origin/main
     "backend/tests/unit/test_credential_vault.py": 1509,
     "backend/tests/unit/test_design_routes.py": 1888,
     "backend/tests/unit/test_evolution_tasks.py": 844,
     "backend/tests/unit/test_settings_canonicalizer.py": 910,
     "backend/tests/unit/test_skill_md_importer.py": 806,
     "backend/tests/unit/test_skill_md_script_runner.py": 824,
+<<<<<<< HEAD
     "backend/tests/unit/test_browser_tool.py": 3056,
     "backend/tests/unit/test_web_tool.py": 1808,
     "backend/tools/agent_tool.py": 931,
@@ -62,6 +97,15 @@
     "backend/tools/browser_tool.py": 4375,
     "backend/tools/config_tool.py": 1115,
     "backend/tools/credential_vault.py": 1283,
+=======
+    "backend/tests/unit/test_browser_tool.py": 3054,
+    "backend/tests/unit/test_web_tool.py": 1835,
+    "backend/tools/agent_tool.py": 932,
+    "backend/tools/browser_cdp.py": 1858,
+    "backend/tools/browser_tool.py": 4375,
+    "backend/tools/config_tool.py": 1115,
+    "backend/tools/credential_vault.py": 1276,
+>>>>>>> origin/main
     "backend/tools/download_tool.py": 1160,
     "backend/tools/office_analyze_tool.py": 978,
     "backend/tools/office_create_tool.py": 1890,
@@ -73,11 +117,19 @@
     "backend/wiki/ingest.py": 946,
     "backend/zotero/client.py": 1195,
     "electron/__tests__/commands.test.ts": 1455,
+<<<<<<< HEAD
     "electron/main.ts": 3838,
     "electron/preload.ts": 1043,
     "electron/tests/updateIntegration.test.ts": 882,
     "electron/tests/updateManager.test.ts": 1842,
     "electron/updateManager.ts": 1556,
+=======
+    "electron/main.ts": 3830,
+    "electron/preload.ts": 1038,
+    "electron/tests/updateIntegration.test.ts": 882,
+    "electron/tests/updateManager.test.ts": 1839,
+    "electron/updateManager.ts": 1547,
+>>>>>>> origin/main
     "packages/drawio-mcp-server/src/xml-validation.ts": 950,
     "scripts/feedback_receiver.py": 1154,
     "scripts/tests/test_check_dependency_audit.py": 828,
@@ -90,7 +142,11 @@
     "src/features/send-message/chatStreamStore.ts": 1036,
     "src/features/send-message/useChat.ts": 1265,
     "src/pages/Chat.tsx": 911,
+<<<<<<< HEAD
     "src/pages/settings/settingsSearchEntries.ts": 879,
+=======
+    "src/pages/settings/settingsSearchEntries.ts": 878,
+>>>>>>> origin/main
     "src/shared/api/demoInterceptors.ts": 814,
     "src/shared/api/memoryApi.ts": 962,
     "src/shared/api/projectApi.ts": 1642,
@@ -100,6 +156,7 @@
     "src/shared/api/types/domainEntityTypes.ts": 925,
     "src/shared/lib/i18n/locales/en/chatAndSider.ts": 936,
     "src/shared/lib/i18n/locales/zh/chatAndSider.ts": 973,
+<<<<<<< HEAD
     "src/shared/types/electron-api.d.ts": 1041,
     "src/widgets/chat/ChatInput.tsx": 1006,
     "src/widgets/chat/Message.tsx": 1003,
@@ -107,6 +164,16 @@
     "backend/services/browser_account_service.py": 838,
     "backend/tests/unit/test_browser_account_service.py": 399,
     "backend/tests/integration/test_office_generate_routes.py": 869,
+=======
+    "src/shared/types/electron-api.d.ts": 1038,
+    "src/widgets/chat/ChatInput.tsx": 1006,
+    "src/widgets/chat/Message.tsx": 984,
+    "tests/electron/test_stub_backend.py": 896,
+    "backend/cli/rescue.py": 814,
+    "backend/services/browser_account_service.py": 838,
+    "backend/tests/unit/test_browser_account_service.py": 399,
+    "backend/tests/integration/test_office_generate_routes.py": 858,
+>>>>>>> origin/main
     "src/shared/api/demoOfficeAndSystemHandlers.ts": 856,
     "src/shared/api/officeApi.ts": 954,
     "backend/tests/presentation/test_presentation_routes.py": 826,

@@ -18,7 +18,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+<<<<<<< HEAD
 from typing import FrozenSet, Optional
+=======
+from typing import Optional
+>>>>>>> origin/main
 
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.time_utils import utc_now
@@ -53,7 +57,11 @@ MAX_QUEUED_PER_SESSION: int = 5
 #: 提交端点允许的 ``idle_level`` 值。
 #: ``"none"`` 被排除 —— 闲时任务的语义是"用户空闲时执行"，
 #: 接受 ``none`` 会让任务在用户活跃时立即 claim，违背功能初衷。
+<<<<<<< HEAD
 ALLOWED_SUBMIT_IDLE_LEVELS: FrozenSet[str] = frozenset({"short", "deep"})
+=======
+ALLOWED_SUBMIT_IDLE_LEVELS: frozenset[str] = frozenset({"short", "deep"})
+>>>>>>> origin/main
 
 
 @dataclass

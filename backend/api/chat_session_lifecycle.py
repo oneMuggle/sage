@@ -365,7 +365,11 @@ async def _maybe_auto_compact_session(
     llm_config: Optional[Dict],
     retry_callback: Optional[Callable[[Any], None]] = None,
     query: Optional[str] = None,
+<<<<<<< HEAD
 ) -> Optional[Dict[str, int]]:
+=======
+) -> Dict[str, int] | None:
+>>>>>>> origin/main
     """聊天请求层的自动压缩钩子（M4）。
 
     在 run_loop 之前检查会话历史：达到压缩阈值时先压缩再继续。

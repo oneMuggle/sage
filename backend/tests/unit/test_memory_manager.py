@@ -241,6 +241,7 @@ def test_classify_default_episodic() -> None:
     assert mgr._classify_memory_type("x" * 300, 5) == "episodic"
 
 
+<<<<<<< HEAD
 # ----------------------------------------------------------------------------
 # Task 4 / Gap A — async remember() threads traceability through to episodic.
 # ----------------------------------------------------------------------------
@@ -415,6 +416,8 @@ async def test_snapshot_does_not_raise(manager: MemoryManager) -> None:
     await manager.snapshot("sess-s")  # must not raise
 
 
+=======
+>>>>>>> origin/main
 # ─────────────────────────────────────────────────────────────────────────────
 # G4: contextvar 化 allowed_tiers
 # ─────────────────────────────────────────────────────────────────────────────

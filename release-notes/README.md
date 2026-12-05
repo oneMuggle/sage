@@ -9,9 +9,15 @@ v{version}.md
 ```
 
 示例：
+<<<<<<< HEAD
 - `v0.4.9-alpha.62-win7.md`
 - `v0.5.0-beta.1-win7.md`
 - `v0.5.0-win7.md`
+=======
+- `v0.4.9-alpha.61.md`
+- `v0.5.0-beta.1.md`
+- `v0.5.0.md`
+>>>>>>> origin/main
 
 ## 写作指南
 
@@ -65,7 +71,11 @@ feat(orchestration): plan_progress 统一事件协议 + PlanningTimeline 时间�
 
 ---
 
+<<<<<<< HEAD
 **完整技术变更** → [GitHub CHANGELOG](https://github.com/oneMuggle/sage/blob/release/win7/CHANGELOG.md)
+=======
+**完整技术变更** → [GitHub CHANGELOG](https://github.com/oneMuggle/sage/blob/main/CHANGELOG.md)
+>>>>>>> origin/main
 ```
 
 ## 发布流程

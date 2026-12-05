@@ -108,7 +108,11 @@
       "affected_path": "node_modules/extract-zip",
       "actual_reachability": "conditionally reachable only in npm/electron archive install toolchain",
       "controls": "Do not expose archive extraction to runtime input; trusted lockfile/package source, CI artifact checks, and upgrade review",
+<<<<<<< HEAD
       "notes": "no-fixed-version-upstream: OSV \u5bf9 GHSA-jmr9-qjv8-65gv \u4e0e GHSA-7pqw-9j4j-h8q3 \u5747\u672a\u7ed9\u51fa\u4efb\u4f55 fixed \u7248\u672c\uff08\u4e0a\u6e38 extract-zip \u505c\u5728 2.0.1\uff09\u3002\u8be5\u5305\u662f electron-builder \u7684\u4f20\u9012\u4f9d\u8d56\uff0c\u53ea\u5728 npm run electron:build \u89e3\u5305\u65f6\u4f7f\u7528\uff0c\u4e0d\u8fdb\u4efb\u4f55\u53d1\u5e03\u4ea7\u7269\uff0c\u8fd0\u884c\u65f6\u4e0d\u53ef\u8fbe\u3002\u65e0\u4fee\u590d\u53ef\u7528\uff0c\u53ea\u80fd\u7b49\u4e0a\u6e38\u53d1\u7248\u3002"
+=======
+      "notes": "no-fixed-version-upstream: OSV \u5bf9 GHSA-jmr9-qjv8-65gv \u4e0e GHSA-7pqw-9j4j-h8q3 \u5747\u672a\u7ed9\u51fa\u4efb\u4f55fixed \u7248\u672c\uff08\u4e0a\u6e38 extract-zip \u505c\u5728 2.0.1\uff09\u3002\u8be5\u5305\u662f electron-builder \u7684\u4f20\u9012\u4f9d\u8d56\uff0c\u53ea\u5728 npm run electron:build \u89e3\u5305\u65f6\u4f7f\u7528\uff0c\u4e0d\u8fdb\u4efb\u4f55\u53d1\u5e03\u4ea7\u7269\uff0c\u8fd0\u884c\u65f6\u4e0d\u53ef\u8fbe\u3002\u65e0\u53ef\u7528\u4fee\u590d\uff0c\u53ea\u80fd\u9760\u4e0a\u6e38\u53d1\u7248\uff1b\u7ef4\u6301 accepted-risk \u5e76\u6309\u5b63\u5ea6\u590d\u5ba1\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -121,6 +125,7 @@
       "affected_path": "node_modules/extract-zip",
       "actual_reachability": "not reachable at runtime; only electron@21.4.4's install script extracts the Electron binary zip during npm ci of the trusted lockfile. No patched extract-zip release exists (package unmaintained, <=2.0.1 all affected), resolved only by the scheduled Electron upgrade",
       "controls": "zip-slip (CVE-2026-19693): extraction never processes untrusted archives - registry tarballs from the pinned lockfile only; CI artifact checks; no runtime API exposure; Electron upgrade review tracks removal",
+<<<<<<< HEAD
       "notes": "no-fixed-version-upstream: OSV \u5bf9 GHSA-jmr9-qjv8-65gv \u4e0e GHSA-7pqw-9j4j-h8q3 \u5747\u672a\u7ed9\u51fa\u4efb\u4f55 fixed \u7248\u672c\uff08\u4e0a\u6e38 extract-zip \u505c\u5728 2.0.1\uff09\u3002\u8be5\u5305\u662f electron-builder \u7684\u4f20\u9012\u4f9d\u8d56\uff0c\u53ea\u5728 npm run electron:build \u89e3\u5305\u65f6\u4f7f\u7528\uff0c\u4e0d\u8fdb\u4efb\u4f55\u53d1\u5e03\u4ea7\u7269\uff0c\u8fd0\u884c\u65f6\u4e0d\u53ef\u8fbe\u3002\u65e0\u4fee\u590d\u53ef\u7528\uff0c\u53ea\u80fd\u7b49\u4e0a\u6e38\u53d1\u7248\u3002"
     },
     {
@@ -318,6 +323,9 @@
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002python-dotenv \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "no-fixed-version-upstream: OSV \u5bf9 GHSA-jmr9-qjv8-65gv \u4e0e GHSA-7pqw-9j4j-h8q3 \u5747\u672a\u7ed9\u51fa\u4efb\u4f55fixed \u7248\u672c\uff08\u4e0a\u6e38 extract-zip \u505c\u5728 2.0.1\uff09\u3002\u8be5\u5305\u662f electron-builder \u7684\u4f20\u9012\u4f9d\u8d56\uff0c\u53ea\u5728 npm run electron:build \u89e3\u5305\u65f6\u4f7f\u7528\uff0c\u4e0d\u8fdb\u4efb\u4f55\u53d1\u5e03\u4ea7\u7269\uff0c\u8fd0\u884c\u65f6\u4e0d\u53ef\u8fbe\u3002\u65e0\u53ef\u7528\u4fee\u590d\uff0c\u53ea\u80fd\u9760\u4e0a\u6e38\u53d1\u7248\uff1b\u7ef4\u6301 accepted-risk \u5e76\u6309\u5b63\u5ea6\u590d\u5ba1\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -331,7 +339,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002protobuf \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-opentelemetry-proto-pin: opentelemetry-proto 1.27.0 \u58f0\u660e protobuf<5.0,>=3.19\uff0c\u4fee\u590d PYSEC-2026-1805 \u9700 protobuf>=5.29.6\uff0c\u7b49\u4ef7\u4e8e\u540c\u65f6\u5347\u7ea7 opentelemetry-api/sdk/exporter \u4e09\u4ef6\u5957\u3002OTel \u94fe\u8def\u662f\u7ebf\u4e0a\u53ef\u89c2\u6d4b\u6027\u4e3b\u5e72\uff0c\u672c\u8f6e\u4e0d\u5192\u8fd9\u4e2a\u98ce\u9669\uff1b\u5f85 OTel \u5355\u72ec\u5347\u7ea7\u65f6\u4e00\u5e76\u4fee\u590d\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -345,7 +357,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002starlette \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-fastapi-httpx-framework-jump: fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.36\uff0c\u4fee\u590d\u5168\u90e8 7 \u6761\u9700 starlette>=1.3.1\uff0c\u7b49\u4ef7\u4e8e fastapi 0.109->0.14x + httpx 0.26->0.28 \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002\u8be5\u8dc3\u8fc1\u672c\u8f6e\u660e\u786e\u4e0d\u5728\u8303\u56f4\u5185\uff08\u56de\u5f52\u9762\u8986\u76d6\u6574\u4e2a backend \u5957\u4ef6\uff0c\u4e14\u4e0e\u591a\u4e2a\u5728\u98de\u4f1a\u8bdd\u51b2\u7a81\uff09\uff0c\u6545\u672c\u8f6e\u53ea\u590d\u5ba1\u7eed\u671f\u3001\u4e0d\u52a8\u7248\u672c\u3002\u8ba1\u5212\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 2\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -359,7 +375,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002starlette \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-fastapi-httpx-framework-jump: fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.36\uff0c\u4fee\u590d\u5168\u90e8 7 \u6761\u9700 starlette>=1.3.1\uff0c\u7b49\u4ef7\u4e8e fastapi 0.109->0.14x + httpx 0.26->0.28 \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002\u8be5\u8dc3\u8fc1\u672c\u8f6e\u660e\u786e\u4e0d\u5728\u8303\u56f4\u5185\uff08\u56de\u5f52\u9762\u8986\u76d6\u6574\u4e2a backend \u5957\u4ef6\uff0c\u4e14\u4e0e\u591a\u4e2a\u5728\u98de\u4f1a\u8bdd\u51b2\u7a81\uff09\uff0c\u6545\u672c\u8f6e\u53ea\u590d\u5ba1\u7eed\u671f\u3001\u4e0d\u52a8\u7248\u672c\u3002\u8ba1\u5212\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 2\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -373,7 +393,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002starlette \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-fastapi-httpx-framework-jump: fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.36\uff0c\u4fee\u590d\u5168\u90e8 7 \u6761\u9700 starlette>=1.3.1\uff0c\u7b49\u4ef7\u4e8e fastapi 0.109->0.14x + httpx 0.26->0.28 \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002\u8be5\u8dc3\u8fc1\u672c\u8f6e\u660e\u786e\u4e0d\u5728\u8303\u56f4\u5185\uff08\u56de\u5f52\u9762\u8986\u76d6\u6574\u4e2a backend \u5957\u4ef6\uff0c\u4e14\u4e0e\u591a\u4e2a\u5728\u98de\u4f1a\u8bdd\u51b2\u7a81\uff09\uff0c\u6545\u672c\u8f6e\u53ea\u590d\u5ba1\u7eed\u671f\u3001\u4e0d\u52a8\u7248\u672c\u3002\u8ba1\u5212\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 2\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -387,7 +411,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002starlette \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-fastapi-httpx-framework-jump: fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.36\uff0c\u4fee\u590d\u5168\u90e8 7 \u6761\u9700 starlette>=1.3.1\uff0c\u7b49\u4ef7\u4e8e fastapi 0.109->0.14x + httpx 0.26->0.28 \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002\u8be5\u8dc3\u8fc1\u672c\u8f6e\u660e\u786e\u4e0d\u5728\u8303\u56f4\u5185\uff08\u56de\u5f52\u9762\u8986\u76d6\u6574\u4e2a backend \u5957\u4ef6\uff0c\u4e14\u4e0e\u591a\u4e2a\u5728\u98de\u4f1a\u8bdd\u51b2\u7a81\uff09\uff0c\u6545\u672c\u8f6e\u53ea\u590d\u5ba1\u7eed\u671f\u3001\u4e0d\u52a8\u7248\u672c\u3002\u8ba1\u5212\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 2\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -401,7 +429,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002starlette \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-fastapi-httpx-framework-jump: fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.36\uff0c\u4fee\u590d\u5168\u90e8 7 \u6761\u9700 starlette>=1.3.1\uff0c\u7b49\u4ef7\u4e8e fastapi 0.109->0.14x + httpx 0.26->0.28 \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002\u8be5\u8dc3\u8fc1\u672c\u8f6e\u660e\u786e\u4e0d\u5728\u8303\u56f4\u5185\uff08\u56de\u5f52\u9762\u8986\u76d6\u6574\u4e2a backend \u5957\u4ef6\uff0c\u4e14\u4e0e\u591a\u4e2a\u5728\u98de\u4f1a\u8bdd\u51b2\u7a81\uff09\uff0c\u6545\u672c\u8f6e\u53ea\u590d\u5ba1\u7eed\u671f\u3001\u4e0d\u52a8\u7248\u672c\u3002\u8ba1\u5212\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 2\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -415,7 +447,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002starlette \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-fastapi-httpx-framework-jump: fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.36\uff0c\u4fee\u590d\u5168\u90e8 7 \u6761\u9700 starlette>=1.3.1\uff0c\u7b49\u4ef7\u4e8e fastapi 0.109->0.14x + httpx 0.26->0.28 \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002\u8be5\u8dc3\u8fc1\u672c\u8f6e\u660e\u786e\u4e0d\u5728\u8303\u56f4\u5185\uff08\u56de\u5f52\u9762\u8986\u76d6\u6574\u4e2a backend \u5957\u4ef6\uff0c\u4e14\u4e0e\u591a\u4e2a\u5728\u98de\u4f1a\u8bdd\u51b2\u7a81\uff09\uff0c\u6545\u672c\u8f6e\u53ea\u590d\u5ba1\u7eed\u671f\u3001\u4e0d\u52a8\u7248\u672c\u3002\u8ba1\u5212\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 2\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -429,7 +465,11 @@
       "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
       "controls": "request size and rate limits, safe path handling, constrained form parsing, endpoint validation, monitoring, and prompt upgrade review",
       "exception": "temporary exception pending compatible dependency upgrade",
+<<<<<<< HEAD
       "notes": "main-track-parity: \u672c\u6761 affected_path \u5c5e\u4e8e main Python 3.11 \u751f\u4ea7\u8def\u5f84\uff0c\u6743\u5a01\u526f\u672c\u5728 main \u5206\u652f\u7684 .github/dependency-audit-policy.json\uff08\u5df2\u968f PR \u4e00\u5e76\u5904\u7406\uff09\uff0c\u6b64\u5904\u4ec5\u4e3a \u4e24\u8f68\u5bf9\u7167\u4fdd\u7559\u3002starlette \u5728 main \u8f68\u7684\u5904\u7f6e\u89c1\u8be5\u6587\u4ef6\u540c\u540d\u6761\u76ee\u7684 notes\u3002"
+=======
+      "notes": "blocked-on-fastapi-httpx-framework-jump: fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.36\uff0c\u4fee\u590d\u5168\u90e8 7 \u6761\u9700 starlette>=1.3.1\uff0c\u7b49\u4ef7\u4e8e fastapi 0.109->0.14x + httpx 0.26->0.28 \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002\u8be5\u8dc3\u8fc1\u672c\u8f6e\u660e\u786e\u4e0d\u5728\u8303\u56f4\u5185\uff08\u56de\u5f52\u9762\u8986\u76d6\u6574\u4e2a backend \u5957\u4ef6\uff0c\u4e14\u4e0e\u591a\u4e2a\u5728\u98de\u4f1a\u8bdd\u51b2\u7a81\uff09\uff0c\u6545\u672c\u8f6e\u53ea\u590d\u5ba1\u7eed\u671f\u3001\u4e0d\u52a8\u7248\u672c\u3002\u8ba1\u5212\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 2\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -974,6 +1014,599 @@
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
+=======
+      "source": "pip",
+      "package": "python-multipart",
+      "package_version": "0.0.20",
+      "advisory": "PYSEC-2026-1852",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-1852",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
+      "controls": "Win7 LTS uses python-multipart 0.0.20, the latest Python 3.8-compatible release; this advisory is fixed only in 0.0.22 or later; request size and rate limits, constrained form parsing, endpoint validation, and quarterly review through EOL 2027-12-13",
+      "exception": "temporary exception pending a Python 3.8-compatible patched release or Win7 LTS EOL",
+      "notes": "py38-ceiling: python-multipart \u4fee\u590d\u9700\u8981 >=0.0.31\uff0c\u800c 0.0.20 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u672c\u8f68\u5df2\u5728 py38 \u4e0a\u9650 0.0.20\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "python-multipart",
+      "package_version": "0.0.20",
+      "advisory": "PYSEC-2026-3038",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3038",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
+      "controls": "Win7 LTS uses python-multipart 0.0.20, the latest Python 3.8-compatible release; this advisory is fixed only in 0.0.26 or later; request size and rate limits, constrained form parsing, endpoint validation, and quarterly review through EOL 2027-12-13",
+      "exception": "temporary exception pending a Python 3.8-compatible patched release or Win7 LTS EOL",
+      "notes": "py38-ceiling: python-multipart \u4fee\u590d\u9700\u8981 >=0.0.31\uff0c\u800c 0.0.20 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u672c\u8f68\u5df2\u5728 py38 \u4e0a\u9650 0.0.20\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "python-multipart",
+      "package_version": "0.0.20",
+      "advisory": "PYSEC-2026-3037",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3037",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
+      "controls": "Win7 LTS uses python-multipart 0.0.20, the latest Python 3.8-compatible release; this advisory is fixed only in 0.0.30 or later; request size and rate limits, constrained form parsing, endpoint validation, and quarterly review through EOL 2027-12-13",
+      "exception": "temporary exception pending a Python 3.8-compatible patched release or Win7 LTS EOL",
+      "notes": "py38-ceiling: python-multipart \u4fee\u590d\u9700\u8981 >=0.0.31\uff0c\u800c 0.0.20 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u672c\u8f68\u5df2\u5728 py38 \u4e0a\u9650 0.0.20\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "python-multipart",
+      "package_version": "0.0.20",
+      "advisory": "PYSEC-2026-3036",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3036",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
+      "controls": "Win7 LTS uses python-multipart 0.0.20, the latest Python 3.8-compatible release; this advisory is fixed only in 0.0.30 or later; request size and rate limits, constrained form parsing, endpoint validation, and quarterly review through EOL 2027-12-13",
+      "exception": "temporary exception pending a Python 3.8-compatible patched release or Win7 LTS EOL",
+      "notes": "py38-ceiling: python-multipart \u4fee\u590d\u9700\u8981 >=0.0.31\uff0c\u800c 0.0.20 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u672c\u8f68\u5df2\u5728 py38 \u4e0a\u9650 0.0.20\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "python-multipart",
+      "package_version": "0.0.20",
+      "advisory": "PYSEC-2026-3040",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3040",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
+      "controls": "Win7 LTS uses python-multipart 0.0.20, the latest Python 3.8-compatible release; this advisory is fixed only in 0.0.31 or later; request size and rate limits, constrained form parsing, endpoint validation, and quarterly review through EOL 2027-12-13",
+      "exception": "temporary exception pending a Python 3.8-compatible patched release or Win7 LTS EOL",
+      "notes": "py38-ceiling: python-multipart \u4fee\u590d\u9700\u8981 >=0.0.31\uff0c\u800c 0.0.20 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u672c\u8f68\u5df2\u5728 py38 \u4e0a\u9650 0.0.20\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "python-multipart",
+      "package_version": "0.0.20",
+      "advisory": "PYSEC-2026-3039",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3039",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional based on vulnerable API/configuration; production dependency is installed",
+      "controls": "Win7 LTS uses python-multipart 0.0.20, the latest Python 3.8-compatible release; this advisory is fixed only in 0.0.27 or later; request size and rate limits, constrained form parsing, endpoint validation, and quarterly review through EOL 2027-12-13",
+      "exception": "temporary exception pending a Python 3.8-compatible patched release or Win7 LTS EOL",
+      "notes": "py38-ceiling: python-multipart \u4fee\u590d\u9700\u8981 >=0.0.31\uff0c\u800c 0.0.20 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u672c\u8f68\u5df2\u5728 py38 \u4e0a\u9650 0.0.20\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "click",
+      "package_version": "8.1.8",
+      "advisory": "PYSEC-2026-2132",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2132",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "test/dev tooling only; click is not reachable from the FastAPI request surface",
+      "controls": "click 8.1.8 is the last Python 3.8-compatible release on PyPI; the fix (8.3.3) requires Python >=3.10; click is used only by the test/dev CLI entry points in scripts/, never imported from the FastAPI app surface; no user input is processed via click in the production path; quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport of the fix to a Py3.8-compatible release",
+      "notes": "py38-ceiling: click \u4fee\u590d\u9700\u8981 >=8.3.3\uff0c\u800c 8.1.8 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-165",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-165",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "Pillow 10.4.0 is the last Python 3.8-compatible release on PyPI; all 17 advisories require Pillow 11.x or 12.x which require Python >=3.9; upload size limits, MIME type validation (no untrusted image types), Pillow sandboxing (subprocess isolation for raw decode), image dimension caps, and quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport of the fixes to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2250",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2250",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165 (Pillow 10.4.0 Py3.8 ceiling); upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2253",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2253",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2255",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2255",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2257",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2257",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2256",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2256",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2254",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2254",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2252",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2252",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2249",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2249",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-2874",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2874",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-3453",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3453",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-3451",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3451",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-3454",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3454",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-3495",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3495",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-3496",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3496",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-3494",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3494",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "PYSEC-2026-3493",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3493",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "image decode/encode reachable via user file uploads (attachment pipeline); conditional based on input format",
+      "controls": "same as PYSEC-2026-165; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "protobuf",
+      "package_version": "4.25.9",
+      "advisory": "PYSEC-2026-1805",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-1805",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "transitive via opentelemetry-exporter-otlp-proto-grpc 1.27.0; OTLP exporter is not enabled in local-only Win7 desktop mode",
+      "controls": "protobuf 4.25.9 is the highest version compatible with opentelemetry 1.27.0 (which requires protobuf<5.0); the fix (5.29.6 / 6.33.5) requires Python >=3.9 or a newer opentelemetry release that also has its own CVE backlog; OTLP export is disabled in the default local-only desktop profile; outbound network ACL restricts protobuf traffic to configured collector endpoints; quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending opentelemetry upgrade that supports protobuf 5.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: protobuf \u4fee\u590d\u9700\u8981 >=5.29.6\uff0c\u800c 4.25.9 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u53e6\u5916 opentelemetry-proto 1.27.0 \u58f0\u660e protobuf<5.0,>=3.19\uff0c\u5373\u4f7f\u653e\u5bbd py38 \u4e5f\u9700\u540c\u65f6\u5347\u7ea7 OTel \u4e09\u4ef6\u5957\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pytest",
+      "package_version": "7.4.4",
+      "advisory": "PYSEC-2026-1845",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-1845",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "test/dev tooling only; pytest is never invoked from the FastAPI request surface",
+      "controls": "pytest 8.x requires Python >=3.9 and 9.x requires Python >=3.10; pytest 7.4.4 is the last Py3.8-compatible release; pytest is used only by the test runner (pytest invocation from CI), never imported by the running backend; advisory concerns plugin loading paths that are not exercised in Sage's test suite; quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: pytest \u4fee\u590d\u9700\u8981 >=9.0.3\uff0c\u800c 8.3.5 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "python-dotenv",
+      "package_version": "1.0.0",
+      "advisory": "PYSEC-2026-2270",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2270",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "loaded once at backend startup from a hardcoded .env file path; no user-controlled dotenv input",
+      "controls": "python-dotenv 1.0.0 is the only Py3.8-compatible release (1.0.1 doesn't fix this advisory, fix is in 1.2.2 which requires Python >=3.10); .env file is loaded from a hardcoded path inside the Win7 install directory, never from user-supplied locations; startup-only load with file size cap; quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+      "notes": "py38-ceiling: python-dotenv \u4fee\u590d\u9700\u8981 >=1.2.2\uff0c\u800c 1.0.1 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002main \u8f68\u5df2\u5347\u5230 1.2.2 \u5e76\u5220\u9664\u5bf9\u5e94\u4f8b\u5916\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "starlette",
+      "package_version": "0.35.1",
+      "advisory": "PYSEC-2026-161",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-161",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "ASGI framework used by FastAPI; reachable via HTTP requests on the local backend port (8765/8766/...)",
+      "controls": "starlette 0.35.1 is forced by fastapi 0.109.1 (>=0.35,<0.36); the fix (1.0.1) requires Python >=3.9; local-only mode binds to 127.0.0.1 and uses LocalAuthMiddleware (bearer token); request size limits, response sanitization, security headers, no redirect to user-controlled URLs, and quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending fastapi upgrade that supports starlette 1.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: starlette \u4fee\u590d\u9700\u8981 >=1.3.1\uff0c\u800c 0.44.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u4e14 fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.06 \u533a\u95f4\u5185\u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0c\u8981\u4fee\u9700\u5148\u505a fastapi 0.109->0.14x \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "starlette",
+      "package_version": "0.35.1",
+      "advisory": "PYSEC-2026-249",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-249",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "ASGI framework used by FastAPI; reachable via HTTP requests on the local backend port",
+      "controls": "same as PYSEC-2026-161 (starlette 0.35.1 forced by fastapi 0.109.1, fix requires Py3.9+); local-only binding 127.0.0.1, LocalAuthMiddleware bearer token, request limits, response sanitization, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending fastapi upgrade that supports starlette 1.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: starlette \u4fee\u590d\u9700\u8981 >=1.3.1\uff0c\u800c 0.44.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u4e14 fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.06 \u533a\u95f4\u5185\u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0c\u8981\u4fee\u9700\u5148\u505a fastapi 0.109->0.14x \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "starlette",
+      "package_version": "0.35.1",
+      "advisory": "PYSEC-2026-248",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-248",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "ASGI framework used by FastAPI; reachable via HTTP requests on the local backend port",
+      "controls": "same as PYSEC-2026-161 (starlette 0.35.1 forced by fastapi 0.109.1, fix requires Py3.9+); local-only binding 127.0.0.1, LocalAuthMiddleware bearer token, request limits, response sanitization, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending fastapi upgrade that supports starlette 1.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: starlette \u4fee\u590d\u9700\u8981 >=1.3.1\uff0c\u800c 0.44.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u4e14 fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.06 \u533a\u95f4\u5185\u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0c\u8981\u4fee\u9700\u5148\u505a fastapi 0.109->0.14x \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "starlette",
+      "package_version": "0.35.1",
+      "advisory": "PYSEC-2026-1943",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-1943",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "ASGI framework used by FastAPI; reachable via HTTP requests on the local backend port",
+      "controls": "same as PYSEC-2026-161 (starlette 0.35.1 forced by fastapi 0.109.1); local-only binding 127.0.0.1, LocalAuthMiddleware bearer token, file upload size limits, multipart parsing limits, response sanitization, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending fastapi upgrade that supports starlette 1.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: starlette \u4fee\u590d\u9700\u8981 >=1.3.1\uff0c\u800c 0.44.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u4e14 fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.06 \u533a\u95f4\u5185\u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0c\u8981\u4fee\u9700\u5148\u505a fastapi 0.109->0.14x \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "starlette",
+      "package_version": "0.35.1",
+      "advisory": "PYSEC-2026-1941",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-1941",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "ASGI framework used by FastAPI; reachable via HTTP requests on the local backend port",
+      "controls": "same as PYSEC-2026-161 (starlette 0.35.1 forced by fastapi 0.109.1, fix requires Py3.9+); local-only binding 127.0.0.1, LocalAuthMiddleware bearer token, request limits, response sanitization, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending fastapi upgrade that supports starlette 1.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: starlette \u4fee\u590d\u9700\u8981 >=1.3.1\uff0c\u800c 0.44.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u4e14 fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.06 \u533a\u95f4\u5185\u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0c\u8981\u4fee\u9700\u5148\u505a fastapi 0.109->0.14x \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "starlette",
+      "package_version": "0.35.1",
+      "advisory": "PYSEC-2026-2281",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2281",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "ASGI framework used by FastAPI; reachable via HTTP requests on the local backend port",
+      "controls": "same as PYSEC-2026-161 (starlette 0.35.1 forced by fastapi 0.109.1, fix requires Py3.9+); local-only binding 127.0.0.1, LocalAuthMiddleware bearer token, request limits, response sanitization, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending fastapi upgrade that supports starlette 1.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: starlette \u4fee\u590d\u9700\u8981 >=1.3.1\uff0c\u800c 0.44.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u4e14 fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.06 \u533a\u95f4\u5185\u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0c\u8981\u4fee\u9700\u5148\u505a fastapi 0.109->0.14x \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "starlette",
+      "package_version": "0.35.1",
+      "advisory": "PYSEC-2026-2280",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-2280",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "ASGI framework used by FastAPI; reachable via HTTP requests on the local backend port",
+      "controls": "same as PYSEC-2026-161 (starlette 0.35.1 forced by fastapi 0.109.1, fix requires Py3.9+); local-only binding 127.0.0.1, LocalAuthMiddleware bearer token, request limits, response sanitization, quarterly review through Win7 LTS EOL 2027-12-13",
+      "exception": "temporary exception pending fastapi upgrade that supports starlette 1.x on Py3.8, or Win7 LTS EOL",
+      "notes": "py38-ceiling: starlette \u4fee\u590d\u9700\u8981 >=1.3.1\uff0c\u800c 0.44.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u4e14 fastapi 0.109 \u786c\u4f9d\u8d56 starlette>=0.35,<0.06 \u533a\u95f4\u5185\u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0c\u8981\u4fee\u9700\u5148\u505a fastapi 0.109->0.14x \u7684\u6838\u5fc3\u6846\u67b6\u8dc3\u8fc1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "anyio",
+      "package_version": "3.7.1",
+      "advisory": "GHSA-82r6-8w77-94w6",
+      "advisory_url": "https://osv.dev/vulnerability/GHSA-82r6-8w77-94w6",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "reachable; accepted risk \u2014 anyio \u7531 starlette/fastapi \u5f15\u5165\uff0cSage \u540e\u7aef\u540c\u6b65\u7aef\u70b9\u4e0d\u76f4\u63a5\u8c03\u7528 anyio \u53d7\u5f71\u54cd API\uff08to_thread/blocking portal\uff09\uff1b\u4e24\u4e2a\u516c\u544a\u5747\u4e3a\u672c\u5730\u53ef\u7528\u6027\u5f71\u54cd\uff08\u7ba1\u9053\u963b\u585e\u6b7b\u9501\uff09\uff0c\u65e0\u8fdc\u7a0b\u4ee3\u7801\u6267\u884c\u8def\u5f84",
+      "controls": "anyio 4.14.2 \u4fee\u590d\u7248\u8981\u6c42 Python>=3.10\uff0cWin7 LTS \u9489\u6b7b Python 3.8 \u65e0\u6cd5\u5347\u7ea7\uff1b\u540e\u7aef\u4ec5\u76d1\u542c\u672c\u5730\u56de\u73af\uff08127.0.0.1:8765\uff09\uff0c\u5355\u7528\u6237\u684c\u9762\u573a\u666f\u4e0b\u653b\u51fb\u8005\u9700\u672c\u673a\u6267\u884c\u6743\u9650\uff1buvicorn \u540c\u6b65\u7aef\u70b9\u8d70\u7ebf\u7a0b\u6c60\u800c\u975e anyio worker \u8def\u5f84\uff0c\u5b9e\u9645\u89e6\u8fbe\u9762\u6709\u9650\uff1b\u5b63\u5ea6\u4f9d\u8d56\u5ba1\u8ba1\u590d\u6838 + 2026-12-01 \u590d\u5ba1\uff08\u5c4a\u65f6\u8bc4\u4f30\u964d\u7ea7 anyio \u6216\u5207\u6362 async \u6808\u7684\u53ef\u884c\u6027\uff09"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "anyio",
+      "package_version": "3.7.1",
+      "advisory": "GHSA-5p39-cfhj-2xmp",
+      "advisory_url": "https://osv.dev/vulnerability/GHSA-5p39-cfhj-2xmp",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "reachable; accepted risk \u2014 anyio \u7531 starlette/fastapi \u5f15\u5165\uff0cSage \u540e\u7aef\u540c\u6b65\u7aef\u70b9\u4e0d\u76f4\u63a5\u8c03\u7528 anyio \u53d7\u5f71\u54cd API\uff08to_thread/blocking portal\uff09\uff1b\u4e24\u4e2a\u516c\u544a\u5747\u4e3a\u672c\u5730\u53ef\u7528\u6027\u5f71\u54cd\uff08\u7ba1\u9053\u963b\u585e\u6b7b\u9501\uff09\uff0c\u65e0\u8fdc\u7a0b\u4ee3\u7801\u6267\u884c\u8def\u5f84",
+      "controls": "anyio 4.14.2 \u4fee\u590d\u7248\u8981\u6c42 Python>=3.10\uff0cWin7 LTS \u9489\u6b7b Python 3.8 \u65e0\u6cd5\u5347\u7ea7\uff1b\u540e\u7aef\u4ec5\u76d1\u542c\u672c\u5730\u56de\u73af\uff08127.0.0.1:8765\uff09\uff0c\u5355\u7528\u6237\u684c\u9762\u573a\u666f\u4e0b\u653b\u51fb\u8005\u9700\u672c\u673a\u6267\u884c\u6743\u9650\uff1buvicorn \u540c\u6b65\u7aef\u70b9\u8d70\u7ebf\u7a0b\u6c60\u800c\u975e anyio worker \u8def\u5f84\uff0c\u5b9e\u9645\u89e6\u8fbe\u9762\u6709\u9650\uff1b\u5b63\u5ea6\u4f9d\u8d56\u5ba1\u8ba1\u590d\u6838 + 2026-12-01 \u590d\u5ba1\uff08\u5c4a\u65f6\u8bc4\u4f30\u964d\u7ea7 anyio \u6216\u5207\u6362 async \u6808\u7684\u53ef\u884c\u6027\uff09"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "anyio",
+      "package_version": "3.7.1",
+      "advisory": "PYSEC-2026-4024",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-4024",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "\u522b\u540d\u6761\u76ee\uff0c\u975e\u65b0\u589e\u98ce\u9669 \u2014\u2014 \u4e0e\u672c\u6587\u4ef6\u5df2\u767b\u8bb0\u7684 GHSA-5p39-cfhj-2xmp \u4e3a\u540c\u4e00 CVE-2026-64847\u3002PyPA advisory-database \u4e8e 2026-10-01T16:38Z \u8865\u53d1 PYSEC \u7f16\u53f7\uff0cpip-audit \u56e0\u6b64\u591a\u62a5\u4e00\u4e2a ID\u3002\u5b9e\u8d28\uff1aanyio \u8fdb\u7a0b\u6c60 worker \u7684 stderr \u7ba1\u9053\u4e0d\u88ab\u8bfb\u53d6\uff0c\u5199\u6ee1\u540e worker \u963b\u585e\u5728\u8fd4\u56de stdout \u534f\u8bae\u54cd\u5e94\u4e4b\u524d\uff0c\u62d6\u6b7b\u8c03\u7528\u65b9\uff08CVSS 6.8\uff0c\u53ef\u7528\u6027\u5f71\u54cd\uff09\u3002Sage \u540e\u7aef\u4e0d\u4f7f\u7528 anyio \u8fdb\u7a0b\u6c60\uff08\u540c\u6b65\u7aef\u70b9\u8d70 uvicorn \u7ebf\u7a0b\u6c60\uff09\uff0c\u8be5\u8def\u5f84\u4e0d\u53ef\u8fbe\u3002",
+      "controls": "\u6cbf\u7528 GHSA-5p39-cfhj-2xmp \u7684\u540c\u6b3e\u63a7\u5236\u4e0e\u590d\u5ba1\u65e5\u671f\uff1aanyio 4.14.2 \u9700 Python>=3.10\uff0cWin7 LTS \u9489\u6b7b 3.8 \u65e0\u6cd5\u5347\u7ea7\uff1b\u540e\u7aef\u4ec5\u76d1\u542c 127.0.0.1:8765\uff1b2026-12-01 \u5b63\u5ea6\u590d\u5ba1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "anyio",
+      "package_version": "3.7.1",
+      "advisory": "PYSEC-2026-4025",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-4025",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "\u522b\u540d\u6761\u76ee\uff0c\u975e\u65b0\u589e\u98ce\u9669 \u2014\u2014 \u4e0e\u672c\u6587\u4ef6\u5df2\u767b\u8bb0\u7684 GHSA-82r6-8w77-94w6 \u4e3a\u540c\u4e00 CVE-2026-63374\u3002PyPA advisory-database \u4e8e 2026-10-01T16:38Z \u8865\u53d1 PYSEC \u7f16\u53f7\uff0cpip-audit \u56e0\u6b64\u591a\u62a5\u4e00\u4e2a ID\u3002\u5b9e\u8d28\uff1aanyio TLSStream/connect_tcp \u5bf9\u975e ASCII\uff08IDN\uff09\u4e3b\u673a\u540d\u91c7\u7528 IDNA 2003 \u7f16\u7801\uff0c\u653b\u51fb\u8005\u5728\u8fde\u63a5\u5df2\u88ab\u52ab\u6301\u91cd\u5b9a\u5411\u5230\u6076\u610f\u670d\u52a1\u5668\u7684\u524d\u63d0\u4e0b\u53ef\u51fa\u793a\u5408\u6cd5\u8bc1\u4e66\u5192\u5145\uff08CVSS 9.3\uff09\u3002\u4e09\u91cd\u524d\u7f6e\u6761\u4ef6\u5728 Sage \u573a\u666f\u4e0b\u5747\u4e0d\u6210\u7acb\uff1aSage \u4e0d\u7ecf anyio \u5efa TLS \u8fde\u63a5\uff08\u8d70 httpx/requests \u5230\u7528\u6237\u81ea\u914d\u7684 LLM \u7aef\u70b9\uff09\u3001\u7aef\u70b9\u4e3b\u673a\u540d\u7531\u7528\u6237\u663e\u5f0f\u914d\u7f6e\u4e14\u975e IDN\u3001\u4e14\u9700\u8981\u8fde\u63a5\u5df2\u88ab\u52ab\u6301\u3002",
+      "controls": "\u6cbf\u7528 GHSA-82r6-8w77-94w6 \u7684\u540c\u6b3e\u63a7\u5236\u4e0e\u590d\u5ba1\u65e5\u671f\uff1aanyio 4.14.2 \u9700 Python>=3.10\uff0cWin7 LTS \u9489\u6b7b 3.8 \u65e0\u6cd5\u5347\u7ea7\uff1b\u540e\u7aef\u4ec5\u76d1\u542c 127.0.0.1:8765\uff1b2026-12-01 \u5b63\u5ea6\u590d\u5ba1\u3002"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "cryptography",
+      "package_version": "47.0.0",
+      "advisory": "GHSA-537c-gmf6-5ccf",
+      "advisory_url": "https://osv.dev/vulnerability/GHSA-537c-gmf6-5ccf",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional; vulnerable surfaces are certificate/TLS/SSH parsing not exercised by sage, which uses only Fernet for local at-rest encryption",
+      "controls": "cryptography 47.0.0 is the last release shipping cp38 wheels (48.0.0 requires Python>=3.9), so no fixed version is installable on the Win7 Python 3.8.10 embeddable runtime; sage uses only Fernet symmetric encryption for local at-rest credential encryption (key held in the OS keystore via SecretBox), not the vulnerable certificate/TLS/SSH parsing surfaces; Win7 LTS long-term support decision (2026-09-15); quarterly pip-audit review",
+      "exception": "temporary exception: no py38-compatible fixed release exists; revisit at next quarterly audit or Win7 LTS EOL (2027-12-13)"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "cryptography",
+      "package_version": "47.0.0",
+      "advisory": "PYSEC-2026-3552",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3552",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional; vulnerable surfaces are certificate/TLS/SSH parsing not exercised by sage, which uses only Fernet for local at-rest encryption",
+      "controls": "cryptography 47.0.0 is the last release shipping cp38 wheels (48.0.0 requires Python>=3.9), so no fixed version is installable on the Win7 Python 3.8.10 embeddable runtime; sage uses only Fernet symmetric encryption for local at-rest credential encryption (key held in the OS keystore via SecretBox), not the vulnerable certificate/TLS/SSH parsing surfaces; Win7 LTS long-term support decision (2026-09-15); quarterly pip-audit review",
+      "exception": "temporary exception: no py38-compatible fixed release exists; revisit at next quarterly audit or Win7 LTS EOL (2027-12-13)"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "cryptography",
+      "package_version": "47.0.0",
+      "advisory": "PYSEC-2026-3553",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3553",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional; vulnerable surfaces are certificate/TLS/SSH parsing not exercised by sage, which uses only Fernet for local at-rest encryption",
+      "controls": "cryptography 47.0.0 is the last release shipping cp38 wheels (48.0.0 requires Python>=3.9), so no fixed version is installable on the Win7 Python 3.8.10 embeddable runtime; sage uses only Fernet symmetric encryption for local at-rest credential encryption (key held in the OS keystore via SecretBox), not the vulnerable certificate/TLS/SSH parsing surfaces; Win7 LTS long-term support decision (2026-09-15); quarterly pip-audit review",
+      "exception": "temporary exception: no py38-compatible fixed release exists; revisit at next quarterly audit or Win7 LTS EOL (2027-12-13)"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "cryptography",
+      "package_version": "47.0.0",
+      "advisory": "PYSEC-2026-3554",
+      "advisory_url": "https://osv.dev/vulnerability/PYSEC-2026-3554",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "conditional; vulnerable surfaces are certificate/TLS/SSH parsing not exercised by sage, which uses only Fernet for local at-rest encryption",
+      "controls": "cryptography 47.0.0 is the last release shipping cp38 wheels (48.0.0 requires Python>=3.9), so no fixed version is installable on the Win7 Python 3.8.10 embeddable runtime; sage uses only Fernet symmetric encryption for local at-rest credential encryption (key held in the OS keystore via SecretBox), not the vulnerable certificate/TLS/SSH parsing surfaces; Win7 LTS long-term support decision (2026-09-15); quarterly pip-audit review",
+      "exception": "temporary exception: no py38-compatible fixed release exists; revisit at next quarterly audit or Win7 LTS EOL (2027-12-13)"
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "npm",
+      "package": "braces",
+      "package_version": "3.0.3",
+      "advisory": "GHSA-vfj7-8cjw-p6xm",
+      "advisory_url": "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm",
+      "affected_path": "node_modules/braces",
+      "actual_reachability": "build-time reachable through Tailwind CSS 3; absent from the production audit graph; potential denial of service during build/test pattern processing, not shipped runtime",
+      "controls": "keep the package-lock pin; do not use the build-time dependency to process untrusted runtime patterns; track an upstream braces fix or a separately tested Tailwind CSS 4 migration; quarterly npm audit review",
+      "exception": "temporary exception pending a compatible upstream fix or separately reviewed major-version migration",
+      "notes": "2026-10-05 triage: npm view reports braces latest as 3.0.3 and no braces@3.0.4; the CI npm audit report offers tailwindcss@4.3.3 as a semver-major remediation. Keep this time-bounded and re-evaluate by 2027-01-01."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+>>>>>>> origin/main
       "source": "npm",
       "package": "vite",
       "package_version": "7.3.6",
@@ -1100,6 +1733,7 @@
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
       "source": "pip",
+<<<<<<< HEAD
       "package": "pillow",
       "package_version": "10.4.0",
       "advisory": "GHSA-22hg-r758-rrw9",
@@ -1109,11 +1743,23 @@
       "controls": "Pillow 10.4.0 is the last Python 3.8-compatible release on PyPI; all 17 advisories require Pillow 11.x or 12.x which require Python >=3.9; upload size limits, MIME type validation (no untrusted image types), Pillow sandboxing (subprocess isolation for raw decode), image dimension caps, and quarterly review through Win7 LTS EOL 2027-12-13",
       "exception": "temporary exception pending Win7 LTS EOL or upstream backport of the fixes to a Py3.8-compatible release",
       "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+=======
+      "package": "opentelemetry-api",
+      "package_version": "1.27.0",
+      "advisory": "GHSA-xcq7-p3pf-p88h",
+      "advisory_url": "https://osv.dev/vulnerability/GHSA-xcq7-p3pf-p88h",
+      "affected_path": "main Python 3.11 production path",
+      "actual_reachability": "transitive dependency via chromadb telemetry instrumentation; Sage disables anonymized telemetry and does not expose untrusted OpenTelemetry context propagation headers",
+      "controls": "Chroma telemetry disabled in local embedded client; no external OTLP collector or untrusted W3C traceparent/baggage ingestion exposed; scheduled lockfile bump in next dependency maintenance window",
+      "exception": "temporary exception pending transitive opentelemetry-api pin bump in requirements.lock",
+      "notes": "main-py311: newly published GHSA-xcq7-p3pf-p88h on opentelemetry-api 1.27.0."
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
       "source": "pip",
+<<<<<<< HEAD
       "package": "pillow",
       "package_version": "10.4.0",
       "advisory": "GHSA-254f-3936-288h",
@@ -1123,10 +1769,22 @@
       "controls": "Pillow 10.4.0 is the last Python 3.8-compatible release on PyPI; all 17 advisories require Pillow 11.x or 12.x which require Python >=3.9; upload size limits, MIME type validation (no untrusted image types), Pillow sandboxing (subprocess isolation for raw decode), image dimension caps, and quarterly review through Win7 LTS EOL 2027-12-13",
       "exception": "temporary exception pending Win7 LTS EOL or upstream backport of the fixes to a Py3.8-compatible release",
       "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+=======
+      "package": "opentelemetry-api",
+      "package_version": "1.27.0",
+      "advisory": "GHSA-mf5v-w3w3-f6cg",
+      "advisory_url": "https://osv.dev/vulnerability/GHSA-mf5v-w3w3-f6cg",
+      "affected_path": "main Python 3.11 production path",
+      "actual_reachability": "transitive dependency via chromadb telemetry instrumentation; Sage disables anonymized telemetry and does not expose untrusted OpenTelemetry context propagation headers",
+      "controls": "Chroma telemetry disabled in local embedded client; no external OTLP collector or untrusted W3C traceparent/baggage ingestion exposed; scheduled lockfile bump in next dependency maintenance window",
+      "exception": "temporary exception pending transitive opentelemetry-api pin bump in requirements.lock",
+      "notes": "main-py311: GHSA-mf5v-w3w3-f6cg \u4e0e GHSA-xcq7-p3pf-p88h \u540c\u5c5e opentelemetry-api 1.27.0 \u7684\u5e76\u5217\u544a\u8b66\uff0c\u4fee\u590d\u9700\u534f\u540c\u5347\u7ea7 OTel \u56db\u4ef6\u5957\uff08api/sdk/exporter/proto\uff09\uff0c\u4e0e PYSEC-2026-1805 (protobuf) \u4e00\u5e76\u8ffd\u8e2a\uff0c\u5f85 OTel \u5355\u72ec\u5347\u7ea7\u65f6\u4e00\u5e76\u4fee\u590d\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "pillow",
       "package_version": "10.4.0",
@@ -1137,10 +1795,23 @@
       "controls": "Pillow 10.4.0 is the last Python 3.8-compatible release on PyPI; all 17 advisories require Pillow 11.x or 12.x which require Python >=3.9; upload size limits, MIME type validation (no untrusted image types), Pillow sandboxing (subprocess isolation for raw decode), image dimension caps, and quarterly review through Win7 LTS EOL 2027-12-13",
       "exception": "temporary exception pending Win7 LTS EOL or upstream backport of the fixes to a Py3.8-compatible release",
       "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 >=12.1.1\uff0c\u800c 10.4.0\uff0817 \u6761\u4f8b\u5916\u5168\u90e8\u53d7\u6b64\u7ea6\u675f\uff09 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002\u8fd9\u662f\u672c\u8f68\u6700\u5927\u7684\u4e00\u7ec4\u963b\u585e\uff1apy38 \u4e0a pillow \u65e0\u4efb\u4f55\u4fee\u590d\u7248\u672c\uff0cmain \u8f68\u5df2\u53ef\u81ea\u7531\u5347\u7ea7\u3002"
+=======
+      "source": "npm",
+      "package": "dompurify",
+      "package_version": "3.4.15",
+      "advisory": "GHSA-cg2g-xh64-v4q7",
+      "advisory_url": "https://github.com/advisories/GHSA-cg2g-xh64-v4q7",
+      "affected_path": "node_modules/dompurify",
+      "actual_reachability": "transitive dependency via mermaid SVG/HTML label sanitization; Sage renders assistant markdown in a CSP-restricted Electron renderer with contextIsolation=true and nodeIntegration=false",
+      "controls": "strict Electron CSP, contextIsolation=true, sandboxed iframe preview without network/Node access, and scheduled lockfile bump when patched dompurify is released",
+      "exception": "temporary exception pending upstream dompurify patch release and package-lock.json bump",
+      "notes": "npm-dompurify: newly published GHSA-cg2g-xh64-v4q7 on dompurify 3.4.15."
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "pillow",
       "package_version": "10.4.0",
@@ -1403,6 +2074,18 @@
       "controls": "Pillow 10.4.0 is the last Python 3.8-compatible release on PyPI; fixes require Pillow >=11/12 on Python >=3.9; upload size limits, MIME type validation, image dimension caps, sandboxing, quarterly review through Win7 LTS EOL 2027-12-13",
       "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
       "notes": "py38-ceiling: GHSA alias published in OSV for existing Pillow 10.4.0 advisories on the Win7 Python 3.8 track."
+=======
+      "source": "npm",
+      "package": "dompurify",
+      "package_version": "3.4.15",
+      "advisory": "GHSA-mrv2-3pqr-j5jr",
+      "advisory_url": "https://github.com/advisories/GHSA-mrv2-3pqr-j5jr",
+      "affected_path": "node_modules/dompurify",
+      "actual_reachability": "transitive dependency via mermaid SVG/HTML label sanitization; Sage renders assistant markdown in a CSP-restricted Electron renderer with contextIsolation=true and nodeIntegration=false",
+      "controls": "strict Electron CSP, contextIsolation=true, sandboxed iframe preview without network/Node access, and scheduled lockfile bump when patched dompurify is released",
+      "exception": "temporary exception pending upstream dompurify patch release and package-lock.json bump",
+      "notes": "npm-dompurify: newly published GHSA-mrv2-3pqr-j5jr on dompurify 3.4.15."
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -1416,6 +2099,7 @@
       "actual_reachability": "NOT reachable on this track (verified by import probe on both conda envs): the vulnerable FlashPix (FPX) JPEG-tile decoder lives in PIL.FpxImagePlugin, which imports the OPTIONAL dependency olefile. Neither backend/requirements-py38.txt nor backend/requirements.txt installs olefile, so `from PIL import FpxImagePlugin` raises ModuleNotFoundError: No module named 'olefile' on pillow 10.4.0 (py38 track) and 12.3.0 (v2 track), and 'FPX' never registers in Image.OPEN -- Image.open() cannot reach the decoder even for a crafted OLE2-magic upload, so the no-user-interaction RCE path is closed by the absent optional dependency.",
       "controls": "Pillow 10.4.0 is the last Python 3.8-compatible release on PyPI; THIS advisory's first_patched_version is 13.0.0, whose pyproject.toml declares requires-python = \">=3.11\" -- unreachable from a track locked to Python 3.8 (Win7 LTS, EOL 2027-12-13). HARD CONSTRAINT: olefile must NOT be added to either requirements file; installing it would make FpxImagePlugin importable and turn this currently-unreachable advisory into reachable RCE on untrusted uploads. Other standing controls also apply: upload size limits, MIME type validation (no untrusted image types), image dimension caps, Pillow sandboxing (subprocess isolation for raw decode), quarterly review through Win7 LTS EOL 2027-12-13.",
       "exception": "temporary exception pending Win7 LTS EOL or upstream backport to a Py3.8-compatible release",
+<<<<<<< HEAD
       "notes": "py38-ceiling: \u672c\u6761\u901a\u544a\u7684 first_patched_version \u662f pillow 13.0.0\uff08\u5176 pyproject.toml \u58f0\u660e requires-python = \">=3.11\"\uff09\uff0c\u800c 10.4.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u3002\u5b9e\u6d4b\u672c\u8f68\u4e0d\u53ef\u8fbe\uff1a\u6f0f\u6d1e\u9762\u5728 FpxImagePlugin\uff08FlashPix/OLE2 \u89e3\u7801\uff09\uff0c\u8be5\u63d2\u4ef6 import \u53ef\u9009\u4f9d\u8d56 olefile\uff0c\u4e24\u6761\u4f9d\u8d56\u8f68\u5747\u672a\u5b89\u88c5\uff0cimport \u5373 ModuleNotFoundError\uff0c'FPX' \u4e0d\u8fdb\u5165 Image.OPEN \u6ce8\u518c\u8868\u3002\u56e0\u6b64\u672c\u6761\u8c41\u514d\u7684\u524d\u63d0\u662f olefile \u6c38\u4e0d\u8fdb\u5165 requirements\uff1b\u82e5\u5c06\u6765\u9700\u8981\u8bfb\u53d6 FPX/OLE2 \u56fe\u50cf\uff0c\u5fc5\u987b\u5148\u91cd\u65b0\u8bc4\u4f30 GHSA-5x8w-8jj5-q52h\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.11+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\uff08\u89c1 docs/plans/2026-09-15_cve-expiry-2026-10-01-review.md Phase 4\uff09\u3002"
     },
     {
@@ -1501,6 +2185,9 @@
       "controls": "strict Electron CSP, contextIsolation=true, sandboxed iframe preview without network/Node access, and scheduled lockfile bump when patched dompurify is released",
       "exception": "temporary exception pending upstream dompurify patch release and package-lock.json bump",
       "notes": "npm-dompurify: newly published GHSA-mrv2-3pqr-j5jr on dompurify 3.4.15."
+=======
+      "notes": "py38-ceiling: pillow \u4fee\u590d\u9700\u8981 Py3.9+ \u7248\u672c\uff0c10.4.0 \u662f\u6700\u540e\u4e00\u4e2a\u58f0\u660e requires_python \u5141\u8bb8 3.8 \u7684\u7248\u672c\u3002release/win7 \u7684\u4f9d\u8d56\u5951\u7ea6\u9501 Python 3.8\uff08Win7 LTS\uff0cEOL 2027-12-13\uff09\uff0c\u672c\u8f68\u4e0d\u5b58\u5728\u53ef\u7528\u7684\u4fee\u590d\u7248\u672c\u2014\u2014\u4e0d\u662f\u672a\u505a\uff0c\u662f\u65e0\u89e3\u3002\u5f85 Win7 LTS EOL \u540e\u968f Python 3.10+ \u5207\u6362\u4e00\u5e76\u4fee\u590d\u3002"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -1769,6 +2456,7 @@
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1779,10 +2467,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-25mm-r35j-6hgm",
+      "advisory_url": "https://github.com/advisories/GHSA-25mm-r35j-6hgm",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1793,10 +2492,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-3wwj-8j6r-q339",
+      "advisory_url": "https://github.com/advisories/GHSA-3wwj-8j6r-q339",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1807,10 +2517,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-4pf9-5fpx-xmr6",
+      "advisory_url": "https://github.com/advisories/GHSA-4pf9-5fpx-xmr6",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1821,10 +2542,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-6wwr-g865-f46r",
+      "advisory_url": "https://github.com/advisories/GHSA-6wwr-g865-f46r",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1835,10 +2567,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-72fp-85cc-g945",
+      "advisory_url": "https://github.com/advisories/GHSA-72fp-85cc-g945",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1849,10 +2592,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-7c32-79xj-j3jp",
+      "advisory_url": "https://github.com/advisories/GHSA-7c32-79xj-j3jp",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1863,10 +2617,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-98v3-7xjr-fg83",
+      "advisory_url": "https://github.com/advisories/GHSA-98v3-7xjr-fg83",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1877,10 +2642,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-ffhw-4r4q-5cwv",
+      "advisory_url": "https://github.com/advisories/GHSA-ffhw-4r4q-5cwv",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1891,10 +2667,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-gvrf-jx37-rjv5",
+      "advisory_url": "https://github.com/advisories/GHSA-gvrf-jx37-rjv5",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1905,10 +2692,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-hqgx-p3r3-2cfg",
+      "advisory_url": "https://github.com/advisories/GHSA-hqgx-p3r3-2cfg",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1919,10 +2717,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-jmj2-9c5q-vw73",
+      "advisory_url": "https://github.com/advisories/GHSA-jmj2-9c5q-vw73",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1933,10 +2742,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-mhqm-9wj8-w7r4",
+      "advisory_url": "https://github.com/advisories/GHSA-mhqm-9wj8-w7r4",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1947,10 +2767,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-mpg7-vg3p-wc3m",
+      "advisory_url": "https://github.com/advisories/GHSA-mpg7-vg3p-wc3m",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1961,10 +2792,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-ph3c-p786-j4rp",
+      "advisory_url": "https://github.com/advisories/GHSA-ph3c-p786-j4rp",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1975,10 +2817,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-qv2w-fc3h-pm27",
+      "advisory_url": "https://github.com/advisories/GHSA-qv2w-fc3h-pm27",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -1989,10 +2842,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-rgjp-p5j7-w36x",
+      "advisory_url": "https://github.com/advisories/GHSA-rgjp-p5j7-w36x",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -2003,10 +2867,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-wpwg-r92p-fjjh",
+      "advisory_url": "https://github.com/advisories/GHSA-wpwg-r92p-fjjh",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -2017,10 +2892,21 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-9hmx-4f52-v64x",
+      "advisory_url": "https://github.com/advisories/GHSA-9hmx-4f52-v64x",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -2045,6 +2931,16 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-xm6h-2993-3ch9",
+      "advisory_url": "https://github.com/advisories/GHSA-xm6h-2993-3ch9",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "tar v7 latest major series; v6 incompatible with parent deps; no user-supplied tar extraction at runtime; quarterly npm audit review"
+>>>>>>> origin/main
     },
     {
       "owner": "Sage maintainers",
@@ -2063,6 +2959,7 @@
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+<<<<<<< HEAD
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",
@@ -2479,6 +3376,16 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+=======
+      "source": "npm",
+      "package": "react-router",
+      "package_version": "6.30.6",
+      "advisory": "GHSA-x8j4-g9rr-8j87",
+      "advisory_url": "https://github.com/advisories/GHSA-x8j4-g9rr-8j87",
+      "affected_path": "node_modules/react-router",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "react-router v6 used for frontend routing only; advisory requires major version upgrade (6\u21927) which is breaking API change; deferred until separate migration PR"
+>>>>>>> origin/main
     }
   ]
 }
