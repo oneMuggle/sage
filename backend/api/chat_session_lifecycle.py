@@ -19,7 +19,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.chat.compaction import (
     MIN_COMPACT_MESSAGE_COUNT,
+    CompactionError,
     build_summary_message,
+    compact_floor_only,
     compact_messages,
     default_compact_threshold,
     estimate_messages_tokens,
@@ -427,13 +429,23 @@ async def _maybe_auto_compact_session(
         else CompactionTrigger.TURN_THRESHOLD
     )
     layers = ("prepared_splice",) if spliced is not None else ("llm_compact",)
+    used_llm = spliced is not None
     try:
         if spliced is not None:
             new_messages, removed_count = spliced
         else:
-            new_messages, removed_count = await compact_messages(
-                messages, llm_complete, focus_topic=focus_topic
-            )
+            try:
+                new_messages, removed_count = await compact_messages(
+                    messages, llm_complete, focus_topic=focus_topic
+                )
+                used_llm = True
+            except CompactionError as exc:
+                logger.warning(
+                    "[M8] session=%s LLM 摘要失败，降级确定性底座: %s",
+                    _safe_log_field(session_id),
+                    exc,
+                )
+                new_messages, removed_count = compact_floor_only(messages)
         after = await to_thread(
             lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
         )
@@ -451,6 +463,11 @@ async def _maybe_auto_compact_session(
             )
         )
         raise
+    if spliced is None:
+        kind = (
+            CompactionEventKind.SUMMARY if used_llm else CompactionEventKind.MECHANICAL
+        )
+        layers = ("llm_compact",) if used_llm else ("floor_fallback",)
     safe_record_compaction_event(
         CompactionEvent(
             kind=kind,
