@@ -10,6 +10,7 @@
 import { memo, useMemo, useState } from 'react';
 
 import { Markdown } from '../../../widgets/markdown/Markdown';
+import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 
@@ -102,6 +103,10 @@ export const WritingStage = memo(function WritingStage() {
           </div>
         )}
       </div>
+      <StageGateBar
+        confirmLabel="确认草稿，进入完整性自检"
+        disabledReason={draft.trim() ? null : '稿件为空，无法进入完整性检查'}
+      />
     </StageShell>
   );
 });

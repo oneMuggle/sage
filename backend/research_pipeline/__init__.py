@@ -5,14 +5,18 @@
 """
 
 from .checkpoints import (
+    MANDATORY_STAGES,
     CheckpointError,
     advance_pipeline,
     confirm_checkpoint,
+    confirm_stage_checkpoint,
     create_checkpoint,
+    find_current_checkpoint,
     get_latest_checkpoint,
     init_pipeline,
     is_stage_confirmed,
     skip_checkpoint,
+    skip_stage_checkpoint,
 )
 from .integrity_modes import (
     FAILURE_MODE_DESCRIPTIONS,

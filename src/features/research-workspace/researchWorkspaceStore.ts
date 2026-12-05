@@ -2,7 +2,8 @@
  * Research Workspace 全局状态。
  *
  * 管理当前打开的科研项目、流水线阶段、UI 面板状态。
- * 不持久化（后端 StateStore 内存态，重启丢失）。
+ * 流水线状态持久化在后端 SQLite（backend/research_pipeline/store.py），
+ * 重启后不丢；本地大纲/草稿仍为内存态（后续 PR 落盘）。
  */
 
 import { create } from 'zustand';
@@ -11,6 +12,7 @@ import { projectApi, type ProjectMaterial } from '../../shared/api/projectApi';
 import { researchPipelineApi } from '../../shared/api/researchPipelineApi';
 
 import type {
+  CheckpointView,
   PeerReviewReport,
   PipelineStageValue,
   PipelineStateView,
@@ -59,6 +61,14 @@ interface ResearchWorkspaceState {
     decision?: string;
     integrityPassed?: boolean;
   }) => Promise<void>;
+  /** 确认当前阶段 checkpoint 并推进（confirm → advance 两步） */
+  completeStageAndAdvance: (options?: {
+    decision?: string;
+    note?: string;
+    integrityPassed?: boolean;
+  }) => Promise<void>;
+  /** 跳过当前阶段 checkpoint（需理由）并推进 */
+  skipStageAndAdvance: (reason: string) => Promise<void>;
   /** 刷新当前状态 */
   refreshState: () => Promise<void>;
   /** 手动切换查看阶段 */
@@ -137,6 +147,61 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
       set({ pipelineState: state, viewingStage: null, loading: false });
     } catch (err) {
       const message = err instanceof Error ? err.message : '推进失败';
+      set({ error: message, loading: false });
+    }
+  },
+
+  completeStageAndAdvance: async (options) => {
+    const { activeProjectId, pipelineState } = get();
+    if (!activeProjectId) return;
+    set({ loading: true, error: null });
+    let confirmedState: PipelineStateView | null = null;
+    try {
+      const pending = findPendingCheckpoint(pipelineState);
+      if (pending) {
+        confirmedState = await researchPipelineApi.confirmCheckpoint(
+          activeProjectId,
+          pending.id,
+          { decision: options?.decision, note: options?.note },
+        );
+        set({ pipelineState: confirmedState });
+      }
+      const state = await researchPipelineApi.advance(activeProjectId, {
+        decision: options?.decision,
+        integrityPassed: options?.integrityPassed,
+      });
+      set({ pipelineState: state, viewingStage: null, loading: false });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '推进失败';
+      // confirm 成功但 advance 失败时保留已确认状态，门禁条可重试推进。
+      set({ error: message, loading: false });
+    }
+  },
+
+  skipStageAndAdvance: async (reason) => {
+    const { activeProjectId, pipelineState } = get();
+    if (!activeProjectId) return;
+    const pending = findPendingCheckpoint(pipelineState);
+    if (!pending) {
+      set({ error: '当前阶段没有待确认的检查点，可直接推进' });
+      return;
+    }
+    if (!reason.trim()) {
+      set({ error: '跳过阶段必须填写理由' });
+      return;
+    }
+    set({ loading: true, error: null });
+    try {
+      const skipped = await researchPipelineApi.skipCheckpoint(
+        activeProjectId,
+        pending.id,
+        reason.trim(),
+      );
+      set({ pipelineState: skipped });
+      const state = await researchPipelineApi.advance(activeProjectId);
+      set({ pipelineState: state, viewingStage: null, loading: false });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '跳过失败';
       set({ error: message, loading: false });
     }
   },
@@ -263,3 +328,14 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
 
   setRevisionSession: (session) => set({ revisionSession: session }),
 }));
+
+/** 当前阶段最近的 pending checkpoint（无则 null）。 */
+export function findPendingCheckpoint(
+  state: PipelineStateView | null,
+): CheckpointView | null {
+  if (!state) return null;
+  const current = state.checkpoints.filter((cp) => cp.stage === state.current_stage);
+  if (current.length === 0) return null;
+  const latest = current[current.length - 1];
+  return latest.status === 'pending' ? latest : null;
+}

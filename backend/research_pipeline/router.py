@@ -1,17 +1,20 @@
 """科研流水线 REST API 路由。
 
 端点：
-- POST   /init             初始化流水线
-- GET    /{project_id}     查询流水线状态
-- POST   /{project_id}/advance    推进到下一阶段
-- POST   /{project_id}/integrity-check   运行 7 模式失败清单检查
+- POST   /init                                      初始化流水线（幂等）
+- GET    /{project_id}                              查询流水线状态
+- POST   /{project_id}/checkpoints/{cp_id}/confirm  确认当前阶段 checkpoint
+- POST   /{project_id}/checkpoints/{cp_id}/skip     跳过当前阶段 checkpoint（需理由）
+- POST   /{project_id}/advance                      推进到下一阶段（要求当前阶段已决策）
+- POST   /{project_id}/integrity-check              运行 7 模式失败清单检查
 
-流水线状态保存在进程内存中（本机单用户场景），不落盘。
+状态通过 store 持久化：默认内存 ``StateStore``；``main.py`` 注入 SQLite
+仓储（``SqliteStateStore``），重启后状态不丢。
 """
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Protocol
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -21,7 +24,10 @@ from backend.orchestration._lazy_lock import LazyLock
 from .checkpoints import (
     CheckpointError,
     advance_pipeline,
+    confirm_stage_checkpoint,
+    find_current_checkpoint,
     init_pipeline,
+    skip_stage_checkpoint,
 )
 from .integrity_modes import (
     IntegrityModesReport,
@@ -40,6 +46,14 @@ from .pipeline_state_machine import (
 )
 
 
+class PipelineStore(Protocol):
+    """流水线状态仓库协议（内存与 SQLite 实现同构）。"""
+
+    async def save(self, state: PipelineState) -> PipelineState: ...
+
+    async def get(self, project_id: str) -> Optional[PipelineState]: ...
+
+
 class InitPipelineRequest(BaseModel):
     project_id: str
     start_stage: Optional[str] = None
@@ -49,6 +63,15 @@ class AdvanceRequest(BaseModel):
     target_stage: Optional[str] = None
     decision: Optional[str] = None
     integrity_passed: Optional[bool] = None
+
+
+class ConfirmCheckpointRequest(BaseModel):
+    decision: Optional[str] = None
+    note: Optional[str] = None
+
+
+class SkipCheckpointRequest(BaseModel):
+    reason: str
 
 
 class IntegrityCheckRequest(BaseModel):
@@ -65,6 +88,7 @@ class CheckpointDTO(BaseModel):
     confirmed_at: Optional[str] = None
     user_decision: Optional[str] = None
     revision_round: int = 0
+    note: Optional[str] = None
 
 
 class PipelineStateDTO(BaseModel):
@@ -94,7 +118,7 @@ class IntegrityCheckResponse(BaseModel):
 
 
 class StateStore:
-    """内存流水线状态仓库。"""
+    """内存流水线状态仓库（测试/无持久化场景的默认实现）。"""
 
     def __init__(self) -> None:
         self._states: Dict[str, PipelineState] = {}
@@ -114,7 +138,8 @@ class StateStore:
 
 def create_research_pipeline_router(
     llm_provider: Optional[Callable[[], LLMCallable]] = None,
-    store: Optional[StateStore] = None,
+    store: Optional[PipelineStore] = None,
+    store_factory: Optional[Callable[[], PipelineStore]] = None,
 ) -> APIRouter:
     """创建流水线路由。
 
@@ -124,9 +149,22 @@ def create_research_pipeline_router(
         完整性检查（7 模式）所需的 LLM 判定函数工厂。
         未提供时完整性检查端点会以无 judge 模式返回 SUSPECTED。
     store
-        流水线状态仓库。缺省时创建内存实现。
+        流水线状态仓库（测试注入）。缺省时使用内存实现。
+    store_factory
+        懒加载仓库工厂（生产路径由 main.py 注入 SQLite 仓储）。
+        与 ``store`` 同时提供时以 ``store`` 为准。
     """
-    state_store = store or StateStore()
+    state_store: Optional[PipelineStore] = store
+    if state_store is None and store_factory is None:
+        state_store = StateStore()
+
+    def _store() -> PipelineStore:
+        nonlocal state_store
+        if state_store is None:
+            assert store_factory is not None
+            state_store = store_factory()
+        return state_store
+
     router = APIRouter(
         prefix="/api/v1/research-pipeline",
         tags=["research-pipeline"],
@@ -144,25 +182,73 @@ def create_research_pipeline_router(
 
     @router.post("/init", response_model=PipelineStateDTO)
     async def init(body: InitPipelineRequest):
+        store_impl = _store()
+        existing = await store_impl.get(body.project_id)
+        if existing is not None:
+            return _to_state_response(existing)
         start_stage = _parse_stage(body.start_stage) if body.start_stage else PipelineStage.IDEATION
         state = init_pipeline(project_id=body.project_id, start_stage=start_stage)
-        await state_store.save(state)
+        await store_impl.save(state)
         return _to_state_response(state)
 
     @router.get("/{project_id}", response_model=PipelineStateDTO)
     async def get_state(project_id: str):
-        state = await _require_state(state_store, project_id)
+        state = await _require_state(_store(), project_id)
         return _to_state_response(state)
+
+    @router.post(
+        "/{project_id}/checkpoints/{checkpoint_id}/confirm",
+        response_model=PipelineStateDTO,
+    )
+    async def confirm_checkpoint_endpoint(
+        project_id: str,
+        checkpoint_id: str,
+        body: ConfirmCheckpointRequest,
+    ):
+        store_impl = _store()
+        state = await _require_state(store_impl, project_id)
+        try:
+            updated = confirm_stage_checkpoint(
+                state,
+                checkpoint_id,
+                decision=body.decision,
+                note=body.note,
+            )
+        except CheckpointError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await store_impl.save(updated)
+        return _to_state_response(updated)
+
+    @router.post(
+        "/{project_id}/checkpoints/{checkpoint_id}/skip",
+        response_model=PipelineStateDTO,
+    )
+    async def skip_checkpoint_endpoint(
+        project_id: str,
+        checkpoint_id: str,
+        body: SkipCheckpointRequest,
+    ):
+        store_impl = _store()
+        state = await _require_state(store_impl, project_id)
+        try:
+            updated = skip_stage_checkpoint(state, checkpoint_id, reason=body.reason)
+        except CheckpointError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await store_impl.save(updated)
+        return _to_state_response(updated)
 
     @router.post("/{project_id}/advance", response_model=PipelineStateDTO)
     async def advance(project_id: str, body: AdvanceRequest):
-        state = await _require_state(state_store, project_id)
+        store_impl = _store()
+        state = await _require_state(store_impl, project_id)
+        current_cp = find_current_checkpoint(state)
+        decision = body.decision or (current_cp.user_decision if current_cp else None)
         try:
-            target_stage = _resolve_target_stage(state, body)
-            updated = advance_pipeline(state, target_stage, user_decision=body.decision)
+            target_stage = _resolve_target_stage(state, body, decision)
+            updated = advance_pipeline(state, target_stage)
         except (InvalidPipelineTransition, CheckpointError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        await state_store.save(updated)
+        await store_impl.save(updated)
         return _to_state_response(updated)
 
     @router.post(
@@ -170,7 +256,7 @@ def create_research_pipeline_router(
         response_model=IntegrityCheckResponse,
     )
     async def integrity_check(project_id: str, body: IntegrityCheckRequest):
-        await _require_state(state_store, project_id)
+        await _require_state(_store(), project_id)
         llm_judge = _resolve_llm()
         report = await run_all_modes(
             paper_content=body.paper_content,
@@ -183,7 +269,7 @@ def create_research_pipeline_router(
 
 
 async def _require_state(
-    store: StateStore,
+    store: PipelineStore,
     project_id: str,
 ) -> PipelineState:
     state = await store.get(project_id)
@@ -204,7 +290,9 @@ def _parse_stage(raw: str) -> PipelineStage:
 
 
 def _resolve_target_stage(
-    state: PipelineState, body: AdvanceRequest
+    state: PipelineState,
+    body: AdvanceRequest,
+    decision: Optional[str],
 ) -> PipelineStage:
     """显式 target 优先；否则调用 ``get_next_stage`` 基于 decision/integrity_passed 推断。"""
     if body.target_stage is not None:
@@ -212,7 +300,7 @@ def _resolve_target_stage(
     try:
         return get_next_stage(
             state.current_stage,
-            decision=body.decision,
+            decision=decision,
             integrity_passed=body.integrity_passed,
         )
     except InvalidPipelineTransition as exc:
@@ -249,6 +337,7 @@ def _checkpoint_dto(cp):
         confirmed_at=data.get("confirmed_at"),
         user_decision=data.get("user_decision"),
         revision_round=data.get("revision_round", 0),
+        note=data.get("note"),
     )
 
 
@@ -275,11 +364,14 @@ def _mode_verdict_dto(result: ModeCheckResult) -> ModeVerdictDTO:
 __all__ = [
     "AdvanceRequest",
     "CheckpointDTO",
+    "ConfirmCheckpointRequest",
     "InitPipelineRequest",
     "IntegrityCheckRequest",
     "IntegrityCheckResponse",
     "ModeVerdictDTO",
     "PipelineStateDTO",
+    "PipelineStore",
+    "SkipCheckpointRequest",
     "StateStore",
     "create_research_pipeline_router",
 ]

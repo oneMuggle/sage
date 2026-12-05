@@ -1,7 +1,7 @@
 /**
  * Research Pipeline API client.
  *
- * 封装 4 个 IPC 命令对应 backend/research_pipeline/router.py 端点。
+ * 封装 6 个 IPC 命令对应 backend/research_pipeline/router.py 端点。
  */
 
 import type {
@@ -44,6 +44,39 @@ export const researchPipelineApi = {
         target_stage: options?.targetStage ?? null,
         decision: options?.decision ?? null,
         integrity_passed: options?.integrityPassed ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async confirmCheckpoint(
+    projectId: string,
+    checkpointId: string,
+    options?: { decision?: string; note?: string },
+  ): Promise<PipelineStateView> {
+    try {
+      return await invoke<PipelineStateView>('research_pipeline_confirm_checkpoint', {
+        project_id: projectId,
+        checkpoint_id: checkpointId,
+        decision: options?.decision ?? null,
+        note: options?.note ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async skipCheckpoint(
+    projectId: string,
+    checkpointId: string,
+    reason: string,
+  ): Promise<PipelineStateView> {
+    try {
+      return await invoke<PipelineStateView>('research_pipeline_skip_checkpoint', {
+        project_id: projectId,
+        checkpoint_id: checkpointId,
+        reason,
       });
     } catch (error) {
       throw handleApiError(error);
