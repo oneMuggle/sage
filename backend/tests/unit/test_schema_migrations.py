@@ -125,7 +125,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         # v30 任务系统正确性字段（goal trigger_mode/conditions/block_reason；
         #     off_peak next_retry_at/result_session_id）
         # v31 scheduled_occurrences 槽位账本 + scheduled_tasks pending occurrence 列；
-        # v32 orch_lanes.run_id 并发隔离）
+        # v32 orch_lanes.run_id 并发隔离；v33 off_peak_tasks.priority）
         assert versions == {
             1,
             2,
@@ -159,6 +159,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             30,
             31,
             32,
+            33,
         }
         # schema_version 表已建（账本就绪）
     finally:

@@ -234,6 +234,33 @@ class TestEnqueueOffPeakToolExecution:
         finally:
             reset_tool_context(token)
 
+    def test_priority_forwarded(self):
+        token = _bind_session()
+        try:
+            service = _make_service()
+            tool = EnqueueOffPeakTool(service_getter=lambda: service)
+
+            result = tool.execute(title="任务", prompt="p", priority=4)
+
+            assert result.success is True
+            assert service.create_task.call_args.kwargs["priority"] == 4
+            assert result.content["priority"] == 4
+        finally:
+            reset_tool_context(token)
+
+    def test_priority_out_of_range_rejected(self):
+        token = _bind_session()
+        try:
+            service = _make_service()
+            tool = EnqueueOffPeakTool(service_getter=lambda: service)
+
+            result = tool.execute(title="任务", prompt="p", priority=11)
+
+            assert result.success is False
+            assert "priority" in (result.error or "")
+        finally:
+            reset_tool_context(token)
+
 
 class TestEnqueueOffPeakToolRegistration:
     """工具注册。"""
