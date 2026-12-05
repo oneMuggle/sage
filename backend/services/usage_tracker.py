@@ -601,6 +601,70 @@ class UsageTracker:
             "context_breakdown": breakdown,
         }
 
+    def prompt_cache_attribution(self, session_id: str) -> Dict[str, Any]:
+        """P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free）。
+
+        只读 usage_events 数值列与 compaction_events 时间戳；DB 不可用或
+        样本不足时返回 ``{"kind": "no_data"/"unavailable"}``，绝不抛错。
+        """
+        try:
+            import os
+
+            from backend.chat.prompt_cache_attribution import (
+                DEFAULT_TTL_SECONDS,
+                CacheSample,
+                attribute_cache_break,
+            )
+            from backend.data.database import _SQLITE_LOCK, get_database
+
+            with _SQLITE_LOCK:
+                conn = get_database().get_connection()
+                rows = conn.execute(
+                    "SELECT prompt_tokens, cached_tokens, cache_read_tokens, created_at"
+                    " FROM usage_events WHERE session_id = ? AND task_id IS NULL"
+                    " ORDER BY created_at DESC LIMIT 2",
+                    (session_id,),
+                ).fetchall()
+                if len(rows) < 2:
+                    return {"kind": "no_data"}
+                curr, prev = rows[0], rows[1]
+                compaction_between = bool(
+                    conn.execute(
+                        "SELECT 1 FROM compaction_events WHERE session_id = ?"
+                        " AND created_at > ? AND created_at <= ? LIMIT 1",
+                        (
+                            session_id,
+                            int(prev["created_at"] or 0),
+                            int(curr["created_at"] or 0),
+                        ),
+                    ).fetchone()
+                )
+            raw_ttl = os.environ.get("SAGE_PROMPT_CACHE_TTL_SECONDS", "").strip()
+            ttl_seconds = (
+                int(raw_ttl)
+                if raw_ttl.isdigit() and int(raw_ttl) > 0
+                else DEFAULT_TTL_SECONDS
+            )
+            return attribute_cache_break(
+                CacheSample(
+                    prompt_tokens=int(prev["prompt_tokens"] or 0),
+                    cache_read_tokens=int(prev["cache_read_tokens"] or 0),
+                    cached_tokens=int(prev["cached_tokens"] or 0),
+                    created_at_ms=int(prev["created_at"] or 0),
+                ),
+                CacheSample(
+                    prompt_tokens=int(curr["prompt_tokens"] or 0),
+                    cache_read_tokens=int(curr["cache_read_tokens"] or 0),
+                    cached_tokens=int(curr["cached_tokens"] or 0),
+                    created_at_ms=int(curr["created_at"] or 0),
+                ),
+                compaction_between=compaction_between,
+                ttl_seconds=ttl_seconds,
+            )
+        except Exception as exc:  # noqa: BLE001 — 归因失败不影响用量响应
+            logger.debug("prompt cache attribution 读取失败: %s", exc)
+            return {"kind": "unavailable"}
+
     def session_summary(self, session_id: str) -> Dict[str, Any]:
         """U14: 某会话的持久化用量聚合 (DB 直查, 重启不丢)。
 
@@ -754,6 +818,8 @@ class UsageTracker:
                 "p95_latency_ms": latency_stats["p95_latency_ms"],
                 "max_latency_ms": latency_stats["max_latency_ms"],
                 "latency_by_model": model_latency_stats,
+                # P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free）
+                "cache_attribution": self.prompt_cache_attribution(session_id),
             }
         )
         return summary
