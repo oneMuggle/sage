@@ -23,8 +23,10 @@ from backend.chat.compaction import (
     build_summary_message,
     compact_floor_only,
     compact_messages,
+    compact_messages_with_prefix,
     default_compact_threshold,
     estimate_messages_tokens,
+    resolve_prefix_compact_max_input_tokens,
     should_compact,
 )
 from backend.chat.compaction_events import (
@@ -313,6 +315,51 @@ def _try_splice_prepared(
     return new_messages, entry.compress_end
 
 
+async def _compact_session_messages(
+    messages: List[DbMessage],
+    llm_complete: Optional[Callable[[str], Any]],
+    prefix_client: Any,
+    keep_recent_tokens: int,
+    focus_topic: Optional[str],
+) -> Tuple[List[Any], int, str]:
+    """prefix 复用 → 字符串摘要 → 确定性底座，永不抛错（P1 三级 fail-open）。
+
+    Returns:
+        ``(new_messages, removed_count, mode)``，mode 为
+        ``"prefix" | "string" | "floor"``。
+    """
+    if (
+        prefix_client is not None
+        and estimate_messages_tokens(messages)
+        <= resolve_prefix_compact_max_input_tokens()
+    ):
+        try:
+            result, removed = await compact_messages_with_prefix(
+                messages,
+                prefix_client,
+                focus_topic=focus_topic,
+                keep_recent_tokens=keep_recent_tokens,
+            )
+            return result, removed, "prefix"
+        except CompactionError as exc:
+            logger.warning("[M8] 前缀复用压缩失败，回退字符串摘要: %s", exc)
+    if llm_complete is not None:
+        try:
+            result, removed = await compact_messages(
+                messages,
+                llm_complete,
+                focus_topic=focus_topic,
+                keep_recent_tokens=keep_recent_tokens,
+            )
+            return result, removed, "string"
+        except CompactionError as exc:
+            logger.warning("[M8] LLM 摘要失败，降级确定性底座: %s", exc)
+    result, removed = compact_floor_only(
+        messages, keep_recent_tokens=keep_recent_tokens
+    )
+    return result, removed, "floor"
+
+
 async def _maybe_auto_compact_session(
     session_id: str,
     llm_config: Optional[Dict],
@@ -387,10 +434,12 @@ async def _maybe_auto_compact_session(
                 )
         return None
 
+    prefix_client: Any = None
     if llm_config:
         from backend.core.legacy.llm_client import LLMClient, LLMConfig
 
         compaction_client = LLMClient(LLMConfig(**llm_config))
+        prefix_client = compaction_client
         if retry_callback is None:
             llm_complete = compaction_client.complete
         else:
@@ -436,27 +485,19 @@ async def _maybe_auto_compact_session(
     )
     layers = ("prepared_splice",) if spliced is not None else ("llm_compact",)
     used_llm = spliced is not None
+    compact_mode = "prepared" if spliced is not None else "llm"
     try:
         if spliced is not None:
             new_messages, removed_count = spliced
         else:
-            try:
-                new_messages, removed_count = await compact_messages(
-                    messages,
-                    llm_complete,
-                    focus_topic=focus_topic,
-                    keep_recent_tokens=keep_recent_tokens,
-                )
-                used_llm = True
-            except CompactionError as exc:
-                logger.warning(
-                    "[M8] session=%s LLM 摘要失败，降级确定性底座: %s",
-                    _safe_log_field(session_id),
-                    exc,
-                )
-                new_messages, removed_count = compact_floor_only(
-                    messages, keep_recent_tokens=keep_recent_tokens
-                )
+            new_messages, removed_count, compact_mode = await _compact_session_messages(
+                messages,
+                llm_complete,
+                prefix_client,
+                keep_recent_tokens,
+                focus_topic,
+            )
+            used_llm = compact_mode != "floor"
         after = await to_thread(
             lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
         )
@@ -478,7 +519,12 @@ async def _maybe_auto_compact_session(
         kind = (
             CompactionEventKind.SUMMARY if used_llm else CompactionEventKind.MECHANICAL
         )
-        layers = ("llm_compact",) if used_llm else ("floor_fallback",)
+        if compact_mode == "prefix":
+            layers = ("llm_prefix_compact",)
+        elif compact_mode == "string":
+            layers = ("llm_compact",)
+        else:
+            layers = ("floor_fallback",)
     safe_record_compaction_event(
         CompactionEvent(
             kind=kind,

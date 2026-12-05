@@ -52,6 +52,11 @@ MIN_COMPACT_MESSAGE_COUNT = 12
 #: compact_messages 默认保留的最近消息条数
 DEFAULT_KEEP_RECENT = 6
 
+#: P1: 前缀复用压缩的最大输入估算（超过则退回字符串采样路径，
+#: 避免摘要请求自身超出模型窗口）
+DEFAULT_PREFIX_COMPACT_MAX_INPUT_TOKENS = 60_000
+ENV_PREFIX_COMPACT_MAX_INPUT_TOKENS = "SAGE_PREFIX_COMPACT_MAX_INPUT_TOKENS"
+
 #: 续接消息前缀（claw-code continuation-message 模式）
 #: M3: 增加定向引导，帮助 LLM 快速定位当前工作状态
 CONTINUATION_PREFIX = (
@@ -329,6 +334,24 @@ def default_compact_threshold() -> int:
         return history_token_budget()
     except Exception:  # noqa: BLE001 — 预算推导失败回退硬默认
         return DEFAULT_COMPACT_THRESHOLD_TOKENS
+
+
+def resolve_prefix_compact_max_input_tokens() -> int:
+    """P1: 前缀复用压缩的输入上限（env > 默认 60000）。"""
+    raw = os.environ.get(ENV_PREFIX_COMPACT_MAX_INPUT_TOKENS, "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            logger.warning(
+                "env %s=%r 不是合法整数，回退默认 %d",
+                ENV_PREFIX_COMPACT_MAX_INPUT_TOKENS,
+                raw,
+                DEFAULT_PREFIX_COMPACT_MAX_INPUT_TOKENS,
+            )
+    return DEFAULT_PREFIX_COMPACT_MAX_INPUT_TOKENS
 
 
 def should_compact(
@@ -945,6 +968,7 @@ __all__ = [
     "extract_previous_summary",
     "get_compact_threshold",
     "mechanical_compact",
+    "resolve_prefix_compact_max_input_tokens",
     "should_compact",
     "split_for_compaction",
 ]
