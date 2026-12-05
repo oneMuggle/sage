@@ -41,10 +41,7 @@ function makeCheckpoint(overrides: Partial<CheckpointView> = {}): CheckpointView
   };
 }
 
-function seedState(
-  stage: PipelineStateView['current_stage'],
-  checkpoints: CheckpointView[],
-) {
+function seedState(stage: PipelineStateView['current_stage'], checkpoints: CheckpointView[]) {
   useResearchWorkspaceStore.setState({
     activeProjectId: 'project-1',
     pipelineState: {

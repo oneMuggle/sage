@@ -10,10 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectMaterial } from '../../../shared/api/projectApi';
 import { projectApi } from '../../../shared/api/projectApi';
 import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
-import {
-  findPendingCheckpoint,
-  useResearchWorkspaceStore,
-} from '../researchWorkspaceStore';
+import { findPendingCheckpoint, useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import type { CheckpointView, PipelineStateView } from '../types';
 
 vi.mock('../../../shared/api/researchPipelineApi', () => ({
@@ -301,7 +298,9 @@ describe('researchWorkspaceStore', () => {
     it('已决策或空状态返回 null', () => {
       expect(findPendingCheckpoint(null)).toBeNull();
       expect(
-        findPendingCheckpoint(makeState({ checkpoints: [makeCheckpoint({ status: 'confirmed' })] })),
+        findPendingCheckpoint(
+          makeState({ checkpoints: [makeCheckpoint({ status: 'confirmed' })] }),
+        ),
       ).toBeNull();
     });
   });

@@ -204,9 +204,7 @@ export const ReviewStage = memo(function ReviewStage() {
       <StageGateBar
         confirmLabel="按决策推进"
         decision={report?.decision}
-        disabledReason={
-          !report ? '请先运行审稿' : isRejected ? 'REJECT 决策终止流水线' : null
-        }
+        disabledReason={!report ? '请先运行审稿' : isRejected ? 'REJECT 决策终止流水线' : null}
       />
     </StageShell>
   );

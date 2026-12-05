@@ -159,11 +159,10 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
     try {
       const pending = findPendingCheckpoint(pipelineState);
       if (pending) {
-        confirmedState = await researchPipelineApi.confirmCheckpoint(
-          activeProjectId,
-          pending.id,
-          { decision: options?.decision, note: options?.note },
-        );
+        confirmedState = await researchPipelineApi.confirmCheckpoint(activeProjectId, pending.id, {
+          decision: options?.decision,
+          note: options?.note,
+        });
         set({ pipelineState: confirmedState });
       }
       const state = await researchPipelineApi.advance(activeProjectId, {
@@ -330,9 +329,7 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
 }));
 
 /** 当前阶段最近的 pending checkpoint（无则 null）。 */
-export function findPendingCheckpoint(
-  state: PipelineStateView | null,
-): CheckpointView | null {
+export function findPendingCheckpoint(state: PipelineStateView | null): CheckpointView | null {
   if (!state) return null;
   const current = state.checkpoints.filter((cp) => cp.stage === state.current_stage);
   if (current.length === 0) return null;
