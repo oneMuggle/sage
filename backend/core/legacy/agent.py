@@ -26,8 +26,10 @@ from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
+from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.token_meter import UsageAnchor
+from backend.chat.tool_result_cap import cap_tool_result_for_context
 from backend.core.errors import LLMError, LLMErrorType
 from backend.core.exceptions import AgentError, ToolCallError
 from backend.core.legacy.agent_state import AgentEvent, AgentState, ToolCallRequest, ToolCallResult
@@ -2400,26 +2402,23 @@ class SageAgent:
         tool_cap_chars = int(os.getenv("SAGE_TOOL_RESULT_CAP_CHARS", "102400"))
         remaining_budget = int(os.getenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "512000"))
 
-        def cap_result_for_context(content: str) -> str:
-            """按单结果上限 + run 级累计预算截断进 LLM 上下文的工具结果。"""
+        spill_store = SpillStore()
+
+        def cap_result_for_context(content: str, tool_name: str = "") -> str:
+            """按单结果上限 + run 级累计预算截断，截断前先写 Spill。"""
             nonlocal remaining_budget
             # Task 8 (M5): 截图 data URL 走旁路保存原值（截断后仍可注入）。
             self._pending_tool_image_feedback = _tool_image_payload_from_content(content)
-            if len(content) <= tool_cap_chars and len(content) <= remaining_budget:
-                remaining_budget -= len(content)
-                return content
-            allowed = min(tool_cap_chars, remaining_budget)
-            if allowed <= 0:
-                return (
-                    f"[已截断] 工具结果超出 run 内上下文预算, "
-                    f"原始长度 {len(content)} 字符, 本次未注入上下文。"
-                )
-            remaining_budget -= allowed
-            return (
-                content[:allowed]
-                + f"\n[已截断: 原始长度 {len(content)} 字符, 保留前 {allowed} 字符, "
-                f"如需其余部分请用更精确的查询/offset 重试]"
+            text, consumed = cap_tool_result_for_context(
+                content,
+                tool_cap_chars,
+                remaining_budget=remaining_budget,
+                session_id=session_id or "unassigned",
+                tool_name=tool_name,
+                spill_store=spill_store,
             )
+            remaining_budget = max(0, remaining_budget - consumed)
+            return text
 
         # 2026-11-05 M3: auto / fixed 共用一条「到达上限」路径 —— 审计 →
         # plan_ceiling → 延长 / 判定轮 / 询问 / 停止。判定轮需要额外一步，
@@ -3133,7 +3132,7 @@ class SageAgent:
                                 {
                                     "role": "tool",
                                     "tool_call_id": tc_p.id,
-                                    "content": cap_result_for_context(content_p),
+                                    "content": cap_result_for_context(content_p, tc_p.name),
                                 }
                             )
                             # Phase 3: 钩子反馈注入 (并行路径)
@@ -3298,7 +3297,7 @@ class SageAgent:
                                 {
                                     "role": "tool",
                                     "tool_call_id": tc_a.id,
-                                    "content": cap_result_for_context(content_a),
+                                    "content": cap_result_for_context(content_a, tc_a.name),
                                 }
                             )
                             await self._maybe_fire_error_hook(
@@ -4065,7 +4064,7 @@ class SageAgent:
             {
                 "role": "tool",
                 "tool_call_id": tc.id,
-                "content": cap_fn(result_content),
+                "content": cap_fn(result_content, tc.name),
             }
         )
 

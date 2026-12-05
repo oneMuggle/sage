@@ -1,14 +1,15 @@
-"""工具结果字符帽 + spill 持久化（v7 P0-2）。
+"""工具结果字符帽 + Spill 持久化（v7 P0-2 模块 + P0 生产接线）。
 
-当工具返回超大结果（如 ``Read`` 大文件、``Bash`` 长输出）时，直接塞入消息
-列表会挤占上下文窗口。本模块在既有 ``cap_result_for_context`` 基础上提供：
+v7 引入本模块但未接入 run_loop；P0 在 agent 的 cap 闭包中接线，并修复
+spill 调用签名（此前的 ``save(tool_name=...)`` 不被 SpillStore 接受，
+异常被静默吞掉，spill 实际从未生效）。
 
-1. **字符帽**：超大工具结果截为 head + tail + 省略标记，与原口径一致
-2. **Spill 接线**（可选）：截掉的中间段写入 ``SpillStore``（已有但此前未接线），
-   注入 ``[spill ref]`` 通知，模型后续可用 ``read_spill`` 工具按需读取
-3. **跳过列表**：``read_spill`` 自身结果不 cap（否则无限递归）
+行为：
 
-对标 opencode ``ToolOutput.save``、openclaw spill-details、hermes ``spillover/``。
+1. **字符帽**：超过上限时保留 head 70% + tail 30%，中间替换为省略标记
+2. **Spill**：截断前把完整原文写入 SpillStore，模型可用 ``read_spill``
+   回读；写盘失败降级为纯截断（不伪造 locator）
+3. **跳过列表**：``read_spill`` 自身结果不 cap（防止无限递归）
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from __future__ import annotations
 import logging
 import os
 from typing import Optional, Tuple
+
+from backend.chat.spill import SpillStore
 
 logger = logging.getLogger(__name__)
 
@@ -30,13 +33,13 @@ ENV_TOOL_RESULT_CAP_CHARS = "SAGE_TOOL_RESULT_CAP_CHARS"
 SKIP_SPILL_TOOLS = frozenset({"read_spill"})
 
 #: 省略标记
-_CAP_SENTINEL = "\n[工具结果已缩减：仅保留头部与尾部]\n"
+_CAP_SENTINEL = "\n[工具结果已缩减：保留头部与尾部]\n"
 
 
-def _resolve_max_chars(max_chars: Optional[int]) -> int:
+def _resolve_max_chars(max_chars: Optional[int] = None) -> int:
     """解析最终的 max_chars：参数 > env > 默认。"""
     if max_chars is not None:
-        return max(1, int(max_chars))
+        return max(0, int(max_chars))
     raw = os.environ.get(ENV_TOOL_RESULT_CAP_CHARS, "").strip()
     if raw:
         try:
@@ -52,8 +55,9 @@ def cap_tool_result_for_context(
     content: str,
     max_chars: Optional[int] = None,
     *,
+    remaining_budget: Optional[int] = None,
     tool_name: Optional[str] = None,
-    spill_store=None,
+    spill_store: Optional[SpillStore] = None,
     session_id: Optional[str] = None,
 ) -> Tuple[str, int]:
     """对工具结果做字符帽 + 可选 spill 持久化。
@@ -61,58 +65,60 @@ def cap_tool_result_for_context(
     Args:
         content: 原始工具结果文本
         max_chars: 字符上限（None 时读 env 或默认）
-        tool_name: 工具名（用于跳过列表判定）
+        remaining_budget: run 级剩余预算（给定时间接作为上限的一部分）
+        tool_name: 工具名（用于跳过列表判定与 spill 文件名）
         spill_store: SpillStore 实例（可选，None 时只做截断不 spill）
         session_id: 会话 ID（spill 关联用）
 
     Returns:
-        (处理后文本, 节省的字符数)
+        ``(处理后文本, 本次内联注入的字符数)``。
     """
     if not isinstance(content, str):
         return content, 0
 
     # 跳过列表：read_spill 自身结果不 cap
     if tool_name and tool_name in SKIP_SPILL_TOOLS:
-        return content, 0
+        return content, len(content)
 
     limit = _resolve_max_chars(max_chars)
+    if remaining_budget is not None:
+        limit = min(limit, max(0, int(remaining_budget)))
     total_len = len(content)
 
     if total_len <= limit:
-        return content, 0
+        return content, total_len
 
     # 计算 head/tail 分配：head 占 70%，tail 占 30%
     head_chars = int(limit * 0.7)
     tail_chars = limit - head_chars
-    omitted = total_len - head_chars - tail_chars
-
     head = content[:head_chars]
     tail = content[-tail_chars:] if tail_chars > 0 else ""
 
-    # 可选 spill：把中间段持久化
+    # Spill：截断前保存完整原文，供 read_spill 回读
     spilled_ref = None
-    if spill_store is not None and session_id and omitted > 0:
-        middle = content[head_chars: total_len - tail_chars]
+    if spill_store is not None and session_id:
         try:
-            ref = spill_store.save(
-                session_id=session_id,
-                tool_name=tool_name or "unknown",
-                content=middle,
+            spilled_ref = spill_store.save(
+                session_id, content, suggested_name=tool_name or "unknown"
             )
-            spilled_ref = ref
-        except Exception as exc:
-            logger.warning("spill 持久化失败，降级为纯截断: %s", exc)
+        except OSError as exc:
+            logger.warning("工具结果 spill 写入失败（降级为纯截断）: %s", exc)
 
-    # 组装结果
     parts = [head, _CAP_SENTINEL]
     if spilled_ref is not None:
         parts.append(spilled_ref.to_notice())
     else:
-        parts.append(f"（省略 {omitted} 字符）")
+        parts.append(f"（省略 {total_len - limit} 字符）")
     parts.append("\n")
     if tail:
         parts.append(tail)
 
-    result = "".join(parts)
-    saved = total_len - len(result)
-    return result, max(0, saved)
+    return "".join(parts), limit
+
+
+__all__ = [
+    "DEFAULT_TOOL_RESULT_CAP_CHARS",
+    "ENV_TOOL_RESULT_CAP_CHARS",
+    "SKIP_SPILL_TOOLS",
+    "cap_tool_result_for_context",
+]
