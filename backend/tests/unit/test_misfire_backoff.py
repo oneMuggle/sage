@@ -128,9 +128,13 @@ class TestMisfireSkip:
         svc._fire_scheduled(task)
 
         updated = svc._tasks[task.id]
-        assert updated.last_status == "failed"
+        # Phase 1：misfire skip 落 "missed" 状态且不计失败（不再触发退避重试）。
+        assert updated.last_status == "missed"
         assert "misfire" in (updated.last_error or "")
         assert "skip" in (updated.last_error or "")
+        assert updated.enabled is True
+        assert updated.next_run is not None
+        assert updated.next_run > past_ms
 
     def test_within_grace_fires_normally(self, tmp_path):
         svc = _service(tmp_path, misfire_policy=MisfirePolicy(grace_ms=600_000, on_miss="skip"))

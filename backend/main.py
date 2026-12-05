@@ -1040,6 +1040,19 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         logger.exception("scheduled task claim recovery failed (ignored)")
+    # Phase 1: occurrence 槽位账本崩溃恢复 —— running 滞留 >15min 置 unknown
+    # （at-most-once 语义下不再重跑）。fail-safe：异常仅告警。
+    try:
+        from backend.services.task_recovery import recover_interrupted_occurrences
+
+        _recovered_occurrences = recover_interrupted_occurrences()
+        if _recovered_occurrences:
+            logger.info(
+                "task recovery: marked %d stale occurrence slot(s) as unknown",
+                _recovered_occurrences,
+            )
+    except Exception:
+        logger.exception("occurrence recovery failed (ignored)")
     # TEC v2 B2: task_run_ledger 中滞留 state='running' 的孤儿行收口为 failed。
     # 进程崩溃时 begin() 已写入但 finish()/fail() 未来得及执行。
     # fail-safe：任何异常仅告警，不阻断启动。

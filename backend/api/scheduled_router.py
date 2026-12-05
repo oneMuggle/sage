@@ -301,6 +301,24 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
     # ---------- ledger runs（TEC v2 B2 读取面） ----------
     # 查询 task_run_ledger 表的历史运行记录，供前端展示与排查。
 
+    @router.get("/scheduled/occurrences")
+    def list_occurrences(
+        task_id: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """查询定时任务槽位账本（Phase 1 occurrence ledger）。
+
+        每个计划触发槽位一行：status（claimed/running/completed/failed/
+        missed/skipped/unknown）、attempt、scheduled_at（epoch ms）、error。
+        失败退避重试沿用同一 run_id，仅 attempt 递增。
+        """
+        limit = max(1, min(int(limit), 200))
+        service = get_service()
+        if service is None:
+            return {"occurrences": [], "count": 0}
+        items = service.list_occurrences(task_id=task_id, limit=limit)
+        return {"occurrences": items, "count": len(items)}
+
     @router.get("/scheduled/runs")
     def list_runs(
         limit: int = 50,

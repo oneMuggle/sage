@@ -53,6 +53,9 @@ from backend.data.migrations.v29_fact_ledger import _v29_fact_ledger
 from backend.data.migrations.v30_task_system_correctness import (
     _v30_task_system_correctness,
 )
+from backend.data.migrations.v31_scheduled_occurrences import (
+    _v31_scheduled_occurrences,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -626,6 +629,9 @@ register_migration(28, "compaction_events", _v28_compaction_events)
 register_migration(29, "fact_ledger", _v29_fact_ledger)
 register_migration(
     30, "task_system_correctness", _v30_task_system_correctness
+)
+register_migration(
+    31, "scheduled_occurrences", _v31_scheduled_occurrences
 )
 
 
