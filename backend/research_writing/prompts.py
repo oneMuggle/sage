@@ -45,6 +45,17 @@ SYSTEM_OUTLINE_GENERATION = (
 )
 
 
+SYSTEM_SECTION_WRITING = (
+    "你是一位资深学术写作者。根据研究问题、章节规划与文献卡片，撰写该章节正文。\n\n"
+    "硬约束：\n"
+    "1. 只输出该章节正文（Markdown），不要写参考文献列表，不要输出大标题\n"
+    "2. 引用必须内联为 [cite:paper_key]，paper_key 只能来自「可引用文献」白名单\n"
+    "3. 禁止编造文献、数据或引用；证据不足时使用谨慎措辞（suggest / indicate）\n"
+    "4. 在目标字数范围内写作\n"
+    "5. 不要输出 JSON，不要加解释性前后缀"
+)
+
+
 def build_template_selection_messages(
     brief: RQBrief,
     template_ids: List[str],
@@ -114,6 +125,61 @@ def _format_claims(claims, limit: int = 20, max_chars: int = 120) -> str:
         if len(lines) >= limit:
             break
     return "".join(lines)
+
+
+def build_section_writing_messages(
+    brief: RQBrief,
+    plan,
+    template_section=None,
+    papers=(),
+    claims=None,
+) -> List[Dict[str, str]]:
+    """构造「分节写作」对话的 messages。
+
+    ``plan``：大纲中的 SectionPlan；``template_section``：模板章节（可空）。
+    只提供 ``plan.source_keys`` 白名单内的文献卡片，引用必须来自白名单。
+    """
+    user = _format_brief(brief)
+    user += (
+        f"\n\n## 当前章节\n- id: {plan.id}\n- 标题: {plan.title}\n"
+        f"- 要点: {plan.summary or '（无）'}\n"
+    )
+    if template_section is not None:
+        if template_section.guidance:
+            user += f"- 写作指引: {template_section.guidance}\n"
+        user += (
+            f"- 目标字数: {template_section.target_words_min}-"
+            f"{template_section.target_words_max}\n"
+        )
+        user += f"- 最少引用不少于 {template_section.min_sources} 篇\n"
+
+    user += "\n## 可引用文献（paper_key 白名单）\n"
+    allowed = list(plan.source_keys)
+    if not allowed:
+        user += "（本节无强制引用要求，禁止引入白名单外引用）\n"
+    paper_map = {paper.paper_key: paper for paper in papers}
+    for key in allowed:
+        paper = paper_map.get(key)
+        if paper is None:
+            continue
+        year = paper.year or "?"
+        venue = paper.venue or ""
+        abstract = (paper.abstract or "").strip()
+        if len(abstract) > 400:
+            abstract = abstract[:400] + "…"
+        user += f"- [{key}] {paper.title} ({year}) {venue}\n"
+        if abstract:
+            user += f"  {abstract}\n"
+
+    claim_lines = _format_claims(claims, limit=15)
+    if claim_lines:
+        user += "\n## 已核验 claims（可参考）\n"
+        user += claim_lines
+
+    return [
+        {"role": "system", "content": SYSTEM_SECTION_WRITING},
+        {"role": "user", "content": user},
+    ]
 
 
 def _format_brief(brief: RQBrief) -> str:

@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-192 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-192；本索引以目录中的实际文件为准。
+> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-193 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-193；本索引以目录中的实际文件为准。
 
 ---
 
@@ -170,6 +170,7 @@
 | 190 | [科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md) | 9 阶段状态机 SQLite 持久化 + 显式 checkpoint 确认（MANDATORY 阶段不可跳过、跳过需理由、未确认不可推进）+ confirm/skip REST/IPC 端点 + 前端 StageGateBar 门禁条（前 4 阶段补齐推进入口） |
 | 191 | [文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md) | literature-runs 十个 REST 端点（create/list/status/next/scope/prepare/record/run/validate/passport）+ 站点中立性（单 profile 自动选取）+ 文献阶段双标签页（run 管理 / 项目资料）+ StageGateBar 终态门控 |
 | 192 | [科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md) | handoff 合同（阶段→产物 kind 白名单）+ `research_pipeline_artifacts` 表与 record/list 端点 + 4 阶段前端产物登记 + SourcePanel 产物链 + 护照显式绑定（写作会话优先绑定、mtime 回退落库）+ 大纲提示词注入 claims |
+| 193 | [分节写作与引用强制](./193-research-writing-sections.md) | SectionWriter 分节生成（白名单引用 `[cite:key]`）+ 确定性引用核验（unknown/min_sources）+ 全节确认后汇编 draft（幂等迁移 `writing_sessions.draft`）+ 5 个新 REST 端点 + 写作阶段双模式（后端工作台 / 本地回退） |
 ---
 
 ## 核心章节（基础架构）
@@ -198,7 +199,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-192                                               |
+| 横切关注点 | 本目录 15-193                                               |
 
 ---
 

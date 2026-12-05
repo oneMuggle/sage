@@ -1,0 +1,77 @@
+/**
+ * Research Writing IPC command routes.
+ *
+ * 10 个命令对应 backend/research_writing/router.py 的端点
+ * （模板 / 会话 / 大纲 / 分节 / 汇编）。
+ */
+import type { CommandRoute } from '../commands';
+
+function sessionPath(a: Record<string, unknown>): string {
+  return `/api/v1/research-writing/sessions/${encodeURIComponent(String(a.session_id))}`;
+}
+
+function sectionPath(a: Record<string, unknown>): string {
+  return `${sessionPath(a)}/sections/${encodeURIComponent(String(a.section_id))}`;
+}
+
+export const researchWritingRoutes: Record<string, CommandRoute> = {
+  research_writing_list_templates: {
+    method: 'GET',
+    path: () => '/api/v1/research-writing/templates',
+  },
+  research_writing_list_sessions: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams({
+        workspace_path: String(a.workspace_path ?? ''),
+      });
+      if (a.limit != null) params.set('limit', String(a.limit));
+      return `/api/v1/research-writing/sessions?${params.toString()}`;
+    },
+  },
+  research_writing_get_session: {
+    method: 'GET',
+    path: (a) => sessionPath(a),
+  },
+  research_writing_create_session: {
+    method: 'POST',
+    path: () => '/api/v1/research-writing/sessions',
+    body: (a) => ({
+      ideation_session_id: a.ideation_session_id,
+      passport_dir: a.passport_dir,
+      workspace_path: a.workspace_path,
+      workspace_id: a.workspace_id ?? null,
+      template_id: a.template_id ?? null,
+    }),
+  },
+  research_writing_generate_outline: {
+    method: 'POST',
+    path: (a) => `${sessionPath(a)}/outline`,
+    body: (a) => ({ template_id: a.template_id ?? null }),
+  },
+  research_writing_confirm_outline: {
+    method: 'POST',
+    path: (a) => `${sessionPath(a)}/outline/confirm`,
+    body: (a) => ({ title: a.title ?? null }),
+  },
+  research_writing_generate_section: {
+    method: 'POST',
+    path: (a) => `${sectionPath(a)}/generate`,
+    body: () => ({}),
+  },
+  research_writing_save_section: {
+    method: 'PUT',
+    path: (a) => sectionPath(a),
+    body: (a) => ({ content: a.content }),
+  },
+  research_writing_confirm_section: {
+    method: 'POST',
+    path: (a) => `${sectionPath(a)}/confirm`,
+    body: () => ({}),
+  },
+  research_writing_assemble: {
+    method: 'POST',
+    path: (a) => `${sessionPath(a)}/assemble`,
+    body: () => ({}),
+  },
+};
