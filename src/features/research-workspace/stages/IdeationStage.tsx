@@ -7,8 +7,9 @@
  * - 布局不再受右栏宽度约束，改为全宽
  */
 
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import { useIdeationStore } from '../../research-ideation/ideationStore';
 import type { IdeationTurn, RQBrief } from '../../research-ideation/types';
 import { StageGateBar } from '../components/StageGateBar';
@@ -26,6 +27,28 @@ export const IdeationStage = memo(function IdeationStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
   const { status, turns, brief, isLoading, error, maxTurns, start, sendTurn, finalize, reset } =
     useIdeationStore();
+  const recordedBriefRef = useRef<string | null>(null);
+
+  // 产物链：RQ Brief 就绪后登记到流水线（按项目+问题去重；失败静默）。
+  useEffect(() => {
+    if (!activeProjectId || !brief) return;
+    const key = `${activeProjectId}:${brief.research_question}`;
+    if (recordedBriefRef.current === key) return;
+    recordedBriefRef.current = key;
+    void researchPipelineApi
+      .recordArtifact(activeProjectId, {
+        stage: 'ideation',
+        kind: 'rq_brief',
+        metadata: {
+          research_question: brief.research_question,
+          hypotheses: brief.hypotheses.length,
+          seed_literature: brief.seed_literature.length,
+        },
+      })
+      .catch(() => {
+        /* 产物记录失败不影响主流程 */
+      });
+  }, [activeProjectId, brief]);
 
   const handleStart = (direction: string) => start(direction, activeProjectId ?? undefined);
 

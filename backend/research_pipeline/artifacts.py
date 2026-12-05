@@ -1,0 +1,244 @@
+"""科研流水线阶段产物的 SQLite 仓储（产物链 / handoff 记录）。
+
+沿用 ``store.py`` 的加锁事务模式。表 ``research_pipeline_artifacts``：
+
+- ``id`` (uuid hex PK) / ``project_id`` / ``stage`` / ``kind``
+- ``path``（可空：文件/目录/run_id） / ``sha256``（可空）
+- ``metadata_json`` / ``created_at``（ISO-8601）
+
+``SqliteArtifactStore`` / ``MemoryArtifactStore`` 提供与 router 消费方式一致的
+异步接口；``MemoryArtifactStore`` 是测试与无持久化场景的默认实现。
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from backend.data.database import _SQLITE_LOCK, Database
+
+
+@dataclass(frozen=True)
+class ArtifactRecord:
+    id: str
+    project_id: str
+    stage: str
+    kind: str
+    path: Optional[str]
+    sha256: Optional[str]
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    created_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "project_id": self.project_id,
+            "stage": self.stage,
+            "kind": self.kind,
+            "path": self.path,
+            "sha256": self.sha256,
+            "metadata": dict(self.metadata),
+            "created_at": self.created_at,
+        }
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()  # noqa: UP017 — py38 兼容
+
+
+class PipelineArtifactRepository:
+    """阶段产物的 SQLite 仓储。"""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def ensure_schema(self) -> None:
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            caller_owns_transaction = conn.in_transaction
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS research_pipeline_artifacts (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    path TEXT,
+                    sha256 TEXT,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_rp_artifacts_project_stage
+                    ON research_pipeline_artifacts(project_id, stage)
+            """)
+            if not caller_owns_transaction:
+                conn.commit()
+
+    @contextmanager
+    def _transaction(self):
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            if conn.in_transaction:
+                raise RuntimeError(
+                    "artifact repository requires an idle database connection"
+                )
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def record(
+        self,
+        project_id: str,
+        stage: str,
+        kind: str,
+        path: Optional[str] = None,
+        sha256: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> ArtifactRecord:
+        record = ArtifactRecord(
+            id=uuid.uuid4().hex,
+            project_id=project_id,
+            stage=stage,
+            kind=kind,
+            path=path,
+            sha256=sha256,
+            metadata=dict(metadata or {}),
+            created_at=_now_iso(),
+        )
+        with self._transaction() as conn:
+            conn.execute(
+                """INSERT INTO research_pipeline_artifacts
+                   (id, project_id, stage, kind, path, sha256,
+                    metadata_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    record.id,
+                    record.project_id,
+                    record.stage,
+                    record.kind,
+                    record.path,
+                    record.sha256,
+                    json.dumps(record.metadata, ensure_ascii=False),
+                    record.created_at,
+                ),
+            )
+        return record
+
+    def list(
+        self, project_id: str, stage: Optional[str] = None
+    ) -> List[ArtifactRecord]:
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            if stage is None:
+                rows = conn.execute(
+                    """SELECT * FROM research_pipeline_artifacts
+                       WHERE project_id = ?
+                       ORDER BY created_at DESC, rowid DESC""",
+                    (project_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT * FROM research_pipeline_artifacts
+                       WHERE project_id = ? AND stage = ?
+                       ORDER BY created_at DESC, rowid DESC""",
+                    (project_id, stage),
+                ).fetchall()
+        return [self._row_to_record(row) for row in rows]
+
+    @staticmethod
+    def _row_to_record(row) -> ArtifactRecord:
+        try:
+            metadata = json.loads(row["metadata_json"] or "{}")
+        except ValueError:
+            metadata = {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        return ArtifactRecord(
+            id=row["id"],
+            project_id=row["project_id"],
+            stage=row["stage"],
+            kind=row["kind"],
+            path=row["path"],
+            sha256=row["sha256"],
+            metadata=metadata,
+            created_at=row["created_at"],
+        )
+
+
+class SqliteArtifactStore:
+    """与 router 同构的异步外观（内部同步 SQLite）。"""
+
+    def __init__(self, repository: PipelineArtifactRepository):
+        self.repository = repository
+
+    async def record(
+        self,
+        project_id: str,
+        stage: str,
+        kind: str,
+        path: Optional[str] = None,
+        sha256: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> ArtifactRecord:
+        return self.repository.record(
+            project_id, stage, kind, path=path, sha256=sha256, metadata=metadata
+        )
+
+    async def list(
+        self, project_id: str, stage: Optional[str] = None
+    ) -> List[ArtifactRecord]:
+        return self.repository.list(project_id, stage=stage)
+
+
+class MemoryArtifactStore:
+    """内存实现（测试与无持久化场景的默认）。"""
+
+    def __init__(self) -> None:
+        self._records: List[ArtifactRecord] = []
+
+    async def record(
+        self,
+        project_id: str,
+        stage: str,
+        kind: str,
+        path: Optional[str] = None,
+        sha256: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> ArtifactRecord:
+        record = ArtifactRecord(
+            id=uuid.uuid4().hex,
+            project_id=project_id,
+            stage=stage,
+            kind=kind,
+            path=path,
+            sha256=sha256,
+            metadata=dict(metadata or {}),
+            created_at=_now_iso(),
+        )
+        self._records.append(record)
+        return record
+
+    async def list(
+        self, project_id: str, stage: Optional[str] = None
+    ) -> List[ArtifactRecord]:
+        rows = [r for r in self._records if r.project_id == project_id]
+        if stage is not None:
+            rows = [r for r in rows if r.stage == stage]
+        return list(reversed(rows))
+
+
+__all__ = [
+    "ArtifactRecord",
+    "MemoryArtifactStore",
+    "PipelineArtifactRepository",
+    "SqliteArtifactStore",
+]
