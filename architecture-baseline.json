@@ -71,7 +71,7 @@
     "backend/wiki/ingest.py": 946,
     "backend/zotero/client.py": 1195,
     "electron/__tests__/commands.test.ts": 1455,
-    "electron/main.ts": 3821,
+    "electron/main.ts": 3830,
     "electron/preload.ts": 1038,
     "electron/tests/updateIntegration.test.ts": 882,
     "electron/tests/updateManager.test.ts": 1839,

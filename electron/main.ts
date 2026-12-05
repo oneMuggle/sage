@@ -713,6 +713,7 @@ try {
 let notificationPrefs: NotificationPrefs = {
   enabled: true,
   backgroundTasks: true,
+  offPeakTasks: true,
   webhookUrl: '',
   slackWebhookUrl: '',
   webhookSecret: '',
@@ -2298,6 +2299,7 @@ async function registerIpcHandlers(): Promise<void> {
       notificationPrefs = {
         enabled: payload?.enabled !== false,
         backgroundTasks: payload?.backgroundTasks !== false,
+        offPeakTasks: payload?.offPeakTasks !== false,
         webhookUrl: typeof payload?.webhookUrl === 'string' ? payload.webhookUrl.trim() : '',
         slackWebhookUrl:
           typeof payload?.slackWebhookUrl === 'string' ? payload.slackWebhookUrl.trim() : '',
@@ -2821,7 +2823,14 @@ async function registerIpcHandlers(): Promise<void> {
         );
         return (result ?? {}) as PendingNotificationsPayload;
       },
-      isEnabled: () => notificationPrefs.enabled && notificationPrefs.backgroundTasks,
+      isEnabled: () =>
+        notificationPrefs.enabled &&
+        (notificationPrefs.backgroundTasks || notificationPrefs.offPeakTasks),
+      // Phase 1: 按 kind 应用独立开关；off_peak_task 走 offPeakTasks，其余沿用后台开关。
+      shouldNotify: (item) =>
+        item.kind === 'off_peak_task'
+          ? notificationPrefs.offPeakTasks
+          : notificationPrefs.backgroundTasks,
       // 2026-11-23 M4.3a: 通知展示 + 编排深链点击统一走 orchNotifications。
       notify: (item) => showPendingNotification(item, () => mainWindow),
       // 2026-11-06 Phase 3/4: 每条通知额外投递 Webhook / Slack（fire-and-forget）
