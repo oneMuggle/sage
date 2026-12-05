@@ -12,10 +12,12 @@ WorkingMemory / 压缩阈值同源），本轮**不引入新估算口径、不�
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from backend.chat.compaction import estimate_messages_tokens
+from backend.chat.compaction_support import msg_content, msg_field, msg_role
 from backend.chat.history_context import history_token_budget
 
 #: H1: EMA 平滑系数（单次锚定权重 0.2，历史权重 0.8）
@@ -97,6 +99,66 @@ class RunningEstimator:
 session_estimator = RunningEstimator()
 
 
+def _message_fingerprint(message: Any) -> str:
+    """消息内容指纹（role + content + tool_call_id），用于锚点前缀校验。"""
+    digest = hashlib.sha256()
+    digest.update(str(msg_role(message)).encode("utf-8"))
+    digest.update(b"\x00")
+    digest.update(str(msg_content(message)).encode("utf-8"))
+    digest.update(b"\x00")
+    digest.update(str(msg_field(message, "tool_call_id") or "").encode("utf-8"))
+    return digest.hexdigest()
+
+
+class UsageAnchor:
+    """P0: provider usage 锚点。
+
+    记录上次成功请求的 ``prompt_tokens`` 与请求末条消息的指纹。下次估算
+    时若该消息仍在当前列表中（前缀未被压缩改写），则以 provider 实报的
+    完整请求 token 为基准，只对之后新增的消息做估算。
+    """
+
+    def __init__(self) -> None:
+        self._prompt_tokens: Optional[int] = None
+        self._fingerprint: Optional[str] = None
+        self._valid = False
+
+    def capture(
+        self,
+        messages: List[Dict[str, Any]],
+        provider_usage: Optional[Dict[str, Any]],
+    ) -> None:
+        if not provider_usage or not messages:
+            return
+        prompt_tokens = provider_usage.get("prompt_tokens")
+        if not isinstance(prompt_tokens, int) or prompt_tokens <= 0:
+            return
+        self._prompt_tokens = prompt_tokens
+        self._fingerprint = _message_fingerprint(messages[-1])
+        self._valid = True
+
+    def total_request_tokens(
+        self, messages: List[Dict[str, Any]]
+    ) -> Optional[int]:
+        if not self._valid or self._prompt_tokens is None or not messages:
+            return None
+        anchor_index: Optional[int] = None
+        for index in range(len(messages) - 1, -1, -1):
+            if _message_fingerprint(messages[index]) == self._fingerprint:
+                anchor_index = index
+                break
+        if anchor_index is None:
+            return None
+        return self._prompt_tokens + estimate_messages_tokens(
+            messages[anchor_index + 1 :]
+        )
+
+    def reset(self) -> None:
+        self._prompt_tokens = None
+        self._fingerprint = None
+        self._valid = False
+
+
 @dataclass
 class ContextPressure:
     """一次请求的上下文水位快照。"""
@@ -156,6 +218,7 @@ def measure_request_messages(
 __all__ = [
     "ContextPressure",
     "RunningEstimator",
+    "UsageAnchor",
     "measure_request_messages",
     "session_estimator",
 ]
