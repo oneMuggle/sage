@@ -285,3 +285,68 @@ def test_estimate_savings_does_not_mutate():
     snapshot = [dict(msg) for msg in messages]
     estimate_savings(messages)
     assert messages == snapshot
+
+
+# ---- P2: stale-read 淘汰（Trident supersede） --------------------------------
+
+
+def _assistant_call(call_id: str, name: str, arguments: str = "{}") -> Dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }
+        ],
+    }
+
+
+def _tool_result(call_id: str, content: Any) -> Dict[str, Any]:
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
+
+
+def test_stale_read_result_superseded_by_later_write():
+    """read → write → read：第一次读取结果已过期，即使位于最近组也要淘汰。"""
+    from backend.core.legacy.context_microcompact import SUPERSEDED_SENTINEL
+
+    msgs: List[Dict[str, Any]] = [
+        {"role": "user", "content": "改文件"},
+        _assistant_call("r1", "read_file", '{"path": "a.py"}'),
+        _tool_result("r1", "旧内容" + "x" * 400),
+        _assistant_call("w1", "edit_file", '{"path": "a.py"}'),
+        _tool_result("w1", "done"),
+        _assistant_call("r2", "read_file", '{"path": "a.py"}'),
+        _tool_result("r2", "新内容" + "y" * 400),
+    ]
+
+    micro_compact(msgs)
+    assert msgs[2]["content"] == SUPERSEDED_SENTINEL
+    assert "新内容" in msgs[6]["content"]
+
+
+def test_read_result_kept_when_file_not_rewritten():
+    msgs: List[Dict[str, Any]] = [
+        {"role": "user", "content": "看文件"},
+        _assistant_call("r1", "read_file", '{"path": "a.py"}'),
+        _tool_result("r1", "内容" + "x" * 400),
+    ]
+
+    micro_compact(msgs)
+    assert "内容" in msgs[2]["content"]
+
+
+def test_stale_read_protects_media_and_errors():
+    media = [{"type": "image", "source": {"data": "..."}}]
+    msgs: List[Dict[str, Any]] = [
+        {"role": "user", "content": "媒体"},
+        _assistant_call("r1", "read_file", '{"path": "a.png"}'),
+        {"role": "tool", "tool_call_id": "r1", "content": media},
+        _assistant_call("w1", "edit_file", '{"path": "a.png"}'),
+        _tool_result("w1", "done"),
+    ]
+
+    micro_compact(msgs)
+    assert msgs[2]["content"] is media  # 媒体块原样保留
