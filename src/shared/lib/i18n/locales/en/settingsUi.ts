@@ -15,6 +15,8 @@ export const enSettingsUi = {
   'settings.basic.notifications_enabled_desc':
     'Show system notifications when a session completes, fails, or waits for approval (works while minimized or hidden to the tray)',
   'settings.basic.notifications_background_label': 'Background task notifications',
+  'settings.basic.notifications_off_peak_label': 'Off-peak task notifications',
+  'settings.basic.notifications_off_peak_desc': 'Notify when off-peak tasks finish or fail (independent of the background switch)',
   'settings.basic.notifications_background_desc':
     'Notify when scheduled tasks fire, todos become due, or background tasks finish',
   'settings.basic.notifications_webhook_label': 'Generic webhook',

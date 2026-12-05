@@ -165,6 +165,7 @@ function CloseToTrayCard(): JSX.Element {
 type NotificationPrefsState = {
   enabled: boolean;
   backgroundTasks: boolean;
+  offPeakTasks: boolean;
   webhookUrl: string;
   slackWebhookUrl: string;
   webhookSecret: string;
@@ -186,6 +187,7 @@ function NotificationPrefsCard(): JSX.Element {
           setPrefs({
             enabled: resp.enabled === true,
             backgroundTasks: resp.backgroundTasks === true,
+            offPeakTasks: resp.offPeakTasks === true,
             webhookUrl: resp.webhookUrl ?? '',
             slackWebhookUrl: resp.slackWebhookUrl ?? '',
             webhookSecret: resp.webhookSecret ?? '',
@@ -197,6 +199,7 @@ function NotificationPrefsCard(): JSX.Element {
           setPrefs({
             enabled: true,
             backgroundTasks: true,
+            offPeakTasks: true,
             webhookUrl: '',
             slackWebhookUrl: '',
             webhookSecret: '',
@@ -257,6 +260,21 @@ function NotificationPrefsCard(): JSX.Element {
           <Toggle
             value={prefs.enabled && prefs.backgroundTasks}
             onChange={(v) => update({ backgroundTasks: v })}
+            disabled={!prefs.enabled}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        anchor="notifications_off_peak"
+        label={t('settings.basic.notifications_off_peak_label')}
+        desc={t('settings.basic.notifications_off_peak_desc')}
+      >
+        {prefs === null ? (
+          <span className="text-xs text-muted">…</span>
+        ) : (
+          <Toggle
+            value={prefs.enabled && prefs.offPeakTasks}
+            onChange={(v) => update({ offPeakTasks: v })}
             disabled={!prefs.enabled}
           />
         )}
