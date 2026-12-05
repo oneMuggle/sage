@@ -29,6 +29,27 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       integrity_passed: args.integrity_passed,
     }),
   },
+  research_pipeline_confirm_checkpoint: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/checkpoints/${encodeURIComponent(
+        String(args.checkpoint_id),
+      )}/confirm`,
+    body: (args) => ({
+      decision: args.decision,
+      note: args.note,
+    }),
+  },
+  research_pipeline_skip_checkpoint: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/checkpoints/${encodeURIComponent(
+        String(args.checkpoint_id),
+      )}/skip`,
+    body: (args) => ({
+      reason: args.reason,
+    }),
+  },
   research_pipeline_integrity_check: {
     method: 'POST',
     path: (args) =>

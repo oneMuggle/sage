@@ -11,6 +11,7 @@ import { memo, useState } from 'react';
 
 import { useIdeationStore } from '../../research-ideation/ideationStore';
 import type { IdeationTurn, RQBrief } from '../../research-ideation/types';
+import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 
@@ -63,6 +64,7 @@ export const IdeationStage = memo(function IdeationStage() {
           onFinalize={finalize}
         />
       )}
+      <StageGateBar confirmLabel="确认构思，进入文献阶段" />
     </StageShell>
   );
 });

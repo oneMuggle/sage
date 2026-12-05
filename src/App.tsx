@@ -370,8 +370,6 @@ function App() {
             <Route path="design" element={<DesignStudio />} />
             {/* M1 (2026-12-04): 科研工作区 — 9 阶段流水线 */}
             <Route path="research" element={<ResearchWorkspace />} />
-            {/* M1 (2026-12-04): 科研工作区 — 9 阶段流水线 */}
-            <Route path="research" element={<ResearchWorkspace />} />
             <Route path="projects/governance/:projectId" element={<ProjectGovernance />} />
             <Route path="projects" element={<ProjectsOverview />} />
             <Route path="knowledge" element={<Knowledge />} />

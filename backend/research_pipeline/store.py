@@ -1,0 +1,191 @@
+"""科研流水线状态的 SQLite 仓储。
+
+沿用 ``research_ideation/store.py`` 的加锁事务模式（``_SQLITE_LOCK`` +
+``ensure_schema`` + ``BEGIN IMMEDIATE``）。两张表：
+
+- ``research_pipelines``：每个项目一行（当前阶段/状态/修订轮次/时间戳）
+- ``research_pipeline_checkpoints``：checkpoint 历史（只追加/改状态，不删除）
+
+``SqliteStateStore`` 与 router.py 的内存 ``StateStore`` 同构（异步 ``save``/``get``），
+内部直接调用同步仓储方法（与 research_ideation router 的用法一致，py38 兼容）。
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Optional
+
+from backend.data.database import _SQLITE_LOCK, Database
+
+from .models import (
+    CheckpointRecord,
+    CheckpointStatus,
+    PipelineStage,
+    PipelineState,
+    PipelineStatus,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class PipelineStateRepository:
+    """流水线状态的 SQLite 仓储。"""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def ensure_schema(self) -> None:
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            caller_owns_transaction = conn.in_transaction
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS research_pipelines (
+                    project_id TEXT PRIMARY KEY,
+                    current_stage TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    revision_round INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS research_pipeline_checkpoints (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    confirmed_at TEXT,
+                    user_decision TEXT,
+                    note TEXT,
+                    revision_round INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_rp_checkpoints_project
+                    ON research_pipeline_checkpoints(project_id)
+            """)
+            if not caller_owns_transaction:
+                conn.commit()
+
+    @contextmanager
+    def _transaction(self):
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            if conn.in_transaction:
+                raise RuntimeError(
+                    "pipeline repository requires an idle database connection"
+                )
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def get(self, project_id: str) -> Optional[PipelineState]:
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            row = conn.execute(
+                "SELECT * FROM research_pipelines WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            checkpoint_rows = conn.execute(
+                """SELECT * FROM research_pipeline_checkpoints
+                   WHERE project_id = ?
+                   ORDER BY created_at, rowid""",
+                (project_id,),
+            ).fetchall()
+
+        checkpoints = []
+        for cp_row in checkpoint_rows:
+            try:
+                checkpoints.append(self._row_to_checkpoint(cp_row))
+            except ValueError:
+                logger.warning(
+                    "忽略损坏的流水线 checkpoint 行: %s", cp_row["id"]
+                )
+        return PipelineState(
+            project_id=row["project_id"],
+            current_stage=PipelineStage(row["current_stage"]),
+            status=PipelineStatus(row["status"]),
+            revision_round=row["revision_round"],
+            checkpoints=tuple(checkpoints),
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+        )
+
+    def save(self, state: PipelineState) -> None:
+        with self._transaction() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO research_pipelines
+                   (project_id, current_stage, status, revision_round,
+                    created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    state.project_id,
+                    state.current_stage.value,
+                    state.status.value,
+                    state.revision_round,
+                    state.created_at.isoformat(),
+                    state.updated_at.isoformat(),
+                ),
+            )
+            for cp in state.checkpoints:
+                conn.execute(
+                    """INSERT OR REPLACE INTO research_pipeline_checkpoints
+                       (id, project_id, stage, status, created_at,
+                        confirmed_at, user_decision, note, revision_round)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        cp.id,
+                        cp.project_id,
+                        cp.stage.value,
+                        cp.status.value,
+                        cp.created_at.isoformat(),
+                        cp.confirmed_at.isoformat() if cp.confirmed_at else None,
+                        cp.user_decision,
+                        cp.note,
+                        cp.revision_round,
+                    ),
+                )
+
+    @staticmethod
+    def _row_to_checkpoint(row) -> CheckpointRecord:
+        return CheckpointRecord(
+            id=row["id"],
+            project_id=row["project_id"],
+            stage=PipelineStage(row["stage"]),
+            status=CheckpointStatus(row["status"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+            confirmed_at=(
+                datetime.fromisoformat(row["confirmed_at"])
+                if row["confirmed_at"]
+                else None
+            ),
+            user_decision=row["user_decision"],
+            revision_round=row["revision_round"],
+            note=row["note"],
+        )
+
+
+class SqliteStateStore:
+    """与内存 ``StateStore`` 同构的异步外观（内部同步 SQLite）。"""
+
+    def __init__(self, repository: PipelineStateRepository):
+        self.repository = repository
+
+    async def save(self, state: PipelineState) -> PipelineState:
+        self.repository.save(state)
+        return state
+
+    async def get(self, project_id: str) -> Optional[PipelineState]:
+        return self.repository.get(project_id)
+
+
+__all__ = ["PipelineStateRepository", "SqliteStateStore"]

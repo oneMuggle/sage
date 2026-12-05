@@ -12,6 +12,7 @@ import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import type { IntegrityCheckResult } from '../types';
 
 import { IntegrityReport } from './IntegrityReport';
+import { StageGateBar } from './StageGateBar';
 import { StageShell } from './StageShell';
 
 interface IntegrityCheckPanelProps {
@@ -29,7 +30,6 @@ export function IntegrityCheckPanel({
 }: IntegrityCheckPanelProps) {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
   const draft = useResearchWorkspaceStore((s) => s.draft);
-  const advanceStage = useResearchWorkspaceStore((s) => s.advanceStage);
   const [result, setResult] = useState<IntegrityCheckResult | null>(null);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -50,22 +50,13 @@ export function IntegrityCheckPanel({
   };
 
   const actions = (
-    <>
-      <button
-        className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
-        onClick={() => void runCheck()}
-        disabled={!hasDraft || running}
-      >
-        {running ? '检查中...' : result ? '重新检查' : '运行检查'}
-      </button>
-      <button
-        className="rounded bg-primary px-2 py-1 text-xs text-white disabled:opacity-50"
-        onClick={() => void advanceStage({ integrityPassed: result?.passed ?? false })}
-        disabled={!result}
-      >
-        {nextLabel}
-      </button>
-    </>
+    <button
+      className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
+      onClick={() => void runCheck()}
+      disabled={!hasDraft || running}
+    >
+      {running ? '检查中...' : result ? '重新检查' : '运行检查'}
+    </button>
   );
 
   return (
@@ -96,6 +87,11 @@ export function IntegrityCheckPanel({
           </p>
         )}
       </div>
+      <StageGateBar
+        confirmLabel={nextLabel}
+        integrityPassed={result?.passed ?? false}
+        disabledReason={result ? null : '请先运行检查'}
+      />
     </StageShell>
   );
 }

@@ -37,6 +37,7 @@ export interface CheckpointView {
   confirmed_at: string | null;
   user_decision: string | null;
   revision_round: number;
+  note: string | null;
 }
 
 export interface PipelineStateView {

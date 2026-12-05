@@ -10,14 +10,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectMaterial } from '../../../shared/api/projectApi';
 import { projectApi } from '../../../shared/api/projectApi';
 import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
-import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
-import type { PipelineStateView } from '../types';
+import { findPendingCheckpoint, useResearchWorkspaceStore } from '../researchWorkspaceStore';
+import type { CheckpointView, PipelineStateView } from '../types';
 
 vi.mock('../../../shared/api/researchPipelineApi', () => ({
   researchPipelineApi: {
     get: vi.fn(),
     init: vi.fn(),
     advance: vi.fn(),
+    confirmCheckpoint: vi.fn(),
+    skipCheckpoint: vi.fn(),
     integrityCheck: vi.fn(),
   },
 }));
@@ -44,6 +46,21 @@ function makeState(overrides: Partial<PipelineStateView> = {}): PipelineStateVie
     created_at: '2026-12-04T00:00:00Z',
     updated_at: '2026-12-04T00:00:00Z',
     next_stage_hint: null,
+    ...overrides,
+  };
+}
+
+function makeCheckpoint(overrides: Partial<CheckpointView> = {}): CheckpointView {
+  return {
+    id: 'cp-1',
+    project_id: 'project-1',
+    stage: 'ideation',
+    status: 'pending',
+    created_at: '2026-12-04T00:00:00Z',
+    confirmed_at: null,
+    user_decision: null,
+    revision_round: 0,
+    note: null,
     ...overrides,
   };
 }
@@ -172,6 +189,119 @@ describe('researchWorkspaceStore', () => {
       const store = useResearchWorkspaceStore.getState();
       expect(store.error).toBe('reject 决策无法推进');
       expect(store.loading).toBe(false);
+    });
+  });
+
+  describe('completeStageAndAdvance', () => {
+    it('先确认当前 pending checkpoint 再推进', async () => {
+      const confirmedState = makeState({
+        checkpoints: [makeCheckpoint({ status: 'confirmed', note: 'ok' })],
+      });
+      const next = makeState({ current_stage: 'literature' });
+      mockPipeline.confirmCheckpoint.mockResolvedValue(confirmedState);
+      mockPipeline.advance.mockResolvedValue(next);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        pipelineState: makeState({ checkpoints: [makeCheckpoint()] }),
+      });
+
+      await useResearchWorkspaceStore.getState().completeStageAndAdvance({ note: 'ok' });
+
+      expect(mockPipeline.confirmCheckpoint).toHaveBeenCalledWith('project-1', 'cp-1', {
+        decision: undefined,
+        note: 'ok',
+      });
+      expect(mockPipeline.advance).toHaveBeenCalledWith('project-1', {
+        decision: undefined,
+        integrityPassed: undefined,
+      });
+      expect(useResearchWorkspaceStore.getState().pipelineState).toEqual(next);
+      expect(useResearchWorkspaceStore.getState().loading).toBe(false);
+    });
+
+    it('confirm 失败时不发起 advance', async () => {
+      mockPipeline.confirmCheckpoint.mockRejectedValue(new Error('confirm boom'));
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        pipelineState: makeState({ checkpoints: [makeCheckpoint()] }),
+      });
+
+      await useResearchWorkspaceStore.getState().completeStageAndAdvance();
+
+      expect(mockPipeline.advance).not.toHaveBeenCalled();
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.error).toBe('confirm boom');
+      expect(store.loading).toBe(false);
+    });
+
+    it('checkpoint 已决策时跳过 confirm 直接推进', async () => {
+      const next = makeState({ current_stage: 'literature' });
+      mockPipeline.advance.mockResolvedValue(next);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        pipelineState: makeState({
+          checkpoints: [makeCheckpoint({ status: 'confirmed' })],
+        }),
+      });
+
+      await useResearchWorkspaceStore.getState().completeStageAndAdvance();
+
+      expect(mockPipeline.confirmCheckpoint).not.toHaveBeenCalled();
+      expect(mockPipeline.advance).toHaveBeenCalledWith('project-1', {
+        decision: undefined,
+        integrityPassed: undefined,
+      });
+      expect(useResearchWorkspaceStore.getState().pipelineState).toEqual(next);
+    });
+  });
+
+  describe('skipStageAndAdvance', () => {
+    it('空理由时拒绝且不调用 API', async () => {
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        pipelineState: makeState({ checkpoints: [makeCheckpoint()] }),
+      });
+
+      await useResearchWorkspaceStore.getState().skipStageAndAdvance('   ');
+
+      expect(mockPipeline.skipCheckpoint).not.toHaveBeenCalled();
+      expect(useResearchWorkspaceStore.getState().error).toBe('跳过阶段必须填写理由');
+    });
+
+    it('跳过成功后推进', async () => {
+      const skippedState = makeState({
+        checkpoints: [makeCheckpoint({ status: 'skipped', note: '导师指定' })],
+      });
+      const next = makeState({ current_stage: 'literature' });
+      mockPipeline.skipCheckpoint.mockResolvedValue(skippedState);
+      mockPipeline.advance.mockResolvedValue(next);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        pipelineState: makeState({ checkpoints: [makeCheckpoint()] }),
+      });
+
+      await useResearchWorkspaceStore.getState().skipStageAndAdvance(' 导师指定 ');
+
+      expect(mockPipeline.skipCheckpoint).toHaveBeenCalledWith('project-1', 'cp-1', '导师指定');
+      expect(mockPipeline.advance).toHaveBeenCalledWith('project-1');
+      expect(useResearchWorkspaceStore.getState().pipelineState).toEqual(next);
+    });
+  });
+
+  describe('findPendingCheckpoint', () => {
+    it('返回当前阶段的 pending checkpoint', () => {
+      const pending = makeCheckpoint();
+      const state = makeState({ checkpoints: [pending] });
+      expect(findPendingCheckpoint(state)?.id).toBe('cp-1');
+    });
+
+    it('已决策或空状态返回 null', () => {
+      expect(findPendingCheckpoint(null)).toBeNull();
+      expect(
+        findPendingCheckpoint(
+          makeState({ checkpoints: [makeCheckpoint({ status: 'confirmed' })] }),
+        ),
+      ).toBeNull();
     });
   });
 
