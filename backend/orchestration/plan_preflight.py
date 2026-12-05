@@ -62,6 +62,7 @@ from backend.orchestration.research_router import (
 )
 from backend.orchestration.scout_fact_pipeline import (
     build_scout_cache_service,
+    ingest_scout_text_facts,
     ingest_tool_facts,
     scout_event_to_progress as _scout_event_to_progress,
     tool_name as _tool_name,
@@ -541,10 +542,21 @@ async def _scout(
         bullets = "\n".join(f"- {item}" for item in clarifications)
         goal = f"{message}\n\n用户澄清结论（侦察时一并核实）:\n{bullets}"
 
-    # M4: 侦察缓存 —— 命中则跳过 LLM 调用，直接复用缓存 payload
+    # M4: 侦察缓存 —— 命中则跳过 LLM 调用，直接复用缓存 payload。
+    # C7（2026-12-05）：缓存键附加工作区指纹（git HEAD + 关键文件 mtime）。
     cache_service = _build_scout_cache_service()
+    fingerprint = ""
     if cache_service is not None:
-        cached = cache_service.get(goal)
+        try:
+            from backend.orchestration.scout_cache import workspace_fingerprint
+
+            fingerprint = workspace_fingerprint(
+                _resolve_preflight_workspace(session_id)
+            )
+        except Exception:  # noqa: BLE001 — 指纹不可用退化为仅 goal
+            fingerprint = ""
+    if cache_service is not None:
+        cached = cache_service.get(goal, fingerprint=fingerprint)
         if cached is not None:
             cached_facts = str(cached.get("facts") or "").strip()[:SCOUT_FACTS_MAX_CHARS]
             await _emit(
@@ -566,7 +578,12 @@ async def _scout(
                 goal=goal,
                 scope=session_id or "global",
                 payload={"facts": result},
+                fingerprint=fingerprint,
             )
+        if result:
+            # C6（2026-12-05）：scout 最终文本也入账（置信度 0.6 < 工具 0.8），
+            # 让 planner/子代理能回读；缓存命中路径不重复入账。
+            ingest_scout_text_facts(session_id, result)
         return result
 
     try:

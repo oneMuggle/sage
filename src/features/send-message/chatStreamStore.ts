@@ -30,6 +30,7 @@ import type {
   ChatConfig,
   ChatOfficeRef,
   MessageDisplayMeta,
+  PlanVerificationPayload,
   RetryInfo,
   SubagentLiveEvent,
   SubagentLiveState,
@@ -169,6 +170,8 @@ export interface TaskBoardState {
   endedAt?: number | null;
   /** P0-6 (2026-08-20): reviewer 复核结论（每 run 至多一条，后到覆盖先到）。 */
   review?: TaskReviewEvent | null;
+  /** C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL + evidence）。 */
+  verification?: PlanVerificationPayload | null;
   /**
    * live-events P0 (2026-09-06): 子任务实时执行态，按 task_id 索引。
    * 由 ``subagent_event`` 镜像事件喂给 reducer（useChat），任务树行内
