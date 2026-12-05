@@ -15,6 +15,7 @@
 import type { CommandRoute } from '../commands';
 import { chatRoutes } from './chat';
 import { feedbackRoutes } from './feedback';
+import { literatureRoutes } from './literature';
 import { researchIdeationRoutes } from './research_ideation';
 import { researchPipelineRoutes } from './research_pipeline';
 import { peerReviewRoutes } from './peer_review';
@@ -45,6 +46,7 @@ export const DOMAIN_ROUTES: Record<string, CommandRoute> = {
   ...promptRoutes,
   ...integrationRoutes,
   ...feedbackRoutes,
+  ...literatureRoutes,
   ...researchIdeationRoutes,
   ...researchPipelineRoutes,
   ...peerReviewRoutes,
