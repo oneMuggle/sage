@@ -42,6 +42,10 @@ class JobRegistry:
     #: 单个 owner 同时在飞的作业上限。
     MAX_CONCURRENT_PER_OWNER = 4
 
+    #: 终态作业保留时长（秒）。超过后由 ``prune_terminal`` 回收，
+    #: 防止长运行进程的 ``_jobs`` / ``_by_owner`` 无限膨胀。
+    TERMINAL_TTL_SECONDS = 3600
+
     def __init__(self, max_concurrent_per_owner: Optional[int] = None) -> None:
         if max_concurrent_per_owner is not None:
             self.MAX_CONCURRENT_PER_OWNER = max_concurrent_per_owner
@@ -67,11 +71,15 @@ class JobRegistry:
                 f"limit={self.MAX_CONCURRENT_PER_OWNER}"
             )
 
+        # 顺手回收过期终态记录（简单、摊销式清理，无需独立定时器）。
+        self.prune_terminal()
+
         job_id = f"job-{uuid.uuid4().hex[:12]}"
         self._jobs[job_id] = {
             "spec": spec,
             "status": JobStatus.RUNNING,
             "started_at": time.monotonic(),
+            "ended_at": None,
             "result_summary": None,
         }
         self._by_owner.setdefault(spec.owner_session_id, set()).add(job_id)
@@ -163,6 +171,35 @@ class JobRegistry:
             )
         return killed
 
+    def prune_terminal(self, ttl_seconds: Optional[int] = None) -> int:
+        """回收超过 TTL 的终态作业记录，返回回收数量。
+
+        ``_jobs`` / ``_by_owner`` 此前只增不减，长运行进程里会无限增长。
+        """
+        ttl = self.TERMINAL_TTL_SECONDS if ttl_seconds is None else ttl_seconds
+        now = time.monotonic()
+        stale = [
+            job_id
+            for job_id, record in self._jobs.items()
+            if record["status"].is_terminal
+            and record.get("ended_at") is not None
+            and (now - record["ended_at"]) >= ttl
+        ]
+        for job_id in stale:
+            record = self._jobs.pop(job_id, None)
+            if record is None:
+                continue
+            owner = record["spec"].owner_session_id
+            owner_jobs = self._by_owner.get(owner)
+            if owner_jobs is not None:
+                owner_jobs.discard(job_id)
+                if not owner_jobs:
+                    self._by_owner.pop(owner, None)
+            self._tasks.pop(job_id, None)
+        if stale:
+            logger.debug("pruned %d terminal job record(s)", len(stale))
+        return len(stale)
+
     # ─── 内部 ────────────────────────────────────────────────────────
 
     def _request_task_cancel(self, task: asyncio.Task[Any]) -> None:
@@ -203,6 +240,7 @@ class JobRegistry:
         if record["status"].is_terminal:
             return
         record["status"] = status
+        record["ended_at"] = time.monotonic()
         if summary is not None:
             record["result_summary"] = summary
         self._tasks.pop(job_id, None)

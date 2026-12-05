@@ -188,8 +188,13 @@ class TestClaimDue:
             "sess-1", "t", "p", idle_level_required=IdleLevel.NONE
         )
 
-        async def _noop_executor(session_id: str, prompt: str) -> None:
-            return None
+        async def _noop_executor(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            return session_id
 
         service.set_chat_executor(_noop_executor)
 
@@ -197,6 +202,7 @@ class TestClaimDue:
 
         tasks = service.list_tasks("sess-1")
         assert tasks[0].status is OffPeakStatus.COMPLETED
+        assert tasks[0].result_session_id == "sess-1"
 
     @pytest.mark.asyncio()
     async def test_dispatch_failure_requeues_then_fails(
@@ -206,18 +212,35 @@ class TestClaimDue:
             "sess-1", "t", "p", idle_level_required=IdleLevel.NONE, max_retries=1
         )
 
-        async def _boom_executor(session_id: str, prompt: str) -> None:
+        async def _boom_executor(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
             raise RuntimeError("boom")
 
         service.set_chat_executor(_boom_executor)
 
-        # 第一次失败 → retry_count=1，重新排队
+        # 第一次失败 → retry_count=1，进入退避排队
         await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
         tasks = service.list_tasks("sess-1")
         assert tasks[0].status is OffPeakStatus.QUEUED
         assert tasks[0].retry_count == 1
+        assert tasks[0].next_retry_at is not None
 
-        # 第二次失败 → 超过 max_retries → FAILED
+        # 退避期内不会被再次 claim
+        await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
+        tasks = service.list_tasks("sess-1")
+        assert tasks[0].status is OffPeakStatus.QUEUED
+
+        # 把退避时间拨到过去，模拟到期后第二次失败 → 超过 max_retries → FAILED
+        conn = service.repo.db.get_connection()
+        conn.execute(
+            "UPDATE off_peak_tasks SET next_retry_at = NULL WHERE task_id = ?",
+            (tasks[0].task_id,),
+        )
+        conn.commit()
         await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
         tasks = service.list_tasks("sess-1")
         assert tasks[0].status is OffPeakStatus.FAILED

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -42,6 +43,8 @@ class FakeOffPeakTask:
     title: str
     status: OffPeakStatus
     created_at: datetime
+    result_session_id: Optional[str] = None
+    next_retry_at: Optional[datetime] = None
 
 
 def _make_task(task_id: str = "offp_test1", title: str = "测试任务") -> FakeOffPeakTask:

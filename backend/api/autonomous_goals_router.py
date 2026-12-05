@@ -120,6 +120,15 @@ class UpdateGoalIn(BaseModel):
     description: Optional[str] = Field(default=None, min_length=1, max_length=5000)
     time_window: Optional[TimeWindowPayload] = None
     budget: Optional[BudgetPayload] = None
+    trigger_mode: Optional[str] = Field(
+        default=None,
+        pattern="^(immediate|conditional)$",
+        description="触发模式: immediate（立即）/ conditional（条件）",
+    )
+    execution_conditions: Optional[List[ExecutionConditionPayload]] = Field(
+        default=None,
+        description="执行条件列表（trigger_mode=conditional 时使用）",
+    )
     status: Optional[str] = Field(
         default=None,
         pattern="^(pending|running|paused|completed|failed|cancelled)$",
@@ -427,6 +436,16 @@ async def update_goal(goal_id: str, payload: UpdateGoalIn) -> GoalOut:
             max_tokens=b.max_tokens,
             stop_on_failure=b.stop_on_failure,
         )
+    if payload.trigger_mode is not None:
+        goal.trigger_mode = TriggerMode(payload.trigger_mode)
+    if payload.execution_conditions is not None:
+        goal.execution_conditions = [
+            ExecutionCondition(
+                type=ConditionType(cond.type),
+                params=cond.params,
+            )
+            for cond in payload.execution_conditions
+        ]
 
     updated = await service.update_goal(goal)
     return GoalOut.from_goal(updated)

@@ -22,6 +22,7 @@ from backend.domain.autonomous_goals import (
     GoalStatus,
     TimeWindow,
 )
+from backend.domain.execution_conditions import ExecutionCondition, TriggerMode
 from backend.utils.timezones import ensure_utc
 
 logger = logging.getLogger(__name__)
@@ -46,9 +47,10 @@ class GoalRepository:
                     time_window, budget, checkpoints, rounds,
                     current_round, created_at, started_at, completed_at,
                     total_tokens_used, completion_percentage,
-                    degradation_level, last_error
+                    degradation_level, last_error,
+                    trigger_mode, execution_conditions, block_reason
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     goal.id,
@@ -68,6 +70,16 @@ class GoalRepository:
                     goal.completion_percentage,
                     goal.degradation_level.value,
                     goal.last_error,
+                    goal.trigger_mode.value,
+                    json.dumps(
+                        [c.to_dict() for c in goal.execution_conditions],
+                        ensure_ascii=False,
+                    ),
+                    (
+                        json.dumps(goal.block_reason, ensure_ascii=False)
+                        if goal.block_reason is not None
+                        else None
+                    ),
                 ),
             )
             conn.commit()
@@ -141,7 +153,10 @@ class GoalRepository:
                     total_tokens_used = ?,
                     completion_percentage = ?,
                     degradation_level = ?,
-                    last_error = ?
+                    last_error = ?,
+                    trigger_mode = ?,
+                    execution_conditions = ?,
+                    block_reason = ?
                 WHERE id = ?
                 """,
                 (
@@ -160,6 +175,16 @@ class GoalRepository:
                     goal.completion_percentage,
                     goal.degradation_level.value,
                     goal.last_error,
+                    goal.trigger_mode.value,
+                    json.dumps(
+                        [c.to_dict() for c in goal.execution_conditions],
+                        ensure_ascii=False,
+                    ),
+                    (
+                        json.dumps(goal.block_reason, ensure_ascii=False)
+                        if goal.block_reason is not None
+                        else None
+                    ),
                     goal.id,
                 ),
             )
@@ -378,6 +403,14 @@ class GoalRepository:
         budget_data = json.loads(row["budget"]) if row["budget"] else {}
         checkpoints_data = json.loads(row["checkpoints"]) if row["checkpoints"] else []
         rounds_data = json.loads(row["rounds"]) if row["rounds"] else []
+        conditions_data = (
+            json.loads(row["execution_conditions"])
+            if row["execution_conditions"]
+            else []
+        )
+        block_reason_data = (
+            json.loads(row["block_reason"]) if row["block_reason"] else None
+        )
 
         return Goal(
             id=row["id"],
@@ -399,4 +432,9 @@ class GoalRepository:
             completion_percentage=row["completion_percentage"],
             degradation_level=DegradationLevel(row["degradation_level"]),
             last_error=row["last_error"],
+            trigger_mode=TriggerMode(row["trigger_mode"] or "immediate"),
+            execution_conditions=[
+                ExecutionCondition.from_dict(c) for c in conditions_data
+            ],
+            block_reason=block_reason_data,
         )
