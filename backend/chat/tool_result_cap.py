@@ -88,12 +88,6 @@ def cap_tool_result_for_context(
     if total_len <= limit:
         return content, total_len
 
-    # 计算 head/tail 分配：head 占 70%，tail 占 30%
-    head_chars = int(limit * 0.7)
-    tail_chars = limit - head_chars
-    head = content[:head_chars]
-    tail = content[-tail_chars:] if tail_chars > 0 else ""
-
     # Spill：截断前保存完整原文，供 read_spill 回读
     spilled_ref = None
     if spill_store is not None and session_id:
@@ -103,6 +97,21 @@ def cap_tool_result_for_context(
             )
         except OSError as exc:
             logger.warning("工具结果 spill 写入失败（降级为纯截断）: %s", exc)
+
+    if limit <= 0:
+        notice = (
+            f"[已截断] 工具结果超出 run 内上下文预算, "
+            f"原始长度 {total_len} 字符, 本次未注入上下文。"
+        )
+        if spilled_ref is not None:
+            notice += spilled_ref.to_notice()
+        return notice, 0
+
+    # 计算 head/tail 分配：head 占 70%，tail 占 30%
+    head_chars = int(limit * 0.7)
+    tail_chars = limit - head_chars
+    head = content[:head_chars]
+    tail = content[-tail_chars:] if tail_chars > 0 else ""
 
     parts = [head, _CAP_SENTINEL]
     if spilled_ref is not None:

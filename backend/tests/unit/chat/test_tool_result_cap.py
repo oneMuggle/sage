@@ -111,6 +111,6 @@ def test_spill_failure_falls_back_to_plain_truncation(tmp_path, monkeypatch):
 
 def test_exhausted_budget_notice_keeps_spill_locator(tmp_path):
     text, consumed = _cap("x" * 5000, tmp_path, remaining=0, cap=1000)
-    assert "工具结果已缩减" in text
+    assert "本次未注入上下文" in text
     assert "spill://" in text
     assert consumed == 0
