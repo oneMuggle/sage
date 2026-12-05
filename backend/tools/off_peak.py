@@ -204,6 +204,12 @@ class EnqueueOffPeakTool(BaseTool):
                 "idle_level": idle_level,
                 "resume_session": resume_session,
                 "session_id": task.session_id,
+                "result_session_id": getattr(task, "result_session_id", None),
+                "next_retry_at": (
+                    task.next_retry_at.isoformat()
+                    if getattr(task, "next_retry_at", None)
+                    else None
+                ),
                 "created_at": task.created_at.isoformat() if task.created_at else None,
                 "summary": (
                     f"已创建闲时任务 {task.task_id}（{task.title}）：{idle_desc} 时执行，"

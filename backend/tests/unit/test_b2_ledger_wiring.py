@@ -260,8 +260,13 @@ class TestOffPeakLedgerWiring:
             "sess-1", "nightly", "p", idle_level_required=IdleLevel.NONE
         )
 
-        async def _ok(session_id: str, prompt: str) -> None:
-            return None
+        async def _ok(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            return session_id
 
         off_peak_service.set_chat_executor(_ok)
         await off_peak_service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
@@ -284,12 +289,24 @@ class TestOffPeakLedgerWiring:
             max_retries=1,
         )
 
-        async def _boom(session_id: str, prompt: str) -> None:
+        async def _boom(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
             raise RuntimeError("boom")
 
         off_peak_service.set_chat_executor(_boom)
-        # 第一次失败 → retry 后重新排队；第二次失败 → 超过上限落 FAILED。
+        # 第一次失败 → retry 后进入退避排队；把退避时间拨到过去再跑第二次，
+        # 第二次失败 → 超过上限落 FAILED。
         await off_peak_service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
+        conn = off_peak_service.repo.db.get_connection()
+        conn.execute(
+            "UPDATE off_peak_tasks SET next_retry_at = NULL WHERE session_id = ?",
+            ("sess-1",),
+        )
+        conn.commit()
         await off_peak_service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
 
         rows = _rows(ledger, task_kind=TaskKind.OFF_PEAK)

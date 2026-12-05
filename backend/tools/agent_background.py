@@ -84,13 +84,31 @@ async def start_background(
             success=False,
             error=f"background_agent_limit (limit={MAX_BACKGROUND_AGENTS_PER_STREAM})",
         )
-    _BACKGROUND_COUNTS[stream_id] = running + 1
     handle_id = f"bg-{uuid.uuid4().hex[:12]}"
+    # 先登记 JobRegistry 再起 task：owner 并发超限时必须显式拒绝，不能
+    # 起了一个脱离注册表（不可观测 / 不可取消）的孤儿作业。
+    try:
+        job_id = _register_job(handle_id, session_id, stream_id, description)
+    except RuntimeError as exc:
+        return ToolResult(
+            success=False,
+            error=f"background_agent_job_limit: {exc}",
+        )
+    _BACKGROUND_COUNTS[stream_id] = running + 1
     task = asyncio.create_task(
         _run_background(tool, handle_id, stream_id, description, prompt, subagent_type, main_agent)
     )
     _BACKGROUND_TASKS[handle_id] = task
-    _register_job(handle_id, session_id, stream_id, description, task)
+    if job_id is not None:
+        try:
+            get_job_registry().attach_task(job_id, task)
+        except Exception:  # noqa: BLE001 — attach 失败不影响后台执行
+            logger.debug(
+                "后台子代理 JobRegistry attach 失败 handle=%s", handle_id,
+                exc_info=True,
+            )
+        else:
+            _BACKGROUND_JOB_IDS[handle_id] = job_id
     logger.info(
         "后台子代理已派发 handle=%s stream=%s running=%d",
         handle_id,
@@ -116,19 +134,19 @@ def _register_job(
     session_id: Optional[str],
     stream_id: str,
     description: str,
-    task: asyncio.Task[Any],
-) -> None:
-    """把后台子代理登记进 JobRegistry。
+) -> Optional[str]:
+    """把后台子代理登记进 JobRegistry，返回 job_id。
 
     owner 取 ``session_id``（会话生命周期即作业生命周期）；``stream_id``
-    只作为元数据留档。登记失败不影响后台子代理本身——它照常执行，只是
-    失去统一可观测性。
+    只作为元数据留档。owner 并发超限时 ``RuntimeError`` 向上传播，由调用方
+    显式拒绝派发；其它登记异常只记日志（不影响后台执行，但作业会失去统一
+    可观测性）。
     """
     if not session_id:
-        return
+        return None
     try:
         registry = get_job_registry()
-        job_id = registry.register(
+        return registry.register(
             JobSpec(
                 kind=JobKind.AGENT,
                 label=description,
@@ -136,11 +154,14 @@ def _register_job(
                 metadata={"handle_id": handle_id, "stream_id": stream_id},
             )
         )
+    except RuntimeError:
+        raise
     except Exception:  # noqa: BLE001 — 注册失败不阻断后台执行
-        logger.debug("后台子代理 JobRegistry 登记失败 handle=%s", handle_id, exc_info=True)
-        return
-    registry.attach_task(job_id, task)
-    _BACKGROUND_JOB_IDS[handle_id] = job_id
+        logger.debug(
+            "后台子代理 JobRegistry 登记失败 handle=%s", handle_id,
+            exc_info=True,
+        )
+        return None
 
 
 def _finish_job(handle_id: str, status: str, summary: Optional[str] = None) -> None:

@@ -43,7 +43,10 @@ CREATE TABLE autonomous_goals (
     last_error TEXT,
     claim_running INTEGER NOT NULL DEFAULT 0,
     claimed_at TEXT,
-    lease_expires_at TEXT
+    lease_expires_at TEXT,
+    trigger_mode TEXT NOT NULL DEFAULT 'immediate',
+    execution_conditions TEXT NOT NULL DEFAULT '[]',
+    block_reason TEXT
 )
 """
 

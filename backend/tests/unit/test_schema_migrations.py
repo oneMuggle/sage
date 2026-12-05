@@ -122,6 +122,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         # v27 off_peak_tasks 闲时任务表；v28 compaction_events 压缩事件遥测；
         # v29 orch_facts 事实账本 + orch_scout_cache 侦察缓存
         #     + orch_plan_revisions 计划修订历史）
+        # v30 任务系统正确性字段（goal trigger_mode/conditions/block_reason；
+        #     off_peak next_retry_at/result_session_id）
         assert versions == {
             1,
             2,
@@ -152,6 +154,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             27,
             28,
             29,
+            30,
         }
         # schema_version 表已建（账本就绪）
     finally:

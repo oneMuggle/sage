@@ -112,6 +112,7 @@ from backend.api.git_status_routes import router as git_status_router
 from backend.api.harness_routes import router as harness_router
 from backend.api.hex_routes import get_chat_service, router as hex_router
 from backend.api.hooks_routes import router as hooks_router
+from backend.api.jobs_router import router as jobs_router
 from backend.api.legacy_routes import router as legacy_router
 from backend.api.llm_proxy_routes import router as llm_proxy_router
 from backend.api.local_auth import (
@@ -715,7 +716,7 @@ async def _deferred_startup_init(
 
             autonomous_scheduler = get_autonomous_scheduler()
             autonomous_scheduler.register_to_scheduler(
-                scheduler_service, cron_expr="*/5 * * * *"
+                scheduler_service, cron_expr="*/5 * * * *", loop=main_loop
             )
         except Exception:
             logger.exception("autonomous goal scheduler registration failed (ignored)")
@@ -1583,12 +1584,29 @@ async def lifespan(app: FastAPI):
 
         _chat_svc = app.state.chat_service
 
-        async def _off_peak_chat_executor(session_id: str, prompt: str) -> None:
+        async def _off_peak_chat_executor(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            """闲时任务执行器。
+
+            ``resume_session=True`` 在目标会话继续对话；否则新建一个独立
+            会话执行（设计语义见 ``backend/domain/off_peak.py``），并返回
+            实际执行的会话 ID 供任务记录与跳转。
+            """
+            target_session_id = session_id
+            if not resume_session:
+                target_session_id = await _chat_svc.create_session(
+                    title=f"[闲时] {title}"
+                )
             await _chat_svc.run_turn_tracked(
-                session_id,
+                target_session_id,
                 Message(role=Role.USER, content=prompt),
                 max_iterations=8,
             )
+            return target_session_id
 
         get_off_peak_service().set_chat_executor(_off_peak_chat_executor)
     except Exception:
@@ -2052,6 +2070,9 @@ app.include_router(build_scheduled_router(get_scheduler_service), prefix="/api/v
 
 # 2026-11-06 Phase 3: 后台 shell 列表 + 输出流（NDJSON）
 app.include_router(shell_router, prefix="/api/v1")
+
+# 后台作业统一注册表只读视图（JobRegistry）
+app.include_router(jobs_router, prefix="/api/v1")
 
 # 2026-11-05: 会话唤醒 REST（A4 Suspend-Resume 的非 LLM 入口）。
 # 与 LLM 工具 wake_session_at 共用 WakeStore 单一事实源。

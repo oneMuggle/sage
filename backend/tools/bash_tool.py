@@ -426,7 +426,24 @@ class BashTool(BaseTool):
         process_group_id = verified.process_group_id
 
         try:
-            session = registry.register(verified, command, stdout_path, stderr_path)
+            # 记录 owner 会话：会话删除时由 BashSessionRegistry 级联终止。
+            from backend.tools.context import current_tool_context
+
+            _ctx = current_tool_context()
+            _owner_session_id = (
+                (_ctx.session_id or None) if _ctx is not None else None
+            )
+        except Exception:  # noqa: BLE001 — 上下文缺失不影响启动
+            _owner_session_id = None
+
+        try:
+            session = registry.register(
+                verified,
+                command,
+                stdout_path,
+                stderr_path,
+                owner_session_id=_owner_session_id,
+            )
         except SessionLimitExceeded as exc:
             # 预检查与注册之间存在竞态窗口（并发 spawn）：注册失败时必须回收
             # 已起的进程 + 临时文件，否则留下孤儿进程 + 泄漏的临时文件。
