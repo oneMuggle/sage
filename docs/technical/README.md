@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-194；本索引以目录中的实际文件为准。
+> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-195；本索引以目录中的实际文件为准。
 
 
 ## 章节目录
@@ -136,6 +136,7 @@
 | 192 | [科研工作区 UI](./192-research-workspace-ui.md) | 9 阶段流水线全屏工作区（`/research` 路由）：PipelineStepper 阶段条 + SourcePanel 资源栏 + 9 个 stage 视图 + Zustand store（不持久化）+ 11 个 IPC route / 3 个 API client；IdeationPanel 从 RightPanel 迁入；5 处实现偏差（大纲/稿件先本地态、DOCX 禁用、PDF 走打印、资料走 projectApi）|
 | 193 | [科研流水线状态机与 checkpoint 推进闭环](./193-research-pipeline-state-machine.md) | 9 阶段状态机 SQLite 持久化 + 显式 checkpoint 确认（MANDATORY 阶段不可跳过、跳过需理由、未确认不可推进）+ confirm/skip REST/IPC 端点 + 前端 StageGateBar 门禁条（前 4 阶段补齐推进入口） |
 | 194 | [任务系统正确性修复（Phase 0）](./194-task-system-correctness-phase0.md) | schema v30（goal trigger_mode/conditions/block_reason；off_peak next_retry_at/result_session_id）+ GOAL 主循环投递/停止语义/预算收口/长轮心跳/窗口重认领 + 定时失败退避 DateTrigger 重排与 Cron 恢复 + Off-Peak resume_session/退避/崩溃计次 + JobRegistry 超限显式失败/终态清理/`GET /jobs` + 后台 shell owner 级联 + ConditionEvaluator 异步评估 + hex 续跑钩子 |
+| 195 | [文献调研 HTTP API 与科研工作区接管](./195-literature-http-api.md) | literature-runs 十个 REST 端点（create/list/status/next/scope/prepare/record/run/validate/passport）+ 站点中立性（单 profile 自动选取）+ 文献阶段双标签页（run 管理 / 项目资料）+ StageGateBar 终态门控 |
 ---
 
 ## 核心章节（基础架构）
@@ -164,7 +165,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-194                                               |
+| 横切关注点 | 本目录 15-195                                               |
 
 ---
 

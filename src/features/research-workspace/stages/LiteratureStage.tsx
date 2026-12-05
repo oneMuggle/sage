@@ -1,237 +1,301 @@
 /**
- * 文献阶段（第 2 阶段）：项目资料库管理与筛选。
+ * 文献阶段（第 2 阶段）：文献调研运行 + 项目资料。
  *
- * 数据来自 projectApi.listMaterials（项目资料表），支持：
- * - 关键词本地筛选 + 启用状态过滤
- * - 单条资料启用/停用（受控上下文开关）
- * - 粘贴添加 / 删除资料
+ * 两个标签页：
+ * - 调研运行：解析项目工作区 → 创建/选择 literature run，展示导航器「下一步」、
+ *   范围确认、确定性阶段执行（assemble / gates / export）、状态/claims/护照展示。
+ *   LLM 步骤由智能体按 next 指引执行，UI 提供「复制执行指令」。
+ * - 项目资料：原项目资料库管理。
+ *
+ * 面板实现见 components/literature/{RunsPanel,MaterialsPanel}.tsx。
  */
 
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 
-import type { ProjectMaterial } from '../../../shared/api/projectApi';
+import {
+  literatureApi,
+  type LiteratureCommandResult,
+  type LiteraturePassportManifest,
+  type LiteratureRunStatus,
+  type LiteratureRunSummary,
+  type LiteratureSite,
+  type LiteratureStep,
+} from '../../../shared/api/literatureApi';
+import { projectApi } from '../../../shared/api/projectApi';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
+import { MaterialsPanel } from '../components/literature/MaterialsPanel';
+import { RunsPanel } from '../components/literature/RunsPanel';
+import { isTerminalDone } from '../components/literature/literatureSteps';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 
-const STATUS_LABEL: Record<ProjectMaterial['status'], string> = {
-  pending_index: '索引中',
-  ready: '就绪',
-  failed: '失败',
-};
-
-const STATUS_CLASS: Record<ProjectMaterial['status'], string> = {
-  pending_index: 'text-text-muted',
-  ready: 'text-success',
-  failed: 'text-error',
-};
-
-type FilterValue = 'all' | 'enabled' | 'disabled';
-
-function materialTitle(material: ProjectMaterial): string {
-  const firstLine = material.content
-    .split('\n')
-    .map((line) => line.replace(/^[#>\-*\s]+/, '').trim())
-    .find((line) => line.length > 0);
-  return (firstLine ?? '未命名资料').slice(0, 80);
-}
-
-function materialSnippet(material: ProjectMaterial): string {
-  const text = material.content.replace(/\s+/g, ' ').trim();
-  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
-}
+type TabValue = 'runs' | 'materials';
 
 export const LiteratureStage = memo(function LiteratureStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
-  const materials = useResearchWorkspaceStore((s) => s.materials);
-  const loading = useResearchWorkspaceStore((s) => s.materialsLoading);
-  const error = useResearchWorkspaceStore((s) => s.materialsError);
-  const loadMaterials = useResearchWorkspaceStore((s) => s.loadMaterials);
-  const setMaterialEnabled = useResearchWorkspaceStore((s) => s.setMaterialEnabled);
-  const addMaterial = useResearchWorkspaceStore((s) => s.addMaterial);
-  const removeMaterial = useResearchWorkspaceStore((s) => s.removeMaterial);
+  const [tab, setTab] = useState<TabValue>('runs');
 
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<FilterValue>('all');
-  const [composerOpen, setComposerOpen] = useState(false);
+  const [workspacePath, setWorkspacePath] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  const [runs, setRuns] = useState<LiteratureRunSummary[]>([]);
+  const [sites, setSites] = useState<LiteratureSite[]>([]);
+  const [siteId, setSiteId] = useState('');
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [runStatus, setRunStatus] = useState<LiteratureRunStatus | null>(null);
+  const [step, setStep] = useState<LiteratureStep | null>(null);
+  const [scopeAnswer, setScopeAnswer] = useState('');
+  const [newTopic, setNewTopic] = useState('');
+  const [commandResult, setCommandResult] = useState<LiteratureCommandResult | null>(null);
+  const [passport, setPassport] = useState<LiteraturePassportManifest | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copyHint, setCopyHint] = useState<string | null>(null);
 
   useEffect(() => {
-    if (activeProjectId) void loadMaterials();
-  }, [activeProjectId, loadMaterials]);
+    let cancelled = false;
+    setWorkspacePath(null);
+    setWorkspaceError(null);
+    setRuns([]);
+    setSites([]);
+    setSelectedRunId(null);
+    setRunStatus(null);
+    setStep(null);
+    setPassport(null);
+    setCommandResult(null);
+    if (!activeProjectId) return;
 
-  const visible = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
-    return materials.filter((material) => {
-      const enabled = material.enabled ?? true;
-      if (filter === 'enabled' && !enabled) return false;
-      if (filter === 'disabled' && enabled) return false;
-      if (!keyword) return true;
-      return (
-        materialTitle(material).toLowerCase().includes(keyword) ||
-        material.content.toLowerCase().includes(keyword)
+    projectApi
+      .getLocation(activeProjectId)
+      .then(async (path) => {
+        if (cancelled) return;
+        setWorkspacePath(path);
+        try {
+          const [listed, siteList] = await Promise.all([
+            literatureApi.listRuns(path),
+            literatureApi.listSites(),
+          ]);
+          if (cancelled) return;
+          setRuns(listed.runs);
+          setSites(siteList.sites);
+          setSiteId((prev) => prev || siteList.sites[0]?.id || '');
+        } catch (err) {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : '加载文献运行列表失败');
+          }
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setWorkspaceError(err instanceof Error ? err.message : '无法解析项目工作区路径');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectId]);
+
+  const refreshRun = async (runId: string) => {
+    if (!workspacePath) return;
+    const [status, next] = await Promise.all([
+      literatureApi.getRun(workspacePath, runId),
+      literatureApi.nextStep(workspacePath, runId),
+    ]);
+    setRunStatus(status);
+    setStep(next);
+    setCommandResult(null);
+    if (next.kind === 'user_step') {
+      setScopeAnswer((prev) => prev || status.topic);
+    }
+  };
+
+  const selectRun = (runId: string) => {
+    if (!workspacePath || !runId) return;
+    setSelectedRunId(runId);
+    setError(null);
+    setPassport(null);
+    setBusy(true);
+    refreshRun(runId)
+      .catch((err) => setError(err instanceof Error ? err.message : '加载运行状态失败'))
+      .finally(() => setBusy(false));
+  };
+
+  const refreshList = async (selectId?: string) => {
+    if (!workspacePath) return;
+    const listed = await literatureApi.listRuns(workspacePath);
+    setRuns(listed.runs);
+    if (selectId) selectRun(selectId);
+  };
+
+  const handleCreate = async () => {
+    if (!workspacePath || !newTopic.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await literatureApi.createRun(
+        workspacePath,
+        newTopic.trim(),
+        siteId || undefined,
       );
-    });
-  }, [materials, query, filter]);
+      setNewTopic('');
+      await refreshList(created.run_id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '创建调研运行失败');
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  const enabledCount = materials.filter((m) => m.enabled ?? true).length;
+  const handleConfirmScope = async () => {
+    if (!workspacePath || !selectedRunId || !scopeAnswer.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await literatureApi.confirmScope(
+        workspacePath,
+        selectedRunId,
+        scopeAnswer.trim(),
+      );
+      setStep(result.step);
+      setRunStatus(await literatureApi.getRun(workspacePath, selectedRunId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '确认范围失败');
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  const actions = (
-    <>
-      <span className="text-xs text-text-muted">
-        {enabledCount}/{materials.length} 启用
-      </span>
+  const handleRunStage = async () => {
+    if (!workspacePath || !selectedRunId || !step || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await literatureApi.runStage(workspacePath, selectedRunId, step.stage);
+      await refreshRun(selectedRunId);
+      // refreshRun 会清空旧的命令结果；本次结果需在刷新后写回以便展示。
+      setCommandResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '运行阶段失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePassport = async () => {
+    if (!workspacePath || !selectedRunId || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setPassport(await literatureApi.exportPassport(workspacePath, selectedRunId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '生成护照失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCopyInstruction = async () => {
+    if (!workspacePath || !selectedRunId || !step) return;
+    const instruction = [
+      '请使用 literature_pipeline 工具继续执行文献调研流水线。',
+      `workspace: ${workspacePath}`,
+      `run_id: ${selectedRunId}`,
+      `当前步骤: ${step.title}（stage=${step.stage}）`,
+      `流程：action=prepare（stage=${step.stage}）→ 按 provenance/${step.stage}/prompt.md`,
+      '生成 result（{request_id, artifacts}）→ action=record。完成后刷新此处查看下一步。',
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(instruction);
+      setCopyHint('执行指令已复制');
+    } catch {
+      setCopyHint('复制失败，请手动复制下方指令');
+    }
+  };
+
+  const tabs = (
+    <div className="flex rounded border border-border">
       <button
-        className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover"
-        onClick={() => void loadMaterials()}
-        disabled={loading}
+        className={`px-2 py-1 text-xs ${
+          tab === 'runs' ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-bg-hover'
+        }`}
+        onClick={() => setTab('runs')}
       >
-        刷新
+        调研运行
       </button>
       <button
-        className="rounded bg-primary px-2 py-1 text-xs text-white disabled:opacity-50"
-        onClick={() => setComposerOpen((open) => !open)}
+        className={`px-2 py-1 text-xs ${
+          tab === 'materials' ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-bg-hover'
+        }`}
+        onClick={() => setTab('materials')}
       >
-        {composerOpen ? '收起' : '添加资料'}
+        项目资料
       </button>
-    </>
+    </div>
   );
 
   return (
     <StageShell
       title="文献调研"
-      description="管理项目文献资料，控制哪些资料注入后续阶段的上下文。"
-      actions={actions}
+      description="创建文献调研运行，按导航器逐步推进检索/证据/成稿，或管理注入上下文用的项目资料。"
+      actions={
+        <>
+          {tabs}
+          {tab === 'runs' && workspacePath ? (
+            <span className="max-w-48 truncate text-xs text-text-muted" title={workspacePath}>
+              {workspacePath}
+            </span>
+          ) : null}
+        </>
+      }
     >
-      {error && (
-        <div className="border-b border-error/30 bg-error/5 px-4 py-2 text-sm text-error">
-          {error}
-        </div>
-      )}
-
-      {composerOpen && <MaterialComposer onSubmit={addMaterial} />}
-
-      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
-        <input
-          className="w-64 rounded border border-border bg-surface px-2 py-1 text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
-          placeholder="搜索标题或正文..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <select
-          className="rounded border border-border bg-surface px-2 py-1 text-sm text-text"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value as FilterValue)}
-        >
-          <option value="all">全部</option>
-          <option value="enabled">已启用</option>
-          <option value="disabled">已停用</option>
-        </select>
-        <span className="text-xs text-text-muted">{visible.length} 条</span>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-4 py-2">
-        {loading && materials.length === 0 ? (
-          <p className="py-6 text-center text-sm text-text-muted">加载中...</p>
-        ) : visible.length === 0 ? (
-          <p className="py-6 text-center text-sm text-text-muted">
-            {materials.length === 0 ? '尚无文献资料，点击「添加资料」开始。' : '没有匹配的资料。'}
+      {tab === 'materials' ? (
+        <MaterialsPanel />
+      ) : workspaceError ? (
+        <div className="p-4">
+          <p className="rounded border border-error/30 bg-error/5 p-3 text-sm text-error">
+            {workspaceError}
           </p>
-        ) : (
-          <ul className="space-y-2">
-            {visible.map((material) => (
-              <MaterialRow
-                key={material.id}
-                material={material}
-                onToggle={(enabled) => void setMaterialEnabled(material.id, enabled)}
-                onRemove={() => {
-                  if (window.confirm('删除这条资料？操作不可撤销。')) {
-                    void removeMaterial(material.id);
-                  }
-                }}
-              />
-            ))}
-          </ul>
-        )}
-      </div>
-      <StageGateBar confirmLabel="确认文献调研，进入规划阶段" />
+        </div>
+      ) : !workspacePath ? (
+        <p className="py-6 text-center text-sm text-text-muted">正在解析项目工作区…</p>
+      ) : (
+        <RunsPanel
+          runs={runs}
+          sites={sites}
+          siteId={siteId}
+          selectedRunId={selectedRunId}
+          runStatus={runStatus}
+          step={step}
+          scopeAnswer={scopeAnswer}
+          newTopic={newTopic}
+          commandResult={commandResult}
+          passport={passport}
+          busy={busy}
+          error={error}
+          copyHint={copyHint}
+          onSiteChange={setSiteId}
+          onNewTopicChange={setNewTopic}
+          onCreate={handleCreate}
+          onSelect={selectRun}
+          onRefresh={() => (selectedRunId ? selectRun(selectedRunId) : refreshList())}
+          onScopeAnswerChange={setScopeAnswer}
+          onConfirmScope={handleConfirmScope}
+          onRunStage={handleRunStage}
+          onPassport={handlePassport}
+          onCopyInstruction={handleCopyInstruction}
+        />
+      )}
+      <StageGateBar
+        confirmLabel="确认文献调研，进入规划阶段"
+        disabledReason={
+          isTerminalDone(step)
+            ? null
+            : step
+              ? `文献流水线尚未完成：${step.title}`
+              : '尚未选择文献调研运行（可先跳过本阶段）'
+        }
+      />
     </StageShell>
   );
 });
-
-function MaterialComposer({ onSubmit }: { onSubmit: (content: string) => Promise<void> }) {
-  const [content, setContent] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleSubmit = async () => {
-    if (!content.trim() || submitting) return;
-    setSubmitting(true);
-    try {
-      await onSubmit(content);
-      setContent('');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="border-b border-border bg-surface px-4 py-3">
-      <textarea
-        className="h-28 w-full resize-none rounded border border-border bg-bg p-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
-        placeholder="粘贴文献摘要、笔记或资料正文..."
-        value={content}
-        onChange={(e) => setContent(e.target.value)}
-      />
-      <div className="mt-2 flex justify-end">
-        <button
-          className="rounded bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
-          disabled={!content.trim() || submitting}
-          onClick={() => void handleSubmit()}
-        >
-          {submitting ? '添加中...' : '添加'}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function MaterialRow({
-  material,
-  onToggle,
-  onRemove,
-}: {
-  material: ProjectMaterial;
-  onToggle: (enabled: boolean) => void;
-  onRemove: () => void;
-}) {
-  const enabled = material.enabled ?? true;
-  return (
-    <li className="rounded border border-border bg-surface p-3">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium text-text">
-              {materialTitle(material)}
-            </span>
-            <span className={`shrink-0 text-xs ${STATUS_CLASS[material.status]}`}>
-              {STATUS_LABEL[material.status]}
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-text-muted">{materialSnippet(material)}</p>
-          {material.errorMessage && (
-            <p className="mt-1 text-xs text-error">{material.errorMessage}</p>
-          )}
-        </div>
-        <label className="flex shrink-0 cursor-pointer items-center gap-1 text-xs text-text-muted">
-          <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
-          启用
-        </label>
-        <button
-          className="shrink-0 rounded px-2 py-1 text-xs text-error hover:bg-error/5"
-          onClick={onRemove}
-        >
-          删除
-        </button>
-      </div>
-    </li>
-  );
-}
