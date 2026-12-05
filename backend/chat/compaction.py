@@ -21,6 +21,8 @@ import os
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.compaction_breaker import CompactionCircuitBreaker, circuit_breaker
+from backend.chat.compaction_floor import build_compaction_floor, floor_summary_content
+from backend.chat.compaction_plan import plan_compaction_cut
 from backend.chat.compaction_support import (
     MessageLike,
     append_file_operations,
@@ -49,6 +51,11 @@ MIN_COMPACT_MESSAGE_COUNT = 12
 
 #: compact_messages 默认保留的最近消息条数
 DEFAULT_KEEP_RECENT = 6
+
+#: P1: 前缀复用压缩的最大输入估算（超过则退回字符串采样路径，
+#: 避免摘要请求自身超出模型窗口）
+DEFAULT_PREFIX_COMPACT_MAX_INPUT_TOKENS = 60_000
+ENV_PREFIX_COMPACT_MAX_INPUT_TOKENS = "SAGE_PREFIX_COMPACT_MAX_INPUT_TOKENS"
 
 #: 续接消息前缀（claw-code continuation-message 模式）
 #: M3: 增加定向引导，帮助 LLM 快速定位当前工作状态
@@ -329,6 +336,24 @@ def default_compact_threshold() -> int:
         return DEFAULT_COMPACT_THRESHOLD_TOKENS
 
 
+def resolve_prefix_compact_max_input_tokens() -> int:
+    """P1: 前缀复用压缩的输入上限（env > 默认 60000）。"""
+    raw = os.environ.get(ENV_PREFIX_COMPACT_MAX_INPUT_TOKENS, "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            logger.warning(
+                "env %s=%r 不是合法整数，回退默认 %d",
+                ENV_PREFIX_COMPACT_MAX_INPUT_TOKENS,
+                raw,
+                DEFAULT_PREFIX_COMPACT_MAX_INPUT_TOKENS,
+            )
+    return DEFAULT_PREFIX_COMPACT_MAX_INPUT_TOKENS
+
+
 def should_compact(
     messages: Sequence[MessageLike],
     threshold: Optional[int] = None,
@@ -539,15 +564,21 @@ def _validate_summary_smaller(
 def build_summary_message(
     digest: str,
     shadowed_messages: Sequence[MessageLike],
+    include_floor: bool = True,
 ) -> Dict[str, Any]:
     """把 LLM 摘要正文包装成续接消息（M5 文件操作元数据 + P1-3 校验）。
 
     抽出为公开函数，让预计算压缩（``backend.chat.prepared_compaction``）
     能复用同一条"摘要正文 → 续接消息"路径，避免两处逻辑漂移。
 
+    P1: ``include_floor=True`` 时附加确定性底座（用户原话/关键标识符/
+    最近回复）。floor 只是增强：若它会让摘要超限（P1-3 校验失败），
+    自动跳过而不放弃整次压缩。
+
     Args:
         digest: LLM 生成的摘要正文（不含续接前缀）
         shadowed_messages: 被摘要替换的原始消息列表
+        include_floor: 是否附加模型无关的确定性底座
 
     Returns:
         ``{"role": "assistant", "content": <续接摘要>}``
@@ -559,12 +590,23 @@ def build_summary_message(
         continuation_message(str(digest)), shadowed_messages
     )
     _validate_summary_smaller(summary_content, shadowed_messages)
+    if include_floor:
+        floor = build_compaction_floor(shadowed_messages)
+        if floor:
+            candidate = f"{summary_content}\n\n{floor}"
+            try:
+                _validate_summary_smaller(candidate, shadowed_messages)
+            except CompactionError:
+                logger.debug("floor 附录会使摘要超限，跳过（保留原摘要）")
+            else:
+                summary_content = candidate
     return {"role": "assistant", "content": summary_content}
 
 
 def split_for_compaction(
     messages: Sequence[MessageLike],
     keep_recent: int,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], List[MessageLike]]:
     """按 tool 配对平衡点切分消息，返回 ``(待摘要段, 保留段)``。
 
@@ -573,19 +615,23 @@ def split_for_compaction(
     上下文会直接 400。这里优先用 :func:`find_balanced_cut` 求解切割点，
     找不到平衡点时退回朴素切分，再由 :func:`post_compaction_validate` 兜底。
 
+    P1: ``keep_recent_tokens`` 给定后，先按 token 预算从尾部规划保留区
+    （``plan_compaction_cut``，含最近 user/assistant 锚点），再按配对平衡
+    回退。``keep_recent`` 仍是消息条数地板。
+
     ``removed_count`` 语义不变（= 切点下标），DB 落盘层仍可用它做前缀
     定位。
 
     Args:
         messages: 完整消息列表
-        keep_recent: 期望保留的最近消息条数
+        keep_recent: 期望保留的最近消息条数（地板）
+        keep_recent_tokens: 期望保留的最近上下文 token 预算（可选）
 
     Returns:
         ``(to_summarize, kept)`` 两个列表。
     """
-    total = len(messages)
-    naive_cut = total - keep_recent
-    cut = find_balanced_cut(list(messages), naive_cut)
+    naive_cut = plan_compaction_cut(messages, keep_recent, keep_recent_tokens)
+    cut = find_balanced_cut(list(messages), naive_cut) if naive_cut > 0 else 0
     if cut <= 0:
         cut = naive_cut
     return list(messages[:cut]), list(messages[cut:])
@@ -597,6 +643,7 @@ async def compact_messages(
     keep_recent: int = DEFAULT_KEEP_RECENT,
     previous_summary: Optional[str] = None,
     focus_topic: Optional[str] = None,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], int]:
     """压缩消息列表：摘要 旧消息 → 续接消息 + 保留最近消息。
 
@@ -641,7 +688,11 @@ async def compact_messages(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize, kept = split_for_compaction(messages, keep_recent)
+    to_summarize, kept = split_for_compaction(
+        messages, keep_recent, keep_recent_tokens
+    )
+    if not to_summarize:
+        raise CompactionError("nothing to compact: 锚点保护后无可摘要前缀")
     removed_count = len(to_summarize)
 
     # M2: 已有压缩摘要时抽出它，走增量合并路径，避免"摘要的摘要"膨胀。
@@ -692,6 +743,7 @@ async def compact_messages_with_prefix(
     keep_recent: int = DEFAULT_KEEP_RECENT,
     previous_summary: Optional[str] = None,
     focus_topic: Optional[str] = None,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], int]:
     """M6: 复用对话前缀 KV cache 的压缩。
 
@@ -733,7 +785,11 @@ async def compact_messages_with_prefix(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize, kept = split_for_compaction(messages, keep_recent)
+    to_summarize, kept = split_for_compaction(
+        messages, keep_recent, keep_recent_tokens
+    )
+    if not to_summarize:
+        raise CompactionError("nothing to compact: 锚点保护后无可摘要前缀")
     removed_count = len(to_summarize)
 
     # M2: 已有压缩摘要 → 增量合并路径
@@ -817,10 +873,44 @@ def mechanical_compact(
     return [notice] + retained, removed_count
 
 
+def compact_floor_only(
+    messages: Sequence[MessageLike],
+    keep_recent: int = DEFAULT_KEEP_RECENT,
+    keep_recent_tokens: Optional[int] = None,
+) -> Tuple[List[MessageLike], int]:
+    """零 LLM 的确定性降级压缩（P1 fail-open 最后一级）。
+
+    用 ``<compaction-floor>``（用户原话/标识符/最近回复）替换被摘要前缀，
+    比 ``mechanical_compact`` 的纯丢弃保留更多可继续工作的信息。
+    健康校验失败时退回机械截断，永不抛错（except nothing-to-compact）。
+
+    Returns:
+        ``(new_messages, removed_count)``
+    """
+    to_summarize, kept = split_for_compaction(
+        messages, keep_recent, keep_recent_tokens
+    )
+    if not to_summarize:
+        raise CompactionError("nothing to compact")
+    summary_msg = {
+        "role": "assistant",
+        "content": floor_summary_content(to_summarize),
+    }
+    new_messages = [summary_msg] + kept
+    probe = post_compaction_validate(new_messages)
+    if not probe.healthy:
+        logger.warning(
+            "确定性底座压缩后健康验证失败(%s)，退回机械截断", probe.reason
+        )
+        return mechanical_compact(messages, retain_count=keep_recent)
+    return new_messages, len(to_summarize)
+
+
 async def compact_with_fallback(
     messages: Sequence[MessageLike],
     llm_chat_callable: Callable[[str], Awaitable[str]],
     keep_recent: int = DEFAULT_KEEP_RECENT,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], int, bool]:
     """带降级的压缩（M8，优先级 P2）。
 
@@ -833,14 +923,21 @@ async def compact_with_fallback(
     """
     try:
         result, removed = await compact_messages(
-            messages, llm_chat_callable, keep_recent=keep_recent
+            messages,
+            llm_chat_callable,
+            keep_recent=keep_recent,
+            keep_recent_tokens=keep_recent_tokens,
         )
         return result, removed, True
     except CompactionError as exc:
         logger.warning(
-            "LLM compaction failed, falling back to mechanical: %s", exc
+            "LLM compaction failed, falling back to deterministic floor: %s", exc
         )
-        result, removed = mechanical_compact(messages, retain_count=keep_recent)
+        result, removed = compact_floor_only(
+            messages,
+            keep_recent=keep_recent,
+            keep_recent_tokens=keep_recent_tokens,
+        )
         return result, removed, False
 
 
@@ -863,6 +960,7 @@ __all__ = [
     "circuit_breaker",
     "compact_messages",
     "compact_messages_with_prefix",
+    "compact_floor_only",
     "compact_with_fallback",
     "continuation_message",
     "default_compact_threshold",
@@ -870,6 +968,7 @@ __all__ = [
     "extract_previous_summary",
     "get_compact_threshold",
     "mechanical_compact",
+    "resolve_prefix_compact_max_input_tokens",
     "should_compact",
     "split_for_compaction",
 ]
