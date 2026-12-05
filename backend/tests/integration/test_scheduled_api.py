@@ -54,6 +54,12 @@ class TestScheduledApi:
         assert r.status_code == 200
         assert r.json() == []
 
+    def test_occurrences_empty_without_ledger(self, client: TestClient) -> None:
+        """无 SQLite（JSON/内存模式）时槽位账本端点返回空列表。"""
+        r = client.get("/api/v1/scheduled/occurrences")
+        assert r.status_code == 200
+        assert r.json() == {"occurrences": [], "count": 0}
+
     def test_create_recurring_task(self, client: TestClient) -> None:
         r = client.post(
             "/api/v1/scheduled/tasks",
