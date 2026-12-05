@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, List, Sequence
+from typing import Any, List, Sequence, Tuple
 
 from backend.chat.context_budget_model import (
     MAX_MEMORY_BUDGET_TOKENS,
@@ -64,6 +64,23 @@ def compute_memory_budget(
     return resolve_memory_budget(
         context_window, system_prompt_tokens, history_tokens
     )
+
+
+def memory_items_for_budget(
+    budget_tokens: int,
+    categories: int = 3,
+    avg_item_tokens: int = 200,
+) -> Tuple[int, int]:
+    """把记忆 token 预算换算为 ``(每类条数上限, 总条数上限)``。
+
+    P2：manager 直接按调用方给出的预算（``resolve_memory_budget`` 的结果）
+    分配条目数，不再用"预算+16k 当窗口"的二次换算（会系统性放大 36%）。
+    """
+    if budget_tokens <= 0:
+        return 1, 1
+    max_items = max(1, int(budget_tokens) // max(1, int(avg_item_tokens)))
+    per_category = max(1, max_items // max(1, int(categories)))
+    return per_category, max_items
 
 
 def compute_memory_budget_detail(
@@ -166,4 +183,5 @@ __all__ = [
     "compute_memory_budget",
     "compute_memory_budget_detail",
     "extract_memory_items",
+    "memory_items_for_budget",
 ]

@@ -2153,6 +2153,45 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             try:
                 l13_memory_manager = getattr(agent, "memory_manager", None)
                 if l13_memory_manager is not None and not memory_off:
+                    # P2: 动态记忆预算 —— 按本轮窗口、system 与历史实际大小
+                    # 计算剩余空间可分配给记忆的 token 数。任何一步失败都回退
+                    # None（manager 走硬编码默认），绝不阻断聊天。
+                    memory_budget_tokens = None
+                    try:
+                        from backend.chat.context_budget_model import (
+                            resolve_memory_budget,
+                        )
+                        from backend.chat.token_estimator import (
+                            estimate_messages_tokens as _estimate_memory_msgs,
+                            estimate_tokens as _estimate_memory_text,
+                        )
+
+                        _memory_window = _resolve_effective_window(
+                            model_id=data.model,
+                            max_context=data.max_context,
+                            request_endpoint_id=data.endpoint_id,
+                            auto_context=data.auto_context,
+                        )
+                        if _memory_window:
+                            _system_tokens = _estimate_memory_text(system_content)
+                            _history_tokens = _estimate_memory_msgs(
+                                [
+                                    {
+                                        "role": getattr(row, "role", ""),
+                                        "content": getattr(row, "content", ""),
+                                    }
+                                    for row in history_rows
+                                ]
+                            )
+                            memory_budget_tokens = resolve_memory_budget(
+                                int(_memory_window),
+                                _system_tokens,
+                                _history_tokens,
+                            )
+                    except Exception as budget_err:  # noqa: BLE001 — 预算失败回退默认
+                        logger.debug(
+                            f"[REQ {request_id}] memory budget skipped: {budget_err}"
+                        )
                     active_segment_id = repo.get_active_segment_id(data.session_id)
                     # R99: get_context_with_hits —— 一次检索同时产出注入文本
                     # 与结构化命中（替代原先独立的 recall() 第二次查询）。
@@ -2160,6 +2199,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         limit=10,
                         session_id=data.session_id,
                         segment_id=active_segment_id,
+                        memory_budget_tokens=memory_budget_tokens,
                     )
                     if l13_memory and str(l13_memory).strip():
                         dynamic_context_parts.append(
