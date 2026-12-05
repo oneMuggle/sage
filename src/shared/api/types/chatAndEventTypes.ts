@@ -472,6 +472,18 @@ export type AgentState =
   | 'plan_updated';
 
 /**
+ * C5（2026-12-05）：计划级验证记录（reviewer 结论三态 + evidence）。
+ * 由 plan_updated 事件的 verification 字段下发，RunSummaryPanel 渲染徽章。
+ */
+export interface PlanVerificationPayload {
+  status: 'PASS' | 'PARTIAL' | 'FAIL';
+  verdict?: string;
+  assertion_count?: number;
+  evidence?: string[];
+  at?: number;
+}
+
+/**
  * TM2 (DSH 对标 R11): 上下文水位计量快照 —— 随 `state: 'context_pressure'`
  * 流事件下发（backend/chat/token_meter.py ContextPressure.to_dict()）。
  */
@@ -926,7 +938,7 @@ export interface AgentEvent {
   // 编排闭环 M13 (2026-12-04): 计划演进事件载荷（与 llmStream.ts 同步）。
   revision?: number;
   plan_change?: {
-    action: 'add' | 'update' | 'cancel';
+    action: 'add' | 'update' | 'cancel' | 'failure' | 'verify';
     task_id: string;
     goal?: string;
     agent_id?: string;
@@ -934,7 +946,10 @@ export interface AgentEvent {
     depends_on?: string[];
     parent_task_id?: string | null;
     reason?: string;
+    error?: string;
   };
+  /** C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL + evidence）。 */
+  verification?: PlanVerificationPayload;
   task_id?: string;
   status?: TaskStatusValue;
   goal?: string;

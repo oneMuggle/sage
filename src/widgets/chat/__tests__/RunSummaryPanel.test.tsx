@@ -43,6 +43,23 @@ beforeEach(() => {
 });
 
 describe('RunSummaryPanel (P2-6)', () => {
+  it('C5: 显示计划级验证徽章（三态 + evidence title）', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        verdict: 'fail',
+        assertion_count: 1,
+        evidence: ['e1', 'e2'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    const badge = screen.getByTestId('run-summary-verification');
+    expect(badge).toHaveTextContent('验证 PARTIAL');
+    expect(badge).toHaveAttribute('title', 'e1；e2');
+  });
+
   it('运行中不渲染 —— 与 SubagentLivePanel 互斥', () => {
     seedBoard(
       { progress: { total: 2, done: 1, running: 1, queued: 0, failed: 0, cancelled: 0 } },

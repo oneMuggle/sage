@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence
 
@@ -116,6 +117,24 @@ class OrchTaskRepository:
             ),
         )
         conn.commit()
+
+    def mark_failed(
+        self, run_id: str, task_id: str, error: Optional[str] = None
+    ) -> bool:
+        """把未完成任务置 failed（启动期孤儿对账；不覆盖已完成）。
+
+        C3（2026-12-05）：lane_recovery 标记孤儿 lane 后同步任务行，
+        使 interrupted run 能被 rerun-failed 识别续跑。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE orch_tasks SET status = 'failed', error = ?, finished_at = ? "
+            "WHERE run_id = ? AND task_id = ? AND status != 'done'",
+            (error, int(time.time() * 1000), run_id, task_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
 
     def get(self, run_id: str, task_id: str) -> Optional[OrchTask]:
         conn = self.db.get_connection()

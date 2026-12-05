@@ -68,22 +68,43 @@ def build_scout_cache_service(
             return None
         from backend.orchestration.scout_cache import ScoutCacheService
 
-        return ScoutCacheService(ttl_hours=float(settings.scout_cache_ttl_hours))
+        service = ScoutCacheService(
+            ttl_hours=float(settings.scout_cache_ttl_hours)
+        )
+        # C7（2026-12-05）：构造即清理过期行（维护路径；失败全吞）。
+        service.purge_expired()
+        return service
     except Exception:  # noqa: BLE001 — 缓存构造失败回落无缓存
         logger.debug("scout_cache service 构造失败，回落无缓存", exc_info=True)
         return None
 
 
-def build_fact(session_id: str, nf: Any) -> Any:
-    """由 NormalizedFact 构造 FactLedger 可入账的 Fact 对象。"""
-    from backend.data.fact_ledger_repository import new_fact_id
-    from backend.orchestration.fact_ledger import make_fact
+def build_fact(
+    session_id: str,
+    nf: Any,
+    confidence: float = 0.6,
+    source: Optional[str] = None,
+) -> Any:
+    """由 NormalizedFact 构造 FactLedger 可入账的 Fact 对象。
 
+    C6（2026-12-05）：置信度分级 —— 工具结构化结果 0.8、scout 文本 0.6、
+    REST 写入默认 1.0（由端点自带）。``source`` 非空且归一化结果未带来源时补上。
+    """
+    from backend.data.fact_ledger_repository import new_fact_id
+    from backend.orchestration.fact_ledger import NormalizedFact, make_fact
+
+    if source and not getattr(nf, "source", None):
+        nf = NormalizedFact(
+            subject=nf.subject,
+            predicate=nf.predicate,
+            value=nf.value,
+            source=source,
+        )
     return make_fact(
         scope=session_id,
         normalized=nf,
         fact_id=new_fact_id(),
-        confidence=0.6,
+        confidence=confidence,
         now_ms=int(time.time() * 1000),
     )
 
@@ -109,14 +130,100 @@ def ingest_tool_facts(
 
         repo = FactLedgerRepository()
         for nf in facts:
-            repo.record(candidate=build_fact(session_id, nf))
+            repo.record(candidate=build_fact(session_id, nf, confidence=0.8))
     except Exception:  # noqa: BLE001 — 事实入账失败不影响侦察主流程
         logger.debug("tool_facts 入账失败，跳过", exc_info=True)
 
 
+def _ledger_enabled(settings_loader: Optional[Callable[[], Any]]) -> bool:
+    loader = settings_loader or load_orch_settings
+    return bool(loader().fact_ledger_enabled)
+
+
+def ingest_runtime_tool_facts(
+    run_id: Optional[str],
+    tool_name: str,
+    content: str,
+    settings_loader: Optional[Callable[[], Any]] = None,
+) -> None:
+    """C2（2026-12-05）：子代理工具结果 → run 级事实账本（后续任务可复用）。
+
+    仅白名单工具 + JSON 结果；``scope=run_id`` 隔离并发 run；fail-open。
+    """
+    if not run_id or not content:
+        return
+    try:
+        if not _ledger_enabled(settings_loader):
+            return
+        from backend.data.fact_ledger_repository import FactLedgerRepository
+        from backend.orchestration.tool_fact_extractor import extract_facts_from_tool
+
+        facts = extract_facts_from_tool(tool_name, content)
+        if not facts:
+            return
+        repo = FactLedgerRepository()
+        for nf in facts:
+            repo.record(
+                candidate=build_fact(
+                    run_id, nf, confidence=0.8, source=tool_name or None
+                )
+            )
+    except Exception:  # noqa: BLE001 — 运行期事实回写绝不影响执行
+        logger.debug("runtime_tool_facts 入账失败，跳过", exc_info=True)
+
+
+#: C6（2026-12-05）：单次 scout 文本最多入账条数。
+SCOUT_TEXT_FACT_LIMIT = 10
+
+#: C6：scout 文本事实置信度（低于结构化工具结果的 0.8）。
+SCOUT_TEXT_FACT_CONFIDENCE = 0.6
+
+
+def ingest_scout_text_facts(
+    session_id: Optional[str],
+    text: str,
+    settings_loader: Optional[Callable[[], Any]] = None,
+) -> None:
+    """C6（2026-12-05）：scout 最终自由文本 → 事实账本（证据分级 0.6）。
+
+    逐行去 bullet 后用 ``normalize_fact`` 拆三元组；拆不出跳过（不落脏行）；
+    最多 ``SCOUT_TEXT_FACT_LIMIT`` 条；fail-open。
+    """
+    if not session_id or not text:
+        return
+    try:
+        if not _ledger_enabled(settings_loader):
+            return
+        from backend.data.fact_ledger_repository import FactLedgerRepository
+        from backend.orchestration.fact_ledger import normalize_fact
+
+        repo = FactLedgerRepository()
+        count = 0
+        for line in text.splitlines():
+            if count >= SCOUT_TEXT_FACT_LIMIT:
+                break
+            nf = normalize_fact(line, source="scout")
+            if nf is None:
+                continue
+            repo.record(
+                candidate=build_fact(
+                    session_id,
+                    nf,
+                    confidence=SCOUT_TEXT_FACT_CONFIDENCE,
+                )
+            )
+            count += 1
+    except Exception:  # noqa: BLE001 — 文本事实入账失败不影响侦察
+        logger.debug("scout_text_facts 入账失败，跳过", exc_info=True)
+
+
 __all__ = [
+    "SCOUT_TEXT_FACT_CONFIDENCE",
+    "SCOUT_TEXT_FACT_LIMIT",
     "build_fact",
     "build_scout_cache_service",
+    "ingest_runtime_tool_facts",
+    "ingest_scout_text_facts",
     "ingest_tool_facts",
     "scout_event_to_progress",
     "tool_name",
