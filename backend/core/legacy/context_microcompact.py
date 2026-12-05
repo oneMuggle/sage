@@ -28,6 +28,7 @@ MIN_TOKEN_SAVINGS / 哨兵串三个机制）。
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -69,6 +70,15 @@ MIN_TOKEN_SAVINGS = 256
 #: 清空后的占位内容。必须是非空短串：content 为空串时，部分 OpenAI 兼容
 #: 实现会拒绝该条 tool 消息。
 CLEARED_SENTINEL = "[旧工具结果已清除]"
+
+#: P2: 旧读取结果已被后续写入覆盖时的占位内容（Trident supersede）。
+#: 该文件的最新内容一定来自后续读取或写入结果，旧读取可确定性淘汰。
+SUPERSEDED_SENTINEL = "[旧工具结果已过期：该文件后续被修改]"
+
+#: 会覆盖文件内容的工具（用于判定旧读取是否已过期）。
+_WRITE_TOOLS = frozenset(
+    {"write_file", "edit_file", "apply_patch", "create_file", "patch_file"}
+)
 
 #: 空闲时间触发阈值（分钟）。超过此时间未收到新请求时，首次请求触发 microcompact
 #: 即使 token pressure 未达到阈值。对标 ZCode idleThresholdMinutes = 60。
@@ -202,6 +212,91 @@ def _is_error_result(msg: Dict[str, Any]) -> bool:
     return content.startswith("Error:") or content.startswith("错误:")
 
 
+def _call_name(call: Any) -> str:
+    """读取 tool_call 的函数名（非法结构返回空串）。"""
+    if not isinstance(call, dict):
+        return ""
+    function = call.get("function")
+    name = function.get("name") if isinstance(function, dict) else None
+    return name if isinstance(name, str) else ""
+
+
+def _call_paths(call: Any) -> List[str]:  # noqa: PLR0911 — 多重结构守卫早返回
+    """提取 tool_call 涉及的文件路径（JSON 解析失败返回空列表）。"""
+    if not isinstance(call, dict):
+        return []
+    function = call.get("function")
+    if not isinstance(function, dict):
+        return []
+    arguments = function.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            data = json.loads(arguments)
+        except (ValueError, TypeError):
+            return []
+    elif isinstance(arguments, dict):
+        data = arguments
+    else:
+        return []
+    if not isinstance(data, dict):
+        return []
+    if _call_name(call) == "apply_patch":
+        patches = data.get("patches")
+        if not isinstance(patches, list):
+            return []
+        paths = []
+        for item in patches:
+            if not isinstance(item, dict):
+                continue
+            file_path = item.get("file_path")
+            if isinstance(file_path, str) and file_path:
+                paths.append(file_path)
+        return paths
+    path = data.get("path")
+    return [path] if isinstance(path, str) and path else []
+
+
+def _stale_read_indexes(messages: List[Dict[str, Any]]) -> Set[int]:
+    """P2: 被后续写操作覆盖的 ``read_file`` 结果下标（Trident supersede）。
+
+    只处理单路径的 ``read_file``；写工具取全部路径（apply_patch 展开）。
+    路径精确字符串比较，解析失败一律跳过——宁可不淘汰，也不误伤。
+    """
+    tool_index: Dict[str, int] = {}
+    for index, msg in enumerate(messages):
+        if isinstance(msg, dict) and msg.get("role") == "tool":
+            call_id = msg.get("tool_call_id")
+            if isinstance(call_id, str):
+                tool_index[call_id] = index
+
+    writes_so_far: Dict[str, int] = {}
+    reads: List[Tuple[str, str, int]] = []  # (call_id, path, writes_at_read)
+    for msg in messages:
+        if not isinstance(msg, dict) or msg.get("role") != "assistant":
+            continue
+        for call in msg.get("tool_calls") or []:
+            name = _call_name(call)
+            paths = _call_paths(call)
+            if name in _WRITE_TOOLS:
+                for path in paths:
+                    writes_so_far[path] = writes_so_far.get(path, 0) + 1
+            elif name == "read_file" and paths:
+                call_id = call.get("id") if isinstance(call, dict) else None
+                if isinstance(call_id, str):
+                    reads.append(
+                        (call_id, paths[0], writes_so_far.get(paths[0], 0))
+                    )
+
+    stale: Set[int] = set()
+    for call_id, path, writes_at_read in reads:
+        if writes_so_far.get(path, 0) <= writes_at_read:
+            continue
+        index = tool_index.get(call_id)
+        if index is not None:
+            stale.add(index)
+    return stale
+
+
 def _clearable_indexes(
     messages: List[Dict[str, Any]],
     *,
@@ -237,6 +332,48 @@ def _clearable_indexes(
     return [index for index in candidates if index not in protected]
 
 
+def _stale_indexes_filtered(
+    messages: List[Dict[str, Any]],
+    *,
+    clear_error_results: bool,
+) -> Set[int]:
+    """stale-read 候选，仍排除已清空、媒体块与（默认）错误结果。"""
+    result: Set[int] = set()
+    for index in _stale_read_indexes(messages):
+        msg = messages[index]
+        if msg.get("content") in (CLEARED_SENTINEL, SUPERSEDED_SENTINEL):
+            continue
+        if _has_media_content(msg.get("content")):
+            continue
+        if not clear_error_results and _is_error_result(msg):
+            continue
+        result.add(index)
+    return result
+
+
+def _clear_plan(
+    messages: List[Dict[str, Any]],
+    *,
+    clear_error_results: bool = False,
+) -> Dict[int, str]:
+    """合并确定性候选：generic 清理 + stale-read 淘汰（下标 → 哨兵）。
+
+    stale 候选覆盖 generic 哨兵——过期的读取结果用"已过期"语义更准确，
+    且不受最近组保护限制（正确性优先）。
+    """
+    plan: Dict[int, str] = {
+        index: CLEARED_SENTINEL
+        for index in _clearable_indexes(
+            messages, clear_error_results=clear_error_results
+        )
+    }
+    for index in _stale_indexes_filtered(
+        messages, clear_error_results=clear_error_results
+    ):
+        plan[index] = SUPERSEDED_SENTINEL
+    return plan
+
+
 def _total_estimate(messages: List[Dict[str, Any]]) -> int:
     """消息列表的总 token 估算（复用 first_aid 的口径，保证两层可比）。"""
     return estimate_messages_tokens(messages)
@@ -247,15 +384,16 @@ def estimate_savings(
     *,
     clear_error_results: bool = False,
 ) -> int:
-    """估算清空白名单旧结果能省下的 token 数（不做任何改动）。
+    """估算清空白名单旧结果 + stale-read 淘汰能省下的 token 数（不做改动）。
 
     供调用方在真正动手前预判收益，避免无谓的历史改写。
     """
-    sentinel_cost = _estimate_text_tokens(CLEARED_SENTINEL)
     saved = 0
-    for index in _clearable_indexes(messages, clear_error_results=clear_error_results):
+    for index, sentinel in _clear_plan(
+        messages, clear_error_results=clear_error_results
+    ).items():
         content = str(messages[index].get("content") or "")
-        saved += _estimate_text_tokens(content) - sentinel_cost
+        saved += _estimate_text_tokens(content) - _estimate_text_tokens(sentinel)
     return max(0, saved)
 
 
@@ -301,39 +439,76 @@ def micro_compact(
     )
     is_time_based = trigger == "time_based"
 
-    clearable = _clearable_indexes(messages, clear_error_results=clear_error_results)
-    if not clearable:
+    plan = _clear_plan(messages, clear_error_results=clear_error_results)
+    if not plan:
         total = _total_estimate(messages)
         return (total, total)
 
     before = _total_estimate(messages)
-    savings = estimate_savings(messages, clear_error_results=clear_error_results)
+    stale_indexes = {
+        index for index, sentinel in plan.items() if sentinel == SUPERSEDED_SENTINEL
+    }
+    generic_indexes = {
+        index for index, sentinel in plan.items() if sentinel == CLEARED_SENTINEL
+    }
+    stale_savings = sum(
+        max(
+            0,
+            _estimate_text_tokens(str(messages[index].get("content") or ""))
+            - _estimate_text_tokens(SUPERSEDED_SENTINEL),
+        )
+        for index in stale_indexes
+    )
+    generic_savings = sum(
+        max(
+            0,
+            _estimate_text_tokens(str(messages[index].get("content") or ""))
+            - _estimate_text_tokens(CLEARED_SENTINEL),
+        )
+        for index in generic_indexes
+    )
 
-    # 时间触发时忽略 min_token_savings 阈值（P0-3）
-    if not is_time_based and savings < min_token_savings:
+    # 时间触发时忽略 min_token_savings 阈值（P0-3）。
+    # stale 淘汰是确定性正确性优化，不受阈值限制（<256 token 也做）。
+    if (
+        not is_time_based
+        and not stale_indexes
+        and generic_savings < min_token_savings
+    ):
         logger.debug(
             "microcompact 跳过：预计节省 %d token < 阈值 %d（%d 条可清空）",
-            savings,
+            generic_savings,
             min_token_savings,
-            len(clearable),
+            len(generic_indexes),
         )
         return (before, before)
 
+    apply_generic = is_time_based or generic_savings >= min_token_savings
     cleared = 0
-    for index in clearable:
+    stale_cleared = 0
+    for index in stale_indexes:
         try:
-            messages[index]["content"] = CLEARED_SENTINEL
-            cleared += 1
+            messages[index]["content"] = SUPERSEDED_SENTINEL
+            stale_cleared += 1
         except Exception as exc:  # noqa: BLE001 — 压缩路径绝不因单条消息失败
             logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)
+    if apply_generic:
+        for index in generic_indexes:
+            try:
+                messages[index]["content"] = CLEARED_SENTINEL
+                cleared += 1
+            except Exception as exc:  # noqa: BLE001 — 压缩路径绝不因单条消息失败
+                logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)
 
-    if cleared:
+    if cleared or stale_cleared:
         trigger_label = "（时间触发）" if is_time_based else ""
+        total_savings = stale_savings + (generic_savings if apply_generic else 0)
         logger.info(
-            "microcompact 清空 %d 条旧工具结果%s，预计节省 %d token",
-            cleared,
+            "microcompact 清空 %d 条旧工具结果（其中 stale %d 条）%s，预计节省 %d token",
+            cleared + stale_cleared,
+            stale_cleared,
             trigger_label,
-            savings,
+            total_savings,
         )
 
     # 少数条目写入失败时 before - savings 不再等于实际值，重测更稳。

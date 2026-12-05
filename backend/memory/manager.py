@@ -22,7 +22,7 @@ from backend.agents.memory_policy import (
 )
 from backend.chat.memory_budget import (
     MAX_MEMORY_PREVIEW_CHARS,
-    compute_memory_budget_detail,
+    memory_items_for_budget,
 )
 from backend.memory import scope as memory_scope
 from backend.memory.episodic import EpisodicMemory
@@ -798,12 +798,9 @@ class MemoryManager:
         # 未提供时退化为硬编码默认（per_category=3, preview=100 chars）。
         _NUM_CATEGORIES = 3
         if memory_budget_tokens is not None and memory_budget_tokens > 0:
-            _budget_detail = compute_memory_budget_detail(
-                context_window=memory_budget_tokens + 16384,
-                system_prompt_tokens=0,
-                history_tokens=0,
+            per_category_limit, _max_items = memory_items_for_budget(
+                memory_budget_tokens, categories=_NUM_CATEGORIES
             )
-            per_category_limit = max(1, _budget_detail.max_items // _NUM_CATEGORIES)
             preview_chars = MAX_MEMORY_PREVIEW_CHARS
         else:
             per_category_limit = 3
