@@ -22,30 +22,22 @@ run 直接 FAILED。本模块提供**就地机械压缩**作为急救手段：
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.chat.context_budget_model import (
+    BUFFER_TOKENS,  # noqa: F401 — re-export（agent.py 引用）
+    DEFAULT_RUN_CTX_BUDGET_TOKENS,  # noqa: F401 — re-export（测试引用）
+    ENV_RUN_CTX_BUDGET,  # noqa: F401 — re-export（测试引用）
+    MAX_OUTPUT_RESERVE,  # noqa: F401 — re-export（测试引用）
+    derive_run_budget,
+    resolve_run_budget,
+)
 from backend.chat.token_estimator import estimate_tokens as _estimate_tokens
 
 logger = logging.getLogger(__name__)
 
-#: 默认 run 级上下文高水位预算（估算 token）。仅在**拿不到模型窗口**时
-#: 作为回退口径；正常路径走 :func:`effective_budget_tokens` 按模型实际
-#: 窗口派生。取值高于工具结果 run 预算留出余量，只在真正逼近窗口时触发。
-DEFAULT_RUN_CTX_BUDGET_TOKENS = 100_000
-
-#: env 覆盖键（0 = 关闭预防性压缩；爆后修复不受此开关影响）
-ENV_RUN_CTX_BUDGET = "SAGE_RUN_CTX_BUDGET_TOKENS"
-
-#: 派生预算时额外扣除的缓冲：覆盖 system 提示、工具 schema，以及 token
-#: 估算本身的误差——本模块估算是启发式（中文按字符、其余按 4 字符），
-#: 宁可早压不可压过头。
-BUFFER_TOKENS = 13_000
-
-#: output 预留封顶。模型声明的 max_tokens 动辄 32k/128k，但一次回答实际
-#: 用不到那么多；按声明值全额预留会把预算压得过低。21k 对齐 ZCode
-#: ``compact/policy.ts`` 的 min(maxOutputTokens, 21_000)。
-MAX_OUTPUT_RESERVE = 21_000
+# 预算常量与公式统一由 ``backend.chat.context_budget_model`` 提供（P1-5）；
+# 上方的 re-export 保持既有导入路径（agent.py / 测试）不变。
 
 #: 急救压缩时保持原样的最近消息条数（当前迭代正在对话的"活跃区"）
 DEFAULT_KEEP_RECENT = 6
@@ -99,10 +91,7 @@ def effective_budget_tokens(
     由 :func:`run_ctx_budget_tokens` 回退到默认常量——**绝不因窗口未知就
     关闭压缩**。
     """
-    if not context_window or context_window <= 0:
-        return 0
-    reserve = min(max_output_tokens or 0, MAX_OUTPUT_RESERVE)
-    return max(0, int(context_window) - reserve - BUFFER_TOKENS)
+    return derive_run_budget(context_window, max_output_tokens)
 
 
 def run_ctx_budget_tokens(
@@ -122,19 +111,12 @@ def run_ctx_budget_tokens(
     显式关闭（env=0），二者不可混淆，否则工具多的 agent 会静默失去预防性
     压缩（v7 CI 回归：env=1/900 的强制压缩用例被 schema 开销扣成 0 后失效）。
     """
-    raw = os.environ.get(ENV_RUN_CTX_BUDGET, "").strip()
-    if raw:
-        try:
-            value = int(raw)
-            if value >= 0:
-                if value == 0:
-                    return 0  # 显式关闭
-                return max(1, value - max(0, int(overhead_tokens)))
-        except ValueError:
-            logger.warning("env %s=%r 不是合法整数，回退默认预算", ENV_RUN_CTX_BUDGET, raw)
-    derived = effective_budget_tokens(context_window, max_output_tokens)
-    base = derived if derived > 0 else DEFAULT_RUN_CTX_BUDGET_TOKENS
-    return max(1, base - max(0, int(overhead_tokens)))
+    budget, _disabled = resolve_run_budget(
+        context_window,
+        max_output_tokens,
+        overhead_tokens=overhead_tokens,
+    )
+    return budget
 
 
 def _truncate_prose(content: str) -> str:

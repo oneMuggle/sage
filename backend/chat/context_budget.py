@@ -23,15 +23,18 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.chat.context_budget_model import (
+    INJECT_BUDGET_RATIO as BUDGET_RATIO,
+    MIN_INJECT_BUDGET_TOKENS as MIN_BUDGET_TOKENS,
+    resolve_inject_budget,
+)
 from backend.chat.context_sources import SOURCE_MARKERS, TRIM_NOTE_FMT, _find_blocks
 from backend.chat.token_estimator import estimate_tokens
 
 logger = logging.getLogger(__name__)
 
-#: 注入上下文占有效窗口的比例上限
-BUDGET_RATIO = 0.35
-#: 预算下限（小窗口模型也至少给注入块留这么多）
-MIN_BUDGET_TOKENS = 3000
+# 注入预算比例/下限与公式统一由 ``backend.chat.context_budget_model`` 提供
+# （P1-5），上方的 re-export 保持既有引用不变。
 #: 截断时每块至少保留的 token（标题 + 开头部分）
 KEEP_TOKENS = 200
 #: 截断目标的安全余量：截断说明本身占 token，且分段估算与整体估算有取整误差
@@ -53,9 +56,7 @@ _CLOSE_BY_KEY: Dict[str, Optional[str]] = {key: close for key, _, close in SOURC
 
 
 def budget_for_window(window: Optional[int]) -> Optional[int]:
-    if not window or window <= 0:
-        return None
-    return max(MIN_BUDGET_TOKENS, int(window * BUDGET_RATIO))
+    return resolve_inject_budget(window)
 
 
 def _truncate_block(block: str, key: str, target_tokens: int) -> Tuple[str, int]:

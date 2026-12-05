@@ -24,16 +24,20 @@ import logging
 from dataclasses import dataclass
 from typing import Any, List, Sequence
 
+from backend.chat.context_budget_model import (
+    MAX_MEMORY_BUDGET_TOKENS,
+    MIN_MEMORY_BUDGET_TOKENS,
+    resolve_memory_budget,
+)
 from backend.chat.token_estimator import estimate_tokens
 
 logger = logging.getLogger(__name__)
 
 MEMORY_MIN_RATIO = 0.1
-MEMORY_MAX_RATIO = 0.6
-OUTPUT_RESERVE_RATIO = 0.4
-MIN_MEMORY_BUDGET_TOKENS = 500
-MAX_MEMORY_BUDGET_TOKENS = 8000
 MAX_MEMORY_PREVIEW_CHARS = 800
+
+# 记忆预算公式/常量统一由 ``backend.chat.context_budget_model`` 提供（P1-5）；
+# 上方 re-export 保持既有导入路径不变。
 
 
 @dataclass
@@ -57,15 +61,9 @@ def compute_memory_budget(
     - memory_budget = remaining * MEMORY_MAX_RATIO * (1 - OUTPUT_RESERVE_RATIO)
     - 夹在 [MIN_MEMORY_BUDGET_TOKENS, MAX_MEMORY_BUDGET_TOKENS] 之间
     """
-    if context_window <= 0:
-        return MIN_MEMORY_BUDGET_TOKENS
-
-    remaining = context_window - system_prompt_tokens - history_tokens
-    if remaining <= 0:
-        return MIN_MEMORY_BUDGET_TOKENS
-
-    memory_budget = int(remaining * MEMORY_MAX_RATIO * (1 - OUTPUT_RESERVE_RATIO))
-    return max(MIN_MEMORY_BUDGET_TOKENS, min(memory_budget, MAX_MEMORY_BUDGET_TOKENS))
+    return resolve_memory_budget(
+        context_window, system_prompt_tokens, history_tokens
+    )
 
 
 def compute_memory_budget_detail(

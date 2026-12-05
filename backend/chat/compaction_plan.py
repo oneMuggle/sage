@@ -9,37 +9,23 @@
 
 from __future__ import annotations
 
-import os
 from typing import Optional, Sequence
 
 from backend.chat.compaction_support import MessageLike, msg_role
+from backend.chat.context_budget_model import (
+    DEFAULT_KEEP_RECENT_TOKENS,
+    ENV_KEEP_RECENT_TOKENS,
+    resolve_retain_tokens,
+)
 from backend.chat.token_estimator import estimate_messages_tokens
 
-DEFAULT_KEEP_RECENT_TOKENS = 12_000
-MIN_KEEP_RECENT_TOKENS = 2_000
-MAX_KEEP_RECENT_TOKENS = 20_000
-ENV_KEEP_RECENT_TOKENS = "SAGE_COMPACT_KEEP_RECENT_TOKENS"
+# 常量与保留预算公式统一由 ``backend.chat.context_budget_model`` 提供（P1-5）；
+# 这里的 re-export 保持既有导入路径不变。
 
 
 def resolve_keep_recent_tokens(threshold: Optional[int] = None) -> int:
-    """保留预算：env > 阈值/5（夹在 [2k, 20k]）> 默认 12k。
-
-    小阈值（测试/小窗口）下 2k 地板可能吞掉整段历史，导致永远无可压缩
-    前缀；因此下限同时不超过阈值的三分之一。
-    """
-    raw = os.environ.get(ENV_KEEP_RECENT_TOKENS, "").strip()
-    if raw:
-        try:
-            value = int(raw)
-            if value > 0:
-                return value
-        except ValueError:
-            pass
-    if threshold and threshold > 0:
-        preferred = min(threshold // 5, MAX_KEEP_RECENT_TOKENS)
-        floor = min(MIN_KEEP_RECENT_TOKENS, max(1, threshold // 3))
-        return max(floor, preferred)
-    return DEFAULT_KEEP_RECENT_TOKENS
+    """保留预算：委托 ContextBudget（env > 阈值/5，≤阈值 1/3 > 默认 12k）。"""
+    return resolve_retain_tokens(threshold)
 
 
 def _tail_token_cut(messages: Sequence[MessageLike], keep_tokens: int) -> int:
