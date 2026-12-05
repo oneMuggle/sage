@@ -2049,6 +2049,20 @@
     {
       "owner": "Sage maintainers",
       "review_by": "2027-01-01",
+      "source": "npm",
+      "package": "tar",
+      "package_version": "7.5.22",
+      "advisory": "GHSA-9239-v992-p74f",
+      "advisory_url": "https://github.com/advisories/GHSA-9239-v992-p74f",
+      "affected_path": "node_modules/tar",
+      "actual_reachability": "reachable; accepted risk",
+      "controls": "DoS via unbounded memory allocation bypassing maxDecompressionRatio; first patched version is tar 8.0.0 (breaking major). tar v7 is a build-time transitive dependency of the electron-builder toolchain; no user-supplied tar extraction at runtime; upgrade tracked with electron-builder major bump; quarterly npm audit review",
+      "exception": "temporary exception pending a separately tested tar 8 major upgrade of the dev toolchain",
+      "notes": "2026-12-05 triage: CVE-2026-140229 / GHSA-9239-v992-p74f (zstd/brotli decompression-ratio bypass -> memory DoS, severity high). OSV reports fixed only in tar>=8.0.0; current v7 line is terminal. Dev-only paths (electron-builder packaging and node-gyp), no untrusted archive extraction at runtime. Re-evaluate by 2027-01-01."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
       "source": "pip",
       "package": "aiohttp",
       "package_version": "3.10.11",

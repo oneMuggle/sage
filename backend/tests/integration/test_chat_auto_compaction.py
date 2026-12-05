@@ -125,7 +125,7 @@ async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_auto_compaction_failure_never_blocks_chat(client, monkeypatch):
-    """摘要 LLM 爆炸 → 聊天照常完成, 历史保持未压缩。"""
+    """摘要 LLM 爆炸 → 聊天照常完成；自动压缩降级为确定性底座并落盘。"""
     monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "100")
 
     create = await client.post(SESSIONS_PATH, json={"title": "压缩失败不阻塞"})
@@ -148,9 +148,15 @@ async def test_auto_compaction_failure_never_blocks_chat(client, monkeypatch):
     rows = MessageRepository().get_by_session(session_id)
     contents = [r.content for r in rows]
 
-    # 未压缩: 14 条历史原样 + 本轮 2 条
-    assert len(rows) == 16
-    assert not any(c.startswith("[上下文已压缩]") for c in contents)
+    # P1 fail-open: 14 条历史保留（前 8 条标记）+ 1 条确定性底座 + 本轮 2 条
+    assert len(rows) == 17
+    fallback = [
+        c for c in contents if c.startswith("[上下文已压缩（摘要模型不可用")
+    ]
+    assert len(fallback) == 1
+    assert "<compaction-floor>" in fallback[0]
+    compacted = [r for r in rows if getattr(r, "compacted_at", None) is not None]
+    assert len(compacted) == 8
     assert "照常回复" in contents
     assert "还要聊" in contents
 
