@@ -35,6 +35,7 @@ from backend.chat.compaction_events import (
     safe_record_compaction_event,
 )
 from backend.chat.compaction_guard import CompactionGuard
+from backend.chat.compaction_plan import resolve_keep_recent_tokens
 from backend.chat.compaction_support import post_compaction_validate
 from backend.chat.prepared_compaction import PreparedCompaction
 from backend.data.database import get_database
@@ -353,6 +354,8 @@ async def _maybe_auto_compact_session(
     # py_compat.to_thread: py3.8 无 asyncio.to_thread（win7 同步预铺）
     messages = await to_thread(lambda: message_repo.get_active_segment(session_id))
     threshold = default_compact_threshold()
+    # P1: 保留区 token 预算（预计算与真实压缩必须同口径，否则切点对不上）
+    keep_recent_tokens = resolve_keep_recent_tokens(threshold)
     prepared = _get_prepared_compaction(session_id)
 
     # M3(v6)：从用户 query 提取焦点主题，让摘要优先保留相关信息
@@ -372,7 +375,10 @@ async def _maybe_auto_compact_session(
             llm_complete = _resolve_compaction_llm_callable(llm_config, retry_callback)
             if llm_complete is not None:
                 await prepared.maybe_start_background_pass(
-                    messages, llm_complete, focus_topic=focus_topic
+                    messages,
+                    llm_complete,
+                    focus_topic=focus_topic,
+                    keep_recent_tokens=keep_recent_tokens,
                 )
             else:
                 logger.info(
@@ -436,7 +442,10 @@ async def _maybe_auto_compact_session(
         else:
             try:
                 new_messages, removed_count = await compact_messages(
-                    messages, llm_complete, focus_topic=focus_topic
+                    messages,
+                    llm_complete,
+                    focus_topic=focus_topic,
+                    keep_recent_tokens=keep_recent_tokens,
                 )
                 used_llm = True
             except CompactionError as exc:
@@ -445,7 +454,9 @@ async def _maybe_auto_compact_session(
                     _safe_log_field(session_id),
                     exc,
                 )
-                new_messages, removed_count = compact_floor_only(messages)
+                new_messages, removed_count = compact_floor_only(
+                    messages, keep_recent_tokens=keep_recent_tokens
+                )
         after = await to_thread(
             lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
         )

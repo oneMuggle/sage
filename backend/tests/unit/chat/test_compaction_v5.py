@@ -365,7 +365,9 @@ async def test_compact_raises_when_kept_region_has_orphan(monkeypatch):
         {"role": "user", "content": "问题二" + "x" * 200},
         _tool_call_msg("call-2", "read_file", {"path": "b.py"}),
         {"role": "tool", "tool_call_id": "call-2", "content": "内容" + "y" * 200},
-        {"role": "user", "content": "问题三" + "x" * 200},
+        # P1 锚点会保留最近 assistant 调用，因此用"从未发出过的调用 id"
+        # 制造真正的孤儿结果，继续验证健康门禁。
+        {"role": "tool", "tool_call_id": "call-orphan", "content": "孤儿结果" + "y" * 200},
     ]
 
     with pytest.raises(CompactionError, match="健康验证失败"):

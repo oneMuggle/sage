@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tup
 
 from backend.chat.compaction_breaker import CompactionCircuitBreaker, circuit_breaker
 from backend.chat.compaction_floor import build_compaction_floor, floor_summary_content
+from backend.chat.compaction_plan import plan_compaction_cut
 from backend.chat.compaction_support import (
     MessageLike,
     append_file_operations,
@@ -582,6 +583,7 @@ def build_summary_message(
 def split_for_compaction(
     messages: Sequence[MessageLike],
     keep_recent: int,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], List[MessageLike]]:
     """按 tool 配对平衡点切分消息，返回 ``(待摘要段, 保留段)``。
 
@@ -590,19 +592,23 @@ def split_for_compaction(
     上下文会直接 400。这里优先用 :func:`find_balanced_cut` 求解切割点，
     找不到平衡点时退回朴素切分，再由 :func:`post_compaction_validate` 兜底。
 
+    P1: ``keep_recent_tokens`` 给定后，先按 token 预算从尾部规划保留区
+    （``plan_compaction_cut``，含最近 user/assistant 锚点），再按配对平衡
+    回退。``keep_recent`` 仍是消息条数地板。
+
     ``removed_count`` 语义不变（= 切点下标），DB 落盘层仍可用它做前缀
     定位。
 
     Args:
         messages: 完整消息列表
-        keep_recent: 期望保留的最近消息条数
+        keep_recent: 期望保留的最近消息条数（地板）
+        keep_recent_tokens: 期望保留的最近上下文 token 预算（可选）
 
     Returns:
         ``(to_summarize, kept)`` 两个列表。
     """
-    total = len(messages)
-    naive_cut = total - keep_recent
-    cut = find_balanced_cut(list(messages), naive_cut)
+    naive_cut = plan_compaction_cut(messages, keep_recent, keep_recent_tokens)
+    cut = find_balanced_cut(list(messages), naive_cut) if naive_cut > 0 else 0
     if cut <= 0:
         cut = naive_cut
     return list(messages[:cut]), list(messages[cut:])
@@ -614,6 +620,7 @@ async def compact_messages(
     keep_recent: int = DEFAULT_KEEP_RECENT,
     previous_summary: Optional[str] = None,
     focus_topic: Optional[str] = None,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], int]:
     """压缩消息列表：摘要 旧消息 → 续接消息 + 保留最近消息。
 
@@ -658,7 +665,11 @@ async def compact_messages(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize, kept = split_for_compaction(messages, keep_recent)
+    to_summarize, kept = split_for_compaction(
+        messages, keep_recent, keep_recent_tokens
+    )
+    if not to_summarize:
+        raise CompactionError("nothing to compact: 锚点保护后无可摘要前缀")
     removed_count = len(to_summarize)
 
     # M2: 已有压缩摘要时抽出它，走增量合并路径，避免"摘要的摘要"膨胀。
@@ -709,6 +720,7 @@ async def compact_messages_with_prefix(
     keep_recent: int = DEFAULT_KEEP_RECENT,
     previous_summary: Optional[str] = None,
     focus_topic: Optional[str] = None,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], int]:
     """M6: 复用对话前缀 KV cache 的压缩。
 
@@ -750,7 +762,11 @@ async def compact_messages_with_prefix(
             f"nothing to compact: {total} messages <= keep_recent={keep_recent}"
         )
 
-    to_summarize, kept = split_for_compaction(messages, keep_recent)
+    to_summarize, kept = split_for_compaction(
+        messages, keep_recent, keep_recent_tokens
+    )
+    if not to_summarize:
+        raise CompactionError("nothing to compact: 锚点保护后无可摘要前缀")
     removed_count = len(to_summarize)
 
     # M2: 已有压缩摘要 → 增量合并路径
@@ -848,7 +864,9 @@ def compact_floor_only(
     Returns:
         ``(new_messages, removed_count)``
     """
-    to_summarize, kept = split_for_compaction(messages, keep_recent)
+    to_summarize, kept = split_for_compaction(
+        messages, keep_recent, keep_recent_tokens
+    )
     if not to_summarize:
         raise CompactionError("nothing to compact")
     summary_msg = {
@@ -869,6 +887,7 @@ async def compact_with_fallback(
     messages: Sequence[MessageLike],
     llm_chat_callable: Callable[[str], Awaitable[str]],
     keep_recent: int = DEFAULT_KEEP_RECENT,
+    keep_recent_tokens: Optional[int] = None,
 ) -> Tuple[List[MessageLike], int, bool]:
     """带降级的压缩（M8，优先级 P2）。
 
@@ -881,14 +900,21 @@ async def compact_with_fallback(
     """
     try:
         result, removed = await compact_messages(
-            messages, llm_chat_callable, keep_recent=keep_recent
+            messages,
+            llm_chat_callable,
+            keep_recent=keep_recent,
+            keep_recent_tokens=keep_recent_tokens,
         )
         return result, removed, True
     except CompactionError as exc:
         logger.warning(
             "LLM compaction failed, falling back to deterministic floor: %s", exc
         )
-        result, removed = compact_floor_only(messages, keep_recent=keep_recent)
+        result, removed = compact_floor_only(
+            messages,
+            keep_recent=keep_recent,
+            keep_recent_tokens=keep_recent_tokens,
+        )
         return result, removed, False
 
 
