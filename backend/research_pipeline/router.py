@@ -14,12 +14,17 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from backend.literature.run_store import read_jsonl
 from backend.orchestration._lazy_lock import LazyLock
+
+logger = logging.getLogger(__name__)
 
 from .artifacts import ArtifactRecord, MemoryArtifactStore
 from .checkpoints import (
@@ -120,6 +125,14 @@ class SkipCheckpointRequest(BaseModel):
 class IntegrityCheckRequest(BaseModel):
     paper_content: str
     stage: str = ""
+    #: 是否用项目最新护照的文献池做确定性引用接地（默认开启）。
+    ground_with_passport: bool = True
+
+
+class GroundingDTO(BaseModel):
+    checked: bool
+    paper_count: int
+    unknown_keys: List[str] = Field(default_factory=list)
 
 
 class CheckpointDTO(BaseModel):
@@ -158,6 +171,7 @@ class IntegrityCheckResponse(BaseModel):
     failure_count: int
     suspected_count: int
     results: List[ModeVerdictDTO] = Field(default_factory=list)
+    grounding: Optional[GroundingDTO] = None
 
 
 class StateStore:
@@ -314,10 +328,14 @@ def create_research_pipeline_router(
     async def integrity_check(project_id: str, body: IntegrityCheckRequest):
         await _require_state(_store(), project_id)
         llm_judge = _resolve_llm()
+        paper_keys: Optional[List[str]] = None
+        if body.ground_with_passport:
+            paper_keys = await _passport_paper_keys(_artifact_store(), project_id)
         report = await run_all_modes(
             paper_content=body.paper_content,
             stage=body.stage,
             llm_judge=llm_judge,
+            paper_keys=paper_keys,
         )
         return _to_integrity_response(report)
 
@@ -433,12 +451,20 @@ def _checkpoint_dto(cp):
 
 
 def _to_integrity_response(report: IntegrityModesReport) -> IntegrityCheckResponse:
+    grounding: Optional[GroundingDTO] = None
+    if report.grounding:
+        grounding = GroundingDTO(
+            checked=bool(report.grounding.get("checked")),
+            paper_count=int(report.grounding.get("paper_count") or 0),
+            unknown_keys=[str(key) for key in report.grounding.get("unknown_keys") or []],
+        )
     return IntegrityCheckResponse(
         passed=report.passed,
         has_suspected=report.has_suspected,
         failure_count=len(report.failures),
         suspected_count=len(report.suspected),
         results=[_mode_verdict_dto(r) for r in report.results],
+        grounding=grounding,
     )
 
 
@@ -450,6 +476,35 @@ def _mode_verdict_dto(result: ModeCheckResult) -> ModeVerdictDTO:
         reasoning=data["reasoning"],
         checked_at=data["checked_at"],
     )
+
+
+async def _passport_paper_keys(
+    store: ArtifactStore, project_id: str
+) -> Optional[List[str]]:
+    """从产物链解析最新护照的文献池 paper_key 列表（失败返回 None → 跳过接地）。"""
+    try:
+        artifacts = await store.list(project_id, stage="literature")
+    except Exception:  # noqa: BLE001 — 接地失败不得阻塞检查主流程
+        logger.warning("读取产物链失败，跳过引用接地: project=%s", project_id)
+        return None
+    passport = next(
+        (a for a in artifacts if a.kind == "passport" and a.path), None
+    )
+    if passport is None:
+        return None
+    raw_path = passport.path or ""
+    dir_path = raw_path[:-4] if raw_path.lower().endswith(".zip") else raw_path
+    papers_path = Path(dir_path) / "papers.jsonl"
+    try:
+        rows = read_jsonl(papers_path)
+    except (OSError, ValueError) as exc:
+        logger.warning("读取护照文献池失败，跳过引用接地: %s", exc)
+        return None
+    keys: List[str] = []
+    for row in rows:
+        if isinstance(row, dict) and row.get("paper_key"):
+            keys.append(str(row["paper_key"]))
+    return keys
 
 
 def _artifact_dto(record: ArtifactRecord) -> ArtifactDTO:
@@ -473,6 +528,7 @@ __all__ = [
     "ArtifactStore",
     "CheckpointDTO",
     "ConfirmCheckpointRequest",
+    "GroundingDTO",
     "InitPipelineRequest",
     "IntegrityCheckRequest",
     "IntegrityCheckResponse",
