@@ -21,6 +21,41 @@ logger = logging.getLogger(__name__)
 RETRY_BASE_SECONDS = 30
 RETRY_CAP_SECONDS = 900
 
+#: 公平认领的候选窗口倍数：先取 limit*N 条候选，再按会话轮转挑选。
+#: 限制窗口避免全表扫描，同时给轮转足够的选择空间。
+FAIRNESS_WINDOW_FACTOR = 50
+
+
+def _round_robin_by_session(tasks: List[OffPeakTask], limit: int) -> List[OffPeakTask]:
+    """按会话轮转选取任务（会话内保持 created_at 顺序）。
+
+    候选列表已按 created_at 升序；dict 插入序即会话最早任务的出现序。
+    """
+    if limit <= 0:
+        return []
+    queues: List[List[OffPeakTask]] = []
+    index: dict = {}
+    for task in tasks:
+        pos = index.get(task.session_id)
+        if pos is None:
+            index[task.session_id] = len(queues)
+            queues.append([task])
+        else:
+            queues[pos].append(task)
+
+    selected: List[OffPeakTask] = []
+    while len(selected) < limit:
+        progressed = False
+        for queue in queues:
+            if len(selected) >= limit:
+                break
+            if queue:
+                selected.append(queue.pop(0))
+                progressed = True
+        if not progressed:
+            break
+    return selected
+
 
 def _retry_backoff_seconds(retry_count: int) -> int:
     """第 ``retry_count`` 次失败后的退避秒数（retry_count 从 1 开始）。"""
@@ -106,6 +141,75 @@ class OffPeakRepository:
             ).fetchall()
         return [self._decode(r) for r in rows]
 
+    def list_all(
+        self,
+        status: Optional[OffPeakStatus] = None,
+        limit: int = 50,
+    ) -> List[OffPeakTask]:
+        """跨会话列出任务（任务中心 / 诊断用）。"""
+        conn = self.db.get_connection()
+        if status is not None:
+            rows = conn.execute(
+                """
+                SELECT * FROM off_peak_tasks
+                WHERE status = ?
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (status.value, int(limit)),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM off_peak_tasks
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        return [self._decode(r) for r in rows]
+
+    def find_queued_by_title(
+        self, session_id: str, title: str
+    ) -> Optional[OffPeakTask]:
+        """查找同会话同标题的 QUEUED 任务（最新胜去重用）。"""
+        conn = self.db.get_connection()
+        row = conn.execute(
+            """
+            SELECT * FROM off_peak_tasks
+            WHERE session_id = ? AND title = ? AND status = 'queued'
+            ORDER BY created_at ASC LIMIT 1
+            """,
+            (session_id, title),
+        ).fetchone()
+        return self._decode(row) if row is not None else None
+
+    def update_queued(
+        self,
+        task_id: str,
+        prompt: str,
+        idle_level_required: IdleLevel,
+        resume_session: bool,
+        max_retries: int,
+    ) -> bool:
+        """更新 QUEUED 任务的执行参数（保持 created_at 队列位置）。"""
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE off_peak_tasks
+            SET prompt = ?, idle_level_required = ?, resume_session = ?,
+                max_retries = ?
+            WHERE task_id = ? AND status = 'queued'
+            """,
+            (
+                prompt,
+                idle_level_required.value,
+                1 if resume_session else 0,
+                int(max_retries),
+                task_id,
+            ),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
     def claim_due(
         self,
         idle_level: IdleLevel,
@@ -144,13 +248,15 @@ class OffPeakRepository:
                 ORDER BY created_at ASC
                 LIMIT ?
                 """,
-                (*eligible_levels, now_iso, limit),
+                (*eligible_levels, now_iso, max(int(limit) * FAIRNESS_WINDOW_FACTOR, int(limit))),
             ).fetchall()
 
+            candidates = [self._decode(row) for row in rows]
+            selected = _round_robin_by_session(candidates, int(limit))
+
             claimed = []
-            for row in rows:
-                task = self._decode(row)
-                conn.execute(
+            for task in selected:
+                cursor = conn.execute(
                     """
                     UPDATE off_peak_tasks
                     SET status = 'running', started_at = ?
@@ -158,6 +264,8 @@ class OffPeakRepository:
                     """,
                     (now_iso, task.task_id),
                 )
+                if not hasattr(cursor, "rowcount") or cursor.rowcount == 0:
+                    continue
                 task.status = OffPeakStatus.RUNNING
                 task.started_at = utc_now()
                 claimed.append(task)
