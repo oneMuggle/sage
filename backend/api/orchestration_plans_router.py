@@ -40,6 +40,8 @@ class PlanUpdateRequest(BaseModel):
     # 修订通道（2026-10-26）：前端"应用修订"拿到的新 reasoning 随之落库；
     # 为 None 时保留库里原有 reasoning（仅编辑 goal 不应清空规划思路）。
     reasoning: Optional[str] = None
+    # A1（2026-12-05）：乐观并发 —— 提供时校验当前 revision，过期修订 409。
+    expected_revision: Optional[int] = Field(default=None, ge=0)
 
     @field_validator("plan")
     @classmethod
@@ -59,34 +61,57 @@ def update_plan(run_id: str, body: PlanUpdateRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail="run not found")
     if run.dispatched_at is not None or run.status != "running":
         raise HTTPException(status_code=409, detail="plan locked after dispatch")
-    existing_reasoning = ""
-    existing_complexity = None
+    prev: Dict[str, Any] = {}
     try:
-        prev = json.loads(run.plan_json or "{}")
-        if isinstance(prev, dict):
-            reasoning_v = prev.get("reasoning")
-            if isinstance(reasoning_v, str):
-                existing_reasoning = reasoning_v
-            complexity_v = prev.get("complexity")
-            if isinstance(complexity_v, str) and complexity_v.strip():
-                existing_complexity = complexity_v.strip().lower()
+        loaded = json.loads(run.plan_json or "{}")
+        if isinstance(loaded, dict):
+            prev = loaded
     except (json.JSONDecodeError, TypeError):
-        pass
+        prev = {}
+    current_revision = 0
+    try:
+        current_revision = int(prev.get("revision") or 0)
+    except (TypeError, ValueError):
+        current_revision = 0
+    if (
+        body.expected_revision is not None
+        and body.expected_revision != current_revision
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "plan revision mismatch: expected "
+                f"{body.expected_revision}, current {current_revision}"
+            ),
+        )
+    existing_reasoning = ""
+    reasoning_v = prev.get("reasoning")
+    if isinstance(reasoning_v, str):
+        existing_reasoning = reasoning_v
+    existing_complexity = None
+    complexity_v = prev.get("complexity")
+    if isinstance(complexity_v, str) and complexity_v.strip():
+        existing_complexity = complexity_v.strip().lower()
     reasoning = body.reasoning if body.reasoning is not None else existing_reasoning
-    new_plan_json = json.dumps(
-        {
-            "tasks": body.plan,
-            "reasoning": reasoning,
-            # M8（2026-12-04）：门禁依赖 message 级复杂度结论，
-            # 修订计划时必须保留原始 ``complexity`` —— 否则用户编辑后门禁失效。
-            "complexity": existing_complexity,
-        },
-        ensure_ascii=False,
-    )
+    # A1（2026-12-05）：基于原 dict 更新（保留 verification/team 等未知字段），
+    # revision 自增；旧实现整盘重建会静默丢失 verification。
+    new_plan: Dict[str, Any] = dict(prev)
+    new_plan["tasks"] = body.plan
+    new_plan["reasoning"] = reasoning
+    # M8（2026-12-04）：门禁依赖 message 级复杂度结论，
+    # 修订计划时必须保留原始 ``complexity`` —— 否则用户编辑后门禁失效。
+    new_plan["complexity"] = existing_complexity
+    new_plan["revision"] = current_revision + 1
+    new_plan_json = json.dumps(new_plan, ensure_ascii=False)
     run.plan_json = new_plan_json
     repo.upsert(run)
     record_plan_revision(run_id, new_plan_json, reason=body.reasoning)
-    return {"ok": True, "run_id": run_id, "plan": body.plan}
+    return {
+        "ok": True,
+        "run_id": run_id,
+        "plan": body.plan,
+        "revision": current_revision + 1,
+    }
 
 
 @router.get("/runs/{run_id}/plan/revisions")

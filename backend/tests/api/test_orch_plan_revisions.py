@@ -127,6 +127,43 @@ async def test_update_plan_revisions_increment():
 
 
 @pytest.mark.asyncio()
+async def test_update_plan_revision_cas_and_field_preservation():
+    """A1（2026-12-05）：expected_revision CAS；revision 自增；保留未知字段。"""
+    run = _make_run("run-m8-cas")
+    stored = OrchRunRepository().get(run.run_id)
+    plan = json.loads(stored.plan_json)
+    plan["verification"] = {"status": "PASS", "evidence": ["e1"]}
+    stored.plan_json = json.dumps(plan, ensure_ascii=False)
+    OrchRunRepository().upsert(stored)
+
+    async with _client() as ac:
+        first = await ac.post(
+            PLAN_PATH.format(run_id=run.run_id),
+            json={"plan": [{"task_id": "t1", "goal": "v1"}], "expected_revision": 0},
+        )
+        assert first.status_code == 200, first.text
+        assert first.json()["revision"] == 1
+
+        stale = await ac.post(
+            PLAN_PATH.format(run_id=run.run_id),
+            json={"plan": [{"task_id": "t1", "goal": "stale"}], "expected_revision": 0},
+        )
+        assert stale.status_code == 409, stale.text
+
+        second = await ac.post(
+            PLAN_PATH.format(run_id=run.run_id),
+            json={"plan": [{"task_id": "t1", "goal": "v2"}], "expected_revision": 1},
+        )
+        assert second.status_code == 200, second.text
+        assert second.json()["revision"] == 2
+
+    stored = OrchRunRepository().get(run.run_id)
+    current = json.loads(stored.plan_json)
+    assert current["revision"] == 2
+    assert current["verification"] == {"status": "PASS", "evidence": ["e1"]}
+
+
+@pytest.mark.asyncio()
 async def test_update_plan_keeps_existing_reasoning_when_omitted():
     """reasoning 缺省 → 保留库里原有规划思路（仅编辑 goal 不应清空思路）。"""
     run = _make_run("run-m8-rsn")
