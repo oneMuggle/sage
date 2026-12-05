@@ -55,7 +55,29 @@ class OffPeakService:
         resume_session: bool = False,
         max_retries: int = 3,
     ) -> OffPeakTask:
-        """创建新的闲时任务。"""
+        """创建新的闲时任务。
+
+        同会话同标题已有 QUEUED 任务时复用该行并更新执行参数（"最新胜"），
+        避免 LLM 重试/重复提交导致同一任务被排多次。
+        """
+        existing = self.repo.find_queued_by_title(session_id, title)
+        if existing is not None:
+            updated = self.repo.update_queued(
+                existing.task_id,
+                prompt,
+                idle_level_required,
+                resume_session,
+                max_retries,
+            )
+            if updated:
+                refreshed = self.repo.get(existing.task_id)
+                if refreshed is not None:
+                    logger.info(
+                        "Off-peak task deduped: session=%s title=%s task=%s",
+                        session_id, title, existing.task_id,
+                    )
+                    return refreshed
+
         task = create_off_peak_task(
             session_id=session_id,
             title=title,
@@ -78,6 +100,14 @@ class OffPeakService:
     ) -> List[OffPeakTask]:
         """按会话列出任务。"""
         return self.repo.list_by_session(session_id, status=status, limit=limit)
+
+    def list_all_tasks(
+        self,
+        status: Optional[OffPeakStatus] = None,
+        limit: int = 50,
+    ) -> List[OffPeakTask]:
+        """跨会话列出任务（任务中心 / 诊断用）。"""
+        return self.repo.list_all(status=status, limit=limit)
 
     def cancel_task(self, task_id: str) -> bool:
         """取消任务（仅 QUEUED 状态）。"""
