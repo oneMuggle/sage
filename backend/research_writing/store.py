@@ -10,7 +10,7 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.data.database import _SQLITE_LOCK, Database
 from backend.research_writing.models import (
@@ -79,6 +79,15 @@ class WritingSessionRepository:
                 )
                 """
             )
+            columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(writing_sessions)")
+            }
+            if "draft" not in columns:
+                # 旧库安全迁移：P0-4 新增汇编草稿列。
+                conn.execute(
+                    "ALTER TABLE writing_sessions ADD COLUMN draft TEXT NOT NULL DEFAULT ''"
+                )
             if not caller_owns_transaction:
                 conn.commit()
 
@@ -140,6 +149,19 @@ class WritingSessionRepository:
             return None
         return self._row_to_session(row)
 
+    def list_sessions_by_workspace(
+        self, workspace_path: str, limit: int = 50
+    ) -> List[WritingSession]:
+        """列出某工作区的写作会话（按 updated_at 倒序）。"""
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """SELECT * FROM writing_sessions
+               WHERE workspace_path = ?
+               ORDER BY updated_at DESC LIMIT ?""",
+            (workspace_path, limit),
+        ).fetchall()
+        return [self._row_to_session(row) for row in rows]
+
     def update_session(self, session: WritingSession) -> None:
         with self._transaction() as conn:
             cursor = conn.execute(
@@ -147,7 +169,7 @@ class WritingSessionRepository:
                    SET title = ?, status = ?, outline_json = ?,
                        workspace_id = ?, workspace_path = ?,
                        ideation_session_id = ?, passport_dir = ?,
-                       template_id = ?, updated_at = ?
+                       template_id = ?, draft = ?, updated_at = ?
                    WHERE id = ?""",
                 (
                     session.title,
@@ -158,6 +180,7 @@ class WritingSessionRepository:
                     session.ideation_session_id,
                     session.passport_dir,
                     session.template_id,
+                    session.draft,
                     _now_iso(),
                     str(session.id),
                 ),
@@ -210,6 +233,29 @@ class WritingSessionRepository:
 
     def list_sections(self, session_id: uuid.UUID) -> Tuple[SectionState, ...]:
         return self._load_sections(session_id)
+
+    def upsert_section(self, session_id: uuid.UUID, state: SectionState) -> None:
+        """写入/覆盖单节运行态（生成、编辑、确认共用）。"""
+        with self._transaction() as conn:
+            self._write_section_locked(conn, session_id, state)
+
+    def ensure_section_rows(self, session_id: uuid.UUID, plans) -> None:
+        """按大纲物化章节行（PENDING）；已存在的行不覆盖，保留写作进度。"""
+        with self._transaction() as conn:
+            for plan in plans:
+                conn.execute(
+                    """INSERT OR IGNORE INTO writing_sections
+                       (session_id, section_id, position, status, content,
+                        word_count, verification_json, updated_at)
+                       VALUES (?, ?, ?, ?, '', 0, NULL, ?)""",
+                    (
+                        str(session_id),
+                        plan.id,
+                        plan.order,
+                        SectionStatus.PENDING.value,
+                        _now_iso(),
+                    ),
+                )
 
     def _load_sections(self, session_id: uuid.UUID) -> Tuple[SectionState, ...]:
         conn = self.db.get_connection()
@@ -273,6 +319,7 @@ class WritingSessionRepository:
             status=WritingSessionStatus(row["status"]),
             outline=outline,
             sections=tuple(sorted(sections, key=lambda state: state.position)),
+            draft=row["draft"] if "draft" in row.keys() else "",  # noqa: SIM118 — sqlite3.Row 的 in 检查值
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
         )

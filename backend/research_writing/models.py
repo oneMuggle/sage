@@ -156,6 +156,7 @@ class WritingSession:
     status: WritingSessionStatus
     outline: Optional[WritingOutline]
     sections: Tuple[SectionState, ...] = ()
+    draft: str = ""
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
 
