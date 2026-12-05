@@ -1968,6 +1968,16 @@ app.include_router(create_peer_review_router(llm_provider=_research_llm_call))
 app.include_router(create_revision_coach_router(llm_provider=_research_llm_call))
 
 
+# Literature runs: /api/v1/literature-runs（文献调研流水线内核的 HTTP 面）
+from backend.literature.router import (
+    create_literature_router,
+    create_literature_sites_router,
+)
+
+app.include_router(create_literature_router())
+app.include_router(create_literature_sites_router())
+
+
 # Off-Peak 闲时任务: /api/v1/off-peak
 from backend.api.off_peak_router import router as off_peak_router
 

@@ -702,6 +702,16 @@ export const projectApi = {
     }
   },
 
+  /** 获取项目目录的规范化绝对路径（只读，不刷新最近打开时间、不建会话）。 */
+  async getLocation(id: string): Promise<string> {
+    try {
+      const response = await invoke<{ id: string; path: string }>('projects_location', { id });
+      return response.path;
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
   /**
    * M3: 直接添加资料(用户粘贴文本/Markdown)。
    * 返回的资料 status=ready（添加即生效, 下一条新消息起注入 system prompt）。
