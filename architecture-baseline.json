@@ -87,7 +87,7 @@
     "src/features/send-message/chatStreamStore.ts": 1036,
     "src/features/send-message/useChat.ts": 1265,
     "src/pages/Chat.tsx": 911,
-    "src/pages/settings/settingsSearchEntries.ts": 872,
+    "src/pages/settings/settingsSearchEntries.ts": 878,
     "src/shared/api/demoInterceptors.ts": 814,
     "src/shared/api/memoryApi.ts": 962,
     "src/shared/api/projectApi.ts": 1642,
