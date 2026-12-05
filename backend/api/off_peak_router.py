@@ -181,6 +181,39 @@ async def list_off_peak_tasks(
     return [OffPeakTaskResponse(**t.to_dict()) for t in tasks]
 
 
+@router.get("/all")
+async def list_all_off_peak_tasks(
+    status_filter: Optional[str] = Query(
+        None, alias="status", description="状态过滤"
+    ),
+    limit: int = Query(50, ge=1, le=200),
+) -> dict:
+    """跨会话列出闲时任务（任务中心 / 诊断用）。
+
+    prompt 截断到 200 字符，完整内容仍可通过 ``GET /off-peak/{task_id}``
+    （需知道 task_id 与归属会话）获取。
+    """
+    service = get_off_peak_service()
+
+    status_enum = None
+    if status_filter:
+        try:
+            status_enum = OffPeakStatus(status_filter)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid status: {status_filter}",
+            )
+
+    tasks = service.list_all_tasks(status=status_enum, limit=limit)
+    items = []
+    for task in tasks:
+        payload = task.to_dict()
+        payload["prompt"] = payload["prompt"][:200]
+        items.append(payload)
+    return {"tasks": items, "count": len(items)}
+
+
 @router.get("/{task_id}")
 async def get_off_peak_task(task_id: str) -> OffPeakTaskResponse:
     """获取任务详情。"""
