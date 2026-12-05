@@ -1,4 +1,4 @@
-"""v6 Tail Demotion 单元测试（v7 P0-5 补测）。"""
+"""Tail demotion 单元测试（v7 P0-5 补测 + P0-4 轮次语义）。"""
 
 from __future__ import annotations
 
@@ -44,8 +44,6 @@ def test_count_rounds_from_tail_with_assistant():
     ]
     rounds = _count_rounds_from_tail(msgs)
     # 从尾部数：a2 触发 round+1=1, q2=1, a1 触发 round+1=2, q1=2
-    # 但实际实现是 current_round 从 0 开始，遇到 assistant 才 +1
-    # 所以：a2(0→1), q2(1), a1(1→2), q1(2)
     assert rounds == [2, 2, 1, 1]
 
 
@@ -73,7 +71,7 @@ def test_demotion_config_defaults():
 
 
 def test_demote_stale_tail_tools_empty():
-    result, saved = demote_stale_tail_tools([], tail_start=0, current_round=0)
+    result, saved = demote_stale_tail_tools([], tail_start=0)
     assert result == []
     assert saved == 0
 
@@ -83,7 +81,7 @@ def test_demote_stale_tail_tools_no_stale():
         _msg("user", "q"),
         _msg("assistant", "a"),
     ]
-    result, saved = demote_stale_tail_tools(msgs, tail_start=0, current_round=0)
+    result, saved = demote_stale_tail_tools(msgs, tail_start=0)
     assert len(result) == 2
     # 无工具消息，无节省
     assert saved == 0
@@ -92,3 +90,52 @@ def test_demote_stale_tail_tools_no_stale():
 def test_recovery_hint_mentions_tools():
     # v7 P0-2 更新后的 hint 应提及 read_spill 或 session_search
     assert "read_spill" in DEFAULT_RECOVERY_HINT or "session_search" in DEFAULT_RECOVERY_HINT
+
+
+# ── P0-4: 年龄语义 = 距最新 assistant 的轮数 ─────────────────────────────────
+
+
+def _round_messages(rounds: int):
+    msgs = [{"role": "user", "content": "start"}]
+    for r in range(rounds):
+        msgs.append(
+            {
+                "role": "assistant",
+                "content": f"assistant {r}",
+                "tool_calls": [
+                    {
+                        "id": f"call_{r}",
+                        "type": "function",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            }
+        )
+        msgs.append(
+            {
+                "role": "tool",
+                "tool_call_id": f"call_{r}",
+                "content": f"tool output {r} " + "x" * 500,
+            }
+        )
+    return msgs
+
+
+def test_recent_tool_results_are_not_demoted():
+    msgs = _round_messages(4)
+    out, saved = demote_stale_tail_tools(msgs, tail_start=0)
+    assert saved == 0
+    assert out == msgs
+
+
+def test_only_tools_older_than_threshold_are_demoted():
+    msgs = _round_messages(10)
+    out, saved = demote_stale_tail_tools(msgs, tail_start=0)
+    assert saved > 0
+    tools = [m for m in out if m.get("role") == "tool"]
+    # 10 轮中年龄 ≤6 的 7 条保留原文（含最新一轮），更早的 3 条被折叠
+    assert sum("输出已折叠" in m["content"] for m in tools) == 3
+    assert "x" * 500 in tools[-1]["content"]
+    # assistant tool_calls 不动（保持 tool pairing）
+    assistants = [m for m in out if m.get("role") == "assistant"]
+    assert all(m.get("tool_calls") for m in assistants)
