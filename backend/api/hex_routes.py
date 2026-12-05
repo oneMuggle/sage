@@ -202,11 +202,30 @@ async def chat(
         except Exception as wake_err:  # noqa: BLE001 — fail-open
             logger.debug("唤醒预算重置失败: %s", wake_err)
         try:
+            # TEC M1.2：用户回合开始 → 目标续跑驱动让路（与 legacy /chat 对齐）。
+            try:
+                from backend.services.goal_continuation_driver import (
+                    get_continuation_driver as _get_continuation_driver,
+                )
+
+                _get_continuation_driver().notify_user_run_started(req.session_id)
+            except Exception as cont_err:  # noqa: BLE001 — fail-open
+                logger.debug("续跑让路通知失败: %s", cont_err)
             msgs = await svc.run_turn(
                 req.session_id,
                 user_msg,
                 extra_system_messages=extra_system_messages,
             )
+            # TEC M1.2：回合正常落定 → 若该会话挂着 active 续跑目标，
+            # 唤醒驱动安排下一轮（与 legacy /chat 对齐）。
+            try:
+                from backend.services.goal_continuation_driver import (
+                    get_continuation_driver as _get_continuation_driver,
+                )
+
+                _get_continuation_driver().notify_session_settled(req.session_id)
+            except Exception as cont_err:  # noqa: BLE001 — fail-open
+                logger.debug("续跑调度触发失败: %s", cont_err)
         except LLMError as exc:
             _restore_wake_notes()
             logger.warning(
@@ -653,6 +672,13 @@ async def delete_session(
         raise HTTPException(status_code=404, detail="会话不存在")
     # M2.4 owner 生命周期绑定：会话没了，其名下在飞后台作业一并中止。
     get_job_registry().on_owner_disposed(session_id)
+    # 后台 shell 也绑定 owner：终止该会话启动的 shell 进程组，避免孤儿。
+    try:
+        from backend.tools.bash_session import get_registry as _get_bash_registry
+
+        _get_bash_registry().terminate_owner_sessions(session_id)
+    except Exception:  # noqa: BLE001 — 清理失败不阻断会话删除
+        logger.debug("终止会话后台 shell 失败: %s", session_id, exc_info=True)
     return {"status": "ok"}
 
 

@@ -57,6 +57,8 @@ class OffPeakTaskResponse(BaseModel):
     resume_session: bool
     retry_count: int
     max_retries: int
+    next_retry_at: Optional[str] = None
+    result_session_id: Optional[str] = None
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)

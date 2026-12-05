@@ -50,6 +50,9 @@ from backend.data.migrations.v26_task_run_ledger import _v26_task_run_ledger
 from backend.data.migrations.v27_off_peak_tasks import _v27_off_peak_tasks
 from backend.data.migrations.v28_compaction_events import _v28_compaction_events
 from backend.data.migrations.v29_fact_ledger import _v29_fact_ledger
+from backend.data.migrations.v30_task_system_correctness import (
+    _v30_task_system_correctness,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -621,6 +624,9 @@ register_migration(26, "task_run_ledger", _v26_task_run_ledger)
 register_migration(27, "off_peak_tasks", _v27_off_peak_tasks)
 register_migration(28, "compaction_events", _v28_compaction_events)
 register_migration(29, "fact_ledger", _v29_fact_ledger)
+register_migration(
+    30, "task_system_correctness", _v30_task_system_correctness
+)
 
 
 def ensure_version_table(conn: Any) -> None:

@@ -58,6 +58,8 @@ class BashSession:
     stderr_identity: Optional[Tuple[int, int]] = None
     #: 2026-11-06 Phase 4：进程启动标识（跨重启强校验 PID 复用）。
     start_token: Optional[str] = None
+    #: 2026-12-04：owner 会话 ID（会话删除时级联终止其后台 shell）。
+    owner_session_id: Optional[str] = None
     stdout_offset: int = 0
     stderr_offset: int = 0
     started_at: float = field(default_factory=time.monotonic)
@@ -159,6 +161,7 @@ class BashSessionRegistry:
         stdout_path: str,
         stderr_path: str,
         collectors: Optional[Tuple[BoundedOutputCollector, BoundedOutputCollector]] = None,
+        owner_session_id: Optional[str] = None,
     ) -> BashSession:
         if not isinstance(verified, VerifiedProcess):
             raise TypeError("registry requires VerifiedProcess from spawn_verified")
@@ -187,6 +190,7 @@ class BashSessionRegistry:
                 stdout_identity=file_identity(stdout_path),
                 stderr_identity=file_identity(stderr_path),
                 start_token=process_start_token(process.pid),
+                owner_session_id=owner_session_id,
             )
             self._sessions[session.shell_id] = session
             # 不记录 command：它可能含有凭据或其他用户秘密。
@@ -247,6 +251,35 @@ class BashSessionRegistry:
     def get(self, shell_id: str) -> Optional[BashSession]:
         with self._lock:
             return self._sessions.get(shell_id)
+
+    def terminate_owner_sessions(self, owner_session_id: str) -> List[str]:
+        """终止某个 owner 会话名下的全部后台 shell，返回被终止的 shell_id。
+
+        会话删除时调用（与 JobRegistry.on_owner_disposed 对齐），避免会话
+        没了但 shell 进程仍在跑、且无法从 UI 回溯归属。
+        """
+        with self._lock:
+            shell_ids = [
+                session.shell_id
+                for session in self._sessions.values()
+                if session.owner_session_id == owner_session_id
+            ]
+        terminated: List[str] = []
+        for shell_id in shell_ids:
+            try:
+                self.terminate(shell_id, MAX_OUTPUT_CAP_BYTES)
+                terminated.append(shell_id)
+            except Exception:  # noqa: BLE001 — 单个 shell 清理失败不阻断其余
+                logger.exception(
+                    "终止 owner=%s 的后台 shell 失败: %s",
+                    owner_session_id, shell_id,
+                )
+        if terminated:
+            logger.info(
+                "owner disposed: terminated %d shell(s) of owner=%s",
+                len(terminated), owner_session_id,
+            )
+        return terminated
 
     # ---------- 2026-11-06 Phase 1: 退出观察器 ----------
 
@@ -431,6 +464,7 @@ class BashSessionRegistry:
                 stdout_offset=rec.stdout_offset,
                 stderr_offset=rec.stderr_offset,
                 process_group_id=rec.pgid,
+                owner_session_id=getattr(rec, "session_id", None),
             )
             with self._lock:
                 # 恢复路径不执行 max_sessions 检查：这些进程已经存在，

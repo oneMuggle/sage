@@ -74,6 +74,8 @@ class OffPeakTask:
         resume_session: 是否恢复已有会话（True）还是新建会话（False）。
         retry_count: 已重试次数。
         max_retries: 最大重试次数。
+        next_retry_at: 失败退避后可再次被 claim 的时间（None = 立即可领取）。
+        result_session_id: 实际执行任务的会话 ID（非恢复模式下为新会话）。
     """
 
     task_id: str
@@ -89,6 +91,8 @@ class OffPeakTask:
     resume_session: bool = False
     retry_count: int = 0
     max_retries: int = 3
+    next_retry_at: Optional[datetime] = None
+    result_session_id: Optional[str] = None
 
     def to_dict(self) -> dict:
         """转换为字典（用于 JSON 序列化）。"""
@@ -108,6 +112,10 @@ class OffPeakTask:
             "resume_session": self.resume_session,
             "retry_count": self.retry_count,
             "max_retries": self.max_retries,
+            "next_retry_at": (
+                self.next_retry_at.isoformat() if self.next_retry_at else None
+            ),
+            "result_session_id": self.result_session_id,
         }
 
     @classmethod
@@ -135,6 +143,12 @@ class OffPeakTask:
             resume_session=data.get("resume_session", False),
             retry_count=data.get("retry_count", 0),
             max_retries=data.get("max_retries", 3),
+            next_retry_at=(
+                datetime.fromisoformat(data["next_retry_at"])
+                if data.get("next_retry_at")
+                else None
+            ),
+            result_session_id=data.get("result_session_id"),
         )
 
 

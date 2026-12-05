@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from backend.data.database import get_database
@@ -16,6 +16,16 @@ from backend.domain.off_peak import OffPeakStatus, OffPeakTask
 from backend.domain.time_utils import utc_now
 
 logger = logging.getLogger(__name__)
+
+#: 失败重试指数退避：30s 起步，翻倍增长，15 分钟封顶。
+RETRY_BASE_SECONDS = 30
+RETRY_CAP_SECONDS = 900
+
+
+def _retry_backoff_seconds(retry_count: int) -> int:
+    """第 ``retry_count`` 次失败后的退避秒数（retry_count 从 1 开始）。"""
+    exponent = max(0, int(retry_count) - 1)
+    return min(RETRY_BASE_SECONDS * (2 ** exponent), RETRY_CAP_SECONDS)
 
 
 class OffPeakRepository:
@@ -32,8 +42,8 @@ class OffPeakRepository:
             INSERT INTO off_peak_tasks (
                 task_id, session_id, title, prompt, status,
                 idle_level_required, created_at, resume_session,
-                retry_count, max_retries
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                retry_count, max_retries, next_retry_at, result_session_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.task_id,
@@ -46,6 +56,12 @@ class OffPeakRepository:
                 1 if task.resume_session else 0,
                 task.retry_count,
                 task.max_retries,
+                (
+                    task.next_retry_at.isoformat()
+                    if task.next_retry_at
+                    else None
+                ),
+                task.result_session_id,
             ),
         )
         conn.commit()
@@ -124,10 +140,11 @@ class OffPeakRepository:
                 SELECT * FROM off_peak_tasks
                 WHERE status = 'queued'
                   AND idle_level_required IN ({placeholders})
+                  AND (next_retry_at IS NULL OR next_retry_at <= ?)
                 ORDER BY created_at ASC
                 LIMIT ?
                 """,
-                (*eligible_levels, limit),
+                (*eligible_levels, now_iso, limit),
             ).fetchall()
 
             claimed = []
@@ -153,17 +170,20 @@ class OffPeakRepository:
             conn.rollback()
             raise
 
-    def mark_completed(self, task_id: str) -> None:
-        """标记任务完成。"""
+    def mark_completed(
+        self, task_id: str, result_session_id: Optional[str] = None
+    ) -> None:
+        """标记任务完成（记录实际执行的会话 ID）。"""
         conn = self.db.get_connection()
         now_iso = utc_now().isoformat()
         conn.execute(
             """
             UPDATE off_peak_tasks
-            SET status = 'completed', completed_at = ?
+            SET status = 'completed', completed_at = ?,
+                result_session_id = COALESCE(?, result_session_id)
             WHERE task_id = ? AND status = 'running'
             """,
-            (now_iso, task_id),
+            (now_iso, result_session_id, task_id),
         )
         conn.commit()
 
@@ -225,10 +245,19 @@ class OffPeakRepository:
         conn.execute(
             """
             UPDATE off_peak_tasks
-            SET status = 'queued', retry_count = ?, started_at = NULL
+            SET status = 'queued', retry_count = ?, started_at = NULL,
+                next_retry_at = ?
             WHERE task_id = ?
             """,
-            (new_count, task_id),
+            (
+                new_count,
+                (
+                    utc_now() + timedelta(
+                        seconds=_retry_backoff_seconds(new_count)
+                    )
+                ).isoformat(),
+                task_id,
+            ),
         )
         conn.commit()
         return new_count
@@ -236,26 +265,61 @@ class OffPeakRepository:
     def recover_interrupted(self) -> List[str]:
         """启动时恢复被中断的任务（running → queued）。
 
-        返回被恢复的 task_id 列表。
+        - 进程崩溃同样消耗一次重试机会（retry_count 递增），避免反复崩溃
+          导致无限重试；
+        - 超过 ``max_retries`` 的任务直接落 FAILED；
+        - 其余任务带指数退避转入 queued。
+
+        返回被重新排队的 task_id 列表。
         """
         conn = self.db.get_connection()
         rows = conn.execute(
-            "SELECT task_id FROM off_peak_tasks WHERE status = 'running'"
+            "SELECT task_id, retry_count, max_retries FROM off_peak_tasks "
+            "WHERE status = 'running'"
         ).fetchall()
         if not rows:
             return []
 
-        task_ids = [r["task_id"] for r in rows]
-        conn.execute(
-            """
-            UPDATE off_peak_tasks
-            SET status = 'queued', started_at = NULL
-            WHERE status = 'running'
-            """
-        )
+        now = utc_now()
+        recovered: List[str] = []
+        for row in rows:
+            new_count = row["retry_count"] + 1
+            if new_count > row["max_retries"]:
+                conn.execute(
+                    """
+                    UPDATE off_peak_tasks
+                    SET status = 'failed', completed_at = ?,
+                        error = 'process interrupted (max retries exceeded)'
+                    WHERE task_id = ?
+                    """,
+                    (now.isoformat(), row["task_id"]),
+                )
+                logger.warning(
+                    "Off-peak task %s failed after %d interrupted attempts",
+                    row["task_id"], new_count,
+                )
+                continue
+            conn.execute(
+                """
+                UPDATE off_peak_tasks
+                SET status = 'queued', started_at = NULL, retry_count = ?,
+                    next_retry_at = ?
+                WHERE task_id = ?
+                """,
+                (
+                    new_count,
+                    (
+                        now + timedelta(
+                            seconds=_retry_backoff_seconds(new_count)
+                        )
+                    ).isoformat(),
+                    row["task_id"],
+                ),
+            )
+            recovered.append(row["task_id"])
         conn.commit()
-        logger.info("Recovered %d interrupted off-peak task(s)", len(task_ids))
-        return task_ids
+        logger.info("Recovered %d interrupted off-peak task(s)", len(recovered))
+        return recovered
 
     def delete(self, task_id: str) -> bool:
         """删除任务（仅终态可删除）。"""
@@ -295,4 +359,10 @@ class OffPeakRepository:
             resume_session=bool(row["resume_session"]),
             retry_count=row["retry_count"],
             max_retries=row["max_retries"],
+            next_retry_at=(
+                datetime.fromisoformat(row["next_retry_at"])
+                if row["next_retry_at"]
+                else None
+            ),
+            result_session_id=row["result_session_id"],
         )

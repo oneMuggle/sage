@@ -24,9 +24,11 @@ from backend.domain.off_peak import (
 
 logger = logging.getLogger(__name__)
 
-#: chat 执行器契约：``async (session_id, prompt) -> None``。
-#: 成功返回即视为完成；抛异常触发重试/失败流转。
-ChatExecutor = Callable[[str, str], Awaitable[None]]
+#: chat 执行器契约：
+#: ``async (session_id, prompt, resume_session, title) -> Optional[str]``。
+#: 成功返回实际执行任务的会话 ID（``resume_session=False`` 时为新建会话），
+#: 抛异常触发重试/失败流转。
+ChatExecutor = Callable[[str, str, bool, str], Awaitable[Optional[str]]]
 
 
 class OffPeakService:
@@ -122,9 +124,20 @@ class OffPeakService:
             return
 
         try:
-            await executor(task.session_id, task.prompt)
-            self.repo.mark_completed(task.task_id)
-            logger.info("Off-peak task %s completed", task.task_id)
+            result_session_id = await executor(
+                task.session_id,
+                task.prompt,
+                task.resume_session,
+                task.title,
+            )
+            self.repo.mark_completed(
+                task.task_id, result_session_id=result_session_id
+            )
+            logger.info(
+                "Off-peak task %s completed (session=%s)",
+                task.task_id,
+                result_session_id or task.session_id,
+            )
             self._end_ledger_run(ledger_run_id, error=None)
             self._notify(task, None)
         except Exception as exc:

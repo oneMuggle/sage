@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from contextlib import suppress
 from typing import Any, Dict, List, Optional
 
 from backend.data.goal_repository import GoalRepository
@@ -50,6 +51,11 @@ def _round_made_no_progress(
     return round_result.tasks_succeeded <= 0
 
 
+#: 长轮执行期间的 lease 续约间隔（秒）。GoalRepository 默认 lease 120s，
+#: 单轮超过 lease 会被 task_recovery 误判为僵尸进程而回收。
+LOOP_HEARTBEAT_INTERVAL_SECONDS = 30.0
+
+
 class GoalService:
     """目标生命周期管理器"""
 
@@ -64,6 +70,9 @@ class GoalService:
         self.checkpoint_mgr = checkpoint_manager or CheckpointManager()
         self.time_window_mgr = time_window_manager or TimeWindowManager()
         self.verifier = verifier or GoalVerifier()
+        # 进程内执行循环句柄（goal_id → asyncio.Task）。pause/block/disarm/
+        # cancel 需要能主动停止正在跑的长循环，而不是只改状态等下一轮检查。
+        self._loop_tasks: Dict[str, asyncio.Task[Any]] = {}
 
     # ─── CRUD ───────────────────────────────────────────────────────
 
@@ -149,6 +158,14 @@ class GoalService:
             )
 
         loop_task = asyncio.create_task(self._execute_loop(goal_id))
+        self._loop_tasks[goal_id] = loop_task
+
+        def _on_loop_done(task: asyncio.Task[Any], gid: str = goal_id) -> None:
+            """任务结束时清理句柄；仅当仍指向同一 task 时移除。"""
+            if self._loop_tasks.get(gid) is task:
+                self._loop_tasks.pop(gid, None)
+
+        loop_task.add_done_callback(_on_loop_done)
         register_loop_task(goal_id, loop_task)
         logger.info(f"Started execution for goal: {goal_id} (single-flight claim)")
         return goal
@@ -165,6 +182,7 @@ class GoalService:
         goal.status = GoalStatus.PAUSED
         self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
+        self._cancel_loop_task(goal_id)
 
         logger.info(f"Paused execution for goal: {goal_id}")
         return goal
@@ -179,6 +197,7 @@ class GoalService:
             goal_id, "cancelled", completed_at=utc_now().isoformat(),
         )
         self.goal_repo.release_claim(goal_id)
+        self._cancel_loop_task(goal_id)
 
         logger.info(f"Cancelled execution for goal: {goal_id}")
         return self.goal_repo.get(goal_id) or goal
@@ -202,6 +221,7 @@ class GoalService:
         goal.block_reason = reason.to_dict()
         self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
+        self._cancel_loop_task(goal_id)
 
         logger.info(
             "Blocked goal %s: [%s] %s", goal_id, reason.code, reason.detail
@@ -227,6 +247,7 @@ class GoalService:
         goal.block_reason = None
         self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
+        self._cancel_loop_task(goal_id)
 
         logger.info("Disarmed goal %s", goal_id)
         return goal
@@ -260,21 +281,47 @@ class GoalService:
         """
         主执行循环（TEC L1 heartbeat + L2 终态不可逆写入）
 
-        while not terminated:
-          1. 时间窗口检查
-          2. 执行一轮
-          3. heartbeat lease 续约（每轮一次）
-          4. 检查点验证
-          5. 完成度审查
-          6. 决策：继续/停止/降级
+        - 每轮开始重新读取目标状态：pause/block/disarm/cancel 会立即终止循环。
+        - 心跳由独立 task 按 ``LOOP_HEARTBEAT_INTERVAL_SECONDS`` 续约，覆盖
+          单轮执行时间超过 lease（120s）的场景。
+        - 时间窗口外释放 claim 等待；睡醒后重新 CAS 认领，避免与其它执行者
+          重复运行。
+        - 预算耗尽时把 RUNNING 收口为 PAUSED（而非让 lease 过期被 recovery
+          回退成 PENDING）。
         """
         goal = self.goal_repo.get(goal_id)
         if not goal:
             logger.error("Goal %s not found in execute_loop", goal_id)
             return
 
+        heartbeat_task = asyncio.create_task(self._heartbeat_loop(goal_id))
+        claim_held = True
+        exited_due_to_budget = False
+
         try:
-            while await self._should_continue(goal):
+            while True:
+                fresh = self.goal_repo.get(goal_id)
+                if fresh is None:
+                    break
+                if fresh.status in (
+                    GoalStatus.PAUSED,
+                    GoalStatus.BLOCKED,
+                    GoalStatus.DISARMED,
+                    GoalStatus.COMPLETED,
+                    GoalStatus.FAILED,
+                    GoalStatus.CANCELLED,
+                ):
+                    logger.info(
+                        "Goal %s: status=%s, stopping execution loop",
+                        goal_id, fresh.status.value,
+                    )
+                    break
+                goal = fresh
+
+                if not await self._should_continue(goal):
+                    exited_due_to_budget = True
+                    break
+
                 # 1. 时间窗口检查
                 if not self.time_window_mgr.should_execute_now(goal):
                     next_time = self.time_window_mgr.get_next_execution_time(goal)
@@ -287,22 +334,35 @@ class GoalService:
                     goal.status = GoalStatus.PAUSED
                     self.goal_repo.release_claim(goal_id)
                     self.goal_repo.update(goal)
+                    claim_held = False
 
                     await asyncio.sleep(min(wait_seconds, 3600))
 
-                    goal = self.goal_repo.get(goal_id)
-                    if not goal or goal.status == GoalStatus.CANCELLED:
+                    fresh = self.goal_repo.get(goal_id)
+                    if fresh is None or fresh.status in (
+                        GoalStatus.CANCELLED,
+                        GoalStatus.BLOCKED,
+                        GoalStatus.DISARMED,
+                    ):
                         break
-
+                    claimed = self.goal_repo.try_claim(goal_id)
+                    if claimed is None:
+                        logger.info(
+                            "Goal %s: claim lost while waiting for time window; "
+                            "another executor is running this goal",
+                            goal_id,
+                        )
+                        break
+                    goal = claimed
                     goal.status = GoalStatus.RUNNING
-                    self.goal_repo.heartbeat_lease(goal_id)
                     self.goal_repo.update(goal)
+                    claim_held = True
                     continue
 
                 # 2. 执行一轮
                 round_result = await self.execute_round(goal_id)
 
-                # 3. heartbeat lease 续约（防止被 task_recovery 误回收）
+                # 3. heartbeat lease 续约（兜底；后台心跳 task 仍在运行）
                 self.goal_repo.heartbeat_lease(goal_id)
 
                 goal = self.goal_repo.get(goal_id)
@@ -334,6 +394,7 @@ class GoalService:
                         )
                     # 释放 claim（终态后不再需要）
                     self.goal_repo.release_claim(goal_id)
+                    claim_held = False
                     break
 
                 # 6. 保存进度
@@ -341,6 +402,23 @@ class GoalService:
 
                 # 7. 短暂间隔（避免过快循环）
                 await asyncio.sleep(5)
+
+            # 预算耗尽：循环正常退出但目标仍是 RUNNING —— 收口为 PAUSED，
+            # 释放 claim，等待用户上调预算后 resume。
+            if exited_due_to_budget and claim_held:
+                current = self.goal_repo.get(goal_id)
+                if current is not None and current.status is GoalStatus.RUNNING:
+                    current.status = GoalStatus.PAUSED
+                    current.last_error = current.last_error or (
+                        "达到执行预算上限，执行循环已暂停"
+                    )
+                    self.goal_repo.release_claim(goal_id)
+                    self.goal_repo.update(current)
+                    claim_held = False
+
+        except asyncio.CancelledError:
+            logger.info("Goal %s execution loop cancelled", goal_id)
+            raise
 
         except Exception as e:
             logger.error("Goal %s execution failed: %s", goal_id, e)
@@ -361,7 +439,43 @@ class GoalService:
                 # 释放 claim
                 self.goal_repo.release_claim(goal_id)
         finally:
+            heartbeat_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat_task
             unregister_loop_task(goal_id)
+
+    async def _heartbeat_loop(self, goal_id: str) -> None:
+        """执行循环期间按固定间隔续约 lease，防止长轮被 recovery 误回收。"""
+        while True:
+            await asyncio.sleep(LOOP_HEARTBEAT_INTERVAL_SECONDS)
+            try:
+                self.goal_repo.heartbeat_lease(goal_id)
+            except Exception:  # noqa: BLE001 — 心跳失败不拖垮执行循环
+                logger.debug(
+                    "Goal %s: heartbeat failed", goal_id, exc_info=True
+                )
+
+    def _cancel_loop_task(self, goal_id: str) -> None:
+        """停止在飞的执行循环（线程安全）。
+
+        pause/block/disarm/cancel 都可能从非事件循环线程（如 API 线程池）
+        调用；与 JobRegistry 同款：跨线程时用 ``call_soon_threadsafe``。
+        """
+        task = self._loop_tasks.pop(goal_id, None)
+        if task is None or task.done():
+            return
+        loop = task.get_loop()
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            task.cancel()
+            return
+        try:
+            loop.call_soon_threadsafe(task.cancel)
+        except RuntimeError:  # pragma: no cover — loop 已关闭
+            logger.debug("Goal %s: loop closed, skip task cancel", goal_id)
 
     async def _should_continue(self, goal: Goal) -> bool:
         """判断是否应该继续执行"""
@@ -572,6 +686,17 @@ class GoalService:
                 llm_review=plan.reasoning[:500] if plan.reasoning else None,
             )
 
+        except asyncio.CancelledError:
+            # 被 pause/block/disarm/cancel 主动取消：给本轮 ledger 收口后
+            # 继续向上传播（由 _execute_loop / task 取消链处理）。
+            from backend.services.goal_ledger_bridge import bridge_finish_round
+            _seconds = (utc_now() - started_at).total_seconds()
+            bridge_finish_round(
+                ledger_run_id, error="cancelled",
+                tokens_used=tokens_used, seconds_used=_seconds,
+            )
+            raise
+
         except Exception as e:
             logger.error(f"Goal {goal_id} round {round_number} failed: {e}")
             # B3: ledger fail — 记录本轮失败终态
@@ -616,6 +741,8 @@ class GoalService:
             GoalStatus.COMPLETED,
             GoalStatus.FAILED,
             GoalStatus.CANCELLED,
+            GoalStatus.BLOCKED,
+            GoalStatus.DISARMED,
         ):
             return "skipped"
 

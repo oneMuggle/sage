@@ -166,6 +166,7 @@
 | 186 | [科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) | claim 语义分级（6 类 semantic_class + 三档 support_level）+ 强制 locator + rubric 逻辑维三级扣分；passport v2 三个证据累积区（literature_corpus / experiment_provenance / claim_audit_results）；research_project ↔ research_writing 桥接（WRITING 阶段 + 护照解析 + writing-session 端点）；CLI `corpus-summary` 预览 |
 | 187 | [智能体能力优化](./187-agent-capability-optimization.md) | 事实账本（(scope,subject,predicate) 唯一 + 时序 + 矛盾标 contested + 软失效）+ 侦察缓存（TTL + topic hash）+ 工具事实提取 + PrefixGate 前缀缓存共享 + 级联策略（fail/skip/continue）+ 启动期 lane 对账 + Plan 生命周期（复杂任务强制审批 + 修订历史 + markdown）+ 研究技能路由 + Plan 模板库（4 JSON）+ SSE 跨平台进度流（after_seq 重放）+ M12 事实账本回读 + M13 run.plan.updated 计划演进 + M14 失败恢复动作 + M15 聊天子任务账本 |
 | 188 | [科研工作区 UI](./188-research-workspace-ui.md) | 9 阶段流水线全屏工作区（`/research` 路由）：PipelineStepper 阶段条 + SourcePanel 资源栏 + 9 个 stage 视图 + Zustand store（不持久化）+ 11 个 IPC route / 3 个 API client；IdeationPanel 从 RightPanel 迁入；5 处实现偏差（大纲/稿件先本地态、DOCX 禁用、PDF 走打印、资料走 projectApi）|
+| 189 | [任务系统正确性修复（Phase 0）](./189-task-system-correctness-phase0.md) | schema v30（goal trigger_mode/conditions/block_reason；off_peak next_retry_at/result_session_id）+ GOAL 主循环投递/停止语义/预算收口/长轮心跳/窗口重认领 + 定时失败退避 DateTrigger 重排与 Cron 恢复 + Off-Peak resume_session/退避/崩溃计次 + JobRegistry 超限显式失败/终态清理/`GET /jobs` + 后台 shell owner 级联 + ConditionEvaluator 异步评估 + hex 续跑钩子 |
 | 190 | [科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md) | 9 阶段状态机 SQLite 持久化 + 显式 checkpoint 确认（MANDATORY 阶段不可跳过、跳过需理由、未确认不可推进）+ confirm/skip REST/IPC 端点 + 前端 StageGateBar 门禁条（前 4 阶段补齐推进入口） |
 ---
 

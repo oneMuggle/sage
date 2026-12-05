@@ -72,9 +72,7 @@ class AutonomousGoalScheduler:
 
         if not pending_goals:
             logger.debug("No pending autonomous goals found")
-            return 0
-
-        started_count = 0
+            return started_count
 
         for goal in pending_goals:
             try:
@@ -82,8 +80,11 @@ class AutonomousGoalScheduler:
                 reason = ""
 
                 if goal.trigger_mode == TriggerMode.CONDITIONAL:
-                    # 条件模式：评估 execution_conditions
-                    if self.condition_evaluator.evaluate_all(goal.execution_conditions):
+                    # 条件模式：评估 execution_conditions（异步版 — NO_ACTIVE_TASKS
+                    # 需要 await goal_service.list_goals）
+                    if await self.condition_evaluator.evaluate_all_async(
+                        goal.execution_conditions
+                    ):
                         should_start = True
                         reason = "all conditions satisfied"
                     else:
@@ -126,13 +127,22 @@ class AutonomousGoalScheduler:
             logger.debug("Off-peak dispatch skipped: %s", exc)
             return 0
 
-    def register_to_scheduler(self, scheduler_service, cron_expr: str = "*/5 * * * *") -> None:
+    def register_to_scheduler(
+        self,
+        scheduler_service,
+        cron_expr: str = "*/5 * * * *",
+        loop: Optional[asyncio.AbstractEventLoop] = None,
+    ) -> None:
         """
         注册到 APScheduler
 
         Args:
             scheduler_service: SchedulerService 实例
             cron_expr: 检查频率，默认每 5 分钟
+            loop: 后端主事件循环。APScheduler 回调跑在它的工作线程里；
+                必须把检查协程投递回主循环执行，否则 ``start_execution``
+                用 ``create_task`` 挂在临时 loop 上，``asyncio.run`` 返回时
+                任务会被一并取消（目标卡在 RUNNING 等 lease 过期）。
         """
         async def _check_goals():
             """定期任务回调"""
@@ -141,10 +151,43 @@ class AutonomousGoalScheduler:
             except Exception as e:
                 logger.error(f"Autonomous goal scheduler check failed: {e}")
 
+        def _dispatch() -> None:
+            """APScheduler 线程入口：把协程投递到主事件循环。"""
+            if loop is not None and loop.is_running():
+                try:
+                    future = asyncio.run_coroutine_threadsafe(
+                        _check_goals(), loop
+                    )
+                except RuntimeError:
+                    logger.debug(
+                        "autonomous goal scheduler: main loop closed, skip tick"
+                    )
+                    return
+
+                def _log_exception(fut) -> None:
+                    try:
+                        exc = fut.exception()
+                    except Exception:  # noqa: BLE001 — 取消等状态不记录
+                        return
+                    if exc is not None:
+                        logger.error(
+                            "Autonomous goal scheduler check failed: %s", exc
+                        )
+
+                future.add_done_callback(_log_exception)
+                return
+            # 兜底：无主循环引用（测试 / 异常装配路径）。此路径下
+            # start_execution 的 task 会随临时 loop 关闭被取消，仅作降级。
+            logger.warning(
+                "autonomous goal scheduler: no main loop provided; "
+                "running check in a temporary event loop"
+            )
+            asyncio.run(_check_goals())
+
         # 使用 register_system_task 注册
         scheduler_service.register_system_task(
             name="autonomous_goals_checker",
-            fn=lambda: asyncio.run(_check_goals()),
+            fn=_dispatch,
             cron_expr=cron_expr,
         )
         logger.info(f"Autonomous goal scheduler registered (cron: {cron_expr})")

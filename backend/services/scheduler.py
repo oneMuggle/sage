@@ -597,6 +597,7 @@ class SchedulerService:
     def _schedule_job(self, task: ScheduledTask) -> None:
         if not task.enabled:
             return
+        now_ms = int(time.time() * 1000)
         if task.type == "once":
             run_dt = _epoch_ms_to_dt(task.schedule["at"])
             # 2026-09 修复: 后端停机跨过触发点的一次性任务 —— APScheduler
@@ -617,8 +618,23 @@ class SchedulerService:
                 self._record_run(task, error="missed: backend was down at fire time")
                 return
             trigger = DateTrigger(run_date=run_dt)
+        elif (
+            task.next_run is not None
+            and task.next_run > now_ms
+            and task.last_status == "failed"
+        ):
+            # TEC Phase 0 fix：失败退避跨重启保留。last_status=failed 且
+            # next_run 在未来，说明这是上次失败写入的退避重试时间；用
+            # DateTrigger 按该时刻登记，而不是让 CronTrigger 立刻接回正常
+            # 节奏（否则退避形同虚设）。
+            trigger = DateTrigger(run_date=_epoch_ms_to_dt(task.next_run))
         else:
             trigger = CronTrigger.from_crontab(task.schedule["cron"])
+        # APScheduler 在调度器未启动（以及部分运行态路径）下不会用
+        # replace_existing 覆盖已存在的同 id 作业，必须显式移除后再登记，
+        # 否则"退避 DateTrigger → 成功后恢复 CronTrigger"会静默失败。
+        with suppress(JobLookupError):
+            self._scheduler.remove_job(task.id)
         self._scheduler.add_job(
             self._fire_scheduled,
             trigger=trigger,
@@ -627,7 +643,53 @@ class SchedulerService:
             replace_existing=True,
             max_instances=1,
             coalesce=True,
+            # 让 MisfirePolicy 成为唯一的迟到判定者（APScheduler 默认 1s
+            # 宽限会静默丢弃迟到槽位）。
+            misfire_grace_time=None,
         )
+
+    def _schedule_retry(self, task: ScheduledTask, run_ms: int) -> None:
+        """把失败任务的 APScheduler 作业重排为指定时刻的一次性重试。
+
+        此前失败分支只写 ``next_run`` 字段，作业仍是原 CronTrigger：退避
+        时间形同虚设，且 MisfirePolicy 用该字段判定迟到会导致下一个正常
+        cron 点被误判并再次失败。这里用 DateTrigger 让 APScheduler 与
+        ``next_run`` 真正一致。
+        """
+        if not task.enabled:
+            return
+        try:
+            run_dt = _epoch_ms_to_dt(int(run_ms))
+        except (ValueError, OverflowError, OSError):
+            logger.warning(
+                "task %s: retry time %r out of range, cannot reschedule",
+                task.id, run_ms,
+            )
+            return
+        with suppress(JobLookupError):
+            self._scheduler.remove_job(task.id)
+        self._scheduler.add_job(
+            self._fire_scheduled,
+            trigger=DateTrigger(run_date=run_dt),
+            args=[task],
+            id=task.id,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=None,
+        )
+        logger.info(
+            "task %s: retry scheduled at %s", task.id, run_dt.isoformat()
+        )
+
+    def _restore_cron_if_retry(self, task: ScheduledTask) -> None:
+        """执行成功后若作业仍停在退避 DateTrigger，恢复为正常 CronTrigger。"""
+        try:
+            job = self._scheduler.get_job(task.id)
+        except Exception:  # noqa: BLE001 — 调度器未启动等场景
+            job = None
+        if job is not None and not isinstance(job.trigger, CronTrigger):
+            self._schedule_job(task)
 
     def _fire_scheduled(self, task: ScheduledTask) -> None:
         """Ignore stale queued callbacks; explicit manual attempts stay separate."""
@@ -952,7 +1014,7 @@ class SchedulerService:
                         )
                     else:
                         annotated_error = error
-                self._tasks[task.id] = replace(
+                updated = replace(
                     current,
                     enabled=enabled,
                     last_attempt=now,
@@ -964,7 +1026,11 @@ class SchedulerService:
                     last_result_message_id=message_id,
                     last_duration_ms=duration_ms,
                 )
-                if not enabled:
+                self._tasks[task.id] = updated
+                if enabled and current.type == "recurring" and next_run is not None:
+                    # TEC Phase 0 fix：退避必须真正重排作业，而不只是改字段。
+                    self._schedule_retry(updated, next_run)
+                elif not enabled:
                     with suppress(JobLookupError):
                         self._scheduler.remove_job(current.id)
             else:
@@ -990,6 +1056,9 @@ class SchedulerService:
                 if current.type == "once" or budget_reached:
                     with suppress(JobLookupError):
                         self._scheduler.remove_job(current.id)
+                elif self._tasks[task.id].enabled:
+                    # 若本次是退避重试，成功后恢复常规 cron 节奏。
+                    self._restore_cron_if_retry(self._tasks[task.id])
             self._persist(self._tasks[task.id])
 
     # ---------- persistence ----------
