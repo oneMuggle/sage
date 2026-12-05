@@ -10,6 +10,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 
 import type { ProjectMaterial } from '../../../shared/api/projectApi';
+import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 
@@ -152,6 +153,7 @@ export const LiteratureStage = memo(function LiteratureStage() {
           </ul>
         )}
       </div>
+      <StageGateBar confirmLabel="确认文献调研，进入规划阶段" />
     </StageShell>
   );
 });

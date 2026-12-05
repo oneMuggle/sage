@@ -8,6 +8,7 @@
 import { memo, useMemo, useState } from 'react';
 
 import { revisionCoachApi } from '../../../shared/api/revisionCoachApi';
+import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 
@@ -30,7 +31,6 @@ export const RevisionStage = memo(function RevisionStage() {
   const report = useResearchWorkspaceStore((s) => s.peerReviewReport);
   const session = useResearchWorkspaceStore((s) => s.revisionSession);
   const setRevisionSession = useResearchWorkspaceStore((s) => s.setRevisionSession);
-  const advanceStage = useResearchWorkspaceStore((s) => s.advanceStage);
 
   const [busy, setBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -101,13 +101,6 @@ export const RevisionStage = memo(function RevisionStage() {
           开启第 {session.current_round + 1} 轮
         </button>
       )}
-      <button
-        className="rounded bg-primary px-2 py-1 text-xs text-white disabled:opacity-50"
-        onClick={() => void advanceStage()}
-        disabled={!canFinishPipeline || busy}
-      >
-        进入终检
-      </button>
     </>
   );
 
@@ -248,6 +241,10 @@ export const RevisionStage = memo(function RevisionStage() {
           </>
         )}
       </div>
+      <StageGateBar
+        confirmLabel="确认修订完成，进入终检"
+        disabledReason={canFinishPipeline ? null : '当前轮次尚未结束'}
+      />
     </StageShell>
   );
 });

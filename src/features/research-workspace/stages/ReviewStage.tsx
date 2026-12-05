@@ -8,6 +8,7 @@
 import { memo, useEffect, useState } from 'react';
 
 import { peerReviewApi } from '../../../shared/api/peerReviewApi';
+import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import type { ReviewFinding } from '../types';
@@ -45,7 +46,6 @@ export const ReviewStage = memo(function ReviewStage() {
   const draft = useResearchWorkspaceStore((s) => s.draft);
   const report = useResearchWorkspaceStore((s) => s.peerReviewReport);
   const setPeerReviewReport = useResearchWorkspaceStore((s) => s.setPeerReviewReport);
-  const advanceStage = useResearchWorkspaceStore((s) => s.advanceStage);
   const setViewingStage = useResearchWorkspaceStore((s) => s.setViewingStage);
 
   const [running, setRunning] = useState(false);
@@ -84,24 +84,13 @@ export const ReviewStage = memo(function ReviewStage() {
   };
 
   const actions = (
-    <>
-      <button
-        className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
-        onClick={() => void runReview()}
-        disabled={!hasDraft || running}
-      >
-        {running ? '审稿中...' : report ? '重新审稿' : '运行审稿'}
-      </button>
-      <button
-        className="rounded bg-primary px-2 py-1 text-xs text-white disabled:opacity-50"
-        onClick={() => {
-          if (report && !isRejected) void advanceStage({ decision: report.decision });
-        }}
-        disabled={!report || isRejected || running}
-      >
-        按决策推进
-      </button>
-    </>
+    <button
+      className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
+      onClick={() => void runReview()}
+      disabled={!hasDraft || running}
+    >
+      {running ? '审稿中...' : report ? '重新审稿' : '运行审稿'}
+    </button>
   );
 
   return (
@@ -212,6 +201,11 @@ export const ReviewStage = memo(function ReviewStage() {
           </p>
         )}
       </div>
+      <StageGateBar
+        confirmLabel="按决策推进"
+        decision={report?.decision}
+        disabledReason={!report ? '请先运行审稿' : isRejected ? 'REJECT 决策终止流水线' : null}
+      />
     </StageShell>
   );
 });

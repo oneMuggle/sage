@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-192；本索引以目录中的实际文件为准。
+> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-193；本索引以目录中的实际文件为准。
 
 
 ## 章节目录
@@ -134,6 +134,7 @@
 | 190 | [科研流水线证据闭环](./190-research-pipeline-evidence-loop.md) | claim 语义分级（6 类 semantic_class + 三档 support_level）+ 强制 locator + rubric 逻辑维三级扣分；passport v2 三个证据累积区（literature_corpus / experiment_provenance / claim_audit_results）；research_project ↔ research_writing 桥接（WRITING 阶段 + 护照解析 + writing-session 端点）；CLI `corpus-summary` 预览 |
 | 191 | [智能体能力优化](./191-agent-capability-optimization.md) | 事实账本（(scope,subject,predicate) 唯一 + 时序 + 矛盾标 contested + 软失效）+ 侦察缓存（TTL + topic hash）+ 工具事实提取 + PrefixGate 前缀缓存共享 + 级联策略（fail/skip/continue）+ 启动期 lane 对账 + Plan 生命周期（复杂任务强制审批 + 修订历史 + markdown）+ 研究技能路由 + Plan 模板库（4 JSON）+ SSE 跨平台进度流（after_seq 重放） |
 | 192 | [科研工作区 UI](./192-research-workspace-ui.md) | 9 阶段流水线全屏工作区（`/research` 路由）：PipelineStepper 阶段条 + SourcePanel 资源栏 + 9 个 stage 视图 + Zustand store（不持久化）+ 11 个 IPC route / 3 个 API client；IdeationPanel 从 RightPanel 迁入；5 处实现偏差（大纲/稿件先本地态、DOCX 禁用、PDF 走打印、资料走 projectApi）|
+| 193 | [科研流水线状态机与 checkpoint 推进闭环](./193-research-pipeline-state-machine.md) | 9 阶段状态机 SQLite 持久化 + 显式 checkpoint 确认（MANDATORY 阶段不可跳过、跳过需理由、未确认不可推进）+ confirm/skip REST/IPC 端点 + 前端 StageGateBar 门禁条（前 4 阶段补齐推进入口） |
 ---
 
 ## 核心章节（基础架构）
@@ -162,7 +163,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-192                                               |
+| 横切关注点 | 本目录 15-193                                               |
 
 ---
 

@@ -82,6 +82,7 @@ class CheckpointRecord:
     confirmed_at: Optional[datetime]
     user_decision: Optional[str]
     revision_round: int = 0
+    note: Optional[str] = None
 
     def to_dict(self) -> dict:
         return {
@@ -93,6 +94,7 @@ class CheckpointRecord:
             "confirmed_at": self.confirmed_at.isoformat() if self.confirmed_at else None,
             "user_decision": self.user_decision,
             "revision_round": self.revision_round,
+            "note": self.note,
         }
 
 
