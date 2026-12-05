@@ -680,7 +680,8 @@ export type SubagentEventPhase =
   | 'approval_requested'
   | 'approval_resolved'
   | 'question'
-  | 'failed';
+  | 'failed'
+  | 'budget_extended';
 
 /** 后端 ``subagent_event`` 镜像事件（与 useChat 宽松 AgentEvent 同步收敛） */
 export interface SubagentLiveEvent {
