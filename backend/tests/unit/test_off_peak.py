@@ -85,6 +85,37 @@ class TestServiceCrud:
         task = service.create_task("sess-1", "标题", "prompt")
         assert service.get_task(task.task_id) is not None
 
+    def test_create_dedupes_same_title_within_session(
+        self, service: OffPeakService
+    ):
+        first = service.create_task("sess-1", "整理笔记", "旧 prompt")
+        second = service.create_task("sess-1", "整理笔记", "新 prompt")
+
+        assert second.task_id == first.task_id
+        reloaded = service.get_task(first.task_id)
+        assert reloaded is not None
+        assert reloaded.prompt == "新 prompt"
+        queued = service.list_tasks("sess-1", status=OffPeakStatus.QUEUED)
+        assert len(queued) == 1
+
+    def test_create_after_cancel_creates_new_task(
+        self, service: OffPeakService
+    ):
+        first = service.create_task("sess-1", "整理笔记", "p")
+        service.cancel_task(first.task_id)
+
+        second = service.create_task("sess-1", "整理笔记", "p2")
+
+        assert second.task_id != first.task_id
+
+    def test_list_all_tasks_crosses_sessions(self, service: OffPeakService):
+        a = service.create_task("sess-1", "a", "p")
+        b = service.create_task("sess-2", "b", "p")
+
+        ids = {t.task_id for t in service.list_all_tasks()}
+
+        assert {a.task_id, b.task_id} <= ids
+
     def test_list_tasks_filters_by_session(self, service: OffPeakService):
         a = service.create_task("sess-1", "a", "p")
         service.create_task("sess-2", "b", "p")
@@ -130,6 +161,19 @@ class TestServiceCrud:
 
 
 class TestClaimDue:
+    @pytest.mark.asyncio()
+    async def test_claim_is_fair_across_sessions(
+        self, service: OffPeakService
+    ):
+        # 全局 FIFO 会先取 sess-a 的前两条；公平轮转应各取一条。
+        service.create_task("sess-a", "a1", "p", idle_level_required=IdleLevel.NONE)
+        service.create_task("sess-a", "a2", "p", idle_level_required=IdleLevel.NONE)
+        service.create_task("sess-a", "a3", "p", idle_level_required=IdleLevel.NONE)
+        service.create_task("sess-b", "b1", "p", idle_level_required=IdleLevel.NONE)
+
+        claimed = await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP, limit=2)
+
+        assert {t.session_id for t in claimed} == {"sess-a", "sess-b"}
     @pytest.mark.asyncio()
     async def test_deep_idle_claims_deep_task(self, service: OffPeakService):
         service.create_task(
@@ -268,6 +312,22 @@ class TestRecovery:
 
 class TestEndpoints:
     """REST 端点通过 client fixture 调用（autouse 的 setup_test_db 提供 DB）。"""
+
+    @pytest.mark.asyncio()
+    async def test_list_all_endpoint_truncates_prompt(self, client, monkeypatch):
+        from backend.api import off_peak_router as router_mod
+
+        svc = OffPeakService(repo=OffPeakRepository())
+        svc.create_task("sess-1", "t1", "x" * 500)
+        svc.create_task("sess-2", "t2", "p2")
+        monkeypatch.setattr(router_mod, "get_off_peak_service", lambda: svc)
+
+        resp = await client.get("/api/v1/off-peak/all")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["count"] == 2
+        assert all(len(t["prompt"]) <= 200 for t in body["tasks"])
 
     @pytest.mark.asyncio()
     async def test_create_endpoint(self, client, monkeypatch):
