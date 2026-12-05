@@ -91,6 +91,8 @@ class OffPeakTask:
     resume_session: bool = False
     retry_count: int = 0
     max_retries: int = 3
+    #: 调度优先级（-10..10，越大越先；0 为默认）。
+    priority: int = 0
     next_retry_at: Optional[datetime] = None
     result_session_id: Optional[str] = None
 
@@ -112,6 +114,7 @@ class OffPeakTask:
             "resume_session": self.resume_session,
             "retry_count": self.retry_count,
             "max_retries": self.max_retries,
+            "priority": self.priority,
             "next_retry_at": (
                 self.next_retry_at.isoformat() if self.next_retry_at else None
             ),
@@ -143,6 +146,7 @@ class OffPeakTask:
             resume_session=data.get("resume_session", False),
             retry_count=data.get("retry_count", 0),
             max_retries=data.get("max_retries", 3),
+            priority=int(data.get("priority", 0) or 0),
             next_retry_at=(
                 datetime.fromisoformat(data["next_retry_at"])
                 if data.get("next_retry_at")
@@ -159,6 +163,7 @@ def create_off_peak_task(
     idle_level_required: IdleLevel = IdleLevel.DEEP,
     resume_session: bool = False,
     max_retries: int = 3,
+    priority: int = 0,
 ) -> OffPeakTask:
     """创建新的 Off-Peak 任务。"""
     return OffPeakTask(
@@ -171,6 +176,7 @@ def create_off_peak_task(
         created_at=utc_now(),
         resume_session=resume_session,
         max_retries=max_retries,
+        priority=int(priority),
     )
 
 

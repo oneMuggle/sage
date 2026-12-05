@@ -39,6 +39,7 @@ class CreateOffPeakPayload(BaseModel):
     idle_level_required: str = Field(default="deep")
     resume_session: bool = False
     max_retries: int = Field(default=3, ge=0, le=10)
+    priority: int = Field(default=0, ge=-10, le=10)
 
 
 class OffPeakTaskResponse(BaseModel):
@@ -57,6 +58,7 @@ class OffPeakTaskResponse(BaseModel):
     resume_session: bool
     retry_count: int
     max_retries: int
+    priority: int = 0
     next_retry_at: Optional[str] = None
     result_session_id: Optional[str] = None
 
@@ -86,6 +88,7 @@ async def create_off_peak_task(
         idle_level_required=idle_level,
         resume_session=payload.resume_session,
         max_retries=payload.max_retries,
+        priority=payload.priority,
     )
     return OffPeakTaskResponse(**task.to_dict())
 
@@ -98,6 +101,7 @@ class SubmitOffPeakPayload(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     idle_level: str = Field(default="deep")
     resume_session: bool = False
+    priority: int = Field(default=0, ge=-10, le=10)
 
 
 @router.post("/submit", status_code=status.HTTP_201_CREATED)
@@ -142,6 +146,7 @@ async def submit_off_peak_task(
         prompt=payload.prompt,
         idle_level_required=idle_level,
         resume_session=payload.resume_session,
+        priority=payload.priority,
     )
     return {
         "task_id": task.task_id,

@@ -46,6 +46,7 @@ class TestOffPeakTask:
         assert task.retry_count == 0
         assert task.max_retries == 3
         assert task.resume_session is False
+        assert task.priority == 0
 
     def test_task_id_is_unique(self):
         a = create_off_peak_task("sess-1", "a", "p")
@@ -174,6 +175,26 @@ class TestClaimDue:
         claimed = await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP, limit=2)
 
         assert {t.session_id for t in claimed} == {"sess-a", "sess-b"}
+
+    @pytest.mark.asyncio()
+    async def test_claim_prefers_higher_priority(self, service: OffPeakService):
+        service.create_task(
+            "sess-a", "low", "p", idle_level_required=IdleLevel.NONE, priority=0
+        )
+        service.create_task(
+            "sess-b", "high", "p", idle_level_required=IdleLevel.NONE, priority=5
+        )
+
+        claimed = await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP, limit=1)
+
+        assert [t.title for t in claimed] == ["high"]
+
+    def test_create_dedupe_updates_priority(self, service: OffPeakService):
+        first = service.create_task("sess-1", "t", "p", priority=0)
+        second = service.create_task("sess-1", "t", "p", priority=7)
+
+        assert second.task_id == first.task_id
+        assert service.get_task(first.task_id).priority == 7
     @pytest.mark.asyncio()
     async def test_deep_idle_claims_deep_task(self, service: OffPeakService):
         service.create_task(
@@ -328,6 +349,38 @@ class TestEndpoints:
         body = resp.json()
         assert body["count"] == 2
         assert all(len(t["prompt"]) <= 200 for t in body["tasks"])
+
+    @pytest.mark.asyncio()
+    async def test_create_endpoint_priority_bounds(self, client, monkeypatch):
+        from backend.api import off_peak_router as router_mod
+
+        svc = OffPeakService(repo=OffPeakRepository())
+        monkeypatch.setattr(router_mod, "get_off_peak_service", lambda: svc)
+
+        ok = await client.post(
+            "/api/v1/off-peak/",
+            json={
+                "session_id": "sess-1",
+                "title": "t",
+                "prompt": "p",
+                "idle_level_required": "short",
+                "priority": 3,
+            },
+        )
+        assert ok.status_code == 201
+        assert ok.json()["priority"] == 3
+
+        bad = await client.post(
+            "/api/v1/off-peak/",
+            json={
+                "session_id": "sess-1",
+                "title": "t2",
+                "prompt": "p",
+                "idle_level_required": "short",
+                "priority": 11,
+            },
+        )
+        assert bad.status_code == 422
 
     @pytest.mark.asyncio()
     async def test_create_endpoint(self, client, monkeypatch):

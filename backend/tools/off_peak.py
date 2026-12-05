@@ -115,6 +115,15 @@ class EnqueueOffPeakTool(BaseTool):
                             "默认 false —— 在新会话中独立执行。"
                         ),
                     },
+                    "priority": {
+                        "type": "integer",
+                        "minimum": -10,
+                        "maximum": 10,
+                        "description": (
+                            "调度优先级（-10..10，越大越先执行；默认 0）。"
+                            "同会话同标题任务重复提交时以最新优先级为准。"
+                        ),
+                    },
                     "session_id": {
                         "type": "string",
                         "description": (
@@ -134,6 +143,7 @@ class EnqueueOffPeakTool(BaseTool):
         idle_level: str = "deep",
         resume_session: bool = False,
         session_id: Optional[str] = None,
+        priority: int = 0,
         **kwargs: Any,
     ) -> ToolResult:
         if not isinstance(title, str) or not title.strip():
@@ -147,6 +157,14 @@ class EnqueueOffPeakTool(BaseTool):
         if idle_level not in ("short", "deep"):
             return ToolResult(
                 success=False, error="idle_level 必须是 'short' 或 'deep'。"
+            )
+        if (
+            isinstance(priority, bool)
+            or not isinstance(priority, int)
+            or not -10 <= priority <= 10
+        ):
+            return ToolResult(
+                success=False, error="priority 必须是 -10 到 10 的整数。"
             )
 
         resolved_session, session_error = _resolve_session_id(session_id)
@@ -185,6 +203,7 @@ class EnqueueOffPeakTool(BaseTool):
                 prompt=prompt.strip(),
                 idle_level_required=idle_level_enum,
                 resume_session=bool(resume_session),
+                priority=priority,
             )
         except Exception as exc:  # noqa: BLE001 — 工具边界，异常不穿透
             logger.exception("enqueue_off_peak 执行异常: %s", exc)
@@ -203,6 +222,7 @@ class EnqueueOffPeakTool(BaseTool):
                 "status": task.status.value,
                 "idle_level": idle_level,
                 "resume_session": resume_session,
+                "priority": priority,
                 "session_id": task.session_id,
                 "result_session_id": getattr(task, "result_session_id", None),
                 "next_retry_at": (
