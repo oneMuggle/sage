@@ -34,6 +34,15 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
 
   if (rows.length === 0) return null;
 
+  // D2（2026-12-05）：按 agent 聚合 —— 委派 fan-out 摘要（计数 + 最新步骤），
+  // 组内保留逐任务明细，避免多任务 agent 在紧凑面板里刷屏。
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = groups.get(row.item.agent_id) ?? [];
+    list.push(row);
+    groups.set(row.item.agent_id, list);
+  }
+
   return (
     <div
       data-testid="subagent-live-panel"
@@ -41,7 +50,8 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">
-          子代理实时执行（{rows.length} 个运行中 · 详情点右侧任务树展开）
+          子代理实时执行（{rows.length} 个运行中 · {groups.size} 个 agent ·
+          详情点右侧任务树展开）
         </span>
         <button
           type="button"
@@ -58,26 +68,62 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
         </button>
       </div>
       {!collapsed && (
-        <ul className="mt-1 space-y-0.5 max-h-32 overflow-y-auto">
-          {rows.map(({ item, live }) => (
-            <li key={item.task_id} className="flex items-center gap-2 min-w-0">
-              <span
-                data-testid="agent-dot"
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: agentColorHex(item.agent_id) }}
-                aria-hidden="true"
-              />
-              <span
-                className={clsx(
-                  'w-1.5 h-1.5 rounded-full shrink-0',
-                  getStatusLampClass(taskBoard.statuses[item.task_id]?.status ?? 'queued'),
+        <ul className="mt-1 space-y-1 max-h-32 overflow-y-auto">
+          {Array.from(groups.entries()).map(([agentId, group]) => {
+            const latest = group[group.length - 1]?.live?.liveStep ?? '';
+            const first = group[0];
+            return (
+              <li
+                key={agentId}
+                data-testid="subagent-live-agent-group"
+                className="space-y-0.5"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    data-testid="agent-dot"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: agentColorHex(agentId) }}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={clsx(
+                      'w-1.5 h-1.5 rounded-full shrink-0',
+                      getStatusLampClass(
+                        taskBoard.statuses[first!.item.task_id]?.status ?? 'queued',
+                      ),
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="text-text-muted shrink-0">{agentId}</span>
+                  {group.length > 1 && (
+                    <span
+                      data-testid="subagent-live-agent-count"
+                      className="px-1 py-0.5 rounded bg-bg-subtle text-text-secondary tabular-nums shrink-0"
+                    >
+                      ×{group.length}
+                    </span>
+                  )}
+                  <span className="text-text-secondary truncate">{latest}</span>
+                </div>
+                {group.length > 1 && (
+                  <ul className="ml-4 space-y-0.5">
+                    {group.map(({ item, live }) => (
+                      <li
+                        key={item.task_id}
+                        data-testid="subagent-live-agent-task"
+                        className="flex items-center gap-2 min-w-0"
+                      >
+                        <span className="text-text-muted shrink-0">{item.task_id}</span>
+                        <span className="text-text-secondary truncate">
+                          {live!.liveStep}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-                aria-hidden="true"
-              />
-              <span className="text-text-muted shrink-0">{item.agent_id}</span>
-              <span className="text-text-secondary truncate">{live!.liveStep}</span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

@@ -58,6 +58,18 @@ describe('orchRunClient.updatePlan', () => {
     });
     expect(result).toEqual({ ok: true, run_id: 'orch-1', plan: items });
   });
+
+  it('A1: includes expected_revision when provided', async () => {
+    const items = [{ task_id: 't1', agent_id: 'r1', goal: 'G' }];
+    mockInvoke.mockResolvedValue({ ok: true, revision: 4 });
+    await orchRunClient.updatePlan('orch-1', items as never, undefined, 3);
+    expect(mockInvoke).toHaveBeenCalledWith('orchestration_update_plan', {
+      run_id: 'orch-1',
+      plan: items,
+      reasoning: undefined,
+      expected_revision: 3,
+    });
+  });
 });
 
 describe('orchRunClient.confirmRun', () => {

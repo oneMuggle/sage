@@ -159,6 +159,147 @@ export async function* subscribeOrchEvents(
 }
 
 /**
+ * A2（2026-12-05）：SSE 订阅 —— Web/远程客户端消费 M11 端点
+ * `GET /api/v1/orchestration/runs/{run_id}/events?after_seq=`。
+ *
+ * 桌面端继续走 IPC NDJSON（`subscribeOrchEvents`），本函数仅作为非 Electron
+ * 环境的传输实现；帧格式 `id:/event:/data:` + 空行分帧。
+ */
+export async function* subscribeOrchEventsSSE(
+  options: OrchEventStreamOptions & { baseUrl?: string },
+): AsyncGenerator<RunEvent, void, unknown> {
+  const { runId, afterSeq = 0, baseUrl = '', signal, onError } = options;
+  const url = `${baseUrl}/api/v1/orchestration/runs/${encodeURIComponent(runId)}/events?after_seq=${afterSeq}`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'text/event-stream', ...getWebAuthHeaders() },
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') return;
+    const error = err instanceof Error ? err : new Error(String(err));
+    onError?.(error);
+    throw error;
+  }
+
+  if (!response.ok) {
+    const error = new Error(
+      `Failed to subscribe to orch SSE: ${response.status} ${response.statusText}`,
+    );
+    onError?.(error);
+    throw error;
+  }
+  if (!response.body) {
+    const error = new Error('Response body is null');
+    onError?.(error);
+    throw error;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        // 流结束前最后一帧可能缺尾随空行
+        if (buffer.trim()) {
+          const parsed = parseOrchSseFrame(buffer);
+          if (parsed?.error) throw new Error(parsed.error);
+          if (parsed?.event) yield parsed.event;
+        }
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      if (new TextEncoder().encode(buffer).byteLength > MAX_BUFFER_BYTES) {
+        throw new Error('Orchestration SSE buffer exceeded limit');
+      }
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const parsed = parseOrchSseFrame(frame);
+        if (parsed?.error) throw new Error(parsed.error);
+        if (parsed?.event) yield parsed.event;
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** 解析单个 SSE 帧；`event: error` 帧返回 error（由调用方抛出）。 */
+export function parseOrchSseFrame(
+  frame: string,
+): { event?: RunEvent; error?: string } | null {
+  let eventName = '';
+  const dataLines: string[] = [];
+  for (const rawLine of frame.split('\n')) {
+    const line = rawLine.replace(/\r$/, '');
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('event:')) {
+      eventName = line.slice('event:'.length).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice('data:'.length).replace(/^ /, ''));
+    }
+  }
+  if (dataLines.length === 0) return null;
+  const data = dataLines.join('\n');
+  if (eventName === 'error') {
+    try {
+      const parsed = JSON.parse(data) as { error?: unknown };
+      return { error: String(parsed.error ?? 'sse_error') };
+    } catch {
+      return { error: 'sse_error' };
+    }
+  }
+  const event = parseOrchEventLine(data);
+  return event ? { event } : null;
+}
+
+/**
+ * A2（2026-12-05）：统一事件订阅入口。
+ *
+ * - Electron：IPC NDJSON relay（既有行为，避免双通道重复消费）；
+ * - 其它环境：优先 SSE；**首个事件前**失败则回退 direct NDJSON（同 after_seq）。
+ *   已产出事件后失败直接上抛，避免重放造成重复。
+ */
+export async function* subscribeRunEvents(
+  options: OrchEventStreamOptions,
+): AsyncGenerator<RunEvent, void, unknown> {
+  if (typeof window !== 'undefined' && window.electronAPI?.listen) {
+    yield* subscribeOrchEvents(options);
+    return;
+  }
+
+  let yieldedAny = false;
+  try {
+    for await (const event of subscribeOrchEventsSSE({
+      ...options,
+      // SSE 尝试失败不先报错 —— 回退 NDJSON 由后者统一上报。
+      onError: undefined,
+    })) {
+      yieldedAny = true;
+      yield event;
+    }
+    return;
+  } catch (err) {
+    if (options.signal?.aborted) return;
+    if (yieldedAny) {
+      options.onError?.(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+  }
+  yield* subscribeOrchEventsDirect(options);
+}
+
+/**
  * Direct fetch fallback (non-Electron environments).
  * NOT for production use — bypasses auth. Use only for testing.
  */
