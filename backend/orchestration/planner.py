@@ -598,10 +598,12 @@ class Planner:
         拆解约束，其余键维持原样 JSON dump：
 
         - ``clarifications``: List[str] —— 用户澄清结论，拆解必须遵守；
-        - ``scout_facts``: str —— 只读侦察员产出的事实清单，拆解的依据。
+        - ``scout_facts``: str —— 只读侦察员产出的事实清单，拆解的依据；
+        - ``fact_context``: str —— 同会话事实账本回读（M12），已验证事实。
         """
         clarifications: List[str] = []
         scout_facts = ""
+        fact_context = ""
         session_references: List[Dict[str, Any]] = []
         rest: Dict[str, Any] = {}
         if isinstance(context, dict):
@@ -610,6 +612,8 @@ class Planner:
                     clarifications = [str(item) for item in value if str(item).strip()]
                 elif key == "scout_facts" and isinstance(value, str) and value.strip():
                     scout_facts = value.strip()
+                elif key == "fact_context" and isinstance(value, str) and value.strip():
+                    fact_context = value.strip()
                 elif key == "session_references" and isinstance(value, list):
                     session_references = value
                 else:
@@ -618,6 +622,10 @@ class Planner:
         sections: List[str] = []
         if scout_facts:
             sections.append(f"侦察发现（只读侦察员产出，拆解的事实依据）:\n{scout_facts}")
+        if fact_context:
+            sections.append(
+                f"事实账本（同一会话已验证事实，冲突项已标注）:\n{fact_context}"
+            )
         if clarifications:
             bullets = "\n".join(f"- {item}" for item in clarifications)
             sections.append(f"用户澄清结论（必须遵守，不得偏离）:\n{bullets}")

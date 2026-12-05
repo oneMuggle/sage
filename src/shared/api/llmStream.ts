@@ -32,7 +32,9 @@ export type AgentState =
   // 2026-10-31: 动态迭代预算检查点（与 types/chatAndEventTypes.ts 同步）。
   | 'iteration_checkpoint'
   // 2026-11-07: 插话消费回执（与 types/chatAndEventTypes.ts 同步）。
-  | 'steer_consumed';
+  | 'steer_consumed'
+  // 编排闭环 M13 (2026-12-04): LLM 动态调整计划后的演进事件。
+  | 'plan_updated';
 
 // 窄类型事件接口 —— useChat taskBoard 状态机的数据类型。
 // AgentState / AgentEvent（宽松字段）见 types.ts —— 双处保持一致。
@@ -76,6 +78,9 @@ export interface TaskStatusEvent {
   depth?: number;
   // RP1 (round34, 2026-09-19): 被 LLM 动态调整过计划的任务（与 types.ts 同形）。
   adjusted?: boolean;
+  // 编排闭环 M14 (2026-12-04): 失败分类与恢复动作（与 chatAndEventTypes.ts 同步）。
+  failure_class?: string;
+  recovery_actions?: { action: string; label: string }[];
 }
 
 /** 进度可视化 P0-2 (2026-08-12): 整盘概览,与 types.ts TaskProgressEvent 同形。 */
@@ -145,6 +150,18 @@ export interface AgentEvent {
   // Multi-Agent Orchestration (2026-08-11): 宽松字段（与 types.ts AgentEvent 同步）
   run_id?: string;
   plan?: TaskPlanItem[];
+  // 编排闭环 M13 (2026-12-04): 计划演进事件载荷（与 chatAndEventTypes.ts 同步）。
+  revision?: number;
+  plan_change?: {
+    action: 'add' | 'update' | 'cancel';
+    task_id: string;
+    goal?: string;
+    agent_id?: string;
+    updated_fields?: string[];
+    depends_on?: string[];
+    parent_task_id?: string | null;
+    reason?: string;
+  };
   task_id?: string;
   status?: TaskStatusValue;
   goal?: string;
