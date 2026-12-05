@@ -83,7 +83,7 @@ export function Orchestration() {
               signal: controller.signal,
             });
             for await (const event of stream) {
-              if (event.event_type.startsWith('task.')) {
+              if (event.event_type.startsWith('task.') || event.event_type === 'run.plan.updated') {
                 useLaneBoardStore.getState().applyCanonicalEvent(event);
               }
             }

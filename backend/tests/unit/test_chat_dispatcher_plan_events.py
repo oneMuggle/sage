@@ -88,3 +88,28 @@ async def test_revision_persisted_round_trip(tmp_path, monkeypatch):
     d.update_pending_task("t1", goal="G1-new")
     raw = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
     assert raw["revision"] == 1
+
+
+@pytest.mark.asyncio()
+async def test_llm_revisions_persisted_to_revision_table(tmp_path, monkeypatch):
+    """2026-12-05：运行中 LLM 修订必须写 orch_plan_revisions（此前只回写 plan_json）。"""
+    from backend.orchestration.plan_revisions import list_plan_revisions
+
+    d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
+    assert d.update_pending_task("t1", goal="G1-new")["success"] is True
+    assert (
+        d.add_task_to_plan("t2", goal="G2", agent_id="coder", depends_on=["t1"])[
+            "success"
+        ]
+        is True
+    )
+    assert d.cancel_pending_task("t2", reason="不需要了")["success"] is True
+
+    revisions = list_plan_revisions(d.run_id)
+    assert [r["revision"] for r in revisions] == [1, 2, 3]
+    assert [r["reason"] for r in revisions] == [
+        "llm_update:t1",
+        "llm_add:t2",
+        "llm_cancel:t2",
+    ]
+    assert {t["task_id"] for t in revisions[-1]["plan"]["tasks"]} == {"t1", "t2"}

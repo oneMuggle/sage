@@ -73,6 +73,10 @@ function describeLiveEvent(
       return `👀 ${evt.tool_name ?? 'tool'}${ownerSuffix(evt.tool_name)} 返回${
         typeof evt.duration_ms === 'number' ? ` · ${formatDuration(evt.duration_ms)}` : ''
       }${evt.is_error ? '（错误）' : ''}`;
+    case 'budget_extended':
+      // 2026-12-05：后端会自动延长子代理迭代预算并推该阶段；优先用后端
+      // 预拼的 live_step（含 previous→next 与次数）。
+      return evt.live_step ?? '⏫ 迭代预算已自动延长';
     case 'tool_call':
     default:
       return `🔧 ${evt.tool_name ?? 'tool'}${ownerSuffix(evt.tool_name)}${evt.args_summary ? ` ${evt.args_summary}` : ''}`;

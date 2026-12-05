@@ -29,6 +29,7 @@ class _FakeLane:
     lane_id: str
     task_id: str
     status: LaneStatus = LaneStatus.RUNNING
+    run_id: Optional[str] = None
 
 
 class _FakeRegistry:
@@ -73,6 +74,23 @@ def test_no_stalled_lanes_returns_empty():
     assert result.orphaned_lane_ids == []
     assert result.interrupted_run_ids == []
     assert registry.failed_lanes == []
+
+
+@patch("backend.orchestration.lane_recovery.OrchRunRepository")
+@patch("backend.orchestration.lane_recovery._get_run_id_by_task_id")
+def test_lane_run_id_preferred_over_task_lookup(mock_lookup, mock_run_repo_cls):
+    """v30（2026-12-05）：lane 自带 run_id 时不再经 task_id 反查（并发 run 归属不定）。"""
+    lane = _FakeLane(lane_id="lane-run-9-t1", task_id="task-1", run_id="run-9")
+    registry = _FakeRegistry(stalled=[lane])
+    fake_run_repo = _FakeRunRepo({"run-9": _FakeRun("run-9", "running")})
+    mock_run_repo_cls.return_value = fake_run_repo
+
+    result = reconcile_orphaned_lanes(registry=registry)
+
+    mock_lookup.assert_not_called()
+    assert result.orphaned_lane_ids == ["lane-run-9-t1"]
+    assert result.interrupted_run_ids == ["run-9"]
+    assert fake_run_repo.updated_statuses == [("run-9", "interrupted")]
 
 
 @patch("backend.orchestration.lane_recovery.OrchRunRepository")

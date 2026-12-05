@@ -248,7 +248,7 @@ async def test_dispatch_lane_mirrored_with_retry_count():
     assert events[-1]["status"] == "done"
     assert events[-1]["retry_count"] == 1  # fail 1 次 → 重试 1 次
 
-    lane = lane_registry.get_lane("lane-t1")
+    lane = lane_registry.get_lane("lane-orch-retry-t1")
     assert lane is not None
     assert lane.status.value == "succeeded"
     assert lane.metadata["retry_count"] == 1
@@ -308,7 +308,7 @@ async def test_dispatch_runs_review_when_all_planned_tasks_dispatched():
     assert review_lane is not None
     assert review_lane.status.value == "succeeded"
     # 子任务 lane 也 SUCCEEDED
-    assert lane_registry.get_lane("lane-t1").status.value == "succeeded"
+    assert lane_registry.get_lane("lane-orch-review-t1").status.value == "succeeded"
 
 
 @pytest.mark.asyncio()
@@ -429,7 +429,7 @@ async def test_worktree_isolation_wires_policy_and_cleans(monkeypatch, tmp_path)
     # 不再任务结束即删；lane 打上 acceptance_pending 标记。
     assert removed == []
     assert dispatcher._worktree_dirs == [tmp_path / "orch_worktrees" / "orch-wt" / "t1"]
-    lane = dispatcher.lane_registry.get_lane("lane-t1")
+    lane = dispatcher.lane_registry.get_lane("lane-orch-wt-t1")
     assert lane is not None
     assert lane.metadata["acceptance_pending"] is True
 

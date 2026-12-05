@@ -217,6 +217,9 @@ class Lane:
 
     lane_id: str
     task_id: str
+    # 2026-12-05：所属编排 run —— 并发 run 的同名任务（t1..tN）靠它隔离。
+    # 旧库行（v30 迁移前）为 None，读侧回退旧语义。
+    run_id: Optional[str] = None
     agent_id: Optional[str] = None
     status: LaneStatus = LaneStatus.CREATED
     created_at: int = field(default_factory=lambda: int(time.time() * 1000))
