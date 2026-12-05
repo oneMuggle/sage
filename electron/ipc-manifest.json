@@ -352,6 +352,19 @@
     "research_pipeline_list_artifacts": { "method": "GET", "path": "/api/v1/research-pipeline/{project_id}/artifacts" },
     "research_pipeline_record_artifact": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/artifacts" },
     "research_pipeline_skip_checkpoint": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/checkpoints/{checkpoint_id}/skip" },
+<<<<<<< HEAD
+=======
+    "research_writing_assemble": { "method": "POST", "path": "/api/v1/research-writing/sessions/{session_id}/assemble" },
+    "research_writing_confirm_outline": { "method": "POST", "path": "/api/v1/research-writing/sessions/{session_id}/outline/confirm" },
+    "research_writing_confirm_section": { "method": "POST", "path": "/api/v1/research-writing/sessions/{session_id}/sections/{section_id}/confirm" },
+    "research_writing_create_session": { "method": "POST", "path": "/api/v1/research-writing/sessions" },
+    "research_writing_generate_outline": { "method": "POST", "path": "/api/v1/research-writing/sessions/{session_id}/outline" },
+    "research_writing_generate_section": { "method": "POST", "path": "/api/v1/research-writing/sessions/{session_id}/sections/{section_id}/generate" },
+    "research_writing_get_session": { "method": "GET", "path": "/api/v1/research-writing/sessions/{session_id}" },
+    "research_writing_list_sessions": { "method": "GET", "path": "/api/v1/research-writing/sessions" },
+    "research_writing_list_templates": { "method": "GET", "path": "/api/v1/research-writing/templates" },
+    "research_writing_save_section": { "method": "PUT", "path": "/api/v1/research-writing/sessions/{session_id}/sections/{section_id}" },
+>>>>>>> origin/main
     "revision_coach_complete_round": { "method": "POST", "path": "/api/v1/revision-coach/complete-round" },
     "revision_coach_get": { "method": "GET", "path": "/api/v1/revision-coach/{session_id}" },
     "revision_coach_next_round": { "method": "POST", "path": "/api/v1/revision-coach/next-round" },

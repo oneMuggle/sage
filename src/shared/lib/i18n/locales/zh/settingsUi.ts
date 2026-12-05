@@ -15,6 +15,8 @@ export const zhSettingsUi = {
   'settings.basic.notifications_enabled_desc':
     '会话完成/失败、审批等待时弹出系统通知（最小化或隐藏到托盘后仍有效）',
   'settings.basic.notifications_background_label': '后台任务通知',
+  'settings.basic.notifications_off_peak_label': '闲时任务通知',
+  'settings.basic.notifications_off_peak_desc': '闲时任务完成/失败时提醒（与后台任务开关独立）',
   'settings.basic.notifications_background_desc': '定时任务触发、待办到期、后台任务完成时提醒',
   'settings.basic.notifications_webhook_label': '通用 Webhook',
   'settings.basic.notifications_webhook_desc':

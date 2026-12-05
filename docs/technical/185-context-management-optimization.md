@@ -1,0 +1,469 @@
+# 185 · 上下文管理优化（v1–v7 · 对标 DSH / ZCode / hermes-agent）
+
+> 2026-11-30 ~ 2026-12-04 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 / #3474 · win7 PR #3455 / #3458 / #3461 / #3476
+> v6: PR #3467 / #3468 · v7 P0: main PR #3492 · win7 分支 `feat/context-mgmt-v7-p0-win7`
+> 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）、pi（增量摘要 / 文件操作追踪）、claw-codes（健康探针 / 扁平化合并防通胀）、opencode（Context Epoch 快照）、hermes-agent（compaction 管线 benchmark）
+
+## 1. 背景
+
+Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/legacy` 与 `backend/application/services`，触发条件各异、token 估算粗糙、截断会拆散 `tool_call ↔ tool` 配对、未知模型回退 4096 浪费 128K+ 窗口。四轮优化把它们收敛成一条 5 层渐进压缩管线。
+
+### 1.1 四轮演进总览
+
+| 轮 | 主题 | 交付 |
+|---|---|---|
+| v1 | 统一编排 + 估算精度 + 安全截断 | M1–M8（#3405） |
+| v2 | 大结果可取回 + KV cache 复用 + 跨会话检索 + 溢出恢复 + per-model 策略 | Spill / Cache-reusing summarization / MicroCompact 配置化 / 跨会话检索 / 溢出恢复 / Per-model policy（#3418 + #3444 v2） |
+| v3 | 对标 DSH / ZCode 的 P0（4 项）+ P1（4 项） | #3454（P0）+ #3457/#3460（P1） |
+| v4 | 对标 DSH / ZCode 的 H1（估算自校准）+ H3（熔断）+ H4（7 节摘要）+ M3（续接定向） | 见 §7 |
+| v5 | 对标 pi/claw-codes/ZCode 的 M1（增量摘要）+ M2（防通胀）+ M3（Rapid Refill 防护）+ M4（健康验证）+ M5（文件操作追踪）+ 800 行棘轮拆分 | 见 §12 |
+
+## 2. 5 层压缩管线
+
+`backend/chat/context_pipeline.py` 的 `ContextPipeline`：
+
+| 层 | 名称 | LLM 调用 | 实现位置 |
+|---|---|---|---|
+| 0 | `inject_budget` | 无 | `backend/chat/context_budget.py` |
+| 1 | `microcompact` | 无 | `backend/core/legacy/context_microcompact.py` |
+| 1.5 | `first_aid` | 无 | `backend/core/legacy/context_first_aid.py` |
+| 2 | `sliding_window` | 无 | `context_pipeline.py` 内联 |
+| 3 | `llm_compact` | 有 | `backend/chat/compaction.py` |
+
+每层结束后重算 pressure，低于 `threshold_ratio` 即停。Layer 1 / 1.5 保留在 `core/legacy`（v1 原计划「逻辑迁移后删除」未完全落地），`ContextPipeline` 通过**函数内 import** 委托调用——见 `context_pipeline.py:255` 与 `:266`。
+
+### 2.1 每层职责
+
+- **inject_budget**：按优先级截断 system prompt 内各注入块（记忆 / 项目上下文 / 环境快照）。零 LLM 调用。
+- **microcompact**：清除白名单工具（`read_file` / `view` / `run_shell` 等）的旧结果到哨兵串 `[旧工具结果已清除]`。零 LLM 调用。
+- **first_aid**：overflow（400/413）时的就地机械压缩。零 LLM 调用。
+- **sliding_window**：保留最近 N 条，超长截断内容到 800 字符。零 LLM 调用。
+- **llm_compact**：LLM 摘要，失败降级到 sliding_window（见 §3.8）。
+
+## 3. v1：统一编排与精度（M1–M8）
+
+### 3.1 M1 · `ContextPipeline` 统一编排
+
+替代此前分散在各服务层的压缩调用，统一入口 `prepare(messages, ...)` / `prepare_async(messages, llm_client=...)`。
+
+核心参数：`context_window` / `threshold_ratio=0.8` / `retain_ratio=0.16`。
+
+### 3.2 M2 · Tool-Pairing 安全截断
+
+`backend/chat/tool_pairing.py`：
+
+- `PairingBalance` —— 跟踪 `tool_calls` 未配对数量（`pending`）。
+- `find_balanced_cut(messages, min_keep_from) -> int` —— 从保留边界向前找到 `pending == 0` 的切割点。
+
+接入点：`truncate_history` 截断后 / `sliding_window` 保留窗口起点 / `llm_compact` 保留消息起点。**附带修复**：`db_rows_to_history` 不再跳过带 `tool_calls` 的 assistant 行。
+
+### 3.3 M3 · Token 估算精度
+
+`backend/chat/token_estimator.py`：
+
+- `estimate_tokens(text, *, precise=False)` —— 默认用校准启发式（中文 0.7 tok/字、英文 3.5 字符/tok，误差 ±10%）；`precise=True` 用 tiktoken `cl100k_base`（±2%）。
+- `estimate_messages_tokens(messages, precise, include_reasoning)` —— 全系统唯一消息级估算入口。
+- **tiktoken 可选**：不在 `requirements.txt` 中；未安装时 graceful fallback 到启发式，不抛错。
+
+### 3.4 M4 · Shadow Price Protocol
+
+`backend/chat/surface_tracker.py`：
+
+- `ShadowClaim` —— 记录一次压缩产生的 token 声称。
+- `SurfaceTracker` —— O(1) 表面 token 增量跟踪：压缩时 claim，替换时消费，差值即 net delta。
+
+**实现状态**：已实现但**尚未接线到 run_loop**（作为 P2 技术债保留；见 §8）。
+
+### 3.5 M5 · 动态记忆预算
+
+`backend/chat/memory_budget.py`：
+
+- `compute_memory_budget(context_window, system_prompt_tokens, history_tokens) -> int` —— 剩余空间的 60% × 40%（给输出留空间），下限 500 tokens。
+- `allocate_memory_items(budget_tokens, candidates)` —— 按 importance 排序填充直到超预算。
+
+### 3.6 M6 · KV Cache 复用压缩调用
+
+`backend/chat/compaction.py`：摘要 prompt 先重放对话前缀再追加压缩指令，使 provider 复用已编码的 KV，避免重编码整个对话。长对话压缩调用延迟降低 30–50%。
+
+### 3.7 M7 · 未知模型窗口探测
+
+`backend/model_catalog/context.py`：维护一张未知模型窗口映射表（定期从 provider 文档更新），替代硬编码 4096。128K+ 模型不再被浪费。
+
+### 3.8 M8 · 压缩失败降级
+
+`backend/chat/compaction.py`：
+
+- `compact_with_fallback(messages, llm_client, retain_count)` —— 先尝试 LLM 摘要，失败时降级到 `mechanical_compact`（零 LLM 调用，直接丢弃最旧消息）。
+- `mechanical_compact(messages, retain_count)` —— 保留最近 `retain_count` 条，最旧消息替换为 `[上下文已机械截断，前序对话已省略]`。
+
+## 4. v2：可取回 / 跨会话 / 溢出恢复（#3418 + #3444）
+
+### 4.1 Spill 系统（大结果溢出）
+
+`backend/chat/spill.py`：
+
+- 触发条件：工具结果 `> max_inline_chars`（默认 8000 字符）。
+- 完整内容写入 `~/.sage/spills/`（会话作用域），模型侧只看到 head + tail 预览 + `spill://<id>` 定位符。
+- `backend/tools/read_spill_tool.py` 提供 `read_spill(locator, offset, limit)` 工具供模型按需取回，分页读取。
+- 跳过条件：`read_file` / `read_spill` 工具结果不触发（避免 read-spill-read 循环）。
+
+### 4.2 Cache-Reusing Summarization
+
+`backend/chat/compaction.py`：
+
+- `_COMPACTION_SYSTEM_PREFIX` 作为稳定前缀，每条消息截断到 800 字符后重放，再追加 `COMPACTION_INSTRUCTION_ZH`。
+- `branch_summarizer.py` 同理改造。
+
+### 4.3 MicroCompact 配置化
+
+`backend/chat/prune_config.py`：
+
+- `PruneConfig`（`head_ratio` / `tail_ratio` / `head_chars` / `tail_chars` / `head` / `tail` / `unit` / `error_aware`）。
+- 默认配置：`read_file` / `view` 按行（1/3 + 1/6）、`run_shell` / `run_python` 按字符（head 3000 / tail 1500，错误感知）、`list_directory` 等按条目（head 50 / tail 20）。
+- `_default` 配置与原 MicroCompact 行为一致，向后兼容。
+
+`backend/application/services/context_compactor.py` 委托 `prune_tool_result` 调用。
+
+### 4.4 Write-Behind Event Persistence（部分落地）
+
+`backend/data/session_event_repo.py`：
+
+- 新增 `flush_pending_events` / `get_pending_event_count` 基础设施。
+- `append_with_cursor` 仍**保持立即 INSERT**——v2 计划「工具结果事件走 buffer」的批量路径未启用（等待 SE2 评估后决定是否开启）。
+
+### 4.5 跨会话记忆检索（v2 轮）
+
+- `backend/memory/summary.py` —— 新增 `search_summaries(db, query, project_key=None, limit=5)` 对 `session_summaries.content` 做 LIKE 搜索。
+- `backend/tools/session_search_tool.py` —— 新增 `include_summaries: bool = True` 入参，启用时结果前插入摘要级匹配。
+- `backend/tools/session_read_tool.py` —— 新增 `session_read` 工具，分页读取指定会话的消息原文。
+
+### 4.6 溢出恢复
+
+`backend/chat/overflow_recovery.py`：
+
+- 触发：`LLMError.type == CONTEXT_OVERFLOW`。
+- 策略：`compact_for_overflow(messages)` 激进剪枝（工具结果 head 256 + tail 128 chars，从最旧消息开始逐条 shadow，直到压力降至 0.6 × window；保留最近 10% 原文，比正常压缩的 16% 更少）→ 重试原请求 → 仍失败则降级到 `mechanical_compact()` 再试一次 → 最终失败返回用户可读错误。
+- 集成点：`backend/api/routes/chat.py` 外层捕获 `CONTEXT_OVERFLOW`。
+
+### 4.7 Per-model 压缩策略
+
+`backend/model_catalog/context.py` 新增 `MODEL_COMPACT_POLICIES` 表：
+
+| 模型 | `threshold_ratio` | `retain_ratio` |
+|---|---|---|
+| `gpt-4o-mini`（小窗口） | 0.75 | 0.12 |
+| `claude-sonnet-4-*` / `gpt-4o` | 0.82 | 0.18 |
+| `_default` | 0.80 | 0.16 |
+
+`ContextPipeline.__init__` 接受 `policy: Optional[CompactPolicy]` 覆盖默认。`chat_service.py` 在创建 pipeline 时查表传入；env / 用户设置仍最高优先。
+
+## 5. v3 · P0（#3454）—— 对标 DSH / ZCode
+
+### 5.1 P0-1 · Token 估算计入 reasoning blocks
+
+`backend/chat/token_estimator.py`：
+
+- 新增 `_extract_reasoning(msg) -> str`：Claude `msg.content` 中 `type ∈ {thinking, reasoning}` 块 + OpenAI `msg.reasoning` 字段。
+- `estimate_messages_tokens(messages, include_reasoning=True)` —— reasoning 块独立估算，与 content 分离。
+
+### 5.2 P0-2 · Provider usage 驱动压缩决策
+
+`backend/chat/context_pipeline.py`：
+
+- `_resolve_token_count(estimated, provider_usage) -> (token_count, source)` —— 偏差 > 15% 时采用 provider 值（`prompt_tokens`），否则保持估算。
+- `prepare` / `prepare_async` 接受 `provider_usage: Optional[Dict[str, Any]]`。
+- `backend/chat/token_meter.py` 对应接受 provider override。
+
+### 5.3 P0-3 · MicroCompact 时间触发
+
+`backend/core/legacy/context_microcompact.py`：
+
+- `MICROCOMPACT_IDLE_THRESHOLD_MINUTES = 60`。
+- `_resolve_trigger(*, pressure, last_completed_at_ms, now_ms) -> Optional[str]` —— 时间触发优先于 token pressure。
+- `micro_compact(messages, *, last_completed_at_ms=None, now_ms=None, ...)` 新参数。
+
+### 5.4 P0-4 · MicroCompact 媒体保护
+
+`backend/core/legacy/context_microcompact.py`：
+
+- `_has_media_content(content) -> bool` —— 检测 `image` / `video` / `file` 媒体块。
+- `_clearable_indexes` 中过滤受保护内容，避免清除。
+
+## 6. v3 · P1（#3457/#3460）—— 对照 ZCode
+
+### 6.1 P1-1 · 错误结果保护
+
+`backend/core/legacy/context_microcompact.py`：
+
+- `_is_error_result(msg) -> bool` —— 检测 `msg.is_error` 字段与 content 前缀（`Error:` / `错误:`）。
+- `micro_compact(messages, *, clear_error_results=False)` 默认保留错误结果。
+
+### 6.2 P1-2 · 组语义（per assistant `tool_calls` block）
+
+`backend/core/legacy/context_microcompact.py`：
+
+- `KEEP_RECENT_TOOL_GROUPS = 5` —— 保留最近 5 **组**工具结果（替代「5 条」）。
+- `_tool_result_groups(messages) -> List[List[int]]` —— 按 assistant `tool_calls` 块分组。
+- 同一 `assistant` 发出的多个并行工具调用算一组，整组同生共死；孤立 `tool` 消息退化为单条一组。
+- 测试：`test_parallel_tool_results_in_one_block_are_protected_together` 等 4 用例。
+
+### 6.3 P1-3 · 摘要 < 被替换验证
+
+`backend/chat/compaction.py`：
+
+- `_validate_summary_smaller(summary_text, shadowed_messages)` —— 摘要 token 数必须**严格小于**被替换消息；否则抛 `CompactionError`，走 M8 降级，不阻塞对话。
+- 接入：`compact_messages` 与 `compact_messages_with_prefix` 在 LLM 返回摘要后立刻校验。
+- 动机：旧实现摘要反而更大时仍返回 `removed_count=0`，调用方无条件持久化导致消息重复。
+
+### 6.4 P1-4 · Cache 断点显式标记
+
+`backend/adapters/out/llm/anthropic_provider.py`：
+
+- `_build_system_prompt(system_parts, *, enable_cache=True) -> Union[str, List[Dict]]` —— 第 1 段（稳定前缀）挂 `cache_control: {"type": "ephemeral"}`，易变段（附件 / 记忆 / 环境快照）不挂。
+- `_supports_prompt_cache(model) -> bool` —— Claude 2 / Claude 3 旧模型（`claude-2` / `claude-3-opus` / `claude-3-sonnet` / `claude-3-haiku`）不支持缓存；品牌化别名 `claude-sonnet-4-*` / `claude-3-5-*` 不命中，缓存保持开启。
+- `_build_body` 重写：收集**全部** system 消息（旧实现只保留最后一条，会把基础系统提示词整段丢掉 —— latent bug，本次顺带修复）。
+- 设置项 `cache_system_prompt` 可显式覆盖模型判定（`True` / `False` / `None` 自动）。
+
+## 7. v4 · H1 / H3 / H4 / M3 —— 对标 DSH / ZCode
+
+### 7.1 H1 · TokenMeter 锚定校准（`RunningEstimator`）
+
+`backend/chat/token_meter.py`：
+
+- `RunningEstimator(alpha=0.2)` —— 跨请求 EMA 校准器。每次 provider 返回实际 `prompt_tokens` 时更新偏差比：
+  `ratio = provider_tokens / estimated`；`_correction_ratio = 0.8 * _ratio + 0.2 * ratio`。
+- `corrected_estimate(raw)` —— 返回乘以校准比后的估算值。
+- 锚定护栏：`estimated <= 0` / `provider_tokens <= 0` 忽略；偏差比超出 `[0.5, 2.0]` 视为异常值忽略（防止 provider 侧抖动把校准带飞）。
+- `session_estimator` —— 模块级单例。
+
+`backend/chat/context_pipeline.py` 的 `prepare()`：拿到 `provider_usage["prompt_tokens"]` 后先 `session_estimator.anchor(estimated, provider_tokens)`，再用 `corrected_estimate()` 修正初始估算，再交给 `_resolve_token_count()` 做 provider/估算二选一。
+
+与 §5.2 的关系：`_resolve_token_count` 是**单次**偏差判断（偏差 > 15% 用 provider 值），`RunningEstimator` 是**跨请求**持续校准（EMA 平滑），两者互补。
+
+### 7.2 H3 · 压缩熔断器（`CompactionCircuitBreaker`）
+
+`backend/chat/compaction.py`：
+
+- `CompactionCircuitBreaker` —— `MAX_FAILURES = 3`，`record_failure()` / `record_success()` / `is_open()` / `reset()`。
+- `circuit_breaker` —— 模块级单例（per-process）。
+- 接入 `compact_messages` 与 `compact_messages_with_prefix`：入口处 `is_open()` 为真则抛 `CompactionError("circuit_breaker_open: ...")`，**不发起 LLM 调用**；LLM 异常 / 空摘要 / P1-3 校验失败均记一次失败；成功则清零。
+- 动机：provider 故障时压缩会反复重试并每次都消耗 LLM 预算，熔断后由调用方降级到 §3.8 的 `mechanical_compact`。
+
+### 7.3 H4 · 7 节结构化摘要
+
+摘要 prompt 从 4 节扩到 7 节（`_COMPACTION_SYSTEM_PREFIX` 与 `COMPACTION_INSTRUCTION_ZH` 同步更新）：
+
+| 小节 | 内容 |
+|---|---|
+| `## 目标` | 用户想达成的总体目标 |
+| `## 决策` | 已确定的方案与取舍 |
+| `## 涉及文件与代码` | 修改/创建的文件路径、关键函数名、重要代码片段（**新增**） |
+| `## 错误与修复` | 遇到的问题及已采用的解决方案（**新增**，避免重复踩坑） |
+| `## 关键事实` | 后续必须记住的数据、路径、名称、约束 |
+| `## 待办事项` | 尚未完成、需继续跟进的事项 |
+| `## 当前状态与下一步` | 当前进度、下一步具体操作（**新增**） |
+
+字数上限 400 → 600（7 节需要更多空间）。§6.3 的 P1-3 校验（摘要必须小于被替换内容）保持不变——7 节摘要若反而更大照样拒绝。
+
+### 7.4 M3 · 压缩后续接定向提示
+
+`continuation_message(digest)` 从单行前缀改为三段式：
+
+```
+[上下文已压缩] 此前对话摘要如下。请基于摘要继续工作，不要重复已完成的任务。
+
+{digest}
+
+当前任务请参见上方摘要的「当前状态与下一步」节。
+```
+
+前缀显式禁止"重复已完成的任务"，末尾指向 §7.3 的「当前状态与下一步」节——压缩后 LLM 的两个典型失败模式是重复劳动与不知从何继续。
+
+## 8. 已知技术债（P2 接线）
+
+| 项 | 实现状态 | 接线状态 |
+|---|---|---|
+| `SurfaceTracker` | 已实现 | 未接入 `run_loop`（v1 留） |
+| `SpillStore` | 已实现 | 未接入 `cap_result_for_context`（v2 留） |
+| `ContextCompactor` | 已实现 | 未接入 `run_loop`（六边形架构方向冲突） |
+| Memory budget 传参 | 已实现 | `legacy_routes.py` 未传参，回退硬编码 |
+
+上述项作为独立 PR 推进，不在本期范围。
+
+## 9. 测试
+
+| 套件 | 用例数 | 文件 |
+|---|---|---|
+| `test_context_microcompact` | 27 | `backend/tests/unit/test_context_microcompact.py` |
+| `test_anthropic_provider_cache` | 24 | `backend/tests/unit/test_anthropic_provider_cache.py` |
+| `test_compaction_p1_validation` | 8 | `backend/tests/unit/chat/test_compaction_p1_validation.py` |
+| `test_compaction_m6` | 6 | `backend/tests/unit/chat/test_compaction_m6.py` |
+| `test_compaction_v4`（H3/H4/M3） | 37 | `backend/tests/unit/chat/test_compaction_v4.py` |
+| `test_compaction_v5`（M1–M6） | 37 | `backend/tests/unit/chat/test_compaction_v5.py` |
+| `test_token_meter_v4`（H1） | 17 | `backend/tests/unit/chat/test_token_meter_v4.py` |
+| context pipeline 整体 | ~370 | 含 `test_context_pipeline.py` / `test_compaction_segment.py` / provider 测试等 |
+
+所有 P1 套件在 py38 环境下本地验证通过（59/59）；win7 strict py38 兼容检查器 0 violations。
+
+v4 轮新增套件（`test_compaction_v4` + `test_token_meter_v4` = 54 例）在 `sage-backend` 环境本地全绿；`backend/tests/unit/chat/` 整目录 282 例全绿。
+
+模块级单例（熔断器 / 估算校准器）跨用例会积累状态，因此在 `backend/tests/conftest.py` 加了 autouse fixture `_reset_compaction_singletons`，每个用例前后各重置一次。
+
+## 10. 关键文件
+
+| 文件 | 用途 |
+|---|---|
+| `backend/chat/context_pipeline.py` | 5 层管线编排 |
+| `backend/chat/compaction.py` | LLM 摘要 + KV cache 复用 + 失败降级 + P1-3 摘要验证 + 熔断器 + 7 节摘要 + v5 M1/M2 增量摘要 |
+| `backend/chat/compaction_support.py` | M4 `HealthProbe` + M5 `FileOperations` + 消息字段读取辅助 |
+| `backend/chat/compaction_guard.py` | M3 Rapid Refill 防护（`CompactionGuard` + 冷却期/循环计数） |
+| `backend/chat/compaction_events.py` | 压缩事件记录（`CompactionEvent` / `CompactionEventKind`） |
+| `backend/chat/prepared_compaction.py` | 压缩预计算（`PreparedCompaction` / `PreparedSummary`） |
+| `backend/chat/tail_demotion.py` | Layer 1.6 尾部工具结果降级（`demote_stale_tail_tools`） |
+| `backend/chat/native_compaction.py` | 原生 provider 压缩衔接 |
+| `backend/chat/tool_result_cap.py` | P0-2 工具结果截断 + Spill 联动（`cap_tool_result_for_context`） |
+| `backend/chat/token_estimator.py` | 统一 token 估算（reasoning 块 / tiktoken 可选） |
+| `backend/chat/token_meter.py` | TokenMeter 锚定校准（`RunningEstimator` EMA） |
+| `backend/chat/tool_pairing.py` | tool_call ↔ tool 配对安全截断 |
+| `backend/chat/surface_tracker.py` | O(1) surface token 增量跟踪 |
+| `backend/chat/memory_budget.py` | 动态记忆预算 |
+| `backend/chat/spill.py` | Spill 系统（大结果溢出 + 按需取回） |
+| `backend/chat/prune_config.py` | MicroCompact 配置化（工具类型 → PruneConfig） |
+| `backend/chat/overflow_recovery.py` | 溢出恢复（激进剪枝 + 重试） |
+| `backend/core/legacy/context_microcompact.py` | Layer 1：旧工具结果微压缩（含组语义 / 媒体保护 / 错误保护 / 时间触发） |
+| `backend/core/legacy/context_first_aid.py` | Layer 1.5：overflow 就地机械压缩 |
+| `backend/adapters/out/llm/anthropic_provider.py` | Anthropic cache_control 断点 |
+| `backend/tools/read_spill_tool.py` | `read_spill` 工具 |
+| `backend/tools/session_read_tool.py` | `session_read` 工具 |
+| `backend/tools/session_search_tool.py` | `session_search` 工具（含 `include_summaries`） |
+| `backend/memory/summary.py` | 跨会话摘要级检索 |
+| `backend/model_catalog/context.py` | Per-model compact policy + 未知模型窗口映射 |
+
+## 11. 与项目级规则的关系
+
+- **双分支策略**：v3 两个 PR 已双分支合并（main #3454/#3457/#3460、win7 #3455/#3458/#3461）。v4 轮同样双分支交付（cherry-pick 同步到 `release/win7`）。v5 轮双分支交付（main PR #3474、win7 PR #3476）。
+- **Python 3.8 兼容**：`anthropic_provider.py` 全程用 `typing.List/Dict/Union`（无 PEP 604 `X | Y`）；所有改动模块已声明 `from __future__ import annotations`。
+- **tiktoken 可选**：不在 `requirements.txt`，未安装时 graceful fallback 到启发式。双分支一致（win7 不引入新依赖）。
+- **模块级单例**：v4 的熔断器与估算校准器都是 per-process 单例，跨用例会串味 —— 测试层用 `backend/tests/conftest.py` 的 autouse fixture 兜底重置。
+
+## 12. v5 · 增量摘要 / 防通胀 / 防循环 / 健康验证 / 文件操作追踪（#3474 / #3476）
+
+v5 轮对标 pi、opencode、claw-codes、ZCode 四个参考实现，补齐 v1–v4 未覆盖的五项差距：摘要无增量更新、无防循环机制、摘要通胀、文件操作上下文丢失、压缩后无健康验证。目标降低 40–60% 摘要 token 成本。
+
+### 12.1 M1 · 增量摘要更新
+
+压缩不再每次全量重述，而是把上一轮摘要作为 `<previous-summary>` 传入 `build_compaction_prompt(messages, previous_summary=...)`，由 LLM 增量更新。
+
+- `compact_messages` / `compact_messages_with_prefix` 新增 `previous_summary: Optional[str]` 参数
+- prefix 变体使用 `COMPACTION_INSTRUCTION_INCREMENTAL_ZH`，保持 KV cache 前缀不变
+- 旧摘要仅作 fallback，provider 不兼容时退回全量重述
+
+### 12.2 M2 · 扁平化摘要合并防通胀
+
+多次压缩若直接嵌套旧摘要，会出现"摘要的摘要"递归膨胀。
+
+- `extract_previous_summary(messages)` 检测并提取已有的 `[上下文已压缩]` 摘要
+- 命中时 highlights 直接平铺，不嵌套
+- `removed_count` 语义保持不变（DB 落盘层依赖它做前缀定位）
+
+### 12.3 M3 · Rapid Refill 防护
+
+压缩后模型快速消耗 token 会触发"压缩 → 生成 → 再压缩"死循环。
+
+- `CompactionGuard`（`backend/chat/compaction_guard.py`）记录压缩时间戳与次数
+- 冷却期 30 秒内不再触发 LLM 摘要层；前面的 microcompact / first_aid / sliding_window 照跑
+- 滑动窗口 300 秒内连续压缩超过 3 次 → `is_looping()` 返回真，记录 warning 并建议开新 session
+- 接线点：`backend/chat/context_pipeline.py`、`backend/core/legacy/agent.py`、`backend/api/chat_session_lifecycle.py`
+
+### 12.4 M4 · 压缩后健康验证
+
+- `HealthProbe`（`healthy: bool` / `reason: str`）由 `post_compaction_validate(messages)` 产出
+- 检查项：消息列表非空、首条为 system/assistant、tool_call 与 tool 消息配对完整
+- 不健康时 `compact_messages*` 抛 `CompactionError`，绝不返回半成品
+- 切割点改走 `find_balanced_cut`（tool 配对平衡），健康验证作为兜底
+
+### 12.5 M5 · 文件操作元数据追踪
+
+- `extract_file_operations(messages) -> FileOperations` 从 tool_calls 提取 `read_file` / `write_file` / `edit_file` 的路径参数；`apply_patch` 走 `patches[].file_path`
+- `format_file_operations` 渲染 `<read-files>` / `<modified-files>` 块附加到摘要末尾
+- `strip_file_operations` 在提取旧摘要时剥离该块，避免嵌套
+
+### 12.6 拆分重构：compaction.py 瘦身
+
+M1–M6 合入后 `compaction.py` 超过 800 行架构棘轮上限，拆出两个支撑模块：
+
+| 模块 | 行数 | 职责 |
+|---|---|---|
+| `backend/chat/compaction_support.py` | 327 | 消息字段读取 + M4 `HealthProbe` + M5 `FileOperations` |
+| `backend/chat/compaction_guard.py` | 118 | M3 `CompactionGuard` + 3 常量 |
+| `backend/chat/compaction.py` | 737 | 主模块（瘦身前 1141） |
+
+3 处调用方（`agent.py` / `chat_session_lifecycle.py` / `context_pipeline.py`）与测试文件已重定向到新模块。架构棘轮 baseline 两分支独立实值（main: `agent.py` 4455、win7: 4455）。
+
+---
+
+## 13 · v7 P0 · 结构性缺口修复（2026-12-04）
+
+> 对标 hermes-agent / deepseek-harness / ZCode / pi / opencode / openclaw / claw-code / minimax-code 调研后的 P0 批次。
+> worktree: `feat/context-mgmt-v7-p0`，基线 main `692c25965`（win7 侧基线 `92486093d`）。
+
+### 13.1 P0-3 · Token 估算补全（媒体块 + 工具 schema）
+
+- `token_estimator.py` 新增 `MEDIA_PART_TOKENS = 1000`；`estimate_messages_tokens` 对含 `image` / `image_url` / `input_image` / `video` 类型块的消息自动加算
+- 新增 `estimate_tools_tokens(tools)`：按 OpenAI function-calling schema 估算工具定义开销（name + description + parameters JSON 结构）
+- `context_first_aid.py` 的 `run_ctx_budget_tokens` 增加 `overhead_tokens` 参数，调用方传入工具 schema 估算值
+- 扣除契约：返回 0 仅表示显式关闭（env=0）；schema 开销 ≥ 预算时 floor 到 1（保持"始终超限→始终压缩"，避免工具多的 agent 静默失去预防性压缩）
+
+### 13.2 P0-1 · 摘要输入上界（分层采样）
+
+- `compaction.py` 新增 `DEFAULT_MAX_SUMMARY_TRANSCRIPT_CHARS = 160_000`（~45k tokens CJK 混合）
+- `sample_messages_for_summary(messages, max_chars)` 三层采样：近 50% / 早 10% / 中 25%，空位插入 `[... 已省略 N 条历史消息 ...]` 标记
+- `build_compaction_prompt` 接受 `max_transcript_chars` 参数，`compact_messages` 内部传入上界
+- 环境变量 `SAGE_MAX_SUMMARY_TRANSCRIPT_CHARS` 可覆盖默认值
+
+### 13.3 P0-2 · 工具结果截断 + Spill 联动
+
+- 新建 `backend/chat/tool_result_cap.py`：纯函数 `cap_tool_result_for_context(content, max_chars, tool_name, spill_store, session_id)`
+- 默认上限 `DEFAULT_TOOL_RESULT_CAP_CHARS = 50_000`，head 70% / tail 30% 分割
+- Spill 联动：截断时将完整内容写入 `SpillStore`（若可用），返回预览 + 引用标记
+- `SKIP_SPILL_TOOLS = frozenset({"read_spill"})` 防止递归
+- `agent.py` 委托截断逻辑到新模块，闭包改为调用函数并扣减 `remaining_budget`
+- `tail_demotion.py` 的 `DEFAULT_RECOVERY_HINT` 更新为指向 `read_spill` / `session_search`
+
+### 13.4 P0-4a · Provider usage 后验 + 溢出特征串扩充
+
+- `overflow_recovery.py` 新增 `usage_prompt_tokens(usage)`：从 provider usage 字典提取实际输入 token 数
+  - OpenAI 系：`prompt_tokens`
+  - Anthropic：`input_tokens + cache_read_input_tokens`
+  - DeepSeek：`prompt_tokens`（已含 `prompt_cache_hit_tokens`）
+- `llm_client.py` 的 `_CONTEXT_OVERFLOW_MARKERS` 扩充 7 条：`request too large` / `request_too_large` / `payload too large` / `payload_too_large` / `request entity too large` / `input is too large` / `content too large`
+
+### 13.5 P0-5 · 溢出恢复扩展（媒体剥离）
+
+- `overflow_recovery.py` 新增 `strip_media_for_retry(messages)`：移除消息列表中的 `image` / `image_url` / `input_image` / `video` 块
+- 用于溢出恢复重试前降低请求体积（单张图片 ~1000 token）
+
+### 13.6 P0-5 · v6 模块测试补齐
+
+| 测试文件 | 测试数 | 覆盖模块 |
+|---|---|---|
+| `test_prepared_compaction.py` | 6 | `message_identity` / `PreparedSummary` / `PreparedCompaction` 初始态 / 常量 |
+| `test_tail_demotion.py` | 10 | `_count_rounds_from_tail` / `_extract_tool_name` / `DemotionConfig` / `demote_stale_tail_tools` |
+| `test_compaction_events.py` | 5 | `CompactionEventKind` / `CompactionTrigger` / `CompactionOutcome` / `CompactionEvent` / `_empty_stats` |
+
+v7 新增套件（P0-1 ~ P0-5 自身用例）：
+
+| 测试文件 | 测试数 | 覆盖模块 |
+|---|---|---|
+| `test_compaction_summary_budget.py` | 7 | `sample_messages_for_summary` 三层采样 / `build_compaction_prompt` 上界 |
+| `test_token_estimation_v7.py` | 8 | `MEDIA_PART_TOKENS` / `estimate_tools_tokens` / `run_ctx_budget_tokens(overhead_tokens)` 扣除与 floor（0 仅表显式关闭） |
+| `test_tool_result_cap.py` | 7 | `cap_tool_result_for_context` head/tail 分割 / Spill 联动 / `SKIP_SPILL_TOOLS` |
+| `test_overflow_recovery_v3.py` | 9 | `usage_prompt_tokens`（OpenAI / Anthropic / DeepSeek） / `strip_media_for_retry` |
+
+### 13.7 架构棘轮更新
+
+| 文件 | 旧 baseline | 新 baseline | 增量 |
+|---|---|---|---|
+| `backend/core/legacy/agent.py` | 4456 | 4490 | +34 |
+| `backend/core/legacy/llm_client.py` | 1809 | 1817 | +8 |
+| `backend/chat/compaction.py` | — | 934 | 新增条目（超 800 行阈值） |

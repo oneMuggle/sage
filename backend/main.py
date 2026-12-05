@@ -1515,9 +1515,71 @@ async def lifespan(app: FastAPI):
     # S7-1 (P7): ChatService 无条件装配 —— runtime 路由复用其 tools 路径,
     # 与 API_MODE 无关 (此前 lifespan 默认 "hex" 恰好让 runtime 可用, 属于
     # 矛盾默认值的巧合而非设计); hex /chat 是否挂载由模块级 API_MODE 决定。
+<<<<<<< HEAD
     # Wire the MemoryLifecycleManager into ChatService so run_turn drives
     # set_current_turn (F4 — production caller for source_turn_id).
     # 2026-09-24 Win7 exit-code-3 诊断: try/except 包裹, 失败写 stderr.
+=======
+    from backend.api.hex_routes import get_chat_service
+
+    # 2026-09 修复: 覆盖工厂此前每个请求都新建 ChatService —— prompt
+    # 快照缓存(_system_prompt_snapshots)跨请求永不命中, app.state 上的
+    # 单例反而无人使用。注入单例访问器。
+    mark_module("memory", STATE_WARMING)
+    mark_module("chat_service", STATE_WARMING)
+    app.state.chat_service = _build_chat_service()
+    mark_module("memory", STATE_READY)
+    app.dependency_overrides[get_chat_service] = lambda: app.state.chat_service
+    # B1 (P11): MemoryAdapter 全局暴露 —— embedder select API 热重载用。
+    # MemoryAdapter 在 _build_chat_service 内构造, 经 ChatService.memory 可达。
+    app.state.memory_adapter = getattr(app.state.chat_service, "memory", None)
+    # M4: 定时任务 execute 模式装配 —— 把 ChatService 桥接到 APScheduler 后台线程。
+    # 任一依赖缺失会降级为 deliver（不阻塞启动）。
+    _wire_scheduler_executor(app, main_loop)
+
+    # Off-Peak 闲时任务：把 ChatService 桥接到 dispatch_due_tasks 执行器。
+    # 装配时机：必须在 app.state.chat_service 就绪之后。失败不阻塞启动 ——
+    # 未装配时执行器为 None，任务会被直接 mark_failed（见 OffPeakService）。
+    try:
+        from sage_core import Message, Role
+
+        from backend.services.off_peak_service import get_off_peak_service
+
+        _chat_svc = app.state.chat_service
+
+        async def _off_peak_chat_executor(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            """闲时任务执行器。
+
+            ``resume_session=True`` 在目标会话继续对话；否则新建一个独立
+            会话执行（设计语义见 ``backend/domain/off_peak.py``），并返回
+            实际执行的会话 ID 供任务记录与跳转。
+            """
+            target_session_id = session_id
+            if not resume_session:
+                target_session_id = await _chat_svc.create_session(
+                    title=f"[闲时] {title}"
+                )
+            await _chat_svc.run_turn_tracked(
+                target_session_id,
+                Message(role=Role.USER, content=prompt),
+                max_iterations=8,
+            )
+            return target_session_id
+
+        get_off_peak_service().set_chat_executor(_off_peak_chat_executor)
+    except Exception:
+        logger.exception("Off-Peak chat executor 装配失败(降级: 任务将直接失败)")
+
+    # M7 (2026-10-21): Harness 自进化埋点装配——工具/技能每次调用写入
+    # harness_components 累积 effectiveness 指标（usage_count / success_rate
+    # / avg_latency_ms），供 GET /api/v1/harness/components 消费。
+    # 装配顺序：必须在 harness_routes 挂载之前（依赖覆盖工厂依赖注入）。
+>>>>>>> origin/main
     try:
         from backend.api.hex_routes import get_chat_service
 
@@ -2198,6 +2260,51 @@ def _ideation_agent():
 
 app.include_router(create_ideation_router(_ideation_repo, _ideation_agent))
 
+<<<<<<< HEAD
+=======
+
+# Research writing: /api/v1/research-writing (论文结构化写作)
+from backend.research_writing.outline import OutlineArchitect
+from backend.research_writing.router import create_writing_router
+from backend.research_writing.section_writer import SectionWriter
+from backend.research_writing.store import WritingSessionRepository
+
+
+def _writing_repo() -> WritingSessionRepository:
+    repo = WritingSessionRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
+def _outline_agent() -> OutlineArchitect:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    return OutlineArchitect(llm)
+
+
+def _section_writer() -> SectionWriter:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    return SectionWriter(llm)
+
+
+app.include_router(
+    create_writing_router(
+        _writing_repo,
+        _ideation_repo,
+        _outline_agent,
+        section_writer_factory=_section_writer,
+    )
+)
+
+
+>>>>>>> origin/main
 # Research pipeline / peer review / revision coach:
 # - /api/v1/research-pipeline  (9 阶段状态机 + 完整性门禁)
 # - /api/v1/peer-review        (4-agent 模拟审稿)

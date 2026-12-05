@@ -926,8 +926,12 @@ class MemoryManager:
             if recent_episodic:
                 parts.append("\n【相关经历】")
                 for mem in recent_episodic:
+<<<<<<< HEAD
                     raw_summary = mem.get("summary", mem.get("content", ""))
                     summary = prune_for_context(raw_summary, preview_chars)
+=======
+                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+>>>>>>> origin/main
                     parts.append(f"- {summary}...")
                     hits.append(
                         {
@@ -958,8 +962,12 @@ class MemoryManager:
             if recent_semantic:
                 parts.append("\n【相关知识】")
                 for mem in recent_semantic:
+<<<<<<< HEAD
                     raw_summary = mem.get("summary", mem.get("content", ""))
                     summary = prune_for_context(raw_summary, preview_chars)
+=======
+                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+>>>>>>> origin/main
                     parts.append(f"- {summary}...")
                     hits.append(
                         {

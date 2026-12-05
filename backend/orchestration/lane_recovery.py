@@ -75,7 +75,11 @@ def reconcile_orphaned_lanes(
         return ReconciliationResult(orphaned_lane_ids=[], interrupted_run_ids=[])
 
     orphaned_lane_ids: List[str] = []
+<<<<<<< HEAD
     affected_run_ids = set()
+=======
+    affected_run_ids: set[str] = set()
+>>>>>>> origin/main
     for lane in stalled:
         if lane.status != LaneStatus.RUNNING:
             # get_stalled_lanes 已过滤，但防御性再判一次

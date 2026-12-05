@@ -9,6 +9,7 @@
 // 两个开关：
 //   enabled          —— 全局通知总开关（会话完成/失败、审批等待）
 //   backgroundTasks  —— 后台任务通知（定时任务触发、待办提醒、子代理完成）
+//   offPeakTasks     —— 闲时任务终态通知（Phase 1 独立开关）
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,6 +17,8 @@ import { join } from 'node:path';
 export interface NotificationPrefs {
   enabled: boolean;
   backgroundTasks: boolean;
+  /** Phase 1: 闲时任务终态通知（off_peak_task）。 */
+  offPeakTasks: boolean;
   /** 2026-11-06 Phase 3: 通用 Webhook（JSON POST），空 = 关闭。 */
   webhookUrl: string;
   /** 2026-11-06 Phase 3: Slack Incoming Webhook，空 = 关闭。 */
@@ -27,6 +30,7 @@ export interface NotificationPrefs {
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   enabled: true,
   backgroundTasks: true,
+  offPeakTasks: true,
   webhookUrl: '',
   slackWebhookUrl: '',
   webhookSecret: '',
@@ -49,6 +53,7 @@ export function readNotificationPrefs(path: string): NotificationPrefs {
     return {
       enabled: parsed.enabled !== false,
       backgroundTasks: parsed.backgroundTasks !== false,
+      offPeakTasks: parsed.offPeakTasks !== false,
       webhookUrl: typeof parsed.webhookUrl === 'string' ? parsed.webhookUrl : '',
       slackWebhookUrl: typeof parsed.slackWebhookUrl === 'string' ? parsed.slackWebhookUrl : '',
       webhookSecret: typeof parsed.webhookSecret === 'string' ? parsed.webhookSecret : '',
