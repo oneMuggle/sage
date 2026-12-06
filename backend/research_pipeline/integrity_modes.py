@@ -20,12 +20,23 @@ PASS / FAIL / SUSPECTED。
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from .models import LLMCallable
+
+#: 论文中的引用标记格式（与写作/文献侧一致）。
+CITE_RE = re.compile(r"\[cite:([A-Za-z0-9_-]+)\]")
+
+#: 每个模式 prompt 统一追加的严格 JSON 判定协议。
+_VERDICT_PROTOCOL = (
+    "\n\n请严格以 JSON 返回（不要 markdown 代码块）："
+    '{"verdict": "PASS|FAIL|SUSPECTED", "reasoning": "<判定依据，引用草稿证据>"}'
+)
 
 
 class ModeVerdict(str, Enum):
@@ -169,11 +180,19 @@ class IntegrityModesReport:
     results: List[ModeCheckResult] = field(default_factory=list)
     paper_content: str = ""
     stage: str = ""  # "pre_integrity" / "post_integrity"
+    #: 引用接地结果（确定性）：{"checked", "paper_count", "unknown_keys"}；None 表示未检查。
+    grounding: Optional[Dict[str, object]] = None
 
     @property
     def passed(self) -> bool:
-        """整体通过：无 FAIL，至多允许 SUSPECTED（需人工审核）。"""
-        return not any(r.verdict == ModeVerdict.FAIL for r in self.results)
+        """整体通过：无 FAIL 且引用接地无未知 key（至多允许 SUSPECTED，需人工审核）。"""
+        if any(r.verdict == ModeVerdict.FAIL for r in self.results):
+            return False
+        if self.grounding:
+            unknown = self.grounding.get("unknown_keys") or []
+            if unknown:
+                return False
+        return True
 
     @property
     def has_suspected(self) -> bool:
@@ -195,30 +214,85 @@ class IntegrityModesReport:
             "failure_count": len(self.failures),
             "suspected_count": len(self.suspected),
             "results": [r.to_dict() for r in self.results],
-        }
+            "grounding": self.grounding,        }
 
 
 def build_prompt(mode: FailureMode, paper_content: str) -> str:
-    """构建单模式的检查 prompt。"""
+    """构建单模式的检查 prompt（含严格 JSON 判定协议）。"""
     template = FAILURE_MODE_PROMPTS.get(mode)
     if template is None:
         raise ValueError(f"未知失败模式: {mode}")
-    return template.format(paper_content=paper_content)
+    return template.format(paper_content=paper_content) + _VERDICT_PROTOCOL
+
+
+def _strip_json_fence(text: str) -> str:
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    lines = stripped.splitlines()
+    if lines and lines[0].strip().lower() in ("```", "```json"):
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def parse_verdict_detail(raw: str) -> Tuple[ModeVerdict, str]:
+    """严格 JSON 解析：返回 (verdict, reasoning)。
+
+    仅接受 ``{"verdict": ..., "reasoning": ...}`` 形状（容忍 ```json 围栏）；
+    其余情况一律 SUSPECTED，reasoning 以 ``parse_error: `` 前缀标记，
+    不再对整段文本做子串匹配（旧行为会把输出里任意 "PASS" 判成通过）。
+    """
+    text = (raw or "").strip()
+    fallback = f"parse_error: {text[:500]}" if text else "parse_error: 空响应"
+    try:
+        data = json.loads(_strip_json_fence(text))
+    except (json.JSONDecodeError, TypeError):
+        return ModeVerdict.SUSPECTED, fallback
+    if not isinstance(data, dict):
+        return ModeVerdict.SUSPECTED, fallback
+    raw_verdict = str(data.get("verdict") or "").strip().upper()
+    reasoning = str(data.get("reasoning") or "").strip()
+    try:
+        verdict = ModeVerdict(raw_verdict.lower())
+    except ValueError:
+        return (
+            ModeVerdict.SUSPECTED,
+            f"parse_error(unknown verdict {raw_verdict!r}): {reasoning or fallback}",
+        )
+    return verdict, reasoning or fallback
 
 
 def parse_verdict(raw: str) -> ModeVerdict:
-    """从 LLM 原始输出解析 verdict。
+    """从 LLM 原始输出解析 verdict（严格 JSON 协议，见 ``parse_verdict_detail``）。"""
+    return parse_verdict_detail(raw)[0]
 
-    支持格式：
-    - 直接：``PASS`` / ``FAIL`` / ``SUSPECTED``
-    - 带前缀：``判定：PASS`` / ``Verdict: FAIL``
-    - 大小写不敏感
-    """
-    normalized = raw.strip().upper()
-    for verdict in ModeVerdict:
-        if verdict.value.upper() in normalized:
-            return verdict
-    return ModeVerdict.SUSPECTED  # 无法解析时默认 SUSPECTED（保守策略）
+
+def extract_cite_keys(text: str) -> Tuple[str, ...]:
+    """按出现顺序提取 [cite:key] 并去重。"""
+    seen = set()
+    keys = []
+    for match in CITE_RE.finditer(text or ""):
+        key = match.group(1)
+        if key in seen:
+            continue
+        seen.add(key)
+        keys.append(key)
+    return tuple(keys)
+
+
+def check_citation_grounding(
+    paper_content: str, paper_keys: Sequence[str]
+) -> Dict[str, object]:
+    """确定性引用接地：草稿中的 [cite:key] 必须全部落在护照文献池内。"""
+    allowed = set(paper_keys or ())
+    unknown = [key for key in extract_cite_keys(paper_content) if key not in allowed]
+    return {
+        "checked": True,
+        "paper_count": len(allowed),
+        "unknown_keys": unknown,
+    }
 
 
 async def check_single_mode(
@@ -253,11 +327,11 @@ async def check_single_mode(
             verdict=ModeVerdict.SUSPECTED,
             reasoning=f"判定调用失败，需人工审核: {exc}",
         )
-    verdict = parse_verdict(raw_response)
+    verdict, reasoning = parse_verdict_detail(raw_response)
     return ModeCheckResult(
         mode=mode,
         verdict=verdict,
-        reasoning=raw_response,
+        reasoning=reasoning,
     )
 
 
@@ -265,6 +339,7 @@ async def run_all_modes(
     paper_content: str,
     stage: str = "",
     llm_judge: Optional[LLMCallable] = None,
+    paper_keys: Optional[Sequence[str]] = None,
 ) -> IntegrityModesReport:
     """运行全部 7 模式检查。
 
@@ -278,6 +353,9 @@ async def run_all_modes(
         检查阶段（"pre_integrity" / "post_integrity"）。
     llm_judge
         LLM 判定函数。若为 None，所有模式返回 SUSPECTED。
+    paper_keys
+        护照文献池的 paper_key 列表；提供时做确定性引用接地，
+        未知引用会使整体未通过（不依赖 LLM）。None 表示跳过接地。
     """
     results = list(
         await asyncio.gather(
@@ -287,14 +365,21 @@ async def run_all_modes(
             )
         )
     )
+    grounding = (
+        check_citation_grounding(paper_content, paper_keys)
+        if paper_keys is not None
+        else None
+    )
     return IntegrityModesReport(
         results=results,
         paper_content=paper_content,
         stage=stage,
+        grounding=grounding,
     )
 
 
 __all__ = [
+    "CITE_RE",
     "FAILURE_MODE_DESCRIPTIONS",
     "FAILURE_MODE_PROMPTS",
     "FailureMode",
@@ -302,7 +387,10 @@ __all__ = [
     "ModeCheckResult",
     "ModeVerdict",
     "build_prompt",
+    "check_citation_grounding",
     "check_single_mode",
+    "extract_cite_keys",
     "parse_verdict",
+    "parse_verdict_detail",
     "run_all_modes",
 ]
