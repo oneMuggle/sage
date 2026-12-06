@@ -258,8 +258,23 @@ function BriefReadyView({ brief, onReset }: { brief: RQBrief; onReset: () => voi
             {brief.seed_literature.map((lit, i) => (
               <li key={i} className="text-xs text-text">
                 <span className="font-medium">{lit.title}</span>
+                {lit.is_verified ? (
+                  <span className="ml-1 rounded bg-primary/10 px-1 text-primary">已核验</span>
+                ) : (
+                  <span className="ml-1 rounded bg-bg-hover px-1 text-text-muted">未核验</span>
+                )}
                 {lit.year ? ` (${lit.year})` : ''}
                 {lit.authors.length > 0 && ` — ${lit.authors.join(', ')}`}
+                {lit.verified_url && (
+                  <a
+                    className="ml-1 text-primary underline"
+                    href={lit.verified_url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    原文
+                  </a>
+                )}
                 <p className="text-text-muted">{lit.relevance_note}</p>
               </li>
             ))}

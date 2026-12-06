@@ -15,6 +15,10 @@ from typing import List, Optional
 
 from backend.core.legacy.llm_client import LLMClient
 from backend.research_ideation.intent_detector import detect_intent
+from backend.research_ideation.literature_verify import (
+    collect_workspace_papers,
+    verify_seeds,
+)
 from backend.research_ideation.models import (
     IdeationSession,
     IdeationTurn,
@@ -154,6 +158,14 @@ class ResearchIdeationAgent:
             return session
 
         brief = await self._generate_brief(session)
+        # P2-1：对照 workspace 内真实文献池核验种子文献（确定性，只读）。
+        if session.workspace_id:
+            papers = collect_workspace_papers(session.workspace_id)
+            if papers:
+                brief = replace(
+                    brief,
+                    seed_literature=verify_seeds(brief.seed_literature, papers),
+                )
         session = replace(
             session,
             brief=brief,
