@@ -86,22 +86,29 @@ def push_notification(kind: str, ref_id: str, payload: Dict[str, Any]) -> None:
 
 
 def push_goal_notification(goal: Any) -> None:
-    """便利函数：将 Goal 终态写入 outbox（替代 GoalNotificationQueue.push）。"""
+    """便利函数：将 Goal 非运行态写入 outbox（替代 GoalNotificationQueue.push）。
+
+    Phase 2：除 completed/failed 外，blocked/paused（自动熔断/预算暂停）
+    也会通知用户；running/pending 等非落定态仍不推。
+    """
     status = getattr(goal.status, "value", goal.status)
-    if status not in ("completed", "failed"):
+    if status not in ("completed", "failed", "blocked", "paused"):
         return
 
     name = (getattr(goal, "name", "") or getattr(goal, "id", "")).strip()[:60]
-    succeeded = status == "completed"
     error = getattr(goal, "last_error", None)
 
+    titles = {
+        "completed": f"✅ 闲时目标完成：{name}",
+        "failed": f"❌ 闲时目标失败：{name}",
+        "blocked": f"⏸ 闲时目标已阻塞：{name}",
+        "paused": f"⏸ 闲时目标已暂停：{name}",
+    }
     payload = {
         "kind": "goal",
         "goal_id": str(getattr(goal, "id", "")),
-        "status": "succeeded" if succeeded else "failed",
-        "title": (
-            f"✅ 闲时目标完成：{name}" if succeeded else f"❌ 闲时目标失败：{name}"
-        ),
+        "status": "succeeded" if status == "completed" else status,
+        "title": titles[status],
         "body": (error or "").strip()[:200],
         "created_at": utc_now().isoformat(),
     }
