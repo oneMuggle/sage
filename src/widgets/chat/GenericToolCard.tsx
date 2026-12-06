@@ -57,7 +57,8 @@ export function GenericToolCard({
   const isBlocked = Boolean(tc.metadata?.blockReason);
   const hasImage = Boolean(tc.metadata?.imageData);
   const durationLabel = tc.durationMs != null ? formatDuration(tc.durationMs) : null;
-  const failure = errorSummary(tc);
+  // 被拦截的工具由 BlockedCard 承载可读原因，头部不再重复错误摘要。
+  const failure = isBlocked ? null : errorSummary(tc);
 
   return (
     <div className="flex flex-col gap-1.5 rounded border border-border bg-bg-subtle text-ui-sm">

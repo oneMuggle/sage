@@ -87,8 +87,8 @@
 - 前端：`PermissionRequest.tool_call_id?: string`；
   `ToolCallCard`（以及 GenericToolCard 共用状态）通过 `usePermissionState`
   匹配 `pendingBySession[*].tool_call_id === tc.id` → 状态升级为 `waiting`：
-  spinner（info 色）+「等待审批」标签 + `data-testid="tool-status-waiting"`；
-  收到应答后 store 清除，自动回到 running/success/error。
+  spinner（warning 色）+ `aria-label="等待审批"`（专用卡 `data-testid="tool-call-status"`，
+  通用卡沿用 `tool-status`）；收到应答后 store 清除，自动回到 running/success/error。
 - 匹配纯函数 `isToolAwaitingApproval(toolCallId, pendingBySession)` 便于测试。
 
 ### 兼容与降级
@@ -110,6 +110,13 @@
 `tsc --noEmit` 通过；ESLint 0 error（仅既有 formatDuration fast-refresh warning）；
 Prettier、ruff、py38 兼容（0 违规）、架构棘轮全绿。`Message.tsx` 1015→946 行（通用卡抽取，
 棘轮余量 +69）。
+
+**code review 修复（WARNING → 已处理 2 HIGH / 4 MEDIUM）**：
+①被拦截卡不再重复错误摘要（BlockedCard 已承载）；②`pickHeadTail(tail=0)` 修复
+`slice(-0)` 整组重复；③shell 结构化空输出不再回退原始 JSON；④read 结构化无 content 时
+仍可展开全文；⑤`parseStructuredResult` 单条 memo + `ToolEvidencePreview` useMemo
+（避免大结果重复 JSON 解析）；⑥补充 search/空输出/尾随换行/edit 真实行数/专用卡等待态
+测试。全量 `src/widgets/chat` 211 文件 1111 passed。
 
 ## 5. 风险评估
 

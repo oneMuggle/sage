@@ -1,7 +1,7 @@
 // src/widgets/chat/__tests__/GenericToolCard.test.tsx
 //
 // 2026-12-06 工具卡展示重构：通用卡的等待审批状态 / 失败摘要 / 证据预览。
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { usePermissionState } from '../../../entities/permission/permissionState';
@@ -95,5 +95,15 @@ describe('GenericToolCard', () => {
     const evidence = screen.getByTestId('tool-evidence');
     expect(evidence.textContent).toContain('- const a = 1;');
     expect(evidence.textContent).toContain('+ const a = 2;');
+  });
+
+  it('allows expanding structured read errors without content', () => {
+    renderCard(makeTc({ result: '{"is_error":true,"error":"ENOENT: no such file"}' }));
+
+    const evidence = screen.getByTestId('tool-evidence');
+    const toggle = within(evidence).getByTestId('tool-evidence-toggle');
+    fireEvent.click(toggle);
+
+    expect(within(evidence).getByTestId('tool-evidence-full').textContent).toContain('ENOENT');
   });
 });

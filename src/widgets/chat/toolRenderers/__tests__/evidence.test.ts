@@ -152,3 +152,38 @@ describe('generic evidence', () => {
     expect(evidence.lines[5].text).toBe('line-10');
   });
 });
+
+describe('regression boundaries', () => {
+  it('search preview never duplicates lines when tail=0', () => {
+    const tc = makeTc({ name: 'codebase_search', result: 'a\nb\nc\nd\ne' });
+    const evidence = buildToolEvidence(tc, 'success');
+    expect(evidence.lines.map((l) => l.text)).toEqual(['a', 'b', 'c']);
+    expect(evidence.omittedLines).toBe(2);
+  });
+
+  it('shell structured empty output never falls back to raw JSON', () => {
+    const tc = makeTc({ result: JSON.stringify({ exit_code: 0, stdout: '', stderr: '' }) });
+    const evidence = buildToolEvidence(tc, 'success');
+    expect(evidence.lines).toEqual([]);
+  });
+
+  it('trailing newline does not inflate the omitted count', () => {
+    const tc = makeTc({ name: 'mystery_tool', result: 'a\nb\nc\n' });
+    const evidence = buildToolEvidence(tc, 'success');
+    expect(evidence.omittedLines).toBe(0);
+    expect(evidence.lines.map((l) => l.text)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('edit badge reports real line counts, not preview-clipped counts', () => {
+    const longOld = Array.from({ length: 9 }, (_, i) => `old-${i + 1}`).join('\n');
+    const longNew = Array.from({ length: 8 }, (_, i) => `new-${i + 1}`).join('\n');
+    const tc = makeTc({
+      name: 'edit_file',
+      args: { file_path: 'x', old_string: longOld, new_string: longNew },
+    });
+    const evidence = buildToolEvidence(tc, 'success');
+    expect(evidence.badge).toBe('+8 −9');
+    expect(evidence.lines).toHaveLength(12); // 6 remove + 6 add
+    expect(evidence.omittedLines).toBe(3 + 2);
+  });
+});
