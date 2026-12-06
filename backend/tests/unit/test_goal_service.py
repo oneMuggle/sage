@@ -313,14 +313,22 @@ class TestShouldContinue:
 
     @pytest.mark.asyncio()
     async def test_stop_max_hours(self):
-        """测试超过时间预算不应继续"""
+        """测试超过活跃执行时长预算不应继续（Phase 2 wait barrier 口径）"""
+        base = datetime.utcnow() - timedelta(hours=3)
         goal = Goal(
             id="test_6",
             name="Test",
             description="Desc",
             status=GoalStatus.RUNNING,
             budget=ExecutionBudget(max_hours=1.0),
-            started_at=datetime.utcnow() - timedelta(hours=2),
+            started_at=base,
+            rounds=[
+                ExecutionRound(
+                    round_number=1,
+                    started_at=base,
+                    completed_at=base + timedelta(hours=2),
+                )
+            ],
         )
         assert not await self.service._should_continue(goal)
 

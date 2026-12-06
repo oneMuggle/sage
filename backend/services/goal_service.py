@@ -31,7 +31,7 @@ from backend.services.goal_verifier import GoalVerifier, VerifierVerdict, heuris
 from backend.services.notification_outbox import push_goal_notification
 from backend.services.task_recovery import register_loop_task, unregister_loop_task
 from backend.services.time_window_manager import TimeWindowManager
-from backend.utils.timezones import ensure_utc, utc_now
+from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,9 @@ LOOP_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 #: Phase 2：连续 N 轮"无成功子任务且完成度未提升"→ 自动 BLOCKED（熔断）。
 NO_PROGRESS_BLOCK_THRESHOLD = 3
+
+#: Phase 2：连续 N 轮同一错误原因 → 自动 BLOCKED（同因熔断）。
+SAME_CAUSE_BLOCK_THRESHOLD = 3
 
 #: Phase 2：每 N 轮注入一次终态审计提示（禁止把轮次/心跳当进展）。
 AUDIT_EVERY_ROUNDS = 5
@@ -411,6 +414,24 @@ class GoalService:
                     claim_held = False
                     break
 
+                # 5.0 Phase 2：审计轮独立 verifier 复核（只记录，不改判定）
+                await self._audit_round(
+                    goal, checkpoint_report, round_result.round_number
+                )
+
+                # 5.01 Phase 2：同因熔断（连续 N 轮同一错误原因 → 立即阻塞，
+                # 即使期间偶有部分任务成功也不空转到 max_rounds）
+                cause_streak = self._repeated_error_streak(goal.rounds)
+                if cause_streak >= SAME_CAUSE_BLOCK_THRESHOLD:
+                    detail = (
+                        f"连续 {cause_streak} 轮同一错误原因："
+                        f"{self._error_signature(goal.rounds[-1])[:120]}"
+                    )
+                    self._apply_auto_block(goal, "same-error", detail)
+                    claim_held = False
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    break
+
                 # 5.1 Phase 2：无进展熔断（连续 N 轮零成功且完成度未涨）
                 no_progress_streak = self._next_no_progress_streak(
                     no_progress_streak,
@@ -423,18 +444,9 @@ class GoalService:
                         f"连续 {no_progress_streak} 轮无推进"
                         "（无成功子任务且完成度未提升），已自动阻塞"
                     )
-                    goal.status = GoalStatus.BLOCKED
-                    goal.block_reason = BlockReason(
-                        code="no-progress", detail=detail
-                    ).to_dict()
-                    goal.last_error = detail
-                    self.goal_repo.release_claim(goal_id)
-                    self.goal_repo.update(goal)
+                    self._apply_auto_block(goal, "no-progress", detail)
                     claim_held = False
-                    push_goal_notification(goal)
-                    logger.warning(
-                        "Goal %s auto-blocked: %s", goal_id, detail
-                    )
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
                     break
 
                 # 6. 保存进度
@@ -529,14 +541,15 @@ class GoalService:
             logger.info(f"Goal {goal.id}: max rounds reached ({goal.budget.max_rounds})")
             return False
 
-        if goal.started_at:
-            elapsed_hours = (utc_now() - ensure_utc(goal.started_at)).total_seconds() / 3600
-            if elapsed_hours >= goal.budget.max_hours:
-                logger.info(
-                    f"Goal {goal.id}: max hours reached "
-                    f"({elapsed_hours:.1f} >= {goal.budget.max_hours})"
-                )
-                return False
+        # 时长预算按"累计活跃执行时长"计（Phase 2 wait barrier）：
+        # 时间窗等待、PAUSED 间隙、轮间 sleep 都不消耗 max_hours。
+        active_hours = self._active_seconds(goal) / 3600
+        if active_hours >= goal.budget.max_hours:
+            logger.info(
+                f"Goal {goal.id}: active-hours budget reached "
+                f"({active_hours:.2f} >= {goal.budget.max_hours})"
+            )
+            return False
 
         if goal.total_tokens_used >= goal.budget.max_tokens:
             logger.info(
@@ -560,6 +573,95 @@ class GoalService:
             or current_percentage > previous_percentage
         )
         return 0 if made_progress else streak + 1
+
+    @staticmethod
+    def _active_seconds(goal: Goal) -> float:
+        """累计活跃执行时长（Phase 2 wait barrier 的计量口径）。
+
+        只统计已完成轮次的 ``completed_at - started_at``；时间窗等待、
+        PAUSED 间隙、轮间 sleep 都不计入，等待不消耗时长预算。
+        """
+        total = 0.0
+        for record in goal.rounds:
+            if record.completed_at is None:
+                continue
+            total += max(
+                0.0, (record.completed_at - record.started_at).total_seconds()
+            )
+        return total
+
+    @staticmethod
+    def _error_signature(record: ExecutionRound) -> str:
+        """把轮次错误归一化为可比较的签名（小写、限长 200 字符）。"""
+        return (record.error_message or "").strip().lower()[:200]
+
+    @staticmethod
+    def _first_task_error(
+        execution_results: List[Dict[str, Any]],
+    ) -> Optional[str]:
+        """取本轮首个失败任务的错误文本（截断 200 字符），无失败返回 None。"""
+        for item in execution_results:
+            if item.get("status") == "failed" and item.get("error"):
+                return str(item["error"])[:200]
+        return None
+
+    @classmethod
+    def _repeated_error_streak(cls, rounds: List[ExecutionRound]) -> int:
+        """统计轮次尾部"连续同一错误原因"的轮数；空错误不参与计数。"""
+        streak = 0
+        tail = ""
+        for record in reversed(rounds):
+            signature = cls._error_signature(record)
+            if not signature:
+                break
+            if not tail:
+                tail = signature
+                streak = 1
+            elif signature == tail:
+                streak += 1
+            else:
+                break
+        return streak
+
+    def _apply_auto_block(self, goal: Goal, code: str, detail: str) -> None:
+        """熔断共用收口：落 BLOCKED、释放 claim、持久化并推通知。"""
+        goal.status = GoalStatus.BLOCKED
+        goal.block_reason = BlockReason(code=code, detail=detail).to_dict()
+        goal.last_error = detail
+        self.goal_repo.release_claim(goal.id)
+        self.goal_repo.update(goal)
+        push_goal_notification(goal)
+
+    async def _audit_round(
+        self,
+        goal: Goal,
+        checkpoint_report: CheckpointReport,
+        round_number: int,
+    ) -> None:
+        """Phase 2：审计轮调用独立 verifier 复核，只记录、不改判定。
+
+        verifier 是 tool-less 的否决式闸门（见 ``GoalVerifier``），这里
+        不把它当完成判据，只把审计理由写进本轮 ``llm_review`` 供事后追责。
+        审计失败一律 fail-open，不得拖垮执行循环。
+        """
+        if round_number % AUDIT_EVERY_ROUNDS != 0:
+            return
+        try:
+            verdict = await self.verifier.verify(goal, checkpoint_report)
+        except Exception:  # noqa: BLE001 — 审计失败不影响执行
+            logger.debug(
+                "Goal %s: audit round verifier failed", goal.id, exc_info=True
+            )
+            return
+        self._record_verdict(goal, verdict)
+        logger.info(
+            "Goal %s: audit round %d verdict source=%s complete=%s confidence=%.2f",
+            goal.id,
+            round_number,
+            verdict.source,
+            verdict.is_complete,
+            verdict.confidence,
+        )
 
     @staticmethod
     def _round_request_text(goal: Goal, round_number: int) -> tuple:
@@ -721,6 +823,10 @@ class GoalService:
                         "error": str(task_error),
                     })
 
+            # Phase 2：部分失败也保留首个任务错误 —— 同因熔断/审计需要证据。
+            if error_message is None:
+                error_message = self._first_task_error(execution_results)
+
             # M0.7 真实 token 消耗：UsageTracker delta（替代 tasks_executed * 1000 启发式）
             tokens_after = (
                 tracker.session_usage_since(goal.session_id, since_ms)
@@ -800,7 +906,8 @@ class GoalService:
         返回：
           completed —— 本轮后判定完成（已写终态 + 通知）
           continued —— 本轮有进展但未完成（状态回落 paused，可继续）
-          blocked   —— 本轮毫无推进（完成度未涨且无任务成功），交由驱动累计阻塞轮次
+          blocked   —— 本轮毫无推进（完成度未涨且无任务成功），或连续同因
+                       失败达阈值（已写 BLOCKED），交由驱动结束本会话连跑
           paused    —— 预算耗尽，需人工上调预算后 resume
           deferred  —— 当前不在时间窗内（本轮未执行）
           skipped   —— 不可续跑（不存在 / 终态 / 已被其它执行者认领）
@@ -864,6 +971,23 @@ class GoalService:
                         goal_id, goal.current_round,
                     )
                 return "completed"
+
+            # Phase 2：审计轮独立复核（只记录，不改判定）
+            await self._audit_round(
+                goal, checkpoint_report, goal.current_round
+            )
+
+            # Phase 2：同因熔断 —— 连续 N 轮同一错误原因，提前收口为 BLOCKED，
+            # 不再等续跑驱动累计 no-progress 轮次。
+            cause_streak = self._repeated_error_streak(goal.rounds)
+            if cause_streak >= SAME_CAUSE_BLOCK_THRESHOLD:
+                detail = (
+                    f"连续 {cause_streak} 轮同一错误原因："
+                    f"{self._error_signature(goal.rounds[-1])[:120]}"
+                )
+                self._apply_auto_block(goal, "same-error", detail)
+                logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                return "blocked"
 
             goal.status = GoalStatus.PAUSED
             self.goal_repo.update(goal)

@@ -389,7 +389,9 @@ class GoalRepository:
         """把非终态目标标记为 BLOCKED（自动熔断路径，同步接口）。
 
         与 ``GoalService.block_execution`` 的语义一致，但供同步上下文
-        （续跑驱动）调用。终态目标不会被覆盖。
+        （续跑驱动）调用。终态目标不会被覆盖；已是 BLOCKED 的目标也不会
+        被二次覆盖——保留首次熔断的 block_reason（如 same-error），避免
+        续跑驱动把更精确的原因降级成 no-progress。
         """
         conn = self.db.get_connection()
         block_reason = json.dumps(
@@ -406,6 +408,7 @@ class GoalRepository:
                 last_error = ?
             WHERE id = ?
               AND status NOT IN ('completed', 'failed', 'cancelled')
+              AND status != 'blocked'
             """,
             (block_reason, detail, goal_id),
         )
