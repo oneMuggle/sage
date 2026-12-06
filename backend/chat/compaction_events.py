@@ -102,6 +102,12 @@ class CompactionEvent:
     layers_applied: Tuple[str, ...] = field(default_factory=tuple)
     timestamp: float = 0.0
     session_id: Optional[str] = None
+    #: P2(v34): 压缩耗时（毫秒）
+    duration_ms: int = 0
+    #: P2(v34): 失败异常类名（仅 FAILED 事件；content-free）
+    failure_class: str = ""
+    #: P2(v34): 各压缩层节省的 token（层名 → token 数）
+    layer_savings: Dict[str, int] = field(default_factory=dict)
 
     @property
     def tokens_saved(self) -> int:
@@ -130,14 +136,18 @@ def record_compaction_event(event: CompactionEvent) -> None:
 
     created_at_ms = int((event.timestamp or time.time()) * 1000)
     layers_json = json.dumps(list(event.layers_applied), ensure_ascii=False)
+    layer_savings_json = json.dumps(
+        dict(event.layer_savings or {}), ensure_ascii=False
+    )
     with _SQLITE_LOCK:
         conn = _db_connection()
         conn.execute(
             """
             INSERT INTO compaction_events (
                 id, session_id, kind, trigger_kind, outcome,
-                tokens_before, tokens_after, layers_applied, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                tokens_before, tokens_after, layers_applied, created_at,
+                duration_ms, failure_class, layer_savings
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(uuid.uuid4()),
@@ -149,6 +159,9 @@ def record_compaction_event(event: CompactionEvent) -> None:
                 max(0, int(event.tokens_after)),
                 layers_json,
                 created_at_ms,
+                max(0, int(event.duration_ms)),
+                str(event.failure_class or ""),
+                layer_savings_json,
             ),
         )
         conn.commit()
@@ -181,6 +194,9 @@ def _empty_stats(days: int) -> Dict[str, Any]:
         "avg_tokens_after": 0,
         "avg_tokens_saved": 0,
         "avg_savings_ratio": 0.0,
+        # P2(v34): 遥测扩展
+        "avg_duration_ms": 0,
+        "failure_classes": {},
     }
 
 
@@ -212,7 +228,8 @@ def get_compaction_stats(
             params.append(session_id)
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         rows = conn.execute(
-            "SELECT kind, trigger_kind, outcome, tokens_before, tokens_after "
+            "SELECT kind, trigger_kind, outcome, tokens_before, tokens_after,"
+            " duration_ms, failure_class "
             f"FROM compaction_events{clause}",
             params,
         ).fetchall()
@@ -229,6 +246,8 @@ def get_compaction_stats(
     after_sum = 0
     saved_sum = 0
     ratio_sum = 0.0
+    duration_sum = 0
+    failure_classes: Dict[str, int] = {}
     for row in rows:
         before = int(row["tokens_before"] or 0)
         after = int(row["tokens_after"] or 0)
@@ -237,6 +256,12 @@ def get_compaction_stats(
         saved_sum += max(0, before - after)
         if before > 0:
             ratio_sum += max(0, before - after) / before
+        duration_sum += max(0, int(row["duration_ms"] or 0))
+        failure_class = str(row["failure_class"] or "")
+        if failure_class:
+            failure_classes[failure_class] = (
+                failure_classes.get(failure_class, 0) + 1
+            )
         kind = str(row["kind"])
         trigger = str(row["trigger_kind"])
         outcome = str(row["outcome"])
@@ -251,6 +276,8 @@ def get_compaction_stats(
     stats["avg_tokens_after"] = after_sum // total
     stats["avg_tokens_saved"] = saved_sum // total
     stats["avg_savings_ratio"] = ratio_sum / total if total else 0.0
+    stats["avg_duration_ms"] = duration_sum // total
+    stats["failure_classes"] = failure_classes
     return stats
 
 

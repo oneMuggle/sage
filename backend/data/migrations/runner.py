@@ -58,6 +58,9 @@ from backend.data.migrations.v31_scheduled_occurrences import (
 )
 from backend.data.migrations.v32_lane_run_id import _v32_lane_run_id
 from backend.data.migrations.v33_off_peak_priority import _v33_off_peak_priority
+from backend.data.migrations.v34_compaction_telemetry import (
+    _v34_compaction_telemetry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -637,6 +640,7 @@ register_migration(
 )
 register_migration(32, "lane_run_id", _v32_lane_run_id)
 register_migration(33, "off_peak_priority", _v33_off_peak_priority)
+register_migration(34, "compaction_telemetry", _v34_compaction_telemetry)
 
 
 def ensure_version_table(conn: Any) -> None:
