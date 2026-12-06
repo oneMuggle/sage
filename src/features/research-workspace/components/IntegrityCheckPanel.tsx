@@ -75,6 +75,21 @@ export function IntegrityCheckPanel({
         {result ? (
           <>
             <IntegrityReport result={result} />
+            {result.grounding ? (
+              <p
+                className={`mt-2 text-xs ${
+                  result.grounding.unknown_keys.length > 0 ? 'text-error' : 'text-text-muted'
+                }`}
+              >
+                {result.grounding.checked
+                  ? `引用接地：对照文献池 ${result.grounding.paper_count} 篇${
+                      result.grounding.unknown_keys.length > 0
+                        ? `，未知引用：${result.grounding.unknown_keys.join(', ')}`
+                        : '，全部引用可解析'
+                    }`
+                  : '引用接地：未执行'}
+              </p>
+            ) : null}
             {!result.passed && (
               <p className="mt-4 text-xs text-text-muted">
                 未通过时可继续推进：预检将回到「论文写作」，终检将回到「修订教练」。
