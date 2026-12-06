@@ -1,0 +1,49 @@
+id: literature_review
+name: 文献综述
+description: 综述型结构（引言—检索策略—主题综合—批判性讨论—结论），适用于系统综述与领域梳理。
+sections:
+  - id: introduction
+    title: 引言
+    order: 0
+    guidance: 交代综述主题、范围界定、为何此时需要综述，以及本文的组织结构。
+    target_words:
+      min: 400
+      max: 900
+    requires_citations: true
+    min_sources: 4
+  - id: search_strategy
+    title: 检索策略
+    order: 1
+    guidance: 说明检索数据库、关键词、纳入排除标准与筛选流程，保证可复现。
+    target_words:
+      min: 300
+      max: 800
+    requires_citations: false
+    min_sources: 0
+  - id: thematic_synthesis
+    title: 主题综合
+    order: 2
+    guidance: 按主题而非逐篇组织文献，比较不同研究的结论、方法与分歧。
+    target_words:
+      min: 800
+      max: 2000
+    requires_citations: true
+    min_sources: 10
+  - id: critical_discussion
+    title: 批判性讨论
+    order: 3
+    guidance: 指出既有研究的不足、证据强度与争议点，提出未来研究方向。
+    target_words:
+      min: 500
+      max: 1200
+    requires_citations: true
+    min_sources: 5
+  - id: conclusion
+    title: 结论
+    order: 4
+    guidance: 概括综述的核心判断与对领域的意义。
+    target_words:
+      min: 200
+      max: 600
+    requires_citations: false
+    min_sources: 0

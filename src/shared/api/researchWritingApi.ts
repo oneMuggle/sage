@@ -1,0 +1,182 @@
+/**
+ * Research Writing API client.
+ *
+ * 封装 9 个 IPC 命令，对应 backend/research_writing/router.py 的
+ * /api/v1/research-writing 端点（模板 / 会话 / 大纲 / 分节 / 汇编）。
+ */
+
+import { invoke } from './desktopInvoke';
+import { handleApiError } from './utils';
+
+export interface WritingSectionTemplateView {
+  id: string;
+  title: string;
+  order: number;
+  guidance: string;
+  target_words: { min: number; max: number };
+  requires_citations: boolean;
+  min_sources: number;
+}
+
+export interface WritingTemplateView {
+  id: string;
+  name: string;
+  description: string;
+  sections: WritingSectionTemplateView[];
+}
+
+export interface WritingSectionStateView {
+  section_id: string;
+  position: number;
+  status: string;
+  content: string;
+  word_count: number;
+  verification: Record<string, unknown> | null;
+  updated_at: string;
+}
+
+export interface WritingOutlineSectionView {
+  id: string;
+  title: string;
+  summary: string;
+  source_keys: string[];
+  order: number;
+}
+
+export interface WritingOutlineView {
+  title: string;
+  sections: WritingOutlineSectionView[];
+  rejected_keys: string[];
+}
+
+export interface WritingSessionView {
+  id: string;
+  workspace_id: string | null;
+  ideation_session_id: string | null;
+  passport_dir: string | null;
+  template_id: string | null;
+  title: string;
+  status: string;
+  outline: WritingOutlineView | null;
+  sections: WritingSectionStateView[];
+  draft: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const researchWritingApi = {
+  async listTemplates(): Promise<WritingTemplateView[]> {
+    try {
+      return await invoke('research_writing_list_templates');
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async listSessions(workspacePath: string, limit = 50): Promise<WritingSessionView[]> {
+    try {
+      return await invoke('research_writing_list_sessions', {
+        workspace_path: workspacePath,
+        limit,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async getSession(sessionId: string): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_get_session', { session_id: sessionId });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async createSession(payload: {
+    ideationSessionId: string;
+    passportDir: string;
+    workspacePath: string;
+    workspaceId?: string;
+    templateId?: string;
+  }): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_create_session', {
+        ideation_session_id: payload.ideationSessionId,
+        passport_dir: payload.passportDir,
+        workspace_path: payload.workspacePath,
+        workspace_id: payload.workspaceId ?? null,
+        template_id: payload.templateId ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async generateOutline(sessionId: string, templateId?: string): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_generate_outline', {
+        session_id: sessionId,
+        template_id: templateId ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async confirmOutline(sessionId: string, title?: string): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_confirm_outline', {
+        session_id: sessionId,
+        title: title ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async generateSection(sessionId: string, sectionId: string): Promise<WritingSectionStateView> {
+    try {
+      return await invoke('research_writing_generate_section', {
+        session_id: sessionId,
+        section_id: sectionId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async saveSection(
+    sessionId: string,
+    sectionId: string,
+    content: string,
+  ): Promise<WritingSectionStateView> {
+    try {
+      return await invoke('research_writing_save_section', {
+        session_id: sessionId,
+        section_id: sectionId,
+        content,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async confirmSection(sessionId: string, sectionId: string): Promise<WritingSectionStateView> {
+    try {
+      return await invoke('research_writing_confirm_section', {
+        session_id: sessionId,
+        section_id: sectionId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async assemble(sessionId: string): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_assemble', { session_id: sessionId });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+};

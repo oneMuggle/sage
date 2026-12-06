@@ -2198,6 +2198,48 @@ def _ideation_agent():
 
 app.include_router(create_ideation_router(_ideation_repo, _ideation_agent))
 
+
+# Research writing: /api/v1/research-writing (论文结构化写作)
+from backend.research_writing.outline import OutlineArchitect
+from backend.research_writing.router import create_writing_router
+from backend.research_writing.section_writer import SectionWriter
+from backend.research_writing.store import WritingSessionRepository
+
+
+def _writing_repo() -> WritingSessionRepository:
+    repo = WritingSessionRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
+def _outline_agent() -> OutlineArchitect:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    return OutlineArchitect(llm)
+
+
+def _section_writer() -> SectionWriter:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    return SectionWriter(llm)
+
+
+app.include_router(
+    create_writing_router(
+        _writing_repo,
+        _ideation_repo,
+        _outline_agent,
+        section_writer_factory=_section_writer,
+    )
+)
+
+
 # Research pipeline / peer review / revision coach:
 # - /api/v1/research-pipeline  (9 阶段状态机 + 完整性门禁)
 # - /api/v1/peer-review        (4-agent 模拟审稿)
