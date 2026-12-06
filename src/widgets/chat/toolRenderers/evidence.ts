@@ -56,7 +56,11 @@ const SEARCH_TOOLS = new Set(['codebase_search', 'web_search', 'search_web']);
 const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch']);
 
 function splitLines(text: string): string[] {
-  return text === '' ? [] : text.replace(/\r\n/g, '\n').split('\n');
+  if (text === '') return [];
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  // 去掉尾随换行产生的空行，避免 omitted 计数偏大 1。
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
 }
 
 function truncateLine(text: string, max: number): string {
@@ -88,7 +92,9 @@ function pickHeadTail(
 ): { lines: ToolEvidenceLine[]; omittedLines: number } {
   const lines = splitLines(text);
   const omittedLines = Math.max(0, lines.length - head - tail);
-  const picked = omittedLines > 0 ? [...lines.slice(0, head), ...lines.slice(-tail)] : lines;
+  // slice(-0) === slice(0) 会返回整组 —— tail=0 时必须取空尾段。
+  const tailSlice = tail > 0 ? lines.slice(-tail) : [];
+  const picked = omittedLines > 0 ? [...lines.slice(0, head), ...tailSlice] : lines;
   return {
     lines: picked.map((line) => makeLine(line, kind)),
     omittedLines,
@@ -118,15 +124,16 @@ function buildShellEvidence(tc: ToolCall, status: ToolStatus): ToolEvidence {
   let kind: ToolEvidenceLineKind;
   let picked: { lines: ToolEvidenceLine[]; omittedLines: number };
   if (status === 'running') {
-    feed = stdout || stderr || raw;
+    // 结构化解析成功时绝不回退到 raw（raw 是 JSON 外壳，不是输出）。
+    feed = parsed ? stdout || stderr : raw;
     kind = 'stdout';
     picked = pickTail(feed, SHELL_RUNNING_TAIL_LINES, kind);
   } else if (failed) {
-    feed = stderr.trim() !== '' ? stderr : stdout || raw;
-    kind = stderr.trim() !== '' ? 'stderr' : 'stdout';
+    feed = parsed ? stderr || stdout : raw;
+    kind = parsed && stderr.trim() !== '' ? 'stderr' : 'stdout';
     picked = pickTail(feed, SHELL_FAILED_TAIL_LINES, kind);
   } else {
-    feed = stdout || raw;
+    feed = parsed ? stdout : raw;
     kind = 'stdout';
     picked = pickHeadTail(feed, SHELL_SUCCESS_HEAD_LINES, SHELL_SUCCESS_TAIL_LINES, kind);
   }
@@ -191,9 +198,11 @@ function buildEditEvidence(tc: ToolCall, _status: ToolStatus): ToolEvidence {
   if (tc.name === 'edit_file') {
     const oldText = readString(tc.args.old_string);
     const newText = readString(tc.args.new_string);
+    const allOldLines = splitLines(oldText);
+    const allNewLines = splitLines(newText);
+    const oldLines = allOldLines.slice(0, EDIT_DIFF_MAX_LINES);
+    const newLines = allNewLines.slice(0, EDIT_DIFF_MAX_LINES);
     const lines: ToolEvidenceLine[] = [];
-    const oldLines = splitLines(oldText).slice(0, EDIT_DIFF_MAX_LINES);
-    const newLines = splitLines(newText).slice(0, EDIT_DIFF_MAX_LINES);
     for (const line of oldLines) {
       lines.push(makeLine(`- ${truncateLine(line, EDIT_DIFF_LINE_MAX_CHARS)}`, 'remove'));
     }
@@ -201,11 +210,12 @@ function buildEditEvidence(tc: ToolCall, _status: ToolStatus): ToolEvidence {
       lines.push(makeLine(`+ ${truncateLine(line, EDIT_DIFF_LINE_MAX_CHARS)}`, 'add'));
     }
     const omitted =
-      Math.max(0, splitLines(oldText).length - EDIT_DIFF_MAX_LINES) +
-      Math.max(0, splitLines(newText).length - EDIT_DIFF_MAX_LINES);
+      Math.max(0, allOldLines.length - EDIT_DIFF_MAX_LINES) +
+      Math.max(0, allNewLines.length - EDIT_DIFF_MAX_LINES);
     return {
       family: 'edit',
-      badge: `+${newLines.length} −${oldLines.length}`,
+      // 徽章用真实行数（不是预览裁剪后的行数）。
+      badge: `+${allNewLines.length} −${allOldLines.length}`,
       exitCode: null,
       lines,
       omittedLines: omitted,

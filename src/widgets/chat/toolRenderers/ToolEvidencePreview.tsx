@@ -5,7 +5,7 @@
  * 省略行数提示、结构化截断提示，以及「查看完整结果」切换（保留与旧
  * `ToolCallResult` 一致的全文访问能力）。
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { ToolCall } from '../../../shared/lib/store';
 
@@ -28,14 +28,20 @@ interface ToolEvidencePreviewProps {
 
 export function ToolEvidencePreview({ tc, status }: ToolEvidencePreviewProps) {
   const [expanded, setExpanded] = useState(false);
-  const evidence = buildToolEvidence(tc, status);
-  const rawResult =
-    typeof tc.result === 'string'
-      ? tc.result
-      : tc.result !== undefined && tc.result !== null
-        ? JSON.stringify(tc.result, null, 2)
-        : '';
-  const canExpand = rawResult !== '' && (evidence.truncated || evidence.omittedLines > 0);
+  const evidence = useMemo(() => buildToolEvidence(tc, status), [tc, status]);
+  const rawResult = useMemo(
+    () =>
+      typeof tc.result === 'string'
+        ? tc.result
+        : tc.result !== undefined && tc.result !== null
+          ? JSON.stringify(tc.result, null, 2)
+          : '',
+    [tc.result],
+  );
+  // 无预览行但存在原始内容时同样允许展开（如 read_file 的结构化错误无 content）。
+  const canExpand =
+    rawResult !== '' &&
+    (evidence.truncated || evidence.omittedLines > 0 || evidence.lines.length === 0);
   const showLines = evidence.lines.length > 0;
 
   if (!showLines && !canExpand && !evidence.truncated) return null;

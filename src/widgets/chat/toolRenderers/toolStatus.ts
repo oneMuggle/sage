@@ -13,22 +13,37 @@ import type { ToolCall } from '../../../shared/lib/store';
 
 export type ToolStatus = 'running' | 'waiting' | 'success' | 'error';
 
-/** 解析结构化结果：JSON 对象字符串或对象本身；否则 null。 */
+/**
+ * 解析结构化结果：JSON 对象字符串或对象本身；否则 null。
+ *
+ * 单条 memo：同一结果在一次渲染链里会被 inferToolStatus / errorSummary /
+ * buildToolEvidence 反复解析（大输出可达 MB 级），以最近一次 (string → parsed)
+ * 缓存避免重复 JSON.parse。
+ */
+let lastStringResult: string | null = null;
+let lastParsed: Record<string, unknown> | null = null;
+
 export function parseStructuredResult(result: unknown): Record<string, unknown> | null {
   if (typeof result === 'object' && result !== null && !Array.isArray(result)) {
     return result as Record<string, unknown>;
   }
   if (typeof result !== 'string') return null;
+  if (result === lastStringResult) return lastParsed;
   const trimmed = result.trim();
-  if (!trimmed.startsWith('{')) return null;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
+  let parsed: Record<string, unknown> | null = null;
+  if (trimmed.startsWith('{')) {
+    try {
+      const value: unknown = JSON.parse(trimmed);
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        parsed = value as Record<string, unknown>;
+      }
+    } catch {
+      parsed = null;
+    }
   }
+  lastStringResult = result;
+  lastParsed = parsed;
+  return parsed;
 }
 
 function pickExitCode(parsed: Record<string, unknown> | null): number | null {
@@ -77,7 +92,8 @@ const ERROR_SUMMARY_MAX_CHARS = 160;
 export function errorSummary(tc: ToolCall): string | null {
   if (inferToolStatus(tc) !== 'error') return null;
   const parsed = parseStructuredResult(tc.result);
-  const candidates: unknown[] = [parsed?.error, parsed?.message, parsed?.stderr, tc.result];
+  // stderr 先于 message：bash 失败时 message 常是通用文案，stderr 才是真实原因。
+  const candidates: unknown[] = [parsed?.error, parsed?.stderr, parsed?.message, tc.result];
   for (const candidate of candidates) {
     if (typeof candidate !== 'string') continue;
     const firstLine = candidate.trim().split('\n')[0]?.trim() ?? '';
