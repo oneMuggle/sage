@@ -1,9 +1,10 @@
 """
 大工具结果溢出存储（参考 deepseek-harness SpillStore）。
 
-工具执行结果超过 inline 阈值（默认 8000 chars）时，完整内容写入磁盘
-spill 文件，模型侧只看到 head+tail 预览 + spill locator。模型可调用
-``read_spill`` 工具分页读回完整内容。
+工具结果超过内联上限时，完整内容写入磁盘 spill 文件，模型侧只看到
+head+tail 预览 + spill locator。模型可调用 ``read_spill`` 工具分页读回
+完整内容。触发阈值由 :mod:`backend.chat.tool_result_cap` 的 cap 统一
+控制（默认 100 KiB），本模块只负责存取，不定义内联阈值。
 
 设计要点
 --------
@@ -27,9 +28,6 @@ from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
-
-# 单条工具结果触发 spill 的字符阈值（超过则溢出到磁盘）
-DEFAULT_MAX_INLINE_CHARS = 8000
 
 # spill 文件过期天数（cleanup_expired 使用）
 DEFAULT_MAX_AGE_DAYS = 7
@@ -216,16 +214,9 @@ def _sanitize_filename(name: str) -> str:
     return result[:60] if result else "result"
 
 
-def should_spill(content: str, max_inline_chars: int = DEFAULT_MAX_INLINE_CHARS) -> bool:
-    """判断工具结果是否需要溢出（超过 inline 阈值）。"""
-    return len(content) > max_inline_chars
-
-
 __all__ = [
-    "DEFAULT_MAX_INLINE_CHARS",
     "DEFAULT_PAGE_CHARS",
     "SpillPage",
     "SpillRef",
     "SpillStore",
-    "should_spill",
 ]

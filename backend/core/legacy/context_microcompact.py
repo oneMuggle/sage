@@ -12,11 +12,10 @@
 
 两者串联使用：先 micro（省得多就停），不够再 first_aid。
 
-**本期未接第三级**：计划里排的 ``ContextCompactor`` LLM 摘要层没有接进
-``run_loop`` 的预防路径。理由是它会给每次迭代边界增加一次 LLM 往返（成本
-远高于前两级），且位于 ``application/services``——从 ``core/legacy`` 向上
-依赖是六边形重构正在消除的方向，不该新增这种调用点。超预算的兜底仍由既有的
-溢出急救环（``_MAX_FIRST_AID_ATTEMPTS``）承担。
+**第三级不在此模块**：LLM 摘要由 ``backend/chat/compaction.py``（context
+pipeline 的 llm_compact 层）承担。本模块只做零 LLM 的机械压缩，避免给每次
+迭代边界增加 LLM 往返（成本远高于前两级）。超预算的兜底仍由既有的溢出急救环
+（``_MAX_FIRST_AID_ATTEMPTS``）承担。
 
 **结构不变量**：本模块**绝不增删消息**。被清空的条目保持 ``role="tool"``、
 ``tool_call_id`` 原样，仅 ``content`` 变为哨兵串——assistant(tool_calls) ↔

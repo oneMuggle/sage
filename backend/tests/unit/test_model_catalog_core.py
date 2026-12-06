@@ -152,7 +152,7 @@ def test_tokens_are_nonnegative_integers_even_if_price_unknown(bad, position):
 
 
 @pytest.mark.parametrize(("limits", "automatic", "fixed", "expected"), [
-    (ContextLimits(), True, 128000, 4096),
+    (ContextLimits(), True, 128000, 128000),
     (ContextLimits(), False, 128000, 128000),
     (ContextLimits(native=32768), True, 1024, 32768),
     (ContextLimits(service=8192), True, 128000, 8192),

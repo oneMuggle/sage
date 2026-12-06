@@ -29,7 +29,11 @@ from backend.chat.empty_response_guard import (
 from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.token_meter import UsageAnchor
-from backend.chat.tool_result_cap import cap_tool_result_for_context
+from backend.chat.tool_result_cap import (
+    DEFAULT_TOOL_RESULT_CAP_CHARS,
+    ENV_TOOL_RESULT_CAP_CHARS,
+    cap_tool_result_for_context,
+)
 from backend.core.errors import LLMError, LLMErrorType
 from backend.core.exceptions import AgentError, ToolCallError
 from backend.core.legacy.agent_state import AgentEvent, AgentState, ToolCallRequest, ToolCallResult
@@ -2051,6 +2055,15 @@ class SageAgent:
         from backend.model_catalog.context import compact_policy_for
 
         context_window = getattr(self.llm_config, "context_window", None) or 0
+        _model_id = getattr(self.llm_config, "model", None)
+        # H1: EMA 校准按 "provider:model" 隔离，避免小窗口模型污染大窗口模型。
+        _calibration_key = (
+            "{}:{}".format(
+                getattr(self.llm_config, "provider", None) or "", _model_id
+            )
+            if _model_id
+            else None
+        )
         # threshold_ratio=1.0：压到预算以内即停，与上面的 `before <= budget`
         # 门控同口径（pipeline 用 budget 而非完整窗口做分母）。
         # v2: per-model 策略覆盖阈值 —— 小窗口模型留更大余量（更早停），
@@ -2059,8 +2072,9 @@ class SageAgent:
             context_window=int(context_window),
             budget_tokens=gate_budget,
             threshold_ratio=1.0,
-            policy=compact_policy_for(getattr(self.llm_config, "model", None)),
+            policy=compact_policy_for(_model_id),
             session_id=getattr(self, "_current_session_id", None),
+            calibration_key=_calibration_key,
         )
         if anchored is not None:
             provider_usage = {"prompt_tokens": before}
@@ -2399,7 +2413,11 @@ class SageAgent:
         # 工具侧就截掉模型真正需要的部分。run 级预算上调后仍远小于
         # 派生出来的上下文预算（100k token ≈ 400 KB 纯 ASCII 起步），
         # 由 microcompact / first_aid 在迭代边界兜底。
-        tool_cap_chars = int(os.getenv("SAGE_TOOL_RESULT_CAP_CHARS", "102400"))
+        tool_cap_chars = int(
+            os.getenv(
+                ENV_TOOL_RESULT_CAP_CHARS, str(DEFAULT_TOOL_RESULT_CAP_CHARS)
+            )
+        )
         remaining_budget = int(os.getenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "512000"))
 
         spill_store = SpillStore()

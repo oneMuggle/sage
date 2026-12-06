@@ -1,8 +1,7 @@
 """统一 token 估算入口 (M3，上下文管理优化方案)。
 
 替代此前分散在各模块的内联启发式（``backend.memory.working.estimate_tokens``、
-``backend.core.legacy.context_first_aid._estimate_text_tokens``、
-``backend.application.services.context_compactor._rough_estimate`` 等），
+``backend.core.legacy.context_first_aid._estimate_text_tokens`` 等），
 提供校准后的中英混合估算，误差从 ±30% 降到 ±10%。
 
 校准依据：

@@ -13,6 +13,7 @@ WorkingMemory / 压缩阈值同源），本轮**不引入新估算口径、不�
 from __future__ import annotations
 
 import hashlib
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -95,8 +96,41 @@ class RunningEstimator:
         self._anchor_count = 0
 
 
-#: 模块级单例。每次请求后调用 anchor() 校准，prepare() 中读取校正值。
+#: 模块级默认单例。key 为 None 的调用方（旧行为）使用它。
 session_estimator = RunningEstimator()
+
+#: 按 key（如 "provider:model"）隔离的估算器注册表。避免小窗口模型的
+#: EMA 校准比例污染大窗口模型——provider usage 的偏差比与模型窗口强相关。
+#: 键数量受模型数量约束；锁保护后台线程首次创建的竞态。
+_estimators: Dict[str, RunningEstimator] = {}
+_estimators_lock = threading.Lock()
+
+
+def estimator_for(key: Optional[str]) -> RunningEstimator:
+    """取按模型/路由隔离的估算器。
+
+    - ``key`` 为空（None/""）→ 返回默认 :data:`session_estimator`，保持
+      旧调用方与测试的语义不变。
+    - 否则按 key 惰性创建并缓存，调用方通常在每次 run 传入
+      ``f"{provider}:{model}"``。
+    """
+    if not key:
+        return session_estimator
+    with _estimators_lock:
+        estimator = _estimators.get(key)
+        if estimator is None:
+            estimator = RunningEstimator()
+            _estimators[key] = estimator
+    return estimator
+
+
+def reset_estimators() -> None:
+    """重置默认实例与全部注册实例（测试用）。"""
+    session_estimator.reset()
+    with _estimators_lock:
+        for estimator in _estimators.values():
+            estimator.reset()
+        _estimators.clear()
 
 
 def _message_fingerprint(message: Any) -> str:
@@ -219,6 +253,8 @@ __all__ = [
     "ContextPressure",
     "RunningEstimator",
     "UsageAnchor",
+    "estimator_for",
     "measure_request_messages",
+    "reset_estimators",
     "session_estimator",
 ]
