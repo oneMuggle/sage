@@ -50,7 +50,9 @@ def test_skip_spill_tools_contains_read_spill():
     assert "read_spill" in SKIP_SPILL_TOOLS
 
 
-def test_default_cap_chars_reasonable():
+def test_default_cap_chars_is_single_source():
+    """P0: cap 默认值是唯一来源（run_loop 的 env 默认也引用它）。"""
+    assert DEFAULT_TOOL_RESULT_CAP_CHARS == 102_400
     assert DEFAULT_TOOL_RESULT_CAP_CHARS >= 10_000
     assert DEFAULT_TOOL_RESULT_CAP_CHARS <= 200_000
 

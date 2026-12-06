@@ -23,7 +23,7 @@ from backend.chat.tool_pairing import find_balanced_cut
 
 logger = logging.getLogger(__name__)
 
-#: 溢出恢复时的激进剪枝参数（比正常 prune_config 更激进）
+#: 溢出恢复时的激进剪枝参数（比 microcompact 的常规剪枝更激进）
 _OVERFLOW_PRUNE_HEAD_CHARS = 256
 _OVERFLOW_PRUNE_TAIL_CHARS = 128
 _OVERFLOW_PRUNE_SENTINEL = "[溢出恢复：工具结果已大幅缩减]"

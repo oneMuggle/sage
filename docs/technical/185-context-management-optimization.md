@@ -66,14 +66,12 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 - `estimate_messages_tokens(messages, precise, include_reasoning)` —— 全系统唯一消息级估算入口。
 - **tiktoken 可选**：不在 `requirements.txt` 中；未安装时 graceful fallback 到启发式，不抛错。
 
-### 3.4 M4 · Shadow Price Protocol
+### 3.4 M4 · Shadow Price Protocol（已退役）
 
-`backend/chat/surface_tracker.py`：
-
-- `ShadowClaim` —— 记录一次压缩产生的 token 声称。
-- `SurfaceTracker` —— O(1) 表面 token 增量跟踪：压缩时 claim，替换时消费，差值即 net delta。
-
-**实现状态**：已实现但**尚未接线到 run_loop**（作为 P2 技术债保留；见 §8）。
+原设计在 `backend/chat/surface_tracker.py` 实现 O(1) 表面 token 增量跟踪
+（压缩时 claim、替换时消费）。该模块从未接入 `run_loop`，且零测试覆盖；
+2026-12-06 P0 收口已删除（见 §8）。事件溯源式 surface shadowing 若在 v8
+引入，将按 deepseek-harness 的协议重新设计，不复用此实现。
 
 ### 3.5 M5 · 动态记忆预算
 
@@ -103,7 +101,8 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 
 `backend/chat/spill.py`：
 
-- 触发条件：工具结果 `> max_inline_chars`（默认 8000 字符）。
+- 触发条件：工具结果超过 `cap_tool_result_for_context` 的 cap（默认 102,400
+  字符，`SAGE_TOOL_RESULT_CAP_CHARS` 可覆盖；2026-12-06 起为唯一阈值来源）。
 - 完整内容写入 `~/.sage/spills/`（会话作用域），模型侧只看到 head + tail 预览 + `spill://<id>` 定位符。
 - `backend/tools/read_spill_tool.py` 提供 `read_spill(locator, offset, limit)` 工具供模型按需取回，分页读取。
 - 跳过条件：`read_file` / `read_spill` 工具结果不触发（避免 read-spill-read 循环）。
@@ -115,15 +114,13 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 - `_COMPACTION_SYSTEM_PREFIX` 作为稳定前缀，每条消息截断到 800 字符后重放，再追加 `COMPACTION_INSTRUCTION_ZH`。
 - `branch_summarizer.py` 同理改造。
 
-### 4.3 MicroCompact 配置化
+### 4.3 MicroCompact 配置化（已收敛）
 
-`backend/chat/prune_config.py`：
-
-- `PruneConfig`（`head_ratio` / `tail_ratio` / `head_chars` / `tail_chars` / `head` / `tail` / `unit` / `error_aware`）。
-- 默认配置：`read_file` / `view` 按行（1/3 + 1/6）、`run_shell` / `run_python` 按字符（head 3000 / tail 1500，错误感知）、`list_directory` 等按条目（head 50 / tail 20）。
-- `_default` 配置与原 MicroCompact 行为一致，向后兼容。
-
-`backend/application/services/context_compactor.py` 委托 `prune_tool_result` 调用。
+原 `backend/chat/prune_config.py`（工具类型 → `PruneConfig` 配置表）与
+`backend/application/services/context_compactor.py` 从未进入生产路径，且与
+`context_microcompact` 形成两套裁剪策略漂移风险。2026-12-06 P0 收口已删除
+两个模块；工具结果裁剪统一由 `context_microcompact`（Layer 1）与
+`overflow_recovery`（溢出急救）承担（见 §8）。
 
 ### 4.4 Write-Behind Event Persistence（部分落地）
 
@@ -280,16 +277,23 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 
 前缀显式禁止"重复已完成的任务"，末尾指向 §7.3 的「当前状态与下一步」节——压缩后 LLM 的两个典型失败模式是重复劳动与不知从何继续。
 
-## 8. 已知技术债（P2 接线）
+## 8. P0 收口与技术债清零（2026-12-06）
 
-| 项 | 实现状态 | 接线状态 |
-|---|---|---|
-| `SurfaceTracker` | 已实现 | 未接入 `run_loop`（v1 留） |
-| `SpillStore` | 已实现 | 未接入 `cap_result_for_context`（v2 留） |
-| `ContextCompactor` | 已实现 | 未接入 `run_loop`（六边形架构方向冲突） |
-| Memory budget 传参 | 已实现 | `legacy_routes.py` 未传参，回退硬编码 |
+| 项 | 状态 |
+|---|---|
+| `SpillStore` | ✅ 已接入 `cap_result_for_context`（v7 P0）；2026-12-06 删除未接线的 `should_spill`/8000 阈值，cap 阈值收敛为唯一默认 102,400（`SAGE_TOOL_RESULT_CAP_CHARS` 可覆盖） |
+| Memory budget 传参 | ✅ `legacy_routes.py` 已传参（原文"未传参"已过时） |
+| 未知模型窗口 | ✅ 回退由 4096 改为 128K（`SAGE_UNKNOWN_CONTEXT_WINDOW` 可覆盖），避免大窗口模型被过早压缩 |
+| EMA 估算校准 | ✅ 按 `provider:model` 隔离（`estimator_for` 注册表），消除小窗口模型对大窗口模型的污染 |
+| 压缩遥测出口 | ✅ `/usage/session/{id}` 返回 `compaction_stats`（v34 全字段）；ContextMeter 弹层展示压缩历史与缓存破坏归因 |
+| `SurfaceTracker` | 🗑 已删除（零生产引用、零测试；事件溯源 surface shadowing 在 v8 方向重新评估） |
+| `ContextCompactor` + `prune_config` | 🗑 已删除（生产零引用；工具结果裁剪统一由 microcompact / overflow_recovery 承担） |
 
-上述项作为独立 PR 推进，不在本期范围。
+### 8.1 六边形 `ChatService` 路径边界
+
+默认 `API_MODE=legacy`。六边形 `ChatService` 目前只做注入预算（inject_budget），
+不具备 5 层压缩、自动压缩、Spill 与压缩遥测。若未来把默认模式切到 hex，需先
+补齐能力或显式降级，避免上下文管理回退。
 
 ## 9. 测试
 
@@ -324,12 +328,10 @@ v4 轮新增套件（`test_compaction_v4` + `test_token_meter_v4` = 54 例）在
 | `backend/chat/native_compaction.py` | 原生 provider 压缩衔接 |
 | `backend/chat/tool_result_cap.py` | P0-2 工具结果截断 + Spill 联动（`cap_tool_result_for_context`） |
 | `backend/chat/token_estimator.py` | 统一 token 估算（reasoning 块 / tiktoken 可选） |
-| `backend/chat/token_meter.py` | TokenMeter 锚定校准（`RunningEstimator` EMA） |
+| `backend/chat/token_meter.py` | TokenMeter 锚定校准（`RunningEstimator` EMA，按 `provider:model` 隔离） |
 | `backend/chat/tool_pairing.py` | tool_call ↔ tool 配对安全截断 |
-| `backend/chat/surface_tracker.py` | O(1) surface token 增量跟踪 |
 | `backend/chat/memory_budget.py` | 动态记忆预算 |
-| `backend/chat/spill.py` | Spill 系统（大结果溢出 + 按需取回） |
-| `backend/chat/prune_config.py` | MicroCompact 配置化（工具类型 → PruneConfig） |
+| `backend/chat/spill.py` | Spill 存取（spill 触发阈值由 `tool_result_cap` 统一控制） |
 | `backend/chat/overflow_recovery.py` | 溢出恢复（激进剪枝 + 重试） |
 | `backend/core/legacy/context_microcompact.py` | Layer 1：旧工具结果微压缩（含组语义 / 媒体保护 / 错误保护 / 时间触发） |
 | `backend/core/legacy/context_first_aid.py` | Layer 1.5：overflow 就地机械压缩 |

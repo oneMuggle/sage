@@ -10,10 +10,7 @@
 - 不可变性（prepare / summarize_branch 不修改输入）
 - 摘要 prompt 构造（默认 / 追加 / 替换指令）
 - BranchSummarizer（构造校验 / 成功 / 空分支 / 失败容错 / 前导开关）
-- Layer 3 适配器（成功返回 / 失败抛异常 / 空分支占位放行 /
-  忽略压缩器泛化 prompt）
 - 上下文消息注入（details 元数据）
-- 与 ContextCompactor (A12) 的集成（注入 / 降级 / 显式优先）
 """
 
 import copy
@@ -23,6 +20,7 @@ from typing import Any, Callable, Dict, List, Tuple
 import pytest
 
 from backend.application.services.branch_summarizer import (
+    _COMPACTION_SUMMARY_MARKER as SUMMARY_PREFIX,
     BRANCH_SUMMARY_PREAMBLE,
     BRANCH_SUMMARY_PROMPT,
     SUMMARIZATION_SYSTEM_PROMPT,
@@ -35,10 +33,6 @@ from backend.application.services.branch_summarizer import (
     format_file_operations,
     prepare_branch_messages,
     serialize_conversation,
-)
-from backend.application.services.context_compactor import (
-    SUMMARY_PREFIX,
-    ContextCompactor,
 )
 
 # ── 测试辅助 ────────────────────────────────────────────
@@ -718,49 +712,6 @@ class TestImmutability:
         assert messages == snapshot
 
 
-# ── Layer 3 适配器 ──────────────────────────────────────
-
-
-class TestLayer3Adapter:
-    """as_layer3_summarizer：与 ContextCompactor.Summarizer 同构"""
-
-    async def test_returns_summary_without_preamble(self):
-        llm, prompts = _fake_llm("Structured output")
-        summarizer = BranchSummarizer(llm_complete=llm)
-        adapter = summarizer.as_layer3_summarizer()
-
-        text = await adapter([_msg("user", "hello")], "compactor prompt")
-
-        assert text == "Structured output"
-        # 压缩器 prompt 按协议传入但刻意不用（避免指令重复噪声）
-        assert "Additional focus" not in prompts[0]
-        assert BRANCH_SUMMARY_PROMPT in prompts[0]
-
-    async def test_empty_branch_passes_through_placeholder(self):
-        """空分支 → 占位文本是 truthy，适配器放行（固化契约）"""
-        summarizer = BranchSummarizer(llm_complete=_fake_llm("unused")[0])
-        adapter = summarizer.as_layer3_summarizer()
-
-        text = await adapter([], "compactor prompt")
-
-        assert text == "No content to summarize"
-
-    async def test_raises_runtime_error_on_llm_failure(self):
-        """刻意抛异常：触发 compact_with_summary 的 Layer 2 回退"""
-        summarizer = BranchSummarizer(llm_complete=_failing_llm(RuntimeError("LLM unavailable")))
-        adapter = summarizer.as_layer3_summarizer()
-
-        with pytest.raises(RuntimeError, match="LLM unavailable"):
-            await adapter([_msg("user", "hello")], "prompt")
-
-    async def test_raises_on_empty_summary(self):
-        summarizer = BranchSummarizer(llm_complete=_fake_llm("  ")[0])
-        adapter = summarizer.as_layer3_summarizer()
-
-        with pytest.raises(RuntimeError, match="empty summary"):
-            await adapter([_msg("user", "hello")], "prompt")
-
-
 # ── 上下文注入 ──────────────────────────────────────────
 
 
@@ -786,70 +737,6 @@ class TestToContextMessage:
 
         with pytest.raises(ValueError, match="failed summary"):
             BranchSummarizer.to_context_message(result)
-
-
-# ── 与 ContextCompactor (A12) 集成 ─────────────────────
-
-
-class TestCompactorIntegration:
-    """ContextCompactor(branch_summarizer=...) 的 Layer 3 行为"""
-
-    def _compactor(self, summarizer: Any = None) -> ContextCompactor:
-        return ContextCompactor(
-            context_window=400,
-            compact_threshold_ratio=0.5,
-            sliding_window_size=4,
-            branch_summarizer=summarizer,
-        )
-
-    def _over_budget_messages(self, count: int = 10) -> List[Dict[str, Any]]:
-        messages = [_msg("system", "You are Sage.")]
-        for i in range(count):
-            messages.append(_msg("user", f"message {i} " + "x" * 100))
-        return messages
-
-    async def test_injected_branch_summarizer_used_for_layer3(self):
-        summarizer = BranchSummarizer(llm_complete=_fake_llm("## Goal\nTest goal")[0])
-        compactor = self._compactor(summarizer)
-
-        result = await compactor.compact_with_summary(self._over_budget_messages())
-
-        # system + 摘要 + 最近 4 条
-        assert len(result) == 6
-        assert result[1]["content"].startswith(SUMMARY_PREFIX)
-        assert "## Goal" in result[1]["content"]
-        assert "(covers 6 earlier messages)" in result[1]["content"]
-        # 适配器不带分支前导（压缩器自带 SUMMARY_PREFIX）
-        assert BRANCH_SUMMARY_PREAMBLE not in result[1]["content"]
-
-    async def test_layer3_failure_falls_back_to_layer2(self):
-        summarizer = BranchSummarizer(
-            llm_complete=_failing_llm(RuntimeError("LLM unavailable"))
-        )
-        compactor = self._compactor(summarizer)
-        messages = self._over_budget_messages()
-
-        result = await compactor.compact_with_summary(messages)
-
-        assert result == compactor.compact(messages)
-        assert all(not str(m.get("content", "")).startswith(SUMMARY_PREFIX) for m in result)
-
-    async def test_explicit_summarize_takes_precedence(self):
-        llm, prompts = _fake_llm("branch summary")
-        summarizer = BranchSummarizer(llm_complete=llm)
-        compactor = self._compactor(summarizer)
-
-        async def explicit(old_messages: List[Dict[str, Any]], prompt: str) -> str:
-            return "explicit summary"
-
-        result = await compactor.compact_with_summary(self._over_budget_messages(), explicit)
-
-        assert "explicit summary" in result[1]["content"]
-        assert prompts == []
-
-    def test_constructor_rejects_invalid_branch_summarizer(self):
-        with pytest.raises(ValueError, match="as_layer3_summarizer"):
-            ContextCompactor(branch_summarizer=object())
 
 
 if __name__ == "__main__":
