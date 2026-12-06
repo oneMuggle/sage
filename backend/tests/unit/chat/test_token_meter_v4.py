@@ -6,6 +6,8 @@ from backend.chat.token_meter import (
     _EMA_ALPHA,
     _MAX_ANCHOR_RATIO,
     RunningEstimator,
+    estimator_for,
+    reset_estimators,
     session_estimator,
 )
 
@@ -114,6 +116,35 @@ class TestSessionEstimator:
         corrected = session_estimator.corrected_estimate(1000)
         # ratio ≈ 1.1, EMA ≈ 1.02
         assert 1010 <= corrected <= 1030
+
+
+class TestEstimatorRegistry:
+    """P0-3: 按模型隔离的估算器注册表。"""
+
+    def setup_method(self):
+        reset_estimators()
+
+    def teardown_method(self):
+        reset_estimators()
+
+    def test_empty_key_returns_default(self):
+        assert estimator_for(None) is session_estimator
+        assert estimator_for("") is session_estimator
+
+    def test_keys_are_isolated(self):
+        a = estimator_for("openai:gpt-4o")
+        b = estimator_for("anthropic:claude-sonnet-4")
+        a.anchor(estimated=1000, provider_tokens=1500)
+        assert a.correction_ratio > 1.0
+        assert b.correction_ratio == 1.0
+        assert estimator_for("openai:gpt-4o") is a
+
+    def test_reset_estimators_clears_registry(self):
+        a = estimator_for("k")
+        a.anchor(estimated=100, provider_tokens=200)
+        reset_estimators()
+        assert a.correction_ratio == 1.0
+        assert estimator_for("k") is not a
 
 
 class TestConstants:

@@ -24,7 +24,6 @@ Phase 1 (Tool Result Pruner, model-free) → Phase 2 (LLM Summarizer) 的两阶�
 - ``deepseek-harness/packages/compaction/compaction/src/index.ts`` (compact)
 - ``backend/core/legacy/context_first_aid.py`` (Layer 1.5)
 - ``backend/core/legacy/context_microcompact.py`` (Layer 1)
-- ``backend/application/services/context_compactor.py`` (Layer 2/3)
 - ``backend/chat/compaction.py`` (LLM 摘要)
 """
 
@@ -43,7 +42,7 @@ from backend.chat.compaction_events import (
     safe_record_compaction_event,
 )
 from backend.chat.token_estimator import estimate_messages_tokens
-from backend.chat.token_meter import session_estimator
+from backend.chat.token_meter import estimator_for
 from backend.chat.tool_pairing import find_balanced_cut
 from backend.model_catalog.context import (
     DEFAULT_COMPACT_RETAIN_RATIO,
@@ -182,6 +181,7 @@ class ContextPipeline:
         policy: Optional[CompactPolicy] = None,
         compaction_guard: Any = None,
         session_id: Optional[str] = None,
+        calibration_key: Optional[str] = None,
     ):
         """初始化编排器。
 
@@ -206,6 +206,10 @@ class ContextPipeline:
             session_id: M4。当前会话 id。给定且本次压缩真的省了 token 时，
                 会往 ``compaction_events`` 表写一条 content-free 遥测事件
                 （机械压缩层）。None 表示不记事件。
+            calibration_key: EMA 估算校准的隔离键（通常是
+                ``"provider:model"``）。None 沿用默认
+                ``session_estimator``；给定后按模型隔离校准比例，避免
+                小窗口模型污染大窗口模型。
         """
         self.context_window = context_window
         self.budget_tokens = budget_tokens
@@ -214,6 +218,7 @@ class ContextPipeline:
         self.keep_recent = keep_recent
         self.policy = policy
         self.session_id = session_id
+        self.calibration_key = calibration_key
         if compaction_guard is None:
             from backend.chat.compaction_guard import CompactionGuard
 
@@ -492,12 +497,13 @@ class ContextPipeline:
         dynamic_parts = dynamic_parts or []
         # Provider usage 优先（偏差 >15% 时切换）
         estimated_initial = estimate_messages_tokens(messages)
-        # H1: 用 provider 实报校准 RunningEstimator（EMA）
+        # H1: 用 provider 实报校准 RunningEstimator（EMA，按模型隔离）
+        estimator = estimator_for(self.calibration_key)
         if provider_usage:
             provider_tokens = provider_usage.get("prompt_tokens", 0)
             if isinstance(provider_tokens, int) and provider_tokens > 0:
-                session_estimator.anchor(estimated_initial, provider_tokens)
-        corrected_initial = session_estimator.corrected_estimate(estimated_initial)
+                estimator.anchor(estimated_initial, provider_tokens)
+        corrected_initial = estimator.corrected_estimate(estimated_initial)
         initial_tokens, token_source = _resolve_token_count(
             corrected_initial, provider_usage
         )

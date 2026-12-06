@@ -33,7 +33,8 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
     - ``auto_context=False`` → fixed cap at ``max_context`` (user pinned
       a value). Catalog caps still apply via effective_window.
     - ``auto_context=None``  → resolve from catalog (the default for
-      callers that do not yet pass the field), 4096 default cap.
+      callers that do not yet pass the field); unknown models fall back to
+      the 128K conservative default (env-overridable).
 
     Returns ``max_context`` if the catalog cannot be resolved, else
     ``None`` so callers can decide how to fall back.
@@ -91,8 +92,9 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
         if auto_context is True:
             # effective_window(automatic=True) ignores ``fixed`` per the
             # schema contract, so the natural catalog window is returned
-            # first and only then clamped to max_context. 4096 is a
-            # stand-in positive int — its value is discarded.
+            # first and only then clamped to max_context. 4096 here is a
+            # positive-int placeholder — its value is discarded; unknown
+            # models fall back to the 128K default inside effective_window.
             window = effective_window(
                 resolved.limits, automatic=True, fixed=4096,
                 model_id=model_id,
@@ -107,7 +109,8 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
                 model_id=model_id,
             )
         # auto_context=None (or False without max_context): resolve from
-        # catalog, 4096 default ceiling.
+        # catalog; unknown models fall back to the 128K conservative
+        # default (env-overridable via SAGE_UNKNOWN_CONTEXT_WINDOW).
         return effective_window(
             resolved.limits, automatic=True, fixed=4096,
             model_id=model_id,

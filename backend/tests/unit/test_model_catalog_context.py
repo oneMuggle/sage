@@ -37,8 +37,8 @@ class TestEffectiveWindowAuto:
         ) == 8192
 
     def test_unknown_fallback(self):
-        """No known limits -> conservative default 4096."""
-        assert effective_window(ContextLimits(), True, 128000) == 4096
+        """No known limits -> conservative 128K default."""
+        assert effective_window(ContextLimits(), True, 128000) == 128_000
 
     def test_only_native_known(self):
         """Only native known -> use native."""
@@ -370,16 +370,31 @@ class TestModelContextWindows:
         assert model_context_window("claude-3-5-sonnet-20241022") == 200_000
 
     def test_unknown_model_returns_default(self):
-        """未知模型 → 回退 4096。"""
+        """未知模型 → 回退 128K。"""
         from backend.model_catalog.context import model_context_window
 
-        assert model_context_window("totally-unknown-model") == 4096
+        assert model_context_window("totally-unknown-model") == 128_000
 
     def test_none_model_returns_default(self):
-        """model_id=None → 回退 4096。"""
+        """model_id=None → 回退 128K。"""
         from backend.model_catalog.context import model_context_window
 
-        assert model_context_window(None) == 4096
+        assert model_context_window(None) == 128_000
+
+    def test_unknown_window_env_override(self, monkeypatch):
+        """SAGE_UNKNOWN_CONTEXT_WINDOW 可覆盖未知模型回退值。"""
+        from backend.model_catalog.context import model_context_window
+
+        monkeypatch.setenv("SAGE_UNKNOWN_CONTEXT_WINDOW", "32000")
+        assert model_context_window("totally-unknown-model") == 32_000
+        assert model_context_window(None) == 32_000
+
+    def test_unknown_window_env_invalid_falls_back(self, monkeypatch):
+        """非法 env 值被忽略，回退 128K。"""
+        from backend.model_catalog.context import model_context_window
+
+        monkeypatch.setenv("SAGE_UNKNOWN_CONTEXT_WINDOW", "not-a-number")
+        assert model_context_window("totally-unknown-model") == 128_000
 
     def test_effective_window_with_model_id_uses_mapping(self):
         """effective_window(automatic=True, no known limits, model_id=...) 用映射。"""
@@ -398,10 +413,10 @@ class TestModelContextWindows:
         ) == 200_000
 
     def test_effective_window_backward_compatible_no_model_id(self):
-        """不传 model_id 时，行为与旧版一致（回退 4096）。"""
+        """不传 model_id 时回退保守默认值（128K）。"""
         from backend.model_catalog.context import effective_window
 
-        assert effective_window(ContextLimits(), True, 128000) == 4096
+        assert effective_window(ContextLimits(), True, 128000) == 128_000
 
     def test_known_limits_take_precedence_over_model_id(self):
         """有 catalog 配置时，model_id 映射不生效。"""
