@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 
 import { useLaneBoardStore } from '../entities/orchestration/laneBoardStore';
 import { useChatStreamStore } from '../features/send-message/chatStreamStore';
-import { subscribeOrchEvents } from '../shared/api/orchEventStream';
+import { subscribeRunEvents } from '../shared/api/orchEventStream';
 import { useI18n } from '../shared/lib/i18n';
 import { PageHeader } from '../shared/ui';
 import { LaneBoard } from '../widgets/orchestration/LaneBoard';
@@ -78,7 +78,7 @@ export function Orchestration() {
         if (subscribed.size > MAX_ACTIVE_RUN_SUBSCRIPTIONS) continue;
         void (async () => {
           try {
-            const stream = subscribeOrchEvents({
+            const stream = subscribeRunEvents({
               runId: rid,
               signal: controller.signal,
             });

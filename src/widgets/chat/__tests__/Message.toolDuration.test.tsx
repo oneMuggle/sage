@@ -51,4 +51,42 @@ describe('Message 通用工具卡耗时', () => {
 
     expect(screen.queryByTestId('tool-duration')).not.toBeInTheDocument();
   });
+
+  it('运行中的工具显示 spinner 状态', () => {
+    const tc: ToolCall = {
+      id: 'tc-3',
+      name: 'custom_tool_xyz',
+      args: { query: 'x' },
+    };
+
+    renderWithI18n(<Message message={assistantMsg([tc])} />);
+
+    expect(screen.getByTestId('tool-status')).toHaveAttribute('aria-label', '运行中');
+  });
+
+  it('成功结果切换为完成状态', () => {
+    const tc: ToolCall = {
+      id: 'tc-4',
+      name: 'custom_tool_xyz',
+      args: { query: 'x' },
+      result: 'ok',
+    };
+
+    renderWithI18n(<Message message={assistantMsg([tc])} />);
+
+    expect(screen.getByTestId('tool-status')).toHaveAttribute('aria-label', '完成');
+  });
+
+  it('错误结果切换为失败状态', () => {
+    const tc: ToolCall = {
+      id: 'tc-5',
+      name: 'custom_tool_xyz',
+      args: { query: 'x' },
+      result: 'Error: boom',
+    };
+
+    renderWithI18n(<Message message={assistantMsg([tc])} />);
+
+    expect(screen.getByTestId('tool-status')).toHaveAttribute('aria-label', '失败');
+  });
 });
