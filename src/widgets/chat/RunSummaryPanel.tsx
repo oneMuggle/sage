@@ -11,6 +11,8 @@ import {
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
 import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
+import { normalizeVerification, verificationReasonText } from './verificationNarrative';
+
 interface RunSummaryPanelProps {
   sessionId: string | null | undefined;
   /** 重跑失败任务 —— 复用既有 rerun-failed 通路（Chat.tsx 的 handleRerunFailed） */
@@ -23,31 +25,6 @@ const VERIFICATION_COLORS: Record<string, string> = {
   PARTIAL: 'bg-warning/15 text-warning',
   FAIL: 'bg-error/15 text-error',
 };
-
-/**
- * 2026-12-06 语义修正后的原因文案：
- * - PASS（passed）：全部断言通过；
- * - FAIL（assertions_failed）：有证据但未过 —— 明确失败；
- * - PARTIAL（no_assertions）：未产出可解析断言 —— 无法验证（UnknownNotChecked）。
- * 历史记录无 reason 时按状态给中性文案。
- */
-function verificationReasonText(verification: {
-  status: string;
-  reason?: string;
-  assertion_count?: number;
-  evidence?: string[];
-}): string {
-  const count =
-    typeof verification.assertion_count === 'number'
-      ? verification.assertion_count
-      : (verification.evidence?.length ?? 0);
-  if (verification.reason === 'passed') return '全部断言通过';
-  if (verification.reason === 'assertions_failed') return `${count} 条断言未通过`;
-  if (verification.reason === 'no_assertions') return '未能验证（未产出可解析断言）';
-  if (verification.status === 'PASS') return '全部断言通过';
-  if (verification.status === 'FAIL') return count > 0 ? `${count} 条断言未通过` : '验证失败';
-  return '未能验证（未产出可解析断言）';
-}
 
 export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelProps) {
   const taskBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
@@ -74,6 +51,10 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
   // 只在「编排 run 已结束」时出现；普通对话没有 taskBoard，不受影响。
   if (isRunning || !taskBoard) return null;
 
+  // 2026-12-06：新语义 + 旧记录归一化（旧 PARTIAL/FAIL 按 verdict+断言数重建）。
+  const verification = taskBoard.verification
+    ? normalizeVerification(taskBoard.verification)
+    : null;
   const progress = taskBoard.progress;
   const failedTasks = Object.values(taskBoard.statuses ?? {}).filter(
     (s) => s.status === 'failed' || s.status === 'cancelled',
@@ -121,16 +102,15 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
             {(progress.skipped ?? 0) > 0 ? ` · 跳过 ${progress.skipped}` : ''}
           </span>
         ) : null}
-        {taskBoard.verification ? (
+        {verification ? (
           <span
             data-testid="run-summary-verification"
             className={`px-2 py-0.5 rounded-full font-normal whitespace-nowrap ${
-              VERIFICATION_COLORS[taskBoard.verification.status] ??
-              'bg-bg-subtle text-text-secondary'
+              VERIFICATION_COLORS[verification.status] ?? 'bg-bg-subtle text-text-secondary'
             }`}
-            title={taskBoard.verification.evidence?.join('；') || undefined}
+            title={verification.evidence.join('；') || undefined}
           >
-            验证 {taskBoard.verification.status}
+            验证 {verification.status}
           </span>
         ) : null}
         <div className="ml-auto flex items-center gap-1">
@@ -245,15 +225,13 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
             </div>
           ) : null}
 
-          {taskBoard.verification ? (
+          {verification ? (
             <div data-testid="run-summary-verification-detail">
               <div className="mb-0.5 text-text-muted">计划验证</div>
-              <div className="text-text-secondary">
-                {verificationReasonText(taskBoard.verification)}
-              </div>
-              {taskBoard.verification.evidence?.length ? (
+              <div className="text-text-secondary">{verificationReasonText(verification)}</div>
+              {verification.evidence.length ? (
                 <ul className="mt-0.5 space-y-0.5 font-mono text-text-muted">
-                  {taskBoard.verification.evidence.map((item, index) => (
+                  {verification.evidence.map((item, index) => (
                     <li key={`${index}-${item}`} className="truncate" title={item}>
                       · {item}
                     </li>

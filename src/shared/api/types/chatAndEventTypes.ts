@@ -479,6 +479,8 @@ export interface PlanVerificationPayload {
   status: 'PASS' | 'PARTIAL' | 'FAIL';
   /** 2026-12-06：验证结论原因（passed / assertions_failed / no_assertions；旧记录缺省）。 */
   reason?: string;
+  /** 2026-12-06：未通过的断言条数（高置信 NEGATIVE_EVIDENCE；不等于断言总数）。 */
+  failed_count?: number;
   verdict?: string;
   assertion_count?: number;
   evidence?: string[];

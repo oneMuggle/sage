@@ -101,12 +101,23 @@
 `tsc --noEmit` 通过；ESLint 0 error；Prettier、ruff、py38 兼容 0 违规；
 架构棘轮通过（chatAndEventTypes 1149→1151 基线同步）。
 
+**code review 修复（WARNING → 已处理 1 HIGH / 3 MEDIUM / 3 LOW）**：
+①FAIL 文案改用真实失败数 `failed_count`（仅计高置信 NEGATIVE_EVIDENCE），且 FAIL 时
+evidence 优先展示失败断言（后端 `build_plan_verification` 计算）；
+②旧记录（无 reason）按 `verdict + assertion_count` 重建新语义，徽章同步归一化
+（旧 fail+断言 → FAIL；旧无断言 → PARTIAL）；
+③todo 验证关键词改词边界 + 中文同义词（检查/校验/核对/审查/review），修复
+latest/checkout 子串误命中；
+④补齐旧记录兜底 / PASS 详情 / 关键词边界 / 纯函数畸形输入测试；
+⑤验证文案助手抽到 `verificationNarrative.ts`（组件文件不再导出非组件）；
+`chatAndEventTypes.ts` 基线随 `failed_count` 再同步至 1153。
+
 ## 5. 风险评估
 
 | 风险 | 应对 |
 |---|---|
 | 状态映射变更影响既有消费方 | 状态集合不变，仅 fail 两分支互换；前端颜色映射无需改；测试同步 |
-| 历史验证记录无 reason | 前端原因行按 reason 可选渲染，缺省隐藏 |
+| 历史验证记录无 reason | 前端按 `verdict + assertion_count` 重建新语义（旧 fail+断言→FAIL、无断言→PARTIAL），状态徽章同步归一化 |
 | todo 提醒导致噪声 | 阈值 ≥3 项且全完成且无验证词，三条件同时满足才触发 |
 | 架构棘轮（review.py/RunSummaryPanel 增长） | 实测后按协议更新基线 |
 

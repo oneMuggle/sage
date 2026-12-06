@@ -28,7 +28,12 @@ VALID_TODO_STATUSES = ("pending", "in_progress", "completed")
 VERIFICATION_NUDGE_MIN_ITEMS = 3
 
 #: 验证类关键词 —— 命中任一即视为清单已包含验证环节，不再提醒。
-_VERIFICATION_HINT_RE = re.compile(r"验证|测试|复验|test|verif|check|lint|assert", re.IGNORECASE)
+#: 英文用词边界避免 latest/checkout/contest 之类子串误命中；中文补充常见同义词。
+_VERIFICATION_HINT_RE = re.compile(
+    r"验证|测试|复验|检查|校验|核对|审查|review"
+    r"|\b(?:tests?|testing|verif\w*|checks?|checking|lint(?:ing)?|assert\w*)\b",
+    re.IGNORECASE,
+)
 
 #: 模型可见的验证提醒文案。
 VERIFICATION_NUDGE_TEXT = (
@@ -106,7 +111,7 @@ def build_verification_nudge(todos: List[Dict[str, Any]]) -> Optional[str]:
     ):
         return None
     for item in todos:
-        content = item.get("content") if isinstance(item, dict) else None
+        content = item.get("content")
         if isinstance(content, str) and _VERIFICATION_HINT_RE.search(content):
             return None
     return VERIFICATION_NUDGE_TEXT
