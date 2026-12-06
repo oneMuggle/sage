@@ -58,12 +58,19 @@ export interface ModeVerdictView {
   checked_at: string;
 }
 
+export interface IntegrityGroundingView {
+  checked: boolean;
+  paper_count: number;
+  unknown_keys: string[];
+}
+
 export interface IntegrityCheckResult {
   passed: boolean;
   has_suspected: boolean;
   failure_count: number;
   suspected_count: number;
   results: ModeVerdictView[];
+  grounding?: IntegrityGroundingView | null;
 }
 
 export interface ReviewFinding {
