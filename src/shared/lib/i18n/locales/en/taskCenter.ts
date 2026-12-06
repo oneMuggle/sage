@@ -11,6 +11,9 @@ export const enTaskCenter = {
   'taskCenter.source.goal': 'Idle goal',
   'taskCenter.source.todo': 'Todo',
   'taskCenter.source.scheduled': 'Scheduled task',
+  'taskCenter.source.evolution': 'Evolution task',
+  'taskCenter.source.off_peak': 'Idle task',
+  'taskCenter.source.job': 'Background job',
 
   'taskCenter.group.active': 'Active',
   'taskCenter.group.failed': 'Failed',

@@ -33,6 +33,9 @@ def task(**overrides):
         # Phase 1 occurrence ledger
         "pending_occurrence_run_id": None,
         "pending_occurrence_scheduled_at": None,
+        # v36 per-task misfire overrides
+        "misfire_grace_ms": None,
+        "misfire_on_miss": None,
     }
     row.update(overrides)
     return row

@@ -26,6 +26,8 @@ const STATUS_VARIANT: Record<GoalStatus, 'default' | 'secondary' | 'outline' | '
   pending: 'secondary',
   running: 'default',
   paused: 'outline',
+  blocked: 'destructive',
+  disarmed: 'outline',
   completed: 'default',
   failed: 'destructive',
   cancelled: 'outline',
@@ -35,6 +37,8 @@ const STATUS_LABEL: Record<GoalStatus, string> = {
   pending: '等待中',
   running: '运行中',
   paused: '已暂停',
+  blocked: '受阻',
+  disarmed: '已解除续跑',
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',
@@ -149,9 +153,7 @@ export interface GoalCardAuditReport {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function evaluateGoalCardAudit(
-  input: GoalCardAuditInput,
-): GoalCardAuditReport {
+export function evaluateGoalCardAudit(input: GoalCardAuditInput): GoalCardAuditReport {
   const goalId = input.goalId.trim();
   const title = input.title.trim();
   const total = Math.max(0, Math.trunc(input.totalStepCount));
@@ -183,9 +185,7 @@ export function evaluateGoalCardAudit(
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function exportGoalCardAuditJson(
-  input: GoalCardAuditInput,
-): string {
+export function exportGoalCardAuditJson(input: GoalCardAuditInput): string {
   return JSON.stringify(evaluateGoalCardAudit(input));
 }
 // eslint-disable-next-line react-refresh/only-export-components

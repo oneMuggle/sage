@@ -6,6 +6,7 @@ vi.mock('../../../shared/api/scheduledClient', () => ({
     doctor: vi.fn(),
     runs: vi.fn(),
     occurrences: vi.fn(),
+    leader: vi.fn(),
   },
 }));
 
@@ -16,6 +17,7 @@ import { ScheduledDiagnostics } from '../ScheduledDiagnostics';
 const doctorMock = scheduledClient.doctor as unknown as ReturnType<typeof vi.fn>;
 const runsMock = scheduledClient.runs as unknown as ReturnType<typeof vi.fn>;
 const occurrencesMock = scheduledClient.occurrences as unknown as ReturnType<typeof vi.fn>;
+const leaderMock = scheduledClient.leader as unknown as ReturnType<typeof vi.fn>;
 
 const nowIso = new Date('2026-12-05T12:00:00Z').toISOString();
 
@@ -31,9 +33,7 @@ function primeMocks() {
       { task_id: 't1', task_name: '检查', at: nowIso, overdue_ms: 1000, action: 'skip' },
     ],
     claim_failures: [],
-    next_fires: [
-      { task_id: 't1', task_name: '检查', next_run: nowIso, in_next_5m: true },
-    ],
+    next_fires: [{ task_id: 't1', task_name: '检查', next_run: nowIso, in_next_5m: true }],
     consecutive_failures_snapshot: { t1: 2 },
     currently_running: [],
     recent_occurrences: [],
@@ -66,6 +66,17 @@ function primeMocks() {
     ],
     count: 1,
   });
+  leaderMock.mockResolvedValue({
+    lease: {
+      lease_name: 'scheduler',
+      holder_id: 'test-host:1:abcd1234',
+      heartbeat_at: nowIso,
+      expires_at: nowIso,
+      is_expired: false,
+      is_holder: true,
+      instance_id: 'test-host:1:abcd1234',
+    },
+  });
 }
 
 describe('ScheduledDiagnostics', () => {
@@ -73,6 +84,7 @@ describe('ScheduledDiagnostics', () => {
     doctorMock.mockReset();
     runsMock.mockReset();
     occurrencesMock.mockReset();
+    leaderMock.mockReset();
   });
 
   it('does not fetch until expanded', () => {

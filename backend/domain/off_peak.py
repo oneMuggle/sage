@@ -15,13 +15,36 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Iterator, Optional
 
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.time_utils import utc_now
+
+#: 闲时任务执行轮上下文。无人值守执行期间禁止递归创建定时/闲时/后台
+#: 任务，避免配额绕过与无限派生（对标 ZCode ``assertNotOffPeakTurn``）。
+_OFF_PEAK_TURN: ContextVar[bool] = ContextVar(
+    "off_peak_turn", default=False
+)
+
+
+def is_off_peak_turn() -> bool:
+    """当前是否处于闲时任务执行轮。"""
+    return bool(_OFF_PEAK_TURN.get())
+
+
+@contextmanager
+def off_peak_execution() -> Iterator[None]:
+    """标记当前 asyncio 任务为闲时执行轮（ContextVar 隔离并发）。"""
+    token = _OFF_PEAK_TURN.set(True)
+    try:
+        yield
+    finally:
+        _OFF_PEAK_TURN.reset(token)
 
 
 class OffPeakStatus(str, Enum):
@@ -95,6 +118,13 @@ class OffPeakTask:
     priority: int = 0
     next_retry_at: Optional[datetime] = None
     result_session_id: Optional[str] = None
+    #: v36：运行中认领租约（崩溃/卡死后由调度 tick 回收）。
+    claimed_at: Optional[datetime] = None
+    claim_owner: Optional[str] = None
+    lease_expires_at: Optional[datetime] = None
+    #: v36：单次执行预算（None = 不限制）。
+    max_runtime_seconds: Optional[int] = None
+    max_tokens: Optional[int] = None
 
     def to_dict(self) -> dict:
         """转换为字典（用于 JSON 序列化）。"""
@@ -119,6 +149,15 @@ class OffPeakTask:
                 self.next_retry_at.isoformat() if self.next_retry_at else None
             ),
             "result_session_id": self.result_session_id,
+            "claimed_at": self.claimed_at.isoformat() if self.claimed_at else None,
+            "claim_owner": self.claim_owner,
+            "lease_expires_at": (
+                self.lease_expires_at.isoformat()
+                if self.lease_expires_at
+                else None
+            ),
+            "max_runtime_seconds": self.max_runtime_seconds,
+            "max_tokens": self.max_tokens,
         }
 
     @classmethod
@@ -153,6 +192,27 @@ class OffPeakTask:
                 else None
             ),
             result_session_id=data.get("result_session_id"),
+            claimed_at=(
+                datetime.fromisoformat(data["claimed_at"])
+                if data.get("claimed_at")
+                else None
+            ),
+            claim_owner=data.get("claim_owner"),
+            lease_expires_at=(
+                datetime.fromisoformat(data["lease_expires_at"])
+                if data.get("lease_expires_at")
+                else None
+            ),
+            max_runtime_seconds=(
+                int(data["max_runtime_seconds"])
+                if data.get("max_runtime_seconds") is not None
+                else None
+            ),
+            max_tokens=(
+                int(data["max_tokens"])
+                if data.get("max_tokens") is not None
+                else None
+            ),
         )
 
 
@@ -164,6 +224,8 @@ def create_off_peak_task(
     resume_session: bool = False,
     max_retries: int = 3,
     priority: int = 0,
+    max_runtime_seconds: Optional[int] = None,
+    max_tokens: Optional[int] = None,
 ) -> OffPeakTask:
     """创建新的 Off-Peak 任务。"""
     return OffPeakTask(
@@ -177,13 +239,22 @@ def create_off_peak_task(
         resume_session=resume_session,
         max_retries=max_retries,
         priority=int(priority),
+        max_runtime_seconds=max_runtime_seconds,
+        max_tokens=max_tokens,
     )
+
+
+class OffPeakQueueFullError(RuntimeError):
+    """会话排队任务数达到上限（原子检查后抛出）。"""
 
 
 __all__ = [
     "OffPeakStatus",
     "OffPeakTask",
+    "OffPeakQueueFullError",
     "create_off_peak_task",
+    "is_off_peak_turn",
+    "off_peak_execution",
     "MAX_QUEUED_PER_SESSION",
     "ALLOWED_SUBMIT_IDLE_LEVELS",
 ]

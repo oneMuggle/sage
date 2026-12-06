@@ -18,6 +18,7 @@ from contextlib import suppress
 from typing import Any, Dict, Optional
 
 from backend.domain.job import JobKind, JobSpec
+from backend.domain.off_peak import is_off_peak_turn
 from backend.services.job_registry import get_job_registry
 from backend.tools.base import ToolResult
 
@@ -68,6 +69,12 @@ async def start_background(
     subagent_type: Optional[str],
 ) -> ToolResult:
     """登记并启动后台子代理，立即返回 running 句柄。"""
+    # O5：闲时执行轮内禁止再派发后台子代理（无人值守隔离）。
+    if is_off_peak_turn():
+        return ToolResult(
+            success=False,
+            error="闲时任务执行轮内禁止启动后台子代理（避免递归派生）。",
+        )
     from backend.tools.context import current_tool_context
 
     ctx = current_tool_context()
@@ -177,6 +184,16 @@ def _record_job_output(job_id: str, text: str) -> None:
         logger.debug("JobRegistry 输出记录失败 job=%s", job_id, exc_info=True)
 
 
+def _record_job_progress(job_id: Optional[str], reason: str) -> None:
+    """显式进度信号（J4：区分 agent turn / token delta 等来源）。"""
+    if not job_id:
+        return
+    try:
+        get_job_registry().record_progress(job_id, reason=reason)
+    except Exception:  # noqa: BLE001
+        logger.debug("JobRegistry 进度记录失败 job=%s", job_id, exc_info=True)
+
+
 async def _watch_session_progress(job_id: str, session_id: str) -> None:
     """用 owner 会话的 token 增量作为真实进度信号。
 
@@ -194,7 +211,7 @@ async def _watch_session_progress(job_id: str, session_id: str) -> None:
             await asyncio.sleep(PROGRESS_POLL_SECONDS)
             total = tracker.session_usage_since(session_id, 0)
             if total > last_total:
-                registry.record_progress(job_id)
+                registry.record_progress(job_id, reason="token_delta")
                 last_total = total
     except asyncio.CancelledError:
         raise
@@ -239,12 +256,14 @@ async def _run_background(
             _watch_session_progress(job_id, session_id)
         )
     try:
+        _record_job_progress(job_id, "agent_turn")
         result = await tool.execute_async(
             description=description,
             prompt=prompt,
             subagent_type=subagent_type,
             background=False,
         )
+        _record_job_progress(job_id, "agent_result")
     except asyncio.CancelledError:
         _notify_main_agent(main_agent, f"【后台子代理已取消】任务：{description}")
         _finish_job(handle_id, "killed", "cancelled")

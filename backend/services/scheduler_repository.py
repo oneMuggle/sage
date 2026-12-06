@@ -28,6 +28,8 @@ _COLUMNS = (
     "mode", "last_result_message_id", "last_duration_ms",
     # Phase 1 槽位账本：失败退避重试跨重启归属原 occurrence。
     "pending_occurrence_run_id", "pending_occurrence_scheduled_at",
+    # v36：per-task misfire 覆盖（NULL = 沿用全局策略）。
+    "misfire_grace_ms", "misfire_on_miss",
 )
 
 # ``schedule`` is stored as JSON text; every other column maps 1:1.
@@ -190,6 +192,15 @@ class ScheduledTaskRepository:
                 (expires.isoformat(), task_id),
             )
 
+    def is_claimed(self, task_id: str) -> bool:
+        """任务当前是否被某个执行者（可能属于其它实例）持有。"""
+        with _SQLITE_LOCK:
+            row = self.db.get_connection().execute(
+                "SELECT claim_running FROM scheduled_tasks WHERE id=?",
+                (task_id,),
+            ).fetchone()
+        return bool(row and row["claim_running"])
+
     def find_expired_claims(self) -> List[str]:
         """返回 lease 过期的已认领任务 ID（崩溃恢复扫描用）。"""
         now = datetime.now(timezone.utc).isoformat()  # noqa: UP017 — datetime.UTC 是 Py 3.11+, sage-backend 跑 3.10, win7 跑 3.8
@@ -223,18 +234,22 @@ class ScheduledTaskRepository:
     # 徽章、TaskCenterRuntimeHost.tsx:72 持续轮询）。后端在 _fire() 执行前写入，
     # 崩溃恢复时把滞留 running 行批量收口为 failed。
 
-    def set_last_status_running(self, task_id: str) -> bool:
+    def set_last_status_running(
+        self, task_id: str, *, allow_disabled: bool = False
+    ) -> bool:
         """advance-before-execute：把 ``last_status`` 写成 ``'running'``。
 
-        CAS 守卫：仅对已启用的任务生效（``enabled=1``），禁用任务不进执行路径。
+        默认仅对已启用任务生效（自动回调不会命中禁用任务）；手动触发
+        （run_now）传 ``allow_disabled=True``，让运行态徽标与执行事实一致。
         返回 rowcount > 0。失败仅告警，不阻断执行。
         """
+        clause = "id = ?" if allow_disabled else "id = ? AND enabled = 1"
         with self._transaction() as conn:
             cursor = conn.execute(
-                """
+                f"""
                 UPDATE scheduled_tasks
                 SET last_status = 'running', last_error = NULL
-                WHERE id = ? AND enabled = 1
+                WHERE {clause}
                 """,
                 (task_id,),
             )

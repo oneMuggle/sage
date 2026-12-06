@@ -209,14 +209,18 @@ class ConditionEvaluator:
         return self._time_window_manager.is_off_peak(tw, now)
 
     def _evaluate_resource(self, params: dict) -> bool:
-        """评估资源条件
+        """评估资源条件（v36：接入可选 psutil 真实水位）。
 
-        当前无 psutil 依赖，使用乐观默认（返回 True）。
-        未来可接入 psutil.cpu_percent() / psutil.virtual_memory()。
+        psutil 缺失时放行（可用性优先）。阈值参数沿用既有契约：
+        ``max_cpu_pct`` / ``max_memory_pct``，另支持 ``max_disk_pct``。
         """
-        # 乐观默认：假设资源充足。接入 psutil 后改为读取
-        # cpu_percent() / virtual_memory().percent 并与 params 阈值比较。
-        return True
+        from backend.services.resource_monitor import is_resource_available
+
+        return is_resource_available(
+            cpu_percent_max=float(params.get("max_cpu_pct", 90)),
+            memory_percent_max=float(params.get("max_memory_pct", 90)),
+            disk_percent_max=float(params.get("max_disk_pct", 95)),
+        )
 
     def _evaluate_no_active_tasks(self) -> bool:
         """评估无活动任务条件（同步路径）。

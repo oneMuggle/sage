@@ -48,6 +48,10 @@ class AutonomousGoalScheduler:
             time_window_manager=self.time_window_mgr,
             goal_service=self.goal_service,
         )
+        # 单飞：APScheduler 的 _dispatch 是 fire-and-forget，max_instances
+        # 无法串行化主循环里的 _check_goals；上一轮仍在 await 闲时任务时
+        # 下一跳必须跳过，否则 dispatch 重入 → 同一任务并发执行（review H2）。
+        self._check_inflight = False
 
     async def check_and_start_pending_goals(self) -> int:
         """
@@ -62,16 +66,15 @@ class AutonomousGoalScheduler:
         """
         started_count = 0
 
-        # Off-Peak 闲时任务 dispatch（在 goal 扫描之前，优先级较低）
-        started_count += await self._dispatch_off_peak_tasks()
-
-        # 获取所有 pending 状态的目标
+        # 先扫描 pending 目标，再 dispatch 闲时任务（O6：避免长闲时任务
+        # 推迟本轮目标启动）。
         pending_goals = await self.goal_service.list_goals(
             status=GoalStatus.PENDING, limit=100
         )
 
         if not pending_goals:
             logger.debug("No pending autonomous goals found")
+            started_count += await self._dispatch_off_peak_tasks()
             return started_count
 
         for goal in pending_goals:
@@ -112,6 +115,8 @@ class AutonomousGoalScheduler:
         if started_count > 0:
             logger.info(f"Auto-started {started_count} autonomous goal(s)")
 
+        # 目标扫描完成后 dispatch 闲时任务。
+        started_count += await self._dispatch_off_peak_tasks()
         return started_count
 
     async def _dispatch_off_peak_tasks(self) -> int:
@@ -126,6 +131,26 @@ class AutonomousGoalScheduler:
         except Exception as exc:
             logger.debug("Off-peak dispatch skipped: %s", exc)
             return 0
+
+    async def run_scheduler_tick(self) -> None:
+        """单飞执行一次调度检查（上一轮未结束时跳过本次 tick）。
+
+        APScheduler 回调是 fire-and-forget，_dispatch 返回即认为实例结束，
+        ``max_instances`` 无法阻止主循环里的并发重入；本方法提供显式单飞。
+        """
+        if self._check_inflight:
+            logger.info(
+                "autonomous goal scheduler tick skipped "
+                "(previous tick still running)"
+            )
+            return
+        self._check_inflight = True
+        try:
+            await self.check_and_start_pending_goals()
+        except Exception as e:  # noqa: BLE001 — tick 异常不拖垮调度线程
+            logger.error(f"Autonomous goal scheduler check failed: {e}")
+        finally:
+            self._check_inflight = False
 
     def register_to_scheduler(
         self,
@@ -145,11 +170,8 @@ class AutonomousGoalScheduler:
                 任务会被一并取消（目标卡在 RUNNING 等 lease 过期）。
         """
         async def _check_goals():
-            """定期任务回调"""
-            try:
-                await self.check_and_start_pending_goals()
-            except Exception as e:
-                logger.error(f"Autonomous goal scheduler check failed: {e}")
+            """定期任务回调（单飞：上一轮未结束时跳过本次 tick）"""
+            await self.run_scheduler_tick()
 
         def _dispatch() -> None:
             """APScheduler 线程入口：把协程投递到主事件循环。"""

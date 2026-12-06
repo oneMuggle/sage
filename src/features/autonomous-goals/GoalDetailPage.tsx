@@ -30,6 +30,8 @@ const STATUS_LABEL: Record<GoalStatus, string> = {
   pending: '等待中',
   running: '运行中',
   paused: '已暂停',
+  blocked: '受阻',
+  disarmed: '已解除续跑',
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',
@@ -39,6 +41,8 @@ const STATUS_VARIANT: Record<GoalStatus, 'default' | 'secondary' | 'outline' | '
   pending: 'secondary',
   running: 'default',
   paused: 'outline',
+  blocked: 'destructive',
+  disarmed: 'outline',
   completed: 'default',
   failed: 'destructive',
   cancelled: 'outline',
@@ -158,6 +162,9 @@ export function GoalDetailPage() {
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <Badge variant={STATUS_VARIANT[goal.status]}>{STATUS_LABEL[goal.status]}</Badge>
+                {goal.status_reason?.code && (
+                  <Badge variant="outline">{goal.status_reason.code}</Badge>
+                )}
                 {goal.degradation_level !== 'none' && (
                   <Badge variant="destructive">{goal.degradation_level}</Badge>
                 )}
@@ -173,6 +180,14 @@ export function GoalDetailPage() {
                   <Button size="sm" variant="secondary" onClick={() => void handlePause()}>
                     <Pause className="w-3.5 h-3.5 mr-1" />
                     暂停
+                  </Button>
+                )}
+                {(goal.status === 'paused' ||
+                  goal.status === 'blocked' ||
+                  goal.status === 'disarmed') && (
+                  <Button size="sm" variant="primary" onClick={() => void handleReactivate()}>
+                    <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                    恢复
                   </Button>
                 )}
                 {(goal.status === 'running' || goal.status === 'paused') && (
@@ -212,7 +227,8 @@ export function GoalDetailPage() {
                   )}
                   {continuation && continuation.consecutive_blocked > 0 && (
                     <p className="text-ui-xs text-text-muted">
-                      连续无推进: {continuation.consecutive_blocked} / {continuation.blocked_threshold} 轮
+                      连续无推进: {continuation.consecutive_blocked} /{' '}
+                      {continuation.blocked_threshold} 轮
                     </p>
                   )}
                   {continuation?.phase === 'blocked' && (
@@ -222,8 +238,7 @@ export function GoalDetailPage() {
                   )}
                   {continuation?.last_continued_at && (
                     <p className="text-ui-xs text-text-muted">
-                      上次续跑:{' '}
-                      {formatDateTime(new Date(continuation.last_continued_at).getTime())}
+                      上次续跑: {formatDateTime(new Date(continuation.last_continued_at).getTime())}
                     </p>
                   )}
                 </div>
@@ -411,6 +426,16 @@ export function GoalDetailPage() {
     try {
       const status = await goalApi.continueGoal(goalId);
       setContinuation(status);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleReactivate() {
+    if (!goalId) return;
+    try {
+      const updated = await goalApi.resumeGoal(goalId);
+      setGoal(updated);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     }

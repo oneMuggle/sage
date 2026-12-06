@@ -29,6 +29,7 @@ import logging
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from backend.domain.off_peak import is_off_peak_turn
 from backend.domain.risk import RiskClass
 from backend.domain.scheduler import (
     ScheduledTaskNotFoundError,
@@ -215,6 +216,12 @@ class ScheduleTaskTool(BaseTool):
         mode: str = "execute",
         **kwargs: Any,
     ) -> ToolResult:
+        # O5：闲时执行轮内禁止递归创建定时任务（无人值守隔离）。
+        if is_off_peak_turn():
+            return ToolResult(
+                success=False,
+                error="闲时任务执行轮内禁止创建定时任务（避免递归派生）。",
+            )
         if not isinstance(name, str) or not name.strip():
             return ToolResult(success=False, error="name 必须是非空字符串。")
         if not isinstance(prompt, str) or not prompt.strip():

@@ -452,7 +452,8 @@ class TestDoctorEnhancement:
             return RunOutcome(status="failed", error="boom", duration_ms=10)
 
         scheduler_service.set_executor(runner)
-        scheduler_service.run_now(task.id)
+        # 非手动触发路径（run_now 使用独立台账，不计入连续失败/退避）。
+        scheduler_service._fire(task)
 
         assert task.id in snapshots[0]["currently_running"]
         snap = scheduler_service.get_doctor_snapshot()

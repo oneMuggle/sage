@@ -11,18 +11,32 @@ chat_executor 由装配期（main.py lifespan）注入，保持六边形边界�
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
+from contextlib import suppress
 from typing import Awaitable, Callable, List, Optional
 
 from backend.data.off_peak_repository import OffPeakRepository
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.off_peak import (
+    MAX_QUEUED_PER_SESSION,
     OffPeakStatus,
     OffPeakTask,
     create_off_peak_task,
+    off_peak_execution,
 )
+from backend.services.resource_monitor import is_resource_available
 
 logger = logging.getLogger(__name__)
+
+
+class OffPeakBudgetExceededError(RuntimeError):
+    """单次执行超出时间/token 预算（requeue 续跑，不直接判失败）。"""
+
+
+#: 执行期间续约 claim 租约的间隔（租约 600s，留足余量）。
+CLAIM_RENEW_INTERVAL_SECONDS = 200.0
 
 #: chat 执行器契约：
 #: ``async (session_id, prompt, resume_session, title) -> Optional[str]``。
@@ -55,12 +69,35 @@ class OffPeakService:
         resume_session: bool = False,
         max_retries: int = 3,
         priority: int = 0,
+        max_runtime_seconds: Optional[int] = None,
+        max_tokens: Optional[int] = None,
+        enforce_queue_limit: bool = False,
     ) -> OffPeakTask:
         """创建新的闲时任务。
 
         同会话同标题已有 QUEUED 任务时复用该行并更新执行参数（"最新胜"），
         避免 LLM 重试/重复提交导致同一任务被排多次。``priority`` 越大越先调度。
+
+        ``enforce_queue_limit=True`` 时在**同一事务**内完成去重更新与
+        QUEUED 上限检查（O4），并发提交不会绕过上限；超限抛
+        :class:`OffPeakQueueFullError`。
         """
+        task = create_off_peak_task(
+            session_id=session_id,
+            title=title,
+            prompt=prompt,
+            idle_level_required=idle_level_required,
+            resume_session=resume_session,
+            max_retries=max_retries,
+            priority=priority,
+            max_runtime_seconds=max_runtime_seconds,
+            max_tokens=max_tokens,
+        )
+        if enforce_queue_limit:
+            return self.repo.create_or_touch(
+                task, max_queued=MAX_QUEUED_PER_SESSION
+            )
+
         existing = self.repo.find_queued_by_title(session_id, title)
         if existing is not None:
             updated = self.repo.update_queued(
@@ -70,6 +107,8 @@ class OffPeakService:
                 resume_session,
                 max_retries,
                 priority=priority,
+                max_runtime_seconds=max_runtime_seconds,
+                max_tokens=max_tokens,
             )
             if updated:
                 refreshed = self.repo.get(existing.task_id)
@@ -79,16 +118,6 @@ class OffPeakService:
                         session_id, title, existing.task_id,
                     )
                     return refreshed
-
-        task = create_off_peak_task(
-            session_id=session_id,
-            title=title,
-            prompt=prompt,
-            idle_level_required=idle_level_required,
-            resume_session=resume_session,
-            max_retries=max_retries,
-            priority=priority,
-        )
         return self.repo.create(task)
 
     def get_task(self, task_id: str) -> Optional[OffPeakTask]:
@@ -127,15 +156,60 @@ class OffPeakService:
     ) -> List[OffPeakTask]:
         """调度满足 idle level 的排队任务。
 
-        由 AutonomousGoalScheduler 定期调用。
-        返回本次实际 claim 的任务列表。
+        由 AutonomousGoalScheduler 定期调用。返回本次实际 claim 的任务列表。
+
+        O1：每轮先回收租约过期的 running 任务（进程卡死，不消耗重试）。
+        O2：系统资源压力高于阈值时本轮不领取新任务（不消耗重试）。
+        O6：同批任务并发执行，避免一个长任务阻塞整个调度轮。
         """
+        try:
+            self.repo.recover_stale_claims()
+        except Exception:  # noqa: BLE001 — 回收失败不阻断调度
+            logger.warning("off-peak stale claim recovery failed", exc_info=True)
+
+        if not is_resource_available():
+            logger.info(
+                "off-peak dispatch skipped: system resource pressure high"
+            )
+            return []
+
         claimed = self.repo.claim_due(idle_level=idle_level, limit=limit)
-        for task in claimed:
-            await self._execute_task(task)
+        if not claimed:
+            return []
+        await asyncio.gather(
+            *(self._execute_task(task) for task in claimed),
+            return_exceptions=True,
+        )
         return claimed
 
     async def _execute_task(self, task: OffPeakTask) -> None:
+        """执行任务并维持 claim 租约（review H2：长任务不被误回收）。
+
+        执行超过租约（600s）而没有续约时，调度 tick 会把任务回收为 queued
+        并再次 claim，导致同一任务并发执行两次。这里在后台每 200s 续约。
+        """
+        renewal = asyncio.create_task(
+            self._renew_claim_loop(task.task_id),
+            name=f"off-peak-lease-{task.task_id}",
+        )
+        try:
+            await self._execute_task_inner(task)
+        finally:
+            renewal.cancel()
+            with suppress(asyncio.CancelledError):
+                await renewal
+
+    async def _renew_claim_loop(self, task_id: str) -> None:
+        while True:
+            await asyncio.sleep(CLAIM_RENEW_INTERVAL_SECONDS)
+            try:
+                self.repo.renew_claim(task_id)
+            except Exception:  # noqa: BLE001 — 续约失败留给 stale 回收兜底
+                logger.debug(
+                    "off-peak claim renew failed task=%s", task_id, exc_info=True
+                )
+
+    async def _execute_task_inner(self, task: OffPeakTask) -> None:
         """执行单个闲时任务。
 
         委托给装配期注入的 ``chat_executor``。
@@ -143,6 +217,10 @@ class OffPeakService:
         终态写入持久化 outbox（TEC v2 G4），进程重启后通知不丢。
         每次执行（含重试）在 ``task_run_ledger`` 独立记一对 begin/finish-fail
         （TEC v2 B2），便于事后归因与可观测。
+
+        O3：``max_runtime_seconds`` 超时与 ``max_tokens`` 超限都不直接判失败，
+        而是走 retry 退避重排（连续超限才落 FAILED）。
+        O5：执行轮标记 ``off_peak_execution``，工具层据此拒绝递归派生子任务。
         """
         executor = self._chat_executor
         ledger_run_id = self._begin_ledger_run(task)
@@ -156,13 +234,29 @@ class OffPeakService:
             self._notify(task, "no chat executor configured")
             return
 
+        started_ms = int(time.time() * 1000)
         try:
-            result_session_id = await executor(
-                task.session_id,
-                task.prompt,
-                task.resume_session,
-                task.title,
-            )
+            with off_peak_execution():
+                coroutine = executor(
+                    task.session_id,
+                    task.prompt,
+                    task.resume_session,
+                    task.title,
+                )
+                if task.max_runtime_seconds:
+                    result_session_id = await asyncio.wait_for(
+                        coroutine, timeout=float(task.max_runtime_seconds)
+                    )
+                else:
+                    result_session_id = await coroutine
+            if task.max_tokens:
+                used = self._session_tokens_since(
+                    result_session_id or task.session_id, started_ms
+                )
+                if used > int(task.max_tokens):
+                    raise OffPeakBudgetExceededError(
+                        f"token budget exceeded: {used} > {task.max_tokens}"
+                    )
             self.repo.mark_completed(
                 task.task_id, result_session_id=result_session_id
             )
@@ -173,19 +267,47 @@ class OffPeakService:
             )
             self._end_ledger_run(ledger_run_id, error=None)
             self._notify(task, None)
+        except OffPeakBudgetExceededError as exc:
+            self._handle_retryable_failure(task, str(exc), ledger_run_id)
+        except asyncio.TimeoutError:  # noqa: UP041 — py3.10 与内置 TimeoutError 不同
+            self._handle_retryable_failure(
+                task,
+                f"runtime budget exceeded (>{task.max_runtime_seconds}s)",
+                ledger_run_id,
+            )
         except Exception as exc:
-            logger.warning("Off-peak task %s failed: %s", task.task_id, exc)
-            new_count = self.repo.increment_retry(task.task_id)
-            if new_count < 0:
-                # MEDIUM-4 修正：只在终态失败时发通知，重试中的异常不打扰用户。
-                # 且 outbox id 是确定性的（按 task_id），成功 push 会 REPLACE
-                # 之前的失败行 —— 若任务后续重试成功，用户看到成功通知是合理的。
-                self.repo.mark_failed(task.task_id, str(exc))
-                self._end_ledger_run(ledger_run_id, error=str(exc))
-                self._notify(task, str(exc))
-            else:
-                # 重试中：本次尝试失败但任务未终态，仍然在 ledger 留下记录。
-                self._end_ledger_run(ledger_run_id, error=str(exc))
+            self._handle_retryable_failure(task, str(exc), ledger_run_id)
+
+    def _handle_retryable_failure(
+        self,
+        task: OffPeakTask,
+        message: str,
+        ledger_run_id: Optional[str],
+    ) -> None:
+        """失败/超预算：未达重试上限则退避重排，超限才落 FAILED 并通知。"""
+        logger.warning("Off-peak task %s failed: %s", task.task_id, message)
+        new_count = self.repo.increment_retry(task.task_id, error=message)
+        if new_count < 0:
+            # MEDIUM-4 修正：只在终态失败时发通知，重试中的异常不打扰用户。
+            # 且 outbox id 是确定性的（按 task_id），成功 push 会 REPLACE
+            # 之前的失败行 —— 若任务后续重试成功，用户看到成功通知是合理的。
+            self.repo.mark_failed(task.task_id, message)
+            self._end_ledger_run(ledger_run_id, error=message)
+            self._notify(task, message)
+        else:
+            # 重试中：本次尝试失败但任务未终态，仍然在 ledger 留下记录。
+            self._end_ledger_run(ledger_run_id, error=message)
+
+    @staticmethod
+    def _session_tokens_since(session_id: str, since_ms: int) -> int:
+        """读取会话自 since_ms 起的 token 用量（失败 fail-open 返 0）。"""
+        try:
+            from backend.services.usage_tracker import UsageTracker
+
+            return int(UsageTracker().session_usage_since(session_id, since_ms))
+        except Exception:  # noqa: BLE001 — 预算读取失败不阻断任务
+            logger.debug("off-peak token budget read failed", exc_info=True)
+            return 0
 
     # ─── Ledger helpers（B2 per-attempt 接线）────────────────────────────
 
