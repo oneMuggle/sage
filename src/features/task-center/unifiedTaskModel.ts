@@ -72,6 +72,8 @@ export const GOAL_STATUS_MAP: Readonly<Record<GoalStatus, TaskCenterStatus>> = {
   pending: 'queued',
   running: 'running',
   paused: 'paused',
+  blocked: 'awaiting_approval',
+  disarmed: 'paused',
   completed: 'succeeded',
   failed: 'failed',
   cancelled: 'cancelled',
@@ -91,6 +93,8 @@ export const SCHEDULED_STATUS_MAP: Readonly<
   running: 'running',
   succeeded: 'succeeded',
   failed: 'failed',
+  missed: 'failed',
+  expired: 'cancelled',
 };
 
 /** Phase 1 batch 2d: Off-Peak 任务状态 → 任务中心状态。 */
@@ -106,9 +110,11 @@ export const OFF_PEAK_STATUS_MAP: Readonly<Record<OffPeakStatus, TaskCenterStatu
 export const JOB_STATUS_MAP: Readonly<Record<JobStatus, TaskCenterStatus>> = {
   pending: 'queued',
   running: 'running',
+  stopping: 'running',
   completed: 'succeeded',
   failed: 'failed',
   killed: 'cancelled',
+  lost: 'failed',
 };
 
 /** 只有排队/运行/失败的闲时任务进入任务中心（完成属历史噪音）。 */
@@ -116,9 +122,15 @@ export function isOffPeakVisible(status: OffPeakStatus): boolean {
   return status === 'queued' || status === 'running' || status === 'failed';
 }
 
-/** 后台作业同理：pending/running/failed 可见。 */
+/** 后台作业同理：pending/running/stopping/failed/lost 可见。 */
 export function isJobVisible(status: JobStatus): boolean {
-  return status === 'pending' || status === 'running' || status === 'failed';
+  return (
+    status === 'pending' ||
+    status === 'running' ||
+    status === 'stopping' ||
+    status === 'failed' ||
+    status === 'lost'
+  );
 }
 
 export const LANE_STATUS_MAP: Readonly<Record<LaneStatus, TaskCenterStatus>> = {
@@ -510,6 +522,7 @@ export function normalizeGoalTask(goal: Goal): UnifiedTaskEntry | null {
       triggerMode: goal.trigger_mode,
       degradation: goal.degradation_level,
       round: goal.current_round,
+      reasonCode: goal.status_reason?.code ?? null,
     },
   };
 }
@@ -537,8 +550,11 @@ export function normalizeTodoTask(todo: Todo): UnifiedTaskEntry | null {
 
 export function normalizeScheduledTask(task: ScheduledTask): UnifiedTaskEntry | null {
   const last = task.last_status ?? 'never';
-  // never / succeeded 不展示：历史成功不是待办（spec §4.4）
-  if (last !== 'running' && last !== 'failed') return null;
+  // never / succeeded 不展示：历史成功不是待办（spec §4.4）；
+  // v36：missed/expired 是"没跑成"的缺口，必须可见。
+  if (last !== 'running' && last !== 'failed' && last !== 'missed' && last !== 'expired') {
+    return null;
+  }
   return {
     id: `scheduled:${task.id}`,
     source: 'scheduled',
@@ -571,10 +587,7 @@ export function normalizeOffPeakTask(task: OffPeakTask): UnifiedTaskEntry | null
     cancellable: task.status === 'queued',
     detailPath: null,
     openTarget: null,
-    cancelRef:
-      task.status === 'queued'
-        ? { source: 'off_peak', rawId: task.task_id }
-        : null,
+    cancelRef: task.status === 'queued' ? { source: 'off_peak', rawId: task.task_id } : null,
     meta: {
       sessionId: task.session_id,
       idleLevel: task.idle_level_required,

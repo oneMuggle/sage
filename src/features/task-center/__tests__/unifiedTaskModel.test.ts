@@ -34,11 +34,13 @@ import {
 } from '../unifiedTaskModel';
 
 describe('unifiedTaskModel / 状态映射表', () => {
-  it('goal 六状态全覆盖，completed → succeeded', () => {
+  it('goal 八状态全覆盖，completed → succeeded', () => {
     expect(GOAL_STATUS_MAP).toEqual({
       pending: 'queued',
       running: 'running',
       paused: 'paused',
+      blocked: 'awaiting_approval',
+      disarmed: 'paused',
       completed: 'succeeded',
       failed: 'failed',
       cancelled: 'cancelled',
@@ -54,12 +56,14 @@ describe('unifiedTaskModel / 状态映射表', () => {
     });
   });
 
-  it('scheduled 四状态全覆盖', () => {
+  it('scheduled 六状态全覆盖', () => {
     expect(SCHEDULED_STATUS_MAP).toEqual({
       never: 'queued',
       running: 'running',
       succeeded: 'succeeded',
       failed: 'failed',
+      missed: 'failed',
+      expired: 'cancelled',
     });
   });
 
@@ -109,6 +113,9 @@ const makeGoal = (over: Partial<Goal> = {}): Goal => ({
   last_error: null,
   trigger_mode: 'conditional',
   execution_conditions: [],
+  revision: 1,
+  boot_id: null,
+  status_reason: null,
   ...over,
 });
 
@@ -375,9 +382,11 @@ describe('unifiedTaskModel / off_peak 与 job 归一（批次 2d）', () => {
     expect(JOB_STATUS_MAP).toEqual({
       pending: 'queued',
       running: 'running',
+      stopping: 'running',
       completed: 'succeeded',
       failed: 'failed',
       killed: 'cancelled',
+      lost: 'failed',
     });
   });
 
@@ -412,9 +421,7 @@ describe('unifiedTaskModel / off_peak 与 job 归一（批次 2d）', () => {
     });
     expect(running?.startedAt).toBe(Date.parse('2026-12-05T10:00:00Z'));
 
-    const failed = normalizeJobTask(
-      job({ status: 'failed', result_summary: 'crash' }),
-    );
+    const failed = normalizeJobTask(job({ status: 'failed', result_summary: 'crash' }));
     expect(failed?.error).toBe('crash');
 
     expect(normalizeJobTask(job({ status: 'killed' }))).toBeNull();

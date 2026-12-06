@@ -93,6 +93,26 @@ export async function cancelGoal(goalId: string): Promise<Goal> {
   });
 }
 
+/** 人工阻塞目标（附原因码，不自动续轮） */
+export async function blockGoal(
+  goalId: string,
+  input: { code: string; detail?: string },
+): Promise<Goal> {
+  return backendRequest<Goal>({
+    method: 'POST',
+    path: `${BASE}/${goalId}/block`,
+    body: { code: input.code, detail: input.detail ?? '' },
+  });
+}
+
+/** 恢复被 BLOCKED / DISARMED / PAUSED 的目标到 PENDING */
+export async function resumeGoal(goalId: string): Promise<Goal> {
+  return backendRequest<Goal>({
+    method: 'POST',
+    path: `${BASE}/${goalId}/resume`,
+  });
+}
+
 /** 获取执行报告 */
 export async function getExecutionReport(goalId: string): Promise<ExecutionReport> {
   return backendRequest<ExecutionReport>({
@@ -133,19 +153,11 @@ export async function getContinuation(goalId: string): Promise<ContinuationStatu
   });
 }
 
-export function formatGoalListQuerySummary(
-  status?: GoalStatus,
-  limit = 50,
-  offset = 0,
-): string {
+export function formatGoalListQuerySummary(status?: GoalStatus, limit = 50, offset = 0): string {
   return `path=${BASE} · status=${status ?? 'all'} · limit=${limit} · offset=${offset}`;
 }
 
-export function formatGoalListQueryJson(
-  status?: GoalStatus,
-  limit = 50,
-  offset = 0,
-): string {
+export function formatGoalListQueryJson(status?: GoalStatus, limit = 50, offset = 0): string {
   return JSON.stringify(
     {
       basePath: BASE,

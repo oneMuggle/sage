@@ -15,6 +15,9 @@ export const zhTaskCenter = {
   'taskCenter.source.goal': '闲时目标',
   'taskCenter.source.todo': '待办',
   'taskCenter.source.scheduled': '定时任务',
+  'taskCenter.source.evolution': '进化任务',
+  'taskCenter.source.off_peak': '闲时任务',
+  'taskCenter.source.job': '后台作业',
 
   // 分组
   'taskCenter.group.active': '进行中',

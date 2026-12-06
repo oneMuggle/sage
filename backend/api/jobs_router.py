@@ -37,16 +37,44 @@ def list_jobs(
 def job_output(
     job_id: str,
     lines: int = Query(default=50, ge=1, le=200, description="返回的最新行数"),
+    offset: Optional[int] = Query(
+        default=None,
+        ge=0,
+        description="按字节偏移增量读取输出文件；省略则返回内存环尾部",
+    ),
+    max_bytes: int = Query(
+        default=65536, ge=1, le=1_048_576, description="单次读取的最大字节数"
+    ),
 ) -> Dict[str, Any]:
-    """读取后台作业输出环的最近若干行（只读诊断）。"""
+    """读取后台作业输出（只读诊断）。
+
+    - 不传 ``offset``：返回内存输出环的最新 ``lines`` 行（向后兼容）；
+    - 传 ``offset``：从输出文件按字节偏移续读，返回 ``next_offset``，
+      调用方可凭它持续增量拉取（``eof=True`` 表示已追上）。
+    """
     registry = get_job_registry()
     snapshot = registry.get(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="job not found")
+    if offset is not None:
+        result = registry.read_output(
+            job_id, offset=int(offset), max_bytes=int(max_bytes)
+        )
+        return {
+            "job_id": job_id,
+            "status": snapshot.status.value,
+            "lines": result["lines"],
+            "next_offset": result["next_offset"],
+            "lossy": result["lossy"],
+            "eof": result["eof"],
+        }
     return {
         "job_id": job_id,
         "status": snapshot.status.value,
         "lines": registry.output_tail(job_id, lines),
+        "next_offset": snapshot.output_offset,
+        "lossy": snapshot.output_lossy,
+        "eof": True,
     }
 
 

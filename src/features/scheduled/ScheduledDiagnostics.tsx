@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   scheduledClient,
   type ScheduledDoctorSnapshot,
+  type ScheduledLeaderSnapshot,
   type ScheduledOccurrence,
   type ScheduledRunRecord,
 } from '../../shared/api/scheduledClient';
@@ -22,6 +23,7 @@ export function ScheduledDiagnostics() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [doctor, setDoctor] = useState<ScheduledDoctorSnapshot | null>(null);
+  const [leader, setLeader] = useState<ScheduledLeaderSnapshot | null>(null);
   const [runs, setRuns] = useState<ScheduledRunRecord[]>([]);
   const [occurrences, setOccurrences] = useState<ScheduledOccurrence[]>([]);
   const loadedRef = useRef(false);
@@ -30,12 +32,14 @@ export function ScheduledDiagnostics() {
     setLoading(true);
     setError(null);
     try {
-      const [snapshot, runResult, occurrenceResult] = await Promise.all([
+      const [snapshot, runResult, occurrenceResult, leaderSnapshot] = await Promise.all([
         scheduledClient.doctor(),
         scheduledClient.runs({ limit: 20 }),
         scheduledClient.occurrences({ limit: 20 }),
+        scheduledClient.leader(),
       ]);
       setDoctor(snapshot);
+      setLeader(leaderSnapshot);
       setRuns(Array.isArray(runResult?.runs) ? runResult.runs : []);
       setOccurrences(
         Array.isArray(occurrenceResult?.occurrences) ? occurrenceResult.occurrences : [],
@@ -90,6 +94,14 @@ export function ScheduledDiagnostics() {
           ),
         ),
       },
+      {
+        label: 'Leader',
+        value: leader?.lease
+          ? `${leader.lease.is_holder ? 'this instance' : leader.lease.holder_id}${
+              leader.lease.is_expired ? ' · expired' : ''
+            }`
+          : 'none',
+      },
     );
   }
 
@@ -116,10 +128,10 @@ export function ScheduledDiagnostics() {
           <span>{t('scheduled.diagnostics.title')}</span>
         </span>
         <span className="flex items-center gap-2 text-ui-xs text-text-secondary">
-          <span>{open ? t('scheduled.diagnostics.collapse') : t('scheduled.diagnostics.expand')}</span>
-          <ChevronDown
-            className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`}
-          />
+          <span>
+            {open ? t('scheduled.diagnostics.collapse') : t('scheduled.diagnostics.expand')}
+          </span>
+          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
         </span>
       </button>
 
@@ -218,22 +230,26 @@ export function ScheduledDiagnostics() {
                   t('scheduled.diagnostics.attempt'),
                   t('scheduled.diagnostics.scheduled_at'),
                 ]}
-                rows={occurrences.slice(0, 10).map((occurrence) => [
-                  occurrence.status,
-                  String(occurrence.attempt),
-                  formatTime(occurrence.scheduled_at, locale),
-                ])}
+                rows={occurrences
+                  .slice(0, 10)
+                  .map((occurrence) => [
+                    occurrence.status,
+                    String(occurrence.attempt),
+                    formatTime(occurrence.scheduled_at, locale),
+                  ])}
                 empty={t('scheduled.diagnostics.empty')}
               />
 
               <DiagnosticsTable
                 title={t('scheduled.diagnostics.runs')}
                 headers={['kind', t('scheduled.diagnostics.status'), 'started_at']}
-                rows={runs.slice(0, 10).map((run) => [
-                  `${run.task_kind}/${run.task_name}`,
-                  run.state,
-                  formatTime(run.started_at, locale),
-                ])}
+                rows={runs
+                  .slice(0, 10)
+                  .map((run) => [
+                    `${run.task_kind}/${run.task_name}`,
+                    run.state,
+                    formatTime(run.started_at, locale),
+                  ])}
                 empty={t('scheduled.diagnostics.empty')}
               />
             </>

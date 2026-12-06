@@ -43,6 +43,9 @@ class ScheduledTask:
     #: 失败退避重试跨重启归属的槽位（Phase 1 occurrence ledger）。
     pending_occurrence_run_id: Optional[str] = None
     pending_occurrence_scheduled_at: Optional[int] = None
+    #: per-task misfire 覆盖（None 表示沿用 ``SchedulerService`` 的全局策略）。
+    misfire_grace_ms: Optional[int] = None
+    misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -74,6 +77,12 @@ class ScheduledTask:
                 if raw.get("pending_occurrence_scheduled_at") is not None
                 else None
             ),
+            misfire_grace_ms=(
+                int(raw["misfire_grace_ms"])
+                if raw.get("misfire_grace_ms") is not None
+                else None
+            ),
+            misfire_on_miss=raw.get("misfire_on_miss"),  # type: ignore[arg-type]
         )
 
 

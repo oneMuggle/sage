@@ -13,9 +13,11 @@ scheduler loop, so a bad task cannot kill the scheduler.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import random
+import socket
 import threading
 import time
 import uuid
@@ -80,6 +82,24 @@ SCHEDULED_TASK_CLAIM_LEASE_SECONDS = 900
 RETRY_BASE_MS = 30_000       # 30s
 RETRY_CAP_MS = 900_000       # 15min
 RETRY_MAX_ATTEMPTS = 5
+
+#: S1：leader 周期性从 SQLite 重读任务定义，感知 follower 的增删改。
+TASK_SYNC_INTERVAL_SECONDS = 5.0
+
+#: S4：执行期间续约认领租约的间隔（租约本身 900s）。
+CLAIM_HEARTBEAT_INTERVAL_SECONDS = 60.0
+
+#: S3：整点任务（minute=0 且 hour=*）的稳定抖动窗口。
+STAGGER_WINDOW_MS = 300_000
+
+#: S3：启动期 run_late 补跑的间隔，避免多任务同时开跑。
+STARTUP_CATCH_UP_SPACING_MS = 5_000
+
+#: S2：单个任务一次折叠审计最多统计的漏槽数（防止极端脏数据）。
+MISFIRE_FOLD_LIMIT = 1_000
+
+#: 本进程世代（S1/G1 用于区分"重启前遗留"与"本进程执行"）。
+BOOT_ID = f"{socket.gethostname()}:{uuid.uuid4().hex[:8]}"
 
 
 def _compute_backoff(attempt: int) -> int:
@@ -155,7 +175,9 @@ class SchedulerService:
         self._store_path = Path(store_path)
         self._message_repo = message_repo
         self._session_repo = session_repo
-        self._lock = threading.Lock()
+        # RLock：_schedule_job 在持锁路径（update/sync）中可能触发
+        # _record_oneshot_missed / _record_run，普通 Lock 会自锁死。
+        self._lock = threading.RLock()
         self._tasks: Dict[str, ScheduledTask] = {}
         self._running = set()
         # TEC M4：misfire 策略（全局，不持久化）。
@@ -172,6 +194,9 @@ class SchedulerService:
         # (2026-11-03). 不设置时 APScheduler 用其内部默认 (系统本地),
         # 但行为依赖 tzlocal 是否可用, 显式传入更稳.
         self._scheduler = BackgroundScheduler(daemon=True, timezone=local_timezone())
+        # APScheduler 的 shutdown() 之后实例不可复用；失主降级 → 重新接管时
+        # 需要重建 scheduler 并重新登记作业。
+        self._scheduler_shutdown = False
         self._evolution_tasks: Dict[str, "BaseEvolutionTask"] = {}  # noqa: UP037
         self._repository = ScheduledTaskRepository(db) if db is not None else None
         # Phase 1：槽位级 occurrence 账本（仅 SQLite 模式）。JSON/单测模式为
@@ -194,6 +219,10 @@ class SchedulerService:
         # 填入）。为 ``None`` 时 ``_fire`` 降级到 ``deliver`` 行为，保证启动
         # 顺序不影响基础功能。
         self._executor: Optional[TaskRunner] = None
+        # S1：leader 侧配置同步线程（感知 follower 的增删改）。
+        self._sync_thread: Optional[threading.Thread] = None
+        self._sync_stop = threading.Event()
+        self._startup_catch_up_seq = 0
         if self._repository is None:
             self._load_from_disk()
         else:
@@ -253,13 +282,38 @@ class SchedulerService:
             raise ValidationError("invalid cron expression")
         return {"kind": "recurring", "cron": cron_expr}
 
-    def _next_run_for(self, schedule: Dict[str, Any], enabled: bool) -> Optional[int]:
+    @staticmethod
+    def _validate_misfire_fields(
+        grace_ms: Optional[int], on_miss: Optional[str]
+    ) -> None:
+        if (
+            grace_ms is not None
+            and (
+                isinstance(grace_ms, bool)
+                or not isinstance(grace_ms, int)
+                or grace_ms < 0
+            )
+        ):
+            raise ValidationError(
+                "misfire_grace_ms must be a non-negative integer"
+            )
+        if on_miss is not None and on_miss not in ("skip", "run_late", "expire"):
+            raise ValidationError(
+                "misfire_on_miss must be one of skip/run_late/expire"
+            )
+
+    def _next_run_for(
+        self,
+        schedule: Dict[str, Any],
+        enabled: bool,
+        task_id: Optional[str] = None,
+    ) -> Optional[int]:
         if not enabled:
             return None
         try:
             if schedule.get("kind") == "once":
                 return schedule["at"]
-            return self._compute_next_cron_run(schedule["cron"])
+            return self._compute_next_cron_run(schedule["cron"], task_id=task_id)
         except (ValueError, KeyError, TypeError):
             # 2026-09-19: 磁盘脏数据（损坏 cron / 缺字段）不得阻断启动。
             # _record_run 会经此计算 next_run；若在此抛异常，_reschedule_all
@@ -278,6 +332,8 @@ class SchedulerService:
         enabled: bool = True,
         max_runs: Optional[int] = None,
         mode: Literal["execute", "deliver"] = "execute",
+        misfire_grace_ms: Optional[int] = None,
+        misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None,
     ) -> ScheduledTask:
         if not name or not name.strip():
             raise ValidationError("name must not be empty")
@@ -289,15 +345,19 @@ class SchedulerService:
             raise ValidationError("max_runs must be a positive integer")
         if mode not in ("execute", "deliver"):
             raise ValidationError("mode must be 'execute' or 'deliver'")
+        self._validate_misfire_fields(misfire_grace_ms, misfire_on_miss)
         if not self._session_repo_exists(session_id):
             raise ValidationError(f"session not found: {session_id}")
         validated_schedule = self._validate_schedule(task_type, schedule)
+        task_id = f"task-{uuid.uuid4().hex[:8]}"
         task = ScheduledTask(
-            id=f"task-{uuid.uuid4().hex[:8]}", name=name.strip(), type=task_type,
+            id=task_id, name=name.strip(), type=task_type,
             schedule=validated_schedule, session_id=session_id, content=content,
             enabled=enabled, created_at=int(time.time() * 1000),
-            next_run=self._next_run_for(validated_schedule, enabled),
+            next_run=self._next_run_for(validated_schedule, enabled, task_id=task_id),
             max_runs=max_runs, mode=mode,
+            misfire_grace_ms=misfire_grace_ms,
+            misfire_on_miss=misfire_on_miss,
         )
         with self._lock:
             self._tasks[task.id] = task
@@ -312,8 +372,31 @@ class SchedulerService:
                 raise TaskNotFoundError(task_id)
             if task_id in self._running:
                 raise ValidationError("task is running; retry editing after it finishes")
+            if self._repository is not None:
+                try:
+                    if self._repository.is_claimed(task_id):
+                        raise ValidationError(
+                            "task is running on another instance; retry editing "
+                            "after it finishes"
+                        )
+                except ValidationError:
+                    raise
+                except Exception:  # noqa: BLE001 — 认领检查失败不阻断编辑
+                    logger.debug("cross-instance claim check failed", exc_info=True)
             current = self._tasks[task_id]
-            allowed = {"name", "enabled", "type", "schedule", "content", "session_id", "max_runs", "mode"}
+            # 多实例：以 DB 最新行作为运行态基线，避免 follower 的陈旧副本
+            # 覆盖 leader 已写入的 last_run/next_run/claim 等字段。
+            if self._repository is not None:
+                try:
+                    latest = self._repository.get(task_id)
+                    if latest is not None:
+                        current = ScheduledTask.from_dict(latest)
+                except Exception:  # noqa: BLE001
+                    logger.debug("task update baseline read failed", exc_info=True)
+            allowed = {
+                "name", "enabled", "type", "schedule", "content", "session_id",
+                "max_runs", "mode", "misfire_grace_ms", "misfire_on_miss",
+            }
             if set(changes) - allowed:
                 raise ValidationError("unknown task field")
             new_name = changes.get("name", current.name)
@@ -324,6 +407,12 @@ class SchedulerService:
             schedule = changes.get("schedule", current.schedule)
             new_max_runs = changes.get("max_runs", current.max_runs)
             new_mode = changes.get("mode", current.mode)
+            new_misfire_grace = changes.get(
+                "misfire_grace_ms", current.misfire_grace_ms
+            )
+            new_misfire_on_miss = changes.get(
+                "misfire_on_miss", current.misfire_on_miss
+            )
             if not isinstance(new_name, str) or not new_name.strip():
                 raise ValidationError("name must not be empty")
             if not isinstance(new_content, str) or not new_content.strip():
@@ -334,6 +423,9 @@ class SchedulerService:
                 raise ValidationError("max_runs must be a positive integer")
             if new_mode not in ("execute", "deliver"):
                 raise ValidationError("mode must be 'execute' or 'deliver'")
+            self._validate_misfire_fields(
+                new_misfire_grace, new_misfire_on_miss
+            )
             if new_session != current.session_id and not self._session_repo_exists(new_session):
                 raise ValidationError(f"session not found: {new_session}")
             if not isinstance(schedule, dict):
@@ -346,8 +438,10 @@ class SchedulerService:
             updated = replace(
                 current, name=new_name.strip(), enabled=new_enabled, type=new_type,
                 schedule=validated, content=new_content, session_id=new_session,
-                next_run=self._next_run_for(validated, new_enabled),
+                next_run=self._next_run_for(validated, new_enabled, task_id=task_id),
                 max_runs=new_max_runs, mode=new_mode,
+                misfire_grace_ms=new_misfire_grace,
+                misfire_on_miss=new_misfire_on_miss,
             )
             self._tasks[task_id] = updated
             self._persist(updated)
@@ -378,7 +472,9 @@ class SchedulerService:
             if task_id not in self._tasks:
                 raise TaskNotFoundError(task_id)
             task = self._tasks[task_id]
-        self._fire(task)
+        # S5：手动触发使用独立台账语义 —— 不推进 next_run、不消耗
+        # run_count、不改变 enabled（见 _record_run(manual=True)）。
+        self._fire(task, manual=True)
 
     # ---------- evolution tasks (PR-C §5.1) ----------
 
@@ -527,13 +623,40 @@ class SchedulerService:
         _run_evolution_task(name, task, trigger="scheduled")
 
     def start(self) -> None:
+        if self._scheduler_shutdown:
+            # 失主后重新接管：重建 BackgroundScheduler 并重新登记全部作业。
+            self._scheduler = BackgroundScheduler(
+                daemon=True, timezone=local_timezone()
+            )
+            self._scheduler_shutdown = False
+            self._reschedule_all()
         if not self._scheduler.running:
+            # S2/S3：启动期折叠停机期间的漏槽（latest-only），并给 run_late
+            # 补跑留出有界间隔，避免"重启即风暴"。仅 leader 调用本方法。
+            self._fold_missed_on_startup_all()
             self._scheduler.start()
             logger.info("scheduler started with %d jobs", len(self._tasks))
+        else:
+            # 失主时通过 pause() 降级；重新接管时恢复处理（幂等）。
+            self._scheduler.resume()
+        self._start_sync_thread()
+
+    def pause(self) -> None:
+        """降级：暂停 APScheduler 的处理与配置同步，但保留作业登记。
+
+        与 ``shutdown`` 不同，pause 后可由 ``start()`` 直接恢复，不会丢失
+        evolution/system 等不在持久化任务表中的作业。
+        """
+        self._stop_sync_thread()
+        if self._scheduler.running:
+            self._scheduler.pause()
+        logger.info("scheduler paused (leadership lost)")
 
     def shutdown(self) -> None:
+        self._stop_sync_thread()
         if self._scheduler.running:
             self._scheduler.shutdown(wait=False)
+            self._scheduler_shutdown = True
         logger.info("scheduler shut down")
 
     def is_running(self) -> bool:
@@ -585,6 +708,316 @@ class SchedulerService:
 
     # ---------- internal helpers ----------
 
+    # ── S1：多实例任务定义同步 ─────────────────────────────────────
+    @staticmethod
+    def _task_definition(task: ScheduledTask) -> tuple:
+        """只比较「定义」字段；运行态字段（last_run/next_run/claim）不参与，
+        避免 leader 自己的执行写回被误判为定义变更。"""
+        return (
+            task.name,
+            task.type,
+            json.dumps(task.schedule, sort_keys=True, ensure_ascii=False),
+            task.session_id,
+            task.content,
+            task.enabled,
+            task.max_runs,
+            task.mode,
+            task.misfire_grace_ms,
+            task.misfire_on_miss,
+        )
+
+    def _start_sync_thread(self) -> None:
+        if self._repository is None:
+            return
+        if self._sync_thread is not None and self._sync_thread.is_alive():
+            return
+        self._sync_stop.clear()
+        self._sync_thread = threading.Thread(
+            target=self._sync_loop,
+            name="scheduler-task-sync",
+            daemon=True,
+        )
+        self._sync_thread.start()
+
+    def _stop_sync_thread(self) -> None:
+        self._sync_stop.set()
+        thread = self._sync_thread
+        self._sync_thread = None
+        if (
+            thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
+            thread.join(timeout=2.0)
+
+    def _sync_loop(self) -> None:
+        while not self._sync_stop.wait(TASK_SYNC_INTERVAL_SECONDS):
+            try:
+                self._sync_from_repository()
+            except Exception:  # noqa: BLE001 — 同步失败不得拖垮调度线程
+                logger.exception("scheduled task definition sync failed (ignored)")
+
+    def _sync_from_repository(self) -> int:
+        """从 SQLite 重读任务定义，应用 follower 的增/删/改。
+
+        只感知定义字段变化；leader 的运行态字段保持不变。删除在 DB 中生效
+        后，leader 下一个同步周期移除内存任务与 APScheduler 作业。
+        返回变更条数。
+        """
+        if self._repository is None:
+            return 0
+        try:
+            rows = self._repository.list_all()
+        except Exception:  # noqa: BLE001
+            logger.debug("task sync read failed", exc_info=True)
+            return 0
+        db_tasks: Dict[str, ScheduledTask] = {}
+        for row in rows:
+            try:
+                task = ScheduledTask.from_dict(row)
+            except Exception:  # noqa: BLE001 — 单条坏数据跳过
+                logger.warning("task sync: skipping malformed row %r", row.get("id"))
+                continue
+            db_tasks[task.id] = task
+
+        changed = 0
+        with self._lock:
+            for task_id in set(self._tasks) - set(db_tasks):
+                self._tasks.pop(task_id, None)
+                with suppress(JobLookupError):
+                    self._scheduler.remove_job(task_id)
+                changed += 1
+            for task_id, incoming in db_tasks.items():
+                current = self._tasks.get(task_id)
+                if current is None:
+                    self._tasks[task_id] = incoming
+                    self._schedule_job(incoming)
+                    changed += 1
+                    continue
+                if self._task_definition(current) == self._task_definition(incoming):
+                    continue
+                merged = replace(
+                    current,
+                    name=incoming.name,
+                    type=incoming.type,
+                    schedule=incoming.schedule,
+                    session_id=incoming.session_id,
+                    content=incoming.content,
+                    enabled=incoming.enabled,
+                    max_runs=incoming.max_runs,
+                    mode=incoming.mode,
+                    misfire_grace_ms=incoming.misfire_grace_ms,
+                    misfire_on_miss=incoming.misfire_on_miss,
+                    next_run=self._next_run_for(
+                        incoming.schedule, incoming.enabled, task_id=task_id
+                    ),
+                    pending_occurrence_run_id=None,
+                    pending_occurrence_scheduled_at=None,
+                )
+                self._tasks[task_id] = merged
+                self._persist(merged)
+                self._schedule_job(merged)
+                changed += 1
+        if changed:
+            logger.info(
+                "scheduled task definitions synced from DB: %d change(s)", changed
+            )
+        return changed
+
+    # ── S2/S3：misfire 覆盖、漏槽折叠、稳定抖动 ─────────────────────
+    def _policy_for(self, task: ScheduledTask) -> MisfirePolicy:
+        grace = (
+            task.misfire_grace_ms
+            if task.misfire_grace_ms is not None
+            else self._misfire_policy.grace_ms
+        )
+        action = task.misfire_on_miss or self._misfire_policy.on_miss
+        if action not in ("skip", "run_late", "expire"):
+            action = self._misfire_policy.on_miss
+        return MisfirePolicy(grace_ms=int(grace), on_miss=action)
+
+    @staticmethod
+    def _is_staggered_cron(cron_expr: str) -> bool:
+        """整点任务（minute=0 且 hour=*）需要稳定抖动打散洪峰。"""
+        fields = cron_expr.split()
+        return len(fields) == 5 and fields[0] == "0" and fields[1] == "*"
+
+    @staticmethod
+    def _stagger_offset_ms(task_id: str) -> int:
+        digest = hashlib.sha256(task_id.encode("utf-8")).hexdigest()
+        return int(digest[:8], 16) % STAGGER_WINDOW_MS
+
+    def _fold_missed_on_startup_all(self) -> None:
+        if self._repository is None:
+            return
+        self._startup_catch_up_seq = 0
+        for task in list(self._tasks.values()):
+            try:
+                self._fold_missed_for_task(task)
+            except Exception:  # noqa: BLE001 — 单条失败不阻断启动
+                logger.exception(
+                    "task %s: missed-slot folding failed (ignored)", task.id
+                )
+
+    def _fold_missed_for_task(self, task: ScheduledTask) -> None:
+        """停机期间错过的 recurring 槽位只折叠为一次审计：
+
+        - ``skip``：不回放，推进到下一个未来 cron 点；
+        - ``run_late``：只补跑最新一次，其余折叠（按启动序号错峰，避免风暴）；
+        - ``expire``：禁用任务。
+        """
+        if task.type != "recurring" or not task.enabled or task.next_run is None:
+            return
+        now_ms = int(time.time() * 1000)
+        policy = self._policy_for(task)
+        if now_ms - task.next_run <= policy.grace_ms:
+            return
+        cron_expr = str(task.schedule.get("cron") or "")
+        count = 0
+        try:
+            itr = croniter(cron_expr, (task.next_run / 1000.0) - 1)
+            while count < MISFIRE_FOLD_LIMIT:
+                candidate = int(itr.get_next(float) * 1000)
+                if candidate > now_ms:
+                    break
+                count += 1
+        except Exception:  # noqa: BLE001 — cron 脏数据交给 _schedule_job 处理
+            logger.warning("task %s: cannot fold missed slots", task.id, exc_info=True)
+            return
+        if count == 0:
+            count = 1
+        first_ms = task.next_run
+        self._record_terminal_occurrence(
+            task,
+            make_run_id(task.id, first_ms),
+            first_ms,
+            STATUS_SKIPPED,
+            f"misfire: {count} missed slot(s) folded (latest-only catch-up)",
+        )
+
+        action = policy.on_miss
+        updated: Optional[ScheduledTask] = None
+        with self._lock:
+            current = self._tasks.get(task.id)
+            if current is None or current.next_run != task.next_run:
+                return
+            if action == "expire":
+                updated = replace(
+                    current,
+                    enabled=False,
+                    next_run=None,
+                    last_attempt=now_ms,
+                    last_status="expired",
+                    last_error=(
+                        f"misfire: {count} missed slot(s) exceeded grace "
+                        "(expired on startup)"
+                    ),
+                    pending_occurrence_run_id=None,
+                    pending_occurrence_scheduled_at=None,
+                )
+            elif action == "run_late":
+                delay_ms = (
+                    self._startup_catch_up_seq * STARTUP_CATCH_UP_SPACING_MS
+                )
+                self._startup_catch_up_seq += 1
+                updated = replace(
+                    current,
+                    next_run=now_ms + delay_ms,
+                    last_attempt=now_ms,
+                    last_status="missed",
+                    last_error=(
+                        f"misfire: {count} missed slot(s); running latest once "
+                        f"in {delay_ms}ms"
+                    ),
+                    pending_occurrence_run_id=None,
+                    pending_occurrence_scheduled_at=None,
+                )
+            else:  # skip
+                updated = replace(
+                    current,
+                    next_run=self._next_run_for(
+                        current.schedule, current.enabled, task_id=current.id
+                    ),
+                    last_attempt=now_ms,
+                    last_status="missed",
+                    last_error=f"misfire: {count} missed slot(s) skipped",
+                    pending_occurrence_run_id=None,
+                    pending_occurrence_scheduled_at=None,
+                )
+            self._tasks[task.id] = updated
+            self._persist(updated)
+            if updated.enabled:
+                self._schedule_job(updated)
+            else:
+                with suppress(JobLookupError):
+                    self._scheduler.remove_job(updated.id)
+        logger.info(
+            "task %s: folded %d missed slot(s) on startup (action=%s)",
+            task.id,
+            count,
+            action,
+        )
+
+    def _record_oneshot_missed(self, task: ScheduledTask) -> None:
+        """启动期错过的一次性任务：落 ``missed`` 而非 ``failed`` 并写槽位账本。"""
+        now_ms = int(time.time() * 1000)
+        at_ms = int(task.schedule.get("at", now_ms))
+        self._record_terminal_occurrence(
+            task,
+            make_run_id(task.id, at_ms),
+            at_ms,
+            STATUS_MISSED,
+            "missed: backend was down at fire time",
+        )
+        updated: Optional[ScheduledTask] = None
+        with self._lock:
+            current = self._tasks.get(task.id)
+            if current is None:
+                return
+            updated = replace(
+                current,
+                enabled=False,
+                last_attempt=now_ms,
+                last_status="missed",
+                last_error="missed: backend was down at fire time",
+                next_run=None,
+                pending_occurrence_run_id=None,
+                pending_occurrence_scheduled_at=None,
+            )
+            self._tasks[task.id] = updated
+            self._persist(updated)
+        logger.warning(
+            "task %s: one-shot fire time (%s) missed during downtime; recorded as missed",
+            task.id,
+            task.schedule.get("at"),
+        )
+
+    # ── S4：执行期间续约 SQL 认领租约 ───────────────────────────────
+    def _start_claim_heartbeat(self, task_id: str) -> Optional[threading.Event]:
+        if self._repository is None:
+            return None
+        stop = threading.Event()
+
+        def _beat() -> None:
+            while not stop.wait(CLAIM_HEARTBEAT_INTERVAL_SECONDS):
+                try:
+                    self._repository.heartbeat_lease(
+                        task_id,
+                        lease_seconds=SCHEDULED_TASK_CLAIM_LEASE_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001 — 续约失败留给恢复扫描兜底
+                    logger.debug(
+                        "task %s: claim lease heartbeat failed", task_id,
+                        exc_info=True,
+                    )
+
+        threading.Thread(
+            target=_beat,
+            name=f"scheduled-lease-{task_id}",
+            daemon=True,
+        ).start()
+        return stop
+
     def _session_repo_exists(self, session_id: str) -> bool:
         exists = getattr(self._session_repo, "exists", None)
         if callable(exists):
@@ -594,9 +1027,15 @@ class SchedulerService:
             return get(session_id) is not None
         return True  # no repo available — allow (used in unit tests with full mock)
 
-    def _compute_next_cron_run(self, cron_expr: str) -> int:
-        itr = croniter(cron_expr, time.time())
-        return int(itr.get_next(float) * 1000)
+    def _compute_next_cron_run(
+        self, cron_expr: str, task_id: Optional[str] = None
+    ) -> int:
+        base = croniter(cron_expr, time.time()).get_next(float)
+        # S3：整点任务按 task_id 生成稳定 offset（默认 0–5 分钟窗口），
+        # 重启后 offset 不变，既打散整点洪峰又避免调度漂移。
+        if task_id and self._is_staggered_cron(cron_expr):
+            base += self._stagger_offset_ms(task_id) / 1000.0
+        return int(base * 1000)
 
     def _reschedule_all(self) -> None:
         # 2026-09-19: 单条坏任务不得阻断启动。磁盘上可能留有旧版本写入的
@@ -637,19 +1076,27 @@ class SchedulerService:
                 # 不可重入，嵌套获锁会死锁。触发场景：后端重启时磁盘上有
                 # 已过期的一次性任务，_schedule_job 在 __init__ 的
                 # _reschedule_all 中被调用，导致后端永久挂起。
-                self._record_run(task, error="missed: backend was down at fire time")
+                self._record_oneshot_missed(task)
                 return
             trigger = DateTrigger(run_date=run_dt)
         elif (
             task.next_run is not None
-            and task.next_run > now_ms
-            and task.last_status == "failed"
+            and task.next_run > now_ms - 1_000
+            and (
+                task.last_status in ("failed", "missed")
+                or self._is_staggered_cron(str(task.schedule.get("cron") or ""))
+            )
         ):
             # TEC Phase 0 fix：失败退避跨重启保留。last_status=failed 且
             # next_run 在未来，说明这是上次失败写入的退避重试时间；用
             # DateTrigger 按该时刻登记，而不是让 CronTrigger 立刻接回正常
             # 节奏（否则退避形同虚设）。
-            trigger = DateTrigger(run_date=_epoch_ms_to_dt(task.next_run))
+            # S3：整点任务同样按 next_run（含稳定 offset）登记一次性触发，
+            # 使抖动真正生效且重启后不漂移。last_status=missed 覆盖
+            # run_late 启动补跑（next_run 可能等于 now）。
+            trigger = DateTrigger(
+                run_date=_epoch_ms_to_dt(max(task.next_run, now_ms))
+            )
         else:
             trigger = CronTrigger.from_crontab(task.schedule["cron"])
         # APScheduler 在调度器未启动（以及部分运行态路径）下不会用
@@ -737,7 +1184,7 @@ class SchedulerService:
         # run_now() 手动触发不受 misfire 策略约束。
         if current.next_run is not None:
             overdue_ms = now_ms - current.next_run
-            policy = self._misfire_policy
+            policy = self._policy_for(current)
             if overdue_ms > policy.grace_ms:
                 if policy.on_miss == "skip":
                     logger.info(
@@ -844,7 +1291,9 @@ class SchedulerService:
                 return
             updated = replace(
                 current,
-                next_run=self._next_run_for(current.schedule, current.enabled),
+                next_run=self._next_run_for(
+                    current.schedule, current.enabled, task_id=task_id
+                ),
                 pending_occurrence_run_id=None,
                 pending_occurrence_scheduled_at=None,
             )
@@ -886,7 +1335,9 @@ class SchedulerService:
                 last_attempt=now,
                 last_status="missed",
                 last_error=f"misfire: grace period exceeded ({action})",
-                next_run=self._next_run_for(current.schedule, keep_enabled),
+                next_run=self._next_run_for(
+                    current.schedule, keep_enabled, task_id=current.id
+                ),
                 pending_occurrence_run_id=None,
                 pending_occurrence_scheduled_at=None,
             )
@@ -928,8 +1379,13 @@ class SchedulerService:
         task: ScheduledTask,
         occurrence_run_id: Optional[str] = None,
         scheduled_at: Optional[int] = None,
+        manual: bool = False,
     ) -> None:
-        """Record delivery success separately from failures; never blindly retry."""
+        """Record delivery success separately from failures; never blindly retry.
+
+        ``manual=True``（run_now）使用独立台账语义：不推进 next_run、
+        不消耗 run_count、不改变 enabled/退避状态。
+        """
         with self._lock:
             if task.id in self._running:
                 raise ValidationError("task is already running")
@@ -941,6 +1397,8 @@ class SchedulerService:
                 self._running.discard(task.id)
             self._record_claim_failure(task.id)
             raise ValidationError("task is already running")
+        # S4：执行期间续约租约，避免长任务超过 900s 后被恢复扫描误回收。
+        claim_heartbeat = self._start_claim_heartbeat(task.id)
         # ── Phase 1：槽位级认领（at-most-once）──────────────────────────
         # begin() 返回 None 表示该槽位已完成/跳过/未知或正被其它执行者持有：
         # 放弃本次触发，不写 last_status、不发通知。数据库故障时 fail-open
@@ -968,6 +1426,10 @@ class SchedulerService:
                 if occurrence is None:
                     with self._lock:
                         self._running.discard(task.id)
+                    # 提前返回路径也必须停止心跳线程，否则每触发一次泄漏
+                    # 一个守护线程并持续抢写锁（review H1）。
+                    if claim_heartbeat is not None:
+                        claim_heartbeat.set()
                     self._release_claim(task.id)
                     logger.info(
                         "task %s: slot %s already handled; skipping duplicate fire",
@@ -982,7 +1444,9 @@ class SchedulerService:
         # ── B2 advance-before-execute（前端已支持 last_status='running' 渲染）──
         try:
             if self._repository is not None:
-                self._repository.set_last_status_running(task.id)
+                self._repository.set_last_status_running(
+                    task.id, allow_disabled=manual
+                )
         except Exception:  # noqa: BLE001 — advance 失败不得阻断执行
             logger.debug("advance-before-execute failed for %s", task.id, exc_info=True)
         # ── B2 ledger begin（认领成功之后才记行，避免 phantom row） ──
@@ -1039,6 +1503,7 @@ class SchedulerService:
                     occurrence_scheduled_at=(
                         scheduled_at if occurrence_active else None
                     ),
+                    manual=manual,
                 )
             finally:
                 if occurrence_active and occurrence_run_id is not None:
@@ -1056,6 +1521,8 @@ class SchedulerService:
                 from backend.services.scheduler_ledger_bridge import bridge_finish_run
 
                 bridge_finish_run(ledger_run_id, error, outcome_duration_ms)
+                if claim_heartbeat is not None:
+                    claim_heartbeat.set()
                 with self._lock:
                     self._running.discard(task.id)
                 self._release_claim(task.id)
@@ -1212,7 +1679,28 @@ class SchedulerService:
         duration_ms: Optional[int] = None,
         occurrence_run_id: Optional[str] = None,
         occurrence_scheduled_at: Optional[int] = None,
+        manual: bool = False,
     ) -> None:
+        if manual:
+            # S5：手动触发独立台账 —— 只记录本次结果，不推进计划节奏、
+            # 不消耗 run_count、不改变 enabled/退避/pending 槽位。
+            with self._lock:
+                current = self._tasks.get(task.id)
+                if current is None:
+                    return
+                now = int(time.time() * 1000)
+                updated = replace(
+                    current,
+                    last_attempt=now,
+                    last_status="succeeded" if not error else "failed",
+                    last_error=error,
+                    last_run=(now if not error else current.last_run),
+                    last_result_message_id=message_id,
+                    last_duration_ms=duration_ms,
+                )
+                self._tasks[task.id] = updated
+                self._persist(updated)
+            return
         with self._lock:
             if task.id not in self._tasks:
                 return
@@ -1289,7 +1777,9 @@ class SchedulerService:
                     last_status="succeeded",
                     last_error=None,
                     last_run=now,
-                    next_run=self._next_run_for(current.schedule, enabled),
+                    next_run=self._next_run_for(
+                        current.schedule, enabled, task_id=current.id
+                    ),
                     run_count=new_run_count,
                     last_result_message_id=message_id,
                     last_duration_ms=duration_ms,

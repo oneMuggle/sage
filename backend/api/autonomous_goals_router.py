@@ -188,6 +188,11 @@ class GoalOut(BaseModel):
     execution_conditions: List[Dict[str, Any]] = Field(
         default_factory=list, description="执行条件列表"
     )
+    revision: int = Field(default=1, description="写回 CAS 版本")
+    boot_id: Optional[str] = Field(default=None, description="执行进程世代")
+    status_reason: Optional[Dict[str, str]] = Field(
+        default=None, description="PAUSED/BLOCKED 的机器可读原因"
+    )
 
     @classmethod
     def from_goal(cls, goal: Goal) -> GoalOut:
@@ -211,6 +216,9 @@ class GoalOut(BaseModel):
             block_reason=goal.block_reason,
             trigger_mode=goal.trigger_mode.value,
             execution_conditions=[c.to_dict() for c in goal.execution_conditions],
+            revision=int(goal.revision),
+            boot_id=goal.boot_id,
+            status_reason=goal.status_reason,
         )
 
 
@@ -399,6 +407,19 @@ async def get_goal(goal_id: str) -> GoalOut:
     if not goal:
         raise HTTPException(status_code=404, detail="Goal not found")
     return GoalOut.from_goal(goal)
+
+
+@router.get("/{goal_id}/rounds")
+async def list_goal_rounds(goal_id: str, limit: int = 50) -> Dict[str, Any]:
+    """轮次账本（v36）：返回 goal_execution_rounds 最近记录（只读）。"""
+    service = _get_goal_service()
+    goal = await service.get_goal(goal_id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    rows = service.goal_repo.list_execution_rounds(
+        goal_id, limit=max(1, min(int(limit), 200))
+    )
+    return {"goal_id": goal_id, "rounds": rows, "count": len(rows)}
 
 
 @router.put("/{goal_id}", response_model=GoalOut)

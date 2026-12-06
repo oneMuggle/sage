@@ -42,6 +42,8 @@ class CreateTaskIn(BaseModel):
     enabled: bool = True
     max_runs: Optional[int] = Field(default=None, ge=1)
     mode: Literal["execute", "deliver"] = "execute"
+    misfire_grace_ms: Optional[int] = Field(default=None, ge=0)
+    misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None
 
 
 class UpdateTaskIn(BaseModel):
@@ -53,6 +55,8 @@ class UpdateTaskIn(BaseModel):
     content: Optional[str] = Field(default=None, min_length=1, max_length=4000)
     max_runs: Optional[int] = Field(default=None, ge=1)
     mode: Optional[Literal["execute", "deliver"]] = None
+    misfire_grace_ms: Optional[int] = Field(default=None, ge=0)
+    misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None
 
     class Config:
         extra = "forbid"
@@ -83,6 +87,8 @@ class TaskOut(BaseModel):
     mode: Literal["execute", "deliver"] = "deliver"
     last_result_message_id: Optional[str] = None
     last_duration_ms: Optional[int] = None
+    misfire_grace_ms: Optional[int] = None
+    misfire_on_miss: Optional[str] = None
 
 
 def _task_to_dict(task: Any) -> Dict[str, Any]:
@@ -105,6 +111,8 @@ def _task_to_dict(task: Any) -> Dict[str, Any]:
         "mode": getattr(task, "mode", "deliver"),
         "last_result_message_id": getattr(task, "last_result_message_id", None),
         "last_duration_ms": getattr(task, "last_duration_ms", None),
+        "misfire_grace_ms": getattr(task, "misfire_grace_ms", None),
+        "misfire_on_miss": getattr(task, "misfire_on_miss", None),
     }
 
 
@@ -156,6 +164,8 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
                 enabled=payload.enabled,
                 max_runs=payload.max_runs,
                 mode=payload.mode,
+                misfire_grace_ms=payload.misfire_grace_ms,
+                misfire_on_miss=payload.misfire_on_miss,
             )
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -172,7 +182,10 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             changes["name"] = payload.name
         if payload.enabled is not None:
             changes["enabled"] = payload.enabled
-        for field in ("type", "session_id", "content", "max_runs", "mode"):
+        for field in (
+            "type", "session_id", "content", "max_runs", "mode",
+            "misfire_grace_ms", "misfire_on_miss",
+        ):
             value = getattr(payload, field)
             if value is not None:
                 changes[field] = value

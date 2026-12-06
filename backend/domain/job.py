@@ -39,15 +39,20 @@ class JobKind(str, Enum):
 class JobStatus(str, Enum):
     """后台作业状态。
 
-    终态：COMPLETED / FAILED / KILLED（不可逆）。
-    非终态：PENDING / RUNNING。
+    终态：COMPLETED / FAILED / KILLED / LOST（不可逆）。
+    非终态：PENDING / RUNNING / STOPPING。
+
+    ``STOPPING`` 表示已请求取消、等待执行体收敛；``LOST`` 表示进程重启
+    后无法确认归属的遗留作业（显式终态，避免静默消失）。
     """
 
     PENDING = "pending"
     RUNNING = "running"
+    STOPPING = "stopping"
     COMPLETED = "completed"
     FAILED = "failed"
     KILLED = "killed"
+    LOST = "lost"
 
     def __str__(self) -> str:
         """固定为枚举值。"""
@@ -60,7 +65,7 @@ class JobStatus(str, Enum):
 
 
 _TERMINAL_STATES = frozenset(
-    {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.KILLED}
+    {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.KILLED, JobStatus.LOST}
 )
 
 
@@ -91,6 +96,15 @@ class JobSnapshot:
     #: 运行中且超过 ``job_registry.STALL_AFTER_SECONDS`` 无进度信号
     #: （进度式卡死检测；派生标志，不改变状态机）。
     stalled: bool = False
+    #: 卡死细分：``no_progress``（活着但没进展）/ ``transport_dead``
+    #: （作业绑定任务已消失）；非卡死为 None。
+    stall_reason: Optional[str] = None
+    #: 终态原因：``caller`` / ``teardown`` / ``timeout`` / ``normal`` /
+    #: ``error`` / ``restart``。
+    cause: Optional[str] = None
+    #: 输出文件的字节偏移与是否发生过截断（lossy）。
+    output_offset: int = 0
+    output_lossy: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典（用于 JSON 响应）。"""
@@ -105,6 +119,10 @@ class JobSnapshot:
             "result_summary": self.result_summary,
             "progress_age_s": self.progress_age_s,
             "stalled": self.stalled,
+            "stall_reason": self.stall_reason,
+            "cause": self.cause,
+            "output_offset": self.output_offset,
+            "output_lossy": self.output_lossy,
         }
 
 
