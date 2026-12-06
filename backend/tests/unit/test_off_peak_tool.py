@@ -19,7 +19,11 @@ from unittest.mock import MagicMock
 import pytest
 
 from backend.domain.execution_conditions import IdleLevel
-from backend.domain.off_peak import MAX_QUEUED_PER_SESSION, OffPeakStatus
+from backend.domain.off_peak import (
+    MAX_QUEUED_PER_SESSION,
+    OffPeakQueueFullError,
+    OffPeakStatus,
+)
 from backend.tools.context import (
     ToolExecutionContext,
     reset_tool_context,
@@ -72,6 +76,8 @@ def _bind_session(session_id: str = SESSION_A):
 def _make_service(queued_count: int = 0) -> MagicMock:
     service = MagicMock()
     service.create_task.return_value = _make_task()
+    if queued_count >= MAX_QUEUED_PER_SESSION:
+        service.create_task.side_effect = OffPeakQueueFullError("queue full")
     service.list_tasks.return_value = [
         _make_task(f"offp_existing_{i}") for i in range(queued_count)
     ]
@@ -216,7 +222,8 @@ class TestEnqueueOffPeakToolExecution:
 
             assert result.success is False
             assert "队列已满" in result.error
-            service.create_task.assert_not_called()
+            # 上限检查与创建在 service/repository 同一事务内完成。
+            service.create_task.assert_called_once()
         finally:
             reset_tool_context(token)
 

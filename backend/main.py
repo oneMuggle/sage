@@ -539,22 +539,38 @@ def _start_leader_scheduler_services(app: Any, scheduler_service: Any) -> None:
 
 
 def _step_down_from_leadership(app: Any) -> None:
-    """Phase 3: 心跳续约失败（租约被抢占/过期）→ 停 APScheduler，降级 API-only。
+    """Phase 3: 心跳续约失败（租约被抢占/过期）→ 暂停 APScheduler，降级 API-only。
 
     已在执行的任务由 SQL 认领 + occurrence 账本保证不重复执行；
-    降级只影响"新调度"。
+    降级只影响"新调度"。暂停（而非 shutdown）保留 evolution/system 等
+    非持久化作业登记，租约过期后可被 watcher 直接恢复接管。
     """
     app.state.is_scheduler_leader = False
     logger.error(
-        "[leader-lease] 调度租约丢失：停止 APScheduler（任务级 SQL 认领兜底）"
+        "[leader-lease] 调度租约丢失：暂停 APScheduler（任务级 SQL 认领兜底）"
     )
     scheduler = getattr(app.state, "scheduler", None)
     if scheduler is not None:
         try:
-            scheduler.shutdown()
+            scheduler.pause()
         except Exception:  # noqa: BLE001 — 降级路径不得抛
-            logger.warning("scheduler shutdown on lease loss failed", exc_info=True)
+            logger.warning("scheduler pause on lease loss failed", exc_info=True)
+    # 允许重新接管时再次启动 leader-only 服务（evolution/wake/review）。
+    app.state.scheduler_services_started = False
     mark_module("scheduler", STATE_DEGRADED, {"detail": "leader-lease-lost"})
+    # 重新进入 follower 观察循环：租约过期后再次尝试接管。
+    watcher = getattr(app.state, "leader_watch_task", None)
+    if watcher is None or watcher.done():
+        try:
+            loop = asyncio.get_running_loop()
+            app.state.leader_watch_task = loop.create_task(
+                _watch_leader_lease(app, getattr(app.state, "scheduler", None)),
+                name="leader-lease-watch",
+            )
+            logger.warning("[leader-lease] 已重新启动接管 watcher")
+        except RuntimeError:
+            # 事件循环已关闭（进程退出路径）—— 无需重新接管。
+            logger.debug("cannot restart leader watcher: loop closed")
 
 
 async def _watch_leader_lease(app: Any, scheduler_service: Any) -> None:
@@ -580,6 +596,23 @@ async def _watch_leader_lease(app: Any, scheduler_service: Any) -> None:
         return
 
 
+async def _periodic_background_job_recovery() -> None:
+    """周期对账后台作业（review M1）。
+
+    启动期的一次性对账会跳过 120s 内刚更新的行，以保护其它存活实例；
+    若本进程崩溃后在 120s 内快速重启，孤儿行会被跳过且永不回收。周期重扫
+    保证这类幽灵 running 作业最终收敛为 ``lost``。
+    """
+    from backend.services.task_recovery import recover_lost_background_jobs
+
+    while True:
+        await asyncio.sleep(60)
+        try:
+            recover_lost_background_jobs()
+        except Exception:  # noqa: BLE001 — 对账失败不影响主循环
+            logger.debug("periodic background job recovery failed", exc_info=True)
+
+
 async def _deferred_startup_init(
     app: FastAPI,
     main_loop: asyncio.AbstractEventLoop,
@@ -597,6 +630,10 @@ async def _deferred_startup_init(
         _check_storage()
         app.state.mcp_status_task = asyncio.create_task(
             _watch_mcp_discovery(), name="startup-mcp-watch"
+        )
+        app.state.job_recovery_task = asyncio.create_task(
+            _periodic_background_job_recovery(),
+            name="background-job-recovery",
         )
 
         # ── jieba 词典预热（Phase 3：从模块导入期挪到后台线程） ──
@@ -1183,6 +1220,19 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         logger.exception("ledger orphan recovery failed (ignored)")
+    # v36: 后台作业重启对账 —— JobRegistry 持久化的活跃作业若超过 120s
+    # 无更新，标记 lost 并推送通知（不再静默消失）。所有实例执行（多实例
+    # 下依赖 updated_at 新鲜度避免误伤存活实例）。
+    try:
+        from backend.services.task_recovery import recover_lost_background_jobs
+
+        _lost_jobs = recover_lost_background_jobs()
+        if _lost_jobs:
+            logger.info(
+                "task recovery: marked %d background job(s) as lost", _lost_jobs
+            )
+    except Exception:
+        logger.exception("background job lost recovery failed (ignored)")
     # M7 (2026-12-04): 孤儿 lane 对账 —— 进程崩溃后 SQLite 里的 RUNNING lane
     # 心跳超时，启动期置 failed 并标其所属 run 为 interrupted（不自动续跑）。
     # fail-safe：任何异常仅告警，不阻断启动。

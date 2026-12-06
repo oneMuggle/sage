@@ -22,7 +22,11 @@ import logging
 from typing import Any, Callable, Optional, Tuple
 
 from backend.domain.execution_conditions import IdleLevel
-from backend.domain.off_peak import MAX_QUEUED_PER_SESSION, OffPeakStatus
+from backend.domain.off_peak import (
+    MAX_QUEUED_PER_SESSION,
+    OffPeakQueueFullError,
+    is_off_peak_turn,
+)
 from backend.domain.risk import RiskClass
 from backend.domain.tool_policy import ToolPolicy
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
@@ -146,6 +150,12 @@ class EnqueueOffPeakTool(BaseTool):
         priority: int = 0,
         **kwargs: Any,
     ) -> ToolResult:
+        # O5：闲时执行轮内禁止递归创建闲时任务（配额绕过/无限派生）。
+        if is_off_peak_turn():
+            return ToolResult(
+                success=False,
+                error="闲时任务执行轮内禁止再创建闲时任务（避免递归派生）。",
+            )
         if not isinstance(title, str) or not title.strip():
             return ToolResult(success=False, error="title 必须是非空字符串。")
         if not isinstance(prompt, str) or not prompt.strip():
@@ -178,22 +188,8 @@ class EnqueueOffPeakTool(BaseTool):
         if service is None:
             return ToolResult(success=False, error=NO_SERVICE_ERROR)
 
-        # QUEUED 上限检查（防模型刷队列）
+        # QUEUED 上限检查与创建在同一事务内完成（O4），并发提交不会绕过上限。
         try:
-            queued = service.list_tasks(
-                session_id=resolved_session,
-                status=OffPeakStatus.QUEUED,
-                limit=MAX_QUEUED_PER_SESSION + 1,
-            )
-            if len(queued) >= MAX_QUEUED_PER_SESSION:
-                return ToolResult(
-                    success=False,
-                    error=(
-                        f"闲时任务队列已满（当前会话最多 {MAX_QUEUED_PER_SESSION} 个"
-                        "排队任务）。请等待当前队列消化后再试，或取消不需要的任务。"
-                    ),
-                )
-
             idle_level_enum = (
                 IdleLevel.SHORT if idle_level == "short" else IdleLevel.DEEP
             )
@@ -204,6 +200,15 @@ class EnqueueOffPeakTool(BaseTool):
                 idle_level_required=idle_level_enum,
                 resume_session=bool(resume_session),
                 priority=priority,
+                enforce_queue_limit=True,
+            )
+        except OffPeakQueueFullError:
+            return ToolResult(
+                success=False,
+                error=(
+                    f"闲时任务队列已满（当前会话最多 {MAX_QUEUED_PER_SESSION} 个"
+                    "排队任务）。请等待当前队列消化后再试，或取消不需要的任务。"
+                ),
             )
         except Exception as exc:  # noqa: BLE001 — 工具边界，异常不穿透
             logger.exception("enqueue_off_peak 执行异常: %s", exc)

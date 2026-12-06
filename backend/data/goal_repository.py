@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import uuid
 from datetime import datetime
 from typing import List, Optional
 
@@ -23,7 +24,7 @@ from backend.domain.autonomous_goals import (
     TimeWindow,
 )
 from backend.domain.execution_conditions import ExecutionCondition, TriggerMode
-from backend.utils.timezones import ensure_utc
+from backend.utils.timezones import ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +49,10 @@ class GoalRepository:
                     current_round, created_at, started_at, completed_at,
                     total_tokens_used, completion_percentage,
                     degradation_level, last_error,
-                    trigger_mode, execution_conditions, block_reason
+                    trigger_mode, execution_conditions, block_reason,
+                    revision, boot_id, status_reason
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     goal.id,
@@ -78,6 +80,13 @@ class GoalRepository:
                     (
                         json.dumps(goal.block_reason, ensure_ascii=False)
                         if goal.block_reason is not None
+                        else None
+                    ),
+                    int(goal.revision),
+                    goal.boot_id,
+                    (
+                        json.dumps(goal.status_reason, ensure_ascii=False)
+                        if goal.status_reason is not None
                         else None
                     ),
                 ),
@@ -156,7 +165,10 @@ class GoalRepository:
                     last_error = ?,
                     trigger_mode = ?,
                     execution_conditions = ?,
-                    block_reason = ?
+                    block_reason = ?,
+                    boot_id = ?,
+                    status_reason = ?,
+                    revision = revision + 1
                 WHERE id = ?
                 """,
                 (
@@ -185,15 +197,84 @@ class GoalRepository:
                         if goal.block_reason is not None
                         else None
                     ),
+                    goal.boot_id,
+                    (
+                        json.dumps(goal.status_reason, ensure_ascii=False)
+                        if goal.status_reason is not None
+                        else None
+                    ),
                     goal.id,
                 ),
             )
             conn.commit()
+            goal.revision = int(goal.revision) + 1
             logger.info(f"Updated goal: {goal.id}")
             return goal
         except Exception as e:
             logger.error(f"Failed to update goal {goal.id}: {e}")
             raise
+
+    def update_cas(self, goal: Goal, expected_revision: int) -> bool:
+        """写回 CAS：仅当 DB revision 仍为 ``expected_revision`` 时更新。
+
+        每次成功写入 revision + 1（与 ``update`` 一致）。返回是否写入。
+        轮次结算用本方法，防止用户编辑/暂停后旧轮结果覆盖新状态。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET
+                name = ?, description = ?, status = ?, session_id = ?,
+                time_window = ?, budget = ?, checkpoints = ?, rounds = ?,
+                current_round = ?, started_at = ?, completed_at = ?,
+                total_tokens_used = ?, completion_percentage = ?,
+                degradation_level = ?, last_error = ?, trigger_mode = ?,
+                execution_conditions = ?, block_reason = ?, boot_id = ?,
+                status_reason = ?, revision = revision + 1
+            WHERE id = ? AND revision = ?
+            """,
+            (
+                goal.name,
+                goal.description,
+                goal.status.value,
+                goal.session_id,
+                json.dumps(goal.time_window.to_dict()),
+                json.dumps(goal.budget.to_dict()),
+                json.dumps([c.to_dict() for c in goal.checkpoints]),
+                json.dumps([r.to_dict() for r in goal.rounds]),
+                goal.current_round,
+                goal.started_at.isoformat() if goal.started_at else None,
+                goal.completed_at.isoformat() if goal.completed_at else None,
+                goal.total_tokens_used,
+                goal.completion_percentage,
+                goal.degradation_level.value,
+                goal.last_error,
+                goal.trigger_mode.value,
+                json.dumps(
+                    [c.to_dict() for c in goal.execution_conditions],
+                    ensure_ascii=False,
+                ),
+                (
+                    json.dumps(goal.block_reason, ensure_ascii=False)
+                    if goal.block_reason is not None
+                    else None
+                ),
+                goal.boot_id,
+                (
+                    json.dumps(goal.status_reason, ensure_ascii=False)
+                    if goal.status_reason is not None
+                    else None
+                ),
+                goal.id,
+                int(expected_revision),
+            ),
+        )
+        conn.commit()
+        if cursor.rowcount > 0:
+            goal.revision = int(goal.revision) + 1
+            return True
+        return False
 
     def delete(self, goal_id: str) -> bool:
         """删除目标"""
@@ -216,7 +297,12 @@ class GoalRepository:
     # 同一 goal 只允许一个进程持有 claim_running=1；并发 start_execution
     # 第二次调用 rowcount=0 → 返回 None。
 
-    def try_claim(self, goal_id: str, lease_seconds: int = 120) -> Optional[Goal]:
+    def try_claim(
+        self,
+        goal_id: str,
+        lease_seconds: int = 120,
+        boot_id: Optional[str] = None,
+    ) -> Optional[Goal]:
         """SQL 级单飞认领（CAS: claim_running 0→1）。
 
         成功返回 Goal（已刷新）；已被其他进程认领或目标不存在则返回 None。
@@ -234,10 +320,11 @@ class GoalRepository:
             UPDATE autonomous_goals
             SET claim_running = 1,
                 claimed_at = ?,
-                lease_expires_at = ?
+                lease_expires_at = ?,
+                boot_id = COALESCE(?, boot_id)
             WHERE id = ? AND claim_running = 0
             """,
-            (now.isoformat(), expires.isoformat(), goal_id),
+            (now.isoformat(), expires.isoformat(), boot_id, goal_id),
         )
         conn.commit()
         if cursor.rowcount == 0:
@@ -250,6 +337,7 @@ class GoalRepository:
         new_status: str = "running",
         started_at: Optional[str] = None,
         lease_seconds: int = 120,
+        boot_id: Optional[str] = None,
     ) -> Optional[Goal]:
         """原子性：状态变更 + claim_running 0→1 + 设置 lease（start_execution 专用）。
 
@@ -270,7 +358,9 @@ class GoalRepository:
                 started_at = COALESCE(?, started_at),
                 claim_running = 1,
                 claimed_at = ?,
-                lease_expires_at = ?
+                lease_expires_at = ?,
+                boot_id = COALESCE(?, boot_id),
+                status_reason = NULL
             WHERE id = ?
               AND claim_running = 0
               AND status IN ('pending', 'paused')
@@ -280,6 +370,7 @@ class GoalRepository:
                 started_at,
                 now.isoformat(),
                 expires.isoformat(),
+                boot_id,
                 goal_id,
             ),
         )
@@ -372,11 +463,31 @@ class GoalRepository:
                 claim_running = 0,
                 claimed_at = NULL,
                 lease_expires_at = NULL,
-                last_error = ?
+                last_error = ?,
+                status_reason = ?,
+                revision = revision + 1
             WHERE id = ? AND status = 'running'
             """,
-            (error, goal_id),
+            (
+                error,
+                json.dumps(
+                    {"code": "restart", "detail": error}, ensure_ascii=False
+                ),
+                goal_id,
+            ),
         )
+        if cursor.rowcount > 0:
+            # 本轮被中断：把未完成的轮次账本行收口（G5 恢复粒度）。
+            conn.execute(
+                """
+                UPDATE goal_execution_rounds
+                SET completed_at = ?,
+                    error_message = COALESCE(error_message, 'process interrupted'),
+                    llm_review = COALESCE(llm_review, '')
+                WHERE goal_id = ? AND completed_at IS NULL
+                """,
+                (utc_now().isoformat(), goal_id),
+            )
         conn.commit()
         return cursor.rowcount > 0
 
@@ -405,12 +516,14 @@ class GoalRepository:
                 claimed_at = NULL,
                 lease_expires_at = NULL,
                 block_reason = ?,
-                last_error = ?
+                status_reason = ?,
+                last_error = ?,
+                revision = revision + 1
             WHERE id = ?
               AND status NOT IN ('completed', 'failed', 'cancelled')
               AND status != 'blocked'
             """,
-            (block_reason, detail, goal_id),
+            (block_reason, block_reason, detail, goal_id),
         )
         conn.commit()
         return cursor.rowcount > 0
@@ -458,6 +571,96 @@ class GoalRepository:
         all_running = [self._row_to_goal(row) for row in cursor.fetchall()]
         return [g for g in all_running if g.id not in active_goal_ids]
 
+    # ─── 轮次账本（v36 G5：启用 goal_execution_rounds）─────────────────
+
+    def begin_execution_round(
+        self, goal_id: str, round_number: int, started_at: datetime
+    ) -> str:
+        """开一轮账本行，返回 round_id（轮次结束/异常时收口）。"""
+        round_id = f"round_{goal_id}_{round_number}_{uuid.uuid4().hex[:6]}"
+        conn = self.db.get_connection()
+        conn.execute(
+            """
+            INSERT INTO goal_execution_rounds (
+                id, goal_id, round_number, started_at
+            ) VALUES (?, ?, ?, ?)
+            """,
+            (
+                round_id,
+                goal_id,
+                int(round_number),
+                ensure_utc(started_at).isoformat(),
+            ),
+        )
+        conn.commit()
+        return round_id
+
+    def finish_execution_round(
+        self,
+        round_id: str,
+        round_result: ExecutionRound,
+        *,
+        checkpoints_verified: Optional[int] = None,
+    ) -> None:
+        """轮次结束：写入客观计数、token、错误与 LLM 审计记录。"""
+        conn = self.db.get_connection()
+        conn.execute(
+            """
+            UPDATE goal_execution_rounds
+            SET completed_at = ?,
+                tasks_executed = ?,
+                tasks_succeeded = ?,
+                tasks_failed = ?,
+                tokens_used = ?,
+                checkpoints_verified = COALESCE(?, checkpoints_verified),
+                degradation_level = ?,
+                error_message = ?,
+                llm_review = ?
+            WHERE id = ?
+            """,
+            (
+                round_result.completed_at.isoformat()
+                if round_result.completed_at
+                else utc_now().isoformat(),
+                int(round_result.tasks_executed),
+                int(round_result.tasks_succeeded),
+                int(round_result.tasks_failed),
+                int(round_result.tokens_used),
+                checkpoints_verified,
+                round_result.degradation_level.value,
+                round_result.error_message,
+                round_result.llm_review,
+                round_id,
+            ),
+        )
+        conn.commit()
+
+    def fail_execution_round(self, round_id: str, error: str) -> None:
+        conn = self.db.get_connection()
+        conn.execute(
+            """
+            UPDATE goal_execution_rounds
+            SET completed_at = ?, error_message = ?
+            WHERE id = ? AND completed_at IS NULL
+            """,
+            (utc_now().isoformat(), str(error)[:500], round_id),
+        )
+        conn.commit()
+
+    def list_execution_rounds(
+        self, goal_id: str, limit: int = 50
+    ) -> List[dict]:
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """
+            SELECT * FROM goal_execution_rounds
+            WHERE goal_id = ?
+            ORDER BY round_number DESC LIMIT ?
+            """,
+            (goal_id, int(limit)),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def _row_to_goal(self, row: sqlite3.Row) -> Goal:
         """将数据库行转换为 Goal 对象"""
         time_window_data = json.loads(row["time_window"]) if row["time_window"] else {}
@@ -498,4 +701,9 @@ class GoalRepository:
                 ExecutionCondition.from_dict(c) for c in conditions_data
             ],
             block_reason=block_reason_data,
+            revision=int(row["revision"]) if row["revision"] is not None else 1,
+            boot_id=row["boot_id"],
+            status_reason=(
+                json.loads(row["status_reason"]) if row["status_reason"] else None
+            ),
         )

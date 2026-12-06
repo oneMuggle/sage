@@ -186,6 +186,55 @@ def recover_interrupted_occurrences(
     return count
 
 
+def recover_lost_background_jobs(stale_seconds: int = 120) -> int:
+    """启动期对账后台作业：把"上一世代"遗留的活跃作业显式标记 ``lost``。
+
+    v36：JobRegistry 运行态落库后，进程崩溃/重启时不会再有作业静默消失。
+    为避免多实例误伤（另一个存活实例仍在更新行），只回收 ``updated_at``
+    早于 ``stale_seconds`` 的活跃行；正常存活实例的进度节流写会让行保持
+    新鲜。每行同时推送一条 background_task 丢失通知。
+
+    fail-safe：任何异常仅告警，不阻断启动。返回回收行数。
+    """
+    from backend.data.background_job_repository import BackgroundJobRepository
+
+    try:
+        repo = BackgroundJobRepository(get_database())
+        cutoff = (utc_now() - timedelta(seconds=stale_seconds)).isoformat()
+        lost = 0
+        for row in repo.list_active():
+            updated_at = str(row.get("updated_at") or "")
+            if updated_at and updated_at >= cutoff:
+                continue  # 另一个存活实例仍在推进
+            job_id = str(row["job_id"])
+            repo.mark_lost(
+                job_id,
+                "process restarted before job finished",
+                utc_now().isoformat(),
+            )
+            try:
+                from backend.services.notification_outbox import (
+                    push_job_lost_notification,
+                )
+
+                push_job_lost_notification(
+                    job_id,
+                    str(row.get("label") or job_id),
+                    str(row.get("owner_session_id") or "") or None,
+                )
+            except Exception:  # noqa: BLE001 — 通知失败不影响对账
+                logger.debug("job lost notification failed id=%s", job_id)
+            lost += 1
+        if lost:
+            logger.warning(
+                "Job recovery: marked %d stale background job(s) as lost", lost
+            )
+        return lost
+    except Exception:  # noqa: BLE001 — 对账失败不阻断启动
+        logger.exception("background job lost recovery failed (ignored)")
+        return 0
+
+
 def recover_orphaned_ledger_runs() -> int:
     """启动期把 ``task_run_ledger`` 中滞留的 ``state='running'`` 行标记为 ``failed``。
 

@@ -51,6 +51,24 @@ class BlockReason:
         return cls(code=data["code"], detail=data.get("detail", ""))
 
 
+class GoalReasonCode:
+    """关闭式暂停/阻塞原因目录（机器可路由，v36）。
+
+    前端与诊断按 code 分支，不再解析自然语言 ``last_error``。
+    """
+
+    NO_PROGRESS = "no-progress"
+    SAME_ERROR = "same-error"
+    STOP_ON_FAILURE = "stop-on-failure"
+    ROUND_LIMIT = "round-limit"
+    TIME_BUDGET = "time-budget"
+    TOKEN_BUDGET = "token-budget"
+    RESTART = "restart"
+    VERIFIER_IMPOSSIBLE = "verifier-impossible"
+    USAGE_LIMITED = "usage-limited"
+    USER_REQUEST = "user-request"
+
+
 class PricingTier(str, Enum):
     """定价等级"""
     PEAK = "peak"                # 高峰 1.0x
@@ -267,6 +285,13 @@ class Goal:
     trigger_mode: TriggerMode = TriggerMode.IMMEDIATE  # 立即/条件触发
     execution_conditions: List[ExecutionCondition] = field(default_factory=list)
 
+    #: v36：写回 CAS 版本（每次持久化状态变更 +1）。
+    revision: int = 1
+    #: v36：执行进程世代（重启后 RUNNING 目标不自动续跑）。
+    boot_id: Optional[str] = None
+    #: v36：PAUSED/BLOCKED 的机器可读原因（``GoalReasonCode``）。
+    status_reason: Optional[Dict[str, str]] = None
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -290,6 +315,9 @@ class Goal:
             "block_reason": self.block_reason,
             "trigger_mode": self.trigger_mode.value,
             "execution_conditions": [c.to_dict() for c in self.execution_conditions],
+            "revision": self.revision,
+            "boot_id": self.boot_id,
+            "status_reason": self.status_reason,
         }
 
     @classmethod
@@ -319,4 +347,7 @@ class Goal:
                 ExecutionCondition.from_dict(c)
                 for c in data.get("execution_conditions", [])
             ],
+            revision=int(data.get("revision", 1) or 1),
+            boot_id=data.get("boot_id"),
+            status_reason=data.get("status_reason"),
         )

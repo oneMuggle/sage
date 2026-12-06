@@ -83,6 +83,10 @@ class TestRegistration:
             "result_summary",
             "progress_age_s",
             "stalled",
+            "stall_reason",
+            "cause",
+            "output_offset",
+            "output_lossy",
         }
         assert data["kind"] == "agent"
         assert data["status"] == "running"

@@ -62,6 +62,9 @@ from backend.data.migrations.v34_compaction_telemetry import (
     _v34_compaction_telemetry,
 )
 from backend.data.migrations.v35_service_leases import _v35_service_leases
+from backend.data.migrations.v36_task_system_reliability import (
+    _v36_task_system_reliability,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -643,6 +646,9 @@ register_migration(32, "lane_run_id", _v32_lane_run_id)
 register_migration(33, "off_peak_priority", _v33_off_peak_priority)
 register_migration(34, "compaction_telemetry", _v34_compaction_telemetry)
 register_migration(35, "service_leases", _v35_service_leases)
+register_migration(
+    36, "task_system_reliability", _v36_task_system_reliability
+)
 
 
 def ensure_version_table(conn: Any) -> None:

@@ -76,6 +76,20 @@ export interface ScheduledDoctorSnapshot {
   [key: string]: unknown;
 }
 
+export interface ScheduledLeaderLease {
+  lease_name: string;
+  holder_id: string;
+  heartbeat_at: string;
+  expires_at: string;
+  is_expired: boolean;
+  is_holder: boolean;
+  instance_id: string;
+}
+
+export interface ScheduledLeaderSnapshot {
+  lease: ScheduledLeaderLease | null;
+}
+
 export const scheduledClient = {
   async list(): Promise<ScheduledTask[]> {
     return invoke<ScheduledTask[]>('scheduled_list_tasks', {});
@@ -102,16 +116,18 @@ export const scheduledClient = {
     return invoke<ScheduledDoctorSnapshot>('scheduled_doctor', {});
   },
 
+  /** Phase 3：调度 leader 租约状态（只读诊断）。 */
+  async leader(): Promise<ScheduledLeaderSnapshot> {
+    return invoke<ScheduledLeaderSnapshot>('scheduled_leader', {});
+  },
+
   /** Phase 1：task_run_ledger 最近运行记录。 */
   async runs(params?: {
     limit?: number;
     task_kind?: string;
     state?: string;
   }): Promise<{ runs: ScheduledRunRecord[]; count: number }> {
-    return invoke<{ runs: ScheduledRunRecord[]; count: number }>(
-      'scheduled_runs',
-      params ?? {},
-    );
+    return invoke<{ runs: ScheduledRunRecord[]; count: number }>('scheduled_runs', params ?? {});
   },
 
   /** Phase 1：定时任务槽位（occurrence）账本。 */

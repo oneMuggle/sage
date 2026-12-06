@@ -649,11 +649,14 @@ export interface ScheduledTask {
   last_run?: number | null;
   next_run?: number | null;
   last_attempt?: number | null;
-  last_status?: 'never' | 'running' | 'succeeded' | 'failed';
+  last_status?: 'never' | 'running' | 'succeeded' | 'failed' | 'missed' | 'expired';
   last_error?: string | null;
   run_count?: number;
   max_runs?: number | null;
   created_at: number;
+  /** per-task misfire 覆盖（v36，null = 沿用全局策略）。 */
+  misfire_grace_ms?: number | null;
+  misfire_on_miss?: 'skip' | 'run_late' | 'expire' | null;
   /** 执行模式（M2 新增）。缺省按 `deliver` 处理，兼容旧 API/旧行。 */
   mode?: ScheduledTaskMode;
   /** 最近一次 execute 模式产出的 assistant 消息 id，用于「查看结果」跳转。 */
