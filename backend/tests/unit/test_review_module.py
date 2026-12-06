@@ -66,10 +66,12 @@ class TestPlanVerification:
         )
 
         assert verification["status"] == "PASS"
+        assert verification["reason"] == "passed"
         assert verification["evidence"] == ["A", "B", "C"]
         assert verification["at"] > 0
 
-    def test_fail_with_assertions_maps_to_partial(self):
+    def test_fail_with_assertions_maps_to_fail(self):
+        """2026-12-06 语义修正：「有证据但未过」就是 FAIL，不是 PARTIAL。"""
         verification = build_plan_verification(
             {
                 "verdict": "fail",
@@ -78,13 +80,16 @@ class TestPlanVerification:
             }
         )
 
-        assert verification["status"] == "PARTIAL"
+        assert verification["status"] == "FAIL"
+        assert verification["reason"] == "assertions_failed"
         assert verification["evidence"] == ["X"]
 
-    def test_fail_without_assertions_maps_to_fail(self):
+    def test_fail_without_assertions_maps_to_partial(self):
+        """无断言的 fail 意味着「无法验证」→ PARTIAL（UnknownNotChecked）。"""
         verification = build_plan_verification(
             {"verdict": "fail", "assertion_count": 0, "assertions": []}
         )
 
-        assert verification["status"] == "FAIL"
+        assert verification["status"] == "PARTIAL"
+        assert verification["reason"] == "no_assertions"
         assert verification["evidence"] == []
