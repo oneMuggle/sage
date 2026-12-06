@@ -11,6 +11,9 @@ import { useRightPanelStore } from '../../../features/right-panel/rightPanelStor
 import type { ToolCall } from '../../../shared/lib/store';
 
 import { ToolCallCard } from './ToolCallCard';
+import { ToolEvidencePreview } from './ToolEvidencePreview';
+import { buildToolEvidence } from './evidence';
+import { useToolStatus } from './toolStatus';
 
 const FILE_TOOLS = new Set(['write_file', 'edit_file']);
 
@@ -21,6 +24,8 @@ export function isFileWriteTool(name: string): boolean {
 
 export function FileWriteToolRenderer({ tc }: { tc: ToolCall }) {
   const isEdit = tc.name === 'edit_file';
+  const status = useToolStatus(tc);
+  const evidence = buildToolEvidence(tc, status);
   const filePath = String(tc.args.file_path ?? tc.args.path ?? '');
   const fileName = filePath.split('/').pop() ?? filePath;
   const Icon = isEdit ? FileEdit : FilePlus;
@@ -58,14 +63,22 @@ export function FileWriteToolRenderer({ tc }: { tc: ToolCall }) {
       }
       summary={
         filePath ? (
-          <span className="text-ui-xs max-w-[100px] truncate" title={filePath}>
-            {filePath.length > 30 ? '…' + filePath.slice(-27) : filePath}
+          <span className="flex items-center gap-1.5">
+            <span className="text-ui-xs max-w-[100px] truncate" title={filePath}>
+              {filePath.length > 30 ? '…' + filePath.slice(-27) : filePath}
+            </span>
+            {evidence.badge && (
+              <span className="text-ui-2xs tabular-nums" data-testid="file-write-badge">
+                {evidence.badge}
+              </span>
+            )}
           </span>
         ) : undefined
       }
       defaultCollapsed
     >
       <div className="font-mono text-ui-2xs text-text-secondary py-0.5">{filePath}</div>
+      {isEdit && <ToolEvidencePreview tc={tc} status={status} />}
     </ToolCallCard>
   );
 }

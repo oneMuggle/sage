@@ -350,6 +350,26 @@ def test_approval_request_to_dict_includes_authoritative_plugin_name():
     assert "plugin_name" not in blank.to_dict()
 
 
+def test_approval_request_to_dict_includes_tool_call_id_when_provided():
+    """2026-12-06: tool_call_id 只在提供时下发（前端据此挂等待态）。"""
+    req = ApprovalRequest.create(
+        tool_name="terminal",
+        args={"command": "rm -rf build"},
+        risk="destructive",
+        message="需要确认",
+        tool_call_id="call-abc",
+    )
+    blank = ApprovalRequest.create(
+        tool_name="terminal",
+        args={"command": "ls"},
+        risk="safe",
+        message="需要确认",
+    )
+
+    assert req.to_dict()["tool_call_id"] == "call-abc"
+    assert "tool_call_id" not in blank.to_dict()
+
+
 def test_summarize_tool_args_redacts_nested_secret_keys():
     """FIX-5: 脱敏递归进入嵌套 dict/list —— 顶层脱敏挡不住嵌套泄漏。"""
     # Arrange

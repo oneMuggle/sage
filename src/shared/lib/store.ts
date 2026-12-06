@@ -104,6 +104,8 @@ export interface ToolCall {
     blockedUrl?: string;
     /** R19-W1: 建议操作按钮 */
     suggestedActions?: BlockedAction[];
+    /** 2026-12-06: 后端 tool_result.is_error 结构化失败信号（历史消息可能缺失）。 */
+    isError?: boolean;
   };
 }
 
