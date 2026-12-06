@@ -61,3 +61,43 @@ def test_cancel_missing_job_is_404(client: TestClient, registry: MagicMock) -> N
     resp = client.post("/api/v1/jobs/job-missing/cancel")
 
     assert resp.status_code == 404
+
+
+def test_list_jobs_stalled_filter(client: TestClient, registry: MagicMock) -> None:
+    stuck = MagicMock()
+    stuck.stalled = True
+    stuck.to_dict.return_value = {"job_id": "job-stuck"}
+    healthy = MagicMock()
+    healthy.stalled = False
+    registry.list_jobs.return_value = [stuck, healthy]
+
+    resp = client.get("/api/v1/jobs", params={"stalled": "true"})
+
+    assert resp.status_code == 200
+    assert resp.json() == {"jobs": [{"job_id": "job-stuck"}]}
+    registry.list_jobs.assert_called_once_with(None)
+
+
+def test_job_output_success(client: TestClient, registry: MagicMock) -> None:
+    snapshot = MagicMock()
+    snapshot.status.value = "running"
+    registry.get.return_value = snapshot
+    registry.output_tail.return_value = ["[start] 调研", "step 2"]
+
+    resp = client.get("/api/v1/jobs/job-1/output", params={"lines": 2})
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "job_id": "job-1",
+        "status": "running",
+        "lines": ["[start] 调研", "step 2"],
+    }
+    registry.output_tail.assert_called_once_with("job-1", 2)
+
+
+def test_job_output_missing_is_404(client: TestClient, registry: MagicMock) -> None:
+    registry.get.return_value = None
+
+    resp = client.get("/api/v1/jobs/job-missing/output")
+
+    assert resp.status_code == 404

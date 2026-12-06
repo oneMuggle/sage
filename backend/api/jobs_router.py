@@ -20,11 +20,34 @@ def list_jobs(
     owner: Optional[str] = Query(
         default=None, description="按 owner（会话 ID）过滤；省略返回全部"
     ),
+    stalled: bool = Query(
+        default=False, description="只返回进度式卡死的运行中作业"
+    ),
 ) -> Dict[str, Any]:
     """列出后台作业快照（运行中 + 最近终态）。"""
     registry = get_job_registry()
-    items = [snapshot.to_dict() for snapshot in registry.list_jobs(owner)]
+    snapshots = registry.list_jobs(owner)
+    if stalled:
+        snapshots = [snapshot for snapshot in snapshots if snapshot.stalled]
+    items = [snapshot.to_dict() for snapshot in snapshots]
     return {"jobs": items}
+
+
+@router.get("/jobs/{job_id}/output")
+def job_output(
+    job_id: str,
+    lines: int = Query(default=50, ge=1, le=200, description="返回的最新行数"),
+) -> Dict[str, Any]:
+    """读取后台作业输出环的最近若干行（只读诊断）。"""
+    registry = get_job_registry()
+    snapshot = registry.get(job_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    return {
+        "job_id": job_id,
+        "status": snapshot.status.value,
+        "lines": registry.output_tail(job_id, lines),
+    }
 
 
 @router.post("/jobs/{job_id}/cancel")
