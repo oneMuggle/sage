@@ -80,13 +80,25 @@ export interface ReviewFinding {
   detail: string;
   suggestion: string;
   location: string;
+  /** 稿件逐字证据片段（P1-2 证据绑定）。 */
+  evidence?: string;
+  /** 证据是否通过确定性校验（逐字存在 + cite key 可解析）。 */
+  evidence_ok?: boolean;
 }
 
 export interface ReviewerReport {
   role: string;
   summary: string;
   rebuttal_strength: number;
+  bound_count?: number;
+  unbound_count?: number;
   findings: ReviewFinding[];
+}
+
+export interface ReviewGroundingView {
+  checked: boolean;
+  paper_count: number;
+  unbound_count: number;
 }
 
 export interface RoadmapItem {
@@ -102,6 +114,7 @@ export interface PeerReviewReport {
   roadmap: RoadmapItem[];
   reviewer_reports: ReviewerReport[];
   created_at: string;
+  grounding?: ReviewGroundingView | null;
 }
 
 export interface RevisionTurn {

@@ -10,18 +10,27 @@
 输出格式约定（写入 prompt 并按此解析）::
 
     SUMMARY: 一句话总体评价
-    [CRITICAL] 标题 | 详情 | 修改建议 | 位置
-    [MAJOR] 标题 | 详情 | 修改建议 | 位置
+    [CRITICAL] 标题 | 详情 | 修改建议 | 位置 | 证据
+    [MAJOR] 标题 | 详情 | 修改建议 | 位置 | 证据
 
+    证据 = 稿件中的逐字片段（原文引用，注明问题所依据的内容）。
     devils_advocate 额外输出：
     REBUTTAL_STRENGTH: 4
+
+证据绑定（``bind_findings``）是确定性校验：引用片段必须真实存在于稿件，
+且片段/详情中的 ``[cite:key]`` 在提供护照文献池时必须全部可解析。
+未绑定的意见仍保留展示，但不驱动最严格的编辑决策。
 """
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import logging
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from backend.research_pipeline.integrity_modes import extract_cite_keys
 
 from .models import (
     Finding,
@@ -36,8 +45,10 @@ logger = logging.getLogger(__name__)
 OUTPUT_SPEC = (
     "严格按以下格式输出，不要添加其他内容：\n"
     "SUMMARY: <一句话总体评价>\n"
-    "[SEVERITY] 标题 | 详情 | 修改建议 | 位置\n"
+    "[SEVERITY] 标题 | 详情 | 修改建议 | 位置 | 证据\n"
     "SEVERITY 取值只能是 CRITICAL / MAJOR / MINOR / COMMENT。\n"
+    "证据必须是稿件中的逐字原文片段（不超过 200 字），说明该问题所依据的具体内容；"
+    "找不到原文依据的意见不要提出。\n"
     "每条意见一行，没有意见则只输出 SUMMARY 行。"
 )
 
@@ -93,8 +104,8 @@ def _severity_from(raw: str) -> Severity:
 def parse_findings(text: str, role: ReviewerRole) -> Tuple[Finding, ...]:
     """从 LLM 输出解析意见列表。
 
-    单行格式为 ``[SEVERITY] 标题 | 详情 | 修改建议 | 位置``，
-    缺失的字段留空。
+    单行格式为 ``[SEVERITY] 标题 | 详情 | 修改建议 | 位置 | 证据``，
+    缺失的字段留空（旧格式 4 字段仍可解析，证据为空 → 未绑定）。
     """
     findings: List[Finding] = []
     for line in (text or "").splitlines():
@@ -102,7 +113,7 @@ def parse_findings(text: str, role: ReviewerRole) -> Tuple[Finding, ...]:
         if not match:
             continue
         parts = [p.strip() for p in match.group("body").split("|")]
-        while len(parts) < 4:
+        while len(parts) < 5:
             parts.append("")
         findings.append(
             Finding(
@@ -112,9 +123,42 @@ def parse_findings(text: str, role: ReviewerRole) -> Tuple[Finding, ...]:
                 detail=parts[1],
                 suggestion=parts[2],
                 location=parts[3],
+                evidence=parts[4],
             )
         )
     return tuple(findings)
+
+
+def _normalize(text: str) -> str:
+    """空白折叠，用于逐字引用比对。"""
+    return " ".join((text or "").split())
+
+
+def bind_findings(
+    findings: Sequence[Finding],
+    paper_content: str,
+    paper_keys: Optional[Sequence[str]] = None,
+) -> Tuple[Finding, ...]:
+    """确定性证据绑定：校验引用片段与 cite key，写入 ``evidence_ok``。
+
+    - ``evidence`` 去空白归一后必须出现在稿件中（空证据 → 未绑定）；
+    - 片段/详情/建议中出现的 ``[cite:key]``：提供了 ``paper_keys`` 时
+      必须全部可解析，否则未绑定。
+    """
+    normalized_paper = _normalize(paper_content)
+    allowed = set(paper_keys) if paper_keys is not None else None
+    bound: List[Finding] = []
+    for finding in findings:
+        ok = bool(_normalize(finding.evidence)) and (
+            _normalize(finding.evidence) in normalized_paper
+        )
+        if ok and allowed is not None:
+            cited = extract_cite_keys(
+                f"{finding.detail}\n{finding.suggestion}\n{finding.evidence}"
+            )
+            ok = all(key in allowed for key in cited)
+        bound.append(dataclasses.replace(finding, evidence_ok=ok))
+    return tuple(bound)
 
 
 def parse_summary(text: str) -> str:
@@ -140,10 +184,14 @@ async def run_reviewer(
     role: ReviewerRole,
     paper_content: str,
     llm_call: LLMCallable,
+    paper_keys: Optional[Sequence[str]] = None,
+    timeout: Optional[float] = None,
 ) -> ReviewerReport:
     """运行单个审稿 agent。
 
-    LLM 调用失败时降级为「无法评审」的空报告，不中断整个面板。
+    只接收稿件内容（互盲：不接触其他审稿人的输出）。LLM 调用失败或超时
+    时降级为「无法评审」的空报告，不中断整个面板。产出后立即做
+    确定性证据绑定。
     """
     template = REVIEWER_PROMPTS.get(role)
     if template is None:
@@ -151,12 +199,21 @@ async def run_reviewer(
 
     prompt = template.format(paper_content=paper_content)
     try:
-        raw = await llm_call(prompt)
+        call = llm_call(prompt)
+        if timeout is not None:
+            raw = await asyncio.wait_for(call, timeout=timeout)
+        else:
+            raw = await call
     except Exception as exc:  # noqa: BLE001
+        # py3.10 的 wait_for 抛 asyncio.TimeoutError（concurrent.futures 系），
+        # 与内置 TimeoutError 在 3.11 才合并——isinstance 判定兼容两代运行时。
+        if isinstance(exc, asyncio.TimeoutError):
+            logger.warning("审稿 agent %s 超时（%ss）", role.value, timeout)
+            return ReviewerReport(role=role, summary=f"审稿 agent 超时（>{timeout}s）")
         logger.warning("审稿 agent %s 调用失败: %s", role.value, exc)
         return ReviewerReport(role=role, summary=f"审稿 agent 调用失败: {exc}")
 
-    findings = parse_findings(raw, role)
+    findings = bind_findings(parse_findings(raw, role), paper_content, paper_keys)
     strength = parse_rebuttal_strength(raw) if role == ReviewerRole.DEVILS_ADVOCATE else 0
     summary = parse_summary(raw)
     if not summary:
@@ -174,17 +231,33 @@ async def run_panel(
     paper_content: str,
     llm_call: LLMCallable,
     roles: Optional[List[ReviewerRole]] = None,
+    paper_keys: Optional[Sequence[str]] = None,
+    per_reviewer_timeout: Optional[float] = None,
 ) -> List[ReviewerReport]:
-    """运行完整审稿面板（3 个专业 agent）。
+    """运行完整审稿面板（3 个专业 agent，**并发互盲**）。
 
-    ``editorial_synthesizer`` 不在此列，由 ``synthesizer.py`` 单独负责。
+    各 reviewer 只收到稿件内容，运行期间互不可见；结果为与 ``roles``
+    顺序一致的列表。``editorial_synthesizer`` 不在此列，由
+    ``synthesizer.py`` 单独负责。
     """
     selected = roles or [
         ReviewerRole.METHODOLOGY,
         ReviewerRole.DOMAIN,
         ReviewerRole.DEVILS_ADVOCATE,
     ]
-    return [await run_reviewer(role, paper_content, llm_call) for role in selected]
+    reports = await asyncio.gather(
+        *(
+            run_reviewer(
+                role,
+                paper_content,
+                llm_call,
+                paper_keys=paper_keys,
+                timeout=per_reviewer_timeout,
+            )
+            for role in selected
+        )
+    )
+    return list(reports)
 
 
 __all__ = [
@@ -193,6 +266,7 @@ __all__ = [
     "REBUTTAL_PATTERN",
     "REVIEWER_PROMPTS",
     "SUMMARY_PATTERN",
+    "bind_findings",
     "parse_findings",
     "parse_rebuttal_strength",
     "parse_summary",
