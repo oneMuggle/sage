@@ -160,3 +160,91 @@ async def test_finalize_already_final_returns_same(repo):
     second_final = await agent.finalize(session.id)
     assert second_final.brief is not None
     assert llm_client.chat.call_count == 2
+
+
+@pytest.mark.asyncio()
+async def test_finalize_verifies_seed_literature_against_workspace(repo, tmp_path):
+    papers_path = tmp_path / ".sage" / "literature_runs" / "run1" / "papers.jsonl"
+    papers_path.parent.mkdir(parents=True)
+    papers_path.write_text(
+        json.dumps(
+            {
+                "paper_key": "p2",
+                "title": "检索增强生成综述",
+                "authors": ["张三"],
+                "year": "2024",
+                "url": "https://example.org/p2",
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    brief_json = json.dumps(
+        {
+            "research_question": "q",
+            "hypotheses": [],
+            "key_concepts": [],
+            "method_hints": [],
+            "seed_literature": [
+                {
+                    "title": "检索增强生成综述",
+                    "authors": [],
+                    "year": None,
+                    "url": None,
+                    "relevance_note": "相关",
+                },
+                {
+                    "title": "Quantum Computing Survey",
+                    "authors": [],
+                    "year": None,
+                    "url": None,
+                    "relevance_note": "",
+                },
+            ],
+            "user_intent": "exploratory",
+        },
+        ensure_ascii=False,
+    )
+    llm_client = _make_llm_client(brief_json)
+    agent = ResearchIdeationAgent(llm_client, repo)
+    session = await agent.start("方向", workspace_id=str(tmp_path))
+
+    finalized = await agent.finalize(session.id)
+
+    seeds = finalized.brief.seed_literature
+    assert seeds[0].is_verified is True
+    assert seeds[0].verified_paper_key == "p2"
+    assert seeds[0].url == "https://example.org/p2"
+    assert seeds[0].year == 2024
+    assert seeds[1].is_verified is False
+
+
+@pytest.mark.asyncio()
+async def test_finalize_without_workspace_keeps_seeds_unverified(repo):
+    brief_json = json.dumps(
+        {
+            "research_question": "q",
+            "hypotheses": [],
+            "key_concepts": [],
+            "method_hints": [],
+            "seed_literature": [
+                {
+                    "title": "检索增强生成综述",
+                    "authors": [],
+                    "year": None,
+                    "url": None,
+                    "relevance_note": "",
+                }
+            ],
+            "user_intent": "exploratory",
+        },
+        ensure_ascii=False,
+    )
+    llm_client = _make_llm_client(brief_json)
+    agent = ResearchIdeationAgent(llm_client, repo)
+    session = await agent.start("方向")
+
+    finalized = await agent.finalize(session.id)
+
+    assert finalized.brief.seed_literature[0].is_verified is False

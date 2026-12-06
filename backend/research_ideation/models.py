@@ -21,8 +21,10 @@ class UserIntent(str, Enum):
 class SeedLiterature:
     """RQ Brief 中的种子文献条目。
 
-    M1 阶段由 LLM 生成"建议检索关键词"，不保证为真实文献；
-    后续 M2 接入真实文献流水线后会标注 is_verified 字段。
+    M1 阶段由 LLM 生成"建议检索关键词"；P2-1 起 finalize 会对照 workspace
+    内真实文献池做确定性核验：命中条目以真实 title/authors/year/url 替换并
+    标注 ``is_verified=True``（附 ``verified_paper_key``/``verified_url``）。
+    未命中保持原样、``is_verified=False``。
     """
 
     title: str
@@ -30,6 +32,9 @@ class SeedLiterature:
     year: Optional[int]
     url: Optional[str]
     relevance_note: str
+    is_verified: bool = False
+    verified_paper_key: Optional[str] = None
+    verified_url: Optional[str] = None
 
 
 @dataclass(frozen=True)
