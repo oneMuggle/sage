@@ -14,8 +14,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from contextlib import suppress
-from typing import Awaitable, Callable, List, Optional
+from contextlib import contextmanager, suppress
+from typing import Awaitable, Callable, Iterator, List, Optional
 
 from backend.data.off_peak_repository import OffPeakRepository
 from backend.domain.execution_conditions import IdleLevel
@@ -24,7 +24,8 @@ from backend.domain.off_peak import (
     OffPeakStatus,
     OffPeakTask,
     create_off_peak_task,
-    off_peak_execution,
+    reset_off_peak_turn,
+    set_off_peak_turn,
 )
 from backend.services.resource_monitor import is_resource_available
 
@@ -37,6 +38,20 @@ class OffPeakBudgetExceededError(RuntimeError):
 
 #: 执行期间续约 claim 租约的间隔（租约 600s，留足余量）。
 CLAIM_RENEW_INTERVAL_SECONDS = 200.0
+
+
+@contextmanager
+def off_peak_execution() -> Iterator[None]:
+    """标记当前 asyncio 任务为闲时执行轮（ContextVar 隔离并发）。
+
+    domain 层只提供 ContextVar 原语；contextmanager 包装放在服务层，
+    保持 domain 零外部依赖契约。
+    """
+    token = set_off_peak_turn()
+    try:
+        yield
+    finally:
+        reset_off_peak_turn(token)
 
 #: chat 执行器契约：
 #: ``async (session_id, prompt, resume_session, title) -> Optional[str]``。

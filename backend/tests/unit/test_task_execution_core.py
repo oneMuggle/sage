@@ -46,7 +46,10 @@ CREATE TABLE autonomous_goals (
     lease_expires_at TEXT,
     trigger_mode TEXT NOT NULL DEFAULT 'immediate',
     execution_conditions TEXT NOT NULL DEFAULT '[]',
-    block_reason TEXT
+    block_reason TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    boot_id TEXT,
+    status_reason TEXT
 )
 """
 
@@ -58,6 +61,24 @@ CREATE TABLE notification_outbox (
     created_at TEXT NOT NULL,
     delivered_at TEXT,
     attempts INTEGER NOT NULL DEFAULT 0
+)
+"""
+
+GOAL_ROUNDS_TABLE = """
+CREATE TABLE goal_execution_rounds (
+    id TEXT PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    round_number INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    completed_at TEXT,
+    tasks_executed INTEGER DEFAULT 0,
+    tasks_succeeded INTEGER DEFAULT 0,
+    tasks_failed INTEGER DEFAULT 0,
+    tokens_used INTEGER DEFAULT 0,
+    checkpoints_verified INTEGER DEFAULT 0,
+    degradation_level TEXT DEFAULT 'none',
+    error_message TEXT,
+    llm_review TEXT
 )
 """
 
@@ -78,6 +99,7 @@ def conn():
     c.row_factory = sqlite3.Row
     c.execute(GOALS_TABLE)
     c.execute(OUTBOX_TABLE)
+    c.execute(GOAL_ROUNDS_TABLE)
     c.commit()
     yield c
     c.close()

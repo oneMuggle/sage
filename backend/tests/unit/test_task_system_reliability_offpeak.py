@@ -25,10 +25,9 @@ from backend.domain.off_peak import (
     OffPeakQueueFullError,
     OffPeakStatus,
     is_off_peak_turn,
-    off_peak_execution,
 )
 from backend.services import off_peak_service as off_peak_service_mod
-from backend.services.off_peak_service import OffPeakService
+from backend.services.off_peak_service import OffPeakService, off_peak_execution
 from backend.tools.context import (
     ToolExecutionContext,
     reset_tool_context,

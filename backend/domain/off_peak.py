@@ -15,18 +15,18 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Iterator, Optional
+from typing import Optional
 
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.time_utils import utc_now
 
 #: 闲时任务执行轮上下文。无人值守执行期间禁止递归创建定时/闲时/后台
 #: 任务，避免配额绕过与无限派生（对标 ZCode ``assertNotOffPeakTurn``）。
+#: 只暴露 ContextVar 原语；contextmanager 包装放在服务层（domain 保持零外部依赖）。
 _OFF_PEAK_TURN: ContextVar[bool] = ContextVar(
     "off_peak_turn", default=False
 )
@@ -37,14 +37,14 @@ def is_off_peak_turn() -> bool:
     return bool(_OFF_PEAK_TURN.get())
 
 
-@contextmanager
-def off_peak_execution() -> Iterator[None]:
-    """标记当前 asyncio 任务为闲时执行轮（ContextVar 隔离并发）。"""
-    token = _OFF_PEAK_TURN.set(True)
-    try:
-        yield
-    finally:
-        _OFF_PEAK_TURN.reset(token)
+def set_off_peak_turn() -> Token:
+    """标记当前上下文为闲时执行轮，返回恢复 token。"""
+    return _OFF_PEAK_TURN.set(True)
+
+
+def reset_off_peak_turn(token: Token) -> None:
+    """恢复执行轮标记。"""
+    _OFF_PEAK_TURN.reset(token)
 
 
 class OffPeakStatus(str, Enum):
@@ -254,7 +254,8 @@ __all__ = [
     "OffPeakQueueFullError",
     "create_off_peak_task",
     "is_off_peak_turn",
-    "off_peak_execution",
+    "set_off_peak_turn",
+    "reset_off_peak_turn",
     "MAX_QUEUED_PER_SESSION",
     "ALLOWED_SUBMIT_IDLE_LEVELS",
 ]

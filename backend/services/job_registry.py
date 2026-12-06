@@ -276,8 +276,10 @@ class JobRegistry:
                 if row is not None and row.get("output_path"):
                     path = Path(str(row["output_path"]))
                     lossy = bool(row.get("output_lossy"))
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:  # noqa: BLE001 — 持久化读取失败回落内存环
+                logger.debug(
+                    "job output path lookup failed id=%s", job_id, exc_info=True
+                )
         if path is not None:
             try:
                 size = path.stat().st_size
