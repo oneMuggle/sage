@@ -56,6 +56,12 @@ export interface SchedulerNotificationPollerDeps {
    * 用于按 kind 应用独立开关（off_peak_task）。
    */
   shouldNotify?: (item: PendingNotificationItem) => boolean;
+  /**
+   * Phase 2 批次 2d: 延后投递门控（夜间静默）。返回 true 的条目本轮不展示、
+   * **不回执**——留在 outbox 里等静默窗口结束后补发（与 shouldNotify 的
+   * "跳过并回执"语义区分）。
+   */
+  shouldDefer?: (item: PendingNotificationItem) => boolean;
   /** 2026-11-06 Phase 3: 每条通知额外投递（Webhook / Slack），可选。 */
   deliver?: (item: PendingNotificationItem) => void;
   /**
@@ -118,6 +124,58 @@ export function collectOutboxIds(
   return ids;
 }
 
+/** Phase 2 批次 2d: 同 kind 可见条目达到该数量才聚合为一条摘要通知。 */
+export const NOTIFICATION_AGGREGATE_THRESHOLD = 3;
+
+const KIND_LABELS: Record<string, string> = {
+  scheduled_task: '定时任务',
+  todo_reminder: '待办提醒',
+  background_task: '后台任务',
+  goal: '闲时目标',
+  off_peak_task: '闲时任务',
+  project_health: '项目健康',
+  orch_run: '编排任务',
+};
+
+/**
+ * 批量通知聚合：同一轮轮询中同 kind 的条目 ≥ 阈值时合成一条摘要，
+ * 阈值以下原样返回（不改变既有逐条推送的手感）。
+ */
+export function aggregateNotificationItems(
+  items: PendingNotificationItem[],
+): PendingNotificationItem[] {
+  const groups = new Map<string, PendingNotificationItem[]>();
+  for (const item of items) {
+    const key = typeof item.kind === 'string' && item.kind.length > 0 ? item.kind : 'unknown';
+    const group = groups.get(key);
+    if (group) {
+      group.push(item);
+    } else {
+      groups.set(key, [item]);
+    }
+  }
+
+  const result: PendingNotificationItem[] = [];
+  for (const [kind, group] of groups) {
+    if (group.length < NOTIFICATION_AGGREGATE_THRESHOLD) {
+      result.push(...group);
+      continue;
+    }
+    const label = KIND_LABELS[kind] ?? '后台';
+    const titles = group
+      .slice(0, 3)
+      .map((item) => item.title)
+      .filter((title): title is string => typeof title === 'string' && title.length > 0);
+    result.push({
+      kind,
+      status: 'digest',
+      title: `📬 ${group.length} 条${label}通知`,
+      body: titles.join('\n'),
+    });
+  }
+  return result;
+}
+
 /**
  * 启动轮询器；返回停止函数。
  *
@@ -137,16 +195,28 @@ export function startSchedulerNotificationPoller(
     try {
       const payload = await deps.fetchPending();
       const items = collectNotificationItems(payload);
+      // Phase 2 批次 2d: 静默窗口内的条目不展示、不回执（延后到窗口结束补发）。
+      const deferredOutboxIds = new Set<string>();
+      const visible: PendingNotificationItem[] = [];
       for (const item of items) {
+        if (deps.shouldDefer?.(item)) {
+          if (item.outbox_id) deferredOutboxIds.add(item.outbox_id);
+          continue;
+        }
         // Phase 1: 按 kind 门控（off_peak_task 独立开关）；被跳过也照常回执。
         if (deps.shouldNotify && !deps.shouldNotify(item)) continue;
+        visible.push(item);
+      }
+      for (const item of aggregateNotificationItems(visible)) {
         deps.notify(item);
         // fire-and-forget 外发；deliver 内部自行隔离异常
         deps.deliver?.(item);
       }
       // TEC M0.8: 回执本次拉到的所有 outbox 条目 —— 不回执会被反复重投。
-      // 即使因无标题被过滤，也要回执；回执失败只记日志，不抛。
-      const outboxIds = collectOutboxIds(payload);
+      // 即使因无标题被过滤，也要回执；静默延后的条目除外（等窗口结束补发）。
+      const outboxIds = collectOutboxIds(payload).filter(
+        (id) => !deferredOutboxIds.has(id),
+      );
       if (outboxIds.length > 0 && deps.ack) {
         try {
           await deps.ack(outboxIds);

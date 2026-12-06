@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  aggregateNotificationItems,
   collectNotificationItems,
   collectOutboxIds,
+  NOTIFICATION_AGGREGATE_THRESHOLD,
   startSchedulerNotificationPoller,
   type PendingNotificationsPayload,
 } from '../schedulerNotifications';
@@ -68,8 +70,7 @@ describe('startSchedulerNotificationPoller', () => {
     vi.useRealTimers();
   });
 
-  it('禁用时一次请求都不发', async () => {
-    const fetchPending = vi.fn();
+  it('禁用时一次请求都不发', async () => {    const fetchPending = vi.fn();
     const stop = startSchedulerNotificationPoller({
       fetchPending,
       isEnabled: () => false,
@@ -321,6 +322,124 @@ describe('startSchedulerNotificationPoller ack 流程', () => {
     await vi.advanceTimersByTimeAsync(1000);
     // 没有 ack 时不应走 ack 分支，也不记 ack failed
     expect(log).not.toHaveBeenCalled();
+    stop();
+  });
+});
+
+describe('aggregateNotificationItems', () => {
+  it('阈值以下原样返回', () => {
+    const items = [
+      { title: 'A', kind: 'background_task' },
+      { title: 'B', kind: 'background_task' },
+    ];
+
+    expect(NOTIFICATION_AGGREGATE_THRESHOLD).toBe(3);
+    expect(aggregateNotificationItems(items)).toEqual(items);
+  });
+
+  it('同 kind 达到阈值合成一条摘要（含前 3 条标题）', () => {
+    const items = ['A', 'B', 'C', 'D'].map((title, index) => ({
+      title,
+      kind: 'background_task',
+      outbox_id: `b-${index}`,
+    }));
+
+    const result = aggregateNotificationItems(items);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].kind).toBe('background_task');
+    expect(result[0].status).toBe('digest');
+    expect(result[0].title).toBe('📬 4 条后台任务通知');
+    expect(result[0].body).toBe('A\nB\nC');
+  });
+
+  it('不同 kind 各自分组，未达阈值的保持原样', () => {
+    const items = [
+      { title: '1', kind: 'off_peak_task' },
+      { title: '2', kind: 'off_peak_task' },
+      { title: '3', kind: 'off_peak_task' },
+      { title: '4', kind: 'goal' },
+    ];
+
+    const result = aggregateNotificationItems(items);
+
+    expect(result).toHaveLength(2);
+    expect(result[0].title).toBe('📬 3 条闲时任务通知');
+    expect(result[1]).toEqual(items[3]);
+  });
+
+  it('空列表与缺失 kind 容错', () => {
+    expect(aggregateNotificationItems([])).toEqual([]);
+    const result = aggregateNotificationItems([
+      { title: 'x' },
+      { title: 'y' },
+      { title: 'z' },
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0].title).toBe('📬 3 条后台通知');
+  });
+});
+
+describe('startSchedulerNotificationPoller 静默延后', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shouldDefer=true 的条目不展示、不回执（等窗口结束补发）', async () => {
+    const fetchPending = vi.fn().mockResolvedValue({
+      background_tasks: [
+        { title: 'night done', kind: 'background_task', outbox_id: 'b-1' },
+      ],
+      goal_notifications: [{ title: 'goal done', outbox_id: 'g-1' }],
+    });
+    const notify = vi.fn();
+    const ack = vi.fn();
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      shouldDefer: (item) => item.outbox_id === 'b-1',
+      notify,
+      ack,
+      intervalMs: 1000,
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'goal done' }));
+    expect(ack).toHaveBeenCalledWith(['g-1']);
+    stop();
+  });
+
+  it('同 kind 三条通知在单轮内聚合成一条摘要', async () => {
+    const fetchPending = vi.fn().mockResolvedValue({
+      background_tasks: [1, 2, 3].map((i) => ({
+        title: `done-${i}`,
+        kind: 'background_task',
+        outbox_id: `b-${i}`,
+      })),
+    });
+    const notify = vi.fn();
+    const ack = vi.fn();
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      notify,
+      ack,
+      intervalMs: 1000,
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '📬 3 条后台任务通知' }),
+    );
+    expect(ack).toHaveBeenCalledWith(['b-1', 'b-2', 'b-3']);
     stop();
   });
 });

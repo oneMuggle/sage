@@ -70,6 +70,7 @@ import { loadFileWithRetry } from './loadFileRetry';
 import { getCloseToTrayPath, readCloseToTray, writeCloseToTray } from './closeToTray';
 import {
   getNotificationPrefsPath,
+  isWithinQuietHours,
   readNotificationPrefs,
   writeNotificationPrefs,
   type NotificationPrefs,
@@ -714,6 +715,7 @@ let notificationPrefs: NotificationPrefs = {
   enabled: true,
   backgroundTasks: true,
   offPeakTasks: true,
+  quietHoursEnabled: false,
   webhookUrl: '',
   slackWebhookUrl: '',
   webhookSecret: '',
@@ -2300,6 +2302,7 @@ async function registerIpcHandlers(): Promise<void> {
         enabled: payload?.enabled !== false,
         backgroundTasks: payload?.backgroundTasks !== false,
         offPeakTasks: payload?.offPeakTasks !== false,
+        quietHoursEnabled: payload?.quietHoursEnabled === true,
         webhookUrl: typeof payload?.webhookUrl === 'string' ? payload.webhookUrl.trim() : '',
         slackWebhookUrl:
           typeof payload?.slackWebhookUrl === 'string' ? payload.slackWebhookUrl.trim() : '',
@@ -2831,6 +2834,8 @@ async function registerIpcHandlers(): Promise<void> {
         item.kind === 'off_peak_task'
           ? notificationPrefs.offPeakTasks
           : notificationPrefs.backgroundTasks,
+      // Phase 2 批次 2d: 夜间静默 —— 延后展示且不回执，窗口结束后补发。
+      shouldDefer: () => isWithinQuietHours(notificationPrefs),
       // 2026-11-23 M4.3a: 通知展示 + 编排深链点击统一走 orchNotifications。
       notify: (item) => showPendingNotification(item, () => mainWindow),
       // 2026-11-06 Phase 3/4: 每条通知额外投递 Webhook / Slack（fire-and-forget）
