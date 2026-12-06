@@ -6,11 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  parseOrchSseFrame,
-  subscribeOrchEventsSSE,
-  subscribeRunEvents,
-} from '../orchEventStream';
+import { parseOrchSseFrame, subscribeOrchEventsSSE, subscribeRunEvents } from '../orchEventStream';
 import type { RunEvent } from '../orchEvents';
 
 function makeEvent(seq: number): RunEvent {
@@ -32,8 +28,7 @@ function makeEvent(seq: number): RunEvent {
 function sseBody(events: RunEvent[]): string {
   return events
     .map(
-      (event) =>
-        `id: ${event.seq}\nevent: ${event.event_type}\ndata: ${JSON.stringify(event)}\n\n`,
+      (event) => `id: ${event.seq}\nevent: ${event.event_type}\ndata: ${JSON.stringify(event)}\n\n`,
     )
     .join('');
 }
@@ -64,12 +59,12 @@ afterEach(() => {
 describe('parseOrchSseFrame', () => {
   it('parses data frames and error frames', () => {
     const event = makeEvent(1);
-    expect(
-      parseOrchSseFrame(`event: task.started\ndata: ${JSON.stringify(event)}`),
-    ).toEqual({ event });
-    expect(
-      parseOrchSseFrame('event: error\ndata: {"error":"not_initialized"}'),
-    ).toEqual({ error: 'not_initialized' });
+    expect(parseOrchSseFrame(`event: task.started\ndata: ${JSON.stringify(event)}`)).toEqual({
+      event,
+    });
+    expect(parseOrchSseFrame('event: error\ndata: {"error":"not_initialized"}')).toEqual({
+      error: 'not_initialized',
+    });
   });
 });
 
@@ -93,23 +88,19 @@ describe('subscribeOrchEventsSSE', () => {
       'fetch',
       vi
         .fn()
-        .mockResolvedValue(
-          streamResponse(['event: error\ndata: {"error":"not_initialized"}\n\n']),
-        ),
+        .mockResolvedValue(streamResponse(['event: error\ndata: {"error":"not_initialized"}\n\n'])),
     );
 
-    await expect(
-      collect(subscribeOrchEventsSSE({ runId: 'r1' })),
-    ).rejects.toThrow('not_initialized');
+    await expect(collect(subscribeOrchEventsSSE({ runId: 'r1' }))).rejects.toThrow(
+      'not_initialized',
+    );
   });
 });
 
 describe('subscribeRunEvents', () => {
   it('uses the SSE endpoint outside Electron', async () => {
     const event = makeEvent(1);
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(streamResponse([sseBody([event])]));
+    const fetchMock = vi.fn().mockResolvedValue(streamResponse([sseBody([event])]));
     vi.stubGlobal('fetch', fetchMock);
 
     const received = await collect(subscribeRunEvents({ runId: 'r1', afterSeq: 3 }));
@@ -132,8 +123,6 @@ describe('subscribeRunEvents', () => {
 
     expect(received).toEqual([event]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[1][0])).toContain(
-      '/api/v1/orch/runs/r1/events?after_seq=2',
-    );
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/v1/orch/runs/r1/events?after_seq=2');
   });
 });

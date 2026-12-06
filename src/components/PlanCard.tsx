@@ -218,12 +218,9 @@ export function PlanCard({
   /* v8 ignore stop */
 
   // M3.3: 预估汇总 —— 只有提供预估的任务计入（避免伪造）。
-  const estimatedCount = items.filter(
-    (it) => typeof it.estimated_iterations === 'number',
-  ).length;
+  const estimatedCount = items.filter((it) => typeof it.estimated_iterations === 'number').length;
   const totalEstimate = items.reduce(
-    (sum, it) =>
-      sum + (typeof it.estimated_iterations === 'number' ? it.estimated_iterations : 0),
+    (sum, it) => sum + (typeof it.estimated_iterations === 'number' ? it.estimated_iterations : 0),
     0,
   );
 
@@ -252,8 +249,7 @@ export function PlanCard({
     <div className="border rounded p-3 bg-bg-hover" data-testid="plan-card">
       <div className="flex justify-between mb-2">
         <h3 className="text-sm font-semibold">
-          编排计划（{items.length} 项
-          {estimatedCount > 0 ? ` · 预估 ≈${totalEstimate} 轮` : ''}）
+          编排计划（{items.length} 项{estimatedCount > 0 ? ` · 预估 ≈${totalEstimate} 轮` : ''}）
         </h3>
         <div className="flex gap-2">
           <button

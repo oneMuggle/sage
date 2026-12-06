@@ -148,10 +148,7 @@ export const orchRunClient = {
     if (expectedRevision != null) {
       payload.expected_revision = expectedRevision;
     }
-    return invoke<{ ok: boolean; revision?: number }>(
-      'orchestration_update_plan',
-      payload,
-    );
+    return invoke<{ ok: boolean; revision?: number }>('orchestration_update_plan', payload);
   },
   // M8（2026-12-04）：计划修订历史 —— 每次 updatePlan 落一条，revision 从 1 起
   // 按 run 内自增。后端 404 = run 不存在。

@@ -1,4 +1,13 @@
-import { BookOpen, Wrench, ChevronDown, FileText, Zap, CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import {
+  BookOpen,
+  Wrench,
+  ChevronDown,
+  FileText,
+  Zap,
+  CheckCircle2,
+  Loader2,
+  XCircle,
+} from 'lucide-react';
 import { memo, useMemo, useRef, useState } from 'react';
 
 import type { Artifact } from '../../features/artifacts/artifactApi';

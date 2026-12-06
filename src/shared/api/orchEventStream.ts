@@ -235,9 +235,7 @@ export async function* subscribeOrchEventsSSE(
 }
 
 /** 解析单个 SSE 帧；`event: error` 帧返回 error（由调用方抛出）。 */
-export function parseOrchSseFrame(
-  frame: string,
-): { event?: RunEvent; error?: string } | null {
+export function parseOrchSseFrame(frame: string): { event?: RunEvent; error?: string } | null {
   let eventName = '';
   const dataLines: string[] = [];
   for (const rawLine of frame.split('\n')) {

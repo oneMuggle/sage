@@ -50,8 +50,7 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">
-          子代理实时执行（{rows.length} 个运行中 · {groups.size} 个 agent ·
-          详情点右侧任务树展开）
+          子代理实时执行（{rows.length} 个运行中 · {groups.size} 个 agent · 详情点右侧任务树展开）
         </span>
         <button
           type="button"
@@ -73,11 +72,7 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
             const latest = group[group.length - 1]?.live?.liveStep ?? '';
             const first = group[0];
             return (
-              <li
-                key={agentId}
-                data-testid="subagent-live-agent-group"
-                className="space-y-0.5"
-              >
+              <li key={agentId} data-testid="subagent-live-agent-group" className="space-y-0.5">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     data-testid="agent-dot"
@@ -114,9 +109,7 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
                         className="flex items-center gap-2 min-w-0"
                       >
                         <span className="text-text-muted shrink-0">{item.task_id}</span>
-                        <span className="text-text-secondary truncate">
-                          {live!.liveStep}
-                        </span>
+                        <span className="text-text-secondary truncate">{live!.liveStep}</span>
                       </li>
                     ))}
                   </ul>
