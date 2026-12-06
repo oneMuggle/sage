@@ -161,3 +161,33 @@ describe('runControlStore — selectTask meta (RD19)', () => {
     });
   });
 });
+
+describe('useRunControlStore — plan revisions (M3)', () => {
+  beforeEach(() => {
+    useRunControlStore.getState().resetAll();
+  });
+
+  it('projects run.plan.updated into planRevisionsByRun', () => {
+    useRunControlStore.getState().applyEvent(
+      event({
+        event_type: 'run.plan.updated',
+        payload: { revision: 2, plan_change: { action: 'update' } },
+      }),
+    );
+
+    expect(useRunControlStore.getState().planRevisionsByRun['run-1']).toEqual({
+      revision: 2,
+      action: 'update',
+      updatedAt: 1760000000000,
+    });
+  });
+
+  it('clears plan revisions on resetAll', () => {
+    useRunControlStore
+      .getState()
+      .applyEvent(event({ event_type: 'run.plan.updated', payload: { revision: 1 } }));
+    useRunControlStore.getState().resetAll();
+
+    expect(useRunControlStore.getState().planRevisionsByRun).toEqual({});
+  });
+});

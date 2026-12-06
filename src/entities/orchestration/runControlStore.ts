@@ -15,6 +15,8 @@ import type {
   TaskSummary,
 } from '../../shared/api/orchEvents';
 
+import { projectRunPlanUpdated, type PlanRevisionInfo } from './planRevisionProjection';
+
 // ---------------------------------------------------------------------------
 // Store state shape
 // ---------------------------------------------------------------------------
@@ -31,6 +33,14 @@ export interface RunControlState {
 
   /** Bounded event history used by the detail timeline */
   eventsByRunId: Map<string, RunEvent[]>;
+
+  /**
+   * 2026-12-06（M3）：run.plan.updated → 每 run 的最新计划修订摘要。
+   * 与 laneBoardStore 共用 planRevisionProjection 的同一投影语义。
+   * 注意：当前无 UI 消费者（修订面板走 getPlanRevisions 懒加载）；
+   * 字段为 Chat 时间线等后续消费端预留，勿按死状态清理。
+   */
+  planRevisionsByRun: Record<string, PlanRevisionInfo>;
 
   /** Runs that need snapshot resync after a sequence gap */
   resyncRequiredRunIds: Set<string>;
@@ -129,7 +139,11 @@ function applyEventToSnapshot(
   }
 
   // Update last_event_seq
-  run = { ...run, last_event_seq: Math.max(run.last_event_seq, event.seq), updated_at: event.occurred_at };
+  run = {
+    ...run,
+    last_event_seq: Math.max(run.last_event_seq, event.seq),
+    updated_at: event.occurred_at,
+  };
 
   // Handle run-level events
   if (event_type.startsWith('run.')) {
@@ -278,6 +292,7 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
   lastSeqByRunId: new Map<string, number>(),
   seenEventIdsByRunId: new Map<string, Set<string>>(),
   eventsByRunId: new Map<string, RunEvent[]>(),
+  planRevisionsByRun: {} as Record<string, PlanRevisionInfo>,
   resyncRequiredRunIds: new Set<string>(),
   explicitTerminalRunIds: new Set<string>(),
   connectionStatus: 'disconnected' as ConnectionStatus,
@@ -302,8 +317,21 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
       }
 
       // Apply event to snapshots
-      const { runs: newRuns, explicitTerminalRunIds: newExplicit } =
-        applyEventToSnapshot(prev.runs, event, prev.explicitTerminalRunIds);
+      const { runs: newRuns, explicitTerminalRunIds: newExplicit } = applyEventToSnapshot(
+        prev.runs,
+        event,
+        prev.explicitTerminalRunIds,
+      );
+
+      // 2026-12-06（M3）：run.plan.updated → 计划修订摘要（与 laneBoardStore
+      // 共用 planRevisionProjection；非目标事件为 null）。
+      const planProjection = projectRunPlanUpdated(event);
+      const newPlanRevisions = planProjection
+        ? {
+            ...prev.planRevisionsByRun,
+            [planProjection.runId]: planProjection.info,
+          }
+        : prev.planRevisionsByRun;
 
       // Keep a bounded immutable event history for the timeline.
       const newEvents = new Map(prev.eventsByRunId);
@@ -321,6 +349,7 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
         runs: newRuns,
         explicitTerminalRunIds: newExplicit,
         eventsByRunId: newEvents,
+        planRevisionsByRun: newPlanRevisions,
         seenEventIdsByRunId: newSeen,
         lastSeqByRunId: newLastSeq,
       };
@@ -398,6 +427,7 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
       lastSeqByRunId: new Map<string, number>(),
       seenEventIdsByRunId: new Map<string, Set<string>>(),
       eventsByRunId: new Map<string, RunEvent[]>(),
+      planRevisionsByRun: {},
       resyncRequiredRunIds: new Set<string>(),
       explicitTerminalRunIds: new Set<string>(),
       connectionStatus: 'disconnected',
@@ -417,9 +447,7 @@ export interface RunControlStoreAuditInput {
   errorCount?: number;
 }
 
-export function buildRunControlStoreAuditSnapshot(
-  input: RunControlStoreAuditInput = {},
-): string {
+export function buildRunControlStoreAuditSnapshot(input: RunControlStoreAuditInput = {}): string {
   const runCount = Math.max(0, input.runCount ?? 0);
   const resyncCount = Math.max(0, input.resyncCount ?? 0);
   const connectionStatus = input.connectionStatus ?? 'disconnected';
@@ -429,9 +457,7 @@ export function buildRunControlStoreAuditSnapshot(
   return `runs:${runCount}|resync:${resyncCount}|conn:${connectionStatus}|run:${selectedRunId}|task:${selectedTaskId}|errs:${errorCount}`;
 }
 
-export function buildRunControlStoreAuditJson(
-  input: RunControlStoreAuditInput = {},
-): string {
+export function buildRunControlStoreAuditJson(input: RunControlStoreAuditInput = {}): string {
   const runCount = Math.max(0, input.runCount ?? 0);
   const resyncCount = Math.max(0, input.resyncCount ?? 0);
   const connectionStatus = input.connectionStatus ?? 'disconnected';

@@ -26,7 +26,13 @@ import time
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from backend.core.legacy.agent_state import AgentEvent, AgentState
-from backend.domain.orch_events import ControlEventType, RunEvent, StepEventType, make_event
+from backend.domain.orch_events import (
+    ControlEventType,
+    RunEvent,
+    StepEventType,
+    TaskEventType,
+    make_event,
+)
 from backend.services.permission_gate import summarize_tool_args
 
 logger = logging.getLogger(__name__)
@@ -94,6 +100,9 @@ class SubagentEventSink:
         self._budget = max_events
         # tool_call_id → {"name", "started"}：observing 时算 duration
         self._in_flight: Dict[str, Dict[str, Any]] = {}
+        # 2026-12-06：已发布 task.waiting_input（子代理提问）—— 下一个非提问
+        # 事件视为恢复，补发 task.started(resumed_from=waiting_input)。
+        self._awaiting_input: bool = False
 
     async def __call__(self, evt: AgentEvent) -> None:
         try:
@@ -107,6 +116,9 @@ class SubagentEventSink:
 
     async def _project(self, evt: AgentEvent) -> None:
         state = evt.state
+        if self._awaiting_input and state is not AgentState.ASK_USER_QUESTION:
+            # 子代理恢复（任何后续活动，含被降噪的 thinking/content 流）。
+            await self._publish_resume_from_question()
         if state is AgentState.ACTING and evt.tool_call is not None:
             await self._on_tool_call(evt)
         elif state is AgentState.OBSERVING and evt.tool_result is not None:
@@ -284,6 +296,26 @@ class SubagentEventSink:
             iteration=evt.iteration,
             live_step=f"❓ 向用户提问: {str(question.get('question', ''))[:80]}",
         ))
+        # 2026-12-06：canonical 通道补齐等待态 —— snapshot_store / laneBoardStore /
+        # EventTimeline 均已有 task.waiting_input 消费端，此前只有聊天镜像。
+        self._awaiting_input = True
+        await self._publish(
+            TaskEventType.TASK_WAITING_INPUT.value,
+            _entity_step(self._entity_task_id, self._agent_id),
+            {
+                "reason": "awaiting_user_answer",
+                "question": str(question.get("question", ""))[:MAX_STEP_PREVIEW_CHARS],
+            },
+        )
+
+    async def _publish_resume_from_question(self) -> None:
+        """子代理从提问恢复 → 补发 task.started（与审批恢复对称）。"""
+        self._awaiting_input = False
+        await self._publish(
+            TaskEventType.TASK_STARTED.value,
+            _entity_step(self._entity_task_id, self._agent_id),
+            {"resumed_from": "waiting_input"},
+        )
 
     # -- 失败 ----------------------------------------------------------
 
