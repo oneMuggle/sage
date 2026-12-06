@@ -13,13 +13,65 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Protocol
 
 from backend.data.database import _SQLITE_LOCK, Database
+from backend.literature.run_store import read_jsonl
+
+logger = logging.getLogger(__name__)
+
+
+class ArtifactStore(Protocol):
+    """阶段产物仓库协议。"""
+
+    async def record(
+        self,
+        project_id: str,
+        stage: str,
+        kind: str,
+        path: Optional[str] = None,
+        sha256: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> ArtifactRecord: ...
+
+    async def list(
+        self, project_id: str, stage: Optional[str] = None
+    ) -> List[ArtifactRecord]: ...
+
+
+async def passport_paper_keys(
+    store: ArtifactStore, project_id: str
+) -> Optional[List[str]]:
+    """从产物链解析最新护照的文献池 paper_key 列表（失败返回 None → 跳过接地）。"""
+    try:
+        artifacts = await store.list(project_id, stage="literature")
+    except Exception:  # noqa: BLE001 — 接地失败不得阻塞检查主流程
+        logger.warning("读取产物链失败，跳过引用接地: project=%s", project_id)
+        return None
+    passport = next(
+        (a for a in artifacts if a.kind == "passport" and a.path), None
+    )
+    if passport is None:
+        return None
+    raw_path = passport.path or ""
+    dir_path = raw_path[:-4] if raw_path.lower().endswith(".zip") else raw_path
+    papers_path = Path(dir_path) / "papers.jsonl"
+    try:
+        rows = read_jsonl(papers_path)
+    except (OSError, ValueError) as exc:
+        logger.warning("读取护照文献池失败，跳过引用接地: %s", exc)
+        return None
+    keys: List[str] = []
+    for row in rows:
+        if isinstance(row, dict) and row.get("paper_key"):
+            keys.append(str(row["paper_key"]))
+    return keys
 
 
 @dataclass(frozen=True)
@@ -238,7 +290,9 @@ class MemoryArtifactStore:
 
 __all__ = [
     "ArtifactRecord",
+    "ArtifactStore",
     "MemoryArtifactStore",
     "PipelineArtifactRepository",
     "SqliteArtifactStore",
+    "passport_paper_keys",
 ]

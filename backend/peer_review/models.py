@@ -59,7 +59,12 @@ SEVERITY_ORDER: Dict[Severity, int] = {
 
 @dataclass(frozen=True)
 class Finding:
-    """单条审稿意见。"""
+    """单条审稿意见。
+
+    ``evidence`` 为审稿人引用的稿件逐字片段，``evidence_ok`` 由确定性校验
+    （:func:`reviewers.bind_findings`）写入：片段须真实存在于稿件，
+    且其中的 ``[cite:key]`` 在提供护照文献池时必须全部可解析。
+    """
 
     role: ReviewerRole
     severity: Severity
@@ -67,6 +72,8 @@ class Finding:
     detail: str
     suggestion: str = ""
     location: str = ""
+    evidence: str = ""
+    evidence_ok: bool = True
 
     def to_dict(self) -> dict:
         return {
@@ -76,6 +83,8 @@ class Finding:
             "detail": self.detail,
             "suggestion": self.suggestion,
             "location": self.location,
+            "evidence": self.evidence,
+            "evidence_ok": self.evidence_ok,
         }
 
 
@@ -96,11 +105,23 @@ class ReviewerReport:
             return None
         return min(self.findings, key=lambda f: SEVERITY_ORDER[f.severity]).severity
 
+    @property
+    def bound_count(self) -> int:
+        """证据已绑定的意见数。"""
+        return sum(1 for f in self.findings if f.evidence_ok)
+
+    @property
+    def unbound_count(self) -> int:
+        """证据未绑定的意见数。"""
+        return sum(1 for f in self.findings if not f.evidence_ok)
+
     def to_dict(self) -> dict:
         return {
             "role": self.role.value,
             "summary": self.summary,
             "rebuttal_strength": self.rebuttal_strength,
+            "bound_count": self.bound_count,
+            "unbound_count": self.unbound_count,
             "findings": [f.to_dict() for f in self.findings],
         }
 

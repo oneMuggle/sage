@@ -1993,7 +1993,12 @@ app.include_router(
         artifact_store_factory=_pipeline_artifacts_store,
     )
 )
-app.include_router(create_peer_review_router(llm_provider=_research_llm_call))
+app.include_router(
+    create_peer_review_router(
+        llm_provider=_research_llm_call,
+        artifact_store_factory=_pipeline_artifacts_store,
+    )
+)
 app.include_router(create_revision_coach_router(llm_provider=_research_llm_call))
 
 
