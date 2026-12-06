@@ -199,14 +199,35 @@ def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
         status = "PARTIAL"
         reason = "no_assertions"
     assertions = review.get("assertions") or []
+    # 2026-12-06（review 修复）：区分「断言总数」与「未通过数」——FAIL 判定与
+    # compute_verdict 完全一致（高置信 NEGATIVE_EVIDENCE）；FAIL 时 evidence
+    # 优先展示未通过的断言陈述，避免把通过的 FACT 列在「未通过」标题下。
+    def _is_failed(item: Any) -> bool:
+        if not isinstance(item, dict):
+            return False
+        if item.get("type") != "negative_evidence":
+            return False
+        try:
+            return float(item.get("confidence") or 0.0) >= 0.7
+        except (TypeError, ValueError):
+            return False
+
+    failed = [item for item in assertions if _is_failed(item)]
+    failed_count = len(failed)
+    ordered = (
+        failed + [item for item in assertions if not _is_failed(item)]
+        if status == "FAIL"
+        else assertions
+    )
     evidence = [
         str(item.get("statement"))
-        for item in assertions[:3]
+        for item in ordered[:3]
         if isinstance(item, dict) and item.get("statement")
     ]
     return {
         "status": status,
         "reason": reason,
+        "failed_count": failed_count,
         "verdict": verdict,
         "assertion_count": count,
         "evidence": evidence,

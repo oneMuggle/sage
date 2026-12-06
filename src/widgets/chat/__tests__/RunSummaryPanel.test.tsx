@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 describe('RunSummaryPanel (P2-6)', () => {
-  it('C5: 显示计划级验证徽章（三态 + evidence title）', () => {
+  it('C5: 显示计划级验证徽章（旧记录按 verdict+断言数归一化为 FAIL）', () => {
     seedBoard({
       verification: {
         status: 'PARTIAL',
@@ -56,17 +56,22 @@ describe('RunSummaryPanel (P2-6)', () => {
     render(<RunSummaryPanel sessionId={SESSION} />);
 
     const badge = screen.getByTestId('run-summary-verification');
-    expect(badge).toHaveTextContent('验证 PARTIAL');
+    // 旧映射记录（无 reason）语义重建：fail + 有断言 → FAIL。
+    expect(badge).toHaveTextContent('验证 FAIL');
     expect(badge).toHaveAttribute('title', 'e1；e2');
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent(
+      '判定未通过（共 1 条断言）',
+    );
   });
 
-  it('C5+: FAIL 有断言时展示「N 条断言未通过」与证据列表', () => {
+  it('C5+: FAIL 使用真实失败数（不是断言总数）与失败证据列表', () => {
     seedBoard({
       verification: {
         status: 'FAIL',
         reason: 'assertions_failed',
+        failed_count: 2,
         verdict: 'fail',
-        assertion_count: 2,
+        assertion_count: 5,
         evidence: ['断言甲', '断言乙'],
       },
     });
@@ -75,8 +80,25 @@ describe('RunSummaryPanel (P2-6)', () => {
 
     const detail = screen.getByTestId('run-summary-verification-detail');
     expect(detail).toHaveTextContent('2 条断言未通过');
+    expect(detail).not.toHaveTextContent('5 条断言未通过');
     expect(detail).toHaveTextContent('断言甲');
     expect(detail).toHaveTextContent('断言乙');
+  });
+
+  it('C5+: PASS 展示「全部断言通过」', () => {
+    seedBoard({
+      verification: {
+        status: 'PASS',
+        reason: 'passed',
+        verdict: 'pass',
+        assertion_count: 3,
+        evidence: ['甲', '乙', '丙'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('全部断言通过');
   });
 
   it('C5+: PARTIAL 无断言时展示「未能验证」', () => {
@@ -91,6 +113,38 @@ describe('RunSummaryPanel (P2-6)', () => {
 
     render(<RunSummaryPanel sessionId={SESSION} />);
 
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('未能验证');
+  });
+
+  it('C5+: 旧映射 PARTIAL 记录（fail+断言）归一化为 FAIL，而不是「未能验证」', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        verdict: 'fail',
+        assertion_count: 2,
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification')).toHaveTextContent('验证 FAIL');
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent(
+      '判定未通过（共 2 条断言）',
+    );
+  });
+
+  it('C5+: 旧映射 FAIL 记录（无断言）归一化为 PARTIAL（未能验证）', () => {
+    seedBoard({
+      verification: {
+        status: 'FAIL',
+        verdict: 'fail',
+        assertion_count: 0,
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification')).toHaveTextContent('验证 PARTIAL');
     expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('未能验证');
   });
 
