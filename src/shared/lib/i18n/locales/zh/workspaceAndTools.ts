@@ -496,6 +496,18 @@ export const zhWorkspaceAndTools = {
   'orchestration.drawer.tddViolationsCount': '{n} 次',
   'orchestration.drawer.tddTestRuns': '测试运行',
 
+  // ─── 计划修订历史（run.plan.updated / M3）─────
+  'orchestration.planRevision.title': '计划修订',
+  'orchestration.planRevision.initial': '初始快照（{n} 个任务）',
+  'orchestration.planRevision.empty': '尚无修订记录',
+  'orchestration.planRevision.error': '修订历史加载失败',
+  'orchestration.planRevision.retry': '重试',
+  'orchestration.planRevision.unparseable': '计划快照无法解析',
+  'orchestration.planRevision.noChanges': '与上一版相同',
+  'orchestration.planRevision.added': '新增任务',
+  'orchestration.planRevision.removed': '删除任务',
+  'orchestration.planRevision.changed': '修改任务',
+
   // ─── 会话导出 (U18 HTML 会话导出) ──────
   'session.export_failed': '导出失败：{message}',
   'session.export_html': '导出为 HTML',
