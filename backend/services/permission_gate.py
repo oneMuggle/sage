@@ -316,6 +316,10 @@ class ApprovalRequest:
     diff_preview: Optional[str] = None
     target_path: Optional[str] = None
     plugin_name: Optional[str] = None
+    #: 2026-12-06：触发审批的工具调用 id（agent 循环传入 tc.id）。
+    #: 前端据此把「等待审批」精确挂到对应工具卡上；旧调用方不传时为
+    #: None，to_dict 省略该键（向后兼容）。
+    tool_call_id: Optional[str] = None
     #: R105：create() 时从 ToolExecutionContext 捕获的会话 id。
     #: 服务端内部字段（不进 to_dict）：应答侧 HTTP 任务没有工具
     #: 执行上下文，「仅本次会话记住」靠它定位会话规则存储；
@@ -338,6 +342,8 @@ class ApprovalRequest:
             payload["target_path"] = self.target_path
         if self.plugin_name:
             payload["plugin_name"] = self.plugin_name
+        if self.tool_call_id:
+            payload["tool_call_id"] = self.tool_call_id
         return payload
 
     @classmethod
@@ -349,6 +355,7 @@ class ApprovalRequest:
         message: str,
         workspace_root: str | None = None,
         plugin_name: str | None = None,
+        tool_call_id: str | None = None,
     ) -> ApprovalRequest:
         """工厂：生成 UUID + 时间戳 + 脱敏参数摘要 + 写类工具 diff 预览。"""
         return cls(
@@ -361,6 +368,7 @@ class ApprovalRequest:
             diff_preview=build_diff_preview(tool_name, args, workspace_root),
             target_path=extract_target_path(args),
             plugin_name=plugin_name or None,
+            tool_call_id=tool_call_id or None,
             session_id=_current_session_id(),
         )
 

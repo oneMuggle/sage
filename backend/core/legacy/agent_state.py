@@ -196,7 +196,11 @@ class AgentEvent:
         if self.tool_call is not None:
             d["tool_call"] = self.tool_call.to_dict()
         if self.tool_result is not None:
-            d["tool_result"] = self.tool_result.to_dict()
+            # 2026-12-06：事件 wire 补 is_error（前端工具卡失败态判定用）。
+            # ToolCallResult.to_dict 供 LLM 消息复用，保持原样不加键。
+            _tr = self.tool_result.to_dict()
+            _tr["is_error"] = bool(self.tool_result.is_error)
+            d["tool_result"] = _tr
         if self.error is not None:
             d["error"] = self.error
         if self.agent_id is not None:

@@ -313,6 +313,11 @@ export function applyTransparencyAndToolEvents(
       } catch {
         // Not JSON, ignore
       }
+      // 2026-12-06: 后端 is_error 结构化失败信号 → ToolCall.metadata，供工具卡
+      // 失败态判定（旧后端缺省字段时为 no-op）。
+      if (tr.is_error === true) {
+        metadata = { ...(metadata ?? {}), isError: true };
+      }
       // 防御: 后端历史 bug (execute_code_tool 异常退出返回 dict error)
       // 可能让 tr.content 是对象而非字符串,这里强制序列化为字符串以避免
       // React 渲染对象时触发 "Objects are not valid as a React child"。

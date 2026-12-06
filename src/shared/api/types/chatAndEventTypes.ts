@@ -516,6 +516,8 @@ export interface PermissionRequest {
   message: string;
   /** 创建时间戳（epoch 秒，浮点） */
   created_at: number;
+  /** 2026-12-06: 触发审批的工具调用 id（后端新增；旧后端缺省）。 */
+  tool_call_id?: string;
   /**
    * live-events P1 (2026-09-06): 请求来自编排子代理时携带的任务上下文
    * （后端 SubagentEventSink 注入）。主 agent 审批请求无此字段。
@@ -588,6 +590,8 @@ export interface AgentToolResult {
   tool_call_id: string;
   role: 'tool';
   content: string;
+  /** 2026-12-06: 后端工具失败信号（事件 wire 新字段，旧数据缺省）。 */
+  is_error?: boolean;
 }
 
 // ─── Multi-Agent Orchestration 窄类型事件 (2026-08-11) ─────────────────

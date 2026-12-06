@@ -1,0 +1,119 @@
+/**
+ * GenericToolCard — 通用工具卡（2026-12-06，工具卡展示重构 M2）。
+ *
+ * 从 `Message.tsx` 抽取的兜底工具卡：状态图标（含「等待审批」）、
+ * humanized 标题、耗时、插件归属、blocked 卡片、证据预览与附加内容。
+ * 抽取目的：Message.tsx 架构棘轮只剩 1 行余量，新逻辑必须落在独立文件。
+ */
+import { CheckCircle2, Loader2, Wrench, XCircle } from 'lucide-react';
+import type { ComponentType, ReactNode } from 'react';
+
+import { useI18n } from '../../shared/lib/i18n';
+import type { BlockedAction, ToolCall } from '../../shared/lib/store';
+
+import { BlockedCard } from './BlockedCard';
+import { ToolCallTitle } from './MessageMarkdownParts';
+import { FileChangeCards } from './changes/FileChangeCard';
+import { formatDuration } from './toolRenderers/ToolCallCard';
+import { ToolEvidencePreview } from './toolRenderers/ToolEvidencePreview';
+import { errorSummary, useToolStatus, type ToolStatus } from './toolRenderers/toolStatus';
+
+const STATUS_META: Record<
+  ToolStatus,
+  { Icon: ComponentType<{ className?: string; 'aria-label'?: string }>; label: string; cls: string }
+> = {
+  running: { Icon: Loader2, label: '运行中', cls: 'text-info animate-spin' },
+  waiting: { Icon: Loader2, label: '等待审批', cls: 'text-warning animate-spin' },
+  success: { Icon: CheckCircle2, label: '完成', cls: 'text-success' },
+  error: { Icon: XCircle, label: '失败', cls: 'text-error' },
+};
+
+interface GenericToolCardProps {
+  tc: ToolCall;
+  /** 工具在消息内的序号（插件归属 testid 兼容既有命名）。 */
+  index: number;
+  sessionId?: string;
+  /** 会改工作区文件的工具 → 内联 diff 卡片。 */
+  changePaths?: string[];
+  pluginOwner?: string | null;
+  /** 附加内容（产物 chips / 富媒体等，由 Message 构造）。 */
+  extras?: ReactNode;
+  onBlockedAction?: (action: BlockedAction) => void;
+}
+
+export function GenericToolCard({
+  tc,
+  index,
+  sessionId,
+  changePaths = [],
+  pluginOwner,
+  extras,
+  onBlockedAction,
+}: GenericToolCardProps) {
+  const { t } = useI18n();
+  const status = useToolStatus(tc);
+  const meta = STATUS_META[status];
+  const StatusIcon = meta.Icon;
+  const isBlocked = Boolean(tc.metadata?.blockReason);
+  const hasImage = Boolean(tc.metadata?.imageData);
+  const durationLabel = tc.durationMs != null ? formatDuration(tc.durationMs) : null;
+  const failure = errorSummary(tc);
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded border border-border bg-bg-subtle text-ui-sm">
+      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
+        <StatusIcon
+          data-testid="tool-status"
+          aria-label={meta.label}
+          className={`w-3 h-3 shrink-0 ${meta.cls}`}
+        />
+        <Wrench className="w-3 h-3 text-primary shrink-0" />
+        <ToolCallTitle name={tc.name} args={tc.args} />
+        <span className="font-mono text-ui-xs text-muted">{tc.name}</span>
+        {durationLabel && (
+          <span
+            data-testid="tool-duration"
+            className="text-ui-2xs tabular-nums text-muted shrink-0"
+          >
+            {durationLabel}
+          </span>
+        )}
+        {failure && (
+          <span
+            className="text-ui-2xs text-error truncate max-w-[160px] shrink-0"
+            title={failure}
+            data-testid="tool-error-summary"
+          >
+            {failure}
+          </span>
+        )}
+        {pluginOwner ? (
+          <span
+            className="text-ui-xs text-muted shrink-0"
+            data-testid={`tool-call-plugin-owner-${index}`}
+          >
+            {t('permission.from_plugin')}: {pluginOwner}
+          </span>
+        ) : null}
+      </div>
+      {changePaths.length > 0 && sessionId ? (
+        <FileChangeCards sessionId={sessionId} paths={changePaths} />
+      ) : null}
+      {isBlocked && (
+        <BlockedCard
+          blockReason={tc.metadata!.blockReason!}
+          blockedUrl={tc.metadata?.blockedUrl}
+          suggestedActions={tc.metadata?.suggestedActions}
+          errorMessage={typeof tc.result === 'string' ? tc.result : undefined}
+          onAction={onBlockedAction}
+        />
+      )}
+      {!isBlocked && tc.result !== undefined && tc.result !== '' && !hasImage && (
+        <div className="px-2 pb-1.5">
+          <ToolEvidencePreview tc={tc} status={status} />
+        </div>
+      )}
+      {extras}
+    </div>
+  );
+}
