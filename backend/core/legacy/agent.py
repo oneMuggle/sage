@@ -150,6 +150,26 @@ _MAX_CONSECUTIVE_COMPACT_FAILURES = 3
 #: 命中时记 warning 并计入熔断计数。
 _RAPID_REFILL_RATIO = 0.9
 
+#: P1-9: 只有本地估算且软超限（≤ 预算 × 此比例）时，先发一轮真实请求等
+#: provider 实报再决定是否压缩 —— 估算误差不应触发无谓的机械压缩（会破坏
+#: prompt cache）。硬超限（> 此比例）仍立即压缩，避免超大请求直接撞 provider。
+_DEFER_SOFT_OVERAGE_RATIO = 1.25
+
+#: P1-8-lite: 最终准入的触发门槛（相对预算）。只超 5% 以内不触发 ——
+#: 估算本身有误差，为 1-2% 的超限一次性删掉大量历史得不偿失；此时仍按
+#: 既有语义计入熔断失败，由熔断与 overflow recovery 兜底。
+_FINAL_ADMISSION_TRIGGER_RATIO = 1.05
+
+
+def _final_admission_enabled() -> bool:
+    """P1-8-lite: 最终准入开关（默认开）。
+
+    ``SAGE_COMPACT_FINAL_ADMISSION=0`` 可关闭 —— 用于需要严格"保结构"
+    迭代边界（不删消息）的排障场景。
+    """
+    raw = os.environ.get("SAGE_COMPACT_FINAL_ADMISSION", "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
 #: DSH 对标 R3 (B2): 单个并发池组的工具数上限（有界滚动池）。超过即
 #: 开新池组——避免一次超大 READ 批把 executor 线程池占满（默认池仅
 #: min(32, cpu+4) 个 worker）。
@@ -2050,6 +2070,40 @@ class SageAgent:
             )
             return failures
 
+        # P1-9: 没有任何 provider 证据（锚点/实报）且仅软超限时，先让一轮
+        # 真实请求去证明上下文是否真的放不下 —— 估算误差不应触发无谓压缩。
+        # 软阈值同时受物理窗口封顶：预算不含输出预留时，1.25× 预算可能
+        # 已经超过 window - max_tokens，发出即撞 400。
+        has_provider_evidence = (
+            anchored is not None or int(provider_prompt_tokens or 0) > 0
+        )
+        defer_ceiling = gate_budget * _DEFER_SOFT_OVERAGE_RATIO
+        _physical_window = int(
+            getattr(self.llm_config, "context_window", None) or 0
+        )
+        if _physical_window > 0:
+            _output_reserve = int(
+                getattr(self.llm_config, "max_tokens", None) or 0
+            )
+            # max_tokens 未配置时回退到共享缓冲（与预算派生同口径），
+            # 避免封顶退化成 window-1。
+            if _output_reserve <= 0:
+                _output_reserve = BUFFER_TOKENS
+            defer_ceiling = min(
+                defer_ceiling,
+                max(0, _physical_window - _output_reserve),
+            )
+        if not has_provider_evidence and before <= defer_ceiling:
+            logger.info(
+                "run_loop 迭代 %s 仅本地估算超预算（%d / %d，%.2fx），"
+                "先发一轮真实请求再决定压缩",
+                iteration,
+                before,
+                gate_budget,
+                before / max(1, gate_budget),
+            )
+            return failures
+
         # M1: 使用 ContextPipeline 统一编排（5 层渐进式压缩）
         from backend.chat.context_pipeline import ContextPipeline
         from backend.model_catalog.context import compact_policy_for
@@ -2083,7 +2137,10 @@ class SageAgent:
         else:
             provider_usage = None
         messages[:], report = pipeline.prepare(
-            messages, preserve_structure=True, provider_usage=provider_usage
+            messages,
+            preserve_structure=True,
+            provider_usage=provider_usage,
+            record_event=False,
         )
         after = report.final_tokens
 
@@ -2096,8 +2153,40 @@ class SageAgent:
                 ", ".join(report.layers_applied),
             )
 
-        # 只有"压完仍超预算"才算失败并计入熔断。压不下去通常意味着本轮
-        # 灌入了超大内容，重复压缩无益。
+        # P1-8-lite: 机械层仍压不下 → 最终准入（激进工具剪枝 + shadow 最旧
+        # 消息），避免带着超预算请求撞 provider 400 再走事后恢复。仅当超过
+        # 预算 5% 以上才触发（估算误差内不删历史）；仍压不下才计入熔断计数。
+        # 注意：最终准入会删消息，打破迭代边界"保结构"契约，故可用
+        # SAGE_COMPACT_FINAL_ADMISSION=0 关闭。
+        if (
+            after > gate_budget * _FINAL_ADMISSION_TRIGGER_RATIO
+            and _final_admission_enabled()
+        ):
+            from backend.chat.overflow_recovery import compact_for_overflow
+
+            ladder_before = after
+            ladder_messages, ladder_report = compact_for_overflow(
+                messages, max(1, int(gate_budget))
+            )
+            ladder_after = int(ladder_report.get("final_tokens", ladder_before))
+            if ladder_after < ladder_before:
+                messages[:] = ladder_messages
+                after = ladder_after
+                report.final_tokens = after
+                report.layers_applied.append("final_admission")
+                report.layer_savings["final_admission"] = ladder_before - after
+                logger.info(
+                    "run_loop 迭代 %s final admission: %d → %d tok"
+                    "（shadowed %d 条）",
+                    iteration,
+                    ladder_before,
+                    ladder_after,
+                    int(ladder_report.get("shadowed_messages", 0)),
+                )
+
+        # 单条合并遥测事件：包含机械层 + final admission 的最终结果。
+        pipeline.record_report(report)
+
         if after > gate_budget:
             return failures + 1
         # M3: 记录本轮压缩节奏，识别 rapid refill（压完又被快速填满）。

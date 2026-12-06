@@ -1144,6 +1144,8 @@ async def test_high_water_proactive_compaction(monkeypatch):
         （run_loop 只追加本轮 assistant 回复）；早期 tool 结果被截断并留标记。
     """
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "1")  # 阈值压到极小触发压缩
+    # 本用例锁定"保结构"契约，显式关闭最终准入（P1-8-lite 会删消息）。
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
     agent = SageAgent()
     agent.llm_client = MagicMock()
     chat = AsyncMock(return_value=_make_response(content="ok"))
@@ -1226,6 +1228,7 @@ def _paired_history(pairs: int, tool_name: str, tool_chars: int = 5000) -> list:
 async def test_microcompact_runs_before_first_aid(monkeypatch):
     """超预算时优先 micro：白名单工具旧结果被清成哨兵串，而非截断标记。"""
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "1")
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
     agent = SageAgent()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(return_value=_make_response(content="ok"))
@@ -1242,6 +1245,7 @@ async def test_microcompact_runs_before_first_aid(monkeypatch):
 async def test_non_whitelisted_tool_falls_through_to_first_aid(monkeypatch):
     """白名单外工具 micro 不动手，级联降级到 first_aid 的截断标记。"""
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "1")
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
     agent = SageAgent()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(return_value=_make_response(content="ok"))
@@ -1318,3 +1322,130 @@ def test_compact_if_over_budget_resets_on_success(monkeypatch):
     # 20 组结果压缩后只剩最近 5 条（约 6.3k token），低于 10k 预算。
     messages = _paired_history(20, "read_file", tool_chars=5_000)
     assert agent._compact_if_over_budget(messages, 0, 2) == 0
+
+
+# ── P1-9 defer-to-real-usage + P1-8-lite 最终准入 ──────────────────────
+
+
+def _small_messages(count: int, chars: int = 295) -> list:
+    """构造大量小消息（单条低于 first_aid 的截断阈值：tool 400 / prose 800）。"""
+    return [
+        {
+            "role": "user" if i % 2 == 0 else "assistant",
+            "content": f"m{i} " + "x" * chars,
+        }
+        for i in range(count)
+    ]
+
+
+def _budget_agent(monkeypatch, budget: str = "10000") -> SageAgent:
+    monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", budget)
+    agent = SageAgent()
+    agent.get_available_tools = MagicMock(return_value=[])
+    agent.llm_config = MagicMock()
+    agent.llm_config.context_window = None
+    agent.llm_config.max_tokens = 4096
+    return agent
+
+
+def test_compact_defers_when_estimate_only_soft_overage(monkeypatch):
+    """P1-9: 无 provider 证据且仅软超限（≤1.25x）→ 不压缩，等真实 usage。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(130)  # ≈ 11.3k tok vs 10k 预算（1.13x）
+    snapshot = [dict(m) for m in messages]
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    assert messages == snapshot
+
+
+def test_compact_runs_when_estimate_only_hard_overage(monkeypatch):
+    """P1-9: 硬超限（>1.25x）仍立即压缩；P1-8-lite 最终准入 shadow 最旧消息。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(280)  # ≈ 24k tok，远超预算
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    assert len(messages) < 280
+    assert any(
+        "上下文溢出恢复" in str(m.get("content", "")) for m in messages
+    )
+
+
+def test_compact_uses_provider_evidence_even_soft_overage(monkeypatch):
+    """P1-9: 有 provider 实报时即使软超限也压缩（证据优先于本地估算）。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(130)
+    failures = agent._compact_if_over_budget(
+        messages, 0, 0, provider_prompt_tokens=12_000
+    )
+    assert failures == 0
+    assert len(messages) < 130
+
+
+def test_final_admission_can_be_disabled(monkeypatch):
+    """P1-8-lite: SAGE_COMPACT_FINAL_ADMISSION=0 保持保结构契约（不删消息）。"""
+    agent = _budget_agent(monkeypatch)
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
+    messages = _small_messages(280)
+    assert agent._compact_if_over_budget(messages, 0, 0) == 1
+    assert len(messages) == 280
+
+
+def test_defer_ceiling_respects_physical_window(monkeypatch):
+    """P1-9: 软阈值受 window - max_tokens 封顶，避免发出超物理窗口请求。"""
+    agent = _budget_agent(monkeypatch)
+    agent.llm_config.context_window = 12_000
+    agent.llm_config.max_tokens = 4_000
+    messages = _small_messages(130)  # ≈11.3k > window-output(8k)，物理上超限
+    failures = agent._compact_if_over_budget(messages, 0, 0)
+    assert failures == 0
+    assert len(messages) < 130  # 未被延后，走压缩/准入
+
+
+def test_final_admission_skips_within_estimate_tolerance(monkeypatch):
+    """P1-8-lite: 仅超预算 5% 以内不触发删除（估算误差内）。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(116)  # ≈10.1k，1.01x
+    failures = agent._compact_if_over_budget(
+        messages, 0, 0, provider_prompt_tokens=11_000
+    )
+    assert failures == 1
+    assert len(messages) == 116
+
+
+def test_final_admission_records_single_compaction_event(monkeypatch):
+    """P1-8-lite: 一个回合只写一条合并事件（含 final_admission 层）。"""
+    agent = _budget_agent(monkeypatch)
+    agent._current_session_id = "sess-test"
+    import backend.chat.context_pipeline as cp
+
+    captured = []
+    monkeypatch.setattr(
+        cp,
+        "safe_record_compaction_event",
+        lambda ev: captured.append(ev) or True,
+    )
+    messages = _small_messages(280)
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    assert len(captured) == 1
+    ev = captured[0]
+    assert ev.kind is cp.CompactionEventKind.MECHANICAL
+    assert ev.trigger is cp.CompactionTrigger.TURN_THRESHOLD
+    assert ev.outcome is cp.CompactionOutcome.COMMITTED
+    assert "final_admission" in ev.layers_applied
+    assert ev.layer_savings.get("final_admission", 0) > 0
+    assert ev.tokens_after < ev.tokens_before
+
+
+def test_final_admission_preserves_system_and_tool_pairing(monkeypatch):
+    """P1-8-lite 默认开启时：系统提示保留、tool_call↔tool 配对不破裂。"""
+    agent = _budget_agent(monkeypatch, budget="2000")
+    agent._current_session_id = "sess-pair"
+    messages = _paired_history(80, "office_read", tool_chars=100)
+    failures = agent._compact_if_over_budget(messages, 0, 0)
+    assert failures == 0
+    assert messages[0]["role"] == "system"
+    pending = set()
+    for msg in messages:
+        if msg.get("role") == "assistant" and msg.get("tool_calls"):
+            pending = {call["id"] for call in msg["tool_calls"]}
+        elif msg.get("role") == "tool":
+            assert msg.get("tool_call_id") in pending
+
