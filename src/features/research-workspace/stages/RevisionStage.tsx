@@ -31,11 +31,16 @@ export const RevisionStage = memo(function RevisionStage() {
   const report = useResearchWorkspaceStore((s) => s.peerReviewReport);
   const session = useResearchWorkspaceStore((s) => s.revisionSession);
   const setRevisionSession = useResearchWorkspaceStore((s) => s.setRevisionSession);
+  const draft = useResearchWorkspaceStore((s) => s.draft);
+  const setDraft = useResearchWorkspaceStore((s) => s.setDraft);
 
   const [busy, setBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const [addressed, setAddressed] = useState<Set<string>>(new Set());
+  const [patchItem, setPatchItem] = useState('');
+  const [oldText, setOldText] = useState('');
+  const [newText, setNewText] = useState('');
+  const [patchRationale, setPatchRationale] = useState('');
 
   const roadmap = useMemo(() => report?.roadmap.map((item) => item.description) ?? [], [report]);
 
@@ -68,8 +73,33 @@ export const RevisionStage = memo(function RevisionStage() {
   const finishRound = () =>
     run(async () => {
       if (!session) return;
-      setRevisionSession(await revisionCoachApi.completeRound(session.id, [...addressed]));
-      setAddressed(new Set());
+      // addressed_titles 由后端根据已应用补丁确定性推导
+      setRevisionSession(await revisionCoachApi.completeRound(session.id, []));
+    });
+
+  const propose = () =>
+    run(async () => {
+      if (!session || !oldText.trim() || !newText.trim()) return;
+      setRevisionSession(
+        await revisionCoachApi.proposePatch(
+          session.id,
+          oldText.trim(),
+          newText.trim(),
+          patchItem,
+          patchRationale.trim(),
+        ),
+      );
+      setOldText('');
+      setNewText('');
+      setPatchRationale('');
+    });
+
+  const apply = (patchId: string) =>
+    run(async () => {
+      if (!session) return;
+      const result = await revisionCoachApi.applyPatch(session.id, patchId, draft);
+      setRevisionSession(result.session);
+      setDraft(result.draft);
     });
 
   const startNextRound = () =>
@@ -80,6 +110,15 @@ export const RevisionStage = memo(function RevisionStage() {
 
   const canFinishPipeline =
     session?.status === 'round_completed' || session?.status === 'max_rounds_reached';
+
+  const roundPatches = session
+    ? (session.patches ?? []).filter((p) => p.round_number === session.current_round)
+    : [];
+  const appliedItems = Array.from(
+    new Set(roundPatches.filter((p) => p.applied && p.roadmap_item).map((p) => p.roadmap_item)),
+  );
+  const truncate = (text: string, limit = 40) =>
+    text.length <= limit ? text : `${text.slice(0, limit)}…`;
 
   const actions = (
     <>
@@ -183,33 +222,95 @@ export const RevisionStage = memo(function RevisionStage() {
                 </div>
               )}
 
-              {session.status === 'active' && roadmap.length > 0 && (
+              {session.status === 'active' && (
                 <div className="rounded border border-border bg-surface p-3">
                   <div className="mb-2 text-xs text-text-muted">
-                    本轮已处理的改进项（结束本轮时记录）
+                    修订补丁：由你提出改动，「应用」后确定性写入稿件；已应用补丁在结束本轮时计入
+                    delta。
                   </div>
-                  <ul className="space-y-1">
-                    {roadmap.map((item) => (
-                      <li key={item}>
-                        <label className="flex cursor-pointer items-start gap-2 text-xs text-text">
-                          <input
-                            type="checkbox"
-                            className="mt-0.5"
-                            checked={addressed.has(item)}
-                            onChange={(e) =>
-                              setAddressed((prev) => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(item);
-                                else next.delete(item);
-                                return next;
-                              })
-                            }
-                          />
+                  {appliedItems.length > 0 && (
+                    <ul className="mb-2 space-y-1 text-xs text-text">
+                      {appliedItems.map((item) => (
+                        <li key={item}>✔ 已回应：{item}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {roundPatches.length > 0 && (
+                    <ul className="mb-3 space-y-2">
+                      {roundPatches.map((patch) => (
+                        <li key={patch.id} className="rounded bg-bg p-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={
+                                patch.applied ? 'text-primary' : 'font-medium text-text-muted'
+                              }
+                            >
+                              {patch.applied ? '已应用' : '未应用'}
+                            </span>
+                            <span className="text-text">
+                              {patch.roadmap_item || '未关联路线图项'}
+                            </span>
+                            {!patch.applied && (
+                              <button
+                                className="ml-auto rounded border border-border px-2 py-0.5 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
+                                onClick={() => void apply(patch.id)}
+                                disabled={busy || !draft.trim()}
+                              >
+                                应用
+                              </button>
+                            )}
+                          </div>
+                          <p className="mt-1 text-text-muted">
+                            「{truncate(patch.old_text)}」→「{truncate(patch.new_text)}」
+                          </p>
+                          {patch.rationale && (
+                            <p className="mt-1 text-text-muted">理由：{patch.rationale}</p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="space-y-2 border-t border-border pt-3">
+                    <select
+                      className="w-full rounded border border-border bg-bg p-1.5 text-xs text-text"
+                      value={patchItem}
+                      onChange={(e) => setPatchItem(e.target.value)}
+                    >
+                      <option value="">不关联路线图项</option>
+                      {roadmap.map((item) => (
+                        <option key={item} value={item}>
                           {item}
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
+                        </option>
+                      ))}
+                    </select>
+                    <textarea
+                      className="h-16 w-full resize-none rounded border border-border bg-bg p-2 text-xs text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
+                      placeholder="原文片段（须在当前稿件中唯一出现，支持忽略空白差异）"
+                      value={oldText}
+                      onChange={(e) => setOldText(e.target.value)}
+                    />
+                    <textarea
+                      className="h-16 w-full resize-none rounded border border-border bg-bg p-2 text-xs text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
+                      placeholder="替换后的新文"
+                      value={newText}
+                      onChange={(e) => setNewText(e.target.value)}
+                    />
+                    <input
+                      className="w-full rounded border border-border bg-bg p-1.5 text-xs text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
+                      placeholder="改动理由（可选）"
+                      value={patchRationale}
+                      onChange={(e) => setPatchRationale(e.target.value)}
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        className="rounded bg-primary px-3 py-1 text-xs text-white disabled:opacity-50"
+                        onClick={() => void propose()}
+                        disabled={!oldText.trim() || !newText.trim() || busy}
+                      >
+                        提议补丁
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

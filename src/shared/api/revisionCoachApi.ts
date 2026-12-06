@@ -1,13 +1,19 @@
 /**
  * Revision Coach API client.
  *
- * 封装 5 个 IPC 命令对应 backend/revision_coach/router.py 端点。
+ * 封装 7 个 IPC 命令对应 backend/revision_coach/router.py 端点
+ * （含 P1-3 的补丁提议与应用）。
  */
 
 import type { RevisionSession } from '../../features/research-workspace/types';
 
 import { invoke } from './desktopInvoke';
 import { handleApiError } from './utils';
+
+export interface ApplyPatchResult {
+  session: RevisionSession;
+  draft: string;
+}
 
 export const revisionCoachApi = {
   async start(
@@ -62,6 +68,38 @@ export const revisionCoachApi = {
     try {
       return await invoke<RevisionSession>('revision_coach_get', {
         session_id: sessionId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async proposePatch(
+    sessionId: string,
+    oldText: string,
+    newText: string,
+    roadmapItem = '',
+    rationale = '',
+  ): Promise<RevisionSession> {
+    try {
+      return await invoke<RevisionSession>('revision_coach_propose_patch', {
+        session_id: sessionId,
+        old_text: oldText,
+        new_text: newText,
+        roadmap_item: roadmapItem,
+        rationale,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async applyPatch(sessionId: string, patchId: string, draft: string): Promise<ApplyPatchResult> {
+    try {
+      return await invoke<ApplyPatchResult>('revision_coach_apply_patch', {
+        session_id: sessionId,
+        patch_id: patchId,
+        draft,
       });
     } catch (error) {
       throw handleApiError(error);

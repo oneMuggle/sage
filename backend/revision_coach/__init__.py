@@ -16,24 +16,29 @@ from .models import (
     CoachStatus,
     CoachTurn,
     LLMCallable,
+    RevisionPatch,
     RevisionRound,
     RevisionSession,
     TurnRole,
     make_session_id,
 )
+from .patches import apply_patch, propose_patch
 
 __all__ = [
     "LLMCallable",
     "CoachError",
     "CoachStatus",
     "CoachTurn",
+    "RevisionPatch",
     "RevisionRound",
     "RevisionSession",
     "TurnRole",
+    "apply_patch",
     "complete_round",
     "coach_turn",
     "make_session_id",
     "next_round",
+    "propose_patch",
     "remaining_rounds",
     "start_session",
 ]

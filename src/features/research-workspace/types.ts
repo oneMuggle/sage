@@ -132,6 +132,18 @@ export interface RevisionRound {
   delta_summary: string;
 }
 
+export interface RevisionPatchView {
+  id: string;
+  round_number: number;
+  roadmap_item: string;
+  old_text: string;
+  new_text: string;
+  rationale: string;
+  applied: boolean;
+  created_at: string;
+  applied_at: string | null;
+}
+
 export interface RevisionSession {
   id: string;
   project_id: string;
@@ -141,6 +153,7 @@ export interface RevisionSession {
   roadmap: string[];
   turns: RevisionTurn[];
   rounds: RevisionRound[];
+  patches?: RevisionPatchView[];
   created_at: string;
   updated_at: string;
 }
