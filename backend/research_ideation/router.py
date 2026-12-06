@@ -47,6 +47,9 @@ class SeedLiteratureDTO(BaseModel):
     year: Optional[int]
     url: Optional[str]
     relevance_note: str
+    is_verified: bool = False
+    verified_paper_key: Optional[str] = None
+    verified_url: Optional[str] = None
 
 
 class RQBriefDTO(BaseModel):
@@ -189,4 +192,7 @@ def _seed_to_dto(seed: SeedLiterature) -> SeedLiteratureDTO:
         year=seed.year,
         url=seed.url,
         relevance_note=seed.relevance_note,
+        is_verified=seed.is_verified,
+        verified_paper_key=seed.verified_paper_key,
+        verified_url=seed.verified_url,
     )
