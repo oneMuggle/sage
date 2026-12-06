@@ -19,6 +19,55 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.92-win7] - 2026-12-06
+
+### Added
+- feat(revision-coach): P1-3 修订 patch 闭环 — 补丁提议 / 确定性应用 / diff 化 delta（win7 同步） (#3562)
+- feat(orchestration): 编排半接线收口 — 心跳生产端 + waiting_input + 计划修订面板（win7 同步） (#3559)
+- feat(peer-review): P1-2 模拟审稿并行互盲 + 证据绑定（win7 同步） (#3551)
+- feat(task-system): 多实例调度 leader lease（Phase 3） (#3555)
+- feat(task-system): 通知聚合与夜间静默（Phase 2 批次 2d） (#3545) (#3550)
+- feat(task-system): 后台输出环与进度式卡死检测（Phase 2 批次 2c） (#3544) (#3549)
+- feat(task-system): GOAL 执行护栏（无进展熔断/周期审计/暂停通知/重启不自动续跑） (#3539) (#3548)
+- feat(integrity): P1-1 诚信门禁结构化 — 严格 JSON 判定 + 引用接地（win7 同步） (#3542)
+- feat(context): 上下文管理 P2 批次 3（去重开关 + 压缩 telemetry v34） (#3541) (#3543)
+- feat(orchestration): 体验与架构第三批 P2（D1–D2 / A1–A2） (#3536) (#3538)
+- feat(research-writing): P0-4 分节写作 + 引用强制 + 汇编（win7 同步） (#3540)
+- feat(task-system): 通知按 kind 拆分（off_peak 独立开关，Phase 1 批次 2f） (#3535) (#3537)
+- feat(context): 上下文管理 P2 批次 2（子代理 handoff + prompt cache 破坏归因） (#3530) (#3534)
+- feat(orchestration): 编排闭环第二批 P1（C1–C7） (#3525) (#3532)
+- feat(task-system): Off-Peak 优先级与加权调度（Phase 1 批次 2e） (#3528) (#3529)
+- feat(context): 上下文管理 P2 批次 1（stale-read 淘汰 + 记忆预算接线） (#3524) (#3527)
+- feat(research-pipeline): P0-3 阶段产物链 + 护照贯穿 (#3519) (#3522)
+- feat(task-system): 任务中心接入 Off-Peak 与 JobRegistry（Phase 1 批次 2d） (#3523) (#3526)
+- feat(task-system): 定时任务运行诊断面板（doctor/runs/occurrences 接线） (#3517) (#3521)
+- feat(orchestration): P0 正确性与展示接线（B1-B8） (#3508) (#3516)
+- feat(research-pipeline): P0-2 literature 内核 HTTP API + 科研工作区文献阶段接管 (#3507) (#3515)
+- feat(task-system): Off-Peak 公平认领与同键去重（Phase 1 批次 2a） (#3512) (#3514)
+- feat(context): 上下文管理 P1 加固（确定性底座 / token 切点锚点 / 前缀复用三级 fail-open） (#3506) (#3513)
+- feat(task-system): 定时任务槽位账本 Phase 1（occurrence at-most-once + misfire 记账 + 崩溃恢复） (#3510) (#3511)
+- feat(research-pipeline): P0-1 推进闭环 — SQLite 持久化 + 显式 checkpoint 确认 + StageGateBar (#3499) (#3505)
+- feat(orchestration): 编排闭环增强 M12-M15（事实回读/计划演进/失败恢复/执行账本） (#3500) (#3504)
+- feat(context): 上下文管理 v7 P0 — 结构性缺口修复（P0-1~P0-5） (#3496)
+- feat(task-system): B3 GOAL 路径 TaskRunLedger 接线（win7 同步） (#3495)
+- feat(research): 科研工作区 UI — 9 阶段流水线前端接入（win7 同步 main PR #3490） (#3494)
+- feat(orchestration): 智能体能力优化 M1–M11（win7 同步） (#3488)
+- feat(task-system): B2 TaskRunLedger 三路径接线 + advance-before-execute + 崩溃恢复 (#3486) (#3489)
+- feat(context): 上下文管理 v6 优化（win7 同步 main PR #3483） (#3485)
+- feat(task-system): B1 批次 — Outbox 幂等 + doctor 诊断 + off-peak LLM 工具 (G3/G4/G7) [win7 sync] (#3484)
+- feat(research): 科研流水线状态机 + 模拟审稿 + 修订教练（win7 同步） (#3481)
+- feat(research): 科研流水线证据闭环（claim 语义分级 + passport v2 累积区 + 项目↔写作桥接）win7 同步 (#3477)
+- feat(task-system): M0-M5 任务系统优化（Off-Peak + JobRegistry + Goal 生命周期 + Misfire + Wake 预算） (#3473)
+
+### Fixed
+- fix(context): P0 收口——spill/cap 收敛、未知窗口 128K、EMA 隔离、遥测出口、死代码清理 (#3556) (#3558)
+- fix(task-system): 任务系统正确性修复 Phase 0 (#3502) (#3509)
+- fix(context): 上下文管理 P0 接线（usage 锚定 / Spill / 熔断半开 / tail 修复 / 摘要工具上下文） (#3501) (#3503)
+
+### Changed
+- refactor(context): 上下文预算口径收敛为单一 ContextBudget（P1-5） (#3518) (#3520)
+- refactor(context): 拆分 compaction.py 至架构棘轮 800 行以内 + M1-M6 测试（win7 同步） (#3476)
+
 ## [v0.4.9-alpha.91-win7] - 2026-12-03
 
 ### Added
@@ -2465,3 +2514,4 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 [v0.1.2]: https://github.com/oneMuggle/sage/compare/v0.1.1...v0.1.2
 [v0.1.1]: https://github.com/oneMuggle/sage/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/oneMuggle/sage/releases/tag/v0.1.0
+
