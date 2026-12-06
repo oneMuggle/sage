@@ -298,6 +298,19 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
 
         return scheduler_doctor.get_snapshot()
 
+    # ---------- leader lease（Phase 3 多实例调度） ----------
+
+    @router.get("/scheduled/leader")
+    def scheduled_leader() -> Dict[str, Any]:
+        """调度 leader 租约状态（只读诊断，Phase 3）。
+
+        follower 返回 ``is_holder=false`` 并附带当前持主与到期时间；
+        leader 崩溃后租约过期（TTL 90s）即允许 follower 接管。
+        """
+        from backend.services.leader_lease import get_leader_lease
+
+        return {"lease": get_leader_lease().current_holder()}
+
     # ---------- ledger runs（TEC v2 B2 读取面） ----------
     # 查询 task_run_ledger 表的历史运行记录，供前端展示与排查。
 
