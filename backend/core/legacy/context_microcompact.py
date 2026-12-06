@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -74,6 +75,15 @@ CLEARED_SENTINEL = "[旧工具结果已清除]"
 #: P2: 旧读取结果已被后续写入覆盖时的占位内容（Trident supersede）。
 #: 该文件的最新内容一定来自后续读取或写入结果，旧读取可确定性淘汰。
 SUPERSEDED_SENTINEL = "[旧工具结果已过期：该文件后续被修改]"
+
+#: P2: 重复工具结果折叠后的占位内容（保留最新副本）。
+DEDUPED_SENTINEL = "[重复工具结果已折叠：与后续结果相同]"
+
+#: 去重显式开关（默认关闭；1/true/on/yes 开启）。也可用参数覆盖。
+ENV_MICROCOMPACT_DEDUPE = "SAGE_MICROCOMPACT_DEDUPE"
+
+#: 参与去重的最小内容长度（太短的结果去重收益低）。
+_MIN_DEDUP_CHARS = 200
 
 #: 会覆盖文件内容的工具（用于判定旧读取是否已过期）。
 _WRITE_TOOLS = frozenset(
@@ -297,6 +307,47 @@ def _stale_read_indexes(messages: List[Dict[str, Any]]) -> Set[int]:
     return stale
 
 
+def _resolve_dedupe_enabled(explicit: Optional[bool]) -> bool:
+    """去重开关：显式参数优先，否则读 env（默认关闭）。"""
+    if explicit is not None:
+        return bool(explicit)
+    raw = os.environ.get(ENV_MICROCOMPACT_DEDUPE, "").strip().lower()
+    return raw in ("1", "true", "on", "yes")
+
+
+def _duplicate_result_indexes(messages: List[Dict[str, Any]]) -> Set[int]:
+    """P2: 重复工具结果下标（保留最新副本，旧副本折叠）。
+
+    仅白名单工具、非哨兵、非媒体、非错误、长度 ≥ ``_MIN_DEDUP_CHARS``。
+    去重是显式开关的功能（默认关闭），避免与"最近组保护"语义冲突。
+    """
+    name_index = _tool_name_index(messages)
+    seen: Dict[Tuple[str, str], int] = {}
+    duplicate: Set[int] = set()
+    for index, msg in enumerate(messages):
+        if not isinstance(msg, dict) or msg.get("role") != "tool":
+            continue
+        tool_name = _tool_name_of(msg, name_index)
+        if tool_name not in MICROCOMPACTABLE_TOOLS:
+            continue
+        content = msg.get("content")
+        if not isinstance(content, str) or len(content) < _MIN_DEDUP_CHARS:
+            continue
+        if content in (
+            CLEARED_SENTINEL,
+            SUPERSEDED_SENTINEL,
+            DEDUPED_SENTINEL,
+        ):
+            continue
+        if _has_media_content(content) or _is_error_result(msg):
+            continue
+        key = (tool_name, content)
+        if key in seen:
+            duplicate.add(seen[key])
+        seen[key] = index
+    return duplicate
+
+
 def _clearable_indexes(
     messages: List[Dict[str, Any]],
     *,
@@ -355,11 +406,13 @@ def _clear_plan(
     messages: List[Dict[str, Any]],
     *,
     clear_error_results: bool = False,
+    dedupe_duplicates: bool = False,
 ) -> Dict[int, str]:
-    """合并确定性候选：generic 清理 + stale-read 淘汰（下标 → 哨兵）。
+    """合并确定性候选：generic 清理 + stale-read 淘汰 + 可选重复结果折叠。
 
     stale 候选覆盖 generic 哨兵——过期的读取结果用"已过期"语义更准确，
-    且不受最近组保护限制（正确性优先）。
+    且不受最近组保护限制（正确性优先）。dedupe 仅在显式开启时参与，
+    不覆盖 stale 判定；同样不受最近组保护限制（旧副本在未来仍有最新副本）。
     """
     plan: Dict[int, str] = {
         index: CLEARED_SENTINEL
@@ -371,6 +424,10 @@ def _clear_plan(
         messages, clear_error_results=clear_error_results
     ):
         plan[index] = SUPERSEDED_SENTINEL
+    if dedupe_duplicates:
+        for index in _duplicate_result_indexes(messages):
+            if plan.get(index) != SUPERSEDED_SENTINEL:
+                plan[index] = DEDUPED_SENTINEL
     return plan
 
 
@@ -383,14 +440,18 @@ def estimate_savings(
     messages: List[Dict[str, Any]],
     *,
     clear_error_results: bool = False,
+    dedupe_duplicates: Optional[bool] = None,
 ) -> int:
-    """估算清空白名单旧结果 + stale-read 淘汰能省下的 token 数（不做改动）。
+    """估算清空白名单旧结果 + stale-read 淘汰（+ 可选去重）的节省量。
 
     供调用方在真正动手前预判收益，避免无谓的历史改写。
     """
+    dedupe_enabled = _resolve_dedupe_enabled(dedupe_duplicates)
     saved = 0
     for index, sentinel in _clear_plan(
-        messages, clear_error_results=clear_error_results
+        messages,
+        clear_error_results=clear_error_results,
+        dedupe_duplicates=dedupe_enabled,
     ).items():
         content = str(messages[index].get("content") or "")
         saved += _estimate_text_tokens(content) - _estimate_text_tokens(sentinel)
@@ -404,6 +465,7 @@ def micro_compact(
     last_completed_at_ms: Optional[int] = None,
     now_ms: Optional[int] = None,
     clear_error_results: bool = False,
+    dedupe_duplicates: Optional[bool] = None,
 ) -> Tuple[int, int]:
     """就地清空白名单工具的旧结果，返回 (压缩前 token 估算, 压缩后估算)。
 
@@ -415,8 +477,11 @@ def micro_compact(
     - P0-3: 空闲 >60min 后首次请求触发（即使 token pressure 未达阈值）；
     - P0-4: 保护 image/video/file 媒体块不被清除；
     - P1-1: 错误结果默认保留（clear_error_results=False）；
-    - 预计节省不足 ``min_token_savings`` 时**不动手**（时间触发时忽略此阈值），
-      两个返回值都等于当前总量——调用方据此可判断"这轮没省到东西"并降级到下一层；
+    - P2: ``dedupe_duplicates``（或 env ``SAGE_MICROCOMPACT_DEDUPE``）开启后，
+      相同内容的旧副本折叠为哨兵、保留最新副本；默认关闭；
+    - 预计节省不足 ``min_token_savings`` 时**不动手**（时间触发时忽略此阈值；
+      stale/去重属确定性优化，不受该阈值限制），两个返回值都等于当前总量
+      —— 调用方据此可判断"这轮没省到东西"并降级到下一层；
     - 绝不增删消息，``tool_call_id`` 与条目顺序原样保留。
 
     绝不抛错：单条消息写入失败（非法结构等）跳过该条继续——它跑在
@@ -428,6 +493,7 @@ def micro_compact(
         last_completed_at_ms: 上次助手完成时间戳（毫秒），用于时间触发
         now_ms: 当前时间戳（毫秒），默认 time.time() * 1000
         clear_error_results: 是否清除错误结果（默认 False，保留错误）
+        dedupe_duplicates: 重复工具结果折叠开关；None = 读 env（默认关闭）
     """
     if not messages:
         return (0, 0)
@@ -439,7 +505,12 @@ def micro_compact(
     )
     is_time_based = trigger == "time_based"
 
-    plan = _clear_plan(messages, clear_error_results=clear_error_results)
+    dedupe_enabled = _resolve_dedupe_enabled(dedupe_duplicates)
+    plan = _clear_plan(
+        messages,
+        clear_error_results=clear_error_results,
+        dedupe_duplicates=dedupe_enabled,
+    )
     if not plan:
         total = _total_estimate(messages)
         return (total, total)
@@ -447,6 +518,9 @@ def micro_compact(
     before = _total_estimate(messages)
     stale_indexes = {
         index for index, sentinel in plan.items() if sentinel == SUPERSEDED_SENTINEL
+    }
+    dedupe_indexes = {
+        index for index, sentinel in plan.items() if sentinel == DEDUPED_SENTINEL
     }
     generic_indexes = {
         index for index, sentinel in plan.items() if sentinel == CLEARED_SENTINEL
@@ -459,6 +533,14 @@ def micro_compact(
         )
         for index in stale_indexes
     )
+    dedupe_savings = sum(
+        max(
+            0,
+            _estimate_text_tokens(str(messages[index].get("content") or ""))
+            - _estimate_text_tokens(DEDUPED_SENTINEL),
+        )
+        for index in dedupe_indexes
+    )
     generic_savings = sum(
         max(
             0,
@@ -469,10 +551,11 @@ def micro_compact(
     )
 
     # 时间触发时忽略 min_token_savings 阈值（P0-3）。
-    # stale 淘汰是确定性正确性优化，不受阈值限制（<256 token 也做）。
+    # stale / dedupe 是确定性优化，不受阈值限制（<256 token 也做）。
     if (
         not is_time_based
         and not stale_indexes
+        and not dedupe_indexes
         and generic_savings < min_token_savings
     ):
         logger.debug(
@@ -486,10 +569,17 @@ def micro_compact(
     apply_generic = is_time_based or generic_savings >= min_token_savings
     cleared = 0
     stale_cleared = 0
+    dedupe_cleared = 0
     for index in stale_indexes:
         try:
             messages[index]["content"] = SUPERSEDED_SENTINEL
             stale_cleared += 1
+        except Exception as exc:  # noqa: BLE001 — 压缩路径绝不因单条消息失败
+            logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)
+    for index in dedupe_indexes:
+        try:
+            messages[index]["content"] = DEDUPED_SENTINEL
+            dedupe_cleared += 1
         except Exception as exc:  # noqa: BLE001 — 压缩路径绝不因单条消息失败
             logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)
     if apply_generic:
@@ -500,13 +590,19 @@ def micro_compact(
             except Exception as exc:  # noqa: BLE001 — 压缩路径绝不因单条消息失败
                 logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)
 
-    if cleared or stale_cleared:
+    if cleared or stale_cleared or dedupe_cleared:
         trigger_label = "（时间触发）" if is_time_based else ""
-        total_savings = stale_savings + (generic_savings if apply_generic else 0)
+        total_savings = (
+            stale_savings
+            + dedupe_savings
+            + (generic_savings if apply_generic else 0)
+        )
         logger.info(
-            "microcompact 清空 %d 条旧工具结果（其中 stale %d 条）%s，预计节省 %d token",
-            cleared + stale_cleared,
+            "microcompact 清空 %d 条旧工具结果（stale %d / dedupe %d）%s，"
+            "预计节省 %d token",
+            cleared + stale_cleared + dedupe_cleared,
             stale_cleared,
+            dedupe_cleared,
             trigger_label,
             total_savings,
         )

@@ -125,6 +125,8 @@ class CompressionReport:
     budget_tokens: int = 0
     layers_applied: List[str] = field(default_factory=list)
     layer_savings: Dict[str, int] = field(default_factory=dict)
+    #: P2(v34): 本次压缩耗时（毫秒），用于遥测
+    duration_ms: int = 0
 
     @property
     def _window(self) -> int:
@@ -451,6 +453,7 @@ class ContextPipeline:
         Returns:
             ``(compressed_messages, report)``
         """
+        _started = time.monotonic()
         messages, report = self._prepare_layers(
             messages,
             system_content=system_content,
@@ -459,6 +462,7 @@ class ContextPipeline:
             preserve_structure=preserve_structure,
             provider_usage=provider_usage,
         )
+        report.duration_ms = int((time.monotonic() - _started) * 1000)
         self._record_event(report)
         return messages, report
 
@@ -604,6 +608,7 @@ class ContextPipeline:
         Returns:
             ``(compressed_messages, report)``
         """
+        _started = time.monotonic()
         # 先做同步层
         messages, report = self._prepare_layers(
             messages,
@@ -640,6 +645,7 @@ class ContextPipeline:
                             "建议开启新会话"
                         )
 
+        report.duration_ms = int((time.monotonic() - _started) * 1000)
         self._record_event(report)
         return messages, report
 
@@ -666,6 +672,8 @@ class ContextPipeline:
                 layers_applied=tuple(report.layers_applied),
                 timestamp=time.time(),
                 session_id=self.session_id,
+                duration_ms=report.duration_ms,
+                layer_savings=dict(report.layer_savings),
             )
         )
 
