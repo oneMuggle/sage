@@ -137,12 +137,18 @@ export const orchRunClient = {
     // 编排计划卡片 UX (2026-10-26): 修订通道拿到的新规划思路随计划落库；
     // 缺省时后端沿用库里的旧值，纯 goal 编辑不会把 reasoning 清空。
     reasoning?: string,
-  ): Promise<{ ok: boolean }> {
-    return invoke<{ ok: boolean }>('orchestration_update_plan', {
+    // A1（2026-12-05）：乐观并发 —— 当前计划的 revision；后端不匹配返回 409。
+    expectedRevision?: number,
+  ): Promise<{ ok: boolean; revision?: number }> {
+    const payload: Record<string, unknown> = {
       run_id: runId,
       plan,
       reasoning,
-    });
+    };
+    if (expectedRevision != null) {
+      payload.expected_revision = expectedRevision;
+    }
+    return invoke<{ ok: boolean; revision?: number }>('orchestration_update_plan', payload);
   },
   // M8（2026-12-04）：计划修订历史 —— 每次 updatePlan 落一条，revision 从 1 起
   // 按 run 内自增。后端 404 = run 不存在。

@@ -54,6 +54,8 @@ interface PlanCardProps {
   // 2026-11-10: 用户确认后回传 confirmed_at,供上层写入 store 恢复锁定态。
   // confirmRun 后端返回时间戳,由本组件透传给上层,上层负责写入 taskBoard。
   onConfirmed?: (confirmedAt: number) => void;
+  // A1（2026-12-05）：当前计划 revision —— 开始执行时随 updatePlan 提交做 CAS。
+  planRevision?: number;
 }
 
 /**
@@ -124,6 +126,7 @@ export function PlanCard({
   onRevise,
   revising = false,
   onConfirmed,
+  planRevision,
 }: PlanCardProps) {
   const [items, setItems] = useState(initialPlan);
   // 编排计划卡片 UX (2026-10-26): 修订结果经上层写回 store → 新 plan 数组
@@ -162,7 +165,7 @@ export function PlanCard({
     if (revising) return;
     startingRef.current = true;
     try {
-      await orchRunClient.updatePlan(runId, items);
+      await orchRunClient.updatePlan(runId, items, undefined, planRevision);
       // Fix #3 (2026-09-06): needConfirm 模式下,updatePlan 后调 confirmRun
       // 唤醒后端 producer（producer 在 task_plan 后暂停等待用户确认）。
       // 2026-11-10: 捕获 confirmed_at 回传上层写入 store,
@@ -215,12 +218,9 @@ export function PlanCard({
   /* v8 ignore stop */
 
   // M3.3: 预估汇总 —— 只有提供预估的任务计入（避免伪造）。
-  const estimatedCount = items.filter(
-    (it) => typeof it.estimated_iterations === 'number',
-  ).length;
+  const estimatedCount = items.filter((it) => typeof it.estimated_iterations === 'number').length;
   const totalEstimate = items.reduce(
-    (sum, it) =>
-      sum + (typeof it.estimated_iterations === 'number' ? it.estimated_iterations : 0),
+    (sum, it) => sum + (typeof it.estimated_iterations === 'number' ? it.estimated_iterations : 0),
     0,
   );
 
@@ -249,8 +249,7 @@ export function PlanCard({
     <div className="border rounded p-3 bg-bg-hover" data-testid="plan-card">
       <div className="flex justify-between mb-2">
         <h3 className="text-sm font-semibold">
-          编排计划（{items.length} 项
-          {estimatedCount > 0 ? ` · 预估 ≈${totalEstimate} 轮` : ''}）
+          编排计划（{items.length} 项{estimatedCount > 0 ? ` · 预估 ≈${totalEstimate} 轮` : ''}）
         </h3>
         <div className="flex gap-2">
           <button
