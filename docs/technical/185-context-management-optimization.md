@@ -309,6 +309,15 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
   layer_savings 含 `final_admission`）；仍压不下才计入熔断失败。该级会删消息、打破
   迭代边界"保结构"契约，可用 `SAGE_COMPACT_FINAL_ADMISSION=0` 关闭（默认开）。
 
+### 8.3 P1-12：read_file 重复读取去重（2026-12-06）
+
+`ReadFileTool` 在同一 run 内对同 path/offset/limit 且文件未变
+（mtime_ns + size + ino）的重复读取返回短 stub（保留原 total_lines/version），
+文件被修改时 stat 变化自然失效；仅未截断的普通文件参与，压缩包条目与虚拟引用
+路径除外。任意压缩生效后与每个 run 起点，agent 调用 `reset_read_dedup()`
+清空状态——避免摘要丢弃原文后模型误以为内容仍在上下文。`SAGE_READ_DEDUP=0`
+可关闭（默认开）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
