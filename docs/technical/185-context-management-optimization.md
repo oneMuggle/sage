@@ -295,6 +295,20 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 不具备 5 层压缩、自动压缩、Spill 与压缩遥测。若未来把默认模式切到 hex，需先
 补齐能力或显式降级，避免上下文管理回退。
 
+### 8.2 P1 批次：defer-to-real-usage + 最终准入（2026-12-06）
+
+`SageAgent._compact_if_over_budget` 两处增强：
+
+- **P1-9（延后判定）**：没有任何 provider 证据（usage 锚点/上一轮实报）且仅软超限
+  （估算 ≤ min(预算 × 1.25, window - max_tokens)）时，本迭代不压缩，先让一轮真实
+  请求去证明上下文是否真的放不下；硬超限仍立即压缩。物理窗口封顶避免 1.25× 预算
+  在大窗口模型上越过可用输入空间。避免估算误差触发无谓的机械压缩（破坏 prompt cache）。
+- **P1-8-lite（最终准入）**：机械层（microcompact/first_aid）后仍超预算 5% 以上时，
+  调用 `compact_for_overflow` 做激进工具剪枝 + 最旧消息 shadow；机械层 + 准入的最终
+  结果合并为**一条** `compaction_events`（kind=mechanical，trigger=turn_threshold，
+  layer_savings 含 `final_admission`）；仍压不下才计入熔断失败。该级会删消息、打破
+  迭代边界"保结构"契约，可用 `SAGE_COMPACT_FINAL_ADMISSION=0` 关闭（默认开）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |

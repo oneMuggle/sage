@@ -437,6 +437,7 @@ class ContextPipeline:
         query: Optional[str] = None,
         preserve_structure: bool = False,
         provider_usage: Optional[Dict[str, Any]] = None,
+        record_event: bool = True,
     ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
         """同步压缩（Layer 0-2，无 LLM 调用）。
 
@@ -454,6 +455,10 @@ class ContextPipeline:
                 因为删消息会破坏 tool_call ↔ tool 配对与系统提示词。
             provider_usage: provider 返回的 usage 字典（含 prompt_tokens）。
                 偏差 >15% 时切换到 provider 实报，更准确。
+            record_event: 是否在本方法返回前写压缩遥测事件。调用方若在
+                ``prepare`` 之后还有最终准入等额外压缩（如 agent 的
+                final admission），传 False 并在全部压缩完成后调用
+                :meth:`record_report` 记一条合并事件，避免同回合双事件。
 
         Returns:
             ``(compressed_messages, report)``
@@ -468,8 +473,17 @@ class ContextPipeline:
             provider_usage=provider_usage,
         )
         report.duration_ms = int((time.monotonic() - _started) * 1000)
-        self._record_event(report)
+        if record_event:
+            self._record_event(report)
         return messages, report
+
+    def record_report(self, report: CompressionReport) -> None:
+        """把调用方最终确定的压缩报告记为一条 content-free 遥测事件。
+
+        供 ``prepare(record_event=False)`` 的调用方在额外压缩（如最终准入
+        阶梯）完成后统一记账，保证一个回合只有一条事件。
+        """
+        self._record_event(report)
 
     def _prepare_layers(
         self,
