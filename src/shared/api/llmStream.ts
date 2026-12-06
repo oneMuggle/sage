@@ -136,6 +136,8 @@ export interface ToolCallResultFE {
   tool_call_id: string;
   role: 'tool';
   content: string;
+  /** 2026-12-06: 后端工具失败信号（事件 wire 新字段，旧数据缺省）。 */
+  is_error?: boolean;
 }
 
 export interface AgentEvent {

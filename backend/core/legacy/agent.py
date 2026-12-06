@@ -4118,7 +4118,9 @@ class SageAgent:
         决议语义与抽离前逐行一致：approved → allowed=True；否则
         allowed=False，reason 附 ``（未获批准: answered_by）``。
         """
-        approval_req = self._build_approval_request(tc.name, args, decision)
+        approval_req = self._build_approval_request(
+            tc.name, args, decision, tool_call_id=getattr(tc, "id", None)
+        )
         yield AgentEvent(
             state=AgentState.PERMISSION_REQUEST,
             iteration=iteration,
@@ -4212,7 +4214,11 @@ class SageAgent:
         )
 
     def _build_approval_request(
-        self, tool_name: str, args: Dict[str, Any], decision: PermissionDecision
+        self,
+        tool_name: str,
+        args: Dict[str, Any],
+        decision: PermissionDecision,
+        tool_call_id: Optional[str] = None,
     ) -> ApprovalRequest:
         """组装审批请求: 脱敏参数摘要 + bash 风险等级 + 写类工具 diff 预览（U15）。"""
         risk = "safe"
@@ -4237,6 +4243,7 @@ class SageAgent:
             message=decision.reason,
             workspace_root=workspace_root,
             plugin_name=plugin_name,
+            tool_call_id=tool_call_id,
         )
 
     async def _await_approval_answer(self, req: ApprovalRequest) -> ApprovalAnswer:
