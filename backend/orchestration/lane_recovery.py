@@ -9,9 +9,11 @@
 3. 若其所属 run 的 ``orch_runs.status`` 仍为 ``running`` → 置 ``interrupted``，
    交由用户显式 ``rerunFailed`` 恢复（**不自动续跑**，避免重启后重复副作用）。
 
-> **已知 bug 规避**：``backend/orchestration/heartbeat.py`` 的 ``check_heartbeats()``
-> 把秒级 ``time.time()`` 与毫秒级 ``last_ping_at`` 混用，永不触发。新代码**只用**
-> ``LaneRegistry.get_stalled_lanes`` / ``LaneFreshness``，不碰该 monitor。
+> **历史说明**：``heartbeat.check_heartbeats()`` 曾在 2026-12-05 修复秒/毫秒
+> 单位混用；2026-12-06 起 ``LaneHeartbeatPinger`` 在 lane 执行期间持续刷新
+> 心跳，monitor 的 STALLED 判定恢复有效。启动期对账仍**只用**
+> ``LaneRegistry.get_stalled_lanes`` / ``LaneFreshness``（不依赖 monitor 的
+> 内存状态），这一边界保持不变。
 """
 
 from __future__ import annotations

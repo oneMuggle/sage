@@ -17,6 +17,10 @@ import type {
   LaneStatus,
 } from '../../shared/api/types';
 
+import { projectRunPlanUpdated, type PlanRevisionInfo } from './planRevisionProjection';
+
+export type { PlanRevisionInfo } from './planRevisionProjection';
+
 interface LaneBoardState {
   lanes: Lane[];
   /** P2-5: board 快照的整体新鲜度摘要；board 拉取失败时置 null（不阻塞 lanes 渲染）。 */
@@ -79,13 +83,6 @@ export interface LaneStepView {
 }
 
 export const MAX_STEPS_PER_LANE = 5;
-
-/** 2026-12-05（B7）：`run.plan.updated` 投影出的 run 级计划修订摘要。 */
-export interface PlanRevisionInfo {
-  revision: number;
-  action?: string;
-  updatedAt: number;
-}
 
 /**
  * 2026-12-05（v30）：canonical 事件的 lane 键解析。
@@ -345,19 +342,15 @@ export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
   applyCanonicalEvent(event: RunEvent) {
     // 2026-12-05（B7）：run 级计划演进 —— 写入每 run 的修订摘要，
     // LaneCard 按 lane.run_id 展示徽章；不参与任务状态投影。
-    if (event.event_type === 'run.plan.updated') {
-      const payload = (event.payload ?? {}) as Record<string, unknown>;
-      const change = (payload.plan_change ?? {}) as Record<string, unknown>;
-      const revision = typeof payload.revision === 'number' ? payload.revision : 0;
-      const info: PlanRevisionInfo = {
-        revision,
-        action: typeof change.action === 'string' ? change.action : undefined,
-        updatedAt: event.occurred_at,
-      };
+    // 2026-12-06（M3）：投影逻辑收敛到 planRevisionProjection（runControlStore
+    // 共用同一来源）。
+    const planProjection = projectRunPlanUpdated(event);
+    if (planProjection) {
+      const { runId, info } = planProjection;
       set({
         planRevisionsByRun: {
           ...get().planRevisionsByRun,
-          [event.run_id]: info,
+          [runId]: info,
         },
       });
       return;

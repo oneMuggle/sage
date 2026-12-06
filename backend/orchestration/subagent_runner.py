@@ -23,6 +23,7 @@ from backend.core.lazy import load_attr, module_getattr
 from backend.core.legacy.agent_state import AgentEvent
 from backend.domain.tool_policy import BACKGROUND_ALLOW, ToolPolicy
 from backend.orchestration.executor import LaneExecutor
+from backend.orchestration.heartbeat import LaneHeartbeatPinger
 from backend.orchestration.models import Lane
 from backend.orchestration.orch_settings import resolve_tool_call_budget
 from backend.orchestration.tdd_guard import TddGuard
@@ -589,6 +590,8 @@ async def run_lane_with_retry(
     lane: Lane,
     agent_id: Optional[str],
     backoff_secs: Optional[List[int]] = None,
+    *,
+    heartbeat_interval_s: float = 60.0,
 ) -> Dict[str, Any]:
     """执行 lane 并在 executor 返回 ``retrying`` 时循环再调（retry 语义）。
 
@@ -601,20 +604,41 @@ async def run_lane_with_retry(
     在重试前退避（索引按 retry_count-1 取，越界取末位）——该字段自 2026-08
     声明以来一直无消费者，重试是立即连发。退避计入任务 wall-clock 超时预算
     （O2 的 wait_for 包裹整个 _run_subagent），不会失控。
+
+    ``heartbeat_interval_s``：执行期间 lane 心跳 pinger 的刷新间隔（默认
+    60s；测试可注入短间隔以验证启动/停止）。
     """
-    result = await executor.execute_lane(lane, agent_id)
-    while result.get("status") == "retrying":
-        if backoff_secs:
-            attempt = result.get("retry_count") or len(backoff_secs)
-            try:
-                index = max(0, int(attempt) - 1)
-            except (TypeError, ValueError):
-                index = 0
-            delay = backoff_secs[min(index, len(backoff_secs) - 1)]
-            if delay > 0:
-                logger.info(
-                    "lane %s 第 %s 次重试前退避 %ds", lane.lane_id, attempt, delay
-                )
-                await asyncio.sleep(delay)
+    # 2026-12-06：心跳生产端接线 —— LaneHeartbeat.last_ping_at 此前只在
+    # mark_running 时初始化一次，运行超过 stalled_after（默认 300s）的 lane
+    # 会被 HeartbeatMonitor 误判 STALLED。pinger 与执行尝试同生命周期
+    # （覆盖正常返回、重试退避、失败/取消全部路径），finally 中取消。
+    registry = getattr(executor, "lane_registry", None)
+    pinger = (
+        LaneHeartbeatPinger(
+            registry, lane.lane_id, interval_s=heartbeat_interval_s
+        )
+        if registry is not None
+        else None
+    )
+    if pinger is not None:
+        pinger.start()
+    try:
         result = await executor.execute_lane(lane, agent_id)
-    return result
+        while result.get("status") == "retrying":
+            if backoff_secs:
+                attempt = result.get("retry_count") or len(backoff_secs)
+                try:
+                    index = max(0, int(attempt) - 1)
+                except (TypeError, ValueError):
+                    index = 0
+                delay = backoff_secs[min(index, len(backoff_secs) - 1)]
+                if delay > 0:
+                    logger.info(
+                        "lane %s 第 %s 次重试前退避 %ds", lane.lane_id, attempt, delay
+                    )
+                    await asyncio.sleep(delay)
+            result = await executor.execute_lane(lane, agent_id)
+        return result
+    finally:
+        if pinger is not None:
+            await pinger.stop()
