@@ -60,6 +60,50 @@ describe('RunSummaryPanel (P2-6)', () => {
     expect(badge).toHaveAttribute('title', 'e1；e2');
   });
 
+  it('C5+: FAIL 有断言时展示「N 条断言未通过」与证据列表', () => {
+    seedBoard({
+      verification: {
+        status: 'FAIL',
+        reason: 'assertions_failed',
+        verdict: 'fail',
+        assertion_count: 2,
+        evidence: ['断言甲', '断言乙'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    const detail = screen.getByTestId('run-summary-verification-detail');
+    expect(detail).toHaveTextContent('2 条断言未通过');
+    expect(detail).toHaveTextContent('断言甲');
+    expect(detail).toHaveTextContent('断言乙');
+  });
+
+  it('C5+: PARTIAL 无断言时展示「未能验证」', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        reason: 'no_assertions',
+        verdict: 'fail',
+        assertion_count: 0,
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('未能验证');
+  });
+
+  it('C5+: 无验证记录时不渲染详情段', () => {
+    seedBoard({
+      progress: { total: 1, done: 1, running: 0, queued: 0, failed: 0, cancelled: 0 },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.queryByTestId('run-summary-verification-detail')).toBeNull();
+  });
+
   it('运行中不渲染 —— 与 SubagentLivePanel 互斥', () => {
     seedBoard(
       { progress: { total: 2, done: 1, running: 1, queued: 0, failed: 0, cancelled: 0 } },

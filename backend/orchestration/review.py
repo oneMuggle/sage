@@ -175,8 +175,14 @@ async def run_review(
 def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
     """C5（2026-12-05）：review 结论 → 计划级验证记录。
 
-    三态映射：verdict=pass → PASS；fail 且有断言 → PARTIAL（有证据但未过）；
-    无断言 → FAIL。evidence 取前 3 条断言陈述；``at`` 为 Unix 毫秒。
+    三态映射（2026-12-06 语义修正）：
+    - ``verdict=pass`` → PASS（reason=passed）；
+    - ``fail`` 且有断言 → FAIL（reason=assertions_failed）——「有证据但未过」就是失败，
+      不是部分通过；
+    - ``fail``/缺省且无断言 → PARTIAL（reason=no_assertions）——reviewer 未产出
+      可解析断言意味着**无法验证**（对应 claw-code 的 UnknownNotChecked），
+      才是验证不完整的 PARTIAL。
+    evidence 取前 3 条断言陈述；``at`` 为 Unix 毫秒。
     """
     verdict = str(review.get("verdict") or "fail")
     try:
@@ -185,10 +191,13 @@ def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
         count = 0
     if verdict == "pass":
         status = "PASS"
+        reason = "passed"
     elif count > 0:
-        status = "PARTIAL"
-    else:
         status = "FAIL"
+        reason = "assertions_failed"
+    else:
+        status = "PARTIAL"
+        reason = "no_assertions"
     assertions = review.get("assertions") or []
     evidence = [
         str(item.get("statement"))
@@ -197,6 +206,7 @@ def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
     ]
     return {
         "status": status,
+        "reason": reason,
         "verdict": verdict,
         "assertion_count": count,
         "evidence": evidence,

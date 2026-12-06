@@ -24,6 +24,31 @@ const VERIFICATION_COLORS: Record<string, string> = {
   FAIL: 'bg-error/15 text-error',
 };
 
+/**
+ * 2026-12-06 语义修正后的原因文案：
+ * - PASS（passed）：全部断言通过；
+ * - FAIL（assertions_failed）：有证据但未过 —— 明确失败；
+ * - PARTIAL（no_assertions）：未产出可解析断言 —— 无法验证（UnknownNotChecked）。
+ * 历史记录无 reason 时按状态给中性文案。
+ */
+function verificationReasonText(verification: {
+  status: string;
+  reason?: string;
+  assertion_count?: number;
+  evidence?: string[];
+}): string {
+  const count =
+    typeof verification.assertion_count === 'number'
+      ? verification.assertion_count
+      : (verification.evidence?.length ?? 0);
+  if (verification.reason === 'passed') return '全部断言通过';
+  if (verification.reason === 'assertions_failed') return `${count} 条断言未通过`;
+  if (verification.reason === 'no_assertions') return '未能验证（未产出可解析断言）';
+  if (verification.status === 'PASS') return '全部断言通过';
+  if (verification.status === 'FAIL') return count > 0 ? `${count} 条断言未通过` : '验证失败';
+  return '未能验证（未产出可解析断言）';
+}
+
 export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelProps) {
   const taskBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
   const isRunning = useChatStreamStore((s) => {
@@ -217,6 +242,24 @@ export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelPro
                   <li className="text-text-muted">其余 {fileCount - 8} 个见右侧变更面板</li>
                 ) : null}
               </ul>
+            </div>
+          ) : null}
+
+          {taskBoard.verification ? (
+            <div data-testid="run-summary-verification-detail">
+              <div className="mb-0.5 text-text-muted">计划验证</div>
+              <div className="text-text-secondary">
+                {verificationReasonText(taskBoard.verification)}
+              </div>
+              {taskBoard.verification.evidence?.length ? (
+                <ul className="mt-0.5 space-y-0.5 font-mono text-text-muted">
+                  {taskBoard.verification.evidence.map((item, index) => (
+                    <li key={`${index}-${item}`} className="truncate" title={item}>
+                      · {item}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
           ) : null}
 

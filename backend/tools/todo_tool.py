@@ -10,7 +10,8 @@ Todo 工具 - agent 内部任务清单（移植 claw-code execute_todo_write）
 """
 
 import logging
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Optional
 
 from .base import BaseTool, ToolResult, ToolSchema
 from .todo_state import get_todo_store, resolve_session_id
@@ -22,6 +23,17 @@ MAX_TODO_ITEMS = 50
 
 #: 合法状态枚举（与 Claude TodoWrite 一致）
 VALID_TODO_STATUSES = ("pending", "in_progress", "completed")
+
+#: 2026-12-06（claw-code verification_nudge 对标）：全部完成且无验证类条目时的提醒阈值。
+VERIFICATION_NUDGE_MIN_ITEMS = 3
+
+#: 验证类关键词 —— 命中任一即视为清单已包含验证环节，不再提醒。
+_VERIFICATION_HINT_RE = re.compile(r"验证|测试|复验|test|verif|check|lint|assert", re.IGNORECASE)
+
+#: 模型可见的验证提醒文案。
+VERIFICATION_NUDGE_TEXT = (
+    "所有待办已完成，但清单中没有验证类条目；建议运行测试或复验后再收尾。"
+)
 
 #: 状态 → markdown checklist 前缀 / 后缀
 _STATUS_PREFIX = {
@@ -78,6 +90,26 @@ def count_statuses(todos: List[Dict[str, Any]]) -> Dict[str, int]:
         if status in counts:
             counts[status] += 1
     return counts
+
+
+def build_verification_nudge(todos: List[Dict[str, Any]]) -> Optional[str]:
+    """全部完成且无验证类条目时返回提醒文案（claw-code verification_nudge）。
+
+    三个条件同时满足才触发：条目数 ≥ ``VERIFICATION_NUDGE_MIN_ITEMS``、全部
+    completed、没有任何 content 命中验证关键词。提醒只随工具结果下发给模型，
+    不改变清单本身的存储与前端渲染。
+    """
+    if len(todos) < VERIFICATION_NUDGE_MIN_ITEMS:
+        return None
+    if not all(
+        isinstance(item, dict) and item.get("status") == "completed" for item in todos
+    ):
+        return None
+    for item in todos:
+        content = item.get("content") if isinstance(item, dict) else None
+        if isinstance(content, str) and _VERIFICATION_HINT_RE.search(content):
+            return None
+    return VERIFICATION_NUDGE_TEXT
 
 
 class TodoWriteTool(BaseTool):
@@ -146,14 +178,19 @@ class TodoWriteTool(BaseTool):
             previous = store.get(session_id) or []
             store.replace(session_id, todos)
 
+            content: Dict[str, Any] = {
+                "checklist": render_checklist(todos),
+                "counts": count_statuses(todos),
+                "session_id": session_id,
+                "replaced_count": len(previous),
+            }
+            # 2026-12-06：完成前验证提醒（模型可见；不改变清单存储）。
+            nudge = build_verification_nudge(todos)
+            if nudge:
+                content["verification_nudge"] = nudge
             return ToolResult(
                 success=True,
-                content={
-                    "checklist": render_checklist(todos),
-                    "counts": count_statuses(todos),
-                    "session_id": session_id,
-                    "replaced_count": len(previous),
-                },
+                content=content,
             )
         except Exception as e:  # noqa: BLE001 — 工具约定：错误走 ToolResult 不抛
             logger.error("todo_write 执行失败: %s", e)

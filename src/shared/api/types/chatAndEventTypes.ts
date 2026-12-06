@@ -477,6 +477,8 @@ export type AgentState =
  */
 export interface PlanVerificationPayload {
   status: 'PASS' | 'PARTIAL' | 'FAIL';
+  /** 2026-12-06：验证结论原因（passed / assertions_failed / no_assertions；旧记录缺省）。 */
+  reason?: string;
   verdict?: string;
   assertion_count?: number;
   evidence?: string[];
