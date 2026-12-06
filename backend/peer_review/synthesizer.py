@@ -3,7 +3,9 @@
 把三个专业 agent 的报告综合为一份编辑决策 + 修订路线图。
 
 决策有两层保障：
-1. **确定性下限**（``derive_decision``）：由意见严重度推导，LLM 不可放宽
+1. **确定性下限**（``derive_decision``）：由意见严重度推导，LLM 不可放宽；
+   证据未绑定（``evidence_ok=False``）的意见按降一级的有效严重度参与推导，
+   防止幻觉意见把可靠论文直接拉到 REJECT。
 2. **LLM 判定**（``parse_decision``）：编辑可给出更严格但不能更宽松的决策
 
 这样即使 LLM 判定漂移，也不会把存在 CRITICAL 缺陷的论文判为 accept。
@@ -16,6 +18,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from .models import (
+    Finding,
     LLMCallable,
     PeerReviewReport,
     ReviewDecision,
@@ -26,6 +29,14 @@ from .models import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 证据未绑定的意见在确定性决策中的降级映射（每次降一级）
+EVIDENCE_DOWNGRADE: Dict[Severity, Severity] = {
+    Severity.CRITICAL: Severity.MAJOR,
+    Severity.MAJOR: Severity.MINOR,
+    Severity.MINOR: Severity.COMMENT,
+    Severity.COMMENT: Severity.COMMENT,
+}
 
 # 宽松程度排序：数字越大越严格
 DECISION_SEVERITY: Dict[ReviewDecision, int] = {
@@ -60,10 +71,20 @@ ROADMAP_ITEM_PATTERN = re.compile(r"^\s*(?P<priority>\d+)[.、)]\s*(?P<body>.+)$
 ROADMAP_HEADER_PATTERN = re.compile(r"^\s*ROADMAP\s*[:：]\s*$", re.IGNORECASE)
 
 
+def effective_severity(finding: Finding) -> Severity:
+    """确定性决策使用的有效严重度：未绑定证据的意见降一级。"""
+    if finding.evidence_ok:
+        return finding.severity
+    return EVIDENCE_DOWNGRADE[finding.severity]
+
+
 def derive_decision(reports: List[ReviewerReport]) -> ReviewDecision:
-    """由审稿意见推导决策下限（确定性，不依赖 LLM）。"""
+    """由审稿意见推导决策下限（确定性，不依赖 LLM）。
+
+    未绑定证据的意见按 :func:`effective_severity` 降级后参与推导。
+    """
     findings = [f for report in reports for f in report.findings]
-    severities = {f.severity for f in findings}
+    severities = {effective_severity(f) for f in findings}
 
     strong_rebuttal = any(
         report.role == ReviewerRole.DEVILS_ADVOCATE
@@ -161,8 +182,10 @@ def format_reports_for_prompt(reports: List[ReviewerReport]) -> str:
             lines.append(f"反驳强度: {report.rebuttal_strength}/5")
         for finding in report.findings:
             location = f"（{finding.location}）" if finding.location else ""
+            evidence_tag = "" if finding.evidence_ok else "（未绑定证据）"
             lines.append(
-                f"- [{finding.severity.value}] {finding.title}{location}: {finding.detail}"
+                f"- [{finding.severity.value}] {finding.title}{location}"
+                f"{evidence_tag}: {finding.detail}"
             )
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
@@ -235,6 +258,7 @@ async def synthesize(
 __all__ = [
     "DECISION_PATTERN",
     "DECISION_SEVERITY",
+    "EVIDENCE_DOWNGRADE",
     "RATIONALE_PATTERN",
     "ROADMAP_HEADER_PATTERN",
     "ROADMAP_ITEM_PATTERN",
@@ -242,6 +266,7 @@ __all__ = [
     "SYNTHESIZER_PROMPT",
     "clamp_decision",
     "derive_decision",
+    "effective_severity",
     "format_reports_for_prompt",
     "parse_decision",
     "parse_rationale",

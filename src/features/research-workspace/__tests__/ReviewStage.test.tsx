@@ -1,0 +1,120 @@
+/**
+ * ReviewStage 测试：证据绑定展示（P1-2 并行互盲 + 证据绑定）。
+ */
+
+import { render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { peerReviewApi } from '../../../shared/api/peerReviewApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
+import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
+import { ReviewStage } from '../stages/ReviewStage';
+import type { PeerReviewReport } from '../types';
+
+vi.mock('../../../shared/api/peerReviewApi', () => ({
+  peerReviewApi: {
+    run: vi.fn(),
+    roles: vi.fn().mockResolvedValue([]),
+  },
+}));
+
+vi.mock('../../../shared/api/researchPipelineApi', () => ({
+  researchPipelineApi: {
+    get: vi.fn(),
+    init: vi.fn(),
+    advance: vi.fn(),
+    confirmCheckpoint: vi.fn(),
+    skipCheckpoint: vi.fn(),
+    integrityCheck: vi.fn(),
+    recordArtifact: vi.fn(),
+    listArtifacts: vi.fn(),
+  },
+}));
+
+const mockPeerReview = vi.mocked(peerReviewApi);
+
+function makeReport(overrides: Partial<PeerReviewReport> = {}): PeerReviewReport {
+  return {
+    project_id: 'p1',
+    paper_title: 'T',
+    decision: 'major',
+    rationale: '存在对照不足',
+    roadmap: [{ priority: 1, description: '补充对照实验' }],
+    created_at: '2026-12-06T00:00:00Z',
+    grounding: { checked: true, paper_count: 2, unbound_count: 1 },
+    reviewer_reports: [
+      {
+        role: 'methodology_reviewer',
+        summary: '总体可接受',
+        rebuttal_strength: 2,
+        bound_count: 1,
+        unbound_count: 1,
+        findings: [
+          {
+            role: 'methodology_reviewer',
+            severity: 'major',
+            title: '缺少对照',
+            detail: '未说明对照设置',
+            suggestion: '补充对照',
+            location: '第3节',
+            evidence: '三个数据集上对比基线方法',
+            evidence_ok: true,
+          },
+          {
+            role: 'methodology_reviewer',
+            severity: 'minor',
+            title: '表述模糊',
+            detail: '结论表述含混',
+            suggestion: '',
+            location: '',
+            evidence: '',
+            evidence_ok: false,
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function setup(report: PeerReviewReport) {
+  useResearchWorkspaceStore.setState({
+    activeProjectId: 'p1',
+    draft: '实验设置：我们在三个数据集上对比基线方法。',
+    peerReviewReport: report,
+  });
+  return render(<ReviewStage />);
+}
+
+describe('ReviewStage 证据绑定', () => {
+  beforeEach(() => {
+    mockPeerReview.roles.mockResolvedValue([]);
+    vi.mocked(researchPipelineApi.recordArtifact).mockReset();
+  });
+
+  it('渲染已绑定意见的逐字证据', () => {
+    setup(makeReport());
+    expect(screen.getByText(/证据：「三个数据集上对比基线方法」/)).toBeInTheDocument();
+  });
+
+  it('未绑定证据的意见显示徽标', () => {
+    setup(makeReport());
+    expect(screen.getByText('未绑定证据')).toBeInTheDocument();
+    expect(screen.getByText('证据：未能引用稿件原文')).toBeInTheDocument();
+  });
+
+  it('展示文献池接地统计与审稿人绑定计数', () => {
+    setup(makeReport());
+    expect(screen.getByText(/证据绑定：对照文献池 2 篇，1 条意见未绑定证据/)).toBeInTheDocument();
+    expect(screen.getByText('证据 1/2')).toBeInTheDocument();
+  });
+
+  it('无护照时提示文献池未参与校验', () => {
+    setup(
+      makeReport({
+        grounding: { checked: false, paper_count: 0, unbound_count: 0 },
+      }),
+    );
+    expect(screen.getByText(/文献池未参与 cite key 核对（未找到护照）/)).toBeInTheDocument();
+  });
+});

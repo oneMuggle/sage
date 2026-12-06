@@ -1,8 +1,11 @@
 """模拟审稿系统 REST API 路由。
 
 端点：
-- POST /run    运行完整评审面板（3 专业 agent + 编辑综合）
+- POST /run    运行完整评审面板（3 专业 agent 并发互盲 + 编辑综合）
 - GET  /roles 列出可用的审稿角色
+
+证据绑定：审稿意见的逐字证据始终做确定性校验；``ground_with_passport``
+（默认 true）时额外用项目最新护照的文献池校验意见中的 ``[cite:key]``。
 """
 
 from __future__ import annotations
@@ -11,6 +14,12 @@ from typing import Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+
+from backend.research_pipeline.artifacts import (
+    ArtifactStore,
+    MemoryArtifactStore,
+    passport_paper_keys,
+)
 
 from .models import LLMCallable, PeerReviewReport, ReviewerRole
 from .reviewers import run_panel
@@ -22,6 +31,8 @@ class RunReviewRequest(BaseModel):
     paper_title: str = ""
     paper_content: str
     roles: Optional[List[str]] = None
+    #: 是否用项目最新护照的文献池校验意见中的 [cite:key]（默认开启）。
+    ground_with_passport: bool = True
 
 
 class FindingDTO(BaseModel):
@@ -31,18 +42,28 @@ class FindingDTO(BaseModel):
     detail: str
     suggestion: str
     location: str
+    evidence: str = ""
+    evidence_ok: bool = True
 
 
 class ReviewerReportDTO(BaseModel):
     role: str
     summary: str
     rebuttal_strength: int
+    bound_count: int = 0
+    unbound_count: int = 0
     findings: List[FindingDTO]
 
 
 class RoadmapItemDTO(BaseModel):
     priority: int
     description: str
+
+
+class ReviewGroundingDTO(BaseModel):
+    checked: bool
+    paper_count: int = 0
+    unbound_count: int = 0
 
 
 class PeerReviewReportDTO(BaseModel):
@@ -53,6 +74,7 @@ class PeerReviewReportDTO(BaseModel):
     roadmap: List[RoadmapItemDTO]
     reviewer_reports: List[ReviewerReportDTO]
     created_at: str
+    grounding: Optional[ReviewGroundingDTO] = None
 
 
 class RolesResponse(BaseModel):
@@ -61,6 +83,8 @@ class RolesResponse(BaseModel):
 
 def create_peer_review_router(
     llm_provider: Callable[[], LLMCallable],
+    artifact_store: Optional[ArtifactStore] = None,
+    artifact_store_factory: Optional[Callable[[], ArtifactStore]] = None,
 ) -> APIRouter:
     """创建审稿路由。
 
@@ -68,7 +92,21 @@ def create_peer_review_router(
     ----------
     llm_provider
         返回 LLM 调用函数的工厂。工厂抛错时映射为 503。
+    artifact_store / artifact_store_factory
+        阶段产物仓库（测试注入 / 懒加载工厂）。缺省时使用内存实现
+        （无护照 → 跳过文献池校验，逐字证据校验仍执行）。
     """
+    artifact_state: Optional[ArtifactStore] = artifact_store
+    if artifact_state is None and artifact_store_factory is None:
+        artifact_state = MemoryArtifactStore()
+
+    def _artifact_store() -> ArtifactStore:
+        nonlocal artifact_state
+        if artifact_state is None:
+            assert artifact_store_factory is not None
+            artifact_state = artifact_store_factory()
+        return artifact_state
+
     router = APIRouter(
         prefix="/api/v1/peer-review",
         tags=["peer-review"],
@@ -85,14 +123,28 @@ def create_peer_review_router(
 
         roles = _resolve_roles(body.roles)
 
-        reports = await run_panel(body.paper_content, llm_call, roles)
+        paper_keys: Optional[List[str]] = None
+        if body.ground_with_passport:
+            paper_keys = await passport_paper_keys(_artifact_store(), body.project_id)
+
+        reports = await run_panel(
+            body.paper_content,
+            llm_call,
+            roles,
+            paper_keys=paper_keys,
+        )
         report = await synthesize(
             project_id=body.project_id,
             paper_title=body.paper_title,
             reports=reports,
             llm_call=llm_call,
         )
-        return _to_response(report)
+        grounding = ReviewGroundingDTO(
+            checked=paper_keys is not None,
+            paper_count=len(paper_keys or []),
+            unbound_count=sum(r.unbound_count for r in reports),
+        )
+        return _to_response(report, grounding)
 
     @router.get("/roles", response_model=RolesResponse)
     async def list_roles():
@@ -116,7 +168,10 @@ def _resolve_roles(raw_roles: Optional[List[str]]) -> Optional[List[ReviewerRole
     return resolved
 
 
-def _to_response(report: PeerReviewReport) -> PeerReviewReportDTO:
+def _to_response(
+    report: PeerReviewReport,
+    grounding: Optional[ReviewGroundingDTO] = None,
+) -> PeerReviewReportDTO:
     data = report.to_dict()
     return PeerReviewReportDTO(
         project_id=data["project_id"],
@@ -129,17 +184,21 @@ def _to_response(report: PeerReviewReport) -> PeerReviewReportDTO:
                 role=item["role"],
                 summary=item["summary"],
                 rebuttal_strength=item["rebuttal_strength"],
+                bound_count=item["bound_count"],
+                unbound_count=item["unbound_count"],
                 findings=[FindingDTO(**finding) for finding in item["findings"]],
             )
             for item in data["reviewer_reports"]
         ],
         created_at=data["created_at"],
+        grounding=grounding,
     )
 
 
 __all__ = [
     "FindingDTO",
     "PeerReviewReportDTO",
+    "ReviewGroundingDTO",
     "ReviewerReportDTO",
     "RoadmapItemDTO",
     "RolesResponse",
