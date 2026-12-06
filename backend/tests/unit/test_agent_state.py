@@ -114,3 +114,22 @@ def test_agent_event_to_dict_includes_step_index():
     assert d["state"] == "step_done"
     assert d["iteration"] == 1
     assert d["step_index"] == 1
+
+
+def test_agent_event_to_dict_tool_result_includes_is_error():
+    """2026-12-06：工具结果事件 wire 携带 is_error（前端失败态判定）。"""
+    failed = AgentEvent(
+        state=AgentState.OBSERVING,
+        iteration=1,
+        tool_result=ToolCallResult(tool_call_id="c1", content="文件不存在", is_error=True),
+    )
+    ok_result = AgentEvent(
+        state=AgentState.OBSERVING,
+        iteration=1,
+        tool_result=ToolCallResult(tool_call_id="c2", content="ok"),
+    )
+
+    failed_payload = failed.to_dict()["tool_result"]
+    assert failed_payload["is_error"] is True
+    assert failed_payload["content"] == "文件不存在"
+    assert ok_result.to_dict()["tool_result"]["is_error"] is False

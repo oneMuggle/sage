@@ -7,6 +7,16 @@ export { resolveToolRenderer, resolveToolVariant } from './registry';
 export type { ToolRenderer, ToolRendererProps } from './registry';
 export { getToolVariant, getToolVariantConfig, VARIANT_CONFIGS } from './variants';
 export type { ToolVariant, ToolVariantConfig } from './variants';
+// 2026-12-06（工具卡展示重构）：证据摘要 + 等待审批状态。
+export { ToolEvidencePreview } from './ToolEvidencePreview';
+export { buildToolEvidence } from './evidence';
+export type { ToolEvidence, ToolEvidenceLine, ToolFamily } from './evidence';
+export {
+  errorSummary,
+  isToolAwaitingApproval,
+  parseStructuredResult,
+  useToolStatus,
+} from './toolStatus';
 
 export interface ToolRenderersBarrelAuditInput {
   exportedRendererCount: number;

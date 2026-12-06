@@ -10,9 +10,14 @@ import { useState } from 'react';
 
 import type { ToolCall } from '../../../shared/lib/store';
 
+import { errorSummary, useToolStatus, type ToolStatus } from './toolStatus';
 import { getToolVariantConfig } from './variants';
 
-export type ToolStatus = 'running' | 'success' | 'error';
+// 2026-12-06：状态模型迁到 toolStatus.ts（结构化失败判定 + 等待审批匹配）；
+// 保持既有导出面不破坏调用方。
+// eslint-disable-next-line react-refresh/only-export-components
+export { inferToolStatus } from './toolStatus';
+export type { ToolStatus } from './toolStatus';
 
 /** 格式化耗时毫秒为人类可读字符串：< 1s 返回 null（不显示） */
 export function formatDuration(ms: number): string | null {
@@ -30,26 +35,25 @@ function durationColor(ms: number): string {
   return 'text-text-muted';
 }
 
-/** 推断工具调用状态：无 result → running；result 含 "error"/"failed" → error */
-// eslint-disable-next-line react-refresh/only-export-components
-export function inferToolStatus(tc: ToolCall): ToolStatus {
-  if (tc.result === undefined) return 'running';
-  const r = typeof tc.result === 'string' ? tc.result.toLowerCase() : '';
-  if (tc.metadata?.blockReason) return 'error';
-  if (r.includes('error:') || r.includes('failed') || r.includes('traceback')) return 'error';
-  return 'success';
-}
-
 const STATUS_ICON: Record<ToolStatus, typeof Loader2> = {
   running: Loader2,
+  waiting: Loader2,
   success: CheckCircle2,
   error: XCircle,
 };
 
 const STATUS_COLOR: Record<ToolStatus, string> = {
   running: 'text-info',
+  waiting: 'text-warning',
   success: 'text-success',
   error: 'text-error',
+};
+
+const STATUS_LABEL: Record<ToolStatus, string> = {
+  running: '运行中',
+  waiting: '等待审批',
+  success: '完成',
+  error: '失败',
 };
 
 interface ToolCallCardProps {
@@ -75,9 +79,10 @@ export function ToolCallCard({
   defaultCollapsed = false,
 }: ToolCallCardProps) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
-  const status = inferToolStatus(tc);
+  const status = useToolStatus(tc);
   const StatusIcon = STATUS_ICON[status];
   const statusColor = STATUS_COLOR[status];
+  const failureSummary = collapsed ? errorSummary(tc) : null;
 
   // 获取工具变体配置
   const variantConfig = toolName ? getToolVariantConfig(toolName) : null;
@@ -117,9 +122,14 @@ export function ToolCallCard({
         ) : (
           <ChevronDown className="w-3 h-3 text-text-muted shrink-0" />
         )}
-        {/* 状态图标 */}
+        {/* 状态图标（waiting = 挂起审批，仍在等待，用 spinner + 警示色） */}
         <StatusIcon
-          className={`w-3.5 h-3.5 shrink-0 ${statusColor} ${status === 'running' ? 'animate-spin' : ''}`}
+          data-testid="tool-call-status"
+          data-status={status}
+          aria-label={STATUS_LABEL[status]}
+          className={`w-3.5 h-3.5 shrink-0 ${statusColor} ${
+            status === 'running' || status === 'waiting' ? 'animate-spin' : ''
+          }`}
         />
         {/* 变体图标（如果存在） */}
         {VariantIcon && status !== 'running' && (
@@ -132,6 +142,15 @@ export function ToolCallCard({
         {durationLabel && tc.durationMs != null && (
           <span className={`shrink-0 text-ui-2xs tabular-nums ${durationColor(tc.durationMs)}`}>
             {durationLabel}
+          </span>
+        )}
+        {failureSummary && (
+          <span
+            className="shrink-0 text-ui-2xs text-error truncate max-w-[160px]"
+            title={failureSummary}
+            data-testid="tool-error-summary"
+          >
+            {failureSummary}
           </span>
         )}
       </div>
