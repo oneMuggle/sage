@@ -727,6 +727,7 @@ const electronAPI = {
     enabled: boolean;
     backgroundTasks: boolean;
     offPeakTasks: boolean;
+    quietHoursEnabled: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;
@@ -735,6 +736,7 @@ const electronAPI = {
       enabled: boolean;
       backgroundTasks: boolean;
       offPeakTasks: boolean;
+      quietHoursEnabled: boolean;
       webhookUrl: string;
       slackWebhookUrl: string;
       webhookSecret: string;
@@ -746,6 +748,7 @@ const electronAPI = {
     enabled: boolean;
     backgroundTasks: boolean;
     offPeakTasks?: boolean;
+    quietHoursEnabled?: boolean;
     webhookUrl?: string;
     slackWebhookUrl?: string;
     webhookSecret?: string;
@@ -754,6 +757,7 @@ const electronAPI = {
     enabled: boolean;
     backgroundTasks: boolean;
     offPeakTasks: boolean;
+    quietHoursEnabled: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;
@@ -763,6 +767,7 @@ const electronAPI = {
       enabled: boolean;
       backgroundTasks: boolean;
       offPeakTasks: boolean;
+      quietHoursEnabled: boolean;
       webhookUrl: string;
       slackWebhookUrl: string;
       webhookSecret: string;

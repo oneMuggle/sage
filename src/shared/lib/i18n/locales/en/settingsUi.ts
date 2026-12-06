@@ -17,6 +17,9 @@ export const enSettingsUi = {
   'settings.basic.notifications_background_label': 'Background task notifications',
   'settings.basic.notifications_off_peak_label': 'Off-peak task notifications',
   'settings.basic.notifications_off_peak_desc': 'Notify when off-peak tasks finish or fail (independent of the background switch)',
+  'settings.basic.notifications_quiet_hours_label': 'Quiet hours',
+  'settings.basic.notifications_quiet_hours_desc':
+    'Silence notifications from 22:00 to 08:00; held notifications are delivered when quiet hours end',
   'settings.basic.notifications_background_desc':
     'Notify when scheduled tasks fire, todos become due, or background tasks finish',
   'settings.basic.notifications_webhook_label': 'Generic webhook',
