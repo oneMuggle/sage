@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from contextlib import suppress
 from typing import Any, Dict, Optional
 
 from backend.domain.job import JobKind, JobSpec
@@ -24,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 #: 每 stream 同时在跑的后台子代理上限（防主代理一轮派发过多）。
 MAX_BACKGROUND_AGENTS_PER_STREAM = 4
+
+#: 进度心跳轮询间隔（秒）；Phase 2 批次 2c 进度式卡死检测。
+PROGRESS_POLL_SECONDS = 60.0
 
 #: 后台子代理任务登记（handle_id → asyncio.Task）。
 _BACKGROUND_TASKS: Dict[str, asyncio.Task[Any]] = {}
@@ -96,7 +100,7 @@ async def start_background(
         )
     _BACKGROUND_COUNTS[stream_id] = running + 1
     task = asyncio.create_task(
-        _run_background(tool, handle_id, stream_id, description, prompt, subagent_type, main_agent)
+        _run_background(tool, handle_id, stream_id, description, prompt, subagent_type, main_agent, session_id)
     )
     _BACKGROUND_TASKS[handle_id] = task
     if job_id is not None:
@@ -109,6 +113,7 @@ async def start_background(
             )
         else:
             _BACKGROUND_JOB_IDS[handle_id] = job_id
+            _record_job_output(job_id, f"[start] {description}")
     logger.info(
         "后台子代理已派发 handle=%s stream=%s running=%d",
         handle_id,
@@ -164,11 +169,47 @@ def _register_job(
         return None
 
 
+def _record_job_output(job_id: str, text: str) -> None:
+    """向 JobRegistry 输出环追加一行（fail-open）。"""
+    try:
+        get_job_registry().record_output(job_id, text)
+    except Exception:  # noqa: BLE001 — 输出记录失败不影响后台执行
+        logger.debug("JobRegistry 输出记录失败 job=%s", job_id, exc_info=True)
+
+
+async def _watch_session_progress(job_id: str, session_id: str) -> None:
+    """用 owner 会话的 token 增量作为真实进度信号。
+
+    每 ``PROGRESS_POLL_SECONDS`` 读一次该会话的累计 token；只有增长时才
+    刷新 JobRegistry 进度（record_progress）。没有活动就不续命——这样
+    ``stalled`` 才是"真的没在动"，而不是简单按运行时长误报。
+    """
+    try:
+        from backend.services.usage_tracker import UsageTracker
+
+        tracker = UsageTracker()
+        registry = get_job_registry()
+        last_total = tracker.session_usage_since(session_id, 0)
+        while True:
+            await asyncio.sleep(PROGRESS_POLL_SECONDS)
+            total = tracker.session_usage_since(session_id, 0)
+            if total > last_total:
+                registry.record_progress(job_id)
+                last_total = total
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — 进度心跳失败不影响后台执行
+        logger.debug("后台作业进度心跳失败 job=%s", job_id, exc_info=True)
+
+
 def _finish_job(handle_id: str, status: str, summary: Optional[str] = None) -> None:
     """回写 JobRegistry 的作业终态。"""
     job_id = _BACKGROUND_JOB_IDS.pop(handle_id, None)
     if job_id is None:
         return
+    _record_job_output(
+        job_id, f"[{status}] {summary}" if summary else f"[{status}]"
+    )
     try:
         registry = get_job_registry()
         if status == "completed":
@@ -189,7 +230,14 @@ async def _run_background(
     prompt: str,
     subagent_type: Optional[str],
     main_agent: Any,
+    session_id: Optional[str] = None,
 ) -> None:
+    job_id = _BACKGROUND_JOB_IDS.get(handle_id)
+    progress_task: Optional[asyncio.Task[Any]] = None
+    if job_id and session_id:
+        progress_task = asyncio.create_task(
+            _watch_session_progress(job_id, session_id)
+        )
     try:
         result = await tool.execute_async(
             description=description,
@@ -209,6 +257,10 @@ async def _run_background(
         _finish_job(handle_id, "failed", str(exc))
         return
     finally:
+        if progress_task is not None:
+            progress_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await progress_task
         _BACKGROUND_TASKS.pop(handle_id, None)
         left = _BACKGROUND_COUNTS.get(stream_id, 1) - 1
         if left > 0:

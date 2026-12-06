@@ -19,7 +19,8 @@ import asyncio
 import logging
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Set
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional, Set
 
 from backend.domain.job import (
     JobKind,
@@ -30,6 +31,15 @@ from backend.domain.job import (
 from backend.domain.time_utils import utc_now
 
 logger = logging.getLogger(__name__)
+
+#: 每个 job 保留的输出行数（输出环上限）。
+OUTPUT_RING_LINES = 50
+
+#: 单行输出最大字符数（防止超长行撑爆内存 / 响应体）。
+MAX_OUTPUT_LINE_CHARS = 500
+
+#: 运行中 job 超过该时长（秒）无进度信号即视为卡死（进度式卡死检测）。
+STALL_AFTER_SECONDS = 600.0
 
 
 class JobRegistry:
@@ -75,10 +85,13 @@ class JobRegistry:
         self.prune_terminal()
 
         job_id = f"job-{uuid.uuid4().hex[:12]}"
+        now = time.monotonic()
         self._jobs[job_id] = {
             "spec": spec,
             "status": JobStatus.RUNNING,
-            "started_at": time.monotonic(),
+            "started_at": now,
+            "last_progress_at": now,
+            "output": deque(maxlen=OUTPUT_RING_LINES),
             "ended_at": None,
             "result_summary": None,
         }
@@ -112,6 +125,46 @@ class JobRegistry:
     def attach_task(self, job_id: str, task: asyncio.Task[Any]) -> None:
         """把 asyncio 任务绑定到 job，使其可被 registry 取消。"""
         self._tasks[job_id] = task
+
+    # ─── 输出环与进度信号 ────────────────────────────────────────────
+
+    def record_output(self, job_id: str, chunk: str) -> bool:
+        """向作业输出环追加文本，并把该动作视为一次进度信号。
+
+        只保留非空行；每行截断到 ``MAX_OUTPUT_LINE_CHARS``，环上限
+        ``OUTPUT_RING_LINES``。未知作业返回 False。
+        """
+        record = self._jobs.get(job_id)
+        if record is None:
+            return False
+        ring: Deque[str] = record["output"]
+        for line in str(chunk).splitlines():
+            if line.strip():
+                ring.append(line[:MAX_OUTPUT_LINE_CHARS])
+        record["last_progress_at"] = time.monotonic()
+        return True
+
+    def record_progress(self, job_id: str) -> bool:
+        """显式进度心跳（无输出文本时使用）；未知作业返回 False。"""
+        record = self._jobs.get(job_id)
+        if record is None:
+            return False
+        record["last_progress_at"] = time.monotonic()
+        return True
+
+    def output_tail(self, job_id: str, lines: int = OUTPUT_RING_LINES) -> List[str]:
+        """返回作业输出环的最新 ``lines`` 行；未知作业返回空列表。"""
+        record = self._jobs.get(job_id)
+        if record is None:
+            return []
+        limit = max(0, int(lines))
+        if limit == 0:
+            return []
+        return list(record["output"])[-limit:]
+
+    def list_stalled(self, owner: Optional[str] = None) -> List[JobSnapshot]:
+        """列出进度式卡死（``stalled``）的运行中作业。"""
+        return [snapshot for snapshot in self.list_jobs(owner) if snapshot.stalled]
 
     # ─── 状态流转 ────────────────────────────────────────────────────
 
@@ -250,7 +303,17 @@ class JobRegistry:
         if record is None:
             return None
         spec: JobSpec = record["spec"]
-        elapsed_ms = int((time.monotonic() - record["started_at"]) * 1000)
+        now = time.monotonic()
+        elapsed_ms = int((now - record["started_at"]) * 1000)
+        last_progress = record.get("last_progress_at")
+        progress_age_s: Optional[float] = None
+        if last_progress is not None:
+            progress_age_s = max(0.0, now - float(last_progress))
+        stalled = (
+            record["status"] is JobStatus.RUNNING
+            and progress_age_s is not None
+            and progress_age_s >= STALL_AFTER_SECONDS
+        )
         return JobSnapshot(
             job_id=job_id,
             kind=spec.kind,
@@ -260,6 +323,8 @@ class JobRegistry:
             started_at=utc_now(),
             elapsed_ms=elapsed_ms,
             result_summary=record["result_summary"],
+            progress_age_s=progress_age_s,
+            stalled=stalled,
         )
 
 

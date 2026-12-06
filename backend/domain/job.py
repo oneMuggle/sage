@@ -86,6 +86,11 @@ class JobSnapshot:
     started_at: datetime
     elapsed_ms: int = 0
     result_summary: Optional[str] = None
+    #: 距最近一次进度信号（输出 / 显式心跳）的秒数；终态或未知为 None。
+    progress_age_s: Optional[float] = None
+    #: 运行中且超过 ``job_registry.STALL_AFTER_SECONDS`` 无进度信号
+    #: （进度式卡死检测；派生标志，不改变状态机）。
+    stalled: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典（用于 JSON 响应）。"""
@@ -98,6 +103,8 @@ class JobSnapshot:
             "started_at": self.started_at.isoformat(),
             "elapsed_ms": self.elapsed_ms,
             "result_summary": self.result_summary,
+            "progress_age_s": self.progress_age_s,
+            "stalled": self.stalled,
         }
 
 
