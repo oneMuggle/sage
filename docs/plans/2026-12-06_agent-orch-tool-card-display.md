@@ -103,7 +103,13 @@
 - [x] M2 inferToolStatus 结构化 + errorSummary + GenericToolCard 抽取
 - [x] M3 后端 tool_call_id 贯通 + 前端等待态（AgentEvent wire 补 is_error）
 - [x] M4 本地验证（pytest / vitest / tsc / eslint / prettier / 架构棘轮）
-- [ ] M5 提交 + PR + CI 绿
+- [x] M5 提交 + PR + CI 绿
+
+**M5 结果**：PR #3561；CI 全绿（All Checks pass：Backend 18m9s / Frontend 23m31s /
+Legacy smoke / Electron 构建双平台与 smoke / 架构门禁）；code review 两个 HIGH 与四个
+MEDIUM 已全部修复（含 `Message.blocked.test.tsx` 回归）。另修复 CI 暴露的审批事件契约
+测试（`test_agent_permission_flow` 精确键集补 `tool_call_id`）。等待用户合并；合并后执行
+win7 同步（`feat/tool-card-display-win7`，py38 验证）。
 
 **M4 验证记录**：后端 `test_permission_gate.py` + `test_agent_state.py` 35 passed；
 前端 toolRenderers / GenericToolCard / Message / chatStreamRuntime 定向 50 文件 334 passed；
