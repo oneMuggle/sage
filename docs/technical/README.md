@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-194 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-195；本索引以目录中的实际文件为准。
+> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-196 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-196；本索引以目录中的实际文件为准。
 
 ---
 
@@ -173,6 +173,7 @@
 | 193 | [分节写作与引用强制](./193-research-writing-sections.md) | SectionWriter 分节生成（白名单引用 `[cite:key]`）+ 确定性引用核验（unknown/min_sources）+ 全节确认后汇编 draft（幂等迁移 `writing_sessions.draft`）+ 5 个新 REST 端点 + 写作阶段双模式（后端工作台 / 本地回退） |
 | 194 | [诚信门禁结构化：严格 JSON 判定与引用接地](./194-integrity-grounding.md) | 7 模式严格 JSON verdict（删除子串匹配，parse_error→SUSPECTED）+ 确定性引用接地（草稿 `[cite:key]` 对照产物链护照 papers.jsonl，未知引用直接判未通过）+ `ground_with_passport` 开关 + 前端接地展示 |
 | 195 | [模拟审稿并行互盲 + 证据绑定](./195-peer-review-blind-evidence.md) | 3 审稿 agent `asyncio.gather` 并发互盲（+per-reviewer 超时降级）+ Finding 逐字证据绑定（空白归一存在性 + cite key 对照护照文献池）+ 有效严重度降级（未绑定 CRITICAL 不再 REJECT）+ `ground_with_passport` + 前端证据徽标/接地统计 |
+| 196 | [上下文管理优化 v6 → P2](./196-context-management-v6-p2.md) | Prepared compaction / Tail demotion / usage 锚定 / Spill 接线 / 确定性压缩底座与三级 fail-open / token 切点锚点 / `ContextBudget` 预算收敛 / stale-read 与去重开关 / 记忆预算接线 / 子代理 handoff / prompt cache 破坏归因 / 压缩 telemetry v34 |
 ---
 
 ## 核心章节（基础架构）
@@ -201,7 +202,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-195                                               |
+| 横切关注点 | 本目录 15-196                                               |
 
 ---
 
