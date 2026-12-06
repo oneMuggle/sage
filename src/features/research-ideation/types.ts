@@ -10,6 +10,10 @@ export interface SeedLiterature {
   year: number | null;
   url: string | null;
   relevance_note: string;
+  /** P2-1：是否已对照 workspace 真实文献池核验。 */
+  is_verified?: boolean;
+  verified_paper_key?: string | null;
+  verified_url?: string | null;
 }
 
 export interface RQBrief {
