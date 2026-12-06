@@ -166,6 +166,7 @@ type NotificationPrefsState = {
   enabled: boolean;
   backgroundTasks: boolean;
   offPeakTasks: boolean;
+  quietHoursEnabled: boolean;
   webhookUrl: string;
   slackWebhookUrl: string;
   webhookSecret: string;
@@ -188,6 +189,7 @@ function NotificationPrefsCard(): JSX.Element {
             enabled: resp.enabled === true,
             backgroundTasks: resp.backgroundTasks === true,
             offPeakTasks: resp.offPeakTasks === true,
+            quietHoursEnabled: resp.quietHoursEnabled === true,
             webhookUrl: resp.webhookUrl ?? '',
             slackWebhookUrl: resp.slackWebhookUrl ?? '',
             webhookSecret: resp.webhookSecret ?? '',
@@ -200,6 +202,7 @@ function NotificationPrefsCard(): JSX.Element {
             enabled: true,
             backgroundTasks: true,
             offPeakTasks: true,
+            quietHoursEnabled: false,
             webhookUrl: '',
             slackWebhookUrl: '',
             webhookSecret: '',
@@ -275,6 +278,21 @@ function NotificationPrefsCard(): JSX.Element {
           <Toggle
             value={prefs.enabled && prefs.offPeakTasks}
             onChange={(v) => update({ offPeakTasks: v })}
+            disabled={!prefs.enabled}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        anchor="notifications_quiet_hours"
+        label={t('settings.basic.notifications_quiet_hours_label')}
+        desc={t('settings.basic.notifications_quiet_hours_desc')}
+      >
+        {prefs === null ? (
+          <span className="text-xs text-muted">…</span>
+        ) : (
+          <Toggle
+            value={prefs.enabled && prefs.quietHoursEnabled}
+            onChange={(v) => update({ quietHoursEnabled: v })}
             disabled={!prefs.enabled}
           />
         )}
