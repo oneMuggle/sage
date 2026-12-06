@@ -1,0 +1,533 @@
+"""论文结构化写作 REST API 路由（PR A：模板 + 大纲）。
+
+五个端点：
+- GET  /templates                      列出可用写作模板
+- POST /sessions                       创建写作会话（装载 brief + passport）
+- GET  /sessions/{id}                  获取写作会话（含分节状态）
+- POST /sessions/{id}/outline          生成 / 重生成大纲
+- POST /sessions/{id}/outline/confirm  确认大纲，进入 writing 状态
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import uuid
+from datetime import datetime, timezone
+from typing import Callable, List, Optional
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from backend.research_writing.assembler import AssemblerError, assemble_draft
+from backend.research_writing.inputs import (
+    InputError,
+    load_writing_inputs,
+)
+from backend.research_writing.models import (
+    SectionState,
+    SectionStatus,
+    WritingOutline,
+    WritingSession,
+    WritingSessionStatus,
+)
+from backend.research_writing.outline import OutlineArchitect
+from backend.research_writing.section_writer import (
+    count_words,
+    verify_section_citations,
+)
+from backend.research_writing.store import WritingSessionRepository
+from backend.research_writing.templates import get_template, list_templates
+
+log = logging.getLogger(__name__)
+
+
+class SectionTemplateDTO(BaseModel):
+    id: str
+    title: str
+    order: int
+    guidance: str
+    target_words: dict
+    requires_citations: bool
+    min_sources: int
+
+
+class TemplateDTO(BaseModel):
+    id: str
+    name: str
+    description: str
+    sections: List[SectionTemplateDTO]
+
+
+class SectionStateDTO(BaseModel):
+    section_id: str
+    position: int
+    status: str
+    content: str
+    word_count: int
+    verification: Optional[dict]
+    updated_at: str
+
+
+class WritingOutlineDTO(BaseModel):
+    title: str
+    sections: List[dict]
+    rejected_keys: List[str]
+
+
+class WritingSessionDTO(BaseModel):
+    id: str
+    workspace_id: Optional[str]
+    ideation_session_id: Optional[str]
+    passport_dir: Optional[str]
+    template_id: Optional[str]
+    title: str
+    status: str
+    outline: Optional[WritingOutlineDTO]
+    sections: List[SectionStateDTO]
+    draft: str = ""
+    created_at: str
+    updated_at: str
+
+
+class CreateSessionRequest(BaseModel):
+    ideation_session_id: str
+    passport_dir: str
+    workspace_id: Optional[str] = None
+    workspace_path: str
+    template_id: Optional[str] = None
+
+
+class GenerateOutlineRequest(BaseModel):
+    template_id: Optional[str] = None
+
+
+class ConfirmOutlineRequest(BaseModel):
+    title: Optional[str] = None
+
+
+class SaveSectionRequest(BaseModel):
+    content: str
+
+
+def create_writing_router(
+    writing_repo_factory: Callable[[], WritingSessionRepository],
+    ideation_repo_factory: Callable[[], object],
+    outline_agent_factory: Callable[[], OutlineArchitect],
+    section_writer_factory: Optional[Callable[[], object]] = None,
+) -> APIRouter:
+    router = APIRouter(
+        prefix="/api/v1/research-writing",
+        tags=["research-writing"],
+    )
+
+    def _require_writer():
+        if section_writer_factory is None:
+            raise HTTPException(
+                status_code=503, detail="分节写作未启用（未配置 LLM）"
+            )
+        try:
+            return section_writer_factory()
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=503, detail=f"LLM 不可用: {exc}"
+            ) from exc
+
+    @router.get("/templates", response_model=List[TemplateDTO])
+    def templates_endpoint():
+        return [_template_to_dto(t) for t in list_templates()]
+
+    @router.post("/sessions", response_model=WritingSessionDTO)
+    async def create_session(body: CreateSessionRequest):
+        ideation_repo = ideation_repo_factory()
+        try:
+            inputs = load_writing_inputs(
+                ideation_session_id=body.ideation_session_id,
+                passport_dir=body.passport_dir,
+                workspace_path=body.workspace_path,
+                repository=ideation_repo,
+            )
+        except InputError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        template_id = body.template_id
+        if template_id:
+            try:
+                get_template(template_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        session = WritingSession(
+            id=uuid.uuid4(),
+            workspace_id=body.workspace_id,
+            workspace_path=body.workspace_path,
+            ideation_session_id=body.ideation_session_id,
+            passport_dir=inputs.passport.passport_dir,
+            template_id=template_id,
+            title=inputs.brief.research_question,
+            status=WritingSessionStatus.DRAFTING,
+            outline=None,
+        )
+        repo = writing_repo_factory()
+        repo.create(session)
+        return _session_to_dto(repo.get(session.id))
+
+    @router.get("/sessions/{session_id}", response_model=WritingSessionDTO)
+    def get_session(session_id: uuid.UUID):
+        repo = writing_repo_factory()
+        session = repo.get(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="写作会话不存在")
+        return _session_to_dto(session)
+
+    @router.post(
+        "/sessions/{session_id}/outline",
+        response_model=WritingSessionDTO,
+    )
+    async def generate_outline(
+        session_id: uuid.UUID,
+        body: GenerateOutlineRequest,
+    ):
+        repo = writing_repo_factory()
+        session = repo.get(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="写作会话不存在")
+        if session.status not in (
+            WritingSessionStatus.DRAFTING,
+            WritingSessionStatus.OUTLINED,
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"大纲不能在 {session.status.value} 状态下生成",
+            )
+
+        ideation_repo = ideation_repo_factory()
+        try:
+            inputs = load_writing_inputs(
+                ideation_session_id=session.ideation_session_id or "",
+                passport_dir=session.passport_dir or "",
+                workspace_path=session.workspace_path,
+                repository=ideation_repo,
+            )
+        except InputError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        agent = outline_agent_factory()
+        template_id = body.template_id or session.template_id
+        if template_id:
+            try:
+                template = get_template(template_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        else:
+            template_id = await agent.select_template(
+                inputs.brief, inputs.passport.papers
+            )
+            template = get_template(template_id)
+
+        try:
+            outline = await agent.generate_outline(
+                session=session,
+                brief=inputs.brief,
+                template=template,
+                papers=inputs.passport.papers,
+                outline_hint=inputs.passport.outline_hint,
+                claims=inputs.passport.claims,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        updated = dataclasses.replace(
+            session,
+            template_id=template_id,
+            status=WritingSessionStatus.OUTLINED,
+            outline=outline,
+        )
+        repo.update_session(updated)
+
+        return _session_to_dto(repo.get(session_id))
+
+    @router.post(
+        "/sessions/{session_id}/outline/confirm",
+        response_model=WritingSessionDTO,
+    )
+    def confirm_outline(
+        session_id: uuid.UUID,
+        body: ConfirmOutlineRequest,
+    ):
+        repo = writing_repo_factory()
+        session = repo.get(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="写作会话不存在")
+        if session.outline is None:
+            raise HTTPException(status_code=409, detail="大纲尚未生成，无法确认")
+        if session.status not in (
+            WritingSessionStatus.OUTLINED,
+            WritingSessionStatus.WRITING,
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="大纲确认只能在 outlined / writing 状态下进行",
+            )
+        title = body.title.strip() if body.title else session.title
+        updated = dataclasses.replace(
+            session,
+            title=title or session.title,
+            status=WritingSessionStatus.WRITING,
+        )
+        repo.update_session(updated)
+        repo.ensure_section_rows(session_id, updated.outline.sections)
+        return _session_to_dto(repo.get(session_id))
+
+    @router.get("/sessions", response_model=List[WritingSessionDTO])
+    def list_sessions(workspace_path: str, limit: int = 50):
+        if not workspace_path.strip():
+            raise HTTPException(status_code=400, detail="workspace_path 必填")
+        repo = writing_repo_factory()
+        sessions = repo.list_sessions_by_workspace(
+            workspace_path.strip(), limit=limit
+        )
+        return [_session_to_dto(session) for session in sessions]
+
+    def _load_session_or_404(repo, session_id):
+        session = repo.get(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="写作会话不存在")
+        return session
+
+    def _plan_and_template_section(session, section_id):
+        if session.outline is None:
+            raise HTTPException(status_code=409, detail="大纲尚未生成")
+        plan = next(
+            (item for item in session.outline.sections if item.id == section_id),
+            None,
+        )
+        if plan is None:
+            raise HTTPException(
+                status_code=404, detail=f"章节不在大纲中: {section_id}"
+            )
+        template_section = None
+        if session.template_id:
+            try:
+                template = get_template(session.template_id)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=409, detail=f"模板缺失: {exc}"
+                ) from exc
+            template_section = template.section_by_id(section_id)
+        return plan, template_section
+
+    def _section_inputs(session):
+        try:
+            return load_writing_inputs(
+                ideation_session_id=session.ideation_session_id or "",
+                passport_dir=session.passport_dir or "",
+                workspace_path=session.workspace_path,
+                repository=ideation_repo_factory(),
+            )
+        except InputError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=str(exc)
+            ) from exc
+
+    def _citation_requirements(template_section):
+        if template_section is None:
+            return True, 1
+        return (
+            template_section.requires_citations,
+            template_section.min_sources,
+        )
+
+    @router.post(
+        "/sessions/{session_id}/sections/{section_id}/generate",
+        response_model=SectionStateDTO,
+    )
+    async def generate_section(session_id: uuid.UUID, section_id: str):
+        repo = writing_repo_factory()
+        session = _load_session_or_404(repo, session_id)
+        if session.status != WritingSessionStatus.WRITING:
+            raise HTTPException(
+                status_code=409,
+                detail=f"分节写作需要 writing 状态，当前为 {session.status.value}",
+            )
+        plan, template_section = _plan_and_template_section(session, section_id)
+        inputs = _section_inputs(session)
+        writer = _require_writer()
+        draft = await writer.generate(
+            inputs.brief,
+            plan,
+            template_section=template_section,
+            papers=inputs.passport.papers,
+            claims=inputs.passport.claims,
+        )
+        state = SectionState(
+            section_id=section_id,
+            position=plan.order,
+            status=SectionStatus.DRAFTED,
+            content=draft.content,
+            word_count=draft.word_count,
+            verification=draft.verification,
+            updated_at=datetime.now(timezone.utc),  # noqa: UP017
+        )
+        repo.upsert_section(session.id, state)
+        repo.update_session(session)
+        return _section_to_dto(state)
+
+    @router.put(
+        "/sessions/{session_id}/sections/{section_id}",
+        response_model=SectionStateDTO,
+    )
+    def save_section(
+        session_id: uuid.UUID, section_id: str, body: SaveSectionRequest
+    ):
+        repo = writing_repo_factory()
+        session = _load_session_or_404(repo, session_id)
+        plan, template_section = _plan_and_template_section(session, section_id)
+        content = body.content.strip()
+        requires, min_sources = _citation_requirements(template_section)
+        verification = verify_section_citations(
+            content,
+            plan.source_keys,
+            requires_citations=requires,
+            min_sources=min_sources,
+        )
+        state = SectionState(
+            section_id=section_id,
+            position=plan.order,
+            status=SectionStatus.DRAFTED,  # 编辑后回到待确认
+            content=content,
+            word_count=count_words(content),
+            verification=verification,
+            updated_at=datetime.now(timezone.utc),  # noqa: UP017
+        )
+        repo.upsert_section(session.id, state)
+        repo.update_session(session)
+        return _section_to_dto(state)
+
+    @router.post(
+        "/sessions/{session_id}/sections/{section_id}/confirm",
+        response_model=SectionStateDTO,
+    )
+    def confirm_section(session_id: uuid.UUID, section_id: str):
+        repo = writing_repo_factory()
+        session = _load_session_or_404(repo, session_id)
+        plan, template_section = _plan_and_template_section(session, section_id)
+        state = repo.get_section(session_id, section_id)
+        if state is None or state.status == SectionStatus.PENDING:
+            raise HTTPException(
+                status_code=409, detail="章节尚未生成，无法确认"
+            )
+        requires, min_sources = _citation_requirements(template_section)
+        verification = verify_section_citations(
+            state.content,
+            plan.source_keys,
+            requires_citations=requires,
+            min_sources=min_sources,
+        )
+        if not verification["ok"]:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "引用核验未通过", "findings": verification},
+            )
+        confirmed = dataclasses.replace(
+            state,
+            status=SectionStatus.REVIEWED,
+            verification=verification,
+            updated_at=datetime.now(timezone.utc),  # noqa: UP017
+        )
+        repo.upsert_section(session.id, confirmed)
+        repo.update_session(session)
+        return _section_to_dto(confirmed)
+
+    @router.post(
+        "/sessions/{session_id}/assemble", response_model=WritingSessionDTO
+    )
+    def assemble_session(session_id: uuid.UUID):
+        repo = writing_repo_factory()
+        session = _load_session_or_404(repo, session_id)
+        try:
+            draft = assemble_draft(session)
+        except AssemblerError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        updated = dataclasses.replace(
+            session,
+            draft=draft,
+            status=WritingSessionStatus.ASSEMBLED,
+        )
+        repo.update_session(updated)
+        return _session_to_dto(repo.get(session_id))
+
+    return router
+
+
+def _template_to_dto(template) -> TemplateDTO:
+    return TemplateDTO(
+        id=template.id,
+        name=template.name,
+        description=template.description,
+        sections=[
+            SectionTemplateDTO(
+                id=section.id,
+                title=section.title,
+                order=section.order,
+                guidance=section.guidance,
+                target_words={
+                    "min": section.target_words_min,
+                    "max": section.target_words_max,
+                },
+                requires_citations=section.requires_citations,
+                min_sources=section.min_sources,
+            )
+            for section in template.sections
+        ],
+    )
+
+
+def _section_to_dto(state) -> SectionStateDTO:
+    return SectionStateDTO(
+        section_id=state.section_id,
+        position=state.position,
+        status=state.status.value,
+        content=state.content,
+        word_count=state.word_count,
+        verification=state.verification,
+        updated_at=state.updated_at.isoformat() if state.updated_at else "",
+    )
+
+
+def _outline_to_dto(outline: Optional[WritingOutline]) -> Optional[WritingOutlineDTO]:
+    if outline is None:
+        return None
+    return WritingOutlineDTO(
+        title=outline.title,
+        sections=[
+            {
+                "id": section.id,
+                "title": section.title,
+                "summary": section.summary,
+                "source_keys": list(section.source_keys),
+                "order": section.order,
+            }
+            for section in outline.sections
+        ],
+        rejected_keys=list(outline.rejected_keys),
+    )
+
+
+def _session_to_dto(session: WritingSession) -> WritingSessionDTO:
+    return WritingSessionDTO(
+        id=str(session.id),
+        workspace_id=session.workspace_id,
+        ideation_session_id=session.ideation_session_id,
+        passport_dir=session.passport_dir,
+        template_id=session.template_id,
+        title=session.title,
+        status=session.status.value,
+        outline=_outline_to_dto(session.outline),
+        sections=[_section_to_dto(state) for state in session.sections],
+        draft=session.draft,
+        created_at=session.created_at.isoformat(),
+        updated_at=session.updated_at.isoformat(),
+    )
