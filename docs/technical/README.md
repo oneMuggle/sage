@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-198；本索引以目录中的实际文件为准。
+> Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-199；本索引以目录中的实际文件为准。
 
 
 ## 章节目录
@@ -140,6 +140,7 @@
 | 196 | [科研流水线阶段产物链与护照贯穿](./196-research-pipeline-artifact-chain.md) | handoff 合同（阶段→产物 kind 白名单）+ `research_pipeline_artifacts` 表与 record/list 端点 + 4 阶段前端产物登记 + SourcePanel 产物链 + 护照显式绑定（写作会话优先绑定、mtime 回退落库） |
 | 197 | [分节写作与引用强制](./197-research-writing-sections.md) | SectionWriter 分节生成（白名单引用 `[cite:key]`）+ 确定性引用核验（unknown/min_sources）+ 全节确认后汇编 draft（幂等迁移 `writing_sessions.draft`）+ 5 个新 REST 端点 + 写作阶段双模式（后端工作台 / 本地回退） |
 | 198 | [诚信门禁结构化：严格 JSON 判定与引用接地](./198-integrity-grounding.md) | 7 模式严格 JSON verdict（删除子串匹配，parse_error→SUSPECTED）+ 确定性引用接地（草稿 `[cite:key]` 对照产物链护照 papers.jsonl，未知引用直接判未通过）+ `ground_with_passport` 开关 + 前端接地展示 |
+| 199 | [上下文管理优化 v6 → P2](./199-context-management-v6-p2.md) | Prepared compaction / Tail demotion / usage 锚定 / Spill 接线 / 确定性压缩底座与三级 fail-open / token 切点锚点 / `ContextBudget` 预算收敛 / stale-read 与去重开关 / 记忆预算接线 / 子代理 handoff / prompt cache 破坏归因 / 压缩 telemetry v34 |
 ---
 
 ## 核心章节（基础架构）
@@ -168,7 +169,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-198                                               |
+| 横切关注点 | 本目录 15-199                                               |
 
 ---
 

@@ -2,6 +2,7 @@
 
 > 2026-11-30 ~ 2026-12-04 · main PR #3405 / #3418 / #3444 / #3454 / #3457 / #3460 / #3474 · win7 PR #3455 / #3458 / #3461 / #3476
 > v6: PR #3467 / #3468 · v7 P0: main PR #3492 · win7 分支 `feat/context-mgmt-v7-p0-win7`
+> v6–P2 的完整归档见 [199 上下文管理优化 v6 → P2](./199-context-management-v6-p2.md)。
 > 参考：[deepseek-harness](https://github.com/deepseek-harness)（Shadow Price Protocol / recallable compaction）、ZCode v3.14.0（microcompact + policy）、pi（增量摘要 / 文件操作追踪）、claw-codes（健康探针 / 扁平化合并防通胀）、opencode（Context Epoch 快照）、hermes-agent（compaction 管线 benchmark）
 
 ## 1. 背景
