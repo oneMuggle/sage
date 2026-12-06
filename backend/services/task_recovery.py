@@ -2,15 +2,16 @@
 
 对标 ZCode ``recoverInterrupted()`` app 单例：
 进程启动时扫描 SQLite 中处于 RUNNING 但实际已无对应 ``asyncio.Task``
-持有的目标，将其回退到 PENDING（释放 claim），避免目标因进程崩溃
-永久卡死在 RUNNING。
+持有的目标，将其回退到 **PAUSED**（释放 claim），避免目标因进程崩溃
+永久卡死在 RUNNING，同时保证重启后**不会自动续跑**（Phase 2：用户需显式
+resume，避免崩溃循环自我放大）。
 
 两种恢复条件：
 1. **lease 过期**：``lease_expires_at < utc_now()`` — 执行进程已死或长时间无心跳
 2. **进程内孤儿**：``claim_running=1`` 但 ``_active_loop_tasks`` 中无对应 task
    — 进程内协程意外取消但未触发 finally 释放
 
-两者都调用 ``GoalRepository.reset_running_to_pending()``。
+两者都调用 ``GoalRepository.reset_running_to_paused()`` 并推一条暂停通知。
 
 定时任务（``scheduled_tasks``）同构处理：它没有 PENDING/RUNNING 状态机，
 只有 SQL 认领租约；进程崩溃时 ``SchedulerService._fire`` 的 finally 不会
@@ -52,13 +53,25 @@ def get_active_goal_ids() -> Set[str]:
     return set(_active_loop_tasks.keys())
 
 
+def _notify_recovered_pause(repo: GoalRepository, goal_id: str) -> None:
+    """恢复后推一条 paused 通知（fail-open）。"""
+    try:
+        from backend.services.notification_outbox import push_goal_notification
+
+        goal = repo.get(goal_id)
+        if goal is not None:
+            push_goal_notification(goal)
+    except Exception:  # noqa: BLE001 — 通知失败不影响恢复
+        logger.debug("goal recovery notification failed", exc_info=True)
+
+
 def recover_interrupted_goals(
     goal_repo: Optional[GoalRepository] = None,
 ) -> int:
     """扫描并恢复卡死的 RUNNING 目标。
 
-    返回本次恢复（回退到 PENDING）的目标数量。
-    应在后端启动时调用一次（main.py startup hook）。
+    Phase 2：回退到 PAUSED（不是 PENDING），重启后需用户显式 resume。
+    返回本次恢复的目标数量。应在后端启动时调用一次（main.py startup hook）。
     """
     repo = goal_repo or GoalRepository()
     recovered = 0
@@ -67,11 +80,12 @@ def recover_interrupted_goals(
     # 1. lease 过期扫描
     expired = repo.find_expired_claims()
     for goal in expired:
-        if repo.reset_running_to_pending(goal.id):
+        if repo.reset_running_to_paused(goal.id):
             logger.warning(
-                "Recovered lease-expired goal %s (lease_expires_at passed)",
+                "Recovered lease-expired goal %s → PAUSED (lease_expires_at passed)",
                 goal.id,
             )
+            _notify_recovered_pause(repo, goal.id)
             recovered += 1
             recovered_ids.add(goal.id)
 
@@ -82,16 +96,17 @@ def recover_interrupted_goals(
     for goal in orphans:
         if goal.id in recovered_ids:
             continue  # 已被上一步处理
-        if repo.reset_running_to_pending(goal.id):
+        if repo.reset_running_to_paused(goal.id):
             logger.warning(
-                "Recovered orphaned goal %s (no active asyncio.Task)",
+                "Recovered orphaned goal %s → PAUSED (no active asyncio.Task)",
                 goal.id,
             )
+            _notify_recovered_pause(repo, goal.id)
             recovered += 1
             recovered_ids.add(goal.id)
 
     if recovered > 0:
-        logger.info("Task recovery: restored %d goal(s) to PENDING", recovered)
+        logger.info("Task recovery: restored %d goal(s) to PAUSED", recovered)
     return recovered
 
 

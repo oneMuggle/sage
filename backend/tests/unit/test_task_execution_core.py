@@ -227,14 +227,15 @@ class TestTerminalIrreversibleWrite:
 
 class TestTaskRecovery:
     def test_orphan_running_goal_is_reset(self, repo):
-        """进程内无对应 task 的 RUNNING 目标 → 回退 PENDING。"""
+        """进程内无对应 task 的 RUNNING 目标 → 回退 PAUSED（重启不自动续跑）。"""
         repo.create(_make_goal())
         repo.claim_and_start("goal_test_1")
 
         recovered = task_recovery.recover_interrupted_goals(repo)
         assert recovered == 1
         goal = repo.get("goal_test_1")
-        assert goal.status == GoalStatus.PENDING
+        assert goal.status == GoalStatus.PAUSED
+        assert "进程中断" in (goal.last_error or "")
         assert repo.try_claim("goal_test_1") is not None, "claim 应已释放"
 
     def test_active_goal_is_not_reset(self, repo):
@@ -248,7 +249,7 @@ class TestTaskRecovery:
         assert repo.get("goal_test_1").status == GoalStatus.RUNNING
 
     def test_expired_lease_is_reset(self, repo, conn):
-        """lease 已过期（执行进程心跳丢失）→ 回退 PENDING。"""
+        """lease 已过期（执行进程心跳丢失）→ 回退 PAUSED。"""
         repo.create(_make_goal())
         repo.claim_and_start("goal_test_1")
         conn.execute(
@@ -259,7 +260,7 @@ class TestTaskRecovery:
 
         recovered = task_recovery.recover_interrupted_goals(repo)
         assert recovered == 1
-        assert repo.get("goal_test_1").status == GoalStatus.PENDING
+        assert repo.get("goal_test_1").status == GoalStatus.PAUSED
 
     def test_pending_goal_is_untouched(self, repo):
         """PENDING 目标不参与恢复。"""
