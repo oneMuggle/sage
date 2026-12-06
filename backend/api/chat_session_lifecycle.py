@@ -486,6 +486,7 @@ async def _maybe_auto_compact_session(
     layers = ("prepared_splice",) if spliced is not None else ("llm_compact",)
     used_llm = spliced is not None
     compact_mode = "prepared" if spliced is not None else "llm"
+    _started = time.monotonic()
     try:
         if spliced is not None:
             new_messages, removed_count = spliced
@@ -501,7 +502,7 @@ async def _maybe_auto_compact_session(
         after = await to_thread(
             lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
         )
-    except Exception:
+    except Exception as exc:
         safe_record_compaction_event(
             CompactionEvent(
                 kind=kind,
@@ -512,6 +513,8 @@ async def _maybe_auto_compact_session(
                 layers_applied=(),
                 timestamp=time.time(),
                 session_id=session_id,
+                duration_ms=int((time.monotonic() - _started) * 1000),
+                failure_class=type(exc).__name__,
             )
         )
         raise
@@ -535,6 +538,7 @@ async def _maybe_auto_compact_session(
             layers_applied=layers,
             timestamp=time.time(),
             session_id=session_id,
+            duration_ms=int((time.monotonic() - _started) * 1000),
         )
     )
     # M3: 记录压缩节奏，识别 rapid refill（压完又被快速填满）。

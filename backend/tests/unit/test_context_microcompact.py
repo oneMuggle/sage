@@ -350,3 +350,56 @@ def test_stale_read_protects_media_and_errors():
 
     micro_compact(msgs)
     assert msgs[2]["content"] is media  # 媒体块原样保留
+
+
+# ---- P2: 重复工具结果去重（显式开关，默认关闭） -----------------------------
+
+
+def _duplicate_case():
+    return [
+        {"role": "user", "content": "查两次"},
+        _assistant_call("r1", "read_file", '{"path": "a.py"}'),
+        _tool_result("r1", "同内容" + "x" * 400),
+        _assistant_call("r2", "read_file", '{"path": "a.py"}'),
+        _tool_result("r2", "同内容" + "x" * 400),
+    ]
+
+
+def test_duplicate_dedupe_off_by_default(monkeypatch):
+    monkeypatch.delenv("SAGE_MICROCOMPACT_DEDUPE", raising=False)
+    msgs = _duplicate_case()
+    micro_compact(msgs)
+    assert "同内容" in msgs[2]["content"]  # 默认不折叠（最近组保护）
+
+
+def test_duplicate_dedupe_enabled_folds_oldest(monkeypatch):
+    monkeypatch.delenv("SAGE_MICROCOMPACT_DEDUPE", raising=False)
+    from backend.core.legacy.context_microcompact import DEDUPED_SENTINEL
+
+    msgs = _duplicate_case()
+    micro_compact(msgs, dedupe_duplicates=True)
+    assert msgs[2]["content"] == DEDUPED_SENTINEL
+    assert "同内容" in msgs[4]["content"]
+
+
+def test_duplicate_dedupe_env_enables(monkeypatch):
+    monkeypatch.setenv("SAGE_MICROCOMPACT_DEDUPE", "1")
+    from backend.core.legacy.context_microcompact import DEDUPED_SENTINEL
+
+    msgs = _duplicate_case()
+    micro_compact(msgs)
+    assert msgs[2]["content"] == DEDUPED_SENTINEL
+
+
+def test_duplicate_dedupe_protects_media_and_errors():
+    media = [{"type": "image", "source": {"data": "..."}}]
+    msgs: List[Dict[str, Any]] = [
+        {"role": "user", "content": "媒体"},
+        _assistant_call("r1", "read_file", '{"path": "a.png"}'),
+        {"role": "tool", "tool_call_id": "r1", "content": media},
+        _assistant_call("r2", "read_file", '{"path": "a.png"}'),
+        {"role": "tool", "tool_call_id": "r2", "content": media},
+    ]
+    micro_compact(msgs, dedupe_duplicates=True)
+    assert msgs[2]["content"] is media
+    assert msgs[4]["content"] is media
