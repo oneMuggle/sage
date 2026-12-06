@@ -41,6 +41,7 @@ describe('notificationPrefs', () => {
     writeNotificationPrefs(path, {
       enabled: false,
       backgroundTasks: true,
+      offPeakTasks: false,
       webhookUrl: 'https://hook.example/x',
       slackWebhookUrl: 'https://hooks.slack.com/y',
       webhookSecret: 'top-secret',
@@ -48,6 +49,7 @@ describe('notificationPrefs', () => {
     expect(readNotificationPrefs(path)).toEqual({
       enabled: false,
       backgroundTasks: true,
+      offPeakTasks: false,
       webhookUrl: 'https://hook.example/x',
       slackWebhookUrl: 'https://hooks.slack.com/y',
       webhookSecret: 'top-secret',
@@ -60,6 +62,7 @@ describe('notificationPrefs', () => {
     expect(readNotificationPrefs(path)).toEqual({
       enabled: false,
       backgroundTasks: true,
+      offPeakTasks: true,
       webhookUrl: '',
       slackWebhookUrl: '',
       webhookSecret: '',
