@@ -262,11 +262,16 @@ def get_off_peak_service() -> OffPeakService:
 
 def init_off_peak_service(
     chat_executor: Optional[ChatExecutor] = None,
+    recover: bool = True,
 ) -> OffPeakService:
-    """初始化全局 OffPeakService（在 lifespan 中调用）。"""
+    """初始化全局 OffPeakService（在 lifespan 中调用）。
+
+    Phase 3：``recover=False`` 供 follower 实例使用——"进程崩溃"类恢复
+    假设没有其他活实例，重叠窗口内会把 leader 的在飞任务误回收。
+    """
     global _off_peak_service
     _off_peak_service = OffPeakService(chat_executor=chat_executor)
-    recovered = _off_peak_service.recover_interrupted()
+    recovered = _off_peak_service.recover_interrupted() if recover else []
     if recovered:
         logger.info("Recovered %d interrupted off-peak tasks", len(recovered))
     return _off_peak_service
