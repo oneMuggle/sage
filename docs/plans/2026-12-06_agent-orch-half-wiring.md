@@ -107,7 +107,12 @@
 - [x] M2 waiting_input 生产端 + 恢复事件 + 测试
 - [x] M3 投影统一 + diff 面板 + i18n + 测试
 - [x] M4 本地验证：后端定向 pytest、前端定向 vitest、`tsc`/lint、架构棘轮
-- [ ] M5 提交 + push + PR + CI 绿 + code review
+- [x] M5 提交 + push + PR + CI 绿 + code review
+
+**M5 结果**：PR #3553（`feat/agent-orch-half-wiring`）；CI 全绿
+（All Checks pass：Backend 13m51s / Frontend 22m52s / Electron build ×2 /
+smoke ×3 / 架构门禁 / 依赖审计），等待用户合并。合并后执行 win7 同步
+（`feat/agent-orch-half-wiring-win7`，基于 `origin/release/win7`，py38 验证）。
 
 **M4 验证记录**：后端 60 + 261 passed（心跳/子代理事件/快照/编排目录/chat_dispatcher）；
 前端 98 passed（orchestration 全目录）；`tsc --noEmit` 通过；ruff 0 违规；
