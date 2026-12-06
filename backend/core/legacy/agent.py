@@ -2187,6 +2187,10 @@ class SageAgent:
         # 单条合并遥测事件：包含机械层 + final admission 的最终结果。
         pipeline.record_report(report)
 
+        if report.layers_applied:
+            # P1-12: 压缩可能已丢弃原文，read_file 去重状态必须重新累积。
+            self._reset_read_dedup()
+
         if after > gate_budget:
             return failures + 1
         # M3: 记录本轮压缩节奏，识别 rapid refill（压完又被快速填满）。
@@ -2209,6 +2213,17 @@ class SageAgent:
                 100.0 * after / before,
             )
         return 0
+
+    def _reset_read_dedup(self) -> None:
+        """P1-12: 重置 read_file 的去重状态（新 run / 上下文压缩后调用）。"""
+        try:
+            registry = getattr(self, "tool_registry", None)
+            tool = registry.get("read_file") if registry is not None else None
+            reset = getattr(tool, "reset_read_dedup", None)
+            if callable(reset):
+                reset()
+        except Exception as exc:  # noqa: BLE001 — 去重重置失败不得影响 run
+            logger.debug("read_file 去重重置失败(忽略): %s", exc)
 
     @staticmethod
     def _should_stream(llm_client: Optional[LLMClient]) -> bool:
@@ -2271,6 +2286,9 @@ class SageAgent:
         self._consecutive_unanswered = 0
         # M3: 每-run 重置压缩守卫（跨 run 不累积）
         self._compact_guard.reset()
+        # P1-12: 每个 run 起点清空 read_file 去重状态 —— 跨 run 的历史可能
+        # 已被会话级压缩改写，旧 stub 会指向不存在于上下文中的原文。
+        self._reset_read_dedup()
         # L12-lite: 本轮 run 的中断事件 (fresh, 绑定当前事件循环)
         self._interrupt_event = asyncio.Event()
         # RT5: run 活跃窗口 —— steering 注入仅在窗口内被接受。
@@ -2958,6 +2976,9 @@ class SageAgent:
                                 _before, _after = first_aid_compact(
                                     messages, keep_recent=_keep_recent
                                 )
+                                # P1-12: 急救截断丢弃了工具结果原文，read_file
+                                # 去重状态必须重置，避免后续 stub 指向已截断内容。
+                                self._reset_read_dedup()
                                 logger.warning(
                                     "run_loop 上下文溢出，第 %d 次急救压缩后重试："
                                     "估算 token %d → %d (iteration %s)",
@@ -2974,6 +2995,8 @@ class SageAgent:
                             ):
                                 _overflow_recovery_attempts += 1
                                 _ov_report = self._overflow_recover(messages)
+                                # P1-12: shadow/激进剪枝丢弃了原文，重置去重状态。
+                                self._reset_read_dedup()
                                 logger.warning(
                                     "run_loop 上下文溢出，溢出恢复后重试："
                                     "shadow %d 条消息，估算 token → %d，"
