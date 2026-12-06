@@ -19,6 +19,7 @@ from typing import List, Optional, Sequence, Tuple
 from backend.research_pipeline.pipeline_state_machine import MAX_REVISION_ROUNDS
 
 from .models import (
+    CoachError,
     CoachStatus,
     CoachTurn,
     LLMCallable,
@@ -27,12 +28,9 @@ from .models import (
     TurnRole,
     make_session_id,
 )
+from .patches import deterministic_delta
 
 logger = logging.getLogger(__name__)
-
-
-class CoachError(Exception):  # noqa: N818
-    """修订教练操作失败时抛出。"""
 
 
 COACH_SYSTEM_PROMPT = (
@@ -241,18 +239,31 @@ async def complete_round(
     if open_round is None:
         raise CoachError("当前没有进行中的修订轮次")
 
-    titles: Tuple[str, ...] = tuple(addressed_titles or ())
+    title_list: List[str] = list(addressed_titles or ())
     round_turns = _turns_of_round(session, open_round)
+    round_patches = [
+        p for p in session.patches if p.round_number == open_round.round_number
+    ]
+    applied_patches = [p for p in round_patches if p.is_applied]
 
-    delta = await _ask(
-        DELTA_PROMPT.format(
-            roadmap=_format_roadmap(session.roadmap),
-            conversation=_format_conversation(round_turns),
-        ),
-        llm_call,
-    )
-    if not delta:
-        delta = DEFAULT_DELTA if not titles else "；".join(titles)
+    if applied_patches:
+        # 有真实改动 → 确定性 delta（不调 LLM，不依赖聊天复述），
+        # addressed_titles 由已应用补丁的路线图项推导。
+        delta = deterministic_delta(round_patches)
+        for patch in applied_patches:
+            if patch.roadmap_item and patch.roadmap_item not in title_list:
+                title_list.append(patch.roadmap_item)
+    else:
+        delta = await _ask(
+            DELTA_PROMPT.format(
+                roadmap=_format_roadmap(session.roadmap),
+                conversation=_format_conversation(round_turns),
+            ),
+            llm_call,
+        )
+        if not delta:
+            delta = DEFAULT_DELTA if not title_list else "；".join(title_list)
+    titles: Tuple[str, ...] = tuple(title_list)
 
     now = _now()
     closed_round = replace(

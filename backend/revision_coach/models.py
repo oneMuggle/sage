@@ -32,6 +32,14 @@ class TurnRole(str, Enum):
     USER = "user"
 
 
+class CoachError(Exception):  # noqa: N818
+    """修订教练操作失败时抛出。
+
+    定义在 models 层以便 ``coach`` 与 ``patches`` 共用，避免循环导入；
+    ``coach.CoachError`` 仍可通过 re-import 访问。
+    """
+
+
 @dataclass(frozen=True)
 class CoachTurn:
     """一轮对话。"""
@@ -78,6 +86,41 @@ class RevisionRound:
 
 
 @dataclass(frozen=True)
+class RevisionPatch:
+    """一条作者提出的修订补丁（P1-3）。
+
+    ``old_text`` 为稿件中的原文片段（应用时须唯一命中），``new_text`` 为
+    替换后的文本。补丁只由作者提出（苏格拉底契约：教练不代写）。
+    """
+
+    id: str
+    round_number: int
+    roadmap_item: str = ""
+    old_text: str = ""
+    new_text: str = ""
+    rationale: str = ""
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
+    applied_at: Optional[datetime] = None
+
+    @property
+    def is_applied(self) -> bool:
+        return self.applied_at is not None
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "round_number": self.round_number,
+            "roadmap_item": self.roadmap_item,
+            "old_text": self.old_text,
+            "new_text": self.new_text,
+            "rationale": self.rationale,
+            "applied": self.is_applied,
+            "created_at": self.created_at.isoformat(),
+            "applied_at": self.applied_at.isoformat() if self.applied_at else None,
+        }
+
+
+@dataclass(frozen=True)
 class RevisionSession:
     """一次修订会话的完整状态。"""
 
@@ -89,6 +132,7 @@ class RevisionSession:
     roadmap: Tuple[str, ...] = ()
     turns: Tuple[CoachTurn, ...] = ()
     rounds: Tuple[RevisionRound, ...] = ()
+    patches: Tuple[RevisionPatch, ...] = ()
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
 
@@ -114,6 +158,7 @@ class RevisionSession:
             "roadmap": list(self.roadmap),
             "turns": [t.to_dict() for t in self.turns],
             "rounds": [r.to_dict() for r in self.rounds],
+            "patches": [p.to_dict() for p in self.patches],
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }
@@ -124,12 +169,20 @@ def make_session_id() -> str:
     return str(uuid.uuid4())
 
 
+def make_patch_id() -> str:
+    """生成补丁 ID。"""
+    return uuid.uuid4().hex
+
+
 __all__ = [
     "LLMCallable",
+    "CoachError",
     "CoachStatus",
     "CoachTurn",
+    "RevisionPatch",
     "RevisionRound",
     "RevisionSession",
     "TurnRole",
+    "make_patch_id",
     "make_session_id",
 ]
