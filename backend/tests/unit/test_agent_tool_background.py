@@ -194,3 +194,37 @@ async def test_foreground_mode_unchanged():
         assert main.notes == []
     finally:
         reset_tool_context(token)
+
+
+@pytest.mark.asyncio()
+async def test_session_progress_watchdog_bumps_only_on_token_growth(monkeypatch):
+    """Phase 2 批次 2c：token 增长才刷新作业进度（无增长不续命）。"""
+    from backend.services import usage_tracker as usage_tracker_mod
+
+    calls: List[str] = []
+
+    class _FakeRegistry:
+        def record_progress(self, job_id: str) -> bool:
+            calls.append(job_id)
+            return True
+
+    class _FakeTracker:
+        def __init__(self) -> None:
+            self._values = iter([100, 100, 150])
+
+        def session_usage_since(self, session_id: str, since_ms: int) -> int:
+            return next(self._values, 150)
+
+    monkeypatch.setattr(agent_background, "PROGRESS_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(agent_background, "get_job_registry", lambda: _FakeRegistry())
+    monkeypatch.setattr(usage_tracker_mod, "UsageTracker", _FakeTracker)
+
+    task = asyncio.create_task(
+        agent_background._watch_session_progress("job-x", "sess-1")
+    )
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert calls == ["job-x"]
