@@ -1064,6 +1064,7 @@ async def test_overflow_first_aid_compacts_and_retries(monkeypatch):
     """
     monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
     agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(
         side_effect=[_overflow_error(), _make_response(content="完成")]
@@ -1078,6 +1079,8 @@ async def test_overflow_first_aid_compacts_and_retries(monkeypatch):
 
     assert AgentState.DONE in [e.state for e in events]
     assert agent.llm_client.chat.await_count == 2
+    # P1-12: run 起点 + 急救压缩后都要重置（stub 不得指向被截断的旧结果）
+    assert agent._reset_read_dedup.call_count >= 2
     # 结构不变式：原有 N 条的结构不动（DONE 后 run_loop 会追加 1 条 assistant）
     assert [m["role"] for m in messages[: len(roles_before)]] == roles_before
     assert len(messages) == len(roles_before) + 1
@@ -1092,6 +1095,7 @@ async def test_overflow_persists_after_max_first_aid_attempts(monkeypatch):
     """始终溢出 → 两次急救压缩耗尽后按原错误面抛出（不无限重试）。"""
     monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
     agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(side_effect=_overflow_error())
 
@@ -1105,6 +1109,8 @@ async def test_overflow_persists_after_max_first_aid_attempts(monkeypatch):
     assert exc_info.value.type == LLMErrorType.CONTEXT_OVERFLOW
     # 初始 1 次 + 2 次急救重试 + 1 次溢出恢复 = 4 次调用
     assert agent.llm_client.chat.await_count == 4
+    # P1-12: run 起点 + 2 次急救 + 1 次溢出恢复，每处改写历史后都重置去重。
+    assert agent._reset_read_dedup.call_count >= 3
 
 
 @pytest.mark.asyncio()
@@ -1448,4 +1454,41 @@ def test_final_admission_preserves_system_and_tool_pairing(monkeypatch):
             pending = {call["id"] for call in msg["tool_calls"]}
         elif msg.get("role") == "tool":
             assert msg.get("tool_call_id") in pending
+
+
+# ── P1-12 read_file 去重重置 ─────────────────────────────
+
+
+def test_compaction_resets_read_dedup(monkeypatch):
+    """P1-12: 压缩生效后必须清空 read_file 去重状态。"""
+    agent = _budget_agent(monkeypatch)
+    tool = MagicMock()
+    agent.tool_registry = MagicMock()
+    agent.tool_registry.get = MagicMock(return_value=tool)
+    messages = _small_messages(280)
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    tool.reset_read_dedup.assert_called_once()
+
+
+def test_reset_read_dedup_noop_without_registry():
+    """P1-12: 无注册表/无 read_file 工具时重置操作不抛错。"""
+    agent = SageAgent()
+    agent.tool_registry = None
+    agent._reset_read_dedup()
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_resets_read_dedup_at_start(monkeypatch):
+    """P1-12: 每个 run 起点都清空去重状态；未压缩时不额外重置。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
+    agent.get_available_tools = MagicMock(return_value=[])
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = AsyncMock(return_value=_make_response(content="ok"))
+
+    async for _ in agent.run_loop([{"role": "user", "content": "hi"}]):
+        pass
+
+    agent._reset_read_dedup.assert_called_once()
 
