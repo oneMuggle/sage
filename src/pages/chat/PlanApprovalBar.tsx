@@ -346,6 +346,7 @@ export function PlanApprovalBar({
             locked={Boolean(taskBoard.confirmedAt ?? taskBoard.dispatchedAt)}
             needConfirm={true}
             reasoning={taskBoard.reasoning}
+            planRevision={taskBoard.planRevision}
             onRevise={(instruction, currentItems) => handleRevise(instruction, currentItems)}
             revising={revising}
             onCancel={() => void onCancelRun(taskBoard.runId)}
