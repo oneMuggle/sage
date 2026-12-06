@@ -354,6 +354,64 @@ class GoalRepository:
         conn.commit()
         return cursor.rowcount > 0
 
+    def reset_running_to_paused(
+        self,
+        goal_id: str,
+        error: str = "进程中断，目标已暂停；请检查后手动恢复",
+    ) -> bool:
+        """崩溃恢复：将 RUNNING 目标回退到 PAUSED（释放 claim）。
+
+        Phase 2：重启后**不自动 arm**——恢复出的目标等待用户显式 resume，
+        避免崩溃循环（自动续跑 → 再次崩溃）自我放大。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = 'paused',
+                claim_running = 0,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                last_error = ?
+            WHERE id = ? AND status = 'running'
+            """,
+            (error, goal_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def mark_blocked(
+        self,
+        goal_id: str,
+        code: str,
+        detail: str,
+    ) -> bool:
+        """把非终态目标标记为 BLOCKED（自动熔断路径，同步接口）。
+
+        与 ``GoalService.block_execution`` 的语义一致，但供同步上下文
+        （续跑驱动）调用。终态目标不会被覆盖。
+        """
+        conn = self.db.get_connection()
+        block_reason = json.dumps(
+            {"code": code, "detail": detail}, ensure_ascii=False
+        )
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = 'blocked',
+                claim_running = 0,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                block_reason = ?,
+                last_error = ?
+            WHERE id = ?
+              AND status NOT IN ('completed', 'failed', 'cancelled')
+            """,
+            (block_reason, detail, goal_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
     def reset_running_to_pending(self, goal_id: str) -> bool:
         """崩溃恢复：将 RUNNING 目标回退到 PENDING（释放 claim）。"""
         conn = self.db.get_connection()

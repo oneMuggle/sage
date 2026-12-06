@@ -166,7 +166,7 @@ class GoalContinuationDriver:
                     self.disarm(session_id)
                     return
                 if outcome == "blocked":
-                    if self._record_blocked_round(session_id):
+                    if self._record_blocked_round(session_id, target.goal_id):
                         return
                 elif outcome in _STOP_OUTCOMES:
                     if outcome == "paused":
@@ -183,9 +183,13 @@ class GoalContinuationDriver:
         except Exception as e:  # noqa: BLE001 — fire-and-forget 绝不能冒泡
             logger.error("continuation driver crashed for session %s: %s", session_id, e)
 
-    def _record_blocked_round(self, session_id: str) -> bool:
+    def _record_blocked_round(
+        self, session_id: str, goal_id: Optional[str] = None
+    ) -> bool:
         """累计一次"本轮无推进"；达到阈值就落 blocked 相位并停手。
 
+        Phase 2：达到阈值时同步把 goal 置为 BLOCKED（``GoalRepository.mark_blocked``）
+        并推一条通知；``goal_id`` 缺省（旧测试）时只更新会话相位。
         返回 True 表示已达阈值、驱动应当结束本会话的连跑。
         """
         current = self._target_repo.get(session_id)
@@ -201,11 +205,36 @@ class GoalContinuationDriver:
 
         self._target_repo.set_phase(session_id, PHASE_BLOCKED)
         self.disarm(session_id)
+        if goal_id:
+            self._mark_goal_blocked(goal_id, consecutive)
         logger.info(
             "continuation blocked after %d consecutive no-progress rounds (session=%s)",
             consecutive, session_id,
         )
         return True
+
+    @staticmethod
+    def _mark_goal_blocked(goal_id: str, consecutive: int) -> None:
+        """把目标标记 BLOCKED 并推通知（fail-open：同步上下文）。"""
+        from backend.data.goal_repository import GoalRepository
+
+        try:
+            repo = GoalRepository()
+            detail = (
+                f"连续 {consecutive} 轮无推进（续跑驱动熔断），已自动阻塞"
+            )
+            if repo.mark_blocked(goal_id, "no-progress", detail):
+                from backend.services.notification_outbox import (
+                    push_goal_notification,
+                )
+
+                goal = repo.get(goal_id)
+                if goal is not None:
+                    push_goal_notification(goal)
+        except Exception:  # noqa: BLE001 — 熔断标记失败不得拖垮驱动
+            logger.debug(
+                "goal %s: mark_blocked failed", goal_id, exc_info=True
+            )
 
     #: 目标处于这些状态时不再自动续轮。
     _NON_EXECUTABLE_STATUSES = frozenset(

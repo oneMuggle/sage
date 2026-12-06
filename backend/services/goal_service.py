@@ -55,6 +55,12 @@ def _round_made_no_progress(
 #: 单轮超过 lease 会被 task_recovery 误判为僵尸进程而回收。
 LOOP_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
+#: Phase 2：连续 N 轮"无成功子任务且完成度未提升"→ 自动 BLOCKED（熔断）。
+NO_PROGRESS_BLOCK_THRESHOLD = 3
+
+#: Phase 2：每 N 轮注入一次终态审计提示（禁止把轮次/心跳当进展）。
+AUDIT_EVERY_ROUNDS = 5
+
 
 class GoalService:
     """目标生命周期管理器"""
@@ -212,7 +218,11 @@ class GoalService:
         if not goal:
             raise ValueError(f"Goal not found: {goal_id}")
 
-        if goal.status not in (GoalStatus.PENDING, GoalStatus.RUNNING):
+        if goal.status not in (
+            GoalStatus.PENDING,
+            GoalStatus.RUNNING,
+            GoalStatus.PAUSED,
+        ):
             raise ValueError(
                 f"Cannot block goal in status {goal.status.value}"
             )
@@ -222,6 +232,7 @@ class GoalService:
         self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
         self._cancel_loop_task(goal_id)
+        push_goal_notification(goal)
 
         logger.info(
             "Blocked goal %s: [%s] %s", goal_id, reason.code, reason.detail
@@ -297,6 +308,8 @@ class GoalService:
         heartbeat_task = asyncio.create_task(self._heartbeat_loop(goal_id))
         claim_held = True
         exited_due_to_budget = False
+        # Phase 2：进程内无进展熔断计数（重启由 recovery→PAUSED 消除自动续跑）。
+        no_progress_streak = 0
 
         try:
             while True:
@@ -374,6 +387,7 @@ class GoalService:
                 goal.total_tokens_used += round_result.tokens_used
 
                 # 4. 检查点验证
+                previous_percentage = goal.completion_percentage
                 checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
                 goal.completion_percentage = checkpoint_report.progress_percentage
 
@@ -397,6 +411,32 @@ class GoalService:
                     claim_held = False
                     break
 
+                # 5.1 Phase 2：无进展熔断（连续 N 轮零成功且完成度未涨）
+                no_progress_streak = self._next_no_progress_streak(
+                    no_progress_streak,
+                    round_result,
+                    previous_percentage,
+                    goal.completion_percentage,
+                )
+                if no_progress_streak >= NO_PROGRESS_BLOCK_THRESHOLD:
+                    detail = (
+                        f"连续 {no_progress_streak} 轮无推进"
+                        "（无成功子任务且完成度未提升），已自动阻塞"
+                    )
+                    goal.status = GoalStatus.BLOCKED
+                    goal.block_reason = BlockReason(
+                        code="no-progress", detail=detail
+                    ).to_dict()
+                    goal.last_error = detail
+                    self.goal_repo.release_claim(goal_id)
+                    self.goal_repo.update(goal)
+                    claim_held = False
+                    push_goal_notification(goal)
+                    logger.warning(
+                        "Goal %s auto-blocked: %s", goal_id, detail
+                    )
+                    break
+
                 # 6. 保存进度
                 self.goal_repo.update(goal)
 
@@ -414,6 +454,7 @@ class GoalService:
                     )
                     self.goal_repo.release_claim(goal_id)
                     self.goal_repo.update(current)
+                    push_goal_notification(current)
                     claim_held = False
 
         except asyncio.CancelledError:
@@ -506,6 +547,33 @@ class GoalService:
 
         return True
 
+    @staticmethod
+    def _next_no_progress_streak(
+        streak: int,
+        round_result: ExecutionRound,
+        previous_percentage: float,
+        current_percentage: float,
+    ) -> int:
+        """更新"连续无推进"计数：有成功子任务或完成度上涨即清零。"""
+        made_progress = (
+            round_result.tasks_succeeded > 0
+            or current_percentage > previous_percentage
+        )
+        return 0 if made_progress else streak + 1
+
+    @staticmethod
+    def _round_request_text(goal: Goal, round_number: int) -> tuple:
+        """本轮送给 Planner 的目标文本 + 是否审计轮（Phase 2）。"""
+        audit_required = round_number % AUDIT_EVERY_ROUNDS == 0
+        if not audit_required:
+            return goal.description, False
+        return (
+            goal.description
+            + "\n\n[终态审计] 本轮为周期审计轮：请对照目标与检查点证据"
+            "核验是否真正达成；不要把轮次推进、心跳或工具调用次数当作进展。",
+            True,
+        )
+
     async def execute_round(self, goal_id: str) -> ExecutionRound:
         """
         执行一轮迭代
@@ -560,15 +628,19 @@ class GoalService:
             )
 
             # 构建上下文（包含前一轮的反馈信息）
+            request_text, audit_required = self._round_request_text(
+                goal, round_number
+            )
             context = {
                 "source": "autonomous_goal",
                 "goal_id": goal.id,
                 "round_number": round_number,
                 "previous_rounds": len(goal.rounds),
                 "completion_percentage": goal.completion_percentage,
+                "audit_required": audit_required,
             }
 
-            plan = await planner.decompose_request(goal.description, context=context)
+            plan = await planner.decompose_request(request_text, context=context)
 
             logger.info(
                 f"Goal {goal_id} round {round_number}: "
@@ -754,6 +826,7 @@ class GoalService:
             goal.status = GoalStatus.PAUSED
             goal.last_error = "达到执行预算上限，续跑已暂停"
             self.goal_repo.update(goal)
+            push_goal_notification(goal)
             return "paused"
 
         # goal 级单飞认领：与手动 _execute_loop 互斥
