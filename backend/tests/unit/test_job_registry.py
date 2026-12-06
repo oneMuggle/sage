@@ -18,6 +18,9 @@ import pytest
 
 from backend.domain.job import JobKind, JobSnapshot, JobSpec, JobStatus
 from backend.services.job_registry import (
+    MAX_OUTPUT_LINE_CHARS,
+    OUTPUT_RING_LINES,
+    STALL_AFTER_SECONDS,
     JobRegistry,
     get_job_registry,
     reset_job_registry,
@@ -78,11 +81,15 @@ class TestRegistration:
             "started_at",
             "elapsed_ms",
             "result_summary",
+            "progress_age_s",
+            "stalled",
         }
         assert data["kind"] == "agent"
         assert data["status"] == "running"
         assert isinstance(data["elapsed_ms"], int)
         assert data["result_summary"] is None
+        assert data["stalled"] is False
+        assert isinstance(data["progress_age_s"], float)
         # started_at 为 ISO-8601 字符串
         assert "T" in data["started_at"]
 
@@ -313,3 +320,86 @@ class TestSnapshotType:
         assert JobStatus.KILLED.is_terminal
         assert JobStatus.RUNNING.is_terminal is False
         assert JobStatus.PENDING.is_terminal is False
+
+
+class TestOutputRingAndStall:
+    """Phase 2 批次 2c：输出环与进度式卡死检测。"""
+
+    def test_record_output_keeps_latest_lines_only(self):
+        registry = JobRegistry()
+        job_id = registry.register(_spec())
+
+        registry.record_output(job_id, "\n".join(f"line-{i}" for i in range(60)))
+
+        tail = registry.output_tail(job_id)
+        assert len(tail) == OUTPUT_RING_LINES
+        assert tail[0] == "line-10"
+        assert tail[-1] == "line-59"
+
+    def test_output_lines_are_truncated(self):
+        registry = JobRegistry()
+        job_id = registry.register(_spec())
+
+        registry.record_output(job_id, "x" * 900)
+
+        assert len(registry.output_tail(job_id)[0]) == MAX_OUTPUT_LINE_CHARS
+
+    def test_unknown_job_returns_false_and_empty(self):
+        registry = JobRegistry()
+
+        assert registry.record_output("job-nope", "x") is False
+        assert registry.record_progress("job-nope") is False
+        assert registry.output_tail("job-nope") == []
+
+    def test_record_output_refreshes_progress(self):
+        registry = JobRegistry()
+        job_id = registry.register(_spec())
+        registry._jobs[job_id]["last_progress_at"] -= STALL_AFTER_SECONDS + 1
+        assert registry.get(job_id).stalled is True
+
+        registry.record_output(job_id, "still working")
+
+        snapshot = registry.get(job_id)
+        assert snapshot.stalled is False
+        assert snapshot.progress_age_s is not None
+        assert snapshot.progress_age_s < STALL_AFTER_SECONDS
+
+    def test_snapshot_flags_stalled_after_threshold(self):
+        registry = JobRegistry()
+        job_id = registry.register(_spec())
+        registry._jobs[job_id]["last_progress_at"] -= STALL_AFTER_SECONDS + 5
+
+        snapshot = registry.get(job_id)
+
+        assert snapshot.stalled is True
+        assert snapshot.progress_age_s is not None
+        assert snapshot.progress_age_s >= STALL_AFTER_SECONDS
+
+    def test_terminal_job_is_never_stalled(self):
+        registry = JobRegistry()
+        job_id = registry.register(_spec())
+        registry._jobs[job_id]["last_progress_at"] -= STALL_AFTER_SECONDS + 5
+
+        registry.complete(job_id)
+
+        assert registry.get(job_id).stalled is False
+
+    def test_list_stalled_filters_running_jobs(self):
+        registry = JobRegistry()
+        registry.register(_spec(owner="sess-a", label="healthy"))
+        stuck_id = registry.register(_spec(owner="sess-b", label="stuck"))
+        registry._jobs[stuck_id]["last_progress_at"] -= STALL_AFTER_SECONDS + 1
+
+        stalled = registry.list_stalled()
+
+        assert [snapshot.job_id for snapshot in stalled] == [stuck_id]
+        assert registry.list_stalled("sess-a") == []
+
+    def test_snapshot_to_dict_includes_progress_fields(self):
+        registry = JobRegistry()
+        job_id = registry.register(_spec())
+
+        payload = registry.get(job_id).to_dict()
+
+        assert payload["stalled"] is False
+        assert "progress_age_s" in payload
