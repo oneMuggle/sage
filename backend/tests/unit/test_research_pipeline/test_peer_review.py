@@ -225,3 +225,190 @@ async def test_report_aggregates_findings():
 @pytest.mark.parametrize("severity", list(Severity))
 def test_severity_ordering_covers_all(severity):
     assert severity in SEVERITY_ORDER
+
+
+# ── P1-2：并行互盲 + 证据绑定 ──────────────────────────────────────────────
+
+import asyncio  # noqa: E402
+
+from backend.peer_review.reviewers import bind_findings  # noqa: E402
+from backend.peer_review.synthesizer import effective_severity  # noqa: E402
+
+EVIDENCE_PAPER = "实验设置：我们在三个数据集上对比基线方法。结果见表2，准确率提升3.1%。"
+
+
+def _evidence_finding(
+    severity=Severity.MAJOR,
+    role=ReviewerRole.METHODOLOGY,
+    evidence="",
+    detail="d",
+    evidence_ok=True,
+):
+    return Finding(
+        role=role,
+        severity=severity,
+        title="t",
+        detail=detail,
+        evidence=evidence,
+        evidence_ok=evidence_ok,
+    )
+
+
+def test_parse_findings_captures_evidence_field():
+    findings = parse_findings(
+        "[MAJOR] 标题 | 详情 | 建议 | 位置 | 稿件中的逐字证据\n",
+        ReviewerRole.DOMAIN,
+    )
+    assert findings[0].evidence == "稿件中的逐字证据"
+
+
+def test_bind_findings_marks_quote_present():
+    findings = bind_findings(
+        [_evidence_finding(evidence="三个数据集上对比基线方法")], EVIDENCE_PAPER
+    )
+    assert findings[0].evidence_ok is True
+
+
+def test_bind_findings_whitespace_insensitive():
+    findings = bind_findings(
+        [_evidence_finding(evidence="准确率提升3.1%")],
+        "结果见表2，  准确率提升3.1%。",
+    )
+    assert findings[0].evidence_ok is True
+
+
+def test_bind_findings_quote_not_in_paper_is_unbound():
+    findings = bind_findings([_evidence_finding(evidence="不存在的句子")], EVIDENCE_PAPER)
+    assert findings[0].evidence_ok is False
+
+
+def test_bind_findings_empty_evidence_is_unbound():
+    findings = bind_findings([_evidence_finding()], EVIDENCE_PAPER)
+    assert findings[0].evidence_ok is False
+
+
+def test_bind_findings_unknown_cite_key_is_unbound():
+    findings = bind_findings(
+        [_evidence_finding(evidence="准确率提升3.1%", detail="见 [cite:ghost]")],
+        EVIDENCE_PAPER,
+        paper_keys=["p1"],
+    )
+    assert findings[0].evidence_ok is False
+
+
+def test_bind_findings_known_cite_key_passes():
+    findings = bind_findings(
+        [_evidence_finding(evidence="准确率提升3.1%", detail="见 [cite:p1]")],
+        EVIDENCE_PAPER,
+        paper_keys=["p1"],
+    )
+    assert findings[0].evidence_ok is True
+
+
+def test_report_counts_bound_and_unbound():
+    report = ReviewerReport(
+        role=ReviewerRole.METHODOLOGY,
+        findings=(
+            _evidence_finding(evidence="准确率提升3.1%"),
+            _evidence_finding(evidence_ok=False),
+        ),
+    )
+    assert report.bound_count == 1
+    assert report.unbound_count == 1
+    data = report.to_dict()
+    assert data["bound_count"] == 1
+    assert data["unbound_count"] == 1
+
+
+def test_effective_severity_downgrades_unbound():
+    assert (
+        effective_severity(_evidence_finding(Severity.CRITICAL, evidence_ok=False))
+        == Severity.MAJOR
+    )
+    assert (
+        effective_severity(_evidence_finding(Severity.CRITICAL, evidence_ok=True))
+        == Severity.CRITICAL
+    )
+
+
+def test_derive_decision_unbound_critical_is_not_reject():
+    report = ReviewerReport(
+        role=ReviewerRole.METHODOLOGY,
+        findings=(_evidence_finding(Severity.CRITICAL, evidence_ok=False),),
+    )
+    assert derive_decision([report]) == ReviewDecision.MAJOR
+
+
+def test_derive_decision_bound_critical_still_rejects():
+    report = ReviewerReport(
+        role=ReviewerRole.METHODOLOGY,
+        findings=(_evidence_finding(Severity.CRITICAL, evidence_ok=True),),
+    )
+    assert derive_decision([report]) == ReviewDecision.REJECT
+
+
+class _ConcurrencyProbe:
+    """统计 LLM 并发峰值并记录 prompt。"""
+
+    def __init__(self, delay: float = 0.02) -> None:
+        self.active = 0
+        self.max_active = 0
+        self.prompts = []
+        self.delay = delay
+
+    async def __call__(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        await asyncio.sleep(self.delay)
+        self.active -= 1
+        return (
+            "SUMMARY: 总体可接受\n"
+            "[MAJOR] 缺少对照 | 未说明对照设置 | 补充对照 | 第3节 | "
+            "三个数据集上对比基线方法\n"
+        )
+
+
+async def test_run_panel_reviewers_run_concurrently():
+    probe = _ConcurrencyProbe()
+    reports = await run_panel(EVIDENCE_PAPER, probe)
+    assert len(reports) == 3
+    assert probe.max_active == 3
+
+
+async def test_run_panel_reviewers_are_mutually_blind():
+    seen = []
+
+    async def recording(prompt: str) -> str:
+        seen.append(prompt)
+        return f"SUMMARY: 审稿意见-{len(seen)}"
+
+    await run_panel(EVIDENCE_PAPER, recording)
+    assert len(seen) == 3
+    for prompt in seen:
+        assert EVIDENCE_PAPER in prompt
+        # 不得出现其他审稿人的输出
+        assert "审稿意见-" not in prompt
+
+
+async def test_run_panel_timeout_degrades_each_reviewer():
+    async def slow(prompt: str) -> str:
+        await asyncio.sleep(10)
+        return "SUMMARY: late"
+
+    reports = await run_panel(EVIDENCE_PAPER, slow, per_reviewer_timeout=0.05)
+    assert len(reports) == 3
+    assert all("超时" in r.summary for r in reports)
+
+
+async def test_run_reviewer_binds_evidence_from_parsed_output():
+    async def evidenced(prompt: str) -> str:
+        return (
+            "SUMMARY: ok\n"
+            "[MAJOR] 缺少对照 | 未说明对照设置 | 补充对照 | 第3节 | "
+            "三个数据集上对比基线方法\n"
+        )
+
+    report = await run_reviewer(ReviewerRole.METHODOLOGY, EVIDENCE_PAPER, evidenced)
+    assert report.findings[0].evidence_ok is True
+    assert report.bound_count == 1

@@ -164,6 +164,21 @@ export const ReviewStage = memo(function ReviewStage() {
                   {report.rationale}
                 </p>
               )}
+              {report.grounding && (
+                <p
+                  className={`mt-2 text-xs ${
+                    report.grounding.unbound_count > 0 ? 'text-error' : 'text-text-muted'
+                  }`}
+                >
+                  {report.grounding.checked
+                    ? `证据绑定：对照文献池 ${report.grounding.paper_count} 篇${
+                        report.grounding.unbound_count > 0
+                          ? `，${report.grounding.unbound_count} 条意见未绑定证据`
+                          : '，全文证据均可核验'
+                      }`
+                    : '逐字证据已校验；文献池未参与 cite key 核对（未找到护照）'}
+                </p>
+              )}
             </div>
 
             {report.roadmap.length > 0 && (
@@ -200,6 +215,15 @@ export const ReviewStage = memo(function ReviewStage() {
                     <span className="text-xs text-text-muted">
                       反驳强度 {review.rebuttal_strength}/5
                     </span>
+                    {typeof review.bound_count === 'number' && (
+                      <span
+                        className={`text-xs ${
+                          (review.unbound_count ?? 0) > 0 ? 'text-error' : 'text-text-muted'
+                        }`}
+                      >
+                        证据 {review.bound_count}/{review.bound_count + (review.unbound_count ?? 0)}
+                      </span>
+                    )}
                   </div>
                   {review.summary && (
                     <p className="mt-1 text-xs text-text-muted">{review.summary}</p>
@@ -231,6 +255,11 @@ export const ReviewStage = memo(function ReviewStage() {
 });
 
 function FindingRow({ finding }: { finding: ReviewFinding }) {
+  const unbound = finding.evidence_ok === false;
+  const evidence =
+    finding.evidence && finding.evidence.length > 120
+      ? `${finding.evidence.slice(0, 120)}…`
+      : finding.evidence;
   return (
     <li className="rounded bg-bg p-2">
       <div className="flex items-center gap-2">
@@ -238,12 +267,18 @@ function FindingRow({ finding }: { finding: ReviewFinding }) {
           [{SEVERITY_LABELS[finding.severity] ?? finding.severity}]
         </span>
         <span className="text-sm text-text">{finding.title}</span>
+        {unbound && <span className="rounded bg-error/10 px-1 text-xs text-error">未绑定证据</span>}
         {finding.location && (
           <span className="ml-auto text-xs text-text-muted">{finding.location}</span>
         )}
       </div>
       {finding.detail && <p className="mt-1 text-xs text-text-muted">{finding.detail}</p>}
       {finding.suggestion && <p className="mt-1 text-xs text-text">建议：{finding.suggestion}</p>}
+      {evidence ? (
+        <p className="mt-1 text-xs italic text-text-muted">证据：「{evidence}」</p>
+      ) : unbound ? (
+        <p className="mt-1 text-xs text-text-muted">证据：未能引用稿件原文</p>
+      ) : null}
     </li>
   );
 }
