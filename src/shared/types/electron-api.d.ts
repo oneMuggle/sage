@@ -933,6 +933,7 @@ export interface ElectronAPI {
     enabled: boolean;
     backgroundTasks: boolean;
     offPeakTasks: boolean;
+    quietHoursEnabled: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;
@@ -941,6 +942,7 @@ export interface ElectronAPI {
     enabled: boolean;
     backgroundTasks: boolean;
     offPeakTasks?: boolean;
+    quietHoursEnabled?: boolean;
     webhookUrl?: string;
     slackWebhookUrl?: string;
     webhookSecret?: string;
@@ -949,6 +951,7 @@ export interface ElectronAPI {
     enabled: boolean;
     backgroundTasks: boolean;
     offPeakTasks: boolean;
+    quietHoursEnabled: boolean;
     webhookUrl: string;
     slackWebhookUrl: string;
     webhookSecret: string;
