@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from dataclasses import dataclass
 from typing import Dict, Optional
 
 from .schemas import ContextLimits
 
-_UNKNOWN_AUTOMATIC_WINDOW = 4096
+logger = logging.getLogger(__name__)
+
+#: 未命中静态窗口表时的回退值。4096 会把 128K+ 模型严重低估（压缩过早触发），
+#: 故回退到保守大值；provider 的溢出信号（静默溢出检测 / overflow recovery）
+#: 仍会向下纠偏真实小窗口。可用 ``SAGE_UNKNOWN_CONTEXT_WINDOW`` 覆盖。
+DEFAULT_UNKNOWN_CONTEXT_WINDOW = 128_000
+
+#: 覆盖未知模型窗口回退值的 env 键。
+UNKNOWN_CONTEXT_WINDOW_ENV = "SAGE_UNKNOWN_CONTEXT_WINDOW"
 
 #: 默认压缩阈值（占上下文窗口的比例）
 DEFAULT_COMPACT_THRESHOLD_RATIO = 0.8
@@ -136,22 +146,43 @@ def compact_policy_for(model_id: Optional[str]) -> CompactPolicy:
     return best
 
 
+def _unknown_automatic_window() -> int:
+    """解析未知模型的窗口回退值：env 覆盖 > 默认 128K。"""
+    raw = os.environ.get(UNKNOWN_CONTEXT_WINDOW_ENV, "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return DEFAULT_UNKNOWN_CONTEXT_WINDOW
+
+
 def model_context_window(model_id: Optional[str]) -> int:
     """查常见模型上下文窗口映射。
 
     匹配规则：精确匹配 > 前缀匹配（取最长前缀）。
-    未命中返回 ``_UNKNOWN_AUTOMATIC_WINDOW``（4096）。
+    未命中返回 ``DEFAULT_UNKNOWN_CONTEXT_WINDOW``（128K，可用
+    ``SAGE_UNKNOWN_CONTEXT_WINDOW`` 覆盖）。
     """
+    fallback = _unknown_automatic_window()
     if not model_id:
-        return _UNKNOWN_AUTOMATIC_WINDOW
+        return fallback
     if model_id in MODEL_CONTEXT_WINDOWS:
         return MODEL_CONTEXT_WINDOWS[model_id]
-    best_match: int = _UNKNOWN_AUTOMATIC_WINDOW
+    best_match: int = fallback
     best_len: int = 0
     for key, window in MODEL_CONTEXT_WINDOWS.items():
         if model_id.startswith(key) and len(key) > best_len:
             best_match = window
             best_len = len(key)
+    if best_len == 0:
+        logger.debug(
+            "未知模型 %r 无窗口映射，回退 %d tokens（SAGE_UNKNOWN_CONTEXT_WINDOW 可覆盖）",
+            model_id,
+            fallback,
+        )
     return best_match
 
 
@@ -162,8 +193,9 @@ def effective_window(
     """Automatic ignores fixed; manual caps fixed by every known limit.
 
     M7: 当 catalog 没有显式窗口配置（``native``/``service`` 均为 None）时，
-    通过 ``model_id`` 查 ``MODEL_CONTEXT_WINDOWS`` 静态映射，避免
-    128K+ 模型被硬编码 4096 严重低估。
+    通过 ``model_id`` 查 ``MODEL_CONTEXT_WINDOWS`` 静态映射；未命中则回退
+    ``DEFAULT_UNKNOWN_CONTEXT_WINDOW``（128K），避免 128K+ 模型被硬编码
+    4096 严重低估。
     """
     if not isinstance(automatic, bool):
         raise ValueError("automatic must be a boolean")

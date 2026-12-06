@@ -22,9 +22,10 @@ from backend.chat.spill import SpillStore
 
 logger = logging.getLogger(__name__)
 
-#: 默认工具结果字符帽。50k 字符 ≈ 14k token，足够保留大多数工具输出的
-#: 头尾关键信息，同时避免单条结果独占上下文。env 可覆盖。
-DEFAULT_TOOL_RESULT_CAP_CHARS = 50_000
+#: 默认工具结果字符帽（100 KiB）。足够保留大多数工具输出的头尾关键信息，
+#: 同时避免单条结果独占上下文。这是 cap 的**唯一默认来源**：run_loop 的
+#: env 读取默认值也引用此常量，避免两处默认值漂移。env 可覆盖。
+DEFAULT_TOOL_RESULT_CAP_CHARS = 102_400
 
 #: env 覆盖键
 ENV_TOOL_RESULT_CAP_CHARS = "SAGE_TOOL_RESULT_CAP_CHARS"

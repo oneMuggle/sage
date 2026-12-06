@@ -67,13 +67,13 @@ def _reset_compaction_singletons():
     导致无关测试看到意外的 "circuit_breaker_open" 或偏移的 token 估算。
     """
     from backend.chat.compaction import circuit_breaker
-    from backend.chat.token_meter import session_estimator
+    from backend.chat.token_meter import reset_estimators
 
     circuit_breaker.reset()
-    session_estimator.reset()
+    reset_estimators()
     yield
     circuit_breaker.reset()
-    session_estimator.reset()
+    reset_estimators()
 
 
 @pytest.fixture(autouse=True)

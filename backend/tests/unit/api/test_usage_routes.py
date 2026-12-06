@@ -132,15 +132,31 @@ async def test_summary_default_range_is_today(monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_session_usage_delegates(monkeypatch):
-    sentinel = {"total_tokens": 7}
-
     def fake_summary(session_id):
         assert session_id == "sess-9"
-        return sentinel
+        return {"total_tokens": 7}
 
     monkeypatch.setattr(ur.usage_tracker, "session_summary", fake_summary)
     out = await ur.get_session_usage("sess-9")
-    assert out is sentinel
+    assert out["total_tokens"] == 7
+
+
+@pytest.mark.asyncio()
+async def test_session_usage_includes_compaction_stats(monkeypatch):
+    """P0: 会话用量响应追加本会话压缩遥测（content-free）。"""
+    import backend.chat.compaction_events as ce
+
+    monkeypatch.setattr(
+        ur.usage_tracker, "session_summary", lambda sid: {"total_tokens": 7}
+    )
+    monkeypatch.setattr(
+        ce,
+        "get_compaction_stats",
+        lambda session_id=None, days=7: {"total_events": 3, "session_id": session_id},
+    )
+    out = await ur.get_session_usage("sess-9")
+    assert out["compaction_stats"]["total_events"] == 3
+    assert out["compaction_stats"]["session_id"] == "sess-9"
 
 
 # ---------------------------------------------------------------------------
