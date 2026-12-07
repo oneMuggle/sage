@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import uuid
 from pathlib import Path
@@ -151,6 +152,7 @@ def env(tmp_path: Path):
     client = TestClient(app)
     return {
         "client": client,
+        "writing_repo": writing_repo,
         "workspace": str(workspace),
         "passport_dir": passport_dir,
         "ideation_id": str(ideation_id),
@@ -273,3 +275,73 @@ def test_assemble_rejects_pending_sections(env):
     resp = client.post(f"{BASE}/sessions/{session['id']}/assemble")
     assert resp.status_code == 409
     assert "尚未确认" in resp.json()["detail"]
+
+
+def test_section_dto_carries_quality_report(env):
+    client = env["client"]
+    session = _create_session(client, env)
+    _to_writing(client, session["id"])
+
+    # discussion 模板节 requires_citations=True：
+    # 铺垫开场 + 强断言无引用都应提示
+    resp = client.put(
+        f"{BASE}/sessions/{session['id']}/sections/discussion",
+        json={"content": "值得注意的是，模型会编造事实。所有模型都会产生幻觉。"},
+    )
+    assert resp.status_code == 200, resp.text
+    quality = resp.json()["quality"]
+    assert quality is not None
+    assert quality["clean"] is False
+    assert quality["counts"].get("throat_clearing") == 1
+    assert quality["counts"].get("uncited_strong_claim") == 1
+
+    # methodology 模板节 requires_citations=False：同款强断言不提示引用
+    resp = client.put(
+        f"{BASE}/sessions/{session['id']}/sections/methodology",
+        json={"content": "所有方法都有效。"},
+    )
+    assert resp.status_code == 200, resp.text
+    quality = resp.json()["quality"]
+    assert quality is not None
+    assert "uncited_strong_claim" not in quality["counts"]
+
+    # GET session 时每节同样携带读时派生的 quality
+    writing = client.get(f"{BASE}/sessions/{session['id']}").json()
+    rows = {row["section_id"]: row for row in writing["sections"]}
+    assert rows["discussion"]["quality"]["counts"].get("throat_clearing") == 1
+    assert rows["methodology"]["quality"]["clean"] is True
+
+
+def test_pending_section_quality_is_none(env):
+    client = env["client"]
+    session = _create_session(client, env)
+    _to_writing(client, session["id"])
+
+    writing = client.get(f"{BASE}/sessions/{session['id']}").json()
+    assert writing["sections"]
+    for row in writing["sections"]:
+        assert row["quality"] is None
+
+
+def test_quality_degrades_gracefully_when_template_missing(env):
+    client = env["client"]
+    session = _create_session(client, env)
+    _to_writing(client, session["id"])
+    resp = client.put(
+        f"{BASE}/sessions/{session['id']}/sections/discussion",
+        json={"content": "所有模型都会产生幻觉。"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["quality"]["counts"].get("uncited_strong_claim") == 1
+
+    # 模板在创建后被移除：读时不抛错；模板节缺失按"必须引用"从严
+    # （与引用核验共用 _resolve_citation_requirements），质量提示照常输出
+    writing_repo = env["writing_repo"]
+    stored = writing_repo.get(uuid.UUID(session["id"]))
+    writing_repo.update_session(dataclasses.replace(stored, template_id="gone"))
+
+    writing = client.get(f"{BASE}/sessions/{session['id']}").json()
+    rows = {row["section_id"]: row for row in writing["sections"]}
+    quality = rows["discussion"]["quality"]
+    assert quality is not None
+    assert quality["counts"].get("uncited_strong_claim") == 1
