@@ -7,6 +7,7 @@
 - ``review_binding``      —— 审稿证据绑定与决策下限（P1-2）
 - ``revision_patch``      —— 修订补丁应用（P1-3）
 - ``seed_verification``   —— 种子文献核验（P2-1）
+- ``falsification``       —— 可证伪性结构与证伪判定（P2-3）
 
 评分器只调用各模块既有纯函数（不复制逻辑），用例断言的是**语义期望**
 （unknown_keys / verdict / decision / outcome），全部门禁期望 100% 通过。
@@ -33,7 +34,8 @@ from backend.peer_review.models import (
 from backend.peer_review.reviewers import bind_findings
 from backend.peer_review.synthesizer import derive_decision
 from backend.research_ideation.literature_verify import verify_seeds
-from backend.research_ideation.models import SeedLiterature
+from backend.research_ideation.models import FalsificationPrediction, RQBrief, SeedLiterature
+from backend.research_ideation.quality_gate import check_falsification
 from backend.research_pipeline.integrity_modes import (
     check_citation_grounding,
     parse_verdict_detail,
@@ -54,6 +56,7 @@ GATE_KINDS = (
     "review_binding",
     "revision_patch",
     "seed_verification",
+    "falsification",
 )
 
 
@@ -206,12 +209,43 @@ def _eval_seed(case: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _eval_falsification(case: Dict[str, Any]) -> Dict[str, Any]:
+    predictions = tuple(
+        FalsificationPrediction(
+            minimal_experiment=item.get("minimal_experiment", ""),
+            metric=item.get("metric", ""),
+            expected_direction=item.get("expected_direction", ""),
+            load_bearing_variable=item.get("load_bearing_variable", ""),
+            negative_control=item.get("negative_control", ""),
+            executed=bool(item.get("executed", False)),
+            observed_direction=item.get("observed_direction", ""),
+            observed_note=item.get("observed_note", ""),
+        )
+        for item in case.get("predictions") or ()
+    )
+    brief = RQBrief(
+        research_question=case.get("research_question", ""),
+        hypotheses=(),
+        key_concepts=(),
+        method_hints=(),
+        seed_literature=(),
+        user_intent=case.get("user_intent", "exploratory"),
+        falsification_predictions=predictions,
+    )
+    result = check_falsification(brief)
+    return {
+        "codes": [issue.code for issue in result.issues],
+        "blocking": result.blocking,
+    }
+
+
 _EVALUATORS = {
     "citation_grounding": _eval_citation,
     "integrity_verdict": _eval_verdict,
     "review_binding": _eval_review,
     "revision_patch": _eval_patch,
     "seed_verification": _eval_seed,
+    "falsification": _eval_falsification,
 }
 
 
@@ -240,6 +274,12 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
         return True
     if kind == "seed_verification":
         return actual["verified"] == expected["verified"]
+    if kind == "falsification":
+        if "codes" in expected and actual["codes"] != expected["codes"]:
+            return False
+        if "blocking" in expected and actual["blocking"] != expected["blocking"]:
+            return False
+        return True
     return False
 
 

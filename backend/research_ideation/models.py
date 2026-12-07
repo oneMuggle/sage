@@ -38,6 +38,64 @@ class SeedLiterature:
 
 
 @dataclass(frozen=True)
+class FalsificationPrediction:
+    """可证伪性预测（"怎样才算被推翻"）。
+
+    P2-3 起，finalize 生成的 RQ Brief 必须附带至少一条**可证伪性预测**：
+    最小实验 + 观测指标 + 预期方向 + **具名 load-bearing 变量** + 负控。
+
+    - ``expected_direction`` 取 ``increase`` / ``decrease`` / ``no_change``；
+      LLM 也可能写中文近义词，判定时由 ``quality_gate`` 归一。
+    - ``executed`` 为真表示该预测已实际执行，此时 ``observed_direction``
+      必填；实测方向与预期相反即视为**已证伪**（唯一会阻塞的门禁项）。
+    """
+
+    minimal_experiment: str
+    metric: str
+    expected_direction: str
+    load_bearing_variable: str
+    negative_control: str
+    executed: bool = False
+    observed_direction: str = ""
+    observed_note: str = ""
+
+
+@dataclass(frozen=True)
+class NaiveBaseline:
+    """naive baseline 审计（"最朴素的版本是什么、为什么它已经不行"）。"""
+
+    naive_approach: str
+    why_insufficient: str
+
+
+@dataclass(frozen=True)
+class IdeaQualityAxis:
+    """选题质量三轴之一（A 重要性/新颖性、B 可行性、C 可检验性）。
+
+    ``score`` 取 1–5；``evidence`` 必须是**原文逐字片段**（门禁逐字核对，
+    接不住就不算数）。
+    """
+
+    axis: str
+    score: int
+    evidence: tuple[str, ...] = ()
+    rationale: str = ""
+
+
+@dataclass(frozen=True)
+class IdeaQuality:
+    """选题质量评分。
+
+    ``pairwise_wins`` / ``pairwise_losses`` 记录**成对盲评**结果——成对比较
+    优先于绝对分（本项目其它门禁同此立场）。
+    """
+
+    axes: tuple[IdeaQualityAxis, ...] = ()
+    pairwise_wins: int = 0
+    pairwise_losses: int = 0
+
+
+@dataclass(frozen=True)
 class RQBrief:
     """Research Question Brief：选题对话收敛后的结构化产出。"""
 
@@ -47,6 +105,10 @@ class RQBrief:
     method_hints: tuple[str, ...]
     seed_literature: tuple[SeedLiterature, ...]
     user_intent: str  # "exploratory" | "goal_oriented"
+    # ── P2-3：可证伪性与选题质量（全部带默认值，旧会话回读兼容）──
+    falsification_predictions: tuple[FalsificationPrediction, ...] = ()
+    naive_baseline: Optional[NaiveBaseline] = None
+    idea_quality: Optional[IdeaQuality] = None
 
 
 @dataclass(frozen=True)
