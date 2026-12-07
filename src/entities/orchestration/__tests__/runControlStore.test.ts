@@ -38,6 +38,19 @@ describe('useRunControlStore', () => {
     expect(useRunControlStore.getState().eventsByRunId.get('run-1')).toHaveLength(1);
   });
 
+  it('lane 域事件只推进 seq，不造幽灵任务（2026-12-07）', () => {
+    useRunControlStore.getState().applyEvent(
+      event({
+        event_type: 'lane.ready',
+        entity: { task_id: 't1', lane_id: 'lane-1', agent_id: 'agent-1' },
+      }),
+    );
+
+    const run = useRunControlStore.getState().runs.get('run-1');
+    expect(run?.tasks).toHaveLength(0);
+    expect(run?.last_event_seq).toBe(1);
+  });
+
   it('deduplicates by event id and ignores sequence regressions', () => {
     const store = useRunControlStore.getState();
     store.applyEvent(event({ seq: 2, event_id: 'evt-2' }));

@@ -5,7 +5,7 @@
  */
 
 import type { RunEvent } from '../../../shared/api/orchEvents';
-import { isStepEvent, isTaskEvent } from '../../../shared/api/orchEvents';
+import { isLaneEvent, isStepEvent, isTaskEvent } from '../../../shared/api/orchEvents';
 import { formatTimeOfDay } from '../../../shared/lib/timeFormatter';
 
 import { formatDuration } from './progressFormat';
@@ -33,6 +33,14 @@ function eventLabel(eventType: string): string {
     'task.step.completed': '步骤完成',
     'task.step.failed': '步骤失败',
     'task.step.progress': '步骤进展',
+    // 2026-12-07：lane 域生命周期（lane-executor）
+    'lane.ready': 'Lane 就绪',
+    'lane.running': 'Lane 执行中',
+    'lane.retrying': 'Lane 重试中',
+    'lane.succeeded': 'Lane 完成',
+    'lane.failed': 'Lane 失败',
+    'lane.stopped': 'Lane 停止',
+    'lane.progress': 'Lane 进展',
   };
   return map[eventType] ?? eventType;
 }
@@ -41,6 +49,7 @@ function eventLabel(eventType: string): string {
 function eventIcon(event: RunEvent): string {
   if (isStepEvent(event)) return '◦';
   if (isTaskEvent(event)) return '●';
+  if (isLaneEvent(event)) return '◇';
   if (event.event_type.startsWith('run.')) return '◆';
   return '○';
 }

@@ -4,6 +4,9 @@
  * 从 `RunSummaryPanel.tsx` 抽出，避免组件文件导出非组件（fast-refresh 规则）：
  * - `normalizeVerification`：新语义 + 旧记录（无 reason）按 verdict+断言数归一化；
  * - `verificationReasonText`：状态 + 原因文案（失败数缺失时用中性措辞）。
+ *
+ * 2026-12-07（负证据二态）：新增 `not_checked` 原因——「未检查 / 无法核实」的
+ * 断言（UNKNOWN_NOT_CHECKED）既不算失败也不算已验证，结论三态落到 PARTIAL。
  */
 import type { PlanVerificationPayload } from '../../shared/api/types/chatAndEventTypes';
 
@@ -11,9 +14,11 @@ export type VerificationStatus = 'PASS' | 'PARTIAL' | 'FAIL';
 
 export interface NormalizedVerification {
   status: VerificationStatus;
-  reason: 'passed' | 'assertions_failed' | 'no_assertions';
+  reason: 'passed' | 'assertions_failed' | 'not_checked' | 'no_assertions';
   /** 未通过断言数（高置信 NEGATIVE_EVIDENCE）；旧记录缺省为 null。 */
   failedCount: number | null;
+  /** 未检查断言数（UNKNOWN_NOT_CHECKED）；旧记录缺省为 null。 */
+  notCheckedCount: number | null;
   assertionCount: number;
   evidence: string[];
 }
@@ -29,8 +34,20 @@ export function normalizeVerification(v: PlanVerificationPayload): NormalizedVer
   const assertionCount =
     typeof v.assertion_count === 'number' ? v.assertion_count : (v.evidence?.length ?? 0);
   let reason: NormalizedVerification['reason'];
-  if (v.reason === 'passed' || v.reason === 'assertions_failed' || v.reason === 'no_assertions') {
+  if (
+    v.reason === 'passed' ||
+    v.reason === 'assertions_failed' ||
+    v.reason === 'not_checked' ||
+    v.reason === 'no_assertions'
+  ) {
     reason = v.reason;
+  } else if (typeof v.failed_count === 'number' && v.failed_count > 0) {
+    // 版本偏斜兜底：带失败计数但缺 reason 的记录按「断言未通过」归一化，
+    // 与后端 build_plan_verification 的优先级一致（failed > not_checked > verdict）。
+    reason = 'assertions_failed';
+  } else if (typeof v.not_checked_count === 'number' && v.not_checked_count > 0) {
+    // 未检查 ≠ 失败：绝不能因为缺 reason 就掉进下一条分支误报成失败断言。
+    reason = 'not_checked';
   } else if (v.verdict === 'pass' || v.status === 'PASS') {
     reason = 'passed';
   } else if (assertionCount > 0) {
@@ -44,6 +61,7 @@ export function normalizeVerification(v: PlanVerificationPayload): NormalizedVer
     status,
     reason,
     failedCount: typeof v.failed_count === 'number' ? v.failed_count : null,
+    notCheckedCount: typeof v.not_checked_count === 'number' ? v.not_checked_count : null,
     assertionCount,
     evidence: v.evidence ?? [],
   };
@@ -56,6 +74,11 @@ export function verificationReasonText(normalized: NormalizedVerification): stri
     return normalized.failedCount !== null && normalized.failedCount > 0
       ? `${normalized.failedCount} 条断言未通过`
       : `判定未通过（共 ${normalized.assertionCount} 条断言）`;
+  }
+  if (normalized.reason === 'not_checked') {
+    return normalized.notCheckedCount !== null && normalized.notCheckedCount > 0
+      ? `${normalized.notCheckedCount} 项未检查，结论不完整`
+      : '存在未检查项，结论不完整';
   }
   return '未能验证（未产出可解析断言）';
 }
