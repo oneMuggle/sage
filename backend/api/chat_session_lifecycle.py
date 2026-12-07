@@ -365,6 +365,8 @@ async def _maybe_auto_compact_session(
     llm_config: Optional[Dict],
     retry_callback: Optional[Callable[[Any], None]] = None,
     query: Optional[str] = None,
+    context_window: Optional[int] = None,
+    tools_tokens: int = 0,
 ) -> Optional[Dict[str, int]]:
     """聊天请求层的自动压缩钩子（M4）。
 
@@ -385,6 +387,9 @@ async def _maybe_auto_compact_session(
         retry_callback: 重试回调
         query: M3。本轮用户输入。用于提取 focus_topic，让摘要优先保留
             与该主题相关的信息。None 或空串时跳过 focus 指令。
+        context_window: 本轮有效上下文窗口（token）。None 表示未知——此时
+            压缩阈值回退旧口径 18k。
+        tools_tokens: 本轮工具 schema 的 token 开销，用于把阈值算准。
 
     Returns:
         压缩成功时返回 ``{"before": int, "after": int, "removed": int}``；
@@ -400,7 +405,18 @@ async def _maybe_auto_compact_session(
     # 直接跑在事件循环上会冻结所有并发流的 NDJSON attach 与 HTTP 路由。
     # py_compat.to_thread: py3.8 无 asyncio.to_thread（win7 同步预铺）
     messages = await to_thread(lambda: message_repo.get_active_segment(session_id))
-    threshold = default_compact_threshold()
+    # max_tokens 缺省时 LLMConfig 会用默认 4096；阈值必须按同一预留计算，
+    # 否则窗口派生阈值高出机械预算 4096，机械截断会先于 LLM 摘要触发。
+    max_output_tokens = (llm_config or {}).get("max_tokens")
+    if not max_output_tokens:
+        from backend.core.legacy.llm_client import LLMConfig
+
+        max_output_tokens = LLMConfig.max_tokens
+    threshold = default_compact_threshold(
+        context_window=context_window,
+        max_output_tokens=max_output_tokens,
+        tools_tokens=tools_tokens,
+    )
     # P1: 保留区 token 预算（预计算与真实压缩必须同口径，否则切点对不上）
     keep_recent_tokens = resolve_keep_recent_tokens(threshold)
     prepared = _get_prepared_compaction(session_id)

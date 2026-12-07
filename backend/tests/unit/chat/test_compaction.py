@@ -234,6 +234,59 @@ def test_default_compact_threshold_honors_env(monkeypatch):
     assert default_compact_threshold() == 50
 
 
+def test_default_compact_threshold_env_beats_window(monkeypatch):
+    """显式 env 覆盖优先于窗口派生。"""
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "50")
+    assert (
+        default_compact_threshold(context_window=128_000, max_output_tokens=4_096)
+        == 50
+    )
+
+
+def test_default_compact_threshold_settings_beats_window(monkeypatch):
+    """显式 settings 覆盖优先于窗口派生。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    from backend.data.settings_repo import SettingsRepository
+
+    SettingsRepository().set("compact_threshold_tokens", "42")
+    assert (
+        default_compact_threshold(context_window=128_000, max_output_tokens=4_096)
+        == 42
+    )
+
+
+def test_default_compact_threshold_derives_from_window(monkeypatch):
+    """无显式覆盖时按窗口派生（与 run_loop 预算同源），不再固定 18k。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    monkeypatch.delenv("SAGE_HISTORY_TOKEN_BUDGET", raising=False)
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    assert (
+        default_compact_threshold(
+            context_window=128_000, max_output_tokens=4_096, tools_tokens=31_000
+        )
+        == 79_904
+    )
+
+
+def test_default_compact_threshold_legacy_fallback_without_window(monkeypatch):
+    """无窗口且无显式覆盖 → 回退旧口径 18k。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    monkeypatch.delenv("SAGE_HISTORY_TOKEN_BUDGET", raising=False)
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    assert default_compact_threshold() == 18_000
+
+
+def test_default_compact_threshold_clamps_fallback_to_window(monkeypatch):
+    """窗口太小派生 ≤ 0 → 回退旧口径但不超过窗口（8000 < 8192）。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    monkeypatch.delenv("SAGE_HISTORY_TOKEN_BUDGET", raising=False)
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    assert (
+        default_compact_threshold(context_window=8_192, max_output_tokens=4_096)
+        == 8_192
+    )
+
+
 def test_default_compact_threshold_honors_settings(monkeypatch):
     """显式 settings 覆盖优先于口径统一。"""
     monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)

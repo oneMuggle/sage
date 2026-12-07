@@ -59,6 +59,7 @@ from backend.chat.title_generator import (
     TitleGenerator,
     needs_title,
 )
+from backend.chat.token_estimator import estimate_agent_tools_tokens
 from backend.core.errors import LLMError
 from backend.core.lazy import load_attr, module_getattr
 from backend.core.legacy.llm_total_timeout import llm_total_timeout_or_none
@@ -2007,6 +2008,31 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 if multimodal_error:
                     raise HTTPException(status_code=400, detail=multimodal_error)
 
+            # Task 5 (2026-09-15): catalog-based context budget.
+            # Resolve effective window from model catalog, then compute budget
+            # as window - reserve. Old >=20000 gate removed.
+            effective_window = _resolve_effective_window(
+                model_id=data.model,
+                max_context=data.max_context,
+                request_endpoint_id=data.endpoint_id,
+                auto_context=data.auto_context,
+            )
+            # 把窗口透传给 run_loop：其预防性压缩阈值按实际窗口派生
+            # （window − output 预留 − 缓冲），而不是固定 100k 常量。
+            # 解析不到时保持缺省，run_ctx_budget_tokens 回退默认常量。
+            if llm_config is not None and effective_window:
+                llm_config["context_window"] = int(effective_window)
+                # 2026-10-28: 输出上限不能吃掉整个窗口 —— prompt + max_tokens
+                # 超过模型长度时上游 vLLM 直接 400。留 512 token 给 prompt 起步。
+                _max_out = llm_config.get("max_tokens")
+                if isinstance(_max_out, int) and _max_out > 0:
+                    _window_cap = max(int(effective_window) - 512, 512)
+                    if _max_out > _window_cap:
+                        llm_config["max_tokens"] = _window_cap
+            # 工具 schema 随每个请求发送但不属于消息历史：压缩阈值按窗口派生
+            # 时必须先扣掉这块刚性开销，否则工具越多压缩触发越晚。
+            _tools_tokens = estimate_agent_tools_tokens(agent)
+
             # M4 自动压缩: run_loop 之前检查历史是否达到压缩阈值,达到则
             # 先压缩再继续。整块 try/except 隔离——压缩失败只记日志,
             # 绝不阻塞本次聊天(流式事件照常产出)。
@@ -2037,6 +2063,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 compact_result = await _maybe_auto_compact_session(
                     data.session_id, llm_config, retry_callback=_compact_retry_cb,
                     query=data.message,
+                    context_window=effective_window,
+                    tools_tokens=_tools_tokens,
                 )
             except Exception as compact_err:
                 logger.warning(
@@ -2166,12 +2194,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             estimate_tokens as _estimate_memory_text,
                         )
 
-                        _memory_window = _resolve_effective_window(
-                            model_id=data.model,
-                            max_context=data.max_context,
-                            request_endpoint_id=data.endpoint_id,
-                            auto_context=data.auto_context,
-                        )
+                        _memory_window = effective_window
                         if _memory_window:
                             _system_tokens = _estimate_memory_text(system_content)
                             _history_tokens = _estimate_memory_msgs(
@@ -2260,27 +2283,6 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     f"[REQ {request_id}] specialist knowledge skipped: {l14_knowledge_err}"
                 )
             # ===== M2-Task 4/5 专家知识检索注入 END =====
-            # Task 5 (2026-09-15): catalog-based context budget.
-            # Resolve effective window from model catalog, then compute budget
-            # as window - reserve. Old >=20000 gate removed.
-            effective_window = _resolve_effective_window(
-                model_id=data.model,
-                max_context=data.max_context,
-                request_endpoint_id=data.endpoint_id,
-                auto_context=data.auto_context,
-            )
-            # 把窗口透传给 run_loop：其预防性压缩阈值按实际窗口派生
-            # （window − output 预留 − 缓冲），而不是固定 100k 常量。
-            # 解析不到时保持缺省，run_ctx_budget_tokens 回退默认常量。
-            if llm_config is not None and effective_window:
-                llm_config["context_window"] = int(effective_window)
-                # 2026-10-28: 输出上限不能吃掉整个窗口 —— prompt + max_tokens
-                # 超过模型长度时上游 vLLM 直接 400。留 512 token 给 prompt 起步。
-                _max_out = llm_config.get("max_tokens")
-                if isinstance(_max_out, int) and _max_out > 0:
-                    _window_cap = max(int(effective_window) - 512, 512)
-                    if _max_out > _window_cap:
-                        llm_config["max_tokens"] = _window_cap
             # UX-IA R2-B: 注入上下文统一预算——超出时按优先级截断低优先级块
             # （资料 → 记忆 → 技能 → 概览 → 约束 → SAGE.md），而非整块丢弃;
             # 窗口未知 / 未超预算 / 异常时原样放行。详见 backend/chat/context_budget.py。

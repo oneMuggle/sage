@@ -19,6 +19,12 @@ DEFAULT_UNKNOWN_CONTEXT_WINDOW = 128_000
 #: 覆盖未知模型窗口回退值的 env 键。
 UNKNOWN_CONTEXT_WINDOW_ENV = "SAGE_UNKNOWN_CONTEXT_WINDOW"
 
+#: 手动钉死窗口的合理上限（token）。超过此值视为脏数据（前端自定义输入
+#: 上限同为 10M），回落 ``model_context_window``。**不**按静态表封顶
+#: 「合理但偏大」的钉值——静态表是可能过期的估算，缩小用户显式配置会
+#: 加速压缩（正是「不到 20% 就压缩」要修的问题）。
+MAX_PLAUSIBLE_CONTEXT_WINDOW = 10_000_000
+
 #: 默认压缩阈值（占上下文窗口的比例）
 DEFAULT_COMPACT_THRESHOLD_RATIO = 0.8
 
@@ -186,6 +192,34 @@ def model_context_window(model_id: Optional[str]) -> int:
     return best_match
 
 
+def sanitize_manual_window(
+    value: Optional[int], model_id: Optional[str] = None
+) -> Optional[int]:
+    """剔除手动窗口里的脏数据。
+
+    - 缺失 / 非法 / 非正 → ``None``（调用方按「窗口未知」处理）；
+    - ``> MAX_PLAUSIBLE_CONTEXT_WINDOW`` → 视为脏数据，回落
+      ``model_context_window(model_id)``（未知模型 → 128K 保守默认）；
+    - 其余 → 原样返回（尊重用户显式配置）。
+
+    背景：手动钉死的窗口会同时决定历史截断预算与 run_loop 机械压缩预算。
+    一个脏值（如 128,000,000）会让所有预算线同时失效，唯一还在生效的就是
+    固定阈值那条摘要压缩 —— 表现为「上下文远未用满就被压缩」。
+    """
+    if value is None or isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value <= 0:
+        return None
+    if value > MAX_PLAUSIBLE_CONTEXT_WINDOW:
+        logger.warning(
+            "手动上下文窗口 %d 超过合理上限 %d，视为脏数据并回落模型窗口",
+            value,
+            MAX_PLAUSIBLE_CONTEXT_WINDOW,
+        )
+        return model_context_window(model_id)
+    return value
+
+
 def effective_window(
     limits: ContextLimits, automatic: bool, fixed: int,
     model_id: Optional[str] = None,
@@ -196,6 +230,10 @@ def effective_window(
     通过 ``model_id`` 查 ``MODEL_CONTEXT_WINDOWS`` 静态映射；未命中则回退
     ``DEFAULT_UNKNOWN_CONTEXT_WINDOW``（128K），避免 128K+ 模型被硬编码
     4096 严重低估。
+
+    手动分支在 catalog 无限额时只剔除脏数据（见
+    :func:`sanitize_manual_window`），不按静态表封顶——静态表可能过期，
+    缩小用户显式配置会加速压缩。
     """
     if not isinstance(automatic, bool):
         raise ValueError("automatic must be a boolean")
@@ -206,7 +244,9 @@ def effective_window(
         if known:
             return min(known)
         return model_context_window(model_id)
-    return min([fixed, *known])
+    if known:
+        return min([fixed, *known])
+    return int(sanitize_manual_window(fixed, model_id) or fixed)
 
 
 # ── Provider Native Compaction (M5, 实验性) ─────────────────────────────────────

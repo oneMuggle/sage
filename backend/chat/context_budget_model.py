@@ -3,7 +3,7 @@
 此前六套口径各自硬编码公式与阈值：
 - run_loop 高水位：``window - min(max_output, 21k) - 13k``
 - 历史截断：``window - reserve``（缺窗口时 ``compact_threshold * 3``，下限 18k）
-- 压缩阈值：显式 env/settings > 历史预算
+- 压缩阈值：显式 env/settings > 窗口派生 > 历史预算（无窗口）
 - 保留预算：``min(阈值/5, 20k)``，且不超过阈值 1/3
 - 注入预算：``max(3k, window * 0.35)``
 - 记忆预算：剩余空间的 60% × 60%，夹在 [500, 8000]
@@ -95,6 +95,28 @@ def derive_run_budget(
         - resolve_output_reserve(max_output_tokens)
         - BUFFER_TOKENS,
     )
+
+
+def derive_compact_threshold(
+    context_window: Optional[int],
+    max_output_tokens: Optional[int] = None,
+    tools_tokens: int = 0,
+) -> int:
+    """窗口派生压缩阈值：run 预算 − 工具开销；0 表示无法派生。
+
+    与 ``resolve_run_budget`` 同源：显式 ``SAGE_RUN_CTX_BUDGET_TOKENS`` > 0 时
+    按该预算派生（括号内扣工具开销），保证「摘要压缩线」与「run_loop 机械压缩
+    线」对齐；=0 表示机械压缩关闭，摘要线退回窗口派生。窗口未知且无 env 时
+    返回 0，由调用方回退旧口径。
+    """
+    env_value = _read_env_int(ENV_RUN_CTX_BUDGET)
+    if env_value is not None and env_value > 0:
+        base = env_value
+    else:
+        base = derive_run_budget(context_window, max_output_tokens)
+    if base <= 0:
+        return 0
+    return max(0, base - max(0, int(tools_tokens)))
 
 
 def resolve_run_budget(
@@ -245,6 +267,7 @@ __all__ = [
     "MIN_INJECT_BUDGET_TOKENS",
     "MIN_KEEP_RECENT_TOKENS",
     "MIN_MEMORY_BUDGET_TOKENS",
+    "derive_compact_threshold",
     "derive_run_budget",
     "resolve_compact_threshold",
     "resolve_context_budget",
