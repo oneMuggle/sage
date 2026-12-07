@@ -246,7 +246,7 @@ def _brief_from_dict(data: dict) -> RQBrief:
     )
 
 
-def _predictions_from_dict(raw: object) -> tuple[FalsificationPrediction, ...]:
+def _predictions_from_dict(raw: object) -> Tuple[FalsificationPrediction, ...]:
     """从 JSON 还原可证伪性预测列表（容错：非列表/非字典元素跳过）。"""
     if not isinstance(raw, list):
         return ()

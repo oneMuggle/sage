@@ -274,7 +274,7 @@ def _as_int(value: object, default: int = 0) -> int:
         return default
 
 
-def _parse_predictions(raw: object) -> tuple[FalsificationPrediction, ...]:
+def _parse_predictions(raw: object) -> Tuple[FalsificationPrediction, ...]:
     """解析可证伪性预测列表（容错：非列表/非字典元素跳过）。"""
     if not isinstance(raw, list):
         return ()

@@ -78,7 +78,7 @@ class IdeaQualityAxis:
 
     axis: str
     score: int
-    evidence: tuple[str, ...] = ()
+    evidence: Tuple[str, ...] = ()
     rationale: str = ""
 
 
@@ -90,7 +90,7 @@ class IdeaQuality:
     优先于绝对分（本项目其它门禁同此立场）。
     """
 
-    axes: tuple[IdeaQualityAxis, ...] = ()
+    axes: Tuple[IdeaQualityAxis, ...] = ()
     pairwise_wins: int = 0
     pairwise_losses: int = 0
 
@@ -106,7 +106,7 @@ class RQBrief:
     seed_literature: Tuple[SeedLiterature, ...]
     user_intent: str  # "exploratory" | "goal_oriented"
     # ── P2-3：可证伪性与选题质量（全部带默认值，旧会话回读兼容）──
-    falsification_predictions: tuple[FalsificationPrediction, ...] = ()
+    falsification_predictions: Tuple[FalsificationPrediction, ...] = ()
     naive_baseline: Optional[NaiveBaseline] = None
     idea_quality: Optional[IdeaQuality] = None
 
