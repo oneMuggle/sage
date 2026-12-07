@@ -184,8 +184,8 @@ return int(sanitize_manual_window(fixed, model_id) or fixed)
 - [x] 步骤 11：`scripts/lint.sh` + `lint-imports` + `scripts/architecture-check.mjs`
       全绿；评审修复落地（max_tokens 缺省按 4096 预留、run env 对齐、
       工具估算 fail-open、小窗口回退夹取、静态表测试改用 deepseek-chat）
-- [ ] 步骤 12：commit → PR → CI 绿 → merge
-- [ ] 步骤 13：cherry-pick 同步 `release/win7`（Python 3.8 / pydantic 1.x 适配）
+- [x] 步骤 12：commit → PR → CI 绿 → merge（main PR #3583，`67163d7b4`）
+- [x] 步骤 13：cherry-pick 同步 `release/win7`（PR #3587，`ca1702018`；py3.8 适配 + 棘轮基线 3393 → 3395）
 
 ## 5. 风险评估与依赖
 
