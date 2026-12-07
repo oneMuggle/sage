@@ -215,6 +215,17 @@ export function ScheduledTasks() {
                       {t('scheduled.run_failed')} — {task.last_error}
                     </p>
                   )}
+                  {task.last_status === 'missed' && (
+                    <p role="status" className="text-xs text-warning">
+                      {t('scheduled.run_missed')}
+                      {task.last_error ? ` — ${task.last_error}` : ''}
+                    </p>
+                  )}
+                  {task.last_status === 'expired' && (
+                    <p role="status" className="text-xs text-warning">
+                      {t('scheduled.run_expired')}
+                    </p>
+                  )}
                   {task.last_status === 'succeeded' && (
                     <span className="text-xs text-success">{t('scheduled.run_succeeded')}</span>
                   )}
