@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.93] - 2026-12-07
+
+### Added
+- feat(orchestration): 负证据二态 + lane 域事件接线（批次 4） (#3588)
+- feat(context): 压缩阈值按模型窗口派生，修复「不到20%就压缩」 (#3583)
+- feat(research): P2-3 可证伪性与选题质量门禁 (#3584)
+- feat(task-system): 批次 2B — 后台通知去重/Stop 级联 + 目标双熔断与计划版本（J6-J8 / G6-G7 / G10） (#3582)
+- feat(research-pipeline): P2-2 评测基准 — 质量门禁带标签样例集 + 确定性评分 (#3577)
+- feat(context): P1-13 记忆分层预算（profile/working/summary/episodic/semantic） (#3578)
+- feat(task-system): 批次 2A — 定时告知与闲时公平（S6-S8 / O7-O9 / X2） (#3579)
+- feat(orchestration): 规划验证语义修正 + TodoWrite 验证提醒 (#3575)
+- feat(context): P1-12 read_file 重复读取去重（压缩代失效） (#3572)
+- feat(task-system): 任务系统可靠性批次 1（定时/闲时/后台/目标 P0 收口） (#3563)
+- feat(ideation): P2-1 选题真实文献 — 种子文献对照 workspace 真实文献池核验 (#3565)
+
 ## [v0.4.9-alpha.92] - 2026-12-06
 
 ### Added
@@ -1909,6 +1924,7 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 [v0.1.2]: https://github.com/oneMuggle/sage/compare/v0.1.1...v0.1.2
 [v0.1.1]: https://github.com/oneMuggle/sage/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/oneMuggle/sage/releases/tag/v0.1.0
+
 
 
 
