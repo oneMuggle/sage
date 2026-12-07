@@ -321,3 +321,93 @@ def test_todo_write_rejects_unknown_kwargs():
     assert result.success is False
     assert "未知参数" in result.error
     assert "todo" in result.error
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-06：验证提醒（claw-code verification_nudge 对标）
+# ---------------------------------------------------------------------------
+
+
+def test_verification_nudge_triggers_when_all_completed_without_verification():
+    """≥3 项全部完成且无验证类条目 → content 携带 verification_nudge。"""
+    result = TodoWriteTool().execute(
+        todos=[
+            {"content": "调研方案", "status": "completed"},
+            {"content": "写实现", "status": "completed"},
+            {"content": "更新文档", "status": "completed"},
+        ]
+    )
+
+    assert result.success is True
+    assert result.content["verification_nudge"]
+
+
+def test_verification_nudge_skipped_when_list_mentions_testing():
+    """清单已含「测试」类条目 → 不提醒。"""
+    result = TodoWriteTool().execute(
+        todos=[
+            {"content": "写实现", "status": "completed"},
+            {"content": "补测试", "status": "completed"},
+            {"content": "更新文档", "status": "completed"},
+        ]
+    )
+
+    assert "verification_nudge" not in result.content
+
+
+def test_verification_nudge_skipped_below_threshold():
+    """条目数 < 3 → 不提醒。"""
+    result = TodoWriteTool().execute(
+        todos=[
+            {"content": "a", "status": "completed"},
+            {"content": "b", "status": "completed"},
+        ]
+    )
+
+    assert "verification_nudge" not in result.content
+
+
+def test_verification_nudge_skipped_when_any_item_incomplete():
+    """存在未完成条目 → 不提醒。"""
+    result = TodoWriteTool().execute(
+        todos=[
+            {"content": "a", "status": "completed"},
+            {"content": "b", "status": "completed"},
+            {"content": "c", "status": "in_progress"},
+        ]
+    )
+
+    assert "verification_nudge" not in result.content
+
+
+def test_verification_nudge_ignores_english_substring_false_positives():
+    """latest / checkout 不含独立 test/check 词 → 仍应提醒。"""
+    result = TodoWriteTool().execute(
+        todos=[
+            {"content": "升级到 latest 版本", "status": "completed"},
+            {"content": "实现 checkout 页面", "status": "completed"},
+            {"content": "更新文档", "status": "completed"},
+        ]
+    )
+
+    assert result.content.get("verification_nudge")
+
+
+def test_verification_nudge_recognizes_synonyms_and_case():
+    """中文同义词/英文大小写命中 → 不提醒。"""
+    for keyword in ("代码审查", "Run TEST suite", "Lint check"):
+        result = TodoWriteTool().execute(
+            todos=[
+                {"content": "写实现", "status": "completed"},
+                {"content": keyword, "status": "completed"},
+                {"content": "更新文档", "status": "completed"},
+            ]
+        )
+        assert "verification_nudge" not in result.content, keyword
+
+
+def test_build_verification_nudge_tolerates_non_dict_items():
+    """纯函数对畸形输入不抛错（execute 前置校验挡不住直接调用）。"""
+    from backend.tools.todo_tool import build_verification_nudge
+
+    assert build_verification_nudge([1, 2, 3]) is None  # type: ignore[list-item]

@@ -175,8 +175,14 @@ async def run_review(
 def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
     """C5（2026-12-05）：review 结论 → 计划级验证记录。
 
-    三态映射：verdict=pass → PASS；fail 且有断言 → PARTIAL（有证据但未过）；
-    无断言 → FAIL。evidence 取前 3 条断言陈述；``at`` 为 Unix 毫秒。
+    三态映射（2026-12-06 语义修正）：
+    - ``verdict=pass`` → PASS（reason=passed）；
+    - ``fail`` 且有断言 → FAIL（reason=assertions_failed）——「有证据但未过」就是失败，
+      不是部分通过；
+    - ``fail``/缺省且无断言 → PARTIAL（reason=no_assertions）——reviewer 未产出
+      可解析断言意味着**无法验证**（对应 claw-code 的 UnknownNotChecked），
+      才是验证不完整的 PARTIAL。
+    evidence 取前 3 条断言陈述；``at`` 为 Unix 毫秒。
     """
     verdict = str(review.get("verdict") or "fail")
     try:
@@ -185,18 +191,43 @@ def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
         count = 0
     if verdict == "pass":
         status = "PASS"
+        reason = "passed"
     elif count > 0:
-        status = "PARTIAL"
-    else:
         status = "FAIL"
+        reason = "assertions_failed"
+    else:
+        status = "PARTIAL"
+        reason = "no_assertions"
     assertions = review.get("assertions") or []
+    # 2026-12-06（review 修复）：区分「断言总数」与「未通过数」——FAIL 判定与
+    # compute_verdict 完全一致（高置信 NEGATIVE_EVIDENCE）；FAIL 时 evidence
+    # 优先展示未通过的断言陈述，避免把通过的 FACT 列在「未通过」标题下。
+    def _is_failed(item: Any) -> bool:
+        if not isinstance(item, dict):
+            return False
+        if item.get("type") != "negative_evidence":
+            return False
+        try:
+            return float(item.get("confidence") or 0.0) >= 0.7
+        except (TypeError, ValueError):
+            return False
+
+    failed = [item for item in assertions if _is_failed(item)]
+    failed_count = len(failed)
+    ordered = (
+        failed + [item for item in assertions if not _is_failed(item)]
+        if status == "FAIL"
+        else assertions
+    )
     evidence = [
         str(item.get("statement"))
-        for item in assertions[:3]
+        for item in ordered[:3]
         if isinstance(item, dict) and item.get("statement")
     ]
     return {
         "status": status,
+        "reason": reason,
+        "failed_count": failed_count,
         "verdict": verdict,
         "assertion_count": count,
         "evidence": evidence,

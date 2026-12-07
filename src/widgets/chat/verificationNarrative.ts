@@ -1,0 +1,61 @@
+/**
+ * 计划验证叙事的纯函数（2026-12-06，规划验证语义批次）。
+ *
+ * 从 `RunSummaryPanel.tsx` 抽出，避免组件文件导出非组件（fast-refresh 规则）：
+ * - `normalizeVerification`：新语义 + 旧记录（无 reason）按 verdict+断言数归一化；
+ * - `verificationReasonText`：状态 + 原因文案（失败数缺失时用中性措辞）。
+ */
+import type { PlanVerificationPayload } from '../../shared/api/types/chatAndEventTypes';
+
+export type VerificationStatus = 'PASS' | 'PARTIAL' | 'FAIL';
+
+export interface NormalizedVerification {
+  status: VerificationStatus;
+  reason: 'passed' | 'assertions_failed' | 'no_assertions';
+  /** 未通过断言数（高置信 NEGATIVE_EVIDENCE）；旧记录缺省为 null。 */
+  failedCount: number | null;
+  assertionCount: number;
+  evidence: string[];
+}
+
+/**
+ * 新语义 + 旧记录归一化。
+ *
+ * 旧映射持久化的记录没有 reason（fail+断言 → PARTIAL、无断言 → FAIL），
+ * 不能按 status 直接解读；有 verdict + assertion_count 时按新语义重建
+ * （verdict=pass → PASS；否则有断言 → FAIL；否则 PARTIAL）。
+ */
+export function normalizeVerification(v: PlanVerificationPayload): NormalizedVerification {
+  const assertionCount =
+    typeof v.assertion_count === 'number' ? v.assertion_count : (v.evidence?.length ?? 0);
+  let reason: NormalizedVerification['reason'];
+  if (v.reason === 'passed' || v.reason === 'assertions_failed' || v.reason === 'no_assertions') {
+    reason = v.reason;
+  } else if (v.verdict === 'pass' || v.status === 'PASS') {
+    reason = 'passed';
+  } else if (assertionCount > 0) {
+    reason = 'assertions_failed';
+  } else {
+    reason = 'no_assertions';
+  }
+  const status: VerificationStatus =
+    reason === 'passed' ? 'PASS' : reason === 'assertions_failed' ? 'FAIL' : 'PARTIAL';
+  return {
+    status,
+    reason,
+    failedCount: typeof v.failed_count === 'number' ? v.failed_count : null,
+    assertionCount,
+    evidence: v.evidence ?? [],
+  };
+}
+
+/** 状态 + 原因文案（失败数缺失时用「共 N 条断言」中性措辞）。 */
+export function verificationReasonText(normalized: NormalizedVerification): string {
+  if (normalized.reason === 'passed') return '全部断言通过';
+  if (normalized.reason === 'assertions_failed') {
+    return normalized.failedCount !== null && normalized.failedCount > 0
+      ? `${normalized.failedCount} 条断言未通过`
+      : `判定未通过（共 ${normalized.assertionCount} 条断言）`;
+  }
+  return '未能验证（未产出可解析断言）';
+}
