@@ -374,6 +374,107 @@ class TestLifecycleEndpoints:
         assert resp.status_code == 400
 
 
+class TestWaitEndpoints:
+    """``POST/DELETE /goals/{id}/wait``（G9）端点行为。"""
+
+    def _svc(self) -> GoalService:
+        repo = MockGoalRepository()
+        repo.create(_make_goal(status=GoalStatus.PENDING))
+        svc = GoalService()
+        svc.goal_repo = repo
+        return svc
+
+    @pytest.mark.asyncio()
+    async def test_wait_endpoint_enters_waiting(self, client, monkeypatch):
+        from backend.api import autonomous_goals_router as router_mod
+
+        svc = self._svc()
+        monkeypatch.setattr(router_mod, "_get_goal_service", lambda: svc)
+
+        resp = await client.post(
+            "/api/v1/goals/goal-1/wait",
+            json={"kind": "seconds", "seconds": 60, "reason": "等构建"},
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "waiting"
+        assert body["wait_on"]["kind"] == "seconds"
+        assert body["wait_on"]["seconds"] == 60
+        assert "since" in body["wait_on"]
+
+    @pytest.mark.asyncio()
+    async def test_wait_endpoint_invalid_kind_payload_is_400(
+        self, client, monkeypatch
+    ):
+        from backend.api import autonomous_goals_router as router_mod
+
+        svc = self._svc()
+        monkeypatch.setattr(router_mod, "_get_goal_service", lambda: svc)
+
+        # kind=job 缺 job_id（且未注入注册表）→ 服务层校验拒绝
+        resp = await client.post(
+            "/api/v1/goals/goal-1/wait", json={"kind": "job"}
+        )
+
+        assert resp.status_code == 400
+
+    @pytest.mark.asyncio()
+    async def test_wait_endpoint_unknown_kind_is_422(self, client, monkeypatch):
+        from backend.api import autonomous_goals_router as router_mod
+
+        svc = self._svc()
+        monkeypatch.setattr(router_mod, "_get_goal_service", lambda: svc)
+
+        resp = await client.post(
+            "/api/v1/goals/goal-1/wait", json={"kind": "bogus"}
+        )
+
+        assert resp.status_code == 422
+
+    @pytest.mark.asyncio()
+    async def test_resolve_wait_returns_pending(self, client, monkeypatch):
+        from backend.api import autonomous_goals_router as router_mod
+
+        svc = self._svc()
+        monkeypatch.setattr(router_mod, "_get_goal_service", lambda: svc)
+        await client.post(
+            "/api/v1/goals/goal-1/wait", json={"kind": "seconds", "seconds": 60}
+        )
+
+        resp = await client.delete("/api/v1/goals/goal-1/wait")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "pending"
+        assert body["wait_on"] is None
+
+    @pytest.mark.asyncio()
+    async def test_create_goal_with_quality_gates(self, client, monkeypatch):
+        from backend.api import autonomous_goals_router as router_mod
+
+        svc = self._svc()
+        monkeypatch.setattr(router_mod, "_get_goal_service", lambda: svc)
+
+        resp = await client.post(
+            "/api/v1/goals",
+            json={
+                "name": "门禁目标",
+                "description": "d",
+                "quality_gates": [
+                    {"command": "pytest -q", "max_attempts": 2},
+                    {"command": "ruff check .", "timeout_s": 30},
+                ],
+            },
+        )
+
+        assert resp.status_code == 201
+        gates = resp.json()["quality_gates"]
+        assert [g["command"] for g in gates] == ["pytest -q", "ruff check ."]
+        assert gates[0]["max_attempts"] == 2
+        assert gates[1]["timeout_s"] == 30
+
+
 def test_event_loop_not_leaked():
     """防回归：驱动不该留下未收敛的 asyncio 任务。"""
 

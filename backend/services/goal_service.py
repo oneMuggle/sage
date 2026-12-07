@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import socket
 import uuid
 from contextlib import suppress
@@ -30,6 +31,12 @@ from backend.domain.execution_conditions import (
     TriggerMode,
 )
 from backend.services.checkpoint_manager import CheckpointManager, CheckpointReport
+from backend.services.goal_gates import (
+    gate_fingerprint,
+    gate_max_attempts_for,
+    normalize_quality_gates,
+    run_quality_gates,
+)
 from backend.services.goal_verifier import GoalVerifier, VerifierVerdict, heuristic_complete
 from backend.services.notification_outbox import push_goal_notification
 from backend.services.task_recovery import register_loop_task, unregister_loop_task
@@ -73,6 +80,16 @@ AUDIT_VERIFIER_FAILURE_THRESHOLD = 3
 #: Phase 2：每 N 轮注入一次终态审计提示（禁止把轮次/心跳当进展）。
 AUDIT_EVERY_ROUNDS = 5
 
+#: G9：显式等待的硬过期上限（秒）。屏障目标始终未到达时也必须唤醒，
+#: 防止目标无限期挂起（fail-open）。
+MAX_BARRIER_WAIT_SECONDS = 1800
+
+#: G9：执行循环停泊等待屏障时的轮询间隔（秒）。
+WAIT_POLL_INTERVAL_SECONDS = 15.0
+
+#: G9：允许作为等待屏障的 kind 集合。
+WAIT_KINDS = frozenset({"job", "session", "pid", "seconds", "delegation"})
+
 #: v36：本进程世代。重启后 RUNNING 目标由恢复扫描置 PAUSED(restart)。
 GOAL_BOOT_ID = f"{socket.gethostname()}:{uuid.uuid4().hex[:8]}"
 
@@ -86,11 +103,15 @@ class GoalService:
         checkpoint_manager: Optional[CheckpointManager] = None,
         time_window_manager: Optional[TimeWindowManager] = None,
         verifier: Optional[GoalVerifier] = None,
+        job_registry: Optional[Any] = None,
     ) -> None:
         self.goal_repo = goal_repository or GoalRepository()
         self.checkpoint_mgr = checkpoint_manager or CheckpointManager()
         self.time_window_mgr = time_window_manager or TimeWindowManager()
         self.verifier = verifier or GoalVerifier()
+        # G9：等待屏障需要观测真实后台作业（JobRegistry）。未注入时，
+        # job/session/delegation 类等待一律拒绝进入（fail-closed）。
+        self.job_registry = job_registry
         # 进程内执行循环句柄（goal_id → asyncio.Task）。pause/block/disarm/
         # cancel 需要能主动停止正在跑的长循环，而不是只改状态等下一轮检查。
         self._loop_tasks: Dict[str, asyncio.Task[Any]] = {}
@@ -106,6 +127,7 @@ class GoalService:
         session_id: Optional[str] = None,
         trigger_mode: TriggerMode = TriggerMode.IMMEDIATE,
         execution_conditions: Optional[List[ExecutionCondition]] = None,
+        quality_gates: Optional[List[Dict[str, Any]]] = None,
     ) -> Goal:
         """创建新目标
 
@@ -117,6 +139,8 @@ class GoalService:
             session_id: 关联会话 ID
             trigger_mode: 触发模式（立即 / 条件）
             execution_conditions: 执行条件列表（CONDITIONAL 模式使用）
+            quality_gates: 确定性质量门禁（G8）：每轮 LLM 审计前执行的
+                命令列表，如 ``[{"command": "pytest -q", "max_attempts": 3}]``
         """
         goal = Goal(
             id=f"goal_{uuid.uuid4().hex[:12]}",
@@ -128,6 +152,7 @@ class GoalService:
             budget=budget or ExecutionBudget(),
             trigger_mode=trigger_mode,
             execution_conditions=execution_conditions or [],
+            quality_gates=normalize_quality_gates(quality_gates),
         )
 
         created = self.goal_repo.create(goal)
@@ -202,10 +227,11 @@ class GoalService:
         if not goal:
             raise ValueError(f"Goal not found: {goal_id}")
 
-        if goal.status != GoalStatus.RUNNING:
+        if goal.status not in (GoalStatus.RUNNING, GoalStatus.WAITING):
             raise ValueError(f"Cannot pause goal in status {goal.status.value}")
 
         goal.status = GoalStatus.PAUSED
+        goal.wait_on = None
         goal.status_reason = {
             "code": GoalReasonCode.USER_REQUEST,
             "detail": "用户暂停",
@@ -302,6 +328,7 @@ class GoalService:
             GoalStatus.BLOCKED,
             GoalStatus.DISARMED,
             GoalStatus.PAUSED,
+            GoalStatus.WAITING,
         ):
             raise ValueError(
                 f"Cannot resume goal in status {goal.status.value}"
@@ -311,10 +338,237 @@ class GoalService:
         goal.last_error = None
         goal.block_reason = None
         goal.status_reason = None
+        goal.wait_on = None
         self.goal_repo.update(goal)
 
         logger.info("Resumed goal %s → PENDING", goal_id)
         return goal
+
+    # ─── G9 显式等待（WAITING 相位 / 等待屏障） ──────────────────────
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        """进程是否存活（``os.kill(pid, 0)`` 探测，不发送信号）。"""
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # 进程存在但属于其它用户：可观测即视为存活。
+            return True
+        except OSError:
+            return False
+        return True
+
+    def _session_has_live_jobs(self, session_id: str) -> bool:
+        """会话是否至少有一个非终态后台作业（等待必须有真实载体）。"""
+        if self.job_registry is None:
+            return False
+        try:
+            snapshots = self.job_registry.list_jobs(owner=session_id)
+        except Exception:  # noqa: BLE001 — 无法确认 → 视为无活跃作业
+            logger.debug(
+                "list_jobs failed for session %s", session_id, exc_info=True
+            )
+            return False
+        for snapshot in snapshots or []:
+            status = getattr(snapshot, "status", None)
+            if status is not None and not getattr(
+                status, "is_terminal", False
+            ):
+                return True
+        return False
+
+    def _validate_wait_on(self, wait_on: Any) -> Dict[str, Any]:
+        """校验并归一化等待屏障配置；非法配置抛 ``ValueError``。"""
+        if not isinstance(wait_on, dict):
+            raise ValueError("wait_on 必须是对象")
+        kind = str(wait_on.get("kind") or "")
+        if kind not in WAIT_KINDS:
+            raise ValueError(f"未知的等待类型: {kind or '(空)'}")
+
+        normalized: Dict[str, Any] = {"kind": kind}
+        if kind == "job":
+            job_id = str(wait_on.get("job_id") or "").strip()
+            if not job_id:
+                raise ValueError("等待后台作业必须提供 job_id")
+            if self.job_registry is None:
+                raise ValueError("未配置作业注册表，无法等待后台作业")
+            try:
+                snapshot = self.job_registry.status_of(job_id)
+            except Exception as exc:  # noqa: BLE001 — 查询失败按非法处理
+                raise ValueError(f"作业注册表查询失败: {exc}") from exc
+            if snapshot is None:
+                raise ValueError(f"后台作业不存在: {job_id}")
+            status = getattr(snapshot, "status", snapshot)
+            if getattr(status, "is_terminal", False):
+                raise ValueError(f"后台作业已终态，无需等待: {job_id}")
+            normalized["job_id"] = job_id
+        elif kind in ("session", "delegation"):
+            session_id = str(wait_on.get("session_id") or "").strip()
+            if not session_id:
+                raise ValueError(f"等待 {kind} 必须提供 session_id")
+            if self.job_registry is None:
+                raise ValueError("未配置作业注册表，无法等待会话作业")
+            if not self._session_has_live_jobs(session_id):
+                raise ValueError(
+                    f"会话 {session_id} 没有运行中的后台作业，拒绝进入等待"
+                )
+            normalized["session_id"] = session_id
+        elif kind == "pid":
+            try:
+                pid = int(wait_on.get("pid"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("等待进程必须提供有效 pid") from exc
+            if pid <= 0 or not self._pid_alive(pid):
+                raise ValueError(f"进程不存在或不可观测: {pid}")
+            normalized["pid"] = pid
+        else:  # seconds
+            try:
+                seconds = float(wait_on.get("seconds"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("等待时长必须提供 seconds") from exc
+            if not 0 < seconds <= MAX_BARRIER_WAIT_SECONDS:
+                raise ValueError(
+                    f"等待时长必须在 (0, {MAX_BARRIER_WAIT_SECONDS}] 秒"
+                )
+            normalized["seconds"] = seconds
+        return normalized
+
+    async def enter_wait(
+        self,
+        goal_id: str,
+        wait_on: Dict[str, Any],
+        reason: Optional[str] = None,
+    ) -> Goal:
+        """G9：让目标进入显式 WAITING 相位并释放认领。
+
+        等待不消耗轮次预算；``_wait_barrier_met`` 判定到期或事件到达后由
+        调用方（续跑驱动 / 执行循环）``resolve_wait`` 唤醒。
+        """
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
+        if goal.status in (
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.CANCELLED,
+        ):
+            raise ValueError(
+                f"Cannot wait on terminal goal {goal.status.value}"
+            )
+
+        normalized = self._validate_wait_on(wait_on)
+        normalized["since"] = utc_now().isoformat()
+        goal.status = GoalStatus.WAITING
+        goal.wait_on = normalized
+        goal.status_reason = {
+            "code": GoalReasonCode.WAIT,
+            "detail": reason or f"等待 {normalized['kind']}",
+        }
+        self.goal_repo.release_claim(goal_id)
+        self.goal_repo.update(goal)
+
+        logger.info(
+            "Goal %s entered WAITING (%s)", goal_id, normalized["kind"]
+        )
+        return goal
+
+    async def resolve_wait(
+        self, goal_id: str, reason: Optional[str] = None
+    ) -> Optional[Goal]:
+        """G9：唤醒等待中的目标（WAITING → PENDING，清空 wait_on）。
+
+        非 WAITING 状态视为幂等 no-op。唤醒不推送通知（避免噪声）。
+        """
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            return None
+        if goal.status is not GoalStatus.WAITING:
+            return goal
+
+        goal.status = GoalStatus.PENDING
+        goal.wait_on = None
+        goal.status_reason = None
+        self.goal_repo.update(goal)
+        logger.info(
+            "Goal %s wait resolved%s", goal_id,
+            f"：{reason}" if reason else "",
+        )
+        return goal
+
+    @staticmethod
+    def _parse_wait_since(value: Any) -> Optional[Any]:
+        """解析 ``wait_on.since``；缺失或畸形返回 None（调用方 fail-open）。"""
+        from datetime import datetime
+
+        if not isinstance(value, str) or not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            return None
+        return parsed
+
+    def _wait_barrier_met(self, goal: Goal) -> bool:  # noqa: PLR0911 — fail-open 多出口，每种等待类型独立短路
+        """G9：等待屏障是否已满足（事件到达 / 计时到期 / 硬过期）。
+
+        任何观测失败一律 fail-open 返回 True：等待屏障只负责"尽快唤醒"，
+        不允许因注册表/进程查询异常把目标永久挂起。
+        """
+        wait_on = goal.wait_on
+        if not wait_on:
+            return True
+        since = self._parse_wait_since(wait_on.get("since"))
+        if since is None:
+            return True
+        elapsed = (utc_now() - since).total_seconds()
+        if elapsed >= MAX_BARRIER_WAIT_SECONDS:
+            return True
+
+        kind = wait_on.get("kind")
+        if kind == "seconds":
+            try:
+                seconds = float(wait_on.get("seconds", 0))
+            except (TypeError, ValueError):
+                return True
+            return elapsed >= seconds
+        if kind == "job":
+            job_id = wait_on.get("job_id")
+            if not job_id or self.job_registry is None:
+                return True
+            try:
+                snapshot = self.job_registry.status_of(str(job_id))
+            except Exception:  # noqa: BLE001 — 注册表异常 fail-open
+                return True
+            if snapshot is None:
+                return True
+            status = getattr(snapshot, "status", snapshot)
+            return bool(getattr(status, "is_terminal", True))
+        if kind in ("session", "delegation"):
+            session_id = wait_on.get("session_id")
+            if not session_id or self.job_registry is None:
+                return True
+            try:
+                snapshots = self.job_registry.list_jobs(owner=str(session_id))
+            except Exception:  # noqa: BLE001 — 注册表异常 fail-open
+                return True
+            for snapshot in snapshots or []:
+                status = getattr(snapshot, "status", None)
+                if status is not None and not getattr(
+                    status, "is_terminal", False
+                ):
+                    return False
+            return True
+        if kind == "pid":
+            try:
+                pid = int(wait_on.get("pid"))
+            except (TypeError, ValueError):
+                return True
+            return not self._pid_alive(pid)
+        return True
 
     # ─── 执行循环 ──────────────────────────────────────────────────
 
@@ -404,6 +658,36 @@ class GoalService:
                     )
                     break
                 goal = fresh
+
+                # G9：显式等待 —— 释放认领、停泊轮询屏障；等待不消耗轮预算。
+                if fresh.status is GoalStatus.WAITING:
+                    goal, claim_held = await self._park_until_wait_resolved(
+                        goal_id, claim_held
+                    )
+                    if goal is None:
+                        break
+                    fresh = self.goal_repo.get(goal_id)
+                    if fresh is None or fresh.status in (
+                        GoalStatus.PAUSED,
+                        GoalStatus.BLOCKED,
+                        GoalStatus.DISARMED,
+                        GoalStatus.COMPLETED,
+                        GoalStatus.FAILED,
+                        GoalStatus.CANCELLED,
+                    ):
+                        break
+                    claimed = self.goal_repo.try_claim(goal_id)
+                    if claimed is None:
+                        logger.info(
+                            "Goal %s: claim lost while waiting on barrier",
+                            goal_id,
+                        )
+                        break
+                    goal = claimed
+                    goal.status = GoalStatus.RUNNING
+                    self.goal_repo.update(goal)
+                    claim_held = True
+                    continue
 
                 if not await self._should_continue(goal):
                     budget_stop_reason = self._budget_stop_reason(goal)
@@ -511,6 +795,44 @@ class GoalService:
                 round_result.gap_fingerprint = self._checkpoint_gap_fingerprint(
                     checkpoint_report
                 )
+
+                # 4.5 G8：确定性质量门禁 —— LLM 审查前执行；失败即跳过本轮
+                # 审查/审计，把门禁输出作为下一轮反馈；连续失败达上限熔断。
+                gate_failure = await self._evaluate_quality_gates(
+                    goal, round_result
+                )
+                if gate_failure is not None:
+                    self._finish_round(round_id, round_result)
+                    if (
+                        gate_failure["attempt"]
+                        >= gate_failure["max_attempts"]
+                    ):
+                        detail = (
+                            f"质量门禁连续 {gate_failure['attempt']} 轮失败："
+                            f"{gate_failure['command']}"
+                        )
+                        applied = self._apply_auto_block(
+                            goal,
+                            GoalReasonCode.GATE_FAILED,
+                            detail,
+                            expected_revision=revision_before,
+                        )
+                        if not applied:
+                            continue
+                        claim_held = False
+                        logger.warning(
+                            "Goal %s auto-blocked: %s", goal_id, detail
+                        )
+                        break
+                    if not self._save_goal_cas(goal, revision_before):
+                        logger.warning(
+                            "Goal %s: gate failure save discarded "
+                            "(revision changed)",
+                            goal_id,
+                        )
+                        continue
+                    await asyncio.sleep(5)
+                    continue
 
                 # 5. 完成度审查（Phase 3: LLM 审查）
                 is_complete = await self._review_completion(goal, checkpoint_report)
@@ -762,6 +1084,84 @@ class GoalService:
         return total
 
     @staticmethod
+    def _gate_attempt_streak(
+        rounds: List[ExecutionRound], command: str
+    ) -> int:
+        """统计轮次尾部"连续同一门禁失败"的轮数（断链即停）。"""
+        target = gate_fingerprint(command)
+        streak = 0
+        for record in reversed(rounds):
+            failure = record.gate_failure
+            if not failure:
+                break
+            fingerprint = failure.get("fingerprint") or gate_fingerprint(
+                str(failure.get("command", ""))
+            )
+            if fingerprint != target:
+                break
+            streak += 1
+        return streak
+
+    async def _evaluate_quality_gates(
+        self, goal: Goal, round_result: ExecutionRound
+    ) -> Optional[Dict[str, Any]]:
+        """G8：检查点后、LLM 审查前执行确定性门禁。
+
+        失败时把明细（命令 / 退出码 / 输出尾部 / 连续尝试次数）写进
+        ``round_result.gate_failure`` 并返回；全部门禁通过返回 None。
+        门禁执行器自身永不抛错，此处无需额外异常处理。
+        """
+        result = await run_quality_gates(goal)
+        if result is None:
+            return None
+        gates = normalize_quality_gates(goal.quality_gates)
+        failure: Dict[str, Any] = {
+            "command": result.command,
+            "exit_code": result.exit_code,
+            "output_tail": result.output_tail,
+            "timed_out": result.timed_out,
+            "duration_s": result.duration_s,
+            "fingerprint": gate_fingerprint(result.command),
+            "max_attempts": gate_max_attempts_for(gates, result.command),
+        }
+        round_result.gate_failure = failure
+        # 当前轮已追加进 goal.rounds —— 尾部连续失败计数即"第几次尝试"。
+        failure["attempt"] = self._gate_attempt_streak(
+            goal.rounds, result.command
+        )
+        logger.warning(
+            "Goal %s: quality gate failed (attempt %d/%d): %s",
+            goal.id,
+            failure["attempt"],
+            failure["max_attempts"],
+            result.command,
+        )
+        return failure
+
+    async def _park_until_wait_resolved(
+        self, goal_id: str, claim_held: bool
+    ) -> Tuple[Optional[Goal], bool]:
+        """G9：执行循环停泊等待屏障，返回最新目标与认领状态。
+
+        等待期间释放认领、按 ``WAIT_POLL_INTERVAL_SECONDS`` 轮询；屏障
+        满足或状态被用户改变（pause/cancel 等）即返回。返回的 goal 为
+        None 表示目标已消失。
+        """
+        if claim_held:
+            self.goal_repo.release_claim(goal_id)
+        claim_held = False
+        parked = self.goal_repo.get(goal_id)
+        while parked is not None and parked.status is GoalStatus.WAITING:
+            if self._wait_barrier_met(parked):
+                resolved = await self.resolve_wait(
+                    goal_id, reason="等待屏障满足"
+                )
+                return resolved or parked, claim_held
+            await asyncio.sleep(WAIT_POLL_INTERVAL_SECONDS)
+            parked = self.goal_repo.get(goal_id)
+        return parked, claim_held
+
+    @staticmethod
     def _error_signature(record: ExecutionRound) -> str:
         """把轮次错误归一化为可比较的签名（小写、限长 200 字符）。"""
         return (record.error_message or "").strip().lower()[:200]
@@ -858,12 +1258,30 @@ class GoalService:
 
     @staticmethod
     def _round_request_text(goal: Goal, round_number: int) -> tuple:
-        """本轮送给 Planner 的目标文本 + 是否审计轮（Phase 2）。"""
+        """本轮送给 Planner 的目标文本 + 是否审计轮（Phase 2 / G8）。
+
+        G8：上一轮确定性门禁失败时，把命令、退出码与输出尾部直接注入
+        本轮请求，让下一轮先修门禁而不是靠 LLM 猜进展。
+        """
         audit_required = round_number % AUDIT_EVERY_ROUNDS == 0
+        text = goal.description
+        failure = goal.rounds[-1].gate_failure if goal.rounds else None
+        if failure:
+            text += (
+                "\n\n[质量门禁] 上一轮确定性门禁失败"
+                f"（第 {failure.get('attempt', '?')}/"
+                f"{failure.get('max_attempts', '?')} 次尝试）："
+                f"`{failure.get('command', '')}`\n"
+                f"退出码：{failure.get('exit_code')}\n"
+                "输出尾部：\n"
+                f"{failure.get('output_tail', '')}\n"
+                "请先修复门禁失败（测试 / lint / 构建）再推进；"
+                "门禁未通过前不得声明完成。"
+            )
         if not audit_required:
-            return goal.description, False
+            return text, False
         return (
-            goal.description
+            text
             + "\n\n[终态审计] 本轮为周期审计轮：请对照目标与检查点证据"
             "核验是否真正达成；不要把轮次推进、心跳或工具调用次数当作进展。",
             True,
@@ -1126,9 +1544,11 @@ class GoalService:
           completed —— 本轮后判定完成（已写终态 + 通知）
           continued —— 本轮有进展但未完成（状态回落 paused，可继续）
           blocked   —— 本轮毫无推进（完成度未涨且无任务成功），或连续同因
-                       失败达阈值（已写 BLOCKED），交由驱动结束本会话连跑
+                       失败 / 连续质量门禁失败达阈值（已写 BLOCKED），
+                       交由驱动结束本会话连跑
           paused    —— 预算耗尽，需人工上调预算后 resume
           deferred  —— 当前不在时间窗内（本轮未执行）
+          waiting   —— G9 等待屏障未满足（本轮未执行；等待不消耗轮预算）
           skipped   —— 不可续跑（不存在 / 终态 / 已被其它执行者认领）
           failed    —— 执行异常（已写终态 + 通知）
         """
@@ -1143,6 +1563,19 @@ class GoalService:
             GoalStatus.DISARMED,
         ):
             return "skipped"
+
+        # G9：等待相位 —— 屏障未满足直接返回 "waiting"（不认领、不耗轮）；
+        # 满足后唤醒为 PENDING 再走正常单轮流程。
+        if goal.status is GoalStatus.WAITING:
+            if not self._wait_barrier_met(goal):
+                logger.info(
+                    "Goal %s: continuation parked (waiting on barrier)",
+                    goal_id,
+                )
+                return "waiting"
+            goal = await self.resolve_wait(
+                goal_id, reason="等待屏障满足"
+            ) or goal
 
         if not self.time_window_mgr.should_execute_now(goal):
             logger.info("Goal %s: continuation deferred (outside time window)", goal_id)
@@ -1213,6 +1646,35 @@ class GoalService:
             round_result.gap_fingerprint = self._checkpoint_gap_fingerprint(
                 checkpoint_report
             )
+
+            # G8：确定性质量门禁 —— LLM 审查 / 审计之前；失败跳过审查，
+            # 输出作为下一轮反馈；连续失败达 max_attempts 自动 BLOCKED。
+            gate_failure = await self._evaluate_quality_gates(
+                goal, round_result
+            )
+            if gate_failure is not None:
+                self._finish_round(round_id, round_result)
+                if gate_failure["attempt"] >= gate_failure["max_attempts"]:
+                    detail = (
+                        f"质量门禁连续 {gate_failure['attempt']} 轮失败："
+                        f"{gate_failure['command']}"
+                    )
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.GATE_FAILED,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    return "blocked" if applied else "continued"
+                goal.status = GoalStatus.PAUSED
+                if not self._save_goal_cas(goal, revision_before):
+                    logger.warning(
+                        "Goal %s: gate failure save discarded "
+                        "(revision changed)",
+                        goal_id,
+                    )
+                return "continued"
 
             if await self._review_completion(goal, checkpoint_report):
                 self._finish_round(round_id, round_result)

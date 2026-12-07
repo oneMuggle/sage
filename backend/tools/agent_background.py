@@ -15,9 +15,9 @@ import asyncio
 import logging
 import uuid
 from contextlib import suppress
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
-from backend.domain.job import JobKind, JobSpec
+from backend.domain.job import JOB_CHANNEL, JobKind, JobSpec, JobStatus
 from backend.domain.off_peak import is_off_peak_turn
 from backend.services.job_registry import get_job_registry
 from backend.tools.base import ToolResult
@@ -68,7 +68,12 @@ async def start_background(
     prompt: str,
     subagent_type: Optional[str],
 ) -> ToolResult:
-    """登记并启动后台子代理，立即返回 running 句柄。"""
+    """登记并启动后台子代理，立即返回 running 句柄。
+
+    J9：后台子代理走 ``job`` 通道——每个 owner（会话）一个**串行 lane**，
+    同一会话的 fan-out 逐个跑；全局另有组预算（默认 3）。拿不到槽位时
+    作业排队等待（``status="queued"``），不拒绝、不丢。
+    """
     # O5：闲时执行轮内禁止再派发后台子代理（无人值守隔离）。
     if is_off_peak_turn():
         return ToolResult(
@@ -96,21 +101,24 @@ async def start_background(
             error=f"background_agent_limit (limit={MAX_BACKGROUND_AGENTS_PER_STREAM})",
         )
     handle_id = f"bg-{uuid.uuid4().hex[:12]}"
-    # 先登记 JobRegistry 再起 task：owner 并发超限时必须显式拒绝，不能
-    # 起了一个脱离注册表（不可观测 / 不可取消）的孤儿作业。
-    try:
-        job_id = _register_job(handle_id, session_id, stream_id, description)
-    except RuntimeError as exc:
-        return ToolResult(
-            success=False,
-            error=f"background_agent_job_limit: {exc}",
+
+    def _starter(job_id: Optional[str]) -> None:
+        """拿到 lane 槽位后真正起跑（J9：可能延后到前一个作业结束）。"""
+        task = asyncio.create_task(
+            _run_background(
+                tool,
+                handle_id,
+                stream_id,
+                description,
+                prompt,
+                subagent_type,
+                main_agent,
+                session_id,
+            )
         )
-    _BACKGROUND_COUNTS[stream_id] = running + 1
-    task = asyncio.create_task(
-        _run_background(tool, handle_id, stream_id, description, prompt, subagent_type, main_agent, session_id)
-    )
-    _BACKGROUND_TASKS[handle_id] = task
-    if job_id is not None:
+        _BACKGROUND_TASKS[handle_id] = task
+        if not job_id:
+            return
         try:
             get_job_registry().attach_task(job_id, task)
         except Exception:  # noqa: BLE001 — attach 失败不影响后台执行
@@ -118,27 +126,92 @@ async def start_background(
                 "后台子代理 JobRegistry attach 失败 handle=%s", handle_id,
                 exc_info=True,
             )
-        else:
-            _BACKGROUND_JOB_IDS[handle_id] = job_id
-            _record_job_output(job_id, f"[start] {description}")
+            return
+        _record_job_output(job_id, f"[start] {description}")
+
+    def _release_queued(job_id: str) -> None:
+        """排队期间被取消：执行体从未启动，回收 stream 配额与句柄索引。"""
+        _BACKGROUND_JOB_IDS.pop(handle_id, None)
+        _release_background_count(stream_id)
+
+    # 先登记 JobRegistry 再起 task：owner 并发超限时必须显式拒绝，不能
+    # 起了一个脱离注册表（不可观测 / 不可取消）的孤儿作业。
+    try:
+        job_id = _register_job(
+            handle_id,
+            session_id,
+            stream_id,
+            description,
+            starter=_starter,
+            on_pending_cancel=_release_queued,
+        )
+    except RuntimeError as exc:
+        return ToolResult(
+            success=False,
+            error=f"background_agent_job_limit: {exc}",
+        )
+    _BACKGROUND_COUNTS[stream_id] = running + 1
+    if job_id is not None:
+        _BACKGROUND_JOB_IDS[handle_id] = job_id
+    else:
+        # 未登记（无 session_id 或登记失败）：直接起跑，脱离 J9 lane 约束。
+        _starter(None)
+    queued = _is_queued(job_id)
     logger.info(
-        "后台子代理已派发 handle=%s stream=%s running=%d",
+        "后台子代理已派发 handle=%s stream=%s running=%d status=%s",
         handle_id,
         stream_id,
         running + 1,
+        "queued" if queued else "running",
     )
     return ToolResult(
         success=True,
         content={
-            "status": "running",
+            "status": "queued" if queued else "running",
             "handle_id": handle_id,
             "description": description,
             "message": (
-                "子代理已在后台运行；完成后会以【后台子代理完成】通知你，"
+                "子代理已排队（当前会话已有后台子代理在跑），"
+                "起跑后会以【后台子代理完成】通知你。"
+                if queued
+                else "子代理已在后台运行；完成后会以【后台子代理完成】通知你，"
                 "期间可以继续其他工作。"
             ),
         },
     )
+
+
+def _is_queued(job_id: Optional[str]) -> bool:
+    """作业是否处于排队等待起跑的状态（J9）。"""
+    if not job_id:
+        return False
+    try:
+        return get_job_registry().status_of(job_id) is JobStatus.PENDING
+    except Exception:  # noqa: BLE001 — 状态查询失败按"已起跑"处理
+        return False
+
+
+def _release_background_count(stream_id: str) -> None:
+    """回收该 stream 的在飞计数（幂等）。"""
+    left = _BACKGROUND_COUNTS.get(stream_id, 1) - 1
+    if left > 0:
+        _BACKGROUND_COUNTS[stream_id] = left
+    else:
+        _BACKGROUND_COUNTS.pop(stream_id, None)
+
+
+def reset_background_state() -> None:
+    """重置模块级后台状态（测试用）。
+
+    排队中的作业（J9）会占住 owner 的 lane，测试之间若不清理，后一个用例
+    拿到的会是 ``queued`` 而不是 ``running``。
+    """
+    for task in list(_BACKGROUND_TASKS.values()):
+        with suppress(Exception):
+            task.cancel()
+    _BACKGROUND_TASKS.clear()
+    _BACKGROUND_COUNTS.clear()
+    _BACKGROUND_JOB_IDS.clear()
 
 
 def _register_job(
@@ -146,6 +219,9 @@ def _register_job(
     session_id: Optional[str],
     stream_id: str,
     description: str,
+    *,
+    starter: Optional[Callable[[Optional[str]], None]] = None,
+    on_pending_cancel: Optional[Callable[[str], None]] = None,
 ) -> Optional[str]:
     """把后台子代理登记进 JobRegistry，返回 job_id。
 
@@ -153,6 +229,9 @@ def _register_job(
     只作为元数据留档。owner 并发超限时 ``RuntimeError`` 向上传播，由调用方
     显式拒绝派发；其它登记异常只记日志（不影响后台执行，但作业会失去统一
     可观测性）。
+
+    走 ``JOB_CHANNEL`` 通道 → 参与 J9 的 per-owner 串行 lane 与组预算；
+    ``starter`` 在真正拿到槽位时调用（排队中的作业不会提前起跑）。
     """
     if not session_id:
         return None
@@ -164,7 +243,10 @@ def _register_job(
                 label=description,
                 owner_session_id=session_id,
                 metadata={"handle_id": handle_id, "stream_id": stream_id},
-            )
+                channel=JOB_CHANNEL,
+            ),
+            starter=starter,
+            on_pending_cancel=on_pending_cancel,
         )
     except RuntimeError:
         raise
@@ -295,11 +377,7 @@ async def _run_background(
             with suppress(asyncio.CancelledError):
                 await progress_task
         _BACKGROUND_TASKS.pop(handle_id, None)
-        left = _BACKGROUND_COUNTS.get(stream_id, 1) - 1
-        if left > 0:
-            _BACKGROUND_COUNTS[stream_id] = left
-        else:
-            _BACKGROUND_COUNTS.pop(stream_id, None)
+        _release_background_count(stream_id)
 
     if result.success:
         payload = result.content if isinstance(result.content, dict) else {}

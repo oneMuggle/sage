@@ -21,14 +21,16 @@ import asyncio
 import logging
 import os
 import socket
+import threading
 import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Set
+from typing import Any, Callable, Deque, Dict, List, Optional, Set
 
 from backend.domain.job import (
+    JOB_CHANNEL,
     JobKind,
     JobSnapshot,
     JobSpec,
@@ -67,6 +69,14 @@ class JobRegistry:
     #: 单个 owner 同时在飞的作业上限。
     MAX_CONCURRENT_PER_OWNER = 4
 
+    #: J9：``job`` 通道的组预算——全局同时在跑的后台作业上限。
+    #: 超出时新作业进入 ``pending`` 队列排队，不拒绝、不丢。
+    JOB_GROUP_BUDGET = 3
+
+    #: J9：单个 owner 在 ``job`` 通道内的串行 lane 并发。
+    #: 一个会话的 fan-out 逐个跑，不会互相踩踏。
+    LANE_MAX_CONCURRENT = 1
+
     #: 终态作业保留时长（秒）。超过后由 ``prune_terminal`` 回收，
     #: 防止长运行进程的 ``_jobs`` / ``_by_owner`` 无限膨胀。
     TERMINAL_TTL_SECONDS = 3600
@@ -97,6 +107,17 @@ class JobRegistry:
         self._notified: Set[str] = set()
         # J7：Stop 级联后的投递抑制窗口（owner → monotonic 截止时间）。
         self._suppressed_owners: Dict[str, float] = {}
+        # J9：per-owner 串行 lane + 组预算。
+        # 准入可能来自任意线程（取消端点是同步路由，跑在线程池），故加锁。
+        self._admit_lock = threading.RLock()
+        # 排队等待起跑的作业（先到先得）。
+        self._pending_order: List[str] = []
+        # job_id → 起跑回调（拿到槽位时调用，参数为 job_id）。
+        self._starters: Dict[str, Callable[[str], None]] = {}
+        # job_id → 排队期间被取消时的回调（回收调用方侧配额）。
+        self._cancel_handlers: Dict[str, Callable[[str], None]] = {}
+        # job_id → 注册时所在的事件循环（跨线程起跑时投递用）。
+        self._job_loops: Dict[str, Optional[asyncio.AbstractEventLoop]] = {}
 
     @staticmethod
     def _default_repository() -> Optional[Any]:
@@ -112,11 +133,26 @@ class JobRegistry:
 
     # ─── 注册与查询 ──────────────────────────────────────────────────
 
-    def register(self, spec: JobSpec) -> str:
+    def register(
+        self,
+        spec: JobSpec,
+        *,
+        starter: Optional[Callable[[str], None]] = None,
+        on_pending_cancel: Optional[Callable[[str], None]] = None,
+    ) -> str:
         """登记一个作业，返回 job_id。
 
         登记时即占用 owner 的并发名额；若该 owner 已达上限则抛出
         ``RuntimeError``，由调用方决定是否降级。
+
+        J9 准入：``spec.channel`` 非空的作业参与「per-owner 串行 lane +
+        组预算」两道门。拿不到槽位时作业进入 ``pending`` 状态排队（前到
+        先得），不拒绝、不丢；槽位释放后由 ``_admit_ready`` 提升起跑，
+        此刻才调用 ``starter(job_id)``。``spec.channel`` 为空的作业
+        （如闲时任务，由容量组 O10 管控）豁免这两道门，立即起跑。
+
+        ``on_pending_cancel`` 只在**排队期间**被取消时调用（执行体从未
+        启动，调用方需要自己回收配额）。
         """
         running = self._owner_running_count(spec.owner_session_id)
         if running >= self.MAX_CONCURRENT_PER_OWNER:
@@ -131,16 +167,17 @@ class JobRegistry:
         job_id = f"job-{uuid.uuid4().hex[:12]}"
         now = time.monotonic()
         wall = time.time()
+        gated = bool(spec.channel) and not self._can_start(spec.owner_session_id)
         self._jobs[job_id] = {
             "spec": spec,
-            "status": JobStatus.RUNNING,
+            "status": JobStatus.PENDING if gated else JobStatus.RUNNING,
             "started_at": now,
             "started_at_wall": datetime.fromtimestamp(
                 wall, tz=timezone.utc  # noqa: UP017 — py3.8 兼容（datetime.UTC 是 3.11+）
             ),
             "last_progress_at": now,
             "last_progress_wall": wall,
-            "progress_reason": "registered",
+            "progress_reason": "queued" if gated else "registered",
             "output": deque(maxlen=OUTPUT_RING_LINES),
             "ended_at": None,
             "result_summary": None,
@@ -148,14 +185,25 @@ class JobRegistry:
             "cause": None,
         }
         self._by_owner.setdefault(spec.owner_session_id, set()).add(job_id)
+        if gated:
+            self._pending_order.append(job_id)
+        if starter is not None:
+            self._starters[job_id] = starter
+        if on_pending_cancel is not None:
+            self._cancel_handlers[job_id] = on_pending_cancel
+        self._job_loops[job_id] = self._current_loop()
         self._prepare_output_file(job_id)
         self._persist_now(job_id)
         logger.info(
-            "job registered id=%s kind=%s owner=%s",
+            "job registered id=%s kind=%s owner=%s channel=%s status=%s",
             job_id,
             spec.kind.value,
             spec.owner_session_id,
+            spec.channel or "-",
+            self._jobs[job_id]["status"].value,
         )
+        if not gated:
+            self._start_job(job_id)
         return job_id
 
     def list_jobs(self, owner: Optional[str] = None) -> List[JobSnapshot]:
@@ -396,11 +444,24 @@ class JobRegistry:
 
         返回是否成功发起取消（作业不存在或已终态时返回 False）。
         执行体未在宽限期内收敛时，由 ``_force_kill`` 兜底置 KILLED。
+
+        J9：排队中（``pending``）的作业还没有执行体，直接置 KILLED 并
+        回调 ``on_pending_cancel``（调用方需回收自己占的配额）。
         """
         record = self._jobs.get(job_id)
         if record is None or record["status"].is_terminal:
             return False
         if record["status"] is JobStatus.STOPPING:
+            return True
+        if record["status"] is JobStatus.PENDING:
+            self._finish(
+                job_id,
+                JobStatus.KILLED,
+                "cancelled before start",
+                cause=cause,
+            )
+            self._notify_pending_cancel(job_id)
+            logger.info("job cancel requested (queued) id=%s cause=%s", job_id, cause)
             return True
         record["status"] = JobStatus.STOPPING
         record["cause"] = cause
@@ -480,6 +541,10 @@ class JobRegistry:
             self._output_lossy.pop(job_id, None)
             self._last_persist.pop(job_id, None)
             self._notified.discard(job_id)
+            self._drop_pending(job_id)
+            self._starters.pop(job_id, None)
+            self._cancel_handlers.pop(job_id, None)
+            self._job_loops.pop(job_id, None)
             if self._repo is not None:
                 try:
                     self._repo.delete(job_id)
@@ -524,6 +589,123 @@ class JobRegistry:
                 count += 1
         return count
 
+    # ─── J9：per-owner 串行 lane + 组预算 ───────────────────────────
+
+    @staticmethod
+    def _current_loop() -> Optional[asyncio.AbstractEventLoop]:
+        """当前线程的事件循环；无运行中循环时返回 None。"""
+        try:
+            return asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+
+    def _channel_active_count(self) -> int:
+        """``job`` 通道里真正在跑（RUNNING/STOPPING）的作业数。
+
+        排队中的作业不计入——它们还没占槽，否则永远不会有人被提升。
+        """
+        count = 0
+        for record in self._jobs.values():
+            if record["spec"].channel != JOB_CHANNEL:
+                continue
+            if record["status"] in (JobStatus.RUNNING, JobStatus.STOPPING):
+                count += 1
+        return count
+
+    def _owner_channel_active_count(self, owner: str) -> int:
+        """owner 在 ``job`` 通道里真正在跑的作业数（lane 占用）。"""
+        count = 0
+        for job_id in self._by_owner.get(owner, ()):
+            record = self._jobs.get(job_id)
+            if record is None:
+                continue
+            if record["spec"].channel != JOB_CHANNEL:
+                continue
+            if record["status"] in (JobStatus.RUNNING, JobStatus.STOPPING):
+                count += 1
+        return count
+
+    def _can_start(self, owner: str) -> bool:
+        """该 owner 的作业此刻能否起跑（lane 未占 + 组预算未满）。"""
+        if self._channel_active_count() >= self.JOB_GROUP_BUDGET:
+            return False
+        if self._owner_channel_active_count(owner) >= self.LANE_MAX_CONCURRENT:
+            return False
+        return True
+
+    def _drop_pending(self, job_id: str) -> None:
+        """把作业移出排队队列（幂等）。"""
+        if job_id in self._pending_order:
+            self._pending_order.remove(job_id)
+
+    def _start_job(self, job_id: str) -> None:
+        """起跑作业：调用 ``starter``，必要时投递到作业所属的事件循环。
+
+        取消端点是同步路由（FastAPI 线程池），触发提升时当前线程**没有**
+        运行中的事件循环，直接调 ``starter`` 里的 ``asyncio.create_task``
+        会抛 "no running event loop"。因此按注册时捕获的 loop 投递。
+        """
+        starter = self._starters.get(job_id)
+        if starter is None:
+            return
+        loop = self._job_loops.get(job_id)
+        running = self._current_loop()
+        if loop is None or running is loop:
+            self._invoke_starter(job_id, starter)
+            return
+        try:
+            loop.call_soon_threadsafe(self._invoke_starter, job_id, starter)
+        except RuntimeError:  # pragma: no cover — loop 已关闭
+            logger.debug("job starter loop closed id=%s", job_id)
+            self._invoke_starter(job_id, starter)
+
+    def _invoke_starter(self, job_id: str, starter: Callable[[str], None]) -> None:
+        """执行起跑回调；失败则把作业结算为失败（不留悬空 running）。"""
+        try:
+            starter(job_id)
+        except Exception:  # noqa: BLE001 — 启动失败不应连带注册表崩
+            logger.warning("job starter failed id=%s", job_id, exc_info=True)
+            self._finish(
+                job_id,
+                JobStatus.FAILED,
+                "job starter failed",
+                cause="error",
+            )
+
+    def _admit_ready(self) -> None:
+        """把排队中的作业按先到先得提升为 RUNNING（J9 准入）。
+
+        跳过「owner lane 仍被占用」或「组预算已满」的作业——它们留在队列
+        里等下一个空位。同一 owner 的排队作业保持相对顺序：前一个占住
+        lane 时，后面的自然排队。
+        """
+        with self._admit_lock:
+            for job_id in list(self._pending_order):
+                record = self._jobs.get(job_id)
+                if record is None or record["status"] is not JobStatus.PENDING:
+                    self._drop_pending(job_id)
+                    continue
+                owner = record["spec"].owner_session_id
+                if not self._can_start(owner):
+                    continue
+                self._drop_pending(job_id)
+                record["status"] = JobStatus.RUNNING
+                record["progress_reason"] = "admitted"
+                self._persist_now(job_id)
+                self._start_job(job_id)
+
+    def _notify_pending_cancel(self, job_id: str) -> None:
+        """通知调用方：排队中的作业被取消（执行体从未启动）。"""
+        handler = self._cancel_handlers.pop(job_id, None)
+        if handler is None:
+            return
+        try:
+            handler(job_id)
+        except Exception:  # noqa: BLE001 — 回收失败不影响注册表状态
+            logger.warning(
+                "job pending-cancel handler failed id=%s", job_id, exc_info=True
+            )
+
     def _finish(
         self,
         job_id: str,
@@ -547,7 +729,10 @@ class JobRegistry:
         if cause is not None:
             record["cause"] = cause
         self._tasks.pop(job_id, None)
+        self._drop_pending(job_id)
         self._persist_terminal(job_id)
+        # J9：作业让出 lane / 组预算的槽位后，立刻给排队中的作业让路。
+        self._admit_ready()
 
     def _snapshot(self, job_id: str) -> Optional[JobSnapshot]:
         record = self._jobs.get(job_id)

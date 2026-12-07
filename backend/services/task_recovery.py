@@ -13,6 +13,10 @@ resume，避免崩溃循环自我放大）。
 
 两者都调用 ``GoalRepository.reset_running_to_paused()`` 并推一条暂停通知。
 
+WAITING（G9）目标不持有 claim，lease / 孤儿扫描都找不到，额外做一次
+显式扫描：``find_waiting_goals()`` → ``reset_waiting_to_paused()``，
+同样回退到 PAUSED 并推送通知，不自动续跑。
+
 定时任务（``scheduled_tasks``）同构处理：它没有 PENDING/RUNNING 状态机，
 只有 SQL 认领租约；进程崩溃时 ``SchedulerService._fire`` 的 finally 不会
 执行，认领会残留 —— 由 ``recover_interrupted_scheduled_tasks()`` 在租约
@@ -104,6 +108,25 @@ def recover_interrupted_goals(
             _notify_recovered_pause(repo, goal.id)
             recovered += 1
             recovered_ids.add(goal.id)
+
+    # 3. WAITING 扫描（G9）：等待中的目标不持有 claim，lease/孤儿扫描
+    #    都找不到它们，需显式回退。与 RUNNING 恢复一致：不自动续跑。
+    waiting_goals = repo.find_waiting_goals()
+    waiting_changed = repo.reset_waiting_to_paused()
+    for goal in waiting_goals:
+        logger.warning(
+            "Recovered waiting goal %s → PAUSED (process restarted)",
+            goal.id,
+        )
+        _notify_recovered_pause(repo, goal.id)
+        recovered += 1
+        recovered_ids.add(goal.id)
+    if waiting_changed != len(waiting_goals):  # pragma: no cover — 并发写边界
+        logger.info(
+            "Task recovery: waiting reset changed %d row(s) for %d scanned goal(s)",
+            waiting_changed,
+            len(waiting_goals),
+        )
 
     if recovered > 0:
         logger.info("Task recovery: restored %d goal(s) to PAUSED", recovered)

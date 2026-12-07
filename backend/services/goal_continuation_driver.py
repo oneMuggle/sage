@@ -165,6 +165,11 @@ class GoalContinuationDriver:
                     self._target_repo.set_phase(session_id, PHASE_COMPLETE)
                     self.disarm(session_id)
                     return
+                if outcome == "waiting":
+                    # G9：等待屏障未满足 —— 保持 armed（不 disarm、不记
+                    # blocked），按轮询间隔重试；等待不消耗轮预算。
+                    await asyncio.sleep(self._poll_seconds)
+                    continue
                 if outcome == "blocked":
                     if self._record_blocked_round(session_id, target.goal_id):
                         return
