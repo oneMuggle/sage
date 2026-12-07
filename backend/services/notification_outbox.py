@@ -237,16 +237,34 @@ def push_off_peak_notification(
 def drain_outbox(
     limit: int = DRAIN_BATCH_SIZE,
     kind: Optional[str] = None,
+    per_kind_limit: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """拉取未投递通知（``delivered_at IS NULL``）。
 
     Args:
         limit: 单次最多返回条数。
         kind: 可选过滤；仅返回该 kind 的通知。None = 全部 kind。
+        per_kind_limit: X2：按 kind 均分预算——单类最多返回这么多条，
+            避免某一类积压挤占其它类的单轮投递。
 
     返回通知列表（每条含 ``outbox_id`` 供回执使用）。不自动标记已投递。
     """
     conn = get_database().get_connection()
+    if per_kind_limit is not None and kind is None:
+        kind_rows = conn.execute(
+            "SELECT DISTINCT kind FROM notification_outbox "
+            "WHERE delivered_at IS NULL"
+        ).fetchall()
+        combined: List[Dict[str, Any]] = []
+        for row in kind_rows:
+            combined.extend(
+                drain_outbox(
+                    limit=min(int(limit), int(per_kind_limit)),
+                    kind=str(row["kind"]),
+                )
+            )
+        combined.sort(key=lambda item: item["created_at"])
+        return combined[: int(limit)]
     if kind is not None:
         cursor = conn.execute(
             """

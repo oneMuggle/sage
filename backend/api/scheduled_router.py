@@ -89,6 +89,8 @@ class TaskOut(BaseModel):
     last_duration_ms: Optional[int] = None
     misfire_grace_ms: Optional[int] = None
     misfire_on_miss: Optional[str] = None
+    pending_occurrence_run_id: Optional[str] = None
+    pending_occurrence_scheduled_at: Optional[int] = None
 
 
 def _task_to_dict(task: Any) -> Dict[str, Any]:
@@ -113,6 +115,12 @@ def _task_to_dict(task: Any) -> Dict[str, Any]:
         "last_duration_ms": getattr(task, "last_duration_ms", None),
         "misfire_grace_ms": getattr(task, "misfire_grace_ms", None),
         "misfire_on_miss": getattr(task, "misfire_on_miss", None),
+        "pending_occurrence_run_id": getattr(
+            task, "pending_occurrence_run_id", None
+        ),
+        "pending_occurrence_scheduled_at": getattr(
+            task, "pending_occurrence_scheduled_at", None
+        ),
     }
 
 
@@ -423,7 +431,8 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
         # 单次 drain 后按 kind 分区 —— drain_outbox 不会 mark delivered，
         # 多次调用会返回重叠的行集，导致 Electron 端重复显示 OS 通知
         # (HIGH-1) 并挤占 50 条 drain 预算 (HIGH-2)。
-        outbox_items = drain_outbox()
+        # X2：按 kind 均分单轮投递预算（单类 ≤20），避免某类积压挤占其它类。
+        outbox_items = drain_outbox(per_kind_limit=20)
         scheduled_items = [
             item for item in outbox_items if item.get("kind") == "scheduled_task"
         ]

@@ -1526,7 +1526,8 @@ class SchedulerService:
                 with self._lock:
                     self._running.discard(task.id)
                 self._release_claim(task.id)
-                self._push_notification(task, error)
+                if self._observe_incident(task, error, manual):
+                    self._push_notification(task, error)
 
     def _acquire_claim(self, task_id: str) -> bool:
         """SQL 级单飞认领（TEC M0.4）。
@@ -1556,6 +1557,30 @@ class SchedulerService:
             self._repository.release_claim(task_id)
         except Exception:  # noqa: BLE001 — 释放失败留给崩溃恢复扫描兜底
             logger.exception("task %s: SQL claim release failed", task_id)
+
+    def _observe_incident(
+        self, task: ScheduledTask, error: Optional[str], manual: bool
+    ) -> bool:
+        """S7：按 (task, 错误签名) 聚合失败，决定是否推送终态通知。
+
+        手动触发总是通知；自动触发的同签名失败在冷却期内只首次/24h 提醒。
+        事故追踪失败时 fail-open（照常通知）。
+        """
+        try:
+            from backend.services.scheduler_incidents import (
+                get_scheduler_incident_tracker,
+            )
+
+            tracker = get_scheduler_incident_tracker()
+            if manual:
+                return True
+            if error:
+                return tracker.observe_failure(task.id, error)
+            tracker.observe_success(task.id)
+            return True
+        except Exception:  # noqa: BLE001 — 事故追踪失败不得阻断通知
+            logger.debug("incident tracking failed for %s", task.id, exc_info=True)
+            return True
 
     def _push_notification(self, task: ScheduledTask, error: Optional[str]) -> None:
         """持久化定时任务终态通知到 outbox（TEC v2 G4）。
@@ -1652,6 +1677,16 @@ class SchedulerService:
             except Exception:  # noqa: BLE001 — 诊断失败不影响快照
                 logger.debug("occurrence snapshot failed", exc_info=True)
 
+        incidents: List[Dict[str, Any]] = []
+        try:
+            from backend.services.scheduler_incidents import (
+                get_scheduler_incident_tracker,
+            )
+
+            incidents = get_scheduler_incident_tracker().snapshot()
+        except Exception:  # noqa: BLE001 — 诊断失败不影响快照
+            logger.debug("incident snapshot failed", exc_info=True)
+
         return {
             "scheduler_started": self.is_running(),
             "executor_injected": self._executor is not None,
@@ -1668,6 +1703,7 @@ class SchedulerService:
             # Phase 1：occurrence 账本
             "recent_occurrences": recent_occurrences,
             "occurrence_status_counts": occurrence_status_counts,
+            "incidents": incidents,
         }
 
     def _record_run(
