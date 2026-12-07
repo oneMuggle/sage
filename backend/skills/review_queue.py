@@ -8,6 +8,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from backend.domain.capacity import CapacityGroup
+from backend.services.capacity import get_capacity_coordinator
+
 logger = logging.getLogger(__name__)
 
 # 2026-09-14: 并发 enqueue 偶发丢事件（CI Windows: 5 线程 x 20 条只落 97 条）。
@@ -179,6 +182,22 @@ class ReviewQueue:
                 created_at=created_at,
             )
 
+    def _has_pending_event(self) -> bool:
+        """是否有待处理事件（只读探针）。
+
+        空闲时用它替代 ``_dequeue_next()``，避免每次轮询都走一遍写锁 + UPDATE
+        路径；查库失败时按"有事件"处理（宁可多查一次，也别漏掉事件）。
+        """
+        try:
+            with self._write_lock, self._connect() as conn:
+                row = conn.execute(
+                    "SELECT 1 FROM review_events WHERE status = 'pending' LIMIT 1"
+                ).fetchone()
+            return row is not None
+        except sqlite3.Error as exc:
+            logger.debug("审阅队列待处理事件探测失败: %s", exc)
+            return True
+
     # ------------------------------------------------------------------ #
     # Event status transitions
     # ------------------------------------------------------------------ #
@@ -252,17 +271,36 @@ class ReviewQueue:
     def _worker_loop(self) -> None:
         """Background worker loop: dequeue → process → mark done/failed."""
         while self.running:
-            event = self._dequeue_next()
-            if event is not None:
-                try:
-                    self._process_event(event)
-                    self._mark_done(event.id)
-                except Exception as e:
-                    logger.error("Review processing failed: %s", e)
-                    self._mark_failed(event.id, str(e))
-            else:
+            if not self._has_pending_event():
                 self._wake.clear()
                 self._wake.wait(timeout=1.0)
+                continue
+
+            # 容量准入（O10）：review 组槽位用尽时**不出队**——事件保持
+            # 'pending'，等下一个空闲轮次再处理，既不丢事件也不写库。
+            lease, denial = get_capacity_coordinator().acquire(
+                CapacityGroup.REVIEW.value
+            )
+            if denial is not None:
+                logger.debug(
+                    "审阅队列容量不足，稍后重试：%s",
+                    denial.detail or denial.reason,
+                )
+                self._wake.clear()
+                self._wake.wait(timeout=1.0)
+                continue
+
+            try:
+                event = self._dequeue_next()
+                if event is not None:
+                    try:
+                        self._process_event(event)
+                        self._mark_done(event.id)
+                    except Exception as e:
+                        logger.error("Review processing failed: %s", e)
+                        self._mark_failed(event.id, str(e))
+            finally:
+                get_capacity_coordinator().release(lease)
 
     def _process_event(self, event: ReviewEvent) -> None:
         """Process a review event by calling ReviewService and storing the draft.

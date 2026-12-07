@@ -21,6 +21,7 @@ from backend.data.off_peak_repository import (
     PRIORITY_HEAD_START_SECONDS,
     OffPeakRepository,
 )
+from backend.domain.capacity import CapacityGroup
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.off_peak import (
     MAX_QUEUED_PER_SESSION,
@@ -31,6 +32,7 @@ from backend.domain.off_peak import (
     set_off_peak_turn,
 )
 from backend.domain.time_utils import utc_now
+from backend.services.capacity import get_capacity_coordinator
 from backend.services.resource_monitor import is_resource_available
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,9 @@ class OffPeakBudgetExceededError(RuntimeError):
 
 #: 执行期间续约 claim 租约的间隔（租约 600s，留足余量）。
 CLAIM_RENEW_INTERVAL_SECONDS = 200.0
+
+#: O10：闲时任务所属的容量组。
+CAPACITY_GROUP_OFF_PEAK = CapacityGroup.OFF_PEAK.value
 
 
 @contextmanager
@@ -240,6 +245,7 @@ class OffPeakService:
             item.task_id: index + 1 for index, item in enumerate(ordered)
         }
         resource_ok = is_resource_available()
+        capacity_ok = self._has_capacity()
         now = utc_now()
         result: List[dict] = []
         for task in tasks:
@@ -258,6 +264,9 @@ class OffPeakService:
                     data["wait_reason"] = "idle_required"
                 elif not resource_ok:
                     data["wait_reason"] = "resource"
+                elif capacity_ok is False:
+                    # O10：容量组预留槽已满（兄弟组不可借用）。
+                    data["wait_reason"] = "capacity"
                 else:
                     data["wait_reason"] = "queued"
             result.append(data)
@@ -279,6 +288,8 @@ class OffPeakService:
         O1：每轮先回收租约过期的 running 任务（进程卡死，不消耗重试）。
         O2：系统资源压力高于阈值时本轮不领取新任务（不消耗重试）。
         O6：同批任务并发执行，避免一个长任务阻塞整个调度轮。
+        O10：闲时任务占用 ``off_peak`` 容量组的预留槽（兄弟组不可借用）；
+        槽位不足时本轮少领或不领，任务留在队列里不消耗重试次数。
         """
         try:
             self.repo.recover_stale_claims()
@@ -291,16 +302,55 @@ class OffPeakService:
             )
             return []
 
-        claimed = self.repo.claim_due(idle_level=idle_level, limit=limit)
+        slots = self._acquire_capacity_slots(limit)
+        if not slots:
+            logger.info("off-peak dispatch skipped: capacity group exhausted")
+            return []
+
+        claimed = self.repo.claim_due(idle_level=idle_level, limit=len(slots))
+        # 多领的槽位还回去（队列里没那么多可领的任务）。
+        for lease in slots[len(claimed):]:
+            get_capacity_coordinator().release(lease)
+        slots = slots[: len(claimed)]
         if not claimed:
             return []
         await asyncio.gather(
-            *(self._execute_task(task) for task in claimed),
+            *(
+                self._execute_task(task, lease)
+                # 已按 len(claimed) 截断 slots，两侧等长；strict= 属 py3.10+，
+                # release/win7（3.8）不可用。
+                for task, lease in zip(claimed, slots)  # noqa: B905
+            ),
             return_exceptions=True,
         )
         return claimed
 
-    async def _execute_task(self, task: OffPeakTask) -> None:
+    def _has_capacity(self) -> Optional[bool]:
+        """O10：闲时容量组是否还有空槽；``None`` 表示未知（DB 不可用）。"""
+        try:
+            return get_capacity_coordinator().has_capacity(CAPACITY_GROUP_OFF_PEAK)
+        except Exception:  # noqa: BLE001 — 诊断信息不可用时按"未知"处理
+            logger.debug("off-peak capacity check failed", exc_info=True)
+            return None
+
+    def _acquire_capacity_slots(self, limit: int) -> List[Any]:
+        """O10：按容量组预留槽占用 ``min(limit, 可用槽)`` 个槽位。"""
+        coordinator = get_capacity_coordinator()
+        slots: List[Any] = []
+        for _ in range(max(0, int(limit))):
+            lease, denial = coordinator.acquire(CAPACITY_GROUP_OFF_PEAK)
+            if lease is None:
+                if denial is not None:
+                    logger.info(
+                        "off-peak capacity denied: reason=%s detail=%s",
+                        denial.reason,
+                        denial.detail,
+                    )
+                break
+            slots.append(lease)
+        return slots
+
+    async def _execute_task(self, task: OffPeakTask, lease: Any = None) -> None:
         """执行任务并维持 claim 租约（review H2：长任务不被误回收）。
 
         执行超过租约（600s）而没有续约时，调度 tick 会把任务回收为 queued
@@ -343,6 +393,8 @@ class OffPeakService:
             renewal.cancel()
             with suppress(asyncio.CancelledError):
                 await renewal
+            # O10：归还容量槽（未落库的租约由协调器忽略）。
+            get_capacity_coordinator().release(lease)
 
     def _register_off_peak_job(self, task: OffPeakTask):
         """J8：把闲时任务执行登记进 JobRegistry（统一进度/输出/取消视图）。"""

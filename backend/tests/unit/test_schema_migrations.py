@@ -132,6 +132,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         #     background_jobs / goal revision-boot-status_reason）
         # v37 目标 verifier 生命周期与计划版本（goal_execution_rounds
         #     verifier 列 + goal_plan_revisions 表）
+        # v38 容量组与预留槽（capacity_group_specs + capacity_leases）
         assert versions == {
             1,
             2,
@@ -170,6 +171,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             35,
             36,
             37,
+            38,
         }
         # schema_version 表已建（账本就绪）
     finally:
