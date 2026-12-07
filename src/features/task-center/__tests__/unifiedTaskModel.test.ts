@@ -34,11 +34,12 @@ import {
 } from '../unifiedTaskModel';
 
 describe('unifiedTaskModel / 状态映射表', () => {
-  it('goal 八状态全覆盖，completed → succeeded', () => {
+  it('goal 九状态全覆盖，completed → succeeded', () => {
     expect(GOAL_STATUS_MAP).toEqual({
       pending: 'queued',
       running: 'running',
       paused: 'paused',
+      waiting: 'paused',
       blocked: 'awaiting_approval',
       disarmed: 'paused',
       completed: 'succeeded',
@@ -116,6 +117,8 @@ const makeGoal = (over: Partial<Goal> = {}): Goal => ({
   revision: 1,
   boot_id: null,
   status_reason: null,
+  wait_on: null,
+  quality_gates: [],
   ...over,
 });
 

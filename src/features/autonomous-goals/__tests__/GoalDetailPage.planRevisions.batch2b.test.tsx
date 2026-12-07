@@ -67,6 +67,8 @@ const SYNTHETIC_GOAL: Goal = {
   revision: 1,
   boot_id: 'boot-1',
   status_reason: null,
+  wait_on: null,
+  quality_gates: [],
 };
 
 const SYNTHETIC_REVISION: GoalPlanRevision = {

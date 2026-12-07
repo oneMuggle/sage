@@ -1,7 +1,7 @@
 /**
  * 创建自主目标弹窗
  *
- * 表单字段：名称、描述、触发模式（立即/条件）、执行条件配置、闲时窗口、执行预算。
+ * 表单字段：名称、描述、触发模式（立即/条件）、执行条件配置、闲时窗口、执行预算、质量门禁。
  * 提交后通过 goalStore.create() 创建目标并关闭弹窗。
  */
 import { useState } from 'react';
@@ -56,6 +56,7 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
   const [offPeakEnd, setOffPeakEnd] = useState('06:00');
   const [maxRounds, setMaxRounds] = useState(10);
   const [maxHours, setMaxHours] = useState(8);
+  const [qualityGatesText, setQualityGatesText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,6 +69,7 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
     setOffPeakEnd('06:00');
     setMaxRounds(10);
     setMaxHours(8);
+    setQualityGatesText('');
     setError(null);
   };
 
@@ -92,6 +94,11 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
     setSubmitting(true);
     setError(null);
     try {
+      const qualityGates = qualityGatesText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .map((command) => ({ command }));
       const input: CreateGoalInput = {
         name: name.trim(),
         description: description.trim(),
@@ -105,6 +112,7 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
         },
         trigger_mode: triggerMode,
         execution_conditions: triggerMode === 'conditional' ? conditions : [],
+        ...(qualityGates.length > 0 ? { quality_gates: qualityGates } : {}),
       };
       await create(input);
       resetForm();
@@ -342,6 +350,21 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
               className="w-full"
             />
           </div>
+        </div>
+
+        {/* 质量门禁（G8）：每行一条命令，每轮在 LLM 验证前执行 */}
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium text-text">质量门禁（可选）</label>
+          <textarea
+            value={qualityGatesText}
+            onChange={(e) => setQualityGatesText(e.target.value)}
+            placeholder={'每行一条命令，例如：\npytest -q\nruff check .'}
+            rows={3}
+            className="w-full border border-border rounded-md px-3 py-2 text-sm bg-surface focus:outline-none focus:border-primary resize-none font-mono"
+          />
+          <p className="text-xs text-text-muted">
+            每轮在 LLM 验证前执行；失败输出会驱动下一轮修订，连续失败达上限自动阻塞。
+          </p>
         </div>
       </form>
     </Modal>
