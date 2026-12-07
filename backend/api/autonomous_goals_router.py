@@ -422,6 +422,21 @@ async def list_goal_rounds(goal_id: str, limit: int = 50) -> Dict[str, Any]:
     return {"goal_id": goal_id, "rounds": rows, "count": len(rows)}
 
 
+@router.get("/{goal_id}/plan/revisions")
+async def list_goal_plan_revisions(
+    goal_id: str, limit: int = 50
+) -> Dict[str, Any]:
+    """目标计划版本（G10）：按 revision 倒序返回计划演进记录（只读）。"""
+    service = _get_goal_service()
+    goal = await service.get_goal(goal_id)
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    rows = service.goal_repo.list_plan_revisions(
+        goal_id, limit=max(1, min(int(limit), 200))
+    )
+    return {"goal_id": goal_id, "revisions": rows, "count": len(rows)}
+
+
 @router.put("/{goal_id}", response_model=GoalOut)
 async def update_goal(goal_id: str, payload: UpdateGoalIn) -> GoalOut:
     """更新目标"""

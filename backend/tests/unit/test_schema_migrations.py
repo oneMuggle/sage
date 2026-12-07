@@ -130,6 +130,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         # v35 service_leases 多实例调度 leader 租约；
         # v36 任务系统可靠性（misfire 覆盖 / off-peak claim 预算 /
         #     background_jobs / goal revision-boot-status_reason）
+        # v37 目标 verifier 生命周期与计划版本（goal_execution_rounds
+        #     verifier 列 + goal_plan_revisions 表）
         assert versions == {
             1,
             2,
@@ -167,6 +169,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             34,
             35,
             36,
+            37,
         }
         # schema_version 表已建（账本就绪）
     finally:

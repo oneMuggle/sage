@@ -139,6 +139,15 @@ class BackgroundJobRepository:
         )
         conn.commit()
 
+    def mark_notified(self, job_id: str) -> None:
+        """标记完成通知已送达（J6 去重持久化）。"""
+        conn = self.db.get_connection()
+        conn.execute(
+            "UPDATE background_jobs SET notified = 1 WHERE job_id = ?",
+            (job_id,),
+        )
+        conn.commit()
+
     def get(self, job_id: str) -> Optional[Dict[str, Any]]:
         conn = self.db.get_connection()
         row = conn.execute(
