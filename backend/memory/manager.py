@@ -24,6 +24,7 @@ from backend.chat.memory_budget import (
     MAX_MEMORY_PREVIEW_CHARS,
     memory_items_for_budget,
 )
+from backend.chat.memory_layers import MemoryLayerBudget
 from backend.memory import scope as memory_scope
 from backend.memory.episodic import EpisodicMemory
 from backend.memory.semantic import SemanticMemory
@@ -806,6 +807,20 @@ class MemoryManager:
             per_category_limit = 3
             preview_chars = 100
 
+        # P1-13: 分层预算 —— 各层独立额度，逐层扣减；无预算时保持旧行为。
+        layer_plan = (
+            MemoryLayerBudget(int(memory_budget_tokens))
+            if memory_budget_tokens is not None and memory_budget_tokens > 0
+            else None
+        )
+
+        def _fit_layer(layer: str, text: str) -> str:
+            return layer_plan.fit(layer, text) if layer_plan is not None else text
+
+        _episodic_injected = 0
+        _semantic_injected = 0
+        _budget_cut = False
+
         # 用户画像（USER.md 概念）: 持久画像快照置于上下文顶部（best-effort）。
         # 让 legacy SageAgent（经 memory_manager.get_context）与 hex
         # ChatService（经 MemoryAdapter.retrieve → MemoryContext.core）都能
@@ -822,7 +837,11 @@ class MemoryManager:
                 )
                 profile_snapshot = profile_store.get_snapshot()
                 if profile_snapshot:
-                    parts.append(profile_snapshot)
+                    fitted_profile = _fit_layer("profile", profile_snapshot)
+                    if fitted_profile.strip():
+                        parts.append(fitted_profile)
+                    else:
+                        _budget_cut = True
             except Exception as exc:
                 logger.debug(f"用户画像快照注入失败: {exc}")
 
@@ -839,7 +858,13 @@ class MemoryManager:
 
                     project_snapshot = get_project_profile().get_snapshot(project_key)
                     if project_snapshot:
-                        parts.append(project_snapshot)
+                        fitted_project = _fit_layer("profile", project_snapshot)
+                        if fitted_project.strip():
+                            parts.append(fitted_project)
+                        else:
+                            # 用户画像可能已吃满 profile 层额度；显式告知而非静默丢弃。
+                            _budget_cut = True
+                            parts.append("\n[项目画像已按记忆预算省略]")
             except Exception as exc:
                 logger.debug(f"项目画像快照注入失败: {exc}")
 
@@ -851,18 +876,31 @@ class MemoryManager:
             else []
         )
         if working_context:
-            parts.append("【当前对话】")
+            working_lines = []
             for msg in working_context:
                 role = msg.get("role", "unknown")
                 content = msg.get("content", "")
-                parts.append(f"- [{role}]: {content[:preview_chars]}...")
+                line = f"- [{role}]: {content[:preview_chars]}..."
+                fitted_line = _fit_layer("working", line)
+                if not fitted_line:
+                    _budget_cut = True
+                    break
+                working_lines.append(fitted_line)
                 hits.append(
                     {
                         "id": f"working-{len(hits)}",
                         "memory_type": "working",
-                        "preview": f"[{role}]: {content[:preview_chars]}",
+                        # 无预算路径保持旧口径；有预算时与注入文本同源。
+                        "preview": (
+                            fitted_line[2:][:preview_chars]
+                            if layer_plan is not None
+                            else f"[{role}]: {content[:preview_chars]}"
+                        ),
                     }
                 )
+            if working_lines:
+                parts.append("【当前对话】")
+                parts.extend(working_lines)
 
         # 批次三 step 5：会话摘要，介于 working 与 episodic/semantic 之间。
         # 只注入当前 session 的 READY 摘要，FAILED / PENDING 不注入
@@ -877,15 +915,17 @@ class MemoryManager:
                 logger.warning(f"读取会话摘要失败: {exc}")
                 latest_ready = None
             if latest_ready is not None and latest_ready.content:
-                parts.append("\n【会话摘要】")
-                parts.append(f"- {latest_ready.content}")
-                hits.append(
-                    {
-                        "id": f"summary-{getattr(latest_ready, 'id', len(hits))}",
-                        "memory_type": "summary",
-                        "preview": latest_ready.content[:preview_chars],
-                    }
-                )
+                fitted_summary = _fit_layer("summary", latest_ready.content)
+                if fitted_summary:
+                    parts.append("\n【会话摘要】")
+                    parts.append(f"- {fitted_summary}")
+                    hits.append(
+                        {
+                            "id": f"summary-{getattr(latest_ready, 'id', len(hits))}",
+                            "memory_type": "summary",
+                            "preview": fitted_summary[:preview_chars],
+                        }
+                    )
 
         # 获取最近的 episodic 记忆
         # M0: episodic 层权限闸门。
@@ -907,19 +947,30 @@ class MemoryManager:
                 else []
             )
             if recent_episodic:
-                parts.append("\n【相关经历】")
+                episodic_lines = []
                 for mem in recent_episodic:
                     summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
-                    parts.append(f"- {summary}...")
+                    fitted_line = _fit_layer("episodic", f"- {summary}...")
+                    if not fitted_line:
+                        _budget_cut = True
+                        break
+                    episodic_lines.append(fitted_line)
+                    _episodic_injected += 1
                     hits.append(
                         {
                             "id": str(mem.get("id") or f"episodic-{len(hits)}"),
                             "memory_type": str(
                                 mem.get("memory_type") or "episodic"
                             ),
-                            "preview": summary,
+                            # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
+                            "preview": (
+                                fitted_line[2:] if layer_plan is not None else summary
+                            ),
                         }
                     )
+                if episodic_lines:
+                    parts.append("\n【相关经历】")
+                    parts.extend(episodic_lines)
         except Exception as e:
             logger.warning(f"获取情景记忆失败: {e}")
 
@@ -938,19 +989,30 @@ class MemoryManager:
                 else []
             )
             if recent_semantic:
-                parts.append("\n【相关知识】")
+                semantic_lines = []
                 for mem in recent_semantic:
                     summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
-                    parts.append(f"- {summary}...")
+                    fitted_line = _fit_layer("semantic", f"- {summary}...")
+                    if not fitted_line:
+                        _budget_cut = True
+                        break
+                    semantic_lines.append(fitted_line)
+                    _semantic_injected += 1
                     hits.append(
                         {
                             "id": str(mem.get("id") or f"semantic-{len(hits)}"),
                             "memory_type": str(
                                 mem.get("memory_type") or "semantic"
                             ),
-                            "preview": summary,
+                            # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
+                            "preview": (
+                                fitted_line[2:] if layer_plan is not None else summary
+                            ),
                         }
                     )
+                if semantic_lines:
+                    parts.append("\n【相关知识】")
+                    parts.extend(semantic_lines)
         except Exception as e:
             logger.warning(f"获取语义记忆失败: {e}")
 
@@ -959,9 +1021,10 @@ class MemoryManager:
         cap_hit = (
             len(recent_episodic) >= per_category_limit
             or len(recent_semantic) >= per_category_limit
+            or _budget_cut
         )
         if cap_hit:
-            injected_count = len(recent_episodic) + len(recent_semantic)
+            injected_count = _episodic_injected + _semantic_injected
             total_available = injected_count
             with contextlib.suppress(Exception):
                 total_available = self.episodic.count() + self.semantic.count()
