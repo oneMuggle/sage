@@ -13,7 +13,7 @@
 
 ## 一、纯函数检查器（`backend/research_writing/quality_check.py`）
 
-与 §200 `quality_gate.py` 同一风格：**不调 LLM、无状态、可单测**。
+与 §204 `quality_gate.py` 同一风格：**不调 LLM、无状态、可单测**。
 复用 `section_writer.CITATION_RE`（`[cite:key]`）与 `count_words`。
 
 | kind | 触发 | 说明 |
@@ -73,7 +73,7 @@ generate / save / confirm 三个端点的响应均携带 `quality`。
 
 ## 四、评测基准第 7 类（`backend/research_pipeline/benchmark.py`）
 
-延续 §199 的回归棘轮：`GATE_KINDS` 追加 `"writing_quality"`（现 7 类），
+延续 §203 的回归棘轮：`GATE_KINDS` 追加 `"writing_quality"`（现 7 类），
 `_EVALUATORS` 新增 `_eval_writing_quality`（调纯函数，返回
 `{"kinds": 去重排序, "clean": bool}`），`_check_expected` 对 `kinds`（与
 sorted 后比较，JSON 顺序不敏感）和 `clean` 断言。
