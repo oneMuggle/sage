@@ -6,7 +6,20 @@
 
 // ---------- 枚举类型 ----------
 
-export type GoalStatus = 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
+export type GoalStatus =
+  | 'pending'
+  | 'running'
+  | 'paused'
+  | 'blocked'
+  | 'disarmed'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface GoalStatusReason {
+  code: string;
+  detail: string;
+}
 
 export type DegradationLevel = 'none' | 'model_downgrade' | 'task_simplify' | 'stopped';
 
@@ -74,6 +87,12 @@ export interface Goal {
   last_error: string | null;
   trigger_mode: TriggerMode;
   execution_conditions: ExecutionCondition[];
+  /** v36：写回 CAS 版本 */
+  revision: number;
+  /** v36：执行进程世代（重启后不自动续跑） */
+  boot_id: string | null;
+  /** v36：PAUSED/BLOCKED 的机器可读原因 */
+  status_reason: GoalStatusReason | null;
 }
 
 export interface GoalListResponse {
@@ -188,6 +207,8 @@ export function auditAutonomousGoalsTypesGovernance(
     state.status === 'pending' ||
     state.status === 'running' ||
     state.status === 'paused' ||
+    state.status === 'blocked' ||
+    state.status === 'disarmed' ||
     state.status === 'failed' ||
     state.status === 'cancelled'
       ? state.status

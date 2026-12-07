@@ -204,7 +204,7 @@ async def test_session_progress_watchdog_bumps_only_on_token_growth(monkeypatch)
     calls: List[str] = []
 
     class _FakeRegistry:
-        def record_progress(self, job_id: str) -> bool:
+        def record_progress(self, job_id: str, reason: str = "progress") -> bool:
             calls.append(job_id)
             return True
 

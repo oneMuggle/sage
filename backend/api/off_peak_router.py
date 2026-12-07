@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.off_peak import (
     ALLOWED_SUBMIT_IDLE_LEVELS,
-    MAX_QUEUED_PER_SESSION,
+    OffPeakQueueFullError,
     OffPeakStatus,
 )
 from backend.services.off_peak_service import get_off_peak_service
@@ -40,6 +40,9 @@ class CreateOffPeakPayload(BaseModel):
     resume_session: bool = False
     max_retries: int = Field(default=3, ge=0, le=10)
     priority: int = Field(default=0, ge=-10, le=10)
+    #: 单次执行预算（None = 不限制）。
+    max_runtime_seconds: Optional[int] = Field(default=None, ge=1)
+    max_tokens: Optional[int] = Field(default=None, ge=1)
 
 
 class OffPeakTaskResponse(BaseModel):
@@ -61,6 +64,11 @@ class OffPeakTaskResponse(BaseModel):
     priority: int = 0
     next_retry_at: Optional[str] = None
     result_session_id: Optional[str] = None
+    claimed_at: Optional[str] = None
+    claim_owner: Optional[str] = None
+    lease_expires_at: Optional[str] = None
+    max_runtime_seconds: Optional[int] = None
+    max_tokens: Optional[int] = None
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -81,15 +89,24 @@ async def create_off_peak_task(
         )
     idle_level = IdleLevel(payload.idle_level_required)
 
-    task = service.create_task(
-        session_id=payload.session_id,
-        title=payload.title,
-        prompt=payload.prompt,
-        idle_level_required=idle_level,
-        resume_session=payload.resume_session,
-        max_retries=payload.max_retries,
-        priority=payload.priority,
-    )
+    try:
+        task = service.create_task(
+            session_id=payload.session_id,
+            title=payload.title,
+            prompt=payload.prompt,
+            idle_level_required=idle_level,
+            resume_session=payload.resume_session,
+            max_retries=payload.max_retries,
+            priority=payload.priority,
+            max_runtime_seconds=payload.max_runtime_seconds,
+            max_tokens=payload.max_tokens,
+            enforce_queue_limit=True,
+        )
+    except OffPeakQueueFullError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="闲时任务队列已满（当前会话最多 5 个排队任务）。",
+        ) from exc
     return OffPeakTaskResponse(**task.to_dict())
 
 
@@ -102,6 +119,8 @@ class SubmitOffPeakPayload(BaseModel):
     idle_level: str = Field(default="deep")
     resume_session: bool = False
     priority: int = Field(default=0, ge=-10, le=10)
+    max_runtime_seconds: Optional[int] = Field(default=None, ge=1)
+    max_tokens: Optional[int] = Field(default=None, ge=1)
 
 
 @router.post("/submit", status_code=status.HTTP_201_CREATED)
@@ -128,26 +147,24 @@ async def submit_off_peak_task(
         )
     idle_level = IdleLevel(payload.idle_level)
 
-    # QUEUED 上限检查（与 LLM 工具一致，防刷队列）
-    queued = service.list_tasks(
-        session_id=payload.session_id,
-        status=OffPeakStatus.QUEUED,
-        limit=MAX_QUEUED_PER_SESSION + 1,
-    )
-    if len(queued) >= MAX_QUEUED_PER_SESSION:
+    # QUEUED 上限检查与创建在同一事务内完成（O4），并发提交不会绕过上限。
+    try:
+        task = service.create_task(
+            session_id=payload.session_id,
+            title=payload.title,
+            prompt=payload.prompt,
+            idle_level_required=idle_level,
+            resume_session=payload.resume_session,
+            priority=payload.priority,
+            max_runtime_seconds=payload.max_runtime_seconds,
+            max_tokens=payload.max_tokens,
+            enforce_queue_limit=True,
+        )
+    except OffPeakQueueFullError as exc:
         raise HTTPException(
             status_code=409,
             detail="闲时任务队列已满（当前会话最多 5 个排队任务）。",
-        )
-
-    task = service.create_task(
-        session_id=payload.session_id,
-        title=payload.title,
-        prompt=payload.prompt,
-        idle_level_required=idle_level,
-        resume_session=payload.resume_session,
-        priority=payload.priority,
-    )
+        ) from exc
     return {
         "task_id": task.task_id,
         "title": task.title,

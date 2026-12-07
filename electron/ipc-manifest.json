@@ -393,6 +393,7 @@
     "scheduled_evolution_cancel": { "method": "POST", "path": "/api/v1/scheduled/evolution/{name}/cancel" },
     "scheduled_evolution_run": { "method": "POST", "path": "/api/v1/scheduled/evolution/{name}/run" },
     "scheduled_evolution_tasks": { "method": "GET", "path": "/api/v1/scheduled/evolution/tasks" },
+    "scheduled_leader": { "method": "GET", "path": "/api/v1/scheduled/leader" },
     "scheduled_list_tasks": { "method": "GET", "path": "/api/v1/scheduled/tasks" },
     "scheduled_occurrences": { "method": "GET", "path": "/api/v1/scheduled/occurrences" },
     "scheduled_pending_notifications": { "method": "GET", "path": "/api/v1/scheduled/notifications/pending" },

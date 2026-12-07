@@ -209,6 +209,11 @@ export const settingsRoutes: Record<string, CommandRoute> = {
     method: 'GET',
     path: () => '/api/v1/scheduled/doctor',
   },
+  // Phase 3: scheduler leader lease 只读诊断（v36 接入 UI）。
+  scheduled_leader: {
+    method: 'GET',
+    path: () => '/api/v1/scheduled/leader',
+  },
   scheduled_runs: {
     method: 'GET',
     path: (a) => {

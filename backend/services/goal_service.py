@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 import uuid
 from contextlib import suppress
 from typing import Any, Dict, List, Optional
@@ -19,6 +20,7 @@ from backend.domain.autonomous_goals import (
     ExecutionBudget,
     ExecutionRound,
     Goal,
+    GoalReasonCode,
     GoalStatus,
     TimeWindow,
 )
@@ -63,6 +65,9 @@ SAME_CAUSE_BLOCK_THRESHOLD = 3
 
 #: Phase 2：每 N 轮注入一次终态审计提示（禁止把轮次/心跳当进展）。
 AUDIT_EVERY_ROUNDS = 5
+
+#: v36：本进程世代。重启后 RUNNING 目标由恢复扫描置 PAUSED(restart)。
+GOAL_BOOT_ID = f"{socket.gethostname()}:{uuid.uuid4().hex[:8]}"
 
 
 class GoalService:
@@ -155,8 +160,13 @@ class GoalService:
         """
         now = utc_now()
         goal = self.goal_repo.claim_and_start(
-            goal_id, new_status="running", started_at=now.isoformat(),
+            goal_id,
+            new_status="running",
+            started_at=now.isoformat(),
         )
+        if goal is not None:
+            goal.boot_id = GOAL_BOOT_ID
+            self.goal_repo.update(goal)
         if goal is None:
             existing = self.goal_repo.get(goal_id)
             if existing is None:
@@ -189,6 +199,10 @@ class GoalService:
             raise ValueError(f"Cannot pause goal in status {goal.status.value}")
 
         goal.status = GoalStatus.PAUSED
+        goal.status_reason = {
+            "code": GoalReasonCode.USER_REQUEST,
+            "detail": "用户暂停",
+        }
         self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
         self._cancel_loop_task(goal_id)
@@ -232,6 +246,7 @@ class GoalService:
 
         goal.status = GoalStatus.BLOCKED
         goal.block_reason = reason.to_dict()
+        goal.status_reason = reason.to_dict()
         self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
         self._cancel_loop_task(goal_id)
@@ -259,6 +274,10 @@ class GoalService:
 
         goal.status = GoalStatus.DISARMED
         goal.block_reason = None
+        goal.status_reason = {
+            "code": GoalReasonCode.USER_REQUEST,
+            "detail": "用户解除自动续轮",
+        }
         self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
         self._cancel_loop_task(goal_id)
@@ -284,12 +303,56 @@ class GoalService:
         goal.status = GoalStatus.PENDING
         goal.last_error = None
         goal.block_reason = None
+        goal.status_reason = None
         self.goal_repo.update(goal)
 
         logger.info("Resumed goal %s → PENDING", goal_id)
         return goal
 
     # ─── 执行循环 ──────────────────────────────────────────────────
+
+    # ─── v36 兼容垫片（测试替身/旧仓储无新方法时降级）────────────────
+
+    def _begin_round(
+        self, goal_id: str, round_number: int, started_at: Any
+    ) -> Optional[str]:
+        fn = getattr(self.goal_repo, "begin_execution_round", None)
+        if callable(fn):
+            try:
+                return fn(goal_id, round_number, started_at)
+            except Exception:  # noqa: BLE001 — 账本失败不阻断执行
+                logger.debug("begin_execution_round failed", exc_info=True)
+        return None
+
+    def _finish_round(
+        self, round_id: Optional[str], round_result: ExecutionRound
+    ) -> None:
+        if not round_id:
+            return
+        fn = getattr(self.goal_repo, "finish_execution_round", None)
+        if callable(fn):
+            try:
+                fn(round_id, round_result)
+            except Exception:  # noqa: BLE001
+                logger.debug("finish_execution_round failed", exc_info=True)
+
+    def _fail_round(self, round_id: Optional[str], error: str) -> None:
+        if not round_id:
+            return
+        fn = getattr(self.goal_repo, "fail_execution_round", None)
+        if callable(fn):
+            try:
+                fn(round_id, error)
+            except Exception:  # noqa: BLE001
+                logger.debug("fail_execution_round failed", exc_info=True)
+
+    def _save_goal_cas(self, goal: Goal, expected_revision: int) -> bool:
+        """CAS 保存；仓储无 ``update_cas``（测试替身）时退化为 update。"""
+        fn = getattr(self.goal_repo, "update_cas", None)
+        if callable(fn):
+            return bool(fn(goal, expected_revision))
+        self.goal_repo.update(goal)
+        return True
 
     async def _execute_loop(self, goal_id: str) -> None:
         """
@@ -311,6 +374,7 @@ class GoalService:
         heartbeat_task = asyncio.create_task(self._heartbeat_loop(goal_id))
         claim_held = True
         exited_due_to_budget = False
+        budget_stop_reason: Optional[Dict[str, str]] = None
         # Phase 2：进程内无进展熔断计数（重启由 recovery→PAUSED 消除自动续跑）。
         no_progress_streak = 0
 
@@ -335,6 +399,7 @@ class GoalService:
                 goal = fresh
 
                 if not await self._should_continue(goal):
+                    budget_stop_reason = self._budget_stop_reason(goal)
                     exited_due_to_budget = True
                     break
 
@@ -375,8 +440,16 @@ class GoalService:
                     claim_held = True
                     continue
 
-                # 2. 执行一轮
-                round_result = await self.execute_round(goal_id)
+                # 2. 执行一轮（v36：轮次账本 + revision 快照）
+                revision_before = int(goal.revision)
+                round_id = self._begin_round(
+                    goal_id, goal.current_round + 1, utc_now()
+                )
+                try:
+                    round_result = await self.execute_round(goal_id)
+                except BaseException as exc:
+                    self._fail_round(round_id, repr(exc))
+                    raise
 
                 # 3. heartbeat lease 续约（兜底；后台心跳 task 仍在运行）
                 self.goal_repo.heartbeat_lease(goal_id)
@@ -385,9 +458,42 @@ class GoalService:
                 if not goal:
                     break
 
+                if int(goal.revision) != revision_before:
+                    # 用户在轮次执行期间编辑/暂停/取消：本轮写回丢弃，避免
+                    # 旧轮结果覆盖新状态。轮次仍记入账本供审计。
+                    self._finish_round(round_id, round_result)
+                    logger.warning(
+                        "Goal %s: round %d discarded (revision %s → %s)",
+                        goal_id,
+                        round_result.round_number,
+                        revision_before,
+                        goal.revision,
+                    )
+                    continue
+
                 goal.rounds.append(round_result)
                 goal.current_round += 1
                 goal.total_tokens_used += round_result.tokens_used
+
+                # stop_on_failure：本轮有失败子任务即熔断（G2）
+                if goal.budget.stop_on_failure and round_result.tasks_failed > 0:
+                    self._finish_round(round_id, round_result)
+                    detail = (
+                        f"stop_on_failure：本轮 {round_result.tasks_failed} 个"
+                        "子任务失败，已停止"
+                    )
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.STOP_ON_FAILURE,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        # 用户并发修改：本轮熔断写回被丢弃，继续按新状态循环。
+                        continue
+                    claim_held = False
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    break
 
                 # 4. 检查点验证
                 previous_percentage = goal.completion_percentage
@@ -398,6 +504,7 @@ class GoalService:
                 is_complete = await self._review_completion(goal, checkpoint_report)
 
                 if is_complete:
+                    self._finish_round(round_id, round_result)
                     # D3 终态不可逆：先写终态，迟到写回静默丢弃
                     committed = self.goal_repo.try_update_terminal_status(
                         goal_id, "completed", completed_at=utc_now().isoformat(),
@@ -418,6 +525,8 @@ class GoalService:
                 await self._audit_round(
                     goal, checkpoint_report, round_result.round_number
                 )
+                # 审计结果（llm_review）写回轮次账本。
+                self._finish_round(round_id, round_result)
 
                 # 5.01 Phase 2：同因熔断（连续 N 轮同一错误原因 → 立即阻塞，
                 # 即使期间偶有部分任务成功也不空转到 max_rounds）
@@ -427,7 +536,14 @@ class GoalService:
                         f"连续 {cause_streak} 轮同一错误原因："
                         f"{self._error_signature(goal.rounds[-1])[:120]}"
                     )
-                    self._apply_auto_block(goal, "same-error", detail)
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.SAME_ERROR,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        continue
                     claim_held = False
                     logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
                     break
@@ -444,13 +560,26 @@ class GoalService:
                         f"连续 {no_progress_streak} 轮无推进"
                         "（无成功子任务且完成度未提升），已自动阻塞"
                     )
-                    self._apply_auto_block(goal, "no-progress", detail)
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.NO_PROGRESS,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        continue
                     claim_held = False
                     logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
                     break
 
-                # 6. 保存进度
-                self.goal_repo.update(goal)
+                # 6. 保存进度（CAS：用户并发编辑/暂停时丢弃本轮写回）
+                if not self._save_goal_cas(goal, revision_before):
+                    logger.warning(
+                        "Goal %s: round %d save discarded (revision changed)",
+                        goal_id,
+                        round_result.round_number,
+                    )
+                    continue
 
                 # 7. 短暂间隔（避免过快循环）
                 await asyncio.sleep(5)
@@ -461,6 +590,10 @@ class GoalService:
                 current = self.goal_repo.get(goal_id)
                 if current is not None and current.status is GoalStatus.RUNNING:
                     current.status = GoalStatus.PAUSED
+                    current.status_reason = budget_stop_reason or {
+                        "code": GoalReasonCode.ROUND_LIMIT,
+                        "detail": "达到执行预算上限",
+                    }
                     current.last_error = current.last_error or (
                         "达到执行预算上限，执行循环已暂停"
                     )
@@ -535,11 +668,16 @@ class GoalService:
         # 状态检查
         if goal.status in (GoalStatus.COMPLETED, GoalStatus.FAILED, GoalStatus.CANCELLED):
             return False
+        return self._budget_stop_reason(goal) is None
 
-        # 预算检查
+    def _budget_stop_reason(self, goal: Goal) -> Optional[Dict[str, str]]:
+        """返回预算耗尽的具体原因码（v36：PAUSED 不再只有笼统文案）。"""
         if goal.current_round >= goal.budget.max_rounds:
             logger.info(f"Goal {goal.id}: max rounds reached ({goal.budget.max_rounds})")
-            return False
+            return {
+                "code": GoalReasonCode.ROUND_LIMIT,
+                "detail": f"达到最大轮次 {goal.budget.max_rounds}",
+            }
 
         # 时长预算按"累计活跃执行时长"计（Phase 2 wait barrier）：
         # 时间窗等待、PAUSED 间隙、轮间 sleep 都不消耗 max_hours。
@@ -549,16 +687,21 @@ class GoalService:
                 f"Goal {goal.id}: active-hours budget reached "
                 f"({active_hours:.2f} >= {goal.budget.max_hours})"
             )
-            return False
+            return {
+                "code": GoalReasonCode.TIME_BUDGET,
+                "detail": f"达到活跃时长预算 {goal.budget.max_hours}h",
+            }
 
         if goal.total_tokens_used >= goal.budget.max_tokens:
             logger.info(
                 f"Goal {goal.id}: max tokens reached "
                 f"({goal.total_tokens_used} >= {goal.budget.max_tokens})"
             )
-            return False
-
-        return True
+            return {
+                "code": GoalReasonCode.TOKEN_BUDGET,
+                "detail": f"达到 token 预算 {goal.budget.max_tokens}",
+            }
+        return None
 
     @staticmethod
     def _next_no_progress_streak(
@@ -623,14 +766,35 @@ class GoalService:
                 break
         return streak
 
-    def _apply_auto_block(self, goal: Goal, code: str, detail: str) -> None:
-        """熔断共用收口：落 BLOCKED、释放 claim、持久化并推通知。"""
+    def _apply_auto_block(
+        self,
+        goal: Goal,
+        code: str,
+        detail: str,
+        expected_revision: Optional[int] = None,
+    ) -> bool:
+        """熔断共用收口：落 BLOCKED、释放 claim、持久化并推通知。
+
+        ``expected_revision`` 非空时走 CAS；若用户在此期间编辑/暂停/取消，
+        本轮熔断写回被丢弃（返回 False），不覆盖用户操作。
+        """
         goal.status = GoalStatus.BLOCKED
         goal.block_reason = BlockReason(code=code, detail=detail).to_dict()
+        goal.status_reason = goal.block_reason
         goal.last_error = detail
-        self.goal_repo.release_claim(goal.id)
-        self.goal_repo.update(goal)
+        if expected_revision is not None:
+            if not self._save_goal_cas(goal, expected_revision):
+                logger.warning(
+                    "Goal %s: auto-block discarded (revision changed by user)",
+                    goal.id,
+                )
+                return False
+            self.goal_repo.release_claim(goal.id)
+        else:
+            self.goal_repo.release_claim(goal.id)
+            self.goal_repo.update(goal)
         push_goal_notification(goal)
+        return True
 
     async def _audit_round(
         self,
@@ -930,7 +1094,12 @@ class GoalService:
             return "deferred"
 
         if not await self._should_continue(goal):
+            reason = self._budget_stop_reason(goal) or {
+                "code": GoalReasonCode.ROUND_LIMIT,
+                "detail": "达到执行预算上限",
+            }
             goal.status = GoalStatus.PAUSED
+            goal.status_reason = reason
             goal.last_error = "达到执行预算上限，续跑已暂停"
             self.goal_repo.update(goal)
             push_goal_notification(goal)
@@ -945,21 +1114,49 @@ class GoalService:
         try:
             goal = claimed
             goal.status = GoalStatus.RUNNING
+            goal.boot_id = GOAL_BOOT_ID
             self.goal_repo.update(goal)
+            revision_before = int(goal.revision)
 
-            round_result = await self.execute_round(goal_id)
+            round_id = self._begin_round(
+                goal_id, goal.current_round + 1, utc_now()
+            )
+            try:
+                round_result = await self.execute_round(goal_id)
+            except BaseException as exc:
+                self._fail_round(round_id, repr(exc))
+                raise
             self.goal_repo.heartbeat_lease(goal_id)
 
             goal = self.goal_repo.get(goal_id) or goal
+            if int(goal.revision) != revision_before:
+                self._finish_round(round_id, round_result)
+                logger.warning(
+                    "Goal %s: continuation round discarded (revision changed)",
+                    goal_id,
+                )
+                return "continued"
+
             goal.rounds.append(round_result)
             goal.current_round += 1
             goal.total_tokens_used += round_result.tokens_used
+
+            if goal.budget.stop_on_failure and round_result.tasks_failed > 0:
+                self._finish_round(round_id, round_result)
+                applied = self._apply_auto_block(
+                    goal,
+                    GoalReasonCode.STOP_ON_FAILURE,
+                    f"stop_on_failure：本轮 {round_result.tasks_failed} 个子任务失败",
+                    expected_revision=revision_before,
+                )
+                return "blocked" if applied else "continued"
 
             previous_percentage = goal.completion_percentage
             checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
             goal.completion_percentage = checkpoint_report.progress_percentage
 
             if await self._review_completion(goal, checkpoint_report):
+                self._finish_round(round_id, round_result)
                 committed = self.goal_repo.try_update_terminal_status(
                     goal_id, "completed", completed_at=utc_now().isoformat(),
                 )
@@ -976,6 +1173,7 @@ class GoalService:
             await self._audit_round(
                 goal, checkpoint_report, goal.current_round
             )
+            self._finish_round(round_id, round_result)
 
             # Phase 2：同因熔断 —— 连续 N 轮同一错误原因，提前收口为 BLOCKED，
             # 不再等续跑驱动累计 no-progress 轮次。
@@ -985,12 +1183,22 @@ class GoalService:
                     f"连续 {cause_streak} 轮同一错误原因："
                     f"{self._error_signature(goal.rounds[-1])[:120]}"
                 )
-                self._apply_auto_block(goal, "same-error", detail)
+                applied = self._apply_auto_block(
+                    goal,
+                    GoalReasonCode.SAME_ERROR,
+                    detail,
+                    expected_revision=revision_before,
+                )
                 logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
-                return "blocked"
+                return "blocked" if applied else "continued"
 
             goal.status = GoalStatus.PAUSED
-            self.goal_repo.update(goal)
+            if not self._save_goal_cas(goal, revision_before):
+                logger.warning(
+                    "Goal %s: continuation round save discarded (revision changed)",
+                    goal_id,
+                )
+                return "continued"
 
             if _round_made_no_progress(previous_percentage, checkpoint_report, round_result):
                 logger.info(

@@ -81,6 +81,8 @@ def test_list_jobs_stalled_filter(client: TestClient, registry: MagicMock) -> No
 def test_job_output_success(client: TestClient, registry: MagicMock) -> None:
     snapshot = MagicMock()
     snapshot.status.value = "running"
+    snapshot.output_offset = 0
+    snapshot.output_lossy = False
     registry.get.return_value = snapshot
     registry.output_tail.return_value = ["[start] 调研", "step 2"]
 
@@ -91,8 +93,40 @@ def test_job_output_success(client: TestClient, registry: MagicMock) -> None:
         "job_id": "job-1",
         "status": "running",
         "lines": ["[start] 调研", "step 2"],
+        "next_offset": 0,
+        "lossy": False,
+        "eof": True,
     }
     registry.output_tail.assert_called_once_with("job-1", 2)
+
+
+def test_job_output_offset_reads_incrementally(
+    client: TestClient, registry: MagicMock
+) -> None:
+    snapshot = MagicMock()
+    snapshot.status.value = "running"
+    registry.get.return_value = snapshot
+    registry.read_output.return_value = {
+        "lines": ["step 2"],
+        "next_offset": 42,
+        "lossy": False,
+        "eof": False,
+    }
+
+    resp = client.get(
+        "/api/v1/jobs/job-1/output", params={"offset": 20, "max_bytes": 64}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "job_id": "job-1",
+        "status": "running",
+        "lines": ["step 2"],
+        "next_offset": 42,
+        "lossy": False,
+        "eof": False,
+    }
+    registry.read_output.assert_called_once_with("job-1", offset=20, max_bytes=64)
 
 
 def test_job_output_missing_is_404(client: TestClient, registry: MagicMock) -> None:

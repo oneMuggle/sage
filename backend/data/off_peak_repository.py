@@ -7,12 +7,20 @@
 from __future__ import annotations
 
 import logging
+import os
+import socket
+import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import Iterator, List, Optional
 
-from backend.data.database import get_database
+from backend.data.database import _SQLITE_LOCK, get_database
 from backend.domain.execution_conditions import IdleLevel
-from backend.domain.off_peak import OffPeakStatus, OffPeakTask
+from backend.domain.off_peak import (
+    OffPeakQueueFullError,
+    OffPeakStatus,
+    OffPeakTask,
+)
 from backend.domain.time_utils import utc_now
 
 logger = logging.getLogger(__name__)
@@ -20,6 +28,13 @@ logger = logging.getLogger(__name__)
 #: 失败重试指数退避：30s 起步，翻倍增长，15 分钟封顶。
 RETRY_BASE_SECONDS = 30
 RETRY_CAP_SECONDS = 900
+
+#: 运行中认领租约（秒）。进程卡死时由调度 tick 回收为 queued，
+#: 不消耗重试次数（区别于进程崩溃恢复）。
+OFF_PEAK_CLAIM_LEASE_SECONDS = 600
+
+#: 本进程认领标识（用于诊断"谁持有这条任务"）。
+CLAIM_OWNER = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
 #: 公平认领的候选窗口倍数：先取 limit*N 条候选，再按会话轮转挑选。
 #: 限制窗口避免全表扫描，同时给轮转足够的选择空间。
@@ -57,6 +72,14 @@ def _round_robin_by_session(tasks: List[OffPeakTask], limit: int) -> List[OffPea
     return selected
 
 
+def _row_get(row, key: str, default=None):
+    """兼容旧测试桩/旧 schema：缺失列按默认值读取。"""
+    try:
+        return row[key]
+    except (IndexError, KeyError):
+        return default
+
+
 def _retry_backoff_seconds(retry_count: int) -> int:
     """第 ``retry_count`` 次失败后的退避秒数（retry_count 从 1 开始）。"""
     exponent = max(0, int(retry_count) - 1)
@@ -69,16 +92,47 @@ class OffPeakRepository:
     def __init__(self) -> None:
         self.db = get_database()
 
+    @contextmanager
+    def _transaction(self) -> Iterator[object]:
+        """BEGIN IMMEDIATE 事务：整个事务期间持有共享 SQLite 锁。
+
+        与 ``ScheduledOccurrenceRepository._transaction`` 同款：连接是全库
+        共享的单连接，事务跨越多个语句时必须持锁，否则其他线程的单条语句
+        会插入/提前提交本事务（review M2）。
+        """
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            if conn.in_transaction:
+                raise RuntimeError(
+                    "off-peak transactions require an idle database connection"
+                )
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
     def create(self, task: OffPeakTask) -> OffPeakTask:
         """创建新的闲时任务。"""
         conn = self.db.get_connection()
+        self._insert(conn, task)
+        conn.commit()
+        logger.info("Created off-peak task: %s", task.task_id)
+        return task
+
+    @staticmethod
+    def _insert(conn, task: OffPeakTask) -> None:
         conn.execute(
             """
             INSERT INTO off_peak_tasks (
                 task_id, session_id, title, prompt, status,
                 idle_level_required, created_at, resume_session,
-                retry_count, max_retries, priority, next_retry_at, result_session_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                retry_count, max_retries, priority, next_retry_at,
+                result_session_id, claimed_at, claim_owner, lease_expires_at,
+                max_runtime_seconds, max_tokens
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.task_id,
@@ -98,9 +152,75 @@ class OffPeakRepository:
                     else None
                 ),
                 task.result_session_id,
+                task.claimed_at.isoformat() if task.claimed_at else None,
+                task.claim_owner,
+                (
+                    task.lease_expires_at.isoformat()
+                    if task.lease_expires_at
+                    else None
+                ),
+                task.max_runtime_seconds,
+                task.max_tokens,
             ),
         )
-        conn.commit()
+
+    def create_or_touch(
+        self,
+        task: OffPeakTask,
+        max_queued: Optional[int] = None,
+    ) -> OffPeakTask:
+        """原子地"去重更新或创建"（O4）。
+
+        同一事务内完成：查找同会话同标题 QUEUED → 更新参数（最新胜）；
+        不存在则检查 QUEUED 上限后插入。并发提交不会绕过上限或产生重复。
+        """
+        refreshed_id: Optional[str] = None
+        with self._transaction() as conn:
+            row = conn.execute(
+                """
+                SELECT task_id FROM off_peak_tasks
+                WHERE session_id = ? AND title = ? AND status = 'queued'
+                ORDER BY created_at ASC LIMIT 1
+                """,
+                (task.session_id, task.title),
+            ).fetchone()
+            if row is not None:
+                refreshed_id = row["task_id"]
+                conn.execute(
+                    """
+                    UPDATE off_peak_tasks
+                    SET prompt = ?, idle_level_required = ?, resume_session = ?,
+                        max_retries = ?, priority = ?,
+                        max_runtime_seconds = ?, max_tokens = ?
+                    WHERE task_id = ? AND status = 'queued'
+                    """,
+                    (
+                        task.prompt,
+                        task.idle_level_required.value,
+                        1 if task.resume_session else 0,
+                        int(task.max_retries),
+                        int(task.priority),
+                        task.max_runtime_seconds,
+                        task.max_tokens,
+                        refreshed_id,
+                    ),
+                )
+            else:
+                if max_queued is not None:
+                    count_row = conn.execute(
+                        """
+                        SELECT COUNT(*) AS n FROM off_peak_tasks
+                        WHERE session_id = ? AND status = 'queued'
+                        """,
+                        (task.session_id,),
+                    ).fetchone()
+                    if int(count_row["n"]) >= int(max_queued):
+                        raise OffPeakQueueFullError(
+                            "off-peak queue full for session"
+                        )
+                self._insert(conn, task)
+        if refreshed_id is not None:
+            return self.get(refreshed_id) or task
         logger.info("Created off-peak task: %s", task.task_id)
         return task
 
@@ -191,6 +311,8 @@ class OffPeakRepository:
         resume_session: bool,
         max_retries: int,
         priority: Optional[int] = None,
+        max_runtime_seconds: Optional[int] = None,
+        max_tokens: Optional[int] = None,
     ) -> bool:
         """更新 QUEUED 任务的执行参数（保持 created_at 队列位置）。"""
         conn = self.db.get_connection()
@@ -198,7 +320,8 @@ class OffPeakRepository:
             """
             UPDATE off_peak_tasks
             SET prompt = ?, idle_level_required = ?, resume_session = ?,
-                max_retries = ?, priority = COALESCE(?, priority)
+                max_retries = ?, priority = COALESCE(?, priority),
+                max_runtime_seconds = ?, max_tokens = ?
             WHERE task_id = ? AND status = 'queued'
             """,
             (
@@ -207,6 +330,8 @@ class OffPeakRepository:
                 1 if resume_session else 0,
                 int(max_retries),
                 int(priority) if priority is not None else None,
+                max_runtime_seconds,
+                max_tokens,
                 task_id,
             ),
         )
@@ -236,12 +361,14 @@ class OffPeakRepository:
             return []
 
         placeholders = ",".join("?" for _ in eligible_levels)
-        conn = self.db.get_connection()
 
         now_iso = utc_now().isoformat()
+        expires_iso = (
+            utc_now() + timedelta(seconds=OFF_PEAK_CLAIM_LEASE_SECONDS)
+        ).isoformat()
 
-        conn.execute("BEGIN IMMEDIATE")
-        try:
+        claimed: List[OffPeakTask] = []
+        with self._transaction() as conn:
             rows = conn.execute(
                 f"""
                 SELECT * FROM off_peak_tasks
@@ -257,29 +384,75 @@ class OffPeakRepository:
             candidates = [self._decode(row) for row in rows]
             selected = _round_robin_by_session(candidates, int(limit))
 
-            claimed = []
             for task in selected:
                 cursor = conn.execute(
                     """
                     UPDATE off_peak_tasks
-                    SET status = 'running', started_at = ?
+                    SET status = 'running', started_at = ?,
+                        claimed_at = ?, claim_owner = ?, lease_expires_at = ?
                     WHERE task_id = ? AND status = 'queued'
                     """,
-                    (now_iso, task.task_id),
+                    (now_iso, now_iso, CLAIM_OWNER, expires_iso, task.task_id),
                 )
                 if not hasattr(cursor, "rowcount") or cursor.rowcount == 0:
                     continue
                 task.status = OffPeakStatus.RUNNING
                 task.started_at = utc_now()
+                task.claimed_at = datetime.fromisoformat(now_iso)
+                task.claim_owner = CLAIM_OWNER
+                task.lease_expires_at = datetime.fromisoformat(expires_iso)
                 claimed.append(task)
+        if claimed:
+            logger.info("Claimed %d off-peak task(s)", len(claimed))
+        return claimed
 
-            conn.commit()
-            if claimed:
-                logger.info("Claimed %d off-peak task(s)", len(claimed))
-            return claimed
-        except BaseException:
-            conn.rollback()
-            raise
+    def renew_claim(
+        self, task_id: str, lease_seconds: int = OFF_PEAK_CLAIM_LEASE_SECONDS
+    ) -> bool:
+        """执行期间续约 running 任务的 lease（review H2）。
+
+        只续约本进程持有的任务；返回是否命中。
+        """
+        expires = (
+            utc_now() + timedelta(seconds=lease_seconds)
+        ).isoformat()
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE off_peak_tasks
+            SET lease_expires_at = ?
+            WHERE task_id = ? AND status = 'running' AND claim_owner = ?
+            """,
+            (expires, task_id, CLAIM_OWNER),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def recover_stale_claims(self) -> int:
+        """回收租约过期的运行中任务（O1：进程卡死，不消耗重试）。
+
+        调度 tick 每轮先调用；返回回收条数。
+        """
+        now_iso = utc_now().isoformat()
+        count = 0
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE off_peak_tasks
+                SET status = 'queued', started_at = NULL,
+                    claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
+                WHERE status = 'running'
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at < ?
+                """,
+                (now_iso,),
+            )
+            count = cursor.rowcount if hasattr(cursor, "rowcount") else 0
+        if count:
+            logger.warning(
+                "Recovered %d stale off-peak claim(s) back to queued", count
+            )
+        return count
 
     def mark_completed(
         self, task_id: str, result_session_id: Optional[str] = None
@@ -291,7 +464,8 @@ class OffPeakRepository:
             """
             UPDATE off_peak_tasks
             SET status = 'completed', completed_at = ?,
-                result_session_id = COALESCE(?, result_session_id)
+                result_session_id = COALESCE(?, result_session_id),
+                claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
             WHERE task_id = ? AND status = 'running'
             """,
             (now_iso, result_session_id, task_id),
@@ -305,7 +479,8 @@ class OffPeakRepository:
         conn.execute(
             """
             UPDATE off_peak_tasks
-            SET status = 'failed', completed_at = ?, error = ?
+            SET status = 'failed', completed_at = ?, error = ?,
+                claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
             WHERE task_id = ? AND status = 'running'
             """,
             (now_iso, error, task_id),
@@ -326,10 +501,13 @@ class OffPeakRepository:
         conn.commit()
         return cursor.rowcount > 0
 
-    def increment_retry(self, task_id: str) -> int:
+    def increment_retry(
+        self, task_id: str, error: Optional[str] = None
+    ) -> int:
         """递增重试计数并重置为 QUEUED。返回新的 retry_count。
 
-        超过 max_retries 时标记 FAILED 并返回 -1。
+        超过 max_retries 时标记 FAILED 并返回 -1。``error`` 会写入
+        error 列（排队期间也保留最近一次失败原因，供诊断/UI 展示）。
         """
         conn = self.db.get_connection()
         row = conn.execute(
@@ -339,16 +517,18 @@ class OffPeakRepository:
         if row is None:
             return -1
 
+        failure_message = error or "max retries exceeded"
         new_count = row["retry_count"] + 1
         if new_count > row["max_retries"]:
             conn.execute(
                 """
                 UPDATE off_peak_tasks
                 SET status = 'failed', completed_at = ?,
-                    error = 'max retries exceeded'
+                    error = ?,
+                    claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
                 WHERE task_id = ?
                 """,
-                (utc_now().isoformat(), task_id),
+                (utc_now().isoformat(), failure_message, task_id),
             )
             conn.commit()
             return -1
@@ -357,7 +537,8 @@ class OffPeakRepository:
             """
             UPDATE off_peak_tasks
             SET status = 'queued', retry_count = ?, started_at = NULL,
-                next_retry_at = ?
+                next_retry_at = ?, error = ?,
+                claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
             WHERE task_id = ?
             """,
             (
@@ -367,6 +548,7 @@ class OffPeakRepository:
                         seconds=_retry_backoff_seconds(new_count)
                     )
                 ).isoformat(),
+                failure_message,
                 task_id,
             ),
         )
@@ -400,7 +582,9 @@ class OffPeakRepository:
                     """
                     UPDATE off_peak_tasks
                     SET status = 'failed', completed_at = ?,
-                        error = 'process interrupted (max retries exceeded)'
+                        error = 'process interrupted (max retries exceeded)',
+                        claimed_at = NULL, claim_owner = NULL,
+                        lease_expires_at = NULL
                     WHERE task_id = ?
                     """,
                     (now.isoformat(), row["task_id"]),
@@ -414,7 +598,8 @@ class OffPeakRepository:
                 """
                 UPDATE off_peak_tasks
                 SET status = 'queued', started_at = NULL, retry_count = ?,
-                    next_retry_at = ?
+                    next_retry_at = ?,
+                    claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
                 WHERE task_id = ?
                 """,
                 (
@@ -477,4 +662,25 @@ class OffPeakRepository:
                 else None
             ),
             result_session_id=row["result_session_id"],
+            claimed_at=(
+                datetime.fromisoformat(_row_get(row, "claimed_at"))
+                if _row_get(row, "claimed_at")
+                else None
+            ),
+            claim_owner=_row_get(row, "claim_owner"),
+            lease_expires_at=(
+                datetime.fromisoformat(_row_get(row, "lease_expires_at"))
+                if _row_get(row, "lease_expires_at")
+                else None
+            ),
+            max_runtime_seconds=(
+                int(_row_get(row, "max_runtime_seconds"))
+                if _row_get(row, "max_runtime_seconds") is not None
+                else None
+            ),
+            max_tokens=(
+                int(_row_get(row, "max_tokens"))
+                if _row_get(row, "max_tokens") is not None
+                else None
+            ),
         )

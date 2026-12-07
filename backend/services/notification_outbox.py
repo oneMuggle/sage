@@ -141,6 +141,25 @@ def push_background_notification(
     push_notification("background_task", shell_id, payload)
 
 
+def push_job_lost_notification(
+    job_id: str,
+    label: str,
+    owner_session_id: Optional[str] = None,
+) -> None:
+    """后台作业重启丢失通知（v36 JobRegistry ``lost`` 对账）。"""
+    compact = (label or job_id).strip().replace("\n", " ")[:60]
+    payload = {
+        "kind": "background_task",
+        "job_id": job_id,
+        "session_id": owner_session_id or "",
+        "status": "lost",
+        "title": f"⚠️ 后台任务丢失：{compact}",
+        "body": "应用重启时该任务未能完成；可在任务中心查看历史状态。",
+        "created_at": utc_now().isoformat(),
+    }
+    push_notification("background_task", job_id, payload)
+
+
 def push_evolution_notification(
     name: str,
     label: str,
