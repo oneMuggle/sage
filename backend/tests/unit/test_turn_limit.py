@@ -41,20 +41,25 @@ def test_build_request_messages_applies_turn_limit():
         turn_limit=2,
     )
 
-    # 系统 + 历史(2 轮=4 条) + 当前 user = 6 条
-    # 实际应有 1 system + 4 history (q4/a4/q5/a5) + 1 trailing user
+    # 系统 + 历史(2 轮=4 条) + 截断说明(尾部 system) + 当前 user
+    # 实际应有 1 head system + 4 history (q4/a4/q5/a5) + 1 trailing system + 1 user
     assert messages[0]["role"] == "system"
     assert messages[-1]["role"] == "user"
     assert messages[-1]["content"] == "current q"
 
-    # 提取历史区——跳过首尾
-    history_msgs = messages[1:-1]
+    # 提取历史区——跳过首尾；截断说明是独立尾部 system（P1-7：不占头部前缀）
+    inner = messages[1:-1]
+    history_msgs = [m for m in inner if m["role"] != "system"]
+    notice_msgs = [m for m in inner if m["role"] == "system"]
     user_msgs = [m for m in history_msgs if m["role"] == "user"]
     assistant_msgs = [m for m in history_msgs if m["role"] == "assistant"]
     assert len(user_msgs) == 2
     assert len(assistant_msgs) == 2
     # 应保留最近 2 轮：q4/a4/q5/a5
     assert [m["content"] for m in history_msgs] == ["q4", "a4", "q5", "a5"]
+    # 截断说明单独一条 system，不进头部、不混入历史消息
+    assert len(notice_msgs) == 1
+    assert "省略了最早的 8 条历史消息" in notice_msgs[0]["content"]
 
     # omitted 应反映被砍掉的轮数(6 轮 user → 保留 2 轮 → 砍 4 轮 ×2 条/轮 = 8 条)
     assert omitted == 8

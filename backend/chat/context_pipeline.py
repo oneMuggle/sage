@@ -696,6 +696,10 @@ class ContextPipeline:
                 layer_savings=dict(report.layer_savings),
             )
         )
+        # P1-7：技能目录冻结窗口的结束由 safe_record_compaction_event 统一
+        # 处理（COMMITTED 的 SUMMARY/PREPARED 事件）—— 放在那里才能覆盖生产
+        # 压缩路径（backend/api/chat_session_lifecycle.py），挂在 pipeline
+        # 这一处会漏掉它。
 
 
 __all__ = [

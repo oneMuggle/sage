@@ -10,7 +10,7 @@
   （仅 user/assistant，剥离 reasoning_content / 空 / tool 行）；
 - ``truncate_history``: 按 token 预算从最旧开始丢，保序保最近；
 - ``build_request_messages``: producer 一次性组装
-  ``[system(+省略说明), attachments?, *history, user]``。
+  ``[system, attachments?, *history, 省略说明?, trailing_system?, user]``。
 
 对数据库保持纯净：所有函数只接收行对象 / dict，不触碰 SQLite；LLM 调用
 为零（历史复用已落盘内容，不二次摘要）——压缩仍由 M4 自动压缩负责。
@@ -37,9 +37,12 @@ _HISTORY_ROLES = ("user", "assistant")
 
 # 历史预算公式统一由 ``backend.chat.context_budget_model`` 提供（P1-5）。
 
-#: 截断发生时注入 system prompt 的说明（透明原则：让模型知道开头不完整）
+#: 截断发生时注入的说明（透明原则：让模型知道开头不完整）。
+#: P1-7：**放在尾部易变区**（历史之后），不拼进头部 system —— 省略条数每轮
+#: 不同，拼进头部会让头部 system 逐字节变化 → prompt cache 前缀整段失效
+#: （长会话必然触发截断，等于缓存长期不可用）。尾部变化不影响前缀命中。
 _TRUNCATION_NOTICE = (
-    "\n\n[上下文说明] 本次请求为符合长度限制省略了最早的 {omitted} 条历史消息，"
+    "[上下文说明] 本次请求为符合长度限制省略了最早的 {omitted} 条历史消息，"
     "只保留最近的对话。若需要更早的细节，请询问用户或使用 memory_search 工具。"
 )
 
@@ -178,8 +181,11 @@ def build_request_messages(
 ) -> Tuple[List[Dict[str, Any]], int]:
     """组装 producer 的完整请求消息（L1 主入口，纯函数）。
 
-    顺序：``[system(+省略说明), attachments?, *history, trailing_system?, user]``。
+    顺序：``[system, attachments?, *history, 省略说明?, trailing_system?, user]``。
     附件块属于本轮请求的即时上下文，放在历史之后、当前消息之前（与既有实现一致）。
+
+    P1-7：历史省略说明（条数每轮不同）作为**独立 system 消息放在尾部**，
+    不拼进头部 system —— 头部保持跨轮逐字节稳定，prompt cache 前缀才能命中。
 
     L4' (round4 批次 C) prompt 前缀稳定化：环境上下文 / 记忆等**每轮都会
     变化**的内容经 ``trailing_system`` 传入，作为独立 system 消息插在历史
@@ -253,10 +259,7 @@ def _assemble_request_messages(
         omitted += turn_omitted
 
     messages: List[Dict[str, Any]] = []
-    system_text = system_content
-    if omitted > 0:
-        system_text += _TRUNCATION_NOTICE.format(omitted=omitted)
-    messages.append({"role": "system", "content": system_text})
+    messages.append({"role": "system", "content": system_content})
     if attachment_block:
         messages.append(
             {
@@ -269,6 +272,15 @@ def _assemble_request_messages(
             }
         )
     messages.extend(kept)
+    if omitted > 0:
+        # 省略说明放**尾部**（历史之后）：头部 system 保持跨轮逐字节稳定，
+        # 省略条数的变化只落在尾部易变区，不破坏 prompt cache 前缀。
+        messages.append(
+            {
+                "role": "system",
+                "content": _TRUNCATION_NOTICE.format(omitted=omitted),
+            }
+        )
     if trailing_system and str(trailing_system).strip():
         messages.append({"role": "system", "content": str(trailing_system)})
     messages.append({"role": "user", "content": user_text})

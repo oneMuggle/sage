@@ -645,6 +645,23 @@ class UsageTracker:
                 if raw_ttl.isdigit() and int(raw_ttl) > 0
                 else DEFAULT_TTL_SECONDS
             )
+            # P1-7: 前缀漂移信号 —— 只认**落在这两次采样之间**的漂移观测。
+            # 漂移追踪器按观测时刻留痕（带时间戳的有界队列），因此可以把
+            # "最近一次观测"这种全局近似收紧到 (prev, curr] 窗口：窗口外
+            # 更早的漂移不解释本轮缓存断，窗口内的新漂移才是候选解释。
+            # 归因顺序里 prefix_drift 排在 history_rewrite 之后、unknown 之前，
+            # 即使命中也不会盖掉更强的解释。
+            prefix_drifted = False
+            try:
+                from backend.chat.prefix_stability import prefix_stability_tracker
+
+                prefix_drifted = prefix_stability_tracker().drifted_between(
+                    session_id,
+                    int(prev["created_at"] or 0),
+                    int(curr["created_at"] or 0),
+                )
+            except Exception as drift_err:  # noqa: BLE001 — 归因降级为不含漂移
+                logger.debug("prefix drift 状态读取失败: %s", drift_err)
             return attribute_cache_break(
                 CacheSample(
                     prompt_tokens=int(prev["prompt_tokens"] or 0),
@@ -659,6 +676,7 @@ class UsageTracker:
                     created_at_ms=int(curr["created_at"] or 0),
                 ),
                 compaction_between=compaction_between,
+                prefix_drifted=prefix_drifted,
                 ttl_seconds=ttl_seconds,
             )
         except Exception as exc:  # noqa: BLE001 — 归因失败不影响用量响应
