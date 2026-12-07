@@ -43,10 +43,24 @@ export type ControlEventType =
   | 'task.approval_requested'
   | 'task.approval_resolved';
 
+/**
+ * 2026-12-07：Lane 域事件（lane-executor 生命周期）。
+ * 与 task 域解耦 —— dispatcher 已发 task 域生命周期，lane.* 不得再投影成任务。
+ */
+export type LaneEventType =
+  | 'lane.ready'
+  | 'lane.running'
+  | 'lane.retrying'
+  | 'lane.succeeded'
+  | 'lane.failed'
+  | 'lane.stopped'
+  | 'lane.progress';
+
 export type RunEventType =
   | TaskEventType
   | StepEventType
   | ControlEventType
+  | LaneEventType
   | 'run.created'
   | 'run.started'
   | 'run.completed'
@@ -163,6 +177,11 @@ export function isControlEvent(event: RunEvent): boolean {
 
 export function isRunEvent(event: RunEvent): boolean {
   return event.event_type.startsWith('run.');
+}
+
+/** 2026-12-07：lane 域事件守卫（lane-executor 生命周期，不投影任务状态）。 */
+export function isLaneEvent(event: RunEvent): boolean {
+  return event.event_type.startsWith('lane.');
 }
 
 export function isTerminalTaskStatus(status: TaskSummary['status']): boolean {

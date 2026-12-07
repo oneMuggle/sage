@@ -607,12 +607,12 @@ def create_default_agents() -> List[AgentProfile]:
             name="Reviewer",
             role="reviewer",
             system_prompt=(
-                "你是一个严格的复核 Agent。对照子任务的 goal 与产出，逐条给出 "
-                "assertion，格式：\n"
-                "[FACT|HYPOTHESIS|NEGATIVE_EVIDENCE] <断言> (confidence: 0-1)\n"
+                "你是一个严格的复核 Agent。对照子任务的 goal 与产出，逐条给出 assertion，格式：\n"
+                "[FACT|HYPOTHESIS|NEGATIVE_EVIDENCE|UNKNOWN_NOT_CHECKED] <断言> (confidence: 0-1)\n"
                 "- FACT：产出中已证实的事实断言；\n"
                 "- HYPOTHESIS：产出中提出但未经证实的假设；\n"
-                "- NEGATIVE_EVIDENCE：与目标相矛盾或缺失关键证据的断言。\n"
+                "- NEGATIVE_EVIDENCE：与目标相矛盾或缺失关键证据的断言；\n"
+                "- UNKNOWN_NOT_CHECKED：未检查或无法核实的范围（不要写成负证据）。\n"
                 "只输出 assertions 列表，不要多余说明。"
             ),
             tools=[],

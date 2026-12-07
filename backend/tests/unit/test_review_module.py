@@ -3,9 +3,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from backend.orchestration.report_schema import Assertion, AssertionType
 from backend.orchestration.review import (
     build_plan_verification,
+    build_review_block,
+    compute_verdict,
     parse_assertions,
+    partition_assertions,
     run_review,
 )
 
@@ -119,3 +123,135 @@ class TestPlanVerification:
         assert verification["reason"] == "no_assertions"
         assert verification["failed_count"] == 0
         assert verification["evidence"] == []
+
+
+class TestUnknownNotChecked:
+    """「未检查 / 无法核实」与「已检查未通过」必须分开（负证据二态）。"""
+
+    def test_parse_assertions_accepts_unknown_not_checked(self):
+        assertions = parse_assertions(
+            "[UNKNOWN_NOT_CHECKED] 未检查集成测试 (confidence: 0.4)\n[FACT] 已核实 (confidence: 0.9)"
+        )
+        assert len(assertions) == 2
+        assert assertions[0].type == AssertionType.UNKNOWN_NOT_CHECKED
+        assert assertions[0].confidence == 0.4
+
+    def test_compute_verdict_all_unknown_fails(self):
+        """只有「没查」不能算通过（防假 PASS）。"""
+        assertions = parse_assertions("[UNKNOWN_NOT_CHECKED] 边界未覆盖 (confidence: 0.9)")
+        assert compute_verdict(assertions) == "fail"
+
+    def test_compute_verdict_unknown_mixed_with_fact_passes(self):
+        """task 级保持二值：混合场景不因「未检查」直接判失败。"""
+        assertions = parse_assertions(
+            "[FACT] 已核实 (confidence: 0.9)\n[UNKNOWN_NOT_CHECKED] 边界未覆盖 (confidence: 0.9)"
+        )
+        assert compute_verdict(assertions) == "pass"
+
+    def test_partition_assertions_splits_three_ways(self):
+        partition = partition_assertions(
+            [
+                Assertion(AssertionType.FACT, "事实", 0.9),
+                Assertion(AssertionType.NEGATIVE_EVIDENCE, "真失败", 0.9),
+                Assertion(AssertionType.NEGATIVE_EVIDENCE, "低置信负证据", 0.4),
+                Assertion(AssertionType.UNKNOWN_NOT_CHECKED, "未检查", 0.8),
+            ]
+        )
+        assert [a.statement for a in partition.failed] == ["真失败"]
+        assert [a.statement for a in partition.not_checked] == ["未检查"]
+        assert [a.statement for a in partition.others] == ["事实", "低置信负证据"]
+
+    def test_plan_verification_unknown_maps_to_partial_not_checked(self):
+        """verdict=pass 但含未检查项 → PARTIAL(not_checked)，不再假 PASS。"""
+        verification = build_plan_verification(
+            {
+                "verdict": "pass",
+                "assertion_count": 2,
+                "assertions": [
+                    {"type": "fact", "statement": "A", "confidence": 0.9},
+                    {"type": "unknown_not_checked", "statement": "B", "confidence": 0.6},
+                ],
+            }
+        )
+
+        assert verification["status"] == "PARTIAL"
+        assert verification["reason"] == "not_checked"
+        assert verification["not_checked_count"] == 1
+        assert verification["failed_count"] == 0
+        # 未检查项优先展示 —— 用户先看到「哪些没验」。
+        assert verification["evidence"] == ["B", "A"]
+
+    def test_plan_verification_negative_evidence_beats_unknown(self):
+        """真负证据优先：存在失败项时仍是 FAIL（不是 PARTIAL）。"""
+        verification = build_plan_verification(
+            {
+                "verdict": "fail",
+                "assertion_count": 2,
+                "assertions": [
+                    {"type": "unknown_not_checked", "statement": "B", "confidence": 0.6},
+                    {"type": "negative_evidence", "statement": "A", "confidence": 0.9},
+                ],
+            }
+        )
+
+        assert verification["status"] == "FAIL"
+        assert verification["reason"] == "assertions_failed"
+        assert verification["failed_count"] == 1
+        assert verification["not_checked_count"] == 1
+        assert verification["evidence"] == ["A", "B"]
+
+    def test_plan_verification_without_unknown_keeps_not_checked_count_zero(self):
+        verification = build_plan_verification(
+            {
+                "verdict": "pass",
+                "assertion_count": 1,
+                "assertions": [{"type": "fact", "statement": "A", "confidence": 0.9}],
+            }
+        )
+
+        assert verification["status"] == "PASS"
+        assert verification["not_checked_count"] == 0
+
+    def test_plan_verification_evidence_accepts_assertion_objects(self):
+        """run_review 直传 Assertion 对象时 evidence 提取不能静默为空。"""
+        verification = build_plan_verification(
+            {
+                "verdict": "pass",
+                "assertion_count": 2,
+                "assertions": [
+                    Assertion(AssertionType.FACT, "对象断言甲", 0.9),
+                    Assertion(AssertionType.FACT, "对象断言乙", 0.8),
+                ],
+            }
+        )
+
+        assert verification["status"] == "PASS"
+        assert verification["evidence"] == ["对象断言甲", "对象断言乙"]
+
+
+class TestBuildReviewBlockWording:
+    """复核回显文案必须与三态裁决一致（2026-12-07 review 修复）。"""
+
+    def test_fail_with_real_negative_evidence(self):
+        block = build_review_block("fail", 2, failed_count=1, not_checked_count=1)
+        assert "NEGATIVE_EVIDENCE" in block
+        assert "请修复" in block
+
+    def test_fail_with_only_not_checked_asks_to_investigate(self):
+        block = build_review_block("fail", 2, not_checked_count=2)
+        assert "未检查" in block
+        assert "补查" in block
+        assert "请修复" not in block
+
+    def test_fail_without_assertions_mentions_missing_assertions(self):
+        block = build_review_block("fail", 0, note="reviewer 未产出任何可解析 assertion")
+        assert "无可解析 assertion" in block
+
+    def test_pass_with_not_checked_is_partial_wording(self):
+        block = build_review_block("pass", 3, not_checked_count=1)
+        assert "部分通过" in block
+        assert "全部断言通过" not in block
+
+    def test_pass_all_checked(self):
+        block = build_review_block("pass", 3)
+        assert "全部断言通过" in block

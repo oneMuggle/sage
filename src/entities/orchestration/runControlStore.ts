@@ -170,6 +170,14 @@ function applyEventToSnapshot(
     return { runs: next, explicitTerminalRunIds: nextExplicit };
   }
 
+  // lane.* 是 lane 域事件（2026-12-07）：只推进 seq/时间，不投影任务状态——
+  // 否则 entity.task_id 会把 lane 生命周期误认成任务事件，凭空造出「幽灵任务」。
+  if (event_type.startsWith('lane.')) {
+    const next = new Map(runs);
+    next.set(run_id, run);
+    return { runs: next, explicitTerminalRunIds };
+  }
+
   // Handle task-level events
   const taskId = entity.task_id;
   if (!taskId) {
