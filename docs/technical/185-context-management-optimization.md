@@ -329,6 +329,87 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 `backend/chat/memory_layers.py`（`layer_token_budgets` / `fit_text_to_tokens` /
 `MemoryLayerBudget`）。
 
+### 8.5 P1-7：前缀字节稳定化 + 技能目录冻结窗口（2026-12-07）
+
+对标 minimax `skill-catalog-window` / ZCode 增量公告。覆盖 legacy
+`/api/v1/chat/stream` 装配路径；六边形 `ChatService` 路径不在本批范围
+（同 §8.1 边界声明）。
+
+**问题**：Anthropic 系缓存顺序是 tools → system → messages，头部 system
+的任何字节变化都会让整段缓存失效。sage 头部 system 里混着三类每轮都在变的
+内容——语义检索注入的 `project_materials`（用当前用户消息做匹配）、
+`project_constraints`（`active_files` 来自用户消息）、`<available-skills>`
+技能清单（注册表变化时重建）。
+
+**三块改动**：
+
+| 改动 | 位置 | 语义 |
+|---|---|---|
+| 技能清单冻结窗口 | `backend/chat/skill_catalog_window.py` | 窗口 = 会话首轮 → 下一次 LLM 压缩（`CompactionEventKind.SUMMARY`）。窗口内清单**逐字节冻结**；注册表变化以 `<skill-availability-update>` 公告追加到尾部易变区 |
+| 窗口结束钩子 | `backend/chat/compaction_events.py` | 挂在 `safe_record_compaction_event`（压缩事件的**统一记录入口**）上：生产路径 `backend/api/chat_session_lifecycle.py` 与 pipeline 路径都经它，挂调用点会漏掉一条 |
+| 块迁移 | `backend/api/legacy_routes.py` | `project_materials` / `project_constraints` / 计划模式事实账本从头部迁到 `dynamic_context_parts` → `trailing_system`；头部只留跨轮稳定的项目元数据与阶段里程碑 |
+| 公告来源登记 | `backend/chat/context_sources.py` | 公告单列为 `skill_notice` 来源（不进 `TRIM_ORDER` → 不被预算截断；ContextMeter 单列显示） |
+| 前缀指纹与归因 | `backend/chat/prefix_stability.py` + `prompt_cache_attribution.py` | 逐会话记录（头部 system + 工具 schema）指纹；变化记为 `prefix_drift`，进入缓存破坏归因（顺序：compaction → ttl_expired → history_rewrite → **prefix_drift** → unknown） |
+
+要点：
+
+- **公告落尾部而非用户消息**：sage 的用户消息落库的是 `data.message` 原文，
+  改写请求里的 user content 会让公告不进历史（下一轮即丢），改写落库内容又
+  会把公告显示到用户自己的气泡里。尾部易变区每轮重新生成，只要偏差还在就
+  每轮都带（模型 stateless，每轮 prompt 需自足）。
+- **公告按数据引用**：技能名/描述一律反引号包裹并显式声明"是数据不是指令"，
+  描述中的 `<` `>` `&` 反引号转义、控制字符剥离，防止技能作者文本闭合真实
+  标签或伪造 `system-reminder`；公告硬上限 1200 字符，超限先裁单个技能名/
+  描述（80/160 字符），再逐条削减（递减循环 + 保底骨架，长度对逐段上限不
+  单调，故不用二分），条目被削减时表头改为"除下方已标注省略的偏差外，
+  未提及的…"并如实标注"其余偏差已省略"。
+- **公告不含 `<available-skills>` 字面量**：公告与清单块共用 `SOURCE_MARKERS`
+  的标记解析，字面量会让整条公告被当成"技能清单块"按预算优先级截断
+  （截到一半还会丢掉闭合标签）。改用独立来源 `skill_notice` 登记。
+- **单条作者文本有上限**：技能名 80 字符、描述 160 字符，超出加省略号 ——
+  否则一条超长文本就能吃掉整个公告预算，其余偏差全丢。
+- **读失败 ≠ 注册表为空**：`live_entries` 返回 `None` 表示注册表不可读。
+  窗口内清单本就与注册表无关，故读失败时**沿用既有冻结清单**（头部字节
+  不变），只抑制偏差公告；仅当作用域变化且读不到注册表时才丢弃窗口
+  （防跨作用域泄漏技能名）。无窗口且读失败 → 本轮不注入清单、不建窗口。
+- **作用域隔离**：窗口身份是**专家静态声明的作用域模式集**
+  （`frozenset(patterns)`），不是 `resolve_skill_allowlist` 展开后的允许集。
+  通配符 `*` 按当前注册表展开 —— 注册表一变化允许集就变，拿允许集当窗口
+  身份会把"注册表变了"误判成"换了专家"→ 重冻 → 头部被重写，恰好击穿
+  冻结窗口的核心场景。展开后的允许集只作为过滤输入（`live_entries(allowed=…)`）。
+  作用域解析失败（读技能端口抛错）→ fail-closed：`peek` 只看**同一声明**
+  下的冻结清单，有则沿用（头部字节不变、不生成公告）；无则本轮不注入
+  清单也不建空窗口（防跨专家泄漏技能名）。
+- **只有 LLM 压缩结束窗口**：`SUMMARY` / `PREPARED` 且 `COMMITTED` 才重冻；
+  `MECHANICAL`（floor 回退的机械压缩）不改变 system 形态，不结束窗口。
+- **不冻结工具/MCP 声明**：工具集合必须反映真实可用性（断开 MCP 后仍声明其
+  工具会让模型调用必然失败）。工具变化只做漂移检测与归因，不冻结。
+- **迁移不改变裁剪优先级**：`apply_context_budget` 按 `SOURCE_MARKERS` 的 key
+  在头部与尾部一视同仁地截断，`project_materials` / `project_constraints`
+  的截断次序不变。
+- **指纹取实际下发字节**：指纹在消息装配完成后观测 `messages[0]["content"]`，
+  而非装配前的 `system_content` —— 否则观测的不是真正发给模型的前缀。
+  历史截断说明是**独立尾部 system 消息**（不进头部），所以长会话触发截断
+  时头部仍逐字节稳定；工具 schema 里不可 JSON 序列化的对象用类型名占位
+  （`json.dumps(default=str)` 会把 `repr` 里的内存地址写进指纹 → 每轮
+  误报漂移）。
+- **漂移按时间窗归因**：每次观测带时间戳，归因查询
+  `drifted_between(prev.created_at, curr.created_at)`（左开右闭），不用
+  "最近一次观测是否漂移"的全局布尔 —— 否则窗口外的历史漂移会被算成本轮
+  的候选解释。
+- 全部 fail-safe：窗口/指纹/偏差计算的任何异常都不阻断聊天（记 debug 日志）。
+
+**测试**：`backend/tests/unit/chat/test_skill_catalog_window.py`、
+`backend/tests/unit/chat/test_prefix_stability.py`、
+`backend/tests/unit/test_prompt_cache_attribution.py`、
+`backend/tests/unit/chat/test_context_sources.py`（单元）、
+`backend/tests/integration/test_skill_catalog_wiring.py`（驱动真实
+`/chat/stream`，验证头部逐字节冻结 / 尾部公告 / 块迁移 / 压缩后重冻 /
+机械压缩不重冻 / 通配作用域不因注册表变化重冻 / 作用域失败 fail-closed /
+前缀指纹不漂移与漂移检出 —— 指纹用例在两轮之间**改动注册表**，确保验证的
+是"冻结"而非"注册表恰好没变"；压缩用例走 `safe_record_compaction_event`
+这一生产记录入口，覆盖真实的窗口结束路径）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |

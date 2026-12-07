@@ -221,6 +221,7 @@ const SOURCE_LABELS: Record<string, string> = {
   project_constraints: '项目约束',
   project_materials: '项目资料',
   skills: '技能清单',
+  skill_notice: '技能可用性公告',
   skills_activated: '自动激活的技能',
   memory: '记忆召回',
   attachments: '附件 / 引用文档',
@@ -344,6 +345,7 @@ const CACHE_BREAK_REASON_LABELS: Record<string, string> = {
   compaction: '压缩后重写前缀',
   ttl_expired: '缓存过期',
   history_rewrite: '历史被改写',
+  prefix_drift: '前缀变化',
   unknown: '原因未知',
 };
 

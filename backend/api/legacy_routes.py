@@ -917,6 +917,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # PM1 (round8): 单 agent 计划模式 —— 只读调研 + 计划产出指令；
             # 与编排互斥（计划模式在主对话内调研，不派子代理），批准后由
             # 前端经普通消息衔接执行。
+            # P1-7: 事实账本随轮次增长且每轮不同 —— 收集到尾部易变区，
+            # 保持头部 system 前缀逐字节稳定（prompt cache 命中）。
+            _plan_fact_tail = ""
             if data.plan_mode:
                 system_content += _PLAN_MODE_DIRECTIVE
                 # M12 (2026-12-04): 计划模式同样消费事实账本 —— 已确认事实
@@ -925,8 +928,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
 
                 _fact_block = load_fact_context(data.session_id)
                 if _fact_block:
-                    system_content += (
-                        "\n\n## 事实账本（此前规划期已确认，供调研参考）\n"
+                    _plan_fact_tail = (
+                        "## 事实账本（此前规划期已确认，供调研参考）\n"
                         + _fact_block
                     )
 
@@ -1532,6 +1535,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 优先级: 应用安全规则 > 项目指令 (此处注入) > 全局风格偏好。
             # 资料标注"不得覆盖上方指令", 沿用 PER_FILE_CHAR_CAP / TOTAL_CHAR_CAP
             # 预算裁剪, 详见 backend/chat/project_context.py。独立标记块, rebase 友好。
+            # P1-7: 约束块（active_files 来自当前消息）与语义资料块（用当前
+            # 消息做匹配）每轮不同 —— 收集到尾部易变区, 头部只留跨轮稳定的
+            # 元数据/里程碑, 保持 system 前缀逐字节稳定。
+            m3_tail_blocks: List[str] = []
             try:
                 from backend.chat.project_context import (
                     build_constraints_block,
@@ -1554,19 +1561,22 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     for blk in (
                         build_project_metadata_block(m3_project),
                         build_project_stage_milestones_block(m3_project),
-                        build_constraints_block(m3_project.id, active_files=active_files)
-                        if m3_project is not None else "",
                     ):
                         if blk:
                             system_content += "\n\n" + blk
                     if m3_project is not None:
+                        constraints_block = build_constraints_block(
+                            m3_project.id, active_files=active_files
+                        )
+                        if constraints_block:
+                            m3_tail_blocks.append(constraints_block)
                         # L4 语义检索注入 (M4, 2026-10-12): 用用户消息做语义匹配,
                         # 只注入最相关的 chunks; 降级时自动回退到全量注入。
                         materials_block = build_project_materials_block_semantic(
                             m3_project.id, data.message
                         )
                         if materials_block:
-                            system_content += "\n\n" + materials_block
+                            m3_tail_blocks.append(materials_block)
             except Exception as m3_ctx_err:
                 logger.debug(
                     f"[REQ {request_id}] M3 project overview skipped: {m3_ctx_err}"
@@ -1598,19 +1608,40 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         )
             except Exception as wake_err:  # noqa: BLE001 — fail-open
                 logger.debug("唤醒通知并入失败: %s", wake_err)
+            # P1-7: 迁移到尾部的块（M3 约束/资料 + 计划模式事实账本）——
+            # 随轮次变化的内容不进头部前缀，经 trailing_system 注入。
+            if m3_tail_blocks:
+                dynamic_context_parts.extend(m3_tail_blocks)
+            if _plan_fact_tail:
+                dynamic_context_parts.append(_plan_fact_tail)
             # 专家技能允许集（M1，spec §5.1）：从 agent.profile 解析一次，
             # L5 技能清单 + R38 自动激活共用。None = 不受限（主助手）。
             # 首次调用 _get_skill_adapter 会同步扫盘，用 to_thread 包裹。
+            #
+            # P1-7 作用域语义（fail-closed）：
+            # - ``_skill_patterns`` = 专家**静态声明**的模式集合 → 窗口身份
+            #   （``_scope_key``）。必须用静态声明，不能用展开后的允许集：
+            #   通配符 ``*`` 是按**当前注册表**展开的，注册表一变化允许集就
+            #   变 → "注册表变了"被误判成"作用域变了" → 窗口重冻 → 头部重写
+            #   → 冻结窗口想解决的正是这个场景，却在这里被自己破坏。
+            # - ``_skill_allowed`` = 展开后的允许集，**只作过滤输入**。
+            # - 作用域解析失败 → **不放宽**（不退回 unrestricted）：沿用既有
+            #   冻结清单（peek，且作用域键必须一致，防跨专家泄漏），R38
+            #   自动激活按空允许集处理（fail-closed），不生成偏差公告
+            #   （活体状态未知）。
             _skill_allowed: Optional[set] = None
+            _skill_patterns: Optional[List[str]] = None
+            _scope_failed = False
             try:
                 from backend.domain.skill_scope import resolve_skill_allowlist
 
-                _skill_patterns = (
+                _raw_patterns = (
                     (agent.profile or {}).get("skills")
                     if isinstance(agent.profile, dict)
                     else None
                 )
-                if _skill_patterns:
+                if _raw_patterns:
+                    _skill_patterns = [str(p) for p in _raw_patterns]
                     _scope_adapter = await to_thread(_get_skill_adapter)
                     _available_names = [
                         s.name for s in _scope_adapter.list_skills()
@@ -1619,16 +1650,23 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         _skill_patterns, _available_names
                     )
             except Exception as _scope_err:
+                _scope_failed = True
+                # fail-closed：空允许集（全部拒绝），不退回"不受限"
+                _skill_allowed = set()
                 logger.debug(
-                    f"[REQ {request_id}] specialist skill scope skipped: {_scope_err}"
+                    f"[REQ {request_id}] specialist skill scope failed "
+                    f"(fail-closed): {_scope_err}"
                 )
+            # 窗口身份 = 专家静态声明的模式集合（不受注册表变化影响）
+            _scope_key = (
+                frozenset(_skill_patterns) if _skill_patterns else None
+            )
             # 对标 S2：临时聊天 —— 本轮跳过记忆注入 / 召回事件 / 事后提取。
             memory_off = (data.memory_mode or "on") == "off"
             try:
                 from backend.chat.env_context import (
                     build_configuration_summary_block,
                     build_environment_block,
-                    build_skills_block,
                 )
 
                 l5_binding = get_workspace_binding(
@@ -1650,10 +1688,49 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     dynamic_context_parts.append(config_block)
                 # 专家技能作用域（M1，spec §5.1）：使用上方解析的允许集，
                 # None / 空 → 不受限（主助手）；非空 → fail-closed 过滤。
-                skills_block = build_skills_block(allowed=_skill_allowed)
+                # P1-7: 清单在"会话首轮 → 下一次 LLM 压缩"窗口内逐字节冻结
+                # （注册表变化不再重写头部前缀，prompt cache 不整段失效）；
+                # 活体注册表的实际变化以尾部偏差公告告知模型，窗口结束后
+                # 下一轮才把新技能并入清单本体。
+                from backend.chat.skill_catalog_window import (
+                    compute_deviation,
+                    live_entries,
+                    render_catalog_block,
+                    render_deviation_notice,
+                    skill_catalog_windows,
+                )
+
+                if _scope_failed:
+                    # 作用域解析失败 → fail-closed：沿用既有冻结清单（不读
+                    # 注册表，头部字节不变）；作用域键不一致（换专家）时
+                    # peek 返回 None → 空清单（不跨作用域泄漏技能名）；
+                    # 活体未知 → 不生成偏差公告。
+                    _frozen_skills = (
+                        skill_catalog_windows().peek(
+                            data.session_id, allowed_key=_scope_key
+                        )
+                        or []
+                    )
+                    _live_skills = None
+                else:
+                    # live_entries 返回 None = 注册表**读失败**（不是"没有
+                    # 技能"）：此时不能拿空清单当冻结基线（那会让模型以为
+                    # 一个技能都没有）。窗口内的清单本就与注册表无关，
+                    # freeze() 会沿用既有冻结清单（头部字节不变）；作用域
+                    # 变化且读不到注册表时丢弃旧窗口。
+                    _live_skills = live_entries(allowed=_skill_allowed)
+                    _frozen_skills = skill_catalog_windows().freeze(
+                        data.session_id, _live_skills, allowed_key=_scope_key
+                    )
+                skills_block = render_catalog_block(_frozen_skills)
                 if skills_block:
-                    # 技能清单仅在注册表变化时变 —— 相对稳定,留头部前缀。
                     system_content += "\n\n" + skills_block
+                if _live_skills is not None:
+                    _deviation_notice = render_deviation_notice(
+                        compute_deviation(_frozen_skills, _live_skills)
+                    )
+                    if _deviation_notice:
+                        dynamic_context_parts.append(_deviation_notice)
             except Exception as l5_env_err:
                 logger.debug(
                     f"[REQ {request_id}] L5 environment context skipped: {l5_env_err}"
@@ -2290,6 +2367,11 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             system_content, dynamic_context_parts, _budget_report = apply_context_budget(
                 system_content, dynamic_context_parts, effective_window, data.message
             )
+            # P1-7: 前缀漂移观测 —— 在**消息装配之后**观测（见下方
+            # build_request_messages 之后）：观测点必须是真正发出的头部
+            # system 字节（含历史截断说明），否则指纹与实际请求不一致。
+            # 只观测不冻结工具：工具集合必须反映真实可用性（断开 MCP 后仍
+            # 声明其工具会让模型调用必然失败）。
             # 上下文明细改造: reserve 不再硬编码 16384——本轮非历史开销
             # (system/附件/动态上下文/当前输入/工具 schema) 按实际大小实测,
             # 另加输出预算 (LLMConfig.max_tokens 默认 4096)。测量失败或
@@ -2424,6 +2506,23 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     turn_limit,
                     l9_budget,
                 )
+            # P1-7: 前缀漂移观测 —— 记录**实际发出**的头部 system 与工具
+            # schema 指纹，供 prompt cache 破坏归因回答"缓存为什么断"
+            # （原因 prefix_drift）。观测点在消息装配之后：此时的字节才是
+            # 真正发给模型的前缀。历史截断说明已迁到尾部 system（不占头部），
+            # 头部只含跨轮稳定的块 + 冻结的技能清单 + 工具声明（tools 不冻结，
+            # 其变化同样计入漂移）。
+            try:
+                from backend.chat.prefix_stability import prefix_stability_tracker
+
+                _head_text = ""
+                if messages and isinstance(messages[0], dict):
+                    _head_text = str(messages[0].get("content") or "")
+                prefix_stability_tracker().observe(
+                    data.session_id, _head_text, agent.get_available_tools()
+                )
+            except Exception as fp_err:  # noqa: BLE001 — 观测失败绝不影响聊天
+                logger.debug(f"[REQ {request_id}] 前缀指纹观测失败: {fp_err}")
             # TM1 (DSH 对标 R4): 上下文水位计量 —— 确定性估算本请求的
             # total/by_role/budget/pressure，结构化日志供观测与后续
             # 状态栏/性能预算消费。纯计量，不影响任何阈值行为。

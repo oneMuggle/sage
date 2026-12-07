@@ -186,3 +186,50 @@ def test_source_items_helpers_return_empty_for_unknown_sources():
     assert source_items("project_overview", "项目说明") == []
     assert excluded_items("project_materials", "另有 2 条资料超出预算被排除。") == 2
     assert excluded_items("skills", "另有 2 条资料超出预算被排除。") == 0
+
+
+# ── P1-7：技能可用性偏差公告（skill_notice）──────────────────────────────
+
+
+def test_skill_notice_is_a_declared_source():
+    """公告必须登记为独立来源，且排在技能清单之后。"""
+    from backend.chat.context_sources import SOURCE_MARKERS, SOURCE_ORDER
+
+    assert "skill_notice" in SOURCE_ORDER
+    assert SOURCE_ORDER.index("skill_notice") == SOURCE_ORDER.index("skills") + 1
+    marker = next(m for m in SOURCE_MARKERS if m[0] == "skill_notice")
+    assert marker[1] == "<skill-availability-update>"
+    assert marker[2] == "</skill-availability-update>"
+
+
+def test_skill_notice_block_is_attributed_to_skill_notice_source():
+    """公告整块（含内层 system-reminder）都算 skill_notice，不落进 other_dynamic。"""
+    notice = (
+        "<skill-availability-update>\n"
+        "<system-reminder>\n"
+        "当前技能可用性。本公告取代此前所有技能可用性公告。\n"
+        "</system-reminder>\n"
+        "</skill-availability-update>"
+    )
+    src = _by_key(
+        compute_context_sources(
+            [{"role": "system", "content": "s"}, {"role": "system", "content": notice}]
+        )
+    )
+    assert src["skill_notice"]["tokens"] > 0
+    assert "other_dynamic" not in src
+
+
+def test_skill_notice_does_not_leak_into_skills_source():
+    """清单块与公告块是两个来源，公告里的内容不能被算成技能清单。"""
+    text = (
+        "<available-skills>\n- /alpha：A\n</available-skills>\n\n"
+        "<skill-availability-update>\n"
+        "<system-reminder>\n新增技能：beta\n</system-reminder>\n"
+        "</skill-availability-update>"
+    )
+    src = _by_key(compute_context_sources([{"role": "system", "content": text}]))
+    assert src["skills"]["tokens"] > 0
+    assert src["skill_notice"]["tokens"] > 0
+    # 零 token 的来源不进入清单 → 未归属文本不存在
+    assert "other_dynamic" not in src

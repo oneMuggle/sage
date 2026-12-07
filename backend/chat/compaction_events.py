@@ -167,18 +167,50 @@ def record_compaction_event(event: CompactionEvent) -> None:
         conn.commit()
 
 
+def _end_skill_freeze_window(event: CompactionEvent) -> None:
+    """压缩成功后结束该会话的技能目录冻结窗口（P1-7）。
+
+    窗口语义是"会话首轮 → 下一次 LLM 压缩"：压缩替换历史，模型对技能
+    可用性的记忆随之失效，下一轮重新冻结，新装技能才并入清单本体。
+
+    挂在 ``safe_record_compaction_event`` 而不是各个调用点上：真正的生产
+    压缩路径（``backend.api.chat_session_lifecycle``）与 pipeline 路径都经过
+    这个函数，挂在任一调用点上都会漏掉另一条。
+
+    与落库成败无关 —— 压缩已经发生（COMMITTED）就应结束窗口；遥测写失败
+    不代表压缩没发生。
+    """
+    if event.outcome != CompactionOutcome.COMMITTED:
+        return
+    if event.kind not in (CompactionEventKind.SUMMARY, CompactionEventKind.PREPARED):
+        return
+    if not event.session_id:
+        return
+    try:
+        from backend.chat.skill_catalog_window import skill_catalog_windows
+
+        skill_catalog_windows().end(event.session_id)
+    except Exception as exc:  # noqa: BLE001 — 窗口清理绝不阻断压缩
+        logger.debug("技能冻结窗口结束失败: %s", exc)
+
+
 def safe_record_compaction_event(event: CompactionEvent) -> bool:
     """记录事件但**绝不抛错** —— 供压缩主路径使用的旁路写入。
+
+    同时在压缩**已提交**时结束该会话的技能目录冻结窗口（P1-7），与落库
+    成败无关。
 
     Returns:
         True 表示已落盘；False 表示落库失败（已记 warning）。
     """
     try:
         record_compaction_event(event)
-        return True
+        recorded = True
     except (sqlite3.Error, OSError, ValueError) as exc:
         logger.warning("记录压缩事件失败(忽略): %s", exc)
-        return False
+        recorded = False
+    _end_skill_freeze_window(event)
+    return recorded
 
 
 def _empty_stats(days: int) -> Dict[str, Any]:
