@@ -10,8 +10,12 @@ from typing import Optional, Tuple
 
 from backend.data.database import _SQLITE_LOCK, Database
 from backend.research_ideation.models import (
+    FalsificationPrediction,
+    IdeaQuality,
+    IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    NaiveBaseline,
     RQBrief,
     SeedLiterature,
     UserIntent,
@@ -138,10 +142,53 @@ class IdeationSessionRepository:
                         "year": s.year,
                         "url": s.url,
                         "relevance_note": s.relevance_note,
+                        # P2-1 核验标记（此前遗漏，回读会丢）
+                        "is_verified": s.is_verified,
+                        "verified_paper_key": s.verified_paper_key,
+                        "verified_url": s.verified_url,
                     }
                     for s in brief.seed_literature
                 ],
                 "user_intent": brief.user_intent,
+                # P2-3：可证伪性与选题质量
+                "falsification_predictions": [
+                    {
+                        "minimal_experiment": p.minimal_experiment,
+                        "metric": p.metric,
+                        "expected_direction": p.expected_direction,
+                        "load_bearing_variable": p.load_bearing_variable,
+                        "negative_control": p.negative_control,
+                        "executed": p.executed,
+                        "observed_direction": p.observed_direction,
+                        "observed_note": p.observed_note,
+                    }
+                    for p in brief.falsification_predictions
+                ],
+                "naive_baseline": (
+                    {
+                        "naive_approach": brief.naive_baseline.naive_approach,
+                        "why_insufficient": brief.naive_baseline.why_insufficient,
+                    }
+                    if brief.naive_baseline
+                    else None
+                ),
+                "idea_quality": (
+                    {
+                        "axes": [
+                            {
+                                "axis": a.axis,
+                                "score": a.score,
+                                "evidence": list(a.evidence),
+                                "rationale": a.rationale,
+                            }
+                            for a in brief.idea_quality.axes
+                        ],
+                        "pairwise_wins": brief.idea_quality.pairwise_wins,
+                        "pairwise_losses": brief.idea_quality.pairwise_losses,
+                    }
+                    if brief.idea_quality
+                    else None
+                ),
             }
         )
 
@@ -180,6 +227,9 @@ def _brief_from_dict(data: dict) -> RQBrief:
             year=s.get("year"),
             url=s.get("url"),
             relevance_note=s.get("relevance_note", ""),
+            is_verified=bool(s.get("is_verified", False)),
+            verified_paper_key=s.get("verified_paper_key"),
+            verified_url=s.get("verified_url"),
         )
         for s in data.get("seed_literature", ())
     )
@@ -190,4 +240,66 @@ def _brief_from_dict(data: dict) -> RQBrief:
         method_hints=tuple(data.get("method_hints", ())),
         seed_literature=seeds,
         user_intent=data.get("user_intent", "exploratory"),
+        falsification_predictions=_predictions_from_dict(data.get("falsification_predictions")),
+        naive_baseline=_naive_baseline_from_dict(data.get("naive_baseline")),
+        idea_quality=_idea_quality_from_dict(data.get("idea_quality")),
+    )
+
+
+def _predictions_from_dict(raw: object) -> tuple[FalsificationPrediction, ...]:
+    """从 JSON 还原可证伪性预测列表（容错：非列表/非字典元素跳过）。"""
+    if not isinstance(raw, list):
+        return ()
+    predictions = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        predictions.append(
+            FalsificationPrediction(
+                minimal_experiment=str(item.get("minimal_experiment", "")),
+                metric=str(item.get("metric", "")),
+                expected_direction=str(item.get("expected_direction", "")),
+                load_bearing_variable=str(item.get("load_bearing_variable", "")),
+                negative_control=str(item.get("negative_control", "")),
+                executed=bool(item.get("executed", False)),
+                observed_direction=str(item.get("observed_direction", "")),
+                observed_note=str(item.get("observed_note", "")),
+            )
+        )
+    return tuple(predictions)
+
+
+def _naive_baseline_from_dict(raw: object) -> Optional[NaiveBaseline]:
+    """从 JSON 还原 naive baseline（非字典 → None）。"""
+    if not isinstance(raw, dict):
+        return None
+    return NaiveBaseline(
+        naive_approach=str(raw.get("naive_approach", "")),
+        why_insufficient=str(raw.get("why_insufficient", "")),
+    )
+
+
+def _idea_quality_from_dict(raw: object) -> Optional[IdeaQuality]:
+    """从 JSON 还原三轴评分（非字典 → None）。"""
+    if not isinstance(raw, dict):
+        return None
+    raw_axes = raw.get("axes")
+    axes = []
+    if isinstance(raw_axes, list):
+        for item in raw_axes:
+            if not isinstance(item, dict):
+                continue
+            evidence = item.get("evidence")
+            axes.append(
+                IdeaQualityAxis(
+                    axis=str(item.get("axis", "")),
+                    score=int(item.get("score", 0) or 0),
+                    evidence=tuple(str(e) for e in evidence) if isinstance(evidence, list) else (),
+                    rationale=str(item.get("rationale", "")),
+                )
+            )
+    return IdeaQuality(
+        axes=tuple(axes),
+        pairwise_wins=int(raw.get("pairwise_wins", 0) or 0),
+        pairwise_losses=int(raw.get("pairwise_losses", 0) or 0),
     )

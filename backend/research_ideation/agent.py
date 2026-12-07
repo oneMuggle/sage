@@ -20,8 +20,12 @@ from backend.research_ideation.literature_verify import (
     verify_seeds,
 )
 from backend.research_ideation.models import (
+    FalsificationPrediction,
+    IdeaQuality,
+    IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    NaiveBaseline,
     RQBrief,
     SeedLiterature,
     UserIntent,
@@ -53,8 +57,27 @@ _FINALIZE_PROMPT = (
     '  "seed_literature": [\n'
     '    {"title": "建议检索的文献主题", "authors": [], "year": null, "url": null, "relevance_note": "为何选入"}\n'
     "  ],\n"
+    '  "falsification_predictions": [\n'
+    '    {"minimal_experiment": "能推翻结论的最小实验", "metric": "观测指标",'
+    ' "expected_direction": "increase|decrease|no_change", "load_bearing_variable": "具体的承重变量名",'
+    ' "negative_control": "负控（不能是去掉承重变量本身）", "executed": false,'
+    ' "observed_direction": "", "observed_note": ""}\n'
+    "  ],\n"
+    '  "naive_baseline": {"naive_approach": "最朴素的实现", "why_insufficient": "为什么它已经不行"},\n'
+    '  "idea_quality": {\n'
+    '    "axes": [\n'
+    '      {"axis": "A", "score": 4, "evidence": ["原文逐字片段"], "rationale": "评分理由"},\n'
+    '      {"axis": "B", "score": 4, "evidence": ["原文逐字片段"], "rationale": "评分理由"},\n'
+    '      {"axis": "C", "score": 4, "evidence": ["原文逐字片段"], "rationale": "评分理由"}\n'
+    "    ],\n"
+    '    "pairwise_wins": 0, "pairwise_losses": 0\n'
+    "  },\n"
     '  "user_intent": "exploratory 或 goal_oriented"\n'
     "}\n"
+    "另外必须给出以下三块内容，否则选题不可证伪，会被判为提示问题：\n"
+    "- falsification_predictions：至少一条，说明怎样才算被推翻（最小实验 + 指标 + 预期方向 + 承重变量 + 负控）\n"
+    "- naive_baseline：最朴素的版本是什么，以及它为什么已经不行\n"
+    "- idea_quality：A/B/C 三轴评分，每轴必须引用对话原文的**逐字片段**作为证据\n"
 )
 
 
@@ -228,4 +251,83 @@ class ResearchIdeationAgent:
             method_hints=tuple(data.get("method_hints", ())),
             seed_literature=seeds,
             user_intent=data.get("user_intent", "exploratory"),
+            falsification_predictions=_parse_predictions(data.get("falsification_predictions")),
+            naive_baseline=_parse_naive_baseline(data.get("naive_baseline")),
+            idea_quality=_parse_idea_quality(data.get("idea_quality")),
         )
+
+
+def _as_bool(value: object) -> bool:
+    """LLM 可能把布尔写成字符串（"false"），需按语义还原。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "是")
+    return bool(value)
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    """LLM 可能写出非数字分数，容错回落。"""
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_predictions(raw: object) -> tuple[FalsificationPrediction, ...]:
+    """解析可证伪性预测列表（容错：非列表/非字典元素跳过）。"""
+    if not isinstance(raw, list):
+        return ()
+    predictions = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        predictions.append(
+            FalsificationPrediction(
+                minimal_experiment=str(item.get("minimal_experiment", "")),
+                metric=str(item.get("metric", "")),
+                expected_direction=str(item.get("expected_direction", "")),
+                load_bearing_variable=str(item.get("load_bearing_variable", "")),
+                negative_control=str(item.get("negative_control", "")),
+                executed=_as_bool(item.get("executed", False)),
+                observed_direction=str(item.get("observed_direction", "")),
+                observed_note=str(item.get("observed_note", "")),
+            )
+        )
+    return tuple(predictions)
+
+
+def _parse_naive_baseline(raw: object) -> Optional[NaiveBaseline]:
+    """解析 naive baseline（缺字段留空，由门禁如实报问题）。"""
+    if not isinstance(raw, dict):
+        return None
+    return NaiveBaseline(
+        naive_approach=str(raw.get("naive_approach", "")),
+        why_insufficient=str(raw.get("why_insufficient", "")),
+    )
+
+
+def _parse_idea_quality(raw: object) -> Optional[IdeaQuality]:
+    """解析三轴评分（容错：非列表/非字典元素跳过）。"""
+    if not isinstance(raw, dict):
+        return None
+    raw_axes = raw.get("axes")
+    axes = []
+    if isinstance(raw_axes, list):
+        for item in raw_axes:
+            if not isinstance(item, dict):
+                continue
+            evidence = item.get("evidence")
+            axes.append(
+                IdeaQualityAxis(
+                    axis=str(item.get("axis", "")),
+                    score=_as_int(item.get("score")),
+                    evidence=tuple(str(item) for item in evidence) if isinstance(evidence, list) else (),
+                    rationale=str(item.get("rationale", "")),
+                )
+            )
+    return IdeaQuality(
+        axes=tuple(axes),
+        pairwise_wins=_as_int(raw.get("pairwise_wins")),
+        pairwise_losses=_as_int(raw.get("pairwise_losses")),
+    )

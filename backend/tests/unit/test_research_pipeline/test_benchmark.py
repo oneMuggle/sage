@@ -11,7 +11,12 @@ from backend.peer_review.models import Finding, ReviewerReport, ReviewerRole, Se
 from backend.peer_review.reviewers import bind_findings
 from backend.peer_review.synthesizer import derive_decision
 from backend.research_ideation.literature_verify import verify_seeds
-from backend.research_ideation.models import SeedLiterature
+from backend.research_ideation.models import (
+    FalsificationPrediction,
+    RQBrief,
+    SeedLiterature,
+)
+from backend.research_ideation.quality_gate import check_falsification
 from backend.research_pipeline import benchmark
 from backend.research_pipeline.benchmark import (
     GATE_KINDS,
@@ -107,6 +112,43 @@ def test_probe_seed_verification():
     )
     verified = verify_seeds(seeds, [{"paper_key": "p2", "title": "检索增强生成综述"}])
     assert verified[0].is_verified is True
+
+
+def _falsification_brief(**prediction_overrides) -> RQBrief:
+    payload = {
+        "minimal_experiment": "在 200 条标注样本上对比有无检索增强",
+        "metric": "幻觉率",
+        "expected_direction": "decrease",
+        "load_bearing_variable": "检索增强上下文",
+        "negative_control": "改用 BM25 召回替代",
+        "executed": False,
+        "observed_direction": "",
+    }
+    payload.update(prediction_overrides)
+    prediction = FalsificationPrediction(**payload)
+    return RQBrief(
+        research_question="检索增强能否降低长文本问答的幻觉率？",
+        hypotheses=(),
+        key_concepts=(),
+        method_hints=(),
+        seed_literature=(),
+        user_intent="exploratory",
+        falsification_predictions=(prediction,),
+    )
+
+
+def test_probe_falsification_structure():
+    """直测第 6 类门禁的底层判定，防止 benchmark fixture 与实现脱节。"""
+    ok = check_falsification(_falsification_brief())
+    assert ok.issues == ()
+    assert ok.blocking is False
+    assert ok.prediction_count == 1
+
+    falsified = check_falsification(
+        _falsification_brief(executed=True, observed_direction="increase")
+    )
+    assert [issue.code for issue in falsified.issues] == ["falsified"]
+    assert falsified.blocking is True
 
 
 # ── 失败路径与 CLI ─────────────────────────────────────────────────────────

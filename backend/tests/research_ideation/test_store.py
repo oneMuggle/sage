@@ -8,8 +8,12 @@ import pytest
 
 from backend.data.database import Database
 from backend.research_ideation.models import (
+    FalsificationPrediction,
+    IdeaQuality,
+    IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    NaiveBaseline,
     RQBrief,
     SeedLiterature,
     UserIntent,
@@ -146,3 +150,149 @@ def test_turn_with_detected_intent_round_trip(repo):
     assert loaded is not None
     assert loaded.turns[0].detected_intent == "converging"
     assert loaded.status == UserIntent.CONVERGING
+
+
+# ── P2-3：可证伪性与选题质量序列化往返 ─────────────────────────────────
+
+
+def _full_brief() -> RQBrief:
+    return RQBrief(
+        research_question="检索增强能否降低长文本问答的幻觉率？",
+        hypotheses=("接入检索增强后幻觉率下降",),
+        key_concepts=("检索增强", "幻觉率"),
+        method_hints=("对照实验",),
+        seed_literature=(
+            SeedLiterature(
+                title="检索增强生成综述",
+                authors=("张三",),
+                year=2024,
+                url="https://example.org/p2",
+                relevance_note="基础框架",
+                is_verified=True,
+                verified_paper_key="p2",
+                verified_url="https://example.org/p2",
+            ),
+        ),
+        user_intent="goal_oriented",
+        falsification_predictions=(
+            FalsificationPrediction(
+                minimal_experiment="在 200 条标注样本上对比有无检索增强",
+                metric="幻觉率",
+                expected_direction="decrease",
+                load_bearing_variable="检索增强上下文",
+                negative_control="改用 BM25 召回替代",
+                executed=True,
+                observed_direction="increase",
+                observed_note="实测幻觉率反而上升",
+            ),
+        ),
+        naive_baseline=NaiveBaseline(
+            naive_approach="直接用 FAQ 检索",
+            why_insufficient="覆盖率不足 30%，无法覆盖长尾问题",
+        ),
+        idea_quality=IdeaQuality(
+            axes=(
+                IdeaQualityAxis(
+                    axis="A",
+                    score=4,
+                    evidence=("检索增强能否降低长文本问答的幻觉率？",),
+                    rationale="问题重要",
+                ),
+                IdeaQualityAxis(axis="B", score=3, evidence=("对照实验",)),
+                IdeaQualityAxis(axis="C", score=5, evidence=("接入检索增强后幻觉率下降",)),
+            ),
+            pairwise_wins=3,
+            pairwise_losses=1,
+        ),
+    )
+
+
+def test_seed_verification_fields_round_trip(repo):
+    """P2-1 核验标记此前未持久化，回读会丢——本次修复。"""
+    session = _make_session()
+    repo.create(session)
+    repo.update(replace(session, brief=_full_brief(), status=UserIntent.BRIEF_READY))
+
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.brief is not None
+    seed = loaded.brief.seed_literature[0]
+    assert seed.is_verified is True
+    assert seed.verified_paper_key == "p2"
+    assert seed.verified_url == "https://example.org/p2"
+
+
+def test_falsification_predictions_round_trip(repo):
+    session = _make_session()
+    repo.create(session)
+    repo.update(replace(session, brief=_full_brief(), status=UserIntent.BRIEF_READY))
+
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.brief is not None
+    predictions = loaded.brief.falsification_predictions
+    assert len(predictions) == 1
+    prediction = predictions[0]
+    assert prediction.minimal_experiment == "在 200 条标注样本上对比有无检索增强"
+    assert prediction.metric == "幻觉率"
+    assert prediction.expected_direction == "decrease"
+    assert prediction.load_bearing_variable == "检索增强上下文"
+    assert prediction.negative_control == "改用 BM25 召回替代"
+    assert prediction.executed is True
+    assert prediction.observed_direction == "increase"
+    assert prediction.observed_note == "实测幻觉率反而上升"
+
+
+def test_naive_baseline_round_trip(repo):
+    session = _make_session()
+    repo.create(session)
+    repo.update(replace(session, brief=_full_brief(), status=UserIntent.BRIEF_READY))
+
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.brief is not None
+    baseline = loaded.brief.naive_baseline
+    assert baseline is not None
+    assert baseline.naive_approach == "直接用 FAQ 检索"
+    assert baseline.why_insufficient == "覆盖率不足 30%，无法覆盖长尾问题"
+
+
+def test_idea_quality_round_trip(repo):
+    session = _make_session()
+    repo.create(session)
+    repo.update(replace(session, brief=_full_brief(), status=UserIntent.BRIEF_READY))
+
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.brief is not None
+    quality = loaded.brief.idea_quality
+    assert quality is not None
+    assert quality.pairwise_wins == 3
+    assert quality.pairwise_losses == 1
+    assert [axis.axis for axis in quality.axes] == ["A", "B", "C"]
+    assert quality.axes[0].score == 4
+    assert quality.axes[0].evidence == ("检索增强能否降低长文本问答的幻觉率？",)
+    assert quality.axes[0].rationale == "问题重要"
+    assert quality.axes[1].evidence == ("对照实验",)
+
+
+def test_brief_without_new_fields_is_backward_compatible(repo):
+    """旧 JSON 缺三个新键时，回读应回落为默认值而不是崩溃。"""
+    session = _make_session()
+    repo.create(session)
+    legacy_brief = RQBrief(
+        research_question="旧题目",
+        hypotheses=(),
+        key_concepts=(),
+        method_hints=(),
+        seed_literature=(),
+        user_intent="exploratory",
+    )
+    repo.update(replace(session, brief=legacy_brief, status=UserIntent.BRIEF_READY))
+
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.brief is not None
+    assert loaded.brief.falsification_predictions == ()
+    assert loaded.brief.naive_baseline is None
+    assert loaded.brief.idea_quality is None

@@ -145,6 +145,7 @@
 | 201 | [修订 patch 闭环：补丁提议 / 确定性应用 / diff 化 delta](./201-revision-patch-loop.md) | RevisionPatch 模型（作者提出）+ `apply_patch` 唯一命中替换（空白剥离容错，0/多处均拒绝）+ `deterministic_delta`（不依赖 LLM）+ `complete_round` addressed_titles 由已应用补丁推导 + 2 个 REST 端点 + 前端补丁表单/应用写回 store.draft |
 | 202 | [选题真实文献：种子文献对照真实文献池核验](./202-ideation-real-literature.md) | SeedLiterature is_verified/verified_paper_key/verified_url + workspace 文献池收集（runs 直产 + 护照导出，去重容错）+ 确定性标题匹配（归一/包含/Jaccard，≥0.6）+ finalize 自动核验 + 前端已核验徽标与真实链接 |
 | 203 | [科研流水线评测基准：质量门禁带标签样例集](./203-research-benchmark.md) | 17 例五类确定性用例（引用接地/诚信判定/审稿证据绑定/修订补丁/种子核验）+ 评分器只调用既有纯函数（gate accuracy）+ `python -m` CLI（失败 exit 1）+ 探针测试防 fixture 漂移 |
+| 204 | [可证伪性与选题质量门禁](./204-research-falsification-gate.md) | FalsificationPrediction/NaiveBaseline/IdeaQuality 模型 + 纯函数 quality_gate（结构检查/重言式负控/证伪判定/三轴证据接地/borderline 封顶，只有已执行预测的失败才阻塞）+ 报告读时重算不落库 + 前端门禁卡片与阶段推进禁用 + 评测基准第 6 类门禁 |
 ---
 
 ## 核心章节（基础架构）
