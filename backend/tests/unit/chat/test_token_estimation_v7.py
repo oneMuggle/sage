@@ -6,6 +6,7 @@ import pytest
 
 from backend.chat.token_estimator import (
     MEDIA_PART_TOKENS,
+    estimate_agent_tools_tokens,
     estimate_messages_tokens,
     estimate_tools_tokens,
 )
@@ -80,6 +81,29 @@ def test_tools_tokens_scales_with_schema_size():
 def test_tools_tokens_empty_is_zero():
     assert estimate_tools_tokens(None) == 0
     assert estimate_tools_tokens([]) == 0
+
+
+def test_agent_tools_tokens_counts_available_tools():
+    """正常路径与直接估算 get_available_tools() 结果同值。"""
+
+    class _Agent:
+        def get_available_tools(self):
+            return [{"name": "bash", "description": "shell", "parameters": {}}]
+
+    agent = _Agent()
+    assert estimate_agent_tools_tokens(agent) == estimate_tools_tokens(
+        agent.get_available_tools()
+    )
+
+
+def test_agent_tools_tokens_failure_degrades_to_zero():
+    """工具枚举异常（如 MCP 注册表不可用）→ 0，不阻塞聊天主链。"""
+
+    class _BrokenAgent:
+        def get_available_tools(self):
+            raise RuntimeError("MCP registry unavailable")
+
+    assert estimate_agent_tools_tokens(_BrokenAgent()) == 0
 
 
 def test_run_ctx_budget_subtracts_overhead(monkeypatch):

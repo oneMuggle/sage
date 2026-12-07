@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.api.legacy_routes import _check_request_within_window
-from backend.model_catalog.context import effective_window
+from backend.model_catalog.context import effective_window, sanitize_manual_window
 from backend.model_catalog.schemas import ContextLimits
 
 
@@ -90,6 +90,44 @@ class TestEffectiveWindowManual:
         assert effective_window(
             ContextLimits(native=8192), False, 8192
         ) == 8192
+
+
+class TestManualWindowSanitizing:
+    """手动钉值先剔除脏数据，合理钉值原样保留。"""
+
+    def test_dirty_value_falls_back_to_model_window(self, monkeypatch):
+        """远超任何真实窗口的钉值（如 128M）→ 回落静态表真实窗口。"""
+        monkeypatch.delenv("SAGE_UNKNOWN_CONTEXT_WINDOW", raising=False)
+        # deepseek-chat 在静态表内为 64K，确有区分度（区别于未知模型的 128K）。
+        assert effective_window(
+            ContextLimits(), False, 128_000_000, model_id="deepseek-chat"
+        ) == 64_000
+
+    def test_unknown_model_falls_back_to_default_window(self, monkeypatch):
+        """脏值 + 未知模型 → 128K 保守默认。"""
+        monkeypatch.delenv("SAGE_UNKNOWN_CONTEXT_WINDOW", raising=False)
+        assert effective_window(
+            ContextLimits(), False, 128_000_000, model_id="unknown-model"
+        ) == 128_000
+
+    def test_sane_pin_preserved(self):
+        """合理但偏大的钉值（1M）原样保留——不按静态表缩小。"""
+        assert effective_window(
+            ContextLimits(), False, 1_000_000, model_id="unknown-model"
+        ) == 1_000_000
+
+    def test_known_limit_still_caps_dirty_value(self):
+        """有 catalog 限额时，脏钉值被限额封顶。"""
+        assert effective_window(
+            ContextLimits(native=32_768), False, 128_000_000, model_id="deepseek-flash"
+        ) == 32_768
+
+    def test_invalid_values_become_none(self):
+        """缺失 / 非正 / bool → None（按窗口未知处理）。"""
+        assert sanitize_manual_window(None) is None
+        assert sanitize_manual_window(0) is None
+        assert sanitize_manual_window(-1) is None
+        assert sanitize_manual_window(True) is None  # type: ignore[arg-type]
 
 
 class TestEffectiveWindowValidation:

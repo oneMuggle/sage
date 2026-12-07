@@ -35,6 +35,7 @@ from backend.chat.compaction_support import (
 )
 from backend.chat.context_budget_model import (
     DEFAULT_COMPACT_THRESHOLD_TOKENS,
+    derive_compact_threshold,
     resolve_history_budget,
 )
 from backend.chat.token_estimator import (
@@ -309,17 +310,14 @@ def get_compact_threshold(default: int = DEFAULT_COMPACT_THRESHOLD_TOKENS) -> in
     return default
 
 
-def default_compact_threshold() -> int:
+def default_compact_threshold(
+    context_window: Optional[int] = None,
+    max_output_tokens: Optional[int] = None,
+    tools_tokens: int = 0,
+) -> int:
     """读取"无显式覆盖时"的压缩阈值（RT3，round7 口径统一）。
 
-    返回历史截断预算 ``history_token_budget()``——压缩（LLM 摘要，信息
-    可控损失）应恰好先于截断（drop-oldest，直接丢弃）触发，两机制共享
-    同一预算口径。此前的固定默认 6000 会在大窗口模型上远早于截断就压缩，
-    过早损失上下文。
-
-    显式覆盖（env ``SAGE_COMPACT_THRESHOLD`` / settings
-    ``compact_threshold_tokens``）仍然最高优先——用户明确配置了阈值就按
-    配置来，不做口径替换。
+    优先级：显式覆盖（env/settings）> 窗口派生 > 旧口径 18k（≤ 窗口）。
     """
     if os.environ.get(ENV_THRESHOLD_KEY):
         return get_compact_threshold()
@@ -331,8 +329,11 @@ def default_compact_threshold() -> int:
             return get_compact_threshold()
     except Exception:  # noqa: BLE001 — DB 不可用时按无覆盖处理
         logger.debug("compaction threshold settings lookup skipped", exc_info=True)
-    # 无显式覆盖：历史预算口径（无窗口时为 max(6000×3, 18000)=18000）
-    return resolve_history_budget(None)
+    derived = derive_compact_threshold(context_window, max_output_tokens, tools_tokens)
+    if derived > 0:
+        return derived
+    fallback = resolve_history_budget(None)
+    return min(fallback, context_window) if context_window else fallback
 
 
 def resolve_prefix_compact_max_input_tokens() -> int:
