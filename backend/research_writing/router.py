@@ -32,6 +32,7 @@ from backend.research_writing.models import (
     WritingSessionStatus,
 )
 from backend.research_writing.outline import OutlineArchitect
+from backend.research_writing.quality_check import check_writing_quality
 from backend.research_writing.section_writer import (
     count_words,
     verify_section_citations,
@@ -66,6 +67,7 @@ class SectionStateDTO(BaseModel):
     content: str
     word_count: int
     verification: Optional[dict]
+    quality: Optional[dict] = None
     updated_at: str
 
 
@@ -332,14 +334,6 @@ def create_writing_router(
                 status_code=exc.status_code, detail=str(exc)
             ) from exc
 
-    def _citation_requirements(template_section):
-        if template_section is None:
-            return True, 1
-        return (
-            template_section.requires_citations,
-            template_section.min_sources,
-        )
-
     @router.post(
         "/sessions/{session_id}/sections/{section_id}/generate",
         response_model=SectionStateDTO,
@@ -373,7 +367,7 @@ def create_writing_router(
         )
         repo.upsert_section(session.id, state)
         repo.update_session(session)
-        return _section_to_dto(state)
+        return _section_to_dto(state, template_section)
 
     @router.put(
         "/sessions/{session_id}/sections/{section_id}",
@@ -386,7 +380,7 @@ def create_writing_router(
         session = _load_session_or_404(repo, session_id)
         plan, template_section = _plan_and_template_section(session, section_id)
         content = body.content.strip()
-        requires, min_sources = _citation_requirements(template_section)
+        requires, min_sources = _resolve_citation_requirements(template_section)
         verification = verify_section_citations(
             content,
             plan.source_keys,
@@ -404,7 +398,7 @@ def create_writing_router(
         )
         repo.upsert_section(session.id, state)
         repo.update_session(session)
-        return _section_to_dto(state)
+        return _section_to_dto(state, template_section)
 
     @router.post(
         "/sessions/{session_id}/sections/{section_id}/confirm",
@@ -419,7 +413,7 @@ def create_writing_router(
             raise HTTPException(
                 status_code=409, detail="章节尚未生成，无法确认"
             )
-        requires, min_sources = _citation_requirements(template_section)
+        requires, min_sources = _resolve_citation_requirements(template_section)
         verification = verify_section_citations(
             state.content,
             plan.source_keys,
@@ -439,7 +433,7 @@ def create_writing_router(
         )
         repo.upsert_section(session.id, confirmed)
         repo.update_session(session)
-        return _section_to_dto(confirmed)
+        return _section_to_dto(confirmed, template_section)
 
     @router.post(
         "/sessions/{session_id}/assemble", response_model=WritingSessionDTO
@@ -485,7 +479,25 @@ def _template_to_dto(template) -> TemplateDTO:
     )
 
 
-def _section_to_dto(state) -> SectionStateDTO:
+def _resolve_citation_requirements(template_section):
+    """模板节缺失时按"必须引用"从严处理（核验与质量提示共用同一判定）。"""
+    if template_section is None:
+        return True, 1
+    return (
+        template_section.requires_citations,
+        template_section.min_sources,
+    )
+
+
+def _section_to_dto(state, template_section=None) -> SectionStateDTO:
+    quality = None
+    if state.content:
+        requires_citations, _min_sources = _resolve_citation_requirements(
+            template_section
+        )
+        quality = check_writing_quality(
+            state.content, requires_citations=requires_citations
+        ).to_dict()
     return SectionStateDTO(
         section_id=state.section_id,
         position=state.position,
@@ -493,6 +505,7 @@ def _section_to_dto(state) -> SectionStateDTO:
         content=state.content,
         word_count=state.word_count,
         verification=state.verification,
+        quality=quality,
         updated_at=state.updated_at.isoformat() if state.updated_at else "",
     )
 
@@ -517,6 +530,17 @@ def _outline_to_dto(outline: Optional[WritingOutline]) -> Optional[WritingOutlin
 
 
 def _session_to_dto(session: WritingSession) -> WritingSessionDTO:
+    template = None
+    if session.template_id:
+        try:
+            template = get_template(session.template_id)
+        except ValueError:
+            log.warning(
+                "写作会话模板解析失败，引用/质量判定降级: session=%s template=%s",
+                session.id,
+                session.template_id,
+            )
+            template = None
     return WritingSessionDTO(
         id=str(session.id),
         workspace_id=session.workspace_id,
@@ -526,7 +550,15 @@ def _session_to_dto(session: WritingSession) -> WritingSessionDTO:
         title=session.title,
         status=session.status.value,
         outline=_outline_to_dto(session.outline),
-        sections=[_section_to_dto(state) for state in session.sections],
+        sections=[
+            _section_to_dto(
+                state,
+                template.section_by_id(state.section_id)
+                if template is not None
+                else None,
+            )
+            for state in session.sections
+        ],
         draft=session.draft,
         created_at=session.created_at.isoformat(),
         updated_at=session.updated_at.isoformat(),
