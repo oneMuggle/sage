@@ -32,6 +32,13 @@ const SECTION_STATUS_LABEL: Record<string, string> = {
   final: '定稿',
 };
 
+const QUALITY_KIND_LABEL: Record<string, string> = {
+  throat_clearing: '铺垫开场',
+  vague_term: '空泛用词',
+  meta_commentary: '元话语',
+  uncited_strong_claim: '强断言缺引用',
+};
+
 interface WritingWorkspaceProps {
   workspacePath: string;
   projectId: string;
@@ -325,6 +332,8 @@ function SectionCard({
   onConfirm,
 }: SectionCardProps) {
   const verification = (section.verification ?? null) as VerificationView | null;
+  const qualityIssues = section.quality?.issues ?? [];
+  const [showQuality, setShowQuality] = useState(false);
   const confirmed = ['reviewed', 'final'].includes(section.status);
   const citationOk = verification?.ok === true;
   return (
@@ -346,7 +355,33 @@ function SectionCard({
                 }`}
           </span>
         )}
+        {qualityIssues.length > 0 && (
+          <button
+            type="button"
+            className="text-xs text-warning hover:underline"
+            onClick={() => setShowQuality((prev) => !prev)}
+            aria-expanded={showQuality}
+            aria-controls={`quality-issues-${section.section_id}`}
+          >
+            写作质量提示（{qualityIssues.length}）
+          </button>
+        )}
       </div>
+      {showQuality && qualityIssues.length > 0 && (
+        <ul
+          id={`quality-issues-${section.section_id}`}
+          className="mb-2 space-y-1 rounded border border-warning/30 bg-warning/5 p-2 text-xs text-text-muted"
+        >
+          {qualityIssues.map((issue, index) => (
+            <li key={`${issue.kind}-${issue.paragraph}-${index}`}>
+              <span className="font-medium text-text">
+                {QUALITY_KIND_LABEL[issue.kind] ?? issue.kind}
+              </span>
+              ：{issue.snippet} — {issue.suggestion}
+            </li>
+          ))}
+        </ul>
+      )}
       <textarea
         className="h-40 w-full resize-y rounded border border-border bg-bg p-2 font-mono text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
         placeholder="生成或手动撰写本节正文（引用格式 [cite:paper_key]）…"

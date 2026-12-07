@@ -264,6 +264,48 @@
       "research_question": "检索增强能否降低长文本问答的幻觉率？",
       "predictions": [],
       "expected": {"codes": ["no_falsification_prediction"], "blocking": false}
+    },
+    {
+      "kind": "writing_quality",
+      "name": "clean_text_no_hints",
+      "text": "检索增强显著降低幻觉率 [cite:p1]，在 200 条样本上保持稳定 [cite:p2]。",
+      "requires_citations": true,
+      "expected": {"kinds": [], "clean": true}
+    },
+    {
+      "kind": "writing_quality",
+      "name": "throat_clearing_flagged",
+      "text": "It is important to note that retrieval helps.\n\n值得注意的是，该方法仍有限制。",
+      "requires_citations": false,
+      "expected": {"kinds": ["throat_clearing"], "clean": false}
+    },
+    {
+      "kind": "writing_quality",
+      "name": "vague_terms_aggregated",
+      "text": "A comprehensive survey. A robust and comprehensive framework.",
+      "requires_citations": false,
+      "expected": {"kinds": ["vague_term"], "clean": false}
+    },
+    {
+      "kind": "writing_quality",
+      "name": "meta_commentary_flagged",
+      "text": "本节将讨论检索增强的核心机制。",
+      "requires_citations": false,
+      "expected": {"kinds": ["meta_commentary"], "clean": false}
+    },
+    {
+      "kind": "writing_quality",
+      "name": "uncited_strong_claim_flagged",
+      "text": "所有模型都会产生幻觉。",
+      "requires_citations": true,
+      "expected": {"kinds": ["uncited_strong_claim"], "clean": false}
+    },
+    {
+      "kind": "writing_quality",
+      "name": "cited_strong_claim_not_flagged",
+      "text": "所有模型都会产生幻觉 [cite:p1]，但证据显示这可以缓解 [cite:p2]。",
+      "requires_citations": true,
+      "expected": {"kinds": [], "clean": true}
     }
   ]
 }

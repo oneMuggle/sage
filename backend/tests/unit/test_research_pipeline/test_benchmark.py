@@ -29,6 +29,7 @@ from backend.research_pipeline.integrity_modes import (
     check_citation_grounding,
     parse_verdict_detail,
 )
+from backend.research_writing.quality_check import check_writing_quality
 from backend.revision_coach.coach import CoachError
 from backend.revision_coach.models import RevisionRound, RevisionSession
 from backend.revision_coach.patches import apply_patch, propose_patch
@@ -149,6 +150,22 @@ def test_probe_falsification_structure():
     )
     assert [issue.code for issue in falsified.issues] == ["falsified"]
     assert falsified.blocking is True
+
+
+def test_probe_writing_quality():
+    """直测第 7 类门禁的底层判定。"""
+    assert "writing_quality" in GATE_KINDS
+    clean = check_writing_quality(
+        "检索增强显著降低幻觉率 [cite:p1]。", requires_citations=True
+    )
+    assert clean.clean is True
+    flagged = check_writing_quality(
+        "值得注意的是，所有模型都会产生幻觉。", requires_citations=True
+    )
+    assert sorted({issue.kind for issue in flagged.issues}) == [
+        "throat_clearing",
+        "uncited_strong_claim",
+    ]
 
 
 # ── 失败路径与 CLI ─────────────────────────────────────────────────────────

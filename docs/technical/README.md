@@ -147,6 +147,7 @@
 | 203 | [科研流水线评测基准：质量门禁带标签样例集](./203-research-benchmark.md) | 17 例五类确定性用例（引用接地/诚信判定/审稿证据绑定/修订补丁/种子核验）+ 评分器只调用既有纯函数（gate accuracy）+ `python -m` CLI（失败 exit 1）+ 探针测试防 fixture 漂移 |
 | 204 | [可证伪性与选题质量门禁](./204-research-falsification-gate.md) | FalsificationPrediction/NaiveBaseline/IdeaQuality 模型 + 纯函数 quality_gate（结构检查/重言式负控/证伪判定/三轴证据接地/borderline 封顶，只有已执行预测的失败才阻塞）+ 报告读时重算不落库 + 前端门禁卡片与阶段推进禁用 + 评测基准第 6 类门禁 |
 | 205 | [负证据二态与 lane 域事件接线](./205-negative-evidence-lane-events.md) | UNKNOWN_NOT_CHECKED 第四断言类型 + AssertionPartition 三分区（真失败/未检查/others，阈值 0.7）+ 计划级三态 FAIL/PARTIAL(not_checked)/PASS（`not_checked_count` + evidence 语境重排）+ 复核回显与前端归一化按 failed>not_checked>verdict 兜底 + LaneEventType 七型 `lane.*` 域事件接线（retrying 特例 + 防幽灵任务短路 + EventTimeline 文案）|
+| 206 | [文献与写作质量纪律](./206-research-writing-quality.md) | 纯函数 check_writing_quality（铺垫开场/空泛词聚合+paradigm shift 豁免/元话语/强断言无引用，仅 requires_citations 章节）+ SectionStateDTO 读时派生不落库不改 schema + 前端可折叠质量提示（advisory 永不禁用按钮）+ 评测基准第 7 类门禁（30 例 7 类全绿）|
 ---
 
 ## 核心章节（基础架构）

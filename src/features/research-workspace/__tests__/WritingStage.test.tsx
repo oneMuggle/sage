@@ -86,6 +86,7 @@ function makeSession(overrides: Partial<WritingSessionView> = {}): WritingSessio
         content: '方法正文 [cite:p1]。',
         word_count: 10,
         verification: { ok: true, unknown_keys: [], min_sources_ok: true },
+        quality: null,
         updated_at: '2026-12-05T08:00:00+00:00',
       },
     ],
@@ -138,6 +139,7 @@ describe('WritingStage', () => {
     expect(await screen.findByText('分节写作中')).toBeInTheDocument();
     expect(screen.getByText('方法')).toBeInTheDocument();
     expect(screen.getByText('引用核验通过')).toBeInTheDocument();
+    expect(screen.queryByText(/写作质量提示/)).toBeNull();
 
     fireEvent.click(screen.getByText('确认本节'));
 
@@ -145,6 +147,55 @@ describe('WritingStage', () => {
       expect(mockWriting.confirmSection).toHaveBeenCalledWith('s1', 'methodology'),
     );
     await waitFor(() => expect(mockWriting.getSession).toHaveBeenCalledWith('s1'));
+  });
+
+  it('章节携带写作质量提示时可展开查看且不影响确认', async () => {
+    const base = makeSession();
+    const withQuality = makeSession({
+      sections: [
+        {
+          ...base.sections[0],
+          quality: {
+            issues: [
+              {
+                kind: 'throat_clearing',
+                severity: 'advisory',
+                paragraph: 0,
+                snippet: '值得注意的是，模型会编造事实。',
+                suggestion: '删除铺垫语，直接陈述内容',
+              },
+              {
+                kind: 'uncited_strong_claim',
+                severity: 'advisory',
+                paragraph: 1,
+                snippet: '所有模型都会产生幻觉。',
+                suggestion: '补充 [cite:key] 证据或弱化措辞',
+              },
+            ],
+            counts: { throat_clearing: 1, uncited_strong_claim: 1 },
+            citation_count: 1,
+            word_count: 10,
+            clean: false,
+          },
+        },
+      ],
+    });
+    mockWriting.listTemplates.mockResolvedValue([]);
+    mockWriting.listSessions.mockResolvedValue([withQuality]);
+
+    render(<WritingStage />);
+
+    const toggle = await screen.findByText('写作质量提示（2）');
+    expect(toggle).toBeInTheDocument();
+    // 默认折叠，不渲染条目
+    expect(screen.queryByText(/值得注意的是/)).toBeNull();
+
+    fireEvent.click(toggle);
+
+    expect(await screen.findByText(/值得注意的是/)).toBeInTheDocument();
+    expect(screen.getByText(/所有模型都会产生幻觉/)).toBeInTheDocument();
+    // 纯提示：引用核验通过后确认按钮仍可用
+    expect(screen.getByText('确认本节').closest('button')).not.toBeDisabled();
   });
 
   it('能力可用但无会话时展示创建入口', async () => {
