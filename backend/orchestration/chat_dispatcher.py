@@ -40,6 +40,7 @@ from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_
 from backend.orchestration.plan_revisions import record_plan_revision
 from backend.orchestration.prompt_cache_gate import PromptCacheGate
 from backend.orchestration.report_schema import Assertion
+from backend.orchestration.run_event_adapter import build_run_event_sink
 from backend.orchestration.subagent_events import SubagentEventSink
 from backend.orchestration.subagent_runner import (
     SubagentRunner,
@@ -2039,6 +2040,8 @@ class ChatDispatcher:
             lane_registry=self.lane_registry,
             task_registry=self.task_registry,
             event_recorder=self.event_recorder,
+            run_event_sink=build_run_event_sink(self._make_publisher()),
+            run_id=self.run_id,
             agent_runner=SubagentRunner(
                 self.llm_config,
                 # B3: 消费本任务 merged 取消事件（run 级取消 ∨ 单任务跳过）；

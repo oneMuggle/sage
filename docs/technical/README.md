@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-196 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-199；本索引以目录中的实际文件为准。
+> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-196 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-201；本索引以目录中的实际文件为准。
 
 ---
 
@@ -178,6 +178,7 @@
 | 198 | [选题真实文献：种子文献对照真实文献池核验](./198-ideation-real-literature.md) | SeedLiterature is_verified/verified_paper_key/verified_url + workspace 文献池收集（runs 直产 + 护照导出，去重容错）+ 确定性标题匹配（归一/包含/Jaccard，≥0.6）+ finalize 自动核验 + 前端已核验徽标与真实链接 |
 | 199 | [科研流水线评测基准：质量门禁带标签样例集](./199-research-benchmark.md) | 17 例五类确定性用例（引用接地/诚信判定/审稿证据绑定/修订补丁/种子核验）+ 评分器只调用既有纯函数（gate accuracy）+ `python -m` CLI（失败 exit 1）+ 探针测试防 fixture 漂移 |
 | 200 | [可证伪性与选题质量门禁](./200-research-falsification-gate.md) | FalsificationPrediction/NaiveBaseline/IdeaQuality 模型 + 纯函数 quality_gate（结构检查/重言式负控/证伪判定/三轴证据接地/borderline 封顶，只有已执行预测的失败才阻塞）+ 报告读时重算不落库 + 前端门禁卡片与阶段推进禁用 + 评测基准第 6 类门禁 |
+| 201 | [负证据二态与 lane 域事件接线](./201-negative-evidence-lane-events.md) | UNKNOWN_NOT_CHECKED 第四断言类型 + AssertionPartition 三分区（真失败/未检查/others，阈值 0.7）+ 计划级三态 FAIL/PARTIAL(not_checked)/PASS（`not_checked_count` + evidence 语境重排）+ 复核回显与前端归一化按 failed>not_checked>verdict 兜底 + LaneEventType 七型 `lane.*` 域事件接线（retrying 特例 + 防幽灵任务短路 + EventTimeline 文案）|
 ---
 
 ## 核心章节（基础架构）
@@ -206,7 +207,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-199                                               |
+| 横切关注点 | 本目录 15-201                                               |
 
 ---
 

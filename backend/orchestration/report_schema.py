@@ -13,7 +13,8 @@ reviewer lane. It mirrors claw-code's `Report schema v1` contract:
 - `redaction_provenance` records the reason a field is missing (downgrade,
   redaction, source absence) — never silent absence.
 - `assertions` carry explicit evidence classes (`fact`, `hypothesis`,
-  `negative_evidence`) so negative evidence is first-class.
+  `negative_evidence`, `unknown_not_checked`) so negative evidence is
+  first-class and "not checked" is never silently folded into it.
 
 References:
 - claw-code `rust/crates/runtime/src/report_schema.rs`
@@ -37,11 +38,17 @@ class AssertionType(str, Enum):
 
     Negative evidence is first-class: `NEGATIVE_EVIDENCE` allows a reviewer to
     assert "checked and absent" rather than silently omitting the field.
+
+    `UNKNOWN_NOT_CHECKED` is the deliberate other half of that pair: it says
+    "this range was not inspected / could not be verified". Keeping it apart
+    from `NEGATIVE_EVIDENCE` stops "I did not look" from being graded as a
+    failure (and stops it from being graded as a pass).
     """
 
     FACT = "fact"
     HYPOTHESIS = "hypothesis"
     NEGATIVE_EVIDENCE = "negative_evidence"
+    UNKNOWN_NOT_CHECKED = "unknown_not_checked"
 
 
 # ============================================================================

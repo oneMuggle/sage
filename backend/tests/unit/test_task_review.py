@@ -78,6 +78,16 @@ class TestBuildTaskReviewPrompt:
         assert "VERDICT" in prompt
         assert "NEGATIVE_EVIDENCE" in prompt
 
+    def test_output_format_teaches_unknown_not_checked(self):
+        """提示词必须区分「已检查未通过」与「未检查」——否则模型把「没查」写成负证据。"""
+        prompt = build_task_review_prompt(
+            goal="G",
+            implementer_output="out",
+            tdd_snapshot={"mode": "tdd"},
+        )
+        assert "UNKNOWN_NOT_CHECKED" in prompt
+        assert "未检查" in prompt
+
 
 class TestParseReviewVerdict:
     def test_pass(self):
@@ -127,3 +137,44 @@ class TestParseReviewVerdict:
         )
         assert parsed["verdict"] == "fail"
         assert parsed["reason"] == "仍有缺口"
+
+
+class TestUnknownNotChecked:
+    """「未检查」是独立一态：不是失败证据，也不是已验证。"""
+
+    def test_not_checked_count_is_reported(self):
+        parsed = parse_review_verdict(
+            "[FACT] 已核实 (confidence: 0.9)\n[UNKNOWN_NOT_CHECKED] 未跑集成测试 (confidence: 0.6)"
+        )
+        assert parsed["not_checked_count"] == 1
+        assert len(parsed["assertions"]) == 2
+
+    def test_not_checked_count_is_zero_without_unknown(self):
+        parsed = parse_review_verdict("[FACT] 已核实 (confidence: 0.9)")
+        assert parsed["not_checked_count"] == 0
+
+    def test_explicit_pass_downgraded_when_only_unknown(self):
+        """只有「没查」→ fail-safe 判不通过（防假 PASS）。"""
+        parsed = parse_review_verdict(
+            "[UNKNOWN_NOT_CHECKED] 未跑集成测试 (confidence: 0.9)\nVERDICT: PASS"
+        )
+        assert parsed["verdict"] == "fail"
+
+    def test_reason_mentions_not_checked_items(self):
+        parsed = parse_review_verdict("[UNKNOWN_NOT_CHECKED] 未跑集成测试 (confidence: 0.9)")
+        assert parsed["verdict"] == "fail"
+        assert "未检查" in parsed["reason"]
+        assert "未跑集成测试" in parsed["reason"]
+
+    def test_high_confidence_negative_becomes_reason(self):
+        parsed = parse_review_verdict("[NEGATIVE_EVIDENCE] 目标未达成 (confidence: 0.9)")
+        assert parsed["verdict"] == "fail"
+        assert parsed["reason"] == "目标未达成"
+
+    def test_low_confidence_negative_not_reported_as_failure_reason(self):
+        """低置信负证据不算「已确认不通过」，不能抢占 reason（与 partition 同口径）。"""
+        parsed = parse_review_verdict(
+            "[NEGATIVE_EVIDENCE] 疑似缺陷 (confidence: 0.4)\nVERDICT: FAIL"
+        )
+        assert parsed["verdict"] == "fail"
+        assert "疑似缺陷" not in parsed["reason"]
