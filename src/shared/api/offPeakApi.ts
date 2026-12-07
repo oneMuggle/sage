@@ -20,6 +20,12 @@ export interface OffPeakTask {
   max_retries: number;
   next_retry_at?: string | null;
   result_session_id?: string | null;
+  /** O9：等待原因（queued/backoff/idle_required/resource）。 */
+  wait_reason?: string | null;
+  /** O9：全局队列位次（1-based）。 */
+  queue_position?: number | null;
+  /** O9：最早可运行时间（退避中）。 */
+  next_eligible_at?: string | null;
 }
 
 export const offPeakApi = {

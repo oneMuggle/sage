@@ -69,6 +69,9 @@ class OffPeakTaskResponse(BaseModel):
     lease_expires_at: Optional[str] = None
     max_runtime_seconds: Optional[int] = None
     max_tokens: Optional[int] = None
+    wait_reason: Optional[str] = None
+    queue_position: Optional[int] = None
+    next_eligible_at: Optional[str] = None
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -200,7 +203,10 @@ async def list_off_peak_tasks(
         status=status_enum,
         limit=limit,
     )
-    return [OffPeakTaskResponse(**t.to_dict()) for t in tasks]
+    return [
+        OffPeakTaskResponse(**item)
+        for item in service.describe_tasks(tasks)
+    ]
 
 
 @router.get("/all")
@@ -229,8 +235,7 @@ async def list_all_off_peak_tasks(
 
     tasks = service.list_all_tasks(status=status_enum, limit=limit)
     items = []
-    for task in tasks:
-        payload = task.to_dict()
+    for payload in service.describe_tasks(tasks):
         payload["prompt"] = payload["prompt"][:200]
         items.append(payload)
     return {"tasks": items, "count": len(items)}
@@ -243,18 +248,18 @@ async def get_off_peak_task(task_id: str) -> OffPeakTaskResponse:
     task = service.get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
-    return OffPeakTaskResponse(**task.to_dict())
+    return OffPeakTaskResponse(**service.describe_tasks([task])[0])
 
 
 @router.post("/{task_id}/cancel")
 async def cancel_off_peak_task(task_id: str) -> dict:
-    """取消任务（仅 QUEUED 状态）。"""
+    """取消任务（QUEUED 或本进程 RUNNING）。"""
     service = get_off_peak_service()
-    success = service.cancel_task(task_id)
+    success = await service.cancel_task_async(task_id)
     if not success:
         raise HTTPException(
             status_code=409,
-            detail="Task is not in QUEUED state or does not exist",
+            detail="Task is not cancellable (queued/running locally) or does not exist",
         )
     return {"task_id": task_id, "status": "cancelled"}
 

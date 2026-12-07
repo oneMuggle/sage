@@ -575,6 +575,7 @@ export function normalizeScheduledTask(task: ScheduledTask): UnifiedTaskEntry | 
 /** Phase 1 batch 2d: 闲时任务 → 任务中心行（排队可取消）。 */
 export function normalizeOffPeakTask(task: OffPeakTask): UnifiedTaskEntry | null {
   if (!isOffPeakVisible(task.status)) return null;
+  const cancellable = task.status === 'queued' || task.status === 'running';
   return {
     id: `off_peak:${task.task_id}`,
     source: 'off_peak',
@@ -584,15 +585,18 @@ export function normalizeOffPeakTask(task: OffPeakTask): UnifiedTaskEntry | null
     updatedAt: safeIsoToMs(task.completed_at ?? task.next_retry_at),
     percent: null,
     error: task.error ?? null,
-    cancellable: task.status === 'queued',
+    cancellable,
     detailPath: null,
     openTarget: null,
-    cancelRef: task.status === 'queued' ? { source: 'off_peak', rawId: task.task_id } : null,
+    cancelRef: cancellable ? { source: 'off_peak', rawId: task.task_id } : null,
     meta: {
       sessionId: task.session_id,
       idleLevel: task.idle_level_required,
       retryCount: task.retry_count,
       resumeSession: task.resume_session ? 1 : 0,
+      waitReason: task.wait_reason ?? null,
+      queuePosition: task.queue_position ?? null,
+      nextEligibleAt: task.next_eligible_at ?? null,
     },
   };
 }

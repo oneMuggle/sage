@@ -56,6 +56,17 @@ export interface ScheduledNextFire {
   in_next_5m: boolean;
 }
 
+export interface ScheduledIncident {
+  task_id: string;
+  signature: string;
+  count: number;
+  state: 'detected' | 'alerted' | 'resolved';
+  first_seen_at: string;
+  last_seen_at: string;
+  last_alert_at?: string | null;
+  resolved_at?: string | null;
+}
+
 export interface ScheduledDoctorSnapshot {
   scheduler_started: boolean;
   scheduler_error?: string;
@@ -71,6 +82,7 @@ export interface ScheduledDoctorSnapshot {
   currently_running: string[];
   recent_occurrences: ScheduledOccurrence[];
   occurrence_status_counts: Record<string, number>;
+  incidents?: ScheduledIncident[];
   outbox_pending?: number;
   ledger_recent_runs?: ScheduledRunRecord[];
   [key: string]: unknown;
@@ -126,8 +138,7 @@ export const scheduledClient = {
     limit?: number;
     task_kind?: string;
     state?: string;
-  }): Promise<{ runs: ScheduledRunRecord[]; count: number }> {
-    return invoke<{ runs: ScheduledRunRecord[]; count: number }>('scheduled_runs', params ?? {});
+  }): Promise<{ runs: ScheduledRunRecord[]; count: number }> {    return invoke<{ runs: ScheduledRunRecord[]; count: number }>('scheduled_runs', params ?? {});
   },
 
   /** Phase 1：定时任务槽位（occurrence）账本。 */

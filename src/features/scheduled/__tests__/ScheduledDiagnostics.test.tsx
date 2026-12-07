@@ -110,7 +110,7 @@ describe('ScheduledDiagnostics', () => {
     fireEvent.click(screen.getByTestId('scheduled-diagnostics-toggle'));
 
     await waitFor(() => expect(doctorMock).toHaveBeenCalledTimes(1));
-    expect(runsMock).toHaveBeenCalledWith({ limit: 20 });
+    expect(runsMock).toHaveBeenCalledWith({ limit: 20, task_kind: 'scheduled' });
     expect(occurrencesMock).toHaveBeenCalledWith({ limit: 20 });
 
     expect(await screen.findByText('已启动')).toBeTruthy();
