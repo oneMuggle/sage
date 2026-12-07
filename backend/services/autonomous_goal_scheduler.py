@@ -18,6 +18,7 @@ from backend.domain.execution_conditions import TriggerMode
 from backend.services.condition_evaluator import ConditionEvaluator
 from backend.services.goal_service import GoalService
 from backend.services.idle_detector import IdleDetector, get_idle_detector
+from backend.services.job_registry import get_job_registry
 from backend.services.time_window_manager import TimeWindowManager
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,9 @@ class AutonomousGoalScheduler:
         idle_detector: Optional[IdleDetector] = None,
         condition_evaluator: Optional[ConditionEvaluator] = None,
     ) -> None:
-        self.goal_service = goal_service or GoalService()
+        self.goal_service = goal_service or GoalService(
+            job_registry=get_job_registry()
+        )
         self.time_window_mgr = time_window_manager or TimeWindowManager()
         self.idle_detector = idle_detector or get_idle_detector()
         # ConditionEvaluator 延迟构建（需要 goal_service 引用）

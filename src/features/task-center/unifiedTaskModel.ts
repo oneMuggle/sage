@@ -72,6 +72,7 @@ export const GOAL_STATUS_MAP: Readonly<Record<GoalStatus, TaskCenterStatus>> = {
   pending: 'queued',
   running: 'running',
   paused: 'paused',
+  waiting: 'paused',
   blocked: 'awaiting_approval',
   disarmed: 'paused',
   completed: 'succeeded',

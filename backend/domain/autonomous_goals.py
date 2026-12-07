@@ -27,6 +27,7 @@ class GoalStatus(str, Enum):
     """目标状态"""
     PENDING = "pending"          # 等待执行
     RUNNING = "running"          # 执行中
+    WAITING = "waiting"          # 显式等待（屏障见 Goal.wait_on，不计轮预算）
     PAUSED = "paused"            # 暂停（用户手动或预算暂停）
     BLOCKED = "blocked"          # 被阻塞（附原因码，不自动续轮）
     DISARMED = "disarmed"        # 解除自动续轮（状态保留，不自动执行）
@@ -67,6 +68,10 @@ class GoalReasonCode:
     VERIFIER_IMPOSSIBLE = "verifier-impossible"
     USAGE_LIMITED = "usage-limited"
     USER_REQUEST = "user-request"
+    #: G8：确定性质量门禁连续失败达上限，目标自动阻塞。
+    GATE_FAILED = "gate-failed"
+    #: G9：目标显式进入等待（wait_on 屏障）。
+    WAIT = "wait"
 
 
 class PricingTier(str, Enum):
@@ -222,6 +227,8 @@ class ExecutionRound:
     verifier_verdict: Optional[str] = None
     next_action: Optional[str] = None
     gap_fingerprint: Optional[str] = None
+    #: G8：本轮确定性质量门禁失败详情（通过或无门禁为 None）。
+    gate_failure: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -244,6 +251,7 @@ class ExecutionRound:
             "verifier_verdict": self.verifier_verdict,
             "next_action": self.next_action,
             "gap_fingerprint": self.gap_fingerprint,
+            "gate_failure": self.gate_failure,
         }
 
     @classmethod
@@ -268,6 +276,7 @@ class ExecutionRound:
             verifier_verdict=data.get("verifier_verdict"),
             next_action=data.get("next_action"),
             gap_fingerprint=data.get("gap_fingerprint"),
+            gate_failure=data.get("gate_failure"),
         )
 
 
@@ -315,6 +324,12 @@ class Goal:
     #: v36：PAUSED/BLOCKED 的机器可读原因（``GoalReasonCode``）。
     status_reason: Optional[Dict[str, str]] = None
 
+    #: G9：WAITING 相位的等待屏障（``{"kind": ..., "since": iso, ...}``）；
+    #: 非 WAITING 态为 None。等待不消耗轮预算。
+    wait_on: Optional[Dict[str, Any]] = None
+    #: G8：确定性质量门禁配置（每轮在 LLM 审计前执行）。
+    quality_gates: List[Dict[str, Any]] = field(default_factory=list)
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -341,6 +356,8 @@ class Goal:
             "revision": self.revision,
             "boot_id": self.boot_id,
             "status_reason": self.status_reason,
+            "wait_on": self.wait_on,
+            "quality_gates": list(self.quality_gates),
         }
 
     @classmethod
@@ -373,4 +390,6 @@ class Goal:
             revision=int(data.get("revision", 1) or 1),
             boot_id=data.get("boot_id"),
             status_reason=data.get("status_reason"),
+            wait_on=data.get("wait_on"),
+            quality_gates=list(data.get("quality_gates") or []),
         )

@@ -10,6 +10,7 @@ export type GoalStatus =
   | 'pending'
   | 'running'
   | 'paused'
+  | 'waiting'
   | 'blocked'
   | 'disarmed'
   | 'completed'
@@ -66,6 +67,29 @@ export interface Checkpoint {
   verified: boolean;
 }
 
+// ---------- 批次 2D（G8/G9）----------
+
+/** 确定性质量门禁（G8）：每轮在 LLM verifier 前执行。 */
+export interface QualityGate {
+  command: string;
+  max_attempts?: number;
+  timeout_s?: number;
+  description?: string;
+}
+
+export type WaitKind = 'job' | 'session' | 'pid' | 'seconds' | 'delegation';
+
+/** WAITING 的等待屏障（G9）：kind + 目标 + 进入等待的时间。 */
+export interface GoalWaitOn {
+  kind: WaitKind;
+  job_id?: string;
+  session_id?: string;
+  pid?: number;
+  seconds?: number;
+  /** ISO 8601 */
+  since: string;
+}
+
 // ---------- 核心模型 ----------
 
 export interface Goal {
@@ -93,6 +117,10 @@ export interface Goal {
   boot_id: string | null;
   /** v36：PAUSED/BLOCKED 的机器可读原因 */
   status_reason: GoalStatusReason | null;
+  /** 2D G9：WAITING 的等待屏障 */
+  wait_on: GoalWaitOn | null;
+  /** 2D G8：确定性质量门禁 */
+  quality_gates: QualityGate[];
 }
 
 export interface GoalListResponse {
@@ -175,6 +203,7 @@ export interface CreateGoalInput {
   auto_generate_checkpoints?: boolean;
   trigger_mode?: TriggerMode;
   execution_conditions?: ExecutionCondition[];
+  quality_gates?: QualityGate[];
 }
 
 export interface UpdateGoalInput {
@@ -183,6 +212,7 @@ export interface UpdateGoalInput {
   time_window?: Partial<TimeWindow>;
   budget?: Partial<ExecutionBudget>;
   status?: GoalStatus;
+  quality_gates?: QualityGate[];
 }
 
 export function formatGoalAuditSummary(
@@ -232,6 +262,7 @@ export function auditAutonomousGoalsTypesGovernance(
     state.status === 'pending' ||
     state.status === 'running' ||
     state.status === 'paused' ||
+    state.status === 'waiting' ||
     state.status === 'blocked' ||
     state.status === 'disarmed' ||
     state.status === 'failed' ||

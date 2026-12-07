@@ -55,6 +55,8 @@ const sampleGoal: Goal = {
   revision: 1,
   boot_id: null,
   status_reason: null,
+  wait_on: null,
+  quality_gates: [],
   created_at: '2026-10-21T00:00:00Z',
   started_at: null,
   completed_at: null,

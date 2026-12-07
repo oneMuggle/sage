@@ -69,6 +69,9 @@ from backend.data.migrations.v37_goal_verifier_plan_revisions import (
     _v37_goal_verifier_plan_revisions,
 )
 from backend.data.migrations.v38_capacity_groups import _v38_capacity_groups
+from backend.data.migrations.v39_goal_wait_quality_gates import (
+    _v39_goal_wait_quality_gates,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -659,6 +662,9 @@ register_migration(
     _v37_goal_verifier_plan_revisions,
 )
 register_migration(38, "capacity_groups", _v38_capacity_groups)
+register_migration(
+    39, "goal_wait_quality_gates", _v39_goal_wait_quality_gates
+)
 
 
 def ensure_version_table(conn: Any) -> None:
