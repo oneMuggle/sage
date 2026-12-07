@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from backend.chat.memory_budget import memory_items_for_budget
+from backend.chat.token_estimator import estimate_tokens
 from backend.data.database import Database
 from backend.memory.episodic import EpisodicMemory
 from backend.memory.manager import MemoryManager
@@ -32,3 +33,70 @@ def test_manager_uses_budget_directly(tmp_db_path):
     manager.get_context_with_hits(memory_budget_tokens=1600)
     # 1600 token -> 8 条 -> 每类 2 条
     assert manager.episodic.get_recent.call_args.kwargs["limit"] == 2
+
+
+def test_manager_layered_budget_truncates_and_marks(tmp_db_path):
+    """P1-13: 预算 > 0 时各层逐层截断并带标记；无预算保持旧口径。"""
+    db = Database(db_path=tmp_db_path)
+    db.init_db()
+    manager = MemoryManager(
+        working=WorkingMemory(max_size=10, max_tokens=2000),
+        episodic=EpisodicMemory(db),
+        semantic=SemanticMemory(db),
+    )
+    manager.episodic.get_recent = MagicMock(
+        return_value=[
+            {"id": f"e{i}", "summary": "记" * 3000, "memory_type": "episodic"}
+            for i in range(10)
+        ]
+    )
+    manager.semantic.get_recent = MagicMock(
+        return_value=[{"id": f"s{i}", "summary": "忆" * 3000} for i in range(10)]
+    )
+
+    text, hits = manager.get_context_with_hits(memory_budget_tokens=600)
+    assert "记忆已按预算截断" in text
+    # 层预算触发裁剪时 cap_hit 提示按实际注入条数出现
+    assert "记忆已按相关度裁剪" in text
+    # 预算 600 + 信任前缀/分节头开销
+    assert estimate_tokens(text) <= 700
+    assert len(hits) <= 10
+
+    # 无预算路径保持旧行为：单条 preview 100 字符、不截断
+    legacy_text, _ = manager.get_context_with_hits()
+    assert "记忆已按预算截断" not in legacy_text
+    assert "记" * 100 in legacy_text
+
+
+def test_working_and_summary_layers_respect_budget(tmp_db_path):
+    """P1-13: working/summary 层同样逐层截断，preview 与注入文本同源。"""
+    db = Database(db_path=tmp_db_path)
+    db.init_db()
+    manager = MemoryManager(
+        working=WorkingMemory(max_size=10, max_tokens=20000),
+        episodic=EpisodicMemory(db),
+        semantic=SemanticMemory(db),
+    )
+    for _ in range(5):
+        manager.working.add(
+            "s1", {"role": "user", "content": "w" * 2000}, segment_id=0
+        )
+    latest = MagicMock()
+    latest.content = "摘" * 3000
+    latest.id = 7
+    manager.summary_store = MagicMock()
+    manager.summary_store.get_latest_ready = MagicMock(return_value=latest)
+    manager.episodic.get_recent = MagicMock(return_value=[])
+    manager.semantic.get_recent = MagicMock(return_value=[])
+
+    text, hits = manager.get_context_with_hits(
+        limit=10, session_id="s1", memory_budget_tokens=600
+    )
+    assert "记忆已按预算截断" in text
+    working_hits = [h for h in hits if h["memory_type"] == "working"]
+    summary_hits = [h for h in hits if h["memory_type"] == "summary"]
+    assert working_hits
+    assert summary_hits
+    # 有预算时 preview 与注入文本同源（含截断标记）
+    assert "记忆已按预算截断" in working_hits[0]["preview"]
+    assert "记忆已按预算截断" in summary_hits[0]["preview"]
