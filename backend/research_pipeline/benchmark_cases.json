@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "kind": "citation_grounding",
+      "name": "all_known_keys_pass",
+      "draft": "该问题见 [cite:p1]，方法见 [cite:p2]。",
+      "paper_keys": ["p1", "p2"],
+      "expected": {"unknown_keys": [], "passed": true}
+    },
+    {
+      "kind": "citation_grounding",
+      "name": "unknown_key_blocks",
+      "draft": "相关证据 [cite:ghost] 支持该结论。",
+      "paper_keys": ["p1"],
+      "expected": {"unknown_keys": ["ghost"], "passed": false}
+    },
+    {
+      "kind": "citation_grounding",
+      "name": "no_citations_pass",
+      "draft": "本文没有使用引用标记。",
+      "paper_keys": ["p1"],
+      "expected": {"unknown_keys": [], "passed": true}
+    },
+    {
+      "kind": "integrity_verdict",
+      "name": "strict_json_pass",
+      "judge_output": "{\"verdict\": \"PASS\", \"reasoning\": \"未发现问题\"}",
+      "expected": {"verdict": "pass"}
+    },
+    {
+      "kind": "integrity_verdict",
+      "name": "fenced_json_fail",
+      "judge_output": "```json\n{\"verdict\": \"FAIL\", \"reasoning\": \"引用与正文不符\"}\n```",
+      "expected": {"verdict": "fail"}
+    },
+    {
+      "kind": "integrity_verdict",
+      "name": "prose_output_is_suspected",
+      "judge_output": "我认为这篇论文整体可以 PASS，但存在小问题。",
+      "expected": {"verdict": "suspected"}
+    },
+    {
+      "kind": "integrity_verdict",
+      "name": "unknown_verdict_is_suspected",
+      "judge_output": "{\"verdict\": \"MAYBE\", \"reasoning\": \"不确定\"}",
+      "expected": {"verdict": "suspected"}
+    },
+    {
+      "kind": "review_binding",
+      "name": "bound_critical_rejects",
+      "paper_content": "我们在三个数据集上对比了基线方法。",
+      "findings": [
+        {
+          "severity": "critical",
+          "detail": "核心结论缺少直接实验支持",
+          "evidence": "三个数据集上对比了基线方法"
+        }
+      ],
+      "expected": {"bound": [true], "decision": "reject"}
+    },
+    {
+      "kind": "review_binding",
+      "name": "unbound_critical_downgrades_to_major",
+      "paper_content": "我们在三个数据集上对比了基线方法。",
+      "findings": [
+        {
+          "severity": "critical",
+          "detail": "稿件中不存在这句话",
+          "evidence": "稿件中不存在这句话"
+        }
+      ],
+      "expected": {"bound": [false], "decision": "major"}
+    },
+    {
+      "kind": "review_binding",
+      "name": "unknown_cite_key_unbound_downgrades",
+      "paper_content": "我们在三个数据集上对比了基线方法。",
+      "paper_keys": ["p1"],
+      "findings": [
+        {
+          "severity": "major",
+          "detail": "见 [cite:ghost]",
+          "evidence": "三个数据集上对比了基线方法"
+        }
+      ],
+      "expected": {"bound": [false], "decision": "minor"}
+    },
+    {
+      "kind": "review_binding",
+      "name": "no_findings_accepts",
+      "paper_content": "我们在三个数据集上对比了基线方法。",
+      "findings": [],
+      "expected": {"bound": [], "decision": "accept"}
+    },
+    {
+      "kind": "revision_patch",
+      "name": "unique_patch_applies",
+      "draft": "实验只覆盖了单一模型。",
+      "old_text": "实验只覆盖了单一模型",
+      "new_text": "实验覆盖了三个主流模型",
+      "expected": {"outcome": "applied", "draft_contains": "实验覆盖了三个主流模型"}
+    },
+    {
+      "kind": "revision_patch",
+      "name": "ambiguous_patch_rejected",
+      "draft": "实验 与 实验 两处出现。",
+      "old_text": "实验",
+      "new_text": "试验",
+      "expected": {"outcome": "rejected"}
+    },
+    {
+      "kind": "revision_patch",
+      "name": "missing_text_rejected",
+      "draft": "背景介绍。",
+      "old_text": "不存在片段",
+      "new_text": "替换",
+      "expected": {"outcome": "rejected"}
+    },
+    {
+      "kind": "seed_verification",
+      "name": "seed_matches_real_paper",
+      "workspace_papers": [
+        {
+          "paper_key": "p1",
+          "title": "Retrieval Augmented Generation Survey",
+          "authors": ["Alice"],
+          "year": "2023",
+          "url": "https://example.org/p1"
+        }
+      ],
+      "seeds": [{"title": "Retrieval Augmented Generation Survey"}],
+      "expected": {"verified": [true]}
+    },
+    {
+      "kind": "seed_verification",
+      "name": "seed_without_match_unverified",
+      "workspace_papers": [
+        {
+          "paper_key": "p1",
+          "title": "Retrieval Augmented Generation Survey",
+          "authors": ["Alice"],
+          "year": "2023",
+          "url": "https://example.org/p1"
+        }
+      ],
+      "seeds": [{"title": "Quantum Computing Foundations Handbook"}],
+      "expected": {"verified": [false]}
+    },
+    {
+      "kind": "seed_verification",
+      "name": "cjk_containment_match",
+      "workspace_papers": [
+        {"paper_key": "p2", "title": "检索增强生成综述", "authors": ["张三"], "year": "2024"}
+      ],
+      "seeds": [{"title": "检索增强生成"}],
+      "expected": {"verified": [true]}
+    }
+  ]
+}
