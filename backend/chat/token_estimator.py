@@ -197,6 +197,19 @@ def estimate_tools_tokens(tools) -> int:
     return estimate_tokens(json.dumps(list(tools), ensure_ascii=False, default=str))
 
 
+def estimate_agent_tools_tokens(agent) -> int:
+    """估算 agent 工具 schema 开销；失败降级为 0，不阻塞聊天主链。
+
+    ``agent.get_available_tools()`` 可能触发 MCP/插件侧延迟初始化，
+    生产路径上任何异常都不应让整轮聊天失败——预算按无工具处理即可。
+    """
+    try:
+        return estimate_tools_tokens(agent.get_available_tools())
+    except Exception:  # noqa: BLE001 — 估算失败不应影响请求
+        logger.warning("工具 schema token 估算失败，按 0 处理", exc_info=True)
+        return 0
+
+
 def estimate_messages_tokens(messages, *, precise: bool = False, include_reasoning: bool = True) -> int:
     """估算消息列表总 token 数（role + content + tool_calls + reasoning）。
 
