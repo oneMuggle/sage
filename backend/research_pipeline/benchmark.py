@@ -1,0 +1,342 @@
+"""科研流水线质量门禁评测基准（P2-2）。
+
+把 P0–P2 建立的确定性质量门禁做成**带标签样例集 + 可度量评分**：
+
+- ``citation_grounding``  —— 引用接地（P1-1）
+- ``integrity_verdict``   —— 诚信判定解析（P1-1 严格 JSON）
+- ``review_binding``      —— 审稿证据绑定与决策下限（P1-2）
+- ``revision_patch``      —— 修订补丁应用（P1-3）
+- ``seed_verification``   —— 种子文献核验（P2-1）
+
+评分器只调用各模块既有纯函数（不复制逻辑），用例断言的是**语义期望**
+（unknown_keys / verdict / decision / outcome），全部门禁期望 100% 通过。
+CLI：``python -m backend.research_pipeline.benchmark [--json]``，
+任何用例失败返回退出码 1，可挂 CI 或 pre-push。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from backend.peer_review.models import (
+    Finding,
+    ReviewerReport,
+    ReviewerRole,
+    Severity,
+)
+from backend.peer_review.reviewers import bind_findings
+from backend.peer_review.synthesizer import derive_decision
+from backend.research_ideation.literature_verify import verify_seeds
+from backend.research_ideation.models import SeedLiterature
+from backend.research_pipeline.integrity_modes import (
+    check_citation_grounding,
+    parse_verdict_detail,
+)
+from backend.revision_coach.coach import CoachError
+from backend.revision_coach.models import RevisionRound, RevisionSession
+from backend.revision_coach.patches import apply_patch, propose_patch
+
+logger = logging.getLogger(__name__)
+
+#: 用例数据文件（与模块同目录）
+CASES_PATH = Path(__file__).with_name("benchmark_cases.json")
+
+#: 基准覆盖的门禁类别
+GATE_KINDS = (
+    "citation_grounding",
+    "integrity_verdict",
+    "review_binding",
+    "revision_patch",
+    "seed_verification",
+)
+
+
+@dataclass
+class CaseResult:
+    kind: str
+    name: str
+    passed: bool
+    expected: Dict[str, Any]
+    actual: Dict[str, Any]
+    error: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "name": self.name,
+            "passed": self.passed,
+            "expected": self.expected,
+            "actual": self.actual,
+            "error": self.error,
+        }
+
+
+@dataclass
+class BenchmarkReport:
+    results: List[CaseResult] = field(default_factory=list)
+
+    @property
+    def total(self) -> int:
+        return len(self.results)
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for r in self.results if r.passed)
+
+    @property
+    def failed(self) -> int:
+        return self.total - self.passed
+
+    def gates(self) -> Dict[str, Dict[str, Any]]:
+        gates: Dict[str, Dict[str, Any]] = {}
+        for result in self.results:
+            gate = gates.setdefault(result.kind, {"total": 0, "passed": 0})
+            gate["total"] += 1
+            if result.passed:
+                gate["passed"] += 1
+        for gate in gates.values():
+            gate["accuracy"] = gate["passed"] / gate["total"] if gate["total"] else 0.0
+        return gates
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "total": self.total,
+            "passed": self.passed,
+            "failed": self.failed,
+            "gates": self.gates(),
+            "cases": [r.to_dict() for r in self.results],
+        }
+
+
+def load_cases(path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """读取用例 JSON（缺文件/非法 schema 抛 ValueError）。"""
+    case_path = path or CASES_PATH
+    if not case_path.is_file():
+        raise ValueError(f"评测用例文件不存在: {case_path}")
+    data = json.loads(case_path.read_text(encoding="utf-8"))
+    cases = data.get("cases") if isinstance(data, dict) else None
+    if not isinstance(cases, list) or not cases:
+        raise ValueError(f"评测用例 schema 非法（缺少非空 cases 列表）: {case_path}")
+    return cases
+
+
+# ── 门禁评估器 ────────────────────────────────────────────────────────────
+
+
+def _eval_citation(case: Dict[str, Any]) -> Dict[str, Any]:
+    result = check_citation_grounding(case["draft"], case.get("paper_keys") or [])
+    unknown = list(result.get("unknown_keys") or [])
+    return {"unknown_keys": unknown, "passed": not unknown}
+
+
+def _eval_verdict(case: Dict[str, Any]) -> Dict[str, Any]:
+    verdict, _reasoning = parse_verdict_detail(case["judge_output"])
+    return {"verdict": verdict.value}
+
+
+def _eval_review(case: Dict[str, Any]) -> Dict[str, Any]:
+    findings = tuple(
+        Finding(
+            role=ReviewerRole.METHODOLOGY,
+            severity=Severity(item["severity"]),
+            title=item.get("title", "t"),
+            detail=item.get("detail", ""),
+            evidence=item.get("evidence", ""),
+        )
+        for item in case.get("findings") or ()
+    )
+    bound = bind_findings(
+        findings,
+        case.get("paper_content", ""),
+        case.get("paper_keys"),
+    )
+    report = ReviewerReport(role=ReviewerRole.METHODOLOGY, findings=bound)
+    return {
+        "bound": [finding.evidence_ok for finding in bound],
+        "decision": derive_decision([report]).value,
+    }
+
+
+def _eval_patch(case: Dict[str, Any]) -> Dict[str, Any]:
+    session = RevisionSession(
+        id="benchmark",
+        project_id="benchmark",
+        roadmap=tuple(case.get("roadmap") or ()),
+        rounds=(
+            RevisionRound(
+                round_number=1,
+                started_at=datetime.now(timezone.utc),  # noqa: UP017 — py38 兼容
+            ),
+        ),
+    )
+    session = propose_patch(
+        session,
+        case["old_text"],
+        case["new_text"],
+        case.get("roadmap_item", ""),
+    )
+    try:
+        _updated, new_draft = apply_patch(session, session.patches[0].id, case["draft"])
+    except CoachError as exc:
+        return {"outcome": "rejected", "error": str(exc)}
+    return {"outcome": "applied", "draft": new_draft}
+
+
+def _eval_seed(case: Dict[str, Any]) -> Dict[str, Any]:
+    seeds = tuple(
+        SeedLiterature(
+            title=item["title"],
+            authors=tuple(item.get("authors") or ()),
+            year=item.get("year"),
+            url=item.get("url"),
+            relevance_note=item.get("relevance_note", ""),
+        )
+        for item in case.get("seeds") or ()
+    )
+    verified = verify_seeds(seeds, case.get("workspace_papers") or [])
+    return {
+        "verified": [seed.is_verified for seed in verified],
+        "titles": [seed.title for seed in verified],
+    }
+
+
+_EVALUATORS = {
+    "citation_grounding": _eval_citation,
+    "integrity_verdict": _eval_verdict,
+    "review_binding": _eval_review,
+    "revision_patch": _eval_patch,
+    "seed_verification": _eval_seed,
+}
+
+
+def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
+    kind: str, expected: Dict[str, Any], actual: Dict[str, Any]
+) -> bool:
+    if kind == "citation_grounding":
+        guess_pass = not expected["unknown_keys"]
+        return (
+            actual["unknown_keys"] == expected["unknown_keys"]
+            and actual["passed"] == expected.get("passed", guess_pass)
+        )
+    if kind == "integrity_verdict":
+        return actual["verdict"] == expected["verdict"]
+    if kind == "review_binding":
+        return (
+            actual["bound"] == expected["bound"]
+            and actual["decision"] == expected["decision"]
+        )
+    if kind == "revision_patch":
+        if actual["outcome"] != expected["outcome"]:
+            return False
+        if expected["outcome"] == "applied":
+            needle = expected.get("draft_contains", "")
+            return needle in actual.get("draft", "")
+        return True
+    if kind == "seed_verification":
+        return actual["verified"] == expected["verified"]
+    return False
+
+
+def _eval_case(case: Dict[str, Any]) -> CaseResult:
+    kind = str(case.get("kind") or "")
+    name = str(case.get("name") or "")
+    evaluator = _EVALUATORS.get(kind)
+    if evaluator is None:
+        return CaseResult(
+            kind=kind,
+            name=name,
+            passed=False,
+            expected=case.get("expected") or {},
+            actual={},
+            error=f"未知用例类别: {kind}",
+        )
+    expected = case.get("expected") or {}
+    try:
+        actual = evaluator(case)
+    except Exception as exc:  # noqa: BLE001 — 单例异常不中断整个基准
+        logger.warning("评测用例执行失败: %s (%s)", name, exc)
+        return CaseResult(
+            kind=kind,
+            name=name,
+            passed=False,
+            expected=expected,
+            actual={},
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    passed = _check_expected(kind, expected, actual)
+    return CaseResult(
+        kind=kind,
+        name=name,
+        passed=passed,
+        expected=expected,
+        actual=actual,
+    )
+
+
+def run_benchmark(cases: Optional[List[Dict[str, Any]]] = None) -> BenchmarkReport:
+    """运行评测基准（缺省加载 ``benchmark_cases.json``）。"""
+    case_list = cases if cases is not None else load_cases()
+    return BenchmarkReport(results=[_eval_case(case) for case in case_list])
+
+
+# ── 报告与 CLI ────────────────────────────────────────────────────────────
+
+
+def format_report(report: BenchmarkReport) -> str:
+    """把报告渲染为终端文本（门禁汇总 + 失败明细）。"""
+    lines = ["科研流水线质量门禁评测基准", "=" * 40]
+    for kind, gate in report.gates().items():
+        lines.append(
+            f"  {kind:<20} {gate['passed']}/{gate['total']}"
+            f"  accuracy={gate['accuracy']:.2f}"
+        )
+    lines.append(f"总计: {report.passed}/{report.total} passed, {report.failed} failed")
+    failed = results_failed(report)
+    if failed:
+        lines.append("-" * 40)
+        for result in failed:
+            lines.append(f"[FAIL] {result.kind}/{result.name}")
+            if result.error:
+                lines.append(f"  error: {result.error}")
+            lines.append(f"  expected: {json.dumps(result.expected, ensure_ascii=False)}")
+            lines.append(f"  actual:   {json.dumps(result.actual, ensure_ascii=False)}")
+    return "\n".join(lines)
+
+
+def results_failed(report: BenchmarkReport) -> List[CaseResult]:
+    return [r for r in report.results if not r.passed]
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="科研流水线质量门禁评测基准")
+    parser.add_argument("--json", action="store_true", help="输出机器可读 JSON 报告")
+    args = parser.parse_args(argv)
+
+    report = run_benchmark()
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))  # noqa: T201 — CLI 输出
+    else:
+        print(format_report(report))  # noqa: T201 — CLI 输出
+    return 0 if report.failed == 0 else 1
+
+
+__all__ = [
+    "CASES_PATH",
+    "GATE_KINDS",
+    "BenchmarkReport",
+    "CaseResult",
+    "format_report",
+    "load_cases",
+    "main",
+    "run_benchmark",
+]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
