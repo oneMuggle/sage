@@ -222,6 +222,7 @@ def recover_lost_background_jobs(stale_seconds: int = 120) -> int:
                     str(row.get("label") or job_id),
                     str(row.get("owner_session_id") or "") or None,
                 )
+                repo.mark_notified(job_id)
             except Exception:  # noqa: BLE001 — 通知失败不影响对账
                 logger.debug("job lost notification failed id=%s", job_id)
             lost += 1

@@ -15,7 +15,7 @@ import asyncio
 import logging
 import time
 from contextlib import contextmanager, suppress
-from typing import Awaitable, Callable, Iterator, List, Optional
+from typing import Any, Awaitable, Callable, Iterator, List, Optional
 
 from backend.data.off_peak_repository import (
     PRIORITY_HEAD_START_SECONDS,
@@ -76,6 +76,7 @@ class OffPeakService:
         self._chat_executor = chat_executor
         # O8：本进程在飞任务句柄（task_id → asyncio.Task），供 RUNNING 取消。
         self._running_tasks: dict = {}
+        self._running_sessions: dict = {}
 
     def set_chat_executor(self, executor: ChatExecutor) -> None:
         """装配期注入 chat 执行器（main.py 在拿到 ChatService 后调用）。"""
@@ -181,6 +182,34 @@ class OffPeakService:
             return True
         return self.repo.cancel_running_owned(task_id)
 
+    def cancel_session_tasks(self, session_id: str) -> int:
+        """J7：会话删除/Stop 时级联取消该会话的闲时任务（排队 + 本进程运行中）。"""
+        cancelled = 0
+        for task_id, owner in list(self._running_sessions.items()):
+            if owner != session_id:
+                continue
+            running = self._running_tasks.get(task_id)
+            if running is not None and not running.done():
+                try:
+                    running.get_loop().call_soon_threadsafe(running.cancel)
+                    cancelled += 1
+                except RuntimeError:  # pragma: no cover — loop 已关闭
+                    logger.debug("off-peak task loop closed task=%s", task_id)
+            elif self.repo.cancel_running_owned(task_id):
+                cancelled += 1
+        for task in self.repo.list_by_session(
+            session_id, status=OffPeakStatus.QUEUED, limit=200
+        ):
+            if self.repo.cancel(task.task_id):
+                cancelled += 1
+        if cancelled:
+            logger.info(
+                "off-peak session cascade: cancelled %d task(s) of session=%s",
+                cancelled,
+                session_id,
+            )
+        return cancelled
+
     def describe_tasks(
         self,
         tasks: List[OffPeakTask],
@@ -277,13 +306,21 @@ class OffPeakService:
         执行超过租约（600s）而没有续约时，调度 tick 会把任务回收为 queued
         并再次 claim，导致同一任务并发执行两次。这里在后台每 200s 续约。
         """
-        renewal = asyncio.create_task(
-            self._renew_claim_loop(task.task_id),
-            name=f"off-peak-lease-{task.task_id}",
-        )
         current = asyncio.current_task()
         if current is not None:
             self._running_tasks[task.task_id] = current
+            self._running_sessions[task.task_id] = task.session_id
+        job_id, registry = self._register_off_peak_job(task)
+        if job_id and registry and current is not None:
+            try:
+                registry.attach_task(job_id, current)
+                registry.record_output(job_id, f"[start] {task.title}")
+            except Exception:  # noqa: BLE001 — 作业视图失败不影响执行
+                logger.debug("off-peak job attach failed", exc_info=True)
+        renewal = asyncio.create_task(
+            self._renew_claim_loop(task.task_id, job_id),
+            name=f"off-peak-lease-{task.task_id}",
+        )
         try:
             await self._execute_task_inner(task)
         except asyncio.CancelledError:
@@ -296,18 +333,83 @@ class OffPeakService:
                     task.task_id,
                     exc_info=True,
                 )
+            self._settle_off_peak_job(job_id, registry, task, cancelled=True)
             raise
+        else:
+            self._settle_off_peak_job(job_id, registry, task, cancelled=False)
         finally:
             self._running_tasks.pop(task.task_id, None)
+            self._running_sessions.pop(task.task_id, None)
             renewal.cancel()
             with suppress(asyncio.CancelledError):
                 await renewal
 
-    async def _renew_claim_loop(self, task_id: str) -> None:
+    def _register_off_peak_job(self, task: OffPeakTask):
+        """J8：把闲时任务执行登记进 JobRegistry（统一进度/输出/取消视图）。"""
+        try:
+            from backend.domain.job import JobKind, JobSpec
+            from backend.services.job_registry import get_job_registry
+
+            registry = get_job_registry()
+            job_id = registry.register(
+                JobSpec(
+                    kind=JobKind.OFF_PEAK,
+                    label=str(task.title or task.task_id),
+                    owner_session_id=task.session_id,
+                    metadata={"task_id": task.task_id},
+                )
+            )
+            return job_id, registry
+        except Exception:  # noqa: BLE001 — 作业视图失败不影响任务执行
+            logger.debug("off-peak job registration failed", exc_info=True)
+            return None, None
+
+    def _settle_off_peak_job(
+        self,
+        job_id: Optional[str],
+        registry: Any,
+        task: OffPeakTask,
+        *,
+        cancelled: bool,
+    ) -> None:
+        if not job_id or registry is None:
+            return
+        try:
+            if cancelled:
+                registry.record_output(job_id, "[cancelled]")
+                registry.kill(job_id, "cancelled", cause="caller")
+                return
+            current = self.repo.get(task.task_id)
+            status = current.status if current else None
+            if status is OffPeakStatus.COMPLETED:
+                registry.record_output(job_id, "[completed]")
+                registry.complete(job_id, "off-peak task completed")
+            elif status is OffPeakStatus.CANCELLED:
+                registry.record_output(job_id, "[cancelled]")
+                registry.kill(job_id, "cancelled", cause="caller")
+            else:
+                registry.record_output(job_id, "[failed]")
+                registry.fail(
+                    job_id,
+                    (current.error if current else None)
+                    or "off-peak attempt failed",
+                )
+        except Exception:  # noqa: BLE001 — 作业视图收口失败不影响任务
+            logger.debug("off-peak job settlement failed", exc_info=True)
+
+    async def _renew_claim_loop(
+        self, task_id: str, job_id: Optional[str] = None
+    ) -> None:
         while True:
             await asyncio.sleep(CLAIM_RENEW_INTERVAL_SECONDS)
             try:
                 self.repo.renew_claim(task_id)
+                if job_id:
+                    from backend.services.job_registry import get_job_registry
+
+                    get_job_registry().record_progress(
+                        job_id, reason="lease_renew"
+                    )
             except Exception:  # noqa: BLE001 — 续约失败留给 stale 回收兜底
                 logger.debug(
                     "off-peak claim renew failed task=%s", task_id, exc_info=True

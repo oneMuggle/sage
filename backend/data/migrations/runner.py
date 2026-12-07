@@ -65,6 +65,9 @@ from backend.data.migrations.v35_service_leases import _v35_service_leases
 from backend.data.migrations.v36_task_system_reliability import (
     _v36_task_system_reliability,
 )
+from backend.data.migrations.v37_goal_verifier_plan_revisions import (
+    _v37_goal_verifier_plan_revisions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -648,6 +651,11 @@ register_migration(34, "compaction_telemetry", _v34_compaction_telemetry)
 register_migration(35, "service_leases", _v35_service_leases)
 register_migration(
     36, "task_system_reliability", _v36_task_system_reliability
+)
+register_migration(
+    37,
+    "goal_verifier_plan_revisions",
+    _v37_goal_verifier_plan_revisions,
 )
 
 

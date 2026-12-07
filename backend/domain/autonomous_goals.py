@@ -213,6 +213,15 @@ class ExecutionRound:
     degradation_level: DegradationLevel = DegradationLevel.NONE  # 降级等级
     error_message: Optional[str] = None    # 错误信息
     llm_review: Optional[str] = None       # LLM 审查意见
+    #: G6：本轮回复/结果指纹与是否产生真实工具动作（双 no-progress 计数器）。
+    reply_fingerprint: Optional[str] = None
+    tool_activity: bool = True
+    #: G7：verifier 生命周期（每轮审计结果可回看）。
+    verifier_source: Optional[str] = None
+    verifier_confidence: Optional[float] = None
+    verifier_verdict: Optional[str] = None
+    next_action: Optional[str] = None
+    gap_fingerprint: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -228,6 +237,13 @@ class ExecutionRound:
             "degradation_level": self.degradation_level.value,
             "error_message": self.error_message,
             "llm_review": self.llm_review,
+            "reply_fingerprint": self.reply_fingerprint,
+            "tool_activity": self.tool_activity,
+            "verifier_source": self.verifier_source,
+            "verifier_confidence": self.verifier_confidence,
+            "verifier_verdict": self.verifier_verdict,
+            "next_action": self.next_action,
+            "gap_fingerprint": self.gap_fingerprint,
         }
 
     @classmethod
@@ -245,6 +261,13 @@ class ExecutionRound:
             degradation_level=DegradationLevel(data.get("degradation_level", "none")),
             error_message=data.get("error_message"),
             llm_review=data.get("llm_review"),
+            reply_fingerprint=data.get("reply_fingerprint"),
+            tool_activity=bool(data.get("tool_activity", True)),
+            verifier_source=data.get("verifier_source"),
+            verifier_confidence=data.get("verifier_confidence"),
+            verifier_verdict=data.get("verifier_verdict"),
+            next_action=data.get("next_action"),
+            gap_fingerprint=data.get("gap_fingerprint"),
         )
 
 
