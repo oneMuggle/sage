@@ -40,6 +40,11 @@ KEEP_TOKENS = 200
 #: 截断目标的安全余量：截断说明本身占 token，且分段估算与整体估算有取整误差
 _MARGIN_TOKENS = 32
 #: 截断顺序：越靠前越先被截（优先级越低）。未列出的来源永不截断。
+#:
+#: P1-7：``skill_notice``（技能偏差公告）**刻意不在表内** —— 它是带闭合
+#: 标签的结构块（``<skill-availability-update>…</skill-availability-update>``），
+#: 截到一半会丢掉闭合标签，模型看到半截公告比看不到更糟；公告本身有独立
+#: 硬上限（``NOTICE_MAX_CHARS``），不需要再被预算裁剪。
 TRIM_ORDER: Tuple[str, ...] = (
     "project_materials",
     "memory",

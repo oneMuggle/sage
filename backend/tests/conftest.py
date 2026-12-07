@@ -65,15 +65,25 @@ def _reset_compaction_singletons():
 
     模块级单例跨测试用例会积累状态（连续失败计数 / EMA ratio），
     导致无关测试看到意外的 "circuit_breaker_open" 或偏移的 token 估算。
+
+    P1-7: 技能目录冻结窗口与前缀漂移追踪器同样是进程级单例
+    （逐会话 LRU），跨用例残留会让"窗口内冻结"类断言读到别的会话的
+    窗口 / 漂移基线 —— 同样逐用例重置。
     """
     from backend.chat.compaction import circuit_breaker
+    from backend.chat.prefix_stability import reset_prefix_stability
+    from backend.chat.skill_catalog_window import reset_skill_catalog_windows
     from backend.chat.token_meter import reset_estimators
 
     circuit_breaker.reset()
     reset_estimators()
+    reset_skill_catalog_windows()
+    reset_prefix_stability()
     yield
     circuit_breaker.reset()
     reset_estimators()
+    reset_skill_catalog_windows()
+    reset_prefix_stability()
 
 
 @pytest.fixture(autouse=True)

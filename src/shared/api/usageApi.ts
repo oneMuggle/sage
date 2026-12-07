@@ -186,7 +186,7 @@ export interface ContextBreakdown {
 
 export interface ContextSource {
   /** base_system | sage_md | project_overview | project_constraints | project_materials |
-   *  skills | memory | attachments | environment | other_dynamic */
+   *  skills | skill_notice | skills_activated | memory | attachments | environment | other_dynamic */
   key: string;
   tokens: number;
   /** 该来源块出现的次数（base_system / other_dynamic 恒为 0） */
@@ -235,7 +235,13 @@ export interface CompactionStats {
 /** P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free） */
 export interface CacheAttribution {
   kind: 'warm' | 'break' | 'small_prompt' | 'no_data' | 'unavailable';
-  reason?: 'compaction' | 'ttl_expired' | 'history_rewrite' | 'unknown' | null;
+  reason?:
+    | 'compaction'
+    | 'ttl_expired'
+    | 'history_rewrite'
+    | 'prefix_drift'
+    | 'unknown'
+    | null;
   gap_seconds?: number;
   previous_cache_hit?: number;
   current_cache_hit?: number;

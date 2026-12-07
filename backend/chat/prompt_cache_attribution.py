@@ -32,10 +32,17 @@ def attribute_cache_break(
     current: CacheSample,
     *,
     compaction_between: bool = False,
+    prefix_drifted: bool = False,
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
 ) -> Dict[str, Any]:
     """返回 ``{"kind", "reason", "gap_seconds", "previous_cache_hit",
-    "current_cache_hit"}``。kind: warm / break / small_prompt。"""
+    "current_cache_hit"}``。kind: warm / break / small_prompt。
+
+    破坏原因判定顺序：``compaction → ttl_expired → history_rewrite →
+    prefix_drift → unknown``。历史改写是比前缀变化更强的解释；``unknown``
+    是兜底。``prefix_drifted`` 来自 ``backend.chat.prefix_stability`` 的
+    逐会话漂移检测（头部 system / 工具 schema 的指纹变化）。
+    """
     gap_seconds = max(
         0.0, (current.created_at_ms - previous.created_at_ms) / 1000.0
     )
@@ -60,6 +67,8 @@ def attribute_cache_break(
         result["reason"] = "ttl_expired"
     elif current.prompt_tokens < previous.prompt_tokens * 0.8:
         result["reason"] = "history_rewrite"
+    elif prefix_drifted:
+        result["reason"] = "prefix_drift"
     else:
         result["reason"] = "unknown"
     return result
