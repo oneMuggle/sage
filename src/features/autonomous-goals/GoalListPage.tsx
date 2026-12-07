@@ -20,6 +20,7 @@ const STATUS_OPTIONS: { value: GoalStatus | null; label: string }[] = [
   { value: 'pending', label: '等待中' },
   { value: 'running', label: '运行中' },
   { value: 'paused', label: '已暂停' },
+  { value: 'waiting', label: '等待屏障' },
   { value: 'blocked', label: '受阻' },
   { value: 'disarmed', label: '已解除续跑' },
   { value: 'completed', label: '已完成' },

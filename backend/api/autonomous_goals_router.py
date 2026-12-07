@@ -9,6 +9,8 @@
 - DELETE /goals/{goal_id}    — 删除目标
 - POST   /goals/{goal_id}/start               — 启动执行
 - POST   /goals/{goal_id}/pause               — 暂停执行
+- POST   /goals/{goal_id}/wait                — 显式进入等待（G9）
+- DELETE /goals/{goal_id}/wait                — 解除等待（G9）
 - POST   /goals/{goal_id}/cancel              — 取消执行
 - GET    /goals/{goal_id}/report              — 获取执行报告
 - POST   /goals/{goal_id}/generate-checkpoints — LLM 生成检查点
@@ -37,6 +39,7 @@ from backend.domain.execution_conditions import (
 )
 from backend.domain.session_target import BLOCKED_AFTER_CONSECUTIVE_ROUNDS
 from backend.services.checkpoint_manager import CheckpointManager
+from backend.services.goal_gates import normalize_quality_gates
 from backend.services.goal_service import GoalService
 
 logger = logging.getLogger(__name__)
@@ -88,6 +91,26 @@ class ExecutionConditionPayload(BaseModel):
         extra = "forbid"
 
 
+class QualityGatePayload(BaseModel):
+    """确定性质量门禁（G8）：每轮在 LLM verifier 前执行，失败反馈注入下一轮"""
+
+    command: str = Field(
+        min_length=1, max_length=500, description="shell 命令，如 pytest -q"
+    )
+    max_attempts: int = Field(
+        default=3, ge=1, le=10, description="连续失败多少次后自动阻塞"
+    )
+    timeout_s: float = Field(
+        default=120.0, gt=0, le=600, description="单条门禁超时（秒）"
+    )
+    description: Optional[str] = Field(
+        default=None, max_length=200, description="人类可读说明"
+    )
+
+    class Config:
+        extra = "forbid"
+
+
 class CreateGoalIn(BaseModel):
     """创建目标请求"""
 
@@ -107,6 +130,10 @@ class CreateGoalIn(BaseModel):
     execution_conditions: List[ExecutionConditionPayload] = Field(
         default_factory=list,
         description="执行条件列表（trigger_mode=conditional 时使用）",
+    )
+    quality_gates: List[QualityGatePayload] = Field(
+        default_factory=list,
+        description="确定性质量门禁（≤5 条，G8）",
     )
 
     class Config:
@@ -129,9 +156,13 @@ class UpdateGoalIn(BaseModel):
         default=None,
         description="执行条件列表（trigger_mode=conditional 时使用）",
     )
+    quality_gates: Optional[List[QualityGatePayload]] = Field(
+        default=None,
+        description="确定性质量门禁（≤5 条，G8）；传空列表即清除",
+    )
     status: Optional[str] = Field(
         default=None,
-        pattern="^(pending|running|paused|completed|failed|cancelled)$",
+        pattern="^(pending|running|paused|waiting|completed|failed|cancelled)$",
     )
 
     class Config:
@@ -193,6 +224,12 @@ class GoalOut(BaseModel):
     status_reason: Optional[Dict[str, str]] = Field(
         default=None, description="PAUSED/BLOCKED 的机器可读原因"
     )
+    wait_on: Optional[Dict[str, Any]] = Field(
+        default=None, description="WAITING 的等待屏障（kind + 目标 + since）"
+    )
+    quality_gates: List[Dict[str, Any]] = Field(
+        default_factory=list, description="确定性质量门禁（G8）"
+    )
 
     @classmethod
     def from_goal(cls, goal: Goal) -> GoalOut:
@@ -219,6 +256,8 @@ class GoalOut(BaseModel):
             revision=int(goal.revision),
             boot_id=goal.boot_id,
             status_reason=goal.status_reason,
+            wait_on=goal.wait_on,
+            quality_gates=list(goal.quality_gates or []),
         )
 
 
@@ -263,6 +302,29 @@ class BlockGoalIn(BaseModel):
     detail: str = Field(default="", max_length=500, description="人类可读描述")
 
 
+class WaitGoalIn(BaseModel):
+    """显式进入等待（G9）。kind 决定其余字段的必填性，由服务层校验。"""
+
+    kind: str = Field(
+        pattern="^(job|session|pid|seconds|delegation)$",
+        description="等待屏障类型: job / session / pid / seconds / delegation",
+    )
+    job_id: Optional[str] = Field(default=None, description="kind=job 时必填")
+    session_id: Optional[str] = Field(
+        default=None, description="kind=session/delegation 时必填"
+    )
+    pid: Optional[int] = Field(default=None, description="kind=pid 时必填")
+    seconds: Optional[int] = Field(
+        default=None, description="kind=seconds 时必填（1..1800）"
+    )
+    reason: Optional[str] = Field(
+        default=None, max_length=500, description="人类可读等待原因"
+    )
+
+    class Config:
+        extra = "forbid"
+
+
 class ContinuationStatusOut(BaseModel):
     """会话续跑状态（TEC M1）"""
 
@@ -286,8 +348,14 @@ class ContinuationStatusOut(BaseModel):
 
 
 def _get_goal_service() -> GoalService:
-    """获取 GoalService 实例（可被测试替换）"""
-    return GoalService()
+    """获取 GoalService 实例（可被测试替换）。
+
+    注入进程内 JobRegistry 单例：WAITING 的 job/session/delegation 屏障
+    需要查询真实作业状态（未注入时这些等待类型 fail-closed 拒绝进入）。
+    """
+    from backend.services.job_registry import get_job_registry
+
+    return GoalService(job_registry=get_job_registry())
 
 
 def _get_checkpoint_manager() -> CheckpointManager:
@@ -377,6 +445,12 @@ async def create_goal(payload: CreateGoalIn) -> GoalOut:
         session_id=payload.session_id,
         trigger_mode=TriggerMode(payload.trigger_mode),
         execution_conditions=execution_conditions,
+        quality_gates=normalize_quality_gates(
+            [
+                g.model_dump() if hasattr(g, "model_dump") else g.dict()
+                for g in payload.quality_gates
+            ]
+        ),
     )
 
     # 自动生成检查点
@@ -482,6 +556,13 @@ async def update_goal(goal_id: str, payload: UpdateGoalIn) -> GoalOut:
             )
             for cond in payload.execution_conditions
         ]
+    if payload.quality_gates is not None:
+        goal.quality_gates = normalize_quality_gates(
+            [
+                g.model_dump() if hasattr(g, "model_dump") else g.dict()
+                for g in payload.quality_gates
+            ]
+        )
 
     updated = await service.update_goal(goal)
     return GoalOut.from_goal(updated)
@@ -527,6 +608,40 @@ async def pause_goal(goal_id: str) -> GoalOut:
         return GoalOut.from_goal(goal)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{goal_id}/wait", response_model=GoalOut)
+async def wait_goal(goal_id: str, payload: WaitGoalIn) -> GoalOut:
+    """显式进入等待（G9）：等待不消耗轮预算，屏障满足或超时后唤醒。
+
+    等待必须有真实载体：job/session/delegation 需存在非终态作业，
+    pid 需进程存活；seconds 最多 1800 秒。
+    """
+    service = _get_goal_service()
+    wait_on: Dict[str, Any] = {"kind": payload.kind}
+    if payload.job_id is not None:
+        wait_on["job_id"] = payload.job_id
+    if payload.session_id is not None:
+        wait_on["session_id"] = payload.session_id
+    if payload.pid is not None:
+        wait_on["pid"] = payload.pid
+    if payload.seconds is not None:
+        wait_on["seconds"] = payload.seconds
+    try:
+        goal = await service.enter_wait(goal_id, wait_on, reason=payload.reason)
+        return GoalOut.from_goal(goal)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/{goal_id}/wait", response_model=GoalOut)
+async def resolve_goal_wait(goal_id: str) -> GoalOut:
+    """提前解除等待：WAITING → PENDING（下一轮驱动继续执行）。"""
+    service = _get_goal_service()
+    goal = await service.resolve_wait(goal_id)
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    return GoalOut.from_goal(goal)
 
 
 @router.post("/{goal_id}/cancel", response_model=GoalOut)

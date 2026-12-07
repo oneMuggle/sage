@@ -49,7 +49,9 @@ CREATE TABLE autonomous_goals (
     block_reason TEXT,
     revision INTEGER NOT NULL DEFAULT 1,
     boot_id TEXT,
-    status_reason TEXT
+    status_reason TEXT,
+    wait_on TEXT,
+    quality_gates TEXT NOT NULL DEFAULT '[]'
 )
 """
 

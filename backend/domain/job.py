@@ -77,6 +77,23 @@ class JobSpec:
     label: str
     owner_session_id: str
     metadata: Dict[str, Any] = field(default_factory=dict)
+    #: 作业通道（J9）。``JOB_CHANNEL`` 表示参与「per-owner 串行 lane +
+    #: 组预算」两道门；空串表示豁免——例如闲时任务，它本身由容量组（O10）
+    #: 管控，在 JobRegistry 里只是"已经在跑"的视图。
+    channel: str = ""
+
+
+#: 后台作业通道名：参与 per-owner 串行 lane 与组预算的作业。
+JOB_CHANNEL = "job"
+
+
+__all__ = [
+    "JOB_CHANNEL",
+    "JobKind",
+    "JobSnapshot",
+    "JobSpec",
+    "JobStatus",
+]
 
 
 @dataclass
@@ -124,11 +141,3 @@ class JobSnapshot:
             "output_offset": self.output_offset,
             "output_lossy": self.output_lossy,
         }
-
-
-__all__ = [
-    "JobKind",
-    "JobSnapshot",
-    "JobSpec",
-    "JobStatus",
-]

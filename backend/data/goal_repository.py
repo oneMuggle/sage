@@ -50,9 +50,10 @@ class GoalRepository:
                     total_tokens_used, completion_percentage,
                     degradation_level, last_error,
                     trigger_mode, execution_conditions, block_reason,
-                    revision, boot_id, status_reason
+                    revision, boot_id, status_reason,
+                    quality_gates, wait_on
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     goal.id,
@@ -87,6 +88,12 @@ class GoalRepository:
                     (
                         json.dumps(goal.status_reason, ensure_ascii=False)
                         if goal.status_reason is not None
+                        else None
+                    ),
+                    json.dumps(goal.quality_gates, ensure_ascii=False),
+                    (
+                        json.dumps(goal.wait_on, ensure_ascii=False)
+                        if goal.wait_on is not None
                         else None
                     ),
                 ),
@@ -168,6 +175,8 @@ class GoalRepository:
                     block_reason = ?,
                     boot_id = ?,
                     status_reason = ?,
+                    quality_gates = ?,
+                    wait_on = ?,
                     revision = revision + 1
                 WHERE id = ?
                 """,
@@ -203,6 +212,12 @@ class GoalRepository:
                         if goal.status_reason is not None
                         else None
                     ),
+                    json.dumps(goal.quality_gates, ensure_ascii=False),
+                    (
+                        json.dumps(goal.wait_on, ensure_ascii=False)
+                        if goal.wait_on is not None
+                        else None
+                    ),
                     goal.id,
                 ),
             )
@@ -231,7 +246,8 @@ class GoalRepository:
                 total_tokens_used = ?, completion_percentage = ?,
                 degradation_level = ?, last_error = ?, trigger_mode = ?,
                 execution_conditions = ?, block_reason = ?, boot_id = ?,
-                status_reason = ?, revision = revision + 1
+                status_reason = ?, quality_gates = ?, wait_on = ?,
+                revision = revision + 1
             WHERE id = ? AND revision = ?
             """,
             (
@@ -264,6 +280,12 @@ class GoalRepository:
                 (
                     json.dumps(goal.status_reason, ensure_ascii=False)
                     if goal.status_reason is not None
+                    else None
+                ),
+                json.dumps(goal.quality_gates, ensure_ascii=False),
+                (
+                    json.dumps(goal.wait_on, ensure_ascii=False)
+                    if goal.wait_on is not None
                     else None
                 ),
                 goal.id,
@@ -490,6 +512,48 @@ class GoalRepository:
             )
         conn.commit()
         return cursor.rowcount > 0
+
+    def find_waiting_goals(self) -> List[Goal]:
+        """返回全部 WAITING 目标（重启恢复扫描用）。"""
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            "SELECT * FROM autonomous_goals WHERE status = 'waiting'"
+        )
+        return [self._row_to_goal(row) for row in cursor.fetchall()]
+
+    def reset_waiting_to_paused(
+        self,
+        error: str = "进程中断，等待中的目标已暂停；请检查后手动恢复",
+    ) -> int:
+        """崩溃恢复：将 WAITING 目标回退到 PAUSED（清除等待屏障）。
+
+        WAITING 目标不持有 claim，重启后无法凭 lease 找回，需显式扫描。
+        与 RUNNING 恢复一致：**不自动续跑**，等用户显式 resume。
+        返回受影响行数。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = 'paused',
+                claim_running = 0,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                wait_on = NULL,
+                last_error = ?,
+                status_reason = ?,
+                revision = revision + 1
+            WHERE status = 'waiting'
+            """,
+            (
+                error,
+                json.dumps(
+                    {"code": "restart", "detail": error}, ensure_ascii=False
+                ),
+            ),
+        )
+        conn.commit()
+        return cursor.rowcount
 
     def mark_blocked(
         self,
@@ -739,6 +803,10 @@ class GoalRepository:
         block_reason_data = (
             json.loads(row["block_reason"]) if row["block_reason"] else None
         )
+        quality_gates_data = (
+            json.loads(row["quality_gates"]) if row["quality_gates"] else []
+        )
+        wait_on_data = json.loads(row["wait_on"]) if row["wait_on"] else None
 
         return Goal(
             id=row["id"],
@@ -770,4 +838,6 @@ class GoalRepository:
             status_reason=(
                 json.loads(row["status_reason"]) if row["status_reason"] else None
             ),
+            quality_gates=quality_gates_data,
+            wait_on=wait_on_data,
         )
