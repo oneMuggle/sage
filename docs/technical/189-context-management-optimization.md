@@ -318,6 +318,17 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 清空状态——避免摘要丢弃原文后模型误以为内容仍在上下文。`SAGE_READ_DEDUP=0`
 可关闭（默认开）。
 
+### 8.4 P1-13：记忆分层预算（2026-12-06）
+
+`MemoryManager.get_context_with_hits` 在给出 `memory_budget_tokens` 时按五层
+预算渲染（profile 20% / working 35% / summary 15% / episodic 15% / semantic
+15%），逐层扣减；超预算保留前缀并追加 `…[记忆已按预算截断]` 标记，某层耗尽
+不影响其他层额度；`cap_hit` 提示按实际注入条数统计。分层预算只计**正文**——
+分节标题、信任前缀与裁剪提示属固定开销（数量级很小，不占层额度）。无预算
+调用保持旧口径（每类 3 条 / 100 字符预览）。纯逻辑在
+`backend/chat/memory_layers.py`（`layer_token_budgets` / `fit_text_to_tokens` /
+`MemoryLayerBudget`）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
