@@ -194,6 +194,16 @@ def _record_job_progress(job_id: Optional[str], reason: str) -> None:
         logger.debug("JobRegistry 进度记录失败 job=%s", job_id, exc_info=True)
 
 
+def _claim_job_notification(job_id: Optional[str]) -> bool:
+    """J6/J7：作业完成通知只送达一次；Stop 抑制窗口内不送达。"""
+    if not job_id:
+        return True
+    try:
+        return get_job_registry().claim_notification(job_id)
+    except Exception:  # noqa: BLE001 — 去重失败按可通知处理
+        return True
+
+
 async def _watch_session_progress(job_id: str, session_id: str) -> None:
     """用 owner 会话的 token 增量作为真实进度信号。
 
@@ -265,14 +275,18 @@ async def _run_background(
         )
         _record_job_progress(job_id, "agent_result")
     except asyncio.CancelledError:
-        _notify_main_agent(main_agent, f"【后台子代理已取消】任务：{description}")
+        if _claim_job_notification(job_id):
+            _notify_main_agent(
+                main_agent, f"【后台子代理已取消】任务：{description}"
+            )
         _finish_job(handle_id, "killed", "cancelled")
         raise
     except Exception as exc:  # noqa: BLE001 — 后台崩溃转通知，不冒泡
         logger.exception("后台子代理崩溃 handle=%s", handle_id)
-        _notify_main_agent(
-            main_agent, f"【后台子代理失败】任务：{description}\n错误：{exc}"
-        )
+        if _claim_job_notification(job_id):
+            _notify_main_agent(
+                main_agent, f"【后台子代理失败】任务：{description}\n错误：{exc}"
+            )
         _finish_job(handle_id, "failed", str(exc))
         return
     finally:
@@ -291,13 +305,15 @@ async def _run_background(
         payload = result.content if isinstance(result.content, dict) else {}
         answer = payload.get("answer", result.content)
         _finish_job(handle_id, "completed", str(answer)[:2000])
-        _notify_main_agent(
-            main_agent,
-            f"【后台子代理完成】任务：{description}\n结果：{str(answer)[:2000]}",
-        )
+        if _claim_job_notification(job_id):
+            _notify_main_agent(
+                main_agent,
+                f"【后台子代理完成】任务：{description}\n结果：{str(answer)[:2000]}",
+            )
     else:
         _finish_job(handle_id, "failed", result.error or "unknown")
-        _notify_main_agent(
-            main_agent,
-            f"【后台子代理失败】任务：{description}\n错误：{result.error or 'unknown'}",
-        )
+        if _claim_job_notification(job_id):
+            _notify_main_agent(
+                main_agent,
+                f"【后台子代理失败】任务：{description}\n错误：{result.error or 'unknown'}",
+            )

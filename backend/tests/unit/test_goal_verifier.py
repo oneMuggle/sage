@@ -309,9 +309,11 @@ class TestGoalVerifierPaths:
         with patch(_PATCH_TARGET, side_effect=always_fail):
             verdict = await verifier.verify(goal, report)
 
-        # 两次尝试都失败 → 回落启发式（report passed/total == 1/1 → 完成）
-        assert verdict.source == "heuristic"
+        # 两次尝试都失败 → 判定回落启发式（report passed/total == 1/1 → 完成），
+        # 但 source 标记为 failed：调用方据此按 fail-closed 收口（拿不到 next_action）。
+        assert verdict.source == "failed"
         assert verdict.is_complete is True
+        assert verdict.blocked_checks == []
 
     @pytest.mark.asyncio()
     async def test_no_client_no_llm_available_falls_back(self):

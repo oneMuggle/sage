@@ -59,7 +59,7 @@ class VerifierVerdict:
     confidence: float = 0.0
     reasoning: str = ""
     blocked_checks: List[str] = field(default_factory=list)
-    source: str = "heuristic"  # llm | heuristic
+    source: str = "heuristic"  # llm | heuristic | failed
 
     def vetoes(self) -> bool:
         """是否构成对"已完成"判定的否决。"""
@@ -227,7 +227,16 @@ class GoalVerifier:
         prompt = build_verifier_prompt(goal, checkpoint_report)
         raw = await self._complete(prompt, client)
         if raw is None:
-            return fallback
+            # 调用失败：既没拿到判定，也没有 next_action 可指引下一轮。
+            # 标记 source="failed" 交给调用方按 fail-closed 收口；
+            # 响应本身解析不出来（坏 JSON）仍回落启发式判定，保持 fail-open。
+            return VerifierVerdict(
+                is_complete=heuristic,
+                confidence=0.0,
+                reasoning="verifier 调用失败，未取得判定",
+                blocked_checks=[],
+                source="failed",
+            )
         return _parse_verdict(raw, fallback)
 
     async def _complete(self, prompt: str, client: Any) -> Optional[str]:

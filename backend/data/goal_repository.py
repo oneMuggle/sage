@@ -615,7 +615,12 @@ class GoalRepository:
                 checkpoints_verified = COALESCE(?, checkpoints_verified),
                 degradation_level = ?,
                 error_message = ?,
-                llm_review = ?
+                llm_review = ?,
+                verifier_source = COALESCE(?, verifier_source),
+                verifier_confidence = COALESCE(?, verifier_confidence),
+                verifier_verdict = COALESCE(?, verifier_verdict),
+                next_action = COALESCE(?, next_action),
+                gap_fingerprint = COALESCE(?, gap_fingerprint)
             WHERE id = ?
             """,
             (
@@ -630,6 +635,11 @@ class GoalRepository:
                 round_result.degradation_level.value,
                 round_result.error_message,
                 round_result.llm_review,
+                round_result.verifier_source,
+                round_result.verifier_confidence,
+                round_result.verifier_verdict,
+                round_result.next_action,
+                round_result.gap_fingerprint,
                 round_id,
             ),
         )
@@ -660,6 +670,60 @@ class GoalRepository:
             (goal_id, int(limit)),
         ).fetchall()
         return [dict(row) for row in rows]
+
+    def record_plan_revision(
+        self,
+        goal_id: str,
+        plan: List[dict],
+        reason: Optional[str] = None,
+    ) -> int:
+        """G10：记录一次目标计划版本（revision = MAX+1）。"""
+        conn = self.db.get_connection()
+        row = conn.execute(
+            "SELECT COALESCE(MAX(revision), 0) AS rev "
+            "FROM goal_plan_revisions WHERE goal_id = ?",
+            (goal_id,),
+        ).fetchone()
+        revision = int(row["rev"] if row else 0) + 1
+        conn.execute(
+            """
+            INSERT INTO goal_plan_revisions
+                (goal_id, revision, plan_json, reason, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                goal_id,
+                revision,
+                json.dumps(plan, ensure_ascii=False),
+                reason,
+                utc_now().isoformat(),
+            ),
+        )
+        conn.commit()
+        return revision
+
+    def list_plan_revisions(
+        self, goal_id: str, limit: int = 50
+    ) -> List[dict]:
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """
+            SELECT goal_id, revision, plan_json, reason, created_at
+            FROM goal_plan_revisions
+            WHERE goal_id = ?
+            ORDER BY revision DESC LIMIT ?
+            """,
+            (goal_id, int(limit)),
+        ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["plan"] = json.loads(item.pop("plan_json"))
+            except (json.JSONDecodeError, TypeError):
+                item["plan"] = []
+            result.append(item)
+        return result
 
     def _row_to_goal(self, row: sqlite3.Row) -> Goal:
         """将数据库行转换为 Goal 对象"""

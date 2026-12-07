@@ -672,6 +672,13 @@ async def delete_session(
         raise HTTPException(status_code=404, detail="会话不存在")
     # M2.4 owner 生命周期绑定：会话没了，其名下在飞后台作业一并中止。
     get_job_registry().on_owner_disposed(session_id)
+    # J7：闲时任务同样绑定 owner，级联取消排队/本进程运行中的任务。
+    try:
+        from backend.services.off_peak_service import get_off_peak_service
+
+        get_off_peak_service().cancel_session_tasks(session_id)
+    except Exception:  # noqa: BLE001 — 级联失败不阻断会话删除
+        logger.debug("取消会话闲时任务失败: %s", session_id, exc_info=True)
     # 后台 shell 也绑定 owner：终止该会话启动的 shell 进程组，避免孤儿。
     try:
         from backend.tools.bash_session import get_registry as _get_bash_registry

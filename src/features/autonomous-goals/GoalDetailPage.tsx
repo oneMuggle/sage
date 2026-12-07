@@ -6,8 +6,17 @@
  * - 进度 + 检查点列表
  * - 执行报告（轮次、任务成功/失败、token 消耗）
  */
-import { ArrowLeft, Play, Pause, XCircle, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
-import { useEffect, useState, useCallback } from 'react';
+import {
+  ArrowLeft,
+  Play,
+  Pause,
+  XCircle,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  ChevronDown,
+} from 'lucide-react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import * as goalApi from '../../entities/autonomous-goals/goalApi';
@@ -17,6 +26,7 @@ import type {
   ContinuationPhase,
   ContinuationStatus,
   Goal,
+  GoalPlanRevision,
   GoalStatus,
 } from '../../entities/autonomous-goals/types';
 import { formatDateTime } from '../../shared/lib/timeFormatter';
@@ -74,6 +84,30 @@ export function GoalDetailPage() {
     tasks_failed: number;
     total_tokens_used: number;
   } | null>(null);
+
+  // 计划演进（G10）—— 懒加载：展开卡片时才拉，失败静默（不阻塞详情页）
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planRevisions, setPlanRevisions] = useState<GoalPlanRevision[] | null>(null);
+  const [planFailed, setPlanFailed] = useState(false);
+  const planLoadedRef = useRef(false);
+
+  const loadPlanRevisions = useCallback(async () => {
+    if (!goalId || planLoadedRef.current) return;
+    try {
+      const result = await goalApi.listGoalPlanRevisions(goalId);
+      setPlanRevisions(result.revisions ?? []);
+      setPlanFailed(false);
+      planLoadedRef.current = true;
+    } catch {
+      // 计划版本是补充信息，拉取失败不打断详情页 —— 不置 loaded，允许下次展开重试。
+      setPlanFailed(true);
+    }
+  }, [goalId]);
+
+  useEffect(() => {
+    if (!planOpen) return;
+    void loadPlanRevisions();
+  }, [planOpen, loadPlanRevisions]);
 
   const loadData = useCallback(async () => {
     if (!goalId) return;
@@ -376,6 +410,58 @@ export function GoalDetailPage() {
             </CardContent>
           </Card>
         )}
+
+        {/* 计划演进（G10）—— 每轮执行留一个版本快照 */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle>计划演进{planRevisions ? ` (${planRevisions.length})` : ''}</CardTitle>
+              <Button size="sm" variant="ghost" onClick={() => setPlanOpen((value) => !value)}>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${planOpen ? 'rotate-180' : ''}`}
+                />
+                {planOpen ? '收起' : '展开'}
+              </Button>
+            </div>
+          </CardHeader>
+          {planOpen && (
+            <CardContent>
+              {planFailed ? (
+                <p className="text-ui-xs text-text-muted">计划版本加载失败，展开可重试</p>
+              ) : planRevisions === null ? (
+                <p className="text-ui-xs text-text-muted">加载中…</p>
+              ) : planRevisions.length === 0 ? (
+                <p className="text-ui-xs text-text-muted">暂无计划版本记录</p>
+              ) : (
+                <ul className="space-y-2">
+                  {planRevisions.map((revision) => (
+                    <li key={revision.revision} className="text-ui-xs">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary">r{revision.revision}</Badge>
+                        <span className="text-text-muted">{revision.reason ?? '—'}</span>
+                        <span className="text-text-muted">
+                          {formatDateTime(new Date(revision.created_at).getTime())}
+                        </span>
+                      </div>
+                      {(revision.plan ?? []).length > 0 && (
+                        <ul className="mt-1 ml-2 flex flex-col gap-0.5">
+                          {(revision.plan ?? []).map((step, index) => (
+                            <li
+                              key={`${revision.revision}-${index}`}
+                              className="text-text-secondary truncate"
+                            >
+                              {step.description || step.task_id || '—'}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          )}
+        </Card>
 
         {/* Timestamps */}
         <div className="text-ui-xs text-text-muted space-y-1">

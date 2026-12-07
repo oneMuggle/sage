@@ -139,6 +139,31 @@ export interface ContinuationStatus {
   last_continued_at: string | null; // ISO 8601
 }
 
+// ---------- 目标计划版本（G10）----------
+
+/** 计划中的一个步骤 —— 当前只固化 task_id 与描述，其余字段按原样透传。 */
+export interface GoalPlanStep {
+  task_id?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
+/** 一次计划版本记录（`goal_plan_revisions` 表的一行）。 */
+export interface GoalPlanRevision {
+  goal_id: string;
+  /** 目标内递增版本号，从 1 开始。 */
+  revision: number;
+  plan: GoalPlanStep[];
+  reason: string | null;
+  created_at: string; // ISO 8601
+}
+
+export interface GoalPlanRevisionsResponse {
+  goal_id: string;
+  revisions: GoalPlanRevision[];
+  count: number;
+}
+
 // ---------- 请求体 ----------
 
 export interface CreateGoalInput {
