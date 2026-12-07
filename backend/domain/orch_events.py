@@ -284,6 +284,25 @@ class ControlEventType(str, Enum):
     TASK_APPROVAL_RESOLVED = "task.approval_resolved"
 
 
+class LaneEventType(str, Enum):
+    """Lane 域事件类型（2026-12-07）。
+
+    Lane 执行器的生命周期事件走 **lane 域**（``lane.*``）而不是 ``task.*``——
+    ChatDispatcher 已经发过 task 域的生命周期事件，重复投影会出现「一条任务两条
+    生命周期」与幽灵任务实体。lane 事件只描述 lane 自身的推进，与 task 状态机
+    解耦：``SnapshotStore`` 不消费 lane.* ，前端 ``runControlStore`` 也不会
+    据此新建 task 条目。
+    """
+
+    LANE_READY = "lane.ready"
+    LANE_RUNNING = "lane.running"
+    LANE_RETRYING = "lane.retrying"
+    LANE_SUCCEEDED = "lane.succeeded"
+    LANE_FAILED = "lane.failed"
+    LANE_STOPPED = "lane.stopped"
+    LANE_PROGRESS = "lane.progress"
+
+
 # ---------------------------------------------------------------------------
 # 事件 Envelope
 # ---------------------------------------------------------------------------
@@ -463,6 +482,7 @@ __all__ = [
     "TaskEventType",
     "StepEventType",
     "ControlEventType",
+    "LaneEventType",
     "RunEvent",
     "make_event",
     "TaskSummary",

@@ -116,6 +116,27 @@ describe('RunSummaryPanel (P2-6)', () => {
     expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('未能验证');
   });
 
+  it('负证据二态: not_checked 展示未检查数并保持 PARTIAL 徽章', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        reason: 'not_checked',
+        verdict: 'pass',
+        assertion_count: 4,
+        not_checked_count: 2,
+        evidence: ['未检查范围甲'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification')).toHaveTextContent('验证 PARTIAL');
+    const detail = screen.getByTestId('run-summary-verification-detail');
+    expect(detail).toHaveTextContent('2 项未检查，结论不完整');
+    // 未检查 ≠ 失败：绝不能出现「未通过」措辞。
+    expect(detail).not.toHaveTextContent('未通过');
+  });
+
   it('C5+: 旧映射 PARTIAL 记录（fail+断言）归一化为 FAIL，而不是「未能验证」', () => {
     seedBoard({
       verification: {
