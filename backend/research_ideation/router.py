@@ -13,14 +13,23 @@ import uuid
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.research_ideation.agent import ResearchIdeationAgent
 from backend.research_ideation.models import (
+    FalsificationPrediction,
+    IdeaQuality,
+    IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    NaiveBaseline,
     RQBrief,
     SeedLiterature,
+)
+from backend.research_ideation.quality_gate import (
+    QualityReport,
+    build_source_text,
+    evaluate_brief_quality,
 )
 from backend.research_ideation.store import IdeationSessionRepository
 
@@ -52,6 +61,56 @@ class SeedLiteratureDTO(BaseModel):
     verified_url: Optional[str] = None
 
 
+class FalsificationPredictionDTO(BaseModel):
+    minimal_experiment: str
+    metric: str
+    expected_direction: str
+    load_bearing_variable: str
+    negative_control: str
+    executed: bool = False
+    observed_direction: str = ""
+    observed_note: str = ""
+
+
+class NaiveBaselineDTO(BaseModel):
+    naive_approach: str
+    why_insufficient: str
+
+
+class IdeaQualityAxisDTO(BaseModel):
+    axis: str
+    score: int
+    evidence: List[str] = Field(default_factory=list)
+    rationale: str = ""
+
+
+class IdeaQualityDTO(BaseModel):
+    axes: List[IdeaQualityAxisDTO] = Field(default_factory=list)
+    pairwise_wins: int = 0
+    pairwise_losses: int = 0
+
+
+class GateIssueDTO(BaseModel):
+    code: str
+    message: str
+    blocking: bool = False
+    subject: str = ""
+
+
+class AxisScoreDTO(BaseModel):
+    axis: str
+    score: int
+
+
+class QualityReportDTO(BaseModel):
+    """选题质量门禁总报告（读时由纯函数重算，不落库）。"""
+
+    verdict: str
+    blocking: bool = False
+    issues: List[GateIssueDTO] = Field(default_factory=list)
+    scores: List[AxisScoreDTO] = Field(default_factory=list)
+
+
 class RQBriefDTO(BaseModel):
     research_question: str
     hypotheses: List[str]
@@ -59,6 +118,11 @@ class RQBriefDTO(BaseModel):
     method_hints: List[str]
     seed_literature: List[SeedLiteratureDTO]
     user_intent: str
+    # ── P2-3：可证伪性与选题质量 ──
+    falsification_predictions: List[FalsificationPredictionDTO] = Field(default_factory=list)
+    naive_baseline: Optional[NaiveBaselineDTO] = None
+    idea_quality: Optional[IdeaQualityDTO] = None
+    quality_report: Optional[QualityReportDTO] = None
 
 
 class IdeationTurnDTO(BaseModel):
@@ -152,13 +216,18 @@ def create_ideation_router(
 
 
 def _session_to_response(session: IdeationSession) -> SessionResponse:
+    brief_dto = None
+    if session.brief is not None:
+        # P2-3：质量报告是 brief+turns 的纯函数派生，读时重算（不落库）。
+        source_text = build_source_text(session.brief, session.turns)
+        brief_dto = _brief_to_dto(session.brief, source_text)
     return SessionResponse(
         id=str(session.id),
         workspace_id=session.workspace_id,
         status=session.status.value,
         initial_direction=session.initial_direction,
         turns=[_turn_to_dto(t) for t in session.turns],
-        brief=_brief_to_dto(session.brief) if session.brief else None,
+        brief=brief_dto,
         max_turns=session.max_turns,
         created_at=session.created_at.isoformat(),
         updated_at=session.updated_at.isoformat(),
@@ -174,7 +243,8 @@ def _turn_to_dto(turn: IdeationTurn) -> IdeationTurnDTO:
     )
 
 
-def _brief_to_dto(brief: RQBrief) -> RQBriefDTO:
+def _brief_to_dto(brief: RQBrief, source_text: str = "") -> RQBriefDTO:
+    report = evaluate_brief_quality(brief, source_text)
     return RQBriefDTO(
         research_question=brief.research_question,
         hypotheses=list(brief.hypotheses),
@@ -182,6 +252,75 @@ def _brief_to_dto(brief: RQBrief) -> RQBriefDTO:
         method_hints=list(brief.method_hints),
         seed_literature=[_seed_to_dto(s) for s in brief.seed_literature],
         user_intent=brief.user_intent,
+        falsification_predictions=[
+            _prediction_to_dto(p) for p in brief.falsification_predictions
+        ],
+        naive_baseline=(
+            _naive_baseline_to_dto(brief.naive_baseline)
+            if brief.naive_baseline
+            else None
+        ),
+        idea_quality=(
+            _idea_quality_to_dto(brief.idea_quality) if brief.idea_quality else None
+        ),
+        quality_report=_quality_report_to_dto(report),
+    )
+
+
+def _prediction_to_dto(prediction: FalsificationPrediction) -> FalsificationPredictionDTO:
+    return FalsificationPredictionDTO(
+        minimal_experiment=prediction.minimal_experiment,
+        metric=prediction.metric,
+        expected_direction=prediction.expected_direction,
+        load_bearing_variable=prediction.load_bearing_variable,
+        negative_control=prediction.negative_control,
+        executed=prediction.executed,
+        observed_direction=prediction.observed_direction,
+        observed_note=prediction.observed_note,
+    )
+
+
+def _naive_baseline_to_dto(baseline: NaiveBaseline) -> NaiveBaselineDTO:
+    return NaiveBaselineDTO(
+        naive_approach=baseline.naive_approach,
+        why_insufficient=baseline.why_insufficient,
+    )
+
+
+def _idea_quality_to_dto(quality: IdeaQuality) -> IdeaQualityDTO:
+    return IdeaQualityDTO(
+        axes=[_axis_to_dto(a) for a in quality.axes],
+        pairwise_wins=quality.pairwise_wins,
+        pairwise_losses=quality.pairwise_losses,
+    )
+
+
+def _axis_to_dto(axis: IdeaQualityAxis) -> IdeaQualityAxisDTO:
+    return IdeaQualityAxisDTO(
+        axis=axis.axis,
+        score=axis.score,
+        evidence=list(axis.evidence),
+        rationale=axis.rationale,
+    )
+
+
+def _quality_report_to_dto(report: QualityReport) -> QualityReportDTO:
+    return QualityReportDTO(
+        verdict=report.verdict,
+        blocking=report.blocking,
+        issues=[
+            GateIssueDTO(
+                code=issue.code,
+                message=issue.message,
+                blocking=issue.blocking,
+                subject=issue.subject,
+            )
+            for issue in report.issues
+        ],
+        scores=[
+            AxisScoreDTO(axis=axis, score=score)
+            for axis, score in report.idea_quality.scores
+        ],
     )
 
 

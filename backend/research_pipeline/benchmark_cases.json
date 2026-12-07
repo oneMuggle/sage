@@ -155,6 +155,115 @@
       ],
       "seeds": [{"title": "检索增强生成"}],
       "expected": {"verified": [true]}
+    },
+    {
+      "kind": "falsification",
+      "name": "complete_structure_passes",
+      "research_question": "检索增强能否降低长文本问答的幻觉率？",
+      "predictions": [
+        {
+          "minimal_experiment": "在 200 条标注样本上对比有无检索增强",
+          "metric": "幻觉率",
+          "expected_direction": "decrease",
+          "load_bearing_variable": "检索增强上下文",
+          "negative_control": "改用 BM25 召回替代",
+          "executed": false,
+          "observed_direction": ""
+        }
+      ],
+      "expected": {"codes": [], "blocking": false}
+    },
+    {
+      "kind": "falsification",
+      "name": "missing_experiment_flagged",
+      "research_question": "检索增强能否降低长文本问答的幻觉率？",
+      "predictions": [
+        {
+          "minimal_experiment": "",
+          "metric": "幻觉率",
+          "expected_direction": "decrease",
+          "load_bearing_variable": "检索增强上下文",
+          "negative_control": "改用 BM25 召回替代",
+          "executed": false,
+          "observed_direction": ""
+        }
+      ],
+      "expected": {"codes": ["missing_experiment"], "blocking": false}
+    },
+    {
+      "kind": "falsification",
+      "name": "tautological_control_flagged",
+      "research_question": "检索增强能否降低长文本问答的幻觉率？",
+      "predictions": [
+        {
+          "minimal_experiment": "在 200 条标注样本上对比有无检索增强",
+          "metric": "幻觉率",
+          "expected_direction": "decrease",
+          "load_bearing_variable": "检索增强上下文",
+          "negative_control": "去掉检索增强上下文",
+          "executed": false,
+          "observed_direction": ""
+        }
+      ],
+      "expected": {"codes": ["tautological_control"], "blocking": false}
+    },
+    {
+      "kind": "falsification",
+      "name": "generic_load_bearing_flagged",
+      "research_question": "检索增强能否降低长文本问答的幻觉率？",
+      "predictions": [
+        {
+          "minimal_experiment": "在 200 条标注样本上对比有无检索增强",
+          "metric": "幻觉率",
+          "expected_direction": "decrease",
+          "load_bearing_variable": "模型",
+          "negative_control": "改用 BM25 召回替代",
+          "executed": false,
+          "observed_direction": ""
+        }
+      ],
+      "expected": {"codes": ["unnamed_load_bearing"], "blocking": false}
+    },
+    {
+      "kind": "falsification",
+      "name": "falsified_prediction_blocks",
+      "research_question": "检索增强能否降低长文本问答的幻觉率？",
+      "predictions": [
+        {
+          "minimal_experiment": "在 200 条标注样本上对比有无检索增强",
+          "metric": "幻觉率",
+          "expected_direction": "decrease",
+          "load_bearing_variable": "检索增强上下文",
+          "negative_control": "改用 BM25 召回替代",
+          "executed": true,
+          "observed_direction": "increase"
+        }
+      ],
+      "expected": {"codes": ["falsified"], "blocking": true}
+    },
+    {
+      "kind": "falsification",
+      "name": "executed_without_observation_blocks",
+      "research_question": "检索增强能否降低长文本问答的幻觉率？",
+      "predictions": [
+        {
+          "minimal_experiment": "在 200 条标注样本上对比有无检索增强",
+          "metric": "幻觉率",
+          "expected_direction": "decrease",
+          "load_bearing_variable": "检索增强上下文",
+          "negative_control": "改用 BM25 召回替代",
+          "executed": true,
+          "observed_direction": ""
+        }
+      ],
+      "expected": {"codes": ["missing_observation"], "blocking": true}
+    },
+    {
+      "kind": "falsification",
+      "name": "no_prediction_flagged",
+      "research_question": "检索增强能否降低长文本问答的幻觉率？",
+      "predictions": [],
+      "expected": {"codes": ["no_falsification_prediction"], "blocking": false}
     }
   ]
 }

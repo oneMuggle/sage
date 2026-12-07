@@ -11,7 +11,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 
 import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import { useIdeationStore } from '../../research-ideation/ideationStore';
-import type { IdeationTurn, RQBrief } from '../../research-ideation/types';
+import type { GateIssue, IdeationTurn, RQBrief } from '../../research-ideation/types';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
@@ -21,6 +21,31 @@ const STATUS_LABEL: Record<string, string> = {
   exploring: '探索中',
   converging: '收敛中',
   brief_ready: 'Brief 就绪',
+};
+
+/** P2-3：门禁结论 → 徽标文案。 */
+const VERDICT_LABEL: Record<string, string> = {
+  blocked: '未通过',
+  borderline: '存疑',
+  unrated: '未评分',
+  advisory: '有改进建议',
+  pass: '通过',
+};
+
+/** P2-3：门禁结论 → 徽标配色。 */
+const VERDICT_TONE: Record<string, string> = {
+  blocked: 'bg-error/10 text-error',
+  borderline: 'bg-warning/10 text-warning',
+  unrated: 'bg-bg-hover text-text-muted',
+  advisory: 'bg-primary/10 text-primary',
+  pass: 'bg-success/10 text-success',
+};
+
+/** P2-3：指标方向 → 中文。 */
+const DIRECTION_LABEL: Record<string, string> = {
+  increase: '上升',
+  decrease: '下降',
+  no_change: '不变',
 };
 
 export const IdeationStage = memo(function IdeationStage() {
@@ -51,6 +76,9 @@ export const IdeationStage = memo(function IdeationStage() {
   }, [activeProjectId, brief]);
 
   const handleStart = (direction: string) => start(direction, activeProjectId ?? undefined);
+
+  // P2-3：选题质量门禁存在阻塞问题时禁用阶段推进。
+  const gateBlockedReason = gateDisabledReason(brief);
 
   const actions = (
     <>
@@ -87,7 +115,7 @@ export const IdeationStage = memo(function IdeationStage() {
           onFinalize={finalize}
         />
       )}
-      <StageGateBar confirmLabel="确认构思，进入文献阶段" />
+      <StageGateBar disabledReason={gateBlockedReason} confirmLabel="确认构思，进入文献阶段" />
     </StageShell>
   );
 });
@@ -281,6 +309,8 @@ function BriefReadyView({ brief, onReset }: { brief: RQBrief; onReset: () => voi
           </ul>
         </div>
       )}
+
+      <QualityGateCard brief={brief} />
     </div>
   );
 }
@@ -304,4 +334,144 @@ function Section({ label, content, items }: { label: string; content?: string; i
       )}
     </div>
   );
+}
+
+/**
+ * P2-3：选题质量门禁卡片。
+ *
+ * 展示后端读时重算的门禁报告（可证伪性结构 / naive baseline / 三轴评分）。
+ * 阻塞级问题标红——这类问题会同时禁用阶段推进按钮。
+ */
+function QualityGateCard({ brief }: { brief: RQBrief }) {
+  const report = brief.quality_report;
+  if (!report) return null;
+
+  const predictions = brief.falsification_predictions ?? [];
+  const baseline = brief.naive_baseline ?? null;
+  const quality = brief.idea_quality ?? null;
+  const blockingIssues = report.issues.filter((issue) => issue.blocking);
+  const advisoryIssues = report.issues.filter((issue) => !issue.blocking);
+
+  return (
+    <div className="mt-4 rounded border border-border bg-bg p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <h4 className="text-xs font-medium text-text-muted">选题质量门禁</h4>
+        <span
+          className={`rounded px-2 py-0.5 text-xs ${
+            VERDICT_TONE[report.verdict] ?? VERDICT_TONE.unrated
+          }`}
+        >
+          {VERDICT_LABEL[report.verdict] ?? report.verdict}
+        </span>
+      </div>
+
+      {blockingIssues.length > 0 ? (
+        <IssueList title="阻塞问题" issues={blockingIssues} tone="error" />
+      ) : null}
+      {advisoryIssues.length > 0 ? (
+        <IssueList title="改进建议" issues={advisoryIssues} tone="muted" />
+      ) : null}
+
+      {predictions.length > 0 ? (
+        <div className="mt-2">
+          <h5 className="mb-1 text-xs font-medium text-text-muted">可证伪性预测</h5>
+          <ul className="space-y-1">
+            {predictions.map((prediction, index) => (
+              <li key={index} className="text-xs text-text">
+                <span className="font-medium">{prediction.metric || '未指定指标'}</span>
+                <span className="text-text-muted">
+                  （预期{directionLabel(prediction.expected_direction)}
+                  {prediction.executed
+                    ? `，实测${directionLabel(prediction.observed_direction)}`
+                    : '，未执行'}
+                  ）
+                </span>
+                <p className="text-text-muted">
+                  最小实验：{prediction.minimal_experiment || '（缺）'}
+                </p>
+                <p className="text-text-muted">
+                  承重变量：{prediction.load_bearing_variable || '（缺）'}
+                </p>
+                <p className="text-text-muted">负控：{prediction.negative_control || '（缺）'}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {baseline ? (
+        <div className="mt-2">
+          <h5 className="mb-1 text-xs font-medium text-text-muted">Naive Baseline</h5>
+          <p className="text-xs text-text">最朴素版本：{baseline.naive_approach || '（缺）'}</p>
+          <p className="text-xs text-text-muted">
+            为什么已经不行：{baseline.why_insufficient || '（缺）'}
+          </p>
+        </div>
+      ) : null}
+
+      {quality && quality.axes.length > 0 ? (
+        <div className="mt-2">
+          <h5 className="mb-1 text-xs font-medium text-text-muted">选题质量评分</h5>
+          <ul className="space-y-0.5">
+            {quality.axes.map((axis) => (
+              <li key={axis.axis} className="text-xs text-text">
+                轴 {axis.axis}：{axis.score} 分
+                {axis.evidence.length > 0 ? (
+                  <span className="text-text-muted">（证据：{axis.evidence.join('；')}）</span>
+                ) : null}
+                {axis.rationale ? (
+                  <span className="text-text-muted">— {axis.rationale}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {quality.pairwise_wins + quality.pairwise_losses > 0 ? (
+            <p className="text-xs text-text-muted">
+              成对盲评：{quality.pairwise_wins} 胜 / {quality.pairwise_losses} 负
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function IssueList({
+  title,
+  issues,
+  tone,
+}: {
+  title: string;
+  issues: GateIssue[];
+  tone: 'error' | 'muted';
+}) {
+  return (
+    <div className="mb-1">
+      <h5 className="text-xs font-medium text-text-muted">{title}</h5>
+      <ul className="list-inside list-disc space-y-0.5">
+        {issues.map((issue, index) => (
+          <li
+            key={`${issue.code}-${index}`}
+            className={`text-xs ${tone === 'error' ? 'text-error' : 'text-text-muted'}`}
+          >
+            {issue.message}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** P2-3：门禁阻塞 → 阶段推进的禁用原因（只有阻塞级问题才禁用）。 */
+function gateDisabledReason(brief: RQBrief | null): string | null {
+  const report = brief?.quality_report;
+  if (!report?.blocking) return null;
+  const first = report.issues.find((issue) => issue.blocking);
+  return first ? `选题质量门禁未通过：${first.message}` : '选题质量门禁未通过';
+}
+
+/** 指标方向 → 中文（未识别时回落到原值）。 */
+function directionLabel(value: string): string {
+  if (!value) return '未记录';
+  return DIRECTION_LABEL[value] ?? value;
 }

@@ -23,6 +23,70 @@ export interface RQBrief {
   method_hints: string[];
   seed_literature: SeedLiterature[];
   user_intent: string;
+  /** P2-3：可证伪性预测（最小实验 + 指标方向 + 承重变量 + 负控）。 */
+  falsification_predictions?: FalsificationPrediction[];
+  /** P2-3：naive baseline 审计（最朴素版本 + 为什么已经不行）。 */
+  naive_baseline?: NaiveBaseline | null;
+  /** P2-3：选题质量三轴评分（A/B/C + 逐字证据）。 */
+  idea_quality?: IdeaQuality | null;
+  /** P2-3：选题质量门禁报告（后端读时重算的纯函数派生，不落库）。 */
+  quality_report?: QualityReport | null;
+}
+
+/** P2-3：单条可证伪性预测。 */
+export interface FalsificationPrediction {
+  minimal_experiment: string;
+  metric: string;
+  expected_direction: string;
+  load_bearing_variable: string;
+  negative_control: string;
+  executed: boolean;
+  observed_direction: string;
+  observed_note: string;
+}
+
+/** P2-3：naive baseline。 */
+export interface NaiveBaseline {
+  naive_approach: string;
+  why_insufficient: string;
+}
+
+/** P2-3：单条评分轴。 */
+export interface IdeaQualityAxis {
+  axis: string;
+  score: number;
+  evidence: string[];
+  rationale: string;
+}
+
+/** P2-3：三轴评分汇总（含成对盲评战绩）。 */
+export interface IdeaQuality {
+  axes: IdeaQualityAxis[];
+  pairwise_wins: number;
+  pairwise_losses: number;
+}
+
+/** P2-3：门禁判定条目。`blocking=true` 表示阻塞阶段推进。 */
+export interface GateIssue {
+  code: string;
+  message: string;
+  blocking: boolean;
+  subject: string;
+}
+
+/** P2-3：单轴得分（供报告展示）。 */
+export interface AxisScore {
+  axis: string;
+  score: number;
+}
+
+/** P2-3：选题质量门禁总报告。 */
+export interface QualityReport {
+  /** blocked / borderline / unrated / advisory / pass */
+  verdict: string;
+  blocking: boolean;
+  issues: GateIssue[];
+  scores: AxisScore[];
 }
 
 export interface IdeationTurn {
