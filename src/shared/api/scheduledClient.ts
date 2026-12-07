@@ -138,7 +138,8 @@ export const scheduledClient = {
     limit?: number;
     task_kind?: string;
     state?: string;
-  }): Promise<{ runs: ScheduledRunRecord[]; count: number }> {    return invoke<{ runs: ScheduledRunRecord[]; count: number }>('scheduled_runs', params ?? {});
+  }): Promise<{ runs: ScheduledRunRecord[]; count: number }> {
+    return invoke<{ runs: ScheduledRunRecord[]; count: number }>('scheduled_runs', params ?? {});
   },
 
   /** Phase 1：定时任务槽位（occurrence）账本。 */

@@ -116,10 +116,7 @@ export function ScheduledDiagnostics() {
       },
       {
         label: t('scheduled.diagnostics.incidents'),
-        value: String(
-          (doctor.incidents ?? []).filter((item) => item.state !== 'resolved')
-            .length,
-        ),
+        value: String((doctor.incidents ?? []).filter((item) => item.state !== 'resolved').length),
       },
     );
   }
@@ -247,12 +244,7 @@ export function ScheduledDiagnostics() {
 
               <DiagnosticsTable
                 title={t('scheduled.diagnostics.incidents')}
-                headers={[
-                  t('scheduled.diagnostics.status'),
-                  'count',
-                  'last_seen_at',
-                  'signature',
-                ]}
+                headers={[t('scheduled.diagnostics.status'), 'count', 'last_seen_at', 'signature']}
                 rows={incidents.map((incident) => [
                   incident.state,
                   String(incident.count),

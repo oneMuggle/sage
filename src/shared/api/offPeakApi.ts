@@ -30,10 +30,7 @@ export interface OffPeakTask {
 
 export const offPeakApi = {
   async listAll(params?: { status?: string; limit?: number }): Promise<OffPeakTask[]> {
-    const resp = await invoke<{ tasks?: OffPeakTask[] }>(
-      'off_peak_list_all',
-      params ?? {},
-    );
+    const resp = await invoke<{ tasks?: OffPeakTask[] }>('off_peak_list_all', params ?? {});
     return Array.isArray(resp?.tasks) ? resp.tasks : [];
   },
 
