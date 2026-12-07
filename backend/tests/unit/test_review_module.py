@@ -66,25 +66,56 @@ class TestPlanVerification:
         )
 
         assert verification["status"] == "PASS"
+        assert verification["reason"] == "passed"
+        assert verification["failed_count"] == 0
         assert verification["evidence"] == ["A", "B", "C"]
         assert verification["at"] > 0
 
-    def test_fail_with_assertions_maps_to_partial(self):
+    def test_fail_with_assertions_maps_to_fail(self):
+        """2026-12-06 语义修正：「有证据但未过」就是 FAIL，不是 PARTIAL。"""
         verification = build_plan_verification(
             {
                 "verdict": "fail",
-                "assertion_count": 1,
-                "assertions": [{"statement": "X"}],
+                "assertion_count": 2,
+                "assertions": [
+                    {"type": "negative_evidence", "statement": "X", "confidence": 0.9},
+                    {"type": "fact", "statement": "Y", "confidence": 0.8},
+                ],
             }
         )
 
-        assert verification["status"] == "PARTIAL"
-        assert verification["evidence"] == ["X"]
+        assert verification["status"] == "FAIL"
+        assert verification["reason"] == "assertions_failed"
+        # 失败数只数高置信 NEGATIVE_EVIDENCE，不是断言总数。
+        assert verification["failed_count"] == 1
+        # 失败证据优先，FACT 补位。
+        assert verification["evidence"] == ["X", "Y"]
 
-    def test_fail_without_assertions_maps_to_fail(self):
+    def test_fail_evidence_prioritizes_negative_even_when_not_first(self):
+        verification = build_plan_verification(
+            {
+                "verdict": "fail",
+                "assertion_count": 4,
+                "assertions": [
+                    {"type": "fact", "statement": "A", "confidence": 0.9},
+                    {"type": "negative_evidence", "statement": "B", "confidence": 0.8},
+                    {"type": "fact", "statement": "C", "confidence": 0.7},
+                    {"type": "fact", "statement": "D", "confidence": 0.6},
+                ],
+            }
+        )
+
+        assert verification["status"] == "FAIL"
+        assert verification["failed_count"] == 1
+        assert verification["evidence"] == ["B", "A", "C"]
+
+    def test_fail_without_assertions_maps_to_partial(self):
+        """无断言的 fail 意味着「无法验证」→ PARTIAL（UnknownNotChecked）。"""
         verification = build_plan_verification(
             {"verdict": "fail", "assertion_count": 0, "assertions": []}
         )
 
-        assert verification["status"] == "FAIL"
+        assert verification["status"] == "PARTIAL"
+        assert verification["reason"] == "no_assertions"
+        assert verification["failed_count"] == 0
         assert verification["evidence"] == []
