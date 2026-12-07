@@ -19,6 +19,21 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.93-win7] - 2026-12-07
+
+### Added
+- feat(orchestration): 负证据二态 + lane 域事件接线（批次 4） (#3592)
+- feat(research): P2-3 可证伪性与选题质量门禁（win7 同步） (#3586)
+- feat(context): 压缩阈值按模型窗口派生，修复「不到20%就压缩」（win7 同步） (#3583) (#3587)
+- feat(task-system): win7 同步 — 批次 2A+2B（定时告知/闲时公平 + 后台通知去重/GOAL 熔断/计划版本 v37） (#3585)
+- feat(research-pipeline): P2-2 评测基准 — 质量门禁带标签样例集 + 确定性评分（win7 同步） (#3580)
+- feat(context): P1-13 记忆分层预算（profile/working/summary/episodic/semantic） (#3578) (#3581)
+- feat(orchestration): 规划验证语义修正 + TodoWrite 验证提醒（win7 同步） (#3576)
+- feat(task-system): 任务系统可靠性批次 1（win7 同步） (#3574)
+- feat(context): P1-12 read_file 重复读取去重（压缩代失效） (#3572) (#3573)
+- feat(ideation): P2-1 选题真实文献 — 种子文献对照真实文献池核验（win7 同步） (#3571)
+- feat(chat): 工具卡展示重构 — 证据摘要 + 结构化失败态 + 等待审批（win7 同步） (#3570)
+
 ## [v0.4.9-alpha.92-win7] - 2026-12-06
 
 ### Added
@@ -2514,4 +2529,5 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 [v0.1.2]: https://github.com/oneMuggle/sage/compare/v0.1.1...v0.1.2
 [v0.1.1]: https://github.com/oneMuggle/sage/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/oneMuggle/sage/releases/tag/v0.1.0
+
 
