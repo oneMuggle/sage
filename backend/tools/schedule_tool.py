@@ -37,6 +37,10 @@ from backend.domain.scheduler import (
     SchedulerServicePort,
 )
 from backend.domain.tool_policy import ToolPolicy
+from backend.services.schedule_parser import (
+    ScheduleParseError,
+    parse_schedule_text,
+)
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
 from backend.tools.context import current_tool_context
 
@@ -163,10 +167,21 @@ class ScheduleTaskTool(BaseTool):
                             "写清楚「到点要做什么」，例如「检查部署状态，若有变化请汇总报告」。"
                         ),
                     },
+                    "schedule_text": {
+                        "type": "string",
+                        "description": (
+                            "自然语言 / 简化调度文本（优先于 schedule_kind/cron/at）。"
+                            "支持：'每天 9:00'、'工作日 9点'、'每周一 9:00'、"
+                            "'daily at 9am'、'weekdays at 9am'、"
+                            "'every monday at 9am'、'每30分钟'、'every 2 hours'、"
+                            "'in 30m'、'30分钟后'、ISO 时间或 5 段 cron。"
+                            "相对时间由服务端时钟锚定。"
+                        ),
+                    },
                     "schedule_kind": {
                         "type": "string",
                         "enum": ["once", "recurring"],
-                        "description": "'once'=一次性；'recurring'=按 cron 周期重复。",
+                        "description": "'once'=一次性；'recurring'=按 cron 周期重复。未提供 schedule_text 时必填。",
                     },
                     "cron": {
                         "type": "string",
@@ -201,7 +216,7 @@ class ScheduleTaskTool(BaseTool):
                         ),
                     },
                 },
-                "required": ["name", "prompt", "schedule_kind"],
+                "required": ["name", "prompt"],
             },
         )
 
@@ -214,6 +229,7 @@ class ScheduleTaskTool(BaseTool):
         at: Any = None,
         session_id: Optional[str] = None,
         mode: str = "execute",
+        schedule_text: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         # O5：闲时执行轮内禁止递归创建定时任务（无人值守隔离）。
@@ -230,13 +246,26 @@ class ScheduleTaskTool(BaseTool):
             return ToolResult(success=False, error="name 过长（上限 80 字符）。")
         if len(prompt) > 4000:
             return ToolResult(success=False, error="prompt 过长（上限 4000 字符）。")
-        if schedule_kind not in ("once", "recurring"):
-            return ToolResult(
-                success=False, error="schedule_kind 必须是 'once' 或 'recurring'。"
-            )
         if mode not in ("execute", "deliver"):
             return ToolResult(
                 success=False, error="mode 必须是 'execute' 或 'deliver'。"
+            )
+
+        schedule: Dict[str, Any]
+        if schedule_text and str(schedule_text).strip():
+            try:
+                schedule = parse_schedule_text(str(schedule_text))
+            except ScheduleParseError as exc:
+                return ToolResult(success=False, error=str(exc))
+            schedule_kind = schedule["kind"]
+            cron = schedule.get("cron")
+            at = schedule.get("at")
+        if schedule_kind not in ("once", "recurring"):
+            return ToolResult(
+                success=False,
+                error=(
+                    "必须提供 schedule_text，或 schedule_kind='once'/'recurring'。"
+                ),
             )
 
         resolved_session, session_error = _resolve_session_id(session_id)

@@ -93,6 +93,10 @@ class JobRegistry:
         self._output_offsets: Dict[str, int] = {}
         self._output_lossy: Dict[str, bool] = {}
         self._last_persist: Dict[str, float] = {}
+        # J6：完成通知去重（作业终态或 output 读取只送达一次）。
+        self._notified: Set[str] = set()
+        # J7：Stop 级联后的投递抑制窗口（owner → monotonic 截止时间）。
+        self._suppressed_owners: Dict[str, float] = {}
 
     @staticmethod
     def _default_repository() -> Optional[Any]:
@@ -206,6 +210,42 @@ class JobRegistry:
     def attach_task(self, job_id: str, task: asyncio.Task[Any]) -> None:
         """把 asyncio 任务绑定到 job，使其可被 registry 取消。"""
         self._tasks[job_id] = task
+
+    # ─── J6/J7：完成通知去重与 Stop 抑制窗口 ─────────────────────────
+
+    def suppress_owner(self, session_id: str, seconds: float = 15.0) -> None:
+        """在窗口内抑制该 owner 的完成通知（用户 Stop/删除会话时）。"""
+        self._suppressed_owners[session_id] = time.monotonic() + float(seconds)
+
+    def is_owner_suppressed(self, session_id: str) -> bool:
+        until = self._suppressed_owners.get(session_id)
+        if until is None:
+            return False
+        if until > time.monotonic():
+            return True
+        self._suppressed_owners.pop(session_id, None)
+        return False
+
+    def claim_notification(self, job_id: str) -> bool:
+        """J6：完成通知与读取的原子去重——同一作业只允许送达一次。
+
+        返回 False 表示已通知过或 owner 处于 Stop 抑制窗口；此时调用方
+        应跳过通知（但 output 仍可读取）。
+        """
+        if job_id in self._notified:
+            return False
+        record = self._jobs.get(job_id)
+        if record is not None:
+            owner = record["spec"].owner_session_id
+            if owner and self.is_owner_suppressed(owner):
+                return False
+        self._notified.add(job_id)
+        if self._repo is not None:
+            try:
+                self._repo.mark_notified(job_id)
+            except Exception:  # noqa: BLE001 — 持久化失败不阻断通知
+                logger.debug("job notified persist failed id=%s", job_id)
+        return True
 
     # ─── 输出环与进度信号 ────────────────────────────────────────────
 
@@ -396,6 +436,8 @@ class JobRegistry:
         返回被中止的作业数。
         """
         job_ids = list(self._by_owner.get(session_id, ()))
+        # J7：Stop/删除会话后的 15s 内不再弹出被停作业的完成通知。
+        self.suppress_owner(session_id, seconds=15.0)
         killed = 0
         for job_id in job_ids:
             if self.cancel(job_id, cause="teardown"):
@@ -437,6 +479,7 @@ class JobRegistry:
             self._output_offsets.pop(job_id, None)
             self._output_lossy.pop(job_id, None)
             self._last_persist.pop(job_id, None)
+            self._notified.discard(job_id)
             if self._repo is not None:
                 try:
                     self._repo.delete(job_id)

@@ -40,6 +40,17 @@ CLAIM_OWNER = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 #: 限制窗口避免全表扫描，同时给轮转足够的选择空间。
 FAIRNESS_WINDOW_FACTOR = 50
 
+#: O7：优先级只提供有界 head start——每高 1 点相当于早创建 15 秒，
+#: 低优先级任务等待足够久后仍能竞争，避免严格 priority 饿死。
+PRIORITY_HEAD_START_SECONDS = 15.0
+
+
+def _effective_queue_key(task: OffPeakTask) -> float:
+    """有界抢占排序键：创建时间减去 priority × head start。"""
+    return task.created_at.timestamp() - (
+        float(task.priority) * PRIORITY_HEAD_START_SECONDS
+    )
+
 
 def _round_robin_by_session(tasks: List[OffPeakTask], limit: int) -> List[OffPeakTask]:
     """按会话轮转选取任务（会话内保持 created_at 顺序）。
@@ -375,13 +386,15 @@ class OffPeakRepository:
                 WHERE status = 'queued'
                   AND idle_level_required IN ({placeholders})
                   AND (next_retry_at IS NULL OR next_retry_at <= ?)
-                ORDER BY priority DESC, created_at ASC
+                ORDER BY created_at ASC
                 LIMIT ?
                 """,
                 (*eligible_levels, now_iso, max(int(limit) * FAIRNESS_WINDOW_FACTOR, int(limit))),
             ).fetchall()
 
             candidates = [self._decode(row) for row in rows]
+            # O7：有界 head start 排序（低优先级等待够久仍可被选中）。
+            candidates.sort(key=_effective_queue_key)
             selected = _round_robin_by_session(candidates, int(limit))
 
             for task in selected:
@@ -497,6 +510,25 @@ class OffPeakRepository:
             WHERE task_id = ? AND status = 'queued'
             """,
             (utc_now().isoformat(), task_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def cancel_running_owned(self, task_id: str) -> bool:
+        """取消本进程持有的 RUNNING 任务（O8）。
+
+        仅当 ``claim_owner`` 为本进程时生效，避免把其它实例正在跑的任务
+        标记为取消而后台仍继续产生副作用。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE off_peak_tasks
+            SET status = 'cancelled', completed_at = ?,
+                claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
+            WHERE task_id = ? AND status = 'running' AND claim_owner = ?
+            """,
+            (utc_now().isoformat(), task_id, CLAIM_OWNER),
         )
         conn.commit()
         return cursor.rowcount > 0

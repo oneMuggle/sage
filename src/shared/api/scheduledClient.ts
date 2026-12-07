@@ -56,6 +56,17 @@ export interface ScheduledNextFire {
   in_next_5m: boolean;
 }
 
+export interface ScheduledIncident {
+  task_id: string;
+  signature: string;
+  count: number;
+  state: 'detected' | 'alerted' | 'resolved';
+  first_seen_at: string;
+  last_seen_at: string;
+  last_alert_at?: string | null;
+  resolved_at?: string | null;
+}
+
 export interface ScheduledDoctorSnapshot {
   scheduler_started: boolean;
   scheduler_error?: string;
@@ -71,6 +82,7 @@ export interface ScheduledDoctorSnapshot {
   currently_running: string[];
   recent_occurrences: ScheduledOccurrence[];
   occurrence_status_counts: Record<string, number>;
+  incidents?: ScheduledIncident[];
   outbox_pending?: number;
   ledger_recent_runs?: ScheduledRunRecord[];
   [key: string]: unknown;

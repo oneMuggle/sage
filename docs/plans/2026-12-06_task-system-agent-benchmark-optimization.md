@@ -177,11 +177,22 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 
 ### 批次 2：公平与告知（P1）
 
-- [ ] **2A 定时**：S6 剩余 UI 项（missed/expired/退避展示）、S7（事故签名去重 + 告警冷却）、S8（自然语言 schedule 解析）
-- [ ] **2B 闲时**：O7（有界抢占/aging）、O8（RUNNING 取消）、O9（等待原因/位次/推迟告知）、O10（容量组 + 预留）
-- [ ] **2C 后台**：J6（notified 去重）、J7（Stop 级联 + 抑制窗口）、J8（off-peak/evolution 接入作业视图）、J9（per-owner lane）
-- [ ] **2D 目标**：G6（双 no-progress 计数器）、G7（verifier 生命周期 + 缺口熔断）、G8（确定性 quality gates）、G9（WAIT barrier）、G10（目标计划版本化）
-- [ ] **2E 跨域**：X2（通知预算/历史/quiet hours 下沉）、X3（诊断面板补齐）、任务中心动作矩阵补齐（off-peak/job 可点击/可取消）
+- [x] **2A 定时 + 闲时（已合并 #3579）**：S6（missed/expired 与 pending 槽位展示）、S7（事故签名去重 + 告警冷却）、S8（自然语言 schedule 解析）、O7（优先级有界 head start）、O8（RUNNING 协作取消）、O9（等待原因/位次/下次可运行时间）、X2 部分（outbox 按 kind 均分投递预算）
+  - 文件：`backend/services/schedule_parser.py`、`backend/services/scheduler_incidents.py`、`backend/services/off_peak_service.py`、`backend/services/notification_outbox.py`、`backend/api/off_peak_router.py`、`backend/api/scheduled_router.py`、`src/features/scheduled/ScheduledDiagnostics.tsx`、`src/features/task-center/*`、`src/pages/ScheduledTasks.tsx`
+- [ ] **2B 闲时**：O10（容量组 + 预留）
+- [x] **2C 后台（已合并 #3582）**：J6（完成通知 `notified` claim 去重）、J7（Stop 级联 + 15s 抑制窗口）、J8（off-peak 执行登记为 Job）
+  - 文件：`backend/services/job_registry.py`、`backend/data/background_job_repository.py`、`backend/tools/agent_background.py`、`backend/services/off_peak_service.py`、`backend/api/hex_routes.py`、`backend/api/legacy_session_routes.py`
+- [x] **2D 目标（已合并 #3582）**：G6（双 no-progress 计数器：重复回复 / 无工具动作，阈值独立不相加）、G7（verifier 生命周期 `verifier_source ∈ {llm,heuristic,failed}` + 缺口指纹熔断）、G10（目标计划版本 `goal_plan_revisions` + 详情页「计划演进」卡片）
+  - 文件：`backend/services/goal_service.py`、`backend/services/goal_verifier.py`、`backend/data/goal_repository.py`、`backend/data/migrations/v37_goal_verifier_plan_revisions.py`、`backend/api/autonomous_goals_router.py`、`backend/domain/autonomous_goals.py`、`src/entities/autonomous-goals/*`、`src/features/autonomous-goals/GoalDetailPage.tsx`
+- [ ] **2D 剩余**：G8（确定性 quality gates）、G9（WAIT barrier）
+- [ ] **2E 跨域**：J9（per-owner lane）、X2 剩余（outbox 历史/quiet hours 下沉）、X3（诊断面板补齐）、任务中心动作矩阵补齐（off-peak/job 可点击/可取消）
+
+**批次 2B 实施记录（2026-12-07）**
+
+- 迁移：`v37_goal_verifier_plan_revisions`（`goal_execution_rounds` 增 `verifier_source` / `verifier_confidence` / `verifier_verdict` / `next_action` / `gap_fingerprint` 5 列；新表 `goal_plan_revisions(goal_id, revision, plan_json, reason, created_at)`，主键 `(goal_id, revision)`）。
+- 后台作业：`JobRegistry.claim_notification` 保证完成通知与输出读取只送达一次；`suppress_owner` 15s 抑制窗口 + Stop 级联深停 off-peak/子代理（`cancel_session_tasks`）；off-peak 执行登记为 Job（`_register_off_peak_job`/`_settle_off_peak_job`）。
+- 目标任务：双 no-progress 计数器（`reply_fingerprint_streak` / `tool_activity_streak`，阈值独立不相加）；verifier 生命周期 `verifier_source ∈ {llm,heuristic,failed}`，同一失败检查点集合指纹连续 3 轮 → `VERIFIER_IMPOSSIBLE`，verifier 连续 3 次 failed → fail-closed；每轮计划落 `goal_plan_revisions`，`GET /api/v1/goals/{goal_id}/plan/revisions` 只读回看，详情页「计划演进」卡片懒加载。
+- 已知未覆盖（转入后续批次）：O10、J9、G8、G9、X2 剩余、X3。
 
 ### 批次 3：深度能力（P2）
 
@@ -227,6 +238,6 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 - [ ] 批次 1C：后台任务可靠性（J1–J5）
 - [ ] 批次 1D：目标任务一致性（G1–G5）
 - [ ] 批次 1E：跨域状态与轮询（X1、X4）
-- [ ] 批次 2：公平与告知（S6–S8 / O7–O10 / J6–J9 / G6–G10 / X2–X3）
+- [ ] 批次 2：公平与告知（S6–S8 ✓ / O7–O9 ✓ / J6–J8 ✓ / G6–G7、G10 ✓ ｜ 剩余 O10、J9、G8、G9、X2 剩余、X3）
 - [ ] 批次 3：深度能力（S9–S10 / O11–O12 / J10–J11 / G11–G15）
 - [ ] 每批双分支同步（main + release/win7）并补齐测试与文档

@@ -34,7 +34,7 @@ export function ScheduledDiagnostics() {
     try {
       const [snapshot, runResult, occurrenceResult, leaderSnapshot] = await Promise.all([
         scheduledClient.doctor(),
-        scheduledClient.runs({ limit: 20 }),
+        scheduledClient.runs({ limit: 20, task_kind: 'scheduled' }),
         scheduledClient.occurrences({ limit: 20 }),
         scheduledClient.leader(),
       ]);
@@ -102,6 +102,22 @@ export function ScheduledDiagnostics() {
             }`
           : 'none',
       },
+      {
+        label: t('scheduled.diagnostics.claim_failures'),
+        value: String((doctor.claim_failures ?? []).length),
+      },
+      {
+        label: t('scheduled.diagnostics.outbox_pending'),
+        value: String(doctor.outbox_pending ?? 0),
+      },
+      {
+        label: t('scheduled.diagnostics.ledger_orphans'),
+        value: String(doctor.ledger_orphan_running_count ?? 0),
+      },
+      {
+        label: t('scheduled.diagnostics.incidents'),
+        value: String((doctor.incidents ?? []).filter((item) => item.state !== 'resolved').length),
+      },
     );
   }
 
@@ -110,6 +126,9 @@ export function ScheduledDiagnostics() {
   );
   const misfires = (doctor?.misfire_log ?? []).slice(0, 5);
   const nextFires = (doctor?.next_fires ?? []).slice(0, 5);
+  const incidents = (doctor?.incidents ?? [])
+    .filter((item) => item.state !== 'resolved')
+    .slice(0, 5);
 
   return (
     <section
@@ -224,11 +243,25 @@ export function ScheduledDiagnostics() {
               </div>
 
               <DiagnosticsTable
+                title={t('scheduled.diagnostics.incidents')}
+                headers={[t('scheduled.diagnostics.status'), 'count', 'last_seen_at', 'signature']}
+                rows={incidents.map((incident) => [
+                  incident.state,
+                  String(incident.count),
+                  formatTime(incident.last_seen_at, locale),
+                  incident.signature,
+                ])}
+                empty={t('scheduled.diagnostics.empty')}
+              />
+
+              <DiagnosticsTable
                 title={t('scheduled.diagnostics.occurrences')}
                 headers={[
                   t('scheduled.diagnostics.status'),
                   t('scheduled.diagnostics.attempt'),
                   t('scheduled.diagnostics.scheduled_at'),
+                  t('scheduled.diagnostics.finished_at'),
+                  t('scheduled.diagnostics.error_detail'),
                 ]}
                 rows={occurrences
                   .slice(0, 10)
@@ -236,19 +269,29 @@ export function ScheduledDiagnostics() {
                     occurrence.status,
                     String(occurrence.attempt),
                     formatTime(occurrence.scheduled_at, locale),
+                    formatTime(occurrence.finished_at, locale),
+                    occurrence.error ?? '',
                   ])}
                 empty={t('scheduled.diagnostics.empty')}
               />
 
               <DiagnosticsTable
                 title={t('scheduled.diagnostics.runs')}
-                headers={['kind', t('scheduled.diagnostics.status'), 'started_at']}
+                headers={[
+                  'kind',
+                  t('scheduled.diagnostics.status'),
+                  'started_at',
+                  t('scheduled.diagnostics.duration'),
+                  t('scheduled.diagnostics.error_detail'),
+                ]}
                 rows={runs
                   .slice(0, 10)
                   .map((run) => [
                     `${run.task_kind}/${run.task_name}`,
                     run.state,
                     formatTime(run.started_at, locale),
+                    run.seconds_used != null ? `${run.seconds_used}s` : '',
+                    run.error ?? '',
                   ])}
                 empty={t('scheduled.diagnostics.empty')}
               />

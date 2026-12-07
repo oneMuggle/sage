@@ -7,11 +7,12 @@ GoalService: 目标生命周期管理、多轮执行、完成度审查、智能�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import socket
 import uuid
 from contextlib import suppress
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.data.goal_repository import GoalRepository
 from backend.domain.autonomous_goals import (
@@ -62,6 +63,12 @@ NO_PROGRESS_BLOCK_THRESHOLD = 3
 
 #: Phase 2：连续 N 轮同一错误原因 → 自动 BLOCKED（同因熔断）。
 SAME_CAUSE_BLOCK_THRESHOLD = 3
+
+#: G7：verifier 连续 N 轮报告同一缺口 → 自动 BLOCKED（避免无限重审）。
+REPEATED_VERIFIER_GAP_THRESHOLD = 3
+
+#: G7：连续 N 次审计 verifier 调用失败（拿不到 next_action）→ fail-closed 停止。
+AUDIT_VERIFIER_FAILURE_THRESHOLD = 3
 
 #: Phase 2：每 N 轮注入一次终态审计提示（禁止把轮次/心跳当进展）。
 AUDIT_EVERY_ROUNDS = 5
@@ -499,6 +506,11 @@ class GoalService:
                 previous_percentage = goal.completion_percentage
                 checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
                 goal.completion_percentage = checkpoint_report.progress_percentage
+                # G7：失败检查点集合的确定性缺口指纹 —— 缺口熔断的唯一来源，
+                # 不依赖 LLM verifier 是否被调用。
+                round_result.gap_fingerprint = self._checkpoint_gap_fingerprint(
+                    checkpoint_report
+                )
 
                 # 5. 完成度审查（Phase 3: LLM 审查）
                 is_complete = await self._review_completion(goal, checkpoint_report)
@@ -563,6 +575,22 @@ class GoalService:
                     applied = self._apply_auto_block(
                         goal,
                         GoalReasonCode.NO_PROGRESS,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        continue
+                    claim_held = False
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    break
+
+                # 5.2 G6/G7 熔断：重复回复 / 无工具动作 / 同一缺口 / verifier 失效
+                breaker = self._round_breaker_reason(goal, checkpoint_report)
+                if breaker is not None:
+                    code, detail = breaker
+                    applied = self._apply_auto_block(
+                        goal,
+                        code,
                         detail,
                         expected_revision=revision_before,
                     )
@@ -816,6 +844,7 @@ class GoalService:
             logger.debug(
                 "Goal %s: audit round verifier failed", goal.id, exc_info=True
             )
+            self._mark_verifier_failed(goal)
             return
         self._record_verdict(goal, verdict)
         logger.info(
@@ -907,6 +936,20 @@ class GoalService:
             }
 
             plan = await planner.decompose_request(request_text, context=context)
+            try:
+                self.goal_repo.record_plan_revision(
+                    goal.id,
+                    [
+                        {
+                            "task_id": task.task_id,
+                            "description": task.description,
+                        }
+                        for task in plan.tasks
+                    ],
+                    reason=f"round {round_number}",
+                )
+            except Exception:  # noqa: BLE001 — 计划版本失败不阻断执行
+                logger.debug("record plan revision failed", exc_info=True)
 
             logger.info(
                 f"Goal {goal_id} round {round_number}: "
@@ -1014,6 +1057,15 @@ class GoalService:
                 tokens_used=tokens_used, seconds_used=_seconds,
             )
 
+            # G6 指纹只取"状态 + 输出"并排序：剔除每轮唯一的 task_id，
+            # 否则指纹必然每轮都变，"重复相同输出"永远测不出来。
+            reply_fingerprint = self._reply_fingerprint(execution_results)
+            tool_activity = any(
+                item.get("status") == "succeeded"
+                and str(item.get("output") or "").strip()
+                for item in execution_results
+            )
+
             return ExecutionRound(
                 round_number=round_number,
                 started_at=started_at,
@@ -1026,6 +1078,8 @@ class GoalService:
                 degradation_level=goal.degradation_level,
                 error_message=error_message,
                 llm_review=plan.reasoning[:500] if plan.reasoning else None,
+                reply_fingerprint=reply_fingerprint,
+                tool_activity=tool_activity,
             )
 
         except asyncio.CancelledError:
@@ -1058,6 +1112,7 @@ class GoalService:
                 tokens_used=tokens_used,
                 degradation_level=goal.degradation_level,
                 error_message=str(e),
+                tool_activity=False,
             )
 
     async def run_single_round(self, goal_id: str) -> str:  # noqa: PLR0911
@@ -1154,6 +1209,10 @@ class GoalService:
             previous_percentage = goal.completion_percentage
             checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
             goal.completion_percentage = checkpoint_report.progress_percentage
+            # G7：失败检查点集合的确定性缺口指纹（与长轮同一口径）。
+            round_result.gap_fingerprint = self._checkpoint_gap_fingerprint(
+                checkpoint_report
+            )
 
             if await self._review_completion(goal, checkpoint_report):
                 self._finish_round(round_id, round_result)
@@ -1186,6 +1245,20 @@ class GoalService:
                 applied = self._apply_auto_block(
                     goal,
                     GoalReasonCode.SAME_ERROR,
+                    detail,
+                    expected_revision=revision_before,
+                )
+                logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                return "blocked" if applied else "continued"
+
+            # G6/G7 熔断：重复回复 / 无工具动作 / 同一缺口 / verifier 失效。
+            # 与长轮 _execute_loop 共用同一判据，避免两条路径口径漂移。
+            breaker = self._round_breaker_reason(goal, checkpoint_report)
+            if breaker is not None:
+                code, detail = breaker
+                applied = self._apply_auto_block(
+                    goal,
+                    code,
                     detail,
                     expected_revision=revision_before,
                 )
@@ -1259,16 +1332,197 @@ class GoalService:
         return True
 
     def _record_verdict(self, goal: Goal, verdict: VerifierVerdict) -> None:
-        """把 verifier 的审计理由写进本轮记录，便于事后追责。"""
+        """把 verifier 的审计理由与生命周期写进本轮记录（G7）。"""
         if not goal.rounds:
             return
         last_round = goal.rounds[-1]
+        last_round.verifier_source = verdict.source
+        last_round.verifier_confidence = verdict.confidence
+        last_round.verifier_verdict = (
+            "complete" if verdict.is_complete else "not_met"
+        )
+        last_round.next_action = self._verifier_next_action(verdict)
+        gap_fingerprint = self._verifier_gap_fingerprint(verdict)
+        if gap_fingerprint and not last_round.gap_fingerprint:
+            # 检查点缺口指纹优先（确定性来源）；verifier 缺口只在"检查点全过
+            # 但 verifier 否决"时补位，不覆盖更确定的检查点指纹。
+            last_round.gap_fingerprint = gap_fingerprint
         detail = verdict.reasoning or "（无理由）"
         if verdict.blocked_checks:
             detail = f"{detail}｜受阻检查点：{', '.join(verdict.blocked_checks)}"
+        if gap_fingerprint:
+            detail = f"{detail}｜[verifier-gap:{gap_fingerprint}]"
         last_round.llm_review = (
             f"[verifier/{verdict.source}] {detail}"
         )
+
+    @staticmethod
+    def _mark_verifier_failed(goal: Goal) -> None:
+        """审计 verifier 调用失败：本轮留下 failed 标记，供 fail-closed 计数。"""
+        if not goal.rounds:
+            return
+        last_round = goal.rounds[-1]
+        last_round.verifier_source = "failed"
+        last_round.verifier_verdict = "failed"
+        last_round.next_action = None
+
+    @staticmethod
+    def _verifier_next_action(verdict: VerifierVerdict) -> Optional[str]:
+        """verifier 给出的下一步动作；调用失败时为空（= 无指引，fail-closed 依据）。"""
+        if verdict.source == "failed":
+            return None
+        if verdict.is_complete:
+            return "确认完成"
+        if verdict.blocked_checks:
+            return "补充证据：" + ", ".join(sorted(verdict.blocked_checks))
+        return "调整计划后重试"
+
+    @staticmethod
+    def _failing_checkpoint_ids(report: CheckpointReport) -> List[str]:
+        """本轮未通过的检查点 id（升序）。"""
+        return sorted(
+            str(result.checkpoint_id)
+            for result in report.results
+            if not result.passed
+        )
+
+    @classmethod
+    def _checkpoint_gap_fingerprint(cls, report: CheckpointReport) -> Optional[str]:
+        """失败检查点集合的确定性指纹（G7 缺口来源，不依赖 LLM）。"""
+        ids = cls._failing_checkpoint_ids(report)
+        if not ids:
+            return None
+        return hashlib.sha1("|".join(ids).encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _verifier_gap_fingerprint(
+        verdict: VerifierVerdict,
+    ) -> Optional[str]:
+        if verdict.is_complete or not verdict.blocked_checks:
+            return None
+        key = "|".join(sorted(verdict.blocked_checks))
+        return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _repeated_verifier_gap_streak(rounds: List[ExecutionRound]) -> int:
+        streak = 0
+        tail: Optional[str] = None
+        for record in reversed(rounds):
+            fingerprint = record.gap_fingerprint
+            if not fingerprint:
+                break
+            if tail is None:
+                tail = fingerprint
+                streak = 1
+            elif fingerprint == tail:
+                streak += 1
+            else:
+                break
+        return streak
+
+    @staticmethod
+    def _verifier_failure_streak(rounds: List[ExecutionRound]) -> int:
+        """尾部连续"审计 verifier 调用失败"的轮数。
+
+        没跑 verifier 的轮次（source 为空）不打断连续性；一旦出现一次
+        非 failed 的判定（llm/heuristic）即中断。
+        """
+        streak = 0
+        for record in reversed(rounds):
+            source = record.verifier_source
+            if not source:
+                continue
+            if source != "failed":
+                break
+            streak += 1
+        return streak
+
+    def _round_breaker_reason(
+        self,
+        goal: Goal,
+        checkpoint_report: CheckpointReport,
+    ) -> Optional[Tuple[str, str]]:
+        """G6/G7 熔断判据（长轮与续跑共用）。
+
+        返回 ``(reason_code, detail)``；无需阻塞时返回 None。判定顺序按
+        "信号强度"排列：先判重复输出/无工具动作，再判同一缺口，最后判
+        verifier 连续失效（fail-closed）。
+        """
+        reply_streak = self._reply_fingerprint_streak(goal.rounds)
+        tool_streak = self._no_tool_streak(goal.rounds)
+        if (
+            reply_streak >= NO_PROGRESS_BLOCK_THRESHOLD
+            or tool_streak >= NO_PROGRESS_BLOCK_THRESHOLD
+        ):
+            if reply_streak >= tool_streak:
+                detail = f"连续 {reply_streak} 轮重复相同输出，已自动阻塞"
+            else:
+                detail = f"连续 {tool_streak} 轮没有任何工具动作，已自动阻塞"
+            return GoalReasonCode.NO_PROGRESS, detail
+
+        gap_streak = self._repeated_verifier_gap_streak(goal.rounds)
+        if gap_streak >= REPEATED_VERIFIER_GAP_THRESHOLD:
+            failed_ids = self._failing_checkpoint_ids(checkpoint_report)
+            scope = ", ".join(failed_ids) if failed_ids else "verifier 判定的受阻检查点"
+            detail = (
+                f"连续 {gap_streak} 轮出现同一缺口（{scope}），"
+                "已自动阻塞（请调整目标或补充证据）"
+            )
+            return GoalReasonCode.VERIFIER_IMPOSSIBLE, detail
+
+        fail_streak = self._verifier_failure_streak(goal.rounds)
+        if fail_streak >= AUDIT_VERIFIER_FAILURE_THRESHOLD:
+            detail = (
+                f"连续 {fail_streak} 次审计 verifier 调用失败且无 next_action，"
+                "已按 fail-closed 停止（请检查模型端点配置）"
+            )
+            return GoalReasonCode.VERIFIER_IMPOSSIBLE, detail
+        return None
+
+    @staticmethod
+    def _reply_fingerprint(
+        execution_results: List[Dict[str, Any]],
+    ) -> Optional[str]:
+        """G6：本轮结果指纹（只看状态 + 输出，剔除每轮唯一的 task_id）。
+
+        task_id 每轮都变，若参与指纹则指纹必然每轮不同，"重复相同输出"
+        这一信号就永远测不出来。空结果返回 None（不参与连续计数）。
+        """
+        if not execution_results:
+            return None
+        source = "|".join(
+            sorted(
+                f"{item.get('status')}:"
+                f"{item.get('output') or item.get('error') or ''}"
+                for item in execution_results
+            )
+        )
+        return hashlib.sha1(source.encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
+    def _reply_fingerprint_streak(rounds: List[ExecutionRound]) -> int:
+        streak = 0
+        tail: Optional[str] = None
+        for record in reversed(rounds):
+            if not record.reply_fingerprint:
+                break
+            if tail is None:
+                tail = record.reply_fingerprint
+                streak = 1
+            elif record.reply_fingerprint == tail:
+                streak += 1
+            else:
+                break
+        return streak
+
+    @staticmethod
+    def _no_tool_streak(rounds: List[ExecutionRound]) -> int:
+        streak = 0
+        for record in reversed(rounds):
+            if record.tool_activity:
+                break
+            streak += 1
+        return streak
 
     async def review_completion_with_llm(
         self,

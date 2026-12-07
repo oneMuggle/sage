@@ -12,6 +12,7 @@ import type {
   GenerateCheckpointsResponse,
   Goal,
   GoalListResponse,
+  GoalPlanRevisionsResponse,
   GoalStatus,
   UpdateGoalInput,
 } from './types';
@@ -150,6 +151,19 @@ export async function getContinuation(goalId: string): Promise<ContinuationStatu
   return backendRequest<ContinuationStatus>({
     method: 'GET',
     path: `${BASE}/${goalId}/continuation`,
+  });
+}
+
+/** 列出目标的计划版本（G10）—— 每轮执行落一条，按版本倒序。 */
+export async function listGoalPlanRevisions(
+  goalId: string,
+  limit = 50,
+): Promise<GoalPlanRevisionsResponse> {
+  const params = new URLSearchParams();
+  params.set('limit', String(limit));
+  return backendRequest<GoalPlanRevisionsResponse>({
+    method: 'GET',
+    path: `${BASE}/${goalId}/plan/revisions?${params.toString()}`,
   });
 }
 

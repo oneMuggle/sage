@@ -148,6 +148,16 @@ export function TaskCenterCard({ entry, actions, compact = false }: TaskCenterCa
               {entry.error}
             </span>
           )}
+          {entry.source === 'off_peak' &&
+            typeof entry.meta.waitReason === 'string' &&
+            entry.meta.waitReason && (
+              <span className="text-ui-2xs text-muted truncate" title={entry.meta.waitReason}>
+                {entry.meta.waitReason}
+                {typeof entry.meta.queuePosition === 'number'
+                  ? ` · #${entry.meta.queuePosition}`
+                  : ''}
+              </span>
+            )}
         </div>
       </button>
 

@@ -404,11 +404,11 @@ describe('unifiedTaskModel / off_peak 与 job 归一（批次 2d）', () => {
     expect(normalizeOffPeakTask(offPeak({ status: 'completed' }))).toBeNull();
   });
 
-  it('running 闲时任务不可取消（仅排队可取消）', () => {
+  it('running 闲时任务可取消（O8 协作取消）', () => {
     const u = normalizeOffPeakTask(offPeak({ status: 'running' }));
     expect(u?.status).toBe('running');
-    expect(u?.cancellable).toBe(false);
-    expect(u?.cancelRef).toBeNull();
+    expect(u?.cancellable).toBe(true);
+    expect(u?.cancelRef).toEqual({ source: 'off_peak', rawId: 'o1' });
   });
 
   it('running 作业可取消；failed 作业带摘要；killed 不展示', () => {
