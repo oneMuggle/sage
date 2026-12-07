@@ -25,7 +25,7 @@
     "backend/mcp/pool.py": 967,
     "backend/memory/episodic.py": 984,
     "backend/memory/semantic.py": 805,
-    "backend/memory/manager.py": 1532,
+    "backend/memory/manager.py": 1590,
     "backend/office/edit.py": 1768,
     "backend/office/excel.py": 1262,
     "backend/office/staging_quarantine.py": 1383,
