@@ -1,6 +1,6 @@
 # 技术专题文档总览
 
-> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-196 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-198；本索引以目录中的实际文件为准。
+> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-196 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-199；本索引以目录中的实际文件为准。
 
 ---
 
@@ -176,6 +176,7 @@
 | 196 | [上下文管理优化 v6 → P2](./196-context-management-v6-p2.md) | Prepared compaction / Tail demotion / usage 锚定 / Spill 接线 / 确定性压缩底座与三级 fail-open / token 切点锚点 / `ContextBudget` 预算收敛 / stale-read 与去重开关 / 记忆预算接线 / 子代理 handoff / prompt cache 破坏归因 / 压缩 telemetry v34 |
 | 197 | [修订 patch 闭环：补丁提议 / 确定性应用 / diff 化 delta](./197-revision-patch-loop.md) | RevisionPatch 模型（作者提出）+ `apply_patch` 唯一命中替换（空白剥离容错，0/多处均拒绝）+ `deterministic_delta`（不依赖 LLM）+ `complete_round` addressed_titles 由已应用补丁推导 + 2 个 REST 端点 + 前端补丁表单/应用写回 store.draft |
 | 198 | [选题真实文献：种子文献对照真实文献池核验](./198-ideation-real-literature.md) | SeedLiterature is_verified/verified_paper_key/verified_url + workspace 文献池收集（runs 直产 + 护照导出，去重容错）+ 确定性标题匹配（归一/包含/Jaccard，≥0.6）+ finalize 自动核验 + 前端已核验徽标与真实链接 |
+| 199 | [科研流水线评测基准：质量门禁带标签样例集](./199-research-benchmark.md) | 17 例五类确定性用例（引用接地/诚信判定/审稿证据绑定/修订补丁/种子核验）+ 评分器只调用既有纯函数（gate accuracy）+ `python -m` CLI（失败 exit 1）+ 探针测试防 fixture 漂移 |
 ---
 
 ## 核心章节（基础架构）
@@ -204,7 +205,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-198                                               |
+| 横切关注点 | 本目录 15-199                                               |
 
 ---
 
