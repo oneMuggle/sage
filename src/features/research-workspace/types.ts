@@ -157,3 +157,47 @@ export interface RevisionSession {
   created_at: string;
   updated_at: string;
 }
+
+/** 护照导出响应（POST /passport/export）。 */
+export interface PassportExportView {
+  hash: string;
+  path: string;
+  stage: string;
+  next_stage: string | null;
+  reset_tag: string;
+  generated_at: string;
+  artifact_count: number;
+}
+
+/** 账本条目（GET /passport/boundaries）。 */
+export interface PassportBoundaryView {
+  seq: number;
+  kind: 'boundary' | 'resume';
+  hash: string | null;
+  consumes_hash: string | null;
+  stage: string | null;
+  next: string | null;
+  generated_at: string | null;
+  awaiting_resume: boolean;
+}
+
+export type ArtifactVerificationStatus = 'verified' | 'stale' | 'unverified';
+
+/** 产物文件核验结论（advisory，不阻塞续接）。 */
+export interface ArtifactVerificationView {
+  status: ArtifactVerificationStatus;
+  artifact_count: number;
+  checked: number;
+  unverified: string[];
+  missing: string[];
+  mismatched: string[];
+}
+
+/** 护照续接响应（POST /passport/resume）。 */
+export interface PassportResumeView {
+  hash: string;
+  restored_stage: string;
+  previous_stage: string | null;
+  ledger_seq: number;
+  verification: ArtifactVerificationView;
+}

@@ -180,6 +180,7 @@
 | 200 | [可证伪性与选题质量门禁](./200-research-falsification-gate.md) | FalsificationPrediction/NaiveBaseline/IdeaQuality 模型 + 纯函数 quality_gate（结构检查/重言式负控/证伪判定/三轴证据接地/borderline 封顶，只有已执行预测的失败才阻塞）+ 报告读时重算不落库 + 前端门禁卡片与阶段推进禁用 + 评测基准第 6 类门禁 |
 | 201 | [负证据二态与 lane 域事件接线](./201-negative-evidence-lane-events.md) | UNKNOWN_NOT_CHECKED 第四断言类型 + AssertionPartition 三分区（真失败/未检查/others，阈值 0.7）+ 计划级三态 FAIL/PARTIAL(not_checked)/PASS（`not_checked_count` + evidence 语境重排）+ 复核回显与前端归一化按 failed>not_checked>verdict 兜底 + LaneEventType 七型 `lane.*` 域事件接线（retrying 特例 + 防幽灵任务短路 + EventTimeline 文案）|
 | 202 | [文献与写作质量纪律](./202-research-writing-quality.md) | 纯函数 check_writing_quality（铺垫开场/空泛词聚合+paradigm shift 豁免/元话语/强断言无引用，仅 requires_citations 章节）+ SectionStateDTO 读时派生不落库不改 schema + 前端可折叠质量提示（advisory 永不禁用按钮）+ 评测基准第 7 类门禁（30 例 7 类全绿）|
+| 203 | [流水线护照：快照导出与断点续接](./203-research-pipeline-passport.md) | 纯函数账本内核（canonical JSON + boundary 哈希链前 12 位 + awaiting_resume 纯账本可推 + 双续接拒绝）+ JSON 护照（5MB 上限/结构校验/账本链复验/快照摘要绑定）+ SQLite 追加式账本（BEGIN IMMEDIATE 事务内检查+消费；空库整体采纳/前缀校验）+ 3 REST 端点（resume 不走 _require_state、force 覆盖守卫、产物核验 advisory）+ 前端 PassportPanel（折叠零请求/审计轨迹/双定位续接）+ IPC 清单 512 条 |
 ---
 
 ## 核心章节（基础架构）
@@ -208,7 +209,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
-| 横切关注点 | 本目录 15-201                                               |
+| 横切关注点 | 本目录 15-203                                               |
 
 ---
 

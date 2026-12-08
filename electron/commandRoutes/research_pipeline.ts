@@ -81,4 +81,30 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       return `${base}?stage=${encodeURIComponent(String(args.stage))}`;
     },
   },
+  research_pipeline_passport_export: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/passport/export`,
+    body: (args) => ({
+      export_dir: args.export_dir,
+    }),
+  },
+  research_pipeline_passport_boundaries: {
+    method: 'GET',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(
+        String(args.project_id),
+      )}/passport/boundaries`,
+  },
+  research_pipeline_passport_resume: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/passport/resume`,
+    body: (args) => ({
+      hash: args.hash,
+      passport_path: args.passport_path,
+      force: args.force,
+      note: args.note,
+    }),
+  },
 };
