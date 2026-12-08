@@ -4,7 +4,7 @@ description: 苏格拉底式研究选题对话，从模糊研究方向收敛到�
 license: MIT
 compatibility: all
 when_to_use: 用户提到研究构思、选题方向、探索课题、RQ Brief，或表达模糊研究兴趣但尚未形成明确研究问题
-allowed-tools: ""
+allowed-tools: research_pipeline
 triggers: [研究构思, 选题, 研究方向, ideation, RQ Brief, 苏格拉底]
 ---
 
@@ -46,6 +46,15 @@ triggers: [研究构思, 选题, 研究方向, ideation, RQ Brief, 苏格拉底]
 - 继续修改 RQ Brief，再进入正式研究流程
 
 `research-project` 从已有明确选题时开始；本技能处理选题之前的模糊探索阶段。
+
+## 与科研工作区联动
+
+用户已在科研工作区（`/research`）建立项目时：
+
+- 收敛出 RQ Brief 后，可提示用户把 Brief 登记到流水线（`research_pipeline` 工具
+  `action="record_artifact"`，stage=`ideation`、kind=`rq_brief`）；
+- 用 `action="status"` 查看当前阶段，避免在已推进的项目上重复走选题；
+- 阶段推进（confirm/advance）必须由用户明确确认，对话本身不代做决策。
 
 ## 触发条件
 

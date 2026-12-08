@@ -28,6 +28,7 @@ from backend.domain.tool_names import (
     OFFICE_TOOLS,
     PARSE_TOOLS,
     PATCH_TOOLS,
+    RESEARCH_PIPELINE_TOOLS,
     RUNTIME_EXEC_TOOLS,
     RUNTIME_PROBE_TOOLS,
     SCHEDULE_TOOLS,
@@ -219,6 +220,10 @@ _PRIMARY_SEED_TOOLS = (
     # WRITE_LOCAL（create/record 落盘 run 目录）；coordinator-only，
     # 子代理白名单不纳入（与 CONFIG_TOOLS / SCHEDULE_TOOLS 同模式）。
     *LITERATURE_TOOLS,
+    # 2026-12-08 feat/research-pipeline-agent-bridge: 科研流水线一等工具 ——
+    # 对话内查询/推进 9 阶段状态机（与科研工作区 REST 同库），WRITE_LOCAL；
+    # coordinator-only，子代理白名单不纳入（与 LITERATURE_TOOLS 同模式）。
+    *RESEARCH_PIPELINE_TOOLS,
     # 2026-12-04 feat/task-system-next-optimization G3：闲时任务入队工具
     # enqueue_off_peak —— 把"等闲下来再做"的任务排进队列，WRITE_LOCAL 风险面。
     # 与 SCHEDULE_TOOLS 同属"持久化未来行为"族，coordinator-only，

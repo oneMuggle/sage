@@ -55,6 +55,10 @@ interface RunsPanelProps {
   onRunStage: () => void;
   onPassport: () => void;
   onCopyInstruction: () => void;
+  /** 一键创建绑定当前项目的会话并携带执行指令跳转到对话页（可选）。 */
+  onRunInChat?: () => void;
+  /** 会话创建中（禁用「在对话中执行」防重复点击）。 */
+  runInChatBusy?: boolean;
 }
 
 export function RunsPanel({
@@ -81,6 +85,8 @@ export function RunsPanel({
   onRunStage,
   onPassport,
   onCopyInstruction,
+  onRunInChat,
+  runInChatBusy,
 }: RunsPanelProps) {
   return (
     <div className="flex-1 overflow-y-auto px-4 py-3">
@@ -172,6 +178,8 @@ export function RunsPanel({
               onRunStage={onRunStage}
               onPassport={onPassport}
               onCopyInstruction={onCopyInstruction}
+              onRunInChat={onRunInChat}
+              runInChatBusy={runInChatBusy}
             />
           )}
         </div>
@@ -231,6 +239,8 @@ interface StepCardProps {
   onRunStage: () => void;
   onPassport: () => void;
   onCopyInstruction: () => void;
+  onRunInChat?: () => void;
+  runInChatBusy?: boolean;
 }
 
 function StepCard({
@@ -245,6 +255,8 @@ function StepCard({
   onRunStage,
   onPassport,
   onCopyInstruction,
+  onRunInChat,
+  runInChatBusy,
 }: StepCardProps) {
   return (
     <div className="rounded border border-border bg-surface p-3">
@@ -295,6 +307,15 @@ function StepCard({
           {step.input_paths.length > 0 && <span>输入：{step.input_paths.join('、')}</span>}
           {step.output_path && <span>输出：{step.output_path}</span>}
           <div className="flex items-center gap-2">
+            {onRunInChat && (
+              <button
+                className="rounded bg-primary px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
+                onClick={onRunInChat}
+                disabled={runInChatBusy}
+              >
+                {runInChatBusy ? '创建中...' : '在对话中执行'}
+              </button>
+            )}
             <button
               className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover"
               onClick={onCopyInstruction}
@@ -304,8 +325,8 @@ function StepCard({
             {copyHint && <span className="text-xs text-success">{copyHint}</span>}
           </div>
           <p>
-            该步骤由智能体执行：在对话中使用 literature_pipeline 工具，按提示词生成产物并
-            record；完成后点击「刷新」查看下一步。
+            该步骤由智能体执行：点击「在对话中执行」会创建绑定当前项目的会话并自动发送指令；
+            也可复制指令到已有对话。
           </p>
         </div>
       )}

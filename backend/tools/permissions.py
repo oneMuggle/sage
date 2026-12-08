@@ -276,6 +276,7 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "bash_output": ToolCapability.EXECUTE,  # 读取后台 shell 输出也算执行面扩展
     "kill_shell": ToolCapability.EXECUTE,   # 终止后台进程：执行面副作用
     "literature_pipeline": ToolCapability.WRITE,
+    "research_pipeline": ToolCapability.WRITE,
     "enqueue_off_peak": ToolCapability.WRITE,
 }
 
