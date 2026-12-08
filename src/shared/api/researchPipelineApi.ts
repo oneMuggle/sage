@@ -6,6 +6,9 @@
 
 import type {
   IntegrityCheckResult,
+  PassportBoundaryView,
+  PassportExportView,
+  PassportResumeView,
   PipelineStateView,
 } from '../../features/research-workspace/types';
 
@@ -146,6 +149,50 @@ export const researchPipelineApi = {
           stage: stage ?? null,
         },
       );
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async exportPassport(
+    projectId: string,
+    options?: { exportDir?: string },
+  ): Promise<PassportExportView> {
+    try {
+      return await invoke<PassportExportView>('research_pipeline_passport_export', {
+        project_id: projectId,
+        export_dir: options?.exportDir ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async listBoundaries(projectId: string): Promise<{ entries: PassportBoundaryView[] }> {
+    try {
+      return await invoke<{ entries: PassportBoundaryView[] }>(
+        'research_pipeline_passport_boundaries',
+        {
+          project_id: projectId,
+        },
+      );
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async resumePassport(
+    projectId: string,
+    options: { hash?: string; passportPath?: string; force?: boolean; note?: string },
+  ): Promise<PassportResumeView> {
+    try {
+      return await invoke<PassportResumeView>('research_pipeline_passport_resume', {
+        project_id: projectId,
+        hash: options.hash ?? null,
+        passport_path: options.passportPath ?? null,
+        force: options.force ?? false,
+        note: options.note ?? null,
+      });
     } catch (error) {
       throw handleApiError(error);
     }

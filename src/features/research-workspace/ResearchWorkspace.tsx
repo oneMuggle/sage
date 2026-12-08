@@ -13,6 +13,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { PipelineStepper } from './PipelineStepper';
 import { SourcePanel } from './SourcePanel';
+import { PassportPanel } from './components/PassportPanel';
 import { PipelineProgress } from './components/PipelineProgress';
 import { useResearchWorkspaceStore } from './researchWorkspaceStore';
 import { StageView } from './stages/StageView';
@@ -75,8 +76,11 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
       {/* 主体：SourcePanel + StageView */}
       <div className="flex flex-1 overflow-hidden">
         {sourcePanelOpen && <SourcePanel />}
-        <main className="flex-1 overflow-y-auto">
-          <StageView stage={activeStage} />
+        <main className="flex flex-1 flex-col overflow-hidden">
+          <PassportPanel />
+          <div className="flex-1 overflow-y-auto">
+            <StageView stage={activeStage} />
+          </div>
         </main>
       </div>
     </div>
