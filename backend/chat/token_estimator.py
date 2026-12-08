@@ -205,12 +205,35 @@ def estimate_tokens(text: str, *, precise: bool = False) -> int:
     return _calibrated_heuristic(text)
 
 
+#: CJK 家族码点区间（P0）。基本区之外的扩展 A/假名/谚文/全角形式/补充
+#: 平面此前落到"非中文"按 1/3.5 计，系统性低估；统一按 0.7 token/字，
+#: 基本区口径保持不变（已有 EMA 校准在该口径上收敛）。
+_CJK_RANGES: Tuple[Tuple[int, int], ...] = (
+    (0x3000, 0x303F),  # CJK 符号与标点
+    (0x3040, 0x30FF),  # 平假名 / 片假名
+    (0x3400, 0x4DBF),  # CJK 扩展 A
+    (0x4E00, 0x9FFF),  # CJK 基本区
+    (0xAC00, 0xD7AF),  # 谚文音节
+    (0xF900, 0xFAFF),  # CJK 兼容表意
+    (0xFF00, 0xFFEF),  # 全角形式
+    (0x20000, 0x2FA1F),  # CJK 扩展 B+
+)
+
+
+def _is_cjk_char(char: str) -> bool:
+    code_point = ord(char)
+    for start, end in _CJK_RANGES:
+        if start <= code_point <= end:
+            return True
+    return False
+
+
 def _calibrated_heuristic(text: str) -> int:
     """校准后的中英混合启发式（±10%）。
 
-    中文按 0.7 tok/字，英文按 3.5 字符/tok。
+    CJK 家族按 0.7 tok/字，其余按 3.5 字符/tok。
     """
-    cjk = sum(1 for c in text if "一" <= c <= "鿿")
+    cjk = sum(1 for c in text if _is_cjk_char(c))
     other = len(text) - cjk
     return max(1, int(cjk * _CJK_TOKENS_PER_CHAR + other / _CHARS_PER_TOKEN))
 
