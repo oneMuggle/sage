@@ -280,8 +280,9 @@ CREATE TABLE IF NOT EXISTS research_pipeline_reset_boundaries (
 - [x] T7 技术文档 §203 + README 索引 + 计划勾选；全量本地验证
       （ruff 干净 / 护照 4 文件 74 绿 / 工作区 vitest 10 文件 70 绿 / tsc 干净 /
       py38 编译 + 纯函数 44 绿 / prettier + eslint 干净 / ipc-contract 7+1 绿）
-- [ ] T8 PR → CI 绿 → 用户确认合并 → cherry-pick win7（§ 重编号、py38 验证）→
-      win7 PR → 用户确认合并 → 清理 → 记忆更新
+- [x] T8 PR #3608 → CI 绿 → 合并（`dbf913d8`）→ cherry-pick win7（§207 重编号、
+      py38 验证）→ win7 PR #3609 → CI 绿 → 合并（`2ae1c7e02`）→ 清理 → 记忆更新
+      （2026-12-08）
 
 ---
 
