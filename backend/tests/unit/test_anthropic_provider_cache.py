@@ -218,3 +218,104 @@ class TestBuildBodySystem:
         )
 
         assert [m["role"] for m in body["messages"]] == ["user", "assistant"]
+
+
+# ── _build_body：消息级滚动缓存断点（P0）────────────────────────────────────
+
+
+class TestBuildBodyMessageCacheBreakpoints:
+    """system 断点之后的对话历史也要进缓存：最近 1–2 条 user 轮挂断点。
+
+    Anthropic 按前缀命中缓存；只缓存 system 会让长对话每轮重写 messages
+    前缀。滚动断点把"最近完成的 user 轮"（含 tool_result）作为缓存边界。
+    """
+
+    @staticmethod
+    def _count_breakpoints(body: Dict[str, Any]) -> int:
+        count = 0
+        system = body.get("system")
+        if isinstance(system, list):
+            count += sum(1 for block in system if "cache_control" in block)
+        for message in body["messages"]:
+            content = message.get("content")
+            if isinstance(content, list):
+                count += sum(
+                    1
+                    for block in content
+                    if isinstance(block, dict) and "cache_control" in block
+                )
+        return count
+
+    def test_last_two_user_messages_marked(self):
+        body = _build(
+            [
+                _msg("system", "稳定前缀"),
+                _msg("user", "q1"),
+                _msg("assistant", "a1"),
+                _msg("user", "q2"),
+                _msg("assistant", "a2"),
+                _msg("user", "q3"),
+            ]
+        )
+        messages = body["messages"]
+        # 最近两条 user 消息（q3、q2）挂断点
+        assert messages[-1]["content"][-1]["cache_control"] == {
+            "type": "ephemeral"
+        }
+        assert messages[-3]["content"][-1]["cache_control"] == {
+            "type": "ephemeral"
+        }
+        # 更早的 user 消息与 assistant 不标记
+        assert isinstance(messages[0]["content"], str)
+        assert isinstance(messages[1]["content"], str)
+
+    def test_string_content_converted_to_block_list(self):
+        body = _build([_msg("system", "稳定前缀"), _msg("user", "你好")])
+        assert body["messages"][0]["content"] == [
+            {"type": "text", "text": "你好", "cache_control": {"type": "ephemeral"}}
+        ]
+
+    def test_tool_result_user_message_is_marked(self):
+        """tool 结果在 Anthropic wire 上是 user 角色，可作为缓存边界。"""
+        tool_msg = Message(
+            role=Role("tool"), content="工具结果", tool_call_id="call_1"
+        )
+        body = _build(
+            [
+                _msg("system", "稳定前缀"),
+                _msg("user", "q"),
+                _msg("assistant", "a"),
+                tool_msg,
+            ]
+        )
+        content = body["messages"][-1]["content"]
+        assert content[-1]["type"] == "tool_result"
+        assert content[-1]["cache_control"] == {"type": "ephemeral"}
+
+    def test_total_breakpoints_within_anthropic_limit(self):
+        """Anthropic 单请求最多 4 个断点；system 1 + messages 2 ≤ 4。"""
+        body = _build(
+            [
+                _msg("system", "稳定前缀"),
+                _msg("user", "q1"),
+                _msg("assistant", "a1"),
+                _msg("user", "q2"),
+                _msg("assistant", "a2"),
+                _msg("user", "q3"),
+                _msg("assistant", "a3"),
+                _msg("user", "q4"),
+            ]
+        )
+        assert self._count_breakpoints(body) <= 4
+
+    def test_cache_disabled_has_no_message_breakpoints(self):
+        body = _build(
+            [_msg("system", "稳定前缀"), _msg("user", "q1")],
+            cache_system_prompt=False,
+        )
+        assert "cache_control" not in str(body["messages"])
+
+    def test_message_text_is_preserved(self):
+        body = _build([_msg("system", "稳定前缀"), _msg("user", "原文不变")])
+        content = body["messages"][0]["content"]
+        assert content[0]["text"] == "原文不变"

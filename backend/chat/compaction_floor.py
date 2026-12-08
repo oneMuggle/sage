@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.compaction_support import (
     MessageLike,
@@ -19,6 +19,7 @@ from backend.chat.compaction_support import (
     msg_content,
     msg_role,
 )
+from backend.chat.credential_redaction import redact_secrets
 
 _FLOOR_OPEN = "<compaction-floor>"
 _FLOOR_CLOSE = "</compaction-floor>"
@@ -51,6 +52,8 @@ _LINK_CATEGORY_INDEX = len(_ANCHOR_CATEGORIES) - 1
 
 #: 技能调用账本的字符预算（与锚点预算分开计）
 _SKILL_LEDGER_BUDGET_CHARS = 240
+#: 降级摘要携带旧摘要正文的字符上限（P0）
+_PREVIOUS_SUMMARY_BUDGET_CHARS = 4000
 #: 技能账本小节标题（如实标注含失败尝试：账本只从 tool_calls 确定性
 #: 收割，不配对执行结果）
 _SKILL_LEDGER_HEADING = (
@@ -60,6 +63,31 @@ _SKILL_LEDGER_HEADING = (
 
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _clip_plain(text: str, limit: int) -> str:
+    """按字符上限裁剪纯文本（保留首部，附省略号）。"""
+    cleaned = text.strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1] + "…"
+
+
+def strip_compaction_floor(text: str) -> str:
+    """从摘要正文中剥离 ``<compaction-floor>`` 块（P0）。
+
+    旧 floor 是机器生成的保留信息，不是 LLM 摘要内容；增量压缩时若把它
+    当素材会一层层滚雪球。无闭合标签时从开标记处截断。
+    """
+    open_index = text.find(_FLOOR_OPEN)
+    if open_index == -1:
+        return text.strip()
+    close_index = text.find(_FLOOR_CLOSE, open_index + len(_FLOOR_OPEN))
+    if close_index == -1:
+        return text[:open_index].strip()
+    return (
+        text[:open_index] + text[close_index + len(_FLOOR_CLOSE) :]
+    ).strip()
 
 
 def _recent_user_lines(
@@ -239,16 +267,35 @@ def build_compaction_floor(
         sections.append("## 最近回复\n" + "\n".join(assistant))
     if not sections:
         return ""
-    return _FLOOR_OPEN + "\n" + "\n".join(sections) + "\n" + _FLOOR_CLOSE
+    return redact_secrets(
+        _FLOOR_OPEN + "\n" + "\n".join(sections) + "\n" + _FLOOR_CLOSE
+    )
 
 
-def floor_summary_content(messages: Sequence[MessageLike]) -> str:
-    """降级摘要正文：续接前缀 + floor + 文件操作清单。"""
+def floor_summary_content(
+    messages: Sequence[MessageLike],
+    previous_summary: Optional[str] = None,
+) -> str:
+    """降级摘要正文：续接前缀 + 旧摘要（可选）+ floor + 文件操作清单。
+
+    P0: LLM 摘要失败时不再丢弃旧摘要正文——多代压缩失败会逐层丢历史
+    prose；把上一份摘要（已剥 floor/文件操作）以独立小节携带回来。
+    """
     body = "[上下文已压缩（摘要模型不可用，以下为确定性保留信息）]"
+    if previous_summary and previous_summary.strip():
+        body += (
+            "\n\n## 上次摘要\n"
+            + _clip_plain(previous_summary, _PREVIOUS_SUMMARY_BUDGET_CHARS)
+        )
     floor = build_compaction_floor(messages)
     if floor:
         body = body + "\n\n" + floor
-    return append_file_operations(body, messages)
+    body = append_file_operations(body, messages)
+    return redact_secrets(body)
 
 
-__all__ = ["build_compaction_floor", "floor_summary_content"]
+__all__ = [
+    "build_compaction_floor",
+    "floor_summary_content",
+    "strip_compaction_floor",
+]

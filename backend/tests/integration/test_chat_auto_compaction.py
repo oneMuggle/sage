@@ -210,3 +210,42 @@ async def test_auto_compaction_prefers_request_llm_config(client, monkeypatch):
     assert "对话历史" in captured["prompt"]
     rows = MessageRepository().get_by_session(session_id)
     assert any(r.content.startswith("[上下文已压缩]") for r in rows)
+
+
+@pytest.mark.asyncio()
+async def test_rapid_refill_guard_skips_llm_and_falls_back_to_floor(client, monkeypatch):
+    """P0: 连续快速回填超限 → 自动压缩跳过 LLM，直接走确定性 floor。"""
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "100")
+
+    create = await client.post(SESSIONS_PATH, json={"title": "守卫拦截"})
+    session_id = create.json()["id"]
+    SettingsRepository().set("auto_topic_detection", "false")
+    _seed_over_threshold(session_id, n=14)
+
+    from backend.api import chat_session_lifecycle as lifecycle
+
+    guard = lifecycle._get_compaction_guard(session_id)
+    now = time.time()
+    for offset in (40, 30, 20, 10):
+        guard.record(now=now - offset)
+    assert guard.consecutive_rapid_refills >= 3
+
+    calls = {"llm": 0}
+
+    async def fake_summary_llm(prompt: str) -> str:
+        calls["llm"] += 1
+        return DIGEST
+
+    monkeypatch.setattr(
+        "backend.api.chat_session_lifecycle._build_compaction_llm_callable",
+        lambda retry_callback=None: fake_summary_llm,
+    )
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        MockAgent.return_value.run_loop = _mock_run_loop_done("守卫后的回复")
+        await _drive_stream(client, session_id, "继续")
+
+    # LLM 摘要未被调用，压缩仍落盘为确定性 floor
+    assert calls["llm"] == 0
+    rows = MessageRepository().get_by_session(session_id)
+    assert any("[上下文已压缩（摘要模型不可用" in r.content for r in rows)

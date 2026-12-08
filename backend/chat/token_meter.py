@@ -144,52 +144,95 @@ def _message_fingerprint(message: Any) -> str:
     return digest.hexdigest()
 
 
-class UsageAnchor:
-    """P0: provider usage 锚点。
+def _prefix_fingerprint(messages: List[Dict[str, Any]]) -> str:
+    """整段前缀的逐条指纹（用于锚点严格匹配，替代"末条指纹回溯搜索"）。"""
+    digest = hashlib.sha256()
+    for message in messages:
+        digest.update(_message_fingerprint(message).encode("ascii"))
+        digest.update(b"\x01")
+    return digest.hexdigest()
 
-    记录上次成功请求的 ``prompt_tokens`` 与请求末条消息的指纹。下次估算
-    时若该消息仍在当前列表中（前缀未被压缩改写），则以 provider 实报的
-    完整请求 token 为基准，只对之后新增的消息做估算。
+
+class UsageAnchor:
+    """P0: provider usage 锚点（hermes ``usage_anchor.py`` 强化版）。
+
+    记录上次成功请求的 ``prompt_tokens``、``completion_tokens``、消息条数
+    ``base_count`` 与整段前缀指纹。下次估算时只有"前缀逐条未变"才使用锚点
+    （固定 ``base_count`` 定位，不再在列表里回溯搜索末条指纹）；预测下一次
+    prompt 大小 = ``prompt_tokens + completion_tokens + 新增轮次估算``——
+    completion 近似本次响应进入下一次 prompt 的 token，delta 的首条
+    assistant 正是该响应本身，已计入 completion，需要跳过。
+
+    ``model_key``（如 ``"provider:model"``）可选：capture 与查询都给出且
+    不一致时锚点失效，避免模型切换后沿用旧校准。
     """
 
     def __init__(self) -> None:
         self._prompt_tokens: Optional[int] = None
-        self._fingerprint: Optional[str] = None
+        self._completion_tokens: int = 0
+        self._base_count: int = 0
+        self._prefix_fingerprint: Optional[str] = None
+        self._model_key: Optional[str] = None
         self._valid = False
 
     def capture(
         self,
         messages: List[Dict[str, Any]],
         provider_usage: Optional[Dict[str, Any]],
+        *,
+        model_key: Optional[str] = None,
     ) -> None:
         if not provider_usage or not messages:
             return
         prompt_tokens = provider_usage.get("prompt_tokens")
         if not isinstance(prompt_tokens, int) or prompt_tokens <= 0:
             return
+        completion = provider_usage.get("completion_tokens")
         self._prompt_tokens = prompt_tokens
-        self._fingerprint = _message_fingerprint(messages[-1])
+        self._completion_tokens = (
+            completion if isinstance(completion, int) and completion > 0 else 0
+        )
+        self._base_count = len(messages)
+        self._prefix_fingerprint = _prefix_fingerprint(messages)
+        self._model_key = model_key or None
         self._valid = True
 
     def total_request_tokens(
-        self, messages: List[Dict[str, Any]]
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        model_key: Optional[str] = None,
     ) -> Optional[int]:
-        if not self._valid or self._prompt_tokens is None or not messages:
+        if (
+            not self._valid
+            or self._prompt_tokens is None
+            or self._prefix_fingerprint is None
+        ):
             return None
-        anchor_index: Optional[int] = None
-        for index in range(len(messages) - 1, -1, -1):
-            if _message_fingerprint(messages[index]) == self._fingerprint:
-                anchor_index = index
-                break
-        if anchor_index is None:
+        if model_key and self._model_key and model_key != self._model_key:
             return None
-        return self._prompt_tokens + estimate_messages_tokens(
-            messages[anchor_index + 1 :]
+        if len(messages) < self._base_count:
+            return None
+        if (
+            _prefix_fingerprint(messages[: self._base_count])
+            != self._prefix_fingerprint
+        ):
+            return None
+        delta = list(messages[self._base_count :])
+        if delta and msg_role(delta[0]) == "assistant":
+            delta = delta[1:]
+        return (
+            self._prompt_tokens
+            + self._completion_tokens
+            + estimate_messages_tokens(delta)
         )
 
     def reset(self) -> None:
         self._prompt_tokens = None
-        self._fingerprint = None
+        self._completion_tokens = 0
+        self._base_count = 0
+        self._prefix_fingerprint = None
+        self._model_key = None
         self._valid = False
 
 
