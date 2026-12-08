@@ -13,7 +13,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 try:  # py3.9+，win7 py38 用 backports 兜底（与 backend.utils.timezones 一致）
-    from zoneinfo import ZoneInfo
+    from zoneinfo import ZoneInfo  # py38-ok except ImportError 兜底 backports.zoneinfo
 except ImportError:  # pragma: no cover — py38 compat
     from backports.zoneinfo import ZoneInfo  # type: ignore[no-redef]
 
