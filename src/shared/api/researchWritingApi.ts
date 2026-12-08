@@ -25,6 +25,22 @@ export interface WritingTemplateView {
   sections: WritingSectionTemplateView[];
 }
 
+export interface WritingQualityIssueView {
+  kind: string;
+  severity: string;
+  paragraph: number;
+  snippet: string;
+  suggestion: string;
+}
+
+export interface WritingQualityView {
+  issues: WritingQualityIssueView[];
+  counts: Record<string, number>;
+  citation_count: number;
+  word_count: number;
+  clean: boolean;
+}
+
 export interface WritingSectionStateView {
   section_id: string;
   position: number;
@@ -32,6 +48,7 @@ export interface WritingSectionStateView {
   content: string;
   word_count: number;
   verification: Record<string, unknown> | null;
+  quality: WritingQualityView | null;
   updated_at: string;
 }
 

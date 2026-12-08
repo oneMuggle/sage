@@ -8,6 +8,7 @@
 - ``revision_patch``      —— 修订补丁应用（P1-3）
 - ``seed_verification``   —— 种子文献核验（P2-1）
 - ``falsification``       —— 可证伪性结构与证伪判定（P2-3）
+- ``writing_quality``     —— 写作质量纪律（P2-4，advisory 提示，不阻塞）
 
 评分器只调用各模块既有纯函数（不复制逻辑），用例断言的是**语义期望**
 （unknown_keys / verdict / decision / outcome），全部门禁期望 100% 通过。
@@ -40,6 +41,7 @@ from backend.research_pipeline.integrity_modes import (
     check_citation_grounding,
     parse_verdict_detail,
 )
+from backend.research_writing.quality_check import check_writing_quality
 from backend.revision_coach.coach import CoachError
 from backend.revision_coach.models import RevisionRound, RevisionSession
 from backend.revision_coach.patches import apply_patch, propose_patch
@@ -57,6 +59,7 @@ GATE_KINDS = (
     "revision_patch",
     "seed_verification",
     "falsification",
+    "writing_quality",
 )
 
 
@@ -239,6 +242,17 @@ def _eval_falsification(case: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _eval_writing_quality(case: Dict[str, Any]) -> Dict[str, Any]:
+    report = check_writing_quality(
+        case.get("text", ""),
+        requires_citations=bool(case.get("requires_citations", False)),
+    )
+    return {
+        "kinds": sorted({issue.kind for issue in report.issues}),
+        "clean": report.clean,
+    }
+
+
 _EVALUATORS = {
     "citation_grounding": _eval_citation,
     "integrity_verdict": _eval_verdict,
@@ -246,6 +260,7 @@ _EVALUATORS = {
     "revision_patch": _eval_patch,
     "seed_verification": _eval_seed,
     "falsification": _eval_falsification,
+    "writing_quality": _eval_writing_quality,
 }
 
 
@@ -278,6 +293,12 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
         if "codes" in expected and actual["codes"] != expected["codes"]:
             return False
         if "blocking" in expected and actual["blocking"] != expected["blocking"]:
+            return False
+        return True
+    if kind == "writing_quality":
+        if "kinds" in expected and actual["kinds"] != sorted(expected["kinds"]):
+            return False
+        if "clean" in expected and actual["clean"] != expected["clean"]:
             return False
         return True
     return False
