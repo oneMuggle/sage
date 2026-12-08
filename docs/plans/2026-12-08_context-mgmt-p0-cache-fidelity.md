@@ -162,16 +162,16 @@ sage 的上下文管理主干（5 层渐进压缩、7 节摘要、prepared compa
 
 ## 4. 实施步骤
 
-- [ ] 步骤 1：任务 1 缓存断点——扩展 `test_anthropic_provider_cache.py`（先写失败用例）→ 实现 → 定向测试绿。
-- [ ] 步骤 2：任务 2 守卫拦截——新增 `test_compaction_guard_blocking.py` → 实现 guard + 接线 → 定向测试绿。
-- [ ] 步骤 3：任务 3 running-work——新增 `test_running_work_note.py`（含 `_persist_compaction` 注入）→ 实现模块 + 接线 → 定向测试绿。
-- [ ] 步骤 4：任务 4 文件重读提示——更新 `test_compaction_floor.py`/新增断言 → 实现 → 定向测试绿。
-- [ ] 步骤 5：任务 5 视觉计价 + 媒体预算——新增 `test_token_estimator_visual.py`、媒体预算测试 → 实现 → 定向测试绿。
-- [ ] 步骤 6：任务 6 CJK 范围——新增 `test_token_estimator_cjk.py` → 实现 → 定向测试绿。
-- [ ] 步骤 7：任务 7 anchor 硬化——扩展 `test_usage_anchor.py`（新语义）+ 更新受影响的 timer 测试 → 实现 → 定向测试绿。
-- [ ] 步骤 8：任务 8 floor 修正 + 脱敏——新增 `test_credential_redaction.py`、扩展 floor/compaction 测试 → 实现 → 定向测试绿。
-- [ ] 步骤 9：全量定向回归（chat/api/core/adapters 相关目录）+ ruff + 架构棘轮 baseline；修复回归。
-- [ ] 步骤 10：更新 `docs/technical/185-context-management-optimization.md`（新增 §8.7），勾选本计划步骤。
+- [x] 步骤 1：任务 1 缓存断点——扩展 `test_anthropic_provider_cache.py`（先写失败用例）→ 实现 → 定向测试绿。
+- [x] 步骤 2：任务 2 守卫拦截——新增 `test_compaction_guard_blocking.py` → 实现 guard + 接线 → 定向测试绿。
+- [x] 步骤 3：任务 3 running-work——新增 `test_running_work_note.py`（含 `_persist_compaction` 注入）→ 实现模块 + 接线 → 定向测试绿。
+- [x] 步骤 4：任务 4 文件重读提示——更新 `test_compaction_floor.py`/新增断言 → 实现 → 定向测试绿。
+- [x] 步骤 5：任务 5 视觉计价 + 媒体预算——新增 `test_token_estimator_visual.py`、媒体预算测试 → 实现 → 定向测试绿。
+- [x] 步骤 6：任务 6 CJK 范围——新增 `test_token_estimator_cjk.py` → 实现 → 定向测试绿。
+- [x] 步骤 7：任务 7 anchor 硬化——扩展 `test_usage_anchor.py`（新语义）+ 更新受影响的 timer 测试 → 实现 → 定向测试绿。
+- [x] 步骤 8：任务 8 floor 修正 + 脱敏——新增 `test_credential_redaction.py`、扩展 floor/compaction 测试 → 实现 → 定向测试绿。
+- [x] 步骤 9：全量定向回归（chat/api/core/adapters 相关目录）+ ruff + 架构棘轮 baseline；修复回归。
+- [x] 步骤 10：更新 `docs/technical/185-context-management-optimization.md`（新增 §8.7），勾选本计划步骤。
 - [ ] 步骤 11：提交、推分支、开 PR（main），监控 CI 至绿；随后 cherry-pick 到 release/win7 开第二 PR（py38 兼容扫描 + 各分支 baseline 实测）。
 
 ## 5. 测试计划
