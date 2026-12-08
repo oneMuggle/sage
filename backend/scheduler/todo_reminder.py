@@ -13,23 +13,35 @@ every scan. Overdue reminders have no column to latch on, so they are
 throttled in memory to once an hour per todo — a restart may repeat one, which
 is acceptable.
 
-Delivery is **not** this module's job. Notifications accumulate in a bounded
-in-process queue that ``get_pending_notifications()`` drains; wiring that queue
-to a desktop notification is the Electron integration task (Task 12).
+Delivery is **not** this module's job. X2 起通知写入持久化
+``notification_outbox``（kind: ``todo_reminder``），Electron 通过
+``GET /api/v1/scheduled/notifications/pending`` 拉取 + ack 回执；
+``get_pending_notifications()`` 保留旧的"排空"语义（拉取即标记已投递）
+供遗留调用方使用。每次触发带 ref（``{todo_id}:{档位}``）—— 同一待办同一
+档位重复触发幂等覆盖，不同档位/不同待办各自独立成行。未投递行按
+``MAX_PENDING_NOTIFICATIONS`` 裁剪，复刻原进程内 deque 的 bounded 语义。
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
-from collections import deque
 from datetime import datetime, timedelta
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from backend.services.notification_outbox import (
+    TODO_REMINDER_KIND,
+    drain_outbox,
+    mark_delivered,
+    prune_undelivered_kind,
+    push_todo_reminder_notification,
+)
 from backend.services.todo_service import Todo, TodoService
+from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +89,6 @@ class TodoReminderScheduler:
         else:
             self.scheduler = None  # type: ignore[assignment]
         self._precise_job_ids: Dict[int, str] = {}
-        self._pending_notifications: Deque[Dict[str, Any]] = deque(
-            maxlen=MAX_PENDING_NOTIFICATIONS
-        )
         self._lock = threading.Lock()
         # {todo_id: datetime} — last time an overdue reminder was announced.
         self._overdue_notified_at: Dict[int, datetime] = {}
@@ -171,6 +180,7 @@ class TodoReminderScheduler:
                 title="📋 待办提醒",
                 body=f"「{todo.title}」将在 {hours} 小时后到期",
                 urgency="normal",
+                ref_id=f"{todo.id}:24h",
             )
             self.todo_service.mark_24h_fired(todo.id)
 
@@ -182,6 +192,7 @@ class TodoReminderScheduler:
                 title="⚠️ 待办即将到期",
                 body=f"「{todo.title}」将在 {minutes} 分钟后到期",
                 urgency="urgent",
+                ref_id=f"{todo.id}:1h",
             )
             self.todo_service.mark_1h_fired(todo.id)
             self._register_precise_trigger(todo)
@@ -198,6 +209,7 @@ class TodoReminderScheduler:
                 title="❌ 待办已逾期",
                 body=f"「{todo.title}」已过期 {hours} 小时",
                 urgency="critical",
+                ref_id=f"{todo.id}:overdue",
             )
 
         # 自定义提醒档位（阶段 1b）：配置了 reminder_offsets 的待办按档位触发。
@@ -225,6 +237,7 @@ class TodoReminderScheduler:
                     title="🔔 待办提醒",
                     body=f"「{todo.title}」将在 {horizon} 后到期",
                     urgency="normal",
+                    ref_id=f"{todo.id}:offset{offset}",
                 )
                 self.todo_service.mark_custom_reminder_fired(todo.id, offset)
 
@@ -314,6 +327,7 @@ class TodoReminderScheduler:
                 title="⏰ 待办紧急",
                 body=f"「{todo.title}」即将到期！",
                 urgency="critical",
+                ref_id=f"{todo.id}:precise",
             )
         self._precise_job_ids.pop(todo_id, None)
 
@@ -321,24 +335,46 @@ class TodoReminderScheduler:
     # Notification queue
     # ------------------------------------------------------------------ #
 
-    def _send_notification(self, title: str, body: str, urgency: str) -> None:
-        """Append a notification to the bounded in-process queue."""
-        with self._lock:
-            self._pending_notifications.append(
-                {
-                    "title": title,
-                    "body": body,
-                    "urgency": urgency,
-                    "created_at": datetime.now().isoformat(),
-                }
-            )
+    def _send_notification(
+        self,
+        title: str,
+        body: str,
+        urgency: str,
+        ref_id: Optional[str] = None,
+    ) -> None:
+        """写入一条待办提醒通知（持久化 outbox，kind: todo_reminder）。
+
+        ``ref_id`` 缺省时用 ``sha1("{title}|{body}")[:16]`` 兜底 —— 无实体
+        锚点的通知（测试/杂项）彼此独立，不互相覆盖。
+        """
+        if ref_id is None:
+            digest = hashlib.sha1(f"{title}|{body}".encode()).hexdigest()[:16]
+            ref = f"misc:{digest}"
+        else:
+            ref = ref_id
+        payload: Dict[str, Any] = {
+            "kind": TODO_REMINDER_KIND,
+            "ref_id": ref,
+            "title": title,
+            "body": body,
+            "urgency": urgency,
+            "created_at": utc_now().isoformat(),
+        }
+        push_todo_reminder_notification(ref, payload)
+        # 复刻原 deque maxlen：仅裁剪未投递行，已投递历史不受影响。
+        prune_undelivered_kind(TODO_REMINDER_KIND, MAX_PENDING_NOTIFICATIONS)
 
     def get_pending_notifications(self) -> List[Dict[str, Any]]:
-        """Drain and return every queued notification."""
-        with self._lock:
-            pending = list(self._pending_notifications)
-            self._pending_notifications.clear()
-            return pending
+        """Drain and return every queued notification (legacy 语义).
+
+        拉取后标记已投递；正常消费方走 pending 端点 + ack 回执。
+        """
+        items = drain_outbox(
+            kind=TODO_REMINDER_KIND, limit=MAX_PENDING_NOTIFICATIONS
+        )
+        if items:
+            mark_delivered([str(item["outbox_id"]) for item in items])
+        return items
 
 
 # ---------- process-wide singleton ----------

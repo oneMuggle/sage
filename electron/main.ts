@@ -71,6 +71,8 @@ import { getCloseToTrayPath, readCloseToTray, writeCloseToTray } from './closeTo
 import {
   getNotificationPrefsPath,
   isWithinQuietHours,
+  QUIET_HOURS_END_HOUR,
+  QUIET_HOURS_START_HOUR,
   readNotificationPrefs,
   writeNotificationPrefs,
   type NotificationPrefs,
@@ -2837,7 +2839,12 @@ async function registerIpcHandlers(): Promise<void> {
       fetchPending: async () => {
         const result = await invokeBackend(
           'scheduled_pending_notifications',
-          {},
+          {
+            // 批次 2E-X2: quiet hours 下沉 —— 偏好随请求下发，后端回显 in_window。
+            quiet_hours_enabled: notificationPrefs.quietHoursEnabled,
+            quiet_hours_start: QUIET_HOURS_START_HOUR,
+            quiet_hours_end: QUIET_HOURS_END_HOUR,
+          },
           BACKEND_URL,
           backendAuthToken ?? undefined,
         );
@@ -2851,8 +2858,13 @@ async function registerIpcHandlers(): Promise<void> {
         item.kind === 'off_peak_task'
           ? notificationPrefs.offPeakTasks
           : notificationPrefs.backgroundTasks,
-      // Phase 2 批次 2d: 夜间静默 —— 延后展示且不回执，窗口结束后补发。
-      shouldDefer: () => isWithinQuietHours(notificationPrefs),
+      // Phase 2 批次 2d / 批次 2E-X2: 夜间静默 —— 延后展示且不回执，窗口结束后补发。
+      // 优先信任后端 quiet_hours.in_window（共享策略，后端按本机时钟计算）；
+      // 旧后端无此块时回退本地时钟判断。
+      shouldDefer: (_item, payload) =>
+        payload?.quiet_hours
+          ? payload.quiet_hours.in_window === true
+          : isWithinQuietHours(notificationPrefs),
       // 2026-11-23 M4.3a: 通知展示 + 编排深链点击统一走 orchNotifications。
       notify: (item) => showPendingNotification(item, () => mainWindow),
       // 2026-11-06 Phase 3/4: 每条通知额外投递 Webhook / Slack（fire-and-forget）
