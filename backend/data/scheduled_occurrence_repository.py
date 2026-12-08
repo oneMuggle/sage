@@ -224,6 +224,26 @@ class ScheduledOccurrenceRepository:
             )
             return cursor.rowcount if hasattr(cursor, "rowcount") else 0
 
+    def prune_over_limit(self, max_rows: int) -> int:
+        """按条数清理：终态记录按时间倒序只保留最新 ``max_rows`` 条。
+
+        running/claimed 行不受条数策略影响（由时间策略与启动恢复处置）。
+        """
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                DELETE FROM scheduled_occurrences
+                WHERE run_id IN (
+                    SELECT run_id FROM scheduled_occurrences
+                    WHERE status NOT IN ('running', 'claimed')
+                    ORDER BY COALESCE(finished_at, updated_at) DESC
+                    LIMIT -1 OFFSET ?
+                )
+                """,
+                (int(max_rows),),
+            )
+            return cursor.rowcount if hasattr(cursor, "rowcount") else 0
+
     # ─── 查询（诊断）───────────────────────────────────────────────────
 
     def get(self, run_id: str) -> Optional[Dict[str, Any]]:
