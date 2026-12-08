@@ -62,8 +62,19 @@ from backend.domain.scheduler import (
     ScheduledTaskValidationError,
     TaskRunner,
 )
+from backend.services.cron_time import next_cron_ms
+from backend.services.occurrence_retention import (
+    PRUNE_JOB_ID,
+    OccurrenceRetentionPolicy,
+    load_policy,
+)
 from backend.services.scheduler_repository import ScheduledTaskRepository
-from backend.utils.timezones import local_timezone
+from backend.utils.timezones import (
+    is_valid_timezone,
+    local_timezone,
+    resolve_timezone,
+    utc_now,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +180,7 @@ class SchedulerService:
         session_repo: Any,
         db: Any = None,
         misfire_policy: Optional[MisfirePolicy] = None,
+        retention_policy: Optional[OccurrenceRetentionPolicy] = None,
     ) -> None:
         self._store_path = Path(store_path)
         self._message_repo = message_repo
@@ -180,6 +192,8 @@ class SchedulerService:
         self._running = set()
         # TEC M4：misfire 策略（全局，不持久化）。
         self._misfire_policy = misfire_policy or DEFAULT_MISFIRE_POLICY
+        # S10：occurrence 账本保留策略（env 可配；构造时读一次）。
+        self._retention_policy = retention_policy or load_policy()
         # TEC M4.3：内存态连续失败计数器（task_id -> count），成功时清零。
         self._consecutive_failures: Dict[str, int] = {}
         # TEC v2 (G4)：定时任务通知已迁入持久化 outbox（notification_outbox.py），
@@ -203,16 +217,9 @@ class SchedulerService:
             ScheduledOccurrenceRepository(db) if db is not None else None
         )
         if self._occurrence_repository is not None:
-            try:
-                from datetime import timedelta
-
-                from backend.utils.timezones import utc_now
-
-                self._occurrence_repository.prune(
-                    (utc_now() - timedelta(days=30)).isoformat()
-                )
-            except Exception:  # noqa: BLE001 — 清理失败不得阻断启动
-                logger.debug("occurrence prune failed", exc_info=True)
+            # S10：构造后按保留策略清理一次（周期维护由 start() 注册的
+            # scheduled-occurrence-prune 作业承担）。
+            self._prune_occurrences()
         # 注入的任务执行器（由 main.py lifespan 装配后调用 ``set_executor``
         # 填入）。为 ``None`` 时 ``_fire`` 降级到 ``deliver`` 行为，保证启动
         # 顺序不影响基础功能。
@@ -300,18 +307,35 @@ class SchedulerService:
                 "misfire_on_miss must be one of skip/run_late/expire"
             )
 
+    @staticmethod
+    def _validate_timezone_name(timezone: Optional[str]) -> Optional[str]:
+        """校验 per-task 时区（S9）；``None`` 表示沿用服务本地时区。
+
+        返回规范化（strip 后）的值；非法名抛 ``ValidationError``（API 层转 422）。
+        """
+        if timezone is None:
+            return None
+        if not isinstance(timezone, str) or not is_valid_timezone(timezone.strip()):
+            raise ValidationError(
+                "timezone must be 'local', 'UTC', or a valid IANA name"
+            )
+        return timezone.strip()
+
     def _next_run_for(
         self,
         schedule: Dict[str, Any],
         enabled: bool,
         task_id: Optional[str] = None,
+        timezone_name: Optional[str] = None,
     ) -> Optional[int]:
         if not enabled:
             return None
         try:
             if schedule.get("kind") == "once":
                 return schedule["at"]
-            return self._compute_next_cron_run(schedule["cron"], task_id=task_id)
+            return self._compute_next_cron_run(
+                schedule["cron"], task_id=task_id, timezone_name=timezone_name
+            )
         except (ValueError, KeyError, TypeError):
             # 2026-09-19: 磁盘脏数据（损坏 cron / 缺字段）不得阻断启动。
             # _record_run 会经此计算 next_run；若在此抛异常，_reschedule_all
@@ -332,6 +356,7 @@ class SchedulerService:
         mode: Literal["execute", "deliver"] = "execute",
         misfire_grace_ms: Optional[int] = None,
         misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None,
+        timezone: Optional[str] = None,
     ) -> ScheduledTask:
         if not name or not name.strip():
             raise ValidationError("name must not be empty")
@@ -344,6 +369,7 @@ class SchedulerService:
         if mode not in ("execute", "deliver"):
             raise ValidationError("mode must be 'execute' or 'deliver'")
         self._validate_misfire_fields(misfire_grace_ms, misfire_on_miss)
+        timezone = self._validate_timezone_name(timezone)
         if not self._session_repo_exists(session_id):
             raise ValidationError(f"session not found: {session_id}")
         validated_schedule = self._validate_schedule(task_type, schedule)
@@ -352,10 +378,16 @@ class SchedulerService:
             id=task_id, name=name.strip(), type=task_type,
             schedule=validated_schedule, session_id=session_id, content=content,
             enabled=enabled, created_at=int(time.time() * 1000),
-            next_run=self._next_run_for(validated_schedule, enabled, task_id=task_id),
+            next_run=self._next_run_for(
+                validated_schedule,
+                enabled,
+                task_id=task_id,
+                timezone_name=timezone,
+            ),
             max_runs=max_runs, mode=mode,
             misfire_grace_ms=misfire_grace_ms,
             misfire_on_miss=misfire_on_miss,
+            timezone=timezone,
         )
         with self._lock:
             self._tasks[task.id] = task
@@ -394,6 +426,7 @@ class SchedulerService:
             allowed = {
                 "name", "enabled", "type", "schedule", "content", "session_id",
                 "max_runs", "mode", "misfire_grace_ms", "misfire_on_miss",
+                "timezone",
             }
             if set(changes) - allowed:
                 raise ValidationError("unknown task field")
@@ -411,6 +444,7 @@ class SchedulerService:
             new_misfire_on_miss = changes.get(
                 "misfire_on_miss", current.misfire_on_miss
             )
+            new_timezone = changes.get("timezone", current.timezone)
             if not isinstance(new_name, str) or not new_name.strip():
                 raise ValidationError("name must not be empty")
             if not isinstance(new_content, str) or not new_content.strip():
@@ -424,6 +458,7 @@ class SchedulerService:
             self._validate_misfire_fields(
                 new_misfire_grace, new_misfire_on_miss
             )
+            new_timezone = self._validate_timezone_name(new_timezone)
             if new_session != current.session_id and not self._session_repo_exists(new_session):
                 raise ValidationError(f"session not found: {new_session}")
             if not isinstance(schedule, dict):
@@ -436,10 +471,16 @@ class SchedulerService:
             updated = replace(
                 current, name=new_name.strip(), enabled=new_enabled, type=new_type,
                 schedule=validated, content=new_content, session_id=new_session,
-                next_run=self._next_run_for(validated, new_enabled, task_id=task_id),
+                next_run=self._next_run_for(
+                    validated,
+                    new_enabled,
+                    task_id=task_id,
+                    timezone_name=new_timezone,
+                ),
                 max_runs=new_max_runs, mode=new_mode,
                 misfire_grace_ms=new_misfire_grace,
                 misfire_on_miss=new_misfire_on_miss,
+                timezone=new_timezone,
             )
             self._tasks[task_id] = updated
             self._persist(updated)
@@ -641,6 +682,7 @@ class SchedulerService:
         else:
             # 失主时通过 pause() 降级；重新接管时恢复处理（幂等）。
             self._scheduler.resume()
+        self._ensure_occurrence_prune_job()
         self._start_sync_thread()
 
     def pause(self) -> None:
@@ -708,6 +750,52 @@ class SchedulerService:
         with contextlib.suppress(JobLookupError):
             self._scheduler.remove_job(job_id)
 
+    # ---------- S10：occurrence 账本保留策略 ----------
+
+    def _ensure_occurrence_prune_job(self) -> None:
+        """leader 侧注册账本周期维护作业（幂等；pause/resume 不丢）。
+
+        interval 由保留策略配置（默认每日一次），首个 tick 在
+        ``now + interval``，构造期的即时清理已由 ``_prune_occurrences`` 完成。
+        """
+        if self._occurrence_repository is None:
+            return
+        try:
+            self.add_interval_job(
+                self._prune_occurrences,
+                self._retention_policy.prune_interval_minutes,
+                job_id=PRUNE_JOB_ID,
+                max_instances=1,
+                coalesce=True,
+            )
+        except Exception:  # noqa: BLE001 — 注册失败不得阻断启动
+            logger.exception("occurrence prune job registration failed")
+
+    def _prune_occurrences(self) -> None:
+        """按保留策略清理 occurrence 账本：时间窗口 + 终态行数上限。"""
+        if self._occurrence_repository is None:
+            return
+        from datetime import timedelta
+
+        policy = self._retention_policy
+        cutoff = (utc_now() - timedelta(days=policy.retention_days)).isoformat()
+        try:
+            removed_by_age = self._occurrence_repository.prune(
+                cutoff, limit=policy.max_terminal_rows
+            )
+            removed_by_count = self._occurrence_repository.prune_over_limit(
+                policy.max_terminal_rows
+            )
+        except Exception:  # noqa: BLE001 — 清理失败留待下个周期
+            logger.exception("occurrence retention prune failed (ignored)")
+            return
+        if removed_by_age or removed_by_count:
+            logger.info(
+                "occurrence prune removed %d by age, %d over row limit",
+                removed_by_age,
+                removed_by_count,
+            )
+
     # ---------- internal helpers ----------
 
     # ── S1：多实例任务定义同步 ─────────────────────────────────────
@@ -726,6 +814,7 @@ class SchedulerService:
             task.mode,
             task.misfire_grace_ms,
             task.misfire_on_miss,
+            task.timezone,
         )
 
     def _start_sync_thread(self) -> None:
@@ -810,8 +899,12 @@ class SchedulerService:
                     mode=incoming.mode,
                     misfire_grace_ms=incoming.misfire_grace_ms,
                     misfire_on_miss=incoming.misfire_on_miss,
+                    timezone=incoming.timezone,
                     next_run=self._next_run_for(
-                        incoming.schedule, incoming.enabled, task_id=task_id
+                        incoming.schedule,
+                        incoming.enabled,
+                        task_id=task_id,
+                        timezone_name=incoming.timezone,
                     ),
                     pending_occurrence_run_id=None,
                     pending_occurrence_scheduled_at=None,
@@ -877,9 +970,16 @@ class SchedulerService:
         cron_expr = str(task.schedule.get("cron") or "")
         count = 0
         try:
-            itr = croniter(cron_expr, (task.next_run / 1000.0) - 1)
+            tz = (
+                resolve_timezone(task.timezone)
+                if task.timezone
+                else local_timezone()
+            )
+            itr = croniter(
+                cron_expr, _epoch_ms_to_dt(task.next_run - 1000).astimezone(tz)
+            )
             while count < MISFIRE_FOLD_LIMIT:
-                candidate = int(itr.get_next(float) * 1000)
+                candidate = int(itr.get_next(datetime).timestamp() * 1000)
                 if candidate > now_ms:
                     break
                 count += 1
@@ -938,7 +1038,10 @@ class SchedulerService:
                 updated = replace(
                     current,
                     next_run=self._next_run_for(
-                        current.schedule, current.enabled, task_id=current.id
+                        current.schedule,
+                        current.enabled,
+                        task_id=current.id,
+                        timezone_name=current.timezone,
                     ),
                     last_attempt=now_ms,
                     last_status="missed",
@@ -1030,14 +1133,20 @@ class SchedulerService:
         return True  # no repo available — allow (used in unit tests with full mock)
 
     def _compute_next_cron_run(
-        self, cron_expr: str, task_id: Optional[str] = None
+        self,
+        cron_expr: str,
+        task_id: Optional[str] = None,
+        timezone_name: Optional[str] = None,
     ) -> int:
-        base = croniter(cron_expr, time.time()).get_next(float)
+        # S9：按任务自己的墙钟语义计算（DST fall-back 取更早候选、
+        # spring-forward 缺失时刻跳过，见 backend.services.cron_time）。
+        tz = resolve_timezone(timezone_name) if timezone_name else local_timezone()
+        base_ms = next_cron_ms(cron_expr, tz)
         # S3：整点任务按 task_id 生成稳定 offset（默认 0–5 分钟窗口），
         # 重启后 offset 不变，既打散整点洪峰又避免调度漂移。
         if task_id and self._is_staggered_cron(cron_expr):
-            base += self._stagger_offset_ms(task_id) / 1000.0
-        return int(base * 1000)
+            base_ms += self._stagger_offset_ms(task_id)
+        return base_ms
 
     def _reschedule_all(self) -> None:
         # 2026-09-19: 单条坏任务不得阻断启动。磁盘上可能留有旧版本写入的
@@ -1100,7 +1209,12 @@ class SchedulerService:
                 run_date=_epoch_ms_to_dt(max(task.next_run, now_ms))
             )
         else:
-            trigger = CronTrigger.from_crontab(task.schedule["cron"])
+            tz = (
+                resolve_timezone(task.timezone)
+                if task.timezone
+                else local_timezone()
+            )
+            trigger = CronTrigger.from_crontab(task.schedule["cron"], timezone=tz)
         # APScheduler 在调度器未启动（以及部分运行态路径）下不会用
         # replace_existing 覆盖已存在的同 id 作业，必须显式移除后再登记，
         # 否则"退避 DateTrigger → 成功后恢复 CronTrigger"会静默失败。
@@ -1294,7 +1408,10 @@ class SchedulerService:
             updated = replace(
                 current,
                 next_run=self._next_run_for(
-                    current.schedule, current.enabled, task_id=task_id
+                    current.schedule,
+                    current.enabled,
+                    task_id=task_id,
+                    timezone_name=current.timezone,
                 ),
                 pending_occurrence_run_id=None,
                 pending_occurrence_scheduled_at=None,
@@ -1338,7 +1455,10 @@ class SchedulerService:
                 last_status="missed",
                 last_error=f"misfire: grace period exceeded ({action})",
                 next_run=self._next_run_for(
-                    current.schedule, keep_enabled, task_id=current.id
+                    current.schedule,
+                    keep_enabled,
+                    task_id=current.id,
+                    timezone_name=current.timezone,
                 ),
                 pending_occurrence_run_id=None,
                 pending_occurrence_scheduled_at=None,
@@ -1816,7 +1936,10 @@ class SchedulerService:
                     last_error=None,
                     last_run=now,
                     next_run=self._next_run_for(
-                        current.schedule, enabled, task_id=current.id
+                        current.schedule,
+                        enabled,
+                        task_id=current.id,
+                        timezone_name=current.timezone,
                     ),
                     run_count=new_run_count,
                     last_result_message_id=message_id,

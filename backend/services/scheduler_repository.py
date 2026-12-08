@@ -30,6 +30,8 @@ _COLUMNS = (
     "pending_occurrence_run_id", "pending_occurrence_scheduled_at",
     # v36：per-task misfire 覆盖（NULL = 沿用全局策略）。
     "misfire_grace_ms", "misfire_on_miss",
+    # v41：per-task 时区（NULL = 服务本地时区）。
+    "timezone",
 )
 
 # ``schedule`` is stored as JSON text; every other column maps 1:1.

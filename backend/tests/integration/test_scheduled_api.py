@@ -77,6 +77,55 @@ class TestScheduledApi:
         assert body["enabled"] is True
         assert body["id"].startswith("task-")
 
+    def test_create_with_timezone_roundtrips(self, client: TestClient) -> None:
+        r = client.post(
+            "/api/v1/scheduled/tasks",
+            json={
+                "name": "Shanghai morning",
+                "type": "recurring",
+                "schedule": {"kind": "recurring", "cron": "30 4 * * *"},
+                "session_id": "s-1",
+                "content": "hello",
+                "timezone": "Asia/Shanghai",
+            },
+        )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert body["timezone"] == "Asia/Shanghai"
+        listed = client.get("/api/v1/scheduled/tasks").json()
+        assert listed[0]["timezone"] == "Asia/Shanghai"
+
+    def test_create_rejects_invalid_timezone(self, client: TestClient) -> None:
+        r = client.post(
+            "/api/v1/scheduled/tasks",
+            json={
+                "name": "bad tz",
+                "type": "recurring",
+                "schedule": {"kind": "recurring", "cron": "30 4 * * *"},
+                "session_id": "s-1",
+                "content": "hello",
+                "timezone": "Mars/Olympus",
+            },
+        )
+        assert r.status_code == 422, r.text
+
+    def test_patch_timezone(self, client: TestClient) -> None:
+        created = client.post(
+            "/api/v1/scheduled/tasks",
+            json={
+                "name": "patchable",
+                "type": "recurring",
+                "schedule": {"kind": "recurring", "cron": "30 4 * * *"},
+                "session_id": "s-1",
+                "content": "hello",
+            },
+        ).json()
+        r = client.patch(
+            f"/api/v1/scheduled/tasks/{created['id']}", json={"timezone": "UTC"}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["timezone"] == "UTC"
+
     def test_create_rejects_bad_cron(self, client: TestClient) -> None:
         r = client.post(
             "/api/v1/scheduled/tasks",

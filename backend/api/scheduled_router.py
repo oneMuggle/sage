@@ -44,6 +44,7 @@ class CreateTaskIn(BaseModel):
     mode: Literal["execute", "deliver"] = "execute"
     misfire_grace_ms: Optional[int] = Field(default=None, ge=0)
     misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None
+    timezone: Optional[str] = Field(default=None, max_length=64)
 
 
 class UpdateTaskIn(BaseModel):
@@ -57,6 +58,7 @@ class UpdateTaskIn(BaseModel):
     mode: Optional[Literal["execute", "deliver"]] = None
     misfire_grace_ms: Optional[int] = Field(default=None, ge=0)
     misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None
+    timezone: Optional[str] = Field(default=None, max_length=64)
 
     class Config:
         extra = "forbid"
@@ -89,6 +91,7 @@ class TaskOut(BaseModel):
     last_duration_ms: Optional[int] = None
     misfire_grace_ms: Optional[int] = None
     misfire_on_miss: Optional[str] = None
+    timezone: Optional[str] = None
     pending_occurrence_run_id: Optional[str] = None
     pending_occurrence_scheduled_at: Optional[int] = None
 
@@ -115,6 +118,7 @@ def _task_to_dict(task: Any) -> Dict[str, Any]:
         "last_duration_ms": getattr(task, "last_duration_ms", None),
         "misfire_grace_ms": getattr(task, "misfire_grace_ms", None),
         "misfire_on_miss": getattr(task, "misfire_on_miss", None),
+        "timezone": getattr(task, "timezone", None),
         "pending_occurrence_run_id": getattr(
             task, "pending_occurrence_run_id", None
         ),
@@ -174,6 +178,7 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
                 mode=payload.mode,
                 misfire_grace_ms=payload.misfire_grace_ms,
                 misfire_on_miss=payload.misfire_on_miss,
+                timezone=payload.timezone,
             )
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -192,7 +197,7 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             changes["enabled"] = payload.enabled
         for field in (
             "type", "session_id", "content", "max_runs", "mode",
-            "misfire_grace_ms", "misfire_on_miss",
+            "misfire_grace_ms", "misfire_on_miss", "timezone",
         ):
             value = getattr(payload, field)
             if value is not None:
