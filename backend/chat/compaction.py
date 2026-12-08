@@ -26,7 +26,6 @@ from backend.chat.compaction_floor import (
     floor_summary_content,
     strip_compaction_floor,
 )
-from backend.chat.credential_redaction import redact_secrets
 from backend.chat.compaction_plan import plan_compaction_cut
 from backend.chat.compaction_support import (
     MessageLike,
@@ -43,6 +42,7 @@ from backend.chat.context_budget_model import (
     derive_compact_threshold,
     resolve_history_budget,
 )
+from backend.chat.credential_redaction import redact_secrets
 from backend.chat.token_estimator import (
     estimate_messages_tokens as _estimate_messages_tokens,
 )

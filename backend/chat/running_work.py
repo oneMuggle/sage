@@ -93,7 +93,7 @@ def render_running_work(owner_session_id: Optional[str]) -> str:
             getattr(job, "label", ""), RUNNING_WORK_MAX_LABEL_CHARS
         ) or "（无标题）"
         status = _enum_value(getattr(job, "status", ""))
-        line = "- {}: {}（{}）".format(kind, label, status)
+        line = f"- {kind}: {label}（{status}）"
         if used + len(line) + 1 > RUNNING_WORK_MAX_CHARS:
             omitted = len(active) - index
             break
@@ -103,7 +103,7 @@ def render_running_work(owner_session_id: Optional[str]) -> str:
         return ""
     body = [_HEADING] + lines
     if omitted:
-        body.append("- （另有 {} 条未列出）".format(omitted))
+        body.append(f"- （另有 {omitted} 条未列出）")
     return "<running-work>\n" + "\n".join(body) + "\n</running-work>"
 
 
