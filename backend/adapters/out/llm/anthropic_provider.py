@@ -65,6 +65,12 @@ _ANTHROPIC_NO_CACHE_MARKERS = (
     "claude-3-haiku",
 )
 
+#: Anthropic 单请求最多允许 4 个 ``cache_control`` 断点。
+_ANTHROPIC_MAX_CACHE_BREAKPOINTS = 4
+#: system 稳定段之外的滚动消息断点数。system 1 + messages 2 ≤ 4，
+#: 留 1 个余量给 provider 未来的限制变化。
+_MAX_MESSAGE_CACHE_BREAKPOINTS = 2
+
 
 def _supports_prompt_cache(model: str) -> bool:
     """判断该 model 是否支持 Anthropic prompt caching。
@@ -123,6 +129,58 @@ def _build_system_prompt(
             block["cache_control"] = {"type": "ephemeral"}
         blocks.append(block)
     return blocks
+
+
+def _attach_cache_control(message: Dict[str, Any]) -> bool:
+    """把 ``cache_control`` 挂到消息最后一个 content block（原地修改）。
+
+    字符串 content 先转成单 block 数组——Anthropic 只认 block 上的断点。
+    没有可标记内容时返回 False（调用方不计入断点预算）。
+    """
+    content = message.get("content")
+    if isinstance(content, str):
+        if not content:
+            return False
+        message["content"] = [
+            {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}
+        ]
+        return True
+    if isinstance(content, list) and content:
+        last = content[-1]
+        if not isinstance(last, dict):
+            return False
+        marked = dict(last)
+        marked["cache_control"] = {"type": "ephemeral"}
+        message["content"] = content[:-1] + [marked]
+        return True
+    return False
+
+
+def _mark_message_cache_breakpoints(
+    api_messages: List[Dict[str, Any]],
+    *,
+    max_breakpoints: int = _MAX_MESSAGE_CACHE_BREAKPOINTS,
+) -> None:
+    """给最近若干条 user 角色消息挂 ``cache_control``（原地修改）。
+
+    Anthropic 只缓存显式断点之前的前缀；system 断点之后的对话历史若不
+    标记，长会话每轮都要重新编码全部 messages。这里从尾部向前找 user 轮
+    （tool 结果在 Anthropic wire 上也是 user 角色），把断点挂在其最后一个
+    content block 上——下一次请求新增的 assistant/tool 消息即可复用这段
+    前缀缓存。
+
+    只标记 user 角色：assistant 消息（尤其带 thinking 的）在不同请求间的
+    重放形状更易漂移，不适合作为跨请求前缀锚点。
+    """
+    marked = 0
+    for index in range(len(api_messages) - 1, -1, -1):
+        if marked >= max_breakpoints:
+            break
+        message = api_messages[index]
+        if message.get("role") != "user":
+            continue
+        if _attach_cache_control(message):
+            marked += 1
 
 
 def model_capabilities(model: str) -> ModelCapabilities:
@@ -266,6 +324,10 @@ class AnthropicProvider(ProviderClient):
         system_field = _build_system_prompt(system_parts, enable_cache=enable_cache)
         if system_field:
             body["system"] = system_field
+        # P0: system 断点之外的滚动消息断点。只缓存 system 会让长会话的
+        # messages 前缀每轮重写；给最近 1–2 个 user 轮挂断点即可复用历史。
+        if enable_cache:
+            _mark_message_cache_breakpoints(api_messages)
         if "temperature" in settings:
             body["temperature"] = settings["temperature"]
         if "top_p" in settings:
