@@ -45,7 +45,10 @@ export type UnifiedTaskOpenTarget =
       taskId: string;
     }
   // M4.2: run 级行（无可见子任务时的兜底）—— 打开会话并聚焦右栏进度。
-  | { kind: 'run-progress'; sessionId: string; runId: string };
+  | { kind: 'run-progress'; sessionId: string; runId: string }
+  // 批次 2E: 任务中心动作矩阵 —— 作业输出抽屉 / 闲时任务详情抽屉。
+  | { kind: 'job-output'; jobId: string }
+  | { kind: 'off-peak-detail'; taskId: string };
 
 export interface UnifiedTaskEntry {
   /** 全局唯一：`<source>:<rawId>` */
@@ -588,7 +591,7 @@ export function normalizeOffPeakTask(task: OffPeakTask): UnifiedTaskEntry | null
     error: task.error ?? null,
     cancellable,
     detailPath: null,
-    openTarget: null,
+    openTarget: { kind: 'off-peak-detail', taskId: task.task_id },
     cancelRef: cancellable ? { source: 'off_peak', rawId: task.task_id } : null,
     meta: {
       sessionId: task.session_id,
@@ -617,7 +620,7 @@ export function normalizeJobTask(job: JobSnapshot): UnifiedTaskEntry | null {
     error: job.status === 'failed' ? (job.result_summary ?? null) : null,
     cancellable,
     detailPath: null,
-    openTarget: null,
+    openTarget: { kind: 'job-output', jobId: job.job_id },
     cancelRef: cancellable ? { source: 'job', rawId: job.job_id } : null,
     meta: {
       kind: job.kind,

@@ -76,7 +76,12 @@ describe('useTaskCenterActions', () => {
     vi.resetAllMocks();
     probedPath = '';
     // open() 会写 taskCenterStore 的抽屉状态，跨用例清理避免顺序耦合
-    useTaskCenterStore.setState({ shellStream: null, delivery: null });
+    useTaskCenterStore.setState({
+      shellStream: null,
+      delivery: null,
+      jobOutput: null,
+      offPeakDetail: null,
+    });
     useEvolutionRunStore.getState().reset();
   });
 
@@ -311,6 +316,36 @@ describe('useTaskCenterActions', () => {
       ),
     );
     expect(useTaskCenterStore.getState().delivery).toMatchObject({ kind: 'office', entryId: 'r1' });
+  });
+
+  it('open: job 条目打开作业输出抽屉（批次 2E）', () => {
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    act(() =>
+      result.current.open(
+        entry({
+          id: 'job:j1',
+          source: 'job',
+          detailPath: null,
+          openTarget: { kind: 'job-output', jobId: 'j1' },
+        }),
+      ),
+    );
+    expect(useTaskCenterStore.getState().jobOutput).toBe('j1');
+  });
+
+  it('open: off_peak 条目打开闲时详情抽屉（批次 2E）', () => {
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    act(() =>
+      result.current.open(
+        entry({
+          id: 'off_peak:o1',
+          source: 'off_peak',
+          detailPath: null,
+          openTarget: { kind: 'off-peak-detail', taskId: 'o1' },
+        }),
+      ),
+    );
+    expect(useTaskCenterStore.getState().offPeakDetail).toBe('o1');
   });
 
   it('open: 普通条目走 detailPath 路由跳转', () => {

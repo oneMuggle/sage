@@ -33,6 +33,26 @@ export interface JobSnapshot {
   output_lossy?: boolean;
 }
 
+/** 批次 2E: /jobs/{id}/output 响应（行数组 + 字节游标）。 */
+export interface JobOutputChunk {
+  job_id?: string;
+  status: JobStatus;
+  lines: string[];
+  next_offset: number;
+  lossy?: boolean;
+  /** 不传 offset 的内存环尾部模式恒为 true；offset 模式表示已追上文件末尾。 */
+  eof: boolean;
+}
+
+export interface JobOutputOptions {
+  /** 不传 offset 时返回内存环尾部的最新行数（1-200）。 */
+  lines?: number;
+  /** 按字节偏移增量读取输出文件。 */
+  offset?: number;
+  /** 单次读取的最大字节数（后端上限 1MB）。 */
+  maxBytes?: number;
+}
+
 export const jobsApi = {
   async list(owner?: string): Promise<JobSnapshot[]> {
     const resp = await invoke<{ jobs?: JobSnapshot[] }>('jobs_list', owner ? { owner } : {});
@@ -41,5 +61,14 @@ export const jobsApi = {
 
   async cancel(jobId: string): Promise<void> {
     await invoke<void>('jobs_cancel', { id: jobId });
+  },
+
+  /** 批次 2E: 读取后台作业输出。query string 参数不做 camelCase 转换，用 snake_case。 */
+  async output(jobId: string, opts: JobOutputOptions = {}): Promise<JobOutputChunk> {
+    const args: Record<string, unknown> = { id: jobId };
+    if (opts.lines != null) args.lines = opts.lines;
+    if (opts.offset != null) args.offset = opts.offset;
+    if (opts.maxBytes != null) args.max_bytes = opts.maxBytes;
+    return invoke<JobOutputChunk>('jobs_output', args);
   },
 };

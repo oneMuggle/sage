@@ -70,7 +70,8 @@ describe('startSchedulerNotificationPoller', () => {
     vi.useRealTimers();
   });
 
-  it('禁用时一次请求都不发', async () => {    const fetchPending = vi.fn();
+  it('禁用时一次请求都不发', async () => {
+    const fetchPending = vi.fn();
     const stop = startSchedulerNotificationPoller({
       fetchPending,
       isEnabled: () => false,
@@ -121,12 +122,8 @@ describe('startSchedulerNotificationPoller', () => {
 
   it('shouldNotify=false 的条目跳过展示但照常回执', async () => {
     const fetchPending = vi.fn().mockResolvedValue({
-      off_peak_tasks: [
-        { title: 'off-peak done', kind: 'off_peak_task', outbox_id: 'o-1' },
-      ],
-      background_tasks: [
-        { title: 'shell done', kind: 'background_task', outbox_id: 'b-1' },
-      ],
+      off_peak_tasks: [{ title: 'off-peak done', kind: 'off_peak_task', outbox_id: 'o-1' }],
+      background_tasks: [{ title: 'shell done', kind: 'background_task', outbox_id: 'b-1' }],
     });
     const notify = vi.fn();
     const ack = vi.fn();
@@ -370,11 +367,7 @@ describe('aggregateNotificationItems', () => {
 
   it('空列表与缺失 kind 容错', () => {
     expect(aggregateNotificationItems([])).toEqual([]);
-    const result = aggregateNotificationItems([
-      { title: 'x' },
-      { title: 'y' },
-      { title: 'z' },
-    ]);
+    const result = aggregateNotificationItems([{ title: 'x' }, { title: 'y' }, { title: 'z' }]);
     expect(result).toHaveLength(1);
     expect(result[0].title).toBe('📬 3 条后台通知');
   });
@@ -391,9 +384,7 @@ describe('startSchedulerNotificationPoller 静默延后', () => {
 
   it('shouldDefer=true 的条目不展示、不回执（等窗口结束补发）', async () => {
     const fetchPending = vi.fn().mockResolvedValue({
-      background_tasks: [
-        { title: 'night done', kind: 'background_task', outbox_id: 'b-1' },
-      ],
+      background_tasks: [{ title: 'night done', kind: 'background_task', outbox_id: 'b-1' }],
       goal_notifications: [{ title: 'goal done', outbox_id: 'g-1' }],
     });
     const notify = vi.fn();
@@ -412,6 +403,29 @@ describe('startSchedulerNotificationPoller 静默延后', () => {
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'goal done' }));
     expect(ack).toHaveBeenCalledWith(['g-1']);
+    stop();
+  });
+
+  it('shouldDefer 第二参拿到 payload，可按后端 quiet_hours.in_window 延后', async () => {
+    const fetchPending = vi.fn().mockResolvedValue({
+      background_tasks: [{ title: 'night done', outbox_id: 'b-1' }],
+      quiet_hours: { enabled: true, start_hour: 22, end_hour: 8, in_window: true },
+    });
+    const notify = vi.fn();
+    const ack = vi.fn();
+    const stop = startSchedulerNotificationPoller({
+      fetchPending,
+      isEnabled: () => true,
+      shouldDefer: (_item, payload) => payload.quiet_hours?.in_window === true,
+      notify,
+      ack,
+      intervalMs: 1000,
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(notify).not.toHaveBeenCalled();
+    expect(ack).not.toHaveBeenCalled();
     stop();
   });
 
@@ -436,9 +450,7 @@ describe('startSchedulerNotificationPoller 静默延后', () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining({ title: '📬 3 条后台任务通知' }),
-    );
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: '📬 3 条后台任务通知' }));
     expect(ack).toHaveBeenCalledWith(['b-1', 'b-2', 'b-3']);
     stop();
   });

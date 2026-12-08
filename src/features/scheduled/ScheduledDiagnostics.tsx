@@ -8,6 +8,7 @@ import {
   type ScheduledOccurrence,
   type ScheduledRunRecord,
 } from '../../shared/api/scheduledClient';
+import { tasksHealthApi, type TasksHealthSnapshot } from '../../shared/api/tasksHealthApi';
 import { useI18n } from '../../shared/lib/i18n';
 
 function formatTime(value: number | string | null | undefined, locale: string): string {
@@ -26,24 +27,29 @@ export function ScheduledDiagnostics() {
   const [leader, setLeader] = useState<ScheduledLeaderSnapshot | null>(null);
   const [runs, setRuns] = useState<ScheduledRunRecord[]>([]);
   const [occurrences, setOccurrences] = useState<ScheduledOccurrence[]>([]);
+  const [health, setHealth] = useState<TasksHealthSnapshot | null>(null);
   const loadedRef = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [snapshot, runResult, occurrenceResult, leaderSnapshot] = await Promise.all([
-        scheduledClient.doctor(),
-        scheduledClient.runs({ limit: 20, task_kind: 'scheduled' }),
-        scheduledClient.occurrences({ limit: 20 }),
-        scheduledClient.leader(),
-      ]);
+      const [snapshot, runResult, occurrenceResult, leaderSnapshot, healthSnapshot] =
+        await Promise.all([
+          scheduledClient.doctor(),
+          scheduledClient.runs({ limit: 20, task_kind: 'scheduled' }),
+          scheduledClient.occurrences({ limit: 20 }),
+          scheduledClient.leader(),
+          // 批次 2E X3: 聚合健康视图按域降级 —— 请求失败不拖垮整个诊断面板
+          tasksHealthApi.get().catch(() => null),
+        ]);
       setDoctor(snapshot);
       setLeader(leaderSnapshot);
       setRuns(Array.isArray(runResult?.runs) ? runResult.runs : []);
       setOccurrences(
         Array.isArray(occurrenceResult?.occurrences) ? occurrenceResult.occurrences : [],
       );
+      setHealth(healthSnapshot);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -116,10 +122,7 @@ export function ScheduledDiagnostics() {
       },
       {
         label: t('scheduled.diagnostics.incidents'),
-        value: String(
-          (doctor.incidents ?? []).filter((item) => item.state !== 'resolved')
-            .length,
-        ),
+        value: String((doctor.incidents ?? []).filter((item) => item.state !== 'resolved').length),
       },
     );
   }
@@ -127,6 +130,51 @@ export function ScheduledDiagnostics() {
   const occurrenceCounts = Object.entries(doctor?.occurrence_status_counts ?? {}).filter(
     ([, count]) => Number(count) > 0,
   );
+
+  const healthChips: Array<{ label: string; value: string }> = [];
+  if (health) {
+    const jobs = health.jobs;
+    healthChips.push({
+      label: t('scheduled.health.jobs'),
+      value: jobs.available
+        ? `${jobs.running} ${t('scheduled.health.running')} · ${jobs.stalled} ${t(
+            'scheduled.health.stalled',
+          )} · ${jobs.lost} ${t('scheduled.health.lost')}`
+        : t('scheduled.health.unavailable'),
+    });
+    const offPeak = health.off_peak;
+    healthChips.push({
+      label: t('scheduled.health.offPeak'),
+      value: offPeak.available
+        ? `${offPeak.running} ${t('scheduled.health.running')} · ${offPeak.queued} ${t(
+            'scheduled.health.queued',
+          )}`
+        : t('scheduled.health.unavailable'),
+    });
+    const goals = health.goals;
+    healthChips.push({
+      label: t('scheduled.health.goals'),
+      value: goals.available
+        ? `${goals.active.length} ${t('scheduled.health.active')}`
+        : t('scheduled.health.unavailable'),
+    });
+    const scheduled = health.scheduled;
+    healthChips.push({
+      label: t('scheduled.health.scheduled'),
+      value: scheduled.available
+        ? `${scheduled.missed} ${t('scheduled.health.missed')} · ${scheduled.expired} ${t(
+            'scheduled.health.expired',
+          )}${scheduled.leader?.is_holder ? ` · ${t('scheduled.health.leader')}` : ''}`
+        : t('scheduled.health.unavailable'),
+    });
+    healthChips.push({
+      label: t('scheduled.health.notifications'),
+      value: health.notifications.available
+        ? String(health.notifications.pending_total)
+        : t('scheduled.health.unavailable'),
+    });
+  }
+
   const misfires = (doctor?.misfire_log ?? []).slice(0, 5);
   const nextFires = (doctor?.next_fires ?? []).slice(0, 5);
   const incidents = (doctor?.incidents ?? [])
@@ -207,6 +255,61 @@ export function ScheduledDiagnostics() {
                 ))}
               </div>
 
+              {health && (
+                <div className="flex flex-col gap-2" data-testid="tasks-health-section">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-ui-xs font-medium text-text-secondary">
+                      {t('scheduled.health.title')}
+                    </h4>
+                    <span className="text-ui-xs text-text-secondary">
+                      {t('scheduled.health.generatedAt')}: {formatTime(health.generated_at, locale)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {healthChips.map((chip) => (
+                      <span
+                        key={chip.label}
+                        className="text-ui-xs px-2 py-1 rounded bg-muted/15 text-text-secondary"
+                      >
+                        {chip.label}: <span className="text-text">{chip.value}</span>
+                      </span>
+                    ))}
+                  </div>
+                  {health.jobs.available && health.jobs.stalled_jobs.length > 0 && (
+                    <DiagnosticsTable
+                      title={t('scheduled.health.stalledJobs')}
+                      headers={[
+                        t('scheduled.health.job'),
+                        t('scheduled.health.progressAge'),
+                        t('scheduled.health.reason'),
+                      ]}
+                      rows={health.jobs.stalled_jobs.map((job) => [
+                        job.label,
+                        job.progress_age_s != null ? `${job.progress_age_s}s` : '',
+                        job.stall_reason ?? '',
+                      ])}
+                      empty={t('scheduled.diagnostics.empty')}
+                    />
+                  )}
+                  {health.goals.available && health.goals.active.length > 0 && (
+                    <DiagnosticsTable
+                      title={t('scheduled.health.activeGoals')}
+                      headers={[
+                        t('scheduled.health.goal'),
+                        t('scheduled.diagnostics.status'),
+                        t('scheduled.health.round'),
+                      ]}
+                      rows={health.goals.active.map((goal) => [
+                        goal.name,
+                        goal.status,
+                        String(goal.current_round),
+                      ])}
+                      empty={t('scheduled.diagnostics.empty')}
+                    />
+                  )}
+                </div>
+              )}
+
               <div className="grid gap-3 md:grid-cols-2">
                 <div>
                   <h4 className="text-ui-xs font-medium text-text-secondary mb-1">
@@ -247,12 +350,7 @@ export function ScheduledDiagnostics() {
 
               <DiagnosticsTable
                 title={t('scheduled.diagnostics.incidents')}
-                headers={[
-                  t('scheduled.diagnostics.status'),
-                  'count',
-                  'last_seen_at',
-                  'signature',
-                ]}
+                headers={[t('scheduled.diagnostics.status'), 'count', 'last_seen_at', 'signature']}
                 rows={incidents.map((incident) => [
                   incident.state,
                   String(incident.count),

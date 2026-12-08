@@ -99,10 +99,18 @@ interface TaskCenterState {
   delivery: DeliveryDrawerState;
   /** Phase 5: 当前打开的后台 shell 输出抽屉（shell_id；null = 关闭）。 */
   shellStream: string | null;
+  /** 批次 2E: 当前打开的后台作业输出抽屉（job_id；null = 关闭）。 */
+  jobOutput: string | null;
+  /** 批次 2E: 当前打开的闲时任务详情抽屉（task_id；null = 关闭）。 */
+  offPeakDetail: string | null;
   openDelivery: (next: Exclude<DeliveryDrawerState, null>) => void;
   closeDelivery: () => void;
   openShellStream: (shellId: string) => void;
   closeShellStream: () => void;
+  openJobOutput: (jobId: string) => void;
+  closeJobOutput: () => void;
+  openOffPeakDetail: (taskId: string) => void;
+  closeOffPeakDetail: () => void;
   registerTask: (
     id: string,
     kind: TaskKind,
@@ -144,14 +152,24 @@ export const useTaskCenterStore = create<TaskCenterState>((set) => ({
   tasks: {},
   delivery: null,
   shellStream: null,
+  jobOutput: null,
+  offPeakDetail: null,
   pendingHighlight: null,
   setHighlight: (docName) => set({ pendingHighlight: { docName, at: Date.now() } }),
   clearHighlight: () => set({ pendingHighlight: null }),
   // 抽屉互斥：同时只开一个全局抽屉。
-  openDelivery: (next) => set({ delivery: next, shellStream: null }),
+  openDelivery: (next) =>
+    set({ delivery: next, shellStream: null, jobOutput: null, offPeakDetail: null }),
   closeDelivery: () => set({ delivery: null }),
-  openShellStream: (shellId) => set({ shellStream: shellId, delivery: null }),
+  openShellStream: (shellId) =>
+    set({ shellStream: shellId, delivery: null, jobOutput: null, offPeakDetail: null }),
   closeShellStream: () => set({ shellStream: null }),
+  openJobOutput: (jobId) =>
+    set({ jobOutput: jobId, delivery: null, shellStream: null, offPeakDetail: null }),
+  closeJobOutput: () => set({ jobOutput: null }),
+  openOffPeakDetail: (taskId) =>
+    set({ offPeakDetail: taskId, delivery: null, shellStream: null, jobOutput: null }),
+  closeOffPeakDetail: () => set({ offPeakDetail: null }),
   registerTask: (id, kind, title, phase, docName) =>
     set((state) => {
       const existing = state.tasks[id];

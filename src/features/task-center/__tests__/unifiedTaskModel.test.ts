@@ -403,6 +403,8 @@ describe('unifiedTaskModel / off_peak 与 job 归一（批次 2d）', () => {
     });
     expect(u?.cancelRef).toEqual({ source: 'off_peak', rawId: 'o1' });
     expect(u?.startedAt).toBeNull();
+    // 批次 2E: 任务中心动作矩阵 —— 行点击打开闲时详情抽屉
+    expect(u?.openTarget).toEqual({ kind: 'off-peak-detail', taskId: 'o1' });
 
     expect(normalizeOffPeakTask(offPeak({ status: 'completed' }))).toBeNull();
   });
@@ -423,6 +425,8 @@ describe('unifiedTaskModel / off_peak 与 job 归一（批次 2d）', () => {
       cancellable: true,
     });
     expect(running?.startedAt).toBe(Date.parse('2026-12-05T10:00:00Z'));
+    // 批次 2E: 任务中心动作矩阵 —— 行点击打开作业输出抽屉
+    expect(running?.openTarget).toEqual({ kind: 'job-output', jobId: 'j1' });
 
     const failed = normalizeJobTask(job({ status: 'failed', result_summary: 'crash' }));
     expect(failed?.error).toBe('crash');
