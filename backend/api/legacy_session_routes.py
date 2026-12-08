@@ -35,6 +35,7 @@ from backend.chat.compaction import (
     compact_messages,
     should_compact,
 )
+from backend.chat.running_work import render_running_work
 from backend.chat.specialist_binding import validate_specialist_id
 from backend.data.answer_version_repo import AnswerVersionError, AnswerVersionRepository
 from backend.data.database import get_database, make_with_db_lock
@@ -414,7 +415,13 @@ async def compact_session(session_id: str):
             return error_json(502, "compaction_failed", str(exc))
 
         try:
-            after = _legacy_routes._persist_compaction(session_id, messages, new_messages, removed_count)
+            after = _legacy_routes._persist_compaction(
+                session_id,
+                messages,
+                new_messages,
+                removed_count,
+                running_work_note=render_running_work(session_id),
+            )
         except Exception as exc:
             # 单事务已回滚——DB 保持压缩前状态（CRITICAL-1 的核心保证）。
             logger.warning(
