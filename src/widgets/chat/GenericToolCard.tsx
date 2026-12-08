@@ -5,7 +5,7 @@
  * humanized 标题、耗时、插件归属、blocked 卡片、证据预览与附加内容。
  * 抽取目的：Message.tsx 架构棘轮只剩 1 行余量，新逻辑必须落在独立文件。
  */
-import { CheckCircle2, Loader2, Wrench, XCircle } from 'lucide-react';
+import { Ban, CheckCircle2, Loader2, Wrench, XCircle } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 
 import { useI18n } from '../../shared/lib/i18n';
@@ -26,6 +26,7 @@ const STATUS_META: Record<
   waiting: { Icon: Loader2, label: '等待审批', cls: 'text-warning animate-spin' },
   success: { Icon: CheckCircle2, label: '完成', cls: 'text-success' },
   error: { Icon: XCircle, label: '失败', cls: 'text-error' },
+  aborted: { Icon: Ban, label: '已中止', cls: 'text-muted' },
 };
 
 interface GenericToolCardProps {

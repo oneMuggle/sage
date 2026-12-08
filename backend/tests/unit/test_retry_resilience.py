@@ -236,6 +236,27 @@ async def test_run_lane_with_retry_without_backoff_no_sleep(monkeypatch):
     assert sleeps == []
 
 
+@pytest.mark.asyncio()
+async def test_run_lane_with_retry_invokes_on_retry_per_attempt():
+    """2026-12-08：每次 executor 返回 retrying 时回调 on_retry（task.retrying
+    生产端的挂点）；回调异常不得打断重试循环。"""
+    from backend.orchestration import subagent_runner as sr
+
+    seen = []
+
+    def _on_retry(result):
+        seen.append(result.get("retry_count"))
+        raise RuntimeError("观测故障不得打断重试")
+
+    executor = _RetryThenSucceedExecutor()
+    result = await sr.run_lane_with_retry(
+        executor, _SimpleLane(), "t3", on_retry=_on_retry
+    )
+
+    assert result["status"] == "succeeded"
+    assert seen == [1, 2]
+
+
 def test_recovery_policy_default_backoff_is_interactive_friendly():
     """默认退避 [5,15,30]（原占位 [30,120,600] 无消费者的历史遗留）。"""
     assert RecoveryPolicy().retry_backoff_secs == [5, 15, 30]

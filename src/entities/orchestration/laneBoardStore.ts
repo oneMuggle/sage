@@ -29,6 +29,8 @@ interface LaneBoardState {
   planRevisionsByRun: Record<string, PlanRevisionInfo>;
   /** 2026-12-05（B5）：task.step.* → 每 lane 最近步骤时间线（卡片末条展示）。 */
   stepByLane: Record<string, LaneStepView[]>;
+  /** 2026-12-08：lane.stalled 心跳外显（只展示，不改变 lane 状态机）。 */
+  healthByLane: Record<string, LaneHealthView>;
   loading: boolean;
   error: string | null;
   teamIdFilter: string | null;
@@ -66,10 +68,23 @@ const CANONICAL_TASK_STATUS: Record<string, LaneStatus> = {
   'task.retrying': 'ready',
   'task.waiting_approval': 'blocked',
   'task.waiting_input': 'blocked',
+  'task.paused': 'blocked',
+  'task.resumed': 'running',
   'task.succeeded': 'succeeded',
   'task.completed': 'succeeded',
   'task.failed': 'failed',
   'task.cancelled': 'cancelled',
+  'task.skipped': 'cancelled',
+};
+
+/** 2026-12-08：lane.* canonical 事件 → LaneStatus 投影表。 */
+const CANONICAL_LANE_STATUS: Record<string, LaneStatus> = {
+  'lane.ready': 'ready',
+  'lane.running': 'running',
+  'lane.retrying': 'ready',
+  'lane.succeeded': 'succeeded',
+  'lane.failed': 'failed',
+  'lane.stopped': 'stopped',
 };
 
 /** 2026-12-05（B5）：`task.step.*` 投影出的 lane 步骤视图（每 lane 保留最近 5 条）。 */
@@ -83,6 +98,12 @@ export interface LaneStepView {
 }
 
 export const MAX_STEPS_PER_LANE = 5;
+
+/** 2026-12-08：lane.stalled 观测视图（健康徽章数据源）。 */
+export interface LaneHealthView {
+  status: 'stalled' | 'dead';
+  at: number;
+}
 
 /**
  * 2026-12-05（v30）：canonical 事件的 lane 键解析。
@@ -152,14 +173,47 @@ function applyStepEvent(
     return;
   }
 
-  const failed = event.event_type === 'task.step.failed' || payload.is_error === true;
+  // 2026-12-08：只有 completed/failed 是终态；progress/output_delta/created/
+  // waiting 只更新预览与保活，绝不把步骤置 done（此前 progress 会误判完成）。
+  const terminal =
+    event.event_type === 'task.step.completed' ||
+    event.event_type === 'task.step.failed' ||
+    payload.is_error === true;
   const duration = typeof payload.duration_ms === 'number' ? payload.duration_ms : undefined;
   const preview =
     typeof payload.preview === 'string'
       ? payload.preview
-      : typeof payload.error === 'string'
-        ? payload.error
-        : undefined;
+      : typeof payload.output_preview === 'string'
+        ? payload.output_preview
+        : typeof payload.error === 'string'
+          ? payload.error
+          : undefined;
+  if (!terminal) {
+    const existing = current.find((step) => step.step_id === stepId);
+    const next = existing
+      ? current.map((step) =>
+          step.step_id === stepId ? { ...step, preview: preview ?? step.preview } : step,
+        )
+      : [
+          ...current,
+          {
+            step_id: stepId,
+            name,
+            status: 'running' as const,
+            started_at: event.occurred_at,
+            preview,
+          },
+        ];
+    set({
+      stepByLane: {
+        ...get().stepByLane,
+        [laneId]: next.slice(-MAX_STEPS_PER_LANE),
+      },
+    });
+    return;
+  }
+
+  const failed = event.event_type === 'task.step.failed' || payload.is_error === true;
   const nextStatus: LaneStepView['status'] = failed ? 'failed' : 'done';
   const existingIndex = current.findIndex((step) => step.step_id === stepId);
   let next = current.map((step) =>
@@ -193,6 +247,66 @@ function applyStepEvent(
   });
 }
 
+/** 2026-12-08：保留仍存在的 lane 的健康标记（load/refresh 后清理孤儿）。 */
+function pruneHealth(
+  map: Record<string, LaneHealthView>,
+  lanes: readonly Lane[],
+): Record<string, LaneHealthView> {
+  const ids = new Set(lanes.map((lane) => lane.lane_id));
+  const out: Record<string, LaneHealthView> = {};
+  for (const [laneId, view] of Object.entries(map)) {
+    if (ids.has(laneId)) out[laneId] = view;
+  }
+  return out;
+}
+
+/**
+ * 2026-12-08：lane.* canonical 事件 → 看板投影。
+ *
+ * lane.stalled 只写 healthByLane（健康徽章），**不改变 lane 状态机**；
+ * 其余生命周期事件按 entity.lane_id 精确命中现存卡片，未知 lane 忽略。
+ */
+function applyLaneEvent(
+  set: (partial: Partial<LaneBoardState>) => void,
+  get: () => LaneBoardState,
+  laneId: string,
+  event: RunEvent,
+): void {
+  const payload = (event.payload ?? {}) as Record<string, unknown>;
+  if (event.event_type === 'lane.stalled') {
+    const status: LaneHealthView['status'] = payload.status === 'dead' ? 'dead' : 'stalled';
+    set({
+      healthByLane: {
+        ...get().healthByLane,
+        [laneId]: { status, at: event.occurred_at },
+      },
+    });
+    return;
+  }
+  const newStatus = CANONICAL_LANE_STATUS[event.event_type];
+  if (!newStatus) return;
+  const { lanes } = get();
+  const index = lanes.findIndex((lane) => lane.lane_id === laneId);
+  if (index === -1) return;
+  const existing = lanes[index] as Lane;
+  const terminal = newStatus === 'succeeded' || newStatus === 'failed' || newStatus === 'stopped';
+  const updated: Lane = {
+    ...existing,
+    status: newStatus,
+    completed_at: terminal ? event.occurred_at : existing.completed_at,
+    started_at:
+      newStatus === 'running' && existing.started_at == null
+        ? event.occurred_at
+        : existing.started_at,
+  };
+  const nextHealth = { ...get().healthByLane };
+  delete nextHealth[laneId];
+  set({
+    lanes: lanes.map((lane, i) => (i === index ? updated : lane)),
+    healthByLane: nextHealth,
+  });
+}
+
 function groupLanes(lanes: readonly Lane[]): LaneBoardGroup {
   const active: Lane[] = [];
   const blocked: Lane[] = [];
@@ -216,6 +330,7 @@ export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
   boardSummary: null,
   planRevisionsByRun: {},
   stepByLane: {},
+  healthByLane: {},
   loading: false,
   error: null,
   teamIdFilter: null,
@@ -226,7 +341,11 @@ export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
       const params: { team_id?: string } = {};
       if (teamId) params.team_id = teamId;
       const lanes = await orchestrationClient.listLanes(params);
-      set({ lanes, loading: false });
+      set({
+        lanes,
+        loading: false,
+        healthByLane: pruneHealth(get().healthByLane, lanes),
+      });
       // P2-5: board 快照独立拉取 —— 失败只降级摘要（置 null），
       // 不影响 lanes 渲染（降级铁律的前端对应物）。
       try {
@@ -246,7 +365,11 @@ export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
     if (teamIdFilter) params.team_id = teamIdFilter;
     try {
       const lanes = await orchestrationClient.listLanes(params);
-      set({ lanes, error: null });
+      set({
+        lanes,
+        error: null,
+        healthByLane: pruneHealth(get().healthByLane, lanes),
+      });
       // 与 load() 同构：board 摘要失败静默降级，不阻塞 lanes。
       try {
         const snapshot = await orchestrationClient.getBoard('ops_full');
@@ -357,6 +480,14 @@ export const useLaneBoardStore = create<LaneBoardState>((set, get) => ({
     }
     const newStatus = CANONICAL_TASK_STATUS[event.event_type];
     const isStepEvent = event.event_type.startsWith('task.step.');
+    // 2026-12-08：lane.* 域事件（含 lane.stalled）按 entity.lane_id 投影。
+    if (event.event_type.startsWith('lane.')) {
+      const laneId = event.entity?.lane_id;
+      if (laneId && get().lanes.some((lane) => lane.lane_id === laneId)) {
+        applyLaneEvent(set, get, laneId, event);
+      }
+      return;
+    }
     if (!isStepEvent && !newStatus) return;
     const laneId = resolveLaneId(get().lanes, event);
     if (!laneId) return; // 未知 lane（API 直建/已清理/其他 run）—— 忽略

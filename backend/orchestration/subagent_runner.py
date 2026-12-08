@@ -102,6 +102,17 @@ def run_lane_accepts_backoff(fn: Any) -> bool:
     return func_accepts_kwarg(target, "backoff_secs")
 
 
+def run_lane_accepts_on_retry(fn: Any) -> bool:
+    """探测 ``run_lane_with_retry`` 是否接受 ``on_retry`` kwarg（2026-12-08）。
+
+    与 ``run_lane_accepts_backoff`` 同款穿透逻辑：旧的三参测试桩不得被
+    新 kwarg 打爆，只有真实函数或声明了该参数的 fake 才接收重试回调。
+    """
+    probe = getattr(fn, "side_effect", None)
+    target = probe if callable(probe) else fn
+    return func_accepts_kwarg(target, "on_retry")
+
+
 def _resolve_workflow_mode(task: Any) -> str:
     """解析任务的 workflow_mode：packet > parameters > env > 默认 "tdd"。
 
@@ -592,6 +603,7 @@ async def run_lane_with_retry(
     backoff_secs: Optional[List[int]] = None,
     *,
     heartbeat_interval_s: float = 60.0,
+    on_retry: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """执行 lane 并在 executor 返回 ``retrying`` 时循环再调（retry 语义）。
 
@@ -607,6 +619,10 @@ async def run_lane_with_retry(
 
     ``heartbeat_interval_s``：执行期间 lane 心跳 pinger 的刷新间隔（默认
     60s；测试可注入短间隔以验证启动/停止）。
+
+    ``on_retry``：2026-12-08 —— 每当 executor 返回 ``retrying``（下一次
+    尝试前）回调一次，携带 result dict。调用方据此发布 canonical
+    ``task.retrying`` 事件；回调异常只记 debug，绝不影响重试循环。
     """
     # 2026-12-06：心跳生产端接线 —— LaneHeartbeat.last_ping_at 此前只在
     # mark_running 时初始化一次，运行超过 stalled_after（默认 300s）的 lane
@@ -625,6 +641,12 @@ async def run_lane_with_retry(
     try:
         result = await executor.execute_lane(lane, agent_id)
         while result.get("status") == "retrying":
+            # 2026-12-08：重试前回调（canonical task.retrying 生产端）。
+            if on_retry is not None:
+                try:
+                    on_retry(result)
+                except Exception as exc:  # noqa: BLE001 — 观测不得影响重试
+                    logger.debug("on_retry 回调失败 lane=%s: %s", lane.lane_id, exc)
             if backoff_secs:
                 attempt = result.get("retry_count") or len(backoff_secs)
                 try:

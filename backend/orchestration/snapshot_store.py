@@ -37,6 +37,9 @@ class _TaskSnapshot:
     last_event_at: int = 0
     error: Optional[str] = None
     output_preview: Optional[str] = None
+    #: 2026-12-08：计划依赖与标签（task 生命周期 payload 透传，依赖图数据源）。
+    blocked_by: List[str] = field(default_factory=list)
+    label: str = ""
 
 
 @dataclass
@@ -139,6 +142,14 @@ class SnapshotStore:
         task.revision += 1
         payload = event.payload
 
+        # 2026-12-08：依赖/标签随生命周期 payload 透传（缺失不覆盖）。
+        blocked_by = payload.get("blocked_by")
+        if isinstance(blocked_by, (list, tuple)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
+            task.blocked_by = [str(item) for item in blocked_by]
+        label = payload.get("label")
+        if isinstance(label, str) and label:
+            task.label = label
+
         if event.event_type in ("task.created", "task.planned"):
             task.status = "planned" if event.event_type == "task.planned" else "pending"
             task.agent_id = payload.get("agent_id", task.agent_id)
@@ -159,6 +170,11 @@ class SnapshotStore:
         elif event.event_type == "task.cancelled":
             task.status = "cancelled"
             task.finished_at = event.occurred_at
+        elif event.event_type == "task.skipped":
+            # 2026-12-08：cascade=skip / 步骤确认 skip 的规范终态。
+            task.status = "skipped"
+            task.finished_at = event.occurred_at
+            task.error = payload.get("reason") or task.error
         elif event.event_type == "task.retrying":
             task.status = "retrying"
         elif event.event_type == "task.paused":
@@ -210,6 +226,8 @@ class SnapshotStore:
                     output_preview=t.output_preview,
                     revision=t.revision,
                     error=t.error,
+                    blocked_by=list(t.blocked_by),
+                    label=t.label,
                 )
                 for t in run.tasks.values()
             ],

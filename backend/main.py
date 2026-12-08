@@ -996,6 +996,7 @@ async def _deferred_startup_init(
         from backend.data.agent_repo import AgentRepository
         from backend.orchestration.agent_adapter import SeededAgentRegistry
         from backend.orchestration.heartbeat import HeartbeatMonitor
+        from backend.orchestration.lane_health import make_lane_health_callback
         from backend.orchestration.lane_registry import LaneRegistry
         from backend.orchestration.planner import Planner
         from backend.orchestration.router import DispatchStrategy, Router
@@ -1019,6 +1020,10 @@ async def _deferred_startup_init(
             check_interval=30.0,
             stalled_after=300.0,
             dead_after=600.0,
+            # 2026-12-08：检测到 stalled/dead 时外显 canonical lane.stalled
+            # （只观测不杀执行；恢复动作留给 P1 recovery recipe）。
+            on_stalled=make_lane_health_callback("stalled"),
+            on_dead=make_lane_health_callback("dead"),
         )
         await app.state.heartbeat_monitor.start()
         logger.info(
