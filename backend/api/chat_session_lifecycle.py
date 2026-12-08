@@ -38,9 +38,9 @@ from backend.chat.compaction_events import (
 )
 from backend.chat.compaction_guard import CompactionGuard
 from backend.chat.compaction_plan import resolve_keep_recent_tokens
-from backend.chat.running_work import render_running_work
 from backend.chat.compaction_support import post_compaction_validate
 from backend.chat.prepared_compaction import PreparedCompaction
+from backend.chat.running_work import render_running_work
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
 from backend.memory import get_memory_manager
@@ -230,7 +230,7 @@ def _persist_compaction(
     if running_work_note:
         # P0: 运行中工作清单追加在续接消息末尾——它比摘要更新，
         # 模型据此避免重复派发任务（job 完成时另有通知）。
-        summary_content = "{}\n\n{}".format(summary_content, running_work_note)
+        summary_content = f"{summary_content}\n\n{running_work_note}"
     first_kept = messages[removed_count] if len(messages) > removed_count else None
     created_at = (first_kept.created_at - 1) if first_kept is not None else int(time.time() * 1000)
     # Task 14 (context-isolation): 续接摘要继承被压缩段的 segment_id,

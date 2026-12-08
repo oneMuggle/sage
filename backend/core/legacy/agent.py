@@ -1236,7 +1236,7 @@ class SageAgent:
             segments.append(
                 {
                     "type": "text",
-                    "text": "[已省略 {} 张较早图片：请求体积预算]".format(dropped),
+                    "text": f"[已省略 {dropped} 张较早图片：请求体积预算]",
                 }
             )
         segments.extend(

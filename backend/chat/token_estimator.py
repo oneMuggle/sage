@@ -128,7 +128,8 @@ def _jpeg_dimensions(data: bytes) -> Optional[Tuple[int, int]]:
     return None
 
 
-def _webp_dimensions(data: bytes) -> Optional[Tuple[int, int]]:
+def _webp_dimensions(data: bytes) -> Optional[Tuple[int, int]]:  # noqa: PLR0911
+    """WebP 三种子格式的尺寸解析（多返回点拆分反而不如单函数可读）。"""
     if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
         return None
     chunk_type = data[12:16]
@@ -222,10 +223,7 @@ _CJK_RANGES: Tuple[Tuple[int, int], ...] = (
 
 def _is_cjk_char(char: str) -> bool:
     code_point = ord(char)
-    for start, end in _CJK_RANGES:
-        if start <= code_point <= end:
-            return True
-    return False
+    return any(start <= code_point <= end for start, end in _CJK_RANGES)
 
 
 def _calibrated_heuristic(text: str) -> int:
@@ -339,7 +337,7 @@ def _part_media_url(part) -> Optional[str]:
         media_type = source.get("media_type") or "image/png"
         data = source.get("data")
         if isinstance(data, str) and data:
-            return "data:{};base64,{}".format(media_type, data)
+            return f"data:{media_type};base64,{data}"
     return None
 
 

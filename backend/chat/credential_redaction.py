@@ -51,8 +51,7 @@ def redact_secrets(text: str) -> str:
     redacted = _AWS_RE.sub(_MASK, redacted)
     redacted = _SLACK_RE.sub(_MASK, redacted)
     redacted = _BEARER_RE.sub("Bearer " + _MASK, redacted)
-    redacted = _ASSIGN_RE.sub(r"\1" + _MASK, redacted)
-    return redacted
+    return _ASSIGN_RE.sub(r"\1" + _MASK, redacted)
 
 
 __all__ = ["redact_secrets"]
