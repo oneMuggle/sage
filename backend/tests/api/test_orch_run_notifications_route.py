@@ -56,7 +56,7 @@ def test_pending_notifications_includes_orch_runs_key():
 
 
 def test_pending_notifications_drains_orch_run_notifications():
-    """队列里的编排终态通知经端点排空并原样返回（含深链锚点）。"""
+    """队列里的编排终态通知经端点返回（含深链锚点），ack 后不再出现。"""
     get_orch_run_notification_queue().push(
         "orch-route-1",
         "completed",
@@ -75,6 +75,16 @@ def test_pending_notifications_drains_orch_run_notifications():
     assert items[0]["session_id"] == "s-42"
     assert items[0]["task_id"] == "task-7"
 
-    # 端点是排空语义：第二次拉取为空
+    # X2：端点改为 outbox 拉取语义 —— 未回执时重复返回（at-least-once）。
     resp2 = client.get("/api/v1/scheduled/notifications/pending")
-    assert resp2.json()["orch_runs"] == []
+    again = resp2.json()["orch_runs"]
+    assert any(it["outbox_id"] == items[0]["outbox_id"] for it in again)
+
+    ack = client.post(
+        "/api/v1/scheduled/notifications/ack",
+        json={"outbox_ids": [items[0]["outbox_id"]]},
+    )
+    assert ack.status_code == 200
+    assert ack.json()["acknowledged"] == 1
+    after = client.get("/api/v1/scheduled/notifications/pending").json()
+    assert after["orch_runs"] == []

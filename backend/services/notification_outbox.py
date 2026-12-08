@@ -21,6 +21,13 @@ fire 时间戳（如 ``{task_id}:{fire_epoch_ms}``）。
 支持的 kind：
 - ``goal`` / ``background_task`` / ``evolution_task``（M0.8 已有）
 - ``scheduled_task`` / ``off_peak_task``（v2 新增）
+- ``todo_reminder`` / ``project_health`` / ``orch_run_*``（X2：三路进程内
+  deque 迁入 outbox，获得回执语义与重启持久化）
+
+**X2 覆盖历史**：确定性 id 覆盖前，旧行归档到
+``notification_outbox_history``（v40 迁移），保留最近 :data:`HISTORY_LIMIT`
+行，供 ``GET /scheduled/notifications/history`` 排障查询。归档失败按
+debug 降级，绝不影响通知投递主路径。
 """
 
 from __future__ import annotations
@@ -37,10 +44,39 @@ logger = logging.getLogger(__name__)
 #: 单次 pull 最大条数（防止消费方慢导致一次性灌爆内存）。
 DRAIN_BATCH_SIZE = 50
 
+#: 覆盖归档保留的历史行数上限（全局，按最新裁剪）。
+HISTORY_LIMIT = 200
+
+#: 待办提醒通知的 outbox kind（X2）。
+TODO_REMINDER_KIND = "todo_reminder"
+
+#: 项目健康告警的 outbox kind（X2）。
+PROJECT_HEALTH_KIND = "project_health"
+
+#: 编排 run 通知的 outbox kind 集合（X2；状态 → kind 映射在
+#: ``orch_run_notifications._STATUS_TITLES``）。
+ORCH_RUN_KINDS = frozenset(
+    {
+        "orch_run_completed",
+        "orch_run_failed",
+        "orch_run_cancelled",
+        "orch_run_awaiting_approval",
+        "orch_run_updated",
+    }
+)
+
 #: 支持的 kind 白名单（防御性校验，避免拼写错误悄悄入库）。
 SUPPORTED_KINDS = frozenset(
-    {"goal", "background_task", "evolution_task", "scheduled_task", "off_peak_task"}
-)
+    {
+        "goal",
+        "background_task",
+        "evolution_task",
+        "scheduled_task",
+        "off_peak_task",
+        TODO_REMINDER_KIND,
+        PROJECT_HEALTH_KIND,
+    }
+) | ORCH_RUN_KINDS
 
 
 def _make_outbox_id(kind: str, ref_id: str) -> str:
@@ -51,6 +87,44 @@ def _make_outbox_id(kind: str, ref_id: str) -> str:
     不再产生，但与已存在旧行不冲突（旧行 id 不同，自然 drain 后退出）。
     """
     return f"notif_{kind}_{ref_id}"
+
+
+def _archive_superseded(conn: Any, outbox_id: str, kind: str) -> None:
+    """覆盖前把旧行归档到 ``notification_outbox_history``（X2）。
+
+    历史留痕是增强能力：表缺失（旧库/精简测试夹具）或写入失败都按
+    debug 降级，不阻塞 ``push_notification`` 主路径。
+    """
+    try:
+        row = conn.execute(
+            "SELECT payload, created_at, delivered_at FROM notification_outbox "
+            "WHERE id = ?",
+            (outbox_id,),
+        ).fetchone()
+        if row is None:
+            return
+        conn.execute(
+            """
+            INSERT INTO notification_outbox_history
+                (outbox_id, kind, payload, created_at, superseded_at, was_delivered)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                outbox_id,
+                kind,
+                row["payload"],
+                row["created_at"],
+                utc_now().isoformat(),
+                1 if row["delivered_at"] else 0,
+            ),
+        )
+        conn.execute(
+            "DELETE FROM notification_outbox_history WHERE id NOT IN "
+            "(SELECT id FROM notification_outbox_history ORDER BY id DESC LIMIT ?)",
+            (HISTORY_LIMIT,),
+        )
+    except Exception as e:  # noqa: BLE001 — 历史留痕失败不影响投递
+        logger.debug("Outbox history archive skipped (%s): %s", outbox_id, e)
 
 
 def push_notification(kind: str, ref_id: str, payload: Dict[str, Any]) -> None:
@@ -69,6 +143,8 @@ def push_notification(kind: str, ref_id: str, payload: Dict[str, Any]) -> None:
     outbox_id = _make_outbox_id(kind, ref_id)
     conn = get_database().get_connection()
     try:
+        # X2：覆盖前把旧行归档（仅当同 id 行已存在时）。
+        _archive_superseded(conn, outbox_id, kind)
         # INSERT OR REPLACE：相同 id 的行被覆盖；created_at 重置为本次 push 时间。
         # 对 scheduled_task 等"每次 fire 都是新事件"的场景语义正确。
         conn.execute(
@@ -234,6 +310,69 @@ def push_off_peak_notification(
     push_notification("off_peak_task", task_id, payload)
 
 
+def push_todo_reminder_notification(ref_id: str, payload: Dict[str, Any]) -> None:
+    """便利函数：待办提醒（X2 迁出 ``TodoReminderScheduler`` 进程内 deque）。"""
+    push_notification(TODO_REMINDER_KIND, ref_id, payload)
+
+
+def push_project_health_notification(
+    project_id: str,
+    severity: str,
+    payload: Dict[str, Any],
+) -> None:
+    """便利函数：项目健康告警（X2）。
+
+    ref 用 ``{project_id}:{severity}`` —— 同一项目同一严重度的多次告警
+    坍缩为最新一条；不同严重度各自独立（与既有节流键语义一致）。
+    """
+    push_notification(PROJECT_HEALTH_KIND, f"{project_id}:{severity}", payload)
+
+
+def push_orch_run_notification(
+    kind: str,
+    run_id: str,
+    payload: Dict[str, Any],
+) -> None:
+    """便利函数：编排 run 通知（X2；kind ∈ :data:`ORCH_RUN_KINDS`）。"""
+    if kind not in ORCH_RUN_KINDS:
+        logger.warning(
+            "Orch run notification rejected: unknown kind=%s (run=%s)",
+            kind,
+            run_id,
+        )
+        return
+    push_notification(kind, run_id, payload)
+
+
+def prune_undelivered_kind(kind: str, max_rows: int) -> int:
+    """保留某 kind 最新 ``max_rows`` 条未投递行，删除更旧的未投递行。
+
+    用于给事件流型 kind（如 todo_reminder）复刻原 deque 的 bounded 语义：
+    无消费者时通知不会无限增长。已投递行不受影响。返回删除行数。
+    """
+    if max_rows <= 0:
+        return 0
+    conn = get_database().get_connection()
+    try:
+        cursor = conn.execute(
+            """
+            DELETE FROM notification_outbox
+            WHERE kind = ? AND delivered_at IS NULL AND rowid NOT IN (
+                SELECT rowid FROM notification_outbox
+                WHERE kind = ? AND delivered_at IS NULL
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT ?
+            )
+            """,
+            (kind, kind, int(max_rows)),
+        )
+        conn.commit()
+        return cursor.rowcount
+    except Exception as e:  # noqa: BLE001 — 裁剪失败不影响投递
+        logger.debug("Outbox prune skipped (%s): %s", kind, e)
+        return 0
+
+
 def drain_outbox(
     limit: int = DRAIN_BATCH_SIZE,
     kind: Optional[str] = None,
@@ -271,7 +410,7 @@ def drain_outbox(
             SELECT id, kind, payload, created_at
             FROM notification_outbox
             WHERE delivered_at IS NULL AND kind = ?
-            ORDER BY created_at ASC
+            ORDER BY created_at ASC, rowid ASC
             LIMIT ?
             """,
             (kind, limit),
@@ -282,7 +421,7 @@ def drain_outbox(
             SELECT id, kind, payload, created_at
             FROM notification_outbox
             WHERE delivered_at IS NULL
-            ORDER BY created_at ASC
+            ORDER BY created_at ASC, rowid ASC
             LIMIT ?
             """,
             (limit,),
@@ -371,3 +510,55 @@ def pending_counts_by_kind() -> Dict[str, int]:
     for row in cursor.fetchall():
         result[row["kind"]] = row["cnt"]
     return result
+
+
+def list_history(
+    kind: Optional[str] = None,
+    limit: int = 50,
+    outbox_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """查询被覆盖的 outbox 通知历史（X2，排障用；最新在前）。
+
+    Args:
+        kind: 可选按 kind 过滤。
+        limit: 最多返回条数（1..HISTORY_LIMIT）。
+        outbox_id: 可选按具体 outbox 行 id 过滤（同一实体的演进轨迹）。
+
+    每条含 ``history_id`` / ``outbox_id`` / ``superseded_at`` /
+    ``was_delivered`` 与归档时的原始 payload 字段。
+    """
+    limit = max(1, min(int(limit), HISTORY_LIMIT))
+    conn = get_database().get_connection()
+    clauses = []
+    params: List[Any] = []
+    if kind is not None:
+        clauses.append("kind = ?")
+        params.append(kind)
+    if outbox_id is not None:
+        clauses.append("outbox_id = ?")
+        params.append(outbox_id)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    cursor = conn.execute(
+        "SELECT id, outbox_id, kind, payload, created_at, superseded_at, "
+        f"was_delivered FROM notification_outbox_history {where} "
+        "ORDER BY id DESC LIMIT ?",
+        (*params, limit),
+    )
+    results = []
+    for row in cursor.fetchall():
+        try:
+            payload = json.loads(row["payload"])
+        except (json.JSONDecodeError, TypeError):
+            payload = {"raw": row["payload"]}
+        results.append(
+            {
+                "history_id": row["id"],
+                "outbox_id": row["outbox_id"],
+                "kind": row["kind"],
+                "created_at": row["created_at"],
+                "superseded_at": row["superseded_at"],
+                "was_delivered": bool(row["was_delivered"]),
+                **payload,
+            }
+        )
+    return results

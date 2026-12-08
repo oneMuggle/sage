@@ -103,3 +103,68 @@ describe('scheduled IPC envelope', () => {
     expect(Object.keys(body)).toEqual(['mode']);
   });
 });
+
+describe('批次 2E 任务系统路由', () => {
+  beforeEach(() => mockedFetch.mockReset());
+
+  it('jobs_output 拼 lines/offset/max_bytes 查询串', async () => {
+    mockedFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ lines: [], next_offset: 0, eof: true }),
+    });
+
+    await invokeBackend(
+      'jobs_output',
+      { id: 'job 1', lines: 200, offset: 42, max_bytes: 1024 },
+      'http://127.0.0.1:8765',
+    );
+
+    const [url, init] = mockedFetch.mock.calls[0] as [string, { method: string }];
+    expect(url).toBe(
+      'http://127.0.0.1:8765/api/v1/jobs/job%201/output?lines=200&offset=42&max_bytes=1024',
+    );
+    expect(init.method).toBe('GET');
+  });
+
+  it('tasks_health 走聚合健康端点', async () => {
+    mockedFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+
+    await invokeBackend('tasks_health', {}, 'http://127.0.0.1:8765');
+
+    const [url] = mockedFetch.mock.calls[0] as [string];
+    expect(url).toBe('http://127.0.0.1:8765/api/v1/tasks/health');
+  });
+
+  it('scheduled_pending_notifications 转发 quiet hours 偏好', async () => {
+    mockedFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+
+    await invokeBackend(
+      'scheduled_pending_notifications',
+      { quiet_hours_enabled: true, quiet_hours_start: 22, quiet_hours_end: 8 },
+      'http://127.0.0.1:8765',
+    );
+
+    const [url] = mockedFetch.mock.calls[0] as [string];
+    expect(url).toBe(
+      'http://127.0.0.1:8765/api/v1/scheduled/notifications/pending' +
+        '?quiet_hours_enabled=true&quiet_hours_start=22&quiet_hours_end=8',
+    );
+  });
+
+  it('notifications_history 拼 kind/limit/outbox_id 查询串', async () => {
+    mockedFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+
+    await invokeBackend(
+      'notifications_history',
+      { kind: 'goal', limit: 10, outbox_id: 'goal:g-1' },
+      'http://127.0.0.1:8765',
+    );
+
+    const [url] = mockedFetch.mock.calls[0] as [string];
+    expect(url).toBe(
+      'http://127.0.0.1:8765/api/v1/scheduled/notifications/history' +
+        '?kind=goal&limit=10&outbox_id=goal%3Ag-1',
+    );
+  });
+});

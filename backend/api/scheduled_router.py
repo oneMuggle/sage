@@ -406,25 +406,22 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
         }
 
     @router.get("/scheduled/notifications/pending")
-    def drain_pending_notifications() -> Dict[str, Any]:
-        # 局部导入:todo_reminder / notification_outbox 依赖工具层,
+    def drain_pending_notifications(
+        quiet_hours_enabled: bool = False,
+        quiet_hours_start: int = 22,
+        quiet_hours_end: int = 8,
+    ) -> Dict[str, Any]:
+        # 局部导入：notification_outbox / quiet_hours 依赖数据层，
         # 避免模块加载顺序耦合。
-        from backend.scheduler.todo_reminder import get_todo_reminder_scheduler
-        from backend.services.notification_outbox import drain_outbox
-        from backend.services.orch_run_notifications import (
-            get_orch_run_notification_queue,
+        from backend.services.notification_outbox import (
+            ORCH_RUN_KINDS,
+            PROJECT_HEALTH_KIND,
+            TODO_REMINDER_KIND,
+            drain_outbox,
         )
-        from backend.services.project_health_notifications import (
-            get_project_health_notification_queue,
-        )
+        from backend.services.quiet_hours import resolve_quiet_hours
 
-        reminder_scheduler = get_todo_reminder_scheduler()
-        todo_items = (
-            reminder_scheduler.get_pending_notifications()
-            if reminder_scheduler is not None
-            else []
-        )
-        # TEC v2 (G4)：定时任务通知也迁入持久化 outbox，按 kind 分桶拉取。
+        # TEC v2 (G4)：定时任务通知迁入持久化 outbox，按 kind 分桶拉取。
         # 拉取 ≠ 消费 —— Electron 显示后回执 ack 才写 delivered_at，
         # 后端重启不会吞掉未展示的通知（at-least-once）。
         #
@@ -432,7 +429,9 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
         # 多次调用会返回重叠的行集，导致 Electron 端重复显示 OS 通知
         # (HIGH-1) 并挤占 50 条 drain 预算 (HIGH-2)。
         # X2：按 kind 均分单轮投递预算（单类 ≤20），避免某类积压挤占其它类。
-        outbox_items = drain_outbox(per_kind_limit=20)
+        # X2：todo_reminder / project_health / orch_run_* 三路进程内 deque 也已
+        # 迁入 outbox —— 端点不再单独排空任何进程内队列，全部按 kind 分桶。
+        outbox_items = drain_outbox(per_kind_limit=20, limit=100)
         scheduled_items = [
             item for item in outbox_items if item.get("kind") == "scheduled_task"
         ]
@@ -441,11 +440,35 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
         off_peak_items = [
             item for item in outbox_items if item.get("kind") == "off_peak_task"
         ]
-        background_items = [
-            item
-            for item in outbox_items
-            if item.get("kind") not in ("scheduled_task", "goal", "off_peak_task")
+        todo_items = [
+            item for item in outbox_items if item.get("kind") == TODO_REMINDER_KIND
         ]
+        # 2026-11-14 M1 / X2: 项目健康告警（逾期 / 阻塞）
+        project_health_items = [
+            item for item in outbox_items if item.get("kind") == PROJECT_HEALTH_KIND
+        ]
+        # 2026-11-23 M4.3a / X2: 编排 run 终态 / 等待审批通知
+        orch_run_items = [
+            item for item in outbox_items if item.get("kind") in ORCH_RUN_KINDS
+        ]
+        named_kinds = {
+            "scheduled_task",
+            "goal",
+            "off_peak_task",
+            TODO_REMINDER_KIND,
+            PROJECT_HEALTH_KIND,
+        } | set(ORCH_RUN_KINDS)
+        background_items = [
+            item for item in outbox_items if item.get("kind") not in named_kinds
+        ]
+        # X2：夜间静默从 Electron 下沉为后端共享策略 —— 后端只按本机时钟
+        # 标注「当前是否静默」，启用与否和窗口参数由客户端查询参数传入；
+        # Electron 优先信任此标注，本地时钟判断仅作旧后端兜底。
+        quiet_hours = resolve_quiet_hours(
+            enabled=quiet_hours_enabled,
+            start_hour=quiet_hours_start,
+            end_hour=quiet_hours_end,
+        )
         return {
             "scheduled_tasks": scheduled_items,
             "todo_reminders": todo_items,
@@ -455,11 +478,26 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             "goal_notifications": goal_items,
             # 闲时任务终态（kind: off_peak_task）
             "off_peak_tasks": off_peak_items,
-            # 2026-11-14 M1: 项目健康告警（逾期 / 阻塞）
-            "project_health": get_project_health_notification_queue().drain(),
-            # 2026-11-23 M4.3a: 编排 run 终态 / 等待审批通知
-            "orch_runs": get_orch_run_notification_queue().drain(),
+            "project_health": project_health_items,
+            "orch_runs": orch_run_items,
+            "quiet_hours": quiet_hours,
         }
+
+    @router.get("/scheduled/notifications/history")
+    def list_notification_history(
+        kind: Optional[str] = None,
+        limit: int = 50,
+        outbox_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """查询被覆盖的 outbox 通知历史（X2，排障用；最新在前）。
+
+        确定性 id 覆盖时，旧行归档到 ``notification_outbox_history``
+        （保留最近 200 行）。可按 ``kind`` / ``outbox_id`` 过滤。
+        """
+        from backend.services.notification_outbox import list_history
+
+        items = list_history(kind=kind, limit=limit, outbox_id=outbox_id)
+        return {"items": items, "count": len(items)}
 
     @router.post("/scheduled/notifications/ack")
     def ack_notifications(payload: AckNotificationsIn) -> Dict[str, Any]:
