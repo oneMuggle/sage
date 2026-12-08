@@ -47,7 +47,7 @@ _ACTIONS = (
 )
 
 
-class _NotInitialized(Exception):
+class _NotInitializedError(Exception):
     """流水线尚未初始化（各写动作的前置失败）。"""
 
 
@@ -144,7 +144,7 @@ class ResearchPipelineTool(BaseTool):
             if action == "artifacts":
                 return self._do_artifacts(db, project_id, kwargs)
             return self._do_record_artifact(db, state_repo, project_id, kwargs)
-        except _NotInitialized as exc:
+        except _NotInitializedError as exc:
             return ToolResult(success=False, error=f"not_initialized: {exc}")
         except CheckpointError as exc:
             return ToolResult(success=False, error=f"checkpoint_error: {exc}")
@@ -179,7 +179,7 @@ class ResearchPipelineTool(BaseTool):
     ) -> PipelineState:
         state = repo.get(project_id)
         if state is None:
-            raise _NotInitialized(
+            raise _NotInitializedError(
                 f"流水线未初始化: {project_id}（先调用 action=init）"
             )
         return state
