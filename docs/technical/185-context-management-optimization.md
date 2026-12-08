@@ -496,6 +496,84 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 仍提示 / 窗口缺失保持泛化文案 / 作用域键不一致不提示 / 无上下文不提示 /
 窗口注册表异常吞噬）。
 
+### 8.7 P0 批次：缓存断点、压缩守卫、运行态携带与核算精度（2026-12-08）
+
+第三轮 8 项目对标（hermes-agent / pi / openclaw / opencode / ZCode /
+minimax-code / deepseek-harness / claw-code）的 P0 要点落地，八个互不
+耦合的机制：
+
+**1. Anthropic 消息级滚动缓存断点（`backend/adapters/out/llm/anthropic_provider.py`）**
+
+此前仅 system 首段挂 `cache_control`，system 之后的对话历史每轮不缓存。
+`_mark_message_cache_breakpoints` 从尾部向前给最近 2 条 user 角色消息
+（tool 结果在 wire 上也是 user 角色）的最后一个 content block 挂断点；
+system 1 + messages 2 ≤ Anthropic 的 4 断点限制。`cache_system_prompt=False`
+或旧模型时完全不挂，消息文本与顺序不变。
+
+**2. rapid-refill 守卫拦截（`backend/chat/compaction_guard.py` + `api/chat_session_lifecycle.py`）**
+
+`CompactionGuard` 新增连续快速回填计数（距上次压缩 < 冷却期记一次，间隔
+足够长清零）与 `llm_blocked_reason()`：连续 ≥3 次 → `rapid_refill`，冷却期
+内 → `cooldown`。自动压缩命中时跳过 prepared/prefix/字符串摘要，直接走
+零 LLM 的 `compact_floor_only`（仍收缩上下文，事件层名 `guard_floor`），
+消除"压缩→大工具结果填满→再压缩"风暴；绝不"什么都不做"放行超预算请求。
+
+**3. 压缩续接携带运行中工作清单（`backend/chat/running_work.py`）**
+
+`render_running_work(owner)` 从 JobRegistry 读取 pending/running/stopping
+作业，渲染 ≤8 条、≤800 字符的 `<running-work>` 块（label 单行化 + 80 字符
+截断，超出如实标注未列条数）；任何异常返回空串。注入点统一在
+`_persist_compaction`（自动 / 手动 / 预计算 splice 共用出口），并注明
+"列表比摘要更新，任务完成时会另行通知"。
+
+**4. 压缩后文件重读提示（`backend/chat/compaction_support.py`）**
+
+`format_file_operations` 在 `<read-files>` 块后追加"文件内容在压缩前已被
+摘要，可能已过期；继续编辑前请重新读取核实"（ZCode post-compaction
+reminders 的简化子集；read 去重重置既有）。
+
+**5. 视觉 token 维度化计价 + 请求图片预算（`token_estimator.py` / `core/legacy/agent.py`）**
+
+从 data URL 头部（仅解码前 64KB base64）解析 PNG/GIF/JPEG/WebP 宽高，按
+`w*h/750` 计价（下限 85、上限 4784；解析失败回退固定 1000）；兼容 OpenAI
+`image_url`、`input_image` 与 Anthropic base64 `source` 三种形态。请求组装
+新增 10 MiB 图片载荷预算：超限按"最新恒留"丢弃较早图片并插入省略提示，
+防御网关 413。
+
+**6. CJK 家族估算（`token_estimator.py`）**
+
+CJK 判定从汉字基本区扩展为 CJK 符号、假名、扩展 A、基本区、谚文、兼容
+表意、全角形式、扩展 B+，统一按 0.7 token/字（基本区口径不变，EMA 校准
+不受影响）；ASCII 仍 3.5 字符/token。
+
+**7. usage anchor 硬化（`token_meter.py` / `core/legacy/agent.py`）**
+
+锚点记录 `prompt_tokens + completion_tokens + base_count + 全前缀指纹 +
+model_key`；匹配改为固定 `base_count` + 整段前缀逐条指纹（不再回溯搜索），
+预测下一次 prompt = prompt + completion + delta 估算（跳过 delta 首条
+assistant，其 token 已计入 completion）；capture/查询传入 `provider:model`
+后模型切换旧锚点天然失效，不匹配时回退全量估算。
+
+**8. compaction floor 修正包（`compaction_floor.py` / `compaction.py` / `credential_redaction.py`）**
+
+- `extract_previous_summary` 先剥文件操作标签、再剥 `<compaction-floor>`，
+  旧 floor 不再滚进增量摘要；
+- `compact_floor_only` 降级时携带上一份摘要正文（独立 `## 上次摘要` 小节，
+  ≤4000 字符），多代摘要失败不再逐层丢历史 prose；
+- 新增 `redact_secrets`：`sk-` / `gh*` / `github_pat_` / `AKIA` / `xox` /
+  `Bearer` / api_key 赋值 / PEM 私钥 / URL 内嵌密码，应用于摘要 digest
+  落库前、floor 与摘要 prompt transcript（凭证不再被逐字持久化重放）。
+
+**测试**：`test_anthropic_provider_cache.py`（消息断点 / tool_result 标记 /
+4 断点上限 / 关闭开关）、`test_compaction_guard_blocking.py`（冷却/连续
+快速回填/清零/reset）、`test_running_work_note.py`（渲染/过滤/上限/异常/
+落盘注入）、`test_compaction_v5.py`（重读提示）、`test_token_estimator_visual.py`
+（PNG/GIF/JPEG 头解析与计价/回退）、`test_token_estimator_cjk.py`、
+`test_usage_anchor.py`（前缀指纹/completion/模型键）、
+`test_credential_redaction.py` 与 `test_compaction_floor.py`（剥离/携带旧
+摘要/脱敏）、`test_agent_media_budget.py`（图片载荷预算）、
+`integration/test_chat_auto_compaction.py`（守卫拦截端到端）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
