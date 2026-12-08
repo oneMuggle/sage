@@ -2429,6 +2429,10 @@ from backend.research_pipeline.artifacts import (
     PipelineArtifactRepository,
     SqliteArtifactStore,
 )
+from backend.research_pipeline.passport_store import (
+    ResetBoundaryRepository,
+    SqliteResetBoundaryStore,
+)
 from backend.research_pipeline.router import create_research_pipeline_router
 from backend.research_pipeline.store import PipelineStateRepository, SqliteStateStore
 from backend.revision_coach.router import create_revision_coach_router
@@ -2446,6 +2450,18 @@ def _pipeline_artifacts_store() -> SqliteArtifactStore:
     repo = PipelineArtifactRepository(get_database())
     repo.ensure_schema()
     return SqliteArtifactStore(repo)
+
+
+def _pipeline_reset_boundaries_store() -> SqliteResetBoundaryStore:
+    """reset-boundary 账本 SQLite 仓储（护照导出 / 续接的审计轨迹）。"""
+    repo = ResetBoundaryRepository(get_database())
+    repo.ensure_schema()
+    return SqliteResetBoundaryStore(repo)
+
+
+def _pipeline_passport_root() -> Path:
+    """护照默认导出根目录：``<数据库所在目录>/research_passports``。"""
+    return Path(get_database().db_path).parent / "research_passports"
 
 
 def _research_llm_call():
@@ -2468,6 +2484,8 @@ app.include_router(
         llm_provider=_research_llm_call,
         store_factory=_pipeline_store,
         artifact_store_factory=_pipeline_artifacts_store,
+        reset_boundary_store_factory=_pipeline_reset_boundaries_store,
+        passport_root_factory=_pipeline_passport_root,
     )
 )
 app.include_router(
