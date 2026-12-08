@@ -7,6 +7,7 @@ import { useChangesListStore } from '../../features/changes/changesListStore';
 import {
   selectSessionSlots,
   useChatStreamStore,
+  type TaskBoardState,
 } from '../../features/send-message/chatStreamStore';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
 import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
@@ -17,6 +18,8 @@ interface RunSummaryPanelProps {
   sessionId: string | null | undefined;
   /** 重跑失败任务 —— 复用既有 rerun-failed 通路（Chat.tsx 的 handleRerunFailed） */
   onRerunFailed?: () => void;
+  /** 2026-12-08：Chat 传入的 effectiveTaskBoard（canonical 兜底板）。 */
+  board?: TaskBoardState | null;
 }
 
 /** C5（2026-12-05）：验证三态 → 徽章配色。 */
@@ -26,8 +29,9 @@ const VERIFICATION_COLORS: Record<string, string> = {
   FAIL: 'bg-error/15 text-error',
 };
 
-export function RunSummaryPanel({ sessionId, onRerunFailed }: RunSummaryPanelProps) {
-  const taskBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
+export function RunSummaryPanel({ sessionId, onRerunFailed, board }: RunSummaryPanelProps) {
+  const storeBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
+  const taskBoard = board !== undefined ? board : storeBoard;
   const isRunning = useChatStreamStore((s) => {
     const slots = selectSessionSlots(s, sessionId);
     return slots.streaming !== null && slots.streaming.state !== 'done';

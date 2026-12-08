@@ -11,7 +11,7 @@
 import { usePermissionState } from '../../../entities/permission/permissionState';
 import type { ToolCall } from '../../../shared/lib/store';
 
-export type ToolStatus = 'running' | 'waiting' | 'success' | 'error';
+export type ToolStatus = 'running' | 'waiting' | 'success' | 'error' | 'aborted';
 
 /**
  * 解析结构化结果：JSON 对象字符串或对象本身；否则 null。
@@ -61,8 +61,12 @@ const ERROR_STATUS_WORDS = new Set(['error', 'failed', 'failure']);
  *    `error` / `status ∈ {error,failed,failure}` → error；
  * 3. 显式成功（`success === true` 或 `exit_code === 0`）→ success；
  * 4. 其余保持旧的字符串启发式（error:/failed/traceback）。
+ * 5. `metadata.aborted` → aborted（流结束未返回结果，优先于 running）。
  */
 export function inferToolStatus(tc: ToolCall): ToolStatus {
+  // 2026-12-08：流结束时仍未返回结果的调用由 finishStream 标记 aborted ——
+  // 优先级高于 running，避免用户中止后工具卡永久 spinner。
+  if (tc.metadata?.aborted === true) return 'aborted';
   if (tc.result === undefined) return 'running';
   if (tc.metadata?.blockReason) return 'error';
   if (tc.metadata?.isError) return 'error';

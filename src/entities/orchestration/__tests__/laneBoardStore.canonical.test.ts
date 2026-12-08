@@ -202,6 +202,78 @@ describe('laneBoardStore task.step.* (B5)', () => {
   });
 });
 
+describe('laneBoardStore lane.* domain events + progress semantics (2026-12-08)', () => {
+  const lane = () =>
+    makeLane({
+      lane_id: 'lane-orch-test-t1',
+      task_id: 'task-t1',
+      run_id: 'orch-test',
+      status: 'ready',
+    });
+
+  it('projects lane.running via entity.lane_id', () => {
+    seed([lane()]);
+    useLaneBoardStore.getState().applyCanonicalEvent(
+      makeEvent('lane.running', 't1', {
+        entity: { task_id: 't1', lane_id: 'lane-orch-test-t1' },
+        producer: 'lane-executor',
+      }),
+    );
+    expect(useLaneBoardStore.getState().lanes[0].status).toBe('running');
+  });
+
+  it('lane.stalled sets health badge without changing status', () => {
+    seed([lane()]);
+    useLaneBoardStore.getState().applyCanonicalEvent(
+      makeEvent('lane.stalled', 't1', {
+        entity: { task_id: 't1', lane_id: 'lane-orch-test-t1' },
+        payload: { status: 'stalled' },
+      }),
+    );
+    let state = useLaneBoardStore.getState();
+    expect(state.lanes[0].status).toBe('ready');
+    expect(state.healthByLane['lane-orch-test-t1']).toMatchObject({ status: 'stalled' });
+
+    useLaneBoardStore.getState().applyCanonicalEvent(
+      makeEvent('lane.running', 't1', {
+        entity: { task_id: 't1', lane_id: 'lane-orch-test-t1' },
+      }),
+    );
+    state = useLaneBoardStore.getState();
+    expect(state.healthByLane['lane-orch-test-t1']).toBeUndefined();
+  });
+
+  it('task.step.progress keeps the step running instead of marking done', () => {
+    seed([lane()]);
+    const entity = { task_id: 't1', step_id: 'tool-1', step_name: 'web_search' };
+
+    useLaneBoardStore.getState().applyCanonicalEvent(
+      makeEvent('task.step.progress', 't1', {
+        entity,
+        payload: { preview: 'partial output' },
+      }),
+    );
+
+    const steps = useLaneBoardStore.getState().stepByLane['lane-orch-test-t1'];
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ status: 'running', preview: 'partial output' });
+  });
+
+  it('maps paused/resumed/skipped task events', () => {
+    seed([lane()]);
+    const store = useLaneBoardStore.getState();
+
+    store.applyCanonicalEvent(makeEvent('task.paused', 't1'));
+    expect(useLaneBoardStore.getState().lanes[0].status).toBe('blocked');
+
+    store.applyCanonicalEvent(makeEvent('task.resumed', 't1'));
+    expect(useLaneBoardStore.getState().lanes[0].status).toBe('running');
+
+    store.applyCanonicalEvent(makeEvent('task.skipped', 't1'));
+    expect(useLaneBoardStore.getState().lanes[0].status).toBe('cancelled');
+  });
+});
+
 describe('laneBoardStore.applyCanonicalEvent', () => {
   it('maps lifecycle events onto the matching lane card', () => {
     seed([makeLane()]);

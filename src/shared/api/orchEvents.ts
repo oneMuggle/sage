@@ -26,6 +26,9 @@ export type TaskEventType =
   | 'task.cancel_requested'
   | 'task.cancelled'
   | 'task.blocked'
+  | 'task.skipped'
+  | 'task.paused'
+  | 'task.resumed'
   | 'task.progress';
 
 export type StepEventType =
@@ -54,7 +57,8 @@ export type LaneEventType =
   | 'lane.succeeded'
   | 'lane.failed'
   | 'lane.stopped'
-  | 'lane.progress';
+  | 'lane.progress'
+  | 'lane.stalled';
 
 export type RunEventType =
   | TaskEventType
@@ -67,6 +71,7 @@ export type RunEventType =
   | 'run.failed'
   | 'run.cancelled'
   | 'run.paused'
+  | 'run.resumed'
   | 'run.plan.updated';
 
 // ---------------------------------------------------------------------------
@@ -135,6 +140,8 @@ export interface TaskSummary {
     | 'completed'
     | 'failed'
     | 'cancelled'
+    | 'skipped'
+    | 'paused'
     | 'waiting_input'
     | 'waiting_approval'
     | 'blocked';
@@ -189,7 +196,8 @@ export function isTerminalTaskStatus(status: TaskSummary['status']): boolean {
     status === 'succeeded' ||
     status === 'completed' ||
     status === 'failed' ||
-    status === 'cancelled'
+    status === 'cancelled' ||
+    status === 'skipped'
   );
 }
 

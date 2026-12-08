@@ -646,6 +646,7 @@ export function Chat() {
         rightPanelOpen={rightPanelOpen}
         onToggleRightPanel={handleToggleRightPanel}
         unseenArtifactCount={unseenArtifactCount}
+        taskBoard={effectiveTaskBoard ?? null}
       />
 
       {/* P1 (UI 优化方案 2026-09-13): 内容行 —— 右面板 push 模式参与 flex
@@ -747,15 +748,20 @@ export function Chat() {
           {/* live-events P0 (2026-09-06): 编排子代理实时执行面板 —— 派发后
           conductor 阻塞在 dispatch_subagents 内,这里逐行展示每个子任务的
           实时步骤,消除"只能被动等待"的黑盒感。 */}
-          {taskBoard && <WaveBar sessionId={currentSessionId} />}
-          <SubagentLivePanel sessionId={currentSessionId} />
+          {effectiveTaskBoard && <WaveBar sessionId={currentSessionId} />}
+          <SubagentLivePanel sessionId={currentSessionId} board={effectiveTaskBoard} />
 
           {/* P2-6 运行后摘要：编排 run 终态时补一段「结果 / 碰了什么 / 哪些失败」。
               与 SubagentLivePanel 互斥（一个渲染运行中、一个渲染结束后），
               位置相邻，用户视线不用跳。普通对话无 taskBoard → 组件自行返回 null。 */}
           <RunSummaryPanel
             sessionId={currentSessionId}
-            onRerunFailed={taskBoard ? () => void handleRerunFailed(taskBoard.runId) : undefined}
+            board={effectiveTaskBoard}
+            onRerunFailed={
+              effectiveTaskBoard
+                ? () => void handleRerunFailed(effectiveTaskBoard.runId)
+                : undefined
+            }
           />
 
           {showConfigWarning && (

@@ -9,7 +9,11 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
-import type { LaneStepView, PlanRevisionInfo } from '../../entities/orchestration/laneBoardStore';
+import type {
+  LaneHealthView,
+  LaneStepView,
+  PlanRevisionInfo,
+} from '../../entities/orchestration/laneBoardStore';
 import { useTaskCenterStore } from '../../features/task-center/taskCenterStore';
 import type {
   FreshnessSummaryInfo,
@@ -63,9 +67,11 @@ interface LaneCardProps {
   planRevision?: PlanRevisionInfo;
   /** 2026-12-05（B5）：该 lane 最近的步骤时间线（末条展示）。 */
   steps?: LaneStepView[];
+  /** 2026-12-08：心跳健康观测（lane.stalled，只展示不改状态）。 */
+  health?: LaneHealthView;
 }
 
-function LaneCard({ lane, now, onCancel, onSelect, planRevision, steps }: LaneCardProps) {
+function LaneCard({ lane, now, onCancel, onSelect, planRevision, steps, health }: LaneCardProps) {
   const { t } = useI18n();
   const statusLabels: Record<LaneStatus, string> = {
     created: t('orchestration.status.created'),
@@ -136,6 +142,17 @@ function LaneCard({ lane, now, onCancel, onSelect, planRevision, steps }: LaneCa
           <span className={`px-2 py-0.5 text-xs rounded-full whitespace-nowrap ${statusColor}`}>
             {statusLabel}
           </span>
+          {health && (
+            <span
+              data-testid="lane-health-badge"
+              data-status={health.status}
+              className={`px-2 py-0.5 text-xs rounded-full whitespace-nowrap ${
+                health.status === 'dead' ? 'bg-error/15 text-error' : 'bg-warning/15 text-warning'
+              }`}
+            >
+              {health.status === 'dead' ? '心跳中断' : '心跳停滞'}
+            </span>
+          )}
         </span>
       </div>
       <div className="text-sm text-text-secondary mb-1 truncate">
@@ -264,6 +281,7 @@ interface ColumnProps {
   onSelect: (laneId: string) => void;
   planRevisionsByRun: Record<string, PlanRevisionInfo>;
   stepByLane: Record<string, LaneStepView[]>;
+  healthByLane: Record<string, LaneHealthView>;
 }
 
 /** P2-5: overall_level → 色徽章映射（fresh=green / stale=yellow / dead=red）。 */
@@ -312,6 +330,7 @@ function Column({
   onSelect,
   planRevisionsByRun,
   stepByLane,
+  healthByLane,
 }: ColumnProps) {
   const { t } = useI18n();
   return (
@@ -335,6 +354,7 @@ function Column({
               onSelect={onSelect}
               planRevision={lane.run_id ? planRevisionsByRun[lane.run_id] : undefined}
               steps={stepByLane[lane.lane_id]}
+              health={healthByLane[lane.lane_id]}
             />
           ))
         )}
@@ -430,6 +450,7 @@ export function LaneBoard() {
   const boardSummary = useLaneBoardStore((s) => s.boardSummary);
   const planRevisionsByRun = useLaneBoardStore((s) => s.planRevisionsByRun);
   const stepByLane = useLaneBoardStore((s) => s.stepByLane);
+  const healthByLane = useLaneBoardStore((s) => s.healthByLane);
   const loading = useLaneBoardStore((s) => s.loading);
   const error = useLaneBoardStore((s) => s.error);
   const load = useLaneBoardStore((s) => s.load);
@@ -503,6 +524,7 @@ export function LaneBoard() {
           onSelect={handleSelect}
           planRevisionsByRun={planRevisionsByRun}
           stepByLane={stepByLane}
+          healthByLane={healthByLane}
         />
         <Column
           title={t('orchestration.column.blocked')}
@@ -512,6 +534,7 @@ export function LaneBoard() {
           onSelect={handleSelect}
           planRevisionsByRun={planRevisionsByRun}
           stepByLane={stepByLane}
+          healthByLane={healthByLane}
         />
         <Column
           title={t('orchestration.column.finished')}
@@ -521,6 +544,7 @@ export function LaneBoard() {
           onSelect={handleSelect}
           planRevisionsByRun={planRevisionsByRun}
           stepByLane={stepByLane}
+          healthByLane={healthByLane}
         />
       </div>
     </div>
