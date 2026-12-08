@@ -40,6 +40,7 @@ from backend.chat.compaction_guard import CompactionGuard
 from backend.chat.compaction_plan import resolve_keep_recent_tokens
 from backend.chat.compaction_support import post_compaction_validate
 from backend.chat.prepared_compaction import PreparedCompaction
+from backend.chat.running_work import render_running_work
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
 from backend.memory import get_memory_manager
@@ -198,6 +199,7 @@ def _persist_compaction(
     messages: List[DbMessage],
     new_messages: List[Any],
     removed_count: int,
+    running_work_note: str = "",
 ) -> int:
     """把压缩结果落盘：标记被摘要替代的消息 + 插入续接消息 + 更新计数。
 
@@ -214,6 +216,8 @@ def _persist_compaction(
         messages: 压缩前的完整消息列表（升序，来自同一快照）
         new_messages: compact_messages 返回的新列表（首元素为续接 dict）
         removed_count: 被替代的消息数（= messages 前缀长度）
+        running_work_note: P0 压缩时仍在运行的后台工作清单
+            （``<running-work>`` 块）；空串表示没有或读取失败。
 
     Returns:
         压缩后的上下文消息数（before - removed + 1，含续接行）
@@ -222,6 +226,11 @@ def _persist_compaction(
         Exception: 落盘事务失败时抛出（DB 已回滚，保持压缩前状态）。
     """
     summary = new_messages[0]
+    summary_content = str(summary["content"])
+    if running_work_note:
+        # P0: 运行中工作清单追加在续接消息末尾——它比摘要更新，
+        # 模型据此避免重复派发任务（job 完成时另有通知）。
+        summary_content = f"{summary_content}\n\n{running_work_note}"
     first_kept = messages[removed_count] if len(messages) > removed_count else None
     created_at = (first_kept.created_at - 1) if first_kept is not None else int(time.time() * 1000)
     # Task 14 (context-isolation): 续接摘要继承被压缩段的 segment_id,
@@ -237,7 +246,7 @@ def _persist_compaction(
         id=str(uuid.uuid4()),
         session_id=session_id,
         role=summary["role"],
-        content=summary["content"],
+        content=summary_content,
         compact_info=json.dumps(
             {
                 "before": before,
@@ -488,7 +497,20 @@ async def _maybe_auto_compact_session(
 
     before_count = len(messages)
     tokens_before = estimate_messages_tokens(messages)
-    spliced = _try_splice_prepared(prepared, messages)
+    # P0: 压缩守卫从"只告警"升级为拦截 —— 处于快速回填冷却期或连续回填
+    # 超限时，跳过 prepared/LLM 摘要，直接走零 LLM 的确定性 floor。仍然
+    # 收缩上下文（而不是什么都不做），避免超预算请求直进 provider。
+    guard = _get_compaction_guard(session_id)
+    guard_reason = guard.llm_blocked_reason()
+    spliced = None
+    if guard_reason is None:
+        spliced = _try_splice_prepared(prepared, messages)
+    else:
+        logger.warning(
+            "[M3] session=%s 压缩守卫拦截 LLM 摘要（%s），改用确定性底座",
+            _safe_log_field(session_id),
+            guard_reason,
+        )
     kind = (
         CompactionEventKind.PREPARED
         if spliced is not None
@@ -504,7 +526,13 @@ async def _maybe_auto_compact_session(
     compact_mode = "prepared" if spliced is not None else "llm"
     _started = time.monotonic()
     try:
-        if spliced is not None:
+        if guard_reason is not None:
+            new_messages, removed_count = compact_floor_only(
+                messages, keep_recent_tokens=keep_recent_tokens
+            )
+            compact_mode = "guard_floor"
+            used_llm = False
+        elif spliced is not None:
             new_messages, removed_count = spliced
         else:
             new_messages, removed_count, compact_mode = await _compact_session_messages(
@@ -515,8 +543,15 @@ async def _maybe_auto_compact_session(
                 focus_topic,
             )
             used_llm = compact_mode != "floor"
+        running_work_note = render_running_work(session_id)
         after = await to_thread(
-            lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
+            lambda: _persist_compaction(
+                session_id,
+                messages,
+                new_messages,
+                removed_count,
+                running_work_note=running_work_note,
+            )
         )
     except Exception as exc:
         safe_record_compaction_event(
@@ -542,6 +577,8 @@ async def _maybe_auto_compact_session(
             layers = ("llm_prefix_compact",)
         elif compact_mode == "string":
             layers = ("llm_compact",)
+        elif compact_mode == "guard_floor":
+            layers = ("guard_floor",)
         else:
             layers = ("floor_fallback",)
     safe_record_compaction_event(
@@ -558,7 +595,6 @@ async def _maybe_auto_compact_session(
         )
     )
     # M3: 记录压缩节奏，识别 rapid refill（压完又被快速填满）。
-    guard = _get_compaction_guard(session_id)
     if guard.rapid_refill():
         logger.warning(
             "[M3] session=%s 压缩后上下文被快速回填，压缩收益可能有限",

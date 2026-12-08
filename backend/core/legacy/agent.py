@@ -160,6 +160,10 @@ _DEFER_SOFT_OVERAGE_RATIO = 1.25
 #: 既有语义计入熔断失败，由熔断与 overflow recovery 兜底。
 _FINAL_ADMISSION_TRIGGER_RATIO = 1.05
 
+#: P0: 单次请求图片 JSON 载荷总预算（base64 后字节）。超限时按"最新恒留"
+#: 丢弃更早的图片，防止个别网关对超大请求体直接 413。
+_MAX_REQUEST_IMAGE_BYTES = 10 * 1024 * 1024
+
 
 def _final_admission_enabled() -> bool:
     """P1-8-lite: 最终准入开关（默认开）。
@@ -169,6 +173,26 @@ def _final_admission_enabled() -> bool:
     """
     raw = os.environ.get("SAGE_COMPACT_FINAL_ADMISSION", "1").strip().lower()
     return raw not in ("0", "false", "off", "no")
+
+
+def _select_images_within_budget(
+    images: List[str], max_bytes: int
+) -> Tuple[List[str], int]:
+    """按"最新恒留"裁剪图片列表，返回 ``(kept, dropped_count)``。
+
+    从最新一张向前累计编码后字节数；超预算时丢弃更早的图片。最新一张
+    即使单独超预算也保留（请求里至少要有用户这次发的图）。
+    """
+    kept: List[str] = []
+    total = 0
+    for image in reversed(images):
+        size = len(str(image).encode("utf-8"))
+        if kept and total + size > max_bytes:
+            break
+        kept.append(image)
+        total += size
+    kept.reverse()
+    return kept, len(images) - len(kept)
 
 #: DSH 对标 R3 (B2): 单个并发池组的工具数上限（有界滚动池）。超过即
 #: 开新池组——避免一次超大 READ 批把 executor 线程池占满（默认池仅
@@ -1205,7 +1229,19 @@ class SageAgent:
         segments: List[Dict[str, Any]] = (
             list(content) if isinstance(content, list) else [{"type": "text", "text": content}]
         )
-        segments.extend({"type": "image_url", "image_url": {"url": img}} for img in images)
+        selected, dropped = _select_images_within_budget(
+            images, _MAX_REQUEST_IMAGE_BYTES
+        )
+        if dropped:
+            segments.append(
+                {
+                    "type": "text",
+                    "text": f"[已省略 {dropped} 张较早图片：请求体积预算]",
+                }
+            )
+        segments.extend(
+            {"type": "image_url", "image_url": {"url": img}} for img in selected
+        )
         # 保留末条消息上的其他字段（如 name），只替换 content
         result[-1] = {**last_msg, "content": segments}
 
@@ -2003,6 +2039,15 @@ class SageAgent:
         messages[:] = result
         return report
 
+    def _anchor_model_key(self) -> Optional[str]:
+        """provider usage 锚点的模型键（模型切换后旧锚点自动失效）。"""
+        model = getattr(self.llm_config, "model", None)
+        if not model:
+            return None
+        return "{}:{}".format(
+            getattr(self.llm_config, "provider", None) or "", model
+        )
+
     def _compact_if_over_budget(
         self,
         messages: List[Dict[str, Any]],
@@ -2047,7 +2092,9 @@ class SageAgent:
 
         estimated_now = estimate_messages_tokens(messages)
         anchored = (
-            usage_anchor.total_request_tokens(messages)
+            usage_anchor.total_request_tokens(
+                messages, model_key=self._anchor_model_key()
+            )
             if usage_anchor is not None
             else None
         )
@@ -3017,7 +3064,11 @@ class SageAgent:
                 # P0: 捕获本次成功响应的 provider usage，作为下次迭代压缩门控
                 # 的锚点（完整请求口径，含 system/tools）。
                 if response is not None:
-                    _usage_anchor.capture(messages, response.usage)
+                    _usage_anchor.capture(
+                        messages,
+                        response.usage,
+                        model_key=self._anchor_model_key(),
+                    )
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
                 # 提示后重试（最多 empty_response_max 次, <=0 = 关闭保持旧行为）;
