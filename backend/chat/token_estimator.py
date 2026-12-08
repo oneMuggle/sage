@@ -14,7 +14,9 @@ tiktoken 未安装时 graceful fallback 到启发式，不抛错。
 
 from __future__ import annotations
 
+import base64
 import logging
+from typing import Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,13 @@ MEDIA_PART_TOKENS = 1000
 
 #: 媒体块类型白名单（OpenAI image_url / Anthropic image / 通用 video）
 _MEDIA_PART_TYPES = frozenset(("image", "image_url", "input_image", "video"))
+
+#: P0: 图片 token 计价的上/下限（厂商公式 w*h/750 的量级）。大截图原先按
+#: 固定 1000 计会被低估数倍，直接导致压缩触发过晚与超窗。
+IMAGE_TOKEN_CAP = 4784
+IMAGE_TOKEN_FLOOR = 85
+#: 解析图片尺寸时最多解码的 data URL base64 字符数（约 48KB 二进制）。
+_MAX_DIMENSION_PARSE_CHARS = 65536
 
 _encoder = None
 _encoder_tried = False
@@ -53,6 +62,127 @@ def _get_encoder():
     except Exception as exc:
         logger.warning("tiktoken encoder load failed: %s", exc)
     return _encoder
+
+
+def _decode_data_url_prefix(url: str) -> Optional[bytes]:
+    """解码 data URL 的前缀字节（只取尺寸解析需要的头部，内存有界）。"""
+    if not isinstance(url, str) or not url.startswith("data:"):
+        return None
+    header, separator, payload = url.partition(",")
+    if separator != "," or ";base64" not in header:
+        return None
+    chunk = payload[:_MAX_DIMENSION_PARSE_CHARS]
+    chunk = chunk[: len(chunk) - (len(chunk) % 4)]
+    if not chunk:
+        return None
+    try:
+        return base64.b64decode(chunk, validate=False)
+    except (ValueError, TypeError):
+        return None
+
+
+def _png_dimensions(data: bytes) -> Optional[Tuple[int, int]]:
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    if data[12:16] != b"IHDR":
+        return None
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _gif_dimensions(data: bytes) -> Optional[Tuple[int, int]]:
+    if len(data) < 10 or data[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    width = int.from_bytes(data[6:8], "little")
+    height = int.from_bytes(data[8:10], "little")
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _jpeg_dimensions(data: bytes) -> Optional[Tuple[int, int]]:
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    index = 2
+    total = len(data)
+    while index + 4 <= total:
+        if data[index] != 0xFF:
+            index += 1
+            continue
+        marker = data[index + 1]
+        if marker == 0xFF:  # 填充字节
+            index += 1
+            continue
+        if marker in (0xD8, 0xD9):  # SOI/EOI 无长度字段
+            index += 2
+            continue
+        length = int.from_bytes(data[index + 2 : index + 4], "big")
+        if length < 2:
+            return None
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            if index + 9 > total:
+                return None
+            height = int.from_bytes(data[index + 5 : index + 7], "big")
+            width = int.from_bytes(data[index + 7 : index + 9], "big")
+            return (width, height) if width > 0 and height > 0 else None
+        index += 2 + length
+    return None
+
+
+def _webp_dimensions(data: bytes) -> Optional[Tuple[int, int]]:
+    if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    chunk_type = data[12:16]
+    if chunk_type == b"VP8X":
+        width = 1 + int.from_bytes(data[24:27], "little")
+        height = 1 + int.from_bytes(data[27:30], "little")
+        return (width, height)
+    if chunk_type == b"VP8 ":
+        if data[23:26] != b"\x9d\x01\x2a":
+            return None
+        width = int.from_bytes(data[26:28], "little") & 0x3FFF
+        height = int.from_bytes(data[28:30], "little") & 0x3FFF
+        return (width, height) if width > 0 and height > 0 else None
+    if chunk_type == b"VP8L":
+        if len(data) < 25 or data[20] != 0x2F:
+            return None
+        bits = int.from_bytes(data[21:25], "little")
+        width = (bits & 0x3FFF) + 1
+        height = ((bits >> 14) & 0x3FFF) + 1
+        return (width, height)
+    return None
+
+
+def image_dimensions_from_data_url(url: str) -> Optional[Tuple[int, int]]:
+    """从 data URL 解析图片宽高；无法解析返回 ``None``。"""
+    data = _decode_data_url_prefix(url)
+    if not data:
+        return None
+    for parser in (
+        _png_dimensions,
+        _gif_dimensions,
+        _jpeg_dimensions,
+        _webp_dimensions,
+    ):
+        dimensions = parser(data)
+        if dimensions is not None:
+            return dimensions
+    return None
+
+
+def estimate_image_tokens(*, width: int, height: int) -> int:
+    """按像素面积估算图片 token（``w*h/750``，带上/下限）。"""
+    if width <= 0 or height <= 0:
+        return MEDIA_PART_TOKENS
+    tokens = (width * height + 749) // 750
+    return max(IMAGE_TOKEN_FLOOR, min(IMAGE_TOKEN_CAP, tokens))
+
+
+def estimate_image_tokens_from_data_url(url: str) -> int:
+    """data URL 图片的 token 估算；无法解析尺寸时回退固定 1000。"""
+    dimensions = image_dimensions_from_data_url(url)
+    if dimensions is None:
+        return MEDIA_PART_TOKENS
+    return estimate_image_tokens(width=dimensions[0], height=dimensions[1])
 
 
 def estimate_tokens(text: str, *, precise: bool = False) -> int:
@@ -166,21 +296,53 @@ def _tool_calls_text(tool_calls) -> str:
     return json.dumps(tool_calls, ensure_ascii=False, default=str)
 
 
-def _media_tokens(msg) -> int:
-    """统计消息内媒体块（图片/视频）的固定 token 开销。
+def _part_media_url(part) -> Optional[str]:
+    """从媒体 content part 中取出 data URL（兼容 OpenAI/Anthropic 形态）。"""
+    if not isinstance(part, dict):
+        return None
+    image_url = part.get("image_url")
+    if isinstance(image_url, str):
+        return image_url
+    if isinstance(image_url, dict):
+        url = image_url.get("url")
+        if isinstance(url, str) and url:
+            return url
+    if part.get("type") == "input_image":
+        url = part.get("url")
+        if isinstance(url, str) and url:
+            return url
+    source = part.get("source")
+    if isinstance(source, dict) and source.get("type") == "base64":
+        media_type = source.get("media_type") or "image/png"
+        data = source.get("data")
+        if isinstance(data, str) and data:
+            return "data:{};base64,{}".format(media_type, data)
+    return None
 
-    启发式把 ``content`` 列表里的文本块拼接后按字符估算 —— 媒体块的
-    base64 负载既不是自然语言、体积又巨大，必须按块数固定计价，否则
-    含图消息会被严重低估（v7 P0-3）。
+
+def _media_tokens(msg) -> int:
+    """统计消息内媒体块的 token 开销（P0：图片按像素维度计价）。
+
+    图片块的 base64 负载不计入字符启发式；改为解析图片头得到宽高后按
+    ``w*h/750`` 估算（上限 4784）。解析失败回退固定 ``MEDIA_PART_TOKENS``
+    （与旧口径一致）；视频仍按块固定计价。
     """
     content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
     if not isinstance(content, list):
         return 0
-    count = 0
+    total = 0
     for part in content:
-        if isinstance(part, dict) and part.get("type") in _MEDIA_PART_TYPES:
-            count += 1
-    return count * MEDIA_PART_TOKENS
+        if not isinstance(part, dict) or part.get("type") not in _MEDIA_PART_TYPES:
+            continue
+        if part.get("type") == "video":
+            total += MEDIA_PART_TOKENS
+            continue
+        url = _part_media_url(part)
+        if url:
+            total += estimate_image_tokens_from_data_url(url)
+        else:
+            total += MEDIA_PART_TOKENS
+    return total
 
 
 def estimate_tools_tokens(tools) -> int:
@@ -251,8 +413,13 @@ def estimate_messages_tokens(messages, *, precise: bool = False, include_reasoni
 
 
 __all__ = [
+    "IMAGE_TOKEN_CAP",
+    "IMAGE_TOKEN_FLOOR",
     "MEDIA_PART_TOKENS",
+    "estimate_image_tokens",
+    "estimate_image_tokens_from_data_url",
     "estimate_messages_tokens",
     "estimate_tools_tokens",
     "estimate_tokens",
+    "image_dimensions_from_data_url",
 ]
