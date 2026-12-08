@@ -131,7 +131,7 @@ projects 表，与工作区 `activeProjectId` 同源）。两者都拿不到时�
   `init` → `{created, state}`；`confirm/skip/advance` → `{state}`；
   `artifacts` → `{artifacts: [...]}`；`record_artifact` → `{artifact: {...}}`。
 
-- [ ] **步骤 1：先写失败测试**
+- [x] **步骤 1：先写失败测试**
 
 `backend/tests/unit/test_research_pipeline_tool.py`：
 
@@ -292,7 +292,7 @@ def test_missing_project_id(tmp_path: Path) -> None:
     assert "project_id" in (result.error or "")
 ```
 
-- [ ] **步骤 2：运行测试确认失败**
+- [x] **步骤 2：运行测试确认失败**
 
 ```bash
 cd /home/fz/project/sage/.worktrees/feat-research-pipeline-agent-bridge
@@ -301,7 +301,7 @@ cd /home/fz/project/sage/.worktrees/feat-research-pipeline-agent-bridge
 
 预期：`ModuleNotFoundError: No module named 'backend.tools.research_pipeline_tool'`。
 
-- [ ] **步骤 3：实现工具**
+- [x] **步骤 3：实现工具**
 
 `backend/tools/research_pipeline_tool.py`：
 
@@ -639,7 +639,7 @@ class ResearchPipelineTool(BaseTool):
         return ToolResult(success=True, content={"artifact": record.to_dict()})
 ```
 
-- [ ] **步骤 4：运行测试确认通过**
+- [x] **步骤 4：运行测试确认通过**
 
 ```bash
 /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest backend/tests/unit/test_research_pipeline_tool.py -q
@@ -647,7 +647,7 @@ class ResearchPipelineTool(BaseTool):
 
 预期：全部通过（约 12 项）。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
 ```bash
 git add backend/tools/research_pipeline_tool.py backend/tests/unit/test_research_pipeline_tool.py
@@ -664,7 +664,7 @@ git commit -m "feat(tools): research_pipeline 一等工具（智能体可查询/
 - 修改：`backend/agents/profiles.py` + `architecture-baseline.json`
 - 测试：`backend/tests/unit/test_tool_bundles_parity.py`、`test_risk.py`、`test_specialist_tool_packs_drift.py`
 
-- [ ] **步骤 1：改 `backend/tools/__init__.py`**
+- [x] **步骤 1：改 `backend/tools/__init__.py`**
 
 懒加载映射（按字母序，`ReplTool` 之后）：
 
@@ -678,7 +678,7 @@ git commit -m "feat(tools): research_pipeline 一等工具（智能体可查询/
     "ResearchPipelineTool",
 ```
 
-- [ ] **步骤 2：改 `backend/tools/tool_bundles.py`**
+- [x] **步骤 2：改 `backend/tools/tool_bundles.py`**
 
 导入区（`from .literature_pipeline_tool import LiteraturePipelineTool` 之后）：
 
@@ -700,7 +700,7 @@ def _install_research_pipeline(ctx: ToolInstallContext) -> None:
     ToolBundle("research_pipeline", _install_research_pipeline),
 ```
 
-- [ ] **步骤 3：改 `backend/domain/tool_names.py`**
+- [x] **步骤 3：改 `backend/domain/tool_names.py`**
 
 `LITERATURE_TOOLS` 定义之后新增：
 
@@ -719,7 +719,7 @@ RESEARCH_PIPELINE_TOOLS = ("research_pipeline",)
 
 `__all__` 加 `"RESEARCH_PIPELINE_TOOLS",`。
 
-- [ ] **步骤 4：改 `backend/tools/permissions.py`**
+- [x] **步骤 4：改 `backend/tools/permissions.py`**
 
 能力映射（`"literature_pipeline": ToolCapability.WRITE,` 之后）：
 
@@ -727,7 +727,7 @@ RESEARCH_PIPELINE_TOOLS = ("research_pipeline",)
     "research_pipeline": ToolCapability.WRITE,
 ```
 
-- [ ] **步骤 5：改 `backend/agents/profiles.py`**
+- [x] **步骤 5：改 `backend/agents/profiles.py`**
 
 导入区加 `RESEARCH_PIPELINE_TOOLS,`（与 `LITERATURE_TOOLS,` 同处）；
 primary 种子 `*LITERATURE_TOOLS,` 之后加：
@@ -739,7 +739,7 @@ primary 种子 `*LITERATURE_TOOLS,` 之后加：
     *RESEARCH_PIPELINE_TOOLS,
 ```
 
-- [ ] **步骤 6：基线补账**
+- [x] **步骤 6：基线补账**
 
 ```bash
 wc -l backend/agents/profiles.py
@@ -748,7 +748,7 @@ wc -l backend/agents/profiles.py
 把 `architecture-baseline.json` 中 `"backend/agents/profiles.py"` 的值改为实际行数
 （ratchet 协议：只改这一条，不做批量收缩）。
 
-- [ ] **步骤 7：同步一致性测试**
+- [x] **步骤 7：同步一致性测试**
 
 `backend/tests/unit/test_tool_bundles_parity.py`：
 - `_EXPECTED_ONLINE`：`"literature_pipeline"` 之后加 `"research_pipeline"`；
@@ -766,7 +766,7 @@ _INTENTIONALLY_UNPACKED = {
 }
 ```
 
-- [ ] **步骤 8：运行定向测试**
+- [x] **步骤 8：运行定向测试**
 
 ```bash
 /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest \
@@ -780,7 +780,7 @@ node scripts/architecture-check.mjs
 
 预期：全绿；架构守卫通过（profiles.py 基线已补账）。
 
-- [ ] **步骤 9：提交**
+- [x] **步骤 9：提交**
 
 ```bash
 git add backend/tools/__init__.py backend/tools/tool_bundles.py \
@@ -799,14 +799,14 @@ git commit -m "feat(tools): 注册 research_pipeline 工具面（bundle/names/pe
 - 修改：`backend/skills/skill_md/shipped/research-ideation/SKILL.md`
 - 修改：`backend/skills/skill_md/shipped/literature-research/SKILL.md`
 
-- [ ] **步骤 1：先读三个技能文件，确认现有内容与工具提及情况**
+- [x] **步骤 1：先读三个技能文件，确认现有内容与工具提及情况**
 
 ```bash
 grep -n "literature_pipeline\|research_pipeline\|科研工作区" \
   backend/skills/skill_md/shipped/{research-project,research-ideation,literature-research}/SKILL.md
 ```
 
-- [ ] **步骤 2：在 research-project / research-ideation 的 SKILL.md 增加「与科研工作区联动」段**
+- [x] **步骤 2：在 research-project / research-ideation 的 SKILL.md 增加「与科研工作区联动」段**
 
 内容要点（按各技能语境微调）：
 - 项目已建科研工作区时，用 `research_pipeline` 工具 `action=status` 查询当前阶段；
@@ -814,11 +814,11 @@ grep -n "literature_pipeline\|research_pipeline\|科研工作区" \
 - 文献阶段用 `literature_pipeline` 工具（`create/next/prepare/record/run`）；
 - 不要在工作区之外另建一套状态。
 
-- [ ] **步骤 3：literature-research SKILL.md 若无 `literature_pipeline` 指引则补充一节**
+- [x] **步骤 3：literature-research SKILL.md 若无 `literature_pipeline` 指引则补充一节**
 
 同上，指向工具名与 action 枚举。
 
-- [ ] **步骤 4：提交**
+- [x] **步骤 4：提交**
 
 ```bash
 git add backend/skills/skill_md/shipped/research-project/SKILL.md \
@@ -839,7 +839,7 @@ git commit -m "docs(skills): 科研技能接入 research_pipeline / literature_p
 - `LiteratureStage` 新增内部函数 `buildInstruction(): string | null` 与
   `handleRunInChat(): Promise<void>`。
 
-- [ ] **步骤 1：先改测试（失败）**
+- [x] **步骤 1：先改测试（失败）**
 
 在 `LiteratureStage.test.tsx`：
 1. 顶部加路由 mock（组件内将使用 `useNavigate`）：
@@ -884,7 +884,7 @@ it('llm_step 可一键在对话中执行（创建会话并携带指令跳转）'
 
 （`useStore` 从 `../../../shared/lib/store` 导入。）
 
-- [ ] **步骤 2：运行测试确认失败**
+- [x] **步骤 2：运行测试确认失败**
 
 ```bash
 cd /home/fz/project/sage/.worktrees/feat-research-pipeline-agent-bridge
@@ -893,7 +893,7 @@ npm run test -- --run src/features/research-workspace/__tests__/LiteratureStage.
 
 预期：新用例失败（找不到「在对话中执行」按钮）。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
 
 `LiteratureStage.tsx`：
 - 顶部 import：`useNavigate`、`useStore`；
@@ -956,7 +956,7 @@ const handleRunInChat = async () => {
 - 说明文案更新为「点击『在对话中执行』会创建绑定当前项目的会话并自动发送指令；
   也可复制指令到已有对话」。
 
-- [ ] **步骤 4：运行前端定向测试**
+- [x] **步骤 4：运行前端定向测试**
 
 ```bash
 npm run test -- --run src/features/research-workspace/__tests__/LiteratureStage.test.tsx
@@ -965,7 +965,7 @@ npm run typecheck   # 若项目脚本名不同，用 package.json 中的实际�
 
 预期：全绿。
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
 ```bash
 git add src/features/research-workspace/stages/LiteratureStage.tsx \
@@ -976,17 +976,17 @@ git commit -m "feat(research-workspace): 文献阶段支持一键在对话中执
 
 ### 任务 5：技术文档与计划收尾
 
-- [ ] **步骤 1：新增 `docs/technical/204-research-pipeline-agent-bridge.md`**
+- [x] **步骤 1：新增 `docs/technical/204-research-pipeline-agent-bridge.md`**
 
 章节内容：背景（诊断结论摘要）、`research_pipeline` 工具动作表与数据面、
 注册链六处、Frontend「在对话中执行」流程、风险与边界（primary-only、WRITE 审批、
 confirm/skip 语义）、未做事项（批次 3–5）。
 
-- [ ] **步骤 2：`docs/technical/README.md` 追加索引行（204）**
+- [x] **步骤 2：`docs/technical/README.md` 追加索引行（204）**
 
-- [ ] **步骤 3：勾选本计划所有已完成步骤**
+- [x] **步骤 3：勾选本计划所有已完成步骤**
 
-- [ ] **步骤 4：提交**
+- [x] **步骤 4：提交**
 
 ```bash
 git add docs/technical/204-research-pipeline-agent-bridge.md docs/technical/README.md \
