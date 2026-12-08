@@ -57,6 +57,8 @@ interface RunsPanelProps {
   onCopyInstruction: () => void;
   /** 一键创建绑定当前项目的会话并携带执行指令跳转到对话页（可选）。 */
   onRunInChat?: () => void;
+  /** 会话创建中（禁用「在对话中执行」防重复点击）。 */
+  runInChatBusy?: boolean;
 }
 
 export function RunsPanel({
@@ -84,6 +86,7 @@ export function RunsPanel({
   onPassport,
   onCopyInstruction,
   onRunInChat,
+  runInChatBusy,
 }: RunsPanelProps) {
   return (
     <div className="flex-1 overflow-y-auto px-4 py-3">
@@ -176,6 +179,7 @@ export function RunsPanel({
               onPassport={onPassport}
               onCopyInstruction={onCopyInstruction}
               onRunInChat={onRunInChat}
+              runInChatBusy={runInChatBusy}
             />
           )}
         </div>
@@ -236,6 +240,7 @@ interface StepCardProps {
   onPassport: () => void;
   onCopyInstruction: () => void;
   onRunInChat?: () => void;
+  runInChatBusy?: boolean;
 }
 
 function StepCard({
@@ -251,6 +256,7 @@ function StepCard({
   onPassport,
   onCopyInstruction,
   onRunInChat,
+  runInChatBusy,
 }: StepCardProps) {
   return (
     <div className="rounded border border-border bg-surface p-3">
@@ -303,10 +309,11 @@ function StepCard({
           <div className="flex items-center gap-2">
             {onRunInChat && (
               <button
-                className="rounded bg-primary px-2 py-1 text-xs text-white hover:opacity-90"
+                className="rounded bg-primary px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
                 onClick={onRunInChat}
+                disabled={runInChatBusy}
               >
-                在对话中执行
+                {runInChatBusy ? '创建中...' : '在对话中执行'}
               </button>
             )}
             <button

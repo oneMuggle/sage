@@ -5,7 +5,7 @@
  * 范围确认、命令步执行、终态前 StageGateBar 门控。
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -259,6 +259,70 @@ describe('LiteratureStage', () => {
       }),
     });
     expect(useStore.getState().currentSessionId).toBe('session-1');
+  });
+
+  it('在对话中执行失败时展示错误且不跳转', async () => {
+    mockLiterature.nextStep.mockResolvedValue(
+      makeStep({
+        step_id: 'llm_draft',
+        kind: 'llm_step',
+        stage: 'draft',
+        title: '生成草稿',
+      }),
+    );
+    mockProject.createSession.mockRejectedValue(new Error('会话创建失败'));
+    await openFirstRun();
+
+    fireEvent.click(await screen.findByRole('button', { name: '在对话中执行' }));
+
+    expect(await screen.findByText('会话创建失败')).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(useStore.getState().currentSessionId).toBeNull();
+  });
+
+  it('快速双击「在对话中执行」只创建一个会话', async () => {
+    mockLiterature.nextStep.mockResolvedValue(
+      makeStep({
+        step_id: 'llm_draft',
+        kind: 'llm_step',
+        stage: 'draft',
+        title: '生成草稿',
+      }),
+    );
+    let resolveSession: ((value: unknown) => void) | undefined;
+    mockProject.createSession.mockReturnValue(
+      new Promise((resolve) => {
+        resolveSession = resolve;
+      }) as never,
+    );
+    await openFirstRun();
+
+    const button = await screen.findByRole('button', { name: '在对话中执行' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    expect(mockProject.createSession).toHaveBeenCalledTimes(1);
+    resolveSession?.({ project: {}, session: { id: 'session-1' } });
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+  });
+
+  it('未绑定项目时不展示「在对话中执行」', async () => {
+    mockLiterature.nextStep.mockResolvedValue(
+      makeStep({
+        step_id: 'llm_draft',
+        kind: 'llm_step',
+        stage: 'draft',
+        title: '生成草稿',
+      }),
+    );
+    await openFirstRun();
+    expect(screen.getByRole('button', { name: '在对话中执行' })).toBeInTheDocument();
+
+    act(() => {
+      useResearchWorkspaceStore.setState({ activeProjectId: null });
+    });
+
+    expect(screen.queryByRole('button', { name: '在对话中执行' })).not.toBeInTheDocument();
   });
 
   it('命令步可执行并展示结果', async () => {

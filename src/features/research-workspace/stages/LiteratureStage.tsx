@@ -10,7 +10,7 @@
  * 面板实现见 components/literature/{RunsPanel,MaterialsPanel}.tsx。
  */
 
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import {
@@ -55,6 +55,8 @@ export const LiteratureStage = memo(function LiteratureStage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyHint, setCopyHint] = useState<string | null>(null);
+  const [creatingSession, setCreatingSession] = useState(false);
+  const runInChatPendingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -248,7 +250,9 @@ export const LiteratureStage = memo(function LiteratureStage() {
 
   const handleRunInChat = async () => {
     const instruction = buildInstruction();
-    if (!instruction || !activeProjectId) return;
+    if (!instruction || !activeProjectId || runInChatPendingRef.current) return;
+    runInChatPendingRef.current = true;
+    setCreatingSession(true);
     setError(null);
     try {
       const { session } = await projectApi.createSession(activeProjectId);
@@ -258,6 +262,9 @@ export const LiteratureStage = memo(function LiteratureStage() {
       navigate('/chat', { state: { pendingMessage: instruction } });
     } catch (err) {
       setError(err instanceof Error ? err.message : '创建会话失败');
+    } finally {
+      runInChatPendingRef.current = false;
+      setCreatingSession(false);
     }
   };
 
@@ -332,7 +339,8 @@ export const LiteratureStage = memo(function LiteratureStage() {
           onRunStage={handleRunStage}
           onPassport={handlePassport}
           onCopyInstruction={handleCopyInstruction}
-          onRunInChat={handleRunInChat}
+          onRunInChat={activeProjectId ? handleRunInChat : undefined}
+          runInChatBusy={creatingSession}
         />
       )}
       <StageGateBar

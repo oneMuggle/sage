@@ -34,13 +34,16 @@
 **数据面**：直接构造 `PipelineStateRepository` / `PipelineArtifactRepository`
 （`backend/data/database.py` 的 `get_database()` 单例），`ensure_schema()` 幂等建表。
 与 REST 路由同库同表：智能体在对话里 `confirm/advance`，工作区刷新后立即看到；
-反向亦然。写操作复用仓储的 `BEGIN IMMEDIATE` + 全局 `_SQLITE_LOCK`，与 REST
-并发安全。
+反向亦然。四个写动作（`init/confirm/skip/advance`）与 REST 端点都走
+`PipelineStateRepository.mutate()` —— 单一 `BEGIN IMMEDIATE` 事务内**重读-校验-落库**
+（`_get_with_conn` / `_save_with_conn` 共用连接），REST 与工具并发时不会丢更新；
+`init` 以「已存在则原样返回」实现幂等，不会覆盖并发推进后的新状态。
 
 **project_id 解析**：显式参数优先；缺省回退
 `backend.services.virtual_fs.current_project_id()`（会话 workspace 绑定 →
-`projects` 表路径反查，与工作区 `activeProjectId` 同源）。解析失败返回
-`project_id_unavailable`。
+`projects` 表路径反查，与工作区 `activeProjectId` 同源）。显式值与会话绑定项目
+不一致时拒绝（`project_scope_violation`），防止会话内越权操作其他项目的流水线；
+两者都拿不到时返回 `project_id_unavailable`。
 
 **风险与可见性**：
 

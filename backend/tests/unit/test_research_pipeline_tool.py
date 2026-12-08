@@ -6,6 +6,7 @@ MANDATORY 阶段不可跳过、REVIEW 决策推断、产物登记白名单、pro
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from backend.data.database import Database
@@ -159,3 +160,92 @@ def test_missing_project_id(tmp_path: Path) -> None:
     result = tool.execute(action="status")
     assert not result.success
     assert "project_id" in (result.error or "")
+
+
+def test_explicit_project_must_match_session(tmp_path: Path) -> None:
+    db = Database(str(tmp_path / "test.db"))
+    tool = ResearchPipelineTool(
+        policy=ToolPolicy(),
+        db_getter=lambda: db,
+        project_id_getter=lambda: "bound-proj",
+    )
+    result = tool.execute(action="status", project_id="other-proj")
+    assert not result.success
+    assert "project_scope_violation" in (result.error or "")
+
+
+def test_advance_falls_back_to_confirmed_decision(tmp_path: Path) -> None:
+    """UI 真实流程：REVIEW 阶段 confirm 时记下 decision，advance 不再重复传。"""
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    for _ in range(4):  # → pre_integrity
+        _confirm_and_advance(tool)
+    _confirm_and_advance(tool, integrity_passed=True)  # pre_integrity → review
+    cp = _current_checkpoint(tool)
+    confirmed = tool.execute(
+        action="confirm", checkpoint_id=cp["id"], decision="accept"
+    )
+    assert confirmed.success, confirmed.error
+    advanced = tool.execute(action="advance")  # 不传 decision，回落 checkpoint 记录
+    assert advanced.success, advanced.error
+    assert advanced.content["state"]["current_stage"] == "finalize"
+
+
+def test_advance_rejects_non_bool_integrity(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    _confirm_and_advance(tool)  # → literature
+    cp = _current_checkpoint(tool)
+    assert tool.execute(action="confirm", checkpoint_id=cp["id"]).success
+    result = tool.execute(action="advance", integrity_passed="false")
+    assert not result.success
+    assert "布尔值" in (result.error or "")
+
+
+def test_advance_accepts_explicit_target_stage(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    for _ in range(4):  # → pre_integrity
+        _confirm_and_advance(tool)
+    cp = _current_checkpoint(tool)
+    assert tool.execute(action="confirm", checkpoint_id=cp["id"]).success
+    result = tool.execute(action="advance", target_stage="review")
+    assert result.success, result.error
+    assert result.content["state"]["current_stage"] == "review"
+
+
+def test_artifacts_requires_init(tmp_path: Path) -> None:
+    result = _tool(tmp_path).execute(action="artifacts")
+    assert not result.success
+    assert "not_initialized" in (result.error or "")
+
+
+def test_unknown_action_and_invalid_stage(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    assert not tool.execute(action="nope").success
+    result = tool.execute(action="init", start_stage="nope")
+    assert not result.success
+    assert "invalid_argument" in (result.error or "")
+
+
+def test_concurrent_confirm_has_single_winner(tmp_path: Path) -> None:
+    """并发 confirm 同一 checkpoint：恰有一个成功（事务内 read-modify-write）。"""
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    cp = _current_checkpoint(tool)
+    barrier = threading.Barrier(2)
+    results = []
+
+    def worker() -> None:
+        barrier.wait()
+        results.append(tool.execute(action="confirm", checkpoint_id=cp["id"]))
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sum(1 for result in results if result.success) == 1
+    errors = [result.error or "" for result in results if not result.success]
+    assert any("不可确认" in error for error in errors)

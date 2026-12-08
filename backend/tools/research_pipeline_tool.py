@@ -117,20 +117,28 @@ class ResearchPipelineTool(BaseTool):
         if action not in _ACTIONS:
             return ToolResult(success=False, error=f"未知 action: {action!r}")
 
-        project_id = str(kwargs.get("project_id") or "").strip()
-        if not project_id:
-            project_id = self._project_id_getter() or ""
+        explicit_project = str(kwargs.get("project_id") or "").strip()
+        session_project = self._project_id_getter() or ""
+        if explicit_project and session_project and explicit_project != session_project:
+            return ToolResult(
+                success=False,
+                error=(
+                    "project_scope_violation: 显式 project_id 与当前会话绑定项目不一致"
+                    f"（{explicit_project} != {session_project}）"
+                ),
+            )
+        project_id = explicit_project or session_project
         if not project_id:
             return ToolResult(
                 success=False,
                 error="project_id_unavailable: 未指定 project_id 且当前会话未绑定项目",
             )
 
-        db = self._db_getter()
-        state_repo = PipelineStateRepository(db)
-        state_repo.ensure_schema()
-
         try:
+            db = self._db_getter()
+            state_repo = PipelineStateRepository(db)
+            state_repo.ensure_schema()
+
             if action == "status":
                 return self._do_status(state_repo, project_id)
             if action == "init":
@@ -142,7 +150,7 @@ class ResearchPipelineTool(BaseTool):
             if action == "advance":
                 return self._do_advance(state_repo, project_id, kwargs)
             if action == "artifacts":
-                return self._do_artifacts(db, project_id, kwargs)
+                return self._do_artifacts(db, state_repo, project_id, kwargs)
             return self._do_record_artifact(db, state_repo, project_id, kwargs)
         except _NotInitializedError as exc:
             return ToolResult(success=False, error=f"not_initialized: {exc}")
@@ -212,18 +220,19 @@ class ResearchPipelineTool(BaseTool):
         project_id: str,
         kwargs: Dict[str, Any],
     ) -> ToolResult:
-        existing = repo.get(project_id)
-        if existing is not None:
-            return ToolResult(
-                success=True,
-                content={"created": False, "state": self._state_content(existing)},
-            )
         start = self._parse_stage(str(kwargs.get("start_stage") or "ideation"))
-        state = init_pipeline(project_id=project_id, start_stage=start)
-        repo.save(state)
+        created = {"value": False}
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is not None:
+                return state  # 幂等：不覆盖并发写入的新状态
+            created["value"] = True
+            return init_pipeline(project_id=project_id, start_stage=start)
+
+        final = repo.mutate(project_id, _apply)
         return ToolResult(
             success=True,
-            content={"created": True, "state": self._state_content(state)},
+            content={"created": created["value"], "state": self._state_content(final)},
         )
 
     def _do_confirm(
@@ -235,16 +244,22 @@ class ResearchPipelineTool(BaseTool):
         checkpoint_id = str(kwargs.get("checkpoint_id") or "").strip()
         if not checkpoint_id:
             return ToolResult(success=False, error="checkpoint_id 必填")
-        state = self._require_state(repo, project_id)
         decision = kwargs.get("decision")
         note = kwargs.get("note")
-        updated = confirm_stage_checkpoint(
-            state,
-            checkpoint_id,
-            decision=str(decision) if decision is not None else None,
-            note=str(note) if note is not None else None,
-        )
-        repo.save(updated)
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _NotInitializedError(
+                    f"流水线未初始化: {project_id}（先调用 action=init）"
+                )
+            return confirm_stage_checkpoint(
+                state,
+                checkpoint_id,
+                decision=str(decision) if decision is not None else None,
+                note=str(note) if note is not None else None,
+            )
+
+        updated = repo.mutate(project_id, _apply)
         return ToolResult(success=True, content={"state": self._state_content(updated)})
 
     def _do_skip(
@@ -256,13 +271,16 @@ class ResearchPipelineTool(BaseTool):
         checkpoint_id = str(kwargs.get("checkpoint_id") or "").strip()
         if not checkpoint_id:
             return ToolResult(success=False, error="checkpoint_id 必填")
-        state = self._require_state(repo, project_id)
-        updated = skip_stage_checkpoint(
-            state,
-            checkpoint_id,
-            reason=str(kwargs.get("reason") or ""),
-        )
-        repo.save(updated)
+        reason = str(kwargs.get("reason") or "")
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _NotInitializedError(
+                    f"流水线未初始化: {project_id}（先调用 action=init）"
+                )
+            return skip_stage_checkpoint(state, checkpoint_id, reason=reason)
+
+        updated = repo.mutate(project_id, _apply)
         return ToolResult(success=True, content={"state": self._state_content(updated)})
 
     def _do_advance(
@@ -271,28 +289,42 @@ class ResearchPipelineTool(BaseTool):
         project_id: str,
         kwargs: Dict[str, Any],
     ) -> ToolResult:
-        state = self._require_state(repo, project_id)
-        current_cp = find_current_checkpoint(state)
-        decision = kwargs.get("decision")
-        if decision is None and current_cp is not None:
-            decision = current_cp.user_decision
+        integrity = kwargs.get("integrity_passed")
+        if integrity is not None and not isinstance(integrity, bool):
+            return ToolResult(
+                success=False,
+                error="invalid_argument: integrity_passed 必须是布尔值",
+            )
+        target_raw = kwargs.get("target_stage")
+        target = self._parse_stage(str(target_raw)) if target_raw else None
 
-        if kwargs.get("target_stage"):
-            target = self._parse_stage(str(kwargs["target_stage"]))
-        else:
-            integrity = kwargs.get("integrity_passed")
-            target = get_next_stage(
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _NotInitializedError(
+                    f"流水线未初始化: {project_id}（先调用 action=init）"
+                )
+            current_cp = find_current_checkpoint(state)
+            decision = kwargs.get("decision") or (
+                current_cp.user_decision if current_cp else None
+            )
+            resolved = target or get_next_stage(
                 state.current_stage,
                 decision=str(decision) if decision is not None else None,
-                integrity_passed=bool(integrity) if integrity is not None else None,
+                integrity_passed=integrity,
             )
-        updated = advance_pipeline(state, target)
-        repo.save(updated)
+            return advance_pipeline(state, resolved)
+
+        updated = repo.mutate(project_id, _apply)
         return ToolResult(success=True, content={"state": self._state_content(updated)})
 
     def _do_artifacts(
-        self, db: Any, project_id: str, kwargs: Dict[str, Any]
+        self,
+        db: Any,
+        repo: PipelineStateRepository,
+        project_id: str,
+        kwargs: Dict[str, Any],
     ) -> ToolResult:
+        self._require_state(repo, project_id)
         stage: Optional[str] = None
         if kwargs.get("stage"):
             stage = self._parse_stage(str(kwargs["stage"])).value

@@ -86,8 +86,9 @@
 
 **数据面**：直接构造 `PipelineStateRepository` / `PipelineArtifactRepository`
 （`backend/data/database.py` 的 `get_database()` 单例），调用 `ensure_schema()`；
-与 REST 工作区同库同表。写操作沿用仓储的 `BEGIN IMMEDIATE` + 全局
-`_SQLITE_LOCK`，与 REST 并发安全。
+与 REST 工作区同库同表。写动作统一走 `PipelineStateRepository.mutate()`：单一
+`BEGIN IMMEDIATE` 事务内重读-校验-落库，REST 与工具并发时不丢更新（复审后补齐，
+REST 端点同步改用同一 mutate）。
 
 **project_id 解析**：显式参数优先；缺省回退
 `backend.services.virtual_fs.current_project_id()`（会话 → workspace 绑定 →
