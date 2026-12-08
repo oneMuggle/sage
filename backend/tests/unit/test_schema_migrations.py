@@ -134,6 +134,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         #     verifier 列 + goal_plan_revisions 表）
         # v38 容量组与预留槽（capacity_group_specs + capacity_leases）
         # v39 目标质量门禁与等待屏障（autonomous_goals.quality_gates/wait_on）
+        # v40 通知 outbox 覆盖历史（notification_outbox_history）
         assert versions == {
             1,
             2,
@@ -174,6 +175,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             37,
             38,
             39,
+            40,
         }
         # schema_version 表已建（账本就绪）
     finally:

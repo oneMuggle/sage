@@ -249,6 +249,25 @@ export const settingsRoutes: Record<string, CommandRoute> = {
     method: 'POST',
     path: (a) => `/api/v1/jobs/${encodeURIComponent(String(a.id))}/cancel`,
   },
+  // 批次 2E: 任务中心 job 输出抽屉（续读用 offset 字节游标，响应带 next_offset/eof）。
+  jobs_output: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams();
+      if (a?.lines !== undefined && a?.lines !== null) params.set('lines', String(a.lines));
+      if (a?.offset !== undefined && a?.offset !== null) params.set('offset', String(a.offset));
+      if (a?.max_bytes !== undefined && a?.max_bytes !== null) {
+        params.set('max_bytes', String(a.max_bytes));
+      }
+      const qs = params.toString();
+      return `/api/v1/jobs/${encodeURIComponent(String(a.id))}/output${qs ? `?${qs}` : ''}`;
+    },
+  },
+  // 批次 2E-X3: 任务系统健康聚合视图（诊断面板「任务系统健康」section）。
+  tasks_health: {
+    method: 'GET',
+    path: () => '/api/v1/tasks/health',
+  },
   off_peak_list_all: {
     method: 'GET',
     path: (a) => {
@@ -264,9 +283,38 @@ export const settingsRoutes: Record<string, CommandRoute> = {
     path: (a) => `/api/v1/off-peak/${encodeURIComponent(String(a.id))}/cancel`,
   },
   // 2026-11-05: 主进程通知轮询器排空后端内存队列（定时任务 + 待办提醒）。
+  // 批次 2E-X2: quiet hours 下沉为后端共享策略 —— 主进程转发本地偏好
+  // （enabled/start/end），后端在响应里回显并标注 ``quiet_hours.in_window``。
   scheduled_pending_notifications: {
     method: 'GET',
-    path: () => '/api/v1/scheduled/notifications/pending',
+    path: (a) => {
+      const params = new URLSearchParams();
+      if (a?.quiet_hours_enabled !== undefined && a?.quiet_hours_enabled !== null) {
+        params.set('quiet_hours_enabled', String(a.quiet_hours_enabled));
+      }
+      if (a?.quiet_hours_start !== undefined && a?.quiet_hours_start !== null) {
+        params.set('quiet_hours_start', String(a.quiet_hours_start));
+      }
+      if (a?.quiet_hours_end !== undefined && a?.quiet_hours_end !== null) {
+        params.set('quiet_hours_end', String(a.quiet_hours_end));
+      }
+      const qs = params.toString();
+      return `/api/v1/scheduled/notifications/pending${qs ? `?${qs}` : ''}`;
+    },
+  },
+  // 批次 2E-X2: outbox 历史（被确定性 id 覆盖的旧通知，排障用；最新在前）。
+  notifications_history: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams();
+      if (typeof a?.kind === 'string' && a.kind) params.set('kind', a.kind);
+      if (a?.limit !== undefined && a?.limit !== null) params.set('limit', String(a.limit));
+      if (typeof a?.outbox_id === 'string' && a.outbox_id) {
+        params.set('outbox_id', a.outbox_id);
+      }
+      const qs = params.toString();
+      return `/api/v1/scheduled/notifications/history${qs ? `?${qs}` : ''}`;
+    },
   },
   // TEC M0.8: 主进程通知轮询器回执 outbox 条目 —— 后端据此写 delivered_at。
   // 不回执会被反复重投（at-least-once）。

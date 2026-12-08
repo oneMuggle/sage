@@ -72,6 +72,9 @@ from backend.data.migrations.v38_capacity_groups import _v38_capacity_groups
 from backend.data.migrations.v39_goal_wait_quality_gates import (
     _v39_goal_wait_quality_gates,
 )
+from backend.data.migrations.v40_notification_outbox_history import (
+    _v40_notification_outbox_history,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -664,6 +667,9 @@ register_migration(
 register_migration(38, "capacity_groups", _v38_capacity_groups)
 register_migration(
     39, "goal_wait_quality_gates", _v39_goal_wait_quality_gates
+)
+register_migration(
+    40, "notification_outbox_history", _v40_notification_outbox_history
 )
 
 

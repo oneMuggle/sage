@@ -150,6 +150,7 @@ from backend.api.runtime_routes import router as runtime_router
 from backend.api.scheduled_router import build_router as build_scheduled_router
 from backend.api.shell_routes import router as shell_router
 from backend.api.system_routes import router as system_router
+from backend.api.tasks_health_router import router as tasks_health_router
 from backend.api.theme_router import router as theme_router
 from backend.api.todo_router import build_router as build_todo_router
 from backend.api.usage_routes import router as usage_router
@@ -1973,6 +1974,9 @@ app.include_router(shell_router, prefix="/api/v1")
 
 # 后台作业统一注册表只读视图（JobRegistry）
 app.include_router(jobs_router, prefix="/api/v1")
+
+# 任务系统健康聚合视图（批次 2E-X3：各域 running/queued/stalled/lost 计数）
+app.include_router(tasks_health_router, prefix="/api/v1")
 
 # 2026-11-05: 会话唤醒 REST（A4 Suspend-Resume 的非 LLM 入口）。
 # 与 LLM 工具 wake_session_at 共用 WakeStore 单一事实源。

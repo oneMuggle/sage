@@ -44,6 +44,17 @@ export interface PendingNotificationsPayload {
   project_health?: PendingNotificationItem[];
   /** 2026-11-23 M4.3a: 编排 run 终态 / 等待审批通知 */
   orch_runs?: PendingNotificationItem[];
+  /**
+   * 批次 2E-X2: quiet hours 共享策略标注块（后端按发起方本机时钟计算）。
+   * 主进程优先信任 ``in_window`` 决定延后；缺失时回退本地时钟判断。
+   */
+  quiet_hours?: {
+    enabled: boolean;
+    start_hour: number;
+    end_hour: number;
+    in_window: boolean;
+    checked_at?: string;
+  };
 }
 
 export interface SchedulerNotificationPollerDeps {
@@ -60,8 +71,11 @@ export interface SchedulerNotificationPollerDeps {
    * Phase 2 批次 2d: 延后投递门控（夜间静默）。返回 true 的条目本轮不展示、
    * **不回执**——留在 outbox 里等静默窗口结束后补发（与 shouldNotify 的
    * "跳过并回执"语义区分）。
+   *
+   * 批次 2E-X2: 第二参为本轮 payload——优先信任后端 ``quiet_hours.in_window``
+   * （共享策略），payload 缺失该块时由调用方回退本地时钟判断。
    */
-  shouldDefer?: (item: PendingNotificationItem) => boolean;
+  shouldDefer?: (item: PendingNotificationItem, payload: PendingNotificationsPayload) => boolean;
   /** 2026-11-06 Phase 3: 每条通知额外投递（Webhook / Slack），可选。 */
   deliver?: (item: PendingNotificationItem) => void;
   /**
@@ -199,7 +213,7 @@ export function startSchedulerNotificationPoller(
       const deferredOutboxIds = new Set<string>();
       const visible: PendingNotificationItem[] = [];
       for (const item of items) {
-        if (deps.shouldDefer?.(item)) {
+        if (deps.shouldDefer?.(item, payload)) {
           if (item.outbox_id) deferredOutboxIds.add(item.outbox_id);
           continue;
         }
@@ -214,9 +228,7 @@ export function startSchedulerNotificationPoller(
       }
       // TEC M0.8: 回执本次拉到的所有 outbox 条目 —— 不回执会被反复重投。
       // 即使因无标题被过滤，也要回执；静默延后的条目除外（等窗口结束补发）。
-      const outboxIds = collectOutboxIds(payload).filter(
-        (id) => !deferredOutboxIds.has(id),
-      );
+      const outboxIds = collectOutboxIds(payload).filter((id) => !deferredOutboxIds.has(id));
       if (outboxIds.length > 0 && deps.ack) {
         try {
           await deps.ack(outboxIds);
