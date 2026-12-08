@@ -330,9 +330,14 @@ def format_file_operations(ops: FileOperations) -> str:
         <read-files>
         src/a.py
         </read-files>
+        （文件内容在压缩前已被摘要，可能已过期；继续编辑前请重新读取核实）
         <modified-files>
         src/b.py
         </modified-files>
+
+    P0: 读文件清单后追加"重读"提示（对标 ZCode post-compaction reminders
+    的简化子集）——清单只证明"读过"，原文已随压缩消失，模型继续编辑前
+    必须重新 read 才能看到最新内容。
 
     Args:
         ops: FileOperations
@@ -343,7 +348,10 @@ def format_file_operations(ops: FileOperations) -> str:
     blocks: List[str] = []
     if ops.read_files:
         blocks.append(
-            "<read-files>\n" + "\n".join(ops.read_files) + "\n</read-files>"
+            "<read-files>\n"
+            + "\n".join(ops.read_files)
+            + "\n</read-files>\n"
+            + _RE_READ_HINT
         )
     if ops.modified_files:
         blocks.append(
@@ -354,6 +362,9 @@ def format_file_operations(ops: FileOperations) -> str:
 
 #: 摘要正文中文件操作标签块的起始标记。
 _FILE_OPS_MARKERS = ("<read-files>", "<modified-files>")
+
+#: 读文件清单后的"重读"提示（P0）：清单在、原文已随摘要消失。
+_RE_READ_HINT = "（文件内容在压缩前已被摘要，可能已过期；继续编辑前请重新读取核实）"
 
 
 def strip_file_operations(text: str) -> str:
