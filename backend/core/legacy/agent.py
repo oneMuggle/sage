@@ -2039,6 +2039,15 @@ class SageAgent:
         messages[:] = result
         return report
 
+    def _anchor_model_key(self) -> Optional[str]:
+        """provider usage 锚点的模型键（模型切换后旧锚点自动失效）。"""
+        model = getattr(self.llm_config, "model", None)
+        if not model:
+            return None
+        return "{}:{}".format(
+            getattr(self.llm_config, "provider", None) or "", model
+        )
+
     def _compact_if_over_budget(
         self,
         messages: List[Dict[str, Any]],
@@ -2083,7 +2092,9 @@ class SageAgent:
 
         estimated_now = estimate_messages_tokens(messages)
         anchored = (
-            usage_anchor.total_request_tokens(messages)
+            usage_anchor.total_request_tokens(
+                messages, model_key=self._anchor_model_key()
+            )
             if usage_anchor is not None
             else None
         )
@@ -3053,7 +3064,11 @@ class SageAgent:
                 # P0: 捕获本次成功响应的 provider usage，作为下次迭代压缩门控
                 # 的锚点（完整请求口径，含 system/tools）。
                 if response is not None:
-                    _usage_anchor.capture(messages, response.usage)
+                    _usage_anchor.capture(
+                        messages,
+                        response.usage,
+                        model_key=self._anchor_model_key(),
+                    )
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
                 # 提示后重试（最多 empty_response_max 次, <=0 = 关闭保持旧行为）;
