@@ -21,7 +21,12 @@ import os
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.compaction_breaker import CompactionCircuitBreaker, circuit_breaker
-from backend.chat.compaction_floor import build_compaction_floor, floor_summary_content
+from backend.chat.compaction_floor import (
+    build_compaction_floor,
+    floor_summary_content,
+    strip_compaction_floor,
+)
+from backend.chat.credential_redaction import redact_secrets
 from backend.chat.compaction_plan import plan_compaction_cut
 from backend.chat.compaction_support import (
     MessageLike,
@@ -470,12 +475,16 @@ def build_compaction_prompt(
         transcript = render_summary_transcript(messages)
 
     focus_block = ""
+    # P0: 摘要输入同样脱敏——凭证不应进入 LLM 输出并被持久化。
+    transcript = redact_secrets(transcript)
     if focus_topic and focus_topic.strip():
         focus_block = FOCUS_INSTRUCTION_TEMPLATE.format(topic=focus_topic.strip())
 
     # M1 增量摘要路径
     if previous_summary:
-        prefix = _INCREMENTAL_SUMMARY_PREFIX.format(previous_summary=previous_summary)
+        prefix = _INCREMENTAL_SUMMARY_PREFIX.format(
+            previous_summary=redact_secrets(previous_summary)
+        )
         return prefix + f"{transcript}\n\n" + focus_block + "摘要:"
 
     return (
@@ -519,7 +528,11 @@ def extract_previous_summary(messages: Sequence[MessageLike]) -> Optional[str]:
     for msg in messages:
         content = msg_content(msg)
         if content.startswith(CONTINUATION_PREFIX):
-            return strip_file_operations(content[len(CONTINUATION_PREFIX) :])
+            # P0: 旧 floor 是机器元数据，必须与文件操作标签一起剥离，
+            # 否则增量压缩会把上一代 floor 当素材再次包进新摘要。
+            return strip_compaction_floor(
+                strip_file_operations(content[len(CONTINUATION_PREFIX) :])
+            )
     return None
 
 
@@ -586,8 +599,10 @@ def build_summary_message(
     Raises:
         CompactionError: P1-3 校验发现摘要不比被替换内容小。
     """
+    # P0: 摘要落库前统一脱敏（用户可能把凭证粘进对话，摘要会被持久化重放）。
+    digest_text = redact_secrets(str(digest))
     summary_content = append_file_operations(
-        continuation_message(str(digest)), shadowed_messages
+        continuation_message(digest_text), shadowed_messages
     )
     _validate_summary_smaller(summary_content, shadowed_messages)
     if include_floor:
@@ -892,9 +907,13 @@ def compact_floor_only(
     )
     if not to_summarize:
         raise CompactionError("nothing to compact")
+    # P0: LLM 不可用时携带上一份摘要正文，多代降级不丢历史 prose。
+    previous_summary = extract_previous_summary(to_summarize)
     summary_msg = {
         "role": "assistant",
-        "content": floor_summary_content(to_summarize),
+        "content": floor_summary_content(
+            to_summarize, previous_summary=previous_summary
+        ),
     }
     new_messages = [summary_msg] + kept
     probe = post_compaction_validate(new_messages)

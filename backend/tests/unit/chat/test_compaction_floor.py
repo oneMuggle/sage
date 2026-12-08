@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 
-from backend.chat.compaction_floor import build_compaction_floor, floor_summary_content
+from backend.chat.compaction_floor import (
+    build_compaction_floor,
+    floor_summary_content,
+    strip_compaction_floor,
+)
 
 
 def _msgs():
@@ -76,6 +80,93 @@ def test_anchor_category_cap_with_omission_note():
     path_lines = [line for line in floor.splitlines() if line.startswith("- 路径: ")]
     assert len(path_lines) == 15
     assert "（另有 5 条同类锚点未列出）" in floor
+
+
+# ---------------------------------------------------------------------------
+# P0: floor 修正包（旧 floor 剥离 / 携带旧摘要 / 凭证脱敏）
+# ---------------------------------------------------------------------------
+
+
+def test_strip_compaction_floor_removes_only_floor():
+    text = (
+        "摘要正文\n\n"
+        "<compaction-floor>\n旧floor内容\n</compaction-floor>\n\n"
+        "<read-files>\na.py\n</read-files>"
+    )
+    stripped = strip_compaction_floor(text)
+    assert "compaction-floor" not in stripped
+    assert "摘要正文" in stripped
+    assert "<read-files>" in stripped
+
+
+def test_strip_compaction_floor_handles_unclosed_tag():
+    stripped = strip_compaction_floor("摘要\n<compaction-floor>\n未闭合")
+    assert "compaction-floor" not in stripped
+    assert "摘要" in stripped
+
+
+def test_floor_redacts_credentials():
+    messages = [
+        {"role": "user", "content": "key: sk-abcdefghijklmnopqrstuvwx1234"}
+    ]
+    floor = build_compaction_floor(messages)
+    assert "sk-abcdefghijklmnop" not in floor
+    assert "已脱敏" in floor
+
+
+def test_floor_summary_content_carries_previous_summary():
+    messages = [
+        {
+            "role": "assistant",
+            "content": (
+                "[上下文已压缩] 此前对话摘要如下。\n"
+                "旧摘要正文：用户想重构 auth 模块。\n\n"
+                "<compaction-floor>\n旧floor\n</compaction-floor>"
+            ),
+        },
+        {"role": "user", "content": "继续重构"},
+        {"role": "assistant", "content": "好的"},
+        {"role": "user", "content": "先改 token 校验"},
+    ]
+    content = floor_summary_content(
+        messages, previous_summary="旧摘要正文：用户想重构 auth 模块。"
+    )
+    assert "## 上次摘要" in content
+    assert "用户想重构 auth 模块" in content
+    assert "旧floor" not in content
+
+
+def test_extract_previous_summary_strips_floor_and_file_ops():
+    from backend.chat.compaction import (
+        CONTINUATION_PREFIX,
+        extract_previous_summary,
+    )
+
+    messages = [
+        {
+            "role": "assistant",
+            "content": (
+                CONTINUATION_PREFIX
+                + "\n\n摘要正文\n\n"
+                + "<compaction-floor>\n旧floor\n</compaction-floor>\n"
+                + "<read-files>\na.py\n</read-files>"
+            ),
+        }
+    ]
+    assert extract_previous_summary(messages) == "摘要正文"
+
+
+def test_build_summary_message_redacts_digest():
+    from backend.chat.compaction import build_summary_message
+
+    shadowed = [{"role": "user", "content": "x" * 2000}]
+    message = build_summary_message(
+        "leak sk-abcdefghijklmnopqrstuvwx1234",
+        shadowed,
+        include_floor=False,
+    )
+    assert "sk-abcdefghijklmnop" not in message["content"]
+    assert "已脱敏" in message["content"]
 
 
 def test_anchor_link_wins_over_embedded_path():
