@@ -38,6 +38,28 @@ def msg_field(msg: MessageLike, name: str) -> Any:
     return getattr(msg, name, None)
 
 
+def _tool_calls_list(msg: MessageLike) -> List[Any]:
+    """读取 ``tool_calls`` 并归一化为 list。
+
+    消息有两种形状：裸 dict（内存中 tool_calls 已是 list）与持久化
+    ``session_repo.Message`` 行（tool_calls 是 JSON 字符串，见
+    ``session_repo.Message.tool_calls: Optional[str]``）。直接迭代字符串
+    会按字符循环、``isinstance(call, dict)`` 恒假——生产自动压缩链路读的
+    正是 repo 行，曾因此静默跳过全部工具调用。解析失败/非 list 一律返回
+    空列表（元数据提取是锦上添花，不能因格式异常抛错）。
+    """
+    raw = msg_field(msg, "tool_calls")
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+        return data if isinstance(data, list) else []
+    return []
+
+
 # ── M4: 压缩后健康验证（参考 claw-codes run_session_health_probe）─────────────
 
 
@@ -90,7 +112,7 @@ def post_compaction_validate(messages: Sequence[MessageLike]) -> HealthProbe:
     for msg in messages:
         role = msg_role(msg)
         if role == "assistant":
-            for call in msg_field(msg, "tool_calls") or []:
+            for call in _tool_calls_list(msg):
                 if not isinstance(call, dict):
                     continue
                 call_id = call.get("id")
@@ -134,6 +156,14 @@ WRITE_TOOLS = frozenset(
     {"write_file", "edit_file", "apply_patch", "create_file", "patch_file"}
 )
 
+#: skill 工具名（与 ``backend.tools.skill_tool.SKILL_TOOL_NAME`` 一致；
+#: 此处不 import tools 层，避免 chat → tools 的依赖倒置）
+SKILL_TOOL_NAME = "skill"
+#: 技能调用账本上限（与 hermes ``_MAX_PRUNED_SKILL_MARKERS`` 同量级）
+SKILL_LEDGER_MAX_NAMES = 10
+#: 账本里单条技能名的字符上限（防一条超长名吃掉整个预算）
+SKILL_LEDGER_MAX_NAME_CHARS = 60
+
 
 @dataclass(frozen=True)
 class FileOperations:
@@ -147,22 +177,30 @@ class FileOperations:
     modified_files: Tuple[str, ...] = ()
 
 
+def _parse_arguments(arguments: Any) -> Optional[Dict[str, Any]]:
+    """把 tool_call 的 ``arguments`` 解析为 dict（JSON 字符串或已解析 dict）。
+
+    解析失败一律返回 None——参数提取是锦上添花，不能因格式异常抛错。
+    """
+    if isinstance(arguments, dict):
+        return arguments
+    if isinstance(arguments, str):
+        try:
+            data = json.loads(arguments)
+        except (ValueError, TypeError):
+            return None
+        return data if isinstance(data, dict) else None
+    return None
+
+
 def _extract_path_argument(arguments: Any) -> Optional[str]:
     """从 tool_call 的 ``arguments`` 中取路径参数。
 
     ``arguments`` 可能是 JSON 字符串（OpenAI 兼容格式）或已解析的 dict。
     解析失败一律返回 None——路径提取是锦上添花，不能因格式异常抛错。
     """
-    if isinstance(arguments, dict):
-        data: Any = arguments
-    elif isinstance(arguments, str):
-        try:
-            data = json.loads(arguments)
-        except (ValueError, TypeError):
-            return None
-    else:
-        return None
-    if not isinstance(data, dict):
+    data = _parse_arguments(arguments)
+    if data is None:
         return None
     path = data.get("path")
     if isinstance(path, str) and path:
@@ -172,14 +210,10 @@ def _extract_path_argument(arguments: Any) -> Optional[str]:
 
 def _extract_patch_paths(arguments: Any) -> List[str]:
     """从 ``apply_patch`` 的 ``patches`` 参数中取全部 ``file_path``。"""
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments)
-        except (ValueError, TypeError):
-            return []
-    if not isinstance(arguments, dict):
+    data = _parse_arguments(arguments)
+    if data is None:
         return []
-    patches = arguments.get("patches")
+    patches = data.get("patches")
     if not isinstance(patches, list):
         return []
     paths: List[str] = []
@@ -210,7 +244,7 @@ def extract_file_operations(messages: Sequence[MessageLike]) -> FileOperations:
     for msg in messages:
         if msg_role(msg) != "assistant":
             continue
-        for call in msg_field(msg, "tool_calls") or []:
+        for call in _tool_calls_list(msg):
             if not isinstance(call, dict):
                 continue
             function = call.get("function")
@@ -238,6 +272,54 @@ def extract_file_operations(messages: Sequence[MessageLike]) -> FileOperations:
         read_files=tuple(read_files),
         modified_files=tuple(modified_files),
     )
+
+
+def _clean_skill_name(raw: str) -> str:
+    """技能名净化：折叠空白（含换行/制表）、裁剪长度（带省略号，
+    避免两个超长且同前缀的名字塌缩成同一条去重键）。"""
+    cleaned = " ".join(raw.split())
+    if len(cleaned) <= SKILL_LEDGER_MAX_NAME_CHARS:
+        return cleaned
+    return cleaned[: SKILL_LEDGER_MAX_NAME_CHARS - 1] + "…"
+
+
+def extract_skill_invocations(messages: Sequence[MessageLike]) -> Tuple[str, ...]:
+    """从 assistant 的 tool_calls 中提取 skill 工具调用过的技能名（P1-10）。
+
+    对标 hermes ``_collect_ghosted_skill_names`` 的保留侧：技能正文会随
+    压缩摘要消失，但"这段历史加载过技能 X"必须保留——模型据此可压缩后
+    按名用 skill 工具重新加载。去重 + 首见顺序，上限
+    ``SKILL_LEDGER_MAX_NAMES``；参数解析兼容 JSON 字符串与 dict，解析失败
+    静默跳过（账本是锦上添花，绝不因此抛错）。
+
+    Args:
+        messages: 消息序列（通常是被摘要的前缀段）
+
+    Returns:
+        技能名元组（首见顺序、去重、有上限）。
+    """
+    names: List[str] = []
+    for msg in messages:
+        if msg_role(msg) != "assistant":
+            continue
+        for call in _tool_calls_list(msg):
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            if not isinstance(function, dict):
+                continue
+            if function.get("name") != SKILL_TOOL_NAME:
+                continue
+            data = _parse_arguments(function.get("arguments"))
+            raw = data.get("skill") if data is not None else None
+            if not isinstance(raw, str):
+                continue
+            name = _clean_skill_name(raw)
+            if name and name not in names:
+                names.append(name)
+                if len(names) >= SKILL_LEDGER_MAX_NAMES:
+                    return tuple(names)
+    return tuple(names)
 
 
 def format_file_operations(ops: FileOperations) -> str:
@@ -338,7 +420,7 @@ def render_summary_message(msg: MessageLike) -> List[str]:
     )
     lines: List[str] = []
     if role == "assistant":
-        for call in msg_field(msg, "tool_calls") or []:
+        for call in _tool_calls_list(msg):
             if not isinstance(call, dict):
                 continue
             function = call.get("function")
@@ -394,6 +476,9 @@ __all__ = [
     "HealthProbe",
     "MessageLike",
     "READ_TOOLS",
+    "SKILL_LEDGER_MAX_NAME_CHARS",
+    "SKILL_LEDGER_MAX_NAMES",
+    "SKILL_TOOL_NAME",
     "SUMMARY_MESSAGE_CAP_CHARS",
     "SUMMARY_MESSAGE_HEAD_CHARS",
     "SUMMARY_MESSAGE_TAIL_CHARS",
@@ -402,6 +487,7 @@ __all__ = [
     "WRITE_TOOLS",
     "append_file_operations",
     "extract_file_operations",
+    "extract_skill_invocations",
     "format_file_operations",
     "msg_content",
     "msg_field",
