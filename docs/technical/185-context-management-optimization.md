@@ -410,6 +410,92 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 是"冻结"而非"注册表恰好没变"；压缩用例走 `safe_record_compaction_event`
 这一生产记录入口，覆盖真实的窗口结束路径）。
 
+### 8.6 P1-10：压缩锚点账本 + 幽灵技能防御（2026-12-08）
+
+对标 hermes `_build_anchor_index` + `_collect_ghosted_skill_names` /
+`_reinject_*`。两部分共享同一观察：LLM 摘要会把 SHA、PR 编号、错误串
+这类"针尖事实"和"历史调用过哪些技能"改写丢失，而这些恰是压缩后继续
+工作所必需的 —— 因此改由确定性代码在摘要之外保留。
+
+**1. 锚点账本（`backend/chat/compaction_floor.py`）**
+
+`<compaction-floor>` 的标识符提取从"单预算 + 首见顺序"升级为**类别化
+账本**：
+
+| 类别 | 正则要点 | 每类上限 |
+|---|---|---|
+| 错误 | `XxxError:` / `XxxException:` 后 ≤120 字符 | 6 |
+| 编号 | `#123`–`#123456` | 12 |
+| 提交 | 7–64 位十六进制段（含 SHA-256）；须同时含数字与 a–f 字母 | 8 |
+| 路径 | `a/b/c` 形式路径；末段须含扩展名 | 15 |
+| 链接 | `http(s)://` / `spill://` | 8 |
+
+- 类内按 `(-count, -last_seen)` 排序（反复引用者优先，近期出现决胜），
+  重复出现渲染 `(x2)`；跨类去重按类别顺序先到先得；
+- **链接区间优先**：URL/spill locator 内部的片段按区间包含判断从其他
+  类别剔除（单靠后处理顺序不够——路径正则会在 `spill://abc` 的 `abc`
+  起点命中，lookbehind 也拦不住）；
+- **精度过滤**（`_reject_anchor`）：提交类同时含数字与 a–f 字母（纯数字
+  时间戳、`acceded` 这类纯字母单词都不是 SHA）；路径类末段须含 `.`
+  （排除 `TCP/IP`、`either/or`、`2026/12/08` 这类斜杠短语）；链接尾部
+  句读标点（`.` `,` `;` 等）在收录时剥离；
+- 被每类上限或总预算（`identifier_budget_chars`）截断时追加
+  `- {类别}:（另有 N 条同类锚点未列出）` —— 与 P1-7 偏差公告同理：
+  不让模型把"未列出"误读为"不存在"；
+- 小节标题改为 `## 关键锚点（确定性提取，逐字引用）`；LLM 成功摘要
+  附录与 `floor_summary_content` 降级正文共用（同经
+  `build_compaction_floor`）。
+
+**2. 技能调用账本（`compaction_support.py` + `compaction_floor.py`）**
+
+`extract_skill_invocations(messages)` 从被压缩段的 assistant `tool_calls`
+中确定性提取 `skill` 工具调用过的技能名：去重 + 首见顺序，单名 ≤60
+字符（空白折叠、超长带省略号），上限 10 条、总预算 240 字符；`arguments`
+兼容 JSON 字符串与 dict，解析失败静默跳过。floor 新增小节
+`## 本段历史调用过的技能（含未成功尝试；如需继续可用 skill 工具按名称
+重新加载）`，位于锚点与最近回复之间 —— 模型压缩后知道"这段历史用过
+这些技能"，可按名重新加载；账本被预算截断时追加
+`（另有 N 个技能调用未列出）`。
+
+**生产链路形状修复**：自动压缩（`_maybe_auto_compact_session` →
+`get_active_segment`）喂入的是持久化 `session_repo.Message` 行，其
+`tool_calls` 是 JSON 字符串（`json.dumps`），而内存 dict 形态才是 list。
+直接迭代字符串会按字符循环、`isinstance(call, dict)` 恒假。本批新增
+`_tool_calls_list` 归一化助手并接入技能账本、文件操作清单（M5，既有
+缺陷一并修复）、摘要 transcript（P0-5，同上）与压缩后配对校验四处的
+调用点。
+
+**3. 幽灵技能差异化拒绝（`backend/tools/skill_tool.py`）**
+
+`SkillTool.execute()` 的拒绝分支先尝试 `_ghost_note(skill)`：
+
+- 读 `current_tool_context().session_id` + 作用域键
+  （`frozenset(str(p) for p in self.skill_patterns)`，与 P1-7 窗口身份
+  同源，非 str 模式项先归一化）→ `skill_catalog_windows().peek(...)`；
+- 命中（冻结清单含该技能且键一致）→ 返回明确文案「技能 'X' 曾在本会话
+  的技能清单中出现，但当前已不可用（已移除或被当前作用域禁止）。不要
+  重复调用该技能；…」，与 P1-7 偏差公告语义对齐；
+- 未命中 / 无窗口 / 键不一致 / 无工具上下文 → 保持原 `unknown skill`
+  文案逐字不变（不泄漏技能存在性；键不一致不提示 = 不向当前专家泄漏
+  其他专家的私有技能名）；
+- 全路径 fail-safe：任何异常返回 None（并 `logger.debug` 留痕），绝不
+  阻断拒绝路径。
+
+**边界**：只对 legacy `/chat/stream` 路径已建的冻结窗口生效（六边形
+`ChatService` 不在本批范围，同 §8.1）；不改摘要 prompt；不做 MCP
+技能/MCP 工具的 ghost 化（`skill` 工具是唯一受冻结清单约束的调用面）。
+
+**测试**：`backend/tests/unit/chat/test_compaction_floor.py`（词频排序 /
+决胜 tie-break / 每类上限 + 省略标注（含紧预算下标注存活）/ 跨类去重 /
+链接尾标点剥离 / 提交与路径精度过滤 / 技能账本去重限量 + 截断标注 +
+坏参数与长名净化 / 降级正文含账本）、
+`backend/tests/unit/chat/test_compaction_support_row_shape.py`（用真实
+`Message` 行形状钉住 `tool_calls` JSON 字符串归一化：技能账本 / 文件
+操作 / 摘要 transcript / 配对校验 / `SKILL_TOOL_NAME` 双处同步）、
+`backend/tests/unit/test_skill_tool.py`（幽灵提示命中 / 作用域拒绝时
+仍提示 / 窗口缺失保持泛化文案 / 作用域键不一致不提示 / 无上下文不提示 /
+窗口注册表异常吞噬）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
