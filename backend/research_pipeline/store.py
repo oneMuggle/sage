@@ -89,18 +89,21 @@ class PipelineStateRepository:
     def get(self, project_id: str) -> Optional[PipelineState]:
         with _SQLITE_LOCK:
             conn = self.db.get_connection()
-            row = conn.execute(
-                "SELECT * FROM research_pipelines WHERE project_id = ?",
-                (project_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            checkpoint_rows = conn.execute(
-                """SELECT * FROM research_pipeline_checkpoints
-                   WHERE project_id = ?
-                   ORDER BY created_at, rowid""",
-                (project_id,),
-            ).fetchall()
+            return self._get_with_conn(conn, project_id)
+
+    def _get_with_conn(self, conn, project_id: str) -> Optional[PipelineState]:
+        row = conn.execute(
+            "SELECT * FROM research_pipelines WHERE project_id = ?",
+            (project_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        checkpoint_rows = conn.execute(
+            """SELECT * FROM research_pipeline_checkpoints
+               WHERE project_id = ?
+               ORDER BY created_at, rowid""",
+            (project_id,),
+        ).fetchall()
 
         checkpoints = []
         for cp_row in checkpoint_rows:
@@ -122,38 +125,56 @@ class PipelineStateRepository:
 
     def save(self, state: PipelineState) -> None:
         with self._transaction() as conn:
+            self._save_with_conn(conn, state)
+
+    def _save_with_conn(self, conn, state: PipelineState) -> None:
+        conn.execute(
+            """INSERT OR REPLACE INTO research_pipelines
+               (project_id, current_stage, status, revision_round,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                state.project_id,
+                state.current_stage.value,
+                state.status.value,
+                state.revision_round,
+                state.created_at.isoformat(),
+                state.updated_at.isoformat(),
+            ),
+        )
+        for cp in state.checkpoints:
             conn.execute(
-                """INSERT OR REPLACE INTO research_pipelines
-                   (project_id, current_stage, status, revision_round,
-                    created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+                """INSERT OR REPLACE INTO research_pipeline_checkpoints
+                   (id, project_id, stage, status, created_at,
+                    confirmed_at, user_decision, note, revision_round)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    state.project_id,
-                    state.current_stage.value,
-                    state.status.value,
-                    state.revision_round,
-                    state.created_at.isoformat(),
-                    state.updated_at.isoformat(),
+                    cp.id,
+                    cp.project_id,
+                    cp.stage.value,
+                    cp.status.value,
+                    cp.created_at.isoformat(),
+                    cp.confirmed_at.isoformat() if cp.confirmed_at else None,
+                    cp.user_decision,
+                    cp.note,
+                    cp.revision_round,
                 ),
             )
-            for cp in state.checkpoints:
-                conn.execute(
-                    """INSERT OR REPLACE INTO research_pipeline_checkpoints
-                       (id, project_id, stage, status, created_at,
-                        confirmed_at, user_decision, note, revision_round)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        cp.id,
-                        cp.project_id,
-                        cp.stage.value,
-                        cp.status.value,
-                        cp.created_at.isoformat(),
-                        cp.confirmed_at.isoformat() if cp.confirmed_at else None,
-                        cp.user_decision,
-                        cp.note,
-                        cp.revision_round,
-                    ),
-                )
+
+    def mutate(self, project_id: str, mutate_fn):
+        """单一 ``BEGIN IMMEDIATE`` 事务内的 read-modify-write。
+
+        与 REST / 智能体工具并发时防止丢更新：状态在锁内重新读取，``mutate_fn``
+        的返回值在同一事务内落库。``mutate_fn`` 接收 ``Optional[PipelineState]``
+        （None = 未初始化），返回 ``Optional[PipelineState]``；返回 None 表示
+        不落库（只读或本次无变更），此时返回读到的状态。
+        """
+        with self._transaction() as conn:
+            state = self._get_with_conn(conn, project_id)
+            updated = mutate_fn(state)
+            if updated is not None:
+                self._save_with_conn(conn, updated)
+            return updated if updated is not None else state
 
     @staticmethod
     def _row_to_checkpoint(row) -> CheckpointRecord:
@@ -183,6 +204,10 @@ class SqliteStateStore:
     async def save(self, state: PipelineState) -> PipelineState:
         self.repository.save(state)
         return state
+
+    async def mutate(self, project_id: str, mutate_fn):
+        """异步外观：事务内 read-modify-write（见仓储同名方法）。"""
+        return self.repository.mutate(project_id, mutate_fn)
 
     async def get(self, project_id: str) -> Optional[PipelineState]:
         return self.repository.get(project_id)

@@ -131,6 +131,7 @@ from .office_word_intelligence_tools import (
 from .patch_tool import ApplyPatchTool
 from .project_diagnose import ProjectDiagnoseTool
 from .repl_tool import ReplTool
+from .research_pipeline_tool import ResearchPipelineTool
 from .runtime_exec import RuntimeExecTool
 from .runtime_probe import RuntimeProbeTool
 from .sage_doctor_tool import SageDoctorTool
@@ -526,6 +527,11 @@ def _install_literature(ctx: ToolInstallContext) -> None:
     ctx.registry.register(LiteraturePipelineTool(policy=ctx.policy))
 
 
+def _install_research_pipeline(ctx: ToolInstallContext) -> None:
+    # 科研流水线一等工具：对话内查询/推进 9 阶段状态机（与 REST 工作区同库）。
+    ctx.registry.register(ResearchPipelineTool(policy=ctx.policy))
+
+
 def _install_off_peak(ctx: ToolInstallContext) -> None:
     # TEC v2 G3: 闲时任务 LLM 入队工具（WRITE_LOCAL，审批）。
     # 复用 OffPeakService 全局单例，service_getter 延迟解析避免启动期依赖。
@@ -576,6 +582,7 @@ BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("profile", _install_profile),
     ToolBundle("profile_backends", _install_profile_backends),
     ToolBundle("literature", _install_literature),
+    ToolBundle("research_pipeline", _install_research_pipeline),
     ToolBundle("off_peak", _install_off_peak),
 )
 
