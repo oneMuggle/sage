@@ -38,6 +38,7 @@ from backend.chat.compaction_events import (
 )
 from backend.chat.compaction_guard import CompactionGuard
 from backend.chat.compaction_plan import resolve_keep_recent_tokens
+from backend.chat.running_work import render_running_work
 from backend.chat.compaction_support import post_compaction_validate
 from backend.chat.prepared_compaction import PreparedCompaction
 from backend.data.database import get_database
@@ -198,6 +199,7 @@ def _persist_compaction(
     messages: List[DbMessage],
     new_messages: List[Any],
     removed_count: int,
+    running_work_note: str = "",
 ) -> int:
     """把压缩结果落盘：标记被摘要替代的消息 + 插入续接消息 + 更新计数。
 
@@ -214,6 +216,8 @@ def _persist_compaction(
         messages: 压缩前的完整消息列表（升序，来自同一快照）
         new_messages: compact_messages 返回的新列表（首元素为续接 dict）
         removed_count: 被替代的消息数（= messages 前缀长度）
+        running_work_note: P0 压缩时仍在运行的后台工作清单
+            （``<running-work>`` 块）；空串表示没有或读取失败。
 
     Returns:
         压缩后的上下文消息数（before - removed + 1，含续接行）
@@ -222,6 +226,11 @@ def _persist_compaction(
         Exception: 落盘事务失败时抛出（DB 已回滚，保持压缩前状态）。
     """
     summary = new_messages[0]
+    summary_content = str(summary["content"])
+    if running_work_note:
+        # P0: 运行中工作清单追加在续接消息末尾——它比摘要更新，
+        # 模型据此避免重复派发任务（job 完成时另有通知）。
+        summary_content = "{}\n\n{}".format(summary_content, running_work_note)
     first_kept = messages[removed_count] if len(messages) > removed_count else None
     created_at = (first_kept.created_at - 1) if first_kept is not None else int(time.time() * 1000)
     # Task 14 (context-isolation): 续接摘要继承被压缩段的 segment_id,
@@ -237,7 +246,7 @@ def _persist_compaction(
         id=str(uuid.uuid4()),
         session_id=session_id,
         role=summary["role"],
-        content=summary["content"],
+        content=summary_content,
         compact_info=json.dumps(
             {
                 "before": before,
@@ -534,8 +543,15 @@ async def _maybe_auto_compact_session(
                 focus_topic,
             )
             used_llm = compact_mode != "floor"
+        running_work_note = render_running_work(session_id)
         after = await to_thread(
-            lambda: _persist_compaction(session_id, messages, new_messages, removed_count)
+            lambda: _persist_compaction(
+                session_id,
+                messages,
+                new_messages,
+                removed_count,
+                running_work_note=running_work_note,
+            )
         )
     except Exception as exc:
         safe_record_compaction_event(
