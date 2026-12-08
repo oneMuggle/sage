@@ -15,7 +15,19 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, List, Optional, Protocol
+import tempfile
+from pathlib import Path
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Tuple,
+)
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -50,6 +62,8 @@ from .models import (
     PipelineStage,
     PipelineState,
 )
+from .passport_router import register_passport_endpoints
+from .passport_store import MemoryResetBoundaryStore
 from .pipeline_state_machine import (
     InvalidPipelineTransition,
     get_next_stage,
@@ -62,6 +76,24 @@ class PipelineStore(Protocol):
     async def save(self, state: PipelineState) -> PipelineState: ...
 
     async def get(self, project_id: str) -> Optional[PipelineState]: ...
+
+
+class ResetBoundaryStore(Protocol):
+    """reset-boundary 账本仓库协议（内存与 SQLite 实现同构）。"""
+
+    async def list_entries(self, project_id: str) -> List[Dict[str, Any]]: ...
+
+    async def append_boundary(
+        self, project_id: str, fields: Mapping[str, Any]
+    ) -> Tuple[Dict[str, Any], int]: ...
+
+    async def consume(
+        self,
+        project_id: str,
+        seed_entries: Sequence[Mapping[str, Any]],
+        boundary_hash: str,
+        resume_fields: Mapping[str, Any],
+    ) -> Tuple[Dict[str, Any], int]: ...
 
 
 class RecordArtifactRequest(BaseModel):
@@ -184,6 +216,11 @@ def create_research_pipeline_router(
     store_factory: Optional[Callable[[], PipelineStore]] = None,
     artifact_store: Optional[ArtifactStore] = None,
     artifact_store_factory: Optional[Callable[[], ArtifactStore]] = None,
+    reset_boundary_store: Optional[ResetBoundaryStore] = None,
+    reset_boundary_store_factory: Optional[
+        Callable[[], ResetBoundaryStore]
+    ] = None,
+    passport_root_factory: Optional[Callable[[], Path]] = None,
 ) -> APIRouter:
     """创建流水线路由。
 
@@ -219,6 +256,30 @@ def create_research_pipeline_router(
             assert artifact_store_factory is not None
             artifact_state = artifact_store_factory()
         return artifact_state
+
+    boundary_state: Optional[ResetBoundaryStore] = reset_boundary_store
+    if boundary_state is None and reset_boundary_store_factory is None:
+        boundary_state = MemoryResetBoundaryStore()
+
+    def _reset_store() -> ResetBoundaryStore:
+        nonlocal boundary_state
+        if boundary_state is None:
+            assert reset_boundary_store_factory is not None
+            boundary_state = reset_boundary_store_factory()
+        return boundary_state
+
+    passport_root_state: Optional[Path] = None
+
+    def _passport_root() -> Path:
+        nonlocal passport_root_state
+        if passport_root_state is None:
+            if passport_root_factory is not None:
+                passport_root_state = Path(passport_root_factory())
+            else:
+                passport_root_state = (
+                    Path(tempfile.gettempdir()) / "sage-research-passports"
+                )
+        return passport_root_state
 
     router = APIRouter(
         prefix="/api/v1/research-pipeline",
@@ -359,6 +420,14 @@ def create_research_pipeline_router(
         records = await _artifact_store().list(project_id, stage=stage_value)
         return ArtifactListResponse(artifacts=[_artifact_dto(r) for r in records])
 
+    register_passport_endpoints(
+        router,
+        get_state_store=_store,
+        get_artifact_store=_artifact_store,
+        get_reset_store=_reset_store,
+        passport_root=_passport_root,
+    )
+
     return router
 
 
@@ -492,6 +561,7 @@ __all__ = [
     "PipelineStateDTO",
     "PipelineStore",
     "RecordArtifactRequest",
+    "ResetBoundaryStore",
     "SkipCheckpointRequest",
     "StateStore",
     "create_research_pipeline_router",

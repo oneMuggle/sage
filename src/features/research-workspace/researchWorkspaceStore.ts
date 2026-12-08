@@ -13,6 +13,9 @@ import { researchPipelineApi } from '../../shared/api/researchPipelineApi';
 
 import type {
   CheckpointView,
+  PassportBoundaryView,
+  PassportExportView,
+  PassportResumeView,
   PeerReviewReport,
   PipelineStageValue,
   PipelineStateView,
@@ -53,6 +56,17 @@ interface ResearchWorkspaceState {
   /** 当前修订会话 */
   revisionSession: RevisionSession | null;
 
+  /** 护照账本缓存（边界 + 续接审计轨迹） */
+  passportBoundaries: PassportBoundaryView[];
+  passportBoundariesLoading: boolean;
+  passportExporting: boolean;
+  passportResuming: boolean;
+  passportError: string | null;
+  /** 最近一次导出的快照（行内显示 hash + 路径） */
+  lastPassportExport: PassportExportView | null;
+  /** 最近一次续接结果（含产物核验结论） */
+  lastPassportResume: PassportResumeView | null;
+
   /** 打开项目：调后端 /init，拉取初始状态 */
   openProject: (projectId: string) => Promise<void>;
   /** 推进阶段 */
@@ -77,6 +91,18 @@ interface ResearchWorkspaceState {
   toggleSourcePanel: () => void;
   /** 关闭工作区（回到聊天） */
   closeWorkspace: () => void;
+
+  /** 导出护照快照（边界账本追加一条 boundary 条目） */
+  exportPassport: (options?: { exportDir?: string }) => Promise<void>;
+  /** 刷新护照账本 */
+  refreshBoundaries: () => Promise<void>;
+  /** 从护照快照续接（hash 或 passportPath 二选一），成功后刷新流水线状态 */
+  resumeFromPassport: (options: {
+    hash?: string;
+    passportPath?: string;
+    force?: boolean;
+    note?: string;
+  }) => Promise<void>;
 
   /** 拉取当前项目资料 */
   loadMaterials: () => Promise<void>;
@@ -110,6 +136,13 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
   draft: '',
   peerReviewReport: null,
   revisionSession: null,
+  passportBoundaries: [],
+  passportBoundariesLoading: false,
+  passportExporting: false,
+  passportResuming: false,
+  passportError: null,
+  lastPassportExport: null,
+  lastPassportResume: null,
 
   openProject: async (projectId: string) => {
     set({
@@ -123,6 +156,10 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
       draft: '',
       peerReviewReport: null,
       revisionSession: null,
+      passportBoundaries: [],
+      passportError: null,
+      lastPassportExport: null,
+      lastPassportResume: null,
     });
     try {
       const state = await researchPipelineApi.get(projectId);
@@ -233,7 +270,58 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
       draft: '',
       peerReviewReport: null,
       revisionSession: null,
+      passportBoundaries: [],
+      passportError: null,
+      lastPassportExport: null,
+      lastPassportResume: null,
     }),
+
+  exportPassport: async (options) => {
+    const { activeProjectId } = get();
+    if (!activeProjectId) return;
+    set({ passportExporting: true, passportError: null });
+    try {
+      const result = await researchPipelineApi.exportPassport(activeProjectId, options);
+      set({ lastPassportExport: result, passportExporting: false });
+      await get().refreshBoundaries();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '导出护照失败';
+      set({ passportError: message, passportExporting: false });
+    }
+  },
+
+  refreshBoundaries: async () => {
+    const { activeProjectId } = get();
+    if (!activeProjectId) return;
+    set({ passportBoundariesLoading: true, passportError: null });
+    try {
+      const result = await researchPipelineApi.listBoundaries(activeProjectId);
+      set({ passportBoundaries: result.entries, passportBoundariesLoading: false });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '加载护照账本失败';
+      set({ passportError: message, passportBoundariesLoading: false });
+    }
+  },
+
+  resumeFromPassport: async (options) => {
+    const { activeProjectId } = get();
+    if (!activeProjectId) return;
+    set({ passportResuming: true, passportError: null });
+    try {
+      const result = await researchPipelineApi.resumePassport(activeProjectId, options);
+      const state = await researchPipelineApi.get(activeProjectId);
+      set({
+        lastPassportResume: result,
+        pipelineState: state,
+        viewingStage: null,
+        passportResuming: false,
+      });
+      await get().refreshBoundaries();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '续接失败';
+      set({ passportError: message, passportResuming: false });
+    }
+  },
 
   loadMaterials: async () => {
     const { activeProjectId } = get();
