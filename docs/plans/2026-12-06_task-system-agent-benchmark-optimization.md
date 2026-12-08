@@ -1,7 +1,7 @@
 # Sage 任务系统对标优化方案（定时 / 闲时 / 后台 / 目标）
 
 - **日期**：2026-12-06
-- **状态**：实施中（批次 1 与批次 2 主项已双分支合并；剩余 2E 的 X2/X3/动作矩阵与批次 3）
+- **状态**：实施中（批次 1、批次 2 已全部双分支合并；剩余批次 3）
 - **范围**：`backend/` 任务调度内核、`electron/` 通知与 IPC、`src/` 任务中心与诊断 UI
 - **调研对象**：`/home/fz/project/agent` 下 8 个项目 —— hermes-agent、openclaw、opencode、claw-code、deepseek-harness、minimax-code、ZCode、pi
 - **说明**：文中所引 `file:line` 均来自当前 checkout 的代码扫描结果；sage 侧事实已抽样复核。
@@ -188,7 +188,8 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 - [x] **2D 剩余（已合并 #3593 / win7 #3601）**：G8（确定性 quality gates）、G9（WAIT barrier）
   - 文件：`backend/services/goal_gates.py`、`backend/services/goal_service.py`、`backend/data/migrations/v39_goal_wait_quality_gates.py`、`backend/api/autonomous_goals_router.py`、`src/entities/autonomous-goals/types.ts`、`src/features/autonomous-goals/CreateGoalModal.tsx`、`src/widgets/autonomous-goals/GoalCard.tsx`
 - [x] **2E 跨域（J9 已合并 #3593 / win7 #3601）**：J9（per-owner 串行 lane + 组预算）
-- [ ] **2E 剩余**：X2 剩余（outbox 历史/quiet hours 下沉）、X3（诊断面板补齐）、任务中心动作矩阵补齐（off-peak/job 可点击/可取消）
+- [x] **2E 剩余（已合并 #3611 / win7 #3613）**：X2 剩余（outbox 历史 + quiet hours 下沉）、X3（诊断面板补齐）、任务中心动作矩阵补齐（off-peak/job 可点击/可取消）
+  - 文件：`backend/services/notification_outbox.py`、`backend/services/quiet_hours.py`、`backend/data/migrations/v40_notification_outbox_history.py`、`backend/api/tasks_health_router.py`、`backend/api/scheduled_router.py`、`backend/scheduler/todo_reminder.py`、`electron/schedulerNotifications.ts`、`electron/commandRoutes/settings.ts`、`src/features/scheduled/ScheduledDiagnostics.tsx`、`src/shared/api/tasksHealthApi.ts`、`src/widgets/task-center/JobOutputDrawer.tsx`、`src/widgets/task-center/OffPeakDetailDrawer.tsx`
 
 **批次 2B 实施记录（2026-12-07）**
 
@@ -251,6 +252,6 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 - [ ] 批次 1C：后台任务可靠性（J1–J5）
 - [ ] 批次 1D：目标任务一致性（G1–G5）
 - [ ] 批次 1E：跨域状态与轮询（X1、X4）
-- [ ] 批次 2：公平与告知（S6–S8 ✓ / O7–O10 ✓ / J6–J9 ✓ / G6–G10 ✓ ｜ 剩余 X2 剩余、X3）
+- [x] 批次 2：公平与告知（S6–S8 ✓ / O7–O10 ✓ / J6–J9 ✓ / G6–G10 ✓ / X2–X3 ✓）
 - [ ] 批次 3：深度能力（S9–S10 / O11–O12 / J10–J11 / G11–G15）
 - [ ] 每批双分支同步（main + release/win7）并补齐测试与文档
