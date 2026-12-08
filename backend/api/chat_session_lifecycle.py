@@ -488,7 +488,20 @@ async def _maybe_auto_compact_session(
 
     before_count = len(messages)
     tokens_before = estimate_messages_tokens(messages)
-    spliced = _try_splice_prepared(prepared, messages)
+    # P0: 压缩守卫从"只告警"升级为拦截 —— 处于快速回填冷却期或连续回填
+    # 超限时，跳过 prepared/LLM 摘要，直接走零 LLM 的确定性 floor。仍然
+    # 收缩上下文（而不是什么都不做），避免超预算请求直进 provider。
+    guard = _get_compaction_guard(session_id)
+    guard_reason = guard.llm_blocked_reason()
+    spliced = None
+    if guard_reason is None:
+        spliced = _try_splice_prepared(prepared, messages)
+    else:
+        logger.warning(
+            "[M3] session=%s 压缩守卫拦截 LLM 摘要（%s），改用确定性底座",
+            _safe_log_field(session_id),
+            guard_reason,
+        )
     kind = (
         CompactionEventKind.PREPARED
         if spliced is not None
@@ -504,7 +517,13 @@ async def _maybe_auto_compact_session(
     compact_mode = "prepared" if spliced is not None else "llm"
     _started = time.monotonic()
     try:
-        if spliced is not None:
+        if guard_reason is not None:
+            new_messages, removed_count = compact_floor_only(
+                messages, keep_recent_tokens=keep_recent_tokens
+            )
+            compact_mode = "guard_floor"
+            used_llm = False
+        elif spliced is not None:
             new_messages, removed_count = spliced
         else:
             new_messages, removed_count, compact_mode = await _compact_session_messages(
@@ -542,6 +561,8 @@ async def _maybe_auto_compact_session(
             layers = ("llm_prefix_compact",)
         elif compact_mode == "string":
             layers = ("llm_compact",)
+        elif compact_mode == "guard_floor":
+            layers = ("guard_floor",)
         else:
             layers = ("floor_fallback",)
     safe_record_compaction_event(
@@ -558,7 +579,6 @@ async def _maybe_auto_compact_session(
         )
     )
     # M3: 记录压缩节奏，识别 rapid refill（压完又被快速填满）。
-    guard = _get_compaction_guard(session_id)
     if guard.rapid_refill():
         logger.warning(
             "[M3] session=%s 压缩后上下文被快速回填，压缩收益可能有限",

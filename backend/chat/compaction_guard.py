@@ -21,6 +21,10 @@ DEFAULT_MAX_RECENT_COMPACTIONS = 3
 #: 滑动窗口长度（秒）。
 DEFAULT_RECENT_WINDOW_SECONDS = 300.0
 
+#: 连续"快速回填"压缩次数达到该值后，LLM 摘要被拦截并改走确定性 floor
+#: （对标 ZCode rapid-refill protection 的 MAX_CONSECUTIVE_RAPID_REFILLS）。
+DEFAULT_MAX_CONSECUTIVE_RAPID_REFILLS = 3
+
 
 @dataclass
 class CompactionGuard:
@@ -39,6 +43,9 @@ class CompactionGuard:
     cooldown_seconds: float = DEFAULT_COMPACT_COOLDOWN_SECONDS
     max_recent_compactions: int = DEFAULT_MAX_RECENT_COMPACTIONS
     window_seconds: float = DEFAULT_RECENT_WINDOW_SECONDS
+    max_consecutive_rapid_refills: int = DEFAULT_MAX_CONSECUTIVE_RAPID_REFILLS
+    #: 连续"快速回填"压缩次数（距上次压缩 < 冷却期）。非快速压缩清零。
+    consecutive_rapid_refills: int = 0
     _last_compact_at: float = 0.0
     _recent: List[float] = field(default_factory=list)
 
@@ -81,14 +88,41 @@ class CompactionGuard:
         return None
 
     def record(self, now: Optional[float] = None) -> None:
-        """记录一次压缩。
+        """记录一次压缩，并更新"连续快速回填"计数。
+
+        距上次压缩不足冷却期的压缩记为一次快速回填（计数 +1）；间隔超过
+        冷却期说明上下文恢复到了正常节奏，计数清零。
 
         Args:
             now: 当前时间戳（秒）。缺省取系统时间。
         """
         current = now if now is not None else time.time()
+        if self._last_compact_at and (
+            current - self._last_compact_at
+        ) < self.cooldown_seconds:
+            self.consecutive_rapid_refills += 1
+        else:
+            self.consecutive_rapid_refills = 0
         self._last_compact_at = current
         self._recent.append(current)
+
+    def llm_blocked_reason(self, now: Optional[float] = None) -> Optional[str]:
+        """判断本次压缩是否应拦截 LLM 摘要（P0：从告警升级为拦截）。
+
+        与 :meth:`should_skip` 的区别：本方法是**生产压缩路径**的拦截
+        判定，返回机器可读的原因码，调用方据此降级到零 LLM 的确定性
+        floor（而不是"什么都不做"——那样会让超预算上下文直进请求）。
+
+        Returns:
+            ``"rapid_refill"``：连续快速回填已达上限，建议用户新开会话；
+            ``"cooldown"``：距上次压缩不足冷却期；
+            ``None``：允许 LLM 摘要。
+        """
+        if not self.rapid_refill(now):
+            return None
+        if self.consecutive_rapid_refills >= self.max_consecutive_rapid_refills:
+            return "rapid_refill"
+        return "cooldown"
 
     def is_looping(self, now: Optional[float] = None) -> bool:
         """滑动窗口内压缩次数是否超过阈值（疑似死循环）。
@@ -108,10 +142,12 @@ class CompactionGuard:
         """清空守卫状态（新会话开始时调用）。"""
         self._last_compact_at = 0.0
         self._recent = []
+        self.consecutive_rapid_refills = 0
 
 
 __all__ = [
     "DEFAULT_COMPACT_COOLDOWN_SECONDS",
+    "DEFAULT_MAX_CONSECUTIVE_RAPID_REFILLS",
     "DEFAULT_MAX_RECENT_COMPACTIONS",
     "DEFAULT_RECENT_WINDOW_SECONDS",
     "CompactionGuard",
