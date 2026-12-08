@@ -53,7 +53,7 @@ sage 现状：流水线状态已由 SQLite 持久化（P0-1），阶段产物链
   追加式表 `research_pipeline_reset_boundaries`（沿 `ensure_schema` 模式，
   不占迁移编号）；`append_boundary` 与事务内 `consume_boundary`（双续接
   检查与追加同一 `BEGIN IMMEDIATE` 事务）；内存实现供测试。
-- **T4** 路由端点（`router.py` 扩展）：
+- **T4** 路由端点（`passport_router.py` 新模块，`router.py` 注册）：
   - `POST /{project_id}/passport/export` — 导出快照文件 + 追加 boundary 条目；
     响应含 `hash`、`reset_tag`（`[PASSPORT-RESET: ...]`）、文件路径。
   - `GET /{project_id}/passport/boundaries` — 账本列表 + 每条 `awaiting_resume`。
@@ -86,7 +86,8 @@ sage 现状：流水线状态已由 SQLite 持久化（P0-1），阶段产物链
 | `backend/research_pipeline/passport_ledger.py` | **新增** 账本纯函数内核 |
 | `backend/research_pipeline/passport.py` | **新增** 快照构建 / 文件读写 / 产物核验 |
 | `backend/research_pipeline/passport_store.py` | **新增** SQLite 追加式账本仓储 + 内存实现 |
-| `backend/research_pipeline/router.py` | 扩展 3 端点与 DTO（约 +150 行） |
+| `backend/research_pipeline/passport_router.py` | **新增** 护照 3 端点与 DTO（架构行数守卫从 router.py 拆出） |
+| `backend/research_pipeline/router.py` | 通过 `register_passport_endpoints` 注册护照端点 |
 | `backend/main.py` | 注入 `reset_boundary_store_factory` |
 | `backend/tests/unit/test_research_pipeline/test_passport_ledger.py` | **新增** 纯函数测试 |
 | `backend/tests/unit/test_research_pipeline/test_passport_file.py` | **新增** 快照/文件/核验测试 |

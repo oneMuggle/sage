@@ -114,7 +114,7 @@ CREATE TABLE IF NOT EXISTS research_pipeline_reset_boundaries (
 - `SqliteResetBoundaryStore`（应用层封装）与 `MemoryResetBoundaryStore`
   （测试/无持久化默认，router 缺省注入）同构。
 
-## 五、REST 端点（`backend/research_pipeline/router.py`）
+## 五、REST 端点（`backend/research_pipeline/passport_router.py`，由 `router.py` 注册）
 
 前缀 `/api/v1/research-pipeline`；`main.py` 通过
 `reset_boundary_store_factory` + `passport_root_factory` 注入 SQLite 存储与
