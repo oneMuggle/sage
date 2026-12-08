@@ -454,6 +454,20 @@ def test_format_file_operations_empty_returns_blank():
     assert format_file_operations(FileOperations()) == ""
 
 
+def test_format_file_operations_adds_re_read_hint_for_read_files():
+    """P0: 读文件清单后提醒模型重读（原文已被摘要，可能过期）。"""
+    text = format_file_operations(FileOperations(read_files=("src/a.py",)))
+    assert "<read-files>" in text
+    assert "src/a.py" in text
+    assert "继续编辑前请重新读取核实" in text
+
+
+def test_format_file_operations_modified_only_has_no_re_read_hint():
+    text = format_file_operations(FileOperations(modified_files=("src/b.py",)))
+    assert "<modified-files>" in text
+    assert "继续编辑前请重新读取核实" not in text
+
+
 @pytest.mark.asyncio()
 async def test_compact_appends_file_ops_tags():
     messages: List[Dict[str, Any]] = [
