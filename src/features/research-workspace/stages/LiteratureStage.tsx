@@ -11,6 +11,7 @@
  */
 
 import { memo, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import {
   literatureApi,
@@ -23,6 +24,7 @@ import {
 } from '../../../shared/api/literatureApi';
 import { projectApi } from '../../../shared/api/projectApi';
 import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
+import { useStore } from '../../../shared/lib/store';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { MaterialsPanel } from '../components/literature/MaterialsPanel';
@@ -34,6 +36,7 @@ type TabValue = 'runs' | 'materials';
 
 export const LiteratureStage = memo(function LiteratureStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
+  const navigate = useNavigate();
   const [tab, setTab] = useState<TabValue>('runs');
 
   const [workspacePath, setWorkspacePath] = useState<string | null>(null);
@@ -220,9 +223,9 @@ export const LiteratureStage = memo(function LiteratureStage() {
     }
   };
 
-  const handleCopyInstruction = async () => {
-    if (!workspacePath || !selectedRunId || !step) return;
-    const instruction = [
+  const buildInstruction = (): string | null => {
+    if (!workspacePath || !selectedRunId || !step) return null;
+    return [
       '请使用 literature_pipeline 工具继续执行文献调研流水线。',
       `workspace: ${workspacePath}`,
       `run_id: ${selectedRunId}`,
@@ -230,11 +233,31 @@ export const LiteratureStage = memo(function LiteratureStage() {
       `流程：action=prepare（stage=${step.stage}）→ 按 provenance/${step.stage}/prompt.md`,
       '生成 result（{request_id, artifacts}）→ action=record。完成后刷新此处查看下一步。',
     ].join('\n');
+  };
+
+  const handleCopyInstruction = async () => {
+    const instruction = buildInstruction();
+    if (!instruction) return;
     try {
       await navigator.clipboard.writeText(instruction);
       setCopyHint('执行指令已复制');
     } catch {
       setCopyHint('复制失败，请手动复制下方指令');
+    }
+  };
+
+  const handleRunInChat = async () => {
+    const instruction = buildInstruction();
+    if (!instruction || !activeProjectId) return;
+    setError(null);
+    try {
+      const { session } = await projectApi.createSession(activeProjectId);
+      const store = useStore.getState();
+      store.addSession(session);
+      store.setCurrentSessionId(session.id);
+      navigate('/chat', { state: { pendingMessage: instruction } });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '创建会话失败');
     }
   };
 
@@ -309,6 +332,7 @@ export const LiteratureStage = memo(function LiteratureStage() {
           onRunStage={handleRunStage}
           onPassport={handlePassport}
           onCopyInstruction={handleCopyInstruction}
+          onRunInChat={handleRunInChat}
         />
       )}
       <StageGateBar
