@@ -325,6 +325,15 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             return False
         return True
     if kind == "grounding_selection":
+        known = {
+            "paper_keys",
+            "claim_texts",
+            "claim_verdicts",
+            "unit_count",
+            "chars_lte",
+        }
+        if set(expected) - known:
+            return False  # 拼错的期望键不得静默通过
         if "paper_keys" in expected and actual["paper_keys"] != expected["paper_keys"]:
             return False
         if "claim_texts" in expected and actual["claim_texts"] != expected["claim_texts"]:

@@ -184,6 +184,22 @@ def test_probe_grounding_selection():
     assert units[0].paper_key == "pb"
 
 
+def test_grounding_case_with_unknown_expected_key_fails():
+    """拼错的期望键不得静默通过。"""
+    report = run_benchmark(
+        [
+            {
+                "kind": "grounding_selection",
+                "name": "typo_key",
+                "query": "检索增强",
+                "papers": [{"paper_key": "p1", "abstract": "检索增强生成。"}],
+                "expected": {"chars_max": 25},  # 正确键是 chars_lte
+            }
+        ]
+    )
+    assert report.failed == 1
+
+
 # ── 失败路径与 CLI ─────────────────────────────────────────────────────────
 
 
