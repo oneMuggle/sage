@@ -92,7 +92,7 @@
 - `build_grounding_block(query, papers, claims, *, max_units=8, max_chars=1200, snippet_chars=200, max_claim_units=3) -> str`
 - `build_review_digest(query, papers, claims, *, max_units=10, max_chars=1500) -> str`（任务 3 使用）
 
-- [ ] **步骤 1：先写失败测试**
+- [x] **步骤 1：先写失败测试**
 
 ```python
 # backend/tests/unit/test_literature_grounding.py
@@ -179,7 +179,7 @@ def test_empty_inputs_return_empty_block() -> None:
     assert build_grounding_block("查询", (), ()) == ""
 ```
 
-- [ ] **步骤 2：跑测试确认失败**
+- [x] **步骤 2：跑测试确认失败**
 
 ```bash
 cd /home/fz/project/sage/.worktrees/feat-research-writing-grounding
@@ -188,7 +188,7 @@ cd /home/fz/project/sage/.worktrees/feat-research-writing-grounding
 
 预期：`ModuleNotFoundError: backend.literature.grounding`。
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
 
 ```python
 # backend/literature/grounding.py
@@ -444,13 +444,13 @@ def build_review_digest(
     )
 ```
 
-- [ ] **步骤 4：跑测试确认通过**
+- [x] **步骤 4：跑测试确认通过**
 
 ```bash
 /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest backend/tests/unit/test_literature_grounding.py -q
 ```
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
 ```bash
 git add backend/literature/grounding.py backend/tests/unit/test_literature_grounding.py
@@ -463,7 +463,7 @@ git commit -m "feat(grounding): 文献证据确定性检索选片（写作/审�
 - 修改：`backend/research_writing/prompts.py`（`build_section_writing_messages`）
 - 测试：`backend/tests/research_writing/test_prompts_grounding.py`
 
-- [ ] **步骤 1：先写失败测试**
+- [x] **步骤 1：先写失败测试**
 
 ```python
 # backend/tests/research_writing/test_prompts_grounding.py
@@ -541,13 +541,13 @@ def test_claims_rendered_with_verdict():
     assert "RAG 降低幻觉率" in user
 ```
 
-- [ ] **步骤 2：跑测试确认失败**
+- [x] **步骤 2：跑测试确认失败**
 
 ```bash
 /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest backend/tests/research_writing/test_prompts_grounding.py -q
 ```
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
 
 `backend/research_writing/prompts.py`：
 - 顶部 import：`from backend.literature.grounding import build_grounding_block`；
@@ -578,7 +578,7 @@ def test_claims_rendered_with_verdict():
         user += grounding + "\n"
 ```
 
-- [ ] **步骤 4：跑测试 + 既有写作测试**
+- [x] **步骤 4：跑测试 + 既有写作测试**
 
 ```bash
 /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest \
@@ -587,7 +587,7 @@ def test_claims_rendered_with_verdict():
   backend/tests/research_writing/test_outline.py -q
 ```
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
 ```bash
 git add backend/research_writing/prompts.py backend/tests/research_writing/test_prompts_grounding.py
@@ -602,7 +602,7 @@ git commit -m "feat(writing): 分节写作改为相关性证据片段接地"
 - 修改：`backend/peer_review/router.py`（装载语料构建摘录）
 - 测试：`backend/tests/unit/test_research_pipeline/test_peer_review_evidence.py`
 
-- [ ] **步骤 1：先写失败测试**
+- [x] **步骤 1：先写失败测试**
 
 ```python
 # backend/tests/unit/test_research_pipeline/test_peer_review_evidence.py
@@ -717,13 +717,13 @@ def test_router_digest_reaches_llm(tmp_path):
     )
 ```
 
-- [ ] **步骤 2：跑测试确认失败**
+- [x] **步骤 2：跑测试确认失败**
 
 ```bash
 /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest backend/tests/unit/test_research_pipeline/test_peer_review_evidence.py -q
 ```
 
-- [ ] **步骤 3：实现**
+- [x] **步骤 3：实现**
 
 `artifacts.py`：抽出护照目录解析（`_passport_dir`），新增：
 
@@ -784,7 +784,7 @@ async def passport_corpus(
         )
 ```
 
-- [ ] **步骤 4：跑测试**
+- [x] **步骤 4：跑测试**
 
 ```bash
 /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest \
@@ -794,7 +794,7 @@ async def passport_corpus(
   backend/tests/unit/test_research_pipeline/test_router.py -q
 ```
 
-- [ ] **步骤 5：提交**
+- [x] **步骤 5：提交**
 
 ```bash
 git add backend/research_pipeline/artifacts.py backend/literature/grounding.py \
@@ -805,16 +805,16 @@ git commit -m "feat(peer-review): 审稿提示词注入护照证据摘录（互�
 
 ### 任务 4：技术文档与计划收尾
 
-- [ ] **步骤 1：新增 `docs/technical/205-literature-grounding-pack.md`**
+- [x] **步骤 1：新增 `docs/technical/205-literature-grounding-pack.md`**
 
 内容：背景（400 字全量摘要 → 相关性选片）、打分/排序/预算规则、写作与审稿两处接线、
 fail-open 与确定性边界、未做事项（嵌入检索/工具循环）。
 
-- [ ] **步骤 2：`docs/technical/README.md` 追加 205 索引行**（合并前确认 main 最大章号）
+- [x] **步骤 2：`docs/technical/README.md` 追加 205 索引行**（合并前确认 main 最大章号）
 
-- [ ] **步骤 3：勾选本计划全部步骤**
+- [x] **步骤 3：勾选本计划全部步骤**
 
-- [ ] **步骤 4：提交**
+- [x] **步骤 4：提交**
 
 ```bash
 git add docs/technical/205-literature-grounding-pack.md docs/technical/README.md \
