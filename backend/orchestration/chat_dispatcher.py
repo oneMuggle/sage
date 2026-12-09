@@ -761,13 +761,30 @@ class ChatDispatcher:
             if not isinstance(item, dict):
                 return
             error = (state.error or "unknown")[:500]
+            # P1-2（2026-12-09）：恢复账本 —— 失败计划项留痕恢复方案
+            # （场景/步骤/尝试次数/状态/升级策略），canonical 与 chat 事件
+            # 同源同值。
+            from backend.orchestration.failure_recovery import classify_failure
+
+            recovery = classify_failure(
+                state.error,
+                attempt_count=state.retry_count,
+                max_attempts=self.settings.max_retries,
+            )
             existing = item.get("failure")
-            if isinstance(existing, dict) and existing.get("error") == error:
+            # 幂等键包含 recovery 快照：同一 error 文本在不同 retry_count
+            # 下重落账（重派/resume 复用 task_id）时仍刷新 state/attempt_count。
+            if (
+                isinstance(existing, dict)
+                and existing.get("error") == error
+                and existing.get("recovery") == recovery["recovery_plan"]
+            ):
                 return
             item["execution_status"] = "failed"
             item["failure"] = {
                 "error": error,
                 "at": int(time.time() * 1000),
+                "recovery": recovery["recovery_plan"],
             }
             self._persist_plan(f"llm_failure:{state.task_id}")
             self._publish_plan_updated(
@@ -2371,7 +2388,13 @@ class ChatDispatcher:
         if state.status == "failed":
             from backend.orchestration.failure_recovery import classify_failure
 
-            event.update(classify_failure(state.error))
+            event.update(
+                classify_failure(
+                    state.error,
+                    attempt_count=state.retry_count,
+                    max_attempts=self.settings.max_retries,
+                )
+            )
         # RD13+ (round15): 重派任务向前端透出 retry_of —— 任务树可标注
         # "重派"徽章（用户可追溯哪些任务是重做的）。None 时不带键。
         if state.retry_of:
@@ -2503,7 +2526,13 @@ class ChatDispatcher:
             # M14 (2026-12-04): canonical task.failed 同步携带恢复动作。
             from backend.orchestration.failure_recovery import classify_failure
 
-            payload.update(classify_failure(state.error))
+            payload.update(
+                classify_failure(
+                    state.error,
+                    attempt_count=state.retry_count,
+                    max_attempts=self.settings.max_retries,
+                )
+            )
         # M6：终态事件附带可观测性数据（token / 时长 / 模型）。
         if state.status in _TERMINAL_STATUSES:
             payload.update(self._terminal_observability(state))

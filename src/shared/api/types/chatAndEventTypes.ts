@@ -681,6 +681,18 @@ export interface TaskStatusEvent {
   // 编排闭环 M14 (2026-12-04): 失败分类与恢复动作（与 llmStream.ts 同步）。
   failure_class?: string;
   recovery_actions?: { action: string; label: string }[];
+  // P1-2 (2026-12-09): 恢复方案（场景/步骤/尝试状态/升级策略）。
+  retriable?: boolean;
+  escalation?: 'human' | 'abort' | 'continue';
+  recovery_plan?: {
+    scenario: string;
+    steps: { action: string; label: string }[];
+    auto_attempts_allowed: number | null;
+    attempt_count: number;
+    max_attempts: number | null;
+    state: 'not_attempted' | 'attempted' | 'exhausted';
+    escalation: 'human' | 'abort' | 'continue';
+  };
 }
 
 // 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时,每波开始/完成各推送一次。
