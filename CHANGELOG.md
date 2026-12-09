@@ -19,6 +19,27 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.94-win7] - 2026-12-09
+
+### Added
+- feat(task-system): J10 进程型作业重挂 + J11 stalled 徽章（批次 3C） (#3639) (#3647)
+- feat(orchestration): 失败恢复 recipe 与恢复账本 win7 同步（P1-2） (#3646)
+- feat(context): 上下文管理 P1-B win7 同步（溢出治理与工具结果经济学） (#3640)
+- feat(orchestration): 后台子代理结果持久交付账本 win7 同步（P1-1，v43） (#3635)
+- feat(research): 写作/审稿确定性证据检索接地（grounding pack，批次 3） (#3626) (#3634)
+- feat(task-system): 闲时任务内容键去重 + 失败分类/死信重排（批次 3B） (#3629) (#3631)
+- feat(context): 上下文管理 P1-A win7 同步（压缩保真与鲁棒性） (#3628)
+- feat(orchestration): P0 接线收口 win7 同步（lane 事件入看板/暂停态/事件枚举/心跳生效/工具中止态） (#3624)
+- feat(task-system): 定时增强 — per-job 时区(DST) + occurrence 保留策略（批次 3A，win7 同步） (#3623)
+- feat(research): 科研流水线接入智能体 —— research_pipeline 工具 + 文献阶段一键在对话中执行 (#3616) (#3621)
+- feat(context): 上下文管理 P0 批次 win7 同步（缓存断点/压缩守卫/核算精度） (#3614)
+- feat(task-system): 批次 2E —— outbox 历史与静默策略下沉 + 任务健康聚合视图 + 任务中心动作矩阵（win7 同步） (#3613)
+- feat(research): 科研流水线护照快照与断点续接（P2-5） (#3608) (#3609)
+- feat(context): P1-10 压缩锚点账本 + 技能调用账本 + 幽灵技能差异化拒绝 (#3605) (#3606)
+- feat(research): 文献与写作质量纪律 P2-4（win7 同步） (#3602)
+- feat(task-system): win7 同步 — 批次 2C+2D（容量组/lane + 质量门禁/WAITING） (#3601)
+- feat(context): P1-7 压缩窗口内冻结技能目录 + 偏差公告 + 前缀字节稳定化 (#3600)
+
 ## [v0.4.9-alpha.93-win7] - 2026-12-07
 
 ### Added
