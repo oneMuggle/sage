@@ -23,12 +23,7 @@ import { useStore } from '../../shared/lib/store';
 // 纯函数 + 类型（与 React 组件同文件，避免大小写冲突）
 // ---------------------------------------------------------------------------
 
-export type CatalogEntryStatus =
-  | 'running'
-  | 'done'
-  | 'failed'
-  | 'queued'
-  | 'cancelled';
+export type CatalogEntryStatus = 'running' | 'done' | 'failed' | 'queued' | 'cancelled';
 
 export interface SubagentCatalogEntry {
   taskId: string;
@@ -75,9 +70,7 @@ function resolveStatus(statusEvent: TaskStatusEvent | undefined): CatalogEntrySt
 }
 
 /** 从 TaskBoardState 构建目录树。board 为 null/无 plan 时返回空数组。 */
-export function buildCatalogEntries(
-  board: TaskBoardState | null,
-): SubagentCatalogEntry[] {
+export function buildCatalogEntries(board: TaskBoardState | null): SubagentCatalogEntry[] {
   if (!board?.plan?.length) return [];
 
   const entries = new Map<string, SubagentCatalogEntry>();
@@ -94,8 +87,7 @@ export function buildCatalogEntries(
       status: resolveStatus(statusEvent),
       usedTokens: statusEvent?.used_tokens,
       durationMs: statusEvent?.duration_ms,
-      runningSince:
-        statusEvent?.status === 'running' ? statusEvent.runningSince : undefined,
+      runningSince: statusEvent?.status === 'running' ? statusEvent.runningSince : undefined,
       liveStep: live?.liveStep ?? null,
       depth: item.depth ?? 0,
       parentTaskId: item.parent_task_id ?? undefined,
@@ -125,14 +117,10 @@ const STATUS_ORDER: Record<CatalogEntryStatus, number> = {
 };
 
 /** 把树扁平化为显示列表（DFS，运行中优先）。 */
-export function flattenCatalogTree(
-  roots: SubagentCatalogEntry[],
-): SubagentCatalogEntry[] {
+export function flattenCatalogTree(roots: SubagentCatalogEntry[]): SubagentCatalogEntry[] {
   const result: SubagentCatalogEntry[] = [];
   const walk = (nodes: SubagentCatalogEntry[]) => {
-    const sorted = [...nodes].sort(
-      (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status],
-    );
+    const sorted = [...nodes].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
     for (const node of sorted) {
       result.push(node);
       if (node.children.length) walk(node.children);
@@ -157,11 +145,13 @@ export function formatDuration(ms: number | undefined | null): string {
 // React 组件
 // ---------------------------------------------------------------------------
 
-function useCatalogEntries() {
+function useCatalogEntries(board?: TaskBoardState | null) {
   const sid = useStore((state) => state.currentSessionId);
-  const taskBoard = useChatStreamStore((state) =>
+  const storeBoard = useChatStreamStore((state) =>
     sid ? (state.sessions[sid]?.taskBoard ?? null) : null,
   );
+  // 2026-12-08：优先消费调用方传入的 effectiveTaskBoard（canonical 兜底板）。
+  const taskBoard = board !== undefined ? board : storeBoard;
   return useMemo(() => buildCatalogEntries(taskBoard), [taskBoard]);
 }
 
@@ -218,8 +208,13 @@ function CatalogRow({ entry }: { entry: SubagentCatalogEntry }) {
   );
 }
 
-export function SubagentCatalog() {
-  const entries = useCatalogEntries();
+export interface SubagentCatalogProps {
+  /** 2026-12-08：effectiveTaskBoard（canonical 兜底板）；缺省回落 store。 */
+  board?: TaskBoardState | null;
+}
+
+export function SubagentCatalog({ board }: SubagentCatalogProps = {}) {
+  const entries = useCatalogEntries(board);
 
   const hasRunning = useMemo(
     () => flattenCatalogTree(entries).some((e) => e.status === 'running'),

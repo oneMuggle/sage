@@ -6,12 +6,21 @@ import { useEffect, useState } from 'react';
 import {
   selectSessionSlots,
   useChatStreamStore,
+  type TaskBoardState,
 } from '../../features/send-message/chatStreamStore';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
 import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
-export function SubagentLivePanel({ sessionId }: { sessionId: string | null | undefined }) {
-  const taskBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
+interface SubagentLivePanelProps {
+  sessionId: string | null | undefined;
+  /** 2026-12-08：Chat 传入的 effectiveTaskBoard（canonical 兜底板）；
+   *  缺省时回落本会话内存板。 */
+  board?: TaskBoardState | null;
+}
+
+export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) {
+  const storeBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
+  const taskBoard = board !== undefined ? board : storeBoard;
   const isLoading = useChatStreamStore((s) => {
     const slots = selectSessionSlots(s, sessionId);
     return slots.streaming !== null && slots.streaming.state !== 'done';
@@ -23,16 +32,23 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
     if (terminalOpen) setCollapsed(true);
   }, [terminalOpen]);
 
-  if (!isLoading || !taskBoard) return null;
+  // 评审 M4：canonical 兜底板（Chat 传入 board）没有 streaming 槽位与 live
+  // 细节 —— 门禁只用 isLoading 管内存板，兜底场景按 statuses 展示运行中任务。
+  const canonicalFallback = board !== undefined;
+  if ((!isLoading && !canonicalFallback) || !taskBoard) return null;
 
   const rows = taskBoard.plan
     .map((item) => ({ item, live: taskBoard.live?.[item.task_id] }))
     .filter(
       ({ item, live }) =>
-        taskBoard.statuses[item.task_id]?.status === 'running' && Boolean(live?.liveStep),
+        taskBoard.statuses[item.task_id]?.status === 'running' &&
+        (canonicalFallback || Boolean(live?.liveStep)),
     );
 
   if (rows.length === 0) return null;
+
+  const latestStepLabel = (live: { liveStep?: string | null } | undefined): string =>
+    live?.liveStep ?? '执行中';
 
   // D2（2026-12-05）：按 agent 聚合 —— 委派 fan-out 摘要（计数 + 最新步骤），
   // 组内保留逐任务明细，避免多任务 agent 在紧凑面板里刷屏。
@@ -69,7 +85,7 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
       {!collapsed && (
         <ul className="mt-1 space-y-1 max-h-32 overflow-y-auto">
           {Array.from(groups.entries()).map(([agentId, group]) => {
-            const latest = group[group.length - 1]?.live?.liveStep ?? '';
+            const latest = latestStepLabel(group[group.length - 1]?.live);
             const first = group[0];
             return (
               <li key={agentId} data-testid="subagent-live-agent-group" className="space-y-0.5">
@@ -109,7 +125,9 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
                         className="flex items-center gap-2 min-w-0"
                       >
                         <span className="text-text-muted shrink-0">{item.task_id}</span>
-                        <span className="text-text-secondary truncate">{live!.liveStep}</span>
+                        <span className="text-text-secondary truncate">
+                          {latestStepLabel(live)}
+                        </span>
                       </li>
                     ))}
                   </ul>

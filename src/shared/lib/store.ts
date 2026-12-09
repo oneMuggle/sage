@@ -106,6 +106,8 @@ export interface ToolCall {
     suggestedActions?: BlockedAction[];
     /** 2026-12-06: 后端 tool_result.is_error 结构化失败信号（历史消息可能缺失）。 */
     isError?: boolean;
+    /** 2026-12-08: 流结束时仍未返回结果 → 标记中止（避免永久 spinner）。 */
+    aborted?: boolean;
   };
 }
 

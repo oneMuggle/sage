@@ -49,13 +49,14 @@ async def test_update_pending_task_emits_plan_updated(tmp_path, monkeypatch):
     assert out["success"] is True
     evt = d.entry_queue.get_nowait()
     assert evt["state"] == "plan_updated"
-    assert evt["revision"] == 1
+    # 2026-12-08：初始计划占 revision 1，首个 LLM 修订为 2（与修订表对齐）。
+    assert evt["revision"] == 2
     assert evt["plan_change"]["action"] == "update"
     assert evt["plan"][0]["goal"] == "G1-new"
     await asyncio.sleep(0)  # 让 canonical 发布协程跑起来
     assert hub.events
     assert hub.events[-1].event_type == "run.plan.updated"
-    assert hub.events[-1].payload["revision"] == 1
+    assert hub.events[-1].payload["revision"] == 2
 
 
 @pytest.mark.asyncio()
@@ -87,7 +88,8 @@ async def test_revision_persisted_round_trip(tmp_path, monkeypatch):
     d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
     d.update_pending_task("t1", goal="G1-new")
     raw = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
-    assert raw["revision"] == 1
+    # 初始计划已占 revision 1 → 首个 LLM 修订为 2。
+    assert raw["revision"] == 2
 
 
 @pytest.mark.asyncio()
@@ -173,8 +175,11 @@ async def test_llm_revisions_persisted_to_revision_table(tmp_path, monkeypatch):
     assert d.cancel_pending_task("t2", reason="不需要了")["success"] is True
 
     revisions = list_plan_revisions(d.run_id)
-    assert [r["revision"] for r in revisions] == [1, 2, 3]
+    # 2026-12-08：init_orch_run 现在先写 revision 1（初始计划），
+    # 三个 LLM 修订顺延为 2/3/4。
+    assert [r["revision"] for r in revisions] == [1, 2, 3, 4]
     assert [r["reason"] for r in revisions] == [
+        "initial",
         "llm_update:t1",
         "llm_add:t2",
         "llm_cancel:t2",

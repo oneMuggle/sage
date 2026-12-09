@@ -5,7 +5,7 @@
  * Individual tool renderers fill the body via `children`.
  */
 
-import { ChevronDown, ChevronRight, Loader2, XCircle, CheckCircle2 } from 'lucide-react';
+import { Ban, ChevronDown, ChevronRight, Loader2, XCircle, CheckCircle2 } from 'lucide-react';
 import { useState } from 'react';
 
 import type { ToolCall } from '../../../shared/lib/store';
@@ -40,6 +40,7 @@ const STATUS_ICON: Record<ToolStatus, typeof Loader2> = {
   waiting: Loader2,
   success: CheckCircle2,
   error: XCircle,
+  aborted: Ban,
 };
 
 const STATUS_COLOR: Record<ToolStatus, string> = {
@@ -47,6 +48,7 @@ const STATUS_COLOR: Record<ToolStatus, string> = {
   waiting: 'text-warning',
   success: 'text-success',
   error: 'text-error',
+  aborted: 'text-text-muted',
 };
 
 const STATUS_LABEL: Record<ToolStatus, string> = {
@@ -54,6 +56,7 @@ const STATUS_LABEL: Record<ToolStatus, string> = {
   waiting: '等待审批',
   success: '完成',
   error: '失败',
+  aborted: '已中止',
 };
 
 interface ToolCallCardProps {

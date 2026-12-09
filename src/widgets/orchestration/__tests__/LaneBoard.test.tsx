@@ -31,6 +31,8 @@ const { laneState, taskState } = vi.hoisted(() => ({
         preview?: string;
       }[]
     >,
+    /** 2026-12-08：lane.stalled 健康徽章数据源（默认空）。 */
+    healthByLane: {} as Record<string, { status: 'stalled' | 'dead'; at: number }>,
     loading: false,
     error: null as string | null,
     load: vi.fn(async () => {}),

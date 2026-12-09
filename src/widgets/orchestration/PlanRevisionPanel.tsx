@@ -103,8 +103,9 @@ interface PlanRevisionItemProps {
 
 function PlanRevisionItem({ revision, previous }: PlanRevisionItemProps) {
   const { t } = useI18n();
-  // 首版语义：初始计划由 init_orch_run 直写、不落修订记录，所以第一条记录
-  // 未必是「从零开始」的计划（可能是首次 LLM 调整）。不做 +/- 推断，只展示
+  // 首版语义：2026-12-08 起 init_orch_run 会把初始计划落为 revision 1
+  // （reason="initial"），因此第一条记录就是「原始计划」。历史数据可能没有
+  // initial 记录 —— 此时第一版仍按「从零开始」展示：不做 +/- 推断，只展示
   // 快照规模，避免把增量修改误标成整份新增。
   const isInitial = previous === undefined;
   const diff = isInitial ? null : diffPlanRevisions(previous.plan, revision.plan);

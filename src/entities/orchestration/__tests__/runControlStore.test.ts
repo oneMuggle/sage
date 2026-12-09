@@ -38,6 +38,39 @@ describe('useRunControlStore', () => {
     expect(useRunControlStore.getState().eventsByRunId.get('run-1')).toHaveLength(1);
   });
 
+  it('maps paused/resumed/skipped task events (2026-12-08)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(event({ seq: 1, event_id: 'e1' }));
+    store.applyEvent(event({ seq: 2, event_id: 'e2', event_type: 'task.paused' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].status).toBe('paused');
+
+    store.applyEvent(event({ seq: 3, event_id: 'e3', event_type: 'task.resumed' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].status).toBe('running');
+
+    store.applyEvent(event({ seq: 4, event_id: 'e4', event_type: 'task.skipped' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].status).toBe('skipped');
+  });
+
+  it('applies run.resumed back to running', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(event({ seq: 1, event_id: 'e1', event_type: 'run.paused' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.status).toBe('paused');
+
+    store.applyEvent(event({ seq: 2, event_id: 'e2', event_type: 'run.resumed' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.status).toBe('running');
+  });
+
+  it('carries blocked_by/label payload into the task summary (2026-12-08)', () => {
+    useRunControlStore.getState().applyEvent(
+      event({
+        payload: { blocked_by: ['t0'], label: 'research topic' },
+      }),
+    );
+    const task = useRunControlStore.getState().runs.get('run-1')?.tasks[0];
+    expect(task?.blocked_by).toEqual(['t0']);
+    expect(task?.label).toBe('research topic');
+  });
+
   it('lane 域事件只推进 seq，不造幽灵任务（2026-12-07）', () => {
     useRunControlStore.getState().applyEvent(
       event({

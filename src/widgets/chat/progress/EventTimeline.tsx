@@ -26,9 +26,14 @@ function eventLabel(eventType: string): string {
     'task.succeeded': '成功完成',
     'task.failed': '执行失败',
     'task.cancelled': '已取消',
+    'task.skipped': '已跳过',
     'task.blocked': '已阻塞',
+    'task.paused': '任务暂停',
+    'task.resumed': '任务恢复',
     'task.waiting_input': '等待输入',
     'task.waiting_approval': '等待审批',
+    'task.approval_requested': '请求审批',
+    'task.approval_resolved': '审批已决',
     'task.step.started': '步骤开始',
     'task.step.completed': '步骤完成',
     'task.step.failed': '步骤失败',
@@ -41,6 +46,16 @@ function eventLabel(eventType: string): string {
     'lane.failed': 'Lane 失败',
     'lane.stopped': 'Lane 停止',
     'lane.progress': 'Lane 进展',
+    'lane.stalled': 'Lane 心跳异常',
+    // 2026-12-08：run 级生命周期补齐（此前直接回退原始事件名）。
+    'run.created': '运行创建',
+    'run.started': '运行开始',
+    'run.completed': '运行完成',
+    'run.failed': '运行失败',
+    'run.cancelled': '运行取消',
+    'run.paused': '运行暂停',
+    'run.resumed': '运行恢复',
+    'run.plan.updated': '计划更新',
   };
   return map[eventType] ?? eventType;
 }
@@ -79,7 +94,7 @@ function formatOffset(ms: number): string {
 }
 
 function extractPreview(payload: Record<string, unknown>): string | null {
-  const candidates = ['output_preview', 'error', 'reason', 'name', 'tool_name'];
+  const candidates = ['output_preview', 'preview', 'error', 'reason', 'name', 'tool_name'];
   for (const key of candidates) {
     const val = payload[key];
     if (typeof val === 'string' && val.length > 0) {

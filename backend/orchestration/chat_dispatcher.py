@@ -45,6 +45,7 @@ from backend.orchestration.subagent_events import SubagentEventSink
 from backend.orchestration.subagent_runner import (
     SubagentRunner,
     run_lane_accepts_backoff,
+    run_lane_accepts_on_retry,
     run_lane_with_retry,
 )
 from backend.orchestration.task_registry import TaskRegistry
@@ -832,6 +833,37 @@ class ChatDispatcher:
         except Exception as exc:  # noqa: BLE001 — 降级铁律
             logger.warning("plan 回写失败 run_id=%s err=%s", self.run_id, exc)
 
+    def _publish_run_lifecycle(
+        self, event_type: str, payload: Optional[Dict[str, Any]] = None
+    ) -> None:
+        """run 级生命周期事件（run.created/run.started）生产端（2026-12-08）。
+
+        fire-and-forget：EventHub 未装配或事件构造失败静默降级，绝不阻塞
+        派发循环。seq 由 EventHub 在锁内重排，故这里恒传 0。
+        """
+        publisher = self._make_publisher()
+        if publisher is None:
+            return
+        event = make_event(
+            run_id=self.run_id,
+            seq=0,
+            event_type=event_type,
+            producer="chat-dispatcher",
+            entity={},
+            payload=dict(payload or {}),
+        )
+
+        async def _run() -> None:
+            try:
+                await publisher(event)
+            except Exception as exc:  # noqa: BLE001 — 观测尽力而为
+                logger.debug("%s 发布失败: %s", event_type, exc)
+
+        try:
+            asyncio.get_running_loop().create_task(_run())
+        except RuntimeError:  # pragma: no cover — 同步上下文无事件循环
+            return
+
     def _publish_plan_updated(self, change: Dict[str, Any]) -> None:
         """计划修订 → chat ``plan_updated`` + canonical ``run.plan.updated``。
 
@@ -1144,7 +1176,12 @@ class ChatDispatcher:
                     if isinstance(t, dict) and t.get("task_id")
                 }
                 if isinstance(raw, dict):
-                    self._plan_revision = int(raw.get("revision", 0) or 0)
+                    # 2026-12-08（评审 M1）：max 而非覆盖 —— 初始计划已占
+                    # orch_plan_revisions 的 revision 1，内存计数不得被
+                    # plan_json.revision（缺省 0）重置回去。
+                    self._plan_revision = max(
+                        self._plan_revision, int(raw.get("revision", 0) or 0)
+                    )
         except Exception as exc:  # noqa: BLE001 — 读库失败降级，不阻塞派发
             logger.warning("计划权威索引构建失败 run=%s err=%s", self.run_id, exc)
 
@@ -1370,6 +1407,9 @@ class ChatDispatcher:
         if self._first_dispatch_at is None:
             self._first_dispatch_at = time.time()
             self._mark_run_dispatched(int(self._first_dispatch_at * 1000))
+            # 2026-12-08：run.started 生产端（此前仅 run.completed/failed/
+            # cancelled 有生产，快照起始状态依赖默认值而非事件）。
+            self._publish_run_lifecycle("run.started")
         # P2-7: 首 dispatch 从 orch_runs.plan_json 读权威计划建索引（只建一次）。
         self._ensure_plan_loaded()
         states: List[ChatTaskState] = []
@@ -2090,12 +2130,18 @@ class ChatDispatcher:
             # side_effect 真实函数探测（run_lane_accepts_backoff），否则
             # kwarg 照样落进三参 fake 的 TypeError（CI 实证）。
             _pass_backoff = run_lane_accepts_backoff(run_lane_with_retry)
+            # 2026-12-08：重试回调同样按签名探测后再传（旧三参桩兼容）。
+            _pass_on_retry = run_lane_accepts_on_retry(run_lane_with_retry)
+            _lane_kwargs: Dict[str, Any] = {}
             if _pass_backoff:
-                result = await run_lane_with_retry(
-                    executor, lane, state.agent_id, backoff_secs=_backoff_secs
+                _lane_kwargs["backoff_secs"] = _backoff_secs
+            if _pass_on_retry:
+                _lane_kwargs["on_retry"] = lambda _r: self._publish_task_retrying(
+                    state, _r
                 )
-            else:
-                result = await run_lane_with_retry(executor, lane, state.agent_id)
+            result = await run_lane_with_retry(
+                executor, lane, state.agent_id, **_lane_kwargs
+            )
             # Wave 2 Minor 2 fix: 防御性 max-iteration guard。run_lane_with_retry
             # 理论上内循环会收敛（max_retries 耗尽 → failed 终态），但防未来
             # executor 退化一直返回 retrying 导致 hang，调用层设硬上限。
@@ -2107,12 +2153,9 @@ class ChatDispatcher:
                         f"MAX_ITERATIONS_EXCEEDED: retry loop exceeded "
                         f"max_iterations={self.settings.max_lane_iterations}"
                     )
-                if _pass_backoff:
-                    result = await run_lane_with_retry(
-                        executor, lane, state.agent_id, backoff_secs=_backoff_secs
-                    )
-                else:
-                    result = await run_lane_with_retry(executor, lane, state.agent_id)
+                result = await run_lane_with_retry(
+                    executor, lane, state.agent_id, **_lane_kwargs
+                )
             # M15: 失败/异常状态在 try 内登记错误，供 finally 写 ledger
             # （后续 raise 发生在 finally 之后，不重复入账）。
             if result.get("status") == "failed":
@@ -2377,6 +2420,19 @@ class ChatDispatcher:
         self._persist_task_state(state)
         self._publish_task_lifecycle(state, event_type=lifecycle_override)
 
+    def _publish_task_retrying(
+        self, state: ChatTaskState, result: Dict[str, Any]
+    ) -> None:
+        """executor 返回 retrying 时发布 canonical ``task.retrying``（2026-12-08）。
+
+        此前 ``task.retrying`` 只有枚举与快照消费端、没有生产端；重试次数
+        随任务状态回填，事件载荷携带最新 ``retry_count`` 供看板徽章。
+        """
+        retry_count = result.get("retry_count")
+        if isinstance(retry_count, int):
+            state.retry_count = retry_count
+        self._publish_task_lifecycle(state, event_type="task.retrying")
+
     def _emit_wave(self, event: Dict[str, Any]) -> None:
         """推 wave_progress 事件；队列满/关闭静默降级（进度尽力而为）。"""
         try:
@@ -2425,12 +2481,23 @@ class ChatDispatcher:
         if event_type is None or publisher is None:
             return
         payload: Dict[str, Any] = {"goal": state.goal, "agent_id": state.agent_id}
+        # 2026-12-08：依赖与标签透传 —— 依赖图（TaskDependencyGraph）与
+        # 任务树摘要的数据源；计划项缺失时只有 label（goal 截断）。
+        _plan_item = self._plan_by_id.get(state.task_id) or {}
+        _deps = _plan_item.get("depends_on")
+        if isinstance(_deps, (list, tuple)) and _deps:  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
+            payload["blocked_by"] = [str(dep) for dep in _deps]
+        if state.goal:
+            payload["label"] = state.goal[:120]
         # M6：所有事件携带层级与重试信息。
         payload["retry_count"] = state.retry_count
         if state.parent_task_id is not None:
             payload["parent_task_id"] = state.parent_task_id
         if state.status == "done":
             payload["output_preview"] = self._preview(state)
+        elif state.status == "skipped":
+            # 评审 M2：跳过原因进入快照/前端（snapshot_store 读 payload.reason）。
+            payload["reason"] = state.error or "skipped"
         elif state.status == "failed":
             payload["error"] = state.error
             # M14 (2026-12-04): canonical task.failed 同步携带恢复动作。
@@ -2706,6 +2773,26 @@ class ChatDispatcher:
             ))
         except Exception as exc:  # noqa: BLE001 — 降级铁律
             logger.warning("orch_run 落库失败 run_id=%s err=%s", self.run_id, exc)
+        # 2026-12-08：run.created 生产端 + 初始计划落修订 1（修订面板可见
+        # 「原始计划」；此前首个 revision 只在 LLM 调整/验证时产生）。
+        self._publish_run_lifecycle("run.created", {"session_id": session_id or ""})
+        try:
+            from backend.orchestration.plan_revisions import list_plan_revisions
+
+            existing_revisions = list_plan_revisions(self.run_id)
+            if plan_json and not existing_revisions:
+                record_plan_revision(self.run_id, plan_json, reason="initial")
+            if existing_revisions:
+                # 内存修订计数与表格对齐（评审 M1）：initial 已占 revision 1，
+                # 后续 run.plan.updated 的 revision 不得再从 1 重新起算。
+                self._plan_revision = max(
+                    self._plan_revision,
+                    int(existing_revisions[-1].get("revision", 0) or 0),
+                )
+            elif plan_json:
+                self._plan_revision = max(self._plan_revision, 1)
+        except Exception as exc:  # noqa: BLE001 — 修订落库失败不阻塞派发
+            logger.debug("初始计划修订落库失败 run_id=%s: %s", self.run_id, exc)
 
     def _mark_run_dispatched(self, dispatched_at: int) -> None:
         """首次派发落库 dispatched_at（幂等）。run 行不存在则跳过,失败降级。"""
