@@ -68,12 +68,12 @@ P0 解决了缓存断点、压缩风暴拦截、运行态携带与核算精度�
 
 ## 4. 实施步骤
 
-- [ ] 步骤 1：summary_audit（含 `anchor_tokens_for_audit` 重构）+ 两条路径接入 + 测试。
-- [ ] 步骤 2：final admission（lifecycle + `_try_splice_prepared` + mechanical 模式）+ 测试。
-- [ ] 步骤 3：采样细化 + 测试。
-- [ ] 步骤 4：冷却阶梯 + 失败分类 + 接线 + 测试。
-- [ ] 步骤 5：prepared 门控（缓存 TTL / tail 40% / 失败预算 / 成功通知）+ 测试。
-- [ ] 步骤 6：定向全量回归 + ruff + 架构棘轮。
+- [x] 步骤 1：summary_audit（含 `anchor_tokens_for_audit` 重构）+ 两条路径接入 + 测试。
+- [x] 步骤 2：final admission（lifecycle + `_try_splice_prepared` + mechanical 模式）+ 测试。
+- [x] 步骤 3：采样细化 + 测试。
+- [x] 步骤 4：冷却阶梯 + 失败分类 + 接线 + 测试。
+- [x] 步骤 5：prepared 门控（缓存 TTL / tail 40% / 失败预算 / 成功通知）+ 测试。
+- [x] 步骤 6：定向全量回归 + ruff + 架构棘轮。
 - [ ] 步骤 7：技术文档 §8.8 + 计划勾选；PR main + win7 cherry-pick；CI 绿后合并（延续本会话委托）。
 
 ## 5. 测试计划
