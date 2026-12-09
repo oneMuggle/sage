@@ -42,6 +42,18 @@ logger = logging.getLogger(__name__)
 #: 急救压缩时保持原样的最近消息条数（当前迭代正在对话的"活跃区"）
 DEFAULT_KEEP_RECENT = 6
 
+#: P1-B: 急救保留条数阶梯（常规 → 激进 → 极限）。attempt 从 1 起；
+#: 最后一档只保护最后一条消息（1），不再往下激进——再激进就与溢出恢复重叠。
+FIRST_AID_KEEP_RECENT_LADDER = (6, 2, 1)
+
+
+def first_aid_keep_recent(attempt: int) -> int:
+    """第 ``attempt`` 次急救的保留条数；超出阶梯取最后一档。"""
+    if attempt <= 0:
+        return FIRST_AID_KEEP_RECENT_LADDER[0]
+    index = min(attempt - 1, len(FIRST_AID_KEEP_RECENT_LADDER) - 1)
+    return FIRST_AID_KEEP_RECENT_LADDER[index]
+
 #: 早期 tool 消息保留的头部长度（工具结果对后续迭代的价值随距离衰减）
 _TOOL_CAP_CHARS = 400
 

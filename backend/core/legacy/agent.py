@@ -26,6 +26,7 @@ from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
+from backend.chat.overflow_recovery import request_digest
 from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.token_meter import UsageAnchor
@@ -33,6 +34,7 @@ from backend.chat.tool_result_cap import (
     DEFAULT_TOOL_RESULT_CAP_CHARS,
     ENV_TOOL_RESULT_CAP_CHARS,
     cap_tool_result_for_context,
+    resolve_tool_result_run_budget_chars,
 )
 from backend.core.errors import LLMError, LLMErrorType
 from backend.core.exceptions import AgentError, ToolCallError
@@ -40,6 +42,7 @@ from backend.core.legacy.agent_state import AgentEvent, AgentState, ToolCallRequ
 from backend.core.legacy.context_first_aid import (
     BUFFER_TOKENS,
     first_aid_compact,
+    first_aid_keep_recent,
     run_ctx_budget_tokens,
 )
 from backend.core.legacy.iteration_budget import (
@@ -130,10 +133,9 @@ DEFAULT_MAX_ITERATIONS = 10
 #: （→ 作为硬上限，不自动延长）。0 仍保留"按各 agent profile 分别设置"语义。
 DEFAULT_ORCH_MAX_ITERATIONS = 25
 
-#: RT2 (round7): 上下文溢出急救压缩的最大重试次数。第 1 次用常规压缩
-#: （保留最近 6 条），第 2 次用激进压缩（保留最近 2 条）；仍溢出则按
-#: 原错误面终止——同一请求盲目重试必然复现，压缩是唯一出路。
-_MAX_FIRST_AID_ATTEMPTS = 2
+#: RT2 (round7): 上下文溢出急救压缩的最大重试次数。按 P1-B 阶梯逐档收紧保留区
+#: （6 → 2 → 1 条）；仍溢出再进入溢出恢复（激进剪枝 + shadow）。
+_MAX_FIRST_AID_ATTEMPTS = 3
 
 #: v2: 溢出恢复（第三级）的最大尝试次数。first_aid 两轮都压不下时，
 #: 改走 ``overflow_recovery`` —— 工具结果激进剪枝 + shadow 最旧消息。
@@ -2575,7 +2577,10 @@ class SageAgent:
                 ENV_TOOL_RESULT_CAP_CHARS, str(DEFAULT_TOOL_RESULT_CAP_CHARS)
             )
         )
-        remaining_budget = int(os.getenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "512000"))
+        # P1-B: run 级预算按窗口派生（env 显式覆盖优先；窗口未知回退 512k）。
+        remaining_budget = resolve_tool_result_run_budget_chars(
+            getattr(self.llm_config, "context_window", None)
+        )
 
         spill_store = SpillStore()
 
@@ -2848,6 +2853,9 @@ class SageAgent:
                 # 类型/消息，前端据 phase 区分退避倒计时与在途等待。
                 last_retry_info: Optional[Dict[str, Any]] = None
                 while True:
+                    # P1-B: 记录本次尝试的请求摘要；急救/恢复若没有改变 payload，
+                    # 重试必然复现同一溢出错误（opencode/openclaw 的字节相同拒绝）。
+                    _attempt_digest = request_digest(messages, available_tools)
                     try:
                         if self._should_stream(self.llm_client):
                             saw_content_delta = False
@@ -3022,7 +3030,7 @@ class SageAgent:
                         ):
                             if _first_aid_attempts < _MAX_FIRST_AID_ATTEMPTS:
                                 _first_aid_attempts += 1
-                                _keep_recent = 6 if _first_aid_attempts == 1 else 2
+                                _keep_recent = first_aid_keep_recent(_first_aid_attempts)
                                 _before, _after = first_aid_compact(
                                     messages, keep_recent=_keep_recent
                                 )
@@ -3037,6 +3045,11 @@ class SageAgent:
                                     _after,
                                     i,
                                 )
+                                if request_digest(messages, available_tools) == _attempt_digest:
+                                    logger.warning(
+                                        "run_loop 急救压缩未改变请求 payload，停止重试"
+                                    )
+                                    raise
                                 continue
                             # v2 第三级：溢出恢复（激进剪枝 + shadow 最旧消息）
                             if (
@@ -3056,6 +3069,11 @@ class SageAgent:
                                     _ov_report["pressure_after"],
                                     i,
                                 )
+                                if request_digest(messages, available_tools) == _attempt_digest:
+                                    logger.warning(
+                                        "run_loop 溢出恢复未改变请求 payload，停止重试"
+                                    )
+                                    raise
                                 continue
                         raise
 

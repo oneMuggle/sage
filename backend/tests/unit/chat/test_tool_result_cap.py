@@ -7,8 +7,10 @@ import pytest
 from backend.chat.spill import SpillStore
 from backend.chat.tool_result_cap import (
     DEFAULT_TOOL_RESULT_CAP_CHARS,
+    DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS,
     SKIP_SPILL_TOOLS,
     cap_tool_result_for_context,
+    resolve_tool_result_run_budget_chars,
 )
 
 pytestmark = pytest.mark.unit
@@ -116,3 +118,41 @@ def test_exhausted_budget_notice_keeps_spill_locator(tmp_path):
     assert "本次未注入上下文" in text
     assert "spill://" in text
     assert consumed == 0
+
+
+# ── P1-B: run 级预算窗口派生 ─────────────────────────────────────────────────
+
+
+def test_run_budget_defaults_when_window_unknown(monkeypatch):
+    monkeypatch.delenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", raising=False)
+    assert (
+        resolve_tool_result_run_budget_chars()
+        == DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS
+    )
+    assert (
+        resolve_tool_result_run_budget_chars(0)
+        == DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS
+    )
+
+
+def test_run_budget_derives_from_window(monkeypatch):
+    monkeypatch.delenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", raising=False)
+    assert resolve_tool_result_run_budget_chars(128_000) == 224_000
+    assert resolve_tool_result_run_budget_chars(32_000) == 56_000
+
+
+def test_run_budget_caps_at_default(monkeypatch):
+    monkeypatch.delenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", raising=False)
+    assert (
+        resolve_tool_result_run_budget_chars(1_000_000)
+        == DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS
+    )
+
+
+def test_run_budget_env_override_wins(monkeypatch):
+    monkeypatch.setenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "1234")
+    assert resolve_tool_result_run_budget_chars(128_000) == 1234
+    monkeypatch.setenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "0")
+    assert resolve_tool_result_run_budget_chars(128_000) == 0
+    monkeypatch.setenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "abc")
+    assert resolve_tool_result_run_budget_chars(128_000) == 224_000

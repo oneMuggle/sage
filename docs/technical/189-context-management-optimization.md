@@ -618,6 +618,34 @@ prepared 后台 pass。
 （审计可能追加纠错调用，断言改为首次调用）；集成 `test_chat_auto_compaction`
 （阈值调至与种子规模匹配的 435，使摘要产物可通过准入）。
 
+### 8.9 P1-B 批次：溢出治理与工具结果经济学（2026-12-09）
+
+**1. 溢出急救阶梯（`backend/core/legacy/context_first_aid.py`）**
+
+`FIRST_AID_KEEP_RECENT_LADDER = (6, 2, 1)`：run_loop 命中 CONTEXT_OVERFLOW
+时依次以保留 6/2/1 条做机械截断，三次仍溢出再进入溢出恢复（激进剪枝 +
+shadow）；`first_aid_keep_recent(attempt)` 越界取末档。条数/顺序/role/
+tool_call_id 恒不变，结构安全。
+
+**2. 相同 payload 重发拒绝（`overflow_recovery.py` + agent）**
+
+`request_digest(messages, tools)` 对请求做规范化 JSON sha256（仅用于比较，
+不落库不写日志）。溢出后急救/恢复若未改变 payload（digest 相同），直接以原
+CONTEXT_OVERFLOW 错误终止，不再盲目重试同一字节（opencode/openclaw 的
+payload-too-large / provider-prompt-state 语义）。
+
+**3. 工具结果 run 预算窗口派生（`tool_result_cap.py`）**
+
+`resolve_tool_result_run_budget_chars(window)`：env 覆盖优先（0 = 零预算旧
+语义）> `min(512_000, window * 0.5 * 3.5)` > 512_000（窗口未知）；run 级
+累计工具结果占用与窗口规模匹配（128k 窗口 → 224k chars），截断前仍先写
+Spill 可回读。
+
+**测试**：`test_context_first_aid`（阶梯 6/2/1 与末档只保护最后一条）、
+`test_overflow_recovery_v2`（digest 稳定性/敏感性）、`test_agent_run_loop`
+（三档急救共 5 次调用；相同 payload 仅 1 次）、`test_tool_result_cap`
+（窗口派生 / 封顶 / env 覆盖）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
