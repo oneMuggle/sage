@@ -9,6 +9,7 @@
 - ``seed_verification``   —— 种子文献核验（P2-1）
 - ``falsification``       —— 可证伪性结构与证伪判定（P2-3）
 - ``writing_quality``     —— 写作质量纪律（P2-4，advisory 提示，不阻塞）
+- ``grounding_selection`` —— 证据选片（批次 3：相关性排序 / claims 保障 / 预算）
 
 评分器只调用各模块既有纯函数（不复制逻辑），用例断言的是**语义期望**
 （unknown_keys / verdict / decision / outcome），全部门禁期望 100% 通过。
@@ -26,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.literature.grounding import select_grounding_units
 from backend.peer_review.models import (
     Finding,
     ReviewerReport,
@@ -60,6 +62,7 @@ GATE_KINDS = (
     "seed_verification",
     "falsification",
     "writing_quality",
+    "grounding_selection",
 )
 
 
@@ -253,6 +256,25 @@ def _eval_writing_quality(case: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _eval_grounding(case: Dict[str, Any]) -> Dict[str, Any]:
+    units = select_grounding_units(
+        case.get("query", ""),
+        case.get("papers") or (),
+        case.get("claims") or (),
+        max_units=int(case.get("max_units", 8)),
+        max_chars=int(case.get("max_chars", 1200)),
+        snippet_chars=int(case.get("snippet_chars", 200)),
+        max_claim_units=int(case.get("max_claim_units", 3)),
+    )
+    return {
+        "paper_keys": [u.paper_key for u in units if u.kind == "abstract"],
+        "claim_texts": [u.text for u in units if u.kind == "claim"],
+        "claim_verdicts": [u.verdict for u in units if u.kind == "claim"],
+        "unit_count": len(units),
+        "chars": sum(len(u.text) for u in units),
+    }
+
+
 _EVALUATORS = {
     "citation_grounding": _eval_citation,
     "integrity_verdict": _eval_verdict,
@@ -261,6 +283,7 @@ _EVALUATORS = {
     "seed_verification": _eval_seed,
     "falsification": _eval_falsification,
     "writing_quality": _eval_writing_quality,
+    "grounding_selection": _eval_grounding,
 }
 
 
@@ -299,6 +322,21 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
         if "kinds" in expected and actual["kinds"] != sorted(expected["kinds"]):
             return False
         if "clean" in expected and actual["clean"] != expected["clean"]:
+            return False
+        return True
+    if kind == "grounding_selection":
+        if "paper_keys" in expected and actual["paper_keys"] != expected["paper_keys"]:
+            return False
+        if "claim_texts" in expected and actual["claim_texts"] != expected["claim_texts"]:
+            return False
+        if (
+            "claim_verdicts" in expected
+            and actual["claim_verdicts"] != expected["claim_verdicts"]
+        ):
+            return False
+        if "unit_count" in expected and actual["unit_count"] != expected["unit_count"]:
+            return False
+        if "chars_lte" in expected and actual["chars"] > expected["chars_lte"]:
             return False
         return True
     return False
