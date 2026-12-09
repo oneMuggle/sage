@@ -20,7 +20,11 @@ import logging
 import os
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
-from backend.chat.compaction_breaker import CompactionCircuitBreaker, circuit_breaker
+from backend.chat.compaction_breaker import (
+    CompactionCircuitBreaker,
+    circuit_breaker,
+    classify_failure,
+)
 from backend.chat.compaction_floor import (
     build_compaction_floor,
     floor_summary_content,
@@ -775,11 +779,11 @@ async def compact_messages(
     )
     try:
         digest = await llm_chat_callable(prompt)
-    except CompactionError:
-        circuit_breaker.record_failure()
+    except CompactionError as exc:
+        circuit_breaker.record_failure(classify_failure(exc))
         raise
     except Exception as exc:
-        circuit_breaker.record_failure()
+        circuit_breaker.record_failure(classify_failure(exc))
         raise CompactionError(f"LLM 摘要调用失败: {exc}") from exc
 
     if not digest or not str(digest).strip():
@@ -799,8 +803,8 @@ async def compact_messages(
     # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
     try:
         summary_msg = build_summary_message(str(digest), to_summarize)
-    except CompactionError:
-        circuit_breaker.record_failure()
+    except CompactionError as exc:
+        circuit_breaker.record_failure(classify_failure(exc))
         raise
 
     circuit_breaker.record_success()
@@ -888,11 +892,11 @@ async def compact_messages_with_prefix(
     try:
         response = await llm_client.chat(summary_messages)
         digest = response.content
-    except CompactionError:
-        circuit_breaker.record_failure()
+    except CompactionError as exc:
+        circuit_breaker.record_failure(classify_failure(exc))
         raise
     except Exception as exc:
-        circuit_breaker.record_failure()
+        circuit_breaker.record_failure(classify_failure(exc))
         raise CompactionError(f"LLM 摘要调用失败: {exc}") from exc
 
     if not digest or not str(digest).strip():
@@ -912,8 +916,8 @@ async def compact_messages_with_prefix(
     # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
     try:
         summary_msg = build_summary_message(str(digest), to_summarize)
-    except CompactionError:
-        circuit_breaker.record_failure()
+    except CompactionError as exc:
+        circuit_breaker.record_failure(classify_failure(exc))
         raise
 
     circuit_breaker.record_success()
