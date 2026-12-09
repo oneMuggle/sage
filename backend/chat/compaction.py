@@ -43,6 +43,7 @@ from backend.chat.context_budget_model import (
     resolve_history_budget,
 )
 from backend.chat.credential_redaction import redact_secrets
+from backend.chat.summary_audit import audit_with_repair
 from backend.chat.token_estimator import (
     estimate_messages_tokens as _estimate_messages_tokens,
 )
@@ -734,6 +735,16 @@ async def compact_messages(
         circuit_breaker.record_failure()
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
+    # P1-A: 质量审计 + 一次纠错重试（fail-open，不阻断压缩）。
+    digest = await audit_with_repair(
+        str(digest),
+        to_summarize,
+        incremental=bool(previous_summary),
+        repair_call=lambda instruction: llm_chat_callable(
+            prompt + "\n\n" + instruction
+        ),
+    )
+
     # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
     try:
         summary_msg = build_summary_message(str(digest), to_summarize)
@@ -837,6 +848,16 @@ async def compact_messages_with_prefix(
         circuit_breaker.record_failure()
         raise CompactionError("LLM 返回空摘要，放弃压缩")
 
+    # P1-A: 质量审计 + 一次纠错重试（chat 路径：保留前缀消息以命中缓存）。
+    digest = await audit_with_repair(
+        str(digest),
+        to_summarize,
+        incremental=bool(previous_summary),
+        repair_call=lambda instruction: _repair_via_chat(
+            llm_client, summary_messages, digest, instruction
+        ),
+    )
+
     # M5: 附上文件操作元数据；P1-3: 摘要必须比被替换的消息小，否则放弃压缩
     try:
         summary_msg = build_summary_message(str(digest), to_summarize)
@@ -853,6 +874,21 @@ async def compact_messages_with_prefix(
         raise CompactionError(f"压缩后健康验证失败：{probe.reason}")
 
     return new_messages, removed_count
+
+
+async def _repair_via_chat(
+    llm_client: Any,
+    summary_messages: List[Dict[str, Any]],
+    draft: str,
+    instruction: str,
+) -> str:
+    """用 chat 接口做一次纠错重试（保留原前缀消息以命中缓存）。"""
+    messages = list(summary_messages) + [
+        {"role": "assistant", "content": str(draft)},
+        {"role": "user", "content": instruction},
+    ]
+    response = await llm_client.chat(messages)
+    return response.content
 
 
 # ── M8: 压缩失败降级 ─────────────────────────────────────────────────────────

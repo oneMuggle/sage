@@ -39,6 +39,7 @@ from backend.chat.compaction import (
     split_for_compaction,
 )
 from backend.chat.compaction_support import MessageLike, msg_content, msg_field, msg_role
+from backend.chat.summary_audit import audit_with_repair
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,15 @@ class PreparedCompaction:
             if not digest or not str(digest).strip():
                 self._mark_failed("空摘要")
                 return
+            # P1-A: 预计算摘要同样过质量审计（fail-open，不阻断）。
+            digest = await audit_with_repair(
+                str(digest),
+                to_summarize,
+                incremental=bool(prev),
+                repair_call=lambda instruction: llm_complete(
+                    prompt + "\n\n" + instruction
+                ),
+            )
             self._entry = PreparedSummary(
                 session_id=self._session_id,
                 compress_end=end,
