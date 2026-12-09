@@ -574,6 +574,50 @@ assistant，其 token 已计入 completion）；capture/查询传入 `provider:m
 摘要/脱敏）、`test_agent_media_budget.py`（图片载荷预算）、
 `integration/test_chat_auto_compaction.py`（守卫拦截端到端）。
 
+### 8.8 P1-A 批次：压缩保真与鲁棒性（2026-12-09）
+
+第三轮对标的 P1 保真/鲁棒性五项：
+
+**1. 摘要质量审计 + 一次纠错重试（`backend/chat/summary_audit.py`）**
+
+7 节（增量 4 节）完整性 + 同名小节重复 + 关键标识符（编号/提交/路径/链接，
+≤10 条，来自 `compaction_floor.anchor_tokens_for_audit`）逐字覆盖。不达标时
+列明问题让模型重写一次；新稿违规数严格更少才采用，异常/空稿/无改善保留
+原稿——审计永不阻断压缩（fail-open）。接入字符串路径、chat 前缀路径与
+prepared 后台 pass。
+
+**2. 压缩产物 final admission（`compaction_admission.py` + lifecycle）**
+
+每级产物须 `estimate ≤ 压缩阈值` 且小于压缩前估算；prefix → 字符串 → floor
+任一不达标即降级，floor 仍不达标退回机械截断（mode=`mechanical`，事件层名
+`mechanical_fallback`）；预计算 splice 同样过准入。准入线=阈值本身，不引入
+新预算口径；估算异常按通过处理。
+
+**3. 摘要采样细化（`sample_messages_for_summary`）**
+
+中间段 50% 预算优先保留老 user 行（其余均匀采样）；超长单行按"头 60% + 尾
+40%"裁剪装入（最小 80 字符），尾部诊断信息（traceback/exit code/结论）不再
+因整体超预算被整条丢弃。
+
+**4. 压缩熔断冷却阶梯（`compaction_breaker.py`）**
+
+固定 300s → 阶梯 60s→300s→900s（反复熔断才逐档升级）；显式 `cooldown_seconds`
+参数保持旧语义；新增 `classify_failure`（timeout/rate_limit/terminal/other）
+写入熔断日志，供后续策略使用。
+
+**5. prepared compaction 门控**
+
+仅会话最近消息距现在 ≤ `SAGE_PREPARED_CACHE_TTL_SECONDS`（默认 300s）才启动
+后台预计算（近似 provider 前缀缓存仍温热）；换入要求保留 tail ≤ 准入预算
+40%；连续失败 2 次停用（指数退避 60→120→240→300s 封顶），一次成功压缩
+（`_persist_compaction` 单出口）重置失败预算。
+
+**测试**：`test_summary_audit` / `test_compaction_sampling` /
+`test_compaction_breaker_ladder` / `test_prepared_gating` /
+`test_compaction_admission`；扩展 `test_compaction_v5`/`test_compaction_m6`
+（审计可能追加纠错调用，断言改为首次调用）；集成 `test_chat_auto_compaction`
+（阈值调至与种子规模匹配的 435，使摘要产物可通过准入）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
