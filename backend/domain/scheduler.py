@@ -46,6 +46,8 @@ class ScheduledTask:
     #: per-task misfire 覆盖（None 表示沿用 ``SchedulerService`` 的全局策略）。
     misfire_grace_ms: Optional[int] = None
     misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None
+    #: per-task 时区（IANA 名 / ``'local'`` / ``'UTC'``；None = 服务本地时区）。
+    timezone: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -83,6 +85,7 @@ class ScheduledTask:
                 else None
             ),
             misfire_on_miss=raw.get("misfire_on_miss"),  # type: ignore[arg-type]
+            timezone=raw.get("timezone"),
         )
 
 
