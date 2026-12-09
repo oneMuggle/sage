@@ -321,6 +321,24 @@ export function restoreRunToBoard(run: OrchRunDetail): {
   type PlanItem = TaskBoardState['plan'][number];
   const plan = run.plan as unknown as PlanItem[];
   const statuses: TaskBoardState['statuses'] = {};
+  // P1-2（2026-12-09）：恢复账本随 plan 返回（orch_tasks 行不含 failure）——
+  // 历史回看时把 plan_json.failure.recovery 合回任务状态，徽章不因重载消失。
+  const recoveryByTask = new Map<
+    string,
+    NonNullable<TaskBoardState['statuses'][string]['recovery_plan']>
+  >();
+  for (const item of run.plan) {
+    const taskId = typeof item.task_id === 'string' ? item.task_id : '';
+    const failure = item.failure;
+    if (!taskId || !failure || typeof failure !== 'object') continue;
+    const recovery = (failure as Record<string, unknown>).recovery;
+    if (recovery && typeof recovery === 'object') {
+      recoveryByTask.set(
+        taskId,
+        recovery as NonNullable<TaskBoardState['statuses'][string]['recovery_plan']>,
+      );
+    }
+  }
   // 2026-10-28 (Plan Mode 增强 Phase 3): skipped 与实时 board 的 progress
   // 形状保持一致 —— 缺字段会让恢复出来的完成率把跳过项算成未完成。
   const progress = {
@@ -354,6 +372,8 @@ export function restoreRunToBoard(run: OrchRunDetail): {
       used_cost_usd: (task.cost_usd as number | null | undefined) ?? undefined,
       // RT26 (round49): 历史回看携带重派来源（恢复"重派"徽章）。
       retry_of: (task.retry_of as string | undefined) ?? undefined,
+      // P1-2：恢复账本（plan_json.failure.recovery）合回状态。
+      recovery_plan: recoveryByTask.get(taskId),
     };
     if (status in progress) progress[status as keyof typeof progress] += 1;
     const finished = Number(task.finished_at ?? 0);

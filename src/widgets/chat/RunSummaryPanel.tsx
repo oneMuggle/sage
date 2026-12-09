@@ -29,6 +29,33 @@ const VERIFICATION_COLORS: Record<string, string> = {
   FAIL: 'bg-error/15 text-error',
 };
 
+/** P1-2（2026-12-09）：恢复方案徽章的展示文案（尝试状态 + 升级提示）。 */
+interface RecoveryPlanView {
+  state: 'not_attempted' | 'attempted' | 'exhausted';
+  escalation: 'human' | 'abort' | 'continue';
+  attempt_count: number;
+  auto_attempts_allowed: number | null;
+  max_attempts: number | null;
+}
+
+function recoveryStateLabel(plan: RecoveryPlanView): string {
+  const human = plan.escalation === 'human' ? ' · 建议人工介入' : '';
+  if (plan.state === 'exhausted') {
+    return `重试已耗尽${human}`;
+  }
+  if (plan.state === 'attempted') {
+    // auto_attempts_allowed=0（不可重试场景）不显示配额分母，避免误读为有重试预算。
+    const total =
+      plan.auto_attempts_allowed === 0
+        ? ''
+        : plan.max_attempts != null
+          ? `/${plan.max_attempts}`
+          : '';
+    return `已尝试 ${plan.attempt_count}${total} 次${human}`;
+  }
+  return plan.escalation === 'human' ? '未自动尝试 · 建议人工介入' : '未自动尝试';
+}
+
 export function RunSummaryPanel({ sessionId, onRerunFailed, board }: RunSummaryPanelProps) {
   const storeBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
   const taskBoard = board !== undefined ? board : storeBoard;
@@ -147,6 +174,19 @@ export function RunSummaryPanel({ sessionId, onRerunFailed, board }: RunSummaryP
                     </span>
                     {task.retry_count && task.retry_count > 0 ? (
                       <span className="text-text-muted">已重试 {task.retry_count} 次</span>
+                    ) : null}
+                    {task.recovery_plan ? (
+                      <span
+                        data-testid="run-summary-recovery-state"
+                        data-state={task.recovery_plan.state}
+                        className={`rounded px-1 text-ui-2xs ${
+                          task.recovery_plan.state === 'exhausted'
+                            ? 'bg-warning/15 text-warning'
+                            : 'bg-bg-subtle text-text-muted'
+                        }`}
+                      >
+                        {recoveryStateLabel(task.recovery_plan)}
+                      </span>
                     ) : null}
                     {task.error ? (
                       <span className="text-error" data-testid="run-summary-error">
