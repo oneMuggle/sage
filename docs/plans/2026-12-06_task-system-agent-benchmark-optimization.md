@@ -1,7 +1,7 @@
 # Sage 任务系统对标优化方案（定时 / 闲时 / 后台 / 目标）
 
 - **日期**：2026-12-06
-- **状态**：实施中（批次 1、批次 2 已全部双分支合并；剩余批次 3）
+- **状态**：实施中（批次 1、批次 2、批次 3A/3B 已全部双分支合并；剩余批次 3C/3D）
 - **范围**：`backend/` 任务调度内核、`electron/` 通知与 IPC、`src/` 任务中心与诊断 UI
 - **调研对象**：`/home/fz/project/agent` 下 8 个项目 —— hermes-agent、openclaw、opencode、claw-code、deepseek-harness、minimax-code、ZCode、pi
 - **说明**：文中所引 `file:line` 均来自当前 checkout 的代码扫描结果；sage 侧事实已抽样复核。
@@ -211,7 +211,7 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 ### 批次 3：深度能力（P2）
 
 - [x] **3A 定时**：S9（per-job 时区 + DST）、S10（occurrence 保留策略）
-- [ ] **3B 闲时**：O11（内容键去重 + 在飞合并）、O12（permanent/dead-letter）
+- [x] **3B 闲时**：O11（内容键去重 + 在飞合并）、O12（permanent/dead-letter）
 - [ ] **3C 后台**：J10（进程型作业重挂）、J11（UI 增量输出）
 - [ ] **3D 目标**：G11（active-run heartbeat）、G12（usage_limited）、G13（加权里程碑）、G14（Ralph fresh-context）、G15（operation receipts）
 
@@ -220,6 +220,12 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 - 迁移：`v41_scheduled_task_timezone`（`scheduled_tasks` 增 `timezone TEXT`；win7 侧基座最大 v40，编号一致无需重编号）。
 - 时区（S9）：`ScheduledTask.timezone`（IANA 名 / `'local'` / `'UTC'`；None = 服务本地时区，存量行为不变），add/update 严格校验非法时区名（API 422，不静默回退）；next_run 按任务时区墙钟语义计算（croniter naive 迭代 + 墙钟存在性往返判定：fall-back 重复小时取更早候选 fold=0，spring-forward 缺失时刻跳过，64 次上限抛错）；CronTrigger 带时区；API/工具/win7 同步 merge/丢槽补算全链路透传。
 - 保留策略（S10）：`OccurrenceRetentionPolicy`（retention_days 默认 30、max_terminal_rows 5000、prune_interval_minutes 1440；env `SAGE_OCCURRENCE_RETENTION_DAYS` / `SAGE_OCCURRENCE_MAX_ROWS` / `SAGE_OCCURRENCE_PRUNE_INTERVAL_MINUTES`，非法值回退默认）；`prune_over_limit` 仅清理终态行（running/claimed 不受影响），按时间倒序保留最新 N 条；leader 侧注册 interval 作业 `scheduled-occurrence-prune` 并在启动时清理一次。
+
+**批次 3B 实施记录（2026-12-09）**
+
+- 迁移：`v42_off_peak_dedupe_failure_kind`（`off_peak_tasks` 增 `dedupe_key TEXT`、`failure_kind TEXT`；PRAGMA 判列幂等 ALTER；Python 侧回填存量 `dedupe_key`（内联冻结的规范化副本，避免迁移依赖业务模块）；索引 `idx_off_peak_dedupe_status(dedupe_key, status)`；win7 侧基座最大 v41，编号一致无需重编号）。
+- 内容键去重（O11）：`dedupe_key = sha256(session_id + "\n" + normalize_prompt(prompt))`，规范化 = 去首尾空白 + 折叠内部空白（不折叠大小写）；`create_or_touch` 按 dedupe_key 查 `queued/running`——RUNNING 命中返回在飞任务（观察者合并，不改列），QUEUED 命中最新胜（含 title 覆盖），未命中走上限检查后插入（BEGIN IMMEDIATE 串行化）。
+- 失败分类（O12）：`classify_off_peak_failure` 保守分型（`LLMError(AUTH_FAILED)` 或 `PermissionError` → permanent，其余 transient）；permanent 直接 `mark_failed(failure_kind='permanent')`（不消耗重试预算）；transient 退避重试，耗尽进入 `failure_kind='dead_letter'`；新增 `repo.requeue` + `POST /off-peak/{task_id}/requeue`（仅 failed 可重排，404/409/200，全量重置重试预算）；前端闲时任务详情抽屉展示失败分类徽标（permanent/dead_letter 文案）。
 
 ---
 
