@@ -22,6 +22,8 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 ## [v0.4.9-alpha.94-win7] - 2026-12-09
 
 ### Added
+- feat(task-system): J10 进程型作业重挂 + J11 stalled 徽章（批次 3C） (#3639) (#3647)
+- feat(orchestration): 失败恢复 recipe 与恢复账本 win7 同步（P1-2） (#3646)
 - feat(context): 上下文管理 P1-B win7 同步（溢出治理与工具结果经济学） (#3640)
 - feat(orchestration): 后台子代理结果持久交付账本 win7 同步（P1-1，v43） (#3635)
 - feat(research): 写作/审稿确定性证据检索接地（grounding pack，批次 3） (#3626) (#3634)
