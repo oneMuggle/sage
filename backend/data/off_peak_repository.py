@@ -20,6 +20,7 @@ from backend.domain.off_peak import (
     OffPeakQueueFullError,
     OffPeakStatus,
     OffPeakTask,
+    compute_dedupe_key,
 )
 from backend.domain.time_utils import utc_now
 
@@ -142,8 +143,8 @@ class OffPeakRepository:
                 idle_level_required, created_at, resume_session,
                 retry_count, max_retries, priority, next_retry_at,
                 result_session_id, claimed_at, claim_owner, lease_expires_at,
-                max_runtime_seconds, max_tokens
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                max_runtime_seconds, max_tokens, dedupe_key, failure_kind
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.task_id,
@@ -172,6 +173,8 @@ class OffPeakRepository:
                 ),
                 task.max_runtime_seconds,
                 task.max_tokens,
+                task.dedupe_key,
+                task.failure_kind,
             ),
         )
 
@@ -180,42 +183,55 @@ class OffPeakRepository:
         task: OffPeakTask,
         max_queued: Optional[int] = None,
     ) -> OffPeakTask:
-        """原子地"去重更新或创建"（O4）。
+        """原子地"去重合并或创建"（O4 / O11）。
 
-        同一事务内完成：查找同会话同标题 QUEUED → 更新参数（最新胜）；
-        不存在则检查 QUEUED 上限后插入。并发提交不会绕过上限或产生重复。
+        同一事务内按内容去重键（session + 规范化 prompt）查找：
+
+        - RUNNING 命中：观察者模式 —— 直接返回在飞任务，不新建不修改，
+          重复提交与实际执行合并为同一任务；
+        - QUEUED 命中：最新胜 —— 更新执行参数（含标题），保持队列位置；
+        - 未命中：检查 QUEUED 上限后插入。
+
+        并发提交由 BEGIN IMMEDIATE 串行化，不会绕过上限或产生内容重复。
         """
+        dedupe_key = task.dedupe_key or compute_dedupe_key(
+            task.session_id, task.prompt
+        )
+        task.dedupe_key = dedupe_key
         refreshed_id: Optional[str] = None
         with self._transaction() as conn:
             row = conn.execute(
                 """
-                SELECT task_id FROM off_peak_tasks
-                WHERE session_id = ? AND title = ? AND status = 'queued'
+                SELECT task_id, status FROM off_peak_tasks
+                WHERE dedupe_key = ? AND status IN ('queued', 'running')
                 ORDER BY created_at ASC LIMIT 1
                 """,
-                (task.session_id, task.title),
+                (dedupe_key,),
             ).fetchone()
             if row is not None:
                 refreshed_id = row["task_id"]
-                conn.execute(
-                    """
-                    UPDATE off_peak_tasks
-                    SET prompt = ?, idle_level_required = ?, resume_session = ?,
-                        max_retries = ?, priority = ?,
-                        max_runtime_seconds = ?, max_tokens = ?
-                    WHERE task_id = ? AND status = 'queued'
-                    """,
-                    (
-                        task.prompt,
-                        task.idle_level_required.value,
-                        1 if task.resume_session else 0,
-                        int(task.max_retries),
-                        int(task.priority),
-                        task.max_runtime_seconds,
-                        task.max_tokens,
-                        refreshed_id,
-                    ),
-                )
+                if row["status"] == "queued":
+                    conn.execute(
+                        """
+                        UPDATE off_peak_tasks
+                        SET title = ?, prompt = ?, idle_level_required = ?,
+                            resume_session = ?, max_retries = ?, priority = ?,
+                            max_runtime_seconds = ?, max_tokens = ?
+                        WHERE task_id = ? AND status = 'queued'
+                        """,
+                        (
+                            task.title,
+                            task.prompt,
+                            task.idle_level_required.value,
+                            1 if task.resume_session else 0,
+                            int(task.max_retries),
+                            int(task.priority),
+                            task.max_runtime_seconds,
+                            task.max_tokens,
+                            refreshed_id,
+                        ),
+                    )
+                # RUNNING 命中：不改任何列（观察者合并）。
             else:
                 if max_queued is not None:
                     count_row = conn.execute(
@@ -299,55 +315,23 @@ class OffPeakRepository:
             ).fetchall()
         return [self._decode(r) for r in rows]
 
-    def find_queued_by_title(
-        self, session_id: str, title: str
+    def find_active_by_dedupe_key(
+        self, dedupe_key: str
     ) -> Optional[OffPeakTask]:
-        """查找同会话同标题的 QUEUED 任务（最新胜去重用）。"""
+        """查找同内容去重键的在飞/排队任务（O11 合并候选）。
+
+        活跃 = QUEUED 或 RUNNING；终态任务不参与去重。
+        """
         conn = self.db.get_connection()
         row = conn.execute(
             """
             SELECT * FROM off_peak_tasks
-            WHERE session_id = ? AND title = ? AND status = 'queued'
+            WHERE dedupe_key = ? AND status IN ('queued', 'running')
             ORDER BY created_at ASC LIMIT 1
             """,
-            (session_id, title),
+            (dedupe_key,),
         ).fetchone()
         return self._decode(row) if row is not None else None
-
-    def update_queued(
-        self,
-        task_id: str,
-        prompt: str,
-        idle_level_required: IdleLevel,
-        resume_session: bool,
-        max_retries: int,
-        priority: Optional[int] = None,
-        max_runtime_seconds: Optional[int] = None,
-        max_tokens: Optional[int] = None,
-    ) -> bool:
-        """更新 QUEUED 任务的执行参数（保持 created_at 队列位置）。"""
-        conn = self.db.get_connection()
-        cursor = conn.execute(
-            """
-            UPDATE off_peak_tasks
-            SET prompt = ?, idle_level_required = ?, resume_session = ?,
-                max_retries = ?, priority = COALESCE(?, priority),
-                max_runtime_seconds = ?, max_tokens = ?
-            WHERE task_id = ? AND status = 'queued'
-            """,
-            (
-                prompt,
-                idle_level_required.value,
-                1 if resume_session else 0,
-                int(max_retries),
-                int(priority) if priority is not None else None,
-                max_runtime_seconds,
-                max_tokens,
-                task_id,
-            ),
-        )
-        conn.commit()
-        return cursor.rowcount > 0
 
     def claim_due(
         self,
@@ -485,18 +469,24 @@ class OffPeakRepository:
         )
         conn.commit()
 
-    def mark_failed(self, task_id: str, error: str) -> None:
-        """标记任务失败。"""
+    def mark_failed(
+        self,
+        task_id: str,
+        error: str,
+        failure_kind: Optional[str] = None,
+    ) -> None:
+        """标记任务失败；``failure_kind`` 记录 permanent / dead_letter。"""
         conn = self.db.get_connection()
         now_iso = utc_now().isoformat()
         conn.execute(
             """
             UPDATE off_peak_tasks
             SET status = 'failed', completed_at = ?, error = ?,
+                failure_kind = ?,
                 claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
             WHERE task_id = ? AND status = 'running'
             """,
-            (now_iso, error, task_id),
+            (now_iso, error, failure_kind, task_id),
         )
         conn.commit()
 
@@ -556,7 +546,7 @@ class OffPeakRepository:
                 """
                 UPDATE off_peak_tasks
                 SET status = 'failed', completed_at = ?,
-                    error = ?,
+                    error = ?, failure_kind = 'dead_letter',
                     claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
                 WHERE task_id = ?
                 """,
@@ -569,7 +559,7 @@ class OffPeakRepository:
             """
             UPDATE off_peak_tasks
             SET status = 'queued', retry_count = ?, started_at = NULL,
-                next_retry_at = ?, error = ?,
+                next_retry_at = ?, error = ?, failure_kind = NULL,
                 claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
             WHERE task_id = ?
             """,
@@ -615,6 +605,7 @@ class OffPeakRepository:
                     UPDATE off_peak_tasks
                     SET status = 'failed', completed_at = ?,
                         error = 'process interrupted (max retries exceeded)',
+                        failure_kind = 'dead_letter',
                         claimed_at = NULL, claim_owner = NULL,
                         lease_expires_at = NULL
                     WHERE task_id = ?
@@ -630,7 +621,7 @@ class OffPeakRepository:
                 """
                 UPDATE off_peak_tasks
                 SET status = 'queued', started_at = NULL, retry_count = ?,
-                    next_retry_at = ?,
+                    next_retry_at = ?, failure_kind = NULL,
                     claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
                 WHERE task_id = ?
                 """,
@@ -656,6 +647,28 @@ class OffPeakRepository:
             """
             DELETE FROM off_peak_tasks
             WHERE task_id = ? AND status IN ('completed', 'failed', 'cancelled')
+            """,
+            (task_id,),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def requeue(self, task_id: str) -> bool:
+        """复活 FAILED 任务（O12 死信重排）。
+
+        重置为 QUEUED 并清空重试计数/错误/失败分类，让死信以全新
+        重试预算重新入队。仅 ``status = 'failed'`` 可复活。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE off_peak_tasks
+            SET status = 'queued', retry_count = 0,
+                started_at = NULL, completed_at = NULL,
+                next_retry_at = NULL, error = NULL, failure_kind = NULL,
+                result_session_id = NULL,
+                claimed_at = NULL, claim_owner = NULL, lease_expires_at = NULL
+            WHERE task_id = ? AND status = 'failed'
             """,
             (task_id,),
         )
@@ -715,4 +728,6 @@ class OffPeakRepository:
                 if _row_get(row, "max_tokens") is not None
                 else None
             ),
+            dedupe_key=_row_get(row, "dedupe_key"),
+            failure_kind=_row_get(row, "failure_kind"),
         )

@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
@@ -78,6 +79,25 @@ MAX_QUEUED_PER_SESSION: int = 5
 #: 接受 ``none`` 会让任务在用户活跃时立即 claim，违背功能初衷。
 ALLOWED_SUBMIT_IDLE_LEVELS: FrozenSet[str] = frozenset({"short", "deep"})
 
+#: O12：失败分类取值。``permanent`` = 重试无意义（如凭证失效），
+#: 直接终态；``dead_letter`` = 重试耗尽后的死信，可由 requeue 复活。
+FAILURE_KIND_PERMANENT = "permanent"
+FAILURE_KIND_DEAD_LETTER = "dead_letter"
+
+
+def normalize_prompt(prompt: str) -> str:
+    """去重比较用的 prompt 规范化：去首尾空白 + 折叠内部空白。"""
+    return " ".join((prompt or "").split())
+
+
+def compute_dedupe_key(session_id: str, prompt: str) -> str:
+    """O11：内容去重键 —— sha256(会话 + 规范化 prompt)。
+
+    只做空白归一，不折叠大小写（prompt 的语义对大小写敏感）。
+    """
+    material = f"{session_id}\n{normalize_prompt(prompt)}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
 
 @dataclass
 class OffPeakTask:
@@ -125,6 +145,10 @@ class OffPeakTask:
     #: v36：单次执行预算（None = 不限制）。
     max_runtime_seconds: Optional[int] = None
     max_tokens: Optional[int] = None
+    #: v42：内容去重键 ``sha256(session_id + "\\n" + 规范化 prompt)``。
+    dedupe_key: Optional[str] = None
+    #: v42：失败分类（``permanent`` / ``dead_letter`` / None）。
+    failure_kind: Optional[str] = None
 
     def to_dict(self) -> dict:
         """转换为字典（用于 JSON 序列化）。"""
@@ -158,6 +182,8 @@ class OffPeakTask:
             ),
             "max_runtime_seconds": self.max_runtime_seconds,
             "max_tokens": self.max_tokens,
+            "dedupe_key": self.dedupe_key,
+            "failure_kind": self.failure_kind,
         }
 
     @classmethod
@@ -213,6 +239,8 @@ class OffPeakTask:
                 if data.get("max_tokens") is not None
                 else None
             ),
+            dedupe_key=data.get("dedupe_key"),
+            failure_kind=data.get("failure_kind"),
         )
 
 
@@ -241,6 +269,7 @@ def create_off_peak_task(
         priority=int(priority),
         max_runtime_seconds=max_runtime_seconds,
         max_tokens=max_tokens,
+        dedupe_key=compute_dedupe_key(session_id, prompt),
     )
 
 
@@ -253,9 +282,13 @@ __all__ = [
     "OffPeakTask",
     "OffPeakQueueFullError",
     "create_off_peak_task",
+    "compute_dedupe_key",
+    "normalize_prompt",
     "is_off_peak_turn",
     "set_off_peak_turn",
     "reset_off_peak_turn",
     "MAX_QUEUED_PER_SESSION",
     "ALLOWED_SUBMIT_IDLE_LEVELS",
+    "FAILURE_KIND_PERMANENT",
+    "FAILURE_KIND_DEAD_LETTER",
 ]

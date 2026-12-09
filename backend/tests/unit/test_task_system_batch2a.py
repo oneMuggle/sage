@@ -136,8 +136,8 @@ class TestOffPeakFairness:
         self, setup_test_db: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         service = OffPeakService(repo=OffPeakRepository())
-        first = service.create_task("sess-wait", "first", "p", IdleLevel.SHORT)
-        second = service.create_task("sess-wait", "second", "p", IdleLevel.DEEP)
+        first = service.create_task("sess-wait", "first", "p1", IdleLevel.SHORT)
+        second = service.create_task("sess-wait", "second", "p2", IdleLevel.DEEP)
         retry_at = utc_now() + timedelta(minutes=5)
         service.repo.db.get_connection().execute(
             "UPDATE off_peak_tasks SET next_retry_at = ? WHERE task_id = ?",

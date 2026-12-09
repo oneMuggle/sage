@@ -24,6 +24,7 @@ from backend.data.off_peak_repository import (
 from backend.domain.capacity import CapacityGroup
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.off_peak import (
+    FAILURE_KIND_PERMANENT,
     MAX_QUEUED_PER_SESSION,
     OffPeakStatus,
     OffPeakTask,
@@ -33,6 +34,10 @@ from backend.domain.off_peak import (
 )
 from backend.domain.time_utils import utc_now
 from backend.services.capacity import get_capacity_coordinator
+from backend.services.off_peak_failure import (
+    PERMANENT,
+    classify_off_peak_failure,
+)
 from backend.services.resource_monitor import is_resource_available
 
 logger = logging.getLogger(__name__)
@@ -102,10 +107,11 @@ class OffPeakService:
     ) -> OffPeakTask:
         """创建新的闲时任务。
 
-        同会话同标题已有 QUEUED 任务时复用该行并更新执行参数（"最新胜"），
-        避免 LLM 重试/重复提交导致同一任务被排多次。``priority`` 越大越先调度。
+        O11：按内容去重键（会话 + 规范化 prompt）合并——同内容已有
+        QUEUED 任务时复用该行并更新执行参数（"最新胜"）；已有 RUNNING
+        任务时直接返回在飞任务（观察者合并），不重复排队。
 
-        ``enforce_queue_limit=True`` 时在**同一事务**内完成去重更新与
+        ``enforce_queue_limit=True`` 时在**同一事务**内完成去重合并与
         QUEUED 上限检查（O4），并发提交不会绕过上限；超限抛
         :class:`OffPeakQueueFullError`。
         """
@@ -120,32 +126,12 @@ class OffPeakService:
             max_runtime_seconds=max_runtime_seconds,
             max_tokens=max_tokens,
         )
-        if enforce_queue_limit:
-            return self.repo.create_or_touch(
-                task, max_queued=MAX_QUEUED_PER_SESSION
-            )
-
-        existing = self.repo.find_queued_by_title(session_id, title)
-        if existing is not None:
-            updated = self.repo.update_queued(
-                existing.task_id,
-                prompt,
-                idle_level_required,
-                resume_session,
-                max_retries,
-                priority=priority,
-                max_runtime_seconds=max_runtime_seconds,
-                max_tokens=max_tokens,
-            )
-            if updated:
-                refreshed = self.repo.get(existing.task_id)
-                if refreshed is not None:
-                    logger.info(
-                        "Off-peak task deduped: session=%s title=%s task=%s",
-                        session_id, title, existing.task_id,
-                    )
-                    return refreshed
-        return self.repo.create(task)
+        return self.repo.create_or_touch(
+            task,
+            max_queued=(
+                MAX_QUEUED_PER_SESSION if enforce_queue_limit else None
+            ),
+        )
 
     def get_task(self, task_id: str) -> Optional[OffPeakTask]:
         """查询单个任务。"""
@@ -534,7 +520,27 @@ class OffPeakService:
                 ledger_run_id,
             )
         except Exception as exc:
-            self._handle_retryable_failure(task, str(exc), ledger_run_id)
+            # O12：permanent（凭证/权限类）直接终态，不消耗重试预算。
+            if classify_off_peak_failure(exc) == PERMANENT:
+                self._handle_permanent_failure(task, str(exc), ledger_run_id)
+            else:
+                self._handle_retryable_failure(task, str(exc), ledger_run_id)
+
+    def _handle_permanent_failure(
+        self,
+        task: OffPeakTask,
+        message: str,
+        ledger_run_id: Optional[str],
+    ) -> None:
+        """O12：重试无意义的失败 —— 直接 FAILED，标记 failure_kind。"""
+        logger.warning(
+            "Off-peak task %s permanently failed: %s", task.task_id, message
+        )
+        self.repo.mark_failed(
+            task.task_id, message, failure_kind=FAILURE_KIND_PERMANENT
+        )
+        self._end_ledger_run(ledger_run_id, error=message)
+        self._notify(task, message)
 
     def _handle_retryable_failure(
         self,
@@ -627,6 +633,20 @@ class OffPeakService:
         应在 backend/main.py lifespan 中调用。
         """
         return self.repo.recover_interrupted()
+
+    def requeue_task(self, task_id: str) -> Optional[OffPeakTask]:
+        """复活 FAILED 任务（O12 死信重排）。
+
+        重置重试计数与失败分类后重新入队；非 FAILED 或不存在返回 None，
+        由路由层区分 404 / 409。
+        """
+        current = self.repo.get(task_id)
+        if current is None or current.status is not OffPeakStatus.FAILED:
+            return None
+        if not self.repo.requeue(task_id):
+            return None
+        logger.info("Off-peak task %s requeued from failed", task_id)
+        return self.repo.get(task_id)
 
 
 _off_peak_service: Optional[OffPeakService] = None
