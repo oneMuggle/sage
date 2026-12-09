@@ -300,6 +300,11 @@ SELF_STATUS_TOOLS = ("sage_self_status", "sage_doctor", "sage_usage")
 # validate/status/list 全部 action；落在 WRITE_LOCAL 风险面。
 LITERATURE_TOOLS = ("literature_pipeline",)
 
+# 科研流水线一等工具（2026-12-08 feat/research-pipeline-agent-bridge）：
+# 单一工具 ``research_pipeline`` 承载 status/init/confirm/skip/advance/
+# artifacts/record_artifact；与 REST 工作区共用同一 SQLite 状态。
+RESEARCH_PIPELINE_TOOLS = ("research_pipeline",)
+
 # 闲时任务入队工具（2026-12-04 feat/task-system-next-optimization G3）：
 # ``enqueue_off_peak`` 把"等闲下来再做"的任务排进 OffPeakService 队列，
 # 落在 WRITE_LOCAL 风险面。与 SCHEDULE_TOOLS 同属"持久化未来行为"族，
@@ -344,6 +349,7 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(DESIGN_TOOLS)
         | set(SELF_STATUS_TOOLS)
         | set(LITERATURE_TOOLS)
+        | set(RESEARCH_PIPELINE_TOOLS)
         | set(OFF_PEAK_TOOLS)
         | set(REPORT_TOOLS)
     )
@@ -650,6 +656,7 @@ __all__ = [
     "PLUGIN_TOOL_PREFIX",
     "PROFILE_TOOLS",
     "REPORT_TOOLS",
+    "RESEARCH_PIPELINE_TOOLS",
     "RUNTIME_EXEC_TOOLS",
     "RUNTIME_PROBE_TOOLS",
     "RUNTIME_TOOLS",

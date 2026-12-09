@@ -163,6 +163,7 @@ _EXPECTED_ONLINE = [
     "profile_record_note",
     "profile_discover_backends",
     "literature_pipeline",
+    "research_pipeline",
     "enqueue_off_peak",
 ]
 
@@ -268,6 +269,7 @@ _EXPECTED_SCHEMA_NAMES = [
     "profile_record_note",
     "profile_discover_backends",
     "literature_pipeline",
+    "research_pipeline",
     "enqueue_off_peak",
 ]
 _EXPECTED_BUNDLE_NAMES = (
@@ -309,6 +311,7 @@ _EXPECTED_BUNDLE_NAMES = (
     "profile",
     "profile_backends",
     "literature",
+    "research_pipeline",
     "off_peak",
 )
 
@@ -342,6 +345,7 @@ _FOCUS_BUNDLES = (
     "profile",
     "profile_backends",
     "literature",
+    "research_pipeline",
     "off_peak",
 )
 
@@ -449,7 +453,7 @@ def test_standard_online_matches_golden_snapshot() -> None:
     registry = _install_via_facade()
 
     assert registry.list_names() == _EXPECTED_ONLINE
-    assert len(registry.list_names()) == len(set(registry.list_names())) == 136
+    assert len(registry.list_names()) == len(set(registry.list_names())) == 137
 
 
 def test_standard_risks_and_schemas_align_with_golden_snapshot() -> None:
@@ -473,7 +477,7 @@ def test_network_gating_counts_and_differences() -> None:
     intranet = _install_via_facade(NetworkMode.INTRANET).list_names()
     offline = _install_via_facade(NetworkMode.OFFLINE).list_names()
 
-    assert (len(online), len(intranet), len(offline)) == (136, 135, 131)
+    assert (len(online), len(intranet), len(offline)) == (137, 136, 132)
     assert set(online) - set(intranet) == {"web_search"}
     assert set(intranet) - set(offline) == {
         "web_fetch",
@@ -523,7 +527,7 @@ def test_bundle_selection_for_standard_focus_headless_and_dev() -> None:
     assert tuple(b.name for b in select_bundle_objects(_harness("focus"))) == _FOCUS_BUNDLES
 
     headless = tuple(b.name for b in select_bundle_objects(_harness("headless")))
-    assert len(headless) == 38
+    assert len(headless) == 39
     assert "ask_user" not in headless
     assert [name for name in _EXPECTED_BUNDLE_NAMES if name in set(headless)] == list(headless)
 
@@ -543,7 +547,7 @@ def test_focus_install_excludes_heavy_tool_surfaces() -> None:
     registry = _install_bundles(_harness("focus"))
     names = registry.list_names()
 
-    assert len(names) == 70
+    assert len(names) == 71
     assert not any(name.startswith("office_") for name in names)
     assert not any(name.startswith("browser_") for name in names)
     assert not any(name.startswith("design_") for name in names)
@@ -556,7 +560,7 @@ def test_headless_install_excludes_ask_user_only() -> None:
     registry = _install_bundles(_harness("headless"))
     names = registry.list_names()
 
-    assert len(names) == 135
+    assert len(names) == 136
     assert "ask_user_question" not in names
     assert set(_EXPECTED_ONLINE) - set(names) == {"ask_user_question"}
     _assert_subsequence(names)
@@ -593,7 +597,7 @@ def test_register_all_tools_reads_project_harness(tmp_path: Path) -> None:
 
     registry = _install_via_facade()
 
-    assert len(registry.list_names()) == 135
+    assert len(registry.list_names()) == 136
     assert "ask_user_question" not in registry.list_names()
 
 

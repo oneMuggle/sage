@@ -77,6 +77,10 @@ class PipelineStore(Protocol):
 
     async def get(self, project_id: str) -> Optional[PipelineState]: ...
 
+    async def mutate(self, project_id: str, mutate_fn) -> Optional[PipelineState]:
+        """事务内 read-modify-write：``mutate_fn(Optional[state]) -> Optional[state]``。"""
+        ...
+
 
 class ResetBoundaryStore(Protocol):
     """reset-boundary 账本仓库协议（内存与 SQLite 实现同构）。"""
@@ -209,6 +213,14 @@ class StateStore:
         async with self._lock:
             return self._states.get(project_id)
 
+    async def mutate(self, project_id: str, mutate_fn) -> Optional[PipelineState]:
+        async with self._lock:
+            updated = mutate_fn(self._states.get(project_id))
+            if updated is not None:
+                self._states[project_id] = updated
+                return updated
+            return self._states.get(project_id)
+
 
 def create_research_pipeline_router(
     llm_provider: Optional[Callable[[], LLMCallable]] = None,
@@ -299,12 +311,18 @@ def create_research_pipeline_router(
     @router.post("/init", response_model=PipelineStateDTO)
     async def init(body: InitPipelineRequest):
         store_impl = _store()
-        existing = await store_impl.get(body.project_id)
-        if existing is not None:
-            return _to_state_response(existing)
-        start_stage = _parse_stage(body.start_stage) if body.start_stage else PipelineStage.IDEATION
-        state = init_pipeline(project_id=body.project_id, start_stage=start_stage)
-        await store_impl.save(state)
+        start_stage = (
+            _parse_stage(body.start_stage)
+            if body.start_stage
+            else PipelineStage.IDEATION
+        )
+
+        def _init_if_absent(state: Optional[PipelineState]) -> PipelineState:
+            if state is not None:
+                return state  # 已初始化：幂等，不覆盖并发写入的新状态
+            return init_pipeline(project_id=body.project_id, start_stage=start_stage)
+
+        state = await store_impl.mutate(body.project_id, _init_if_absent)
         return _to_state_response(state)
 
     @router.get("/{project_id}", response_model=PipelineStateDTO)
@@ -322,17 +340,21 @@ def create_research_pipeline_router(
         body: ConfirmCheckpointRequest,
     ):
         store_impl = _store()
-        state = await _require_state(store_impl, project_id)
-        try:
-            updated = confirm_stage_checkpoint(
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _not_initialized_error(project_id)
+            return confirm_stage_checkpoint(
                 state,
                 checkpoint_id,
                 decision=body.decision,
                 note=body.note,
             )
+
+        try:
+            updated = await store_impl.mutate(project_id, _apply)
         except CheckpointError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        await store_impl.save(updated)
         return _to_state_response(updated)
 
     @router.post(
@@ -345,26 +367,36 @@ def create_research_pipeline_router(
         body: SkipCheckpointRequest,
     ):
         store_impl = _store()
-        state = await _require_state(store_impl, project_id)
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _not_initialized_error(project_id)
+            return skip_stage_checkpoint(state, checkpoint_id, reason=body.reason)
+
         try:
-            updated = skip_stage_checkpoint(state, checkpoint_id, reason=body.reason)
+            updated = await store_impl.mutate(project_id, _apply)
         except CheckpointError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        await store_impl.save(updated)
         return _to_state_response(updated)
 
     @router.post("/{project_id}/advance", response_model=PipelineStateDTO)
     async def advance(project_id: str, body: AdvanceRequest):
         store_impl = _store()
-        state = await _require_state(store_impl, project_id)
-        current_cp = find_current_checkpoint(state)
-        decision = body.decision or (current_cp.user_decision if current_cp else None)
-        try:
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _not_initialized_error(project_id)
+            current_cp = find_current_checkpoint(state)
+            decision = body.decision or (
+                current_cp.user_decision if current_cp else None
+            )
             target_stage = _resolve_target_stage(state, body, decision)
-            updated = advance_pipeline(state, target_stage)
+            return advance_pipeline(state, target_stage)
+
+        try:
+            updated = await store_impl.mutate(project_id, _apply)
         except (InvalidPipelineTransition, CheckpointError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        await store_impl.save(updated)
         return _to_state_response(updated)
 
     @router.post(
@@ -437,10 +469,13 @@ async def _require_state(
 ) -> PipelineState:
     state = await store.get(project_id)
     if state is None:
-        raise HTTPException(
-            status_code=404, detail=f"流水线未初始化: {project_id}"
-        )
+        raise _not_initialized_error(project_id)
     return state
+
+
+def _not_initialized_error(project_id: str) -> HTTPException:
+    """未初始化流水线的统一 404（get / 事务内 read-modify-write 共用文案）。"""
+    return HTTPException(status_code=404, detail=f"流水线未初始化: {project_id}")
 
 
 def _parse_stage(raw: str) -> PipelineStage:
