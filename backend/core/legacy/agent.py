@@ -26,6 +26,7 @@ from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
+from backend.chat.overflow_recovery import request_digest
 from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.token_meter import UsageAnchor
@@ -2848,6 +2849,9 @@ class SageAgent:
                 # 类型/消息，前端据 phase 区分退避倒计时与在途等待。
                 last_retry_info: Optional[Dict[str, Any]] = None
                 while True:
+                    # P1-B: 记录本次尝试的请求摘要；急救/恢复若没有改变 payload，
+                    # 重试必然复现同一溢出错误（opencode/openclaw 的字节相同拒绝）。
+                    _attempt_digest = request_digest(messages, available_tools)
                     try:
                         if self._should_stream(self.llm_client):
                             saw_content_delta = False
@@ -3037,6 +3041,11 @@ class SageAgent:
                                     _after,
                                     i,
                                 )
+                                if request_digest(messages, available_tools) == _attempt_digest:
+                                    logger.warning(
+                                        "run_loop 急救压缩未改变请求 payload，停止重试"
+                                    )
+                                    raise
                                 continue
                             # v2 第三级：溢出恢复（激进剪枝 + shadow 最旧消息）
                             if (
@@ -3056,6 +3065,11 @@ class SageAgent:
                                     _ov_report["pressure_after"],
                                     i,
                                 )
+                                if request_digest(messages, available_tools) == _attempt_digest:
+                                    logger.warning(
+                                        "run_loop 溢出恢复未改变请求 payload，停止重试"
+                                    )
+                                    raise
                                 continue
                         raise
 

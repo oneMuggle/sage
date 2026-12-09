@@ -16,6 +16,7 @@ from backend.chat.context_pipeline import ContextPipeline
 from backend.chat.overflow_recovery import (
     aggressive_prune,
     compact_for_overflow,
+    request_digest,
     shadow_oldest,
 )
 from backend.chat.token_estimator import estimate_messages_tokens
@@ -254,3 +255,31 @@ def test_pipeline_overflow_recovery_method():
     result, report = pipeline.overflow_recovery(msgs)
     assert report["final_tokens"] < estimate_messages_tokens(msgs)
     assert len(result) < len(msgs)
+
+
+# ── P1-B: 请求 payload 摘要（字节相同重发拒绝） ─────────────────────────────
+
+
+def test_request_digest_stable_for_equivalent_payloads():
+    messages = [{"role": "user", "content": "hi"}]
+    assert request_digest(messages) == request_digest([dict(messages[0])])
+
+
+def test_request_digest_sensitive_to_messages():
+    assert request_digest([{"role": "user", "content": "hi"}]) != request_digest(
+        [{"role": "user", "content": "bye"}]
+    )
+
+
+def test_request_digest_sensitive_to_tools():
+    messages = [{"role": "user", "content": "hi"}]
+    assert request_digest(messages) != request_digest(
+        messages, tools=[{"name": "read_file"}]
+    )
+
+
+def test_request_digest_ignores_tool_dict_order():
+    messages = [{"role": "user", "content": "hi"}]
+    assert request_digest(
+        messages, tools=[{"a": 1, "b": 2}]
+    ) == request_digest(messages, tools=[{"b": 2, "a": 1}])

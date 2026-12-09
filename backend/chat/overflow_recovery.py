@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -46,6 +48,24 @@ def _is_tool_result(msg: Dict[str, Any]) -> bool:
     if role == "assistant" and msg.get("tool_calls"):
         return True
     return False
+
+
+def request_digest(
+    messages: Sequence[Any], tools: Optional[Sequence[Any]] = None
+) -> str:
+    """请求 payload 的稳定摘要（P1-B：字节相同重发拒绝）。
+
+    对消息与工具声明做规范化 JSON 序列化后取 sha256。仅用于比较两次请求
+    是否完全相同——不落库、不写日志，避免任何内容外泄。
+    """
+    payload = {"messages": list(messages), "tools": list(tools or [])}
+    blob = json.dumps(
+        payload,
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(blob.encode("utf-8", errors="replace")).hexdigest()
 
 
 def _prune_tool_result(msg: Dict[str, Any]) -> Dict[str, Any]:
