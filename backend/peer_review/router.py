@@ -5,7 +5,9 @@
 - GET  /roles 列出可用的审稿角色
 
 证据绑定：审稿意见的逐字证据始终做确定性校验；``ground_with_passport``
-（默认 true）时额外用项目最新护照的文献池校验意见中的 ``[cite:key]``。
+（默认 true）时额外用项目最新护照的文献池校验意见中的 ``[cite:key]``，
+并把护照语料的确定性证据摘录（papers 摘要 + claims）注入每位审稿人的
+提示词（共享语料、互盲输出）。
 """
 
 from __future__ import annotations
@@ -15,9 +17,11 @@ from typing import Callable, List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from backend.literature.grounding import build_review_digest
 from backend.research_pipeline.artifacts import (
     ArtifactStore,
     MemoryArtifactStore,
+    passport_corpus,
     passport_paper_keys,
 )
 
@@ -124,14 +128,22 @@ def create_peer_review_router(
         roles = _resolve_roles(body.roles)
 
         paper_keys: Optional[List[str]] = None
+        evidence_digest = ""
         if body.ground_with_passport:
-            paper_keys = await passport_paper_keys(_artifact_store(), body.project_id)
+            store = _artifact_store()
+            paper_keys = await passport_paper_keys(store, body.project_id)
+            if paper_keys is not None:
+                papers, claims = await passport_corpus(store, body.project_id)
+                evidence_digest = build_review_digest(
+                    query=body.paper_content[:2000], papers=papers, claims=claims
+                )
 
         reports = await run_panel(
             body.paper_content,
             llm_call,
             roles,
             paper_keys=paper_keys,
+            evidence_digest=evidence_digest,
         )
         report = await synthesize(
             project_id=body.project_id,
