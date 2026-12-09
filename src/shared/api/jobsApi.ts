@@ -53,9 +53,18 @@ export interface JobOutputOptions {
   maxBytes?: number;
 }
 
+/** 批次 3C-J11: /jobs 列表过滤选项。 */
+export interface JobListOptions {
+  /** 仅返回进度式卡死（stalled）的作业。 */
+  stalled?: boolean;
+}
+
 export const jobsApi = {
-  async list(owner?: string): Promise<JobSnapshot[]> {
-    const resp = await invoke<{ jobs?: JobSnapshot[] }>('jobs_list', owner ? { owner } : {});
+  async list(owner?: string, opts: JobListOptions = {}): Promise<JobSnapshot[]> {
+    const args: Record<string, unknown> = {};
+    if (owner) args.owner = owner;
+    if (opts.stalled === true) args.stalled = true;
+    const resp = await invoke<{ jobs?: JobSnapshot[] }>('jobs_list', args);
     return Array.isArray(resp?.jobs) ? resp.jobs : [];
   },
 

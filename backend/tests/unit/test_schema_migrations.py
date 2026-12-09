@@ -182,7 +182,9 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             41,
             42,
             # v43 后台子代理结果持久交付账本（agent_deliveries）
+            # v44 后台作业进程身份双因子（background_jobs.pid/proc_start_token）
             43,
+            44,
         }
         # schema_version 表已建（账本就绪）
     finally:

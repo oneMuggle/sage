@@ -427,6 +427,22 @@ describe('unifiedTaskModel / off_peak 与 job 归一（批次 2d）', () => {
     expect(running?.startedAt).toBe(Date.parse('2026-12-05T10:00:00Z'));
     // 批次 2E: 任务中心动作矩阵 —— 行点击打开作业输出抽屉
     expect(running?.openTarget).toEqual({ kind: 'job-output', jobId: 'j1' });
+    // 批次 3C-J11: 非 stalled 作业 meta 显式置空
+    expect(running?.meta).toMatchObject({
+      stalled: null,
+      stallReason: null,
+      progressAgeS: null,
+    });
+
+    // 批次 3C-J11: stalled 信号进入 meta（任务卡徽章数据源）
+    const stalledJob = normalizeJobTask(
+      job({ stalled: true, stall_reason: 'no_progress', progress_age_s: 640 }),
+    );
+    expect(stalledJob?.meta).toMatchObject({
+      stalled: 1,
+      stallReason: 'no_progress',
+      progressAgeS: 640,
+    });
 
     const failed = normalizeJobTask(job({ status: 'failed', result_summary: 'crash' }));
     expect(failed?.error).toBe('crash');
