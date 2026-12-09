@@ -68,10 +68,10 @@ async def test_compact_messages_with_prefix_sends_original_messages_as_prefix():
     assert "压缩后的摘要" in result[0]["content"]
     # 保留的 4 条消息原样
     assert len(result) == 5  # 1 摘要 + 4 保留
-    # LLM client.chat 被调用了一次
-    client.chat.assert_awaited_once()
-    # 发给 LLM 的消息包含原始消息前缀 + 指令
-    sent_messages = client.chat.call_args[0][0]
+    # LLM client.chat 至少被调用一次（P1-A 起审计可能追加纠错调用）
+    client.chat.assert_awaited()
+    # 发给 LLM 的第一条消息包含原始消息前缀 + 指令
+    sent_messages = client.chat.call_args_list[0][0][0]
     # 前 6 条是原始 to_summarize 消息
     assert len(sent_messages) == 7  # 6 to_summarize + 1 instruction
     assert sent_messages[-1]["role"] == "user"

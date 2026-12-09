@@ -39,6 +39,7 @@ from backend.chat.compaction import (
     split_for_compaction,
 )
 from backend.chat.compaction_support import MessageLike, msg_content, msg_field, msg_role
+from backend.chat.summary_audit import audit_with_repair
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,11 @@ MAX_CONCURRENT_PASSES = 2
 
 #: 预计算失败后的退避时长（秒）—— 失败多半是 provider 侧问题，立刻重试无意义。
 FAILED_PASS_BACKOFF_SECONDS = 60.0
+
+#: P1-A: 连续失败达到该值后停用预计算（直到一次成功压缩重置）。
+MAX_CONSECUTIVE_FAILURES = 2
+#: P1-A: 失败退避上限（秒）；退避按 60→120→240→… 指数增长并封顶。
+MAX_FAILED_BACKOFF_SECONDS = 300.0
 
 #: 摘要回调签名：``async (prompt) -> digest``
 LLMComplete = Callable[[str], Awaitable[str]]
@@ -186,6 +192,7 @@ class PreparedCompaction:
         self._entry: Optional[PreparedSummary] = None
         self._task: Optional[asyncio.Future] = None
         self._retry_after: float = 0.0
+        self._consecutive_failures: int = 0
 
     @property
     def has_candidate(self) -> bool:
@@ -207,6 +214,8 @@ class PreparedCompaction:
     def should_prepare(self, current_tokens: int, threshold_tokens: int) -> bool:
         """本地预判是否值得启动一次后台预计算（无 IO，调用方据此省掉装配成本）。"""
         if self._entry is not None or self.pass_running:
+            return False
+        if self._consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
             return False
         if time.monotonic() < self._retry_after:
             return False
@@ -237,6 +246,8 @@ class PreparedCompaction:
                 上一次仍在跑 / 退避中 / 槽位满 / 无可摘要内容）。
         """
         if self._entry is not None or self.pass_running:
+            return False
+        if self._consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
             return False
         if time.monotonic() < self._retry_after:
             return False
@@ -290,6 +301,15 @@ class PreparedCompaction:
             if not digest or not str(digest).strip():
                 self._mark_failed("空摘要")
                 return
+            # P1-A: 预计算摘要同样过质量审计（fail-open，不阻断）。
+            digest = await audit_with_repair(
+                str(digest),
+                to_summarize,
+                incremental=bool(prev),
+                repair_call=lambda instruction: llm_complete(
+                    prompt + "\n\n" + instruction
+                ),
+            )
             self._entry = PreparedSummary(
                 session_id=self._session_id,
                 compress_end=end,
@@ -324,9 +344,25 @@ class PreparedCompaction:
             logger.warning("prepared compaction: 后台任务异常: %s", exc)
 
     def _mark_failed(self, reason: str) -> None:
-        """失败后进入退避，避免连续重试打爆 provider。"""
-        self._retry_after = time.monotonic() + FAILED_PASS_BACKOFF_SECONDS
-        logger.debug("prepared compaction: session=%s 进入退避: %s", self._session_id, reason)
+        """失败后进入指数退避，并在连续失败超限后停用预计算。"""
+        self._consecutive_failures += 1
+        backoff = FAILED_PASS_BACKOFF_SECONDS * (
+            2 ** (self._consecutive_failures - 1)
+        )
+        self._retry_after = time.monotonic() + min(
+            backoff, MAX_FAILED_BACKOFF_SECONDS
+        )
+        logger.debug(
+            "prepared compaction: session=%s 进入退避(第 %d 次): %s",
+            self._session_id,
+            self._consecutive_failures,
+            reason,
+        )
+
+    def note_compaction_completed(self) -> None:
+        """一次压缩成功落盘后调用：清空失败预算与退避（P1-A）。"""
+        self._consecutive_failures = 0
+        self._retry_after = 0.0
 
     def take(self, messages: Sequence[MessageLike]) -> Optional[PreparedSummary]:
         """取走可复用的预计算摘要。
@@ -354,6 +390,7 @@ class PreparedCompaction:
     def discard(self, reason: str = "") -> None:
         """丢弃候选并取消正在跑的后台任务（会话边界 / 上下文重置）。"""
         self._entry = None
+        self._consecutive_failures = 0
         task = self._task
         self._task = None
         if task is not None and not task.done():
@@ -365,7 +402,9 @@ class PreparedCompaction:
 __all__ = [
     "FAILED_PASS_BACKOFF_SECONDS",
     "LLMComplete",
+    "MAX_CONSECUTIVE_FAILURES",
     "MAX_CONCURRENT_PASSES",
+    "MAX_FAILED_BACKOFF_SECONDS",
     "MessageIdentity",
     "PREPARE_BAND_RATIO",
     "PreparedCompaction",
