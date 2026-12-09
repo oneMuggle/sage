@@ -53,6 +53,10 @@ claims 转为证据单元，按与查询文本的词面相关度确定性排序�
   相关片段入选、无关长摘要不再注入、claim verdict 渲染；
 - `backend/tests/unit/test_research_pipeline/test_peer_review_evidence.py`：
   提示词注入、占位降级、`passport_corpus` 读取、路由装载语料。
+- **评测基准第 8 类 `grounding_selection`**（`benchmark_cases.json` 6 例）：相关性
+  排序 / 零相关 supported claim 保障 / 单元与字符预算 / `max_claim_units` 夹紧
+  / 同分 supported 优先——`python -m backend.research_pipeline.benchmark`
+  8 类 36 例 accuracy=1.00。
 - `lint-imports`（hexagonal-architecture KEPT）、架构守卫通过。
 
 ## 边界与未做事项
@@ -60,5 +64,4 @@ claims 转为证据单元，按与查询文本的词面相关度确定性排序�
 - **词面打分**对语义近邻不敏感：claims 保障与白名单卡片缓解；嵌入检索
   （复用 wiki 向量库 + `knowledge_retriever`，需先补 PDF→文本抽取）留作后续；
 - **完整工具循环**（多轮 LLM + `literature_pipeline`/`web_search` 等只读工具）
-  需要异步 agent run 装配与超时/成本护栏，属后续批次；
-- 评测基准第 8 类（选片规则带标签样例）未加，当前以纯函数单测覆盖。
+  需要异步 agent run 装配与超时/成本护栏，属后续批次。

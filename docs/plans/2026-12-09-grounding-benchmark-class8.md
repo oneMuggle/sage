@@ -69,11 +69,11 @@ def select_grounding_units(
 
 ## 实施步骤
 
-- [ ] 步骤 1：`select_grounding_units` 抽取 + 单测（行为保持：现有 21 项 grounding/prompts/review 测试全绿）
-- [ ] 步骤 2：benchmark 评估器/校验分支/`GATE_KINDS` + 探针测试
-- [ ] 步骤 3：`benchmark_cases.json` 追加 6 例；`run_benchmark()` 全过、`gates()` 含 8 类
-- [ ] 步骤 4：文档（§205 追加小节、计划收尾）
-- [ ] 步骤 5：ruff / architecture / 定向测试 / PR / win7 同步
+- [x] 步骤 1：`select_grounding_units` 抽取 + 单测（行为保持：现有 21 项 grounding/prompts/review 测试全绿）
+- [x] 步骤 2：benchmark 评估器/校验分支/`GATE_KINDS` + 探针测试
+- [x] 步骤 3：`benchmark_cases.json` 追加 6 例；`run_benchmark()` 全过、`gates()` 含 8 类
+- [x] 步骤 4：文档（§205 追加小节、计划收尾）
+- [x] 步骤 5：ruff / architecture / 定向测试 / PR / win7 同步
 
 ## 风险
 
