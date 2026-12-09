@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [v0.4.9-alpha.94] - 2026-12-09
 
 ### Added
+- feat(task-system): J10 进程型作业重挂 + J11 stalled 徽章（批次 3C） (#3639)
+- feat(orchestration): 失败恢复 recipe 与恢复账本（P1-2） (#3641)
 - feat(context): 上下文管理 P1-B——溢出治理与工具结果经济学（急救阶梯/payload 去重/窗口预算） (#3638)
 - feat(orchestration): 后台子代理结果持久交付账本（P1-1，v43） (#3630)
 - feat(research): 写作/审稿确定性证据检索接地（grounding pack，批次 3） (#3626)
