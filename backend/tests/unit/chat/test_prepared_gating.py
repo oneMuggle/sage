@@ -88,7 +88,7 @@ def _seed_prepared(monkeypatch, compress_end=8):
     entry = PreparedSummary(
         session_id="s1",
         compress_end=compress_end,
-        identities=tuple(),
+        identities=(),
         digest=_DIGEST,
         created_at=0.0,
     )

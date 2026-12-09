@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -31,6 +30,11 @@ from backend.chat.compaction import (
     mechanical_compact,
     resolve_prefix_compact_max_input_tokens,
     should_compact,
+)
+from backend.chat.compaction_admission import (
+    PREPARED_TAIL_MAX_RATIO as _PREPARED_TAIL_MAX_RATIO,
+    admit_compaction_result as _admit_compaction_result,
+    prepared_cache_warm as _prepared_cache_warm,
 )
 from backend.chat.compaction_events import (
     CompactionEvent,
@@ -83,13 +87,6 @@ _PREPARED_COMPACTIONS: Dict[str, PreparedCompaction] = {}
 #: 预计算状态表上限。与守卫表同口径，超出后淘汰最早的会话。
 _MAX_TRACKED_PREPARED_COMPACTIONS = 64
 
-#: P1-A: 预计算启动的缓存温热窗口（秒，近似 provider 前缀缓存）；env 可覆盖，
-#: 0 = 关闭门控。
-_DEFAULT_PREPARED_CACHE_TTL_SECONDS = 300.0
-_ENV_PREPARED_CACHE_TTL_SECONDS = "SAGE_PREPARED_CACHE_TTL_SECONDS"
-#: P1-A: 预计算换入时，保留尾部最多占准入预算的比例（仿 opencode）。
-_PREPARED_TAIL_MAX_RATIO = 0.4
-
 
 def _get_prepared_compaction(session_id: str) -> PreparedCompaction:
     """取（必要时创建）会话级预计算压缩状态。"""
@@ -115,42 +112,6 @@ def _get_compaction_guard(session_id: str) -> CompactionGuard:
         guard = CompactionGuard()
         _AUTO_COMPACT_GUARDS[session_id] = guard
     return guard
-
-
-def _latest_message_time_ms(messages: List[Any]) -> Optional[float]:
-    """会话最近一条消息的时间戳（毫秒）；无时间戳返回 None。"""
-    latest: Optional[float] = None
-    for message in messages:
-        created = (
-            message.get("created_at")
-            if isinstance(message, dict)
-            else getattr(message, "created_at", None)
-        )
-        if isinstance(created, (int, float)):
-            value = float(created)
-            latest = value if latest is None else max(latest, value)
-    return latest
-
-
-def _prepared_cache_warm(
-    messages: List[Any], now_ms: Optional[float] = None
-) -> bool:
-    """P1-A: 最近活动是否仍在缓存温热窗口内（近似 provider 前缀缓存）。
-
-    以会话最近消息时间为最近活动；无时间戳时保守放行；TTL≤0 关闭门控。
-    """
-    raw = os.environ.get(_ENV_PREPARED_CACHE_TTL_SECONDS, "").strip()
-    try:
-        ttl_seconds = float(raw) if raw else _DEFAULT_PREPARED_CACHE_TTL_SECONDS
-    except ValueError:
-        ttl_seconds = _DEFAULT_PREPARED_CACHE_TTL_SECONDS
-    if ttl_seconds <= 0:
-        return True
-    latest = _latest_message_time_ms(messages)
-    if latest is None:
-        return True
-    current = time.time() * 1000.0 if now_ms is None else float(now_ms)
-    return (current - latest) <= ttl_seconds * 1000.0
 
 
 def _build_compaction_llm_callable(
@@ -396,35 +357,6 @@ def _try_splice_prepared(
         )
         return None
     return new_messages, entry.compress_end
-
-
-def _admit_compaction_result(
-    candidate: List[Any],
-    before_tokens: int,
-    admission_limit: Optional[int],
-) -> bool:
-    """P1-A: 压缩产物 final admission —— 必须回到阈值以内且确实变小。
-
-    ``admission_limit`` 为空/≤0 时保持旧行为（不校验）；估算异常按通过
-    处理（fail-open，估算失败不应阻断压缩）。
-    """
-    if not admission_limit or admission_limit <= 0:
-        return True
-    try:
-        after = estimate_messages_tokens(candidate)
-    except Exception:  # noqa: BLE001 — 估算失败不阻断
-        return True
-    if after > admission_limit:
-        logger.warning(
-            "[P1-A] 压缩结果未达准入：after=%s > limit=%s", after, admission_limit
-        )
-        return False
-    if before_tokens > 0 and after >= before_tokens:
-        logger.warning(
-            "[P1-A] 压缩结果未变小：after=%s >= before=%s", after, before_tokens
-        )
-        return False
-    return True
 
 
 async def _compact_session_messages(
