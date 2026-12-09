@@ -40,7 +40,7 @@ def test_inject_system_note_queued_when_window_open():
     agent = SageAgent()
     agent.begin_accept_steer()
     assert agent.inject_system_note("【后台子代理完成】调研结论") is True
-    assert list(agent._pending_system_notes) == ["【后台子代理完成】调研结论"]
+    assert list(agent._pending_system_notes) == [("【后台子代理完成】调研结论", None)]
 
 
 def test_system_notes_survive_steer_window_cycle():
@@ -54,10 +54,38 @@ def test_system_notes_survive_steer_window_cycle():
     assert agent.inject_system_note("【后台子代理完成】调研结论") is True
 
     agent.end_accept_steer()
-    assert list(agent._pending_system_notes) == ["【后台子代理完成】调研结论"]
+    assert list(agent._pending_system_notes) == [("【后台子代理完成】调研结论", None)]
 
     agent.begin_accept_steer()
-    assert list(agent._pending_system_notes) == ["【后台子代理完成】调研结论"]
+    assert list(agent._pending_system_notes) == [("【后台子代理完成】调研结论", None)]
+
+
+def test_drain_invokes_delivery_ack_for_tagged_notes():
+    """P1-1：带 delivery_id 的笔记在 drain（真正进入上下文）时回执。"""
+    agent = SageAgent()
+    agent.begin_accept_steer()
+    acked: list[str] = []
+    agent.set_delivery_ack(acked.extend)
+
+    assert agent.inject_system_note("note-a", delivery_id="d1") is True
+    assert agent.inject_system_note("note-b") is True
+
+    assert agent._drain_pending_system_notes() == ["note-a", "note-b"]
+    assert acked == ["d1"]
+
+
+def test_delivery_ack_failure_does_not_break_drain():
+    agent = SageAgent()
+    agent.begin_accept_steer()
+
+    def _boom(_ids):
+        raise RuntimeError("ledger down")
+
+    agent.set_delivery_ack(_boom)
+    agent.inject_system_note("note", delivery_id="d1")
+
+    # 回执失败 → 笔记仍照常进入上下文（保持 pending，下一轮重投）。
+    assert agent._drain_pending_system_notes() == ["note"]
 
 
 def test_user_messages_still_cleared_on_steer_window_cycle():

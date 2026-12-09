@@ -193,6 +193,90 @@ def _build_orchestration_dispatcher(
             f"请刷新后重试。原始信息: {exc}"
         ) from exc
 
+def _format_delivery_note(item) -> str:
+    """P1-1：把账本记录格式化为补达系统提示。"""
+    if item.kind == "completed":
+        return f"【后台子代理完成·补达】任务：{item.description}\n结果：{item.content}"
+    if item.kind == "cancelled":
+        return f"【后台子代理已取消·补达】任务：{item.description}"
+    return f"【后台子代理失败·补达】任务：{item.description}\n错误：{item.content}"
+
+
+def _mark_deliveries_delivered(delivery_ids: List[str]) -> None:
+    """P1-1 交付回执：笔记真正进入上下文后批量标记 delivered（fail-open）。"""
+    if not delivery_ids:
+        return
+    try:
+        from backend.data.agent_delivery_repo import AgentDeliveryRepository
+
+        repo = AgentDeliveryRepository()
+        for delivery_id in delivery_ids:
+            try:
+                repo.mark_delivered(delivery_id)
+            except Exception:  # noqa: BLE001 — 单条失败 → 保持 pending 重投
+                logger.debug("补达回执失败 id=%s", delivery_id, exc_info=True)
+    except Exception:  # noqa: BLE001
+        logger.debug("补达回执仓储不可用", exc_info=True)
+
+
+def _inject_accepts_delivery_id(inject: Any) -> bool:
+    """探测 ``inject_system_note`` 是否接受 ``delivery_id`` kwarg。"""
+    import inspect
+
+    try:
+        signature = inspect.signature(inject)
+    except (TypeError, ValueError):  # noqa: BLE001
+        return False
+    return "delivery_id" in signature.parameters
+
+
+def deliver_pending_agent_notes(agent: Any, session_id: Optional[str]) -> int:
+    """P1-1（2026-12-09）：补达该会话未投递的后台子代理结果。
+
+    必须在 ``agent.begin_accept_steer()`` 之后调用（注入窗口已打开）。
+    笔记携带 delivery_id 进入主 agent 队列，**drain 回执时**才标记
+    delivered（崩溃在 drain 前 → 保持 pending，下一轮 at-least-once 重投）。
+    返回本轮注入条数。整体 fail-open，绝不影响聊天主链路。
+    """
+    if agent is None or not session_id:
+        return 0
+    inject = getattr(agent, "inject_system_note", None)
+    if not callable(inject):
+        return 0
+    # 本轮的交付回执（即使当前无 pending，本轮运行期内新完成的后台
+    # 结果也会带 delivery_id 进入队列，同样在 drain 时标记）。
+    setter = getattr(agent, "set_delivery_ack", None)
+    if callable(setter):
+        try:
+            setter(_mark_deliveries_delivered)
+        except Exception:  # noqa: BLE001
+            logger.debug("交付回执注册失败", exc_info=True)
+    accepts_id = _inject_accepts_delivery_id(inject)
+    injected = 0
+    try:
+        from backend.data.agent_delivery_repo import (
+            DEFAULT_PENDING_LIMIT,
+            AgentDeliveryRepository,
+        )
+
+        repo = AgentDeliveryRepository()
+        for item in repo.list_pending(session_id, limit=DEFAULT_PENDING_LIMIT):
+            note = _format_delivery_note(item)
+            try:
+                accepted = bool(
+                    inject(note, delivery_id=item.delivery_id)
+                    if accepts_id
+                    else inject(note)
+                )
+            except Exception:  # noqa: BLE001 — 单条失败不阻塞其余
+                accepted = False
+            if accepted:
+                injected += 1
+    except Exception:  # noqa: BLE001 — 账本故障不阻塞聊天
+        logger.debug("补达后台子代理结果失败 session=%s", session_id, exc_info=True)
+    return injected
+
+
 #: G6: 图片附件上限（张数 / 单张解码后字节数）
 _CHAT_IMAGE_MAX_COUNT = 4
 _CHAT_IMAGE_MAX_BYTES = 5 * 1024 * 1024

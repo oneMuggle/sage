@@ -617,9 +617,12 @@ class SageAgent:
         # 窗口内注入缓存进队列而不是拒绝（原 _run_loop_active 判据会在此
         # 窗口返回 409，导致前端静默降级为排队）。
         self._pending_user_messages: deque = deque()
-        # M2: 后台子代理完成通知 —— 与 steering 同一边界机制，但不落库、
-        # 不推 STEER_CONSUMED（不是用户插话）。
+        # M2: 后台子代理完成通知 —— 与 steering 同一边界机制，不推
+        # STEER_CONSUMED（不是用户插话）。P1-1（2026-12-09）：元素为
+        # (text, delivery_id|None) —— drain 时把 delivery_id 交给 ack 回调，
+        # 由交付账本标记 delivered（真正进入上下文才算送达）。
         self._pending_system_notes: deque = deque()
+        self._delivery_ack: Optional[Callable[[List[str]], None]] = None
         self._accepts_steer = False
         self._run_loop_active = False
         # L7: 每-run 工具调用数守卫的配置来源（register_all_tools 透传同一
@@ -4575,17 +4578,29 @@ class SageAgent:
         self._accepts_steer = False
         self._pending_user_messages.clear()
 
-    def inject_system_note(self, content: str) -> bool:
+    def set_delivery_ack(
+        self, hook: Optional[Callable[[List[str]], None]]
+    ) -> None:
+        """P1-1：注册后台结果交付回执 —— drain 时批量标记 delivered。"""
+        self._delivery_ack = hook
+
+    def inject_system_note(
+        self, content: str, delivery_id: Optional[str] = None
+    ) -> bool:
         """M2: 向运行中的主 agent 注入系统通知（后台子代理完成/失败）。
 
         与用户 steering 同一边界（下一迭代顶部进入 LLM 上下文），但：
         - 不落库为聊天消息（不是用户输入，避免历史里出现伪 user 气泡）；
         - 不发 STEER_CONSUMED（前端暂存区不应把它当作可撤回插话）。
+
+        P1-1：``delivery_id`` 随笔记排队，``_drain_pending_system_notes``
+        真正消费时回调 ack，交付账本据此标记 delivered（崩溃在 drain 前
+        → 保持 pending，下一轮补达，at-least-once）。
         """
         text = (content or "").strip()
         if not text or not self._accepts_steer:
             return False
-        self._pending_system_notes.append(text)
+        self._pending_system_notes.append((text, delivery_id))
         logger.info("system note: 已接收后台通知（%d 字符），下一迭代边界生效", len(text))
         return True
 
@@ -4646,15 +4661,36 @@ class SageAgent:
                 logger.warning("steering 落库失败（注入仍生效）: %s", exc)
 
     def _drain_pending_system_notes(self) -> List[str]:
-        """M2: 排空后台子代理通知（run_loop 迭代顶部调用）。"""
+        """M2: 排空后台子代理通知（run_loop 迭代顶部调用）。
+
+        P1-1：笔记真正进入本轮上下文时才调用交付回执 —— 崩溃在 drain 前
+        的 pending 记录由下一次轮次补达（at-least-once；回执失败同样重投）。
+        """
         drained: List[str] = []
+        delivery_ids: List[str] = []
         try:
             while self._pending_system_notes:
                 item = self._pending_system_notes.popleft()
-                if isinstance(item, str) and item.strip():
-                    drained.append(item)
+                text: Optional[str] = None
+                delivery_id: Optional[str] = None
+                if isinstance(item, tuple) and len(item) == 2:
+                    text, delivery_id = item
+                elif isinstance(item, str):
+                    # 防御性兼容旧队列形态（正常流程不会出现纯字符串）
+                    text = item
+                if isinstance(text, str) and text.strip():
+                    drained.append(text)
+                    if delivery_id:
+                        delivery_ids.append(str(delivery_id))
         except Exception:  # noqa: BLE001 — 通知是增强，绝不杀死 run
             logger.warning("system notes: 排空失败", exc_info=True)
+        if delivery_ids and self._delivery_ack is not None:
+            try:
+                self._delivery_ack(delivery_ids)
+            except Exception:  # noqa: BLE001 — 回执失败 → 保持 pending 重投
+                logger.debug(
+                    "delivery ack 失败 ids=%s", delivery_ids, exc_info=True
+                )
         return drained
 
     def _drain_pending_user_messages(self) -> List[Dict[str, Any]]:
