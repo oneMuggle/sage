@@ -73,7 +73,9 @@ async def _drive_stream(client, session_id: str, message: str, extra: Optional[d
 @pytest.mark.asyncio()
 async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
     """超阈值会话发消息 → 历史被压缩 + 续接标记 + 本轮 user/assistant 都在。"""
-    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "100")
+    # P1-A: final admission 的准入线=阈值，须与种子规模匹配（before≈438 tok，
+    # 字符串产物≈433、floor≈387；阈值 435 时压缩触发且各级产物可准入）。
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "435")
 
     create = await client.post(SESSIONS_PATH, json={"title": "自动压缩"})
     session_id = create.json()["id"]
@@ -126,7 +128,7 @@ async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
 @pytest.mark.asyncio()
 async def test_auto_compaction_failure_never_blocks_chat(client, monkeypatch):
     """摘要 LLM 爆炸 → 聊天照常完成；自动压缩降级为确定性底座并落盘。"""
-    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "100")
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "435")
 
     create = await client.post(SESSIONS_PATH, json={"title": "压缩失败不阻塞"})
     session_id = create.json()["id"]
@@ -168,7 +170,7 @@ async def test_auto_compaction_prefers_request_llm_config(client, monkeypatch):
     覆盖 _maybe_auto_compact_session 的 request-llm_config 分支：
     app_settings 回退路径不应被触达（触达即 fail）。
     """
-    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "100")
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "435")
 
     create = await client.post(SESSIONS_PATH, json={"title": "请求配置优先"})
     session_id = create.json()["id"]
