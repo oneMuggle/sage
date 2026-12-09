@@ -38,6 +38,8 @@ _COLUMNS = (
     "cause",
     "notified",
     "updated_at",
+    "pid",
+    "proc_start_token",
 )
 
 

@@ -35,6 +35,12 @@ export const enTaskCenter = {
   'taskCenter.jobDrawer.lossy': 'Early output was truncated',
   'taskCenter.jobDrawer.terminate': 'Terminate job',
   'taskCenter.jobDrawer.terminating': 'Terminating…',
+  // Batch 3C-J11: stalled badge on task cards (hover shows the specific reason)
+  'taskCenter.job.stalled': 'Stalled',
+  'taskCenter.job.stallReason.no_progress':
+    'No new output for over 10 minutes — check or terminate the job',
+  'taskCenter.job.stallReason.transport_dead':
+    'Its output channel (mcp-stdio) has closed; the job is unlikely to make progress',
   'taskCenter.offPeakDrawer.title': 'Idle task details',
   'taskCenter.offPeakDrawer.close': 'Close',
   'taskCenter.offPeakDrawer.status': 'Status',
