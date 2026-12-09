@@ -34,6 +34,7 @@ from backend.chat.tool_result_cap import (
     DEFAULT_TOOL_RESULT_CAP_CHARS,
     ENV_TOOL_RESULT_CAP_CHARS,
     cap_tool_result_for_context,
+    resolve_tool_result_run_budget_chars,
 )
 from backend.core.errors import LLMError, LLMErrorType
 from backend.core.exceptions import AgentError, ToolCallError
@@ -2576,7 +2577,10 @@ class SageAgent:
                 ENV_TOOL_RESULT_CAP_CHARS, str(DEFAULT_TOOL_RESULT_CAP_CHARS)
             )
         )
-        remaining_budget = int(os.getenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "512000"))
+        # P1-B: run 级预算按窗口派生（env 显式覆盖优先；窗口未知回退 512k）。
+        remaining_budget = resolve_tool_result_run_budget_chars(
+            getattr(self.llm_config, "context_window", None)
+        )
 
         spill_store = SpillStore()
 
