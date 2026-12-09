@@ -136,6 +136,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         # v39 目标质量门禁与等待屏障（autonomous_goals.quality_gates/wait_on）
         # v40 通知 outbox 覆盖历史（notification_outbox_history）
         # v41 定时任务 per-task 时区（scheduled_tasks.timezone）
+        # v42 闲时任务内容去重键 + 失败分类（off_peak_tasks.dedupe_key/failure_kind）
         assert versions == {
             1,
             2,
@@ -178,6 +179,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             39,
             40,
             41,
+            42,
         }
         # schema_version 表已建（账本就绪）
     finally:
@@ -733,5 +735,65 @@ def test_v31_tolerates_missing_orch_lanes_table() -> None:
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
         assert "orch_lanes" not in tables
+    finally:
+        conn.close()
+
+
+def test_v42_adds_dedupe_key_and_failure_kind_idempotently() -> None:
+    """v42：补 dedupe_key/failure_kind 列并回填存量行；重复执行幂等。"""
+    import sqlite3
+
+    from backend.data.migrations.v42_off_peak_dedupe_failure_kind import (
+        _v42_off_peak_dedupe_failure_kind,
+    )
+    from backend.domain.off_peak import compute_dedupe_key
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute(
+            """
+            CREATE TABLE off_peak_tasks (
+                task_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued'
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO off_peak_tasks (task_id, session_id, prompt) "
+            "VALUES ('t1', 'sess-1', '整理  笔记')"
+        )
+        conn.commit()
+
+        _v42_off_peak_dedupe_failure_kind(conn)
+
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(off_peak_tasks)")
+        }
+        assert {"dedupe_key", "failure_kind"} <= cols
+        row = conn.execute(
+            "SELECT dedupe_key, failure_kind FROM off_peak_tasks "
+            "WHERE task_id = 't1'"
+        ).fetchone()
+        assert row["dedupe_key"] == compute_dedupe_key("sess-1", "整理  笔记")
+        assert row["failure_kind"] is None
+        indexes = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_off_peak_dedupe_status" in indexes
+
+        # 幂等重跑：不报错、不重复建列/索引。
+        _v42_off_peak_dedupe_failure_kind(conn)
+        cols_after = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(off_peak_tasks)")
+        }
+        assert cols_after == cols
     finally:
         conn.close()

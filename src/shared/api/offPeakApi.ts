@@ -26,6 +26,8 @@ export interface OffPeakTask {
   queue_position?: number | null;
   /** O9：最早可运行时间（退避中）。 */
   next_eligible_at?: string | null;
+  /** O12：失败分类（permanent = 重试无意义；dead_letter = 重试耗尽）。 */
+  failure_kind?: 'permanent' | 'dead_letter' | null;
 }
 
 export const offPeakApi = {

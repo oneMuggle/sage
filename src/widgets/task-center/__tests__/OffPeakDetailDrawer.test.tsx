@@ -102,4 +102,40 @@ describe('OffPeakDetailDrawer', () => {
     fireEvent.click(screen.getByTestId('off-peak-detail-close'));
     expect(useTaskCenterStore.getState().offPeakDetail).toBeNull();
   });
+
+  it('失败分类徽标：dead_letter 展示死信提示', () => {
+    useUnifiedTaskStore.setState({
+      offPeakTasks: [
+        {
+          ...task,
+          status: 'failed' as const,
+          error: 'boom',
+          failure_kind: 'dead_letter' as const,
+        },
+      ],
+    });
+    renderDrawer();
+    expect(screen.getByText('失败分类')).toBeTruthy();
+    expect(screen.getByTestId('off-peak-failure-kind').textContent).toContain('死信');
+  });
+
+  it('失败分类徽标：permanent 展示配置/凭证提示', () => {
+    useUnifiedTaskStore.setState({
+      offPeakTasks: [
+        {
+          ...task,
+          status: 'failed' as const,
+          error: 'invalid api key',
+          failure_kind: 'permanent' as const,
+        },
+      ],
+    });
+    renderDrawer();
+    expect(screen.getByTestId('off-peak-failure-kind').textContent).toContain('永久失败');
+  });
+
+  it('无 failure_kind 时不渲染失败分类', () => {
+    renderDrawer();
+    expect(screen.queryByTestId('off-peak-failure-kind')).toBeNull();
+  });
 });

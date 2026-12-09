@@ -151,6 +151,16 @@ export function OffPeakDetailDrawer({ taskId }: OffPeakDetailDrawerProps) {
                   </p>
                 </div>
               )}
+              {task.failure_kind && (
+                <div>
+                  <h4 className="mb-1 text-xs font-medium text-text-secondary">
+                    {t('taskCenter.offPeakDrawer.failureKind')}
+                  </h4>
+                  <p className="text-xs text-warning" data-testid="off-peak-failure-kind">
+                    {t(`taskCenter.offPeakDrawer.failureKind.${task.failure_kind}`)}
+                  </p>
+                </div>
+              )}
             </>
           )}
           {error && (
