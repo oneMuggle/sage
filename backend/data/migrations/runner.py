@@ -75,6 +75,9 @@ from backend.data.migrations.v39_goal_wait_quality_gates import (
 from backend.data.migrations.v40_notification_outbox_history import (
     _v40_notification_outbox_history,
 )
+from backend.data.migrations.v41_scheduled_task_timezone import (
+    _v41_scheduled_task_timezone,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -676,6 +679,9 @@ register_migration(
 )
 register_migration(
     40, "notification_outbox_history", _v40_notification_outbox_history
+)
+register_migration(
+    41, "scheduled_task_timezone", _v41_scheduled_task_timezone
 )
 
 

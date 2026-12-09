@@ -663,6 +663,8 @@ export interface ScheduledTask {
   last_result_message_id?: string | null;
   /** 最近一次 execute 模式执行耗时（毫秒）。 */
   last_duration_ms?: number | null;
+  /** per-task 时区（v41，IANA 名 / 'local' / 'UTC'；null = 服务本地时区）。 */
+  timezone?: string | null;
 }
 
 export interface CreateTaskInput {
@@ -675,6 +677,8 @@ export interface CreateTaskInput {
   max_runs?: number | null;
   /** 执行模式，默认 `execute`（由后端 CreateTaskIn 决定）。 */
   mode?: ScheduledTaskMode;
+  /** per-task 时区（v41，null = 服务本地时区）。 */
+  timezone?: string | null;
 }
 
 export interface UpdateTaskInput {
@@ -686,6 +690,7 @@ export interface UpdateTaskInput {
   content?: string;
   max_runs?: number | null;
   mode?: ScheduledTaskMode;
+  timezone?: string | null;
 }
 
 // Multi-agent orchestration types (Phase 4)

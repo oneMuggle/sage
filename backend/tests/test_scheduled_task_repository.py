@@ -36,6 +36,8 @@ def task(**overrides):
         # v36 per-task misfire overrides
         "misfire_grace_ms": None,
         "misfire_on_miss": None,
+        # v41 per-task timezone
+        "timezone": None,
     }
     row.update(overrides)
     return row
