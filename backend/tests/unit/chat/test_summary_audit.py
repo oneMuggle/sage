@@ -17,13 +17,13 @@ ANCHORS = "#3501 backend/chat/spill.py abc1234def https://example.com/a"
 
 def _msgs():
     return [
-        {"role": "user", "content": "修复 {} 里的问题".format(ANCHORS)},
+        {"role": "user", "content": f"修复 {ANCHORS} 里的问题"},
         {"role": "assistant", "content": "已查看"},
     ]
 
 
 def _digest(sections=FULL_SECTIONS, anchors=ANCHORS, extra=""):
-    body = "\n".join("## {}\n内容".format(section) for section in sections)
+    body = "\n".join(f"## {section}\n内容" for section in sections)
     return body + "\n" + anchors + extra
 
 
