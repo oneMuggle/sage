@@ -53,9 +53,12 @@
 - **排序**：`(-score, kind 优先级, paper_key, verdict, text)`，kind 优先级
   `claim=0 < abstract=1`，保证同分稳定；
 - **claims 保障**：claims 与 abstracts 分开排名。claims 取 top `max_claim_units`
-  条（零相关时按 verdict=supported 优先、原文顺序兜底），再与 abstract 单元
+  条（零相关时按 verdict=supported 优先、其后按 key/文本稳定序兜底；且
+  `max_claim_units` 会被夹紧到不超过 `max_units`），再与 abstract 单元
   按总预算 `max_units` / `max_chars` 合并——已核验 claim 不因词面不重合被全部丢弃；
-- **预算**：单元文本按 `snippet_chars` 截断；超预算单元跳过，不回退挤占。
+- **预算**：单元文本按 `snippet_chars` 截断（换行/连续空白折叠为单空格）；超预算
+  单元跳过，不回退挤占；输出以 `<<EVIDENCE>>…<<END_EVIDENCE>>` 包裹，调用方
+  须声明该块为外部参考资料而非指令；
 
 ### 分节写作提示词
 
@@ -71,8 +74,8 @@
 - `run_panel(..., evidence_digest="")` 原样透传，保持并发互盲；
 - 路由在 `ground_with_passport=True` 时用 `passport_corpus` 装载 papers+claims，
   以 `paper_content` 前 2000 字为查询构建摘录；
-- `passport_corpus` 复用 `passport_paper_keys` 的路径解析（zip 去后缀、`.sage`
-  边界校验），claims.jsonl 缺失时返回空列表（fail-open，与现有接地一致）。
+- `passport_corpus` 复用 `passport_paper_keys` 的目录解析（zip 去后缀；路径来自
+  内部产物表），claims.jsonl 缺失时返回空列表（fail-open，与现有接地一致）。
 
 ## 实施步骤
 

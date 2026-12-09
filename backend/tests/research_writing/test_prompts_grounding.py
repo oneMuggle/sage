@@ -46,7 +46,7 @@ def test_relevant_snippet_replaces_full_abstract_dump():
     user = build_section_writing_messages(
         _brief(), _plan(["p1"]), papers=papers
     )[1]["content"]
-    assert "证据片段（按本章节相关性检索）" in user
+    assert "证据片段（按本章节相关性检索" in user
     assert long_abstract not in user
     assert "检索增强" in user
 
@@ -72,3 +72,28 @@ def test_claims_rendered_with_verdict():
     )[1]["content"]
     assert "[claim:supported]" in user
     assert "RAG 降低幻觉率" in user
+
+
+def test_claims_outside_whitelist_are_excluded():
+    """引用键不在本节白名单的 claim 不得注入（防引导模型产出非法引用）。"""
+    papers = [_paper("p1", "RAG", "检索增强生成。")]
+    claims = [
+        {"text": "白名单内主张。", "verdict": "supported", "citation_keys": ["p1"]},
+        {"text": "白名单外主张。", "verdict": "supported", "citation_keys": ["p2"]},
+        {"text": "无引用键主张。", "verdict": "unverified", "citation_keys": []},
+    ]
+    user = build_section_writing_messages(
+        _brief(), _plan(["p1"]), papers=papers, claims=claims
+    )[1]["content"]
+    assert "白名单内主张" in user
+    assert "无引用键主张" in user
+    assert "白名单外主张" not in user
+    assert "引用键：p2" not in user
+
+
+def test_duplicate_source_keys_deduped():
+    papers = [_paper("p1", "RAG", "检索增强生成的事实。")]
+    user = build_section_writing_messages(
+        _brief(), _plan(["p1", "p1"]), papers=papers
+    )[1]["content"]
+    assert user.count("- [p1] RAG") == 1

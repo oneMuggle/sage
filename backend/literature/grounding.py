@@ -77,7 +77,7 @@ def _score(text: str, terms: Set[str]) -> float:
 
 
 def _truncate(text: str, limit: int) -> str:
-    text = text.strip()
+    text = re.sub(r"\s+", " ", text).strip()  # 折叠换行/连续空白，防注入排版逃逸
     if len(text) <= limit:
         return text
     return text[:limit] + "…"
@@ -166,7 +166,7 @@ def select_units(
     max_units: int = 8,
     max_chars: int = 1200,
 ) -> List[EvidenceUnit]:
-    """按查询相关度排序后做预算内选片；全零分时按原文顺序兜底。"""
+    """按查询相关度排序后做预算内选片；全零分时按排序后的稳定序兜底。"""
     ranked = _rank(units, query_terms(query))
     positive = [unit for unit in ranked if unit.score > 0]
     fallback = [unit for unit in ranked if unit.score <= 0]
@@ -202,8 +202,13 @@ def build_grounding_block(
     snippet_chars: int = 200,
     max_claim_units: int = 3,
 ) -> str:
-    """构建提示词用接地块：claims 保障性入选 + abstracts 相关性补足。"""
+    """构建提示词用接地块：claims 保障性入选 + abstracts 相关性补足。
+
+    输出以 ``<<EVIDENCE>>…<<END_EVIDENCE>>`` 包裹——调用方应说明该块是
+    外部参考文献而非指令（防提示词注入）。空结果返回空字符串。
+    """
     terms = query_terms(query)
+    claim_budget = min(max(max_claim_units, 0), max(max_units, 0))
     claims_ranked = sorted(
         _rank(build_units((), claims, snippet_chars=snippet_chars), terms),
         key=lambda unit: (
@@ -213,8 +218,8 @@ def build_grounding_block(
         ),
     )
     selected_claims = _fit_within_budget(
-        claims_ranked[: max(max_claim_units, 0)],
-        max_units=max_claim_units,
+        claims_ranked[:claim_budget],
+        max_units=claim_budget,
         max_chars=max_chars,
     )
     used_chars = sum(len(unit.text) for unit in selected_claims)
@@ -229,7 +234,10 @@ def build_grounding_block(
         used_units=used_units,
         used_chars=used_chars,
     )
-    return render_units(selected_claims + selected_papers)
+    rendered = render_units(selected_claims + selected_papers)
+    if not rendered:
+        return ""
+    return f"<<EVIDENCE>>\n{rendered}\n<<END_EVIDENCE>>"
 
 
 def build_review_digest(

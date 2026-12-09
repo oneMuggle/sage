@@ -79,5 +79,33 @@ def test_render_units_formats_claim_and_abstract() -> None:
     assert "[p9] 乙" in rendered
 
 
+def test_block_is_delimited_and_whitespace_collapsed() -> None:
+    papers = [_paper("p1", "检索增强。\n\n第二行\t细节。")]
+    block = build_grounding_block("检索增强", papers, ())
+    assert block.startswith("<<EVIDENCE>>")
+    assert block.endswith("<<END_EVIDENCE>>")
+    assert "\n\n第二行" not in block  # 换行被折叠为单空格
+
+
+def test_char_budget_actually_truncates_selection() -> None:
+    unit = "检索增强生成的证据句子。"  # 13 字，snippet 内不截断
+    papers = [_paper(f"p{i}", unit) for i in range(5)]
+    block = build_grounding_block("检索增强", papers, (), max_units=5, max_chars=30)
+    # 30 字符预算最多容纳 2 条（13*2=26；第 3 条会超）
+    assert block.count("- [p") == 2
+
+
+def test_claim_units_clamped_to_total_budget() -> None:
+    claims = [
+        {"text": f"主张{i}。", "verdict": "supported", "citation_keys": ["p1"]}
+        for i in range(4)
+    ]
+    papers = [_paper("p1", "检索增强生成。")]
+    block = build_grounding_block(
+        "检索增强", papers, claims, max_units=2, max_claim_units=4
+    )
+    assert block.count("- [claim:") <= 2
+
+
 def test_empty_inputs_return_empty_block() -> None:
     assert build_grounding_block("查询", (), ()) == ""
