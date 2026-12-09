@@ -14,11 +14,13 @@ import pytest
 from backend.core.legacy.context_first_aid import (
     BUFFER_TOKENS,
     DEFAULT_RUN_CTX_BUDGET_TOKENS,
+    FIRST_AID_KEEP_RECENT_LADDER,
     MAX_OUTPUT_RESERVE,
     _estimate_text_tokens,
     effective_budget_tokens,
     estimate_messages_tokens,
     first_aid_compact,
+    first_aid_keep_recent,
     run_ctx_budget_tokens,
 )
 from backend.memory.working import estimate_tokens
@@ -150,6 +152,31 @@ def test_first_aid_compact_truncates_long_prose():
 
 def test_first_aid_compact_empty_list():
     assert first_aid_compact([]) == (0, 0)
+
+
+# ---- 急救阶梯（P1-B） ---------------------------------------------------------
+
+
+def test_first_aid_keep_recent_ladder():
+    assert FIRST_AID_KEEP_RECENT_LADDER == (6, 2, 1)
+    assert first_aid_keep_recent(1) == 6
+    assert first_aid_keep_recent(2) == 2
+    assert first_aid_keep_recent(3) == 1
+    assert first_aid_keep_recent(99) == 1
+    assert first_aid_keep_recent(0) == 6
+
+
+def test_final_ladder_step_protects_only_last_message():
+    """第三档只保护最后一条；其余（含最后一条之前的 tool）全部截断，结构不变。"""
+    messages = _long_tool_transcript(n_pairs=3)
+    tail_snapshot = dict(messages[-1])
+
+    first_aid_compact(messages, keep_recent=first_aid_keep_recent(3))
+
+    assert messages[-1] == tail_snapshot
+    assert "[已压缩：早期工具结果]" in messages[2]["content"]
+    assert len(messages) == 8
+    assert messages[2]["tool_call_id"] == "call_0"
 
 
 # ---- run_ctx_budget_tokens ---------------------------------------------------
