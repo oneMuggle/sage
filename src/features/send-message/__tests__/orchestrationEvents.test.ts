@@ -492,10 +492,7 @@ describe('applyOrchestrationEventToBoard — awaiting_step_confirm (Phase 3)', (
   });
 
   it('缺 step_confirm 载荷 → 不消费（return false）', () => {
-    const handled = applyOrchestrationEventToBoard(
-      evt({ state: 'awaiting_step_confirm' }),
-      SID,
-    );
+    const handled = applyOrchestrationEventToBoard(evt({ state: 'awaiting_step_confirm' }), SID);
     expect(handled).toBe(false);
     expect(slots().stepConfirm).toBeNull();
   });
@@ -585,6 +582,26 @@ describe('restoreRunToBoard — 历史 run 恢复 (RD20)', () => {
 
   it('无任务的 run 返回 null', () => {
     expect(restoreRunToBoard({ ...baseRun, tasks: [], plan: [] })).toBeNull();
+  });
+
+  // P1-2（2026-12-09）：恢复账本回看 —— plan_json.failure.recovery 合回状态。
+  it('从 plan.failure.recovery 恢复恢复方案（重载后徽章仍可渲染）', () => {
+    const recovery = {
+      scenario: 'timeout',
+      steps: [{ action: 'retry', label: '重试该任务' }],
+      auto_attempts_allowed: 2,
+      attempt_count: 2,
+      max_attempts: 2,
+      state: 'exhausted',
+      escalation: 'human',
+    };
+    const run = {
+      ...baseRun,
+      plan: [baseRun.plan[0], { ...baseRun.plan[1], failure: { error: 'boom', at: 1, recovery } }],
+    } as unknown as OrchRunDetail;
+    const restored = restoreRunToBoard(run);
+    expect(restored).not.toBeNull();
+    expect(restored!.statuses.b!.recovery_plan).toEqual(recovery);
   });
 
   // 2026-11-10: 确认态恢复 —— 会话切回后必须能还原"已确认待派发"，
@@ -706,7 +723,13 @@ describe('applyOrchestrationEventToBoard — Task 10 (orch_preflight legacy + wa
   it('wave_progress event writes to waveProgress slot', () => {
     useChatStreamStore.getState().setTaskBoard(SID, { runId: 'r1', plan: [], statuses: {} });
     const handled = applyOrchestrationEventToBoard(
-      evt({ state: 'wave_progress', wave_phase: 'started', wave_index: 0, total_waves: 3, task_ids: ['t1'] }),
+      evt({
+        state: 'wave_progress',
+        wave_phase: 'started',
+        wave_index: 0,
+        total_waves: 3,
+        task_ids: ['t1'],
+      }),
       SID,
     );
     expect(handled).toBe(true);
