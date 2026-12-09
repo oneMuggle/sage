@@ -33,10 +33,11 @@ class EvidenceUnit:
 
 
 def _get(obj: Any, key: str, default: Any = None) -> Any:
-    if isinstance(obj, dict):
-        value = obj.get(key, default)
-    else:
-        value = getattr(obj, key, default)
+    value = (
+        obj.get(key, default)
+        if isinstance(obj, dict)
+        else getattr(obj, key, default)
+    )
     return value if value is not None else default
 
 

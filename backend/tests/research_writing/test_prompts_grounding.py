@@ -36,7 +36,8 @@ def test_whitelist_keys_all_rendered():
     user = build_section_writing_messages(
         _brief(), _plan(["p1", "p2"]), papers=papers
     )[1]["content"]
-    assert "[p1]" in user and "[p2]" in user
+    assert "[p1]" in user
+    assert "[p2]" in user
 
 
 def test_relevant_snippet_replaces_full_abstract_dump():
