@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -82,6 +83,13 @@ _PREPARED_COMPACTIONS: Dict[str, PreparedCompaction] = {}
 #: 预计算状态表上限。与守卫表同口径，超出后淘汰最早的会话。
 _MAX_TRACKED_PREPARED_COMPACTIONS = 64
 
+#: P1-A: 预计算启动的缓存温热窗口（秒，近似 provider 前缀缓存）；env 可覆盖，
+#: 0 = 关闭门控。
+_DEFAULT_PREPARED_CACHE_TTL_SECONDS = 300.0
+_ENV_PREPARED_CACHE_TTL_SECONDS = "SAGE_PREPARED_CACHE_TTL_SECONDS"
+#: P1-A: 预计算换入时，保留尾部最多占准入预算的比例（仿 opencode）。
+_PREPARED_TAIL_MAX_RATIO = 0.4
+
 
 def _get_prepared_compaction(session_id: str) -> PreparedCompaction:
     """取（必要时创建）会话级预计算压缩状态。"""
@@ -107,6 +115,42 @@ def _get_compaction_guard(session_id: str) -> CompactionGuard:
         guard = CompactionGuard()
         _AUTO_COMPACT_GUARDS[session_id] = guard
     return guard
+
+
+def _latest_message_time_ms(messages: List[Any]) -> Optional[float]:
+    """会话最近一条消息的时间戳（毫秒）；无时间戳返回 None。"""
+    latest: Optional[float] = None
+    for message in messages:
+        created = (
+            message.get("created_at")
+            if isinstance(message, dict)
+            else getattr(message, "created_at", None)
+        )
+        if isinstance(created, (int, float)):
+            value = float(created)
+            latest = value if latest is None else max(latest, value)
+    return latest
+
+
+def _prepared_cache_warm(
+    messages: List[Any], now_ms: Optional[float] = None
+) -> bool:
+    """P1-A: 最近活动是否仍在缓存温热窗口内（近似 provider 前缀缓存）。
+
+    以会话最近消息时间为最近活动；无时间戳时保守放行；TTL≤0 关闭门控。
+    """
+    raw = os.environ.get(_ENV_PREPARED_CACHE_TTL_SECONDS, "").strip()
+    try:
+        ttl_seconds = float(raw) if raw else _DEFAULT_PREPARED_CACHE_TTL_SECONDS
+    except ValueError:
+        ttl_seconds = _DEFAULT_PREPARED_CACHE_TTL_SECONDS
+    if ttl_seconds <= 0:
+        return True
+    latest = _latest_message_time_ms(messages)
+    if latest is None:
+        return True
+    current = time.time() * 1000.0 if now_ms is None else float(now_ms)
+    return (current - latest) <= ttl_seconds * 1000.0
 
 
 def _build_compaction_llm_callable(
@@ -268,6 +312,10 @@ def _persist_compaction(
         [stale.id for stale in messages[:removed_count]],
         continuation,
     )
+    # P1-A: 一次成功压缩重置该会话预计算的失败预算（失败 2 次后停用）。
+    prepared = _PREPARED_COMPACTIONS.get(session_id)
+    if prepared is not None:
+        prepared.note_compaction_completed()
     # WS-C P0-3: 压缩失效点 — 压缩事务提交后, 通知 hex 路径 ChatService
     # 实例失效该 session 的 system prompt 快照 (下一轮 run_turn 重建)。
     # _persist_compaction 是自动 / 手动压缩共用的唯一落盘出口, 挂这里
@@ -305,6 +353,20 @@ def _try_splice_prepared(
     entry = prepared.take(messages)
     if entry is None:
         return None
+    # P1-A: 换入时保留尾部不得超过准入预算的 40%（仿 opencode）。
+    if admission_limit and admission_limit > 0:
+        tail_tokens = estimate_messages_tokens(
+            list(messages[entry.compress_end :])
+        )
+        if tail_tokens > admission_limit * _PREPARED_TAIL_MAX_RATIO:
+            logger.warning(
+                "[P1-A] session=%s 预计算保留尾部过大（%s tok > %.0f%% 准入），"
+                "丢弃候选",
+                _safe_log_field(entry.session_id),
+                tail_tokens,
+                _PREPARED_TAIL_MAX_RATIO * 100,
+            )
+            return None
     shadowed = list(messages[: entry.compress_end])
     try:
         summary_msg = build_summary_message(entry.digest, shadowed)
@@ -492,6 +554,12 @@ async def _maybe_auto_compact_session(
             len(messages) >= MIN_COMPACT_MESSAGE_COUNT
             and prepared.should_prepare(estimate_messages_tokens(messages), threshold)
         ):
+            if not _prepared_cache_warm(messages):
+                logger.info(
+                    "[P1-A] session=%s 会话空闲超过缓存 TTL，跳过预计算",
+                    _safe_log_field(session_id),
+                )
+                return None
             llm_complete = _resolve_compaction_llm_callable(llm_config, retry_callback)
             if llm_complete is not None:
                 await prepared.maybe_start_background_pass(
