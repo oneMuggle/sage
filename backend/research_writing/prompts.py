@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from typing import Dict, List
 
+from backend.literature.grounding import build_grounding_block
 from backend.research_ideation.models import RQBrief
 from backend.research_writing.models import PaperTemplate
 
@@ -164,17 +165,16 @@ def build_section_writing_messages(
             continue
         year = paper.year or "?"
         venue = paper.venue or ""
-        abstract = (paper.abstract or "").strip()
-        if len(abstract) > 400:
-            abstract = abstract[:400] + "…"
         user += f"- [{key}] {paper.title} ({year}) {venue}\n"
-        if abstract:
-            user += f"  {abstract}\n"
 
-    claim_lines = _format_claims(claims, limit=15)
-    if claim_lines:
-        user += "\n## 已核验 claims（可参考）\n"
-        user += claim_lines
+    grounding = build_grounding_block(
+        query=f"{plan.title}\n{plan.summary or ''}",
+        papers=[paper_map[key] for key in allowed if key in paper_map],
+        claims=claims or (),
+    )
+    if grounding:
+        user += "\n## 证据片段（按本章节相关性检索）\n"
+        user += grounding + "\n"
 
     return [
         {"role": "system", "content": SYSTEM_SECTION_WRITING},
