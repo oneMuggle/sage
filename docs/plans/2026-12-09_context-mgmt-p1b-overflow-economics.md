@@ -52,10 +52,10 @@ P1-A 解决了压缩产物准入与失败治理。P1-B 聚焦"溢出路径的止
 
 ## 4. 实施步骤
 
-- [ ] 步骤 1：急救阶梯（常量 + `first_aid_keep_recent` + agent 接线）+ 测试。
-- [ ] 步骤 2：`request_digest` + digest 守卫接线 + 测试（相同/不同 payload 分支）。
-- [ ] 步骤 3：run 预算窗口派生 + 接线 + 测试。
-- [ ] 步骤 4：定向回归（unit/chat 溢出相关 + test_agent_run_loop + integration）+ ruff + 架构棘轮。
+- [x] 步骤 1：急救阶梯（常量 + `first_aid_keep_recent` + agent 接线）+ 测试。
+- [x] 步骤 2：`request_digest` + digest 守卫接线 + 测试（相同/不同 payload 分支）。
+- [x] 步骤 3：run 预算窗口派生 + 接线 + 测试。
+- [x] 步骤 4：定向回归（unit/chat 溢出相关 + test_agent_run_loop + integration）+ ruff + 架构棘轮。
 - [ ] 步骤 5：技术文档 §8.9 + 计划勾选；PR main + win7 cherry-pick；CI 绿后合并。
 
 ## 5. 测试计划
