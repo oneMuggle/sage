@@ -78,6 +78,9 @@ from backend.data.migrations.v40_notification_outbox_history import (
 from backend.data.migrations.v41_scheduled_task_timezone import (
     _v41_scheduled_task_timezone,
 )
+from backend.data.migrations.v42_off_peak_dedupe_failure_kind import (
+    _v42_off_peak_dedupe_failure_kind,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -676,6 +679,11 @@ register_migration(
 )
 register_migration(
     41, "scheduled_task_timezone", _v41_scheduled_task_timezone
+)
+register_migration(
+    42,
+    "off_peak_dedupe_failure_kind",
+    _v42_off_peak_dedupe_failure_kind,
 )
 
 

@@ -124,13 +124,14 @@ class TestAtomicQueueLimit:
                 enforce_queue_limit=True,
             )
 
-        # 队列满时同标题重复提交仍走"最新胜"更新，而不是 409。
+        # 队列满时同内容（O11 内容键）重复提交仍走"最新胜"更新，而不是 409。
         touched = service.create_task(
-            SESSION, "task-0", "updated prompt", IdleLevel.SHORT,
-            enforce_queue_limit=True,
+            SESSION, "task-0-v2", "prompt-0", IdleLevel.SHORT,
+            priority=5, enforce_queue_limit=True,
         )
         assert touched.task_id == created[0].task_id
-        assert touched.prompt == "updated prompt"
+        assert touched.prompt == "prompt-0"
+        assert touched.priority == 5
         assert len(service.list_tasks(SESSION, status=OffPeakStatus.QUEUED)) == (
             MAX_QUEUED_PER_SESSION
         )

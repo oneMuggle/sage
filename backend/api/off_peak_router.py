@@ -4,7 +4,8 @@
 - POST   /off-peak/            — 创建闲时任务
 - GET    /off-peak/            — 列出任务（按 session 过滤）
 - GET    /off-peak/{task_id}   — 获取任务详情
-- POST   /off-peak/{task_id}/cancel — 取消任务
+- POST   /off-peak/{task_id}/cancel   — 取消任务
+- POST   /off-peak/{task_id}/requeue  — 复活失败任务（O12 死信重排）
 - DELETE /off-peak/{task_id}   — 删除任务（仅终态）
 """
 
@@ -69,6 +70,8 @@ class OffPeakTaskResponse(BaseModel):
     lease_expires_at: Optional[str] = None
     max_runtime_seconds: Optional[int] = None
     max_tokens: Optional[int] = None
+    #: O12：失败分类（``permanent`` / ``dead_letter`` / None）。
+    failure_kind: Optional[str] = None
     wait_reason: Optional[str] = None
     queue_position: Optional[int] = None
     next_eligible_at: Optional[str] = None
@@ -262,6 +265,22 @@ async def cancel_off_peak_task(task_id: str) -> dict:
             detail="Task is not cancellable (queued/running locally) or does not exist",
         )
     return {"task_id": task_id, "status": "cancelled"}
+
+
+@router.post("/{task_id}/requeue")
+async def requeue_off_peak_task(task_id: str) -> dict:
+    """复活 FAILED 任务（O12）：重置重试计数与失败分类后重新入队。"""
+    service = get_off_peak_service()
+    current = service.get_task(task_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    requeued = service.requeue_task(task_id)
+    if requeued is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Task is not failed; only failed tasks can be requeued",
+        )
+    return {"task_id": task_id, "status": requeued.status.value}
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)

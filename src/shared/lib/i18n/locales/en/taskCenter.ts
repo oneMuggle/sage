@@ -50,6 +50,11 @@ export const enTaskCenter = {
   'taskCenter.offPeakDrawer.completedAt': 'Completed',
   'taskCenter.offPeakDrawer.prompt': 'Prompt',
   'taskCenter.offPeakDrawer.error': 'Error',
+  'taskCenter.offPeakDrawer.failureKind': 'Failure kind',
+  'taskCenter.offPeakDrawer.failureKind.permanent':
+    'Permanent failure (config/credential issue; retries will not help)',
+  'taskCenter.offPeakDrawer.failureKind.dead_letter':
+    'Dead letter (requeue to give it a fresh retry budget)',
   'taskCenter.offPeakDrawer.cancel': 'Cancel task',
   'taskCenter.offPeakDrawer.cancelling': 'Cancelling…',
   'taskCenter.offPeakDrawer.notFound': 'Task not found or expired',
