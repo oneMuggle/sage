@@ -3,8 +3,10 @@
 从 ``AgentTool`` 拆出（保持 agent_tool.py < 800 行棘轮）：
 
 - 后台任务登记（``_BACKGROUND_TASKS``）与每 stream 在飞计数；
-- 完成/失败/取消时经主 agent 的 ``inject_system_note`` 把结果注入下一
-  迭代边界（不落库、不发 STEER_CONSUMED）；
+- 完成/失败/取消时**先落交付账本**（``agent_deliveries``，write-ahead），
+  再经主 agent 的 ``inject_system_note`` 把结果注入下一迭代边界；
+  注入被接受后由 drain 回执标记 delivered，窗口关闭/进程重启的 pending
+  记录由下一次会话轮次补达；
 - 主 agent 默认从活跃聊天流注册表（``chat_stream_state._ACTIVE_STREAMS``）
   解析，测试可注入 resolver。
 """
@@ -51,13 +53,78 @@ def resolve_main_agent(resolver: Any, stream_id: Optional[str]) -> Any:
     return _resolve_from_registry(stream_id)
 
 
-def _notify_main_agent(main_agent: Any, note: str) -> None:
+def _inject_accepts_delivery_id(inject: Any) -> bool:
+    """探测 ``inject_system_note`` 是否接受 ``delivery_id`` kwarg。"""
+    import inspect
+
+    try:
+        signature = inspect.signature(inject)
+    except (TypeError, ValueError):  # noqa: BLE001
+        return False
+    return "delivery_id" in signature.parameters
+
+
+def _notify_main_agent(
+    main_agent: Any, note: str, delivery_id: Optional[str] = None
+) -> bool:
+    """注入系统通知；返回主 agent 是否**接受**（窗口已开）。
+
+    P1-1（2026-12-09）：返回值表示笔记已进入待消费队列；delivered 由
+    ``SageAgent._drain_pending_system_notes`` 的回执标记（真正进入上下文
+    才算送达）。``delivery_id`` 随笔记排队供回执使用 —— 旧 agent 实现
+    不接受该 kwarg 时自动回退（探测签名，兼容测试桩）。
+    """
     try:
         inject = getattr(main_agent, "inject_system_note", None)
         if callable(inject):
-            inject(note)
+            if delivery_id and _inject_accepts_delivery_id(inject):
+                return bool(inject(note, delivery_id=delivery_id))
+            return bool(inject(note))
     except Exception:  # noqa: BLE001 — 通知失败绝不影响任务收尾
         logger.debug("后台子代理完成通知注入失败", exc_info=True)
+    return False
+
+
+def _record_delivery(
+    *,
+    session_id: Optional[str],
+    stream_id: Optional[str],
+    handle_id: str,
+    job_id: Optional[str],
+    kind: str,
+    description: str,
+    content: str,
+) -> Optional[str]:
+    """write-ahead 落库；返回 delivery_id（未入账/失败 → None）。fail-open。"""
+    if not session_id:
+        return None
+    try:
+        from backend.data.agent_delivery_repo import AgentDeliveryRepository
+
+        return AgentDeliveryRepository().record(
+            session_id=session_id,
+            stream_id=stream_id,
+            handle_id=handle_id,
+            job_id=job_id,
+            kind=kind,
+            description=description,
+            content=content,
+        )
+    except Exception:  # noqa: BLE001 — 账本故障不得影响任务收尾
+        logger.debug("交付账本落库失败 handle=%s", handle_id, exc_info=True)
+        return None
+
+
+def _mark_delivery_dropped(delivery_id: Optional[str]) -> None:
+    """通知被抑制（owner Stop 窗口/重复）→ dropped：可追溯且不再补达。"""
+    if not delivery_id:
+        return
+    try:
+        from backend.data.agent_delivery_repo import AgentDeliveryRepository
+
+        AgentDeliveryRepository().mark_dropped(delivery_id)
+    except Exception:  # noqa: BLE001
+        logger.debug("交付账本标记丢弃失败 id=%s", delivery_id, exc_info=True)
 
 
 async def start_background(
@@ -357,18 +424,45 @@ async def _run_background(
         )
         _record_job_progress(job_id, "agent_result")
     except asyncio.CancelledError:
+        # P1-1：write-ahead —— 先落库再判断通知抑制（抑制 → dropped）。
+        _delivery_id = _record_delivery(
+            session_id=session_id,
+            stream_id=stream_id,
+            handle_id=handle_id,
+            job_id=job_id,
+            kind="cancelled",
+            description=description,
+            content="",
+        )
         if _claim_job_notification(job_id):
             _notify_main_agent(
-                main_agent, f"【后台子代理已取消】任务：{description}"
+                main_agent,
+                f"【后台子代理已取消】任务：{description}",
+                delivery_id=_delivery_id,
             )
+        else:
+            _mark_delivery_dropped(_delivery_id)
         _finish_job(handle_id, "killed", "cancelled")
         raise
     except Exception as exc:  # noqa: BLE001 — 后台崩溃转通知，不冒泡
         logger.exception("后台子代理崩溃 handle=%s", handle_id)
+        _delivery_id = _record_delivery(
+            session_id=session_id,
+            stream_id=stream_id,
+            handle_id=handle_id,
+            job_id=job_id,
+            kind="failed",
+            description=description,
+            content=str(exc)[:2000],
+        )
         if _claim_job_notification(job_id):
             _notify_main_agent(
-                main_agent, f"【后台子代理失败】任务：{description}\n错误：{exc}"
+                main_agent,
+                f"【后台子代理失败】任务：{description}\n错误：{exc}",
+                delivery_id=_delivery_id,
             )
+        else:
+            _mark_delivery_dropped(_delivery_id)
         _finish_job(handle_id, "failed", str(exc))
         return
     finally:
@@ -382,16 +476,41 @@ async def _run_background(
     if result.success:
         payload = result.content if isinstance(result.content, dict) else {}
         answer = payload.get("answer", result.content)
-        _finish_job(handle_id, "completed", str(answer)[:2000])
+        # P1-1：record 先于 JobRegistry 终态/通知 claim（write-ahead）。
+        _delivery_id = _record_delivery(
+            session_id=session_id,
+            stream_id=stream_id,
+            handle_id=handle_id,
+            job_id=job_id,
+            kind="completed",
+            description=description,
+            content=str(answer)[:2000],
+        )
         if _claim_job_notification(job_id):
             _notify_main_agent(
                 main_agent,
                 f"【后台子代理完成】任务：{description}\n结果：{str(answer)[:2000]}",
+                delivery_id=_delivery_id,
             )
+        else:
+            _mark_delivery_dropped(_delivery_id)
+        _finish_job(handle_id, "completed", str(answer)[:2000])
     else:
-        _finish_job(handle_id, "failed", result.error or "unknown")
+        _delivery_id = _record_delivery(
+            session_id=session_id,
+            stream_id=stream_id,
+            handle_id=handle_id,
+            job_id=job_id,
+            kind="failed",
+            description=description,
+            content=str(result.error or "unknown")[:2000],
+        )
         if _claim_job_notification(job_id):
             _notify_main_agent(
                 main_agent,
                 f"【后台子代理失败】任务：{description}\n错误：{result.error or 'unknown'}",
+                delivery_id=_delivery_id,
             )
+        else:
+            _mark_delivery_dropped(_delivery_id)
+        _finish_job(handle_id, "failed", result.error or "unknown")
