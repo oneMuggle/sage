@@ -42,6 +42,10 @@ export const zhTaskCenter = {
   'taskCenter.jobDrawer.lossy': '部分早期输出已截断',
   'taskCenter.jobDrawer.terminate': '终止作业',
   'taskCenter.jobDrawer.terminating': '终止中…',
+  // 批次 3C-J11: 任务卡 stalled 徽章（悬停展示细分原因）
+  'taskCenter.job.stalled': '已卡住',
+  'taskCenter.job.stallReason.no_progress': '超过 10 分钟没有新输出，请检查或终止作业',
+  'taskCenter.job.stallReason.transport_dead': '输出通道（mcp-stdio）已断开，作业很可能无法继续',
   'taskCenter.offPeakDrawer.title': '闲时任务详情',
   'taskCenter.offPeakDrawer.close': '关闭',
   'taskCenter.offPeakDrawer.status': '状态',

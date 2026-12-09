@@ -209,32 +209,46 @@ def recover_interrupted_occurrences(
     return count
 
 
-def recover_lost_background_jobs(stale_seconds: int = 120) -> int:
-    """启动期对账后台作业：把"上一世代"遗留的活跃作业显式标记 ``lost``。
+def recover_lost_background_jobs(
+    stale_seconds: int = 120,
+    registry: Optional[Any] = None,
+) -> int:
+    """启动期对账后台作业：处理"上一世代"遗留的活跃作业。
 
     v36：JobRegistry 运行态落库后，进程崩溃/重启时不会再有作业静默消失。
-    为避免多实例误伤（另一个存活实例仍在更新行），只回收 ``updated_at``
+    为避免多实例误伤（另一个存活实例仍在更新行），只处理 ``updated_at``
     早于 ``stale_seconds`` 的活跃行；正常存活实例的进度节流写会让行保持
-    新鲜。每行同时推送一条 background_task 丢失通知。
+    新鲜。
 
-    fail-safe：任何异常仅告警，不阻断启动。返回回收行数。
+    J10（v44）三态分流——陈旧活跃行若带 ``pid``：
+
+    - 双因子判定 ``running``：进程仍活着 → 交给 registry ``adopt_from_row``
+      重挂（不启动新执行体、不推丢失通知）；adopt 失败保守跳过。
+    - ``reused`` / ``gone``：PID 已被复用或进程消失 → 已 adopt 的记录由
+      ``reconcile_adopted`` 结算终态；无内存记录的行 ``mark_lost`` 兜底。
+      两者都推一条 background_task 丢失通知。
+    - 无 ``pid`` 的行维持 v36 行为：``mark_lost`` + 通知。
+
+    fail-safe：任何异常仅告警，不阻断启动。返回标记 lost 的行数。
     """
     from backend.data.background_job_repository import BackgroundJobRepository
 
     try:
+        if registry is None:
+            try:
+                from backend.services.job_registry import get_job_registry
+
+                registry = get_job_registry()
+            except Exception:  # noqa: BLE001 — 注册表不可用则退化行级对账
+                logger.debug("job registry unavailable for recovery", exc_info=True)
+                registry = None
+        from backend.tools.subprocess_util import classify_process_fate
+
         repo = BackgroundJobRepository(get_database())
         cutoff = (utc_now() - timedelta(seconds=stale_seconds)).isoformat()
         lost = 0
-        for row in repo.list_active():
-            updated_at = str(row.get("updated_at") or "")
-            if updated_at and updated_at >= cutoff:
-                continue  # 另一个存活实例仍在推进
-            job_id = str(row["job_id"])
-            repo.mark_lost(
-                job_id,
-                "process restarted before job finished",
-                utc_now().isoformat(),
-            )
+
+        def _notify_lost(job_id: str, row: Dict[str, Any]) -> None:
             try:
                 from backend.services.notification_outbox import (
                     push_job_lost_notification,
@@ -248,6 +262,44 @@ def recover_lost_background_jobs(stale_seconds: int = 120) -> int:
                 repo.mark_notified(job_id)
             except Exception:  # noqa: BLE001 — 通知失败不影响对账
                 logger.debug("job lost notification failed id=%s", job_id)
+
+        for row in repo.list_active():
+            updated_at = str(row.get("updated_at") or "")
+            if updated_at and updated_at >= cutoff:
+                continue  # 另一个存活实例仍在推进
+            job_id = str(row["job_id"])
+            pid = row.get("pid")
+            if pid:
+                fate = classify_process_fate(int(pid), row.get("proc_start_token"))
+                if fate == "running":
+                    if registry is not None and not registry.has_job(job_id):
+                        try:
+                            registry.adopt_from_row(row)
+                        except Exception:  # noqa: BLE001 — adopt 失败保守跳过
+                            logger.warning(
+                                "job adopt failed id=%s", job_id, exc_info=True
+                            )
+                    continue
+                if registry is not None and registry.has_job(job_id):
+                    if not registry.reconcile_adopted(job_id, fate):
+                        # 本进程正常持有的作业：交给它自己的状态机收尾。
+                        continue
+                else:
+                    reason = (
+                        "process pid was reused by another program"
+                        if fate == "reused"
+                        else "process exited after backend restart (result unknown)"
+                    )
+                    repo.mark_lost(job_id, reason, utc_now().isoformat())
+                _notify_lost(job_id, row)
+                lost += 1
+                continue
+            repo.mark_lost(
+                job_id,
+                "process restarted before job finished",
+                utc_now().isoformat(),
+            )
+            _notify_lost(job_id, row)
             lost += 1
         if lost:
             logger.warning(

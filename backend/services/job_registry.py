@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import signal
 import socket
 import threading
 import time
@@ -139,6 +140,7 @@ class JobRegistry:
         *,
         starter: Optional[Callable[[str], None]] = None,
         on_pending_cancel: Optional[Callable[[str], None]] = None,
+        pid: Optional[int] = None,
     ) -> str:
         """登记一个作业，返回 job_id。
 
@@ -153,6 +155,10 @@ class JobRegistry:
 
         ``on_pending_cancel`` 只在**排队期间**被取消时调用（执行体从未
         启动，调用方需要自己回收配额）。
+
+        J10：进程型作业可传 ``pid``——登记时捕获 ``process_start_token``
+        双因子身份并落库；重启恢复时据以判定 adopt（存活）或 lost
+        （PID 复用/进程消失）。
         """
         running = self._owner_running_count(spec.owner_session_id)
         if running >= self.MAX_CONCURRENT_PER_OWNER:
@@ -168,6 +174,11 @@ class JobRegistry:
         now = time.monotonic()
         wall = time.time()
         gated = bool(spec.channel) and not self._can_start(spec.owner_session_id)
+        proc_start_token: Optional[str] = None
+        if pid:
+            from backend.tools.subprocess_util import process_start_token
+
+            proc_start_token = process_start_token(int(pid))
         self._jobs[job_id] = {
             "spec": spec,
             "status": JobStatus.PENDING if gated else JobStatus.RUNNING,
@@ -183,6 +194,8 @@ class JobRegistry:
             "result_summary": None,
             "error": None,
             "cause": None,
+            "pid": int(pid) if pid else None,
+            "proc_start_token": proc_start_token,
         }
         self._by_owner.setdefault(spec.owner_session_id, set()).add(job_id)
         if gated:
@@ -205,6 +218,169 @@ class JobRegistry:
         if not gated:
             self._start_job(job_id)
         return job_id
+
+    # ─── 进程身份（J10）─────────────────────────────────────────────
+
+    def has_job(self, job_id: str) -> bool:
+        """该 job 是否正被本进程管理（内存注册表命中）。"""
+        return job_id in self._jobs
+
+    def attach_process(self, job_id: str, pid: int) -> bool:
+        """为已登记的作业绑定宿主进程 PID（延迟启动的进程型作业）。
+
+        绑定后 ``pid`` + 启动令牌落库；取消与兜底强杀会对该进程发信号
+        （发前双因子复验，复用 PID 绝不触碰）。作业不存在或已终态时
+        返回 False。
+        """
+        record = self._jobs.get(job_id)
+        if record is None or record["status"].is_terminal:
+            return False
+        from backend.tools.subprocess_util import process_start_token
+
+        record["pid"] = int(pid)
+        record["proc_start_token"] = process_start_token(int(pid))
+        self._persist_now(job_id)
+        logger.info("job process attached id=%s pid=%s", job_id, pid)
+        return True
+
+    def _adopted_process_fate(self, record: Dict[str, Any]) -> str:
+        """对记录的 pid 做双因子复验（发信号前必须过）。"""
+        pid = record.get("pid")
+        if not pid:
+            return "gone"
+        from backend.tools.subprocess_util import classify_process_fate
+
+        return classify_process_fate(int(pid), record.get("proc_start_token"))
+
+    def _signal_process(self, job_id: str, *, force: bool) -> bool:
+        """向进程型作业的宿主进程发信号；双因子复验不过则不发。
+
+        POSIX 发 SIGTERM/SIGKILL；Windows 上 ``os.kill`` 任意信号即
+        TerminateProcess。返回是否真的发出了信号。
+        """
+        record = self._jobs.get(job_id)
+        if record is None or not record.get("pid"):
+            return False
+        if self._adopted_process_fate(record) != "running":
+            return False
+        sig = signal.SIGTERM
+        if force:
+            sig = getattr(signal, "SIGKILL", signal.SIGTERM)
+        try:
+            os.kill(int(record["pid"]), sig)
+            return True
+        except (ProcessLookupError, PermissionError, OSError) as exc:
+            logger.warning(
+                "job process signal failed id=%s pid=%s err=%s",
+                job_id,
+                record["pid"],
+                exc,
+            )
+            return False
+
+    def adopt_from_row(self, row: Dict[str, Any]) -> bool:
+        """把持久化行恢复为内存记录（重启重挂，不启动新执行体）。
+
+        只应在调用方已用双因子判定进程仍存活后调用（见
+        ``task_recovery.recover_lost_background_jobs``）。恢复的记录带
+        ``adopted=True``、无 asyncio task；elapsed / progress_age 改用
+        wall 时间（持久化行）派生。同 job_id 已有内存记录、状态非活跃
+        或 kind 非法时返回 False。
+        """
+        job_id = str(row.get("job_id") or "")
+        if not job_id or job_id in self._jobs:
+            return False
+        try:
+            status = JobStatus(str(row.get("status") or "running"))
+        except ValueError:
+            return False
+        if status not in (JobStatus.RUNNING, JobStatus.STOPPING):
+            return False
+        try:
+            kind = JobKind(str(row.get("kind") or JobKind.AGENT.value))
+        except ValueError:
+            kind = JobKind.AGENT
+        owner = str(row.get("owner_session_id") or "")
+        spec = JobSpec(
+            kind=kind,
+            label=str(row.get("label") or job_id),
+            owner_session_id=owner,
+            metadata={},
+            channel="",
+        )
+        now_wall = time.time()
+        try:
+            started_wall = float(row.get("started_at") or now_wall)
+        except (TypeError, ValueError):
+            started_wall = now_wall
+        try:
+            progress_wall = float(row.get("last_progress_at") or started_wall)
+        except (TypeError, ValueError):
+            progress_wall = started_wall
+        now = time.monotonic()
+        self._jobs[job_id] = {
+            "spec": spec,
+            "status": status,
+            "started_at": now - max(0.0, now_wall - started_wall),
+            "started_at_wall": datetime.fromtimestamp(
+                started_wall, tz=timezone.utc  # noqa: UP017 — py3.8 兼容
+            ),
+            "last_progress_at": now - max(0.0, now_wall - progress_wall),
+            "last_progress_wall": progress_wall,
+            "progress_reason": str(row.get("progress_reason") or "adopted"),
+            "output": deque(maxlen=OUTPUT_RING_LINES),
+            "ended_at": None,
+            "result_summary": row.get("result_summary"),
+            "error": row.get("error"),
+            "cause": row.get("cause"),
+            "adopted": True,
+            "pid": row.get("pid"),
+            "proc_start_token": row.get("proc_start_token"),
+        }
+        if owner:
+            self._by_owner.setdefault(owner, set()).add(job_id)
+        output_path = row.get("output_path")
+        self._output_paths[job_id] = Path(str(output_path)) if output_path else None
+        self._output_offsets[job_id] = int(row.get("output_offset") or 0)
+        self._output_lossy[job_id] = bool(row.get("output_lossy"))
+        if status is JobStatus.STOPPING:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.call_later(STOP_GRACE_SECONDS, self._force_kill, job_id)
+            except RuntimeError:  # 无运行中事件循环
+                self._force_kill(job_id)
+        logger.info(
+            "job adopted id=%s pid=%s status=%s", job_id, row.get("pid"), status.value
+        )
+        return True
+
+    def reconcile_adopted(self, job_id: str, fate: str) -> bool:
+        """把已 adopt 的作业按进程归宿结算为终态。
+
+        ``fate`` 为 ``classify_process_fate`` 的结论（reused / gone）。
+        只结算 ``adopted`` 记录——本进程正常持有的作业返回 False，交给
+        它自己的状态机收尾（绝不误杀在跑的协程作业）。结算不发明退出
+        码：RUNNING 行记 LOST，STOPPING 行记 KILLED（宽限已到）。
+        """
+        record = self._jobs.get(job_id)
+        if record is None or not record.get("adopted"):
+            return False
+        if record["status"].is_terminal:
+            return False
+        if fate == "reused":
+            summary = "process pid was reused by another program"
+            cause = "pid_reused"
+        else:
+            summary = "process exited after backend restart (result unknown)"
+            cause = "process_gone"
+        status = (
+            JobStatus.KILLED
+            if record["status"] is JobStatus.STOPPING
+            else JobStatus.LOST
+        )
+        self._finish(job_id, status, summary, cause=cause)
+        logger.warning("job adopted process %s id=%s", fate, job_id)
+        return True
 
     def list_jobs(self, owner: Optional[str] = None) -> List[JobSnapshot]:
         """列出作业快照；``owner=None`` 时列出全部。
@@ -471,6 +647,10 @@ class JobRegistry:
         task = self._tasks.get(job_id)
         if task is not None and not task.done():
             self._request_task_cancel(task)
+        else:
+            # J10：重启重挂（或纯进程型）作业没有 asyncio task，
+            # 直接对宿主进程发 TERM（发前双因子复验，复用 PID 绝不碰）。
+            self._signal_process(job_id, force=False)
         try:
             loop = asyncio.get_running_loop()
             loop.call_later(STOP_GRACE_SECONDS, self._force_kill, job_id)
@@ -484,6 +664,9 @@ class JobRegistry:
         if record is None:
             return
         if record["status"] is JobStatus.STOPPING:
+            # J10：宽限到期，对仍存活（双因子复验）的宿主进程发 KILL。
+            if record.get("pid"):
+                self._signal_process(job_id, force=True)
             self._finish(
                 job_id,
                 JobStatus.KILLED,
@@ -740,11 +923,24 @@ class JobRegistry:
             return None
         spec: JobSpec = record["spec"]
         now = time.monotonic()
-        elapsed_ms = int((now - record["started_at"]) * 1000)
-        last_progress = record.get("last_progress_at")
-        progress_age_s: Optional[float] = None
-        if last_progress is not None:
-            progress_age_s = max(0.0, now - float(last_progress))
+        if record.get("adopted"):
+            # J10：重启重挂的作业没有本代 monotonic 起点，用 wall 时间派生。
+            now_wall = time.time()
+            elapsed_ms = int(
+                max(0.0, now_wall - record["started_at_wall"].timestamp()) * 1000
+            )
+            progress_wall = record.get("last_progress_wall")
+            progress_age_s: Optional[float] = (
+                max(0.0, now_wall - float(progress_wall))
+                if progress_wall is not None
+                else None
+            )
+        else:
+            elapsed_ms = int((now - record["started_at"]) * 1000)
+            last_progress = record.get("last_progress_at")
+            progress_age_s = None
+            if last_progress is not None:
+                progress_age_s = max(0.0, now - float(last_progress))
         running = record["status"] in (
             JobStatus.RUNNING,
             JobStatus.STOPPING,
@@ -873,6 +1069,8 @@ class JobRegistry:
             "cause": record.get("cause"),
             "notified": False,
             "updated_at": utc_now().isoformat(),
+            "pid": record.get("pid"),
+            "proc_start_token": record.get("proc_start_token"),
         }
 
     def _persist_now(self, job_id: str) -> None:

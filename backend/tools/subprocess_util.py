@@ -31,7 +31,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +180,60 @@ def process_start_token(pid: int) -> Optional[str]:
     if linux_token is not None:
         return linux_token
     return _ps_start_token(pid)
+
+
+def host_pid_alive(pid: int) -> bool:
+    """探测宿主进程是否存活（信号免费）。
+
+    - Windows：``_windows_process_alive``（tasklist + 2s TTL 缓存，fail-closed）
+    - POSIX：``os.kill(pid, 0)``；``PermissionError`` 表示进程存在但无权
+      探测 → 视为存活
+    """
+    if not pid:
+        return False
+    if _IS_WINDOWS:
+        return _windows_process_alive(int(pid))
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def classify_process_fate(
+    pid: Optional[int],
+    expected_start_token: Optional[str],
+    *,
+    alive_probe: Optional[Callable[[int], bool]] = None,
+    token_reader: Optional[Callable[[int], Optional[str]]] = None,
+) -> str:
+    """双因子（存活 + 启动令牌）判定持久化 pid 的当前归宿。
+
+    返回 ``"running"`` / ``"reused"`` / ``"gone"``：
+
+    - pid 为空或进程不存在 → ``"gone"``
+    - 无基线 token、或当前进程的 token 读取失败 → ``"running"``
+      （保守：宁可重挂到活进程也不误杀，与 hermes fail-closed 方向一致）
+    - token 与基线不等 → ``"reused"``（PID 已被其他进程复用，绝不发信号）
+
+    ``alive_probe`` / ``token_reader`` 仅用于测试注入。
+    """
+    if not pid:
+        return "gone"
+    probe = alive_probe or host_pid_alive
+    if not probe(int(pid)):
+        return "gone"
+    if not expected_start_token:
+        return "running"
+    reader = token_reader or process_start_token
+    current = reader(int(pid))
+    if current is None:
+        return "running"
+    return "running" if current == expected_start_token else "reused"
 
 
 @dataclass(frozen=True)

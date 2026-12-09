@@ -626,6 +626,10 @@ export function normalizeJobTask(job: JobSnapshot): UnifiedTaskEntry | null {
       kind: job.kind,
       ownerSessionId: job.owner_session_id,
       elapsedMs: job.elapsed_ms,
+      // 批次 3C-J11: 进度式卡死信号（任务卡徽章 + 诊断标题）。
+      stalled: job.stalled ? 1 : null,
+      stallReason: job.stall_reason ?? null,
+      progressAgeS: job.progress_age_s ?? null,
     },
   };
 }
