@@ -18,6 +18,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.chat.compaction import (
+    DEFAULT_KEEP_RECENT,
     MIN_COMPACT_MESSAGE_COUNT,
     CompactionError,
     build_summary_message,
@@ -26,8 +27,14 @@ from backend.chat.compaction import (
     compact_messages_with_prefix,
     default_compact_threshold,
     estimate_messages_tokens,
+    mechanical_compact,
     resolve_prefix_compact_max_input_tokens,
     should_compact,
+)
+from backend.chat.compaction_admission import (
+    PREPARED_TAIL_MAX_RATIO as _PREPARED_TAIL_MAX_RATIO,
+    admit_compaction_result as _admit_compaction_result,
+    prepared_cache_warm as _prepared_cache_warm,
 )
 from backend.chat.compaction_events import (
     CompactionEvent,
@@ -266,6 +273,10 @@ def _persist_compaction(
         [stale.id for stale in messages[:removed_count]],
         continuation,
     )
+    # P1-A: 一次成功压缩重置该会话预计算的失败预算（失败 2 次后停用）。
+    prepared = _PREPARED_COMPACTIONS.get(session_id)
+    if prepared is not None:
+        prepared.note_compaction_completed()
     # WS-C P0-3: 压缩失效点 — 压缩事务提交后, 通知 hex 路径 ChatService
     # 实例失效该 session 的 system prompt 快照 (下一轮 run_turn 重建)。
     # _persist_compaction 是自动 / 手动压缩共用的唯一落盘出口, 挂这里
@@ -286,6 +297,7 @@ def _persist_compaction(
 def _try_splice_prepared(
     prepared: PreparedCompaction,
     messages: List[DbMessage],
+    admission_limit: Optional[int] = None,
 ) -> Optional[Tuple[List[Any], int]]:
     """尝试用预计算摘要拼装压缩结果（M1(v6)）。
 
@@ -302,6 +314,20 @@ def _try_splice_prepared(
     entry = prepared.take(messages)
     if entry is None:
         return None
+    # P1-A: 换入时保留尾部不得超过准入预算的 40%（仿 opencode）。
+    if admission_limit and admission_limit > 0:
+        tail_tokens = estimate_messages_tokens(
+            list(messages[entry.compress_end :])
+        )
+        if tail_tokens > admission_limit * _PREPARED_TAIL_MAX_RATIO:
+            logger.warning(
+                "[P1-A] session=%s 预计算保留尾部过大（%s tok > %.0f%% 准入），"
+                "丢弃候选",
+                _safe_log_field(entry.session_id),
+                tail_tokens,
+                _PREPARED_TAIL_MAX_RATIO * 100,
+            )
+            return None
     shadowed = list(messages[: entry.compress_end])
     try:
         summary_msg = build_summary_message(entry.digest, shadowed)
@@ -321,6 +347,15 @@ def _try_splice_prepared(
             probe.reason,
         )
         return None
+    # P1-A: 命中预计算不等于可提交——产物必须达到准入线。
+    if not _admit_compaction_result(
+        new_messages, estimate_messages_tokens(messages), admission_limit
+    ):
+        logger.warning(
+            "[P1-A] session=%s 预计算摘要未达准入，退回同步压缩",
+            _safe_log_field(entry.session_id),
+        )
+        return None
     return new_messages, entry.compress_end
 
 
@@ -330,17 +365,18 @@ async def _compact_session_messages(
     prefix_client: Any,
     keep_recent_tokens: int,
     focus_topic: Optional[str],
+    admission_limit: Optional[int] = None,
 ) -> Tuple[List[Any], int, str]:
-    """prefix 复用 → 字符串摘要 → 确定性底座，永不抛错（P1 三级 fail-open）。
+    """prefix 复用 → 字符串摘要 → 确定性底座 → 机械截断（永不抛错）。
 
-    Returns:
-        ``(new_messages, removed_count, mode)``，mode 为
-        ``"prefix" | "string" | "floor"``。
+    P1-A: ``admission_limit`` 给定后，每级产物必须回到准入线以内且小于
+    压缩前估算才提交；否则降级下一级。mode 为
+    ``"prefix" | "string" | "floor" | "mechanical"``。
     """
+    before_tokens = estimate_messages_tokens(messages)
     if (
         prefix_client is not None
-        and estimate_messages_tokens(messages)
-        <= resolve_prefix_compact_max_input_tokens()
+        and before_tokens <= resolve_prefix_compact_max_input_tokens()
     ):
         try:
             result, removed = await compact_messages_with_prefix(
@@ -349,7 +385,8 @@ async def _compact_session_messages(
                 focus_topic=focus_topic,
                 keep_recent_tokens=keep_recent_tokens,
             )
-            return result, removed, "prefix"
+            if _admit_compaction_result(result, before_tokens, admission_limit):
+                return result, removed, "prefix"
         except CompactionError as exc:
             logger.warning("[M8] 前缀复用压缩失败，回退字符串摘要: %s", exc)
     if llm_complete is not None:
@@ -360,13 +397,18 @@ async def _compact_session_messages(
                 focus_topic=focus_topic,
                 keep_recent_tokens=keep_recent_tokens,
             )
-            return result, removed, "string"
+            if _admit_compaction_result(result, before_tokens, admission_limit):
+                return result, removed, "string"
         except CompactionError as exc:
             logger.warning("[M8] LLM 摘要失败，降级确定性底座: %s", exc)
     result, removed = compact_floor_only(
         messages, keep_recent_tokens=keep_recent_tokens
     )
-    return result, removed, "floor"
+    if _admit_compaction_result(result, before_tokens, admission_limit):
+        return result, removed, "floor"
+    logger.warning("[P1-A] 确定性底座仍未达准入，退回机械截断")
+    result, removed = mechanical_compact(messages, retain_count=DEFAULT_KEEP_RECENT)
+    return result, removed, "mechanical"
 
 
 async def _maybe_auto_compact_session(
@@ -444,6 +486,12 @@ async def _maybe_auto_compact_session(
             len(messages) >= MIN_COMPACT_MESSAGE_COUNT
             and prepared.should_prepare(estimate_messages_tokens(messages), threshold)
         ):
+            if not _prepared_cache_warm(messages):
+                logger.info(
+                    "[P1-A] session=%s 会话空闲超过缓存 TTL，跳过预计算",
+                    _safe_log_field(session_id),
+                )
+                return None
             llm_complete = _resolve_compaction_llm_callable(llm_config, retry_callback)
             if llm_complete is not None:
                 await prepared.maybe_start_background_pass(
@@ -504,7 +552,9 @@ async def _maybe_auto_compact_session(
     guard_reason = guard.llm_blocked_reason()
     spliced = None
     if guard_reason is None:
-        spliced = _try_splice_prepared(prepared, messages)
+        spliced = _try_splice_prepared(
+            prepared, messages, admission_limit=threshold
+        )
     else:
         logger.warning(
             "[M3] session=%s 压缩守卫拦截 LLM 摘要（%s），改用确定性底座",
@@ -541,6 +591,7 @@ async def _maybe_auto_compact_session(
                 prefix_client,
                 keep_recent_tokens,
                 focus_topic,
+                admission_limit=threshold,
             )
             used_llm = compact_mode != "floor"
         running_work_note = render_running_work(session_id)
@@ -579,6 +630,8 @@ async def _maybe_auto_compact_session(
             layers = ("llm_compact",)
         elif compact_mode == "guard_floor":
             layers = ("guard_floor",)
+        elif compact_mode == "mechanical":
+            layers = ("mechanical_fallback",)
         else:
             layers = ("floor_fallback",)
     safe_record_compaction_event(
