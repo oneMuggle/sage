@@ -241,6 +241,8 @@ export const settingsRoutes: Record<string, CommandRoute> = {
     path: (a) => {
       const params = new URLSearchParams();
       if (typeof a?.owner === 'string' && a.owner) params.set('owner', a.owner);
+      // 批次 3C-J11: 仅返回 stalled 作业（任务中心「卡住」过滤器）。
+      if (a?.stalled === true) params.set('stalled', 'true');
       const qs = params.toString();
       return `/api/v1/jobs${qs ? `?${qs}` : ''}`;
     },
