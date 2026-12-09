@@ -98,6 +98,34 @@ _SAMPLE_MIDDLE_RATIO = 0.25
 #: 省略标记模板
 _OMISSION_MARKER_TEMPLATE = "[... 已省略 {count} 条历史消息 ...]"
 
+#: P1-A: 中间段预算中预留给老 user 消息的比例（其余做均匀采样）
+_SAMPLE_MIDDLE_USER_RATIO = 0.50
+#: P1-A: 单行按预算裁剪的最小可用预算（低于此值直接丢弃）
+_MIN_FITTED_LINE_BUDGET = 80
+#: 采样时识别真实用户行的前缀（``render_summary_message`` 的输出格式）
+_USER_LINE_PREFIX = "[user]:"
+
+
+def _fit_line_to_budget(line: str, budget: int) -> Optional[str]:
+    """把单行装进预算：装不下时保留头部 60% + 尾部 40%。
+
+    工具结果/长消息的关键信息常在尾部（traceback、exit code、结论），
+    所以裁剪保留一个像样的尾部而不是只留开头。
+    """
+    if budget <= 0:
+        return None
+    if len(line) <= budget:
+        return line
+    if budget < _MIN_FITTED_LINE_BUDGET:
+        return None
+    marker = "…"
+    usable = budget - len(marker)
+    head = max(1, int(usable * 0.6))
+    tail = usable - head
+    if tail <= 0:
+        return line[:usable] + marker
+    return line[:head] + marker + line[-tail:]
+
 
 def sample_messages_for_summary(
     messages: Sequence[MessageLike],
@@ -152,46 +180,69 @@ def sample_messages_for_summary(
     early_budget = int(max_chars * _SAMPLE_EARLY_RATIO)
     middle_budget = int(max_chars * _SAMPLE_MIDDLE_RATIO)
 
-    # 最近段：从尾部向前取，直到耗尽预算
+    # 最近段：从尾部向前取，直到耗尽预算（装不下时按预算裁剪单行）
     recent_lines: List[str] = []
     recent_chars = 0
     for i in range(n - 1, -1, -1):
-        line = formatted[i]
-        if recent_chars + len(line) > recent_budget:
+        fitted = _fit_line_to_budget(formatted[i], recent_budget - recent_chars)
+        if fitted is None:
             break
-        recent_lines.append(line)
-        recent_chars += len(line)
+        recent_lines.append(fitted)
+        recent_chars += len(fitted)
     recent_lines.reverse()
     recent_start = n - len(recent_lines)
 
-    # 早期段：从头部向后取
+    # 早期段：从头部向后取（同样支持单行裁剪）
     early_lines: List[str] = []
     early_chars = 0
     early_end = 0
     for i in range(n):
         if i >= recent_start:
             break
-        line = formatted[i]
-        if early_chars + len(line) > early_budget:
+        fitted = _fit_line_to_budget(formatted[i], early_budget - early_chars)
+        if fitted is None:
             break
-        early_lines.append(line)
-        early_chars += len(line)
+        early_lines.append(fitted)
+        early_chars += len(fitted)
         early_end = i + 1
 
-    # 中间段：均匀采样
-    middle_lines: List[str] = []
+    # 中间段（P1-A）：先保留老 user 消息，再用剩余预算均匀采样其余行
+    middle_entries: List[Tuple[int, str]] = []
     middle_chars = 0
     middle_start = early_end
     middle_end = recent_start
-    step = 1
     if middle_start < middle_end and middle_budget > 0:
-        step = max(1, (middle_end - middle_start) * 200 // middle_budget)
-        for i in range(middle_start, middle_end, step):
+        used_indices: set = set()
+        user_budget = int(middle_budget * _SAMPLE_MIDDLE_USER_RATIO)
+        user_chars = 0
+        for i in range(middle_start, middle_end):
             line = formatted[i]
-            if middle_chars + len(line) > middle_budget:
-                break
-            middle_lines.append(line)
-            middle_chars += len(line)
+            if not line.startswith(_USER_LINE_PREFIX):
+                continue
+            fitted = _fit_line_to_budget(line, user_budget - user_chars)
+            if fitted is None:
+                continue
+            middle_entries.append((i, fitted))
+            user_chars += len(fitted)
+            used_indices.add(i)
+        remaining_budget = middle_budget - user_chars
+        if remaining_budget > 0:
+            span = middle_end - middle_start
+            step = max(1, span * 200 // remaining_budget)
+            for i in range(middle_start, middle_end, step):
+                if i in used_indices:
+                    continue
+                fitted = _fit_line_to_budget(
+                    formatted[i], remaining_budget - middle_chars
+                )
+                if fitted is None:
+                    continue
+                middle_entries.append((i, fitted))
+                middle_chars += len(fitted)
+        middle_entries.sort(key=lambda item: item[0])
+        middle_lines = [line for _index, line in middle_entries]
+    else:
+        middle_lines = []
 
     # 合并三段
     result = early_lines + middle_lines + recent_lines
