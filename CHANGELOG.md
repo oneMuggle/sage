@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.94] - 2026-12-09
+
+### Added
+- feat(task-system): J10 进程型作业重挂 + J11 stalled 徽章（批次 3C） (#3639)
+- feat(orchestration): 失败恢复 recipe 与恢复账本（P1-2） (#3641)
+- feat(context): 上下文管理 P1-B——溢出治理与工具结果经济学（急救阶梯/payload 去重/窗口预算） (#3638)
+- feat(orchestration): 后台子代理结果持久交付账本（P1-1，v43） (#3630)
+- feat(research): 写作/审稿确定性证据检索接地（grounding pack，批次 3） (#3626)
+- feat(task-system): 闲时任务内容键去重 + 失败分类/死信重排（批次 3B） (#3629)
+- feat(context): 上下文管理 P1-A——压缩保真与鲁棒性（审计/准入/采样/熔断阶梯/prepared 门控） (#3627)
+- feat(orchestration): 第三轮对标 P0 接线收口（lane 事件入看板/暂停态/事件枚举/心跳生效/工具中止态） (#3622)
+- feat(task-system): 定时增强 — per-job 时区(DST) + occurrence 保留策略（批次 3A） (#3619)
+- feat(research): 科研流水线接入智能体 —— research_pipeline 工具 + 文献阶段一键在对话中执行 (#3616)
+- feat(context): 上下文管理 P0 批次——缓存断点/压缩守卫/运行态携带/核算精度 (#3612)
+- feat(task-system): 批次 2E —— outbox 历史与静默策略下沉 + 任务健康聚合视图 + 任务中心动作矩阵 (#3611)
+- feat(research): 科研流水线护照快照与断点续接（P2-5） (#3608)
+- feat(context): P1-10 压缩锚点账本 + 技能调用账本 + 幽灵技能差异化拒绝 (#3605)
+- feat(context): P1-7 压缩窗口内冻结技能目录 + 偏差公告 + 前缀字节稳定化 (#3597)
+- feat(research): 文献与写作质量纪律 P2-4 — 纯函数 quality check + advisory 提示 + 评测第 7 类门禁 (#3596)
+- feat(task-system): 批次 2C+2D — 容量组预留槽 / per-owner lane（O10 / J9）+ 质量门禁 / WAITING（G8 / G9） (#3593)
+
+### Fixed
+- fix(ci): 依赖审计策略补 tar@7.5.22 两条 DoS 公告例外 (#3604)
+
 ## [v0.4.9-alpha.93] - 2026-12-07
 
 ### Added
