@@ -5,21 +5,36 @@
 - ``claim_due`` 的 idle level 分层（NONE < SHORT < DEEP）
 - claim 的并发上限（CAS + limit）
 - 重试计数与超过 ``max_retries`` 后落 FAILED
+- O11 内容键去重（QUEUED 最新胜 / RUNNING 观察者合并）
+- O12 失败分类（permanent 不耗重试 / 死信 failure_kind / requeue 复活）
 - ``recover_interrupted`` 把滞留 running 收口回 queued
 - ``cancel``（仅 QUEUED）/ ``delete``（仅终态）
-- 端点：POST 创建 / GET 列表 / GET 详情 / POST 取消 / DELETE 删除
+- 端点：POST 创建 / GET 列表 / GET 详情 / POST 取消 / POST 重排 / DELETE 删除
 """
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
+from backend.core.errors import LLMError, LLMErrorType
 from backend.data.off_peak_repository import OffPeakRepository
 from backend.domain.execution_conditions import IdleLevel
 from backend.domain.off_peak import (
+    FAILURE_KIND_DEAD_LETTER,
+    FAILURE_KIND_PERMANENT,
     OffPeakStatus,
     OffPeakTask,
+    compute_dedupe_key,
     create_off_peak_task,
+    normalize_prompt,
+)
+from backend.domain.time_utils import utc_now
+from backend.services.off_peak_failure import (
+    PERMANENT,
+    TRANSIENT,
+    classify_off_peak_failure,
 )
 from backend.services.off_peak_service import OffPeakService
 
@@ -80,24 +95,81 @@ class TestOffPeakTask:
         assert OffPeakStatus.QUEUED.is_terminal is False
         assert OffPeakStatus.RUNNING.is_terminal is False
 
+    def test_dedupe_key_normalizes_whitespace(self):
+        assert normalize_prompt("  整理\t笔记\n 内容 ") == "整理 笔记 内容"
+        a = compute_dedupe_key("sess-1", "整理  笔记\n内容")
+        b = compute_dedupe_key("sess-1", "整理 笔记 内容")
+        assert a == b
+        assert len(a) == 64
+
+    def test_dedupe_key_is_session_scoped(self):
+        assert compute_dedupe_key("sess-1", "p") != compute_dedupe_key(
+            "sess-2", "p"
+        )
+
+    def test_factory_sets_dedupe_key(self):
+        task = create_off_peak_task("sess-1", "t", "p")
+        assert task.dedupe_key == compute_dedupe_key("sess-1", "p")
+        assert task.failure_kind is None
+
 
 class TestServiceCrud:
     def test_create_task_persists(self, service: OffPeakService):
         task = service.create_task("sess-1", "标题", "prompt")
         assert service.get_task(task.task_id) is not None
 
-    def test_create_dedupes_same_title_within_session(
+    def test_create_dedupes_same_prompt_within_session(
         self, service: OffPeakService
     ):
-        first = service.create_task("sess-1", "整理笔记", "旧 prompt")
-        second = service.create_task("sess-1", "整理笔记", "新 prompt")
+        # O11：内容键去重 —— 同会话同 prompt（标题不同也算同内容）。
+        first = service.create_task("sess-1", "整理笔记", "同一 prompt")
+        second = service.create_task("sess-1", "整理笔记 v2", "同一 prompt")
 
         assert second.task_id == first.task_id
         reloaded = service.get_task(first.task_id)
         assert reloaded is not None
-        assert reloaded.prompt == "新 prompt"
+        assert reloaded.title == "整理笔记 v2"  # 最新胜包含标题
         queued = service.list_tasks("sess-1", status=OffPeakStatus.QUEUED)
         assert len(queued) == 1
+
+    def test_create_different_prompts_do_not_merge(
+        self, service: OffPeakService
+    ):
+        # O11：内容不同（即使标题相同）不再去重，各自排队。
+        first = service.create_task("sess-1", "整理笔记", "旧 prompt")
+        second = service.create_task("sess-1", "整理笔记", "新 prompt")
+
+        assert second.task_id != first.task_id
+        assert len(service.list_tasks("sess-1")) == 2
+
+    def test_create_merges_whitespace_variant_prompts(
+        self, service: OffPeakService
+    ):
+        first = service.create_task("sess-1", "t", "整理  笔记\n内容")
+        second = service.create_task("sess-1", "t", "整理 笔记 内容")
+
+        assert second.task_id == first.task_id
+
+    def test_create_while_running_returns_observer_merge(
+        self, service: OffPeakService
+    ):
+        # O11：同内容任务在飞时，重复提交不新建、不修改，直接返回在飞任务。
+        task = service.create_task("sess-1", "t", "p")
+        conn = service.repo.db.get_connection()
+        conn.execute(
+            "UPDATE off_peak_tasks SET status = 'running' WHERE task_id = ?",
+            (task.task_id,),
+        )
+        conn.commit()
+
+        again = service.create_task("sess-1", "t-renamed", "p", priority=9)
+
+        assert again.task_id == task.task_id
+        assert again.status is OffPeakStatus.RUNNING
+        reloaded = service.get_task(task.task_id)
+        assert reloaded is not None
+        assert reloaded.title == "t"  # 观察者合并不修改参数
+        assert reloaded.priority == 0
 
     def test_create_after_cancel_creates_new_task(
         self, service: OffPeakService
@@ -105,9 +177,18 @@ class TestServiceCrud:
         first = service.create_task("sess-1", "整理笔记", "p")
         service.cancel_task(first.task_id)
 
-        second = service.create_task("sess-1", "整理笔记", "p2")
+        # 终态任务不参与去重：同内容重提会新建。
+        second = service.create_task("sess-1", "整理笔记", "p")
 
         assert second.task_id != first.task_id
+
+    def test_create_same_prompt_different_sessions_no_merge(
+        self, service: OffPeakService
+    ):
+        a = service.create_task("sess-1", "t", "p")
+        b = service.create_task("sess-2", "t", "p")
+
+        assert a.task_id != b.task_id
 
     def test_list_all_tasks_crosses_sessions(self, service: OffPeakService):
         a = service.create_task("sess-1", "a", "p")
@@ -126,7 +207,7 @@ class TestServiceCrud:
 
     def test_list_tasks_filters_by_status(self, service: OffPeakService):
         queued = service.create_task("sess-1", "a", "p")
-        cancelled = service.create_task("sess-1", "b", "p")
+        cancelled = service.create_task("sess-1", "b", "p2")
         service.cancel_task(cancelled.task_id)
 
         tasks = service.list_tasks("sess-1", status=OffPeakStatus.QUEUED)
@@ -167,10 +248,10 @@ class TestClaimDue:
         self, service: OffPeakService
     ):
         # 全局 FIFO 会先取 sess-a 的前两条；公平轮转应各取一条。
-        service.create_task("sess-a", "a1", "p", idle_level_required=IdleLevel.NONE)
-        service.create_task("sess-a", "a2", "p", idle_level_required=IdleLevel.NONE)
-        service.create_task("sess-a", "a3", "p", idle_level_required=IdleLevel.NONE)
-        service.create_task("sess-b", "b1", "p", idle_level_required=IdleLevel.NONE)
+        service.create_task("sess-a", "a1", "pa1", idle_level_required=IdleLevel.NONE)
+        service.create_task("sess-a", "a2", "pa2", idle_level_required=IdleLevel.NONE)
+        service.create_task("sess-a", "a3", "pa3", idle_level_required=IdleLevel.NONE)
+        service.create_task("sess-b", "b1", "pb1", idle_level_required=IdleLevel.NONE)
 
         claimed = await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP, limit=2)
 
@@ -195,6 +276,7 @@ class TestClaimDue:
 
         assert second.task_id == first.task_id
         assert service.get_task(first.task_id).priority == 7
+
     @pytest.mark.asyncio()
     async def test_deep_idle_claims_deep_task(self, service: OffPeakService):
         service.create_task(
@@ -329,6 +411,138 @@ class TestRecovery:
     def test_recover_interrupted_ignores_queued(self, service: OffPeakService):
         service.create_task("sess-1", "t", "p")
         assert service.recover_interrupted() == []
+
+
+class TestFailureClassification:
+    def test_auth_failed_llm_error_is_permanent(self):
+        exc = LLMError(LLMErrorType.AUTH_FAILED, "invalid api key")
+        assert classify_off_peak_failure(exc) == PERMANENT
+
+    def test_permission_error_is_permanent(self):
+        assert classify_off_peak_failure(PermissionError("denied")) == PERMANENT
+
+    def test_rate_limited_is_transient(self):
+        exc = LLMError(LLMErrorType.RATE_LIMITED, "slow down")
+        assert classify_off_peak_failure(exc) == TRANSIENT
+
+    def test_unknown_errors_default_to_transient(self):
+        assert classify_off_peak_failure(RuntimeError("boom")) == TRANSIENT
+        timeout_exc = asyncio.TimeoutError()  # noqa: UP041 — py3.8 别名兼容
+        assert classify_off_peak_failure(timeout_exc) == TRANSIENT
+
+
+class TestFailureKinds:
+    @pytest.mark.asyncio()
+    async def test_permanent_failure_skips_retries(
+        self, service: OffPeakService
+    ):
+        # O12：凭证类错误重试无意义 —— 直接 FAILED，不消耗重试预算。
+        service.create_task(
+            "sess-1", "t", "p", idle_level_required=IdleLevel.NONE, max_retries=3
+        )
+
+        async def _auth_fail(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            raise LLMError(LLMErrorType.AUTH_FAILED, "invalid api key")
+
+        service.set_chat_executor(_auth_fail)
+        await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
+
+        task = service.list_tasks("sess-1")[0]
+        assert task.status is OffPeakStatus.FAILED
+        assert task.failure_kind == FAILURE_KIND_PERMANENT
+        assert task.retry_count == 0
+        assert task.next_retry_at is None
+
+    @pytest.mark.asyncio()
+    async def test_exhausted_retries_mark_dead_letter(
+        self, service: OffPeakService
+    ):
+        # O12：max_retries=0 时首次 transient 失败即死信。
+        service.create_task(
+            "sess-1", "t", "p", idle_level_required=IdleLevel.NONE, max_retries=0
+        )
+
+        async def _boom(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            raise RuntimeError("boom")
+
+        service.set_chat_executor(_boom)
+        await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
+
+        task = service.list_tasks("sess-1")[0]
+        assert task.status is OffPeakStatus.FAILED
+        assert task.failure_kind == FAILURE_KIND_DEAD_LETTER
+
+    @pytest.mark.asyncio()
+    async def test_transient_backoff_clears_failure_kind(
+        self, service: OffPeakService
+    ):
+        # 重试中的失败不写 failure_kind（只有终态才分类落库）。
+        service.create_task(
+            "sess-1", "t", "p", idle_level_required=IdleLevel.NONE, max_retries=3
+        )
+
+        async def _boom(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            raise RuntimeError("boom")
+
+        service.set_chat_executor(_boom)
+        await service.dispatch_due_tasks(idle_level=IdleLevel.DEEP)
+
+        task = service.list_tasks("sess-1")[0]
+        assert task.status is OffPeakStatus.QUEUED
+        assert task.retry_count == 1
+        assert task.failure_kind is None
+
+
+class TestRequeue:
+    @staticmethod
+    def _make_failed(service: OffPeakService) -> OffPeakTask:
+        task = service.create_task("sess-1", "t", "p")
+        conn = service.repo.db.get_connection()
+        conn.execute(
+            """
+            UPDATE off_peak_tasks
+            SET status = 'failed', retry_count = 3, error = 'boom',
+                failure_kind = 'dead_letter', completed_at = ?
+            WHERE task_id = ?
+            """,
+            (utc_now().isoformat(), task.task_id),
+        )
+        conn.commit()
+        return task
+
+    def test_requeue_resets_failed_task(self, service: OffPeakService):
+        task = self._make_failed(service)
+
+        requeued = service.requeue_task(task.task_id)
+
+        assert requeued is not None
+        assert requeued.status is OffPeakStatus.QUEUED
+        assert requeued.retry_count == 0
+        assert requeued.error is None
+        assert requeued.failure_kind is None
+        assert requeued.completed_at is None
+
+    def test_requeue_queued_returns_none(self, service: OffPeakService):
+        task = service.create_task("sess-1", "t", "p")
+        assert service.requeue_task(task.task_id) is None
+
+    def test_requeue_unknown_returns_none(self, service: OffPeakService):
+        assert service.requeue_task("nope") is None
 
 
 class TestEndpoints:
@@ -520,3 +734,67 @@ class TestEndpoints:
         resp = await client.delete(f"/api/v1/off-peak/{task.task_id}")
 
         assert resp.status_code == 409
+
+    @pytest.mark.asyncio()
+    async def test_requeue_endpoint(self, client, monkeypatch):
+        from backend.api import off_peak_router as router_mod
+
+        svc = OffPeakService(repo=OffPeakRepository())
+        task = svc.create_task("sess-1", "t", "p", idle_level_required=IdleLevel.NONE)
+        conn = svc.repo.db.get_connection()
+        conn.execute(
+            "UPDATE off_peak_tasks SET status = 'failed', "
+            "failure_kind = 'dead_letter' WHERE task_id = ?",
+            (task.task_id,),
+        )
+        conn.commit()
+        monkeypatch.setattr(router_mod, "get_off_peak_service", lambda: svc)
+
+        resp = await client.post(f"/api/v1/off-peak/{task.task_id}/requeue")
+
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "queued"
+
+    @pytest.mark.asyncio()
+    async def test_requeue_endpoint_404_for_unknown(self, client, monkeypatch):
+        from backend.api import off_peak_router as router_mod
+
+        svc = OffPeakService(repo=OffPeakRepository())
+        monkeypatch.setattr(router_mod, "get_off_peak_service", lambda: svc)
+
+        resp = await client.post("/api/v1/off-peak/nope/requeue")
+
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio()
+    async def test_requeue_endpoint_rejects_queued(self, client, monkeypatch):
+        from backend.api import off_peak_router as router_mod
+
+        svc = OffPeakService(repo=OffPeakRepository())
+        task = svc.create_task("sess-1", "t", "p", idle_level_required=IdleLevel.NONE)
+        monkeypatch.setattr(router_mod, "get_off_peak_service", lambda: svc)
+
+        resp = await client.post(f"/api/v1/off-peak/{task.task_id}/requeue")
+
+        assert resp.status_code == 409
+
+    @pytest.mark.asyncio()
+    async def test_get_endpoint_exposes_failure_kind(self, client, monkeypatch):
+        from backend.api import off_peak_router as router_mod
+
+        svc = OffPeakService(repo=OffPeakRepository())
+        task = svc.create_task("sess-1", "t", "p", idle_level_required=IdleLevel.NONE)
+        conn = svc.repo.db.get_connection()
+        conn.execute(
+            "UPDATE off_peak_tasks SET status = 'failed', "
+            "error = 'invalid api key', failure_kind = 'permanent' "
+            "WHERE task_id = ?",
+            (task.task_id,),
+        )
+        conn.commit()
+        monkeypatch.setattr(router_mod, "get_off_peak_service", lambda: svc)
+
+        resp = await client.get(f"/api/v1/off-peak/{task.task_id}")
+
+        assert resp.status_code == 200
+        assert resp.json()["failure_kind"] == "permanent"

@@ -26,14 +26,13 @@ export interface OffPeakTask {
   queue_position?: number | null;
   /** O9：最早可运行时间（退避中）。 */
   next_eligible_at?: string | null;
+  /** O12：失败分类（permanent = 重试无意义；dead_letter = 重试耗尽）。 */
+  failure_kind?: 'permanent' | 'dead_letter' | null;
 }
 
 export const offPeakApi = {
   async listAll(params?: { status?: string; limit?: number }): Promise<OffPeakTask[]> {
-    const resp = await invoke<{ tasks?: OffPeakTask[] }>(
-      'off_peak_list_all',
-      params ?? {},
-    );
+    const resp = await invoke<{ tasks?: OffPeakTask[] }>('off_peak_list_all', params ?? {});
     return Array.isArray(resp?.tasks) ? resp.tasks : [];
   },
 
