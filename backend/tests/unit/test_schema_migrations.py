@@ -137,6 +137,7 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         # v40 通知 outbox 覆盖历史（notification_outbox_history）
         # v41 定时任务 per-task 时区（scheduled_tasks.timezone）
         # v42 闲时任务内容去重键 + 失败分类（off_peak_tasks.dedupe_key/failure_kind）
+        # v43 后台子代理结果持久交付账本（agent_deliveries）
         assert versions == {
             1,
             2,
@@ -180,6 +181,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             40,
             41,
             42,
+            # v43 后台子代理结果持久交付账本（agent_deliveries）
+            43,
         }
         # schema_version 表已建（账本就绪）
     finally:

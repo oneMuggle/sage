@@ -81,6 +81,9 @@ from backend.data.migrations.v41_scheduled_task_timezone import (
 from backend.data.migrations.v42_off_peak_dedupe_failure_kind import (
     _v42_off_peak_dedupe_failure_kind,
 )
+from backend.data.migrations.v43_agent_deliveries import (
+    _v43_agent_deliveries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -690,6 +693,9 @@ register_migration(
     42,
     "off_peak_dedupe_failure_kind",
     _v42_off_peak_dedupe_failure_kind,
+)
+register_migration(
+    43, "agent_deliveries", _v43_agent_deliveries
 )
 
 

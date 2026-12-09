@@ -276,6 +276,7 @@ from backend.api.chat_stream_support import (  # noqa: F401 — 再导出面
     _memory_used_event_from_hits,
     _ndjson,
     _validate_chat_images,
+    deliver_pending_agent_notes,
 )
 
 
@@ -909,6 +910,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 依赖 _run_loop_active，窗口内插话被 409 拒绝，前端静默降级为
             # 排队（用户感知为"插话变成下一轮消息"）。
             agent.begin_accept_steer()
+            # P1-1（2026-12-09）：补达上一轮未投递的后台子代理结果 ——
+            # 完成时注入窗口关闭/进程重启的 pending 记录在此进入主 agent
+            # 队列（下一迭代边界生效），投递成功即标记 delivered。
+            deliver_pending_agent_notes(agent, data.session_id)
 
             # Build system prompt with specialist persona support (M0)
             from backend.chat.specialist_prompt_composer import compose_system_prompt
