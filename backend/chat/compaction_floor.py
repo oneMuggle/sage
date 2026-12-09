@@ -47,8 +47,23 @@ _ANCHOR_CATEGORIES: Tuple[Tuple[str, re.Pattern[str], int], ...] = (
 _COMMIT_CATEGORY_INDEX = 2
 _PATH_CATEGORY_INDEX = 3
 
+#: 「编号」类下标（审计用）
+_NUMBER_CATEGORY_INDEX = 1
+
 #: 「链接」类在 ``_ANCHOR_CATEGORIES`` 中的下标（路径区间剔除用）
 _LINK_CATEGORY_INDEX = len(_ANCHOR_CATEGORIES) - 1
+
+#: 摘要审计使用的锚点类别（编号/提交/路径/链接；错误行与技能账本不参与
+#: ——错误长句逐字要求过严，容易误报）
+_AUDIT_CATEGORY_INDICES: Tuple[int, ...] = (
+    _NUMBER_CATEGORY_INDEX,
+    _COMMIT_CATEGORY_INDEX,
+    _PATH_CATEGORY_INDEX,
+    _LINK_CATEGORY_INDEX,
+)
+#: 审计每类最多条数 / 总条数上限 / 单条字符上限
+_AUDIT_CATEGORY_CAP = 4
+_AUDIT_TOKEN_MAX_CHARS = 120
 
 #: 技能调用账本的字符预算（与锚点预算分开计）
 _SKILL_LEDGER_BUDGET_CHARS = 240
@@ -129,17 +144,13 @@ def _reject_anchor(index: int, token: str) -> bool:
     return False
 
 
-def _anchor_lines(messages: Sequence[MessageLike], budget: int) -> List[str]:
-    """类别化锚点账本：每类限量 + 词频优先 + 省略如实标注。
+def _anchor_stats(
+    messages: Sequence[MessageLike],
+) -> List[Dict[str, List[int]]]:
+    """各类别锚点的出现统计：``{token: [count, last_seen_ordinal]}``。
 
-    对标 hermes ``_build_anchor_index``：摘要模型会把 SHA、编号、错误串
-    这类"针尖事实"改写丢失，而这些恰恰是后续操作要逐字引用的。统计口径：
-    每类内按 ``(-count, -last_seen)`` 排序（反复引用者优先，近期出现
-    决胜）；渲染重复次数 ``(xN)``；被每类上限或总预算截断的条目**如实
-    标注条数**，不让模型把"未列出"误读为"不存在"（与 P1-7 偏差公告同理）。
-
-    跨类去重由"链接区间优先"承担：URL/spill locator 内部的片段归「链接」，
-    收录时按区间包含剔除（各类 token 形状互斥，不存在同 token 跨类）。
+    链接区间优先：URL/spill locator 内部的片段归「链接」，不以其他类别
+    重复列出（各类 token 形状互斥，不存在同 token 跨类）。
     """
     stats: List[Dict[str, List[int]]] = [{} for _ in _ANCHOR_CATEGORIES]
     link_pattern = _ANCHOR_CATEGORIES[_LINK_CATEGORY_INDEX][1]
@@ -167,6 +178,22 @@ def _anchor_lines(messages: Sequence[MessageLike], budget: int) -> List[str]:
                 else:
                     entry[0] += 1
                     entry[1] = ordinal
+    return stats
+
+
+def _anchor_lines(messages: Sequence[MessageLike], budget: int) -> List[str]:
+    """类别化锚点账本：每类限量 + 词频优先 + 省略如实标注。
+
+    对标 hermes ``_build_anchor_index``：摘要模型会把 SHA、编号、错误串
+    这类"针尖事实"改写丢失，而这些恰恰是后续操作要逐字引用的。统计口径：
+    每类内按 ``(-count, -last_seen)`` 排序（反复引用者优先，近期出现
+    决胜）；渲染重复次数 ``(xN)``；被每类上限或总预算截断的条目**如实
+    标注条数**，不让模型把"未列出"误读为"不存在"（与 P1-7 偏差公告同理）。
+
+    跨类去重由"链接区间优先"承担：URL/spill locator 内部的片段归「链接」，
+    收录时按区间包含剔除（各类 token 形状互斥，不存在同 token 跨类）。
+    """
+    stats = _anchor_stats(messages)
 
     lines: List[str] = []
     used = 0
@@ -197,6 +224,30 @@ def _anchor_lines(messages: Sequence[MessageLike], budget: int) -> List[str]:
             lines.append(note)
             used += len(note) + (1 if len(lines) > 1 else 0)
     return lines
+
+
+def anchor_tokens_for_audit(
+    messages: Sequence[MessageLike], limit: int = 10
+) -> List[str]:
+    """审计用关键标识符（编号/提交/路径/链接；不含错误长句与技能账本）。
+
+    类内按 ``(-count, -last_seen)`` 排序；每类最多 4 条、总条数不超过
+    ``limit``、单条 ≤120 字符。摘要审计要求这些 token 在 LLM 摘要中逐字
+    出现（对标 openclaw ``compaction-safeguard-quality`` 的标识符覆盖）。
+    """
+    stats = _anchor_stats(messages)
+    tokens: List[str] = []
+    for index in _AUDIT_CATEGORY_INDICES:
+        ranked = sorted(
+            stats[index].items(), key=lambda item: (-item[1][0], -item[1][1])
+        )
+        for token, _entry in ranked[:_AUDIT_CATEGORY_CAP]:
+            if len(token) > _AUDIT_TOKEN_MAX_CHARS or token in tokens:
+                continue
+            tokens.append(token)
+            if len(tokens) >= limit:
+                return tokens
+    return tokens
 
 
 def _skill_lines(messages: Sequence[MessageLike], budget: int) -> List[str]:
@@ -295,6 +346,7 @@ def floor_summary_content(
 
 
 __all__ = [
+    "anchor_tokens_for_audit",
     "build_compaction_floor",
     "floor_summary_content",
     "strip_compaction_floor",

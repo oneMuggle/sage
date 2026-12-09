@@ -147,7 +147,8 @@ async def test_compact_messages_with_prefix_uses_incremental_instruction():
     messages[0] = {"role": "assistant", "content": f"{CONTINUATION_PREFIX}\n第一轮摘要"}
     await compact_messages_with_prefix(messages, client, keep_recent=6)
 
-    last = client.chat.call_args[0][0][-1]["content"]
+    # P1-A 起审计可能追加一次纠错调用；压缩请求本身是首次调用。
+    last = client.chat.call_args_list[0][0][0][-1]["content"]
     assert last == COMPACTION_INSTRUCTION_INCREMENTAL_ZH
     assert last != COMPACTION_INSTRUCTION_ZH
 
@@ -157,7 +158,8 @@ async def test_compact_messages_with_prefix_uses_plain_instruction_without_summa
     client = _make_llm_client("新摘要")
     await compact_messages_with_prefix(_long_messages(14), client, keep_recent=6)
 
-    assert client.chat.call_args[0][0][-1]["content"] == COMPACTION_INSTRUCTION_ZH
+    first_call = client.chat.call_args_list[0][0][0]
+    assert first_call[-1]["content"] == COMPACTION_INSTRUCTION_ZH
 
 
 # ── M2: 扁平化摘要合并防通胀 ────────────────────────────────────────────────
