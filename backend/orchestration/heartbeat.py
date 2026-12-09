@@ -85,12 +85,15 @@ class HeartbeatMonitor:
                 continue
 
             age_ms = now_ms - lane.heartbeat.last_ping_at
+            # 2026-12-08（评审 M3）：只在状态**跃迁**时触发回调 —— 持续停滞的
+            # lane 不得每 30s 重复外显 lane.stalled canonical 事件。
+            previous_status = lane.heartbeat.status
 
             # Check if transport is dead
             if not lane.heartbeat.transport_alive:
                 lane.heartbeat.status = HeartbeatStatus.TRANSPORT_DEAD
                 self.lane_registry.update_lane(lane)
-                if self.on_dead:
+                if self.on_dead and previous_status != HeartbeatStatus.TRANSPORT_DEAD:
                     await self.on_dead(lane)
                 continue
 
@@ -98,7 +101,7 @@ class HeartbeatMonitor:
             if age_ms > self.dead_after * 1000:
                 lane.heartbeat.status = HeartbeatStatus.TRANSPORT_DEAD
                 self.lane_registry.update_lane(lane)
-                if self.on_dead:
+                if self.on_dead and previous_status != HeartbeatStatus.TRANSPORT_DEAD:
                     await self.on_dead(lane)
                 continue
 
@@ -106,7 +109,7 @@ class HeartbeatMonitor:
             if age_ms > self.stalled_after * 1000:
                 lane.heartbeat.status = HeartbeatStatus.STALLED
                 self.lane_registry.update_lane(lane)
-                if self.on_stalled:
+                if self.on_stalled and previous_status != HeartbeatStatus.STALLED:
                     await self.on_stalled(lane)
                 continue
 

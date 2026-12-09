@@ -608,7 +608,7 @@ function RightPanelInner({
             />
           </>
         ) : tab === 'agents' ? (
-          <AgentsPanel />
+          <AgentsPanel board={taskBoard} />
         ) : (
           <ArtifactsSection
             artifacts={artifacts}

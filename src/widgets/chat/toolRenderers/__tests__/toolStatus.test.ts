@@ -61,6 +61,12 @@ describe('inferToolStatus — structured signals', () => {
   it('returns running while no result has arrived', () => {
     expect(inferToolStatus(makeTc())).toBe('running');
   });
+
+  it('marks metadata.aborted as aborted even without a result (2026-12-08)', () => {
+    expect(inferToolStatus(makeTc({ metadata: { aborted: true } }))).toBe('aborted');
+    // 有结果但被标记中止（防御）同样优先
+    expect(inferToolStatus(makeTc({ result: 'ok', metadata: { aborted: true } }))).toBe('aborted');
+  });
 });
 
 describe('errorSummary', () => {

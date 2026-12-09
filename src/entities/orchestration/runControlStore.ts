@@ -154,6 +154,7 @@ function applyEventToSnapshot(
       'run.failed': 'failed',
       'run.cancelled': 'cancelled',
       'run.paused': 'paused',
+      'run.resumed': 'running',
     };
     const terminalRunStatuses = new Set(['completed', 'failed', 'cancelled']);
     if (statusMap[event_type]) {
@@ -223,6 +224,9 @@ function applyEventToSnapshot(
     'task.cancel_requested': 'cancelled',
     'task.cancelled': 'cancelled',
     'task.blocked': 'blocked',
+    'task.skipped': 'skipped',
+    'task.paused': 'paused',
+    'task.resumed': 'running',
   };
 
   if (taskStatusMap[event_type]) {
@@ -240,6 +244,13 @@ function applyEventToSnapshot(
   }
   if (payload.error && typeof payload.error === 'string') {
     task.error = payload.error as string;
+  }
+  // 2026-12-08：依赖/标签随生命周期 payload 透传（依赖图数据源）。
+  if (Array.isArray(payload.blocked_by)) {
+    task.blocked_by = (payload.blocked_by as unknown[]).map(String);
+  }
+  if (typeof payload.label === 'string' && payload.label) {
+    task.label = payload.label;
   }
 
   tasks[taskIdx] = task;
@@ -272,7 +283,8 @@ function applyEventToSnapshot(
       t.status === 'succeeded' ||
       t.status === 'completed' ||
       t.status === 'failed' ||
-      t.status === 'cancelled',
+      t.status === 'cancelled' ||
+      t.status === 'skipped',
   );
   const isExplicitTerminal = explicitTerminalRunIds.has(run_id);
   if (allTerminal && tasks.length > 0 && !isExplicitTerminal) {

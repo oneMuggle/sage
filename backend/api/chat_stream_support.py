@@ -160,6 +160,7 @@ def _build_orchestration_dispatcher(
     workspace_root: Optional[str],
     session_id: Optional[str] = None,
     step_confirm: bool = False,
+    lane_registry: Any = None,
 ) -> ChatDispatcher:
     """构造 ChatDispatcher；非法 run_id 的 ValueError 重抛为前端可读文案。
 
@@ -168,6 +169,10 @@ def _build_orchestration_dispatcher(
     repr 与英文，直接透传给前端不可读。这里只改写文案：**拒绝语义保留**，
     不吞错、不降级 single（非法 run_id 是客户端 bug，应显式失败提示刷新，
     而非用"单机模式"掩盖）。
+
+    ``lane_registry``（2026-12-08）：调用方传入 ``app.state.lane_registry``
+    时聊天 lane 与 HeartbeatMonitor 共用同一注册表（此前 dispatcher 自建
+    实例，心跳监控对聊天编排完全失效）。None 时保持旧行为。
     """
     try:
         return ChatDispatcher(
@@ -180,6 +185,7 @@ def _build_orchestration_dispatcher(
             workspace_root=workspace_root,
             session_id=session_id,
             step_confirm=step_confirm,
+            lane_registry=lane_registry,
         )
     except ValueError as exc:
         raise ValueError(

@@ -1285,6 +1285,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         # Phase 3 (2026-10-28): 步骤级确认开关传给 dispatcher，
                         # 派发前对计划条目跑 confirm_marker 判定是否暂停。
                         step_confirm=step_confirm_enabled,
+                        # 2026-12-08：与 HeartbeatMonitor 共享同一 LaneRegistry
+                        # （此前 dispatcher 自建实例，心跳监控对聊天编排失效）。
+                        lane_registry=getattr(request.app.state, "lane_registry", None),
                     )
                     # P2-9 (2026-08-14): 进程内注册表登记 —— 长连接期间 run 级
                     # cancel 端点能定位到本 dispatcher 并置位取消事件。
