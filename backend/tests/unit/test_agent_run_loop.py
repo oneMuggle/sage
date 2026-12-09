@@ -1092,7 +1092,7 @@ async def test_overflow_first_aid_compacts_and_retries(monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_overflow_persists_after_max_first_aid_attempts(monkeypatch):
-    """始终溢出 → 两次急救压缩耗尽后按原错误面抛出（不无限重试）。"""
+    """始终溢出 → 三次急救（阶梯 6/2/1）+ 一次溢出恢复耗尽后按原错误面抛出。"""
     monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
     agent = SageAgent()
     agent._reset_read_dedup = MagicMock()
@@ -1107,10 +1107,32 @@ async def test_overflow_persists_after_max_first_aid_attempts(monkeypatch):
     with pytest.raises(LLMError) as exc_info:
         await _consume()
     assert exc_info.value.type == LLMErrorType.CONTEXT_OVERFLOW
-    # 初始 1 次 + 2 次急救重试 + 1 次溢出恢复 = 4 次调用
-    assert agent.llm_client.chat.await_count == 4
-    # P1-12: run 起点 + 2 次急救 + 1 次溢出恢复，每处改写历史后都重置去重。
-    assert agent._reset_read_dedup.call_count >= 3
+    # 初始 1 次 + 3 次急救重试 + 1 次溢出恢复 = 5 次调用
+    assert agent.llm_client.chat.await_count == 5
+    # P1-12: run 起点 + 3 次急救 + 1 次溢出恢复，每处改写历史后都重置去重。
+    assert agent._reset_read_dedup.call_count >= 4
+
+
+@pytest.mark.asyncio()
+async def test_overflow_same_payload_not_retried(monkeypatch):
+    """急救没能改变 payload（短消息无可截断）→ 不再盲目重试同一字节。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = AsyncMock(side_effect=_overflow_error())
+
+    messages = [{"role": "user", "content": "hi"}]
+
+    async def _consume() -> None:
+        async for _ in agent.run_loop(messages):
+            pass
+
+    with pytest.raises(LLMError) as exc_info:
+        await _consume()
+    assert exc_info.value.type == LLMErrorType.CONTEXT_OVERFLOW
+    # 首次失败后急救无改动 → digest 相同 → 只调用一次
+    assert agent.llm_client.chat.await_count == 1
 
 
 @pytest.mark.asyncio()

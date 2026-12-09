@@ -30,6 +30,15 @@ DEFAULT_TOOL_RESULT_CAP_CHARS = 102_400
 #: env 覆盖键
 ENV_TOOL_RESULT_CAP_CHARS = "SAGE_TOOL_RESULT_CAP_CHARS"
 
+#: run 级工具结果累计预算默认值（512 KiB 字符）。P1-B 起在窗口已知时
+#: 按窗口派生（见 :func:`resolve_tool_result_run_budget_chars`）。
+DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS = 512_000
+#: run 级预算 env 覆盖键（0 保留"全部截断"旧语义）
+ENV_TOOL_RESULT_RUN_BUDGET_CHARS = "SAGE_TOOL_RESULT_RUN_BUDGET_CHARS"
+#: P1-B: 累计工具结果 ≤ 窗口 token 的 50%，按 3.5 chars/token 粗换算。
+_RUN_BUDGET_WINDOW_TOKEN_RATIO = 0.5
+_CHARS_PER_TOKEN_FOR_BUDGET = 3.5
+
 #: 跳过 cap 的工具名（防止 read_spill 结果被 cap 导致无限递归）
 SKIP_SPILL_TOOLS = frozenset({"read_spill"})
 
@@ -50,6 +59,32 @@ def _resolve_max_chars(max_chars: Optional[int] = None) -> int:
         except ValueError:
             pass
     return DEFAULT_TOOL_RESULT_CAP_CHARS
+
+
+def resolve_tool_result_run_budget_chars(
+    context_window: Optional[int] = None,
+) -> int:
+    """解析 run 级工具结果累计预算（字符，P1-B）。
+
+    优先级：env 显式覆盖（0 保留"全部截断"旧语义）> 窗口派生
+    ``min(512k, window*0.5*3.5)`` > 默认 512k（窗口未知）。
+    """
+    raw = os.environ.get(ENV_TOOL_RESULT_RUN_BUDGET_CHARS, "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value >= 0:
+                return value
+        except ValueError:
+            pass
+    if context_window is not None and context_window > 0:
+        derived = int(
+            context_window
+            * _RUN_BUDGET_WINDOW_TOKEN_RATIO
+            * _CHARS_PER_TOKEN_FOR_BUDGET
+        )
+        return max(1, min(DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS, derived))
+    return DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS
 
 
 def cap_tool_result_for_context(
@@ -128,7 +163,10 @@ def cap_tool_result_for_context(
 
 __all__ = [
     "DEFAULT_TOOL_RESULT_CAP_CHARS",
+    "DEFAULT_TOOL_RESULT_RUN_BUDGET_CHARS",
     "ENV_TOOL_RESULT_CAP_CHARS",
+    "ENV_TOOL_RESULT_RUN_BUDGET_CHARS",
     "SKIP_SPILL_TOOLS",
     "cap_tool_result_for_context",
+    "resolve_tool_result_run_budget_chars",
 ]
