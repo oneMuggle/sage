@@ -123,3 +123,34 @@ def test_select_grounding_units_returns_structured_selection() -> None:
     assert units[0].kind == "claim"
     assert units[1].kind == "abstract"
     assert units[1].paper_key == "p1"
+
+
+def test_fulltext_hits_rank_before_abstracts_and_respect_budget() -> None:
+    from types import SimpleNamespace
+
+    papers = [_paper("p1", "检索增强摘要。")]
+    hits = [
+        SimpleNamespace(paper_key="p9", text="全文命中一。", score=0.9),
+        SimpleNamespace(paper_key="p9", text="全文命中二。", score=0.8),
+    ]
+    block = build_grounding_block(
+        "检索增强", papers, (), max_units=3, fulltext_hits=hits
+    )
+    assert block.index("全文命中一") < block.index("全文命中二")
+    assert block.index("全文命中二") < block.index("检索增强摘要")
+    assert "（全文）" in block
+    # 预算：全文命中优先占满 2 个槽位，摘要被挤出
+    limited = build_grounding_block(
+        "检索增强", papers, (), max_units=2, fulltext_hits=hits
+    )
+    assert "全文命中一" in limited
+    assert "全文命中二" in limited
+    assert "检索增强摘要" not in limited
+
+
+def test_fulltext_hit_without_key_renders_unscoped() -> None:
+    from types import SimpleNamespace
+
+    hit = SimpleNamespace(paper_key=None, text="无键全文片段。", score=0.5)
+    block = build_grounding_block("查询", (), (), fulltext_hits=[hit])
+    assert "- 无键全文片段。（全文）" in block
