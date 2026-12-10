@@ -10,7 +10,7 @@ import json
 import logging
 import sqlite3
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from backend.data.database import get_database
@@ -51,9 +51,11 @@ class GoalRepository:
                     degradation_level, last_error,
                     trigger_mode, execution_conditions, block_reason,
                     revision, boot_id, status_reason,
-                    quality_gates, wait_on
+                    quality_gates, wait_on,
+                    recoverable_at, progress_updated_at, progress_reminded_at,
+                    fresh_context
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     goal.id,
@@ -96,6 +98,18 @@ class GoalRepository:
                         if goal.wait_on is not None
                         else None
                     ),
+                    goal.recoverable_at.isoformat() if goal.recoverable_at else None,
+                    (
+                        goal.progress_updated_at.isoformat()
+                        if goal.progress_updated_at
+                        else None
+                    ),
+                    (
+                        goal.progress_reminded_at.isoformat()
+                        if goal.progress_reminded_at
+                        else None
+                    ),
+                    1 if goal.fresh_context else 0,
                 ),
             )
             conn.commit()
@@ -177,6 +191,10 @@ class GoalRepository:
                     status_reason = ?,
                     quality_gates = ?,
                     wait_on = ?,
+                    recoverable_at = ?,
+                    progress_updated_at = ?,
+                    progress_reminded_at = ?,
+                    fresh_context = ?,
                     revision = revision + 1
                 WHERE id = ?
                 """,
@@ -218,6 +236,18 @@ class GoalRepository:
                         if goal.wait_on is not None
                         else None
                     ),
+                    goal.recoverable_at.isoformat() if goal.recoverable_at else None,
+                    (
+                        goal.progress_updated_at.isoformat()
+                        if goal.progress_updated_at
+                        else None
+                    ),
+                    (
+                        goal.progress_reminded_at.isoformat()
+                        if goal.progress_reminded_at
+                        else None
+                    ),
+                    1 if goal.fresh_context else 0,
                     goal.id,
                 ),
             )
@@ -247,6 +277,8 @@ class GoalRepository:
                 degradation_level = ?, last_error = ?, trigger_mode = ?,
                 execution_conditions = ?, block_reason = ?, boot_id = ?,
                 status_reason = ?, quality_gates = ?, wait_on = ?,
+                recoverable_at = ?, progress_updated_at = ?,
+                progress_reminded_at = ?, fresh_context = ?,
                 revision = revision + 1
             WHERE id = ? AND revision = ?
             """,
@@ -288,6 +320,18 @@ class GoalRepository:
                     if goal.wait_on is not None
                     else None
                 ),
+                goal.recoverable_at.isoformat() if goal.recoverable_at else None,
+                (
+                    goal.progress_updated_at.isoformat()
+                    if goal.progress_updated_at
+                    else None
+                ),
+                (
+                    goal.progress_reminded_at.isoformat()
+                    if goal.progress_reminded_at
+                    else None
+                ),
+                1 if goal.fresh_context else 0,
                 goal.id,
                 int(expected_revision),
             ),
@@ -721,6 +765,333 @@ class GoalRepository:
         )
         conn.commit()
 
+    # ─── G11：轮内运行心跳 ──────────────────────────────────────────
+
+    def heartbeat_open_rounds(self, goal_id: str) -> int:
+        """给该目标所有未收口轮次账本行刷 ``heartbeat_at``。
+
+        执行循环的心跳 task 每 30s 调用一次；进程崩溃重启后，
+        恢复扫描按最后心跳结算中断轮的活跃时长。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE goal_execution_rounds
+            SET heartbeat_at = ?
+            WHERE goal_id = ? AND completed_at IS NULL
+            """,
+            (utc_now().isoformat(), goal_id),
+        )
+        conn.commit()
+        return cursor.rowcount
+
+    def list_open_rounds(self, goal_id: str) -> List[dict]:
+        """返回该目标尚未收口（completed_at IS NULL）的轮次账本行。"""
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """
+            SELECT * FROM goal_execution_rounds
+            WHERE goal_id = ? AND completed_at IS NULL
+            ORDER BY round_number ASC
+            """,
+            (goal_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    # ─── G11：中断轮心跳结算 ────────────────────────────────────────
+
+    def settle_interrupted_rounds(
+        self, goal_id: str, cap_seconds: int = 3600
+    ) -> int:
+        """按最后心跳结算崩溃中断的轮次（启动恢复用）。
+
+        ``autonomous_goals.rounds`` JSON 只含执行循环自行收口的轮次，
+        ``_active_seconds`` 只累计它们；进程崩溃时开放的账本行从未进入
+        该 JSON，活跃时长会被低估。这里对每个开放行：
+
+        - 账本行 ``completed_at`` 回填为
+          ``min(heartbeat_at or started_at, started_at + cap)``，
+          避免 ``reset_running_to_paused`` 按重启时刻收口而过记时长；
+        - JSON 中缺同轮号时补一条结算轮（幂等：已存在则跳过）。
+
+        返回本次补进 JSON 的结算轮数。
+        """
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """
+            SELECT id, round_number, started_at, heartbeat_at,
+                   tokens_used, tasks_executed, tasks_succeeded, tasks_failed,
+                   checkpoints_verified
+            FROM goal_execution_rounds
+            WHERE goal_id = ? AND completed_at IS NULL
+            ORDER BY round_number ASC
+            """,
+            (goal_id,),
+        ).fetchall()
+        if not rows:
+            return 0
+
+        goal_row = conn.execute(
+            "SELECT rounds FROM autonomous_goals WHERE id = ?", (goal_id,)
+        ).fetchone()
+        if goal_row is None:
+            return 0
+        try:
+            rounds = json.loads(goal_row["rounds"]) if goal_row["rounds"] else []
+        except (TypeError, json.JSONDecodeError):
+            rounds = []
+        existing_numbers = {
+            int(r.get("round_number", -1))
+            for r in rounds
+            if isinstance(r, dict) and r.get("round_number") is not None
+        }
+
+        settled = 0
+        for row in rows:
+            started = ensure_utc(datetime.fromisoformat(row["started_at"]))
+            heartbeat_at = row["heartbeat_at"]
+            last_activity = (
+                ensure_utc(datetime.fromisoformat(heartbeat_at))
+                if heartbeat_at
+                else started
+            )
+            capped = started + timedelta(seconds=int(cap_seconds))
+            completed = max(started, min(last_activity, capped))
+            conn.execute(
+                """
+                UPDATE goal_execution_rounds
+                SET completed_at = ?,
+                    error_message = COALESCE(
+                        error_message, 'process interrupted (heartbeat settle)'
+                    )
+                WHERE id = ? AND completed_at IS NULL
+                """,
+                (completed.isoformat(), row["id"]),
+            )
+            number = int(row["round_number"])
+            if number in existing_numbers:
+                continue
+            rounds.append(
+                {
+                    "round_number": number,
+                    "started_at": started.isoformat(),
+                    "completed_at": completed.isoformat(),
+                    "tasks_executed": int(row["tasks_executed"] or 0),
+                    "tasks_succeeded": int(row["tasks_succeeded"] or 0),
+                    "tasks_failed": int(row["tasks_failed"] or 0),
+                    "tokens_used": int(row["tokens_used"] or 0),
+                    "checkpoints_verified": int(
+                        row["checkpoints_verified"] or 0
+                    ),
+                    "degradation_level": "none",
+                    "error_message": "process interrupted (heartbeat settle)",
+                }
+            )
+            existing_numbers.add(number)
+            settled += 1
+        if settled:
+            conn.execute(
+                """
+                UPDATE autonomous_goals
+                SET rounds = ?, current_round = MAX(current_round, ?)
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(rounds, ensure_ascii=False),
+                    max(existing_numbers),
+                    goal_id,
+                ),
+            )
+        conn.commit()
+        return settled
+
+    # ─── G12：usage_limited（配额/限流可恢复状态）────────────────────
+
+    def mark_usage_limited(
+        self, goal_id: str, recoverable_at: str, detail: str
+    ) -> bool:
+        """RUNNING → USAGE_LIMITED：记录可恢复时刻并释放 claim。
+
+        仅当目标仍为 RUNNING 时生效（并发 pause/cancel 时放弃写回）。
+        revision + 1，与其它状态流转一致。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = 'usage_limited',
+                claim_running = 0,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                recoverable_at = ?,
+                last_error = ?,
+                status_reason = ?,
+                revision = revision + 1
+            WHERE id = ? AND status = 'running'
+            """,
+            (
+                recoverable_at,
+                detail[:500],
+                json.dumps(
+                    {"code": "usage-limited", "detail": detail[:500]},
+                    ensure_ascii=False,
+                ),
+                goal_id,
+            ),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def find_due_usage_limited(
+        self, now_iso: Optional[str] = None
+    ) -> List[Goal]:
+        """返回可恢复时刻已到（recoverable_at <= now）的 USAGE_LIMITED 目标。"""
+        from backend.utils.timezones import utc_now
+
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            SELECT * FROM autonomous_goals
+            WHERE status = 'usage_limited'
+              AND recoverable_at IS NOT NULL
+              AND recoverable_at <= ?
+            """,
+            (now_iso or utc_now().isoformat(),),
+        )
+        return [self._row_to_goal(row) for row in cursor.fetchall()]
+
+    def restore_usage_limited_to_pending(self, goal_id: str) -> bool:
+        """USAGE_LIMITED 到期 → PENDING（调度器随后按时间窗自动启动）。"""
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = 'pending',
+                recoverable_at = NULL,
+                status_reason = NULL,
+                last_error = NULL,
+                revision = revision + 1
+            WHERE id = ? AND status = 'usage_limited'
+            """,
+            (goal_id,),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    # ─── G13：进度提醒（加权完成度长期不动）──────────────────────────
+
+    def touch_progress(self, goal_id: str, at_iso: Optional[str] = None) -> None:
+        """记录完成度最后变化时间（G13 提醒扫描依据）。"""
+        from backend.utils.timezones import utc_now
+
+        conn = self.db.get_connection()
+        conn.execute(
+            "UPDATE autonomous_goals SET progress_updated_at = ? WHERE id = ?",
+            (at_iso or utc_now().isoformat(), goal_id),
+        )
+        conn.commit()
+
+    def find_stale_progress_goals(
+        self, progress_cutoff_iso: str, reminded_cutoff_iso: str
+    ) -> List[Goal]:
+        """返回 RUNNING 且完成度长期未更新、且近期未提醒过的目标。"""
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            SELECT * FROM autonomous_goals
+            WHERE status = 'running'
+              AND (progress_updated_at IS NULL OR progress_updated_at < ?)
+              AND (progress_reminded_at IS NULL OR progress_reminded_at < ?)
+            """,
+            (progress_cutoff_iso, reminded_cutoff_iso),
+        )
+        return [self._row_to_goal(row) for row in cursor.fetchall()]
+
+    def mark_progress_reminded(
+        self, goal_id: str, at_iso: Optional[str] = None
+    ) -> None:
+        """记录一次进度提醒（去抖，避免重复推送）。"""
+        from backend.utils.timezones import utc_now
+
+        conn = self.db.get_connection()
+        conn.execute(
+            "UPDATE autonomous_goals SET progress_reminded_at = ? WHERE id = ?",
+            (at_iso or utc_now().isoformat(), goal_id),
+        )
+        conn.commit()
+
+    # ─── G15：mutation 幂等回执 ─────────────────────────────────────
+
+    def claim_operation_receipt(
+        self,
+        operation_id: str,
+        goal_id: Optional[str],
+        action: str,
+        fingerprint: str,
+        issued_at_iso: str,
+    ) -> Optional[dict]:
+        """尝试预占 operation_id（INSERT OR IGNORE）。
+
+        返回 ``None`` 表示预占成功（调用方执行 mutation 后回填 response）；
+        返回已有行 dict 表示该 operation_id 已被占用，由调用方比较指纹
+        决定回放回执还是 409。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            INSERT OR IGNORE INTO goal_operation_receipts
+                (operation_id, goal_id, action, fingerprint, issued_at, response)
+            VALUES (?, ?, ?, ?, ?, NULL)
+            """,
+            (operation_id, goal_id, action, fingerprint, issued_at_iso),
+        )
+        conn.commit()
+        if cursor.rowcount > 0:
+            return None
+        return self.get_operation_receipt(operation_id)
+
+    def get_operation_receipt(self, operation_id: str) -> Optional[dict]:
+        conn = self.db.get_connection()
+        row = conn.execute(
+            "SELECT * FROM goal_operation_receipts WHERE operation_id = ?",
+            (operation_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def complete_operation_receipt(
+        self, operation_id: str, goal_id: Optional[str], response_json: str
+    ) -> None:
+        """回填执行结果（create 场景可顺带回填新目标的 goal_id）。"""
+        conn = self.db.get_connection()
+        conn.execute(
+            """
+            UPDATE goal_operation_receipts
+            SET response = ?, goal_id = COALESCE(goal_id, ?)
+            WHERE operation_id = ?
+            """,
+            (response_json, goal_id, operation_id),
+        )
+        conn.commit()
+
+    def delete_operation_receipt(self, operation_id: str) -> None:
+        """执行失败时删除预占，允许同一 operation_id 重试。"""
+        conn = self.db.get_connection()
+        conn.execute(
+            "DELETE FROM goal_operation_receipts WHERE operation_id = ?",
+            (operation_id,),
+        )
+        conn.commit()
+
+    def prune_operation_receipts(self, before_iso: str) -> int:
+        """清理发放窗口外的回执（24h TTL）。"""
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            "DELETE FROM goal_operation_receipts WHERE issued_at < ?",
+            (before_iso,),
+        )
+        conn.commit()
+        return cursor.rowcount
+
     def list_execution_rounds(
         self, goal_id: str, limit: int = 50
     ) -> List[dict]:
@@ -840,4 +1211,20 @@ class GoalRepository:
             ),
             quality_gates=quality_gates_data,
             wait_on=wait_on_data,
+            recoverable_at=(
+                ensure_utc(datetime.fromisoformat(row["recoverable_at"]))
+                if row["recoverable_at"]
+                else None
+            ),
+            progress_updated_at=(
+                ensure_utc(datetime.fromisoformat(row["progress_updated_at"]))
+                if row["progress_updated_at"]
+                else None
+            ),
+            progress_reminded_at=(
+                ensure_utc(datetime.fromisoformat(row["progress_reminded_at"]))
+                if row["progress_reminded_at"]
+                else None
+            ),
+            fresh_context=bool(row["fresh_context"]),
         )

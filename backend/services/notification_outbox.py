@@ -65,6 +65,10 @@ ORCH_RUN_KINDS = frozenset(
     }
 )
 
+#: G13：加权完成度长期不动的进度提醒 kind（与 goal 终态通知分开，避免
+#: 幂等 id 覆盖同一目标的暂停/完成通知）。
+GOAL_PROGRESS_KIND = "goal_progress"
+
 #: 支持的 kind 白名单（防御性校验，避免拼写错误悄悄入库）。
 SUPPORTED_KINDS = frozenset(
     {
@@ -75,6 +79,7 @@ SUPPORTED_KINDS = frozenset(
         "off_peak_task",
         TODO_REMINDER_KIND,
         PROJECT_HEALTH_KIND,
+        GOAL_PROGRESS_KIND,
     }
 ) | ORCH_RUN_KINDS
 
@@ -165,10 +170,17 @@ def push_goal_notification(goal: Any) -> None:
     """便利函数：将 Goal 非运行态写入 outbox（替代 GoalNotificationQueue.push）。
 
     Phase 2：除 completed/failed 外，blocked/paused（自动熔断/预算暂停）
-    也会通知用户；running/pending 等非落定态仍不推。
+    也会通知用户；G12 起 USAGE_LIMITED（配额/限流暂停，到期自动恢复）
+    同样推送。running/pending 等非落定态仍不推。
     """
     status = getattr(goal.status, "value", goal.status)
-    if status not in ("completed", "failed", "blocked", "paused"):
+    if status not in (
+        "completed",
+        "failed",
+        "blocked",
+        "paused",
+        "usage_limited",
+    ):
         return
 
     name = (getattr(goal, "name", "") or getattr(goal, "id", "")).strip()[:60]
@@ -179,16 +191,45 @@ def push_goal_notification(goal: Any) -> None:
         "failed": f"❌ 闲时目标失败：{name}",
         "blocked": f"⏸ 闲时目标已阻塞：{name}",
         "paused": f"⏸ 闲时目标已暂停：{name}",
+        "usage_limited": f"🕒 闲时目标配额受限已暂停：{name}",
     }
+    body = (error or "").strip()[:200]
+    recoverable_at = getattr(goal, "recoverable_at", None)
+    if status == "usage_limited" and recoverable_at is not None:
+        body = (
+            f"{body}；将在 {recoverable_at.isoformat()} 后自动重试，"
+            "也可手动恢复"
+        ).strip("；")
     payload = {
         "kind": "goal",
         "goal_id": str(getattr(goal, "id", "")),
         "status": "succeeded" if status == "completed" else status,
         "title": titles[status],
-        "body": (error or "").strip()[:200],
+        "body": body,
         "created_at": utc_now().isoformat(),
     }
     push_notification("goal", str(getattr(goal, "id", "unknown")), payload)
+
+
+def push_goal_progress_notification(goal: Any) -> None:
+    """G13：加权完成度长期不动时的进度提醒（独立 kind，幂等覆盖）。"""
+    name = (getattr(goal, "name", "") or getattr(goal, "id", "")).strip()[:60]
+    percentage = float(getattr(goal, "completion_percentage", 0.0) or 0.0)
+    round_no = int(getattr(goal, "current_round", 0) or 0)
+    payload = {
+        "kind": "goal",
+        "goal_id": str(getattr(goal, "id", "")),
+        "status": "progress_stalled",
+        "title": f"🐢 闲时目标进度停滞：{name}",
+        "body": (
+            f"完成度 {percentage:.0f}% 长期未变化（第 {round_no} 轮），"
+            "可在目标详情中查看检查点或调整计划"
+        ),
+        "created_at": utc_now().isoformat(),
+    }
+    push_notification(
+        GOAL_PROGRESS_KIND, str(getattr(goal, "id", "unknown")), payload
+    )
 
 
 def push_background_notification(

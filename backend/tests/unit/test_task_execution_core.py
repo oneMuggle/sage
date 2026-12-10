@@ -51,7 +51,11 @@ CREATE TABLE autonomous_goals (
     boot_id TEXT,
     status_reason TEXT,
     wait_on TEXT,
-    quality_gates TEXT NOT NULL DEFAULT '[]'
+    quality_gates TEXT NOT NULL DEFAULT '[]',
+    recoverable_at TEXT,
+    progress_updated_at TEXT,
+    progress_reminded_at TEXT,
+    fresh_context INTEGER NOT NULL DEFAULT 0
 )
 """
 
@@ -80,7 +84,8 @@ CREATE TABLE goal_execution_rounds (
     checkpoints_verified INTEGER DEFAULT 0,
     degradation_level TEXT DEFAULT 'none',
     error_message TEXT,
-    llm_review TEXT
+    llm_review TEXT,
+    heartbeat_at TEXT
 )
 """
 
