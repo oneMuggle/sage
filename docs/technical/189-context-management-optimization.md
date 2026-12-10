@@ -646,6 +646,27 @@ Spill 可回读。
 （三档急救共 5 次调用；相同 payload 仅 1 次）、`test_tool_result_cap`
 （窗口派生 / 封顶 / env 覆盖）。
 
+### 8.10 P2-A 批次：缓存温热经济学与媒体急救（2026-12-10）
+
+**1. 暖缓存门控 tail_demotion（`backend/chat/context_pipeline.py`）**
+
+`prepare` / `prepare_async` 新增可选 `cache_warm` 参数；暖缓存且压力
+< 85% 窗口时跳过 Layer 1.6 tail_demotion（小回收不值得改写前缀、打断
+prompt cache 命中）；冷缓存 / 高压力 / 窗口未知保持旧行为。agent 以
+"上次成功响应时刻 < `SAGE_PROMPT_CACHE_TTL_SECONDS`（默认 300s，
+`resolve_cache_ttl_seconds`）"近似温热（`_cache_likely_warm`），每次成功
+响应后更新时刻。
+
+**2. 溢出媒体优先剥离（`overflow_recovery.py` + agent）**
+
+`contains_media(messages)` + 既有但此前从未接线的 `strip_media_for_retry`：
+CONTEXT_OVERFLOW 时先剥离图片/视频块（保留全部文本，每轮最多一次），
+digest 变化才重试；失败再走 6/2/1 急救阶梯与溢出恢复。
+
+**测试**：`test_context_pipeline_cache_warm`（门控 / 压力门槛 / 窗口未知 /
+TTL env）、`test_overflow_recovery_v2`（contains_media）、
+`test_agent_run_loop`（媒体优先剥离端到端、cache 温热度判定）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |

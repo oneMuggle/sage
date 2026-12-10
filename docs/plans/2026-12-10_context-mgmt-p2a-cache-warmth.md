@@ -40,10 +40,10 @@
 
 ## 4. 实施步骤
 
-- [ ] 步骤 1：`resolve_cache_ttl_seconds` + pipeline `cache_warm` 门控 + 测试。
-- [ ] 步骤 2：agent `_last_response_monotonic` / `_cache_likely_warm` 接线 + 测试（pipeline 传参）。
-- [ ] 步骤 3：`contains_media` + 溢出媒体优先剥离 + 测试（含 agent 端到端）。
-- [ ] 步骤 4：定向回归 + ruff + 架构棘轮。
+- [x] 步骤 1：`resolve_cache_ttl_seconds` + pipeline `cache_warm` 门控 + 测试。
+- [x] 步骤 2：agent `_last_response_monotonic` / `_cache_likely_warm` 接线 + 测试（pipeline 传参）。
+- [x] 步骤 3：`contains_media` + 溢出媒体优先剥离 + 测试（含 agent 端到端）。
+- [x] 步骤 4：定向回归 + ruff + 架构棘轮。
 - [ ] 步骤 5：技术文档 §8.10 + 计划勾选；PR main + win7；CI 绿后合并。
 
 ## 5. 测试计划
