@@ -12,7 +12,6 @@ agent.run_loop() 状态机测试
 from __future__ import annotations
 
 import json
-import time
 from types import SimpleNamespace
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1177,15 +1176,17 @@ async def test_overflow_strips_media_before_first_aid(monkeypatch):
     )
 
 
-def test_cache_likely_warm_tracks_last_response(monkeypatch):
-    """P2-A: 上次响应在 TTL 内视为温热；超时/从未响应为冷。"""
+def test_cache_likely_warm_uses_cache_clock_evidence(monkeypatch):
+    """P2-B: 温热由缓存证据驱动（assumed 暖 / cold 冷 / 无证据冷）。"""
     agent = SageAgent()
     monkeypatch.delenv("SAGE_PROMPT_CACHE_TTL_SECONDS", raising=False)
     assert agent._cache_likely_warm() is False
-    agent._last_response_monotonic = time.monotonic()
+    # 无命中证据、TTL 内 → assumed 暖（P2-A 旧语义）
+    agent._cache_clock.observe({"prompt_tokens": 2000, "cached_tokens": 0})
     assert agent._cache_likely_warm() is True
-    monkeypatch.setenv("SAGE_PROMPT_CACHE_TTL_SECONDS", "1")
-    agent._last_response_monotonic = time.monotonic() - 5
+    # 曾命中后最近一次未命中 → cold
+    agent._cache_clock.observe({"prompt_tokens": 2000, "cached_tokens": 1500})
+    agent._cache_clock.observe({"prompt_tokens": 2000, "cached_tokens": 0})
     assert agent._cache_likely_warm() is False
 
 
