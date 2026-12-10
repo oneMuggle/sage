@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -203,8 +202,8 @@ class Checkpoint:
             weight = float(data.get("weight", 1.0))
         except (TypeError, ValueError):
             weight = 1.0
-        if not math.isfinite(weight) or weight <= 0:
-            weight = 1.0  # 非正 / NaN / inf 一律按等权
+        if not (weight > 0 and weight < float("inf")):
+            weight = 1.0  # 非正 / NaN / inf 一律按等权（domain 层禁 import math）
 
         return cls(
             id=data["id"],
