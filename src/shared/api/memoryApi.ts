@@ -804,12 +804,13 @@ export const memoryApi = {
    * Task 4.3: 拉取质量分低于阈值的候选记忆 (最差优先)。
    *
    * 后端 GET /memory/quality-candidates 只返 is_valid=1 / invalid_at IS NULL 的
-   * episodic + semantic 行。threshold 默认 0.4, limit 默认 50 (上限 200)。
+   * episodic + semantic 行。threshold 默认 0.55（2026-12-10 校准）, limit 默认 50。
+   * 返回值带 ``total``：截断前候选总数，供记忆页「低质量」统计卡使用。
    */
   async getQualityCandidates(
     limit: number = 50,
     threshold: number = QUALITY_LOW_THRESHOLD,
-  ): Promise<MemoryQualityCandidate[]> {
+  ): Promise<{ items: MemoryQualityCandidate[]; total: number }> {
     const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
     const rawThreshold = Number(threshold);
     const safeThreshold = Number.isFinite(rawThreshold)
@@ -822,8 +823,8 @@ export const memoryApi = {
           limit: safeLimit,
           threshold: safeThreshold,
         });
-        if (!isRecord(raw) || !Array.isArray(raw.items)) return [];
-        return (raw.items as unknown[]).filter(isRecord).map((r): MemoryQualityCandidate => {
+        if (!isRecord(raw) || !Array.isArray(raw.items)) return { items: [], total: 0 };
+        const items = (raw.items as unknown[]).filter(isRecord).map((r): MemoryQualityCandidate => {
           const memoryTypeRaw = asOptionalString(r.memory_type);
           return {
             id: asOptionalString(r.id) ?? '',
@@ -835,6 +836,7 @@ export const memoryApi = {
             access_count: asNumber(r.access_count, 0),
           };
         });
+        return { items, total: asNumber(raw.total, items.length) };
       } catch (error) {
         throw handleApiError(error);
       }

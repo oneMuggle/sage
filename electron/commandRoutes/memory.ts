@@ -93,13 +93,13 @@ export const memoryRoutes: Record<string, CommandRoute> = {
       reason: a?.reason as string | undefined,
     }),
   },
-  // Task 4.3: 批量清理低质量记忆
+  // Task 4.3: 批量清理低质量记忆（2026-12-10 阈值校准 0.4→0.55）
   get_quality_candidates: {
     method: 'GET',
     path: (a) => {
       const params = new URLSearchParams({
         limit: String((a?.limit as number) ?? 50),
-        threshold: String((a?.threshold as number) ?? 0.4),
+        threshold: String((a?.threshold as number) ?? 0.55),
       });
       return `/api/v1/memory/quality-candidates?${params.toString()}`;
     },
