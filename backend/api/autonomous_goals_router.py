@@ -19,9 +19,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from backend.domain.autonomous_goals import (
@@ -40,11 +40,40 @@ from backend.domain.execution_conditions import (
 from backend.domain.session_target import BLOCKED_AFTER_CONSECUTIVE_ROUNDS
 from backend.services.checkpoint_manager import CheckpointManager
 from backend.services.goal_gates import normalize_quality_gates
+from backend.services.goal_operation_receipts import (
+    GoalOperationError,
+    execute_with_receipt_async,
+)
 from backend.services.goal_service import GoalService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/goals", tags=["autonomous-goals"])
+
+#: G15：幂等回执 header 说明（各 mutation 端点共用同一语义）。
+_OPERATION_ID_DESCRIPTION = (
+    "G15 幂等回执键：客户端每次 mutation 应生成新 UUID 并在重试时复用；"
+    "同键同内容重放直接返回首次结果（24h 窗口）"
+)
+
+
+async def _execute_mutation(
+    service: GoalService,
+    operation_id: Optional[str],
+    goal_id: Optional[str],
+    action: str,
+    payload: Any,
+    executor: Callable[[], Any],
+) -> Any:
+    """G15：带幂等回执执行 goal mutation，回执拒绝统一映射 HTTP 409。"""
+    try:
+        return await execute_with_receipt_async(
+            service.goal_repo, operation_id, goal_id, action, payload, executor
+        )
+    except GoalOperationError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=err.to_detail()
+        ) from err
 
 
 # ─── 请求/响应模型 ───────────────────────────────────────────────────
@@ -135,6 +164,10 @@ class CreateGoalIn(BaseModel):
         default_factory=list,
         description="确定性质量门禁（≤5 条，G8）",
     )
+    fresh_context: bool = Field(
+        default=False,
+        description="G14：每轮 prompt 只用不可变目标 + 上一轮结构化交接，不累积历史",
+    )
 
     class Config:
         extra = "forbid"
@@ -162,7 +195,11 @@ class UpdateGoalIn(BaseModel):
     )
     status: Optional[str] = Field(
         default=None,
-        pattern="^(pending|running|paused|waiting|completed|failed|cancelled)$",
+        pattern="^(pending|running|paused|waiting|completed|failed|cancelled|usage_limited)$",
+    )
+    fresh_context: Optional[bool] = Field(
+        default=None,
+        description="G14：切换 fresh-context 模式（每轮只带目标 + 上轮交接）",
     )
 
     class Config:
@@ -179,6 +216,9 @@ class CheckpointOut(BaseModel):
     verification_command: Optional[str] = None
     expected_pattern: Optional[str] = None
     verified: bool = False
+    weight: float = Field(
+        default=1.0, description="G13：完成度加权聚合权重（非有限值按 1.0）"
+    )
 
     @classmethod
     def from_checkpoint(cls, cp: Checkpoint) -> CheckpointOut:
@@ -190,6 +230,7 @@ class CheckpointOut(BaseModel):
             verification_command=cp.verification_command,
             expected_pattern=cp.expected_pattern,
             verified=cp.verified,
+            weight=cp.weight,
         )
 
 
@@ -230,6 +271,15 @@ class GoalOut(BaseModel):
     quality_gates: List[Dict[str, Any]] = Field(
         default_factory=list, description="确定性质量门禁（G8）"
     )
+    recoverable_at: Optional[str] = Field(
+        default=None, description="G12：USAGE_LIMITED 的自动恢复时刻（ISO8601）"
+    )
+    progress_updated_at: Optional[str] = Field(
+        default=None, description="G13：完成度最近一次变化的时刻（ISO8601）"
+    )
+    fresh_context: bool = Field(
+        default=False, description="G14：fresh-context 模式开关"
+    )
 
     @classmethod
     def from_goal(cls, goal: Goal) -> GoalOut:
@@ -258,6 +308,15 @@ class GoalOut(BaseModel):
             status_reason=goal.status_reason,
             wait_on=goal.wait_on,
             quality_gates=list(goal.quality_gates or []),
+            recoverable_at=(
+                goal.recoverable_at.isoformat() if goal.recoverable_at else None
+            ),
+            progress_updated_at=(
+                goal.progress_updated_at.isoformat()
+                if goal.progress_updated_at
+                else None
+            ),
+            fresh_context=goal.fresh_context,
         )
 
 
@@ -399,78 +458,100 @@ async def list_goals(
 
 
 @router.post("", response_model=GoalOut, status_code=status.HTTP_201_CREATED)
-async def create_goal(payload: CreateGoalIn) -> GoalOut:
+async def create_goal(
+    payload: CreateGoalIn,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """创建新目标"""
     service = _get_goal_service()
 
-    time_window = None
-    if payload.time_window:
-        tw = payload.time_window
-        from backend.domain.autonomous_goals import PricingTier
+    async def _create() -> Dict[str, Any]:
+        time_window = None
+        if payload.time_window:
+            tw = payload.time_window
+            from backend.domain.autonomous_goals import PricingTier
 
-        time_window = TimeWindow(
-            off_peak_start=tw.off_peak_start,
-            off_peak_end=tw.off_peak_end,
-            weekends_off_peak=tw.weekends_off_peak,
-            holidays=tw.holidays,
-            min_pricing_tier=PricingTier(tw.min_pricing_tier),
-            timezone=tw.timezone,
-        )
-
-    budget = None
-    if payload.budget:
-        b = payload.budget
-        budget = ExecutionBudget(
-            max_rounds=b.max_rounds,
-            max_hours=b.max_hours,
-            max_tokens=b.max_tokens,
-            stop_on_failure=b.stop_on_failure,
-        )
-
-    # 转换执行条件
-    execution_conditions = []
-    for cond_payload in payload.execution_conditions:
-        execution_conditions.append(
-            ExecutionCondition(
-                type=ConditionType(cond_payload.type),
-                params=cond_payload.params,
+            time_window = TimeWindow(
+                off_peak_start=tw.off_peak_start,
+                off_peak_end=tw.off_peak_end,
+                weekends_off_peak=tw.weekends_off_peak,
+                holidays=tw.holidays,
+                min_pricing_tier=PricingTier(tw.min_pricing_tier),
+                timezone=tw.timezone,
             )
+
+        budget = None
+        if payload.budget:
+            b = payload.budget
+            budget = ExecutionBudget(
+                max_rounds=b.max_rounds,
+                max_hours=b.max_hours,
+                max_tokens=b.max_tokens,
+                stop_on_failure=b.stop_on_failure,
+            )
+
+        # 转换执行条件
+        execution_conditions = []
+        for cond_payload in payload.execution_conditions:
+            execution_conditions.append(
+                ExecutionCondition(
+                    type=ConditionType(cond_payload.type),
+                    params=cond_payload.params,
+                )
+            )
+
+        goal = await service.create_goal(
+            name=payload.name,
+            description=payload.description,
+            time_window=time_window,
+            budget=budget,
+            session_id=payload.session_id,
+            trigger_mode=TriggerMode(payload.trigger_mode),
+            execution_conditions=execution_conditions,
+            quality_gates=normalize_quality_gates(
+                [
+                    g.model_dump() if hasattr(g, "model_dump") else g.dict()
+                    for g in payload.quality_gates
+                ]
+            ),
+            fresh_context=payload.fresh_context,
         )
 
-    goal = await service.create_goal(
-        name=payload.name,
-        description=payload.description,
-        time_window=time_window,
-        budget=budget,
-        session_id=payload.session_id,
-        trigger_mode=TriggerMode(payload.trigger_mode),
-        execution_conditions=execution_conditions,
-        quality_gates=normalize_quality_gates(
-            [
-                g.model_dump() if hasattr(g, "model_dump") else g.dict()
-                for g in payload.quality_gates
-            ]
-        ),
-    )
-
-    # 自动生成检查点
-    if payload.auto_generate_checkpoints:
-        try:
-            from backend.orchestration.llm_factory import load_llm_config_from_settings
-
-            llm_config = load_llm_config_from_settings()
-            checkpoint_mgr = _get_checkpoint_manager()
-            checkpoints = await checkpoint_mgr.generate_checkpoints(goal, llm_config=llm_config)
-            if checkpoints:
-                goal.checkpoints = checkpoints
-                await service.update_goal(goal)
-                logger.info(
-                    f"Auto-generated {len(checkpoints)} checkpoints for goal {goal.id}"
+        # 自动生成检查点
+        if payload.auto_generate_checkpoints:
+            try:
+                from backend.orchestration.llm_factory import (
+                    load_llm_config_from_settings,
                 )
-        except Exception as e:
-            logger.warning(f"Auto-generate checkpoints failed: {e}")
 
-    return GoalOut.from_goal(goal)
+                llm_config = load_llm_config_from_settings()
+                checkpoint_mgr = _get_checkpoint_manager()
+                checkpoints = await checkpoint_mgr.generate_checkpoints(
+                    goal, llm_config=llm_config
+                )
+                if checkpoints:
+                    goal.checkpoints = checkpoints
+                    await service.update_goal(goal)
+                    logger.info(
+                        f"Auto-generated {len(checkpoints)} checkpoints "
+                        f"for goal {goal.id}"
+                    )
+            except Exception as e:
+                logger.warning(f"Auto-generate checkpoints failed: {e}")
+
+        return GoalOut.from_goal(goal).model_dump()
+
+    result = await _execute_mutation(
+        service,
+        operation_id,
+        None,
+        "create_goal",
+        payload.model_dump(),
+        _create,
+    )
+    return GoalOut(**result)
 
 
 @router.get("/{goal_id}", response_model=GoalOut)
@@ -512,76 +593,107 @@ async def list_goal_plan_revisions(
 
 
 @router.put("/{goal_id}", response_model=GoalOut)
-async def update_goal(goal_id: str, payload: UpdateGoalIn) -> GoalOut:
+async def update_goal(
+    goal_id: str,
+    payload: UpdateGoalIn,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """更新目标"""
     service = _get_goal_service()
-    goal = await service.get_goal(goal_id)
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
 
-    # 更新字段
-    if payload.name is not None:
-        goal.name = payload.name
-    if payload.description is not None:
-        goal.description = payload.description
-    if payload.status is not None:
-        goal.status = GoalStatus(payload.status)
-    if payload.time_window is not None:
-        tw = payload.time_window
-        from backend.domain.autonomous_goals import PricingTier
+    async def _update() -> Dict[str, Any]:
+        goal = await service.get_goal(goal_id)
+        if not goal:
+            raise HTTPException(status_code=404, detail="Goal not found")
 
-        goal.time_window = TimeWindow(
-            off_peak_start=tw.off_peak_start,
-            off_peak_end=tw.off_peak_end,
-            weekends_off_peak=tw.weekends_off_peak,
-            holidays=tw.holidays,
-            min_pricing_tier=PricingTier(tw.min_pricing_tier),
-            timezone=tw.timezone,
-        )
-    if payload.budget is not None:
-        b = payload.budget
-        goal.budget = ExecutionBudget(
-            max_rounds=b.max_rounds,
-            max_hours=b.max_hours,
-            max_tokens=b.max_tokens,
-            stop_on_failure=b.stop_on_failure,
-        )
-    if payload.trigger_mode is not None:
-        goal.trigger_mode = TriggerMode(payload.trigger_mode)
-    if payload.execution_conditions is not None:
-        goal.execution_conditions = [
-            ExecutionCondition(
-                type=ConditionType(cond.type),
-                params=cond.params,
+        # 更新字段
+        if payload.name is not None:
+            goal.name = payload.name
+        if payload.description is not None:
+            goal.description = payload.description
+        if payload.status is not None:
+            goal.status = GoalStatus(payload.status)
+        if payload.time_window is not None:
+            tw = payload.time_window
+            from backend.domain.autonomous_goals import PricingTier
+
+            goal.time_window = TimeWindow(
+                off_peak_start=tw.off_peak_start,
+                off_peak_end=tw.off_peak_end,
+                weekends_off_peak=tw.weekends_off_peak,
+                holidays=tw.holidays,
+                min_pricing_tier=PricingTier(tw.min_pricing_tier),
+                timezone=tw.timezone,
             )
-            for cond in payload.execution_conditions
-        ]
-    if payload.quality_gates is not None:
-        goal.quality_gates = normalize_quality_gates(
-            [
-                g.model_dump() if hasattr(g, "model_dump") else g.dict()
-                for g in payload.quality_gates
+        if payload.budget is not None:
+            b = payload.budget
+            goal.budget = ExecutionBudget(
+                max_rounds=b.max_rounds,
+                max_hours=b.max_hours,
+                max_tokens=b.max_tokens,
+                stop_on_failure=b.stop_on_failure,
+            )
+        if payload.trigger_mode is not None:
+            goal.trigger_mode = TriggerMode(payload.trigger_mode)
+        if payload.execution_conditions is not None:
+            goal.execution_conditions = [
+                ExecutionCondition(
+                    type=ConditionType(cond.type),
+                    params=cond.params,
+                )
+                for cond in payload.execution_conditions
             ]
-        )
+        if payload.quality_gates is not None:
+            goal.quality_gates = normalize_quality_gates(
+                [
+                    g.model_dump() if hasattr(g, "model_dump") else g.dict()
+                    for g in payload.quality_gates
+                ]
+            )
+        if payload.fresh_context is not None:
+            goal.fresh_context = payload.fresh_context
 
-    updated = await service.update_goal(goal)
-    return GoalOut.from_goal(updated)
+        updated = await service.update_goal(goal)
+        return GoalOut.from_goal(updated).model_dump()
+
+    result = await _execute_mutation(
+        service,
+        operation_id,
+        goal_id,
+        "update_goal",
+        payload.model_dump(),
+        _update,
+    )
+    return GoalOut(**result)
 
 
 @router.delete("/{goal_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
-async def delete_goal(goal_id: str) -> Response:
+async def delete_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> Response:
     """删除目标"""
     service = _get_goal_service()
-    goal = await service.get_goal(goal_id)
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
 
-    if goal.status == GoalStatus.RUNNING:
-        raise HTTPException(
-            status_code=409, detail="Cannot delete a running goal, cancel it first"
-        )
+    async def _delete() -> None:
+        goal = await service.get_goal(goal_id)
+        if not goal:
+            raise HTTPException(status_code=404, detail="Goal not found")
 
-    await service.delete_goal(goal_id)
+        if goal.status == GoalStatus.RUNNING:
+            raise HTTPException(
+                status_code=409, detail="Cannot delete a running goal, cancel it first"
+            )
+
+        await service.delete_goal(goal_id)
+
+    await _execute_mutation(
+        service, operation_id, goal_id, "delete_goal", None, _delete
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -589,25 +701,49 @@ async def delete_goal(goal_id: str) -> Response:
 
 
 @router.post("/{goal_id}/start", response_model=GoalOut)
-async def start_goal(goal_id: str) -> GoalOut:
+async def start_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """启动目标执行"""
     service = _get_goal_service()
-    try:
+
+    async def _start() -> Dict[str, Any]:
         goal = await service.start_execution(goal_id)
-        return GoalOut.from_goal(goal)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service, operation_id, goal_id, "start_goal", None, _start
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
 
 
 @router.post("/{goal_id}/pause", response_model=GoalOut)
-async def pause_goal(goal_id: str) -> GoalOut:
+async def pause_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """暂停目标执行"""
     service = _get_goal_service()
-    try:
+
+    async def _pause() -> Dict[str, Any]:
         goal = await service.pause_execution(goal_id)
-        return GoalOut.from_goal(goal)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service, operation_id, goal_id, "pause_goal", None, _pause
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
 
 
 @router.post("/{goal_id}/wait", response_model=GoalOut)
@@ -645,37 +781,74 @@ async def resolve_goal_wait(goal_id: str) -> GoalOut:
 
 
 @router.post("/{goal_id}/cancel", response_model=GoalOut)
-async def cancel_goal(goal_id: str) -> GoalOut:
+async def cancel_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """取消目标执行"""
     service = _get_goal_service()
-    try:
+
+    async def _cancel() -> Dict[str, Any]:
         goal = await service.cancel_execution(goal_id)
-        return GoalOut.from_goal(goal)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service, operation_id, goal_id, "cancel_goal", None, _cancel
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
 
 
 @router.post("/{goal_id}/block", response_model=GoalOut)
-async def block_goal(goal_id: str, payload: BlockGoalIn) -> GoalOut:
+async def block_goal(
+    goal_id: str,
+    payload: BlockGoalIn,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """阻塞目标执行（附原因码，不自动续轮）"""
     service = _get_goal_service()
-    try:
+
+    async def _block() -> Dict[str, Any]:
         reason = BlockReason(code=payload.code, detail=payload.detail)
         goal = await service.block_execution(goal_id, reason)
-        return GoalOut.from_goal(goal)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service, operation_id, goal_id, "block_goal", payload.model_dump(), _block
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
 
 
 @router.post("/{goal_id}/resume", response_model=GoalOut)
-async def resume_goal(goal_id: str) -> GoalOut:
+async def resume_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """恢复被阻塞/解除/暂停的目标到 PENDING"""
     service = _get_goal_service()
-    try:
+
+    async def _resume() -> Dict[str, Any]:
         goal = await service.resume_execution(goal_id)
-        return GoalOut.from_goal(goal)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service, operation_id, goal_id, "resume_goal", None, _resume
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
 
 
 # ─── 续跑控制端点（TEC M1）────────────────────────────────────────────

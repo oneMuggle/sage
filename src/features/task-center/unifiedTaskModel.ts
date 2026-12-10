@@ -81,6 +81,8 @@ export const GOAL_STATUS_MAP: Readonly<Record<GoalStatus, TaskCenterStatus>> = {
   completed: 'succeeded',
   failed: 'failed',
   cancelled: 'cancelled',
+  // G12：配额/限流暂停，到期自动恢复——任务中心按"暂停"展示。
+  usage_limited: 'paused',
 };
 
 export const TODO_STATUS_MAP: Readonly<Record<TodoItemStatus, TaskCenterStatus>> = {

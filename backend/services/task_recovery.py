@@ -41,6 +41,10 @@ logger = logging.getLogger(__name__)
 #: ``goal_service._execute_loop`` 在启动/结束时更新此字典。
 _active_loop_tasks: Dict[str, asyncio.Task] = {}
 
+#: G11：中断轮结算的活跃时长上界。心跳缺失或异常滞后时，按
+#: ``started_at + cap`` 封顶，避免崩溃恢复把停机间隙计入活跃时长。
+INTERRUPTED_ROUND_SETTLE_CAP_SECONDS = 3600
+
 
 def register_loop_task(goal_id: str, task: asyncio.Task) -> None:
     """注册执行循环 task（goal_service 在 asyncio.create_task 后调用）。"""
@@ -69,6 +73,32 @@ def _notify_recovered_pause(repo: GoalRepository, goal_id: str) -> None:
         logger.debug("goal recovery notification failed", exc_info=True)
 
 
+def _settle_interrupted_rounds(repo: GoalRepository, goal_id: str) -> None:
+    """G11：结算被打断轮次的活跃时长（fail-open）。
+
+    ``reset_running_to_paused()`` 会按重启时刻收口开放轮账本行——把
+    进程崩溃后的停机间隙也算进活跃时长。这里先行按最后心跳
+    （``min(heartbeat_at or started_at, started_at + cap)``）结算，
+    让 ``_active_seconds`` 拿到真实量级的时长。
+    """
+    try:
+        settled = repo.settle_interrupted_rounds(
+            goal_id, INTERRUPTED_ROUND_SETTLE_CAP_SECONDS
+        )
+        if settled:
+            logger.info(
+                "goal %s: settled %d interrupted round(s) by heartbeat",
+                goal_id,
+                settled,
+            )
+    except Exception:  # noqa: BLE001 — 结算失败退回 reset 的保守收口
+        logger.warning(
+            "goal %s: interrupted round settle failed (ignored)",
+            goal_id,
+            exc_info=True,
+        )
+
+
 def recover_interrupted_goals(
     goal_repo: Optional[GoalRepository] = None,
 ) -> int:
@@ -84,6 +114,8 @@ def recover_interrupted_goals(
     # 1. lease 过期扫描
     expired = repo.find_expired_claims()
     for goal in expired:
+        # G11：reset 之前按最后心跳结算中断轮（reset 会按 now 收口过记时长）
+        _settle_interrupted_rounds(repo, goal.id)
         if repo.reset_running_to_paused(goal.id):
             logger.warning(
                 "Recovered lease-expired goal %s → PAUSED (lease_expires_at passed)",
@@ -100,6 +132,7 @@ def recover_interrupted_goals(
     for goal in orphans:
         if goal.id in recovered_ids:
             continue  # 已被上一步处理
+        _settle_interrupted_rounds(repo, goal.id)
         if repo.reset_running_to_paused(goal.id):
             logger.warning(
                 "Recovered orphaned goal %s → PAUSED (no active asyncio.Task)",
