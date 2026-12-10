@@ -15,7 +15,10 @@ assistant tool_calls 全部不变，落盘与 removed_count 仍基于原始消�
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Sequence
+
+logger = logging.getLogger(__name__)
 
 #: 工具结果占位（明确标注，避免摘要模型把占位当成真实内容）
 TRIMMED_TOOL_PLACEHOLDER = "[工具结果已在摘要输入中裁剪]"
@@ -80,9 +83,54 @@ def clear_all_tool_results(messages: Sequence[Any]) -> List[Dict[str, Any]]:
     return result
 
 
+def prefix_summary_candidates(
+    messages: Sequence[Any], limit_tokens: int
+) -> List[List[Dict[str, Any]]]:
+    """P2-B: H0 → Htrim → Hall 前缀候选（仅返回 ≤ 上限的候选）。
+
+    Returns:
+        候选列表（0 或 1 个）；空列表表示原消息与两级裁剪都超过摘要
+        输入上限，调用方应退回字符串采样路径。
+    """
+    from backend.chat.token_estimator import estimate_messages_tokens
+
+    if limit_tokens <= 0:
+        return [list(messages)]
+    if estimate_messages_tokens(messages) <= limit_tokens:
+        return [list(messages)]
+    trimmed = trim_tool_results(messages)
+    trimmed_tokens = estimate_messages_tokens(trimmed)
+    if trimmed_tokens <= limit_tokens:
+        logger.info(
+            "摘要输入 Htrim 裁剪后复用前缀：%d → %d tok (limit %d)",
+            estimate_messages_tokens(messages),
+            trimmed_tokens,
+            limit_tokens,
+        )
+        return [trimmed]
+    cleared = clear_all_tool_results(messages)
+    cleared_tokens = estimate_messages_tokens(cleared)
+    if cleared_tokens <= limit_tokens:
+        logger.info(
+            "摘要输入 Hall 清理后复用前缀：%d → %d tok (limit %d)",
+            estimate_messages_tokens(messages),
+            cleared_tokens,
+            limit_tokens,
+        )
+        return [cleared]
+    logger.info(
+        "摘要输入裁剪后仍超上限（Htrim %d / Hall %d > %d），改用字符串路径",
+        trimmed_tokens,
+        cleared_tokens,
+        limit_tokens,
+    )
+    return []
+
+
 __all__ = [
     "DEFAULT_RETAIN_RECENT_RATIO",
     "TRIMMED_TOOL_PLACEHOLDER",
     "clear_all_tool_results",
+    "prefix_summary_candidates",
     "trim_tool_results",
 ]

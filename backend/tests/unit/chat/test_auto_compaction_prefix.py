@@ -113,7 +113,7 @@ def _trim_case():
     msgs.append(_m("assistant", "m3 " + "z" * 300))
     msgs += _pair("c4", 3000)
     msgs += [
-        _m("user" if i % 2 == 0 else "assistant", "m{} ".format(i) + "z" * 300)
+        _m("user" if i % 2 == 0 else "assistant", f"m{i} " + "z" * 300)
         for i in range(6, 14)
     ]
     return msgs
@@ -124,7 +124,7 @@ def _hall_case():
     msgs = [_m("user", "m0 " + "z" * 300)]
     msgs += _pair("c1", 3000)
     msgs += [
-        _m("user" if i % 2 == 0 else "assistant", "m{} ".format(i) + "z" * 300)
+        _m("user" if i % 2 == 0 else "assistant", f"m{i} " + "z" * 300)
         for i in range(2, 10)
     ]
     msgs += _pair("c10", 3000)
