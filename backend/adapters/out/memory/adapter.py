@@ -646,6 +646,20 @@ class MemoryAdapter:
             logger.debug(f"读取近期记忆内容失败(existing_facts 降级为空): {exc}")
         return contents[:limit]
 
+    def count_auto_memories_since(self, session_id: str, since_ms: int) -> int:
+        """统计会话自 ``since_ms`` 起写入的情景记忆数（自动抽取日配额）。"""
+        try:
+            conn = self.memory_manager.episodic.db.get_connection()
+            row = conn.execute(
+                "SELECT COUNT(*) FROM memories_episodic"
+                " WHERE session_id = ? AND created_at >= ? AND is_valid = 1",
+                (session_id, int(since_ms)),
+            ).fetchone()
+            return int(row[0] or 0) if row else 0
+        except Exception as exc:  # noqa: BLE001 — 配额查询失败按 0 处理
+            logger.debug(f"count_auto_memories_since 查询失败: {exc}")
+            return 0
+
     async def compress(self, session_id: str) -> None:
         """压缩工作记忆
 

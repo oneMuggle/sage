@@ -130,6 +130,8 @@ EXTRACTION_PROMPT = """从以下对话中提取值得记住的关键事实。每
 - 或关于本机运行环境的长期事实（category=environment）：如操作系统/PowerShell
   版本限制及可用替代写法、python/node 的实际路径与版本、环境类报错的
   已验证解决方案。这类事实 importance 给 8-10，tags 含 "environment"
+- 只记录长期稳定、未来仍有用的事实；不要记录寒暄、一次性任务状态、
+  临时调试信息或本轮即可丢弃的中间结论
 
 工具执行观察（本轮工具返回的环境事实，如 shell 降级提示；可作为
 environment 类事实的直接来源）：
