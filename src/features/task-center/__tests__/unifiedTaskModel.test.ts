@@ -34,7 +34,7 @@ import {
 } from '../unifiedTaskModel';
 
 describe('unifiedTaskModel / 状态映射表', () => {
-  it('goal 九状态全覆盖，completed → succeeded', () => {
+  it('goal 十状态全覆盖，completed → succeeded', () => {
     expect(GOAL_STATUS_MAP).toEqual({
       pending: 'queued',
       running: 'running',
@@ -45,6 +45,7 @@ describe('unifiedTaskModel / 状态映射表', () => {
       completed: 'succeeded',
       failed: 'failed',
       cancelled: 'cancelled',
+      usage_limited: 'paused',
     });
   });
 

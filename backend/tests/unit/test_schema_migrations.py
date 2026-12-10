@@ -185,6 +185,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             # v44 后台作业进程身份双因子（background_jobs.pid/proc_start_token）
             43,
             44,
+            # v45 目标运行时身份（usage_limited/心跳/回执）
+            45,
         }
         # schema_version 表已建（账本就绪）
     finally:
