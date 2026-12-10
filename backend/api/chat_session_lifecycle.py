@@ -733,6 +733,49 @@ def _auto_checkpoint_if_enabled(session_id: str) -> str | None:
 
 
 # ===== WS-C P0-2: 统一记忆写入路径 (legacy /chat/stream) =====
+#: 工作记忆压缩阈值（token）—— 与 MemoryAdapter.compress 的 3000 口径一致。
+_WORKING_COMPRESS_THRESHOLD_TOKENS = 3000
+
+
+async def _record_legacy_working_memory(
+    request_id: str,
+    session_id: str,
+    user_text: str,
+    assistant_text: str,
+    segment_id: int = 0,
+) -> None:
+    """把一轮对话写入工作记忆；超过阈值时压缩成会话摘要（best-effort）。
+
+    主聊天流此前从不写 WorkingMemory（只有 legacy 非流式 agent 会写），
+    导致工作记忆恒空、ConsolidationPipeline 永不触发、session_summaries
+    永远没有行。这里对齐 legacy agent 的写入语义，并复用既有压缩管道。
+    """
+    try:
+        mm = get_memory_manager()
+        if not segment_id:
+            try:
+                segment_id = int(
+                    MessageRepository().get_active_segment_id(session_id) or 0
+                )
+            except Exception:  # noqa: BLE001 — 段 id 解析失败按 0 处理
+                segment_id = 0
+        if user_text:
+            mm.add_to_working(
+                "user", user_text, session_id=session_id, segment_id=segment_id
+            )
+        if assistant_text:
+            mm.add_to_working(
+                "assistant",
+                assistant_text,
+                session_id=session_id,
+                segment_id=segment_id,
+            )
+        if mm.working.total_tokens_for(session_id) > _WORKING_COMPRESS_THRESHOLD_TOKENS:
+            await mm.consolidate(session_id)
+    except Exception as exc:  # noqa: BLE001 — 记忆写入不得影响聊天
+        logger.warning(f"[REQ {request_id}] legacy 工作记忆写入失败(忽略): {exc}")
+
+
 async def _extract_legacy_chat_memory(
     request_id: str,
     session_id: str,
@@ -766,6 +809,12 @@ async def _extract_legacy_chat_memory(
             enabled = bool(settings.get("autoMemory", True))
         if not enabled:
             return
+
+        # 工作记忆接线（2026-12-10 P0）：主聊天流此前不写 WorkingMemory，
+        # 导致工作记忆恒空、3000-token 压缩与 session_summaries 永不触发。
+        await _record_legacy_working_memory(
+            request_id, session_id, user_text, assistant_text
+        )
 
         from backend.adapters.out.memory.adapter import MemoryAdapter
 
