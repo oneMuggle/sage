@@ -1,0 +1,193 @@
+# ruff: noqa: UP006, UP007, UP035, UP045 — release/win7 Python 3.8 兼容，保留 typing 注解
+"""Surface 账本（P2-C）：append/replace 折叠与压缩 replace op 构建。
+
+deepseek-harness 的 surface shadowing（v8 方向）第一步（观测版）：
+
+- 压缩续接的 ``message.appended`` 事件携带
+  ``surface_op = {op: "replace", start_seq, end_seq, shadowed_seqs,
+  shadowed_token_count}``，按"当前 surface 位置"记录被遮蔽的节点；
+- 本模块提供确定性 ``fold_surface``（append 追加 / replace 按位置拼接）、
+  ``active_message_ids`` 与 ``build_replace_op``；
+- 现有投影（``event_projection``）暂不消费 ``surface_op``，行为完全不变。
+
+replace 端点用 surface **位置**解析，不假设 seq 数值单调——首次 replace 后，
+被插入的续接节点 seq 更大但可能占据更靠前的位置，后续 replace 的
+start_seq 可以大于 end_seq（与 DSH 语义一致）。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from backend.chat.token_estimator import estimate_tokens
+
+EVENT_MESSAGE_APPENDED = "message.appended"
+
+
+def _event_type(event: Any) -> str:
+    if isinstance(event, dict):
+        return str(event.get("type") or "")
+    return str(getattr(event, "type", None) or "")
+
+
+def _event_seq(event: Any) -> int:
+    raw = event.get("seq") if isinstance(event, dict) else getattr(event, "seq", None)
+    return int(raw or 0)
+
+
+def _event_payload(event: Any) -> Dict[str, Any]:
+    payload = (
+        event.get("payload")
+        if isinstance(event, dict)
+        else getattr(event, "payload", None)
+    )
+    return payload if isinstance(payload, dict) else {}
+
+
+def _event_surface_op(event: Any) -> Optional[Dict[str, Any]]:
+    raw = (
+        event.get("surface_op")
+        if isinstance(event, dict)
+        else getattr(event, "surface_op", None)
+    )
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return data if isinstance(data, dict) else None
+    return None
+
+
+@dataclass(frozen=True)
+class SurfaceFold:
+    """一次 fold 的结果（全部按 surface 顺序）。"""
+
+    nodes: Tuple[int, ...] = ()
+    shadowed: Tuple[int, ...] = ()
+    replacements: Tuple[Dict[str, Any], ...] = ()
+
+
+def fold_surface(events: Sequence[Any]) -> SurfaceFold:
+    """把事件日志折叠成当前 surface。
+
+    只处理 ``message.appended``；``surface_op`` 缺省/``append`` 追加节点，
+    ``replace`` 按位置把 [start,end] 区间拼成单节点（校验 shadowed 覆盖）。
+    端点缺失或覆盖不一致抛 ``ValueError``。
+    """
+    nodes: List[int] = []
+    shadowed: List[int] = []
+    replacements: List[Dict[str, Any]] = []
+    for event in events:
+        if _event_type(event) != EVENT_MESSAGE_APPENDED:
+            continue
+        seq = _event_seq(event)
+        op = _event_surface_op(event)
+        kind = str(op.get("op") or "") if isinstance(op, dict) else ""
+        if kind == "replace":
+            start = int(op.get("start_seq") or 0)
+            end = int(op.get("end_seq") or 0)
+            if start not in nodes or end not in nodes:
+                raise ValueError("surface replace 端点不在当前 surface")
+            start_idx = nodes.index(start)
+            end_idx = nodes.index(end)
+            if start_idx > end_idx:
+                raise ValueError("surface replace 起点位于终点之后")
+            covered = nodes[start_idx : end_idx + 1]
+            declared = op.get("shadowed_seqs")
+            if declared is not None:
+                declared_tuple = tuple(int(item) for item in declared)
+                if declared_tuple != tuple(covered):
+                    raise ValueError(
+                        "surface replace shadowed_seqs 与 surface 不一致"
+                    )
+            shadowed.extend(covered)
+            nodes[start_idx : end_idx + 1] = [seq]
+            replacements.append(dict(op))
+        else:
+            nodes.append(seq)
+    return SurfaceFold(
+        nodes=tuple(nodes),
+        shadowed=tuple(shadowed),
+        replacements=tuple(replacements),
+    )
+
+
+def _id_by_seq(events: Sequence[Any]) -> Dict[int, str]:
+    mapping: Dict[int, str] = {}
+    for event in events:
+        if _event_type(event) != EVENT_MESSAGE_APPENDED:
+            continue
+        mid = _event_payload(event).get("id")
+        if mid is not None:
+            mapping[_event_seq(event)] = str(mid)
+    return mapping
+
+
+def active_message_ids(events: Sequence[Any]) -> List[str]:
+    """fold 后的活跃消息 id 序列（surface 顺序）。"""
+    fold = fold_surface(events)
+    mapping = _id_by_seq(events)
+    return [mapping.get(seq, "") for seq in fold.nodes]
+
+
+def build_replace_op(
+    events: Sequence[Any], deleted_ids: Optional[Sequence[Any]]
+) -> Optional[Dict[str, Any]]:
+    """为一次压缩构建 ``surface_op: replace``；不可安全表达时返回 None。
+
+    条件：deleted_ids 全部仍在当前 surface 中，且在 surface 上连续（压缩
+    遮蔽的是一段前缀）。任一不满足（旧压缩已遮蔽/中间夹着未删除节点）
+    都返回 None——调用方只省略字段，绝不改变现有折叠行为。
+    """
+    deleted = {str(item) for item in (deleted_ids or [])}
+    if not deleted:
+        return None
+    try:
+        fold = fold_surface(events)
+    except ValueError:
+        return None
+    mapping = _id_by_seq(events)
+    positions: List[int] = []
+    for index, seq in enumerate(fold.nodes):
+        mid = mapping.get(seq)
+        if mid is not None and mid in deleted:
+            positions.append(index)
+    if len(positions) != len(deleted):
+        return None
+    start_idx = positions[0]
+    end_idx = positions[-1]
+    if end_idx - start_idx + 1 != len(positions):
+        return None
+    covered = list(fold.nodes[start_idx : end_idx + 1])
+    covered_set = set(covered)
+    token_count = 0
+    for event in events:
+        if _event_type(event) != EVENT_MESSAGE_APPENDED:
+            continue
+        if _event_seq(event) not in covered_set:
+            continue
+        payload = _event_payload(event)
+        token_count += estimate_tokens(
+            str(payload.get("role") or "") + str(payload.get("content") or "")
+        )
+    return {
+        "op": "replace",
+        "start_seq": covered[0],
+        "end_seq": covered[-1],
+        "shadowed_seqs": covered,
+        "shadowed_token_count": token_count,
+    }
+
+
+__all__ = [
+    "EVENT_MESSAGE_APPENDED",
+    "SurfaceFold",
+    "active_message_ids",
+    "build_replace_op",
+    "fold_surface",
+]
