@@ -106,12 +106,12 @@
 
 ## 实施步骤（TDD）
 
-- [ ] 任务 1：`fulltext_index.py`（先写 `test_fulltext_index.py` 失败→实现→绿→提交）
-- [ ] 任务 2：grounding `fulltext` 单元（测试→实现→绿→提交）
-- [ ] 任务 3：`services/fulltext_retriever.py` + 测试（含 fake embedder/超时/fail-open）
-- [ ] 任务 4：写作接入（section_writer/prompts/router + 测试）
-- [ ] 任务 5：审稿接入（artifacts.passport_root/reviewers/router + 测试）
-- [ ] 任务 6：文档（技术章节 §206 main / win7 顺延）+ 计划勾选 + PR + 代码审查 + 双分支
+- [x] 任务 1：`fulltext_index.py`（先写 `test_fulltext_index.py` 失败→实现→绿→提交）
+- [x] 任务 2：grounding `fulltext` 单元（测试→实现→绿→提交）
+- [x] 任务 3：`services/fulltext_retriever.py` + 测试（含 fake embedder/超时/fail-open）
+- [x] 任务 4：写作接入（section_writer/prompts/router + 测试）
+- [x] 任务 5：审稿接入（artifacts.passport_root/reviewers/router + 测试）
+- [x] 任务 6：文档（技术章节 §206 main / win7 顺延）+ 计划勾选 + PR + 代码审查 + 双分支
 
 ## 风险
 
