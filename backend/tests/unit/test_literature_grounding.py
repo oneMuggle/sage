@@ -8,6 +8,7 @@ from backend.literature.grounding import (
     build_units,
     query_terms,
     render_units,
+    select_grounding_units,
     select_units,
     split_sentences,
 )
@@ -109,3 +110,16 @@ def test_claim_units_clamped_to_total_budget() -> None:
 
 def test_empty_inputs_return_empty_block() -> None:
     assert build_grounding_block("查询", (), ()) == ""
+
+
+def test_select_grounding_units_returns_structured_selection() -> None:
+    papers = [_paper("p1", "检索增强生成。"), _paper("p2", "蛋白质折叠。")]
+    claims = [
+        {"text": "无关主张。", "verdict": "supported", "citation_keys": ["p1"]}
+    ]
+    units = select_grounding_units(
+        "检索增强", papers, claims, max_claim_units=1
+    )
+    assert units[0].kind == "claim"
+    assert units[1].kind == "abstract"
+    assert units[1].paper_key == "p1"

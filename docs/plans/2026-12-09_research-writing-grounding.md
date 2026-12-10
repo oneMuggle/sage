@@ -831,7 +831,8 @@ git commit -m "docs(technical): 文献证据接地选片（写作/审稿）"
   PDF→文本抽取）为索引，替换词面打分；
 - 完整工具循环：写作/审稿改为多轮 LLM + `literature_pipeline`/`web_search` 等
   只读工具，需要异步 agent run 装配与超时/成本护栏；
-- 评测基准第 8 类：为选片规则补带标签样例（当前以纯函数单测覆盖）。
+- 评测基准第 8 类：**已补**（`grounding_selection`，6 例；见
+  `docs/plans/2026-12-09-grounding-benchmark-class8.md`）。
 
 ## 风险评估与依赖
 
