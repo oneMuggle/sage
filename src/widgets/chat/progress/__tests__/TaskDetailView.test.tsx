@@ -11,10 +11,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useRunControlStore } from '../../../../entities/orchestration/runControlStore';
 import type { TaskBoard } from '../../../../features/send-message/useChat';
+import type { RunSnapshot } from '../../../../shared/api/orchEvents';
 import { orchRunClient } from '../../../../shared/api/orchRunClient';
 import { orchRunControlClient } from '../../../../shared/api/orchRunControlClient';
 import type { SubagentLiveState } from '../../../../shared/api/types/chatAndEventTypes';
-import type { RunSnapshot } from '../../../../shared/api/orchEvents';
 import { TaskDetailView } from '../TaskDetailView';
 
 vi.mock('../../../../shared/api/orchRunClient', () => ({
