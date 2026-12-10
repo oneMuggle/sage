@@ -1431,6 +1431,42 @@ def _store_supports_title(memory_port: Any) -> bool:
         return False
 
 
+#: 2026-12-10 P0：单轮最多写入的抽取事实数（防一次提取灌爆库）。
+MAX_FACTS_PER_TURN = 8
+#: 每会话每 24h 自动抽取写入上限；超出后本轮跳过（手动/用户显式写入不受限）。
+MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY = 40
+
+_AUTO_MEMORY_QUOTA_WINDOW_MS = 24 * 3600 * 1000
+
+
+def _fact_bigrams(text: str) -> set:
+    compact = "".join((text or "").split()).lower()
+    if len(compact) < 2:
+        return {compact} if compact else set()
+    return {compact[i : i + 2] for i in range(len(compact) - 1)}
+
+
+def _dedupe_facts(facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """同批事实去重：字符二元组 Jaccard ≥ 0.95 视为同一条。"""
+    kept: List[Dict[str, Any]] = []
+    kept_bigrams: List[set] = []
+    for fact in facts or []:
+        bigrams = _fact_bigrams(str(fact.get("content") or ""))
+        if not bigrams:
+            continue
+        duplicate = False
+        for other in kept_bigrams:
+            inter = len(bigrams & other)
+            if inter and inter / float(len(bigrams | other)) >= 0.95:
+                duplicate = True
+                break
+        if duplicate:
+            continue
+        kept.append(fact)
+        kept_bigrams.append(bigrams)
+    return kept
+
+
 async def extract_and_store_memory(
     memory_port: Optional[MemoryPort],
     extractor: Any,
@@ -1516,6 +1552,31 @@ async def extract_and_store_memory(
             existing_facts=existing_facts,
             tool_observations=tool_observations,
         )
+        # 2026-12-10 P0 写入准入：同批去重 + 单轮上限 + 会话日配额。
+        facts = _dedupe_facts(facts)[:MAX_FACTS_PER_TURN]
+        if not facts:
+            return 0
+        count_fn = (
+            getattr(memory_port, "count_auto_memories_since", None)
+            if hasattr(type(memory_port), "count_auto_memories_since")
+            else None
+        )
+        if callable(count_fn) and session_id:
+            try:
+                from backend.memory.time_utils import now_ms
+
+                written_today = int(
+                    count_fn(session_id, now_ms() - _AUTO_MEMORY_QUOTA_WINDOW_MS)
+                )
+                if written_today >= MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY:
+                    logger.info(
+                        "记忆抽取日配额已满 (session=%s, %d)，本轮跳过",
+                        session_id,
+                        written_today,
+                    )
+                    return 0
+            except Exception as exc:  # noqa: BLE001 — 配额查询失败不阻断写入
+                logger.debug(f"记忆抽取配额查询失败(忽略): {exc}")
         # 用户画像类事实类别（extractor 产出）→ 路由到 store_profile。
         # environment（本机工具链事实）进画像后随 USER PROFILE 快照置顶注入，
         # 绕开 episodic recency/decay 限制（PR 环境记忆化）。
