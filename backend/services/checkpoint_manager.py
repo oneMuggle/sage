@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import uuid
 from dataclasses import dataclass
@@ -183,8 +184,21 @@ class CheckpointManager:
         failed = 0
         pending = 0
         valid_results = []
+        # G13：加权里程碑 —— 完成度按检查点权重聚合（默认等权 1.0，
+        # 存量数据口径不变）。gather 保序，可按下标对齐权重。
+        passed_weight = 0.0
+        total_weight = 0.0
 
-        for result in results:
+        for idx, result in enumerate(results):
+            checkpoint = checkpoints[idx]
+            weight = (
+                checkpoint.weight
+                if checkpoint.weight
+                and math.isfinite(checkpoint.weight)
+                and checkpoint.weight > 0
+                else 1.0
+            )
+            total_weight += weight
             if isinstance(result, Exception):
                 logger.error(f"Checkpoint verification failed with exception: {result}")
                 failed += 1
@@ -193,11 +207,14 @@ class CheckpointManager:
             valid_results.append(result)
             if result.passed:
                 passed += 1
+                passed_weight += weight
             else:
                 failed += 1
 
         total = len(checkpoints)
-        progress_percentage = (passed / total * 100) if total > 0 else 0.0
+        progress_percentage = (
+            (passed_weight / total_weight * 100) if total_weight > 0 else 0.0
+        )
 
         return CheckpointReport(
             total=total,

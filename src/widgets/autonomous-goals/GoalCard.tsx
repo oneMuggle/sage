@@ -32,6 +32,7 @@ const STATUS_VARIANT: Record<GoalStatus, 'default' | 'secondary' | 'outline' | '
   completed: 'default',
   failed: 'destructive',
   cancelled: 'outline',
+  usage_limited: 'secondary',
 };
 
 const STATUS_LABEL: Record<GoalStatus, string> = {
@@ -44,6 +45,7 @@ const STATUS_LABEL: Record<GoalStatus, string> = {
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',
+  usage_limited: '配额受限',
 };
 
 export function GoalCard({ goal }: GoalCardProps) {

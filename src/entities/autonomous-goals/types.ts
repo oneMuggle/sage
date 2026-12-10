@@ -15,7 +15,8 @@ export type GoalStatus =
   | 'disarmed'
   | 'completed'
   | 'failed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'usage_limited';
 
 export interface GoalStatusReason {
   code: string;
@@ -65,6 +66,8 @@ export interface Checkpoint {
   verification_command: string | null;
   expected_pattern: string | null;
   verified: boolean;
+  /** 3D G13：完成度加权聚合权重（缺省 1.0） */
+  weight?: number;
 }
 
 // ---------- 批次 2D（G8/G9）----------
@@ -121,6 +124,12 @@ export interface Goal {
   wait_on: GoalWaitOn | null;
   /** 2D G8：确定性质量门禁 */
   quality_gates: QualityGate[];
+  /** 3D G12：USAGE_LIMITED 的自动恢复时刻（ISO 8601） */
+  recoverable_at?: string | null;
+  /** 3D G13：完成度最近一次变化的时刻（ISO 8601） */
+  progress_updated_at?: string | null;
+  /** 3D G14：fresh-context 模式（每轮只带目标 + 上轮结构化交接） */
+  fresh_context?: boolean;
 }
 
 export interface GoalListResponse {
@@ -204,6 +213,8 @@ export interface CreateGoalInput {
   trigger_mode?: TriggerMode;
   execution_conditions?: ExecutionCondition[];
   quality_gates?: QualityGate[];
+  /** 3D G14：fresh-context 模式 */
+  fresh_context?: boolean;
 }
 
 export interface UpdateGoalInput {
@@ -213,6 +224,8 @@ export interface UpdateGoalInput {
   budget?: Partial<ExecutionBudget>;
   status?: GoalStatus;
   quality_gates?: QualityGate[];
+  /** 3D G14：切换 fresh-context 模式 */
+  fresh_context?: boolean;
 }
 
 export function formatGoalAuditSummary(
@@ -266,7 +279,8 @@ export function auditAutonomousGoalsTypesGovernance(
     state.status === 'blocked' ||
     state.status === 'disarmed' ||
     state.status === 'failed' ||
-    state.status === 'cancelled'
+    state.status === 'cancelled' ||
+    state.status === 'usage_limited'
       ? state.status
       : 'completed';
   const degradationLevel: DegradationLevel =

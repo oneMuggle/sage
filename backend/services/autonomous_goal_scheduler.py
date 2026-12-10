@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import timedelta
 from typing import Optional
 
 from backend.domain.autonomous_goals import GoalStatus
@@ -20,8 +21,14 @@ from backend.services.goal_service import GoalService
 from backend.services.idle_detector import IdleDetector, get_idle_detector
 from backend.services.job_registry import get_job_registry
 from backend.services.time_window_manager import TimeWindowManager
+from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
+
+#: G13：RUNNING 目标完成度长期不动的提醒阈值。
+PROGRESS_REMINDER_STALE_SECONDS = 6 * 3600
+#: G13：同一目标两次进度提醒的最小间隔（去抖，避免重复打扰）。
+PROGRESS_REMINDER_DEBOUNCE_SECONDS = 24 * 3600
 
 
 class AutonomousGoalScheduler:
@@ -69,6 +76,10 @@ class AutonomousGoalScheduler:
         """
         started_count = 0
 
+        # G12：先把 recoverable_at 到期的 USAGE_LIMITED 目标放回 PENDING，
+        # 让它们与本轮 pending 扫描同步参与启动判定（不自动续跑失败语义）。
+        self._restore_usage_limited()
+
         # 先扫描 pending 目标，再 dispatch 闲时任务（O6：避免长闲时任务
         # 推迟本轮目标启动）。
         pending_goals = await self.goal_service.list_goals(
@@ -78,6 +89,7 @@ class AutonomousGoalScheduler:
         if not pending_goals:
             logger.debug("No pending autonomous goals found")
             started_count += await self._dispatch_off_peak_tasks()
+            self._sweep_stale_progress_reminders()  # G13
             return started_count
 
         for goal in pending_goals:
@@ -120,7 +132,59 @@ class AutonomousGoalScheduler:
 
         # 目标扫描完成后 dispatch 闲时任务。
         started_count += await self._dispatch_off_peak_tasks()
+        self._sweep_stale_progress_reminders()  # G13
         return started_count
+
+    def _restore_usage_limited(self) -> int:
+        """G12：把到期的 USAGE_LIMITED 目标恢复为 PENDING（fail-open）。"""
+        try:
+            restore = getattr(self.goal_service, "restore_due_usage_limited", None)
+            if restore is None:
+                return 0
+            restored = int(restore() or 0)
+            if restored:
+                logger.info(
+                    "usage-limited goals restored to pending: %d", restored
+                )
+            return restored
+        except Exception as exc:  # noqa: BLE001 — 恢复失败不拖垮调度 tick
+            logger.warning("usage-limited restore failed (ignored): %s", exc)
+            return 0
+
+    def _sweep_stale_progress_reminders(self) -> int:
+        """G13：对完成度长期不动的 RUNNING 目标推送进度提醒（fail-open）。
+
+        完成度在 ``_execute_loop`` 中变化时才刷新 ``progress_updated_at``；
+        超过阈值未变化即提醒一次，``progress_reminded_at`` 做 24h 去抖。
+        """
+        try:
+            from backend.data.goal_repository import GoalRepository
+            from backend.services.notification_outbox import (
+                push_goal_progress_notification,
+            )
+
+            repo = GoalRepository()
+            now = utc_now()
+            stale_cutoff = (
+                now - timedelta(seconds=PROGRESS_REMINDER_STALE_SECONDS)
+            ).isoformat()
+            reminded_cutoff = (
+                now - timedelta(seconds=PROGRESS_REMINDER_DEBOUNCE_SECONDS)
+            ).isoformat()
+            goals = repo.find_stale_progress_goals(
+                stale_cutoff, reminded_cutoff
+            )
+            for goal in goals:
+                push_goal_progress_notification(goal)
+                repo.mark_progress_reminded(goal.id, now.isoformat())
+            if goals:
+                logger.info(
+                    "progress reminders pushed: %d goal(s)", len(goals)
+                )
+            return len(goals)
+        except Exception as exc:  # noqa: BLE001 — 提醒失败不影响调度
+            logger.debug("progress reminder sweep failed: %s", exc)
+            return 0
 
     async def _dispatch_off_peak_tasks(self) -> int:
         """Dispatch 满足 idle level 的 Off-Peak 闲时任务。"""

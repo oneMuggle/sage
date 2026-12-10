@@ -41,7 +41,9 @@ from backend.services.goal_service import GoalService
 logger = logging.getLogger(__name__)
 
 #: 一轮续跑返回这些结果时停止本会话的自动连跑。
-_STOP_OUTCOMES = ("paused", "failed", "deferred", "skipped")
+#: usage_limited：目标已收口 USAGE_LIMITED，由调度器在 recoverable_at
+#: 到期后回 PENDING 自动重启，不需要会话驱动连跑。
+_STOP_OUTCOMES = ("paused", "failed", "deferred", "skipped", "usage_limited")
 
 
 def _resolve_goal_status(goal_id: str) -> Optional[GoalStatus]:
@@ -174,7 +176,7 @@ class GoalContinuationDriver:
                     if self._record_blocked_round(session_id, target.goal_id):
                         return
                 elif outcome in _STOP_OUTCOMES:
-                    if outcome == "paused":
+                    if outcome in ("paused", "usage_limited"):
                         self._target_repo.set_phase(session_id, PHASE_PAUSED)
                     # failed 已在 run_single_round 写终态；deferred/skipped 保持 active
                     self.disarm(session_id)

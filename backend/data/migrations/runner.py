@@ -87,6 +87,9 @@ from backend.data.migrations.v43_agent_deliveries import (
 from backend.data.migrations.v44_background_jobs_process_identity import (
     _v44_background_jobs_process_identity,
 )
+from backend.data.migrations.v45_goal_runtime_identity import (
+    _v45_goal_runtime_identity,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -698,6 +701,9 @@ register_migration(
     44,
     "background_jobs_process_identity",
     _v44_background_jobs_process_identity,
+)
+register_migration(
+    45, "goal_runtime_identity", _v45_goal_runtime_identity
 )
 
 

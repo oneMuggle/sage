@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -31,6 +32,9 @@ class GoalStatus(str, Enum):
     PAUSED = "paused"            # 暂停（用户手动或预算暂停）
     BLOCKED = "blocked"          # 被阻塞（附原因码，不自动续轮）
     DISARMED = "disarmed"        # 解除自动续轮（状态保留，不自动执行）
+    #: G12：LLM 配额/限流（非普通失败）——到达 recoverable_at 后自动回 PENDING，
+    #: 不计入同因失败熔断。
+    USAGE_LIMITED = "usage_limited"
     COMPLETED = "completed"      # 已完成
     FAILED = "failed"            # 失败
     CANCELLED = "cancelled"      # 已取消
@@ -171,6 +175,8 @@ class Checkpoint:
     expected_pattern: Optional[str] = None # 期望模式（正则表达式或字面量）
     verified: bool = False                 # 是否已验证
     verified_at: Optional[datetime] = None # 验证时间
+    #: G13：加权里程碑聚合权重（默认等权 1.0；非正/非法值按 1.0 处理）。
+    weight: float = 1.0
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -183,6 +189,7 @@ class Checkpoint:
             "expected_pattern": self.expected_pattern,
             "verified": self.verified,
             "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "weight": self.weight,
         }
 
     @classmethod
@@ -191,6 +198,13 @@ class Checkpoint:
         verified_at = None
         if data.get("verified_at"):
             verified_at = ensure_utc(datetime.fromisoformat(data["verified_at"]))
+
+        try:
+            weight = float(data.get("weight", 1.0))
+        except (TypeError, ValueError):
+            weight = 1.0
+        if not math.isfinite(weight) or weight <= 0:
+            weight = 1.0  # 非正 / NaN / inf 一律按等权
 
         return cls(
             id=data["id"],
@@ -201,6 +215,7 @@ class Checkpoint:
             expected_pattern=data.get("expected_pattern"),
             verified=data.get("verified", False),
             verified_at=verified_at,
+            weight=weight,
         )
 
 
@@ -229,6 +244,10 @@ class ExecutionRound:
     gap_fingerprint: Optional[str] = None
     #: G8：本轮确定性质量门禁失败详情（通过或无门禁为 None）。
     gate_failure: Optional[Dict[str, Any]] = None
+    #: G12：本轮因 LLM 配额/限流提前终止的标记
+    #: （``{"recoverable_at": iso}``）；普通轮为 None。此类轮不计入
+    #: 同因失败熔断，由执行循环把目标收口为 USAGE_LIMITED。
+    usage_limited: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -252,6 +271,7 @@ class ExecutionRound:
             "next_action": self.next_action,
             "gap_fingerprint": self.gap_fingerprint,
             "gate_failure": self.gate_failure,
+            "usage_limited": self.usage_limited,
         }
 
     @classmethod
@@ -277,6 +297,7 @@ class ExecutionRound:
             next_action=data.get("next_action"),
             gap_fingerprint=data.get("gap_fingerprint"),
             gate_failure=data.get("gate_failure"),
+            usage_limited=data.get("usage_limited"),
         )
 
 
@@ -330,6 +351,16 @@ class Goal:
     #: G8：确定性质量门禁配置（每轮在 LLM 审计前执行）。
     quality_gates: List[Dict[str, Any]] = field(default_factory=list)
 
+    #: G12：USAGE_LIMITED 状态的可恢复时刻；到期后调度器自动回 PENDING。
+    recoverable_at: Optional[datetime] = None
+    #: G13：完成度最后变化时间（长期不涨触发进度提醒）。
+    progress_updated_at: Optional[datetime] = None
+    #: G13：上次进度提醒时间（提醒去抖，避免重复打扰）。
+    progress_reminded_at: Optional[datetime] = None
+    #: G14：Ralph fresh-context 模式 —— 每轮只用不可变 objective +
+    #: 上一轮结构化 handoff 组 prompt，不延续会话上下文。
+    fresh_context: bool = False
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -358,6 +389,20 @@ class Goal:
             "status_reason": self.status_reason,
             "wait_on": self.wait_on,
             "quality_gates": list(self.quality_gates),
+            "recoverable_at": (
+                self.recoverable_at.isoformat() if self.recoverable_at else None
+            ),
+            "progress_updated_at": (
+                self.progress_updated_at.isoformat()
+                if self.progress_updated_at
+                else None
+            ),
+            "progress_reminded_at": (
+                self.progress_reminded_at.isoformat()
+                if self.progress_reminded_at
+                else None
+            ),
+            "fresh_context": self.fresh_context,
         }
 
     @classmethod
@@ -392,4 +437,20 @@ class Goal:
             status_reason=data.get("status_reason"),
             wait_on=data.get("wait_on"),
             quality_gates=list(data.get("quality_gates") or []),
+            recoverable_at=(
+                ensure_utc(datetime.fromisoformat(data["recoverable_at"]))
+                if data.get("recoverable_at")
+                else None
+            ),
+            progress_updated_at=(
+                ensure_utc(datetime.fromisoformat(data["progress_updated_at"]))
+                if data.get("progress_updated_at")
+                else None
+            ),
+            progress_reminded_at=(
+                ensure_utc(datetime.fromisoformat(data["progress_reminded_at"]))
+                if data.get("progress_reminded_at")
+                else None
+            ),
+            fresh_context=bool(data.get("fresh_context", False)),
         )
