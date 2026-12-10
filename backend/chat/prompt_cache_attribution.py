@@ -7,12 +7,32 @@ cached_tokens / created_at）与压缩事件时间，判断缓存是否命中、
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any, Dict
 
 MIN_PROMPT_TOKENS_FOR_CACHE = 1024
 BREAK_DROP_RATIO = 0.5
 DEFAULT_TTL_SECONDS = 300
+#: P2-A: 缓存 TTL 的 env 覆盖键（与 usage_tracker 的归因口径一致）
+ENV_CACHE_TTL_SECONDS = "SAGE_PROMPT_CACHE_TTL_SECONDS"
+
+
+def resolve_cache_ttl_seconds() -> int:
+    """当前生效的 prompt cache TTL（秒）：env 覆盖 > 默认 300。
+
+    P2-A：agent 用它在"上一轮响应仍在 TTL 内"时判定缓存大概率温热，
+    从而避免为小回收改写历史前缀。
+    """
+    raw = os.environ.get(ENV_CACHE_TTL_SECONDS, "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return DEFAULT_TTL_SECONDS
 
 
 @dataclass(frozen=True)
@@ -77,5 +97,7 @@ def attribute_cache_break(
 __all__ = [
     "CacheSample",
     "DEFAULT_TTL_SECONDS",
+    "ENV_CACHE_TTL_SECONDS",
     "attribute_cache_break",
+    "resolve_cache_ttl_seconds",
 ]
