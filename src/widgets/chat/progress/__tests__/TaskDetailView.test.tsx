@@ -14,6 +14,7 @@ import type { TaskBoard } from '../../../../features/send-message/useChat';
 import { orchRunClient } from '../../../../shared/api/orchRunClient';
 import { orchRunControlClient } from '../../../../shared/api/orchRunControlClient';
 import type { SubagentLiveState } from '../../../../shared/api/types/chatAndEventTypes';
+import type { RunSnapshot } from '../../../../shared/api/orchEvents';
 import { TaskDetailView } from '../TaskDetailView';
 
 vi.mock('../../../../shared/api/orchRunClient', () => ({
@@ -460,5 +461,31 @@ describe('TaskDetailView', () => {
 
     expect(screen.queryByTestId('task-detail-skip')).toBeNull();
     expect(screen.queryByTestId('task-detail-retry')).toBeNull();
+  });
+
+  it('从 canonical 快照显示等待原因（P1-3）', () => {
+    const snapshot: RunSnapshot = {
+      run_id: 'run-1',
+      status: 'running',
+      summary: {},
+      last_event_seq: 1,
+      updated_at: Date.now(),
+      tasks: [
+        {
+          task_id: 't1',
+          agent_id: 'researcher',
+          status: 'waiting_approval',
+          current_step_id: null,
+          output_preview: null,
+          error: null,
+          wait_reason: 'approval',
+        },
+      ],
+    };
+    useRunControlStore.setState({ runs: new Map([['run-1', snapshot]]) });
+
+    render(<TaskDetailView board={buildBoard()} taskId="t1" onBack={() => {}} />);
+
+    expect(screen.getByTestId('task-detail-wait-reason')).toHaveTextContent('等待审批');
   });
 });

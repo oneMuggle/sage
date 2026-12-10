@@ -154,6 +154,8 @@ export interface TaskSummary {
   blocked_by?: string[];
   /** Human-readable task label (from planner decomposition). */
   label?: string;
+  /** P1-3（2026-12-10）：等待原因枚举（approval/questionnaire/...）。 */
+  wait_reason?: string | null;
 }
 
 // ---------------------------------------------------------------------------

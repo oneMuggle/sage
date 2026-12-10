@@ -188,6 +188,11 @@ async def test_sink_budget_exhausted_but_approval_passes():
     assert approvals == ["req-9"]
     assert "task.approval_requested" in publisher.types
     assert "task.waiting_approval" in publisher.types
+    # P1-3：审批等待原因枚举。
+    waiting_approval = next(
+        e for e in publisher.events if e.event_type == "task.waiting_approval"
+    )
+    assert waiting_approval.payload["wait_reason"] == "approval"
 
 
 @pytest.mark.asyncio()
@@ -610,6 +615,8 @@ async def test_sink_question_publishes_waiting_input_event():
     waiting = next(e for e in publisher.events if e.event_type == "task.waiting_input")
     assert waiting.entity["task_id"] == "t1"
     assert waiting.payload["reason"] == "awaiting_user_answer"
+    # P1-3：提问等待原因枚举。
+    assert waiting.payload["wait_reason"] == "questionnaire"
     assert "数据库" in waiting.payload["question"]
     # 聊天镜像保持既有行为（ask_user_question + subagent_event 各一条）
     assert [m.get("state") for m in mirror] == ["ask_user_question", "subagent_event"]

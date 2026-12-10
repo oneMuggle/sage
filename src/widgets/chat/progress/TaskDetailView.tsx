@@ -21,10 +21,12 @@ import { orchRunClient } from '../../../shared/api/orchRunClient';
 import { orchRunControlClient } from '../../../shared/api/orchRunControlClient';
 import { usePluginNames } from '../../../shared/lib/hooks/usePluginNames';
 import { findPluginToolOwner } from '../../../shared/lib/permissionInsights';
+import { waitReasonLabel } from '../../../shared/lib/waitReason';
 
 import { ContextInput } from './ContextInput';
 import { EventTimeline } from './EventTimeline';
 import { formatCostUsd, formatDuration, formatElapsed, formatTokens } from './progressFormat';
+import { TERMINAL_TASK_STATUSES } from './taskTree';
 
 // M1: Transcript 面板按需加载 —— 主 chunk 已逼近 bundle size 门禁预算，
 // 面板与轮询 hook 拆到独立 chunk，只有切到「对话」tab 时才拉取。
@@ -111,11 +113,25 @@ export function TaskDetailView({
   const status = board.statuses[activeTaskId];
   const state: TaskStatusValue = status?.status ?? 'queued';
   const live = board.live?.[activeTaskId];
+  // P1-3（2026-12-10）：统一「在等谁」—— 依赖等待（前端推导）+ 后端
+  // waiting 事件的 wait_reason（审批/提问/验证等）。
+  const pendingDeps =
+    state === 'queued'
+      ? (planItem?.depends_on ?? []).filter((dep) => {
+          const depStatus = board.statuses[dep]?.status;
+          return depStatus === undefined || !TERMINAL_TASK_STATUSES.has(depStatus);
+        })
+      : [];
   const [followupBusy, setFollowupBusy] = useState(false);
   const [followupGoal, setFollowupGoal] = useState<string | null>(null);
 
   // 编排运行视图里登记过的 run 才有权威事件流 + steering 能力。
   const knownRun = useRunControlStore((s) => s.runs.get(board.runId));
+  // P1-3：等待原因以 canonical 快照为准（聊天任务板不携带 waiting 态，
+  // 也不写 wait_reason）；status 回退仅兼容旧路径。
+  const taskWaitReason =
+    knownRun?.tasks.find((t) => t.task_id === activeTaskId)?.wait_reason ?? status?.wait_reason;
+  const waitReasonText = waitReasonLabel(taskWaitReason);
   const eventsByRunId = useRunControlStore((s) => s.eventsByRunId);
   const orchEvents = useMemo(
     () => (eventsByRunId.get(board.runId) ?? []).filter((e) => e.entity.task_id === activeTaskId),
@@ -238,6 +254,11 @@ export function TaskDetailView({
         <div className="mt-1.5 text-sm text-text break-words">
           {planItem?.goal ?? status?.goal ?? followupGoal ?? activeTaskId}
         </div>
+        {(pendingDeps.length > 0 || waitReasonText) && (
+          <div className="mt-1 text-ui-2xs text-text-muted" data-testid="task-detail-wait-reason">
+            ⏳ {pendingDeps.length > 0 ? `等待依赖: ${pendingDeps.join('、')}` : waitReasonText}
+          </div>
+        )}
         <div
           className="mt-1 flex items-center gap-2 flex-wrap text-ui-2xs text-text-muted"
           data-testid="task-detail-stats"

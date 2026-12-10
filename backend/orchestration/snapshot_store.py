@@ -30,6 +30,9 @@ class _TaskSnapshot:
     revision: int = 0
     current_step_id: Optional[str] = None
     waiting_reason: Optional[str] = None
+    #: P1-3（2026-12-10）：等待原因枚举（approval/questionnaire/...），
+    #: 随 waiting_input/waiting_approval payload.wait_reason 写入。
+    wait_reason: Optional[str] = None
     last_event_seq: int = 0
     producer_generation: int = 0
     started_at: Optional[int] = None
@@ -142,6 +145,10 @@ class SnapshotStore:
         task.revision += 1
         payload = event.payload
 
+        # P1-3：离开等待态即清除等待原因（waiting 事件随后重新写入）。
+        if event.event_type not in ("task.waiting_input", "task.waiting_approval"):
+            task.wait_reason = None
+
         # 2026-12-08：依赖/标签随生命周期 payload 透传（缺失不覆盖）。
         blocked_by = payload.get("blocked_by")
         if isinstance(blocked_by, (list, tuple)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
@@ -189,6 +196,9 @@ class SnapshotStore:
             _p = "task."
             task.status = event.event_type[len(_p):] if event.event_type.startswith(_p) else event.event_type
             task.waiting_reason = payload.get("reason")
+            wait_reason = payload.get("wait_reason")
+            if isinstance(wait_reason, str) and wait_reason:
+                task.wait_reason = wait_reason
 
     def _apply_step_event(self, run: _RunSnapshot, event: RunEvent) -> None:
         task_id = event.entity.get("task_id")
@@ -228,6 +238,7 @@ class SnapshotStore:
                     error=t.error,
                     blocked_by=list(t.blocked_by),
                     label=t.label,
+                    wait_reason=t.wait_reason,
                 )
                 for t in run.tasks.values()
             ],
