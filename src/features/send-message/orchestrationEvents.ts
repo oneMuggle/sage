@@ -374,6 +374,8 @@ export function restoreRunToBoard(run: OrchRunDetail): {
       retry_of: (task.retry_of as string | undefined) ?? undefined,
       // P1-2：恢复账本（plan_json.failure.recovery）合回状态。
       recovery_plan: recoveryByTask.get(taskId),
+      // P1-3：等待原因透传（快照/事件已携带时保留；旧行缺省为 undefined）。
+      wait_reason: (task.wait_reason as string | undefined) ?? undefined,
     };
     if (status in progress) progress[status as keyof typeof progress] += 1;
     const finished = Number(task.finished_at ?? 0);

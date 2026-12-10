@@ -7,6 +7,7 @@
 import type { RunEvent } from '../../../shared/api/orchEvents';
 import { isLaneEvent, isStepEvent, isTaskEvent } from '../../../shared/api/orchEvents';
 import { formatTimeOfDay } from '../../../shared/lib/timeFormatter';
+import { waitReasonLabel } from '../../../shared/lib/waitReason';
 
 import { formatDuration } from './progressFormat';
 
@@ -120,6 +121,11 @@ export function EventTimeline({ events, maxEvents = 200 }: EventTimelineProps) {
       <div className="flex items-center justify-end gap-1.5 px-2 pb-1"></div>
       {visible.map((event) => {
         const preview = extractPreview(event.payload);
+        // P1-3（2026-12-10）：waiting 事件优先展示等待原因（在等谁）。
+        const waitLabel =
+          typeof event.payload?.wait_reason === 'string'
+            ? waitReasonLabel(event.payload.wait_reason)
+            : null;
         // M4.1: canonical step 载荷带工具耗时 —— 时间线行内展示。
         const rawDuration = event.payload?.duration_ms;
         const duration = typeof rawDuration === 'number' ? formatDuration(rawDuration) : null;
@@ -153,7 +159,9 @@ export function EventTimeline({ events, maxEvents = 200 }: EventTimelineProps) {
                 · {duration}
               </span>
             )}
-            {preview && <span className="text-text-secondary truncate">{preview}</span>}
+            {(waitLabel || preview) && (
+              <span className="text-text-secondary truncate">{waitLabel ?? preview}</span>
+            )}
             {event.entity.step_id && isStepEvent(event) && (
               <span className="text-text-muted text-ui-xs shrink-0">
                 #{event.entity.step_id.slice(0, 8)}

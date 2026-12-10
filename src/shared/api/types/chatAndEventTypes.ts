@@ -681,6 +681,9 @@ export interface TaskStatusEvent {
   // 编排闭环 M14 (2026-12-04): 失败分类与恢复动作（与 llmStream.ts 同步）。
   failure_class?: string;
   recovery_actions?: { action: string; label: string }[];
+  // P1-3（2026-12-10）：等待原因枚举（approval/questionnaire/plan_confirm/
+  // dependency/owner_stop/verification/infra/unknown）。
+  wait_reason?: string;
   // P1-2 (2026-12-09): 恢复方案（场景/步骤/尝试状态/升级策略）。
   retriable?: boolean;
   escalation?: 'human' | 'abort' | 'continue';
