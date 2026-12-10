@@ -12,6 +12,7 @@ agent.run_loop() 状态机测试
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1133,6 +1134,59 @@ async def test_overflow_same_payload_not_retried(monkeypatch):
     assert exc_info.value.type == LLMErrorType.CONTEXT_OVERFLOW
     # 首次失败后急救无改动 → digest 相同 → 只调用一次
     assert agent.llm_client.chat.await_count == 1
+
+
+@pytest.mark.asyncio()
+async def test_overflow_strips_media_before_first_aid(monkeypatch):
+    """P2-A: 含图请求溢出 → 先剥离媒体（保留文本）后重试成功。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = AsyncMock(
+        side_effect=[_overflow_error(), _make_response(content="完成")]
+    )
+
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "看图"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,AAA"},
+                },
+            ],
+        }
+    ]
+
+    events = []
+    async for evt in agent.run_loop(messages):
+        events.append(evt)
+
+    assert AgentState.DONE in [e.state for e in events]
+    assert agent.llm_client.chat.await_count == 2
+    second_messages = agent.llm_client.chat.call_args_list[1].args[0]
+    content = second_messages[0]["content"]
+    assert all(
+        not (isinstance(p, dict) and p.get("type") == "image_url")
+        for p in content
+    )
+    assert any(
+        isinstance(p, dict) and p.get("type") == "text" for p in content
+    )
+
+
+def test_cache_likely_warm_tracks_last_response(monkeypatch):
+    """P2-A: 上次响应在 TTL 内视为温热；超时/从未响应为冷。"""
+    agent = SageAgent()
+    monkeypatch.delenv("SAGE_PROMPT_CACHE_TTL_SECONDS", raising=False)
+    assert agent._cache_likely_warm() is False
+    agent._last_response_monotonic = time.monotonic()
+    assert agent._cache_likely_warm() is True
+    monkeypatch.setenv("SAGE_PROMPT_CACHE_TTL_SECONDS", "1")
+    agent._last_response_monotonic = time.monotonic() - 5
+    assert agent._cache_likely_warm() is False
 
 
 @pytest.mark.asyncio()
