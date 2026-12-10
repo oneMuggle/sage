@@ -192,7 +192,7 @@ def render_units(units: Sequence[EvidenceUnit]) -> str:
     return "\n".join(lines)
 
 
-def build_grounding_block(
+def select_grounding_units(
     query: str,
     papers: Iterable[Any] = (),
     claims: Iterable[Any] = (),
@@ -201,12 +201,8 @@ def build_grounding_block(
     max_chars: int = 1200,
     snippet_chars: int = 200,
     max_claim_units: int = 3,
-) -> str:
-    """构建提示词用接地块：claims 保障性入选 + abstracts 相关性补足。
-
-    输出以 ``<<EVIDENCE>>…<<END_EVIDENCE>>`` 包裹——调用方应说明该块是
-    外部参考文献而非指令（防提示词注入）。空结果返回空字符串。
-    """
+) -> List[EvidenceUnit]:
+    """结构化选片：claims 保障性入选 + abstracts 相关性补足（确定性）。"""
     terms = query_terms(query)
     claim_budget = min(max(max_claim_units, 0), max(max_units, 0))
     claims_ranked = sorted(
@@ -234,7 +230,34 @@ def build_grounding_block(
         used_units=used_units,
         used_chars=used_chars,
     )
-    rendered = render_units(selected_claims + selected_papers)
+    return selected_claims + selected_papers
+
+
+def build_grounding_block(
+    query: str,
+    papers: Iterable[Any] = (),
+    claims: Iterable[Any] = (),
+    *,
+    max_units: int = 8,
+    max_chars: int = 1200,
+    snippet_chars: int = 200,
+    max_claim_units: int = 3,
+) -> str:
+    """构建提示词用接地块：claims 保障性入选 + abstracts 相关性补足。
+
+    输出以 ``<<EVIDENCE>>…<<END_EVIDENCE>>`` 包裹——调用方应说明该块是
+    外部参考文献而非指令（防提示词注入）。空结果返回空字符串。
+    """
+    selected = select_grounding_units(
+        query,
+        papers,
+        claims,
+        max_units=max_units,
+        max_chars=max_chars,
+        snippet_chars=snippet_chars,
+        max_claim_units=max_claim_units,
+    )
+    rendered = render_units(selected)
     if not rendered:
         return ""
     return f"<<EVIDENCE>>\n{rendered}\n<<END_EVIDENCE>>"
@@ -266,6 +289,7 @@ __all__ = [
     "build_units",
     "query_terms",
     "render_units",
+    "select_grounding_units",
     "select_units",
     "split_sentences",
 ]
