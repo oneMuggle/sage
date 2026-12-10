@@ -147,7 +147,7 @@ async def aretrieve(
         return await asyncio.wait_for(
             loop.run_in_executor(None, func), timeout=max(timeout, 0.01)
         )
-    except asyncio.TimeoutError:
+    except asyncio.TimeoutError:  # noqa: UP041 — py3.10 下 wait_for 抛 asyncio.TimeoutError（3.11 才并入内置）
         logger.warning("全文检索超时（>%.1fs），跳过", timeout)
         return []
     except Exception as exc:  # noqa: BLE001 — 检索失败不得阻塞主流程

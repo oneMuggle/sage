@@ -112,10 +112,12 @@ def test_vector_channel_contributes_when_embedder_given(tmp_path):
         embed_model="fake",
     )
     hits = search_fulltext(db, "alpha", top_k=2, embedder=_fake_embedder)
-    assert hits and hits[0].paper_key == "p1"
+    assert hits
+    assert hits[0].paper_key == "p1"
     # 仅向量能命中：查询词不在任何片段文本里（fake embedder 仍给出相关向量）
     vector_only = search_fulltext(db, "检索", top_k=2, embedder=_fake_embedder)
-    assert vector_only and vector_only[0].paper_key == "p1"
+    assert vector_only
+    assert vector_only[0].paper_key == "p1"
 
 
 def test_search_missing_or_corrupt_index_returns_empty(tmp_path):

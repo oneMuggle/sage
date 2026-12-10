@@ -306,7 +306,7 @@ def build_fulltext_index(
             tmp_path.unlink()
         raise
     conn.close()
-    os.replace(str(tmp_path), str(index_path))
+    tmp_path.replace(index_path)
     return len(chunks)
 
 

@@ -33,7 +33,8 @@ def test_retrieve_returns_hits_and_filters_allowed_keys(tmp_path):
         embedder=None,
         index_root=tmp_path / "root",
     )
-    assert hits and hits[0].paper_key == "p1"
+    assert hits
+    assert hits[0].paper_key == "p1"
 
     other_keys = fulltext_retriever.retrieve(
         passport,
