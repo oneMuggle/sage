@@ -21,12 +21,12 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 from backend.application.services.harness_recorder import HarnessProbe
+from backend.chat.cache_clock import CacheClock
 from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_FALLBACK_TEXT,
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
-from backend.chat.cache_clock import CacheClock
 from backend.chat.overflow_recovery import (
     contains_media,
     request_digest,

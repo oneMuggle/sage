@@ -48,10 +48,7 @@ from backend.chat.compaction_plan import resolve_keep_recent_tokens
 from backend.chat.compaction_support import post_compaction_validate
 from backend.chat.prepared_compaction import PreparedCompaction
 from backend.chat.running_work import render_running_work
-from backend.chat.summary_input_trim import (
-    clear_all_tool_results,
-    trim_tool_results,
-)
+from backend.chat.summary_input_trim import prefix_summary_candidates
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
 from backend.memory import get_memory_manager
@@ -381,32 +378,9 @@ async def _compact_session_messages(
     if prefix_client is not None:
         # P2-B: prefix 候选阶梯 H0 → Htrim → Hall（超输入上限时先裁剪摘要
         # 输入视图，而不是直接放弃真实前缀复用）。
-        prefix_limit = resolve_prefix_compact_max_input_tokens()
-        prefix_candidates: List[List[Any]] = []
-        if before_tokens <= prefix_limit:
-            prefix_candidates.append(messages)
-        else:
-            trimmed = trim_tool_results(messages)
-            trimmed_tokens = estimate_messages_tokens(trimmed)
-            if trimmed_tokens <= prefix_limit:
-                logger.info(
-                    "[P2-B] 摘要输入 Htrim 裁剪后复用前缀：%d → %d tok (limit %d)",
-                    before_tokens,
-                    trimmed_tokens,
-                    prefix_limit,
-                )
-                prefix_candidates.append(trimmed)
-            else:
-                cleared = clear_all_tool_results(messages)
-                cleared_tokens = estimate_messages_tokens(cleared)
-                if cleared_tokens <= prefix_limit:
-                    logger.info(
-                        "[P2-B] 摘要输入 Hall 清理后复用前缀：%d → %d tok (limit %d)",
-                        before_tokens,
-                        cleared_tokens,
-                        prefix_limit,
-                    )
-                    prefix_candidates.append(cleared)
+        prefix_candidates = prefix_summary_candidates(
+            messages, resolve_prefix_compact_max_input_tokens()
+        )
         for candidate in prefix_candidates:
             try:
                 result, removed = await compact_messages_with_prefix(
