@@ -11,7 +11,11 @@ from fastapi.testclient import TestClient
 from backend.peer_review.models import ReviewerRole
 from backend.peer_review.reviewers import run_reviewer
 from backend.peer_review.router import create_peer_review_router
-from backend.research_pipeline.artifacts import MemoryArtifactStore, passport_corpus
+from backend.research_pipeline.artifacts import (
+    MemoryArtifactStore,
+    passport_corpus,
+    passport_root,
+)
 
 
 def _make_llm(captured):
@@ -68,6 +72,69 @@ def test_passport_corpus_reads_papers_and_claims(tmp_path):
     assert papers[0]["paper_key"] == "p1"
     assert claims
     assert claims[0]["verdict"] == "supported"
+
+
+def test_passport_root_returns_dir(tmp_path):
+    run_dir = tmp_path / "passport"
+    run_dir.mkdir()
+    store = MemoryArtifactStore()
+    asyncio.run(
+        store.record(
+            project_id="proj-1",
+            stage="literature",
+            kind="passport",
+            path=str(run_dir) + ".zip",
+        )
+    )
+    root = asyncio.run(passport_root(store, "proj-1"))
+    assert root == run_dir
+    assert asyncio.run(passport_root(store, "missing")) is None
+
+
+def test_router_digest_includes_fulltext_hits(tmp_path, monkeypatch):
+    from backend.literature.fulltext_index import FulltextHit
+    from backend.services import fulltext_retriever
+
+    captured = []
+    run_dir = tmp_path / "passport"
+    run_dir.mkdir()
+    (run_dir / "papers.jsonl").write_text(
+        json.dumps({"paper_key": "p1", "title": "T", "abstract": "摘要。"}) + "\n",
+        encoding="utf-8",
+    )
+    store = MemoryArtifactStore()
+    asyncio.run(
+        store.record(
+            project_id="proj-1",
+            stage="literature",
+            kind="passport",
+            path=str(run_dir) + ".zip",
+        )
+    )
+
+    async def _fake_aretrieve(*_args, **_kwargs):
+        return [FulltextHit(paper_key="p1", text="全文通道命中片段。", score=0.9)]
+
+    monkeypatch.setattr(fulltext_retriever, "aretrieve", _fake_aretrieve)
+    app = FastAPI()
+    app.include_router(
+        create_peer_review_router(
+            llm_provider=lambda: _make_llm(captured), artifact_store=store
+        )
+    )
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/peer-review/run",
+        json={
+            "project_id": "proj-1",
+            "paper_title": "T",
+            "paper_content": "检索增强生成的评估。",
+        },
+    )
+    assert resp.status_code == 200
+    assert any(
+        "全文通道命中片段" in prompt and "（全文）" in prompt for prompt in captured
+    )
 
 
 def test_router_digest_reaches_llm(tmp_path):
