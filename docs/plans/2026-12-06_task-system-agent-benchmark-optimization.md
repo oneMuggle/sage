@@ -1,7 +1,7 @@
 # Sage 任务系统对标优化方案（定时 / 闲时 / 后台 / 目标）
 
 - **日期**：2026-12-06
-- **状态**：实施中（批次 1、批次 2、批次 3A/3B/3C 已全部双分支合并；剩余批次 3D）
+- **状态**：已完成（批次 1、批次 2、批次 3A/3B/3C/3D 已全部双分支合并）
 - **范围**：`backend/` 任务调度内核、`electron/` 通知与 IPC、`src/` 任务中心与诊断 UI
 - **调研对象**：`/home/fz/project/agent` 下 8 个项目 —— hermes-agent、openclaw、opencode、claw-code、deepseek-harness、minimax-code、ZCode、pi
 - **说明**：文中所引 `file:line` 均来自当前 checkout 的代码扫描结果；sage 侧事实已抽样复核。
@@ -213,7 +213,7 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 - [x] **3A 定时**：S9（per-job 时区 + DST）、S10（occurrence 保留策略）
 - [x] **3B 闲时**：O11（内容键去重 + 在飞合并）、O12（permanent/dead-letter）
 - [x] **3C 后台**：J10（进程型作业重挂）、J11（UI 增量输出）
-- [ ] **3D 目标**：G11（active-run heartbeat）、G12（usage_limited）、G13（加权里程碑）、G14（Ralph fresh-context）、G15（operation receipts）
+- [x] **3D 目标**：G11（active-run heartbeat）、G12（usage_limited）、G13（加权里程碑）、G14（Ralph fresh-context）、G15（operation receipts）
 
 **批次 3A 实施记录（2026-12-09）**
 
@@ -232,6 +232,16 @@ Sage 的任务体系（定时任务、闲时任务、后台作业、自主目标
 - 迁移：`v44_background_jobs_process_identity`（`background_jobs` 增 `pid INTEGER`、`proc_start_token TEXT`；PRAGMA 判列幂等 ALTER；两分支 v43 均为 `agent_deliveries`，v44 编号一致无需重编号）。
 - 进程身份（J10）：`process_start_token(pid)`（Linux `<boot_id>:<starttime ticks>` / macOS `ps lstart` / Windows `wmic CreationDate`，失败返回 None；令牌自带 boot_id 前缀，机器重启后必不等、天然判 reused）；`host_pid_alive`（POSIX `os.kill(pid,0)` 且 PermissionError 视为存活；Windows `tasklist` + 2s TTL）；`classify_process_fate(pid, expected_start_token)` 双因子三态——gone（pid 空/不存活）/ running（无基线令牌或读令牌失败 → 保守不误杀）/ reused（令牌不等）。JobRegistry：register 注册时采集令牌落库；`adopt_from_row` 把存活行的 DB 记录恢复为内存 record（`adopted=True`、无 asyncio task、墙钟派生 elapsed/progress_age）；`reconcile_adopted` 只结算 adopted 记录（reused → LOST cause=`pid_reused`、gone → LOST cause=`process_gone`、STOPPING 宽限已到 → KILLED，不发明退出码）；`_signal_process` 发信号前复验 fate，非 running 绝不发（PID 复用防御）；cancel 对 adopted 记录（无 task）直接 TERM。`recover_lost_background_jobs` 三态分流（≥120s stale 过滤作多实例第一道门）：running → adopt（不推丢失通知）；reused/gone → 有内存记录走 reconcile、无则 mark_lost；无 pid 行维持 v36 行为。
 - stalled 接线（J11）：`jobs_list?stalled=true` 接 command route 与 `jobsApi.list(owner, { stalled })`；任务中心 job 卡 stalled 徽章（`no_progress` / `transport_dead` 原因文案，i18n zh/en 三键）。输出尾增量读取已在批次 2E 接通（`/jobs/{id}/output` + JobOutputDrawer），本批次只补齐 stalled 过滤与展示。
+
+**批次 3D 实施记录（2026-12-10）**
+
+- 迁移：`v45_goal_runtime_identity`（`autonomous_goals` 增 `recoverable_at` / `progress_updated_at` / `progress_reminded_at` / `fresh_context`；`goal_execution_rounds` 增 `heartbeat_at`；两分支编号一致，无需重编号）。
+- 心跳结算（G11）：执行轮开始/每 30s 写 `goal_execution_rounds.heartbeat_at`；`settle_interrupted_rounds(goal_id, cap=3600)` 崩溃恢复按 `completed = max(started, min(heartbeat_at or started_at, started+cap))` 结算，幂等回填轮账本并补 `autonomous_goals.rounds` JSON 轮（error_message `process interrupted (heartbeat settle)`，同 round_number 跳过）。
+- 配额受限（G12）：`GoalStatus.USAGE_LIMITED` + `Goal.recoverable_at`；`mark_usage_limited`（仅 running，revision CAS +1，status_reason `usage-limited`）；`find_due_usage_limited` / `restore_usage_limited_to_pending` 到期恢复为 pending；恢复时长按错误信息推导并夹紧 60s–6h（默认 3600s）；`_apply_usage_limited` CAS 失败静默丢弃（旧轮写回不得覆盖新状态）；同因熔断对 usage_limited 断点、`stop_on_failure` 将 usage_limited 计入停止结果。
+- 加权里程碑（G13）：`Checkpoint.weight`（非有限/非正值归一 1.0；domain 层不 import math，用 `weight > 0 and weight < float("inf")` 判定）；`verify_all` progress = passed_weight / total_weight；`touch_progress` 记进度时间，停滞 6h 且 24h 未提醒的 goal 推 `goal_progress` 通知（outbox id `notif_goal_progress_{gid}`，status `progress_stalled`）。
+- fresh-context（G14）：`Goal.fresh_context` 开启后每轮以「不可变目标 / 名称 / 描述 / 待达成检查点（前 7）/ 上一轮交接」重建上下文（字段 300 字截断）；handoff status：usage_limited → `usage_limited`、有成功任务 → `progressed`、否则 `failed`。
+- operation receipts（G15）：`execute_with_receipt(_async)` 幂等回执——`operation_fingerprint` = sha256(canonical JSON(action, goal_id, payload))；预占 INSERT OR IGNORE → 执行 → 回填，命中判定优先级 `goal-rebound`（回执已绑定他目标）> `operation-conflict`（指纹不同）> `operation-in-progress`（预占未回填）；operation_id 长度上限 128；executor 异常删预占；24h TTL 惰性 prune。
+- 前端：`GoalStatus` 新增 `usage_limited` 后补齐 GOAL_STATUS_MAP / STATUS_LABEL / STATUS_VARIANT / STATUS_OPTIONS（「配额受限」/'secondary'），任务中心映射 paused；GoalCard/GoalDetailPage/GoalListPage/unifiedTaskModel 同步。
 
 ---
 
