@@ -84,6 +84,7 @@ class SectionWriter:
         papers=(),
         claims=None,
         extra_instruction: Optional[str] = None,
+        fulltext_hits=(),
     ) -> SectionDraft:
         messages = build_section_writing_messages(
             brief,
@@ -91,6 +92,7 @@ class SectionWriter:
             template_section=template_section,
             papers=papers,
             claims=claims,
+            fulltext_hits=fulltext_hits,
         )
         if extra_instruction:
             messages[-1]["content"] += "\n\n## 修订要求\n" + extra_instruction
