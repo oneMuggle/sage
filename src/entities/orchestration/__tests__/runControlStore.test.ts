@@ -71,6 +71,45 @@ describe('useRunControlStore', () => {
     expect(task?.label).toBe('research topic');
   });
 
+  it('carries wait_reason and clears it after resume (P1-3)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(
+      event({
+        seq: 1,
+        event_id: 'w1',
+        event_type: 'task.waiting_approval',
+        payload: { wait_reason: 'approval', reason: 'awaiting_subagent_approval' },
+      }),
+    );
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].wait_reason).toBe('approval');
+
+    store.applyEvent(event({ seq: 2, event_id: 'w2', event_type: 'task.started' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].wait_reason).toBeNull();
+  });
+
+  it('keeps wait_reason across step events (P1-3)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(
+      event({
+        seq: 1,
+        event_id: 's0',
+        event_type: 'task.waiting_input',
+        payload: { wait_reason: 'questionnaire' },
+      }),
+    );
+    store.applyEvent(
+      event({
+        seq: 2,
+        event_id: 's1',
+        event_type: 'task.step.started',
+        entity: { task_id: 'task-1', step_id: 'step-a' },
+      }),
+    );
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].wait_reason).toBe(
+      'questionnaire',
+    );
+  });
+
   it('lane 域事件只推进 seq，不造幽灵任务（2026-12-07）', () => {
     useRunControlStore.getState().applyEvent(
       event({

@@ -298,6 +298,24 @@ class ControlEventType(str, Enum):
     TASK_APPROVAL_RESOLVED = "task.approval_resolved"
 
 
+class WaitReason(str, Enum):
+    """等待原因（P1-3，2026-12-10）——「在等谁」的统一枚举。
+
+    随 ``task.waiting_input`` / ``task.waiting_approval`` 的 payload
+    ``wait_reason`` 下发；快照与前端据此展示阻塞原因（审批/提问/计划确认/
+    依赖/用户停止/验证/基础设施）。自由文本 ``reason`` 保留兼容。
+    """
+
+    APPROVAL = "approval"                # 工具/子代理审批
+    QUESTIONNAIRE = "questionnaire"      # 子代理向用户提问
+    PLAN_CONFIRM = "plan_confirm"        # 计划/步骤确认
+    DEPENDENCY = "dependency"            # 等待上游任务完成
+    OWNER_STOP = "owner_stop"            # 用户主动暂停/停止
+    VERIFICATION = "verification"        # 等待验证（verifier/reviewer）
+    INFRA = "infra"                      # 基础设施（限流/配额/连接）
+    UNKNOWN = "unknown"
+
+
 class LaneEventType(str, Enum):
     """Lane 域事件类型（2026-12-07）。
 
@@ -451,6 +469,8 @@ class TaskSummary:
     #: 2026-12-08：计划依赖（depends_on）与人类可读标签 —— 依赖图数据源。
     blocked_by: list = field(default_factory=list)
     label: str = ""
+    #: P1-3（2026-12-10）：等待原因枚举（approval/questionnaire/...）。
+    wait_reason: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -484,6 +504,7 @@ class RunSnapshot:
                     "error": t.error,
                     "blocked_by": list(t.blocked_by),
                     "label": t.label,
+                    "wait_reason": t.wait_reason,
                 }
                 for t in self.tasks
             ],
