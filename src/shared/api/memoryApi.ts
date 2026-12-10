@@ -57,6 +57,21 @@ export interface MemorySaveResponse {
   status: 'ok';
 }
 
+/** 2026-12-10 P0: 有摘要的会话（记忆页摘要选择器/统计）。 */
+export interface RecentSummarySession {
+  sessionId: string;
+  title: string;
+  summaryCount: number;
+  updatedAtMs: number;
+  latestContent: string;
+}
+
+export interface RecentSummarySessionsResponse {
+  items: RecentSummarySession[];
+  totalSessions: number;
+  totalSummaries: number;
+}
+
 /** demo 记忆数据按需加载 (R2): 仅演示模式才拉取 demo 数据模块。 */
 let demoInterceptorsPromise: Promise<typeof import('./demoInterceptors')> | null = null;
 function loadDemoInterceptors(): Promise<typeof import('./demoInterceptors')> {
@@ -553,6 +568,33 @@ export const memoryApi = {
           throw new DOMException('Aborted', 'AbortError');
         }
         return coerceSummariesListResponse(raw);
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /** 2026-12-10 P0: 最近有摘要的会话（记忆页摘要选择器 + 摘要总数统计）。 */
+  async getRecentSummarySessions(limit: number = 20): Promise<RecentSummarySessionsResponse> {
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('get_recent_summary_sessions', {
+          limit: Math.min(100, Math.max(1, Math.floor(Number(limit) || 20))),
+        });
+        const itemsRaw = isRecord(raw) && Array.isArray(raw.items) ? raw.items : [];
+        return {
+          items: itemsRaw.filter(isRecord).map(
+            (r): RecentSummarySession => ({
+              sessionId: asOptionalString(r.session_id) ?? '',
+              title: asOptionalString(r.title) ?? '',
+              summaryCount: asNumber(r.summary_count, 0),
+              updatedAtMs: asNumber(r.updated_at_ms, 0),
+              latestContent: asOptionalString(r.latest_content) ?? '',
+            }),
+          ),
+          totalSessions: isRecord(raw) ? asNumber(raw.total_sessions, 0) : 0,
+          totalSummaries: isRecord(raw) ? asNumber(raw.total_summaries, 0) : 0,
+        };
       } catch (error) {
         throw handleApiError(error);
       }
