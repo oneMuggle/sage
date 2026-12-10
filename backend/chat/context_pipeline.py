@@ -64,6 +64,10 @@ DEFAULT_RETAIN_RATIO = DEFAULT_COMPACT_RETAIN_RATIO
 #: 第一层（inject_budget）后压力仍高于此值才继续下一层
 _BUDGET_EFFECTIVE_THRESHOLD = 0.6
 
+#: P2-A: 缓存温热时 tail_demotion 的最低压力门槛（窗口占比）。低于它时
+#: 宁可保留前缀命中，也不为小回收改写 tail；冷缓存 / 压力高时照旧执行。
+_WARM_TAIL_DEMOTION_PRESSURE = 0.85
+
 #: sliding_window 默认保留的最近消息条数
 DEFAULT_KEEP_RECENT = 6
 
@@ -244,6 +248,19 @@ class ContextPipeline:
         if self._effective_window <= 0:
             return False
         return self._pressure(tokens) < self.threshold_ratio
+
+    def _should_run_tail_demotion(
+        self, cache_warm: bool, current_tokens: int
+    ) -> bool:
+        """P2-A: 暖缓存时跳过"小回收"性质的 tail_demotion。
+
+        tail_demotion 会改写 tail 中的旧工具结果，破坏 prompt cache 前缀。
+        上一轮响应仍在缓存 TTL 内、且压力未达 85% 窗口时跳过；冷缓存或
+        窗口未知时保持旧行为（总是执行）。
+        """
+        if not cache_warm or self._effective_window <= 0:
+            return True
+        return self._pressure(current_tokens) >= _WARM_TAIL_DEMOTION_PRESSURE
 
     # ── 各层实现 ──────────────────────────────────────────────────────────
 
@@ -438,6 +455,7 @@ class ContextPipeline:
         preserve_structure: bool = False,
         provider_usage: Optional[Dict[str, Any]] = None,
         record_event: bool = True,
+        cache_warm: bool = False,
     ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
         """同步压缩（Layer 0-2，无 LLM 调用）。
 
@@ -471,6 +489,7 @@ class ContextPipeline:
             query=query,
             preserve_structure=preserve_structure,
             provider_usage=provider_usage,
+            cache_warm=cache_warm,
         )
         report.duration_ms = int((time.monotonic() - _started) * 1000)
         if record_event:
@@ -494,6 +513,7 @@ class ContextPipeline:
         query: Optional[str] = None,
         preserve_structure: bool = False,
         provider_usage: Optional[Dict[str, Any]] = None,
+        cache_warm: bool = False,
     ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
         """执行 Layer 0-2 的机械压缩（不做遥测，不做 LLM 摘要）。
 
@@ -572,10 +592,12 @@ class ContextPipeline:
             return messages, report
 
         # Layer 1.6: tail_demotion（M2）
-        before, after = self._layer_tail_demotion(messages)
-        if after < before:
-            report.layers_applied.append("tail_demotion")
-            report.layer_savings["tail_demotion"] = before - after
+        # P2-A: 暖缓存 + 压力 <85% 窗口时跳过（小回收不值得打断前缀命中）。
+        if self._should_run_tail_demotion(cache_warm, after):
+            before, after = self._layer_tail_demotion(messages)
+            if after < before:
+                report.layers_applied.append("tail_demotion")
+                report.layer_savings["tail_demotion"] = before - after
 
         if self._should_stop(after):
             report.final_tokens = after
@@ -606,6 +628,7 @@ class ContextPipeline:
         preserve_structure: bool = False,
         llm_client: Any = None,
         provider_usage: Optional[Dict[str, Any]] = None,
+        cache_warm: bool = False,
     ) -> Tuple[List[Dict[str, Any]], CompressionReport]:
         """异步压缩（Layer 0-3，含 LLM 摘要）。
 
@@ -637,6 +660,7 @@ class ContextPipeline:
             query=query,
             preserve_structure=preserve_structure,
             provider_usage=provider_usage,
+            cache_warm=cache_warm,
         )
 
         # 压力仍高则尝试 LLM 摘要
