@@ -30,6 +30,9 @@ _OVERFLOW_PRUNE_HEAD_CHARS = 256
 _OVERFLOW_PRUNE_TAIL_CHARS = 128
 _OVERFLOW_PRUNE_SENTINEL = "[溢出恢复：工具结果已大幅缩减]"
 
+#: 媒体块类型（与 token_estimator / strip_media_for_retry 同口径）
+_MEDIA_PART_TYPES = frozenset(("image", "image_url", "input_image", "video"))
+
 #: 目标压力：恢复后希望降到窗口的此比例
 _OVERFLOW_TARGET_PRESSURE = 0.60
 
@@ -254,6 +257,23 @@ def usage_prompt_tokens(usage: Optional[Dict[str, Any]]) -> int:
     return total
 
 
+def contains_media(messages: Sequence[Dict[str, Any]]) -> bool:
+    """消息列表是否包含图片/视频块（P2-A：溢出时优先剥离媒体）。
+
+    只探测 content 数组中的媒体块；字符串内容/非 dict 条目一律跳过。
+    """
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, dict) and part.get("type") in _MEDIA_PART_TYPES:
+                return True
+    return False
+
+
 def strip_media_for_retry(
     messages: Sequence[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
@@ -271,7 +291,7 @@ def strip_media_for_retry(
     if not messages:
         return []
 
-    media_types = frozenset(("image", "image_url", "input_image", "video"))
+    media_types = _MEDIA_PART_TYPES
     result: List[Dict[str, Any]] = []
 
     for msg in messages:
