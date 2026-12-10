@@ -105,7 +105,7 @@ beforeEach(() => {
     previous_agent_id: 'specialist-x',
   });
   agentsListMock.mockResolvedValue([]);
-  getQualityCandidatesMock.mockResolvedValue([]);
+  getQualityCandidatesMock.mockResolvedValue({ items: [], total: 0 });
   batchDeleteMemoriesMock.mockResolvedValue({ deleted: 0, failed: [] });
   submitMemoryFeedbackMock.mockResolvedValue({
     status: 'ok',
@@ -648,23 +648,26 @@ describe('MemoryBrowser 批量清理（Task 4.3）', () => {
   }, 20000);
 
   it('低质量候选按钮调用 getQualityCandidates 并渲染候选', async () => {
-    getQualityCandidatesMock.mockResolvedValue([
-      {
-        id: 'q1',
-        content: '候选内容',
-        memory_type: 'episodic',
-        importance: 1,
-        quality_score: 0.1,
-        created_at_ms: 1700000000000,
-        access_count: 0,
-      },
-    ]);
+    getQualityCandidatesMock.mockResolvedValue({
+      items: [
+        {
+          id: 'q1',
+          content: '候选内容',
+          memory_type: 'episodic',
+          importance: 1,
+          quality_score: 0.1,
+          created_at_ms: 1700000000000,
+          access_count: 0,
+        },
+      ],
+      total: 1,
+    });
     renderBrowser();
     await screen.findAllByText('低质量A', {}, { timeout: 5000 });
 
     fireEvent.click(screen.getByTestId('memory-quality-candidates-toggle'));
     await waitFor(() => expect(getQualityCandidatesMock).toHaveBeenCalled(), { timeout: 5000 });
-    expect(getQualityCandidatesMock).toHaveBeenCalledWith(50, 0.4);
+    expect(getQualityCandidatesMock).toHaveBeenCalledWith(50, 0.55);
     expect(await screen.findByText(/低质量候选 · 1 条/)).toBeInTheDocument();
     expect(screen.getAllByText('候选内容').length).toBeGreaterThan(0);
     expect(screen.queryAllByText('低质量A').length).toBe(0);

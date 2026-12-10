@@ -106,7 +106,7 @@ export function MemoryBrowser({
     semantic: 0,
     working: 0,
     session_summary: 0,
-    /** Task 4.4: quality_score < 0.4 的计数(仅 episodic/semantic 有语义)。 */
+    /** 2026-12-10 校准：quality_score < QUALITY_LOW_THRESHOLD（0.55）的计数。 */
     lowQuality: 0,
   });
 
@@ -230,6 +230,14 @@ export function MemoryBrowser({
           setStats((prev) => ({ ...prev, session_summary: res.totalSummaries }));
         })
         .catch(() => undefined);
+      // 低质量卡：后端候选总数（原实现只数当前页 100 条，口径偏小）。
+      memoryApi
+        .getQualityCandidates(1)
+        .then((res) => {
+          if (gen !== requestGenRef.current) return;
+          setStats((prev) => ({ ...prev, lowQuality: res.total }));
+        })
+        .catch(() => undefined);
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -322,9 +330,9 @@ export function MemoryBrowser({
     setLoading(true);
     setError(null);
     try {
-      const candidates = await memoryApi.getQualityCandidates(50, QUALITY_LOW_THRESHOLD);
+      const res = await memoryApi.getQualityCandidates(50, QUALITY_LOW_THRESHOLD);
       if (gen !== requestGenRef.current) return;
-      const mapped: Memory[] = candidates.map((c) => ({
+      const mapped: Memory[] = res.items.map((c) => ({
         id: c.id,
         content: c.content,
         memory_type: c.memory_type,
@@ -339,7 +347,7 @@ export function MemoryBrowser({
       }));
       setMemories(mapped);
       setSelectedIds(new Set());
-      setStats((prev) => ({ ...prev, total: mapped.length, lowQuality: mapped.length }));
+      setStats((prev) => ({ ...prev, total: res.total, lowQuality: res.total }));
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -629,7 +637,7 @@ export function MemoryBrowser({
               {label}
             </button>
           ))}
-          {/* Task 4.3: 低质量候选 —— 只看质量分 < 0.4 的记忆,最差优先 */}
+          {/* Task 4.3: 低质量候选 —— 只看质量分低于阈值的记忆,最差优先 */}
           <button
             data-testid="memory-quality-candidates-toggle"
             className={`px-3 py-1 border border-border rounded-radius-sm text-xs cursor-pointer font-mono ${
@@ -641,7 +649,7 @@ export function MemoryBrowser({
               setQualityMode((v) => !v);
               setBatchConfirming(false);
             }}
-            title="只看质量分低于 0.4 的记忆（按最差优先）"
+            title={`只看质量分低于 ${QUALITY_LOW_THRESHOLD} 的记忆（按最差优先）`}
           >
             低质量候选
           </button>
@@ -691,7 +699,7 @@ export function MemoryBrowser({
       {/* Task 4.3: 低质量候选说明条 */}
       {viewMode === 'all' && qualityMode && !loading && !error && (
         <div className="mb-3 px-3 py-2 border border-error/30 bg-error/5 rounded-radius-sm text-xs text-error">
-          低质量候选 · {memories.length} 条（质量分 &lt; 0.4，按最差优先）
+          低质量候选 · {memories.length} 条（质量分 &lt; {QUALITY_LOW_THRESHOLD}，按最差优先）
           {!selectMode && ' — 点「选择」后可批量清理'}
         </div>
       )}

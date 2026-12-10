@@ -84,7 +84,8 @@ def get_quality_candidates(
 
     Returns:
         { items: [{id, content, memory_type, importance, quality_score,
-                   created_at_ms, access_count}] }
+                   created_at_ms, access_count}], total }
+        ``total`` 为截断前的候选总数（前端统计卡用）。
     """
     try:
         safe_limit = max(1, min(_QUALITY_CANDIDATES_MAX_LIMIT, int(limit)))
@@ -139,7 +140,7 @@ def get_quality_candidates(
                 c.get("created_at_ms") or 0,
             )
         )
-        return {"items": candidates[:safe_limit]}
+        return {"items": candidates[:safe_limit], "total": len(candidates)}
     except HTTPException:
         raise
     except Exception as e:

@@ -340,3 +340,8 @@ def test_duplicate_leader_maps_unique_memory_to_itself() -> None:
     leaders = find_duplicate_leaders(rows)
 
     assert leaders == {"a": "a", "b": "b"}
+
+
+def test_default_threshold_is_calibrated() -> None:
+    """2026-12-10 校准：0.4 在真实分布下不可达，改为 0.55。"""
+    assert LOW_QUALITY_THRESHOLD == 0.55
