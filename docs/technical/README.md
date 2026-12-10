@@ -150,7 +150,7 @@
 | 206 | [文献与写作质量纪律](./206-research-writing-quality.md) | 纯函数 check_writing_quality（铺垫开场/空泛词聚合+paradigm shift 豁免/元话语/强断言无引用，仅 requires_citations 章节）+ SectionStateDTO 读时派生不落库不改 schema + 前端可折叠质量提示（advisory 永不禁用按钮）+ 评测基准第 7 类门禁（30 例 7 类全绿）|
 | 207 | [流水线护照：快照导出与断点续接](./207-research-pipeline-passport.md) | 纯函数账本内核（canonical JSON + boundary 哈希链前 12 位 + awaiting_resume 纯账本可推 + 双续接拒绝）+ JSON 护照（5MB 上限/结构校验/账本链复验/快照摘要绑定）+ SQLite 追加式账本（BEGIN IMMEDIATE 事务内检查+消费；空库整体采纳/前缀校验）+ 3 REST 端点（resume 不走 _require_state、force 覆盖守卫、产物核验 advisory）+ 前端 PassportPanel（折叠零请求/审计轨迹/双定位续接）+ IPC 清单 512 条 |
 | 208 | [科研流水线与智能体能力整合](./208-research-pipeline-agent-bridge.md) | `research_pipeline` 一等工具（status/init/confirm/skip/advance/artifacts/record_artifact，与 REST 工作区同库 + 事务化 mutate）+ 六处注册链 + 文献阶段「在对话中执行」一键建会话并携带 pendingMessage 跳转 + 科研技能文档桥接 |
-| 209 | [文献证据的确定性检索接地](./209-literature-grounding-pack.md) | 纯函数 grounding（CJK 二元组 + ASCII 词元打分 / claims 保障入选 + 摘要相关性补足 / 字符预算与确定性排序）+ 分节写作替换 400 字全量摘要注入 + 审稿模板注入护照证据摘录（互盲共享语料）+ `passport_corpus` fail-open 读取 |
+| 209 | [文献证据的确定性检索接地](./209-literature-grounding-pack.md) | 纯函数 grounding（CJK 二元组 + ASCII 词元打分 / claims 保障入选 + 摘要相关性补足 / 字符预算与确定性排序）+ 分节写作替换 400 字全量摘要注入 + 审稿模板注入护照证据摘录（互盲共享语料）+ `passport_corpus` fail-open 读取 + 评测第 8 类 `grounding_selection`（6 例，8 类 36 例 accuracy=1.00） |
 ---
 
 ## 核心章节（基础架构）
