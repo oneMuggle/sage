@@ -16,6 +16,7 @@ from backend.chat.context_pipeline import ContextPipeline
 from backend.chat.overflow_recovery import (
     aggressive_prune,
     compact_for_overflow,
+    contains_media,
     request_digest,
     shadow_oldest,
 )
@@ -283,3 +284,22 @@ def test_request_digest_ignores_tool_dict_order():
     assert request_digest(
         messages, tools=[{"a": 1, "b": 2}]
     ) == request_digest(messages, tools=[{"b": 2, "a": 1}])
+
+
+# ── P2-A: 媒体探测 ──────────────────────────────────────────────────────────
+
+
+def test_contains_media_plain_text_false():
+    assert not contains_media([{"role": "user", "content": "hi"}])
+
+
+def test_contains_media_detects_openai_anthropic_and_video():
+    assert contains_media(
+        [{"role": "user", "content": [{"type": "image_url", "image_url": {}}]}]
+    )
+    assert contains_media(
+        [{"role": "user", "content": [{"type": "image", "source": {}}]}]
+    )
+    assert contains_media(
+        [{"role": "user", "content": [{"type": "video", "video_url": {}}]}]
+    )
