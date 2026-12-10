@@ -129,3 +129,37 @@ async def test_task_payload_carries_blocked_by_and_label():
     task = snapshot.tasks[0]
     assert task.blocked_by == ["t1"]
     assert task.label == "implement thing"
+
+
+@pytest.mark.asyncio()
+async def test_waiting_reason_enters_and_leaves_snapshot():
+    """P1-3：waiting 事件写入 wait_reason，非 waiting 事件清除。"""
+    store = SnapshotStore()
+    await store.apply_event(make_event(
+        run_id="run-1", seq=0, event_type="task.started", producer="test",
+        entity={"task_id": "t1"},
+    ))
+    await store.apply_event(make_event(
+        run_id="run-1", seq=0, event_type="task.waiting_approval", producer="test",
+        entity={"task_id": "t1"},
+        payload={"reason": "awaiting_subagent_approval", "wait_reason": "approval"},
+    ))
+    snapshot = store.get_run_snapshot("run-1")
+    assert snapshot is not None
+    assert snapshot.tasks[0].wait_reason == "approval"
+
+    # step 事件不改写等待语义（不误清 wait_reason）。
+    await store.apply_event(make_event(
+        run_id="run-1", seq=0, event_type="task.step.started", producer="test",
+        entity={"task_id": "t1", "step_id": "s1"},
+    ))
+    snapshot = store.get_run_snapshot("run-1")
+    assert snapshot.tasks[0].wait_reason == "approval"
+
+    await store.apply_event(make_event(
+        run_id="run-1", seq=0, event_type="task.started", producer="test",
+        entity={"task_id": "t1"},
+        payload={"resumed_from": "waiting_approval"},
+    ))
+    snapshot = store.get_run_snapshot("run-1")
+    assert snapshot.tasks[0].wait_reason is None

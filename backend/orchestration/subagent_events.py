@@ -31,6 +31,7 @@ from backend.domain.orch_events import (
     RunEvent,
     StepEventType,
     TaskEventType,
+    WaitReason,
     make_event,
 )
 from backend.services.permission_gate import summarize_tool_args
@@ -251,7 +252,11 @@ class SubagentEventSink:
         await self._publish(
             "task.waiting_approval",
             _entity_step(self._entity_task_id, self._agent_id),
-            {"reason": "awaiting_subagent_approval", "request_id": request_id},
+            {
+                "reason": "awaiting_subagent_approval",
+                "wait_reason": WaitReason.APPROVAL.value,
+                "request_id": request_id,
+            },
         )
         self._notify_awaiting_approval(request_id)
 
@@ -304,6 +309,7 @@ class SubagentEventSink:
             _entity_step(self._entity_task_id, self._agent_id),
             {
                 "reason": "awaiting_user_answer",
+                "wait_reason": WaitReason.QUESTIONNAIRE.value,
                 "question": str(question.get("question", ""))[:MAX_STEP_PREVIEW_CHARS],
             },
         )

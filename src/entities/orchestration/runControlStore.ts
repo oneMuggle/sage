@@ -252,6 +252,16 @@ function applyEventToSnapshot(
   if (typeof payload.label === 'string' && payload.label) {
     task.label = payload.label;
   }
+  // P1-3：等待原因随 waiting 事件写入；非 waiting 的任务事件离开等待态时
+  // 清空（step 事件不改变等待语义；lane.* 已在上方短路）。
+  const isWaitingEvent =
+    event_type === 'task.waiting_input' || event_type === 'task.waiting_approval';
+  const isStepLifecycle = event_type.startsWith('task.step.');
+  if (typeof payload.wait_reason === 'string' && payload.wait_reason) {
+    task.wait_reason = payload.wait_reason;
+  } else if (!isWaitingEvent && !isStepLifecycle) {
+    task.wait_reason = null;
+  }
 
   tasks[taskIdx] = task;
 

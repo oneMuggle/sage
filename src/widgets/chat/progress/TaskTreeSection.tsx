@@ -10,7 +10,7 @@ import { usePluginNames } from '../../../shared/lib/hooks/usePluginNames';
 import { findPluginToolOwner } from '../../../shared/lib/permissionInsights';
 
 import { formatCostUsd, formatDuration, formatElapsed, formatTokens } from './progressFormat';
-import { buildTaskTree, descendantsOf, flattenTree } from './taskTree';
+import { TERMINAL_TASK_STATUSES, buildTaskTree, descendantsOf, flattenTree } from './taskTree';
 
 const STATUS_ICON: Record<TaskStatusValue, string> = {
   queued: '○',
@@ -174,9 +174,7 @@ export function TaskTreeSection({
       ? orchRunControlClient.resumeTask(board.runId, taskId)
       : orchRunControlClient.pauseTask(board.runId, taskId);
     call
-      .then(() =>
-        toast.info(paused ? `已恢复子任务 ${taskId}` : `已请求暂停子任务 ${taskId}`),
-      )
+      .then(() => toast.info(paused ? `已恢复子任务 ${taskId}` : `已请求暂停子任务 ${taskId}`))
       .catch(() => {
         toast.error(`${paused ? '恢复' : '暂停'}子任务 ${taskId} 失败（已结束?）`);
       })
@@ -236,6 +234,14 @@ export function TaskTreeSection({
         // P1-6 (2026-08-14): depends_on 透传 —— 有依赖的任务缩进 + 标记行。
         const dependsOn = item.depends_on ?? [];
         const hasDeps = dependsOn.length > 0;
+        // P1-3（2026-12-10）：排队任务 + 未终态依赖 = 「在等谁」。
+        const pendingDeps =
+          status === 'queued'
+            ? dependsOn.filter((dep) => {
+                const depStatus = board.statuses[dep]?.status;
+                return depStatus === undefined || !TERMINAL_TASK_STATUSES.has(depStatus);
+              })
+            : [];
         const hasChildren = childIds.length > 0;
         const isCollapsed = collapsed.has(item.task_id);
         const clickable = Boolean(onSelectTask);
@@ -415,6 +421,15 @@ export function TaskTreeSection({
                 </span>
               )}
             </div>
+            {/* P1-3（2026-12-10）：等待依赖 —— 排队任务在等谁。 */}
+            {pendingDeps.length > 0 && (
+              <div
+                data-testid={`task-tree-wait-dep-${item.task_id}`}
+                className="pl-6 text-ui-2xs text-text-muted"
+              >
+                ⏳ 等待依赖: {pendingDeps.join('、')}
+              </div>
+            )}
             {/* live-events P0: 等待审批徽章（ApprovalDialog 之外的行内提示） */}
             {live?.waitingApproval && status === 'running' && (
               <div
