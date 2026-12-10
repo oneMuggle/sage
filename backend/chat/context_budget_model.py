@@ -35,6 +35,15 @@ ENV_HISTORY_BUDGET = "SAGE_HISTORY_TOKEN_BUDGET"
 
 DEFAULT_COMPACT_THRESHOLD_TOKENS = 6_000
 
+#: 触发线的窗口比例上限（2026-12-10 大窗口修正）：固定预留（21K 输出 +
+#: 13K 缓冲）在 512K/1M 窗口中只占 3%~7%，纯绝对余量公式会把触发线推到
+#: 90%+。上限保证触发线不晚于窗口的该比例；可用 env 覆盖（0<x<=1）。
+MAX_COMPACT_TRIGGER_RATIO = 0.90
+ENV_COMPACT_TRIGGER_RATIO = "SAGE_COMPACT_TRIGGER_RATIO"
+
+#: 保留区上限的除数：retain_cap = max(MAX_KEEP_RECENT_TOKENS, 阈值 // 20)。
+RETAIN_CAP_DIVISOR = 20
+
 DEFAULT_KEEP_RECENT_TOKENS = 12_000
 MIN_KEEP_RECENT_TOKENS = 2_000
 MAX_KEEP_RECENT_TOKENS = 20_000
@@ -77,24 +86,68 @@ def _read_env_int(name: str) -> Optional[int]:
         return None
 
 
-def resolve_output_reserve(max_output_tokens: Optional[int]) -> int:
-    """输出预留：min(声明 max_tokens, 21k)。"""
-    return min(max_output_tokens or 0, MAX_OUTPUT_RESERVE)
+def _read_env_ratio(name: str, *, upper: float = 1.0) -> Optional[float]:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("env %s=%r 不是合法小数，忽略", name, raw)
+        return None
+    if not 0.0 < value <= upper:
+        logger.warning("env %s=%r 不在 (0, %.2f] 区间，忽略", name, raw, upper)
+        return None
+    return value
+
+
+def resolve_trigger_ratio_cap() -> float:
+    """触发线窗口比例上限：env SAGE_COMPACT_TRIGGER_RATIO > 默认 0.90。"""
+    env_value = _read_env_ratio(ENV_COMPACT_TRIGGER_RATIO)
+    return env_value if env_value is not None else MAX_COMPACT_TRIGGER_RATIO
+
+
+def _apply_trigger_cap(base: int, context_window: int) -> int:
+    """绝对余量公式结果与窗口比例上限取小（大窗口触发线不晚于窗口 90%）。"""
+    if context_window <= 0:
+        return base
+    cap = int(context_window * resolve_trigger_ratio_cap())
+    return min(base, cap)
+
+
+def resolve_output_reserve(
+    max_output_tokens: Optional[int],
+    context_window: Optional[int] = None,
+) -> int:
+    """输出预留。
+
+    旧口径 ``min(max_tokens, 21k)`` 与 13k 缓冲共同构成 34k 的输出安全余量；
+    ``max_tokens`` 超过该组合余量（大窗口模型常见的 64K/128K 输出配置）时，
+    按实际值预留、最多扣到 ``窗口 − 13k 缓冲``，保证
+    ``阈值 + max_tokens ≤ 窗口``（不再固定封顶 21k，否则大输出配置必然溢出）。
+    """
+    max_out = max(0, int(max_output_tokens or 0))
+    if max_out <= MAX_OUTPUT_RESERVE + BUFFER_TOKENS:
+        return min(max_out, MAX_OUTPUT_RESERVE)
+    if context_window is not None and context_window > 0:
+        return min(max_out, max(0, int(context_window) - BUFFER_TOKENS))
+    return max_out
 
 
 def derive_run_budget(
     context_window: Optional[int],
     max_output_tokens: Optional[int],
 ) -> int:
-    """窗口派生预算（未扣 overhead，未 floor）：0 表示无法派生。"""
+    """窗口派生预算（未扣 overhead，未 floor）：0 表示无法派生。
+
+    结果再与窗口比例上限取小（``MAX_COMPACT_TRIGGER_RATIO``），保证大窗口
+    的机械压缩线不晚于窗口的 90%。
+    """
     if not context_window or context_window <= 0:
         return 0
-    return max(
-        0,
-        int(context_window)
-        - resolve_output_reserve(max_output_tokens)
-        - BUFFER_TOKENS,
-    )
+    window = int(context_window)
+    raw = window - resolve_output_reserve(max_output_tokens, window) - BUFFER_TOKENS
+    return max(0, _apply_trigger_cap(raw, window))
 
 
 def derive_compact_threshold(
@@ -172,12 +225,17 @@ def resolve_compact_threshold(
 
 
 def resolve_retain_tokens(threshold: Optional[int]) -> int:
-    """保留区 token 预算：env > 阈值/5（夹 [2k,20k]，且 ≤ 阈值 1/3）> 12k。"""
+    """保留区 token 预算：env > 阈值/5（上限随阈值放大，小窗口封顶 20k）> 12k。
+
+    上限 = ``max(20k, 阈值 // 20)``：128K/200K 窗口行为与旧口径一致（20k），
+    512K/1M 窗口放大到 ≈24k/≈47k，避免大窗口压缩后保留区被 20k 硬截断。
+    """
     env_value = _read_env_int(ENV_KEEP_RECENT_TOKENS)
     if env_value is not None and env_value > 0:
         return env_value
     if threshold and threshold > 0:
-        preferred = min(threshold // 5, MAX_KEEP_RECENT_TOKENS)
+        retain_cap = max(MAX_KEEP_RECENT_TOKENS, threshold // RETAIN_CAP_DIVISOR)
+        preferred = min(threshold // 5, retain_cap)
         floor = min(MIN_KEEP_RECENT_TOKENS, max(1, threshold // 3))
         return max(floor, preferred)
     return DEFAULT_KEEP_RECENT_TOKENS
@@ -234,7 +292,7 @@ def resolve_context_budget(
     return ContextBudget(
         context_window=int(context_window or 0),
         max_output_tokens=int(max_output_tokens or 0),
-        output_reserve=resolve_output_reserve(max_output_tokens),
+        output_reserve=resolve_output_reserve(max_output_tokens, context_window),
         tools_overhead_tokens=max(0, int(tools_tokens)),
         history_reserve_tokens=int(reserve_tokens),
         run_budget_tokens=run_budget,
@@ -252,12 +310,14 @@ __all__ = [
     "DEFAULT_COMPACT_THRESHOLD_TOKENS",
     "DEFAULT_KEEP_RECENT_TOKENS",
     "DEFAULT_RUN_CTX_BUDGET_TOKENS",
+    "ENV_COMPACT_TRIGGER_RATIO",
     "ENV_HISTORY_BUDGET",
     "ENV_KEEP_RECENT_TOKENS",
     "ENV_RUN_CTX_BUDGET",
     "HISTORY_BUDGET_MULTIPLIER",
     "HISTORY_RESERVE_TOKENS",
     "INJECT_BUDGET_RATIO",
+    "MAX_COMPACT_TRIGGER_RATIO",
     "MAX_KEEP_RECENT_TOKENS",
     "MAX_MEMORY_BUDGET_TOKENS",
     "MAX_OUTPUT_RESERVE",
@@ -267,6 +327,7 @@ __all__ = [
     "MIN_INJECT_BUDGET_TOKENS",
     "MIN_KEEP_RECENT_TOKENS",
     "MIN_MEMORY_BUDGET_TOKENS",
+    "RETAIN_CAP_DIVISOR",
     "derive_compact_threshold",
     "derive_run_budget",
     "resolve_compact_threshold",
@@ -277,4 +338,5 @@ __all__ = [
     "resolve_output_reserve",
     "resolve_retain_tokens",
     "resolve_run_budget",
+    "resolve_trigger_ratio_cap",
 ]

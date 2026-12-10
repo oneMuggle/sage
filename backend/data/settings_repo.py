@@ -35,7 +35,7 @@ class SettingsRepository:
             "trust_escalation_enabled",
             "trust_escalation_threshold",
             # M4 会话压缩：token 阈值（env SAGE_COMPACT_THRESHOLD 优先级更高，
-            # 读取口径见 backend/chat/compaction.py:get_compact_threshold）
+            # 读取口径见 backend/chat/compaction_threshold.py:get_compact_threshold）
             "compact_threshold_tokens",
             # M6 生态扩展: 用户自定义工具钩子 (JSON 列表)
             "hooks",

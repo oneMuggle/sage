@@ -15,7 +15,6 @@ from backend.core.legacy.context_first_aid import (
     BUFFER_TOKENS,
     DEFAULT_RUN_CTX_BUDGET_TOKENS,
     FIRST_AID_KEEP_RECENT_LADDER,
-    MAX_OUTPUT_RESERVE,
     _estimate_text_tokens,
     effective_budget_tokens,
     estimate_messages_tokens,
@@ -208,11 +207,13 @@ def test_effective_budget_derives_from_window_and_output():
     assert effective_budget_tokens(200_000, 8_000) == 200_000 - 8_000 - BUFFER_TOKENS
 
 
-def test_effective_budget_caps_output_reserve():
-    """模型声明 128k max_tokens 时按 21k 封顶预留，不把预算压到负数。"""
-    assert effective_budget_tokens(200_000, 128_000) == (
-        200_000 - MAX_OUTPUT_RESERVE - BUFFER_TOKENS
-    )
+def test_effective_budget_reserves_actual_output_for_large_max_tokens():
+    """max_tokens 超过 21k+13k 组合余量时按实际值预留，保证输入 + 输出 ≤ 窗口。
+
+    旧口径无条件按 21k 封顶，200K 窗口 + 128K 输出时触发线 + max_tokens
+    会超出物理窗口（只能靠事后溢出急救兜底）。
+    """
+    assert effective_budget_tokens(200_000, 128_000) == 200_000 - 128_000 - BUFFER_TOKENS
 
 
 def test_effective_budget_never_negative():
