@@ -78,6 +78,11 @@ export const memoryRoutes: Record<string, CommandRoute> = {
       return `/api/v1/memory/summaries?${params.toString()}`;
     },
   },
+  // 2026-12-10 P0: 有摘要的会话列表（记忆页摘要选择器 + 统计）
+  get_recent_summary_sessions: {
+    method: 'GET',
+    path: (a) => `/api/v1/memory/summaries/recent?limit=${(a?.limit as number) ?? 20}`,
+  },
   delete_memory: { method: 'POST', path: () => '/api/v1/memory/delete' },
   // M3-Task 7: 把一条私有记忆提升到共享层（agent_id → NULL）+ 审计行。
   promote_memory: {

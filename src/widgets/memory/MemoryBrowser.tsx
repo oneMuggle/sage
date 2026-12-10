@@ -17,6 +17,7 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { memoryApi, Memory } from '../../shared/api';
+import type { RecentSummarySession } from '../../shared/api/memoryApi';
 import { agentsApi } from '../../shared/api/agentsApi';
 import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes';
 
@@ -93,6 +94,8 @@ export function MemoryBrowser({
   ]);
   const [viewMode, setViewMode] = useState<ViewMode>('all');
   const [summarySessionId, setSummarySessionId] = useState<string>('');
+  // 2026-12-10 P0: 有摘要的会话列表（选择器数据源）。
+  const [summarySessions, setSummarySessions] = useState<RecentSummarySession[]>([]);
   // P0-1: 记忆检索。此前 ``memoryApi.searchMemories`` 已实现但全仓零调用。
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -218,6 +221,15 @@ export function MemoryBrowser({
         total: response.total,
         lowQuality,
       }));
+      // 摘要卡：全局视图不带 session_id 时列表端点恒为 0，
+      // 用管理端点补真实总数（只统计，不参与注入）。
+      memoryApi
+        .getRecentSummarySessions(1)
+        .then((res) => {
+          if (gen !== requestGenRef.current) return;
+          setStats((prev) => ({ ...prev, session_summary: res.totalSummaries }));
+        })
+        .catch(() => undefined);
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -271,6 +283,33 @@ export function MemoryBrowser({
     },
     [summarySessionId],
   );
+
+  // 2026-12-10 P0: 进入摘要视图时拉取有摘要的会话，自动选中第一个。
+  useEffect(() => {
+    if (viewMode !== 'summaries') return;
+    let cancelled = false;
+    memoryApi
+      .getRecentSummarySessions(50)
+      .then((res) => {
+        if (cancelled) return;
+        setSummarySessions(res.items);
+        if (res.items.length > 0) {
+          setSummarySessionId((prev) => prev || res.items[0].sessionId);
+        }
+      })
+      .catch(() => {
+        /* 选择器失败不阻断手输 session_id */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode]);
+
+  // 选中会话后自动加载该会话摘要（选择器与手输共用）。
+  useEffect(() => {
+    if (viewMode !== 'summaries' || !summarySessionId) return;
+    void loadSummaries();
+  }, [viewMode, summarySessionId, loadSummaries]);
 
   // Task 4.3: 低质量候选 —— 走 /memory/quality-candidates (最差优先)。
   // 映射为 Memory 形状,复用 MemoryItemCard 渲染;选择模式可直接批量删除。
@@ -538,6 +577,21 @@ export function MemoryBrowser({
         </button>
         {viewMode === 'summaries' && (
           <div className="flex items-center gap-2 ml-2">
+            <select
+              data-testid="summary-session-select"
+              value={summarySessionId}
+              onChange={(e) => {
+                setSummarySessionId(e.target.value);
+              }}
+              className="px-2 py-1 border border-border rounded-radius-sm text-xs bg-surface text-text max-w-64"
+            >
+              <option value="">选择会话…</option>
+              {summarySessions.map((s) => (
+                <option key={s.sessionId} value={s.sessionId}>
+                  {(s.title || s.sessionId).slice(0, 24)} · {s.summaryCount} 条摘要
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               value={summarySessionId}
