@@ -55,10 +55,43 @@ from backend.chat.summary_input_trim import prefix_summary_candidates
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
 from backend.memory import get_memory_manager
+from backend.memory.summary import READY as _SUMMARY_READY
 from backend.utils.log_safe import safe_log_field as _safe_log_field
 from backend.utils.py_compat import to_thread
 
 logger = logging.getLogger(__name__)
+
+
+def _record_session_summary(
+    session_id: str,
+    content: str,
+    source_turn_id: Optional[str] = None,
+) -> None:
+    """把聊天压缩摘要追加到 session_summaries（best-effort）。
+
+    压缩摘要是记忆页「会话摘要」最真实的来源；此前它只作为续接
+    消息留在会话时间线，记忆子系统完全看不见。
+    """
+    text = (content or "").strip()
+    if not text or not session_id:
+        return
+    try:
+        mm = get_memory_manager()
+        store = getattr(mm, "summary_store", None)
+        if store is None:
+            return
+        store.create(
+            session_id=session_id,
+            content=text,
+            status=_SUMMARY_READY,
+            source_turn_id=source_turn_id,
+        )
+    except Exception as exc:  # noqa: BLE001 — 摘要入库失败不阻断压缩
+        logger.warning(
+            "[M4] session=%s 压缩摘要入库失败(忽略): %s",
+            _safe_log_field(session_id),
+            exc,
+        )
 
 
 # ==================== 会话压缩 / 分叉 API (M4) ====================
@@ -167,7 +200,8 @@ def _persist_compaction(
         Exception: 落盘事务失败时抛出（DB 已回滚，保持压缩前状态）。
     """
     summary = new_messages[0]
-    summary_content = str(summary["content"])
+    summary_core = str(summary["content"])
+    summary_content = summary_core
     if running_work_note:
         # P0: 运行中工作清单追加在续接消息末尾——它比摘要更新，
         # 模型据此避免重复派发任务（job 完成时另有通知）。
@@ -207,6 +241,8 @@ def _persist_compaction(
         [stale.id for stale in messages[:removed_count]],
         continuation,
     )
+    # 2026-12-10 P0: 压缩摘要同步进记忆子系统（记忆页「会话摘要」数据源）。
+    _record_session_summary(session_id, summary_core, source_turn_id=continuation.id)
     # P1-A: 一次成功压缩重置该会话预计算的失败预算（失败 2 次后停用）。
     prepared = _PREPARED_COMPACTIONS.get(session_id)
     if prepared is not None:
