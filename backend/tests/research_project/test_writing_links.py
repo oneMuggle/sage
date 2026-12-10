@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 
 import pytest
@@ -65,6 +66,10 @@ class TestResolvePassportDir:
         newer.mkdir(parents=True)
         (older / "manifest.json").write_text("{}", encoding="utf-8")
         (newer / "manifest.json").write_text("{}", encoding="utf-8")
+        # 显式设置目录 mtime：同秒内两次写入在粗粒度文件系统上可能打平，
+        # 会让「按 mtime 取最新」变成文件系统遍历序（CI flake）。
+        os.utime(older, (1_600_000_000, 1_600_000_000))
+        os.utime(newer, (1_600_000_100, 1_600_000_100))
         result = resolve_passport_dir(None, str(tmp_path))
         assert result == str(newer)
 

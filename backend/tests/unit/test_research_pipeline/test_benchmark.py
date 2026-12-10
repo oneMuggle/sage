@@ -37,7 +37,7 @@ from backend.revision_coach.patches import apply_patch, propose_patch
 
 def test_benchmark_all_cases_pass():
     report = run_benchmark()
-    assert report.total >= 15
+    assert report.total >= 36
     assert report.failed == 0, format_report(report)
     gates = report.gates()
     assert set(gates.keys()) == set(GATE_KINDS)
@@ -47,7 +47,7 @@ def test_benchmark_all_cases_pass():
 
 def test_load_cases_schema():
     cases = load_cases()
-    assert len(cases) >= 15
+    assert len(cases) >= 36
     for case in cases:
         assert case["kind"] in GATE_KINDS
         assert case["name"]
@@ -166,6 +166,38 @@ def test_probe_writing_quality():
         "throat_clearing",
         "uncited_strong_claim",
     ]
+
+
+def test_probe_grounding_selection():
+    """直测第 8 类门禁的底层判定。"""
+    from backend.literature.grounding import select_grounding_units
+
+    assert "grounding_selection" in GATE_KINDS
+    units = select_grounding_units(
+        "检索增强",
+        [
+            {"paper_key": "pa", "abstract": "蛋白质折叠。"},
+            {"paper_key": "pb", "abstract": "检索增强生成。"},
+        ],
+        (),
+    )
+    assert units[0].paper_key == "pb"
+
+
+def test_grounding_case_with_unknown_expected_key_fails():
+    """拼错的期望键不得静默通过。"""
+    report = run_benchmark(
+        [
+            {
+                "kind": "grounding_selection",
+                "name": "typo_key",
+                "query": "检索增强",
+                "papers": [{"paper_key": "p1", "abstract": "检索增强生成。"}],
+                "expected": {"chars_max": 25},  # 正确键是 chars_lte
+            }
+        ]
+    )
+    assert report.failed == 1
 
 
 # ── 失败路径与 CLI ─────────────────────────────────────────────────────────

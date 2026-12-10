@@ -306,6 +306,81 @@
       "text": "所有模型都会产生幻觉 [cite:p1]，但证据显示这可以缓解 [cite:p2]。",
       "requires_citations": true,
       "expected": {"kinds": [], "clean": true}
+    },
+    {
+      "kind": "grounding_selection",
+      "name": "relevant_paper_first",
+      "query": "检索增强 事实一致性",
+      "papers": [
+        {"paper_key": "pa", "title": "A", "abstract": "蛋白质折叠的分子动力学研究。"},
+        {"paper_key": "pb", "title": "B", "abstract": "检索增强生成提升事实一致性。"}
+      ],
+      "expected": {"paper_keys": ["pb"], "unit_count": 1}
+    },
+    {
+      "kind": "grounding_selection",
+      "name": "zero_overlap_supported_claim_kept",
+      "query": "检索增强",
+      "papers": [
+        {"paper_key": "p1", "title": "T", "abstract": "检索增强生成背景。"}
+      ],
+      "claims": [
+        {"text": "完全无关但已核验的主张。", "verdict": "supported", "citation_keys": ["p1"]}
+      ],
+      "max_claim_units": 1,
+      "expected": {
+        "claim_texts": ["完全无关但已核验的主张。"],
+        "claim_verdicts": ["supported"],
+        "unit_count": 2
+      }
+    },
+    {
+      "kind": "grounding_selection",
+      "name": "unit_budget_caps",
+      "query": "检索增强",
+      "papers": [
+        {"paper_key": "p1", "title": "T", "abstract": "检索增强生成。"},
+        {"paper_key": "p2", "title": "T", "abstract": "检索增强生成。"},
+        {"paper_key": "p3", "title": "T", "abstract": "检索增强生成。"}
+      ],
+      "max_units": 2,
+      "expected": {"paper_keys": ["p1", "p2"], "unit_count": 2}
+    },
+    {
+      "kind": "grounding_selection",
+      "name": "char_budget_caps",
+      "query": "检索增强",
+      "papers": [
+        {"paper_key": "p1", "title": "T", "abstract": "检索增强生成的证据句子。"},
+        {"paper_key": "p2", "title": "T", "abstract": "检索增强生成的证据句子。"},
+        {"paper_key": "p3", "title": "T", "abstract": "检索增强生成的证据句子。"}
+      ],
+      "max_chars": 25,
+      "expected": {"unit_count": 2, "chars_lte": 25}
+    },
+    {
+      "kind": "grounding_selection",
+      "name": "claim_budget_clamped",
+      "query": "检索增强",
+      "claims": [
+        {"text": "主张0。", "verdict": "supported", "citation_keys": ["p1"]},
+        {"text": "主张1。", "verdict": "supported", "citation_keys": ["p1"]},
+        {"text": "主张2。", "verdict": "supported", "citation_keys": ["p1"]},
+        {"text": "主张3。", "verdict": "supported", "citation_keys": ["p1"]}
+      ],
+      "max_units": 2,
+      "max_claim_units": 4,
+      "expected": {"claim_texts": ["主张0。", "主张1。"], "unit_count": 2}
+    },
+    {
+      "kind": "grounding_selection",
+      "name": "supported_tie_break",
+      "query": "检索增强",
+      "claims": [
+        {"text": "检索增强生成。", "verdict": "unverified", "citation_keys": []},
+        {"text": "检索增强生成。", "verdict": "supported", "citation_keys": []}
+      ],
+      "expected": {"claim_verdicts": ["supported", "unverified"]}
     }
   ]
 }
