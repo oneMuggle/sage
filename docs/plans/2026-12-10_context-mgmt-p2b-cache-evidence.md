@@ -56,10 +56,10 @@
 
 ## 4. 实施步骤
 
-- [ ] 步骤 1：`CacheClock`（含 usage 归一与窗口判定）+ 测试。
-- [ ] 步骤 2：agent 接线（observe + `_cache_likely_warm` 改读时钟）+ 更新 P2-A 测试。
-- [ ] 步骤 3：`summary_input_trim`（Htrim/Hall）+ lifecycle 候选阶梯 + 测试。
-- [ ] 步骤 4：定向回归 + ruff + 架构棘轮。
+- [x] 步骤 1：`CacheClock`（含 usage 归一与窗口判定）+ 测试。
+- [x] 步骤 2：agent 接线（observe + `_cache_likely_warm` 改读时钟）+ 更新 P2-A 测试。
+- [x] 步骤 3：`summary_input_trim`（Htrim/Hall）+ lifecycle 候选阶梯 + 测试。
+- [x] 步骤 4：定向回归 + ruff + 架构棘轮。
 - [ ] 步骤 5：技术文档 §8.11 + 计划勾选；PR main + win7；CI 绿后合并。
 
 ## 5. 测试计划
