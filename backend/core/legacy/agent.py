@@ -26,7 +26,12 @@ from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
-from backend.chat.overflow_recovery import request_digest
+from backend.chat.overflow_recovery import (
+    contains_media,
+    request_digest,
+    strip_media_for_retry,
+)
+from backend.chat.prompt_cache_attribution import resolve_cache_ttl_seconds
 from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.token_meter import UsageAnchor
@@ -136,6 +141,9 @@ DEFAULT_ORCH_MAX_ITERATIONS = 25
 #: RT2 (round7): 上下文溢出急救压缩的最大重试次数。按 P1-B 阶梯逐档收紧保留区
 #: （6 → 2 → 1 条）；仍溢出再进入溢出恢复（激进剪枝 + shadow）。
 _MAX_FIRST_AID_ATTEMPTS = 3
+
+#: P2-A: 溢出急救第 0 档 —— 每轮最多剥离媒体块一次（保留全部文本）。
+_MAX_MEDIA_STRIP_ATTEMPTS = 1
 
 #: v2: 溢出恢复（第三级）的最大尝试次数。first_aid 两轮都压不下时，
 #: 改走 ``overflow_recovery`` —— 工具结果激进剪枝 + shadow 最旧消息。
@@ -635,6 +643,9 @@ class SageAgent:
         from backend.chat.compaction_guard import CompactionGuard
 
         self._compact_guard = CompactionGuard()
+        #: P2-A: 上一次成功响应的时刻（monotonic）；用于判断 prompt cache
+        #: 是否大概率仍温热，从而避免为小回收改写历史前缀。
+        self._last_response_monotonic: Optional[float] = None
 
         # 加载 agent profile (阶段 1: Profile → 运行时)
         # 从 SQLite 读最新版本, 用户刚 PATCH 的 enabled/system_prompt 立即生效
@@ -2044,6 +2055,17 @@ class SageAgent:
         messages[:] = result
         return report
 
+    def _cache_likely_warm(self) -> bool:
+        """P2-A: 上一轮响应是否仍在缓存 TTL 内（近似 prompt cache 温热）。"""
+        last = getattr(self, "_last_response_monotonic", None)
+        if last is None:
+            return False
+        try:
+            ttl = resolve_cache_ttl_seconds()
+        except Exception:  # noqa: BLE001 — 判定失败按冷缓存处理（保守）
+            return False
+        return (time.monotonic() - last) < ttl
+
     def _anchor_model_key(self) -> Optional[str]:
         """provider usage 锚点的模型键（模型切换后旧锚点自动失效）。"""
         model = getattr(self.llm_config, "model", None)
@@ -2193,6 +2215,7 @@ class SageAgent:
             preserve_structure=True,
             provider_usage=provider_usage,
             record_event=False,
+            cache_warm=self._cache_likely_warm(),
         )
         after = report.final_tokens
 
@@ -2844,6 +2867,8 @@ class SageAgent:
                 # 仍溢出按原错误面终止。重试对生成端透明：压缩标记直接嵌在被截断
                 # 的消息里，模型可自察上下文被治理过。
                 _first_aid_attempts = 0
+                # P2-A: 媒体剥离档（第 0 档）尝试计数
+                _media_strip_attempts = 0
                 # v2: 溢出恢复（第三级）尝试计数
                 _overflow_recovery_attempts = 0
                 # 2026-11-03: 提到 while 外层 —— 流式→非流式回退时也要能看到
@@ -3028,6 +3053,25 @@ class SageAgent:
                             overflow_err.type is LLMErrorType.CONTEXT_OVERFLOW
                             and not getattr(overflow_err, "_saw_content_delta", False)
                         ):
+                            # P2-A: 急救第 0 档 —— 先剥离媒体块（保留全部文本）。
+                            # 媒体是请求体量的重量级消耗，剥离通常一次即可恢复；
+                            # 每轮最多一次，digest 守卫保证不空重试。
+                            if (
+                                _media_strip_attempts < _MAX_MEDIA_STRIP_ATTEMPTS
+                                and contains_media(messages)
+                            ):
+                                _media_strip_attempts += 1
+                                messages[:] = strip_media_for_retry(messages)
+                                if (
+                                    request_digest(messages, available_tools)
+                                    != _attempt_digest
+                                ):
+                                    logger.warning(
+                                        "run_loop 上下文溢出，先剥离媒体块后重试"
+                                        " (iteration %s)",
+                                        i,
+                                    )
+                                    continue
                             if _first_aid_attempts < _MAX_FIRST_AID_ATTEMPTS:
                                 _first_aid_attempts += 1
                                 _keep_recent = first_aid_keep_recent(_first_aid_attempts)
@@ -3090,6 +3134,8 @@ class SageAgent:
                         response.usage,
                         model_key=self._anchor_model_key(),
                     )
+                    # P2-A: 记录成功响应时刻，供下一轮 cache-warm 判定。
+                    self._last_response_monotonic = time.monotonic()
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
                 # 提示后重试（最多 empty_response_max 次, <=0 = 关闭保持旧行为）;
