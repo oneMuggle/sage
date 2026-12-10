@@ -667,6 +667,32 @@ digest 变化才重试；失败再走 6/2/1 急救阶梯与溢出恢复。
 TTL env）、`test_overflow_recovery_v2`（contains_media）、
 `test_agent_run_loop`（媒体优先剥离端到端、cache 温热度判定）。
 
+### 8.11 P2-B 批次：缓存证据化与摘要输入裁剪阶梯（2026-12-10）
+
+**1. 证据化缓存时钟（`backend/chat/cache_clock.py`）**
+
+记录每次响应 usage 的缓存命中（`cached_tokens` / `cache_read` /
+`cache_read_input_tokens` / `prompt_tokens_details.cached_tokens`）。窗口置信度：
+
+- `proven`：观测到命中且 TTL 内 → 暖；
+- `cold`：曾命中、最近一次为 0（TTL 内检测到 break）→ 冷；
+- `assumed`：从未观测到命中但 TTL 内 → 沿用 P2-A 的假设判暖；
+- `unknown`：无任何观测 → 冷。
+
+agent 每次成功响应后 `observe(usage)`，`_cache_likely_warm` 改读时钟窗口
+（替代 P2-A 的纯时间戳判定）。
+
+**2. 摘要输入裁剪阶梯（`backend/chat/summary_input_trim.py`）**
+
+`prefix_summary_candidates(messages, limit)`：H0（原消息）→ Htrim（旧 70%
+消息的工具结果替换为占位、保留最近 30%）→ Hall（全部工具结果占位），仅
+返回 ≤ 摘要输入上限的候选；全部超限才退回字符串采样路径。只影响摘要
+请求的输入视图——条数 / 配对 / removed_count 与落盘均基于原始消息。
+
+**测试**：`test_cache_clock`、`test_summary_input_trim`、
+`test_auto_compaction_prefix`（Htrim / Hall / 全超限回退）、
+`test_agent_run_loop`（证据化温热度）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |

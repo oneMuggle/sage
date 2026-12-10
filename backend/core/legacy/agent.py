@@ -21,6 +21,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 from backend.application.services.harness_recorder import HarnessProbe
+from backend.chat.cache_clock import CacheClock
 from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_FALLBACK_TEXT,
     EMPTY_RESPONSE_SYSTEM_PROMPT,
@@ -31,7 +32,6 @@ from backend.chat.overflow_recovery import (
     request_digest,
     strip_media_for_retry,
 )
-from backend.chat.prompt_cache_attribution import resolve_cache_ttl_seconds
 from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
 from backend.chat.token_meter import UsageAnchor
@@ -643,9 +643,8 @@ class SageAgent:
         from backend.chat.compaction_guard import CompactionGuard
 
         self._compact_guard = CompactionGuard()
-        #: P2-A: 上一次成功响应的时刻（monotonic）；用于判断 prompt cache
-        #: 是否大概率仍温热，从而避免为小回收改写历史前缀。
-        self._last_response_monotonic: Optional[float] = None
+        #: P2-B: 证据化缓存时钟（proven/cold/assumed），驱动 cache_warm 门控。
+        self._cache_clock = CacheClock()
 
         # 加载 agent profile (阶段 1: Profile → 运行时)
         # 从 SQLite 读最新版本, 用户刚 PATCH 的 enabled/system_prompt 立即生效
@@ -2056,15 +2055,8 @@ class SageAgent:
         return report
 
     def _cache_likely_warm(self) -> bool:
-        """P2-A: 上一轮响应是否仍在缓存 TTL 内（近似 prompt cache 温热）。"""
-        last = getattr(self, "_last_response_monotonic", None)
-        if last is None:
-            return False
-        try:
-            ttl = resolve_cache_ttl_seconds()
-        except Exception:  # noqa: BLE001 — 判定失败按冷缓存处理（保守）
-            return False
-        return (time.monotonic() - last) < ttl
+        """P2-B: 由证据化缓存时钟判定温热（proven/assumed 且 TTL 内）。"""
+        return self._cache_clock.cache_window().warm
 
     def _anchor_model_key(self) -> Optional[str]:
         """provider usage 锚点的模型键（模型切换后旧锚点自动失效）。"""
@@ -3134,8 +3126,10 @@ class SageAgent:
                         response.usage,
                         model_key=self._anchor_model_key(),
                     )
-                    # P2-A: 记录成功响应时刻，供下一轮 cache-warm 判定。
-                    self._last_response_monotonic = time.monotonic()
+                    # P2-B: 记录本次响应的缓存证据（proven/cold/assumed）。
+                    self._cache_clock.observe(
+                        response.usage, now_monotonic=time.monotonic()
+                    )
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
                 # 提示后重试（最多 empty_response_max 次, <=0 = 关闭保持旧行为）;
