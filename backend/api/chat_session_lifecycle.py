@@ -58,7 +58,6 @@ from backend.chat.running_work import render_running_work
 from backend.chat.summary_input_trim import prefix_summary_candidates
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
-from backend.memory import get_memory_manager
 from backend.utils.log_safe import safe_log_field as _safe_log_field
 from backend.utils.py_compat import to_thread
 
