@@ -471,9 +471,7 @@ export function MemoryTab() {
         <h3 className="text-sm font-semibold text-text mb-3">
           {t('settings.memory.governance_title')}
         </h3>
-        <p className="text-xs text-text-secondary mb-2">
-          {t('settings.memory.governance_desc')}
-        </p>
+        <p className="text-xs text-text-secondary mb-2">{t('settings.memory.governance_desc')}</p>
         <div
           className="grid grid-cols-2 gap-2 text-xs text-text-secondary mb-3"
           data-testid="memory-governance-counts"

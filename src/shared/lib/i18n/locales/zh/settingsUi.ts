@@ -18,8 +18,7 @@ export const zhSettingsUi = {
   'settings.basic.notifications_off_peak_label': '闲时任务通知',
   'settings.basic.notifications_off_peak_desc': '闲时任务完成/失败时提醒（与后台任务开关独立）',
   'settings.basic.notifications_quiet_hours_label': '夜间静默',
-  'settings.basic.notifications_quiet_hours_desc':
-    '22:00–08:00 不弹通知；期内通知保留，结束后补发',
+  'settings.basic.notifications_quiet_hours_desc': '22:00–08:00 不弹通知；期内通知保留，结束后补发',
   'settings.basic.notifications_background_desc': '定时任务触发、待办到期、后台任务完成时提醒',
   'settings.basic.notifications_webhook_label': '通用 Webhook',
   'settings.basic.notifications_webhook_desc':
