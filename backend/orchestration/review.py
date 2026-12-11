@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.models import Lane, Task
+from backend.orchestration.plan_verify_gate import cap_evidence
 from backend.orchestration.report_schema import Assertion, AssertionType
 from backend.orchestration.subagent_runner import SubagentRunner, run_lane_with_retry
 
@@ -21,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 #: 高置信 NEGATIVE_EVIDENCE 阈值——「已检查且确认不通过」才算失败证据。
 NEGATIVE_EVIDENCE_FAIL_THRESHOLD = 0.7
+
+#: P1-6（2026-12-11）：reviewer 原始输出解析前的硬上限 —— 防病态输出
+#: 撑爆断言解析/事件载荷（正常 reviewer 输出远小于此）。
+MAX_REVIEW_OUTPUT_CHARS = 32_000
 
 
 def parse_assertions(raw: str) -> List[Assertion]:
@@ -189,11 +194,17 @@ async def run_review(
     max_chars: int = 50 * 1024,
     emit_review: Optional[Callable[[str, str, int, str], None]] = None,
     acceptance_block: str = "",
+    policy_root: Optional[str] = None,
 ) -> Dict[str, Any]:
     """reviewer 复核聚合 → ReviewReport + markdown 块（ChatDispatcher/API lane 共用）。
 
     Round 4 (2026-09-19): ``acceptance_block`` 非空时注入 reviewer 目标
     （验收检查结果 + 裁决指令），默认空串保持既有行为。
+
+    P1-6（2026-12-11）：reviewer 以**只读**子代理运行（结构性无写工具，
+    仅能读文件/列目录/检索，网络按既有策略门禁）；``policy_root`` 为只读
+    工具的工作区根（缺省时退化为临时 scratch）。原始输出解析前按
+    ``MAX_REVIEW_OUTPUT_CHARS`` 硬截断。
     """
     review_goal = build_review_goal(aggregated, acceptance_block, max_chars)
     lane_id = f"lane-review-{run_id}"
@@ -214,12 +225,12 @@ async def run_review(
         lane_registry=lane_registry,
         task_registry=task_registry,
         event_recorder=event_recorder,
-        agent_runner=SubagentRunner(llm_config),
+        agent_runner=SubagentRunner(llm_config, readonly=True),
     )
     result = await run_lane_with_retry(executor, lane, "reviewer")
     if result.get("status") != "succeeded":
         raise RuntimeError(result.get("error", "reviewer 未产出内容"))
-    raw = result["result"]["output"]
+    raw = str(result["result"]["output"] or "")[:MAX_REVIEW_OUTPUT_CHARS]
 
     assertions = parse_assertions(raw)
     verdict = compute_verdict(assertions)
@@ -300,7 +311,7 @@ def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
     else:
         ordered = list(assertions)
     # 兼容 Assertion 对象（run_review 直传）与 to_dict() 后的裸 dict（持久化读出）。
-    evidence = [
+    statements = [
         str(statement)
         for statement in (
             item.get("statement")
@@ -310,13 +321,19 @@ def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
         )
         if statement
     ]
-    return {
+    # P1-6（2026-12-11）：evidence brief 硬上限（≤3 条 / 单条 ≤200 字符 /
+    # 总 ≤600 字符）—— 与确定性门禁同一套裁剪，前端渲染口径一致。
+    record: Dict[str, Any] = {
         "status": status,
         "reason": reason,
         "failed_count": failed_count,
         "not_checked_count": not_checked_count,
         "verdict": verdict,
         "assertion_count": count,
-        "evidence": evidence,
+        "evidence": cap_evidence(statements),
         "at": int(time.time() * 1000),
     }
+    gate = review.get("gate")
+    if isinstance(gate, str) and gate:
+        record["gate"] = gate
+    return record
