@@ -6,12 +6,12 @@
 
 - 开关：``SAGE_AGENTIC_WRITING``（默认关）；迭代上限
   ``SAGE_AGENTIC_WRITING_MAX_ITERATIONS``（默认 6）；整轮超时
-  ``SAGE_AGENTIC_WRITING_TIMEOUT``（默认 180s，``asyncio.wait_for`` 可取消）。
-- 工具集：``build_readonly_tool_registry``（read_file/list_dir/web_search/
-  web_fetch 等只读工具，按网络模式门禁），``ToolPolicy.workspace_root`` 为
-  会话工作区边界。
-- 失败语义：无 LLM / 无工作区 / 超时 / 循环失败 / 无 done / 空答案 →
-  返回 ``None``，调用方回退现有单发 ``SectionWriter``。
+  ``SAGE_AGENTIC_WRITING_TIMEOUT``（默认 90s，``asyncio.wait_for`` 可取消）。
+- 工具集：写作路径的**窄**只读面（``_writing_registry``：read_file / list_dir +
+  网络模式允许时的 web_search / web_fetch；刻意不含浏览器写操作与下载工具），
+  ``ToolPolicy.workspace_root`` 为会话工作区边界。
+- 失败语义：无 LLM / 无工作区 / 超时 / 构造或循环失败 / 无 done /
+  空答案 / 空响应占位文案 → 返回 ``None``，调用方回退现有单发 ``SectionWriter``。
 - 成功时复用与单发 writer 相同的引用核验（``verify_section_citations``）。
 """
 from __future__ import annotations
