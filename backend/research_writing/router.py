@@ -349,6 +349,7 @@ def create_writing_router(
         plan, template_section = _plan_and_template_section(session, section_id)
         inputs = _section_inputs(session)
         writer = _require_writer()
+        from backend.research_writing import agent_writer
         from backend.services import fulltext_retriever
 
         fulltext_hits = await fulltext_retriever.aretrieve(
@@ -357,14 +358,26 @@ def create_writing_router(
             f"{plan.title}\n{plan.summary or ''}",
             allowed_keys=plan.source_keys,
         )
-        draft = await writer.generate(
-            inputs.brief,
-            plan,
-            template_section=template_section,
-            papers=inputs.passport.papers,
-            claims=inputs.passport.claims,
-            fulltext_hits=fulltext_hits,
-        )
+        draft = None
+        if agent_writer.agentic_enabled():
+            draft = await agent_writer.write_section_with_tools(
+                inputs.brief,
+                plan,
+                template_section=template_section,
+                papers=inputs.passport.papers,
+                claims=inputs.passport.claims,
+                fulltext_hits=fulltext_hits,
+                workspace_path=session.workspace_path,
+            )
+        if draft is None:
+            draft = await writer.generate(
+                inputs.brief,
+                plan,
+                template_section=template_section,
+                papers=inputs.passport.papers,
+                claims=inputs.passport.claims,
+                fulltext_hits=fulltext_hits,
+            )
         state = SectionState(
             section_id=section_id,
             position=plan.order,
