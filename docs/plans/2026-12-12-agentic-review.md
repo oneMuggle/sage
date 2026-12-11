@@ -65,10 +65,10 @@ done 且非占位 → 返回 strip 后正文。写作侧改为调用它（行为
 
 ## 实施步骤（TDD）
 
-- [ ] 任务 1：`readonly_loop.py` + 测试；`agent_writer` 重构为调用共享服务（现有 109 项写作测试照绿）
-- [ ] 任务 2：`agent_reviewer.py` + `run_reviewer/run_panel` raw_call 注入 + 测试
-- [ ] 任务 3：路由接线（开关 + 工作区反推）+ 路由测试
-- [ ] 任务 4：文档 §209 + 计划勾选 + ruff/架构/回归 + 代码审查 + PR + win7 同步
+- [x] 任务 1：`readonly_loop.py` + 测试；`agent_writer` 重构为调用共享服务（现有 109 项写作测试照绿）
+- [x] 任务 2：`agent_reviewer.py` + `run_reviewer/run_panel` raw_call 注入 + 测试
+- [x] 任务 3：路由接线（开关 + 工作区反推）+ 路由测试
+- [x] 任务 4：文档 §209 + 计划勾选 + ruff/架构/回归 + 代码审查 + PR + win7 同步
 
 ## 风险
 
