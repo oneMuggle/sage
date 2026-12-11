@@ -1439,31 +1439,26 @@ MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY = 40
 _AUTO_MEMORY_QUOTA_WINDOW_MS = 24 * 3600 * 1000
 
 
-def _fact_bigrams(text: str) -> set:
-    compact = "".join((text or "").split()).lower()
-    if len(compact) < 2:
-        return {compact} if compact else set()
-    return {compact[i : i + 2] for i in range(len(compact) - 1)}
+def _normalize_fact_text(text: str) -> str:
+    """规范化事实文本：小写 + 仅保留字母数字（去空白/标点）。"""
+    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
 
 
 def _dedupe_facts(facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """同批事实去重：字符二元组 Jaccard ≥ 0.95 视为同一条。"""
+    """批内去重：只合并规范化后**完全相同**的文本。
+
+    不按相似度阈值合并 —— 「项目在 /a/sage-v1」与「/a/sage-v2」这类
+    仅差版本号/路径的长事实相似度可 >0.95，按相似度会误删关键差异。
+    跨轮/跨会话的去重由写入冲突消解（conflict resolver）负责。
+    """
     kept: List[Dict[str, Any]] = []
-    kept_bigrams: List[set] = []
+    seen: set = set()
     for fact in facts or []:
-        bigrams = _fact_bigrams(str(fact.get("content") or ""))
-        if not bigrams:
+        norm = _normalize_fact_text(str(fact.get("content") or ""))
+        if not norm or norm in seen:
             continue
-        duplicate = False
-        for other in kept_bigrams:
-            inter = len(bigrams & other)
-            if inter and inter / float(len(bigrams | other)) >= 0.95:
-                duplicate = True
-                break
-        if duplicate:
-            continue
+        seen.add(norm)
         kept.append(fact)
-        kept_bigrams.append(bigrams)
     return kept
 
 
@@ -1553,9 +1548,11 @@ async def extract_and_store_memory(
             tool_observations=tool_observations,
         )
         # 2026-12-10 P0 写入准入：同批去重 + 单轮上限 + 会话日配额。
-        facts = _dedupe_facts(facts)[:MAX_FACTS_PER_TURN]
+        # 配额按**剩余额度**夹紧单轮上限，避免 39/40 时仍整批写 8 条。
+        facts = _dedupe_facts(facts)
         if not facts:
             return 0
+        allowed = MAX_FACTS_PER_TURN
         count_fn = (
             getattr(memory_port, "count_auto_memories_since", None)
             if hasattr(type(memory_port), "count_auto_memories_since")
@@ -1568,15 +1565,18 @@ async def extract_and_store_memory(
                 written_today = int(
                     count_fn(session_id, now_ms() - _AUTO_MEMORY_QUOTA_WINDOW_MS)
                 )
-                if written_today >= MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY:
+                remaining = MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY - written_today
+                if remaining <= 0:
                     logger.info(
                         "记忆抽取日配额已满 (session=%s, %d)，本轮跳过",
                         session_id,
                         written_today,
                     )
                     return 0
+                allowed = min(allowed, remaining)
             except Exception as exc:  # noqa: BLE001 — 配额查询失败不阻断写入
                 logger.debug(f"记忆抽取配额查询失败(忽略): {exc}")
+        facts = facts[:allowed]
         # 用户画像类事实类别（extractor 产出）→ 路由到 store_profile。
         # environment（本机工具链事实）进画像后随 USER PROFILE 快照置顶注入，
         # 绕开 episodic recency/decay 限制（PR 环境记忆化）。

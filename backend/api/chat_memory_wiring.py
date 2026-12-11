@@ -43,6 +43,20 @@ async def record_legacy_working_memory(
     """
     try:
         mm = get_memory_manager()
+        # 重新生成/重试：尾部已是同一 user+assistant 对时跳过，避免重复写入
+        # 挤占工作记忆容量（WorkingMemory.add 本身不做去重）。
+        try:
+            tail = mm.working.get_context(session_id, limit=2) or []
+        except Exception:  # noqa: BLE001 — 去重探测失败按未命中处理
+            tail = []
+        if (
+            len(tail) >= 2
+            and tail[-2].get("role") == "user"
+            and tail[-1].get("role") == "assistant"
+            and tail[-2].get("content") == user_text
+            and tail[-1].get("content") == assistant_text
+        ):
+            return
         if not segment_id:
             try:
                 segment_id = int(

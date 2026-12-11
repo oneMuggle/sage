@@ -69,3 +69,50 @@ class TestPruningStaleness:
             "SELECT id FROM memories_semantic WHERE invalid_at IS NULL ORDER BY id"
         ).fetchall()
         assert [r["id"] for r in rows] == ["sem-1", "sem-2"]
+
+    async def test_recently_accessed_old_memory_is_not_archived(self, setup_test_db):
+        """老但近 30 天仍被访问的低重要度记忆不归档。"""
+        db = setup_test_db
+        now_ms = _now_ms()
+        db.get_connection().execute(
+            "INSERT INTO memories_episodic"
+            " (id, content, importance, access_count, accessed_at, created_at, is_valid, tags)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            [
+                "m-recent-access",
+                "老但仍在用的记忆",
+                3,
+                1,
+                now_ms - MS_PER_DAY,
+                now_ms - 200 * MS_PER_DAY,
+                1,
+                "[]",
+            ],
+        )
+        db.get_connection().commit()
+
+        await MemoryPruningTask(db=db).run_async()
+
+        row = _fetch_episodic(db, "m-recent-access")
+        assert row is not None
+        assert row["is_valid"] == 1
+
+    async def test_legacy_null_accessed_at_with_access_count_is_kept(
+        self, setup_test_db
+    ):
+        """历史行 accessed_at 为 NULL 但 access_count>0：不能当陈旧硬删。"""
+        db = setup_test_db
+        old = _now_ms() - 60 * MS_PER_DAY
+        db.get_connection().execute(
+            "INSERT INTO memories_episodic"
+            " (id, content, importance, access_count, accessed_at, created_at, is_valid, tags)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            ["m-legacy-null", "迁移前的旧记忆", 1, 2, None, old, 1, "[]"],
+        )
+        db.get_connection().commit()
+
+        await MemoryPruningTask(db=db).run_async()
+
+        row = _fetch_episodic(db, "m-legacy-null")
+        assert row is not None
+        assert row["is_valid"] == 1

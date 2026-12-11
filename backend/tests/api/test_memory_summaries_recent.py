@@ -33,6 +33,12 @@ def test_lists_recent_sessions(monkeypatch: pytest.MonkeyPatch, setup_test_db) -
         " VALUES (?,?,?,?,?,?)",
         ["b", "s1", "摘要二", 2000, 2000, "ready"],
     )
+    # FAILED 行不参与统计（READY-only 口径）
+    conn.execute(
+        "INSERT INTO session_summaries (id, session_id, content, created_at_ms, updated_at_ms, status, error_message)"
+        " VALUES (?,?,?,?,?,?,?)",
+        ["c", "s1", "", 3000, 3000, "failed", "llm error"],
+    )
     conn.commit()
     monkeypatch.setattr(routes, "get_memory_manager", lambda: _FakeMM(db))
 

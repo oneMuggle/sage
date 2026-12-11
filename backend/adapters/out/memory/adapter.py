@@ -670,15 +670,26 @@ class MemoryAdapter:
         return contents[:limit]
 
     def count_auto_memories_since(self, session_id: str, since_ms: int) -> int:
-        """统计会话自 ``since_ms`` 起写入的情景记忆数（自动抽取日配额）。"""
+        """统计会话自 ``since_ms`` 起的**自动**记忆写入数（日配额用）。
+
+        覆盖两条自动写入路径，且排除用户手工写入：
+        - ``memories_episodic``：source='auto'（手工 save_memory 写 'manual'）；
+        - ``user_profile``：source='per_turn'（per-turn 抽取的偏好/目标/环境）。
+        """
         try:
             conn = self.memory_manager.episodic.db.get_connection()
-            row = conn.execute(
+            episodic = conn.execute(
                 "SELECT COUNT(*) FROM memories_episodic"
-                " WHERE session_id = ? AND created_at >= ? AND is_valid = 1",
+                " WHERE session_id = ? AND created_at >= ? AND source = 'auto'",
                 (session_id, int(since_ms)),
-            ).fetchone()
-            return int(row[0] or 0) if row else 0
+            ).fetchone()[0] or 0
+            profile = conn.execute(
+                "SELECT COUNT(*) FROM user_profile"
+                " WHERE evidence_session_id = ? AND created_at >= ?"
+                " AND source = 'per_turn'",
+                (session_id, int(since_ms)),
+            ).fetchone()[0] or 0
+            return int(episodic) + int(profile)
         except Exception as exc:  # noqa: BLE001 — 配额查询失败按 0 处理
             logger.debug(f"count_auto_memories_since 查询失败: {exc}")
             return 0
