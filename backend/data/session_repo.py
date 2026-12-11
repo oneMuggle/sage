@@ -4,7 +4,6 @@
 """
 
 from __future__ import annotations
-from typing import Optional
 
 import json
 import logging
@@ -991,6 +990,41 @@ class MessageRepository:
                 EVENT_MESSAGE_APPENDED,
             )
 
+            # P2-C: surface 账本第一步（观测版）——为续接事件计算 replace op。
+            # 事务内查询当前 append 事件，按 surface 位置定位被遮蔽的连续
+            # 节点；任何失败只告警并省略字段（投影/折叠行为完全不变）。
+            surface_op = None
+            try:
+                from backend.chat.surface_ops import build_replace_op
+
+                cursor.execute(
+                    "SELECT seq, type, payload, surface_op FROM session_events "
+                    "WHERE session_id = ? AND type = 'message.appended' "
+                    "ORDER BY seq ASC",
+                    (session_id,),
+                )
+                surface_events = [
+                    {
+                        "seq": row["seq"],
+                        "type": row["type"],
+                        "payload": (
+                            json.loads(row["payload"]) if row["payload"] else {}
+                        ),
+                        "surface_op": (
+                            json.loads(row["surface_op"])
+                            if row["surface_op"]
+                            else None
+                        ),
+                    }
+                    for row in cursor.fetchall()
+                ]
+                surface_op = build_replace_op(
+                    surface_events, list(compacted_message_ids)
+                )
+            except Exception as exc:  # noqa: BLE001 — 观测字段，失败即省略
+                logger.warning("surface_op 计算失败(忽略): %s", exc)
+                surface_op = None
+
             _append_session_event(
                 cursor,
                 session_id,
@@ -1017,6 +1051,7 @@ class MessageRepository:
                     "tool_calls": continuation_message.tool_calls,
                     "created_at": continuation_message.created_at,
                 },
+                surface_op=surface_op,
             )
             conn.commit()
         except Exception:
