@@ -82,7 +82,7 @@ def test_replace_endpoint_missing_raises():
             2, "s", {"op": "replace", "start_seq": 9, "end_seq": 9, "shadowed_seqs": [9]}
         ),
     ]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="端点不在当前 surface"):
         fold_surface(events)
 
 
@@ -94,7 +94,7 @@ def test_replace_shadow_mismatch_raises():
             3, "s", {"op": "replace", "start_seq": 1, "end_seq": 2, "shadowed_seqs": [1]}
         ),
     ]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="shadowed_seqs"):
         fold_surface(events)
 
 
