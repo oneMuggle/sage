@@ -16,7 +16,8 @@ export const enSettingsUi = {
     'Show system notifications when a session completes, fails, or waits for approval (works while minimized or hidden to the tray)',
   'settings.basic.notifications_background_label': 'Background task notifications',
   'settings.basic.notifications_off_peak_label': 'Off-peak task notifications',
-  'settings.basic.notifications_off_peak_desc': 'Notify when off-peak tasks finish or fail (independent of the background switch)',
+  'settings.basic.notifications_off_peak_desc':
+    'Notify when off-peak tasks finish or fail (independent of the background switch)',
   'settings.basic.notifications_quiet_hours_label': 'Quiet hours',
   'settings.basic.notifications_quiet_hours_desc':
     'Silence notifications from 22:00 to 08:00; held notifications are delivered when quiet hours end',
