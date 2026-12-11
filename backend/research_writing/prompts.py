@@ -134,6 +134,7 @@ def build_section_writing_messages(
     template_section=None,
     papers=(),
     claims=None,
+    fulltext_hits=(),
 ) -> List[Dict[str, str]]:
     """构造「分节写作」对话的 messages。
 
@@ -181,10 +182,21 @@ def build_section_writing_messages(
         return all(str(key) in allowed_set for key in keys)
 
     section_claims = [claim for claim in (claims or ()) if _claim_allowed(claim)]
+
+    def _hit_allowed(hit: Any) -> bool:
+        key = (
+            hit.get("paper_key")
+            if isinstance(hit, dict)
+            else getattr(hit, "paper_key", None)
+        )
+        return bool(key) and str(key) in allowed_set
+
+    section_hits = [hit for hit in (fulltext_hits or ()) if _hit_allowed(hit)]
     grounding = build_grounding_block(
         query=f"{plan.title}\n{plan.summary or ''}",
         papers=[paper_map[key] for key in allowed if key in paper_map],
         claims=section_claims,
+        fulltext_hits=section_hits,
     )
     if grounding:
         user += (

@@ -23,7 +23,9 @@ from backend.research_pipeline.artifacts import (
     MemoryArtifactStore,
     passport_corpus,
     passport_paper_keys,
+    passport_root,
 )
+from backend.services import fulltext_retriever
 
 from .models import LLMCallable, PeerReviewReport, ReviewerRole
 from .reviewers import run_panel
@@ -134,8 +136,18 @@ def create_peer_review_router(
             paper_keys = await passport_paper_keys(store, body.project_id)
             if paper_keys is not None:
                 papers, claims = await passport_corpus(store, body.project_id)
+                query = body.paper_content[:2000]
+                fulltext_hits = []
+                root = await passport_root(store, body.project_id)
+                if root is not None:
+                    fulltext_hits = await fulltext_retriever.aretrieve(
+                        root, papers, query
+                    )
                 evidence_digest = build_review_digest(
-                    query=body.paper_content[:2000], papers=papers, claims=claims
+                    query=query,
+                    papers=papers,
+                    claims=claims,
+                    fulltext_hits=fulltext_hits,
                 )
 
         reports = await run_panel(

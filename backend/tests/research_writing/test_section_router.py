@@ -75,7 +75,14 @@ class _FakeOutlineAgent:
 
 class _FakeSectionWriter:
     async def generate(
-        self, brief, plan, template_section=None, papers=(), claims=None
+        self,
+        brief,
+        plan,
+        template_section=None,
+        papers=(),
+        claims=None,
+        extra_instruction=None,
+        fulltext_hits=(),
     ):
         content = f"{plan.title}正文，引用 [cite:p1]。"
         requires = (
