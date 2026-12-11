@@ -83,6 +83,11 @@ export const memoryRoutes: Record<string, CommandRoute> = {
     method: 'GET',
     path: (a) => `/api/v1/memory/summaries/recent?limit=${(a?.limit as number) ?? 20}`,
   },
+  // 2026-12-10 P0: 记忆治理统计（设置页治理面板）
+  get_memory_governance: {
+    method: 'GET',
+    path: () => '/api/v1/memory/governance',
+  },
   delete_memory: { method: 'POST', path: () => '/api/v1/memory/delete' },
   // M3-Task 7: 把一条私有记忆提升到共享层（agent_id → NULL）+ 审计行。
   promote_memory: {

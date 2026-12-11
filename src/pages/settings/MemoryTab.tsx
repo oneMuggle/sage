@@ -12,7 +12,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useEvolutionRunStore } from '../../entities/evolution/evolutionRunStore';
+import { memoryApi } from '../../shared/api';
 import { invoke } from '../../shared/api/desktopInvoke';
+import type { MemoryGovernance } from '../../shared/api/memoryApi';
 import { useI18n } from '../../shared/lib/i18n';
 
 import { SettingRow } from './components';
@@ -64,6 +66,30 @@ export function MemoryTab() {
   const consolidating = consolidationRun?.state === 'running';
   const consolidationResult =
     consolidationRun?.state === 'succeeded' ? consolidationRun.result : null;
+
+  // 2026-12-10 P0: 记忆治理面板 —— 计数/最近运行 + 手动修剪/反思。
+  const [governance, setGovernance] = useState<MemoryGovernance | null>(null);
+  const pruningRun = useEvolutionRunStore((state) => state.runs.memory_pruning ?? null);
+  const reflectionRun = useEvolutionRunStore((state) => state.runs.memory_reflection ?? null);
+
+  const loadGovernance = useCallback(async () => {
+    try {
+      setGovernance(await memoryApi.getGovernance());
+    } catch {
+      setGovernance(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGovernance();
+  }, [loadGovernance]);
+
+  // 任务从 running 落盘到终态后刷新一次计数（其余轮次由 store 轮询驱动）。
+  useEffect(() => {
+    if (pruningRun?.state || reflectionRun?.state) {
+      void loadGovernance();
+    }
+  }, [pruningRun?.state, reflectionRun?.state, loadGovernance]);
 
   const loadEmbedderStatus = useCallback(async () => {
     try {
@@ -438,6 +464,76 @@ export function MemoryTab() {
               .replace('{promoted}', String(Number(consolidationResult.promoted) || 0))
               .replace('{decayed}', String(Number(consolidationResult.decayed) || 0))
               .replace('{total}', String(Number(consolidationResult.total) || 0))}
+          </p>
+        )}
+      </section>
+      <section>
+        <h3 className="text-sm font-semibold text-text mb-3">记忆治理</h3>
+        <p className="text-xs text-text-secondary mb-2">
+          查看各层记忆规模与最近一次修剪/反思结果，并可手动运行。
+        </p>
+        <div
+          className="grid grid-cols-2 gap-2 text-xs text-text-secondary mb-3"
+          data-testid="memory-governance-counts"
+        >
+          {governance ? (
+            <>
+              <span>
+                情景 {governance.counts.episodic} · 语义 {governance.counts.semantic}
+              </span>
+              <span>
+                摘要 {governance.counts.summaries} · 工作会话 {governance.counts.workingSessions}
+              </span>
+              <span>工作消息 {governance.counts.workingMessages}</span>
+              <span>低质量阈值 {governance.policy.qualityThreshold}</span>
+            </>
+          ) : (
+            <span>统计数据不可用</span>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            data-testid="memory-pruning-run"
+            disabled={pruningRun?.state === 'running'}
+            onClick={() => {
+              void triggerEvolutionRun('memory_pruning').catch((err: unknown) => {
+                toast.error(
+                  t('settings.memory.consolidation_failed').replace(
+                    '{error}',
+                    String(err instanceof Error ? err.message : String(err)),
+                  ),
+                );
+              });
+            }}
+            className="px-3 py-1.5 text-xs rounded-radius-sm border border-border text-text hover:bg-bg-hover disabled:opacity-50"
+          >
+            {pruningRun?.state === 'running'
+              ? `修剪中…${pruningRun.phase_label ? ` · ${pruningRun.phase_label}` : ''}`
+              : '立即修剪'}
+          </button>
+          <button
+            type="button"
+            data-testid="memory-reflection-run"
+            disabled={reflectionRun?.state === 'running'}
+            onClick={() => {
+              void triggerEvolutionRun('memory_reflection').catch((err: unknown) => {
+                toast.error(
+                  t('settings.memory.consolidation_failed').replace(
+                    '{error}',
+                    String(err instanceof Error ? err.message : String(err)),
+                  ),
+                );
+              });
+            }}
+            className="px-3 py-1.5 text-xs rounded-radius-sm border border-border text-text hover:bg-bg-hover disabled:opacity-50"
+          >
+            {reflectionRun?.state === 'running' ? '反思中…' : '立即反思'}
+          </button>
+        </div>
+        {governance?.lastRuns.memory_pruning && (
+          <p className="text-xs text-text-secondary mt-2" data-testid="memory-pruning-last">
+            上次修剪：{governance.lastRuns.memory_pruning.description}
           </p>
         )}
       </section>

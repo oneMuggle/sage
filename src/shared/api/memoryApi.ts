@@ -72,6 +72,19 @@ export interface RecentSummarySessionsResponse {
   totalSummaries: number;
 }
 
+/** 2026-12-10 P0: 记忆治理面板数据。 */
+export interface MemoryGovernance {
+  counts: {
+    episodic: number;
+    semantic: number;
+    summaries: number;
+    workingSessions: number;
+    workingMessages: number;
+  };
+  lastRuns: Record<string, { status: string; createdAt: number; description: string } | null>;
+  policy: { qualityThreshold: number; maxMemories: number; maxSemanticMemories: number };
+}
+
 /** demo 记忆数据按需加载 (R2): 仅演示模式才拉取 demo 数据模块。 */
 let demoInterceptorsPromise: Promise<typeof import('./demoInterceptors')> | null = null;
 function loadDemoInterceptors(): Promise<typeof import('./demoInterceptors')> {
@@ -594,6 +607,46 @@ export const memoryApi = {
           ),
           totalSessions: isRecord(raw) ? asNumber(raw.total_sessions, 0) : 0,
           totalSummaries: isRecord(raw) ? asNumber(raw.total_summaries, 0) : 0,
+        };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /** 2026-12-10 P0: 记忆治理统计（计数/最近运行/策略值）。 */
+  async getGovernance(): Promise<MemoryGovernance> {
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('get_memory_governance');
+        const rec = isRecord(raw) ? raw : {};
+        const counts = isRecord(rec.counts) ? rec.counts : {};
+        const lastRunsRaw = isRecord(rec.last_runs) ? rec.last_runs : {};
+        const policy = isRecord(rec.policy) ? rec.policy : {};
+        const lastRuns: MemoryGovernance['lastRuns'] = {};
+        for (const [name, v] of Object.entries(lastRunsRaw)) {
+          lastRuns[name] = isRecord(v)
+            ? {
+                status: String(v.status ?? ''),
+                createdAt: asNumber(v.created_at, 0),
+                description: String(v.description ?? ''),
+              }
+            : null;
+        }
+        return {
+          counts: {
+            episodic: asNumber(counts.episodic, 0),
+            semantic: asNumber(counts.semantic, 0),
+            summaries: asNumber(counts.summaries, 0),
+            workingSessions: asNumber(counts.working_sessions, 0),
+            workingMessages: asNumber(counts.working_messages, 0),
+          },
+          lastRuns,
+          policy: {
+            qualityThreshold: asNumber(policy.quality_threshold, 0.55),
+            maxMemories: asNumber(policy.max_memories, 1000),
+            maxSemanticMemories: asNumber(policy.max_semantic_memories, 500),
+          },
         };
       } catch (error) {
         throw handleApiError(error);
