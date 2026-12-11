@@ -247,10 +247,10 @@ export const settingsRegistry: Record<string, SettingMetadata> = {
   compact_threshold_tokens: numberSetting(
     'compact_threshold_tokens',
     '上下文压缩阈值',
-    '超过此 token 数时自动压缩上下文；环境变量优先',
+    '超过此 token 数时自动压缩上下文；0 = 自动（按模型窗口派生）；环境变量优先',
     'preference',
-    6000,
-    1000,
+    0,
+    0,
     undefined,
     'next-request',
     'advanced',
