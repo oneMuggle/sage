@@ -2205,6 +2205,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     query=data.message,
                     context_window=effective_window,
                     tools_tokens=_tools_tokens,
+                    # P2-D: 临时聊天（memory_mode=off）不把压缩摘要写进记忆
+                    flush_memory=not memory_off,
                 )
             except Exception as compact_err:
                 logger.warning(
