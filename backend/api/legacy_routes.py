@@ -1539,6 +1539,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # SAGE.md/CLAUDE.md 向上发现 → 注入 system prompt。仅当会话已
             # 绑定 workspace 时注入; 任何失败静默跳过 (见 backend/chat/
             # project_context.py)。独立标记块, rebase 友好。
+            # P2-D: 指令块在「会话首轮 → 下一次 LLM 压缩」窗口内逐字节冻结
+            # （文件变化不再重写头部前缀）; 变化以尾部
+            # <project-instructions-update> 公告告知模型（见下方尾部拼接）。
+            m6_instruction_notice = ""
             try:
                 from backend.chat import project_context_cascade
                 from backend.office.session_workspace import get_workspace_binding
@@ -1547,9 +1551,39 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     get_database().get_connection(), data.session_id
                 )
                 if m6_binding is not None and m6_binding.workspace_path:
-                    m6_context_block = project_context_cascade.discover_project_context_cascade(
+                    m6_cascade = project_context_cascade.discover_project_context_cascade(
                         m6_binding.workspace_path
-                    ).render()
+                    )
+                    try:
+                        from backend.chat.instruction_window import (
+                            compute_instruction_deviation,
+                            instruction_windows,
+                            instructions_from_cascade,
+                            render_instruction_notice,
+                        )
+
+                        m6_live_entries = instructions_from_cascade(m6_cascade)
+                        m6_scope_key = os.path.normcase(
+                            os.path.realpath(str(m6_binding.workspace_path))
+                        )
+                        m6_frozen = instruction_windows().freeze(
+                            data.session_id,
+                            m6_live_entries,
+                            m6_cascade.render(),
+                            scope_key=m6_scope_key,
+                        )
+                        m6_context_block = m6_frozen.block
+                        m6_instruction_notice = render_instruction_notice(
+                            compute_instruction_deviation(
+                                m6_frozen.entries, m6_live_entries
+                            )
+                        )
+                    except Exception as m6_freeze_err:  # noqa: BLE001 — fail-open 退回活体渲染
+                        logger.debug(
+                            f"[REQ {request_id}] P2-D instruction freeze skipped: "
+                            f"{m6_freeze_err}"
+                        )
+                        m6_context_block = m6_cascade.render()
                     if m6_context_block:
                         system_content += "\n\n" + m6_context_block
             except Exception as m6_ctx_err:
@@ -1640,6 +1674,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 dynamic_context_parts.extend(m3_tail_blocks)
             if _plan_fact_tail:
                 dynamic_context_parts.append(_plan_fact_tail)
+            # P2-D: 项目指令更新公告（窗口内文件变化，每轮从冻结基线重算）。
+            if m6_instruction_notice:
+                dynamic_context_parts.append(m6_instruction_notice)
             # 专家技能允许集（M1，spec §5.1）：从 agent.profile 解析一次，
             # L5 技能清单 + R38 自动激活共用。None = 不受限（主助手）。
             # 首次调用 _get_skill_adapter 会同步扫盘，用 to_thread 包裹。
