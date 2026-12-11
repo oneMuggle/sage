@@ -41,11 +41,13 @@ from backend.chat.compaction_support import (
     strip_file_operations,
     summary_messages_for_compaction,
 )
-from backend.chat.context_budget_model import (
-    DEFAULT_COMPACT_THRESHOLD_TOKENS,
-    derive_compact_threshold,
-    resolve_history_budget,
+from backend.chat.compaction_threshold import (
+    ENV_THRESHOLD_KEY,
+    SETTINGS_KEY,
+    default_compact_threshold,
+    get_compact_threshold,
 )
+from backend.chat.context_budget_model import DEFAULT_COMPACT_THRESHOLD_TOKENS
 from backend.chat.credential_redaction import redact_secrets
 from backend.chat.summary_audit import audit_with_repair
 from backend.chat.token_estimator import (
@@ -78,11 +80,8 @@ CONTINUATION_PREFIX = (
     "[上下文已压缩] 此前对话摘要如下。请基于摘要继续工作，不要重复已完成的任务。"
 )
 
-#: settings KV 白名单 key（见 backend/data/settings_repo.py:KEYS）
-SETTINGS_KEY = "compact_threshold_tokens"
-
-#: env 覆盖开关
-ENV_THRESHOLD_KEY = "SAGE_COMPACT_THRESHOLD"
+#: settings KV / env 阈值 key 与解析逻辑已拆到
+#: ``backend/chat/compaction_threshold.py``（架构棘轮；此处仅再导出）。
 
 #: v7 P0-1: 摘要 prompt 的 transcript 总字符上限。对标 hermes-agent
 #: ``MAX_TRANSCRIPT_CHARS`` 与 deepseek-harness compaction-basic 的输入预算。
@@ -341,60 +340,6 @@ def estimate_messages_tokens(messages: Sequence[MessageLike]) -> int:
     assistant 的 tool_calls 参数。与 WorkingMemory / ContextPipeline 同口径。
     """
     return _estimate_messages_tokens(messages)
-
-
-def get_compact_threshold(default: int = DEFAULT_COMPACT_THRESHOLD_TOKENS) -> int:
-    """读取压缩阈值，优先级：env > settings KV > default。
-
-    任何一层解析失败（非整数 / DB 不可用）都静默降级到下一层，
-    保证阈值读取本身永不抛错。
-    """
-    env_raw = os.environ.get(ENV_THRESHOLD_KEY)
-    if env_raw:
-        try:
-            return int(env_raw.strip())
-        except ValueError:
-            logger.warning(
-                "env %s=%r 不是合法整数，回退 settings/default", ENV_THRESHOLD_KEY, env_raw
-            )
-    try:
-        # 延迟导入避免模块级循环依赖（settings_repo → database）
-        from backend.data.settings_repo import SettingsRepository
-
-        raw = SettingsRepository().get(SETTINGS_KEY)
-        if raw is not None and raw.strip():
-            return int(raw.strip())
-    except (ValueError, TypeError):
-        logger.warning("settings %s 不是合法整数，回退 default", SETTINGS_KEY)
-    except Exception as exc:  # DB 未初始化等极端场景
-        logger.warning("读取 settings %s 失败: %s，回退 default", SETTINGS_KEY, exc)
-    return default
-
-
-def default_compact_threshold(
-    context_window: Optional[int] = None,
-    max_output_tokens: Optional[int] = None,
-    tools_tokens: int = 0,
-) -> int:
-    """读取"无显式覆盖时"的压缩阈值（RT3，round7 口径统一）。
-
-    优先级：显式覆盖（env/settings）> 窗口派生 > 旧口径 18k（≤ 窗口）。
-    """
-    if os.environ.get(ENV_THRESHOLD_KEY):
-        return get_compact_threshold()
-    try:
-        from backend.data.settings_repo import SettingsRepository
-
-        raw = SettingsRepository().get(SETTINGS_KEY)
-        if raw is not None and raw.strip():
-            return get_compact_threshold()
-    except Exception:  # noqa: BLE001 — DB 不可用时按无覆盖处理
-        logger.debug("compaction threshold settings lookup skipped", exc_info=True)
-    derived = derive_compact_threshold(context_window, max_output_tokens, tools_tokens)
-    if derived > 0:
-        return derived
-    fallback = resolve_history_budget(None)
-    return min(fallback, context_window) if context_window else fallback
 
 
 def resolve_prefix_compact_max_input_tokens() -> int:

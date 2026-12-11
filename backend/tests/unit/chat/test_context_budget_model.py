@@ -10,6 +10,7 @@ from backend.chat.context_budget_model import (
     resolve_history_budget,
     resolve_inject_budget,
     resolve_memory_budget,
+    resolve_output_reserve,
     resolve_retain_tokens,
     resolve_run_budget,
 )
@@ -99,3 +100,50 @@ def test_resolve_context_budget_composes():
     assert budget.compact_threshold_tokens == budget.history_budget_tokens
     assert budget.retain_tokens == 20_000
     assert budget.inject_budget_tokens == 44_800
+
+
+def test_derive_compact_threshold_caps_large_windows(monkeypatch):
+    """512K/1M 窗口触发线不晚于窗口 90%；200K 及以下仍走绝对余量公式。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    monkeypatch.delenv("SAGE_COMPACT_TRIGGER_RATIO", raising=False)
+    assert derive_compact_threshold(524_288, 4_096) == 471_859
+    assert derive_compact_threshold(1_048_576, 4_096) == 943_718
+    assert derive_compact_threshold(1_048_576, 4_096, 17_000) == 926_718
+    # 200K 窗口：绝对余量公式低于 90% 上限，行为与旧口径一致
+    assert derive_compact_threshold(204_800, 8_192, 5_000) == 178_608
+
+
+def test_compact_trigger_ratio_env_override(monkeypatch):
+    """SAGE_COMPACT_TRIGGER_RATIO 可覆盖 90% 上限；非法值忽略。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    monkeypatch.setenv("SAGE_COMPACT_TRIGGER_RATIO", "0.8")
+    assert derive_compact_threshold(1_048_576, 4_096) == 838_860
+    monkeypatch.setenv("SAGE_COMPACT_TRIGGER_RATIO", "1.5")
+    assert derive_compact_threshold(1_048_576, 4_096) == 943_718
+    monkeypatch.setenv("SAGE_COMPACT_TRIGGER_RATIO", "0")
+    assert derive_compact_threshold(1_048_576, 4_096) == 943_718
+    monkeypatch.setenv("SAGE_COMPACT_TRIGGER_RATIO", "-0.5")
+    assert derive_compact_threshold(1_048_576, 4_096) == 943_718
+
+
+def test_output_reserve_reserves_actual_for_big_output(monkeypatch):
+    """max_tokens 超过 21K+13K 缓冲时按实际值预留，保证阈值 + max_tokens ≤ 窗口。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    monkeypatch.delenv("SAGE_COMPACT_TRIGGER_RATIO", raising=False)
+    assert resolve_output_reserve(32_000) == 21_000
+    assert resolve_output_reserve(64_000) == 64_000
+    assert resolve_output_reserve(64_000, 128_000) == 64_000
+    assert resolve_output_reserve(999_999, 1_000_000) == 987_000
+    assert derive_compact_threshold(1_048_576, 131_072) == 904_504
+    # 128K 窗口 + 64K 输出：旧口径只预留 21K，不再安全，按实际预留
+    assert derive_compact_threshold(128_000, 65_536) == 49_464
+    # 200K 窗口 + 128K 输出：阈值 + max_tokens = 187K ≤ 200K，不再溢出
+    assert derive_compact_threshold(200_000, 128_000) == 59_000
+
+
+def test_retain_tokens_scale_large_windows(monkeypatch):
+    """保留区上限随阈值温和放大：小窗口封顶 20K 不变。"""
+    monkeypatch.delenv("SAGE_COMPACT_KEEP_RECENT_TOKENS", raising=False)
+    assert resolve_retain_tokens(471_859) == 23_592
+    assert resolve_retain_tokens(943_718) == 47_185
+    assert resolve_retain_tokens(178_608) == 20_000

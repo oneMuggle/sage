@@ -28,7 +28,7 @@ from backend.chat.context_budget_model import (
     BUFFER_TOKENS,  # noqa: F401 — re-export（agent.py 引用）
     DEFAULT_RUN_CTX_BUDGET_TOKENS,  # noqa: F401 — re-export（测试引用）
     ENV_RUN_CTX_BUDGET,  # noqa: F401 — re-export（测试引用）
-    MAX_OUTPUT_RESERVE,  # noqa: F401 — re-export（测试引用）
+    MAX_OUTPUT_RESERVE,  # noqa: F401 — re-export（兼容旧导入路径）
     derive_run_budget,
     resolve_run_budget,
 )
@@ -93,9 +93,14 @@ def effective_budget_tokens(
     """按模型实际窗口派生 run 级高水位预算。
 
     模型的 context window 由 **input 与 output 共享**，所以能装进历史的
-    上限要先扣掉本轮输出预留，再扣掉固定缓冲::
+    上限要先扣掉本轮输出预留，再扣掉固定缓冲，并与窗口 90% 比例上限取小
+    （大窗口修正，见 ``context_budget_model.derive_run_budget``）::
 
-        window - min(max_output, 21k) - 13k
+        min(window - output_reserve(max_tokens) - 13k, window * 0.90)
+
+    ``output_reserve`` 为 ``min(max_tokens, 21k)``；``max_tokens`` 超过
+    21k+13k 组合余量时按实际值预留（最多扣到 ``window − 13k``），保证
+    ``阈值 + max_tokens ≤ 窗口``。
 
     对标 ZCode ``compact/policy.ts`` 的 ``getEffectiveContextWindowSize()``。
 
