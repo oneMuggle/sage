@@ -642,7 +642,11 @@ class MemoryPruningTask(BaseEvolutionTask):
     # ------------------------------------------------------------------ #
 
     def _prune_low_quality(
-        self, rows: List[Dict], leaders: Dict[str, str], now_ts: int
+        self,
+        rows: List[Dict],
+        leaders: Dict[str, str],
+        now_ts: int,
+        protected_ids: Optional[set] = None,
     ) -> int:
         """删除"低质 + 陈旧 + 有更优副本"的冗余记忆。
 
@@ -657,6 +661,7 @@ class MemoryPruningTask(BaseEvolutionTask):
             rows: 待评估的情景记忆行
             leaders: 记忆 id → 所在近重复组的组长 id
             now_ts: 失效时间（毫秒），由调用方统一取，保证同批一致
+            protected_ids: 受保护记忆（专家保留策略未到期）；不得清理
 
         Returns:
             实际删除条数
@@ -680,6 +685,9 @@ class MemoryPruningTask(BaseEvolutionTask):
             memory_id = row.get("id")
             # leaders[id] == id → 没有更优副本（要么是组长，要么本就唯一）
             if leaders.get(memory_id) == memory_id:
+                continue
+            # 专家保留策略未到期的记忆不受质量合并影响（G3 语义一致）。
+            if protected_ids and memory_id in protected_ids:
                 continue
             try:
                 if not scorer.should_delete(row):
@@ -1022,7 +1030,9 @@ class MemoryPruningTask(BaseEvolutionTask):
 
         # 6. 质量合并 —— 删掉"低质 + 陈旧 + 有更优副本"的冗余记忆。
         #    放在最后：前面的规则已经清掉的行不必再评一次分。
-        quality_deleted = self._prune_low_quality(prunable_rows, leaders, now_ts)
+        quality_deleted = self._prune_low_quality(
+            prunable_rows, leaders, now_ts, protected_ids
+        )
         total_deleted += quality_deleted
 
         # 6.5 2026-12-10 P0：年龄软归档 + semantic 容量（可恢复的软失效）。
