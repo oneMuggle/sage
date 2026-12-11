@@ -18,6 +18,7 @@ from backend.orchestration.research_router import (
     research_backend_label,
     research_backend_system_prompt,
     research_routing_report,
+    should_escalate_to_deep,
 )
 
 # ---------------------------------------------------------------------------
@@ -159,3 +160,17 @@ class TestResearchRoutingReport:
         )
         assert detail["research_report"]["backend"] == "code"
         assert detail["research_report"]["label"] == "代码侦察"
+
+
+# ---- P1-4（2026-12-10）：lite 零事实升级 deep 的判定矩阵 ----
+
+
+def test_should_escalate_to_deep_matrix():
+    assert should_escalate_to_deep("web", "complex", []) is True
+    assert should_escalate_to_deep("web", "complex", "") is True
+    assert should_escalate_to_deep("web", "complex", [{"text": "x"}]) is False
+    assert should_escalate_to_deep("web", "complex", "有事实") is False
+    assert should_escalate_to_deep("web", "medium", []) is False
+    assert should_escalate_to_deep("web", "simple", []) is False
+    assert should_escalate_to_deep("code", "complex", []) is False
+    assert should_escalate_to_deep("academic", "complex", []) is False

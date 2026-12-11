@@ -55,10 +55,12 @@ from backend.orchestration.plan_progress import (
     run_planning_stage,
 )
 from backend.orchestration.research_router import (
+    SCOUT_STRUCTURED_OUTPUT_TEMPLATE,
     classify_research_backend,
     research_backend_label,
     research_backend_system_prompt,
     research_routing_report,
+    should_escalate_to_deep,
 )
 from backend.orchestration.scout_fact_pipeline import (
     build_scout_cache_service,
@@ -385,6 +387,27 @@ async def run_plan_preflight(
                     detail = _scout_facts_detail(facts)
                     detail["research_report"] = routing_report
                     result["scout_facts_detail"] = detail
+                # P1-4（2026-12-10）：web + complex 且 lite 零事实 → 升级 deep；
+                # 升级失败静默保留 lite 结果（deep 管线自带降级纪律）。
+                if should_escalate_to_deep(
+                    research_backend, classification.complexity, facts
+                ):
+                    from backend.orchestration.plan_preflight_academic import (
+                        dispatch_deep_upgrade,
+                    )
+
+                    await dispatch_deep_upgrade(
+                        emit=emit,
+                        message=message,
+                        settings=settings,
+                        result=result,
+                        routing_report=research_routing_report(
+                            research_backend, reason="escalated_to_deep"
+                        ),
+                        resolve_workspace=lambda: _resolve_preflight_workspace(
+                            session_id
+                        ),
+                    )
 
         return result or None
     except Exception:  # noqa: BLE001 — preflight 永不阻塞编排
@@ -657,7 +680,13 @@ async def _run_scout_agent(
     subagent.llm_client = client
 
     messages = [
-        {"role": "system", "content": system_prompt or _SCOUT_SYSTEM_PROMPT},
+        {
+            "role": "system",
+            "content": (
+                (system_prompt or _SCOUT_SYSTEM_PROMPT)
+                + SCOUT_STRUCTURED_OUTPUT_TEMPLATE
+            ),
+        },
         {
             "role": "user",
             "content": (

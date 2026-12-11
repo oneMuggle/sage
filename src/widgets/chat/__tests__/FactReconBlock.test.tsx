@@ -271,3 +271,53 @@ describe('classifySource', () => {
     expect(classifySource('来自用户输入')).toBe('other');
   });
 });
+
+// P1-4（2026-12-10）：结构化小节按组渲染。
+describe('FactReconBlock — structured sections', () => {
+  it('renders persisted sections grouped and hides the flat list', () => {
+    const sectioned: ScoutFactsMeta = {
+      facts: [
+        { text: '甲', source: 'a' },
+        { text: '入口', source: 'x.py:1' },
+      ],
+      fact_count: 2,
+      sections: [
+        { title: '关键事实', items: [{ text: '甲', source: 'a' }] },
+        { title: '相关文件', items: [{ text: '入口', source: 'x.py:1' }] },
+      ],
+    };
+    render(<FactReconBlock sessionId="s1" persistedFacts={sectioned} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-sections')).toBeInTheDocument();
+    expect(screen.getByTestId('fact-recon-section-0')).toHaveTextContent('关键事实（1）');
+    expect(screen.getByTestId('fact-recon-section-item-1-0')).toHaveTextContent('入口');
+    expect(screen.queryByTestId('fact-recon-list')).toBeNull();
+    expect(screen.getByTestId('fact-recon-count')).toHaveTextContent('2 条事实');
+  });
+
+  it('uses section totals in the header and hides the flat truncation banner', () => {
+    const sectioned: ScoutFactsMeta = {
+      // 扁平 facts 被后端截到 2 条并标记 truncated；sections 保留全量 3 条。
+      facts: [
+        { text: '甲', source: '' },
+        { text: '乙', source: '' },
+      ],
+      fact_count: 2,
+      truncated: true,
+      sections: [
+        {
+          title: '关键事实',
+          items: [
+            { text: '甲', source: '' },
+            { text: '乙', source: '' },
+          ],
+        },
+        { title: '相关文件', items: [{ text: '入口', source: 'x.py:1' }] },
+      ],
+    };
+    render(<FactReconBlock sessionId="s1" persistedFacts={sectioned} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-count')).toHaveTextContent('3 条事实');
+    expect(screen.queryByTestId('fact-recon-truncated')).toBeNull();
+  });
+});

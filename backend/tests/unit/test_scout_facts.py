@@ -8,6 +8,7 @@ from backend.orchestration.scout_facts import (
     SCOUT_FACTS_MAX_ITEMS,
     build_client_meta_json,
     parse_scout_facts,
+    parse_structured_scout,
     to_detail,
 )
 
@@ -163,3 +164,102 @@ def test_build_client_meta_json_drops_oversized_payload():
     small = {"facts": [{"text": "短事实", "source": ""}], "fact_count": 1}
     assert build_client_meta_json(small) is not None
     assert SCOUT_CLIENT_META_MAX_BYTES == 32768
+
+
+# ---- P1-4（2026-12-10）：结构化小节解析 ----
+
+
+def test_parse_structured_sections_and_file_sources():
+    raw = (
+        "## 相关文件\n"
+        "- backend/orchestration/plan_preflight.py:120 — 侦察派发入口\n"
+        "- backend/tools/agent_tool.py — 只读注册表\n"
+        "\n"
+        "## 关键事实\n"
+        "- 侦察发生在 run 之前（来源：plan_preflight.py）\n"
+        "\n"
+        "## 架构与结构\n"
+        "- Planner 之前有 preflight 阶段\n"
+        "\n"
+        "## 建议起点\n"
+        "- 先看 run_plan_preflight\n"
+    )
+    out = parse_structured_scout(raw)
+    assert out is not None
+    assert [s["title"] for s in out["sections"]] == [
+        "相关文件",
+        "关键事实",
+        "架构与结构",
+        "建议起点",
+    ]
+    files = out["sections"][0]["items"]
+    assert files[0] == {
+        "text": "侦察派发入口",
+        "source": "backend/orchestration/plan_preflight.py:120",
+    }
+    # facts 合并顺序：关键事实在前，相关文件随后。
+    assert out["facts"][0]["text"].startswith("侦察发生在 run 之前")
+    assert out["facts"][0]["source"] == "plan_preflight.py"
+    assert out["facts"][1]["source"].endswith("plan_preflight.py:120")
+
+
+def test_structured_absent_or_oversized():
+    # 无小节结构 → None（调用方回退 bullet 解析）。
+    assert parse_structured_scout("plain\n- a\n- b") is None
+    raw = "## 关键事实\n" + "\n".join(
+        f"- 事实{i}（来源：s{i}）" for i in range(SCOUT_FACTS_MAX_ITEMS + 3)
+    )
+    out = parse_structured_scout(raw)
+    assert out is not None
+    assert len(out["facts"]) == SCOUT_FACTS_MAX_ITEMS
+    assert out["truncated"] is True
+
+
+def test_to_detail_includes_sections():
+    detail = to_detail("## 关键事实\n- 甲方事实内容（来源：a）\n")
+    assert detail["sections"][0]["title"] == "关键事实"
+    assert detail["facts"][0]["text"] == "甲方事实内容"
+    assert detail["facts"][0]["source"] == "a"
+    assert detail["fact_count"] == 1
+
+
+def test_parse_scout_facts_prefers_structured():
+    facts = parse_scout_facts("## 建议起点\n- 从入口函数看起并核对缓存键\n")
+    assert facts
+    assert facts[0]["text"] == "从入口函数看起并核对缓存键"
+
+
+def test_unknown_hash_lines_preserved_and_titles_normalized():
+    raw = (
+        "## 相关文件：\n"
+        "- backend/x.py:12 — 入口实现路径\n"
+        "## 关键事实\n"
+        "- 甲方事实内容足够长（来源：x）\n"
+        "#123 issue 不应丢失\n"
+        "- 乙方事实内容足够长（来源：y）\n"
+    )
+    out = parse_structured_scout(raw)
+    assert out is not None
+    assert [s["title"] for s in out["sections"]] == ["相关文件", "关键事实"]
+    assert out["sections"][0]["items"][0]["source"] == "backend/x.py:12"
+    texts = [item["text"] for item in out["sections"][1]["items"]]
+    assert "#123 issue 不应丢失" in texts
+    assert any("乙方事实内容" in text for text in texts)
+
+
+def test_duplicate_titles_merge_and_sections_keep_full_items():
+    raw = (
+        "## 关键事实\n"
+        + "\n".join(f"- 事实{i}内容足够长（来源：s{i}）" for i in range(8))
+        + "\n## 相关文件\n"
+        + "\n".join(f"- file{i}.py:1 — 说明{i}足够长" for i in range(6))
+        + "\n## 关键事实\n- 追加事实内容足够长（来源：z）\n"
+    )
+    out = parse_structured_scout(raw)
+    assert out is not None
+    # 同名小节合并（两段关键事实 → 一节）。
+    assert [s["title"] for s in out["sections"]] == ["关键事实", "相关文件"]
+    # facts 合并被截到上限，但 sections 保留全量（前端分组视图按全量计数）。
+    assert len(out["facts"]) == SCOUT_FACTS_MAX_ITEMS
+    assert out["truncated"] is True
+    assert sum(len(s["items"]) for s in out["sections"]) == 15

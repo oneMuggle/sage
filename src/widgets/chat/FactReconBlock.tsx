@@ -22,7 +22,11 @@ import {
   useChatStreamStore,
 } from '../../features/send-message/chatStreamStore';
 import type { PlanStageState } from '../../features/send-message/planProgress';
-import type { ScoutFact, ScoutFactsMeta } from '../../shared/api/types/chatAndEventTypes';
+import type {
+  ScoutFact,
+  ScoutFactSection,
+  ScoutFactsMeta,
+} from '../../shared/api/types/chatAndEventTypes';
 import { FactLedgerPanel } from '../orchestration/FactLedgerPanel';
 
 export interface FactReconBlockProps {
@@ -101,8 +105,22 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   const persistedList = persistedFacts?.facts ?? [];
   // 实时优先；实时为空时回落落库清单。
   const facts: ScoutFact[] = liveFacts.length > 0 ? liveFacts : persistedList;
-  const factCount = liveFacts.length > 0 ? liveFacts.length : persistedList.length;
-  const truncated = liveStage?.factsTruncated ?? persistedFacts?.truncated ?? false;
+  // P1-4：结构化小节（有则按组渲染，平铺 facts 仅作回退）。
+  const liveSections: ScoutFactSection[] = liveStage?.sections ?? [];
+  const persistedSections: ScoutFactSection[] = persistedFacts?.sections ?? [];
+  const sections = liveSections.length > 0 ? liveSections : persistedSections;
+  const sectionFactCount = sections.reduce((sum, section) => sum + section.items.length, 0);
+  // 分组视图渲染的是小节全量条目（后端不截断 sections）——计数与截断
+  // 提示必须同口径，不能沿用被截断到 12 条的扁平 facts（评审 HIGH）。
+  const grouped = sections.length > 0;
+  const factCount = grouped
+    ? sectionFactCount
+    : liveFacts.length > 0
+      ? liveFacts.length
+      : persistedList.length;
+  const truncated = grouped
+    ? false
+    : (liveStage?.factsTruncated ?? persistedFacts?.truncated ?? false);
   const processLines = liveStage?.lines ?? [];
   const elapsedMs = liveStage?.elapsedMs;
   const scoutActive = isScoutActive(liveStage);
@@ -119,7 +137,7 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   const expanded = manualExpanded ?? autoExpand;
   const processExpanded = manualProcessExpanded ?? autoExpand;
 
-  if (!liveStage && facts.length === 0) return null;
+  if (!liveStage && facts.length === 0 && sections.length === 0) return null;
 
   return (
     <div
@@ -159,7 +177,37 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
 
       {expanded && (
         <div className="mt-1.5 space-y-2">
-          {facts.length > 0 && (
+          {sections.length > 0 ? (
+            <div className="space-y-2" data-testid="fact-recon-sections">
+              {sections.map((section, sectionIndex) => (
+                <div key={`${sectionIndex}-${section.title}`}>
+                  <div
+                    data-testid={`fact-recon-section-${sectionIndex}`}
+                    className="text-text-muted font-medium"
+                  >
+                    {section.title}（{section.items.length}）
+                  </div>
+                  <ol className="space-y-1.5 mt-1">
+                    {section.items.map((fact, index) => (
+                      <li
+                        key={`${sectionIndex}-${index}-${fact.text.slice(0, 24)}`}
+                        data-testid={`fact-recon-section-item-${sectionIndex}-${index}`}
+                        className="flex gap-1.5"
+                      >
+                        <span className="text-text-muted shrink-0 tabular-nums">{index + 1}.</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="whitespace-pre-wrap break-words text-ui-sm text-text">
+                            {fact.text}
+                          </div>
+                          {fact.source && <SourceChip source={fact.source} />}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          ) : facts.length > 0 ? (
             <ol className="space-y-1.5" data-testid="fact-recon-list">
               {facts.map((fact, index) => (
                 <li
@@ -178,7 +226,7 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
                 </li>
               ))}
             </ol>
-          )}
+          ) : null}
 
           {truncated && (
             <div data-testid="fact-recon-truncated" className="text-text-muted">
