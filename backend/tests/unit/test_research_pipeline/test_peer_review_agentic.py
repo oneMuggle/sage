@@ -108,6 +108,43 @@ def test_run_reviewer_falls_back_when_raw_returns_none():
     assert calls["llm"] == 1
 
 
+def test_run_reviewer_falls_back_when_raw_output_unparseable():
+    calls = {"llm": 0}
+
+    async def llm(_prompt):
+        calls["llm"] += 1
+        return "SUMMARY: fallback\n"
+
+    async def raw(_prompt):
+        return "我读了文件但没有发现问题。"  # 无 SUMMARY、无意见行
+
+    report = asyncio.run(
+        run_reviewer(ReviewerRole.DOMAIN, PAPER, llm, raw_call=raw)
+    )
+    assert report.summary == "fallback"
+    assert calls["llm"] == 1
+
+
+def test_run_reviewer_timeout_applies_to_raw_call():
+    calls = {"llm": 0}
+
+    async def llm(_prompt):
+        calls["llm"] += 1
+        return "SUMMARY: fallback\n"
+
+    async def raw(_prompt):
+        await asyncio.sleep(0.3)
+        return "SUMMARY: slow\n"
+
+    report = asyncio.run(
+        run_reviewer(
+            ReviewerRole.DOMAIN, PAPER, llm, timeout=0.05, raw_call=raw
+        )
+    )
+    assert report.summary == "fallback"
+    assert calls["llm"] == 1
+
+
 def test_run_panel_uses_role_specific_raw_call():
     seen = []
 

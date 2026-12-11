@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import functools
+import logging
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -33,6 +34,8 @@ from . import agent_reviewer
 from .models import LLMCallable, PeerReviewReport, ReviewerRole
 from .reviewers import run_panel
 from .synthesizer import synthesize
+
+logger = logging.getLogger(__name__)
 
 
 class RunReviewRequest(BaseModel):
@@ -157,6 +160,12 @@ def create_peer_review_router(
                                     role,
                                     workspace_path=_workspace,
                                 )
+
+                        else:
+                            logger.info(
+                                "agentic review 已启用但无法反推工作区，回落单发: %s",
+                                root,
+                            )
 
                 evidence_digest = build_review_digest(
                     query=query,

@@ -72,7 +72,10 @@ async def review_with_tools(
 ) -> Optional[str]:
     """工具循环审稿：返回评审原文；任何失败返回 None（调用方回落单发）。"""
     if not (workspace_path or "").strip():
-        logger.warning("agentic reviewer 需要 workspace_path，跳过")
+        logger.warning(
+            "agentic reviewer(%s) 需要 workspace_path，跳过",
+            getattr(role, "value", role),
+        )
         return None
 
     messages = [

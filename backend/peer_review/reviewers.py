@@ -217,9 +217,20 @@ async def run_reviewer(
     raw: Optional[str] = None
     if raw_call is not None:
         try:
-            raw = await raw_call(prompt)
+            call = raw_call(prompt)
+            if timeout is not None:
+                raw = await asyncio.wait_for(call, timeout=timeout)
+            else:
+                raw = await call
+        except asyncio.TimeoutError:
+            logger.warning("审稿 agent %s 工具循环超时（%ss），回落单发", role.value, timeout)
+            raw = None
         except Exception as exc:  # noqa: BLE001 — 工具循环失败回落单发
             logger.warning("审稿 agent %s 工具循环失败，回落单发: %s", role.value, exc)
+            raw = None
+        if raw is not None and not parse_findings(raw, role) and not parse_summary(raw):
+            # 循环跑完但输出不可解析（如纯工具闲聊）→ 视为失败，回落单发
+            logger.warning("审稿 agent %s 工具循环输出不可解析，回落单发", role.value)
             raw = None
     if raw is None:
         try:

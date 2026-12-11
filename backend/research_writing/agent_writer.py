@@ -33,8 +33,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_ITERATIONS = 6
 DEFAULT_TIMEOUT_S = 90.0
-
-#: 追加在分节写作 user 提示词末尾的工具循环指引。
 AGENT_TOOL_GUIDANCE = (
     "\n\n## 工具使用（可选）\n"
     "你可以在本次写作中调用只读工具补充证据：read_file / list_dir（工作区内文件）、"
@@ -71,13 +69,6 @@ def timeout_seconds() -> float:
     except (TypeError, ValueError):
         return DEFAULT_TIMEOUT_S
     return value if value > 0 else DEFAULT_TIMEOUT_S
-
-
-def _writing_registry(workspace_path: str, policy: Optional[ToolPolicy] = None):
-    """向后兼容别名：共享窄注册表实现见 ``readonly_loop.build_evidence_registry``。"""
-    from backend.services.readonly_loop import build_evidence_registry
-
-    return build_evidence_registry(workspace_path, policy)
 
 
 async def write_section_with_tools(  # noqa: PLR0911 — 失败路径各自早退，语义清晰
