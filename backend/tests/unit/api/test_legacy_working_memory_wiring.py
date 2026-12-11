@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from backend.api import chat_session_lifecycle as lifecycle
+from backend.api import chat_memory_wiring as wiring
 
 
 class _FakeWorking:
@@ -46,9 +46,9 @@ class _FakeManager:
 @pytest.fixture()
 def fake_manager(monkeypatch: pytest.MonkeyPatch) -> _FakeManager:
     mgr = _FakeManager()
-    monkeypatch.setattr(lifecycle, "get_memory_manager", lambda: mgr)
+    monkeypatch.setattr(wiring, "get_memory_manager", lambda: mgr)
     monkeypatch.setattr(
-        lifecycle,
+        wiring,
         "MessageRepository",
         lambda: type(
             "_Repo", (), {"get_active_segment_id": lambda self, sid: 7}
@@ -59,7 +59,7 @@ def fake_manager(monkeypatch: pytest.MonkeyPatch) -> _FakeManager:
 
 def test_records_user_and_assistant_messages(fake_manager: _FakeManager) -> None:
     asyncio.run(
-        lifecycle._record_legacy_working_memory("req", "s1", "用户消息", "助手回复")
+        wiring.record_legacy_working_memory("req", "s1", "用户消息", "助手回复")
     )
     assert [(m["role"], m["content"]) for m in fake_manager.working.messages] == [
         ("user", "用户消息"),
@@ -70,11 +70,11 @@ def test_records_user_and_assistant_messages(fake_manager: _FakeManager) -> None
 
 def test_consolidates_only_above_threshold(fake_manager: _FakeManager) -> None:
     fake_manager.working.total_tokens = 2999
-    asyncio.run(lifecycle._record_legacy_working_memory("req", "s1", "u", "a"))
+    asyncio.run(wiring.record_legacy_working_memory("req", "s1", "u", "a"))
     assert fake_manager.consolidated == []
 
     fake_manager.working.total_tokens = 3001
-    asyncio.run(lifecycle._record_legacy_working_memory("req", "s1", "u", "a"))
+    asyncio.run(wiring.record_legacy_working_memory("req", "s1", "u", "a"))
     assert fake_manager.consolidated == ["s1"]
 
 
@@ -82,7 +82,7 @@ def test_errors_are_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     def _boom():
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(lifecycle, "get_memory_manager", _boom)
+    monkeypatch.setattr(wiring, "get_memory_manager", _boom)
     asyncio.run(
-        lifecycle._record_legacy_working_memory("req", "s1", "u", "a")
+        wiring.record_legacy_working_memory("req", "s1", "u", "a")
     )  # 不抛

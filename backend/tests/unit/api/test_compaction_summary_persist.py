@@ -5,7 +5,7 @@ from typing import Any, List, Optional
 
 import pytest
 
-from backend.api import chat_session_lifecycle as lifecycle
+from backend.api import chat_memory_wiring as wiring
 
 
 class _FakeStore:
@@ -38,8 +38,8 @@ class _FakeMM:
 
 def test_writes_ready_summary(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _FakeStore()
-    monkeypatch.setattr(lifecycle, "get_memory_manager", lambda: _FakeMM(store))
-    lifecycle._record_session_summary("s1", "摘要正文", "turn-1")
+    monkeypatch.setattr(wiring, "get_memory_manager", lambda: _FakeMM(store))
+    wiring.record_session_summary("s1", "摘要正文", "turn-1")
     assert store.calls == [
         {
             "session_id": "s1",
@@ -52,11 +52,11 @@ def test_writes_ready_summary(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_skips_empty_content(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _FakeStore()
-    monkeypatch.setattr(lifecycle, "get_memory_manager", lambda: _FakeMM(store))
-    lifecycle._record_session_summary("s1", "   ")
+    monkeypatch.setattr(wiring, "get_memory_manager", lambda: _FakeMM(store))
+    wiring.record_session_summary("s1", "   ")
     assert store.calls == []
 
 
 def test_swallows_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(lifecycle, "get_memory_manager", lambda: _FakeMM(None))
-    lifecycle._record_session_summary("s1", "摘要正文")  # 不抛
+    monkeypatch.setattr(wiring, "get_memory_manager", lambda: _FakeMM(None))
+    wiring.record_session_summary("s1", "摘要正文")  # 不抛
