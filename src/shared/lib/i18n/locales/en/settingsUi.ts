@@ -246,6 +246,20 @@ export const enSettingsUi = {
   'settings.memory.import_json': 'Import memories (JSON)',
   'settings.memory.last_consolidation':
     'Last manual consolidation: {promoted} promoted · {decayed} decayed · {total} processed',
+  'settings.memory.governance_desc':
+    'View memory layer sizes and the latest pruning/reflection runs; you can also run them manually.',
+  'settings.memory.governance_layer_counts': 'Episodic {episodic} · Semantic {semantic}',
+  'settings.memory.governance_summary_counts':
+    'Summaries {summaries} · Working sessions {sessions}',
+  'settings.memory.governance_threshold': 'Low-quality threshold {threshold}',
+  'settings.memory.governance_title': 'Memory governance',
+  'settings.memory.governance_unavailable': 'Statistics unavailable',
+  'settings.memory.governance_working_counts': 'Working messages {messages}',
+  'settings.memory.last_pruning': 'Last pruning: {description}',
+  'settings.memory.pruning_running': 'Pruning…',
+  'settings.memory.reflection_running': 'Reflecting…',
+  'settings.memory.run_pruning': 'Prune now',
+  'settings.memory.run_reflection': 'Reflect now',
   'settings.memory.local_sqlite': 'Local SQLite database',
   'settings.memory.local_storage': 'Local storage',
   'settings.memory.local_storage_desc':
