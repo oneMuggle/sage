@@ -764,6 +764,64 @@ compact_threshold = trigger_line − tools_tokens
 预留、保留区缩放；128K/200K 黄金值不变）、`test_compaction.py`（env/settings
 0=自动、超窗告警）、`test_context_first_aid.py`（大 max_tokens 按实际预留）。
 
+### 8.14 P2-D 批次：通用公告底座 + 项目指令冻结 / 压缩前记忆落盘（2026-12-11）
+
+**1. 公告渲染底座（`backend/chat/announcement_render.py`）**
+
+自 `skill_catalog_window` 抽出的共用纯函数：`strip_controls`（可选保留
+换行）、`first_line`、`escape_author_text`（全角化 `<` `>` `&` 与反引号）、
+`clip`、`neutralize_literals`（标签字面量中性化）。技能窗口改为同名导入，
+输出逐字节不变（原 41 个单测全绿）。
+
+**2. 项目指令冻结窗口（`backend/chat/instruction_window.py`）**
+
+- 语义与 P1-7 技能窗口同构：窗口 = 会话首轮 → 下一次 LLM 压缩；窗口内
+  头部指令块（`project_context_cascade` 渲染）**逐字节冻结**；文件变化以
+  尾部 `<project-instructions-update>` 公告陈述并把新内容并入尾部易变区
+  （单文件 700 字符、最多 6 个文件、公告硬上限 2400，超限先丢正文再
+  退化为路径骨架）。
+- 作用域键 = 归一化 workspace 路径：切换工作区以活体重冻（防跨工作区
+  沿用旧指令）；无会话键 / 超长键不缓存；有界 LRU 512。
+- **与 minimax/ZCode 的形态差异**：sage 的尾部 system 是每轮临时装配、
+  不进历史，纯 delta 公告在下一轮会丢失 —— 因此采用"头部冻结基线 +
+  尾部每轮重算完整偏差"，而非只追加增量。
+- 接线：`legacy_routes` M6 块（fail-open：冻结异常退回活体渲染）；窗口
+  结束钩子在 `compaction_events.safe_record_compaction_event`
+  （COMMITTED + SUMMARY/PREPARED；MECHANICAL 不结束）；来源标记
+  `instructions_notice` 登记 `SOURCE_MARKERS`/`SOURCE_ORDER`，不参与预算
+  截断，ContextMeter 显示"项目指令更新"。
+
+**3. 压缩前记忆落盘（`backend/chat/compaction_memory_flush.py`）**
+
+`_persist_compaction` 提交成功后，把压缩摘要的结构化小节（决策 / 涉及
+文件与代码 / 关键事实 / 待办事项）拆成 episodic 记忆写入
+（`memory_type="episodic"`、`importance=7`、`tags=["compaction_flush"]`、
+title「压缩摘要 · 小节」）。约束：单条 ≤600 字符、每次 ≤4 条、跨节去重、
+`redact_secrets` 凭证脱敏、记忆安全扫描严格档拦截、`autoMemory=False`
+与临时聊天（`memory_mode=off`）跳过、冲突消解 NOOP 防重复写入；全部
+fail-open。记忆位于压缩替换范围之外且每轮压缩后重新注入（legacy 尾部 /
+hex 检索），是压缩后细节存活的持久层。
+
+**4. 范围决定：工具目录按需披露（本批不做）**
+
+调研实测：primary 工具声明约 26.4k tokens（80 个，恰在 minimax 自动
+延迟阈值 27.5k 之下）；完整按需披露需"窗口 + 目录 + tool_search +
+权限同源过滤 + 缓存稳定性"整套机制，而工具声明变化本就破坏前缀缓存
+（P1-7 明确不冻结工具）。离线快照与更大 schema 集中在
+`office_create`（~6.5k tokens）/ `office_update`（~1.6k），属工具设计
+工作流，另立跟进项。
+
+**5. 配套拆分**
+
+`_build_compaction_llm_callable` → `backend/chat/compaction_llm.py`，
+`_safe_log_field` → `backend/utils/log_safe.py`（`chat_session_lifecycle`
+回到 751 行，800 行棘轮内；外部再导出与测试 patch 目标不变）。
+
+**测试**：`test_instruction_window`（冻结/作用域/LRU/偏差/公告降级）、
+`test_compaction_memory_flush`（解析/门控/扫描/去重/异常）、
+`integration/test_instruction_window_wiring`（真实 `/chat/stream` 头部
+冻结、尾部公告、压缩重冻、机械压缩不重冻、作用域切换）、扩展
+`integration/test_chat_auto_compaction`（落盘与 memory_mode=off 跳过）。
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
