@@ -235,11 +235,19 @@ export interface ScoutFact {
 }
 
 /** 事实清单整体（对应 client_meta.scout_facts） */
+export interface ScoutFactSection {
+  /** 小节标题（相关文件 / 关键事实 / 架构与结构 / 建议起点） */
+  title: string;
+  items: ScoutFact[];
+}
+
 export interface ScoutFactsMeta {
   facts: ScoutFact[];
   fact_count: number;
   /** 事实条数超过展示上限时为 true */
   truncated?: boolean;
+  /** P1-4（2026-12-10）：结构化侦察小节（有则前端按组渲染）。 */
+  sections?: ScoutFactSection[];
 }
 
 export interface MessageDisplayMeta {

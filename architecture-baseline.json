@@ -98,7 +98,7 @@
     "src/shared/api/projectApi.ts": 1642,
     "src/shared/api/projectApiTypes.ts": 1799,
     "src/shared/api/types.ts": 944,
-    "src/shared/api/types/chatAndEventTypes.ts": 1170,
+    "src/shared/api/types/chatAndEventTypes.ts": 1178,
     "src/shared/api/types/domainEntityTypes.ts": 933,
     "src/shared/lib/i18n/locales/en/chatAndSider.ts": 936,
     "src/shared/lib/i18n/locales/zh/chatAndSider.ts": 973,
