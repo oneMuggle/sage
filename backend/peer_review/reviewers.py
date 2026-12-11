@@ -222,7 +222,7 @@ async def run_reviewer(
                 raw = await asyncio.wait_for(call, timeout=timeout)
             else:
                 raw = await call
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError:  # noqa: UP041 — py3.10 下 wait_for 抛 asyncio.TimeoutError
             logger.warning("审稿 agent %s 工具循环超时（%ss），回落单发", role.value, timeout)
             raw = None
         except Exception as exc:  # noqa: BLE001 — 工具循环失败回落单发
