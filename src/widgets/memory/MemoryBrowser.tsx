@@ -22,6 +22,9 @@ import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes'
 
 import { MemoryItemCard } from './MemoryItemCard';
 import type { MemoryUpdatePayload } from './MemoryItemCard';
+import { SummarySessionPicker } from './SummarySessionPicker';
+import { StatCard, resolveSelectableType, truncate } from './memoryBrowserParts';
+import { useSummarySessions } from './useSummarySessions';
 
 // Constants
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -103,7 +106,7 @@ export function MemoryBrowser({
     semantic: 0,
     working: 0,
     session_summary: 0,
-    /** Task 4.4: quality_score < 0.4 的计数(仅 episodic/semantic 有语义)。 */
+    /** 2026-12-10 校准：quality_score < QUALITY_LOW_THRESHOLD（0.55）的计数。 */
     lowQuality: 0,
   });
 
@@ -218,6 +221,15 @@ export function MemoryBrowser({
         total: response.total,
         lowQuality,
       }));
+      // 摘要卡：全局视图不带 session_id 时列表端点恒为 0，
+      // 用管理端点补真实总数（只统计，不参与注入）。
+      memoryApi
+        .getRecentSummarySessions(1)
+        .then((res) => {
+          if (gen !== requestGenRef.current) return;
+          setStats((prev) => ({ ...prev, session_summary: res.totalSummaries }));
+        })
+        .catch(() => undefined);
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -272,6 +284,14 @@ export function MemoryBrowser({
     [summarySessionId],
   );
 
+  // 2026-12-10 P0: 摘要视图的会话列表与自动加载（逻辑在 useSummarySessions）。
+  const summarySessions = useSummarySessions(
+    viewMode === 'summaries',
+    summarySessionId,
+    setSummarySessionId,
+    loadSummaries,
+  );
+
   // Task 4.3: 低质量候选 —— 走 /memory/quality-candidates (最差优先)。
   // 映射为 Memory 形状,复用 MemoryItemCard 渲染;选择模式可直接批量删除。
   const loadQualityCandidates = useCallback(async () => {
@@ -283,9 +303,9 @@ export function MemoryBrowser({
     setLoading(true);
     setError(null);
     try {
-      const candidates = await memoryApi.getQualityCandidates(50, QUALITY_LOW_THRESHOLD);
+      const res = await memoryApi.getQualityCandidates(50, QUALITY_LOW_THRESHOLD);
       if (gen !== requestGenRef.current) return;
-      const mapped: Memory[] = candidates.map((c) => ({
+      const mapped: Memory[] = res.items.map((c) => ({
         id: c.id,
         content: c.content,
         memory_type: c.memory_type,
@@ -300,7 +320,7 @@ export function MemoryBrowser({
       }));
       setMemories(mapped);
       setSelectedIds(new Set());
-      setStats((prev) => ({ ...prev, total: mapped.length, lowQuality: mapped.length }));
+      setStats((prev) => ({ ...prev, total: res.total, lowQuality: res.total }));
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -311,6 +331,21 @@ export function MemoryBrowser({
         setLoading(false);
       }
     }
+  }, []);
+
+  // 低质量卡：后端候选总数（只取一次，避免每次筛选/分页都触发全库打分）。
+  useEffect(() => {
+    let cancelled = false;
+    memoryApi
+      .getQualityCandidates(1)
+      .then((res) => {
+        if (cancelled) return;
+        setStats((prev) => ({ ...prev, lowQuality: res.total }));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -538,6 +573,11 @@ export function MemoryBrowser({
         </button>
         {viewMode === 'summaries' && (
           <div className="flex items-center gap-2 ml-2">
+            <SummarySessionPicker
+              sessions={summarySessions}
+              value={summarySessionId}
+              onChange={setSummarySessionId}
+            />
             <input
               type="text"
               value={summarySessionId}
@@ -575,7 +615,7 @@ export function MemoryBrowser({
               {label}
             </button>
           ))}
-          {/* Task 4.3: 低质量候选 —— 只看质量分 < 0.4 的记忆,最差优先 */}
+          {/* Task 4.3: 低质量候选 —— 只看质量分低于阈值的记忆,最差优先 */}
           <button
             data-testid="memory-quality-candidates-toggle"
             className={`px-3 py-1 border border-border rounded-radius-sm text-xs cursor-pointer font-mono ${
@@ -587,7 +627,7 @@ export function MemoryBrowser({
               setQualityMode((v) => !v);
               setBatchConfirming(false);
             }}
-            title="只看质量分低于 0.4 的记忆（按最差优先）"
+            title={`只看质量分低于 ${QUALITY_LOW_THRESHOLD} 的记忆（按最差优先）`}
           >
             低质量候选
           </button>
@@ -637,7 +677,7 @@ export function MemoryBrowser({
       {/* Task 4.3: 低质量候选说明条 */}
       {viewMode === 'all' && qualityMode && !loading && !error && (
         <div className="mb-3 px-3 py-2 border border-error/30 bg-error/5 rounded-radius-sm text-xs text-error">
-          低质量候选 · {memories.length} 条（质量分 &lt; 0.4，按最差优先）
+          低质量候选 · {memories.length} 条（质量分 &lt; {QUALITY_LOW_THRESHOLD}，按最差优先）
           {!selectMode && ' — 点「选择」后可批量清理'}
         </div>
       )}
@@ -732,41 +772,6 @@ export function MemoryBrowser({
   );
 }
 
-function StatCard({
-  value,
-  label,
-  variant = 'neutral',
-}: {
-  value: number;
-  label: string;
-  /** Task 4.4 起:error 变体用于低质量等告警类指标。 */
-  variant?: 'neutral' | 'error';
-}) {
-  const bg = variant === 'error' ? 'bg-error/10 border-error/30' : 'bg-surface border-border';
-  const fg = variant === 'error' ? 'text-error' : 'text-text';
-  return (
-    <div className={`flex-1 p-3.5 border border-border rounded-radius-sm ${bg}`}>
-      <div className={`text-xl font-bold font-mono ${fg}`}>{value}</div>
-      <div className="text-xs text-muted mt-1">{label}</div>
-    </div>
-  );
-}
-
-/** Task 4.3: 批量删除只支持 MemoryManager.delete_memory 有路由的三类。 */
-function resolveSelectableType(memory: Memory): 'episodic' | 'semantic' | 'working' | null {
-  const t = memory.memory_type;
-  if (t === 'episodic' || t === 'semantic' || t === 'working') return t;
-  const s = memory.source ?? memory.layer;
-  if (s === 'episodic' || s === 'semantic' || s === 'working') return s;
-  return null;
-}
-
-// formatDate 已统一到 src/shared/lib/timeFormatter
-
-function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return `${s.slice(0, max - 1)}…`;
-}
 // eslint-disable-next-line react-refresh/only-export-components
 export function auditMemoryBrowserGovernance(): string {
   return JSON.stringify({

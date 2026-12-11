@@ -422,7 +422,9 @@ class MemoryManager:
         if self._consolidation_pipeline is None:
             from backend.memory.consolidation import ConsolidationPipeline
 
-            self._consolidation_pipeline = ConsolidationPipeline()
+            self._consolidation_pipeline = ConsolidationPipeline(
+                summary_store=self.summary_store
+            )
         pipeline = self._consolidation_pipeline
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, pipeline.consolidate, self, session_id)

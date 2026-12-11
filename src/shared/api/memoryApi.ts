@@ -57,6 +57,34 @@ export interface MemorySaveResponse {
   status: 'ok';
 }
 
+/** 2026-12-10 P0: 有摘要的会话（记忆页摘要选择器/统计）。 */
+export interface RecentSummarySession {
+  sessionId: string;
+  title: string;
+  summaryCount: number;
+  updatedAtMs: number;
+  latestContent: string;
+}
+
+export interface RecentSummarySessionsResponse {
+  items: RecentSummarySession[];
+  totalSessions: number;
+  totalSummaries: number;
+}
+
+/** 2026-12-10 P0: 记忆治理面板数据。 */
+export interface MemoryGovernance {
+  counts: {
+    episodic: number;
+    semantic: number;
+    summaries: number;
+    workingSessions: number;
+    workingMessages: number;
+  };
+  lastRuns: Record<string, { status: string; createdAt: number; description: string } | null>;
+  policy: { qualityThreshold: number; maxMemories: number; maxSemanticMemories: number };
+}
+
 /** demo 记忆数据按需加载 (R2): 仅演示模式才拉取 demo 数据模块。 */
 let demoInterceptorsPromise: Promise<typeof import('./demoInterceptors')> | null = null;
 function loadDemoInterceptors(): Promise<typeof import('./demoInterceptors')> {
@@ -559,6 +587,73 @@ export const memoryApi = {
     });
   },
 
+  /** 2026-12-10 P0: 最近有摘要的会话（记忆页摘要选择器 + 摘要总数统计）。 */
+  async getRecentSummarySessions(limit: number = 20): Promise<RecentSummarySessionsResponse> {
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('get_recent_summary_sessions', {
+          limit: Math.min(100, Math.max(1, Math.floor(Number(limit) || 20))),
+        });
+        const itemsRaw = isRecord(raw) && Array.isArray(raw.items) ? raw.items : [];
+        return {
+          items: itemsRaw.filter(isRecord).map(
+            (r): RecentSummarySession => ({
+              sessionId: asOptionalString(r.session_id) ?? '',
+              title: asOptionalString(r.title) ?? '',
+              summaryCount: asNumber(r.summary_count, 0),
+              updatedAtMs: asNumber(r.updated_at_ms, 0),
+              latestContent: asOptionalString(r.latest_content) ?? '',
+            }),
+          ),
+          totalSessions: isRecord(raw) ? asNumber(raw.total_sessions, 0) : 0,
+          totalSummaries: isRecord(raw) ? asNumber(raw.total_summaries, 0) : 0,
+        };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /** 2026-12-10 P0: 记忆治理统计（计数/最近运行/策略值）。 */
+  async getGovernance(): Promise<MemoryGovernance> {
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('get_memory_governance');
+        const rec = isRecord(raw) ? raw : {};
+        const counts = isRecord(rec.counts) ? rec.counts : {};
+        const lastRunsRaw = isRecord(rec.last_runs) ? rec.last_runs : {};
+        const policy = isRecord(rec.policy) ? rec.policy : {};
+        const lastRuns: MemoryGovernance['lastRuns'] = {};
+        for (const [name, v] of Object.entries(lastRunsRaw)) {
+          lastRuns[name] = isRecord(v)
+            ? {
+                status: String(v.status ?? ''),
+                createdAt: asNumber(v.created_at, 0),
+                description: String(v.description ?? ''),
+              }
+            : null;
+        }
+        return {
+          counts: {
+            episodic: asNumber(counts.episodic, 0),
+            semantic: asNumber(counts.semantic, 0),
+            summaries: asNumber(counts.summaries, 0),
+            workingSessions: asNumber(counts.working_sessions, 0),
+            workingMessages: asNumber(counts.working_messages, 0),
+          },
+          lastRuns,
+          policy: {
+            qualityThreshold: asNumber(policy.quality_threshold, 0.55),
+            maxMemories: asNumber(policy.max_memories, 1000),
+            maxSemanticMemories: asNumber(policy.max_semantic_memories, 500),
+          },
+        };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
   /**
    * 立即触发任意进化维护任务（reflection / pruning / consolidation 等）。
    *
@@ -762,12 +857,13 @@ export const memoryApi = {
    * Task 4.3: 拉取质量分低于阈值的候选记忆 (最差优先)。
    *
    * 后端 GET /memory/quality-candidates 只返 is_valid=1 / invalid_at IS NULL 的
-   * episodic + semantic 行。threshold 默认 0.4, limit 默认 50 (上限 200)。
+   * episodic + semantic 行。threshold 默认 0.55（2026-12-10 校准）, limit 默认 50。
+   * 返回值带 ``total``：截断前候选总数，供记忆页「低质量」统计卡使用。
    */
   async getQualityCandidates(
     limit: number = 50,
     threshold: number = QUALITY_LOW_THRESHOLD,
-  ): Promise<MemoryQualityCandidate[]> {
+  ): Promise<{ items: MemoryQualityCandidate[]; total: number }> {
     const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
     const rawThreshold = Number(threshold);
     const safeThreshold = Number.isFinite(rawThreshold)
@@ -780,8 +876,8 @@ export const memoryApi = {
           limit: safeLimit,
           threshold: safeThreshold,
         });
-        if (!isRecord(raw) || !Array.isArray(raw.items)) return [];
-        return (raw.items as unknown[]).filter(isRecord).map((r): MemoryQualityCandidate => {
+        if (!isRecord(raw) || !Array.isArray(raw.items)) return { items: [], total: 0 };
+        const items = (raw.items as unknown[]).filter(isRecord).map((r): MemoryQualityCandidate => {
           const memoryTypeRaw = asOptionalString(r.memory_type);
           return {
             id: asOptionalString(r.id) ?? '',
@@ -793,6 +889,7 @@ export const memoryApi = {
             access_count: asNumber(r.access_count, 0),
           };
         });
+        return { items, total: asNumber(raw.total, items.length) };
       } catch (error) {
         throw handleApiError(error);
       }

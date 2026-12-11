@@ -1377,6 +1377,37 @@ def _store_supports_title(memory_port: Any) -> bool:
         return False
 
 
+#: 2026-12-10 P0：单轮最多写入的抽取事实数（防一次提取灌爆库）。
+MAX_FACTS_PER_TURN = 8
+#: 每会话每 24h 自动抽取写入上限；超出后本轮跳过（手动/用户显式写入不受限）。
+MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY = 40
+
+_AUTO_MEMORY_QUOTA_WINDOW_MS = 24 * 3600 * 1000
+
+
+def _normalize_fact_text(text: str) -> str:
+    """规范化事实文本：小写 + 仅保留字母数字（去空白/标点）。"""
+    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
+
+
+def _dedupe_facts(facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """批内去重：只合并规范化后**完全相同**的文本。
+
+    不按相似度阈值合并 —— 「项目在 /a/sage-v1」与「/a/sage-v2」这类
+    仅差版本号/路径的长事实相似度可 >0.95，按相似度会误删关键差异。
+    跨轮/跨会话的去重由写入冲突消解（conflict resolver）负责。
+    """
+    kept: List[Dict[str, Any]] = []
+    seen: set = set()
+    for fact in facts or []:
+        norm = _normalize_fact_text(str(fact.get("content") or ""))
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        kept.append(fact)
+    return kept
+
+
 async def extract_and_store_memory(
     memory_port: Optional[MemoryPort],
     extractor: Any,
@@ -1462,6 +1493,36 @@ async def extract_and_store_memory(
             existing_facts=existing_facts,
             tool_observations=tool_observations,
         )
+        # 2026-12-10 P0 写入准入：同批去重 + 单轮上限 + 会话日配额。
+        # 配额按**剩余额度**夹紧单轮上限，避免 39/40 时仍整批写 8 条。
+        facts = _dedupe_facts(facts)
+        if not facts:
+            return 0
+        allowed = MAX_FACTS_PER_TURN
+        count_fn = (
+            getattr(memory_port, "count_auto_memories_since", None)
+            if hasattr(type(memory_port), "count_auto_memories_since")
+            else None
+        )
+        if callable(count_fn) and session_id:
+            try:
+                from backend.memory.time_utils import now_ms
+
+                written_today = int(
+                    count_fn(session_id, now_ms() - _AUTO_MEMORY_QUOTA_WINDOW_MS)
+                )
+                remaining = MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY - written_today
+                if remaining <= 0:
+                    logger.info(
+                        "记忆抽取日配额已满 (session=%s, %d)，本轮跳过",
+                        session_id,
+                        written_today,
+                    )
+                    return 0
+                allowed = min(allowed, remaining)
+            except Exception as exc:  # noqa: BLE001 — 配额查询失败不阻断写入
+                logger.debug(f"记忆抽取配额查询失败(忽略): {exc}")
+        facts = facts[:allowed]
         # 用户画像类事实类别（extractor 产出）→ 路由到 store_profile。
         # environment（本机工具链事实）进画像后随 USER PROFILE 快照置顶注入，
         # 绕开 episodic recency/decay 限制（PR 环境记忆化）。

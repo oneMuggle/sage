@@ -4,7 +4,7 @@
  * 低质量阈值 —— 与后端 quality_scorer.LOW_QUALITY_THRESHOLD 保持一致。
  * 质量分低于此值且长期未访问的记忆进入"低质量候选"列表。
  */
-export const QUALITY_LOW_THRESHOLD = 0.4;
+export const QUALITY_LOW_THRESHOLD = 0.55;
 
 /** 对标 S2: 一次记忆写入（台账条目），用于聊天内联"记住了"提示 */
 export interface MemoryWriteRecord {

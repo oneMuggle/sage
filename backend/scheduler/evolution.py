@@ -58,6 +58,23 @@ _PRUNE_SCAN_MIN_ROWS = 2000
 #: 单次质量合并最多删除多少条 —— 宁可分多次跑，也不一次清空。
 _PRUNE_QUALITY_DELETE_MAX = 100
 
+#: 2026-12-10 P0：年龄软归档天数 —— importance<=3 且超过该天数的记忆
+#: 转 archived（invalid_at + is_valid=0），不再只依赖"从未访问"。
+_AGE_ARCHIVE_DAYS = 180
+
+#: semantic 表容量上限默认值（可由 task config 的 max_semantic_memories 覆盖）。
+_SEMANTIC_DEFAULT_MAX_MEMORIES = 500
+
+#: 单轮年龄归档上限（防止一次扫爆）。
+_PRUNE_ARCHIVE_MAX = 200
+
+#: 访问陈旧窗口（天）：与修剪规则 3/4 的 thirty_days_ago 同口径。
+#: 年龄归档会跳过该窗口内仍有访问的记录，避免误归档"老但仍在用"的记忆。
+_STALE_ACCESS_DAYS = 30
+
+#: episodic 容量上限默认值（可由 task config 的 max_memories 覆盖）。
+_DEFAULT_MAX_MEMORIES = 1000
+
 
 #: 阶段进度回调：``(phase, phase_label, extra)``，由执行器注入；
 #: extra 是增量指标（如 llm_done / llm_total），合并进运行快照的 progress。
@@ -451,7 +468,7 @@ class MemoryPruningTask(BaseEvolutionTask):
     def __init__(self, db=None, memory_manager=None, config: dict = None):
         super().__init__(db, memory_manager)
         self.config = config or {}
-        self.max_memories = self.config.get("max_memories", 1000)
+        self.max_memories = self.config.get("max_memories", _DEFAULT_MAX_MEMORIES)
 
     # ------------------------------------------------------------------ #
     # 近重复分组
@@ -706,6 +723,137 @@ class MemoryPruningTask(BaseEvolutionTask):
             logger.info(f"质量合并删除冗余记忆: {deleted} 条")
         return deleted
 
+    # ------------------------------------------------------------------ #
+    # 2026-12-10 P0：年龄软归档 + semantic 容量
+    # ------------------------------------------------------------------ #
+
+    def _archive_stale_low_importance(
+        self,
+        rows: List[Dict],
+        protected_ids: set,
+        now_ts: int,
+    ) -> int:
+        """把"低重要性 + 超龄"的记忆软归档（invalid_at + is_valid=0）。
+
+        为什么忽略 access_count：注入 system prompt 即 track_access，
+        被注入过的低价值记忆会永久逃过 ``access_count=0`` 规则。年龄 + 低
+        重要性是更可靠的生命周期信号；软失效保留可恢复性，可审计。
+
+        ``protected_ids`` 只包含多成员近重复组的组长（unique 行不在其中），
+        因此唯一行的过期低价值记忆会被归档，而"有副本可依托的组长"保留。
+        """
+        cutoff = now_ts - _AGE_ARCHIVE_DAYS * 24 * 3600 * 1000
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        archived = 0
+        for row in rows:
+            if archived >= _PRUNE_ARCHIVE_MAX:
+                break
+            memory_id = row.get("id")
+            if memory_id in protected_ids:
+                continue
+            if int(row.get("importance") or 0) > 3:
+                continue
+            if int(row.get("created_at") or 0) >= cutoff:
+                continue
+            # 近 30 天仍有访问的"老但仍在用"记忆不归档（与规则 3/4 同口径）。
+            accessed = row.get("accessed_at")
+            if (
+                accessed is not None
+                and int(accessed) >= now_ts - _STALE_ACCESS_DAYS * 24 * 3600 * 1000
+            ):
+                continue
+            cursor.execute(
+                """
+                UPDATE memories_episodic
+                SET invalid_at = ?, is_valid = 0
+                WHERE id = ? AND is_valid = 1 AND invalid_at IS NULL
+                """,
+                (now_ts, memory_id),
+            )
+            if cursor.rowcount <= 0:
+                continue
+            try:
+                cursor.execute(
+                    "DELETE FROM memories_vec WHERE memory_id = ?", (memory_id,)
+                )
+            except Exception:  # noqa: BLE001 — 向量清理失败不阻断归档
+                logger.warning(
+                    "向量索引删除失败 (memory_id=%s)", memory_id, exc_info=True
+                )
+            archived += 1
+            _write_evolution_log(
+                self.db,
+                memory_type="episodic",
+                memory_id=memory_id,
+                operation="prune",
+                before_content=str(row.get("content") or "")[:500],
+                after_content="(archived)",
+                reason="memory_pruning:age_archive",
+            )
+        if archived:
+            conn.commit()
+            logger.info("年龄软归档: %d 条", archived)
+        return archived
+
+    def _prune_semantic_capacity(self, now_ts: int) -> int:
+        """semantic 表容量上限：超出时软失效最旧的超额行。
+
+        ``memories_semantic`` 没有 importance/access_count 列，只能按
+        ``created_at`` 排序淘汰最旧的行；软失效（invalid_at）保留可恢复性。
+        """
+        cap = int(
+            self.config.get("max_semantic_memories", _SEMANTIC_DEFAULT_MAX_MEMORIES)
+        )
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        count = cursor.execute(
+            "SELECT COUNT(*) FROM memories_semantic WHERE invalid_at IS NULL"
+        ).fetchone()[0] or 0
+        excess = int(count) - cap
+        if excess <= 0:
+            return 0
+        rows = cursor.execute(
+            """
+            SELECT id, content FROM memories_semantic
+            WHERE invalid_at IS NULL
+            ORDER BY created_at ASC, id ASC
+            LIMIT ?
+            """,
+            [excess],
+        ).fetchall()
+        invalidated = 0
+        for row in rows:
+            cursor.execute(
+                "UPDATE memories_semantic SET invalid_at = ? "
+                "WHERE id = ? AND invalid_at IS NULL",
+                (now_ts, row["id"]),
+            )
+            if cursor.rowcount <= 0:
+                continue
+            try:
+                cursor.execute(
+                    "DELETE FROM memories_vec WHERE memory_id = ?", (row["id"],)
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "向量索引删除失败 (memory_id=%s)", row["id"], exc_info=True
+                )
+            invalidated += 1
+            _write_evolution_log(
+                self.db,
+                memory_type="semantic",
+                memory_id=row["id"],
+                operation="prune",
+                before_content=str(row["content"] or "")[:500],
+                after_content="(invalidated)",
+                reason="memory_pruning:semantic_cap",
+            )
+        if invalidated:
+            conn.commit()
+            logger.info("semantic 容量清理: %d 条", invalidated)
+        return invalidated
+
     async def run_async(self):
         """执行记忆修剪"""
         logger.info("开始执行记忆修剪任务...")
@@ -776,16 +924,19 @@ class MemoryPruningTask(BaseEvolutionTask):
 
         # 3. 删除极低价值且长期未访问的记忆
         # （environment 标签 = 本机工具链事实，豁免清理：环境记忆化 PR）
+        # 2026-12-10 P0：注入即 track_access 会刷新 access_count/accessed_at，
+        # 原 "access_count = 0" 让被注入过的低价值记忆永久免疫 —— 改为
+        # "从未访问 或 访问已陈旧"，用 accessed_at 的真实陈旧度判定。
         cursor.execute(
             """
             DELETE FROM memories_episodic
             WHERE importance <= 1
-            AND access_count = 0
+            AND (access_count = 0 OR (accessed_at IS NOT NULL AND accessed_at < ?))
             AND created_at < ?
             AND COALESCE(tags, '') NOT LIKE '%environment%'
             """
             + protect_sql,
-            [thirty_days_ago] + protect_params,
+            [thirty_days_ago, thirty_days_ago] + protect_params,
         )
         low_value_deleted = cursor.rowcount
         total_deleted += low_value_deleted
@@ -801,17 +952,18 @@ class MemoryPruningTask(BaseEvolutionTask):
             )
 
         # 4. 删除孤儿记忆（无关联会话且无重要内容）
+        # 2026-12-10 P0：同规则 3，用 accessed_at 陈旧度替代 access_count=0。
         cursor.execute(
             """
             DELETE FROM memories_episodic
             WHERE session_id IS NOT NULL
             AND importance <= 3
-            AND access_count = 0
+            AND (access_count = 0 OR (accessed_at IS NOT NULL AND accessed_at < ?))
             AND created_at < ?
             AND COALESCE(tags, '') NOT LIKE '%environment%'
             """
             + protect_sql,
-            [thirty_days_ago] + protect_params,
+            [thirty_days_ago, thirty_days_ago] + protect_params,
         )
         orphaned_deleted = cursor.rowcount
         total_deleted += orphaned_deleted
@@ -873,6 +1025,13 @@ class MemoryPruningTask(BaseEvolutionTask):
         quality_deleted = self._prune_low_quality(prunable_rows, leaders, now_ts)
         total_deleted += quality_deleted
 
+        # 6.5 2026-12-10 P0：年龄软归档 + semantic 容量（可恢复的软失效）。
+        age_archived = self._archive_stale_low_importance(
+            prunable_rows, protected_ids, now_ts
+        )
+        semantic_capped = self._prune_semantic_capacity(now_ts)
+        total_deleted += age_archived + semantic_capped
+
         # D1 (P6): 向量库补偿式对账 —— 上面的批量 DELETE 只写主表,
         # memories_vec 的对应条目由对账清扫, 避免已删记忆仍被向量检索命中。
         orphan_vectors = prune_orphan_vectors(self.db)
@@ -887,7 +1046,9 @@ class MemoryPruningTask(BaseEvolutionTask):
                 f"记忆修剪完成，删除了 {total_deleted} 条记忆，"
                 f"当前记忆数: {initial_count - total_deleted}，"
                 f"清理孤儿向量: {orphan_vectors} 条，"
-                f"专家保留策略软失效: {retention_deleted} 条"
+                f"专家保留策略软失效: {retention_deleted} 条，"
+                f"年龄软归档: {age_archived} 条，"
+                f"semantic 容量清理: {semantic_capped} 条"
             ),
             status="success",
             trigger_condition=format_trigger_condition(
@@ -902,6 +1063,8 @@ class MemoryPruningTask(BaseEvolutionTask):
                 "memories_remaining": initial_count - total_deleted,
                 "orphan_vectors_cleaned": orphan_vectors,
                 "retention_invalidated": retention_deleted,
+                "age_archived": age_archived,
+                "semantic_capped": semantic_capped,
                 "llm_calls": 0,
             },
         )

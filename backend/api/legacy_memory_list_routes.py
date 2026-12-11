@@ -531,6 +531,67 @@ def list_session_summaries(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/memory/summaries/recent")
+@with_db_lock
+def list_recent_summary_sessions(limit: int = 20):
+    """列出最近有摘要的会话（管理视图，跨会话只读聚合）。
+
+    与 ``/memory/summaries`` 的差别：后者按单会话读取、供注入使用；
+    本端点只服务记忆页的会话选择器与统计，返回会话标题/摘要数/最新
+    摘要预览，不参与任何提示词注入。
+    """
+    try:
+        safe_limit = max(1, min(_MEMORY_LIST_MAX_PAGE_SIZE, int(limit)))
+        mm = get_memory_manager()
+        if mm.summary_store is None:
+            return {"items": [], "total_sessions": 0, "total_summaries": 0}
+        conn = mm.summary_store.db.get_connection()
+        rows = conn.execute(
+            """
+            SELECT s.session_id AS session_id,
+                   COALESCE(ses.title, '') AS title,
+                   COUNT(*) AS summary_count,
+                   MAX(s.created_at_ms) AS updated_at_ms,
+                   (SELECT s2.content FROM session_summaries s2
+                     WHERE s2.session_id = s.session_id AND s2.status = 'ready'
+                     ORDER BY s2.created_at_ms DESC, s2.rowid DESC LIMIT 1) AS latest_content
+            FROM session_summaries s
+            LEFT JOIN sessions ses ON ses.id = s.session_id
+            WHERE s.status = 'ready'
+            GROUP BY s.session_id
+            ORDER BY updated_at_ms DESC
+            LIMIT ?
+            """,
+            [safe_limit],
+        ).fetchall()
+        total_summaries = conn.execute(
+            "SELECT COUNT(*) FROM session_summaries WHERE status = 'ready'"
+        ).fetchone()[0] or 0
+        total_sessions = conn.execute(
+            "SELECT COUNT(DISTINCT session_id) FROM session_summaries"
+            " WHERE status = 'ready'"
+        ).fetchone()[0] or 0
+        items = [
+            {
+                "session_id": row["session_id"],
+                "title": row["title"] or "",
+                "summary_count": int(row["summary_count"] or 0),
+                "updated_at_ms": int(row["updated_at_ms"] or 0),
+                "latest_content": row["latest_content"] or "",
+            }
+            for row in rows
+        ]
+        return {
+            "items": items,
+            "total_sessions": int(total_sessions),
+            "total_summaries": int(total_summaries),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # Wave 2 P1-4 (2026-08-14): 编排 run 读取/resume/计划更新端点挂载。
 # orch_routes 用独立 APIRouter(prefix="/orch")，经 include_router 并入
 # legacy_router → main.py 挂载后最终前缀 /api/v1/orch。

@@ -78,6 +78,16 @@ export const memoryRoutes: Record<string, CommandRoute> = {
       return `/api/v1/memory/summaries?${params.toString()}`;
     },
   },
+  // 2026-12-10 P0: 有摘要的会话列表（记忆页摘要选择器 + 统计）
+  get_recent_summary_sessions: {
+    method: 'GET',
+    path: (a) => `/api/v1/memory/summaries/recent?limit=${(a?.limit as number) ?? 20}`,
+  },
+  // 2026-12-10 P0: 记忆治理统计（设置页治理面板）
+  get_memory_governance: {
+    method: 'GET',
+    path: () => '/api/v1/memory/governance',
+  },
   delete_memory: { method: 'POST', path: () => '/api/v1/memory/delete' },
   // M3-Task 7: 把一条私有记忆提升到共享层（agent_id → NULL）+ 审计行。
   promote_memory: {
@@ -88,13 +98,13 @@ export const memoryRoutes: Record<string, CommandRoute> = {
       reason: a?.reason as string | undefined,
     }),
   },
-  // Task 4.3: 批量清理低质量记忆
+  // Task 4.3: 批量清理低质量记忆（2026-12-10 阈值校准 0.4→0.55）
   get_quality_candidates: {
     method: 'GET',
     path: (a) => {
       const params = new URLSearchParams({
         limit: String((a?.limit as number) ?? 50),
-        threshold: String((a?.threshold as number) ?? 0.4),
+        threshold: String((a?.threshold as number) ?? 0.55),
       });
       return `/api/v1/memory/quality-candidates?${params.toString()}`;
     },

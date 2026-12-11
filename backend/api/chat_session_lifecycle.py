@@ -17,6 +17,10 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from backend.api.chat_memory_wiring import (
+    _extract_legacy_chat_memory,  # noqa: F401 — legacy_routes 经本模块再导出
+    record_session_summary,
+)
 from backend.chat.compaction import (
     DEFAULT_KEEP_RECENT,
     MIN_COMPACT_MESSAGE_COUNT,
@@ -51,7 +55,6 @@ from backend.chat.running_work import render_running_work
 from backend.chat.summary_input_trim import prefix_summary_candidates
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
-from backend.memory import get_memory_manager
 from backend.utils.py_compat import to_thread
 
 logger = logging.getLogger(__name__)
@@ -234,7 +237,8 @@ def _persist_compaction(
         Exception: 落盘事务失败时抛出（DB 已回滚，保持压缩前状态）。
     """
     summary = new_messages[0]
-    summary_content = str(summary["content"])
+    summary_core = str(summary["content"])
+    summary_content = summary_core
     if running_work_note:
         # P0: 运行中工作清单追加在续接消息末尾——它比摘要更新，
         # 模型据此避免重复派发任务（job 完成时另有通知）。
@@ -274,6 +278,8 @@ def _persist_compaction(
         [stale.id for stale in messages[:removed_count]],
         continuation,
     )
+    # 2026-12-10 P0: 压缩摘要同步进记忆子系统（记忆页「会话摘要」数据源）。
+    record_session_summary(session_id, summary_core, source_turn_id=continuation.id)
     # P1-A: 一次成功压缩重置该会话预计算的失败预算（失败 2 次后停用）。
     prepared = _PREPARED_COMPACTIONS.get(session_id)
     if prepared is not None:
@@ -730,69 +736,3 @@ def _auto_checkpoint_if_enabled(session_id: str) -> str | None:
             checkpoint_err,
         )
         return None
-
-
-# ===== WS-C P0-2: 统一记忆写入路径 (legacy /chat/stream) =====
-async def _extract_legacy_chat_memory(
-    request_id: str,
-    session_id: str,
-    user_text: str,
-    assistant_text: str,
-    agent_id: str = "primary",
-) -> None:
-    """legacy /chat/stream 在 assistant 消息落盘后 best-effort 提取记忆。
-
-    记忆提取异步化：本函数只做廉价装配（读 autoMemory 开关、构建
-    MemoryAdapter / MemoryExtractor），然后把耗时的 LLM 提取投递到
-    后台队列（``get_memory_extraction_queue().submit``），由单 worker
-    串行消费，不阻塞流式请求收尾。
-
-    - 开关：读 app_settings.autoMemory, 缺省 True（与前端 defaultSettings
-      及 hex 路径"有 memory 即写"的现行行为一致）。
-    - 实例：get_memory_manager() 全局单例 + MemoryAdapter 包装（与
-      main.py hex 装配方式一致）；提取 LLM 复用 HttpxLLMAdapter,
-      调用失败时 MemoryExtractor 内部降级为关键词提取。
-    - 函数保持 async 签名（调用点 await 不变），但 submit 非阻塞,
-      装配完立即返回。
-    - 任何异常只 warning 绝不外抛——记忆写入不得影响已完成的流式响应。
-    - ``agent_id``：M3-Task 4 新增；记忆写入归会话专家的私有层。
-    """
-    try:
-        from backend.data.settings_repo import SettingsRepository
-
-        settings = SettingsRepository().get_json("app_settings")
-        enabled = True
-        if isinstance(settings, dict):
-            enabled = bool(settings.get("autoMemory", True))
-        if not enabled:
-            return
-
-        from backend.adapters.out.memory.adapter import MemoryAdapter
-
-        # 记忆提取异步化：廉价装配（读设置/建 adapter）仍在本函数内完成，
-        # 仅把耗时的 LLM 提取投递到后台队列，不阻塞流式请求收尾。
-        from backend.application.services.chat_service import _pop_env_observations
-        from backend.memory.async_extractor import (
-            ExtractionRequest,
-            get_memory_extraction_queue,
-        )
-        from backend.memory.extractor import MemoryExtractor
-        from backend.orchestration.llm_factory import build_httpx_adapter_from_settings
-
-        get_memory_extraction_queue().submit(
-            ExtractionRequest(
-                memory_port=MemoryAdapter(get_memory_manager()),
-                extractor=MemoryExtractor(llm_client=build_httpx_adapter_from_settings()),
-                user_text=user_text,
-                assistant_text=assistant_text,
-                session_id=session_id,
-                enabled=True,
-                tool_observations=_pop_env_observations(session_id),
-                agent_id=agent_id,
-            )
-        )
-    except Exception as exc:
-        logger.warning(
-            f"[REQ {request_id}] legacy 记忆提取失败(忽略, 不影响聊天): {exc}"
-        )
-# ===== WS-C P0-2 END =====
