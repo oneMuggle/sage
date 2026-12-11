@@ -48,6 +48,9 @@ from backend.chat.compaction_events import (
     safe_record_compaction_event,
 )
 from backend.chat.compaction_guard import CompactionGuard
+from backend.chat.compaction_llm import (
+    build_compaction_llm_callable as _build_compaction_llm_callable,
+)
 from backend.chat.compaction_plan import resolve_keep_recent_tokens
 from backend.chat.compaction_support import post_compaction_validate
 from backend.chat.prepared_compaction import PreparedCompaction
@@ -55,20 +58,10 @@ from backend.chat.running_work import render_running_work
 from backend.chat.summary_input_trim import prefix_summary_candidates
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository
+from backend.utils.log_safe import safe_log_field as _safe_log_field
 from backend.utils.py_compat import to_thread
 
 logger = logging.getLogger(__name__)
-
-
-def _safe_log_field(value: object, max_length: int = 64) -> str:
-    """Sanitize a user-controlled field for safe logging.
-
-    - Strip newlines and control chars to prevent log injection
-    - Truncate to max_length to prevent log spam
-    """
-    s = str(value)
-    s = "".join(c for c in s if c.isprintable() or c == " ")
-    return s[:max_length]
 
 
 # ==================== 会话压缩 / 分叉 API (M4) ====================
@@ -118,69 +111,6 @@ def _get_compaction_guard(session_id: str) -> CompactionGuard:
     return guard
 
 
-def _build_compaction_llm_callable(
-    retry_callback: Optional[Callable[[Any], None]] = None,
-):
-    """从持久化的 app_settings 装配压缩摘要用的 LLM complete 回调。
-
-    解析顺序: modelSelections.chatModel → 对应 endpoint 的 baseUrl/apiKey。
-    chatModel 未选择 endpoint 时回退到第一个配置完整的 endpoint（桌面端
-    单 endpoint 场景的务实兜底）。
-
-    Returns:
-        ``LLMClient.complete`` 协程函数；无可用配置时返回 ``None``。
-    """
-    from backend.data.settings_repo import SettingsRepository
-
-    try:
-        settings = SettingsRepository().get_json("app_settings")
-    except (ValueError, TypeError):
-        settings = None
-    if not isinstance(settings, dict):
-        return None
-
-    selections = settings.get("modelSelections") or {}
-    chat_sel = selections.get("chatModel") or {}
-    endpoints = settings.get("endpoints") or []
-
-    def _is_complete(ep: Any) -> bool:
-        return isinstance(ep, dict) and bool(ep.get("baseUrl")) and bool(ep.get("apiKey"))
-
-    endpoint = next(
-        (ep for ep in endpoints if isinstance(ep, dict) and ep.get("id") == chat_sel.get("endpointId")),
-        None,
-    )
-    if (endpoint is None or not _is_complete(endpoint)) and endpoints:
-        fallback = next((ep for ep in endpoints if _is_complete(ep)), None)
-        if fallback is not None:
-            logger.info(
-                "[M4] compact: chatModel endpoint 不可用, 回退到 endpoint id=%s",
-                _safe_log_field(fallback.get("id")),
-            )
-            endpoint = fallback
-    if not _is_complete(endpoint):
-        return None
-
-    from backend.core.legacy.llm_client import LLMClient, LLMConfig
-
-    client = LLMClient(
-        LLMConfig(
-            provider="custom",
-            api_key=endpoint["apiKey"],
-            base_url=endpoint["baseUrl"],
-            model=chat_sel.get("modelId") or "gpt-3.5-turbo",
-            temperature=0.3,
-        )
-    )
-    if retry_callback is None:
-        return client.complete
-
-    async def _complete_with_retry(prompt: str) -> str:
-        return await client.complete(prompt, retry_callback=retry_callback)
-
-    return _complete_with_retry
-
-
 def _resolve_compaction_llm_callable(
     llm_config: Optional[Dict],
     retry_callback: Optional[Callable[[Any], None]] = None,
@@ -211,6 +141,7 @@ def _persist_compaction(
     new_messages: List[Any],
     removed_count: int,
     running_work_note: str = "",
+    flush_memory: bool = True,
 ) -> int:
     """把压缩结果落盘：标记被摘要替代的消息 + 插入续接消息 + 更新计数。
 
@@ -229,6 +160,8 @@ def _persist_compaction(
         removed_count: 被替代的消息数（= messages 前缀长度）
         running_work_note: P0 压缩时仍在运行的后台工作清单
             （``<running-work>`` 块）；空串表示没有或读取失败。
+        flush_memory: P2-D 压缩前事实落盘开关（临时聊天 memory_mode=off
+            由调用方传 False）；best-effort，失败不影响压缩结果。
 
     Returns:
         压缩后的上下文消息数（before - removed + 1，含续接行）
@@ -284,6 +217,23 @@ def _persist_compaction(
     prepared = _PREPARED_COMPACTIONS.get(session_id)
     if prepared is not None:
         prepared.note_compaction_completed()
+    # P2-D: 压缩前事实落盘 —— 摘要的结构化小节（决策 / 涉及文件与代码 /
+    # 关键事实 / 待办事项）写入 episodic 记忆。压缩替换历史后，记忆是
+    # 唯一能在下一轮重新注入（legacy 尾部 / hex 检索）的持久层。
+    # 用未拼接 running-work 附录的原始摘要正文；失败只记日志。
+    if flush_memory:
+        try:
+            from backend.chat.compaction_memory_flush import (
+                flush_compaction_summary,
+            )
+
+            flush_compaction_summary(session_id, str(summary["content"]))
+        except Exception as exc:  # noqa: BLE001 — 记忆落盘不影响压缩结果
+            logger.warning(
+                "[P2-D] session=%s 压缩记忆落盘失败(忽略): %s",
+                _safe_log_field(session_id),
+                exc,
+            )
     # WS-C P0-3: 压缩失效点 — 压缩事务提交后, 通知 hex 路径 ChatService
     # 实例失效该 session 的 system prompt 快照 (下一轮 run_turn 重建)。
     # _persist_compaction 是自动 / 手动压缩共用的唯一落盘出口, 挂这里
@@ -428,6 +378,7 @@ async def _maybe_auto_compact_session(
     query: Optional[str] = None,
     context_window: Optional[int] = None,
     tools_tokens: int = 0,
+    flush_memory: bool = True,
 ) -> Dict[str, int] | None:
     """聊天请求层的自动压缩钩子（M4）。
 
@@ -451,6 +402,7 @@ async def _maybe_auto_compact_session(
         context_window: 本轮有效上下文窗口（token）。None 表示未知——此时
             压缩阈值回退旧口径 18k。
         tools_tokens: 本轮工具 schema 的 token 开销，用于把阈值算准。
+        flush_memory: P2-D 压缩前事实落盘开关（临时聊天传 False）。
 
     Returns:
         压缩成功时返回 ``{"before": int, "after": int, "removed": int}``；
@@ -612,6 +564,7 @@ async def _maybe_auto_compact_session(
                 new_messages,
                 removed_count,
                 running_work_note=running_work_note,
+                flush_memory=flush_memory,
             )
         )
     except Exception as exc:

@@ -16,6 +16,7 @@ from unittest.mock import patch
 import pytest
 
 from backend.core.legacy.agent_state import AgentEvent, AgentState
+from backend.data.database import get_database
 from backend.data.session_event_repo import (
     EVENT_COMPACTION_PERFORMED,
     EVENT_MESSAGE_APPENDED,
@@ -273,3 +274,88 @@ async def test_rapid_refill_guard_skips_llm_and_falls_back_to_floor(client, monk
     assert calls["llm"] == 0
     rows = MessageRepository().get_by_session(session_id)
     assert any("[上下文已压缩（摘要模型不可用" in r.content for r in rows)
+
+
+# ===== P2-D: 压缩前记忆落盘（memory flush）=====
+
+DIGEST_WITH_FACTS = (
+    "## 目标\n压缩落盘测试\n"
+    "## 决策\n采用方案A\n"
+    "## 涉及文件与代码\nbackend/flush_target.py\n"
+    "## 关键事实\n阈值是 435\n"
+    "## 待办事项\n核对阈值 435"
+)
+
+
+def _episodic_flush_rows(session_id: str):
+    """本会话由压缩记忆落盘写入的 episodic 行（按 tags 标记过滤）。"""
+    conn = get_database().get_connection()
+    return conn.execute(
+        "SELECT content, tags, title FROM memories_episodic "
+        "WHERE session_id = ? AND tags LIKE ?",
+        (session_id, "%compaction_flush%"),
+    ).fetchall()
+
+
+@pytest.mark.asyncio()
+async def test_compaction_flushes_facts_to_memory(client, monkeypatch):
+    """压缩成功后，摘要的结构化小节写入 episodic 记忆（tags 标记来源）。"""
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "435")
+
+    create = await client.post(SESSIONS_PATH, json={"title": "压缩记忆落盘"})
+    session_id = create.json()["id"]
+    SettingsRepository().set("auto_topic_detection", "false")
+    _seed_over_threshold(session_id, n=14)
+
+    async def fake_summary_llm(prompt: str) -> str:
+        return DIGEST_WITH_FACTS
+
+    monkeypatch.setattr(
+        "backend.api.chat_session_lifecycle._build_compaction_llm_callable",
+        lambda retry_callback=None: fake_summary_llm,
+    )
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        MockAgent.return_value.run_loop = _mock_run_loop_done("好")
+        await _drive_stream(client, session_id, "继续聊")
+
+    rows = _episodic_flush_rows(session_id)
+    contents = [row["content"] for row in rows]
+    # 四个结构化小节全部落盘（决策 / 涉及文件 / 关键事实 / 待办）
+    assert any("采用方案A" in c for c in contents)
+    assert any("backend/flush_target.py" in c for c in contents)
+    assert any("阈值是 435" in c for c in contents)
+    assert any("核对阈值 435" in c for c in contents)
+    # 标题带小节名（记忆详情化的可读标题）
+    assert any((row["title"] or "").startswith("压缩摘要 · 决策") for row in rows)
+
+
+@pytest.mark.asyncio()
+async def test_compaction_memory_mode_off_skips_flush(client, monkeypatch):
+    """临时聊天（memory_mode=off）：照常压缩，但不把摘要写进记忆。"""
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "435")
+
+    create = await client.post(SESSIONS_PATH, json={"title": "临时聊天不落盘"})
+    session_id = create.json()["id"]
+    SettingsRepository().set("auto_topic_detection", "false")
+    _seed_over_threshold(session_id, n=14)
+
+    async def fake_summary_llm(prompt: str) -> str:
+        return DIGEST_WITH_FACTS
+
+    monkeypatch.setattr(
+        "backend.api.chat_session_lifecycle._build_compaction_llm_callable",
+        lambda retry_callback=None: fake_summary_llm,
+    )
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        MockAgent.return_value.run_loop = _mock_run_loop_done("好")
+        await _drive_stream(
+            client, session_id, "临时聊", extra={"memory_mode": "off"}
+        )
+
+    # 压缩确实发生（续接摘要落库）
+    rows = MessageRepository().get_by_session(session_id)
+    assert any(r.content.startswith("[上下文已压缩") for r in rows)
+    # 但没有记忆落盘
+    assert _episodic_flush_rows(session_id) == []
