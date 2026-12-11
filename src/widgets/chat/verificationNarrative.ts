@@ -14,13 +14,22 @@ export type VerificationStatus = 'PASS' | 'PARTIAL' | 'FAIL';
 
 export interface NormalizedVerification {
   status: VerificationStatus;
-  reason: 'passed' | 'assertions_failed' | 'not_checked' | 'no_assertions';
+  reason:
+    | 'passed'
+    | 'assertions_failed'
+    | 'not_checked'
+    | 'no_assertions'
+    // P1-6（2026-12-11）：确定性门禁原因 —— 任务终态可决定性判负。
+    | 'tasks_failed'
+    | 'no_deliverables';
   /** 未通过断言数（高置信 NEGATIVE_EVIDENCE）；旧记录缺省为 null。 */
   failedCount: number | null;
   /** 未检查断言数（UNKNOWN_NOT_CHECKED）；旧记录缺省为 null。 */
   notCheckedCount: number | null;
   assertionCount: number;
   evidence: string[];
+  /** P1-6：确定性门禁来源标记（"deterministic"；reviewer 记录缺省）。 */
+  gate?: string;
 }
 
 /**
@@ -38,7 +47,9 @@ export function normalizeVerification(v: PlanVerificationPayload): NormalizedVer
     v.reason === 'passed' ||
     v.reason === 'assertions_failed' ||
     v.reason === 'not_checked' ||
-    v.reason === 'no_assertions'
+    v.reason === 'no_assertions' ||
+    v.reason === 'tasks_failed' ||
+    v.reason === 'no_deliverables'
   ) {
     reason = v.reason;
   } else if (typeof v.failed_count === 'number' && v.failed_count > 0) {
@@ -56,7 +67,11 @@ export function normalizeVerification(v: PlanVerificationPayload): NormalizedVer
     reason = 'no_assertions';
   }
   const status: VerificationStatus =
-    reason === 'passed' ? 'PASS' : reason === 'assertions_failed' ? 'FAIL' : 'PARTIAL';
+    reason === 'passed'
+      ? 'PASS'
+      : reason === 'assertions_failed' || reason === 'tasks_failed' || reason === 'no_deliverables'
+        ? 'FAIL'
+        : 'PARTIAL';
   return {
     status,
     reason,
@@ -64,6 +79,7 @@ export function normalizeVerification(v: PlanVerificationPayload): NormalizedVer
     notCheckedCount: typeof v.not_checked_count === 'number' ? v.not_checked_count : null,
     assertionCount,
     evidence: v.evidence ?? [],
+    gate: v.gate,
   };
 }
 
@@ -80,5 +96,11 @@ export function verificationReasonText(normalized: NormalizedVerification): stri
       ? `${normalized.notCheckedCount} 项未检查，结论不完整`
       : '存在未检查项，结论不完整';
   }
+  if (normalized.reason === 'tasks_failed') {
+    return normalized.failedCount !== null && normalized.failedCount > 0
+      ? `${normalized.failedCount} 个任务失败/取消，计划未完成`
+      : '存在失败/取消的任务，计划未完成';
+  }
+  if (normalized.reason === 'no_deliverables') return '任务无有效产出';
   return '未能验证（未产出可解析断言）';
 }
