@@ -40,6 +40,13 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from backend.chat.announcement_render import (
+    clip as _clip,
+    escape_author_text as _escape_author_text,
+    first_line as _first_line,
+    strip_controls as _strip_controls,
+)
+
 logger = logging.getLogger(__name__)
 
 #: 清单条数上限（与既有 build_skills_block 口径一致）
@@ -62,8 +69,6 @@ NOTICE_TAG = "<skill-availability-update>"
 #: 公告表头里的占位符：按"是否发生条目削减"替换成不同措辞（削减时不能再说
 #: "未提及的技能与清单一致" —— 被省略的新技能会被误读为不存在）
 _OMISSION_CLAUSE_TOKEN = "{omission_clause}"
-#: 控制字符集合（C0 + DEL）——作者文本里的换行/制表会破坏块结构
-_CONTROL_CHARS = frozenset(chr(c) for c in range(32)) | {"\x7f"}
 
 
 @dataclass(frozen=True)
@@ -83,23 +88,6 @@ class SkillDeviation:
     description: str = ""  # added/changed：当前描述；removed：空
 
 
-def _strip_controls(text: str) -> str:
-    """去掉控制字符（换行 / 制表 / DEL 等），保留可打印字符与空格。
-
-    控制字符会破坏清单块与公告的块结构（作者文本可以据此伪造新行）。
-    保留全角空格 / 零宽字符等非控制字符，避免把作者排版改得面目全非。
-    """
-    return "".join(ch for ch in (text or "") if ch not in _CONTROL_CHARS)
-
-
-def _first_line(text: str) -> str:
-    """取首行并去掉控制字符（描述是作者自由文本，可能带多行）。"""
-    lines = (text or "").strip().splitlines()
-    if not lines:
-        return ""
-    return _strip_controls(lines[0]).strip()
-
-
 def _clean_name(text: str) -> str:
     """净化技能名：只取首行、去掉控制字符。
 
@@ -113,23 +101,6 @@ def _clean_name(text: str) -> str:
         return ""
     first = raw.splitlines()[0]
     return _strip_controls(first).strip()
-
-
-def _escape_author_text(text: str) -> str:
-    """把作者文本转义成"不可能闭合标签"的形态。
-
-    技能描述是作者可控的自由文本，直接拼进头部 system（最高信任区）就等于
-    给作者一条注入通道：描述首行写 ``</available-skills>`` 即可闭合真实标签
-    并追加任意"指令"。全角化 ``<`` ``>`` ``&`` 并把反引号换成单引号后，
-    作者文本无法再闭合标签或伪造代码块。
-    """
-    safe = _strip_controls(text or "")
-    return (
-        safe.replace("`", "'")
-        .replace("<", "＜")
-        .replace(">", "＞")
-        .replace("&", "＆")
-    )
 
 
 def live_entries(allowed: Optional[set] = None) -> Optional[List[SkillEntry]]:
@@ -240,18 +211,6 @@ def _quote(text: str) -> str:
     列表项，破坏"把作者文本当数据"的声明。
     """
     return f"`{_escape_author_text(text)}`"
-
-
-def _clip(text: str, limit: int) -> str:
-    """按字符上限裁剪作者文本（超出加省略号）。
-
-    不裁剪的话，一条超长技能名/描述就能吃掉整个公告预算，导致其余偏差
-    全部丢失（公告的价值恰恰在于"完整偏差"）。
-    """
-    raw = text or ""
-    if len(raw) <= limit:
-        return raw
-    return raw[: max(1, limit - 1)] + "…"
 
 
 def _render_notice(
