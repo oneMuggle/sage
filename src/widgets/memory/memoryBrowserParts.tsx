@@ -22,9 +22,7 @@ export function StatCard({
 }
 
 /** Task 4.3: 批量删除只支持 MemoryManager.delete_memory 有路由的三类。 */
-export function resolveSelectableType(
-  memory: Memory,
-): 'episodic' | 'semantic' | 'working' | null {
+export function resolveSelectableType(memory: Memory): 'episodic' | 'semantic' | 'working' | null {
   const t = memory.memory_type;
   if (t === 'episodic' || t === 'semantic' || t === 'working') return t;
   const s = memory.source ?? memory.layer;
