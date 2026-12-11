@@ -80,8 +80,8 @@ def _writing_registry(workspace_path: str, policy: Optional[ToolPolicy] = None):
     写操作（interact/cookies）与 ``http_download``，对「持续生成正文」的
     写作路径不合适；这里只注册最小的证据检索面。
     """
-    from backend.tools.network_config import load_network_policy
     from backend.tools.file_tool import ListDirTool, ReadFileTool
+    from backend.tools.network_config import load_network_policy
     from backend.tools.registry import ToolRegistry
     from backend.tools.web_tool import WebFetchTool, WebSearchTool
 
