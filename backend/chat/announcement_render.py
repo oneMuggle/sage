@@ -33,13 +33,19 @@ __all__ = [
 ]
 
 
-def strip_controls(text: str) -> str:
+def strip_controls(text: str, keep_newlines: bool = False) -> str:
     """去掉控制字符（换行 / 制表 / DEL 等），保留可打印字符与空格。
 
     控制字符会破坏清单块与公告的块结构（作者文本可以据此伪造新行）。
     保留全角空格 / 零宽字符等非控制字符，避免把作者排版改得面目全非。
+
+    ``keep_newlines=True`` 时保留 ``\n`` / ``\t`` —— 项目指令文件是用户的
+    可信内容，渲染公告时不应压平成一行。
     """
-    return "".join(ch for ch in (text or "") if ch not in _CONTROL_CHARS)
+    keep = ("\n", "\t") if keep_newlines else ()
+    return "".join(
+        ch for ch in (text or "") if ch in keep or ch not in _CONTROL_CHARS
+    )
 
 
 def first_line(text: str) -> str:
@@ -79,7 +85,9 @@ def clip(text: str, limit: int) -> str:
     return raw[: max(1, limit - 1)] + "…"
 
 
-def neutralize_literals(text: str, literals: Iterable[str]) -> str:
+def neutralize_literals(
+    text: str, literals: Iterable[str], keep_newlines: bool = False
+) -> str:
     """中性化会破坏公告块结构的标签字面量（只改首字符为全角）。
 
     指令文件内容是用户自己的可信文本，不做 ``escape_author_text`` 的全量
@@ -87,7 +95,7 @@ def neutralize_literals(text: str, literals: Iterable[str]) -> str:
     开/闭标签字面量，``context_sources`` 的区间解析会提前截断公告块。
     把这类字面量的 ``<`` 换成 ``＜`` 即可保持可读且不破坏结构。
     """
-    safe = strip_controls(text or "")
+    safe = strip_controls(text or "", keep_newlines=keep_newlines)
     for literal in literals:
         if literal:
             safe = safe.replace(literal, "＜" + literal[1:])
