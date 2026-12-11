@@ -362,6 +362,10 @@ class SubagentRunner:
 
         agent_cls = load_attr(_AGENT_MODULE, "SageAgent", globals())
         child_kwargs: Dict[str, Any] = {"agent_id": agent_id, "policy": policy}
+        # P1-6：只读 reviewer 不需要记忆栈/全量注册表 —— bare 构造后再换装
+        # 只读表（省一次全量注册 + MCP 冷启动）；老签名桩不支持 bare 时跳过。
+        if self._readonly and func_accepts_kwarg(agent_cls, "bare"):
+            child_kwargs["bare"] = True
         # M2.5: 窄签名测试桩不含 pause_state —— 探测后透传。
         if self._pause_state is not None and func_accepts_kwarg(
             agent_cls, "pause_state"
@@ -375,7 +379,7 @@ class SubagentRunner:
             from backend.tools.agent_tool import build_readonly_tool_registry
 
             readonly_policy = (
-                ToolPolicy(workspace_root=policy_root) if policy_root else None
+                ToolPolicy(workspace_root=str(policy_root)) if policy_root else None
             )
             readonly_registry = build_readonly_tool_registry(readonly_policy)
             child.tool_registry = readonly_registry

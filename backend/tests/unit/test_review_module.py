@@ -317,3 +317,34 @@ async def test_run_review_truncates_raw_output(monkeypatch):
         llm_config={"model": "x"},
     )
     assert captured["len"] == MAX_REVIEW_OUTPUT_CHARS
+
+
+@pytest.mark.asyncio()
+async def test_run_review_passes_policy_root_and_readonly_runner(monkeypatch):
+    """P1-6：policy_root 落 Task.parameters.workspace_dir；runner 只读构造。"""
+    import backend.orchestration.review as review_mod
+
+    task_registry = MagicMock()
+    runner_cls = MagicMock(return_value=MagicMock())
+
+    async def fake_run_lane(executor, lane, agent_id):
+        return {
+            "status": "succeeded",
+            "result": {"output": "[FACT] ok (confidence: 0.9)"},
+        }
+
+    monkeypatch.setattr(review_mod, "SubagentRunner", runner_cls)
+    monkeypatch.setattr(review_mod, "run_lane_with_retry", fake_run_lane)
+    await run_review(
+        run_id="r-ws",
+        aggregated="a",
+        task_registry=task_registry,
+        lane_registry=MagicMock(),
+        event_recorder=MagicMock(),
+        llm_config={"model": "x"},
+        policy_root="/tmp/orch-workspace",
+    )
+    created_task = task_registry.create_task.call_args[0][0]
+    assert created_task.parameters["workspace_dir"] == "/tmp/orch-workspace"
+    runner_cls.assert_called_once()
+    assert runner_cls.call_args.kwargs.get("readonly") is True

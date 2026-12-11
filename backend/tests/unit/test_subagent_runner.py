@@ -458,3 +458,31 @@ async def test_runner_readonly_swaps_in_readonly_registry(tmp_path):
     assert "list_dir" in names
     assert "write_file" not in names
     assert "shell" not in names
+
+
+@pytest.mark.asyncio()
+async def test_runner_readonly_cleans_owned_workspace_when_no_root():
+    """P1-6：readonly 且无工作区根 → 自有临时工作区运行后清理。"""
+    from pathlib import Path
+
+    from backend.orchestration.subagent_runner import SubagentRunner
+
+    created = []
+
+    class _RegistryAgent(_FakeSageAgent):
+        def __init__(self, agent_id=None, policy=None):
+            super().__init__()
+            self.tool_registry = None
+            self._owned_workspace_root = None
+            created.append(self)
+
+    task = _make_task(goal="复核")  # 无 scratch → policy_root None
+    with patch(
+        "backend.orchestration.subagent_runner.get_enabled_agent",
+        return_value=_DUMMY_PROFILE,
+    ), patch("backend.orchestration.subagent_runner.SageAgent", _RegistryAgent):
+        await SubagentRunner(readonly=True)(task, "reviewer")
+
+    owned = created[0]._owned_workspace_root
+    assert owned is not None
+    assert not Path(owned).exists()

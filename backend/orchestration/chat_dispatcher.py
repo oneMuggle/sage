@@ -846,7 +846,27 @@ class ChatDispatcher:
             run.plan_json = json.dumps(raw, ensure_ascii=False)
             self._orch_run_repo.upsert(run)
             try:
-                record_plan_revision(self.run_id, run.plan_json, reason=reason)
+                revision_raw = raw
+                if "approved_plan" in raw:
+                    # P1-6：修订快照不重复存冻结计划全量副本（run 主记录
+                    # 已保留完整快照）——修订只留 digest/frozen_at/revision。
+                    frozen = raw.get("approved_plan") or {}
+                    revision_raw = {
+                        key: value
+                        for key, value in raw.items()
+                        if key != "approved_plan"
+                    }
+                    if isinstance(frozen, dict):
+                        revision_raw["approved_plan"] = {
+                            "digest": frozen.get("digest"),
+                            "frozen_at": frozen.get("frozen_at"),
+                            "revision": frozen.get("revision"),
+                        }
+                record_plan_revision(
+                    self.run_id,
+                    json.dumps(revision_raw, ensure_ascii=False),
+                    reason=reason,
+                )
             except Exception as rev_exc:  # noqa: BLE001 — 修订落库不阻塞计划调整
                 logger.warning(
                     "plan 修订落库失败 run_id=%s err=%s", self.run_id, rev_exc
@@ -3110,6 +3130,23 @@ class ChatDispatcher:
 
         return parse_assertions(raw)
 
+    def _verification_gate_states(
+        self, batch_states: List[ChatTaskState]
+    ) -> List[ChatTaskState]:
+        """确定性 gate 的状态口径 —— 计划任务取 run 级终态。
+
+        ``dispatch(states)`` 只含本批派发的任务；多批派发时早批的失败不在
+        其中。gate 只看任务终态（与 reviewer 的聚合文本口径解耦）——有计划
+        时用 run 级 ``_states`` 中属于计划的任务；无计划（ad-hoc）回落本批。
+        """
+        if not self._plan_by_id:
+            return batch_states
+        plan_ids = set(self._plan_by_id)
+        plan_states = [
+            state for task_id, state in self._states.items() if task_id in plan_ids
+        ]
+        return plan_states or batch_states
+
     async def _run_plan_verification(
         self, states: List[ChatTaskState], aggregated: str
     ) -> str:
@@ -3126,17 +3163,22 @@ class ChatDispatcher:
             deterministic_plan_verdict,
         )
 
-        gate = deterministic_plan_verdict(states)
+        gate = deterministic_plan_verdict(self._verification_gate_states(states))
         if gate is not None:
-            self._stamp_review_verdict(states, "fail", 0)
-            self._emit_task_review(
-                f"task-review-{self.run_id}",
-                "fail",
-                0,
-                f"确定性门禁：{gate.get('reason')}",
-            )
-            self._record_plan_verification(gate)
-            return aggregated + build_deterministic_block(gate)
+            # gate 分支与 reviewer 分支同一不变量：验证失败绝不阻塞聚合。
+            try:
+                self._stamp_review_verdict(states, "fail", 0)
+                self._emit_task_review(
+                    f"task-review-{self.run_id}",
+                    "fail",
+                    0,
+                    f"确定性门禁：{gate.get('reason')}",
+                )
+                self._record_plan_verification(gate)
+                return aggregated + build_deterministic_block(gate)
+            except Exception as exc:  # noqa: BLE001 — 验证记录失败降级
+                logger.warning("确定性验证记录失败，跳过: %s", exc)
+                return aggregated
         try:
             # Round 4 (2026-09-19): 验收检查结果注入 reviewer 输入
             # （advisory → 经 NEGATIVE_EVIDENCE 规则联动 verdict）。
