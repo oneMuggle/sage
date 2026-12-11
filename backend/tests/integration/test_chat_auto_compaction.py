@@ -136,7 +136,8 @@ async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
         e for e in appended if e.payload.get("id") == continuation.id
     )
     op = continuation_event.surface_op
-    assert op is not None and op["op"] == "replace"
+    assert op is not None
+    assert op["op"] == "replace"
     assert op["shadowed_seqs"]
     seq_to_id = {e.seq: str(e.payload.get("id")) for e in appended}
     shadowed_ids = {seq_to_id[seq] for seq in op["shadowed_seqs"]}
