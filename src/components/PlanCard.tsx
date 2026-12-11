@@ -292,49 +292,66 @@ export function PlanCard({
         </div>
       )}
 
-      {items.map((item, idx) => (
-        <div
-          key={item.task_id}
-          className="flex gap-2 items-start mb-1"
-          data-testid={`plan-row-${item.task_id}`}
-        >
-          <span className="px-1 rounded bg-primary/10 text-primary">{item.agent_id}</span>
-          {/* M3.3: 复杂度 + 预估轮次徽章。 */}
-          {item.complexity && COMPLEXITY_BADGE[item.complexity] && (
-            <span
-              title={`复杂度：${COMPLEXITY_BADGE[item.complexity].label}`}
-              data-testid={`plan-complexity-${item.task_id}`}
-              className={`text-ui-2xs shrink-0 ${COMPLEXITY_BADGE[item.complexity].className}`}
-            >
-              {COMPLEXITY_BADGE[item.complexity].label}
-            </span>
-          )}
-          {item.estimated_iterations != null && (
-            <span
-              data-testid={`plan-estimate-${item.task_id}`}
-              title="预估 LLM 迭代轮次"
-              className="text-ui-2xs text-text-muted shrink-0 tabular-nums"
-            >
-              ≈{item.estimated_iterations} 轮
-            </span>
-          )}
-          <textarea
-            value={item.goal}
-            disabled={effectiveLocked}
-            onChange={(e) => updateGoal(idx, e.target.value)}
-            className="flex-1 text-xs p-1 border rounded"
-            data-testid={`plan-goal-${item.task_id}`}
-          />
-          <button
-            disabled={effectiveLocked || items.length <= 1}
-            onClick={() => removeItem(idx)}
-            data-testid={`plan-remove-${item.task_id}`}
-            className="px-1 border rounded"
+      {items.map((item, idx) => {
+        // P1-5（2026-12-11）：只对仍在计划中的对端任务展示重叠徽章 ——
+        // 用户删任务后注解可能残留，渲染时按当前 items 过滤。
+        const overlapPeers = (item.write_overlap_with ?? []).filter((id) =>
+          items.some((other) => other.task_id === id),
+        );
+        return (
+          <div
+            key={item.task_id}
+            className="flex gap-2 items-start mb-1"
+            data-testid={`plan-row-${item.task_id}`}
           >
-            ×
-          </button>
-        </div>
-      ))}
+            <span className="px-1 rounded bg-primary/10 text-primary">{item.agent_id}</span>
+            {/* M3.3: 复杂度 + 预估轮次徽章。 */}
+            {item.complexity && COMPLEXITY_BADGE[item.complexity] && (
+              <span
+                title={`复杂度：${COMPLEXITY_BADGE[item.complexity].label}`}
+                data-testid={`plan-complexity-${item.task_id}`}
+                className={`text-ui-2xs shrink-0 ${COMPLEXITY_BADGE[item.complexity].className}`}
+              >
+                {COMPLEXITY_BADGE[item.complexity].label}
+              </span>
+            )}
+            {item.estimated_iterations != null && (
+              <span
+                data-testid={`plan-estimate-${item.task_id}`}
+                title="预估 LLM 迭代轮次"
+                className="text-ui-2xs text-text-muted shrink-0 tabular-nums"
+              >
+                ≈{item.estimated_iterations} 轮
+              </span>
+            )}
+            {/* P1-5（2026-12-11）：波内写范围重叠 —— 仅提示，不改变调度。 */}
+            {overlapPeers.length > 0 && (
+              <span
+                data-testid={`plan-write-overlap-${item.task_id}`}
+                title={`与 ${overlapPeers.join('、')} 的写范围可能重叠（同波并行执行，注意文件冲突）`}
+                className="text-ui-2xs shrink-0 text-warning"
+              >
+                写范围重叠
+              </span>
+            )}
+            <textarea
+              value={item.goal}
+              disabled={effectiveLocked}
+              onChange={(e) => updateGoal(idx, e.target.value)}
+              className="flex-1 text-xs p-1 border rounded"
+              data-testid={`plan-goal-${item.task_id}`}
+            />
+            <button
+              disabled={effectiveLocked || items.length <= 1}
+              onClick={() => removeItem(idx)}
+              data-testid={`plan-remove-${item.task_id}`}
+              className="px-1 border rounded"
+            >
+              ×
+            </button>
+          </div>
+        );
+      })}
 
       {/* 编排计划卡片 UX (2026-10-26): 自然语言修订（问题 3）—— 锁定前
           可用一句话让 LLM 改计划；派发后后端 409 锁计划，按钮随之隐藏。 */}

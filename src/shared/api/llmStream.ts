@@ -46,6 +46,9 @@ export interface TaskPlanItem {
   depends_on?: string[];
   parent_task_id?: string | null;
   depth?: number;
+  // P1-5（2026-12-11）：写范围与同波重叠告警（与 types.ts 双处一致）。
+  writes?: string[];
+  write_overlap_with?: string[];
 }
 
 export interface TaskPlanEvent {
@@ -169,14 +172,18 @@ export interface AgentEvent {
   // 编排闭环 M13 (2026-12-04): 计划演进事件载荷（与 chatAndEventTypes.ts 同步）。
   revision?: number;
   plan_change?: {
-    action: 'add' | 'update' | 'cancel';
-    task_id: string;
+    action: 'add' | 'update' | 'cancel' | 'failure' | 'verify' | 'write_overlap';
+    // P1-5（2026-12-11）：write_overlap 事件为全计划级，不带单一 task_id。
+    task_id?: string;
     goal?: string;
     agent_id?: string;
     updated_fields?: string[];
     depends_on?: string[];
     parent_task_id?: string | null;
     reason?: string;
+    error?: string;
+    /** P1-5：写范围重叠事件载荷 `task_id -> 对端 task_id[]`。 */
+    overlaps?: Record<string, string[]>;
   };
   task_id?: string;
   status?: TaskStatusValue;
