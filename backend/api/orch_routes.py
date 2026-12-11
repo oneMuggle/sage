@@ -12,6 +12,7 @@ ResumeResponse)。
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -282,6 +283,10 @@ def rerun_failed(
                 entry["depth"] = max(0, int(item["depth"]))
             except (TypeError, ValueError):
                 entry["depth"] = 0
+        # P1-5（2026-12-11）：重跑保留写范围 —— 否则重跑计划彻底丧失
+        # 并行写冲突预警的输入（归一化在 override 分支统一做）。
+        if isinstance(item.get("writes"), list) and item["writes"]:
+            entry["writes"] = [str(scope) for scope in item["writes"]]
         if status == "done":
             entry["preset_output"] = (
                 str(task.get("output_preview") or "").strip()
@@ -668,6 +673,8 @@ class PlanItem(BaseModel):
     depth: Optional[int] = None
     # P1-5（2026-12-11）：写范围（仓库相对路径前缀，仅用于并行冲突预警）。
     writes: List[str] = Field(default_factory=list)
+    # P1-5：同波重叠对端 task_id（响应前由 annotate_plan_write_overlaps 注解）。
+    write_overlap_with: List[str] = Field(default_factory=list)
 
 
 class PlanItemsResponse(BaseModel):
@@ -769,17 +776,39 @@ async def plan_items(body: PlanItemsRequest) -> PlanItemsResponse:
     _id_by_placeholder = {
         task["_placeholder"]: f"t{index}" for index, task in enumerate(tasks, 1)
     }
-    items = [
-        PlanItem(
-            task_id=f"t{index}",
-            agent_id=task["parameters"].get("agent_hint", "primary"),
-            goal=task["description"],
-            depends_on=placeholder_deps_to_ids(task["blocked_by"]),
-            parent_task_id=_id_by_placeholder.get(
+    raw_items = [
+        {
+            "task_id": f"t{index}",
+            "agent_id": task["parameters"].get("agent_hint", "primary"),
+            "goal": task["description"],
+            "depends_on": placeholder_deps_to_ids(task["blocked_by"]),
+            "parent_task_id": _id_by_placeholder.get(
                 task.get("_parent_placeholder") or ""
             ),
-            writes=list(task["parameters"].get("writes") or []),
-        )
+            "writes": list(task["parameters"].get("writes") or []),
+        }
         for index, task in enumerate(tasks, 1)
+    ]
+    # P1-5（2026-12-11）：返回前补波内重叠注解 —— 修订通道整盘替换计划时
+    # 派发前徽章不丢失。告警增强，失败降级不影响结构化结果。
+    try:
+        from backend.orchestration.write_scope import annotate_plan_write_overlaps
+
+        annotate_plan_write_overlaps(raw_items)
+    except Exception as scope_err:  # noqa: BLE001 — 告警增强不阻塞端点
+        logging.getLogger(__name__).warning(
+            "plan-items 写范围重叠检测失败，跳过: %s", scope_err
+        )
+    items = [
+        PlanItem(
+            task_id=entry["task_id"],
+            agent_id=entry["agent_id"],
+            goal=entry["goal"],
+            depends_on=entry["depends_on"],
+            parent_task_id=entry["parent_task_id"],
+            writes=entry["writes"],
+            write_overlap_with=entry.get("write_overlap_with", []),
+        )
+        for entry in raw_items
     ]
     return PlanItemsResponse(items=items, reasoning=reasoning)

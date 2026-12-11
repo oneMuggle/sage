@@ -19,7 +19,7 @@ class _FakeHub:
         self.events.append(event)
 
 
-def _mk_dispatcher(tmp_path, monkeypatch):
+def _mk_dispatcher(tmp_path, monkeypatch, plan=None):
     db = tmp_path / "test.db"
     monkeypatch.setenv("SAGE_DB_PATH", str(db))
     monkeypatch.setattr(db_mod, "_db", None)
@@ -31,12 +31,10 @@ def _mk_dispatcher(tmp_path, monkeypatch):
         run_id="orch-test",
         event_hub=hub,
     )
+    tasks = plan or [{"task_id": "t1", "agent_id": "writer", "goal": "G1"}]
     d.init_orch_run(
         session_id="s-1",
-        plan_json=json.dumps(
-            {"tasks": [{"task_id": "t1", "agent_id": "writer", "goal": "G1"}]},
-            ensure_ascii=False,
-        ),
+        plan_json=json.dumps({"tasks": tasks}, ensure_ascii=False),
     )
     d._ensure_plan_loaded()
     return d, hub
@@ -214,8 +212,8 @@ async def test_annotate_write_overlaps_emits_plan_updated_once(tmp_path, monkeyp
             "writes": ["src/foo"],
         },
     }
-    waves = [["t1", "t2"], ["t3"]]
-    d._annotate_write_overlaps(waves)
+    # t3 依赖 t1 → 第二波（串行），不与 t1/t2 并发。
+    d._annotate_write_overlaps()
 
     assert d._plan_by_id["t1"]["write_overlap_with"] == ["t2"]
     assert d._plan_by_id["t2"]["write_overlap_with"] == ["t1"]
@@ -232,7 +230,7 @@ async def test_annotate_write_overlaps_emits_plan_updated_once(tmp_path, monkeyp
     assert by_id["t1"]["write_overlap_with"] == ["t2"]
 
     # 同批重算快照不变 → 不重复发布
-    d._annotate_write_overlaps(waves)
+    d._annotate_write_overlaps()
     assert d.entry_queue.empty()
 
 
@@ -243,6 +241,60 @@ async def test_annotate_write_overlaps_noop_without_overlap(tmp_path, monkeypatc
         "t1": {"task_id": "t1", "goal": "g1", "writes": ["src/a"]},
         "t2": {"task_id": "t2", "goal": "g2", "writes": ["src/b"]},
     }
-    d._annotate_write_overlaps([["t1", "t2"]])
+    d._annotate_write_overlaps()
     assert d.entry_queue.empty()
     assert "write_overlap_with" not in d._plan_by_id["t1"]
+
+
+@pytest.mark.asyncio()
+async def test_annotate_write_overlaps_clears_stale_annotation(tmp_path, monkeypatch):
+    """评审 MEDIUM-1：写范围改到不再重叠时，旧注解必须被清除并发布清空。"""
+    d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
+    d._plan_by_id = {
+        "t1": {"task_id": "t1", "goal": "g1", "writes": ["src/foo"]},
+        "t2": {"task_id": "t2", "goal": "g2", "writes": ["src/foo/bar.ts"]},
+    }
+    d._annotate_write_overlaps()
+    assert d._plan_by_id["t1"]["write_overlap_with"] == ["t2"]
+    d.entry_queue.get_nowait()  # 消费首次发布
+
+    d._plan_by_id["t2"]["writes"] = ["src/other"]
+    d._annotate_write_overlaps()
+    assert "write_overlap_with" not in d._plan_by_id["t1"]
+    assert "write_overlap_with" not in d._plan_by_id["t2"]
+    evt = d.entry_queue.get_nowait()
+    assert evt["plan_change"]["action"] == "write_overlap"
+    assert evt["plan_change"]["overlaps"] == {}
+
+
+@pytest.mark.asyncio()
+async def test_annotate_write_overlaps_seeded_snapshot_skips_first_publish(
+    tmp_path, monkeypatch
+):
+    """评审 MEDIUM-2：plan_json 已有注解时，首派发不应重复发布/多记修订。"""
+    d, _hub = _mk_dispatcher(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            {
+                "task_id": "t1",
+                "agent_id": "coder",
+                "goal": "g1",
+                "depends_on": [],
+                "writes": ["src/foo"],
+                "write_overlap_with": ["t2"],
+            },
+            {
+                "task_id": "t2",
+                "agent_id": "coder",
+                "goal": "g2",
+                "depends_on": [],
+                "writes": ["src/foo/bar.ts"],
+                "write_overlap_with": ["t1"],
+            },
+        ],
+    )
+    # _ensure_plan_loaded 用落库注解播种快照
+    assert d._write_overlap_snapshot == {"t1": ["t2"], "t2": ["t1"]}
+    d._annotate_write_overlaps()
+    assert d.entry_queue.empty()

@@ -43,10 +43,11 @@
   派发前即可见徽章。
 - `orch_routes.py`：`/plan-items`（结构化 + 修订 prompt）说明 `writes`
   可选字段；响应 `PlanItem` 增 `writes`。
-- `chat_dispatcher.py`：`dispatch()` 分波成功后，对**本批**任务重算波内
-  重叠（覆盖运行中动态调整的计划），注解写回 `_plan_by_id` 并
-  `_persist_plan("write_overlap")` + `_publish_plan_updated(action=
-  "write_overlap")`；与上次快照相同则不重复发布（fail-open）。
+- `chat_dispatcher.py`：`dispatch()` 分波成功后，按 `_plan_by_id` **全量
+  计划**重算波内重叠（与 legacy_routes 静态注解同源；覆盖运行中动态调整
+  的计划），注解写回计划项并 `_persist_plan("write_overlap")` +
+  `_publish_plan_updated(action="write_overlap")`；`_ensure_plan_loaded`
+  用已落库注解播种快照，快照未变化不重复发布（fail-open）。
 
 ### 前端
 
@@ -57,13 +58,13 @@
 
 ## 实施步骤
 
-- [ ] 步骤 1：`write_scope.py` 纯函数模块 + 单测
-- [ ] 步骤 2：planner prompt/sanitize + 单测
-- [ ] 步骤 3：legacy_routes / orch_routes 全链路透传 + 注解
-- [ ] 步骤 4：dispatcher 波内重算 + 事件发布
-- [ ] 步骤 5：前端类型 + PlanCard/TaskTreeSection 徽章 + 测试
-- [ ] 步骤 6：定向测试（pytest / vitest）+ ruff / tsc / py38 门禁
-- [ ] 步骤 7：评审代理 + 修复
+- [x] 步骤 1：`write_scope.py` 纯函数模块 + 单测
+- [x] 步骤 2：planner prompt/sanitize + 单测
+- [x] 步骤 3：legacy_routes / orch_routes 全链路透传 + 注解
+- [x] 步骤 4：dispatcher 波内重算 + 事件发布
+- [x] 步骤 5：前端类型 + PlanCard/TaskTreeSection 徽章 + 测试
+- [x] 步骤 6：定向测试（pytest / vitest）+ ruff / tsc / py38 门禁
+- [x] 步骤 7：评审代理 + 修复（APPROVE，0 C/H；3 MEDIUM + 3 LOW 已修）
 - [ ] 步骤 8：main PR → CI → 合并；release/win7 cherry-pick 同步
 
 ## 风险评估与依赖
