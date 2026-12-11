@@ -152,6 +152,7 @@
 | 208 | [科研流水线与智能体能力整合](./208-research-pipeline-agent-bridge.md) | `research_pipeline` 一等工具（status/init/confirm/skip/advance/artifacts/record_artifact，与 REST 工作区同库 + 事务化 mutate）+ 六处注册链 + 文献阶段「在对话中执行」一键建会话并携带 pendingMessage 跳转 + 科研技能文档桥接 |
 | 209 | [文献证据的确定性检索接地](./209-literature-grounding-pack.md) | 纯函数 grounding（CJK 二元组 + ASCII 词元打分 / claims 保障入选 + 摘要相关性补足 / 字符预算与确定性排序）+ 分节写作替换 400 字全量摘要注入 + 审稿模板注入护照证据摘录（互盲共享语料）+ `passport_corpus` fail-open 读取 + 评测第 8 类 `grounding_selection`（6 例，8 类 36 例 accuracy=1.00） |
 | 210 | [全文通道：护照全文索引与混合检索接地](./210-literature-fulltext-grounding.md) | PDF→文本（PyMuPDF）+ SQLite FTS5（CJK 二元组）+ 可选向量（OpenAI 兼容端点）RRF 混合检索；用户级 manifest 缓存（路径+mtime+size+模型）；`fulltext` 证据单元并入写作/审稿 grounding（claims → 全文 → 摘要，白名单 + 预算）；`aretrieve` 线程池 + 8s 超时全链路 fail-open |
+| 211 | [工具循环写作：可选 agentic 分节写作](./211-agentic-writing.md) | `SAGE_AGENTIC_WRITING` 开关（默认关）+ `SageAgent(bare=True)` 窄只读工具循环（read_file/list_dir/web_search/web_fetch，工作区边界 + 网络门禁）+ 迭代 6/超时 90s/工具预算护栏 + done/failed 事件收口 + 引用核验复用 + 失败自动回退单发 |
 ---
 
 ## 核心章节（基础架构）

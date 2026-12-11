@@ -257,6 +257,56 @@ def test_section_flow_and_assemble(env):
     assert len(listed.json()) == 1
 
 
+def test_generate_section_uses_agentic_writer_when_enabled(env, monkeypatch):
+    from backend.research_writing import agent_writer
+
+    async def _fake_agentic(_brief, plan, **_kwargs):
+        content = "智能体正文 [cite:p1]。"
+        return SectionDraft(
+            content=content,
+            word_count=count_words(content),
+            verification=verify_section_citations(
+                content, plan.source_keys, False, 0
+            ),
+        )
+
+    monkeypatch.setattr(agent_writer, "agentic_enabled", lambda: True)
+    monkeypatch.setattr(
+        agent_writer, "write_section_with_tools", _fake_agentic
+    )
+    client = env["client"]
+    session = _create_session(client, env)
+    _to_writing(client, session["id"])
+
+    resp = client.post(
+        f"{BASE}/sessions/{session['id']}/sections/methodology/generate"
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["content"] == "智能体正文 [cite:p1]。"
+
+
+def test_generate_section_falls_back_when_agentic_returns_none(env, monkeypatch):
+    from backend.research_writing import agent_writer
+
+    async def _fake_agentic(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(agent_writer, "agentic_enabled", lambda: True)
+    monkeypatch.setattr(
+        agent_writer, "write_section_with_tools", _fake_agentic
+    )
+    client = env["client"]
+    session = _create_session(client, env)
+    _to_writing(client, session["id"])
+
+    resp = client.post(
+        f"{BASE}/sessions/{session['id']}/sections/methodology/generate"
+    )
+    assert resp.status_code == 200, resp.text
+    # 回退到假 writer 的固定正文
+    assert resp.json()["content"] == "方法正文，引用 [cite:p1]。"
+
+
 def test_confirm_rejects_unknown_citation(env):
     client = env["client"]
     session = _create_session(client, env)
