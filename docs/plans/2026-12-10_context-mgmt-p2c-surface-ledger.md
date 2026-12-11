@@ -58,10 +58,10 @@ fork/rewind、投影 checkpoint cache；不改 schema。
 
 ## 4. 实施步骤
 
-- [ ] 步骤 1：`surface_ops`（fold / active ids / build op）+ 单元测试。
-- [ ] 步骤 2：fold 与现有投影的活跃 id 对拍测试（双压缩 + 交错追加）。
-- [ ] 步骤 3：`session_repo` 接线 + 集成测试（续接事件携带 replace op 且 shadowed 覆盖 deleted_ids）。
-- [ ] 步骤 4：定向回归 + ruff + 架构棘轮。
+- [x] 步骤 1：`surface_ops`（fold / active ids / build op）+ 单元测试。
+- [x] 步骤 2：fold 与现有投影的活跃 id 对拍测试（双压缩 + 交错追加）。
+- [x] 步骤 3：`session_repo` 接线 + 集成测试（续接事件携带 replace op 且 shadowed 覆盖 deleted_ids）。
+- [x] 步骤 4：定向回归 + ruff + 架构棘轮。
 - [ ] 步骤 5：技术文档 §8.12 + 计划勾选；PR main + win7；CI 绿后合并。
 
 ## 5. 测试计划
