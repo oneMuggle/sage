@@ -92,6 +92,29 @@ class _FakeLLM:
         return SimpleNamespace(content=self.content)
 
 
+async def test_section_writer_passes_fulltext_hits_into_prompt():
+    llm = _FakeLLM("正文 [cite:p1]。")
+    plan = SimpleNamespace(
+        id="intro",
+        title="引言",
+        summary="介绍研究背景",
+        source_keys=("p1",),
+        order=0,
+    )
+    writer = SectionWriter(llm)
+    await writer.generate(
+        _brief(),
+        plan,
+        papers=(),
+        fulltext_hits=[
+            SimpleNamespace(paper_key="p1", text="全文证据片段。", score=0.9)
+        ],
+    )
+    user = llm.calls[0][1]["content"]
+    assert "全文证据片段" in user
+    assert "（全文）" in user
+
+
 async def test_section_writer_generates_with_verification():
     llm = _FakeLLM("  模型幻觉普遍存在 [cite:p1]，且随温度上升 [cite:p2]。  ")
     plan = SimpleNamespace(
