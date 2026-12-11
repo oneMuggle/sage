@@ -211,6 +211,7 @@ def _persist_compaction(
     new_messages: List[Any],
     removed_count: int,
     running_work_note: str = "",
+    flush_memory: bool = True,
 ) -> int:
     """把压缩结果落盘：标记被摘要替代的消息 + 插入续接消息 + 更新计数。
 
@@ -229,6 +230,8 @@ def _persist_compaction(
         removed_count: 被替代的消息数（= messages 前缀长度）
         running_work_note: P0 压缩时仍在运行的后台工作清单
             （``<running-work>`` 块）；空串表示没有或读取失败。
+        flush_memory: P2-D 压缩前事实落盘开关（临时聊天 memory_mode=off
+            由调用方传 False）；best-effort，失败不影响压缩结果。
 
     Returns:
         压缩后的上下文消息数（before - removed + 1，含续接行）
@@ -284,6 +287,23 @@ def _persist_compaction(
     prepared = _PREPARED_COMPACTIONS.get(session_id)
     if prepared is not None:
         prepared.note_compaction_completed()
+    # P2-D: 压缩前事实落盘 —— 摘要的结构化小节（决策 / 涉及文件与代码 /
+    # 关键事实 / 待办事项）写入 episodic 记忆。压缩替换历史后，记忆是
+    # 唯一能在下一轮重新注入（legacy 尾部 / hex 检索）的持久层。
+    # 用未拼接 running-work 附录的原始摘要正文；失败只记日志。
+    if flush_memory:
+        try:
+            from backend.chat.compaction_memory_flush import (
+                flush_compaction_summary,
+            )
+
+            flush_compaction_summary(session_id, str(summary["content"]))
+        except Exception as exc:  # noqa: BLE001 — 记忆落盘不影响压缩结果
+            logger.warning(
+                "[P2-D] session=%s 压缩记忆落盘失败(忽略): %s",
+                _safe_log_field(session_id),
+                exc,
+            )
     # WS-C P0-3: 压缩失效点 — 压缩事务提交后, 通知 hex 路径 ChatService
     # 实例失效该 session 的 system prompt 快照 (下一轮 run_turn 重建)。
     # _persist_compaction 是自动 / 手动压缩共用的唯一落盘出口, 挂这里
@@ -428,6 +448,7 @@ async def _maybe_auto_compact_session(
     query: Optional[str] = None,
     context_window: Optional[int] = None,
     tools_tokens: int = 0,
+    flush_memory: bool = True,
 ) -> Dict[str, int] | None:
     """聊天请求层的自动压缩钩子（M4）。
 
@@ -451,6 +472,7 @@ async def _maybe_auto_compact_session(
         context_window: 本轮有效上下文窗口（token）。None 表示未知——此时
             压缩阈值回退旧口径 18k。
         tools_tokens: 本轮工具 schema 的 token 开销，用于把阈值算准。
+        flush_memory: P2-D 压缩前事实落盘开关（临时聊天传 False）。
 
     Returns:
         压缩成功时返回 ``{"before": int, "after": int, "removed": int}``；
@@ -612,6 +634,7 @@ async def _maybe_auto_compact_session(
                 new_messages,
                 removed_count,
                 running_work_note=running_work_note,
+                flush_memory=flush_memory,
             )
         )
     except Exception as exc:
