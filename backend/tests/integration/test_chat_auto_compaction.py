@@ -16,6 +16,11 @@ from unittest.mock import patch
 import pytest
 
 from backend.core.legacy.agent_state import AgentEvent, AgentState
+from backend.data.session_event_repo import (
+    EVENT_COMPACTION_PERFORMED,
+    EVENT_MESSAGE_APPENDED,
+    SessionEventRepository,
+)
 from backend.data.session_repo import Message as DbMessage, MessageRepository, SessionRepository
 from backend.data.settings_repo import SettingsRepository
 from backend.main import app
@@ -123,6 +128,23 @@ async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
     assert info["after"] == 7  # 压缩后条数 (含续接行)
     # 三数自洽 —— 续接摘要自身占一行，故 after 比 before 减去 removed 多一
     assert info["before"] - info["removed"] + 1 == info["after"]
+
+    # P2-C: 续接事件携带 surface replace 元数据，遮蔽集合 == deleted_ids
+    events = SessionEventRepository().get_by_session(session_id)
+    appended = [e for e in events if e.type == EVENT_MESSAGE_APPENDED]
+    continuation_event = next(
+        e for e in appended if e.payload.get("id") == continuation.id
+    )
+    op = continuation_event.surface_op
+    assert op is not None
+    assert op["op"] == "replace"
+    assert op["shadowed_seqs"]
+    seq_to_id = {e.seq: str(e.payload.get("id")) for e in appended}
+    shadowed_ids = {seq_to_id[seq] for seq in op["shadowed_seqs"]}
+    compaction_event = next(
+        e for e in events if e.type == EVENT_COMPACTION_PERFORMED
+    )
+    assert shadowed_ids == set(compaction_event.payload["deleted_ids"])
 
 
 @pytest.mark.asyncio()
