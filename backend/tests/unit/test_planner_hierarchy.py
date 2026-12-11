@@ -80,3 +80,26 @@ def test_resolve_plan_hierarchy_is_fail_open_without_parents():
     )
     result = resolve_plan_hierarchy(tasks, {tasks[0]["_placeholder"]: "task-0"})
     assert result["task-0"] == {"parent_task_id": None, "depth": 0}
+
+
+def test_sanitize_keeps_normalized_writes():
+    """P1-5：LLM 声明的写范围归一后落 parameters；非法项逐项丢弃。"""
+    tasks = sanitize_llm_plan_tasks(
+        [
+            {
+                "id": "t1",
+                "title": "a",
+                "description": "d",
+                "writes": ["./backend/orchestration/", "backend\\api\\legacy_routes.py"],
+            },
+            {"id": "t2", "title": "b", "description": "d", "writes": ["/abs", ".."]},
+            {"id": "t3", "title": "c", "description": "d"},
+        ]
+    )
+    assert tasks[0]["parameters"]["writes"] == [
+        "backend/orchestration",
+        "backend/api/legacy_routes.py",
+    ]
+    # 全部非法 → 不写该键（计划项形状与旧版一致）
+    assert "writes" not in tasks[1]["parameters"]
+    assert "writes" not in tasks[2]["parameters"]

@@ -1170,6 +1170,11 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     # 归一为 {task_id, agent_id, goal, depends_on} 列表 —— 下游
                     # plan_block / init / task_plan 事件同构。override 路径透传
                     # 自带 task_id；decompose 路径从 Task 对象重新编号 t1..tN。
+                    from backend.orchestration.write_scope import (
+                        annotate_plan_write_overlaps,
+                        normalize_write_scopes,
+                    )
+
                     plan_items: List[Dict[str, Any]]
                     if data.plan_override:
                         plan_items = [
@@ -1184,6 +1189,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 # M3.3: 预估字段透传（缺省 None，前端可选展示）。
                                 "estimated_iterations": it.get("estimated_iterations"),
                                 "complexity": it.get("complexity"),
+                                # P1-5（2026-12-11）：写范围（告警用，不做硬锁）。
+                                "writes": normalize_write_scopes(it.get("writes")),
                             }
                             for it in data.plan_override
                         ]
@@ -1212,6 +1219,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                     "estimated_iterations"
                                 ),
                                 "complexity": t.parameters.get("complexity"),
+                                # P1-5（2026-12-11）：写范围（planner 可选声明）。
+                                "writes": list(t.parameters.get("writes") or []),
                             }
                             for i, t in enumerate(plan_tasks, 1)
                         ]
@@ -1235,6 +1244,15 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             }
                             for item in plan_items
                         ]
+
+                    # P1-5（2026-12-11）：波内写范围重叠注解 —— 计划卡在派发
+                    # 前即可见徽章。仅告警（不改调度/不加依赖），失败降级跳过。
+                    try:
+                        annotate_plan_write_overlaps(plan_items)
+                    except Exception as scope_err:  # noqa: BLE001 — 告警增强
+                        logger.warning(
+                            "写范围重叠检测失败，跳过: %s", scope_err
+                        )
 
                     # Phase 3 (2026-10-28): 步骤级确认 —— 开启时对计划条目跑
                     # confirm_marker 规则引擎（零 LLM/零网络），命中破坏性/不可逆

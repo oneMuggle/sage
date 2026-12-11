@@ -471,3 +471,55 @@ def _init_tmp_db_r62(tmp_path, monkeypatch):
     monkeypatch.setenv("SAGE_DB_PATH", str(tmp_path / "rt27.db"))
     monkeypatch.setattr(db_mod, "_db", None)
     db_mod.get_database().init_db()
+
+
+@pytest.mark.asyncio()
+async def test_rerun_failed_preserves_writes(tmp_path, monkeypatch):
+    """P1-5：重跑重建条目保留写范围（并行冲突预警输入不丢失）。"""
+    import json
+    import time
+
+    from httpx import ASGITransport
+
+    from backend.data.orch_run_repo import OrchRun, OrchRunRepository
+    from backend.data.orch_task_repo import OrchTaskRepository
+    from backend.main import app
+
+    _init_tmp_db(tmp_path, monkeypatch)
+    run_id = "orch-rerun-writes"
+    plan_tasks = [
+        {"task_id": "t1", "goal": "g1", "agent_id": "coder", "writes": ["src/foo"]},
+        {"task_id": "t2", "goal": "g2", "agent_id": "coder", "writes": ["src/bar/"]},
+    ]
+    OrchRunRepository().upsert(
+        OrchRun(
+            run_id=run_id,
+            session_id="sess-rerun",
+            status="failed",
+            created_at=int(time.time() * 1000),
+            plan_json=json.dumps(
+                {"tasks": plan_tasks, "reasoning": ""}, ensure_ascii=False
+            ),
+            original_request="补测试",
+        )
+    )
+    repo = OrchTaskRepository()
+    for tid, goal in (("t1", "g1"), ("t2", "g2")):
+        repo.upsert_state(
+            run_id=run_id,
+            task_id=tid,
+            agent_id="coder",
+            goal=goal,
+            status="failed",
+            output_preview=None,
+        )
+
+    async with __import__("httpx").AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.post(f"/api/v1/orch/runs/{run_id}/rerun-failed")
+
+    assert resp.status_code == 200
+    override = {entry["task_id"]: entry for entry in resp.json()["plan_override"]}
+    assert override["t1"]["writes"] == ["src/foo"]
+    assert override["t2"]["writes"] == ["src/bar/"]

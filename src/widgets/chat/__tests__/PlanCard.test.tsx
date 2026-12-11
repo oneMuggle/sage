@@ -417,3 +417,45 @@ describe('PlanCard M3.3 预估徽章', () => {
     expect(screen.getByTestId('plan-card')).toHaveTextContent('预估 ≈8 轮');
   });
 });
+
+// ===== P1-5（2026-12-11）：写范围重叠徽章 =====
+describe('PlanCard write scope overlap (P1-5)', () => {
+  it('renders overlap badge and filters peers outside the plan', () => {
+    const plan: TaskPlanItem[] = [
+      {
+        task_id: 't1',
+        agent_id: 'coder',
+        goal: 'g1',
+        writes: ['src/foo'],
+        write_overlap_with: ['t2', 't9'],
+      },
+      {
+        task_id: 't2',
+        agent_id: 'coder',
+        goal: 'g2',
+        writes: ['src/foo/bar.ts'],
+        write_overlap_with: ['t1'],
+      },
+    ];
+    render(<PlanCard runId="r1" plan={plan} locked={false} onCancel={() => {}} />);
+    const badge = screen.getByTestId('plan-write-overlap-t1');
+    expect(badge).toHaveTextContent('写范围重叠');
+    // 只展示仍在计划内的对端（t9 已被删除 → 不出现）
+    expect(badge).toHaveAttribute('title', expect.stringContaining('t2'));
+    expect(badge.getAttribute('title')).not.toContain('t9');
+    expect(screen.getByTestId('plan-write-overlap-t2')).toBeInTheDocument();
+  });
+
+  it('hides badge when all peers were removed from the plan', () => {
+    const plan: TaskPlanItem[] = [
+      {
+        task_id: 't1',
+        agent_id: 'coder',
+        goal: 'g1',
+        write_overlap_with: ['t9'],
+      },
+    ];
+    render(<PlanCard runId="r1" plan={plan} locked={false} onCancel={() => {}} />);
+    expect(screen.queryByTestId('plan-write-overlap-t1')).toBeNull();
+  });
+});

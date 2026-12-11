@@ -252,6 +252,11 @@ export function TaskTreeSection({
           (st?.duration_ms ?? 0) > 0 ? formatDuration(st!.duration_ms!) : null,
           typeof st?.used_cost_usd === 'number' ? formatCostUsd(st.used_cost_usd) : null,
         ].filter((part): part is string => part !== null);
+        // P1-5（2026-12-11）：波内写范围重叠 —— 只展示仍在计划内的对端
+        // 任务（plan_updated 整盘替换 plan，注解随计划项到达/清除）。
+        const overlapPeers = (item.write_overlap_with ?? []).filter((id) =>
+          treeIndex.nodes.has(id),
+        );
         return (
           <div
             key={item.task_id}
@@ -418,6 +423,16 @@ export function TaskTreeSection({
                   className="text-warning text-ui-2xs shrink-0"
                 >
                   已调整
+                </span>
+              )}
+              {/* P1-5（2026-12-11）：波内写范围重叠告警（仅提示，不阻断）。 */}
+              {overlapPeers.length > 0 && (
+                <span
+                  data-testid={`task-tree-write-overlap-${item.task_id}`}
+                  title={`与 ${overlapPeers.join('、')} 的写范围可能重叠（同波并行执行，注意文件冲突）`}
+                  className="text-warning text-ui-2xs shrink-0"
+                >
+                  写范围重叠
                 </span>
               )}
             </div>

@@ -625,6 +625,10 @@ export interface TaskPlanItem {
   estimated_iterations?: number | null;
   // M3.3: 复杂度档位（low | medium | high，可缺省）。
   complexity?: 'low' | 'medium' | 'high' | null;
+  // P1-5（2026-12-11）：可选写范围（仓库相对路径/目录前缀，告警用）。
+  writes?: string[];
+  // P1-5：同波并行任务的写范围重叠对端 task_id（后端注解，仅告警）。
+  write_overlap_with?: string[];
 }
 
 export interface TaskPlanEvent {
@@ -971,8 +975,9 @@ export interface AgentEvent {
   // 编排闭环 M13 (2026-12-04): 计划演进事件载荷（与 llmStream.ts 同步）。
   revision?: number;
   plan_change?: {
-    action: 'add' | 'update' | 'cancel' | 'failure' | 'verify';
-    task_id: string;
+    action: 'add' | 'update' | 'cancel' | 'failure' | 'verify' | 'write_overlap';
+    // P1-5（2026-12-11）：write_overlap 事件不带单一 task_id（全计划级）。
+    task_id?: string;
     goal?: string;
     agent_id?: string;
     updated_fields?: string[];
@@ -980,6 +985,8 @@ export interface AgentEvent {
     parent_task_id?: string | null;
     reason?: string;
     error?: string;
+    /** P1-5：写范围重叠事件载荷 `task_id -> 对端 task_id[]`。 */
+    overlaps?: Record<string, string[]>;
   };
   /** C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL + evidence）。 */
   verification?: PlanVerificationPayload;
