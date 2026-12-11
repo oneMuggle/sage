@@ -80,7 +80,7 @@ def _readonly_registry(workspace_path: str, policy: Optional[ToolPolicy] = None)
     return build_readonly_tool_registry(base)
 
 
-async def write_section_with_tools(
+async def write_section_with_tools(  # noqa: PLR0911 — 失败路径各自早退，语义清晰
     brief,
     plan,
     template_section=None,
