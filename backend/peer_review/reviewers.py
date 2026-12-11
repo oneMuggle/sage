@@ -28,7 +28,7 @@ import asyncio
 import dataclasses
 import logging
 import re
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 from backend.research_pipeline.integrity_modes import extract_cite_keys
 
@@ -196,12 +196,15 @@ async def run_reviewer(
     paper_keys: Optional[Sequence[str]] = None,
     timeout: Optional[float] = None,
     evidence_digest: str = "",
+    raw_call: Optional[Callable[[str], Awaitable[Optional[str]]]] = None,
 ) -> ReviewerReport:
     """运行单个审稿 agent。
 
     只接收稿件内容（互盲：不接触其他审稿人的输出）与共享的证据摘录
-    （来自文献护照，所有审稿人相同）。LLM 调用失败或超时时降级为
-    「无法评审」的空报告，不中断整个面板。产出后立即做确定性证据绑定。
+    （来自文献护照，所有审稿人相同）。``raw_call`` 非空时优先走工具循环
+    （如 agentic reviewer），返回 ``None`` 则回落单发 ``llm_call``。
+    单发调用失败或超时时降级为「无法评审」的空报告，不中断整个面板。
+    产出后立即做确定性证据绑定。
     """
     template = REVIEWER_PROMPTS.get(role)
     if template is None:
@@ -211,20 +214,30 @@ async def run_reviewer(
         paper_content=paper_content,
         evidence_digest=evidence_digest or "（未提供）",
     )
-    try:
-        call = llm_call(prompt)
-        if timeout is not None:
-            raw = await asyncio.wait_for(call, timeout=timeout)
-        else:
-            raw = await call
-    except Exception as exc:  # noqa: BLE001
-        # py3.10 的 wait_for 抛 asyncio.TimeoutError（concurrent.futures 系），
-        # 与内置 TimeoutError 在 3.11 才合并——isinstance 判定兼容两代运行时。
-        if isinstance(exc, asyncio.TimeoutError):
-            logger.warning("审稿 agent %s 超时（%ss）", role.value, timeout)
-            return ReviewerReport(role=role, summary=f"审稿 agent 超时（>{timeout}s）")
-        logger.warning("审稿 agent %s 调用失败: %s", role.value, exc)
-        return ReviewerReport(role=role, summary=f"审稿 agent 调用失败: {exc}")
+    raw: Optional[str] = None
+    if raw_call is not None:
+        try:
+            raw = await raw_call(prompt)
+        except Exception as exc:  # noqa: BLE001 — 工具循环失败回落单发
+            logger.warning("审稿 agent %s 工具循环失败，回落单发: %s", role.value, exc)
+            raw = None
+    if raw is None:
+        try:
+            call = llm_call(prompt)
+            if timeout is not None:
+                raw = await asyncio.wait_for(call, timeout=timeout)
+            else:
+                raw = await call
+        except Exception as exc:  # noqa: BLE001
+            # py3.10 的 wait_for 抛 asyncio.TimeoutError（concurrent.futures 系），
+            # 与内置 TimeoutError 在 3.11 才合并——isinstance 判定兼容两代运行时。
+            if isinstance(exc, asyncio.TimeoutError):
+                logger.warning("审稿 agent %s 超时（%ss）", role.value, timeout)
+                return ReviewerReport(
+                    role=role, summary=f"审稿 agent 超时（>{timeout}s）"
+                )
+            logger.warning("审稿 agent %s 调用失败: %s", role.value, exc)
+            return ReviewerReport(role=role, summary=f"审稿 agent 调用失败: {exc}")
 
     findings = bind_findings(parse_findings(raw, role), paper_content, paper_keys)
     strength = parse_rebuttal_strength(raw) if role == ReviewerRole.DEVILS_ADVOCATE else 0
@@ -247,12 +260,16 @@ async def run_panel(
     paper_keys: Optional[Sequence[str]] = None,
     per_reviewer_timeout: Optional[float] = None,
     evidence_digest: str = "",
+    raw_call_factory: Optional[
+        Callable[[ReviewerRole], Callable[[str], Awaitable[Optional[str]]]]
+    ] = None,
 ) -> List[ReviewerReport]:
     """运行完整审稿面板（3 个专业 agent，**并发互盲**）。
 
     各 reviewer 只收到稿件内容，运行期间互不可见；结果为与 ``roles``
     顺序一致的列表。``editorial_synthesizer`` 不在此列，由
-    ``synthesizer.py`` 单独负责。
+    ``synthesizer.py`` 单独负责。``raw_call_factory`` 可按角色提供工具
+    循环调用（agentic reviewer），返回 None 即回落单发。
     """
     selected = roles or [
         ReviewerRole.METHODOLOGY,
@@ -268,6 +285,9 @@ async def run_panel(
                 paper_keys=paper_keys,
                 timeout=per_reviewer_timeout,
                 evidence_digest=evidence_digest,
+                raw_call=(
+                    raw_call_factory(role) if raw_call_factory is not None else None
+                ),
             )
             for role in selected
         )

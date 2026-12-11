@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import functools
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -26,7 +27,9 @@ from backend.research_pipeline.artifacts import (
     passport_root,
 )
 from backend.services import fulltext_retriever
+from backend.services.readonly_loop import workspace_from_sage_path
 
+from . import agent_reviewer
 from .models import LLMCallable, PeerReviewReport, ReviewerRole
 from .reviewers import run_panel
 from .synthesizer import synthesize
@@ -131,6 +134,7 @@ def create_peer_review_router(
 
         paper_keys: Optional[List[str]] = None
         evidence_digest = ""
+        raw_call_factory = None
         if body.ground_with_passport:
             store = _artifact_store()
             paper_keys = await passport_paper_keys(store, body.project_id)
@@ -143,6 +147,17 @@ def create_peer_review_router(
                     fulltext_hits = await fulltext_retriever.aretrieve(
                         root, papers, query
                     )
+                    if agent_reviewer.agentic_enabled():
+                        workspace = workspace_from_sage_path(root)
+                        if workspace:
+
+                            def raw_call_factory(role, _workspace=workspace):
+                                return functools.partial(
+                                    agent_reviewer.review_with_tools,
+                                    role,
+                                    workspace_path=_workspace,
+                                )
+
                 evidence_digest = build_review_digest(
                     query=query,
                     papers=papers,
@@ -156,6 +171,7 @@ def create_peer_review_router(
             roles,
             paper_keys=paper_keys,
             evidence_digest=evidence_digest,
+            raw_call_factory=raw_call_factory,
         )
         report = await synthesize(
             project_id=body.project_id,
