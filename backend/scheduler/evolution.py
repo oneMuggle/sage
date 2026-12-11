@@ -1122,7 +1122,9 @@ class MemoryPruningTask(BaseEvolutionTask):
         # 7. 质量分清理（软失效）：质量分低 **且** 长期未访问。
         #    与上面四条硬删除规则不重叠 —— 它们按固定门槛扫，这里按
         #    "写得差 + 从未有用过 + 已经放了很久" 综合判定。
-        quality_pruned = await self._prune_low_quality_memories(leaders)
+        quality_pruned = await self._prune_low_quality_memories(
+            leaders, protected_ids
+        )
         if quality_pruned:
             logger.info(f"低质量记忆软失效: {quality_pruned} 条")
 
@@ -1181,7 +1183,9 @@ class MemoryPruningTask(BaseEvolutionTask):
         return total_deleted
 
     async def _prune_low_quality_memories(
-        self, leaders: Optional[Dict[str, str]] = None
+        self,
+        leaders: Optional[Dict[str, str]] = None,
+        protected_ids: Optional[set] = None,
     ) -> int:
         """按质量分软失效长期未访问的低质量记忆（不物理删除）。
 
@@ -1221,6 +1225,9 @@ class MemoryPruningTask(BaseEvolutionTask):
         for row in rows:
             memory_id = row.get("id")
             if memory_id in group_leaders or memory_id in sole_valid:
+                continue
+            # 专家保留策略未到期的记忆不受质量清理影响（G3 语义一致）。
+            if protected_ids and memory_id in protected_ids:
                 continue
             if "environment" in (row.get("tags") or ""):
                 continue
