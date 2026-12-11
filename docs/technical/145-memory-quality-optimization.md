@@ -958,6 +958,26 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 
 ---
 
-**文档版本**：v1.3
-**最后更新**：2026-11-24
+## 八、P0 记忆治理批次（2026-12-10/11）
+
+针对内网 Win7 部署版「记忆 860 条只增不减、工作记忆/会话摘要/低质量候选恒空」的根因修复（计划：`docs/plans/2026-12-10_memory-governance-p0.md`）。**无 schema 迁移**，全部基于既有表。
+
+| 问题 | 修复 |
+|---|---|
+| 主聊天流不写工作记忆 → 摘要永不触发 | `/chat/stream` 收尾把 user/assistant 写入 `WorkingMemory`，>3000 token 走 `ConsolidationPipeline` 生成摘要；`MemoryManager.consolidate` 补传 `summary_store`。实现位于 `backend/api/chat_memory_wiring.py` |
+| 聊天压缩摘要不落记忆子系统 | `_persist_compaction` 同步写 `session_summaries`（READY，`source_turn_id`=续接消息 id） |
+| 摘要页无入口 | 新增 `GET /memory/summaries/recent` + 记忆页会话选择器（`SummarySessionPicker`）与摘要总数统计 |
+| 低质量阈值 0.4 不可达 | 校准 `LOW_QUALITY_THRESHOLD=0.55`；候选端点返回 `total`；前端统计改用候选总数 |
+| 注入即访问使低价值记忆免疫 | 修剪规则 3/4 改用 `accessed_at` 陈旧度（`access_count=0 OR accessed_at < cutoff`）；新增 180 天年龄软归档（importance≤3）与 semantic 容量上限（默认 500） |
+| 抽取无准入门槛 | 同批去重（字符二元组 Jaccard≥0.95）、单轮上限 8 条、会话 24h 配额 40 条、提示词只记长期稳定事实 |
+| 治理不可见 | `GET /memory/governance` + 设置页「记忆治理」面板（各层计数/最近运行/一键修剪与反思） |
+
+**架构拆分**（保持 800 行红线）：`chat_memory_wiring.py`（工作记忆/摘要/提取接线）、`MemoryBrowser` 的 `useSummarySessions`/`SummarySessionPicker`/`memoryBrowserParts`、`test_evolution_pruning_staleness.py`。
+
+**回归测试**：`test_legacy_working_memory_wiring`、`test_compaction_summary_persist`、`test_memory_summaries_recent`、`test_memory_quality_candidates_total`、`test_memory_governance_routes`、`test_evolution_pruning_staleness`、`test_memory_extract_admission`，以及 MemoryBrowser / MemoryTab / IPC 契约前端测试。
+
+---
+
+**文档版本**：v1.4
+**最后更新**：2026-12-11
 **维护者**：Sage 团队

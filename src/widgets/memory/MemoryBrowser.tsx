@@ -17,12 +17,14 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { memoryApi, Memory } from '../../shared/api';
-import type { RecentSummarySession } from '../../shared/api/memoryApi';
 import { agentsApi } from '../../shared/api/agentsApi';
 import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes';
 
 import { MemoryItemCard } from './MemoryItemCard';
 import type { MemoryUpdatePayload } from './MemoryItemCard';
+import { StatCard, resolveSelectableType, truncate } from './memoryBrowserParts';
+import { SummarySessionPicker } from './SummarySessionPicker';
+import { useSummarySessions } from './useSummarySessions';
 
 // Constants
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -94,8 +96,6 @@ export function MemoryBrowser({
   ]);
   const [viewMode, setViewMode] = useState<ViewMode>('all');
   const [summarySessionId, setSummarySessionId] = useState<string>('');
-  // 2026-12-10 P0: 有摘要的会话列表（选择器数据源）。
-  const [summarySessions, setSummarySessions] = useState<RecentSummarySession[]>([]);
   // P0-1: 记忆检索。此前 ``memoryApi.searchMemories`` 已实现但全仓零调用。
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -292,32 +292,13 @@ export function MemoryBrowser({
     [summarySessionId],
   );
 
-  // 2026-12-10 P0: 进入摘要视图时拉取有摘要的会话，自动选中第一个。
-  useEffect(() => {
-    if (viewMode !== 'summaries') return;
-    let cancelled = false;
-    memoryApi
-      .getRecentSummarySessions(50)
-      .then((res) => {
-        if (cancelled) return;
-        setSummarySessions(res.items);
-        if (res.items.length > 0) {
-          setSummarySessionId((prev) => prev || res.items[0].sessionId);
-        }
-      })
-      .catch(() => {
-        /* 选择器失败不阻断手输 session_id */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [viewMode]);
-
-  // 选中会话后自动加载该会话摘要（选择器与手输共用）。
-  useEffect(() => {
-    if (viewMode !== 'summaries' || !summarySessionId) return;
-    void loadSummaries();
-  }, [viewMode, summarySessionId, loadSummaries]);
+  // 2026-12-10 P0: 摘要视图的会话列表与自动加载（逻辑在 useSummarySessions）。
+  const summarySessions = useSummarySessions(
+    viewMode === 'summaries',
+    summarySessionId,
+    setSummarySessionId,
+    loadSummaries,
+  );
 
   // Task 4.3: 低质量候选 —— 走 /memory/quality-candidates (最差优先)。
   // 映射为 Memory 形状,复用 MemoryItemCard 渲染;选择模式可直接批量删除。
@@ -585,21 +566,11 @@ export function MemoryBrowser({
         </button>
         {viewMode === 'summaries' && (
           <div className="flex items-center gap-2 ml-2">
-            <select
-              data-testid="summary-session-select"
+            <SummarySessionPicker
+              sessions={summarySessions}
               value={summarySessionId}
-              onChange={(e) => {
-                setSummarySessionId(e.target.value);
-              }}
-              className="px-2 py-1 border border-border rounded-radius-sm text-xs bg-surface text-text max-w-64"
-            >
-              <option value="">选择会话…</option>
-              {summarySessions.map((s) => (
-                <option key={s.sessionId} value={s.sessionId}>
-                  {(s.title || s.sessionId).slice(0, 24)} · {s.summaryCount} 条摘要
-                </option>
-              ))}
-            </select>
+              onChange={setSummarySessionId}
+            />
             <input
               type="text"
               value={summarySessionId}
@@ -794,41 +765,6 @@ export function MemoryBrowser({
   );
 }
 
-function StatCard({
-  value,
-  label,
-  variant = 'neutral',
-}: {
-  value: number;
-  label: string;
-  /** Task 4.4 起:error 变体用于低质量等告警类指标。 */
-  variant?: 'neutral' | 'error';
-}) {
-  const bg = variant === 'error' ? 'bg-error/10 border-error/30' : 'bg-surface border-border';
-  const fg = variant === 'error' ? 'text-error' : 'text-text';
-  return (
-    <div className={`flex-1 p-3.5 border border-border rounded-radius-sm ${bg}`}>
-      <div className={`text-xl font-bold font-mono ${fg}`}>{value}</div>
-      <div className="text-xs text-muted mt-1">{label}</div>
-    </div>
-  );
-}
-
-/** Task 4.3: 批量删除只支持 MemoryManager.delete_memory 有路由的三类。 */
-function resolveSelectableType(memory: Memory): 'episodic' | 'semantic' | 'working' | null {
-  const t = memory.memory_type;
-  if (t === 'episodic' || t === 'semantic' || t === 'working') return t;
-  const s = memory.source ?? memory.layer;
-  if (s === 'episodic' || s === 'semantic' || s === 'working') return s;
-  return null;
-}
-
-// formatDate 已统一到 src/shared/lib/timeFormatter
-
-function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return `${s.slice(0, max - 1)}…`;
-}
 // eslint-disable-next-line react-refresh/only-export-components
 export function auditMemoryBrowserGovernance(): string {
   return JSON.stringify({
