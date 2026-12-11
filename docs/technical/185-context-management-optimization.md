@@ -693,6 +693,52 @@ agent 每次成功响应后 `observe(usage)`，`_cache_likely_warm` 改读时钟
 `test_auto_compaction_prefix`（Htrim / Hall / 全超限回退）、
 `test_agent_run_loop`（证据化温热度）。
 
+### 8.12 大窗口压缩阈值修正：512K/1M 触发线与输出预留（2026-12-10）
+
+**背景**：压缩触发线的固定预留（`min(max_tokens, 21k)` 输出 + 13k 缓冲）在
+128K/200K 窗口合理，但在 512K/1M 窗口只占 3%~7%，触发线被推到窗口的
+90%~97%；`max_tokens > 34K`（大窗口常见 64K/128K）时预留不足，阈值线 +
+max_tokens 会超出物理窗口；压缩后保留区被 `MAX_KEEP_RECENT_TOKENS=20K`
+硬截断。
+
+**1. 混合触发线（`backend/chat/context_budget_model.py`）**
+
+```
+output_reserve = max_tokens ≤ 34k ? min(max_tokens, 21k)
+                                  : min(max_tokens, window − 13k)
+raw_line       = window − output_reserve − 13k
+trigger_line   = min(raw_line, window × 0.90)          # MAX_COMPACT_TRIGGER_RATIO
+compact_threshold = trigger_line − tools_tokens
+```
+
+- 90% 上限可用 `SAGE_COMPACT_TRIGGER_RATIO`（0<x≤1）覆盖；
+- 同时作用于 `derive_run_budget`（机械线）与 `derive_compact_threshold`
+  （摘要线），两线同源；显式 `SAGE_RUN_CTX_BUDGET_TOKENS` 不施加比例上限；
+- 大输出按实际值预留后，任意合规配置满足 `阈值 + max_tokens ≤ 窗口`
+  （消除 200K+128K、512K+300K 等溢出盲区）；
+- 128K 窗口触发线不变；200K 窗口在默认 `max_tokens=4096` 时最多提前约
+  3.4K（应用 90% 上限）；512K/1M 从 96.7%/98.4% 提前到 90%。
+- 已保存 `compact_threshold_tokens=6000` 的历史用户仍按显式阈值运行（无法
+  区分主动设置）：需将其置 0（`config_tool` / 设置接口）恢复自动，否则
+  大窗口会以 6K 线频繁触发摘要压缩。
+
+**2. 保留区随阈值温和放大**
+
+`retain_cap = max(20k, threshold // 20)`：128K/200K 仍为 20K；512K ≈ 23.6K；
+1M ≈ 47.2K；`SAGE_COMPACT_KEEP_RECENT_TOKENS` 仍可显式覆盖。
+
+**3. 显式阈值 `0 = 自动`（`backend/chat/compaction_threshold.py`）**
+
+阈值解析从 `compaction.py` 拆出为独立模块（架构棘轮）。env
+`SAGE_COMPACT_THRESHOLD` / settings `compact_threshold_tokens` 的值 `<=0`
+视为"自动（按窗口派生）"——修复旧行为把 0 当阈值、达标后每轮必压的隐患；
+设置页该项默认值与最小值改为 0，描述注明"0 = 自动"。显式阈值超过窗口
+90% 时告警一次（不阻断）。
+
+**测试**：`test_context_budget_model.py`（512K/1M 上限、比例 env、>34K 输出
+预留、保留区缩放；128K/200K 黄金值不变）、`test_compaction.py`（env/settings
+0=自动、超窗告警）、`test_context_first_aid.py`（大 max_tokens 按实际预留）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
