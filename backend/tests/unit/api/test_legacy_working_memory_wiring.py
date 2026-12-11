@@ -17,6 +17,11 @@ class _FakeWorking:
     def total_tokens_for(self, session_id: str) -> int:
         return self.total_tokens
 
+    def get_context(self, session_id: str = None, limit: int = None, segment_id: int = None):
+        if limit is None:
+            return list(self.messages)
+        return list(self.messages[-limit:])
+
 
 class _FakeManager:
     def __init__(self) -> None:
@@ -74,8 +79,23 @@ def test_consolidates_only_above_threshold(fake_manager: _FakeManager) -> None:
     assert fake_manager.consolidated == []
 
     fake_manager.working.total_tokens = 3001
-    asyncio.run(wiring.record_legacy_working_memory("req", "s1", "u", "a"))
+    asyncio.run(wiring.record_legacy_working_memory("req", "s1", "u2", "a2"))
     assert fake_manager.consolidated == ["s1"]
+
+
+def test_duplicate_retry_pair_is_skipped(fake_manager: _FakeManager) -> None:
+    """重新生成/重试时尾部同一 user+assistant 对不重复写入。"""
+    fake_manager.working.messages.extend(
+        [
+            {"role": "user", "content": "用户消息", "session_id": "s1", "segment_id": 7},
+            {"role": "assistant", "content": "助手回复", "session_id": "s1", "segment_id": 7},
+        ]
+    )
+    asyncio.run(
+        wiring.record_legacy_working_memory("req", "s1", "用户消息", "助手回复")
+    )
+    assert len(fake_manager.working.messages) == 2
+    assert fake_manager.consolidated == []
 
 
 def test_errors_are_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:

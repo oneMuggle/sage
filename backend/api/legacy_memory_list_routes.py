@@ -557,6 +557,7 @@ def list_recent_summary_sessions(limit: int = 20):
                      ORDER BY s2.created_at_ms DESC, s2.rowid DESC LIMIT 1) AS latest_content
             FROM session_summaries s
             LEFT JOIN sessions ses ON ses.id = s.session_id
+            WHERE s.status = 'ready'
             GROUP BY s.session_id
             ORDER BY updated_at_ms DESC
             LIMIT ?
@@ -564,7 +565,11 @@ def list_recent_summary_sessions(limit: int = 20):
             [safe_limit],
         ).fetchall()
         total_summaries = conn.execute(
-            "SELECT COUNT(*) FROM session_summaries"
+            "SELECT COUNT(*) FROM session_summaries WHERE status = 'ready'"
+        ).fetchone()[0] or 0
+        total_sessions = conn.execute(
+            "SELECT COUNT(DISTINCT session_id) FROM session_summaries"
+            " WHERE status = 'ready'"
         ).fetchone()[0] or 0
         items = [
             {
@@ -578,7 +583,7 @@ def list_recent_summary_sessions(limit: int = 20):
         ]
         return {
             "items": items,
-            "total_sessions": len(items),
+            "total_sessions": int(total_sessions),
             "total_summaries": int(total_summaries),
         }
     except HTTPException:

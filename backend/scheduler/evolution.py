@@ -68,6 +68,13 @@ _SEMANTIC_DEFAULT_MAX_MEMORIES = 500
 #: 单轮年龄归档上限（防止一次扫爆）。
 _PRUNE_ARCHIVE_MAX = 200
 
+#: 访问陈旧窗口（天）：与修剪规则 3/4 的 thirty_days_ago 同口径。
+#: 年龄归档会跳过该窗口内仍有访问的记录，避免误归档"老但仍在用"的记忆。
+_STALE_ACCESS_DAYS = 30
+
+#: episodic 容量上限默认值（可由 task config 的 max_memories 覆盖）。
+_DEFAULT_MAX_MEMORIES = 1000
+
 
 #: 阶段进度回调：``(phase, phase_label, extra)``，由执行器注入；
 #: extra 是增量指标（如 llm_done / llm_total），合并进运行快照的 progress。
@@ -461,7 +468,7 @@ class MemoryPruningTask(BaseEvolutionTask):
     def __init__(self, db=None, memory_manager=None, config: dict = None):
         super().__init__(db, memory_manager)
         self.config = config or {}
-        self.max_memories = self.config.get("max_memories", 1000)
+        self.max_memories = self.config.get("max_memories", _DEFAULT_MAX_MEMORIES)
 
     # ------------------------------------------------------------------ #
     # 近重复分组
@@ -749,6 +756,13 @@ class MemoryPruningTask(BaseEvolutionTask):
                 continue
             if int(row.get("created_at") or 0) >= cutoff:
                 continue
+            # 近 30 天仍有访问的"老但仍在用"记忆不归档（与规则 3/4 同口径）。
+            accessed = row.get("accessed_at")
+            if (
+                accessed is not None
+                and int(accessed) >= now_ts - _STALE_ACCESS_DAYS * 24 * 3600 * 1000
+            ):
+                continue
             cursor.execute(
                 """
                 UPDATE memories_episodic
@@ -917,7 +931,7 @@ class MemoryPruningTask(BaseEvolutionTask):
             """
             DELETE FROM memories_episodic
             WHERE importance <= 1
-            AND (access_count = 0 OR accessed_at IS NULL OR accessed_at < ?)
+            AND (access_count = 0 OR (accessed_at IS NOT NULL AND accessed_at < ?))
             AND created_at < ?
             AND COALESCE(tags, '') NOT LIKE '%environment%'
             """
@@ -944,7 +958,7 @@ class MemoryPruningTask(BaseEvolutionTask):
             DELETE FROM memories_episodic
             WHERE session_id IS NOT NULL
             AND importance <= 3
-            AND (access_count = 0 OR accessed_at IS NULL OR accessed_at < ?)
+            AND (access_count = 0 OR (accessed_at IS NOT NULL AND accessed_at < ?))
             AND created_at < ?
             AND COALESCE(tags, '') NOT LIKE '%environment%'
             """

@@ -22,8 +22,8 @@ import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes'
 
 import { MemoryItemCard } from './MemoryItemCard';
 import type { MemoryUpdatePayload } from './MemoryItemCard';
-import { StatCard, resolveSelectableType, truncate } from './memoryBrowserParts';
 import { SummarySessionPicker } from './SummarySessionPicker';
+import { StatCard, resolveSelectableType, truncate } from './memoryBrowserParts';
 import { useSummarySessions } from './useSummarySessions';
 
 // Constants
@@ -230,14 +230,6 @@ export function MemoryBrowser({
           setStats((prev) => ({ ...prev, session_summary: res.totalSummaries }));
         })
         .catch(() => undefined);
-      // 低质量卡：后端候选总数（原实现只数当前页 100 条，口径偏小）。
-      memoryApi
-        .getQualityCandidates(1)
-        .then((res) => {
-          if (gen !== requestGenRef.current) return;
-          setStats((prev) => ({ ...prev, lowQuality: res.total }));
-        })
-        .catch(() => undefined);
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -339,6 +331,21 @@ export function MemoryBrowser({
         setLoading(false);
       }
     }
+  }, []);
+
+  // 低质量卡：后端候选总数（只取一次，避免每次筛选/分页都触发全库打分）。
+  useEffect(() => {
+    let cancelled = false;
+    memoryApi
+      .getQualityCandidates(1)
+      .then((res) => {
+        if (cancelled) return;
+        setStats((prev) => ({ ...prev, lowQuality: res.total }));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {

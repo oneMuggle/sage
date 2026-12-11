@@ -16,6 +16,10 @@ from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由闭包解�
 )
 from backend.memory import get_memory_manager
 from backend.memory.quality_scorer import LOW_QUALITY_THRESHOLD
+from backend.scheduler.evolution import (
+    _DEFAULT_MAX_MEMORIES,
+    _SEMANTIC_DEFAULT_MAX_MEMORIES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,8 +81,8 @@ def get_memory_governance():
             "last_runs": last_runs,
             "policy": {
                 "quality_threshold": LOW_QUALITY_THRESHOLD,
-                "max_memories": 1000,
-                "max_semantic_memories": 500,
+                "max_memories": _DEFAULT_MAX_MEMORIES,
+                "max_semantic_memories": _SEMANTIC_DEFAULT_MAX_MEMORIES,
             },
         }
     except HTTPException:
