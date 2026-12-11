@@ -45,6 +45,8 @@ _MARGIN_TOKENS = 32
 #: 标签的结构块（``<skill-availability-update>…</skill-availability-update>``），
 #: 截到一半会丢掉闭合标签，模型看到半截公告比看不到更糟；公告本身有独立
 #: 硬上限（``NOTICE_MAX_CHARS``），不需要再被预算裁剪。
+#: P2-D：``instructions_notice``（项目指令更新公告）同理 —— 自带 2400 字符
+#: 硬上限且带闭合标签，不参与预算截断。
 TRIM_ORDER: Tuple[str, ...] = (
     "project_materials",
     "memory",

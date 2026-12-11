@@ -222,6 +222,7 @@ const SOURCE_LABELS: Record<string, string> = {
   project_materials: '项目资料',
   skills: '技能清单',
   skill_notice: '技能可用性公告',
+  instructions_notice: '项目指令更新',
   skills_activated: '自动激活的技能',
   memory: '记忆召回',
   attachments: '附件 / 引用文档',
