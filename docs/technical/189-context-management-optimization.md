@@ -693,6 +693,31 @@ agent 每次成功响应后 `observe(usage)`，`_cache_likely_warm` 改读时钟
 `test_auto_compaction_prefix`（Htrim / Hall / 全超限回退）、
 `test_agent_run_loop`（证据化温热度）。
 
+### 8.12 P2-C 批次：Surface 账本第一步（观测版）（2026-12-10）
+
+**1. 压缩 replace 元数据（`backend/chat/surface_ops.py` + `session_repo`）**
+
+`replace_prefix_with_continuation` 在同事务内为续接 `message.appended`
+事件计算 `surface_op = {op: "replace", start_seq, end_seq, shadowed_seqs,
+shadowed_token_count}`：事务内读取该会话 append 事件，经 `fold_surface`
+（append 追加 / replace 按 **surface 位置** 拼接，不假设 seq 数值单调）
+得到当前 surface；`deleted_ids` 须全部在内且在 surface 上连续才写入，
+否则省略（best-effort，异常仅告警）。现有 `event_projection` 暂不消费该
+字段，行为完全不变。
+
+**2. 折叠对拍**
+
+`surface_ops` 单测覆盖 append / 连续两次 replace / 端点缺失 / 覆盖不一致 /
+连续与非连续 deleted_ids / JSON 字符串形态；对拍测试验证 seq 空间 fold 与
+独立 id 空间模型一致，且续接位于被遮蔽前缀位置（与 messages 表
+`created_at = first_kept - 1ms` 的 DB 排序契约一致）。**已知分歧（本批不
+改）**：`events_to_history` 按事件追加顺序输出（续接在保留尾之后），投影
+切换留待 v8 后续步骤。集成测试断言自动压缩后续接事件的 surface_op 覆盖
+集合 == `compaction.performed.deleted_ids`。
+
+**测试**：`test_surface_ops` / `test_surface_fold_parity` / 扩展
+`integration/test_chat_auto_compaction`。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
