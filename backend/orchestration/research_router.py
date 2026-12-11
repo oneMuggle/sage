@@ -77,6 +77,41 @@ _WEB_SCOUT_SYSTEM_PROMPT = (
     "一句话并注明来源 URL），不做方案建议，不写任何文件。"
 )
 
+#: P1-4（2026-12-10）：lite scout 的统一结构化输出模板（追加到任何 scout
+#: system prompt 之后）。解析器 ``scout_facts.parse_structured_scout`` 识别
+#: 这四个小节；LLM 未按结构输出时回退既有 bullet 解析。
+SCOUT_STRUCTURED_OUTPUT_TEMPLATE = (
+    "\n\n最后按以下 Markdown 小标题输出侦察结果（没有内容的节可省略）：\n"
+    "## 相关文件\n"
+    "- 路径:行号 — 一句话说明\n"
+    "## 关键事实\n"
+    "- 事实正文（来源：文件路径或 URL）\n"
+    "## 架构与结构\n"
+    "- 结构/分层/关键模块的事实\n"
+    "## 建议起点\n"
+    "- 最值得先查看的文件/函数（仅指引，不是方案建议）\n"
+    "关键事实不超过 10 条；不做方案建议，不写任何文件。"
+)
+
+
+def should_escalate_to_deep(
+    backend: ResearchBackend, complexity: Optional[str], facts: Any
+) -> bool:
+    """lite 侦察零事实时是否升级 deep（P1-4，纯函数便于测试）。
+
+    仅 ``web`` 后端 + ``complex`` 复杂度的任务升级；``code`` 后端没有代码
+    图谱级 deep 管线，academic 本就 deep 优先，均不升级。
+    """
+    if backend != "web":
+        return False
+    if (complexity or "").strip().lower() != "complex":
+        return False
+    if isinstance(facts, str):
+        return not facts.strip()
+    if isinstance(facts, (list, tuple, dict, set)):  # noqa: UP038 - Py3.8 LTS
+        return len(facts) == 0
+    return not facts
+
 
 def classify_research_backend(message: str) -> ResearchBackend:
     """按关键词/标识符路由。失败一律回落 ``web``。
@@ -139,8 +174,10 @@ def research_routing_report(
 
 __all__ = [
     "ResearchBackend",
+    "SCOUT_STRUCTURED_OUTPUT_TEMPLATE",
     "classify_research_backend",
     "research_backend_label",
     "research_backend_system_prompt",
     "research_routing_report",
+    "should_escalate_to_deep",
 ]

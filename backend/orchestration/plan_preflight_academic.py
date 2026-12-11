@@ -1,7 +1,10 @@
-"""M9 academic 侦察派发 —— scout_deep + 失败回落 web scout_lite。
+"""M9/M10 侦察派发 —— scout_deep + 失败回落 web scout_lite。
 
 从 ``plan_preflight.run_plan_preflight`` 抽出，避免主函数超过 800 行架构棘轮。
 结果直接写入调用方传入的 ``result`` dict（与主函数共享同一 dict 引用）。
+
+P1-4（2026-12-10）：抽取 ``run_deep_scout``（仅 deep 尝试，无 lite 回退），
+供 academic 派发与「web+complex lite 零事实」升级共用。
 """
 from __future__ import annotations
 
@@ -43,29 +46,21 @@ async def _emit(
         logger.debug("academic_dispatch emit 失败: %s", event.get("state"), exc_info=True)
 
 
-async def dispatch_academic_scout(
+async def run_deep_scout(
     *,
     emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]],
     message: str,
     settings: Any,
-    session_id: Optional[str],
-    scout_client: Any,
-    client: Any,
-    clarifications: list,
     result: Dict[str, Any],
     routing_report: Dict[str, Any],
     resolve_workspace: Callable[[], Any],
-) -> None:
-    """scout_deep 派发 + 失败回落 web scout_lite，结果写入 ``result``。
+) -> bool:
+    """执行一次 scout_deep，成功时把结果写入 ``result`` 并返回 True。
 
-    Args:
-        resolve_workspace: 惰性工作区解析回调（避免在模块顶层导入
-            ``_resolve_preflight_workspace`` 造成循环依赖）。
+    失败/空报告返回 False，不写 result —— 由调用方决定是否回退 lite。
     """
     from backend.orchestration import scout_deep
-    from backend.orchestration.plan_preflight import _scout, _scout_facts_detail
 
-    logger.info("plan_preflight: 路由=academic，调用 scout_deep")
     await _emit(
         emit,
         {
@@ -74,36 +69,6 @@ async def dispatch_academic_scout(
             "preflight_phase": "scout_deep",
         },
     )
-
-    async def _fallback_scout_lite() -> None:
-        web_prompt = research_backend_system_prompt("web")
-        facts = await run_planning_stage(
-            emit,
-            stage=PLAN_STAGE_SCOUT,
-            runner=lambda: _scout(
-                scout_client,
-                message,
-                emit,
-                clarifications,
-                max_iterations=settings.max_scout_iterations,
-                fallback_client=client,
-                session_id=session_id,
-                system_prompt=web_prompt,
-            ),
-            describe_result=lambda value: (
-                "已收集事实" if value else "未收集到事实"
-            ),
-            detail_result=lambda facts: _scout_facts_detail(facts),
-        )
-        if facts:
-            result["scout_facts"] = facts
-            detail = _scout_facts_detail(facts)
-            detail["research_report"] = research_routing_report(
-                "academic",
-                success=False,
-                reason="scout_deep failed, fell back to web scout_lite",
-            )
-            result["scout_facts_detail"] = detail
 
     report = None
     try:
@@ -133,14 +98,11 @@ async def dispatch_academic_scout(
         )
     except TIMEOUT_ERRORS:
         logger.warning(
-            "plan_preflight: scout_deep 超时（%ss），降级为 scout_lite",
+            "plan_preflight: scout_deep 超时（%ss）",
             scout_deep.SCOUT_DEEP_TIMEOUT_S,
         )
-    except Exception as exc:  # noqa: BLE001 — scout_deep 失败降级
-        logger.warning(
-            "plan_preflight: scout_deep 失败，降级为 scout_lite: %s",
-            exc,
-        )
+    except Exception as exc:  # noqa: BLE001 — scout_deep 失败不阻塞
+        logger.warning("plan_preflight: scout_deep 失败: %s", exc)
 
     if report is not None and report.confidence > 0 and report.findings:
         await _emit(
@@ -169,9 +131,101 @@ async def dispatch_academic_scout(
             report.confidence,
             len(report.findings),
         )
-    else:
-        if report is not None:
-            logger.warning(
-                "plan_preflight: scout_deep 空报告（confidence=0），降级为 scout_lite"
-            )
-        await _fallback_scout_lite()
+        return True
+    if report is not None:
+        logger.warning("plan_preflight: scout_deep 空报告（confidence=0）")
+    return False
+
+
+async def dispatch_academic_scout(
+    *,
+    emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]],
+    message: str,
+    settings: Any,
+    session_id: Optional[str],
+    scout_client: Any,
+    client: Any,
+    clarifications: list,
+    result: Dict[str, Any],
+    routing_report: Dict[str, Any],
+    resolve_workspace: Callable[[], Any],
+) -> None:
+    """scout_deep 派发 + 失败回落 web scout_lite，结果写入 ``result``。
+
+    Args:
+        resolve_workspace: 惰性工作区解析回调（避免在模块顶层导入
+            ``_resolve_preflight_workspace`` 造成循环依赖）。
+    """
+    from backend.orchestration.plan_preflight import _scout, _scout_facts_detail
+
+    logger.info("plan_preflight: 路由=academic，调用 scout_deep")
+    ok = await run_deep_scout(
+        emit=emit,
+        message=message,
+        settings=settings,
+        result=result,
+        routing_report=routing_report,
+        resolve_workspace=resolve_workspace,
+    )
+    if ok:
+        return
+
+    web_prompt = research_backend_system_prompt("web")
+    facts = await run_planning_stage(
+        emit,
+        stage=PLAN_STAGE_SCOUT,
+        runner=lambda: _scout(
+            scout_client,
+            message,
+            emit,
+            clarifications,
+            max_iterations=settings.max_scout_iterations,
+            fallback_client=client,
+            session_id=session_id,
+            system_prompt=web_prompt,
+        ),
+        describe_result=lambda value: "已收集事实" if value else "未收集到事实",
+        detail_result=lambda facts: _scout_facts_detail(facts),
+    )
+    if facts:
+        result["scout_facts"] = facts
+        detail = _scout_facts_detail(facts)
+        detail["research_report"] = research_routing_report(
+            "academic",
+            success=False,
+            reason="scout_deep failed, fell back to web scout_lite",
+        )
+        result["scout_facts_detail"] = detail
+
+
+async def dispatch_deep_upgrade(
+    *,
+    emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]],
+    message: str,
+    settings: Any,
+    result: Dict[str, Any],
+    routing_report: Dict[str, Any],
+    resolve_workspace: Callable[[], Any],
+) -> bool:
+    """P1-4：lite 零事实时的 deep 升级（仅 deep，无 lite 回退）。
+
+    返回是否成功写入 result；失败时调用方保留 lite 结果不动。
+    """
+    logger.info("plan_preflight: lite 零事实，升级 scout_deep")
+    return await run_deep_scout(
+        emit=emit,
+        message=message,
+        settings=settings,
+        result=result,
+        routing_report=routing_report,
+        resolve_workspace=resolve_workspace,
+    )
+
+
+__all__ = [
+    "SCOUT_FACTS_MAX_CHARS",
+    "TIMEOUT_ERRORS",
+    "dispatch_academic_scout",
+    "dispatch_deep_upgrade",
+    "run_deep_scout",
+]
