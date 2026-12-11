@@ -233,6 +233,18 @@ export const zhSettingsUi = {
   'settings.memory.import_json': '导入记忆 (JSON)',
   'settings.memory.last_consolidation':
     '上次手动固化：晋升 {promoted} 条 · 衰减 {decayed} 条 · 处理 {total} 条',
+  'settings.memory.governance_desc': '查看各层记忆规模与最近一次修剪/反思结果，并可手动运行。',
+  'settings.memory.governance_layer_counts': '情景 {episodic} · 语义 {semantic}',
+  'settings.memory.governance_summary_counts': '摘要 {summaries} · 工作会话 {sessions}',
+  'settings.memory.governance_threshold': '低质量阈值 {threshold}',
+  'settings.memory.governance_title': '记忆治理',
+  'settings.memory.governance_unavailable': '统计数据不可用',
+  'settings.memory.governance_working_counts': '工作消息 {messages}',
+  'settings.memory.last_pruning': '上次修剪：{description}',
+  'settings.memory.pruning_running': '修剪中…',
+  'settings.memory.reflection_running': '反思中…',
+  'settings.memory.run_pruning': '立即修剪',
+  'settings.memory.run_reflection': '立即反思',
   'settings.memory.local_sqlite': '本地 SQLite 数据库',
   'settings.memory.local_storage': '本地存储',
   'settings.memory.local_storage_desc':

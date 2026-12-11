@@ -468,9 +468,11 @@ export function MemoryTab() {
         )}
       </section>
       <section>
-        <h3 className="text-sm font-semibold text-text mb-3">记忆治理</h3>
+        <h3 className="text-sm font-semibold text-text mb-3">
+          {t('settings.memory.governance_title')}
+        </h3>
         <p className="text-xs text-text-secondary mb-2">
-          查看各层记忆规模与最近一次修剪/反思结果，并可手动运行。
+          {t('settings.memory.governance_desc')}
         </p>
         <div
           className="grid grid-cols-2 gap-2 text-xs text-text-secondary mb-3"
@@ -479,16 +481,30 @@ export function MemoryTab() {
           {governance ? (
             <>
               <span>
-                情景 {governance.counts.episodic} · 语义 {governance.counts.semantic}
+                {t('settings.memory.governance_layer_counts')
+                  .replace('{episodic}', String(governance.counts.episodic))
+                  .replace('{semantic}', String(governance.counts.semantic))}
               </span>
               <span>
-                摘要 {governance.counts.summaries} · 工作会话 {governance.counts.workingSessions}
+                {t('settings.memory.governance_summary_counts')
+                  .replace('{summaries}', String(governance.counts.summaries))
+                  .replace('{sessions}', String(governance.counts.workingSessions))}
               </span>
-              <span>工作消息 {governance.counts.workingMessages}</span>
-              <span>低质量阈值 {governance.policy.qualityThreshold}</span>
+              <span>
+                {t('settings.memory.governance_working_counts').replace(
+                  '{messages}',
+                  String(governance.counts.workingMessages),
+                )}
+              </span>
+              <span>
+                {t('settings.memory.governance_threshold').replace(
+                  '{threshold}',
+                  String(governance.policy.qualityThreshold),
+                )}
+              </span>
             </>
           ) : (
-            <span>统计数据不可用</span>
+            <span>{t('settings.memory.governance_unavailable')}</span>
           )}
         </div>
         <div className="flex gap-2">
@@ -509,8 +525,10 @@ export function MemoryTab() {
             className="px-3 py-1.5 text-xs rounded-radius-sm border border-border text-text hover:bg-bg-hover disabled:opacity-50"
           >
             {pruningRun?.state === 'running'
-              ? `修剪中…${pruningRun.phase_label ? ` · ${pruningRun.phase_label}` : ''}`
-              : '立即修剪'}
+              ? `${t('settings.memory.pruning_running')}${
+                  pruningRun.phase_label ? ` · ${pruningRun.phase_label}` : ''
+                }`
+              : t('settings.memory.run_pruning')}
           </button>
           <button
             type="button"
@@ -528,12 +546,17 @@ export function MemoryTab() {
             }}
             className="px-3 py-1.5 text-xs rounded-radius-sm border border-border text-text hover:bg-bg-hover disabled:opacity-50"
           >
-            {reflectionRun?.state === 'running' ? '反思中…' : '立即反思'}
+            {reflectionRun?.state === 'running'
+              ? t('settings.memory.reflection_running')
+              : t('settings.memory.run_reflection')}
           </button>
         </div>
         {governance?.lastRuns.memory_pruning && (
           <p className="text-xs text-text-secondary mt-2" data-testid="memory-pruning-last">
-            上次修剪：{governance.lastRuns.memory_pruning.description}
+            {t('settings.memory.last_pruning').replace(
+              '{description}',
+              governance.lastRuns.memory_pruning.description,
+            )}
           </p>
         )}
       </section>
