@@ -63,6 +63,13 @@ async def _passport_dir(
     return Path(raw_path[:-4] if raw_path.lower().endswith(".zip") else raw_path)
 
 
+async def passport_root(
+    store: ArtifactStore, project_id: str
+) -> Optional[Path]:
+    """最新护照所在目录（fail-open：无护照/读取失败返回 None）。"""
+    return await _passport_dir(store, project_id)
+
+
 async def passport_paper_keys(
     store: ArtifactStore, project_id: str
 ) -> Optional[List[str]]:
@@ -334,4 +341,5 @@ __all__ = [
     "SqliteArtifactStore",
     "passport_corpus",
     "passport_paper_keys",
+    "passport_root",
 ]

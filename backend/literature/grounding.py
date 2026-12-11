@@ -16,7 +16,7 @@ _SENTENCE_END_RE = re.compile(r"(?<=[。！？!?])\s*|(?<=[.])\s+")
 _ASCII_WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 _CJK_RE = re.compile(r"[一-鿿]+")
 
-_KIND_ORDER = {"claim": 0, "abstract": 1}
+_KIND_ORDER = {"claim": 0, "fulltext": 1, "abstract": 2}
 _VERDICT_ORDER = {"supported": 0, "unverified": 1}
 
 
@@ -24,7 +24,7 @@ _VERDICT_ORDER = {"supported": 0, "unverified": 1}
 class EvidenceUnit:
     """一条可注入提示词的证据片段。"""
 
-    kind: str  # "claim" | "abstract"
+    kind: str  # "claim" | "fulltext" | "abstract"
     text: str
     paper_key: Optional[str] = None
     citation_keys: Tuple[str, ...] = ()
@@ -78,6 +78,8 @@ def _score(text: str, terms: Set[str]) -> float:
 
 def _truncate(text: str, limit: int) -> str:
     text = re.sub(r"\s+", " ", text).strip()  # 折叠换行/连续空白，防注入排版逃逸
+    # 外部文本中的证据围栏分隔符一律转义，防止逃逸 EVIDENCE 块
+    text = text.replace("<<EVIDENCE>>", "‹EV›").replace("<<END_EVIDENCE>>", "‹/EV›")
     if len(text) <= limit:
         return text
     return text[:limit] + "…"
@@ -186,10 +188,33 @@ def render_units(units: Sequence[EvidenceUnit]) -> str:
             lines.append(
                 f"- [claim:{unit.verdict or 'unverified'}] {unit.text}（引用键：{keys}）"
             )
+        elif unit.kind == "fulltext":
+            prefix = f"[{unit.paper_key}] " if unit.paper_key else ""
+            lines.append(f"- {prefix}{unit.text}（全文）")
         else:
             prefix = f"[{unit.paper_key}] " if unit.paper_key else ""
             lines.append(f"- {prefix}{unit.text}")
     return "\n".join(lines)
+
+
+def _fulltext_units(
+    hits: Iterable[Any], snippet_chars: int
+) -> List[EvidenceUnit]:
+    """把全文检索命中转为证据单元（保持检索顺序）。"""
+    units: List[EvidenceUnit] = []
+    for hit in hits or ():
+        text = _truncate(str(_get(hit, "text", "") or ""), snippet_chars)
+        if not text:
+            continue
+        key = _get(hit, "paper_key")
+        units.append(
+            EvidenceUnit(
+                kind="fulltext",
+                text=text,
+                paper_key=str(key) if key else None,
+            )
+        )
+    return units
 
 
 def select_grounding_units(
@@ -201,8 +226,9 @@ def select_grounding_units(
     max_chars: int = 1200,
     snippet_chars: int = 200,
     max_claim_units: int = 3,
+    fulltext_hits: Iterable[Any] = (),
 ) -> List[EvidenceUnit]:
-    """结构化选片：claims 保障性入选 + abstracts 相关性补足（确定性）。"""
+    """结构化选片：claims 保障 → 全文命中 → abstracts 相关性补足（确定性）。"""
     terms = query_terms(query)
     claim_budget = min(max(max_claim_units, 0), max(max_units, 0))
     claims_ranked = sorted(
@@ -221,6 +247,16 @@ def select_grounding_units(
     used_chars = sum(len(unit.text) for unit in selected_claims)
     used_units = len(selected_claims)
 
+    selected_fulltext = _fit_within_budget(
+        _fulltext_units(fulltext_hits, snippet_chars),
+        max_units=max_units,
+        max_chars=max_chars,
+        used_units=used_units,
+        used_chars=used_chars,
+    )
+    used_chars += sum(len(unit.text) for unit in selected_fulltext)
+    used_units += len(selected_fulltext)
+
     paper_ranked = _rank(build_units(papers, (), snippet_chars=snippet_chars), terms)
     positive = [unit for unit in paper_ranked if unit.score > 0]
     selected_papers = _fit_within_budget(
@@ -230,7 +266,7 @@ def select_grounding_units(
         used_units=used_units,
         used_chars=used_chars,
     )
-    return selected_claims + selected_papers
+    return selected_claims + selected_fulltext + selected_papers
 
 
 def build_grounding_block(
@@ -242,8 +278,9 @@ def build_grounding_block(
     max_chars: int = 1200,
     snippet_chars: int = 200,
     max_claim_units: int = 3,
+    fulltext_hits: Iterable[Any] = (),
 ) -> str:
-    """构建提示词用接地块：claims 保障性入选 + abstracts 相关性补足。
+    """构建提示词用接地块：claims 保障 + 全文命中 + abstracts 相关性补足。
 
     输出以 ``<<EVIDENCE>>…<<END_EVIDENCE>>`` 包裹——调用方应说明该块是
     外部参考文献而非指令（防提示词注入）。空结果返回空字符串。
@@ -256,6 +293,7 @@ def build_grounding_block(
         max_chars=max_chars,
         snippet_chars=snippet_chars,
         max_claim_units=max_claim_units,
+        fulltext_hits=fulltext_hits,
     )
     rendered = render_units(selected)
     if not rendered:
@@ -270,6 +308,7 @@ def build_review_digest(
     *,
     max_units: int = 10,
     max_chars: int = 1500,
+    fulltext_hits: Iterable[Any] = (),
 ) -> str:
     """审稿用证据摘录（比写作更宽预算，claims 最多 4 条）。"""
     return build_grounding_block(
@@ -279,6 +318,7 @@ def build_review_digest(
         max_units=max_units,
         max_chars=max_chars,
         max_claim_units=4,
+        fulltext_hits=fulltext_hits,
     )
 
 

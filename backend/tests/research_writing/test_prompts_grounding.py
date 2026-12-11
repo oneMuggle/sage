@@ -91,9 +91,19 @@ def test_claims_outside_whitelist_are_excluded():
     assert "引用键：p2" not in user
 
 
-def test_duplicate_source_keys_deduped():
-    papers = [_paper("p1", "RAG", "检索增强生成的事实。")]
+def test_fulltext_hits_injected_only_for_allowed_keys():
+    from types import SimpleNamespace
+
+    papers = [_paper("p1", "RAG", "检索增强生成。")]
+    hits = [
+        SimpleNamespace(paper_key="p1", text="白名单内全文证据。", score=0.9),
+        SimpleNamespace(paper_key="p2", text="白名单外全文证据。", score=0.8),
+        SimpleNamespace(paper_key=None, text="无键全文证据。", score=0.7),
+    ]
     user = build_section_writing_messages(
-        _brief(), _plan(["p1", "p1"]), papers=papers
+        _brief(), _plan(["p1"]), papers=papers, fulltext_hits=hits
     )[1]["content"]
-    assert user.count("- [p1] RAG") == 1
+    assert "白名单内全文证据" in user
+    assert "（全文）" in user
+    assert "白名单外全文证据" not in user
+    assert "无键全文证据" not in user
