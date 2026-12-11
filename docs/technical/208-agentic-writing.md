@@ -17,7 +17,7 @@
 |---|---|---|
 | `SAGE_AGENTIC_WRITING` | 关 | `1/true/yes` 启用 agentic 分节写作 |
 | `SAGE_AGENTIC_WRITING_MAX_ITERATIONS` | 6 | `run_loop` 迭代上限 |
-| `SAGE_AGENTIC_WRITING_TIMEOUT` | 180s | 整轮超时（`asyncio.wait_for`，可取消） |
+| `SAGE_AGENTIC_WRITING_TIMEOUT` | 90s | 整轮超时（`asyncio.wait_for`，可取消） |
 
 ## 实现（`backend/research_writing/agent_writer.py`）
 
@@ -25,9 +25,10 @@
   1. 以现有 `build_section_writing_messages`（claims → 全文 → 摘要接地）为基础
      messages，追加「工具使用」指引：只读工具（read_file / list_dir /
      web_search / web_fetch）；引用只能来自白名单 `paper_key`；最终只输出正文；
-  2. `build_readonly_tool_registry(ToolPolicy(workspace_root=会话工作区))` ——
-     与 `AgentTool` 子代理同一只读面，网络工具受网络模式门禁，文件工具受
-     工作区边界约束；
+  2. **窄只读工具集**（`_writing_registry`，刻意不复用子代理全集）：
+     仅 `read_file` / `list_dir`（工作区边界）+ 网络模式允许时的
+     `web_search` / `web_fetch`；不含浏览器写操作、`http_download`、
+     `memory_search` 等子代理注册表附带的工具；
   3. `SageAgent(bare=True)` + `build_llm_client_from_settings()`；
   4. `asyncio.wait_for(run_loop(messages, max_iterations=N), timeout=T)`，
      收 `done/failed` 事件；
@@ -40,9 +41,14 @@
 
 ## 安全与成本边界
 
-- 只读工具集（无写/命令/子代理）；`ToolPolicy.workspace_root` 限定文件访问；
-- 迭代上限 + 整轮超时可取消 + 工具调用预算沿用既有策略（`_subagent_policy`）；
-- 失败一律回退单发，主流程可用性不受影响；默认关闭，可逐步灰度。
+- 窄只读工具集（无写/命令/浏览器写操作/下载/子代理）；
+  `ToolPolicy.workspace_root` 限定文件访问，网络工具受网络模式门禁；
+- **注入面提示**：工具输出（工作区文件、网页正文）属于不可信内容，会进入
+  下一轮生成上下文。引用核验只能防伪造 `[cite:key]`，无法防内容投毒；
+  需要更严格隔离时可把网络模式切到 INTRANET/OFFLINE，写作路径自动失去网络工具；
+- 迭代上限 + 整轮超时（默认 90s）可取消 + 工具调用预算沿用既有策略；
+- 失败一律回退单发（构造异常、超时、循环失败、空响应占位文案均返回 None），
+  主流程可用性不受影响；默认关闭，可逐步灰度。
 
 ## 测试
 

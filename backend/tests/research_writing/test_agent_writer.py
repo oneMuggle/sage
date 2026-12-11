@@ -86,8 +86,32 @@ def test_done_event_returns_verified_draft():
     assert kwargs["max_iterations"] == 6
     assert "工具使用" in messages[1]["content"]
     names = set(captured["registry"].list_names())
-    assert "read_file" in names
-    assert "agent" not in names
+    assert {"read_file", "list_dir"} <= names
+    # 写作路径的窄工具集：不得暴露浏览器写操作 / 下载工具
+    assert not any(name.startswith("browser_") for name in names)
+    assert "http_download" not in names
+    assert "memory_search" not in names
+
+
+def test_empty_response_fallback_text_returns_none():
+    from backend.chat.empty_response_guard import EMPTY_RESPONSE_FALLBACK_TEXT
+
+    draft, _captured = _run(
+        _FakeAgent([_event("done", content=EMPTY_RESPONSE_FALLBACK_TEXT)])
+    )
+    assert draft is None
+
+
+def test_agent_factory_exception_returns_none():
+    def factory(_registry):
+        raise RuntimeError("boom")
+
+    draft = asyncio.run(
+        write_section_with_tools(
+            _brief(), _plan(), workspace_path="/ws", agent_factory=factory
+        )
+    )
+    assert draft is None
 
 
 def test_failed_event_returns_none():
