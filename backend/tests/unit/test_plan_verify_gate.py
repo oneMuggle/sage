@@ -58,13 +58,18 @@ def test_failed_task_yields_fail_tasks_failed():
     assert verdict["evidence"] == ["[t2] failed: boom"]
 
 
-def test_cancelled_and_skipped_count_as_failures():
+def test_cancelled_counts_as_failure():
     verdict = deterministic_plan_verdict(
-        [_state("t1", "cancelled", output=None), _state("t2", "skipped", output=None)]
+        [_state("t1", "cancelled", output=None)]
     )
     assert verdict is not None
-    assert verdict["failed_count"] == 2
+    assert verdict["failed_count"] == 1
     assert verdict["reason"] == "tasks_failed"
+
+
+def test_skipped_alone_is_not_hard_failure():
+    """用户单步跳过 / 级联 skip 不硬判负（级联上游 failed 自身会命中）。"""
+    assert deterministic_plan_verdict([_state("t1", "skipped", output=None)]) is None
 
 
 def test_evidence_capped_for_many_failures():

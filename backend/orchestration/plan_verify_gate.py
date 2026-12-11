@@ -19,8 +19,10 @@ MAX_EVIDENCE_ITEMS = 3
 MAX_EVIDENCE_ITEM_CHARS = 200
 MAX_EVIDENCE_TOTAL_CHARS = 600
 
-#: 确定性判负的任务终态（preset done 的 status 是 done，不计入）。
-FAILURE_STATUSES = frozenset({"failed", "cancelled", "skipped"})
+#: 确定性判负的任务终态。（skipped 不算硬失败：既可能来自用户单步"跳过此步"
+#: （这步不必要），也可能来自级联 skip —— 后者的上游 failed 本身会命中
+#: tasks_failed，无需重复计数；单独 skipped 交 reviewer 裁决。）
+FAILURE_STATUSES = frozenset({"failed", "cancelled"})
 
 
 def cap_evidence(
@@ -60,8 +62,8 @@ def deterministic_plan_verdict(
     """任务终态 → 确定性 FAIL 验证记录；无法确定性判定返回 None。
 
     规则（有序）：
-    1. 存在 failed / cancelled / skipped 任务 → FAIL（reason=tasks_failed，
-       evidence 前 3 条 ``[tid] status: error``）；
+    1. 存在 failed / cancelled 任务 → FAIL（reason=tasks_failed，evidence
+       前 3 条 ``[tid] status: error``；skipped 不硬判负，交 reviewer）；
     2. 全部任务 done 且全部产出为空白 → FAIL（reason=no_deliverables）；
     3. 其余 → None（交 reviewer 裁决 PASS / PARTIAL / FAIL）。
 
@@ -123,7 +125,7 @@ def build_deterministic_block(verdict: Dict[str, Any]) -> str:
     reason = str(verdict.get("reason") or "")
     if reason == "tasks_failed":
         instruction = (
-            "存在失败/取消/跳过的子任务，计划未完成。请修复失败任务（可调整"
+            "存在失败/取消的子任务，计划未完成。请修复失败任务（可调整"
             "goal/角色、用 retry_of 重派或补充新任务），或在最终汇总中明确"
             "说明无法完成的部分与原因。"
         )

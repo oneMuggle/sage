@@ -134,3 +134,59 @@ def test_freeze_approved_plan_writes_once(tmp_path, monkeypatch):
     d._freeze_approved_plan()
     again = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
     assert again["approved_plan"]["tasks"][0]["goal"] == "G1"
+
+
+@pytest.mark.asyncio()
+async def test_gate_uses_run_level_terminal_states(tmp_path, monkeypatch):
+    """评审 MEDIUM-2：多批派发时早批失败（run 级终态）也触发确定性门禁。"""
+    d = _mk_dispatcher(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            {"task_id": "t0", "agent_id": "writer", "goal": "G0", "depends_on": []},
+            {"task_id": "t1", "agent_id": "writer", "goal": "G1", "depends_on": []},
+        ],
+    )
+    d._states["t0"] = _state("t0", "failed", error="early boom")
+    review_mock = AsyncMock()
+    with patch.object(d, "_run_review", review_mock):
+        out = await d._run_plan_verification(
+            [_state("t1", "done", output="本批产出")], "聚合"
+        )
+    review_mock.assert_not_awaited()
+    assert "tasks_failed" in out
+    assert "[t0] failed: early boom" in out
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_freezes_plan_and_records_verification(tmp_path, monkeypatch):
+    """评审 MEDIUM-3：首派发路径真实调用冻结 + 验证环落库。"""
+    from backend.tests.unit.test_chat_dispatcher_topology import _inject_plan
+
+    d = _mk_dispatcher(tmp_path, monkeypatch)
+    d._semaphore = asyncio.Semaphore(4)
+    d.total_tasks = 1
+    _inject_plan(d, [("t1", "目标一", "writer", [])])
+
+    async def fake_run(state):
+        state.status = "done"
+        return "产出"
+
+    d._run_subagent = fake_run
+    fake_review = AsyncMock(
+        return_value={
+            "verdict": "pass",
+            "block": "\n\n## 复核结果（reviewer）",
+            "assertion_count": 1,
+            "assertions": [],
+        }
+    )
+    with patch.object(d, "_run_review", fake_review):
+        await d.dispatch(
+            [{"task_id": "t1", "agent_id": "writer", "goal": "目标一"}]
+        )
+
+    raw = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
+    assert raw["approved_plan"]["digest"]
+    assert raw["verification"]["status"] == "PASS"
+    fake_review.assert_awaited_once()

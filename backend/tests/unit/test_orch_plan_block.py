@@ -9,7 +9,7 @@ def test_short_plan_full_rendering_with_freeze_directive():
     block = build_orch_plan_block(
         [{"task_id": "t1", "agent_id": "coder", "goal": "实现功能"}]
     )
-    assert "- 1. [coder] 实现功能" in block
+    assert "- 1. [coder] t1: 实现功能" in block
     assert "已获批准并冻结" in block
     assert "压缩展示" not in block
 

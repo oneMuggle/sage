@@ -210,11 +210,16 @@ async def run_review(
     lane_id = f"lane-review-{run_id}"
     task_id = f"task-review-{run_id}"
 
+    # P1-6：只读工具的工作区根经 Task.parameters 透传给 SubagentRunner
+    # （runner 从 workspace_dir/scratch_dir 取 policy_root）。
+    review_params: Dict[str, Any] = {"goal": review_goal}
+    if policy_root:
+        review_params["workspace_dir"] = str(policy_root)
     task = Task(
         task_id=task_id,
         name=f"Review {run_id}",
         description=review_goal,
-        parameters={"goal": review_goal},
+        parameters=review_params,
     )
     task_registry.create_task(task)
     task_registry.mark_running(task_id)

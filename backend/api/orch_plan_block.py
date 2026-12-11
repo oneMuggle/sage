@@ -38,7 +38,8 @@ def build_orch_plan_block(plan_items: List[Dict[str, Any]]) -> str:
     工具）。
     """
     plan_block = "\n".join(
-        f"- {i}. [{it.get('agent_id', 'primary')}] {it.get('goal', '')}"
+        f"- {i}. [{it.get('agent_id', 'primary')}] "
+        f"{it.get('task_id') or f't{i}'}: {it.get('goal', '')}"
         for i, it in enumerate(plan_items, 1)
     )
     if len(plan_block) > COMPACT_PLAN_BLOCK_CHARS:

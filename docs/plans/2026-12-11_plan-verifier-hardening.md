@@ -47,8 +47,9 @@
     max_total_chars=600)`：去空、逐条截断、总数封顶（review 与
     deterministic gate 共用）。
   - `deterministic_plan_verdict(states)`：输入 ChatTaskState-like 对象：
-    - 存在 failed/cancelled/skipped 任务 → `status=FAIL,
-      reason="tasks_failed"`，evidence 取前 3 条 `[tid] status: error[:160]`；
+    - 存在 failed/cancelled 任务 → `status=FAIL,
+      reason="tasks_failed"`，evidence 取前 3 条 `[tid] status: error[:160]`
+      （skipped 不硬判负：用户单步跳过/级联 skip 交 reviewer）；
     - 否则全部 done 且所有产出为空白 → `status=FAIL,
       reason="no_deliverables"`；
     - 其余（可判定通过或无法判定）→ None（回落 LLM reviewer）。
@@ -100,18 +101,21 @@
 - [x] 步骤 5：`plan_freeze.py` + `build_orch_plan_block` 压缩/冻结约束 + 单测
 - [x] 步骤 6：前端 verificationNarrative + 测试
 - [x] 步骤 7：定向测试 + ruff/tsc/prettier/py38/架构门禁
-- [ ] 步骤 8：评审代理 + 修复
+- [x] 步骤 8：评审代理 + 修复（WARNING：1 HIGH policy_root 死参数 + 3 MEDIUM + 精选 LOW 已修）
 - [ ] 步骤 9：main PR → CI → 合并；release/win7 cherry-pick 同步
 
 ## 风险评估与依赖
 
-- **确定性 FAIL 语义收窄**：仅"确定未交付"（失败/取消/跳过、零产出）
-  直接判负；PASS/PARTIAL 永远经 reviewer。失败任务被 conductor 重派
-  成功时，原 task_id 仍计入失败——与"计划全量交付"语义一致，evidence
-  明示来源。
-- **只读 reviewer 能力变化**：reviewer 原本零工具，新增只读工具是增强；
-  工作区根缺省（None）时退化为临时 scratch（只读但不可读项目），与现状
-  不劣化。
+- **确定性 FAIL 语义收窄**：仅"确定未交付"（failed/cancelled 任务、零产出）
+  直接判负；`skipped` 不硬判负（用户单步跳过 / 级联 skip 交 reviewer，
+  级联上游 failed 自身已触发 FAIL）；PASS/PARTIAL 永远经 reviewer。失败
+  任务被 conductor 重派成功时，原 task_id 仍计入失败——与"计划全量交付"
+  语义一致，evidence 明示来源。gate 的状态口径取 run 级终态（多批派发
+  可见早批失败），reviewer 聚合文本口径不变。
+- **只读 reviewer 能力变化**：reviewer 由零工具升级为只读工具（工作区根
+  经 `Task.parameters.workspace_dir` 透传，指向编排 workspace；缺省时退化
+  为临时 scratch 且用后清理）；bare 构造省全量注册成本。
 - **冻结元数据**：只写 `plan_json.approved_plan`，不产生修订，不影响
-  调度；超限/畸变 fail-open。
+  调度；计划修订快照剔除全量副本（只留 digest/frozen_at/revision）；
+  超限/畸变 fail-open。
 - 依赖：既有验证环（C5 三态）、plan_updated 事件、RunSummaryPanel。
