@@ -846,7 +846,27 @@ class ChatDispatcher:
             run.plan_json = json.dumps(raw, ensure_ascii=False)
             self._orch_run_repo.upsert(run)
             try:
-                record_plan_revision(self.run_id, run.plan_json, reason=reason)
+                revision_raw = raw
+                if "approved_plan" in raw:
+                    # P1-6：修订快照不重复存冻结计划全量副本（run 主记录
+                    # 已保留完整快照）——修订只留 digest/frozen_at/revision。
+                    frozen = raw.get("approved_plan") or {}
+                    revision_raw = {
+                        key: value
+                        for key, value in raw.items()
+                        if key != "approved_plan"
+                    }
+                    if isinstance(frozen, dict):
+                        revision_raw["approved_plan"] = {
+                            "digest": frozen.get("digest"),
+                            "frozen_at": frozen.get("frozen_at"),
+                            "revision": frozen.get("revision"),
+                        }
+                record_plan_revision(
+                    self.run_id,
+                    json.dumps(revision_raw, ensure_ascii=False),
+                    reason=reason,
+                )
             except Exception as rev_exc:  # noqa: BLE001 — 修订落库不阻塞计划调整
                 logger.warning(
                     "plan 修订落库失败 run_id=%s err=%s", self.run_id, rev_exc
@@ -942,6 +962,30 @@ class ChatDispatcher:
         self._write_overlap_snapshot = snapshot
         self._publish_plan_updated({"action": "write_overlap", "overlaps": snapshot})
         self._persist_plan("write_overlap")
+
+    def _freeze_approved_plan(self) -> None:
+        """P1-6（2026-12-11）：首次派发冻结已批准计划（plan_json.approved_plan）。
+
+        计划锁定后的审计基线：一次写入永不覆写，不产生修订记录、不改调度。
+        fail-open（冻结失败只记 debug）。
+        """
+        try:
+            run = self._orch_run_repo.get(self.run_id)
+            if run is None or not run.plan_json:
+                return
+            raw = json.loads(run.plan_json)
+            if not isinstance(raw, dict) or raw.get("approved_plan"):
+                return
+            from backend.orchestration.plan_freeze import freeze_approved_plan
+
+            snapshot = freeze_approved_plan(run.plan_json, int(time.time() * 1000))
+            if snapshot is None:
+                return
+            raw["approved_plan"] = snapshot
+            run.plan_json = json.dumps(raw, ensure_ascii=False)
+            self._orch_run_repo.upsert(run)
+        except Exception as exc:  # noqa: BLE001 — 冻结元数据 fail-open
+            logger.debug("计划冻结失败 run=%s: %s", self.run_id, exc)
 
     def update_pending_task(
         self,
@@ -1462,6 +1506,8 @@ class ChatDispatcher:
             self._publish_run_lifecycle("run.started")
         # P2-7: 首 dispatch 从 orch_runs.plan_json 读权威计划建索引（只建一次）。
         self._ensure_plan_loaded()
+        # P1-6（2026-12-11）：计划已锁定 —— 冻结批准快照（仅元数据，幂等）。
+        self._freeze_approved_plan()
         states: List[ChatTaskState] = []
         # RP1 (round34): 被 cancel_pending_task 取消、本次派发请求中被跳过的
         # 任务编号 —— 聚合尾部显式告知 conductor，避免其反复重派已取消任务。
@@ -1905,33 +1951,7 @@ class ChatDispatcher:
                 plan_covered = self._next_task_index >= self.total_tasks
             if plan_covered:
                 self._reviewed = True
-                try:
-                    # Round 4 (2026-09-19): 验收检查结果注入 reviewer 输入
-                    # （advisory → 经 NEGATIVE_EVIDENCE 规则联动 verdict）。
-                    acceptance_block = build_acceptance_block(states)
-                    review = await self._run_review(
-                        aggregated, acceptance_block=acceptance_block
-                    )
-                    aggregated = aggregated + review["block"]
-                    # A4：verdict 写回各子 lane + review lane 自身 metadata，
-                    # 交付抽屉经 listLanes 直接展示（review.submitted 事件只
-                    # 落在 review lane 下，子 lane 另无 run 关联可查）。
-                    self._stamp_review_verdict(
-                        states,
-                        review["verdict"],
-                        review["assertion_count"],
-                    )
-                    # C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL +
-                    # evidence）写回 plan_json 与 plan_updated。
-                    from backend.orchestration.review import (
-                        build_plan_verification,
-                    )
-
-                    self._record_plan_verification(
-                        build_plan_verification(review)
-                    )
-                except Exception as exc:  # noqa: BLE001 — 复核失败降级
-                    logger.warning("编排复核失败，跳过验证: %s", exc)
+                aggregated = await self._run_plan_verification(states, aggregated)
         # RP1 (round34): 部分跳过时显式告知 —— 否则 conductor 看到"已收到
         # X/X"会误判全部完成，或反复重派已取消任务。
         if skipped_cancelled:
@@ -3110,8 +3130,84 @@ class ChatDispatcher:
 
         return parse_assertions(raw)
 
+    def _verification_gate_states(
+        self, batch_states: List[ChatTaskState]
+    ) -> List[ChatTaskState]:
+        """确定性 gate 的状态口径 —— 计划任务取 run 级终态。
+
+        ``dispatch(states)`` 只含本批派发的任务；多批派发时早批的失败不在
+        其中。gate 只看任务终态（与 reviewer 的聚合文本口径解耦）——有计划
+        时用 run 级 ``_states`` 中属于计划的任务；无计划（ad-hoc）回落本批。
+        """
+        if not self._plan_by_id:
+            return batch_states
+        plan_ids = set(self._plan_by_id)
+        plan_states = [
+            state for task_id, state in self._states.items() if task_id in plan_ids
+        ]
+        return plan_states or batch_states
+
+    async def _run_plan_verification(
+        self, states: List[ChatTaskState], aggregated: str
+    ) -> str:
+        """P1-6（2026-12-11）：计划级验证 —— 确定性 gate 先行，未命中回退 reviewer。
+
+        确定性 gate 只短路 FAIL（失败/取消/跳过任务、零交付）—— PASS /
+        PARTIAL 永远交 reviewer 裁决，绝不"没检查就放行"。gate 命中时跳过
+        LLM reviewer（省 token 且结论稳定），照常写回 lane verdict、推
+        ``task_review`` 事件、落计划级验证记录。reviewer 失败降级
+        （绝不影响聚合结果返回）。
+        """
+        from backend.orchestration.plan_verify_gate import (
+            build_deterministic_block,
+            deterministic_plan_verdict,
+        )
+
+        gate = deterministic_plan_verdict(self._verification_gate_states(states))
+        if gate is not None:
+            # gate 分支与 reviewer 分支同一不变量：验证失败绝不阻塞聚合。
+            try:
+                self._stamp_review_verdict(states, "fail", 0)
+                self._emit_task_review(
+                    f"task-review-{self.run_id}",
+                    "fail",
+                    0,
+                    f"确定性门禁：{gate.get('reason')}",
+                )
+                self._record_plan_verification(gate)
+                return aggregated + build_deterministic_block(gate)
+            except Exception as exc:  # noqa: BLE001 — 验证记录失败降级
+                logger.warning("确定性验证记录失败，跳过: %s", exc)
+                return aggregated
+        try:
+            # Round 4 (2026-09-19): 验收检查结果注入 reviewer 输入
+            # （advisory → 经 NEGATIVE_EVIDENCE 规则联动 verdict）。
+            acceptance_block = build_acceptance_block(states)
+            review = await self._run_review(
+                aggregated,
+                acceptance_block=acceptance_block,
+                policy_root=self.workspace_root,
+            )
+            # A4：verdict 写回各子 lane + review lane 自身 metadata，
+            # 交付抽屉经 listLanes 直接展示（review.submitted 事件只
+            # 落在 review lane 下，子 lane 另无 run 关联可查）。
+            self._stamp_review_verdict(
+                states,
+                review["verdict"],
+                review["assertion_count"],
+            )
+            # C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL +
+            # evidence）写回 plan_json 与 plan_updated。
+            from backend.orchestration.review import build_plan_verification
+
+            self._record_plan_verification(build_plan_verification(review))
+            return aggregated + review["block"]
+        except Exception as exc:  # noqa: BLE001 — 复核失败降级
+            logger.warning("编排复核失败，跳过验证: %s", exc)
+            return aggregated
+
     async def _run_review(
-        self, aggregated: str, acceptance_block: str = ""
+        self, aggregated: str, acceptance_block: str = "", policy_root: Optional[str] = None
     ) -> dict:
         """P0-2 验证环 —— 委托 review.run_review（Wave 3 B1 提取，行为不变）。
 
@@ -3130,6 +3226,8 @@ class ChatDispatcher:
             llm_config=self.llm_config,
             max_chars=MAX_SUBAGENT_RESULT_CHARS,
             emit_review=self._emit_task_review,
+            # P1-6：reviewer 只读工具的工作区根（编排 workspace 绑定）。
+            policy_root=policy_root,
         )
 
     def _stamp_review_verdict(

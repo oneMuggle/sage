@@ -255,3 +255,96 @@ class TestBuildReviewBlockWording:
     def test_pass_all_checked(self):
         block = build_review_block("pass", 3)
         assert "全部断言通过" in block
+
+
+def test_plan_verification_evidence_capped_and_truncated():
+    """P1-6：evidence brief 硬上限（≤3 条 / 单条 ≤200 字符）。"""
+    assertions = [
+        {"statement": "x" * 500, "type": "negative_evidence", "confidence": 0.9},
+        {"statement": "b", "type": "negative_evidence", "confidence": 0.9},
+        {"statement": "c", "type": "negative_evidence", "confidence": 0.9},
+        {"statement": "d", "type": "negative_evidence", "confidence": 0.9},
+    ]
+    record = build_plan_verification(
+        {"verdict": "fail", "assertion_count": 4, "assertions": assertions}
+    )
+    assert record["failed_count"] == 4
+    assert len(record["evidence"]) <= 3
+    assert all(len(item) <= 200 for item in record["evidence"])
+
+
+def test_plan_verification_passes_gate_through():
+    """P1-6：确定性门禁来源标记随验证记录透传。"""
+    record = build_plan_verification(
+        {
+            "verdict": "fail",
+            "assertion_count": 1,
+            "assertions": [
+                {"statement": "s", "type": "negative_evidence", "confidence": 0.9}
+            ],
+            "gate": "deterministic",
+        }
+    )
+    assert record["gate"] == "deterministic"
+
+
+@pytest.mark.asyncio()
+async def test_run_review_truncates_raw_output(monkeypatch):
+    """P1-6：reviewer 原始输出解析前截断到 MAX_REVIEW_OUTPUT_CHARS。"""
+    import backend.orchestration.review as review_mod
+    from backend.orchestration.review import MAX_REVIEW_OUTPUT_CHARS
+
+    captured = {}
+
+    def fake_parse(raw):
+        captured["len"] = len(raw)
+        return []
+
+    async def fake_run_lane(executor, lane, agent_id):
+        return {
+            "status": "succeeded",
+            "result": {"output": "x" * (MAX_REVIEW_OUTPUT_CHARS + 500)},
+        }
+
+    monkeypatch.setattr(review_mod, "parse_assertions", fake_parse)
+    monkeypatch.setattr(review_mod, "run_lane_with_retry", fake_run_lane)
+    await run_review(
+        run_id="r-cap",
+        aggregated="a",
+        task_registry=MagicMock(),
+        lane_registry=MagicMock(),
+        event_recorder=MagicMock(),
+        llm_config={"model": "x"},
+    )
+    assert captured["len"] == MAX_REVIEW_OUTPUT_CHARS
+
+
+@pytest.mark.asyncio()
+async def test_run_review_passes_policy_root_and_readonly_runner(monkeypatch):
+    """P1-6：policy_root 落 Task.parameters.workspace_dir；runner 只读构造。"""
+    import backend.orchestration.review as review_mod
+
+    task_registry = MagicMock()
+    runner_cls = MagicMock(return_value=MagicMock())
+
+    async def fake_run_lane(executor, lane, agent_id):
+        return {
+            "status": "succeeded",
+            "result": {"output": "[FACT] ok (confidence: 0.9)"},
+        }
+
+    monkeypatch.setattr(review_mod, "SubagentRunner", runner_cls)
+    monkeypatch.setattr(review_mod, "run_lane_with_retry", fake_run_lane)
+    await run_review(
+        run_id="r-ws",
+        aggregated="a",
+        task_registry=task_registry,
+        lane_registry=MagicMock(),
+        event_recorder=MagicMock(),
+        llm_config={"model": "x"},
+        policy_root="/tmp/orch-workspace",
+    )
+    created_task = task_registry.create_task.call_args[0][0]
+    assert created_task.parameters["workspace_dir"] == "/tmp/orch-workspace"
+    runner_cls.assert_called_once()
+    assert runner_cls.call_args.kwargs.get("readonly") is True

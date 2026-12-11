@@ -233,6 +233,10 @@ class SubagentRunner:
         # TEC M3.2: 子代理后台派发策略 —— "allow"（默认，历史行为）/ "deny"。
         # "deny" 时子 agent 构造的子 agent 不能再开后台任务。
         background_mode: str = BACKGROUND_ALLOW,
+        # P1-6（2026-12-11）：只读验证子代理 —— True 时把 child 的工具注册表
+        # 结构性换装为只读集（read_file/list_dir/检索/浏览器，无写/执行工具）。
+        # reviewer lane 使用；默认 False 保持历史行为。
+        readonly: bool = False,
     ) -> None:
         self._llm_config = llm_config
         # P0-3 (2026-08-20): 取消事件 —— ChatDispatcher._cancelled 传入，
@@ -268,6 +272,8 @@ class SubagentRunner:
         self._denied_tools: FrozenSet[str] = frozenset(denied_tools or ())
         # TEC M3.2: 子代理后台派发策略 —— 透传到子 agent 的 ToolPolicy.background_mode。
         self._background_mode = background_mode
+        # P1-6: 只读模式 —— child 构造后换装只读工具注册表（reviewer lane）。
+        self._readonly = readonly
 
     async def __call__(self, task: Any, agent_id: Optional[str]) -> Dict[str, Any]:
         """Run one subtask via SageAgent.run_loop; return executor-usable dict.
@@ -356,12 +362,30 @@ class SubagentRunner:
 
         agent_cls = load_attr(_AGENT_MODULE, "SageAgent", globals())
         child_kwargs: Dict[str, Any] = {"agent_id": agent_id, "policy": policy}
+        # P1-6：只读 reviewer 不需要记忆栈/全量注册表 —— bare 构造后再换装
+        # 只读表（省一次全量注册 + MCP 冷启动）；老签名桩不支持 bare 时跳过。
+        if self._readonly and func_accepts_kwarg(agent_cls, "bare"):
+            child_kwargs["bare"] = True
         # M2.5: 窄签名测试桩不含 pause_state —— 探测后透传。
         if self._pause_state is not None and func_accepts_kwarg(
             agent_cls, "pause_state"
         ):
             child_kwargs["pause_state"] = self._pause_state
         child = agent_cls(**child_kwargs)
+        # P1-6（2026-12-11）：只读验证子代理 —— 结构性换装只读工具注册表。
+        # 工作区根优先用本任务的 policy_root（reviewer 由 run_review 传编排
+        # workspace；缺省退化为临时 scratch，只读且不写用户工作区）。
+        if self._readonly:
+            from backend.tools.agent_tool import build_readonly_tool_registry
+
+            readonly_policy = (
+                ToolPolicy(workspace_root=str(policy_root)) if policy_root else None
+            )
+            readonly_registry = build_readonly_tool_registry(readonly_policy)
+            child.tool_registry = readonly_registry
+            child._owned_workspace_root = getattr(  # noqa: SLF001 — 生命周期元数据
+                readonly_registry, "_owned_workspace_root", None
+            )
         # live-events P1: auto 模式注入自动批准包装 enforcer（非危险工具
         # 放行，破坏性/可疑/边界升级仍转人工）。构造失败 → None → 子代理
         # 走默认路径（从 settings 现读，逐次审批）。
@@ -447,6 +471,14 @@ class SubagentRunner:
                 # 等待 cancel 完成，避免任务泄漏
                 with contextlib.suppress(asyncio.CancelledError):
                     await watcher
+            # P1-6：只读 reviewer 在无工作区根时退化为自有临时工作区 ——
+            # 用后清理，避免每次复核遗留临时目录。
+            if self._readonly:
+                owned_root = getattr(child, "_owned_workspace_root", None)
+                if owned_root:
+                    from backend.tools.agent_tool import _cleanup_subagent_workspace
+
+                    _cleanup_subagent_workspace(owned_root)
 
         if not collected:
             if self._interrupt_event is not None and self._interrupt_event.is_set():

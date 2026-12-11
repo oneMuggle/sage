@@ -95,3 +95,32 @@ describe('verificationReasonText — not_checked 文案', () => {
     expect(text).not.toContain('未通过');
   });
 });
+
+describe('P1-6 确定性门禁原因', () => {
+  it('tasks_failed → FAIL + 任务失败文案', () => {
+    const v = normalizeVerification({
+      status: 'FAIL',
+      verdict: 'fail',
+      reason: 'tasks_failed',
+      failed_count: 2,
+    });
+    expect(v.status).toBe('FAIL');
+    expect(v.reason).toBe('tasks_failed');
+    expect(verificationReasonText(v)).toContain('2 个任务失败/取消');
+  });
+
+  it('no_deliverables → FAIL + 无产出文案', () => {
+    const v = normalizeVerification({ status: 'FAIL', reason: 'no_deliverables' });
+    expect(v.status).toBe('FAIL');
+    expect(verificationReasonText(v)).toBe('任务无有效产出');
+  });
+
+  it('gate 标记透传', () => {
+    const v = normalizeVerification({
+      status: 'FAIL',
+      reason: 'tasks_failed',
+      gate: 'deterministic',
+    });
+    expect(v.gate).toBe('deterministic');
+  });
+});

@@ -430,3 +430,59 @@ async def test_runner_replays_history_with_system_and_recent_messages():
     assert len(messages) == MAX_REPLAY_MESSAGES + 2
     assert messages[1] == history[-MAX_REPLAY_MESSAGES]
     assert fake.captured_user_content == "新的追问"
+
+
+@pytest.mark.asyncio()
+async def test_runner_readonly_swaps_in_readonly_registry(tmp_path):
+    """P1-6：readonly=True → child 工具注册表换装为只读集（无写/执行工具）。"""
+    from backend.orchestration.subagent_runner import SubagentRunner
+
+    created = []
+
+    class _RegistryAgent(_FakeSageAgent):
+        def __init__(self, agent_id=None, policy=None):
+            super().__init__()
+            self.tool_registry = None
+            self._owned_workspace_root = None
+            created.append(self)
+
+    task = _make_task(goal="复核产出", scratch=str(tmp_path))
+    with patch(
+        "backend.orchestration.subagent_runner.get_enabled_agent",
+        return_value=_DUMMY_PROFILE,
+    ), patch("backend.orchestration.subagent_runner.SageAgent", _RegistryAgent):
+        await SubagentRunner(readonly=True)(task, "reviewer")
+
+    names = set(created[0].tool_registry.list_names())
+    assert "read_file" in names
+    assert "list_dir" in names
+    assert "write_file" not in names
+    assert "shell" not in names
+
+
+@pytest.mark.asyncio()
+async def test_runner_readonly_cleans_owned_workspace_when_no_root():
+    """P1-6：readonly 且无工作区根 → 自有临时工作区运行后清理。"""
+    from pathlib import Path
+
+    from backend.orchestration.subagent_runner import SubagentRunner
+
+    created = []
+
+    class _RegistryAgent(_FakeSageAgent):
+        def __init__(self, agent_id=None, policy=None):
+            super().__init__()
+            self.tool_registry = None
+            self._owned_workspace_root = None
+            created.append(self)
+
+    task = _make_task(goal="复核")  # 无 scratch → policy_root None
+    with patch(
+        "backend.orchestration.subagent_runner.get_enabled_agent",
+        return_value=_DUMMY_PROFILE,
+    ), patch("backend.orchestration.subagent_runner.SageAgent", _RegistryAgent):
+        await SubagentRunner(readonly=True)(task, "reviewer")
+
+    owned = created[0]._owned_workspace_root
+    assert owned is not None
+    assert not Path(owned).exists()
