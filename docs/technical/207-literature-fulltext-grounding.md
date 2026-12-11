@@ -61,13 +61,14 @@
 
 ## 测试
 
-- `test_fulltext_index.py`（9）：run 定位 / 分块 / 来源收集与标题映射 /
-  注入式抽取 / 中文 bigram FTS / 向量通道与 RRF / 损坏索引 fail-open /
-  manifest 缓存复用与变化重建；
+- `test_fulltext_index.py`（11）：run 定位（含生产形态护照目录）/ 分块 / 来源收集与
+  标题映射（最短长度 + 最长匹配 + run 目录包含校验）/ 注入式抽取 / 中文 bigram FTS /
+  查询特殊字符安全 / 向量通道与 RRF / 损坏索引 fail-open / manifest 缓存复用与
+  变化重建 / 部分 PDF 抽取失败仍缓存命中；
 - `tests/unit/services/test_fulltext_retriever.py`（6）：白名单过滤 / 无 PDF /
   默认 embedder 配置 / 超时与异常 fail-open；
-- grounding 14 项（含 fulltext 排序与预算）、写作 97 项、审稿与产物链 57 项、
-  全量定向回归 945 项（main env）；py38 定向 48 项。
+- grounding 15 项（含 fulltext 排序、预算与 EVIDENCE 分隔符转义）、写作 97 项、
+  审稿与产物链 59 项、全量定向回归（main env）；py38 定向复跑。
 
 ## 边界与未做事项
 

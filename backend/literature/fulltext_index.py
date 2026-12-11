@@ -21,9 +21,11 @@ import logging
 import os
 import re
 import sqlite3
+import threading
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -33,6 +35,10 @@ DEFAULT_CHUNK_CHARS = 800
 DEFAULT_CHUNK_OVERLAP = 100
 DEFAULT_TOP_K = 5
 RRF_K = 60
+
+#: 每个索引路径一把构建锁，避免同 run 的并发请求同时重建/互相删除 tmp 库。
+_BUILD_LOCKS: Dict[str, threading.Lock] = {}
+_BUILD_LOCKS_GUARD = threading.Lock()
 
 _ASCII_RE = re.compile(r"[a-z0-9_]+")
 _CJK_RE = re.compile(r"[一-鿿]+")
@@ -63,15 +69,22 @@ def _get(obj: Any, key: str, default: Any = None) -> Any:
 
 
 def locate_run_dir(path: Path) -> Optional[Path]:
-    """从 passport 目录（``<run>/export/passport``）、export 或 run 目录定位 run。"""
+    """从 passport 目录（``<run>/export/passport``）、export 或 run 目录定位 run。
+
+    注意：生产护照目录自身含 ``papers.jsonl``，必须靠 ``manifest.json`` 排除，
+    否则会把护照目录误当 run 目录、永远扫不到 ``<run>/pdf``。
+    """
     candidate = Path(path)
     for _ in range(4):
-        if candidate.is_dir() and (
-            (candidate / "pdf").is_dir()
-            or (candidate / "export").is_dir()
-            or (candidate / "papers.jsonl").is_file()
-        ):
-            return candidate
+        if candidate.is_dir():
+            is_passport = (candidate / "manifest.json").is_file()
+            has_run_marker = (
+                (candidate / "export").is_dir()
+                or (candidate / "pdf").is_dir()
+                or ((candidate / "papers.jsonl").is_file() and not is_passport)
+            )
+            if has_run_marker:
+                return candidate
         if candidate.parent == candidate:
             return None
         candidate = candidate.parent
@@ -84,12 +97,17 @@ def _normalize(text: str) -> str:
 
 def _match_key(stem: str, titles: Sequence[Tuple[str, str]]) -> Optional[str]:
     normalized = _normalize(stem)
-    if not normalized:
+    if len(normalized) < 6:  # 过短文件名易误配，宁可保留无 key
         return None
+    best: Optional[Tuple[int, str]] = None  # (标题归一长度, key)
     for title_norm, key in titles:
-        if title_norm and (normalized in title_norm or title_norm in normalized):
-            return key
-    return None
+        if (
+            title_norm
+            and (normalized in title_norm or title_norm in normalized)
+            and (best is None or len(title_norm) > best[0])
+        ):
+            best = (len(title_norm), key)
+    return best[1] if best else None
 
 
 def collect_sources(
@@ -102,6 +120,7 @@ def collect_sources(
     rows = [paper for paper in papers or () if paper]
     sources: List[Tuple[Optional[str], Path]] = []
     seen: set = set()
+    run_root = Path(run_dir).resolve()
 
     for paper in rows:
         key = _get(paper, "paper_key")
@@ -112,6 +131,11 @@ def collect_sources(
         if not path.is_file():
             continue
         resolved = path.resolve()
+        try:
+            resolved.relative_to(run_root)  # 只信任 run 目录内的全文路径
+        except ValueError:
+            logger.warning("fulltext_path 越出运行目录，跳过: %s", path)
+            continue
         if resolved in seen:
             continue
         seen.add(resolved)
@@ -236,19 +260,34 @@ def _manifest_hash(stats: Sequence[Tuple[str, float, int]], embed_model: str) ->
     return digest.hexdigest()
 
 
+def _build_lock(index_path: Path) -> threading.Lock:
+    key = str(Path(index_path).resolve())
+    with _BUILD_LOCKS_GUARD:
+        lock = _BUILD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _BUILD_LOCKS[key] = lock
+        return lock
+
+
 def build_fulltext_index(
     index_path: Path,
     documents: Sequence[Tuple[Optional[str], str, str]],
     *,
     embedder: Optional[Embedder] = None,
     embed_model: str = "none",
+    manifest_hash: Optional[str] = None,
 ) -> int:
-    """重建索引（原子替换）；返回写入的块数。异常时清理临时库并抛出。"""
+    """重建索引（原子替换）；返回写入的块数。异常时清理临时库并抛出。
+
+    ``manifest_hash`` 缺省时按成功抽取的文档计算；调用方（ensure_*）应传入
+    基于**全部来源**的哈希，保证部分 PDF 抽取失败时缓存仍能命中。
+    """
     index_path = Path(index_path)
     index_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = index_path.with_name(index_path.name + ".tmp")
-    if tmp_path.exists():
-        tmp_path.unlink()
+    tmp_path = index_path.with_name(
+        f"{index_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    )
 
     chunks: List[Tuple[int, Optional[str], str]] = []
     stats: List[Tuple[str, float, int]] = []
@@ -294,7 +333,7 @@ def build_fulltext_index(
                 )
         conn.execute(
             "INSERT INTO meta(key, value) VALUES ('manifest_hash', ?)",
-            (_manifest_hash(stats, embed_model),),
+            (manifest_hash or _manifest_hash(stats, embed_model),),
         )
         conn.execute(
             "INSERT INTO meta(key, value) VALUES ('embed_model', ?)", (embed_model,)
@@ -341,15 +380,11 @@ def _fts_rankings(
 
 
 def _vector_rankings(
-    conn: sqlite3.Connection, query: str, embedder: Embedder, limit: int
+    conn: sqlite3.Connection, query_vector: np.ndarray, limit: int
 ) -> List[Tuple[int, Optional[str], str]]:
     vector_rows = conn.execute("SELECT id, vector_json FROM vectors").fetchall()
     if not vector_rows:
         return []
-    query_vectors = embedder([query])
-    if not query_vectors or not query_vectors[0]:
-        return []
-    query_vector = np.asarray(query_vectors[0], dtype=float)
     query_norm = float(np.linalg.norm(query_vector))
     if query_norm == 0.0:
         return []
@@ -390,15 +425,23 @@ def search_fulltext(
     index_path = Path(index_path)
     if not index_path.is_file():
         return []
+    query_vector: Optional[np.ndarray] = None
+    if embedder is not None:
+        try:
+            vectors = embedder([query])
+            if vectors and vectors[0]:
+                query_vector = np.asarray(vectors[0], dtype=float)
+        except Exception as exc:  # noqa: BLE001 — 查询嵌入失败回退关键词通道
+            logger.warning("全文查询嵌入失败，回退关键词通道: %s", exc)
     try:
         conn = sqlite3.connect(str(index_path))
         try:
             conn.row_factory = sqlite3.Row
             fts_rows = _fts_rankings(conn, query, top_k)
             vector_rows: List[Tuple[int, Optional[str], str]] = []
-            if embedder is not None:
+            if query_vector is not None:
                 try:
-                    vector_rows = _vector_rankings(conn, query, embedder, top_k)
+                    vector_rows = _vector_rankings(conn, query_vector, top_k)
                 except Exception as exc:  # noqa: BLE001 — 向量通道失败回退关键词
                     logger.warning("全文向量检索失败，回退关键词通道: %s", exc)
         finally:
@@ -460,20 +503,28 @@ def ensure_passport_index(
     root = Path(index_root) if index_root is not None else _default_index_root()
     index_dir = root / hashlib.sha1(str(run_dir.resolve()).encode()).hexdigest()[:16]
     index_path = index_dir / "index.sqlite3"
-    if index_path.is_file() and _read_meta(index_path, "manifest_hash") == manifest:
-        return index_path
+    with _build_lock(index_path):
+        if (
+            index_path.is_file()
+            and _read_meta(index_path, "manifest_hash") == manifest
+        ):
+            return index_path
 
-    documents = extract_documents(sources, extractor=extractor)
-    if not documents:
-        return None
-    try:
-        build_fulltext_index(
-            index_path, documents, embedder=embedder, embed_model=embed_model
-        )
-    except Exception as exc:  # noqa: BLE001 — 建索引失败不得阻塞写作/审稿
-        logger.warning("全文索引构建失败: %s", exc)
-        return None
-    return index_path
+        documents = extract_documents(sources, extractor=extractor)
+        if not documents:
+            return None
+        try:
+            build_fulltext_index(
+                index_path,
+                documents,
+                embedder=embedder,
+                embed_model=embed_model,
+                manifest_hash=manifest,
+            )
+        except Exception as exc:  # noqa: BLE001 — 建索引失败不得阻塞写作/审稿
+            logger.warning("全文索引构建失败: %s", exc)
+            return None
+        return index_path
 
 
 __all__ = [

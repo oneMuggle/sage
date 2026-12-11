@@ -13,6 +13,7 @@ import asyncio
 import functools
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterable, List, Optional
@@ -29,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_S = 8.0
 _UNSET = object()
+
+#: 专用有界线程池：超时无法取消线程，靠小池隔离，避免拖垮默认 executor。
+_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fulltext-retrieve")
 
 
 def _embedding_config() -> Optional[dict]:
@@ -145,7 +149,7 @@ async def aretrieve(
     )
     try:
         return await asyncio.wait_for(
-            loop.run_in_executor(None, func), timeout=max(timeout, 0.01)
+            loop.run_in_executor(_EXECUTOR, func), timeout=max(timeout, 0.01)
         )
     except asyncio.TimeoutError:  # noqa: UP041 — py3.10 下 wait_for 抛 asyncio.TimeoutError（3.11 才并入内置）
         logger.warning("全文检索超时（>%.1fs），跳过", timeout)

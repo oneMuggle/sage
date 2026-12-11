@@ -14,7 +14,7 @@ def _make_run(tmp_path: Path) -> Path:
     (run / "pdf").mkdir(parents=True)
     passport = run / "export" / "passport"
     passport.mkdir(parents=True)
-    (run / "pdf" / "T.pdf").write_bytes(b"%PDF-1.4")
+    (run / "pdf" / "RAG Survey.pdf").write_bytes(b"%PDF-1.4")
     return passport
 
 
@@ -24,7 +24,7 @@ def _extractor(_path):
 
 def test_retrieve_returns_hits_and_filters_allowed_keys(tmp_path):
     passport = _make_run(tmp_path)
-    papers = [{"paper_key": "p1", "title": "T"}]
+    papers = [{"paper_key": "p1", "title": "RAG Survey"}]
     hits = fulltext_retriever.retrieve(
         passport,
         papers,

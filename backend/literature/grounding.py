@@ -78,6 +78,8 @@ def _score(text: str, terms: Set[str]) -> float:
 
 def _truncate(text: str, limit: int) -> str:
     text = re.sub(r"\s+", " ", text).strip()  # 折叠换行/连续空白，防注入排版逃逸
+    # 外部文本中的证据围栏分隔符一律转义，防止逃逸 EVIDENCE 块
+    text = text.replace("<<EVIDENCE>>", "‹EV›").replace("<<END_EVIDENCE>>", "‹/EV›")
     if len(text) <= limit:
         return text
     return text[:limit] + "…"
