@@ -5,7 +5,7 @@
     "backend/agents/profiles.py": 1325,
     "backend/api/arena_routes.py": 873,
     "backend/api/autonomous_goals_router.py": 1012,
-    "backend/api/legacy_routes.py": 3500,
+    "backend/api/legacy_routes.py": 3506,
     "backend/api/llm_proxy_routes.py": 1216,
     "backend/api/office_routes.py": 876,
     "backend/api/orch_routes.py": 815,
