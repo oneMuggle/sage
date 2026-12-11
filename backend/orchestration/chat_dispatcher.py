@@ -59,6 +59,10 @@ from backend.orchestration.wave_progress import (
     wave_completed_event,
     wave_started_event,
 )
+from backend.orchestration.write_scope import (
+    detect_wave_overlaps,
+    normalize_write_scopes,
+)
 from backend.services.usage_tracker import set_current_run_id, set_current_task_id
 
 logger = logging.getLogger(__name__)
@@ -366,6 +370,9 @@ class ChatDispatcher:
         # M13 (2026-12-04): 计划修订序号 —— 每次 LLM 动态调整 +1，随
         # chat plan_updated / canonical run.plan.updated 下发并持久化。
         self._plan_revision = 0
+        # P1-5（2026-12-11）：上一次发布的波内写范围重叠快照 —— 同批重派
+        # 不重复发 plan_updated（仅告警，不参与调度）。
+        self._write_overlap_snapshot: Dict[str, List[str]] = {}
         self._dispatched_plan_ids: Set[str] = set()
         # RP1 (round34, 2026-09-19): LLM 动态调整计划（re-plan Phase 1）——
         # conductor 经 update/cancel/add 三工具在 run 中调整计划层。
@@ -921,6 +928,37 @@ class ChatDispatcher:
             asyncio.get_running_loop().create_task(_run())
         except RuntimeError:  # 同步上下文（工具调用/测试）无事件循环
             return
+
+    def _annotate_write_overlaps(self, waves: List[List[str]]) -> None:
+        """P1-5（2026-12-11）：本批波内写范围重叠 —— 仅告警注解。
+
+        并行波内两两比较计划项 ``writes``（路径组件前缀包含），把
+        ``write_overlap_with`` 写回计划项并发布 plan_updated
+        （action=write_overlap）。**不改变调度**：不加依赖、不封锁、
+        不报错。同批快照未变化时不重复发布。
+        """
+        scopes_by_id: Dict[str, List[str]] = {}
+        for wave in waves:
+            for task_id in wave:
+                item = self._plan_by_id.get(task_id)
+                scopes_by_id[task_id] = (
+                    normalize_write_scopes(item.get("writes"))
+                    if isinstance(item, dict)
+                    else []
+                )
+        overlaps = detect_wave_overlaps(waves, scopes_by_id)
+        if not overlaps:
+            return
+        for task_id, peers in overlaps.items():
+            item = self._plan_by_id.get(task_id)
+            if isinstance(item, dict):
+                item["write_overlap_with"] = list(peers)
+        snapshot = {task_id: list(peers) for task_id, peers in overlaps.items()}
+        if snapshot == self._write_overlap_snapshot:
+            return
+        self._write_overlap_snapshot = snapshot
+        self._publish_plan_updated({"action": "write_overlap", "overlaps": snapshot})
+        self._persist_plan("write_overlap")
 
     def update_pending_task(
         self,
@@ -1799,6 +1837,13 @@ class ChatDispatcher:
             raise ValueError(
                 "任务依赖存在环，拒绝派发：" + " -> ".join(exc.cycle)
             ) from exc
+
+        # P1-5（2026-12-11）：波内写范围重叠注解 —— 按本批重算（覆盖运行中
+        # 动态调整的计划），仅告警，失败绝不阻塞派发。
+        try:
+            self._annotate_write_overlaps(waves)
+        except Exception as exc:  # noqa: BLE001 — 告警增强不阻塞派发
+            logger.debug("写范围重叠注解失败 run=%s: %s", self.run_id, exc)
 
         by_id = {s.task_id: s for s in states}
         cumulative_failed: Set[str] = set()

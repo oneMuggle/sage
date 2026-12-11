@@ -185,3 +185,64 @@ async def test_llm_revisions_persisted_to_revision_table(tmp_path, monkeypatch):
         "llm_cancel:t2",
     ]
     assert {t["task_id"] for t in revisions[-1]["plan"]["tasks"]} == {"t1", "t2"}
+
+
+@pytest.mark.asyncio()
+async def test_annotate_write_overlaps_emits_plan_updated_once(tmp_path, monkeypatch):
+    """P1-5：波内写范围重叠 → 计划项注解 + plan_updated（同快照不重复发）。"""
+    d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
+    d._plan_by_id = {
+        "t1": {
+            "task_id": "t1",
+            "agent_id": "coder",
+            "goal": "g1",
+            "depends_on": [],
+            "writes": ["src/foo"],
+        },
+        "t2": {
+            "task_id": "t2",
+            "agent_id": "coder",
+            "goal": "g2",
+            "depends_on": [],
+            "writes": ["./src/foo/bar.ts"],
+        },
+        "t3": {
+            "task_id": "t3",
+            "agent_id": "coder",
+            "goal": "g3",
+            "depends_on": ["t1"],
+            "writes": ["src/foo"],
+        },
+    }
+    waves = [["t1", "t2"], ["t3"]]
+    d._annotate_write_overlaps(waves)
+
+    assert d._plan_by_id["t1"]["write_overlap_with"] == ["t2"]
+    assert d._plan_by_id["t2"]["write_overlap_with"] == ["t1"]
+    # t3 与 t1 写范围相同但在下一波（串行）→ 不告警
+    assert "write_overlap_with" not in d._plan_by_id["t3"]
+
+    evt = d.entry_queue.get_nowait()
+    assert evt["state"] == "plan_updated"
+    assert evt["plan_change"]["action"] == "write_overlap"
+    assert evt["plan_change"]["overlaps"] == {"t1": ["t2"], "t2": ["t1"]}
+    # 注解随计划落库（resume/回看可见）
+    raw = json.loads(d._orch_run_repo.get(d.run_id).plan_json)
+    by_id = {item["task_id"]: item for item in raw["tasks"]}
+    assert by_id["t1"]["write_overlap_with"] == ["t2"]
+
+    # 同批重算快照不变 → 不重复发布
+    d._annotate_write_overlaps(waves)
+    assert d.entry_queue.empty()
+
+
+@pytest.mark.asyncio()
+async def test_annotate_write_overlaps_noop_without_overlap(tmp_path, monkeypatch):
+    d, _hub = _mk_dispatcher(tmp_path, monkeypatch)
+    d._plan_by_id = {
+        "t1": {"task_id": "t1", "goal": "g1", "writes": ["src/a"]},
+        "t2": {"task_id": "t2", "goal": "g2", "writes": ["src/b"]},
+    }
+    d._annotate_write_overlaps([["t1", "t2"]])
+    assert d.entry_queue.empty()
+    assert "write_overlap_with" not in d._plan_by_id["t1"]

@@ -28,6 +28,7 @@ from backend.orchestration.plan_templates import (
 from backend.orchestration.task_registry import TaskRegistry
 from backend.orchestration.team_registry import TeamRegistry
 from backend.orchestration.workflow_mode import resolve_workflow_mode
+from backend.orchestration.write_scope import normalize_write_scopes
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +150,12 @@ def sanitize_llm_plan_tasks(raw_tasks: Any) -> List[Dict[str, Any]]:
             "high",
         ):
             parameters["complexity"] = complexity.strip().lower()
+
+        # P1-5（2026-12-11）：可选写范围（仓库相对路径前缀）—— 只用于
+        # 同波并行任务的写冲突告警（不做硬锁）。非法/越界项逐项丢弃。
+        writes = normalize_write_scopes(raw.get("writes"))
+        if writes:
+            parameters["writes"] = writes
 
         sanitized.append(
             {
@@ -676,6 +683,8 @@ Instructions:
 3. Use "agent_hint" to suggest an executor role (e.g. researcher, coder, memory_manager) or omit.
 3b. For every task add "estimated_iterations" (integer 1-{MAX_ESTIMATED_ITERATIONS}: expected ReAct
     iterations) and "complexity" (one of low / medium / high).
+3c. Optionally add "writes": a list of workspace-relative file or directory paths this task
+    expects to modify (used only for parallel write-conflict warnings; omit when unsure).
 4. Keep titles short; descriptions carry the detail (做什么 / 涉及对象 / 预期产出 / 完成定义（验收标准）).{extra_rule}
 
 Output format — return ONLY valid JSON, no markdown fences, no extra text:
@@ -689,7 +698,8 @@ Output format — return ONLY valid JSON, no markdown fences, no extra text:
       "parent_task_id": null,
       "agent_hint": "researcher",
       "estimated_iterations": 4,
-      "complexity": "medium"
+      "complexity": "medium",
+      "writes": []
     }}
   ],
   "reasoning": "Explanation of the decomposition strategy"

@@ -625,6 +625,10 @@ export interface TaskPlanItem {
   estimated_iterations?: number | null;
   // M3.3: 复杂度档位（low | medium | high，可缺省）。
   complexity?: 'low' | 'medium' | 'high' | null;
+  // P1-5（2026-12-11）：可选写范围（仓库相对路径/目录前缀，告警用）。
+  writes?: string[];
+  // P1-5：同波并行任务的写范围重叠对端 task_id（后端注解，仅告警）。
+  write_overlap_with?: string[];
 }
 
 export interface TaskPlanEvent {
