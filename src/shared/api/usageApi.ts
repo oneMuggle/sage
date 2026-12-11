@@ -186,7 +186,7 @@ export interface ContextBreakdown {
 
 export interface ContextSource {
   /** base_system | sage_md | project_overview | project_constraints | project_materials |
-   *  skills | skill_notice | skills_activated | memory | attachments | environment | other_dynamic */
+   *  skills | skill_notice | instructions_notice | skills_activated | memory | attachments | environment | other_dynamic */
   key: string;
   tokens: number;
   /** 该来源块出现的次数（base_system / other_dynamic 恒为 0） */

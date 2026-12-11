@@ -70,6 +70,8 @@ SOURCE_MARKERS: Tuple[Tuple[str, str, Optional[str]], ...] = (
     # P1-7: 技能可用性偏差公告（尾部易变区）。单独登记为来源，公告因此
     # 既不会被当成"技能清单块"按预算截断，也能在 ContextMeter 里单列。
     ("skill_notice", "<skill-availability-update>", "</skill-availability-update>"),
+    # P2-D: 项目指令更新公告（尾部易变区，窗口内指令文件变化的完整偏差）。
+    ("instructions_notice", "<project-instructions-update>", "</project-instructions-update>"),
     ("environment", "<environment>", "</environment>"),
     ("memory", "以下是相关的记忆上下文：", None),
     # hex 路径（chat_service.py）用半角冒号
@@ -92,6 +94,7 @@ SOURCE_ORDER: Tuple[str, ...] = (
     "project_materials",
     "skills",
     "skill_notice",
+    "instructions_notice",
     "skills_activated",
     "memory",
     "attachments",

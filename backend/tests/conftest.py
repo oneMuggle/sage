@@ -69,8 +69,11 @@ def _reset_compaction_singletons():
     P1-7: 技能目录冻结窗口与前缀漂移追踪器同样是进程级单例
     （逐会话 LRU），跨用例残留会让"窗口内冻结"类断言读到别的会话的
     窗口 / 漂移基线 —— 同样逐用例重置。
+
+    P2-D: 项目指令冻结窗口同属进程级单例，一并在用后重置。
     """
     from backend.chat.compaction import circuit_breaker
+    from backend.chat.instruction_window import reset_instruction_windows
     from backend.chat.prefix_stability import reset_prefix_stability
     from backend.chat.skill_catalog_window import reset_skill_catalog_windows
     from backend.chat.token_meter import reset_estimators
@@ -78,11 +81,13 @@ def _reset_compaction_singletons():
     circuit_breaker.reset()
     reset_estimators()
     reset_skill_catalog_windows()
+    reset_instruction_windows()
     reset_prefix_stability()
     yield
     circuit_breaker.reset()
     reset_estimators()
     reset_skill_catalog_windows()
+    reset_instruction_windows()
     reset_prefix_stability()
 
 
