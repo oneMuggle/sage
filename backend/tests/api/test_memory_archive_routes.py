@@ -1,8 +1,6 @@
 """P2: /memory/archived 只读归档列表（软失效行）。"""
 from __future__ import annotations
 
-import pytest
-
 from backend.api import legacy_memory_archive_routes as routes
 from backend.tests.conftest import ensure_session
 
