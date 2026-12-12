@@ -23,6 +23,7 @@ from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由 with_db_l
     make_with_db_lock,
 )
 from backend.memory import get_memory_manager
+from backend.memory.feedback_store import attach_feedback
 from backend.memory.quality_scorer import (
     LOW_QUALITY_THRESHOLD,
     MAX_CORPUS,
@@ -96,6 +97,8 @@ def get_quality_candidates(
         library = [(r, "episodic") for r in episodic_items] + [
             (r, "semantic") for r in semantic_items
         ]
+        # P1: 打分前挂载用户反馈（👍 加分/排除、👎 扣分）。
+        attach_feedback(mm.episodic.db, [record for record, _ in library])
 
         # scorer 与 /memory/list 'all' 视图同源:episodic + semantic 一起构建,
         # 语料在全库等距抽样,避免"最旧的一批重复对"因不在语料里而看不出来。
@@ -103,6 +106,9 @@ def get_quality_candidates(
 
         candidates: List[Dict[str, Any]] = []
         for record, memory_type in library:
+            # 用户明确点赞的记忆不进清理候选（由用户决定去留）。
+            if record.get("user_feedback") == "up":
+                continue
             try:
                 # 下界已过阈值 → 真实分必然过阈值,不必再付独特性的比较开销
                 if scorer.score_lower_bound(record) >= safe_threshold:
