@@ -23,6 +23,7 @@ import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes'
 import { MemoryItemCard } from './MemoryItemCard';
 import type { MemoryUpdatePayload } from './MemoryItemCard';
 import { SummarySessionPicker } from './SummarySessionPicker';
+import { mapArchivedMemories } from './archivedMemoryView';
 import { StatCard, resolveSelectableType, truncate } from './memoryBrowserParts';
 import { useSummarySessions } from './useSummarySessions';
 
@@ -202,18 +203,7 @@ export function MemoryBrowser({
       if (filterType === 'archived') {
         const res = await memoryApi.getArchivedMemories(1, MEMORY_PAGE_SIZE);
         if (gen !== requestGenRef.current) return;
-        setMemories(
-          res.items.map((it) => ({
-            id: it.id,
-            content: it.content,
-            memory_type: it.memoryType,
-            source: 'archived',
-            layer: 'archived',
-            importance: it.importance ?? 0,
-            created_at_ms: it.archivedAtMs,
-            created_at: Math.floor(it.archivedAtMs / 1000),
-          })),
-        );
+        setMemories(mapArchivedMemories(res.items));
         setStats((prev) => ({ ...prev, total: res.total }));
         return;
       }

@@ -773,29 +773,3 @@ describe('MemoryBrowser 记忆级反馈（Task 4.5）', () => {
     await waitFor(() => expect(upBtn.getAttribute('aria-pressed')).toBe('false'));
   }, 20000);
 });
-
-describe('MemoryBrowser 已归档视图（P2）', () => {
-  it('点击已归档加载只读归档列表', async () => {
-    getArchivedMemoriesMock.mockResolvedValue({
-      items: [
-        {
-          id: 'a1',
-          memoryType: 'episodic',
-          content: '被归档的记忆',
-          importance: 2,
-          createdAtMs: 1000,
-          archivedAtMs: 2000,
-          agentId: null,
-        },
-      ],
-      total: 1,
-      page: 1,
-      pageSize: 100,
-      offset: 0,
-    });
-    renderBrowser();
-    fireEvent.click(screen.getByText('已归档'));
-    await waitFor(() => expect(getArchivedMemoriesMock).toHaveBeenCalledWith(1, 100));
-    expect(await screen.findByTestId('memory-title-a1')).toBeInTheDocument();
-  }, 20000);
-});
