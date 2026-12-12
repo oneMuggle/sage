@@ -413,6 +413,7 @@ export function BasicTab() {
             onChange={(e) => displayModePref.update(e.target.value as DisplayMode)}
             className="px-2 py-1 text-ui-xs border rounded-radius-sm outline-none"
           >
+            <option value="verbose">{t('chat.displayMode.verbose')}</option>
             <option value="detail">{t('chat.displayMode.detail')}</option>
             <option value="trace">{t('chat.displayMode.trace')}</option>
             <option value="result">{t('chat.displayMode.result')}</option>

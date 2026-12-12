@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { displayModeStore } from '../../../features/chat/displayMode/displayModeStore';
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
 import type { SubagentLiveEvent } from '../../../shared/api/types';
 import { SubagentLivePanel } from '../SubagentLivePanel';
@@ -15,6 +16,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useChatStreamStore.getState().resetAll();
+  displayModeStore.clearAll();
 });
 
 describe('SubagentLivePanel agent dot', () => {
@@ -206,5 +208,53 @@ describe('SubagentLivePanel 活动状态渲染（P2-1）', () => {
     render(<SubagentLivePanel sessionId={SESSION} />);
     expect(screen.getByTestId('subagent-activity-error')).toBeInTheDocument();
     expect(screen.getByText('1.2s')).toBeInTheDocument();
+  });
+});
+
+describe('SubagentLivePanel 展示档位（P2-3）', () => {
+  it('result 档隐藏活动明细列表（组头最新一步保留）', () => {
+    displayModeStore.setSession(SESSION, 'result');
+    useChatStreamStore.getState().startStream(SESSION, 'm1');
+    useChatStreamStore.getState().setTaskBoard(SESSION, {
+      runId: 'r1',
+      plan: [{ task_id: 't1', agent_id: 'coder', goal: 'g1' }],
+      statuses: {
+        t1: {
+          state: 'task_status',
+          run_id: 'r1',
+          task_id: 't1',
+          status: 'running',
+          agent_id: 'coder',
+          goal: 'g1',
+          error: null,
+          output_preview: null,
+        },
+      },
+      live: {
+        t1: {
+          liveStep: '完成 read_file',
+          waitingApproval: null,
+          events: [
+            {
+              state: 'subagent_event',
+              run_id: 'r1',
+              task_id: 't1',
+              agent_id: 'coder',
+              goal: 'g1',
+              phase: 'tool_result',
+              tool_name: 'read_file',
+              tool_call_id: 'c1',
+              ts: 1,
+            },
+          ],
+        },
+      },
+    } as never);
+
+    render(<SubagentLivePanel sessionId={SESSION} />);
+    expect(screen.getByTestId('subagent-live-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('subagent-live-activities')).toBeNull();
+    expect(screen.queryByTestId('subagent-activity-item')).toBeNull();
+    expect(screen.getByText('完成 read_file')).toBeInTheDocument();
   });
 });

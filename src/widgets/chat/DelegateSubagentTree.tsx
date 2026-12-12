@@ -13,6 +13,8 @@ import { clsx } from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
+import { getDisplayContract } from '../../features/chat/displayMode/resolveDisplayMode';
+import { useDisplayMode } from '../../features/chat/displayMode/useDisplayMode';
 import type { AgentTurnPhase } from '../../features/send-message/activityProjection';
 import {
   selectSessionSlots,
@@ -94,7 +96,10 @@ export function DelegateSubagentTree({ parentToolCallId, sessionId }: DelegateSu
   // 每条 live 事件会重建 taskBoard 引用 → 本卡重算一次；数据量有界
   // （节点 ≤8 × 活动 ≤20），长会话下按卡线性放大但无失控风险。
   const board = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
-  const [collapsed, setCollapsed] = useState(true);
+  // P2-3：按会话展示档位 —— verbose 默认展开、活动上限随档位。
+  const { mode: displayMode } = useDisplayMode(sessionId ?? null, null);
+  const displayContract = getDisplayContract(displayMode);
+  const [collapsed, setCollapsed] = useState(!displayContract.delegateTreeExpanded);
 
   const tree = useMemo(
     () =>
@@ -102,8 +107,9 @@ export function DelegateSubagentTree({ parentToolCallId, sessionId }: DelegateSu
         parentToolCallId,
         live: board?.live,
         plan: board?.plan,
+        maxActivities: displayContract.activityLimit,
       }),
-    [parentToolCallId, board?.live, board?.plan],
+    [parentToolCallId, board?.live, board?.plan, displayContract.activityLimit],
   );
 
   if (tree.nodes.length === 0) return null;

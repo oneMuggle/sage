@@ -3,6 +3,8 @@ import { clsx } from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { getDisplayContract } from '../../features/chat/displayMode/resolveDisplayMode';
+import { useDisplayMode } from '../../features/chat/displayMode/useDisplayMode';
 import { projectLiveActivity } from '../../features/send-message/activityProjection';
 import {
   selectSessionSlots,
@@ -29,6 +31,9 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
     return slots.streaming !== null && slots.streaming.state !== 'done';
   });
   const terminalOpen = useTerminalPanelStore((s) => s.open);
+  // P2-3：活动表面按会话的展示档位（result 隐藏明细；条数上限随档位）。
+  const { mode: displayMode } = useDisplayMode(sessionId ?? null, null);
+  const displayContract = getDisplayContract(displayMode);
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
@@ -90,12 +95,12 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
           {Array.from(groups.entries()).map(([agentId, group]) => {
             const latest = latestStepLabel(group[group.length - 1]?.live);
             const first = group[0];
-            // P2-1：中央投影 —— 该 agent 组最近 3 条活动（工具配对/审批/失败）。
+            // P2-1/P2-3：中央投影 —— 该 agent 组最近 N 条活动（档位上限）。
             // 组内多任务按事件时间排序后再取尾部（plan 顺序不等于时间顺序）。
             const activities = group
               .flatMap(({ live }) => projectLiveActivity(live).items)
               .sort((a, b) => a.ts - b.ts)
-              .slice(-3);
+              .slice(-displayContract.activityLimit);
             return (
               <li key={agentId} data-testid="subagent-live-agent-group" className="space-y-0.5">
                 <div className="flex items-center gap-2 min-w-0">
@@ -125,7 +130,7 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
                   )}
                   <span className="text-text-secondary truncate">{latest}</span>
                 </div>
-                {activities.length > 0 && (
+                {displayContract.activityDetail && activities.length > 0 && (
                   <ul className="ml-4 space-y-0.5" data-testid="subagent-live-activities">
                     {activities.map((activity) => (
                       <AgentActivityRow key={activity.id} activity={activity} />

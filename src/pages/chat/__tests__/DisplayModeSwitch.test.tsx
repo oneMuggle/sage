@@ -80,3 +80,22 @@ describe('DisplayModeSwitch', () => {
     expect(screen.getByTestId('display-mode-result')).toHaveAttribute('aria-checked', 'true');
   });
 });
+
+describe('DisplayModeSwitch 四档（P2-3）', () => {
+  beforeEach(() => {
+    read.mockReset();
+    read.mockResolvedValue('trace');
+    __resetGlobalDisplayModeForTests();
+    displayModeStore.clearAll();
+    sessionStorage.clear();
+  });
+
+  it('提供 verbose（完整明细）选项并可选中', () => {
+    renderSwitch();
+    fireEvent.click(screen.getByTestId('display-mode-button'));
+    fireEvent.click(screen.getByTestId('display-mode-verbose'));
+    expect(displayModeStore.getSession(SESSION_ID)).toBe('verbose');
+    fireEvent.click(screen.getByTestId('display-mode-button'));
+    expect(screen.getByTestId('display-mode-verbose')).toHaveAttribute('aria-checked', 'true');
+  });
+});
