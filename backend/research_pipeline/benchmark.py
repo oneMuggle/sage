@@ -10,6 +10,7 @@
 - ``falsification``       —— 可证伪性结构与证伪判定（P2-3）
 - ``writing_quality``     —— 写作质量纪律（P2-4，advisory 提示，不阻塞）
 - ``grounding_selection`` —— 证据选片（批次 3：相关性排序 / claims 保障 / 预算）
+- ``memory_governance``   —— 记忆治理（P2：预算回收 / 反馈修正 / 候选 / 批内去重）
 
 评分器只调用各模块既有纯函数（不复制逻辑），用例断言的是**语义期望**
 （unknown_keys / verdict / decision / outcome），全部门禁期望 100% 通过。
@@ -27,7 +28,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.chat.memory_layers import layer_token_budgets
 from backend.literature.grounding import select_grounding_units
+from backend.memory.admission import dedupe_facts
+from backend.memory.quality_scorer import MemoryQualityScorer, score_candidate
 from backend.peer_review.models import (
     Finding,
     ReviewerReport,
@@ -63,6 +67,7 @@ GATE_KINDS = (
     "falsification",
     "writing_quality",
     "grounding_selection",
+    "memory_governance",
 )
 
 
@@ -275,6 +280,46 @@ def _eval_grounding(case: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _eval_memory_governance(case: Dict[str, Any]) -> Dict[str, Any]:
+    """记忆治理评测：budget / feedback / candidates / dedupe 四种 op。"""
+    op = str(case.get("op") or "")
+    if op == "budget":
+        return {
+            "budgets": layer_token_budgets(
+                int(case["total"]), case.get("active_layers")
+            )
+        }
+    if op == "feedback":
+        scorer = MemoryQualityScorer(now_ms=float(case["now_ms"]))
+        base = case["base"]
+        up = dict(base, user_feedback="up")
+        down = dict(base, user_feedback="down")
+        return {
+            "up_gt_base": scorer.calculate_quality_score(up)
+            > scorer.calculate_quality_score(base),
+            "down_lt_base": scorer.calculate_quality_score(down)
+            < scorer.calculate_quality_score(base),
+            "up_protected": scorer.should_delete(
+                dict(case["up_old"], user_feedback="up")
+            )
+            is False,
+        }
+    if op == "candidates":
+        scorer = MemoryQualityScorer(now_ms=float(case["now_ms"]))
+        threshold = float(case.get("threshold", 0.55))
+        ids = [
+            record["id"]
+            for record in case.get("records") or ()
+            if score_candidate(record, scorer, threshold) is not None
+        ]
+        return {"candidate_ids": ids}
+    if op == "dedupe":
+        return {
+            "kept": [f["content"] for f in dedupe_facts(case.get("facts") or ())]
+        }
+    return {"error": f"unknown op: {op}"}
+
+
 _EVALUATORS = {
     "citation_grounding": _eval_citation,
     "integrity_verdict": _eval_verdict,
@@ -284,6 +329,7 @@ _EVALUATORS = {
     "falsification": _eval_falsification,
     "writing_quality": _eval_writing_quality,
     "grounding_selection": _eval_grounding,
+    "memory_governance": _eval_memory_governance,
 }
 
 
@@ -347,6 +393,31 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             return False
         if "chars_lte" in expected and actual["chars"] > expected["chars_lte"]:
             return False
+        return True
+    if kind == "memory_governance":
+        known = {
+            "budgets",
+            "up_gt_base",
+            "down_lt_base",
+            "up_protected",
+            "candidate_ids",
+            "kept",
+        }
+        if set(expected) - known:
+            return False  # 拼错的期望键不得静默通过
+        if "error" in actual:
+            return False
+        if "budgets" in expected and actual.get("budgets") != expected["budgets"]:
+            return False
+        for key in (
+            "up_gt_base",
+            "down_lt_base",
+            "up_protected",
+            "candidate_ids",
+            "kept",
+        ):
+            if key in expected and actual.get(key) != expected[key]:
+                return False
         return True
     return False
 

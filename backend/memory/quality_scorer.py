@@ -360,6 +360,27 @@ class MemoryQualityScorer:
         return scored[:limit]
 
 
+def score_candidate(
+    record: Dict[str, Any],
+    scorer: MemoryQualityScorer,
+    threshold: float,
+) -> Optional[float]:
+    """质量候选判定（唯一口径）：排除 👍，下界剪枝后返回低于阈值的分数。
+
+    返回 None 表示不是候选（用户点赞 / 下界已过阈值 / 评分异常）。
+    运行时候选端点与离线评测（memory_governance）共用本函数。
+    """
+    if record.get("user_feedback") == "up":
+        return None
+    try:
+        if scorer.score_lower_bound(record) >= threshold:
+            return None
+        score = round(scorer.calculate_quality_score(record), 3)
+    except Exception:  # noqa: BLE001 — 单条异常不阻塞整页候选
+        return None
+    return score if score < threshold else None
+
+
 __all__ = [
     "DUPLICATE_SIMILARITY",
     "LOW_QUALITY_THRESHOLD",
@@ -370,4 +391,5 @@ __all__ = [
     "STALE_DAYS",
     "WEIGHTS",
     "find_duplicate_leaders",
+    "score_candidate",
 ]
