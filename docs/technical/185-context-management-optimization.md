@@ -916,6 +916,38 @@ preserve_structure、幂等）、first_aid list-content 用例、溢出空占位
 用例、`test_cache_warm_observation`（18：口径矩阵 + DB 接线 + summary
 注入 + fail-open）；宽口径 `-k context|image|media|usage|warm` 1190
 passed；py38 扫描 0 违规；架构基线 `usage_tracker` → 1215。
+### 8.17 v8 补丁：surface 折叠消费 message.deleted（2026-12-12）
+
+**根因**：重新生成与回答版本切换会物理删除旧回答行并写
+`message.deleted`；`fold_surface` 原先只处理 `message.appended`，死节点
+仍占据 surface。下一轮压缩的 `build_replace_op` 要求前缀 id 在 surface
+上连续 → 被死节点隔开 → 返回 None → 续接事件无 replace op → 投影完整性
+守卫失败 → 整个会话回退追加序，事件投影 `[x2, c]` 与 DB `[c, x2]` 分歧。
+普通"重新生成 + 后续压缩"同样中招；现有测试只覆盖 activate 后的简单
+时序，掩盖了该分歧。
+
+**修复**：
+
+1. `surface_ops.fold_surface` 消费 `message.deleted`：维护 `id -> seq`
+   映射（append 与 replace 续接节点都登记）；删除事件把对应 seq 从
+   surface 剔除（已被 replace 遮蔽的节点 → no-op）。`compaction.performed.
+   deleted_ids` **不**参与剔除（它们由紧随其后的 replace 遮蔽，提前删除
+   会让 replace 端点缺失）。
+2. `session_repo.replace_prefix_with_continuation` 的 surface 查询从
+   `type = 'message.appended'` 改为
+   `type IN ('message.appended', 'message.deleted')`，压缩时 `build_
+   replace_op` 能看到归档删除，跨死节点的前缀恢复连续。
+
+**不做的事**：`answer_version_repo.activate` 无需写 restore op / 改
+created_at（fold 剔除死节点后 surface 顺序与 DB 天然一致）；不做旧数据
+回填（旧会话若因剔除导致 op 端点缺失 → 回退追加序，安全降级）。
+
+**测试**：`test_surface_ops` 新增删除矩阵（剔除/已遮蔽 no-op/续接节点
+可删/跨死节点 build op/无删除零变化）；新增 `test_rewind_surface_parity`
+（重新生成 + 后续压缩、版本切换 + 后续压缩、A→B→A 多次切换，三类场景
+均断言续接事件带有效 replace op 且 `events_to_history == db_rows_to_
+history`）；宽口径 `-k surface|projection|answer_version|compaction|
+history` 552 passed；py38 扫描 0 违规；架构棘轮全绿。
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
