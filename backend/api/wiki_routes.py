@@ -1401,6 +1401,7 @@ async def start_research(req: ResearchRequest) -> dict:
         deep_research,
     )
     from backend.wiki.research_jobs import (
+        ResearchJobBusyError,
         ResearchJobRepository,
         finish_research_run,
         mark_research_interrupted,
@@ -1424,6 +1425,13 @@ async def start_research(req: ResearchRequest) -> dict:
             job_id = job.job_id
             task = ResearchTask(id=job.job_id, topic=req.topic)
             restore_task_state(task, checkpoint)
+    except ResearchJobBusyError as busy:
+        # 同主题任务正被并发持有（lease 未过期）：拒绝重复执行，不烧 token。
+        logger.info("Deep Research skipped (busy): %s", busy)
+        raise HTTPException(
+            status_code=409,
+            detail="同一主题的深调研正在进行中，请稍后再试",
+        ) from busy
     except Exception as job_err:  # noqa: BLE001 — 持久化增强 fail-open
         logger.debug("Deep Research job prepare skipped: %s", job_err)
 
@@ -1437,32 +1445,32 @@ async def start_research(req: ResearchRequest) -> dict:
         except Exception as checkpoint_err:  # noqa: BLE001 — 检查点不阻塞
             logger.debug("Deep Research checkpoint failed: %s", checkpoint_err)
 
-    # 2026-11-15: 同 ingest —— 渲染层脱敏后的空 key 由持久化设置兜底。
-    llm_api_key = resolve_llm_api_key(req.llm_base_url, req.llm_api_key)
+    # 执行 Deep Research（配置解析也纳入 try：认领已持有，任何异常都要收口）。
+    try:
+        # 2026-11-15: 同 ingest —— 渲染层脱敏后的空 key 由持久化设置兜底。
+        llm_api_key = resolve_llm_api_key(req.llm_base_url, req.llm_api_key)
 
-    # LLM/HTTP 能力（按任务路由 research 模型）
-    ctx = make_task_llm_context(
-        req.llm_base_url,
-        llm_api_key,
-        req.llm_model,
-        project_root=project_root,
-        task="research",
-    )
-
-    # 配置 Ingest（如果启用自动 Ingest）
-    ingest_config = None
-    if req.auto_ingest:
-        ingest_config = IngestConfig(
-            llm_base_url=req.llm_base_url,
-            llm_api_key=llm_api_key,
-            llm_model=ctx.model,
-            embed_base_url=req.llm_base_url,  # 使用相同的 API
-            embed_api_key=llm_api_key,
-            embed_model=req.llm_model,
+        # LLM/HTTP 能力（按任务路由 research 模型）
+        ctx = make_task_llm_context(
+            req.llm_base_url,
+            llm_api_key,
+            req.llm_model,
+            project_root=project_root,
+            task="research",
         )
 
-    # 执行 Deep Research
-    try:
+        # 配置 Ingest（如果启用自动 Ingest）
+        ingest_config = None
+        if req.auto_ingest:
+            ingest_config = IngestConfig(
+                llm_base_url=req.llm_base_url,
+                llm_api_key=llm_api_key,
+                llm_model=ctx.model,
+                embed_base_url=req.llm_base_url,  # 使用相同的 API
+                embed_api_key=llm_api_key,
+                embed_model=req.llm_model,
+            )
+
         task = await deep_research(
             task=task,
             project_root=project_root,

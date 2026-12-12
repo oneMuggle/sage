@@ -1,9 +1,13 @@
 """深调研任务仓储 + 认领/续跑预算 + 检查点单测（P2-5，2026-12-12）。"""
 import json
 
+import pytest
+
 from backend.wiki.deep_research import ResearchTask
 from backend.wiki.research_jobs import (
+    CHECKPOINT_TEXT_MAX_CHARS,
     MAX_RESEARCH_RESUME_ATTEMPTS,
+    ResearchJobBusyError,
     ResearchJobRepository,
     finish_research_run,
     mark_research_interrupted,
@@ -48,17 +52,17 @@ def test_create_claim_and_single_flight(tmp_path, monkeypatch):
     assert job is not None
     assert (job.status, job.resume_attempts, job.claim_running) == ("queued", 0, 0)
 
-    assert repo.claim(job_id, "t1") is True
+    assert repo.claim(job_id) is True
     job = repo.get(job_id)
     assert (job.status, job.resume_attempts, job.claim_running) == ("running", 1, 1)
     # lease 未过期 → 第二方认领失败（单飞）
-    assert repo.claim(job_id, "t2") is False
+    assert repo.claim(job_id) is False
 
     repo.mark_interrupted(job_id)
     job = repo.get(job_id)
     assert (job.status, job.claim_running) == ("interrupted", 0)
     # interrupted 后再次认领成功（续跑），预算 +1
-    assert repo.claim(job_id, "t3") is True
+    assert repo.claim(job_id) is True
     assert repo.get(job_id).resume_attempts == 2
 
 
@@ -67,7 +71,7 @@ def test_resume_budget_exhausts_and_new_job_is_created(tmp_path, monkeypatch):
     repo = ResearchJobRepository()
     job_id = repo.create("topic", "/proj")
     for _ in range(MAX_RESEARCH_RESUME_ATTEMPTS):
-        assert repo.claim(job_id, "t", max_attempts=MAX_RESEARCH_RESUME_ATTEMPTS) is True
+        assert repo.claim(job_id, max_attempts=MAX_RESEARCH_RESUME_ATTEMPTS) is True
         repo.mark_interrupted(job_id)
     # 预算耗尽 → 不再可续跑
     assert repo.find_resumable("topic", "/proj", MAX_RESEARCH_RESUME_ATTEMPTS) is None
@@ -83,7 +87,7 @@ def test_prepare_resumes_previous_interrupted_job_with_checkpoint(tmp_path, monk
     _init_tmp_db(tmp_path, monkeypatch)
     repo = ResearchJobRepository()
     job_id = repo.create("topic", "/proj")
-    assert repo.claim(job_id, "t") is True
+    assert repo.claim(job_id) is True
     repo.save_checkpoint(job_id, _checkpoint_payload())
     repo.mark_interrupted(job_id)
 
@@ -102,7 +106,7 @@ def test_sweep_stale_running_marks_interrupted(tmp_path, monkeypatch):
     _init_tmp_db(tmp_path, monkeypatch)
     repo = ResearchJobRepository()
     job_id = repo.create("topic", "/proj")
-    assert repo.claim(job_id, "t", lease_seconds=600) is True
+    assert repo.claim(job_id, lease_seconds=600) is True
     # 手工把 lease 拨到过去，模拟崩溃遗留
     conn = repo.db.get_connection()  # type: ignore[attr-defined]
     conn.execute(
@@ -156,3 +160,95 @@ def test_checkpoint_roundtrip_and_finish(tmp_path, monkeypatch):
     assert "ok" in (job2_row.checkpoint_json or "")
 
     mark_research_interrupted(None)  # no-op 安全
+
+
+def test_prepare_raises_busy_when_live_claim_held(tmp_path, monkeypatch):
+    _init_tmp_db(tmp_path, monkeypatch)
+    repo = ResearchJobRepository()
+    job_id = repo.create("topic", "/proj")
+    assert repo.claim(job_id, lease_seconds=600) is True
+    # lease 未过期 → 并发持有，调用方应跳过而非重跑（不重复烧 token）
+    with pytest.raises(ResearchJobBusyError):
+        prepare_research_run("topic", "/proj")
+
+
+def test_prepare_fail_open_on_repo_error(monkeypatch):
+    import backend.wiki.research_jobs as rj
+
+    class _BoomRepo:
+        def __init__(self):
+            raise RuntimeError("db down")
+
+    monkeypatch.setattr(rj, "ResearchJobRepository", _BoomRepo)
+    assert rj.prepare_research_run("topic", "/proj") is None
+
+
+def test_corrupt_checkpoint_falls_back_to_none(tmp_path, monkeypatch):
+    _init_tmp_db(tmp_path, monkeypatch)
+    repo = ResearchJobRepository()
+    job_id = repo.create("topic", "/proj")
+    assert repo.claim(job_id) is True
+    repo.save_checkpoint(job_id, "{not json")
+    repo.mark_interrupted(job_id)
+
+    prepared = prepare_research_run("topic", "/proj")
+    assert prepared is not None
+    job, checkpoint = prepared
+    assert job.job_id == job_id
+    assert checkpoint is None  # 损坏检查点 → 从头跑但仍然续用该任务行
+
+
+def test_finish_unknown_status_marks_interrupted(tmp_path, monkeypatch):
+    _init_tmp_db(tmp_path, monkeypatch)
+    repo = ResearchJobRepository()
+    job_id = repo.create("topic", "/proj")
+    assert repo.claim(job_id) is True
+    task = ResearchTask(id=job_id, topic="topic")
+    task.status = "searching"  # 理论不可达的中间态
+    finish_research_run(job_id, task)
+    job = repo.get(job_id)
+    assert (job.status, job.claim_running) == ("interrupted", 0)
+    assert (
+        repo.find_resumable("topic", "/proj", MAX_RESEARCH_RESUME_ATTEMPTS)
+        is not None
+    )
+
+
+def test_truncated_synthesis_not_restored():
+    task = ResearchTask(id="j", topic="t")
+    task.synthesis = "x" * (CHECKPOINT_TEXT_MAX_CHARS + 10)
+    payload = json.loads(task_to_checkpoint(task))
+    assert payload["synthesis_truncated"] is True
+    assert len(payload["synthesis"]) == CHECKPOINT_TEXT_MAX_CHARS
+
+    restored = ResearchTask(id="j", topic="t")
+    restore_task_state(restored, payload)
+    # 截断稿不得当成全文恢复（否则续跑会把残缺报告返回给用户）
+    assert restored.synthesis == ""
+
+
+def test_score_zero_preserved_roundtrip():
+    task = ResearchTask(id="j", topic="t")
+    task.web_results = [
+        WebSearchResult(title="T", url="https://a.example", snippet="s", score=0.0)
+    ]
+    payload = json.loads(task_to_checkpoint(task))
+    assert payload["web_results"][0]["score"] == 0.0
+
+    restored = ResearchTask(id="j", topic="t")
+    restore_task_state(restored, payload)
+    assert restored.web_results[0].score == 0.0
+
+
+def test_project_root_normalized_across_entries(tmp_path, monkeypatch):
+    _init_tmp_db(tmp_path, monkeypatch)
+    root = tmp_path / "proj"
+    root.mkdir()
+    repo = ResearchJobRepository()
+    job_id = repo.create("topic", str(root) + "/")
+    assert repo.claim(job_id) is True
+    repo.mark_interrupted(job_id)
+    # 尾斜杠差异不应导致跨入口续跑落空
+    prepared = prepare_research_run("topic", str(root))
+    assert prepared is not None
+    assert prepared[0].job_id == job_id

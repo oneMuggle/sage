@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -35,15 +36,30 @@ MAX_RESEARCH_RESUME_ATTEMPTS = 2
 #: 认领租约（秒）—— 远大于单次深调研时长；崩溃后到期即可接管。
 DEFAULT_LEASE_SECONDS = 600
 
-#: 检查点容量上限（防库膨胀；截断只影响续跑粒度，不影响返回结果）。
+#: 检查点容量上限（防库膨胀；检索阶段截断只影响续跑粒度）。
+#: 综合报告超限时打 ``synthesis_truncated`` 标记，续跑时不再跳过综合阶段，
+#: 保证返回给用户的是完整文本而非截断稿。
 CHECKPOINT_MAX_RESULTS = 50
 CHECKPOINT_SNIPPET_CHARS = 160
 CHECKPOINT_TEXT_MAX_CHARS = 64 * 1024
 
-#: 进程级认领身份 —— 同进程内多次调用共用（"每次启动"维度）。
-BOOT_TOKEN = uuid.uuid4().hex
-
 _RESUMABLE_STATUSES = ("queued", "running", "interrupted")
+
+
+class ResearchJobBusyError(Exception):
+    """同主题任务正被另一执行方持有（lease 未过期）——调用方应跳过本次。
+
+    ``prepare_research_run`` 只在**已有可续跑任务但认领失败**（并发执行中）
+    时抛出；仓储异常等其他失败仍走 fail-open 返回 None。
+    """
+
+
+def _normalize_root(project_root: str) -> str:
+    """项目根归一化（软链/尾斜杠），保证两处入口可跨入口命中同一任务。"""
+    try:
+        return os.path.realpath(str(project_root))
+    except (OSError, ValueError):
+        return str(project_root)
 
 _ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -114,7 +130,7 @@ class ResearchJobRepository:
                     lease_expires_at, error_json, created_at, updated_at
                 ) VALUES (?, ?, ?, 'queued', NULL, 0, 0, NULL, NULL, NULL, ?, ?)
                 """,
-                (job_id, topic, project_root, now, now),
+                (job_id, topic, _normalize_root(project_root), now, now),
             )
             conn.commit()
         return job_id
@@ -139,20 +155,18 @@ class ResearchJobRepository:
                 "WHERE topic = ? AND project_root = ? "
                 f"AND status IN ({placeholders}) AND resume_attempts < ? "
                 "ORDER BY updated_at DESC LIMIT 1",
-                (topic, project_root, *_RESUMABLE_STATUSES, max_attempts),
+                (topic, _normalize_root(project_root), *_RESUMABLE_STATUSES, max_attempts),
             ).fetchone()
         return _row_to_job(row) if row is not None else None
 
     def claim(
         self,
         job_id: str,
-        token: str,
         *,
         lease_seconds: int = DEFAULT_LEASE_SECONDS,
         max_attempts: int = MAX_RESEARCH_RESUME_ATTEMPTS,
     ) -> bool:
         """原子认领：空闲或 lease 过期才成功；成功时 resume_attempts +1。"""
-        del token  # 预留多进程区分；当前以 claim_running/lease 为准
         now_ms = _now_ms()
         now_iso = _now_iso()
         lease_iso = _iso_after(lease_seconds)
@@ -220,17 +234,6 @@ class ResearchJobRepository:
             )
             conn.commit()
 
-    def release_claim(self, job_id: str) -> None:
-        with _SQLITE_LOCK:
-            conn = self.db.get_connection()
-            conn.execute(
-                "UPDATE wiki_research_jobs SET claim_running = 0, "
-                "claimed_at = NULL, lease_expires_at = NULL, updated_at = ? "
-                "WHERE job_id = ?",
-                (_now_ms(), job_id),
-            )
-            conn.commit()
-
     def sweep_stale_running(self, now_iso: Optional[str] = None) -> int:
         """lease 过期的 running → interrupted（重启接管；返回迁移行数）。"""
         now = now_iso or _now_iso()
@@ -254,12 +257,16 @@ def prepare_research_run(
     max_attempts: int = MAX_RESEARCH_RESUME_ATTEMPTS,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> Optional[Tuple[ResearchJob, Optional[Dict[str, Any]]]]:
-    """找可续跑任务并认领（无则建新并认领）；认领失败返回 None（fail-open）。
+    """找可续跑任务并认领（无则建新并认领）。
 
     Returns:
         ``(job, checkpoint)``：checkpoint 为恢复用的阶段快照 dict（可能 None）；
-        None 表示降级为**无 job 直跑**（并发占用/仓储异常/迁移未就绪）——
+        None 表示降级为**无 job 直跑**（仓储异常/迁移未就绪）——
         调用方仍执行调研，只是不享受持久化与续跑（fail-open）。
+
+    Raises:
+        ResearchJobBusyError: 同主题已有任务正被并发认领持有（lease 未过期）。
+        调用方应**跳过本次执行**（不再跑完整调研，避免重复消耗 token）。
     """
     try:
         repo = ResearchJobRepository()
@@ -271,17 +278,17 @@ def prepare_research_run(
         if candidate is not None:
             if not repo.claim(
                 candidate.job_id,
-                BOOT_TOKEN,
                 lease_seconds=lease_seconds,
                 max_attempts=max_attempts,
             ):
-                return None
+                raise ResearchJobBusyError(
+                    f"同主题任务 {candidate.job_id} 正被并发持有（lease 未过期）"
+                )
             job = repo.get(candidate.job_id) or candidate
         else:
             job_id = repo.create(topic, project_root)
             if not repo.claim(
                 job_id,
-                BOOT_TOKEN,
                 lease_seconds=lease_seconds,
                 max_attempts=max_attempts,
             ):
@@ -298,19 +305,27 @@ def prepare_research_run(
             except (TypeError, ValueError):
                 checkpoint = None
         return job, checkpoint
+    except ResearchJobBusyError:
+        raise
     except Exception as exc:  # noqa: BLE001 — fail-open：退回无 job 直跑
         logger.warning("research job prepare failed (fail-open): %s", exc)
         return None
+
+
+def _coerce_score(value: Any) -> float:
+    """相关度分数归一（None/非法 → 1.0；0.0 是合法值，不得被 or 抬成 1）。"""
+    if value is None:
+        return 1.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def task_to_checkpoint(task: Any) -> str:
     """ResearchTask → 检查点 JSON（容量封顶；截断只影响续跑粒度）。"""
     results: List[Dict[str, Any]] = []
     for item in list(getattr(task, "web_results", None) or [])[:CHECKPOINT_MAX_RESULTS]:
-        try:
-            score = float(getattr(item, "score", 1.0) or 1.0)
-        except (TypeError, ValueError):
-            score = 1.0
         results.append(
             {
                 "title": str(getattr(item, "title", "") or "")[:200],
@@ -318,7 +333,7 @@ def task_to_checkpoint(task: Any) -> str:
                 "snippet": str(getattr(item, "snippet", "") or "")[
                     :CHECKPOINT_SNIPPET_CHARS
                 ],
-                "score": score,
+                "score": _coerce_score(getattr(item, "score", None)),
             }
         )
     queries = [
@@ -326,12 +341,14 @@ def task_to_checkpoint(task: Any) -> str:
         for q in list(getattr(task, "queries", None) or [])[:10]
         if isinstance(q, str)
     ]
+    synthesis_raw = str(getattr(task, "synthesis", "") or "")
+    synthesis_truncated = len(synthesis_raw) > CHECKPOINT_TEXT_MAX_CHARS
     payload = {
         "queries": queries,
         "web_results": results,
-        "synthesis": str(getattr(task, "synthesis", "") or "")[
-            :CHECKPOINT_TEXT_MAX_CHARS
-        ],
+        "synthesis": synthesis_raw[:CHECKPOINT_TEXT_MAX_CHARS],
+        # 超过上限时恢复端不跳过综合阶段（避免把截断稿当全文返回）。
+        "synthesis_truncated": synthesis_truncated,
         "saved_path": str(getattr(task, "saved_path", "") or "")[:500],
     }
     return json.dumps(payload, ensure_ascii=False)
@@ -360,14 +377,14 @@ def restore_task_state(task: Any, checkpoint: Optional[Dict[str, Any]]) -> None:
                         title=str(item.get("title") or ""),
                         url=str(item.get("url") or ""),
                         snippet=str(item.get("snippet") or ""),
-                        score=float(item.get("score") or 1.0),
+                        score=_coerce_score(item.get("score")),
                     )
                 )
             except (TypeError, ValueError):
                 continue
         task.web_results = restored
     synthesis = checkpoint.get("synthesis")
-    if isinstance(synthesis, str):
+    if isinstance(synthesis, str) and not checkpoint.get("synthesis_truncated"):
         task.synthesis = synthesis
     saved_path = checkpoint.get("saved_path")
     if isinstance(saved_path, str):
@@ -375,7 +392,12 @@ def restore_task_state(task: Any, checkpoint: Optional[Dict[str, Any]]) -> None:
 
 
 def finish_research_run(job_id: Optional[str], task: Any) -> None:
-    """任务收口：done → mark_done（含终态检查点）；error → mark_error。"""
+    """任务收口：done → mark_done（含终态检查点）；error → mark_error。
+
+    其他未知状态（理论不可达——``deep_research`` 只以 done/error 返回）
+    按 interrupted 收口：检查点保留、可续跑，不会留下自相矛盾的
+    running + 未持有租约状态。
+    """
     if not job_id:
         return
     try:
@@ -387,7 +409,7 @@ def finish_research_run(job_id: Optional[str], task: Any) -> None:
             error = getattr(task, "error", None) or {}
             repo.mark_error(job_id, json.dumps(error, ensure_ascii=False)[:4000])
         else:
-            repo.release_claim(job_id)
+            repo.mark_interrupted(job_id)
     except Exception as exc:  # noqa: BLE001 — 收口失败不阻塞调用方
         logger.debug("research job finish failed: %s", exc)
 

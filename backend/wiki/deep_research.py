@@ -236,55 +236,59 @@ async def deep_research(
             logger.info("研究综合完成")
             await _checkpoint()
 
-        # Step 4: 自动 Ingest（可选）
+        # Step 4: 自动 Ingest（可选；已有 saved_path → 断点已写入知识库，跳过）。
         if auto_ingest and ingest_config is not None:
-            task.status = "ingesting"
-            await _notify("写入知识库…")
+            if task.saved_path:
+                await _notify("沿用断点知识库写入")
+            else:
+                task.status = "ingesting"
+                await _notify("写入知识库…")
 
-            if not callable(http_post):
-                task.status = "error"
-                task.error = {
-                    "code": "deep_research_ingest_failed",
-                    "message": "自动 Ingest 失败",
-                }
-                return task
+                if not callable(http_post):
+                    task.status = "error"
+                    task.error = {
+                        "code": "deep_research_ingest_failed",
+                        "message": "自动 Ingest 失败",
+                    }
+                    return task
 
-            # 将综合报告保存为随机、私有临时文件
-            temp_file = secure_write_temp_file(
-                project_root,
-                project_root / ".llm-wiki",
-                ".md",
-                task.synthesis,
-            )
-
-            try:
-                # 执行 Ingest
-                result = await ingest_source(
-                    config=ingest_config,
-                    project_root=project_root,
-                    source_file_path=temp_file,
-                    llm_call=llm_call,
-                    http_post=http_post,
-                    logical_filename=f"research_{task.id}.md",
+                # 将综合报告保存为随机、私有临时文件
+                temp_file = secure_write_temp_file(
+                    project_root,
+                    project_root / ".llm-wiki",
+                    ".md",
+                    task.synthesis,
                 )
 
-                task.saved_path = result.wiki_page_path
-                logger.info(f"研究结果已保存到: {result.wiki_page_path}")
+                try:
+                    # 执行 Ingest
+                    result = await ingest_source(
+                        config=ingest_config,
+                        project_root=project_root,
+                        source_file_path=temp_file,
+                        llm_call=llm_call,
+                        http_post=http_post,
+                        logical_filename=f"research_{task.id}.md",
+                    )
 
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                logger.error("deep_research auto ingest failed: error_type=%s", type(e).__name__)
-                task.status = "error"
-                task.error = {
-                    "code": "deep_research_ingest_failed",
-                    "message": "自动 Ingest 失败",
-                }
-                return task
-            finally:
-                # Cancellation/BaseException must not leave the report behind.
-                with suppress(BaseException):
-                    secure_delete_path(project_root, temp_file)
+                    task.saved_path = result.wiki_page_path
+                    logger.info(f"研究结果已保存到: {result.wiki_page_path}")
+                    await _checkpoint()
+
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.error("deep_research auto ingest failed: error_type=%s", type(e).__name__)
+                    task.status = "error"
+                    task.error = {
+                        "code": "deep_research_ingest_failed",
+                        "message": "自动 Ingest 失败",
+                    }
+                    return task
+                finally:
+                    # Cancellation/BaseException must not leave the report behind.
+                    with suppress(BaseException):
+                        secure_delete_path(project_root, temp_file)
 
         task.status = "done"
         logger.info(f"研究完成: {task.topic}")

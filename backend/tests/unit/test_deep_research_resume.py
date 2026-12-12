@@ -164,3 +164,78 @@ async def test_empty_search_results_still_error(monkeypatch):
 
     assert result.status == "error"
     assert result.error is not None
+
+
+@pytest.mark.asyncio()
+async def test_resume_skips_ingest_when_saved_path_present(monkeypatch):
+    """断点已含 saved_path → 不重复 ingest（防重复 wiki 页）。"""
+
+    async def boom_ingest(**kwargs):
+        raise AssertionError("ingest_source must be skipped on resume")
+
+    async def boom_http(*args, **kwargs):
+        raise AssertionError("http_post must not be called on resume")
+
+    monkeypatch.setattr(dr, "ingest_source", boom_ingest)
+    llm = _FakeLLM()
+
+    task = ResearchTask(id="j6", topic="主题")
+    task.queries = ["q1"]
+    task.web_results = [_result()]
+    task.synthesis = "# 已完成的综合"
+    task.saved_path = "wiki/pages/research.md"
+
+    result = await deep_research(
+        task=task,
+        project_root=Path("/tmp"),
+        search_provider=SearchProvider.TAVILY,
+        llm_call=llm,
+        auto_ingest=True,
+        ingest_config=object(),
+        http_post=boom_http,
+    )
+
+    assert result.status == "done"
+    assert result.saved_path == "wiki/pages/research.md"
+    assert llm.calls == 0
+
+
+@pytest.mark.asyncio()
+async def test_ingest_success_writes_checkpoint(monkeypatch, tmp_path):
+    """ingest 成功赋 saved_path 后必须落检查点（崩溃续跑不重复 ingest）。"""
+    from types import SimpleNamespace
+
+    async def fake_search(**kwargs):
+        return [_result()]
+
+    async def fake_ingest(**kwargs):
+        return SimpleNamespace(wiki_page_path="wiki/pages/r.md")
+
+    async def fake_http(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(dr, "multi_query_search", fake_search)
+    monkeypatch.setattr(dr, "ingest_source", fake_ingest)
+    llm = _FakeLLM()
+    checkpoints = []
+
+    async def on_checkpoint(task):
+        checkpoints.append(bool(task.saved_path))
+
+    task = ResearchTask(id="j7", topic="主题")
+    result = await deep_research(
+        task=task,
+        project_root=tmp_path,
+        search_provider=SearchProvider.TAVILY,
+        llm_call=llm,
+        auto_ingest=True,
+        ingest_config=object(),
+        http_post=fake_http,
+        on_checkpoint=on_checkpoint,
+    )
+
+    assert result.status == "done"
+    assert result.saved_path == "wiki/pages/r.md"
+    # 检索词 / 搜索结果 / 综合 / ingest 四次检查点，最后一次已含 saved_path
+    assert len(checkpoints) == 4
+    assert checkpoints[-1] is True
