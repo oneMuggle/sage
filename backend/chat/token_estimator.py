@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import base64
 import logging
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +186,28 @@ def estimate_image_tokens_from_data_url(url: str) -> int:
     return estimate_image_tokens(width=dimensions[0], height=dimensions[1])
 
 
+def estimate_media_part_tokens(part: Any) -> int:
+    """单个媒体 content part 的维度化 token 估算（P2-F 公共口径）。
+
+    - 图片 part（OpenAI ``image_url`` / Anthropic ``image`` / Responses
+      ``input_image``）：按 data URL 图片头解析宽高，``w*h/750`` 带上下限；
+      解析失败回退固定 ``MEDIA_PART_TOKENS``；
+    - 视频 part：固定 ``MEDIA_PART_TOKENS``；
+    - 非媒体 part：``0``。
+
+    ``_media_tokens``、``context_breakdown`` 与管线门控共用本入口，
+    避免媒体计价口径漂移。
+    """
+    if not isinstance(part, dict) or part.get("type") not in _MEDIA_PART_TYPES:
+        return 0
+    if part.get("type") == "video":
+        return MEDIA_PART_TOKENS
+    url = _part_media_url(part)
+    if url:
+        return estimate_image_tokens_from_data_url(url)
+    return MEDIA_PART_TOKENS
+
+
 def estimate_tokens(text: str, *, precise: bool = False) -> int:
     """估算文本 token 数（全系统唯一入口）。
 
@@ -346,23 +368,15 @@ def _media_tokens(msg) -> int:
 
     图片块的 base64 负载不计入字符启发式；改为解析图片头得到宽高后按
     ``w*h/750`` 估算（上限 4784）。解析失败回退固定 ``MEDIA_PART_TOKENS``
-    （与旧口径一致）；视频仍按块固定计价。
+    （与旧口径一致）；视频仍按块固定计价。逐 part 逻辑收敛到
+    :func:`estimate_media_part_tokens`。
     """
     content = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
     if not isinstance(content, list):
         return 0
     total = 0
     for part in content:
-        if not isinstance(part, dict) or part.get("type") not in _MEDIA_PART_TYPES:
-            continue
-        if part.get("type") == "video":
-            total += MEDIA_PART_TOKENS
-            continue
-        url = _part_media_url(part)
-        if url:
-            total += estimate_image_tokens_from_data_url(url)
-        else:
-            total += MEDIA_PART_TOKENS
+        total += estimate_media_part_tokens(part)
     return total
 
 
@@ -439,6 +453,7 @@ __all__ = [
     "MEDIA_PART_TOKENS",
     "estimate_image_tokens",
     "estimate_image_tokens_from_data_url",
+    "estimate_media_part_tokens",
     "estimate_messages_tokens",
     "estimate_tools_tokens",
     "estimate_tokens",
