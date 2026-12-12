@@ -3,7 +3,16 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+import pytest
+
 from backend.api import legacy_memory_quality_routes as routes
+
+
+@pytest.fixture(autouse=True)
+def _clear_candidate_cache():
+    routes._invalidate_quality_candidates_cache()
+    yield
+    routes._invalidate_quality_candidates_cache()
 
 
 class _FakeStore:

@@ -96,6 +96,15 @@ def submit_memory_feedback(memory_id: str, data: MemoryFeedbackRequest):
             feedback=data.feedback,
             reason=data.reason,
         )
+        # 反馈影响质量分/候选，主动失效候选打分缓存（best-effort）。
+        try:
+            from backend.api.legacy_memory_quality_routes import (
+                _invalidate_quality_candidates_cache,
+            )
+
+            _invalidate_quality_candidates_cache()
+        except Exception:  # noqa: BLE001 — 缓存失效失败不影响反馈写入
+            pass
         return {
             "status": "ok",
             "memory_id": memory_id,

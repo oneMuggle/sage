@@ -14,6 +14,7 @@ scorer 基于 episodic + semantic 当前有效行构建,与 /memory/list 的
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, HTTPException
@@ -48,6 +49,16 @@ _QUALITY_CANDIDATES_DEFAULT_THRESHOLD = LOW_QUALITY_THRESHOLD
 #: 全库扫描上限 —— 库更大时只扫最新的这么多条。
 _QUALITY_SCAN_MAX_ROWS = 2000
 _BATCH_DELETE_MAX_ITEMS = 50
+
+#: 候选全库打分的进程内缓存 TTL（秒）。库 860+ 条时全库 O(N*M) 打分在
+#: 快速切换筛选/分页时会被重复触发；60s 内复用同一结果，写操作主动失效。
+_CANDIDATE_CACHE_TTL_S = 60.0
+_CANDIDATE_CACHE: Dict[str, Any] = {}
+
+
+def _invalidate_quality_candidates_cache() -> None:
+    """清空候选缓存（批量删除 / 反馈写入后调用）。"""
+    _CANDIDATE_CACHE.clear()
 
 
 def _even_sample(rows: List[Dict[str, Any]], size: int = MAX_CORPUS) -> List[Dict[str, Any]]:
@@ -89,6 +100,17 @@ def get_quality_candidates(
     try:
         safe_limit = max(1, min(_QUALITY_CANDIDATES_MAX_LIMIT, int(limit)))
         safe_threshold = max(0.0, min(1.0, float(threshold)))
+
+        # TTL 缓存：60s 内同阈值的候选直接复用，避免重复全库打分。
+        now = time.monotonic()
+        cache_entry = _CANDIDATE_CACHE.get("candidates")
+        if (
+            cache_entry is not None
+            and cache_entry["threshold"] == safe_threshold
+            and now - cache_entry["ts"] < _CANDIDATE_CACHE_TTL_S
+        ):
+            cached = cache_entry["items"]
+            return {"items": cached[:safe_limit], "total": len(cached)}
 
         mm = get_memory_manager()
         # 全库扫描 (store 内部已过滤 is_valid=1 / invalid_at IS NULL)
@@ -144,6 +166,11 @@ def get_quality_candidates(
                 c.get("created_at_ms") or 0,
             )
         )
+        _CANDIDATE_CACHE["candidates"] = {
+            "ts": now,
+            "threshold": safe_threshold,
+            "items": candidates,
+        }
         return {"items": candidates[:safe_limit], "total": len(candidates)}
     except HTTPException:
         raise
@@ -231,4 +258,6 @@ def batch_delete_memories(items: List[Dict[str, Any]]):
 
         deleted += 1
 
+    # 删除改变了候选集合，主动失效打分缓存。
+    _invalidate_quality_candidates_cache()
     return {"deleted": deleted, "failed": failed}
