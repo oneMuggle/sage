@@ -840,4 +840,3 @@ class TestMemoryPruningRetention:
         await MemoryPruningTask(db=db).run_async()
 
         assert _fetch_episodic(db, mid)["is_valid"] == 1
-

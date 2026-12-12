@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getMemoriesMock = vi.fn();
 const getSessionSummariesMock = vi.fn();
+const getRecentSummarySessionsMock = vi.fn();
 const searchMemoriesMock = vi.fn();
 const deleteMemoryMock = vi.fn();
 const promoteMemoryMock = vi.fn();
@@ -30,6 +31,7 @@ vi.mock('../../../shared/api', () => ({
   memoryApi: {
     getMemories: (...args: unknown[]) => getMemoriesMock(...args),
     getSessionSummaries: (...args: unknown[]) => getSessionSummariesMock(...args),
+    getRecentSummarySessions: (...args: unknown[]) => getRecentSummarySessionsMock(...args),
     searchMemories: (...args: unknown[]) => searchMemoriesMock(...args),
     deleteMemory: (...args: unknown[]) => deleteMemoryMock(...args),
     promoteMemory: (...args: unknown[]) => promoteMemoryMock(...args),
@@ -89,6 +91,11 @@ beforeEach(() => {
     total: 1,
   });
   getSessionSummariesMock.mockResolvedValue({ items: [], source_breakdown: BREAKDOWN, total: 0 });
+  getRecentSummarySessionsMock.mockResolvedValue({
+    items: [],
+    totalSessions: 0,
+    totalSummaries: 0,
+  });
   searchMemoriesMock.mockResolvedValue([]);
   deleteMemoryMock.mockResolvedValue(undefined);
   promoteMemoryMock.mockResolvedValue({
@@ -98,7 +105,7 @@ beforeEach(() => {
     previous_agent_id: 'specialist-x',
   });
   agentsListMock.mockResolvedValue([]);
-  getQualityCandidatesMock.mockResolvedValue([]);
+  getQualityCandidatesMock.mockResolvedValue({ items: [], total: 0 });
   batchDeleteMemoriesMock.mockResolvedValue({ deleted: 0, failed: [] });
   submitMemoryFeedbackMock.mockResolvedValue({
     status: 'ok',
@@ -302,6 +309,36 @@ describe('MemoryBrowser 摘要视图', () => {
     await waitFor(() => expect(getSessionSummariesMock).toHaveBeenCalled());
     await screen.findAllByText('会话摘要内容'); // 标题与正文各渲染一次
     expect(screen.getByText('已就绪')).toBeInTheDocument();
+  }, 20000);
+
+  it('摘要视图展示会话选择器并自动加载第一个会话', async () => {
+    getRecentSummarySessionsMock.mockResolvedValue({
+      items: [
+        {
+          sessionId: 's1',
+          title: '会话一',
+          summaryCount: 2,
+          updatedAtMs: 1,
+          latestContent: '摘要',
+        },
+      ],
+      totalSessions: 1,
+      totalSummaries: 2,
+    });
+    getSessionSummariesMock.mockResolvedValue({
+      items: [
+        mem({ id: 's1', source: 'session_summary', content: '会话摘要内容', status: 'ready' }),
+      ],
+      source_breakdown: BREAKDOWN,
+      total: 1,
+    });
+    renderBrowser();
+    fireEvent.click(screen.getByText('按会话查看摘要'));
+    await waitFor(() => expect(getRecentSummarySessionsMock).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(getSessionSummariesMock).toHaveBeenCalledWith('s1', 1, 100, expect.anything()),
+    );
+    expect(screen.getByTestId('summary-session-select')).toBeInTheDocument();
   }, 20000);
 });
 
@@ -611,23 +648,26 @@ describe('MemoryBrowser 批量清理（Task 4.3）', () => {
   }, 20000);
 
   it('低质量候选按钮调用 getQualityCandidates 并渲染候选', async () => {
-    getQualityCandidatesMock.mockResolvedValue([
-      {
-        id: 'q1',
-        content: '候选内容',
-        memory_type: 'episodic',
-        importance: 1,
-        quality_score: 0.1,
-        created_at_ms: 1700000000000,
-        access_count: 0,
-      },
-    ]);
+    getQualityCandidatesMock.mockResolvedValue({
+      items: [
+        {
+          id: 'q1',
+          content: '候选内容',
+          memory_type: 'episodic',
+          importance: 1,
+          quality_score: 0.1,
+          created_at_ms: 1700000000000,
+          access_count: 0,
+        },
+      ],
+      total: 1,
+    });
     renderBrowser();
     await screen.findAllByText('低质量A', {}, { timeout: 5000 });
 
     fireEvent.click(screen.getByTestId('memory-quality-candidates-toggle'));
     await waitFor(() => expect(getQualityCandidatesMock).toHaveBeenCalled(), { timeout: 5000 });
-    expect(getQualityCandidatesMock).toHaveBeenCalledWith(50, 0.4);
+    expect(getQualityCandidatesMock).toHaveBeenCalledWith(50, 0.55);
     expect(await screen.findByText(/低质量候选 · 1 条/)).toBeInTheDocument();
     expect(screen.getAllByText('候选内容').length).toBeGreaterThan(0);
     expect(screen.queryAllByText('低质量A').length).toBe(0);
