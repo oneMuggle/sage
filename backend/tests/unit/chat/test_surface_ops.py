@@ -10,6 +10,7 @@ from backend.chat.surface_ops import (
     active_message_ids,
     build_replace_op,
     fold_surface,
+    ordered_appended_events,
 )
 
 
@@ -152,3 +153,129 @@ def test_fold_accepts_json_string_op():
         },
     ]
     assert fold_surface(events).nodes == (3,)
+
+
+# ==================== ordered_appended_events（v8 投影排序） ====================
+
+
+def _ids(events):
+    return [e["payload"]["id"] for e in events]
+
+
+def test_ordered_appended_events_fast_path_without_replace():
+    events = [
+        _append(1, "a"),
+        {"seq": 2, "type": "compaction.performed", "payload": {"deleted_ids": []}},
+        _append(3, "b"),
+    ]
+
+    ordered, used_fold = ordered_appended_events(events)
+
+    assert used_fold is False
+    # 原始事件对象原样返回（不是副本），顺序即输入顺序
+    assert ordered == [events[0], events[2]]
+    assert ordered[0] is events[0]
+
+
+def test_ordered_appended_events_single_replace_inserts_at_shadow_position():
+    first = _append(1, "a")
+    second = _append(2, "b")
+    third = _append(3, "c")
+    fourth = _append(4, "d")
+    continuation = _replace(
+        5, "s", {"op": "replace", "start_seq": 2, "end_seq": 3, "shadowed_seqs": [2, 3]}
+    )
+
+    ordered, used_fold = ordered_appended_events(
+        [first, second, third, fourth, continuation]
+    )
+
+    assert used_fold is True
+    assert _ids(ordered) == ["a", "s", "d"]
+    assert ordered[1] is continuation
+
+
+def test_ordered_appended_events_two_replaces_start_seq_after_end_seq():
+    events = [
+        _append(1, "sys"),
+        _append(2, "u1"),
+        _append(3, "a1"),
+        _append(4, "u2"),
+        {"seq": 5, "type": "compaction.performed", "payload": {"deleted_ids": ["u1", "a1"]}},
+        _replace(
+            6,
+            "s1",
+            {"op": "replace", "start_seq": 2, "end_seq": 3, "shadowed_seqs": [2, 3]},
+        ),
+        _append(7, "u3"),
+        _append(8, "a2"),
+        {"seq": 9, "type": "compaction.performed", "payload": {"deleted_ids": ["s1", "u2"]}},
+        _replace(
+            10,
+            "s2",
+            {"op": "replace", "start_seq": 6, "end_seq": 4, "shadowed_seqs": [6, 4]},
+        ),
+        _append(11, "u4"),
+    ]
+
+    ordered, used_fold = ordered_appended_events(events)
+
+    assert used_fold is True
+    assert _ids(ordered) == ["sys", "s2", "u3", "a2", "u4"]
+
+
+def test_ordered_appended_events_missing_endpoint_raises():
+    events = [
+        _append(1, "a"),
+        _replace(
+            2, "s", {"op": "replace", "start_seq": 1, "end_seq": 99, "shadowed_seqs": [1]}
+        ),
+    ]
+
+    with pytest.raises(ValueError, match="端点"):
+        ordered_appended_events(events)
+
+
+def test_ordered_appended_events_duplicate_seq_raises():
+    events = [
+        _append(1, "a"),
+        _append(1, "b"),
+        _replace(
+            2, "s", {"op": "replace", "start_seq": 1, "end_seq": 1, "shadowed_seqs": [1]}
+        ),
+    ]
+
+    with pytest.raises(ValueError, match="重复"):
+        ordered_appended_events(events)
+
+
+def test_ordered_appended_events_missing_seq_with_replace_raises():
+    events = [
+        {"type": "message.appended", "payload": {"id": "a"}, "surface_op": None},
+        _replace(
+            2, "s", {"op": "replace", "start_seq": 1, "end_seq": 1, "shadowed_seqs": [1]}
+        ),
+    ]
+
+    with pytest.raises(ValueError, match="seq"):
+        ordered_appended_events(events)
+
+
+def test_ordered_appended_events_accepts_json_string_replace_op():
+    events = [
+        _append(1, "a"),
+        _append(2, "b"),
+        {
+            "seq": 3,
+            "type": "message.appended",
+            "payload": {"id": "s", "role": "assistant", "content": "x"},
+            "surface_op": json.dumps(
+                {"op": "replace", "start_seq": 1, "end_seq": 2, "shadowed_seqs": [1, 2]}
+            ),
+        },
+    ]
+
+    ordered, used_fold = ordered_appended_events(events)
+
+    assert used_fold is True
+    assert _ids(ordered) == ["s"]
