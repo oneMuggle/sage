@@ -364,8 +364,7 @@ function CompactionStatsBlock({
   const hasStats = Boolean(stats && stats.total_events > 0);
   const breakReason = attribution?.kind === 'break' ? (attribution.reason ?? 'unknown') : null;
   const routeChanged = attribution?.kind === 'route_changed';
-  const hasWarm =
-    Boolean(warmObservation) && (warmObservation?.ttl_expired_count ?? 0) > 0;
+  const hasWarm = Boolean(warmObservation) && (warmObservation?.ttl_expired_count ?? 0) > 0;
   if (!hasStats && !breakReason && !hasWarm && !routeChanged) return null;
   const failureEntries = stats
     ? Object.entries(stats.failure_classes ?? {}).filter(([, count]) => count > 0)

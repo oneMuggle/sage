@@ -237,13 +237,7 @@ export interface CompactionStats {
 /** P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free） */
 export interface CacheAttribution {
   kind: 'warm' | 'break' | 'small_prompt' | 'no_data' | 'unavailable' | 'route_changed';
-  reason?:
-    | 'compaction'
-    | 'ttl_expired'
-    | 'history_rewrite'
-    | 'prefix_drift'
-    | 'unknown'
-    | null;
+  reason?: 'compaction' | 'ttl_expired' | 'history_rewrite' | 'prefix_drift' | 'unknown' | null;
   gap_seconds?: number;
   previous_cache_hit?: number;
   current_cache_hit?: number;
