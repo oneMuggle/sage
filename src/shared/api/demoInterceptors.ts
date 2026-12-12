@@ -210,6 +210,8 @@ const demoHandlers: Record<string, (args: Record<string, unknown>) => unknown> =
     page_size: 20,
     offset: 0,
   }),
+  // P3 归档恢复：演示数据无归档行，恒返回未恢复。
+  restore_archived_memory: () => ({ restored: false }),
   get_memories: (args) => {
     const layer = asStr(args.memoryType) || 'all';
     const sessionId = asStr(args.sessionId);

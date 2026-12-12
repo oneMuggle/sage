@@ -370,6 +370,7 @@
     "research_writing_list_sessions": { "method": "GET", "path": "/api/v1/research-writing/sessions" },
     "research_writing_list_templates": { "method": "GET", "path": "/api/v1/research-writing/templates" },
     "research_writing_save_section": { "method": "PUT", "path": "/api/v1/research-writing/sessions/{session_id}/sections/{section_id}" },
+    "restore_archived_memory": { "method": "POST", "path": "/api/v1/memory/archived/restore" },
     "revision_coach_apply_patch": { "method": "POST", "path": "/api/v1/revision-coach/patches/{patch_id}/apply" },
     "revision_coach_complete_round": { "method": "POST", "path": "/api/v1/revision-coach/complete-round" },
     "revision_coach_get": { "method": "GET", "path": "/api/v1/revision-coach/{session_id}" },

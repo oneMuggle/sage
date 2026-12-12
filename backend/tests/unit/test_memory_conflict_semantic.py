@@ -54,9 +54,9 @@ LITERAL_NOOP_DUP = LITERAL_NOOP + "。"
 NEGATED_NOOP = "用户在项目里约定所有 Python 代码不使用 ruff 格式化并且强制要求类型注解"
 
 VEC_CONCISE = [1.0, 0.0, 0.0, 0.0]
-#: 与 VEC_CONCISE 的余弦分别为 0.905 / 0.895 / 0.95（阈值 0.90 的两侧）
-VEC_NEAR_ABOVE = [0.905, 0.42541, 0.0, 0.0]
-VEC_NEAR_BELOW = [0.895, 0.44607, 0.0, 0.0]
+#: 与 VEC_CONCISE 的余弦分别为 0.935 / 0.925 / 0.95（阈值 0.93 的两侧）
+VEC_NEAR_ABOVE = [0.935, 0.35465, 0.0, 0.0]
+VEC_NEAR_BELOW = [0.925, 0.37997, 0.0, 0.0]
 VEC_RUST = [0.95, 0.31225, 0.0, 0.0]
 
 
@@ -348,7 +348,7 @@ def test_memorize_with_conflict_check_semantic_update_swaps_rows(db: Database) -
 
 
 def test_semantic_similarity_just_above_threshold_triggers_update(db: Database) -> None:
-    """余弦 0.905（略高于 0.90）→ UPDATE。"""
+    """余弦 0.935（略高于 0.93）→ UPDATE。"""
     EpisodicMemory(db).save("用户喜欢使用 Python", importance=6, session_id="s1")
     resolver = _resolver(
         db, embedder=FakeSemanticEmbedder({"Python": VEC_CONCISE, "Rust": VEC_NEAR_ABOVE})
@@ -357,7 +357,7 @@ def test_semantic_similarity_just_above_threshold_triggers_update(db: Database) 
 
 
 def test_semantic_similarity_just_below_threshold_stays_add(db: Database) -> None:
-    """余弦 0.895（略低于 0.90）→ ADD，阈值不含糊。"""
+    """余弦 0.925（略低于 0.93）→ ADD，阈值不含糊。"""
     EpisodicMemory(db).save("用户喜欢使用 Python", importance=6, session_id="s1")
     resolver = _resolver(
         db, embedder=FakeSemanticEmbedder({"Python": VEC_CONCISE, "Rust": VEC_NEAR_BELOW})

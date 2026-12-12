@@ -80,6 +80,8 @@ export interface MemoryItemCardProps {
   onToggleSelect?: (memory: Memory) => void;
   /** 2026-11-17: 编辑保存。返回 Promise；失败抛错由本组件 toast 兜底。 */
   onUpdate?: (memory: Memory, patch: MemoryUpdatePayload) => Promise<void>;
+  /** P3: 归档行恢复（软失效 → active）。仅 source='archived' 时渲染入口。 */
+  onRestore?: (memory: Memory) => void | Promise<void>;
 }
 
 function truncate(s: string, max: number): string {
@@ -128,11 +130,14 @@ export function MemoryItemCard({
   selected = false,
   onToggleSelect,
   onUpdate,
+  onRestore,
 }: MemoryItemCardProps) {
   // P0-1: 删除走内联两步确认 —— 破坏性操作先摆出内容首行让用户核对,
   // 再要求显式确认;不用 window.confirm(与项目内两步确认惯例一致)。
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // P3: 归档恢复的进行态。
+  const [restoring, setRestoring] = useState(false);
   // 2026-11-17: 全文展开态（普通模式点击卡片切换）。
   const [expanded, setExpanded] = useState(false);
   // 2026-11-17: 内联编辑态。
@@ -561,6 +566,23 @@ export function MemoryItemCard({
                 👎
               </button>
             </span>
+          )}
+          {/* P3: 归档行提供恢复入口（软失效 → active，可逆操作）。 */}
+          {source === 'archived' && onRestore && (
+            <button
+              type="button"
+              data-testid={`memory-restore-${memory.id}`}
+              disabled={restoring}
+              onClick={(e) => {
+                e.stopPropagation();
+                setRestoring(true);
+                void Promise.resolve(onRestore(memory)).finally(() => setRestoring(false));
+              }}
+              className="px-2 py-0.5 border border-border rounded text-ui-2xs text-muted hover:text-success hover:border-success disabled:opacity-50"
+              title="恢复这条记忆（重新进入召回）"
+            >
+              {restoring ? '恢复中…' : '恢复'}
+            </button>
           )}
           {/* P2: 归档视图只读 —— 不渲染删除入口（semantic 归档行会被硬删）。 */}
           {source !== 'archived' &&
