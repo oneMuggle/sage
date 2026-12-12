@@ -186,4 +186,24 @@ describe('ContextMeter', () => {
     );
     expect(screen.getByTestId('context-meter-cache-break').textContent).toContain('压缩后重写前缀');
   });
+
+  it('端点或模型切换时展示缓存域重置提示（P2-G）', () => {
+    render(
+      <ContextMeter
+        usage={usageFixture({
+          cache_attribution: {
+            kind: 'route_changed',
+            previous_model: 'model-a',
+            current_model: 'model-b',
+            previous_endpoint_id: 'ep-1',
+            current_endpoint_id: 'ep-2',
+          },
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('context-meter'));
+    expect(screen.getByTestId('context-meter-route-changed').textContent).toContain(
+      '端点或模型切换',
+    );
+  });
 });

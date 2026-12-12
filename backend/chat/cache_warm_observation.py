@@ -149,6 +149,11 @@ def summarize_warm_opportunities(
             continue
         if str(previous.get("model") or "") != str(current.get("model") or ""):
             continue
+        # P2-G：endpoint 切换即缓存域切换（同模型不同路由缓存独立）。
+        if str(previous.get("endpoint_id") or "") != str(
+            current.get("endpoint_id") or ""
+        ):
+            continue
         prev_prompt = _int_field(previous, "prompt_tokens")
         curr_prompt = _int_field(current, "prompt_tokens")
         if curr_prompt < CACHEABLE_MIN_PROMPT_TOKENS:

@@ -209,13 +209,14 @@ def test_custom_margin_zero_disables_near_count():
 # ==================== DB 接线 ====================
 
 
-def _seed(session_id, rows):
+def _seed(session_id, rows, endpoints=None):
     conn = get_database().get_connection()
     for index, (prompt, cache, ts) in enumerate(rows):
+        endpoint = endpoints[index] if endpoints else None
         conn.execute(
             "INSERT INTO usage_events (id, session_id, model, prompt_tokens,"
             " completion_tokens, total_tokens, created_at, cached_tokens,"
-            " cache_read_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " cache_read_tokens, endpoint_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 f"warm-{session_id}-{index}",
                 session_id,
@@ -226,6 +227,7 @@ def _seed(session_id, rows):
                 ts,
                 cache,
                 cache,
+                endpoint,
             ),
         )
     conn.commit()
@@ -267,3 +269,18 @@ def test_observation_fails_open(monkeypatch):
 
     assert obs["ttl_expired_count"] == 0
     assert obs["ttl_seconds"] == TTL
+
+
+def test_tracker_observation_skips_endpoint_change(setup_test_db):
+    sid = "s-warm-db-3"
+    ensure_session(setup_test_db, sid)
+    _seed(
+        sid,
+        [(10000, 9000, 1000), (10000, 0, 401_000)],
+        endpoints=["ep1", "ep2"],
+    )
+
+    obs = UsageTracker().cache_warm_observation(sid)
+
+    assert obs["samples"] == 2
+    assert obs["ttl_expired_count"] == 0

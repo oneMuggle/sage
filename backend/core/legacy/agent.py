@@ -2058,6 +2058,18 @@ class SageAgent:
         """P2-B: 由证据化缓存时钟判定温热（proven/assumed 且 TTL 内）。"""
         return self._cache_clock.cache_window().warm
 
+    def _cache_route_key(self) -> Optional[str]:
+        """P2-G: 缓存路由键（provider|base_url|model）。
+
+        路由（端点/模型）切换意味着缓存域切换，旧域的证据不能沿用。
+        """
+        provider = getattr(self.llm_config, "provider", None) or ""
+        base_url = getattr(self.llm_config, "base_url", None) or ""
+        model = getattr(self.llm_config, "model", None) or ""
+        if not model:
+            return None
+        return f"{provider}|{base_url}|{model}"
+
     def _anchor_model_key(self) -> Optional[str]:
         """provider usage 锚点的模型键（模型切换后旧锚点自动失效）。"""
         model = getattr(self.llm_config, "model", None)
@@ -3127,8 +3139,11 @@ class SageAgent:
                         model_key=self._anchor_model_key(),
                     )
                     # P2-B: 记录本次响应的缓存证据（proven/cold/assumed）。
+                    # P2-G: 携带路由键 —— 端点/模型切换时重置证据。
                     self._cache_clock.observe(
-                        response.usage, now_monotonic=time.monotonic()
+                        response.usage,
+                        now_monotonic=time.monotonic(),
+                        route_key=self._cache_route_key(),
                     )
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
