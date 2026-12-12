@@ -26,6 +26,7 @@ const SOURCE_BADGE_CLASSES: Record<string, string> = {
   semantic: 'bg-warning/10 text-warning',
   working: 'bg-success/10 text-success',
   session_summary: 'bg-info/10 text-info',
+  archived: 'bg-muted/20 text-muted',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -33,6 +34,7 @@ const SOURCE_LABEL: Record<string, string> = {
   semantic: '语义',
   working: '工作',
   session_summary: '摘要',
+  archived: '已归档',
 };
 
 const SUMMARY_STATUS_LABEL: Record<string, string> = {

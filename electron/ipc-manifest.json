@@ -41,6 +41,7 @@
     "feedback_message_append": { "method": "POST", "path": "/api/v1/feedback/conversations/{conversationId}/messages" },
     "feedback_search": { "method": "GET", "path": "/api/v1/feedback/search" },
     "get_agent": { "method": "GET", "path": "/api/v1/agents/{id}" },
+    "get_archived_memories": { "method": "GET", "path": "/api/v1/memory/archived" },
     "get_evolution_logs": { "method": "GET", "path": "/api/v1/evolution/logs" },
     "get_learned_preferences": { "method": "GET", "path": "/api/v1/memory/preferences/learned" },
     "get_memories": { "method": "GET", "path": "/api/v1/memory/list" },
