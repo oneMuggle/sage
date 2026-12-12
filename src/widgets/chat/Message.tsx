@@ -28,6 +28,7 @@ import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 import { ContextMenu } from '../../shared/ui/ContextMenu/ContextMenu';
 
 import { AgentToolGroup, groupToolCallsByAgent } from './AgentToolGroup';
+import { CitationReportChip } from './CitationReportChip';
 import { CompactBanner } from './CompactBanner';
 import { DelegateSubagentTree } from './DelegateSubagentTree';
 import { FactReconBlock } from './FactReconBlock';
@@ -603,6 +604,8 @@ function MessageComponent({
 
         {/* 底部信息 */}
         <div className="flex items-center gap-2 mt-1 text-ui-2xs text-muted">
+          {/* P2-4：引用接地徽章 —— 终稿 URL 引用是否来自本轮检索来源。 */}
+          <CitationReportChip report={message.client_meta?.citation_report ?? null} />
           {/* R81: 统一参考来源 chip（记忆 + 附件检索 + 工具命中收编，
               原 memory-used / rag-citations 两个分散 chip 合并为此处） */}
           {sourcesTotal > 0 && (

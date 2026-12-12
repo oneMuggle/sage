@@ -1,4 +1,4 @@
-import type { MessageSource, RagCitation } from '../../shared/api/types';
+import type { CitationReportPayload, MessageSource, RagCitation } from '../../shared/api/types';
 
 /**
  * 透明度事件载荷校验（MEDIUM-2 口径）—— 主路径 / 重接路径 / /btw 浮层
@@ -29,10 +29,7 @@ export function isValidMemoriesPayload(
   return (
     Array.isArray(memories) &&
     memories.every(
-      (m) =>
-        typeof m === 'object' &&
-        m !== null &&
-        typeof (m as { id?: unknown }).id === 'string',
+      (m) => typeof m === 'object' && m !== null && typeof (m as { id?: unknown }).id === 'string',
     )
   );
 }
@@ -45,17 +42,33 @@ export function isValidSkillsPayload(
     Array.isArray(skills) &&
     skills.every(
       (s) =>
-        typeof s === 'object' &&
-        s !== null &&
-        typeof (s as { name?: unknown }).name === 'string',
+        typeof s === 'object' && s !== null && typeof (s as { name?: unknown }).name === 'string',
     )
   );
 }
 
+/** P2-4（2026-12-12）：citation_report —— 关键数值/数组字段形状校验。 */
+export function isValidCitationReport(value: unknown): value is CitationReportPayload {
+  if (typeof value !== 'object' || value === null) return false;
+  const report = value as {
+    coverage?: unknown;
+    sentences?: unknown;
+    registered_count?: unknown;
+    unknown_citations?: unknown;
+    warnings?: unknown;
+  };
+  return (
+    typeof report.coverage === 'number' &&
+    Number.isFinite(report.coverage) &&
+    typeof report.sentences === 'number' &&
+    typeof report.registered_count === 'number' &&
+    Array.isArray(report.unknown_citations) &&
+    Array.isArray(report.warnings)
+  );
+}
+
 /** R87: attachment_rag_used —— 数组且每项必须有 media_id (string)。 */
-export function isValidCitationsPayload(
-  citations: unknown,
-): citations is RagCitation[] {
+export function isValidCitationsPayload(citations: unknown): citations is RagCitation[] {
   return (
     Array.isArray(citations) &&
     citations.every(
@@ -76,9 +89,7 @@ export interface ContextPressurePayload {
   estimator: string;
 }
 
-export function isValidContextPressurePayload(
-  cp: unknown,
-): cp is ContextPressurePayload {
+export function isValidContextPressurePayload(cp: unknown): cp is ContextPressurePayload {
   if (typeof cp !== 'object' || cp === null) return false;
   const c = cp as {
     total_tokens?: unknown;
@@ -104,9 +115,7 @@ export function isValidCompactPayload(
   if (typeof compact !== 'object' || compact === null) return false;
   const c = compact as { before?: unknown; after?: unknown; removed?: unknown };
   return (
-    typeof c.before === 'number' &&
-    typeof c.after === 'number' &&
-    typeof c.removed === 'number'
+    typeof c.before === 'number' && typeof c.after === 'number' && typeof c.removed === 'number'
   );
 }
 
