@@ -494,8 +494,10 @@ function MessageComponent({
                           )}
                         </div>
                       )}
-                      {/* P2-2：委派工具卡 → 子代理活动嵌套树（按 parent_tool_call_id 关联） */}
-                      {tc.name === 'dispatch_subagents' && tc.id ? (
+                      {/* P2-2：委派工具卡 → 子代理活动嵌套树（按 parent_tool_call_id 关联）。
+                          `agent` 工具的合成板按 run 整盘替换 —— 同消息多次 agent
+                          调用只有最近一次会命中，属已知限制。 */}
+                      {(tc.name === 'dispatch_subagents' || tc.name === 'agent') && tc.id ? (
                         <DelegateSubagentTree
                           parentToolCallId={tc.id}
                           sessionId={message.session_id}

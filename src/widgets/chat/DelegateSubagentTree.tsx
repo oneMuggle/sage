@@ -53,7 +53,7 @@ function TaskNode({ node }: { node: SubagentTreeNode }) {
     <li data-testid={`delegate-tree-task-${node.taskId}`} className="space-y-0.5">
       <div className="flex items-center gap-1.5 min-w-0">
         <span
-          data-testid="delegate-tree-agent-dot"
+          data-testid={`delegate-tree-agent-dot-${node.taskId}`}
           className="w-2 h-2 rounded-full shrink-0"
           style={{ backgroundColor: agentColorHex(node.agentId) }}
           aria-hidden="true"
@@ -89,6 +89,10 @@ function TaskNode({ node }: { node: SubagentTreeNode }) {
 }
 
 export function DelegateSubagentTree({ parentToolCallId, sessionId }: DelegateSubagentTreeProps) {
+  // 只订阅内存 live 板（canonical 兜底板不含实时细节）：reattach 且内存板
+  // 缺位时树整块隐藏，属已知限制（实时活动本就只在内存板里）。
+  // 每条 live 事件会重建 taskBoard 引用 → 本卡重算一次；数据量有界
+  // （节点 ≤8 × 活动 ≤20），长会话下按卡线性放大但无失控风险。
   const board = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
   const [collapsed, setCollapsed] = useState(true);
 

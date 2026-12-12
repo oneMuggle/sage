@@ -4,7 +4,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { SubagentLiveEvent, SubagentLiveState } from '../../../shared/api/types';
-import { MAX_TREE_CHILDREN, buildSubagentToolTree, findParentCycle } from '../toolCallTree';
+import {
+  MAX_TREE_ACTIVITIES,
+  MAX_TREE_CHILDREN,
+  buildSubagentToolTree,
+  findParentCycle,
+} from '../toolCallTree';
 
 function evt(
   phase: SubagentLiveEvent['phase'],
@@ -149,5 +154,44 @@ describe('buildSubagentToolTree', () => {
       nodes: [],
       omittedNodes: 0,
     });
+  });
+});
+
+describe('评审回归：回落与默认上限（P2-2）', () => {
+  it('plan/首事件缺省时回落取命中事件的 agent/goal', () => {
+    const result = buildSubagentToolTree({
+      parentToolCallId: 'call-1',
+      live: {
+        t1: live([
+          evt('failed', { task_id: 't1', agent_id: '', goal: '', ts: 1 }),
+          evt('tool_call', {
+            task_id: 't1',
+            agent_id: 'coder',
+            goal: '命中目标',
+            parent_tool_call_id: 'call-1',
+            ts: 2,
+          }),
+        ]),
+      },
+    });
+    expect(result.nodes[0]).toMatchObject({ agentId: 'coder', goal: '命中目标' });
+  });
+
+  it('默认活动上限为 10（超出记省略）', () => {
+    const events = Array.from({ length: 12 }, (_, index) =>
+      evt('tool_call', {
+        task_id: 't1',
+        parent_tool_call_id: 'call-1',
+        tool_name: `tool${index}`,
+        tool_call_id: `c${index}`,
+        ts: index,
+      }),
+    );
+    const result = buildSubagentToolTree({
+      parentToolCallId: 'call-1',
+      live: { t1: live(events) },
+    });
+    expect(result.nodes[0].activities).toHaveLength(MAX_TREE_ACTIVITIES);
+    expect(result.nodes[0].omittedActivities).toBe(2);
   });
 });

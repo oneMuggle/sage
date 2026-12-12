@@ -6,11 +6,12 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
+import type { SubagentLiveEvent } from '../../../shared/api/types';
 import { DelegateSubagentTree } from '../DelegateSubagentTree';
 
 const SESSION = 'sess-tree';
 
-function liveEvent(phase: string, extra: Record<string, unknown> = {}) {
+function liveEvent(phase: SubagentLiveEvent['phase'], extra: Record<string, unknown> = {}) {
   return {
     state: 'subagent_event',
     run_id: 'r1',
@@ -167,5 +168,77 @@ describe('DelegateSubagentTree', () => {
     expect(screen.getByText(/另有 1 个未展示/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('delegate-tree-toggle'));
     expect(screen.getAllByTestId(/delegate-tree-task-/)).toHaveLength(8);
+  });
+});
+
+describe('DelegateSubagentTree 评审回归（P2-2）', () => {
+  it('活动超默认上限 10 显示省略提示', () => {
+    const events = Array.from({ length: 12 }, (_, index) => ({
+      state: 'subagent_event',
+      run_id: 'r1',
+      task_id: 't1',
+      agent_id: 'coder',
+      goal: 'g',
+      phase: 'tool_call',
+      parent_tool_call_id: 'call-1',
+      tool_name: `tool${index}`,
+      tool_call_id: `c${index}`,
+      ts: index,
+    }));
+    seedBoard([{ task_id: 't1', agent_id: 'coder', goal: 'g1' }], {
+      t1: { liveStep: '执行中', waitingApproval: null, events },
+    });
+    render(<DelegateSubagentTree parentToolCallId="call-1" sessionId={SESSION} />);
+    fireEvent.click(screen.getByTestId('delegate-tree-toggle'));
+    expect(screen.getByTestId('delegate-tree-omitted-activities')).toHaveTextContent(
+      '另有 2 条活动未展示',
+    );
+  });
+
+  it('同会话多张委派卡各自只显示自己的子任务', () => {
+    seedBoard(
+      [
+        { task_id: 't1', agent_id: 'coder', goal: 'g1' },
+        { task_id: 't2', agent_id: 'writer', goal: 'g2' },
+      ],
+      {
+        t1: {
+          liveStep: null,
+          waitingApproval: null,
+          events: [
+            liveEvent('tool_call', {
+              task_id: 't1',
+              parent_tool_call_id: 'call-1',
+              tool_name: 'a',
+              tool_call_id: 'c1',
+            }),
+          ],
+        },
+        t2: {
+          liveStep: null,
+          waitingApproval: null,
+          events: [
+            liveEvent('tool_call', {
+              task_id: 't2',
+              agent_id: 'writer',
+              parent_tool_call_id: 'call-2',
+              tool_name: 'b',
+              tool_call_id: 'c2',
+            }),
+          ],
+        },
+      },
+    );
+    render(
+      <div>
+        <DelegateSubagentTree parentToolCallId="call-1" sessionId={SESSION} />
+        <DelegateSubagentTree parentToolCallId="call-2" sessionId={SESSION} />
+      </div>,
+    );
+    const toggles = screen.getAllByTestId('delegate-tree-toggle');
+    fireEvent.click(toggles[0]);
+    fireEvent.click(toggles[1]);
+    expect(screen.getByTestId('delegate-tree-task-t1')).toBeInTheDocument();
+    expect(screen.getByTestId('delegate-tree-task-t2')).toBeInTheDocument();
   });
 });

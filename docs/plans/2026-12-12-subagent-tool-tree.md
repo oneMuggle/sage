@@ -19,8 +19,9 @@
 ## 技术方案（纯前端）
 
 - 新模块 `src/features/send-message/toolCallTree.ts`（纯函数）：
-  - `MAX_TREE_CHILDREN = 8`、`MAX_TREE_ACTIVITIES = 20`
-    （对齐活动投影上限；DSH 24→20 省略语义的 sage 映射）。
+  - `MAX_TREE_CHILDREN = 8`、`MAX_TREE_ACTIVITIES = 10`（刻意小于活动投影
+    上限 20，让"另有 N 条未展示"成为真实可达的省略提示；DSH 24→20 的
+    sage 映射）。深度由「委派 → 子任务 → 活动」两级固定结构天然保证。
   - `buildSubagentToolTree({parentToolCallId, live, plan,
     maxChildren, maxActivities})` → `{nodes, omittedNodes}`：
     从 `live[task_id].events` 中筛出 `parent_tool_call_id` 命中的子任务；
@@ -37,8 +38,9 @@
   订阅会话任务板的 `live`/`plan`，按 `parentToolCallId` 渲染嵌套树；
   头部 `子代理 ×N` 折叠开关；子任务行（agent 徽标 + goal + 相位标签）；
   展开后缩进活动行；`omittedNodes > 0` 显示"另有 N 个子任务未展示"。
-- `Message.tsx`：`dispatch_subagents` 工具卡的 extras 里挂
-  `<DelegateSubagentTree parentToolCallId={tc.id} sessionId={...} />`。
+- `Message.tsx`：`dispatch_subagents` 与 `agent` 两种委派工具卡的 extras 里挂
+  `<DelegateSubagentTree parentToolCallId={tc.id} sessionId={...} />`
+  （agent 合成板按 run 整盘替换，同消息多次 agent 调用只有最近一次命中）。
 
 ## 实施步骤
 
@@ -46,7 +48,7 @@
 - [x] 步骤 2：`AgentActivityRow` 抽取 + SubagentLivePanel 复用
 - [x] 步骤 3：`DelegateSubagentTree` 组件 + Message 接线 + 测试
 - [x] 步骤 4：tsc / eslint / prettier / 定向 vitest
-- [ ] 步骤 5：评审代理 + 修复
+- [x] 步骤 5：评审代理 + 修复（APPROVE WITH NOTES；M1/M2/L1-L7 已处理，M4/M5 注释说明）
 - [ ] 步骤 6：main PR → CI → 合并；release/win7 cherry-pick 同步
 
 ## 风险评估与依赖

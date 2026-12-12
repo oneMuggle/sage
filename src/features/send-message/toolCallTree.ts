@@ -3,10 +3,11 @@
  *
  * 对标 deepseek-harness ``ToolCallTree``：把 ``parent_tool_call_id`` 命中的
  * 子任务折叠为树节点（子任务 → 活动叶子），按事件时间排序，子任务数 /
- * 活动数设上限（超出显式省略计数）；父链环检测为防御性兜底（当前 sage
- * 仅两级委派，未来多层委派/脏数据不炸）。纯函数，不改事件契约。
+ * 活动数设上限（超出显式省略计数）。深度天然固定两级（委派 → 子任务 →
+ * 活动），无需深度遍历参数；父链环检测仅为「task_id 与工具调用 id 撞车」
+ * 这类自环的防御性兜底（正常数据无环）。纯函数，不改事件契约。
  */
-import type { SubagentLiveState } from '../../shared/api/types';
+import type { SubagentLiveEvent, SubagentLiveState, TaskPlanItem } from '../../shared/api/types';
 
 import {
   deriveTurnPhase,
@@ -19,14 +20,12 @@ import {
 /** 单次委派展示的子任务上限（最新优先；超出记 omittedNodes）。 */
 export const MAX_TREE_CHILDREN = 8;
 
-/** 单子任务展示的活动上限（尾部保留；超出记 omittedActivities）。 */
-export const MAX_TREE_ACTIVITIES = 20;
-
-export interface PlanItemLike {
-  task_id: string;
-  agent_id: string;
-  goal: string;
-}
+/** 单子任务展示的活动上限（尾部保留；超出记 omittedActivities）。
+ *
+ * 刻意小于活动投影上限 20：让"另有 N 条活动未展示"成为真实可达的
+ * 省略提示（对齐 DSH 24→20 省略语义），而不是恒 0 的死分支。
+ */
+export const MAX_TREE_ACTIVITIES = 10;
 
 export interface SubagentTreeNode {
   taskId: string;
@@ -43,6 +42,7 @@ export interface SubagentTreeResult {
   omittedNodes: number;
 }
 
+/** 规范化上限参数（最小 1；非法值回落默认）。 */
 function clampLimit(value: number | undefined, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(1, Math.trunc(value));
@@ -51,8 +51,10 @@ function clampLimit(value: number | undefined, fallback: number): number {
 /**
  * 父链环检测：返回环路径（首尾相同）或 null。
  *
- * 只沿 ``parentOf`` 内存在的键走（外部引用视为已满足）。防御未来多层
- * 委派 / 脏数据 —— 当前子任务全部指向同一个工具调用 id，正常数据无环。
+ * 只沿 ``parentOf`` 内存在的键走（外部引用视为已满足），原型污染由
+ * ``hasOwnProperty`` 挡住。当前接线中所有候选都指向同一个外部工具调用
+ * id（不是 ``parentOf`` 的键），故实际只能兜底「task_id 与工具调用 id
+ * 撞车」这类自环；未来采集真实多级父子关系时此函数可直接复用。
  */
 export function findParentCycle(
   parentOf: Record<string, string | null | undefined>,
@@ -108,7 +110,7 @@ export function findParentCycle(
 export function buildSubagentToolTree(input: {
   parentToolCallId?: string | null;
   live?: Record<string, SubagentLiveState> | null;
-  plan?: readonly PlanItemLike[] | null;
+  plan?: readonly TaskPlanItem[] | null;
   maxChildren?: number;
   maxActivities?: number;
 }): SubagentTreeResult {
@@ -120,7 +122,12 @@ export function buildSubagentToolTree(input: {
   const planById = new Map((input.plan ?? []).map((item) => [item.task_id, item]));
 
   const parentOf: Record<string, string | null | undefined> = {};
-  const candidates: Array<{ taskId: string; state: SubagentLiveState; ts: number }> = [];
+  const candidates: Array<{
+    taskId: string;
+    state: SubagentLiveState;
+    ts: number;
+    matched: SubagentLiveEvent;
+  }> = [];
   for (const [taskId, state] of Object.entries(input.live)) {
     if (!state || !Array.isArray(state.events) || state.events.length === 0) continue;
     const matched = state.events.find((event) => event.parent_tool_call_id === parentId);
@@ -130,6 +137,7 @@ export function buildSubagentToolTree(input: {
       taskId,
       state,
       ts: typeof matched.ts === 'number' ? matched.ts : 0,
+      matched,
     });
   }
   if (candidates.length === 0) return empty;
@@ -140,16 +148,17 @@ export function buildSubagentToolTree(input: {
   let nodes: SubagentTreeNode[] = candidates
     .filter((candidate) => !cycleNodes.has(candidate.taskId))
     .sort((left, right) => left.ts - right.ts)
-    .map(({ taskId, state }) => {
+    .map(({ taskId, state, matched }) => {
       const projected = projectAgentActivity(state.events);
       const activities = projected.slice(-maxActivities);
       const planItem = planById.get(taskId);
-      const firstEvent = state.events[0];
       const phase = deriveTurnPhase(state.events);
       return {
         taskId,
-        agentId: planItem?.agent_id ?? firstEvent.agent_id ?? 'subagent',
-        goal: planItem?.goal ?? firstEvent.goal ?? '',
+        // 回落取「命中事件」而非首事件：环形缓冲首条可能是更早的、字段
+        // 为空的历史事件（排序同样用命中事件）。
+        agentId: planItem?.agent_id || matched.agent_id || 'subagent',
+        goal: planItem?.goal || matched.goal || '',
         phase,
         live: isActivityLive(phase),
         activities,
