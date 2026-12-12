@@ -31,6 +31,10 @@
   `literature/passport` 记录 → 路径去 `.zip` → 读 `papers.jsonl` → paper_key 列表；
   无 artifact / 文件损坏 → 接地跳过（`grounding: null`），不阻塞检查。
 - 响应新增 `grounding: {checked, paper_count, unknown_keys}`。
+- **LLM 前置条件**：7 模式判定需要已配置的 LLM。生产路径 `main.py` 注入
+  `_research_llm_call`，无可用模型时端点返回 503（「未配置可用的 LLM 模型」），
+  fail-fast 防止无 judge 时 7 模式全为 SUSPECTED 却被当成「通过」。
+  引用接地本身是确定性逻辑、不依赖 LLM，但随模式报告一并返回。
 
 ## 四、前端（IntegrityCheckPanel）
 
