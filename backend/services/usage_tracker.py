@@ -638,7 +638,8 @@ class UsageTracker:
             with _SQLITE_LOCK:
                 conn = get_database().get_connection()
                 rows = conn.execute(
-                    "SELECT prompt_tokens, cached_tokens, cache_read_tokens, created_at"
+                    "SELECT model, endpoint_id, prompt_tokens, cached_tokens,"
+                    " cache_read_tokens, created_at"
                     " FROM usage_events WHERE session_id = ? AND task_id IS NULL"
                     " ORDER BY created_at DESC LIMIT 2",
                     (session_id,),
@@ -646,6 +647,19 @@ class UsageTracker:
                 if len(rows) < 2:
                     return {"kind": "no_data"}
                 curr, prev = rows[0], rows[1]
+                # P2-G：端点/模型切换即缓存域切换，不做 TTL/压缩归因。
+                prev_model = str(prev["model"] or "")
+                curr_model = str(curr["model"] or "")
+                prev_endpoint = str(prev["endpoint_id"] or "")
+                curr_endpoint = str(curr["endpoint_id"] or "")
+                if prev_model != curr_model or prev_endpoint != curr_endpoint:
+                    return {
+                        "kind": "route_changed",
+                        "previous_model": prev["model"],
+                        "current_model": curr["model"],
+                        "previous_endpoint_id": prev["endpoint_id"],
+                        "current_endpoint_id": curr["endpoint_id"],
+                    }
                 compaction_between = bool(
                     conn.execute(
                         "SELECT 1 FROM compaction_events WHERE session_id = ?"
@@ -723,14 +737,16 @@ class UsageTracker:
             with _SQLITE_LOCK:
                 conn = get_database().get_connection()
                 rows = conn.execute(
-                    "SELECT model, prompt_tokens, cached_tokens, cache_read_tokens,"
-                    " created_at FROM usage_events WHERE session_id = ?"
-                    " AND task_id IS NULL ORDER BY created_at DESC LIMIT ?",
+                    "SELECT model, endpoint_id, prompt_tokens, cached_tokens,"
+                    " cache_read_tokens, created_at FROM usage_events"
+                    " WHERE session_id = ? AND task_id IS NULL"
+                    " ORDER BY created_at DESC LIMIT ?",
                     (session_id, max(1, int(limit))),
                 ).fetchall()
                 samples = [
                     {
                         "model": row["model"],
+                        "endpoint_id": row["endpoint_id"],
                         "prompt_tokens": row["prompt_tokens"],
                         "cached_tokens": row["cached_tokens"],
                         "cache_read_tokens": row["cache_read_tokens"],

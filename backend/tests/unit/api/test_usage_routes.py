@@ -509,3 +509,54 @@ def test_prompt_cache_attribution_compaction_reason(monkeypatch):
     )
     assert out["kind"] == "break"
     assert out["reason"] == "compaction"
+
+
+def test_prompt_cache_attribution_route_changed_on_endpoint(monkeypatch):
+    """P2-G: 同模型切 endpoint 时缓存互相独立，不做 TTL/压缩归因。"""
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+                endpoint_id="ep-1",
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+                endpoint_id="ep-2",
+            ),
+        ],
+    )
+    assert out["kind"] == "route_changed"
+    assert out["previous_endpoint_id"] == "ep-1"
+    assert out["current_endpoint_id"] == "ep-2"
+
+
+def test_prompt_cache_attribution_route_changed_on_model(monkeypatch):
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+                model="model-a",
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+                model="model-b",
+            ),
+        ],
+    )
+    assert out["kind"] == "route_changed"
+    assert out["previous_model"] == "model-a"
+    assert out["current_model"] == "model-b"
