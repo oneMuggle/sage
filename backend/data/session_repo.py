@@ -991,15 +991,17 @@ class MessageRepository:
             )
 
             # P2-C: surface 账本第一步（观测版）——为续接事件计算 replace op。
-            # 事务内查询当前 append 事件，按 surface 位置定位被遮蔽的连续
-            # 节点；任何失败只告警并省略字段（投影/折叠行为完全不变）。
+            # 事务内查询当前 append + 归档删除事件（v8 补丁：fold 消费
+            # message.deleted 剔除死节点，重新生成/版本切换后的前缀才连续），
+            # 按 surface 位置定位被遮蔽的连续节点；任何失败只告警并省略字段。
             surface_op = None
             try:
                 from backend.chat.surface_ops import build_replace_op
 
                 cursor.execute(
                     "SELECT seq, type, payload, surface_op FROM session_events "
-                    "WHERE session_id = ? AND type = 'message.appended' "
+                    "WHERE session_id = ? "
+                    "AND type IN ('message.appended', 'message.deleted') "
                     "ORDER BY seq ASC",
                     (session_id,),
                 )
