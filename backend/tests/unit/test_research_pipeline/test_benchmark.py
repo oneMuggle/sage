@@ -255,3 +255,29 @@ def test_cli_exit_code_on_failure(tmp_path, monkeypatch, capsys):
     code = main([])
     assert code == 1
     assert "[FAIL]" in capsys.readouterr().out
+
+
+def test_probe_memory_governance():
+    """P2: 第 9 类 memory_governance 可经同一评测框架执行。"""
+    assert "memory_governance" in GATE_KINDS
+    report = run_benchmark(
+        [
+            {
+                "kind": "memory_governance",
+                "name": "budget_single_layer",
+                "op": "budget",
+                "total": 100,
+                "active_layers": ["episodic"],
+                "expected": {
+                    "budgets": {
+                        "profile": 0,
+                        "working": 0,
+                        "summary": 0,
+                        "episodic": 100,
+                        "semantic": 0,
+                    }
+                },
+            }
+        ]
+    )
+    assert report.failed == 0
