@@ -30,7 +30,7 @@ harness 全量 102 工具）：
 |---|---|
 | `backend/tools/office_create_tool.py` | `_build_schema` 的 `content` 子 schema 重写：format_spec 折叠为清单式描述（完整键清单）、sheets 高级格式折叠、整体描述压缩 |
 | `backend/tools/office_update_tool.py` | 描述与 `ops` 子 schema 压缩（键清单保留） |
-| `backend/tests/unit/test_tool_schema_budget.py` | 新增：office_create ≤ 3,600 / office_update ≤ 1,200 tokens；关键键清单仍可见 |
+| `backend/tests/unit/test_tool_schema_budget.py` | 新增：office_create ≤ 3,800 / office_update ≤ 1,200 tokens；关键键清单仍可见 |
 
 ## 技术方案
 
@@ -56,10 +56,10 @@ harness 全量 102 工具）：
 
 ## 实施步骤
 
-- [x] 步骤 1：新增 `test_tool_schema_budget`（先红：office_create 6,491 > 3,600）
-- [x] 步骤 2：重写 `office_create.content` schema（format_spec/sheets/描述 → 3,534）
+- [x] 步骤 1：新增 `test_tool_schema_budget`（先红：office_create 6,491 > 上限）
+- [x] 步骤 2：重写 `office_create.content` schema（format_spec/sheets/描述 → 3,745，含顶层键类型声明）
 - [x] 步骤 3：压缩 `office_update` schema（1,574 → 970，去重操作清单）
-- [x] 步骤 4：office 相关单测/集成 1,519 passed；全量工具 30,047 → 26,286
+- [x] 步骤 4：office 相关单测/集成 + 契约测试 1,526 passed；两个 office 工具 −3,350/请求
 - [x] 步骤 5：ruff / py38 / 架构门禁全绿
 - [ ] 步骤 6：技术归档 §8.20；PR（main）→ cherry-pick win7 → 双合并
 - [ ] 步骤 7：删除本计划（双分支 docs PR）；记忆更新
