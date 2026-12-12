@@ -700,8 +700,7 @@ export const memoryApi = {
             (r): ArchivedMemory => ({
               id: asOptionalString(r.id) ?? '',
               content: asOptionalString(r.content) ?? '',
-              memoryType:
-                asOptionalString(r.memory_type) === 'semantic' ? 'semantic' : 'episodic',
+              memoryType: asOptionalString(r.memory_type) === 'semantic' ? 'semantic' : 'episodic',
               importance: typeof r.importance === 'number' ? r.importance : null,
               createdAtMs: asNumber(r.created_at_ms, 0),
               archivedAtMs: asNumber(r.archived_at_ms, 0),

@@ -47,9 +47,7 @@ export async function restoreArchived(memory: Memory): Promise<boolean> {
  * P3: 归档恢复 handler（toast + 刷新列表）。放在本模块而非 MemoryBrowser，
  * 保持浏览器组件在 800 行红线内。
  */
-export function useRestoreArchived(
-  reload: () => void,
-): (memory: Memory) => Promise<void> {
+export function useRestoreArchived(reload: () => void): (memory: Memory) => Promise<void> {
   return useCallback(
     async (memory: Memory) => {
       try {
