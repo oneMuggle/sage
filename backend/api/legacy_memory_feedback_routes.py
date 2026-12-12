@@ -106,8 +106,8 @@ def submit_memory_feedback(memory_id: str, data: MemoryFeedbackRequest):
             )
 
             _invalidate_quality_candidates_cache()
-        except Exception:  # noqa: BLE001 — 缓存失效失败不影响反馈写入
-            pass
+        except Exception as exc:  # noqa: BLE001 — 缓存失效失败不影响反馈写入
+            logger.debug("quality candidate cache invalidation skipped: %s", exc)
         return {
             "status": "ok",
             "memory_id": memory_id,
