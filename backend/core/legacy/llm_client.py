@@ -319,6 +319,49 @@ def extract_cached_tokens(usage: Dict[str, Any]) -> int:
     return 0
 
 
+def extract_cache_write_tokens(usage: Dict[str, Any]) -> int:
+    """多 provider **写入缓存** token 归一化（P2-G 成本保真）。
+
+    与 :func:`extract_cached_tokens`（读命中）配对：
+    - OpenAI 系扩展: ``usage.prompt_tokens_details.cache_write_tokens``
+    - Anthropic 原生形态: ``usage.cache_creation_input_tokens``
+    - 部分网关: 顶层 ``cache_write_tokens``
+    - Anthropic 分档形态: ``usage.cache_creation.ephemeral_5m_input_tokens``
+      + ``ephemeral_1h_input_tokens``（求和）
+
+    写 token 在本仓库的 OpenAI 兼容口径下**包含在 prompt_tokens 内**，
+    计价侧（``estimate_cost_usd``）会把它从全价输入中拆出、按 1.25×
+    写溢价计。任何解析失败返回 0（fail-open）。
+    """
+    if not isinstance(usage, dict):
+        return 0
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        try:
+            value = int(details.get("cache_write_tokens") or 0)
+        except (TypeError, ValueError):
+            value = 0
+        if value > 0:
+            return value
+    for key in ("cache_creation_input_tokens", "cache_write_tokens"):
+        try:
+            value = int(usage.get(key) or 0)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    creation = usage.get("cache_creation")
+    if isinstance(creation, dict):
+        total = 0
+        for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"):
+            try:
+                total += int(creation.get(key) or 0)
+            except (TypeError, ValueError):
+                continue
+        return max(0, total)
+    return 0
+
+
 @dataclass
 class LLMMessage:
     """单条对话消息"""
@@ -1259,6 +1302,7 @@ class LLMClient:
                     usage_dict["completion_tokens"],
                     session_id=self.session_id,
                     cached_tokens=usage_dict["cached_tokens"],
+                    cache_creation_tokens=extract_cache_write_tokens(usage),
                     endpoint_id=hop.endpoint_id,
                     price_snapshot=price_snapshot,
                     context_breakdown=self._context_breakdown_snapshot(
@@ -1369,6 +1413,7 @@ class LLMClient:
                         int(stream_usage.get("completion_tokens") or 0),
                         session_id=self.session_id,
                         cached_tokens=extract_cached_tokens(stream_usage),
+                        cache_creation_tokens=extract_cache_write_tokens(stream_usage),
                         endpoint_id=self.config.endpoint_id,
                         price_snapshot=price_snapshot,
                         context_breakdown=self._context_breakdown_snapshot(
@@ -1757,6 +1802,7 @@ class LLMClient:
                     usage_dict["completion_tokens"],
                     session_id=self.session_id,
                     cached_tokens=usage_dict["cached_tokens"],
+                    cache_creation_tokens=extract_cache_write_tokens(stream_usage),
                     endpoint_id=hop.endpoint_id,
                     price_snapshot=price_snapshot,
                     context_breakdown=self._context_breakdown_snapshot(

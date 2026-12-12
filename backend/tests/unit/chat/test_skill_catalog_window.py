@@ -10,7 +10,6 @@ import pytest
 from backend.chat import skill_catalog_window as scw
 from backend.chat.skill_catalog_window import (
     SKILLS_MAX_CHARS,
-    SKILLS_MAX_COUNT,
     SkillCatalogWindows,
     SkillDeviation,
     SkillEntry,
@@ -148,23 +147,32 @@ def test_render_catalog_block_none_returns_empty_string():
     assert render_catalog_block(None) == ""
 
 
-def test_render_catalog_block_caps_count_without_overflow_note():
-    """超过 20 条时只渲染前 20 条（与旧实现一致：不追加省略行）。"""
+def test_render_catalog_block_keeps_all_names_beyond_count_cap():
+    """P2-G: 超 20 条不再整条省略——名称全列，超出的降级为 name-only。"""
     entries = [SkillEntry(f"s{i:02d}", "") for i in range(25)]
     block = render_catalog_block(entries)
-    assert block.count("- /s") == SKILLS_MAX_COUNT
+    entry_lines = [ln for ln in block.splitlines() if ln.startswith("- /")]
+    assert len(entry_lines) == 25
+    assert "仅列出名称" in block
     assert "其余技能已省略" not in block
 
 
-def test_render_catalog_block_emits_overflow_note_when_char_cap_hit():
+def test_render_catalog_block_degrades_to_name_only_under_char_budget():
     entries = [SkillEntry(f"s{i}", "描" * 300) for i in range(10)]
     block = render_catalog_block(entries)
+    entry_lines = [ln for ln in block.splitlines() if ln.startswith("- /")]
+    # 名称永不丢：10 个名字全部出现
+    assert len(entry_lines) == 10
+    assert "仅列出名称" in block
+    full = [ln for ln in entry_lines if "：" in ln]
+    assert 0 < len(full) < 10
+    assert sum(len(ln) for ln in entry_lines) <= SKILLS_MAX_CHARS
+
+
+def test_render_catalog_block_notes_omission_only_when_names_overflow():
+    entries = [SkillEntry("n" * 100, "") for _ in range(50)]
+    block = render_catalog_block(entries)
     assert "其余技能已省略" in block
-    shown = [ln for ln in block.splitlines() if ln.startswith("- /")]
-    assert 0 < len(shown) < 10
-    # 溢出行之前每条都在字符预算内
-    used = sum(len(ln) for ln in shown)
-    assert used <= SKILLS_MAX_CHARS
 
 
 # ------------------------------------------------------------- compute_deviation

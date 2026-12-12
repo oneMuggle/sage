@@ -363,9 +363,9 @@ function CompactionStatsBlock({
 }) {
   const hasStats = Boolean(stats && stats.total_events > 0);
   const breakReason = attribution?.kind === 'break' ? (attribution.reason ?? 'unknown') : null;
-  const hasWarm =
-    Boolean(warmObservation) && (warmObservation?.ttl_expired_count ?? 0) > 0;
-  if (!hasStats && !breakReason && !hasWarm) return null;
+  const routeChanged = attribution?.kind === 'route_changed';
+  const hasWarm = Boolean(warmObservation) && (warmObservation?.ttl_expired_count ?? 0) > 0;
+  if (!hasStats && !breakReason && !hasWarm && !routeChanged) return null;
   const failureEntries = stats
     ? Object.entries(stats.failure_classes ?? {}).filter(([, count]) => count > 0)
     : [];
@@ -401,6 +401,14 @@ function CompactionStatsBlock({
           data-testid="context-meter-cache-break"
         >
           最近一次缓存未命中：{CACHE_BREAK_REASON_LABELS[breakReason] ?? breakReason}
+        </span>
+      ) : null}
+      {routeChanged ? (
+        <span
+          className="mt-1 block text-ui-2xs text-text-secondary"
+          data-testid="context-meter-route-changed"
+        >
+          缓存上下文已重置：端点或模型切换
         </span>
       ) : null}
       {hasWarm && warmObservation ? (
