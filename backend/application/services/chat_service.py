@@ -53,6 +53,7 @@ except ImportError:
 
 from backend.domain.agent_event import RunEventScope
 from backend.domain.tool_policy import DEFAULT_MAX_TOOL_CALLS_PER_RUN, ToolPolicy
+from backend.memory.admission import MAX_FACTS_PER_TURN, dedupe_facts
 from backend.orchestration.orch_settings import resolve_tool_call_budget
 from backend.orchestration.permission import (
     AgentAction,
@@ -1431,35 +1432,10 @@ def _store_supports_title(memory_port: Any) -> bool:
         return False
 
 
-#: 2026-12-10 P0：单轮最多写入的抽取事实数（防一次提取灌爆库）。
-MAX_FACTS_PER_TURN = 8
 #: 每会话每 24h 自动抽取写入上限；超出后本轮跳过（手动/用户显式写入不受限）。
 MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY = 40
 
 _AUTO_MEMORY_QUOTA_WINDOW_MS = 24 * 3600 * 1000
-
-
-def _normalize_fact_text(text: str) -> str:
-    """规范化事实文本：小写 + 仅保留字母数字（去空白/标点）。"""
-    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
-
-
-def _dedupe_facts(facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """批内去重：只合并规范化后**完全相同**的文本。
-
-    不按相似度阈值合并 —— 「项目在 /a/sage-v1」与「/a/sage-v2」这类
-    仅差版本号/路径的长事实相似度可 >0.95，按相似度会误删关键差异。
-    跨轮/跨会话的去重由写入冲突消解（conflict resolver）负责。
-    """
-    kept: List[Dict[str, Any]] = []
-    seen: set = set()
-    for fact in facts or []:
-        norm = _normalize_fact_text(str(fact.get("content") or ""))
-        if not norm or norm in seen:
-            continue
-        seen.add(norm)
-        kept.append(fact)
-    return kept
 
 
 async def extract_and_store_memory(
@@ -1549,7 +1525,7 @@ async def extract_and_store_memory(
         )
         # 2026-12-10 P0 写入准入：同批去重 + 单轮上限 + 会话日配额。
         # 配额按**剩余额度**夹紧单轮上限，避免 39/40 时仍整批写 8 条。
-        facts = _dedupe_facts(facts)
+        facts = dedupe_facts(facts)
         if not facts:
             return 0
         allowed = MAX_FACTS_PER_TURN

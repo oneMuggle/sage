@@ -23,7 +23,15 @@ import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes'
 import { MemoryItemCard } from './MemoryItemCard';
 import type { MemoryUpdatePayload } from './MemoryItemCard';
 import { SummarySessionPicker } from './SummarySessionPicker';
-import { StatCard, resolveSelectableType, truncate } from './memoryBrowserParts';
+import { fetchArchivedPage } from './archivedMemoryView';
+import {
+  FILTER_LABELS,
+  SCOPE_FILTER_LABELS,
+  StatCard,
+  resolveSelectableType,
+  truncate,
+} from './memoryBrowserParts';
+import type { MemoryFilter, ScopeFilter } from './memoryBrowserParts';
 import { useSummarySessions } from './useSummarySessions';
 
 // Constants
@@ -32,10 +40,7 @@ const MEMORY_PAGE_SIZE = 100;
 /** 搜索防抖 —— 与会话列表搜索(ConversationsSection)保持同一手速。 */
 const SEARCH_DEBOUNCE_MS = 300;
 
-type MemoryFilter = 'all' | 'episodic' | 'semantic' | 'working' | 'session_summary';
 type ViewMode = 'all' | 'summaries';
-// P1 (spec §4.3 scope 轴): 作用域筛选为纯前端过滤,不打扰后端分页契约。
-type ScopeFilter = 'all' | 'user' | 'project' | 'global';
 // M3-Task 6 (2026-11-04 专家归属轴): agent 维度走后端精确匹配,
 // 'all' = 不过滤 / 'shared' = agent_id IS NULL / 其它 = 精确专家 id。
 type AgentFilter = 'all' | 'shared' | string;
@@ -60,21 +65,6 @@ interface MemoryBrowserProps {
    */
   onAgentFilterChange?: (agentId: string | null) => void;
 }
-
-const FILTER_LABELS: Record<MemoryFilter, string> = {
-  all: '全部',
-  episodic: '情景记忆',
-  semantic: '语义记忆',
-  working: '工作记忆',
-  session_summary: '会话摘要',
-};
-
-const SCOPE_FILTER_LABELS: Record<ScopeFilter, string> = {
-  all: '全部作用域',
-  user: '用户',
-  project: '项目',
-  global: '全局',
-};
 
 export function MemoryBrowser({
   initialType = 'all',
@@ -178,11 +168,11 @@ export function MemoryBrowser({
     setLoading(true);
     setError(null);
     try {
-      const type = filterType === 'all' ? undefined : filterType;
+      const type = filterType === 'all' || filterType === 'archived' ? undefined : filterType;
       // P0-1: 检索态走 searchMemories(语义检索),空查询走原分页列表。
       // searchMemories 只接受 episodic/semantic —— working/session_summary
       // 归为 undefined 交由后端全量匹配,避免静默收窄结果集。
-      if (searchQuery) {
+      if (searchQuery && filterType !== 'archived') {
         const searchType =
           filterType === 'episodic' || filterType === 'semantic' ? filterType : undefined;
         const hits = await memoryApi.searchMemories(searchQuery, searchType);
@@ -194,6 +184,14 @@ export function MemoryBrowser({
           (m) => typeof m.quality_score === 'number' && m.quality_score < QUALITY_LOW_THRESHOLD,
         ).length;
         setStats((prev) => ({ ...prev, total: hits.length, lowQuality }));
+        return;
+      }
+      // P2: 归档视图走独立只读端点（软失效行，不参与召回/删除）。
+      if (filterType === 'archived') {
+        const archived = await fetchArchivedPage(MEMORY_PAGE_SIZE, ac.signal);
+        if (gen !== requestGenRef.current) return;
+        setMemories(archived.memories);
+        setStats((prev) => ({ ...prev, total: archived.total }));
         return;
       }
       const response = await memoryApi.getMemories(type, 1, MEMORY_PAGE_SIZE, {
@@ -517,7 +515,7 @@ export function MemoryBrowser({
 
       {/* 视图模式切换 */}
       <div className="flex items-center gap-2 mb-4">
-        {viewMode === 'all' && (
+        {viewMode === 'all' && filterType !== 'archived' && (
           <div className="relative flex-1 max-w-xs">
             <input
               type="search"
@@ -540,7 +538,7 @@ export function MemoryBrowser({
         >
           全部记忆
         </button>
-        {viewMode === 'all' && (
+        {viewMode === 'all' && filterType !== 'archived' && (
           <button
             data-testid="memory-select-mode-toggle"
             className={`px-3 py-1 border border-border rounded-radius-sm text-xs cursor-pointer font-mono ${
@@ -610,6 +608,12 @@ export function MemoryBrowser({
                 setFilterType(key as MemoryFilter);
                 setQualityMode(false);
                 setBatchConfirming(false);
+                // P2: 归档是只读视图 —— 进入时退出选择模式并清空搜索，
+                // 避免"看起来能删/能搜"与实际只读行为不一致。
+                if (key === 'archived') {
+                  exitSelectMode();
+                  setSearchInput('');
+                }
               }}
             >
               {label}
@@ -634,8 +638,8 @@ export function MemoryBrowser({
         </div>
       )}
 
-      {/* P1 scope 轴:作用域筛选(前端过滤) */}
-      {viewMode === 'all' && (
+      {/* P1 scope 轴:作用域筛选(前端过滤)。归档行无 scope 语义,不渲染。 */}
+      {viewMode === 'all' && filterType !== 'archived' && (
         <div className="flex items-center gap-1.5 mb-4 flex-wrap">
           <span className="text-ui-2xs text-muted font-mono mr-1">作用域</span>
           {Object.entries(SCOPE_FILTER_LABELS).map(([key, label]) => (
@@ -654,8 +658,9 @@ export function MemoryBrowser({
         </div>
       )}
 
-      {/* M3-Task 6: 专家归属筛选(后端精确过滤)。'all' 显示全部管理口径。 */}
-      {viewMode === 'all' && (
+      {/* M3-Task 6: 专家归属筛选(后端精确过滤)。'all' 显示全部管理口径。
+          归档端点不支持 agent 过滤,归档视图下不渲染。 */}
+      {viewMode === 'all' && filterType !== 'archived' && (
         <div className="flex items-center gap-1.5 mb-4 flex-wrap">
           <span className="text-ui-2xs text-muted font-mono mr-1">归属</span>
           {agentOptions.map((opt) => (
@@ -683,7 +688,7 @@ export function MemoryBrowser({
       )}
 
       {/* Task 4.3: 选择模式计数栏 + 两步确认批量删除 */}
-      {viewMode === 'all' && selectMode && (
+      {viewMode === 'all' && selectMode && filterType !== 'archived' && (
         <div className="flex items-center gap-3 mb-3 px-3 py-2 border border-primary/20 bg-primary/5 rounded-radius-sm flex-wrap">
           <span className="text-xs font-mono text-text">已选 {selectedIds.size} 条</span>
           {batchConfirming ? (
@@ -761,7 +766,9 @@ export function MemoryBrowser({
               onPromote={handlePromoteMemory}
               onUpdate={handleUpdateMemory}
               focused={memory.id === focusMemoryId}
-              selectable={selectMode && resolveSelectableType(memory) !== null}
+              selectable={
+                filterType !== 'archived' && selectMode && resolveSelectableType(memory) !== null
+              }
               selected={selectedIds.has(memory.id)}
               onToggleSelect={toggleSelect}
             />

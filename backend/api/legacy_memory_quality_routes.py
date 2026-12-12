@@ -27,6 +27,7 @@ from backend.memory.quality_scorer import (
     MAX_CORPUS,
     NEUTRAL_IMPORTANCE,
     MemoryQualityScorer,
+    score_candidate,
 )
 from backend.scheduler.evolution import _write_evolution_log
 
@@ -130,24 +131,8 @@ def get_quality_candidates(
 
         candidates: List[Dict[str, Any]] = []
         for record, memory_type in library:
-            # 用户明确点赞的记忆不进清理候选（由用户决定去留）。
-            if record.get("user_feedback") == "up":
-                continue
-            try:
-                # 下界已过阈值 → 真实分必然过阈值,不必再付独特性的比较开销
-                if scorer.score_lower_bound(record) >= safe_threshold:
-                    continue
-                score = round(scorer.calculate_quality_score(record), 3)
-            except Exception:
-                # 评分失败 → 跳过,不让一条异常数据阻塞整页候选
-                logger.debug(
-                    "quality score failed for %s:%s",
-                    memory_type,
-                    record.get("id"),
-                    exc_info=True,
-                )
-                continue
-            if score >= safe_threshold:
+            score = score_candidate(record, scorer, safe_threshold)
+            if score is None:
                 continue
             candidates.append(
                 {
