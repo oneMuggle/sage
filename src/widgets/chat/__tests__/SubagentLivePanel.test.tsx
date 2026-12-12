@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
+import type { SubagentLiveEvent } from '../../../shared/api/types';
 import { SubagentLivePanel } from '../SubagentLivePanel';
 
 const SESSION = 'sess-1';
@@ -89,5 +90,121 @@ describe('SubagentLivePanel agent dot', () => {
     render(<SubagentLivePanel sessionId={SESSION} />);
     const dots = screen.getAllByTestId('agent-dot');
     expect(dots.length).toBeGreaterThan(0);
+  });
+});
+
+describe('SubagentLivePanel 活动投影（P2-1）', () => {
+  const runningStatus = {
+    state: 'task_status',
+    run_id: 'r1',
+    task_id: 't1',
+    status: 'running',
+    agent_id: 'coder',
+    goal: 'g1',
+    error: null,
+    output_preview: null,
+  };
+  const liveEvent = (phase: SubagentLiveEvent['phase'], extra: Record<string, unknown> = {}) => ({
+    state: 'subagent_event',
+    run_id: 'r1',
+    task_id: 't1',
+    agent_id: 'coder',
+    goal: 'g1',
+    phase,
+    ts: 1,
+    ...extra,
+  });
+
+  it('渲染配对后的活动行（完成+耗时、等待审批）', () => {
+    useChatStreamStore.getState().startStream(SESSION, 'm1');
+    useChatStreamStore.getState().setTaskBoard(SESSION, {
+      runId: 'r1',
+      plan: [{ task_id: 't1', agent_id: 'coder', goal: 'g1' }],
+      statuses: { t1: runningStatus },
+      live: {
+        t1: {
+          liveStep: '⏳ 等待审批: write_file',
+          waitingApproval: 'write_file',
+          events: [
+            liveEvent('tool_call', { tool_name: 'read_file', tool_call_id: 'c1' }),
+            liveEvent('tool_result', {
+              tool_name: 'read_file',
+              tool_call_id: 'c1',
+              duration_ms: 250,
+              preview: '文件内容',
+            }),
+            liveEvent('approval_requested', { tool_name: 'write_file' }),
+          ],
+        },
+      },
+    } as never);
+
+    render(<SubagentLivePanel sessionId={SESSION} />);
+
+    const items = screen.getAllByTestId('subagent-activity-item');
+    // tool_call + tool_result 配对为一条完成态 + 一条等待审批 = 2 条活动
+    expect(items).toHaveLength(2);
+    expect(screen.getAllByTestId('subagent-activity-completed')).toHaveLength(1);
+    expect(screen.getByTestId('subagent-activity-waiting')).toBeInTheDocument();
+    expect(screen.getByText('250ms')).toBeInTheDocument();
+    expect(screen.getByText('read_file')).toBeInTheDocument();
+  });
+});
+
+describe('SubagentLivePanel 活动状态渲染（P2-1）', () => {
+  it('错误态 glyph 与秒级耗时', () => {
+    useChatStreamStore.getState().startStream(SESSION, 'm1');
+    useChatStreamStore.getState().setTaskBoard(SESSION, {
+      runId: 'r1',
+      plan: [{ task_id: 't1', agent_id: 'coder', goal: 'g1' }],
+      statuses: {
+        t1: {
+          state: 'task_status',
+          run_id: 'r1',
+          task_id: 't1',
+          status: 'running',
+          agent_id: 'coder',
+          goal: 'g1',
+          error: null,
+          output_preview: null,
+        },
+      },
+      live: {
+        t1: {
+          liveStep: '完成',
+          waitingApproval: null,
+          events: [
+            {
+              state: 'subagent_event',
+              run_id: 'r1',
+              task_id: 't1',
+              agent_id: 'coder',
+              goal: 'g1',
+              phase: 'tool_call',
+              tool_name: 'bash',
+              tool_call_id: 'c9',
+              ts: 1,
+            },
+            {
+              state: 'subagent_event',
+              run_id: 'r1',
+              task_id: 't1',
+              agent_id: 'coder',
+              goal: 'g1',
+              phase: 'tool_result',
+              tool_name: 'bash',
+              tool_call_id: 'c9',
+              is_error: true,
+              duration_ms: 1200,
+              ts: 2,
+            },
+          ],
+        },
+      },
+    } as never);
+
+    render(<SubagentLivePanel sessionId={SESSION} />);
+    expect(screen.getByTestId('subagent-activity-error')).toBeInTheDocument();
+    expect(screen.getByText('1.2s')).toBeInTheDocument();
   });
 });

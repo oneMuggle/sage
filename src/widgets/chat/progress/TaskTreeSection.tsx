@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { projectLiveActivity } from '../../../features/send-message/activityProjection';
 import type { TaskBoard } from '../../../features/send-message/useChat';
 import type { TaskStatusValue } from '../../../shared/api';
 import { orchRunClient } from '../../../shared/api/orchRunClient';
@@ -231,6 +232,9 @@ export function TaskTreeSection({
         const status: TaskStatusValue = st?.status ?? 'queued';
         // live-events P0 (2026-09-06): 子代理实时执行态（subagent_event 镜像）。
         const live = board.live?.[item.task_id];
+        // P2-1（2026-12-12）：中央投影相位 —— 仅 acting/observing 算 live，
+        // 等待审批/已失败不再假脉冲（opencode turn-phase 同款语义）。
+        const liveActivity = projectLiveActivity(live);
         // P1-6 (2026-08-14): depends_on 透传 —— 有依赖的任务缩进 + 标记行。
         const dependsOn = item.depends_on ?? [];
         const hasDeps = dependsOn.length > 0;
@@ -459,7 +463,9 @@ export function TaskTreeSection({
             {live?.liveStep && status === 'running' && (
               <div
                 data-testid={`task-tree-live-${item.task_id}`}
-                className="pl-6 text-ui-2xs text-primary animate-pulse truncate"
+                className={`pl-6 text-ui-2xs truncate ${
+                  liveActivity.live ? 'text-primary animate-pulse' : 'text-text-muted'
+                }`}
               >
                 {live.liveStep}
               </div>
