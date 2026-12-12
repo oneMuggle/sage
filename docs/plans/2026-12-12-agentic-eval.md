@@ -55,8 +55,9 @@ def main(argv=None) -> int  # --json / --fake
 
 ## 实施步骤（TDD）
 
-- [ ] 任务 1：`agentic_eval.py` + `test_agentic_eval.py`（fake 通过 / ghost 引用失败 / 审稿绑定评分 / 无 LLM exit 2）
-- [ ] 任务 2：文档 §210 + 计划勾选 + ruff/架构/回归 + PR + win7 同步
+- [x] 任务 1：`agentic_eval.py` + `test_agentic_eval.py`（fake 通过 / ghost 引用失败 / 审稿绑定评分 / 无 LLM exit 2）
+- [x] 任务 2a：文档 §210 + 计划勾选 + ruff/架构/回归
+- [ ] 任务 2b：PR + win7 同步
 
 ## 风险
 
