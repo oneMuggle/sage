@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const getMemoriesMock = vi.fn();
 const getSessionSummariesMock = vi.fn();
 const getRecentSummarySessionsMock = vi.fn();
+const getArchivedMemoriesMock = vi.fn();
 const searchMemoriesMock = vi.fn();
 const deleteMemoryMock = vi.fn();
 const promoteMemoryMock = vi.fn();
@@ -32,6 +33,7 @@ vi.mock('../../../shared/api', () => ({
     getMemories: (...args: unknown[]) => getMemoriesMock(...args),
     getSessionSummaries: (...args: unknown[]) => getSessionSummariesMock(...args),
     getRecentSummarySessions: (...args: unknown[]) => getRecentSummarySessionsMock(...args),
+    getArchivedMemories: (...args: unknown[]) => getArchivedMemoriesMock(...args),
     searchMemories: (...args: unknown[]) => searchMemoriesMock(...args),
     deleteMemory: (...args: unknown[]) => deleteMemoryMock(...args),
     promoteMemory: (...args: unknown[]) => promoteMemoryMock(...args),
@@ -95,6 +97,13 @@ beforeEach(() => {
     items: [],
     totalSessions: 0,
     totalSummaries: 0,
+  });
+  getArchivedMemoriesMock.mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    pageSize: 100,
+    offset: 0,
   });
   searchMemoriesMock.mockResolvedValue([]);
   deleteMemoryMock.mockResolvedValue(undefined);
@@ -762,5 +771,31 @@ describe('MemoryBrowser 记忆级反馈（Task 4.5）', () => {
     fireEvent.click(upBtn);
     await waitFor(() => expect(toast.error).toHaveBeenCalled(), { timeout: 5000 });
     await waitFor(() => expect(upBtn.getAttribute('aria-pressed')).toBe('false'));
+  }, 20000);
+});
+
+describe('MemoryBrowser 已归档视图（P2）', () => {
+  it('点击已归档加载只读归档列表', async () => {
+    getArchivedMemoriesMock.mockResolvedValue({
+      items: [
+        {
+          id: 'a1',
+          memoryType: 'episodic',
+          content: '被归档的记忆',
+          importance: 2,
+          createdAtMs: 1000,
+          archivedAtMs: 2000,
+          agentId: null,
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+      offset: 0,
+    });
+    renderBrowser();
+    fireEvent.click(screen.getByText('已归档'));
+    await waitFor(() => expect(getArchivedMemoriesMock).toHaveBeenCalledWith(1, 100));
+    expect(await screen.findByTestId('memory-title-a1')).toBeInTheDocument();
   }, 20000);
 });

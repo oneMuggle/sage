@@ -32,7 +32,7 @@ const MEMORY_PAGE_SIZE = 100;
 /** 搜索防抖 —— 与会话列表搜索(ConversationsSection)保持同一手速。 */
 const SEARCH_DEBOUNCE_MS = 300;
 
-type MemoryFilter = 'all' | 'episodic' | 'semantic' | 'working' | 'session_summary';
+type MemoryFilter = 'all' | 'episodic' | 'semantic' | 'working' | 'session_summary' | 'archived';
 type ViewMode = 'all' | 'summaries';
 // P1 (spec §4.3 scope 轴): 作用域筛选为纯前端过滤,不打扰后端分页契约。
 type ScopeFilter = 'all' | 'user' | 'project' | 'global';
@@ -67,6 +67,7 @@ const FILTER_LABELS: Record<MemoryFilter, string> = {
   semantic: '语义记忆',
   working: '工作记忆',
   session_summary: '会话摘要',
+  archived: '已归档',
 };
 
 const SCOPE_FILTER_LABELS: Record<ScopeFilter, string> = {
@@ -178,7 +179,8 @@ export function MemoryBrowser({
     setLoading(true);
     setError(null);
     try {
-      const type = filterType === 'all' ? undefined : filterType;
+      const type =
+        filterType === 'all' || filterType === 'archived' ? undefined : filterType;
       // P0-1: 检索态走 searchMemories(语义检索),空查询走原分页列表。
       // searchMemories 只接受 episodic/semantic —— working/session_summary
       // 归为 undefined 交由后端全量匹配,避免静默收窄结果集。
@@ -194,6 +196,25 @@ export function MemoryBrowser({
           (m) => typeof m.quality_score === 'number' && m.quality_score < QUALITY_LOW_THRESHOLD,
         ).length;
         setStats((prev) => ({ ...prev, total: hits.length, lowQuality }));
+        return;
+      }
+      // P2: 归档视图走独立只读端点（软失效行，不参与召回/删除）。
+      if (filterType === 'archived') {
+        const res = await memoryApi.getArchivedMemories(1, MEMORY_PAGE_SIZE);
+        if (gen !== requestGenRef.current) return;
+        setMemories(
+          res.items.map((it) => ({
+            id: it.id,
+            content: it.content,
+            memory_type: it.memoryType,
+            source: 'archived',
+            layer: 'archived',
+            importance: it.importance ?? 0,
+            created_at_ms: it.archivedAtMs,
+            created_at: Math.floor(it.archivedAtMs / 1000),
+          })),
+        );
+        setStats((prev) => ({ ...prev, total: res.total }));
         return;
       }
       const response = await memoryApi.getMemories(type, 1, MEMORY_PAGE_SIZE, {
