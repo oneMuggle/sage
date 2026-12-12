@@ -986,6 +986,52 @@ history` 552 passed；py38 扫描 0 违规；架构棘轮全绿。
 preserve_structure、sliding 照常）；管线回归 149 passed；宽口径
 `-k pipeline|breakdown|token_estimator|media|overflow` 799 passed；
 py38 扫描 0 违规；`context_pipeline` 799 行（800 内）。
+### 8.19 P2-G：缓存成本保真 / 端点感知归因 / 技能名称永不丢（2026-12-12）
+
+**1. cache-write token 提取 / 落库 / 写溢价计价**
+
+- `llm_client.extract_cache_write_tokens(usage)`：多 provider 归一化写入
+  缓存 token —— OpenAI 扩展 `prompt_tokens_details.cache_write_tokens`、
+  Anthropic 原生 `cache_creation_input_tokens`、网关顶层
+  `cache_write_tokens`、Anthropic 分档 `cache_creation.ephemeral_5m/1h
+  _input_tokens`（求和）；解析失败返回 0（fail-open）。三处
+  `usage_tracker.record()` 调用点（同步 / doubao 流式 / 主流程流式）携带
+  `cache_creation_tokens`。
+- `estimate_cost_usd(..., cache_creation_tokens=)`：写 token 从全价输入中
+  拆出，按输入价 ×1.25（5m ephemeral 保守口径）计；读命中与写入互斥，先后
+  从 prompt 剩余区间扣减，不重复计费。
+- `UsageTracker.record()` 兼容分支修正：`cached_tokens`（读命中别名）回退
+  `cache_read` 不再因 `creation>0` 而跳过——多断点请求可读命中与写缓存
+  并存，此前会把 `cache_read_tokens` 落 0、压低 `cache_hit_rate`。
+
+**2. 端点感知的缓存归因 / 时钟（route_changed）**
+
+- `CacheClock.observe(..., route_key=)`：路由键 `provider|base_url|model`
+  变化即视为不同缓存域，清空旧域证据（proven/cold 不能跨路由沿用）；
+  `SageAgent` 每次响应携带路由键。
+- `UsageTracker.prompt_cache_attribution`：相邻两次请求的 model / endpoint
+  不同 → 返回 `kind="route_changed"`（附前后路由），不再把新路由的未知
+  误归因为 TTL 过期/压缩；`cache_warm_observation` 跨 endpoint 的样本对
+  不参与 TTL 机会统计。
+- 前端 `CacheAttribution` 增加 `route_changed` 与前后路由字段，ContextMeter
+  展示"缓存上下文已重置：端点或模型切换"。
+
+**3. 技能目录名称永不丢（超预算 name-only 降级）**
+
+- `skill_catalog_window.render_catalog_block`：完整描述行仍受 20 条 / 2000
+  字符约束；超出条数或字符预算的技能降级为 `- /name`（name-only），模型仍
+  可按名调用、描述可经 skill 工具按需查看；仅名称行也放不下时才追加
+  "其余技能已省略"。冻结窗口契约不变（窗口内逐字节稳定）。
+- 旧行为（超预算整条省略）会把技能从发现面里完全抹掉，模型因而误以为
+  技能不存在；name-only 保证可发现性。
+
+**测试**：新增 `test_usage_cache_write`（提取矩阵 / 写溢价计价 / 记录链路 /
+读命中与写缓存并存回归）；`test_usage_routes` 增加 route_changed 端点/模型
+两用例；`test_cache_clock` 路由键重置矩阵；`test_cache_warm_observation`
+跨 endpoint 跳过；`test_skill_catalog_window` name-only 降级与名称溢出两条
+路径；ContextMeter 新增 route_changed 展示用例。后端定向 164 passed；
+ruff / py38 扫描 0 违规；架构棘轮按协议更新（agent 4812 / llm_client 1863）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
