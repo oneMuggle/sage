@@ -948,6 +948,42 @@ created_at（fold 剔除死节点后 surface 顺序与 DB 天然一致）；不�
 均断言续接事件带有效 replace op 且 `events_to_history == db_rows_to_
 history`）；宽口径 `-k surface|projection|answer_version|compaction|
 history` 552 passed；py38 扫描 0 违规；架构棘轮全绿。
+### 8.18 P2-F：媒体/预算口径一致性（2026-12-12）
+
+**1. 媒体 part 计价助手（`token_estimator.estimate_media_part_tokens`）**
+
+- 图片 part（OpenAI `image_url` / Anthropic `image` / Responses
+  `input_image`）：按 data URL 图片头解析宽高，`w*h/750` 带上下限
+  （85–4784）；解析失败回退 `MEDIA_PART_TOKENS`（1000）；视频固定 1000；
+  非媒体 part 返回 0。
+- `_media_tokens` 改为逐 part 委托该助手（行为逐字节不变，单一事实源）；
+  `context_breakdown` 与管线门控共用。
+
+**2. 上下文明细媒体计价对齐（`context_breakdown`）**
+
+`_content_tokens` 的媒体 part 改调统一助手（原固定 1000/块且未识别
+`input_image`），`measure_request_reserve` 同步受益；ContextMeter 的
+媒体占比/预留估算与 `estimate_messages_tokens` 同口径。
+
+**3. 管线层门控统一维度化估算（`context_pipeline._prepare_layers`）**
+
+- 维护权威 `current_tokens`：每层执行后重算
+  `after = estimate_messages_tokens(messages)`，与 `current_tokens` 比较
+  记录 `layer_savings`，并以 `after` 做 `_should_stop` 门控；
+  各层自身返回值不再参与压力判断；`report.final_tokens` 统一为权威值。
+- **修复**：microcompact/first_aid 的层返回值是纯文本口径（list content
+  被 `str()` 按小字符串计），媒体密集会话（图片占大头）此前会在
+  microcompact 后被误判低压力而提前返回，跳过 first_aid/sliding_window
+  等后续层。
+- 文本会话数值逐字节不变（文本估算本就委托同一 `token_estimator`）。
+
+**测试**：`test_token_estimator_visual` 新增媒体助手矩阵（维度解析/
+回退/Anthropic 形/input_image/非媒体与视频）；`test_context_breakdown`
+新增维度化明细与 input_image 用例；新增
+`test_context_pipeline_media_gating`（媒体密集不被误判、文本黄金值、
+preserve_structure、sliding 照常）；管线回归 149 passed；宽口径
+`-k pipeline|breakdown|token_estimator|media|overflow` 799 passed；
+py38 扫描 0 违规；`context_pipeline` 799 行（800 内）。
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
