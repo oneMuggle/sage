@@ -39,7 +39,8 @@ function summarizeArgs(args: unknown): string {
 }
 
 function ReasoningBlock({ text, mode }: { text: string; mode: DisplayMode }) {
-  const open = mode === 'detail';
+  // verbose（完整明细）与 detail 一样默认展开思考块。
+  const open = mode === 'detail' || mode === 'verbose';
   const label =
     mode === 'result'
       ? `已隐藏思考过程（${text.length} 字，点击展开）`

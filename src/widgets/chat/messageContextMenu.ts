@@ -26,6 +26,7 @@ type MessageMenuMessage = Pick<Message, 'id' | 'role' | 'content'>;
  * 无法通过类型检查，必须用这张静态表。
  */
 const MODE_KEYS = {
+  verbose: 'chat.displayMode.verbose',
   detail: 'chat.displayMode.detail',
   trace: 'chat.displayMode.trace',
   result: 'chat.displayMode.result',
@@ -210,6 +211,13 @@ export function buildMessageContextMenuItems({
       label: t('chat.displayMode.label'),
       icon: Brain,
       submenu: [
+        {
+          id: 'display-mode-verbose',
+          label: t('chat.displayMode.verbose'),
+          kind: 'checkbox',
+          checked: currentMode === 'verbose',
+          onCheckedChange: () => displayModeStore.setMessage(message.id, 'verbose'),
+        },
         {
           id: 'display-mode-detail',
           label: t('chat.displayMode.detail'),

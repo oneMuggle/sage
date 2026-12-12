@@ -26,6 +26,7 @@ export const settingsRegistry: Record<string, SettingMetadata> = {
     'preference',
     'trace',
     [
+      { value: 'verbose', label: 'settings.basic.chat_display_mode_verbose' },
       { value: 'detail', label: 'settings.basic.chat_display_mode_detail' },
       { value: 'trace', label: 'settings.basic.chat_display_mode_trace' },
       { value: 'result', label: 'settings.basic.chat_display_mode_result' },
