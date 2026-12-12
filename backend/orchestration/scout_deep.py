@@ -7,9 +7,10 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from uuid import uuid4
 
 from backend.orchestration.llm_factory import load_llm_config_from_settings
@@ -19,6 +20,14 @@ from backend.orchestration.research_report import (
 )
 from backend.wiki.deep_research import ResearchTask, deep_research
 from backend.wiki.llm_context import make_llm_context
+from backend.wiki.research_jobs import (
+    ResearchJobRepository,
+    finish_research_run,
+    mark_research_interrupted,
+    prepare_research_run,
+    restore_task_state,
+    task_to_checkpoint,
+)
 from backend.wiki.web_search import SearchProvider
 
 logger = logging.getLogger(__name__)
@@ -69,8 +78,37 @@ async def research(
         logger.error("scout_deep: make_llm_context 失败: %s", exc)
         return ResearchReport(topic=topic, confidence=0, estimated_effort="中")
 
-    # 3. 构建 ResearchTask
+    # 3. 构建 ResearchTask（P2-5：先认领持久任务，可续跑则恢复检查点）。
+    job_id: Optional[str] = None
     task = ResearchTask(id=str(uuid4()), topic=topic)
+    try:
+        prepared = prepare_research_run(topic, str(project_path))
+        if prepared is not None:
+            job, checkpoint = prepared
+            job_id = job.job_id
+            task = ResearchTask(id=job.job_id, topic=topic)
+            restore_task_state(task, checkpoint)
+            if checkpoint:
+                logger.info(
+                    "scout_deep: 续跑持久任务 job=%s（检索词 %d / 结果 %d）",
+                    job_id,
+                    len(task.queries),
+                    len(task.web_results),
+                )
+    except Exception as job_err:  # noqa: BLE001 — 持久化增强 fail-open
+        logger.debug("scout_deep: research job prepare skipped: %s", job_err)
+
+    async def _on_checkpoint(current: Any) -> None:
+        if job_id is None:
+            return
+        try:
+            ResearchJobRepository().save_checkpoint(
+                job_id, task_to_checkpoint(current)
+            )
+        except Exception as checkpoint_err:  # noqa: BLE001 — 检查点不阻塞调研
+            logger.debug(
+                "scout_deep: research checkpoint failed: %s", checkpoint_err
+            )
 
     # 4. 从 settings 读取搜索配置（如有）
     search_api_key = ""
@@ -98,11 +136,19 @@ async def research(
             llm_call=ctx.llm_call,
             auto_ingest=False,  # scout_deep 不保存到 wiki（避免污染知识库）
             progress=progress,
+            on_checkpoint=_on_checkpoint,
         )
         logger.info("scout_deep: deep_research 完成 status=%s", task.status)
+    except asyncio.CancelledError:  # 超时/取消 → 保留检查点，下次续跑
+        mark_research_interrupted(job_id)
+        raise
     except Exception as exc:
         logger.error("scout_deep: deep_research 抛异常: %s", exc)
+        mark_research_interrupted(job_id)
         return ResearchReport(topic=topic, confidence=0, estimated_effort="中")
+
+    # P2-5：任务收口（done 落终态检查点；error 记终态，不再续跑）。
+    finish_research_run(job_id, task)
 
     # 6. 检查返回状态
     if task.status == "error" or not task.synthesis:

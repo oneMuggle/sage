@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -1399,14 +1400,42 @@ async def start_research(req: ResearchRequest) -> dict:
         SearchProvider,
         deep_research,
     )
+    from backend.wiki.research_jobs import (
+        ResearchJobRepository,
+        finish_research_run,
+        mark_research_interrupted,
+        prepare_research_run,
+        restore_task_state,
+        task_to_checkpoint,
+    )
 
     project_root = authorize_registered_project(req.project_path)
 
-    # 创建研究任务
+    # 创建研究任务（P2-5：先认领持久任务，可续跑则恢复检查点）。
+    job_id: Optional[str] = None
     task = ResearchTask(
         id=str(uuid.uuid4()),
         topic=req.topic,
     )
+    try:
+        prepared = prepare_research_run(req.topic, str(project_root))
+        if prepared is not None:
+            job, checkpoint = prepared
+            job_id = job.job_id
+            task = ResearchTask(id=job.job_id, topic=req.topic)
+            restore_task_state(task, checkpoint)
+    except Exception as job_err:  # noqa: BLE001 — 持久化增强 fail-open
+        logger.debug("Deep Research job prepare skipped: %s", job_err)
+
+    async def _on_checkpoint(current: object) -> None:
+        if job_id is None:
+            return
+        try:
+            ResearchJobRepository().save_checkpoint(
+                job_id, task_to_checkpoint(current)
+            )
+        except Exception as checkpoint_err:  # noqa: BLE001 — 检查点不阻塞
+            logger.debug("Deep Research checkpoint failed: %s", checkpoint_err)
 
     # 2026-11-15: 同 ingest —— 渲染层脱敏后的空 key 由持久化设置兜底。
     llm_api_key = resolve_llm_api_key(req.llm_base_url, req.llm_api_key)
@@ -1444,7 +1473,9 @@ async def start_research(req: ResearchRequest) -> dict:
             ingest_config=ingest_config,
             auto_ingest=req.auto_ingest,
             http_post=ctx.http_post,
+            on_checkpoint=_on_checkpoint,
         )
+        finish_research_run(job_id, task)
 
         return {
             "id": task.id,
@@ -1466,8 +1497,12 @@ async def start_research(req: ResearchRequest) -> dict:
             "error": task.error,
         }
 
+    except asyncio.CancelledError:  # 客户端断开/取消 → 保留检查点
+        mark_research_interrupted(job_id)
+        raise
     except Exception as e:
         logger.error("Deep Research failed: error_type=%s", type(e).__name__)
+        mark_research_interrupted(job_id)
         raise _http_exception_from_llm(e, "Deep Research 失败")
 
 

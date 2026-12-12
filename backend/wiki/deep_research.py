@@ -151,6 +151,7 @@ async def deep_research(
     auto_ingest: bool = True,
     http_post: Optional[Callable] = None,
     progress: Optional[Callable[..., Any]] = None,
+    on_checkpoint: Optional[Callable[..., Any]] = None,
 ) -> ResearchTask:
     """执行 Deep Research 流程。
 
@@ -171,44 +172,69 @@ async def deep_research(
         if progress is not None:
             await progress({"text": text})
 
+    async def _checkpoint() -> None:
+        """阶段完成回调（P2-5 断点续跑）—— 失败只记 debug，绝不阻塞调研。"""
+        if on_checkpoint is None:
+            return
+        try:
+            result = on_checkpoint(task)
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception as exc:  # noqa: BLE001 — 检查点增强不阻塞
+            logger.debug("deep_research checkpoint failed: %s", exc)
+
     if llm_call is None:
         task.status = "error"
         task.error = {"code": RESEARCH_ERROR_CODE, "message": "LLM 配置缺失"}
         return task
 
     try:
+        # P2-5（2026-12-12）：断点续跑 —— task 上已有阶段产物则跳过对应阶段。
         # Step 1: 生成搜索查询
-        task.status = "searching"
-        await _notify("生成检索词…")
-        logger.info(f"开始研究: {task.topic}")
-
-        task.queries = await generate_search_queries(task.topic, llm_call)
-        await _notify(f"生成 {len(task.queries)} 个检索词")
-        logger.info(f"生成了 {len(task.queries)} 个搜索查询")
+        if task.queries:
+            await _notify(f"沿用断点检索词（{len(task.queries)} 个）")
+        else:
+            task.status = "searching"
+            await _notify("生成检索词…")
+            logger.info(f"开始研究: {task.topic}")
+            task.queries = await generate_search_queries(task.topic, llm_call)
+            await _notify(f"生成 {len(task.queries)} 个检索词")
+            logger.info(f"生成了 {len(task.queries)} 个搜索查询")
+            await _checkpoint()
 
         # Step 2: 执行网络搜索
-        await _notify("执行网络搜索…")
-        task.web_results = await multi_query_search(
-            queries=task.queries,
-            provider=search_provider,
-            api_key=search_api_key,
-            base_url=search_base_url,
-            max_results_per_query=5,
-        )
-        await _notify(f"收集到 {len(task.web_results)} 条搜索结果")
-        logger.info(f"收集到 {len(task.web_results)} 个搜索结果")
+        if task.web_results:
+            await _notify(f"沿用断点搜索结果（{len(task.web_results)} 条）")
+        else:
+            await _notify("执行网络搜索…")
+            task.web_results = await multi_query_search(
+                queries=task.queries,
+                provider=search_provider,
+                api_key=search_api_key,
+                base_url=search_base_url,
+                max_results_per_query=5,
+            )
+            await _notify(f"收集到 {len(task.web_results)} 条搜索结果")
+            logger.info(f"收集到 {len(task.web_results)} 个搜索结果")
+            await _checkpoint()
 
         if not task.web_results:
             task.status = "error"
             task.error = {"code": RESEARCH_ERROR_CODE, "message": "未找到相关搜索结果"}
             return task
 
-        # Step 3: LLM 综合
-        task.status = "synthesizing"
-        await _notify("综合调研结果…")
-        task.synthesis = await synthesize_research(task.topic, task.web_results, llm_call)
-        await _notify("调研综合完成")
-        logger.info("研究综合完成")
+        # Step 3: LLM 综合（已有综合产物 → 跳过，直接进入 ingest）。
+        if task.synthesis:
+            await _notify("沿用断点综合结果")
+        else:
+            task.status = "synthesizing"
+            await _notify("综合调研结果…")
+            task.synthesis = await synthesize_research(
+                task.topic, task.web_results, llm_call
+            )
+            await _notify("调研综合完成")
+            logger.info("研究综合完成")
+            await _checkpoint()
 
         # Step 4: 自动 Ingest（可选）
         if auto_ingest and ingest_config is not None:
