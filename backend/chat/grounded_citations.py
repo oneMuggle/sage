@@ -130,7 +130,7 @@ def extract_citations(prose: str) -> List[str]:
     return out
 
 
-def _mask_urls(text: str) -> tuple[str, List[str]]:
+def _mask_urls(text: str) -> Tuple[str, List[str]]:  # noqa: UP006 - Py3.8 LTS
     """用哨兵替换 URL（供切句），返回 (masked, urls)。"""
     urls: List[str] = []
 
@@ -285,7 +285,7 @@ def build_citation_client_meta(
     answer: Any,
     sources: Optional[Iterable[Any]],
     scout_meta_json: Optional[str] = None,
-) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:  # noqa: UP006 - Py3.8 LTS
     """计算引用接地报告并合并 scout_facts client_meta（终稿行落库载荷）。
 
     Returns:
