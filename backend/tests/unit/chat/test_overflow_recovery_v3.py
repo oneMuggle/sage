@@ -86,3 +86,20 @@ def test_usage_prompt_tokens_invalid_input():
     assert usage_prompt_tokens({}) == 0
     assert usage_prompt_tokens({"prompt_tokens": -100}) == 0
     assert usage_prompt_tokens({"prompt_tokens": "not_a_number"}) == 0
+
+
+def test_strip_media_only_message_gets_placeholder():
+    """P2-E: 纯媒体消息剥离后保留 text 占位（避免空 content 被 provider 拒绝）。"""
+    msg = {
+        "role": "user",
+        "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+        ],
+    }
+
+    stripped = strip_media_for_retry([msg])
+
+    content = stripped[0]["content"]
+    assert content
+    assert all(part.get("type") == "text" for part in content)
+    assert "媒体内容" in content[0]["text"]

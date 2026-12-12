@@ -683,6 +683,65 @@ class UsageTracker:
             logger.debug("prompt cache attribution 读取失败: %s", exc)
             return {"kind": "unavailable"}
 
+    def cache_warm_observation(
+        self, session_id: str, limit: int = 500
+    ) -> Dict[str, Any]:
+        """P2-E：cache warmer 观测 —— TTL 过期导致的重编码机会（content-free）。
+
+        纯读侧统计（写路径零改动）：最近 ``limit`` 条主链路 usage 的相邻
+        对里，量化"上一请求确证命中缓存、本轮因 TTL 过期未命中"的次数与
+        本可命中的 token（口径见 ``backend.chat.cache_warm_observation``）。
+        DB 不可用时返回零值骨架，绝不抛错。
+        """
+        from backend.chat.cache_warm_observation import (
+            summarize_warm_opportunities,
+        )
+        from backend.chat.prompt_cache_attribution import resolve_cache_ttl_seconds
+
+        ttl_seconds = resolve_cache_ttl_seconds()
+        try:
+            from backend.data.database import _SQLITE_LOCK, get_database
+
+            with _SQLITE_LOCK:
+                conn = get_database().get_connection()
+                rows = conn.execute(
+                    "SELECT model, prompt_tokens, cached_tokens, cache_read_tokens,"
+                    " created_at FROM usage_events WHERE session_id = ?"
+                    " AND task_id IS NULL ORDER BY created_at DESC LIMIT ?",
+                    (session_id, max(1, int(limit))),
+                ).fetchall()
+                samples = [
+                    {
+                        "model": row["model"],
+                        "prompt_tokens": row["prompt_tokens"],
+                        "cached_tokens": row["cached_tokens"],
+                        "cache_read_tokens": row["cache_read_tokens"],
+                        "created_at_ms": row["created_at"],
+                    }
+                    for row in reversed(rows)
+                ]
+                compaction_times = []
+                if samples:
+                    compaction_times = [
+                        int(row["created_at"])
+                        for row in conn.execute(
+                            "SELECT created_at FROM compaction_events"
+                            " WHERE session_id = ? AND created_at >= ?"
+                            " AND created_at <= ?",
+                            (
+                                session_id,
+                                int(samples[0]["created_at_ms"] or 0),
+                                int(samples[-1]["created_at_ms"] or 0),
+                            ),
+                        ).fetchall()
+                    ]
+            return summarize_warm_opportunities(
+                samples, compaction_times, ttl_seconds
+            )
+        except Exception as exc:  # noqa: BLE001 — 观测失败不影响用量响应
+            logger.debug("cache warm observation 读取失败: %s", exc)
+            return summarize_warm_opportunities([], [], ttl_seconds)
+
     def session_summary(self, session_id: str) -> Dict[str, Any]:
         """U14: 某会话的持久化用量聚合 (DB 直查, 重启不丢)。
 
@@ -838,6 +897,8 @@ class UsageTracker:
                 "latency_by_model": model_latency_stats,
                 # P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free）
                 "cache_attribution": self.prompt_cache_attribution(session_id),
+                # P2-E: TTL 过期机会观测（cache warmer 决策输入，content-free）
+                "cache_warm_observation": self.cache_warm_observation(session_id),
             }
         )
         return summary

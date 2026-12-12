@@ -33,6 +33,9 @@ _OVERFLOW_PRUNE_SENTINEL = "[溢出恢复：工具结果已大幅缩减]"
 #: 媒体块类型（与 token_estimator / strip_media_for_retry 同口径）
 _MEDIA_PART_TYPES = frozenset(("image", "image_url", "input_image", "video"))
 
+#: P2-E: 纯媒体消息被剥离后的文本占位（避免空 content 被 provider 拒绝）
+_MEDIA_STRIP_PLACEHOLDER = "[媒体内容已在溢出恢复中移除]"
+
 #: 目标压力：恢复后希望降到窗口的此比例
 _OVERFLOW_TARGET_PRESSURE = 0.60
 
@@ -310,6 +313,12 @@ def strip_media_for_retry(
             part for part in content
             if not (isinstance(part, dict) and part.get("type") in media_types)
         ]
+        if content and not filtered_parts:
+            # P2-E: 纯媒体消息剥离后保留文本占位 —— 空 content 列表会被
+            # 部分 provider 拒绝（400），也让模型知道媒体曾存在。
+            filtered_parts = [
+                {"type": "text", "text": _MEDIA_STRIP_PLACEHOLDER}
+            ]
 
         new_msg = dict(msg)
         new_msg["content"] = filtered_parts
