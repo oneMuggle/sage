@@ -395,6 +395,8 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             return False
         return True
     if kind == "memory_governance":
+        if not expected:
+            return False  # 空期望是恒真断言，不允许静默通过
         known = {
             "budgets",
             "up_gt_base",

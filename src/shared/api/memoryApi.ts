@@ -674,15 +674,25 @@ export const memoryApi = {
   },
 
   /** 2026-12-12 P2: 归档（软失效）记忆只读列表。 */
-  async getArchivedMemories(page = 1, pageSize = 20): Promise<ArchivedMemoriesResponse> {
+  async getArchivedMemories(
+    page = 1,
+    pageSize = 20,
+    options?: { signal?: AbortSignal },
+  ): Promise<ArchivedMemoriesResponse> {
     const safePage = Math.max(1, Math.floor(Number(page) || 1));
     const safeSize = Math.min(100, Math.max(1, Math.floor(Number(pageSize) || 20)));
     return withRetry(async () => {
       try {
+        if (options?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
         const raw = await invoke<unknown>('get_archived_memories', {
           page: safePage,
           pageSize: safeSize,
         });
+        if (options?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
         const rec = isRecord(raw) ? raw : {};
         const itemsRaw = Array.isArray(rec.items) ? rec.items : [];
         return {

@@ -377,6 +377,7 @@ def score_candidate(
             return None
         score = round(scorer.calculate_quality_score(record), 3)
     except Exception:  # noqa: BLE001 — 单条异常不阻塞整页候选
+        logger.debug("quality score failed for %s", record.get("id"), exc_info=True)
         return None
     return score if score < threshold else None
 
