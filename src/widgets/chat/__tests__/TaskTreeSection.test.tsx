@@ -174,3 +174,76 @@ describe('TaskTreeSection', () => {
     expect(screen.queryByTestId('task-tree-adjusted-t2')).not.toBeInTheDocument();
   });
 });
+
+describe('TaskTreeSection live 相位门控（P2-1）', () => {
+  const runningStatus = {
+    state: 'task_status',
+    run_id: 'orch-1',
+    task_id: 't1',
+    status: 'running',
+    agent_id: 'researcher',
+    goal: '搜集资料',
+    error: null,
+    output_preview: null,
+  };
+  const liveEvent = (phase: string, extra: Record<string, unknown> = {}) => ({
+    state: 'subagent_event',
+    run_id: 'orch-1',
+    task_id: 't1',
+    agent_id: 'researcher',
+    goal: '搜集资料',
+    phase,
+    ts: 1,
+    ...extra,
+  });
+
+  it('acting 相位保持脉冲', () => {
+    const board = makeBoard({
+      statuses: { t1: runningStatus },
+      live: {
+        t1: {
+          liveStep: '🔧 read_file',
+          waitingApproval: null,
+          events: [liveEvent('tool_call', { tool_name: 'read_file', tool_call_id: 'c1' })],
+        },
+      },
+    } as never);
+    render(<TaskTreeSection board={board} />);
+    expect(screen.getByTestId('task-tree-live-t1')).toHaveClass('animate-pulse');
+  });
+
+  it('等待审批不算 live（不脉冲、弱化文案）', () => {
+    const board = makeBoard({
+      statuses: { t1: runningStatus },
+      live: {
+        t1: {
+          liveStep: '⏳ 等待审批: write_file',
+          waitingApproval: 'write_file',
+          events: [
+            liveEvent('tool_call', { tool_name: 'write_file', tool_call_id: 'c2' }),
+            liveEvent('approval_requested', { tool_name: 'write_file' }),
+          ],
+        },
+      },
+    } as never);
+    render(<TaskTreeSection board={board} />);
+    const line = screen.getByTestId('task-tree-live-t1');
+    expect(line).not.toHaveClass('animate-pulse');
+    expect(line).toHaveClass('text-text-muted');
+  });
+
+  it('失败不算 live', () => {
+    const board = makeBoard({
+      statuses: { t1: runningStatus },
+      live: {
+        t1: {
+          liveStep: '❌ 失败',
+          waitingApproval: null,
+          events: [liveEvent('failed', { preview: 'boom' })],
+        },
+      },
+    } as never);
+    render(<TaskTreeSection board={board} />);
+    expect(screen.getByTestId('task-tree-live-t1')).not.toHaveClass('animate-pulse');
+  });
+});

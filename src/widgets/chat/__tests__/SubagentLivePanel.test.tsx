@@ -91,3 +91,61 @@ describe('SubagentLivePanel agent dot', () => {
     expect(dots.length).toBeGreaterThan(0);
   });
 });
+
+describe('SubagentLivePanel 活动投影（P2-1）', () => {
+  const runningStatus = {
+    state: 'task_status',
+    run_id: 'r1',
+    task_id: 't1',
+    status: 'running',
+    agent_id: 'coder',
+    goal: 'g1',
+    error: null,
+    output_preview: null,
+  };
+  const liveEvent = (phase: string, extra: Record<string, unknown> = {}) => ({
+    state: 'subagent_event',
+    run_id: 'r1',
+    task_id: 't1',
+    agent_id: 'coder',
+    goal: 'g1',
+    phase,
+    ts: 1,
+    ...extra,
+  });
+
+  it('渲染配对后的活动行（完成+耗时、等待审批）', () => {
+    useChatStreamStore.getState().startStream(SESSION, 'm1');
+    useChatStreamStore.getState().setTaskBoard(SESSION, {
+      runId: 'r1',
+      plan: [{ task_id: 't1', agent_id: 'coder', goal: 'g1' }],
+      statuses: { t1: runningStatus },
+      live: {
+        t1: {
+          liveStep: '⏳ 等待审批: write_file',
+          waitingApproval: 'write_file',
+          events: [
+            liveEvent('tool_call', { tool_name: 'read_file', tool_call_id: 'c1' }),
+            liveEvent('tool_result', {
+              tool_name: 'read_file',
+              tool_call_id: 'c1',
+              duration_ms: 250,
+              preview: '文件内容',
+            }),
+            liveEvent('approval_requested', { tool_name: 'write_file' }),
+          ],
+        },
+      },
+    } as never);
+
+    render(<SubagentLivePanel sessionId={SESSION} />);
+
+    const items = screen.getAllByTestId('subagent-activity-item');
+    // tool_call + tool_result 配对为一条完成态 + 一条等待审批 = 2 条活动
+    expect(items).toHaveLength(2);
+    expect(screen.getAllByTestId('subagent-activity-completed')).toHaveLength(1);
+    expect(screen.getByTestId('subagent-activity-waiting')).toBeInTheDocument();
+    expect(screen.getByText('250ms')).toBeInTheDocument();
+    expect(screen.getByText('read_file')).toBeInTheDocument();
+  });
+});
