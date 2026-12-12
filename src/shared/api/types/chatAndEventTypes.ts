@@ -269,6 +269,12 @@ export interface MessageDisplayMeta {
    */
   scout_facts?: ScoutFactsMeta;
   /**
+   * P2-4（2026-12-12）：答案级引用接地报告 —— 终稿 URL 引用是否来自
+   * 本轮检索来源（coverage / unknown_citations / [unverified] 计数）。
+   * 随 citation_report 流事件写入并落终稿 assistant 行，刷新后回读。
+   */
+  citation_report?: CitationReportPayload;
+  /**
    * P0 (2026-11-04): 后端 attachments_processed 事件回写的每附件处理状态。
    * 仅内存态（流式事件更新），用于气泡上渲染"已读取/已跳过/失败"。
    * 与 attachments 按 media_id 对齐（filename 匹配兜底）。
@@ -460,6 +466,8 @@ export type AgentState =
   // R81: 统一参考来源 —— 检索类工具命中（web/wiki/MCP）在 done 前
   // 一次性推送, 载荷见 AgentEvent.sources。
   | 'sources_used'
+  // P2-4（2026-12-12）：答案级引用接地报告（DONE 前推送）。
+  | 'citation_report'
   // 2026-10-28 (Plan Mode 增强): 计划模式收尾时的执行模式推荐 ——
   // 在 DONE 之前推送，载荷见 AgentEvent.execution_mode。
   | 'plan_execution_mode'
@@ -498,6 +506,33 @@ export interface PlanVerificationPayload {
   at?: number;
   /** P1-6（2026-12-11）：确定性门禁来源标记（"deterministic"；reviewer 记录缺省）。 */
   gate?: string;
+}
+
+/**
+ * P2-4（2026-12-12）：答案级引用接地报告。
+ *
+ * 后端 DONE 时对终稿做确定性核对：答案里的 URL 引用是否来自本轮检索
+ * 来源（grounded_citations.verify_answer_citations），随 citation_report
+ * 流事件下发并落终稿 assistant 行 client_meta（刷新后回读）。
+ */
+export interface CitationReportPayload {
+  /** 含已登记 URL 或 [unverified] 的实质句占比（0-1）。 */
+  coverage: number;
+  sentences: number;
+  covered: number;
+  /** 本轮检索来源（web）数。 */
+  registered_count: number;
+  /** 答案里引用的已登记来源数（去重）。 */
+  cited_count: number;
+  /** 未在本轮检索来源中的 URL（可能虚构，或来自用户输入/上下文）。 */
+  unknown_citations: string[];
+  /** 标了 [unverified] 的句子数。 */
+  unverified_count: number;
+  /** 单句引用超过 3 个来源的句子数。 */
+  over_cited: number;
+  warnings: string[];
+  /** 报告生成时间（Unix 毫秒）。 */
+  at: number;
 }
 
 /**
@@ -1086,6 +1121,8 @@ export interface AgentEvent {
   change?: { path: string; kind?: string };
   // R81: sources_used 事件载荷（检索类工具命中，done 前一次性推送）。
   sources?: MessageSource[];
+  // P2-4（2026-12-12）：citation_report 事件载荷（引用接地报告，DONE 前推送）。
+  citation_report?: CitationReportPayload;
 }
 
 // ==================== 错误类型定义 ====================

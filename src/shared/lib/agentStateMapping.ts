@@ -101,6 +101,7 @@ export function agentStateToText(state: AgentState, toolName?: string): string |
     case 'attachments_processed': // P0 (2026-11-04): 附件处理状态,不进气泡占位
     case 'workspace_changed': // right-panel R5: 变更信号进 changesListStore,不进气泡占位
     case 'sources_used': // R81: 参考来源写入消息 sources,不进气泡占位
+    case 'citation_report': // P2-4: 引用接地报告写入 client_meta,不进气泡占位
     case 'wave_progress': // 编排可观测性 (2026-12): wave 推进事件进 store,不进气泡占位
       return null;
     case 'suspended': // A4 Suspend-Resume: 挂起等 wake, 不渲染气泡占位 (2026-09 补齐)
@@ -168,6 +169,7 @@ export function agentStateToPhase(state: AgentState | null | undefined): PhaseDi
     case 'attachment_rag_used': // r71: 附件检索溯源事件,无 UI 阶段展示
     case 'attachments_processed': // P0 (2026-11-04): 附件处理状态事件,无 UI 阶段展示
     case 'sources_used': // R81: 参考来源事件,无 UI 阶段展示
+    case 'citation_report': // P2-4: 引用接地报告事件,无 UI 阶段展示
       return null;
     case 'workspace_changed': // right-panel R5: 变更信号进 changesListStore,无 UI 阶段展示
       return null;
