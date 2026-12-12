@@ -6,6 +6,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { TaskBoard } from '../../../features/send-message/useChat';
+import type { SubagentLiveEvent } from '../../../shared/api/types';
 import { TaskTreeSection } from '../progress/TaskTreeSection';
 
 function makeBoard(overrides: Partial<TaskBoard> = {}): TaskBoard {
@@ -186,7 +187,7 @@ describe('TaskTreeSection live 相位门控（P2-1）', () => {
     error: null,
     output_preview: null,
   };
-  const liveEvent = (phase: string, extra: Record<string, unknown> = {}) => ({
+  const liveEvent = (phase: SubagentLiveEvent['phase'], extra: Record<string, unknown> = {}) => ({
     state: 'subagent_event',
     run_id: 'orch-1',
     task_id: 't1',

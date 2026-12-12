@@ -135,8 +135,10 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
             const latest = latestStepLabel(group[group.length - 1]?.live);
             const first = group[0];
             // P2-1：中央投影 —— 该 agent 组最近 3 条活动（工具配对/审批/失败）。
+            // 组内多任务按事件时间排序后再取尾部（plan 顺序不等于时间顺序）。
             const activities = group
               .flatMap(({ live }) => projectLiveActivity(live).items)
+              .sort((a, b) => a.ts - b.ts)
               .slice(-3);
             return (
               <li key={agentId} data-testid="subagent-live-agent-group" className="space-y-0.5">
@@ -169,8 +171,8 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
                 </div>
                 {activities.length > 0 && (
                   <ul className="ml-4 space-y-0.5" data-testid="subagent-live-activities">
-                    {activities.map((activity, index) => (
-                      <ActivityRow key={`${activity.id}-${index}`} activity={activity} />
+                    {activities.map((activity) => (
+                      <ActivityRow key={activity.id} activity={activity} />
                     ))}
                   </ul>
                 )}

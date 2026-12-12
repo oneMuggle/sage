@@ -41,8 +41,8 @@ tool_call_id / duration_ms / ts），但前端只有两条消费路径：
     可变引用，事件即从环形缓冲拷贝，就地更新安全），`MAX_ACTIVITY_ITEMS=20`
     尾部保留；
   - `deriveTurnPhase(events)` / `isActivityLive(phase)`；
-  - `projectLiveActivity(live)`：`{items, phase, live, runningTool}` 汇总
-    入口（任务树/面板共用）。
+  - `projectLiveActivity(live)`：`{items, phase, live}` 汇总入口
+    （任务树/面板共用）。
 - `src/widgets/chat/SubagentLivePanel.tsx`：agent 组内新增活动列表
   （`subagent-activity-item`，状态 glyph/配色走主题 token，耗时复用
   `progressFormat.formatDuration`）；既有 header/分组/任务行 testid 全部

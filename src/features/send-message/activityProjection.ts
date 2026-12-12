@@ -16,7 +16,7 @@ export type AgentActivityKind = 'tool' | 'approval' | 'question' | 'failed' | 'b
 export type AgentActivityStatus = 'running' | 'completed' | 'error' | 'waiting' | 'info';
 
 export interface AgentActivityItem {
-  /** 稳定键：tool_call_id 或合成 `${phase}-${ts}-${index}`。 */
+  /** 稳定键：tool_call_id 或合成 `${phase}-${ts}`（不含滑动窗口下标）。 */
   id: string;
   kind: AgentActivityKind;
   status: AgentActivityStatus;
@@ -39,8 +39,6 @@ export interface LiveActivity {
   phase: AgentTurnPhase;
   /** 是否"真进行中"（acting / observing）——失败/等待不算 live。 */
   live: boolean;
-  /** 最近一条 running/waiting 活动的标题（行内摘要用）。 */
-  runningTitle?: string;
 }
 
 /** 投影条目上限（前端环形缓冲 20 条对齐；防御性封顶）。 */
@@ -78,11 +76,22 @@ export function projectAgentActivity(
   if (!events || events.length === 0) return items;
   const byToolCall = new Map<string, AgentActivityItem>();
 
-  events.forEach((event, index) => {
+  events.forEach((event) => {
     const meta = eventMeta(event);
     switch (event.phase) {
       case 'tool_call': {
-        const id = event.tool_call_id ?? `tool-${meta.ts}-${index}`;
+        // 重复 tool_call_id（重试/复用同一 id）：复用已有条目就地刷新，
+        // 避免配对 map 覆盖导致前一条调用永久停在 running（假进行中）。
+        const existing = event.tool_call_id ? byToolCall.get(event.tool_call_id) : undefined;
+        if (existing) {
+          existing.status = 'running';
+          existing.isError = false;
+          existing.title = event.tool_name ?? existing.title;
+          existing.detail = trimDetail(event.args_summary) ?? existing.detail;
+          existing.ts = meta.ts;
+          break;
+        }
+        const id = event.tool_call_id ?? `tool-${meta.ts}`;
         const item: AgentActivityItem = {
           id,
           kind: 'tool',
@@ -110,7 +119,7 @@ export function projectAgentActivity(
           if (detail) matched.detail = detail;
         } else {
           items.push({
-            id: event.tool_call_id ?? `result-${meta.ts}-${index}`,
+            id: event.tool_call_id ?? `result-${meta.ts}`,
             kind: 'tool',
             status: isError ? 'error' : 'completed',
             title: event.tool_name ?? 'tool',
@@ -126,7 +135,7 @@ export function projectAgentActivity(
       }
       case 'approval_requested': {
         items.push({
-          id: `approval-${index}-${meta.ts}`,
+          id: `approval-${meta.ts}`,
           kind: 'approval',
           status: 'waiting',
           title: event.tool_name ?? 'tool',
@@ -152,7 +161,7 @@ export function projectAgentActivity(
       }
       case 'question': {
         items.push({
-          id: `question-${index}-${meta.ts}`,
+          id: `question-${meta.ts}`,
           kind: 'question',
           status: 'waiting',
           title: '等待用户回答',
@@ -165,7 +174,7 @@ export function projectAgentActivity(
       }
       case 'failed': {
         items.push({
-          id: `failed-${index}-${meta.ts}`,
+          id: `failed-${meta.ts}`,
           kind: 'failed',
           status: 'error',
           title: '子任务失败',
@@ -179,7 +188,7 @@ export function projectAgentActivity(
       }
       case 'budget_extended': {
         items.push({
-          id: `budget-${index}-${meta.ts}`,
+          id: `budget-${meta.ts}`,
           kind: 'budget',
           status: 'info',
           title: '迭代预算已延长',
@@ -203,8 +212,12 @@ export function projectAgentActivity(
  *
  * - failed → failed（不算 live）
  * - approval_requested / question → waiting（人在等，不算 live）
- * - tool_call → acting；tool_result / approval_resolved → observing
+ * - tool_call → acting；tool_result / 通过的 approval_resolved → observing
+ * - 被拒绝的 approval_resolved → waiting（拒绝后并未恢复执行，不脉冲）
  * - budget_extended 跳过继续向前看；无事件 → idle
+ *
+ * 注：failed 不粘滞 —— 其后若出现真实活动（工具调用/结果），相位按
+ * 恢复执行处理（当前子代理 failed 为终止态，生产路径其后再无事件）。
  */
 export function deriveTurnPhase(
   events: readonly SubagentLiveEvent[] | null | undefined,
@@ -220,8 +233,9 @@ export function deriveTurnPhase(
       case 'tool_call':
         return 'acting';
       case 'tool_result':
-      case 'approval_resolved':
         return 'observing';
+      case 'approval_resolved':
+        return events[index].approved === false ? 'waiting' : 'observing';
       default:
         break; // budget_extended：不改变相位，继续向前看
     }
@@ -239,13 +253,9 @@ export function projectLiveActivity(live: SubagentLiveState | null | undefined):
   const events = live?.events ?? [];
   const items = projectAgentActivity(events);
   const phase = deriveTurnPhase(events);
-  const activeItem = [...items]
-    .reverse()
-    .find((item) => item.status === 'running' || item.status === 'waiting');
   return {
     items,
     phase,
     live: isActivityLive(phase),
-    runningTitle: activeItem?.title ?? live?.liveStep ?? undefined,
   };
 }

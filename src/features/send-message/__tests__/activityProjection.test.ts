@@ -190,6 +190,17 @@ describe('deriveTurnPhase / isActivityLive', () => {
     );
   });
 
+  it('被拒绝的 approval_resolved → waiting（拒绝后并未恢复执行）', () => {
+    expect(
+      deriveTurnPhase([evt('approval_requested'), evt('approval_resolved', { approved: false })]),
+    ).toBe('waiting');
+    expect(isActivityLive('waiting')).toBe(false);
+  });
+
+  it('failed 不粘滞：其后出现恢复活动按恢复执行处理（语义锁定）', () => {
+    expect(deriveTurnPhase([evt('failed'), evt('tool_result')])).toBe('observing');
+  });
+
   it('只有 acting / observing 算 live（failed / waiting 不算）', () => {
     expect(isActivityLive('acting')).toBe(true);
     expect(isActivityLive('observing')).toBe(true);
@@ -200,7 +211,7 @@ describe('deriveTurnPhase / isActivityLive', () => {
 });
 
 describe('projectLiveActivity', () => {
-  it('汇总 items/phase/live/runningTitle', () => {
+  it('汇总 items/phase/live', () => {
     const summary = projectLiveActivity({
       liveStep: '🔧 read_file src/a.ts',
       waitingApproval: null,
@@ -209,10 +220,9 @@ describe('projectLiveActivity', () => {
     expect(summary.items).toHaveLength(1);
     expect(summary.phase).toBe('acting');
     expect(summary.live).toBe(true);
-    expect(summary.runningTitle).toBe('read_file');
   });
 
-  it('无事件时回退 liveStep 且不算 live', () => {
+  it('无事件时 idle 且不算 live', () => {
     const summary = projectLiveActivity({
       liveStep: '读代码',
       waitingApproval: null,
@@ -221,6 +231,46 @@ describe('projectLiveActivity', () => {
     expect(summary.items).toEqual([]);
     expect(summary.phase).toBe('idle');
     expect(summary.live).toBe(false);
-    expect(summary.runningTitle).toBe('读代码');
+  });
+});
+
+describe('评审回归：边界语义（P2-1）', () => {
+  it('重复 tool_call_id 复用同一条目（不出现永久 running）', () => {
+    const items = projectAgentActivity([
+      evt('tool_call', { tool_name: 'a', tool_call_id: 'dup', ts: 1 }),
+      evt('tool_call', { tool_name: 'a', tool_call_id: 'dup', ts: 2 }),
+      evt('tool_result', { tool_name: 'a', tool_call_id: 'dup', ts: 3 }),
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0].status).toBe('completed');
+  });
+
+  it('孤立 approval_resolved（无前置请求）不产生条目也不抛错', () => {
+    const items = projectAgentActivity([evt('approval_resolved', { approved: true })]);
+    expect(items).toEqual([]);
+  });
+
+  it('多条审批请求 + 逐次 resolve：后进先出配对', () => {
+    const items = projectAgentActivity([
+      evt('approval_requested', { tool_name: 'A', ts: 1 }),
+      evt('approval_requested', { tool_name: 'B', ts: 2 }),
+      evt('approval_resolved', { approved: true, ts: 3 }),
+      evt('approval_resolved', { approved: false, ts: 4 }),
+    ]);
+    expect(items).toHaveLength(2);
+    expect(items.map((item) => item.status)).toEqual(['error', 'completed']);
+  });
+
+  it('>20 条事件：尾部进行中的 tool_call 不被裁', () => {
+    const events = [
+      ...Array.from({ length: 25 }, (_, index) =>
+        evt('tool_call', { tool_name: `old${index}`, tool_call_id: `c${index}` }),
+      ),
+      evt('tool_call', { tool_name: 'tail', tool_call_id: 'tail' }),
+    ];
+    const items = projectAgentActivity(events);
+    expect(items).toHaveLength(MAX_ACTIVITY_ITEMS);
+    expect(items[items.length - 1].title).toBe('tail');
+    expect(items[items.length - 1].status).toBe('running');
   });
 });
