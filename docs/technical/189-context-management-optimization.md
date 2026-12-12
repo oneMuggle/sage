@@ -1032,6 +1032,45 @@ py38 扫描 0 违规；`context_pipeline` 799 行（800 内）。
 路径；ContextMeter 新增 route_changed 展示用例。后端定向 164 passed；
 ruff / py38 扫描 0 违规；架构棘轮按协议更新（agent 4812 / llm_client 1863）。
 
+### 8.20 P2-H：Office 工具 schema 瘦身（上下文成本）（2026-12-12）
+
+工具 schema 随每个请求固定注入。实测 `standard` harness 全量 102 工具
+**30,047 tokens**，其中 office 系 11 工具占 **10,636**、`office_create` 单工具
+**6,491**（全量 21%）。瘦身后：
+
+| 指标 | 瘦身前 | 瘦身后 |
+|---|---|---|
+| `office_create` | 6,491 | **3,745**（−42%） |
+| └ `content.format_spec` | 2,526 | 558（含 20 个顶层键类型声明） |
+| └ `content.sheets`（含高级格式） | 983 | 495 |
+| `office_update` | 1,574 | **970**（−38%） |
+| 两个 office 工具合计 | 8,065 | **4,715**（−3,350/请求） |
+
+**做法**：
+
+- **重复结构折叠为清单式描述**：format_spec 的 headings h1–h5 五个同样样式
+  对象（669 tokens）折叠为 `headings:{h1..h5 各同 heading:{…}}` 单条清单；
+  完整键清单从 `backend/office/models/_word_gen.py` 的 Pydantic 模型逐字段
+  核对（补齐旧 schema 漏掉的 `first_line_indent_chars`、`width_cm/height_cm/
+  line_numbering` 等）——office 层模型 `extra="forbid"`，键名必须精确可见。
+  format_spec 仍保留 20 个**顶层键的类型声明**（`{"type": "object"/"boolean"}`），
+  使 `test_office_create_schema_contract` 的"schema 属性集合 = 模型字段集合"
+  防漂移契约继续成立；深层形状放在清单式描述里。
+- **Excel 长尾高级字段折叠**：`conditional_formats` / `data_validations` /
+  `print_setup`（659 tokens）改为自由对象 + 清单式描述；`word` 的
+  `refresh_toc`/`verify`、`excel` 的 `sheets` 核心描述同步收紧。
+- **office_update 去重**：三种 doc_type 的操作清单原先在工具描述与 `ops`
+  参数描述里**各贴一遍**（约 590 tokens）；只保留在 `ops` 描述中，工具描述
+  指向 `parameters.ops`。
+- **预算守卫**：新增 `test_tool_schema_budget`（office_create ≤ 3,800 /
+  office_update ≤ 1,200 tokens；format_spec/content 关键键清单仍可见），
+  防止结构回涨。
+
+**测试**：`backend/tests/unit/office/` + office 集成（create 流程 / word
+format_spec）+ `test_tool_bundles_parity` + `test_office_create_schema_contract`
+共 **1,526 passed, 2 skipped**；ruff / py38 扫描 0 违规；架构棘轮全绿
+（工具文件行数净减）。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
