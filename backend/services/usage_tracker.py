@@ -77,6 +77,10 @@ PRICING_PER_MILLION_TOKENS: Dict[str, Tuple[float, float]] = {
 #: cache-read 均为全价输入的 10% 左右, 统一按 0.1 折算估算。
 CACHE_INPUT_PRICE_FACTOR = 0.1
 
+#: 写入缓存 token 的计价溢价（P2-G）: Anthropic 5m ephemeral 写为输入价
+#: 1.25×（1h 写为 2×，这里不区分档位、按 5m 保守估算）。
+CACHE_WRITE_PRICE_FACTOR = 1.25
+
 
 @dataclass(frozen=True)
 class PriceSnapshot:
@@ -133,21 +137,29 @@ def estimate_cost_usd(
     prompt_tokens: int,
     completion_tokens: int,
     cached_tokens: int = 0,
+    cache_creation_tokens: int = 0,
 ) -> float | None:
     """估算单次请求的美元成本; 未知模型 → None。
 
     L4: ``cached_tokens`` 是 prompt 中命中缓存的部分（各家 usage 口径中
     prompt_tokens 已含命中）——命中部分按缓存价（全价输入 × 0.1）折算。
+    P2-G: ``cache_creation_tokens`` 是 prompt 中**写入缓存**的部分，
+    按输入价 × 1.25 计；两者都从全价输入中拆出，不重复计费
+    （OpenAI 兼容语义；Anthropic 原生 creation 独立于 prompt 的情形由
+    上游按 prompt 口径归一后再进入本函数）。
     """
     pricing = pricing_for_model(model)
     if pricing is None:
         return None
-    cached = max(0, min(int(cached_tokens), int(prompt_tokens)))
-    uncached = int(prompt_tokens) - cached
+    prompt = max(0, int(prompt_tokens))
+    cached = max(0, min(int(cached_tokens), prompt))
+    creation = max(0, min(int(cache_creation_tokens), prompt - cached))
+    uncached = prompt - cached - creation
     input_cost = uncached / 1_000_000.0 * pricing[0]
     cached_cost = cached / 1_000_000.0 * pricing[0] * CACHE_INPUT_PRICE_FACTOR
+    write_cost = creation / 1_000_000.0 * pricing[0] * CACHE_WRITE_PRICE_FACTOR
     output_cost = int(completion_tokens) / 1_000_000.0 * pricing[1]
-    return round(input_cost + cached_cost + output_cost, 8)
+    return round(input_cost + cached_cost + write_cost + output_cost, 8)
 
 
 @dataclass
@@ -277,7 +289,13 @@ class UsageTracker:
         if price_snapshot is not None:
             cost = _cost_from_snapshot(price_snapshot, prompt_tokens, completion_tokens)
         else:
-            cost = estimate_cost_usd(model, prompt_tokens, completion_tokens, cached_tokens=cached)
+            cost = estimate_cost_usd(
+                model,
+                prompt_tokens,
+                completion_tokens,
+                cached_tokens=cached,
+                cache_creation_tokens=creation,
+            )
         # L8 PR-C (2026-09-09): 流式首字节延迟与总延迟——负值/None 视为未采样,
         # 字符串数字尽力 int() 转换 (兼容 LLMClient 偶发 str 字段)。
         # 落库时存 None 而不是 -1, 便于 SQL `WHERE first_token_ms IS NOT NULL` 过滤。
