@@ -15,6 +15,12 @@ from unittest.mock import patch
 
 import pytest
 
+from backend.chat.event_projection import events_to_history
+from backend.chat.history_context import (
+    build_request_messages,
+    build_request_messages_from_events,
+    db_rows_to_history,
+)
 from backend.core.legacy.agent_state import AgentEvent, AgentState
 from backend.data.database import get_database
 from backend.data.session_event_repo import (
@@ -146,6 +152,12 @@ async def test_auto_compaction_before_chat_run_loop(client, monkeypatch):
         e for e in events if e.type == EVENT_COMPACTION_PERFORMED
     )
     assert shadowed_ids == set(compaction_event.payload["deleted_ids"])
+
+    # v8: 事件投影消费 surface_op —— 续接摘要位于保留尾之前，且与表投影
+    # 逐条一致（真实压缩路径的生产时间戳）
+    projected = events_to_history(events)
+    assert projected == db_rows_to_history(rows)
+    assert "上下文已压缩" in projected[0]["content"]
 
 
 @pytest.mark.asyncio()
@@ -359,3 +371,63 @@ async def test_compaction_memory_mode_off_skips_flush(client, monkeypatch):
     assert any(r.content.startswith("[上下文已压缩") for r in rows)
     # 但没有记忆落盘
     assert _episodic_flush_rows(session_id) == []
+
+
+# ===== v8: 事件投影消费 surface_op =====
+
+
+@pytest.mark.asyncio()
+async def test_event_projection_request_parity_after_two_compactions(client):
+    """连续两次压缩后：事件/表投影的请求装配逐字节一致，续接按 surface 位置。"""
+    create = await client.post(SESSIONS_PATH, json={"title": "两次压缩投影"})
+    session_id = create.json()["id"]
+    repo = MessageRepository()
+    base = int(time.time() * 1000) - 10_000_000
+
+    u1 = DbMessage(id="v8-u1", session_id=session_id, role="user", content="u1", created_at=base + 1)
+    a1 = DbMessage(id="v8-a1", session_id=session_id, role="assistant", content="a1", created_at=base + 2)
+    u2 = DbMessage(id="v8-u2", session_id=session_id, role="user", content="u2", created_at=base + 3)
+    for m in (u1, a1, u2):
+        repo.save(m)
+    s1 = DbMessage(
+        id="v8-s1",
+        session_id=session_id,
+        role="assistant",
+        content="[摘要一]",
+        created_at=u2.created_at - 1,
+    )
+    repo.replace_prefix_with_continuation(session_id, [u1.id, a1.id], s1)
+
+    u3 = DbMessage(id="v8-u3", session_id=session_id, role="user", content="u3", created_at=base + 10)
+    a2 = DbMessage(id="v8-a2", session_id=session_id, role="assistant", content="a2", created_at=base + 11)
+    repo.save(u3)
+    repo.save(a2)
+    s2 = DbMessage(
+        id="v8-s2",
+        session_id=session_id,
+        role="assistant",
+        content="[摘要二]",
+        created_at=u3.created_at - 1,
+    )
+    repo.replace_prefix_with_continuation(session_id, [s1.id, u2.id], s2)
+
+    events = SessionEventRepository().get_by_session(session_id)
+    rows = MessageRepository().get_by_session(session_id)
+
+    req_events, omitted_events = build_request_messages_from_events(
+        "SYS", "下一问", events
+    )
+    req_rows, omitted_rows = build_request_messages("SYS", "下一问", rows)
+    assert (req_events, omitted_events) == (req_rows, omitted_rows)
+
+    history = events_to_history(events)
+    assert [h["content"] for h in history] == ["[摘要二]", "u3", "a2"]
+
+    # 第二次 replace 按 surface 位置遮蔽（续接 seq 更大，start_seq > end_seq）
+    ops = [
+        e.surface_op
+        for e in events
+        if e.type == EVENT_MESSAGE_APPENDED and e.surface_op is not None
+    ]
+    assert len(ops) == 2
+    assert ops[1]["start_seq"] > ops[1]["end_seq"]

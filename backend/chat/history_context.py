@@ -221,19 +221,20 @@ def build_request_messages_from_events(
     budget_tokens: Optional[int] = None,
     trailing_system: Optional[str] = None,
     turn_limit: Optional[int] = None,
+    surface_fold: bool = True,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """从事件日志投影组装请求消息（DSH 对标 R2，SE2 读取切换入口）。
 
     与 :func:`build_request_messages` 装配语义逐字节一致，唯一差异是
-    历史来源：``events_to_history(events)`` 事件投影（parity 契约由
-    SE1 测试守门）取代 ``db_rows_to_history`` 表投影。
+    历史来源：``events_to_history(events, surface_fold=...)`` 事件投影
+    （parity 契约由 SE1/v8 测试守门）取代 ``db_rows_to_history`` 表投影。
     """
     from backend.chat.event_projection import events_to_history
 
     return _assemble_request_messages(
         system_content,
         user_text,
-        events_to_history(events),
+        events_to_history(events, surface_fold=surface_fold),
         attachment_block=attachment_block,
         budget_tokens=budget_tokens,
         trailing_system=trailing_system,

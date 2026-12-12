@@ -2527,6 +2527,13 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 )
                 _session_events = []
             _session_events = answer_versions.drop_excluded(_session_events, regen_excluded)
+            # v8: 事件投影按 surface 顺序渲染（续接摘要位于被遮蔽前缀位置，
+            # 与 messages 表 created_at 契约一致）；SAGE_EVENT_PROJECTION_
+            # SURFACE_FOLD=0 可回退旧追加序（事件流不可完整折叠时投影内部
+            # 自动回退，无需在此处理）。
+            _surface_fold_enabled = os.environ.get(
+                "SAGE_EVENT_PROJECTION_SURFACE_FOLD", "1"
+            ).strip().lower() not in ("0", "false", "off", "no")
             if _session_events or not history_rows:
                 messages, omitted_history = build_request_messages_from_events(
                     system_content=system_content,
@@ -2541,6 +2548,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         else None
                     ),
                     turn_limit=turn_limit,
+                    surface_fold=_surface_fold_enabled,
                 )
             else:
                 logger.warning(

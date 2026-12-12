@@ -128,6 +128,48 @@ def _id_by_seq(events: Sequence[Any]) -> Dict[int, str]:
     return mapping
 
 
+def ordered_appended_events(events: Sequence[Any]) -> Tuple[List[Any], bool]:
+    """按 surface 顺序返回 ``message.appended`` 事件对象。
+
+    v8 投影消费入口：``event_projection.events_to_history`` 用它决定
+    历史渲染顺序（续接摘要位于被遮蔽前缀的位置，与 messages 表
+    ``created_at = first_kept - 1ms`` 的 DB 契约一致）。
+
+    Returns:
+        ``(ordered_events, used_fold)``：
+        - 快路径：没有任何 appended 事件携带 ``op == "replace"`` 的
+          ``surface_op`` → 原样返回 appended 事件（输入顺序 = seq 升序），
+          ``used_fold=False``。老会话 / 无压缩会话因此行为完全不变。
+        - 慢路径：``fold_surface`` 折叠后按 surface 顺序取回事件对象，
+          ``used_fold=True``。
+
+    慢路径要求 appended 事件 seq 为正且唯一（重复/缺失无法映射回事件，
+    回退由调用方负责）；``fold_surface`` 的端点/覆盖校验异常同样上抛。
+    """
+    appended = [e for e in events if _event_type(e) == EVENT_MESSAGE_APPENDED]
+    has_replace = False
+    for event in appended:
+        op = _event_surface_op(event)
+        if isinstance(op, dict) and str(op.get("op") or "") == "replace":
+            has_replace = True
+            break
+    if not has_replace:
+        return appended, False
+    by_seq: Dict[int, Any] = {}
+    for event in appended:
+        seq = _event_seq(event)
+        if seq <= 0:
+            raise ValueError("surface fold 需要有效事件 seq")
+        if seq in by_seq:
+            raise ValueError("surface fold 事件 seq 重复")
+        by_seq[seq] = event
+    fold = fold_surface(events)
+    missing = [seq for seq in fold.nodes if seq not in by_seq]
+    if missing:
+        raise ValueError("surface fold 节点缺少对应事件")
+    return [by_seq[seq] for seq in fold.nodes], True
+
+
 def active_message_ids(events: Sequence[Any]) -> List[str]:
     """fold 后的活跃消息 id 序列（surface 顺序）。"""
     fold = fold_surface(events)
@@ -190,4 +232,5 @@ __all__ = [
     "active_message_ids",
     "build_replace_op",
     "fold_surface",
+    "ordered_appended_events",
 ]
