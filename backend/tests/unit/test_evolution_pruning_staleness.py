@@ -70,6 +70,56 @@ class TestPruningStaleness:
         ).fetchall()
         assert [r["id"] for r in rows] == ["sem-1", "sem-2"]
 
+
+def _insert_feedback(
+    db, memory_id: str, memory_type: str = "episodic", feedback: str = "up"
+) -> None:
+    db.get_connection().execute(
+        "INSERT OR REPLACE INTO memories_feedback"
+        "(id, memory_id, memory_type, feedback, reason, created_at)"
+        " VALUES (?,?,?,?,?,?)",
+        [f"{memory_type}:{memory_id}", memory_id, memory_type, feedback, None, 1],
+    )
+    db.get_connection().commit()
+
+
+class TestFeedbackProtection:
+    """P1: 用户点赞（👍）的记忆在修剪中受保护。"""
+
+    async def test_upvoted_low_value_memory_survives_hard_rule(self, setup_test_db):
+        db = setup_test_db
+        old = _now_ms() - 60 * MS_PER_DAY
+        mid = _insert_episodic(
+            db,
+            content="用户点赞过的低价值记忆",
+            importance=1,
+            access_count=0,
+            created_at=old,
+        )
+        _insert_feedback(db, mid)
+
+        await MemoryPruningTask(db=db).run_async()
+
+        row = _fetch_episodic(db, mid)
+        assert row is not None
+        assert row["is_valid"] == 1
+
+    async def test_upvoted_old_memory_not_age_archived(self, setup_test_db):
+        db = setup_test_db
+        old = _now_ms() - 200 * MS_PER_DAY
+        mid = _insert_episodic(
+            db,
+            content="用户点赞过的老记忆",
+            importance=3,
+            access_count=0,
+            created_at=old,
+        )
+        _insert_feedback(db, mid)
+
+        await MemoryPruningTask(db=db).run_async()
+
+        assert _fetch_episodic(db, mid)["is_valid"] == 1
+
     async def test_recently_accessed_old_memory_is_not_archived(self, setup_test_db):
         """老但近 30 天仍被访问的低重要度记忆不归档。"""
         db = setup_test_db

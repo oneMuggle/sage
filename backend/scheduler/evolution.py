@@ -571,12 +571,16 @@ class MemoryPruningTask(BaseEvolutionTask):
                 limit,
             )
         cursor.execute(
-            f"""
-            SELECT id, content, importance, access_count, created_at, accessed_at, tags,
-                   agent_id
-            FROM memories_episodic
-            {base_where}
-            ORDER BY created_at DESC
+            """
+            SELECT e.id, e.content, e.importance, e.access_count, e.created_at,
+                   e.accessed_at, e.tags, e.agent_id, f.feedback AS user_feedback
+            FROM memories_episodic e
+            LEFT JOIN memories_feedback f
+              ON f.memory_id = e.id AND f.memory_type = 'episodic'
+            WHERE e.is_valid = 1
+              AND e.invalid_at IS NULL
+              AND COALESCE(e.tags, '') NOT LIKE '%environment%'
+            ORDER BY e.created_at DESC
             LIMIT ?
             """,
             [limit],
@@ -1006,6 +1010,15 @@ class MemoryPruningTask(BaseEvolutionTask):
         if retention_protected:
             protected_ids |= retention_protected
             logger.info(f"专家保留策略保护 {len(retention_protected)} 条未到期记忆")
+        # P1: 用户点赞（👍）的记忆永不自动清理（硬规则/归档/质量合并全豁免）。
+        feedback_protected = {
+            row.get("id")
+            for row in prunable_rows
+            if row.get("user_feedback") == "up"
+        }
+        if feedback_protected:
+            protected_ids |= feedback_protected
+            logger.info(f"用户点赞保护 {len(feedback_protected)} 条记忆")
         # 受保护的组长不参与后面的清理
         protect_sql = ""
         protect_params: List = []

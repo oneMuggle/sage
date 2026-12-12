@@ -145,6 +145,8 @@ def list_memories(
             episodic_items = mm.episodic.get_recent(
                 limit=fetch_limit, session_id=session_id
             )
+            # P1: 打分前挂载用户反馈（👍 加分 / 👎 扣分）。
+            attach_feedback(mm.episodic.db, episodic_items)
             scorer = _build_quality_scorer(episodic_items)
             items = _filter_items_by_agent(
                 _enrich_memory_records(
@@ -170,6 +172,8 @@ def list_memories(
             semantic_items = mm.semantic.get_recent(
                 limit=fetch_limit, session_id=session_id
             )
+            # P1: 打分前挂载用户反馈（👍 加分 / 👎 扣分）。
+            attach_feedback(mm.episodic.db, semantic_items)
             scorer = _build_quality_scorer(semantic_items)
             items = _filter_items_by_agent(
                 _enrich_memory_records(
@@ -234,6 +238,9 @@ def list_memories(
             semantic_items = mm.semantic.get_recent(
                 limit=fetch_limit, session_id=session_id
             )
+            # P1: 打分前挂载用户反馈（👍 加分 / 👎 扣分）。
+            attach_feedback(mm.episodic.db, episodic_items)
+            attach_feedback(mm.episodic.db, semantic_items)
 
             # Working memory: 当 session_id 给定时取该会话;否则取全局最后 N 条
             if session_id:

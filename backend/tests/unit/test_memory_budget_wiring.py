@@ -100,6 +100,31 @@ def test_working_and_summary_layers_respect_budget(tmp_db_path):
     summary_hits = [h for h in hits if h["memory_type"] == "summary"]
     assert working_hits
     assert summary_hits
-    # 有预算时 preview 与注入文本同源（含截断标记）
-    assert "记忆已按预算截断" in working_hits[0]["preview"]
-    assert "记忆已按预算截断" in summary_hits[0]["preview"]
+    # 有预算时 preview 与注入文本同源（空层回收后预算更大，标记可能被
+    # 800 字符 preview 上限截掉，以"预览前缀出现在注入文本中"验证同源）
+    assert working_hits[0]["preview"][:80] in text
+    assert summary_hits[0]["preview"][:80] in text
+    assert "记忆已按预算截断" in text
+
+
+def test_empty_layers_reclaim_budget_for_episodic(tmp_db_path):
+    """P1: working/summary 为空时，其额度回收给 episodic（同预算容纳更多条目）。"""
+    db = Database(db_path=tmp_db_path)
+    db.init_db()
+    manager = MemoryManager(
+        working=WorkingMemory(max_size=10, max_tokens=2000),
+        episodic=EpisodicMemory(db),
+        semantic=SemanticMemory(db),
+    )
+    manager.episodic.get_recent = MagicMock(
+        return_value=[
+            {"id": f"e{i}", "summary": "记" * 60, "memory_type": "episodic"}
+            for i in range(3)
+        ]
+    )
+    manager.semantic.get_recent = MagicMock(return_value=[])
+
+    _text, hits = manager.get_context_with_hits(memory_budget_tokens=100)
+    episodic_hits = [h for h in hits if h["memory_type"] == "episodic"]
+    # 旧固定占比下 episodic 仅 15 token（只够一条截断）；回收后 100 token 至少容纳 2 条
+    assert len(episodic_hits) >= 2

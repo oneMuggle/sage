@@ -978,6 +978,21 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 
 ---
 
-**文档版本**：v1.4
-**最后更新**：2026-12-11
+## 九、P1 记忆预算与反馈闭环批次（2026-12-12）
+
+计划：`docs/plans/2026-12-12_memory-p1-budget-feedback.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 分层预算空层不回收（working+summary 空时浪费 50%） | `layer_token_budgets(total, active_layers)`：无内容层额度 0，有内容层按占比归一化分享全部预算（`None` 保持旧口径）；`get_context_with_hits` 改为先预取五层内容、再构建预算、最后渲染 |
+| 用户反馈不参与质量判定 | 质量分/下界叠加 👍 +0.10 / 👎 −0.15（clamp 0-1）；👍 记忆 `should_delete` 恒 False；列表与候选在打分前挂载 `user_feedback`，候选排除 👍 |
+| 👍 记忆仍可能被修剪 | `_load_prunable_rows` LEFT JOIN `memories_feedback`；👍 行并入 `protected_ids`（规则 3/4/5、年龄归档、质量合并全部豁免） |
+| 候选全库打分被频繁触发 | 候选结果 60s 进程内 TTL 缓存（同阈值复用）；批量删除与反馈写入后主动失效 |
+
+**回归测试**：`test_memory_budget_reclaim`、`test_memory_budget_wiring`（回收集成）、`test_memory_quality_scorer`（反馈修正）、`test_memory_quality_feedback`（候选排除👍）、`test_memory_quality_cache`（TTL/失效）、`test_evolution_pruning_staleness`（点赞保护）。
+
+---
+
+**文档版本**：v1.5
+**最后更新**：2026-12-12
 **维护者**：Sage 团队
