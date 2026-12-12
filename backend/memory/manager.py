@@ -809,26 +809,15 @@ class MemoryManager:
             per_category_limit = 3
             preview_chars = 100
 
-        # P1-13: 分层预算 —— 各层独立额度，逐层扣减；无预算时保持旧行为。
-        layer_plan = (
-            MemoryLayerBudget(int(memory_budget_tokens))
-            if memory_budget_tokens is not None and memory_budget_tokens > 0
-            else None
-        )
-
-        def _fit_layer(layer: str, text: str) -> str:
-            return layer_plan.fit(layer, text) if layer_plan is not None else text
-
         _episodic_injected = 0
         _semantic_injected = 0
         _budget_cut = False
 
+        # ---- 预取各层内容（先取数，后按活跃层归一化预算）----
         # 用户画像（USER.md 概念）: 持久画像快照置于上下文顶部（best-effort）。
-        # 让 legacy SageAgent（经 memory_manager.get_context）与 hex
-        # ChatService（经 MemoryAdapter.retrieve → MemoryContext.core）都能
-        # 注入同一份用户知识。快照冻结于会话首次注入时刻，中途写入不改
-        # （保 prefix cache）；新会话首次注入时取最新画像。
+        # 快照冻结于会话首次注入时刻，中途写入不改（保 prefix cache）。
         # M0: 画像属于长期语义知识，按 semantic 层权限闸门。
+        profile_snapshot = ""
         if self._tier_allowed("semantic"):
             try:
                 from backend.memory.user_profile import get_user_profile
@@ -837,19 +826,14 @@ class MemoryManager:
                 profile_store = (
                     store.get_snapshot_for(session_id) if session_id else store
                 )
-                profile_snapshot = profile_store.get_snapshot()
-                if profile_snapshot:
-                    fitted_profile = _fit_layer("profile", profile_snapshot)
-                    if fitted_profile.strip():
-                        parts.append(fitted_profile)
-                    else:
-                        _budget_cut = True
+                profile_snapshot = profile_store.get_snapshot() or ""
             except Exception as exc:
-                logger.debug(f"用户画像快照注入失败: {exc}")
+                logger.debug(f"用户画像快照读取失败: {exc}")
 
         # P2 项目画像: 会话绑定了工作区才注入该项目自己的快照;
         # 未绑定/解析失败恒为空串, 绝不注入"别的项目"的画像。
         # M0: 同样按 semantic 层权限闸门。
+        project_snapshot = ""
         if self._tier_allowed("semantic"):
             try:
                 project_key = memory_scope.resolve_session_project_key(
@@ -858,17 +842,11 @@ class MemoryManager:
                 if project_key:
                     from backend.memory.project_profile import get_project_profile
 
-                    project_snapshot = get_project_profile().get_snapshot(project_key)
-                    if project_snapshot:
-                        fitted_project = _fit_layer("profile", project_snapshot)
-                        if fitted_project.strip():
-                            parts.append(fitted_project)
-                        else:
-                            # 用户画像可能已吃满 profile 层额度；显式告知而非静默丢弃。
-                            _budget_cut = True
-                            parts.append("\n[项目画像已按记忆预算省略]")
+                    project_snapshot = (
+                        get_project_profile().get_snapshot(project_key) or ""
+                    )
             except Exception as exc:
-                logger.debug(f"项目画像快照注入失败: {exc}")
+                logger.debug(f"项目画像快照读取失败: {exc}")
 
         # 获取工作记忆上下文（按 session 隔离 + Task 14 按 segment_id 隔离）
         # M0: working 层权限闸门。
@@ -877,6 +855,100 @@ class MemoryManager:
             if self._tier_allowed("working")
             else []
         )
+
+        # 批次三 step 5：会话摘要，介于 working 与 episodic/semantic 之间。
+        # 只注入当前 session 的 READY 摘要，FAILED / PENDING 不注入。
+        # M0: 摘要由本会话对话派生，归入 working 层权限闸门。
+        latest_ready = None
+        if (
+            self.summary_store is not None
+            and session_id
+            and self._tier_allowed("working")
+        ):
+            try:
+                latest_ready = self.summary_store.get_latest_ready(session_id)
+            except Exception as exc:
+                logger.warning(f"读取会话摘要失败: {exc}")
+                latest_ready = None
+
+        # 获取最近的 episodic 记忆
+        # M0: episodic 层权限闸门。
+        recent_episodic: List = []
+        try:
+            recent_episodic = (
+                self.episodic.get_recent(
+                    limit=per_category_limit,
+                    session_id=session_id,
+                    agent_id=agent_id,
+                    include_private=read_include_private,
+                    # 记忆被注入 system prompt 即视为"被使用"，计入
+                    # access_count / accessed_at。不追踪的话
+                    # MemoryConsolidationTask 的 promotion_access_count
+                    # 阈值永远不满足，情景记忆无法晋升为语义记忆。
+                    track_access=True,
+                )
+                if self._tier_allowed("episodic")
+                else []
+            )
+        except Exception as e:
+            logger.warning(f"获取情景记忆失败: {e}")
+
+        # 获取最近的 semantic 记忆
+        # M0: semantic 层权限闸门。
+        recent_semantic: List = []
+        try:
+            recent_semantic = (
+                self.semantic.get_recent(
+                    limit=per_category_limit,
+                    session_id=session_id,
+                    agent_id=agent_id,
+                    include_private=read_include_private,
+                )
+                if self._tier_allowed("semantic")
+                else []
+            )
+        except Exception as e:
+            logger.warning(f"获取语义记忆失败: {e}")
+
+        # P1: 分层预算 —— 按活跃层归一化（空层额度回收）；无预算保持旧行为。
+        active_layers: Set[str] = set()
+        if profile_snapshot or project_snapshot:
+            active_layers.add("profile")
+        if working_context:
+            active_layers.add("working")
+        if latest_ready is not None and latest_ready.content:
+            active_layers.add("summary")
+        if recent_episodic:
+            active_layers.add("episodic")
+        if recent_semantic:
+            active_layers.add("semantic")
+
+        layer_plan = (
+            MemoryLayerBudget(int(memory_budget_tokens), active_layers=active_layers)
+            if memory_budget_tokens is not None and memory_budget_tokens > 0
+            else None
+        )
+
+        def _fit_layer(layer: str, text: str) -> str:
+            return layer_plan.fit(layer, text) if layer_plan is not None else text
+
+        # ---- 渲染：顺序与旧实现一致 ----
+        if profile_snapshot:
+            fitted_profile = _fit_layer("profile", profile_snapshot)
+            if fitted_profile.strip():
+                parts.append(fitted_profile)
+            else:
+                _budget_cut = True
+
+        if project_snapshot:
+            fitted_project = _fit_layer("profile", project_snapshot)
+            if fitted_project.strip():
+                parts.append(fitted_project)
+            else:
+                # 用户画像可能已吃满 profile 层额度；显式告知而非静默丢弃。
+                _budget_cut = True
+                parts.append("\n[项目画像已按记忆预算省略]")
+
         if working_context:
             working_lines = []
             for msg in working_context:
@@ -904,119 +976,66 @@ class MemoryManager:
                 parts.append("【当前对话】")
                 parts.extend(working_lines)
 
-        # 批次三 step 5：会话摘要，介于 working 与 episodic/semantic 之间。
-        # 只注入当前 session 的 READY 摘要，FAILED / PENDING 不注入
-        # （失败摘要只用于诊断，不假装为普通事实）。
-        # 未注入 summary_store 或 session_id 为空时整段跳过 ——
-        # 永不注入"全部 session 的最新摘要"以避免跨 session 串味。
-        # M0: 摘要由本会话对话派生，归入 working 层权限闸门。
-        if self.summary_store is not None and session_id and self._tier_allowed("working"):
-            try:
-                latest_ready = self.summary_store.get_latest_ready(session_id)
-            except Exception as exc:
-                logger.warning(f"读取会话摘要失败: {exc}")
-                latest_ready = None
-            if latest_ready is not None and latest_ready.content:
-                fitted_summary = _fit_layer("summary", latest_ready.content)
-                if fitted_summary:
-                    parts.append("\n【会话摘要】")
-                    parts.append(f"- {fitted_summary}")
-                    hits.append(
-                        {
-                            "id": f"summary-{getattr(latest_ready, 'id', len(hits))}",
-                            "memory_type": "summary",
-                            "preview": fitted_summary[:preview_chars],
-                        }
-                    )
-
-        # 获取最近的 episodic 记忆
-        # M0: episodic 层权限闸门。
-        recent_episodic: List = []
-        try:
-            recent_episodic = (
-                self.episodic.get_recent(
-                    limit=per_category_limit,
-                    session_id=session_id,
-                    agent_id=agent_id,
-                    include_private=read_include_private,
-                    # 记忆被注入 system prompt 即视为"被使用"，计入
-                    # access_count / accessed_at。不追踪的话
-                    # MemoryConsolidationTask 的 promotion_access_count
-                    # 阈值永远不满足，情景记忆无法晋升为语义记忆。
-                    track_access=True,
+        if latest_ready is not None and latest_ready.content:
+            fitted_summary = _fit_layer("summary", latest_ready.content)
+            if fitted_summary:
+                parts.append("\n【会话摘要】")
+                parts.append(f"- {fitted_summary}")
+                hits.append(
+                    {
+                        "id": f"summary-{getattr(latest_ready, 'id', len(hits))}",
+                        "memory_type": "summary",
+                        "preview": fitted_summary[:preview_chars],
+                    }
                 )
-                if self._tier_allowed("episodic")
-                else []
-            )
-            if recent_episodic:
-                episodic_lines = []
-                for mem in recent_episodic:
-                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
-                    fitted_line = _fit_layer("episodic", f"- {summary}...")
-                    if not fitted_line:
-                        _budget_cut = True
-                        break
-                    episodic_lines.append(fitted_line)
-                    _episodic_injected += 1
-                    hits.append(
-                        {
-                            "id": str(mem.get("id") or f"episodic-{len(hits)}"),
-                            "memory_type": str(
-                                mem.get("memory_type") or "episodic"
-                            ),
-                            # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
-                            "preview": (
-                                fitted_line[2:] if layer_plan is not None else summary
-                            ),
-                        }
-                    )
-                if episodic_lines:
-                    parts.append("\n【相关经历】")
-                    parts.extend(episodic_lines)
-        except Exception as e:
-            logger.warning(f"获取情景记忆失败: {e}")
 
-        # 获取最近的 semantic 记忆
-        # M0: semantic 层权限闸门。
-        recent_semantic: List = []
-        try:
-            recent_semantic = (
-                self.semantic.get_recent(
-                    limit=per_category_limit,
-                    session_id=session_id,
-                    agent_id=agent_id,
-                    include_private=read_include_private,
+        if recent_episodic:
+            episodic_lines = []
+            for mem in recent_episodic:
+                summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+                fitted_line = _fit_layer("episodic", f"- {summary}...")
+                if not fitted_line:
+                    _budget_cut = True
+                    break
+                episodic_lines.append(fitted_line)
+                _episodic_injected += 1
+                hits.append(
+                    {
+                        "id": str(mem.get("id") or f"episodic-{len(hits)}"),
+                        "memory_type": str(mem.get("memory_type") or "episodic"),
+                        # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
+                        "preview": (
+                            fitted_line[2:] if layer_plan is not None else summary
+                        ),
+                    }
                 )
-                if self._tier_allowed("semantic")
-                else []
-            )
-            if recent_semantic:
-                semantic_lines = []
-                for mem in recent_semantic:
-                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
-                    fitted_line = _fit_layer("semantic", f"- {summary}...")
-                    if not fitted_line:
-                        _budget_cut = True
-                        break
-                    semantic_lines.append(fitted_line)
-                    _semantic_injected += 1
-                    hits.append(
-                        {
-                            "id": str(mem.get("id") or f"semantic-{len(hits)}"),
-                            "memory_type": str(
-                                mem.get("memory_type") or "semantic"
-                            ),
-                            # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
-                            "preview": (
-                                fitted_line[2:] if layer_plan is not None else summary
-                            ),
-                        }
-                    )
-                if semantic_lines:
-                    parts.append("\n【相关知识】")
-                    parts.extend(semantic_lines)
-        except Exception as e:
-            logger.warning(f"获取语义记忆失败: {e}")
+            if episodic_lines:
+                parts.append("\n【相关经历】")
+                parts.extend(episodic_lines)
+
+        if recent_semantic:
+            semantic_lines = []
+            for mem in recent_semantic:
+                summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+                fitted_line = _fit_layer("semantic", f"- {summary}...")
+                if not fitted_line:
+                    _budget_cut = True
+                    break
+                semantic_lines.append(fitted_line)
+                _semantic_injected += 1
+                hits.append(
+                    {
+                        "id": str(mem.get("id") or f"semantic-{len(hits)}"),
+                        "memory_type": str(mem.get("memory_type") or "semantic"),
+                        # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
+                        "preview": (
+                            fitted_line[2:] if layer_plan is not None else summary
+                        ),
+                    }
+                )
+            if semantic_lines:
+                parts.append("\n【相关知识】")
+                parts.extend(semantic_lines)
 
         # G7: 响亮降级 —— 命中每类上限即说明有更多记忆被裁剪，告知模型，
         # 避免它基于残缺事实做判断。只在真正触顶时才有说明。

@@ -345,3 +345,24 @@ def test_duplicate_leader_maps_unique_memory_to_itself() -> None:
 def test_default_threshold_is_calibrated() -> None:
     """2026-12-10 校准：0.4 在真实分布下不可达，改为 0.55。"""
     assert LOW_QUALITY_THRESHOLD == 0.55
+
+
+def test_feedback_up_boosts_and_down_penalises() -> None:
+    base = _mem(id="a", content="用户偏好使用 Python 编写后端服务")
+    up = dict(base, user_feedback="up")
+    down = dict(base, user_feedback="down")
+    scorer = _scorer()
+    assert scorer.calculate_quality_score(up) > scorer.calculate_quality_score(base)
+    assert scorer.calculate_quality_score(down) < scorer.calculate_quality_score(base)
+
+
+def test_feedback_up_never_auto_deleted() -> None:
+    row = _mem(
+        id="a",
+        content="很短的旧记忆",
+        importance=1,
+        created_at=NOW_MS - 400 * DAY_MS,
+        accessed_at=NOW_MS - 400 * DAY_MS,
+        user_feedback="up",
+    )
+    assert _scorer().should_delete(row) is False
