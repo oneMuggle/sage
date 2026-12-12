@@ -187,6 +187,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             44,
             # v45 目标运行时身份（usage_limited/心跳/回执）
             45,
+            # v46 深调研任务持久化（wiki_research_jobs）
+            46,
         }
         # schema_version 表已建（账本就绪）
     finally:
