@@ -1,3 +1,5 @@
+// 纯展示小件模块：组件与筛选常量/纯函数故意同文件导出。
+/* eslint-disable react-refresh/only-export-components */
 /** MemoryBrowser 的纯展示小件（2026-12-10 抽出，保持组件 <800 行）。 */
 import type { Memory } from '../../shared/api';
 
@@ -34,3 +36,30 @@ export function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
   return `${s.slice(0, max - 1)}…`;
 }
+
+// P2: 筛选轴类型与文案抽至此处，MemoryBrowser 保持 <800 行。
+export type MemoryFilter =
+  | 'all'
+  | 'episodic'
+  | 'semantic'
+  | 'working'
+  | 'session_summary'
+  | 'archived';
+// P1 (spec §4.3 scope 轴): 作用域筛选为纯前端过滤。
+export type ScopeFilter = 'all' | 'user' | 'project' | 'global';
+
+export const FILTER_LABELS: Record<MemoryFilter, string> = {
+  all: '全部',
+  episodic: '情景记忆',
+  semantic: '语义记忆',
+  working: '工作记忆',
+  session_summary: '会话摘要',
+  archived: '已归档',
+};
+
+export const SCOPE_FILTER_LABELS: Record<ScopeFilter, string> = {
+  all: '全部作用域',
+  user: '用户',
+  project: '项目',
+  global: '全局',
+};

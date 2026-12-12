@@ -6,6 +6,7 @@ semantic：``invalid_at IS NOT NULL``。两表按归档时间倒序合并分页�
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, HTTPException
@@ -18,7 +19,11 @@ from backend.memory import get_memory_manager
 
 router = APIRouter()
 
+logger = logging.getLogger(__name__)
+
 _ARCHIVED_MAX_PAGE_SIZE = 100
+# page 无上限时 (page-1)*page_size 可能溢出 SQLite INTEGER，直接夹紧。
+_ARCHIVED_MAX_PAGE = 100_000
 
 
 def with_db_lock(func):
@@ -30,7 +35,7 @@ def with_db_lock(func):
 def list_archived_memories(page: int = 1, page_size: int = 20):
     """归档（软失效）记忆列表，按归档时间倒序。"""
     try:
-        safe_page = max(1, int(page))
+        safe_page = max(1, min(_ARCHIVED_MAX_PAGE, int(page)))
         safe_size = max(1, min(_ARCHIVED_MAX_PAGE_SIZE, int(page_size)))
         offset = (safe_page - 1) * safe_size
         conn = get_memory_manager().episodic.db.get_connection()
@@ -74,5 +79,6 @@ def list_archived_memories(page: int = 1, page_size: int = 20):
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("failed to list archived memories")
+        raise HTTPException(status_code=500, detail="归档列表读取失败")

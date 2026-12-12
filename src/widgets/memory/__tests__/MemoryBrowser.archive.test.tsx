@@ -111,7 +111,16 @@ describe('MemoryBrowser 已归档视图（P2）', () => {
     });
     renderBrowser();
     fireEvent.click(screen.getByText('已归档'));
-    await waitFor(() => expect(getArchivedMemoriesMock).toHaveBeenCalledWith(1, 100));
+    await waitFor(() =>
+      expect(getArchivedMemoriesMock).toHaveBeenCalledWith(
+        1,
+        100,
+        expect.objectContaining({ signal: expect.anything() }),
+      ),
+    );
     expect(await screen.findByTestId('memory-title-a1')).toBeInTheDocument();
+    // 只读语义：归档行无删除入口，归档视图无选择模式入口（semantic 硬删防线）。
+    expect(screen.queryByTestId('memory-delete-a1')).toBeNull();
+    expect(screen.queryByTestId('memory-select-mode-toggle')).toBeNull();
   }, 20000);
 });

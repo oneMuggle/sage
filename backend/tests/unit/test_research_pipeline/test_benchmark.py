@@ -281,3 +281,21 @@ def test_probe_memory_governance():
         ]
     )
     assert report.failed == 0
+
+
+def test_memory_governance_unknown_expected_key_fails():
+    """P2: 拼错的期望键不得在 memory_governance 类别静默通过。"""
+    report = run_benchmark(
+        [
+            {
+                "kind": "memory_governance",
+                "name": "typo_key",
+                "op": "budget",
+                "total": 100,
+                "active_layers": ["episodic"],
+                "expected": {"bugets": {"episodic": 100}},  # 正确键是 budgets
+            }
+        ]
+    )
+    assert report.failed == 1
+
