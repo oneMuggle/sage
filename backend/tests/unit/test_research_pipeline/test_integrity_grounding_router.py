@@ -106,3 +106,25 @@ def test_grounding_can_be_disabled(client, tmp_path):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["grounding"] is None
+
+
+def test_llm_provider_unavailable_returns_503():
+    """LLM 不可用时 fail-fast，避免 7 模式全 SUSPECTED 的空洞「通过」。"""
+
+    def _provider():
+        raise RuntimeError("未配置模型")
+
+    app = FastAPI()
+    app.include_router(
+        create_research_pipeline_router(
+            store=StateStore(),
+            artifact_store=MemoryArtifactStore(),
+            llm_provider=_provider,
+        )
+    )
+    client = TestClient(app)
+    _init(client)
+
+    resp = _check(client, {})
+    assert resp.status_code == 503
+    assert "LLM" in resp.json()["detail"]
