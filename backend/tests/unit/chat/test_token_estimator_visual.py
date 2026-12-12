@@ -8,6 +8,7 @@ import struct
 from backend.chat.token_estimator import (
     MEDIA_PART_TOKENS,
     estimate_image_tokens_from_data_url,
+    estimate_media_part_tokens,
     estimate_messages_tokens,
     image_dimensions_from_data_url,
 )
@@ -127,3 +128,50 @@ def test_anthropic_base64_source_supported():
         ],
     }
     assert estimate_messages_tokens([message]) >= 1334
+
+
+# ── 媒体 part 计价助手（P2-F：breakdown 与管线门控复用同一口径） ──────────────
+
+
+def test_estimate_media_part_tokens_dimension_aware_cap():
+    part = {"type": "image_url", "image_url": {"url": _png(2000, 2000)}}
+
+    assert estimate_media_part_tokens(part) == 4784
+
+
+def test_estimate_media_part_tokens_small_image_floor_free():
+    part = {"type": "image_url", "image_url": {"url": _gif(320, 200)}}
+
+    assert estimate_media_part_tokens(part) == 86  # (320*200+749)//750
+
+
+def test_estimate_media_part_tokens_unparseable_falls_back():
+    part = {"type": "image_url", "image_url": {"url": "https://x/y.png"}}
+
+    assert estimate_media_part_tokens(part) == MEDIA_PART_TOKENS
+
+
+def test_estimate_media_part_tokens_anthropic_base64_shape():
+    data = base64.b64encode(
+        b"\x89PNG\r\n\x1a\n"
+        + struct.pack(">I", 13)
+        + b"IHDR"
+        + struct.pack(">II", 2000, 2000)
+    ).decode()
+    part = {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/png", "data": data},
+    }
+
+    assert estimate_media_part_tokens(part) == 4784
+
+
+def test_estimate_media_part_tokens_input_image_shape():
+    part = {"type": "input_image", "url": _png(1000, 1000)}
+
+    assert estimate_media_part_tokens(part) == 1334
+
+
+def test_estimate_media_part_tokens_non_media_and_video():
+    assert estimate_media_part_tokens({"type": "text", "text": "hi"}) == 0
+    assert estimate_media_part_tokens({"type": "video"}) == MEDIA_PART_TOKENS
