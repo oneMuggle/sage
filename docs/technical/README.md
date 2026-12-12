@@ -153,6 +153,7 @@
 | 209 | [文献证据的确定性检索接地](./209-literature-grounding-pack.md) | 纯函数 grounding（CJK 二元组 + ASCII 词元打分 / claims 保障入选 + 摘要相关性补足 / 字符预算与确定性排序）+ 分节写作替换 400 字全量摘要注入 + 审稿模板注入护照证据摘录（互盲共享语料）+ `passport_corpus` fail-open 读取 + 评测第 8 类 `grounding_selection`（6 例，8 类 36 例 accuracy=1.00） |
 | 210 | [全文通道：护照全文索引与混合检索接地](./210-literature-fulltext-grounding.md) | PDF→文本（PyMuPDF）+ SQLite FTS5（CJK 二元组）+ 可选向量（OpenAI 兼容端点）RRF 混合检索；用户级 manifest 缓存（路径+mtime+size+模型）；`fulltext` 证据单元并入写作/审稿 grounding（claims → 全文 → 摘要，白名单 + 预算）；`aretrieve` 线程池 + 8s 超时全链路 fail-open |
 | 211 | [工具循环写作：可选 agentic 分节写作](./211-agentic-writing.md) | `SAGE_AGENTIC_WRITING` 开关（默认关）+ `SageAgent(bare=True)` 窄只读工具循环（read_file/list_dir/web_search/web_fetch，工作区边界 + 网络门禁）+ 迭代 6/超时 90s/工具预算护栏 + done/failed 事件收口 + 引用核验复用 + 失败自动回退单发 |
+| 212 | [审稿人 agent 化：可选工具循环审稿](./212-agentic-review.md) | 共享窄只读循环抽成 `services/readonly_loop`（写作侧同步重构复用）+ `SAGE_AGENTIC_REVIEW` 开关（默认关）+ `run_reviewer(raw_call)` 优先工具循环、None 回落单发互盲 + 路由经护照目录反推工作区 + 每审稿人迭代 6/超时 90s |
 ---
 
 ## 核心章节（基础架构）
