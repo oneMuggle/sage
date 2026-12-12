@@ -617,12 +617,10 @@ class ContextPipeline:
             report.final_tokens = current_tokens
             return messages, report
 
-        # Layer 1.4: image_demotion（P2-E）
-        # 放在 microcompact 之前：microcompact 的层返回值是纯文本口径
-        # （图片 data URL 只按字符串计），媒体密集消息会被误判低压力。
-        # P2-F: 所有层的门控统一以维度化 estimate_messages_tokens 为准
-        # （current_tokens 为权威值），各层自身返回值不参与压力判断。
-        # 必须在 first_aid 之前；保结构，preserve_structure=True 下同样执行。
+        # Layer 1.4: image_demotion（P2-E；P2-F 起各层门控统一用维度化
+        # estimate_messages_tokens 的 current_tokens，层返回值不参与压力判断）。
+        # 放在 microcompact 之前：其层返回值是纯文本口径，媒体密集消息会被
+        # 误判低压力；必须在 first_aid 之前；保结构（preserve_structure 同样执行）。
         if self._should_run_image_demotion(cache_warm, current_tokens):
             self._layer_image_demotion(messages)
             after = estimate_messages_tokens(messages)
