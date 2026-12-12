@@ -24,6 +24,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from backend.chat.token_estimator import estimate_tokens
 
 EVENT_MESSAGE_APPENDED = "message.appended"
+#: v8 补丁：归档/删除事件 —— fold 时把对应节点从 surface 剔除（重新生成 /
+#: 回答版本切换会物理删除旧行并写该事件；死节点若留在 surface 上会让后续
+#: 压缩前缀"不连续"，`build_replace_op` 返回 None → 投影回退追加序）。
+EVENT_MESSAGE_DELETED = "message.deleted"
 
 
 def _event_type(event: Any) -> str:
@@ -75,15 +79,30 @@ class SurfaceFold:
 def fold_surface(events: Sequence[Any]) -> SurfaceFold:
     """把事件日志折叠成当前 surface。
 
-    只处理 ``message.appended``；``surface_op`` 缺省/``append`` 追加节点，
-    ``replace`` 按位置把 [start,end] 区间拼成单节点（校验 shadowed 覆盖）。
+    - ``message.appended``：``surface_op`` 缺省/``append`` 追加节点，
+      ``replace`` 按位置把 [start,end] 区间拼成单节点（校验 shadowed 覆盖）；
+    - ``message.deleted``：按 payload.id 把对应节点从 surface 剔除（已被
+      replace 遮蔽的节点 → no-op）。
+    - ``compaction.performed.deleted_ids`` **不**参与剔除：它们由紧随其后
+      的 replace 遮蔽，提前删除会让 replace 端点缺失。
+
     端点缺失或覆盖不一致抛 ``ValueError``。
     """
     nodes: List[int] = []
     shadowed: List[int] = []
     replacements: List[Dict[str, Any]] = []
+    id_to_seq: Dict[str, int] = {}
     for event in events:
-        if _event_type(event) != EVENT_MESSAGE_APPENDED:
+        event_type = _event_type(event)
+        if event_type == EVENT_MESSAGE_DELETED:
+            mid = _event_payload(event).get("id")
+            if mid is None:
+                continue
+            removed = id_to_seq.pop(str(mid), None)
+            if removed is not None and removed in nodes:
+                nodes.remove(removed)
+            continue
+        if event_type != EVENT_MESSAGE_APPENDED:
             continue
         seq = _event_seq(event)
         op = _event_surface_op(event)
@@ -110,6 +129,9 @@ def fold_surface(events: Sequence[Any]) -> SurfaceFold:
             replacements.append(dict(op))
         else:
             nodes.append(seq)
+        mid = _event_payload(event).get("id")
+        if mid is not None:
+            id_to_seq[str(mid)] = seq
     return SurfaceFold(
         nodes=tuple(nodes),
         shadowed=tuple(shadowed),
@@ -228,6 +250,7 @@ def build_replace_op(
 
 __all__ = [
     "EVENT_MESSAGE_APPENDED",
+    "EVENT_MESSAGE_DELETED",
     "SurfaceFold",
     "active_message_ids",
     "build_replace_op",

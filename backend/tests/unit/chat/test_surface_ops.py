@@ -279,3 +279,79 @@ def test_ordered_appended_events_accepts_json_string_replace_op():
 
     assert used_fold is True
     assert _ids(ordered) == ["s"]
+
+
+# ==================== message.deleted 消费（v8 rewind parity） ====================
+
+
+def _deleted(seq, mid):
+    return {
+        "seq": seq,
+        "type": "message.deleted",
+        "payload": {"id": mid, "reason": "answer_version_archive"},
+        "surface_op": None,
+    }
+
+
+def test_fold_removes_deleted_nodes():
+    events = [
+        _append(1, "a"),
+        _append(2, "b"),
+        _append(3, "c"),
+        _deleted(4, "b"),
+    ]
+
+    fold = fold_surface(events)
+
+    assert fold.nodes == (1, 3)
+    assert active_message_ids(events) == ["a", "c"]
+
+
+def test_fold_delete_of_shadowed_node_is_noop():
+    events = [
+        _append(1, "a"),
+        _append(2, "b"),
+        _append(3, "c"),
+        _replace(
+            4, "s", {"op": "replace", "start_seq": 2, "end_seq": 2, "shadowed_seqs": [2]}
+        ),
+        _deleted(5, "b"),
+    ]
+
+    assert fold_surface(events).nodes == (1, 4, 3)
+
+
+def test_fold_replacement_node_can_be_deleted():
+    events = [
+        _append(1, "a"),
+        _append(2, "b"),
+        _replace(
+            3, "s", {"op": "replace", "start_seq": 1, "end_seq": 2, "shadowed_seqs": [1, 2]}
+        ),
+        _deleted(4, "s"),
+    ]
+
+    assert fold_surface(events).nodes == ()
+
+
+def test_build_replace_op_ignores_deleted_nodes():
+    """归档删除的死节点不阻断前缀连续性：跨死节点的 [u1, r0] 可折叠。"""
+    events = [
+        _append(1, "u1"),
+        _append(2, "a0"),
+        _append(3, "a1"),
+        _append(4, "r0"),
+        _deleted(5, "a0"),
+        _deleted(6, "a1"),
+    ]
+
+    op = build_replace_op(events, ["u1", "r0"])
+
+    assert op is not None
+    assert op["shadowed_seqs"] == [1, 4]
+
+
+def test_no_delete_events_behavior_unchanged():
+    events = [_append(1, "a"), _append(2, "b")]
+
+    assert fold_surface(events).nodes == (1, 2)
