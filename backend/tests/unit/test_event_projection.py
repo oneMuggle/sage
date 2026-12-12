@@ -140,7 +140,8 @@ def test_compaction_event_written_and_ignored_by_projection(setup_test_db):
         session_id=sid,
         role="assistant",
         content="[上下文已压缩] 此前对话摘要：……",
-        created_at=now + 100,
+        # v8: 生产语义 —— 续接 created_at = first_kept - 1ms（DB 排在保留尾之前）
+        created_at=tail.created_at - 1,
     )
     repo.replace_prefix_with_continuation(
         sid, kept_prefix_ids, continuation
@@ -166,12 +167,13 @@ def test_compaction_event_written_and_ignored_by_projection(setup_test_db):
     assert len(appended_user_events) == 5
 
     # 3) 投影折叠压缩（deleted_ids 不进当前视图）+ 续接消息事件在册
-    #    —— parity 在压缩后的会话上依旧成立
+    #    —— v8 起按 surface 顺序投影：续接位于保留尾之前（与 DB 契约一致），
+    #    parity 在压缩后的会话上依旧成立
     _assert_parity(setup_test_db, sid)
     history = events_to_history(events)
     assert history == [
-        {"role": "assistant", "content": "保留的尾部"},
         {"role": "assistant", "content": "[上下文已压缩] 此前对话摘要：……"},
+        {"role": "assistant", "content": "保留的尾部"},
     ]
 
 

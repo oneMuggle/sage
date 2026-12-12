@@ -822,6 +822,56 @@ hex 检索），是压缩后细节存活的持久层。
 `integration/test_instruction_window_wiring`（真实 `/chat/stream` 头部
 冻结、尾部公告、压缩重冻、机械压缩不重冻、作用域切换）、扩展
 `integration/test_chat_auto_compaction`（落盘与 memory_mode=off 跳过）。
+### 8.15 v8：事件投影消费 surface_op（2026-12-12）
+
+P2-C（§8.13）已为压缩续接事件写入 `surface_op` 并记录"事件投影仍按追加
+顺序（续接在保留尾之后），与 messages 表 `created_at = first_kept - 1ms`
+的排序契约分歧，投影切换留待 v8"。本批完成切换。
+
+**1. surface 排序辅助（`surface_ops.ordered_appended_events`）**
+
+- 快路径：事件流无任何 `op="replace"` 的 `surface_op` → 原样返回
+  `message.appended`（追加序），`used_fold=False`；老会话 / 无压缩会话
+  行为完全不变。
+- 慢路径：`fold_surface` 折叠后按 surface 顺序取回事件对象；要求
+  appended 事件 seq 为正且唯一，否则 `ValueError`（调用方回退）。
+
+**2. 投影分层（`event_projection.events_to_history`）**
+
+- 排除集合（`compaction.performed.deleted_ids` + `message.deleted.id`）
+  保持不变；
+- 排序：`surface_fold=True`（默认）时先跑**完整性守卫**——会话内任一条
+  非空删除的压缩，其 `continuation_id` 对应事件必须存在且携带合法
+  `replace` op，`shadowed_seqs` 映射回的 id 集合必须等于 `deleted_ids`。
+  任一不满足（旧会话无 op、`build_replace_op` 当时返回 None、事件缺失、
+  `drop_excluded` 删除端点、100k 事件上限截断）→ **整个会话回退追加序**
+  （all-or-nothing，与改造前逐字节一致），只记 warning。
+- 渲染：在所选顺序上过滤排除/已压缩行，找最后一条活跃
+  `topic_separator` 切片，再沿用角色白名单 / tool_calls / 空内容 /
+  连续 user 去重规则。
+
+**3. 接线与开关**
+
+`build_request_messages_from_events(..., surface_fold=...)` 透传；
+legacy `/chat/stream` 读 `SAGE_EVENT_PROJECTION_SURFACE_FOLD`（默认 `"1"`，
+`"0"/"false"/"off"/"no"` 回退旧追加序）。
+
+**4. 语义决定**
+
+- 与 DB 契约一致：续接摘要位于被遮蔽前缀位置（压缩后请求的历史字节
+  一次性变化，之后跨轮稳定；`prefix_stability` 只观测头部 system+tools，
+  不覆盖此变化）。
+- token 预算截断（`truncate_history` 从最旧丢起）切换后可能先丢摘要 ——
+  与 DB 路径既有行为一致；本批不钉住摘要（那会重新引入分歧）。
+- 老会话（P2-C 之前）的压缩没有 op，守卫使其保持追加序，不做懒生成/回填。
+
+**测试**：`test_event_projection_surface`（单次/两次压缩 surface 投影、
+旧会话/混合日志/缺续接/shadowed 不一致/删端点/重复 seq 回退矩阵、开关
+关闭快照）；改写 `test_event_projection` 压缩用例为生产时间戳
+（续接 = `first_kept - 1ms`，期望续接在前）；扩展
+`integration/test_chat_auto_compaction`（真实压缩后事件/表投影逐条一致、
+两次压缩请求装配 parity、第二次 op `start_seq > end_seq`）；perf
+投影预算 8 例通过。
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
