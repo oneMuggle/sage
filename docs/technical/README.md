@@ -154,6 +154,7 @@
 | 210 | [全文通道：护照全文索引与混合检索接地](./210-literature-fulltext-grounding.md) | PDF→文本（PyMuPDF）+ SQLite FTS5（CJK 二元组）+ 可选向量（OpenAI 兼容端点）RRF 混合检索；用户级 manifest 缓存（路径+mtime+size+模型）；`fulltext` 证据单元并入写作/审稿 grounding（claims → 全文 → 摘要，白名单 + 预算）；`aretrieve` 线程池 + 8s 超时全链路 fail-open |
 | 211 | [工具循环写作：可选 agentic 分节写作](./211-agentic-writing.md) | `SAGE_AGENTIC_WRITING` 开关（默认关）+ `SageAgent(bare=True)` 窄只读工具循环（read_file/list_dir/web_search/web_fetch，工作区边界 + 网络门禁）+ 迭代 6/超时 90s/工具预算护栏 + done/failed 事件收口 + 引用核验复用 + 失败自动回退单发 |
 | 212 | [审稿人 agent 化：可选工具循环审稿](./212-agentic-review.md) | 共享窄只读循环抽成 `services/readonly_loop`（写作侧同步重构复用）+ `SAGE_AGENTIC_REVIEW` 开关（默认关）+ `run_reviewer(raw_call)` 优先工具循环、None 回落单发互盲 + 路由经护照目录反推工作区 + 每审稿人迭代 6/超时 90s |
+| 213 | [agentic 端到端评测：写作 / 审稿工具循环](./213-agentic-eval.md) | 双模式评测入口（fake 确定性假 Agent 供 CI / real LLM 手动门控，同一事件循环） + 写作走 `write_section_with_tools` 真实收口与引用核验 + 审稿走 `run_panel→review_with_tools` 真实收口与证据绑定 + 每份报告 `bound_count ≥ 1` 防「空报告凑数误判通过」+ CLI `--fake/--json`（exit 0/1/2） |
 ---
 
 ## 核心章节（基础架构）
