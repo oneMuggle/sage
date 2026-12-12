@@ -28,7 +28,8 @@ conda activate sage-backend
 
 ```bash
 # 端口由 backend/main.py 中 PYTHON_BACKEND_PORT 控制，默认 8765
-conda activate sage-backend && cd /home/fz/project/sage && python backend/main.py
+# 必须用模块形式（-m）：直接 `python backend/main.py` 无法解析 `from backend...` 绝对导入
+conda activate sage-backend && cd /home/fz/project/sage && python -m backend.main
 
 # 或前台带 reload（开发用）
 conda activate sage-backend && cd /home/fz/project/sage && \
@@ -156,7 +157,7 @@ conda activate sage-backend-py38
 
 ### 禁止的反模式（导致本次 401 事件）
 
-- ❌ 手动 `python backend/main.py` 而 Electron 处于正常模式 → 后端用 `secrets.token_urlsafe(32)` 自生成 token，与 Electron 注入的不匹配 → 三页全 401
+- ❌ 手动 `python -m backend.main` 而 Electron 处于正常模式 → 后端用 `secrets.token_urlsafe(32)` 自生成 token，与 Electron 注入的不匹配 → 三页全 401
 - ❌ 启动后端时忘了 export `SAGE_LOCAL_AUTH_TOKEN`（SKIP_BACKEND 模式）→ 同上
 - ❌ 用 `SAGE_SKIP_BACKEND=1` 启动 Electron 但不传 token → 启动期会 `logger.warn` 提醒，但请求时仍 401
 
