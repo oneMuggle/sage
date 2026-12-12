@@ -1009,8 +1009,12 @@ class MemoryManager:
         if recent_episodic:
             episodic_lines = []
             for mem in recent_episodic:
+<<<<<<< HEAD
                 raw_summary = mem.get("summary", mem.get("content", ""))
                 summary = prune_for_context(raw_summary, preview_chars)
+=======
+                summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+>>>>>>> origin/main
                 fitted_line = _fit_layer("episodic", f"- {summary}...")
                 if not fitted_line:
                     _budget_cut = True
@@ -1034,8 +1038,12 @@ class MemoryManager:
         if recent_semantic:
             semantic_lines = []
             for mem in recent_semantic:
+<<<<<<< HEAD
                 raw_summary = mem.get("summary", mem.get("content", ""))
                 summary = prune_for_context(raw_summary, preview_chars)
+=======
+                summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
+>>>>>>> origin/main
                 fitted_line = _fit_layer("semantic", f"- {summary}...")
                 if not fitted_line:
                     _budget_cut = True

@@ -26,7 +26,11 @@
 | `backend/tests/research_writing/test_agent_writer.py` | 新增 | 事件收口/failed/无 done/超时/注册表内容/提示词注入 |
 | `backend/research_writing/router.py` | 修改 | `generate_section`：开关开启时先走 agentic，None → 回退 `SectionWriter` |
 | `backend/tests/research_writing/test_section_router.py` | 修改 | agentic 命中与回退两条路由用例（monkeypatch 模块函数） |
+<<<<<<< HEAD
 | `docs/technical/211-agentic-writing.md` | 完成后新增 | 技术章节（win7 独立编号；main 为 §208） |
+=======
+| `docs/technical/208-agentic-writing.md` | 完成后新增 | 技术章节（main 编号合并时确认；win7 顺延） |
+>>>>>>> origin/main
 | `docs/plans/2026-12-11-agentic-writing.md` | 本文件 | 实施中勾选 |
 
 ## 技术方案
@@ -68,7 +72,11 @@
 
 - [x] 任务 1：`agent_writer.py`（先写 `test_agent_writer.py` 失败 → 实现 → 绿 → 提交）
 - [x] 任务 2：路由接线 + 两条路由用例（命中 / 回退）→ 提交
+<<<<<<< HEAD
 - [x] 任务 3：文档（§208 main / §211 win7）+ 计划勾选 → 提交
+=======
+- [x] 任务 3：文档（§208）+ 计划勾选 → 提交
+>>>>>>> origin/main
 - [x] 任务 4：ruff / 架构 / 定向回归 / 代码审查 / PR / win7 同步
 
 ## 风险

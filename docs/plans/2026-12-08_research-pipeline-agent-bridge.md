@@ -65,7 +65,11 @@
 | 文件 | 动作 |
 |---|---|
 | `docs/plans/2026-12-08_research-pipeline-agent-bridge.md` | 本文件（实施中勾选） |
+<<<<<<< HEAD
 | `docs/technical/208-research-pipeline-agent-bridge.md` | 完成后新增技术章节 |
+=======
+| `docs/technical/204-research-pipeline-agent-bridge.md` | 完成后新增技术章节 |
+>>>>>>> origin/main
 | `docs/technical/README.md` | 完成后追加索引行 |
 
 ## 技术方案
@@ -977,20 +981,32 @@ git commit -m "feat(research-workspace): 文献阶段支持一键在对话中执
 
 ### 任务 5：技术文档与计划收尾
 
+<<<<<<< HEAD
 - [x] **步骤 1：新增 `docs/technical/208-research-pipeline-agent-bridge.md`**
+=======
+- [x] **步骤 1：新增 `docs/technical/204-research-pipeline-agent-bridge.md`**
+>>>>>>> origin/main
 
 章节内容：背景（诊断结论摘要）、`research_pipeline` 工具动作表与数据面、
 注册链六处、Frontend「在对话中执行」流程、风险与边界（primary-only、WRITE 审批、
 confirm/skip 语义）、未做事项（批次 3–5）。
 
+<<<<<<< HEAD
 - [x] **步骤 2：`docs/technical/README.md` 追加索引行（208）**
+=======
+- [x] **步骤 2：`docs/technical/README.md` 追加索引行（204）**
+>>>>>>> origin/main
 
 - [x] **步骤 3：勾选本计划所有已完成步骤**
 
 - [x] **步骤 4：提交**
 
 ```bash
+<<<<<<< HEAD
 git add docs/technical/208-research-pipeline-agent-bridge.md docs/technical/README.md \
+=======
+git add docs/technical/204-research-pipeline-agent-bridge.md docs/technical/README.md \
+>>>>>>> origin/main
   docs/plans/2026-12-08_research-pipeline-agent-bridge.md
 git commit -m "docs(technical): 科研流水线智能体桥接（工具面 + 对话化）"
 ```

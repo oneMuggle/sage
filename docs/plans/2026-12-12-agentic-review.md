@@ -25,7 +25,11 @@
 | `backend/peer_review/router.py` | 修改 | 开关开启且有护照时：`passport_root` → `workspace_from_sage_path` → 每角色 `raw_call=agent_reviewer.review_with_tools(...)`；失败即回落单发 |
 | `backend/tests/unit/services/test_readonly_loop.py` | 新增 | 注册表/事件收口/失败/超时/占位串/工作区反推 |
 | `backend/tests/unit/test_research_pipeline/test_peer_review_agentic.py` | 新增 | raw_call 注入与回落、路由接线（monkeypatch 开关） |
+<<<<<<< HEAD
 | `docs/technical/212-agentic-review.md` | 完成后新增 | 技术章节（win7 独立编号；main 为 §209） |
+=======
+| `docs/technical/209-agentic-review.md` | 完成后新增 | 技术章节（main 编号合并时确认；win7 顺延） |
+>>>>>>> origin/main
 | `docs/plans/2026-12-12-agentic-review.md` | 本文件 | 实施中勾选 |
 
 ## 技术方案
@@ -68,7 +72,11 @@ done 且非占位 → 返回 strip 后正文。写作侧改为调用它（行为
 - [x] 任务 1：`readonly_loop.py` + 测试；`agent_writer` 重构为调用共享服务（现有 109 项写作测试照绿）
 - [x] 任务 2：`agent_reviewer.py` + `run_reviewer/run_panel` raw_call 注入 + 测试
 - [x] 任务 3：路由接线（开关 + 工作区反推）+ 路由测试
+<<<<<<< HEAD
 - [x] 任务 4：文档 §209 main / §212 win7 + 计划勾选 + ruff/架构/回归 + 代码审查 + PR + win7 同步
+=======
+- [x] 任务 4：文档 §209 + 计划勾选 + ruff/架构/回归 + 代码审查 + PR + win7 同步
+>>>>>>> origin/main
 
 ## 风险
 

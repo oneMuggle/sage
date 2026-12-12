@@ -138,7 +138,11 @@ def estimate_cost_usd(
     completion_tokens: int,
     cached_tokens: int = 0,
     cache_creation_tokens: int = 0,
+<<<<<<< HEAD
 ) -> Optional[float]:
+=======
+) -> float | None:
+>>>>>>> origin/main
     """估算单次请求的美元成本; 未知模型 → None。
 
     L4: ``cached_tokens`` 是 prompt 中命中缓存的部分（各家 usage 口径中

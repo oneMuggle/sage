@@ -651,6 +651,117 @@ async def _periodic_background_job_recovery() -> None:
             logger.debug("periodic background job recovery failed", exc_info=True)
 
 
+def _start_leader_scheduler_services(app: Any, scheduler_service: Any) -> None:
+    """Phase 3: 只有 leader 才启动的调度执行组件（幂等，接管时补启）。
+
+    leader 启动路径与 follower 接管路径共用；``scheduler_services_started``
+    防止同进程重复启动 evolution 维护。WakeScheduler / ReviewQueue 的
+    ``start()`` 自身幂等。
+    """
+    if getattr(app.state, "scheduler_services_started", False):
+        return
+    app.state.scheduler_services_started = True
+    scheduler_service.start()
+    mark_module("scheduler", STATE_READY)
+    # 进化任务补跑：桌面应用经常在凌晨不在线，启动后检查逾期任务。
+    # 重任务（反思/固化）只在深度空闲时执行，避免抢用户资源。
+    try:
+        from backend.scheduler.evolution_maintenance import (  # noqa: PLC0415 — 延迟导入
+            start_maintenance,
+        )
+
+        start_maintenance(scheduler_service, get_database())
+    except Exception:
+        logger.exception("evolution maintenance startup failed (ignored)")
+    wake = getattr(app.state, "wake_scheduler", None)
+    if wake is not None:
+        try:
+            wake.start()
+        except Exception:  # noqa: BLE001 — 接管补启失败不阻断 API
+            logger.exception("wake scheduler start failed (ignored)")
+    try:
+        from backend.skills.review_queue import get_review_queue
+
+        get_review_queue().start()
+    except Exception:  # noqa: BLE001
+        logger.exception("review queue start failed (ignored)")
+
+
+def _step_down_from_leadership(app: Any) -> None:
+    """Phase 3: 心跳续约失败（租约被抢占/过期）→ 暂停 APScheduler，降级 API-only。
+
+    已在执行的任务由 SQL 认领 + occurrence 账本保证不重复执行；
+    降级只影响"新调度"。暂停（而非 shutdown）保留 evolution/system 等
+    非持久化作业登记，租约过期后可被 watcher 直接恢复接管。
+    """
+    app.state.is_scheduler_leader = False
+    logger.error(
+        "[leader-lease] 调度租约丢失：暂停 APScheduler（任务级 SQL 认领兜底）"
+    )
+    scheduler = getattr(app.state, "scheduler", None)
+    if scheduler is not None:
+        try:
+            scheduler.pause()
+        except Exception:  # noqa: BLE001 — 降级路径不得抛
+            logger.warning("scheduler pause on lease loss failed", exc_info=True)
+    # 允许重新接管时再次启动 leader-only 服务（evolution/wake/review）。
+    app.state.scheduler_services_started = False
+    mark_module("scheduler", STATE_DEGRADED, {"detail": "leader-lease-lost"})
+    # 重新进入 follower 观察循环：租约过期后再次尝试接管。
+    watcher = getattr(app.state, "leader_watch_task", None)
+    if watcher is None or watcher.done():
+        try:
+            loop = asyncio.get_running_loop()
+            app.state.leader_watch_task = loop.create_task(
+                _watch_leader_lease(app, getattr(app.state, "scheduler", None)),
+                name="leader-lease-watch",
+            )
+            logger.warning("[leader-lease] 已重新启动接管 watcher")
+        except RuntimeError:
+            # 事件循环已关闭（进程退出路径）—— 无需重新接管。
+            logger.debug("cannot restart leader watcher: loop closed")
+
+
+async def _watch_leader_lease(app: Any, scheduler_service: Any) -> None:
+    """Phase 3: follower 轮询接管调度执行权（leader 退出/崩溃后 TTL 过期）。"""
+    from backend.services.leader_lease import LEADER_RETRY_SECONDS
+
+    lease = app.state.leader_lease
+    while True:
+        await asyncio.sleep(LEADER_RETRY_SECONDS)
+        try:
+            acquired = lease.try_acquire()
+        except Exception:  # noqa: BLE001 — 轮询失败继续下一轮
+            logger.debug("leader lease acquire failed", exc_info=True)
+            continue
+        if not acquired:
+            continue
+        logger.warning("[leader-lease] 接管调度执行权（原 leader 退出或租约过期）")
+        app.state.is_scheduler_leader = True
+        _start_leader_scheduler_services(app, scheduler_service)
+        await lease.start_heartbeat(
+            on_lost=lambda: _step_down_from_leadership(app)
+        )
+        return
+
+
+async def _periodic_background_job_recovery() -> None:
+    """周期对账后台作业（review M1）。
+
+    启动期的一次性对账会跳过 120s 内刚更新的行，以保护其它存活实例；
+    若本进程崩溃后在 120s 内快速重启，孤儿行会被跳过且永不回收。周期重扫
+    保证这类幽灵 running 作业最终收敛为 ``lost``。
+    """
+    from backend.services.task_recovery import recover_lost_background_jobs
+
+    while True:
+        await asyncio.sleep(60)
+        try:
+            recover_lost_background_jobs()
+        except Exception:  # noqa: BLE001 — 对账失败不影响主循环
+            logger.debug("periodic background job recovery failed", exc_info=True)
+
+
 async def _deferred_startup_init(
     app: FastAPI,
     main_loop: asyncio.AbstractEventLoop,
@@ -701,7 +812,10 @@ async def _deferred_startup_init(
                 "[deferred] follower 实例：跳过 APScheduler / WakeScheduler / "
                 "ReviewQueue 启动（等待 leader 退出后接管）"
             )
+<<<<<<< HEAD
         _startup_mark("scheduler")
+=======
+>>>>>>> origin/main
         from backend.services._evolution_register import _register_evolution_tasks
 
         _evo_registered = _register_evolution_tasks(
@@ -1690,9 +1804,71 @@ async def lifespan(app: FastAPI):
     # S7-1 (P7): ChatService 无条件装配 —— runtime 路由复用其 tools 路径,
     # 与 API_MODE 无关 (此前 lifespan 默认 "hex" 恰好让 runtime 可用, 属于
     # 矛盾默认值的巧合而非设计); hex /chat 是否挂载由模块级 API_MODE 决定。
+<<<<<<< HEAD
     # Wire the MemoryLifecycleManager into ChatService so run_turn drives
     # set_current_turn (F4 — production caller for source_turn_id).
     # 2026-09-24 Win7 exit-code-3 诊断: try/except 包裹, 失败写 stderr.
+=======
+    from backend.api.hex_routes import get_chat_service
+
+    # 2026-09 修复: 覆盖工厂此前每个请求都新建 ChatService —— prompt
+    # 快照缓存(_system_prompt_snapshots)跨请求永不命中, app.state 上的
+    # 单例反而无人使用。注入单例访问器。
+    mark_module("memory", STATE_WARMING)
+    mark_module("chat_service", STATE_WARMING)
+    app.state.chat_service = _build_chat_service()
+    mark_module("memory", STATE_READY)
+    app.dependency_overrides[get_chat_service] = lambda: app.state.chat_service
+    # B1 (P11): MemoryAdapter 全局暴露 —— embedder select API 热重载用。
+    # MemoryAdapter 在 _build_chat_service 内构造, 经 ChatService.memory 可达。
+    app.state.memory_adapter = getattr(app.state.chat_service, "memory", None)
+    # M4: 定时任务 execute 模式装配 —— 把 ChatService 桥接到 APScheduler 后台线程。
+    # 任一依赖缺失会降级为 deliver（不阻塞启动）。
+    _wire_scheduler_executor(app, main_loop)
+
+    # Off-Peak 闲时任务：把 ChatService 桥接到 dispatch_due_tasks 执行器。
+    # 装配时机：必须在 app.state.chat_service 就绪之后。失败不阻塞启动 ——
+    # 未装配时执行器为 None，任务会被直接 mark_failed（见 OffPeakService）。
+    try:
+        from sage_core import Message, Role
+
+        from backend.services.off_peak_service import get_off_peak_service
+
+        _chat_svc = app.state.chat_service
+
+        async def _off_peak_chat_executor(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            """闲时任务执行器。
+
+            ``resume_session=True`` 在目标会话继续对话；否则新建一个独立
+            会话执行（设计语义见 ``backend/domain/off_peak.py``），并返回
+            实际执行的会话 ID 供任务记录与跳转。
+            """
+            target_session_id = session_id
+            if not resume_session:
+                target_session_id = await _chat_svc.create_session(
+                    title=f"[闲时] {title}"
+                )
+            await _chat_svc.run_turn_tracked(
+                target_session_id,
+                Message(role=Role.USER, content=prompt),
+                max_iterations=8,
+            )
+            return target_session_id
+
+        get_off_peak_service().set_chat_executor(_off_peak_chat_executor)
+    except Exception:
+        logger.exception("Off-Peak chat executor 装配失败(降级: 任务将直接失败)")
+
+    # M7 (2026-10-21): Harness 自进化埋点装配——工具/技能每次调用写入
+    # harness_components 累积 effectiveness 指标（usage_count / success_rate
+    # / avg_latency_ms），供 GET /api/v1/harness/components 消费。
+    # 装配顺序：必须在 harness_routes 挂载之前（依赖覆盖工厂依赖注入）。
+>>>>>>> origin/main
     try:
         from backend.api.hex_routes import get_chat_service
 

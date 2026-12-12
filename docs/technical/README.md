@@ -1,6 +1,10 @@
 # 技术专题文档总览
 
+<<<<<<< HEAD
 > Sage 各技术专题的深入文档。本目录补充 [`../README.md`](../README.md) 中核心章节（01-14），聚焦质量门禁、可观测性、架构约束等横切关注点。当前专题编号为 15-205；本索引以目录中的实际文件为准。
+=======
+> Sage 技术文档总览。本目录包含核心章节（01-14 基础架构）与 15-196 横切专题，后者聚焦质量门禁、可观测性、架构约束等。当前专题编号为 15-201；本索引以目录中的实际文件为准。
+>>>>>>> origin/main
 
 
 ## 章节目录
@@ -123,6 +127,7 @@
 | 144 | [Win7 内网救援工具（Rescue Doctor）](./144-win7-rescue-doctor.md) | 不依赖前端的 CLI（体检/端点配置/修复/诊断包/放行清单）+ 启动看门狗（last-run/崩溃 journal/心跳/原生恢复对话框）+ 兼容档位 L0–L3 + 遗留管控软件处置（备份/恢复/审计） |
 | 145 | [记忆质量优化（Phase 1–4）](./145-memory-quality-optimization.md) | 提取门槛升级 + 否定词 NOOP 修复 + 写入冲突消解（ADD/UPDATE/NOOP）+ 已知事实过滤 + 主题簇巩固 + 五维质量评分器 + 质量可视化/批量清理/来源会话追踪/记忆级反馈 + P0 修复 PR-A（枚举串号 / recall 访问计数 / 组长方向与整组保护 / LLM 缺失标记 `skipped_no_llm`）+ **P0 记忆治理批次**（工作记忆接线 / 压缩摘要落 `session_summaries` / 候选阈值校准 / 访问陈旧度修剪 + 年龄归档 + semantic 容量 / 抽取写入准入 / 治理面板）+ **P1 批次**（分层预算空层回收 / 用户反馈接入质量分与候选 / 👍 修剪保护 / 候选打分 TTL 缓存）+ **P2 批次**（归档记忆只读视图 `GET /memory/archived` + 记忆页「已归档」 / 评测基准第 9 类 `memory_governance`）+ **P3 批次**（归档恢复端点与 UI / 语义更新阈值 0.93） |
 | 146 | [渲染层 BackendNotReadyError 自愈](./146-backend-ready-renderer-recovery.md) | 方案 A 队列之上的渲染层兜底：`backendReadySignal` 单例订阅 `backend:ready` 事件 + `useBackendReadyTick` 驱动 Chat/Sidebar/SessionWorkspaceProvider 启动期失败自动重放；`desktopInvoke` 剥离 IPC 包装前缀；`ProjectsOverview` 错误横幅 + 重试按钮 |
+<<<<<<< HEAD
 | 154 | [Web Fallback 模式（Win7 兼容）](./154-web-fallback-mode.md) | Win7 管控环境下 Electron 被拦截时的浏览器降级方案：启动器按优先级选出兼容浏览器 + `/api/v1/web/compat` 诊断与 `/api/v1/web/open-browser` 一键换浏览器 + 兜底 ES5 面板 |
 | 183 | [事实侦察区块](./183-fact-recon-block.md) | lite scout 事实结构化解析（12 条上限）+ plan_progress.detail 实时下发 + client_meta 落库回读 + FactReconBlock 折叠区块（全文不截断 / 来源 chip / 侦察过程二级折叠） |
 | 184 | [文献站点知识沉淀与 HTTP 快路径](./184-literature-site-knowledge.md) | profile `notes[]`/`backends[]` + `references/` 接线 + 下载 HTTP 快路径与合规闸门 |
@@ -156,6 +161,73 @@
 | 212 | [审稿人 agent 化：可选工具循环审稿](./212-agentic-review.md) | 共享窄只读循环抽成 `services/readonly_loop`（写作侧同步重构复用）+ `SAGE_AGENTIC_REVIEW` 开关（默认关）+ `run_reviewer(raw_call)` 优先工具循环、None 回落单发互盲 + 路由经护照目录反推工作区 + 每审稿人迭代 6/超时 90s |
 | 213 | [agentic 端到端评测：写作 / 审稿工具循环](./213-agentic-eval.md) | 双模式评测入口（fake 确定性假 Agent 供 CI / real LLM 手动门控，同一事件循环） + 写作走 `write_section_with_tools` 真实收口与引用核验 + 审稿走 `run_panel→review_with_tools` 真实收口与证据绑定 + 每份报告 `bound_count ≥ 1` 防「空报告凑数误判通过」+ CLI `--fake/--json`（exit 0/1/2） |
 | 214 | [Sage Console：前端失联时的终端 REPL/CLI](./214-sage-console.md) | headless 后端 + 瘦客户端（attach/spawn/失败自动降级 rescue）+ NDJSON 流式渲染 + 工具审批/提问内联 + 会话/技能/任务命令 + doctor 可执行修复注册表（--fix/--dry-run/审计/复检）+ 症状向导 + `SageCLI.cmd` 打包 |
+=======
+| 147 | [项目工作台 IA 与交互](./147-project-workbench-ia.md) | `/projects` 单列表重做 + 治理页五章 IA（概览下一步 / 设置去自动 LLM / 资料语义检索折叠 / 文件章 i18n）+ 共享 Radix `Select` 迁移 + 规则页文案收敛 |
+| 148 | [侧边栏任务中心](./148-sidebar-task-center.md) | 六源任务归一（registry / chat / lane / goal / todo / scheduled）+ 侧边栏分区与 `/tasks` 页面 + 闲时目标终态通知队列 + panelRegistry 槽位迁移 |
+| 149 | [权限对话框 UX 优化](./149-permission-dialog-ux.md) | 来源会话标签（多会话并行辨识请求来源）+ 长命令完整展示（截断常量 1000→4000 / 对话框加宽） |
+| 150 | [TDD Subagent Workflow](./100-tdd-workflow.md) | 借鉴 Claude Code：TddGuard 状态机 + workflow_mode 优先级链（explicit > text > env > default）+ TDD 循环（max=3）+ `lane.tdd.evidence` 事件 + LaneDetailDrawer 证据展示 |
+| 151 | [Design Studio 内容库与 Craft 工艺规范](./151-design-studio-content-craft.md) | 四平面架构（设计系统/模板/工艺规范/生成）+ 17 设计系统 / 13 Deck 模板 / 4 原型模板 / 5 条 Craft 规则 + `CraftRuleRegistry` 解析器 + Prompt 注入链路 + 导出管道（PDF/PPTX/ZIP）+ Design Lint + Office 融合（Word→大纲 / 图表嵌入 / Live Artifact）+ 单屏创作器 / 版本恢复 / 迭代消息持久化 / 内联下载导出 |
+| 152 | [Web Fallback 模式（Win7 兼容）](./152-web-fallback-mode.md) | Win7 管控环境下 Electron 被拦截时的浏览器降级方案：启动器按优先级选出兼容浏览器 + `/api/v1/web/compat` 诊断与 `/api/v1/web/open-browser` 一键换浏览器 + 兜底 ES5 面板 |
+| 153 | [本地 AI 模型内置与离线导入](./153-local-ai-models.md) | OCR（6MB）+ Embedding（91MB）随安装包内置：`extraResources` 打包 `resources/models/` + 路径优先级链（userData > bundled > repo）+ 本地导入 IPC（目录选择 + SHA-256 校验）+ CI 缓存下载 |
+| 154 | [MinerU 内网独立部署](./154-mineru-deployment.md) | A6000 服务器独立部署 MinerU 4.1（便携 CPython 3.12 + vLLM，`--tier standard`）：离线包 `scripts/mineru-offline-bundle/`（`build-bundle.sh` 构建 / `install.sh` 安装 / `verify.sh` 验收）+ 模型离线搬运 + `source: local` 零外网依赖 + V1 异步 API 契约（create→PUT→poll→download）+ 鉴权坑与 `--api-key` 包装脚本 + `--auth-mode bearer|anonymous` + Sage `parse_document` 工具与状态 API |
+| 155 | [项目健康监控与 AI 辅助规程定制](./155-project-health-ai-stages.md) | M1 主动告警（桌面通知 + 24h 节流）+ M2 对话式规程定制（多轮迭代 / 目录推断 / git 推断 / LLM 降级）+ M3 定时健康检查（每天 09:00 cron + HealthReport） |
+| 156 | [PDF 页码引用与图表内联引用](./156-pdf-figure-citation.md) | 页标记文本（`--- page N ---`）+ 图表抽取/图注/清单缓存 + `<attached_figures>` 注入 + RAG 页码反查 + Markdown 图片白名单 + 工具结果 dataclass 序列化修复 |
+| 157 | [启动分层就绪与后台自检](./157-startup-progressive-readiness.md) | L0–L3 分层就绪（StartupRegistry + `/health/ready`）+ MCP 后台发现（不阻塞 lifespan）+ 会话三态/防闪烁骨架 + 启动状态指示条 + last-run 启动瀑布（backend_spawned/ready/sessions_loaded） |
+| 158 | [记忆页面详情化与结构化标题](./158-memory-page-detail.md) | 卡片可展开查看全文 + 结构化 `title` 列（LLM 提取 / 确定性推导 / 读取兜底）+ `PUT /memory/{id}` 单条编辑（FTS 重建与旧向量清理） |
+| 159 | [受控浏览器使用](./159-controlled-browser-use.md) | 纯 CDP 浏览器工具面（10 个 `browser_*` 工具）+ 无障碍树快照 v2 / ref 协议 + 可见窗口 / 步骤时间线 / 暂停·接管状态机 + 站点策略·敏感动作确认·一次性指纹·注入警告 + 视觉兜底（临时图像 / OCR） |
+| 160 | [Firefox 浏览器兜底（多浏览器支持）](./160-firefox-browser-fallback.md) | 对齐 release/win7：发现优先级增加 `SAGE_FIREFOX_PATH` 与平台扫描 + 固定端口 9229 `-start-debugger-server` 启动 + `/json/version` 握手 + cookie 归一化（剥离 Chromium 特有字段） |
+| 161 | [Word 样式模板](./161-word-style-template.md) | 样式画像（按级字体/精确行距/题注/表格文字）+ 命名预设（公文/论文/报告）+ 参考文档（reference.docx）+ 规则包→样式画像转换 + 已有文档批量套用样式 |
+| 162 | [MinerU 文档解析](./162-mineru-document-parse.md) | 可插拔解析引擎 / async API 客户端 / 质量路由 / 缓存 / 双阶段附件 |
+| 163 | [Office 结构化提取与 PDF 复杂表格兜底](./163-office-extract-pdf-tables.md) | 提取适配器分层（测量/策略/适配/编排）+ 表格形状诊断（`table_diagnostics`）+ 无边框探测（列数判别式，只探测不产正文）+ 复杂度原因码 + 结构化后端兜底路由（auto/off/force，失败保留原结果） |
+| 164 | [文献研究子系统](./164-literature-research-subsystem.md) | 声明式站点画像 / 交互检索 / 核验报告 / 导出 |
+| 165 | [智能体编排对标](./165-agent-orchestration-parity.md) | 子代理派发、过程落盘脱敏、失败重规划、统一运行目录、成本账本、复合主键 |
+| 166 | [待办 AI 原生](./166-todo-ai-native.md) | 待办的数据模型、工具、提醒、视图与全文检索 |
+| 167 | [压缩包只读预览](./167-archive-file-preview.md) | 压缩包目录 / 条目读取 + 预览 entry + 限额防穿越 |
+| 168 | [会话模型与端点路由](./168-session-model-endpoint-routing.md) | 模型与凭据成对路由：会话覆盖重解析端点，前后端双保险 |
+| 169 | [渲染器 CSP 与高保真预览](./169-renderer-csp.md) | 生产 CSP 指令表 + dataUrlToBlob 本地解码，修复高保真预览 |
+| 170 | [对标迭代 SOP](./170-parity-loop-sop.md) | 对标迭代闭环 SOP：步骤 / py38 兼容 / 验证矩阵 / 踩坑与红线 |
+| 171 | [Composer 状态条](./171-composer-status-bar.md) | 用量 / 响应速度 / 上下文三块观测指标下沉到输入框下方 + `useSessionUsage` 统一取数（单次请求 / 流中轮询 / 流末补拉 / 迟到响应守卫）+ 受控徽章与上下文条 + 空会话引导语互斥 |
+| 172 | [规则抽取草稿审阅 + AI 精炼](./172-rule-extraction-draft.md) | 抽取结果先预览再落库（置信度色标 + 冲突并排对比）+ 侧栏对话式 AI 精炼（自然语言 → add/modify/delete diff 卡片 + 逐条接受）+ 草稿 zustand 状态（localStorage 持久化 + 恢复横幅）+ 置信度筛选/批量选择 + 手动添加 + 追加已有组同名跳过 + v22 迁移新增结构化元数据列 |
+| 173 | [技能整理优化与去重进化机制](./173-skill-evolution.md) | 结构化去重（embedding + TF-IDF 降级）+ 5 维质量评分与 hot/warm/cold 分层 + 三级渐进式加载（token 预算）+ 执行反馈自进化（建议 → 人工批准） |
+| 174 | [自部署服务通用化（P0–P2）](./174-selfhosted-service-framework.md) | DrawIO 激活（MCP → pool → Puppeteer）；统一富媒体契约（MediaStore + `/api/v1/media` + SVG 交互查看器）；声明式服务注册（Spec/SecretBox/状态路由/通用卡片） |
+| 175 | [编排规划可见性](./175-planning-visibility.md) | plan_progress 统一事件 + 纯 reducer 合并 + PlanningTimeline 内联气泡 + orch_preflight 字段名修复 |
+| 176 | [端点优先级故障转移](./176-endpoint-failover.md) | 优先级端点链 + 可重试/认证错误自动切换 + 健康状态机与冷却 + 后台轻量探测 failback（默认关闭） |
+| 177 | [Word 版式控制与模板填充 P0](./177-word-template-refill-and-layout-p0.md) | 整块结构填充（无占位符模板克隆）+ 行号/字符缩进/节级页眉/自定义纸张 + .doc↔.docx 转换 |
+| 178 | [待办交互升级与工作日志 / 日报周报](./178-todo-worklog-report.md) | 三层结构（计划 `todos` / 事实 `work_logs` / 汇报 `reports`）+ 详情面板与三态循环 + `sort_order` 拖拽排序与嵌套 + 工作日志捕获（候选待确认闸门）+ 日报/周报双源聚合与存档 |
+| 179 | [事实侦察区块](./179-fact-recon-block.md) | lite scout 事实结构化解析（12 条上限）+ plan_progress.detail 实时下发 + client_meta 落库回读 + FactReconBlock 折叠区块（全文不截断 / 来源 chip / 侦察过程二级折叠） |
+| 180 | [文献站点知识沉淀与 HTTP 快路径](./180-literature-site-knowledge.md) | profile `notes[]`/`backends[]` + `references/` 接线 + 下载 HTTP 快路径与合规闸门 |
+| 181 | [PPT Master 集成](./181-ppt-master-integration.md) | 原位调用 ppt-master 技能（不拷贝，守卫相对技能根校验）+ 质量门禁阻塞即停（200 + success=false）+ SVG → DrawingML 原生可编辑 PPTX + 四类模板库（SQLite v23 / 选择器 / 转换前安装）+ Office 页对话框与任务中心接入 + 动效（转场/时长/自动换片/对象动画）与演讲者备注 + 音频旁白（edge-tts 在线合成、按音频时长自动换片、≤30 页且每页需备注） |
+| 182 | [文献调研流水线内核](./182-literature-pipeline-kernel.md) | 一等工具 literature_pipeline（8 action）+ 只读导航器问 next 逐步推进 + prepare/record/receipt 三元组与五条发布契约 + 八校验器（5 fail / 3 warn）+ 有界恢复（预算 2）与降级五项标记 + 旧 run 不接管 |
+| 183 | [智能体编排展示增强](./183-agent-orchestration-enhancement.md) | 工具变体系统（8 种变体 / 图标颜色摘要）+ ThinkingPanel 流式末行/完成首行折叠预览 + TaskDependencyGraph SVG DAG + ReportTool 子智能体报告 |
+| 184 | [记忆与自进化契约化改造](./184-memory-evolution-contract.md) | `evolution_log` 补齐 `tokens_used`/`trigger_condition` 写入点 + `MemoryPolicy.retention_days` 接入修剪 + MemoryManager 单例化（`allowed_tiers` contextvar 化）+ FTS 写入口收口 + 召回不可信快照边界 + 裁剪响亮降级 |
+| 185 | [上下文管理优化（v1–v7 · 对标 DSH / ZCode / hermes-agent）](./185-context-management-optimization.md) | 5 层渐进压缩管线（inject_budget → microcompact → first_aid → sliding_window → llm_compact）；v1 统一编排+token 精度+安全截断+Shadow Price+动态记忆预算+KV 复用+失败降级；v2 Spill 可取回+跨会话检索+溢出恢复+per-model 策略；v3 P0 reasoning/provider usage/时间触发/媒体保护 + P1 错误保护/组语义/摘要验证/Cache 断点；v4 估算自校准（EMA 锚定）+压缩熔断器+7 节结构化摘要+压缩后续接定向；v5 增量摘要（previous_summary）+扁平化合并防通胀+Rapid Refill 防护（CompactionGuard）+压缩后健康验证+文件操作元数据追踪+compaction.py 800 行棘轮拆分；v6 尾部工具结果降级（tail_demotion）+预计算压缩（PreparedCompaction）+压缩事件记录+原生压缩衔接；v7 P0 媒体/工具 schema token 估算+摘要输入分层采样上界+工具结果 50k 截断与 Spill 联动+provider usage 后验+溢出恢复媒体剥离 |
+| 186 | [科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) | claim 语义分级（6 类 semantic_class + 三档 support_level）+ 强制 locator + rubric 逻辑维三级扣分；passport v2 三个证据累积区（literature_corpus / experiment_provenance / claim_audit_results）；research_project ↔ research_writing 桥接（WRITING 阶段 + 护照解析 + writing-session 端点）；CLI `corpus-summary` 预览 |
+| 187 | [智能体能力优化](./187-agent-capability-optimization.md) | 事实账本（(scope,subject,predicate) 唯一 + 时序 + 矛盾标 contested + 软失效）+ 侦察缓存（TTL + topic hash）+ 工具事实提取 + PrefixGate 前缀缓存共享 + 级联策略（fail/skip/continue）+ 启动期 lane 对账 + Plan 生命周期（复杂任务强制审批 + 修订历史 + markdown）+ 研究技能路由 + Plan 模板库（4 JSON）+ SSE 跨平台进度流（after_seq 重放）+ M12 事实账本回读 + M13 run.plan.updated 计划演进 + M14 失败恢复动作 + M15 聊天子任务账本 |
+| 188 | [科研工作区 UI](./188-research-workspace-ui.md) | 9 阶段流水线全屏工作区（`/research` 路由）：PipelineStepper 阶段条 + SourcePanel 资源栏 + 9 个 stage 视图 + Zustand store（不持久化）+ 11 个 IPC route / 3 个 API client；IdeationPanel 从 RightPanel 迁入；5 处实现偏差（大纲/稿件先本地态、DOCX 禁用、PDF 走打印、资料走 projectApi）|
+| 189 | [任务系统正确性修复（Phase 0）](./189-task-system-correctness-phase0.md) | schema v30（goal trigger_mode/conditions/block_reason；off_peak next_retry_at/result_session_id）+ GOAL 主循环投递/停止语义/预算收口/长轮心跳/窗口重认领 + 定时失败退避 DateTrigger 重排与 Cron 恢复 + Off-Peak resume_session/退避/崩溃计次 + JobRegistry 超限显式失败/终态清理/`GET /jobs` + 后台 shell owner 级联 + ConditionEvaluator 异步评估 + hex 续跑钩子 |
+| 190 | [科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md) | 9 阶段状态机 SQLite 持久化 + 显式 checkpoint 确认（MANDATORY 阶段不可跳过、跳过需理由、未确认不可推进）+ confirm/skip REST/IPC 端点 + 前端 StageGateBar 门禁条（前 4 阶段补齐推进入口） |
+| 191 | [文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md) | literature-runs 十个 REST 端点（create/list/status/next/scope/prepare/record/run/validate/passport）+ 站点中立性（单 profile 自动选取）+ 文献阶段双标签页（run 管理 / 项目资料）+ StageGateBar 终态门控 |
+| 192 | [科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md) | handoff 合同（阶段→产物 kind 白名单）+ `research_pipeline_artifacts` 表与 record/list 端点 + 4 阶段前端产物登记 + SourcePanel 产物链 + 护照显式绑定（写作会话优先绑定、mtime 回退落库）+ 大纲提示词注入 claims |
+| 193 | [分节写作与引用强制](./193-research-writing-sections.md) | SectionWriter 分节生成（白名单引用 `[cite:key]`）+ 确定性引用核验（unknown/min_sources）+ 全节确认后汇编 draft（幂等迁移 `writing_sessions.draft`）+ 5 个新 REST 端点 + 写作阶段双模式（后端工作台 / 本地回退） |
+| 194 | [诚信门禁结构化：严格 JSON 判定与引用接地](./194-integrity-grounding.md) | 7 模式严格 JSON verdict（删除子串匹配，parse_error→SUSPECTED）+ 确定性引用接地（草稿 `[cite:key]` 对照产物链护照 papers.jsonl，未知引用直接判未通过）+ `ground_with_passport` 开关 + 前端接地展示 |
+| 195 | [模拟审稿并行互盲 + 证据绑定](./195-peer-review-blind-evidence.md) | 3 审稿 agent `asyncio.gather` 并发互盲（+per-reviewer 超时降级）+ Finding 逐字证据绑定（空白归一存在性 + cite key 对照护照文献池）+ 有效严重度降级（未绑定 CRITICAL 不再 REJECT）+ `ground_with_passport` + 前端证据徽标/接地统计 |
+| 196 | [上下文管理优化 v6 → P2](./196-context-management-v6-p2.md) | Prepared compaction / Tail demotion / usage 锚定 / Spill 接线 / 确定性压缩底座与三级 fail-open / token 切点锚点 / `ContextBudget` 预算收敛 / stale-read 与去重开关 / 记忆预算接线 / 子代理 handoff / prompt cache 破坏归因 / 压缩 telemetry v34 |
+| 197 | [修订 patch 闭环：补丁提议 / 确定性应用 / diff 化 delta](./197-revision-patch-loop.md) | RevisionPatch 模型（作者提出）+ `apply_patch` 唯一命中替换（空白剥离容错，0/多处均拒绝）+ `deterministic_delta`（不依赖 LLM）+ `complete_round` addressed_titles 由已应用补丁推导 + 2 个 REST 端点 + 前端补丁表单/应用写回 store.draft |
+| 198 | [选题真实文献：种子文献对照真实文献池核验](./198-ideation-real-literature.md) | SeedLiterature is_verified/verified_paper_key/verified_url + workspace 文献池收集（runs 直产 + 护照导出，去重容错）+ 确定性标题匹配（归一/包含/Jaccard，≥0.6）+ finalize 自动核验 + 前端已核验徽标与真实链接 |
+| 199 | [科研流水线评测基准：质量门禁带标签样例集](./199-research-benchmark.md) | 17 例五类确定性用例（引用接地/诚信判定/审稿证据绑定/修订补丁/种子核验）+ 评分器只调用既有纯函数（gate accuracy）+ `python -m` CLI（失败 exit 1）+ 探针测试防 fixture 漂移 |
+| 200 | [可证伪性与选题质量门禁](./200-research-falsification-gate.md) | FalsificationPrediction/NaiveBaseline/IdeaQuality 模型 + 纯函数 quality_gate（结构检查/重言式负控/证伪判定/三轴证据接地/borderline 封顶，只有已执行预测的失败才阻塞）+ 报告读时重算不落库 + 前端门禁卡片与阶段推进禁用 + 评测基准第 6 类门禁 |
+| 201 | [负证据二态与 lane 域事件接线](./201-negative-evidence-lane-events.md) | UNKNOWN_NOT_CHECKED 第四断言类型 + AssertionPartition 三分区（真失败/未检查/others，阈值 0.7）+ 计划级三态 FAIL/PARTIAL(not_checked)/PASS（`not_checked_count` + evidence 语境重排）+ 复核回显与前端归一化按 failed>not_checked>verdict 兜底 + LaneEventType 七型 `lane.*` 域事件接线（retrying 特例 + 防幽灵任务短路 + EventTimeline 文案）|
+| 202 | [文献与写作质量纪律](./202-research-writing-quality.md) | 纯函数 check_writing_quality（铺垫开场/空泛词聚合+paradigm shift 豁免/元话语/强断言无引用，仅 requires_citations 章节）+ SectionStateDTO 读时派生不落库不改 schema + 前端可折叠质量提示（advisory 永不禁用按钮）+ 评测基准第 7 类门禁（30 例 7 类全绿）|
+| 203 | [流水线护照：快照导出与断点续接](./203-research-pipeline-passport.md) | 纯函数账本内核（canonical JSON + boundary 哈希链前 12 位 + awaiting_resume 纯账本可推 + 双续接拒绝）+ JSON 护照（5MB 上限/结构校验/账本链复验/快照摘要绑定）+ SQLite 追加式账本（BEGIN IMMEDIATE 事务内检查+消费；空库整体采纳/前缀校验）+ 3 REST 端点（resume 不走 _require_state、force 覆盖守卫、产物核验 advisory）+ 前端 PassportPanel（折叠零请求/审计轨迹/双定位续接）+ IPC 清单 512 条 |
+| 204 | [科研流水线与智能体能力整合](./204-research-pipeline-agent-bridge.md) | `research_pipeline` 一等工具（status/init/confirm/skip/advance/artifacts/record_artifact，与 REST 工作区同库）+ 六处注册链 + 文献阶段「在对话中执行」一键建会话并携带 pendingMessage 跳转 + 科研技能文档桥接 |
+| 205 | [文献证据的确定性检索接地](./205-literature-grounding-pack.md) | 纯函数 grounding（CJK 二元组 + ASCII 词元打分 / claims 保障入选 + 摘要相关性补足 / 字符预算与确定性排序）+ 分节写作替换 400 字全量摘要注入 + 审稿模板注入护照证据摘录（互盲共享语料）+ `passport_corpus` fail-open 读取 + 评测第 8 类 `grounding_selection`（6 例，8 类 36 例 accuracy=1.00） |
+| 206 | [任务系统对标优化（定时 / 闲时 / 后台 / 目标）](./206-task-system-benchmark-optimization.md) | 8 项目对标三批次交付：S1–S10 定时（leader 接管/misfire/抖动/心跳/时区 DST/保留策略）+ O1–O12 闲时（claim 租约/资源门/预算/工具隔离/容量组/去重/dead-letter）+ J1–J11 后台（输出 offset 环/持久化 lost/notified claim/Stop 级联/进程双因子重挂）+ G1–G15 目标（revision CAS/原因目录/质量门禁/WAIT barrier/心跳结算/usage_limited/加权里程碑/fresh-context/幂等回执）+ X1–X4 跨域；迁移 v36–v45 双分支同号 |
+| 207 | [全文通道：护照全文索引与混合检索接地](./207-literature-fulltext-grounding.md) | PDF→文本（PyMuPDF）+ SQLite FTS5（CJK 二元组）+ 可选向量（OpenAI 兼容端点）RRF 混合检索；用户级 manifest 缓存（路径+mtime+size+模型）；`fulltext` 证据单元并入写作/审稿 grounding（claims → 全文 → 摘要，白名单 + 预算）；`aretrieve` 线程池 + 8s 超时全链路 fail-open |
+| 208 | [工具循环写作：可选 agentic 分节写作](./208-agentic-writing.md) | `SAGE_AGENTIC_WRITING` 开关（默认关）+ `SageAgent(bare=True)` 窄只读工具循环（read_file/list_dir/web_search/web_fetch，工作区边界 + 网络门禁）+ 迭代 6/超时 90s/工具预算护栏 + done/failed 事件收口 + 引用核验复用 + 失败自动回退单发 |
+| 209 | [审稿人 agent 化：可选工具循环审稿](./209-agentic-review.md) | 共享窄只读循环抽成 `services/readonly_loop`（写作侧同步重构复用）+ `SAGE_AGENTIC_REVIEW` 开关（默认关）+ `run_reviewer(raw_call)` 优先工具循环、None 回落单发互盲 + 路由经护照目录反推工作区 + 每审稿人迭代 6/超时 90s |
+| 210 | [agentic 端到端评测：写作 / 审稿工具循环](./210-agentic-eval.md) | 双模式评测入口（fake 确定性假 Agent 供 CI / real LLM 手动门控，同一事件循环） + 写作走 `write_section_with_tools` 真实收口与引用核验 + 审稿走 `run_panel→review_with_tools` 真实收口与证据绑定 + 每份报告 `bound_count ≥ 1` 防「空报告凑数误判通过」+ CLI `--fake/--json`（exit 0/1/2） |
+| 211 | [Sage Console：前端失联时的终端 REPL/CLI](./211-sage-console.md) | headless 后端 + 瘦客户端（attach/spawn/失败自动降级 rescue）+ NDJSON 流式渲染 + 工具审批/提问内联 + 会话/技能/任务命令 + doctor 可执行修复注册表（--fix/--dry-run/审计/复检）+ 症状向导 + `SageCLI.cmd` 打包 |
+>>>>>>> origin/main
 ---
 
 ## 核心章节（基础架构）
@@ -184,7 +256,11 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
+<<<<<<< HEAD
 | 横切关注点 | 本目录 15-205                                               |
+=======
+| 横切关注点 | 本目录 15-203                                               |
+>>>>>>> origin/main
 
 ---
 
