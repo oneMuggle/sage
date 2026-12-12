@@ -68,6 +68,10 @@ _BUDGET_EFFECTIVE_THRESHOLD = 0.6
 #: 宁可保留前缀命中，也不为小回收改写 tail；冷缓存 / 压力高时照旧执行。
 _WARM_TAIL_DEMOTION_PRESSURE = 0.85
 
+#: P2-E: 缓存温热时 image_demotion 的最低压力门槛。图片 part 改写会打断
+#: 缓存前缀，暖缓存下只在压力足够高时才做（冷缓存按层触发线执行）。
+_WARM_IMAGE_DEMOTION_PRESSURE = 0.85
+
 #: sliding_window 默认保留的最近消息条数
 DEFAULT_KEEP_RECENT = 6
 
@@ -262,6 +266,27 @@ class ContextPipeline:
             return True
         return self._pressure(current_tokens) >= _WARM_TAIL_DEMOTION_PRESSURE
 
+    def _should_run_image_demotion(
+        self, cache_warm: bool, current_tokens: int
+    ) -> bool:
+        """P2-E: 选择性图片卸载的门控。
+
+        - 配置关闭 / 窗口未知 → False（窗口未知时无法判断压力，避免意外
+          丢图）；
+        - 冷缓存：压力 ≥ ``SAGE_IMAGE_DEMOTION_THRESHOLD``（默认 0.70）；
+        - 暖缓存：压力 ≥ max(触发线, 0.85) —— 图片 part 改写会打断缓存
+          前缀，暖缓存下只在压力足够高时才做。
+        """
+        from backend.chat.image_demotion import resolve_image_demotion_config
+
+        enabled, _keep_recent, trigger_ratio = resolve_image_demotion_config()
+        if not enabled or self._effective_window <= 0:
+            return False
+        pressure = self._pressure(current_tokens)
+        if cache_warm:
+            return pressure >= max(trigger_ratio, _WARM_IMAGE_DEMOTION_PRESSURE)
+        return pressure >= trigger_ratio
+
     # ── 各层实现 ──────────────────────────────────────────────────────────
 
     def _layer_inject_budget(
@@ -314,6 +339,27 @@ class ContextPipeline:
         from backend.core.legacy.context_first_aid import first_aid_compact
 
         return first_aid_compact(messages)
+
+    def _layer_image_demotion(
+        self, messages: List[Dict[str, Any]]
+    ) -> Tuple[int, int]:
+        """Layer 1.4: 选择性图片卸载（P2-E）。
+
+        保留最新 ``keep_recent`` 张图片，其余替换为文本占位；只改
+        content parts，不增删消息 / 不动工具配对（保结构）。
+        """
+        from backend.chat.image_demotion import (
+            demote_stale_images,
+            resolve_image_demotion_config,
+        )
+
+        _enabled, keep_recent, _trigger = resolve_image_demotion_config()
+        before = estimate_messages_tokens(messages)
+        demoted = demote_stale_images(messages, keep_recent=keep_recent)
+        if demoted <= 0:
+            return before, before
+        after = estimate_messages_tokens(messages)
+        return before, after
 
     def _layer_tail_demotion(
         self, messages: List[Dict[str, Any]]
@@ -570,6 +616,17 @@ class ContextPipeline:
         ):
             report.final_tokens = current_tokens
             return messages, report
+
+        # Layer 1.4: image_demotion（P2-E）
+        # 放在 microcompact 之前：microcompact 的 before/after 是纯文本口径
+        # （图片 data URL 只按字符串计），媒体密集消息在它之后会被误判为
+        # 低压力而提前返回，本层必须基于管线统一估算的 current_tokens 门控。
+        # 必须在 first_aid 之前；保结构，preserve_structure=True 下同样执行。
+        if self._should_run_image_demotion(cache_warm, current_tokens):
+            before, after = self._layer_image_demotion(messages)
+            if after < before:
+                report.layers_applied.append("image_demotion")
+                report.layer_savings["image_demotion"] = before - after
 
         # Layer 1: microcompact
         before, after = self._layer_microcompact(messages)

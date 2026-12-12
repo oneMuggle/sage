@@ -243,3 +243,17 @@ def test_run_ctx_budget_falls_back_when_window_unknown(monkeypatch):
     monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
     assert run_ctx_budget_tokens(context_window=None) == DEFAULT_RUN_CTX_BUDGET_TOKENS
     assert run_ctx_budget_tokens(context_window=0) == DEFAULT_RUN_CTX_BUDGET_TOKENS
+
+
+def test_first_aid_preserves_multimodal_list_content():
+    """P2-E: list content（多模态 part）不被 ``str()`` 字符串化破坏。"""
+    parts = [
+        {"type": "text", "text": "x" * 5000},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+    ]
+    messages = [{"role": "user", "content": parts}]
+
+    before, after = first_aid_compact(messages, keep_recent=0)
+
+    assert messages[0]["content"] is parts
+    assert after == before

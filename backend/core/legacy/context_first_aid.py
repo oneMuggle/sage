@@ -148,9 +148,12 @@ def _truncate_prose(content: str) -> str:
 def _compact_entry(msg: Dict[str, Any]) -> bool:
     """就地压缩单条消息；返回是否发生了截断。"""
     role = str(msg.get("role") or "")
-    content = str(msg.get("content") or "")
-    if not content:
+    # P2-E: 多模态 part 列表不参与机械截断 —— ``str(list)`` 会把图片块
+    # 变成 Python repr 字符串并写回，破坏请求结构（既有隐患）。
+    raw_content = msg.get("content")
+    if not isinstance(raw_content, str) or not raw_content:
         return False
+    content = raw_content
     if role == "tool":
         if len(content) <= _TOOL_CAP_CHARS:
             return False
