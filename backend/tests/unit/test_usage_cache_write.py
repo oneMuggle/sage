@@ -114,3 +114,28 @@ def test_record_write_zero_keeps_legacy_cost():
     assert entry.estimated_cost_usd == pytest.approx(
         600_000 / 1e6 * 3.0 + 400_000 / 1e6 * 3.0 * 0.1
     )
+
+
+def test_record_keeps_read_hits_when_write_tokens_present():
+    """P2-G 回归：读命中与写缓存同响应时，读命中不得被兼容分支丢弃。
+
+    多断点请求可同时 `cached_tokens`（读命中）>0 与 `cache_creation_tokens`
+    （写入）>0——两者在 prompt 口径中互斥（命中部分 vs 新写部分）。
+    """
+    tracker = UsageTracker()
+
+    entry = tracker.record(
+        "claude-sonnet",
+        1_000_000,
+        0,
+        cached_tokens=300_000,
+        cache_creation_tokens=200_000,
+    )
+
+    assert entry.cache_read_tokens == 300_000
+    assert entry.cache_creation_tokens == 200_000
+    assert entry.estimated_cost_usd == pytest.approx(
+        500_000 / 1e6 * 3.0
+        + 300_000 / 1e6 * 3.0 * 0.1
+        + 200_000 / 1e6 * 3.0 * 1.25
+    )

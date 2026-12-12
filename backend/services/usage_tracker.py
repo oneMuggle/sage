@@ -281,8 +281,8 @@ class UsageTracker:
         cached = max(0, int(cached_tokens or 0))
         read = max(0, int(cache_read_tokens or 0))
         creation = max(0, int(cache_creation_tokens or 0))
-        # 兼容旧调用方: 若只传 cached_tokens, 把全部归到 cache_read (命中态)
-        if cached and not read and not creation:
+        # 兼容旧调用方: cached_tokens 是读命中别名（P2-G：与写缓存并存也不丢）。
+        if cached and not read:
             read = cached
         # Task 5: Use price_snapshot for cost if provided (catalog pricing),
         # otherwise fall back to hardcoded prefix pricing.
