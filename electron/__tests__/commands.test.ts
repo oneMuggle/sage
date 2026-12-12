@@ -893,6 +893,17 @@ describe('memory IPC routes (PR-C §5.4)', () => {
     expect(url.searchParams.get('page_size')).toBe('50');
   });
 
+  it('has restore_archived_memory route posting to /api/v1/memory/archived/restore', () => {
+    const r = COMMAND_ROUTES.restore_archived_memory;
+    expect(r).toBeDefined();
+    expect(r.method).toBe('POST');
+    expect(r.path({})).toBe('/api/v1/memory/archived/restore');
+    expect(r.body?.({ memoryType: 'episodic', memoryId: 'e1' })).toEqual({
+      memory_type: 'episodic',
+      memory_id: 'e1',
+    });
+  });
+
   // 对标 S2 (2026-09-13): 记忆写入台账 / 撤销 / 用户画像 CRUD
   it('builds get_recent_memory_writes as GET /api/v1/memory/recent-writes with cursor', () => {
     const r = COMMAND_ROUTES.get_recent_memory_writes;

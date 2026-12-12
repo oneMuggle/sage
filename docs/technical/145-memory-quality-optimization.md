@@ -999,7 +999,7 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 
 | 问题 | 修复 |
 |---|---|
-| 软失效（归档）记忆对用户不可见 | 新增 `GET /memory/archived` 只读列表：episodic 取 `is_valid = 0 AND invalid_at IS NOT NULL`、semantic 取 `invalid_at IS NOT NULL`，两表按归档时间倒序 UNION 合并分页（上限 100/页）；不提供恢复/删除入口（留待后续批次） |
+| 软失效（归档）记忆对用户不可见 | 新增 `GET /memory/archived` 只读列表：episodic 取 `is_valid = 0 AND invalid_at IS NOT NULL`、semantic 取 `invalid_at IS NOT NULL`，两表按归档时间倒序 UNION 合并分页（上限 100/页）；不提供删除入口（恢复由 P3 补齐，见 §11） |
 | 归档数据无法在 UI 查看 | 记忆页筛选新增「已归档」只读视图；`memoryApi.getArchivedMemories` + Electron IPC `get_archived_memories`；归档行经 `mapArchivedMemories` 补齐 Memory 形状（`source/layer='archived'`）后复用 `MemoryItemCard` |
 | 批内去重逻辑无法被评测复用 | 拆出 `backend/memory/admission.py`（`dedupe_facts`；单轮上限与会话配额仍留在 `chat_service` 内联，未被评测触达），`chat_service` 改为导入；`quality_scorer.score_candidate` 收拢候选打分（下界预筛 + 👍 跳过 + 单条异常跳过）供路由与评测共用 |
 | 记忆治理缺少评测覆盖 | 评测基准第 9 类 `memory_governance`（budget / feedback / candidates / dedupe 四种 op，只调用既有纯函数；未知期望键直接判失败，拼写错误不会静默通过）；`benchmark_cases.json` 新增该类用例 |
@@ -1010,6 +1010,20 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 
 ---
 
-**文档版本**：v1.6
+## 十一、P3 归档恢复闭环与语义阈值收紧（2026-12-12）
+
+计划：`docs/plans/2026-12-12_memory-p3-archive-restore.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 归档记忆只能看不能找回 | 新增 `POST /memory/archived/restore`：episodic 软失效行置 `is_valid=1, invalid_at=NULL`，semantic 置 `invalid_at=NULL`；检索与 FTS 均按归档列过滤 → 恢复即重新进入召回，缺失向量由 `MemoryAdapter` 后台 backfill 懒补齐；用户删除行（`is_valid=0` 且 `invalid_at` 为 NULL）不可恢复（404） |
+| 归档视图无恢复入口 | 归档行渲染「恢复」按钮（`memory-restore-*`）；`memoryApi.restoreArchivedMemory` + IPC `restore_archived_memory` + `useRestoreArchived`（toast + 刷新列表；handler 位于 `archivedMemoryView` 保持 800 行红线）；归档行仍不渲染删除入口 |
+| 语义更新阈值偏松（0.90） | `SEMANTIC_UPDATE_THRESHOLD` 0.90 → 0.93（诊断建议 0.92–0.94 区间）："路径 v1 vs v2"这类近义异值事实不再被误判 UPDATE 吞并；近重复仍由 NOOP（0.97）兜住；边界测试按 0.935→UPDATE / 0.925→ADD 校准 |
+
+**回归测试**：`test_memory_archive_routes`（恢复 episodic/semantic、404 语义）、`test_memory_conflict_semantic`（新阈值边界）、`MemoryBrowser.archive.test.tsx`（恢复按钮/点击调用/成功后刷新）、Electron IPC 契约（`restore_archived_memory`）。
+
+---
+
+**文档版本**：v1.7
 **最后更新**：2026-12-12
 **维护者**：Sage 团队

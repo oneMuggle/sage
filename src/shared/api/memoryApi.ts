@@ -700,8 +700,7 @@ export const memoryApi = {
             (r): ArchivedMemory => ({
               id: asOptionalString(r.id) ?? '',
               content: asOptionalString(r.content) ?? '',
-              memoryType:
-                asOptionalString(r.memory_type) === 'semantic' ? 'semantic' : 'episodic',
+              memoryType: asOptionalString(r.memory_type) === 'semantic' ? 'semantic' : 'episodic',
               importance: typeof r.importance === 'number' ? r.importance : null,
               createdAtMs: asNumber(r.created_at_ms, 0),
               archivedAtMs: asNumber(r.archived_at_ms, 0),
@@ -713,6 +712,25 @@ export const memoryApi = {
           pageSize: asNumber(rec.page_size, safeSize),
           offset: asNumber(rec.offset, 0),
         };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /** 2026-12-12 P3: 恢复单条归档记忆（软失效 → active，可再次进入召回）。 */
+  async restoreArchivedMemory(
+    memoryType: 'episodic' | 'semantic',
+    memoryId: string,
+  ): Promise<{ restored: boolean }> {
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('restore_archived_memory', {
+          memoryType,
+          memoryId,
+        });
+        const rec = isRecord(raw) ? raw : {};
+        return { restored: rec.restored === true };
       } catch (error) {
         throw handleApiError(error);
       }

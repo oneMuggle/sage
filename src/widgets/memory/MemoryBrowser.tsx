@@ -23,7 +23,7 @@ import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes'
 import { MemoryItemCard } from './MemoryItemCard';
 import type { MemoryUpdatePayload } from './MemoryItemCard';
 import { SummarySessionPicker } from './SummarySessionPicker';
-import { fetchArchivedPage } from './archivedMemoryView';
+import { fetchArchivedPage, useRestoreArchived } from './archivedMemoryView';
 import {
   FILTER_LABELS,
   SCOPE_FILTER_LABELS,
@@ -447,6 +447,9 @@ export function MemoryBrowser({
   }, []);
 
   // Task 4.3: 批量删除 —— 两步确认后逐条交给后端 batch-delete。
+  // P3: 归档行恢复（软失效 → active）；handler 位于 archivedMemoryView 保持 <800 行。
+  const handleArchivedRestore = useRestoreArchived(() => void loadMemories());
+
   // 失败条目保留在列表里并汇总告知(不静默移除)。
   const handleBatchDelete = useCallback(async () => {
     const selected = memories.filter((m) => selectedIds.has(m.id));
@@ -765,6 +768,7 @@ export function MemoryBrowser({
               onDelete={handleDeleteMemory}
               onPromote={handlePromoteMemory}
               onUpdate={handleUpdateMemory}
+              onRestore={filterType === 'archived' ? handleArchivedRestore : undefined}
               focused={memory.id === focusMemoryId}
               selectable={
                 filterType !== 'archived' && selectMode && resolveSelectableType(memory) !== null

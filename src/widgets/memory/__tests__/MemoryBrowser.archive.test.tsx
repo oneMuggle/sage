@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getMemoriesMock = vi.fn();
 const getArchivedMemoriesMock = vi.fn();
+const restoreArchivedMemoryMock = vi.fn();
 const getSessionSummariesMock = vi.fn();
 const getRecentSummarySessionsMock = vi.fn();
 const getQualityCandidatesMock = vi.fn();
@@ -23,6 +24,7 @@ vi.mock('../../../shared/api', () => ({
   memoryApi: {
     getMemories: (...args: unknown[]) => getMemoriesMock(...args),
     getArchivedMemories: (...args: unknown[]) => getArchivedMemoriesMock(...args),
+    restoreArchivedMemory: (...args: unknown[]) => restoreArchivedMemoryMock(...args),
     getSessionSummaries: (...args: unknown[]) => getSessionSummariesMock(...args),
     getRecentSummarySessions: (...args: unknown[]) => getRecentSummarySessionsMock(...args),
     getQualityCandidates: (...args: unknown[]) => getQualityCandidatesMock(...args),
@@ -87,6 +89,7 @@ beforeEach(() => {
     offset: 0,
   });
   getQualityCandidatesMock.mockResolvedValue({ items: [], total: 0 });
+  restoreArchivedMemoryMock.mockResolvedValue({ restored: true });
   agentsListMock.mockResolvedValue([]);
 });
 
@@ -122,5 +125,42 @@ describe('MemoryBrowser 已归档视图（P2）', () => {
     // 只读语义：归档行无删除入口，归档视图无选择模式入口（semantic 硬删防线）。
     expect(screen.queryByTestId('memory-delete-a1')).toBeNull();
     expect(screen.queryByTestId('memory-select-mode-toggle')).toBeNull();
+    // P3: 归档行提供恢复入口（软失效 → active）。
+    expect(screen.getByTestId('memory-restore-a1')).toBeInTheDocument();
+  }, 20000);
+
+  it('点击恢复调用 restoreArchivedMemory 并刷新归档列表', async () => {
+    getArchivedMemoriesMock.mockResolvedValue({
+      items: [
+        {
+          id: 'a1',
+          memoryType: 'episodic',
+          content: '被归档的记忆',
+          importance: 2,
+          createdAtMs: 1000,
+          archivedAtMs: 2000,
+          agentId: null,
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+      offset: 0,
+    });
+    renderBrowser();
+    fireEvent.click(screen.getByText('已归档'));
+    const restoreBtn = await screen.findByTestId('memory-restore-a1');
+    getArchivedMemoriesMock.mockClear();
+    getArchivedMemoriesMock.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 100,
+      offset: 0,
+    });
+    fireEvent.click(restoreBtn);
+    await waitFor(() => expect(restoreArchivedMemoryMock).toHaveBeenCalledWith('episodic', 'a1'));
+    // 恢复成功后重新拉取归档列表（该行已从归档态移除）。
+    await waitFor(() => expect(getArchivedMemoriesMock).toHaveBeenCalled());
   }, 20000);
 });
