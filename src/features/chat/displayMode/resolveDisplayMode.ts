@@ -17,7 +17,7 @@ export interface DisplayContract {
   toolCardDefaultCollapsed: boolean;
   /** P2-3：活动表面（实时面板）是否展示活动明细列表。 */
   activityDetail: boolean;
-  /** P2-3：单任务活动条数上限（喂给投影/嵌套树）。 */
+  /** P2-3：活动条数上限（嵌套树按单任务计，实时面板按 agent 组聚合）。 */
   activityLimit: number;
   /** P2-3：委派嵌套树默认展开（verbose 档）。 */
   delegateTreeExpanded: boolean;

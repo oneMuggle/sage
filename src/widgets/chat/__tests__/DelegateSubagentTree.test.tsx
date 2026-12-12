@@ -175,6 +175,7 @@ describe('DelegateSubagentTree', () => {
 
 describe('DelegateSubagentTree 评审回归（P2-2）', () => {
   it('活动超默认档位（trace）上限 6 显示省略提示', () => {
+    displayModeStore.setSession(SESSION, 'trace');
     const events = Array.from({ length: 12 }, (_, index) => ({
       state: 'subagent_event',
       run_id: 'r1',

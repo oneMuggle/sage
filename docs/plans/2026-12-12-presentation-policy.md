@@ -49,7 +49,7 @@ sage 已有三档 `DisplayMode`（`result` / `trace` / `detail`）与
 - [x] 步骤 2：i18n + DisplayModeSwitch + BasicTab 第四档
 - [x] 步骤 3：SubagentLivePanel / DelegateSubagentTree 接线 + 测试
 - [x] 步骤 4：tsc / eslint / prettier / 定向 vitest
-- [ ] 步骤 5：评审代理 + 修复
+- [x] 步骤 5：评审代理 + 修复（WARNING：1 HIGH + 4 MEDIUM + 5 LOW 全修）
 - [ ] 步骤 6：main PR → CI → 合并；release/win7 cherry-pick 同步
 
 ## 风险评估与依赖
@@ -60,3 +60,7 @@ sage 已有三档 `DisplayMode`（`result` / `trace` / `detail`）与
   若断言选项集合需同步。
 - 依赖：P2-1 活动投影、P2-2 嵌套树、`useDisplayMode`（会话覆盖 >
   全局默认）。
+- 评审补充：设置页 `parse` 改用 `isValidDisplayMode`（否则重载回填成
+  trace）；settingsRegistry 枚举补 verbose；嵌套树同受 `activityDetail`
+  约束（result 档隐藏活动明细）；verbose 档折叠态随档位变化同步；
+  省略提示在 verbose 档对齐投影硬上限 20（该档不再可达，属有意取舍）。

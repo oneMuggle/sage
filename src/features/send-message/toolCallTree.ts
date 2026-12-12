@@ -20,10 +20,11 @@ import {
 /** 单次委派展示的子任务上限（最新优先；超出记 omittedNodes）。 */
 export const MAX_TREE_CHILDREN = 8;
 
-/** 单子任务展示的活动上限（尾部保留；超出记 omittedActivities）。
+/** 单子任务展示的活动上限默认值（尾部保留；超出记 omittedActivities）。
  *
- * 刻意小于活动投影上限 20：让"另有 N 条活动未展示"成为真实可达的
- * 省略提示（对齐 DSH 24→20 省略语义），而不是恒 0 的死分支。
+ * 默认 10 时"另有 N 条未展示"真实可达；调用方可按展示档位传更大值
+ * （verbose=20 与活动投影硬上限 MAX_ACTIVITY_ITEMS 对齐 —— 该档位下
+ * 省略分支只在投影自身截断前可达，属有意取舍）。
  */
 export const MAX_TREE_ACTIVITIES = 10;
 
