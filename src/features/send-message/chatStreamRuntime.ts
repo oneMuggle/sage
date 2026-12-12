@@ -13,6 +13,7 @@ import { normalizeToolCallEnvelope } from '../../shared/lib/toolCallEnvelope';
 import { selectSessionSlots, type TaskBoardState, useChatStreamStore } from './chatStreamStore';
 import { applyOrchestrationEventToBoard } from './orchestrationEvents';
 import {
+  isValidCitationReport,
   isValidCitationsPayload,
   isValidCompactPayload,
   isValidContextPressurePayload,
@@ -241,6 +242,22 @@ export function applyTransparencyAndToolEvents(
       updateMessage(assistantId, { sources: evt.sources });
     } else {
       logger.warn(requestId, 'R81.sources_used.malformed', evt.sources);
+    }
+  }
+
+  // P2-4（2026-12-12）：引用接地报告 —— 并入 assistant 消息 client_meta
+  // （刷新后由 messages.client_meta 回读）。形状校验不通过丢弃（R97 口径）。
+  if (evt.state === 'citation_report' && evt.citation_report) {
+    if (isValidCitationReport(evt.citation_report)) {
+      const existing = useStore.getState().messages.find((m) => m.id === assistantId);
+      updateMessage(assistantId, {
+        client_meta: {
+          ...(existing?.client_meta ?? {}),
+          citation_report: evt.citation_report,
+        },
+      });
+    } else {
+      logger.warn(requestId, 'P2-4.citation_report.malformed', evt.citation_report);
     }
   }
 
@@ -555,6 +572,16 @@ export function useChatReattachAndBtw(params: {
               // R85: 载荷校验对齐主路径 MEDIUM-2 口径（R92 收敛到共享 helper）。
               if (evt.state === 'sources_used' && isValidSourcesPayload(evt.sources)) {
                 updateMessage(messageId, { sources: evt.sources });
+              }
+              // P2-4：重接路径回放引用接地报告（与主路径同口径）。
+              if (evt.state === 'citation_report' && isValidCitationReport(evt.citation_report)) {
+                const existing = useStore.getState().messages.find((m) => m.id === messageId);
+                updateMessage(messageId, {
+                  client_meta: {
+                    ...(existing?.client_meta ?? {}),
+                    citation_report: evt.citation_report,
+                  },
+                });
               }
               // 其余事件（工具 acting/observing 等）降级为 streaming meta 文案
               useChatStreamStore.getState().setStreamingMeta(sid, messageId, {

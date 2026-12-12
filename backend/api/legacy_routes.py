@@ -1536,6 +1536,25 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             except Exception:
                 logger.debug("zotero tool prompt injection skipped", exc_info=True)
 
+            # P2-4（2026-12-12）：引用接地规则 —— 仅在存在网页检索类工具时
+            # 注入（要求答案用 [标题](URL) 标注来源、自身知识标 [unverified]），
+            # DONE 时由 grounded_citations 做确定性核对。失败静默跳过。
+            try:
+                from backend.chat.grounded_citations import (
+                    CITATION_GROUNDING_PROMPT,
+                )
+
+                _cite_registry = getattr(agent, "tool_registry", None)
+                if _cite_registry is not None and any(
+                    _cite_registry.exists(name)
+                    for name in ("web_search", "web_fetch", "browser_navigate")
+                ):
+                    system_content += CITATION_GROUNDING_PROMPT
+            except Exception:
+                logger.debug(
+                    "citation grounding prompt injection skipped", exc_info=True
+                )
+
             # ===== M6 PROJECT CONTEXT BEGIN =====
             # SAGE.md/CLAUDE.md 向上发现 → 注入 system prompt。仅当会话已
             # 绑定 workspace 时注入; 任何失败静默跳过 (见 backend/chat/
@@ -2743,6 +2762,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 logger.warning(f"[REQ {request_id}] 用户消息持久化失败: {db_err}")
 
             done_reasoning: Optional[str] = None
+            # P2-4（2026-12-12）：引用接地报告 —— DONE 收尾时计算并推送
+            # （fail-open，None = 无报告/无 web 来源）。
+            citation_report: Optional[Dict[str, Any]] = None
 
             # L2 真流式 (2026-09-06): run_loop 在 THINKING 段实时发 CONTENT_DELTA
             # 事件时置位 —— 此时 DONE.content 已实时下发过,不再做假切块,
@@ -3078,6 +3100,33 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     r81_sources_json = json.dumps(
                         r81_turn_sources, ensure_ascii=False
                     )
+                # P2-4（2026-12-12）：答案级引用接地 —— 计算报告并合并
+                # scout_facts client_meta（fail-open：异常/无来源 → 不生成）。
+                citation_client_meta_json: Optional[str] = None
+                try:
+                    from backend.chat.grounded_citations import (
+                        build_citation_client_meta,
+                    )
+
+                    citation_report, citation_client_meta_json = (
+                        build_citation_client_meta(
+                            done_content,
+                            r81_turn_sources,
+                            (
+                                scout_facts_client_meta_json
+                                if not scout_facts_client_meta_written
+                                else None
+                            ),
+                        )
+                    )
+                    if citation_client_meta_json != scout_facts_client_meta_json:
+                        # 报告已并入 —— 终稿行只写合并载荷，scout 不再单独挂。
+                        scout_facts_client_meta_written = True
+                except Exception as citation_err:  # noqa: BLE001 — fail-open
+                    citation_report = None
+                    logger.debug(
+                        f"[REQ {request_id}] citation grounding skipped: {citation_err}"
+                    )
                 try:
                     message_repo.save(
                         DbMessage(
@@ -3117,10 +3166,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             ),
                             # 2026-11-27: 事实侦察清单 —— 单步 run 无 STEP_DONE，
                             # 清单挂这条终稿行。
+                            # P2-4（2026-12-12）：引用接地报告并入同一条
+                            # client_meta（已合并的载荷优先）。
                             client_meta=(
-                                scout_facts_client_meta_json
-                                if not scout_facts_client_meta_written
-                                else None
+                                citation_client_meta_json
+                                if citation_client_meta_json is not None
+                                else (
+                                    scout_facts_client_meta_json
+                                    if not scout_facts_client_meta_written
+                                    else None
+                                )
                             ),
                             sources=r81_sources_json,
                             finish_reason=getattr(done_event, "finish_reason", None),  # B2 截断标记
@@ -3271,6 +3326,21 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     except Exception:  # noqa: BLE001 — 队列满/关闭不阻塞主流程
                         logger.debug(
                             f"[REQ {request_id}] sources_used event push failed, ignored"
+                        )
+                # P2-4：引用接地报告在 DONE 前推送 —— 前端把「引用接地 N%」
+                # 徽章挂到 assistant 气泡（与 sources_used 同通道，fail-open）。
+                if citation_report is not None:
+                    try:
+                        await entry.queue.put(
+                            {
+                                "state": "citation_report",
+                                "session_id": data.session_id,
+                                "citation_report": citation_report,
+                            }
+                        )
+                    except Exception:  # noqa: BLE001 — 队列满/关闭不阻塞主流程
+                        logger.debug(
+                            f"[REQ {request_id}] citation_report event push failed, ignored"
                         )
                 # 2026-10-28 (Plan Mode 增强): 计划模式执行模式推荐 ——
                 # 分类器读计划原文判定 single/multi/ask_user，随 DONE 之前推给
