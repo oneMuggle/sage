@@ -618,60 +618,68 @@ class ContextPipeline:
             return messages, report
 
         # Layer 1.4: image_demotion（P2-E）
-        # 放在 microcompact 之前：microcompact 的 before/after 是纯文本口径
-        # （图片 data URL 只按字符串计），媒体密集消息在它之后会被误判为
-        # 低压力而提前返回，本层必须基于管线统一估算的 current_tokens 门控。
+        # 放在 microcompact 之前：microcompact 的层返回值是纯文本口径
+        # （图片 data URL 只按字符串计），媒体密集消息会被误判低压力。
+        # P2-F: 所有层的门控统一以维度化 estimate_messages_tokens 为准
+        # （current_tokens 为权威值），各层自身返回值不参与压力判断。
         # 必须在 first_aid 之前；保结构，preserve_structure=True 下同样执行。
         if self._should_run_image_demotion(cache_warm, current_tokens):
-            before, after = self._layer_image_demotion(messages)
-            if after < before:
+            self._layer_image_demotion(messages)
+            after = estimate_messages_tokens(messages)
+            if after < current_tokens:
                 report.layers_applied.append("image_demotion")
-                report.layer_savings["image_demotion"] = before - after
+                report.layer_savings["image_demotion"] = current_tokens - after
+            current_tokens = after
 
         # Layer 1: microcompact
-        before, after = self._layer_microcompact(messages)
-        if after < before:
+        self._layer_microcompact(messages)
+        after = estimate_messages_tokens(messages)
+        if after < current_tokens:
             report.layers_applied.append("microcompact")
-            report.layer_savings["microcompact"] = before - after
+            report.layer_savings["microcompact"] = current_tokens - after
+        current_tokens = after
 
-        if self._should_stop(after):
-            report.final_tokens = after
+        if self._should_stop(current_tokens):
+            report.final_tokens = current_tokens
             return messages, report
 
         # Layer 1.5: first_aid
-        before, after = self._layer_first_aid(messages)
-        if after < before:
+        self._layer_first_aid(messages)
+        after = estimate_messages_tokens(messages)
+        if after < current_tokens:
             report.layers_applied.append("first_aid")
-            report.layer_savings["first_aid"] = before - after
+            report.layer_savings["first_aid"] = current_tokens - after
+        current_tokens = after
 
-        if self._should_stop(after):
-            report.final_tokens = after
+        if self._should_stop(current_tokens):
+            report.final_tokens = current_tokens
             return messages, report
 
         # Layer 1.6: tail_demotion（M2）
         # P2-A: 暖缓存 + 压力 <85% 窗口时跳过（小回收不值得打断前缀命中）。
-        if self._should_run_tail_demotion(cache_warm, after):
-            before, after = self._layer_tail_demotion(messages)
-            if after < before:
+        if self._should_run_tail_demotion(cache_warm, current_tokens):
+            self._layer_tail_demotion(messages)
+            after = estimate_messages_tokens(messages)
+            if after < current_tokens:
                 report.layers_applied.append("tail_demotion")
-                report.layer_savings["tail_demotion"] = before - after
+                report.layer_savings["tail_demotion"] = current_tokens - after
+            current_tokens = after
 
-        if self._should_stop(after):
-            report.final_tokens = after
+        if self._should_stop(current_tokens):
+            report.final_tokens = current_tokens
             return messages, report
 
         # Layer 2: sliding_window
         if not preserve_structure:
-            before_tokens = estimate_messages_tokens(messages)
+            before_tokens = current_tokens
             messages, omitted = self._layer_sliding_window(messages)
             if omitted > 0:
-                after_tokens = estimate_messages_tokens(messages)
+                after = estimate_messages_tokens(messages)
                 report.layers_applied.append("sliding_window")
-                report.layer_savings["sliding_window"] = max(
-                    0, before_tokens - after_tokens
-                )
+                report.layer_savings["sliding_window"] = max(0, before_tokens - after)
+                current_tokens = after
 
-        report.final_tokens = estimate_messages_tokens(messages)
+        report.final_tokens = current_tokens
         return messages, report
 
     async def prepare_async(
