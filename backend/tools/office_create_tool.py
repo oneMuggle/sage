@@ -358,6 +358,31 @@ class OfficeCreateTool(BaseTool):
                                     "[{start_paragraph,page_setup,header,footer}]。"
                                     "颜色=6 位 hex（可带 #）。"
                                 ),
+                                "properties": {
+                                    "page": {"type": "object"},
+                                    "body": {"type": "object"},
+                                    "headings": {"type": "object"},
+                                    "title": {"type": "object"},
+                                    "caption": {"type": "object"},
+                                    "table_text": {"type": "object"},
+                                    "header": {"type": "object"},
+                                    "footer": {"type": "object"},
+                                    "numbering": {"type": "boolean"},
+                                    "bibliography": {"type": "object"},
+                                    "toc": {"type": "object"},
+                                    "first_page_different": {"type": "boolean"},
+                                    "first_page_header": {"type": "object"},
+                                    "first_page_footer": {"type": "object"},
+                                    "odd_even_pages": {"type": "boolean"},
+                                    "even_page_header": {"type": "object"},
+                                    "even_page_footer": {"type": "object"},
+                                    "section_breaks": {
+                                        "type": "array",
+                                        "items": {"type": "object"},
+                                    },
+                                    "figure_index": {"type": "object"},
+                                    "table_index": {"type": "object"},
+                                },
                             },
                             "format_spec_preset": {
                                 "type": "string",

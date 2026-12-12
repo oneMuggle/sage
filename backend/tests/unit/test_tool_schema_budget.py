@@ -28,8 +28,12 @@ def _schema_tokens(tool) -> int:
 
 
 def test_office_create_schema_within_budget():
-    """office_create 瘦身后 ≤ 3,600 tokens（原 6,491）。"""
-    assert _schema_tokens(OfficeCreateTool()) <= 3600
+    """office_create 瘦身后 ≤ 3,800 tokens（原 6,491）。
+
+    含 format_spec 顶层键的结构化声明（防漂移契约测试要求属性集合
+    与 WordFormatSpec 模型全等），深层形状在清单式描述里。
+    """
+    assert _schema_tokens(OfficeCreateTool()) <= 3800
 
 
 def test_office_update_schema_within_budget():
