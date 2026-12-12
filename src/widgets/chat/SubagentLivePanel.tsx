@@ -3,11 +3,7 @@ import { clsx } from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import {
-  projectLiveActivity,
-  type AgentActivityItem,
-  type AgentActivityStatus,
-} from '../../features/send-message/activityProjection';
+import { projectLiveActivity } from '../../features/send-message/activityProjection';
 import {
   selectSessionSlots,
   useChatStreamStore,
@@ -16,47 +12,7 @@ import {
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
 import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
-import { formatDuration } from './progress/progressFormat';
-
-/** P2-1：活动状态 → 行内 glyph / 主题色。 */
-const ACTIVITY_STATUS_GLYPH: Record<AgentActivityStatus, string> = {
-  running: '●',
-  completed: '✓',
-  error: '✗',
-  waiting: '⏳',
-  info: 'ℹ',
-};
-
-const ACTIVITY_STATUS_CLASS: Record<AgentActivityStatus, string> = {
-  running: 'text-primary',
-  completed: 'text-success',
-  error: 'text-error',
-  waiting: 'text-warning',
-  info: 'text-text-muted',
-};
-
-function ActivityRow({ activity }: { activity: AgentActivityItem }) {
-  return (
-    <li data-testid="subagent-activity-item" className="flex items-center gap-1.5 min-w-0">
-      <span
-        data-testid={`subagent-activity-${activity.status}`}
-        className={clsx('shrink-0', ACTIVITY_STATUS_CLASS[activity.status])}
-        aria-hidden="true"
-      >
-        {ACTIVITY_STATUS_GLYPH[activity.status]}
-      </span>
-      <span className="text-text-secondary truncate shrink-0 max-w-[40%]">{activity.title}</span>
-      {activity.detail && (
-        <span className="text-text-muted truncate min-w-0">· {activity.detail}</span>
-      )}
-      {typeof activity.durationMs === 'number' && activity.durationMs > 0 && (
-        <span className="text-text-muted tabular-nums shrink-0">
-          {formatDuration(activity.durationMs)}
-        </span>
-      )}
-    </li>
-  );
-}
+import { AgentActivityRow } from './AgentActivityRow';
 
 interface SubagentLivePanelProps {
   sessionId: string | null | undefined;
@@ -172,7 +128,7 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
                 {activities.length > 0 && (
                   <ul className="ml-4 space-y-0.5" data-testid="subagent-live-activities">
                     {activities.map((activity) => (
-                      <ActivityRow key={activity.id} activity={activity} />
+                      <AgentActivityRow key={activity.id} activity={activity} />
                     ))}
                   </ul>
                 )}
