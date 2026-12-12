@@ -139,6 +139,8 @@ export interface SessionUsage {
   compaction_stats?: CompactionStats | null;
   /** P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free） */
   cache_attribution?: CacheAttribution | null;
+  /** P2-E: TTL 过期机会观测（cache warmer 决策输入，content-free） */
+  cache_warm_observation?: CacheWarmObservation | null;
   // U17 (round4): 最近一次请求的模型与 prompt 用量——ContextMeter 数据源。
   // 上一轮 prompt_tokens 即当前上下文占用的最佳代理;无记录时为 null。
   last_model: string | null;
@@ -245,6 +247,24 @@ export interface CacheAttribution {
   gap_seconds?: number;
   previous_cache_hit?: number;
   current_cache_hit?: number;
+}
+
+/** P2-E: cache warmer 观测 —— TTL 过期导致的重编码机会（content-free） */
+export interface CacheWarmObservation {
+  ttl_seconds: number;
+  near_expiry_margin_seconds: number;
+  /** 最近观测窗口内的主链路请求数 */
+  samples: number;
+  /** 其中确证过缓存命中的请求数 */
+  hit_evidence_samples: number;
+  /** 上一请求命中、本轮因 TTL 过期未命中的次数 */
+  ttl_expired_count: number;
+  /** 其中间隔在近到期窗口内（一次 keep-alive 大概率可救）的次数 */
+  near_expiry_count: number;
+  /** 本可命中却被重编码的 token 合计 */
+  missed_tokens: number;
+  /** 近到期子集的 missed tokens */
+  missed_tokens_near_expiry: number;
 }
 
 export async function fetchSessionUsage(sessionId: string): Promise<SessionUsage> {
