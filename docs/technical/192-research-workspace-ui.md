@@ -105,14 +105,14 @@ IPC route 遵循既有领域分文件模式：导出 `Record<string, CommandRout
 |---|---|---|
 | `Layout.tsx` 条件渲染 | `App.tsx` 独立路由 `/research` | 页面级工作区用路由更干净，天然支持深链 |
 | 「复用 literature API」 | 走 `projectApi` 项目资料 API | `backend/literature/` 是 CLI/agent 驱动，无 router；项目资料表是唯一可用的真实后端数据源 |
-| 大纲 / 稿件挂后端 | store 内存态 `outline` / `draft` | 后端无 outline/draft API；先做本地脚手架 |
+| 大纲 / 稿件挂后端 | 规划大纲为 store 本地态；写作阶段有后端会话双模式（见 §197） | 后端无独立的规划大纲 API；写作会话已提供大纲/分节/draft 持久化，UI 保留本地回退 |
 | DOCX 导出 | 按钮禁用 + 提示 | 后端 11 端点无导出能力，不假造客户端 docx 生成 |
 | PDF 导出 | 新窗口渲染 HTML 后 `window.print()` | 无后端 PDF 渲染；`pdf-lib` 会丢排版，打印对话框可让用户存 PDF |
 | Pre/Post 各写一套检查逻辑 | 共享 `IntegrityCheckPanel` + 两个薄封装 | 两阶段逻辑完全相同，仅 stage 与文案不同 |
 
 ## 7. 已知限制
 
-- **不持久化**：流水线状态在 `StateStore` 内存态，后端重启丢失（后续 PR 解决）。
+- **本地态不持久化**：流水线状态与 checkpoint 自 §193 起持久化于后端 SQLite（前端 `openProject` 从后端恢复）；但规划阶段大纲与「本地草稿回退模式」仍是 store 内存态，刷新/重启丢失——写作阶段的会话模式（§197）不受此限。
 - **单项目**：一次只开一个工作区项目，不做多项目并行。
 - **离线不支持**：依赖后端流水线状态。
 
