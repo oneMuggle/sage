@@ -8,6 +8,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.95] - 2026-12-12
+
+### Added
+- feat(memory): P2——归档记忆只读视图 + 治理评测第 9 类 (#3718)
+- feat(cli): 新增 Sage Console 终端兜底 REPL 与 doctor 可执行修复 (#3713)
+- feat(chat): 展示档位策略表四档化（P2-3） (#3709)
+- feat(context): P2-E——选择性图片卸载 + cache warmer 观测 (#3706)
+- feat(research): agentic 端到端评测工具（写作/审稿工具循环） (#3704)
+- feat(memory): P1——分层预算回收 / 用户反馈闭环 / 候选打分缓存（#3699）
+- feat(chat): 委派工具卡 → 子代理活动嵌套树（P2-2） (#3700)
+- feat(context): v8——事件投影消费 surface_op（surface fold 投影） (#3697)
+- feat(chat): 子代理活动中央投影 + 回合相位机（P2-1） (#3694)
+- feat(research): 审稿人 agent 化 —— 共享窄只读循环 + 单发回落（SAGE_AGENTIC_REVIEW） (#3686)
+- feat(context): P2-D——项目指令冻结公告 + 压缩前记忆落盘 (#3684)
+- feat(orchestration): 计划级 verifier 强化（P1-6） (#3688)
+- feat(memory): 记忆治理 P0——工作记忆/会话摘要/低质量候选激活与防膨胀 (#3678)
+- feat(research): 工具循环写作 —— 可选 agentic 分节写作（SageAgent 只读循环 + 失败回退） (#3679)
+- feat(orchestration): 并行任务写范围重叠警告（P1-5） (#3680)
+- feat(research): 全文通道 —— 护照全文索引与混合检索接地（嵌入检索首批） (#3665)
+- feat(context): 上下文管理 P2-C——Surface 账本第一步（压缩 replace 元数据 + 折叠对拍） (#3668)
+- feat(orchestration): scout 结构化输出 + deep 泛化（P1-4） (#3670)
+- feat(context): 大窗口压缩阈值修正——90% 比例上限 + 实际输出预留 + 保留区缩放 (#3667)
+- feat(orchestration): 阻塞原因枚举 WaitReason（P1-3） (#3660)
+- feat(context): 上下文管理 P2-B——缓存证据化（cache clock）+ 摘要输入 Htrim/Hall 裁剪阶梯 (#3661)
+- feat(benchmark): 评测基准第 8 类 grounding_selection（证据选片 6 例） (#3637)
+- feat(context): 上下文管理 P2-A——缓存温热经济学与媒体急救（暖缓存 tail 门控 / 溢出媒体优先剥离） (#3652)
+- feat(task-system): 批次 3D — 心跳结算/usage_limited/加权里程碑/fresh-context/幂等回执（G11–G15） (#3651)
+
+### Fixed
+- fix(context): P2-F——媒体/预算口径一致性（媒体计价助手 + 管线门控统一） (#3722)
+- fix(context): v8 补丁——surface 折叠消费 message.deleted（rewind/重新生成 parity） (#3716)
+- fix(memory): 质量合并不清理保留策略保护的记忆（#3689）
+
 ## [v0.4.9-alpha.94] - 2026-12-09
 
 ### Added
