@@ -21,6 +21,7 @@ from backend.orchestration.research_report import (
 from backend.wiki.deep_research import ResearchTask, deep_research
 from backend.wiki.llm_context import make_llm_context
 from backend.wiki.research_jobs import (
+    ResearchJobBusyError,
     ResearchJobRepository,
     finish_research_run,
     mark_research_interrupted,
@@ -36,7 +37,7 @@ logger = logging.getLogger(__name__)
 SCOUT_DEEP_TIMEOUT_S = 120
 
 
-async def research(
+async def research(  # noqa: PLR0911 — 各降级出口独立易读（空报告/跳过/正常）
     topic: str,
     project_path: Path,
     settings: Any = None,
@@ -95,6 +96,10 @@ async def research(
                     len(task.queries),
                     len(task.web_results),
                 )
+    except ResearchJobBusyError:
+        # 同主题任务正被并发持有（lease 未过期）：跳过本轮，避免重复烧 token。
+        logger.info("scout_deep: 同主题深调研进行中，本轮跳过")
+        return ResearchReport(topic=topic, confidence=0, estimated_effort="中")
     except Exception as job_err:  # noqa: BLE001 — 持久化增强 fail-open
         logger.debug("scout_deep: research job prepare skipped: %s", job_err)
 
