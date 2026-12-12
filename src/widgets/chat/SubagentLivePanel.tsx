@@ -4,12 +4,59 @@ import { ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import {
+  projectLiveActivity,
+  type AgentActivityItem,
+  type AgentActivityStatus,
+} from '../../features/send-message/activityProjection';
+import {
   selectSessionSlots,
   useChatStreamStore,
   type TaskBoardState,
 } from '../../features/send-message/chatStreamStore';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
 import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
+
+import { formatDuration } from './progress/progressFormat';
+
+/** P2-1：活动状态 → 行内 glyph / 主题色。 */
+const ACTIVITY_STATUS_GLYPH: Record<AgentActivityStatus, string> = {
+  running: '●',
+  completed: '✓',
+  error: '✗',
+  waiting: '⏳',
+  info: 'ℹ',
+};
+
+const ACTIVITY_STATUS_CLASS: Record<AgentActivityStatus, string> = {
+  running: 'text-primary',
+  completed: 'text-success',
+  error: 'text-error',
+  waiting: 'text-warning',
+  info: 'text-text-muted',
+};
+
+function ActivityRow({ activity }: { activity: AgentActivityItem }) {
+  return (
+    <li data-testid="subagent-activity-item" className="flex items-center gap-1.5 min-w-0">
+      <span
+        data-testid={`subagent-activity-${activity.status}`}
+        className={clsx('shrink-0', ACTIVITY_STATUS_CLASS[activity.status])}
+        aria-hidden="true"
+      >
+        {ACTIVITY_STATUS_GLYPH[activity.status]}
+      </span>
+      <span className="text-text-secondary truncate shrink-0 max-w-[40%]">{activity.title}</span>
+      {activity.detail && (
+        <span className="text-text-muted truncate min-w-0">· {activity.detail}</span>
+      )}
+      {typeof activity.durationMs === 'number' && activity.durationMs > 0 && (
+        <span className="text-text-muted tabular-nums shrink-0">
+          {formatDuration(activity.durationMs)}
+        </span>
+      )}
+    </li>
+  );
+}
 
 interface SubagentLivePanelProps {
   sessionId: string | null | undefined;
@@ -87,6 +134,12 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
           {Array.from(groups.entries()).map(([agentId, group]) => {
             const latest = latestStepLabel(group[group.length - 1]?.live);
             const first = group[0];
+            // P2-1：中央投影 —— 该 agent 组最近 3 条活动（工具配对/审批/失败）。
+            // 组内多任务按事件时间排序后再取尾部（plan 顺序不等于时间顺序）。
+            const activities = group
+              .flatMap(({ live }) => projectLiveActivity(live).items)
+              .sort((a, b) => a.ts - b.ts)
+              .slice(-3);
             return (
               <li key={agentId} data-testid="subagent-live-agent-group" className="space-y-0.5">
                 <div className="flex items-center gap-2 min-w-0">
@@ -116,6 +169,13 @@ export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) 
                   )}
                   <span className="text-text-secondary truncate">{latest}</span>
                 </div>
+                {activities.length > 0 && (
+                  <ul className="ml-4 space-y-0.5" data-testid="subagent-live-activities">
+                    {activities.map((activity) => (
+                      <ActivityRow key={activity.id} activity={activity} />
+                    ))}
+                  </ul>
+                )}
                 {group.length > 1 && (
                   <ul className="ml-4 space-y-0.5">
                     {group.map(({ item, live }) => (
