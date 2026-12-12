@@ -6,7 +6,11 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+<<<<<<< HEAD
 from typing import Optional, Tuple
+=======
+from typing import Optional
+>>>>>>> origin/main
 
 
 class UserIntent(str, Enum):
@@ -28,7 +32,11 @@ class SeedLiterature:
     """
 
     title: str
+<<<<<<< HEAD
     authors: Tuple[str, ...]
+=======
+    authors: tuple[str, ...]
+>>>>>>> origin/main
     year: Optional[int]
     url: Optional[str]
     relevance_note: str
@@ -78,7 +86,11 @@ class IdeaQualityAxis:
 
     axis: str
     score: int
+<<<<<<< HEAD
     evidence: Tuple[str, ...] = ()
+=======
+    evidence: tuple[str, ...] = ()
+>>>>>>> origin/main
     rationale: str = ""
 
 
@@ -90,7 +102,11 @@ class IdeaQuality:
     优先于绝对分（本项目其它门禁同此立场）。
     """
 
+<<<<<<< HEAD
     axes: Tuple[IdeaQualityAxis, ...] = ()
+=======
+    axes: tuple[IdeaQualityAxis, ...] = ()
+>>>>>>> origin/main
     pairwise_wins: int = 0
     pairwise_losses: int = 0
 
@@ -100,6 +116,7 @@ class RQBrief:
     """Research Question Brief：选题对话收敛后的结构化产出。"""
 
     research_question: str
+<<<<<<< HEAD
     hypotheses: Tuple[str, ...]
     key_concepts: Tuple[str, ...]
     method_hints: Tuple[str, ...]
@@ -107,6 +124,15 @@ class RQBrief:
     user_intent: str  # "exploratory" | "goal_oriented"
     # ── P2-3：可证伪性与选题质量（全部带默认值，旧会话回读兼容）──
     falsification_predictions: Tuple[FalsificationPrediction, ...] = ()
+=======
+    hypotheses: tuple[str, ...]
+    key_concepts: tuple[str, ...]
+    method_hints: tuple[str, ...]
+    seed_literature: tuple[SeedLiterature, ...]
+    user_intent: str  # "exploratory" | "goal_oriented"
+    # ── P2-3：可证伪性与选题质量（全部带默认值，旧会话回读兼容）──
+    falsification_predictions: tuple[FalsificationPrediction, ...] = ()
+>>>>>>> origin/main
     naive_baseline: Optional[NaiveBaseline] = None
     idea_quality: Optional[IdeaQuality] = None
 
@@ -129,7 +155,11 @@ class IdeationSession:
     workspace_id: Optional[str]
     status: UserIntent
     initial_direction: str
+<<<<<<< HEAD
     turns: Tuple[IdeationTurn, ...]
+=======
+    turns: tuple[IdeationTurn, ...]
+>>>>>>> origin/main
     brief: Optional[RQBrief]
     max_turns: int = 10
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+

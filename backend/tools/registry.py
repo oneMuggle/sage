@@ -93,7 +93,11 @@ class ToolRegistry:
             logger.info(f"按禁用清单摘除工具: {', '.join(removed)}")
         return removed
 
+<<<<<<< HEAD
     def get(self, name: str) -> Optional[BaseTool]:
+=======
+    def get(self, name: str) -> BaseTool | None:
+>>>>>>> origin/main
         """
         获取工具
 

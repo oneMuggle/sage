@@ -3628,6 +3628,13 @@ from backend.api.legacy_memory_feedback_routes import (
 # 2026-12-10 P0: 记忆治理统计（计数 + 最近运行 + 策略值）。
 from backend.api.legacy_memory_governance_routes import (
     router as legacy_memory_governance_routes_router,
+<<<<<<< HEAD
+=======
+)
+from backend.api.legacy_memory_list_routes import router as legacy_memory_list_routes_router
+from backend.api.legacy_memory_quality_routes import (
+    router as legacy_memory_quality_routes_router,
+>>>>>>> origin/main
 )
 from backend.api.legacy_memory_list_routes import router as legacy_memory_list_routes_router
 from backend.api.legacy_memory_quality_routes import router as legacy_memory_quality_routes_router

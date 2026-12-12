@@ -95,7 +95,11 @@ CREATE INDEX IF NOT EXISTS idx_agent_deliveries_pending
 
 | 风险 | 应对 |
 | --- | --- |
+<<<<<<< HEAD
 | 迁移编号冲突（并发批次） | 开工时确认 v43 空闲（v42 已被 3B 同步占用）；win7 同步时两分支同号 |
+=======
+| 迁移编号冲突（并发批次） | 开工时确认 v43 空闲（v42 已被闲时去重占用）；win7 同步时两分支同号 |
+>>>>>>> origin/main
 | `inject_system_note` 返回 False 的旧调用方依赖 | 仅改 `_notify_main_agent` 内部返回；其余调用点不变 |
 | 补达文案重复 | 唯一键 + delivered 标记；测试覆盖二次 preload 不重投 |
 | 账本表膨胀 | 本轮只取 pending 前 10；dropped/过期清理留待后续（表小） |

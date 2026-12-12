@@ -72,7 +72,11 @@ P1-2 证据绑定 / P2-1 种子核验 / P2-2 评测基准同一风格）：
 | `src/features/research-ideation/types.ts` | 新类型 |
 | `src/features/research-workspace/stages/IdeationStage.tsx` | 门禁卡片 + 推进禁用 |
 | `src/features/research-workspace/__tests__/IdeationStage.test.tsx` | 前端用例 |
+<<<<<<< HEAD
 | `docs/technical/204-research-falsification-gate.md` + README | 文档 §204 |
+=======
+| `docs/technical/200-research-falsification-gate.md` + README | 文档 §200 |
+>>>>>>> origin/main
 
 ---
 
@@ -204,7 +208,11 @@ def check_idea_quality(brief, source_text) -> IdeaQualityCheck
 - [x] T3：agent/router/store 接线（含 is_verified 持久化修复）
 - [x] T4：前端类型 + 门禁卡片 + 推进禁用
 - [x] T5：评测基准第 6 类门禁
+<<<<<<< HEAD
 - [x] T6：全量验证（pytest/ruff/py38/前端）+ 文档 §204
+=======
+- [x] T6：全量验证（pytest/ruff/py38/前端）+ 文档 §200
+>>>>>>> origin/main
 
 ---
 

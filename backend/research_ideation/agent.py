@@ -11,7 +11,11 @@ import logging
 import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
+<<<<<<< HEAD
 from typing import List, Optional, Tuple
+=======
+from typing import List, Optional
+>>>>>>> origin/main
 
 from backend.core.legacy.llm_client import LLMClient
 from backend.research_ideation.intent_detector import detect_intent
@@ -201,7 +205,11 @@ class ResearchIdeationAgent:
     async def _call_llm(
         self,
         session: IdeationSession,
+<<<<<<< HEAD
         extra_turns: Tuple[IdeationTurn, ...] = (),
+=======
+        extra_turns: tuple[IdeationTurn, ...] = (),
+>>>>>>> origin/main
     ) -> str:
         remaining = session.max_turns - len(session.turns) - len(extra_turns)
         messages: List[dict] = [
@@ -274,7 +282,11 @@ def _as_int(value: object, default: int = 0) -> int:
         return default
 
 
+<<<<<<< HEAD
 def _parse_predictions(raw: object) -> Tuple[FalsificationPrediction, ...]:
+=======
+def _parse_predictions(raw: object) -> tuple[FalsificationPrediction, ...]:
+>>>>>>> origin/main
     """解析可证伪性预测列表（容错：非列表/非字典元素跳过）。"""
     if not isinstance(raw, list):
         return ()

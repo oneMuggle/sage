@@ -379,7 +379,11 @@ async def _maybe_auto_compact_session(
     context_window: Optional[int] = None,
     tools_tokens: int = 0,
     flush_memory: bool = True,
+<<<<<<< HEAD
 ) -> Optional[Dict[str, int]]:
+=======
+) -> Dict[str, int] | None:
+>>>>>>> origin/main
     """聊天请求层的自动压缩钩子（M4）。
 
     在 run_loop 之前检查会话历史：达到压缩阈值时先压缩再继续。

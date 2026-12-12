@@ -353,9 +353,15 @@ class ApprovalRequest:
         args: Optional[Dict[str, Any]],
         risk: str,
         message: str,
+<<<<<<< HEAD
         workspace_root: Optional[str] = None,
         plugin_name: Optional[str] = None,
         tool_call_id: Optional[str] = None,
+=======
+        workspace_root: str | None = None,
+        plugin_name: str | None = None,
+        tool_call_id: str | None = None,
+>>>>>>> origin/main
     ) -> ApprovalRequest:
         """工厂：生成 UUID + 时间戳 + 脱敏参数摘要 + 写类工具 diff 预览。"""
         return cls(

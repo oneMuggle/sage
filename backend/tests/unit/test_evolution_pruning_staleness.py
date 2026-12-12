@@ -8,6 +8,10 @@ from backend.scheduler.evolution import MemoryPruningTask
 from backend.tests.unit.test_evolution_tasks import (
     MS_PER_DAY,
     _fetch_episodic,
+<<<<<<< HEAD
+=======
+    _insert_agent,
+>>>>>>> origin/main
     _insert_episodic,
     _now_ms,
 )
@@ -166,3 +170,29 @@ class TestFeedbackProtection:
         row = _fetch_episodic(db, "m-legacy-null")
         assert row is not None
         assert row["is_valid"] == 1
+<<<<<<< HEAD
+=======
+
+    async def test_retention_protected_duplicate_not_quality_pruned(
+        self, setup_test_db
+    ):
+        """保留策略（None=永久）保护的近重复副本不得被质量合并清理。"""
+        db = setup_test_db
+        _insert_agent(db, "agent-forever", retention_days=None)
+        content = "用户偏好深色主题界面配色方案"
+        _insert_episodic(
+            db, content=content, importance=5, access_count=3, created_at=_now_ms()
+        )
+        protected_copy = _insert_episodic(
+            db,
+            content=content,
+            importance=1,
+            access_count=0,
+            created_at=_now_ms() - 200 * MS_PER_DAY,
+            agent_id="agent-forever",
+        )
+
+        await MemoryPruningTask(db=db).run_async()
+
+        assert _fetch_episodic(db, protected_copy)["is_valid"] == 1
+>>>>>>> origin/main
