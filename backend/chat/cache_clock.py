@@ -55,6 +55,9 @@ class CacheClock:
         self._last_touch: Optional[float] = None
         self._last_read_tokens: int = 0
         self._ever_had_evidence: bool = False
+        #: P2-G：路由键（provider|base_url|model）。变化即视为不同缓存域，
+        #: 旧路由的证据（proven/cold）不能沿用。
+        self._route_key: Optional[str] = None
 
     def _ttl(self) -> int:
         if self._ttl_override is not None:
@@ -66,9 +69,24 @@ class CacheClock:
         return resolve_cache_ttl_seconds()
 
     def observe(
-        self, usage: Optional[Dict[str, Any]], *, now_monotonic: Optional[float] = None
+        self,
+        usage: Optional[Dict[str, Any]],
+        *,
+        now_monotonic: Optional[float] = None,
+        route_key: Optional[str] = None,
     ) -> None:
-        """记录一次响应的缓存证据（非 dict / None 忽略）。"""
+        """记录一次响应的缓存证据（非 dict / None 忽略）。
+
+        P2-G：给定 ``route_key`` 且与上次不同 → 先清空旧路由的证据
+        （不同 endpoint/model 的缓存互相独立，沿用会把新路由的"未知"
+        误判成旧路由的冷/暖）。
+        """
+        if route_key is not None:
+            if self._route_key is not None and route_key != self._route_key:
+                self._last_touch = None
+                self._last_read_tokens = 0
+                self._ever_had_evidence = False
+            self._route_key = route_key
         if not isinstance(usage, dict):
             return
         current = (

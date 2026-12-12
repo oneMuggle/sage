@@ -236,7 +236,7 @@ export interface CompactionStats {
 
 /** P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free） */
 export interface CacheAttribution {
-  kind: 'warm' | 'break' | 'small_prompt' | 'no_data' | 'unavailable';
+  kind: 'warm' | 'break' | 'small_prompt' | 'no_data' | 'unavailable' | 'route_changed';
   reason?:
     | 'compaction'
     | 'ttl_expired'
@@ -247,6 +247,11 @@ export interface CacheAttribution {
   gap_seconds?: number;
   previous_cache_hit?: number;
   current_cache_hit?: number;
+  /** P2-G：route_changed 时的前后路由（端点/模型切换即缓存域切换） */
+  previous_model?: string | null;
+  current_model?: string | null;
+  previous_endpoint_id?: string | null;
+  current_endpoint_id?: string | null;
 }
 
 /** P2-E: cache warmer 观测 —— TTL 过期导致的重编码机会（content-free） */
