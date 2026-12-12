@@ -212,7 +212,7 @@ function MessageComponent({
     filename: string;
     page?: number;
   } | null>(null);
-  // 思考展示档位（detail / trace / result）→ 渲染契约
+  // 思考展示档位（verbose / detail / trace / result）→ 渲染契约
   // （工具分组阈值 / 折叠默认态 / 是否展示思考面板）
   const { mode } = useDisplayMode(message.session_id, message.id);
   const contract = useMemo(() => getDisplayContract(mode), [mode]);

@@ -7,12 +7,15 @@
  * ``parent_tool_call_id`` 关联），树构建/上限/环检测在
  * ``features/send-message/toolCallTree.ts``（纯函数）。
  *
- * 默认折叠（一行摘要）；展开显示任务行 + 缩进活动行。纯展示，无交互副作用。
+ * 默认折叠（一行摘要）；verbose 档默认展开。展开显示任务行 + 缩进活动行
+ * （result 档隐藏活动明细）。纯展示，无交互副作用。
  */
 import { clsx } from 'clsx';
 import { ChevronDown } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { getDisplayContract } from '../../features/chat/displayMode/resolveDisplayMode';
+import { useDisplayMode } from '../../features/chat/displayMode/useDisplayMode';
 import type { AgentTurnPhase } from '../../features/send-message/activityProjection';
 import {
   selectSessionSlots,
@@ -48,7 +51,7 @@ interface DelegateSubagentTreeProps {
   sessionId?: string | null;
 }
 
-function TaskNode({ node }: { node: SubagentTreeNode }) {
+function TaskNode({ node, showActivities }: { node: SubagentTreeNode; showActivities: boolean }) {
   return (
     <li data-testid={`delegate-tree-task-${node.taskId}`} className="space-y-0.5">
       <div className="flex items-center gap-1.5 min-w-0">
@@ -68,7 +71,7 @@ function TaskNode({ node }: { node: SubagentTreeNode }) {
         </span>
         <span className="text-text-secondary truncate">{node.goal}</span>
       </div>
-      {node.activities.length > 0 && (
+      {showActivities && node.activities.length > 0 && (
         <ul className="ml-4 space-y-0.5">
           {node.activities.map((activity) => (
             <AgentActivityRow
@@ -79,7 +82,7 @@ function TaskNode({ node }: { node: SubagentTreeNode }) {
           ))}
         </ul>
       )}
-      {node.omittedActivities > 0 && (
+      {showActivities && node.omittedActivities > 0 && (
         <div data-testid="delegate-tree-omitted-activities" className="ml-4 text-text-muted">
           另有 {node.omittedActivities} 条活动未展示
         </div>
@@ -94,7 +97,17 @@ export function DelegateSubagentTree({ parentToolCallId, sessionId }: DelegateSu
   // 每条 live 事件会重建 taskBoard 引用 → 本卡重算一次；数据量有界
   // （节点 ≤8 × 活动 ≤20），长会话下按卡线性放大但无失控风险。
   const board = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
-  const [collapsed, setCollapsed] = useState(true);
+  // P2-3：按会话展示档位 —— verbose 默认展开、活动上限随档位。
+  const { mode: displayMode } = useDisplayMode(sessionId ?? null, null);
+  const displayContract = getDisplayContract(displayMode);
+  const [collapsed, setCollapsed] = useState(!displayContract.delegateTreeExpanded);
+  // 档位真正变化时同步默认展开/折叠（保留用户手动切换 —— 仅档位变化才重置）。
+  const policyExpandedRef = useRef(displayContract.delegateTreeExpanded);
+  useEffect(() => {
+    if (policyExpandedRef.current === displayContract.delegateTreeExpanded) return;
+    policyExpandedRef.current = displayContract.delegateTreeExpanded;
+    setCollapsed(!displayContract.delegateTreeExpanded);
+  }, [displayContract.delegateTreeExpanded]);
 
   const tree = useMemo(
     () =>
@@ -102,8 +115,9 @@ export function DelegateSubagentTree({ parentToolCallId, sessionId }: DelegateSu
         parentToolCallId,
         live: board?.live,
         plan: board?.plan,
+        maxActivities: displayContract.activityLimit,
       }),
-    [parentToolCallId, board?.live, board?.plan],
+    [parentToolCallId, board?.live, board?.plan, displayContract.activityLimit],
   );
 
   if (tree.nodes.length === 0) return null;
@@ -137,7 +151,11 @@ export function DelegateSubagentTree({ parentToolCallId, sessionId }: DelegateSu
       {!collapsed && (
         <ul className="px-2 pb-1.5 space-y-1">
           {tree.nodes.map((node) => (
-            <TaskNode key={node.taskId} node={node} />
+            <TaskNode
+              key={node.taskId}
+              node={node}
+              showActivities={displayContract.activityDetail}
+            />
           ))}
         </ul>
       )}

@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { displayModeStore } from '../../../features/chat/displayMode/displayModeStore';
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
 import type { SubagentLiveEvent } from '../../../shared/api/types';
 import { DelegateSubagentTree } from '../DelegateSubagentTree';
@@ -44,6 +45,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useChatStreamStore.getState().resetAll();
+  displayModeStore.clearAll();
 });
 
 describe('DelegateSubagentTree', () => {
@@ -172,7 +174,8 @@ describe('DelegateSubagentTree', () => {
 });
 
 describe('DelegateSubagentTree 评审回归（P2-2）', () => {
-  it('活动超默认上限 10 显示省略提示', () => {
+  it('活动超默认档位（trace）上限 6 显示省略提示', () => {
+    displayModeStore.setSession(SESSION, 'trace');
     const events = Array.from({ length: 12 }, (_, index) => ({
       state: 'subagent_event',
       run_id: 'r1',
@@ -191,7 +194,7 @@ describe('DelegateSubagentTree 评审回归（P2-2）', () => {
     render(<DelegateSubagentTree parentToolCallId="call-1" sessionId={SESSION} />);
     fireEvent.click(screen.getByTestId('delegate-tree-toggle'));
     expect(screen.getByTestId('delegate-tree-omitted-activities')).toHaveTextContent(
-      '另有 2 条活动未展示',
+      '另有 6 条活动未展示',
     );
   });
 
@@ -240,5 +243,28 @@ describe('DelegateSubagentTree 评审回归（P2-2）', () => {
     fireEvent.click(toggles[1]);
     expect(screen.getByTestId('delegate-tree-task-t1')).toBeInTheDocument();
     expect(screen.getByTestId('delegate-tree-task-t2')).toBeInTheDocument();
+  });
+});
+
+describe('DelegateSubagentTree 展示档位（P2-3）', () => {
+  it('verbose 档默认展开任务树（无需点击）', () => {
+    displayModeStore.setSession(SESSION, 'verbose');
+    seedBoard([{ task_id: 't1', agent_id: 'coder', goal: 'g1' }], {
+      t1: {
+        liveStep: '执行中',
+        waitingApproval: null,
+        events: [
+          liveEvent('tool_call', {
+            task_id: 't1',
+            parent_tool_call_id: 'call-1',
+            tool_name: 'read_file',
+            tool_call_id: 'c1',
+          }),
+        ],
+      },
+    });
+    render(<DelegateSubagentTree parentToolCallId="call-1" sessionId={SESSION} />);
+    // verbose 档 delegateTreeExpanded=true → 任务行直接可见
+    expect(screen.getByTestId('delegate-tree-task-t1')).toBeInTheDocument();
   });
 });
