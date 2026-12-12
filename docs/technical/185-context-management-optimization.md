@@ -870,6 +870,52 @@ legacy `/chat/stream` 读 `SAGE_EVENT_PROJECTION_SURFACE_FOLD`（默认 `"1"`，
 `integration/test_chat_auto_compaction`（真实压缩后事件/表投影逐条一致、
 两次压缩请求装配 parity、第二次 op `start_seq > end_seq`）；perf
 投影预算 8 例通过。
+### 8.16 P2-E：选择性图片卸载 / cache warmer 观测（2026-12-12）
+
+**1. 选择性图片卸载（`backend/chat/image_demotion.py` + 管线层 1.4）**
+
+- 前提：sage 的历史消息不持久化图片（messages/事件只存文本），本层
+  作用于**当前请求内的多图 + 临时截图反馈**；未来图片持久化后自动覆盖。
+- `demote_stale_images`：保留最新 ``keep_recent`` 张媒体 part，其余替换
+  为文本占位；幂等、保结构（不增删消息 / 不改 role / tool_calls /
+  tool_call_id）；纯图片消息保留占位文本（非空 content）。
+- 管线门控（`ContextPipeline._should_run_image_demotion`）：窗口未知或
+  开关关闭不执行；冷缓存压力 ≥ 0.70（`SAGE_IMAGE_DEMOTION_THRESHOLD`）
+  执行；暖缓存压力 ≥ max(触发线, 0.85) 才执行（改写图片 part 会打断
+  缓存前缀）。env：`SAGE_IMAGE_DEMOTION`（默认 1）/
+  `SAGE_IMAGE_DEMOTION_KEEP_RECENT`（默认 2）。
+- **实现顺序**：层放在 microcompact **之前** —— microcompact 的
+  before/after 是纯文本口径（图片 data URL 只按字符串计），媒体密集
+  消息在它之后会被误判为低压力而提前返回。
+
+**2. 两处媒体结构隐患修复**
+
+- `context_first_aid._compact_entry`：非 str content（多模态 part 列表）
+  直通 —— 旧实现 ``str(list)`` 会把图片块变成 Python repr 并写回。
+- `overflow_recovery.strip_media_for_retry`：纯媒体消息剥离后补文本占位，
+  避免空 ``content: []`` 被 provider 拒绝。
+
+**3. cache warmer 观测（`backend/chat/cache_warm_observation.py`）**
+
+- 纯读侧统计、写路径零改动（不新增字段/不触碰 record/observe）。对同一
+  会话相邻两条主链路 usage：``prev_hit > 0 && curr_hit == 0 &&
+  gap > TTL``；排除模型切换、``(prev, curr]`` 内 compaction、prompt 缩水
+  <80%、prompt <1024、非正间隔。
+- 指标：`ttl_expired_count`、`near_expiry_count`（`gap ≤ TTL +
+  min(TTL,120)s`）、`missed_tokens`（`max(0, min(prev.prompt,
+  curr.prompt) - curr_hit)`）、`missed_tokens_near_expiry`。
+- `UsageTracker.cache_warm_observation(session_id)` 注入
+  `session_summary`（`/usage/session` 自动带出）；DB 异常 fail-open 返回
+  零值骨架；仅最近 500 条主链路请求、走 `idx_usage_events_session`。
+- 前端：`ContextMeter` 压缩统计块内，仅 `ttl_expired_count > 0` 时显示
+  「缓存过期机会 N 次（近到期 M 次，约 X tokens 可省）」。
+
+**测试**：`test_image_demotion`（11）、
+`test_context_pipeline_image_demotion`（9：压力/暖缓存门控、env、
+preserve_structure、幂等）、first_aid list-content 用例、溢出空占位
+用例、`test_cache_warm_observation`（18：口径矩阵 + DB 接线 + summary
+注入 + fail-open）；宽口径 `-k context|image|media|usage|warm` 1190
+passed；py38 扫描 0 违规；架构基线 `usage_tracker` → 1215。
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
