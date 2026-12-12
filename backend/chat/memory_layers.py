@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict
+from typing import Dict, Iterable, Optional, Set
 
 from backend.chat.token_estimator import estimate_tokens
 
@@ -28,14 +28,47 @@ LAYER_SHARES: Dict[str, float] = {
 TRUNCATION_MARKER = "\n…[记忆已按预算截断]"
 
 
-def layer_token_budgets(total_tokens: int) -> Dict[str, int]:
-    """把记忆总预算按占比切到各层；舍入余数并入 working。"""
+def layer_token_budgets(
+    total_tokens: int,
+    active_layers: Optional[Iterable[str]] = None,
+) -> Dict[str, int]:
+    """把记忆总预算按占比切到各层。
+
+    ``active_layers`` 给定时：无内容的层额度为 0，有内容的层按原占比
+    归一化分享全部预算（空层额度回收）。``None`` 保持 P1-13 旧口径
+    （舍入余数并入 working）。
+    """
     if total_tokens <= 0:
         return {layer: 0 for layer in LAYER_SHARES}
-    budgets = {
-        layer: int(total_tokens * share) for layer, share in LAYER_SHARES.items()
+    if active_layers is None:
+        budgets = {
+            layer: int(total_tokens * share) for layer, share in LAYER_SHARES.items()
+        }
+        budgets["working"] += total_tokens - sum(budgets.values())
+        return budgets
+
+    active: Set[str] = {
+        str(layer) for layer in active_layers if layer in LAYER_SHARES
     }
-    budgets["working"] += total_tokens - sum(budgets.values())
+    if not active:
+        return {layer: 0 for layer in LAYER_SHARES}
+    share_sum = sum(LAYER_SHARES[layer] for layer in active)
+    budgets = {
+        layer: (
+            int(total_tokens * LAYER_SHARES[layer] / share_sum)
+            if layer in active
+            else 0
+        )
+        for layer in LAYER_SHARES
+    }
+    remainder = total_tokens - sum(budgets.values())
+    if remainder:
+        # 余数给预算最大的活跃层（LAYER_SHARES 顺序下首个最大，确定性）
+        target = max(
+            (layer for layer in LAYER_SHARES if layer in active),
+            key=lambda layer: budgets[layer],
+        )
+        budgets[target] += remainder
     return budgets
 
 
@@ -71,14 +104,18 @@ def fit_text_to_tokens(
 
 @dataclass
 class MemoryLayerBudget:
-    """分层预算账本：每层独立剩余额度，``fit`` 后扣减。"""
+    """分层预算账本：每层独立剩余额度，``fit`` 后扣减。
+
+    ``active_layers`` 给定时启用空层额度回收（见 ``layer_token_budgets``）。
+    """
 
     total_tokens: int
+    active_layers: Optional[Set[str]] = None
     budgets: Dict[str, int] = field(init=False)
     used: Dict[str, int] = field(init=False)
 
     def __post_init__(self) -> None:
-        self.budgets = layer_token_budgets(self.total_tokens)
+        self.budgets = layer_token_budgets(self.total_tokens, self.active_layers)
         self.used = {layer: 0 for layer in self.budgets}
 
     def remaining(self, layer: str) -> int:
