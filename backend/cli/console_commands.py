@@ -1,0 +1,126 @@
+# ruff: noqa: T201, PLR0911
+"""REPL 内的 slash 命令分发。
+
+``dispatch_command(app, line)`` 返回 ``True`` 表示退出 REPL。
+命令实现全部委托给 :class:`backend.cli.console_repl.ConsoleApp`，本模块只做解析。
+"""
+from __future__ import annotations
+
+from typing import List
+
+from backend.cli.console_repl import ConsoleApp
+
+HELP_TEXT = """可用命令：
+  /help                 显示本帮助
+  /new [title]          新建会话
+  /sessions             列出最近会话
+  /resume <id>          恢复指定会话
+  /model [name]         查看或切换会话模型
+  /status               后端 / 会话 / 挂起请求状态
+  /doctor [fix|dry-run] 环境自检；fix 执行已注册的安全修复
+  /compact              压缩当前会话上下文
+  /skills [run <name>]  列出技能；run 执行技能
+  /jobs [cancel <id>]   列出后台任务；cancel 取消任务
+  /support              生成支持包（交 IT/支持）
+  /rescue               进入修复工具（rescue REPL）
+  /web                  提示网页模式启动方式
+  /verbose [on|off]     切换调试事件输出
+  /clear                清屏
+  /exit                 退出
+
+直接输入文本 = 发送聊天消息；Ctrl+C 中断生成，Ctrl+D 退出。"""
+
+
+def _clear_screen(app: ConsoleApp) -> None:
+    if app.interactive:
+        app.out.write("\x1b[2J\x1b[H")
+        app.out.flush()
+    else:
+        app.say("（非交互模式，忽略 /clear）")
+
+
+def dispatch_command(app: ConsoleApp, line: str) -> bool:
+    """解析并执行 slash 命令；返回 True 时退出 REPL。"""
+    parts = line[1:].strip().split()
+    if not parts:
+        app.say("空命令；输入 /help 查看帮助。")
+        return False
+
+    command = parts[0].lower()
+    args: List[str] = parts[1:]
+
+    if command in ("exit", "quit", "q"):
+        return True
+
+    if command == "help":
+        app.say(HELP_TEXT)
+        return False
+
+    if command == "new":
+        app.new_session(" ".join(args) if args else None)
+        return False
+
+    if command == "sessions":
+        app.list_sessions()
+        return False
+
+    if command == "resume":
+        if not args:
+            app.say("用法: /resume <session_id>")
+            return False
+        app.resume_session(args[0])
+        return False
+
+    if command == "model":
+        app.show_or_set_model(" ".join(args) if args else None)
+        return False
+
+    if command == "status":
+        app.status()
+        return False
+
+    if command == "doctor":
+        fix = "fix" in args
+        dry_run = "dry-run" in args or "dry_run" in args
+        app.doctor(fix=fix, dry_run=dry_run)
+        return False
+
+    if command == "compact":
+        app.compact()
+        return False
+
+    if command == "skills":
+        app.skills(args)
+        return False
+
+    if command == "jobs":
+        app.jobs(args)
+        return False
+
+    if command == "support":
+        app.support()
+        return False
+
+    if command == "rescue":
+        app.rescue()
+        return False
+
+    if command == "web":
+        app.say("网页模式：退出终端后运行 `sage web`（或安装目录的 SageWeb.cmd）。")
+        return False
+
+    if command == "verbose":
+        if args and args[0].lower() in ("on", "off"):
+            app.verbose = args[0].lower() == "on"
+            app.renderer.verbose = app.verbose
+            app.say(f"verbose: {'on' if app.verbose else 'off'}")
+        else:
+            app.say(f"verbose: {'on' if app.verbose else 'off'}")
+        return False
+
+    if command == "clear":
+        _clear_screen(app)
+        return False
+
+    app.say(f"未知命令: /{command}（输入 /help 查看帮助）")
+    return False
