@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 
 import { DEFAULT_SETTINGS, RETRY_LIMITS } from '../../entities/setting/types';
-import type { DisplayMode } from '../../features/chat/displayMode/types';
+import { isValidDisplayMode, type DisplayMode } from '../../features/chat/displayMode/types';
 import { useConfirmedPreference } from '../../features/manage-settings/useConfirmedPreference';
 import { useSettings } from '../../features/manage-settings/useSettings';
 import { getInputHistorySize, setInputHistorySize } from '../../shared/lib/hooks/useInputHistory';
@@ -356,8 +356,9 @@ export function BasicTab() {
   const displayModePref = useConfirmedPreference<DisplayMode>({
     key: 'chat_display_mode',
     initial: 'trace',
-    parse: (value) =>
-      value === 'detail' || value === 'trace' || value === 'result' ? value : 'trace',
+    // P2-3：四档（verbose/detail/trace/result）—— 用统一校验避免新增档位
+    // 在设置页重载后被回填成 trace。
+    parse: (value) => (isValidDisplayMode(value) ? value : 'trace'),
     serialize: (value) => value,
     category: 'ui',
   });
@@ -413,6 +414,7 @@ export function BasicTab() {
             onChange={(e) => displayModePref.update(e.target.value as DisplayMode)}
             className="px-2 py-1 text-ui-xs border rounded-radius-sm outline-none"
           >
+            <option value="verbose">{t('chat.displayMode.verbose')}</option>
             <option value="detail">{t('chat.displayMode.detail')}</option>
             <option value="trace">{t('chat.displayMode.trace')}</option>
             <option value="result">{t('chat.displayMode.result')}</option>
