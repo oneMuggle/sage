@@ -29,6 +29,7 @@ import { ContextMenu } from '../../shared/ui/ContextMenu/ContextMenu';
 
 import { AgentToolGroup, groupToolCallsByAgent } from './AgentToolGroup';
 import { CompactBanner } from './CompactBanner';
+import { DelegateSubagentTree } from './DelegateSubagentTree';
 import { FactReconBlock } from './FactReconBlock';
 import { GenericToolCard } from './GenericToolCard';
 import { MediaPdfPreview } from './MediaPdfPreview';
@@ -493,6 +494,13 @@ function MessageComponent({
                           )}
                         </div>
                       )}
+                      {/* P2-2：委派工具卡 → 子代理活动嵌套树（按 parent_tool_call_id 关联） */}
+                      {tc.name === 'dispatch_subagents' && tc.id ? (
+                        <DelegateSubagentTree
+                          parentToolCallId={tc.id}
+                          sessionId={message.session_id}
+                        />
+                      ) : null}
                     </>
                   );
 
