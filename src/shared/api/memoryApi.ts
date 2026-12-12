@@ -719,6 +719,25 @@ export const memoryApi = {
     });
   },
 
+  /** 2026-12-12 P3: 恢复单条归档记忆（软失效 → active，可再次进入召回）。 */
+  async restoreArchivedMemory(
+    memoryType: 'episodic' | 'semantic',
+    memoryId: string,
+  ): Promise<{ restored: boolean }> {
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('restore_archived_memory', {
+          memoryType,
+          memoryId,
+        });
+        const rec = isRecord(raw) ? raw : {};
+        return { restored: rec.restored === true };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
   /**
    * 立即触发任意进化维护任务（reflection / pruning / consolidation 等）。
    *

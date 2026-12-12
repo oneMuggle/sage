@@ -99,6 +99,15 @@ export const memoryRoutes: Record<string, CommandRoute> = {
       return `/api/v1/memory/archived?${params.toString()}`;
     },
   },
+  // 2026-12-12 P3: 恢复归档记忆（软失效 → active，可再次进入召回）
+  restore_archived_memory: {
+    method: 'POST',
+    path: () => '/api/v1/memory/archived/restore',
+    body: (a) => ({
+      memory_type: a?.memoryType as string,
+      memory_id: a?.memoryId as string,
+    }),
+  },
   delete_memory: { method: 'POST', path: () => '/api/v1/memory/delete' },
   // M3-Task 7: 把一条私有记忆提升到共享层（agent_id → NULL）+ 审计行。
   promote_memory: {
