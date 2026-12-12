@@ -53,15 +53,26 @@ export function isValidCitationReport(value: unknown): value is CitationReportPa
   const report = value as {
     coverage?: unknown;
     sentences?: unknown;
+    covered?: unknown;
     registered_count?: unknown;
+    cited_count?: unknown;
     unknown_citations?: unknown;
+    unverified_count?: unknown;
+    over_cited?: unknown;
     warnings?: unknown;
+    at?: unknown;
   };
+  // 与 CitationReportChip 的消费字段一一对应（R97：畸形载荷不进气泡文案）。
   return (
     typeof report.coverage === 'number' &&
     Number.isFinite(report.coverage) &&
     typeof report.sentences === 'number' &&
+    typeof report.covered === 'number' &&
     typeof report.registered_count === 'number' &&
+    typeof report.cited_count === 'number' &&
+    typeof report.unverified_count === 'number' &&
+    typeof report.over_cited === 'number' &&
+    typeof report.at === 'number' &&
     Array.isArray(report.unknown_citations) &&
     Array.isArray(report.warnings)
   );

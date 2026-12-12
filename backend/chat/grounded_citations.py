@@ -22,9 +22,10 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import time
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 #: 答案内 URL 引用去重后的上限。
 MAX_CITED_URLS = 20
@@ -46,8 +47,8 @@ _UNVERIFIED_RE = re.compile(r"\[unverified\]", re.IGNORECASE)
 # URL/版本号里的点）。
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?；;])|\n|(?<=[.!?])(?=\s|$)")
 _CJK_RE = re.compile(r"[一-鿿]")
-_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)")
-_MD_NOISE_RE = re.compile(r"[*_`~]|\\(?=[^\w\s])")
+# Markdown 链接：label + URL（URL 支持一层嵌套括号，如 A_(b)）。
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\(((?:[^()\s]|\([^()]*\))*)\)")
 _TRAILING_PUNCT_RE = re.compile(r"[.,;:!?，。；：！？]+$")
 # URL 掩码哨兵：切句前把 URL 换成无句读占位，切完还原（避免把
 # "https://a.example" 在 "a." 处切断）。
@@ -82,15 +83,6 @@ def normalize_citation_url(url: Any) -> Optional[str]:
     return stripped or candidate
 
 
-def _match_key(text: str) -> str:
-    """逐字比对口径：空白/大小写/Markdown 标记不敏感（hermes 同款）。
-
-    当前仅 URL 比对在用；保留给后续「逐字 quote 校验」复用。
-    """
-    collapsed = _MD_LINK_RE.sub(r"\1", text or "")
-    return " ".join(_MD_NOISE_RE.sub("", collapsed).split()).casefold()
-
-
 def _strip_fenced(answer: str) -> str:
     """去掉围栏代码行（代码里的 URL 不算引用）。"""
     lines: List[str] = []
@@ -105,17 +97,36 @@ def _strip_fenced(answer: str) -> str:
 
 
 def extract_citations(prose: str) -> List[str]:
-    """抽取正文里的 URL 引用（保序去重，≤MAX_CITED_URLS）。"""
+    """抽取正文里的 URL 引用（保序去重，≤MAX_CITED_URLS）。
+
+    Markdown 链接先抽（URL 允许一层嵌套括号），再扫裸 URL；逗号相连的
+    多个 URL 按逗号拆开逐个归一。
+    """
+    text = prose or ""
     seen: Set[str] = set()
     out: List[str] = []
-    for match in _CITE_URL_RE.finditer(prose or ""):
-        url = normalize_citation_url(_TRAILING_PUNCT_RE.sub("", match.group(0)))
+
+    def push(candidate: str) -> bool:
+        url = normalize_citation_url(_TRAILING_PUNCT_RE.sub("", candidate.strip()))
         if url is None or url in seen:
-            continue
+            return len(out) >= MAX_CITED_URLS
         seen.add(url)
         out.append(url)
-        if len(out) >= MAX_CITED_URLS:
-            break
+        return len(out) >= MAX_CITED_URLS
+
+    link_spans: List[Tuple[int, int]] = []
+    for link in _MD_LINK_RE.finditer(text):
+        link_spans.append((link.start(), link.end()))
+        if push(link.group(2)):
+            return out
+    for match in _CITE_URL_RE.finditer(text):
+        # 链接内的裸 URL 已按完整形式抽取（含嵌套括号），跳过截断重复。
+        if any(start <= match.start() < end for start, end in link_spans):
+            continue
+        raw = _TRAILING_PUNCT_RE.sub("", match.group(0))
+        for piece in raw.split(","):
+            if push(piece):
+                return out
     return out
 
 
@@ -124,10 +135,14 @@ def _mask_urls(text: str) -> tuple[str, List[str]]:
     urls: List[str] = []
 
     def repl(match: re.Match[str]) -> str:
-        raw = _TRAILING_PUNCT_RE.sub("", match.group(0))
+        raw = match.group(0)
+        # 尾随 ASCII 标点留在哨兵之后 —— 句号/逗号仍可切句，避免把两句
+        # 并成一句导致 coverage 虚高。
+        trimmed = _TRAILING_PUNCT_RE.sub("", raw)
+        trailing = raw[len(trimmed):]
         index = len(urls)
-        urls.append(raw)
-        return f"{_SENTINEL_OPEN}{index}{_SENTINEL_CLOSE}"
+        urls.append(trimmed)
+        return f"{_SENTINEL_OPEN}{index}{_SENTINEL_CLOSE}{trailing}"
 
     return _CITE_URL_RE.sub(repl, text or ""), urls
 
@@ -156,11 +171,17 @@ def _split_sentences(prose: str) -> List[str]:
         if stripped.startswith(">"):
             stripped = stripped.lstrip("> ").strip()
         for part in _SENTENCE_SPLIT_RE.split(stripped):
-            sentence = _unmask_urls(part.strip(), urls)
-            if not sentence:
+            masked_sentence = part.strip()
+            if not masked_sentence:
+                continue
+            sentence = _unmask_urls(masked_sentence, urls)
+            # 带 URL 或显式 [unverified] 的句子一律算实质句（哪怕很短）。
+            if _UNVERIFIED_RE.search(sentence) or _SENTINEL_RE.search(masked_sentence):
+                out.append(sentence)
                 continue
             if _CJK_RE.search(sentence):
-                if len(sentence) >= 8:
+                # 长度按掩码态计（哨兵占 1 字），避免长 URL 把短句抬过门槛。
+                if len(_SENTINEL_RE.sub("x", masked_sentence)) >= 8:
                     out.append(sentence)
             elif len(sentence.split()) >= 4:
                 out.append(sentence)
@@ -258,3 +279,33 @@ def verify_answer_citations(
         }
     except Exception:  # noqa: BLE001 — 校验增强绝不阻塞主流程
         return None
+
+
+def build_citation_client_meta(
+    answer: Any,
+    sources: Optional[Iterable[Any]],
+    scout_meta_json: Optional[str] = None,
+) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """计算引用接地报告并合并 scout_facts client_meta（终稿行落库载荷）。
+
+    Returns:
+        ``(report, client_meta_json)``：无报告时 report=None、json 原样
+        返回 ``scout_meta_json``（可能为 None）。fail-open：任何异常返回
+        ``(None, scout_meta_json)``。
+    """
+    try:
+        report = verify_answer_citations(answer, sources)
+        if report is None:
+            return None, scout_meta_json
+        merged: Dict[str, Any] = {}
+        if scout_meta_json:
+            try:
+                loaded = json.loads(scout_meta_json)
+                if isinstance(loaded, dict):
+                    merged.update(loaded)
+            except (TypeError, ValueError):
+                pass
+        merged["citation_report"] = report
+        return report, json.dumps(merged, ensure_ascii=False)
+    except Exception:  # noqa: BLE001 — fail-open：原载荷透传
+        return None, scout_meta_json

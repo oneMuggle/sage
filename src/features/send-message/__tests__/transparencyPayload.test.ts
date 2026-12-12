@@ -115,5 +115,7 @@ describe('isValidCitationReport（P2-4）', () => {
     expect(isValidCitationReport({ ...valid, coverage: 'high' })).toBe(false);
     expect(isValidCitationReport({ ...valid, unknown_citations: 'nope' })).toBe(false);
     expect(isValidCitationReport({ ...valid, warnings: undefined })).toBe(false);
+    expect(isValidCitationReport({ ...valid, covered: undefined })).toBe(false);
+    expect(isValidCitationReport({ ...valid, cited_count: 'x' })).toBe(false);
   });
 });

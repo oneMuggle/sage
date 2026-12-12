@@ -1,6 +1,9 @@
 """答案级引用接地纯函数单测（P2-4，2026-12-12）。"""
+import json
+
 from backend.chat.grounded_citations import (
     MAX_UNKNOWN_URLS,
+    build_citation_client_meta,
     extract_citations,
     normalize_citation_url,
     verify_answer_citations,
@@ -100,3 +103,54 @@ def test_verify_tolerates_malformed_sources():
     assert report is not None
     assert report["registered_count"] == 1
     assert report["cited_count"] == 1
+
+
+def test_bare_url_trailing_period_does_not_swallow_boundary():
+    """评审 MEDIUM：裸 URL 尾随句号不得吞掉句边界（防 coverage 虚高）。"""
+    sources = [_web("https://a.example")]
+    answer = "See https://a.example. This claim has no support at all."
+    report = verify_answer_citations(answer, sources)
+    assert report is not None
+    assert report["sentences"] == 2
+    assert report["covered"] == 1
+    assert report["coverage"] == 0.5
+
+
+def test_unverified_short_sentence_counts():
+    """[unverified] 短句（<4 词）也算实质句与已声明句。"""
+    report = verify_answer_citations("[unverified] Yes.", [_web("https://a.example")])
+    assert report is not None
+    assert report["sentences"] == 1
+    assert report["unverified_count"] == 1
+    assert report["covered"] == 1
+
+
+def test_comma_separated_bare_urls_are_split():
+    assert extract_citations(
+        "见 https://a.example/r1,https://b.example/r2 两处。"
+    ) == ["https://a.example/r1", "https://b.example/r2"]
+
+
+def test_markdown_link_with_nested_parens():
+    assert extract_citations("[x](https://a.example/A_(b)) 参考") == [
+        "https://a.example/A_(b)"
+    ]
+
+
+def test_build_citation_client_meta_merges_scout_payload():
+    scout = json.dumps({"scout_facts": {"facts": [{"text": "f"}]}})
+    report, meta = build_citation_client_meta(
+        "引用 https://a.example 完成。", [_web("https://a.example")], scout
+    )
+    assert report is not None
+    assert meta is not None
+    data = json.loads(meta)
+    assert "scout_facts" in data
+    assert data["citation_report"]["cited_count"] == 1
+
+
+def test_build_citation_client_meta_passthrough_without_report():
+    scout = json.dumps({"scout_facts": {}})
+    report, meta = build_citation_client_meta("无来源的纯知识回答。", [], scout)
+    assert report is None
+    assert meta == scout

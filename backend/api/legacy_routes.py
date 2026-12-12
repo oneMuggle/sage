@@ -2761,8 +2761,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 logger.warning(f"[REQ {request_id}] 用户消息持久化失败: {db_err}")
 
             done_reasoning: Optional[str] = None
-            # P2-4（2026-12-12）：引用接地报告 —— _consume_run_loop 内计算，
-            # DONE 推送前由外层事件通道下发（fail-open，None = 无报告）。
+            # P2-4（2026-12-12）：引用接地报告 —— DONE 收尾时计算并推送
+            # （fail-open，None = 无报告/无 web 来源）。
             citation_report: Optional[Dict[str, Any]] = None
 
             # L2 真流式 (2026-09-06): run_loop 在 THINKING 段实时发 CONTENT_DELTA
@@ -2838,8 +2838,6 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 nonlocal r81_rag_citations_written, r81_pushed_sources_len
                 # 2026-11-27: 事实侦察清单挂本轮首条 assistant 行（首写语义）
                 nonlocal scout_facts_client_meta_written
-                # P2-4：引用接地报告（外层定义，DONE 推送时读取）。
-                nonlocal citation_report
                 # 2026-10-22: _producer_error 在 _consume_run_loop 内赋值,
                 # 缺 nonlocal 会创建函数局部变量,外层 finally 读到的仍是 None →
                 # sessions.last_error 降级为 "运行失败" 而非真实原因。
@@ -3101,38 +3099,32 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     r81_sources_json = json.dumps(
                         r81_turn_sources, ensure_ascii=False
                     )
-                # P2-4（2026-12-12）：答案级引用接地 —— 确定性核对终稿的 URL
-                # 引用是否来自本轮检索来源（fail-open：异常/无来源 → 不生成）。
+                # P2-4（2026-12-12）：答案级引用接地 —— 计算报告并合并
+                # scout_facts client_meta（fail-open：异常/无来源 → 不生成）。
                 citation_client_meta_json: Optional[str] = None
                 try:
                     from backend.chat.grounded_citations import (
-                        verify_answer_citations,
+                        build_citation_client_meta,
                     )
 
-                    citation_report = verify_answer_citations(
-                        done_content, r81_turn_sources
+                    citation_report, citation_client_meta_json = (
+                        build_citation_client_meta(
+                            done_content,
+                            r81_turn_sources,
+                            (
+                                scout_facts_client_meta_json
+                                if not scout_facts_client_meta_written
+                                else None
+                            ),
+                        )
                     )
+                    if citation_client_meta_json != scout_facts_client_meta_json:
+                        # 报告已并入 —— 终稿行只写合并载荷，scout 不再单独挂。
+                        scout_facts_client_meta_written = True
                 except Exception as citation_err:  # noqa: BLE001 — fail-open
+                    citation_report = None
                     logger.debug(
                         f"[REQ {request_id}] citation grounding skipped: {citation_err}"
-                    )
-                if citation_report is not None:
-                    _citation_meta: Dict[str, Any] = {}
-                    if (
-                        scout_facts_client_meta_json
-                        and not scout_facts_client_meta_written
-                    ):
-                        try:
-                            _loaded_meta = json.loads(scout_facts_client_meta_json)
-                            if isinstance(_loaded_meta, dict):
-                                _citation_meta.update(_loaded_meta)
-                        except (TypeError, ValueError):
-                            pass
-                        # 已合并进 citation 元数据 —— 不再单独挂 scout 元数据。
-                        scout_facts_client_meta_written = True
-                    _citation_meta["citation_report"] = citation_report
-                    citation_client_meta_json = json.dumps(
-                        _citation_meta, ensure_ascii=False
                     )
                 try:
                     message_repo.save(

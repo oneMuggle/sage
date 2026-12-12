@@ -69,7 +69,7 @@ web_fetch / wiki / MCP）命中经 `sources_extractor` 解析为结构化来源�
 - [x] 步骤 2：legacy_routes 接线（prompt 规则 + DONE 报告/事件/落库）
 - [x] 步骤 3：前端类型 + runtime + CitationReportChip + 测试
 - [x] 步骤 4：定向测试 + ruff/py38/tsc/eslint/prettier/架构门禁
-- [ ] 步骤 5：评审代理 + 修复
+- [x] 步骤 5：评审代理 + 修复（WARNING：4 MEDIUM + 8 LOW 全修）
 - [ ] 步骤 6：main PR → CI → 合并；release/win7 cherry-pick 同步
 
 ## 风险评估与依赖
@@ -81,3 +81,9 @@ web_fetch / wiki / MCP）命中经 `sources_extractor` 解析为结构化来源�
 - 无 web 来源的回合不生成报告（纯知识问答不受影响）。
 - win7 py38：纯 Python 3.8 兼容写法（无 3.9+ 语法）。
 - 依赖：R81 `r81_turn_sources` / `sources_used` 链路、message.client_meta。
+- 评审补充：裸 URL 尾随句号不再吞句边界（防 coverage 虚高）；带 URL 的
+  短句/`[unverified]` 短句计入实质句；逗号相连 URL 拆分、Markdown 嵌套
+  括号完整抽取；`isValidCitationReport` 校验 chip 消费的全部数值字段；
+  chip 对回读载荷加数组兜底；计算+合并收敛到
+  `build_citation_client_meta`（legacy_routes 只留一行调用）；移除死代码
+  `_match_key`/死 nonlocal。

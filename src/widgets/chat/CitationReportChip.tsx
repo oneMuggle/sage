@@ -22,7 +22,10 @@ export function CitationReportChip({ report }: CitationReportChipProps) {
   if (!report || report.registered_count <= 0) return null;
   const rawCoverage = Number.isFinite(report.coverage) ? report.coverage : 0;
   const percent = Math.round(Math.max(0, Math.min(1, rawCoverage)) * 100);
-  const warn = report.unknown_citations.length > 0 || report.over_cited > 0;
+  // 重载路径（DB 回读）未经 runtime 校验 —— 数组字段兜底，避免畸形值抛错。
+  const unknownCitations = Array.isArray(report.unknown_citations) ? report.unknown_citations : [];
+  const reportWarnings = Array.isArray(report.warnings) ? report.warnings : [];
+  const warn = unknownCitations.length > 0 || report.over_cited > 0;
 
   return (
     <span className="inline-flex flex-col" data-testid="citation-report-chip">
@@ -50,17 +53,17 @@ export function CitationReportChip({ report }: CitationReportChipProps) {
             {report.cited_count}/{report.registered_count} 个
             {report.unverified_count > 0 ? `；${report.unverified_count} 处 [unverified]` : ''}
           </div>
-          {report.unknown_citations.map((url) => (
+          {unknownCitations.map((url) => (
             <div key={url} data-testid="citation-report-unknown" className="text-warning break-all">
               未在本轮检索来源中：{url}
             </div>
           ))}
-          {report.warnings.map((warning) => (
+          {reportWarnings.map((warning) => (
             <div key={warning} data-testid="citation-report-warning" className="text-warning">
               {warning}
             </div>
           ))}
-          {report.unknown_citations.length === 0 && report.warnings.length === 0 && (
+          {unknownCitations.length === 0 && reportWarnings.length === 0 && (
             <div className="text-success">引用均来自本轮检索来源。</div>
           )}
         </div>
