@@ -88,6 +88,17 @@ export const memoryRoutes: Record<string, CommandRoute> = {
     method: 'GET',
     path: () => '/api/v1/memory/governance',
   },
+  // 2026-12-12 P2: 归档（软失效）记忆只读列表
+  get_archived_memories: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams({
+        page: String((a?.page as number) ?? 1),
+        page_size: String((a?.pageSize as number) ?? 20),
+      });
+      return `/api/v1/memory/archived?${params.toString()}`;
+    },
+  },
   delete_memory: { method: 'POST', path: () => '/api/v1/memory/delete' },
   // M3-Task 7: 把一条私有记忆提升到共享层（agent_id → NULL）+ 审计行。
   promote_memory: {

@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const getMemoriesMock = vi.fn();
 const getSessionSummariesMock = vi.fn();
 const getRecentSummarySessionsMock = vi.fn();
+const getArchivedMemoriesMock = vi.fn();
 const searchMemoriesMock = vi.fn();
 const deleteMemoryMock = vi.fn();
 const promoteMemoryMock = vi.fn();
@@ -32,6 +33,7 @@ vi.mock('../../../shared/api', () => ({
     getMemories: (...args: unknown[]) => getMemoriesMock(...args),
     getSessionSummaries: (...args: unknown[]) => getSessionSummariesMock(...args),
     getRecentSummarySessions: (...args: unknown[]) => getRecentSummarySessionsMock(...args),
+    getArchivedMemories: (...args: unknown[]) => getArchivedMemoriesMock(...args),
     searchMemories: (...args: unknown[]) => searchMemoriesMock(...args),
     deleteMemory: (...args: unknown[]) => deleteMemoryMock(...args),
     promoteMemory: (...args: unknown[]) => promoteMemoryMock(...args),
@@ -95,6 +97,13 @@ beforeEach(() => {
     items: [],
     totalSessions: 0,
     totalSummaries: 0,
+  });
+  getArchivedMemoriesMock.mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    pageSize: 100,
+    offset: 0,
   });
   searchMemoriesMock.mockResolvedValue([]);
   deleteMemoryMock.mockResolvedValue(undefined);

@@ -5,46 +5,72 @@
       "kind": "citation_grounding",
       "name": "all_known_keys_pass",
       "draft": "该问题见 [cite:p1]，方法见 [cite:p2]。",
-      "paper_keys": ["p1", "p2"],
-      "expected": {"unknown_keys": [], "passed": true}
+      "paper_keys": [
+        "p1",
+        "p2"
+      ],
+      "expected": {
+        "unknown_keys": [],
+        "passed": true
+      }
     },
     {
       "kind": "citation_grounding",
       "name": "unknown_key_blocks",
       "draft": "相关证据 [cite:ghost] 支持该结论。",
-      "paper_keys": ["p1"],
-      "expected": {"unknown_keys": ["ghost"], "passed": false}
+      "paper_keys": [
+        "p1"
+      ],
+      "expected": {
+        "unknown_keys": [
+          "ghost"
+        ],
+        "passed": false
+      }
     },
     {
       "kind": "citation_grounding",
       "name": "no_citations_pass",
       "draft": "本文没有使用引用标记。",
-      "paper_keys": ["p1"],
-      "expected": {"unknown_keys": [], "passed": true}
+      "paper_keys": [
+        "p1"
+      ],
+      "expected": {
+        "unknown_keys": [],
+        "passed": true
+      }
     },
     {
       "kind": "integrity_verdict",
       "name": "strict_json_pass",
       "judge_output": "{\"verdict\": \"PASS\", \"reasoning\": \"未发现问题\"}",
-      "expected": {"verdict": "pass"}
+      "expected": {
+        "verdict": "pass"
+      }
     },
     {
       "kind": "integrity_verdict",
       "name": "fenced_json_fail",
       "judge_output": "```json\n{\"verdict\": \"FAIL\", \"reasoning\": \"引用与正文不符\"}\n```",
-      "expected": {"verdict": "fail"}
+      "expected": {
+        "verdict": "fail"
+      }
     },
     {
       "kind": "integrity_verdict",
       "name": "prose_output_is_suspected",
       "judge_output": "我认为这篇论文整体可以 PASS，但存在小问题。",
-      "expected": {"verdict": "suspected"}
+      "expected": {
+        "verdict": "suspected"
+      }
     },
     {
       "kind": "integrity_verdict",
       "name": "unknown_verdict_is_suspected",
       "judge_output": "{\"verdict\": \"MAYBE\", \"reasoning\": \"不确定\"}",
-      "expected": {"verdict": "suspected"}
+      "expected": {
+        "verdict": "suspected"
+      }
     },
     {
       "kind": "review_binding",
@@ -57,7 +83,12 @@
           "evidence": "三个数据集上对比了基线方法"
         }
       ],
-      "expected": {"bound": [true], "decision": "reject"}
+      "expected": {
+        "bound": [
+          true
+        ],
+        "decision": "reject"
+      }
     },
     {
       "kind": "review_binding",
@@ -70,13 +101,20 @@
           "evidence": "稿件中不存在这句话"
         }
       ],
-      "expected": {"bound": [false], "decision": "major"}
+      "expected": {
+        "bound": [
+          false
+        ],
+        "decision": "major"
+      }
     },
     {
       "kind": "review_binding",
       "name": "unknown_cite_key_unbound_downgrades",
       "paper_content": "我们在三个数据集上对比了基线方法。",
-      "paper_keys": ["p1"],
+      "paper_keys": [
+        "p1"
+      ],
       "findings": [
         {
           "severity": "major",
@@ -84,14 +122,22 @@
           "evidence": "三个数据集上对比了基线方法"
         }
       ],
-      "expected": {"bound": [false], "decision": "minor"}
+      "expected": {
+        "bound": [
+          false
+        ],
+        "decision": "minor"
+      }
     },
     {
       "kind": "review_binding",
       "name": "no_findings_accepts",
       "paper_content": "我们在三个数据集上对比了基线方法。",
       "findings": [],
-      "expected": {"bound": [], "decision": "accept"}
+      "expected": {
+        "bound": [],
+        "decision": "accept"
+      }
     },
     {
       "kind": "revision_patch",
@@ -99,7 +145,10 @@
       "draft": "实验只覆盖了单一模型。",
       "old_text": "实验只覆盖了单一模型",
       "new_text": "实验覆盖了三个主流模型",
-      "expected": {"outcome": "applied", "draft_contains": "实验覆盖了三个主流模型"}
+      "expected": {
+        "outcome": "applied",
+        "draft_contains": "实验覆盖了三个主流模型"
+      }
     },
     {
       "kind": "revision_patch",
@@ -107,7 +156,9 @@
       "draft": "实验 与 实验 两处出现。",
       "old_text": "实验",
       "new_text": "试验",
-      "expected": {"outcome": "rejected"}
+      "expected": {
+        "outcome": "rejected"
+      }
     },
     {
       "kind": "revision_patch",
@@ -115,7 +166,9 @@
       "draft": "背景介绍。",
       "old_text": "不存在片段",
       "new_text": "替换",
-      "expected": {"outcome": "rejected"}
+      "expected": {
+        "outcome": "rejected"
+      }
     },
     {
       "kind": "seed_verification",
@@ -124,13 +177,23 @@
         {
           "paper_key": "p1",
           "title": "Retrieval Augmented Generation Survey",
-          "authors": ["Alice"],
+          "authors": [
+            "Alice"
+          ],
           "year": "2023",
           "url": "https://example.org/p1"
         }
       ],
-      "seeds": [{"title": "Retrieval Augmented Generation Survey"}],
-      "expected": {"verified": [true]}
+      "seeds": [
+        {
+          "title": "Retrieval Augmented Generation Survey"
+        }
+      ],
+      "expected": {
+        "verified": [
+          true
+        ]
+      }
     },
     {
       "kind": "seed_verification",
@@ -139,22 +202,47 @@
         {
           "paper_key": "p1",
           "title": "Retrieval Augmented Generation Survey",
-          "authors": ["Alice"],
+          "authors": [
+            "Alice"
+          ],
           "year": "2023",
           "url": "https://example.org/p1"
         }
       ],
-      "seeds": [{"title": "Quantum Computing Foundations Handbook"}],
-      "expected": {"verified": [false]}
+      "seeds": [
+        {
+          "title": "Quantum Computing Foundations Handbook"
+        }
+      ],
+      "expected": {
+        "verified": [
+          false
+        ]
+      }
     },
     {
       "kind": "seed_verification",
       "name": "cjk_containment_match",
       "workspace_papers": [
-        {"paper_key": "p2", "title": "检索增强生成综述", "authors": ["张三"], "year": "2024"}
+        {
+          "paper_key": "p2",
+          "title": "检索增强生成综述",
+          "authors": [
+            "张三"
+          ],
+          "year": "2024"
+        }
       ],
-      "seeds": [{"title": "检索增强生成"}],
-      "expected": {"verified": [true]}
+      "seeds": [
+        {
+          "title": "检索增强生成"
+        }
+      ],
+      "expected": {
+        "verified": [
+          true
+        ]
+      }
     },
     {
       "kind": "falsification",
@@ -171,7 +259,10 @@
           "observed_direction": ""
         }
       ],
-      "expected": {"codes": [], "blocking": false}
+      "expected": {
+        "codes": [],
+        "blocking": false
+      }
     },
     {
       "kind": "falsification",
@@ -188,7 +279,12 @@
           "observed_direction": ""
         }
       ],
-      "expected": {"codes": ["missing_experiment"], "blocking": false}
+      "expected": {
+        "codes": [
+          "missing_experiment"
+        ],
+        "blocking": false
+      }
     },
     {
       "kind": "falsification",
@@ -205,7 +301,12 @@
           "observed_direction": ""
         }
       ],
-      "expected": {"codes": ["tautological_control"], "blocking": false}
+      "expected": {
+        "codes": [
+          "tautological_control"
+        ],
+        "blocking": false
+      }
     },
     {
       "kind": "falsification",
@@ -222,7 +323,12 @@
           "observed_direction": ""
         }
       ],
-      "expected": {"codes": ["unnamed_load_bearing"], "blocking": false}
+      "expected": {
+        "codes": [
+          "unnamed_load_bearing"
+        ],
+        "blocking": false
+      }
     },
     {
       "kind": "falsification",
@@ -239,7 +345,12 @@
           "observed_direction": "increase"
         }
       ],
-      "expected": {"codes": ["falsified"], "blocking": true}
+      "expected": {
+        "codes": [
+          "falsified"
+        ],
+        "blocking": true
+      }
     },
     {
       "kind": "falsification",
@@ -256,81 +367,144 @@
           "observed_direction": ""
         }
       ],
-      "expected": {"codes": ["missing_observation"], "blocking": true}
+      "expected": {
+        "codes": [
+          "missing_observation"
+        ],
+        "blocking": true
+      }
     },
     {
       "kind": "falsification",
       "name": "no_prediction_flagged",
       "research_question": "检索增强能否降低长文本问答的幻觉率？",
       "predictions": [],
-      "expected": {"codes": ["no_falsification_prediction"], "blocking": false}
+      "expected": {
+        "codes": [
+          "no_falsification_prediction"
+        ],
+        "blocking": false
+      }
     },
     {
       "kind": "writing_quality",
       "name": "clean_text_no_hints",
       "text": "检索增强显著降低幻觉率 [cite:p1]，在 200 条样本上保持稳定 [cite:p2]。",
       "requires_citations": true,
-      "expected": {"kinds": [], "clean": true}
+      "expected": {
+        "kinds": [],
+        "clean": true
+      }
     },
     {
       "kind": "writing_quality",
       "name": "throat_clearing_flagged",
       "text": "It is important to note that retrieval helps.\n\n值得注意的是，该方法仍有限制。",
       "requires_citations": false,
-      "expected": {"kinds": ["throat_clearing"], "clean": false}
+      "expected": {
+        "kinds": [
+          "throat_clearing"
+        ],
+        "clean": false
+      }
     },
     {
       "kind": "writing_quality",
       "name": "vague_terms_aggregated",
       "text": "A comprehensive survey. A robust and comprehensive framework.",
       "requires_citations": false,
-      "expected": {"kinds": ["vague_term"], "clean": false}
+      "expected": {
+        "kinds": [
+          "vague_term"
+        ],
+        "clean": false
+      }
     },
     {
       "kind": "writing_quality",
       "name": "meta_commentary_flagged",
       "text": "本节将讨论检索增强的核心机制。",
       "requires_citations": false,
-      "expected": {"kinds": ["meta_commentary"], "clean": false}
+      "expected": {
+        "kinds": [
+          "meta_commentary"
+        ],
+        "clean": false
+      }
     },
     {
       "kind": "writing_quality",
       "name": "uncited_strong_claim_flagged",
       "text": "所有模型都会产生幻觉。",
       "requires_citations": true,
-      "expected": {"kinds": ["uncited_strong_claim"], "clean": false}
+      "expected": {
+        "kinds": [
+          "uncited_strong_claim"
+        ],
+        "clean": false
+      }
     },
     {
       "kind": "writing_quality",
       "name": "cited_strong_claim_not_flagged",
       "text": "所有模型都会产生幻觉 [cite:p1]，但证据显示这可以缓解 [cite:p2]。",
       "requires_citations": true,
-      "expected": {"kinds": [], "clean": true}
+      "expected": {
+        "kinds": [],
+        "clean": true
+      }
     },
     {
       "kind": "grounding_selection",
       "name": "relevant_paper_first",
       "query": "检索增强 事实一致性",
       "papers": [
-        {"paper_key": "pa", "title": "A", "abstract": "蛋白质折叠的分子动力学研究。"},
-        {"paper_key": "pb", "title": "B", "abstract": "检索增强生成提升事实一致性。"}
+        {
+          "paper_key": "pa",
+          "title": "A",
+          "abstract": "蛋白质折叠的分子动力学研究。"
+        },
+        {
+          "paper_key": "pb",
+          "title": "B",
+          "abstract": "检索增强生成提升事实一致性。"
+        }
       ],
-      "expected": {"paper_keys": ["pb"], "unit_count": 1}
+      "expected": {
+        "paper_keys": [
+          "pb"
+        ],
+        "unit_count": 1
+      }
     },
     {
       "kind": "grounding_selection",
       "name": "zero_overlap_supported_claim_kept",
       "query": "检索增强",
       "papers": [
-        {"paper_key": "p1", "title": "T", "abstract": "检索增强生成背景。"}
+        {
+          "paper_key": "p1",
+          "title": "T",
+          "abstract": "检索增强生成背景。"
+        }
       ],
       "claims": [
-        {"text": "完全无关但已核验的主张。", "verdict": "supported", "citation_keys": ["p1"]}
+        {
+          "text": "完全无关但已核验的主张。",
+          "verdict": "supported",
+          "citation_keys": [
+            "p1"
+          ]
+        }
       ],
       "max_claim_units": 1,
       "expected": {
-        "claim_texts": ["完全无关但已核验的主张。"],
-        "claim_verdicts": ["supported"],
+        "claim_texts": [
+          "完全无关但已核验的主张。"
+        ],
+        "claim_verdicts": [
+          "supported"
+        ],
         "unit_count": 2
       }
     },
@@ -339,48 +513,297 @@
       "name": "unit_budget_caps",
       "query": "检索增强",
       "papers": [
-        {"paper_key": "p1", "title": "T", "abstract": "检索增强生成。"},
-        {"paper_key": "p2", "title": "T", "abstract": "检索增强生成。"},
-        {"paper_key": "p3", "title": "T", "abstract": "检索增强生成。"}
+        {
+          "paper_key": "p1",
+          "title": "T",
+          "abstract": "检索增强生成。"
+        },
+        {
+          "paper_key": "p2",
+          "title": "T",
+          "abstract": "检索增强生成。"
+        },
+        {
+          "paper_key": "p3",
+          "title": "T",
+          "abstract": "检索增强生成。"
+        }
       ],
       "max_units": 2,
-      "expected": {"paper_keys": ["p1", "p2"], "unit_count": 2}
+      "expected": {
+        "paper_keys": [
+          "p1",
+          "p2"
+        ],
+        "unit_count": 2
+      }
     },
     {
       "kind": "grounding_selection",
       "name": "char_budget_caps",
       "query": "检索增强",
       "papers": [
-        {"paper_key": "p1", "title": "T", "abstract": "检索增强生成的证据句子。"},
-        {"paper_key": "p2", "title": "T", "abstract": "检索增强生成的证据句子。"},
-        {"paper_key": "p3", "title": "T", "abstract": "检索增强生成的证据句子。"}
+        {
+          "paper_key": "p1",
+          "title": "T",
+          "abstract": "检索增强生成的证据句子。"
+        },
+        {
+          "paper_key": "p2",
+          "title": "T",
+          "abstract": "检索增强生成的证据句子。"
+        },
+        {
+          "paper_key": "p3",
+          "title": "T",
+          "abstract": "检索增强生成的证据句子。"
+        }
       ],
       "max_chars": 25,
-      "expected": {"unit_count": 2, "chars_lte": 25}
+      "expected": {
+        "unit_count": 2,
+        "chars_lte": 25
+      }
     },
     {
       "kind": "grounding_selection",
       "name": "claim_budget_clamped",
       "query": "检索增强",
       "claims": [
-        {"text": "主张0。", "verdict": "supported", "citation_keys": ["p1"]},
-        {"text": "主张1。", "verdict": "supported", "citation_keys": ["p1"]},
-        {"text": "主张2。", "verdict": "supported", "citation_keys": ["p1"]},
-        {"text": "主张3。", "verdict": "supported", "citation_keys": ["p1"]}
+        {
+          "text": "主张0。",
+          "verdict": "supported",
+          "citation_keys": [
+            "p1"
+          ]
+        },
+        {
+          "text": "主张1。",
+          "verdict": "supported",
+          "citation_keys": [
+            "p1"
+          ]
+        },
+        {
+          "text": "主张2。",
+          "verdict": "supported",
+          "citation_keys": [
+            "p1"
+          ]
+        },
+        {
+          "text": "主张3。",
+          "verdict": "supported",
+          "citation_keys": [
+            "p1"
+          ]
+        }
       ],
       "max_units": 2,
       "max_claim_units": 4,
-      "expected": {"claim_texts": ["主张0。", "主张1。"], "unit_count": 2}
+      "expected": {
+        "claim_texts": [
+          "主张0。",
+          "主张1。"
+        ],
+        "unit_count": 2
+      }
     },
     {
       "kind": "grounding_selection",
       "name": "supported_tie_break",
       "query": "检索增强",
       "claims": [
-        {"text": "检索增强生成。", "verdict": "unverified", "citation_keys": []},
-        {"text": "检索增强生成。", "verdict": "supported", "citation_keys": []}
+        {
+          "text": "检索增强生成。",
+          "verdict": "unverified",
+          "citation_keys": []
+        },
+        {
+          "text": "检索增强生成。",
+          "verdict": "supported",
+          "citation_keys": []
+        }
       ],
-      "expected": {"claim_verdicts": ["supported", "unverified"]}
+      "expected": {
+        "claim_verdicts": [
+          "supported",
+          "unverified"
+        ]
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "budget_reclaims_empty_layers",
+      "op": "budget",
+      "total": 1000,
+      "active_layers": [
+        "profile",
+        "episodic",
+        "semantic"
+      ],
+      "expected": {
+        "budgets": {
+          "profile": 400,
+          "working": 0,
+          "summary": 0,
+          "episodic": 300,
+          "semantic": 300
+        }
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "budget_legacy_unchanged",
+      "op": "budget",
+      "total": 1000,
+      "expected": {
+        "budgets": {
+          "profile": 200,
+          "working": 350,
+          "summary": 150,
+          "episodic": 150,
+          "semantic": 150
+        }
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "budget_single_active_layer",
+      "op": "budget",
+      "total": 100,
+      "active_layers": [
+        "episodic"
+      ],
+      "expected": {
+        "budgets": {
+          "profile": 0,
+          "working": 0,
+          "summary": 0,
+          "episodic": 100,
+          "semantic": 0
+        }
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "budget_empty_active_set",
+      "op": "budget",
+      "total": 100,
+      "active_layers": [],
+      "expected": {
+        "budgets": {
+          "profile": 0,
+          "working": 0,
+          "summary": 0,
+          "episodic": 0,
+          "semantic": 0
+        }
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "feedback_boosts_and_penalises",
+      "op": "feedback",
+      "now_ms": 1800000000000,
+      "base": {
+        "id": "a",
+        "content": "用户偏好使用 Python 编写后端服务",
+        "importance": 6,
+        "created_at": 1800000000000,
+        "accessed_at": 1800000000000,
+        "access_count": 5
+      },
+      "up_old": {
+        "id": "b",
+        "content": "很短的旧记忆",
+        "importance": 1,
+        "created_at": 1650000000000,
+        "accessed_at": 1650000000000,
+        "access_count": 0
+      },
+      "expected": {
+        "up_gt_base": true,
+        "down_lt_base": true,
+        "up_protected": true
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "candidates_exclude_upvoted",
+      "op": "candidates",
+      "now_ms": 1800000000000,
+      "threshold": 0.55,
+      "records": [
+        {
+          "id": "m1",
+          "content": "旧的低价值记忆",
+          "importance": 1,
+          "created_at": 1400000000000,
+          "access_count": 0
+        },
+        {
+          "id": "m2",
+          "content": "用户点赞过的旧记忆",
+          "importance": 1,
+          "created_at": 1400000000000,
+          "access_count": 0,
+          "user_feedback": "up"
+        }
+      ],
+      "expected": {
+        "candidate_ids": [
+          "m1"
+        ]
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "candidates_include_downvoted",
+      "op": "candidates",
+      "now_ms": 1800000000000,
+      "threshold": 0.55,
+      "records": [
+        {
+          "id": "m3",
+          "content": "用户点踩过的旧记忆",
+          "importance": 2,
+          "created_at": 1400000000000,
+          "access_count": 0,
+          "user_feedback": "down"
+        }
+      ],
+      "expected": {
+        "candidate_ids": [
+          "m3"
+        ]
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "dedupe_exact_only",
+      "op": "dedupe",
+      "facts": [
+        {
+          "content": "用户偏好使用中文撰写技术文档"
+        },
+        {
+          "content": "用户偏好使用中文撰写技术文档"
+        },
+        {
+          "content": "项目部署在 /opt/sage-v1 目录"
+        },
+        {
+          "content": "项目部署在 /opt/sage-v2 目录"
+        }
+      ],
+      "expected": {
+        "kept": [
+          "用户偏好使用中文撰写技术文档",
+          "项目部署在 /opt/sage-v1 目录",
+          "项目部署在 /opt/sage-v2 目录"
+        ]
+      }
     }
   ]
 }

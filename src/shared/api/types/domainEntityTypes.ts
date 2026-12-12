@@ -79,10 +79,13 @@ export interface Memory {
   title?: string;
   summary?: string;
   memory_type?: 'episodic' | 'semantic' | 'working' | 'session_summary';
-  /** 该条记录归属的记忆层。Task 2 新增;step 6 扩展到 session_summary。 */
-  layer?: 'episodic' | 'semantic' | 'working' | 'session_summary';
-  /** 该条记录的层来源(episodic/semantic/working/session_summary)。 */
-  source?: 'episodic' | 'semantic' | 'working' | 'session_summary';
+  /**
+   * 该条记录归属的记忆层。Task 2 新增;step 6 扩展到 session_summary;
+   * P2 起 'archived' 仅用于前端只读归档视图的行标注（不来自召回/列表端点）。
+   */
+  layer?: 'episodic' | 'semantic' | 'working' | 'session_summary' | 'archived';
+  /** 该条记录的层来源(episodic/semantic/working/session_summary/archived)。 */
+  source?: 'episodic' | 'semantic' | 'working' | 'session_summary' | 'archived';
   session_id?: string;
   /** session_summary 专用:对应的源 turn id(可选)。 */
   source_turn_id?: string;

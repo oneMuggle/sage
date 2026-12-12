@@ -72,6 +72,25 @@ export interface RecentSummarySessionsResponse {
   totalSummaries: number;
 }
 
+/** 2026-12-12 P2: 归档（软失效）记忆行。 */
+export interface ArchivedMemory {
+  id: string;
+  content: string;
+  memoryType: 'episodic' | 'semantic';
+  importance: number | null;
+  createdAtMs: number;
+  archivedAtMs: number;
+  agentId: string | null;
+}
+
+export interface ArchivedMemoriesResponse {
+  items: ArchivedMemory[];
+  total: number;
+  page: number;
+  pageSize: number;
+  offset: number;
+}
+
 /** 2026-12-10 P0: 记忆治理面板数据。 */
 export interface MemoryGovernance {
   counts: {
@@ -647,6 +666,52 @@ export const memoryApi = {
             maxMemories: asNumber(policy.max_memories, 1000),
             maxSemanticMemories: asNumber(policy.max_semantic_memories, 500),
           },
+        };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /** 2026-12-12 P2: 归档（软失效）记忆只读列表。 */
+  async getArchivedMemories(
+    page = 1,
+    pageSize = 20,
+    options?: { signal?: AbortSignal },
+  ): Promise<ArchivedMemoriesResponse> {
+    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const safeSize = Math.min(100, Math.max(1, Math.floor(Number(pageSize) || 20)));
+    return withRetry(async () => {
+      try {
+        if (options?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const raw = await invoke<unknown>('get_archived_memories', {
+          page: safePage,
+          pageSize: safeSize,
+        });
+        if (options?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const rec = isRecord(raw) ? raw : {};
+        const itemsRaw = Array.isArray(rec.items) ? rec.items : [];
+        return {
+          items: itemsRaw.filter(isRecord).map(
+            (r): ArchivedMemory => ({
+              id: asOptionalString(r.id) ?? '',
+              content: asOptionalString(r.content) ?? '',
+              memoryType:
+                asOptionalString(r.memory_type) === 'semantic' ? 'semantic' : 'episodic',
+              importance: typeof r.importance === 'number' ? r.importance : null,
+              createdAtMs: asNumber(r.created_at_ms, 0),
+              archivedAtMs: asNumber(r.archived_at_ms, 0),
+              agentId: asOptionalString(r.agent_id) ?? null,
+            }),
+          ),
+          total: asNumber(rec.total, 0),
+          page: asNumber(rec.page, safePage),
+          pageSize: asNumber(rec.page_size, safeSize),
+          offset: asNumber(rec.offset, 0),
         };
       } catch (error) {
         throw handleApiError(error);

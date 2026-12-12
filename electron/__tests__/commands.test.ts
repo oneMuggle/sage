@@ -883,6 +883,16 @@ describe('memory IPC routes (PR-C §5.4)', () => {
     expect(r.path({})).toBe('/api/v1/memory/governance');
   });
 
+  it('has get_archived_memories route posting to /api/v1/memory/archived', () => {
+    const r = COMMAND_ROUTES.get_archived_memories;
+    expect(r).toBeDefined();
+    expect(r.method).toBe('GET');
+    const url = new URL(`http://x${r.path({ page: 2, pageSize: 50 })}`);
+    expect(url.pathname).toBe('/api/v1/memory/archived');
+    expect(url.searchParams.get('page')).toBe('2');
+    expect(url.searchParams.get('page_size')).toBe('50');
+  });
+
   // 对标 S2 (2026-09-13): 记忆写入台账 / 撤销 / 用户画像 CRUD
   it('builds get_recent_memory_writes as GET /api/v1/memory/recent-writes with cursor', () => {
     const r = COMMAND_ROUTES.get_recent_memory_writes;

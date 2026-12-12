@@ -969,7 +969,7 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 | 摘要页无入口 | 新增 `GET /memory/summaries/recent` + 记忆页会话选择器（`SummarySessionPicker`）与摘要总数统计 |
 | 低质量阈值 0.4 不可达 | 校准 `LOW_QUALITY_THRESHOLD=0.55`；候选端点返回 `total`；前端统计改用候选总数 |
 | 注入即访问使低价值记忆免疫 | 修剪规则 3/4 改用 `accessed_at` 陈旧度（`access_count=0 OR accessed_at < cutoff`）；新增 180 天年龄软归档（importance≤3）与 semantic 容量上限（默认 500） |
-| 抽取无准入门槛 | 同批去重（字符二元组 Jaccard≥0.95）、单轮上限 8 条、会话 24h 配额 40 条、提示词只记长期稳定事实 |
+| 抽取无准入门槛 | 同批去重（规范化后完全相等）、单轮上限 8 条、会话 24h 配额 40 条、提示词只记长期稳定事实 |
 | 治理不可见 | `GET /memory/governance` + 设置页「记忆治理」面板（各层计数/最近运行/一键修剪与反思） |
 
 **架构拆分**（保持 800 行红线）：`chat_memory_wiring.py`（工作记忆/摘要/提取接线）、`MemoryBrowser` 的 `useSummarySessions`/`SummarySessionPicker`/`memoryBrowserParts`、`test_evolution_pruning_staleness.py`。
@@ -993,6 +993,23 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 
 ---
 
-**文档版本**：v1.5
+## 十、P2 归档只读视图与治理评测批次（2026-12-12）
+
+计划：`docs/plans/2026-12-12_memory-p2-archive-eval.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 软失效（归档）记忆对用户不可见 | 新增 `GET /memory/archived` 只读列表：episodic 取 `is_valid = 0 AND invalid_at IS NOT NULL`、semantic 取 `invalid_at IS NOT NULL`，两表按归档时间倒序 UNION 合并分页（上限 100/页）；不提供恢复/删除入口（留待后续批次） |
+| 归档数据无法在 UI 查看 | 记忆页筛选新增「已归档」只读视图；`memoryApi.getArchivedMemories` + Electron IPC `get_archived_memories`；归档行经 `mapArchivedMemories` 补齐 Memory 形状（`source/layer='archived'`）后复用 `MemoryItemCard` |
+| 批内去重逻辑无法被评测复用 | 拆出 `backend/memory/admission.py`（`dedupe_facts`；单轮上限与会话配额仍留在 `chat_service` 内联，未被评测触达），`chat_service` 改为导入；`quality_scorer.score_candidate` 收拢候选打分（下界预筛 + 👍 跳过 + 单条异常跳过）供路由与评测共用 |
+| 记忆治理缺少评测覆盖 | 评测基准第 9 类 `memory_governance`（budget / feedback / candidates / dedupe 四种 op，只调用既有纯函数；未知期望键直接判失败，拼写错误不会静默通过）；`benchmark_cases.json` 新增该类用例 |
+
+**架构拆分**（保持 800 行红线）：`archivedMemoryView.ts`（归档行映射）、`MemoryBrowser.archive.test.tsx`（归档视图测试独立成文件）；基线棘轮仅上调本次触及条目（legacy_routes 3558 / commands.test.ts 1480 / memoryApi 1108 / domainEntityTypes 936）。
+
+**回归测试**：`test_memory_archive_routes`、`test_benchmark`（第 9 类）、`MemoryBrowser.archive.test.tsx`、`MemoryBrowser.test.tsx`、Electron IPC 契约（`commands.test.ts`）。
+
+---
+
+**文档版本**：v1.6
 **最后更新**：2026-12-12
 **维护者**：Sage 团队
