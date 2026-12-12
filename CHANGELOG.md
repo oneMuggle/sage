@@ -19,6 +19,38 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.95-win7] - 2026-12-12
+
+### Added
+- feat(cli): 新增 Sage Console 终端兜底 REPL 与 doctor 可执行修复 (#3713) (#3724)
+- feat(memory): P2——归档记忆只读视图 + 治理评测第 9 类（win7 同步） (#3721)
+- feat(chat): 展示档位策略表四档化（P2-3） (#3709) (#3712)
+- feat(research): agentic 端到端评测工具（写作/审稿工具循环） (#3704) (#3707)
+- feat(context): P2-E win7 同步——选择性图片卸载 + cache warmer 观测 (#3708)
+- feat(memory): P1 批次同步到 win7（#3705）
+- feat(chat): 委派工具卡 → 子代理活动嵌套树（P2-2） (#3700) (#3703)
+- feat(context): v8 win7 同步——事件投影消费 surface_op（surface fold） (#3698)
+- feat(research): 审稿人 agent 化 —— 共享窄只读循环 + 单发回落（SAGE_AGENTIC_REVIEW） (#3686) (#3693)
+- feat(chat): 子代理活动中央投影 + 回合相位机（P2-1） (#3694) (#3695)
+- feat(memory): 记忆治理 P0 同步到 win7（#3687）
+- feat(orchestration): 计划级 verifier 强化（P1-6） (#3688) (#3690)
+- feat(context): P2-D win7 同步——项目指令冻结公告 + 压缩前记忆落盘 (#3685)
+- feat(research): 工具循环写作 —— 可选 agentic 分节写作（SageAgent 只读循环 + 失败回退） (#3679) (#3682)
+- feat(orchestration): 并行任务写范围重叠警告（P1-5） (#3680) (#3681)
+- feat(research): 全文通道 —— 护照全文索引与混合检索接地（嵌入检索首批） (#3665) (#3675)
+- feat(context): 大窗口压缩阈值修正——90% 比例上限 + 实际输出预留 + 保留区缩放 (#3667) (#3672)
+- feat(orchestration): scout 结构化输出 + deep 泛化（P1-4） (#3670) (#3671)
+- feat(context): 上下文管理 P2-C win7 同步（surface 账本第一步） (#3669)
+- feat(orchestration): 阻塞原因枚举 WaitReason（P1-3） (#3660) (#3666)
+- feat(context): 上下文管理 P2-B win7 同步（cache clock 证据化 + Htrim/Hall 阶梯） (#3662)
+- feat(benchmark): 评测基准第 8 类 —— win7 同步（grounding_selection） (#3659)
+- feat(task-system): 批次 3D — 心跳结算/usage_limited/加权里程碑/fresh-context/幂等回执（G11–G15） (#3651) (#3654)
+- feat(context): 上下文管理 P2-A win7 同步（缓存温热与媒体急救） (#3653)
+
+### Fixed
+- fix(context): P2-F win7 同步——媒体/预算口径一致性 (#3723)
+- fix(context): v8 补丁 win7 同步——surface 折叠消费 message.deleted (#3717)
+
 ## [v0.4.9-alpha.94-win7] - 2026-12-09
 
 ### Added
