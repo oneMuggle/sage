@@ -189,6 +189,7 @@
 | 209 | [审稿人 agent 化：可选工具循环审稿](./209-agentic-review.md) | 共享窄只读循环抽成 `services/readonly_loop`（写作侧同步重构复用）+ `SAGE_AGENTIC_REVIEW` 开关（默认关）+ `run_reviewer(raw_call)` 优先工具循环、None 回落单发互盲 + 路由经护照目录反推工作区 + 每审稿人迭代 6/超时 90s |
 | 210 | [agentic 端到端评测：写作 / 审稿工具循环](./210-agentic-eval.md) | 双模式评测入口（fake 确定性假 Agent 供 CI / real LLM 手动门控，同一事件循环） + 写作走 `write_section_with_tools` 真实收口与引用核验 + 审稿走 `run_panel→review_with_tools` 真实收口与证据绑定 + 每份报告 `bound_count ≥ 1` 防「空报告凑数误判通过」+ CLI `--fake/--json`（exit 0/1/2） |
 | 211 | [Sage Console：前端失联时的终端 REPL/CLI](./211-sage-console.md) | headless 后端 + 瘦客户端（attach/spawn/失败自动降级 rescue）+ NDJSON 流式渲染 + 工具审批/提问内联 + 会话/技能/任务命令 + doctor 可执行修复注册表（--fix/--dry-run/审计/复检）+ 症状向导 + `SageCLI.cmd` 打包 |
+| 212 | [侦察工具面补齐：子代理 grep/glob/symbol](./212-scout-tool-surface.md) | 只读子代理注册 grep/glob/symbol（工作区边界 `enforce_workspace` 守卫，越界 `path_outside_workspace`）+ `tool_fact_extractor` 解析三种真实返回形状入账（grep_match/grep_files/glob_files/symbol_definition，上限 3 条、fail-open） |
 ---
 
 ## 核心章节（基础架构）
