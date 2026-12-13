@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from backend.chat.token_estimator import estimate_tokens
+from backend.chat.token_estimator import _CJK_RANGES, _is_cjk_char, estimate_tokens
 
 
 def test_basic_cjk_coefficient_unchanged():
@@ -56,3 +56,30 @@ def test_ascii_unchanged():
 
 def test_empty_returns_zero():
     assert estimate_tokens("") == 0
+
+
+# ==================== P2-I：正则化边界守门 ====================
+
+
+def test_cjk_range_endpoints_count_as_cjk():
+    """8 个区间的起止码点（含补充平面端点）都按 CJK 计价。"""
+    for start, end in _CJK_RANGES:
+        assert estimate_tokens(chr(start) * 10) == 7, hex(start)
+        assert estimate_tokens(chr(end) * 10) == 7, hex(end)
+
+
+def test_outside_cjk_ranges_use_ascii_rate():
+    """区间之外（含区间间隙与补充平面外）按 3.5 字符/tok 计。"""
+    for code_point in (0x0041, 0x00E9, 0x4DC0, 0x2FA20):
+        assert estimate_tokens(chr(code_point) * 10) == 2, hex(code_point)
+
+
+def test_is_cjk_char_matches_ranges_exactly():
+    assert _is_cjk_char("中")
+    assert _is_cjk_char(chr(0x3000))  # 区间起点（全角空格）
+    assert _is_cjk_char(chr(0x20000))  # 补充平面起点
+    assert _is_cjk_char(chr(0x2FA1F))  # 补充平面终点
+    assert not _is_cjk_char("a")
+    assert not _is_cjk_char(chr(0x4DC0))  # 扩展 A 与基本区之间的间隙
+    assert not _is_cjk_char(chr(0x2FA20))  # 补充平面外
+    assert not _is_cjk_char("")
