@@ -27,4 +27,4 @@ def test_response_includes_total(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(routes, "get_memory_manager", lambda: _MM())
     result = routes.get_quality_candidates(limit=50, threshold=0.55)
-    assert result == {"items": [], "total": 0}
+    assert result == {"items": [], "total": 0, "max_ratio": 0.0}
