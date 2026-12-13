@@ -4,7 +4,7 @@
  * 表单字段：名称、描述、触发模式（立即/条件）、执行条件配置、闲时窗口、执行预算、质量门禁。
  * 提交后通过 goalStore.create() 创建目标并关闭弹窗。
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { useGoalStore } from '../../entities/autonomous-goals/goalStore';
 import type {
@@ -87,10 +87,18 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !description.trim()) return;
+  // 提交逻辑与事件解耦：footer 按钮位于 <form> 之外（Modal 的 footer 插槽），
+  // 点击与表单回车必须共用同一个入口，避免只有键盘提交可用。
+  // submittingRef 防重入：回车不受按钮 disabled 约束，连续回车会重复创建目标。
+  const submittingRef = useRef(false);
+  const submit = async () => {
+    if (submittingRef.current) return;
+    if (!name.trim() || !description.trim()) {
+      setError('请填写目标名称和描述');
+      return;
+    }
 
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -120,8 +128,14 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submit();
   };
 
   return (
@@ -146,14 +160,14 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
           <Button
             variant="primary"
             disabled={submitting || !name.trim() || !description.trim()}
-            onClick={() => void handleSubmit}
+            onClick={() => void submit()}
           >
             {submitting ? '创建中...' : '创建'}
           </Button>
         </div>
       }
     >
-      <form onSubmit={(e) => void handleSubmit(e)} className="px-6 py-4 space-y-4">
+      <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4">
         {error && (
           <div
             className="px-3 py-2 bg-destructive/10 text-destructive text-sm rounded"
