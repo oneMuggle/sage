@@ -69,9 +69,18 @@ def test_parser_doctor_and_fix_flags():
     assert doctor.as_json is True
     assert doctor.yes is True
 
+    explain = parser.parse_args(["doctor", "--explain"])
+    assert explain.explain is True
+
     fix = parser.parse_args(["fix", "--yes"])
     assert fix.command == "fix"
     assert fix.yes is True
+
+
+def test_parser_no_markdown_flag():
+    parser = console.build_parser()
+    assert parser.parse_args(["--no-markdown"]).no_markdown is True
+    assert parser.parse_args([]).no_markdown is False
 
 
 def test_parser_sessions_and_global_flags():
@@ -96,9 +105,10 @@ def test_main_doctor_delegates(monkeypatch):
         return 7
 
     monkeypatch.setattr(console, "run_doctor_with_fix", fake_run)
-    assert console.main(["doctor", "--fix", "--yes"]) == 7
+    assert console.main(["doctor", "--fix", "--explain", "--yes"]) == 7
     assert captured["fix"] is True
     assert captured["yes"] is True
+    assert captured["explain"] is True
     assert callable(captured["start_backend"])
 
 
