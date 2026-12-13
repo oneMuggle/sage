@@ -99,6 +99,18 @@ def test_explore_registry_is_readonly():
     assert "bash" not in names
 
 
+def test_explore_registry_includes_scout_search_tools():
+    """P2-J：侦察工具面 —— 只读角色下发 grep/glob/symbol（均 READ 级）。"""
+    tool = _tool()
+    registry = tool._build_role_registry(BUILTIN_ROLES["explore"])
+    names = set(registry.list_names())
+    assert {"grep_search", "glob_search", "symbol_search"} <= names
+    from backend.domain.risk import RiskClass
+
+    for name in ("grep_search", "glob_search", "symbol_search"):
+        assert registry._risks[name] is RiskClass.READ  # noqa: SLF001 — 风险面断言
+
+
 def test_plan_registry_is_readonly():
     tool = _tool()
     registry = tool._build_role_registry(BUILTIN_ROLES["plan"])
