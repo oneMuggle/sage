@@ -10,7 +10,7 @@
  * user-facing sections. A human reviews and polishes it before merge.
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -45,6 +45,16 @@ if (!entry) {
 }
 
 const version = entry.version.replace(/^v/, '');
+const hasContent =
+  entry.major.length + entry.improvements.length + entry.fixes.length + entry.other.length > 0;
+
+if (!hasContent) {
+  const existing = join(releaseNotesDir, `v${version}.md`);
+  if (existsSync(existing)) unlinkSync(existing);
+  console.log(`Skipped release notes for v${version}: no user-facing changes`);
+  process.exit(0);
+}
+
 const releaseNotes = generateReleaseNotes(entry);
 
 if (!existsSync(releaseNotesDir)) {
@@ -122,7 +132,8 @@ function classifyBody(body) {
 }
 
 function classifyBullet(raw, sectionName) {
-  const text = raw.trim();
+  // 旧条目常用 **type(scope): ...** 加粗包裹前缀，先去除加粗再归类。
+  const text = raw.trim().replace(/\*\*/g, '');
   const match = text.match(CONVENTIONAL_RE);
 
   if (match) {
