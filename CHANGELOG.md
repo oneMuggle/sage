@@ -19,6 +19,24 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.96-win7] - 2026-12-13
+
+### Added
+- feat(orchestration): P2-J——侦察工具面补齐（win7 同步） (#3764)
+- feat(memory): P4——质量候选分位预算（库内最差 10%）（win7 同步） (#3752)
+- feat(cli): Sage Console M5 打磨 win7 同步——Markdown/补全/多行/@附件/doctor --explain (#3751)
+- feat(deep-research): P2-5——深调研任务持久化 + 断点续跑（win7 同步） (#3746)
+- feat(office): P2-H——Office 工具 schema 瘦身（win7 同步） (#3744)
+- feat(memory): P3——归档恢复闭环 + 语义更新阈值 0.93（win7 同步） (#3742)
+- feat(context): P2-G——缓存成本保真 / 端点感知归因 / 技能名称永不丢（win7 同步） (#3737)
+- feat(chat): 答案级引用接地（P2-4，win7 同步） (#3736)
+
+### Fixed
+- fix(autonomous-goals): 修复创建自主目标按钮点击无响应 (#3758)
+
+### Changed
+- perf(chat): P2-I——token 估算热路径提速（win7 同步） (#3756)
+
 ## [v0.4.9-alpha.95-win7] - 2026-12-12
 
 ### Added
