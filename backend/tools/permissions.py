@@ -112,6 +112,8 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "memory_search": ToolCapability.READ,
     "memory_save": ToolCapability.WRITE,
     "session_search": ToolCapability.READ,
+    # v2 (2026-12): session_read — 分页读取单会话消息历史（READ 级）
+    "session_read": ToolCapability.READ,
     # --- Office 只读面 ---
     "office_list": ToolCapability.READ,
     "office_read": ToolCapability.READ,
@@ -274,6 +276,8 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "bash_output": ToolCapability.EXECUTE,  # 读取后台 shell 输出也算执行面扩展
     "kill_shell": ToolCapability.EXECUTE,   # 终止后台进程：执行面副作用
     "literature_pipeline": ToolCapability.WRITE,
+    "research_pipeline": ToolCapability.WRITE,
+    "enqueue_off_peak": ToolCapability.WRITE,
 }
 
 #: 未知工具默认能力（fail-safe：既不静默放行执行，也不过度拦截读）。

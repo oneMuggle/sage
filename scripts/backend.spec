@@ -26,6 +26,8 @@ datas = [
     # 发行包中不可见导致 list_templates / run_golden_eval 抛「文件缺失」。
     (str(BACKEND_DIR / "services" / "specialist_templates"), "backend/services/specialist_templates"),
     (str(BACKEND_DIR / "services" / "golden_tasks.json"), "backend/services"),
+    # M10: Plan 模板库（JSON 数据文件）—— 发行包中缺失会导致模板命中恒为空。
+    (str(BACKEND_DIR / "orchestration" / "plan_templates"), "backend/orchestration/plan_templates"),
 ]
 # Sage 内置文档（sage-guide 知识源）：落到 <MEIPASS>/docs，
 # paths.resolve_docs_root() 的 PyInstaller 分支会在此查找。

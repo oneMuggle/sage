@@ -43,6 +43,142 @@ beforeEach(() => {
 });
 
 describe('RunSummaryPanel (P2-6)', () => {
+  it('C5: 显示计划级验证徽章（旧记录按 verdict+断言数归一化为 FAIL）', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        verdict: 'fail',
+        assertion_count: 1,
+        evidence: ['e1', 'e2'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    const badge = screen.getByTestId('run-summary-verification');
+    // 旧映射记录（无 reason）语义重建：fail + 有断言 → FAIL。
+    expect(badge).toHaveTextContent('验证 FAIL');
+    expect(badge).toHaveAttribute('title', 'e1；e2');
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent(
+      '判定未通过（共 1 条断言）',
+    );
+  });
+
+  it('C5+: FAIL 使用真实失败数（不是断言总数）与失败证据列表', () => {
+    seedBoard({
+      verification: {
+        status: 'FAIL',
+        reason: 'assertions_failed',
+        failed_count: 2,
+        verdict: 'fail',
+        assertion_count: 5,
+        evidence: ['断言甲', '断言乙'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    const detail = screen.getByTestId('run-summary-verification-detail');
+    expect(detail).toHaveTextContent('2 条断言未通过');
+    expect(detail).not.toHaveTextContent('5 条断言未通过');
+    expect(detail).toHaveTextContent('断言甲');
+    expect(detail).toHaveTextContent('断言乙');
+  });
+
+  it('C5+: PASS 展示「全部断言通过」', () => {
+    seedBoard({
+      verification: {
+        status: 'PASS',
+        reason: 'passed',
+        verdict: 'pass',
+        assertion_count: 3,
+        evidence: ['甲', '乙', '丙'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('全部断言通过');
+  });
+
+  it('C5+: PARTIAL 无断言时展示「未能验证」', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        reason: 'no_assertions',
+        verdict: 'fail',
+        assertion_count: 0,
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('未能验证');
+  });
+
+  it('负证据二态: not_checked 展示未检查数并保持 PARTIAL 徽章', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        reason: 'not_checked',
+        verdict: 'pass',
+        assertion_count: 4,
+        not_checked_count: 2,
+        evidence: ['未检查范围甲'],
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification')).toHaveTextContent('验证 PARTIAL');
+    const detail = screen.getByTestId('run-summary-verification-detail');
+    expect(detail).toHaveTextContent('2 项未检查，结论不完整');
+    // 未检查 ≠ 失败：绝不能出现「未通过」措辞。
+    expect(detail).not.toHaveTextContent('未通过');
+  });
+
+  it('C5+: 旧映射 PARTIAL 记录（fail+断言）归一化为 FAIL，而不是「未能验证」', () => {
+    seedBoard({
+      verification: {
+        status: 'PARTIAL',
+        verdict: 'fail',
+        assertion_count: 2,
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification')).toHaveTextContent('验证 FAIL');
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent(
+      '判定未通过（共 2 条断言）',
+    );
+  });
+
+  it('C5+: 旧映射 FAIL 记录（无断言）归一化为 PARTIAL（未能验证）', () => {
+    seedBoard({
+      verification: {
+        status: 'FAIL',
+        verdict: 'fail',
+        assertion_count: 0,
+      },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.getByTestId('run-summary-verification')).toHaveTextContent('验证 PARTIAL');
+    expect(screen.getByTestId('run-summary-verification-detail')).toHaveTextContent('未能验证');
+  });
+
+  it('C5+: 无验证记录时不渲染详情段', () => {
+    seedBoard({
+      progress: { total: 1, done: 1, running: 0, queued: 0, failed: 0, cancelled: 0 },
+    });
+
+    render(<RunSummaryPanel sessionId={SESSION} />);
+
+    expect(screen.queryByTestId('run-summary-verification-detail')).toBeNull();
+  });
+
   it('运行中不渲染 —— 与 SubagentLivePanel 互斥', () => {
     seedBoard(
       { progress: { total: 2, done: 1, running: 1, queued: 0, failed: 0, cancelled: 0 } },
@@ -183,6 +319,49 @@ describe('RunSummaryPanel (P2-6)', () => {
 
   it('三个维度全空时不渲染空壳', () => {
     // taskBoard 存在但既无 progress、也无失败任务、也无文件变更 → 没有可汇报内容
+    seedBoard();
+    const { container } = render(<RunSummaryPanel sessionId={SESSION} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('终态时列出所有任务（花名册）并附 agent dot', () => {
+    seedBoard({
+      plan: [
+        { task_id: 't1', agent_id: 'coder', goal: '实现登录' },
+        { task_id: 't2', agent_id: 'tester', goal: '补充测试' },
+      ],
+      statuses: {
+        t1: {
+          state: 'task_status',
+          run_id: 'r1',
+          task_id: 't1',
+          status: 'done',
+          agent_id: 'coder',
+          goal: '实现登录',
+          error: null,
+          output_preview: null,
+        },
+        t2: {
+          state: 'task_status',
+          run_id: 'r1',
+          task_id: 't2',
+          status: 'done',
+          agent_id: 'tester',
+          goal: '补充测试',
+          error: null,
+          output_preview: null,
+        },
+      },
+      progress: { total: 2, done: 2, running: 0, queued: 0, failed: 0, cancelled: 0 },
+    });
+    render(<RunSummaryPanel sessionId={SESSION} />);
+    const roster = screen.getByTestId('run-summary-roster');
+    expect(roster).toHaveTextContent('coder');
+    expect(roster).toHaveTextContent('tester');
+    expect(roster.querySelectorAll('[data-testid="agent-dot"]').length).toBe(2);
+  });
+
+  it('三个维度全空且无花名册时不渲染空壳（扩展）', () => {
     seedBoard();
     const { container } = render(<RunSummaryPanel sessionId={SESSION} />);
     expect(container).toBeEmptyDOMElement();

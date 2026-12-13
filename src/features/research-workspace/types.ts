@@ -1,0 +1,203 @@
+/**
+ * Research Workspace 前端类型定义。
+ *
+ * 与后端 DTO 对齐：
+ * - PipelineStateDTO → PipelineStateView
+ * - IntegrityCheckResponse → IntegrityCheckResult
+ * - PeerReviewReportDTO → PeerReviewReport
+ * - RevisionSessionDTO → RevisionSession
+ */
+
+export const PIPELINE_STAGES = [
+  'ideation',
+  'literature',
+  'planning',
+  'writing',
+  'pre_integrity',
+  'review',
+  'revision',
+  'post_integrity',
+  'finalize',
+] as const;
+
+export type PipelineStageValue = (typeof PIPELINE_STAGES)[number];
+
+export type PipelineStatusValue = 'active' | 'paused' | 'completed' | 'failed';
+
+export type CheckpointStatusValue = 'pending' | 'confirmed' | 'skipped';
+
+export type ModeVerdictValue = 'PASS' | 'FAIL' | 'SUSPECTED';
+
+export interface CheckpointView {
+  id: string;
+  project_id: string;
+  stage: string;
+  status: CheckpointStatusValue;
+  created_at: string;
+  confirmed_at: string | null;
+  user_decision: string | null;
+  revision_round: number;
+  note: string | null;
+}
+
+export interface PipelineStateView {
+  project_id: string;
+  current_stage: PipelineStageValue;
+  status: PipelineStatusValue;
+  revision_round: number;
+  checkpoints: CheckpointView[];
+  created_at: string;
+  updated_at: string;
+  next_stage_hint: string | null;
+}
+
+export interface ModeVerdictView {
+  mode: string;
+  verdict: ModeVerdictValue;
+  reasoning: string;
+  checked_at: string;
+}
+
+export interface IntegrityGroundingView {
+  checked: boolean;
+  paper_count: number;
+  unknown_keys: string[];
+}
+
+export interface IntegrityCheckResult {
+  passed: boolean;
+  has_suspected: boolean;
+  failure_count: number;
+  suspected_count: number;
+  results: ModeVerdictView[];
+  grounding?: IntegrityGroundingView | null;
+}
+
+export interface ReviewFinding {
+  role: string;
+  severity: string;
+  title: string;
+  detail: string;
+  suggestion: string;
+  location: string;
+  /** 稿件逐字证据片段（P1-2 证据绑定）。 */
+  evidence?: string;
+  /** 证据是否通过确定性校验（逐字存在 + cite key 可解析）。 */
+  evidence_ok?: boolean;
+}
+
+export interface ReviewerReport {
+  role: string;
+  summary: string;
+  rebuttal_strength: number;
+  bound_count?: number;
+  unbound_count?: number;
+  findings: ReviewFinding[];
+}
+
+export interface ReviewGroundingView {
+  checked: boolean;
+  paper_count: number;
+  unbound_count: number;
+}
+
+export interface RoadmapItem {
+  priority: number;
+  description: string;
+}
+
+export interface PeerReviewReport {
+  project_id: string;
+  paper_title: string;
+  decision: string;
+  rationale: string;
+  roadmap: RoadmapItem[];
+  reviewer_reports: ReviewerReport[];
+  created_at: string;
+  grounding?: ReviewGroundingView | null;
+}
+
+export interface RevisionTurn {
+  role: string;
+  content: string;
+  turn_number: number;
+  created_at: string;
+}
+
+export interface RevisionRound {
+  round_number: number;
+  started_at: string;
+  ended_at: string | null;
+  addressed_titles: string[];
+  delta_summary: string;
+}
+
+export interface RevisionPatchView {
+  id: string;
+  round_number: number;
+  roadmap_item: string;
+  old_text: string;
+  new_text: string;
+  rationale: string;
+  applied: boolean;
+  created_at: string;
+  applied_at: string | null;
+}
+
+export interface RevisionSession {
+  id: string;
+  project_id: string;
+  paper_title: string;
+  status: string;
+  current_round: number;
+  roadmap: string[];
+  turns: RevisionTurn[];
+  rounds: RevisionRound[];
+  patches?: RevisionPatchView[];
+  created_at: string;
+  updated_at: string;
+}
+
+/** 护照导出响应（POST /passport/export）。 */
+export interface PassportExportView {
+  hash: string;
+  path: string;
+  stage: string;
+  next_stage: string | null;
+  reset_tag: string;
+  generated_at: string;
+  artifact_count: number;
+}
+
+/** 账本条目（GET /passport/boundaries）。 */
+export interface PassportBoundaryView {
+  seq: number;
+  kind: 'boundary' | 'resume';
+  hash: string | null;
+  consumes_hash: string | null;
+  stage: string | null;
+  next: string | null;
+  generated_at: string | null;
+  awaiting_resume: boolean;
+}
+
+export type ArtifactVerificationStatus = 'verified' | 'stale' | 'unverified';
+
+/** 产物文件核验结论（advisory，不阻塞续接）。 */
+export interface ArtifactVerificationView {
+  status: ArtifactVerificationStatus;
+  artifact_count: number;
+  checked: number;
+  unverified: string[];
+  missing: string[];
+  mismatched: string[];
+}
+
+/** 护照续接响应（POST /passport/resume）。 */
+export interface PassportResumeView {
+  hash: string;
+  restored_stage: string;
+  previous_stage: string | null;
+  ledger_seq: number;
+  verification: ArtifactVerificationView;
+}

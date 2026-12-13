@@ -131,3 +131,14 @@ export function auditTaskTreeGovernance(): string {
     audited: true,
   });
 }
+
+/**
+ * P1-3（2026-12-10）：任务终态集合 —— 「等待依赖」判定的唯一口径
+ * （任务树与任务详情共用；skipped 也视为终态）。
+ */
+export const TERMINAL_TASK_STATUSES: ReadonlySet<string> = new Set([
+  'done',
+  'failed',
+  'cancelled',
+  'skipped',
+]);

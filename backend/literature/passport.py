@@ -30,9 +30,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .run_store import LiteratureRun, read_json, write_json
+from .corpus import (
+    build_claim_audit,
+    build_corpus_entries,
+    build_experiment_provenance,
+    read_scope_answer,
+)
+from .run_store import LiteratureRun, read_json, read_jsonl, write_json
 
-PASSPORT_SCHEMA_VERSION = "1"
+PASSPORT_SCHEMA_VERSION = "2"
 PASSPORT_DIRNAME = "passport"
 MANIFEST_NAME = "manifest.json"
 README_NAME = "README.md"
@@ -99,6 +105,9 @@ def _integrity_summary(run_dir: Path) -> Dict[str, Any]:
 def _render_readme(manifest: Dict[str, Any]) -> str:
     counts = manifest.get("counts") or {}
     integrity = manifest.get("integrity") or {}
+    corpus = manifest.get("literature_corpus") or []
+    provenance = manifest.get("experiment_provenance") or []
+    claim_audit = manifest.get("claim_audit_results") or []
     lines = [
         f"# 材料护照：{manifest.get('topic') or '(无主题)'}",
         "",
@@ -124,6 +133,21 @@ def _render_readme(manifest: Dict[str, Any]) -> str:
         lines.append(f"- 结论：{status}")
         lines.append(f"- error：{integrity.get('error_count', 0)}")
         lines.append(f"- warning：{integrity.get('warning_count', 0)}")
+    lines += [
+        "",
+        "## 证据累积区（v2）",
+        "",
+        f"- 语料条目：{len(corpus)}",
+        f"- 实验溯源产物：{len(provenance)}",
+        f"- claim 审计条目：{len(claim_audit)}",
+    ]
+    if claim_audit:
+        graded = sum(1 for item in claim_audit if item.get("semantic_graded"))
+        contradicted = sum(
+            1 for item in claim_audit if item.get("support_level") == "contradicted"
+        )
+        lines.append(f"- 已做语义分级：{graded}/{len(claim_audit)}")
+        lines.append(f"- 与引文方向相反：{contradicted}")
     lines += ["", "## 文件清单", ""]
     for item in manifest.get("files") or []:
         lines.append(f"- `{item['path']}`（{item['bytes']} B, sha256 `{item['sha256'][:12]}…`）")
@@ -170,6 +194,16 @@ def export_passport(
             "queries": _count_lines(run_dir / "query_log.jsonl"),
         },
         "integrity": _integrity_summary(run_dir),
+        "literature_corpus": build_corpus_entries(
+            read_jsonl(run_dir / "papers.jsonl"),
+            read_jsonl(run_dir / "query_log.jsonl"),
+            inclusion_criterion=read_scope_answer(run_dir),
+        ),
+        "experiment_provenance": build_experiment_provenance(run_dir),
+        "claim_audit_results": build_claim_audit(
+            read_jsonl(run_dir / "claims.jsonl"),
+            read_jsonl(run_dir / "evidence.jsonl"),
+        ),
         "files": [item.to_dict() for item in files],
     }
     write_json(target / MANIFEST_NAME, manifest)

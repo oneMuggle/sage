@@ -78,6 +78,36 @@ export const memoryRoutes: Record<string, CommandRoute> = {
       return `/api/v1/memory/summaries?${params.toString()}`;
     },
   },
+  // 2026-12-10 P0: 有摘要的会话列表（记忆页摘要选择器 + 统计）
+  get_recent_summary_sessions: {
+    method: 'GET',
+    path: (a) => `/api/v1/memory/summaries/recent?limit=${(a?.limit as number) ?? 20}`,
+  },
+  // 2026-12-10 P0: 记忆治理统计（设置页治理面板）
+  get_memory_governance: {
+    method: 'GET',
+    path: () => '/api/v1/memory/governance',
+  },
+  // 2026-12-12 P2: 归档（软失效）记忆只读列表
+  get_archived_memories: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams({
+        page: String((a?.page as number) ?? 1),
+        page_size: String((a?.pageSize as number) ?? 20),
+      });
+      return `/api/v1/memory/archived?${params.toString()}`;
+    },
+  },
+  // 2026-12-12 P3: 恢复归档记忆（软失效 → active，可再次进入召回）
+  restore_archived_memory: {
+    method: 'POST',
+    path: () => '/api/v1/memory/archived/restore',
+    body: (a) => ({
+      memory_type: a?.memoryType as string,
+      memory_id: a?.memoryId as string,
+    }),
+  },
   delete_memory: { method: 'POST', path: () => '/api/v1/memory/delete' },
   // M3-Task 7: 把一条私有记忆提升到共享层（agent_id → NULL）+ 审计行。
   promote_memory: {
@@ -88,14 +118,19 @@ export const memoryRoutes: Record<string, CommandRoute> = {
       reason: a?.reason as string | undefined,
     }),
   },
-  // Task 4.3: 批量清理低质量记忆
+  // Task 4.3: 批量清理低质量记忆（2026-12-10 阈值校准 0.4→0.55）
   get_quality_candidates: {
     method: 'GET',
     path: (a) => {
       const params = new URLSearchParams({
         limit: String((a?.limit as number) ?? 50),
-        threshold: String((a?.threshold as number) ?? 0.4),
+        threshold: String((a?.threshold as number) ?? 0.55),
       });
+      // P4: 分位预算可选 —— 0/缺省不下发，保持旧契约。
+      const maxRatio = Number(a?.maxRatio ?? 0);
+      if (Number.isFinite(maxRatio) && maxRatio > 0) {
+        params.set('max_ratio', String(maxRatio));
+      }
       return `/api/v1/memory/quality-candidates?${params.toString()}`;
     },
   },

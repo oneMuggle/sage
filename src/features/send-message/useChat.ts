@@ -682,7 +682,13 @@ export function useChat() {
         const streamedContent = hasRealContent ? (streamSnapshot?.content ?? '') : '';
         let finalContent = lastDoneContent ?? streamedContent;
         const finalReasoning = streamSnapshot?.reasoning ?? '';
-        const finalToolCalls = streamSlots.streamingToolCalls;
+        // 2026-12-08：流已结束，仍未返回结果的工具调用不可能还在运行 ——
+        // 标记 aborted，避免用户中止/网络断开后工具卡永久 spinner。
+        const finalToolCalls = streamSlots.streamingToolCalls.map((tc) =>
+          tc.result === undefined && tc.metadata?.aborted !== true
+            ? { ...tc, metadata: { ...tc.metadata, aborted: true } }
+            : tc,
+        );
         // 2026-10-25: 多步 run 的最后一步无 content_delta 时,streaming.content
         // 仍是 finalizeStep 重置的 THINKING_PLACEHOLDER —— 真实内容已在
         // completedSteps 中,不应误报"模型未返回任何内容"。重试成功同理:

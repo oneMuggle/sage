@@ -23,7 +23,15 @@ from .pipeline_models import (
     paper_record_from_dict,
 )
 
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+
+#: create 时同一秒内 run_id 撞目录的重试次数（含首次尝试）。
+_CREATE_MAX_ATTEMPTS = 10
+
+
+def is_valid_run_id(run_id: str) -> bool:
+    """run_id 只允许字母/数字/._-（工具层与 HTTP 路由共用）。"""
+    return bool(run_id) and bool(RUN_ID_PATTERN.match(run_id))
 
 
 @dataclass(frozen=True)
@@ -89,7 +97,7 @@ def create_run(
     if not site_id.strip():
         raise ValueError("site_id 不能为空")
     run_id = run_id or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")  # noqa: UP017
-    if not _RUN_ID_RE.match(run_id):
+    if not RUN_ID_PATTERN.match(run_id):
         raise ValueError("run_id 只能包含字母/数字/._-")
     run_dir = Path(root) / run_id
     if run_dir.exists():
@@ -105,6 +113,29 @@ def create_run(
     }
     write_json(run_dir / "meta.json", meta)
     return LiteratureRun(run_id, run_dir, meta["topic"], meta["site_id"], meta["created_at"])
+
+
+def create_run_with_retry(
+    root: Path,
+    topic: str,
+    site_id: str,
+    max_attempts: int = _CREATE_MAX_ATTEMPTS,
+    run_id_base: Optional[str] = None,
+) -> LiteratureRun:
+    """创建 run；同一秒内撞目录时改用 -2 / -3 … 后缀重试。
+
+    工具层（literature_pipeline create）与 HTTP 路由共用此逻辑，行为一致。
+    ``run_id_base`` 允许调用方注入时间基（工具层测试用固定时钟 monkeypatch）。
+    """
+    base = run_id_base or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")  # noqa: UP017
+    for attempt in range(1, max_attempts + 1):
+        candidate = base if attempt == 1 else f"{base}-{attempt}"
+        try:
+            return create_run(root, topic=topic, site_id=site_id, run_id=candidate)
+        except ValueError as exc:
+            if "运行目录已存在" not in str(exc):
+                raise
+    raise ValueError("无法分配 run_id（目录持续冲突）")
 
 
 def load_run(run_dir: Path) -> LiteratureRun:

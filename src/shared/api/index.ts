@@ -238,6 +238,7 @@ export type {
   TaskPlanEvent,
   TaskPlanItem,
   TaskProgressEvent,
+  PlanVerificationPayload,
   TaskReviewEvent,
   SubagentEventPhase,
   SubagentLiveEvent,

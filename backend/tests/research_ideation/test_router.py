@@ -12,8 +12,12 @@ from fastapi.testclient import TestClient
 
 from backend.research_ideation.agent import ResearchIdeationAgent
 from backend.research_ideation.models import (
+    FalsificationPrediction,
+    IdeaQuality,
+    IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    NaiveBaseline,
     RQBrief,
     SeedLiterature,
     UserIntent,
@@ -302,3 +306,150 @@ def test_session_response_serializes_brief(client, mock_agent):
     assert data["brief"]["seed_literature"][0]["url"] == "https://example.com/paper1"
     assert data["brief"]["seed_literature"][0]["relevance_note"] == "相关度高"
     assert data["brief"]["user_intent"] == "exploratory"
+
+
+# ── P2-3：选题质量门禁报告 ─────────────────────────────────────────────
+
+
+def _quality_brief(**overrides) -> RQBrief:
+    payload = {
+        "research_question": "检索增强能否降低长文本问答的幻觉率？",
+        "hypotheses": ("接入检索增强后幻觉率下降",),
+        "key_concepts": ("检索增强",),
+        "method_hints": ("对照实验",),
+        "seed_literature": (),
+        "user_intent": "goal_oriented",
+        "falsification_predictions": (
+            FalsificationPrediction(
+                minimal_experiment="在 200 条标注样本上对比有无检索增强",
+                metric="幻觉率",
+                expected_direction="decrease",
+                load_bearing_variable="检索增强上下文",
+                negative_control="改用 BM25 召回替代",
+            ),
+        ),
+        "naive_baseline": NaiveBaseline(
+            naive_approach="直接用 FAQ 检索",
+            why_insufficient="覆盖率不足 30%",
+        ),
+        "idea_quality": IdeaQuality(
+            axes=(
+                IdeaQualityAxis(
+                    axis="A",
+                    score=4,
+                    evidence=("检索增强能否降低长文本问答的幻觉率？",),
+                ),
+                IdeaQualityAxis(axis="B", score=4, evidence=("对照实验",)),
+                IdeaQualityAxis(
+                    axis="C", score=4, evidence=("接入检索增强后幻觉率下降",)
+                ),
+            ),
+        ),
+    }
+    payload.update(overrides)
+    return RQBrief(**payload)
+
+
+def test_session_response_includes_quality_report(client, mock_agent):
+    session = _session(status=UserIntent.BRIEF_READY, brief=_quality_brief())
+    mock_agent.finalize.return_value = session
+    response = client.post(
+        "/api/v1/research-ideation/finalize",
+        json={"session_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 200
+    brief = response.json()["brief"]
+    assert len(brief["falsification_predictions"]) == 1
+    assert (
+        brief["falsification_predictions"][0]["load_bearing_variable"]
+        == "检索增强上下文"
+    )
+    assert brief["naive_baseline"]["naive_approach"] == "直接用 FAQ 检索"
+    assert len(brief["idea_quality"]["axes"]) == 3
+    report = brief["quality_report"]
+    assert report["verdict"] == "pass"
+    assert report["blocking"] is False
+    assert report["issues"] == []
+    assert report["scores"] == [
+        {"axis": "A", "score": 4},
+        {"axis": "B", "score": 4},
+        {"axis": "C", "score": 4},
+    ]
+
+
+def test_quality_report_blocks_on_falsified_prediction(client, mock_agent):
+    brief = _quality_brief(
+        falsification_predictions=(
+            FalsificationPrediction(
+                minimal_experiment="在 200 条标注样本上对比有无检索增强",
+                metric="幻觉率",
+                expected_direction="decrease",
+                load_bearing_variable="检索增强上下文",
+                negative_control="改用 BM25 召回替代",
+                executed=True,
+                observed_direction="increase",
+            ),
+        )
+    )
+    session = _session(status=UserIntent.BRIEF_READY, brief=brief)
+    mock_agent.finalize.return_value = session
+    response = client.post(
+        "/api/v1/research-ideation/finalize",
+        json={"session_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 200
+    report = response.json()["brief"]["quality_report"]
+    assert report["verdict"] == "blocked"
+    assert report["blocking"] is True
+    assert any(
+        issue["code"] == "falsified" and issue["blocking"]
+        for issue in report["issues"]
+    )
+
+
+def test_quality_report_reports_advisory_issues(client, mock_agent):
+    """缺可证伪性预测只提示、不阻塞。"""
+    session = _session(
+        status=UserIntent.BRIEF_READY,
+        brief=_quality_brief(falsification_predictions=()),
+    )
+    mock_agent.finalize.return_value = session
+    response = client.post(
+        "/api/v1/research-ideation/finalize",
+        json={"session_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 200
+    report = response.json()["brief"]["quality_report"]
+    assert report["blocking"] is False
+    codes = [issue["code"] for issue in report["issues"]]
+    assert "no_falsification_prediction" in codes
+
+
+def test_quality_report_evidence_is_grounded_against_turns(client, mock_agent):
+    """证据接地比对基准包含对话原文。"""
+    brief = _quality_brief(
+        idea_quality=IdeaQuality(
+            axes=(
+                IdeaQualityAxis(axis="A", score=4, evidence=("我关注长文本问答",)),
+                IdeaQualityAxis(axis="B", score=4, evidence=("对照实验",)),
+                IdeaQualityAxis(
+                    axis="C", score=4, evidence=("接入检索增强后幻觉率下降",)
+                ),
+            ),
+        )
+    )
+    session = _session(
+        status=UserIntent.BRIEF_READY,
+        brief=brief,
+        turns=(IdeationTurn(role="user", content="我关注长文本问答", turn_number=1),),
+    )
+    mock_agent.finalize.return_value = session
+    response = client.post(
+        "/api/v1/research-ideation/finalize",
+        json={"session_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 200
+    report = response.json()["brief"]["quality_report"]
+    codes = [issue["code"] for issue in report["issues"]]
+    assert "evidence_not_grounded" not in codes
+    assert report["verdict"] == "pass"

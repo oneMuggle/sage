@@ -299,7 +299,7 @@ class MemoryLifecycleManager:
             return
         for fact in facts or []:
             try:
-                memory_id = await self._persist_fact(
+                memory_id, conflict_op = await self._persist_fact(
                     session_id,
                     fact,
                     source_message_id=source_message_id,
@@ -331,6 +331,7 @@ class MemoryLifecycleManager:
                 logger.exception(
                     "on_turn_complete: emit memory_written failed", exc_info=exc
                 )
+            await self._notify_evolution_trigger(memory_id, conflict_op, session_id)
 
     async def _extract_facts(
         self,
@@ -381,24 +382,20 @@ class MemoryLifecycleManager:
         fact: dict,
         source_message_id: Optional[str] = None,
         agent_id: Optional[str] = None,
-    ) -> Optional[str]:
+    ) -> Tuple[Optional[str], Optional[str]]:
         """Persist one extracted fact via conflict-aware path.
 
-        Returns the persisted memory id (or ``None`` if the memory object has
-        no ``aremember`` / the store produced no id). ``source_turn_id`` and
-        ``memory_category`` ride along so the episodic row is traceable;
-        ``source_message_id`` (Task 6) lets the UI highlight the exact
-        producing message; ``agent_id`` (M3-Task 4) routes the write into the
-        会话专家的私有记忆层。
-
-        之前直接走 ``aremember`` 会无条件 append，是碎片化的直接根因。
-        现在改走 ``aremember_with_conflict_check``：NOOP 复用既有 id 不写、
-        UPDATE 取代旧行、ADD 正常追加。sqlite 调用整体在 executor，
-        不阻塞事件循环。
-
         Returns:
-            新写入 / 复用 / 取代后的 memory id；冲突消解返回 NOOP 时返回
-            既有 id（不丢信息，也不增冗余）。
+            ``(memory_id, conflict_op)``. ``conflict_op`` ∈ ``{"add", "update",
+            "noop"}`` when the conflict-aware path ran successfully, ``None``
+            when the write fell back to plain ``aremember`` (conflict resolver
+            unavailable / failed). Callers may branch on ``conflict_op`` to
+            drive event-driven triggers without re-deriving the op.
+
+        ``source_turn_id`` and ``memory_category`` ride along so the episodic
+        row is traceable; ``source_message_id`` (Task 6) lets the UI highlight
+        the exact producing message; ``agent_id`` (M3-Task 4) routes the write
+        into the session specialist's private memory layer.
         """
         conflict_aware = getattr(self._memory, "aremember_with_conflict_check", None)
         if conflict_aware is not None:
@@ -419,7 +416,7 @@ class MemoryLifecycleManager:
                         op,
                         mid or "<existing>",
                     )
-                return mid or None
+                return (mid or None), op
             except Exception:  # noqa: BLE001 — 冲突路径失败退回 aremember，不丢事实
                 logger.exception(
                     "_persist_fact: aremember_with_conflict_check failed; falling back to aremember"
@@ -430,8 +427,8 @@ class MemoryLifecycleManager:
             logger.warning(
                 "on_turn_complete: memory has no aremember(); skipping persist"
             )
-            return None
-        return await aremember(
+            return None, None
+        mid = await aremember(
             content=fact.get("content", ""),
             session_id=session_id,
             source_turn_id=self._current_turn_id,
@@ -440,6 +437,50 @@ class MemoryLifecycleManager:
             metadata={"importance": fact.get("importance", 5)},
             agent_id=agent_id,
         )
+        return mid, None
+
+    async def _notify_evolution_trigger(
+        self,
+        memory_id: str,
+        conflict_op: Optional[str],
+        session_id: str,
+    ) -> None:
+        """Drive event-driven evolution trigger after each persisted fact.
+
+        Every persisted fact fires ``on_memory_written``; an explicit
+        ``conflict_op == "add"`` also fires ``on_conflict_add`` so the
+        reflection task can dedupe near-misses while they're still fresh.
+        Failures are non-fatal (consistent with the existing hook contract).
+        """
+        try:
+            from backend.memory.scope import derive_write_scope
+            from backend.scheduler.evolution_trigger import get_evolution_trigger
+        except Exception:  # noqa: BLE001 — 触发器模块缺失/异常 → 静默 no-op
+            return
+
+        episodic = getattr(self._memory, "episodic", None)
+        db = getattr(episodic, "db", None) if episodic else None
+        scope: str = "user"
+        project_key: Optional[str] = None
+        if db is not None:
+            try:
+                scope, project_key = derive_write_scope(db, session_id)
+            except Exception:  # noqa: BLE001 — 作用域解析失败退回 user
+                scope, project_key = "user", None
+
+        try:
+            trigger = get_evolution_trigger()
+            await trigger.on_memory_written(
+                memory_id, scope=scope, project_key=project_key
+            )
+            if conflict_op == "add":
+                await trigger.on_conflict_add(
+                    memory_id, scope=scope, project_key=project_key
+                )
+        except Exception:  # noqa: BLE001 — trigger 失败不打断主流程
+            logger.debug(
+                "on_turn_complete: evolution trigger failed", exc_info=True
+            )
 
     async def on_session_end(self, session_id: str) -> None:
         """End-of-session hook: consolidate + emit ``session_ended``.

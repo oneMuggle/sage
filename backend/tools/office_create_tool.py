@@ -270,75 +270,49 @@ class OfficeCreateTool(BaseTool):
                     "refresh_toc": {
                         "type": "boolean",
                         "description": (
-                            "word 专用：生成成功后立即用 Word COM 把目录"
-                            "（TOC）域刷新为真页码并原地保存（一步到位，无需"
-                            "再调 office_refresh_toc）。需本机 Word + pywin32；"
-                            "不可用时生成照常成功，结果附加 toc_refresh.error"
-                            " 说明（此时可在 Word 中 Ctrl+A → F9 手动更新）。"
-                            "仅 doc_type=word 可传。"
+                            "word 专用：生成后用 Word COM 刷新 TOC 域"
+                            "为真页码并原地保存（需 Word+pywin32；不可用时"
+                            "照常成功，结果附 toc_refresh.error）。"
                         ),
                     },
                     "verify": {
                         "type": "string",
                         "enum": ["auto", "off"],
                         "description": (
-                            "生成后渲染级校验（默认 auto）：本机有 PDF 转换器时"
-                            "把产物转为 PDF，检查页面尺寸/页边距/字体/页码/"
-                            "空白页/内容越界，结果附加 render_verify 摘要；"
-                            "无转换器时自动降级，不阻塞生成。off 关闭。"
+                            "生成后渲染级校验（默认 auto）：有 PDF 转换器时"
+                            "检查页面/字体/页码/空白/越界并附 render_verify"
+                            " 摘要；无转换器自动降级。off 关闭。"
                         ),
                     },
                     "content": {
                         "type": "object",
                         "description": (
-                            "Structured content as a JSON object, keyed by "
-                            "doc_type: word → {title, format_spec?:{page?, "
-                            "body?, headings?, title?, header?, footer?, "
-                            "numbering?, bibliography?} 版式规范, "
-                            "format_spec_preset?:'default'|'report'|"
-                            "'gb9704-gongwen'|'academic-thesis' 命名预设, "
-                            "template_docx_path?:str 参考文档, "
-                            "references?:[{key, ref_type, title, authors[], "
-                            "year?, source?, volume?, issue?, pages?, "
-                            "publisher?, address?, url?, doi?, "
-                            "access_date?, language?}] 结构化文献, "
-                            "citation_style?:'gbt7714'|'apa', "
-                            "paragraphs:[{text, citations?:[key], "
-                            "heading?, style?:'bullet'|'numbered'|'quote', "
-                            "runs?:[{text, bold?, italic?, link?}], "
-                            "font_size?, bold?, italic?, color?, "
-                            "align?}]（text 支持交叉引用占位符 "
-                            "{{fig:图题注}}/{{tbl:表题注}}，生成时写成 "
-                            "Word 交叉引用域（REF），显示图N/表N且更新域"
-                            "自动同步题注重排；未匹配题注即生成失败；另支持"
-                            "{{fn:备注文本}} 内联脚注与 {{en:备注文本}} "
-                            "内联尾注）, tables:[{headers, rows[], caption?, "
-                            "style?, header_repeat?, column_widths_cm?, "
-                            "merges?}], images?:"
-                            "[{source, width_inches?, height_inches?, "
-                            "caption?, after_paragraph?}]}; "
-                            "excel → {sheets:[{name, headers[], rows[], "
-                            "column_widths?}], charts?:[{sheet?, type, anchor, "
-                            "data_ref, title?}]}; ppt → {slides:[{title, "
-                            "bullets[], notes?, layout?, image?}]}. A plain "
-                            "string is also accepted for word: markdown with "
-                            "structure (headings, lists, > quotes, | tables |, "
-                            "standalone ![alt](src) images, "
-                            "**bold**/*italic*/[text](url) inline runs) is "
-                            "parsed into the object shape above; otherwise it "
-                            "is treated as body text. excel 与 ppt 必须传对象"
-                            "（分别含 sheets / "
-                            "slides），只有 word 接受纯字符串。"
+                            "结构化内容，形状随 doc_type：word → {title, metadata?, "
+                            "format_spec?, format_spec_preset?, template_docx_path?, "
+                            "references?, citation_style?, paragraphs:[{text, "
+                            "citations?, heading?, style?, runs?, font_size?, bold?, "
+                            "italic?, color?, align?}], tables?:[{headers, rows, "
+                            "caption?, style?, header_repeat?, column_widths_cm?, "
+                            "merges?}], images?:[{source, width_inches?, "
+                            "height_inches?, caption?, after_paragraph?}]}；text 支持 "
+                            "{{fig:图题注}}/{{tbl:表题注}} 交叉引用域与 {{fn:备注}}/"
+                            "{{en:备注}} 脚注/尾注，未匹配题注即失败。excel → "
+                            "{sheets:[{name, headers, rows, column_widths?, "
+                            "header_style?, freeze_header?, freeze_panes?, "
+                            "autofit_columns?, number_formats?, conditional_formats?, "
+                            "data_validations?, print_setup?}], charts?}；ppt → "
+                            "{slides:[{title, bullets, notes?, layout?, image?}]}。"
+                            "word 也接受 markdown 纯字符串（标题/列表/引用/表格/"
+                            "图片/加粗/斜体/链接自动解析）；excel 与 ppt 必须传对象"
+                            "（分别含 sheets / slides），只有 word 接受纯字符串。"
                         ),
                         "properties": {
                             "metadata": {
                                 "type": "object",
                                 "description": (
-                                    "word/excel/ppt 通用：文档核心属"
-                                    "性（「文件 → 信息」面板可见；期刊"
-                                    "/公文归档要求）。word 的 title 恒"
-                                    "取请求标题；其余显式传入才写，不"
-                                    "臆造作者。"
+                                    "word/excel/ppt 通用文档属性（文件→"
+                                    "信息可见）；word 的 title 恒取请求"
+                                    "标题，其余显式传入才写。"
                                 ),
                                 "properties": {
                                     "author": {"type": "string"},
@@ -355,498 +329,59 @@ class OfficeCreateTool(BaseTool):
                             "format_spec": {
                                 "type": "object",
                                 "description": (
-                                    "word 可选版式规范（Round 7，版式即配置）："
-                                    "把用户的硬性格式要求（页边距/字号/行距/"
-                                    "页眉页脚/页码/标题样式）结构化传入，由"
-                                    "确定性代码注入文档。页边距与缩进单位厘米"
-                                    "，字号与段间距单位磅，行距为倍数（1.5=1.5倍"
-                                    "）。不传时保持默认版式。仅 word 支持。"
+                                    "Word 版式规范（键名精确，未知键报错；全可选）。"
+                                    "page:{size,orientation,width_cm,height_cm,"
+                                    "margins_cm:{top,bottom,left,right},"
+                                    "line_numbering,page_number_format,"
+                                    "page_number_start,footnote_restart_each_section}; "
+                                    "body:{font_size_pt,font_family,ascii_font,"
+                                    "line_spacing,line_spacing_pt,"
+                                    "first_line_indent_cm,first_line_indent_chars,"
+                                    "space_before_pt,space_after_pt,align}; "
+                                    "headings:{h1,h2,h3,h4,h5} 各同 heading:"
+                                    "{font_size_pt,font_family,ascii_font,bold,color,"
+                                    "align,space_before_pt,space_after_pt,"
+                                    "line_spacing,line_spacing_pt}; title 同 heading; "
+                                    "caption:{font_family,ascii_font,font_size_pt,"
+                                    "bold,align}; table_text:{font_family,ascii_font,"
+                                    "font_size_pt,header_bold}; header/footer/{"
+                                    "first_page_header,first_page_footer,"
+                                    "even_page_header,even_page_footer}:{text,align,"
+                                    "page_number,page_number_style('plain'|'zh'),"
+                                    "tab_right,border_bottom,font_size_pt,"
+                                    "font_family,ascii_font}; first_page_different,"
+                                    "odd_even_pages:bool; numbering:bool; "
+                                    "bibliography:{heading_text,font_size_pt,"
+                                    "hanging_indent_cm}; toc:{heading_text,levels,"
+                                    "placeholder_text}; figure_index/table_index:"
+                                    "{heading_text,placeholder_text}; section_breaks:"
+                                    "[{start_paragraph,page_setup,header,footer}]。"
+                                    "颜色=6 位 hex（可带 #）。"
                                 ),
                                 "properties": {
-                                    "page": {
-                                        "type": "object",
-                                        "description": "页面设置（纸张/方向/页边距）。",
-                                        "properties": {
-                                            "size": {
-                                                "type": "string",
-                                                "enum": ["A4", "letter"],
-                                            },
-                                            "orientation": {
-                                                "type": "string",
-                                                "enum": ["portrait", "landscape"],
-                                            },
-                                            "margins_cm": {
-                                                "type": "object",
-                                                "description": (
-                                                    "页边距（厘米），如 "
-                                                    "上下 2.54 左右 3.17"
-                                                ),
-                                                "properties": {
-                                                    "top": {"type": "number"},
-                                                    "bottom": {"type": "number"},
-                                                    "left": {"type": "number"},
-                                                    "right": {"type": "number"},
-                                                },
-                                            },
-                                            "page_number_format": {
-                                                "type": "string",
-                                                "enum": [
-                                                    "decimal",
-                                                    "upperRoman",
-                                                    "lowerRoman",
-                                                    "upperLetter",
-                                                    "lowerLetter",
-                                                ],
-                                                "description": (
-                                                    "节内页码格式（论文前置"
-                                                    "罗马页码场景）"
-                                                ),
-                                            },
-                                            "page_number_start": {
-                                                "type": "integer",
-                                                "description": "页码起始号",
-                                            },
-                                            "footnote_restart_each_section": {
-                                                "type": "boolean",
-                                                "description": (
-                                                    "该节脚注编号每节重排"
-                                                    "（numRestart=eachSect，"
-                                                    "分章脚注场景）"
-                                                ),
-                                            },
-                                        },
-                                    },
-                                    "body": {
-                                        "type": "object",
-                                        "description": "正文（Normal 样式）默认排版。",
-                                        "properties": {
-                                            "font_size_pt": {
-                                                "type": "number",
-                                                "description": "正文字号（磅），如 12=小四",
-                                            },
-                                            "font_family": {
-                                                "type": "string",
-                                                "description": (
-                                                    "正文中文字体（eastAsia），"
-                                                    "如'仿宋_GB2312'/'宋体'"
-                                                ),
-                                            },
-                                            "ascii_font": {
-                                                "type": "string",
-                                                "description": "正文西文字体，如'Times New Roman'",
-                                            },
-                                            "line_spacing": {
-                                                "type": "number",
-                                                "description": "行距倍数，如 1.5",
-                                            },
-                                            "line_spacing_pt": {
-                                                "type": "number",
-                                                "description": (
-                                                    "固定行距（磅），如公文 28；"
-                                                    "与 line_spacing 同时给出时优先"
-                                                ),
-                                            },
-                                            "first_line_indent_cm": {
-                                                "type": "number",
-                                                "description": "首行缩进（厘米），如 0.74=2字符",
-                                            },
-                                            "space_before_pt": {"type": "number"},
-                                            "space_after_pt": {"type": "number"},
-                                            "align": {
-                                                "type": "string",
-                                                "enum": [
-                                                    "left",
-                                                    "center",
-                                                    "right",
-                                                    "justify",
-                                                ],
-                                            },
-                                        },
-                                    },
-                                    "headings": {
-                                        "type": "object",
-                                        "description": (
-                                            "各级标题样式覆盖，键为 h1/h2/h3"
-                                        ),
-                                        "properties": {
-                                            "h1": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "font_size_pt": {"type": "number"},
-                                                    "font_family": {
-                                                        "type": "string",
-                                                        "description": "标题中文字体（eastAsia），如'黑体'",
-                                                    },
-                                                    "ascii_font": {
-                                                        "type": "string",
-                                                        "description": "标题西文字体",
-                                                    },
-                                                    "bold": {"type": "boolean"},
-                                                    "color": {
-                                                        "type": "string",
-                                                        "description": (
-                                                            "6 位 RGB hex，如 '2F5496'"
-                                                        ),
-                                                    },
-                                                    "align": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                            "left",
-                                                            "center",
-                                                            "right",
-                                                            "justify",
-                                                        ],
-                                                    },
-                                                    "space_before_pt": {"type": "number"},
-                                                    "space_after_pt": {"type": "number"},
-                                                },
-                                            },
-                                            "h2": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "font_size_pt": {"type": "number"},
-                                                    "font_family": {
-                                                        "type": "string",
-                                                        "description": "标题中文字体（eastAsia），如'黑体'",
-                                                    },
-                                                    "ascii_font": {
-                                                        "type": "string",
-                                                        "description": "标题西文字体",
-                                                    },
-                                                    "bold": {"type": "boolean"},
-                                                    "color": {"type": "string"},
-                                                    "align": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                            "left",
-                                                            "center",
-                                                            "right",
-                                                            "justify",
-                                                        ],
-                                                    },
-                                                    "space_before_pt": {"type": "number"},
-                                                    "space_after_pt": {"type": "number"},
-                                                },
-                                            },
-                                            "h3": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "font_size_pt": {"type": "number"},
-                                                    "font_family": {
-                                                        "type": "string",
-                                                        "description": "标题中文字体（eastAsia），如'黑体'",
-                                                    },
-                                                    "ascii_font": {
-                                                        "type": "string",
-                                                        "description": "标题西文字体",
-                                                    },
-                                                    "bold": {"type": "boolean"},
-                                                    "color": {"type": "string"},
-                                                    "align": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                            "left",
-                                                            "center",
-                                                            "right",
-                                                            "justify",
-                                                        ],
-                                                    },
-                                                    "space_before_pt": {"type": "number"},
-                                                    "space_after_pt": {"type": "number"},
-                                                },
-                                            },
-                                            "h4": {
-                                                "type": "object",
-                                                "description": "四级标题样式（Round 20）",
-                                                "properties": {
-                                                    "font_size_pt": {"type": "number"},
-                                                    "font_family": {
-                                                        "type": "string",
-                                                        "description": "标题中文字体（eastAsia），如'黑体'",
-                                                    },
-                                                    "ascii_font": {
-                                                        "type": "string",
-                                                        "description": "标题西文字体",
-                                                    },
-                                                    "bold": {"type": "boolean"},
-                                                    "color": {"type": "string"},
-                                                    "align": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                            "left",
-                                                            "center",
-                                                            "right",
-                                                            "justify",
-                                                        ],
-                                                    },
-                                                    "space_before_pt": {"type": "number"},
-                                                    "space_after_pt": {"type": "number"},
-                                                },
-                                            },
-                                            "h5": {
-                                                "type": "object",
-                                                "description": "五级标题样式（Round 20）",
-                                                "properties": {
-                                                    "font_size_pt": {"type": "number"},
-                                                    "font_family": {
-                                                        "type": "string",
-                                                        "description": "标题中文字体（eastAsia），如'黑体'",
-                                                    },
-                                                    "ascii_font": {
-                                                        "type": "string",
-                                                        "description": "标题西文字体",
-                                                    },
-                                                    "bold": {"type": "boolean"},
-                                                    "color": {"type": "string"},
-                                                    "align": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                            "left",
-                                                            "center",
-                                                            "right",
-                                                            "justify",
-                                                        ],
-                                                    },
-                                                    "space_before_pt": {"type": "number"},
-                                                    "space_after_pt": {"type": "number"},
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "title": {
-                                        "type": "object",
-                                        "description": "文档主标题样式（Title 样式）。",
-                                        "properties": {
-                                            "font_size_pt": {"type": "number"},
-                                            "font_family": {
-                                                "type": "string",
-                                                "description": "主标题中文字体，如'方正小标宋简体'",
-                                            },
-                                            "ascii_font": {"type": "string"},
-                                            "bold": {"type": "boolean"},
-                                            "color": {"type": "string"},
-                                            "align": {
-                                                "type": "string",
-                                                "enum": [
-                                                    "left",
-                                                    "center",
-                                                    "right",
-                                                    "justify",
-                                                ],
-                                            },
-                                            "space_before_pt": {"type": "number"},
-                                            "space_after_pt": {"type": "number"},
-                                        },
-                                    },
-                                    "caption": {
-                                        "type": "object",
-                                        "description": (
-                                            "图/表题注样式（默认 9pt 居中）。"
-                                            "font_size_pt 覆盖字号，align 覆盖"
-                                            "对齐，bold 加粗；font_family/"
-                                            "ascii_font 设置题注字体。"
-                                        ),
-                                        "properties": {
-                                            "font_family": {"type": "string"},
-                                            "ascii_font": {"type": "string"},
-                                            "font_size_pt": {"type": "number"},
-                                            "bold": {"type": "boolean"},
-                                            "align": {
-                                                "type": "string",
-                                                "enum": [
-                                                    "left",
-                                                    "center",
-                                                    "right",
-                                                    "justify",
-                                                ],
-                                            },
-                                        },
-                                    },
-                                    "table_text": {
-                                        "type": "object",
-                                        "description": (
-                                            "表格文字样式（单元格 runs）。"
-                                            "header_bold 只作用于表头首行。"
-                                        ),
-                                        "properties": {
-                                            "font_family": {"type": "string"},
-                                            "ascii_font": {"type": "string"},
-                                            "font_size_pt": {"type": "number"},
-                                            "header_bold": {"type": "boolean"},
-                                        },
-                                    },
-                                    "header": {
-                                        "type": "object",
-                                        "description": "页眉。",
-                                        "properties": {
-                                            "text": {"type": "string"},
-                                            "align": {
-                                                "type": "string",
-                                                "enum": [
-                                                    "left",
-                                                    "center",
-                                                    "right",
-                                                    "justify",
-                                                ],
-                                            },
-                                        },
-                                    },
-                                    "footer": {
-                                        "type": "object",
-                                        "description": "页脚；page_number=true 时居中插入页码域。",
-                                        "properties": {
-                                            "text": {"type": "string"},
-                                            "align": {
-                                                "type": "string",
-                                                "enum": [
-                                                    "left",
-                                                    "center",
-                                                    "right",
-                                                    "justify",
-                                                ],
-                                            },
-                                            "page_number": {"type": "boolean"},
-                                        },
-                                    },
-                                    "numbering": {
-                                        "type": "boolean",
-                                        "description": (
-                                            "多级标题自动编号（Round 8）：为 "
-                                            "h1/h2/h3 生成 1 / 1.1 / 1.1.1 "
-                                            "文本前缀；标题文本不要再手写编号"
-                                        ),
-                                    },
-                                    "first_page_different": {
-                                        "type": "boolean",
-                                        "description": (
-                                            "启用首页不同的页眉页脚（Round 33，"
-                                            "封面页场景）"
-                                        ),
-                                    },
-                                    "first_page_header": {
-                                        "type": "object",
-                                        "description": "首页页眉文本",
-                                        "properties": {"text": {"type": "string"}},
-                                    },
-                                    "first_page_footer": {
-                                        "type": "object",
-                                        "description": "首页页脚文本",
-                                        "properties": {
-                                            "text": {"type": "string"},
-                                            "page_number": {"type": "boolean"},
-                                        },
-                                    },
-                                    "odd_even_pages": {
-                                        "type": "boolean",
-                                        "description": (
-                                            "启用奇偶页不同的页眉页脚（Round 34，"
-                                            "书籍排版场景）"
-                                        ),
-                                    },
-                                    "even_page_header": {
-                                        "type": "object",
-                                        "description": "偶数页页眉文本",
-                                        "properties": {"text": {"type": "string"}},
-                                    },
-                                    "even_page_footer": {
-                                        "type": "object",
-                                        "description": "偶数页页脚文本",
-                                        "properties": {"text": {"type": "string"}},
-                                    },
-                                    "figure_index": {
-                                        "type": "object",
-                                        "description": (
-                                            "word 可选：插图目录（TOF 域 "
-                                            r'TOC \c "图"，收录 SEQ 题注段）。'
-                                            "生成后经 Word COM 刷新域得真页码"
-                                            "（office_create 带 refresh_toc 或 "
-                                            "office_refresh_toc）。heading_text "
-                                            "自定义标题，默认'图目录'。"
-                                        ),
-                                        "properties": {
-                                            "heading_text": {"type": "string"},
-                                            "placeholder_text": {"type": "string"},
-                                        },
-                                    },
-                                    "table_index": {
-                                        "type": "object",
-                                        "description": (
-                                            r"word 可选：表格目录（TOC \c "
-                                            '"表"，收录 SEQ 题注段），其余同 '
-                                            "figure_index；默认标题'表目录'。"
-                                        ),
-                                        "properties": {
-                                            "heading_text": {"type": "string"},
-                                            "placeholder_text": {"type": "string"},
-                                        },
-                                    },
-                                    "toc": {
-                                        "type": "object",
-                                        "description": (
-                                            "word 可选：目录域（TOC，打开后"
-                                            "更新域/F9 或经 Word COM 刷新"
-                                            "得真页码）。heading_text 自定义"
-                                            "标题（默认'目录'），levels 收录"
-                                            "标题级别范围如 '1-3'。"
-                                        ),
-                                        "properties": {
-                                            "heading_text": {"type": "string"},
-                                            "levels": {"type": "string"},
-                                            "placeholder_text": {"type": "string"},
-                                        },
-                                    },
+                                    "page": {"type": "object"},
+                                    "body": {"type": "object"},
+                                    "headings": {"type": "object"},
+                                    "title": {"type": "object"},
+                                    "caption": {"type": "object"},
+                                    "table_text": {"type": "object"},
+                                    "header": {"type": "object"},
+                                    "footer": {"type": "object"},
+                                    "numbering": {"type": "boolean"},
+                                    "bibliography": {"type": "object"},
+                                    "toc": {"type": "object"},
+                                    "first_page_different": {"type": "boolean"},
+                                    "first_page_header": {"type": "object"},
+                                    "first_page_footer": {"type": "object"},
+                                    "odd_even_pages": {"type": "boolean"},
+                                    "even_page_header": {"type": "object"},
+                                    "even_page_footer": {"type": "object"},
                                     "section_breaks": {
                                         "type": "array",
-                                        "description": (
-                                            "word 可选：分节横排（宽表/财务页"
-                                            "场景）。每项在 start_paragraph"
-                                            "（0-based 段落下标）前插入 NEW_PAGE"
-                                            " 分节并对新节应用 page_setup"
-                                            "（orientation: 'landscape' 等）。"
-                                            "按列表顺序依次生效。"
-                                        ),
-                                        "items": {
-                                            "type": "object",
-                                            "properties": {
-                                                "start_paragraph": {
-                                                    "type": "integer",
-                                                },
-                                                "page_setup": {
-                                                    "type": "object",
-                                                    "properties": {
-                                                        "size": {
-                                                            "type": "string",
-                                                            "enum": ["A4", "letter"],
-                                                        },
-                                                        "orientation": {
-                                                            "type": "string",
-                                                            "enum": [
-                                                                "portrait",
-                                                                "landscape",
-                                                            ],
-                                                        },
-                                                        "margins_cm": {
-                                                            "type": "object",
-                                                        },
-                                                    },
-                                                },
-                                            },
-                                            "required": ["start_paragraph", "page_setup"],
-                                        },
+                                        "items": {"type": "object"},
                                     },
-                                    "bibliography": {
-                                        "type": "object",
-                                        "description": (
-                                            "文末参考文献节样式（Round 9）；"
-                                            "不传时用默认（标题'参考文献'、"
-                                            "五号、悬挂缩进 0.74cm）"
-                                        ),
-                                        "properties": {
-                                            "heading_text": {"type": "string"},
-                                            "font_size_pt": {"type": "number"},
-                                            "hanging_indent_cm": {"type": "number"},
-                                        },
-                                    },
+                                    "figure_index": {"type": "object"},
+                                    "table_index": {"type": "object"},
                                 },
                             },
                             "format_spec_preset": {
@@ -866,10 +401,9 @@ class OfficeCreateTool(BaseTool):
                             "template_docx_path": {
                                 "type": "string",
                                 "description": (
-                                    "word 可选：参考文档（reference.docx）路径。"
-                                    "其 styles/theme/页面设置作为样式基座，"
-                                    "正文内容不会带入产物；相对路径按绑定"
-                                    "工作区解析，未绑定时用绝对路径。"
+                                    "word 可选：参考文档路径；其 styles/theme/"
+                                    "页面设置作样式基座（不带正文），相对"
+                                    "路径按绑定工作区解析。"
                                 ),
                             },
                             "references": {
@@ -942,10 +476,9 @@ class OfficeCreateTool(BaseTool):
                                             "type": "array",
                                             "items": {"type": "string"},
                                             "description": (
-                                                "文中引用的 references key 列表"
-                                                "（Round 9）：段落尾部生成上标"
-                                                "[N] 标记（连续编号合并 [1-3]），"
-                                                "编号=全文首现顺序；标题段落不支持"
+                                                "引用的 references key；段尾生成"
+                                                "上标[N]（连续合并 [1-3]，按首现"
+                                                "编号）；标题段落不支持"
                                             ),
                                         },
                                         "heading": {
@@ -959,9 +492,8 @@ class OfficeCreateTool(BaseTool):
                                             "type": "string",
                                             "enum": ["bullet", "numbered", "quote"],
                                             "description": (
-                                                "段落样式：bullet/numbered 列表或 "
-                                                "quote 引用块（与 heading 互斥），"
-                                                "缺省为普通正文"
+                                                "bullet/numbered 列表或 quote 引用块"
+                                                "（与 heading 互斥），缺省正文"
                                             ),
                                         },
                                         "runs": {
@@ -1174,151 +706,34 @@ class OfficeCreateTool(BaseTool):
                                         },
                                         "conditional_formats": {
                                             "type": "array",
-                                            "items": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "rule_type": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                            "data_bar",
-                                                            "color_scale",
-                                                            "duplicate",
-                                                            "icon_set",
-                                                        ],
-                                                    },
-                                                    "icon_style": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                            "3Arrows",
-                                                            "3TrafficLights1",
-                                                            "3Signs",
-                                                            "3Symbols",
-                                                            "4Arrows",
-                                                            "4RedToBlack",
-                                                            "4Rating",
-                                                            "5Arrows",
-                                                            "5Rating",
-                                                        ],
-                                                        "description": (
-                                                            "icon_set 图标样式（默认 3Arrows）"
-                                                        ),
-                                                    },
-                                                    "range": {
-                                                        "type": "string",
-                                                        "description": (
-                                                            "应用范围 A1 记法，如 'B2:B100'"
-                                                        ),
-                                                    },
-                                                    "color": {
-                                                        "type": "string",
-                                                        "description": (
-                                                            "data_bar 条形颜色 6 位 RGB hex"
-                                                        ),
-                                                    },
-                                                    "min_color": {"type": "string"},
-                                                    "max_color": {"type": "string"},
-                                                    "fill_color": {
-                                                        "type": "string",
-                                                        "description": (
-                                                            "duplicate 重复值填充色"
-                                                        ),
-                                                    },
-                                                },
-                                                "required": ["rule_type", "range"],
-                                            },
+                                            "items": {"type": "object"},
                                             "description": (
-                                                "条件格式列表（Round 17）：data_bar 数据条/"
-                                                "color_scale 双色色阶/duplicate 重复值高亮"
+                                                "条件格式（可选）：{rule_type:"
+                                                "data_bar|color_scale|duplicate|"
+                                                "icon_set, range:'A1:B100', "
+                                                "icon_style?, color?, min_color?, "
+                                                "max_color?, fill_color?}；颜色=6 位 hex"
                                             ),
                                         },
                                         "data_validations": {
                                             "type": "array",
-                                            "items": {
-                                                "type": "object",
-                                                "properties": {
-                                                    "range": {
-                                                        "type": "string",
-                                                        "description": (
-                                                            "应用范围 A1 记法，如 'B2:B100'"
-                                                        ),
-                                                    },
-                                                    "options": {
-                                                        "type": "array",
-                                                        "items": {"type": "string"},
-                                                        "description": (
-                                                            "下拉选项列表（总长 ≤255 字符）"
-                                                        ),
-                                                    },
-                                                    "allow_blank": {"type": "boolean"},
-                                                    "prompt_title": {"type": "string"},
-                                                    "prompt": {"type": "string"},
-                                                },
-                                                "required": ["range", "options"],
-                                            },
+                                            "items": {"type": "object"},
                                             "description": (
-                                                "下拉数据验证列表（Round 18）：状态/"
-                                                "分类列防手输错值"
+                                                "下拉数据验证（可选）：{range:"
+                                                "'A1:B100', options:[字符串…], "
+                                                "allow_blank?, prompt_title?, prompt?}"
                                             ),
                                         },
                                         "print_setup": {
                                             "type": "object",
                                             "description": (
-                                                "打印设置（Round 23）：方向/缩放到 N 页宽/"
-                                                "打印区域；全字段可选"
+                                                "打印设置（可选）：{orientation:"
+                                                "portrait|landscape, fit_to_width, "
+                                                "print_area:'A1:F40', "
+                                                "title_rows:'1:1', margins_cm:"
+                                                "{top,bottom,left,right}, "
+                                                "print_header, print_footer}"
                                             ),
-                                            "properties": {
-                                                "orientation": {
-                                                    "type": "string",
-                                                    "enum": ["portrait", "landscape"],
-                                                },
-                                                "fit_to_width": {
-                                                    "type": "integer",
-                                                    "description": "缩放到 N 页宽（1 = 单页宽）",
-                                                },
-                                                "print_area": {
-                                                    "type": "string",
-                                                    "description": "打印区域 A1 记法，如 'A1:F40'",
-                                                },
-                                                "title_rows": {
-                                                    "type": "string",
-                                                    "description": (
-                                                        "每页重复的标题行，如 '1:1'"
-                                                        "（长表打印每页带表头）"
-                                                    ),
-                                                },
-                                                "header_style": {
-                                                    "type": "boolean",
-                                                    "description": (
-                                                        "表头行加粗+浅灰底+居中"
-                                                        "（Round 36，与 Excel"
-                                                        " header_style 对称）"
-                                                    ),
-                                                },
-                                                "margins_cm": {
-                                                    "type": "object",
-                                                    "description": (
-                                                        "打印页边距（厘米，Round 31）"
-                                                    ),
-                                                    "properties": {
-                                                        "top": {"type": "number"},
-                                                        "bottom": {"type": "number"},
-                                                        "left": {"type": "number"},
-                                                        "right": {"type": "number"},
-                                                    },
-                                                },
-                                                "print_header": {
-                                                    "type": "string",
-                                                    "description": (
-                                                        "打印页眉文本（Round 32，&P 为页码占位）"
-                                                    ),
-                                                },
-                                                "print_footer": {
-                                                    "type": "string",
-                                                    "description": (
-                                                        "打印页脚文本（Round 32，&P 为页码占位）"
-                                                    ),
-                                                },
-                                            },
                                         },
                                     },
                                 },

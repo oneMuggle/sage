@@ -35,6 +35,7 @@ from backend.chat.compaction import (
     compact_messages,
     should_compact,
 )
+from backend.chat.running_work import render_running_work
 from backend.chat.specialist_binding import validate_specialist_id
 from backend.data.answer_version_repo import AnswerVersionError, AnswerVersionRepository
 from backend.data.database import get_database, make_with_db_lock
@@ -55,6 +56,7 @@ from backend.orchestration.llm_factory import (
     load_session_model_overrides,
 )
 from backend.services.default_workspace import DefaultWorkspaceResolver
+from backend.services.job_registry import get_job_registry
 
 # S7-3/L1 (P8): 本模块自持 with_db_lock 绑定 —— make_with_db_lock 会把
 # wrapper.__globals__ 重绑到调用方模块, FastAPI 在该命名空间解析 body 模型
@@ -297,6 +299,22 @@ def delete_session(session_id: str, repo: SessionRepository = Depends(get_sessio
         raise HTTPException(status_code=404, detail="会话不存在")
     # Phase 2: session_stop 生命周期钩子 (observe-only, fail-open)
     _fire_session_hook("session_stop", session_id)
+    # M2.4 owner 生命周期绑定：会话没了，其名下在飞后台作业一并中止。
+    get_job_registry().on_owner_disposed(session_id)
+    # J7：闲时任务同样绑定 owner，级联取消排队/本进程运行中的任务。
+    try:
+        from backend.services.off_peak_service import get_off_peak_service
+
+        get_off_peak_service().cancel_session_tasks(session_id)
+    except Exception:  # noqa: BLE001 — 级联失败不阻断会话删除
+        logger.debug("取消会话闲时任务失败: %s", session_id, exc_info=True)
+    # 后台 shell 也绑定 owner：终止该会话启动的 shell 进程组，避免孤儿。
+    try:
+        from backend.tools.bash_session import get_registry as _get_bash_registry
+
+        _get_bash_registry().terminate_owner_sessions(session_id)
+    except Exception:  # noqa: BLE001 — 清理失败不阻断会话删除
+        logger.debug("终止会话后台 shell 失败: %s", session_id, exc_info=True)
     return {"status": "ok"}
 
 
@@ -397,7 +415,13 @@ async def compact_session(session_id: str):
             return error_json(502, "compaction_failed", str(exc))
 
         try:
-            after = _legacy_routes._persist_compaction(session_id, messages, new_messages, removed_count)
+            after = _legacy_routes._persist_compaction(
+                session_id,
+                messages,
+                new_messages,
+                removed_count,
+                running_work_note=render_running_work(session_id),
+            )
         except Exception as exc:
             # 单事务已回滚——DB 保持压缩前状态（CRITICAL-1 的核心保证）。
             logger.warning(

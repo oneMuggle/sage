@@ -1,9 +1,19 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../orchestration/FactLedgerPanel', () => ({
+  FactLedgerPanel: ({ scope, onClose }: { scope?: string; onClose: () => void }) => (
+    <div data-testid="mock-fact-ledger-panel" data-scope={scope}>
+      <button type="button" data-testid="mock-ledger-close" onClick={onClose}>
+        关闭
+      </button>
+    </div>
+  ),
+}));
 
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
 import type { ScoutFactsMeta } from '../../../shared/api/types/chatAndEventTypes';
-import { FactReconBlock } from '../FactReconBlock';
+import { FactReconBlock, classifySource } from '../FactReconBlock';
 
 const PERSISTED: ScoutFactsMeta = {
   facts: [
@@ -174,5 +184,140 @@ describe('FactReconBlock', () => {
     );
     fireEvent.click(screen.getByTestId('fact-recon-toggle'));
     expect(screen.getByTestId('fact-recon-truncated')).toBeInTheDocument();
+  });
+
+  it('来源 chip 按 source 关键字归类到 data-source-kind 属性', () => {
+    render(
+      <FactReconBlock
+        sessionId="s1"
+        messageId="m1"
+        persistedFacts={{
+          facts: [
+            { text: 'a', source: 'src/foo.py' },
+            { text: 'b', source: 'https://example.com/x' },
+            { text: 'c', source: 'memory / 用户偏好' },
+            { text: 'd', source: 'tool: read_file' },
+            { text: 'e', source: '来自用户输入' },
+          ],
+          fact_count: 5,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    const chips = screen.getAllByTestId('fact-recon-source');
+    expect(chips.map((c) => c.dataset.sourceKind)).toEqual([
+      'file',
+      'web',
+      'memory',
+      'tool',
+      'other',
+    ]);
+  });
+
+  it('有 sessionId 时展开态出现「事实账本」入口按钮', () => {
+    render(<FactReconBlock sessionId="s1" messageId="m1" persistedFacts={PERSISTED} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-ledger-open')).toBeInTheDocument();
+  });
+
+  it('无 sessionId 时不渲染「事实账本」入口（账本以 sessionId 为 scope）', () => {
+    render(<FactReconBlock sessionId={null} messageId="m1" persistedFacts={PERSISTED} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.queryByTestId('fact-recon-ledger-open')).not.toBeInTheDocument();
+  });
+
+  it('点击入口打开账本面板并透传 scope；关闭后卸载', () => {
+    render(<FactReconBlock sessionId="s1" messageId="m1" persistedFacts={PERSISTED} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    fireEvent.click(screen.getByTestId('fact-recon-ledger-open'));
+    const panel = screen.getByTestId('mock-fact-ledger-panel');
+    expect(panel).toHaveAttribute('data-scope', 's1');
+    fireEvent.click(screen.getByTestId('mock-ledger-close'));
+    expect(screen.queryByTestId('mock-fact-ledger-panel')).not.toBeInTheDocument();
+  });
+});
+
+describe('classifySource', () => {
+  it('web: URL / web / 网页关键字', () => {
+    expect(classifySource('https://arxiv.org/abs/2026.0101')).toBe('web');
+    expect(classifySource('http://www.cnki.net/')).toBe('web');
+    expect(classifySource('www.google.com')).toBe('web');
+    expect(classifySource('网页来源')).toBe('web');
+    expect(classifySource('internet search')).toBe('web');
+  });
+
+  it('memory: 记忆 / 用户偏好关键字', () => {
+    expect(classifySource('memory')).toBe('memory');
+    expect(classifySource('用户偏好')).toBe('memory');
+    expect(classifySource('memories/user-profile')).toBe('memory');
+  });
+
+  it('tool: tool 关键字 / 工具名', () => {
+    expect(classifySource('tool: grep')).toBe('tool');
+    expect(classifySource('read_file(src/main.ts)')).toBe('tool');
+    expect(classifySource('browser navigate to page')).toBe('tool');
+  });
+
+  it('file: 带扩展名或路径特征', () => {
+    expect(classifySource('src/foo.py')).toBe('file');
+    expect(classifySource('/abs/path.tsx')).toBe('file');
+    expect(classifySource('docs/architecture.md')).toBe('file');
+    expect(classifySource('config.json')).toBe('file');
+  });
+
+  it('other: 无法归类时', () => {
+    expect(classifySource('')).toBe('other');
+    expect(classifySource('unknown source')).toBe('other');
+    expect(classifySource('来自用户输入')).toBe('other');
+  });
+});
+
+// P1-4（2026-12-10）：结构化小节按组渲染。
+describe('FactReconBlock — structured sections', () => {
+  it('renders persisted sections grouped and hides the flat list', () => {
+    const sectioned: ScoutFactsMeta = {
+      facts: [
+        { text: '甲', source: 'a' },
+        { text: '入口', source: 'x.py:1' },
+      ],
+      fact_count: 2,
+      sections: [
+        { title: '关键事实', items: [{ text: '甲', source: 'a' }] },
+        { title: '相关文件', items: [{ text: '入口', source: 'x.py:1' }] },
+      ],
+    };
+    render(<FactReconBlock sessionId="s1" persistedFacts={sectioned} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-sections')).toBeInTheDocument();
+    expect(screen.getByTestId('fact-recon-section-0')).toHaveTextContent('关键事实（1）');
+    expect(screen.getByTestId('fact-recon-section-item-1-0')).toHaveTextContent('入口');
+    expect(screen.queryByTestId('fact-recon-list')).toBeNull();
+    expect(screen.getByTestId('fact-recon-count')).toHaveTextContent('2 条事实');
+  });
+
+  it('uses section totals in the header and hides the flat truncation banner', () => {
+    const sectioned: ScoutFactsMeta = {
+      // 扁平 facts 被后端截到 2 条并标记 truncated；sections 保留全量 3 条。
+      facts: [
+        { text: '甲', source: '' },
+        { text: '乙', source: '' },
+      ],
+      fact_count: 2,
+      truncated: true,
+      sections: [
+        {
+          title: '关键事实',
+          items: [
+            { text: '甲', source: '' },
+            { text: '乙', source: '' },
+          ],
+        },
+        { title: '相关文件', items: [{ text: '入口', source: 'x.py:1' }] },
+      ],
+    };
+    render(<FactReconBlock sessionId="s1" persistedFacts={sectioned} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-count')).toHaveTextContent('3 条事实');
+    expect(screen.queryByTestId('fact-recon-truncated')).toBeNull();
   });
 });

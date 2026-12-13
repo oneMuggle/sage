@@ -129,4 +129,36 @@ describe('TaskCenterCard', () => {
     expect(screen.queryByRole('button', { name: '暂停' })).toBeNull();
     expect(screen.queryByRole('button', { name: '恢复' })).toBeNull();
   });
+
+  it('job 源 stalled 时渲染卡住徽章（title 为细分原因）', () => {
+    renderCard(
+      <TaskCenterCard
+        entry={makeEntry({
+          id: 'job:j1',
+          source: 'job',
+          title: '后台调研',
+          cancelRef: { source: 'job', rawId: 'j1' },
+          meta: { kind: 'agent', stalled: 1, stallReason: 'no_progress', progressAgeS: 640 },
+        })}
+        actions={actions}
+      />,
+    );
+    const badge = screen.getByText('已卡住');
+    expect(badge.getAttribute('title')).toContain('10 分钟');
+  });
+
+  it('job 源未 stall 时不渲染卡住徽章', () => {
+    renderCard(
+      <TaskCenterCard
+        entry={makeEntry({
+          id: 'job:j2',
+          source: 'job',
+          cancelRef: { source: 'job', rawId: 'j2' },
+          meta: { kind: 'agent', stalled: null },
+        })}
+        actions={actions}
+      />,
+    );
+    expect(screen.queryByText('已卡住')).toBeNull();
+  });
 });

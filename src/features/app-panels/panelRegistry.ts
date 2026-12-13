@@ -159,13 +159,6 @@ export const PANEL_DEFINITIONS: readonly PanelDefinition[] = [
     migrationBatch: 'C',
     currentOwner: 'widgets/chat/TerminalPanel.tsx + features/terminal-panel',
   },
-  {
-    id: 'research-ideation',
-    slot: 'right',
-    label: '研究构思',
-    migrationBatch: 'C',
-    currentOwner: 'features/research-ideation/IdeationPanel.tsx',
-  },
   // ── 浮层（批次 C 预留；当前无面板） ──
   {
     id: 'task-center',

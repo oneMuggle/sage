@@ -25,6 +25,7 @@
     "build:electron": "tsc -p tsconfig.electron.json && node -e \"require('fs').writeFileSync('dist-electron/package.json', JSON.stringify({type:'commonjs'},null,2))\"",
     "typecheck:electron": "tsc -p tsconfig.electron.json --noEmit",
     "electron:dev": "npm run build:electron && electron --no-sandbox .",
+    "sage:cli": "python -m backend.cli.console",
     "electron:build": "npm run build:drawio-mcp && npm run build && npm run build:electron",
     "electron:dist": "npm run electron:build && electron-builder --publish never",
     "postinstall": "bash scripts/fix-chrome-sandbox.sh",

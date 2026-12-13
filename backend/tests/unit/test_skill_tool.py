@@ -406,3 +406,167 @@ def test_skill_tool_with_invalid_script_type_returns_error():
     # Assert
     assert result.success is False
     assert "script" in (result.error or "").lower()
+
+
+# ---------------------------------------------------------------------------
+# P1-10: 幽灵技能差异化拒绝（冻结窗口命中时给出明确提示）
+# ---------------------------------------------------------------------------
+
+
+def _freeze_catalog(session_id, names, allowed_key=None):
+    from backend.chat.skill_catalog_window import SkillEntry, skill_catalog_windows
+
+    entries = [SkillEntry(name=name) for name in names]
+    skill_catalog_windows().freeze(session_id, entries, allowed_key=allowed_key)
+
+
+def _bind_session(session_id):
+    from backend.tools.context import ToolExecutionContext, set_tool_context
+
+    return set_tool_context(
+        ToolExecutionContext(
+            session_id=session_id,
+            stream_id="test-stream",
+            binding_generation=0,
+            office_doc_scope=frozenset(),
+        )
+    )
+
+
+def test_ghost_skill_denial_mentions_removed_from_catalog():
+    """技能在本会话冻结清单中出现过 → 拒绝文案说明"已不可用、不要重试"。"""
+    from backend.chat.skill_catalog_window import reset_skill_catalog_windows
+    from backend.tools.context import reset_tool_context
+
+    reset_skill_catalog_windows()
+    token = _bind_session("sess-ghost")
+    try:
+        # Arrange — 清单冻结时含 ghost-skill，之后注册表移除（作用域键一致）
+        _freeze_catalog("sess-ghost", ["ghost-skill", "kept"])
+        adapter = _StubSkillAdapter(names=["kept"])
+        tool = SkillTool(adapter=adapter)
+
+        # Act
+        result = tool.execute(skill="ghost-skill")
+
+        # Assert
+        assert result.success is False
+        assert "曾在本会话的技能清单中出现" in (result.error or "")
+        assert "unknown skill" not in (result.error or "")
+    finally:
+        reset_tool_context(token)
+        reset_skill_catalog_windows()
+
+
+def test_unknown_skill_without_window_keeps_generic_message():
+    """窗口不存在 → 行为逐字不变（泛化 unknown skill，不泄漏）。"""
+    from backend.chat.skill_catalog_window import reset_skill_catalog_windows
+    from backend.tools.context import reset_tool_context
+
+    reset_skill_catalog_windows()
+    token = _bind_session("sess-no-window")
+    try:
+        adapter = _StubSkillAdapter(names=["kept"])
+        tool = SkillTool(adapter=adapter)
+
+        result = tool.execute(skill="ghost-skill")
+
+        assert result.success is False
+        assert "unknown skill: 'ghost-skill'" in (result.error or "")
+        assert "曾在本会话" not in (result.error or "")
+    finally:
+        reset_tool_context(token)
+        reset_skill_catalog_windows()
+
+
+def test_ghost_note_suppressed_on_scope_key_mismatch():
+    """作用域键不一致（换专家）→ 不提示（防跨作用域泄漏技能名）。"""
+    from backend.chat.skill_catalog_window import reset_skill_catalog_windows
+    from backend.tools.context import reset_tool_context
+
+    reset_skill_catalog_windows()
+    token = _bind_session("sess-scope")
+    try:
+        # 窗口在旧专家（无模式声明，key=None）下冻结；当前专家声明了模式
+        _freeze_catalog("sess-scope", ["ghost-skill"], allowed_key=None)
+        adapter = _StubSkillAdapter(names=["kept"])
+        tool = SkillTool(adapter=adapter, skill_patterns=["only-a"])
+
+        result = tool.execute(skill="ghost-skill")
+
+        assert result.success is False
+        assert "unknown skill: 'ghost-skill'" in (result.error or "")
+        assert "曾在本会话" not in (result.error or "")
+    finally:
+        reset_tool_context(token)
+        reset_skill_catalog_windows()
+
+
+def test_ghost_note_scope_denied_still_mentions_catalog():
+    """作用域拒绝（键一致但允许集不含该技能）→ 冻结清单命中仍给幽灵提示。"""
+    from backend.chat.skill_catalog_window import reset_skill_catalog_windows
+    from backend.tools.context import reset_tool_context
+
+    reset_skill_catalog_windows()
+    token = _bind_session("sess-scope-hit")
+    try:
+        _freeze_catalog(
+            "sess-scope-hit",
+            ["ghost-skill", "kept"],
+            allowed_key=frozenset({"only-a"}),
+        )
+        adapter = _StubSkillAdapter(names=["kept"])
+        tool = SkillTool(adapter=adapter, skill_patterns=["only-a"])
+
+        result = tool.execute(skill="ghost-skill")
+
+        assert result.success is False
+        assert "曾在本会话的技能清单中出现" in (result.error or "")
+    finally:
+        reset_tool_context(token)
+        reset_skill_catalog_windows()
+
+
+def test_ghost_note_without_tool_context_keeps_generic_message():
+    """无工具上下文（会话未绑定）→ 泛化 unknown skill，不泄漏。"""
+    from backend.chat.skill_catalog_window import reset_skill_catalog_windows
+
+    reset_skill_catalog_windows()
+    try:
+        _freeze_catalog("sess-orphan-window", ["ghost-skill"])
+        adapter = _StubSkillAdapter(names=["kept"])
+        tool = SkillTool(adapter=adapter)
+
+        result = tool.execute(skill="ghost-skill")
+
+        assert result.success is False
+        assert "unknown skill: 'ghost-skill'" in (result.error or "")
+        assert "曾在本会话" not in (result.error or "")
+    finally:
+        reset_skill_catalog_windows()
+
+
+def test_ghost_note_swallows_exceptions(monkeypatch):
+    """窗口注册表异常 → _ghost_note fail-safe 返回 None，拒绝路径不受影响。"""
+    from backend.chat.skill_catalog_window import reset_skill_catalog_windows
+    from backend.tools.context import reset_tool_context
+
+    reset_skill_catalog_windows()
+    token = _bind_session("sess-exc")
+    try:
+        import backend.chat.skill_catalog_window as window_module
+
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("window registry down")
+
+        monkeypatch.setattr(window_module, "skill_catalog_windows", _boom)
+        adapter = _StubSkillAdapter(names=["kept"])
+        tool = SkillTool(adapter=adapter)
+
+        result = tool.execute(skill="ghost-skill")
+
+        assert result.success is False
+        assert "unknown skill: 'ghost-skill'" in (result.error or "")
+    finally:
+        reset_tool_context(token)
+        reset_skill_catalog_windows()

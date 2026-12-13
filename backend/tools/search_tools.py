@@ -28,6 +28,8 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from backend.domain.tool_policy import ToolPolicy
+
 from .base import BaseTool, ToolResult, ToolSchema
 from .file_tool import MAX_READ_SIZE_BYTES, _contains_binary_marker, detect_bom_encoding
 
@@ -95,6 +97,17 @@ def _build_glob_matcher(pattern: str, root: str) -> Callable[[str, str], bool]:
 class GlobSearchTool(BaseTool):
     """glob 文件名搜索工具"""
 
+    def __init__(
+        self,
+        policy: Optional[ToolPolicy] = None,
+        *,
+        enforce_workspace: bool = False,
+    ) -> None:
+        super().__init__(policy=policy)
+        # 子代理路径强制工作区边界（显式 path 不得逃逸 workspace_root）；
+        # 主 agent 保持历史行为（默认关闭）。
+        self._enforce_search_workspace = enforce_workspace
+
     def _build_schema(self) -> ToolSchema:
         return ToolSchema(
             name="glob_search",
@@ -142,6 +155,10 @@ class GlobSearchTool(BaseTool):
             if blocked is not None:
                 return blocked
             assert root is not None  # blocked 为 None 时 root 必然有值
+            if self._enforce_search_workspace:
+                blocked = self._enforce_workspace(root)
+                if blocked is not None:
+                    return blocked
 
             matcher = _build_glob_matcher(pattern, root)
             collected: List[Tuple[float, str]] = []
@@ -212,6 +229,17 @@ def _validate_grep_params(
 class GrepSearchTool(BaseTool):
     """grep 内容搜索工具"""
 
+    def __init__(
+        self,
+        policy: Optional[ToolPolicy] = None,
+        *,
+        enforce_workspace: bool = False,
+    ) -> None:
+        super().__init__(policy=policy)
+        # 子代理路径强制工作区边界（显式 path 不得逃逸 workspace_root）；
+        # 主 agent 保持历史行为（默认关闭）。
+        self._enforce_search_workspace = enforce_workspace
+
     def _build_schema(self) -> ToolSchema:
         return ToolSchema(
             name="grep_search",
@@ -278,6 +306,10 @@ class GrepSearchTool(BaseTool):
             if blocked is not None:
                 return blocked
             assert root is not None
+            if self._enforce_search_workspace:
+                blocked = self._enforce_workspace(root)
+                if blocked is not None:
+                    return blocked
 
             content_matches: List[str] = []
             matched_files: List[str] = []

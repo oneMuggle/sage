@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Goal } from '../../../entities/autonomous-goals/types';
+import type { JobSnapshot } from '../../../shared/api/jobsApi';
+import type { OffPeakTask } from '../../../shared/api/offPeakApi';
 import type { DirectoryRun, DirectoryTask } from '../../../shared/api/orchRunClient';
 import type { Lane, ScheduledTask, Todo } from '../../../shared/api/types';
 import type { EvolutionRunSnapshot } from '../../../shared/api/types/domainEntityTypes';
@@ -8,7 +10,9 @@ import type { TaskCenterEntry } from '../taskCenterStore';
 import {
   CANONICAL_RUN_STATUS_MAP,
   GOAL_STATUS_MAP,
+  JOB_STATUS_MAP,
   LANE_STATUS_MAP,
+  OFF_PEAK_STATUS_MAP,
   SCHEDULED_STATUS_MAP,
   TODO_STATUS_MAP,
   canonicalRunProgress,
@@ -20,7 +24,9 @@ import {
   normalizeChatTask,
   normalizeEvolutionRun,
   normalizeGoalTask,
+  normalizeJobTask,
   normalizeLaneTask,
+  normalizeOffPeakTask,
   normalizeRegistryTask,
   normalizeScheduledTask,
   normalizeSubagentTask,
@@ -28,14 +34,18 @@ import {
 } from '../unifiedTaskModel';
 
 describe('unifiedTaskModel / 状态映射表', () => {
-  it('goal 六状态全覆盖，completed → succeeded', () => {
+  it('goal 十状态全覆盖，completed → succeeded', () => {
     expect(GOAL_STATUS_MAP).toEqual({
       pending: 'queued',
       running: 'running',
       paused: 'paused',
+      waiting: 'paused',
+      blocked: 'awaiting_approval',
+      disarmed: 'paused',
       completed: 'succeeded',
       failed: 'failed',
       cancelled: 'cancelled',
+      usage_limited: 'paused',
     });
   });
 
@@ -48,12 +58,14 @@ describe('unifiedTaskModel / 状态映射表', () => {
     });
   });
 
-  it('scheduled 四状态全覆盖', () => {
+  it('scheduled 六状态全覆盖', () => {
     expect(SCHEDULED_STATUS_MAP).toEqual({
       never: 'queued',
       running: 'running',
       succeeded: 'succeeded',
       failed: 'failed',
+      missed: 'failed',
+      expired: 'cancelled',
     });
   });
 
@@ -103,6 +115,11 @@ const makeGoal = (over: Partial<Goal> = {}): Goal => ({
   last_error: null,
   trigger_mode: 'conditional',
   execution_conditions: [],
+  revision: 1,
+  boot_id: null,
+  status_reason: null,
+  wait_on: null,
+  quality_gates: [],
   ...over,
 });
 
@@ -326,6 +343,113 @@ describe('unifiedTaskModel / scheduled 归一', () => {
     const u = normalizeScheduledTask(task({ last_status: 'failed', last_error: 'boom' }));
     expect(u?.status).toBe('failed');
     expect(u?.error).toBe('boom');
+  });
+});
+
+describe('unifiedTaskModel / off_peak 与 job 归一（批次 2d）', () => {
+  const offPeak = (over: Partial<OffPeakTask> = {}): OffPeakTask => ({
+    task_id: 'o1',
+    session_id: 's1',
+    title: '整理笔记',
+    prompt: 'p',
+    status: 'queued',
+    idle_level_required: 'deep',
+    created_at: '2026-12-05T10:00:00Z',
+    started_at: null,
+    completed_at: null,
+    error: null,
+    resume_session: false,
+    retry_count: 0,
+    max_retries: 3,
+    ...over,
+  });
+
+  const job = (over: Partial<JobSnapshot> = {}): JobSnapshot => ({
+    job_id: 'j1',
+    kind: 'agent',
+    label: '后台调研',
+    owner_session_id: 's1',
+    status: 'running',
+    started_at: '2026-12-05T10:00:00Z',
+    elapsed_ms: 1200,
+    ...over,
+  });
+
+  it('状态映射表覆盖全部状态', () => {
+    expect(OFF_PEAK_STATUS_MAP).toEqual({
+      queued: 'queued',
+      running: 'running',
+      completed: 'succeeded',
+      failed: 'failed',
+      cancelled: 'cancelled',
+    });
+    expect(JOB_STATUS_MAP).toEqual({
+      pending: 'queued',
+      running: 'running',
+      stopping: 'running',
+      completed: 'succeeded',
+      failed: 'failed',
+      killed: 'cancelled',
+      lost: 'failed',
+    });
+  });
+
+  it('queued 闲时任务可取消；completed 不展示', () => {
+    const u = normalizeOffPeakTask(offPeak());
+    expect(u).toMatchObject({
+      id: 'off_peak:o1',
+      source: 'off_peak',
+      status: 'queued',
+      cancellable: true,
+    });
+    expect(u?.cancelRef).toEqual({ source: 'off_peak', rawId: 'o1' });
+    expect(u?.startedAt).toBeNull();
+    // 批次 2E: 任务中心动作矩阵 —— 行点击打开闲时详情抽屉
+    expect(u?.openTarget).toEqual({ kind: 'off-peak-detail', taskId: 'o1' });
+
+    expect(normalizeOffPeakTask(offPeak({ status: 'completed' }))).toBeNull();
+  });
+
+  it('running 闲时任务可取消（O8 协作取消）', () => {
+    const u = normalizeOffPeakTask(offPeak({ status: 'running' }));
+    expect(u?.status).toBe('running');
+    expect(u?.cancellable).toBe(true);
+    expect(u?.cancelRef).toEqual({ source: 'off_peak', rawId: 'o1' });
+  });
+
+  it('running 作业可取消；failed 作业带摘要；killed 不展示', () => {
+    const running = normalizeJobTask(job());
+    expect(running).toMatchObject({
+      id: 'job:j1',
+      source: 'job',
+      status: 'running',
+      cancellable: true,
+    });
+    expect(running?.startedAt).toBe(Date.parse('2026-12-05T10:00:00Z'));
+    // 批次 2E: 任务中心动作矩阵 —— 行点击打开作业输出抽屉
+    expect(running?.openTarget).toEqual({ kind: 'job-output', jobId: 'j1' });
+    // 批次 3C-J11: 非 stalled 作业 meta 显式置空
+    expect(running?.meta).toMatchObject({
+      stalled: null,
+      stallReason: null,
+      progressAgeS: null,
+    });
+
+    // 批次 3C-J11: stalled 信号进入 meta（任务卡徽章数据源）
+    const stalledJob = normalizeJobTask(
+      job({ stalled: true, stall_reason: 'no_progress', progress_age_s: 640 }),
+    );
+    expect(stalledJob?.meta).toMatchObject({
+      stalled: 1,
+      stallReason: 'no_progress',
+      progressAgeS: 640,
+    });
+
+    const failed = normalizeJobTask(job({ status: 'failed', result_summary: 'crash' }));
+    expect(failed?.error).toBe('crash');
+
+    expect(normalizeJobTask(job({ status: 'killed' }))).toBeNull();
+    expect(normalizeJobTask(job({ status: 'completed' }))).toBeNull();
   });
 });
 

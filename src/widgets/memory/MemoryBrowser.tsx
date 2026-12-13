@@ -22,6 +22,18 @@ import { QUALITY_LOW_THRESHOLD } from '../../shared/api/types/domainEntityTypes'
 
 import { MemoryItemCard } from './MemoryItemCard';
 import type { MemoryUpdatePayload } from './MemoryItemCard';
+import { SummarySessionPicker } from './SummarySessionPicker';
+import { fetchArchivedPage, useRestoreArchived } from './archivedMemoryView';
+import {
+  FILTER_LABELS,
+  QUALITY_CANDIDATE_BOTTOM_RATIO,
+  SCOPE_FILTER_LABELS,
+  StatCard,
+  resolveSelectableType,
+  truncate,
+} from './memoryBrowserParts';
+import type { MemoryFilter, ScopeFilter } from './memoryBrowserParts';
+import { useSummarySessions } from './useSummarySessions';
 
 // Constants
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -29,10 +41,7 @@ const MEMORY_PAGE_SIZE = 100;
 /** 搜索防抖 —— 与会话列表搜索(ConversationsSection)保持同一手速。 */
 const SEARCH_DEBOUNCE_MS = 300;
 
-type MemoryFilter = 'all' | 'episodic' | 'semantic' | 'working' | 'session_summary';
 type ViewMode = 'all' | 'summaries';
-// P1 (spec §4.3 scope 轴): 作用域筛选为纯前端过滤,不打扰后端分页契约。
-type ScopeFilter = 'all' | 'user' | 'project' | 'global';
 // M3-Task 6 (2026-11-04 专家归属轴): agent 维度走后端精确匹配,
 // 'all' = 不过滤 / 'shared' = agent_id IS NULL / 其它 = 精确专家 id。
 type AgentFilter = 'all' | 'shared' | string;
@@ -57,21 +66,6 @@ interface MemoryBrowserProps {
    */
   onAgentFilterChange?: (agentId: string | null) => void;
 }
-
-const FILTER_LABELS: Record<MemoryFilter, string> = {
-  all: '全部',
-  episodic: '情景记忆',
-  semantic: '语义记忆',
-  working: '工作记忆',
-  session_summary: '会话摘要',
-};
-
-const SCOPE_FILTER_LABELS: Record<ScopeFilter, string> = {
-  all: '全部作用域',
-  user: '用户',
-  project: '项目',
-  global: '全局',
-};
 
 export function MemoryBrowser({
   initialType = 'all',
@@ -103,7 +97,7 @@ export function MemoryBrowser({
     semantic: 0,
     working: 0,
     session_summary: 0,
-    /** Task 4.4: quality_score < 0.4 的计数(仅 episodic/semantic 有语义)。 */
+    /** 2026-12-10 校准：quality_score < QUALITY_LOW_THRESHOLD（0.55）的计数。 */
     lowQuality: 0,
   });
 
@@ -175,11 +169,11 @@ export function MemoryBrowser({
     setLoading(true);
     setError(null);
     try {
-      const type = filterType === 'all' ? undefined : filterType;
+      const type = filterType === 'all' || filterType === 'archived' ? undefined : filterType;
       // P0-1: 检索态走 searchMemories(语义检索),空查询走原分页列表。
       // searchMemories 只接受 episodic/semantic —— working/session_summary
       // 归为 undefined 交由后端全量匹配,避免静默收窄结果集。
-      if (searchQuery) {
+      if (searchQuery && filterType !== 'archived') {
         const searchType =
           filterType === 'episodic' || filterType === 'semantic' ? filterType : undefined;
         const hits = await memoryApi.searchMemories(searchQuery, searchType);
@@ -191,6 +185,14 @@ export function MemoryBrowser({
           (m) => typeof m.quality_score === 'number' && m.quality_score < QUALITY_LOW_THRESHOLD,
         ).length;
         setStats((prev) => ({ ...prev, total: hits.length, lowQuality }));
+        return;
+      }
+      // P2: 归档视图走独立只读端点（软失效行，不参与召回/删除）。
+      if (filterType === 'archived') {
+        const archived = await fetchArchivedPage(MEMORY_PAGE_SIZE, ac.signal);
+        if (gen !== requestGenRef.current) return;
+        setMemories(archived.memories);
+        setStats((prev) => ({ ...prev, total: archived.total }));
         return;
       }
       const response = await memoryApi.getMemories(type, 1, MEMORY_PAGE_SIZE, {
@@ -218,6 +220,15 @@ export function MemoryBrowser({
         total: response.total,
         lowQuality,
       }));
+      // 摘要卡：全局视图不带 session_id 时列表端点恒为 0，
+      // 用管理端点补真实总数（只统计，不参与注入）。
+      memoryApi
+        .getRecentSummarySessions(1)
+        .then((res) => {
+          if (gen !== requestGenRef.current) return;
+          setStats((prev) => ({ ...prev, session_summary: res.totalSummaries }));
+        })
+        .catch(() => undefined);
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -272,6 +283,14 @@ export function MemoryBrowser({
     [summarySessionId],
   );
 
+  // 2026-12-10 P0: 摘要视图的会话列表与自动加载（逻辑在 useSummarySessions）。
+  const summarySessions = useSummarySessions(
+    viewMode === 'summaries',
+    summarySessionId,
+    setSummarySessionId,
+    loadSummaries,
+  );
+
   // Task 4.3: 低质量候选 —— 走 /memory/quality-candidates (最差优先)。
   // 映射为 Memory 形状,复用 MemoryItemCard 渲染;选择模式可直接批量删除。
   const loadQualityCandidates = useCallback(async () => {
@@ -283,9 +302,13 @@ export function MemoryBrowser({
     setLoading(true);
     setError(null);
     try {
-      const candidates = await memoryApi.getQualityCandidates(50, QUALITY_LOW_THRESHOLD);
+      const res = await memoryApi.getQualityCandidates(
+        50,
+        QUALITY_LOW_THRESHOLD,
+        QUALITY_CANDIDATE_BOTTOM_RATIO,
+      );
       if (gen !== requestGenRef.current) return;
-      const mapped: Memory[] = candidates.map((c) => ({
+      const mapped: Memory[] = res.items.map((c) => ({
         id: c.id,
         content: c.content,
         memory_type: c.memory_type,
@@ -300,7 +323,7 @@ export function MemoryBrowser({
       }));
       setMemories(mapped);
       setSelectedIds(new Set());
-      setStats((prev) => ({ ...prev, total: mapped.length, lowQuality: mapped.length }));
+      setStats((prev) => ({ ...prev, total: res.total, lowQuality: res.total }));
     } catch (err) {
       if (ac.signal.aborted || gen !== requestGenRef.current) return;
       const message = err instanceof Error ? err.message : '加载失败';
@@ -311,6 +334,21 @@ export function MemoryBrowser({
         setLoading(false);
       }
     }
+  }, []);
+
+  // 低质量卡：后端候选总数（只取一次，避免每次筛选/分页都触发全库打分）。
+  useEffect(() => {
+    let cancelled = false;
+    memoryApi
+      .getQualityCandidates(1, QUALITY_LOW_THRESHOLD, QUALITY_CANDIDATE_BOTTOM_RATIO)
+      .then((res) => {
+        if (cancelled) return;
+        setStats((prev) => ({ ...prev, lowQuality: res.total }));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -414,6 +452,9 @@ export function MemoryBrowser({
   }, []);
 
   // Task 4.3: 批量删除 —— 两步确认后逐条交给后端 batch-delete。
+  // P3: 归档行恢复（软失效 → active）；handler 位于 archivedMemoryView 保持 <800 行。
+  const handleArchivedRestore = useRestoreArchived(() => void loadMemories());
+
   // 失败条目保留在列表里并汇总告知(不静默移除)。
   const handleBatchDelete = useCallback(async () => {
     const selected = memories.filter((m) => selectedIds.has(m.id));
@@ -482,7 +523,7 @@ export function MemoryBrowser({
 
       {/* 视图模式切换 */}
       <div className="flex items-center gap-2 mb-4">
-        {viewMode === 'all' && (
+        {viewMode === 'all' && filterType !== 'archived' && (
           <div className="relative flex-1 max-w-xs">
             <input
               type="search"
@@ -505,7 +546,7 @@ export function MemoryBrowser({
         >
           全部记忆
         </button>
-        {viewMode === 'all' && (
+        {viewMode === 'all' && filterType !== 'archived' && (
           <button
             data-testid="memory-select-mode-toggle"
             className={`px-3 py-1 border border-border rounded-radius-sm text-xs cursor-pointer font-mono ${
@@ -538,6 +579,11 @@ export function MemoryBrowser({
         </button>
         {viewMode === 'summaries' && (
           <div className="flex items-center gap-2 ml-2">
+            <SummarySessionPicker
+              sessions={summarySessions}
+              value={summarySessionId}
+              onChange={setSummarySessionId}
+            />
             <input
               type="text"
               value={summarySessionId}
@@ -570,12 +616,18 @@ export function MemoryBrowser({
                 setFilterType(key as MemoryFilter);
                 setQualityMode(false);
                 setBatchConfirming(false);
+                // P2: 归档是只读视图 —— 进入时退出选择模式并清空搜索，
+                // 避免"看起来能删/能搜"与实际只读行为不一致。
+                if (key === 'archived') {
+                  exitSelectMode();
+                  setSearchInput('');
+                }
               }}
             >
               {label}
             </button>
           ))}
-          {/* Task 4.3: 低质量候选 —— 只看质量分 < 0.4 的记忆,最差优先 */}
+          {/* Task 4.3: 低质量候选 —— 只看质量分低于阈值的记忆,最差优先 */}
           <button
             data-testid="memory-quality-candidates-toggle"
             className={`px-3 py-1 border border-border rounded-radius-sm text-xs cursor-pointer font-mono ${
@@ -587,15 +639,15 @@ export function MemoryBrowser({
               setQualityMode((v) => !v);
               setBatchConfirming(false);
             }}
-            title="只看质量分低于 0.4 的记忆（按最差优先）"
+            title={`只看质量分低于 ${QUALITY_LOW_THRESHOLD} 的记忆（按最差优先）`}
           >
             低质量候选
           </button>
         </div>
       )}
 
-      {/* P1 scope 轴:作用域筛选(前端过滤) */}
-      {viewMode === 'all' && (
+      {/* P1 scope 轴:作用域筛选(前端过滤)。归档行无 scope 语义,不渲染。 */}
+      {viewMode === 'all' && filterType !== 'archived' && (
         <div className="flex items-center gap-1.5 mb-4 flex-wrap">
           <span className="text-ui-2xs text-muted font-mono mr-1">作用域</span>
           {Object.entries(SCOPE_FILTER_LABELS).map(([key, label]) => (
@@ -614,8 +666,9 @@ export function MemoryBrowser({
         </div>
       )}
 
-      {/* M3-Task 6: 专家归属筛选(后端精确过滤)。'all' 显示全部管理口径。 */}
-      {viewMode === 'all' && (
+      {/* M3-Task 6: 专家归属筛选(后端精确过滤)。'all' 显示全部管理口径。
+          归档端点不支持 agent 过滤,归档视图下不渲染。 */}
+      {viewMode === 'all' && filterType !== 'archived' && (
         <div className="flex items-center gap-1.5 mb-4 flex-wrap">
           <span className="text-ui-2xs text-muted font-mono mr-1">归属</span>
           {agentOptions.map((opt) => (
@@ -637,13 +690,14 @@ export function MemoryBrowser({
       {/* Task 4.3: 低质量候选说明条 */}
       {viewMode === 'all' && qualityMode && !loading && !error && (
         <div className="mb-3 px-3 py-2 border border-error/30 bg-error/5 rounded-radius-sm text-xs text-error">
-          低质量候选 · {memories.length} 条（质量分 &lt; 0.4，按最差优先）
+          低质量候选 · {memories.length} 条（库内最差{' '}
+          {QUALITY_CANDIDATE_BOTTOM_RATIO * 100}%，质量分 &lt; {QUALITY_LOW_THRESHOLD}，按最差优先）
           {!selectMode && ' — 点「选择」后可批量清理'}
         </div>
       )}
 
       {/* Task 4.3: 选择模式计数栏 + 两步确认批量删除 */}
-      {viewMode === 'all' && selectMode && (
+      {viewMode === 'all' && selectMode && filterType !== 'archived' && (
         <div className="flex items-center gap-3 mb-3 px-3 py-2 border border-primary/20 bg-primary/5 rounded-radius-sm flex-wrap">
           <span className="text-xs font-mono text-text">已选 {selectedIds.size} 条</span>
           {batchConfirming ? (
@@ -720,8 +774,11 @@ export function MemoryBrowser({
               onDelete={handleDeleteMemory}
               onPromote={handlePromoteMemory}
               onUpdate={handleUpdateMemory}
+              onRestore={filterType === 'archived' ? handleArchivedRestore : undefined}
               focused={memory.id === focusMemoryId}
-              selectable={selectMode && resolveSelectableType(memory) !== null}
+              selectable={
+                filterType !== 'archived' && selectMode && resolveSelectableType(memory) !== null
+              }
               selected={selectedIds.has(memory.id)}
               onToggleSelect={toggleSelect}
             />
@@ -732,41 +789,6 @@ export function MemoryBrowser({
   );
 }
 
-function StatCard({
-  value,
-  label,
-  variant = 'neutral',
-}: {
-  value: number;
-  label: string;
-  /** Task 4.4 起:error 变体用于低质量等告警类指标。 */
-  variant?: 'neutral' | 'error';
-}) {
-  const bg = variant === 'error' ? 'bg-error/10 border-error/30' : 'bg-surface border-border';
-  const fg = variant === 'error' ? 'text-error' : 'text-text';
-  return (
-    <div className={`flex-1 p-3.5 border border-border rounded-radius-sm ${bg}`}>
-      <div className={`text-xl font-bold font-mono ${fg}`}>{value}</div>
-      <div className="text-xs text-muted mt-1">{label}</div>
-    </div>
-  );
-}
-
-/** Task 4.3: 批量删除只支持 MemoryManager.delete_memory 有路由的三类。 */
-function resolveSelectableType(memory: Memory): 'episodic' | 'semantic' | 'working' | null {
-  const t = memory.memory_type;
-  if (t === 'episodic' || t === 'semantic' || t === 'working') return t;
-  const s = memory.source ?? memory.layer;
-  if (s === 'episodic' || s === 'semantic' || s === 'working') return s;
-  return null;
-}
-
-// formatDate 已统一到 src/shared/lib/timeFormatter
-
-function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return `${s.slice(0, max - 1)}…`;
-}
 // eslint-disable-next-line react-refresh/only-export-components
 export function auditMemoryBrowserGovernance(): string {
   return JSON.stringify({

@@ -90,7 +90,7 @@ def insert_section(
     """Insert new section into CHANGELOG.md after [Unreleased] block."""
     content = changelog_path.read_text(encoding="utf-8")
     new_header = f"## [{tag}] - {date}"
-    new_section = f"\n## {new_header}\n\n{section_body}\n"
+    new_section = f"\n{new_header}\n\n{section_body}\n"
 
     lines = content.split("\n")
     insert_idx = None

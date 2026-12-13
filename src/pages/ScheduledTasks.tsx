@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useScheduledTaskStore } from '../entities/scheduled/taskStore';
 import { requestMessageJump } from '../features/chat/messageJumpStore';
 import { CreateTaskModal } from '../features/scheduled/CreateTaskModal';
+import { ScheduledDiagnostics } from '../features/scheduled/ScheduledDiagnostics';
 import { describeSchedule } from '../features/scheduled/cronValidator';
 import { summarizeTaskSkillHealth } from '../features/scheduled/skillLink';
 import { skillsApi } from '../shared/api/skillsApi';
@@ -214,6 +215,17 @@ export function ScheduledTasks() {
                       {t('scheduled.run_failed')} — {task.last_error}
                     </p>
                   )}
+                  {task.last_status === 'missed' && (
+                    <p role="status" className="text-xs text-warning">
+                      {t('scheduled.run_missed')}
+                      {task.last_error ? ` — ${task.last_error}` : ''}
+                    </p>
+                  )}
+                  {task.last_status === 'expired' && (
+                    <p role="status" className="text-xs text-warning">
+                      {t('scheduled.run_expired')}
+                    </p>
+                  )}
                   {task.last_status === 'succeeded' && (
                     <span className="text-xs text-success">{t('scheduled.run_succeeded')}</span>
                   )}
@@ -276,6 +288,8 @@ export function ScheduledTasks() {
             ))}
           </ul>
         )}
+
+        <ScheduledDiagnostics />
 
         <CreateTaskModal
           open={createOpen}

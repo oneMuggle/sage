@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -47,8 +48,25 @@ WEIGHTS: Dict[str, float] = {
 #: 轻微衰减，不该让一条老但重要的记忆被判死刑。
 RECENCY_HALF_LIFE_DAYS = 60.0
 
-#: 质量分低于此值才具备被清理的资格（还要再满足"长期未访问"）
-LOW_QUALITY_THRESHOLD = 0.4
+#: 质量分低于此值才具备被清理的资格（还要再满足"长期未访问"）。
+#: 2026-12-10 校准：原 0.4 在真实分布下不可达（普通记忆任何年龄都
+#: ≥0.44，只有 importance≤2 且极旧且重复才会跌破）；0.55 对应
+#: "低重要性 + 陈旧 + 与库内重复" 这一真实低质量形态。
+LOW_QUALITY_THRESHOLD = 0.55
+
+#: 用户反馈对质量分的修正（👍 加分 / 👎 扣分），均为 0-1 分制加减。
+FEEDBACK_BONUS_UP = 0.10
+FEEDBACK_PENALTY_DOWN = 0.15
+
+
+def _feedback_adjustment(memory: Dict[str, Any]) -> float:
+    """把 ``user_feedback`` 折算为质量分修正量；未反馈/中性为 0。"""
+    feedback = memory.get("user_feedback")
+    if feedback == "up":
+        return FEEDBACK_BONUS_UP
+    if feedback == "down":
+        return -FEEDBACK_PENALTY_DOWN
+    return 0.0
 
 #: 距上次访问超过此天数才允许清理 —— 新建但还没被检索到的记忆
 #: 天然 access_count=0，只靠质量分会误伤。
@@ -293,13 +311,14 @@ class MemoryQualityScorer:
         return parts
 
     def calculate_quality_score(self, memory: Dict[str, Any]) -> float:
-        """计算记忆质量分（0-1）。"""
+        """计算记忆质量分（0-1），叠加用户反馈修正。"""
         parts = self.score_breakdown(memory)
         score = sum(WEIGHTS[key] * value for key, value in parts.items())
+        score += _feedback_adjustment(memory)
         return max(0.0, min(1.0, score))
 
     def score_lower_bound(self, memory: Dict[str, Any]) -> float:
-        """把独特性按 0 计的分数下界。
+        """把独特性按 0 计的分数下界（含用户反馈修正）。
 
         独特性恒在 [0, 1]，故真实分 ∈ [下界, 下界 + 独特性权重]。
         下界 ≥ 阈值 ⇒ 真实分 ≥ 阈值 ⇒ 该条不可能是低质量候选，
@@ -307,6 +326,7 @@ class MemoryQualityScorer:
         """
         parts = self._base_parts(memory)
         score = sum(WEIGHTS[key] * value for key, value in parts.items())
+        score += _feedback_adjustment(memory)
         return max(0.0, min(1.0, score))
 
     def days_since_access(self, memory: Dict[str, Any]) -> float:
@@ -319,10 +339,13 @@ class MemoryQualityScorer:
         return max(0.0, (self.now_ms - stamp) / 86_400_000.0)
 
     def should_delete(self, memory: Dict[str, Any]) -> bool:
-        """质量分低于阈值 **且** 长期未被访问 → 该清理。
+        """质量分低 **且** 长期未被访问 → 该清理。
 
         两个条件缺一不可：只看质量分会误伤"刚建好还没被用到"的记忆。
+        用户明确点赞（👍）的记忆永不自动清理（由用户决定去留）。
         """
+        if memory.get("user_feedback") == "up":
+            return False
         if self.calculate_quality_score(memory) >= LOW_QUALITY_THRESHOLD:
             return False
         return self.days_since_access(memory) > STALE_DAYS
@@ -338,6 +361,48 @@ class MemoryQualityScorer:
         return scored[:limit]
 
 
+def score_candidate(
+    record: Dict[str, Any],
+    scorer: MemoryQualityScorer,
+    threshold: float,
+) -> Optional[float]:
+    """质量候选判定（唯一口径）：排除 👍，下界剪枝后返回低于阈值的分数。
+
+    返回 None 表示不是候选（用户点赞 / 下界已过阈值 / 评分异常）。
+    运行时候选端点与离线评测（memory_governance）共用本函数。
+    """
+    if record.get("user_feedback") == "up":
+        return None
+    try:
+        if scorer.score_lower_bound(record) >= threshold:
+            return None
+        score = round(scorer.calculate_quality_score(record), 3)
+    except Exception:  # noqa: BLE001 — 单条异常不阻塞整页候选
+        logger.debug("quality score failed for %s", record.get("id"), exc_info=True)
+        return None
+    return score if score < threshold else None
+
+
+def apply_candidate_budget(
+    candidates: Sequence[Dict[str, Any]],
+    library_size: int,
+    max_ratio: float,
+) -> List[Dict[str, Any]]:
+    """按「库内最差 max_ratio 比例」截断候选（调用方须已按最差优先排序）。
+
+    P4：绝对阈值在库膨胀后会把大量中等记忆标为候选；分位预算让清理
+    数量随库规模自适应。max_ratio <= 0 视为不限（返回全部，保持旧口径）。
+    预算至少 1 条（ratio>0 时），避免小库 math.ceil 后为 0 导致候选恒空。
+    """
+    if max_ratio is None or max_ratio <= 0:
+        return list(candidates)
+    if library_size <= 0:
+        return []
+    safe_ratio = min(1.0, float(max_ratio))
+    budget = max(1, int(math.ceil(library_size * safe_ratio)))
+    return list(candidates[:budget])
+
+
 __all__ = [
     "DUPLICATE_SIMILARITY",
     "LOW_QUALITY_THRESHOLD",
@@ -347,5 +412,7 @@ __all__ = [
     "RECENCY_HALF_LIFE_DAYS",
     "STALE_DAYS",
     "WEIGHTS",
+    "apply_candidate_budget",
     "find_duplicate_leaders",
+    "score_candidate",
 ]

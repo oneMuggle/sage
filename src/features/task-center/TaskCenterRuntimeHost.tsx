@@ -13,13 +13,14 @@ import { useUnifiedTaskStore } from './unifiedTaskStore';
 
 const SHELL_TASK_POLL_MS = 3_000;
 const GOAL_POLL_MS = 10_000;
+const OFF_PEAK_POLL_MS = 10_000;
 const SLOW_SOURCE_POLL_MS = 30_000;
 
 /** M4.2: canonical run 目录轮询 cadence —— 与 shell 轮询同频（实时性优先）。 */
 const RUN_DIRECTORY_POLL_MS = SHELL_TASK_POLL_MS;
 
-const NON_TERMINAL_GOAL = new Set(['pending', 'running', 'paused']);
-
+// X4：固定 cadence 刷新各来源。此前的"仅在存在活动条目时才拉"会让
+// 挂载后才产生、且直接进入 failed/终态的任务永远不出现（轮询空窗）。
 export function TaskCenterRuntimeHost(): null {
   const registerShell = useTaskCenterStore((s) => s.registerShell);
   const removeMissingShells = useTaskCenterStore((s) => s.removeMissingShells);
@@ -54,23 +55,31 @@ export function TaskCenterRuntimeHost(): null {
     };
   }, [registerShell, removeMissingShells]);
 
-  // goal 10s 轮询，仅在存在非终态目标时继续
+  // goal 10s 固定轮询（失败/阻塞目标也必须能被发现）
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const { goals, refreshGoals } = useUnifiedTaskStore.getState();
-      if (goals.some((g) => NON_TERMINAL_GOAL.has(g.status))) void refreshGoals();
+      void useUnifiedTaskStore.getState().refreshGoals();
     }, GOAL_POLL_MS);
     return () => window.clearInterval(timer);
   }, []);
 
-  // todo / scheduled 30s 轮询，仅在存在活动条目时继续
+  // todo / scheduled 30s 固定轮询
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const { todos, scheduledTasks, refreshTodos, refreshScheduled } =
-        useUnifiedTaskStore.getState();
-      if (todos.some((t) => t.status === 'in_progress')) void refreshTodos();
-      if (scheduledTasks.some((t) => t.last_status === 'running')) void refreshScheduled();
+      const { refreshTodos, refreshScheduled } = useUnifiedTaskStore.getState();
+      void refreshTodos();
+      void refreshScheduled();
     }, SLOW_SOURCE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Phase 1 batch 2d: off-peak / jobs 10s 固定轮询
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const { refreshOffPeak, refreshJobs } = useUnifiedTaskStore.getState();
+      void refreshOffPeak();
+      void refreshJobs();
+    }, OFF_PEAK_POLL_MS);
     return () => window.clearInterval(timer);
   }, []);
 

@@ -14,11 +14,12 @@ import pytest
 from backend.core.legacy.context_first_aid import (
     BUFFER_TOKENS,
     DEFAULT_RUN_CTX_BUDGET_TOKENS,
-    MAX_OUTPUT_RESERVE,
+    FIRST_AID_KEEP_RECENT_LADDER,
     _estimate_text_tokens,
     effective_budget_tokens,
     estimate_messages_tokens,
     first_aid_compact,
+    first_aid_keep_recent,
     run_ctx_budget_tokens,
 )
 from backend.memory.working import estimate_tokens
@@ -152,6 +153,31 @@ def test_first_aid_compact_empty_list():
     assert first_aid_compact([]) == (0, 0)
 
 
+# ---- 急救阶梯（P1-B） ---------------------------------------------------------
+
+
+def test_first_aid_keep_recent_ladder():
+    assert FIRST_AID_KEEP_RECENT_LADDER == (6, 2, 1)
+    assert first_aid_keep_recent(1) == 6
+    assert first_aid_keep_recent(2) == 2
+    assert first_aid_keep_recent(3) == 1
+    assert first_aid_keep_recent(99) == 1
+    assert first_aid_keep_recent(0) == 6
+
+
+def test_final_ladder_step_protects_only_last_message():
+    """第三档只保护最后一条；其余（含最后一条之前的 tool）全部截断，结构不变。"""
+    messages = _long_tool_transcript(n_pairs=3)
+    tail_snapshot = dict(messages[-1])
+
+    first_aid_compact(messages, keep_recent=first_aid_keep_recent(3))
+
+    assert messages[-1] == tail_snapshot
+    assert "[已压缩：早期工具结果]" in messages[2]["content"]
+    assert len(messages) == 8
+    assert messages[2]["tool_call_id"] == "call_0"
+
+
 # ---- run_ctx_budget_tokens ---------------------------------------------------
 
 
@@ -181,11 +207,13 @@ def test_effective_budget_derives_from_window_and_output():
     assert effective_budget_tokens(200_000, 8_000) == 200_000 - 8_000 - BUFFER_TOKENS
 
 
-def test_effective_budget_caps_output_reserve():
-    """模型声明 128k max_tokens 时按 21k 封顶预留，不把预算压到负数。"""
-    assert effective_budget_tokens(200_000, 128_000) == (
-        200_000 - MAX_OUTPUT_RESERVE - BUFFER_TOKENS
-    )
+def test_effective_budget_reserves_actual_output_for_large_max_tokens():
+    """max_tokens 超过 21k+13k 组合余量时按实际值预留，保证输入 + 输出 ≤ 窗口。
+
+    旧口径无条件按 21k 封顶，200K 窗口 + 128K 输出时触发线 + max_tokens
+    会超出物理窗口（只能靠事后溢出急救兜底）。
+    """
+    assert effective_budget_tokens(200_000, 128_000) == 200_000 - 128_000 - BUFFER_TOKENS
 
 
 def test_effective_budget_never_negative():
@@ -215,3 +243,17 @@ def test_run_ctx_budget_falls_back_when_window_unknown(monkeypatch):
     monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
     assert run_ctx_budget_tokens(context_window=None) == DEFAULT_RUN_CTX_BUDGET_TOKENS
     assert run_ctx_budget_tokens(context_window=0) == DEFAULT_RUN_CTX_BUDGET_TOKENS
+
+
+def test_first_aid_preserves_multimodal_list_content():
+    """P2-E: list content（多模态 part）不被 ``str()`` 字符串化破坏。"""
+    parts = [
+        {"type": "text", "text": "x" * 5000},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+    ]
+    messages = [{"role": "user", "content": parts}]
+
+    before, after = first_aid_compact(messages, keep_recent=0)
+
+    assert messages[0]["content"] is parts
+    assert after == before

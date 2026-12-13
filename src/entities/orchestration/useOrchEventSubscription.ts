@@ -7,7 +7,7 @@
 
 import { useEffect, useRef } from 'react';
 
-import { subscribeOrchEvents } from '../../shared/api/orchEventStream';
+import { subscribeRunEvents } from '../../shared/api/orchEventStream';
 import type { RunSnapshot } from '../../shared/api/orchEvents';
 import { orchRunControlClient } from '../../shared/api/orchRunControlClient';
 
@@ -58,7 +58,7 @@ export function useOrchEventSubscription(runId: string | null, enabled = true) {
 
     // Subscribe to event stream
     const afterSeq = readLastSeq(runId);
-    const stream = subscribeOrchEvents({
+    const stream = subscribeRunEvents({
       runId,
       afterSeq,
       signal: abort.signal,

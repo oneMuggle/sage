@@ -5,8 +5,9 @@
  */
 
 import type { RunEvent } from '../../../shared/api/orchEvents';
-import { isStepEvent, isTaskEvent } from '../../../shared/api/orchEvents';
+import { isLaneEvent, isStepEvent, isTaskEvent } from '../../../shared/api/orchEvents';
 import { formatTimeOfDay } from '../../../shared/lib/timeFormatter';
+import { waitReasonLabel } from '../../../shared/lib/waitReason';
 
 import { formatDuration } from './progressFormat';
 
@@ -26,13 +27,36 @@ function eventLabel(eventType: string): string {
     'task.succeeded': '成功完成',
     'task.failed': '执行失败',
     'task.cancelled': '已取消',
+    'task.skipped': '已跳过',
     'task.blocked': '已阻塞',
+    'task.paused': '任务暂停',
+    'task.resumed': '任务恢复',
     'task.waiting_input': '等待输入',
     'task.waiting_approval': '等待审批',
+    'task.approval_requested': '请求审批',
+    'task.approval_resolved': '审批已决',
     'task.step.started': '步骤开始',
     'task.step.completed': '步骤完成',
     'task.step.failed': '步骤失败',
     'task.step.progress': '步骤进展',
+    // 2026-12-07：lane 域生命周期（lane-executor）
+    'lane.ready': 'Lane 就绪',
+    'lane.running': 'Lane 执行中',
+    'lane.retrying': 'Lane 重试中',
+    'lane.succeeded': 'Lane 完成',
+    'lane.failed': 'Lane 失败',
+    'lane.stopped': 'Lane 停止',
+    'lane.progress': 'Lane 进展',
+    'lane.stalled': 'Lane 心跳异常',
+    // 2026-12-08：run 级生命周期补齐（此前直接回退原始事件名）。
+    'run.created': '运行创建',
+    'run.started': '运行开始',
+    'run.completed': '运行完成',
+    'run.failed': '运行失败',
+    'run.cancelled': '运行取消',
+    'run.paused': '运行暂停',
+    'run.resumed': '运行恢复',
+    'run.plan.updated': '计划更新',
   };
   return map[eventType] ?? eventType;
 }
@@ -41,6 +65,7 @@ function eventLabel(eventType: string): string {
 function eventIcon(event: RunEvent): string {
   if (isStepEvent(event)) return '◦';
   if (isTaskEvent(event)) return '●';
+  if (isLaneEvent(event)) return '◇';
   if (event.event_type.startsWith('run.')) return '◆';
   return '○';
 }
@@ -70,7 +95,7 @@ function formatOffset(ms: number): string {
 }
 
 function extractPreview(payload: Record<string, unknown>): string | null {
-  const candidates = ['output_preview', 'error', 'reason', 'name', 'tool_name'];
+  const candidates = ['output_preview', 'preview', 'error', 'reason', 'name', 'tool_name'];
   for (const key of candidates) {
     const val = payload[key];
     if (typeof val === 'string' && val.length > 0) {
@@ -96,6 +121,11 @@ export function EventTimeline({ events, maxEvents = 200 }: EventTimelineProps) {
       <div className="flex items-center justify-end gap-1.5 px-2 pb-1"></div>
       {visible.map((event) => {
         const preview = extractPreview(event.payload);
+        // P1-3（2026-12-10）：waiting 事件优先展示等待原因（在等谁）。
+        const waitLabel =
+          typeof event.payload?.wait_reason === 'string'
+            ? waitReasonLabel(event.payload.wait_reason)
+            : null;
         // M4.1: canonical step 载荷带工具耗时 —— 时间线行内展示。
         const rawDuration = event.payload?.duration_ms;
         const duration = typeof rawDuration === 'number' ? formatDuration(rawDuration) : null;
@@ -129,7 +159,9 @@ export function EventTimeline({ events, maxEvents = 200 }: EventTimelineProps) {
                 · {duration}
               </span>
             )}
-            {preview && <span className="text-text-secondary truncate">{preview}</span>}
+            {(waitLabel || preview) && (
+              <span className="text-text-secondary truncate">{waitLabel ?? preview}</span>
+            )}
             {event.entity.step_id && isStepEvent(event) && (
               <span className="text-text-muted text-ui-xs shrink-0">
                 #{event.entity.step_id.slice(0, 8)}

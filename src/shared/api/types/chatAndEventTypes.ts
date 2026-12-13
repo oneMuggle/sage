@@ -235,11 +235,19 @@ export interface ScoutFact {
 }
 
 /** 事实清单整体（对应 client_meta.scout_facts） */
+export interface ScoutFactSection {
+  /** 小节标题（相关文件 / 关键事实 / 架构与结构 / 建议起点） */
+  title: string;
+  items: ScoutFact[];
+}
+
 export interface ScoutFactsMeta {
   facts: ScoutFact[];
   fact_count: number;
   /** 事实条数超过展示上限时为 true */
   truncated?: boolean;
+  /** P1-4（2026-12-10）：结构化侦察小节（有则前端按组渲染）。 */
+  sections?: ScoutFactSection[];
 }
 
 export interface MessageDisplayMeta {
@@ -260,6 +268,12 @@ export interface MessageDisplayMeta {
    * 落库于首条 assistant 行的 client_meta，刷新会话后回读。
    */
   scout_facts?: ScoutFactsMeta;
+  /**
+   * P2-4（2026-12-12）：答案级引用接地报告 —— 终稿 URL 引用是否来自
+   * 本轮检索来源（coverage / unknown_citations / [unverified] 计数）。
+   * 随 citation_report 流事件写入并落终稿 assistant 行，刷新后回读。
+   */
+  citation_report?: CitationReportPayload;
   /**
    * P0 (2026-11-04): 后端 attachments_processed 事件回写的每附件处理状态。
    * 仅内存态（流式事件更新），用于气泡上渲染"已读取/已跳过/失败"。
@@ -452,6 +466,8 @@ export type AgentState =
   // R81: 统一参考来源 —— 检索类工具命中（web/wiki/MCP）在 done 前
   // 一次性推送, 载荷见 AgentEvent.sources。
   | 'sources_used'
+  // P2-4（2026-12-12）：答案级引用接地报告（DONE 前推送）。
+  | 'citation_report'
   // 2026-10-28 (Plan Mode 增强): 计划模式收尾时的执行模式推荐 ——
   // 在 DONE 之前推送，载荷见 AgentEvent.execution_mode。
   | 'plan_execution_mode'
@@ -464,7 +480,60 @@ export type AgentState =
   | 'awaiting_step_confirm'
   // 2026-11-07: 插话消费回执 —— run_loop 在迭代边界排空 steering 队列后推送,
   // 载荷见 AgentEvent.steer_info; 前端据此移除输入框上方的暂存 chip。
-  | 'steer_consumed';
+  | 'steer_consumed'
+  // 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时每波开始/完成时推送,
+  // 载荷见 WaveProgressEvent。
+  | 'wave_progress'
+  // 编排闭环 M13 (2026-12-04): LLM 动态调整计划后的演进事件。
+  | 'plan_updated';
+
+/**
+ * C5（2026-12-05）：计划级验证记录（reviewer 结论三态 + evidence）。
+ * 由 plan_updated 事件的 verification 字段下发，RunSummaryPanel 渲染徽章。
+ */
+export interface PlanVerificationPayload {
+  status: 'PASS' | 'PARTIAL' | 'FAIL';
+  /** 验证结论原因（passed / assertions_failed / not_checked / no_assertions /
+   *  P1-6 确定性门禁：tasks_failed / no_deliverables；旧记录缺省）。 */
+  reason?: string;
+  /** 2026-12-06：未通过的断言条数（高置信 NEGATIVE_EVIDENCE；不等于断言总数）。 */
+  failed_count?: number;
+  /** 2026-12-07：未检查断言条数（UNKNOWN_NOT_CHECKED；既非失败也非已验证）。 */
+  not_checked_count?: number;
+  verdict?: string;
+  assertion_count?: number;
+  evidence?: string[];
+  at?: number;
+  /** P1-6（2026-12-11）：确定性门禁来源标记（"deterministic"；reviewer 记录缺省）。 */
+  gate?: string;
+}
+
+/**
+ * P2-4（2026-12-12）：答案级引用接地报告。
+ *
+ * 后端 DONE 时对终稿做确定性核对：答案里的 URL 引用是否来自本轮检索
+ * 来源（grounded_citations.verify_answer_citations），随 citation_report
+ * 流事件下发并落终稿 assistant 行 client_meta（刷新后回读）。
+ */
+export interface CitationReportPayload {
+  /** 含已登记 URL 或 [unverified] 的实质句占比（0-1）。 */
+  coverage: number;
+  sentences: number;
+  covered: number;
+  /** 本轮检索来源（web）数。 */
+  registered_count: number;
+  /** 答案里引用的已登记来源数（去重）。 */
+  cited_count: number;
+  /** 未在本轮检索来源中的 URL（可能虚构，或来自用户输入/上下文）。 */
+  unknown_citations: string[];
+  /** 标了 [unverified] 的句子数。 */
+  unverified_count: number;
+  /** 单句引用超过 3 个来源的句子数。 */
+  over_cited: number;
+  warnings: string[];
+  /** 报告生成时间（Unix 毫秒）。 */
+  at: number;
+}
 
 /**
  * TM2 (DSH 对标 R11): 上下文水位计量快照 —— 随 `state: 'context_pressure'`
@@ -499,6 +568,8 @@ export interface PermissionRequest {
   message: string;
   /** 创建时间戳（epoch 秒，浮点） */
   created_at: number;
+  /** 2026-12-06: 触发审批的工具调用 id（后端新增；旧后端缺省）。 */
+  tool_call_id?: string;
   /**
    * live-events P1 (2026-09-06): 请求来自编排子代理时携带的任务上下文
    * （后端 SubagentEventSink 注入）。主 agent 审批请求无此字段。
@@ -571,6 +642,8 @@ export interface AgentToolResult {
   tool_call_id: string;
   role: 'tool';
   content: string;
+  /** 2026-12-06: 后端工具失败信号（事件 wire 新字段，旧数据缺省）。 */
+  is_error?: boolean;
 }
 
 // ─── Multi-Agent Orchestration 窄类型事件 (2026-08-11) ─────────────────
@@ -590,6 +663,10 @@ export interface TaskPlanItem {
   estimated_iterations?: number | null;
   // M3.3: 复杂度档位（low | medium | high，可缺省）。
   complexity?: 'low' | 'medium' | 'high' | null;
+  // P1-5（2026-12-11）：可选写范围（仓库相对路径/目录前缀，告警用）。
+  writes?: string[];
+  // P1-5：同波并行任务的写范围重叠对端 task_id（后端注解，仅告警）。
+  write_overlap_with?: string[];
 }
 
 export interface TaskPlanEvent {
@@ -651,6 +728,34 @@ export interface TaskStatusEvent {
   // 中改过目标 / 新增 / 取消该任务时携带，任务树渲染"已调整"徽章（可追溯哪些
   // 任务偏离了初始计划）。普通任务无此键。
   adjusted?: boolean;
+  // 编排闭环 M14 (2026-12-04): 失败分类与恢复动作（与 llmStream.ts 同步）。
+  failure_class?: string;
+  recovery_actions?: { action: string; label: string }[];
+  // P1-3（2026-12-10）：等待原因枚举（approval/questionnaire/plan_confirm/
+  // dependency/owner_stop/verification/infra/unknown）。
+  wait_reason?: string;
+  // P1-2 (2026-12-09): 恢复方案（场景/步骤/尝试状态/升级策略）。
+  retriable?: boolean;
+  escalation?: 'human' | 'abort' | 'continue';
+  recovery_plan?: {
+    scenario: string;
+    steps: { action: string; label: string }[];
+    auto_attempts_allowed: number | null;
+    attempt_count: number;
+    max_attempts: number | null;
+    state: 'not_attempted' | 'attempted' | 'exhausted';
+    escalation: 'human' | 'abort' | 'continue';
+  };
+}
+
+// 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时,每波开始/完成各推送一次。
+// 前端据此渲染 wave 进度条（当前波 / 总波数）及波次内的任务归属。
+export interface WaveProgressEvent {
+  state: 'wave_progress';
+  wave_phase: 'started' | 'completed';
+  wave_index: number;
+  total_waves: number;
+  task_ids: string[];
 }
 
 // ─── live-events P0 (2026-09-06): 子代理实时执行镜像 ───────────────────
@@ -662,7 +767,8 @@ export type SubagentEventPhase =
   | 'approval_requested'
   | 'approval_resolved'
   | 'question'
-  | 'failed';
+  | 'failed'
+  | 'budget_extended';
 
 /** 后端 ``subagent_event`` 镜像事件（与 useChat 宽松 AgentEvent 同步收敛） */
 export interface SubagentLiveEvent {
@@ -895,9 +1001,33 @@ export interface AgentEvent {
   // 2026-11-07: state === 'steer_consumed' 时携带被消费的插话 id 列表。
   // 前端据此移除暂存区 chip 并按 id 落聊天区（与撤回竞态的去重依据）。
   steer_info?: { ids: string[] };
+  // 编排可观测性 (2026-12): state === 'wave_progress' 时的 wave 载荷。
+  // 前端据此渲染多波次编排进度（当前波 / 总波数 / 波内任务）。
+  wave_phase?: 'started' | 'completed';
+  wave_index?: number;
+  total_waves?: number;
+  task_ids?: string[];
   // Multi-Agent Orchestration (2026-08-11): 宽松字段（与 llmStream.ts AgentEvent 同步）
   run_id?: string;
   plan?: TaskPlanItem[];
+  // 编排闭环 M13 (2026-12-04): 计划演进事件载荷（与 llmStream.ts 同步）。
+  revision?: number;
+  plan_change?: {
+    action: 'add' | 'update' | 'cancel' | 'failure' | 'verify' | 'write_overlap';
+    // P1-5（2026-12-11）：write_overlap 事件不带单一 task_id（全计划级）。
+    task_id?: string;
+    goal?: string;
+    agent_id?: string;
+    updated_fields?: string[];
+    depends_on?: string[];
+    parent_task_id?: string | null;
+    reason?: string;
+    error?: string;
+    /** P1-5：写范围重叠事件载荷 `task_id -> 对端 task_id[]`。 */
+    overlaps?: Record<string, string[]>;
+  };
+  /** C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL + evidence）。 */
+  verification?: PlanVerificationPayload;
   task_id?: string;
   status?: TaskStatusValue;
   goal?: string;
@@ -991,6 +1121,8 @@ export interface AgentEvent {
   change?: { path: string; kind?: string };
   // R81: sources_used 事件载荷（检索类工具命中，done 前一次性推送）。
   sources?: MessageSource[];
+  // P2-4（2026-12-12）：citation_report 事件载荷（引用接地报告，DONE 前推送）。
+  citation_report?: CitationReportPayload;
 }
 
 // ==================== 错误类型定义 ====================

@@ -25,7 +25,7 @@ from backend.literature.pipeline import (
 from backend.literature.pipeline.phases import CONTRACT_VERSION as _CONTRACT_VERSION
 from backend.literature.pipeline.step_models import PipelineError
 from backend.literature.run_store import (
-    create_run as _create_run,
+    create_run_with_retry as _create_run_with_retry,
     list_runs,
     load_run,
     run_status,
@@ -43,9 +43,6 @@ _ACTIONS = (
     "status",
     "list",
 )
-
-#: create 时同一秒内 run_id 撞目录的重试次数（含首次尝试）。
-_CREATE_MAX_ATTEMPTS = 10
 
 
 class LiteraturePipelineTool(BaseTool):
@@ -150,25 +147,17 @@ class LiteraturePipelineTool(BaseTool):
         root = self._run_root()
         root.mkdir(parents=True, exist_ok=True)
 
-        # create_run 默认 run_id 是秒级，同一秒内第二个 run 会撞目录；
-        # 撞目录后改用 -2 / -3 … 后缀重试（_RUN_ID_RE 允许这些字符）。
-        base = datetime.datetime.now(datetime.timezone.utc).strftime(  # noqa: UP017
+        # 同秒内 run_id 撞目录时由 run_store 统一重试（-2 / -3 … 后缀）。
+        # 时间基在工具侧生成：测试通过 monkeypatch 本模块 datetime 固定时钟。
+        run_id_base = datetime.datetime.now(datetime.timezone.utc).strftime(  # noqa: UP017
             "%Y%m%d-%H%M%S"
         )
-        run = None
-        for attempt in range(1, _CREATE_MAX_ATTEMPTS + 1):
-            candidate = base if attempt == 1 else f"{base}-{attempt}"
-            try:
-                run = _create_run(root, topic=topic, site_id=site_id, run_id=candidate)
-                break
-            except ValueError as exc:
-                if "运行目录已存在" not in str(exc):
-                    raise PipelineError("create_failed", str(exc)) from exc
-        if run is None:
-            return ToolResult(
-                success=False,
-                error="create_failed: 无法分配 run_id（目录持续冲突）",
+        try:
+            run = _create_run_with_retry(
+                root, topic=topic, site_id=site_id, run_id_base=run_id_base,
             )
+        except ValueError as exc:
+            return ToolResult(success=False, error=f"create_failed: {exc}")
         return ToolResult(success=True, content={
             "run_id": run.run_id,
             "run_dir": str(run.run_dir),

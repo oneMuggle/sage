@@ -163,8 +163,9 @@ def test_build_compaction_prompt_structure():
 
 def test_continuation_message_format():
     text = continuation_message("  摘要正文  ")
-    assert text == f"{CONTINUATION_PREFIX}\n摘要正文"
-    assert text.startswith("[上下文已压缩] 此前对话摘要：")
+    assert text.startswith(CONTINUATION_PREFIX)
+    assert "摘要正文" in text
+    assert text.endswith("当前任务请参见上方摘要的「当前状态与下一步」节。")
 
 
 # ---- compact_messages ----------------------------------------------------------
@@ -233,6 +234,59 @@ def test_default_compact_threshold_honors_env(monkeypatch):
     assert default_compact_threshold() == 50
 
 
+def test_default_compact_threshold_env_beats_window(monkeypatch):
+    """显式 env 覆盖优先于窗口派生。"""
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "50")
+    assert (
+        default_compact_threshold(context_window=128_000, max_output_tokens=4_096)
+        == 50
+    )
+
+
+def test_default_compact_threshold_settings_beats_window(monkeypatch):
+    """显式 settings 覆盖优先于窗口派生。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    from backend.data.settings_repo import SettingsRepository
+
+    SettingsRepository().set("compact_threshold_tokens", "42")
+    assert (
+        default_compact_threshold(context_window=128_000, max_output_tokens=4_096)
+        == 42
+    )
+
+
+def test_default_compact_threshold_derives_from_window(monkeypatch):
+    """无显式覆盖时按窗口派生（与 run_loop 预算同源），不再固定 18k。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    monkeypatch.delenv("SAGE_HISTORY_TOKEN_BUDGET", raising=False)
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    assert (
+        default_compact_threshold(
+            context_window=128_000, max_output_tokens=4_096, tools_tokens=31_000
+        )
+        == 79_904
+    )
+
+
+def test_default_compact_threshold_legacy_fallback_without_window(monkeypatch):
+    """无窗口且无显式覆盖 → 回退旧口径 18k。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    monkeypatch.delenv("SAGE_HISTORY_TOKEN_BUDGET", raising=False)
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    assert default_compact_threshold() == 18_000
+
+
+def test_default_compact_threshold_clamps_fallback_to_window(monkeypatch):
+    """窗口太小派生 ≤ 0 → 回退旧口径但不超过窗口（8000 < 8192）。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    monkeypatch.delenv("SAGE_HISTORY_TOKEN_BUDGET", raising=False)
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    assert (
+        default_compact_threshold(context_window=8_192, max_output_tokens=4_096)
+        == 8_192
+    )
+
+
 def test_default_compact_threshold_honors_settings(monkeypatch):
     """显式 settings 覆盖优先于口径统一。"""
     monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
@@ -262,3 +316,45 @@ def test_should_compact_default_path_uses_unified_threshold(monkeypatch):
     assert should_compact(messages) == (
         estimate_messages_tokens(messages) >= budget
     )
+
+
+def test_default_compact_threshold_zero_env_means_auto(monkeypatch):
+    """env=0 表示自动（窗口派生），不再被当作阈值 0 导致每轮必压。"""
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "0")
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    monkeypatch.delenv("SAGE_COMPACT_TRIGGER_RATIO", raising=False)
+    assert (
+        default_compact_threshold(context_window=128_000, max_output_tokens=4_096)
+        == 110_904
+    )
+    # 用户可见行为回归：12 条短消息在自动阈值下不应触发压缩
+    assert should_compact(_dict_messages(MIN_COMPACT_MESSAGE_COUNT)) is False
+
+
+def test_default_compact_threshold_zero_settings_means_auto(monkeypatch):
+    """settings=0 同样表示自动（窗口派生）。"""
+    monkeypatch.delenv("SAGE_COMPACT_THRESHOLD", raising=False)
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    monkeypatch.delenv("SAGE_COMPACT_TRIGGER_RATIO", raising=False)
+    from backend.data.settings_repo import SettingsRepository
+
+    SettingsRepository().set("compact_threshold_tokens", "0")
+    assert (
+        default_compact_threshold(context_window=128_000, max_output_tokens=4_096)
+        == 110_904
+    )
+
+
+def test_default_compact_threshold_warns_when_explicit_exceeds_window(
+    monkeypatch, caplog
+):
+    """显式阈值超过窗口 90% 时告警（不阻断，返回值仍尊重显式配置）。"""
+    import logging as _logging
+
+    monkeypatch.setenv("SAGE_COMPACT_THRESHOLD", "200000")
+    with caplog.at_level(_logging.WARNING, logger="backend.chat.compaction_threshold"):
+        assert (
+            default_compact_threshold(context_window=128_000, max_output_tokens=4_096)
+            == 200_000
+        )
+    assert "窗口" in caplog.text

@@ -184,10 +184,16 @@ class TestConditionEvaluator:
         ce = self._make_evaluator()
         assert ce.evaluate(no_active_tasks_condition()) is True
 
-    def test_resource_condition_optimistic(self):
-        """当前无 psutil，乐观返回 True"""
+    def test_resource_condition_uses_monitor(self, monkeypatch):
+        """v36：RESOURCE 条件接真实资源门（测试注入受控水位）。"""
+        from backend.services import resource_monitor
+
         ce = self._make_evaluator()
+        monkeypatch.setattr(resource_monitor, "is_resource_available", lambda **kw: True)
         assert ce.evaluate(resource_condition()) is True
+
+        monkeypatch.setattr(resource_monitor, "is_resource_available", lambda **kw: False)
+        assert ce.evaluate(resource_condition()) is False
 
     def test_and_semantics_all_pass(self):
         ce = self._make_evaluator(idle_seconds=1200)

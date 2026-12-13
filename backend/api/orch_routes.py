@@ -12,6 +12,7 @@ ResumeResponse)。
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -19,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.api.orch_pause_routes import router as _pause_router
+from backend.api.orchestration_plans_router import router as _plans_router
 from backend.compat.win7.pydantic_compat import field_validator
 from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由测试与文档语义保留
     _SQLITE_LOCK,
@@ -27,9 +29,11 @@ from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由测试与�
 from backend.data.orch_run_repo import OrchRun, OrchRunRepository
 from backend.data.orch_task_repo import OrchTaskRepository
 from backend.data.usage_cost_repo import UsageCostRepository
+from backend.orchestration.plan_revisions import write_plan_markdown
 
 router = APIRouter(prefix="/orch", tags=["orchestration-runs"])
 router.include_router(_pause_router)
+router.include_router(_plans_router)
 
 
 def with_db_lock(func):
@@ -67,20 +71,6 @@ class SessionRunsResponse(BaseModel):
     """C1 (2026-09-09): 会话编排 run 列表（历史任务板恢复数据源）。"""
 
     runs: List[OrchRunDetail]
-
-
-class PlanUpdateRequest(BaseModel):
-    plan: List[Dict[str, Any]] = Field()  # ≥1 行守卫
-    # 修订通道（2026-10-26）：前端"应用修订"拿到的新 reasoning 随之落库；
-    # 为 None 时保留库里原有 reasoning（仅编辑 goal 不应清空规划思路）。
-    reasoning: Optional[str] = None
-
-    @field_validator("plan")
-    @classmethod
-    def _require_plan(cls, value: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        if not value:
-            raise ValueError("plan must contain at least one item")
-        return value
 
 
 def _run_detail(run: OrchRun) -> OrchRunDetail:
@@ -266,7 +256,13 @@ def rerun_failed(
         if (
             closure is not None
             and tid not in closure
-            and status in ("failed", "cancelled", "blocked", "pending")
+            and status in (
+                "failed",
+                "cancelled",
+                "blocked",
+                "running",
+                "pending",
+            )
         ):
             excluded_count += 1
             continue
@@ -288,13 +284,19 @@ def rerun_failed(
                 entry["depth"] = max(0, int(item["depth"]))
             except (TypeError, ValueError):
                 entry["depth"] = 0
+        # P1-5（2026-12-11）：重跑保留写范围 —— 否则重跑计划彻底丧失
+        # 并行写冲突预警的输入（归一化在 override 分支统一做）。
+        if isinstance(item.get("writes"), list) and item["writes"]:
+            entry["writes"] = [str(scope) for scope in item["writes"]]
         if status == "done":
             entry["preset_output"] = (
                 str(task.get("output_preview") or "").strip()
                 or "[已完成，结果未留存预览]"
             )
             done_count += 1
-        elif status in ("failed", "cancelled", "blocked"):
+        elif status in ("failed", "cancelled", "blocked", "running", "pending"):
+            # C3（2026-12-05）：running/pending 也计入可续跑集合 ——
+            # interrupted run 的未完成任务在崩溃后常停在 running/pending。
             failed_count += 1
         override.append(entry)
     if failed_count == 0:
@@ -319,28 +321,6 @@ def rerun_failed(
     return RerunFailedResponse(
         session_id=run.session_id, goal=goal, plan_override=override
     )
-
-
-@router.post("/runs/{run_id}/plan")
-@with_db_lock
-def update_plan(run_id: str, body: PlanUpdateRequest) -> Dict[str, Any]:
-    repo = OrchRunRepository()
-    run = repo.get(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="run not found")
-    if run.dispatched_at is not None or run.status != "running":
-        raise HTTPException(status_code=409, detail="plan locked after dispatch")
-    existing_reasoning = ""
-    try:
-        prev = json.loads(run.plan_json or "{}")
-        if isinstance(prev, dict) and isinstance(prev.get("reasoning"), str):
-            existing_reasoning = prev["reasoning"]
-    except (json.JSONDecodeError, TypeError):
-        pass
-    reasoning = body.reasoning if body.reasoning is not None else existing_reasoning
-    run.plan_json = json.dumps({"tasks": body.plan, "reasoning": reasoning}, ensure_ascii=False)
-    repo.upsert(run)
-    return {"ok": True, "run_id": run_id, "plan": body.plan}
 
 
 class CancelRunRequest(BaseModel):
@@ -513,6 +493,8 @@ class ConfirmRunResponse(BaseModel):
     run_id: str
     # 2026-11-10: 前端据此把确认时间戳写入 store，恢复锁定态。
     confirmed_at: int
+    # M8（2026-12-04）：确认时落地的 markdown 路径（前端可用于展示 / 下载）。
+    plan_markdown_path: Optional[str] = None
 
 
 @router.post("/runs/{run_id}/confirm", response_model=ConfirmRunResponse)
@@ -556,7 +538,12 @@ def confirm_run(run_id: str) -> ConfirmRunResponse:
 
     confirmed_at = int(_time.time() * 1000)
     repo.mark_confirmed(run_id, confirmed_at)
-    return ConfirmRunResponse(ok=True, run_id=run_id, confirmed_at=confirmed_at)
+    # M8（2026-12-04）：确认时把当前计划落地为 markdown 文档。
+    plan_markdown_path = write_plan_markdown(run_id, run.plan_json)
+    return ConfirmRunResponse(
+        ok=True, run_id=run_id, confirmed_at=confirmed_at,
+        plan_markdown_path=plan_markdown_path,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -642,9 +629,10 @@ _PLAN_ITEMS_PROMPT = """你是编排计划结构化助手。以下是一份用�
 2. agent_hint 从这些角色中选最合适的一个（无法确定则省略）: researcher / coder / writer / reviewer / memory_manager
 3. depends_on 只引用更早任务的 id（t1、t2…）；任务总数不超过 {max_tasks} 个。
 4. 可选 parent_task_id 表示所属父任务，只引用更早任务的 id；它只影响归属和展示，不创建执行依赖。
+5. 可选 writes 字段：本任务预计写入的仓库相对路径/目录前缀列表（仅用于并行写冲突预警；不确定则省略）。
 
 只返回 JSON（无 markdown 围栏、无多余文本）:
-{{"tasks": [{{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher"}}], "reasoning": "拆解策略说明"}}"""
+{{"tasks": [{{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher", "writes": []}}], "reasoning": "拆解策略说明"}}"""
 
 
 #: 计划修订 prompt（2026-10-26）。给定当前计划 + 用户自然语言修订说明，
@@ -658,14 +646,15 @@ _PLAN_REVISION_PROMPT = """你是编排计划修订助手。下面是一份正�
 {text}
 
 要求:
-1. 只改动修订说明涉及的任务；未提及的任务必须原样保留（description 与依赖关系逐字不变）。
+1. 只改动修订说明涉及的任务；未提及的任务必须原样保留（description、依赖关系与 writes 逐字不变）。
 2. 每个任务的 description 必须自包含——执行者只能看到它，看不到本计划全文；把该步骤做什么/涉及对象/预期产出写清楚，并给出可检验的完成定义（验收标准）。
 3. agent_hint 从这些角色中选最合适的一个（无法确定则省略）: researcher / coder / writer / reviewer / memory_manager
 4. depends_on 只引用更早任务的 id（t1、t2…）；任务总数不超过 {max_tasks} 个。
 5. 可选 parent_task_id 表示所属父任务，只引用更早任务的 id；它只影响归属和展示，不创建执行依赖。
+6. 可选 writes 字段：本任务预计写入的仓库相对路径/目录前缀列表（仅用于并行写冲突预警；不确定则省略）。
 
 只返回 JSON（无 markdown 围栏、无多余文本）:
-{"tasks": [{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher"}], "reasoning": "本次修订做了什么"}"""
+{"tasks": [{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher", "writes": []}], "reasoning": "本次修订做了什么"}"""
 
 
 class PlanItemsRequest(BaseModel):
@@ -683,6 +672,10 @@ class PlanItem(BaseModel):
     # 任务层级（spec 2026-09-19）：parent 只表达归属，不参与调度。
     parent_task_id: Optional[str] = None
     depth: Optional[int] = None
+    # P1-5（2026-12-11）：写范围（仓库相对路径前缀，仅用于并行冲突预警）。
+    writes: List[str] = Field(default_factory=list)
+    # P1-5：同波重叠对端 task_id（响应前由 annotate_plan_write_overlaps 注解）。
+    write_overlap_with: List[str] = Field(default_factory=list)
 
 
 class PlanItemsResponse(BaseModel):
@@ -784,16 +777,39 @@ async def plan_items(body: PlanItemsRequest) -> PlanItemsResponse:
     _id_by_placeholder = {
         task["_placeholder"]: f"t{index}" for index, task in enumerate(tasks, 1)
     }
-    items = [
-        PlanItem(
-            task_id=f"t{index}",
-            agent_id=task["parameters"].get("agent_hint", "primary"),
-            goal=task["description"],
-            depends_on=placeholder_deps_to_ids(task["blocked_by"]),
-            parent_task_id=_id_by_placeholder.get(
+    raw_items = [
+        {
+            "task_id": f"t{index}",
+            "agent_id": task["parameters"].get("agent_hint", "primary"),
+            "goal": task["description"],
+            "depends_on": placeholder_deps_to_ids(task["blocked_by"]),
+            "parent_task_id": _id_by_placeholder.get(
                 task.get("_parent_placeholder") or ""
             ),
-        )
+            "writes": list(task["parameters"].get("writes") or []),
+        }
         for index, task in enumerate(tasks, 1)
+    ]
+    # P1-5（2026-12-11）：返回前补波内重叠注解 —— 修订通道整盘替换计划时
+    # 派发前徽章不丢失。告警增强，失败降级不影响结构化结果。
+    try:
+        from backend.orchestration.write_scope import annotate_plan_write_overlaps
+
+        annotate_plan_write_overlaps(raw_items)
+    except Exception as scope_err:  # noqa: BLE001 — 告警增强不阻塞端点
+        logging.getLogger(__name__).warning(
+            "plan-items 写范围重叠检测失败，跳过: %s", scope_err
+        )
+    items = [
+        PlanItem(
+            task_id=entry["task_id"],
+            agent_id=entry["agent_id"],
+            goal=entry["goal"],
+            depends_on=entry["depends_on"],
+            parent_task_id=entry["parent_task_id"],
+            writes=entry["writes"],
+            write_overlap_with=entry.get("write_overlap_with", []),
+        )
+        for entry in raw_items
     ]
     return PlanItemsResponse(items=items, reasoning=reasoning)

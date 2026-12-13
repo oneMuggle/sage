@@ -388,3 +388,58 @@ class TestCancelScheduledTaskTool:
             reset_tool_context(token)
 
         assert result.success is False
+
+
+class TestScheduleTextParsing:
+    """S8：自然语言 schedule_text 由服务端解析并落成 cron/at。"""
+
+    def test_natural_language_creates_recurring_task(
+        self, service: SchedulerService
+    ) -> None:
+        token = _bind_session(SESSION_A)
+        try:
+            result = ScheduleTaskTool(service_getter=lambda: service).execute(
+                name="workday",
+                prompt="ping",
+                schedule_text="工作日 9点",
+            )
+        finally:
+            reset_tool_context(token)
+
+        assert result.success is True
+        task = service.get_task(result.content["task_id"])
+        assert task.schedule == {"kind": "recurring", "cron": "0 9 * * 1-5"}
+
+    def test_relative_once_is_server_anchored(
+        self, service: SchedulerService
+    ) -> None:
+        token = _bind_session(SESSION_A)
+        started_ms = int(time.time() * 1000)
+        try:
+            result = ScheduleTaskTool(service_getter=lambda: service).execute(
+                name="later",
+                prompt="ping",
+                schedule_text="in 30m",
+            )
+        finally:
+            reset_tool_context(token)
+
+        assert result.success is True
+        task = service.get_task(result.content["task_id"])
+        assert task.type == "once"
+        assert task.schedule["at"] >= started_ms + 29 * 60 * 1000
+
+    def test_missing_schedule_is_readable_error(
+        self, service: SchedulerService
+    ) -> None:
+        token = _bind_session(SESSION_A)
+        try:
+            result = ScheduleTaskTool(service_getter=lambda: service).execute(
+                name="missing",
+                prompt="ping",
+            )
+        finally:
+            reset_tool_context(token)
+
+        assert result.success is False
+        assert "schedule_text" in (result.error or "")

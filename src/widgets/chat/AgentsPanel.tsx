@@ -6,7 +6,10 @@
 import { Network } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
+import {
+  useChatStreamStore,
+  type TaskBoardState,
+} from '../../features/send-message/chatStreamStore';
 import { useStore } from '../../shared/lib/store';
 
 import {
@@ -78,12 +81,18 @@ function EntryRow({ entry }: { entry: SubagentCatalogEntry }) {
   );
 }
 
-export function AgentsPanel() {
+export interface AgentsPanelProps {
+  /** 2026-12-08：RightPanel 传入的 effectiveTaskBoard（canonical 兜底板）。 */
+  board?: TaskBoardState | null;
+}
+
+export function AgentsPanel({ board }: AgentsPanelProps = {}) {
   const sessionId = useStore((s) => s.currentSessionId);
-  const taskBoard = useChatStreamStore((s) => {
+  const storeBoard = useChatStreamStore((s) => {
     if (!sessionId) return null;
     return s.sessions[sessionId]?.taskBoard ?? null;
   });
+  const taskBoard = board !== undefined ? board : storeBoard;
 
   const [tick, setTick] = useState(0);
   useEffect(() => {

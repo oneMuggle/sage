@@ -27,10 +27,54 @@ class GoalStatus(str, Enum):
     """目标状态"""
     PENDING = "pending"          # 等待执行
     RUNNING = "running"          # 执行中
+    WAITING = "waiting"          # 显式等待（屏障见 Goal.wait_on，不计轮预算）
     PAUSED = "paused"            # 暂停（用户手动或预算暂停）
+    BLOCKED = "blocked"          # 被阻塞（附原因码，不自动续轮）
+    DISARMED = "disarmed"        # 解除自动续轮（状态保留，不自动执行）
+    #: G12：LLM 配额/限流（非普通失败）——到达 recoverable_at 后自动回 PENDING，
+    #: 不计入同因失败熔断。
+    USAGE_LIMITED = "usage_limited"
     COMPLETED = "completed"      # 已完成
     FAILED = "failed"            # 失败
     CANCELLED = "cancelled"      # 已取消
+
+
+@dataclass
+class BlockReason:
+    """目标被阻塞的原因。"""
+    code: str       # "no-progress" | "round-limit" | "dependency-missing" | "user-request"
+    detail: str     # 人类可读描述
+
+    def to_dict(self) -> Dict[str, str]:
+        return {"code": self.code, "detail": self.detail}
+
+    @classmethod
+    def from_dict(cls, data: Optional[Dict[str, str]]) -> Optional[BlockReason]:
+        if data is None:
+            return None
+        return cls(code=data["code"], detail=data.get("detail", ""))
+
+
+class GoalReasonCode:
+    """关闭式暂停/阻塞原因目录（机器可路由，v36）。
+
+    前端与诊断按 code 分支，不再解析自然语言 ``last_error``。
+    """
+
+    NO_PROGRESS = "no-progress"
+    SAME_ERROR = "same-error"
+    STOP_ON_FAILURE = "stop-on-failure"
+    ROUND_LIMIT = "round-limit"
+    TIME_BUDGET = "time-budget"
+    TOKEN_BUDGET = "token-budget"
+    RESTART = "restart"
+    VERIFIER_IMPOSSIBLE = "verifier-impossible"
+    USAGE_LIMITED = "usage-limited"
+    USER_REQUEST = "user-request"
+    #: G8：确定性质量门禁连续失败达上限，目标自动阻塞。
+    GATE_FAILED = "gate-failed"
+    #: G9：目标显式进入等待（wait_on 屏障）。
+    WAIT = "wait"
 
 
 class PricingTier(str, Enum):
@@ -130,6 +174,8 @@ class Checkpoint:
     expected_pattern: Optional[str] = None # 期望模式（正则表达式或字面量）
     verified: bool = False                 # 是否已验证
     verified_at: Optional[datetime] = None # 验证时间
+    #: G13：加权里程碑聚合权重（默认等权 1.0；非正/非法值按 1.0 处理）。
+    weight: float = 1.0
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -142,6 +188,7 @@ class Checkpoint:
             "expected_pattern": self.expected_pattern,
             "verified": self.verified,
             "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "weight": self.weight,
         }
 
     @classmethod
@@ -150,6 +197,13 @@ class Checkpoint:
         verified_at = None
         if data.get("verified_at"):
             verified_at = ensure_utc(datetime.fromisoformat(data["verified_at"]))
+
+        try:
+            weight = float(data.get("weight", 1.0))
+        except (TypeError, ValueError):
+            weight = 1.0
+        if not (weight > 0 and weight < float("inf")):
+            weight = 1.0  # 非正 / NaN / inf 一律按等权（domain 层禁 import math）
 
         return cls(
             id=data["id"],
@@ -160,6 +214,7 @@ class Checkpoint:
             expected_pattern=data.get("expected_pattern"),
             verified=data.get("verified", False),
             verified_at=verified_at,
+            weight=weight,
         )
 
 
@@ -177,6 +232,21 @@ class ExecutionRound:
     degradation_level: DegradationLevel = DegradationLevel.NONE  # 降级等级
     error_message: Optional[str] = None    # 错误信息
     llm_review: Optional[str] = None       # LLM 审查意见
+    #: G6：本轮回复/结果指纹与是否产生真实工具动作（双 no-progress 计数器）。
+    reply_fingerprint: Optional[str] = None
+    tool_activity: bool = True
+    #: G7：verifier 生命周期（每轮审计结果可回看）。
+    verifier_source: Optional[str] = None
+    verifier_confidence: Optional[float] = None
+    verifier_verdict: Optional[str] = None
+    next_action: Optional[str] = None
+    gap_fingerprint: Optional[str] = None
+    #: G8：本轮确定性质量门禁失败详情（通过或无门禁为 None）。
+    gate_failure: Optional[Dict[str, Any]] = None
+    #: G12：本轮因 LLM 配额/限流提前终止的标记
+    #: （``{"recoverable_at": iso}``）；普通轮为 None。此类轮不计入
+    #: 同因失败熔断，由执行循环把目标收口为 USAGE_LIMITED。
+    usage_limited: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -192,6 +262,15 @@ class ExecutionRound:
             "degradation_level": self.degradation_level.value,
             "error_message": self.error_message,
             "llm_review": self.llm_review,
+            "reply_fingerprint": self.reply_fingerprint,
+            "tool_activity": self.tool_activity,
+            "verifier_source": self.verifier_source,
+            "verifier_confidence": self.verifier_confidence,
+            "verifier_verdict": self.verifier_verdict,
+            "next_action": self.next_action,
+            "gap_fingerprint": self.gap_fingerprint,
+            "gate_failure": self.gate_failure,
+            "usage_limited": self.usage_limited,
         }
 
     @classmethod
@@ -209,6 +288,15 @@ class ExecutionRound:
             degradation_level=DegradationLevel(data.get("degradation_level", "none")),
             error_message=data.get("error_message"),
             llm_review=data.get("llm_review"),
+            reply_fingerprint=data.get("reply_fingerprint"),
+            tool_activity=bool(data.get("tool_activity", True)),
+            verifier_source=data.get("verifier_source"),
+            verifier_confidence=data.get("verifier_confidence"),
+            verifier_verdict=data.get("verifier_verdict"),
+            next_action=data.get("next_action"),
+            gap_fingerprint=data.get("gap_fingerprint"),
+            gate_failure=data.get("gate_failure"),
+            usage_limited=data.get("usage_limited"),
         )
 
 
@@ -242,10 +330,35 @@ class Goal:
     # 降级与错误
     degradation_level: DegradationLevel = DegradationLevel.NONE
     last_error: Optional[str] = None       # 最后错误信息
+    #: 被阻塞时的原因（``BlockReason.to_dict()`` 形态）；非 BLOCKED 态为 None。
+    block_reason: Optional[Dict[str, str]] = None
 
     # 触发模式与执行条件（闲时延迟执行）
     trigger_mode: TriggerMode = TriggerMode.IMMEDIATE  # 立即/条件触发
     execution_conditions: List[ExecutionCondition] = field(default_factory=list)
+
+    #: v36：写回 CAS 版本（每次持久化状态变更 +1）。
+    revision: int = 1
+    #: v36：执行进程世代（重启后 RUNNING 目标不自动续跑）。
+    boot_id: Optional[str] = None
+    #: v36：PAUSED/BLOCKED 的机器可读原因（``GoalReasonCode``）。
+    status_reason: Optional[Dict[str, str]] = None
+
+    #: G9：WAITING 相位的等待屏障（``{"kind": ..., "since": iso, ...}``）；
+    #: 非 WAITING 态为 None。等待不消耗轮预算。
+    wait_on: Optional[Dict[str, Any]] = None
+    #: G8：确定性质量门禁配置（每轮在 LLM 审计前执行）。
+    quality_gates: List[Dict[str, Any]] = field(default_factory=list)
+
+    #: G12：USAGE_LIMITED 状态的可恢复时刻；到期后调度器自动回 PENDING。
+    recoverable_at: Optional[datetime] = None
+    #: G13：完成度最后变化时间（长期不涨触发进度提醒）。
+    progress_updated_at: Optional[datetime] = None
+    #: G13：上次进度提醒时间（提醒去抖，避免重复打扰）。
+    progress_reminded_at: Optional[datetime] = None
+    #: G14：Ralph fresh-context 模式 —— 每轮只用不可变 objective +
+    #: 上一轮结构化 handoff 组 prompt，不延续会话上下文。
+    fresh_context: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -267,8 +380,28 @@ class Goal:
             "completion_percentage": self.completion_percentage,
             "degradation_level": self.degradation_level.value,
             "last_error": self.last_error,
+            "block_reason": self.block_reason,
             "trigger_mode": self.trigger_mode.value,
             "execution_conditions": [c.to_dict() for c in self.execution_conditions],
+            "revision": self.revision,
+            "boot_id": self.boot_id,
+            "status_reason": self.status_reason,
+            "wait_on": self.wait_on,
+            "quality_gates": list(self.quality_gates),
+            "recoverable_at": (
+                self.recoverable_at.isoformat() if self.recoverable_at else None
+            ),
+            "progress_updated_at": (
+                self.progress_updated_at.isoformat()
+                if self.progress_updated_at
+                else None
+            ),
+            "progress_reminded_at": (
+                self.progress_reminded_at.isoformat()
+                if self.progress_reminded_at
+                else None
+            ),
+            "fresh_context": self.fresh_context,
         }
 
     @classmethod
@@ -292,9 +425,31 @@ class Goal:
             completion_percentage=data.get("completion_percentage", 0.0),
             degradation_level=DegradationLevel(data.get("degradation_level", "none")),
             last_error=data.get("last_error"),
+            block_reason=data.get("block_reason"),
             trigger_mode=TriggerMode(data.get("trigger_mode", "immediate")),
             execution_conditions=[
                 ExecutionCondition.from_dict(c)
                 for c in data.get("execution_conditions", [])
             ],
+            revision=int(data.get("revision", 1) or 1),
+            boot_id=data.get("boot_id"),
+            status_reason=data.get("status_reason"),
+            wait_on=data.get("wait_on"),
+            quality_gates=list(data.get("quality_gates") or []),
+            recoverable_at=(
+                ensure_utc(datetime.fromisoformat(data["recoverable_at"]))
+                if data.get("recoverable_at")
+                else None
+            ),
+            progress_updated_at=(
+                ensure_utc(datetime.fromisoformat(data["progress_updated_at"]))
+                if data.get("progress_updated_at")
+                else None
+            ),
+            progress_reminded_at=(
+                ensure_utc(datetime.fromisoformat(data["progress_reminded_at"]))
+                if data.get("progress_reminded_at")
+                else None
+            ),
+            fresh_context=bool(data.get("fresh_context", False)),
         )

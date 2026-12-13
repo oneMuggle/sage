@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { projectLiveActivity } from '../../../features/send-message/activityProjection';
 import type { TaskBoard } from '../../../features/send-message/useChat';
 import type { TaskStatusValue } from '../../../shared/api';
 import { orchRunClient } from '../../../shared/api/orchRunClient';
@@ -10,7 +11,7 @@ import { usePluginNames } from '../../../shared/lib/hooks/usePluginNames';
 import { findPluginToolOwner } from '../../../shared/lib/permissionInsights';
 
 import { formatCostUsd, formatDuration, formatElapsed, formatTokens } from './progressFormat';
-import { buildTaskTree, descendantsOf, flattenTree } from './taskTree';
+import { TERMINAL_TASK_STATUSES, buildTaskTree, descendantsOf, flattenTree } from './taskTree';
 
 const STATUS_ICON: Record<TaskStatusValue, string> = {
   queued: '○',
@@ -174,9 +175,7 @@ export function TaskTreeSection({
       ? orchRunControlClient.resumeTask(board.runId, taskId)
       : orchRunControlClient.pauseTask(board.runId, taskId);
     call
-      .then(() =>
-        toast.info(paused ? `已恢复子任务 ${taskId}` : `已请求暂停子任务 ${taskId}`),
-      )
+      .then(() => toast.info(paused ? `已恢复子任务 ${taskId}` : `已请求暂停子任务 ${taskId}`))
       .catch(() => {
         toast.error(`${paused ? '恢复' : '暂停'}子任务 ${taskId} 失败（已结束?）`);
       })
@@ -233,9 +232,20 @@ export function TaskTreeSection({
         const status: TaskStatusValue = st?.status ?? 'queued';
         // live-events P0 (2026-09-06): 子代理实时执行态（subagent_event 镜像）。
         const live = board.live?.[item.task_id];
+        // P2-1（2026-12-12）：中央投影相位 —— 仅 acting/observing 算 live，
+        // 等待审批/已失败不再假脉冲（opencode turn-phase 同款语义）。
+        const liveActivity = projectLiveActivity(live);
         // P1-6 (2026-08-14): depends_on 透传 —— 有依赖的任务缩进 + 标记行。
         const dependsOn = item.depends_on ?? [];
         const hasDeps = dependsOn.length > 0;
+        // P1-3（2026-12-10）：排队任务 + 未终态依赖 = 「在等谁」。
+        const pendingDeps =
+          status === 'queued'
+            ? dependsOn.filter((dep) => {
+                const depStatus = board.statuses[dep]?.status;
+                return depStatus === undefined || !TERMINAL_TASK_STATUSES.has(depStatus);
+              })
+            : [];
         const hasChildren = childIds.length > 0;
         const isCollapsed = collapsed.has(item.task_id);
         const clickable = Boolean(onSelectTask);
@@ -246,6 +256,11 @@ export function TaskTreeSection({
           (st?.duration_ms ?? 0) > 0 ? formatDuration(st!.duration_ms!) : null,
           typeof st?.used_cost_usd === 'number' ? formatCostUsd(st.used_cost_usd) : null,
         ].filter((part): part is string => part !== null);
+        // P1-5（2026-12-11）：波内写范围重叠 —— 只展示仍在计划内的对端
+        // 任务（plan_updated 整盘替换 plan，注解随计划项到达/清除）。
+        const overlapPeers = (item.write_overlap_with ?? []).filter((id) =>
+          treeIndex.nodes.has(id),
+        );
         return (
           <div
             key={item.task_id}
@@ -414,7 +429,26 @@ export function TaskTreeSection({
                   已调整
                 </span>
               )}
+              {/* P1-5（2026-12-11）：波内写范围重叠告警（仅提示，不阻断）。 */}
+              {overlapPeers.length > 0 && (
+                <span
+                  data-testid={`task-tree-write-overlap-${item.task_id}`}
+                  title={`与 ${overlapPeers.join('、')} 的写范围可能重叠（同波并行执行，注意文件冲突）`}
+                  className="text-warning text-ui-2xs shrink-0"
+                >
+                  写范围重叠
+                </span>
+              )}
             </div>
+            {/* P1-3（2026-12-10）：等待依赖 —— 排队任务在等谁。 */}
+            {pendingDeps.length > 0 && (
+              <div
+                data-testid={`task-tree-wait-dep-${item.task_id}`}
+                className="pl-6 text-ui-2xs text-text-muted"
+              >
+                ⏳ 等待依赖: {pendingDeps.join('、')}
+              </div>
+            )}
             {/* live-events P0: 等待审批徽章（ApprovalDialog 之外的行内提示） */}
             {live?.waitingApproval && status === 'running' && (
               <div
@@ -429,7 +463,9 @@ export function TaskTreeSection({
             {live?.liveStep && status === 'running' && (
               <div
                 data-testid={`task-tree-live-${item.task_id}`}
-                className="pl-6 text-ui-2xs text-primary animate-pulse truncate"
+                className={`pl-6 text-ui-2xs truncate ${
+                  liveActivity.live ? 'text-primary animate-pulse' : 'text-text-muted'
+                }`}
               >
                 {live.liveStep}
               </div>

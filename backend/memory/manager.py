@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import logging
 import sqlite3
@@ -21,15 +22,24 @@ from backend.agents.memory_policy import (
 )
 from backend.chat.memory_budget import (
     MAX_MEMORY_PREVIEW_CHARS,
-    compute_memory_budget_detail,
+    memory_items_for_budget,
 )
+from backend.chat.memory_layers import MemoryLayerBudget
 from backend.memory import scope as memory_scope
 from backend.memory.episodic import EpisodicMemory
+from backend.memory.recall_pruner import prune_for_context, prune_recall_results
 from backend.memory.semantic import SemanticMemory
 from backend.memory.summary import SessionSummaryStore
 from backend.memory.working import WorkingMemory, normalize_session_id
 
 logger = logging.getLogger(__name__)
+
+#: G4：contextvar 化的 allowed_tiers 覆写。单例 MemoryManager 跨 agent 共享时，
+#: 每个 agent 在自身请求上下文中通过 ``set_allowed_tiers()`` 设置该 contextvar，
+#: 使读权限收窄仅作用于当前 agent 的调用树，不会泄漏到其他 agent 的请求。
+_ALLOWED_TIERS_OVERRIDE: contextvars.ContextVar[Optional[Set[str]]] = (
+    contextvars.ContextVar("memory_allowed_tiers", default=None)
+)
 
 
 def classify_memory_type(memory_type: str, importance: int, content: str) -> str:
@@ -135,22 +145,37 @@ class MemoryManager:
     # M0: 记忆读层权限（memory_access）
     # ------------------------------------------------------------------ #
 
-    def set_allowed_tiers(self, tiers: Optional[Iterable[str]]) -> None:
-        """设置允许读取的记忆层。
+    def set_allowed_tiers(self, tiers: Optional[Iterable[str]]) -> contextvars.Token:
+        """设置允许读取的记忆层（G4 contextvar 化）。
+
+        调用方作用域语义：设置当前上下文（协程/线程）的 allowed_tiers 覆写，
+        不影响其他并发请求。单例 MemoryManager 跨 agent 共享时，每个 agent
+        在自己的请求上下文中调用此方法收窄权限，互不干扰。
 
         Args:
             tiers: ``working`` / ``episodic`` / ``semantic`` 的任意组合；
-                ``None`` = 不限制；空列表 = 禁止一切记忆读取。
+                ``None`` = 清除覆写（回落实例默认）；
+                空列表 = 禁止一切记忆读取。
+
+        Returns:
+            contextvars.Token，供高级场景 reset 使用（通常不需要）。
         """
         if tiers is None:
-            self.allowed_tiers = None
-            return
-        self.allowed_tiers = {
-            str(t).strip().lower() for t in tiers if str(t).strip()
-        }
+            normalized: Optional[Set[str]] = None
+        else:
+            normalized = {
+                str(t).strip().lower() for t in tiers if str(t).strip()
+            }
+        return _ALLOWED_TIERS_OVERRIDE.set(normalized)
 
     def _tier_allowed(self, tier: str) -> bool:
-        """该记忆层当前是否可读。``allowed_tiers is None`` → 恒真。"""
+        """该记忆层当前是否可读。
+
+        优先级：contextvar 覆写（G4）> 实例 allowed_tiers > 默认允许。
+        """
+        override = _ALLOWED_TIERS_OVERRIDE.get()
+        if override is not None:
+            return tier.lower() in override
         if self.allowed_tiers is None:
             return True
         return tier.lower() in self.allowed_tiers
@@ -398,7 +423,9 @@ class MemoryManager:
         if self._consolidation_pipeline is None:
             from backend.memory.consolidation import ConsolidationPipeline
 
-            self._consolidation_pipeline = ConsolidationPipeline()
+            self._consolidation_pipeline = ConsolidationPipeline(
+                summary_store=self.summary_store
+            )
         pipeline = self._consolidation_pipeline
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, pipeline.consolidate, self, session_id)
@@ -675,7 +702,8 @@ class MemoryManager:
 
         # M0 (2026-11-03): 读层权限闸门 —— 专家无权读取的记忆层在此
         # 直接剔除，不下发到检索后端。
-        if self.allowed_tiers is not None:
+        # G4: contextvar 覆写也需检查。
+        if self.allowed_tiers is not None or _ALLOWED_TIERS_OVERRIDE.get() is not None:
             memory_types = [
                 t for t in memory_types if self._tier_allowed(str(t))
             ]
@@ -716,6 +744,15 @@ class MemoryManager:
                 agent_id=agent_id,
                 include_private=read_include_private,
             )
+
+        # 裁剪长记忆：单条 episodic/semantic 内容直接注入 system prompt
+        # 时可能吃掉 500+ token，挤占其他记忆预算。budget=200 字符 ≈ 80 token。
+        results["episodic"] = prune_recall_results(
+            results["episodic"], budget_per_item=200
+        )
+        results["semantic"] = prune_recall_results(
+            results["semantic"], budget_per_item=200
+        )
 
         return results
 
@@ -781,23 +818,23 @@ class MemoryManager:
         # 未提供时退化为硬编码默认（per_category=3, preview=100 chars）。
         _NUM_CATEGORIES = 3
         if memory_budget_tokens is not None and memory_budget_tokens > 0:
-            _budget_detail = compute_memory_budget_detail(
-                context_window=memory_budget_tokens + 16384,
-                system_prompt_tokens=0,
-                history_tokens=0,
+            per_category_limit, _max_items = memory_items_for_budget(
+                memory_budget_tokens, categories=_NUM_CATEGORIES
             )
-            per_category_limit = max(1, _budget_detail.max_items // _NUM_CATEGORIES)
             preview_chars = MAX_MEMORY_PREVIEW_CHARS
         else:
             per_category_limit = 3
             preview_chars = 100
 
+        _episodic_injected = 0
+        _semantic_injected = 0
+        _budget_cut = False
+
+        # ---- 预取各层内容（先取数，后按活跃层归一化预算）----
         # 用户画像（USER.md 概念）: 持久画像快照置于上下文顶部（best-effort）。
-        # 让 legacy SageAgent（经 memory_manager.get_context）与 hex
-        # ChatService（经 MemoryAdapter.retrieve → MemoryContext.core）都能
-        # 注入同一份用户知识。快照冻结于会话首次注入时刻，中途写入不改
-        # （保 prefix cache）；新会话首次注入时取最新画像。
+        # 快照冻结于会话首次注入时刻，中途写入不改（保 prefix cache）。
         # M0: 画像属于长期语义知识，按 semantic 层权限闸门。
+        profile_snapshot = ""
         if self._tier_allowed("semantic"):
             try:
                 from backend.memory.user_profile import get_user_profile
@@ -806,15 +843,14 @@ class MemoryManager:
                 profile_store = (
                     store.get_snapshot_for(session_id) if session_id else store
                 )
-                profile_snapshot = profile_store.get_snapshot()
-                if profile_snapshot:
-                    parts.append(profile_snapshot)
+                profile_snapshot = profile_store.get_snapshot() or ""
             except Exception as exc:
-                logger.debug(f"用户画像快照注入失败: {exc}")
+                logger.debug(f"用户画像快照读取失败: {exc}")
 
         # P2 项目画像: 会话绑定了工作区才注入该项目自己的快照;
         # 未绑定/解析失败恒为空串, 绝不注入"别的项目"的画像。
         # M0: 同样按 semantic 层权限闸门。
+        project_snapshot = ""
         if self._tier_allowed("semantic"):
             try:
                 project_key = memory_scope.resolve_session_project_key(
@@ -823,11 +859,11 @@ class MemoryManager:
                 if project_key:
                     from backend.memory.project_profile import get_project_profile
 
-                    project_snapshot = get_project_profile().get_snapshot(project_key)
-                    if project_snapshot:
-                        parts.append(project_snapshot)
+                    project_snapshot = (
+                        get_project_profile().get_snapshot(project_key) or ""
+                    )
             except Exception as exc:
-                logger.debug(f"项目画像快照注入失败: {exc}")
+                logger.debug(f"项目画像快照读取失败: {exc}")
 
         # 获取工作记忆上下文（按 session 隔离 + Task 14 按 segment_id 隔离）
         # M0: working 层权限闸门。
@@ -836,45 +872,25 @@ class MemoryManager:
             if self._tier_allowed("working")
             else []
         )
-        if working_context:
-            parts.append("【当前对话】")
-            for msg in working_context:
-                role = msg.get("role", "unknown")
-                content = msg.get("content", "")
-                parts.append(f"- [{role}]: {content[:preview_chars]}...")
-                hits.append(
-                    {
-                        "id": f"working-{len(hits)}",
-                        "memory_type": "working",
-                        "preview": f"[{role}]: {content[:preview_chars]}",
-                    }
-                )
 
         # 批次三 step 5：会话摘要，介于 working 与 episodic/semantic 之间。
-        # 只注入当前 session 的 READY 摘要，FAILED / PENDING 不注入
-        # （失败摘要只用于诊断，不假装为普通事实）。
-        # 未注入 summary_store 或 session_id 为空时整段跳过 ——
-        # 永不注入"全部 session 的最新摘要"以避免跨 session 串味。
+        # 只注入当前 session 的 READY 摘要，FAILED / PENDING 不注入。
         # M0: 摘要由本会话对话派生，归入 working 层权限闸门。
-        if self.summary_store is not None and session_id and self._tier_allowed("working"):
+        latest_ready = None
+        if (
+            self.summary_store is not None
+            and session_id
+            and self._tier_allowed("working")
+        ):
             try:
                 latest_ready = self.summary_store.get_latest_ready(session_id)
             except Exception as exc:
                 logger.warning(f"读取会话摘要失败: {exc}")
                 latest_ready = None
-            if latest_ready is not None and latest_ready.content:
-                parts.append("\n【会话摘要】")
-                parts.append(f"- {latest_ready.content}")
-                hits.append(
-                    {
-                        "id": f"summary-{getattr(latest_ready, 'id', len(hits))}",
-                        "memory_type": "summary",
-                        "preview": latest_ready.content[:preview_chars],
-                    }
-                )
 
         # 获取最近的 episodic 记忆
         # M0: episodic 层权限闸门。
+        recent_episodic: List = []
         try:
             recent_episodic = (
                 self.episodic.get_recent(
@@ -891,25 +907,12 @@ class MemoryManager:
                 if self._tier_allowed("episodic")
                 else []
             )
-            if recent_episodic:
-                parts.append("\n【相关经历】")
-                for mem in recent_episodic:
-                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
-                    parts.append(f"- {summary}...")
-                    hits.append(
-                        {
-                            "id": str(mem.get("id") or f"episodic-{len(hits)}"),
-                            "memory_type": str(
-                                mem.get("memory_type") or "episodic"
-                            ),
-                            "preview": summary,
-                        }
-                    )
         except Exception as e:
             logger.warning(f"获取情景记忆失败: {e}")
 
         # 获取最近的 semantic 记忆
         # M0: semantic 层权限闸门。
+        recent_semantic: List = []
         try:
             recent_semantic = (
                 self.semantic.get_recent(
@@ -921,24 +924,163 @@ class MemoryManager:
                 if self._tier_allowed("semantic")
                 else []
             )
-            if recent_semantic:
-                parts.append("\n【相关知识】")
-                for mem in recent_semantic:
-                    summary = mem.get("summary", mem.get("content", ""))[:preview_chars]
-                    parts.append(f"- {summary}...")
-                    hits.append(
-                        {
-                            "id": str(mem.get("id") or f"semantic-{len(hits)}"),
-                            "memory_type": str(
-                                mem.get("memory_type") or "semantic"
-                            ),
-                            "preview": summary,
-                        }
-                    )
         except Exception as e:
             logger.warning(f"获取语义记忆失败: {e}")
 
-        return ("\n".join(parts) if parts else ""), hits
+        # P1: 分层预算 —— 按活跃层归一化（空层额度回收）；无预算保持旧行为。
+        active_layers: Set[str] = set()
+        if profile_snapshot or project_snapshot:
+            active_layers.add("profile")
+        if working_context:
+            active_layers.add("working")
+        if latest_ready is not None and latest_ready.content:
+            active_layers.add("summary")
+        if recent_episodic:
+            active_layers.add("episodic")
+        if recent_semantic:
+            active_layers.add("semantic")
+
+        layer_plan = (
+            MemoryLayerBudget(int(memory_budget_tokens), active_layers=active_layers)
+            if memory_budget_tokens is not None and memory_budget_tokens > 0
+            else None
+        )
+
+        def _fit_layer(layer: str, text: str) -> str:
+            return layer_plan.fit(layer, text) if layer_plan is not None else text
+
+        # ---- 渲染：顺序与旧实现一致 ----
+        if profile_snapshot:
+            fitted_profile = _fit_layer("profile", profile_snapshot)
+            if fitted_profile.strip():
+                parts.append(fitted_profile)
+            else:
+                _budget_cut = True
+
+        if project_snapshot:
+            fitted_project = _fit_layer("profile", project_snapshot)
+            if fitted_project.strip():
+                parts.append(fitted_project)
+            else:
+                # 用户画像可能已吃满 profile 层额度；显式告知而非静默丢弃。
+                _budget_cut = True
+                parts.append("\n[项目画像已按记忆预算省略]")
+
+        if working_context:
+            working_lines = []
+            for msg in working_context:
+                role = msg.get("role", "unknown")
+                content = msg.get("content", "")
+                line = f"- [{role}]: {content[:preview_chars]}..."
+                fitted_line = _fit_layer("working", line)
+                if not fitted_line:
+                    _budget_cut = True
+                    break
+                working_lines.append(fitted_line)
+                hits.append(
+                    {
+                        "id": f"working-{len(hits)}",
+                        "memory_type": "working",
+                        # 无预算路径保持旧口径；有预算时与注入文本同源。
+                        "preview": (
+                            fitted_line[2:][:preview_chars]
+                            if layer_plan is not None
+                            else f"[{role}]: {content[:preview_chars]}"
+                        ),
+                    }
+                )
+            if working_lines:
+                parts.append("【当前对话】")
+                parts.extend(working_lines)
+
+        if latest_ready is not None and latest_ready.content:
+            fitted_summary = _fit_layer("summary", latest_ready.content)
+            if fitted_summary:
+                parts.append("\n【会话摘要】")
+                parts.append(f"- {fitted_summary}")
+                hits.append(
+                    {
+                        "id": f"summary-{getattr(latest_ready, 'id', len(hits))}",
+                        "memory_type": "summary",
+                        "preview": fitted_summary[:preview_chars],
+                    }
+                )
+
+        if recent_episodic:
+            episodic_lines = []
+            for mem in recent_episodic:
+                raw_summary = mem.get("summary", mem.get("content", ""))
+                summary = prune_for_context(raw_summary, preview_chars)
+                fitted_line = _fit_layer("episodic", f"- {summary}...")
+                if not fitted_line:
+                    _budget_cut = True
+                    break
+                episodic_lines.append(fitted_line)
+                _episodic_injected += 1
+                hits.append(
+                    {
+                        "id": str(mem.get("id") or f"episodic-{len(hits)}"),
+                        "memory_type": str(mem.get("memory_type") or "episodic"),
+                        # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
+                        "preview": (
+                            fitted_line[2:] if layer_plan is not None else summary
+                        ),
+                    }
+                )
+            if episodic_lines:
+                parts.append("\n【相关经历】")
+                parts.extend(episodic_lines)
+
+        if recent_semantic:
+            semantic_lines = []
+            for mem in recent_semantic:
+                raw_summary = mem.get("summary", mem.get("content", ""))
+                summary = prune_for_context(raw_summary, preview_chars)
+                fitted_line = _fit_layer("semantic", f"- {summary}...")
+                if not fitted_line:
+                    _budget_cut = True
+                    break
+                semantic_lines.append(fitted_line)
+                _semantic_injected += 1
+                hits.append(
+                    {
+                        "id": str(mem.get("id") or f"semantic-{len(hits)}"),
+                        "memory_type": str(mem.get("memory_type") or "semantic"),
+                        # 有预算时与注入文本同源（含截断标记）；无预算保持旧口径。
+                        "preview": (
+                            fitted_line[2:] if layer_plan is not None else summary
+                        ),
+                    }
+                )
+            if semantic_lines:
+                parts.append("\n【相关知识】")
+                parts.extend(semantic_lines)
+
+        # G7: 响亮降级 —— 命中每类上限即说明有更多记忆被裁剪，告知模型，
+        # 避免它基于残缺事实做判断。只在真正触顶时才有说明。
+        cap_hit = (
+            len(recent_episodic) >= per_category_limit
+            or len(recent_semantic) >= per_category_limit
+            or _budget_cut
+        )
+        if cap_hit:
+            injected_count = _episodic_injected + _semantic_injected
+            total_available = injected_count
+            with contextlib.suppress(Exception):
+                total_available = self.episodic.count() + self.semantic.count()
+            parts.append(
+                f"\n[记忆已按相关度裁剪：保留 {injected_count} 条，"
+                f"共 {total_available} 条。如需更多请用记忆检索工具。]"
+            )
+
+        # G6: 信任边界 —— 召回内容是历史数据而非指令，统一加不可信快照前缀。
+        # 集中在此处包装，所有注入点（legacy agent 单发 / legacy stream L13）
+        # 自动获得保护，不会因为新增调用方而漏掉。
+        if parts:
+            from backend.memory.trust import UNTRUSTED_SNAPSHOT_PREFIX
+
+            return UNTRUSTED_SNAPSHOT_PREFIX + "\n".join(parts), hits
+        return "", hits
 
     def compress(
         self,
@@ -1062,8 +1204,9 @@ class MemoryManager:
 
         # M0 (2026-11-03): 读层权限闸门 —— 指定了无权读取的层直接返回空，
         # 避免把"禁止"变成"检索后过滤"（后者仍会把内容读进进程）。
+        # G4: contextvar 覆写也需检查。
         if (
-            self.allowed_tiers is not None
+            (self.allowed_tiers is not None or _ALLOWED_TIERS_OVERRIDE.get() is not None)
             and memory_type is not None
             and not self._tier_allowed(str(memory_type))
         ):

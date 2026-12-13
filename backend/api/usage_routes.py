@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import time
 from datetime import datetime, timedelta, timezone  # datetime.UTC 是 Py 3.11+, sage-backend 跑 3.10
 from typing import Any, Dict, List, Optional
@@ -37,6 +38,7 @@ from backend.services.usage_tracker import usage_tracker
 from backend.utils.timezones import local_now
 
 router = APIRouter(prefix="/usage", tags=["usage"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("")
@@ -191,8 +193,20 @@ async def get_session_usage(session_id: str) -> Dict[str, Any]:
     """返回某会话的持久化用量聚合 (U14 头部徽章数据源)。
 
     L8 PR-A: 含 cache_read_tokens / cache_creation_tokens / cache_hit_rate。
+    P0 (2026-12-06): 追加 ``compaction_stats`` —— 本会话全生命周期的压缩遥测
+    （content-free；表未迁移或读取失败时由 get_compaction_stats 返回空骨架）。
     """
-    return usage_tracker.session_summary(session_id)
+    summary = usage_tracker.session_summary(session_id)
+    if isinstance(summary, dict):
+        try:
+            from backend.chat.compaction_events import get_compaction_stats
+
+            summary["compaction_stats"] = get_compaction_stats(
+                session_id=session_id, days=0
+            )
+        except Exception as exc:  # noqa: BLE001 — 遥测读取失败不得影响用量响应
+            logger.debug("compaction_stats 注入失败(忽略): %s", exc)
+    return summary
 
 
 # ==================== L8 PR-C (2026-09-09): trend + CSV export ====================

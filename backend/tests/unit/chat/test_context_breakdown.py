@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import struct
+
 from backend.chat.context_breakdown import (
     CATEGORY_ORDER,
     build_breakdown_snapshot,
@@ -10,6 +13,17 @@ from backend.chat.context_breakdown import (
 )
 
 _SKILLS_BLOCK = "<available-skills>\n- /demo：示例技能\n</available-skills>"
+
+
+def _png_data_url(width: int, height: int) -> str:
+    payload = (
+        b"\x89PNG\r\n\x1a\n"
+        + struct.pack(">I", 13)
+        + b"IHDR"
+        + struct.pack(">II", width, height)
+        + b"\x08\x02\x00\x00\x00"
+    )
+    return "data:image/png;base64," + base64.b64encode(payload).decode()
 
 
 def _messages():
@@ -70,6 +84,39 @@ class TestCompute:
         ]
         breakdown = compute_context_breakdown(msgs, None)
         assert breakdown["current_input"] > 0  # 含图片固定常数 + 文本
+
+    def test_image_pricing_matches_dimension_estimator(self):
+        """P2-F：明细媒体计价与 token_estimator 维度化口径一致（P0 对齐）。"""
+
+        def _with(url: str):
+            return [
+                {"role": "system", "content": "s"},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "看图"},
+                    {"type": "image_url", "image_url": {"url": url}},
+                ]},
+            ]
+
+        big = compute_context_breakdown(_with(_png_data_url(2000, 2000)), None)
+        small = compute_context_breakdown(_with(_png_data_url(1000, 1000)), None)
+        # 2000x2000 → 4784（上限）；1000x1000 → 1334
+        assert big["current_input"] - small["current_input"] == 4784 - 1334
+
+    def test_input_image_shape_counted(self):
+        msgs = [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": [
+                {"type": "text", "text": "t"},
+                {"type": "input_image", "url": _png_data_url(1000, 1000)},
+            ]},
+        ]
+        plain = [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "t"},
+        ]
+        breakdown = compute_context_breakdown(msgs, None)
+        baseline = compute_context_breakdown(plain, None)
+        assert breakdown["current_input"] - baseline["current_input"] >= 1300
 
     def test_no_user_message_keeps_current_input_zero(self):
         breakdown = compute_context_breakdown(

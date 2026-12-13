@@ -1,10 +1,9 @@
 """
 分支摘要式上下文压缩服务 (A28, ported from pi coding-agent)
 
-当会话分支被切换、或上下文压缩（``ContextCompactor`` Layer 3）淘汰
-历史前缀时，本服务用 LLM 为"被离开的那段对话"生成结构化摘要，并以
-system 消息形式注入后续上下文，避免关键信息（目标、决策、文件变更）
-因分支切换 / 历史淘汰而丢失。
+当会话分支被切换、或历史前缀被上下文压缩淘汰时，本服务用 LLM 为
+"被离开的那段对话"生成结构化摘要，并以 system 消息形式注入后续上下文，
+避免关键信息（目标、决策、文件变更）因分支切换 / 历史淘汰而丢失。
 
 参考实现：pi ``packages/coding-agent/src/core/compaction/branch-summarization.ts``
 （``generateBranchSummary`` / ``prepareBranchEntries`` / 文件操作追踪）。
@@ -18,11 +17,8 @@ system 消息形式注入后续上下文，避免关键信息（目标、决策�
 - **数据库纯净**：输入是 OpenAI 风格 dict 消息列表，输出是新对象
   （``BranchSummaryResult`` / 上下文消息 dict）；不修改输入、不触碰
   SQLite，落盘由调用方负责。
-- **容错分层**：``summarize_branch`` 在 LLM 失败时**不抛异常**，以
-  ``result.error`` 返回错误，由调用方决定降级策略；Layer 3 适配器
-  ``as_layer3_summarizer`` 则刻意抛异常，以复用
-  ``ContextCompactor.compact_with_summary`` 已有的"摘要失败 → 回退
-  Layer 2 滑窗"契约。
+- **容错**：``summarize_branch`` 在 LLM 失败时**不抛异常**，以
+  ``result.error`` 返回错误，由调用方决定降级策略。
 - **结构化摘要格式**（沿用 pi）：Goal / Constraints & Preferences /
   Progress (Done / In Progress / Blocked) / Key Decisions / Next Steps；
   末尾自动附加从工具调用中提取的已读 / 已改文件列表。
@@ -40,10 +36,6 @@ system 消息形式注入后续上下文，避免关键信息（目标、决策�
     result = await summarizer.summarize_branch(old_branch_messages)
     if not result.error:
         messages.append(BranchSummarizer.to_context_message(result))
-
-    # 场景 2：作为 ContextCompactor (A12) 的 Layer 3 默认摘要器
-    compactor = ContextCompactor(branch_summarizer=summarizer)
-    messages = await compactor.compact_with_summary(messages)
 """
 
 from __future__ import annotations
@@ -58,19 +50,15 @@ logger = logging.getLogger(__name__)
 # LLM 单轮补全注入签名：async (prompt) -> 摘要文本
 LLMComplete = Callable[[str], Awaitable[str]]
 
-# Layer 3 摘要函数签名（与 context_compactor.Summarizer 同构；此处独立
-# 定义以保持模块单向依赖：context_compactor 依赖本模块，反向不导入）
-Layer3Summarizer = Callable[[List[Dict[str, Any]], str], Awaitable[str]]
-
 # ── 默认配置 ────────────────────────────────────────────
 
-#: 默认上下文窗口（与 ContextCompactor 默认值一致）
+#: 默认上下文窗口
 DEFAULT_CONTEXT_WINDOW = 131072
 
 #: 预留给摘要 prompt + LLM 响应的 token 数（pi 默认 16384）
 DEFAULT_RESERVE_TOKENS = 16384
 
-#: 粗估 token 用的字符/token 比例（与 context_compactor 同口径）
+#: 粗估 token 的字符/token 比例（与 token_estimator 同口径）
 DEFAULT_CHARS_PER_TOKEN = 4.0
 
 #: 序列化时单个工具结果的字符上限（pi TOOL_RESULT_MAX_CHARS）
@@ -127,7 +115,7 @@ SUMMARIZATION_SYSTEM_PROMPT = (
     "the conversation. ONLY output the structured summary."
 )
 
-#: 与 context_compactor.SUMMARY_PREFIX 保持一致的压缩摘要标记
+#: 压缩摘要消息标记（历史压缩产出的 system 消息前导）
 #: （独立复制而非导入，维持模块单向依赖）
 _COMPACTION_SUMMARY_MARKER = "[Earlier conversation summary]"
 
@@ -174,7 +162,7 @@ class BranchSummaryResult:
 
 
 def _estimate_tokens(text: str, chars_per_token: float = DEFAULT_CHARS_PER_TOKEN) -> int:
-    """基于字符数的粗粒度 token 估算（与 context_compactor 同算法）。"""
+    """基于字符数的粗粒度 token 估算（与 token_estimator 同口径）。"""
     if not text:
         return 0
     return max(1, round(len(text) / chars_per_token))
@@ -458,7 +446,7 @@ def _is_summary_message(message: Dict[str, Any]) -> bool:
     因为丢掉嵌套摘要会造成上下文断裂。识别依据：
 
     - 显式标记：``branch_summary`` 字段或 ``details.branch_summary``
-    - 内容前缀：``context_compactor.SUMMARY_PREFIX`` / 分支摘要前导
+    - 内容前缀：``[Earlier conversation summary]`` / 分支摘要前导
     """
     if message.get("branch_summary"):
         return True
@@ -592,14 +580,11 @@ class BranchSummarizer:
     结构化分支摘要。
 
     所有方法都不修改输入消息。LLM 失败不抛异常，错误经
-    ``BranchSummaryResult.error`` 返回；Layer 3 适配器
-    ``as_layer3_summarizer`` 例外（见其 docstring）。
+    ``BranchSummaryResult.error`` 返回，由调用方决定降级策略。
 
-    与 ``ContextCompactor`` 配合使用时，两者的 ``context_window``
-    应配置为相同的实际模型窗口：摘要预算 = ``context_window -
-    reserve_tokens``，若远大于压缩器窗口，摘要 prompt 可能超出
-    实际模型容量（失败时压缩器静默回退 Layer 2，Layer 3 事实上
-    永不生效且难以察觉）。
+    调用方应把 ``context_window`` 配置为实际模型窗口：摘要预算 =
+    ``context_window - reserve_tokens``，若远大于模型真实容量，摘要
+    prompt 可能超出模型上限而失败。
     """
 
     def __init__(
@@ -689,30 +674,6 @@ class BranchSummarizer:
             read_files=read_files,
             modified_files=modified_files,
         )
-
-    def as_layer3_summarizer(self) -> Layer3Summarizer:
-        """返回与 ``context_compactor.Summarizer`` 同构的适配器。
-
-        适配器使用 ``BRANCH_SUMMARY_PROMPT`` 结构化指令，不带分支
-        前导（压缩器自带 ``SUMMARY_PREFIX``）。``ContextCompactor``
-        按协议传入的 prompt 参数被忽略——那是面向普通会话摘要的
-        泛化指令，追加进结构化 prompt 只会产生重复噪声。
-
-        与 ``summarize_branch`` 的容错策略不同：适配器在失败时
-        **抛 RuntimeError**，这是刻意的 —— ``compact_with_summary``
-        捕获摘要异常后回退纯 Layer 2 滑窗，该契约要求摘要器以异常
-        信号失败。
-        """
-
-        async def _summarize(evicted_messages: List[Dict[str, Any]], compactor_prompt: str) -> str:
-            # compactor_prompt 按 Summarizer 协议传入但刻意不用（见 docstring）
-            del compactor_prompt
-            result = await self.summarize_branch(evicted_messages, include_preamble=False)
-            if result.error or not result.summary:
-                raise RuntimeError(result.error or "branch summarization produced no summary")
-            return result.summary
-
-        return _summarize
 
     @staticmethod
     def to_context_message(

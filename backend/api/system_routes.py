@@ -63,15 +63,11 @@ def import_memory(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("version") not in (1, "1"):
         return JSONResponse(status_code=400, content={"error": "unsupported export version"})
 
-    from backend.memory.manager import MemoryManager
+    from backend.memory.registry import get_memory_manager
 
-    try:
-        mgr = MemoryManager()
-        episodic_repo = mgr.episodic
-        semantic_repo = mgr.semantic
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("memory import: manager init failed: %s", exc)
-        return JSONResponse(status_code=500, content={"error": "memory subsystem unavailable"})
+    mgr = get_memory_manager()
+    episodic_repo = mgr.episodic
+    semantic_repo = mgr.semantic
 
     imported = skipped = failed = 0
     errors: list = []
@@ -140,15 +136,11 @@ def export_memory() -> Dict[str, Any]:
     结构化条目直接来自 MemoryManager 两个仓库，字段与 memory_search
     返回对齐，便于将来做导入/迁移。
     """
-    from backend.memory.manager import MemoryManager
+    from backend.memory.registry import get_memory_manager
 
-    try:
-        mgr = MemoryManager()
-        episodic = mgr.episodic.get_recent(limit=10000)
-        semantic = mgr.semantic.get_all()
-    except Exception as exc:  # noqa: BLE001 — 导出失败降级为空集，不 500
-        logger.exception("memory export failed: %s", exc)
-        episodic, semantic = [], []
+    mgr = get_memory_manager()
+    episodic = mgr.episodic.get_recent(limit=10000)
+    semantic = mgr.semantic.get_all()
 
     import time
 

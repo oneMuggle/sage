@@ -48,6 +48,12 @@ extraFiles:
   # backend.cli.web，前端产物来自下方 extraResources 的 dist-web。
   - from: "resources/SageWeb.cmd"
     to: "SageWeb.cmd"
+  # 2026-12-12: 终端模式启动器 —— 复制到安装根目录，由开始菜单
+  # 「Sage 终端模式」调用（见 build/installer.nsh customInstall）。
+  # 不依赖 Electron/Chromium，使用 resources/python 运行 backend.cli.console；
+  # 自动拉起 headless 后端，提供聊天/会话/审批/技能/任务的终端兜底。
+  - from: "resources/SageCLI.cmd"
+    to: "SageCLI.cmd"
 
 extraResources:
   # Build provenance manifest — single source of truth for packaged Electron

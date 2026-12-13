@@ -173,6 +173,20 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: 'notification 通知 后台任务 定时任务 待办 提醒',
   },
   {
+    key: 'notifications_off_peak',
+    tab: 'basic',
+    label: '闲时任务通知',
+    labelEn: 'Off-peak task notifications',
+    keywords: 'notification 通知 闲时 off-peak 任务 完成 失败',
+  },
+  {
+    key: 'notifications_quiet_hours',
+    tab: 'basic',
+    label: '夜间静默',
+    labelEn: 'Quiet hours',
+    keywords: 'notification 通知 静默 夜间 quiet hours 免打扰 22 08 补发',
+  },
+  {
     key: 'notifications_webhook',
     tab: 'basic',
     label: '通用 Webhook',

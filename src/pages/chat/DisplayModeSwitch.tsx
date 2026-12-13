@@ -10,6 +10,7 @@ interface DisplayModeSwitchProps {
 }
 
 const MODE_LABELS = {
+  verbose: 'chat.displayMode.verbose',
   detail: 'chat.displayMode.detail',
   trace: 'chat.displayMode.trace',
   result: 'chat.displayMode.result',

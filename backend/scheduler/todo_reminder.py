@@ -13,23 +13,35 @@ every scan. Overdue reminders have no column to latch on, so they are
 throttled in memory to once an hour per todo — a restart may repeat one, which
 is acceptable.
 
-Delivery is **not** this module's job. Notifications accumulate in a bounded
-in-process queue that ``get_pending_notifications()`` drains; wiring that queue
-to a desktop notification is the Electron integration task (Task 12).
+Delivery is **not** this module's job. X2 起通知写入持久化
+``notification_outbox``（kind: ``todo_reminder``），Electron 通过
+``GET /api/v1/scheduled/notifications/pending`` 拉取 + ack 回执；
+``get_pending_notifications()`` 保留旧的"排空"语义（拉取即标记已投递）
+供遗留调用方使用。每次触发带 ref（``{todo_id}:{档位}``）—— 同一待办同一
+档位重复触发幂等覆盖，不同档位/不同待办各自独立成行。未投递行按
+``MAX_PENDING_NOTIFICATIONS`` 裁剪，复刻原进程内 deque 的 bounded 语义。
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
-from collections import deque
 from datetime import datetime, timedelta
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from backend.services.notification_outbox import (
+    TODO_REMINDER_KIND,
+    drain_outbox,
+    mark_delivered,
+    prune_undelivered_kind,
+    push_todo_reminder_notification,
+)
 from backend.services.todo_service import Todo, TodoService
+from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -55,15 +67,28 @@ STARTUP_SCAN_DELAY_SECONDS = 0.5
 
 
 class TodoReminderScheduler:
-    """Hybrid reminder scheduler for todos."""
+    """Hybrid reminder scheduler for todos.
 
-    def __init__(self, todo_service: TodoService) -> None:
+    TEC M4.1: when ``scheduler_service`` is provided, jobs are registered on
+    the shared ``SchedulerService`` BackgroundScheduler instead of a private
+    one. This consolidates all periodic/one-shot scheduling into a single
+    scheduler thread. When ``scheduler_service`` is ``None`` (legacy/tests),
+    a private ``BackgroundScheduler`` is created for backward compatibility.
+    """
+
+    def __init__(
+        self,
+        todo_service: TodoService,
+        scheduler_service: Any = None,
+    ) -> None:
         self.todo_service = todo_service
-        self.scheduler = BackgroundScheduler(daemon=True)
+        self._scheduler_service = scheduler_service
+        # Private scheduler only when no shared service is provided.
+        if scheduler_service is None:
+            self.scheduler = BackgroundScheduler(daemon=True)
+        else:
+            self.scheduler = None  # type: ignore[assignment]
         self._precise_job_ids: Dict[int, str] = {}
-        self._pending_notifications: Deque[Dict[str, Any]] = deque(
-            maxlen=MAX_PENDING_NOTIFICATIONS
-        )
         self._lock = threading.Lock()
         # {todo_id: datetime} — last time an overdue reminder was announced.
         self._overdue_notified_at: Dict[int, datetime] = {}
@@ -76,6 +101,27 @@ class TodoReminderScheduler:
 
     def start(self) -> None:
         """Register the periodic and startup scans, then start the scheduler."""
+        if self._scheduler_service is not None:
+            # TEC M4.1: register on the shared SchedulerService.
+            svc = self._scheduler_service
+            svc.add_interval_job(
+                self._periodic_scan,
+                minutes=SCAN_INTERVAL_MINUTES,
+                job_id="todo_periodic_scan",
+            )
+            svc.add_oneshot_job(
+                self._periodic_scan,
+                run_date=datetime.now()
+                + timedelta(seconds=STARTUP_SCAN_DELAY_SECONDS),
+                job_id="todo_startup_scan",
+            )
+            logger.info(
+                "TodoReminderScheduler registered on shared SchedulerService "
+                "(%d-min scan)",
+                SCAN_INTERVAL_MINUTES,
+            )
+            return
+
         if self.scheduler.running:
             return
         self.scheduler.add_job(
@@ -106,6 +152,15 @@ class TodoReminderScheduler:
 
     def stop(self) -> None:
         """Shut the scheduler down without waiting for running jobs."""
+        if self._scheduler_service is not None:
+            # TEC M4.1: remove our jobs from the shared scheduler.
+            svc = self._scheduler_service
+            svc.remove_shared_job("todo_periodic_scan")
+            svc.remove_shared_job("todo_startup_scan")
+            for job_id in self._precise_job_ids.values():
+                svc.remove_shared_job(job_id)
+            self._precise_job_ids.clear()
+            return
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
 
@@ -125,6 +180,7 @@ class TodoReminderScheduler:
                 title="📋 待办提醒",
                 body=f"「{todo.title}」将在 {hours} 小时后到期",
                 urgency="normal",
+                ref_id=f"{todo.id}:24h",
             )
             self.todo_service.mark_24h_fired(todo.id)
 
@@ -136,6 +192,7 @@ class TodoReminderScheduler:
                 title="⚠️ 待办即将到期",
                 body=f"「{todo.title}」将在 {minutes} 分钟后到期",
                 urgency="urgent",
+                ref_id=f"{todo.id}:1h",
             )
             self.todo_service.mark_1h_fired(todo.id)
             self._register_precise_trigger(todo)
@@ -152,6 +209,7 @@ class TodoReminderScheduler:
                 title="❌ 待办已逾期",
                 body=f"「{todo.title}」已过期 {hours} 小时",
                 urgency="critical",
+                ref_id=f"{todo.id}:overdue",
             )
 
         # 自定义提醒档位（阶段 1b）：配置了 reminder_offsets 的待办按档位触发。
@@ -179,6 +237,7 @@ class TodoReminderScheduler:
                     title="🔔 待办提醒",
                     body=f"「{todo.title}」将在 {horizon} 后到期",
                     urgency="normal",
+                    ref_id=f"{todo.id}:offset{offset}",
                 )
                 self.todo_service.mark_custom_reminder_fired(todo.id, offset)
 
@@ -245,12 +304,19 @@ class TodoReminderScheduler:
             trigger_time = datetime.now() + timedelta(seconds=10)
 
         job_id = f"todo_precise_{todo.id}"
-        self.scheduler.add_job(
-            lambda: self._fire_precise_reminder(todo.id),
-            DateTrigger(run_date=trigger_time),
-            id=job_id,
-            replace_existing=True,
-        )
+        if self._scheduler_service is not None:
+            self._scheduler_service.add_oneshot_job(
+                lambda: self._fire_precise_reminder(todo.id),
+                run_date=trigger_time,
+                job_id=job_id,
+            )
+        else:
+            self.scheduler.add_job(
+                lambda: self._fire_precise_reminder(todo.id),
+                DateTrigger(run_date=trigger_time),
+                id=job_id,
+                replace_existing=True,
+            )
         self._precise_job_ids[todo.id] = job_id
 
     def _fire_precise_reminder(self, todo_id: int) -> None:
@@ -261,6 +327,7 @@ class TodoReminderScheduler:
                 title="⏰ 待办紧急",
                 body=f"「{todo.title}」即将到期！",
                 urgency="critical",
+                ref_id=f"{todo.id}:precise",
             )
         self._precise_job_ids.pop(todo_id, None)
 
@@ -268,24 +335,46 @@ class TodoReminderScheduler:
     # Notification queue
     # ------------------------------------------------------------------ #
 
-    def _send_notification(self, title: str, body: str, urgency: str) -> None:
-        """Append a notification to the bounded in-process queue."""
-        with self._lock:
-            self._pending_notifications.append(
-                {
-                    "title": title,
-                    "body": body,
-                    "urgency": urgency,
-                    "created_at": datetime.now().isoformat(),
-                }
-            )
+    def _send_notification(
+        self,
+        title: str,
+        body: str,
+        urgency: str,
+        ref_id: Optional[str] = None,
+    ) -> None:
+        """写入一条待办提醒通知（持久化 outbox，kind: todo_reminder）。
+
+        ``ref_id`` 缺省时用 ``sha1("{title}|{body}")[:16]`` 兜底 —— 无实体
+        锚点的通知（测试/杂项）彼此独立，不互相覆盖。
+        """
+        if ref_id is None:
+            digest = hashlib.sha1(f"{title}|{body}".encode()).hexdigest()[:16]
+            ref = f"misc:{digest}"
+        else:
+            ref = ref_id
+        payload: Dict[str, Any] = {
+            "kind": TODO_REMINDER_KIND,
+            "ref_id": ref,
+            "title": title,
+            "body": body,
+            "urgency": urgency,
+            "created_at": utc_now().isoformat(),
+        }
+        push_todo_reminder_notification(ref, payload)
+        # 复刻原 deque maxlen：仅裁剪未投递行，已投递历史不受影响。
+        prune_undelivered_kind(TODO_REMINDER_KIND, MAX_PENDING_NOTIFICATIONS)
 
     def get_pending_notifications(self) -> List[Dict[str, Any]]:
-        """Drain and return every queued notification."""
-        with self._lock:
-            pending = list(self._pending_notifications)
-            self._pending_notifications.clear()
-            return pending
+        """Drain and return every queued notification (legacy 语义).
+
+        拉取后标记已投递；正常消费方走 pending 端点 + ack 回执。
+        """
+        items = drain_outbox(
+            kind=TODO_REMINDER_KIND, limit=MAX_PENDING_NOTIFICATIONS
+        )
+        if items:
+            mark_delivered([str(item["outbox_id"]) for item in items])
+        return items
 
 
 # ---------- process-wide singleton ----------
@@ -298,9 +387,16 @@ def get_todo_reminder_scheduler() -> Optional[TodoReminderScheduler]:
     return _global_scheduler
 
 
-def init_todo_reminder_scheduler(todo_service: TodoService) -> TodoReminderScheduler:
-    """Initialise and start the global reminder scheduler."""
+def init_todo_reminder_scheduler(
+    todo_service: TodoService,
+    scheduler_service: Any = None,
+) -> TodoReminderScheduler:
+    """Initialise and start the global reminder scheduler.
+
+    TEC M4.1: pass ``scheduler_service`` to register jobs on the shared
+    APScheduler instance instead of a private one.
+    """
     global _global_scheduler
-    _global_scheduler = TodoReminderScheduler(todo_service)
+    _global_scheduler = TodoReminderScheduler(todo_service, scheduler_service)
     _global_scheduler.start()
     return _global_scheduler

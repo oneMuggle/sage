@@ -177,6 +177,18 @@ export const orchestrationRoutes: Record<string, CommandRoute> = {
     body: (a) =>
       a.reasoning === undefined ? { plan: a.plan } : { plan: a.plan, reasoning: a.reasoning },
   },
+  // M8（2026-12-04）：计划修订历史 —— GET /orch/runs/{run_id}/plan/revisions。
+  orchestration_get_plan_revisions: {
+    method: 'GET',
+    path: (a) =>
+      `/api/v1/orch/runs/${encodeURIComponent(String(a.run_id ?? a.runId))}/plan/revisions`,
+  },
+  // M8（2026-12-04）：计划 markdown 导出 —— POST /orch/runs/{run_id}/plan/markdown。
+  orchestration_export_plan_markdown: {
+    method: 'POST',
+    path: (a) =>
+      `/api/v1/orch/runs/${encodeURIComponent(String(a.run_id ?? a.runId))}/plan/markdown`,
+  },
   // Fix #3 (2026-09-06): 用户确认编排计划 → 唤醒 producer 开始执行。
   orchestration_confirm_run: {
     method: 'POST',

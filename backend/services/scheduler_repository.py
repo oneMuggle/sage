@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional
 
 from backend.data.database import _SQLITE_LOCK, Database
@@ -25,6 +26,12 @@ _COLUMNS = (
     "last_error", "run_count", "max_runs",
     # M2 新增（参见方案 docs/plans/2026-11-06_scheduled-task-auto-execute.md §3.4）
     "mode", "last_result_message_id", "last_duration_ms",
+    # Phase 1 槽位账本：失败退避重试跨重启归属原 occurrence。
+    "pending_occurrence_run_id", "pending_occurrence_scheduled_at",
+    # v36：per-task misfire 覆盖（NULL = 沿用全局策略）。
+    "misfire_grace_ms", "misfire_on_miss",
+    # v41：per-task 时区（NULL = 服务本地时区）。
+    "timezone",
 )
 
 # ``schedule`` is stored as JSON text; every other column maps 1:1.
@@ -137,3 +144,143 @@ class ScheduledTaskRepository:
                 "migrated_at=excluded.migrated_at, imported=excluded.imported",
                 (source, now_ms, imported),
             )
+
+    # ─── 认领层（TEC M0.4）──────────────────────────────────────────────
+    # 与 autonomous_goals 同构：SQL 级 CAS 单飞认领（claim_running 0→1）。
+    # 进程内的 ``SchedulerService._running`` 只能防本进程重入；SQL 认领
+    # 额外覆盖"多实例 / 上次进程崩溃后认领残留"场景。
+
+    def try_claim(self, task_id: str, lease_seconds: int = 900) -> bool:
+        """SQL 级单飞认领（CAS: claim_running 0→1）。
+
+        返回 True 表示认领成功；False 表示已被其他 worker 持有或任务不存在。
+        """
+        now = datetime.now(timezone.utc)  # noqa: UP017 — datetime.UTC 是 Py 3.11+, sage-backend 跑 3.10, win7 跑 3.8
+        expires = now + timedelta(seconds=lease_seconds)
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET claim_running = 1, claimed_at = ?, lease_expires_at = ?
+                WHERE id = ? AND claim_running = 0
+                """,
+                (now.isoformat(), expires.isoformat(), task_id),
+            )
+            return cursor.rowcount > 0
+
+    def release_claim(self, task_id: str) -> None:
+        """释放认领（触发结束或失败时调用）。"""
+        with self._transaction() as conn:
+            conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET claim_running = 0, claimed_at = NULL, lease_expires_at = NULL
+                WHERE id = ?
+                """,
+                (task_id,),
+            )
+
+    def heartbeat_lease(self, task_id: str, lease_seconds: int = 900) -> None:
+        """续约 lease。"""
+        now = datetime.now(timezone.utc)  # noqa: UP017 — datetime.UTC 是 Py 3.11+, sage-backend 跑 3.10, win7 跑 3.8
+        expires = now + timedelta(seconds=lease_seconds)
+        with self._transaction() as conn:
+            conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET lease_expires_at = ?
+                WHERE id = ? AND claim_running = 1
+                """,
+                (expires.isoformat(), task_id),
+            )
+
+    def is_claimed(self, task_id: str) -> bool:
+        """任务当前是否被某个执行者（可能属于其它实例）持有。"""
+        with _SQLITE_LOCK:
+            row = self.db.get_connection().execute(
+                "SELECT claim_running FROM scheduled_tasks WHERE id=?",
+                (task_id,),
+            ).fetchone()
+        return bool(row and row["claim_running"])
+
+    def find_expired_claims(self) -> List[str]:
+        """返回 lease 过期的已认领任务 ID（崩溃恢复扫描用）。"""
+        now = datetime.now(timezone.utc).isoformat()  # noqa: UP017 — datetime.UTC 是 Py 3.11+, sage-backend 跑 3.10, win7 跑 3.8
+        with _SQLITE_LOCK:
+            rows = self.db.get_connection().execute(
+                """
+                SELECT id FROM scheduled_tasks
+                WHERE claim_running = 1
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at < ?
+                """,
+                (now,),
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def reset_claim(self, task_id: str) -> bool:
+        """崩溃恢复：释放过期认领（不改任务本身的状态字段）。"""
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET claim_running = 0, claimed_at = NULL, lease_expires_at = NULL
+                WHERE id = ? AND claim_running = 1
+                """,
+                (task_id,),
+            )
+            return cursor.rowcount > 0
+
+    # ─── last_status 可见性（TEC v2 B2 advance-before-execute）────────────
+    # 前端已支持 last_status='running' 渲染（ScheduledTasks.tsx:173 executing
+    # 徽章、TaskCenterRuntimeHost.tsx:72 持续轮询）。后端在 _fire() 执行前写入，
+    # 崩溃恢复时把滞留 running 行批量收口为 failed。
+
+    def set_last_status_running(
+        self, task_id: str, *, allow_disabled: bool = False
+    ) -> bool:
+        """advance-before-execute：把 ``last_status`` 写成 ``'running'``。
+
+        默认仅对已启用任务生效（自动回调不会命中禁用任务）；手动触发
+        （run_now）传 ``allow_disabled=True``，让运行态徽标与执行事实一致。
+        返回 rowcount > 0。失败仅告警，不阻断执行。
+        """
+        clause = "id = ?" if allow_disabled else "id = ? AND enabled = 1"
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                f"""
+                UPDATE scheduled_tasks
+                SET last_status = 'running', last_error = NULL
+                WHERE {clause}
+                """,
+                (task_id,),
+            )
+            return cursor.rowcount > 0
+
+    def find_running_last_status(self) -> List[str]:
+        """启动期扫描：返回所有 ``last_status='running'`` 的 task_id。
+
+        仅用于崩溃恢复诊断日志，不修改状态。
+        """
+        with _SQLITE_LOCK:
+            rows = self.db.get_connection().execute(
+                "SELECT id FROM scheduled_tasks WHERE last_status = 'running'"
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def set_last_status_failed_for_running(self, error: str) -> int:
+        """启动期恢复：把滞留 ``last_status='running'`` 的行批量回退到 ``'failed'``。
+
+        返回影响的行数。进程崩溃时 ``_fire()`` 的 finally 未执行，``last_status``
+        会滞留在 ``'running'``；下次启动由本方法收口为 ``'failed'``。
+        """
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE scheduled_tasks
+                SET last_status = 'failed', last_error = ?
+                WHERE last_status = 'running'
+                """,
+                (error,),
+            )
+            return cursor.rowcount if hasattr(cursor, "rowcount") else 0

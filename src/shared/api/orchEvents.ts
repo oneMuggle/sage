@@ -26,6 +26,9 @@ export type TaskEventType =
   | 'task.cancel_requested'
   | 'task.cancelled'
   | 'task.blocked'
+  | 'task.skipped'
+  | 'task.paused'
+  | 'task.resumed'
   | 'task.progress';
 
 export type StepEventType =
@@ -43,16 +46,33 @@ export type ControlEventType =
   | 'task.approval_requested'
   | 'task.approval_resolved';
 
+/**
+ * 2026-12-07：Lane 域事件（lane-executor 生命周期）。
+ * 与 task 域解耦 —— dispatcher 已发 task 域生命周期，lane.* 不得再投影成任务。
+ */
+export type LaneEventType =
+  | 'lane.ready'
+  | 'lane.running'
+  | 'lane.retrying'
+  | 'lane.succeeded'
+  | 'lane.failed'
+  | 'lane.stopped'
+  | 'lane.progress'
+  | 'lane.stalled';
+
 export type RunEventType =
   | TaskEventType
   | StepEventType
   | ControlEventType
+  | LaneEventType
   | 'run.created'
   | 'run.started'
   | 'run.completed'
   | 'run.failed'
   | 'run.cancelled'
-  | 'run.paused';
+  | 'run.paused'
+  | 'run.resumed'
+  | 'run.plan.updated';
 
 // ---------------------------------------------------------------------------
 // RunEvent — the unified envelope
@@ -89,6 +109,8 @@ export interface RunEventEntity {
   task_id?: string;
   lane_id?: string;
   step_id?: string;
+  /** 2026-12-05：子代理 step 事件带的人类可读步骤名（后端 _entity_step）。 */
+  step_name?: string;
   agent_id?: string;
 }
 
@@ -118,6 +140,8 @@ export interface TaskSummary {
     | 'completed'
     | 'failed'
     | 'cancelled'
+    | 'skipped'
+    | 'paused'
     | 'waiting_input'
     | 'waiting_approval'
     | 'blocked';
@@ -130,6 +154,8 @@ export interface TaskSummary {
   blocked_by?: string[];
   /** Human-readable task label (from planner decomposition). */
   label?: string;
+  /** P1-3（2026-12-10）：等待原因枚举（approval/questionnaire/...）。 */
+  wait_reason?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -162,12 +188,18 @@ export function isRunEvent(event: RunEvent): boolean {
   return event.event_type.startsWith('run.');
 }
 
+/** 2026-12-07：lane 域事件守卫（lane-executor 生命周期，不投影任务状态）。 */
+export function isLaneEvent(event: RunEvent): boolean {
+  return event.event_type.startsWith('lane.');
+}
+
 export function isTerminalTaskStatus(status: TaskSummary['status']): boolean {
   return (
     status === 'succeeded' ||
     status === 'completed' ||
     status === 'failed' ||
-    status === 'cancelled'
+    status === 'cancelled' ||
+    status === 'skipped'
   );
 }
 

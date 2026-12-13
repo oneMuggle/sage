@@ -3,6 +3,7 @@ import type {
   PlanProgressItem,
   PlanProgressStage,
   ScoutFact,
+  ScoutFactSection,
 } from '../../shared/api/types/chatAndEventTypes';
 
 export interface PlanStageLine {
@@ -23,6 +24,8 @@ export interface PlanStageState {
   facts?: ScoutFact[];
   /** 后端因条数超上限而截断了事实清单时为 true */
   factsTruncated?: boolean;
+  /** P1-4（2026-12-10）：结构化侦察小节（相关文件/关键事实/架构/起点）。 */
+  sections?: ScoutFactSection[];
 }
 
 export const PLAN_STAGE_ORDER: PlanProgressStage[] = [
@@ -58,6 +61,21 @@ function trimText(text: string, maxLength: number): string {
   return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength)}…` : trimmed;
 }
 
+/** 单条事实的形状校验 + 防御性截断（正文不按长度硬剪，只兜底畸形载荷）。 */
+function sanitizeFact(entry: unknown): ScoutFact | null {
+  if (!entry || typeof entry !== 'object') return null;
+  const record = entry as { text?: unknown; source?: unknown };
+  if (typeof record.text !== 'string') return null;
+  const text = record.text.trim();
+  if (!text) return null;
+  const source = typeof record.source === 'string' ? record.source.trim() : '';
+  return {
+    text: text.length > MAX_FACT_TEXT_LENGTH ? `${text.slice(0, MAX_FACT_TEXT_LENGTH)}…` : text,
+    source:
+      source.length > MAX_FACT_SOURCE_LENGTH ? source.slice(0, MAX_FACT_SOURCE_LENGTH) : source,
+  };
+}
+
 /**
  * 从 plan_progress 事件的 detail 里解析结构化事实清单。
  *
@@ -70,24 +88,37 @@ export function parseScoutFacts(detail: Record<string, unknown> | undefined): Sc
   const facts: ScoutFact[] = [];
   for (const entry of raw) {
     if (facts.length >= MAX_FACTS_PER_STAGE) break;
-    if (!entry || typeof entry !== 'object') continue;
-    const record = entry as { text?: unknown; source?: unknown };
-    if (typeof record.text !== 'string') continue;
-    const text = record.text.trim();
-    if (!text) continue;
-    const source = typeof record.source === 'string' ? record.source.trim() : '';
-    facts.push({
-      text:
-        text.length > MAX_FACT_TEXT_LENGTH
-          ? `${text.slice(0, MAX_FACT_TEXT_LENGTH)}…`
-          : text,
-      source:
-        source.length > MAX_FACT_SOURCE_LENGTH
-          ? source.slice(0, MAX_FACT_SOURCE_LENGTH)
-          : source,
-    });
+    const fact = sanitizeFact(entry);
+    if (fact) facts.push(fact);
   }
   return facts;
+}
+
+/** P1-4：解析结构化小节（相关文件/关键事实/架构与结构/建议起点）。 */
+export function parseScoutSections(
+  detail: Record<string, unknown> | undefined,
+): ScoutFactSection[] {
+  const raw = detail?.sections;
+  if (!Array.isArray(raw)) return [];
+  const sections: ScoutFactSection[] = [];
+  for (const entry of raw) {
+    if (sections.length >= 6) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as { title?: unknown; items?: unknown };
+    const title = typeof record.title === 'string' ? record.title.trim() : '';
+    if (!title) continue;
+    if (!Array.isArray(record.items)) continue;
+    const items: ScoutFact[] = [];
+    for (const item of record.items) {
+      if (items.length >= MAX_FACTS_PER_STAGE) break;
+      const fact = sanitizeFact(item);
+      if (fact) items.push(fact);
+    }
+    if (items.length > 0) {
+      sections.push({ title: title.slice(0, 40), items });
+    }
+  }
+  return sections;
 }
 
 export function reducePlanProgress(
@@ -110,6 +141,9 @@ export function reducePlanProgress(
 
   const detailFacts =
     item.stage === 'scout' && item.detail ? parseScoutFacts(item.detail) : undefined;
+  // P1-4：结构化小节（缺省时沿用上一版，避免后续事件把已收到的小节抹掉）。
+  const detailSections =
+    item.stage === 'scout' && item.detail ? parseScoutSections(item.detail) : undefined;
 
   const next: PlanStageState = {
     stage: base.stage,
@@ -124,6 +158,11 @@ export function reducePlanProgress(
         }
       : base.facts
         ? { facts: base.facts, factsTruncated: base.factsTruncated }
+        : {}),
+    ...(detailSections && detailSections.length > 0
+      ? { sections: detailSections }
+      : base.sections
+        ? { sections: base.sections }
         : {}),
   };
 

@@ -112,6 +112,7 @@ from backend.api.git_status_routes import router as git_status_router
 from backend.api.harness_routes import router as harness_router
 from backend.api.hex_routes import get_chat_service, router as hex_router
 from backend.api.hooks_routes import router as hooks_router
+from backend.api.jobs_router import router as jobs_router
 from backend.api.legacy_routes import router as legacy_router
 from backend.api.llm_proxy_routes import router as llm_proxy_router
 from backend.api.local_auth import (
@@ -131,6 +132,10 @@ from backend.api.office_routes import (
     register_office_exception_handlers,
     router as office_router,
 )
+
+# 2026-12-04 M11: 跨平台 SSE 进度推送 /api/v1/orchestration/runs/{run_id}/events
+from backend.api.orchestration_events_router import router as orchestration_events_router
+from backend.api.orchestration_facts_router import router as orchestration_facts_router
 from backend.api.orchestration_router import build_router as build_orchestration_router
 from backend.api.permission_routes import router as permission_router
 from backend.api.playbook_routes import router as playbook_router
@@ -150,6 +155,7 @@ from backend.api.runtime_routes import router as runtime_router
 from backend.api.scheduled_router import build_router as build_scheduled_router
 from backend.api.shell_routes import router as shell_router
 from backend.api.system_routes import router as system_router
+from backend.api.tasks_health_router import router as tasks_health_router
 from backend.api.theme_router import router as theme_router
 from backend.api.todo_router import build_router as build_todo_router
 from backend.api.usage_routes import router as usage_router
@@ -168,10 +174,11 @@ from backend.application.services.chat_service import ChatService
 from backend.application.services.wake_store import get_wake_store
 from backend.data.database import _SQLITE_LOCK, get_database
 from backend.data.session_repo import MessageRepository, SessionRepository
+from backend.domain.active_agent_registry import resolve_main_agent_for_session
 from backend.domain.wake import Wake
 from backend.memory import get_memory_manager
 from backend.model_catalog.repository import CatalogRepository
-from backend.orchestration.wake_scheduler import WakeScheduler
+from backend.orchestration.wake_scheduler import WakeScheduler, format_wake_note
 from backend.scheduler.todo_reminder import (
     init_todo_reminder_scheduler,
 )
@@ -534,6 +541,116 @@ def _finalize_pending_modules(reason: str) -> None:
             mark_module(name, STATE_DEGRADED, {"detail": reason})
 
 
+def _start_leader_scheduler_services(app: Any, scheduler_service: Any) -> None:
+    """Phase 3: 只有 leader 才启动的调度执行组件（幂等，接管时补启）。
+
+    leader 启动路径与 follower 接管路径共用；``scheduler_services_started``
+    防止同进程重复启动 evolution 维护。WakeScheduler / ReviewQueue 的
+    ``start()`` 自身幂等。
+    """
+    if getattr(app.state, "scheduler_services_started", False):
+        return
+    app.state.scheduler_services_started = True
+    scheduler_service.start()
+    mark_module("scheduler", STATE_READY)
+    # 进化任务补跑：桌面应用经常在凌晨不在线，启动后检查逾期任务。
+    # 重任务（反思/固化）只在深度空闲时执行，避免抢用户资源。
+    try:
+        from backend.scheduler.evolution_maintenance import (  # noqa: PLC0415 — 延迟导入
+            start_maintenance,
+        )
+
+        start_maintenance(scheduler_service, get_database())
+    except Exception:
+        logger.exception("evolution maintenance startup failed (ignored)")
+    wake = getattr(app.state, "wake_scheduler", None)
+    if wake is not None:
+        try:
+            wake.start()
+        except Exception:  # noqa: BLE001 — 接管补启失败不阻断 API
+            logger.exception("wake scheduler start failed (ignored)")
+    try:
+        from backend.skills.review_queue import get_review_queue
+
+        get_review_queue().start()
+    except Exception:  # noqa: BLE001
+        logger.exception("review queue start failed (ignored)")
+
+
+def _step_down_from_leadership(app: Any) -> None:
+    """Phase 3: 心跳续约失败（租约被抢占/过期）→ 暂停 APScheduler，降级 API-only。
+
+    已在执行的任务由 SQL 认领 + occurrence 账本保证不重复执行；
+    降级只影响"新调度"。暂停（而非 shutdown）保留 evolution/system 等
+    非持久化作业登记，租约过期后可被 watcher 直接恢复接管。
+    """
+    app.state.is_scheduler_leader = False
+    logger.error(
+        "[leader-lease] 调度租约丢失：暂停 APScheduler（任务级 SQL 认领兜底）"
+    )
+    scheduler = getattr(app.state, "scheduler", None)
+    if scheduler is not None:
+        try:
+            scheduler.pause()
+        except Exception:  # noqa: BLE001 — 降级路径不得抛
+            logger.warning("scheduler pause on lease loss failed", exc_info=True)
+    # 允许重新接管时再次启动 leader-only 服务（evolution/wake/review）。
+    app.state.scheduler_services_started = False
+    mark_module("scheduler", STATE_DEGRADED, {"detail": "leader-lease-lost"})
+    # 重新进入 follower 观察循环：租约过期后再次尝试接管。
+    watcher = getattr(app.state, "leader_watch_task", None)
+    if watcher is None or watcher.done():
+        try:
+            loop = asyncio.get_running_loop()
+            app.state.leader_watch_task = loop.create_task(
+                _watch_leader_lease(app, getattr(app.state, "scheduler", None)),
+                name="leader-lease-watch",
+            )
+            logger.warning("[leader-lease] 已重新启动接管 watcher")
+        except RuntimeError:
+            # 事件循环已关闭（进程退出路径）—— 无需重新接管。
+            logger.debug("cannot restart leader watcher: loop closed")
+
+
+async def _watch_leader_lease(app: Any, scheduler_service: Any) -> None:
+    """Phase 3: follower 轮询接管调度执行权（leader 退出/崩溃后 TTL 过期）。"""
+    from backend.services.leader_lease import LEADER_RETRY_SECONDS
+
+    lease = app.state.leader_lease
+    while True:
+        await asyncio.sleep(LEADER_RETRY_SECONDS)
+        try:
+            acquired = lease.try_acquire()
+        except Exception:  # noqa: BLE001 — 轮询失败继续下一轮
+            logger.debug("leader lease acquire failed", exc_info=True)
+            continue
+        if not acquired:
+            continue
+        logger.warning("[leader-lease] 接管调度执行权（原 leader 退出或租约过期）")
+        app.state.is_scheduler_leader = True
+        _start_leader_scheduler_services(app, scheduler_service)
+        await lease.start_heartbeat(
+            on_lost=lambda: _step_down_from_leadership(app)
+        )
+        return
+
+async def _periodic_background_job_recovery() -> None:
+    """周期对账后台作业（review M1）。
+
+    启动期的一次性对账会跳过 120s 内刚更新的行，以保护其它存活实例；
+    若本进程崩溃后在 120s 内快速重启，孤儿行会被跳过且永不回收。周期重扫
+    保证这类幽灵 running 作业最终收敛为 ``lost``。
+    """
+    from backend.services.task_recovery import recover_lost_background_jobs
+
+    while True:
+        await asyncio.sleep(60)
+        try:
+            recover_lost_background_jobs()
+        except Exception:  # noqa: BLE001 — 对账失败不影响主循环
+            logger.debug("periodic background job recovery failed", exc_info=True)
+
+
 async def _deferred_startup_init(
     app: FastAPI,
     main_loop: asyncio.AbstractEventLoop,
@@ -552,6 +669,10 @@ async def _deferred_startup_init(
         _check_storage()
         app.state.mcp_status_task = asyncio.create_task(
             _watch_mcp_discovery(), name="startup-mcp-watch"
+        )
+        app.state.job_recovery_task = asyncio.create_task(
+            _periodic_background_job_recovery(),
+            name="background-job-recovery",
         )
 
         # ── jieba 词典预热（Phase 3：从模块导入期挪到后台线程） ──
@@ -572,9 +693,15 @@ async def _deferred_startup_init(
 
         # ── Scheduler 启动 + evolution 任务 + 定时备份 ──
         mark_module("scheduler", STATE_WARMING)
-        scheduler_service.start()
+        if app.state.is_scheduler_leader:
+            _start_leader_scheduler_services(app, scheduler_service)
+        else:
+            mark_module("scheduler", STATE_READY, {"leader": False})
+            logger.warning(
+                "[deferred] follower 实例：跳过 APScheduler / WakeScheduler / "
+                "ReviewQueue 启动（等待 leader 退出后接管）"
+            )
         _startup_mark("scheduler")
-        mark_module("scheduler", STATE_READY)
         from backend.services._evolution_register import _register_evolution_tasks
 
         _evo_registered = _register_evolution_tasks(
@@ -582,22 +709,24 @@ async def _deferred_startup_init(
             config_path=Path(__file__).parent / "config.yaml",
             hooks=hooks,
         )
+        # 事件驱动触发器：把 scheduler_service 注入全局单例，让
+        # lifecycle 的 on_turn_complete 能通过触发器请求增量进化任务。
+        try:
+            from backend.scheduler.evolution_trigger import (
+                set_evolution_trigger_scheduler,
+            )
+
+            set_evolution_trigger_scheduler(scheduler_service)
+        except Exception:
+            logger.exception("evolution trigger scheduler wiring failed (ignored)")
         logger.info(
             "[deferred] SchedulerService 已启动; Evolution tasks: %d — %s",
             len(_evo_registered),
             list(_evo_registered.keys()),
         )
 
-        # 进化任务补跑：桌面应用经常在凌晨不在线，启动后检查逾期任务。
-        # 重任务（反思/固化）只在深度空闲时执行，避免抢用户资源。
-        try:
-            from backend.scheduler.evolution_maintenance import (  # noqa: PLC0415 — 延迟导入，避免影响启动关键路径
-                start_maintenance,
-            )
-
-            start_maintenance(scheduler_service, get_database())
-        except Exception:
-            logger.exception("evolution maintenance startup failed (ignored)")
+        # 进化任务补跑由 _start_leader_scheduler_services 在 leader 路径启动
+        # （follower 跳过——避免与 leader 重复执行反思/固化）。
 
         def _create_backup_daily() -> None:
             from backend.services.backup_service import create_backup
@@ -623,9 +752,10 @@ async def _deferred_startup_init(
             except Exception:
                 logger.exception("startup backup failed (ignored)")
 
-        _threading.Thread(
-            target=_startup_backup, name="startup-backup", daemon=True
-        ).start()
+        if app.state.is_scheduler_leader:
+            _threading.Thread(
+                target=_startup_backup, name="startup-backup", daemon=True
+            ).start()
 
         # ── Zotero 启动期后台增量同步 ──
         try:
@@ -651,7 +781,9 @@ async def _deferred_startup_init(
         logger.info("[deferred] TodoService initialised")
         _startup_mark("todo_service")
 
-        todo_reminder_scheduler = init_todo_reminder_scheduler(todo_service)
+        todo_reminder_scheduler = init_todo_reminder_scheduler(
+            todo_service, scheduler_service=scheduler_service
+        )
         app.state.todo_reminder_scheduler = todo_reminder_scheduler
         logger.info("[deferred] TodoReminderScheduler started")
         _startup_mark("todo_reminder_scheduler")
@@ -698,7 +830,7 @@ async def _deferred_startup_init(
 
             autonomous_scheduler = get_autonomous_scheduler()
             autonomous_scheduler.register_to_scheduler(
-                scheduler_service, cron_expr="*/5 * * * *"
+                scheduler_service, cron_expr="*/5 * * * *", loop=main_loop
             )
         except Exception:
             logger.exception("autonomous goal scheduler registration failed (ignored)")
@@ -718,9 +850,10 @@ async def _deferred_startup_init(
         from backend.skills.review_queue import get_review_queue
 
         bootstrap_review_collaborators()
-        get_review_queue().start()
-        logger.info("[deferred] ReviewQueue 协作对象已注入且 worker 已启动")
-        _startup_mark("review-queue")
+        if app.state.is_scheduler_leader:
+            get_review_queue().start()
+            logger.info("[deferred] ReviewQueue 协作对象已注入且 worker 已启动")
+            _startup_mark("review-queue")
         mark_module("review_queue", STATE_READY)
 
         # ── Arena 自动化装配 ──
@@ -831,6 +964,11 @@ async def _deferred_startup_init(
         # ── Wake scheduler ──
         app.state.wake_store = get_wake_store()
 
+        # 唤醒触发的回合：resumer 契约要求"快速返回"，长回合自行 spawn ——
+        # 否则一个跑几分钟的回合会把整个唤醒消费循环堵死（其他会话的 wake
+        # 全部排队等待），且会被 WakeScheduler 的投递超时取消。
+        _wake_turn_tasks = set()
+
         async def _resume_session_from_wake(wake: Wake) -> None:
             chat_service = getattr(app.state, "chat_service", None)
             if chat_service is None:
@@ -840,22 +978,61 @@ async def _deferred_startup_init(
                     wake.session_id,
                 )
                 return
-            content = (
-                f"[系统唤醒: {wake.kind.value}] {wake.note or '继续之前挂起的任务。'}"
+            task = asyncio.create_task(
+                chat_service.run_turn(
+                    wake.session_id,
+                    Message(role=Role.USER, content=format_wake_note(wake)),
+                ),
+                name=f"wake-turn-{wake.id}",
             )
-            await chat_service.run_turn(
-                wake.session_id, Message(role=Role.USER, content=content)
-            )
+            # 持引用防止 task 被 GC；完成即移除。
+            _wake_turn_tasks.add(task)
+            task.add_done_callback(_wake_turn_tasks.discard)
+
+            def _log_wake_turn_failure(finished: "asyncio.Task") -> None:
+                if finished.cancelled():
+                    return
+                exc = finished.exception()
+                if exc is not None:
+                    logger.error(
+                        "wake %s 触发的回合失败 (session=%s): %s",
+                        wake.id,
+                        wake.session_id,
+                        exc,
+                        exc_info=exc,
+                    )
+
+            task.add_done_callback(_log_wake_turn_failure)
+
+        def _inject_wake_note(wake: Wake) -> bool:
+            """主 agent 正在跑时把唤醒通知注入当前轮；未在跑返回 False。
+
+            ``inject_system_note`` 只在 agent 接受 steer 时返回 True —— 因此
+            注入成功本身就等价于"agent 正在跑"，无需另查运行态。
+            """
+            agent = resolve_main_agent_for_session(wake.session_id)
+            inject = getattr(agent, "inject_system_note", None)
+            if not callable(inject):
+                return False
+            try:
+                return bool(inject(format_wake_note(wake)))
+            except Exception:  # noqa: BLE001 — 注入失败降级为 followup
+                logger.exception("wake %s 注入失败 (session=%s)", wake.id, wake.session_id)
+                return False
 
         app.state.wake_scheduler = WakeScheduler(
             store=app.state.wake_store,
             resumer=_resume_session_from_wake,
+            injector=_inject_wake_note,
             tick_seconds=15.0,
         )
-        app.state.wake_scheduler.start()
-        logger.info("[deferred] WakeScheduler 已启动（A4 Suspend-Resume）")
-        _startup_mark("wake-scheduler")
-        mark_module("wake_scheduler", STATE_READY)
+        if app.state.is_scheduler_leader:
+            app.state.wake_scheduler.start()
+            logger.info("[deferred] WakeScheduler 已启动（A4 Suspend-Resume）")
+            _startup_mark("wake-scheduler")
+            mark_module("wake_scheduler", STATE_READY)
+        else:
+            mark_module("wake_scheduler", STATE_READY, {"leader": False})
 
         # ── Gateway supervisor ──
         try:
@@ -885,6 +1062,7 @@ async def _deferred_startup_init(
         from backend.data.agent_repo import AgentRepository
         from backend.orchestration.agent_adapter import SeededAgentRegistry
         from backend.orchestration.heartbeat import HeartbeatMonitor
+        from backend.orchestration.lane_health import make_lane_health_callback
         from backend.orchestration.lane_registry import LaneRegistry
         from backend.orchestration.planner import Planner
         from backend.orchestration.router import DispatchStrategy, Router
@@ -908,6 +1086,10 @@ async def _deferred_startup_init(
             check_interval=30.0,
             stalled_after=300.0,
             dead_after=600.0,
+            # 2026-12-08：检测到 stalled/dead 时外显 canonical lane.stalled
+            # （只观测不杀执行；恢复动作留给 P1 recovery recipe）。
+            on_stalled=make_lane_health_callback("stalled"),
+            on_dead=make_lane_health_callback("dead"),
         )
         await app.state.heartbeat_monitor.start()
         logger.info(
@@ -929,6 +1111,13 @@ async def _deferred_startup_init(
                 logger.warning(
                     "[deferred] tag_graph 异步构建触发失败: %s", exc
                 )
+
+        if not app.state.is_scheduler_leader:
+            app.state.leader_watch_task = asyncio.create_task(
+                _watch_leader_lease(app, scheduler_service),
+                name="leader-lease-watch",
+            )
+            logger.info("[deferred] follower: 已启动 leader-lease watcher")
 
         logger.info("[deferred] 所有非关键服务初始化完成")
         _finalize_pending_modules("deferred init complete")
@@ -988,6 +1177,40 @@ async def lifespan(app: FastAPI):
     db.init_db()
     app.state.db = db
     app.state.catalog_repo = CatalogRepository(db)
+    # TEC v2 B2: 初始化任务执行账本单例 —— scheduler / off-peak / evolution
+    # 三条执行路径在运行时写入 task_run_ledger，doctor 与 /scheduled/runs
+    # 读取它。必须在 db.init_db() 之后（表由迁移 v26 创建）。
+    from backend.services.task_core.run_ledger import init_task_run_ledger
+
+    init_task_run_ledger(db)
+
+    # Phase 3: 多实例调度 leader lease —— 只有 leader 执行"进程假设"类
+    # 启动恢复与后台调度执行；follower 以 API-only 运行，leader 退出后
+    # 由 watcher 在租约过期后接管（见 _watch_leader_lease）。
+    from backend.services.leader_lease import get_leader_lease
+
+    leader_lease = get_leader_lease()
+    try:
+        is_leader = leader_lease.try_acquire()
+    except Exception:
+        logger.exception("leader lease acquire failed; falling back to follower")
+        is_leader = False
+    app.state.leader_lease = leader_lease
+    app.state.is_scheduler_leader = is_leader
+    if is_leader:
+        await leader_lease.start_heartbeat(
+            on_lost=lambda: _step_down_from_leadership(app)
+        )
+        logger.info(
+            "scheduler leadership acquired (instance=%s)", leader_lease.instance_id
+        )
+    else:
+        _holder = leader_lease.current_holder() or {}
+        logger.warning(
+            "scheduler leadership held by %s; running as API-only follower "
+            "(scheduler/recovery skipped)",
+            _holder.get("holder_id", "unknown"),
+        )
     # SE0: 孤儿 messages 清理 —— 2026-08-10 PR #290 启用 PRAGMA foreign_keys=ON
     # 之前可能遗留的历史悬挂行(session 不存在但 messages 带其 session_id)。
     # 必须在 backfill_session_events 之前执行 —— 否则 backfill 的 INSERT INTO
@@ -1022,6 +1245,90 @@ async def lifespan(app: FastAPI):
             )
     except Exception:
         logger.exception("session event backfill failed (ignored)")
+        # A3: 显式 rollback 避免未回滚事务在 SQLite WAL 模式下持有 RESERVED 锁，
+        # 阻塞后续所有数据库操作（database is locked 连锁故障）。
+        try:
+            db.get_connection().rollback()
+        except Exception:
+            logger.error("rollback failed after backfill error", exc_info=True)
+    # TEC M0.6: 崩溃恢复扫描 — 进程启动时扫描 SQLite 中卡死的 RUNNING 目标，
+    # 回退到 PENDING（释放 claim），避免目标因上一次进程崩溃永久无法恢复。
+    # fail-safe：任何异常仅告警，不阻断启动。
+    try:
+        from backend.services.task_recovery import recover_interrupted_goals
+
+        _recovered = recover_interrupted_goals() if is_leader else 0
+        if _recovered:
+            logger.info("task recovery: restored %d interrupted goal(s) to PENDING", _recovered)
+    except Exception:
+        logger.exception("task recovery scan failed (ignored)")
+    # TEC M0.4: 定时任务认领租约过期的回收（进程崩溃时 _fire 的 finally 不会执行）。
+    try:
+        from backend.services.task_recovery import recover_interrupted_scheduled_tasks
+
+        _recovered_tasks = recover_interrupted_scheduled_tasks() if is_leader else 0
+        if _recovered_tasks:
+            logger.info(
+                "task recovery: released %d expired scheduled task claim(s)",
+                _recovered_tasks,
+            )
+    except Exception:
+        logger.exception("scheduled task claim recovery failed (ignored)")
+    # Phase 1: occurrence 槽位账本崩溃恢复 —— running 滞留 >15min 置 unknown
+    # （at-most-once 语义下不再重跑）。fail-safe：异常仅告警。
+    try:
+        from backend.services.task_recovery import recover_interrupted_occurrences
+
+        _recovered_occurrences = recover_interrupted_occurrences() if is_leader else 0
+        if _recovered_occurrences:
+            logger.info(
+                "task recovery: marked %d stale occurrence slot(s) as unknown",
+                _recovered_occurrences,
+            )
+    except Exception:
+        logger.exception("occurrence recovery failed (ignored)")
+    # TEC v2 B2: task_run_ledger 中滞留 state='running' 的孤儿行收口为 failed。
+    # 进程崩溃时 begin() 已写入但 finish()/fail() 未来得及执行。
+    # fail-safe：任何异常仅告警，不阻断启动。
+    try:
+        from backend.services.task_recovery import recover_orphaned_ledger_runs
+
+        _recovered_runs = recover_orphaned_ledger_runs() if is_leader else 0
+        if _recovered_runs:
+            logger.info(
+                "task recovery: marked %d orphaned ledger run(s) as failed",
+                _recovered_runs,
+            )
+    except Exception:
+        logger.exception("ledger orphan recovery failed (ignored)")
+    # v36: 后台作业重启对账 —— JobRegistry 持久化的活跃作业若超过 120s
+    # 无更新，标记 lost 并推送通知（不再静默消失）。所有实例执行（多实例
+    # 下依赖 updated_at 新鲜度避免误伤存活实例）。
+    try:
+        from backend.services.task_recovery import recover_lost_background_jobs
+
+        _lost_jobs = recover_lost_background_jobs()
+        if _lost_jobs:
+            logger.info(
+                "task recovery: marked %d background job(s) as lost", _lost_jobs
+            )
+    except Exception:
+        logger.exception("background job lost recovery failed (ignored)")
+    # M7 (2026-12-04): 孤儿 lane 对账 —— 进程崩溃后 SQLite 里的 RUNNING lane
+    # 心跳超时，启动期置 failed 并标其所属 run 为 interrupted（不自动续跑）。
+    # fail-safe：任何异常仅告警，不阻断启动。
+    try:
+        from backend.orchestration.lane_recovery import reconcile_orphaned_lanes
+
+        _recovery_result = reconcile_orphaned_lanes() if is_leader else None
+        if _recovery_result is not None and _recovery_result.orphaned_lane_ids:
+            logger.warning(
+                "孤儿 lane 对账：%d lane(s) → failed, %d run(s) → interrupted",
+                len(_recovery_result.orphaned_lane_ids),
+                len(_recovery_result.interrupted_run_ids),
+            )
+    except Exception:
+        logger.exception("orphaned lane reconciliation failed (ignored)")
     # Task 4: load builtin seed data if catalog is empty (no network access)
     # fail-safe — must not crash startup if seed parsing or DB write fails
     try:
@@ -1192,7 +1499,9 @@ async def lifespan(app: FastAPI):
     # S1 (2026-09-06): 会话运行态启动恢复 —— 上次进程被杀时 producer 的
     # finally 写库点没有机会执行，遗留 running 统一收口为 failed（与编排
     # finalize 的 default-failed 语义一致）；suspended 不动（A4 wake 仍在）。
-    _stale_runs = SessionRepository().recover_stale_run_states()
+    _stale_runs = (
+        SessionRepository().recover_stale_run_states() if is_leader else 0
+    )
     if _stale_runs:
         logger.info("启动恢复: %d 个遗留 running 会话已标记为 failed", _stale_runs)
 
@@ -1200,9 +1509,20 @@ async def lifespan(app: FastAPI):
     # 收口为 failed（此前只有会话级有恢复，run 级永远滞留）。
     from backend.data.orch_run_repo import OrchRunRepository
 
-    _stale_orch_runs = OrchRunRepository().fail_stale_running_runs()
+    _stale_orch_runs = (
+        OrchRunRepository().fail_stale_running_runs() if is_leader else 0
+    )
     if _stale_orch_runs:
         logger.info("启动恢复: %d 个遗留 running 编排 run 已标记为 failed", _stale_orch_runs)
+
+    # Off-Peak 闲时任务：上次进程被杀时 running 任务滞留，统一收口为 queued
+    # 等下次空闲时重新 dispatch。fail-open —— 失败不阻塞启动。
+    try:
+        from backend.services.off_peak_service import init_off_peak_service
+
+        init_off_peak_service(recover=is_leader)
+    except Exception:
+        logger.exception("Off-Peak 任务恢复失败(忽略, 不影响启动)")
 
     # C2 (2026-09-09): 审批决策 run/task 归属解析器注册（依赖反转）——
     # services 层不得 import orchestration（六边形 import 契约），故由
@@ -1441,6 +1761,45 @@ async def lifespan(app: FastAPI):
         traceback.print_exc(file=sys.stderr)
         sys.stderr.flush()
         raise
+
+    # Off-Peak 闲时任务：把 ChatService 桥接到 dispatch_due_tasks 执行器。
+    # 装配时机：必须在 app.state.chat_service 就绪之后。失败不阻塞启动 ——
+    # 未装配时执行器为 None，任务会被直接 mark_failed（见 OffPeakService）。
+    try:
+        from sage_core import Message, Role
+
+        from backend.services.off_peak_service import get_off_peak_service
+
+        _chat_svc = app.state.chat_service
+
+        async def _off_peak_chat_executor(
+            session_id: str,
+            prompt: str,
+            resume_session: bool,
+            title: str,
+        ) -> str:
+            """闲时任务执行器。
+
+            ``resume_session=True`` 在目标会话继续对话；否则新建一个独立
+            会话执行（设计语义见 ``backend/domain/off_peak.py``），并返回
+            实际执行的会话 ID 供任务记录与跳转。
+            """
+            target_session_id = session_id
+            if not resume_session:
+                target_session_id = await _chat_svc.create_session(
+                    title=f"[闲时] {title}"
+                )
+            await _chat_svc.run_turn_tracked(
+                target_session_id,
+                Message(role=Role.USER, content=prompt),
+                max_iterations=8,
+            )
+            return target_session_id
+
+        get_off_peak_service().set_chat_executor(_off_peak_chat_executor)
+    except Exception:
+        logger.exception("Off-Peak chat executor 装配失败(降级: 任务将直接失败)")
+
     mark_module("chat_service", STATE_READY)
     _mark_llm_configured()
     if __name__ == "__main__":
@@ -1533,6 +1892,17 @@ async def lifespan(app: FastAPI):
     # Phase 8: stop APScheduler cleanly so jobs do not fire after shutdown
     if hasattr(app.state, "scheduler") and app.state.scheduler is not None:
         app.state.scheduler.shutdown()
+
+    # Phase 3: leader lease —— 取消 follower watcher、停心跳并立即释放租约，
+    # 其它实例无需等满 TTL 即可接管。
+    _leader_watch_task = getattr(app.state, "leader_watch_task", None)
+    if _leader_watch_task is not None:
+        _leader_watch_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _leader_watch_task
+    _leader_lease = getattr(app.state, "leader_lease", None)
+    if _leader_lease is not None:
+        await _leader_lease.stop()
 
     # Phase 8b: stop todo reminder scheduler
     if (
@@ -1826,10 +2196,14 @@ app.include_router(hooks_router, prefix="/api/v1")
 # M2 part B: /api/v1/questions/{pending, <id>/answer}（AskUserQuestion）
 app.include_router(question_router, prefix="/api/v1")
 app.include_router(build_orchestration_router(), prefix="/api/v1")
+# 2026-12-03 M2: 事实账本（Fact Ledger）REST 端点
+app.include_router(orchestration_facts_router, prefix="/api/v1")
 # Phase 1 observability: run snapshot + NDJSON event stream
 from backend.api.orch_run_control import router as orch_run_router
 
 app.include_router(orch_run_router, prefix="/api/v1")
+# M11: 跨平台 SSE 进度推送（Web / 远程客户端不再依赖 Electron IPC）
+app.include_router(orchestration_events_router, prefix="/api/v1")
 app.include_router(wiki_router, prefix="/api/v1")
 # M6 生态扩展: 用量/成本面板 (内存态 tracker, 与 API_MODE 无关)
 app.include_router(usage_router, prefix="/api/v1")
@@ -1895,6 +2269,12 @@ app.include_router(build_scheduled_router(get_scheduler_service), prefix="/api/v
 
 # 2026-11-06 Phase 3: 后台 shell 列表 + 输出流（NDJSON）
 app.include_router(shell_router, prefix="/api/v1")
+
+# 后台作业统一注册表只读视图（JobRegistry）
+app.include_router(jobs_router, prefix="/api/v1")
+
+# 任务系统健康聚合视图（批次 2E-X3：各域 running/queued/stalled/lost 计数）
+app.include_router(tasks_health_router, prefix="/api/v1")
 
 # 2026-11-05: 会话唤醒 REST（A4 Suspend-Resume 的非 LLM 入口）。
 # 与 LLM 工具 wake_session_at 共用 WakeStore 单一事实源。
@@ -2006,6 +2386,140 @@ def _ideation_agent():
 
 
 app.include_router(create_ideation_router(_ideation_repo, _ideation_agent))
+
+
+# Research writing: /api/v1/research-writing (论文结构化写作)
+from backend.research_writing.outline import OutlineArchitect
+from backend.research_writing.router import create_writing_router
+from backend.research_writing.section_writer import SectionWriter
+from backend.research_writing.store import WritingSessionRepository
+
+
+def _writing_repo() -> WritingSessionRepository:
+    repo = WritingSessionRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
+def _outline_agent() -> OutlineArchitect:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    return OutlineArchitect(llm)
+
+
+def _section_writer() -> SectionWriter:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+    return SectionWriter(llm)
+
+
+app.include_router(
+    create_writing_router(
+        _writing_repo,
+        _ideation_repo,
+        _outline_agent,
+        section_writer_factory=_section_writer,
+    )
+)
+
+
+# Research pipeline / peer review / revision coach:
+# - /api/v1/research-pipeline  (9 阶段状态机 + 完整性门禁)
+# - /api/v1/peer-review        (4-agent 模拟审稿)
+# - /api/v1/revision-coach     (苏格拉底式修订教练)
+from backend.peer_review.router import create_peer_review_router
+from backend.research_pipeline.artifacts import (
+    PipelineArtifactRepository,
+    SqliteArtifactStore,
+)
+from backend.research_pipeline.passport_store import (
+    ResetBoundaryRepository,
+    SqliteResetBoundaryStore,
+)
+from backend.research_pipeline.router import create_research_pipeline_router
+from backend.research_pipeline.store import PipelineStateRepository, SqliteStateStore
+from backend.revision_coach.router import create_revision_coach_router
+
+
+def _pipeline_store() -> SqliteStateStore:
+    """流水线状态 SQLite 仓储（按请求惰性建库，避免 import 期建默认库）。"""
+    repo = PipelineStateRepository(get_database())
+    repo.ensure_schema()
+    return SqliteStateStore(repo)
+
+
+def _pipeline_artifacts_store() -> SqliteArtifactStore:
+    """流水线阶段产物 SQLite 仓储（产物链 / handoff 记录）。"""
+    repo = PipelineArtifactRepository(get_database())
+    repo.ensure_schema()
+    return SqliteArtifactStore(repo)
+
+
+def _pipeline_reset_boundaries_store() -> SqliteResetBoundaryStore:
+    """reset-boundary 账本 SQLite 仓储（护照导出 / 续接的审计轨迹）。"""
+    repo = ResetBoundaryRepository(get_database())
+    repo.ensure_schema()
+    return SqliteResetBoundaryStore(repo)
+
+
+def _pipeline_passport_root() -> Path:
+    """护照默认导出根目录：``<数据库所在目录>/research_passports``。"""
+    return Path(get_database().db_path).parent / "research_passports"
+
+
+def _research_llm_call():
+    """构造 prompt → text 的异步 LLM 调用，供审稿 / 修订教练 / 完整性检查使用。"""
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    llm = build_llm_client_from_settings()
+    if llm is None:
+        raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+
+    async def _call(prompt: str) -> str:
+        response = await llm.chat(messages=[{"role": "user", "content": prompt}])
+        return response.content
+
+    return _call
+
+
+app.include_router(
+    create_research_pipeline_router(
+        llm_provider=_research_llm_call,
+        store_factory=_pipeline_store,
+        artifact_store_factory=_pipeline_artifacts_store,
+        reset_boundary_store_factory=_pipeline_reset_boundaries_store,
+        passport_root_factory=_pipeline_passport_root,
+    )
+)
+app.include_router(
+    create_peer_review_router(
+        llm_provider=_research_llm_call,
+        artifact_store_factory=_pipeline_artifacts_store,
+    )
+)
+app.include_router(create_revision_coach_router(llm_provider=_research_llm_call))
+
+
+# Literature runs: /api/v1/literature-runs（文献调研流水线内核的 HTTP 面）
+from backend.literature.router import (
+    create_literature_router,
+    create_literature_sites_router,
+)
+
+app.include_router(create_literature_router())
+app.include_router(create_literature_sites_router())
+
+
+# Off-Peak 闲时任务: /api/v1/off-peak
+from backend.api.off_peak_router import router as off_peak_router
+
+app.include_router(off_peak_router, prefix="/api/v1")
 
 
 @app.get("/health/proof")

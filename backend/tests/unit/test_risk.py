@@ -258,6 +258,8 @@ class TestBuiltinToolDeclarations:
             "parse_document": RiskClass.EXTERNAL,
             # 文献流水线内核一等工具：整面写面（create/record 落盘）
             "literature_pipeline": RiskClass.WRITE_LOCAL,
+            # 科研流水线一等工具：confirm/skip/advance 改写流水线状态
+            "research_pipeline": RiskClass.WRITE_LOCAL,
         }
         for name, risk in expected.items():
             assert registry.risk_of(name) is risk, f"{name} risk mismatch"

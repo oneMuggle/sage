@@ -6,7 +6,22 @@
 
 // ---------- 枚举类型 ----------
 
-export type GoalStatus = 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
+export type GoalStatus =
+  | 'pending'
+  | 'running'
+  | 'paused'
+  | 'waiting'
+  | 'blocked'
+  | 'disarmed'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'usage_limited';
+
+export interface GoalStatusReason {
+  code: string;
+  detail: string;
+}
 
 export type DegradationLevel = 'none' | 'model_downgrade' | 'task_simplify' | 'stopped';
 
@@ -51,6 +66,31 @@ export interface Checkpoint {
   verification_command: string | null;
   expected_pattern: string | null;
   verified: boolean;
+  /** 3D G13：完成度加权聚合权重（缺省 1.0） */
+  weight?: number;
+}
+
+// ---------- 批次 2D（G8/G9）----------
+
+/** 确定性质量门禁（G8）：每轮在 LLM verifier 前执行。 */
+export interface QualityGate {
+  command: string;
+  max_attempts?: number;
+  timeout_s?: number;
+  description?: string;
+}
+
+export type WaitKind = 'job' | 'session' | 'pid' | 'seconds' | 'delegation';
+
+/** WAITING 的等待屏障（G9）：kind + 目标 + 进入等待的时间。 */
+export interface GoalWaitOn {
+  kind: WaitKind;
+  job_id?: string;
+  session_id?: string;
+  pid?: number;
+  seconds?: number;
+  /** ISO 8601 */
+  since: string;
 }
 
 // ---------- 核心模型 ----------
@@ -74,6 +114,22 @@ export interface Goal {
   last_error: string | null;
   trigger_mode: TriggerMode;
   execution_conditions: ExecutionCondition[];
+  /** v36：写回 CAS 版本 */
+  revision: number;
+  /** v36：执行进程世代（重启后不自动续跑） */
+  boot_id: string | null;
+  /** v36：PAUSED/BLOCKED 的机器可读原因 */
+  status_reason: GoalStatusReason | null;
+  /** 2D G9：WAITING 的等待屏障 */
+  wait_on: GoalWaitOn | null;
+  /** 2D G8：确定性质量门禁 */
+  quality_gates: QualityGate[];
+  /** 3D G12：USAGE_LIMITED 的自动恢复时刻（ISO 8601） */
+  recoverable_at?: string | null;
+  /** 3D G13：完成度最近一次变化的时刻（ISO 8601） */
+  progress_updated_at?: string | null;
+  /** 3D G14：fresh-context 模式（每轮只带目标 + 上轮结构化交接） */
+  fresh_context?: boolean;
 }
 
 export interface GoalListResponse {
@@ -104,6 +160,47 @@ export interface GenerateCheckpointsResponse {
   checkpoints: Checkpoint[];
 }
 
+// ---------- 会话续跑（TEC M1）----------
+
+export type ContinuationPhase = 'active' | 'paused' | 'blocked' | 'complete';
+
+export interface ContinuationStatus {
+  goal_id: string;
+  session_id: string | null;
+  phase: ContinuationPhase | null;
+  armed: boolean;
+  halted: boolean;
+  inflight: boolean;
+  consecutive_blocked: number;
+  blocked_threshold: number;
+  last_continued_at: string | null; // ISO 8601
+}
+
+// ---------- 目标计划版本（G10）----------
+
+/** 计划中的一个步骤 —— 当前只固化 task_id 与描述，其余字段按原样透传。 */
+export interface GoalPlanStep {
+  task_id?: string;
+  description?: string;
+  [key: string]: unknown;
+}
+
+/** 一次计划版本记录（`goal_plan_revisions` 表的一行）。 */
+export interface GoalPlanRevision {
+  goal_id: string;
+  /** 目标内递增版本号，从 1 开始。 */
+  revision: number;
+  plan: GoalPlanStep[];
+  reason: string | null;
+  created_at: string; // ISO 8601
+}
+
+export interface GoalPlanRevisionsResponse {
+  goal_id: string;
+  revisions: GoalPlanRevision[];
+  count: number;
+}
+
 // ---------- 请求体 ----------
 
 export interface CreateGoalInput {
@@ -115,6 +212,9 @@ export interface CreateGoalInput {
   auto_generate_checkpoints?: boolean;
   trigger_mode?: TriggerMode;
   execution_conditions?: ExecutionCondition[];
+  quality_gates?: QualityGate[];
+  /** 3D G14：fresh-context 模式 */
+  fresh_context?: boolean;
 }
 
 export interface UpdateGoalInput {
@@ -123,6 +223,9 @@ export interface UpdateGoalInput {
   time_window?: Partial<TimeWindow>;
   budget?: Partial<ExecutionBudget>;
   status?: GoalStatus;
+  quality_gates?: QualityGate[];
+  /** 3D G14：切换 fresh-context 模式 */
+  fresh_context?: boolean;
 }
 
 export function formatGoalAuditSummary(
@@ -172,8 +275,12 @@ export function auditAutonomousGoalsTypesGovernance(
     state.status === 'pending' ||
     state.status === 'running' ||
     state.status === 'paused' ||
+    state.status === 'waiting' ||
+    state.status === 'blocked' ||
+    state.status === 'disarmed' ||
     state.status === 'failed' ||
-    state.status === 'cancelled'
+    state.status === 'cancelled' ||
+    state.status === 'usage_limited'
       ? state.status
       : 'completed';
   const degradationLevel: DegradationLevel =

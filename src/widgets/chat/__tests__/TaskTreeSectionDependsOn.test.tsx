@@ -37,3 +37,23 @@ describe('TaskTreeSection depends_on (P1-6)', () => {
     expect(screen.getByText('搜集资料')).toBeInTheDocument();
   });
 });
+
+describe('TaskTreeSection write scope overlap (P1-5)', () => {
+  it('renders overlap badge for plan-member peers', () => {
+    const board = makeBoard([
+      { task_id: 't1', agent_id: 'coder', goal: 'g1', write_overlap_with: ['t2'] },
+      { task_id: 't2', agent_id: 'coder', goal: 'g2', write_overlap_with: ['t1'] },
+    ]);
+    render(<TaskTreeSection board={board} />);
+    expect(screen.getByTestId('task-tree-write-overlap-t1')).toHaveTextContent('写范围重叠');
+    expect(screen.getByTestId('task-tree-write-overlap-t2')).toBeInTheDocument();
+  });
+
+  it('filters peers no longer in the plan', () => {
+    const board = makeBoard([
+      { task_id: 't1', agent_id: 'coder', goal: 'g1', write_overlap_with: ['t9'] },
+    ]);
+    render(<TaskTreeSection board={board} />);
+    expect(screen.queryByTestId('task-tree-write-overlap-t1')).toBeNull();
+  });
+});

@@ -9,7 +9,11 @@ verdict 判定规则：
 1. reviewer 显式 ``VERDICT: PASS|FAIL`` 行优先；
 2. 无显式 verdict 行时回落到既有 assertion 机制
    （``review.parse_assertions`` + ``review.compute_verdict``）；
-3. fail-safe：显式 ``PASS`` 与高置信 ``NEGATIVE_EVIDENCE`` 冲突时判 fail。
+3. fail-safe：显式 ``PASS`` 与高置信 ``NEGATIVE_EVIDENCE`` 冲突时判 fail；
+   只有「未检查」（``UNKNOWN_NOT_CHECKED``）也算冲突——没验过不能算通过。
+
+「未检查 / 无法核实」由 ``UNKNOWN_NOT_CHECKED`` 单独表达（2026-12-07 负证据二态），
+不与「已检查且确认不通过」混为一谈。
 
 ``review`` 在函数内惰性导入——``review`` 模块级导入 ``executor``，若本
 模块再模块级导入 ``review``，executor → task_review → review → executor
@@ -35,6 +39,10 @@ _OUTPUT_FORMAT = """### 输出格式
 [FACT] <已核实的事实> (confidence: 0.0-1.0)
 [HYPOTHESIS] <待验证的推断> (confidence: 0.0-1.0)
 [NEGATIVE_EVIDENCE] <已检查但未通过的点> (confidence: 0.0-1.0)
+[UNKNOWN_NOT_CHECKED] <未检查/无法核实的范围> (confidence: 0.0-1.0)
+
+NEGATIVE_EVIDENCE 仅用于「已检查范围内确认不通过」；未检查或无法核实的范围一律写
+UNKNOWN_NOT_CHECKED，不要写成负证据——那会同时造成假 FAIL 与假 PASS。
 
 最后给出结论（单独一行，必须存在）：
 VERDICT: PASS
@@ -145,27 +153,51 @@ def build_task_review_prompt(
 
 
 def _derive_reason(assertions: List[Any]) -> str:
-    """无显式 REASON 行时的兜底原因。"""
+    """无显式 REASON 行时的兜底原因。
+
+    优先级：真失败证据（高置信 NEGATIVE_EVIDENCE）→ 未检查项 → 其它。
+    与 ``partition_assertions`` 同口径：低置信负证据不算真失败，
+    否则「未检查 / 低把握」会被误报成「已确认不通过」。
+    """
+    from backend.orchestration.review import NEGATIVE_EVIDENCE_FAIL_THRESHOLD
+
+    unknown: List[Any] = []
     for assertion in assertions:
         atype = getattr(assertion, "type", None)
-        if atype is not None and getattr(atype, "value", None) == "negative_evidence":
-            return assertion.statement
+        value = getattr(atype, "value", None)
+        if value == "negative_evidence":
+            try:
+                confidence = float(getattr(assertion, "confidence", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                confidence = 0.0
+            if confidence >= NEGATIVE_EVIDENCE_FAIL_THRESHOLD:
+                return assertion.statement
+        elif value == "unknown_not_checked":
+            unknown.append(assertion)
+    if unknown:
+        return f"{len(unknown)} 项未检查：{unknown[0].statement}"
     if not assertions:
         return "reviewer 未产出任何可解析 assertion"
     return "reviewer 判定不通过"
 
 
 def parse_review_verdict(reviewer_output: str) -> Dict[str, Any]:
-    """解析 reviewer 输出 → ``{"verdict", "reason", "assertions"}``。
+    """解析 reviewer 输出 → ``{"verdict", "reason", "assertions", "not_checked_count"}``。
 
     ``verdict`` 为 ``"pass"`` / ``"fail"``；``assertions`` 为
-    ``Assertion.to_dict()`` 列表（可直接落事件）。
+    ``Assertion.to_dict()`` 列表（可直接落事件）；``not_checked_count`` 为
+    UNKNOWN_NOT_CHECKED 条数（「未检查 / 无法核实」——既不是失败也不是已验证）。
     """
-    from backend.orchestration.review import compute_verdict, parse_assertions
+    from backend.orchestration.review import (
+        compute_verdict,
+        parse_assertions,
+        partition_assertions,
+    )
 
     raw = reviewer_output or ""
     assertions = parse_assertions(raw)
     assertion_verdict = compute_verdict(assertions)
+    not_checked_count = len(partition_assertions(assertions).not_checked)
 
     verdict_match = _VERDICT_RE.search(raw)
     explicit = verdict_match.group(1).lower() if verdict_match else None
@@ -180,7 +212,8 @@ def parse_review_verdict(reviewer_output: str) -> Dict[str, Any]:
     else:
         verdict = explicit
         if explicit == "pass" and assertion_verdict == "fail":
-            # fail-safe：reviewer 自称通过，但存在高置信负向证据 → 判不通过。
+            # fail-safe：reviewer 自称通过，但存在高置信负向证据（或只有「未检查」
+            # 断言——那说明根本没验）→ 判不通过。
             verdict = "fail"
         if verdict == "fail" and not reason:
             reason = _derive_reason(assertions)
@@ -189,4 +222,5 @@ def parse_review_verdict(reviewer_output: str) -> Dict[str, Any]:
         "verdict": verdict,
         "reason": reason,
         "assertions": [a.to_dict() for a in assertions],
+        "not_checked_count": not_checked_count,
     }

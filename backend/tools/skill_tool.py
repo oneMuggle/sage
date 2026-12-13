@@ -213,7 +213,9 @@ class SkillTool(BaseTool):
         allowed = self._resolve_allowed()
         denial = self._denial_for(adapter, skill, allowed)
         if denial is not None:
-            return ToolResult(success=False, error=denial)
+            # P1-10：曾出现在本会话冻结清单中的技能 → 差异化提示（_ghost_note）
+            ghost = self._ghost_note(skill)
+            return ToolResult(success=False, error=ghost or denial)
 
         args_raw = args if isinstance(args, str) else ""
         try:
@@ -280,6 +282,49 @@ class SkillTool(BaseTool):
             return None
         listing = ", ".join(sorted(available)) if available else "(无可用技能)"
         return f"unknown skill: '{skill}'. available skills: {listing}"
+
+    def _ghost_note(self, skill: str) -> Optional[str]:
+        """幽灵技能提示（P1-10）：本会话冻结清单窗口命中时返回差异化文案。
+
+        场景：会话首轮的 ``<available-skills>`` 清单已冻结（P1-7），之后
+        技能被移除或被当前作用域禁止 —— 泛化 ``unknown skill`` 会让模型
+        怀疑清单本身、反复试探。若该技能在窗口内且作用域键一致，明确
+        告知"曾出现、现不可用、不要重试"（与 P1-7 偏差公告语义对齐）。
+
+        作用域键 = 专家静态声明模式集合（与 legacy_routes ``_scope_key``
+        同源，P1-7 已定）；键不一致时不提示，防向当前专家泄漏其他专家的
+        私有技能名（M1 fail-closed 语义不变）。
+
+        fail-safe：无工具上下文 / 无窗口 / 键不一致 / 任何异常一律返回
+        ``None``（退回泛化文案，绝不阻断拒绝路径）。
+        """
+        try:
+            from backend.chat.skill_catalog_window import skill_catalog_windows
+            from backend.tools.context import current_tool_context
+
+            ctx = current_tool_context()
+            if ctx is None or not ctx.session_id:
+                return None
+            # 与 legacy_routes 冻结侧同口径：[str(p) for p in _raw_patterns]
+            # 归一化后再取 frozenset，非 str 模式项不会造成键误判
+            scope_key = (
+                frozenset(str(p) for p in self.skill_patterns)
+                if self.skill_patterns
+                else None
+            )
+            entries = skill_catalog_windows().peek(
+                ctx.session_id, allowed_key=scope_key
+            )
+            if not entries or not any(entry.name == skill for entry in entries):
+                return None
+            return (
+                f"技能 '{skill}' 曾在本会话的技能清单中出现，但当前已不可用"
+                "（已移除或被当前作用域禁止）。不要重复调用该技能；请改用"
+                "其他方式完成任务，或告知用户该技能不可用。"
+            )
+        except Exception as exc:  # noqa: BLE001 — 提示是锦上添花，绝不阻断拒绝路径
+            logger.debug("ghost note skipped: %s", exc)
+            return None
 
     @staticmethod
     async def _invoke(

@@ -302,3 +302,51 @@ async def test_plan_items_422_on_current_plan_overflow():
     assert at_limit.status_code == 200, at_limit.text
     assert over.status_code == 422
     assert "current_plan" in over.json()["detail"]
+
+
+@pytest.mark.asyncio()
+async def test_plan_items_carries_writes_and_overlap_annotation():
+    """P1-5：写范围透传 + 波内重叠注解（修订后派发前徽章不丢）。"""
+    response = json.dumps(
+        {
+            "tasks": [
+                {
+                    "id": "t1",
+                    "title": "改后端",
+                    "description": "a",
+                    "writes": ["./src/foo/"],
+                },
+                {
+                    "id": "t2",
+                    "title": "改前端",
+                    "description": "b",
+                    "writes": ["src/foo/bar.ts"],
+                },
+                {
+                    "id": "t3",
+                    "title": "写文档",
+                    "description": "c",
+                    "depends_on": ["t1"],
+                    "writes": ["src/foo"],
+                },
+            ],
+            "reasoning": "r",
+        },
+        ensure_ascii=False,
+    )
+    with patch(
+        "backend.orchestration.llm_factory.build_llm_client_from_settings",
+        return_value=FakeLLM(response),
+    ):
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as ac:
+            resp = await ac.post(PLAN_ITEMS_PATH, json={"text": "计划"})
+
+    assert resp.status_code == 200, resp.text
+    items = {it["task_id"]: it for it in resp.json()["items"]}
+    assert items["t1"]["writes"] == ["src/foo"]
+    assert items["t1"]["write_overlap_with"] == ["t2"]
+    assert items["t2"]["write_overlap_with"] == ["t1"]
+    # t3 依赖 t1 → 第二波（串行），不与 t1 并发 → 不告警
+    assert items["t3"]["write_overlap_with"] == []

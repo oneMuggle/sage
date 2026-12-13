@@ -73,6 +73,7 @@ from .image_gen_tool import ImageGenerationTool
 from .literature_pipeline_tool import LiteraturePipelineTool
 from .memory_tool import MemorySaveTool, MemorySearchTool
 from .ocr_image_tool import OcrImageTool
+from .off_peak import EnqueueOffPeakTool
 from .office_analyze_tool import OfficeAnalyzeTool
 from .office_archive_tool import OfficeArchiveTool
 from .office_bibtex_tool import OfficeBibTexTool
@@ -130,6 +131,7 @@ from .office_word_intelligence_tools import (
 from .patch_tool import ApplyPatchTool
 from .project_diagnose import ProjectDiagnoseTool
 from .repl_tool import ReplTool
+from .research_pipeline_tool import ResearchPipelineTool
 from .runtime_exec import RuntimeExecTool
 from .runtime_probe import RuntimeProbeTool
 from .sage_doctor_tool import SageDoctorTool
@@ -141,6 +143,7 @@ from .schedule_tool import (
 )
 from .search_tools import GlobSearchTool, GrepSearchTool
 from .self_status_tool import SageSelfStatusTool
+from .session_read_tool import SessionReadTool
 from .session_search_tool import SessionSearchTool
 from .skill_save_tool import SkillSaveTool
 from .skill_tool import SkillTool
@@ -194,6 +197,8 @@ def _install_memory(ctx: ToolInstallContext) -> None:
     ctx.registry.register(MemorySearchTool(policy=policy))
     # Round 2 (session_search): 跨会话对话原文检索（READ 级）
     ctx.registry.register(SessionSearchTool(policy=policy))
+    # v2 上下文管理 (2026-12): 分页读取指定会话消息，与 session_search 互补
+    ctx.registry.register(SessionReadTool(policy=policy))
 
 
 def _install_code_exec(ctx: ToolInstallContext) -> None:
@@ -522,6 +527,21 @@ def _install_literature(ctx: ToolInstallContext) -> None:
     ctx.registry.register(LiteraturePipelineTool(policy=ctx.policy))
 
 
+def _install_research_pipeline(ctx: ToolInstallContext) -> None:
+    # 科研流水线一等工具：对话内查询/推进 9 阶段状态机（与 REST 工作区同库）。
+    ctx.registry.register(ResearchPipelineTool(policy=ctx.policy))
+
+
+def _install_off_peak(ctx: ToolInstallContext) -> None:
+    # TEC v2 G3: 闲时任务 LLM 入队工具（WRITE_LOCAL，审批）。
+    # 复用 OffPeakService 全局单例，service_getter 延迟解析避免启动期依赖。
+    from backend.services.off_peak_service import get_off_peak_service
+
+    ctx.registry.register(
+        EnqueueOffPeakTool(policy=ctx.policy, service_getter=get_off_peak_service)
+    )
+
+
 #: 内置工具的完整清单。**顺序即注册顺序**，与 R80 之前的平铺实现逐项对齐。
 BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("shell", _install_shell),
@@ -562,6 +582,8 @@ BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("profile", _install_profile),
     ToolBundle("profile_backends", _install_profile_backends),
     ToolBundle("literature", _install_literature),
+    ToolBundle("research_pipeline", _install_research_pipeline),
+    ToolBundle("off_peak", _install_off_peak),
 )
 
 

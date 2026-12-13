@@ -4,7 +4,7 @@
 
 ## 什么是更新源？
 
-更新源就是 Sage 检查"有没有新版本"的地方。默认情况下，Sage 会去官方服务器 `updates.sage.app` 查。可插拔更新源允许你：
+更新源就是 Sage 检查"有没有新版本"的地方。默认情况下，Sage 会去内置的 **GitHub Releases 源（`oneMuggle/sage`）** 查最新版本。可插拔更新源允许你：
 
 - 把更新源切到 **GitHub Releases**（仓库 `owner/repo`，如 `oneMuggle/sage`）
 - 把更新源切到 **Gitee Releases**（国内用户友好）
@@ -23,7 +23,7 @@
 
 | 名称 | 类型 | 默认 | 启用 | 操作 |
 |---|---|---|---|---|
-| Official (updates.sage.app) | generic-http | ★ | ✓ | 测试连接 |
+| Official (GitHub · oneMuggle/sage) | github | ★ | ✓ | 测试连接 |
 
 官方源不可删除，但你可以把它从"默认"切下来。
 

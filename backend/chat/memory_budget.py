@@ -22,18 +22,22 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, List, Sequence
+from typing import Any, List, Sequence, Tuple
 
+from backend.chat.context_budget_model import (
+    MAX_MEMORY_BUDGET_TOKENS,
+    MIN_MEMORY_BUDGET_TOKENS,
+    resolve_memory_budget,
+)
 from backend.chat.token_estimator import estimate_tokens
 
 logger = logging.getLogger(__name__)
 
 MEMORY_MIN_RATIO = 0.1
-MEMORY_MAX_RATIO = 0.6
-OUTPUT_RESERVE_RATIO = 0.4
-MIN_MEMORY_BUDGET_TOKENS = 500
-MAX_MEMORY_BUDGET_TOKENS = 8000
 MAX_MEMORY_PREVIEW_CHARS = 800
+
+# 记忆预算公式/常量统一由 ``backend.chat.context_budget_model`` 提供（P1-5）；
+# 上方 re-export 保持既有导入路径不变。
 
 
 @dataclass
@@ -57,15 +61,26 @@ def compute_memory_budget(
     - memory_budget = remaining * MEMORY_MAX_RATIO * (1 - OUTPUT_RESERVE_RATIO)
     - 夹在 [MIN_MEMORY_BUDGET_TOKENS, MAX_MEMORY_BUDGET_TOKENS] 之间
     """
-    if context_window <= 0:
-        return MIN_MEMORY_BUDGET_TOKENS
+    return resolve_memory_budget(
+        context_window, system_prompt_tokens, history_tokens
+    )
 
-    remaining = context_window - system_prompt_tokens - history_tokens
-    if remaining <= 0:
-        return MIN_MEMORY_BUDGET_TOKENS
 
-    memory_budget = int(remaining * MEMORY_MAX_RATIO * (1 - OUTPUT_RESERVE_RATIO))
-    return max(MIN_MEMORY_BUDGET_TOKENS, min(memory_budget, MAX_MEMORY_BUDGET_TOKENS))
+def memory_items_for_budget(
+    budget_tokens: int,
+    categories: int = 3,
+    avg_item_tokens: int = 200,
+) -> Tuple[int, int]:
+    """把记忆 token 预算换算为 ``(每类条数上限, 总条数上限)``。
+
+    P2：manager 直接按调用方给出的预算（``resolve_memory_budget`` 的结果）
+    分配条目数，不再用"预算+16k 当窗口"的二次换算（会系统性放大 36%）。
+    """
+    if budget_tokens <= 0:
+        return 1, 1
+    max_items = max(1, int(budget_tokens) // max(1, int(avg_item_tokens)))
+    per_category = max(1, max_items // max(1, int(categories)))
+    return per_category, max_items
 
 
 def compute_memory_budget_detail(
@@ -168,4 +183,5 @@ __all__ = [
     "compute_memory_budget",
     "compute_memory_budget_detail",
     "extract_memory_items",
+    "memory_items_for_budget",
 ]

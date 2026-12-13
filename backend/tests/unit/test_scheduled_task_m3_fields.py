@@ -45,6 +45,8 @@ def _old_json_row(**overrides):
         "last_error": None,
         "run_count": 0,
         "max_runs": None,
+        "pending_occurrence_run_id": None,
+        "pending_occurrence_scheduled_at": None,
     }
     row.update(overrides)
     return row
@@ -73,7 +75,14 @@ class TestScheduledTaskFromDict:
         assert task.mode == "execute"
         assert task.last_result_message_id == "msg-abc123"
         assert task.last_duration_ms == 1234
-        assert task.to_dict() == row
+        # v36/v41 add per-task misfire overrides and timezone with None
+        # defaults; old rows round-trip with these explicit defaults.
+        assert task.to_dict() == {
+            **row,
+            "misfire_grace_ms": None,
+            "misfire_on_miss": None,
+            "timezone": None,
+        }
 
     def test_invalid_stored_mode_falls_back_not_crashes(self) -> None:
         from backend.services.scheduler import ScheduledTask

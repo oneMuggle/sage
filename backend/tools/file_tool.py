@@ -22,7 +22,7 @@ M1 工具安全加固（移植 claw-code file_ops.rs 的边界/限额设计）:
 import logging
 import os
 from pathlib import Path
-from typing import Any, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from backend.data import artifact_repo, workspace_events
 from backend.domain.risk import RiskClass
@@ -45,6 +45,34 @@ logger = logging.getLogger(__name__)
 MAX_READ_SIZE_BYTES = 5 * 1024 * 1024  # 5 MiB —— 超过报错，建议 offset/limit 分页
 MAX_WRITE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MiB —— 超过报错
 BINARY_SNIFF_BYTES = 8 * 1024  # 8 KiB —— 二进制嗅探窗口
+
+# P1-12: read_file 重复读取去重。同一 run 内对同 path/offset/limit 且文件
+# 未变（mtime_ns + size + ino）的重复读取返回短 stub，避免重复占用上下文。
+# 压缩后原文可能已被摘要丢弃，agent 会在压缩生效后调用 reset_read_dedup()。
+READ_DEDUP_ENV = "SAGE_READ_DEDUP"
+_READ_DEDUP_MAX_ENTRIES = 200
+_READ_DEDUP_STUB = (
+    "[重复读取已跳过] {path}（offset={offset}, limit={limit}）自上次读取后未修改；"
+    "请直接引用上一次 read_file 的结果。"
+)
+
+
+def _read_dedup_enabled() -> bool:
+    raw = os.environ.get(READ_DEDUP_ENV, "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _same_file_stat(
+    cached: Tuple[int, int, int, int, str], stat: os.stat_result
+) -> bool:
+    """P1-12: 缓存项与当前 stat 是否指向同一份未变内容。"""
+    mtime_ns, size, ino, _total_lines, _version = cached
+    if mtime_ns != stat.st_mtime_ns or size != stat.st_size:
+        return False
+    # st_ino 在部分文件系统 / Windows 兼容层可能为 0，此时跳过 inode 比对。
+    if ino and stat.st_ino and ino != stat.st_ino:
+        return False
+    return True
 
 # 写入目标扩展名黑名单（PR-4 of office CRUD completion）
 # 写入路径无法做 NUL 嗅探（要写的内容已是 unicode 字符串），
@@ -287,6 +315,33 @@ class ReadFileTool(BaseTool):
     def __init__(self, policy: Optional[ToolPolicy] = None, *, enforce_workspace: bool = False) -> None:
         super().__init__(policy=policy)
         self._enforce_read_workspace = enforce_workspace
+        # P1-12: (resolved_path, offset, limit) → (mtime_ns, size, ino,
+        # total_lines, version)。dict 插入序淘汰（命中不刷序；淘汰最多导致
+        # 一次全量重读，fail-open）。
+        self._read_dedup: Dict[Tuple[str, int, int], Tuple[int, int, int, int, str]] = {}
+
+    def reset_read_dedup(self) -> None:
+        """P1-12: 清空重复读取去重状态（新 run / 上下文压缩后调用）。"""
+        self._read_dedup.clear()
+
+    def _record_read_dedup(
+        self,
+        key: Tuple[str, int, int],
+        stat: os.stat_result,
+        total_lines: int,
+        version: str,
+    ) -> None:
+        """登记一次成功读取；超上限时按插入序淘汰最旧项。"""
+        self._read_dedup.pop(key, None)
+        self._read_dedup[key] = (
+            stat.st_mtime_ns,
+            stat.st_size,
+            stat.st_ino,
+            total_lines,
+            version,
+        )
+        while len(self._read_dedup) > _READ_DEDUP_MAX_ENTRIES:
+            self._read_dedup.pop(next(iter(self._read_dedup)))
 
     def _build_schema(self) -> ToolSchema:
         return ToolSchema(
@@ -376,7 +431,11 @@ class ReadFileTool(BaseTool):
             if not os.access(file_path, os.R_OK):
                 return ToolResult(success=False, error="无读取权限")
 
-            original_bytes = file_path.stat().st_size
+            file_stat = file_path.stat()
+            original_bytes = file_stat.st_size
+            # 注意：stat 先于读取采集。若文件在 stat→读取 窗口内变化，缓存
+            # 的是旧 stat + 新内容 → 下次 stat 变化必然 miss（只会漏去重，
+            # 不会误去重）。
 
             # M1: 硬限额 + 二进制嗅探（拒绝时返回错误 ToolResult）
             blocked = _pre_read_checks(file_path, original_bytes)
@@ -385,6 +444,29 @@ class ReadFileTool(BaseTool):
 
             max_bytes = self._policy.max_read_bytes
             truncated = original_bytes > max_bytes
+
+            # P1-12: 重复读取未变化文件 → 短 stub（仅普通、未截断、非引用路径）。
+            dedup_key = (str(file_path.resolve()), int(offset), int(limit))
+            if not truncated and not via_reference and _read_dedup_enabled():
+                cached = self._read_dedup.get(dedup_key)
+                if cached is not None and _same_file_stat(cached, file_stat):
+                    return ToolResult(
+                        success=True,
+                        content={
+                            "total_lines": cached[3],
+                            "content": _READ_DEDUP_STUB.format(
+                                path=dedup_key[0],
+                                offset=offset,
+                                limit=limit,
+                            ),
+                            "path": dedup_key[0],
+                            "truncated": False,
+                            "original_bytes": original_bytes,
+                            "max_read_bytes": None,
+                            "version": cached[4],
+                            "deduped": True,
+                        },
+                    )
 
             # BOM 识别: UTF-16/UTF-8 BOM 文件按对应编码解码（并吃掉 BOM），
             # 无 BOM 时保持既有 utf-8 行为。
@@ -405,6 +487,10 @@ class ReadFileTool(BaseTool):
             end = min(len(lines), start + limit)
             selected_content = "\n".join(lines[start:end])
 
+            version = compute_file_version(str(file_path))
+            if not truncated and not via_reference and _read_dedup_enabled():
+                self._record_read_dedup(dedup_key, file_stat, len(lines), version)
+
             return ToolResult(
                 success=True,
                 content={
@@ -415,7 +501,7 @@ class ReadFileTool(BaseTool):
                     "original_bytes": original_bytes,
                     "max_read_bytes": max_bytes if truncated else None,
                     # LocalBridge P0: 整文件原始字节版本（与分页/截断无关）
-                    "version": compute_file_version(str(file_path)),
+                    "version": version,
                 },
             )
 

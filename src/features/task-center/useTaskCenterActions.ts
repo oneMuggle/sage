@@ -12,11 +12,14 @@ import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
 import { useOrchestrationFocusStore } from '../../entities/orchestration/orchestrationFocusStore';
 import { useRunDirectoryStore } from '../../entities/orchestration/runDirectoryStore';
 import { invoke } from '../../shared/api/desktopInvoke';
+import { jobsApi } from '../../shared/api/jobsApi';
+import { offPeakApi } from '../../shared/api/offPeakApi';
 import { scheduledClient } from '../../shared/api/scheduledClient';
 import { useRightPanelStore } from '../right-panel/rightPanelStore';
 
 import { useTaskCenterStore } from './taskCenterStore';
 import type { UnifiedTaskEntry } from './unifiedTaskModel';
+import { useUnifiedTaskStore } from './unifiedTaskStore';
 
 export interface TaskCenterActions {
   cancel: (entry: UnifiedTaskEntry) => Promise<void>;
@@ -36,6 +39,8 @@ export function useTaskCenterActions(): TaskCenterActions {
   const cancelLane = useLaneBoardStore((s) => s.cancel);
   const openShellStream = useTaskCenterStore((s) => s.openShellStream);
   const openDelivery = useTaskCenterStore((s) => s.openDelivery);
+  const openJobOutput = useTaskCenterStore((s) => s.openJobOutput);
+  const openOffPeakDetail = useTaskCenterStore((s) => s.openOffPeakDetail);
   const setHighlight = useTaskCenterStore((s) => s.setHighlight);
   const clearFinished = useTaskCenterStore((s) => s.clearFinished);
 
@@ -61,6 +66,12 @@ export function useTaskCenterActions(): TaskCenterActions {
         } else if (source === 'evolution') {
           // 2026-11-26 P1: 进化任务协作式取消（任务在检查点响应）。
           await useEvolutionRunStore.getState().cancel(rawId);
+        } else if (source === 'off_peak') {
+          await offPeakApi.cancel(rawId);
+          void useUnifiedTaskStore.getState().refreshOffPeak();
+        } else if (source === 'job') {
+          await jobsApi.cancel(rawId);
+          void useUnifiedTaskStore.getState().refreshJobs();
         }
       } catch (err) {
         toast.error(toMessage(err));
@@ -129,6 +140,12 @@ export function useTaskCenterActions(): TaskCenterActions {
           panel.setOpen(true);
           navigate(`/chat?session=${encodeURIComponent(target.sessionId)}`);
           return;
+        } else if (target.kind === 'job-output') {
+          // 批次 2E: 后台作业行 —— 打开输出抽屉（尾部 + 增量轮询）。
+          openJobOutput(target.jobId);
+        } else if (target.kind === 'off-peak-detail') {
+          // 批次 2E: 闲时任务行 —— 打开详情抽屉。
+          openOffPeakDetail(target.taskId);
         } else {
           openDelivery({ kind: 'office', entryId: target.entryId });
         }
@@ -140,7 +157,7 @@ export function useTaskCenterActions(): TaskCenterActions {
       }
       if (entry.detailPath) navigate(entry.detailPath);
     },
-    [navigate, openShellStream, openDelivery, setHighlight],
+    [navigate, openShellStream, openDelivery, openJobOutput, openOffPeakDetail, setHighlight],
   );
 
   return useMemo(

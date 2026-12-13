@@ -37,6 +37,8 @@ class StoredSessionRecord:
     started_at: int
     #: 2026-11-06 Phase 4：进程启动标识（旧库为 None → 退化校验）。
     start_token: Optional[str] = None
+    #: 2026-12-04：owner 会话 ID（会话删除时级联终止）。
+    session_id: Optional[str] = None
 
 
 def _identity_to_json(identity: Optional[Tuple[int, int]]) -> Optional[str]:
@@ -91,6 +93,8 @@ class BashSessionStore:
             }
             if "start_token" not in columns:
                 conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN start_token TEXT")
+            if "session_id" not in columns:
+                conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN session_id TEXT")
             conn.commit()
 
     def persist(self, session: Any) -> None:
@@ -105,8 +109,8 @@ class BashSessionStore:
                 INSERT OR REPLACE INTO {TABLE}
                     (shell_id, pid, pgid, command, stdout_path, stderr_path,
                      stdout_identity, stderr_identity, stdout_offset,
-                     stderr_offset, started_at, start_token)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     stderr_offset, started_at, start_token, session_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session.shell_id,
@@ -121,6 +125,7 @@ class BashSessionStore:
                     int(session.stderr_offset),
                     int(time.time()),
                     getattr(session, "start_token", None),
+                    getattr(session, "owner_session_id", None),
                 ),
             )
             conn.commit()
@@ -150,7 +155,7 @@ class BashSessionStore:
                 f"""
                 SELECT shell_id, pid, pgid, command, stdout_path, stderr_path,
                        stdout_identity, stderr_identity, stdout_offset,
-                       stderr_offset, started_at, start_token
+                       stderr_offset, started_at, start_token, session_id
                 FROM {TABLE}
                 """
             ).fetchall()
@@ -168,6 +173,7 @@ class BashSessionStore:
                 stderr_offset=int(row[9]),
                 started_at=int(row[10]),
                 start_token=str(row[11]) if row[11] else None,
+                session_id=str(row[12]) if row[12] else None,
             )
             for row in rows
         ]

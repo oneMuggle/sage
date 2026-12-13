@@ -208,6 +208,7 @@ const TOOL_VARIANT_MAP: Readonly<Record<string, ToolVariant>> = {
   memory_save: 'memory',
   memory_list: 'memory',
   session_search: 'memory',
+  session_read: 'memory',
 };
 
 export function getToolVariant(toolName: string): ToolVariant {

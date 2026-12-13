@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+from backend.model_catalog.context import sanitize_manual_window
+
 
 def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each branch is a distinct user-facing mode
     model_id: Optional[str] = None,
@@ -33,10 +35,13 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
     - ``auto_context=False`` → fixed cap at ``max_context`` (user pinned
       a value). Catalog caps still apply via effective_window.
     - ``auto_context=None``  → resolve from catalog (the default for
-      callers that do not yet pass the field), 4096 default cap.
+      callers that do not yet pass the field); unknown models fall back to
+      the 128K conservative default (env-overridable).
 
     Returns ``max_context`` if the catalog cannot be resolved, else
-    ``None`` so callers can decide how to fall back.
+    ``None`` so callers can decide how to fall back. 手动钉值一律先经
+    ``sanitize_manual_window`` 剔除脏数据（远超任何真实窗口的值会回落
+    ``model_context_window``），否则一条脏值会让所有预算线同时失效。
     """
     try:
         from backend.data.database import get_database
@@ -48,11 +53,11 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
 
         raw = SettingsRepository().get_json("app_settings")
         if not isinstance(raw, dict):
-            return max_context if max_context else None
+            return sanitize_manual_window(max_context, model_id)
         settings = to_camel(raw)
         endpoints = settings.get("endpoints") or []
         if not isinstance(endpoints, list):
-            return max_context if max_context else None
+            return sanitize_manual_window(max_context, model_id)
 
         # Priority: request endpoint_id > persisted settings
         endpoint_id = None
@@ -79,7 +84,7 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
                     endpoint_id = ep_id
 
         if not endpoint_id or not model_id:
-            return max_context if max_context else None
+            return sanitize_manual_window(max_context, model_id)
 
         repo = CatalogRepository(get_database())
         resolved = repo.resolve(EndpointKey(endpoint_id=endpoint_id, model_id=model_id))
@@ -91,8 +96,9 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
         if auto_context is True:
             # effective_window(automatic=True) ignores ``fixed`` per the
             # schema contract, so the natural catalog window is returned
-            # first and only then clamped to max_context. 4096 is a
-            # stand-in positive int — its value is discarded.
+            # first and only then clamped to max_context. 4096 here is a
+            # positive-int placeholder — its value is discarded; unknown
+            # models fall back to the 128K default inside effective_window.
             window = effective_window(
                 resolved.limits, automatic=True, fixed=4096,
                 model_id=model_id,
@@ -107,13 +113,14 @@ def resolve_effective_window(  # noqa: PLR0911 — Task 5 priority cascade, each
                 model_id=model_id,
             )
         # auto_context=None (or False without max_context): resolve from
-        # catalog, 4096 default ceiling.
+        # catalog; unknown models fall back to the 128K conservative
+        # default (env-overridable via SAGE_UNKNOWN_CONTEXT_WINDOW).
         return effective_window(
             resolved.limits, automatic=True, fixed=4096,
             model_id=model_id,
         )
     except Exception:
-        return max_context if max_context else None
+        return sanitize_manual_window(max_context, model_id)
 
 
 # 私有别名 —— 与旧 import 路径 ``from backend.api.chat_request_policy import

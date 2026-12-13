@@ -19,6 +19,7 @@ from backend.memory.quality_scorer import (
     USAGE_SATURATION,
     WEIGHTS,
     MemoryQualityScorer,
+    apply_candidate_budget,
     find_duplicate_leaders,
 )
 
@@ -340,3 +341,65 @@ def test_duplicate_leader_maps_unique_memory_to_itself() -> None:
     leaders = find_duplicate_leaders(rows)
 
     assert leaders == {"a": "a", "b": "b"}
+
+
+def test_default_threshold_is_calibrated() -> None:
+    """2026-12-10 校准：0.4 在真实分布下不可达，改为 0.55。"""
+    assert LOW_QUALITY_THRESHOLD == 0.55
+
+
+def test_feedback_up_boosts_and_down_penalises() -> None:
+    base = _mem(id="a", content="用户偏好使用 Python 编写后端服务")
+    up = dict(base, user_feedback="up")
+    down = dict(base, user_feedback="down")
+    scorer = _scorer()
+    assert scorer.calculate_quality_score(up) > scorer.calculate_quality_score(base)
+    assert scorer.calculate_quality_score(down) < scorer.calculate_quality_score(base)
+
+
+def test_feedback_up_never_auto_deleted() -> None:
+    row = _mem(
+        id="a",
+        content="很短的旧记忆",
+        importance=1,
+        created_at=NOW_MS - 400 * DAY_MS,
+        accessed_at=NOW_MS - 400 * DAY_MS,
+        user_feedback="up",
+    )
+    assert _scorer().should_delete(row) is False
+
+
+# ---------- P4: 候选分位预算 ----------
+
+
+def _cands(n: int) -> list:
+    return [{"id": f"c{i}", "quality_score": 0.1 + i * 0.01} for i in range(n)]
+
+
+def test_candidate_budget_unlimited_when_ratio_zero() -> None:
+    cands = _cands(5)
+    assert apply_candidate_budget(cands, library_size=100, max_ratio=0.0) == cands
+    assert apply_candidate_budget(cands, library_size=100, max_ratio=-1.0) == cands
+
+
+def test_candidate_budget_trims_to_ratio() -> None:
+    cands = _cands(30)
+    kept = apply_candidate_budget(cands, library_size=200, max_ratio=0.1)
+    assert len(kept) == 20  # ceil(200 * 0.1)
+    assert [c["id"] for c in kept] == [c["id"] for c in cands[:20]]
+
+
+def test_candidate_budget_small_library_keeps_at_least_one() -> None:
+    cands = _cands(3)
+    kept = apply_candidate_budget(cands, library_size=5, max_ratio=0.1)  # ceil(0.5)=1
+    assert len(kept) == 1
+
+
+def test_candidate_budget_never_exceeds_available() -> None:
+    cands = _cands(4)
+    kept = apply_candidate_budget(cands, library_size=860, max_ratio=0.5)
+    assert len(kept) == 4
+
+
+def test_candidate_budget_empty_library() -> None:
+    assert apply_candidate_budget(_cands(2), library_size=0, max_ratio=0.1) == []

@@ -4,7 +4,7 @@
  * 低质量阈值 —— 与后端 quality_scorer.LOW_QUALITY_THRESHOLD 保持一致。
  * 质量分低于此值且长期未访问的记忆进入"低质量候选"列表。
  */
-export const QUALITY_LOW_THRESHOLD = 0.4;
+export const QUALITY_LOW_THRESHOLD = 0.55;
 
 /** 对标 S2: 一次记忆写入（台账条目），用于聊天内联"记住了"提示 */
 export interface MemoryWriteRecord {
@@ -79,10 +79,13 @@ export interface Memory {
   title?: string;
   summary?: string;
   memory_type?: 'episodic' | 'semantic' | 'working' | 'session_summary';
-  /** 该条记录归属的记忆层。Task 2 新增;step 6 扩展到 session_summary。 */
-  layer?: 'episodic' | 'semantic' | 'working' | 'session_summary';
-  /** 该条记录的层来源(episodic/semantic/working/session_summary)。 */
-  source?: 'episodic' | 'semantic' | 'working' | 'session_summary';
+  /**
+   * 该条记录归属的记忆层。Task 2 新增;step 6 扩展到 session_summary;
+   * P2 起 'archived' 仅用于前端只读归档视图的行标注（不来自召回/列表端点）。
+   */
+  layer?: 'episodic' | 'semantic' | 'working' | 'session_summary' | 'archived';
+  /** 该条记录的层来源(episodic/semantic/working/session_summary/archived)。 */
+  source?: 'episodic' | 'semantic' | 'working' | 'session_summary' | 'archived';
   session_id?: string;
   /** session_summary 专用:对应的源 turn id(可选)。 */
   source_turn_id?: string;
@@ -649,17 +652,22 @@ export interface ScheduledTask {
   last_run?: number | null;
   next_run?: number | null;
   last_attempt?: number | null;
-  last_status?: 'never' | 'running' | 'succeeded' | 'failed';
+  last_status?: 'never' | 'running' | 'succeeded' | 'failed' | 'missed' | 'expired';
   last_error?: string | null;
   run_count?: number;
   max_runs?: number | null;
   created_at: number;
+  /** per-task misfire 覆盖（v36，null = 沿用全局策略）。 */
+  misfire_grace_ms?: number | null;
+  misfire_on_miss?: 'skip' | 'run_late' | 'expire' | null;
   /** 执行模式（M2 新增）。缺省按 `deliver` 处理，兼容旧 API/旧行。 */
   mode?: ScheduledTaskMode;
   /** 最近一次 execute 模式产出的 assistant 消息 id，用于「查看结果」跳转。 */
   last_result_message_id?: string | null;
   /** 最近一次 execute 模式执行耗时（毫秒）。 */
   last_duration_ms?: number | null;
+  /** per-task 时区（v41，IANA 名 / 'local' / 'UTC'；null = 服务本地时区）。 */
+  timezone?: string | null;
 }
 
 export interface CreateTaskInput {
@@ -672,6 +680,8 @@ export interface CreateTaskInput {
   max_runs?: number | null;
   /** 执行模式，默认 `execute`（由后端 CreateTaskIn 决定）。 */
   mode?: ScheduledTaskMode;
+  /** per-task 时区（v41，null = 服务本地时区）。 */
+  timezone?: string | null;
 }
 
 export interface UpdateTaskInput {
@@ -683,6 +693,7 @@ export interface UpdateTaskInput {
   content?: string;
   max_runs?: number | null;
   mode?: ScheduledTaskMode;
+  timezone?: string | null;
 }
 
 // Multi-agent orchestration types (Phase 4)
@@ -729,6 +740,8 @@ export interface LaneHeartbeat {
 export interface Lane {
   lane_id: string;
   task_id: string;
+  /** v30（2026-12-05）：所属编排 run；聊天子任务 lane_id 形如 lane-<run_id>-<task_id>。 */
+  run_id?: string | null;
   agent_id: string | null;
   status: LaneStatus;
   created_at: number;
@@ -739,6 +752,13 @@ export interface Lane {
   error: string | null;
   permission_preset: string;
   metadata: Record<string, unknown>;
+  // M6（2026-12-04）：canonical RunEvent 可观测性扩展，由 applyCanonicalEvent
+  // 从 task.* 事件 payload 写入。缺省 = 事件尚未携带该字段（旧事件 / queued 态）。
+  used_tokens?: number;
+  model?: string;
+  duration_ms?: number;
+  parent_task_id?: string | null;
+  retry_count?: number;
 }
 
 export interface Task {

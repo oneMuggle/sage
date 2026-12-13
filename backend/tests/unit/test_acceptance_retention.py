@@ -65,12 +65,12 @@ def _make_lane(lane_id: str, **meta):
 class TestRetain:
     def test_marks_pending_and_keeps_dir(self, tmp_path):
         d = _dispatcher()
-        d.lane_registry.lanes["lane-t1"] = _make_lane("lane-t1")
+        d.lane_registry.lanes["lane-run1-t1"] = _make_lane("lane-run1-t1")
         wt = tmp_path / "wt"
         wt.mkdir()
         state = ChatTaskState(task_id="t1", agent_id="coder", goal="g")
         asyncio.run(d._retain_worktree_for_acceptance(state, wt))
-        lane = d.lane_registry.lanes["lane-t1"]
+        lane = d.lane_registry.lanes["lane-run1-t1"]
         assert lane.metadata["acceptance_pending"] is True
         assert lane.metadata["acceptance_retained_at"] > 0
         assert wt.exists()
@@ -94,7 +94,7 @@ class TestRetain:
 
     def test_update_failure_falls_back_to_remove(self, tmp_path):
         d = _dispatcher(lane_registry=DictLaneRegistry(fail_update=True))
-        d.lane_registry.lanes["lane-t1"] = _make_lane("lane-t1")
+        d.lane_registry.lanes["lane-run1-t1"] = _make_lane("lane-run1-t1")
         main = tmp_path / "main"
         main.mkdir()
         _git("init", cwd=main)
@@ -125,8 +125,8 @@ class TestSweep:
         pending = root / "run1" / "t2"
         pending.mkdir(parents=True)
         d = _dispatcher()
-        d.lane_registry.lanes["lane-t2"] = _make_lane(
-            "lane-t2", acceptance_pending=True
+        d.lane_registry.lanes["lane-run1-t2"] = _make_lane(
+            "lane-run1-t2", acceptance_pending=True
         )
         d._sweep_stale_worktrees()
         assert not stale.exists()

@@ -1,32 +1,48 @@
-"""编排 run 终态 / 审批等待通知队列（M4.3a, 2026-11-23）。
+"""编排 run 终态 / 审批等待通知队列（M4.3a, 2026-11-23；X2 迁入 outbox）。
 
 M4 第 3 条要求"编排 run 结束/失败/等待审批发系统通知（沿用后台任务通知通道）"。
 本模块是那条通道上的第六路队列：run 终态由 ``_finalize_orch_run`` 推入，
 审批等待由 ``SubagentEventSink`` 推入；Electron 主进程通过
-``GET /api/v1/scheduled/notifications/pending`` 排空并转成 OS 通知。
+``GET /api/v1/scheduled/notifications/pending`` 拉取并转成 OS 通知。
 
-进程内实现（bounded deque），无持久化：后端重启后未消费的通知丢失是可接受的
-降级 —— 编排 run 本身也不跨重启存活。与 ``background_notifications`` 同构。
+X2 起队列本体改为 ``notification_outbox`` 的薄适配器（kind ∈
+``ORCH_RUN_KINDS``，同一 run 同一终态 kind 幂等覆盖为最新一条）：
+- 获得重启持久化与 ack 回执语义（原进程内 deque 重启即丢失）；
+- ``push`` 后按原 deque 的 maxlen 语义裁剪该 kind 未投递行
+  （``prune_undelivered_kind``），无消费者时不无限增长；
+- ``drain()`` 保留旧 API 语义（"排空"）：拉取后写 ``delivered_at``。
+  正常消费方（Electron）走 pending 端点统一拉取 + ack 回执。
 
 载荷字段（前端 ``PendingNotificationItem`` 对齐）：
 
 - ``kind``: ``orch_run_completed`` / ``orch_run_failed`` / ``orch_run_cancelled`` /
-  ``orch_run_awaiting_approval``
+  ``orch_run_awaiting_approval`` / ``orch_run_updated``
 - ``run_id`` / ``task_id`` / ``session_id``: 点击跳转的深链锚点
 - ``status`` / ``title`` / ``body`` / ``created_at``
+
+Python 3.8 兼容：本文件将被 cherry-pick 到 release/win7 分支，不使用
+PEP 604 联合类型写法，也不使用内建泛型下标。
 """
 
 from __future__ import annotations
 
 import logging
 import threading
-from collections import deque
-from datetime import datetime
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.services.notification_outbox import (
+    ORCH_RUN_KINDS,
+    drain_outbox,
+    mark_delivered,
+    pending_count,
+    prune_undelivered_kind,
+    push_orch_run_notification,
+)
+from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
 
-#: 未消费通知上限（防止无消费者时内存无限增长）。
+#: 未消费通知上限（复刻原 deque 的 bounded 语义：每 kind 保留最新这么多条）。
 MAX_ORCH_RUN_NOTIFICATIONS = 100
 
 #: 摘要截断上限（正文再长也只带这么多字进通知）。
@@ -42,10 +58,11 @@ _STATUS_TITLES: Dict[str, Tuple[str, str]] = {
 
 
 class OrchRunNotificationQueue:
-    """线程安全的编排 run 通知队列。"""
+    """编排 run 通知的 outbox 适配器（保留既有 push/drain/size API）。"""
 
     def __init__(self, maxlen: int = MAX_ORCH_RUN_NOTIFICATIONS) -> None:
-        self._items: Deque[Dict[str, Any]] = deque(maxlen=maxlen)
+        self._maxlen = maxlen
+        # 测试清理/兼容保留：outbox 无进程内状态。
         self._lock = threading.Lock()
 
     def push(
@@ -58,32 +75,36 @@ class OrchRunNotificationQueue:
         title: str = "",
         body: str = "",
     ) -> None:
-        """记录一条编排 run 通知。"""
+        """记录一条编排 run 通知（写入持久化 outbox）。"""
         prefix, kind = _STATUS_TITLES.get(status, ("ℹ️ 编排运行更新", "orch_run_updated"))
-        with self._lock:
-            self._items.append(
-                {
-                    "kind": kind,
-                    "run_id": run_id,
-                    "task_id": task_id,
-                    "session_id": session_id or "",
-                    "status": status,
-                    "title": title or f"{prefix}：{run_id}",
-                    "body": body or "",
-                    "created_at": datetime.now().isoformat(),
-                }
-            )
+        payload: Dict[str, Any] = {
+            "kind": kind,
+            "run_id": run_id,
+            "task_id": task_id,
+            "session_id": session_id or "",
+            "status": status,
+            "title": title or f"{prefix}：{run_id}",
+            "body": body or "",
+            "created_at": utc_now().isoformat(),
+        }
+        push_orch_run_notification(kind, run_id, payload)
+        # 复刻原 deque maxlen：只限制未投递行，已投递行不受影响。
+        prune_undelivered_kind(kind, self._maxlen)
 
     def drain(self) -> List[Dict[str, Any]]:
-        """排空并返回全部通知。"""
-        with self._lock:
-            items = list(self._items)
-            self._items.clear()
-            return items
+        """排空并返回全部未投递通知（拉取后标记已投递）。"""
+        items: List[Dict[str, Any]] = []
+        for kind in sorted(ORCH_RUN_KINDS):
+            items.extend(
+                drain_outbox(kind=kind, limit=MAX_ORCH_RUN_NOTIFICATIONS)
+            )
+        if items:
+            mark_delivered([str(item["outbox_id"]) for item in items])
+        items.sort(key=lambda item: item.get("created_at", ""))
+        return items
 
     def size(self) -> int:
-        with self._lock:
-            return len(self._items)
+        return sum(pending_count(kind) for kind in ORCH_RUN_KINDS)
 
 
 _global_queue: Optional[OrchRunNotificationQueue] = None

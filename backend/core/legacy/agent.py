@@ -21,17 +21,33 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 from backend.application.services.harness_recorder import HarnessProbe
+from backend.chat.cache_clock import CacheClock
 from backend.chat.empty_response_guard import (
     EMPTY_RESPONSE_FALLBACK_TEXT,
     EMPTY_RESPONSE_SYSTEM_PROMPT,
     empty_response_max_retries,
 )
+from backend.chat.overflow_recovery import (
+    contains_media,
+    request_digest,
+    strip_media_for_retry,
+)
+from backend.chat.spill import SpillStore
 from backend.chat.token_estimator import estimate_messages_tokens
+from backend.chat.token_meter import UsageAnchor
+from backend.chat.tool_result_cap import (
+    DEFAULT_TOOL_RESULT_CAP_CHARS,
+    ENV_TOOL_RESULT_CAP_CHARS,
+    cap_tool_result_for_context,
+    resolve_tool_result_run_budget_chars,
+)
 from backend.core.errors import LLMError, LLMErrorType
 from backend.core.exceptions import AgentError, ToolCallError
 from backend.core.legacy.agent_state import AgentEvent, AgentState, ToolCallRequest, ToolCallResult
 from backend.core.legacy.context_first_aid import (
+    BUFFER_TOKENS,
     first_aid_compact,
+    first_aid_keep_recent,
     run_ctx_budget_tokens,
 )
 from backend.core.legacy.iteration_budget import (
@@ -67,14 +83,7 @@ from backend.hooks.config import HookConfig, load_hooks
 from backend.hooks.runner import build_payload, run_event_hooks, validate_modified_args
 
 # ===== M6 HOOKS END =====
-from backend.memory import (
-    ConsolidationPipeline,
-    EpisodicMemory,
-    MemoryManager,
-    SemanticMemory,
-    SessionSummaryStore,
-    WorkingMemory,
-)
+from backend.memory import ConsolidationPipeline
 from backend.orchestration.complexity_classifier import estimate_budget_level
 from backend.services.permission_gate import (
     DEFAULT_APPROVAL_TIMEOUT_S,
@@ -129,10 +138,17 @@ DEFAULT_MAX_ITERATIONS = 10
 #: （→ 作为硬上限，不自动延长）。0 仍保留"按各 agent profile 分别设置"语义。
 DEFAULT_ORCH_MAX_ITERATIONS = 25
 
-#: RT2 (round7): 上下文溢出急救压缩的最大重试次数。第 1 次用常规压缩
-#: （保留最近 6 条），第 2 次用激进压缩（保留最近 2 条）；仍溢出则按
-#: 原错误面终止——同一请求盲目重试必然复现，压缩是唯一出路。
-_MAX_FIRST_AID_ATTEMPTS = 2
+#: RT2 (round7): 上下文溢出急救压缩的最大重试次数。按 P1-B 阶梯逐档收紧保留区
+#: （6 → 2 → 1 条）；仍溢出再进入溢出恢复（激进剪枝 + shadow）。
+_MAX_FIRST_AID_ATTEMPTS = 3
+
+#: P2-A: 溢出急救第 0 档 —— 每轮最多剥离媒体块一次（保留全部文本）。
+_MAX_MEDIA_STRIP_ATTEMPTS = 1
+
+#: v2: 溢出恢复（第三级）的最大尝试次数。first_aid 两轮都压不下时，
+#: 改走 ``overflow_recovery`` —— 工具结果激进剪枝 + shadow 最旧消息。
+#: 对标 deepseek-harness compaction-basic 的 overflow recovery。
+_MAX_OVERFLOW_RECOVERY_ATTEMPTS = 1
 
 #: 预防性压缩的熔断阈值：连续这么多次迭代压不下来（压完仍超预算）就停止
 #: 继续尝试，把 token 花在真正的 LLM 调用上而不是反复改写历史。
@@ -143,6 +159,50 @@ _MAX_CONSECUTIVE_COMPACT_FAILURES = 3
 #: 立刻被新内容填回去了（典型是超长单条工具结果，或估算口径失真）。
 #: 命中时记 warning 并计入熔断计数。
 _RAPID_REFILL_RATIO = 0.9
+
+#: P1-9: 只有本地估算且软超限（≤ 预算 × 此比例）时，先发一轮真实请求等
+#: provider 实报再决定是否压缩 —— 估算误差不应触发无谓的机械压缩（会破坏
+#: prompt cache）。硬超限（> 此比例）仍立即压缩，避免超大请求直接撞 provider。
+_DEFER_SOFT_OVERAGE_RATIO = 1.25
+
+#: P1-8-lite: 最终准入的触发门槛（相对预算）。只超 5% 以内不触发 ——
+#: 估算本身有误差，为 1-2% 的超限一次性删掉大量历史得不偿失；此时仍按
+#: 既有语义计入熔断失败，由熔断与 overflow recovery 兜底。
+_FINAL_ADMISSION_TRIGGER_RATIO = 1.05
+
+#: P0: 单次请求图片 JSON 载荷总预算（base64 后字节）。超限时按"最新恒留"
+#: 丢弃更早的图片，防止个别网关对超大请求体直接 413。
+_MAX_REQUEST_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+def _final_admission_enabled() -> bool:
+    """P1-8-lite: 最终准入开关（默认开）。
+
+    ``SAGE_COMPACT_FINAL_ADMISSION=0`` 可关闭 —— 用于需要严格"保结构"
+    迭代边界（不删消息）的排障场景。
+    """
+    raw = os.environ.get("SAGE_COMPACT_FINAL_ADMISSION", "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _select_images_within_budget(
+    images: List[str], max_bytes: int
+) -> Tuple[List[str], int]:
+    """按"最新恒留"裁剪图片列表，返回 ``(kept, dropped_count)``。
+
+    从最新一张向前累计编码后字节数；超预算时丢弃更早的图片。最新一张
+    即使单独超预算也保留（请求里至少要有用户这次发的图）。
+    """
+    kept: List[str] = []
+    total = 0
+    for image in reversed(images):
+        size = len(str(image).encode("utf-8"))
+        if kept and total + size > max_bytes:
+            break
+        kept.append(image)
+        total += size
+    kept.reverse()
+    return kept, len(images) - len(kept)
 
 #: DSH 对标 R3 (B2): 单个并发池组的工具数上限（有界滚动池）。超过即
 #: 开新池组——避免一次超大 READ 批把 executor 线程池占满（默认池仅
@@ -567,14 +627,24 @@ class SageAgent:
         # 窗口内注入缓存进队列而不是拒绝（原 _run_loop_active 判据会在此
         # 窗口返回 409，导致前端静默降级为排队）。
         self._pending_user_messages: deque = deque()
-        # M2: 后台子代理完成通知 —— 与 steering 同一边界机制，但不落库、
-        # 不推 STEER_CONSUMED（不是用户插话）。
+        # M2: 后台子代理完成通知 —— 与 steering 同一边界机制，不推
+        # STEER_CONSUMED（不是用户插话）。P1-1（2026-12-09）：元素为
+        # (text, delivery_id|None) —— drain 时把 delivery_id 交给 ack 回调，
+        # 由交付账本标记 delivered（真正进入上下文才算送达）。
         self._pending_system_notes: deque = deque()
+        self._delivery_ack: Optional[Callable[[List[str]], None]] = None
         self._accepts_steer = False
         self._run_loop_active = False
         # L7: 每-run 工具调用数守卫的配置来源（register_all_tools 透传同一
         # policy;此处自留一份供 run_loop 读 max_tool_calls_per_run）。
         self.tool_policy = policy or ToolPolicy()
+        # M3: 压缩守卫（rapid refill 防护）—— 记录本轮 run 内压缩节奏，
+        # 用于识别"压缩→生成→再压缩"的快速回填循环。
+        from backend.chat.compaction_guard import CompactionGuard
+
+        self._compact_guard = CompactionGuard()
+        #: P2-B: 证据化缓存时钟（proven/cold/assumed），驱动 cache_warm 门控。
+        self._cache_clock = CacheClock()
 
         # 加载 agent profile (阶段 1: Profile → 运行时)
         # 从 SQLite 读最新版本, 用户刚 PATCH 的 enabled/system_prompt 立即生效
@@ -617,17 +687,12 @@ class SageAgent:
             self.memory_manager = None
             self.tool_registry = ToolRegistry()
         else:
-            # 初始化记忆系统
-            db = get_database()
-            working = WorkingMemory(max_size=20, max_tokens=4000)
-            episodic = EpisodicMemory(db)
-            semantic = SemanticMemory(db)
-            self.memory_manager = MemoryManager(
-                working,
-                episodic,
-                semantic,
-                summary_store=SessionSummaryStore(db),
-            )
+            # G4：复用全局 MemoryManager 单例（与 hex 路径共享），使 WorkingMemory
+            # 跨请求持久化、跨路径可见。set_allowed_tiers() 改为 contextvar 化，
+            # 专家读权限收窄仅作用于当前 agent 的请求上下文，不泄漏到其他请求。
+            from backend.memory.registry import get_memory_manager
+
+            self.memory_manager = get_memory_manager()
             # M0 (2026-11-03): 专家记忆读权限 —— 把 profile.memory_access
             # 下发到记忆层闸门（read-layer filtering）。
             # 空列表 = "未声明"（历史 agent 与 API 创建的 agent 默认都是
@@ -653,11 +718,10 @@ class SageAgent:
             )
             # 注入记忆管理器：register_all_tools 创建的 MemorySearchTool /
             # MemorySaveTool 默认 self.memory=None，runtime 调用会返回
-            # "未初始化"。agent 路径直接把已构造的 self.memory_manager
-            # 灌进去（不是再走 get_memory_manager 单例）以保证 agent 内
-            # 显式记忆栈是工具可见的唯一来源。注入逻辑统一在
-            # ``inject_memory_manager``，仅使用 ``ToolRegistry`` 公开 API
-            # （list_names + get），不触碰私有字典。
+            # "未初始化"。G4 后 self.memory_manager 是全局单例，但工具仍需
+            # 显式注入以保证 agent 内记忆栈是工具可见的唯一来源。注入逻辑
+            # 统一在 ``inject_memory_manager``，仅使用 ``ToolRegistry`` 公开
+            # API（list_names + get），不触碰私有字典。
             from backend.tools.memory_tool import inject_memory_manager
 
             inject_memory_manager(self.tool_registry, self.memory_manager)
@@ -684,6 +748,17 @@ class SageAgent:
                         _skill_patterns,
                         _injected,
                     )
+            # TEC M3.1: 续跑派发禁用工具 —— 从注册表摘除，LLM 不可见也调不到。
+            # denylist 空集时直接返回 []（无副作用，向后兼容）。
+            _denied = self.tool_registry.apply_denylist(
+                self.tool_policy.denied_tools
+            )
+            if _denied:
+                logger.info(
+                    "TEC M3.1 禁用工具已生效: 移除 %d 个 (%s)",
+                    len(_denied),
+                    ", ".join(_denied),
+                )
             logger.info(f"工具注册表初始化完成，已注册 {len(self.tool_registry.list())} 个工具")
 
         # M1 工具安全加固: 权限执行器注入点。
@@ -1169,7 +1244,19 @@ class SageAgent:
         segments: List[Dict[str, Any]] = (
             list(content) if isinstance(content, list) else [{"type": "text", "text": content}]
         )
-        segments.extend({"type": "image_url", "image_url": {"url": img}} for img in images)
+        selected, dropped = _select_images_within_budget(
+            images, _MAX_REQUEST_IMAGE_BYTES
+        )
+        if dropped:
+            segments.append(
+                {
+                    "type": "text",
+                    "text": f"[已省略 {dropped} 张较早图片：请求体积预算]",
+                }
+            )
+        segments.extend(
+            {"type": "image_url", "image_url": {"url": img}} for img in selected
+        )
         # 保留末条消息上的其他字段（如 name），只替换 content
         result[-1] = {**last_msg, "content": segments}
 
@@ -1950,11 +2037,56 @@ class SageAgent:
 
         return resolve_tool_call_budget(policy_value)
 
+    def _overflow_recover(
+        self,
+        messages: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """v2 第三级溢出恢复：就地改写 ``messages``，返回恢复报告。
+
+        first_aid 两轮都压不下时调用 —— 工具结果激进剪枝（head 256 +
+        tail 128 chars）+ shadow 掉最旧的一批消息。对标 deepseek-harness
+        compaction-basic 的 overflow recovery。
+        """
+        from backend.chat.overflow_recovery import compact_for_overflow
+
+        context_window = int(getattr(self.llm_config, "context_window", None) or 0)
+        result, report = compact_for_overflow(messages, context_window)
+        messages[:] = result
+        return report
+
+    def _cache_likely_warm(self) -> bool:
+        """P2-B: 由证据化缓存时钟判定温热（proven/assumed 且 TTL 内）。"""
+        return self._cache_clock.cache_window().warm
+
+    def _cache_route_key(self) -> Optional[str]:
+        """P2-G: 缓存路由键（provider|base_url|model）。
+
+        路由（端点/模型）切换意味着缓存域切换，旧域的证据不能沿用。
+        """
+        provider = getattr(self.llm_config, "provider", None) or ""
+        base_url = getattr(self.llm_config, "base_url", None) or ""
+        model = getattr(self.llm_config, "model", None) or ""
+        if not model:
+            return None
+        return f"{provider}|{base_url}|{model}"
+
+    def _anchor_model_key(self) -> Optional[str]:
+        """provider usage 锚点的模型键（模型切换后旧锚点自动失效）。"""
+        model = getattr(self.llm_config, "model", None)
+        if not model:
+            return None
+        return "{}:{}".format(
+            getattr(self.llm_config, "provider", None) or "", model
+        )
+
     def _compact_if_over_budget(
         self,
         messages: List[Dict[str, Any]],
         iteration: int,
         failures: int,
+        *,
+        provider_prompt_tokens: int = 0,
+        usage_anchor: Optional[UsageAnchor] = None,
     ) -> int:
         """迭代边界预防性压缩：ContextPipeline 编排 + 熔断计数。就地改写 ``messages``。
 
@@ -1966,17 +2098,46 @@ class SageAgent:
         （microcompact / first_aid），不删消息：删消息会破坏
         assistant(tool_calls) ↔ tool 配对与系统提示词。
 
+        v7 P0-3：工具 schema 随每个请求发送，必须从预算里扣除，否则模型
+        工具越多（尤其 MCP），压缩触发越晚。
+        v7 P0-4a：``provider_prompt_tokens`` 是上一轮 provider 实报的
+        prompt_tokens。某些上游在接近/超过窗口时静默成功，本地估算会漏判；
+        实报值超预算时同样视为需要压缩，并把实报值传给 pipeline 做压力校准。
+        P0: 传入 ``usage_anchor`` 时以 provider 实报 usage 为锚点（完整请求
+        口径，含 system/tools），只对锚点之后的新增消息做估算；此时预算
+        把为 system/tools/估算误差预留的 ``BUFFER_TOKENS`` 与工具 schema
+        开销加回来（锚点口径已包含这些固定开销）。
+
         返回更新后的连续失败计数（供调用方决定是否继续尝试）。
         """
+        from backend.chat.token_estimator import estimate_tools_tokens
+
+        tools_tokens = estimate_tools_tokens(self.get_available_tools())
         budget = run_ctx_budget_tokens(
             context_window=getattr(self.llm_config, "context_window", None),
             max_output_tokens=getattr(self.llm_config, "max_tokens", None),
+            overhead_tokens=tools_tokens,
         )
         if budget <= 0:
             return 0
 
-        before = estimate_messages_tokens(messages)
-        if before <= budget:
+        estimated_now = estimate_messages_tokens(messages)
+        anchored = (
+            usage_anchor.total_request_tokens(
+                messages, model_key=self._anchor_model_key()
+            )
+            if usage_anchor is not None
+            else None
+        )
+        # 静默溢出：provider 实报输入超过预算时，即使本地估算偏小也要压。
+        if anchored is not None:
+            before = max(anchored, int(provider_prompt_tokens or 0))
+            # 锚点是完整请求口径；把预算中扣除的固定开销加回来再比较。
+            gate_budget = budget + BUFFER_TOKENS + max(0, tools_tokens)
+        else:
+            before = max(estimated_now, int(provider_prompt_tokens or 0))
+            gate_budget = budget
+        if before <= gate_budget:
             return 0  # 本迭代没压过，历史是干净的
 
         if failures >= _MAX_CONSECUTIVE_COMPACT_FAILURES:
@@ -1987,18 +2148,79 @@ class SageAgent:
             )
             return failures
 
+        # P1-9: 没有任何 provider 证据（锚点/实报）且仅软超限时，先让一轮
+        # 真实请求去证明上下文是否真的放不下 —— 估算误差不应触发无谓压缩。
+        # 软阈值同时受物理窗口封顶：预算不含输出预留时，1.25× 预算可能
+        # 已经超过 window - max_tokens，发出即撞 400。
+        has_provider_evidence = (
+            anchored is not None or int(provider_prompt_tokens or 0) > 0
+        )
+        defer_ceiling = gate_budget * _DEFER_SOFT_OVERAGE_RATIO
+        _physical_window = int(
+            getattr(self.llm_config, "context_window", None) or 0
+        )
+        if _physical_window > 0:
+            _output_reserve = int(
+                getattr(self.llm_config, "max_tokens", None) or 0
+            )
+            # max_tokens 未配置时回退到共享缓冲（与预算派生同口径），
+            # 避免封顶退化成 window-1。
+            if _output_reserve <= 0:
+                _output_reserve = BUFFER_TOKENS
+            defer_ceiling = min(
+                defer_ceiling,
+                max(0, _physical_window - _output_reserve),
+            )
+        if not has_provider_evidence and before <= defer_ceiling:
+            logger.info(
+                "run_loop 迭代 %s 仅本地估算超预算（%d / %d，%.2fx），"
+                "先发一轮真实请求再决定压缩",
+                iteration,
+                before,
+                gate_budget,
+                before / max(1, gate_budget),
+            )
+            return failures
+
         # M1: 使用 ContextPipeline 统一编排（5 层渐进式压缩）
         from backend.chat.context_pipeline import ContextPipeline
+        from backend.model_catalog.context import compact_policy_for
 
         context_window = getattr(self.llm_config, "context_window", None) or 0
+        _model_id = getattr(self.llm_config, "model", None)
+        # H1: EMA 校准按 "provider:model" 隔离，避免小窗口模型污染大窗口模型。
+        _calibration_key = (
+            "{}:{}".format(
+                getattr(self.llm_config, "provider", None) or "", _model_id
+            )
+            if _model_id
+            else None
+        )
         # threshold_ratio=1.0：压到预算以内即停，与上面的 `before <= budget`
         # 门控同口径（pipeline 用 budget 而非完整窗口做分母）。
+        # v2: per-model 策略覆盖阈值 —— 小窗口模型留更大余量（更早停），
+        # 大窗口模型可以压得更贴近预算。
         pipeline = ContextPipeline(
             context_window=int(context_window),
-            budget_tokens=budget,
+            budget_tokens=gate_budget,
             threshold_ratio=1.0,
+            policy=compact_policy_for(_model_id),
+            session_id=getattr(self, "_current_session_id", None),
+            calibration_key=_calibration_key,
         )
-        messages[:], report = pipeline.prepare(messages, preserve_structure=True)
+        if anchored is not None:
+            provider_usage = {"prompt_tokens": before}
+        elif provider_prompt_tokens and provider_prompt_tokens > 0:
+            provider_usage = {"prompt_tokens": int(provider_prompt_tokens)}
+        else:
+            provider_usage = None
+        messages[:], report = pipeline.prepare(
+            messages,
+            preserve_structure=True,
+            provider_usage=provider_usage,
+            record_event=False,
+            cache_warm=self._cache_likely_warm(),
+        )
         after = report.final_tokens
 
         if report.layers_applied:
@@ -2010,10 +2232,54 @@ class SageAgent:
                 ", ".join(report.layers_applied),
             )
 
-        # 只有"压完仍超预算"才算失败并计入熔断。压不下去通常意味着本轮
-        # 灌入了超大内容，重复压缩无益。
-        if after > budget:
+        # P1-8-lite: 机械层仍压不下 → 最终准入（激进工具剪枝 + shadow 最旧
+        # 消息），避免带着超预算请求撞 provider 400 再走事后恢复。仅当超过
+        # 预算 5% 以上才触发（估算误差内不删历史）；仍压不下才计入熔断计数。
+        # 注意：最终准入会删消息，打破迭代边界"保结构"契约，故可用
+        # SAGE_COMPACT_FINAL_ADMISSION=0 关闭。
+        if (
+            after > gate_budget * _FINAL_ADMISSION_TRIGGER_RATIO
+            and _final_admission_enabled()
+        ):
+            from backend.chat.overflow_recovery import compact_for_overflow
+
+            ladder_before = after
+            ladder_messages, ladder_report = compact_for_overflow(
+                messages, max(1, int(gate_budget))
+            )
+            ladder_after = int(ladder_report.get("final_tokens", ladder_before))
+            if ladder_after < ladder_before:
+                messages[:] = ladder_messages
+                after = ladder_after
+                report.final_tokens = after
+                report.layers_applied.append("final_admission")
+                report.layer_savings["final_admission"] = ladder_before - after
+                logger.info(
+                    "run_loop 迭代 %s final admission: %d → %d tok"
+                    "（shadowed %d 条）",
+                    iteration,
+                    ladder_before,
+                    ladder_after,
+                    int(ladder_report.get("shadowed_messages", 0)),
+                )
+
+        # 单条合并遥测事件：包含机械层 + final admission 的最终结果。
+        pipeline.record_report(report)
+
+        if report.layers_applied:
+            # P1-12: 压缩可能已丢弃原文，read_file 去重状态必须重新累积。
+            self._reset_read_dedup()
+
+        if after > gate_budget:
             return failures + 1
+        # M3: 记录本轮压缩节奏，识别 rapid refill（压完又被快速填满）。
+        self._compact_guard.record()
+        if self._compact_guard.is_looping():
+            logger.warning(
+                "run_loop 迭代 %s 近期连续压缩多次（疑似 rapid refill 死循环），"
+                "建议开启新会话",
+                iteration,
+            )
         if before > 0 and after > before * _RAPID_REFILL_RATIO:
             # 压到预算内了，但回收不足 10%——单次压缩几乎白做，后续迭代
             # 大概率再次触发。只告警不熔断：预算内就是安全的。
@@ -2026,6 +2292,17 @@ class SageAgent:
                 100.0 * after / before,
             )
         return 0
+
+    def _reset_read_dedup(self) -> None:
+        """P1-12: 重置 read_file 的去重状态（新 run / 上下文压缩后调用）。"""
+        try:
+            registry = getattr(self, "tool_registry", None)
+            tool = registry.get("read_file") if registry is not None else None
+            reset = getattr(tool, "reset_read_dedup", None)
+            if callable(reset):
+                reset()
+        except Exception as exc:  # noqa: BLE001 — 去重重置失败不得影响 run
+            logger.debug("read_file 去重重置失败(忽略): %s", exc)
 
     @staticmethod
     def _should_stream(llm_client: Optional[LLMClient]) -> bool:
@@ -2086,6 +2363,11 @@ class SageAgent:
 
         # 每次 run_loop 重置未应答计数(跨会话不累积)
         self._consecutive_unanswered = 0
+        # M3: 每-run 重置压缩守卫（跨 run 不累积）
+        self._compact_guard.reset()
+        # P1-12: 每个 run 起点清空 read_file 去重状态 —— 跨 run 的历史可能
+        # 已被会话级压缩改写，旧 stub 会指向不存在于上下文中的原文。
+        self._reset_read_dedup()
         # L12-lite: 本轮 run 的中断事件 (fresh, 绑定当前事件循环)
         self._interrupt_event = asyncio.Event()
         # RT5: run 活跃窗口 —— steering 注入仅在窗口内被接受。
@@ -2107,6 +2389,12 @@ class SageAgent:
         empty_response_retries = 0
         # 预防性压缩的连续失败计数（每 run fresh，达阈值熔断）
         _compact_failures = 0
+        # v7 P0-4a: 上一轮 provider 实报 prompt_tokens（静默溢出检测用）
+        from backend.chat.overflow_recovery import usage_prompt_tokens
+
+        _last_prompt_tokens = 0
+        # P0: provider usage 锚点（每次成功响应后捕获，下次迭代压缩门控用）
+        _usage_anchor = UsageAnchor()
         # B2 工具复读守卫配置与状态（对标 hermes repetition_guard）:
         # 相同 (工具名, 规范化参数) 签名重复出现 → 软限注入提醒, 硬限拦截执行。
         try:
@@ -2311,29 +2599,33 @@ class SageAgent:
         # 工具侧就截掉模型真正需要的部分。run 级预算上调后仍远小于
         # 派生出来的上下文预算（100k token ≈ 400 KB 纯 ASCII 起步），
         # 由 microcompact / first_aid 在迭代边界兜底。
-        tool_cap_chars = int(os.getenv("SAGE_TOOL_RESULT_CAP_CHARS", "102400"))
-        remaining_budget = int(os.getenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "512000"))
+        tool_cap_chars = int(
+            os.getenv(
+                ENV_TOOL_RESULT_CAP_CHARS, str(DEFAULT_TOOL_RESULT_CAP_CHARS)
+            )
+        )
+        # P1-B: run 级预算按窗口派生（env 显式覆盖优先；窗口未知回退 512k）。
+        remaining_budget = resolve_tool_result_run_budget_chars(
+            getattr(self.llm_config, "context_window", None)
+        )
 
-        def cap_result_for_context(content: str) -> str:
-            """按单结果上限 + run 级累计预算截断进 LLM 上下文的工具结果。"""
+        spill_store = SpillStore()
+
+        def cap_result_for_context(content: str, tool_name: str = "") -> str:
+            """按单结果上限 + run 级累计预算截断，截断前先写 Spill。"""
             nonlocal remaining_budget
             # Task 8 (M5): 截图 data URL 走旁路保存原值（截断后仍可注入）。
             self._pending_tool_image_feedback = _tool_image_payload_from_content(content)
-            if len(content) <= tool_cap_chars and len(content) <= remaining_budget:
-                remaining_budget -= len(content)
-                return content
-            allowed = min(tool_cap_chars, remaining_budget)
-            if allowed <= 0:
-                return (
-                    f"[已截断] 工具结果超出 run 内上下文预算, "
-                    f"原始长度 {len(content)} 字符, 本次未注入上下文。"
-                )
-            remaining_budget -= allowed
-            return (
-                content[:allowed]
-                + f"\n[已截断: 原始长度 {len(content)} 字符, 保留前 {allowed} 字符, "
-                f"如需其余部分请用更精确的查询/offset 重试]"
+            text, consumed = cap_tool_result_for_context(
+                content,
+                tool_cap_chars,
+                remaining_budget=remaining_budget,
+                session_id=session_id or "unassigned",
+                tool_name=tool_name,
+                spill_store=spill_store,
             )
+            remaining_budget = max(0, remaining_budget - consumed)
+            return text
 
         # 2026-11-05 M3: auto / fixed 共用一条「到达上限」路径 —— 审计 →
         # plan_ceiling → 延长 / 判定轮 / 询问 / 停止。判定轮需要额外一步，
@@ -2548,7 +2840,11 @@ class SageAgent:
                 # 见 _compact_if_over_budget）。
                 # 阈值按模型实际窗口派生；env SAGE_RUN_CTX_BUDGET_TOKENS=0 关闭。
                 _compact_failures = self._compact_if_over_budget(
-                    messages, i, _compact_failures
+                    messages,
+                    i,
+                    _compact_failures,
+                    provider_prompt_tokens=_last_prompt_tokens,
+                    usage_anchor=_usage_anchor,
                 )
 
                 # Task 8 (M5): 压缩后、记录本轮消息起点前注入临时视觉/OCR
@@ -2575,6 +2871,10 @@ class SageAgent:
                 # 仍溢出按原错误面终止。重试对生成端透明：压缩标记直接嵌在被截断
                 # 的消息里，模型可自察上下文被治理过。
                 _first_aid_attempts = 0
+                # P2-A: 媒体剥离档（第 0 档）尝试计数
+                _media_strip_attempts = 0
+                # v2: 溢出恢复（第三级）尝试计数
+                _overflow_recovery_attempts = 0
                 # 2026-11-03: 提到 while 外层 —— 流式→非流式回退时也要能看到
                 # 已经下发过哪些 reasoning 增量，避免整段 reasoning 被重复发送。
                 stream_reasoning_parts: List[str] = []
@@ -2582,6 +2882,9 @@ class SageAgent:
                 # 类型/消息，前端据 phase 区分退避倒计时与在途等待。
                 last_retry_info: Optional[Dict[str, Any]] = None
                 while True:
+                    # P1-B: 记录本次尝试的请求摘要；急救/恢复若没有改变 payload，
+                    # 重试必然复现同一溢出错误（opencode/openclaw 的字节相同拒绝）。
+                    _attempt_digest = request_digest(messages, available_tools)
                     try:
                         if self._should_stream(self.llm_client):
                             saw_content_delta = False
@@ -2752,24 +3055,96 @@ class SageAgent:
                     except LLMError as overflow_err:
                         if (
                             overflow_err.type is LLMErrorType.CONTEXT_OVERFLOW
-                            and _first_aid_attempts < _MAX_FIRST_AID_ATTEMPTS
                             and not getattr(overflow_err, "_saw_content_delta", False)
                         ):
-                            _first_aid_attempts += 1
-                            _keep_recent = 6 if _first_aid_attempts == 1 else 2
-                            _before, _after = first_aid_compact(
-                                messages, keep_recent=_keep_recent
-                            )
-                            logger.warning(
-                                "run_loop 上下文溢出，第 %d 次急救压缩后重试："
-                                "估算 token %d → %d (iteration %s)",
-                                _first_aid_attempts,
-                                _before,
-                                _after,
-                                i,
-                            )
-                            continue
+                            # P2-A: 急救第 0 档 —— 先剥离媒体块（保留全部文本）。
+                            # 媒体是请求体量的重量级消耗，剥离通常一次即可恢复；
+                            # 每轮最多一次，digest 守卫保证不空重试。
+                            if (
+                                _media_strip_attempts < _MAX_MEDIA_STRIP_ATTEMPTS
+                                and contains_media(messages)
+                            ):
+                                _media_strip_attempts += 1
+                                messages[:] = strip_media_for_retry(messages)
+                                if (
+                                    request_digest(messages, available_tools)
+                                    != _attempt_digest
+                                ):
+                                    logger.warning(
+                                        "run_loop 上下文溢出，先剥离媒体块后重试"
+                                        " (iteration %s)",
+                                        i,
+                                    )
+                                    continue
+                            if _first_aid_attempts < _MAX_FIRST_AID_ATTEMPTS:
+                                _first_aid_attempts += 1
+                                _keep_recent = first_aid_keep_recent(_first_aid_attempts)
+                                _before, _after = first_aid_compact(
+                                    messages, keep_recent=_keep_recent
+                                )
+                                # P1-12: 急救截断丢弃了工具结果原文，read_file
+                                # 去重状态必须重置，避免后续 stub 指向已截断内容。
+                                self._reset_read_dedup()
+                                logger.warning(
+                                    "run_loop 上下文溢出，第 %d 次急救压缩后重试："
+                                    "估算 token %d → %d (iteration %s)",
+                                    _first_aid_attempts,
+                                    _before,
+                                    _after,
+                                    i,
+                                )
+                                if request_digest(messages, available_tools) == _attempt_digest:
+                                    logger.warning(
+                                        "run_loop 急救压缩未改变请求 payload，停止重试"
+                                    )
+                                    raise
+                                continue
+                            # v2 第三级：溢出恢复（激进剪枝 + shadow 最旧消息）
+                            if (
+                                _overflow_recovery_attempts
+                                < _MAX_OVERFLOW_RECOVERY_ATTEMPTS
+                            ):
+                                _overflow_recovery_attempts += 1
+                                _ov_report = self._overflow_recover(messages)
+                                # P1-12: shadow/激进剪枝丢弃了原文，重置去重状态。
+                                self._reset_read_dedup()
+                                logger.warning(
+                                    "run_loop 上下文溢出，溢出恢复后重试："
+                                    "shadow %d 条消息，估算 token → %d，"
+                                    "压力 %.2f (iteration %s)",
+                                    _ov_report["shadowed_messages"],
+                                    _ov_report["final_tokens"],
+                                    _ov_report["pressure_after"],
+                                    i,
+                                )
+                                if request_digest(messages, available_tools) == _attempt_digest:
+                                    logger.warning(
+                                        "run_loop 溢出恢复未改变请求 payload，停止重试"
+                                    )
+                                    raise
+                                continue
                         raise
+
+                # v7 P0-4a: provider 实报 usage —— 下一轮压缩判定用它识别静默
+                # 溢出（本地估算偏小但 provider 输入已接近/超过窗口）。
+                _last_prompt_tokens = usage_prompt_tokens(
+                    getattr(response, "usage", None)
+                )
+                # P0: 捕获本次成功响应的 provider usage，作为下次迭代压缩门控
+                # 的锚点（完整请求口径，含 system/tools）。
+                if response is not None:
+                    _usage_anchor.capture(
+                        messages,
+                        response.usage,
+                        model_key=self._anchor_model_key(),
+                    )
+                    # P2-B: 记录本次响应的缓存证据（proven/cold/assumed）。
+                    # P2-G: 携带路由键 —— 端点/模型切换时重置证据。
+                    self._cache_clock.observe(
+                        response.usage,
+                        now_monotonic=time.monotonic(),
+                        route_key=self._cache_route_key(),
+                    )
 
                 # B1 空响应守卫: 模型既无工具调用又返回空白内容时, 注入 system
                 # 提示后重试（最多 empty_response_max 次, <=0 = 关闭保持旧行为）;
@@ -3014,7 +3389,7 @@ class SageAgent:
                                 {
                                     "role": "tool",
                                     "tool_call_id": tc_p.id,
-                                    "content": cap_result_for_context(content_p),
+                                    "content": cap_result_for_context(content_p, tc_p.name),
                                 }
                             )
                             # Phase 3: 钩子反馈注入 (并行路径)
@@ -3179,7 +3554,7 @@ class SageAgent:
                                 {
                                     "role": "tool",
                                     "tool_call_id": tc_a.id,
-                                    "content": cap_result_for_context(content_a),
+                                    "content": cap_result_for_context(content_a, tc_a.name),
                                 }
                             )
                             await self._maybe_fire_error_hook(
@@ -3893,7 +4268,9 @@ class SageAgent:
         决议语义与抽离前逐行一致：approved → allowed=True；否则
         allowed=False，reason 附 ``（未获批准: answered_by）``。
         """
-        approval_req = self._build_approval_request(tc.name, args, decision)
+        approval_req = self._build_approval_request(
+            tc.name, args, decision, tool_call_id=getattr(tc, "id", None)
+        )
         yield AgentEvent(
             state=AgentState.PERMISSION_REQUEST,
             iteration=iteration,
@@ -3946,7 +4323,7 @@ class SageAgent:
             {
                 "role": "tool",
                 "tool_call_id": tc.id,
-                "content": cap_fn(result_content),
+                "content": cap_fn(result_content, tc.name),
             }
         )
 
@@ -3987,7 +4364,11 @@ class SageAgent:
         )
 
     def _build_approval_request(
-        self, tool_name: str, args: Dict[str, Any], decision: PermissionDecision
+        self,
+        tool_name: str,
+        args: Dict[str, Any],
+        decision: PermissionDecision,
+        tool_call_id: Optional[str] = None,
     ) -> ApprovalRequest:
         """组装审批请求: 脱敏参数摘要 + bash 风险等级 + 写类工具 diff 预览（U15）。"""
         risk = "safe"
@@ -4012,6 +4393,7 @@ class SageAgent:
             message=decision.reason,
             workspace_root=workspace_root,
             plugin_name=plugin_name,
+            tool_call_id=tool_call_id,
         )
 
     async def _await_approval_answer(self, req: ApprovalRequest) -> ApprovalAnswer:
@@ -4252,28 +4634,46 @@ class SageAgent:
         独立 LLM 调用，1-3 秒）造成的时间窗口：此间注入的插话缓存进队列，
         等 run_loop 首个迭代边界消费，而不是回 409 让前端静默降级为排队。
         队列在此处清空，避免上一 run 的残留跨 run 泄漏。
+
+        TEC M5: **系统通知不清空** —— 上一 run 结束时未被消费的通知
+        （如后台任务刚好在迭代边界之后完成）必须留到下一 run 送达，
+        清掉即等于丢通知（唤醒触发的完成通知会静默消失）。
         """
         self._pending_user_messages.clear()
-        self._pending_system_notes.clear()
         self._accepts_steer = True
 
     def end_accept_steer(self) -> None:
-        """关闭 steering 注入窗口（run 未启动即失败的路径调用）。"""
+        """关闭 steering 注入窗口（run 未启动即失败的路径调用）。
+
+        TEC M5: 与 ``begin_accept_steer`` 对称 —— 系统通知保留待下一 run
+        送达，用户插话仍然清空（过期插话无意义）。
+        """
         self._accepts_steer = False
         self._pending_user_messages.clear()
-        self._pending_system_notes.clear()
 
-    def inject_system_note(self, content: str) -> bool:
+    def set_delivery_ack(
+        self, hook: Optional[Callable[[List[str]], None]]
+    ) -> None:
+        """P1-1：注册后台结果交付回执 —— drain 时批量标记 delivered。"""
+        self._delivery_ack = hook
+
+    def inject_system_note(
+        self, content: str, delivery_id: Optional[str] = None
+    ) -> bool:
         """M2: 向运行中的主 agent 注入系统通知（后台子代理完成/失败）。
 
         与用户 steering 同一边界（下一迭代顶部进入 LLM 上下文），但：
         - 不落库为聊天消息（不是用户输入，避免历史里出现伪 user 气泡）；
         - 不发 STEER_CONSUMED（前端暂存区不应把它当作可撤回插话）。
+
+        P1-1：``delivery_id`` 随笔记排队，``_drain_pending_system_notes``
+        真正消费时回调 ack，交付账本据此标记 delivered（崩溃在 drain 前
+        → 保持 pending，下一轮补达，at-least-once）。
         """
         text = (content or "").strip()
         if not text or not self._accepts_steer:
             return False
-        self._pending_system_notes.append(text)
+        self._pending_system_notes.append((text, delivery_id))
         logger.info("system note: 已接收后台通知（%d 字符），下一迭代边界生效", len(text))
         return True
 
@@ -4334,15 +4734,36 @@ class SageAgent:
                 logger.warning("steering 落库失败（注入仍生效）: %s", exc)
 
     def _drain_pending_system_notes(self) -> List[str]:
-        """M2: 排空后台子代理通知（run_loop 迭代顶部调用）。"""
+        """M2: 排空后台子代理通知（run_loop 迭代顶部调用）。
+
+        P1-1：笔记真正进入本轮上下文时才调用交付回执 —— 崩溃在 drain 前
+        的 pending 记录由下一次轮次补达（at-least-once；回执失败同样重投）。
+        """
         drained: List[str] = []
+        delivery_ids: List[str] = []
         try:
             while self._pending_system_notes:
                 item = self._pending_system_notes.popleft()
-                if isinstance(item, str) and item.strip():
-                    drained.append(item)
+                text: Optional[str] = None
+                delivery_id: Optional[str] = None
+                if isinstance(item, tuple) and len(item) == 2:
+                    text, delivery_id = item
+                elif isinstance(item, str):
+                    # 防御性兼容旧队列形态（正常流程不会出现纯字符串）
+                    text = item
+                if isinstance(text, str) and text.strip():
+                    drained.append(text)
+                    if delivery_id:
+                        delivery_ids.append(str(delivery_id))
         except Exception:  # noqa: BLE001 — 通知是增强，绝不杀死 run
             logger.warning("system notes: 排空失败", exc_info=True)
+        if delivery_ids and self._delivery_ack is not None:
+            try:
+                self._delivery_ack(delivery_ids)
+            except Exception:  # noqa: BLE001 — 回执失败 → 保持 pending 重投
+                logger.debug(
+                    "delivery ack 失败 ids=%s", delivery_ids, exc_info=True
+                )
         return drained
 
     def _drain_pending_user_messages(self) -> List[Dict[str, Any]]:

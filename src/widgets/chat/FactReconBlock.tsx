@@ -14,15 +14,20 @@
  * 数据源优先级：实时 store（scout 阶段 facts + lines）> 落库回读的
  * `client_meta.scout_facts`（刷新会话后仍可见）。
  */
-import { ChevronDown, ListChecks } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Brain, ChevronDown, Eye, FileText, Globe, Link2, ListChecks, Wrench } from 'lucide-react';
+import { useEffect, useState, type ComponentType } from 'react';
 
 import {
   selectSessionSlots,
   useChatStreamStore,
 } from '../../features/send-message/chatStreamStore';
 import type { PlanStageState } from '../../features/send-message/planProgress';
-import type { ScoutFact, ScoutFactsMeta } from '../../shared/api/types/chatAndEventTypes';
+import type {
+  ScoutFact,
+  ScoutFactSection,
+  ScoutFactsMeta,
+} from '../../shared/api/types/chatAndEventTypes';
+import { FactLedgerPanel } from '../orchestration/FactLedgerPanel';
 
 export interface FactReconBlockProps {
   sessionId: string | null | undefined;
@@ -30,6 +35,46 @@ export interface FactReconBlockProps {
   messageId?: string;
   /** 落库回读的事实清单（`message.client_meta.scout_facts`）。 */
   persistedFacts?: ScoutFactsMeta | null;
+}
+
+type SourceKind = 'file' | 'web' | 'memory' | 'tool' | 'other';
+
+const SOURCE_ICONS: Record<SourceKind, ComponentType<{ className?: string }>> = {
+  file: FileText,
+  web: Globe,
+  memory: Brain,
+  tool: Wrench,
+  other: Link2,
+};
+
+/**
+ * 从来源文本推断来源类型 —— 侦察事实的来源标注是自由文本（后端解析自
+ * 行尾的 "(source: X)"），这里按关键字归类，纯展示用途，判不准时落到 other。
+ */
+export function classifySource(source: string): SourceKind {
+  const s = source.toLowerCase();
+  if (/(https?:\/\/|www\.|web|网页|网站|internet)/.test(s)) return 'web';
+  if (/(memory|记忆|memories|用户偏好|preference)/.test(s)) return 'memory';
+  if (/(tool|工具|read_file|grep|search|browser)/.test(s)) return 'tool';
+  if (/(\.py|\.ts|\.tsx|\.js|\.md|\.json|\.ya?ml|\.txt|\.csv|src\/|docs\/|\/)/.test(s)) {
+    return 'file';
+  }
+  return 'other';
+}
+
+function SourceChip({ source }: { source: string }) {
+  const kind = classifySource(source);
+  const SourceIcon = SOURCE_ICONS[kind];
+  return (
+    <span
+      data-testid="fact-recon-source"
+      data-source-kind={kind}
+      className="mt-0.5 inline-flex items-center gap-1 max-w-full px-1 py-0.5 rounded bg-bg-hover text-ui-2xs text-text-muted"
+    >
+      <SourceIcon className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="break-words">来源：{source}</span>
+    </span>
+  );
 }
 
 function isScoutActive(stage: PlanStageState | undefined): boolean {
@@ -46,6 +91,9 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   // 用户手动切换优先于自动展开策略（manual !== null ? manual : auto）。
   const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
   const [manualProcessExpanded, setManualProcessExpanded] = useState<boolean | null>(null);
+  // 「事实账本」侧面板开关 —— 仅当本会话有 sessionId 时可打开
+  // （ledger 以 sessionId 为 scope，没 sessionId 就无处可查）。
+  const [ledgerOpen, setLedgerOpen] = useState(false);
 
   // 实时数据只挂在当前流式消息上 —— 否则每条历史气泡都会重复渲染。
   const isStreamingMessage = Boolean(messageId) && streamingMessageId === messageId;
@@ -57,8 +105,22 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   const persistedList = persistedFacts?.facts ?? [];
   // 实时优先；实时为空时回落落库清单。
   const facts: ScoutFact[] = liveFacts.length > 0 ? liveFacts : persistedList;
-  const factCount = liveFacts.length > 0 ? liveFacts.length : persistedList.length;
-  const truncated = liveStage?.factsTruncated ?? persistedFacts?.truncated ?? false;
+  // P1-4：结构化小节（有则按组渲染，平铺 facts 仅作回退）。
+  const liveSections: ScoutFactSection[] = liveStage?.sections ?? [];
+  const persistedSections: ScoutFactSection[] = persistedFacts?.sections ?? [];
+  const sections = liveSections.length > 0 ? liveSections : persistedSections;
+  const sectionFactCount = sections.reduce((sum, section) => sum + section.items.length, 0);
+  // 分组视图渲染的是小节全量条目（后端不截断 sections）——计数与截断
+  // 提示必须同口径，不能沿用被截断到 12 条的扁平 facts（评审 HIGH）。
+  const grouped = sections.length > 0;
+  const factCount = grouped
+    ? sectionFactCount
+    : liveFacts.length > 0
+      ? liveFacts.length
+      : persistedList.length;
+  const truncated = grouped
+    ? false
+    : (liveStage?.factsTruncated ?? persistedFacts?.truncated ?? false);
   const processLines = liveStage?.lines ?? [];
   const elapsedMs = liveStage?.elapsedMs;
   const scoutActive = isScoutActive(liveStage);
@@ -75,7 +137,7 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   const expanded = manualExpanded ?? autoExpand;
   const processExpanded = manualProcessExpanded ?? autoExpand;
 
-  if (!liveStage && facts.length === 0) return null;
+  if (!liveStage && facts.length === 0 && sections.length === 0) return null;
 
   return (
     <div
@@ -115,7 +177,37 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
 
       {expanded && (
         <div className="mt-1.5 space-y-2">
-          {facts.length > 0 && (
+          {sections.length > 0 ? (
+            <div className="space-y-2" data-testid="fact-recon-sections">
+              {sections.map((section, sectionIndex) => (
+                <div key={`${sectionIndex}-${section.title}`}>
+                  <div
+                    data-testid={`fact-recon-section-${sectionIndex}`}
+                    className="text-text-muted font-medium"
+                  >
+                    {section.title}（{section.items.length}）
+                  </div>
+                  <ol className="space-y-1.5 mt-1">
+                    {section.items.map((fact, index) => (
+                      <li
+                        key={`${sectionIndex}-${index}-${fact.text.slice(0, 24)}`}
+                        data-testid={`fact-recon-section-item-${sectionIndex}-${index}`}
+                        className="flex gap-1.5"
+                      >
+                        <span className="text-text-muted shrink-0 tabular-nums">{index + 1}.</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="whitespace-pre-wrap break-words text-ui-sm text-text">
+                            {fact.text}
+                          </div>
+                          {fact.source && <SourceChip source={fact.source} />}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          ) : facts.length > 0 ? (
             <ol className="space-y-1.5" data-testid="fact-recon-list">
               {facts.map((fact, index) => (
                 <li
@@ -129,19 +221,12 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
                     <div className="whitespace-pre-wrap break-words text-ui-sm text-text">
                       {fact.text}
                     </div>
-                    {fact.source && (
-                      <span
-                        data-testid="fact-recon-source"
-                        className="mt-0.5 inline-block max-w-full px-1 py-0.5 rounded bg-bg-hover text-ui-2xs text-text-muted break-words"
-                      >
-                        来源：{fact.source}
-                      </span>
-                    )}
+                    {fact.source && <SourceChip source={fact.source} />}
                   </div>
                 </li>
               ))}
             </ol>
-          )}
+          ) : null}
 
           {truncated && (
             <div data-testid="fact-recon-truncated" className="text-text-muted">
@@ -182,7 +267,25 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
               )}
             </div>
           )}
+
+          {sessionId && (
+            <div className="pt-1 border-t border-border">
+              <button
+                type="button"
+                data-testid="fact-recon-ledger-open"
+                onClick={() => setLedgerOpen(true)}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-text-muted hover:text-text hover:bg-bg-hover transition-colors text-ui-2xs"
+              >
+                <Eye className="w-3 h-3" aria-hidden="true" />
+                <span>事实账本</span>
+              </button>
+            </div>
+          )}
         </div>
+      )}
+
+      {ledgerOpen && sessionId && (
+        <FactLedgerPanel scope={sessionId} onClose={() => setLedgerOpen(false)} />
       )}
     </div>
   );

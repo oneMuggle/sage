@@ -6,6 +6,7 @@ import { clsx } from 'clsx';
 import {
   AlertCircle,
   Bot,
+  Briefcase,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -13,6 +14,7 @@ import {
   ListTodo,
   Loader2,
   MessageSquare,
+  Moon,
   Network,
   PauseCircle,
   Play,
@@ -40,6 +42,8 @@ const SOURCE_ICON: Record<UnifiedTaskSource, LucideIcon> = {
   todo: ListTodo,
   scheduled: CalendarClock,
   evolution: Sparkles,
+  off_peak: Moon,
+  job: Briefcase,
 };
 
 const STATUS_ICON: Record<TaskCenterStatus, LucideIcon> = {
@@ -98,6 +102,16 @@ export function TaskCenterCard({ entry, actions, compact = false }: TaskCenterCa
   const showRunNow = entry.source === 'scheduled';
   const isGoalRunning = showPauseResume && entry.status === 'running';
 
+  // 批次 3C-J11: job 源的进度式卡死徽章（后端 v36 stalled 派生）。
+  const isJobStalled = entry.source === 'job' && entry.meta.stalled === 1;
+  const stallReason = isJobStalled ? entry.meta.stallReason : null;
+  const stallTitle =
+    stallReason === 'no_progress'
+      ? t('taskCenter.job.stallReason.no_progress')
+      : stallReason === 'transport_dead'
+        ? t('taskCenter.job.stallReason.transport_dead')
+        : t('taskCenter.job.stalled');
+
   return (
     <div className="group flex items-start gap-2 px-3 py-1.5 rounded-md hover:bg-bg-hover transition-colors">
       <button
@@ -142,6 +156,25 @@ export function TaskCenterCard({ entry, actions, compact = false }: TaskCenterCa
           {entry.status === 'failed' && entry.error && (
             <span className="text-ui-2xs text-error truncate" title={entry.error}>
               {entry.error}
+            </span>
+          )}
+          {entry.source === 'off_peak' &&
+            typeof entry.meta.waitReason === 'string' &&
+            entry.meta.waitReason && (
+              <span className="text-ui-2xs text-muted truncate" title={entry.meta.waitReason}>
+                {entry.meta.waitReason}
+                {typeof entry.meta.queuePosition === 'number'
+                  ? ` · #${entry.meta.queuePosition}`
+                  : ''}
+              </span>
+            )}
+          {isJobStalled && (
+            <span
+              className="flex items-center gap-1 text-ui-2xs text-warning shrink-0"
+              title={stallTitle}
+            >
+              <AlertCircle className="w-3 h-3" aria-hidden />
+              {t('taskCenter.job.stalled')}
             </span>
           )}
         </div>

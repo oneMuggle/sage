@@ -4,7 +4,7 @@ description: 学术研究全流程辅助，支持选题构思、文献调研、�
 license: MIT
 compatibility: all
 when_to_use: 用户提到学术研究、选题、文献调研、可行性分析、研究计划
-allowed-tools: web_search web_fetch read write edit bash
+allowed-tools: web_search web_fetch read write edit bash research_pipeline literature_pipeline
 triggers: [学术研究, 选题, 文献调研, 可行性报告, research-project]
 ---
 
@@ -79,3 +79,12 @@ triggers: [学术研究, 选题, 文献调研, 可行性报告, research-project
 | `deficiency_repair` | 缺陷修补 | 针对已知短板改进 |
 | `combination_innovation` | 组合创新 | 两项技术的互补结合 |
 | `scalability_validation` | 规模化验证 | 在更大规模条件下验证已有方法 |
+
+## 与科研工作区联动
+
+项目已建立科研工作区（`/research` 路由）时，**以工作区状态为唯一事实来源**，不要另起一套：
+
+- 用 `research_pipeline` 工具 `action="status"` 查询 9 阶段流水线当前阶段与待决策 checkpoint；
+- 阶段推进必须由用户明确确认后，才能 `action="confirm"` 再 `action="advance"`（confirm/skip 代表用户决策，禁止自作主张）；
+- 文献环节用 `literature_pipeline` 工具（`create/next/prepare/record/run`）驱动文献调研内核，不要手动改运行目录；
+- 产物（RQ Brief / 大纲 / 稿件的关键文件）登记用 `research_pipeline` 的 `action="record_artifact"`，阶段与 kind 要匹配 handoff 白名单。

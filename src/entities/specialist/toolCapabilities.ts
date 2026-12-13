@@ -82,7 +82,7 @@ export const TOOL_CAPABILITY_PACKS: readonly ToolCapabilityPack[] = [
     id: 'memory',
     label: '记忆与会话检索',
     description: '检索历史记忆与会话，并写入新的长期记忆',
-    tools: ['memory_search', 'session_search', 'memory_save'],
+    tools: ['memory_search', 'session_search', 'session_read', 'memory_save'],
     requiresMode: 'workspace_write',
   },
   {

@@ -139,11 +139,8 @@ class TestShutdown:
 
 
 class TestRegisterExitNotification:
-    def test_pushes_to_background_notification_queue(self, monkeypatch) -> None:
-        from backend.services import background_notifications as bn_mod
-
-        fresh = bn_mod.BackgroundNotificationQueue()
-        monkeypatch.setattr(bn_mod, "_global_queue", fresh)
+    def test_pushes_to_notification_outbox(self) -> None:
+        from backend.services import notification_outbox
 
         registry = BashSessionRegistry()
         try:
@@ -152,8 +149,12 @@ class TestRegisterExitNotification:
             while time.monotonic() < deadline and session.status() != STATUS_EXITED:
                 time.sleep(0.05)
             assert registry.register_exit_notification(session.shell_id, session_id="s-1") is True
-            # 已退出 → 立即推入队列
-            items = fresh.drain()
+            # 已退出 → 立即写入 outbox
+            items = [
+                it
+                for it in notification_outbox.drain_outbox()
+                if it.get("kind") == "background_task"
+            ]
             assert len(items) == 1
             assert items[0]["shell_id"] == session.shell_id
             assert items[0]["status"] == "succeeded"

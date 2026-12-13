@@ -7,7 +7,7 @@
  * - 进度条（GoalProgress）
  * - 操作按钮（start/pause/cancel/delete）
  */
-import { Play, Pause, XCircle, Trash2, ChevronRight } from 'lucide-react';
+import { Play, Pause, XCircle, Trash2, ChevronRight, RotateCcw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import { useGoalStore } from '../../entities/autonomous-goals/goalStore';
@@ -26,18 +26,26 @@ const STATUS_VARIANT: Record<GoalStatus, 'default' | 'secondary' | 'outline' | '
   pending: 'secondary',
   running: 'default',
   paused: 'outline',
+  waiting: 'outline',
+  blocked: 'destructive',
+  disarmed: 'outline',
   completed: 'default',
   failed: 'destructive',
   cancelled: 'outline',
+  usage_limited: 'secondary',
 };
 
 const STATUS_LABEL: Record<GoalStatus, string> = {
   pending: '等待中',
   running: '运行中',
   paused: '已暂停',
+  waiting: '等待屏障',
+  blocked: '受阻',
+  disarmed: '已解除续跑',
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',
+  usage_limited: '配额受限',
 };
 
 export function GoalCard({ goal }: GoalCardProps) {
@@ -45,6 +53,7 @@ export function GoalCard({ goal }: GoalCardProps) {
   const start = useGoalStore((s) => s.start);
   const pause = useGoalStore((s) => s.pause);
   const cancel = useGoalStore((s) => s.cancel);
+  const resume = useGoalStore((s) => s.resume);
   const remove = useGoalStore((s) => s.delete);
 
   const handleNavigate = () => navigate(`/goals/${goal.id}`);
@@ -101,6 +110,12 @@ export function GoalCard({ goal }: GoalCardProps) {
               暂停
             </Button>
           )}
+          {goal.status === 'paused' && goal.session_id && (
+            <Button size="sm" variant="primary" onClick={() => void resume(goal.id)}>
+              <RotateCcw className="w-3.5 h-3.5 mr-1" />
+              续跑
+            </Button>
+          )}
           {(goal.status === 'running' || goal.status === 'paused') && (
             <Button size="sm" variant="ghost" onClick={() => void cancel(goal.id)}>
               <XCircle className="w-3.5 h-3.5 mr-1" />
@@ -142,9 +157,7 @@ export interface GoalCardAuditReport {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function evaluateGoalCardAudit(
-  input: GoalCardAuditInput,
-): GoalCardAuditReport {
+export function evaluateGoalCardAudit(input: GoalCardAuditInput): GoalCardAuditReport {
   const goalId = input.goalId.trim();
   const title = input.title.trim();
   const total = Math.max(0, Math.trunc(input.totalStepCount));
@@ -176,9 +189,7 @@ export function evaluateGoalCardAudit(
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function exportGoalCardAuditJson(
-  input: GoalCardAuditInput,
-): string {
+export function exportGoalCardAuditJson(input: GoalCardAuditInput): string {
   return JSON.stringify(evaluateGoalCardAudit(input));
 }
 // eslint-disable-next-line react-refresh/only-export-components

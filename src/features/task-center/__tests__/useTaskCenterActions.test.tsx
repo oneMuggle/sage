@@ -19,12 +19,20 @@ vi.mock('../../../entities/orchestration/laneBoardStore', () => ({
 vi.mock('../../../shared/api/scheduledClient', () => ({
   scheduledClient: { runNow: vi.fn() },
 }));
+vi.mock('../../../shared/api/offPeakApi', () => ({
+  offPeakApi: { cancel: vi.fn() },
+}));
+vi.mock('../../../shared/api/jobsApi', () => ({
+  jobsApi: { cancel: vi.fn() },
+}));
 vi.mock('../../send-message/useChat', () => ({ cancelSessionStream: vi.fn() }));
 
 import { cancelGoal, pauseGoal, startGoal } from '../../../entities/autonomous-goals/goalApi';
 import { useEvolutionRunStore } from '../../../entities/evolution/evolutionRunStore';
 import { useOrchestrationFocusStore } from '../../../entities/orchestration/orchestrationFocusStore';
 import { invoke } from '../../../shared/api/desktopInvoke';
+import { jobsApi } from '../../../shared/api/jobsApi';
+import { offPeakApi } from '../../../shared/api/offPeakApi';
 import { scheduledClient } from '../../../shared/api/scheduledClient';
 import { cancelSessionStream } from '../../send-message/useChat';
 import { useTaskCenterStore } from '../taskCenterStore';
@@ -68,7 +76,12 @@ describe('useTaskCenterActions', () => {
     vi.resetAllMocks();
     probedPath = '';
     // open() 会写 taskCenterStore 的抽屉状态，跨用例清理避免顺序耦合
-    useTaskCenterStore.setState({ shellStream: null, delivery: null });
+    useTaskCenterStore.setState({
+      shellStream: null,
+      delivery: null,
+      jobOutput: null,
+      offPeakDetail: null,
+    });
     useEvolutionRunStore.getState().reset();
   });
 
@@ -105,6 +118,40 @@ describe('useTaskCenterActions', () => {
     const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
     await act(() => result.current.cancel(entry({})));
     expect(cancelGoal).toHaveBeenCalledWith('g1');
+  });
+
+  it('off_peak cancel 调 offPeakApi.cancel', async () => {
+    vi.mocked(offPeakApi.cancel).mockResolvedValue(undefined as never);
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    await act(() =>
+      result.current.cancel(
+        entry({
+          id: 'off_peak:o1',
+          source: 'off_peak',
+          status: 'queued',
+          detailPath: null,
+          cancelRef: { source: 'off_peak', rawId: 'o1' },
+        }),
+      ),
+    );
+    expect(offPeakApi.cancel).toHaveBeenCalledWith('o1');
+  });
+
+  it('job cancel 调 jobsApi.cancel', async () => {
+    vi.mocked(jobsApi.cancel).mockResolvedValue(undefined as never);
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    await act(() =>
+      result.current.cancel(
+        entry({
+          id: 'job:j1',
+          source: 'job',
+          status: 'running',
+          detailPath: null,
+          cancelRef: { source: 'job', rawId: 'j1' },
+        }),
+      ),
+    );
+    expect(jobsApi.cancel).toHaveBeenCalledWith('j1');
   });
 
   it('goal pause / resume 调 pauseGoal / startGoal', async () => {
@@ -269,6 +316,36 @@ describe('useTaskCenterActions', () => {
       ),
     );
     expect(useTaskCenterStore.getState().delivery).toMatchObject({ kind: 'office', entryId: 'r1' });
+  });
+
+  it('open: job 条目打开作业输出抽屉（批次 2E）', () => {
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    act(() =>
+      result.current.open(
+        entry({
+          id: 'job:j1',
+          source: 'job',
+          detailPath: null,
+          openTarget: { kind: 'job-output', jobId: 'j1' },
+        }),
+      ),
+    );
+    expect(useTaskCenterStore.getState().jobOutput).toBe('j1');
+  });
+
+  it('open: off_peak 条目打开闲时详情抽屉（批次 2E）', () => {
+    const { result } = renderHook(() => useTaskCenterActions(), { wrapper });
+    act(() =>
+      result.current.open(
+        entry({
+          id: 'off_peak:o1',
+          source: 'off_peak',
+          detailPath: null,
+          openTarget: { kind: 'off-peak-detail', taskId: 'o1' },
+        }),
+      ),
+    );
+    expect(useTaskCenterStore.getState().offPeakDetail).toBe('o1');
   });
 
   it('open: 普通条目走 detailPath 路由跳转', () => {

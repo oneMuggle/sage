@@ -30,6 +30,14 @@ def task(**overrides):
         "mode": "deliver",
         "last_result_message_id": None,
         "last_duration_ms": None,
+        # Phase 1 occurrence ledger
+        "pending_occurrence_run_id": None,
+        "pending_occurrence_scheduled_at": None,
+        # v36 per-task misfire overrides
+        "misfire_grace_ms": None,
+        "misfire_on_miss": None,
+        # v41 per-task timezone
+        "timezone": None,
     }
     row.update(overrides)
     return row

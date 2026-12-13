@@ -7,6 +7,9 @@
 - **零 SDK 依赖**：只用 ``httpx``，不引入 ``anthropic`` Python 包。
 - **消息格式转换**：Anthropic 的 system 消息是顶层 ``system`` 字段，
   工具调用用 content block 而非 tool_calls 数组。
+- **Prompt caching（P1-4）**：``system`` 用 content block 数组形态，
+  第 1 段（稳定前缀）末尾挂 ``cache_control: {"type": "ephemeral"}``
+  显式声明缓存断点；易变段（附件 / 记忆 / 环境快照）不挂断点。
 - **认证**：``x-api-key`` + ``anthropic-version`` 头。
 - **Usage**：Anthropic 不报告 cache 分片时保持 0；cache_creation_input_tokens
   和 cache_read_input_tokens 存在时映射到 ``cache_write`` / ``cache_read``。
@@ -48,6 +51,136 @@ _ANTHROPIC_VERSION = "2023-06-01"
 # 品牌化别名）全部原生支持 image input。故按「不是 2」判定，而不是枚举
 # ``claude-3`` / ``claude-4`` 子串——后者会漏掉别名形态。
 _ANTHROPIC_LEGACY_NON_VISION_MARKERS = ("claude-2", "claude-instant")
+
+#: 不支持 prompt caching 的模型标记。Anthropic 的 prompt caching 自
+#: claude-3-5-sonnet 起才提供；Claude 3 与 Claude 2 收到 ``cache_control``
+#: 会被服务端忽略，故按"命中即跳过"处理。
+#: 注意 ``claude-3-5-sonnet`` **不含** ``claude-3-sonnet`` 子串，两者不冲突；
+#: 品牌化别名（``claude-sonnet-4-5`` 等）也不命中，缓存保持开启。
+_ANTHROPIC_NO_CACHE_MARKERS = (
+    "claude-2",
+    "claude-instant",
+    "claude-3-opus",
+    "claude-3-sonnet",
+    "claude-3-haiku",
+)
+
+#: Anthropic 单请求最多允许 4 个 ``cache_control`` 断点。
+_ANTHROPIC_MAX_CACHE_BREAKPOINTS = 4
+#: system 稳定段之外的滚动消息断点数。system 1 + messages 2 ≤ 4，
+#: 留 1 个余量给 provider 未来的限制变化。
+_MAX_MESSAGE_CACHE_BREAKPOINTS = 2
+
+
+def _supports_prompt_cache(model: str) -> bool:
+    """判断该 model 是否支持 Anthropic prompt caching。
+
+    Args:
+        model: 模型 id，如 ``"claude-sonnet-4-5"`` / ``"claude-3-5-sonnet"``。
+
+    Returns:
+        True: 支持缓存断点；False: 命中旧模型标记，应跳过 ``cache_control``。
+    """
+    name = (model or "").lower()
+    if not name:
+        # 模型 id 缺失 → 无法判断能力，保守关闭缓存
+        return False
+    return not any(marker in name for marker in _ANTHROPIC_NO_CACHE_MARKERS)
+
+
+def _build_system_prompt(
+    system_parts: List[str],
+    *,
+    enable_cache: bool = True,
+) -> Union[str, List[Dict[str, Any]]]:
+    """构建 Anthropic ``system`` 字段：稳定前缀挂显式 cache 断点。
+
+    Anthropic 的 ``system`` 支持两种形态——字符串（单段）或 content block
+    数组（多段）。多段形态下每段可挂 ``cache_control``，显式声明缓存断点：
+    Anthropic 的缓存按**前缀**命中，断点之前的内容逐字节相同即可复用 KV。
+
+    分段约定与 ``backend.chat.history_context`` 的装配顺序一一对应：
+
+    - 第 1 段 = 头部 system（基础系统提示词 + 技能），跨轮稳定 → **挂断点**
+    - 后续段 = 易变块（附件上下文 / 记忆 / 环境快照），每轮变化 → 不挂
+
+    易变内容混进断点之前会让整段缓存失效，所以断点只挂在第 1 段末尾。
+
+    Args:
+        system_parts: 按消息顺序排列的 system 消息内容
+        enable_cache: 是否挂 ``cache_control`` 断点（默认 True）
+
+    Returns:
+        无内容 → 空字符串；关闭缓存 → 拼接后的字符串（与旧请求体一致）；
+        否则返回 content block 数组。
+    """
+    parts = [str(part) for part in system_parts if part]
+    if not parts:
+        return ""
+    if not enable_cache:
+        return "\n\n".join(parts)
+
+    blocks: List[Dict[str, Any]] = []
+    for index, part in enumerate(parts):
+        block: Dict[str, Any] = {"type": "text", "text": part}
+        if index == 0:
+            # 稳定前缀末尾挂断点：Anthropic 按前缀命中，此处之后的内容
+            # （易变块）不会污染这一段缓存。
+            block["cache_control"] = {"type": "ephemeral"}
+        blocks.append(block)
+    return blocks
+
+
+def _attach_cache_control(message: Dict[str, Any]) -> bool:
+    """把 ``cache_control`` 挂到消息最后一个 content block（原地修改）。
+
+    字符串 content 先转成单 block 数组——Anthropic 只认 block 上的断点。
+    没有可标记内容时返回 False（调用方不计入断点预算）。
+    """
+    content = message.get("content")
+    if isinstance(content, str):
+        if not content:
+            return False
+        message["content"] = [
+            {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}
+        ]
+        return True
+    if isinstance(content, list) and content:
+        last = content[-1]
+        if not isinstance(last, dict):
+            return False
+        marked = dict(last)
+        marked["cache_control"] = {"type": "ephemeral"}
+        message["content"] = content[:-1] + [marked]
+        return True
+    return False
+
+
+def _mark_message_cache_breakpoints(
+    api_messages: List[Dict[str, Any]],
+    *,
+    max_breakpoints: int = _MAX_MESSAGE_CACHE_BREAKPOINTS,
+) -> None:
+    """给最近若干条 user 角色消息挂 ``cache_control``（原地修改）。
+
+    Anthropic 只缓存显式断点之前的前缀；system 断点之后的对话历史若不
+    标记，长会话每轮都要重新编码全部 messages。这里从尾部向前找 user 轮
+    （tool 结果在 Anthropic wire 上也是 user 角色），把断点挂在其最后一个
+    content block 上——下一次请求新增的 assistant/tool 消息即可复用这段
+    前缀缓存。
+
+    只标记 user 角色：assistant 消息（尤其带 thinking 的）在不同请求间的
+    重放形状更易漂移，不适合作为跨请求前缀锚点。
+    """
+    marked = 0
+    for index in range(len(api_messages) - 1, -1, -1):
+        if marked >= max_breakpoints:
+            break
+        message = api_messages[index]
+        if message.get("role") != "user":
+            continue
+        if _attach_cache_control(message):
+            marked += 1
 
 
 def model_capabilities(model: str) -> ModelCapabilities:
@@ -163,12 +296,16 @@ class AnthropicProvider(ProviderClient):
         **settings: Any,
     ) -> Dict[str, Any]:
         # 分离 system 消息（Anthropic 用顶层字段）
-        system_text: Optional[str] = None
+        # P1-4: 收集**全部** system 消息而非只留最后一条——标准装配会依次
+        # 产出「头部 system（稳定）+ 附件 system + trailing_system（易变）」，
+        # 只留最后一条会把基础系统提示词整段丢掉。
+        system_parts: List[str] = []
         api_messages: List[Dict[str, Any]] = []
         for msg in messages:
             role = msg.role.value if isinstance(msg.role, Role) else str(msg.role)
             if role == "system":
-                system_text = msg.content
+                if msg.content:
+                    system_parts.append(str(msg.content))
                 continue
             api_messages.append(_serialize_message(msg))
 
@@ -177,8 +314,20 @@ class AnthropicProvider(ProviderClient):
             "max_tokens": settings.get("max_tokens", 4096),
             "messages": api_messages,
         }
-        if system_text is not None:
-            body["system"] = system_text
+        # P1-4: 稳定前缀挂显式 cache 断点。设置项 ``cache_system_prompt``
+        # 可显式关闭（False）或强制开启（True）；缺省按模型能力自动判定。
+        cache_override = settings.get("cache_system_prompt")
+        if cache_override is None:
+            enable_cache = _supports_prompt_cache(model)
+        else:
+            enable_cache = bool(cache_override)
+        system_field = _build_system_prompt(system_parts, enable_cache=enable_cache)
+        if system_field:
+            body["system"] = system_field
+        # P0: system 断点之外的滚动消息断点。只缓存 system 会让长会话的
+        # messages 前缀每轮重写；给最近 1–2 个 user 轮挂断点即可复用历史。
+        if enable_cache:
+            _mark_message_cache_breakpoints(api_messages)
         if "temperature" in settings:
             body["temperature"] = settings["temperature"]
         if "top_p" in settings:

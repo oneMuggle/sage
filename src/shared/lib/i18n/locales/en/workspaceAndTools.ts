@@ -456,6 +456,17 @@ export const enWorkspaceAndTools = {
   'orchestration.board.level.fresh': 'fresh',
   'orchestration.board.level.stale': 'stale',
   'orchestration.board.level.dead': 'dead',
+  'orchestration.board.total': 'Total',
+  'orchestration.board.done': 'Done',
+  'orchestration.board.failed': 'Failed',
+  'orchestration.board.running': 'Running',
+  'orchestration.board.tokens': 'Tokens',
+  'orchestration.board.elapsed': 'Elapsed',
+  'orchestration.lane.elapsed': 'elapsed',
+  'orchestration.lane.duration': 'total duration',
+  'orchestration.lane.tokens': 'Tokens used',
+  'orchestration.lane.parent': 'Parent task',
+  'orchestration.lane.retries': 'Retry count',
 
   // ─── A4 delivery-package decision drawer ─────
   'orchestration.drawer.close': 'Close',
@@ -496,6 +507,18 @@ export const enWorkspaceAndTools = {
   'orchestration.drawer.tddViolations': 'Violations',
   'orchestration.drawer.tddViolationsCount': '{n} times',
   'orchestration.drawer.tddTestRuns': 'Test runs',
+
+  // ─── Plan revision history (run.plan.updated / M3) ─────
+  'orchestration.planRevision.title': 'Plan revisions',
+  'orchestration.planRevision.initial': 'Initial snapshot ({n} tasks)',
+  'orchestration.planRevision.empty': 'No revisions yet',
+  'orchestration.planRevision.error': 'Failed to load revisions',
+  'orchestration.planRevision.retry': 'Retry',
+  'orchestration.planRevision.unparseable': 'Plan snapshot could not be parsed',
+  'orchestration.planRevision.noChanges': 'No changes from previous revision',
+  'orchestration.planRevision.added': 'Added task',
+  'orchestration.planRevision.removed': 'Removed task',
+  'orchestration.planRevision.changed': 'Changed task',
 
   // ─── Session export (U18 HTML session export) ──────
   'session.export_failed': 'Export failed: {message}',

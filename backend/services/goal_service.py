@@ -7,16 +7,24 @@ GoalService: 目标生命周期管理、多轮执行、完成度审查、智能�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import os
+import socket
 import uuid
-from typing import Any, Dict, List, Optional
+from contextlib import suppress
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
 
+from backend.core.errors import LLMError, LLMErrorType
 from backend.data.goal_repository import GoalRepository
 from backend.domain.autonomous_goals import (
+    BlockReason,
     DegradationLevel,
     ExecutionBudget,
     ExecutionRound,
     Goal,
+    GoalReasonCode,
     GoalStatus,
     TimeWindow,
 )
@@ -25,11 +33,77 @@ from backend.domain.execution_conditions import (
     TriggerMode,
 )
 from backend.services.checkpoint_manager import CheckpointManager, CheckpointReport
-from backend.services.goal_notifications import get_goal_notification_queue
+from backend.services.goal_gates import (
+    gate_fingerprint,
+    gate_max_attempts_for,
+    normalize_quality_gates,
+    run_quality_gates,
+)
+from backend.services.goal_verifier import GoalVerifier, VerifierVerdict, heuristic_complete
+from backend.services.notification_outbox import push_goal_notification
+from backend.services.task_recovery import register_loop_task, unregister_loop_task
 from backend.services.time_window_manager import TimeWindowManager
-from backend.utils.timezones import ensure_utc, utc_now
+from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
+
+
+def _round_made_no_progress(
+    previous_percentage: float,
+    checkpoint_report: CheckpointReport,
+    round_result: ExecutionRound,
+) -> bool:
+    """本轮是否毫无推进 —— 检查点完成度没涨，且一个子任务都没成功。
+
+    这是 M2.2 "连续多轮无推进即阻塞"的机械判据：不用 LLM 判断，
+    只看客观计数，避免模型把"卡住"说成"还在努力"。
+    """
+    if checkpoint_report.progress_percentage > previous_percentage:
+        return False
+    return round_result.tasks_succeeded <= 0
+
+
+#: 长轮执行期间的 lease 续约间隔（秒）。GoalRepository 默认 lease 120s，
+#: 单轮超过 lease 会被 task_recovery 误判为僵尸进程而回收。
+LOOP_HEARTBEAT_INTERVAL_SECONDS = 30.0
+
+#: Phase 2：连续 N 轮"无成功子任务且完成度未提升"→ 自动 BLOCKED（熔断）。
+NO_PROGRESS_BLOCK_THRESHOLD = 3
+
+#: Phase 2：连续 N 轮同一错误原因 → 自动 BLOCKED（同因熔断）。
+SAME_CAUSE_BLOCK_THRESHOLD = 3
+
+#: G7：verifier 连续 N 轮报告同一缺口 → 自动 BLOCKED（避免无限重审）。
+REPEATED_VERIFIER_GAP_THRESHOLD = 3
+
+#: G7：连续 N 次审计 verifier 调用失败（拿不到 next_action）→ fail-closed 停止。
+AUDIT_VERIFIER_FAILURE_THRESHOLD = 3
+
+#: Phase 2：每 N 轮注入一次终态审计提示（禁止把轮次/心跳当进展）。
+AUDIT_EVERY_ROUNDS = 5
+
+#: G9：显式等待的硬过期上限（秒）。屏障目标始终未到达时也必须唤醒，
+#: 防止目标无限期挂起（fail-open）。
+MAX_BARRIER_WAIT_SECONDS = 1800
+
+#: G9：执行循环停泊等待屏障时的轮询间隔（秒）。
+WAIT_POLL_INTERVAL_SECONDS = 15.0
+
+#: G9：允许作为等待屏障的 kind 集合。
+WAIT_KINDS = frozenset({"job", "session", "pid", "seconds", "delegation"})
+
+#: G12：LLM 限流未附带 retry_after 时的默认恢复等待（秒）。
+USAGE_RECOVERY_DEFAULT_SECONDS = 3600.0
+
+#: G12：限流恢复时刻的夹紧区间（秒）—— 太短会立刻再撞限流，太长会误报。
+USAGE_RECOVERY_MIN_SECONDS = 60.0
+USAGE_RECOVERY_MAX_SECONDS = 6 * 3600.0
+
+#: G14：fresh-context handoff 各字段的字符上限（整段 prompt 约 ≤ 2000 字）。
+FRESH_CONTEXT_FIELD_LIMIT = 300
+
+#: v36：本进程世代。重启后 RUNNING 目标由恢复扫描置 PAUSED(restart)。
+GOAL_BOOT_ID = f"{socket.gethostname()}:{uuid.uuid4().hex[:8]}"
 
 
 class GoalService:
@@ -40,10 +114,19 @@ class GoalService:
         goal_repository: Optional[GoalRepository] = None,
         checkpoint_manager: Optional[CheckpointManager] = None,
         time_window_manager: Optional[TimeWindowManager] = None,
+        verifier: Optional[GoalVerifier] = None,
+        job_registry: Optional[Any] = None,
     ) -> None:
         self.goal_repo = goal_repository or GoalRepository()
         self.checkpoint_mgr = checkpoint_manager or CheckpointManager()
         self.time_window_mgr = time_window_manager or TimeWindowManager()
+        self.verifier = verifier or GoalVerifier()
+        # G9：等待屏障需要观测真实后台作业（JobRegistry）。未注入时，
+        # job/session/delegation 类等待一律拒绝进入（fail-closed）。
+        self.job_registry = job_registry
+        # 进程内执行循环句柄（goal_id → asyncio.Task）。pause/block/disarm/
+        # cancel 需要能主动停止正在跑的长循环，而不是只改状态等下一轮检查。
+        self._loop_tasks: Dict[str, asyncio.Task[Any]] = {}
 
     # ─── CRUD ───────────────────────────────────────────────────────
 
@@ -56,6 +139,8 @@ class GoalService:
         session_id: Optional[str] = None,
         trigger_mode: TriggerMode = TriggerMode.IMMEDIATE,
         execution_conditions: Optional[List[ExecutionCondition]] = None,
+        quality_gates: Optional[List[Dict[str, Any]]] = None,
+        fresh_context: bool = False,
     ) -> Goal:
         """创建新目标
 
@@ -67,6 +152,10 @@ class GoalService:
             session_id: 关联会话 ID
             trigger_mode: 触发模式（立即 / 条件）
             execution_conditions: 执行条件列表（CONDITIONAL 模式使用）
+            quality_gates: 确定性质量门禁（G8）：每轮 LLM 审计前执行的
+                命令列表，如 ``[{"command": "pytest -q", "max_attempts": 3}]``
+            fresh_context: G14：每轮 prompt 只用不可变目标 + 上一轮结构化
+                交接，不累积历史
         """
         goal = Goal(
             id=f"goal_{uuid.uuid4().hex[:12]}",
@@ -78,6 +167,8 @@ class GoalService:
             budget=budget or ExecutionBudget(),
             trigger_mode=trigger_mode,
             execution_conditions=execution_conditions or [],
+            quality_gates=normalize_quality_gates(quality_gates),
+            fresh_context=bool(fresh_context),
         )
 
         created = self.goal_repo.create(goal)
@@ -109,182 +200,1338 @@ class GoalService:
 
     async def start_execution(self, goal_id: str) -> Goal:
         """
-        启动目标执行
+        启动目标执行（TEC L1 单飞认领）
 
-        1. 检查目标状态（必须 PENDING 或 PAUSED）
-        2. 检查时间窗口（如果不在闲时，等待或立即执行）
-        3. 启动执行循环
+        1. 原子 SQL：status → running + claim_running 0→1 + 设置 lease
+        2. 并发第二次调用 rowcount=0 → raise ConflictError
+        3. 启动 asyncio.Task 执行循环（同时注册到 task_recovery 跟踪表）
         """
-        goal = self.goal_repo.get(goal_id)
-        if not goal:
-            raise ValueError(f"Goal not found: {goal_id}")
-
-        if goal.status not in (GoalStatus.PENDING, GoalStatus.PAUSED):
+        now = utc_now()
+        goal = self.goal_repo.claim_and_start(
+            goal_id,
+            new_status="running",
+            started_at=now.isoformat(),
+        )
+        if goal is not None:
+            goal.boot_id = GOAL_BOOT_ID
+            # G13：开始执行即刷新进度基线时间（提醒扫描的起点）。
+            goal.progress_updated_at = now
+            self.goal_repo.update(goal)
+        if goal is None:
+            existing = self.goal_repo.get(goal_id)
+            if existing is None:
+                raise ValueError(f"Goal not found: {goal_id}")
             raise ValueError(
-                f"Cannot start goal in status {goal.status.value}. "
-                f"Expected PENDING or PAUSED."
+                f"Cannot start goal in status {existing.status.value}. "
+                f"Expected PENDING or PAUSED (not already claimed)."
             )
 
-        # 更新状态
-        goal.status = GoalStatus.RUNNING
-        goal.started_at = utc_now()
-        self.goal_repo.update(goal)
+        loop_task = asyncio.create_task(self._execute_loop(goal_id))
+        self._loop_tasks[goal_id] = loop_task
 
-        # 启动执行循环（异步）
-        asyncio.create_task(self._execute_loop(goal_id))
+        def _on_loop_done(task: asyncio.Task[Any], gid: str = goal_id) -> None:
+            """任务结束时清理句柄；仅当仍指向同一 task 时移除。"""
+            if self._loop_tasks.get(gid) is task:
+                self._loop_tasks.pop(gid, None)
 
-        logger.info(f"Started execution for goal: {goal_id}")
+        loop_task.add_done_callback(_on_loop_done)
+        register_loop_task(goal_id, loop_task)
+        logger.info(f"Started execution for goal: {goal_id} (single-flight claim)")
         return goal
 
     async def pause_execution(self, goal_id: str) -> Goal:
-        """暂停目标执行"""
+        """暂停目标执行（同时释放 claim）"""
         goal = self.goal_repo.get(goal_id)
         if not goal:
             raise ValueError(f"Goal not found: {goal_id}")
 
-        if goal.status != GoalStatus.RUNNING:
+        if goal.status not in (GoalStatus.RUNNING, GoalStatus.WAITING):
             raise ValueError(f"Cannot pause goal in status {goal.status.value}")
 
         goal.status = GoalStatus.PAUSED
+        goal.wait_on = None
+        goal.status_reason = {
+            "code": GoalReasonCode.USER_REQUEST,
+            "detail": "用户暂停",
+        }
+        self.goal_repo.release_claim(goal_id)
         self.goal_repo.update(goal)
+        self._cancel_loop_task(goal_id)
 
         logger.info(f"Paused execution for goal: {goal_id}")
         return goal
 
     async def cancel_execution(self, goal_id: str) -> Goal:
-        """取消目标执行"""
+        """取消目标执行（终态不可逆 + 释放 claim）"""
         goal = self.goal_repo.get(goal_id)
         if not goal:
             raise ValueError(f"Goal not found: {goal_id}")
 
-        goal.status = GoalStatus.CANCELLED
-        goal.completed_at = utc_now()
-        self.goal_repo.update(goal)
+        self.goal_repo.try_update_terminal_status(
+            goal_id, "cancelled", completed_at=utc_now().isoformat(),
+        )
+        self.goal_repo.release_claim(goal_id)
+        self._cancel_loop_task(goal_id)
 
         logger.info(f"Cancelled execution for goal: {goal_id}")
+        return self.goal_repo.get(goal_id) or goal
+
+    # ─── 细粒度生命周期（BLOCKED / DISARMED） ────────────────────────
+
+    async def block_execution(
+        self, goal_id: str, reason: BlockReason
+    ) -> Goal:
+        """阻塞目标执行（附原因码，不自动续轮）。"""
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
+
+        if goal.status not in (
+            GoalStatus.PENDING,
+            GoalStatus.RUNNING,
+            GoalStatus.PAUSED,
+        ):
+            raise ValueError(
+                f"Cannot block goal in status {goal.status.value}"
+            )
+
+        goal.status = GoalStatus.BLOCKED
+        goal.block_reason = reason.to_dict()
+        goal.status_reason = reason.to_dict()
+        self.goal_repo.release_claim(goal_id)
+        self.goal_repo.update(goal)
+        self._cancel_loop_task(goal_id)
+        push_goal_notification(goal)
+
+        logger.info(
+            "Blocked goal %s: [%s] %s", goal_id, reason.code, reason.detail
+        )
         return goal
 
-    # ─── 执行循环 ──────────────────────────────────────────────────
+    async def disarm_execution(self, goal_id: str) -> Goal:
+        """解除自动续轮（状态保留，不自动执行，用户可手动 resume）。"""
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
 
-    async def _execute_loop(self, goal_id: str) -> None:
-        """
-        主执行循环
+        if goal.status not in (
+            GoalStatus.PENDING,
+            GoalStatus.PAUSED,
+            GoalStatus.BLOCKED,
+        ):
+            raise ValueError(
+                f"Cannot disarm goal in status {goal.status.value}"
+            )
 
-        while not terminated:
-          1. 时间窗口检查
-          2. 执行一轮
-          3. 检查点验证
-          4. 完成度审查
-          5. 决策：继续/停止/降级
+        goal.status = GoalStatus.DISARMED
+        goal.block_reason = None
+        goal.status_reason = {
+            "code": GoalReasonCode.USER_REQUEST,
+            "detail": "用户解除自动续轮",
+        }
+        self.goal_repo.release_claim(goal_id)
+        self.goal_repo.update(goal)
+        self._cancel_loop_task(goal_id)
+
+        logger.info("Disarmed goal %s", goal_id)
+        return goal
+
+    async def resume_execution(self, goal_id: str) -> Goal:
+        """恢复被 BLOCKED / DISARMED / PAUSED / USAGE_LIMITED 的目标到 PENDING。"""
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
+
+        if goal.status not in (
+            GoalStatus.BLOCKED,
+            GoalStatus.DISARMED,
+            GoalStatus.PAUSED,
+            GoalStatus.WAITING,
+            # G12：用户可无视 recoverable_at 手动提前重试。
+            GoalStatus.USAGE_LIMITED,
+        ):
+            raise ValueError(
+                f"Cannot resume goal in status {goal.status.value}"
+            )
+
+        goal.status = GoalStatus.PENDING
+        goal.last_error = None
+        goal.block_reason = None
+        goal.status_reason = None
+        goal.wait_on = None
+        goal.recoverable_at = None
+        self.goal_repo.update(goal)
+
+        logger.info("Resumed goal %s → PENDING", goal_id)
+        return goal
+
+    # ─── G9 显式等待（WAITING 相位 / 等待屏障） ──────────────────────
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        """进程是否存活（``os.kill(pid, 0)`` 探测，不发送信号）。"""
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # 进程存在但属于其它用户：可观测即视为存活。
+            return True
+        except OSError:
+            return False
+        return True
+
+    def _session_has_live_jobs(self, session_id: str) -> bool:
+        """会话是否至少有一个非终态后台作业（等待必须有真实载体）。"""
+        if self.job_registry is None:
+            return False
+        try:
+            snapshots = self.job_registry.list_jobs(owner=session_id)
+        except Exception:  # noqa: BLE001 — 无法确认 → 视为无活跃作业
+            logger.debug(
+                "list_jobs failed for session %s", session_id, exc_info=True
+            )
+            return False
+        for snapshot in snapshots or []:
+            status = getattr(snapshot, "status", None)
+            if status is not None and not getattr(
+                status, "is_terminal", False
+            ):
+                return True
+        return False
+
+    def _validate_wait_on(self, wait_on: Any) -> Dict[str, Any]:
+        """校验并归一化等待屏障配置；非法配置抛 ``ValueError``。"""
+        if not isinstance(wait_on, dict):
+            raise ValueError("wait_on 必须是对象")
+        kind = str(wait_on.get("kind") or "")
+        if kind not in WAIT_KINDS:
+            raise ValueError(f"未知的等待类型: {kind or '(空)'}")
+
+        normalized: Dict[str, Any] = {"kind": kind}
+        if kind == "job":
+            job_id = str(wait_on.get("job_id") or "").strip()
+            if not job_id:
+                raise ValueError("等待后台作业必须提供 job_id")
+            if self.job_registry is None:
+                raise ValueError("未配置作业注册表，无法等待后台作业")
+            try:
+                snapshot = self.job_registry.status_of(job_id)
+            except Exception as exc:  # noqa: BLE001 — 查询失败按非法处理
+                raise ValueError(f"作业注册表查询失败: {exc}") from exc
+            if snapshot is None:
+                raise ValueError(f"后台作业不存在: {job_id}")
+            status = getattr(snapshot, "status", snapshot)
+            if getattr(status, "is_terminal", False):
+                raise ValueError(f"后台作业已终态，无需等待: {job_id}")
+            normalized["job_id"] = job_id
+        elif kind in ("session", "delegation"):
+            session_id = str(wait_on.get("session_id") or "").strip()
+            if not session_id:
+                raise ValueError(f"等待 {kind} 必须提供 session_id")
+            if self.job_registry is None:
+                raise ValueError("未配置作业注册表，无法等待会话作业")
+            if not self._session_has_live_jobs(session_id):
+                raise ValueError(
+                    f"会话 {session_id} 没有运行中的后台作业，拒绝进入等待"
+                )
+            normalized["session_id"] = session_id
+        elif kind == "pid":
+            try:
+                pid = int(wait_on.get("pid"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("等待进程必须提供有效 pid") from exc
+            if pid <= 0 or not self._pid_alive(pid):
+                raise ValueError(f"进程不存在或不可观测: {pid}")
+            normalized["pid"] = pid
+        else:  # seconds
+            try:
+                seconds = float(wait_on.get("seconds"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("等待时长必须提供 seconds") from exc
+            if not 0 < seconds <= MAX_BARRIER_WAIT_SECONDS:
+                raise ValueError(
+                    f"等待时长必须在 (0, {MAX_BARRIER_WAIT_SECONDS}] 秒"
+                )
+            normalized["seconds"] = seconds
+        return normalized
+
+    async def enter_wait(
+        self,
+        goal_id: str,
+        wait_on: Dict[str, Any],
+        reason: Optional[str] = None,
+    ) -> Goal:
+        """G9：让目标进入显式 WAITING 相位并释放认领。
+
+        等待不消耗轮次预算；``_wait_barrier_met`` 判定到期或事件到达后由
+        调用方（续跑驱动 / 执行循环）``resolve_wait`` 唤醒。
         """
         goal = self.goal_repo.get(goal_id)
         if not goal:
-            logger.error(f"Goal {goal_id} not found in execute_loop")
+            raise ValueError(f"Goal not found: {goal_id}")
+        if goal.status in (
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.CANCELLED,
+        ):
+            raise ValueError(
+                f"Cannot wait on terminal goal {goal.status.value}"
+            )
+
+        normalized = self._validate_wait_on(wait_on)
+        normalized["since"] = utc_now().isoformat()
+        goal.status = GoalStatus.WAITING
+        goal.wait_on = normalized
+        goal.status_reason = {
+            "code": GoalReasonCode.WAIT,
+            "detail": reason or f"等待 {normalized['kind']}",
+        }
+        self.goal_repo.release_claim(goal_id)
+        self.goal_repo.update(goal)
+
+        logger.info(
+            "Goal %s entered WAITING (%s)", goal_id, normalized["kind"]
+        )
+        return goal
+
+    async def resolve_wait(
+        self, goal_id: str, reason: Optional[str] = None
+    ) -> Optional[Goal]:
+        """G9：唤醒等待中的目标（WAITING → PENDING，清空 wait_on）。
+
+        非 WAITING 状态视为幂等 no-op。唤醒不推送通知（避免噪声）。
+        """
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            return None
+        if goal.status is not GoalStatus.WAITING:
+            return goal
+
+        goal.status = GoalStatus.PENDING
+        goal.wait_on = None
+        goal.status_reason = None
+        self.goal_repo.update(goal)
+        logger.info(
+            "Goal %s wait resolved%s", goal_id,
+            f"：{reason}" if reason else "",
+        )
+        return goal
+
+    @staticmethod
+    def _parse_wait_since(value: Any) -> Optional[Any]:
+        """解析 ``wait_on.since``；缺失或畸形返回 None（调用方 fail-open）。"""
+        from datetime import datetime
+
+        if not isinstance(value, str) or not value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            return None
+        return parsed
+
+    def _wait_barrier_met(self, goal: Goal) -> bool:  # noqa: PLR0911 — fail-open 多出口，每种等待类型独立短路
+        """G9：等待屏障是否已满足（事件到达 / 计时到期 / 硬过期）。
+
+        任何观测失败一律 fail-open 返回 True：等待屏障只负责"尽快唤醒"，
+        不允许因注册表/进程查询异常把目标永久挂起。
+        """
+        wait_on = goal.wait_on
+        if not wait_on:
+            return True
+        since = self._parse_wait_since(wait_on.get("since"))
+        if since is None:
+            return True
+        elapsed = (utc_now() - since).total_seconds()
+        if elapsed >= MAX_BARRIER_WAIT_SECONDS:
+            return True
+
+        kind = wait_on.get("kind")
+        if kind == "seconds":
+            try:
+                seconds = float(wait_on.get("seconds", 0))
+            except (TypeError, ValueError):
+                return True
+            return elapsed >= seconds
+        if kind == "job":
+            job_id = wait_on.get("job_id")
+            if not job_id or self.job_registry is None:
+                return True
+            try:
+                snapshot = self.job_registry.status_of(str(job_id))
+            except Exception:  # noqa: BLE001 — 注册表异常 fail-open
+                return True
+            if snapshot is None:
+                return True
+            status = getattr(snapshot, "status", snapshot)
+            return bool(getattr(status, "is_terminal", True))
+        if kind in ("session", "delegation"):
+            session_id = wait_on.get("session_id")
+            if not session_id or self.job_registry is None:
+                return True
+            try:
+                snapshots = self.job_registry.list_jobs(owner=str(session_id))
+            except Exception:  # noqa: BLE001 — 注册表异常 fail-open
+                return True
+            for snapshot in snapshots or []:
+                status = getattr(snapshot, "status", None)
+                if status is not None and not getattr(
+                    status, "is_terminal", False
+                ):
+                    return False
+            return True
+        if kind == "pid":
+            try:
+                pid = int(wait_on.get("pid"))
+            except (TypeError, ValueError):
+                return True
+            return not self._pid_alive(pid)
+        return True
+
+    # ─── 执行循环 ──────────────────────────────────────────────────
+
+    # ─── v36 兼容垫片（测试替身/旧仓储无新方法时降级）────────────────
+
+    def _begin_round(
+        self, goal_id: str, round_number: int, started_at: Any
+    ) -> Optional[str]:
+        fn = getattr(self.goal_repo, "begin_execution_round", None)
+        if callable(fn):
+            try:
+                return fn(goal_id, round_number, started_at)
+            except Exception:  # noqa: BLE001 — 账本失败不阻断执行
+                logger.debug("begin_execution_round failed", exc_info=True)
+        return None
+
+    def _finish_round(
+        self, round_id: Optional[str], round_result: ExecutionRound
+    ) -> None:
+        if not round_id:
+            return
+        fn = getattr(self.goal_repo, "finish_execution_round", None)
+        if callable(fn):
+            try:
+                fn(round_id, round_result)
+            except Exception:  # noqa: BLE001
+                logger.debug("finish_execution_round failed", exc_info=True)
+
+    def _fail_round(self, round_id: Optional[str], error: str) -> None:
+        if not round_id:
+            return
+        fn = getattr(self.goal_repo, "fail_execution_round", None)
+        if callable(fn):
+            try:
+                fn(round_id, error)
+            except Exception:  # noqa: BLE001
+                logger.debug("fail_execution_round failed", exc_info=True)
+
+    def _save_goal_cas(self, goal: Goal, expected_revision: int) -> bool:
+        """CAS 保存；仓储无 ``update_cas``（测试替身）时退化为 update。"""
+        fn = getattr(self.goal_repo, "update_cas", None)
+        if callable(fn):
+            return bool(fn(goal, expected_revision))
+        self.goal_repo.update(goal)
+        return True
+
+    async def _execute_loop(self, goal_id: str) -> None:
+        """
+        主执行循环（TEC L1 heartbeat + L2 终态不可逆写入）
+
+        - 每轮开始重新读取目标状态：pause/block/disarm/cancel 会立即终止循环。
+        - 心跳由独立 task 按 ``LOOP_HEARTBEAT_INTERVAL_SECONDS`` 续约，覆盖
+          单轮执行时间超过 lease（120s）的场景。
+        - 时间窗口外释放 claim 等待；睡醒后重新 CAS 认领，避免与其它执行者
+          重复运行。
+        - 预算耗尽时把 RUNNING 收口为 PAUSED（而非让 lease 过期被 recovery
+          回退成 PENDING）。
+        """
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            logger.error("Goal %s not found in execute_loop", goal_id)
             return
 
+        heartbeat_task = asyncio.create_task(self._heartbeat_loop(goal_id))
+        claim_held = True
+        exited_due_to_budget = False
+        budget_stop_reason: Optional[Dict[str, str]] = None
+        # Phase 2：进程内无进展熔断计数（重启由 recovery→PAUSED 消除自动续跑）。
+        no_progress_streak = 0
+
         try:
-            while await self._should_continue(goal):
+            while True:
+                fresh = self.goal_repo.get(goal_id)
+                if fresh is None:
+                    break
+                if fresh.status in (
+                    GoalStatus.PAUSED,
+                    GoalStatus.BLOCKED,
+                    GoalStatus.DISARMED,
+                    GoalStatus.COMPLETED,
+                    GoalStatus.FAILED,
+                    GoalStatus.CANCELLED,
+                ):
+                    logger.info(
+                        "Goal %s: status=%s, stopping execution loop",
+                        goal_id, fresh.status.value,
+                    )
+                    break
+                goal = fresh
+
+                # G9：显式等待 —— 释放认领、停泊轮询屏障；等待不消耗轮预算。
+                if fresh.status is GoalStatus.WAITING:
+                    goal, claim_held = await self._park_until_wait_resolved(
+                        goal_id, claim_held
+                    )
+                    if goal is None:
+                        break
+                    fresh = self.goal_repo.get(goal_id)
+                    if fresh is None or fresh.status in (
+                        GoalStatus.PAUSED,
+                        GoalStatus.BLOCKED,
+                        GoalStatus.DISARMED,
+                        GoalStatus.COMPLETED,
+                        GoalStatus.FAILED,
+                        GoalStatus.CANCELLED,
+                    ):
+                        break
+                    claimed = self.goal_repo.try_claim(goal_id)
+                    if claimed is None:
+                        logger.info(
+                            "Goal %s: claim lost while waiting on barrier",
+                            goal_id,
+                        )
+                        break
+                    goal = claimed
+                    goal.status = GoalStatus.RUNNING
+                    self.goal_repo.update(goal)
+                    claim_held = True
+                    continue
+
+                if not await self._should_continue(goal):
+                    budget_stop_reason = self._budget_stop_reason(goal)
+                    exited_due_to_budget = True
+                    break
+
                 # 1. 时间窗口检查
                 if not self.time_window_mgr.should_execute_now(goal):
                     next_time = self.time_window_mgr.get_next_execution_time(goal)
                     wait_seconds = (next_time - utc_now()).total_seconds()
 
                     logger.info(
-                        f"Goal {goal_id}: outside time window, "
-                        f"waiting {wait_seconds:.0f}s until {next_time}"
+                        "Goal %s: outside time window, waiting %.0fs until %s",
+                        goal_id, wait_seconds, next_time,
                     )
                     goal.status = GoalStatus.PAUSED
+                    self.goal_repo.release_claim(goal_id)
                     self.goal_repo.update(goal)
+                    claim_held = False
 
-                    # 等待到下次执行时间（最多等 1 小时，避免长睡眠）
                     await asyncio.sleep(min(wait_seconds, 3600))
 
-                    # 重新加载目标（可能被用户修改）
-                    goal = self.goal_repo.get(goal_id)
-                    if not goal or goal.status == GoalStatus.CANCELLED:
+                    fresh = self.goal_repo.get(goal_id)
+                    if fresh is None or fresh.status in (
+                        GoalStatus.CANCELLED,
+                        GoalStatus.BLOCKED,
+                        GoalStatus.DISARMED,
+                    ):
                         break
-
+                    claimed = self.goal_repo.try_claim(goal_id)
+                    if claimed is None:
+                        logger.info(
+                            "Goal %s: claim lost while waiting for time window; "
+                            "another executor is running this goal",
+                            goal_id,
+                        )
+                        break
+                    goal = claimed
                     goal.status = GoalStatus.RUNNING
                     self.goal_repo.update(goal)
+                    claim_held = True
                     continue
 
-                # 2. 执行一轮
-                round_result = await self.execute_round(goal_id)
+                # 2. 执行一轮（v36：轮次账本 + revision 快照）
+                revision_before = int(goal.revision)
+                round_id = self._begin_round(
+                    goal_id, goal.current_round + 1, utc_now()
+                )
+                try:
+                    round_result = await self.execute_round(goal_id)
+                except BaseException as exc:
+                    self._fail_round(round_id, repr(exc))
+                    raise
 
-                # 重新加载目标
+                # 3. heartbeat lease 续约（兜底；后台心跳 task 仍在运行）
+                self.goal_repo.heartbeat_lease(goal_id)
+
                 goal = self.goal_repo.get(goal_id)
                 if not goal:
                     break
+
+                if int(goal.revision) != revision_before:
+                    # 用户在轮次执行期间编辑/暂停/取消：本轮写回丢弃，避免
+                    # 旧轮结果覆盖新状态。轮次仍记入账本供审计。
+                    self._finish_round(round_id, round_result)
+                    logger.warning(
+                        "Goal %s: round %d discarded (revision %s → %s)",
+                        goal_id,
+                        round_result.round_number,
+                        revision_before,
+                        goal.revision,
+                    )
+                    continue
 
                 goal.rounds.append(round_result)
                 goal.current_round += 1
                 goal.total_tokens_used += round_result.tokens_used
 
-                # 3. 检查点验证
+                # G12：LLM 配额/限流 —— 本轮直接收口 USAGE_LIMITED，不参与
+                # 普通失败判定；recoverable_at 到期后由调度器回 PENDING。
+                if round_result.usage_limited:
+                    self._finish_round(round_id, round_result)
+                    applied = self._apply_usage_limited(
+                        goal, round_result, revision_before
+                    )
+                    if not applied:
+                        # 用户并发修改：按新状态继续循环。
+                        continue
+                    claim_held = False
+                    logger.warning(
+                        "Goal %s usage limited until %s",
+                        goal_id,
+                        (round_result.usage_limited or {}).get(
+                            "recoverable_at"
+                        ),
+                    )
+                    break
+
+                # stop_on_failure：本轮有失败子任务即熔断（G2）
+                if goal.budget.stop_on_failure and round_result.tasks_failed > 0:
+                    self._finish_round(round_id, round_result)
+                    detail = (
+                        f"stop_on_failure：本轮 {round_result.tasks_failed} 个"
+                        "子任务失败，已停止"
+                    )
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.STOP_ON_FAILURE,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        # 用户并发修改：本轮熔断写回被丢弃，继续按新状态循环。
+                        continue
+                    claim_held = False
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    break
+
+                # 4. 检查点验证
+                previous_percentage = goal.completion_percentage
                 checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
                 goal.completion_percentage = checkpoint_report.progress_percentage
+                # G13：完成度变化即刷新活跃时间（提醒扫描按此判定长期不动）。
+                if goal.completion_percentage != previous_percentage:
+                    goal.progress_updated_at = utc_now()
+                # G7：失败检查点集合的确定性缺口指纹 —— 缺口熔断的唯一来源，
+                # 不依赖 LLM verifier 是否被调用。
+                round_result.gap_fingerprint = self._checkpoint_gap_fingerprint(
+                    checkpoint_report
+                )
 
-                # 4. 完成度审查（Phase 3: LLM 审查）
+                # 4.5 G8：确定性质量门禁 —— LLM 审查前执行；失败即跳过本轮
+                # 审查/审计，把门禁输出作为下一轮反馈；连续失败达上限熔断。
+                gate_failure = await self._evaluate_quality_gates(
+                    goal, round_result
+                )
+                if gate_failure is not None:
+                    self._finish_round(round_id, round_result)
+                    if (
+                        gate_failure["attempt"]
+                        >= gate_failure["max_attempts"]
+                    ):
+                        detail = (
+                            f"质量门禁连续 {gate_failure['attempt']} 轮失败："
+                            f"{gate_failure['command']}"
+                        )
+                        applied = self._apply_auto_block(
+                            goal,
+                            GoalReasonCode.GATE_FAILED,
+                            detail,
+                            expected_revision=revision_before,
+                        )
+                        if not applied:
+                            continue
+                        claim_held = False
+                        logger.warning(
+                            "Goal %s auto-blocked: %s", goal_id, detail
+                        )
+                        break
+                    if not self._save_goal_cas(goal, revision_before):
+                        logger.warning(
+                            "Goal %s: gate failure save discarded "
+                            "(revision changed)",
+                            goal_id,
+                        )
+                        continue
+                    await asyncio.sleep(5)
+                    continue
+
+                # 5. 完成度审查（Phase 3: LLM 审查）
                 is_complete = await self._review_completion(goal, checkpoint_report)
 
                 if is_complete:
-                    goal.status = GoalStatus.COMPLETED
-                    # 2026-11-09: 目标完成通知（独立队列，Electron 经
-                    # notifications/pending 的 goal_notifications 键消费）
-                    get_goal_notification_queue().push(goal)
-                    goal.completed_at = utc_now()
-                    self.goal_repo.update(goal)
-                    logger.info(f"Goal {goal_id} completed at round {goal.current_round}")
+                    self._finish_round(round_id, round_result)
+                    # D3 终态不可逆：先写终态，迟到写回静默丢弃
+                    committed = self.goal_repo.try_update_terminal_status(
+                        goal_id, "completed", completed_at=utc_now().isoformat(),
+                    )
+                    if committed:
+                        # 重新加载 goal 以获取终态快照（通知正文依赖 status）
+                        goal = self.goal_repo.get(goal_id) or goal
+                        push_goal_notification(goal)
+                        logger.info(
+                            "Goal %s completed at round %d", goal_id, goal.current_round,
+                        )
+                    # 释放 claim（终态后不再需要）
+                    self.goal_repo.release_claim(goal_id)
+                    claim_held = False
                     break
 
-                # 5. 保存进度
-                self.goal_repo.update(goal)
+                # 5.0 Phase 2：审计轮独立 verifier 复核（只记录，不改判定）
+                await self._audit_round(
+                    goal, checkpoint_report, round_result.round_number
+                )
+                # 审计结果（llm_review）写回轮次账本。
+                self._finish_round(round_id, round_result)
 
-                # 6. 短暂间隔（避免过快循环）
+                # 5.01 Phase 2：同因熔断（连续 N 轮同一错误原因 → 立即阻塞，
+                # 即使期间偶有部分任务成功也不空转到 max_rounds）
+                cause_streak = self._repeated_error_streak(goal.rounds)
+                if cause_streak >= SAME_CAUSE_BLOCK_THRESHOLD:
+                    detail = (
+                        f"连续 {cause_streak} 轮同一错误原因："
+                        f"{self._error_signature(goal.rounds[-1])[:120]}"
+                    )
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.SAME_ERROR,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        continue
+                    claim_held = False
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    break
+
+                # 5.1 Phase 2：无进展熔断（连续 N 轮零成功且完成度未涨）
+                no_progress_streak = self._next_no_progress_streak(
+                    no_progress_streak,
+                    round_result,
+                    previous_percentage,
+                    goal.completion_percentage,
+                )
+                if no_progress_streak >= NO_PROGRESS_BLOCK_THRESHOLD:
+                    detail = (
+                        f"连续 {no_progress_streak} 轮无推进"
+                        "（无成功子任务且完成度未提升），已自动阻塞"
+                    )
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.NO_PROGRESS,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        continue
+                    claim_held = False
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    break
+
+                # 5.2 G6/G7 熔断：重复回复 / 无工具动作 / 同一缺口 / verifier 失效
+                breaker = self._round_breaker_reason(goal, checkpoint_report)
+                if breaker is not None:
+                    code, detail = breaker
+                    applied = self._apply_auto_block(
+                        goal,
+                        code,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    if not applied:
+                        continue
+                    claim_held = False
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    break
+
+                # 6. 保存进度（CAS：用户并发编辑/暂停时丢弃本轮写回）
+                if not self._save_goal_cas(goal, revision_before):
+                    logger.warning(
+                        "Goal %s: round %d save discarded (revision changed)",
+                        goal_id,
+                        round_result.round_number,
+                    )
+                    continue
+
+                # 7. 短暂间隔（避免过快循环）
                 await asyncio.sleep(5)
 
+            # 预算耗尽：循环正常退出但目标仍是 RUNNING —— 收口为 PAUSED，
+            # 释放 claim，等待用户上调预算后 resume。
+            if exited_due_to_budget and claim_held:
+                current = self.goal_repo.get(goal_id)
+                if current is not None and current.status is GoalStatus.RUNNING:
+                    current.status = GoalStatus.PAUSED
+                    current.status_reason = budget_stop_reason or {
+                        "code": GoalReasonCode.ROUND_LIMIT,
+                        "detail": "达到执行预算上限",
+                    }
+                    current.last_error = current.last_error or (
+                        "达到执行预算上限，执行循环已暂停"
+                    )
+                    self.goal_repo.release_claim(goal_id)
+                    self.goal_repo.update(current)
+                    push_goal_notification(current)
+                    claim_held = False
+
+        except asyncio.CancelledError:
+            logger.info("Goal %s execution loop cancelled", goal_id)
+            raise
+
         except Exception as e:
-            logger.error(f"Goal {goal_id} execution failed: {e}")
+            logger.error("Goal %s execution failed: %s", goal_id, e)
             goal = self.goal_repo.get(goal_id)
             if goal:
-                goal.status = GoalStatus.FAILED
-                goal.last_error = str(e)
-                goal.completed_at = utc_now()
                 await self._apply_degradation(goal, e)
-                self.goal_repo.update(goal)
-                # 2026-11-09: 目标失败通知。放在 last_error / 持久化之后，
-                # 这样通知正文能带上失败原因；_apply_degradation 内的守卫
-                # 保证同一次失败不会推两条。
-                get_goal_notification_queue().push(goal)
+                # D3 终态不可逆写入（迟到写回 rowcount=0 静默丢弃）
+                committed = self.goal_repo.try_update_terminal_status(
+                    goal_id, "failed",
+                    completed_at=utc_now().isoformat(),
+                    last_error=str(e),
+                    degradation_level=goal.degradation_level.value,
+                )
+                if committed:
+                    # 重新加载 goal 以获取终态快照（含 last_error / completed_at）
+                    goal = self.goal_repo.get(goal_id) or goal
+                    push_goal_notification(goal)
+                # 释放 claim
+                self.goal_repo.release_claim(goal_id)
+        finally:
+            heartbeat_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat_task
+            unregister_loop_task(goal_id)
+
+    async def _heartbeat_loop(self, goal_id: str) -> None:
+        """执行循环期间按固定间隔续约 lease，防止长轮被 recovery 误回收。
+
+        G11：同一 tick 顺带刷新未收口轮次账本的 ``heartbeat_at`` —— 进程
+        崩溃后恢复扫描按最后心跳结算中断轮的活跃时长（而非整段墙钟）。
+        """
+        while True:
+            await asyncio.sleep(LOOP_HEARTBEAT_INTERVAL_SECONDS)
+            try:
+                self.goal_repo.heartbeat_lease(goal_id)
+                heartbeat_rounds = getattr(
+                    self.goal_repo, "heartbeat_open_rounds", None
+                )
+                if heartbeat_rounds is not None:
+                    heartbeat_rounds(goal_id)
+            except Exception:  # noqa: BLE001 — 心跳失败不拖垮执行循环
+                logger.debug(
+                    "Goal %s: heartbeat failed", goal_id, exc_info=True
+                )
+
+    def _cancel_loop_task(self, goal_id: str) -> None:
+        """停止在飞的执行循环（线程安全）。
+
+        pause/block/disarm/cancel 都可能从非事件循环线程（如 API 线程池）
+        调用；与 JobRegistry 同款：跨线程时用 ``call_soon_threadsafe``。
+        """
+        task = self._loop_tasks.pop(goal_id, None)
+        if task is None or task.done():
+            return
+        loop = task.get_loop()
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            task.cancel()
+            return
+        try:
+            loop.call_soon_threadsafe(task.cancel)
+        except RuntimeError:  # pragma: no cover — loop 已关闭
+            logger.debug("Goal %s: loop closed, skip task cancel", goal_id)
 
     async def _should_continue(self, goal: Goal) -> bool:
         """判断是否应该继续执行"""
         # 状态检查
         if goal.status in (GoalStatus.COMPLETED, GoalStatus.FAILED, GoalStatus.CANCELLED):
             return False
+        return self._budget_stop_reason(goal) is None
 
-        # 预算检查
+    def _budget_stop_reason(self, goal: Goal) -> Optional[Dict[str, str]]:
+        """返回预算耗尽的具体原因码（v36：PAUSED 不再只有笼统文案）。"""
         if goal.current_round >= goal.budget.max_rounds:
             logger.info(f"Goal {goal.id}: max rounds reached ({goal.budget.max_rounds})")
-            return False
+            return {
+                "code": GoalReasonCode.ROUND_LIMIT,
+                "detail": f"达到最大轮次 {goal.budget.max_rounds}",
+            }
 
-        if goal.started_at:
-            elapsed_hours = (utc_now() - ensure_utc(goal.started_at)).total_seconds() / 3600
-            if elapsed_hours >= goal.budget.max_hours:
-                logger.info(
-                    f"Goal {goal.id}: max hours reached "
-                    f"({elapsed_hours:.1f} >= {goal.budget.max_hours})"
-                )
-                return False
+        # 时长预算按"累计活跃执行时长"计（Phase 2 wait barrier）：
+        # 时间窗等待、PAUSED 间隙、轮间 sleep 都不消耗 max_hours。
+        active_hours = self._active_seconds(goal) / 3600
+        if active_hours >= goal.budget.max_hours:
+            logger.info(
+                f"Goal {goal.id}: active-hours budget reached "
+                f"({active_hours:.2f} >= {goal.budget.max_hours})"
+            )
+            return {
+                "code": GoalReasonCode.TIME_BUDGET,
+                "detail": f"达到活跃时长预算 {goal.budget.max_hours}h",
+            }
 
         if goal.total_tokens_used >= goal.budget.max_tokens:
             logger.info(
                 f"Goal {goal.id}: max tokens reached "
                 f"({goal.total_tokens_used} >= {goal.budget.max_tokens})"
             )
-            return False
+            return {
+                "code": GoalReasonCode.TOKEN_BUDGET,
+                "detail": f"达到 token 预算 {goal.budget.max_tokens}",
+            }
+        return None
 
+    @staticmethod
+    def _next_no_progress_streak(
+        streak: int,
+        round_result: ExecutionRound,
+        previous_percentage: float,
+        current_percentage: float,
+    ) -> int:
+        """更新"连续无推进"计数：有成功子任务或完成度上涨即清零。"""
+        made_progress = (
+            round_result.tasks_succeeded > 0
+            or current_percentage > previous_percentage
+        )
+        return 0 if made_progress else streak + 1
+
+    @staticmethod
+    def _active_seconds(goal: Goal) -> float:
+        """累计活跃执行时长（Phase 2 wait barrier 的计量口径）。
+
+        只统计已完成轮次的 ``completed_at - started_at``；时间窗等待、
+        PAUSED 间隙、轮间 sleep 都不计入，等待不消耗时长预算。
+        """
+        total = 0.0
+        for record in goal.rounds:
+            if record.completed_at is None:
+                continue
+            total += max(
+                0.0, (record.completed_at - record.started_at).total_seconds()
+            )
+        return total
+
+    @staticmethod
+    def _gate_attempt_streak(
+        rounds: List[ExecutionRound], command: str
+    ) -> int:
+        """统计轮次尾部"连续同一门禁失败"的轮数（断链即停）。"""
+        target = gate_fingerprint(command)
+        streak = 0
+        for record in reversed(rounds):
+            failure = record.gate_failure
+            if not failure:
+                break
+            fingerprint = failure.get("fingerprint") or gate_fingerprint(
+                str(failure.get("command", ""))
+            )
+            if fingerprint != target:
+                break
+            streak += 1
+        return streak
+
+    async def _evaluate_quality_gates(
+        self, goal: Goal, round_result: ExecutionRound
+    ) -> Optional[Dict[str, Any]]:
+        """G8：检查点后、LLM 审查前执行确定性门禁。
+
+        失败时把明细（命令 / 退出码 / 输出尾部 / 连续尝试次数）写进
+        ``round_result.gate_failure`` 并返回；全部门禁通过返回 None。
+        门禁执行器自身永不抛错，此处无需额外异常处理。
+        """
+        result = await run_quality_gates(goal)
+        if result is None:
+            return None
+        gates = normalize_quality_gates(goal.quality_gates)
+        failure: Dict[str, Any] = {
+            "command": result.command,
+            "exit_code": result.exit_code,
+            "output_tail": result.output_tail,
+            "timed_out": result.timed_out,
+            "duration_s": result.duration_s,
+            "fingerprint": gate_fingerprint(result.command),
+            "max_attempts": gate_max_attempts_for(gates, result.command),
+        }
+        round_result.gate_failure = failure
+        # 当前轮已追加进 goal.rounds —— 尾部连续失败计数即"第几次尝试"。
+        failure["attempt"] = self._gate_attempt_streak(
+            goal.rounds, result.command
+        )
+        logger.warning(
+            "Goal %s: quality gate failed (attempt %d/%d): %s",
+            goal.id,
+            failure["attempt"],
+            failure["max_attempts"],
+            result.command,
+        )
+        return failure
+
+    async def _park_until_wait_resolved(
+        self, goal_id: str, claim_held: bool
+    ) -> Tuple[Optional[Goal], bool]:
+        """G9：执行循环停泊等待屏障，返回最新目标与认领状态。
+
+        等待期间释放认领、按 ``WAIT_POLL_INTERVAL_SECONDS`` 轮询；屏障
+        满足或状态被用户改变（pause/cancel 等）即返回。返回的 goal 为
+        None 表示目标已消失。
+        """
+        if claim_held:
+            self.goal_repo.release_claim(goal_id)
+        claim_held = False
+        parked = self.goal_repo.get(goal_id)
+        while parked is not None and parked.status is GoalStatus.WAITING:
+            if self._wait_barrier_met(parked):
+                resolved = await self.resolve_wait(
+                    goal_id, reason="等待屏障满足"
+                )
+                return resolved or parked, claim_held
+            await asyncio.sleep(WAIT_POLL_INTERVAL_SECONDS)
+            parked = self.goal_repo.get(goal_id)
+        return parked, claim_held
+
+    @staticmethod
+    def _error_signature(record: ExecutionRound) -> str:
+        """把轮次错误归一化为可比较的签名（小写、限长 200 字符）。"""
+        return (record.error_message or "").strip().lower()[:200]
+
+    @staticmethod
+    def _first_task_error(
+        execution_results: List[Dict[str, Any]],
+    ) -> Optional[str]:
+        """取本轮首个失败任务的错误文本（截断 200 字符），无失败返回 None。"""
+        for item in execution_results:
+            if item.get("status") == "failed" and item.get("error"):
+                return str(item["error"])[:200]
+        return None
+
+    @classmethod
+    def _repeated_error_streak(cls, rounds: List[ExecutionRound]) -> int:
+        """统计轮次尾部"连续同一错误原因"的轮数；空错误不参与计数。"""
+        streak = 0
+        tail = ""
+        for record in reversed(rounds):
+            # G12：配额受限轮不是任务本身的失败原因，视为链断点，
+            # 不计入同因熔断（否则 resume 后尾部污染会误熔断）。
+            if record.usage_limited:
+                break
+            signature = cls._error_signature(record)
+            if not signature:
+                break
+            if not tail:
+                tail = signature
+                streak = 1
+            elif signature == tail:
+                streak += 1
+            else:
+                break
+        return streak
+
+    def _apply_auto_block(
+        self,
+        goal: Goal,
+        code: str,
+        detail: str,
+        expected_revision: Optional[int] = None,
+    ) -> bool:
+        """熔断共用收口：落 BLOCKED、释放 claim、持久化并推通知。
+
+        ``expected_revision`` 非空时走 CAS；若用户在此期间编辑/暂停/取消，
+        本轮熔断写回被丢弃（返回 False），不覆盖用户操作。
+        """
+        goal.status = GoalStatus.BLOCKED
+        goal.block_reason = BlockReason(code=code, detail=detail).to_dict()
+        goal.status_reason = goal.block_reason
+        goal.last_error = detail
+        if expected_revision is not None:
+            if not self._save_goal_cas(goal, expected_revision):
+                logger.warning(
+                    "Goal %s: auto-block discarded (revision changed by user)",
+                    goal.id,
+                )
+                return False
+            self.goal_repo.release_claim(goal.id)
+        else:
+            self.goal_repo.release_claim(goal.id)
+            self.goal_repo.update(goal)
+        push_goal_notification(goal)
         return True
+
+    @staticmethod
+    def _usage_recovery_seconds(error: LLMError) -> float:
+        """G12：从限流错误推出恢复等待秒数（夹紧到安全区间）。"""
+        raw = getattr(error, "retry_after", None)
+        try:
+            seconds = (
+                float(raw)
+                if raw is not None
+                else USAGE_RECOVERY_DEFAULT_SECONDS
+            )
+        except (TypeError, ValueError):
+            seconds = USAGE_RECOVERY_DEFAULT_SECONDS
+        return min(
+            max(seconds, USAGE_RECOVERY_MIN_SECONDS),
+            USAGE_RECOVERY_MAX_SECONDS,
+        )
+
+    def _apply_usage_limited(
+        self,
+        goal: Goal,
+        round_result: ExecutionRound,
+        expected_revision: Optional[int] = None,
+    ) -> bool:
+        """G12 收口：落 USAGE_LIMITED、释放 claim、持久化并推通知。
+
+        与 ``_apply_auto_block`` 同一 CAS 语义：用户期间编辑/暂停/取消时
+        本次写回被丢弃（返回 False），不覆盖用户操作。
+        """
+        from backend.domain.time_utils import ensure_utc
+
+        recoverable_at: Optional[datetime] = None
+        raw_recoverable = (round_result.usage_limited or {}).get(
+            "recoverable_at"
+        )
+        if raw_recoverable:
+            try:
+                recoverable_at = ensure_utc(
+                    datetime.fromisoformat(raw_recoverable)
+                )
+            except (TypeError, ValueError):
+                recoverable_at = None
+        if recoverable_at is None:
+            recoverable_at = utc_now() + timedelta(
+                seconds=USAGE_RECOVERY_DEFAULT_SECONDS
+            )
+
+        detail = (
+            "LLM 配额/限流，可恢复时刻 "
+            f"{recoverable_at.isoformat()} 后自动恢复"
+        )
+        goal.status = GoalStatus.USAGE_LIMITED
+        goal.recoverable_at = recoverable_at
+        goal.status_reason = {
+            "code": GoalReasonCode.USAGE_LIMITED,
+            "detail": detail,
+        }
+        goal.last_error = round_result.error_message or detail
+        if expected_revision is not None:
+            if not self._save_goal_cas(goal, expected_revision):
+                logger.warning(
+                    "Goal %s: usage-limited write discarded "
+                    "(revision changed by user)",
+                    goal.id,
+                )
+                return False
+            self.goal_repo.release_claim(goal.id)
+        else:
+            self.goal_repo.release_claim(goal.id)
+            self.goal_repo.update(goal)
+        push_goal_notification(goal)
+        return True
+
+    def restore_due_usage_limited(self, now: Optional[datetime] = None) -> int:
+        """G12：把恢复时刻已到的 USAGE_LIMITED 目标回 PENDING（调度器周期调用）。
+
+        旧测试桩可能未实现新仓库方法 —— getattr 探测后静默跳过（fail-open）。
+        """
+        finder = getattr(self.goal_repo, "find_due_usage_limited", None)
+        restorer = getattr(
+            self.goal_repo, "restore_usage_limited_to_pending", None
+        )
+        if finder is None or restorer is None:
+            return 0
+        now_iso = (now or utc_now()).isoformat()
+        restored = 0
+        for goal in finder(now_iso):
+            if restorer(goal.id):
+                restored += 1
+                logger.info(
+                    "Goal %s: usage limit recovered, back to PENDING",
+                    goal.id,
+                )
+        return restored
+
+    async def _audit_round(
+        self,
+        goal: Goal,
+        checkpoint_report: CheckpointReport,
+        round_number: int,
+    ) -> None:
+        """Phase 2：审计轮调用独立 verifier 复核，只记录、不改判定。
+
+        verifier 是 tool-less 的否决式闸门（见 ``GoalVerifier``），这里
+        不把它当完成判据，只把审计理由写进本轮 ``llm_review`` 供事后追责。
+        审计失败一律 fail-open，不得拖垮执行循环。
+        """
+        if round_number % AUDIT_EVERY_ROUNDS != 0:
+            return
+        try:
+            verdict = await self.verifier.verify(goal, checkpoint_report)
+        except Exception:  # noqa: BLE001 — 审计失败不影响执行
+            logger.debug(
+                "Goal %s: audit round verifier failed", goal.id, exc_info=True
+            )
+            self._mark_verifier_failed(goal)
+            return
+        self._record_verdict(goal, verdict)
+        logger.info(
+            "Goal %s: audit round %d verdict source=%s complete=%s confidence=%.2f",
+            goal.id,
+            round_number,
+            verdict.source,
+            verdict.is_complete,
+            verdict.confidence,
+        )
+
+    @staticmethod
+    def _truncate_handoff_field(
+        text: Optional[str], limit: int = FRESH_CONTEXT_FIELD_LIMIT
+    ) -> str:
+        """G14：handoff 字段限长（空值给占位，防止模板断裂）。"""
+        value = (text or "").strip()
+        if not value:
+            return "（无）"
+        if len(value) <= limit:
+            return value
+        return value[:limit] + "…"
+
+    @staticmethod
+    def _fresh_context_text(goal: Goal) -> str:
+        """G14：不可变 objective + 上一轮结构化交接（Ralph fresh-context）。
+
+        prompt 只含两块确定性内容：目标本身不随轮次变化；handoff 从上轮
+        ``ExecutionRound`` 与检查点派生（status / summary / evidence /
+        nextSteps / blocker），各字段限长防止上下文膨胀。
+        """
+        verified = sum(1 for c in goal.checkpoints if c.verified)
+        lines = [
+            "# 不可变目标",
+            f"名称：{goal.name}",
+            f"描述：{goal.description}",
+            "",
+            "## 当前进度",
+            (
+                f"已完成 {goal.current_round} 轮，完成度 "
+                f"{goal.completion_percentage:.1f}%，检查点 "
+                f"{verified}/{len(goal.checkpoints)} 通过。"
+            ),
+        ]
+        pending_checkpoints = [c for c in goal.checkpoints if not c.verified]
+        if pending_checkpoints:
+            lines.append("待达成检查点：")
+            for checkpoint in pending_checkpoints[:7]:
+                lines.append(
+                    "- "
+                    + GoalService._truncate_handoff_field(
+                        checkpoint.description, 120
+                    )
+                )
+        lines.extend(["", "## 上一轮交接"])
+        if not goal.rounds:
+            lines.append("状态：首轮执行，无历史交接。")
+        else:
+            last_round = goal.rounds[-1]
+            if last_round.usage_limited:
+                status = "usage_limited"
+            elif last_round.tasks_succeeded > 0:
+                status = "progressed"
+            else:
+                status = "failed"
+            lines.append(f"状态：{status}")
+            lines.append(
+                "摘要："
+                + GoalService._truncate_handoff_field(
+                    last_round.error_message or last_round.llm_review
+                )
+            )
+            lines.append(
+                f"证据：上一轮执行 {last_round.tasks_executed} 个子任务，"
+                f"成功 {last_round.tasks_succeeded}，失败 "
+                f"{last_round.tasks_failed}。"
+            )
+            if last_round.verifier_verdict:
+                lines.append(
+                    f"复核：verifier 判定 {last_round.verifier_verdict}"
+                    f"（置信度 {last_round.verifier_confidence or 0:.2f}）。"
+                )
+            if last_round.next_action:
+                lines.append(
+                    "下一步："
+                    + GoalService._truncate_handoff_field(
+                        last_round.next_action
+                    )
+                )
+            if last_round.gate_failure:
+                lines.append(
+                    "阻塞：上一轮质量门禁失败"
+                    f"（{last_round.gate_failure.get('command', '?')}）。"
+                )
+        lines.extend([
+            "",
+            "请只依据以上目标与交接继续推进；不要假设任何更早会话的上下文。",
+        ])
+        return "\n".join(lines)
+
+    @staticmethod
+    def _round_request_text(goal: Goal, round_number: int) -> tuple:
+        """本轮送给 Planner 的目标文本 + 是否审计轮（Phase 2 / G8 / G14）。
+
+        G8：上一轮确定性门禁失败时，把命令、退出码与输出尾部直接注入
+        本轮请求，让下一轮先修门禁而不是靠 LLM 猜进展。
+        G14：fresh_context 模式下改用「不可变目标 + 上一轮结构化交接」组
+        prompt —— 每轮只携带确定性派生的 handoff，不延续会话上下文。
+        """
+        audit_required = round_number % AUDIT_EVERY_ROUNDS == 0
+        text = (
+            GoalService._fresh_context_text(goal)
+            if goal.fresh_context
+            else goal.description
+        )
+        failure = goal.rounds[-1].gate_failure if goal.rounds else None
+        if failure:
+            text += (
+                "\n\n[质量门禁] 上一轮确定性门禁失败"
+                f"（第 {failure.get('attempt', '?')}/"
+                f"{failure.get('max_attempts', '?')} 次尝试）："
+                f"`{failure.get('command', '')}`\n"
+                f"退出码：{failure.get('exit_code')}\n"
+                "输出尾部：\n"
+                f"{failure.get('output_tail', '')}\n"
+                "请先修复门禁失败（测试 / lint / 构建）再推进；"
+                "门禁未通过前不得声明完成。"
+            )
+        if not audit_required:
+            return text, False
+        return (
+            text
+            + "\n\n[终态审计] 本轮为周期审计轮：请对照目标与检查点证据"
+            "核验是否真正达成；不要把轮次推进、心跳或工具调用次数当作进展。",
+            True,
+        )
 
     async def execute_round(self, goal_id: str) -> ExecutionRound:
         """
@@ -297,6 +1544,10 @@ class GoalService:
         from pathlib import Path
 
         from backend.data.database import get_database
+
+        # TEC M3: 续跑派发收窄 —— 禁用子 agent 自派生 + 后台派发。
+        from backend.domain.tool_names import CONTINUATION_DENIED_TOOLS
+        from backend.domain.tool_policy import BACKGROUND_DENY
         from backend.orchestration.llm_factory import load_llm_config_from_settings
         from backend.orchestration.models import RecoveryPolicy, TaskPacket
         from backend.orchestration.planner import Planner
@@ -311,6 +1562,10 @@ class GoalService:
         round_number = goal.current_round + 1
         started_at = utc_now()
 
+        # B3: per-round ledger — 本轮执行在 task_run_ledger 留一行记录
+        from backend.services.goal_ledger_bridge import bridge_begin_round
+        ledger_run_id = bridge_begin_round(goal_id, goal.name, goal.session_id)
+
         logger.info(f"Goal {goal_id}: starting round {round_number}")
 
         tasks_executed = 0
@@ -318,6 +1573,8 @@ class GoalService:
         tasks_failed = 0
         tokens_used = 0
         error_message = None
+        #: G12：本轮因 LLM 配额/限流提前终止的标记（非 None 时收口 USAGE_LIMITED）
+        usage_limited: Optional[Dict[str, Any]] = None
 
         try:
             # 1. 初始化编排系统注册表
@@ -332,15 +1589,33 @@ class GoalService:
             )
 
             # 构建上下文（包含前一轮的反馈信息）
+            request_text, audit_required = self._round_request_text(
+                goal, round_number
+            )
             context = {
                 "source": "autonomous_goal",
                 "goal_id": goal.id,
                 "round_number": round_number,
                 "previous_rounds": len(goal.rounds),
                 "completion_percentage": goal.completion_percentage,
+                "audit_required": audit_required,
             }
 
-            plan = await planner.decompose_request(goal.description, context=context)
+            plan = await planner.decompose_request(request_text, context=context)
+            try:
+                self.goal_repo.record_plan_revision(
+                    goal.id,
+                    [
+                        {
+                            "task_id": task.task_id,
+                            "description": task.description,
+                        }
+                        for task in plan.tasks
+                    ],
+                    reason=f"round {round_number}",
+                )
+            except Exception:  # noqa: BLE001 — 计划版本失败不阻断执行
+                logger.debug("record plan revision failed", exc_info=True)
 
             logger.info(
                 f"Goal {goal_id} round {round_number}: "
@@ -352,6 +1627,17 @@ class GoalService:
             data_dir = Path(get_database().db_path).parent
             scratch_root = data_dir / "scratch" / f"goal-{goal.id}"
             scratch_root.mkdir(parents=True, exist_ok=True)
+
+            # 记录真实 token 用量起点（UsageTracker 注入 session_id 后记录）
+            from backend.services.usage_tracker import UsageTracker
+
+            since_ms = int(started_at.timestamp() * 1000)
+            tracker = UsageTracker()
+            tokens_before = (
+                tracker.session_usage_since(goal.session_id, since_ms)
+                if goal.session_id
+                else 0
+            )
 
             # 为每个 task 创建 lane 并执行
             execution_results = []
@@ -372,10 +1658,14 @@ class GoalService:
 
                 # 创建 SubagentRunner 并执行
                 interrupt_event = asyncio.Event()
+                # TEC M3: 续跑派发收窄 —— 禁用自派生工具 + 禁止后台派发。
+                # idle/continuation 调度的子 agent 不应再 fork 子代理或开后台任务。
                 agent_runner = SubagentRunner(
                     llm_config,
                     interrupt_event=interrupt_event,
                     session_id=goal.session_id,
+                    denied_tools=CONTINUATION_DENIED_TOOLS,
+                    background_mode=BACKGROUND_DENY,
                 )
 
                 try:
@@ -405,15 +1695,62 @@ class GoalService:
                         "status": "failed",
                         "error": str(task_error),
                     })
+                    # G12：配额/限流不是普通失败 —— 后续子任务只会同样撞墙，
+                    # 立即停止本轮并按可恢复时刻收口 USAGE_LIMITED。
+                    if (
+                        isinstance(task_error, LLMError)
+                        and task_error.type is LLMErrorType.RATE_LIMITED
+                    ):
+                        recoverable_at = utc_now() + timedelta(
+                            seconds=self._usage_recovery_seconds(task_error)
+                        )
+                        usage_limited = {
+                            "recoverable_at": recoverable_at.isoformat(),
+                        }
+                        error_message = str(task_error)
+                        logger.warning(
+                            "Goal %s round %d hit LLM rate limit; "
+                            "recoverable at %s",
+                            goal_id,
+                            round_number,
+                            recoverable_at.isoformat(),
+                        )
+                        break
 
-            # 估算 token 消耗（简单启发式：每任务约 1000 tokens）
-            tokens_used = tasks_executed * 1000
+            # Phase 2：部分失败也保留首个任务错误 —— 同因熔断/审计需要证据。
+            if error_message is None:
+                error_message = self._first_task_error(execution_results)
+
+            # M0.7 真实 token 消耗：UsageTracker delta（替代 tasks_executed * 1000 启发式）
+            tokens_after = (
+                tracker.session_usage_since(goal.session_id, since_ms)
+                if goal.session_id
+                else 0
+            )
+            tokens_used = max(0, tokens_after - tokens_before)
 
             checkpoints_verified = sum(1 for c in goal.checkpoints if c.verified)
 
             logger.info(
                 f"Goal {goal_id} round {round_number} complete: "
                 f"{tasks_succeeded}/{tasks_executed} tasks succeeded"
+            )
+
+            # B3: ledger finish — 记录本轮成功终态
+            from backend.services.goal_ledger_bridge import bridge_finish_round
+            _seconds = (utc_now() - started_at).total_seconds()
+            bridge_finish_round(
+                ledger_run_id, error=None,
+                tokens_used=tokens_used, seconds_used=_seconds,
+            )
+
+            # G6 指纹只取"状态 + 输出"并排序：剔除每轮唯一的 task_id，
+            # 否则指纹必然每轮都变，"重复相同输出"永远测不出来。
+            reply_fingerprint = self._reply_fingerprint(execution_results)
+            tool_activity = any(
+                item.get("status") == "succeeded"
+                and str(item.get("output") or "").strip()
+                for item in execution_results
             )
 
             return ExecutionRound(
@@ -428,10 +1765,39 @@ class GoalService:
                 degradation_level=goal.degradation_level,
                 error_message=error_message,
                 llm_review=plan.reasoning[:500] if plan.reasoning else None,
+                reply_fingerprint=reply_fingerprint,
+                tool_activity=tool_activity,
+                usage_limited=usage_limited,
             )
+
+        except asyncio.CancelledError:
+            # 被 pause/block/disarm/cancel 主动取消：给本轮 ledger 收口后
+            # 继续向上传播（由 _execute_loop / task 取消链处理）。
+            from backend.services.goal_ledger_bridge import bridge_finish_round
+            _seconds = (utc_now() - started_at).total_seconds()
+            bridge_finish_round(
+                ledger_run_id, error="cancelled",
+                tokens_used=tokens_used, seconds_used=_seconds,
+            )
+            raise
 
         except Exception as e:
             logger.error(f"Goal {goal_id} round {round_number} failed: {e}")
+            # G12：Planner/整轮级限流同样按可恢复收口（不落入普通失败熔断）。
+            if isinstance(e, LLMError) and e.type is LLMErrorType.RATE_LIMITED:
+                usage_limited = {
+                    "recoverable_at": (
+                        utc_now()
+                        + timedelta(seconds=self._usage_recovery_seconds(e))
+                    ).isoformat(),
+                }
+            # B3: ledger fail — 记录本轮失败终态
+            from backend.services.goal_ledger_bridge import bridge_finish_round
+            _seconds = (utc_now() - started_at).total_seconds()
+            bridge_finish_round(
+                ledger_run_id, error=str(e),
+                tokens_used=tokens_used, seconds_used=_seconds,
+            )
             return ExecutionRound(
                 round_number=round_number,
                 started_at=started_at,
@@ -442,37 +1808,474 @@ class GoalService:
                 tokens_used=tokens_used,
                 degradation_level=goal.degradation_level,
                 error_message=str(e),
+                tool_activity=False,
+                usage_limited=usage_limited,
             )
+
+    async def run_single_round(self, goal_id: str) -> str:  # noqa: PLR0911
+        """续跑驱动调用的单轮执行（TEC M1）。
+
+        与 ``_execute_loop`` 的区别：只跑一轮即返回，由 ``GoalContinuationDriver``
+        在每次会话空闲结算时驱动下一轮。轮与轮之间目标 status 回落 PAUSED，
+        避免 ``task_recovery`` 把长驻 RUNNING 误判为僵尸进程而回收。
+
+        返回：
+          completed —— 本轮后判定完成（已写终态 + 通知）
+          continued —— 本轮有进展但未完成（状态回落 paused，可继续）
+          blocked   —— 本轮毫无推进（完成度未涨且无任务成功），或连续同因
+                       失败 / 连续质量门禁失败达阈值（已写 BLOCKED），
+                       交由驱动结束本会话连跑
+          paused    —— 预算耗尽，需人工上调预算后 resume
+          deferred  —— 当前不在时间窗内（本轮未执行）
+          waiting   —— G9 等待屏障未满足（本轮未执行；等待不消耗轮预算）
+          skipped   —— 不可续跑（不存在 / 终态 / 已被其它执行者认领）
+          failed    —— 执行异常（已写终态 + 通知）
+        """
+        goal = self.goal_repo.get(goal_id)
+        if goal is None:
+            return "skipped"
+        if goal.status in (
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.CANCELLED,
+            GoalStatus.BLOCKED,
+            GoalStatus.DISARMED,
+        ):
+            return "skipped"
+
+        # G9：等待相位 —— 屏障未满足直接返回 "waiting"（不认领、不耗轮）；
+        # 满足后唤醒为 PENDING 再走正常单轮流程。
+        if goal.status is GoalStatus.WAITING:
+            if not self._wait_barrier_met(goal):
+                logger.info(
+                    "Goal %s: continuation parked (waiting on barrier)",
+                    goal_id,
+                )
+                return "waiting"
+            goal = await self.resolve_wait(
+                goal_id, reason="等待屏障满足"
+            ) or goal
+
+        if not self.time_window_mgr.should_execute_now(goal):
+            logger.info("Goal %s: continuation deferred (outside time window)", goal_id)
+            return "deferred"
+
+        if not await self._should_continue(goal):
+            reason = self._budget_stop_reason(goal) or {
+                "code": GoalReasonCode.ROUND_LIMIT,
+                "detail": "达到执行预算上限",
+            }
+            goal.status = GoalStatus.PAUSED
+            goal.status_reason = reason
+            goal.last_error = "达到执行预算上限，续跑已暂停"
+            self.goal_repo.update(goal)
+            push_goal_notification(goal)
+            return "paused"
+
+        # goal 级单飞认领：与手动 _execute_loop 互斥
+        claimed = self.goal_repo.try_claim(goal_id)
+        if claimed is None:
+            logger.info("Goal %s: continuation skipped (already claimed)", goal_id)
+            return "skipped"
+
+        try:
+            goal = claimed
+            goal.status = GoalStatus.RUNNING
+            goal.boot_id = GOAL_BOOT_ID
+            self.goal_repo.update(goal)
+            revision_before = int(goal.revision)
+
+            round_id = self._begin_round(
+                goal_id, goal.current_round + 1, utc_now()
+            )
+            try:
+                round_result = await self.execute_round(goal_id)
+            except BaseException as exc:
+                self._fail_round(round_id, repr(exc))
+                raise
+            self.goal_repo.heartbeat_lease(goal_id)
+
+            goal = self.goal_repo.get(goal_id) or goal
+            if int(goal.revision) != revision_before:
+                self._finish_round(round_id, round_result)
+                logger.warning(
+                    "Goal %s: continuation round discarded (revision changed)",
+                    goal_id,
+                )
+                return "continued"
+
+            goal.rounds.append(round_result)
+            goal.current_round += 1
+            goal.total_tokens_used += round_result.tokens_used
+
+            # G12：LLM 配额/限流 —— 本轮收口 USAGE_LIMITED，到期后由调度器
+            # 回 PENDING；驱动据此结束本会话连跑（不按普通失败处理）。
+            if round_result.usage_limited:
+                self._finish_round(round_id, round_result)
+                applied = self._apply_usage_limited(
+                    goal, round_result, revision_before
+                )
+                return "usage_limited" if applied else "continued"
+
+            if goal.budget.stop_on_failure and round_result.tasks_failed > 0:
+                self._finish_round(round_id, round_result)
+                applied = self._apply_auto_block(
+                    goal,
+                    GoalReasonCode.STOP_ON_FAILURE,
+                    f"stop_on_failure：本轮 {round_result.tasks_failed} 个子任务失败",
+                    expected_revision=revision_before,
+                )
+                return "blocked" if applied else "continued"
+
+            previous_percentage = goal.completion_percentage
+            checkpoint_report = await self.checkpoint_mgr.verify_all(goal.checkpoints)
+            goal.completion_percentage = checkpoint_report.progress_percentage
+            # G13：完成度变化即刷新活跃时间（提醒扫描按此判定长期不动）。
+            if goal.completion_percentage != previous_percentage:
+                goal.progress_updated_at = utc_now()
+            # G7：失败检查点集合的确定性缺口指纹（与长轮同一口径）。
+            round_result.gap_fingerprint = self._checkpoint_gap_fingerprint(
+                checkpoint_report
+            )
+
+            # G8：确定性质量门禁 —— LLM 审查 / 审计之前；失败跳过审查，
+            # 输出作为下一轮反馈；连续失败达 max_attempts 自动 BLOCKED。
+            gate_failure = await self._evaluate_quality_gates(
+                goal, round_result
+            )
+            if gate_failure is not None:
+                self._finish_round(round_id, round_result)
+                if gate_failure["attempt"] >= gate_failure["max_attempts"]:
+                    detail = (
+                        f"质量门禁连续 {gate_failure['attempt']} 轮失败："
+                        f"{gate_failure['command']}"
+                    )
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.GATE_FAILED,
+                        detail,
+                        expected_revision=revision_before,
+                    )
+                    logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                    return "blocked" if applied else "continued"
+                goal.status = GoalStatus.PAUSED
+                if not self._save_goal_cas(goal, revision_before):
+                    logger.warning(
+                        "Goal %s: gate failure save discarded "
+                        "(revision changed)",
+                        goal_id,
+                    )
+                return "continued"
+
+            if await self._review_completion(goal, checkpoint_report):
+                self._finish_round(round_id, round_result)
+                committed = self.goal_repo.try_update_terminal_status(
+                    goal_id, "completed", completed_at=utc_now().isoformat(),
+                )
+                if committed:
+                    goal = self.goal_repo.get(goal_id) or goal
+                    push_goal_notification(goal)
+                    logger.info(
+                        "Goal %s completed (continuation) at round %d",
+                        goal_id, goal.current_round,
+                    )
+                return "completed"
+
+            # Phase 2：审计轮独立复核（只记录，不改判定）
+            await self._audit_round(
+                goal, checkpoint_report, goal.current_round
+            )
+            self._finish_round(round_id, round_result)
+
+            # Phase 2：同因熔断 —— 连续 N 轮同一错误原因，提前收口为 BLOCKED，
+            # 不再等续跑驱动累计 no-progress 轮次。
+            cause_streak = self._repeated_error_streak(goal.rounds)
+            if cause_streak >= SAME_CAUSE_BLOCK_THRESHOLD:
+                detail = (
+                    f"连续 {cause_streak} 轮同一错误原因："
+                    f"{self._error_signature(goal.rounds[-1])[:120]}"
+                )
+                applied = self._apply_auto_block(
+                    goal,
+                    GoalReasonCode.SAME_ERROR,
+                    detail,
+                    expected_revision=revision_before,
+                )
+                logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                return "blocked" if applied else "continued"
+
+            # G6/G7 熔断：重复回复 / 无工具动作 / 同一缺口 / verifier 失效。
+            # 与长轮 _execute_loop 共用同一判据，避免两条路径口径漂移。
+            breaker = self._round_breaker_reason(goal, checkpoint_report)
+            if breaker is not None:
+                code, detail = breaker
+                applied = self._apply_auto_block(
+                    goal,
+                    code,
+                    detail,
+                    expected_revision=revision_before,
+                )
+                logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
+                return "blocked" if applied else "continued"
+
+            goal.status = GoalStatus.PAUSED
+            if not self._save_goal_cas(goal, revision_before):
+                logger.warning(
+                    "Goal %s: continuation round save discarded (revision changed)",
+                    goal_id,
+                )
+                return "continued"
+
+            if _round_made_no_progress(previous_percentage, checkpoint_report, round_result):
+                logger.info(
+                    "Goal %s: round %d made no progress (%.1f%%, %d tasks succeeded)",
+                    goal_id, goal.current_round,
+                    checkpoint_report.progress_percentage, round_result.tasks_succeeded,
+                )
+                return "blocked"
+
+            return "continued"
+        except Exception as e:  # noqa: BLE001 — 单轮异常收口为 failed 终态
+            logger.error("Goal %s continuation round failed: %s", goal_id, e)
+            goal = self.goal_repo.get(goal_id) or goal
+            committed = self.goal_repo.try_update_terminal_status(
+                goal_id,
+                "failed",
+                completed_at=utc_now().isoformat(),
+                last_error=str(e),
+                degradation_level=goal.degradation_level.value,
+            )
+            if committed:
+                goal = self.goal_repo.get(goal_id) or goal
+                push_goal_notification(goal)
+            return "failed"
+        finally:
+            self.goal_repo.release_claim(goal_id)
 
     async def _review_completion(
         self,
         goal: Goal,
         checkpoint_report: CheckpointReport,
     ) -> bool:
-        """
-        审查完成度
+        """完成判定 + M2 Verifier 闸门。
 
         基础逻辑：
         - 检查点全部通过 → 完成
         - 完成度 >= 95% → 完成
         - 否则 → 未完成
 
-        Phase 3 增强：如果有 LLM，可以用 LLM 做最终判断
+        启发式判为完成后，再交给 tool-less verifier 独立审计一次：
+        verifier 只能**否决**，不能把未达成的目标抬成完成（防 LLM 幻觉造成提前完成）。
+        无可用 LLM 端点或调用失败时 verifier 降级为启发式判定，不阻断流程。
         """
-        # 基础版：检查点全部通过即完成
-        if checkpoint_report.total > 0 and checkpoint_report.passed == checkpoint_report.total:
-            logger.info(f"Goal {goal.id}: all checkpoints passed, marking as complete")
-            return True
+        if not heuristic_complete(checkpoint_report):
+            return False
 
-        # 完成度超过 95% 也视为完成（允许少量检查点失败）
-        if checkpoint_report.progress_percentage >= 95.0:
+        verdict = await self.verifier.verify(goal, checkpoint_report)
+        self._record_verdict(goal, verdict)
+
+        if verdict.vetoes():
             logger.info(
-                f"Goal {goal.id}: completion {checkpoint_report.progress_percentage:.1f}% >= 95%, "
-                "marking as complete"
+                "Goal %s: verifier vetoed completion (confidence %.2f): %s",
+                goal.id, verdict.confidence, verdict.reasoning,
             )
-            return True
+            return False
 
-        return False
+        logger.info("Goal %s: checkpoints satisfied, marking as complete", goal.id)
+        return True
+
+    def _record_verdict(self, goal: Goal, verdict: VerifierVerdict) -> None:
+        """把 verifier 的审计理由与生命周期写进本轮记录（G7）。"""
+        if not goal.rounds:
+            return
+        last_round = goal.rounds[-1]
+        last_round.verifier_source = verdict.source
+        last_round.verifier_confidence = verdict.confidence
+        last_round.verifier_verdict = (
+            "complete" if verdict.is_complete else "not_met"
+        )
+        last_round.next_action = self._verifier_next_action(verdict)
+        gap_fingerprint = self._verifier_gap_fingerprint(verdict)
+        if gap_fingerprint and not last_round.gap_fingerprint:
+            # 检查点缺口指纹优先（确定性来源）；verifier 缺口只在"检查点全过
+            # 但 verifier 否决"时补位，不覆盖更确定的检查点指纹。
+            last_round.gap_fingerprint = gap_fingerprint
+        detail = verdict.reasoning or "（无理由）"
+        if verdict.blocked_checks:
+            detail = f"{detail}｜受阻检查点：{', '.join(verdict.blocked_checks)}"
+        if gap_fingerprint:
+            detail = f"{detail}｜[verifier-gap:{gap_fingerprint}]"
+        last_round.llm_review = (
+            f"[verifier/{verdict.source}] {detail}"
+        )
+
+    @staticmethod
+    def _mark_verifier_failed(goal: Goal) -> None:
+        """审计 verifier 调用失败：本轮留下 failed 标记，供 fail-closed 计数。"""
+        if not goal.rounds:
+            return
+        last_round = goal.rounds[-1]
+        last_round.verifier_source = "failed"
+        last_round.verifier_verdict = "failed"
+        last_round.next_action = None
+
+    @staticmethod
+    def _verifier_next_action(verdict: VerifierVerdict) -> Optional[str]:
+        """verifier 给出的下一步动作；调用失败时为空（= 无指引，fail-closed 依据）。"""
+        if verdict.source == "failed":
+            return None
+        if verdict.is_complete:
+            return "确认完成"
+        if verdict.blocked_checks:
+            return "补充证据：" + ", ".join(sorted(verdict.blocked_checks))
+        return "调整计划后重试"
+
+    @staticmethod
+    def _failing_checkpoint_ids(report: CheckpointReport) -> List[str]:
+        """本轮未通过的检查点 id（升序）。"""
+        return sorted(
+            str(result.checkpoint_id)
+            for result in report.results
+            if not result.passed
+        )
+
+    @classmethod
+    def _checkpoint_gap_fingerprint(cls, report: CheckpointReport) -> Optional[str]:
+        """失败检查点集合的确定性指纹（G7 缺口来源，不依赖 LLM）。"""
+        ids = cls._failing_checkpoint_ids(report)
+        if not ids:
+            return None
+        return hashlib.sha1("|".join(ids).encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _verifier_gap_fingerprint(
+        verdict: VerifierVerdict,
+    ) -> Optional[str]:
+        if verdict.is_complete or not verdict.blocked_checks:
+            return None
+        key = "|".join(sorted(verdict.blocked_checks))
+        return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _repeated_verifier_gap_streak(rounds: List[ExecutionRound]) -> int:
+        streak = 0
+        tail: Optional[str] = None
+        for record in reversed(rounds):
+            fingerprint = record.gap_fingerprint
+            if not fingerprint:
+                break
+            if tail is None:
+                tail = fingerprint
+                streak = 1
+            elif fingerprint == tail:
+                streak += 1
+            else:
+                break
+        return streak
+
+    @staticmethod
+    def _verifier_failure_streak(rounds: List[ExecutionRound]) -> int:
+        """尾部连续"审计 verifier 调用失败"的轮数。
+
+        没跑 verifier 的轮次（source 为空）不打断连续性；一旦出现一次
+        非 failed 的判定（llm/heuristic）即中断。
+        """
+        streak = 0
+        for record in reversed(rounds):
+            source = record.verifier_source
+            if not source:
+                continue
+            if source != "failed":
+                break
+            streak += 1
+        return streak
+
+    def _round_breaker_reason(
+        self,
+        goal: Goal,
+        checkpoint_report: CheckpointReport,
+    ) -> Optional[Tuple[str, str]]:
+        """G6/G7 熔断判据（长轮与续跑共用）。
+
+        返回 ``(reason_code, detail)``；无需阻塞时返回 None。判定顺序按
+        "信号强度"排列：先判重复输出/无工具动作，再判同一缺口，最后判
+        verifier 连续失效（fail-closed）。
+        """
+        reply_streak = self._reply_fingerprint_streak(goal.rounds)
+        tool_streak = self._no_tool_streak(goal.rounds)
+        if (
+            reply_streak >= NO_PROGRESS_BLOCK_THRESHOLD
+            or tool_streak >= NO_PROGRESS_BLOCK_THRESHOLD
+        ):
+            if reply_streak >= tool_streak:
+                detail = f"连续 {reply_streak} 轮重复相同输出，已自动阻塞"
+            else:
+                detail = f"连续 {tool_streak} 轮没有任何工具动作，已自动阻塞"
+            return GoalReasonCode.NO_PROGRESS, detail
+
+        gap_streak = self._repeated_verifier_gap_streak(goal.rounds)
+        if gap_streak >= REPEATED_VERIFIER_GAP_THRESHOLD:
+            failed_ids = self._failing_checkpoint_ids(checkpoint_report)
+            scope = ", ".join(failed_ids) if failed_ids else "verifier 判定的受阻检查点"
+            detail = (
+                f"连续 {gap_streak} 轮出现同一缺口（{scope}），"
+                "已自动阻塞（请调整目标或补充证据）"
+            )
+            return GoalReasonCode.VERIFIER_IMPOSSIBLE, detail
+
+        fail_streak = self._verifier_failure_streak(goal.rounds)
+        if fail_streak >= AUDIT_VERIFIER_FAILURE_THRESHOLD:
+            detail = (
+                f"连续 {fail_streak} 次审计 verifier 调用失败且无 next_action，"
+                "已按 fail-closed 停止（请检查模型端点配置）"
+            )
+            return GoalReasonCode.VERIFIER_IMPOSSIBLE, detail
+        return None
+
+    @staticmethod
+    def _reply_fingerprint(
+        execution_results: List[Dict[str, Any]],
+    ) -> Optional[str]:
+        """G6：本轮结果指纹（只看状态 + 输出，剔除每轮唯一的 task_id）。
+
+        task_id 每轮都变，若参与指纹则指纹必然每轮不同，"重复相同输出"
+        这一信号就永远测不出来。空结果返回 None（不参与连续计数）。
+        """
+        if not execution_results:
+            return None
+        source = "|".join(
+            sorted(
+                f"{item.get('status')}:"
+                f"{item.get('output') or item.get('error') or ''}"
+                for item in execution_results
+            )
+        )
+        return hashlib.sha1(source.encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
+    def _reply_fingerprint_streak(rounds: List[ExecutionRound]) -> int:
+        streak = 0
+        tail: Optional[str] = None
+        for record in reversed(rounds):
+            if not record.reply_fingerprint:
+                break
+            if tail is None:
+                tail = record.reply_fingerprint
+                streak = 1
+            elif record.reply_fingerprint == tail:
+                streak += 1
+            else:
+                break
+        return streak
+
+    @staticmethod
+    def _no_tool_streak(rounds: List[ExecutionRound]) -> int:
+        streak = 0
+        for record in reversed(rounds):
+            if record.tool_activity:
+                break
+            streak += 1
+        return streak
 
     async def review_completion_with_llm(
         self,
@@ -637,18 +2440,14 @@ class GoalService:
             logger.info("Degradation: task simplify")
 
         else:
-            # 第三次失败：停止
+            # 第三次失败：停止。设置终态（内存态），通知由 _execute_loop
+            # 的终态不可逆写入统一发出，避免重复推送。
             goal.degradation_level = DegradationLevel.STOPPED
-            # 仅当本次调用真正把目标推入 FAILED 终态时才发通知；
-            # _execute_loop 的异常分支已先置 FAILED，那里由它负责推送，
-            # 此处再推会重复。
-            newly_failed = goal.status != GoalStatus.FAILED
             goal.status = GoalStatus.FAILED
             goal.completed_at = utc_now()
-            if newly_failed:
-                get_goal_notification_queue().push(goal)
             logger.warning(
-                f"Goal {goal.id}: {consecutive_failures} consecutive failures, stopping"
+                "Goal %s: %d consecutive failures, stopping",
+                goal.id, consecutive_failures,
             )
 
     # ─── 辅助方法 ──────────────────────────────────────────────────

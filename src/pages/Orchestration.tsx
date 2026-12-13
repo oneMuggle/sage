@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 
 import { useLaneBoardStore } from '../entities/orchestration/laneBoardStore';
 import { useChatStreamStore } from '../features/send-message/chatStreamStore';
-import { subscribeOrchEvents } from '../shared/api/orchEventStream';
+import { subscribeRunEvents } from '../shared/api/orchEventStream';
 import { useI18n } from '../shared/lib/i18n';
 import { PageHeader } from '../shared/ui';
 import { LaneBoard } from '../widgets/orchestration/LaneBoard';
@@ -78,12 +78,18 @@ export function Orchestration() {
         if (subscribed.size > MAX_ACTIVE_RUN_SUBSCRIPTIONS) continue;
         void (async () => {
           try {
-            const stream = subscribeOrchEvents({
+            const stream = subscribeRunEvents({
               runId: rid,
               signal: controller.signal,
             });
             for await (const event of stream) {
-              if (event.event_type.startsWith('task.')) {
+              // 2026-12-08：lane.* 域事件也驱动看板（此前被过滤丢弃，
+              // lane 卡片生命周期只能等 REST 快照）。
+              if (
+                event.event_type.startsWith('task.') ||
+                event.event_type.startsWith('lane.') ||
+                event.event_type === 'run.plan.updated'
+              ) {
                 useLaneBoardStore.getState().applyCanonicalEvent(event);
               }
             }
@@ -101,6 +107,24 @@ export function Orchestration() {
       unsubscribeStore();
       subscriptionsAbort.current = null;
     };
+  }, []);
+
+  // 2026-12-08：REST 快照兜底刷新 —— 事件流只覆盖聊天派发的已知 run；
+  // API 直建 / 其他窗口创建的 lane 无订阅来源，靠 10s 轮询收敛。
+  // in-flight 去重：单次刷新超过周期时不叠加并发请求。
+  useEffect(() => {
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      void useLaneBoardStore
+        .getState()
+        .refresh()
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 10_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const handleCreate = async () => {

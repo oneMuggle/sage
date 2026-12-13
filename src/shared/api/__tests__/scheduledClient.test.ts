@@ -64,6 +64,32 @@ describe('scheduledClient', () => {
     expect(invokeMock.mock.calls[0][1]).toEqual({ id: 'task-1' });
   });
 
+  it('doctor() invokes scheduled_doctor', async () => {
+    invokeMock.mockResolvedValueOnce({ scheduler_started: true });
+    const result = await scheduledClient.doctor();
+    expect(invokeMock).toHaveBeenCalledWith('scheduled_doctor', {});
+    expect(result.scheduler_started).toBe(true);
+  });
+
+  it('runs() forwards filters to scheduled_runs', async () => {
+    invokeMock.mockResolvedValueOnce({ runs: [], count: 0 });
+    await scheduledClient.runs({ limit: 5, task_kind: 'scheduled', state: 'failed' });
+    expect(invokeMock).toHaveBeenCalledWith('scheduled_runs', {
+      limit: 5,
+      task_kind: 'scheduled',
+      state: 'failed',
+    });
+  });
+
+  it('occurrences() forwards params to scheduled_occurrences', async () => {
+    invokeMock.mockResolvedValueOnce({ occurrences: [], count: 0 });
+    await scheduledClient.occurrences({ task_id: 'task-1', limit: 10 });
+    expect(invokeMock).toHaveBeenCalledWith('scheduled_occurrences', {
+      task_id: 'task-1',
+      limit: 10,
+    });
+  });
+
   it('propagates errors from invoke', async () => {
     invokeMock.mockRejectedValueOnce(new Error('boom'));
     await expect(scheduledClient.list()).rejects.toThrow('boom');

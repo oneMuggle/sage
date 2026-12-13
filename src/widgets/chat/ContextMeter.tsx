@@ -12,7 +12,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type { ContextBreakdown, ContextSource, SessionUsage } from '../../shared/api/usageApi';
+import type {
+  CacheAttribution,
+  CacheWarmObservation,
+  CompactionStats,
+  ContextBreakdown,
+  ContextSource,
+  SessionUsage,
+} from '../../shared/api/usageApi';
 import { useOptionalI18n } from '../../shared/lib/i18n';
 import { resolvedContextWindow } from '../../shared/lib/modelWindows';
 
@@ -196,6 +203,11 @@ export function ContextMeter({ usage, placement = 'top', align = 'right' }: Cont
               暂无分类明细（该请求记录早于明细分桶上线，或明细采集失败）。
             </span>
           )}
+          <CompactionStatsBlock
+            stats={usage.compaction_stats ?? null}
+            attribution={usage.cache_attribution ?? null}
+            warmObservation={usage.cache_warm_observation ?? null}
+          />
           <ContextSourceList sources={breakdown?.sources} />
         </span>
       )}
@@ -211,6 +223,8 @@ const SOURCE_LABELS: Record<string, string> = {
   project_constraints: '项目约束',
   project_materials: '项目资料',
   skills: '技能清单',
+  skill_notice: '技能可用性公告',
+  instructions_notice: '项目指令更新',
   skills_activated: '自动激活的技能',
   memory: '记忆召回',
   attachments: '附件 / 引用文档',
@@ -329,6 +343,90 @@ export function ContextSourceList({ sources }: { sources?: ContextSource[] | nul
     </span>
   );
 }
+/** P0：压缩历史与缓存破坏归因（content-free，有数据才显示）。 */
+const CACHE_BREAK_REASON_LABELS: Record<string, string> = {
+  compaction: '压缩后重写前缀',
+  ttl_expired: '缓存过期',
+  history_rewrite: '历史被改写',
+  prefix_drift: '前缀变化',
+  unknown: '原因未知',
+};
+
+function CompactionStatsBlock({
+  stats,
+  attribution,
+  warmObservation,
+}: {
+  stats?: CompactionStats | null;
+  attribution?: CacheAttribution | null;
+  warmObservation?: CacheWarmObservation | null;
+}) {
+  const hasStats = Boolean(stats && stats.total_events > 0);
+  const breakReason = attribution?.kind === 'break' ? (attribution.reason ?? 'unknown') : null;
+  const routeChanged = attribution?.kind === 'route_changed';
+  const hasWarm = Boolean(warmObservation) && (warmObservation?.ttl_expired_count ?? 0) > 0;
+  if (!hasStats && !breakReason && !hasWarm && !routeChanged) return null;
+  const failureEntries = stats
+    ? Object.entries(stats.failure_classes ?? {}).filter(([, count]) => count > 0)
+    : [];
+  return (
+    <span
+      className="mt-2 block border-t border-border pt-2"
+      data-testid="context-meter-compaction-stats"
+    >
+      {hasStats && stats ? (
+        <>
+          <span className="mb-1 block text-ui-2xs font-medium text-text">压缩历史（本会话）</span>
+          <span
+            className="block text-ui-2xs text-text-secondary"
+            data-testid="context-meter-compaction-summary"
+          >
+            {stats.total_events} 次 · 成功率 {Math.round((stats.success_rate ?? 0) * 100)}%
+            {stats.avg_duration_ms > 0 ? ` · 平均耗时 ${stats.avg_duration_ms} ms` : ''}
+            {stats.avg_tokens_saved > 0
+              ? ` · 平均节省 ${formatTokens(stats.avg_tokens_saved)} tokens`
+              : ''}
+          </span>
+          {failureEntries.length > 0 ? (
+            <span className="mt-0.5 block text-ui-2xs text-warning">
+              失败分类：
+              {failureEntries.map(([name, count]) => `${name} ×${count}`).join('、')}
+            </span>
+          ) : null}
+        </>
+      ) : null}
+      {breakReason ? (
+        <span
+          className="mt-1 block text-ui-2xs text-warning"
+          data-testid="context-meter-cache-break"
+        >
+          最近一次缓存未命中：{CACHE_BREAK_REASON_LABELS[breakReason] ?? breakReason}
+        </span>
+      ) : null}
+      {routeChanged ? (
+        <span
+          className="mt-1 block text-ui-2xs text-text-secondary"
+          data-testid="context-meter-route-changed"
+        >
+          缓存上下文已重置：端点或模型切换
+        </span>
+      ) : null}
+      {hasWarm && warmObservation ? (
+        <span
+          className="mt-1 block text-ui-2xs text-text-secondary"
+          data-testid="context-meter-warm-observation"
+        >
+          缓存过期机会 {warmObservation.ttl_expired_count} 次
+          {warmObservation.near_expiry_count > 0
+            ? `（近到期 ${warmObservation.near_expiry_count} 次）`
+            : ''}
+          ，约 {formatTokens(warmObservation.missed_tokens)} tokens 可省
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 // eslint-disable-next-line react-refresh/only-export-components
 export function auditContextMeterGovernance(): string {
   return JSON.stringify({

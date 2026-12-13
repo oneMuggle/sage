@@ -934,7 +934,7 @@ def _tool_messages(llm_mock) -> list:
 
 
 @pytest.mark.asyncio()
-async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
+async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch, tmp_path):
     """超过 SAGE_TOOL_RESULT_CAP_CHARS 的工具结果在 LLM 上下文中被截断。
 
     UI 事件 (AgentEvent.tool_result.content) 保留全文; 进 LLM 的 tool
@@ -942,6 +942,7 @@ async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
     后续每轮迭代重复全额发送。
     """
     monkeypatch.setenv("SAGE_TOOL_RESULT_CAP_CHARS", "200")
+    monkeypatch.setenv("SAGE_USER_DATA_DIR", str(tmp_path))
 
     big_text = "x" * 5000
     tool_call = LLMToolCall(id="call_big", name="read_file", arguments="{}")
@@ -968,8 +969,8 @@ async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
     tool_msgs = _tool_messages(agent.llm_client)
     assert len(tool_msgs) == 1
     ctx_content = tool_msgs[0]["content"]
-    assert "[已截断" in ctx_content
-    assert "保留前 200 字符" in ctx_content
+    assert "工具结果已缩减" in ctx_content
+    assert "spill://" in ctx_content
     assert len(ctx_content) < 600
 
     # UI 事件保留全文 (工具结果经 json.dumps 序列化后下发)
@@ -978,7 +979,7 @@ async def test_run_loop_truncates_oversized_tool_result_in_context(monkeypatch):
 
 
 @pytest.mark.asyncio()
-async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatch):
+async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatch, tmp_path):
     """run 级累计预算耗尽后, 后续工具结果不再注入上下文, 以占位说明替代。
 
     预算 10 字符: 第一个结果 (json 后 ~52 字符) 只注入前 10 字符并耗尽
@@ -986,6 +987,7 @@ async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatc
     """
     monkeypatch.setenv("SAGE_TOOL_RESULT_CAP_CHARS", "10000")
     monkeypatch.setenv("SAGE_TOOL_RESULT_RUN_BUDGET_CHARS", "10")
+    monkeypatch.setenv("SAGE_USER_DATA_DIR", str(tmp_path))
 
     def _tool(name: str, body: str) -> LLMToolCall:
         return LLMToolCall(id=f"call_{name}", name=name, arguments="{}")
@@ -1022,7 +1024,7 @@ async def test_run_loop_run_budget_exhaustion_stops_injecting_results(monkeypatc
                  if m.get("role") == "tool"]
     assert len(tool_msgs) == 2
     # 第一个: 部分注入 (预算 10 字符) + 截断说明; 第二个: 预算耗尽 → 全占位
-    assert "保留前 10 字符" in tool_msgs[0]["content"]
+    assert "工具结果已缩减" in tool_msgs[0]["content"]
     assert "未注入上下文" in tool_msgs[1]["content"]
 
 
@@ -1062,6 +1064,7 @@ async def test_overflow_first_aid_compacts_and_retries(monkeypatch):
     """
     monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
     agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(
         side_effect=[_overflow_error(), _make_response(content="完成")]
@@ -1076,6 +1079,8 @@ async def test_overflow_first_aid_compacts_and_retries(monkeypatch):
 
     assert AgentState.DONE in [e.state for e in events]
     assert agent.llm_client.chat.await_count == 2
+    # P1-12: run 起点 + 急救压缩后都要重置（stub 不得指向被截断的旧结果）
+    assert agent._reset_read_dedup.call_count >= 2
     # 结构不变式：原有 N 条的结构不动（DONE 后 run_loop 会追加 1 条 assistant）
     assert [m["role"] for m in messages[: len(roles_before)]] == roles_before
     assert len(messages) == len(roles_before) + 1
@@ -1087,9 +1092,10 @@ async def test_overflow_first_aid_compacts_and_retries(monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_overflow_persists_after_max_first_aid_attempts(monkeypatch):
-    """始终溢出 → 两次急救压缩耗尽后按原错误面抛出（不无限重试）。"""
+    """始终溢出 → 三次急救（阶梯 6/2/1）+ 一次溢出恢复耗尽后按原错误面抛出。"""
     monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
     agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(side_effect=_overflow_error())
 
@@ -1101,8 +1107,87 @@ async def test_overflow_persists_after_max_first_aid_attempts(monkeypatch):
     with pytest.raises(LLMError) as exc_info:
         await _consume()
     assert exc_info.value.type == LLMErrorType.CONTEXT_OVERFLOW
-    # 初始 1 次 + 2 次急救重试 = 3 次调用
-    assert agent.llm_client.chat.await_count == 3
+    # 初始 1 次 + 3 次急救重试 + 1 次溢出恢复 = 5 次调用
+    assert agent.llm_client.chat.await_count == 5
+    # P1-12: run 起点 + 3 次急救 + 1 次溢出恢复，每处改写历史后都重置去重。
+    assert agent._reset_read_dedup.call_count >= 4
+
+
+@pytest.mark.asyncio()
+async def test_overflow_same_payload_not_retried(monkeypatch):
+    """急救没能改变 payload（短消息无可截断）→ 不再盲目重试同一字节。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = AsyncMock(side_effect=_overflow_error())
+
+    messages = [{"role": "user", "content": "hi"}]
+
+    async def _consume() -> None:
+        async for _ in agent.run_loop(messages):
+            pass
+
+    with pytest.raises(LLMError) as exc_info:
+        await _consume()
+    assert exc_info.value.type == LLMErrorType.CONTEXT_OVERFLOW
+    # 首次失败后急救无改动 → digest 相同 → 只调用一次
+    assert agent.llm_client.chat.await_count == 1
+
+
+@pytest.mark.asyncio()
+async def test_overflow_strips_media_before_first_aid(monkeypatch):
+    """P2-A: 含图请求溢出 → 先剥离媒体（保留文本）后重试成功。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = AsyncMock(
+        side_effect=[_overflow_error(), _make_response(content="完成")]
+    )
+
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "看图"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,AAA"},
+                },
+            ],
+        }
+    ]
+
+    events = []
+    async for evt in agent.run_loop(messages):
+        events.append(evt)
+
+    assert AgentState.DONE in [e.state for e in events]
+    assert agent.llm_client.chat.await_count == 2
+    second_messages = agent.llm_client.chat.call_args_list[1].args[0]
+    content = second_messages[0]["content"]
+    assert all(
+        not (isinstance(p, dict) and p.get("type") == "image_url")
+        for p in content
+    )
+    assert any(
+        isinstance(p, dict) and p.get("type") == "text" for p in content
+    )
+
+
+def test_cache_likely_warm_uses_cache_clock_evidence(monkeypatch):
+    """P2-B: 温热由缓存证据驱动（assumed 暖 / cold 冷 / 无证据冷）。"""
+    agent = SageAgent()
+    monkeypatch.delenv("SAGE_PROMPT_CACHE_TTL_SECONDS", raising=False)
+    assert agent._cache_likely_warm() is False
+    # 无命中证据、TTL 内 → assumed 暖（P2-A 旧语义）
+    agent._cache_clock.observe({"prompt_tokens": 2000, "cached_tokens": 0})
+    assert agent._cache_likely_warm() is True
+    # 曾命中后最近一次未命中 → cold
+    agent._cache_clock.observe({"prompt_tokens": 2000, "cached_tokens": 1500})
+    agent._cache_clock.observe({"prompt_tokens": 2000, "cached_tokens": 0})
+    assert agent._cache_likely_warm() is False
 
 
 @pytest.mark.asyncio()
@@ -1142,6 +1227,8 @@ async def test_high_water_proactive_compaction(monkeypatch):
         （run_loop 只追加本轮 assistant 回复）；早期 tool 结果被截断并留标记。
     """
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "1")  # 阈值压到极小触发压缩
+    # 本用例锁定"保结构"契约，显式关闭最终准入（P1-8-lite 会删消息）。
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
     agent = SageAgent()
     agent.llm_client = MagicMock()
     chat = AsyncMock(return_value=_make_response(content="ok"))
@@ -1224,6 +1311,7 @@ def _paired_history(pairs: int, tool_name: str, tool_chars: int = 5000) -> list:
 async def test_microcompact_runs_before_first_aid(monkeypatch):
     """超预算时优先 micro：白名单工具旧结果被清成哨兵串，而非截断标记。"""
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "1")
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
     agent = SageAgent()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(return_value=_make_response(content="ok"))
@@ -1240,6 +1328,7 @@ async def test_microcompact_runs_before_first_aid(monkeypatch):
 async def test_non_whitelisted_tool_falls_through_to_first_aid(monkeypatch):
     """白名单外工具 micro 不动手，级联降级到 first_aid 的截断标记。"""
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "1")
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
     agent = SageAgent()
     agent.llm_client = MagicMock()
     agent.llm_client.chat = AsyncMock(return_value=_make_response(content="ok"))
@@ -1306,6 +1395,9 @@ def test_compact_if_over_budget_resets_on_success(monkeypatch):
     """压到预算内即清零失败计数（预算必须可达——1 永远压不下）。"""
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "10000")
     agent = SageAgent()
+    # v7：预算按"历史 + 工具 schema"共享；置空工具集让 10k 预算只衡量历史，
+    # 否则默认工具集 schema 开销会吃掉整个预算、压到 6.3k 后仍判超限。
+    agent.get_available_tools = MagicMock(return_value=[])
     agent.llm_config = MagicMock()
     agent.llm_config.context_window = None
     agent.llm_config.max_tokens = 4096
@@ -1313,3 +1405,167 @@ def test_compact_if_over_budget_resets_on_success(monkeypatch):
     # 20 组结果压缩后只剩最近 5 条（约 6.3k token），低于 10k 预算。
     messages = _paired_history(20, "read_file", tool_chars=5_000)
     assert agent._compact_if_over_budget(messages, 0, 2) == 0
+
+
+# ── P1-9 defer-to-real-usage + P1-8-lite 最终准入 ──────────────────────
+
+
+def _small_messages(count: int, chars: int = 295) -> list:
+    """构造大量小消息（单条低于 first_aid 的截断阈值：tool 400 / prose 800）。"""
+    return [
+        {
+            "role": "user" if i % 2 == 0 else "assistant",
+            "content": f"m{i} " + "x" * chars,
+        }
+        for i in range(count)
+    ]
+
+
+def _budget_agent(monkeypatch, budget: str = "10000") -> SageAgent:
+    monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", budget)
+    agent = SageAgent()
+    agent.get_available_tools = MagicMock(return_value=[])
+    agent.llm_config = MagicMock()
+    agent.llm_config.context_window = None
+    agent.llm_config.max_tokens = 4096
+    return agent
+
+
+def test_compact_defers_when_estimate_only_soft_overage(monkeypatch):
+    """P1-9: 无 provider 证据且仅软超限（≤1.25x）→ 不压缩，等真实 usage。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(130)  # ≈ 11.3k tok vs 10k 预算（1.13x）
+    snapshot = [dict(m) for m in messages]
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    assert messages == snapshot
+
+
+def test_compact_runs_when_estimate_only_hard_overage(monkeypatch):
+    """P1-9: 硬超限（>1.25x）仍立即压缩；P1-8-lite 最终准入 shadow 最旧消息。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(280)  # ≈ 24k tok，远超预算
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    assert len(messages) < 280
+    assert any(
+        "上下文溢出恢复" in str(m.get("content", "")) for m in messages
+    )
+
+
+def test_compact_uses_provider_evidence_even_soft_overage(monkeypatch):
+    """P1-9: 有 provider 实报时即使软超限也压缩（证据优先于本地估算）。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(130)
+    failures = agent._compact_if_over_budget(
+        messages, 0, 0, provider_prompt_tokens=12_000
+    )
+    assert failures == 0
+    assert len(messages) < 130
+
+
+def test_final_admission_can_be_disabled(monkeypatch):
+    """P1-8-lite: SAGE_COMPACT_FINAL_ADMISSION=0 保持保结构契约（不删消息）。"""
+    agent = _budget_agent(monkeypatch)
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
+    messages = _small_messages(280)
+    assert agent._compact_if_over_budget(messages, 0, 0) == 1
+    assert len(messages) == 280
+
+
+def test_defer_ceiling_respects_physical_window(monkeypatch):
+    """P1-9: 软阈值受 window - max_tokens 封顶，避免发出超物理窗口请求。"""
+    agent = _budget_agent(monkeypatch)
+    agent.llm_config.context_window = 12_000
+    agent.llm_config.max_tokens = 4_000
+    messages = _small_messages(130)  # ≈11.3k > window-output(8k)，物理上超限
+    failures = agent._compact_if_over_budget(messages, 0, 0)
+    assert failures == 0
+    assert len(messages) < 130  # 未被延后，走压缩/准入
+
+
+def test_final_admission_skips_within_estimate_tolerance(monkeypatch):
+    """P1-8-lite: 仅超预算 5% 以内不触发删除（估算误差内）。"""
+    agent = _budget_agent(monkeypatch)
+    messages = _small_messages(116)  # ≈10.1k，1.01x
+    failures = agent._compact_if_over_budget(
+        messages, 0, 0, provider_prompt_tokens=11_000
+    )
+    assert failures == 1
+    assert len(messages) == 116
+
+
+def test_final_admission_records_single_compaction_event(monkeypatch):
+    """P1-8-lite: 一个回合只写一条合并事件（含 final_admission 层）。"""
+    agent = _budget_agent(monkeypatch)
+    agent._current_session_id = "sess-test"
+    import backend.chat.context_pipeline as cp
+
+    captured = []
+    monkeypatch.setattr(
+        cp,
+        "safe_record_compaction_event",
+        lambda ev: captured.append(ev) or True,
+    )
+    messages = _small_messages(280)
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    assert len(captured) == 1
+    ev = captured[0]
+    assert ev.kind is cp.CompactionEventKind.MECHANICAL
+    assert ev.trigger is cp.CompactionTrigger.TURN_THRESHOLD
+    assert ev.outcome is cp.CompactionOutcome.COMMITTED
+    assert "final_admission" in ev.layers_applied
+    assert ev.layer_savings.get("final_admission", 0) > 0
+    assert ev.tokens_after < ev.tokens_before
+
+
+def test_final_admission_preserves_system_and_tool_pairing(monkeypatch):
+    """P1-8-lite 默认开启时：系统提示保留、tool_call↔tool 配对不破裂。"""
+    agent = _budget_agent(monkeypatch, budget="2000")
+    agent._current_session_id = "sess-pair"
+    messages = _paired_history(80, "office_read", tool_chars=100)
+    failures = agent._compact_if_over_budget(messages, 0, 0)
+    assert failures == 0
+    assert messages[0]["role"] == "system"
+    pending = set()
+    for msg in messages:
+        if msg.get("role") == "assistant" and msg.get("tool_calls"):
+            pending = {call["id"] for call in msg["tool_calls"]}
+        elif msg.get("role") == "tool":
+            assert msg.get("tool_call_id") in pending
+
+
+# ── P1-12 read_file 去重重置 ─────────────────────────────
+
+
+def test_compaction_resets_read_dedup(monkeypatch):
+    """P1-12: 压缩生效后必须清空 read_file 去重状态。"""
+    agent = _budget_agent(monkeypatch)
+    tool = MagicMock()
+    agent.tool_registry = MagicMock()
+    agent.tool_registry.get = MagicMock(return_value=tool)
+    messages = _small_messages(280)
+    assert agent._compact_if_over_budget(messages, 0, 0) == 0
+    tool.reset_read_dedup.assert_called_once()
+
+
+def test_reset_read_dedup_noop_without_registry():
+    """P1-12: 无注册表/无 read_file 工具时重置操作不抛错。"""
+    agent = SageAgent()
+    agent.tool_registry = None
+    agent._reset_read_dedup()
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_resets_read_dedup_at_start(monkeypatch):
+    """P1-12: 每个 run 起点都清空去重状态；未压缩时不额外重置。"""
+    monkeypatch.delenv("SAGE_RUN_CTX_BUDGET_TOKENS", raising=False)
+    agent = SageAgent()
+    agent._reset_read_dedup = MagicMock()
+    agent.get_available_tools = MagicMock(return_value=[])
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = AsyncMock(return_value=_make_response(content="ok"))
+
+    async for _ in agent.run_loop([{"role": "user", "content": "hi"}]):
+        pass
+
+    agent._reset_read_dedup.assert_called_once()
+

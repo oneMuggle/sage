@@ -117,7 +117,27 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         versions = applied_versions(db.get_connection())
         # v1 基线 + v2-v21 迁移（v18 归一化历史秒级时间戳；v19 浏览器动作审计；
         # v20 usage_events.run_id 归因回填；v21 orch_tasks 复合主键重建；
-        # v23 presentation_templates 模板库索引）
+        # v23 presentation_templates 模板库索引；v24 TEC 认领列+outbox；
+        # v25 session_target 会话续跑目标；v26 task_run_ledger 任务执行账本；
+        # v27 off_peak_tasks 闲时任务表；v28 compaction_events 压缩事件遥测；
+        # v29 orch_facts 事实账本 + orch_scout_cache 侦察缓存
+        #     + orch_plan_revisions 计划修订历史）
+        # v30 任务系统正确性字段（goal trigger_mode/conditions/block_reason；
+        #     off_peak next_retry_at/result_session_id）
+        # v31 scheduled_occurrences 槽位账本 + scheduled_tasks pending occurrence 列；
+        # v32 orch_lanes.run_id 并发隔离；v33 off_peak_tasks.priority；
+        # v34 compaction_events 遥测列 duration_ms/failure_class/layer_savings；
+        # v35 service_leases 多实例调度 leader 租约；
+        # v36 任务系统可靠性（misfire 覆盖 / off-peak claim 预算 /
+        #     background_jobs / goal revision-boot-status_reason）
+        # v37 目标 verifier 生命周期与计划版本（goal_execution_rounds
+        #     verifier 列 + goal_plan_revisions 表）
+        # v38 容量组与预留槽（capacity_group_specs + capacity_leases）
+        # v39 目标质量门禁与等待屏障（autonomous_goals.quality_gates/wait_on）
+        # v40 通知 outbox 覆盖历史（notification_outbox_history）
+        # v41 定时任务 per-task 时区（scheduled_tasks.timezone）
+        # v42 闲时任务内容去重键 + 失败分类（off_peak_tasks.dedupe_key/failure_kind）
+        # v43 后台子代理结果持久交付账本（agent_deliveries）
         assert versions == {
             1,
             2,
@@ -142,6 +162,33 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             21,
             22,
             23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            # v43 后台子代理结果持久交付账本（agent_deliveries）
+            # v44 后台作业进程身份双因子（background_jobs.pid/proc_start_token）
+            43,
+            44,
+            # v45 目标运行时身份（usage_limited/心跳/回执）
+            45,
+            # v46 深调研任务持久化（wiki_research_jobs）
+            46,
         }
         # schema_version 表已建（账本就绪）
     finally:
@@ -545,5 +592,217 @@ def test_v21_rebuilds_orch_tasks_with_composite_pk() -> None:
             conn.execute("SELECT COUNT(*) FROM orch_context_messages").fetchone()[0]
             == 1
         )
+    finally:
+        conn.close()
+
+
+def test_v29_creates_fact_ledger_cache_and_revision_tables() -> None:
+    """v29：新建 orch_facts / orch_scout_cache / orch_plan_revisions 三表，
+    字段与索引齐备；二次执行幂等（IF NOT EXISTS）。"""
+    import sqlite3
+
+    from backend.data.migrations.runner import MIGRATIONS, _v29_fact_ledger
+
+    assert (29, "fact_ledger") in [(v, name) for v, name, _fn in MIGRATIONS]
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        _v29_fact_ledger(conn)
+
+        tables = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert {
+            "orch_facts",
+            "orch_scout_cache",
+            "orch_plan_revisions",
+        } <= tables
+
+        fact_cols = {row["name"] for row in conn.execute("PRAGMA table_info(orch_facts)")}
+        assert {
+            "fact_id",
+            "scope",
+            "subject",
+            "predicate",
+            "value",
+            "source",
+            "confidence",
+            "status",
+            "valid_from",
+            "valid_to",
+            "superseded_by",
+            "created_at",
+        } <= fact_cols
+
+        cache_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(orch_scout_cache)")
+        }
+        assert {
+            "cache_key",
+            "scope",
+            "goal",
+            "payload_json",
+            "created_at",
+            "expires_at",
+        } <= cache_cols
+
+        rev_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(orch_plan_revisions)")
+        }
+        assert {
+            "revision_id",
+            "run_id",
+            "revision",
+            "plan_json",
+            "reason",
+            "created_at",
+        } <= rev_cols
+
+        indexes = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert {
+            "idx_orch_facts_scope",
+            "idx_orch_facts_lookup",
+            "idx_orch_facts_status",
+            "idx_orch_scout_cache_expiry",
+            "idx_orch_plan_revisions_run",
+        } <= indexes
+
+        # 唯一约束：(scope, subject, predicate, valid_from)
+        conn.execute(
+            "INSERT INTO orch_facts (fact_id, scope, subject, predicate, value,"
+            " valid_from, created_at) VALUES ('f1','s','a','p','v',1,1)"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO orch_facts (fact_id, scope, subject, predicate, value,"
+                " valid_from, created_at) VALUES ('f2','s','a','p','v2',1,1)"
+            )
+
+        # 幂等重跑不报错、不丢数据
+        _v29_fact_ledger(conn)
+        assert conn.execute("SELECT COUNT(*) FROM orch_facts").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_v32_adds_run_id_to_orch_lanes() -> None:
+    """v32：orch_lanes 增加 run_id 列 + (run_id, task_id) 索引；重复执行幂等。"""
+    import sqlite3
+
+    from backend.data.migrations.runner import MIGRATIONS, _v32_lane_run_id
+
+    assert (32, "lane_run_id") in [(v, name) for v, name, _fn in MIGRATIONS]
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute(
+            "CREATE TABLE orch_lanes ("
+            "lane_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'created', created_at INTEGER NOT NULL)"
+        )
+        _v32_lane_run_id(conn)
+
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(orch_lanes)")}
+        assert "run_id" in cols
+
+        indexes = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        assert "idx_orch_lanes_by_run" in indexes
+
+        # 幂等重跑
+        _v32_lane_run_id(conn)
+        cols_after = {row["name"] for row in conn.execute("PRAGMA table_info(orch_lanes)")}
+        assert cols_after == cols
+    finally:
+        conn.close()
+
+
+def test_v31_tolerates_missing_orch_lanes_table() -> None:
+    """旧库最小 schema 无 orch_lanes —— 迁移跳过而非报错（v10 升级路径回归）。"""
+    import sqlite3
+
+    from backend.data.migrations.runner import _v32_lane_run_id
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        _v32_lane_run_id(conn)  # 不应抛 OperationalError
+        tables = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "orch_lanes" not in tables
+    finally:
+        conn.close()
+
+
+def test_v42_adds_dedupe_key_and_failure_kind_idempotently() -> None:
+    """v42：补 dedupe_key/failure_kind 列并回填存量行；重复执行幂等。"""
+    import sqlite3
+
+    from backend.data.migrations.v42_off_peak_dedupe_failure_kind import (
+        _v42_off_peak_dedupe_failure_kind,
+    )
+    from backend.domain.off_peak import compute_dedupe_key
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute(
+            """
+            CREATE TABLE off_peak_tasks (
+                task_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued'
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO off_peak_tasks (task_id, session_id, prompt) "
+            "VALUES ('t1', 'sess-1', '整理  笔记')"
+        )
+        conn.commit()
+
+        _v42_off_peak_dedupe_failure_kind(conn)
+
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(off_peak_tasks)")
+        }
+        assert {"dedupe_key", "failure_kind"} <= cols
+        row = conn.execute(
+            "SELECT dedupe_key, failure_kind FROM off_peak_tasks "
+            "WHERE task_id = 't1'"
+        ).fetchone()
+        assert row["dedupe_key"] == compute_dedupe_key("sess-1", "整理  笔记")
+        assert row["failure_kind"] is None
+        indexes = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_off_peak_dedupe_status" in indexes
+
+        # 幂等重跑：不报错、不重复建列/索引。
+        _v42_off_peak_dedupe_failure_kind(conn)
+        cols_after = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(off_peak_tasks)")
+        }
+        assert cols_after == cols
     finally:
         conn.close()

@@ -37,7 +37,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional
+from typing import Any, FrozenSet, Iterable, Optional
 
 # 执行三件套：bash 起进程（run_in_background=true 返回 shell_id），
 # bash_output 轮询输出，kill_shell 终止。暴露 bash 的白名单必须三件
@@ -61,7 +61,9 @@ MEMORY_TOOLS = ("memory_search", "memory_save")
 
 # Round 2 (session_search): 跨会话历史对话原文检索 —— 记忆库存抽取条目，
 # 本工具补原始对话的检索入口（对标 hermes session search）。
-SESSION_SEARCH_TOOLS = ("session_search",)
+# v2 (2026-12): 新增 session_read —— 分页读取单会话消息历史，
+# 与 session_search 互补（召回 → 深入阅读）。
+SESSION_SEARCH_TOOLS = ("session_search", "session_read")
 
 # Office CRUD 七件套（PR-3 补 office_archive — soft-delete，与 office_restore 配对）
 # + 2026-09 Office Parity Batch-1：把 HTTP 端点已验证的 PDF 三类能力
@@ -298,6 +300,17 @@ SELF_STATUS_TOOLS = ("sage_self_status", "sage_doctor", "sage_usage")
 # validate/status/list 全部 action；落在 WRITE_LOCAL 风险面。
 LITERATURE_TOOLS = ("literature_pipeline",)
 
+# 科研流水线一等工具（2026-12-08 feat/research-pipeline-agent-bridge）：
+# 单一工具 ``research_pipeline`` 承载 status/init/confirm/skip/advance/
+# artifacts/record_artifact；与 REST 工作区共用同一 SQLite 状态。
+RESEARCH_PIPELINE_TOOLS = ("research_pipeline",)
+
+# 闲时任务入队工具（2026-12-04 feat/task-system-next-optimization G3）：
+# ``enqueue_off_peak`` 把"等闲下来再做"的任务排进 OffPeakService 队列，
+# 落在 WRITE_LOCAL 风险面。与 SCHEDULE_TOOLS 同属"持久化未来行为"族，
+# coordinator-only，子代理白名单不纳入。
+OFF_PEAK_TOOLS = ("enqueue_off_peak",)
+
 # 子智能体执行报告工具（2026-11-30 feat/agent-orchestration-enhancement M4）：
 # ``report`` 由子智能体在任务完成时调用，提交结构化摘要/改动文件/遗留问题。
 # 与 ``agent`` 同组（ORCH_TOOLS）—— 都服务于 in-loop 编排面。
@@ -336,8 +349,46 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(DESIGN_TOOLS)
         | set(SELF_STATUS_TOOLS)
         | set(LITERATURE_TOOLS)
+        | set(RESEARCH_PIPELINE_TOOLS)
+        | set(OFF_PEAK_TOOLS)
         | set(REPORT_TOOLS)
     )
+)
+
+# ---------------------------------------------------------------------------
+# TEC M3.1 续跑派发禁用工具清单（防自派生）
+#
+# 闲时 / 会话续跑派发的子代理是"无人值守"的：没有人在旁边盯着它决定
+# 要不要再开一个后台任务、改一下自己的配置、或者派一个子代理出去。
+# ZCode 对应做法是 ``toolDenylist`` —— 被禁工具在注册表里直接摘除，
+# LLM 看不见它们的 schema，也调不到它们（不是"调用时报错"，是不存在）。
+#
+# 这里列的是两类：
+# 1. 自派生类：agent / dispatch_subagents / collect_subagents / observe_subagents
+#    —— 允许一个 agent 无上限地再生出 agent 或后台任务 = fork bomb。
+# 2. 持久化未来行为类：schedule_task / cancel_scheduled_task / wake_session_at /
+#    wake_on_background / update_sage_config / wait_background
+#    —— 允许无人值守的 agent 修改"下次该做什么" = 擅自改写计划。
+#
+# ``dispatch_subagents`` / ``collect_subagents`` / ``observe_subagents`` 是动态
+# 注册的（见 backend/api/legacy_routes.py），不在 ALL_BUILTIN_TOOL_NAMES 里，
+# 但同样要禁 —— 所以这个清单独立于内置工具清单维护。
+CONTINUATION_DENIED_TOOLS: FrozenSet[str] = frozenset(
+    {
+        # 自派生
+        "agent",
+        "dispatch_subagents",
+        "collect_subagents",
+        "observe_subagents",
+        # 持久化未来行为
+        "update_sage_config",
+        "schedule_task",
+        "cancel_scheduled_task",
+        "wake_session_at",
+        "wake_on_background",
+        "wait_background",
+        "enqueue_off_peak",
+    }
 )
 
 # ---------------------------------------------------------------------------
@@ -605,6 +656,7 @@ __all__ = [
     "PLUGIN_TOOL_PREFIX",
     "PROFILE_TOOLS",
     "REPORT_TOOLS",
+    "RESEARCH_PIPELINE_TOOLS",
     "RUNTIME_EXEC_TOOLS",
     "RUNTIME_PROBE_TOOLS",
     "RUNTIME_TOOLS",

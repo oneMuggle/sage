@@ -77,6 +77,10 @@ PRICING_PER_MILLION_TOKENS: Dict[str, Tuple[float, float]] = {
 #: cache-read 均为全价输入的 10% 左右, 统一按 0.1 折算估算。
 CACHE_INPUT_PRICE_FACTOR = 0.1
 
+#: 写入缓存 token 的计价溢价（P2-G）: Anthropic 5m ephemeral 写为输入价
+#: 1.25×（1h 写为 2×，这里不区分档位、按 5m 保守估算）。
+CACHE_WRITE_PRICE_FACTOR = 1.25
+
 
 @dataclass(frozen=True)
 class PriceSnapshot:
@@ -133,21 +137,29 @@ def estimate_cost_usd(
     prompt_tokens: int,
     completion_tokens: int,
     cached_tokens: int = 0,
+    cache_creation_tokens: int = 0,
 ) -> Optional[float]:
     """估算单次请求的美元成本; 未知模型 → None。
 
     L4: ``cached_tokens`` 是 prompt 中命中缓存的部分（各家 usage 口径中
     prompt_tokens 已含命中）——命中部分按缓存价（全价输入 × 0.1）折算。
+    P2-G: ``cache_creation_tokens`` 是 prompt 中**写入缓存**的部分，
+    按输入价 × 1.25 计；两者都从全价输入中拆出，不重复计费
+    （OpenAI 兼容语义；Anthropic 原生 creation 独立于 prompt 的情形由
+    上游按 prompt 口径归一后再进入本函数）。
     """
     pricing = pricing_for_model(model)
     if pricing is None:
         return None
-    cached = max(0, min(int(cached_tokens), int(prompt_tokens)))
-    uncached = int(prompt_tokens) - cached
+    prompt = max(0, int(prompt_tokens))
+    cached = max(0, min(int(cached_tokens), prompt))
+    creation = max(0, min(int(cache_creation_tokens), prompt - cached))
+    uncached = prompt - cached - creation
     input_cost = uncached / 1_000_000.0 * pricing[0]
     cached_cost = cached / 1_000_000.0 * pricing[0] * CACHE_INPUT_PRICE_FACTOR
+    write_cost = creation / 1_000_000.0 * pricing[0] * CACHE_WRITE_PRICE_FACTOR
     output_cost = int(completion_tokens) / 1_000_000.0 * pricing[1]
-    return round(input_cost + cached_cost + output_cost, 8)
+    return round(input_cost + cached_cost + write_cost + output_cost, 8)
 
 
 @dataclass
@@ -269,15 +281,21 @@ class UsageTracker:
         cached = max(0, int(cached_tokens or 0))
         read = max(0, int(cache_read_tokens or 0))
         creation = max(0, int(cache_creation_tokens or 0))
-        # 兼容旧调用方: 若只传 cached_tokens, 把全部归到 cache_read (命中态)
-        if cached and not read and not creation:
+        # 兼容旧调用方: cached_tokens 是读命中别名（P2-G：与写缓存并存也不丢）。
+        if cached and not read:
             read = cached
         # Task 5: Use price_snapshot for cost if provided (catalog pricing),
         # otherwise fall back to hardcoded prefix pricing.
         if price_snapshot is not None:
             cost = _cost_from_snapshot(price_snapshot, prompt_tokens, completion_tokens)
         else:
-            cost = estimate_cost_usd(model, prompt_tokens, completion_tokens, cached_tokens=cached)
+            cost = estimate_cost_usd(
+                model,
+                prompt_tokens,
+                completion_tokens,
+                cached_tokens=cached,
+                cache_creation_tokens=creation,
+            )
         # L8 PR-C (2026-09-09): 流式首字节延迟与总延迟——负值/None 视为未采样,
         # 字符串数字尽力 int() 转换 (兼容 LLMClient 偶发 str 字段)。
         # 落库时存 None 而不是 -1, 便于 SQL `WHERE first_token_ms IS NOT NULL` 过滤。
@@ -601,6 +619,163 @@ class UsageTracker:
             "context_breakdown": breakdown,
         }
 
+    def prompt_cache_attribution(self, session_id: str) -> Dict[str, Any]:
+        """P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free）。
+
+        只读 usage_events 数值列与 compaction_events 时间戳；DB 不可用或
+        样本不足时返回 ``{"kind": "no_data"/"unavailable"}``，绝不抛错。
+        """
+        try:
+            import os
+
+            from backend.chat.prompt_cache_attribution import (
+                DEFAULT_TTL_SECONDS,
+                CacheSample,
+                attribute_cache_break,
+            )
+            from backend.data.database import _SQLITE_LOCK, get_database
+
+            with _SQLITE_LOCK:
+                conn = get_database().get_connection()
+                rows = conn.execute(
+                    "SELECT model, endpoint_id, prompt_tokens, cached_tokens,"
+                    " cache_read_tokens, created_at"
+                    " FROM usage_events WHERE session_id = ? AND task_id IS NULL"
+                    " ORDER BY created_at DESC LIMIT 2",
+                    (session_id,),
+                ).fetchall()
+                if len(rows) < 2:
+                    return {"kind": "no_data"}
+                curr, prev = rows[0], rows[1]
+                # P2-G：端点/模型切换即缓存域切换，不做 TTL/压缩归因。
+                prev_model = str(prev["model"] or "")
+                curr_model = str(curr["model"] or "")
+                prev_endpoint = str(prev["endpoint_id"] or "")
+                curr_endpoint = str(curr["endpoint_id"] or "")
+                if prev_model != curr_model or prev_endpoint != curr_endpoint:
+                    return {
+                        "kind": "route_changed",
+                        "previous_model": prev["model"],
+                        "current_model": curr["model"],
+                        "previous_endpoint_id": prev["endpoint_id"],
+                        "current_endpoint_id": curr["endpoint_id"],
+                    }
+                compaction_between = bool(
+                    conn.execute(
+                        "SELECT 1 FROM compaction_events WHERE session_id = ?"
+                        " AND created_at > ? AND created_at <= ? LIMIT 1",
+                        (
+                            session_id,
+                            int(prev["created_at"] or 0),
+                            int(curr["created_at"] or 0),
+                        ),
+                    ).fetchone()
+                )
+            raw_ttl = os.environ.get("SAGE_PROMPT_CACHE_TTL_SECONDS", "").strip()
+            ttl_seconds = (
+                int(raw_ttl)
+                if raw_ttl.isdigit() and int(raw_ttl) > 0
+                else DEFAULT_TTL_SECONDS
+            )
+            # P1-7: 前缀漂移信号 —— 只认**落在这两次采样之间**的漂移观测。
+            # 漂移追踪器按观测时刻留痕（带时间戳的有界队列），因此可以把
+            # "最近一次观测"这种全局近似收紧到 (prev, curr] 窗口：窗口外
+            # 更早的漂移不解释本轮缓存断，窗口内的新漂移才是候选解释。
+            # 归因顺序里 prefix_drift 排在 history_rewrite 之后、unknown 之前，
+            # 即使命中也不会盖掉更强的解释。
+            prefix_drifted = False
+            try:
+                from backend.chat.prefix_stability import prefix_stability_tracker
+
+                prefix_drifted = prefix_stability_tracker().drifted_between(
+                    session_id,
+                    int(prev["created_at"] or 0),
+                    int(curr["created_at"] or 0),
+                )
+            except Exception as drift_err:  # noqa: BLE001 — 归因降级为不含漂移
+                logger.debug("prefix drift 状态读取失败: %s", drift_err)
+            return attribute_cache_break(
+                CacheSample(
+                    prompt_tokens=int(prev["prompt_tokens"] or 0),
+                    cache_read_tokens=int(prev["cache_read_tokens"] or 0),
+                    cached_tokens=int(prev["cached_tokens"] or 0),
+                    created_at_ms=int(prev["created_at"] or 0),
+                ),
+                CacheSample(
+                    prompt_tokens=int(curr["prompt_tokens"] or 0),
+                    cache_read_tokens=int(curr["cache_read_tokens"] or 0),
+                    cached_tokens=int(curr["cached_tokens"] or 0),
+                    created_at_ms=int(curr["created_at"] or 0),
+                ),
+                compaction_between=compaction_between,
+                prefix_drifted=prefix_drifted,
+                ttl_seconds=ttl_seconds,
+            )
+        except Exception as exc:  # noqa: BLE001 — 归因失败不影响用量响应
+            logger.debug("prompt cache attribution 读取失败: %s", exc)
+            return {"kind": "unavailable"}
+
+    def cache_warm_observation(
+        self, session_id: str, limit: int = 500
+    ) -> Dict[str, Any]:
+        """P2-E：cache warmer 观测 —— TTL 过期导致的重编码机会（content-free）。
+
+        纯读侧统计（写路径零改动）：最近 ``limit`` 条主链路 usage 的相邻
+        对里，量化"上一请求确证命中缓存、本轮因 TTL 过期未命中"的次数与
+        本可命中的 token（口径见 ``backend.chat.cache_warm_observation``）。
+        DB 不可用时返回零值骨架，绝不抛错。
+        """
+        from backend.chat.cache_warm_observation import (
+            summarize_warm_opportunities,
+        )
+        from backend.chat.prompt_cache_attribution import resolve_cache_ttl_seconds
+
+        ttl_seconds = resolve_cache_ttl_seconds()
+        try:
+            from backend.data.database import _SQLITE_LOCK, get_database
+
+            with _SQLITE_LOCK:
+                conn = get_database().get_connection()
+                rows = conn.execute(
+                    "SELECT model, endpoint_id, prompt_tokens, cached_tokens,"
+                    " cache_read_tokens, created_at FROM usage_events"
+                    " WHERE session_id = ? AND task_id IS NULL"
+                    " ORDER BY created_at DESC LIMIT ?",
+                    (session_id, max(1, int(limit))),
+                ).fetchall()
+                samples = [
+                    {
+                        "model": row["model"],
+                        "endpoint_id": row["endpoint_id"],
+                        "prompt_tokens": row["prompt_tokens"],
+                        "cached_tokens": row["cached_tokens"],
+                        "cache_read_tokens": row["cache_read_tokens"],
+                        "created_at_ms": row["created_at"],
+                    }
+                    for row in reversed(rows)
+                ]
+                compaction_times = []
+                if samples:
+                    compaction_times = [
+                        int(row["created_at"])
+                        for row in conn.execute(
+                            "SELECT created_at FROM compaction_events"
+                            " WHERE session_id = ? AND created_at >= ?"
+                            " AND created_at <= ?",
+                            (
+                                session_id,
+                                int(samples[0]["created_at_ms"] or 0),
+                                int(samples[-1]["created_at_ms"] or 0),
+                            ),
+                        ).fetchall()
+                    ]
+            return summarize_warm_opportunities(
+                samples, compaction_times, ttl_seconds
+            )
+        except Exception as exc:  # noqa: BLE001 — 观测失败不影响用量响应
+            logger.debug("cache warm observation 读取失败: %s", exc)
+            return summarize_warm_opportunities([], [], ttl_seconds)
+
     def session_summary(self, session_id: str) -> Dict[str, Any]:
         """U14: 某会话的持久化用量聚合 (DB 直查, 重启不丢)。
 
@@ -754,6 +929,10 @@ class UsageTracker:
                 "p95_latency_ms": latency_stats["p95_latency_ms"],
                 "max_latency_ms": latency_stats["max_latency_ms"],
                 "latency_by_model": model_latency_stats,
+                # P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free）
+                "cache_attribution": self.prompt_cache_attribution(session_id),
+                # P2-E: TTL 过期机会观测（cache warmer 决策输入，content-free）
+                "cache_warm_observation": self.cache_warm_observation(session_id),
             }
         )
         return summary

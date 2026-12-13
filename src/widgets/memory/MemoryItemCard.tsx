@@ -26,6 +26,7 @@ const SOURCE_BADGE_CLASSES: Record<string, string> = {
   semantic: 'bg-warning/10 text-warning',
   working: 'bg-success/10 text-success',
   session_summary: 'bg-info/10 text-info',
+  archived: 'bg-muted/20 text-muted',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -33,6 +34,7 @@ const SOURCE_LABEL: Record<string, string> = {
   semantic: '语义',
   working: '工作',
   session_summary: '摘要',
+  archived: '已归档',
 };
 
 const SUMMARY_STATUS_LABEL: Record<string, string> = {
@@ -78,6 +80,8 @@ export interface MemoryItemCardProps {
   onToggleSelect?: (memory: Memory) => void;
   /** 2026-11-17: 编辑保存。返回 Promise；失败抛错由本组件 toast 兜底。 */
   onUpdate?: (memory: Memory, patch: MemoryUpdatePayload) => Promise<void>;
+  /** P3: 归档行恢复（软失效 → active）。仅 source='archived' 时渲染入口。 */
+  onRestore?: (memory: Memory) => void | Promise<void>;
 }
 
 function truncate(s: string, max: number): string {
@@ -126,11 +130,14 @@ export function MemoryItemCard({
   selected = false,
   onToggleSelect,
   onUpdate,
+  onRestore,
 }: MemoryItemCardProps) {
   // P0-1: 删除走内联两步确认 —— 破坏性操作先摆出内容首行让用户核对,
   // 再要求显式确认;不用 window.confirm(与项目内两步确认惯例一致)。
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // P3: 归档恢复的进行态。
+  const [restoring, setRestoring] = useState(false);
   // 2026-11-17: 全文展开态（普通模式点击卡片切换）。
   const [expanded, setExpanded] = useState(false);
   // 2026-11-17: 内联编辑态。
@@ -452,8 +459,11 @@ export function MemoryItemCard({
       {typeof memory.quality_score === 'number' && <QualityBar score={memory.quality_score} />}
       <div className="text-ui-2xs text-muted mt-1.5 font-mono flex items-center gap-2 flex-wrap">
         <span>
-          创建于 {formatDate(timestampMs)} · 引用 {accessCount} 次 · 置信度{' '}
-          {(importance / 10).toFixed(2)} · {charCount} 字
+          {source === 'archived'
+            ? `创建于 ${formatDate(timestampMs)} · ${charCount} 字`
+            : `创建于 ${formatDate(timestampMs)} · 引用 ${accessCount} 次 · 置信度 ${(
+                importance / 10
+              ).toFixed(2)} · ${charCount} 字`}
         </span>
         {showSessionLink && sessionId && (
           <button
@@ -557,51 +567,70 @@ export function MemoryItemCard({
               </button>
             </span>
           )}
-          {confirming ? (
-            <>
-              <span className="text-error">确认删除？</span>
-              <button
-                type="button"
-                data-testid={`memory-delete-confirm-${memory.id}`}
-                disabled={deleting}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDeleting(true);
-                  void Promise.resolve(onDelete(memory)).finally(() => {
-                    setDeleting(false);
-                    setConfirming(false);
-                  });
-                }}
-                className="px-2 py-0.5 border border-error rounded text-ui-2xs text-error hover:bg-error/10 disabled:opacity-50"
-              >
-                {deleting ? '删除中…' : '确认删除'}
-              </button>
-              <button
-                type="button"
-                data-testid={`memory-delete-cancel-${memory.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setConfirming(false);
-                }}
-                className="px-2 py-0.5 border border-border rounded text-ui-2xs text-muted hover:text-text"
-              >
-                取消
-              </button>
-            </>
-          ) : (
+          {/* P3: 归档行提供恢复入口（软失效 → active，可逆操作）。 */}
+          {source === 'archived' && onRestore && (
             <button
               type="button"
-              data-testid={`memory-delete-${memory.id}`}
+              data-testid={`memory-restore-${memory.id}`}
+              disabled={restoring}
               onClick={(e) => {
                 e.stopPropagation();
-                setConfirming(true);
+                setRestoring(true);
+                void Promise.resolve(onRestore(memory)).finally(() => setRestoring(false));
               }}
-              className="px-2 py-0.5 border border-border rounded text-ui-2xs text-muted hover:text-error hover:border-error"
-              title="删除这条记忆"
+              className="px-2 py-0.5 border border-border rounded text-ui-2xs text-muted hover:text-success hover:border-success disabled:opacity-50"
+              title="恢复这条记忆（重新进入召回）"
             >
-              删除
+              {restoring ? '恢复中…' : '恢复'}
             </button>
           )}
+          {/* P2: 归档视图只读 —— 不渲染删除入口（semantic 归档行会被硬删）。 */}
+          {source !== 'archived' &&
+            (confirming ? (
+              <>
+                <span className="text-error">确认删除？</span>
+                <button
+                  type="button"
+                  data-testid={`memory-delete-confirm-${memory.id}`}
+                  disabled={deleting}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleting(true);
+                    void Promise.resolve(onDelete(memory)).finally(() => {
+                      setDeleting(false);
+                      setConfirming(false);
+                    });
+                  }}
+                  className="px-2 py-0.5 border border-error rounded text-ui-2xs text-error hover:bg-error/10 disabled:opacity-50"
+                >
+                  {deleting ? '删除中…' : '确认删除'}
+                </button>
+                <button
+                  type="button"
+                  data-testid={`memory-delete-cancel-${memory.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirming(false);
+                  }}
+                  className="px-2 py-0.5 border border-border rounded text-ui-2xs text-muted hover:text-text"
+                >
+                  取消
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                data-testid={`memory-delete-${memory.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setConfirming(true);
+                }}
+                className="px-2 py-0.5 border border-border rounded text-ui-2xs text-muted hover:text-error hover:border-error"
+                title="删除这条记忆"
+              >
+                删除
+              </button>
+            ))}
         </span>
       </div>
       {/* Task 4.5: 点 👎 后展开的可选原因输入 —— 回车提交,空串即跳过。 */}

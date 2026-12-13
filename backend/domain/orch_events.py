@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional
 
@@ -67,6 +67,7 @@ class TaskStatus(str, Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    SKIPPED = "skipped"
     BLOCKED = "blocked"
     INTERRUPTED = "interrupted"
 
@@ -75,6 +76,7 @@ class TaskStatus(str, Enum):
             TaskStatus.SUCCEEDED,
             TaskStatus.FAILED,
             TaskStatus.CANCELLED,
+            TaskStatus.SKIPPED,
         )
 
     def is_active(self) -> bool:
@@ -169,12 +171,16 @@ _RUN_TRANSITIONS: Dict[RunStatus, frozenset] = {
 }
 
 _TASK_TRANSITIONS: Dict[TaskStatus, frozenset] = {
-    TaskStatus.PLANNED: frozenset({TaskStatus.QUEUED, TaskStatus.BLOCKED, TaskStatus.CANCELLED}),
-    TaskStatus.QUEUED: frozenset({TaskStatus.RUNNING, TaskStatus.CANCELLING, TaskStatus.CANCELLED}),
+    TaskStatus.PLANNED: frozenset({
+        TaskStatus.QUEUED, TaskStatus.BLOCKED, TaskStatus.CANCELLED, TaskStatus.SKIPPED,
+    }),
+    TaskStatus.QUEUED: frozenset({
+        TaskStatus.RUNNING, TaskStatus.CANCELLING, TaskStatus.CANCELLED, TaskStatus.SKIPPED,
+    }),
     TaskStatus.RUNNING: frozenset({
         TaskStatus.WAITING_INPUT, TaskStatus.WAITING_APPROVAL, TaskStatus.RETRYING,
         TaskStatus.CANCELLING, TaskStatus.SUCCEEDED, TaskStatus.FAILED,
-        TaskStatus.INTERRUPTED,
+        TaskStatus.INTERRUPTED, TaskStatus.SKIPPED,
     }),
     TaskStatus.WAITING_INPUT: frozenset({
         TaskStatus.RUNNING, TaskStatus.CANCELLING, TaskStatus.CANCELLED,
@@ -189,6 +195,7 @@ _TASK_TRANSITIONS: Dict[TaskStatus, frozenset] = {
     TaskStatus.SUCCEEDED: frozenset(),
     TaskStatus.FAILED: frozenset(),
     TaskStatus.CANCELLED: frozenset(),
+    TaskStatus.SKIPPED: frozenset(),
 }
 
 _STEP_TRANSITIONS: Dict[StepStatus, frozenset] = {
@@ -239,6 +246,8 @@ class RunEventType(str, Enum):
     RUN_CANCELLED = "run.cancelled"
     RUN_COMPLETED = "run.completed"
     RUN_FAILED = "run.failed"
+    #: reserved：暂无生产端。启动期 lane_recovery 只把 run 置 interrupted，
+    #: 不自动续跑；消费端（前端 orchEventStream）为前瞻兼容保留。
     RUN_RECOVERED = "run.recovered"
 
 
@@ -255,7 +264,12 @@ class TaskEventType(str, Enum):
     TASK_FAILED = "task.failed"
     TASK_CANCEL_REQUESTED = "task.cancel_requested"
     TASK_CANCELLED = "task.cancelled"
+    #: reserved：暂无生产端（依赖阻塞尚未建模为任务事件；级联失败走
+    #: task.failed + blocked_by_failed 前缀）。前端 EventTimeline/依赖图
+    #: 保留消费分支，待 P1 阻塞原因枚举落地后接线。
     TASK_BLOCKED = "task.blocked"
+    #: 2026-12-08：cascade=skip / 步骤确认 skip 的规范任务事件。
+    TASK_SKIPPED = "task.skipped"
     TASK_PAUSED = "task.paused"
     TASK_RESUMED = "task.resumed"
 
@@ -282,6 +296,46 @@ class ControlEventType(str, Enum):
     TASK_RUN_REQUESTED = "task.run_requested"
     TASK_APPROVAL_REQUESTED = "task.approval_requested"
     TASK_APPROVAL_RESOLVED = "task.approval_resolved"
+
+
+class WaitReason(str, Enum):
+    """等待原因（P1-3，2026-12-10）——「在等谁」的统一枚举。
+
+    随 ``task.waiting_input`` / ``task.waiting_approval`` 的 payload
+    ``wait_reason`` 下发；快照与前端据此展示阻塞原因（审批/提问/计划确认/
+    依赖/用户停止/验证/基础设施）。自由文本 ``reason`` 保留兼容。
+    """
+
+    APPROVAL = "approval"                # 工具/子代理审批
+    QUESTIONNAIRE = "questionnaire"      # 子代理向用户提问
+    PLAN_CONFIRM = "plan_confirm"        # 计划/步骤确认
+    DEPENDENCY = "dependency"            # 等待上游任务完成
+    OWNER_STOP = "owner_stop"            # 用户主动暂停/停止
+    VERIFICATION = "verification"        # 等待验证（verifier/reviewer）
+    INFRA = "infra"                      # 基础设施（限流/配额/连接）
+    UNKNOWN = "unknown"
+
+
+class LaneEventType(str, Enum):
+    """Lane 域事件类型（2026-12-07）。
+
+    Lane 执行器的生命周期事件走 **lane 域**（``lane.*``）而不是 ``task.*``——
+    ChatDispatcher 已经发过 task 域的生命周期事件，重复投影会出现「一条任务两条
+    生命周期」与幽灵任务实体。lane 事件只描述 lane 自身的推进，与 task 状态机
+    解耦：``SnapshotStore`` 不消费 lane.* ，前端 ``runControlStore`` 也不会
+    据此新建 task 条目。
+    """
+
+    LANE_READY = "lane.ready"
+    LANE_RUNNING = "lane.running"
+    LANE_RETRYING = "lane.retrying"
+    LANE_SUCCEEDED = "lane.succeeded"
+    LANE_FAILED = "lane.failed"
+    LANE_STOPPED = "lane.stopped"
+    LANE_PROGRESS = "lane.progress"
+    #: 2026-12-08：心跳监控外显（HeartbeatMonitor → EventHub）。只描述观测
+    #: 事实，不改变 lane 状态机；恢复动作（重试/终止）留给 P1 recovery recipe。
+    LANE_STALLED = "lane.stalled"
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +466,11 @@ class TaskSummary:
     retry_count: int = 0
     revision: int = 0
     error: Optional[str] = None
+    #: 2026-12-08：计划依赖（depends_on）与人类可读标签 —— 依赖图数据源。
+    blocked_by: list = field(default_factory=list)
+    label: str = ""
+    #: P1-3（2026-12-10）：等待原因枚举（approval/questionnaire/...）。
+    wait_reason: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -443,6 +502,9 @@ class RunSnapshot:
                     "retry_count": t.retry_count,
                     "revision": t.revision,
                     "error": t.error,
+                    "blocked_by": list(t.blocked_by),
+                    "label": t.label,
+                    "wait_reason": t.wait_reason,
                 }
                 for t in self.tasks
             ],
@@ -463,6 +525,7 @@ __all__ = [
     "TaskEventType",
     "StepEventType",
     "ControlEventType",
+    "LaneEventType",
     "RunEvent",
     "make_event",
     "TaskSummary",

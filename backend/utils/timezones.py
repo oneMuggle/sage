@@ -92,6 +92,23 @@ def resolve_timezone(name: str) -> tzinfo:
         return beijing_timezone()
 
 
+def is_valid_timezone(name: str) -> bool:
+    """``'local'``/``'UTC'``/合法 IANA 名 → True; 空串/非法名 → False.
+
+    与 :func:`resolve_timezone` 不同, 这里不做回退 —— 供需要显式拒绝非法
+    时区名的调用方(如定时任务创建/更新校验)使用.
+    """
+    if name in (UTC_TIMEZONE, LOCAL_TIMEZONE):
+        return True
+    if not name:
+        return False
+    try:
+        ZoneInfo(name)
+        return True
+    except Exception:  # noqa: BLE001 — 非法 IANA 名
+        return False
+
+
 def local_now() -> datetime:
     """当前本地时间 (带时区偏移, timezone-aware)."""
     return datetime.now(tz=local_timezone())

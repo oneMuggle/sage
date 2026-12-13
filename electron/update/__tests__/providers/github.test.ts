@@ -5,6 +5,9 @@ import { createGithubReleasesProvider } from '../../../../electron/update/provid
 
 const fetchMock = vi.fn();
 
+/** Synthetic sha256 digest for a 64-hex-char payload. */
+const FAKE_SHA256 = 'a'.repeat(64);
+
 describe('GitHubReleasesProvider', () => {
   const originalFetch = global.fetch;
 
@@ -17,25 +20,27 @@ describe('GitHubReleasesProvider', () => {
     (global as unknown as { fetch: unknown }).fetch = originalFetch;
   });
 
-  it('checkForStable fetches /releases/latest and normalises version', async () => {
+  it('stable channel uses the unified /releases list endpoint and normalises version', async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({
-        tag_name: 'v0.4.9',
-        name: '0.4.9',
-        published_at: '2026-09-10T00:00:00Z',
-        body: 'notes',
-        assets: [
-          {
-            id: 1,
-            name: 'Sage-Setup-0.4.9.exe',
-            size: 100,
-            browser_download_url:
-              'https://github.com/o/r/releases/download/v0.4.9/Sage-Setup-0.4.9.exe',
-          },
-        ],
-      }),
+      json: async () => [
+        {
+          tag_name: 'v0.4.9',
+          name: '0.4.9',
+          published_at: '2026-09-10T00:00:00Z',
+          body: 'notes',
+          assets: [
+            {
+              id: 1,
+              name: 'Sage-Setup-0.4.9.exe',
+              size: 100,
+              browser_download_url:
+                'https://github.com/o/r/releases/download/v0.4.9/Sage-Setup-0.4.9.exe',
+            },
+          ],
+        },
+      ],
     });
     const p = createGithubReleasesProvider({
       id: 'x',
@@ -50,42 +55,45 @@ describe('GitHubReleasesProvider', () => {
     const r = await p.checkForUpdates('stable');
     expect(r?.version).toBe('0.4.9');
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/releases/latest'),
+      expect.stringContaining('/releases?'),
       expect.any(Object),
     );
   });
 
-  it('maps 401 to ProviderError with credential hint', async () => {
-    fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+  it('stable channel excludes prereleases', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: 'v0.5.0-alpha.1',
+          published_at: '2026-09-10T00:00:00Z',
+          prerelease: true,
+          assets: [],
+        },
+        {
+          tag_name: 'v0.4.9',
+          published_at: '2026-09-01T00:00:00Z',
+          prerelease: false,
+          assets: [],
+        },
+      ],
+    });
     const p = createGithubReleasesProvider({
       id: 'x',
       displayName: 'GH',
       config: {
         owner: 'o',
         repo: 'r',
-        channelMap: {},
+        channelMap: { stable: false, alpha: true },
         requireArtifactSignature: false,
       },
     });
-    await expect(p.checkForUpdates('stable')).rejects.toThrow(/凭证/);
+    const r = await p.checkForUpdates('stable');
+    expect(r?.version).toBe('0.4.9');
   });
 
-  it('maps 404 to repository-not-found error', async () => {
-    fetchMock.mockResolvedValueOnce({ ok: false, status: 404 });
-    const p = createGithubReleasesProvider({
-      id: 'x',
-      displayName: 'GH',
-      config: {
-        owner: 'o',
-        repo: 'missing',
-        channelMap: {},
-        requireArtifactSignature: false,
-      },
-    });
-    await expect(p.checkForUpdates('stable')).rejects.toThrow(/仓库不存在/);
-  });
-
-  it('uses /releases list when prerelease channel selected', async () => {
+  it('alpha channel includes prereleases', async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 200,
@@ -126,6 +134,233 @@ describe('GitHubReleasesProvider', () => {
     );
   });
 
+  it('excludeTagPatterns removes matching tags from the candidate list', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: 'v0.4.9-alpha.89-win7',
+          published_at: '2026-11-29T00:00:00Z',
+          prerelease: true,
+          assets: [],
+        },
+        {
+          tag_name: 'v0.4.9-alpha.89',
+          published_at: '2026-11-28T00:00:00Z',
+          prerelease: true,
+          assets: [],
+        },
+      ],
+    });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: { alpha: true },
+        excludeTagPatterns: ['-win7$'],
+        requireArtifactSignature: false,
+      },
+    });
+    const r = await p.checkForUpdates('alpha');
+    expect(r?.version).toBe('0.4.9-alpha.89');
+  });
+
+  it('ignores invalid excludeTagPatterns regex instead of throwing', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: 'v0.4.9',
+          published_at: '2026-09-10T00:00:00Z',
+          assets: [],
+        },
+      ],
+    });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: { alpha: true },
+        excludeTagPatterns: ['(unclosed'],
+        requireArtifactSignature: false,
+      },
+    });
+    const r = await p.checkForUpdates('alpha');
+    expect(r?.version).toBe('0.4.9');
+  });
+
+  it('populates checksum from the asset digest field', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: 'v0.4.9',
+          published_at: '2026-09-10T00:00:00Z',
+          assets: [
+            {
+              id: 1,
+              name: 'Sage-Setup-0.4.9.exe',
+              size: 100,
+              browser_download_url: 'https://github.com/o/r/dl/Sage-Setup-0.4.9.exe',
+              digest: `sha256:${FAKE_SHA256}`,
+            },
+          ],
+        },
+      ],
+    });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: { alpha: true },
+        requireArtifactSignature: true,
+      },
+    });
+    const r = await p.checkForUpdates('alpha');
+    expect(r?.assets[0]?.checksum).toEqual({ algo: 'sha256', value: FAKE_SHA256 });
+  });
+
+  it('omits checksum when the asset digest is absent or malformed', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: 'v0.4.9',
+          published_at: '2026-09-10T00:00:00Z',
+          assets: [
+            {
+              id: 1,
+              name: 'Sage-Setup-0.4.9.exe',
+              size: 100,
+              browser_download_url: 'https://github.com/o/r/dl/Sage-Setup-0.4.9.exe',
+              digest: 'not-a-sha256',
+            },
+          ],
+        },
+      ],
+    });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: { alpha: true },
+        requireArtifactSignature: true,
+      },
+    });
+    const r = await p.checkForUpdates('alpha');
+    expect(r?.assets[0]?.checksum).toBeUndefined();
+  });
+
+  it('ranks the full-version asset ahead of -core / -cython / -latest variants', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          tag_name: 'v0.4.9',
+          published_at: '2026-09-10T00:00:00Z',
+          assets: [
+            {
+              id: 1,
+              name: 'Sage-Setup-latest.exe',
+              size: 100,
+              browser_download_url: 'https://github.com/o/r/dl/Sage-Setup-latest.exe',
+            },
+            {
+              id: 2,
+              name: 'Sage-Setup-0.4.9-win7-core.exe',
+              size: 100,
+              browser_download_url: 'https://github.com/o/r/dl/Sage-Setup-0.4.9-win7-core.exe',
+            },
+            {
+              id: 3,
+              name: 'Sage-Setup-0.4.9.exe',
+              size: 100,
+              browser_download_url: 'https://github.com/o/r/dl/Sage-Setup-0.4.9.exe',
+            },
+          ],
+        },
+      ],
+    });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: { alpha: true },
+        requireArtifactSignature: false,
+      },
+    });
+    const r = await p.checkForUpdates('alpha');
+    expect(r?.assets.map((a) => a.name)).toEqual([
+      'Sage-Setup-0.4.9.exe',
+      'Sage-Setup-0.4.9-win7-core.exe',
+      'Sage-Setup-latest.exe',
+    ]);
+  });
+
+  it('returns null on 403 when the GitHub rate limit is exhausted', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      headers: { get: () => '0' },
+    });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: { alpha: true },
+        requireArtifactSignature: false,
+      },
+    });
+    await expect(p.checkForUpdates('alpha')).resolves.toBeNull();
+  });
+
+  it('maps 401 to ProviderError with credential hint', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: {},
+        requireArtifactSignature: false,
+      },
+    });
+    await expect(p.checkForUpdates('stable')).rejects.toThrow(/凭证/);
+  });
+
+  it('maps 404 to repository-not-found error', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 404 });
+    const p = createGithubReleasesProvider({
+      id: 'x',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'missing',
+        channelMap: {},
+        requireArtifactSignature: false,
+      },
+    });
+    await expect(p.checkForUpdates('stable')).rejects.toThrow(/仓库不存在/);
+  });
+
   it('returns ok from ping when repo HEAD responds 200', async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
@@ -151,11 +386,13 @@ describe('GitHubReleasesProvider', () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({
-        tag_name: 'v0.4.9',
-        published_at: '2026-09-10T00:00:00Z',
-        assets: [],
-      }),
+      json: async () => [
+        {
+          tag_name: 'v0.4.9',
+          published_at: '2026-09-10T00:00:00Z',
+          assets: [],
+        },
+      ],
     });
     const p = createGithubReleasesProvider({
       id: 'x',
@@ -176,11 +413,13 @@ describe('GitHubReleasesProvider', () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({
-        tag_name: 'v0.4.9',
-        published_at: '2026-09-10T00:00:00Z',
-        assets: [],
-      }),
+      json: async () => [
+        {
+          tag_name: 'v0.4.9',
+          published_at: '2026-09-10T00:00:00Z',
+          assets: [],
+        },
+      ],
     });
     const p = createGithubReleasesProvider({
       id: 'x',

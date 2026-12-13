@@ -868,6 +868,55 @@ describe('memory IPC routes (PR-C §5.4)', () => {
     expect(url.searchParams.get('page_size')).toBe('5');
   });
 
+  it('has get_recent_summary_sessions route posting to /api/v1/memory/summaries/recent', () => {
+    const r = COMMAND_ROUTES.get_recent_summary_sessions;
+    expect(r).toBeDefined();
+    expect(r.method).toBe('GET');
+    expect(r.path({})).toBe('/api/v1/memory/summaries/recent?limit=20');
+    expect(r.path({ limit: 5 })).toBe('/api/v1/memory/summaries/recent?limit=5');
+  });
+
+  it('has get_memory_governance route posting to /api/v1/memory/governance', () => {
+    const r = COMMAND_ROUTES.get_memory_governance;
+    expect(r).toBeDefined();
+    expect(r.method).toBe('GET');
+    expect(r.path({})).toBe('/api/v1/memory/governance');
+  });
+
+  it('has get_archived_memories route posting to /api/v1/memory/archived', () => {
+    const r = COMMAND_ROUTES.get_archived_memories;
+    expect(r).toBeDefined();
+    expect(r.method).toBe('GET');
+    const url = new URL(`http://x${r.path({ page: 2, pageSize: 50 })}`);
+    expect(url.pathname).toBe('/api/v1/memory/archived');
+    expect(url.searchParams.get('page')).toBe('2');
+    expect(url.searchParams.get('page_size')).toBe('50');
+  });
+
+  it('has restore_archived_memory route posting to /api/v1/memory/archived/restore', () => {
+    const r = COMMAND_ROUTES.restore_archived_memory;
+    expect(r).toBeDefined();
+    expect(r.method).toBe('POST');
+    expect(r.path({})).toBe('/api/v1/memory/archived/restore');
+    expect(r.body?.({ memoryType: 'episodic', memoryId: 'e1' })).toEqual({
+      memory_type: 'episodic',
+      memory_id: 'e1',
+    });
+  });
+
+  it('passes max_ratio through get_quality_candidates query', () => {
+    const r = COMMAND_ROUTES.get_quality_candidates;
+    expect(r.method).toBe('GET');
+    const url = new URL(`http://x${r.path({ limit: 20, threshold: 0.55, maxRatio: 0.1 })}`);
+    expect(url.pathname).toBe('/api/v1/memory/quality-candidates');
+    expect(url.searchParams.get('limit')).toBe('20');
+    expect(url.searchParams.get('threshold')).toBe('0.55');
+    expect(url.searchParams.get('max_ratio')).toBe('0.1');
+    // 缺省不下发（保持 P1 旧契约）
+    const legacy = new URL(`http://x${r.path({ limit: 20, threshold: 0.55 })}`);
+    expect(legacy.searchParams.get('max_ratio')).toBeNull();
+  });
+
   // 对标 S2 (2026-09-13): 记忆写入台账 / 撤销 / 用户画像 CRUD
   it('builds get_recent_memory_writes as GET /api/v1/memory/recent-writes with cursor', () => {
     const r = COMMAND_ROUTES.get_recent_memory_writes;

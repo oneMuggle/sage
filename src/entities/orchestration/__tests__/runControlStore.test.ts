@@ -38,6 +38,91 @@ describe('useRunControlStore', () => {
     expect(useRunControlStore.getState().eventsByRunId.get('run-1')).toHaveLength(1);
   });
 
+  it('maps paused/resumed/skipped task events (2026-12-08)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(event({ seq: 1, event_id: 'e1' }));
+    store.applyEvent(event({ seq: 2, event_id: 'e2', event_type: 'task.paused' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].status).toBe('paused');
+
+    store.applyEvent(event({ seq: 3, event_id: 'e3', event_type: 'task.resumed' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].status).toBe('running');
+
+    store.applyEvent(event({ seq: 4, event_id: 'e4', event_type: 'task.skipped' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].status).toBe('skipped');
+  });
+
+  it('applies run.resumed back to running', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(event({ seq: 1, event_id: 'e1', event_type: 'run.paused' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.status).toBe('paused');
+
+    store.applyEvent(event({ seq: 2, event_id: 'e2', event_type: 'run.resumed' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.status).toBe('running');
+  });
+
+  it('carries blocked_by/label payload into the task summary (2026-12-08)', () => {
+    useRunControlStore.getState().applyEvent(
+      event({
+        payload: { blocked_by: ['t0'], label: 'research topic' },
+      }),
+    );
+    const task = useRunControlStore.getState().runs.get('run-1')?.tasks[0];
+    expect(task?.blocked_by).toEqual(['t0']);
+    expect(task?.label).toBe('research topic');
+  });
+
+  it('carries wait_reason and clears it after resume (P1-3)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(
+      event({
+        seq: 1,
+        event_id: 'w1',
+        event_type: 'task.waiting_approval',
+        payload: { wait_reason: 'approval', reason: 'awaiting_subagent_approval' },
+      }),
+    );
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].wait_reason).toBe('approval');
+
+    store.applyEvent(event({ seq: 2, event_id: 'w2', event_type: 'task.started' }));
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].wait_reason).toBeNull();
+  });
+
+  it('keeps wait_reason across step events (P1-3)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(
+      event({
+        seq: 1,
+        event_id: 's0',
+        event_type: 'task.waiting_input',
+        payload: { wait_reason: 'questionnaire' },
+      }),
+    );
+    store.applyEvent(
+      event({
+        seq: 2,
+        event_id: 's1',
+        event_type: 'task.step.started',
+        entity: { task_id: 'task-1', step_id: 'step-a' },
+      }),
+    );
+    expect(useRunControlStore.getState().runs.get('run-1')?.tasks[0].wait_reason).toBe(
+      'questionnaire',
+    );
+  });
+
+  it('lane 域事件只推进 seq，不造幽灵任务（2026-12-07）', () => {
+    useRunControlStore.getState().applyEvent(
+      event({
+        event_type: 'lane.ready',
+        entity: { task_id: 't1', lane_id: 'lane-1', agent_id: 'agent-1' },
+      }),
+    );
+
+    const run = useRunControlStore.getState().runs.get('run-1');
+    expect(run?.tasks).toHaveLength(0);
+    expect(run?.last_event_seq).toBe(1);
+  });
+
   it('deduplicates by event id and ignores sequence regressions', () => {
     const store = useRunControlStore.getState();
     store.applyEvent(event({ seq: 2, event_id: 'evt-2' }));
@@ -159,5 +244,35 @@ describe('runControlStore — selectTask meta (RD19)', () => {
       errorCount: 0,
       snapshot: 'runs:1|resync:0|conn:connecting|run:run-9|task:none|errs:0',
     });
+  });
+});
+
+describe('useRunControlStore — plan revisions (M3)', () => {
+  beforeEach(() => {
+    useRunControlStore.getState().resetAll();
+  });
+
+  it('projects run.plan.updated into planRevisionsByRun', () => {
+    useRunControlStore.getState().applyEvent(
+      event({
+        event_type: 'run.plan.updated',
+        payload: { revision: 2, plan_change: { action: 'update' } },
+      }),
+    );
+
+    expect(useRunControlStore.getState().planRevisionsByRun['run-1']).toEqual({
+      revision: 2,
+      action: 'update',
+      updatedAt: 1760000000000,
+    });
+  });
+
+  it('clears plan revisions on resetAll', () => {
+    useRunControlStore
+      .getState()
+      .applyEvent(event({ event_type: 'run.plan.updated', payload: { revision: 1 } }));
+    useRunControlStore.getState().resetAll();
+
+    expect(useRunControlStore.getState().planRevisionsByRun).toEqual({});
   });
 });

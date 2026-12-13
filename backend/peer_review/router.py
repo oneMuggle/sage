@@ -1,0 +1,256 @@
+"""模拟审稿系统 REST API 路由。
+
+端点：
+- POST /run    运行完整评审面板（3 专业 agent 并发互盲 + 编辑综合）
+- GET  /roles 列出可用的审稿角色
+
+证据绑定：审稿意见的逐字证据始终做确定性校验；``ground_with_passport``
+（默认 true）时额外用项目最新护照的文献池校验意见中的 ``[cite:key]``，
+并把护照语料的确定性证据摘录（papers 摘要 + claims）注入每位审稿人的
+提示词（共享语料、互盲输出）。
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+from typing import Callable, List, Optional
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from backend.literature.grounding import build_review_digest
+from backend.research_pipeline.artifacts import (
+    ArtifactStore,
+    MemoryArtifactStore,
+    passport_corpus,
+    passport_paper_keys,
+    passport_root,
+)
+from backend.services import fulltext_retriever
+from backend.services.readonly_loop import workspace_from_sage_path
+
+from . import agent_reviewer
+from .models import LLMCallable, PeerReviewReport, ReviewerRole
+from .reviewers import run_panel
+from .synthesizer import synthesize
+
+logger = logging.getLogger(__name__)
+
+
+class RunReviewRequest(BaseModel):
+    project_id: str
+    paper_title: str = ""
+    paper_content: str
+    roles: Optional[List[str]] = None
+    #: 是否用项目最新护照的文献池校验意见中的 [cite:key]（默认开启）。
+    ground_with_passport: bool = True
+
+
+class FindingDTO(BaseModel):
+    role: str
+    severity: str
+    title: str
+    detail: str
+    suggestion: str
+    location: str
+    evidence: str = ""
+    evidence_ok: bool = True
+
+
+class ReviewerReportDTO(BaseModel):
+    role: str
+    summary: str
+    rebuttal_strength: int
+    bound_count: int = 0
+    unbound_count: int = 0
+    findings: List[FindingDTO]
+
+
+class RoadmapItemDTO(BaseModel):
+    priority: int
+    description: str
+
+
+class ReviewGroundingDTO(BaseModel):
+    checked: bool
+    paper_count: int = 0
+    unbound_count: int = 0
+
+
+class PeerReviewReportDTO(BaseModel):
+    project_id: str
+    paper_title: str
+    decision: str
+    rationale: str
+    roadmap: List[RoadmapItemDTO]
+    reviewer_reports: List[ReviewerReportDTO]
+    created_at: str
+    grounding: Optional[ReviewGroundingDTO] = None
+
+
+class RolesResponse(BaseModel):
+    roles: List[str]
+
+
+def create_peer_review_router(
+    llm_provider: Callable[[], LLMCallable],
+    artifact_store: Optional[ArtifactStore] = None,
+    artifact_store_factory: Optional[Callable[[], ArtifactStore]] = None,
+) -> APIRouter:
+    """创建审稿路由。
+
+    Parameters
+    ----------
+    llm_provider
+        返回 LLM 调用函数的工厂。工厂抛错时映射为 503。
+    artifact_store / artifact_store_factory
+        阶段产物仓库（测试注入 / 懒加载工厂）。缺省时使用内存实现
+        （无护照 → 跳过文献池校验，逐字证据校验仍执行）。
+    """
+    artifact_state: Optional[ArtifactStore] = artifact_store
+    if artifact_state is None and artifact_store_factory is None:
+        artifact_state = MemoryArtifactStore()
+
+    def _artifact_store() -> ArtifactStore:
+        nonlocal artifact_state
+        if artifact_state is None:
+            assert artifact_store_factory is not None
+            artifact_state = artifact_store_factory()
+        return artifact_state
+
+    router = APIRouter(
+        prefix="/api/v1/peer-review",
+        tags=["peer-review"],
+    )
+
+    @router.post("/run", response_model=PeerReviewReportDTO)
+    async def run_review(body: RunReviewRequest):
+        try:
+            llm_call = llm_provider()
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=503, detail=f"LLM 不可用: {exc}") from exc
+
+        roles = _resolve_roles(body.roles)
+
+        paper_keys: Optional[List[str]] = None
+        evidence_digest = ""
+        raw_call_factory = None
+        if body.ground_with_passport:
+            store = _artifact_store()
+            paper_keys = await passport_paper_keys(store, body.project_id)
+            if paper_keys is not None:
+                papers, claims = await passport_corpus(store, body.project_id)
+                query = body.paper_content[:2000]
+                fulltext_hits = []
+                root = await passport_root(store, body.project_id)
+                if root is not None:
+                    fulltext_hits = await fulltext_retriever.aretrieve(
+                        root, papers, query
+                    )
+                    if agent_reviewer.agentic_enabled():
+                        workspace = workspace_from_sage_path(root)
+                        if workspace:
+
+                            def raw_call_factory(role, _workspace=workspace):
+                                return functools.partial(
+                                    agent_reviewer.review_with_tools,
+                                    role,
+                                    workspace_path=_workspace,
+                                )
+
+                        else:
+                            logger.info(
+                                "agentic review 已启用但无法反推工作区，回落单发: %s",
+                                root,
+                            )
+
+                evidence_digest = build_review_digest(
+                    query=query,
+                    papers=papers,
+                    claims=claims,
+                    fulltext_hits=fulltext_hits,
+                )
+
+        reports = await run_panel(
+            body.paper_content,
+            llm_call,
+            roles,
+            paper_keys=paper_keys,
+            evidence_digest=evidence_digest,
+            raw_call_factory=raw_call_factory,
+        )
+        report = await synthesize(
+            project_id=body.project_id,
+            paper_title=body.paper_title,
+            reports=reports,
+            llm_call=llm_call,
+        )
+        grounding = ReviewGroundingDTO(
+            checked=paper_keys is not None,
+            paper_count=len(paper_keys or []),
+            unbound_count=sum(r.unbound_count for r in reports),
+        )
+        return _to_response(report, grounding)
+
+    @router.get("/roles", response_model=RolesResponse)
+    async def list_roles():
+        return RolesResponse(roles=[role.value for role in ReviewerRole])
+
+    return router
+
+
+def _resolve_roles(raw_roles: Optional[List[str]]) -> Optional[List[ReviewerRole]]:
+    if not raw_roles:
+        return None
+    resolved: List[ReviewerRole] = []
+    for raw in raw_roles:
+        try:
+            resolved.append(ReviewerRole(raw))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"未知审稿角色: {raw}",
+            ) from exc
+    return resolved
+
+
+def _to_response(
+    report: PeerReviewReport,
+    grounding: Optional[ReviewGroundingDTO] = None,
+) -> PeerReviewReportDTO:
+    data = report.to_dict()
+    return PeerReviewReportDTO(
+        project_id=data["project_id"],
+        paper_title=data["paper_title"],
+        decision=data["decision"],
+        rationale=data["rationale"],
+        roadmap=[RoadmapItemDTO(**item) for item in data["roadmap"]],
+        reviewer_reports=[
+            ReviewerReportDTO(
+                role=item["role"],
+                summary=item["summary"],
+                rebuttal_strength=item["rebuttal_strength"],
+                bound_count=item["bound_count"],
+                unbound_count=item["unbound_count"],
+                findings=[FindingDTO(**finding) for finding in item["findings"]],
+            )
+            for item in data["reviewer_reports"]
+        ],
+        created_at=data["created_at"],
+        grounding=grounding,
+    )
+
+
+__all__ = [
+    "FindingDTO",
+    "PeerReviewReportDTO",
+    "ReviewGroundingDTO",
+    "ReviewerReportDTO",
+    "RoadmapItemDTO",
+    "RolesResponse",
+    "RunReviewRequest",
+    "create_peer_review_router",
+]

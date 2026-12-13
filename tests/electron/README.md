@@ -64,7 +64,7 @@ tests/electron/
 npm run test:smoke
 
 # 提交 PR 前本地跑一遍（需要 conda sage-backend）
-conda activate sage-backend && python backend/main.py &
+conda activate sage-backend && python -m backend.main &
 npm run test:pr
 
 # Nightly（需要 OPENAI_API_KEY）
@@ -94,7 +94,7 @@ npm run test:dev
 - 启动时会打印 `STUB_URL=http://127.0.0.1:<port>`，捕获失败要看 stderr
 
 ### real backend 启动失败
-- `conda activate sage-backend && python backend/main.py` 手动跑一遍
+- `conda activate sage-backend && python -m backend.main` 手动跑一遍
 - 端口冲突：`lsof -i :8765` 找占用进程
 - LLM key 缺失：live-deep spec 自动 skip
 

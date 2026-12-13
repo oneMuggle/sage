@@ -24,10 +24,6 @@ logger = logging.getLogger(__name__)
 #: 环境块注入的 git 变更条目上限（防止超大工作区刷屏）
 _GIT_STATUS_MAX_ENTRIES = 30
 
-#: 技能清单注入上限（条数 / 字符数双重预算）
-_SKILLS_MAX_COUNT = 20
-_SKILLS_MAX_CHARS = 2000
-
 _PLATFORM_LABELS = {
     "win32": "Windows",
     "darwin": "macOS",
@@ -112,39 +108,17 @@ def build_skills_block(allowed: Optional[set] = None) -> str:
         allowed: 专家技能允许集（M1，spec §5.1）。``None`` 表示不受限（主助手
             / 未配置专家）；非空集合时只显示集合内的技能，fail-closed。
 
-    技能注册表不可用时返回空串（不注入块）。
+    技能注册表不可用时返回空串（不注入块）。渲染逻辑归属
+    ``backend.chat.skill_catalog_window``（P1-7 冻结窗口复用同一渲染），
+    本入口保留给未接入冻结窗口的调用方，输出字节不变。
+
+    P1-7 起生产路径（``backend/api/legacy_routes.py``）走冻结窗口
+    （``skill_catalog_window.freeze``），**不再调用本函数**：本入口只服务
+    兼容调用方与测试，且它每次都读活体注册表（不冻结）。
     """
-    try:
-        from backend.adapters.out.skill.inproc import get_singleton
+    from backend.chat.skill_catalog_window import live_entries, render_catalog_block
 
-        # 不受限路径不传 allowed —— 与不含该参数的旧 adapter/测试替身保持兼容
-        list_kwargs = {"allowed": allowed} if allowed is not None else {}
-        specs = get_singleton().list_skills(**list_kwargs)
-    except Exception as exc:  # noqa: BLE001 — 技能清单失败绝不影响聊天
-        logger.debug("技能清单注入跳过: %s", exc)
-        return ""
-
-    if not specs:
-        return ""
-
-    lines: List[str] = []
-    used = 0
-    for spec in specs[:_SKILLS_MAX_COUNT]:
-        description = (getattr(spec, "description", "") or "").strip().splitlines()
-        first_line = description[0].strip() if description else ""
-        line = "- /{}{}".format(spec.name, (f"：{first_line}") if first_line else "")
-        if used + len(line) > _SKILLS_MAX_CHARS:
-            lines.append("- …（其余技能已省略）")
-            break
-        lines.append(line)
-        used += len(line)
-
-    return (
-        "<available-skills>\n"
-        "以下技能已注册，可通过 skill 工具按名称调用（斜杠命令同样可用）：\n"
-        "{}\n"
-        "</available-skills>"
-    ).format("\n".join(lines))
+    return render_catalog_block(live_entries(allowed))
 
 
 def build_configuration_summary_block() -> str:

@@ -145,6 +145,8 @@ def list_memories(
             episodic_items = mm.episodic.get_recent(
                 limit=fetch_limit, session_id=session_id
             )
+            # P1: 打分前挂载用户反馈（👍 加分 / 👎 扣分）。
+            attach_feedback(mm.episodic.db, episodic_items)
             scorer = _build_quality_scorer(episodic_items)
             items = _filter_items_by_agent(
                 _enrich_memory_records(
@@ -170,6 +172,8 @@ def list_memories(
             semantic_items = mm.semantic.get_recent(
                 limit=fetch_limit, session_id=session_id
             )
+            # P1: 打分前挂载用户反馈（👍 加分 / 👎 扣分）。
+            attach_feedback(mm.episodic.db, semantic_items)
             scorer = _build_quality_scorer(semantic_items)
             items = _filter_items_by_agent(
                 _enrich_memory_records(
@@ -234,6 +238,9 @@ def list_memories(
             semantic_items = mm.semantic.get_recent(
                 limit=fetch_limit, session_id=session_id
             )
+            # P1: 打分前挂载用户反馈（👍 加分 / 👎 扣分）。
+            attach_feedback(mm.episodic.db, episodic_items)
+            attach_feedback(mm.episodic.db, semantic_items)
 
             # Working memory: 当 session_id 给定时取该会话;否则取全局最后 N 条
             if session_id:
@@ -527,6 +534,67 @@ def list_session_summaries(
             "page": safe_page,
             "page_size": safe_page_size,
             "offset": safe_offset,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/memory/summaries/recent")
+@with_db_lock
+def list_recent_summary_sessions(limit: int = 20):
+    """列出最近有摘要的会话（管理视图，跨会话只读聚合）。
+
+    与 ``/memory/summaries`` 的差别：后者按单会话读取、供注入使用；
+    本端点只服务记忆页的会话选择器与统计，返回会话标题/摘要数/最新
+    摘要预览，不参与任何提示词注入。
+    """
+    try:
+        safe_limit = max(1, min(_MEMORY_LIST_MAX_PAGE_SIZE, int(limit)))
+        mm = get_memory_manager()
+        if mm.summary_store is None:
+            return {"items": [], "total_sessions": 0, "total_summaries": 0}
+        conn = mm.summary_store.db.get_connection()
+        rows = conn.execute(
+            """
+            SELECT s.session_id AS session_id,
+                   COALESCE(ses.title, '') AS title,
+                   COUNT(*) AS summary_count,
+                   MAX(s.created_at_ms) AS updated_at_ms,
+                   (SELECT s2.content FROM session_summaries s2
+                     WHERE s2.session_id = s.session_id AND s2.status = 'ready'
+                     ORDER BY s2.created_at_ms DESC, s2.rowid DESC LIMIT 1) AS latest_content
+            FROM session_summaries s
+            LEFT JOIN sessions ses ON ses.id = s.session_id
+            WHERE s.status = 'ready'
+            GROUP BY s.session_id
+            ORDER BY updated_at_ms DESC
+            LIMIT ?
+            """,
+            [safe_limit],
+        ).fetchall()
+        total_summaries = conn.execute(
+            "SELECT COUNT(*) FROM session_summaries WHERE status = 'ready'"
+        ).fetchone()[0] or 0
+        total_sessions = conn.execute(
+            "SELECT COUNT(DISTINCT session_id) FROM session_summaries"
+            " WHERE status = 'ready'"
+        ).fetchone()[0] or 0
+        items = [
+            {
+                "session_id": row["session_id"],
+                "title": row["title"] or "",
+                "summary_count": int(row["summary_count"] or 0),
+                "updated_at_ms": int(row["updated_at_ms"] or 0),
+                "latest_content": row["latest_content"] or "",
+            }
+            for row in rows
+        ]
+        return {
+            "items": items,
+            "total_sessions": int(total_sessions),
+            "total_summaries": int(total_summaries),
         }
     except HTTPException:
         raise

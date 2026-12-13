@@ -1,0 +1,38 @@
+{
+  "id": "research",
+  "name": "调研",
+  "description": "资料收集 → 交叉验证 → 结论成文",
+  "match_keywords": [
+    "调研",
+    "查资料",
+    "查找资料",
+    "文献",
+    "论文",
+    "综述",
+    "竞品",
+    "research",
+    "literature",
+    "survey",
+    "papers"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "goal": "收集相关资料：{request}",
+      "acceptance": "产出带来源链接的结构化资料清单",
+      "depends_on": []
+    },
+    {
+      "id": "t2",
+      "goal": "交叉验证与提炼：{request}",
+      "acceptance": "标注资料间的冲突点与共识，给出可支撑结论的证据",
+      "depends_on": ["t1"]
+    },
+    {
+      "id": "t3",
+      "goal": "形成结论并成文：{request}",
+      "acceptance": "结论明确，每条主张都可回溯到具体证据",
+      "depends_on": ["t2"]
+    }
+  ]
+}

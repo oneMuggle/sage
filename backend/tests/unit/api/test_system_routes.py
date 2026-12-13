@@ -85,7 +85,7 @@ class _FakeRepo:
 
 def _install_memory(monkeypatch, episodic_repo, semantic_repo):
     mgr = SimpleNamespace(episodic=episodic_repo, semantic=semantic_repo)
-    monkeypatch.setattr("backend.memory.manager.MemoryManager", lambda: mgr)
+    monkeypatch.setattr("backend.memory.registry.get_memory_manager", lambda: mgr)
 
 
 def test_import_memory_rejects_bad_version(monkeypatch):
@@ -146,16 +146,6 @@ def test_import_memory_single_failure_does_not_abort(monkeypatch):
     assert len(out["errors"]) == 2
 
 
-def test_import_memory_manager_unavailable_500(monkeypatch):
-    def boom():
-        raise RuntimeError("no memory db")
-
-    monkeypatch.setattr("backend.memory.manager.MemoryManager", boom)
-    resp = sr.import_memory(_memory_envelope([], []))
-    assert resp.status_code == 500
-    assert "unavailable" in json.loads(resp.body)["error"]
-
-
 def test_export_memory_envelope(monkeypatch):
     epi = _FakeRepo()
     epi.get_recent = lambda limit: [{"content": "e1"}]
@@ -168,14 +158,3 @@ def test_export_memory_envelope(monkeypatch):
     assert out["episodic"] == [{"content": "e1"}]
     assert out["semantic"] == [{"content": "s1"}]
     assert "exported_at" in out
-
-
-def test_export_memory_failure_degrades_to_empty(monkeypatch):
-    def boom():
-        raise RuntimeError("broken")
-
-    monkeypatch.setattr("backend.memory.manager.MemoryManager", boom)
-    out = sr.export_memory()
-    assert out["episodic"] == []
-    assert out["semantic"] == []
-    assert out["app"] == "sage"

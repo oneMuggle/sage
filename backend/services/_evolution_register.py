@@ -61,7 +61,7 @@ def _parse_yaml_overrides(  # noqa: PLR0911 — 表驱动早返
 
     Returns {} on missing file, malformed YAML, or no evolution section.
     Individual task parse errors are logged and skipped (callers fall
-    back to _DEFAULT_SCHEDULE for that task).
+    back to registry default schedule for that task).
     """
     if config_path is None or not config_path.is_file():
         return {}
@@ -82,9 +82,17 @@ def _parse_yaml_overrides(  # noqa: PLR0911 — 表驱动早返
     if not isinstance(tasks_cfg, dict):
         return {}
 
+    # 从注册表获取有效任务名（优先），fallback 到 _DEFAULT_SCHEDULE
+    try:
+        from backend.scheduler.evolution import get_registry
+
+        valid_names = set(get_registry().list_names())
+    except Exception:
+        valid_names = set(_DEFAULT_SCHEDULE.keys())
+
     overrides: Dict[str, Tuple[str, str, str]] = {}
     for name, cfg in tasks_cfg.items():
-        if name not in _DEFAULT_SCHEDULE:
+        if name not in valid_names:
             continue
         if not isinstance(cfg, dict):
             continue
@@ -129,15 +137,19 @@ def _register_evolution_tasks(
     - 单个任务字段错 → log warning + 跳过该任务,继续注册其他
     """
     overrides = _parse_yaml_overrides(config_path)
-    from backend.scheduler.evolution import create_evolution_tasks
+    from backend.scheduler.evolution import create_evolution_tasks, get_registry
 
+    registry = get_registry()
     tasks = create_evolution_tasks({}, hooks=hooks)
     registered: Dict[str, str] = {}
     for name, task in tasks.items():
-        if name not in _DEFAULT_SCHEDULE:
+        default_schedule = registry.get_schedule(name)
+        if default_schedule is None and name not in _DEFAULT_SCHEDULE:
             logger.warning("Unknown evolution task skipped: %s", name)
             continue
-        minute, hour, dow = overrides.get(name, _DEFAULT_SCHEDULE[name])
+        minute, hour, dow = overrides.get(
+            name, default_schedule or _DEFAULT_SCHEDULE.get(name, ("0", "0", "*"))
+        )
         cron_expr = _to_cron_expr(minute, hour, dow)
         try:
             scheduler_service.register_evolution_task(

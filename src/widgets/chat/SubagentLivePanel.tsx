@@ -1,36 +1,71 @@
 // src/widgets/chat/SubagentLivePanel.tsx
+import { clsx } from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { getDisplayContract } from '../../features/chat/displayMode/resolveDisplayMode';
+import { useDisplayMode } from '../../features/chat/displayMode/useDisplayMode';
+import { projectLiveActivity } from '../../features/send-message/activityProjection';
 import {
   selectSessionSlots,
   useChatStreamStore,
+  type TaskBoardState,
 } from '../../features/send-message/chatStreamStore';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
+import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
-export function SubagentLivePanel({ sessionId }: { sessionId: string | null | undefined }) {
-  const taskBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
+import { AgentActivityRow } from './AgentActivityRow';
+
+interface SubagentLivePanelProps {
+  sessionId: string | null | undefined;
+  /** 2026-12-08：Chat 传入的 effectiveTaskBoard（canonical 兜底板）；
+   *  缺省时回落本会话内存板。 */
+  board?: TaskBoardState | null;
+}
+
+export function SubagentLivePanel({ sessionId, board }: SubagentLivePanelProps) {
+  const storeBoard = useChatStreamStore((s) => selectSessionSlots(s, sessionId).taskBoard);
+  const taskBoard = board !== undefined ? board : storeBoard;
   const isLoading = useChatStreamStore((s) => {
     const slots = selectSessionSlots(s, sessionId);
     return slots.streaming !== null && slots.streaming.state !== 'done';
   });
   const terminalOpen = useTerminalPanelStore((s) => s.open);
+  // P2-3：活动表面按会话的展示档位（result 隐藏明细；条数上限随档位）。
+  const { mode: displayMode } = useDisplayMode(sessionId ?? null, null);
+  const displayContract = getDisplayContract(displayMode);
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     if (terminalOpen) setCollapsed(true);
   }, [terminalOpen]);
 
-  if (!isLoading || !taskBoard) return null;
+  // 评审 M4：canonical 兜底板（Chat 传入 board）没有 streaming 槽位与 live
+  // 细节 —— 门禁只用 isLoading 管内存板，兜底场景按 statuses 展示运行中任务。
+  const canonicalFallback = board !== undefined;
+  if ((!isLoading && !canonicalFallback) || !taskBoard) return null;
 
   const rows = taskBoard.plan
     .map((item) => ({ item, live: taskBoard.live?.[item.task_id] }))
     .filter(
       ({ item, live }) =>
-        taskBoard.statuses[item.task_id]?.status === 'running' && Boolean(live?.liveStep),
+        taskBoard.statuses[item.task_id]?.status === 'running' &&
+        (canonicalFallback || Boolean(live?.liveStep)),
     );
 
   if (rows.length === 0) return null;
+
+  const latestStepLabel = (live: { liveStep?: string | null } | undefined): string =>
+    live?.liveStep ?? '执行中';
+
+  // D2（2026-12-05）：按 agent 聚合 —— 委派 fan-out 摘要（计数 + 最新步骤），
+  // 组内保留逐任务明细，避免多任务 agent 在紧凑面板里刷屏。
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = groups.get(row.item.agent_id) ?? [];
+    list.push(row);
+    groups.set(row.item.agent_id, list);
+  }
 
   return (
     <div
@@ -39,7 +74,7 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted">
-          子代理实时执行（{rows.length} 个运行中 · 详情点右侧任务树展开）
+          子代理实时执行（{rows.length} 个运行中 · {groups.size} 个 agent · 详情点右侧任务树展开）
         </span>
         <button
           type="button"
@@ -56,16 +91,71 @@ export function SubagentLivePanel({ sessionId }: { sessionId: string | null | un
         </button>
       </div>
       {!collapsed && (
-        <ul className="mt-1 space-y-0.5 max-h-32 overflow-y-auto">
-          {rows.map(({ item, live }) => (
-            <li key={item.task_id} className="flex items-center gap-2 min-w-0">
-              <span className="text-primary animate-pulse shrink-0">◐</span>
-              <span className="text-text-muted shrink-0">
-                [{item.task_id} · {item.agent_id}]
-              </span>
-              <span className="text-text-secondary truncate">{live!.liveStep}</span>
-            </li>
-          ))}
+        <ul className="mt-1 space-y-1 max-h-32 overflow-y-auto">
+          {Array.from(groups.entries()).map(([agentId, group]) => {
+            const latest = latestStepLabel(group[group.length - 1]?.live);
+            const first = group[0];
+            // P2-1/P2-3：中央投影 —— 该 agent 组最近 N 条活动（档位上限）。
+            // 组内多任务按事件时间排序后再取尾部（plan 顺序不等于时间顺序）。
+            const activities = group
+              .flatMap(({ live }) => projectLiveActivity(live).items)
+              .sort((a, b) => a.ts - b.ts)
+              .slice(-displayContract.activityLimit);
+            return (
+              <li key={agentId} data-testid="subagent-live-agent-group" className="space-y-0.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    data-testid="agent-dot"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: agentColorHex(agentId) }}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className={clsx(
+                      'w-1.5 h-1.5 rounded-full shrink-0',
+                      getStatusLampClass(
+                        taskBoard.statuses[first!.item.task_id]?.status ?? 'queued',
+                      ),
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="text-text-muted shrink-0">{agentId}</span>
+                  {group.length > 1 && (
+                    <span
+                      data-testid="subagent-live-agent-count"
+                      className="px-1 py-0.5 rounded bg-bg-subtle text-text-secondary tabular-nums shrink-0"
+                    >
+                      ×{group.length}
+                    </span>
+                  )}
+                  <span className="text-text-secondary truncate">{latest}</span>
+                </div>
+                {displayContract.activityDetail && activities.length > 0 && (
+                  <ul className="ml-4 space-y-0.5" data-testid="subagent-live-activities">
+                    {activities.map((activity) => (
+                      <AgentActivityRow key={activity.id} activity={activity} />
+                    ))}
+                  </ul>
+                )}
+                {group.length > 1 && (
+                  <ul className="ml-4 space-y-0.5">
+                    {group.map(({ item, live }) => (
+                      <li
+                        key={item.task_id}
+                        data-testid="subagent-live-agent-task"
+                        className="flex items-center gap-2 min-w-0"
+                      >
+                        <span className="text-text-muted shrink-0">{item.task_id}</span>
+                        <span className="text-text-secondary truncate">
+                          {latestStepLabel(live)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -116,8 +206,6 @@ export function evaluateSubagentLivePanelAudit(
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function exportSubagentLivePanelAuditJson(
-  input: SubagentLivePanelAuditInput,
-): string {
+export function exportSubagentLivePanelAuditJson(input: SubagentLivePanelAuditInput): string {
   return JSON.stringify(evaluateSubagentLivePanelAudit(input));
 }

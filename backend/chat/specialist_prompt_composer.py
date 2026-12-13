@@ -130,7 +130,9 @@ def compose_system_prompt(
 
     # [6] 记忆上下文
     if memory_context:
-        parts.append(f"## 相关记忆\n\n{memory_context}")
+        from backend.memory.trust import UNTRUSTED_SNAPSHOT_PREFIX
+
+        parts.append(f"## 相关记忆\n\n{UNTRUSTED_SNAPSHOT_PREFIX}{memory_context}")
 
     # [7] 项目规则
     project_id = scenario.get("project_id")

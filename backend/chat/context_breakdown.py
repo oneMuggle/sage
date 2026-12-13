@@ -33,7 +33,10 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from backend.chat.token_estimator import estimate_tokens
+from backend.chat.token_estimator import (
+    estimate_media_part_tokens,
+    estimate_tokens,
+)
 
 #: 技能清单块标记（与 backend.chat.env_context.build_skills_block 对齐）
 _SKILLS_OPEN = "<available-skills>"
@@ -42,8 +45,8 @@ _SKILLS_CLOSE = "</available-skills>"
 #: 每条消息的角色/分隔符等结构开销（启发式常数,校准吸收误差）
 _MSG_OVERHEAD_TOKENS = 4
 
-#: 单张多模态图片的估算 token（各系模型 765~1600 之间,取中位粗估）
-_IMAGE_PART_TOKENS = 1000
+#: 单张多模态图片的估算 token 回退值（P2-F：优先按维度计价，
+#: 见 token_estimator.estimate_media_part_tokens；无法解析尺寸时用它）
 
 #: 明细类别的展示顺序（前端堆叠条按此序渲染）
 CATEGORY_ORDER = (
@@ -59,7 +62,12 @@ CATEGORY_ORDER = (
 
 
 def _content_tokens(content: Any) -> int:
-    """消息 content 的估算 token——str 或 OpenAI 多模态 parts 列表。"""
+    """消息 content 的估算 token——str 或多模态 parts 列表。
+
+    P2-F：媒体 part（``image_url`` / ``image`` / ``input_image`` / ``video``）
+    统一走 ``estimate_media_part_tokens``（维度化，失败回退 1000），与
+    ``token_estimator.estimate_messages_tokens`` 同口径。
+    """
     if content is None:
         return 0
     if isinstance(content, str):
@@ -69,11 +77,12 @@ def _content_tokens(content: Any) -> int:
         for part in content:
             if not isinstance(part, dict):
                 continue
-            ptype = part.get("type")
-            if ptype == "text":
+            media_tokens = estimate_media_part_tokens(part)
+            if media_tokens:
+                total += media_tokens
+                continue
+            if part.get("type") == "text":
                 total += estimate_tokens(str(part.get("text") or ""))
-            elif ptype in ("image_url", "image"):
-                total += _IMAGE_PART_TOKENS
             else:
                 total += estimate_tokens(json.dumps(part, ensure_ascii=False, default=str))
         return total

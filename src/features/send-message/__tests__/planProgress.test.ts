@@ -163,10 +163,7 @@ describe('reducePlanProgress · 事实清单', () => {
   });
 
   it('detail 非数组 → 不产出 facts', () => {
-    const out = reducePlanProgress(
-      null,
-      item({ status: 'done', detail: { facts: 'not-a-list' } }),
-    );
+    const out = reducePlanProgress(null, item({ status: 'done', detail: { facts: 'not-a-list' } }));
     expect(out[0].facts).toBeUndefined();
   });
 
@@ -219,6 +216,30 @@ describe('reducePlanProgress · 事实清单', () => {
     );
     const second = reducePlanProgress(first, item({ status: 'done', text: 'ok' }));
     expect(second[0].facts).toEqual([{ text: '事实甲', source: '' }]);
+  });
+});
+
+describe('reducePlanProgress — P1-4 structured sections', () => {
+  it('parses detail.sections and keeps them on later events without detail', () => {
+    const detail = {
+      facts: [{ text: '甲', source: 'a' }],
+      fact_count: 1,
+      sections: [
+        { title: '关键事实', items: [{ text: '甲', source: 'a' }] },
+        { title: '相关文件', items: [{ text: '入口', source: 'x.py:1' }] },
+      ],
+    };
+    const first = reducePlanProgress(null, item({ status: 'done', detail }));
+    expect(first[0].sections?.map((s) => s.title)).toEqual(['关键事实', '相关文件']);
+    expect(first[0].sections?.[1].items[0]).toEqual({ text: '入口', source: 'x.py:1' });
+
+    const second = reducePlanProgress(first, item({ status: 'done', text: 'next' }));
+    expect(second[0].sections).toEqual(first[0].sections);
+  });
+
+  it('ignores malformed sections payloads', () => {
+    const out = reducePlanProgress(null, item({ detail: { sections: 'nope' } }));
+    expect(out[0].sections).toBeUndefined();
   });
 });
 

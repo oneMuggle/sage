@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import type { TaskBoardState } from '../../features/send-message/chatStreamStore';
 import { WorkspaceSwitcher } from '../../features/workspace';
 import { useI18n } from '../../shared/lib/i18n';
 import { RightPanelToggle } from '../../widgets/chat/RightPanelToggle';
@@ -31,6 +32,8 @@ export interface ChatHeaderBarProps {
   rightPanelOpen: boolean;
   onToggleRightPanel: () => void;
   unseenArtifactCount: number;
+  /** 2026-12-08：effectiveTaskBoard（canonical 兜底板），供子代理目录使用。 */
+  taskBoard?: TaskBoardState | null;
 }
 
 export function ChatHeaderBar({
@@ -47,6 +50,7 @@ export function ChatHeaderBar({
   rightPanelOpen,
   onToggleRightPanel,
   unseenArtifactCount,
+  taskBoard,
 }: ChatHeaderBarProps) {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -70,7 +74,7 @@ export function ChatHeaderBar({
       </div>
       <div className="flex items-center gap-1.5 flex-wrap" data-testid="chat-header-controls">
         <SessionParticipantsStrip />
-        <SubagentCatalog />
+        <SubagentCatalog board={taskBoard} />
         <SessionModelPicker sessionId={currentSessionId} placement="bottom" />
         <div className="flex items-center gap-1 text-ui-xs">
           <label

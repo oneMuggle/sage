@@ -133,6 +133,11 @@ class TestEvolutionRunApi:
         assert first["started"] is True
         assert second["started"] is False
         assert second["run"]["run_id"] == first["run"]["run_id"]
+        # 后台线程启动是异步的：call_count 在 POST 返回瞬间可能仍为 0
+        # （xdist 高负载下 CI 实证 flake）—— 等线程真正进入 task.run 再断言。
+        deadline = time.monotonic() + 5
+        while task.run.call_count < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert task.run.call_count == 1
 
         gate.set()

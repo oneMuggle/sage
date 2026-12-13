@@ -40,6 +40,14 @@ class ScheduledTask:
     mode: Literal["execute", "deliver"] = "deliver"
     last_result_message_id: Optional[str] = None
     last_duration_ms: Optional[int] = None
+    #: 失败退避重试跨重启归属的槽位（Phase 1 occurrence ledger）。
+    pending_occurrence_run_id: Optional[str] = None
+    pending_occurrence_scheduled_at: Optional[int] = None
+    #: per-task misfire 覆盖（None 表示沿用 ``SchedulerService`` 的全局策略）。
+    misfire_grace_ms: Optional[int] = None
+    misfire_on_miss: Optional[Literal["skip", "run_late", "expire"]] = None
+    #: per-task 时区（IANA 名 / ``'local'`` / ``'UTC'``；None = 服务本地时区）。
+    timezone: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -65,6 +73,19 @@ class ScheduledTask:
             mode=raw.get("mode", "deliver"),  # type: ignore[arg-type]
             last_result_message_id=raw.get("last_result_message_id"),
             last_duration_ms=int(raw["last_duration_ms"]) if raw.get("last_duration_ms") is not None else None,
+            pending_occurrence_run_id=raw.get("pending_occurrence_run_id"),
+            pending_occurrence_scheduled_at=(
+                int(raw["pending_occurrence_scheduled_at"])
+                if raw.get("pending_occurrence_scheduled_at") is not None
+                else None
+            ),
+            misfire_grace_ms=(
+                int(raw["misfire_grace_ms"])
+                if raw.get("misfire_grace_ms") is not None
+                else None
+            ),
+            misfire_on_miss=raw.get("misfire_on_miss"),  # type: ignore[arg-type]
+            timezone=raw.get("timezone"),
         )
 
 
@@ -83,6 +104,25 @@ class RunOutcome:
 
 
 TaskRunner = Callable[[ScheduledTask], RunOutcome]
+
+
+@dataclass(frozen=True)
+class MisfirePolicy:
+    """定时任务错过触发点后的处置策略。
+
+    ``grace_ms`` 宽限窗口内仍视为正常（如 APScheduler 线程池短暂饱和）。
+    超出后按 ``on_miss`` 策略处理：
+
+    - ``"skip"``    — 跳过本次，推进到下一个 cron 触发点（默认）
+    - ``"run_late"`` — 仍然执行，记日志标记迟到
+    - ``"expire"``  — 禁用任务，标记 expired，等用户手动处理
+    """
+
+    grace_ms: int = 300_000
+    on_miss: Literal["skip", "run_late", "expire"] = "skip"
+
+
+DEFAULT_MISFIRE_POLICY = MisfirePolicy()
 
 
 class SchedulerServicePort(Protocol):

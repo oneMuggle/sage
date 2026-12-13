@@ -21,7 +21,9 @@ import {
   normalizeChatTask,
   normalizeEvolutionRun,
   normalizeGoalTask,
+  normalizeJobTask,
   normalizeLaneTask,
+  normalizeOffPeakTask,
   normalizeRegistryTask,
   normalizeScheduledTask,
   normalizeSubagentTask,
@@ -57,6 +59,8 @@ export function useUnifiedTasks(): UnifiedTasksResult {
   const goals = useUnifiedTaskStore((s) => s.goals);
   const todos = useUnifiedTaskStore((s) => s.todos);
   const scheduledTasks = useUnifiedTaskStore((s) => s.scheduledTasks);
+  const offPeakTasks = useUnifiedTaskStore((s) => s.offPeakTasks);
+  const jobs = useUnifiedTaskStore((s) => s.jobs);
   // 2026-11-26 P1: 进化任务运行快照（仅本 session 内可见的状态源）
   const evolutionRuns = useEvolutionRunStore((s) => s.runs);
   const loading = useUnifiedTaskStore((s) => s.loading);
@@ -180,6 +184,17 @@ export function useUnifiedTasks(): UnifiedTasksResult {
       if (e) entries.push(e);
     }
 
+    // Phase 1 batch 2d: Off-Peak 闲时任务 + 后台作业
+    for (const task of offPeakTasks) {
+      const e = normalizeOffPeakTask(task);
+      if (e) entries.push(e);
+    }
+
+    for (const job of jobs) {
+      const e = normalizeJobTask(job);
+      if (e) entries.push(e);
+    }
+
     for (const run of Object.values(evolutionRuns)) {
       entries.push(normalizeEvolutionRun(run));
     }
@@ -193,6 +208,8 @@ export function useUnifiedTasks(): UnifiedTasksResult {
     goals,
     todos,
     scheduledTasks,
+    offPeakTasks,
+    jobs,
     evolutionRuns,
     streamSessions,
     directoryRuns,

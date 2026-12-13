@@ -6,6 +6,11 @@
 - LLM 调用异常 → ``CompactionError``（包装原异常）；
 - ``ContextPipeline.prepare_async(llm_client=...)`` 走 prefix 路径；
 - ``ContextPipeline.prepare_async()``（无 llm_client）仍走旧路径。
+
+pipeline 层用例统一传 ``preserve_structure=True``：跳过 sliding_window，
+让 LLM 摘要层拿到完整历史。否则 sliding_window 先把历史裁到
+``keep_recent`` 条 + 1 条截断说明，LLM 层只剩"截断说明"一条可摘要——
+P1-3 校验（摘要必须比被替换内容小）会正确地拒绝这种退化压缩。
 """
 
 from __future__ import annotations
@@ -26,9 +31,10 @@ from backend.chat.context_pipeline import ContextPipeline
 
 
 def _paired_messages(n: int) -> List[Dict[str, Any]]:
-    """构造 n 条 user/assistant 交替消息。"""
+    """构造 n 条 user/assistant 交替消息（内容足够长以通过 P1-3 校验）。"""
     return [
-        {"role": "user" if i % 2 == 0 else "assistant", "content": f"msg-{i}"}
+        {"role": "user" if i % 2 == 0 else "assistant",
+         "content": f"这是一条用于测试压缩的消息内容编号{i}，包含了足够的上下文信息。"}
         for i in range(n)
     ]
 
@@ -62,10 +68,10 @@ async def test_compact_messages_with_prefix_sends_original_messages_as_prefix():
     assert "压缩后的摘要" in result[0]["content"]
     # 保留的 4 条消息原样
     assert len(result) == 5  # 1 摘要 + 4 保留
-    # LLM client.chat 被调用了一次
-    client.chat.assert_awaited_once()
-    # 发给 LLM 的消息包含原始消息前缀 + 指令
-    sent_messages = client.chat.call_args[0][0]
+    # LLM client.chat 至少被调用一次（P1-A 起审计可能追加纠错调用）
+    client.chat.assert_awaited()
+    # 发给 LLM 的第一条消息包含原始消息前缀 + 指令
+    sent_messages = client.chat.call_args_list[0][0][0]
     # 前 6 条是原始 to_summarize 消息
     assert len(sent_messages) == 7  # 6 to_summarize + 1 instruction
     assert sent_messages[-1]["role"] == "user"
@@ -120,7 +126,7 @@ async def test_pipeline_prepare_async_with_llm_client_uses_prefix_path():
     llm_chat = AsyncMock(return_value="fallback")  # 不应被调用
 
     result, report = await pipeline.prepare_async(
-        messages, llm_chat=llm_chat, llm_client=client
+        messages, llm_chat=llm_chat, llm_client=client, preserve_structure=True
     )
 
     # client.chat 应该被调用（prefix 路径），llm_chat 不应被调用
@@ -142,7 +148,9 @@ async def test_pipeline_prepare_async_without_llm_client_uses_legacy_path():
         context_window=32_000, budget_tokens=1, threshold_ratio=0.5
     )
 
-    result, report = await pipeline.prepare_async(messages, llm_chat=llm_chat)
+    result, report = await pipeline.prepare_async(
+        messages, llm_chat=llm_chat, preserve_structure=True
+    )
 
     # llm_chat 应该被调用（compact_messages 路径）
     llm_chat.assert_awaited()

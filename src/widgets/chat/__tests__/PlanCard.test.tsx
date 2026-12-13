@@ -92,9 +92,12 @@ describe('PlanCard 接线 (Wave 3 C4+H1)', () => {
     fireEvent.click(screen.getByTestId('plan-start'));
     // 单次落库 + 编辑后计划（M4 修复前此处会双调 updatePlan）
     await waitFor(() => expect(orchRunClient.updatePlan).toHaveBeenCalledTimes(1));
-    expect(orchRunClient.updatePlan).toHaveBeenCalledWith('r1', [
-      { task_id: 't1', agent_id: 'researcher', goal: 'updated' },
-    ]);
+    expect(orchRunClient.updatePlan).toHaveBeenCalledWith(
+      'r1',
+      [{ task_id: 't1', agent_id: 'researcher', goal: 'updated' }],
+      undefined,
+      undefined,
+    );
     await waitFor(() => expect(screen.getByTestId('plan-card-collapsed')).toBeInTheDocument());
   });
 });
@@ -167,10 +170,15 @@ describe('PlanCard needConfirm (Fix #3)', () => {
 
   it('needConfirm=true: 开始执行 → updatePlan + confirmRun 依次调用', async () => {
     vi.mocked(orchRunClient.updatePlan).mockResolvedValue({ ok: true });
-    vi.mocked(orchRunClient.confirmRun).mockResolvedValue({ ok: true, confirmed_at: 1731234567000 });
+    vi.mocked(orchRunClient.confirmRun).mockResolvedValue({
+      ok: true,
+      confirmed_at: 1731234567000,
+    });
     render(<PlanCard runId="r1" plan={plan} locked={false} onCancel={() => {}} needConfirm />);
     fireEvent.click(screen.getByTestId('plan-start'));
-    await waitFor(() => expect(orchRunClient.updatePlan).toHaveBeenCalledWith('r1', plan));
+    await waitFor(() =>
+      expect(orchRunClient.updatePlan).toHaveBeenCalledWith('r1', plan, undefined, undefined),
+    );
     await waitFor(() => expect(orchRunClient.confirmRun).toHaveBeenCalledWith('r1'));
     // confirmRun 调成功后乐观折叠
     await waitFor(() => expect(screen.getByTestId('plan-card-collapsed')).toBeInTheDocument());
@@ -241,7 +249,10 @@ describe('PlanCard 编排 UX (2026-10-26)', () => {
 
   it('开始执行成功 → 折叠成摘要；展开后回完整态（只读）', async () => {
     vi.mocked(orchRunClient.updatePlan).mockResolvedValue({ ok: true });
-    vi.mocked(orchRunClient.confirmRun).mockResolvedValue({ ok: true, confirmed_at: 1731234567000 });
+    vi.mocked(orchRunClient.confirmRun).mockResolvedValue({
+      ok: true,
+      confirmed_at: 1731234567000,
+    });
     render(<PlanCard runId="r1" plan={plan} locked={false} onCancel={() => {}} needConfirm />);
     fireEvent.click(screen.getByTestId('plan-start'));
     await waitFor(() => expect(screen.getByTestId('plan-card-collapsed')).toBeInTheDocument());
@@ -404,5 +415,47 @@ describe('PlanCard M3.3 预估徽章', () => {
     ];
     render(<PlanCard runId="r1" plan={plan} locked={false} onCancel={() => {}} />);
     expect(screen.getByTestId('plan-card')).toHaveTextContent('预估 ≈8 轮');
+  });
+});
+
+// ===== P1-5（2026-12-11）：写范围重叠徽章 =====
+describe('PlanCard write scope overlap (P1-5)', () => {
+  it('renders overlap badge and filters peers outside the plan', () => {
+    const plan: TaskPlanItem[] = [
+      {
+        task_id: 't1',
+        agent_id: 'coder',
+        goal: 'g1',
+        writes: ['src/foo'],
+        write_overlap_with: ['t2', 't9'],
+      },
+      {
+        task_id: 't2',
+        agent_id: 'coder',
+        goal: 'g2',
+        writes: ['src/foo/bar.ts'],
+        write_overlap_with: ['t1'],
+      },
+    ];
+    render(<PlanCard runId="r1" plan={plan} locked={false} onCancel={() => {}} />);
+    const badge = screen.getByTestId('plan-write-overlap-t1');
+    expect(badge).toHaveTextContent('写范围重叠');
+    // 只展示仍在计划内的对端（t9 已被删除 → 不出现）
+    expect(badge).toHaveAttribute('title', expect.stringContaining('t2'));
+    expect(badge.getAttribute('title')).not.toContain('t9');
+    expect(screen.getByTestId('plan-write-overlap-t2')).toBeInTheDocument();
+  });
+
+  it('hides badge when all peers were removed from the plan', () => {
+    const plan: TaskPlanItem[] = [
+      {
+        task_id: 't1',
+        agent_id: 'coder',
+        goal: 'g1',
+        write_overlap_with: ['t9'],
+      },
+    ];
+    render(<PlanCard runId="r1" plan={plan} locked={false} onCancel={() => {}} />);
+    expect(screen.queryByTestId('plan-write-overlap-t1')).toBeNull();
   });
 });

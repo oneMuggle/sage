@@ -129,15 +129,9 @@ class OfficeUpdateTool(BaseTool):
             name="office_update",
             description=(
                 "Edit an existing Office document (Word/Excel/PPT) IN PLACE. "
-                "Locate the file either by doc_id (from office_list, uses the "
-                "active chat workspace) or by absolute file_path. `ops` is a "
-                "list of operation objects applied all-or-nothing. "
-                + _OP_DESCRIPTIONS["word"]
-                + "; "
-                + _OP_DESCRIPTIONS["excel"]
-                + "; "
-                + _OP_DESCRIPTIONS["ppt"]
-                + "."
+                "Locate by doc_id (from office_list, active workspace) or by "
+                "absolute file_path. `ops` 为操作数组，全部成功才落盘"
+                "（all-or-nothing）；可用操作按 doc_type 见 parameters.ops 描述。"
             ),
             parameters={
                 "type": "object",
@@ -177,30 +171,26 @@ class OfficeUpdateTool(BaseTool):
                     "refresh_toc": {
                         "type": "boolean",
                         "description": (
-                            "word 专用：修订成功后立即用 Word COM 把目录"
-                            "（TOC）域刷新为真页码并原地保存——增删段落后页码"
-                            "漂移的一次性修复。需本机 Word + pywin32；不可用时"
-                            "修订照常成功，结果附加 toc_refresh.error 说明。"
-                            "dry_run 预览下无效果；仅 word 文档可传。"
+                            "word 专用：修订后用 Word COM 刷新 TOC 域为真页码"
+                            "（需 Word+pywin32；不可用时照常成功，结果附 "
+                            "toc_refresh.error）。dry_run 下无效果。"
                         ),
                     },
                     "expected_revision": {
                         "type": "string",
                         "description": (
-                            "可选乐观锁：上一次 office_read / office_update 返回的 "
-                            "revision（sha256:…）。文档在此之后被改动则本次编辑不落盘，"
-                            "返回 revision_conflict，请重新读取再改。doc_id 模式有效。"
+                            "可选乐观锁：上次 office_read/office_update 返回的 "
+                            "revision（sha256:…）；被改动则返回 revision_conflict，"
+                            "请重读再改。doc_id 模式有效。"
                         ),
                     },
                     "verify": {
                         "type": "string",
                         "enum": ["auto", "off"],
                         "description": (
-                            "编辑后渲染级校验（默认 off，避免每轮编辑同步等待"
-                            "转换器）：auto 时本机有 PDF 转换器才把产物转为 PDF，"
-                            "检查页面尺寸/页边距/字体/页码/空白页/内容越界，结果"
-                            "附加 render_verify 摘要；无转换器自动降级。"
-                            "dry_run 预览不执行校验。"
+                            "编辑后渲染级校验（默认 off）：auto 时有 PDF 转换器"
+                            "才检查页面/字体/页码/空白/越界并附 render_verify "
+                            "摘要，无转换器自动降级；dry_run 不执行。"
                         ),
                     },
                 },

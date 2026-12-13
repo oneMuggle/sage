@@ -1,0 +1,237 @@
+"""checkpoint 确认机制单元测试（显式确认语义）。"""
+
+from dataclasses import replace
+
+import pytest
+
+from backend.research_pipeline.checkpoints import (
+    MANDATORY_STAGES,
+    CheckpointError,
+    advance_pipeline,
+    confirm_checkpoint,
+    confirm_stage_checkpoint,
+    create_checkpoint,
+    find_current_checkpoint,
+    get_latest_checkpoint,
+    init_pipeline,
+    is_stage_confirmed,
+    skip_checkpoint,
+    skip_stage_checkpoint,
+)
+from backend.research_pipeline.models import (
+    CheckpointStatus,
+    PipelineStage,
+    PipelineStatus,
+)
+from backend.research_pipeline.pipeline_state_machine import InvalidPipelineTransition
+
+
+def _confirm_current(state, decision=None, note=None):
+    cp = find_current_checkpoint(state)
+    assert cp is not None
+    return confirm_stage_checkpoint(state, cp.id, decision=decision, note=note)
+
+
+def test_create_checkpoint_is_pending():
+    cp = create_checkpoint("p1", PipelineStage.WRITING)
+    assert cp.project_id == "p1"
+    assert cp.stage == PipelineStage.WRITING
+    assert cp.status == CheckpointStatus.PENDING
+    assert cp.confirmed_at is None
+    assert cp.user_decision is None
+    assert cp.note is None
+    assert cp.revision_round == 0
+
+
+def test_confirm_checkpoint_records_decision():
+    cp = create_checkpoint("p1", PipelineStage.REVIEW)
+    confirmed = confirm_checkpoint(cp, user_decision="minor")
+    assert confirmed.status == CheckpointStatus.CONFIRMED
+    assert confirmed.user_decision == "minor"
+    assert confirmed.confirmed_at is not None
+    assert cp.status == CheckpointStatus.PENDING  # 原对象不变（不可变）
+
+
+def test_confirm_twice_rejected():
+    cp = confirm_checkpoint(create_checkpoint("p1", PipelineStage.WRITING))
+    with pytest.raises(CheckpointError):
+        confirm_checkpoint(cp)
+
+
+def test_skip_checkpoint():
+    cp = skip_checkpoint(create_checkpoint("p1", PipelineStage.PLANNING))
+    assert cp.status == CheckpointStatus.SKIPPED
+    assert cp.confirmed_at is not None
+
+
+def test_skip_twice_rejected():
+    cp = skip_checkpoint(create_checkpoint("p1", PipelineStage.PLANNING))
+    with pytest.raises(CheckpointError):
+        skip_checkpoint(cp)
+
+
+def test_find_current_checkpoint_returns_latest_for_stage():
+    state = init_pipeline("p1")
+    cp = find_current_checkpoint(state)
+    assert cp is not None
+    assert cp.stage == PipelineStage.IDEATION
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    current = find_current_checkpoint(state)
+    assert current is not None
+    assert current.stage == PipelineStage.LITERATURE
+    assert current.status == CheckpointStatus.PENDING
+
+
+def test_confirm_stage_checkpoint_records_decision_and_note():
+    state = init_pipeline("p1")
+    cp = find_current_checkpoint(state)
+    assert cp is not None
+    updated = confirm_stage_checkpoint(state, cp.id, decision="go", note="方向确认")
+    confirmed = updated.checkpoints[0]
+    assert confirmed.status == CheckpointStatus.CONFIRMED
+    assert confirmed.user_decision == "go"
+    assert confirmed.note == "方向确认"
+    assert state.checkpoints[0].status == CheckpointStatus.PENDING  # 原状态不变
+
+
+def test_confirm_stage_checkpoint_rejects_other_stage():
+    state = init_pipeline("p1")
+    stray = create_checkpoint("p1", PipelineStage.PLANNING)
+    with pytest.raises(CheckpointError):
+        confirm_stage_checkpoint(state, stray.id)
+
+
+def test_confirm_stage_checkpoint_rejects_unknown_id():
+    state = init_pipeline("p1")
+    with pytest.raises(CheckpointError):
+        confirm_stage_checkpoint(state, "nope")
+
+
+def test_skip_stage_checkpoint_requires_reason():
+    state = init_pipeline("p1")
+    cp = find_current_checkpoint(state)
+    assert cp is not None
+    with pytest.raises(CheckpointError):
+        skip_stage_checkpoint(state, cp.id, reason="   ")
+
+
+def test_skip_stage_checkpoint_records_reason():
+    state = init_pipeline("p1")
+    cp = find_current_checkpoint(state)
+    assert cp is not None
+    updated = skip_stage_checkpoint(state, cp.id, reason="方向由导师指定")
+    skipped = updated.checkpoints[0]
+    assert skipped.status == CheckpointStatus.SKIPPED
+    assert skipped.note == "方向由导师指定"
+
+
+def test_skip_mandatory_stage_rejected():
+    assert PipelineStage.REVIEW in MANDATORY_STAGES
+    state = init_pipeline("p1", start_stage=PipelineStage.REVIEW)
+    cp = find_current_checkpoint(state)
+    assert cp is not None
+    with pytest.raises(CheckpointError):
+        skip_stage_checkpoint(state, cp.id, reason="想跳过")
+
+
+def test_init_pipeline_creates_first_checkpoint():
+    state = init_pipeline("p1")
+    assert state.current_stage == PipelineStage.IDEATION
+    assert state.status == PipelineStatus.ACTIVE
+    assert state.revision_round == 0
+    assert len(state.checkpoints) == 1
+    assert state.checkpoints[0].status == CheckpointStatus.PENDING
+
+
+def test_advance_without_confirm_rejected():
+    state = init_pipeline("p1")
+    with pytest.raises(CheckpointError):
+        advance_pipeline(state, PipelineStage.LITERATURE)
+
+
+def test_advance_after_confirm_creates_next_checkpoint():
+    state = _confirm_current(init_pipeline("p1"))
+    new_state = advance_pipeline(state, PipelineStage.LITERATURE)
+    assert new_state.current_stage == PipelineStage.LITERATURE
+    assert len(new_state.checkpoints) == 2
+    assert new_state.checkpoints[0].status == CheckpointStatus.CONFIRMED
+    assert new_state.checkpoints[1].status == CheckpointStatus.PENDING
+    assert state.current_stage == PipelineStage.IDEATION  # 原状态不变
+
+
+def test_advance_after_skip_allowed_for_optional_stage():
+    state = init_pipeline("p1")
+    cp = find_current_checkpoint(state)
+    assert cp is not None
+    state = skip_stage_checkpoint(state, cp.id, reason="无需确认")
+    new_state = advance_pipeline(state, PipelineStage.LITERATURE)
+    assert new_state.current_stage == PipelineStage.LITERATURE
+
+
+def test_advance_pipeline_rejects_illegal_transition():
+    state = _confirm_current(init_pipeline("p1"))
+    with pytest.raises(InvalidPipelineTransition):
+        advance_pipeline(state, PipelineStage.WRITING)
+
+
+def test_advance_to_revision_increments_round():
+    state = init_pipeline("p1")
+    for stage in (
+        PipelineStage.LITERATURE,
+        PipelineStage.PLANNING,
+        PipelineStage.WRITING,
+        PipelineStage.PRE_INTEGRITY,
+        PipelineStage.REVIEW,
+    ):
+        state = _confirm_current(state, decision="major" if stage == PipelineStage.REVIEW else None)
+        state = advance_pipeline(state, stage)
+    state = _confirm_current(state, decision="major")
+    state = advance_pipeline(state, PipelineStage.REVISION)
+    assert state.current_stage == PipelineStage.REVISION
+    assert state.revision_round == 1
+    assert state.checkpoints[-1].revision_round == 1
+
+
+def test_advance_to_finalize_marks_completed():
+    state = init_pipeline("p1")
+    for stage in (
+        PipelineStage.LITERATURE,
+        PipelineStage.PLANNING,
+        PipelineStage.WRITING,
+        PipelineStage.PRE_INTEGRITY,
+        PipelineStage.REVIEW,
+    ):
+        state = _confirm_current(state, decision="accept" if stage == PipelineStage.REVIEW else None)
+        state = advance_pipeline(state, stage)
+    state = _confirm_current(state, decision="accept")
+    state = advance_pipeline(state, PipelineStage.FINALIZE)
+    assert state.status == PipelineStatus.COMPLETED
+    assert state.current_stage == PipelineStage.FINALIZE
+
+
+def test_is_stage_confirmed():
+    state = init_pipeline("p1")
+    assert not is_stage_confirmed(state, PipelineStage.IDEATION)
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    assert is_stage_confirmed(state, PipelineStage.IDEATION)
+    assert not is_stage_confirmed(state, PipelineStage.LITERATURE)
+
+
+def test_get_latest_checkpoint():
+    state = init_pipeline("p1")
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    latest = get_latest_checkpoint(state)
+    assert latest is not None
+    assert latest.stage == PipelineStage.LITERATURE
+
+
+def test_advance_without_current_checkpoint_rejected():
+    state = init_pipeline("p1")
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    drained = replace(state, checkpoints=())
+    with pytest.raises(CheckpointError):
+        advance_pipeline(drained, PipelineStage.PLANNING)

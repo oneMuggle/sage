@@ -34,6 +34,74 @@ def _touch(path, text: str = "", mtime: float = 0.0):
 
 
 # ---------------------------------------------------------------------------
+# P2-J: enforce_workspace（子代理路径的工作区边界）
+# ---------------------------------------------------------------------------
+
+
+def test_grep_enforce_workspace_blocks_path_outside(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _touch(outside / "secret.txt", "top secret")
+    tool = GrepSearchTool(
+        policy=ToolPolicy(workspace_root=str(workspace)),
+        enforce_workspace=True,
+    )
+
+    result = tool.execute(pattern="secret", path=str(outside))
+
+    assert result.success is False
+    assert "path_outside_workspace" in (result.error or "")
+
+
+def test_glob_enforce_workspace_blocks_path_outside(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    tool = GlobSearchTool(
+        policy=ToolPolicy(workspace_root=str(workspace)),
+        enforce_workspace=True,
+    )
+
+    result = tool.execute(pattern="*.py", path=str(outside))
+
+    assert result.success is False
+    assert "path_outside_workspace" in (result.error or "")
+
+
+def test_grep_enforce_workspace_allows_path_inside(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _touch(workspace / "a.py", "needle = 1\n")
+    tool = GrepSearchTool(
+        policy=ToolPolicy(workspace_root=str(workspace)),
+        enforce_workspace=True,
+    )
+
+    result = tool.execute(pattern="needle", path=str(workspace))
+
+    assert result.success is True
+    assert result.content["num_matches"] == 1
+
+
+def test_enforce_workspace_default_off_keeps_legacy_behavior(tmp_path):
+    """主 agent 口径：默认不强制，显式 path 指向任意目录仍可用。"""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _touch(outside / "a.py", "needle = 1\n")
+    tool = GrepSearchTool(policy=ToolPolicy(workspace_root=str(workspace)))
+
+    result = tool.execute(pattern="needle", path=str(outside))
+
+    assert result.success is True
+    assert result.content["num_matches"] == 1
+
+
+# ---------------------------------------------------------------------------
 # glob_search
 # ---------------------------------------------------------------------------
 

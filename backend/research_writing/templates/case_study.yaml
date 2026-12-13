@@ -1,0 +1,58 @@
+id: case_study
+name: 案例研究
+description: 案例研究结构（引言—背景—案例选择—案例分析—讨论—结论），适用于个案、田野与质性研究。
+sections:
+  - id: introduction
+    title: 引言
+    order: 0
+    guidance: 交代研究问题、案例的研究价值，以及本文的分析思路与结构。
+    target_words:
+      min: 500
+      max: 1100
+    requires_citations: true
+    min_sources: 4
+  - id: background
+    title: 研究背景
+    order: 1
+    guidance: 介绍案例所处的行业、制度与情境背景，交代必要的领域知识。
+    target_words:
+      min: 500
+      max: 1200
+    requires_citations: true
+    min_sources: 4
+  - id: case_selection
+    title: 案例选择与数据
+    order: 2
+    guidance: 说明为何选择该案例、数据来源与收集方式、分析的可靠性与效度保障。
+    target_words:
+      min: 400
+      max: 900
+    requires_citations: false
+    min_sources: 0
+  - id: case_analysis
+    title: 案例分析
+    order: 3
+    guidance: 围绕研究问题对案例证据进行系统分析，结合数据与细节支撑论点。
+    target_words:
+      min: 800
+      max: 2000
+    requires_citations: true
+    min_sources: 4
+  - id: discussion
+    title: 讨论
+    order: 4
+    guidance: 讨论发现的理论与实践含义、与已有研究的对话以及研究的边界。
+    target_words:
+      min: 400
+      max: 1000
+    requires_citations: true
+    min_sources: 3
+  - id: conclusion
+    title: 结论
+    order: 5
+    guidance: 总结核心发现、研究局限与后续研究方向。
+    target_words:
+      min: 200
+      max: 600
+    requires_citations: false
+    min_sources: 0

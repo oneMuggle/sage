@@ -10,7 +10,8 @@ with lifecycle events recorded through ``EventRecorder``.
 
 Security model (defense in depth):
 - The sub-agent's tool registry is a hard READ-ONLY whitelist:
-  ``read_file, list_dir, web_search, web_fetch, memory_search``.
+  file reading/listing, grep/glob/symbol 检索（工作区边界强制）,
+  web_search, web_fetch, memory_search and the browser channel.
   No terminal / write / edit / repl / office — ever. The whitelist is
   enforced structurally (the tools simply are not registered), and the
   sub-agent's own ToolPolicy enforcer still applies on top.
@@ -60,7 +61,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from backend.domain.network_policy import NetworkPolicy
-from backend.domain.tool_policy import DEFAULT_MAX_TOOL_CALLS_PER_RUN, ToolPolicy
+from backend.domain.tool_policy import BACKGROUND_DENY, DEFAULT_MAX_TOOL_CALLS_PER_RUN, ToolPolicy
 from backend.orchestration.depth import (
     current_subagent_depth,
     is_nesting_allowed,
@@ -92,6 +93,7 @@ from backend.tools.memory_tool import MemorySearchTool
 from backend.tools.network_config import load_network_policy
 from backend.tools.patch_tool import ApplyPatchTool
 from backend.tools.registry import ToolRegistry
+from backend.tools.search_tools import GlobSearchTool, GrepSearchTool
 from backend.tools.subagent_roles import (
     EXPLORE_SYSTEM_PROMPT,
     SubagentRole,
@@ -100,6 +102,7 @@ from backend.tools.subagent_roles import (
     role_system_prompt,
     schema_role_options,
 )
+from backend.tools.symbol_search_tool import SymbolSearchTool
 from backend.tools.web_tool import WebFetchTool, WebSearchTool
 
 logger = logging.getLogger(__name__)
@@ -109,11 +112,15 @@ logger = logging.getLogger(__name__)
 # EXTERNAL 逐次审批且受网络模式门禁)。2026-11-17 (M1 收尾): 补
 # browser_screenshot / browser_downloads（均为 READ，截图取证 + 等下载落盘）；
 # 不给 browser_tabs —— 多标签属主对话/researcher 的统筹职责，最小权限。
-# glob/grep/todo arrive with the M2 branch — do not reference them here.
+# P2-J (2026-12-13): 侦察工具面 —— grep/glob（强制工作区边界）/symbol
+# （以 workspace 为根）均为 READ 级，与主 agent 口径一致。
 # 实际注册边界见 build_readonly_tool_registry（未注册即不可见）。
 SUBAGENT_TOOL_WHITELIST: Tuple[str, ...] = (
     "read_file",
     "list_dir",
+    "grep_search",
+    "glob_search",
+    "symbol_search",
     "web_search",
     "web_fetch",
     "http_download",
@@ -238,6 +245,12 @@ def build_readonly_tool_registry(
     registry = ToolRegistry()
     registry.register(ReadFileTool(policy=policy, enforce_workspace=True))
     registry.register(ListDirTool(policy=policy, enforce_workspace=True))
+    # P2-J：侦察工具面补齐 —— grep/glob 强制工作区边界（显式 path 不得
+    # 逃逸 workspace_root），symbol 以 policy.workspace_root 为根（无 path
+    # 参数）。三者均 READ 级，与主 agent 已暴露的口径一致。
+    registry.register(GrepSearchTool(policy=policy, enforce_workspace=True))
+    registry.register(GlobSearchTool(policy=policy, enforce_workspace=True))
+    registry.register(SymbolSearchTool(policy=policy))
     if network_policy.search_enabled():
         registry.register(WebSearchTool(policy=policy))
     if network_policy.fetch_enabled():
@@ -513,6 +526,15 @@ class AgentTool(BaseTool):
 
         # M2: 后台模式 —— 立即返回句柄；子代理完成后经主 agent 的系统通知
         # 队列在下一迭代边界回传结果（不阻塞主循环）。实现见 agent_background。
+        # TEC M3.2: 续跑派发收窄 —— 当 policy.background_mode == "deny"，拒绝后台派发。
+        if background and self._policy.background_mode == BACKGROUND_DENY:
+            return ToolResult(
+                success=False,
+                error=(
+                    "background_dispatch_denied: 当前调度策略禁止后台派发"
+                    "（TEC M3.2 续跑防自派生）。子代理无法以 background=true 启动"
+                ),
+            )
         if background:
             from backend.tools.agent_background import start_background
 

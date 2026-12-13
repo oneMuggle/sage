@@ -21,6 +21,9 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from backend.domain.capacity import CapacityGroup
+from backend.services.capacity import get_capacity_coordinator
+
 logger = logging.getLogger(__name__)
 
 
@@ -120,6 +123,27 @@ class MemoryExtractionQueue:
                 continue
             except asyncio.CancelledError:
                 break
+
+            # 容量准入（O10）：memory 组槽位用尽时把请求放回队列，稍后重试。
+            lease, denial = get_capacity_coordinator().acquire(
+                CapacityGroup.MEMORY.value
+            )
+            if denial is not None:
+                logger.debug(
+                    "记忆提取容量不足，稍后重试：%s",
+                    denial.detail or denial.reason,
+                )
+                # 先 put_nowait（unfinished +1）再 task_done()（-1），净变化为 0：
+                # 队列的 unfinished 计数不漂移，且不会在 task_done 前触底提前唤醒
+                # join() 的等待者。
+                self._get_queue().put_nowait(request)
+                self._get_queue().task_done()
+                try:
+                    await asyncio.sleep(1.0)
+                except asyncio.CancelledError:
+                    break
+                continue
+
             try:
                 await self._process(request)
                 self._completed += 1
@@ -132,6 +156,7 @@ class MemoryExtractionQueue:
                 )
             finally:
                 self._get_queue().task_done()
+                get_capacity_coordinator().release(lease)
 
     async def _process(self, request: ExtractionRequest) -> None:
         """复用 hex/legacy 共用的统一写入路径（worker 内惰性导入防循环）。"""

@@ -188,6 +188,11 @@ async def test_sink_budget_exhausted_but_approval_passes():
     assert approvals == ["req-9"]
     assert "task.approval_requested" in publisher.types
     assert "task.waiting_approval" in publisher.types
+    # P1-3：审批等待原因枚举。
+    waiting_approval = next(
+        e for e in publisher.events if e.event_type == "task.waiting_approval"
+    )
+    assert waiting_approval.payload["wait_reason"] == "approval"
 
 
 @pytest.mark.asyncio()
@@ -581,3 +586,67 @@ async def test_iteration_checkpoint_projects_budget_extended_mirror():
     assert event["phase"] == PHASE_BUDGET_EXTENDED
     assert event["budget_info"]["next_budget"] == 12
     assert "6→12" in event["live_step"]
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-06: task.waiting_input 生产端（提问等待 → 恢复）
+# ---------------------------------------------------------------------------
+
+
+def _question(question: str = "需要选择哪个数据库？") -> AgentEvent:
+    return AgentEvent(
+        state=AgentState.ASK_USER_QUESTION,
+        iteration=2,
+        agent_id="researcher",
+        user_question={"question": question},
+    )
+
+
+@pytest.mark.asyncio()
+async def test_sink_question_publishes_waiting_input_event():
+    """子代理提问 → canonical task.waiting_input（此前仅有聊天镜像）。"""
+    publisher = _RecordingPublisher()
+    sink, mirror, _ = _make_sink(publisher)
+
+    await sink(_question())
+
+    types = publisher.types
+    assert "task.waiting_input" in types
+    waiting = next(e for e in publisher.events if e.event_type == "task.waiting_input")
+    assert waiting.entity["task_id"] == "t1"
+    assert waiting.payload["reason"] == "awaiting_user_answer"
+    # P1-3：提问等待原因枚举。
+    assert waiting.payload["wait_reason"] == "questionnaire"
+    assert "数据库" in waiting.payload["question"]
+    # 聊天镜像保持既有行为（ask_user_question + subagent_event 各一条）
+    assert [m.get("state") for m in mirror] == ["ask_user_question", "subagent_event"]
+
+
+@pytest.mark.asyncio()
+async def test_sink_resumes_after_question_with_task_started():
+    """提问后的下一个非提问事件 → task.started(resumed_from=waiting_input)，只发一次。"""
+    publisher = _RecordingPublisher()
+    sink, _, _ = _make_sink(publisher)
+
+    await sink(_question())
+    await sink(_acting())
+    await sink(_observing())
+
+    started = [
+        e for e in publisher.events if e.event_type == "task.started"
+    ]
+    assert len(started) == 1
+    assert started[0].payload.get("resumed_from") == "waiting_input"
+
+
+@pytest.mark.asyncio()
+async def test_sink_question_does_not_resume_on_itself():
+    """重复提问不触发 resumed 事件（标志只在非提问事件上清除）。"""
+    publisher = _RecordingPublisher()
+    sink, _, _ = _make_sink(publisher)
+
+    await sink(_question("第一个问题"))
+    await sink(_question("第二个问题"))
+
+    started = [e for e in publisher.events if e.event_type == "task.started"]
+    assert started == []

@@ -48,12 +48,12 @@ class TestStampReviewVerdict:
     def test_stamps_subtask_lanes_and_review_lane(self, tmp_path, monkeypatch):
         _init_tmp_db(tmp_path, monkeypatch)
         d = _dispatcher()
-        for lid in ("lane-t1", "lane-t2", "lane-review-orch-rv"):
+        for lid in ("lane-orch-rv-t1", "lane-orch-rv-t2", "lane-review-orch-rv"):
             _seed_lane(d, lid)
 
         d._stamp_review_verdict(_states("t1", "t2"), "pass", 3)
 
-        for lid in ("lane-t1", "lane-t2", "lane-review-orch-rv"):
+        for lid in ("lane-orch-rv-t1", "lane-orch-rv-t2", "lane-review-orch-rv"):
             lane = d.lane_registry.get_lane(lid)
             assert lane.metadata["review_verdict"] == "pass"
             assert lane.metadata["review_assertion_count"] == 3
@@ -61,19 +61,19 @@ class TestStampReviewVerdict:
     def test_missing_lane_skipped_silently(self, tmp_path, monkeypatch):
         _init_tmp_db(tmp_path, monkeypatch)
         d = _dispatcher()
-        _seed_lane(d, "lane-t1")
+        _seed_lane(d, "lane-orch-rv-t1")
 
         d._stamp_review_verdict(_states("t1", "t9"), "fail", 1)
 
-        lane = d.lane_registry.get_lane("lane-t1")
+        lane = d.lane_registry.get_lane("lane-orch-rv-t1")
         assert lane.metadata["review_verdict"] == "fail"
         assert lane.metadata["review_assertion_count"] == 1
-        assert d.lane_registry.get_lane("lane-t9") is None
+        assert d.lane_registry.get_lane("lane-orch-rv-t9") is None
 
     def test_registry_failure_isolated(self, tmp_path, monkeypatch):
         _init_tmp_db(tmp_path, monkeypatch)
         d = _dispatcher()
-        _seed_lane(d, "lane-t1")
+        _seed_lane(d, "lane-orch-rv-t1")
 
         def boom(lane_id):
             raise RuntimeError("db down")

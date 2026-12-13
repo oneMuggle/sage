@@ -24,6 +24,7 @@ from .run_store import (
     read_jsonl,
     write_json,
 )
+from .semantics import level_for_verdict
 
 MAX_DIMENSION_SCORE = 5
 MAX_TOTAL_SCORE = MAX_DIMENSION_SCORE * 4
@@ -148,6 +149,35 @@ def _score_coverage(
     return min(score, MAX_DIMENSION_SCORE), issues
 
 
+def _classify_claims(
+    claims: Sequence[Claim],
+) -> Tuple[List[Claim], List[Claim], List[Claim], List[Claim]]:
+    """按语义支撑级别给 claims 分类。
+
+    返回 ``(contradicted, unresolved, weak, unverified)``：
+
+    - contradicted：与引文方向相反或不被支持（unsupported）；
+    - unresolved：引用 key 不在文献池，无法核验；
+    - weak：引文存在但支撑不完整（flagged / unclear）；
+    - unverified：尚未判定（未跑 verify-claims），不参与扣分。
+    """
+    contradicted: List[Claim] = []
+    unresolved: List[Claim] = []
+    weak: List[Claim] = []
+    unverified: List[Claim] = []
+    for claim in claims:
+        verdict = str(claim.verdict or "")
+        if verdict == ClaimVerdict.UNSUPPORTED:
+            contradicted.append(claim)
+        elif verdict == ClaimVerdict.UNRESOLVED:
+            unresolved.append(claim)
+        elif verdict == ClaimVerdict.UNVERIFIED:
+            unverified.append(claim)
+        elif level_for_verdict(verdict) == "weak":
+            weak.append(claim)
+    return contradicted, unresolved, weak, unverified
+
+
 def _score_logic(
     outline: Outline, draft: str, claims: Sequence[Claim]
 ) -> Tuple[int, List[str]]:
@@ -168,15 +198,31 @@ def _score_logic(
         else:
             score += 1
 
-    blocking = [
-        claim
-        for claim in claims
-        if claim.verdict in (ClaimVerdict.UNSUPPORTED, ClaimVerdict.UNRESOLVED)
-    ]
-    if blocking:
-        issues.append(f"存在 {len(blocking)} 条不支持/无法核验的主张")
+    contradicted, unresolved, weak, unverified = _classify_claims(claims)
+
+    if contradicted:
+        issues.append(
+            f"存在 {len(contradicted)} 条与引文方向相反或不被支持的主张"
+        )
+    if unresolved:
+        issues.append(f"存在 {len(unresolved)} 条无法核验的主张")
+    if weak:
+        issues.append(
+            f"存在 {len(weak)} 条支撑不充分的主张（引文存在但支撑不完整）"
+        )
+    if unverified:
+        issues.append(f"存在 {len(unverified)} 条未核验的主张（先运行 verify-claims）")
+
+    # 支撑质量占 2 分：方向相反 / 无法核验一分不得，支撑不充分扣 1 分。
+    if contradicted or unresolved:
+        support_score = 0
+    elif weak:
+        support_score = 1
     elif claims:
-        score += 2
+        support_score = 2
+    else:
+        support_score = 0
+    score += support_score
 
     if claims:
         score += 1

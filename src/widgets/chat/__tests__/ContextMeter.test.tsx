@@ -124,4 +124,86 @@ describe('ContextMeter', () => {
     fireEvent.click(screen.getByTestId('context-meter'));
     expect(screen.getByTestId('context-meter-popover').textContent).toContain('暂无分类明细');
   });
+
+  it('展示本会话压缩遥测（次数/成功率/耗时/节省/失败分类）', () => {
+    render(
+      <ContextMeter
+        usage={usageFixture({
+          compaction_stats: {
+            window_days: 0,
+            total_events: 3,
+            outcomes: { committed: 2, failed: 1 },
+            kinds: { summary: 3 },
+            triggers: { turn_threshold: 3 },
+            success_rate: 2 / 3,
+            avg_tokens_before: 10_000,
+            avg_tokens_after: 4_000,
+            avg_tokens_saved: 6_000,
+            avg_savings_ratio: 0.6,
+            avg_duration_ms: 120,
+            failure_classes: { TimeoutError: 1 },
+          },
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('context-meter'));
+    const block = screen.getByTestId('context-meter-compaction-stats');
+    expect(block.textContent).toContain('3 次');
+    expect(block.textContent).toContain('成功率 67%');
+    expect(block.textContent).toContain('120 ms');
+    expect(block.textContent).toContain('6.0k tokens');
+    expect(block.textContent).toContain('TimeoutError ×1');
+  });
+
+  it('无压缩事件时不渲染压缩块；缓存断因单独展示', () => {
+    const emptyStats = {
+      window_days: 0,
+      total_events: 0,
+      outcomes: {},
+      kinds: {},
+      triggers: {},
+      success_rate: 0,
+      avg_tokens_before: 0,
+      avg_tokens_after: 0,
+      avg_tokens_saved: 0,
+      avg_savings_ratio: 0,
+      avg_duration_ms: 0,
+      failure_classes: {},
+    };
+    const { rerender } = render(
+      <ContextMeter usage={usageFixture({ compaction_stats: emptyStats })} />,
+    );
+    fireEvent.click(screen.getByTestId('context-meter'));
+    expect(screen.queryByTestId('context-meter-compaction-stats')).toBeNull();
+
+    rerender(
+      <ContextMeter
+        usage={usageFixture({
+          compaction_stats: emptyStats,
+          cache_attribution: { kind: 'break', reason: 'compaction' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('context-meter-cache-break').textContent).toContain('压缩后重写前缀');
+  });
+
+  it('端点或模型切换时展示缓存域重置提示（P2-G）', () => {
+    render(
+      <ContextMeter
+        usage={usageFixture({
+          cache_attribution: {
+            kind: 'route_changed',
+            previous_model: 'model-a',
+            current_model: 'model-b',
+            previous_endpoint_id: 'ep-1',
+            current_endpoint_id: 'ep-2',
+          },
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('context-meter'));
+    expect(screen.getByTestId('context-meter-route-changed').textContent).toContain(
+      '端点或模型切换',
+    );
+  });
 });

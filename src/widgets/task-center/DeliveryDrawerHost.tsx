@@ -12,12 +12,16 @@ import { OfficeDeliveryDrawer } from '../../features/office/OfficeDeliveryDrawer
 import { useTaskCenterStore } from '../../features/task-center/taskCenterStore';
 import { LaneDetailDrawer } from '../orchestration/LaneDetailDrawer';
 
+import { JobOutputDrawer } from './JobOutputDrawer';
+import { OffPeakDetailDrawer } from './OffPeakDetailDrawer';
 import { ShellStreamDrawer } from './ShellStreamDrawer';
 
 export function DeliveryDrawerHost() {
   const delivery = useTaskCenterStore((s) => s.delivery);
   const closeDelivery = useTaskCenterStore((s) => s.closeDelivery);
   const shellStream = useTaskCenterStore((s) => s.shellStream);
+  const jobOutput = useTaskCenterStore((s) => s.jobOutput);
+  const offPeakDetail = useTaskCenterStore((s) => s.offPeakDetail);
   const lanes = useLaneBoardStore((s) => s.lanes);
   const tasks = useTaskCenterStore((s) => s.tasks);
 
@@ -44,6 +48,8 @@ export function DeliveryDrawerHost() {
     <>
       {deliveryBlock}
       {shellStream ? <ShellStreamDrawer shellId={shellStream} /> : null}
+      {jobOutput ? <JobOutputDrawer jobId={jobOutput} /> : null}
+      {offPeakDetail ? <OffPeakDetailDrawer taskId={offPeakDetail} /> : null}
     </>
   );
 }

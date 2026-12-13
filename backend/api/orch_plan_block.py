@@ -21,20 +21,40 @@ logger = logging.getLogger(__name__)
 #: 折叠区会把 plan_override 原文当拆解思路展示给用户。
 PLAN_OVERRIDE_REASONING = "plan_override"
 
+#: P1-6（2026-12-11）：完整计划块字符上限 —— 超限时压缩渲染（goal 截断），
+#: 避免长目标计划把 conductor system prompt 撑大。
+COMPACT_PLAN_BLOCK_CHARS = 4000
+
 
 def build_orch_plan_block(plan_items: List[Dict[str, Any]]) -> str:
     """编排计划块 —— 注入 conductor system prompt 的"已确认计划"段落。
 
     必须在确认门控**之后**调用：计划卡在确认窗口内可被 update_plan 改写
     （用户编辑 goal / 自然语言修订），提前注入会让 conductor 执行过期计划。
+
+    P1-6（2026-12-11）：计划块超 ``COMPACT_PLAN_BLOCK_CHARS`` 时压缩重注入
+    （单行/任务 + goal 截断）；dispatch 以计划权威读 goal/依赖，压缩不丢
+    执行信息。同时声明"已批准计划不可整体重设计"约束（局部调整走 re-plan
+    工具）。
     """
     plan_block = "\n".join(
-        f"- {i}. [{it.get('agent_id', 'primary')}] {it.get('goal', '')}"
+        f"- {i}. [{it.get('agent_id', 'primary')}] "
+        f"{it.get('task_id') or f't{i}'}: {it.get('goal', '')}"
         for i, it in enumerate(plan_items, 1)
     )
+    if len(plan_block) > COMPACT_PLAN_BLOCK_CHARS:
+        from backend.orchestration.plan_freeze import build_compacted_plan_block
+
+        plan_block = build_compacted_plan_block(plan_items)
+        plan_block += (
+            "\n（计划较长已压缩展示；dispatch 时 goal 与依赖以计划项为准。）"
+        )
     return (
         "\n\n以下为已确认的任务计划，请调用 dispatch_subagents "
-        "工具并行执行这些子任务（可合并/调整）。不要复述计划，直接执行。\n"
+        "工具并行执行这些子任务（可合并/调整）。不要复述计划，直接执行。"
+        "该计划已获批准并冻结：不要整体推翻或重新设计计划结构，局部调整"
+        "请使用 update_pending_task / cancel_pending_task / "
+        "add_task_to_plan 工具。\n"
         + plan_block
         # 进度可视化 P0-2 后置 (2026-08-12): 强化"必须全量执行完
         # 才汇总"约束。dispatch_subagents 每次调用可能只派发部分

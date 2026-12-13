@@ -377,6 +377,8 @@ async def test_steer_cancel_returns_false_when_already_consumed(monkeypatch):
 async def test_steering_injection_goes_through_ctx_budget_guard(monkeypatch):
     """P1: 插话必须经上下文预算复核。"""
     monkeypatch.setenv("SAGE_RUN_CTX_BUDGET_TOKENS", "900")
+    # 本用例锁定 first_aid 机械层契约；关闭会删消息的最终准入（P1-8-lite）。
+    monkeypatch.setenv("SAGE_COMPACT_FINAL_ADMISSION", "0")
 
     agent = SageAgent()
     agent.begin_accept_steer()
@@ -414,6 +416,9 @@ async def test_no_compaction_without_steering_at_same_budget(monkeypatch):
 
     agent = SageAgent()
     agent.begin_accept_steer()
+    # v7：预算按"历史 + 工具 schema"共享；置空工具集让 900 预算只衡量历史，
+    # 否则默认工具集 schema 开销会吃掉整个预算、历史未超也会被压。
+    agent.get_available_tools = MagicMock(return_value=[])
     agent.llm_client = MagicMock()
     tool_call = LLMToolCall(id="c1", name="calculator", arguments="{}")
     calls = {"n": 0}

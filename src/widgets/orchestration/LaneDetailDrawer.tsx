@@ -19,6 +19,7 @@ import { orchestrationClient } from '../../shared/api/orchestrationClient';
 import type { Lane, LaneEvent } from '../../shared/api/types';
 import { useI18n } from '../../shared/lib/i18n';
 
+import { PlanRevisionPanel } from './PlanRevisionPanel';
 import { TaskDependencyGraph } from './TaskDependencyGraph';
 
 interface AcceptanceCheckView {
@@ -250,6 +251,9 @@ export function LaneDetailDrawer({ lane, open, onClose }: LaneDetailDrawerProps)
             <TaskDependencyGraph tasks={peerTasks} activeTaskId={lane.task_id} />
           </div>
         )}
+
+        {/* 2026-12-06（M3）：计划修订历史 —— 懒加载，失败只降级本段落。 */}
+        <PlanRevisionPanel runId={lane.run_id} />
 
         {/* Delivery package */}
         <div className="px-4 py-3 border-b border-border">

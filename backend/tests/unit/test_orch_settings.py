@@ -287,3 +287,67 @@ def test_budget_mode_invalid_value_falls_back_to_auto():
         }
         s = load_orch_settings()
     assert s.budget_mode == "auto"
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-03 — 智能体能力优化新开关
+# ---------------------------------------------------------------------------
+
+
+def test_capability_switches_defaults():
+    """无 app_settings → 事实账本 / 侦察缓存 / 前缀缓存闸门默认开，
+    复杂任务强制审批默认关（保持既有行为）。"""
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = None
+        s = load_orch_settings()
+    assert s.fact_ledger_enabled is True
+    assert s.scout_cache_enabled is True
+    assert s.scout_cache_ttl_hours == 24
+    assert s.prompt_cache_gate_enabled is True
+    assert s.require_plan_approval_complex is False
+
+
+def test_capability_switches_override():
+    """app_settings.orch 的 camelCase 键覆盖生效。"""
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = {
+            "orch": {
+                "factLedgerEnabled": False,
+                "scoutCacheEnabled": False,
+                "scoutCacheTtlHours": 6,
+                "promptCacheGateEnabled": False,
+                "requirePlanApprovalComplex": True,
+            }
+        }
+        s = load_orch_settings()
+    assert s.fact_ledger_enabled is False
+    assert s.scout_cache_enabled is False
+    assert s.scout_cache_ttl_hours == 6
+    assert s.prompt_cache_gate_enabled is False
+    assert s.require_plan_approval_complex is True
+
+
+def test_capability_switches_bad_type_falls_back():
+    """坏类型只回落该键 —— bool 键收到 int/str 不采纳，TTL 收到 str 不采纳。"""
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = {
+            "orch": {
+                "factLedgerEnabled": 1,
+                "scoutCacheTtlHours": "24",
+                "requirePlanApprovalComplex": "yes",
+            }
+        }
+        s = load_orch_settings()
+    assert s.fact_ledger_enabled is True
+    assert s.scout_cache_ttl_hours == 24
+    assert s.require_plan_approval_complex is False
+
+
+def test_scout_cache_ttl_clamped_to_lower_bound():
+    """TTL 低于 1 小时钳到 1 —— 0 会让 expires_at 恒 <= now，缓存永 miss。"""
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = {
+            "orch": {"scoutCacheTtlHours": 0}
+        }
+        s = load_orch_settings()
+    assert s.scout_cache_ttl_hours == 1

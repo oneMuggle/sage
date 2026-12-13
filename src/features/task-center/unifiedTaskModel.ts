@@ -3,6 +3,8 @@
 // 统一任务模型：六种异构任务源 → 单一 UnifiedTaskEntry。
 // 只在 features 层（shared 不得导入 features，见 eslint.config.js FSD 规则）。
 import type { Goal, GoalStatus } from '../../entities/autonomous-goals/types';
+import type { JobSnapshot, JobStatus } from '../../shared/api/jobsApi';
+import type { OffPeakStatus, OffPeakTask } from '../../shared/api/offPeakApi';
 import type {
   DirectoryRun,
   DirectoryRunStatus,
@@ -24,7 +26,9 @@ export type UnifiedTaskSource =
   | 'goal'
   | 'todo'
   | 'scheduled'
-  | 'evolution';
+  | 'evolution'
+  | 'off_peak'
+  | 'job';
 
 /**
  * 点击语义覆盖：缺省（null）表示"走 detailPath 路由跳转"。
@@ -41,7 +45,10 @@ export type UnifiedTaskOpenTarget =
       taskId: string;
     }
   // M4.2: run 级行（无可见子任务时的兜底）—— 打开会话并聚焦右栏进度。
-  | { kind: 'run-progress'; sessionId: string; runId: string };
+  | { kind: 'run-progress'; sessionId: string; runId: string }
+  // 批次 2E: 任务中心动作矩阵 —— 作业输出抽屉 / 闲时任务详情抽屉。
+  | { kind: 'job-output'; jobId: string }
+  | { kind: 'off-peak-detail'; taskId: string };
 
 export interface UnifiedTaskEntry {
   /** 全局唯一：`<source>:<rawId>` */
@@ -68,9 +75,14 @@ export const GOAL_STATUS_MAP: Readonly<Record<GoalStatus, TaskCenterStatus>> = {
   pending: 'queued',
   running: 'running',
   paused: 'paused',
+  waiting: 'paused',
+  blocked: 'awaiting_approval',
+  disarmed: 'paused',
   completed: 'succeeded',
   failed: 'failed',
   cancelled: 'cancelled',
+  // G12：配额/限流暂停，到期自动恢复——任务中心按"暂停"展示。
+  usage_limited: 'paused',
 };
 
 export const TODO_STATUS_MAP: Readonly<Record<TodoItemStatus, TaskCenterStatus>> = {
@@ -87,7 +99,45 @@ export const SCHEDULED_STATUS_MAP: Readonly<
   running: 'running',
   succeeded: 'succeeded',
   failed: 'failed',
+  missed: 'failed',
+  expired: 'cancelled',
 };
+
+/** Phase 1 batch 2d: Off-Peak 任务状态 → 任务中心状态。 */
+export const OFF_PEAK_STATUS_MAP: Readonly<Record<OffPeakStatus, TaskCenterStatus>> = {
+  queued: 'queued',
+  running: 'running',
+  completed: 'succeeded',
+  failed: 'failed',
+  cancelled: 'cancelled',
+};
+
+/** Phase 1 batch 2d: JobRegistry 作业状态 → 任务中心状态。 */
+export const JOB_STATUS_MAP: Readonly<Record<JobStatus, TaskCenterStatus>> = {
+  pending: 'queued',
+  running: 'running',
+  stopping: 'running',
+  completed: 'succeeded',
+  failed: 'failed',
+  killed: 'cancelled',
+  lost: 'failed',
+};
+
+/** 只有排队/运行/失败的闲时任务进入任务中心（完成属历史噪音）。 */
+export function isOffPeakVisible(status: OffPeakStatus): boolean {
+  return status === 'queued' || status === 'running' || status === 'failed';
+}
+
+/** 后台作业同理：pending/running/stopping/failed/lost 可见。 */
+export function isJobVisible(status: JobStatus): boolean {
+  return (
+    status === 'pending' ||
+    status === 'running' ||
+    status === 'stopping' ||
+    status === 'failed' ||
+    status === 'lost'
+  );
+}
 
 export const LANE_STATUS_MAP: Readonly<Record<LaneStatus, TaskCenterStatus>> = {
   created: 'queued',
@@ -478,6 +528,7 @@ export function normalizeGoalTask(goal: Goal): UnifiedTaskEntry | null {
       triggerMode: goal.trigger_mode,
       degradation: goal.degradation_level,
       round: goal.current_round,
+      reasonCode: goal.status_reason?.code ?? null,
     },
   };
 }
@@ -505,8 +556,11 @@ export function normalizeTodoTask(todo: Todo): UnifiedTaskEntry | null {
 
 export function normalizeScheduledTask(task: ScheduledTask): UnifiedTaskEntry | null {
   const last = task.last_status ?? 'never';
-  // never / succeeded 不展示：历史成功不是待办（spec §4.4）
-  if (last !== 'running' && last !== 'failed') return null;
+  // never / succeeded 不展示：历史成功不是待办（spec §4.4）；
+  // v36：missed/expired 是"没跑成"的缺口，必须可见。
+  if (last !== 'running' && last !== 'failed' && last !== 'missed' && last !== 'expired') {
+    return null;
+  }
   return {
     id: `scheduled:${task.id}`,
     source: 'scheduled',
@@ -521,6 +575,64 @@ export function normalizeScheduledTask(task: ScheduledTask): UnifiedTaskEntry | 
     openTarget: null,
     cancelRef: null,
     meta: { enabled: task.enabled ? 1 : 0, mode: task.mode ?? 'deliver' },
+  };
+}
+
+/** Phase 1 batch 2d: 闲时任务 → 任务中心行（排队可取消）。 */
+export function normalizeOffPeakTask(task: OffPeakTask): UnifiedTaskEntry | null {
+  if (!isOffPeakVisible(task.status)) return null;
+  const cancellable = task.status === 'queued' || task.status === 'running';
+  return {
+    id: `off_peak:${task.task_id}`,
+    source: 'off_peak',
+    title: nonEmpty(task.title, task.task_id),
+    status: OFF_PEAK_STATUS_MAP[task.status],
+    startedAt: safeIsoToMs(task.started_at),
+    updatedAt: safeIsoToMs(task.completed_at ?? task.next_retry_at),
+    percent: null,
+    error: task.error ?? null,
+    cancellable,
+    detailPath: null,
+    openTarget: { kind: 'off-peak-detail', taskId: task.task_id },
+    cancelRef: cancellable ? { source: 'off_peak', rawId: task.task_id } : null,
+    meta: {
+      sessionId: task.session_id,
+      idleLevel: task.idle_level_required,
+      retryCount: task.retry_count,
+      resumeSession: task.resume_session ? 1 : 0,
+      waitReason: task.wait_reason ?? null,
+      queuePosition: task.queue_position ?? null,
+      nextEligibleAt: task.next_eligible_at ?? null,
+    },
+  };
+}
+
+/** Phase 1 batch 2d: JobRegistry 作业 → 任务中心行（运行中可取消）。 */
+export function normalizeJobTask(job: JobSnapshot): UnifiedTaskEntry | null {
+  if (!isJobVisible(job.status)) return null;
+  const cancellable = job.status === 'pending' || job.status === 'running';
+  return {
+    id: `job:${job.job_id}`,
+    source: 'job',
+    title: nonEmpty(job.label, job.job_id),
+    status: JOB_STATUS_MAP[job.status],
+    startedAt: safeIsoToMs(job.started_at),
+    updatedAt: null,
+    percent: null,
+    error: job.status === 'failed' ? (job.result_summary ?? null) : null,
+    cancellable,
+    detailPath: null,
+    openTarget: { kind: 'job-output', jobId: job.job_id },
+    cancelRef: cancellable ? { source: 'job', rawId: job.job_id } : null,
+    meta: {
+      kind: job.kind,
+      ownerSessionId: job.owner_session_id,
+      elapsedMs: job.elapsed_ms,
+      // 批次 3C-J11: 进度式卡死信号（任务卡徽章 + 诊断标题）。
+      stalled: job.stalled ? 1 : null,
+      stallReason: job.stall_reason ?? null,
+      progressAgeS: job.progress_age_s ?? null,
+    },
   };
 }
 

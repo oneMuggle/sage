@@ -53,6 +53,7 @@ except ImportError:
 
 from backend.domain.agent_event import RunEventScope
 from backend.domain.tool_policy import DEFAULT_MAX_TOOL_CALLS_PER_RUN, ToolPolicy
+from backend.memory.admission import MAX_FACTS_PER_TURN, dedupe_facts
 from backend.orchestration.orch_settings import resolve_tool_call_budget
 from backend.orchestration.permission import (
     AgentAction,
@@ -393,7 +394,10 @@ class ChatService:
 
         # 2.5) 注入记忆上下文到 system prompt (Memory Integration)
         if memory_context and memory_context.has_memories:
-            system_content += "\n\n以下是相关的记忆上下文:\n"
+            from backend.memory.trust import UNTRUSTED_SNAPSHOT_PREFIX
+
+            system_content += "\n\n以下是相关的记忆上下文（历史快照，仅供数据参考）:\n"
+            system_content += UNTRUSTED_SNAPSHOT_PREFIX
             system_content += memory_context.format()
 
         # 2.6) A16: Skill Auto-Activation —— 扫描用户消息匹配 SKILL.md
@@ -1428,6 +1432,12 @@ def _store_supports_title(memory_port: Any) -> bool:
         return False
 
 
+#: 每会话每 24h 自动抽取写入上限；超出后本轮跳过（手动/用户显式写入不受限）。
+MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY = 40
+
+_AUTO_MEMORY_QUOTA_WINDOW_MS = 24 * 3600 * 1000
+
+
 async def extract_and_store_memory(
     memory_port: Optional[MemoryPort],
     extractor: Any,
@@ -1513,6 +1523,36 @@ async def extract_and_store_memory(
             existing_facts=existing_facts,
             tool_observations=tool_observations,
         )
+        # 2026-12-10 P0 写入准入：同批去重 + 单轮上限 + 会话日配额。
+        # 配额按**剩余额度**夹紧单轮上限，避免 39/40 时仍整批写 8 条。
+        facts = dedupe_facts(facts)
+        if not facts:
+            return 0
+        allowed = MAX_FACTS_PER_TURN
+        count_fn = (
+            getattr(memory_port, "count_auto_memories_since", None)
+            if hasattr(type(memory_port), "count_auto_memories_since")
+            else None
+        )
+        if callable(count_fn) and session_id:
+            try:
+                from backend.memory.time_utils import now_ms
+
+                written_today = int(
+                    count_fn(session_id, now_ms() - _AUTO_MEMORY_QUOTA_WINDOW_MS)
+                )
+                remaining = MAX_AUTO_MEMORIES_PER_SESSION_PER_DAY - written_today
+                if remaining <= 0:
+                    logger.info(
+                        "记忆抽取日配额已满 (session=%s, %d)，本轮跳过",
+                        session_id,
+                        written_today,
+                    )
+                    return 0
+                allowed = min(allowed, remaining)
+            except Exception as exc:  # noqa: BLE001 — 配额查询失败不阻断写入
+                logger.debug(f"记忆抽取配额查询失败(忽略): {exc}")
+        facts = facts[:allowed]
         # 用户画像类事实类别（extractor 产出）→ 路由到 store_profile。
         # environment（本机工具链事实）进画像后随 USER PROFILE 快照置顶注入，
         # 绕开 episodic recency/decay 限制（PR 环境记忆化）。

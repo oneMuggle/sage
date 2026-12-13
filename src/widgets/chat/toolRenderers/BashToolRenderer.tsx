@@ -1,7 +1,8 @@
 /**
  * BashToolRenderer — 专用 bash/terminal/run_shell 工具卡片。
  *
- * 显示: 命令（mono 代码块）+ 输出（可折叠，截断至 8 行）。
+ * 显示: 命令（mono 代码块）+ 证据预览（按状态裁剪：运行中尾部 8 行、
+ * 失败取 stderr 尾部 6 行、成功头 3 + 尾 3）+ exit 徽章（2026-12-06）。
  */
 
 import { Terminal } from 'lucide-react';
@@ -9,19 +10,14 @@ import { Terminal } from 'lucide-react';
 import type { ToolCall } from '../../../shared/lib/store';
 
 import { ToolCallCard } from './ToolCallCard';
-
-const MAX_OUTPUT_LINES = 8;
-
-function truncateOutput(text: string, maxLines: number): { text: string; truncated: boolean } {
-  const lines = text.split('\n');
-  if (lines.length <= maxLines) return { text, truncated: false };
-  return { text: lines.slice(0, maxLines).join('\n'), truncated: true };
-}
+import { ToolEvidencePreview } from './ToolEvidencePreview';
+import { buildToolEvidence } from './evidence';
+import { useToolStatus } from './toolStatus';
 
 export function BashToolRenderer({ tc }: { tc: ToolCall }) {
+  const status = useToolStatus(tc);
+  const evidence = buildToolEvidence(tc, status);
   const command = String(tc.args.command ?? '');
-  const result = typeof tc.result === 'string' ? tc.result : '';
-  const { text: outputPreview, truncated } = truncateOutput(result, MAX_OUTPUT_LINES);
 
   return (
     <ToolCallCard
@@ -34,22 +30,28 @@ export function BashToolRenderer({ tc }: { tc: ToolCall }) {
         </span>
       }
       summary={
-        command ? <code className="text-ui-xs max-w-[120px] truncate">{command}</code> : undefined
+        command ? (
+          <span className="flex items-center gap-1.5">
+            <code className="text-ui-xs max-w-[120px] truncate">{command}</code>
+            {evidence.badge && (
+              <span className="text-ui-2xs tabular-nums" data-testid="bash-exit-badge">
+                {evidence.badge}
+              </span>
+            )}
+          </span>
+        ) : undefined
       }
-      defaultCollapsed={!!result}
+      defaultCollapsed={tc.result !== undefined}
     >
       {/* Command */}
       <div className="mt-1 rounded bg-bg px-2 py-1 font-mono text-ui-2xs text-text overflow-x-auto">
         <span className="text-success">$</span> {command}
       </div>
 
-      {/* Output */}
-      {outputPreview && (
-        <pre className="mt-1 rounded bg-bg px-2 py-1 font-mono text-ui-2xs text-text-secondary overflow-x-auto whitespace-pre-wrap">
-          {outputPreview}
-          {truncated && '\n…'}
-        </pre>
-      )}
+      {/* Output evidence（结构化 JSON 已解析；不再原样展示 JSON） */}
+      <div className="mt-1">
+        <ToolEvidencePreview tc={tc} status={status} />
+      </div>
     </ToolCallCard>
   );
 }

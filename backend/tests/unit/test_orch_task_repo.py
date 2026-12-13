@@ -49,7 +49,26 @@ def test_orch_tasks_schema_has_parent_and_depth_columns(tmp_path, monkeypatch):
     assert columns["depth"] == "INTEGER"
 
 
+def test_mark_failed_updates_non_done_only(repo):
+    """C3（2026-12-05）：孤儿对账只把未完成任务置 failed，不覆盖 done。"""
+    _upsert_run("orch-mf")
+    for tid, status in (("t1", "running"), ("t2", "done")):
+        repo.upsert_state(
+            task_id=tid, run_id="orch-mf", agent_id="a", goal="g", status=status
+        )
+
+    assert repo.mark_failed("orch-mf", "t1", "orphaned_after_restart") is True
+    got = repo.get("orch-mf", "t1")
+    assert got is not None
+    assert got.status == "failed"
+    assert got.error == "orphaned_after_restart"
+
+    assert repo.mark_failed("orch-mf", "t2", "x") is False
+    assert repo.get("orch-mf", "t2").status == "done"
+
+
 def test_upsert_state_roundtrips_hierarchy_fields(repo):
+    _upsert_run()
     _upsert_run()
     repo.upsert_state(
         task_id="child",

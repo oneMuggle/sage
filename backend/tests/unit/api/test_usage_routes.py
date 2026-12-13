@@ -40,7 +40,8 @@ CREATE TABLE usage_events (
     endpoint_id TEXT,
     price_snapshot REAL,
     first_token_ms INTEGER,
-    latency_ms INTEGER
+    latency_ms INTEGER,
+    task_id TEXT
 )
 """
 
@@ -131,15 +132,31 @@ async def test_summary_default_range_is_today(monkeypatch):
 
 @pytest.mark.asyncio()
 async def test_session_usage_delegates(monkeypatch):
-    sentinel = {"total_tokens": 7}
-
     def fake_summary(session_id):
         assert session_id == "sess-9"
-        return sentinel
+        return {"total_tokens": 7}
 
     monkeypatch.setattr(ur.usage_tracker, "session_summary", fake_summary)
     out = await ur.get_session_usage("sess-9")
-    assert out is sentinel
+    assert out["total_tokens"] == 7
+
+
+@pytest.mark.asyncio()
+async def test_session_usage_includes_compaction_stats(monkeypatch):
+    """P0: 会话用量响应追加本会话压缩遥测（content-free）。"""
+    import backend.chat.compaction_events as ce
+
+    monkeypatch.setattr(
+        ur.usage_tracker, "session_summary", lambda sid: {"total_tokens": 7}
+    )
+    monkeypatch.setattr(
+        ce,
+        "get_compaction_stats",
+        lambda session_id=None, days=7: {"total_events": 3, "session_id": session_id},
+    )
+    out = await ur.get_session_usage("sess-9")
+    assert out["compaction_stats"]["total_events"] == 3
+    assert out["compaction_stats"]["session_id"] == "sess-9"
 
 
 # ---------------------------------------------------------------------------
@@ -426,3 +443,120 @@ async def test_export_csv_error_degrades(monkeypatch):
     text = await ur.export_usage_csv(range="total", session_id=None)
     assert text.startswith("# export failed:")
     assert "kaput" in text
+
+
+# ---------------------------------------------------------------------------
+# P2: prompt cache 破坏归因（UsageTracker）
+# ---------------------------------------------------------------------------
+
+
+def _tracker_attribution(monkeypatch, rows, compaction_ts=None):
+    conn = _install_db(monkeypatch, rows)
+    conn.execute(
+        "CREATE TABLE compaction_events (session_id TEXT, created_at INTEGER)"
+    )
+    if compaction_ts is not None:
+        conn.execute(
+            "INSERT INTO compaction_events (session_id, created_at) VALUES (?, ?)",
+            ("sess-a", compaction_ts),
+        )
+    conn.commit()
+    from backend.services.usage_tracker import UsageTracker
+
+    return UsageTracker().prompt_cache_attribution("sess-a")
+
+
+def test_prompt_cache_attribution_unknown_break(monkeypatch):
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+            ),
+        ],
+    )
+    assert out["kind"] == "break"
+    assert out["reason"] == "unknown"
+
+
+def test_prompt_cache_attribution_compaction_reason(monkeypatch):
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+            ),
+        ],
+        compaction_ts=NOW_MS - 30_000,
+    )
+    assert out["kind"] == "break"
+    assert out["reason"] == "compaction"
+
+
+def test_prompt_cache_attribution_route_changed_on_endpoint(monkeypatch):
+    """P2-G: 同模型切 endpoint 时缓存互相独立，不做 TTL/压缩归因。"""
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+                endpoint_id="ep-1",
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+                endpoint_id="ep-2",
+            ),
+        ],
+    )
+    assert out["kind"] == "route_changed"
+    assert out["previous_endpoint_id"] == "ep-1"
+    assert out["current_endpoint_id"] == "ep-2"
+
+
+def test_prompt_cache_attribution_route_changed_on_model(monkeypatch):
+    out = _tracker_attribution(
+        monkeypatch,
+        [
+            _seed_row(
+                id=1,
+                prompt_tokens=10_000,
+                cache_read_tokens=8_000,
+                created_at=NOW_MS - 60_000,
+                model="model-a",
+            ),
+            _seed_row(
+                id=2,
+                prompt_tokens=10_000,
+                cache_read_tokens=0,
+                created_at=NOW_MS,
+                model="model-b",
+            ),
+        ],
+    )
+    assert out["kind"] == "route_changed"
+    assert out["previous_model"] == "model-a"
+    assert out["current_model"] == "model-b"

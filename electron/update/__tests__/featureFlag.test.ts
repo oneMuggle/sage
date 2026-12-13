@@ -39,8 +39,10 @@ describe('featureFlag', () => {
     expect(m.ENABLE_UPDATE_PROVIDERS_UI()).toBe(true);
   });
 
-  it('BUILTIN_GENERIC_CONFIG points to updates.sage.app', async () => {
+  it('BUILTIN_GITHUB_CONFIG points to oneMuggle/sage on GitHub', async () => {
     const m = await import('../../../electron/update/featureFlag');
-    expect(m.BUILTIN_GENERIC_CONFIG.config.manifestUrl).toContain('updates.sage.app');
+    expect(m.BUILTIN_GITHUB_CONFIG.config.owner).toBe('oneMuggle');
+    expect(m.BUILTIN_GITHUB_CONFIG.config.repo).toBe('sage');
+    expect(m.BUILTIN_GITHUB_CONFIG.type).toBe('github');
   });
 });

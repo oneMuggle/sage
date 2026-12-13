@@ -59,6 +59,7 @@ from backend.chat.title_generator import (
     TitleGenerator,
     needs_title,
 )
+from backend.chat.token_estimator import estimate_agent_tools_tokens
 from backend.core.errors import LLMError
 from backend.core.lazy import load_attr, module_getattr
 from backend.core.legacy.llm_total_timeout import llm_total_timeout_or_none
@@ -275,6 +276,7 @@ from backend.api.chat_stream_support import (  # noqa: F401 — 再导出面
     _memory_used_event_from_hits,
     _ndjson,
     _validate_chat_images,
+    deliver_pending_agent_notes,
 )
 
 
@@ -581,6 +583,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
         # todo_write 写入时推送，重启/重开会话后任务板为空。get() 命中
         # session_todos 持久层（缓存 miss 回填），恢复上次任务清单。
         await sink.push_persisted_todo()
+        # TEC M5: 本轮并入上下文的"待送达唤醒通知"（预算耗尽时暂存的）。
+        # 前置声明 —— 失败路径（finally）要把它放回暂存区，不能因未赋值而崩。
+        wake_notes_taken: List[str] = []
         try:
             # P0-4 (2026-08-20): 终态变量前置到 try 顶部 —— finally 无条件读取
             # 它们，若留在数百行之后声明，早期异常（如 resolve_attachments 抛错、
@@ -608,6 +613,22 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 )
             except Exception as status_err:  # noqa: BLE001 — fail-open
                 logger.debug("会话运行态(running)写入失败: %s", status_err)
+            # TEC M1.2: 用户回合开始 → 目标续跑驱动让路（用户活动优先于自动续跑）。
+            try:
+                from backend.services.goal_continuation_driver import (
+                    get_continuation_driver,
+                )
+
+                get_continuation_driver().notify_user_run_started(data.session_id)
+            except Exception as cont_err:  # noqa: BLE001 — fail-open
+                logger.debug("续跑让路通知失败: %s", cont_err)
+            # TEC M5: 用户回合开始 → 重置该会话的自动唤醒预算（wake 风暴保护）。
+            try:
+                _wake_scheduler = getattr(request.app.state, "wake_scheduler", None)
+                if _wake_scheduler is not None:
+                    _wake_scheduler.reset_wake_budget(data.session_id)
+            except Exception as wake_err:  # noqa: BLE001 — fail-open
+                logger.debug("唤醒预算重置失败: %s", wake_err)
             # 2026-11-19 实时排序：running 落库后推送 run_started，前端据此把
             # 会话即时置顶（SQL 已按 run_status 排序，此前运行期间无刷新信号，
             # 侧栏要等流结束 loadSessions 才重排）。伪会话（无 sessions 行）
@@ -889,6 +910,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 依赖 _run_loop_active，窗口内插话被 409 拒绝，前端静默降级为
             # 排队（用户感知为"插话变成下一轮消息"）。
             agent.begin_accept_steer()
+            # P1-1（2026-12-09）：补达上一轮未投递的后台子代理结果 ——
+            # 完成时注入窗口关闭/进程重启的 pending 记录在此进入主 agent
+            # 队列（下一迭代边界生效），投递成功即标记 delivered。
+            deliver_pending_agent_notes(agent, data.session_id)
 
             # Build system prompt with specialist persona support (M0)
             from backend.chat.specialist_prompt_composer import compose_system_prompt
@@ -898,8 +923,21 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # PM1 (round8): 单 agent 计划模式 —— 只读调研 + 计划产出指令；
             # 与编排互斥（计划模式在主对话内调研，不派子代理），批准后由
             # 前端经普通消息衔接执行。
+            # P1-7: 事实账本随轮次增长且每轮不同 —— 收集到尾部易变区，
+            # 保持头部 system 前缀逐字节稳定（prompt cache 命中）。
+            _plan_fact_tail = ""
             if data.plan_mode:
                 system_content += _PLAN_MODE_DIRECTIVE
+                # M12 (2026-12-04): 计划模式同样消费事实账本 —— 已确认事实
+                # 免重复调研；load_fact_context 自身 fail-open。
+                from backend.orchestration.fact_context import load_fact_context
+
+                _fact_block = load_fact_context(data.session_id)
+                if _fact_block:
+                    _plan_fact_tail = (
+                        "## 事实账本（此前规划期已确认，供调研参考）\n"
+                        + _fact_block
+                    )
 
             # ===== Multi-Agent Orchestration (spec 2026-08-11) =====
             # tool-toggle 门: 语义判定（独立轻量 LLM 二分类）决定 mode。
@@ -1042,15 +1080,58 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 _scout_detail = preflight_context.pop(
                                     "scout_facts_detail", None
                                 )
-                                if isinstance(_scout_detail, dict):
-                                    scout_facts_client_meta_json = (
-                                        build_scout_client_meta_json(_scout_detail)
-                                    )
-                                _complexity_info = preflight_context.get("complexity")
-                                if isinstance(_complexity_info, dict):
-                                    _level = _complexity_info.get("complexity")
-                                    if isinstance(_level, str):
-                                        preflight_complexity = _level
+                            else:
+                                # preflight 失败/降级为 None —— 归一化为空 dict，
+                                # 后续事实账本注入与会话引用仍然生效。
+                                preflight_context = {}
+                                _scout_detail = None
+                            # M12 + 2026-12-05：事实账本**无条件**回读 ——
+                            # preflight 未产出 context 时也要把同会话已入账的
+                            # active/contested 事实注入拆解上下文。
+                            # load_fact_context 自身 fail-open（返回空串）。
+                            from backend.orchestration.fact_context import (
+                                attach_fact_context,
+                            )
+
+                            preflight_context = attach_fact_context(
+                                preflight_context, data.session_id
+                            )
+                            if isinstance(_scout_detail, dict):
+                                scout_facts_client_meta_json = (
+                                    build_scout_client_meta_json(_scout_detail)
+                                )
+                            _complexity_info = preflight_context.get("complexity")
+                            if isinstance(_complexity_info, dict):
+                                _level = _complexity_info.get("complexity")
+                                if isinstance(_level, str):
+                                    preflight_complexity = _level
+                            # Task 6 (2026-12-02): 注入 session_references
+                            # 供 planner 在拆解时参考相关历史会话。
+                            # 任何失败降级为空列表，不阻断编排流程。
+                            if not isinstance(preflight_context, dict):
+                                preflight_context = {}
+                            try:
+                                from backend.orchestration.session_reference import (
+                                    SessionReferenceResolver,
+                                )
+                                _sr_resolver = SessionReferenceResolver(
+                                    get_session_repo()
+                                )
+                                _sr_refs = _sr_resolver.resolve(
+                                    data.message, limit=3
+                                )
+                                preflight_context["session_references"] = [
+                                    {
+                                        "session_id": r.session_id,
+                                        "title": r.title,
+                                        "created_at": r.created_at,
+                                        "score": r.score,
+                                        "snippet": r.snippet,
+                                    }
+                                    for r in _sr_refs
+                                ]
+                            except Exception:
+                                preflight_context["session_references"] = []
                             decompose_progress = make_stream_progress_emitter(
                                 entry.queue.put, stage=PLAN_STAGE_DECOMPOSE
                             )
@@ -1089,6 +1170,11 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     # 归一为 {task_id, agent_id, goal, depends_on} 列表 —— 下游
                     # plan_block / init / task_plan 事件同构。override 路径透传
                     # 自带 task_id；decompose 路径从 Task 对象重新编号 t1..tN。
+                    from backend.orchestration.write_scope import (
+                        annotate_plan_write_overlaps,
+                        normalize_write_scopes,
+                    )
+
                     plan_items: List[Dict[str, Any]]
                     if data.plan_override:
                         plan_items = [
@@ -1103,6 +1189,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 # M3.3: 预估字段透传（缺省 None，前端可选展示）。
                                 "estimated_iterations": it.get("estimated_iterations"),
                                 "complexity": it.get("complexity"),
+                                # P1-5（2026-12-11）：写范围（告警用，不做硬锁）。
+                                "writes": normalize_write_scopes(it.get("writes")),
                             }
                             for it in data.plan_override
                         ]
@@ -1131,6 +1219,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                     "estimated_iterations"
                                 ),
                                 "complexity": t.parameters.get("complexity"),
+                                # P1-5（2026-12-11）：写范围（planner 可选声明）。
+                                "writes": list(t.parameters.get("writes") or []),
                             }
                             for i, t in enumerate(plan_tasks, 1)
                         ]
@@ -1154,6 +1244,15 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             }
                             for item in plan_items
                         ]
+
+                    # P1-5（2026-12-11）：波内写范围重叠注解 —— 计划卡在派发
+                    # 前即可见徽章。仅告警（不改调度/不加依赖），失败降级跳过。
+                    try:
+                        annotate_plan_write_overlaps(plan_items)
+                    except Exception as scope_err:  # noqa: BLE001 — 告警增强
+                        logger.warning(
+                            "写范围重叠检测失败，跳过: %s", scope_err
+                        )
 
                     # Phase 3 (2026-10-28): 步骤级确认 —— 开启时对计划条目跑
                     # confirm_marker 规则引擎（零 LLM/零网络），命中破坏性/不可逆
@@ -1209,6 +1308,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         # Phase 3 (2026-10-28): 步骤级确认开关传给 dispatcher，
                         # 派发前对计划条目跑 confirm_marker 判定是否暂停。
                         step_confirm=step_confirm_enabled,
+                        # 2026-12-08：与 HeartbeatMonitor 共享同一 LaneRegistry
+                        # （此前 dispatcher 自建实例，心跳监控对聊天编排失效）。
+                        lane_registry=getattr(request.app.state, "lane_registry", None),
                     )
                     # P2-9 (2026-08-14): 进程内注册表登记 —— 长连接期间 run 级
                     # cancel 端点能定位到本 dispatcher 并置位取消事件。
@@ -1225,7 +1327,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             _PENDING_RUN_CANCELLATIONS.discard(run_id)
                             agent.interrupt()
                             dispatcher.cancel()
-                    agent.tool_registry.register(DispatchSubagentsTool(dispatcher))
+                    # TEC M3.2: 续跑防自派生 —— 当主 agent 的 policy 禁止后台派发，
+                    # DispatchSubagentsTool 同样拒绝 background=true。
+                    from backend.domain.tool_policy import BACKGROUND_DENY
+
+                    _deny_bg = getattr(
+                        getattr(agent, "tool_policy", None), "background_mode", None
+                    ) == BACKGROUND_DENY
+                    agent.tool_registry.register(
+                        DispatchSubagentsTool(dispatcher, deny_background=_deny_bg)
+                    )
                     # BD (round12): 后台派发的收集侧工具（与 dispatch 配对）。
                     agent.tool_registry.register(CollectSubagentsTool(dispatcher))
                     if (
@@ -1292,7 +1403,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             dispatcher.init_orch_run(
                                 session_id=data.session_id,
                                 plan_json=json.dumps(
-                                    {"tasks": plan_items, "reasoning": reasoning},
+                                    {"tasks": plan_items, "reasoning": reasoning, "complexity": preflight_complexity},
                                     ensure_ascii=False,
                                 ),
                                 # Wave 3 A9: resume 恢复流逐字重发原始请求。
@@ -1425,10 +1536,33 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             except Exception:
                 logger.debug("zotero tool prompt injection skipped", exc_info=True)
 
+            # P2-4（2026-12-12）：引用接地规则 —— 仅在存在网页检索类工具时
+            # 注入（要求答案用 [标题](URL) 标注来源、自身知识标 [unverified]），
+            # DONE 时由 grounded_citations 做确定性核对。失败静默跳过。
+            try:
+                from backend.chat.grounded_citations import (
+                    CITATION_GROUNDING_PROMPT,
+                )
+
+                _cite_registry = getattr(agent, "tool_registry", None)
+                if _cite_registry is not None and any(
+                    _cite_registry.exists(name)
+                    for name in ("web_search", "web_fetch", "browser_navigate")
+                ):
+                    system_content += CITATION_GROUNDING_PROMPT
+            except Exception:
+                logger.debug(
+                    "citation grounding prompt injection skipped", exc_info=True
+                )
+
             # ===== M6 PROJECT CONTEXT BEGIN =====
             # SAGE.md/CLAUDE.md 向上发现 → 注入 system prompt。仅当会话已
             # 绑定 workspace 时注入; 任何失败静默跳过 (见 backend/chat/
             # project_context.py)。独立标记块, rebase 友好。
+            # P2-D: 指令块在「会话首轮 → 下一次 LLM 压缩」窗口内逐字节冻结
+            # （文件变化不再重写头部前缀）; 变化以尾部
+            # <project-instructions-update> 公告告知模型（见下方尾部拼接）。
+            m6_instruction_notice = ""
             try:
                 from backend.chat import project_context_cascade
                 from backend.office.session_workspace import get_workspace_binding
@@ -1437,9 +1571,39 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     get_database().get_connection(), data.session_id
                 )
                 if m6_binding is not None and m6_binding.workspace_path:
-                    m6_context_block = project_context_cascade.discover_project_context_cascade(
+                    m6_cascade = project_context_cascade.discover_project_context_cascade(
                         m6_binding.workspace_path
-                    ).render()
+                    )
+                    try:
+                        from backend.chat.instruction_window import (
+                            compute_instruction_deviation,
+                            instruction_windows,
+                            instructions_from_cascade,
+                            render_instruction_notice,
+                        )
+
+                        m6_live_entries = instructions_from_cascade(m6_cascade)
+                        m6_scope_key = os.path.normcase(
+                            os.path.realpath(str(m6_binding.workspace_path))
+                        )
+                        m6_frozen = instruction_windows().freeze(
+                            data.session_id,
+                            m6_live_entries,
+                            m6_cascade.render(),
+                            scope_key=m6_scope_key,
+                        )
+                        m6_context_block = m6_frozen.block
+                        m6_instruction_notice = render_instruction_notice(
+                            compute_instruction_deviation(
+                                m6_frozen.entries, m6_live_entries
+                            )
+                        )
+                    except Exception as m6_freeze_err:  # noqa: BLE001 — fail-open 退回活体渲染
+                        logger.debug(
+                            f"[REQ {request_id}] P2-D instruction freeze skipped: "
+                            f"{m6_freeze_err}"
+                        )
+                        m6_context_block = m6_cascade.render()
                     if m6_context_block:
                         system_content += "\n\n" + m6_context_block
             except Exception as m6_ctx_err:
@@ -1451,6 +1615,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 优先级: 应用安全规则 > 项目指令 (此处注入) > 全局风格偏好。
             # 资料标注"不得覆盖上方指令", 沿用 PER_FILE_CHAR_CAP / TOTAL_CHAR_CAP
             # 预算裁剪, 详见 backend/chat/project_context.py。独立标记块, rebase 友好。
+            # P1-7: 约束块（active_files 来自当前消息）与语义资料块（用当前
+            # 消息做匹配）每轮不同 —— 收集到尾部易变区, 头部只留跨轮稳定的
+            # 元数据/里程碑, 保持 system 前缀逐字节稳定。
+            m3_tail_blocks: List[str] = []
             try:
                 from backend.chat.project_context import (
                     build_constraints_block,
@@ -1473,19 +1641,22 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     for blk in (
                         build_project_metadata_block(m3_project),
                         build_project_stage_milestones_block(m3_project),
-                        build_constraints_block(m3_project.id, active_files=active_files)
-                        if m3_project is not None else "",
                     ):
                         if blk:
                             system_content += "\n\n" + blk
                     if m3_project is not None:
+                        constraints_block = build_constraints_block(
+                            m3_project.id, active_files=active_files
+                        )
+                        if constraints_block:
+                            m3_tail_blocks.append(constraints_block)
                         # L4 语义检索注入 (M4, 2026-10-12): 用用户消息做语义匹配,
                         # 只注入最相关的 chunks; 降级时自动回退到全量注入。
                         materials_block = build_project_materials_block_semantic(
                             m3_project.id, data.message
                         )
                         if materials_block:
-                            system_content += "\n\n" + materials_block
+                            m3_tail_blocks.append(materials_block)
             except Exception as m3_ctx_err:
                 logger.debug(
                     f"[REQ {request_id}] M3 project overview skipped: {m3_ctx_err}"
@@ -1502,19 +1673,58 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # build_request_messages(trailing_system=...) 注入到历史之后的
             # 尾部独立 system 消息,让"稳定 system + 追加式历史"保持缓存前缀。
             dynamic_context_parts: List[str] = []
+            # TEC M5: 预算耗尽时暂存的唤醒通知 —— 并入本轮尾部上下文，
+            # 避免通知永久滞留（此后既没有新 wake、用户也不再交互）。
+            # 该块无 source marker，不受 apply_context_budget 截断。
+            try:
+                _wake_scheduler = getattr(request.app.state, "wake_scheduler", None)
+                if _wake_scheduler is not None:
+                    wake_notes_taken = _wake_scheduler.take_deferred_notes(
+                        data.session_id
+                    )
+                    if wake_notes_taken:
+                        dynamic_context_parts.append(
+                            "[待送达的自动唤醒通知]\n" + "\n".join(wake_notes_taken)
+                        )
+            except Exception as wake_err:  # noqa: BLE001 — fail-open
+                logger.debug("唤醒通知并入失败: %s", wake_err)
+            # P1-7: 迁移到尾部的块（M3 约束/资料 + 计划模式事实账本）——
+            # 随轮次变化的内容不进头部前缀，经 trailing_system 注入。
+            if m3_tail_blocks:
+                dynamic_context_parts.extend(m3_tail_blocks)
+            if _plan_fact_tail:
+                dynamic_context_parts.append(_plan_fact_tail)
+            # P2-D: 项目指令更新公告（窗口内文件变化，每轮从冻结基线重算）。
+            if m6_instruction_notice:
+                dynamic_context_parts.append(m6_instruction_notice)
             # 专家技能允许集（M1，spec §5.1）：从 agent.profile 解析一次，
             # L5 技能清单 + R38 自动激活共用。None = 不受限（主助手）。
             # 首次调用 _get_skill_adapter 会同步扫盘，用 to_thread 包裹。
+            #
+            # P1-7 作用域语义（fail-closed）：
+            # - ``_skill_patterns`` = 专家**静态声明**的模式集合 → 窗口身份
+            #   （``_scope_key``）。必须用静态声明，不能用展开后的允许集：
+            #   通配符 ``*`` 是按**当前注册表**展开的，注册表一变化允许集就
+            #   变 → "注册表变了"被误判成"作用域变了" → 窗口重冻 → 头部重写
+            #   → 冻结窗口想解决的正是这个场景，却在这里被自己破坏。
+            # - ``_skill_allowed`` = 展开后的允许集，**只作过滤输入**。
+            # - 作用域解析失败 → **不放宽**（不退回 unrestricted）：沿用既有
+            #   冻结清单（peek，且作用域键必须一致，防跨专家泄漏），R38
+            #   自动激活按空允许集处理（fail-closed），不生成偏差公告
+            #   （活体状态未知）。
             _skill_allowed: Optional[set] = None
+            _skill_patterns: Optional[List[str]] = None
+            _scope_failed = False
             try:
                 from backend.domain.skill_scope import resolve_skill_allowlist
 
-                _skill_patterns = (
+                _raw_patterns = (
                     (agent.profile or {}).get("skills")
                     if isinstance(agent.profile, dict)
                     else None
                 )
-                if _skill_patterns:
+                if _raw_patterns:
+                    _skill_patterns = [str(p) for p in _raw_patterns]
                     _scope_adapter = await to_thread(_get_skill_adapter)
                     _available_names = [
                         s.name for s in _scope_adapter.list_skills()
@@ -1523,16 +1733,23 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         _skill_patterns, _available_names
                     )
             except Exception as _scope_err:
+                _scope_failed = True
+                # fail-closed：空允许集（全部拒绝），不退回"不受限"
+                _skill_allowed = set()
                 logger.debug(
-                    f"[REQ {request_id}] specialist skill scope skipped: {_scope_err}"
+                    f"[REQ {request_id}] specialist skill scope failed "
+                    f"(fail-closed): {_scope_err}"
                 )
+            # 窗口身份 = 专家静态声明的模式集合（不受注册表变化影响）
+            _scope_key = (
+                frozenset(_skill_patterns) if _skill_patterns else None
+            )
             # 对标 S2：临时聊天 —— 本轮跳过记忆注入 / 召回事件 / 事后提取。
             memory_off = (data.memory_mode or "on") == "off"
             try:
                 from backend.chat.env_context import (
                     build_configuration_summary_block,
                     build_environment_block,
-                    build_skills_block,
                 )
 
                 l5_binding = get_workspace_binding(
@@ -1554,10 +1771,49 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     dynamic_context_parts.append(config_block)
                 # 专家技能作用域（M1，spec §5.1）：使用上方解析的允许集，
                 # None / 空 → 不受限（主助手）；非空 → fail-closed 过滤。
-                skills_block = build_skills_block(allowed=_skill_allowed)
+                # P1-7: 清单在"会话首轮 → 下一次 LLM 压缩"窗口内逐字节冻结
+                # （注册表变化不再重写头部前缀，prompt cache 不整段失效）；
+                # 活体注册表的实际变化以尾部偏差公告告知模型，窗口结束后
+                # 下一轮才把新技能并入清单本体。
+                from backend.chat.skill_catalog_window import (
+                    compute_deviation,
+                    live_entries,
+                    render_catalog_block,
+                    render_deviation_notice,
+                    skill_catalog_windows,
+                )
+
+                if _scope_failed:
+                    # 作用域解析失败 → fail-closed：沿用既有冻结清单（不读
+                    # 注册表，头部字节不变）；作用域键不一致（换专家）时
+                    # peek 返回 None → 空清单（不跨作用域泄漏技能名）；
+                    # 活体未知 → 不生成偏差公告。
+                    _frozen_skills = (
+                        skill_catalog_windows().peek(
+                            data.session_id, allowed_key=_scope_key
+                        )
+                        or []
+                    )
+                    _live_skills = None
+                else:
+                    # live_entries 返回 None = 注册表**读失败**（不是"没有
+                    # 技能"）：此时不能拿空清单当冻结基线（那会让模型以为
+                    # 一个技能都没有）。窗口内的清单本就与注册表无关，
+                    # freeze() 会沿用既有冻结清单（头部字节不变）；作用域
+                    # 变化且读不到注册表时丢弃旧窗口。
+                    _live_skills = live_entries(allowed=_skill_allowed)
+                    _frozen_skills = skill_catalog_windows().freeze(
+                        data.session_id, _live_skills, allowed_key=_scope_key
+                    )
+                skills_block = render_catalog_block(_frozen_skills)
                 if skills_block:
-                    # 技能清单仅在注册表变化时变 —— 相对稳定,留头部前缀。
                     system_content += "\n\n" + skills_block
+                if _live_skills is not None:
+                    _deviation_notice = render_deviation_notice(
+                        compute_deviation(_frozen_skills, _live_skills)
+                    )
+                    if _deviation_notice:
+                        dynamic_context_parts.append(_deviation_notice)
             except Exception as l5_env_err:
                 logger.debug(
                     f"[REQ {request_id}] L5 environment context skipped: {l5_env_err}"
@@ -1911,6 +2167,31 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 if multimodal_error:
                     raise HTTPException(status_code=400, detail=multimodal_error)
 
+            # Task 5 (2026-09-15): catalog-based context budget.
+            # Resolve effective window from model catalog, then compute budget
+            # as window - reserve. Old >=20000 gate removed.
+            effective_window = _resolve_effective_window(
+                model_id=data.model,
+                max_context=data.max_context,
+                request_endpoint_id=data.endpoint_id,
+                auto_context=data.auto_context,
+            )
+            # 把窗口透传给 run_loop：其预防性压缩阈值按实际窗口派生
+            # （window − output 预留 − 缓冲），而不是固定 100k 常量。
+            # 解析不到时保持缺省，run_ctx_budget_tokens 回退默认常量。
+            if llm_config is not None and effective_window:
+                llm_config["context_window"] = int(effective_window)
+                # 2026-10-28: 输出上限不能吃掉整个窗口 —— prompt + max_tokens
+                # 超过模型长度时上游 vLLM 直接 400。留 512 token 给 prompt 起步。
+                _max_out = llm_config.get("max_tokens")
+                if isinstance(_max_out, int) and _max_out > 0:
+                    _window_cap = max(int(effective_window) - 512, 512)
+                    if _max_out > _window_cap:
+                        llm_config["max_tokens"] = _window_cap
+            # 工具 schema 随每个请求发送但不属于消息历史：压缩阈值按窗口派生
+            # 时必须先扣掉这块刚性开销，否则工具越多压缩触发越晚。
+            _tools_tokens = estimate_agent_tools_tokens(agent)
+
             # M4 自动压缩: run_loop 之前检查历史是否达到压缩阈值,达到则
             # 先压缩再继续。整块 try/except 隔离——压缩失败只记日志,
             # 绝不阻塞本次聊天(流式事件照常产出)。
@@ -1939,7 +2220,12 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         )
 
                 compact_result = await _maybe_auto_compact_session(
-                    data.session_id, llm_config, retry_callback=_compact_retry_cb
+                    data.session_id, llm_config, retry_callback=_compact_retry_cb,
+                    query=data.message,
+                    context_window=effective_window,
+                    tools_tokens=_tools_tokens,
+                    # P2-D: 临时聊天（memory_mode=off）不把压缩摘要写进记忆
+                    flush_memory=not memory_off,
                 )
             except Exception as compact_err:
                 logger.warning(
@@ -2056,6 +2342,40 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             try:
                 l13_memory_manager = getattr(agent, "memory_manager", None)
                 if l13_memory_manager is not None and not memory_off:
+                    # P2: 动态记忆预算 —— 按本轮窗口、system 与历史实际大小
+                    # 计算剩余空间可分配给记忆的 token 数。任何一步失败都回退
+                    # None（manager 走硬编码默认），绝不阻断聊天。
+                    memory_budget_tokens = None
+                    try:
+                        from backend.chat.context_budget_model import (
+                            resolve_memory_budget,
+                        )
+                        from backend.chat.token_estimator import (
+                            estimate_messages_tokens as _estimate_memory_msgs,
+                            estimate_tokens as _estimate_memory_text,
+                        )
+
+                        _memory_window = effective_window
+                        if _memory_window:
+                            _system_tokens = _estimate_memory_text(system_content)
+                            _history_tokens = _estimate_memory_msgs(
+                                [
+                                    {
+                                        "role": getattr(row, "role", ""),
+                                        "content": getattr(row, "content", ""),
+                                    }
+                                    for row in history_rows
+                                ]
+                            )
+                            memory_budget_tokens = resolve_memory_budget(
+                                int(_memory_window),
+                                _system_tokens,
+                                _history_tokens,
+                            )
+                    except Exception as budget_err:  # noqa: BLE001 — 预算失败回退默认
+                        logger.debug(
+                            f"[REQ {request_id}] memory budget skipped: {budget_err}"
+                        )
                     active_segment_id = repo.get_active_segment_id(data.session_id)
                     # R99: get_context_with_hits —— 一次检索同时产出注入文本
                     # 与结构化命中（替代原先独立的 recall() 第二次查询）。
@@ -2063,6 +2383,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         limit=10,
                         session_id=data.session_id,
                         segment_id=active_segment_id,
+                        memory_budget_tokens=memory_budget_tokens,
                     )
                     if l13_memory and str(l13_memory).strip():
                         dynamic_context_parts.append(
@@ -2123,27 +2444,6 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     f"[REQ {request_id}] specialist knowledge skipped: {l14_knowledge_err}"
                 )
             # ===== M2-Task 4/5 专家知识检索注入 END =====
-            # Task 5 (2026-09-15): catalog-based context budget.
-            # Resolve effective window from model catalog, then compute budget
-            # as window - reserve. Old >=20000 gate removed.
-            effective_window = _resolve_effective_window(
-                model_id=data.model,
-                max_context=data.max_context,
-                request_endpoint_id=data.endpoint_id,
-                auto_context=data.auto_context,
-            )
-            # 把窗口透传给 run_loop：其预防性压缩阈值按实际窗口派生
-            # （window − output 预留 − 缓冲），而不是固定 100k 常量。
-            # 解析不到时保持缺省，run_ctx_budget_tokens 回退默认常量。
-            if llm_config is not None and effective_window:
-                llm_config["context_window"] = int(effective_window)
-                # 2026-10-28: 输出上限不能吃掉整个窗口 —— prompt + max_tokens
-                # 超过模型长度时上游 vLLM 直接 400。留 512 token 给 prompt 起步。
-                _max_out = llm_config.get("max_tokens")
-                if isinstance(_max_out, int) and _max_out > 0:
-                    _window_cap = max(int(effective_window) - 512, 512)
-                    if _max_out > _window_cap:
-                        llm_config["max_tokens"] = _window_cap
             # UX-IA R2-B: 注入上下文统一预算——超出时按优先级截断低优先级块
             # （资料 → 记忆 → 技能 → 概览 → 约束 → SAGE.md），而非整块丢弃;
             # 窗口未知 / 未超预算 / 异常时原样放行。详见 backend/chat/context_budget.py。
@@ -2152,6 +2452,11 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             system_content, dynamic_context_parts, _budget_report = apply_context_budget(
                 system_content, dynamic_context_parts, effective_window, data.message
             )
+            # P1-7: 前缀漂移观测 —— 在**消息装配之后**观测（见下方
+            # build_request_messages 之后）：观测点必须是真正发出的头部
+            # system 字节（含历史截断说明），否则指纹与实际请求不一致。
+            # 只观测不冻结工具：工具集合必须反映真实可用性（断开 MCP 后仍
+            # 声明其工具会让模型调用必然失败）。
             # 上下文明细改造: reserve 不再硬编码 16384——本轮非历史开销
             # (system/附件/动态上下文/当前输入/工具 schema) 按实际大小实测,
             # 另加输出预算 (LLMConfig.max_tokens 默认 4096)。测量失败或
@@ -2242,6 +2547,13 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 )
                 _session_events = []
             _session_events = answer_versions.drop_excluded(_session_events, regen_excluded)
+            # v8: 事件投影按 surface 顺序渲染（续接摘要位于被遮蔽前缀位置，
+            # 与 messages 表 created_at 契约一致）；SAGE_EVENT_PROJECTION_
+            # SURFACE_FOLD=0 可回退旧追加序（事件流不可完整折叠时投影内部
+            # 自动回退，无需在此处理）。
+            _surface_fold_enabled = os.environ.get(
+                "SAGE_EVENT_PROJECTION_SURFACE_FOLD", "1"
+            ).strip().lower() not in ("0", "false", "off", "no")
             if _session_events or not history_rows:
                 messages, omitted_history = build_request_messages_from_events(
                     system_content=system_content,
@@ -2256,6 +2568,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         else None
                     ),
                     turn_limit=turn_limit,
+                    surface_fold=_surface_fold_enabled,
                 )
             else:
                 logger.warning(
@@ -2286,6 +2599,23 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     turn_limit,
                     l9_budget,
                 )
+            # P1-7: 前缀漂移观测 —— 记录**实际发出**的头部 system 与工具
+            # schema 指纹，供 prompt cache 破坏归因回答"缓存为什么断"
+            # （原因 prefix_drift）。观测点在消息装配之后：此时的字节才是
+            # 真正发给模型的前缀。历史截断说明已迁到尾部 system（不占头部），
+            # 头部只含跨轮稳定的块 + 冻结的技能清单 + 工具声明（tools 不冻结，
+            # 其变化同样计入漂移）。
+            try:
+                from backend.chat.prefix_stability import prefix_stability_tracker
+
+                _head_text = ""
+                if messages and isinstance(messages[0], dict):
+                    _head_text = str(messages[0].get("content") or "")
+                prefix_stability_tracker().observe(
+                    data.session_id, _head_text, agent.get_available_tools()
+                )
+            except Exception as fp_err:  # noqa: BLE001 — 观测失败绝不影响聊天
+                logger.debug(f"[REQ {request_id}] 前缀指纹观测失败: {fp_err}")
             # TM1 (DSH 对标 R4): 上下文水位计量 —— 确定性估算本请求的
             # total/by_role/budget/pressure，结构化日志供观测与后续
             # 状态栏/性能预算消费。纯计量，不影响任何阈值行为。
@@ -2432,6 +2762,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 logger.warning(f"[REQ {request_id}] 用户消息持久化失败: {db_err}")
 
             done_reasoning: Optional[str] = None
+            # P2-4（2026-12-12）：引用接地报告 —— DONE 收尾时计算并推送
+            # （fail-open，None = 无报告/无 web 来源）。
+            citation_report: Optional[Dict[str, Any]] = None
 
             # L2 真流式 (2026-09-06): run_loop 在 THINKING 段实时发 CONTENT_DELTA
             # 事件时置位 —— 此时 DONE.content 已实时下发过,不再做假切块,
@@ -2767,6 +3100,33 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     r81_sources_json = json.dumps(
                         r81_turn_sources, ensure_ascii=False
                     )
+                # P2-4（2026-12-12）：答案级引用接地 —— 计算报告并合并
+                # scout_facts client_meta（fail-open：异常/无来源 → 不生成）。
+                citation_client_meta_json: Optional[str] = None
+                try:
+                    from backend.chat.grounded_citations import (
+                        build_citation_client_meta,
+                    )
+
+                    citation_report, citation_client_meta_json = (
+                        build_citation_client_meta(
+                            done_content,
+                            r81_turn_sources,
+                            (
+                                scout_facts_client_meta_json
+                                if not scout_facts_client_meta_written
+                                else None
+                            ),
+                        )
+                    )
+                    if citation_client_meta_json != scout_facts_client_meta_json:
+                        # 报告已并入 —— 终稿行只写合并载荷，scout 不再单独挂。
+                        scout_facts_client_meta_written = True
+                except Exception as citation_err:  # noqa: BLE001 — fail-open
+                    citation_report = None
+                    logger.debug(
+                        f"[REQ {request_id}] citation grounding skipped: {citation_err}"
+                    )
                 try:
                     message_repo.save(
                         DbMessage(
@@ -2806,10 +3166,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             ),
                             # 2026-11-27: 事实侦察清单 —— 单步 run 无 STEP_DONE，
                             # 清单挂这条终稿行。
+                            # P2-4（2026-12-12）：引用接地报告并入同一条
+                            # client_meta（已合并的载荷优先）。
                             client_meta=(
-                                scout_facts_client_meta_json
-                                if not scout_facts_client_meta_written
-                                else None
+                                citation_client_meta_json
+                                if citation_client_meta_json is not None
+                                else (
+                                    scout_facts_client_meta_json
+                                    if not scout_facts_client_meta_written
+                                    else None
+                                )
                             ),
                             sources=r81_sources_json,
                             finish_reason=getattr(done_event, "finish_reason", None),  # B2 截断标记
@@ -2960,6 +3326,21 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     except Exception:  # noqa: BLE001 — 队列满/关闭不阻塞主流程
                         logger.debug(
                             f"[REQ {request_id}] sources_used event push failed, ignored"
+                        )
+                # P2-4：引用接地报告在 DONE 前推送 —— 前端把「引用接地 N%」
+                # 徽章挂到 assistant 气泡（与 sources_used 同通道，fail-open）。
+                if citation_report is not None:
+                    try:
+                        await entry.queue.put(
+                            {
+                                "state": "citation_report",
+                                "session_id": data.session_id,
+                                "citation_report": citation_report,
+                            }
+                        )
+                    except Exception:  # noqa: BLE001 — 队列满/关闭不阻塞主流程
+                        logger.debug(
+                            f"[REQ {request_id}] citation_report event push failed, ignored"
                         )
                 # 2026-10-28 (Plan Mode 增强): 计划模式执行模式推荐 ——
                 # 分类器读计划原文判定 single/multi/ask_user，随 DONE 之前推给
@@ -3153,6 +3534,17 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     _terminal_error = (
                         str(_exc_info[1]) if _exc_info and _exc_info[0] else "运行失败"
                     )
+            # TEC M5: 本轮失败 → 把已取出但未送达的唤醒通知放回暂存区，
+            # 等下一轮交互或下一条 wake 再送（不丢通知）。
+            if _terminal_status == "failed" and wake_notes_taken:
+                try:
+                    _wake_scheduler = getattr(request.app.state, "wake_scheduler", None)
+                    if _wake_scheduler is not None:
+                        _wake_scheduler.restore_deferred_notes(
+                            data.session_id, wake_notes_taken
+                        )
+                except Exception as wake_err:  # noqa: BLE001 — fail-open
+                    logger.debug("唤醒通知放回暂存区失败: %s", wake_err)
             try:
                 await to_thread(
                     SessionRepository().update_run_status,
@@ -3160,6 +3552,19 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     _terminal_status,
                     _terminal_error,
                 )
+                # TEC M1.2: 回合正常落定（完成/被取消回 idle）→ 若该会话挂着
+                # active 续跑目标，唤醒驱动安排下一轮。suspended/failed 不续跑。
+                if _terminal_status in ("completed", "idle"):
+                    try:
+                        from backend.services.goal_continuation_driver import (
+                            get_continuation_driver,
+                        )
+
+                        get_continuation_driver().notify_session_settled(
+                            data.session_id
+                        )
+                    except Exception as cont_err:  # noqa: BLE001 — fail-open
+                        logger.debug("续跑调度触发失败: %s", cont_err)
             except Exception as status_err:  # noqa: BLE001 — fail-open
                 logger.debug("会话运行态(%s)写入失败: %s", _terminal_status, status_err)
             # C2a: 注销四路事件监听（sink 持有 entry/queue 引用，不注销
@@ -3212,8 +3617,17 @@ from backend.api.legacy_skill_draft_routes import router as legacy_skill_draft_r
 router.include_router(legacy_skill_draft_routes_router)
 # C1 第一刀 (DSH 对标 R14): 记忆 API 迁出至 legacy_memory_routes.py
 # （纯物理拆分，路径/行为零变更；与 orch_routes 同款 include 模式）。
+# 2026-12-12 P2: 归档（软失效）记忆只读视图。
+from backend.api.legacy_memory_archive_routes import (
+    router as legacy_memory_archive_routes_router,
+)
 from backend.api.legacy_memory_feedback_routes import (
     router as legacy_memory_feedback_routes_router,
+)
+
+# 2026-12-10 P0: 记忆治理统计（计数 + 最近运行 + 策略值）。
+from backend.api.legacy_memory_governance_routes import (
+    router as legacy_memory_governance_routes_router,
 )
 from backend.api.legacy_memory_list_routes import router as legacy_memory_list_routes_router
 from backend.api.legacy_memory_quality_routes import router as legacy_memory_quality_routes_router
@@ -3227,5 +3641,7 @@ router.include_router(legacy_memory_routes_router)
 router.include_router(legacy_memory_list_routes_router)
 router.include_router(legacy_memory_quality_routes_router)
 router.include_router(legacy_memory_feedback_routes_router)
+router.include_router(legacy_memory_governance_routes_router)
+router.include_router(legacy_memory_archive_routes_router)
 router.include_router(legacy_memory_update_routes_router)
 router.include_router(orch_routes_router)

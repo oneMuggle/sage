@@ -958,6 +958,86 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 
 ---
 
-**文档版本**：v1.3
-**最后更新**：2026-11-24
+## 八、P0 记忆治理批次（2026-12-10/11）
+
+针对内网 Win7 部署版「记忆 860 条只增不减、工作记忆/会话摘要/低质量候选恒空」的根因修复（计划：`docs/plans/2026-12-10_memory-governance-p0.md`）。**无 schema 迁移**，全部基于既有表。
+
+| 问题 | 修复 |
+|---|---|
+| 主聊天流不写工作记忆 → 摘要永不触发 | `/chat/stream` 收尾把 user/assistant 写入 `WorkingMemory`，>3000 token 走 `ConsolidationPipeline` 生成摘要；`MemoryManager.consolidate` 补传 `summary_store`。实现位于 `backend/api/chat_memory_wiring.py` |
+| 聊天压缩摘要不落记忆子系统 | `_persist_compaction` 同步写 `session_summaries`（READY，`source_turn_id`=续接消息 id） |
+| 摘要页无入口 | 新增 `GET /memory/summaries/recent` + 记忆页会话选择器（`SummarySessionPicker`）与摘要总数统计 |
+| 低质量阈值 0.4 不可达 | 校准 `LOW_QUALITY_THRESHOLD=0.55`；候选端点返回 `total`；前端统计改用候选总数 |
+| 注入即访问使低价值记忆免疫 | 修剪规则 3/4 改用 `accessed_at` 陈旧度（`access_count=0 OR accessed_at < cutoff`）；新增 180 天年龄软归档（importance≤3）与 semantic 容量上限（默认 500） |
+| 抽取无准入门槛 | 同批去重（规范化后完全相等）、单轮上限 8 条、会话 24h 配额 40 条、提示词只记长期稳定事实 |
+| 治理不可见 | `GET /memory/governance` + 设置页「记忆治理」面板（各层计数/最近运行/一键修剪与反思） |
+
+**架构拆分**（保持 800 行红线）：`chat_memory_wiring.py`（工作记忆/摘要/提取接线）、`MemoryBrowser` 的 `useSummarySessions`/`SummarySessionPicker`/`memoryBrowserParts`、`test_evolution_pruning_staleness.py`。
+
+**回归测试**：`test_legacy_working_memory_wiring`、`test_compaction_summary_persist`、`test_memory_summaries_recent`、`test_memory_quality_candidates_total`、`test_memory_governance_routes`、`test_evolution_pruning_staleness`、`test_memory_extract_admission`，以及 MemoryBrowser / MemoryTab / IPC 契约前端测试。
+
+---
+
+## 九、P1 记忆预算与反馈闭环批次（2026-12-12）
+
+计划：`docs/plans/2026-12-12_memory-p1-budget-feedback.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 分层预算空层不回收（working+summary 空时浪费 50%） | `layer_token_budgets(total, active_layers)`：无内容层额度 0，有内容层按占比归一化分享全部预算（`None` 保持旧口径）；`get_context_with_hits` 改为先预取五层内容、再构建预算、最后渲染 |
+| 用户反馈不参与质量判定 | 质量分/下界叠加 👍 +0.10 / 👎 −0.15（clamp 0-1）；👍 记忆 `should_delete` 恒 False；列表与候选在打分前挂载 `user_feedback`，候选排除 👍 |
+| 👍 记忆仍可能被修剪 | `_load_prunable_rows` LEFT JOIN `memories_feedback`；👍 行并入 `protected_ids`（规则 3/4/5、年龄归档、质量合并全部豁免） |
+| 候选全库打分被频繁触发 | 候选结果 60s 进程内 TTL 缓存（同阈值复用）；批量删除与反馈写入后主动失效 |
+
+**回归测试**：`test_memory_budget_reclaim`、`test_memory_budget_wiring`（回收集成）、`test_memory_quality_scorer`（反馈修正）、`test_memory_quality_feedback`（候选排除👍）、`test_memory_quality_cache`（TTL/失效）、`test_evolution_pruning_staleness`（点赞保护）。
+
+---
+
+## 十、P2 归档只读视图与治理评测批次（2026-12-12）
+
+计划：`docs/plans/2026-12-12_memory-p2-archive-eval.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 软失效（归档）记忆对用户不可见 | 新增 `GET /memory/archived` 只读列表：episodic 取 `is_valid = 0 AND invalid_at IS NOT NULL`、semantic 取 `invalid_at IS NOT NULL`，两表按归档时间倒序 UNION 合并分页（上限 100/页）；不提供删除入口（恢复由 P3 补齐，见 §11） |
+| 归档数据无法在 UI 查看 | 记忆页筛选新增「已归档」只读视图；`memoryApi.getArchivedMemories` + Electron IPC `get_archived_memories`；归档行经 `mapArchivedMemories` 补齐 Memory 形状（`source/layer='archived'`）后复用 `MemoryItemCard` |
+| 批内去重逻辑无法被评测复用 | 拆出 `backend/memory/admission.py`（`dedupe_facts`；单轮上限与会话配额仍留在 `chat_service` 内联，未被评测触达），`chat_service` 改为导入；`quality_scorer.score_candidate` 收拢候选打分（下界预筛 + 👍 跳过 + 单条异常跳过）供路由与评测共用 |
+| 记忆治理缺少评测覆盖 | 评测基准第 9 类 `memory_governance`（budget / feedback / candidates / dedupe 四种 op，只调用既有纯函数；未知期望键直接判失败，拼写错误不会静默通过）；`benchmark_cases.json` 新增该类用例 |
+
+**架构拆分**（保持 800 行红线）：`archivedMemoryView.ts`（归档行映射）、`MemoryBrowser.archive.test.tsx`（归档视图测试独立成文件）；基线棘轮仅上调本次触及条目（legacy_routes 3558 / commands.test.ts 1480 / memoryApi 1108 / domainEntityTypes 936）。
+
+**回归测试**：`test_memory_archive_routes`、`test_benchmark`（第 9 类）、`MemoryBrowser.archive.test.tsx`、`MemoryBrowser.test.tsx`、Electron IPC 契约（`commands.test.ts`）。
+
+---
+
+## 十一、P3 归档恢复闭环与语义阈值收紧（2026-12-12）
+
+计划：`docs/plans/2026-12-12_memory-p3-archive-restore.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 归档记忆只能看不能找回 | 新增 `POST /memory/archived/restore`：episodic 软失效行置 `is_valid=1, invalid_at=NULL`，semantic 置 `invalid_at=NULL`；检索与 FTS 均按归档列过滤 → 恢复即重新进入召回，缺失向量由 `MemoryAdapter` 后台 backfill 懒补齐；用户删除行（`is_valid=0` 且 `invalid_at` 为 NULL）不可恢复（404） |
+| 归档视图无恢复入口 | 归档行渲染「恢复」按钮（`memory-restore-*`）；`memoryApi.restoreArchivedMemory` + IPC `restore_archived_memory` + `useRestoreArchived`（toast + 刷新列表；handler 位于 `archivedMemoryView` 保持 800 行红线）；归档行仍不渲染删除入口 |
+| 语义更新阈值偏松（0.90） | `SEMANTIC_UPDATE_THRESHOLD` 0.90 → 0.93（诊断建议 0.92–0.94 区间）："路径 v1 vs v2"这类近义异值事实不再被误判 UPDATE 吞并；近重复仍由 NOOP（0.97）兜住；边界测试按 0.935→UPDATE / 0.925→ADD 校准 |
+
+**回归测试**：`test_memory_archive_routes`（恢复 episodic/semantic、404 语义）、`test_memory_conflict_semantic`（新阈值边界）、`MemoryBrowser.archive.test.tsx`（恢复按钮/点击调用/成功后刷新）、Electron IPC 契约（`restore_archived_memory`）。
+
+---
+
+## 十二、P4 质量候选分位预算批次（2026-12-13）
+
+计划：`docs/plans/2026-12-13_memory-p4-candidates-budget.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 绝对阈值候选规模随库膨胀失控 | `apply_candidate_budget(candidates, library_size, max_ratio)`（`quality_scorer`）：按库内最差 `ceil(库行数 × ratio)` 条截断（至少 1）；候选端点新增 `max_ratio` 参数（0 = 旧口径），与 `threshold` 取交集 → 只会更严、不会放宽；缓存键纳入 `max_ratio` |
+| 前端清理数量不可控 | 低质量候选模式传 `max_ratio=0.1`（库内最差 10%）；说明条与统计卡口径一致；IPC `get_quality_candidates` 支持 `max_ratio` query（0/缺省不下发，旧契约不变） |
+| 评测未覆盖预算口径 | 第 9 类 `candidates` op 支持 `max_ratio`/`library_size`（复用纯函数）；`benchmark_cases.json` 新增 `candidates_budget_trims_to_ratio`，并补 probe 测试 |
+
+**回归测试**：`test_memory_quality_scorer`（预算边界：0/截断/小库至少 1/不超可用）、`test_memory_quality_cache`（截断、旧口径、缓存键隔离）、`test_benchmark`（新用例 + probe）、`MemoryBrowser.test.tsx`（候选模式请求 `(50, 0.55, 0.1)` 与「库内最差 10%」文案）、Electron IPC 契约（`max_ratio` query 透传）。
+
+---
+
+**文档版本**：v1.8
+**最后更新**：2026-12-13
 **维护者**：Sage 团队

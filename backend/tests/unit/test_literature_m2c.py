@@ -26,7 +26,16 @@ class TestClaimSupport:
     def test_apply_supported_and_joint_notes(self):
         from backend.literature.support import apply_claim_support
 
-        claims = [Claim("c1", "body", "x", ("p1",), verdict="flagged", notes="旧备注")]
+        claims = [
+            Claim(
+                "c1",
+                "body",
+                "干预显著提升了准确率",
+                ("p1",),
+                verdict="flagged",
+                notes="旧备注",
+            )
+        ]
         result = apply_claim_support(
             claims,
             [
@@ -35,6 +44,13 @@ class TestClaimSupport:
                     "support": "supported",
                     "rationale": "证据 e1 直接支持",
                     "evidence_refs": ["e1"],
+                    "locators": [
+                        {
+                            "evidence_id": "e1",
+                            "locator": "p.5",
+                            "quote": "干预显著提升了准确率",
+                        }
+                    ],
                 }
             ],
         )
@@ -69,12 +85,31 @@ class TestClaimSupport:
     def test_all_four_support_states(self):
         from backend.literature.support import apply_claim_support
 
-        claims = [Claim(f"c{i}", "body", "x", ("p1",)) for i in range(1, 5)]
+        claims = [
+            Claim(f"c{i}", "body", "干预显著提升了准确率", ("p1",))
+            for i in range(1, 5)
+        ]
         states = ["supported", "flagged", "unsupported", "unclear"]
         result = apply_claim_support(
             claims,
             [
-                {"claim_id": f"c{i + 1}", "support": state}
+                {
+                    "claim_id": f"c{i + 1}",
+                    "support": state,
+                    **(
+                        {
+                            "locators": [
+                                {
+                                    "evidence_id": "e1",
+                                    "locator": "p.5",
+                                    "quote": "干预显著提升了准确率",
+                                }
+                            ]
+                        }
+                        if state == "supported"
+                        else {}
+                    ),
+                }
                 for i, state in enumerate(states)
             ],
         )
@@ -220,11 +255,24 @@ class TestM2cCli:
             root, "t", "demo", run_id="r1"
         )
         record_papers(run, [_paper("p1")])
-        save_claims(run, [Claim("c1", "body", "x", ("p1",))])
+        save_claims(run, [Claim("c1", "body", "干预显著提升了准确率", ("p1",))])
         judgments = tmp_path / "judgments.json"
         judgments.write_text(
             json.dumps(
-                [{"claim_id": "c1", "support": "supported", "rationale": "ok"}]
+                [
+                    {
+                        "claim_id": "c1",
+                        "support": "supported",
+                        "rationale": "ok",
+                        "locators": [
+                            {
+                                "evidence_id": "e1",
+                                "locator": "p.5",
+                                "quote": "干预显著提升了准确率",
+                            }
+                        ],
+                    }
+                ]
             ),
             encoding="utf-8",
         )

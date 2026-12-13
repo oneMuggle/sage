@@ -13,6 +13,7 @@ import { normalizeToolCallEnvelope } from '../../shared/lib/toolCallEnvelope';
 import { selectSessionSlots, type TaskBoardState, useChatStreamStore } from './chatStreamStore';
 import { applyOrchestrationEventToBoard } from './orchestrationEvents';
 import {
+  isValidCitationReport,
   isValidCitationsPayload,
   isValidCompactPayload,
   isValidContextPressurePayload,
@@ -244,6 +245,22 @@ export function applyTransparencyAndToolEvents(
     }
   }
 
+  // P2-4（2026-12-12）：引用接地报告 —— 并入 assistant 消息 client_meta
+  // （刷新后由 messages.client_meta 回读）。形状校验不通过丢弃（R97 口径）。
+  if (evt.state === 'citation_report' && evt.citation_report) {
+    if (isValidCitationReport(evt.citation_report)) {
+      const existing = useStore.getState().messages.find((m) => m.id === assistantId);
+      updateMessage(assistantId, {
+        client_meta: {
+          ...(existing?.client_meta ?? {}),
+          citation_report: evt.citation_report,
+        },
+      });
+    } else {
+      logger.warn(requestId, 'P2-4.citation_report.malformed', evt.citation_report);
+    }
+  }
+
   // 处理 reasoning 事件：三种 state 不同处理 (2026-09-02 bug fix)
   //   - reasoning_delta: 增量, appendReasoning 累积
   //   - reasoning:       旧路径兼容 (非流式 LLM, 直接 yield 全量), append 累加
@@ -312,6 +329,11 @@ export function applyTransparencyAndToolEvents(
         }
       } catch {
         // Not JSON, ignore
+      }
+      // 2026-12-06: 后端 is_error 结构化失败信号 → ToolCall.metadata，供工具卡
+      // 失败态判定（旧后端缺省字段时为 no-op）。
+      if (tr.is_error === true) {
+        metadata = { ...(metadata ?? {}), isError: true };
       }
       // 防御: 后端历史 bug (execute_code_tool 异常退出返回 dict error)
       // 可能让 tr.content 是对象而非字符串,这里强制序列化为字符串以避免
@@ -550,6 +572,16 @@ export function useChatReattachAndBtw(params: {
               // R85: 载荷校验对齐主路径 MEDIUM-2 口径（R92 收敛到共享 helper）。
               if (evt.state === 'sources_used' && isValidSourcesPayload(evt.sources)) {
                 updateMessage(messageId, { sources: evt.sources });
+              }
+              // P2-4：重接路径回放引用接地报告（与主路径同口径）。
+              if (evt.state === 'citation_report' && isValidCitationReport(evt.citation_report)) {
+                const existing = useStore.getState().messages.find((m) => m.id === messageId);
+                updateMessage(messageId, {
+                  client_meta: {
+                    ...(existing?.client_meta ?? {}),
+                    citation_report: evt.citation_report,
+                  },
+                });
               }
               // 其余事件（工具 acting/observing 等）降级为 streaming meta 文案
               useChatStreamStore.getState().setStreamingMeta(sid, messageId, {

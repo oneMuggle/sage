@@ -19,6 +19,149 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.96-win7] - 2026-12-13
+
+### Added
+- feat(orchestration): P2-J——侦察工具面补齐（win7 同步） (#3764)
+- feat(memory): P4——质量候选分位预算（库内最差 10%）（win7 同步） (#3752)
+- feat(cli): Sage Console M5 打磨 win7 同步——Markdown/补全/多行/@附件/doctor --explain (#3751)
+- feat(deep-research): P2-5——深调研任务持久化 + 断点续跑（win7 同步） (#3746)
+- feat(office): P2-H——Office 工具 schema 瘦身（win7 同步） (#3744)
+- feat(memory): P3——归档恢复闭环 + 语义更新阈值 0.93（win7 同步） (#3742)
+- feat(context): P2-G——缓存成本保真 / 端点感知归因 / 技能名称永不丢（win7 同步） (#3737)
+- feat(chat): 答案级引用接地（P2-4，win7 同步） (#3736)
+
+### Fixed
+- fix(autonomous-goals): 修复创建自主目标按钮点击无响应 (#3758)
+
+### Changed
+- perf(chat): P2-I——token 估算热路径提速（win7 同步） (#3756)
+
+## [v0.4.9-alpha.95-win7] - 2026-12-12
+
+### Added
+- feat(cli): 新增 Sage Console 终端兜底 REPL 与 doctor 可执行修复 (#3713) (#3724)
+- feat(memory): P2——归档记忆只读视图 + 治理评测第 9 类（win7 同步） (#3721)
+- feat(chat): 展示档位策略表四档化（P2-3） (#3709) (#3712)
+- feat(research): agentic 端到端评测工具（写作/审稿工具循环） (#3704) (#3707)
+- feat(context): P2-E win7 同步——选择性图片卸载 + cache warmer 观测 (#3708)
+- feat(memory): P1 批次同步到 win7（#3705）
+- feat(chat): 委派工具卡 → 子代理活动嵌套树（P2-2） (#3700) (#3703)
+- feat(context): v8 win7 同步——事件投影消费 surface_op（surface fold） (#3698)
+- feat(research): 审稿人 agent 化 —— 共享窄只读循环 + 单发回落（SAGE_AGENTIC_REVIEW） (#3686) (#3693)
+- feat(chat): 子代理活动中央投影 + 回合相位机（P2-1） (#3694) (#3695)
+- feat(memory): 记忆治理 P0 同步到 win7（#3687）
+- feat(orchestration): 计划级 verifier 强化（P1-6） (#3688) (#3690)
+- feat(context): P2-D win7 同步——项目指令冻结公告 + 压缩前记忆落盘 (#3685)
+- feat(research): 工具循环写作 —— 可选 agentic 分节写作（SageAgent 只读循环 + 失败回退） (#3679) (#3682)
+- feat(orchestration): 并行任务写范围重叠警告（P1-5） (#3680) (#3681)
+- feat(research): 全文通道 —— 护照全文索引与混合检索接地（嵌入检索首批） (#3665) (#3675)
+- feat(context): 大窗口压缩阈值修正——90% 比例上限 + 实际输出预留 + 保留区缩放 (#3667) (#3672)
+- feat(orchestration): scout 结构化输出 + deep 泛化（P1-4） (#3670) (#3671)
+- feat(context): 上下文管理 P2-C win7 同步（surface 账本第一步） (#3669)
+- feat(orchestration): 阻塞原因枚举 WaitReason（P1-3） (#3660) (#3666)
+- feat(context): 上下文管理 P2-B win7 同步（cache clock 证据化 + Htrim/Hall 阶梯） (#3662)
+- feat(benchmark): 评测基准第 8 类 —— win7 同步（grounding_selection） (#3659)
+- feat(task-system): 批次 3D — 心跳结算/usage_limited/加权里程碑/fresh-context/幂等回执（G11–G15） (#3651) (#3654)
+- feat(context): 上下文管理 P2-A win7 同步（缓存温热与媒体急救） (#3653)
+
+### Fixed
+- fix(context): P2-F win7 同步——媒体/预算口径一致性 (#3723)
+- fix(context): v8 补丁 win7 同步——surface 折叠消费 message.deleted (#3717)
+
+## [v0.4.9-alpha.94-win7] - 2026-12-09
+
+### Added
+- feat(task-system): J10 进程型作业重挂 + J11 stalled 徽章（批次 3C） (#3639) (#3647)
+- feat(orchestration): 失败恢复 recipe 与恢复账本 win7 同步（P1-2） (#3646)
+- feat(context): 上下文管理 P1-B win7 同步（溢出治理与工具结果经济学） (#3640)
+- feat(orchestration): 后台子代理结果持久交付账本 win7 同步（P1-1，v43） (#3635)
+- feat(research): 写作/审稿确定性证据检索接地（grounding pack，批次 3） (#3626) (#3634)
+- feat(task-system): 闲时任务内容键去重 + 失败分类/死信重排（批次 3B） (#3629) (#3631)
+- feat(context): 上下文管理 P1-A win7 同步（压缩保真与鲁棒性） (#3628)
+- feat(orchestration): P0 接线收口 win7 同步（lane 事件入看板/暂停态/事件枚举/心跳生效/工具中止态） (#3624)
+- feat(task-system): 定时增强 — per-job 时区(DST) + occurrence 保留策略（批次 3A，win7 同步） (#3623)
+- feat(research): 科研流水线接入智能体 —— research_pipeline 工具 + 文献阶段一键在对话中执行 (#3616) (#3621)
+- feat(context): 上下文管理 P0 批次 win7 同步（缓存断点/压缩守卫/核算精度） (#3614)
+- feat(task-system): 批次 2E —— outbox 历史与静默策略下沉 + 任务健康聚合视图 + 任务中心动作矩阵（win7 同步） (#3613)
+- feat(research): 科研流水线护照快照与断点续接（P2-5） (#3608) (#3609)
+- feat(context): P1-10 压缩锚点账本 + 技能调用账本 + 幽灵技能差异化拒绝 (#3605) (#3606)
+- feat(research): 文献与写作质量纪律 P2-4（win7 同步） (#3602)
+- feat(task-system): win7 同步 — 批次 2C+2D（容量组/lane + 质量门禁/WAITING） (#3601)
+- feat(context): P1-7 压缩窗口内冻结技能目录 + 偏差公告 + 前缀字节稳定化 (#3600)
+
+## [v0.4.9-alpha.93-win7] - 2026-12-07
+
+### Added
+- feat(orchestration): 负证据二态 + lane 域事件接线（批次 4） (#3592)
+- feat(research): P2-3 可证伪性与选题质量门禁（win7 同步） (#3586)
+- feat(context): 压缩阈值按模型窗口派生，修复「不到20%就压缩」（win7 同步） (#3583) (#3587)
+- feat(task-system): win7 同步 — 批次 2A+2B（定时告知/闲时公平 + 后台通知去重/GOAL 熔断/计划版本 v37） (#3585)
+- feat(research-pipeline): P2-2 评测基准 — 质量门禁带标签样例集 + 确定性评分（win7 同步） (#3580)
+- feat(context): P1-13 记忆分层预算（profile/working/summary/episodic/semantic） (#3578) (#3581)
+- feat(orchestration): 规划验证语义修正 + TodoWrite 验证提醒（win7 同步） (#3576)
+- feat(task-system): 任务系统可靠性批次 1（win7 同步） (#3574)
+- feat(context): P1-12 read_file 重复读取去重（压缩代失效） (#3572) (#3573)
+- feat(ideation): P2-1 选题真实文献 — 种子文献对照真实文献池核验（win7 同步） (#3571)
+- feat(chat): 工具卡展示重构 — 证据摘要 + 结构化失败态 + 等待审批（win7 同步） (#3570)
+
+## [v0.4.9-alpha.92-win7] - 2026-12-06
+
+### Added
+- feat(revision-coach): P1-3 修订 patch 闭环 — 补丁提议 / 确定性应用 / diff 化 delta（win7 同步） (#3562)
+- feat(orchestration): 编排半接线收口 — 心跳生产端 + waiting_input + 计划修订面板（win7 同步） (#3559)
+- feat(peer-review): P1-2 模拟审稿并行互盲 + 证据绑定（win7 同步） (#3551)
+- feat(task-system): 多实例调度 leader lease（Phase 3） (#3555)
+- feat(task-system): 通知聚合与夜间静默（Phase 2 批次 2d） (#3545) (#3550)
+- feat(task-system): 后台输出环与进度式卡死检测（Phase 2 批次 2c） (#3544) (#3549)
+- feat(task-system): GOAL 执行护栏（无进展熔断/周期审计/暂停通知/重启不自动续跑） (#3539) (#3548)
+- feat(integrity): P1-1 诚信门禁结构化 — 严格 JSON 判定 + 引用接地（win7 同步） (#3542)
+- feat(context): 上下文管理 P2 批次 3（去重开关 + 压缩 telemetry v34） (#3541) (#3543)
+- feat(orchestration): 体验与架构第三批 P2（D1–D2 / A1–A2） (#3536) (#3538)
+- feat(research-writing): P0-4 分节写作 + 引用强制 + 汇编（win7 同步） (#3540)
+- feat(task-system): 通知按 kind 拆分（off_peak 独立开关，Phase 1 批次 2f） (#3535) (#3537)
+- feat(context): 上下文管理 P2 批次 2（子代理 handoff + prompt cache 破坏归因） (#3530) (#3534)
+- feat(orchestration): 编排闭环第二批 P1（C1–C7） (#3525) (#3532)
+- feat(task-system): Off-Peak 优先级与加权调度（Phase 1 批次 2e） (#3528) (#3529)
+- feat(context): 上下文管理 P2 批次 1（stale-read 淘汰 + 记忆预算接线） (#3524) (#3527)
+- feat(research-pipeline): P0-3 阶段产物链 + 护照贯穿 (#3519) (#3522)
+- feat(task-system): 任务中心接入 Off-Peak 与 JobRegistry（Phase 1 批次 2d） (#3523) (#3526)
+- feat(task-system): 定时任务运行诊断面板（doctor/runs/occurrences 接线） (#3517) (#3521)
+- feat(orchestration): P0 正确性与展示接线（B1-B8） (#3508) (#3516)
+- feat(research-pipeline): P0-2 literature 内核 HTTP API + 科研工作区文献阶段接管 (#3507) (#3515)
+- feat(task-system): Off-Peak 公平认领与同键去重（Phase 1 批次 2a） (#3512) (#3514)
+- feat(context): 上下文管理 P1 加固（确定性底座 / token 切点锚点 / 前缀复用三级 fail-open） (#3506) (#3513)
+- feat(task-system): 定时任务槽位账本 Phase 1（occurrence at-most-once + misfire 记账 + 崩溃恢复） (#3510) (#3511)
+- feat(research-pipeline): P0-1 推进闭环 — SQLite 持久化 + 显式 checkpoint 确认 + StageGateBar (#3499) (#3505)
+- feat(orchestration): 编排闭环增强 M12-M15（事实回读/计划演进/失败恢复/执行账本） (#3500) (#3504)
+- feat(context): 上下文管理 v7 P0 — 结构性缺口修复（P0-1~P0-5） (#3496)
+- feat(task-system): B3 GOAL 路径 TaskRunLedger 接线（win7 同步） (#3495)
+- feat(research): 科研工作区 UI — 9 阶段流水线前端接入（win7 同步 main PR #3490） (#3494)
+- feat(orchestration): 智能体能力优化 M1–M11（win7 同步） (#3488)
+- feat(task-system): B2 TaskRunLedger 三路径接线 + advance-before-execute + 崩溃恢复 (#3486) (#3489)
+- feat(context): 上下文管理 v6 优化（win7 同步 main PR #3483） (#3485)
+- feat(task-system): B1 批次 — Outbox 幂等 + doctor 诊断 + off-peak LLM 工具 (G3/G4/G7) [win7 sync] (#3484)
+- feat(research): 科研流水线状态机 + 模拟审稿 + 修订教练（win7 同步） (#3481)
+- feat(research): 科研流水线证据闭环（claim 语义分级 + passport v2 累积区 + 项目↔写作桥接）win7 同步 (#3477)
+- feat(task-system): M0-M5 任务系统优化（Off-Peak + JobRegistry + Goal 生命周期 + Misfire + Wake 预算） (#3473)
+
+### Fixed
+- fix(context): P0 收口——spill/cap 收敛、未知窗口 128K、EMA 隔离、遥测出口、死代码清理 (#3556) (#3558)
+- fix(task-system): 任务系统正确性修复 Phase 0 (#3502) (#3509)
+- fix(context): 上下文管理 P0 接线（usage 锚定 / Spill / 熔断半开 / tail 修复 / 摘要工具上下文） (#3501) (#3503)
+
+### Changed
+- refactor(context): 上下文预算口径收敛为单一 ContextBudget（P1-5） (#3518) (#3520)
+- refactor(context): 拆分 compaction.py 至架构棘轮 800 行以内 + M1-M6 测试（win7 同步） (#3476)
+
+## [v0.4.9-alpha.91-win7] - 2026-12-03
+
+### Added
+- refactor(memory): 记忆与自进化契约化改造（win7 同步） —— `evolution_log.tokens_used`/`trigger_condition` 首次有写入点；`MemoryPolicy.retention_days` 接入修剪（软失效优先）；`MemoryManager` 单例化 + `allowed_tiers` contextvar 化；FTS 写入口收口；召回加不可信快照前缀（G6 信任边界）；裁剪响亮降级（G7）
+
+### Fixed
+- fix(memory): `/memory/import` 与 `/memory/export` 500 —— 改用 `get_memory_manager()` 单例；收窄 `safety.py` 的 `assistant:` 正则误报（行首匹配）
+
 ## [v0.4.9-alpha.90-win7] - 2026-12-01
 
 ### Added
@@ -2457,3 +2600,5 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 [v0.1.2]: https://github.com/oneMuggle/sage/compare/v0.1.1...v0.1.2
 [v0.1.1]: https://github.com/oneMuggle/sage/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/oneMuggle/sage/releases/tag/v0.1.0
+
+

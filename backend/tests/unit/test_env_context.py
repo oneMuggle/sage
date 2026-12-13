@@ -114,7 +114,10 @@ def test_skills_block_truncates_at_char_budget(monkeypatch):
     monkeypatch.setattr(inproc_mod, "get_singleton", lambda: _FakeSingleton())
     block = build_skills_block()
     assert len(block) < 4000
-    assert "其余技能已省略" in block
+    # P2-G: 超预算技能降级为 name-only，名称不再整条丢失
+    assert "仅列出名称" in block
+    for i in range(30):
+        assert f"/s{i}" in block
 
 
 # ---- build_configuration_summary_block (P119 Config Advisor) ----

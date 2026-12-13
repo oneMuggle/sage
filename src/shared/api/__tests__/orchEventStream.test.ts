@@ -51,7 +51,6 @@ function ndjsonResponse(
     statusText: init?.statusText ?? 'OK',
     body: { getReader: () => reader },
   } as unknown as Response;
-
 }
 
 afterEach(() => {
@@ -68,7 +67,9 @@ describe('parseOrchEventLine', () => {
   });
 
   it('未知 event_type 拒绝', () => {
-    expect(parseOrchEventLine(JSON.stringify(envelope({ event_type: 'bogus.event' as never })))).toBeNull();
+    expect(
+      parseOrchEventLine(JSON.stringify(envelope({ event_type: 'bogus.event' as never }))),
+    ).toBeNull();
   });
 
   it('缺字段 / seq 非法 / visibility 非法 / entity 非对象 拒绝', () => {
@@ -76,7 +77,9 @@ describe('parseOrchEventLine', () => {
     delete missing.producer;
     expect(parseOrchEventLine(JSON.stringify(missing))).toBeNull();
     expect(parseOrchEventLine(JSON.stringify(envelope({ seq: -1 })))).toBeNull();
-    expect(parseOrchEventLine(JSON.stringify(envelope({ visibility: 'everyone' as never })))).toBeNull();
+    expect(
+      parseOrchEventLine(JSON.stringify(envelope({ visibility: 'everyone' as never }))),
+    ).toBeNull();
     expect(parseOrchEventLine(JSON.stringify(envelope({ entity: 't1' as never })))).toBeNull();
   });
 
@@ -92,6 +95,25 @@ describe('parseOrchEventLine', () => {
     expect(parseOrchEventFromIpc('hello')).toBeNull();
     expect(parseOrchEventFromIpc(null)).toBeNull();
   });
+
+  it('parseOrchEventFromIpc: lane 域事件全部放行（2026-12-07）', () => {
+    const laneTypes = [
+      'lane.ready',
+      'lane.running',
+      'lane.retrying',
+      'lane.succeeded',
+      'lane.failed',
+      'lane.stopped',
+      'lane.progress',
+    ] as const;
+    for (const eventType of laneTypes) {
+      const laneEvent = envelope({
+        event_type: eventType,
+        entity: { task_id: 't1', lane_id: 'lane-1' },
+      });
+      expect(parseOrchEventFromIpc(laneEvent)?.event_type).toBe(eventType);
+    }
+  });
 });
 
 describe('subscribeOrchEvents（direct fetch 兜底）', () => {
@@ -101,7 +123,10 @@ describe('subscribeOrchEvents（direct fetch 兜底）', () => {
       envelope({ seq: 2, event_id: 'e-2', event_type: 'task.started' }),
       envelope({ seq: 3, event_id: 'e-3', event_type: 'task.succeeded' }),
     ];
-    const payload = events.map((e) => JSON.stringify(e)).join('\n') + '\n' + JSON.stringify(events[0]).slice(0, 5);
+    const payload =
+      events.map((e) => JSON.stringify(e)).join('\n') +
+      '\n' +
+      JSON.stringify(events[0]).slice(0, 5);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ndjsonResponse([payload])));
 
     const got: RunEvent[] = [];
@@ -126,7 +151,10 @@ describe('subscribeOrchEvents（direct fetch 兜底）', () => {
   });
 
   it('HTTP 非 2xx 触发 onError 并抛错', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ndjsonResponse([], { ok: false, status: 500, statusText: 'boom' })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(ndjsonResponse([], { ok: false, status: 500, statusText: 'boom' })),
+    );
     const onError = vi.fn();
     const got: RunEvent[] = [];
     await expect(async () => {
@@ -164,7 +192,14 @@ describe('subscribeOrchEvents（direct fetch 兜底）', () => {
   it('超过单行字节上限抛专用错误', async () => {
     const big = envelope({ payload: { pad: 'x'.repeat(256 * 1024 + 10) } });
     // 单块投递：避免默认 8 字节分块在超长行上的 O(n²) 缓冲拷贝拖垮测试
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ndjsonResponse([JSON.stringify(big) + '\n'], { bytesPerChunk: Number.POSITIVE_INFINITY })));
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          ndjsonResponse([JSON.stringify(big) + '\n'], { bytesPerChunk: Number.POSITIVE_INFINITY }),
+        ),
+    );
     const got: RunEvent[] = [];
     await expect(async () => {
       for await (const ev of subscribeOrchEvents({ runId: 'r' })) {

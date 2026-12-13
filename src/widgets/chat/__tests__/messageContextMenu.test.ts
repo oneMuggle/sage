@@ -186,6 +186,7 @@ describe('buildMessageContextMenuItems', () => {
 
     const sub = submenu(assistantItems, 'display-mode-submenu');
     expect(ids(sub)).toEqual([
+      'display-mode-verbose',
       'display-mode-detail',
       'display-mode-trace',
       'display-mode-result',

@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 
 import { DEFAULT_SETTINGS, RETRY_LIMITS } from '../../entities/setting/types';
-import type { DisplayMode } from '../../features/chat/displayMode/types';
+import { isValidDisplayMode, type DisplayMode } from '../../features/chat/displayMode/types';
 import { useConfirmedPreference } from '../../features/manage-settings/useConfirmedPreference';
 import { useSettings } from '../../features/manage-settings/useSettings';
 import { getInputHistorySize, setInputHistorySize } from '../../shared/lib/hooks/useInputHistory';
@@ -165,6 +165,8 @@ function CloseToTrayCard(): JSX.Element {
 type NotificationPrefsState = {
   enabled: boolean;
   backgroundTasks: boolean;
+  offPeakTasks: boolean;
+  quietHoursEnabled: boolean;
   webhookUrl: string;
   slackWebhookUrl: string;
   webhookSecret: string;
@@ -186,6 +188,8 @@ function NotificationPrefsCard(): JSX.Element {
           setPrefs({
             enabled: resp.enabled === true,
             backgroundTasks: resp.backgroundTasks === true,
+            offPeakTasks: resp.offPeakTasks === true,
+            quietHoursEnabled: resp.quietHoursEnabled === true,
             webhookUrl: resp.webhookUrl ?? '',
             slackWebhookUrl: resp.slackWebhookUrl ?? '',
             webhookSecret: resp.webhookSecret ?? '',
@@ -197,6 +201,8 @@ function NotificationPrefsCard(): JSX.Element {
           setPrefs({
             enabled: true,
             backgroundTasks: true,
+            offPeakTasks: true,
+            quietHoursEnabled: false,
             webhookUrl: '',
             slackWebhookUrl: '',
             webhookSecret: '',
@@ -262,6 +268,36 @@ function NotificationPrefsCard(): JSX.Element {
         )}
       </SettingRow>
       <SettingRow
+        anchor="notifications_off_peak"
+        label={t('settings.basic.notifications_off_peak_label')}
+        desc={t('settings.basic.notifications_off_peak_desc')}
+      >
+        {prefs === null ? (
+          <span className="text-xs text-muted">…</span>
+        ) : (
+          <Toggle
+            value={prefs.enabled && prefs.offPeakTasks}
+            onChange={(v) => update({ offPeakTasks: v })}
+            disabled={!prefs.enabled}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        anchor="notifications_quiet_hours"
+        label={t('settings.basic.notifications_quiet_hours_label')}
+        desc={t('settings.basic.notifications_quiet_hours_desc')}
+      >
+        {prefs === null ? (
+          <span className="text-xs text-muted">…</span>
+        ) : (
+          <Toggle
+            value={prefs.enabled && prefs.quietHoursEnabled}
+            onChange={(v) => update({ quietHoursEnabled: v })}
+            disabled={!prefs.enabled}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
         anchor="notifications_webhook"
         label={t('settings.basic.notifications_webhook_label')}
         desc={t('settings.basic.notifications_webhook_desc')}
@@ -320,8 +356,9 @@ export function BasicTab() {
   const displayModePref = useConfirmedPreference<DisplayMode>({
     key: 'chat_display_mode',
     initial: 'trace',
-    parse: (value) =>
-      value === 'detail' || value === 'trace' || value === 'result' ? value : 'trace',
+    // P2-3：四档（verbose/detail/trace/result）—— 用统一校验避免新增档位
+    // 在设置页重载后被回填成 trace。
+    parse: (value) => (isValidDisplayMode(value) ? value : 'trace'),
     serialize: (value) => value,
     category: 'ui',
   });
@@ -377,6 +414,7 @@ export function BasicTab() {
             onChange={(e) => displayModePref.update(e.target.value as DisplayMode)}
             className="px-2 py-1 text-ui-xs border rounded-radius-sm outline-none"
           >
+            <option value="verbose">{t('chat.displayMode.verbose')}</option>
             <option value="detail">{t('chat.displayMode.detail')}</option>
             <option value="trace">{t('chat.displayMode.trace')}</option>
             <option value="result">{t('chat.displayMode.result')}</option>

@@ -105,12 +105,135 @@ def _parse_all(raw: str) -> List[Dict[str, str]]:
 
 
 def parse_scout_facts(raw: str) -> List[Dict[str, str]]:
-    """把侦察文本解析成结构化事实清单（最多 ``SCOUT_FACTS_MAX_ITEMS`` 条）。"""
+    """把侦察文本解析成结构化事实清单（最多 ``SCOUT_FACTS_MAX_ITEMS`` 条）。
+
+    P1-4：优先结构化小节解析（``parse_structured_scout``），失败回退 bullet。
+    """
+    structured = parse_structured_scout(raw)
+    if structured is not None:
+        return structured["facts"]
     return _parse_all(raw)[:SCOUT_FACTS_MAX_ITEMS]
 
 
+#: P1-4（2026-12-10）：lite scout 固定输出小节（与 research_router 的
+#: SCOUT_STRUCTURED_OUTPUT_TEMPLATE 对齐）。
+_STRUCTURED_SECTIONS = ("相关文件", "关键事实", "架构与结构", "建议起点")
+#: facts 合并顺序：关键事实优先，便于 planner/前端先看结论。
+_FACTS_SECTION_ORDER = ("关键事实", "相关文件", "架构与结构", "建议起点")
+_SECTION_HEADER_RE = re.compile(r"^\s*#{1,4}\s*(?P<title>[^#\n]{1,40}?)\s*$")
+
+#: 相关文件行：``路径:行号 — 说明``（也容忍无说明 / 冒号分隔）。
+_FILE_ITEM_RE = re.compile(
+    r"^(?P<path>[^\s—–]+(?::\d+(?:-\d+)?)?)\s*(?:[—–-]\s*(?P<desc>.+))?$"
+)
+
+
+def _split_file_item(text: str) -> Tuple[str, str]:
+    """相关文件行 → (描述/正文, 路径来源)。"""
+    match = _FILE_ITEM_RE.match(text.strip())
+    if not match:
+        return text, ""
+    path = (match.group("path") or "").strip()
+    desc = (match.group("desc") or "").strip()
+    if not path:
+        return text, ""
+    if desc:
+        return desc, path
+    return text, path
+
+
+def _normalize_section_title(raw: str) -> str:
+    """小节标题规范化：去首尾空白与尾部冒号（``相关文件：`` → ``相关文件``）。"""
+    return (raw or "").strip().strip("：:").strip()
+
+
+def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
+    """解析 lite scout 的结构化小节输出（P1-4）。
+
+    仅**精确四个已知小节**（相关文件/关键事实/架构与结构/建议起点，容忍尾
+    冒号）会切分小节；其它 ``#`` 开头的行按普通内容保留（绝不丢行）。每条
+    bullet 拆成 ``{text, source}``；相关文件行以路径为来源；同名小节合并。
+    小节全空 → 返回 ``None``（调用方回退既有 bullet 解析）。
+    """
+    if not raw or "#" not in raw:
+        return None
+    known = set(_STRUCTURED_SECTIONS)
+    sections: List[Dict[str, Any]] = []
+    current: Optional[Dict[str, Any]] = None
+
+    def _ensure(title: str) -> Dict[str, Any]:
+        nonlocal current
+        for section in sections:
+            if section["title"] == title:
+                current = section
+                return section
+        current = {"title": title, "items": []}
+        sections.append(current)
+        return current
+
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        header = _SECTION_HEADER_RE.match(line)
+        if header:
+            title = _normalize_section_title(header.group("title") or "")
+            if title in known:
+                _ensure(title)
+                continue
+            # 未知 # 行（issue 引用 / 子标题 / 注释）→ 按内容保留，不当小节切开。
+        if current is None:
+            # 小节前内容：按「关键事实」处理（保守保留）。
+            _ensure("关键事实")
+        if stripped.startswith("#"):
+            # 未知标题/子标题行原样进入当前小节（不做 bullet/文件解析）。
+            current["items"].append({"text": stripped, "source": ""})
+            continue
+        text = _strip_bullet(stripped)
+        if not text:
+            continue
+        fact_text, source = _split_source(text)
+        if current["title"] == "相关文件" and not source:
+            fact_text, source = _split_file_item(fact_text)
+        if len(fact_text) > SCOUT_FACT_MAX_CHARS:
+            fact_text = fact_text[:SCOUT_FACT_MAX_CHARS] + "…"
+        current["items"].append({"text": fact_text, "source": source})
+
+    sections = [section for section in sections if section["items"]]
+    if not sections:
+        return None
+    # 合并 facts：关键事实 → 相关文件 → 架构与结构 → 建议起点；未知节追加在后。
+    ordered: List[Dict[str, Any]] = []
+    for title in _FACTS_SECTION_ORDER:
+        ordered.extend(s for s in sections if s["title"] == title)
+    ordered.extend(s for s in sections if s["title"] not in _FACTS_SECTION_ORDER)
+    all_facts: List[Dict[str, str]] = []
+    seen: set = set()
+    for section in ordered:
+        for item in section["items"]:
+            key = (item["text"], item["source"])
+            if key in seen:
+                continue
+            seen.add(key)
+            all_facts.append(item)
+    facts = all_facts[:SCOUT_FACTS_MAX_ITEMS]
+    return {
+        "sections": sections,
+        "facts": facts,
+        "truncated": len(all_facts) > len(facts),
+    }
+
+
 def to_detail(raw: str) -> Dict[str, Any]:
-    """生成 plan_progress.detail 载荷（事实清单 + 条数 + 是否截断）。"""
+    """生成 plan_progress.detail 载荷（事实清单 + 条数 + 是否截断 + 小节）。"""
+    structured = parse_structured_scout(raw)
+    if structured is not None:
+        return {
+            "facts": structured["facts"],
+            "fact_count": len(structured["facts"]),
+            "truncated": structured["truncated"],
+            "sections": structured["sections"],
+        }
     all_facts = _parse_all(raw)
     facts = all_facts[:SCOUT_FACTS_MAX_ITEMS]
     return {
@@ -147,5 +270,6 @@ __all__ = [
     "SCOUT_SOURCE_MAX_CHARS",
     "build_client_meta_json",
     "parse_scout_facts",
+    "parse_structured_scout",
     "to_detail",
 ]

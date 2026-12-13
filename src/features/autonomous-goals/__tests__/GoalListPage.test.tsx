@@ -1,17 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  formatGoalListFilterJson,
-  formatGoalListFilterSummary,
-} from '../GoalListPage';
+import { formatGoalListFilterJson, formatGoalListFilterSummary } from '../GoalListPage';
 
 describe('GoalListPage audit helpers', () => {
   it('formats goal list filter summary', () => {
-    expect(formatGoalListFilterSummary(null, 4)).toBe(
-      'filter=all · goals=4 · options=7',
-    );
+    expect(formatGoalListFilterSummary(null, 4)).toBe('filter=all · goals=4 · options=11');
     expect(formatGoalListFilterSummary('running', -1)).toBe(
-      'filter=running · goals=0 · options=7',
+      'filter=running · goals=0 · options=11',
     );
   });
 
@@ -19,8 +14,7 @@ describe('GoalListPage audit helpers', () => {
     expect(JSON.parse(formatGoalListFilterJson('pending', 2))).toEqual({
       filter: 'pending',
       goalCount: 2,
-      optionCount: 7,
+      optionCount: 11,
     });
   });
 });
-

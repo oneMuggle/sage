@@ -70,6 +70,9 @@ import { loadFileWithRetry } from './loadFileRetry';
 import { getCloseToTrayPath, readCloseToTray, writeCloseToTray } from './closeToTray';
 import {
   getNotificationPrefsPath,
+  isWithinQuietHours,
+  QUIET_HOURS_END_HOUR,
+  QUIET_HOURS_START_HOUR,
   readNotificationPrefs,
   writeNotificationPrefs,
   type NotificationPrefs,
@@ -714,6 +717,8 @@ try {
 let notificationPrefs: NotificationPrefs = {
   enabled: true,
   backgroundTasks: true,
+  offPeakTasks: true,
+  quietHoursEnabled: false,
   webhookUrl: '',
   slackWebhookUrl: '',
   webhookSecret: '',
@@ -2299,6 +2304,8 @@ async function registerIpcHandlers(): Promise<void> {
       notificationPrefs = {
         enabled: payload?.enabled !== false,
         backgroundTasks: payload?.backgroundTasks !== false,
+        offPeakTasks: payload?.offPeakTasks !== false,
+        quietHoursEnabled: payload?.quietHoursEnabled === true,
         webhookUrl: typeof payload?.webhookUrl === 'string' ? payload.webhookUrl.trim() : '',
         slackWebhookUrl:
           typeof payload?.slackWebhookUrl === 'string' ? payload.slackWebhookUrl.trim() : '',
@@ -2832,13 +2839,32 @@ async function registerIpcHandlers(): Promise<void> {
       fetchPending: async () => {
         const result = await invokeBackend(
           'scheduled_pending_notifications',
-          {},
+          {
+            // 批次 2E-X2: quiet hours 下沉 —— 偏好随请求下发，后端回显 in_window。
+            quiet_hours_enabled: notificationPrefs.quietHoursEnabled,
+            quiet_hours_start: QUIET_HOURS_START_HOUR,
+            quiet_hours_end: QUIET_HOURS_END_HOUR,
+          },
           BACKEND_URL,
           backendAuthToken ?? undefined,
         );
         return (result ?? {}) as PendingNotificationsPayload;
       },
-      isEnabled: () => notificationPrefs.enabled && notificationPrefs.backgroundTasks,
+      isEnabled: () =>
+        notificationPrefs.enabled &&
+        (notificationPrefs.backgroundTasks || notificationPrefs.offPeakTasks),
+      // Phase 1: 按 kind 应用独立开关；off_peak_task 走 offPeakTasks，其余沿用后台开关。
+      shouldNotify: (item) =>
+        item.kind === 'off_peak_task'
+          ? notificationPrefs.offPeakTasks
+          : notificationPrefs.backgroundTasks,
+      // Phase 2 批次 2d / 批次 2E-X2: 夜间静默 —— 延后展示且不回执，窗口结束后补发。
+      // 优先信任后端 quiet_hours.in_window（共享策略，后端按本机时钟计算）；
+      // 旧后端无此块时回退本地时钟判断。
+      shouldDefer: (_item, payload) =>
+        payload?.quiet_hours
+          ? payload.quiet_hours.in_window === true
+          : isWithinQuietHours(notificationPrefs),
       // 2026-11-23 M4.3a: 通知展示 + 编排深链点击统一走 orchNotifications。
       notify: (item) => showPendingNotification(item, () => mainWindow),
       // 2026-11-06 Phase 3/4: 每条通知额外投递 Webhook / Slack（fire-and-forget）
@@ -2848,6 +2874,16 @@ async function registerIpcHandlers(): Promise<void> {
         >['fetchImpl'],
         log: (event, details) => logger.warn(event, details),
       }),
+      // TEC M0.8: 回执 outbox 条目 —— 后端据此写 delivered_at。
+      // 失败只记日志（轮询继续），不抛：丢失回执 → 下次轮询会重投，符合 at-least-once。
+      ack: async (outboxIds) => {
+        await invokeBackend(
+          'scheduled_ack_notifications',
+          { outbox_ids: outboxIds },
+          BACKEND_URL,
+          backendAuthToken ?? undefined,
+        );
+      },
       intervalMs: SCHEDULER_NOTIFICATION_POLL_MS,
       log: (event, details) => logger.warn(event, details),
     });

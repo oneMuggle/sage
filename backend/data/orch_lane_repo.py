@@ -59,13 +59,14 @@ class OrchLaneRepository:
         cursor.execute(
             """
             INSERT OR REPLACE INTO orch_lanes
-            (lane_id, task_id, agent_id, status, created_at, worktree,
+            (lane_id, task_id, run_id, agent_id, status, created_at, worktree,
              permission_preset, metadata)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(lane.lane_id),
                 str(lane.task_id) if lane.task_id is not None else None,
+                str(lane.run_id) if lane.run_id is not None else None,
                 str(lane.agent_id) if lane.agent_id is not None else None,
                 lane.status.value,
                 lane.created_at,
@@ -94,12 +95,13 @@ class OrchLaneRepository:
         cursor.execute(
             """
             UPDATE orch_lanes
-            SET status = ?, agent_id = ?, started_at = ?, completed_at = ?,
+            SET status = ?, run_id = ?, agent_id = ?, started_at = ?, completed_at = ?,
                 heartbeat = ?, error = ?, permission_preset = ?, metadata = ?
             WHERE lane_id = ?
             """,
             (
                 lane.status.value,
+                lane.run_id,
                 lane.agent_id,
                 lane.started_at,
                 lane.completed_at,
@@ -134,6 +136,21 @@ class OrchLaneRepository:
             ORDER BY created_at ASC
             """,
             (task_id,),
+        )
+        return [self._row_to_lane(row) for row in cursor.fetchall()]
+
+    def list_by_run(self, run_id: str) -> List[Lane]:
+        """List all lanes belonging to an orchestration run (v30+)."""
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT * FROM orch_lanes
+            WHERE run_id = ?
+            ORDER BY created_at ASC
+            """,
+            (run_id,),
         )
         return [self._row_to_lane(row) for row in cursor.fetchall()]
 
@@ -202,6 +219,8 @@ class OrchLaneRepository:
         return Lane(
             lane_id=row["lane_id"],
             task_id=row["task_id"],
+            # v30 前的旧行没有 run_id 列/值为 NULL —— 读侧回退旧语义。
+            run_id=row["run_id"] if "run_id" in set(row.keys()) else None,
             agent_id=row["agent_id"],
             status=LaneStatus(row["status"]),
             created_at=row["created_at"],

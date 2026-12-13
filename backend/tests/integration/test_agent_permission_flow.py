@@ -110,8 +110,11 @@ async def test_run_loop_prompt_mode_yields_permission_request_then_executes_on_a
         "risk",
         "message",
         "created_at",
+        # 2026-12-06：触发审批的工具调用 id（前端工具卡「等待审批」关联键）。
+        "tool_call_id",
     }
     assert payload["tool_name"] == "bash"
+    assert payload["tool_call_id"] == "call_term"
     assert payload["request_id"] == answered["request"].request_id
     # permission_request 在 ACTING 之后, OBSERVING 之前
     assert states.index(AgentState.ACTING) < states.index(AgentState.PERMISSION_REQUEST)

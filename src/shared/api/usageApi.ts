@@ -135,6 +135,12 @@ export interface SessionUsage {
   cache_creation_tokens: number;
   /** L8 PR-A: 该会话命中率派生 (0~1) */
   cache_hit_rate: number;
+  /** v34: 本会话全生命周期压缩遥测（content-free）；无事件时 total_events=0 */
+  compaction_stats?: CompactionStats | null;
+  /** P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free） */
+  cache_attribution?: CacheAttribution | null;
+  /** P2-E: TTL 过期机会观测（cache warmer 决策输入，content-free） */
+  cache_warm_observation?: CacheWarmObservation | null;
   // U17 (round4): 最近一次请求的模型与 prompt 用量——ContextMeter 数据源。
   // 上一轮 prompt_tokens 即当前上下文占用的最佳代理;无记录时为 null。
   last_model: string | null;
@@ -182,7 +188,7 @@ export interface ContextBreakdown {
 
 export interface ContextSource {
   /** base_system | sage_md | project_overview | project_constraints | project_materials |
-   *  skills | memory | attachments | environment | other_dynamic */
+   *  skills | skill_notice | instructions_notice | skills_activated | memory | attachments | environment | other_dynamic */
   key: string;
   tokens: number;
   /** 该来源块出现的次数（base_system / other_dynamic 恒为 0） */
@@ -206,6 +212,58 @@ export interface ContextSourceItem {
   label: string;
   /** 该条是否被单条预算截断 */
   truncated?: boolean;
+}
+
+/** v34: 压缩事件聚合统计（content-free，来自 compaction_events 表） */
+export interface CompactionStats {
+  /** 统计窗口天数；0 表示单会话全生命周期 */
+  window_days: number;
+  total_events: number;
+  outcomes: Record<string, number>;
+  kinds: Record<string, number>;
+  triggers: Record<string, number>;
+  /** committed / total（0~1） */
+  success_rate: number;
+  avg_tokens_before: number;
+  avg_tokens_after: number;
+  avg_tokens_saved: number;
+  /** 平均节省占比（0~1） */
+  avg_savings_ratio: number;
+  avg_duration_ms: number;
+  /** 失败异常类名 → 次数 */
+  failure_classes: Record<string, number>;
+}
+
+/** P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free） */
+export interface CacheAttribution {
+  kind: 'warm' | 'break' | 'small_prompt' | 'no_data' | 'unavailable' | 'route_changed';
+  reason?: 'compaction' | 'ttl_expired' | 'history_rewrite' | 'prefix_drift' | 'unknown' | null;
+  gap_seconds?: number;
+  previous_cache_hit?: number;
+  current_cache_hit?: number;
+  /** P2-G：route_changed 时的前后路由（端点/模型切换即缓存域切换） */
+  previous_model?: string | null;
+  current_model?: string | null;
+  previous_endpoint_id?: string | null;
+  current_endpoint_id?: string | null;
+}
+
+/** P2-E: cache warmer 观测 —— TTL 过期导致的重编码机会（content-free） */
+export interface CacheWarmObservation {
+  ttl_seconds: number;
+  near_expiry_margin_seconds: number;
+  /** 最近观测窗口内的主链路请求数 */
+  samples: number;
+  /** 其中确证过缓存命中的请求数 */
+  hit_evidence_samples: number;
+  /** 上一请求命中、本轮因 TTL 过期未命中的次数 */
+  ttl_expired_count: number;
+  /** 其中间隔在近到期窗口内（一次 keep-alive 大概率可救）的次数 */
+  near_expiry_count: number;
+  /** 本可命中却被重编码的 token 合计 */
+  missed_tokens: number;
+  /** 近到期子集的 missed tokens */
+  missed_tokens_near_expiry: number;
 }
 
 export async function fetchSessionUsage(sessionId: string): Promise<SessionUsage> {

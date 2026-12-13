@@ -14,15 +14,16 @@ import contextlib
 import dataclasses
 import json
 import logging
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, FrozenSet, Iterable, List, Optional
 
 from backend.agents.profiles import get_enabled_agent
 from backend.chat.specialist_binding import PRIMARY_AGENT_ID, resolve_bound_specialist
 from backend.chat.specialist_prompt_composer import compose_system_prompt
 from backend.core.lazy import load_attr, module_getattr
 from backend.core.legacy.agent_state import AgentEvent
-from backend.domain.tool_policy import ToolPolicy
+from backend.domain.tool_policy import BACKGROUND_ALLOW, ToolPolicy
 from backend.orchestration.executor import LaneExecutor
+from backend.orchestration.heartbeat import LaneHeartbeatPinger
 from backend.orchestration.models import Lane
 from backend.orchestration.orch_settings import resolve_tool_call_budget
 from backend.orchestration.tdd_guard import TddGuard
@@ -101,6 +102,17 @@ def run_lane_accepts_backoff(fn: Any) -> bool:
     return func_accepts_kwarg(target, "backoff_secs")
 
 
+def run_lane_accepts_on_retry(fn: Any) -> bool:
+    """探测 ``run_lane_with_retry`` 是否接受 ``on_retry`` kwarg（2026-12-08）。
+
+    与 ``run_lane_accepts_backoff`` 同款穿透逻辑：旧的三参测试桩不得被
+    新 kwarg 打爆，只有真实函数或声明了该参数的 fake 才接收重试回调。
+    """
+    probe = getattr(fn, "side_effect", None)
+    target = probe if callable(probe) else fn
+    return func_accepts_kwarg(target, "on_retry")
+
+
 def _resolve_workflow_mode(task: Any) -> str:
     """解析任务的 workflow_mode：packet > parameters > env > 默认 "tdd"。
 
@@ -117,6 +129,22 @@ def _resolve_workflow_mode(task: Any) -> str:
     if explicit not in ("tdd", "fast"):
         explicit = task.parameters.get("workflow_mode") if hasattr(task, "parameters") else None
     return resolve_workflow_mode(explicit=explicit)
+
+
+def _with_upstream_results(user_content: str, task: Any) -> str:
+    """C1（2026-12-05）：上游依赖任务结果前置到 user prompt。
+
+    缺省/空键时原样返回（旧 prompt 逐字不变）；非 str 视为未声明。
+    """
+    upstream = None
+    if hasattr(task, "parameters") and isinstance(task.parameters, dict):
+        upstream = task.parameters.get("upstream_results")
+    if isinstance(upstream, str) and upstream.strip():
+        return (
+            "【上游任务结果（可直接引用，无需重复执行）】\n"
+            f"{upstream.strip()}\n\n" + user_content
+        )
+    return user_content
 
 
 def extract_json_payload(text: str) -> Optional[Dict[str, Any]]:
@@ -155,6 +183,36 @@ def extract_json_payload(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def build_child_tool_policy(
+    policy_root: Optional[str],
+    guard: Optional[Any],
+    denied_tools: Optional[FrozenSet[str]] = None,
+    background_mode: str = BACKGROUND_ALLOW,
+) -> Optional[ToolPolicy]:
+    """构造子 agent 的 ToolPolicy（TEC M3 防自派生扩展）。
+
+    与历史行为一致：``policy_root is None`` 时返回 ``None``（不注入策略），
+    除非续跑调度方显式要求收紧 —— ``denied_tools`` 非空或 ``background_mode``
+    不是 ``"allow"``。
+
+    设计点：
+    - ``resolve_tool_call_budget()`` 保持 UI 设置 > env > 默认值的优先级。
+    - 拒绝策略（denied_tools / background deny）从 SubagentRunner 注入，
+      不依赖 UI 配置 —— 续跑调度方主动决定收窄子 agent 的权限面。
+    """
+    denied = denied_tools or frozenset()
+    has_restriction = bool(denied) or background_mode != BACKGROUND_ALLOW
+    if policy_root is None and not has_restriction:
+        return None
+    return ToolPolicy(
+        workspace_root=policy_root,
+        max_tool_calls_per_run=resolve_tool_call_budget(),
+        tdd_guard=guard,
+        denied_tools=denied,
+        background_mode=background_mode,
+    )
+
+
 class SubagentRunner:
     """经 ``LaneExecutor.agent_runner`` 契约执行单个编排子任务。"""
 
@@ -169,6 +227,16 @@ class SubagentRunner:
         context_task_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         pause_state: Optional[Any] = None,
+        # TEC M3.1: 续跑派发禁用工具 —— 注入到子 agent 的 ToolPolicy.denied_tools。
+        # None = 不禁用（保持历史行为）。
+        denied_tools: Optional[Iterable[str]] = None,
+        # TEC M3.2: 子代理后台派发策略 —— "allow"（默认，历史行为）/ "deny"。
+        # "deny" 时子 agent 构造的子 agent 不能再开后台任务。
+        background_mode: str = BACKGROUND_ALLOW,
+        # P1-6（2026-12-11）：只读验证子代理 —— True 时把 child 的工具注册表
+        # 结构性换装为只读集（read_file/list_dir/检索/浏览器，无写/执行工具）。
+        # reviewer lane 使用；默认 False 保持历史行为。
+        readonly: bool = False,
     ) -> None:
         self._llm_config = llm_config
         # P0-3 (2026-08-20): 取消事件 —— ChatDispatcher._cancelled 传入，
@@ -200,6 +268,12 @@ class SubagentRunner:
         # M2.5: 任务级暂停控制器 —— ChatDispatcher 每任务一份，透传给子
         # SageAgent.run_loop（迭代边界 wait_if_paused）。
         self._pause_state = pause_state
+        # TEC M3.1: 续跑派发禁用工具 —— 透传到子 agent 的 ToolPolicy.denied_tools。
+        self._denied_tools: FrozenSet[str] = frozenset(denied_tools or ())
+        # TEC M3.2: 子代理后台派发策略 —— 透传到子 agent 的 ToolPolicy.background_mode。
+        self._background_mode = background_mode
+        # P1-6: 只读模式 —— child 构造后换装只读工具注册表（reviewer lane）。
+        self._readonly = readonly
 
     async def __call__(self, task: Any, agent_id: Optional[str]) -> Dict[str, Any]:
         """Run one subtask via SageAgent.run_loop; return executor-usable dict.
@@ -233,16 +307,11 @@ class SubagentRunner:
             if workflow_mode == "tdd":
                 guard = TddGuard(mode="tdd")
 
-        policy = (
-            ToolPolicy(
-                workspace_root=policy_root,
-                # 修复：子 agent 通道此前完全忽略 UI 设置，恒为默认 25 ——
-                # 即使主 agent 预算调到 100 子 agent 仍卡 25 次。
-                max_tool_calls_per_run=resolve_tool_call_budget(),
-                tdd_guard=guard,
-            )
-            if policy_root
-            else None
+        policy = build_child_tool_policy(
+            policy_root,
+            guard,
+            self._denied_tools,
+            self._background_mode,
         )
 
         # 把 guard 写回 parameters，让 executor 在 agent_runner 返回后
@@ -273,15 +342,50 @@ class SubagentRunner:
                 f"{retry_hint.get('last_error')}\n"
                 "请调整方法，避免重蹈覆辙。\n\n" + user_content
             )
+        # P2: 父任务交接背景（规划层级父任务）——仅供参考，不是新指令。
+        # 缺省键时 prompt 与旧版逐字一致。
+        handoff_context = task.parameters.get("handoff_context")
+        if isinstance(handoff_context, str) and handoff_context.strip():
+            user_content = handoff_context.strip() + "\n\n" + user_content
+        # M12 (2026-12-04): 事实账本回读 —— 规划期已确认的事实随任务包下发，
+        # 子代理可直接作为依据，避免重复侦察。缺省键时 prompt 与旧版逐字一致。
+        fact_context = task.parameters.get("fact_context")
+        if isinstance(fact_context, str) and fact_context.strip():
+            user_content = (
+                "【事实账本 · 规划期已确认（可作为事实依据）】\n"
+                f"{fact_context.strip()}\n\n" + user_content
+            )
+
+        # C1（2026-12-05）：上游依赖任务的输出注入 —— 让 DAG 的依赖真正
+        # 传递信息，而不只是执行顺序。缺省键时 prompt 与旧版逐字一致。
+        user_content = _with_upstream_results(user_content, task)
 
         agent_cls = load_attr(_AGENT_MODULE, "SageAgent", globals())
         child_kwargs: Dict[str, Any] = {"agent_id": agent_id, "policy": policy}
+        # P1-6：只读 reviewer 不需要记忆栈/全量注册表 —— bare 构造后再换装
+        # 只读表（省一次全量注册 + MCP 冷启动）；老签名桩不支持 bare 时跳过。
+        if self._readonly and func_accepts_kwarg(agent_cls, "bare"):
+            child_kwargs["bare"] = True
         # M2.5: 窄签名测试桩不含 pause_state —— 探测后透传。
         if self._pause_state is not None and func_accepts_kwarg(
             agent_cls, "pause_state"
         ):
             child_kwargs["pause_state"] = self._pause_state
         child = agent_cls(**child_kwargs)
+        # P1-6（2026-12-11）：只读验证子代理 —— 结构性换装只读工具注册表。
+        # 工作区根优先用本任务的 policy_root（reviewer 由 run_review 传编排
+        # workspace；缺省退化为临时 scratch，只读且不写用户工作区）。
+        if self._readonly:
+            from backend.tools.agent_tool import build_readonly_tool_registry
+
+            readonly_policy = (
+                ToolPolicy(workspace_root=str(policy_root)) if policy_root else None
+            )
+            readonly_registry = build_readonly_tool_registry(readonly_policy)
+            child.tool_registry = readonly_registry
+            child._owned_workspace_root = getattr(  # noqa: SLF001 — 生命周期元数据
+                readonly_registry, "_owned_workspace_root", None
+            )
         # live-events P1: auto 模式注入自动批准包装 enforcer（非危险工具
         # 放行，破坏性/可疑/边界升级仍转人工）。构造失败 → None → 子代理
         # 走默认路径（从 settings 现读，逐次审批）。
@@ -367,6 +471,14 @@ class SubagentRunner:
                 # 等待 cancel 完成，避免任务泄漏
                 with contextlib.suppress(asyncio.CancelledError):
                     await watcher
+            # P1-6：只读 reviewer 在无工作区根时退化为自有临时工作区 ——
+            # 用后清理，避免每次复核遗留临时目录。
+            if self._readonly:
+                owned_root = getattr(child, "_owned_workspace_root", None)
+                if owned_root:
+                    from backend.tools.agent_tool import _cleanup_subagent_workspace
+
+                    _cleanup_subagent_workspace(owned_root)
 
         if not collected:
             if self._interrupt_event is not None and self._interrupt_event.is_set():
@@ -521,6 +633,9 @@ async def run_lane_with_retry(
     lane: Lane,
     agent_id: Optional[str],
     backoff_secs: Optional[List[int]] = None,
+    *,
+    heartbeat_interval_s: float = 60.0,
+    on_retry: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """执行 lane 并在 executor 返回 ``retrying`` 时循环再调（retry 语义）。
 
@@ -533,20 +648,51 @@ async def run_lane_with_retry(
     在重试前退避（索引按 retry_count-1 取，越界取末位）——该字段自 2026-08
     声明以来一直无消费者，重试是立即连发。退避计入任务 wall-clock 超时预算
     （O2 的 wait_for 包裹整个 _run_subagent），不会失控。
+
+    ``heartbeat_interval_s``：执行期间 lane 心跳 pinger 的刷新间隔（默认
+    60s；测试可注入短间隔以验证启动/停止）。
+
+    ``on_retry``：2026-12-08 —— 每当 executor 返回 ``retrying``（下一次
+    尝试前）回调一次，携带 result dict。调用方据此发布 canonical
+    ``task.retrying`` 事件；回调异常只记 debug，绝不影响重试循环。
     """
-    result = await executor.execute_lane(lane, agent_id)
-    while result.get("status") == "retrying":
-        if backoff_secs:
-            attempt = result.get("retry_count") or len(backoff_secs)
-            try:
-                index = max(0, int(attempt) - 1)
-            except (TypeError, ValueError):
-                index = 0
-            delay = backoff_secs[min(index, len(backoff_secs) - 1)]
-            if delay > 0:
-                logger.info(
-                    "lane %s 第 %s 次重试前退避 %ds", lane.lane_id, attempt, delay
-                )
-                await asyncio.sleep(delay)
+    # 2026-12-06：心跳生产端接线 —— LaneHeartbeat.last_ping_at 此前只在
+    # mark_running 时初始化一次，运行超过 stalled_after（默认 300s）的 lane
+    # 会被 HeartbeatMonitor 误判 STALLED。pinger 与执行尝试同生命周期
+    # （覆盖正常返回、重试退避、失败/取消全部路径），finally 中取消。
+    registry = getattr(executor, "lane_registry", None)
+    pinger = (
+        LaneHeartbeatPinger(
+            registry, lane.lane_id, interval_s=heartbeat_interval_s
+        )
+        if registry is not None
+        else None
+    )
+    if pinger is not None:
+        pinger.start()
+    try:
         result = await executor.execute_lane(lane, agent_id)
-    return result
+        while result.get("status") == "retrying":
+            # 2026-12-08：重试前回调（canonical task.retrying 生产端）。
+            if on_retry is not None:
+                try:
+                    on_retry(result)
+                except Exception as exc:  # noqa: BLE001 — 观测不得影响重试
+                    logger.debug("on_retry 回调失败 lane=%s: %s", lane.lane_id, exc)
+            if backoff_secs:
+                attempt = result.get("retry_count") or len(backoff_secs)
+                try:
+                    index = max(0, int(attempt) - 1)
+                except (TypeError, ValueError):
+                    index = 0
+                delay = backoff_secs[min(index, len(backoff_secs) - 1)]
+                if delay > 0:
+                    logger.info(
+                        "lane %s 第 %s 次重试前退避 %ds", lane.lane_id, attempt, delay
+                    )
+                    await asyncio.sleep(delay)
+            result = await executor.execute_lane(lane, agent_id)
+        return result
+    finally:
+        if pinger is not None:
+            await pinger.stop()

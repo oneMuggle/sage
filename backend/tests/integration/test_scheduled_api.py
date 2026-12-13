@@ -54,6 +54,12 @@ class TestScheduledApi:
         assert r.status_code == 200
         assert r.json() == []
 
+    def test_occurrences_empty_without_ledger(self, client: TestClient) -> None:
+        """无 SQLite（JSON/内存模式）时槽位账本端点返回空列表。"""
+        r = client.get("/api/v1/scheduled/occurrences")
+        assert r.status_code == 200
+        assert r.json() == {"occurrences": [], "count": 0}
+
     def test_create_recurring_task(self, client: TestClient) -> None:
         r = client.post(
             "/api/v1/scheduled/tasks",
@@ -70,6 +76,55 @@ class TestScheduledApi:
         assert body["name"] == "Daily brief"
         assert body["enabled"] is True
         assert body["id"].startswith("task-")
+
+    def test_create_with_timezone_roundtrips(self, client: TestClient) -> None:
+        r = client.post(
+            "/api/v1/scheduled/tasks",
+            json={
+                "name": "Shanghai morning",
+                "type": "recurring",
+                "schedule": {"kind": "recurring", "cron": "30 4 * * *"},
+                "session_id": "s-1",
+                "content": "hello",
+                "timezone": "Asia/Shanghai",
+            },
+        )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert body["timezone"] == "Asia/Shanghai"
+        listed = client.get("/api/v1/scheduled/tasks").json()
+        assert listed[0]["timezone"] == "Asia/Shanghai"
+
+    def test_create_rejects_invalid_timezone(self, client: TestClient) -> None:
+        r = client.post(
+            "/api/v1/scheduled/tasks",
+            json={
+                "name": "bad tz",
+                "type": "recurring",
+                "schedule": {"kind": "recurring", "cron": "30 4 * * *"},
+                "session_id": "s-1",
+                "content": "hello",
+                "timezone": "Mars/Olympus",
+            },
+        )
+        assert r.status_code == 422, r.text
+
+    def test_patch_timezone(self, client: TestClient) -> None:
+        created = client.post(
+            "/api/v1/scheduled/tasks",
+            json={
+                "name": "patchable",
+                "type": "recurring",
+                "schedule": {"kind": "recurring", "cron": "30 4 * * *"},
+                "session_id": "s-1",
+                "content": "hello",
+            },
+        ).json()
+        r = client.patch(
+            f"/api/v1/scheduled/tasks/{created['id']}", json={"timezone": "UTC"}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["timezone"] == "UTC"
 
     def test_create_rejects_bad_cron(self, client: TestClient) -> None:
         r = client.post(
@@ -213,10 +268,11 @@ class TestScheduledAuditContracts:
         assert failed["last_attempt"] is not None
         assert failed["last_run"] is None
         assert failed["last_error"]
-        assert failed["enabled"] is False
+        # 手动触发使用独立台账：失败不改变原计划（任务仍启用、作业仍在）。
+        assert failed["enabled"] is True
         restarted = SchedulerService(scheduler._store_path, message_repo, session_repo)
         assert restarted.get_task(created["id"]).last_status == "failed"
-        assert restarted._scheduler.get_job(created["id"]) is None
+        assert restarted._scheduler.get_job(created["id"]) is not None
         message_repo.insert.side_effect = None
         succeeded = client.post("/api/v1/scheduled/tasks/" + created["id"] + "/run").json()
         assert succeeded["last_status"] == "succeeded"
@@ -264,7 +320,9 @@ class TestScheduledAuditContracts:
         assert client.patch("/api/v1/scheduled/tasks/" + created["id"], json={"unimplemented": True}).status_code == 422
 
 
-    def test_create_and_run_task_with_max_runs_budget(self, client: TestClient) -> None:
+    def test_create_and_run_task_with_max_runs_budget(
+        self, client: TestClient, scheduler: SchedulerService
+    ) -> None:
         created = client.post(
             "/api/v1/scheduled/tasks",
             json={
@@ -281,11 +339,18 @@ class TestScheduledAuditContracts:
         assert task["max_runs"] == 1
         assert task["run_count"] == 0
 
+        # 手动触发不消耗 max_runs 预算（独立台账）。
         ran = client.post(f"/api/v1/scheduled/tasks/{task['id']}/run")
         assert ran.status_code == 200
         updated = ran.json()
-        assert updated["run_count"] == 1
-        assert updated["enabled"] is False
+        assert updated["run_count"] == 0
+        assert updated["enabled"] is True
+
+        # 计划触发才消耗预算。
+        scheduler._fire(scheduler.get_task(task["id"]))
+        capped = scheduler.get_task(task["id"])
+        assert capped.run_count == 1
+        assert capped.enabled is False
 
 
     def test_recurring_task_auto_pauses_when_max_runs_budget_reached(
@@ -302,13 +367,14 @@ class TestScheduledAuditContracts:
         assert task.run_count == 0
         assert task.max_runs == 2
 
-        scheduler.run_now(task.id)
+        # 计划触发（非手动）消耗预算。
+        scheduler._fire(scheduler.get_task(task.id))
         after_first = scheduler.get_task(task.id)
         assert after_first.run_count == 1
         assert after_first.enabled is True
         assert after_first.next_run is not None
 
-        scheduler.run_now(task.id)
+        scheduler._fire(scheduler.get_task(task.id))
         after_second = scheduler.get_task(task.id)
         assert after_second.run_count == 2
         assert after_second.enabled is False

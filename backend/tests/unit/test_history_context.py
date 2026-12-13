@@ -150,7 +150,12 @@ def test_request_messages_order_and_notice():
     assert messages[2]["content"] == "历史1"
 
 
-def test_request_messages_truncation_notice_in_system():
+def test_request_messages_truncation_notice_in_tail():
+    """省略说明落在**尾部**独立 system 消息，头部 system 不含它。
+
+    P1-7：省略条数每轮不同，拼进头部 system 会让头部逐字节变化 →
+    prompt cache 前缀整段失效（长会话必然触发截断）。
+    """
     rows = [_row("user", "很长" * 500 + str(i)) for i in range(20)]
     messages, omitted = build_request_messages(
         system_content="SYS",
@@ -159,11 +164,43 @@ def test_request_messages_truncation_notice_in_system():
         budget_tokens=50,
     )
     assert omitted > 0
-    assert "省略了最早的" in messages[0]["content"]
-    # messages = [system, *kept, user] → kept 数 = len(messages) - 2
-    assert omitted == 20 - (len(messages) - 2)
+    # 头部 system 保持原样（无省略说明）→ 跨轮逐字节稳定
+    assert messages[0]["content"] == "SYS"
+    # 说明在尾部：倒数第二条是 system（省略说明），最后一条是 user
+    assert messages[-1]["role"] == "user"
+    assert messages[-2]["role"] == "system"
+    assert "省略了最早的" in messages[-2]["content"]
+    assert str(omitted) in messages[-2]["content"]
+    # messages = [system, *kept, notice, user] → kept 数 = len(messages) - 3
+    assert omitted == 20 - (len(messages) - 3)
     # 保留的尾部历史完整：最后一条历史 == 最后一行
-    assert messages[-2]["content"] == rows[-1].content
+    assert messages[-3]["content"] == rows[-1].content
+
+
+def test_request_messages_head_stable_across_truncation():
+    """长会话（触发截断）前后，头部 system 逐字节不变。
+
+    回归 P1-7：省略说明曾拼在头部 system 上，导致每轮头部都不同 ——
+    长会话的 prompt cache 形同虚设。
+    """
+    short_rows = [_row("user", "短历史")]
+    long_rows = [_row("user", "很长" * 500 + str(i)) for i in range(20)]
+
+    short_messages, short_omitted = build_request_messages(
+        system_content="SYS",
+        user_text="新问题",
+        history_rows=short_rows,
+        budget_tokens=100000,
+    )
+    long_messages, long_omitted = build_request_messages(
+        system_content="SYS",
+        user_text="新问题",
+        history_rows=long_rows,
+        budget_tokens=50,
+    )
+    assert short_omitted == 0
+    assert long_omitted > 0
+    assert short_messages[0]["content"] == long_messages[0]["content"] == "SYS"
 
 
 def test_request_messages_without_attachment_block():

@@ -55,6 +55,7 @@ class LaneHeartbeatOut(BaseModel):
 class LaneOut(BaseModel):
     lane_id: str
     task_id: str
+    run_id: Optional[str] = None
     agent_id: Optional[str] = None
     status: LaneStatus
     created_at: int
@@ -145,6 +146,7 @@ def _to_lane_out(lane: Lane) -> LaneOut:
     return LaneOut(
         lane_id=lane.lane_id,
         task_id=lane.task_id,
+        run_id=lane.run_id,
         agent_id=lane.agent_id,
         status=lane.status,
         created_at=lane.created_at,

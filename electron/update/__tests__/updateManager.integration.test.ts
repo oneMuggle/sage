@@ -41,8 +41,12 @@ import { UpdateManager } from '../../../electron/updateManager';
 import { ProviderRegistry } from '../../../electron/update/providers/registry';
 import { ProviderStore } from '../../../electron/update/providerStore';
 import { createGenericHttpProvider } from '../../../electron/update/providers/genericHttp';
-import { BUILTIN_GENERIC_CONFIG } from '../../../electron/update/featureFlag';
+import { createGithubReleasesProvider } from '../../../electron/update/providers/github';
+import { BUILTIN_GITHUB_CONFIG } from '../../../electron/update/featureFlag';
 import Store from 'electron-store';
+
+// Dummy public key for generic-http test configs (base64-encoded test value)
+const TEST_PUBLIC_KEY = 'dGVzdC1rZXk=';
 
 function resetStore(): void {
   const MockStore = Store as unknown as { new (): { _reset: () => void } };
@@ -54,22 +58,24 @@ describe('UpdateManager integration with provider', () => {
     resetStore();
   });
 
-  it('init falls back to built-in Generic when no user provider is configured', async () => {
+  it('init falls back to built-in GitHub provider when no user provider is configured', async () => {
     const store = new ProviderStore();
     const registry = new ProviderRegistry();
-    registry.register('generic-http', (cfg) =>
-      createGenericHttpProvider({
+    registry.register('github', (cfg) =>
+      createGithubReleasesProvider({
         id: cfg.id,
         displayName: cfg.displayName,
-        config: cfg.config as Parameters<typeof createGenericHttpProvider>[0]['config'],
+        config: cfg.config as Parameters<typeof createGithubReleasesProvider>[0]['config'],
       }),
     );
     const mgr = new UpdateManager({ providerStore: store, providerRegistry: registry });
     await mgr.init();
-    // activeProvider should be the built-in generic-http fallback
-    const ap = (mgr as unknown as { activeProvider: { type: string } | null }).activeProvider;
+    // activeProvider should be the built-in GitHub fallback
+    const ap = (mgr as unknown as { activeProvider: { type: string; id: string } | null })
+      .activeProvider;
     expect(ap).toBeTruthy();
-    expect(ap!.type).toBe('generic-http');
+    expect(ap!.type).toBe('github');
+    expect(ap!.id).toBe(BUILTIN_GITHUB_CONFIG.id);
   });
 
   it('init uses the user-configured default provider when one is present', async () => {
@@ -91,7 +97,7 @@ describe('UpdateManager integration with provider', () => {
       isDefault: true,
       config: {
         manifestUrl: 'https://example.com/manifest',
-        publicKey: BUILTIN_GENERIC_CONFIG.config.publicKey,
+        publicKey: TEST_PUBLIC_KEY,
         channelMap: { stable: true },
         requireArtifactSignature: true as const,
       },
@@ -138,7 +144,7 @@ describe('UpdateManager integration with provider', () => {
       isDefault: true,
       config: {
         manifestUrl: 'https://example.com/manifest',
-        publicKey: BUILTIN_GENERIC_CONFIG.config.publicKey,
+        publicKey: TEST_PUBLIC_KEY,
         channelMap: { stable: true },
         requireArtifactSignature: true as const,
       },
@@ -150,7 +156,7 @@ describe('UpdateManager integration with provider', () => {
       isDefault: false,
       config: {
         manifestUrl: 'https://example.com/manifest',
-        publicKey: BUILTIN_GENERIC_CONFIG.config.publicKey,
+        publicKey: TEST_PUBLIC_KEY,
         channelMap: { stable: true },
         requireArtifactSignature: true as const,
       },

@@ -36,7 +36,7 @@ def _run_observe(agent, tc, args, hooks, messages, content, is_error):
 
     return asyncio.get_event_loop().run_until_complete(
         agent._post_tool_observe(
-            tc, args, hooks, messages, content, is_error, cap_fn=lambda c: c
+            tc, args, hooks, messages, content, is_error, cap_fn=lambda c, name="": c
         )
     )
 
@@ -85,14 +85,14 @@ class TestPostToolObserve:
             new=AsyncMock(return_value=_hook_outcome()),
         ):
             await agent._post_tool_observe(
-                _tc(), {}, [], [], "坏了", True, cap_fn=lambda c: c
+                _tc(), {}, [], [], "坏了", True, cap_fn=lambda c, name="": c
             )
             agent._maybe_fire_error_hook.assert_awaited_once_with(
                 [], "read_file", "坏了", True
             )
 
             await agent._post_tool_observe(
-                _tc(), {}, [], [], "好了", False, cap_fn=lambda c: c
+                _tc(), {}, [], [], "好了", False, cap_fn=lambda c, name="": c
             )
             assert agent._maybe_fire_error_hook.await_count == 2
             agent._maybe_fire_error_hook.assert_awaited_with(

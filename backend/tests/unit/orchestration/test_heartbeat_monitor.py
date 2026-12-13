@@ -13,22 +13,38 @@ from types import SimpleNamespace
 import pytest
 
 from backend.orchestration.heartbeat import HeartbeatMonitor
-from backend.orchestration.models import HeartbeatStatus, LaneStatus
+from backend.orchestration.models import (
+    HeartbeatStatus,
+    Lane,
+    LaneHeartbeat,
+    LaneStatus,
+)
 
 pytestmark = pytest.mark.unit
 
 
 def _make_lane(lane_id="lane-1", ping_ago_s=0.0, transport_alive=True,
                status=LaneStatus.RUNNING):
+    # 生产模型 LaneHeartbeat.last_ping_at 是毫秒（models.py），假时间戳必须同单位，
+    # 否则测试会掩盖 check_heartbeats 的秒/毫秒混用缺陷（2026-12-05 修复）。
     return SimpleNamespace(
         id=lane_id,
         status=status,
         heartbeat=SimpleNamespace(
-            last_ping_at=time.time() - ping_ago_s,
+            last_ping_at=int(time.time() * 1000) - int(ping_ago_s * 1000),
             transport_alive=transport_alive,
             status=HeartbeatStatus.HEALTHY,
         ),
     )
+
+
+def _make_real_lane(lane_id="lane-real", ping_ago_s=0.0):
+    """真实 Lane/LaneHeartbeat 模型（毫秒语义），防假时间戳再次掩盖单位缺陷。"""
+    lane = Lane(lane_id=lane_id, task_id="task-x", status=LaneStatus.RUNNING)
+    lane.heartbeat = LaneHeartbeat(
+        last_ping_at=int(time.time() * 1000) - int(ping_ago_s * 1000)
+    )
+    return lane
 
 
 class _FakeRegistry:
@@ -169,6 +185,32 @@ async def test_non_running_lanes_not_checked():
     monitor = HeartbeatMonitor(registry, stalled_after=300.0, dead_after=600.0)
     await monitor.check_heartbeats()
     assert done.heartbeat.status == HeartbeatStatus.HEALTHY
+
+
+@pytest.mark.asyncio()
+async def test_real_lane_model_millisecond_timestamps_stall_correctly():
+    """回归（2026-12-05）：真实模型 last_ping_at 为毫秒，检查必须按毫秒比较。"""
+    stale = _make_real_lane("lane-stale", ping_ago_s=400)
+    dead = _make_real_lane("lane-dead", ping_ago_s=700)
+    stalled_calls = []
+    dead_calls = []
+
+    async def on_stalled(ln):
+        stalled_calls.append(ln)
+
+    async def on_dead(ln):
+        dead_calls.append(ln)
+
+    registry = _FakeRegistry([stale, dead])
+    monitor = HeartbeatMonitor(
+        registry, stalled_after=300.0, dead_after=600.0,
+        on_stalled=on_stalled, on_dead=on_dead,
+    )
+    await monitor.check_heartbeats()
+    assert stale.heartbeat.status == HeartbeatStatus.STALLED
+    assert dead.heartbeat.status == HeartbeatStatus.TRANSPORT_DEAD
+    assert stalled_calls == [stale]
+    assert dead_calls == [dead]
 
 
 def test_monitor_start_stop_lifecycle():

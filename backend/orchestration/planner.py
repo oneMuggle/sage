@@ -21,9 +21,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.orchestration.llm_factory import build_llm_client_from_settings
 from backend.orchestration.models import Task, Team
+from backend.orchestration.plan_templates import (
+    fill_template_plan,
+    match_plan_template,
+)
 from backend.orchestration.task_registry import TaskRegistry
 from backend.orchestration.team_registry import TeamRegistry
 from backend.orchestration.workflow_mode import resolve_workflow_mode
+from backend.orchestration.write_scope import normalize_write_scopes
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +150,12 @@ def sanitize_llm_plan_tasks(raw_tasks: Any) -> List[Dict[str, Any]]:
             "high",
         ):
             parameters["complexity"] = complexity.strip().lower()
+
+        # P1-5（2026-12-11）：可选写范围（仓库相对路径前缀）—— 只用于
+        # 同波并行任务的写冲突告警（不做硬锁）。非法/越界项逐项丢弃。
+        writes = normalize_write_scopes(raw.get("writes"))
+        if writes:
+            parameters["writes"] = writes
 
         sanitized.append(
             {
@@ -331,7 +342,7 @@ class Planner:
 
         # Decompose using LLM or fallback to single-task decomposition.
         if self.llm_client is not None:
-            tasks, reasoning = await self._decompose_with_llm(
+            tasks, reasoning = await self._decompose_with_plan_template(
                 request, context, progress
             )
         else:
@@ -479,6 +490,33 @@ class Planner:
             reasoning=f"template: {template_id}",
         )
 
+    async def _decompose_with_plan_template(
+        self,
+        request: str,
+        context: Optional[Dict[str, Any]] = None,
+        progress: Optional[Callable[[str, str], Any]] = None,
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """M10 —— 模板命中则用模板骨架 + LLM 填充；未命中走原 LLM 分解路径。
+
+        模板命中但填充失败（LLM 报错 / 返回不可解析 / 拼不出任务）时回退到
+        原 ``_decompose_with_llm`` —— 模板是优化项，失败不改变既有行为。
+        """
+        template = match_plan_template(request)
+        if template is not None:
+            filled = await fill_template_plan(
+                template=template,
+                request=request,
+                base_prompt=self._build_decomposition_prompt(request, context),
+                llm_client=self.llm_client,
+                parse_response=self._parse_llm_response,
+                sanitize=self._sanitize_tasks,
+                stream=self._stream_decomposition,
+                progress=progress,
+            )
+            if filled is not None:
+                return filled
+        return await self._decompose_with_llm(request, context, progress)
+
     async def _decompose_with_llm(
         self,
         request: str,
@@ -567,10 +605,13 @@ class Planner:
         拆解约束，其余键维持原样 JSON dump：
 
         - ``clarifications``: List[str] —— 用户澄清结论，拆解必须遵守；
-        - ``scout_facts``: str —— 只读侦察员产出的事实清单，拆解的依据。
+        - ``scout_facts``: str —— 只读侦察员产出的事实清单，拆解的依据；
+        - ``fact_context``: str —— 同会话事实账本回读（M12），已验证事实。
         """
         clarifications: List[str] = []
         scout_facts = ""
+        fact_context = ""
+        session_references: List[Dict[str, Any]] = []
         rest: Dict[str, Any] = {}
         if isinstance(context, dict):
             for key, value in context.items():
@@ -578,15 +619,30 @@ class Planner:
                     clarifications = [str(item) for item in value if str(item).strip()]
                 elif key == "scout_facts" and isinstance(value, str) and value.strip():
                     scout_facts = value.strip()
+                elif key == "fact_context" and isinstance(value, str) and value.strip():
+                    fact_context = value.strip()
+                elif key == "session_references" and isinstance(value, list):
+                    session_references = value
                 else:
                     rest[key] = value
 
         sections: List[str] = []
         if scout_facts:
             sections.append(f"侦察发现（只读侦察员产出，拆解的事实依据）:\n{scout_facts}")
+        if fact_context:
+            sections.append(
+                f"事实账本（同一会话已验证事实，冲突项已标注）:\n{fact_context}"
+            )
         if clarifications:
             bullets = "\n".join(f"- {item}" for item in clarifications)
             sections.append(f"用户澄清结论（必须遵守，不得偏离）:\n{bullets}")
+        if session_references:
+            ref_lines = ["\n## 相关历史会话\n"]
+            for ref in session_references:
+                title = ref.get("title", "")
+                sid = ref.get("session_id", "")
+                ref_lines.append(f"- {title}（会话 {sid}）")
+            sections.append("\n".join(ref_lines))
         if rest:
             sections.append(f"其他上下文: {json.dumps(rest, indent=2, ensure_ascii=False)}")
         context_str = "\n\n".join(sections) if sections else "None"
@@ -627,6 +683,8 @@ Instructions:
 3. Use "agent_hint" to suggest an executor role (e.g. researcher, coder, memory_manager) or omit.
 3b. For every task add "estimated_iterations" (integer 1-{MAX_ESTIMATED_ITERATIONS}: expected ReAct
     iterations) and "complexity" (one of low / medium / high).
+3c. Optionally add "writes": a list of workspace-relative file or directory paths this task
+    expects to modify (used only for parallel write-conflict warnings; omit when unsure).
 4. Keep titles short; descriptions carry the detail (做什么 / 涉及对象 / 预期产出 / 完成定义（验收标准）).{extra_rule}
 
 Output format — return ONLY valid JSON, no markdown fences, no extra text:
@@ -640,7 +698,8 @@ Output format — return ONLY valid JSON, no markdown fences, no extra text:
       "parent_task_id": null,
       "agent_hint": "researcher",
       "estimated_iterations": 4,
-      "complexity": "medium"
+      "complexity": "medium",
+      "writes": []
     }}
   ],
   "reasoning": "Explanation of the decomposition strategy"

@@ -145,10 +145,17 @@
   ; 安全软件拦截时，用户可改用浏览器打开 Sage；不依赖 Electron/Chromium。
   DetailPrint "Creating Sage Web Mode shortcut..."
   CreateShortCut "$SMPROGRAMS\Sage 网页模式.lnk" "$INSTDIR\SageWeb.cmd" "" "$INSTDIR\Sage.exe" 0 SW_SHOWNORMAL
+
+  ; 2026-12-12: 终端模式入口 —— 开始菜单「Sage 终端模式」。
+  ; 指向 SageCLI.cmd（extraFiles 已复制到安装根目录）。Electron 与浏览器都
+  ; 不可用时，用户仍可在终端使用聊天/会话/审批/技能/任务等核心能力。
+  DetailPrint "Creating Sage Console shortcut..."
+  CreateShortCut "$SMPROGRAMS\Sage 终端模式.lnk" "$INSTDIR\SageCLI.cmd" "" "$INSTDIR\Sage.exe" 0 SW_SHOWNORMAL
 !macroend
 
 !macro customUnInstall
   ; 清理救援工具 / 网页模式快捷方式（electron-builder 默认只清理自己创建的 Sage 快捷方式）
   Delete "$SMPROGRAMS\Sage 修复工具.lnk"
   Delete "$SMPROGRAMS\Sage 网页模式.lnk"
+  Delete "$SMPROGRAMS\Sage 终端模式.lnk"
 !macroend

@@ -1,0 +1,36 @@
+{
+  "id": "refactor",
+  "name": "重构",
+  "description": "现状盘点 → 重构执行 → 行为等价验证",
+  "match_keywords": [
+    "重构",
+    "重写",
+    "拆分模块",
+    "解耦",
+    "整理代码",
+    "refactor",
+    "cleanup",
+    "restructure",
+    "decouple"
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "goal": "盘点现状与对外契约：{request}",
+      "acceptance": "列出现有结构、公开接口与必须保持不变的外部行为",
+      "depends_on": []
+    },
+    {
+      "id": "t2",
+      "goal": "执行重构改动：{request}",
+      "acceptance": "内部结构按目标调整，公开接口保持向后兼容",
+      "depends_on": ["t1"]
+    },
+    {
+      "id": "t3",
+      "goal": "验证行为等价：{request}",
+      "acceptance": "既有测试全部通过，重构前后可观察行为一致",
+      "depends_on": ["t2"]
+    }
+  ]
+}

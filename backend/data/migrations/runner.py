@@ -42,6 +42,57 @@ from backend.data.migrations.v22_rule_extraction_metadata import (
 from backend.data.migrations.v23_presentation_templates import (
     _v23_presentation_templates,
 )
+from backend.data.migrations.v24_task_claim_columns_and_outbox import (
+    _v24_task_claim_columns_and_outbox,
+)
+from backend.data.migrations.v25_session_target import _v25_session_target
+from backend.data.migrations.v26_task_run_ledger import _v26_task_run_ledger
+from backend.data.migrations.v27_off_peak_tasks import _v27_off_peak_tasks
+from backend.data.migrations.v28_compaction_events import _v28_compaction_events
+from backend.data.migrations.v29_fact_ledger import _v29_fact_ledger
+from backend.data.migrations.v30_task_system_correctness import (
+    _v30_task_system_correctness,
+)
+from backend.data.migrations.v31_scheduled_occurrences import (
+    _v31_scheduled_occurrences,
+)
+from backend.data.migrations.v32_lane_run_id import _v32_lane_run_id
+from backend.data.migrations.v33_off_peak_priority import _v33_off_peak_priority
+from backend.data.migrations.v34_compaction_telemetry import (
+    _v34_compaction_telemetry,
+)
+from backend.data.migrations.v35_service_leases import _v35_service_leases
+from backend.data.migrations.v36_task_system_reliability import (
+    _v36_task_system_reliability,
+)
+from backend.data.migrations.v37_goal_verifier_plan_revisions import (
+    _v37_goal_verifier_plan_revisions,
+)
+from backend.data.migrations.v38_capacity_groups import _v38_capacity_groups
+from backend.data.migrations.v39_goal_wait_quality_gates import (
+    _v39_goal_wait_quality_gates,
+)
+from backend.data.migrations.v40_notification_outbox_history import (
+    _v40_notification_outbox_history,
+)
+from backend.data.migrations.v41_scheduled_task_timezone import (
+    _v41_scheduled_task_timezone,
+)
+from backend.data.migrations.v42_off_peak_dedupe_failure_kind import (
+    _v42_off_peak_dedupe_failure_kind,
+)
+from backend.data.migrations.v43_agent_deliveries import (
+    _v43_agent_deliveries,
+)
+from backend.data.migrations.v44_background_jobs_process_identity import (
+    _v44_background_jobs_process_identity,
+)
+from backend.data.migrations.v45_goal_runtime_identity import (
+    _v45_goal_runtime_identity,
+)
+from backend.data.migrations.v46_wiki_research_jobs import (
+    _v46_wiki_research_jobs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -611,6 +662,61 @@ register_migration(20, "usage_events_run_id", _v20_usage_events_run_id)
 register_migration(21, "orch_tasks_composite_pk", _v21_orch_tasks_composite_pk)
 register_migration(22, "rule_extraction_metadata", _v22_rule_extraction_metadata)
 register_migration(23, "presentation_templates", _v23_presentation_templates)
+register_migration(
+    24, "task_claim_columns_and_outbox", _v24_task_claim_columns_and_outbox
+)
+register_migration(25, "session_target", _v25_session_target)
+register_migration(26, "task_run_ledger", _v26_task_run_ledger)
+register_migration(27, "off_peak_tasks", _v27_off_peak_tasks)
+register_migration(28, "compaction_events", _v28_compaction_events)
+register_migration(29, "fact_ledger", _v29_fact_ledger)
+register_migration(
+    30, "task_system_correctness", _v30_task_system_correctness
+)
+register_migration(
+    31, "scheduled_occurrences", _v31_scheduled_occurrences
+)
+register_migration(32, "lane_run_id", _v32_lane_run_id)
+register_migration(33, "off_peak_priority", _v33_off_peak_priority)
+register_migration(34, "compaction_telemetry", _v34_compaction_telemetry)
+register_migration(35, "service_leases", _v35_service_leases)
+register_migration(
+    36, "task_system_reliability", _v36_task_system_reliability
+)
+register_migration(
+    37,
+    "goal_verifier_plan_revisions",
+    _v37_goal_verifier_plan_revisions,
+)
+register_migration(38, "capacity_groups", _v38_capacity_groups)
+register_migration(
+    39, "goal_wait_quality_gates", _v39_goal_wait_quality_gates
+)
+register_migration(
+    40, "notification_outbox_history", _v40_notification_outbox_history
+)
+register_migration(
+    41, "scheduled_task_timezone", _v41_scheduled_task_timezone
+)
+register_migration(
+    42,
+    "off_peak_dedupe_failure_kind",
+    _v42_off_peak_dedupe_failure_kind,
+)
+register_migration(
+    43, "agent_deliveries", _v43_agent_deliveries
+)
+register_migration(
+    44,
+    "background_jobs_process_identity",
+    _v44_background_jobs_process_identity,
+)
+register_migration(
+    45, "goal_runtime_identity", _v45_goal_runtime_identity
+)
+register_migration(
+    46, "wiki_research_jobs", _v46_wiki_research_jobs
+)
 
 
 def ensure_version_table(conn: Any) -> None:

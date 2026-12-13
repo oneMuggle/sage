@@ -21,7 +21,7 @@ from backend.data.orchestration_repo import (
     LaneRepository,
     TaskRepository,
 )
-from backend.domain.orch_events import RunEvent, TaskEventType
+from backend.domain.orch_events import LaneEventType, RunEvent
 from backend.orchestration.events import EventRecorder
 from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.lane_registry import LaneRegistry
@@ -124,8 +124,8 @@ def test_no_run_id_is_silent(registries, sample_lane):
     assert sink.published == []
 
 
-def test_successful_run_publishes_queued_started_succeeded(registries, sample_lane):
-    """Happy path publishes canonical task.queued -> task.started -> task.succeeded."""
+def test_successful_run_publishes_ready_running_succeeded(registries, sample_lane):
+    """Happy path publishes canonical lane.ready -> lane.running -> lane.succeeded."""
     sink = FakeSink()
 
     async def runner(task, agent_id):
@@ -144,9 +144,9 @@ def test_successful_run_publishes_queued_started_succeeded(registries, sample_la
 
     types = [e.event_type for e in sink.published]
     assert types == [
-        TaskEventType.TASK_QUEUED.value,
-        TaskEventType.TASK_STARTED.value,
-        TaskEventType.TASK_SUCCEEDED.value,
+        LaneEventType.LANE_READY.value,
+        LaneEventType.LANE_RUNNING.value,
+        LaneEventType.LANE_SUCCEEDED.value,
     ]
     # Each event should carry the correct run_id and entity task_id.
     for event in sink.published:
@@ -158,8 +158,8 @@ def test_successful_run_publishes_queued_started_succeeded(registries, sample_la
     assert succeeded.payload.get("result_keys") == ["output"]
 
 
-def test_failure_publishes_queued_started_failed(registries, sample_lane):
-    """Failure path publishes task.failed with error metadata."""
+def test_failure_publishes_ready_running_failed(registries, sample_lane):
+    """Failure path publishes lane.failed with error metadata."""
     sink = FakeSink()
 
     async def runner(task, agent_id):
@@ -178,16 +178,16 @@ def test_failure_publishes_queued_started_failed(registries, sample_lane):
 
     types = [e.event_type for e in sink.published]
     assert types == [
-        TaskEventType.TASK_QUEUED.value,
-        TaskEventType.TASK_STARTED.value,
-        TaskEventType.TASK_FAILED.value,
+        LaneEventType.LANE_READY.value,
+        LaneEventType.LANE_RUNNING.value,
+        LaneEventType.LANE_FAILED.value,
     ]
     failed = sink.published[-1]
     assert failed.payload["error"] == "boom"
 
 
 def test_retry_publishes_retrying(registries):
-    """Retry path emits task.retrying."""
+    """Retry path emits lane.retrying."""
     # Create a task with a retry recovery policy via TaskPacket.
     task = registries["task_registry"].create_task(
         name="retry-task",
@@ -223,18 +223,18 @@ def test_retry_publishes_retrying(registries):
     assert result["status"] == "retrying"
 
     types = [e.event_type for e in sink.published]
-    # queued -> started -> (failed attempt triggers) retrying
-    assert TaskEventType.TASK_RETRYING.value in types
+    # ready -> running -> (failed attempt triggers) retrying
+    assert LaneEventType.LANE_RETRYING.value in types
     # The retry event should carry the retry_count.
     retry_event = next(
-        e for e in sink.published if e.event_type == TaskEventType.TASK_RETRYING.value
+        e for e in sink.published if e.event_type == LaneEventType.LANE_RETRYING.value
     )
     assert retry_event.payload["retry_count"] == 1
     assert retry_event.payload["error"] == "transient"
 
 
-def test_cancel_publishes_cancelled(registries, sample_lane):
-    """cancel_lane emits task.cancelled."""
+def test_cancel_publishes_stopped(registries, sample_lane):
+    """cancel_lane emits lane.stopped."""
     sink = FakeSink()
     executor = LaneExecutor(
         lane_registry=registries["lane_registry"],
@@ -246,14 +246,14 @@ def test_cancel_publishes_cancelled(registries, sample_lane):
     result = asyncio.run(executor.cancel_lane(sample_lane, reason="user_stop"))
     assert result["status"] == "cancelled"
     assert len(sink.published) == 1
-    assert sink.published[0].event_type == TaskEventType.TASK_CANCELLED.value
+    assert sink.published[0].event_type == LaneEventType.LANE_STOPPED.value
     assert sink.published[0].payload["reason"] == "user_stop"
 
 
 def test_sink_exception_does_not_break_lane(registries, sample_lane, caplog):
     """A sink error must not fail the lane — observability is best-effort."""
     sink = FakeSink()
-    sink.fail_for_event = TaskEventType.TASK_STARTED.value
+    sink.fail_for_event = LaneEventType.LANE_RUNNING.value
 
     async def runner(task, agent_id):
         return {"ok": True}

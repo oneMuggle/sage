@@ -128,7 +128,8 @@ class TestSchedulerFireModeBranching:
 
         updated = svc._tasks[task.id]  # type: ignore[attr-defined]
         assert updated.last_status == "failed"
-        assert updated.last_error == "Execution timed out"
+        assert updated.last_error.startswith("Execution timed out")
+        assert "[retry 1/" in updated.last_error
         assert updated.last_result_message_id is None
         assert updated.last_duration_ms == 300_000
         # 失败不递增 run_count

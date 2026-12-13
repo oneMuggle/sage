@@ -1,0 +1,84 @@
+# 科研流水线状态机与 checkpoint 推进闭环
+
+> 2026-12-04 新增。把 9 阶段科研流水线（`backend/research_pipeline/`）从"内存状态外壳"升级为**可持久化、显式确认、可在 UI 内端到端推进**的闭环。
+> 设计参考：AR Score（`academic-research-skills`）的 FULL/SLIM/MANDATORY checkpoint 与 ResearchStudio 的磁盘状态编排。
+
+## 一、9 阶段与转换规则
+
+```
+IDEATION → LITERATURE → PLANNING → WRITING → PRE_INTEGRITY → REVIEW → REVISION → POST_INTEGRITY → FINALIZE
+                                                │ (FAIL → WRITING)  │ (accept → FINALIZE)
+                                                └──────────────────┤ (minor/major → REVISION)
+                                                                   └─ REVISION ↔ REVIEW（≤2 轮）
+```
+
+- 定义在 `models.py: PipelineStage` 与 `pipeline_state_machine.py: VALID_TRANSITIONS`。
+- `MAX_REVISION_ROUNDS = 2`：进入 REVISION 时 `revision_round` 递增，超限后禁止 REVISION → REVIEW。
+- `PRE_INTEGRITY` / `POST_INTEGRITY` 的 PASS/FAIL 决定下一阶段；`REVIEW` 的 `accept/minor/major` 决定去 FINALIZE 还是 REVISION，`reject` 终止推进（保持当前状态）。
+
+## 二、状态持久化（SQLite）
+
+`backend/research_pipeline/store.py` 沿用 `research_ideation/store.py` 的加锁事务模式：
+
+| 表 | 字段 |
+|---|---|
+| `research_pipelines` | `project_id`(PK) / `current_stage` / `status` / `revision_round` / `created_at` / `updated_at` |
+| `research_pipeline_checkpoints` | `id`(PK) / `project_id` / `stage` / `status` / `created_at` / `confirmed_at` / `user_decision` / `note` / `revision_round` |
+
+- checkpoint 历史只追加/改状态，不删除；读取按 `created_at, rowid` 装配 `PipelineState`。
+- 损坏行（未知 stage/status）读取时跳过并 `logger.warning`，不打断整体状态加载。
+- `SqliteStateStore` 是与内存 `StateStore` 同构的异步外观（`save`/`get`），由 `main.py` 通过 `store_factory` 懒加载注入；测试可直接注入内存实现。
+- `POST /init` 幂等：项目已存在时返回现有状态，不重置。
+
+## 三、Checkpoint 语义（显式确认）
+
+`backend/research_pipeline/checkpoints.py`：
+
+- **MANDATORY 阶段**（`PRE_INTEGRITY` / `REVIEW` / `POST_INTEGRITY`）必须显式确认，**不可跳过**。
+- `confirm_stage_checkpoint(state, cp_id, decision?, note?)`：确认当前阶段 PENDING checkpoint，记录决策与备注。
+- `skip_stage_checkpoint(state, cp_id, reason)`：仅非强制阶段可用，**理由必填**（空白拒绝），理由写入 `note`。
+- `advance_pipeline(state, target)`：**不再自动确认**——当前阶段 checkpoint 仍为 PENDING 时抛 `CheckpointError`（HTTP 409「阶段 X 尚未确认」）。
+- REVIEW 的决策在 confirm 时写入 `user_decision`；advance 时若请求未带 `decision`，回退使用该记录值推断目标阶段。
+
+## 四、REST / IPC 契约
+
+| 端点 | 说明 |
+|---|---|
+| `POST /api/v1/research-pipeline/init` | 初始化（幂等） |
+| `GET /api/v1/research-pipeline/{project_id}` | 查询状态（含 checkpoints 的 note） |
+| `POST /{project_id}/checkpoints/{cp_id}/confirm` | `{decision?, note?}` → 确认当前阶段 |
+| `POST /{project_id}/checkpoints/{cp_id}/skip` | `{reason}` → 跳过（强制阶段 409） |
+| `POST /{project_id}/advance` | 推进（未确认 → 409） |
+| `POST /{project_id}/integrity-check` | 7 模式完整性检查（不改变状态） |
+
+IPC 命令：`research_pipeline_confirm_checkpoint` / `research_pipeline_skip_checkpoint`（`electron/commandRoutes/research_pipeline.ts` + `electron/ipc-manifest.json`）。
+
+## 五、前端门禁条（StageGateBar）
+
+`src/features/research-workspace/components/StageGateBar.tsx` 渲染在每个阶段视图底部：
+
+- PENDING：可选备注 + 「确认并进入下一阶段」主按钮；非强制阶段显示「跳过本阶段」（`window.prompt` 收集理由）。
+- 已确认/已跳过但未推进（如网络失败）：主按钮变为「进入下一阶段」重试。
+- 各阶段前置条件通过 `disabledReason` 禁用主按钮（如写作阶段草稿为空、审稿阶段未运行审稿）。
+- REVIEW 阶段把 `report.decision` 传给 confirm；完整性阶段把 `integrityPassed` 传给 advance。
+
+Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `skipStageAndAdvance(reason)`；confirm 成功而 advance 失败时保留已确认状态以便重试。
+
+## 六、测试
+
+- `backend/tests/unit/test_research_pipeline/test_pipeline_store.py`：持久化往返、跨数据库实例读取、损坏行跳过、异步外观。
+- `backend/tests/unit/test_research_pipeline/test_checkpoints.py`：确认/跳过/强制阶段/空理由/未确认不可推进。
+- `backend/tests/unit/test_research_pipeline/test_router.py`：init 幂等、409 语义、REVIEW 决策流、完整性失败回退、跨 router 实例持久化。
+- 前端：`researchWorkspaceStore.test.ts`（confirm→advance 顺序、失败不推进、skip 必带理由）、`StageGateBar.test.tsx`（渲染/强制阶段/禁用态）。
+
+## 七、后续（不在本轮）
+
+- 阶段产物链与护照贯穿（project_id ↔ passport 绑定、handoff 合同）
+- literature 内核 HTTP API 与 UI 文献阶段接管
+- 分节写作 + 引用强制 + 汇编
+
+## 八、相关文档
+
+- [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
+- [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约
+- `docs/plans/2026-12-04_research-pipeline-closure.md` — 本轮实施计划（完成项已勾选）

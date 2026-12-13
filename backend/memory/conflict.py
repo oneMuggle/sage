@@ -49,7 +49,9 @@ NOOP_THRESHOLD = 0.97
 UPDATE_THRESHOLD = 0.78
 #: 语义相似度 >= SEMANTIC_UPDATE_THRESHOLD 视为同一事实的更新（取代）。
 #: 仅在语义嵌入器可用时生效；HashEmbedder（缺省）下整条语义路径关闭。
-SEMANTIC_UPDATE_THRESHOLD = 0.90
+#: 0.93（诊断建议 0.92–0.94 区间）：0.90 偏松，"路径 v1 vs v2"这类近义
+#: 但取值不同的事实会被误判 UPDATE 吞并；近重复仍由 NOOP（0.97）兜住。
+SEMANTIC_UPDATE_THRESHOLD = 0.93
 #: 语义取代的目标须与最高分候选相差不超过此值 —— 语义分数对模板化短句
 #: 普遍偏高（"喜欢用 Python"/"喜欢用 Rust" 常 >0.90），不设裕度会一次
 #: 失效多条互不相关的事实。只塌缩近似并列的候选。

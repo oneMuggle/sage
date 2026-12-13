@@ -1,4 +1,4 @@
-import { BookOpen, Wrench, ChevronDown, FileText, Zap } from 'lucide-react';
+import { BookOpen, ChevronDown, FileText, Zap } from 'lucide-react';
 import { memo, useMemo, useRef, useState } from 'react';
 
 import type { Artifact } from '../../features/artifacts/artifactApi';
@@ -28,9 +28,11 @@ import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 import { ContextMenu } from '../../shared/ui/ContextMenu/ContextMenu';
 
 import { AgentToolGroup, groupToolCallsByAgent } from './AgentToolGroup';
-import { BlockedCard } from './BlockedCard';
+import { CitationReportChip } from './CitationReportChip';
 import { CompactBanner } from './CompactBanner';
+import { DelegateSubagentTree } from './DelegateSubagentTree';
 import { FactReconBlock } from './FactReconBlock';
+import { GenericToolCard } from './GenericToolCard';
 import { MediaPdfPreview } from './MediaPdfPreview';
 import { MessageActionBar } from './MessageActionBar';
 import { MessageClientMeta } from './MessageClientMeta';
@@ -40,8 +42,6 @@ import {
   MarkdownChunk,
   renderTextWithLinks,
   ThinkingShimmer,
-  ToolCallResult,
-  ToolCallTitle,
 } from './MessageMarkdownParts';
 import { PlanningTimeline } from './PlanningTimeline';
 import { RetryBanner } from './RetryBanner';
@@ -213,7 +213,7 @@ function MessageComponent({
     filename: string;
     page?: number;
   } | null>(null);
-  // 思考展示档位（detail / trace / result）→ 渲染契约
+  // 思考展示档位（verbose / detail / trace / result）→ 渲染契约
   // （工具分组阈值 / 折叠默认态 / 是否展示思考面板）
   const { mode } = useDisplayMode(message.session_id, message.id);
   const contract = useMemo(() => getDisplayContract(mode), [mode]);
@@ -430,6 +430,9 @@ function MessageComponent({
                   const isBlocked = Boolean(tc.metadata?.blockReason);
                   const SpecializedRenderer = resolveToolRenderer(tc.name);
                   const pluginOwner = findPluginToolOwner(tc.name, pluginNames);
+                  // 2026-12-05：耗时已在 chatStreamStore 打点写入 durationMs；
+                  // 2026-12-06：通用卡抽取到 GenericToolCard（内部含运行态/等待态/
+                  // 失败摘要/证据预览），此处不再计算展示状态。
 
                   const extras = (
                     <>
@@ -492,6 +495,15 @@ function MessageComponent({
                           )}
                         </div>
                       )}
+                      {/* P2-2：委派工具卡 → 子代理活动嵌套树（按 parent_tool_call_id 关联）。
+                          `agent` 工具的合成板按 run 整盘替换 —— 同消息多次 agent
+                          调用只有最近一次会命中，属已知限制。 */}
+                      {(tc.name === 'dispatch_subagents' || tc.name === 'agent') && tc.id ? (
+                        <DelegateSubagentTree
+                          parentToolCallId={tc.id}
+                          sessionId={message.session_id}
+                        />
+                      ) : null}
                     </>
                   );
 
@@ -508,42 +520,16 @@ function MessageComponent({
                   }
 
                   return (
-                    <div
+                    <GenericToolCard
                       key={`${tc.name}-${idx}`}
-                      className="flex flex-col gap-1.5 rounded border border-border bg-bg-subtle text-ui-sm"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
-                        <Wrench className="w-3 h-3 text-primary shrink-0" />
-                        <ToolCallTitle name={tc.name} args={tc.args} />
-                        <span className="font-mono text-ui-xs text-muted">{tc.name}</span>
-                        {pluginOwner ? (
-                          <span
-                            className="text-ui-xs text-muted shrink-0"
-                            data-testid={`tool-call-plugin-owner-${idx}`}
-                          >
-                            {t('permission.from_plugin')}: {pluginOwner}
-                          </span>
-                        ) : null}
-                      </div>
-                      {changePaths.length > 0 && (
-                        <FileChangeCards sessionId={message.session_id} paths={changePaths} />
-                      )}
-                      {isBlocked && (
-                        <BlockedCard
-                          blockReason={tc.metadata!.blockReason!}
-                          blockedUrl={tc.metadata?.blockedUrl}
-                          suggestedActions={tc.metadata?.suggestedActions}
-                          errorMessage={typeof tc.result === 'string' ? tc.result : undefined}
-                          onAction={onBlockedAction}
-                        />
-                      )}
-                      {!isBlocked && tc.result !== undefined && tc.result !== '' && !hasImage && (
-                        <div className="px-2 pb-1.5">
-                          <ToolCallResult result={tc.result} />
-                        </div>
-                      )}
-                      {extras}
-                    </div>
+                      tc={tc}
+                      index={idx}
+                      sessionId={message.session_id}
+                      changePaths={changePaths}
+                      pluginOwner={pluginOwner}
+                      extras={extras}
+                      onBlockedAction={onBlockedAction}
+                    />
                   );
                 };
 
@@ -618,6 +604,8 @@ function MessageComponent({
 
         {/* 底部信息 */}
         <div className="flex items-center gap-2 mt-1 text-ui-2xs text-muted">
+          {/* P2-4：引用接地徽章 —— 终稿 URL 引用是否来自本轮检索来源。 */}
+          <CitationReportChip report={message.client_meta?.citation_report ?? null} />
           {/* R81: 统一参考来源 chip（记忆 + 附件检索 + 工具命中收编，
               原 memory-used / rag-citations 两个分散 chip 合并为此处） */}
           {sourcesTotal > 0 && (

@@ -17,6 +17,7 @@ import type {
   TaskProgressEvent,
   TaskReviewEvent,
   TaskStatusEvent,
+  WaveProgressEvent,
 } from '../../shared/api/types';
 import { bumpArtifactEvent } from '../artifacts/artifactEventsStore';
 import { useChangesListStore } from '../changes/changesListStore';
@@ -126,6 +127,34 @@ export function applyOrchestrationEventToBoard(evt: AgentEvent, sid: string): bo
             live: {},
           },
     );
+    return true;
+  }
+
+  // 编排闭环 M13 (2026-12-04): 计划演进（LLM 动态调整）——整盘替换计划，
+  // 标记被调整任务；revision 倒退的事件直接丢弃（乱序/重放保护）。
+  if (evt.state === 'plan_updated' && evt.run_id && evt.plan) {
+    const runId = evt.run_id;
+    const plan = evt.plan;
+    const revision = evt.revision;
+    const changedTaskId = evt.plan_change?.task_id;
+    board.updateTaskBoard(sid, runId, (prev) => {
+      if (!prev || prev.runId !== runId) return prev;
+      if (revision != null && prev.planRevision != null && revision < prev.planRevision) {
+        return prev;
+      }
+      const statuses = { ...prev.statuses };
+      if (changedTaskId && statuses[changedTaskId]) {
+        statuses[changedTaskId] = { ...statuses[changedTaskId], adjusted: true };
+      }
+      return {
+        ...prev,
+        plan,
+        planRevision: revision,
+        statuses,
+        // C5（2026-12-05）：验证记录随演进事件更新（旧事件无该字段时保留）。
+        verification: evt.verification ?? prev.verification,
+      };
+    });
     return true;
   }
 
@@ -261,6 +290,19 @@ export function applyOrchestrationEventToBoard(evt: AgentEvent, sid: string): bo
     return true;
   }
 
+  // 编排可观测性 (2026-12): wave 推进事件 — 多波次编排时每波开始/完成各推送一次。
+  // 写入 waveProgress 槽位供 WaveBar 组件渲染（Task 11）。
+  if (evt.state === 'wave_progress') {
+    const wp = evt as WaveProgressEvent;
+    board.setWaveProgress(sid, {
+      waveIndex: wp.wave_index,
+      totalWaves: wp.total_waves,
+      phase: wp.wave_phase,
+      taskIds: wp.task_ids ?? [],
+    });
+    return true;
+  }
+
   return false;
 }
 
@@ -279,6 +321,24 @@ export function restoreRunToBoard(run: OrchRunDetail): {
   type PlanItem = TaskBoardState['plan'][number];
   const plan = run.plan as unknown as PlanItem[];
   const statuses: TaskBoardState['statuses'] = {};
+  // P1-2（2026-12-09）：恢复账本随 plan 返回（orch_tasks 行不含 failure）——
+  // 历史回看时把 plan_json.failure.recovery 合回任务状态，徽章不因重载消失。
+  const recoveryByTask = new Map<
+    string,
+    NonNullable<TaskBoardState['statuses'][string]['recovery_plan']>
+  >();
+  for (const item of run.plan) {
+    const taskId = typeof item.task_id === 'string' ? item.task_id : '';
+    const failure = item.failure;
+    if (!taskId || !failure || typeof failure !== 'object') continue;
+    const recovery = (failure as Record<string, unknown>).recovery;
+    if (recovery && typeof recovery === 'object') {
+      recoveryByTask.set(
+        taskId,
+        recovery as NonNullable<TaskBoardState['statuses'][string]['recovery_plan']>,
+      );
+    }
+  }
   // 2026-10-28 (Plan Mode 增强 Phase 3): skipped 与实时 board 的 progress
   // 形状保持一致 —— 缺字段会让恢复出来的完成率把跳过项算成未完成。
   const progress = {
@@ -312,6 +372,10 @@ export function restoreRunToBoard(run: OrchRunDetail): {
       used_cost_usd: (task.cost_usd as number | null | undefined) ?? undefined,
       // RT26 (round49): 历史回看携带重派来源（恢复"重派"徽章）。
       retry_of: (task.retry_of as string | undefined) ?? undefined,
+      // P1-2：恢复账本（plan_json.failure.recovery）合回状态。
+      recovery_plan: recoveryByTask.get(taskId),
+      // P1-3：等待原因透传（快照/事件已携带时保留；旧行缺省为 undefined）。
+      wait_reason: (task.wait_reason as string | undefined) ?? undefined,
     };
     if (status in progress) progress[status as keyof typeof progress] += 1;
     const finished = Number(task.finished_at ?? 0);

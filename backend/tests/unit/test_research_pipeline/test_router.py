@@ -1,0 +1,239 @@
+"""科研流水线 REST API 路由测试（显式 checkpoint 确认 + 持久化）。"""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend.data.database import Database
+from backend.research_pipeline.router import create_research_pipeline_router
+from backend.research_pipeline.store import PipelineStateRepository, SqliteStateStore
+
+
+@pytest.fixture()
+def db():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        database = Database(str(Path(tmpdir) / "router.db"))
+        database.init_db()
+        try:
+            yield database
+        finally:
+            database.close()
+
+
+@pytest.fixture()
+def store(db):
+    repo = PipelineStateRepository(db)
+    repo.ensure_schema()
+    return SqliteStateStore(repo)
+
+
+@pytest.fixture()
+def client(store):
+    app = FastAPI()
+    app.include_router(create_research_pipeline_router(store=store))
+    return TestClient(app)
+
+
+def _init(client, project_id="p1", start_stage=None):
+    body = {"project_id": project_id}
+    if start_stage:
+        body["start_stage"] = start_stage
+    resp = client.post("/api/v1/research-pipeline/init", json=body)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _current_checkpoint(state):
+    current = [cp for cp in state["checkpoints"] if cp["stage"] == state["current_stage"]]
+    assert current
+    return current[-1]
+
+
+def _confirm(client, project_id, checkpoint_id, decision=None, note=None):
+    body = {}
+    if decision is not None:
+        body["decision"] = decision
+    if note is not None:
+        body["note"] = note
+    return client.post(
+        f"/api/v1/research-pipeline/{project_id}/checkpoints/{checkpoint_id}/confirm",
+        json=body,
+    )
+
+
+def _skip(client, project_id, checkpoint_id, reason):
+    return client.post(
+        f"/api/v1/research-pipeline/{project_id}/checkpoints/{checkpoint_id}/skip",
+        json={"reason": reason},
+    )
+
+
+def _advance(client, project_id, **body):
+    return client.post(f"/api/v1/research-pipeline/{project_id}/advance", json=body)
+
+
+def test_get_unknown_project_returns_404(client):
+    resp = client.get("/api/v1/research-pipeline/p-missing")
+    assert resp.status_code == 404
+
+
+def test_init_and_get_roundtrip(client):
+    state = _init(client)
+    assert state["current_stage"] == "ideation"
+    assert state["status"] == "active"
+    assert len(state["checkpoints"]) == 1
+    assert state["checkpoints"][0]["status"] == "pending"
+    assert state["checkpoints"][0]["note"] is None
+
+    fetched = client.get("/api/v1/research-pipeline/p1").json()
+    assert fetched == state
+
+
+def test_init_is_idempotent(client):
+    first = _init(client)
+    cp_id = first["checkpoints"][0]["id"]
+    _confirm(client, "p1", cp_id, note="确认")
+
+    second = _init(client)
+    assert second["created_at"] == first["created_at"]
+    assert second["checkpoints"][0]["status"] == "confirmed"
+    assert second["checkpoints"][0]["note"] == "确认"
+
+
+def test_advance_without_decision_returns_409(client):
+    _init(client)
+    resp = _advance(client, "p1")
+    assert resp.status_code == 409
+    assert "尚未确认" in resp.json()["detail"]
+
+
+def test_confirm_then_advance(client):
+    state = _init(client)
+    cp = _current_checkpoint(state)
+    confirmed = _confirm(client, "p1", cp["id"], note="方向确认")
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["checkpoints"][0]["status"] == "confirmed"
+    assert confirmed.json()["checkpoints"][0]["note"] == "方向确认"
+
+    advanced = _advance(client, "p1")
+    assert advanced.status_code == 200, advanced.text
+    data = advanced.json()
+    assert data["current_stage"] == "literature"
+    assert len(data["checkpoints"]) == 2
+    assert data["checkpoints"][1]["status"] == "pending"
+
+
+def test_confirm_unknown_checkpoint_returns_409(client):
+    _init(client)
+    resp = _confirm(client, "p1", "no-such-checkpoint")
+    assert resp.status_code == 409
+
+
+def test_skip_requires_reason(client):
+    state = _init(client)
+    cp = _current_checkpoint(state)
+    resp = _skip(client, "p1", cp["id"], "   ")
+    assert resp.status_code == 409
+
+    missing_body = client.post(
+        f"/api/v1/research-pipeline/p1/checkpoints/{cp['id']}/skip", json={}
+    )
+    assert missing_body.status_code == 422
+
+
+def test_skip_mandatory_stage_rejected(client):
+    state = _init(client, start_stage="review")
+    cp = _current_checkpoint(state)
+    resp = _skip(client, "p1", cp["id"], "想跳过审稿")
+    assert resp.status_code == 409
+    assert "强制确认" in resp.json()["detail"]
+
+
+def test_skip_optional_then_advance(client):
+    state = _init(client)
+    cp = _current_checkpoint(state)
+    skipped = _skip(client, "p1", cp["id"], "方向由导师指定")
+    assert skipped.status_code == 200, skipped.text
+    assert skipped.json()["checkpoints"][0]["status"] == "skipped"
+    assert skipped.json()["checkpoints"][0]["note"] == "方向由导师指定"
+
+    advanced = _advance(client, "p1")
+    assert advanced.status_code == 200, advanced.text
+    assert advanced.json()["current_stage"] == "literature"
+
+
+def test_full_flow_with_integrity_and_review_decision(client):
+    _init(client)
+
+    for _ in range(4):
+        state = client.get("/api/v1/research-pipeline/p1").json()
+        cp = _current_checkpoint(state)
+        assert _confirm(client, "p1", cp["id"]).status_code == 200
+        assert _advance(client, "p1").status_code == 200
+
+    # pre_integrity PASS → review
+    state = client.get("/api/v1/research-pipeline/p1").json()
+    assert state["current_stage"] == "pre_integrity"
+    cp = _current_checkpoint(state)
+    assert _confirm(client, "p1", cp["id"]).status_code == 200
+    resp = _advance(client, "p1", integrity_passed=True)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["current_stage"] == "review"
+
+    # REVIEW 强制确认：decision 记录在 checkpoint 上，advance 无需再传
+    state = resp.json()
+    cp = _current_checkpoint(state)
+    assert _confirm(client, "p1", cp["id"], decision="minor").status_code == 200
+    resp = _advance(client, "p1")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["current_stage"] == "revision"
+    assert data["revision_round"] == 1
+    review_cp = [
+        c for c in data["checkpoints"] if c["stage"] == "review" and c["status"] == "confirmed"
+    ]
+    assert review_cp
+    assert review_cp[-1]["user_decision"] == "minor"
+
+
+def test_integrity_fail_returns_to_writing(client):
+    _init(client)
+    for _ in range(4):
+        state = client.get("/api/v1/research-pipeline/p1").json()
+        cp = _current_checkpoint(state)
+        assert _confirm(client, "p1", cp["id"]).status_code == 200
+        assert _advance(client, "p1").status_code == 200
+    state = client.get("/api/v1/research-pipeline/p1").json()
+    assert state["current_stage"] == "pre_integrity"
+    cp = _current_checkpoint(state)
+    assert _confirm(client, "p1", cp["id"]).status_code == 200
+    resp = _advance(client, "p1", integrity_passed=False)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["current_stage"] == "writing"
+
+
+def test_state_persists_across_router_instances(db):
+    repo1 = PipelineStateRepository(db)
+    repo1.ensure_schema()
+    app1 = FastAPI()
+    app1.include_router(create_research_pipeline_router(store=SqliteStateStore(repo1)))
+    client1 = TestClient(app1)
+
+    state = _init(client1, "p-persist")
+    cp = _current_checkpoint(state)
+    assert _confirm(client1, "p-persist", cp["id"], note="持久化验证").status_code == 200
+
+    repo2 = PipelineStateRepository(db)
+    repo2.ensure_schema()
+    app2 = FastAPI()
+    app2.include_router(create_research_pipeline_router(store=SqliteStateStore(repo2)))
+    client2 = TestClient(app2)
+
+    loaded = client2.get("/api/v1/research-pipeline/p-persist").json()
+    assert loaded["checkpoints"][0]["status"] == "confirmed"
+    assert loaded["checkpoints"][0]["note"] == "持久化验证"

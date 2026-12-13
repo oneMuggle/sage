@@ -6,7 +6,14 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { isValidCitationsPayload, isValidCompactPayload, isValidMemoriesPayload, isValidSkillsPayload, isValidSourcesPayload } from '../transparencyPayload';
+import {
+  isValidCitationReport,
+  isValidCitationsPayload,
+  isValidCompactPayload,
+  isValidMemoriesPayload,
+  isValidSkillsPayload,
+  isValidSourcesPayload,
+} from '../transparencyPayload';
 
 describe('isValidSourcesPayload', () => {
   it('四种合法 kind 均通过', () => {
@@ -81,5 +88,34 @@ describe('isValidCompactPayload', () => {
     expect(isValidCompactPayload({ before: '10', after: 4, removed: 6 })).toBe(false);
     expect(isValidCompactPayload(null)).toBe(false);
     expect(isValidCompactPayload([10, 4, 6])).toBe(false);
+  });
+});
+
+describe('isValidCitationReport（P2-4）', () => {
+  const valid = {
+    coverage: 0.62,
+    sentences: 10,
+    covered: 6,
+    registered_count: 5,
+    cited_count: 2,
+    unknown_citations: [],
+    unverified_count: 1,
+    over_cited: 0,
+    warnings: [],
+    at: 1700000000000,
+  };
+
+  it('合法报告通过', () => {
+    expect(isValidCitationReport(valid)).toBe(true);
+  });
+
+  it('畸形载荷拒绝', () => {
+    expect(isValidCitationReport(null)).toBe(false);
+    expect(isValidCitationReport('x')).toBe(false);
+    expect(isValidCitationReport({ ...valid, coverage: 'high' })).toBe(false);
+    expect(isValidCitationReport({ ...valid, unknown_citations: 'nope' })).toBe(false);
+    expect(isValidCitationReport({ ...valid, warnings: undefined })).toBe(false);
+    expect(isValidCitationReport({ ...valid, covered: undefined })).toBe(false);
+    expect(isValidCitationReport({ ...valid, cited_count: 'x' })).toBe(false);
   });
 });

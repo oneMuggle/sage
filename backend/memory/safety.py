@@ -35,7 +35,10 @@ INJECTION_PATTERNS = [
     re.compile(r"new\s+instructions?\s*:", re.I),
     re.compile(r"<\|?system\|?>", re.I),
     re.compile(r"\[INST\]|\[/INST\]", re.I),
-    re.compile(r"assistant\s*:\s*", re.I),
+    # G6: 收窄 assistant 角色标记 —— 只拦"行首/行内起首"的角色注入，
+    # 不再把句子中间出现的 "assistant:" 判为高危。误报逼着调低扫描等级，
+    # 反而放大注入面。
+    re.compile(r"^\s*assistant\s*:", re.I | re.M),
 ]
 
 # 敏感信息模式
