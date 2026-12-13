@@ -8,14 +8,35 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, TextIO
+from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
-from backend.cli.console_client import ConsoleClient, ConsoleClientError
+from backend.cli.console_client import (
+    ConsoleClient,
+    ConsoleClientError,
+    attachment_media_id,
+)
 from backend.cli.console_events import EventRenderer, RenderAction, format_event_json
 
 _HELP_HINT = "输入 /help 查看命令，Ctrl+D 退出"
+_ATTACHMENT_RE = re.compile(r'(?<![\w@])(?:@"([^"]+)"|@(\S+))')
+_MAX_ATTACHMENTS = 10
+
+
+def _make_prompt_session() -> Any:
+    """prompt_toolkit 可选：未安装或非 TTY 时返回 None。"""
+    if not getattr(sys.stdin, "isatty", lambda: False)():
+        return None
+    try:
+        from prompt_toolkit import PromptSession
+    except ImportError:
+        return None
+    try:
+        return PromptSession()
+    except Exception:  # noqa: BLE001 — 终端能力不足时回退 stdlib input
+        return None
 
 
 def _truncate(text: Any, limit: int = 200) -> str:
@@ -39,6 +60,7 @@ class ConsoleApp:
         verbose: bool = False,
         json_events: bool = False,
         history_path: Optional[Path] = None,
+        markdown: bool = True,
     ) -> None:
         self.client = client
         self.out: TextIO = output or sys.stdout
@@ -51,20 +73,61 @@ class ConsoleApp:
         self.verbose = verbose
         self.json_events = json_events
         self.history_path = history_path
-        self.renderer = EventRenderer(self.out, verbose=verbose)
+        self.renderer = EventRenderer(self.out, verbose=verbose, markdown=markdown)
         self._stream_id: Optional[str] = None
+        self._prompt_session = _make_prompt_session() if interactive else None
 
     # ── I/O ─────────────────────────────────────────────────────────────
 
     def say(self, text: str = "") -> None:
         print(text, file=self.out)
 
-    def ask(self, prompt: str, default: str = "") -> str:
+    def ask(self, prompt: str, default: str = "", *, strip: bool = True) -> str:
+        if self._prompt_session is not None:
+            try:
+                value = self._prompt_session.prompt(prompt) or ""
+            except (EOFError, KeyboardInterrupt):
+                raise
+            except Exception:  # noqa: BLE001 — 会话异常后退回 stdlib
+                self._prompt_session = None
+            else:
+                value = value.strip() if strip else value.rstrip("\n")
+                return value or default
+
         self.out.write(prompt)
         self.out.flush()
         value = self.input_fn()
-        value = (value or "").strip()
+        value = (
+            (value or "").strip()
+            if strip
+            else ("" if value is None else str(value).rstrip("\n"))
+        )
         return value or default
+
+    def read_input(self) -> str:
+        """读取一条用户输入；支持行尾 `\\` 续行与 `\"\"\"` 多行块。"""
+        line = self.ask("sage> ")
+        if not line:
+            return ""
+        if line.endswith("\\"):
+            parts = [line[:-1].rstrip()]
+            while True:
+                nxt = self.ask("... ", strip=False)
+                if nxt.endswith("\\"):
+                    parts.append(nxt[:-1].rstrip())
+                    continue
+                parts.append(nxt)
+                break
+            return "\n".join(parts).strip()
+        if line.strip() == '"""':
+            parts: List[str] = []
+            while True:
+                nxt = self.ask("... ", strip=False)
+                if nxt.strip() == '"""':
+                    break
+                parts.append(nxt)
+            return "\n".join(parts).strip()
+        return line
 
     def confirm(self, prompt: str) -> bool:
         if not self.interactive:
@@ -217,21 +280,60 @@ class ConsoleApp:
 
         rescue.main(["shell"])
 
-    def doctor(self, *, fix: bool = False, dry_run: bool = False) -> int:
+    def doctor(
+        self, *, fix: bool = False, dry_run: bool = False, explain: bool = False
+    ) -> int:
         from backend.cli.console_doctor import run_doctor_with_fix
 
         return run_doctor_with_fix(
-            fix=fix, dry_run=dry_run, out=self.out, confirm=self.confirm
+            fix=fix,
+            dry_run=dry_run,
+            explain=explain,
+            out=self.out,
+            confirm=self.confirm,
         )
 
     # ── 聊天流 ──────────────────────────────────────────────────────────
 
+    def extract_attachments(self, text: str) -> Tuple[str, List[str]]:
+        """把消息中的 ``@path`` 上传为附件，返回 (清理后文本, media ids)。"""
+        media_ids: List[str] = []
+
+        def replace(match: re.Match[str]) -> str:
+            raw = match.group(1) or match.group(2) or ""
+            path = Path(raw).expanduser()
+            if not path.is_file():
+                return match.group(0)
+            if len(media_ids) >= _MAX_ATTACHMENTS:
+                self.say(f"⚠ 附件超过 {_MAX_ATTACHMENTS} 个，忽略 {raw}")
+                return match.group(0)
+            try:
+                media_id = attachment_media_id(self.client.upload_attachment(path))
+            except ConsoleClientError as exc:
+                self.say(f"⚠ 附件上传失败 {raw}: {exc}")
+                return match.group(0)
+            media_ids.append(media_id)
+            self.say(f"📎 已附加 {path.name}")
+            return ""
+
+        cleaned = _ATTACHMENT_RE.sub(replace, text)
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+        if not cleaned and media_ids:
+            cleaned = "请阅读附件"
+        return cleaned, media_ids
+
     def send_message(self, text: str) -> int:
         """发送一条消息并消费流；返回 0 成功 / 1 失败或中断 / 2 客户端错误。"""
+        text, media_ids = self.extract_attachments(text)
+        if not text:
+            return 0
         try:
             session_id = self.ensure_session()
             stream_id = self.client.start_chat_stream(
-                session_id, text, agent_id=self.agent_id
+                session_id,
+                text,
+                agent_id=self.agent_id,
+                attachment_media_ids=media_ids or None,
             )
         except ConsoleClientError as exc:
             self.say(f"错误: {exc}")
@@ -247,6 +349,7 @@ class ConsoleApp:
                         code = self._consume(event)
                         if code is not None:
                             return code
+                    self.renderer.flush()
                     self.say("[流已结束]")
                     return 0
                 except KeyboardInterrupt:
@@ -264,16 +367,20 @@ class ConsoleApp:
                     continue
                 except ConsoleClientError as exc:
                     if exc.status == 404:
+                        self.renderer.flush()
                         self.say("[流已结束]")
                         return 0
+                    self.renderer.flush()
                     self.say(f"错误: {exc}")
                     return 2
         except KeyboardInterrupt:
+            self.renderer.flush()
             self.say("\n[放弃等待本轮输出]")
             with contextlib.suppress(ConsoleClientError):
                 self.client.interrupt(stream_id)
             return 1
         finally:
+            self.renderer.flush()
             self._stream_id = None
 
     def _consume(self, event: Dict[str, Any]) -> Optional[int]:
@@ -434,16 +541,35 @@ class ConsoleApp:
     # ── 历史（POSIX readline；Win7 py38 无此模块时静默跳过）──────────────
 
     def _setup_history(self) -> None:
-        if not self.interactive or not self.history_path:
+        if not self.interactive:
             return
         try:
             import readline
         except ImportError:
             return
-        with contextlib.suppress(OSError):
-            readline.read_history_file(str(self.history_path))
+        if self.history_path:
+            with contextlib.suppress(OSError):
+                readline.read_history_file(str(self.history_path))
         with contextlib.suppress(Exception):
             readline.set_history_length(1000)
+
+        def _completer(text: str, state: int) -> Optional[str]:
+            if text.startswith("/"):
+                from backend.cli.console_commands import command_names
+
+                matches = [name for name in command_names() if name.startswith(text)]
+            elif text.startswith("@"):
+                base = Path(text[1:]).expanduser()
+                matches = sorted(
+                    "@" + str(item) for item in base.parent.glob(base.name + "*")
+                )[:50]
+            else:
+                matches = []
+            return matches[state] if state < len(matches) else None
+
+        with contextlib.suppress(Exception):
+            readline.set_completer(_completer)
+            readline.parse_and_bind("tab: complete")
 
     def _save_history(self) -> None:
         if not self.interactive or not self.history_path:
@@ -474,7 +600,7 @@ class ConsoleApp:
         try:
             while True:
                 try:
-                    line = self.ask("sage> ")
+                    line = self.read_input()
                 except (EOFError, KeyboardInterrupt):
                     self.say("\n再见。")
                     return 0

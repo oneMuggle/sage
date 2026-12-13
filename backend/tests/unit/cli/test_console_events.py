@@ -151,3 +151,56 @@ def test_format_event_json_is_compact_unicode():
     assert format_event_json({"state": "content_delta", "content": "你好"}) == (
         '{"state": "content_delta", "content": "你好"}'
     )
+
+
+def test_markdown_buffers_until_complete_line():
+    out, renderer = _renderer(markdown=True)
+    renderer.render({"state": "content_delta", "content": "**hi**"})
+    assert out.getvalue() == ""
+    renderer.render({"state": "content_delta", "content": "\n"})
+    assert out.getvalue() == "hi\n"
+
+
+def test_markdown_flush_before_tool_call():
+    out, renderer = _renderer(markdown=True)
+    renderer.render({"state": "content_delta", "content": "lead"})
+    renderer.render(
+        {"state": "tool_call", "tool_call": {"function": {"name": "read_file", "arguments": ""}}}
+    )
+    text = out.getvalue()
+    assert text.startswith("lead\n")
+    assert "→ read_file()" in text
+
+
+def test_markdown_done_flushes_partial_content():
+    out, renderer = _renderer(markdown=True)
+    renderer.render({"state": "content_delta", "content": "tail"})
+    renderer.render({"state": "done"})
+    assert "tail\n" in out.getvalue()
+    assert "[完成" in out.getvalue()
+
+
+def test_permission_request_flushes_markdown():
+    out, renderer = _renderer(markdown=True)
+    renderer.render({"state": "content_delta", "content": "partial"})
+    action = renderer.render(
+        {"state": "permission_request", "permission_request": {"request_id": "p1"}}
+    )
+    assert out.getvalue() == "partial\n"
+    assert action is not None
+
+
+def test_set_markdown_false_flushes_and_switches_to_raw():
+    out, renderer = _renderer(markdown=True)
+    renderer.render({"state": "content_delta", "content": "**x**"})
+    renderer.set_markdown(False)
+    assert out.getvalue() == "x\n"
+    renderer.render({"state": "content_delta", "content": "raw"})
+    assert out.getvalue() == "x\nraw"
+
+
+def test_public_flush_outputs_pending_line():
+    out, renderer = _renderer(markdown=True)
+    renderer.render({"state": "content_delta", "content": "pending"})
+    renderer.flush()
+    assert out.getvalue() == "pending\n"

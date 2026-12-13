@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 import json
+import mimetypes
+import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Iterable, Iterator, List, Optional
+from pathlib import Path
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
 
 
 class ConsoleClientError(RuntimeError):
@@ -59,6 +62,15 @@ def _quote(value: str) -> str:
 def _query(**params: Any) -> str:
     pairs = [(key, value) for key, value in params.items() if value is not None]
     return "?" + urllib.parse.urlencode(pairs) if pairs else ""
+
+
+def attachment_media_id(payload: Dict[str, Any]) -> str:
+    """从附件上传响应中取出 ``media_ref.id``。"""
+    ref = payload.get("media_ref") if isinstance(payload, dict) else None
+    media_id = ref.get("id") if isinstance(ref, dict) else None
+    if not media_id:
+        raise ConsoleClientError("附件上传响应缺少 media_ref.id")
+    return str(media_id)
 
 
 class ConsoleClient:
@@ -112,6 +124,38 @@ class ConsoleClient:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ConsoleClientError(f"后端响应不是合法 JSON：{exc}") from exc
 
+    def _request_raw(
+        self,
+        method: str,
+        path: str,
+        data: bytes,
+        content_type: str,
+        *,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        headers = self._auth_headers()
+        headers["Content-Type"] = content_type
+        request = urllib.request.Request(
+            self._url(path), data=data, headers=headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as exc:
+            raise ConsoleClientError(
+                _http_error_message(exc.code, exc.read()), status=exc.code
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise ConsoleClientError(f"无法连接后端 {self.base_url}：{exc.reason}") from exc
+        except OSError as exc:
+            raise ConsoleClientError(f"请求后端失败：{exc}") from exc
+        if not raw:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ConsoleClientError(f"后端响应不是合法 JSON：{exc}") from exc
+
     def _stream_lines(
         self,
         method: str,
@@ -138,6 +182,38 @@ class ConsoleClient:
                     yield line
         finally:
             response.close()
+
+    # ── 附件上传 ────────────────────────────────────────────────────────
+
+    def upload_attachment(self, path: Union[str, Path]) -> Dict[str, Any]:
+        """上传单个附件（multipart 字段 ``file``），返回后端响应。"""
+        file_path = Path(path).expanduser()
+        try:
+            data = file_path.read_bytes()
+        except OSError as exc:
+            raise ConsoleClientError(f"读取附件失败 {file_path}: {exc}") from exc
+
+        filename = file_path.name.replace('"', "%22")
+        content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
+        boundary = "----SageConsole" + secrets.token_hex(12)
+        head = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f"Content-Type: {content_type}\r\n\r\n"
+        ).encode()
+        tail = f"\r\n--{boundary}--\r\n".encode("ascii")
+        body = head + data + tail
+
+        result = self._request_raw(
+            "POST",
+            "/api/v1/chat/attachments",
+            body,
+            f"multipart/form-data; boundary={boundary}",
+            timeout=max(self.timeout, 120.0),
+        )
+        if not isinstance(result, dict):
+            raise ConsoleClientError("附件上传响应格式错误")
+        return result
 
     # ── 健康 / 会话 ─────────────────────────────────────────────────────
 
