@@ -1069,6 +1069,24 @@ format_spec）+ `test_tool_bundles_parity` + `test_office_create_schema_contract
 共 **1,526 passed, 2 skipped**；ruff / py38 扫描 0 违规；架构棘轮全绿
 （工具文件行数净减）。
 
+### 8.21 P2-I：token 估算热路径提速（CJK 计数正则化）（2026-12-13）
+
+`estimate_tokens` 是全系统唯一估算入口，每请求对消息列表、工具 schema、
+上下文明细多次调用。其 CJK 计数原为纯 Python 逐字符循环（每字符对 8 个
+码点区间做 `any()`），102 工具 schema 序列化（76KB 文本）单次估算 **74.4ms**；
+`legacy_routes`（tools 预算）+ `context_breakdown`（tools 桶）等每请求至少
+两次，纯估算开销可达 100–300ms/请求。
+
+**改动**：由既有 `_CJK_RANGES` 程序化构建编译正则字符类 `_CJK_CHAR_RE`
+（区间单一事实源），`_calibrated_heuristic` 改为 `len(findall(...))` 计数；
+`_is_cjk_char` 改为该正则 `fullmatch`。估算公式（0.7 tok/CJK 字、3.5 字符/tok、
+`max(1, int(...))`）逐字不变。
+
+**结果**：76KB 文本估算 **74.4ms → 7.6ms**（约 10×，正则计数本体 2.7ms / 27×）；
+值等价性全量验证：BMP 全部 65,536 码点逐一比对 0 不一致，补充平面抽样与混合
+文本逐值相同。估算相关套件 **102 passed**；ruff / py38 扫描 0 违规；架构棘轮
+全绿。无任何估算口径/调用行为变化。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
