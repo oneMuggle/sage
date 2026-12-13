@@ -1697,6 +1697,18 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # P2-D: 项目指令更新公告（窗口内文件变化，每轮从冻结基线重算）。
             if m6_instruction_notice:
                 dynamic_context_parts.append(m6_instruction_notice)
+            # P2-K: 当前会话 todo 未完成项注入尾部（尾部每轮重建 → LLM
+            # 压缩后清单依然可见；完成项不注入；SAGE_TODO_CONTEXT=0 关闭）。
+            try:
+                from backend.chat.todo_context import build_todo_context
+
+                _todo_block = build_todo_context(data.session_id)
+                if _todo_block:
+                    dynamic_context_parts.append(_todo_block)
+            except Exception as _todo_ctx_err:  # noqa: BLE001 — 注入失败不阻断
+                logger.debug(
+                    f"[REQ {request_id}] todo 上下文注入跳过: {_todo_ctx_err}"
+                )
             # 专家技能允许集（M1，spec §5.1）：从 agent.profile 解析一次，
             # L5 技能清单 + R38 自动激活共用。None = 不受限（主助手）。
             # 首次调用 _get_skill_adapter 会同步扫盘，用 to_thread 包裹。
