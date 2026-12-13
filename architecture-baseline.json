@@ -78,9 +78,15 @@
     "backend/wiki/files.py": 927,
     "backend/wiki/ingest.py": 946,
     "backend/zotero/client.py": 1195,
+<<<<<<< HEAD
     "electron/__tests__/commands.test.ts": 1491,
     "electron/main.ts": 3864,
     "electron/preload.ts": 1053,
+=======
+    "electron/__tests__/commands.test.ts": 1504,
+    "electron/main.ts": 3847,
+    "electron/preload.ts": 1040,
+>>>>>>> 374eebe5d (feat(memory): 候选模式默认库内最差 10% 分位预算)
     "electron/tests/updateIntegration.test.ts": 882,
     "electron/tests/updateManager.test.ts": 1842,
     "electron/updateManager.ts": 1556,
@@ -98,7 +104,7 @@
     "src/pages/Chat.tsx": 917,
     "src/pages/settings/settingsSearchEntries.ts": 893,
     "src/shared/api/demoInterceptors.ts": 824,
-    "src/shared/api/memoryApi.ts": 1137,
+    "src/shared/api/memoryApi.ts": 1141,
     "src/shared/api/projectApi.ts": 1642,
     "src/shared/api/projectApiTypes.ts": 1799,
     "src/shared/api/types.ts": 944,

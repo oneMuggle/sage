@@ -3,6 +3,12 @@
 /** MemoryBrowser 的纯展示小件（2026-12-10 抽出，保持组件 <800 行）。 */
 import type { Memory } from '../../shared/api';
 
+/**
+ * P4: 低质量候选的分位预算 —— 只清理库内最差 10%（与绝对阈值取交集），
+ * 让清理数量随库规模自适应，避免绝对阈值在库膨胀后标出大量中等记忆。
+ */
+export const QUALITY_CANDIDATE_BOTTOM_RATIO = 0.1;
+
 export function StatCard({
   value,
   label,

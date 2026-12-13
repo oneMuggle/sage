@@ -946,18 +946,23 @@ export const memoryApi = {
   async getQualityCandidates(
     limit: number = 50,
     threshold: number = QUALITY_LOW_THRESHOLD,
+    maxRatio: number = 0,
   ): Promise<{ items: MemoryQualityCandidate[]; total: number }> {
     const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
     const rawThreshold = Number(threshold);
     const safeThreshold = Number.isFinite(rawThreshold)
       ? Math.min(1, Math.max(0, rawThreshold))
       : QUALITY_LOW_THRESHOLD;
+    // P4: 分位预算（0 = 不限，保持旧口径）。
+    const rawRatio = Number(maxRatio);
+    const safeRatio = Number.isFinite(rawRatio) ? Math.min(1, Math.max(0, rawRatio)) : 0;
 
     return withRetry(async () => {
       try {
         const raw = await invoke<unknown>('get_quality_candidates', {
           limit: safeLimit,
           threshold: safeThreshold,
+          maxRatio: safeRatio,
         });
         if (!isRecord(raw) || !Array.isArray(raw.items)) return { items: [], total: 0 };
         const items = (raw.items as unknown[]).filter(isRecord).map((r): MemoryQualityCandidate => {
