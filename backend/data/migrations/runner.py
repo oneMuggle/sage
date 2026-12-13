@@ -90,6 +90,9 @@ from backend.data.migrations.v44_background_jobs_process_identity import (
 from backend.data.migrations.v45_goal_runtime_identity import (
     _v45_goal_runtime_identity,
 )
+from backend.data.migrations.v46_wiki_research_jobs import (
+    _v46_wiki_research_jobs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -710,6 +713,9 @@ register_migration(
 )
 register_migration(
     45, "goal_runtime_identity", _v45_goal_runtime_identity
+)
+register_migration(
+    46, "wiki_research_jobs", _v46_wiki_research_jobs
 )
 
 
