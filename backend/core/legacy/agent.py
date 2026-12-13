@@ -2383,6 +2383,9 @@ class SageAgent:
         # 一个就视为复杂回合候选,最终是否成稿由 ReviewService LLM 初筛决定。
         _tools_used_names: set = set()
         _REVIEW_SKIP_TOOL_NAMES = frozenset({"skill", "skill_save", "learn"})
+        # P2-K: 收尾闸门（每次 run 至多一次）—— 本 run 用过 todo_write 且
+        # 清单仍有未完成项时，最终答案后注入提醒并继续一轮（不硬阻断）。
+        _todo_gate_nudged = False
         # B1 空响应守卫配置（对标 hermes turn_empty_response）
         # 切片 B: env 解析收敛到共享件 backend.chat.empty_response_guard
         empty_response_max = empty_response_max_retries()
@@ -3192,6 +3195,29 @@ class SageAgent:
                             "content": response.content,
                         }
                     )
+                    # P2-K: 收尾闸门 —— 本 run 用过 todo_write 且清单仍有
+                    # 未完成项时，注入一次 system 提醒并继续（每 run 至多
+                    # 一次，不硬阻断；SAGE_TODO_GATE=0 关闭；异常放行）。
+                    if "todo_write" in _tools_used_names and not _todo_gate_nudged:
+                        try:
+                            from backend.chat.todo_context import (
+                                build_todo_gate_reminder,
+                            )
+
+                            _todo_reminder = build_todo_gate_reminder(session_id)
+                        except Exception:  # noqa: BLE001 — 闸门是增强
+                            _todo_reminder = None
+                        if _todo_reminder:
+                            _todo_gate_nudged = True
+                            logger.info(
+                                "run_loop 完成闸门：todo 仍有未完成项，"
+                                "注入提醒继续 (iteration %s)",
+                                i,
+                            )
+                            messages.append(
+                                {"role": "system", "content": _todo_reminder}
+                            )
+                            continue
                     # M1: Background Review 复杂回合入队（对齐 hex ChatService 行为）。
                     # 阈值与 hex 一致:工具调用数 >= REVIEW_ENQUEUE_TOOL_CALL_THRESHOLD(2)
                     # 且本轮未只围绕技能/学习工具;失败保持 best-effort 静默降级,
