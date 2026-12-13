@@ -1569,3 +1569,112 @@ async def test_run_loop_resets_read_dedup_at_start(monkeypatch):
 
     agent._reset_read_dedup.assert_called_once()
 
+
+# ==================== P2-K: 完成闸门（todo 未完成收尾提醒） ====================
+
+
+def _gate_agent_side_effect(responses):
+    agent = SageAgent()
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = AsyncMock(side_effect=responses)
+    mock_tool = MagicMock()
+    mock_tool.execute = MagicMock(
+        return_value=MagicMock(success=True, content={}, error=None)
+    )
+    agent.tool_registry.get = MagicMock(return_value=mock_tool)
+    return agent
+
+
+def _seed_open_todos(session_id: str, status: str = "pending") -> None:
+    from backend.tools import todo_state
+
+    todo_state.get_todo_store().replace(
+        session_id, [{"content": "未完成项", "status": status}]
+    )
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_todo_gate_nudges_once_on_open_todos():
+    """用过 todo_write + 有未完成项 → 最终答案后注入一次提醒并继续。"""
+    session = "p2k-gate-1"
+    _seed_open_todos(session)
+    todo_call = LLMToolCall(id="t1", name="todo_write", arguments='{"todos": []}')
+    agent = _gate_agent_side_effect(
+        [
+            _make_response(content="", tool_calls=[todo_call]),
+            _make_response(content="草稿答案"),
+            _make_response(content="最终答案"),
+        ]
+    )
+
+    events = []
+    async for evt in agent.run_loop(
+        [{"role": "user", "content": "做任务"}], session_id=session
+    ):
+        events.append(evt)
+
+    assert agent.llm_client.chat.await_count == 3
+    done_evt = next(e for e in events if e.state == AgentState.DONE)
+    assert done_evt.content == "最终答案"
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_no_todo_gate_without_todo_write():
+    """没调用过 todo_write 的纯问答回合不触发闸门。"""
+    session = "p2k-gate-2"
+    _seed_open_todos(session)
+    agent = _gate_agent_side_effect([_make_response(content="答案是 42")])
+
+    events = []
+    async for evt in agent.run_loop(
+        [{"role": "user", "content": "问题"}], session_id=session
+    ):
+        events.append(evt)
+
+    assert agent.llm_client.chat.await_count == 1
+    done_evt = next(e for e in events if e.state == AgentState.DONE)
+    assert done_evt.content == "答案是 42"
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_no_todo_gate_when_all_completed():
+    """todo 全部 completed 时收尾不触发提醒。"""
+    session = "p2k-gate-3"
+    _seed_open_todos(session, status="completed")
+    todo_call = LLMToolCall(id="t1", name="todo_write", arguments='{"todos": []}')
+    agent = _gate_agent_side_effect(
+        [
+            _make_response(content="", tool_calls=[todo_call]),
+            _make_response(content="完成"),
+        ]
+    )
+
+    async for _ in agent.run_loop(
+        [{"role": "user", "content": "x"}], session_id=session
+    ):
+        pass
+
+    assert agent.llm_client.chat.await_count == 2
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_todo_gate_env_off(monkeypatch):
+    """SAGE_TODO_GATE=0 时闸门关闭（行为回退到无闸门）。"""
+    monkeypatch.setenv("SAGE_TODO_GATE", "0")
+    session = "p2k-gate-4"
+    _seed_open_todos(session)
+    todo_call = LLMToolCall(id="t1", name="todo_write", arguments='{"todos": []}')
+    agent = _gate_agent_side_effect(
+        [
+            _make_response(content="", tool_calls=[todo_call]),
+            _make_response(content="收尾"),
+        ]
+    )
+
+    async for _ in agent.run_loop(
+        [{"role": "user", "content": "x"}], session_id=session
+    ):
+        pass
+
+    assert agent.llm_client.chat.await_count == 2
+

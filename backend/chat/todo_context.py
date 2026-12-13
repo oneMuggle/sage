@@ -1,0 +1,140 @@
+"""会话 todo 清单的模型可见注入（P2-K）。
+
+round5 对标（hermes ``format_for_injection`` / minimax todoReminder）：
+
+- :func:`build_todo_context`：请求装配时把会话清单的 **pending/in_progress**
+  项作为尾部 system 块注入。尾部块每轮重建、不参与头部前缀缓存；LLM 压缩
+  后清单依然可见（无需改压缩链路）。
+- :func:`build_todo_gate_reminder`：``run_loop`` 收尾闸门的一次性提醒 ——
+  本 run 调用过 ``todo_write`` 且清单仍有未完成项时，模型给出最终答案后
+  注入一条 system 提醒并继续一轮（绝不硬阻断、每 run 至多一次）。
+
+两层均 fail-open：读 store 失败等同于无清单；开关默认开启
+（``SAGE_TODO_CONTEXT=0`` / ``SAGE_TODO_GATE=0`` 关闭）。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from typing import Any, Dict, Iterable, List, Optional
+
+logger = logging.getLogger(__name__)
+
+#: 注入块条数上限（超出部分以"另有 N 项"概括，块保持轻量）。
+MAX_INJECTED_ITEMS = 20
+
+#: 注入块总字符上限（含首尾标记）。
+MAX_BLOCK_CHARS = 1200
+
+#: 收尾闸门提醒的条数上限。
+MAX_GATE_ITEMS = 10
+
+#: 进入注入的"未完成"状态集合（与 todo_tool 的枚举对齐）。
+OPEN_TODO_STATUSES = ("pending", "in_progress")
+
+_HINT_TEXT = "收尾前请完成上述项，或在回复中说明哪些项不再需要。"
+
+
+def _env_enabled(name: str) -> bool:
+    """环境开关（默认开；0/false/off/no 关闭）。"""
+    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def open_todo_items(todos: Optional[Iterable[Any]]) -> List[Dict[str, Any]]:
+    """过滤 pending/in_progress 条目（忽略畸形项与已完成项）。"""
+    if not todos:
+        return []
+    items: List[Dict[str, Any]] = []
+    for item in todos:
+        if not isinstance(item, dict):
+            continue
+        if item.get("status") not in OPEN_TODO_STATUSES:
+            continue
+        content = item.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        items.append(item)
+    return items
+
+
+def _render_items(items: List[Dict[str, Any]], limit: int) -> str:
+    lines: List[str] = []
+    for item in items[:limit]:
+        line = "- [ ] " + str(item.get("content") or "").strip()
+        if item.get("status") == "in_progress":
+            line += "（进行中）"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def build_todo_block(todos: Optional[Iterable[Any]]) -> Optional[str]:
+    """pending/in_progress 清单 → 尾部 system 块；无未完成项返回 None。"""
+    items = open_todo_items(todos)
+    if not items:
+        return None
+    shown = items[:MAX_INJECTED_ITEMS]
+    body = _render_items(shown, MAX_INJECTED_ITEMS)
+    if len(items) > len(shown):
+        body += f"\n（另有 {len(items) - len(shown)} 项未列出）"
+    block = (
+        "<current-todos>\n"
+        f"本会话任务清单（todo_write）仍有 {len(items)} 项未完成：\n"
+        f"{body}\n"
+        f"{_HINT_TEXT}\n"
+        "</current-todos>"
+    )
+    if len(block) > MAX_BLOCK_CHARS:
+        suffix = "…</current-todos>"
+        block = block[: MAX_BLOCK_CHARS - len(suffix)] + suffix
+    return block
+
+
+def _load_session_todos(session_id: Optional[str]) -> Optional[List[Dict[str, Any]]]:
+    """按会话读取 todo 清单（读失败/无上下文 → None，等同无清单）。"""
+    if not session_id:
+        return None
+    try:
+        from backend.tools.todo_state import get_todo_store
+
+        stored = get_todo_store().get(session_id)
+    except Exception:  # noqa: BLE001 — 注入是增强，任何异常等同无清单
+        logger.debug("todo 清单读取失败（按无清单处理）", exc_info=True)
+        return None
+    return stored if isinstance(stored, list) else None
+
+
+def build_todo_context(session_id: Optional[str]) -> Optional[str]:
+    """请求装配用尾部块（``SAGE_TODO_CONTEXT=0`` 关闭）。"""
+    if not _env_enabled("SAGE_TODO_CONTEXT"):
+        return None
+    return build_todo_block(_load_session_todos(session_id))
+
+
+def build_todo_gate_reminder(session_id: Optional[str]) -> Optional[str]:
+    """收尾闸门提醒（``SAGE_TODO_GATE=0`` 关闭；无未完成项返回 None）。"""
+    if not _env_enabled("SAGE_TODO_GATE"):
+        return None
+    items = open_todo_items(_load_session_todos(session_id))
+    if not items:
+        return None
+    body = _render_items(items, MAX_GATE_ITEMS)
+    extra = (
+        f"\n（另有 {len(items) - MAX_GATE_ITEMS} 项未列出）"
+        if len(items) > MAX_GATE_ITEMS
+        else ""
+    )
+    return (
+        "完成声明检查：会话任务清单仍有未完成项：\n"
+        f"{body}{extra}\n"
+        "若任务确已完成，请在最终回复中说明这些项的处理方式；"
+        "否则请继续完成它们后再收尾。"
+    )
+
+
+__all__ = [
+    "build_todo_block",
+    "build_todo_context",
+    "build_todo_gate_reminder",
+    "open_todo_items",
+]
