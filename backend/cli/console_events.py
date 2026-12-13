@@ -18,6 +18,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, TextIO
 
+from backend.cli.console_markdown import MarkdownRenderer
+
 #: CSI / OSC / DCS 等 ANSI 转义序列（含 8-bit C1 引导的变体由 _CONTROL_RE 兜底）
 _ANSI_ESCAPE_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[@-_])"
@@ -114,11 +116,16 @@ class EventRenderer:
         color: Optional[bool] = None,
         verbose: bool = False,
         max_tool_chars: int = _TOOL_RESULT_CHARS,
+        markdown: bool = False,
     ) -> None:
         self.out = out
         self.color = _supports_color(out) if color is None else color
         self.verbose = verbose
         self.max_tool_chars = max_tool_chars
+        self.markdown = markdown
+        self._md: Optional[MarkdownRenderer] = (
+            MarkdownRenderer(color=self.color) if markdown else None
+        )
         self._needs_newline = False
 
     # ── 输出辅助 ─────────────────────────────────────────────────────────
@@ -133,8 +140,30 @@ class EventRenderer:
             self._needs_newline = False
 
     def _line(self, text: str) -> None:
+        self._flush_markdown()
         self._break_line()
         self._write(text + "\n")
+
+    def _flush_markdown(self) -> None:
+        if self._md is None:
+            return
+        rendered = self._md.flush()
+        if rendered:
+            self._write(rendered)
+            self._needs_newline = False
+
+    def set_markdown(self, enabled: bool) -> None:
+        """运行时开启/关闭 Markdown；关闭前先把残余行刷出。"""
+        if enabled == self.markdown:
+            return
+        if not enabled:
+            self._flush_markdown()
+        self.markdown = enabled
+        self._md = MarkdownRenderer(color=self.color) if enabled else None
+
+    def flush(self) -> None:
+        """把 Markdown 行缓冲刷到输出（流结束/外部提示前调用）。"""
+        self._flush_markdown()
 
     # ── 主入口 ───────────────────────────────────────────────────────────
 
@@ -146,13 +175,21 @@ class EventRenderer:
 
         if state == "content_delta":
             content = sanitize_terminal_text(event.get("content"))
-            if content:
+            if not content:
+                return None
+            if self._md is not None:
+                rendered = self._md.feed(content)
+                if rendered:
+                    self._write(rendered)
+                    self._needs_newline = False
+            else:
                 self._write(content)
                 self._needs_newline = True
             return None
 
         if state == "reasoning_delta":
             if self.verbose:
+                self._flush_markdown()
                 text = sanitize_terminal_text(event.get("reasoning"))
                 if text:
                     self._write(_paint(text, _ANSI_DIM, enabled=self.color))
@@ -199,10 +236,12 @@ class EventRenderer:
             return None
 
         if state == "permission_request":
+            self._flush_markdown()
             payload = event.get("permission_request") or {}
             return RenderAction("permission", dict(payload))
 
         if state == "ask_user_question":
+            self._flush_markdown()
             payload = event.get("user_question") or {}
             return RenderAction("question", dict(payload))
 
@@ -238,6 +277,7 @@ class EventRenderer:
         return None
 
     def _render_done(self, event: Dict[str, Any]) -> None:
+        self._flush_markdown()
         self._break_line()
         parts = ["完成"]
         stats = event.get("generation_stats") or {}

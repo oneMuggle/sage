@@ -1,6 +1,6 @@
 # 214. Sage Console：前端失联时的终端 REPL / CLI
 
-> 最后更新：2026-12-12
+> 最后更新：2026-12-13
 > 适用分支：main + release/win7
 > 关联文档：[41 sage doctor](./41-sage-doctor.md)、[144 Win7 救援工具](./144-win7-rescue-doctor.md)、[152 Web Fallback](./152-web-fallback-mode.md)、[20 Electron](./20-electron.md)
 
@@ -42,7 +42,7 @@
 └──────────────────────────────────────────────────────────┘
 ```
 
-### 214.2.1 启动协商
+### 211.2.1 启动协商
 
 `sage` 默认进入 REPL：
 
@@ -62,7 +62,7 @@ sage                          # 交互 REPL（默认）
 sage chat "..." [--json]      # 单发（print mode）；--json 输出 NDJSON
 sage serve [--port N]         # 只启动 headless 后端
 sage --attach-url URL ...     # attach 到已有后端（需 SAGE_LOCAL_AUTH_TOKEN）
-sage doctor [--fix] [--dry-run] [--json] [--yes]
+sage doctor [--fix] [--dry-run] [--json] [--yes] [--explain]
 sage fix                      # 按症状引导的修复向导
 sage sessions [list|new|resume <id>]
 sage status
@@ -71,7 +71,11 @@ sage web [args...]            # 转调 backend.cli.web（L1）
 sage rescue [args...]         # 转调 backend.cli.rescue（L3）
 ```
 
-REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fix|dry-run] /compact /skills [run <name>] /jobs [cancel <id>] /support /rescue /web /verbose /clear /exit`。普通文本 = 发消息。
+REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fix|dry-run|explain] /markdown [on|off] /compact /skills /jobs /support /rescue /web /verbose /clear /exit`。普通文本 = 发消息。
+
+- `@路径` 附加文件（含空格用 `@"路径"`），上传后随消息携带 `attachment_media_ids`；
+- 行尾 `\` 续行，或输入 `"""` 开始/结束多行块；Tab 补全 slash 命令与 `@` 路径；
+- `--no-markdown` / `/markdown off` 关闭 Markdown 渲染，`--json` 模式始终输出原始事件。
 
 ## 214.4 流式事件与交互
 
@@ -91,6 +95,7 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 - 进入 REPL / 每轮结束后补拉 `GET /permissions/pending`、`GET /questions/pending`，避免 agent 永久等待。
 - Ctrl+C：首次 `POST /api/v1/interrupt {stream_id}` 并重连流；再次放弃等待。
 - 未知 state 默认静默，`/verbose` 时打印；契约测试锁定 `KNOWN_STATES` 与 `AgentState` 枚举一致。
+- 正文默认按**行级 Markdown** 渲染（标题/列表/引用/代码围栏/行内代码/粗体/链接）；代码围栏内不做行内样式；非 TTY 只做结构转换、不注入 ANSI。交互事件（工具调用、审批、提问、done/failed）前会先 flush 残余行。
 - 模型输出先剥离 ANSI/CSI/OSC 控制序列，防止终端转义注入。
 
 ## 214.5 智能修复
@@ -115,6 +120,8 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 
 无法安全自动处理的项（conda 环境、缺依赖、前端构建产物）只输出 fix_hint，不自动执行。
 
+`sage doctor --explain` / `/doctor explain` 输出**确定性解释**：按 CRITICAL/WARN 分组，并给出按优先级排序的处理建议（不依赖 LLM）。`--explain --json` 输出 `{"report": ..., "explanation": ...}`。
+
 ## 214.6 安全
 
 - 仅绑定 `127.0.0.1`；所有 `/api/*` 走 `LocalAuthMiddleware` Bearer 凭据。
@@ -131,6 +138,7 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 | `backend/cli/console_server.py` | 端口/token、spawn/attach、`/health` 探活、回收 |
 | `backend/cli/console_client.py` | HTTP/NDJSON 客户端、鉴权头、错误映射 |
 | `backend/cli/console_events.py` | 事件渲染、ANSI 清洗、NDJSON 输出 |
+| `backend/cli/console_markdown.py` | 行级 Markdown 渲染（围栏状态、行内样式） |
 | `backend/cli/console_repl.py` | 交互循环、会话、审批/提问、流消费 |
 | `backend/cli/console_commands.py` | slash 命令解析 |
 | `backend/cli/console_doctor.py` | doctor + 修复编排（CLI/REPL 共用） |
@@ -145,6 +153,7 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 | 层 | 文件 |
 |---|---|
 | 事件渲染/ANSI 清洗/契约 | `backend/tests/unit/cli/test_console_events.py` |
+| Markdown 行级渲染 | `backend/tests/unit/cli/test_console_markdown.py` |
 | HTTP 客户端路径与载荷 | `backend/tests/unit/cli/test_console_client.py` |
 | 进程生命周期（fake spawn/health） | `backend/tests/unit/cli/test_console_server.py` |
 | REPL 聊天/审批/提问/JSON 模式 | `backend/tests/unit/cli/test_console_repl.py` |
@@ -157,8 +166,8 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 
 ## 214.9 已知限制 / 后续
 
-- P2 未实现：Markdown 渲染、命令/路径补全、多行编辑、`--explain` LLM 解释、可选 TUI、agentic 修复。
-- 附件上传（`@path`）尚未接入；当前可通过 `client` 层的 `attachment_media_ids` 扩展。
+- 已实现 M5：行级 Markdown、slash/路径补全、多行输入、`doctor --explain`、`@path` 附件、可选 prompt_toolkit 输入。
+- 未实现：agentic 修复（`--agent` 逐动作审批）；附件仅支持后端白名单类型（文本/文档/音频）。
 - 多后端共享同一 SQLite 依赖既有 leader lease 保证单调度者；优先 attach。
 - EDR 同时拦截 Python 时无解，走支持包 / 放行清单 / IT 人工路径。
-- Win7 无 readline：退化为普通 `input()`，不引入第三方依赖。
+- Win7 无 readline：退化为普通 `input()`；prompt_toolkit 未安装时同样回退，不引入第三方硬依赖。

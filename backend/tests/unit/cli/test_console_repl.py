@@ -14,14 +14,34 @@ class FakeClient:
         self.events = list(events or [])
         self.calls = []
         self.answers = []
+        self.uploads = []
+        self.last_chat = {}
 
     def create_session(self, title="x"):
         self.calls.append(("create_session", title))
         return {"id": "s1"}
 
-    def start_chat_stream(self, session_id, message, *, agent_id=None, **kwargs):
+    def start_chat_stream(
+        self,
+        session_id,
+        message,
+        *,
+        agent_id=None,
+        attachment_media_ids=None,
+        **kwargs,
+    ):
         self.calls.append(("chat", session_id, message, agent_id))
+        self.last_chat = {
+            "session_id": session_id,
+            "message": message,
+            "agent_id": agent_id,
+            "attachment_media_ids": attachment_media_ids,
+        }
         return "st1"
+
+    def upload_attachment(self, path):
+        self.uploads.append(path)
+        return {"media_ref": {"id": f"m{len(self.uploads)}"}}
 
     def stream_events(self, stream_id):
         self.calls.append(("stream", stream_id))
@@ -286,3 +306,104 @@ def test_skills_jobs_and_sessions():
     assert "j1" in text
     assert "s1" in text
     assert "已恢复会话" in text
+
+
+def test_extract_attachments_uploads_existing_file(tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_text("hello", encoding="utf-8")
+    app, client, out = _app()
+
+    cleaned, media_ids = app.extract_attachments(f"总结 @{path}")
+
+    assert cleaned == "总结"
+    assert media_ids == ["m1"]
+    assert client.uploads == [path]
+    assert "已附加 note.txt" in out.getvalue()
+
+
+def test_extract_attachments_keeps_missing_path():
+    app, client, _out = _app()
+    cleaned, media_ids = app.extract_attachments("看看 @/no/such/file.txt")
+    assert cleaned == "看看 @/no/such/file.txt"
+    assert media_ids == []
+    assert client.uploads == []
+
+
+def test_extract_attachments_quoted_path_with_spaces(tmp_path):
+    path = tmp_path / "my note.txt"
+    path.write_text("x", encoding="utf-8")
+    app, _client, _out = _app()
+    cleaned, media_ids = app.extract_attachments(f'@"{path}" 总结')
+    assert cleaned == "总结"
+    assert media_ids == ["m1"]
+
+
+def test_send_message_passes_attachment_ids(tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_text("hello", encoding="utf-8")
+    app, client, _out = _app([{"state": "done"}], interactive=False)
+
+    assert app.send_message(f"看 @{path}") == 0
+    assert client.last_chat["message"] == "看"
+    assert client.last_chat["attachment_media_ids"] == ["m1"]
+
+
+def test_read_input_backslash_continuation():
+    app, _client, _out = _app(input_lines=["第一行 \\", "第二行"])
+    assert app.read_input() == "第一行\n第二行"
+
+
+def test_read_input_triple_quote_block():
+    app, _client, _out = _app(input_lines=['"""', "a", "b", '"""'])
+    assert app.read_input() == "a\nb"
+
+
+def test_read_input_slash_command_single_line():
+    app, _client, _out = _app(input_lines=["/help"])
+    assert app.read_input() == "/help"
+
+
+def test_prompt_session_used_when_available(monkeypatch):
+    class FakeSession:
+        def prompt(self, prompt):
+            return "hello"
+
+    monkeypatch.setattr(
+        "backend.cli.console_repl._make_prompt_session", lambda: FakeSession()
+    )
+    app = ConsoleApp(FakeClient(), output=io.StringIO(), interactive=True, session_id="s1")
+    assert app._prompt_session is not None
+    assert app.ask("x> ") == "hello"
+
+
+def test_prompt_session_failure_falls_back(monkeypatch):
+    class BadSession:
+        def prompt(self, prompt):
+            raise RuntimeError("no tty")
+
+    monkeypatch.setattr(
+        "backend.cli.console_repl._make_prompt_session", lambda: BadSession()
+    )
+    app = ConsoleApp(
+        FakeClient(),
+        output=io.StringIO(),
+        input_fn=Script(["ok"]),
+        interactive=True,
+        session_id="s1",
+    )
+    assert app.ask("x> ") == "ok"
+    assert app._prompt_session is None
+
+
+def test_markdown_flag_controls_renderer():
+    app, _client, _out = _app()
+    assert app.renderer.markdown is True
+
+    app_no_md = ConsoleApp(
+        FakeClient(),
+        output=io.StringIO(),
+        input_fn=Script([]),
+        interactive=False,
+        markdown=False,
+    )
+    assert app_no_md.renderer.markdown is False

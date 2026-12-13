@@ -17,7 +17,8 @@ HELP_TEXT = """可用命令：
   /resume <id>          恢复指定会话
   /model [name]         查看或切换会话模型
   /status               后端 / 会话 / 挂起请求状态
-  /doctor [fix|dry-run] 环境自检；fix 执行已注册的安全修复
+  /doctor [fix|dry-run|explain] 环境自检；fix 执行修复，explain 输出解释
+  /markdown [on|off]    切换 Markdown 渲染
   /compact              压缩当前会话上下文
   /skills [run <name>]  列出技能；run 执行技能
   /jobs [cancel <id>]   列出后台任务；cancel 取消任务
@@ -28,7 +29,33 @@ HELP_TEXT = """可用命令：
   /clear                清屏
   /exit                 退出
 
-直接输入文本 = 发送聊天消息；Ctrl+C 中断生成，Ctrl+D 退出。"""
+直接输入文本 = 发送聊天消息；Ctrl+C 中断生成，Ctrl+D 退出。
+在消息中用 @路径（含空格时用 @"路径"）可附加文件；行尾反斜杠或三引号块可输入多行。"""
+
+COMMAND_NAMES = (
+    "/help",
+    "/new",
+    "/sessions",
+    "/resume",
+    "/model",
+    "/status",
+    "/doctor",
+    "/markdown",
+    "/compact",
+    "/skills",
+    "/jobs",
+    "/support",
+    "/rescue",
+    "/web",
+    "/verbose",
+    "/clear",
+    "/exit",
+)
+
+
+def command_names():
+    """readline 补全使用的命令名列表。"""
+    return COMMAND_NAMES
 
 
 def _clear_screen(app: ConsoleApp) -> None:
@@ -82,7 +109,16 @@ def dispatch_command(app: ConsoleApp, line: str) -> bool:
     if command == "doctor":
         fix = "fix" in args
         dry_run = "dry-run" in args or "dry_run" in args
-        app.doctor(fix=fix, dry_run=dry_run)
+        explain = "explain" in args
+        app.doctor(fix=fix, dry_run=dry_run, explain=explain)
+        return False
+
+    if command == "markdown":
+        if args and args[0].lower() in ("on", "off"):
+            app.renderer.set_markdown(args[0].lower() == "on")
+            app.say(f"markdown: {args[0].lower()}")
+        else:
+            app.say(f"markdown: {'on' if app.renderer.markdown else 'off'}")
         return False
 
     if command == "compact":

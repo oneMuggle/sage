@@ -34,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--session", default=None, help="使用指定会话 ID")
     parser.add_argument("--agent", default=None, help="使用指定专家/agent ID")
     parser.add_argument("--verbose", action="store_true", help="输出未知/调试事件")
+    parser.add_argument("--no-markdown", action="store_true", help="关闭 Markdown 渲染")
 
     sub = parser.add_subparsers(dest="command")
 
@@ -52,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--dry-run", action="store_true", dest="dry_run", help="只打印修复计划")
     p_doctor.add_argument("--json", action="store_true", dest="as_json", help="JSON 输出")
     p_doctor.add_argument("--yes", action="store_true", help="跳过逐项确认（脚本用）")
+    p_doctor.add_argument("--explain", action="store_true", help="输出解释与处理建议")
 
     p_fix = sub.add_parser("fix", help="按症状引导修复")
     p_fix.add_argument("--yes", action="store_true", help="跳过逐项确认（脚本用）")
@@ -161,6 +163,7 @@ def cmd_repl(args: argparse.Namespace) -> int:
         agent_id=args.agent,
         verbose=args.verbose,
         history_path=history_path,
+        markdown=not getattr(args, "no_markdown", False),
     )
     try:
         return app.run()
@@ -182,6 +185,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
         verbose=args.verbose,
         json_events=args.json,
         interactive=(not args.json and sys.stdin.isatty()),
+        markdown=not getattr(args, "no_markdown", False),
     )
     try:
         app.ensure_session()
@@ -229,6 +233,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         yes=args.yes,
         as_json=args.as_json,
+        explain=args.explain,
         out=sys.stdout,
         start_backend=lambda: _start_backend_action(args.port),
         port=args.port,

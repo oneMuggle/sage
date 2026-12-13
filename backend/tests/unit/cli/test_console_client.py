@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.cli.console_client import ConsoleClient, ConsoleClientError
+from backend.cli.console_client import ConsoleClient, ConsoleClientError, attachment_media_id
 
 
 class RecordingClient(ConsoleClient):
@@ -22,6 +22,13 @@ class RecordingClient(ConsoleClient):
     def _stream_lines(self, method, path, *, timeout=None):
         self.calls.append((method, path, None))
         return iter(self.responses.get((method, path), []))
+
+    def _request_raw(self, method, path, data, content_type, *, timeout=None):
+        self.calls.append((method, path, ("raw", data, content_type)))
+        value = self.responses.get((method, path))
+        if isinstance(value, Exception):
+            raise value
+        return value
 
 
 def test_health_url_joins_without_double_slash():
@@ -189,3 +196,48 @@ def test_client_error_carries_status():
     with pytest.raises(ConsoleClientError) as excinfo:
         client.list_sessions(limit=1)
     assert excinfo.value.status == 401
+
+
+def test_upload_attachment_builds_multipart(tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_text("hello", encoding="utf-8")
+    client = RecordingClient(
+        responses={
+            ("POST", "/api/v1/chat/attachments"): {"media_ref": {"id": "m1"}}
+        }
+    )
+
+    payload = client.upload_attachment(path)
+
+    assert attachment_media_id(payload) == "m1"
+    method, url, raw = client.calls[0]
+    assert (method, url) == ("POST", "/api/v1/chat/attachments")
+    data, content_type = raw[1], raw[2]
+    assert content_type.startswith("multipart/form-data; boundary=")
+    assert b'name="file"' in data
+    assert b'filename="note.txt"' in data
+    assert b"hello" in data
+    assert data.endswith(b"--\r\n")
+
+
+def test_upload_attachment_missing_file_raises(tmp_path):
+    client = RecordingClient()
+    with pytest.raises(ConsoleClientError):
+        client.upload_attachment(tmp_path / "missing.txt")
+
+
+def test_upload_attachment_bad_response_raises(tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("x", encoding="utf-8")
+    client = RecordingClient(
+        responses={("POST", "/api/v1/chat/attachments"): ["not", "a", "dict"]}
+    )
+    with pytest.raises(ConsoleClientError):
+        client.upload_attachment(path)
+
+
+def test_attachment_media_id_missing_raises():
+    with pytest.raises(ConsoleClientError):
+        attachment_media_id({})
+    with pytest.raises(ConsoleClientError):
+        attachment_media_id({"media_ref": {}})

@@ -5,7 +5,7 @@ import io
 import json
 
 from backend.cli import doctor as doctor_mod
-from backend.cli.console_doctor import run_doctor_with_fix
+from backend.cli.console_doctor import explain_results, run_doctor_with_fix
 from backend.cli.doctor import CheckResult, Severity
 from backend.services.rescue import remediation
 
@@ -119,3 +119,31 @@ def test_no_actionable_items(monkeypatch):
     out = io.StringIO()
     run_doctor_with_fix(fix=True, out=out)
     assert "（无）" in out.getvalue()
+
+
+def test_explain_results_prioritizes_critical_and_orders_advice():
+    heavy = CheckResult("heavy_deps", Severity.CRITICAL, "缺依赖", "pip install")
+    conda = CheckResult("conda_env", Severity.WARN, "环境不对", "conda activate")
+    text = explain_results([conda, heavy])
+
+    assert "CRITICAL（阻塞功能，优先处理）" in text
+    assert "WARN（建议处理）" in text
+    assert "1. heavy_deps" in text
+    assert "2. conda_env" in text
+
+
+def test_explain_results_no_problems():
+    text = explain_results([_check(severity=Severity.INFO)])
+    assert "没有需要立即处理的问题" in text
+    assert "（无）" in text
+
+
+def test_run_explain_prints_explanation(monkeypatch):
+    _patch_doctor(monkeypatch, [_check("conda_env", Severity.WARN)])
+    out = io.StringIO()
+    code = run_doctor_with_fix(explain=True, out=out)
+    assert code == 1
+    text = out.getvalue()
+    assert "诊断解释" in text
+    assert "建议处理顺序" in text
+    assert "conda_env" in text

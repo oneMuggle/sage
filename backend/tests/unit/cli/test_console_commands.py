@@ -12,8 +12,14 @@ class FakeApp:
         self.out = io.StringIO()
         self.interactive = interactive
         self.verbose = False
-        self.renderer = SimpleNamespace(verbose=False)
+        self.renderer = SimpleNamespace(
+            verbose=False, markdown=True, set_markdown=self._set_markdown
+        )
         self.calls = []
+
+    def _set_markdown(self, enabled):
+        self.renderer.markdown = enabled
+        self.calls.append(("markdown", enabled))
 
     def say(self, text=""):
         self.calls.append(("say", text))
@@ -33,8 +39,8 @@ class FakeApp:
     def status(self):
         self.calls.append(("status",))
 
-    def doctor(self, *, fix=False, dry_run=False):
-        self.calls.append(("doctor", fix, dry_run))
+    def doctor(self, *, fix=False, dry_run=False, explain=False):
+        self.calls.append(("doctor", fix, dry_run, explain))
 
     def compact(self):
         self.calls.append(("compact",))
@@ -84,11 +90,26 @@ def test_doctor_and_compact_and_status():
     dispatch_command(app, "/compact")
     dispatch_command(app, "/status")
 
-    assert ("doctor", False, False) in app.calls
-    assert ("doctor", True, False) in app.calls
-    assert ("doctor", False, True) in app.calls
+    assert ("doctor", False, False, False) in app.calls
+    assert ("doctor", True, False, False) in app.calls
+    assert ("doctor", False, True, False) in app.calls
+    dispatch_command(app, "/doctor explain")
+    assert ("doctor", False, False, True) in app.calls
     assert ("compact",) in app.calls
     assert ("status",) in app.calls
+
+
+def test_markdown_toggle():
+    app = FakeApp()
+    dispatch_command(app, "/markdown off")
+    assert ("markdown", False) in app.calls
+    assert app.renderer.markdown is False
+    dispatch_command(app, "/markdown on")
+    assert app.renderer.markdown is True
+    dispatch_command(app, "/markdown")
+    assert any(
+        call[0] == "say" and "markdown: on" in call[1] for call in app.calls
+    )
 
 
 def test_skills_jobs_support_rescue_web():

@@ -51,6 +51,8 @@ python -m backend.cli.console
 | `/status` | 查看后端、会话、挂起请求 |
 | `/doctor` | 环境体检 |
 | `/doctor fix` | 体检并执行可自动修复项 |
+| `/doctor explain` | 体检并输出解释与建议处理顺序 |
+| `/markdown` / `/markdown off` | 查看 / 关闭 Markdown 渲染 |
 | `/compact` | 压缩当前会话上下文 |
 | `/skills` / `/skills run 名称` | 查看 / 执行技能 |
 | `/jobs` / `/jobs cancel <id>` | 查看 / 取消后台任务 |
@@ -65,6 +67,13 @@ python -m backend.cli.console chat "帮我总结今天的待办"
 python -m backend.cli.console chat --json "..."   # 脚本用，输出 NDJSON 事件
 ```
 
+### 66.3.1 附件、多行与补全
+
+- **附件**：在消息中写 `@文件路径`（路径含空格时写 `@"我的 文件.pdf"`）；发送前会自动上传，回复可见 `📎 已附加`。上传失败会保留原文并提示原因。
+- **多行**：一行结尾写 `\` 可继续下一行；或先输入 `"""`，逐行输入，再单独输入 `"""` 结束。
+- **补全**：Tab 补全 `/` 命令和 `@` 路径（Windows 无 readline 时不支持，属正常降级）。
+- **Markdown**：回复默认渲染标题/列表/代码块等；`/markdown off` 或启动参数 `--no-markdown` 可关闭。
+
 ## 67.4 工具审批与提问
 
 - Agent 要执行敏感工具时，终端会显示审批卡片：输入 `y` 允许、`n` 拒绝、`a` 允许并记住（仅本会话）。
@@ -77,6 +86,7 @@ python -m backend.cli.console chat --json "..."   # 脚本用，输出 NDJSON �
 python -m backend.cli.console doctor            # 体检
 python -m backend.cli.console doctor --dry-run  # 只查看可修复项
 python -m backend.cli.console doctor --fix      # 逐项确认后修复
+python -m backend.cli.console doctor --explain  # 输出解释与建议处理顺序
 python -m backend.cli.console fix               # 按症状引导（白屏/后端起不来/连不上模型/被拦截）
 ```
 
