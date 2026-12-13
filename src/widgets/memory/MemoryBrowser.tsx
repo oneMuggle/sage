@@ -26,6 +26,7 @@ import { SummarySessionPicker } from './SummarySessionPicker';
 import { fetchArchivedPage, useRestoreArchived } from './archivedMemoryView';
 import {
   FILTER_LABELS,
+  QUALITY_CANDIDATE_BOTTOM_RATIO,
   SCOPE_FILTER_LABELS,
   StatCard,
   resolveSelectableType,
@@ -301,7 +302,11 @@ export function MemoryBrowser({
     setLoading(true);
     setError(null);
     try {
-      const res = await memoryApi.getQualityCandidates(50, QUALITY_LOW_THRESHOLD);
+      const res = await memoryApi.getQualityCandidates(
+        50,
+        QUALITY_LOW_THRESHOLD,
+        QUALITY_CANDIDATE_BOTTOM_RATIO,
+      );
       if (gen !== requestGenRef.current) return;
       const mapped: Memory[] = res.items.map((c) => ({
         id: c.id,
@@ -335,7 +340,7 @@ export function MemoryBrowser({
   useEffect(() => {
     let cancelled = false;
     memoryApi
-      .getQualityCandidates(1)
+      .getQualityCandidates(1, QUALITY_LOW_THRESHOLD, QUALITY_CANDIDATE_BOTTOM_RATIO)
       .then((res) => {
         if (cancelled) return;
         setStats((prev) => ({ ...prev, lowQuality: res.total }));
@@ -685,7 +690,8 @@ export function MemoryBrowser({
       {/* Task 4.3: 低质量候选说明条 */}
       {viewMode === 'all' && qualityMode && !loading && !error && (
         <div className="mb-3 px-3 py-2 border border-error/30 bg-error/5 rounded-radius-sm text-xs text-error">
-          低质量候选 · {memories.length} 条（质量分 &lt; {QUALITY_LOW_THRESHOLD}，按最差优先）
+          低质量候选 · {memories.length} 条（库内最差{' '}
+          {QUALITY_CANDIDATE_BOTTOM_RATIO * 100}%，质量分 &lt; {QUALITY_LOW_THRESHOLD}，按最差优先）
           {!selectMode && ' — 点「选择」后可批量清理'}
         </div>
       )}

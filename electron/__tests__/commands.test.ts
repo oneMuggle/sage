@@ -904,6 +904,19 @@ describe('memory IPC routes (PR-C §5.4)', () => {
     });
   });
 
+  it('passes max_ratio through get_quality_candidates query', () => {
+    const r = COMMAND_ROUTES.get_quality_candidates;
+    expect(r.method).toBe('GET');
+    const url = new URL(`http://x${r.path({ limit: 20, threshold: 0.55, maxRatio: 0.1 })}`);
+    expect(url.pathname).toBe('/api/v1/memory/quality-candidates');
+    expect(url.searchParams.get('limit')).toBe('20');
+    expect(url.searchParams.get('threshold')).toBe('0.55');
+    expect(url.searchParams.get('max_ratio')).toBe('0.1');
+    // 缺省不下发（保持 P1 旧契约）
+    const legacy = new URL(`http://x${r.path({ limit: 20, threshold: 0.55 })}`);
+    expect(legacy.searchParams.get('max_ratio')).toBeNull();
+  });
+
   // 对标 S2 (2026-09-13): 记忆写入台账 / 撤销 / 用户画像 CRUD
   it('builds get_recent_memory_writes as GET /api/v1/memory/recent-writes with cursor', () => {
     const r = COMMAND_ROUTES.get_recent_memory_writes;

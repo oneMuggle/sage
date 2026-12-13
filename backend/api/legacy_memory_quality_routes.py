@@ -30,6 +30,7 @@ from backend.memory.quality_scorer import (
     MAX_CORPUS,
     NEUTRAL_IMPORTANCE,
     MemoryQualityScorer,
+    apply_candidate_budget,
     score_candidate,
 )
 from backend.scheduler.evolution import _write_evolution_log
@@ -83,6 +84,7 @@ def _even_sample(rows: List[Dict[str, Any]], size: int = MAX_CORPUS) -> List[Dic
 def get_quality_candidates(
     limit: int = _QUALITY_CANDIDATES_DEFAULT_LIMIT,
     threshold: float = _QUALITY_CANDIDATES_DEFAULT_THRESHOLD,
+    max_ratio: float = 0.0,
 ):
     """返回质量分低于阈值的 episodic + semantic 记忆,按分数升序 (最差优先)。
 
@@ -92,26 +94,35 @@ def get_quality_candidates(
     Args:
         limit: 返回条数上限,默认 50, 最高 200
         threshold: 质量分阈值,默认 0.4, 低于此值的记录进入候选
+        max_ratio: P4 分位预算,0 = 不限（旧口径）;>0 时只保留库内
+            最差 ``ceil(库行数 × max_ratio)`` 条(至少 1),让清理数量
+            随库规模自适应,避免绝对阈值在库膨胀后标出大量中等记忆
 
     Returns:
-        { items: [{id, content, memory_type, importance, quality_score,
-                   created_at_ms, access_count}], total }
-        ``total`` 为截断前的候选总数（前端统计卡用）。
+        { items: [...], total, max_ratio }
+        ``total`` 为预算截断后的候选总数（前端统计卡用）。
     """
     try:
         safe_limit = max(1, min(_QUALITY_CANDIDATES_MAX_LIMIT, int(limit)))
         safe_threshold = max(0.0, min(1.0, float(threshold)))
+        safe_ratio = max(0.0, min(1.0, float(max_ratio)))
 
-        # TTL 缓存：60s 内同阈值的候选直接复用，避免重复全库打分。
+        # TTL 缓存：60s 内同 (threshold, max_ratio) 的候选直接复用，
+        # 避免重复全库打分。
         now = time.monotonic()
         cache_entry = _CANDIDATE_CACHE.get("candidates")
         if (
             cache_entry is not None
             and cache_entry["threshold"] == safe_threshold
+            and cache_entry.get("max_ratio", 0.0) == safe_ratio
             and now - cache_entry["ts"] < _CANDIDATE_CACHE_TTL_S
         ):
             cached = cache_entry["items"]
-            return {"items": cached[:safe_limit], "total": len(cached)}
+            return {
+                "items": cached[:safe_limit],
+                "total": len(cached),
+                "max_ratio": safe_ratio,
+            }
 
         mm = get_memory_manager()
         # 全库扫描 (store 内部已过滤 is_valid=1 / invalid_at IS NULL)
@@ -151,12 +162,19 @@ def get_quality_candidates(
                 c.get("created_at_ms") or 0,
             )
         )
+        # P4: 分位预算 —— 排序后按库内最差 max_ratio 比例截断。
+        candidates = apply_candidate_budget(candidates, len(library), safe_ratio)
         _CANDIDATE_CACHE["candidates"] = {
             "ts": now,
             "threshold": safe_threshold,
+            "max_ratio": safe_ratio,
             "items": candidates,
         }
-        return {"items": candidates[:safe_limit], "total": len(candidates)}
+        return {
+            "items": candidates[:safe_limit],
+            "total": len(candidates),
+            "max_ratio": safe_ratio,
+        }
     except HTTPException:
         raise
     except Exception as e:

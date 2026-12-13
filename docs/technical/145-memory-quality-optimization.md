@@ -1024,6 +1024,20 @@ pytest backend/tests/unit/test_memory_quality_scorer.py \
 
 ---
 
-**文档版本**：v1.7
-**最后更新**：2026-12-12
+## 十二、P4 质量候选分位预算批次（2026-12-13）
+
+计划：`docs/plans/2026-12-13_memory-p4-candidates-budget.md`（完成后删除）。无 schema 迁移。
+
+| 问题 | 修复 |
+|---|---|
+| 绝对阈值候选规模随库膨胀失控 | `apply_candidate_budget(candidates, library_size, max_ratio)`（`quality_scorer`）：按库内最差 `ceil(库行数 × ratio)` 条截断（至少 1）；候选端点新增 `max_ratio` 参数（0 = 旧口径），与 `threshold` 取交集 → 只会更严、不会放宽；缓存键纳入 `max_ratio` |
+| 前端清理数量不可控 | 低质量候选模式传 `max_ratio=0.1`（库内最差 10%）；说明条与统计卡口径一致；IPC `get_quality_candidates` 支持 `max_ratio` query（0/缺省不下发，旧契约不变） |
+| 评测未覆盖预算口径 | 第 9 类 `candidates` op 支持 `max_ratio`/`library_size`（复用纯函数）；`benchmark_cases.json` 新增 `candidates_budget_trims_to_ratio`，并补 probe 测试 |
+
+**回归测试**：`test_memory_quality_scorer`（预算边界：0/截断/小库至少 1/不超可用）、`test_memory_quality_cache`（截断、旧口径、缓存键隔离）、`test_benchmark`（新用例 + probe）、`MemoryBrowser.test.tsx`（候选模式请求 `(50, 0.55, 0.1)` 与「库内最差 10%」文案）、Electron IPC 契约（`max_ratio` query 透传）。
+
+---
+
+**文档版本**：v1.8
+**最后更新**：2026-12-13
 **维护者**：Sage 团队
