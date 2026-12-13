@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -382,6 +383,26 @@ def score_candidate(
     return score if score < threshold else None
 
 
+def apply_candidate_budget(
+    candidates: Sequence[Dict[str, Any]],
+    library_size: int,
+    max_ratio: float,
+) -> List[Dict[str, Any]]:
+    """按「库内最差 max_ratio 比例」截断候选（调用方须已按最差优先排序）。
+
+    P4：绝对阈值在库膨胀后会把大量中等记忆标为候选；分位预算让清理
+    数量随库规模自适应。max_ratio <= 0 视为不限（返回全部，保持旧口径）。
+    预算至少 1 条（ratio>0 时），避免小库 math.ceil 后为 0 导致候选恒空。
+    """
+    if max_ratio is None or max_ratio <= 0:
+        return list(candidates)
+    if library_size <= 0:
+        return []
+    safe_ratio = min(1.0, float(max_ratio))
+    budget = max(1, int(math.ceil(library_size * safe_ratio)))
+    return list(candidates[:budget])
+
+
 __all__ = [
     "DUPLICATE_SIMILARITY",
     "LOW_QUALITY_THRESHOLD",
@@ -391,6 +412,7 @@ __all__ = [
     "RECENCY_HALF_LIFE_DAYS",
     "STALE_DAYS",
     "WEIGHTS",
+    "apply_candidate_budget",
     "find_duplicate_leaders",
     "score_candidate",
 ]

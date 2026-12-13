@@ -781,6 +781,44 @@
     },
     {
       "kind": "memory_governance",
+      "name": "candidates_budget_trims_to_ratio",
+      "op": "candidates",
+      "now_ms": 1800000000000,
+      "threshold": 0.55,
+      "max_ratio": 0.1,
+      "library_size": 20,
+      "records": [
+        {
+          "id": "b1",
+          "content": "旧的低价值记忆一",
+          "importance": 1,
+          "created_at": 1400000000000,
+          "access_count": 0
+        },
+        {
+          "id": "b2",
+          "content": "旧的低价值记忆二",
+          "importance": 1,
+          "created_at": 1400000000000,
+          "access_count": 0
+        },
+        {
+          "id": "b3",
+          "content": "旧的低价值记忆三",
+          "importance": 1,
+          "created_at": 1400000000000,
+          "access_count": 0
+        }
+      ],
+      "expected": {
+        "candidate_ids": [
+          "b1",
+          "b2"
+        ]
+      }
+    },
+    {
+      "kind": "memory_governance",
       "name": "dedupe_exact_only",
       "op": "dedupe",
       "facts": [

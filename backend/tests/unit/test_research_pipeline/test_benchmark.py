@@ -299,3 +299,45 @@ def test_memory_governance_unknown_expected_key_fails():
     )
     assert report.failed == 1
 
+
+def test_probe_memory_governance_candidates_budget():
+    """P4: candidates op 支持 max_ratio 分位预算截断（与路由同口径）。"""
+    report = run_benchmark(
+        [
+            {
+                "kind": "memory_governance",
+                "name": "budget_trim",
+                "op": "candidates",
+                "now_ms": 1800000000000,
+                "threshold": 0.55,
+                "max_ratio": 0.1,
+                "library_size": 20,
+                "records": [
+                    {
+                        "id": "c1",
+                        "content": "旧的低价值记忆一",
+                        "importance": 1,
+                        "created_at": 1400000000000,
+                        "access_count": 0,
+                    },
+                    {
+                        "id": "c2",
+                        "content": "旧的低价值记忆二",
+                        "importance": 1,
+                        "created_at": 1400000000000,
+                        "access_count": 0,
+                    },
+                    {
+                        "id": "c3",
+                        "content": "旧的低价值记忆三",
+                        "importance": 1,
+                        "created_at": 1400000000000,
+                        "access_count": 0,
+                    },
+                ],
+                "expected": {"candidate_ids": ["c1", "c2"]},
+            }
+        ]
+    )
+    assert report.failed == 0
+

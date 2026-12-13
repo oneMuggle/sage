@@ -126,6 +126,11 @@ export const memoryRoutes: Record<string, CommandRoute> = {
         limit: String((a?.limit as number) ?? 50),
         threshold: String((a?.threshold as number) ?? 0.55),
       });
+      // P4: 分位预算可选 —— 0/缺省不下发，保持旧契约。
+      const maxRatio = Number(a?.maxRatio ?? 0);
+      if (Number.isFinite(maxRatio) && maxRatio > 0) {
+        params.set('max_ratio', String(maxRatio));
+      }
       return `/api/v1/memory/quality-candidates?${params.toString()}`;
     },
   },
