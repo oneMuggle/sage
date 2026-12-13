@@ -510,6 +510,8 @@ class MemoryAdapter:
         # (T2 的队列化由该方案覆盖 —— run_in_executor 同样不阻塞事件循环)。
         await self._vector_add(memory_id, content, memory_type, session_id)
 
+        await self._notify_evolution_trigger(memory_id, None, session_id)
+
         return memory_id or ""
 
     # ---- P3 冲突消解 -------------------------------------------------------
@@ -553,7 +555,47 @@ class MemoryAdapter:
         # NOOP 复用既有行——其向量早已入库（若有),不重复写
         if op != OP_NOOP:
             await self._vector_add(memory_id, content, memory_type, session_id)
+        await self._notify_evolution_trigger(memory_id, op, session_id)
         return memory_id
+
+    async def _notify_evolution_trigger(
+        self,
+        memory_id: Optional[str],
+        conflict_op: Optional[str],
+        session_id: str,
+    ) -> None:
+        """记忆写入后通知事件驱动进化触发器（best-effort，绝不抛异常）。
+
+        每条持久化事实都计入写入阈值；冲突消解返回 ``add`` 时额外触发
+        即时反思。触发器未装配 scheduler 时为静默 no-op。
+        """
+        try:
+            from backend.memory.scope import derive_write_scope
+            from backend.scheduler.evolution_trigger import get_evolution_trigger
+        except Exception:  # noqa: BLE001 — 触发器模块缺失 → 静默 no-op
+            return
+
+        scope: str = "user"
+        project_key: Optional[str] = None
+        episodic = getattr(self.memory_manager, "episodic", None)
+        db = getattr(episodic, "db", None)
+        if db is not None:
+            try:
+                scope, project_key = derive_write_scope(db, session_id)
+            except Exception:  # noqa: BLE001 — 作用域解析失败退回 user
+                scope, project_key = "user", None
+
+        try:
+            trigger = get_evolution_trigger()
+            await trigger.on_memory_written(
+                memory_id or "", scope=scope, project_key=project_key
+            )
+            if conflict_op == "add":
+                await trigger.on_conflict_add(
+                    memory_id or "", scope=scope, project_key=project_key
+                )
+        except Exception:  # noqa: BLE001 — trigger 失败不打断主流程
+            logger.debug("evolution trigger failed", exc_info=True)
 
     async def _vector_add(
         self,
