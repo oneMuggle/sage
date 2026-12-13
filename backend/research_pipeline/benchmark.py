@@ -31,7 +31,11 @@ from typing import Any, Dict, List, Optional
 from backend.chat.memory_layers import layer_token_budgets
 from backend.literature.grounding import select_grounding_units
 from backend.memory.admission import dedupe_facts
-from backend.memory.quality_scorer import MemoryQualityScorer, score_candidate
+from backend.memory.quality_scorer import (
+    MemoryQualityScorer,
+    apply_candidate_budget,
+    score_candidate,
+)
 from backend.peer_review.models import (
     Finding,
     ReviewerReport,
@@ -312,6 +316,12 @@ def _eval_memory_governance(case: Dict[str, Any]) -> Dict[str, Any]:
             for record in case.get("records") or ()
             if score_candidate(record, scorer, threshold) is not None
         ]
+        if "max_ratio" in case:
+            # P4: 分位预算 —— 按库内最差比例截断（与路由同口径）。
+            library_size = int(case.get("library_size", len(ids)))
+            cands = [{"id": cid} for cid in ids]
+            kept = apply_candidate_budget(cands, library_size, float(case["max_ratio"]))
+            ids = [c["id"] for c in kept]
         return {"candidate_ids": ids}
     if op == "dedupe":
         return {
