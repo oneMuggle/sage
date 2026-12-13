@@ -62,7 +62,8 @@ sage                          # 交互 REPL（默认）
 sage chat "..." [--json]      # 单发（print mode）；--json 输出 NDJSON
 sage serve [--port N]         # 只启动 headless 后端
 sage --attach-url URL ...     # attach 到已有后端（需 SAGE_LOCAL_AUTH_TOKEN）
-sage doctor [--fix] [--dry-run] [--json] [--yes] [--explain]
+sage doctor [--fix] [--dry-run] [--json] [--yes] [--explain] [--agent]
+sage fix [--agent] [症状...]  # 按症状引导的修复向导；--agent 进入修复顾问会话
 sage fix                      # 按症状引导的修复向导
 sage sessions [list|new|resume <id>]
 sage status
@@ -71,7 +72,7 @@ sage web [args...]            # 转调 backend.cli.web（L1）
 sage rescue [args...]         # 转调 backend.cli.rescue（L3）
 ```
 
-REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fix|dry-run|explain] /markdown [on|off] /compact /skills /jobs /support /rescue /web /verbose /clear /exit`。普通文本 = 发消息。
+REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fix|dry-run|explain|agent] /fix agent [症状] /markdown [on|off] /compact /skills /jobs /support /rescue /web /verbose /clear /exit`。普通文本 = 发消息。
 
 - `@路径` 附加文件（含空格用 `@"路径"`），上传后随消息携带 `attachment_media_ids`；
 - 行尾 `\` 续行，或输入 `"""` 开始/结束多行块；Tab 补全 slash 命令与 `@` 路径；
@@ -122,6 +123,8 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 
 `sage doctor --explain` / `/doctor explain` 输出**确定性解释**：按 CRITICAL/WARN 分组，并给出按优先级排序的处理建议（不依赖 LLM）。`--explain --json` 输出 `{"report": ..., "explanation": ...}`。
 
+**Agentic 修复（`--agent`）**：后端可启动时，本地运行 doctor → 组装提示词（CRITICAL/WARN + fix_hint + 安全动作目录，自动脱敏）→ 通过现有 chat 流交给修复顾问；工具调用继续走服务端权限门控与终端逐项审批；完成后自动复检并打印 before/after 摘要。`doctor --agent` 为单轮诊断，`fix --agent` 保持同一会话进入 REPL 继续修复。后端启动失败或未配置模型端点时回退 `--explain`，**不自动执行危险命令**。
+
 ## 211.6 安全
 
 - 仅绑定 `127.0.0.1`；所有 `/api/*` 走 `LocalAuthMiddleware` Bearer 凭据。
@@ -139,6 +142,7 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 | `backend/cli/console_client.py` | HTTP/NDJSON 客户端、鉴权头、错误映射 |
 | `backend/cli/console_events.py` | 事件渲染、ANSI 清洗、NDJSON 输出 |
 | `backend/cli/console_markdown.py` | 行级 Markdown 渲染（围栏状态、行内样式） |
+| `backend/cli/console_repair.py` | 修复顾问提示词、脱敏、before/after 复检摘要 |
 | `backend/cli/console_repl.py` | 交互循环、会话、审批/提问、流消费 |
 | `backend/cli/console_commands.py` | slash 命令解析 |
 | `backend/cli/console_doctor.py` | doctor + 修复编排（CLI/REPL 共用） |
@@ -154,6 +158,7 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 |---|---|
 | 事件渲染/ANSI 清洗/契约 | `backend/tests/unit/cli/test_console_events.py` |
 | Markdown 行级渲染 | `backend/tests/unit/cli/test_console_markdown.py` |
+| 修复顾问提示词/复检摘要 | `backend/tests/unit/cli/test_console_repair.py` |
 | HTTP 客户端路径与载荷 | `backend/tests/unit/cli/test_console_client.py` |
 | 进程生命周期（fake spawn/health） | `backend/tests/unit/cli/test_console_server.py` |
 | REPL 聊天/审批/提问/JSON 模式 | `backend/tests/unit/cli/test_console_repl.py` |
@@ -167,7 +172,8 @@ REPL 内 slash 命令：`/help /new /sessions /resume /model /status /doctor [fi
 ## 211.9 已知限制 / 后续
 
 - 已实现 M5：行级 Markdown、slash/路径补全、多行输入、`doctor --explain`、`@path` 附件、可选 prompt_toolkit 输入。
-- 未实现：agentic 修复（`--agent` 逐动作审批）；附件仅支持后端白名单类型（文本/文档/音频）。
+- 已实现 Agentic 修复：后端辅助的修复顾问（`doctor --agent` / `fix --agent`），工具调用逐动作审批，完成后自动复检；后端不可用或无模型配置时回退 `--explain`。
+- 未实现：不依赖后端的直接 LLM 修复（后端完全无法启动时仍使用确定性诊断/修复）。
 - 多后端共享同一 SQLite 依赖既有 leader lease 保证单调度者；优先 attach。
 - EDR 同时拦截 Python 时无解，走支持包 / 放行清单 / IT 人工路径。
 - Win7 无 readline：退化为普通 `input()`；prompt_toolkit 未安装时同样回退，不引入第三方硬依赖。

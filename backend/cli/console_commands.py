@@ -17,7 +17,8 @@ HELP_TEXT = """可用命令：
   /resume <id>          恢复指定会话
   /model [name]         查看或切换会话模型
   /status               后端 / 会话 / 挂起请求状态
-  /doctor [fix|dry-run|explain] 环境自检；fix 执行修复，explain 输出解释
+  /doctor [fix|dry-run|explain|agent] 环境自检；fix 执行修复，explain 输出解释，agent 交给修复顾问
+  /fix agent [症状]     启动带逐动作审批的修复顾问
   /markdown [on|off]    切换 Markdown 渲染
   /compact              压缩当前会话上下文
   /skills [run <name>]  列出技能；run 执行技能
@@ -107,10 +108,21 @@ def dispatch_command(app: ConsoleApp, line: str) -> bool:
         return False
 
     if command == "doctor":
+        if "agent" in args:
+            rest = [arg for arg in args if arg != "agent"]
+            app.agent_repair(" ".join(rest) or None)
+            return False
         fix = "fix" in args
         dry_run = "dry-run" in args or "dry_run" in args
         explain = "explain" in args
         app.doctor(fix=fix, dry_run=dry_run, explain=explain)
+        return False
+
+    if command == "fix":
+        if args and args[0] == "agent":
+            app.agent_repair(" ".join(args[1:]) or None)
+        else:
+            app.say("用法: /fix agent [症状]")
         return False
 
     if command == "markdown":
