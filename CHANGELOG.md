@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.96] - 2026-12-13
+
+### Added
+- feat(orchestration): P2-J——侦察工具面补齐（子代理 grep/glob/symbol + 工作区边界 + 事实入账） (#3763)
+- feat(cli): Sage Console M5 打磨——Markdown/补全/多行/@附件/doctor --explain (#3749)
+- feat(memory): P4——质量候选分位预算（库内最差 10%） (#3750)
+- feat(deep-research): P2-5——深调研任务持久化 + 断点续跑（durable claim/lease/resume 预算） (#3745)
+- feat(office): P2-H——Office 工具 schema 瘦身（每请求 -3.8k tokens） (#3743)
+- feat(memory): P3——归档恢复闭环 + 语义更新阈值 0.93 (#3733)
+- feat(context): P2-G——缓存成本保真 / 端点感知归因 / 技能名称永不丢 (#3735)
+- feat(chat): 答案级引用接地（P2-4） (#3734)
+
+### Fixed
+- fix(autonomous-goals): 修复创建自主目标按钮点击无响应 (#3757)
+
+### Changed
+- perf(chat): P2-I——token 估算热路径提速（CJK 计数正则化，76KB 74ms→7.6ms） (#3755)
+
 ## [v0.4.9-alpha.95] - 2026-12-12
 
 ### Added
