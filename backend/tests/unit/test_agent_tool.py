@@ -111,6 +111,10 @@ class TestReadonlyWhitelist:
         assert names == {
             "read_file",
             "list_dir",
+            # P2-J: 侦察工具面（grep/glob 强制工作区边界，symbol 以 workspace 为根）
+            "grep_search",
+            "glob_search",
+            "symbol_search",
             "web_search",
             "web_fetch",
             "http_download",
