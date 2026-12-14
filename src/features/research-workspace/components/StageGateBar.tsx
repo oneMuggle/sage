@@ -45,6 +45,8 @@ export function StageGateBar({
   const completeStageAndAdvance = useResearchWorkspaceStore((s) => s.completeStageAndAdvance);
   const skipStageAndAdvance = useResearchWorkspaceStore((s) => s.skipStageAndAdvance);
   const [note, setNote] = useState('');
+  const [skipping, setSkipping] = useState(false);
+  const [skipReason, setSkipReason] = useState('');
 
   if (!pipelineState || pipelineState.status === 'completed') return null;
 
@@ -53,7 +55,7 @@ export function StageGateBar({
   const blocked = Boolean(disabledReason);
 
   const handleConfirm = () => {
-    if (blocked || loading) return;
+    if (blocked || loading || skipping) return;
     void completeStageAndAdvance({
       decision,
       note: note.trim() || undefined,
@@ -61,10 +63,11 @@ export function StageGateBar({
     });
   };
 
-  const handleSkip = () => {
-    if (blocked || loading) return;
-    const reason = window.prompt('跳过本阶段需要填写理由：')?.trim();
-    if (!reason) return;
+  const handleSkipConfirm = () => {
+    const reason = skipReason.trim();
+    if (!reason || blocked || loading) return;
+    setSkipping(false);
+    setSkipReason('');
     void skipStageAndAdvance(reason);
   };
 
@@ -91,10 +94,10 @@ export function StageGateBar({
         {pending && disabledReason ? (
           <span className="shrink-0 text-xs text-text-muted">{disabledReason}</span>
         ) : null}
-        {pending && skipAllowed ? (
+        {pending && skipAllowed && !skipping ? (
           <button
             className="shrink-0 rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover disabled:opacity-50"
-            onClick={handleSkip}
+            onClick={() => setSkipping(true)}
             disabled={loading || blocked}
             title="跳过本阶段（需填写理由）"
           >
@@ -104,11 +107,50 @@ export function StageGateBar({
         <button
           className="shrink-0 rounded bg-primary px-3 py-1 text-xs text-white disabled:opacity-50"
           onClick={handleConfirm}
-          disabled={loading || blocked}
+          disabled={loading || blocked || skipping}
         >
           {loading ? '处理中...' : pending ? confirmLabel : '进入下一阶段'}
         </button>
       </div>
+      {pending && skipAllowed && skipping ? (
+        <div className="mt-2 flex items-center gap-2">
+          <input
+            className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 text-xs text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
+            placeholder="跳过理由（必填）"
+            value={skipReason}
+            onChange={(e) => setSkipReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSkipConfirm();
+              }
+              if (e.key === 'Escape') {
+                setSkipping(false);
+                setSkipReason('');
+              }
+            }}
+            autoFocus
+            disabled={loading || blocked}
+          />
+          <button
+            className="shrink-0 rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
+            onClick={handleSkipConfirm}
+            disabled={loading || blocked || !skipReason.trim()}
+          >
+            确认跳过
+          </button>
+          <button
+            className="shrink-0 rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover disabled:opacity-50"
+            onClick={() => {
+              setSkipping(false);
+              setSkipReason('');
+            }}
+            disabled={loading}
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
