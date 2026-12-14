@@ -147,4 +147,53 @@ describe('StageGateBar', () => {
     expect(screen.getByText('进入下一阶段')).toBeInTheDocument();
     expect(screen.queryByText('跳过本阶段')).toBeNull();
   });
+
+  it('点击跳过展开理由输入，填写后跳过并推进', async () => {
+    const skipped = {
+      project_id: 'project-1',
+      current_stage: 'ideation' as const,
+      status: 'active' as const,
+      revision_round: 0,
+      checkpoints: [makeCheckpoint({ status: 'skipped' as const })],
+      created_at: '2026-12-04T00:00:00Z',
+      updated_at: '2026-12-04T00:00:00Z',
+      next_stage_hint: null,
+    };
+    const advanced = { ...skipped, current_stage: 'literature' as const };
+    mockPipeline.skipCheckpoint.mockResolvedValue(skipped);
+    mockPipeline.advance.mockResolvedValue(advanced);
+    seedState('ideation', [makeCheckpoint()]);
+
+    render(<StageGateBar />);
+    fireEvent.click(screen.getByText('跳过本阶段'));
+
+    expect(screen.getByPlaceholderText('跳过理由（必填）')).toBeInTheDocument();
+    expect(screen.getByText('确认跳过')).toBeDisabled();
+
+    fireEvent.change(screen.getByPlaceholderText('跳过理由（必填）'), {
+      target: { value: '  方向已确认  ' },
+    });
+    fireEvent.click(screen.getByText('确认跳过'));
+
+    await waitFor(() => {
+      expect(mockPipeline.skipCheckpoint).toHaveBeenCalledWith('project-1', 'cp-1', '方向已确认');
+    });
+    await waitFor(() => {
+      expect(mockPipeline.advance).toHaveBeenCalledWith('project-1');
+    });
+    expect(useResearchWorkspaceStore.getState().pipelineState?.current_stage).toBe('literature');
+  });
+
+  it('跳过理由输入可取消或按 Esc 关闭', () => {
+    seedState('ideation', [makeCheckpoint()]);
+    render(<StageGateBar />);
+
+    fireEvent.click(screen.getByText('跳过本阶段'));
+    fireEvent.click(screen.getByText('取消'));
+    expect(screen.queryByPlaceholderText('跳过理由（必填）')).toBeNull();
+
+    fireEvent.click(screen.getByText('跳过本阶段'));
+    fireEvent.keyDown(screen.getByPlaceholderText('跳过理由（必填）'), { key: 'Escape' });
+    expect(screen.queryByPlaceholderText('跳过理由（必填）')).toBeNull();
+  });
 });
