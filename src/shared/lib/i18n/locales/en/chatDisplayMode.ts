@@ -20,4 +20,11 @@ export const enChatDisplayMode = {
   'settings.basic.chat_display_mode_detail': 'Detailed',
   'settings.basic.chat_display_mode_trace': 'Execution',
   'settings.basic.chat_display_mode_result': 'Result only',
+  'chat.toolGroup.explore': 'Explore',
+  'chat.toolGroup.execute': 'Commands',
+  'chat.toolGroup.changes': 'File changes',
+  'chat.toolGroup.status.running': 'Running',
+  'chat.toolGroup.status.error': 'Has failures',
+  'chat.toolGroup.status.aborted': 'Aborted',
+  'chat.toolGroup.status.success': 'Done',
 } as const;

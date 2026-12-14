@@ -48,9 +48,11 @@ import { RetryBanner } from './RetryBanner';
 import { SvgDiagramViewer } from './SvgDiagramViewer';
 import { ThinkingDisplay } from './ThinkingDisplay';
 import { ToolGroupToggle } from './ToolGroupToggle';
+import { ToolRunGroupCard } from './ToolRunGroupCard';
 import { TruncationNotice } from './TruncationNotice';
 import { FileChangeCards } from './changes/FileChangeCard';
 import { buildMessageContextMenuItems } from './messageContextMenu';
+import { buildToolCallRuns, summarizeRunStatus } from './toolCallGrouping';
 import { resolveToolRenderer } from './toolRenderers';
 
 interface MessageProps {
@@ -199,6 +201,11 @@ function MessageComponent({
   }, [message.tool_calls]);
   // M2 (2026-12-01): 多智能体分组——当工具调用携带 agentId 时按智能体分组渲染
   const agentGroups = useMemo(() => groupToolCallsByAgent(toolCalls), [toolCalls]);
+  // 2026-12-14 (P0-5): 同类连续工具调用聚合（agent 分组路径保持原样）
+  const toolRuns = useMemo(
+    () => (agentGroups ? null : buildToolCallRuns(toolCalls, artifactsByToolCall)),
+    [agentGroups, toolCalls, artifactsByToolCall],
+  );
   // R111: 转录通用卡的插件归属后缀供数（仅带工具调用的消息启用；
   // 名单经模块级缓存合并取数，读不到则不标）。
   const pluginNames = usePluginNames(toolCalls.length > 0);
@@ -545,7 +552,22 @@ function MessageComponent({
                     </AgentToolGroup>
                   ));
                 }
-                return toolCalls.map((tc, idx) => renderOne(tc, idx));
+                if (toolRuns) {
+                  return toolRuns.map((run) => {
+                    if (run.kind === 'single') return renderOne(run.tc, run.idx);
+                    return (
+                      <ToolRunGroupCard
+                        key={run.key}
+                        category={run.category}
+                        items={run.items}
+                        status={summarizeRunStatus(run.items)}
+                        renderItem={renderOne}
+                        defaultExpanded={canGroup ? true : undefined}
+                      />
+                    );
+                  });
+                }
+                return null;
               })()}
           </div>
         )}

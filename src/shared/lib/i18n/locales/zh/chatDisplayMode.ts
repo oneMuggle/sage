@@ -19,4 +19,12 @@ export const zhChatDisplayMode = {
   'settings.basic.chat_display_mode_detail': '详细思考',
   'settings.basic.chat_display_mode_trace': '仅执行',
   'settings.basic.chat_display_mode_result': '仅结果',
+  // 2026-12-14: 工具调用类别分组（UI 优化 P0-5）
+  'chat.toolGroup.explore': '探索',
+  'chat.toolGroup.execute': '执行命令',
+  'chat.toolGroup.changes': '修改文件',
+  'chat.toolGroup.status.running': '运行中',
+  'chat.toolGroup.status.error': '有失败',
+  'chat.toolGroup.status.aborted': '已中止',
+  'chat.toolGroup.status.success': '已完成',
 } as const;
