@@ -210,14 +210,14 @@ def with_db_lock(func):
 #: PM1 (round8): 计划模式 system 指令 —— 只读调研 + 结构化计划产出；
 #: 执行被权限门（per-run READ_ONLY）与指令双重约束，批准后由前端衔接。
 #: 计划前置 Round (2026-09-19): 追加"歧义先澄清"——对照 Claude Code plan
-#: mode，调研之前先把范围/格式/验收标准的歧义问清（≤2 问），未答按合理
-#: 默认并在计划中写明假设。
+#: mode，调研之前先把范围/格式/验收标准的歧义问清（数量遵循系统澄清指引），
+#: 未答按合理默认并在计划中写明假设（P2-M：不再硬编码上限）。
 _PLAN_MODE_DIRECTIVE = (
 
     "\n\n【计划模式】当前为计划模式：你只能做只读调研（读文件/搜索/列目录等），"
     "不能写文件、执行命令或出网修改任何状态。"
     "若目标存在会显著影响方案的歧义（范围/交付格式/验收标准），先用 "
-    "ask_user_question 向用户澄清（至多 2 个问题）；用户未回答则按合理默认值"
+    "ask_user_question 向用户澄清（问题数量遵循系统澄清指引）；用户未回答则按合理默认值"
     "执行，并在计划中写明关键假设。请基于调研输出一份结构化执行计划，"
     "格式：\n## 目标\n## 分步计划\n（每步：做什么 / 涉及哪些文件或命令 / 预期结果）\n"
     "## 验收标准\n## 风险与注意\n计划要具体到可直接执行。用户批准计划后，"
@@ -960,6 +960,12 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 run_planning_stage,
             )
 
+            # 2026-11-27: 事实侦察清单落库载荷（messages.client_meta）。
+            # 只用于气泡回显，不参与 LLM 上下文；序列化失败或超 32 KiB 时
+            # 丢弃展示元数据，但不影响消息本身落库。声明前置到 mode 分支
+            # 之前 —— 计划模式（P2-M）与 multi preflight 都会回填它。
+            scout_facts_client_meta_json: Optional[str] = None
+            scout_facts_client_meta_written = False
             # A10 (2026-08-14): plan_override 非空 → 视为 force_multi，跳过语义判定。
             if data.plan_mode:
                 # PM1: 计划模式与编排互斥 —— 主对话内只读调研。
@@ -969,6 +975,25 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     stages=[PLAN_STAGE_MODE_CLASSIFY],
                     reason="计划模式跳过编排判定",
                 )
+                # P2-M: 计划模式复用只读预检（澄清 + 侦察 + FactReconBlock）。
+                # 产物进尾部易变区（头部前缀不变）；预检异常/关闭 → 空串。
+                from backend.orchestration.plan_mode_preflight import (
+                    run_plan_mode_preflight,
+                )
+
+                _plan_pf_tail, _plan_pf_meta = await run_plan_mode_preflight(
+                    data.message,
+                    emit=entry.queue.put,
+                    session_id=data.session_id,
+                )
+                if _plan_pf_tail:
+                    _plan_fact_tail = (
+                        f"{_plan_fact_tail}\n\n{_plan_pf_tail}".strip()
+                        if _plan_fact_tail
+                        else _plan_pf_tail
+                    )
+                if _plan_pf_meta:
+                    scout_facts_client_meta_json = _plan_pf_meta
             elif data.plan_override:
                 mode = "multi"
                 await emit_planning_skipped(
@@ -994,12 +1019,6 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 except Exception as exc:  # noqa: BLE001 — 编排判定失败必须降级 single
                     logger.warning("编排语义判定失败，降级 single: %s", exc)
                     mode = "single"
-            # 2026-11-27: 事实侦察清单落库载荷（messages.client_meta）。
-            # 只用于气泡回显，不参与 LLM 上下文；序列化失败或超 32 KiB 时
-            # 丢弃展示元数据，但不影响消息本身落库。声明前置到 multi 分支
-            # 之前 —— 否则会被后面的初始化覆盖掉 preflight 回填的值。
-            scout_facts_client_meta_json: Optional[str] = None
-            scout_facts_client_meta_written = False
             if mode == "multi":
                 from backend.orchestration.chat_dispatcher import _ACTIVE_DISPATCHERS
                 from backend.orchestration.planner import Planner
