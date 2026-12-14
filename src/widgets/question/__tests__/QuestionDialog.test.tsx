@@ -319,4 +319,34 @@ describe('QuestionDialog', () => {
     expect(parsed.question.request_id).toBe('q-export');
     expect(parsed.custom).toBeNull();
   });
+
+  it('number keys toggle options and Enter submits', async () => {
+    seedQuestion();
+    renderDialog();
+    const dialog = screen.getByTestId('question-dialog');
+    fireEvent.keyDown(dialog, { key: '2' });
+    expect(optionInput(1).checked).toBe(true);
+    fireEvent.keyDown(dialog, { key: 'Enter' });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'questions_answer',
+        expect.objectContaining({ requestId: 'q-42', answers: ['PDF'] }),
+      ),
+    );
+  });
+
+  it('ignores digit shortcuts while typing in the custom input', () => {
+    seedQuestion();
+    renderDialog();
+    const custom = screen.getByTestId('question-custom');
+    fireEvent.keyDown(custom, { key: '1' });
+    expect(optionInput(0).checked).toBe(false);
+  });
+
+  it('renders numeric kbd badges on option cards', () => {
+    seedQuestion();
+    renderDialog();
+    expect(screen.getByTestId('question-option-kbd-0')).toHaveTextContent('1');
+    expect(screen.getByTestId('question-option-kbd-1')).toHaveTextContent('2');
+  });
 });

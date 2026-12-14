@@ -378,6 +378,7 @@ export const zhSettingsAndModels = {
   'question.custom.label': '其他',
   'question.custom.placeholder': '输入自定义回答…',
   'question.submit': '提交',
+  'question.shortcut_hint': '数字键选择 · Enter 提交 · Esc 跳过',
   'question.multi_hint': '（可多选）',
   'question.toast.failed': '提交回答失败',
 

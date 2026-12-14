@@ -80,6 +80,18 @@ export function formatQuestionDialogJson(
   );
 }
 
+/** 文本录入目标（自定义输入框）才吞掉数字/字母快捷键；checkbox/radio 不算。 */
+export function isTextEntryTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const type = (el as HTMLInputElement).type;
+    return type !== 'checkbox' && type !== 'radio' && type !== 'button' && type !== 'submit';
+  }
+  return el.isContentEditable === true;
+}
+
 export function QuestionDialog() {
   const { t } = useI18n();
   const currentQuestion = useQuestionState((s) => s.currentQuestion);
@@ -148,7 +160,27 @@ export function QuestionDialog() {
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     // Escape = 空提交（= 超时语义；不做静默关闭，后端软结果一致）
-    if (e.key === 'Escape') void submit([], null);
+    if (e.key === 'Escape') {
+      void submit([], null);
+      return;
+    }
+    const typing = isTextEntryTarget(e.target);
+    if (e.key === 'Enter' && canSubmit && !e.nativeEvent.isComposing) {
+      if (!typing || (e.target as HTMLElement).tagName === 'INPUT') {
+        e.preventDefault();
+        onSubmitClick();
+      }
+      return;
+    }
+    if (typing) return;
+    // 1-9 数字键：切换对应选项（单选替换 / 多选 toggle）
+    if (/^[1-9]$/.test(e.key)) {
+      const opt = currentQuestion.options[Number(e.key) - 1];
+      if (opt) {
+        e.preventDefault();
+        toggleOption(opt.label);
+      }
+    }
   };
 
   /* v8 ignore start */
@@ -222,6 +254,13 @@ export function QuestionDialog() {
                       </span>
                     ) : null}
                   </span>
+                  <kbd
+                    data-testid={`question-option-kbd-${index}`}
+                    aria-hidden="true"
+                    className="ml-auto mt-0.5 shrink-0 rounded border border-border px-1 text-ui-2xs text-muted tabular-nums"
+                  >
+                    {index + 1}
+                  </kbd>
                 </label>
               );
             })}
@@ -247,6 +286,7 @@ export function QuestionDialog() {
 
           <div className="flex items-center justify-between pt-1">
             <div className="flex items-center gap-1.5">
+              <span className="text-ui-2xs text-muted">{t('question.shortcut_hint')}</span>
             </div>
             <button
               type="button"

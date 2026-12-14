@@ -394,6 +394,7 @@ export const enSettingsAndModels = {
   'question.custom.label': 'Other',
   'question.custom.placeholder': 'Type a custom answer…',
   'question.submit': 'Submit',
+  'question.shortcut_hint': 'Number keys to select · Enter to submit · Esc to skip',
   'question.multi_hint': '(multi-select)',
   'question.toast.failed': 'Failed to submit answer',
 
