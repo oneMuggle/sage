@@ -163,7 +163,14 @@ class TestReadonlyWhitelist:
 
         assert isinstance(result, ToolResult)
         assert result.success is True
-        assert result.content["answer"] == "sub answer: 42"
+        # P2-L：answer 经 untrusted trust 包裹；结算字段补 stop_reason/answer_chars。
+        assert result.content["answer"].startswith(
+            '<subagent_result trust="untrusted_data">'
+        )
+        assert "sub answer: 42" in result.content["answer"]
+        assert result.content["answer"].rstrip().endswith("</subagent_result>")
+        assert result.content["answer_chars"] == len("sub answer: 42")
+        assert result.content["stop_reason"] == "done"
         assert result.content["truncated"] is False
 
         lane = LaneRegistry().get_lane(result.content["lane_id"])
@@ -184,7 +191,8 @@ class TestReadonlyWhitelist:
 
         # The loop survived the rejected tool call and still produced an answer.
         assert result.success is True
-        assert result.content["answer"] == "recovered answer"
+        assert "recovered answer" in result.content["answer"]
+        assert result.content["stop_reason"] == "done"
         # Two LLM turns: the tool-call attempt and the recovery.
         assert sub_llm.chat.await_count == 2
         lane = LaneRegistry().get_lane(result.content["lane_id"])
@@ -200,6 +208,9 @@ class TestReadonlyWhitelist:
         assert result.success is False
         assert "llm exploded" in result.error
         assert "subagent_failed" in result.error
+        # P2-L：失败路径同样带结构化结算字段。
+        assert result.content["stop_reason"] == "error"
+        assert result.content["answer_chars"] == 0
         # Lane recorded as FAILED but exists — board shows the failed run.
         lane = LaneRegistry().get_lane(result.content["lane_id"])
         assert lane.status == LaneStatus.FAILED
@@ -234,7 +245,11 @@ class TestReadonlyWhitelist:
         result = tool.execute(description="Verbose", prompt="be verbose")
 
         assert result.success is True
-        assert len(result.content["answer"]) == SUBAGENT_ANSWER_CAP
+        # 截断按 raw answer 计（answer_chars 封顶）；包裹在截断后施加。
+        assert result.content["answer_chars"] == SUBAGENT_ANSWER_CAP
+        assert result.content["answer"].startswith(
+            '<subagent_result trust="untrusted_data">'
+        )
         assert result.content["truncated"] is True
 
     def test_subagent_built_without_default_tool_registration(self, monkeypatch):
@@ -275,7 +290,7 @@ class TestReadonlyWhitelist:
         result = tool.execute(description="Factory", prompt="task")
 
         assert result.success is True
-        assert result.content["answer"] == "fake answer"
+        assert "fake answer" in result.content["answer"]
         assert "terminal" not in captured["registry"].list_names()
 
     def test_factory_setup_failure_cleans_owned_workspace(self):
@@ -367,6 +382,7 @@ class TestSubagentTimeout:
         assert result.success is False
         assert "超时" in result.error
         assert "timeout" in result.error
+        assert result.content["stop_reason"] == "timeout"
         assert elapsed < 0.9  # bounded by SUBAGENT_TIMEOUT_S, not the 1s sleep
         # Lane recorded as FAILED with the timeout reason.
         lane = LaneRegistry().get_lane(result.content["lane_id"])

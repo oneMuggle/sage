@@ -48,6 +48,10 @@ from backend.orchestration.subagent_runner import (
     run_lane_accepts_on_retry,
     run_lane_with_retry,
 )
+from backend.orchestration.subagent_settlement import (
+    TRUST_NOTICE,
+    wrap_subagent_result,
+)
 from backend.orchestration.task_registry import TaskRegistry
 from backend.orchestration.topology import (
     DependencyCycleError,
@@ -3074,6 +3078,10 @@ class ChatDispatcher:
             )
             header += f"- Agent token 分布：{dist}。\n"
 
+        # P2-L：子任务正文是上游数据（untrusted_data）—— 头部提示 +
+        # 每块 trust 包裹（提示注入防线，见 subagent_settlement）。
+        header = header.rstrip("\n") + f"\n- {TRUST_NOTICE}\n\n"
+
         blocks: List[str] = []
         for state in states:
             header_item = f"## 子任务 {state.task_id}（{state.agent_id}）"
@@ -3099,11 +3107,15 @@ class ChatDispatcher:
             if _stats:
                 header_item += f"（{' · '.join(_stats)}）"
             if state.status == "done" and state.output:
-                body = state.output[: self.settings.max_subagent_result_chars]
+                body = wrap_subagent_result(
+                    state.output[: self.settings.max_subagent_result_chars]
+                )
                 block = f"{header_item}\n\n{body}"
             elif state.status == "failed":
-                err = (state.error or "未知错误")[: self.settings.max_subagent_result_chars]
-                block = f"{header_item}\n\n[失败] {err}"
+                err = (state.error or "未知错误")[
+                    : self.settings.max_subagent_result_chars
+                ]
+                block = f"{header_item}\n\n[失败] {wrap_subagent_result(err)}"
             else:
                 block = f"{header_item}\n\n[状态: {state.status}]"
             # L2 (2026-08-23): followup 降级对 conductor 可见 —— 提示本块不含续聊上下文。
