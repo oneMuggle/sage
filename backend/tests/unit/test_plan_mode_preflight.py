@@ -47,7 +47,8 @@ async def test_both_sections_and_client_meta(monkeypatch):
         "session_id": "s-1",
     }
     assert pmp.CLARIFY_SECTION_TITLE in tail
-    assert "- 问: 范围？" in tail
+    assert "- 问: 范围？\n  答: 全部" in tail
+    assert pmp.CLARIFY_DONE_NOTE in tail
     assert pmp.SCOUT_SECTION_TITLE in tail
     assert "- 事实一" in tail
     assert meta is not None
@@ -62,6 +63,7 @@ async def test_only_scout_facts_omits_clarify_section(monkeypatch):
 
     assert pmp.SCOUT_SECTION_TITLE in tail
     assert pmp.CLARIFY_SECTION_TITLE not in tail
+    assert pmp.CLARIFY_DONE_NOTE not in tail
     assert meta is None
 
 
@@ -72,6 +74,7 @@ async def test_only_clarifications_omits_scout_section(monkeypatch):
     tail, meta = await pmp.run_plan_mode_preflight("x")
 
     assert pmp.CLARIFY_SECTION_TITLE in tail
+    assert pmp.CLARIFY_DONE_NOTE in tail
     assert pmp.SCOUT_SECTION_TITLE not in tail
     assert meta is None
 
