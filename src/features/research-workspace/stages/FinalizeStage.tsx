@@ -1,14 +1,30 @@
 /**
- * 定稿导出阶段：Markdown 下载 / PDF 打印 / DOCX（暂未支持）。
+ * 定稿导出阶段：格式与引文样式选择 + 后端导出（含参考文献列表）+ 本地回退。
  *
- * 稿源为 store.draft（写作阶段的本地稿件）。
+ * - 后端写作模式（存在已汇编会话）：引文样式 APA / IEEE；导出 Word（.docx）
+ *   与 Markdown 均由后端把 `[cite:key]` 替换为引文并附 `## References`；
+ *   PDF 走系统打印对话框（打印格式化后的 Markdown）。
+ * - 本地草稿模式（无后端会话）：保留原有 Markdown 下载与打印 PDF；
+ *   DOCX 与参考文献列表不可用。
  */
 
 import { Download, FileText, Printer } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 
+import { projectApi } from '../../../shared/api/projectApi';
+import {
+  downloadBase64File,
+  researchWritingApi,
+  type CitationStyle,
+  type WritingSessionView,
+} from '../../../shared/api/researchWritingApi';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
+
+const STYLE_LABEL: Record<CitationStyle, string> = {
+  apa: 'APA（作者-年份）',
+  ieee: 'IEEE（数字编号）',
+};
 
 function escapeHtml(value: string): string {
   return value
@@ -18,14 +34,82 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function decodeBase64Text(base64: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function openPrintWindow(title: string, content: string): void {
+  const printWindow = window.open('', '_blank', 'width=800,height=900');
+  if (!printWindow) return;
+  printWindow.document.write(
+    `<!doctype html><html><head><title>${escapeHtml(title)}</title>` +
+      '<style>body{font-family:serif;max-width:720px;margin:32px auto;line-height:1.7}' +
+      'pre{white-space:pre-wrap;word-break:break-word;font-family:inherit}</style>' +
+      `</head><body><pre>${escapeHtml(content)}</pre></body></html>`,
+  );
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.print();
+}
+
+type BusyKind = 'markdown' | 'docx' | 'pdf' | null;
+
 export const FinalizeStage = memo(function FinalizeStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
   const draft = useResearchWorkspaceStore((s) => s.draft);
+  const [session, setSession] = useState<WritingSessionView | null>(null);
+  const [style, setStyle] = useState<CitationStyle>('apa');
+  const [busy, setBusy] = useState<BusyKind>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [unknownKeys, setUnknownKeys] = useState<string[]>([]);
 
-  const hasDraft = draft.trim().length > 0;
+  useEffect(() => {
+    let cancelled = false;
+    setSession(null);
+    setExportError(null);
+    setUnknownKeys([]);
+    if (!activeProjectId) return;
+    (async () => {
+      try {
+        const path = await projectApi.getLocation(activeProjectId);
+        const sessions = await researchWritingApi.listSessions(path);
+        if (cancelled) return;
+        const assembled = sessions.find((item) => item.draft.trim().length > 0) ?? null;
+        setSession(assembled);
+      } catch {
+        if (!cancelled) setSession(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectId]);
+
+  const backendReady = Boolean(session && session.draft.trim().length > 0);
+  const hasDraft = backendReady || draft.trim().length > 0;
   const fileStem = `paper-${activeProjectId?.slice(0, 8) ?? 'draft'}`;
 
-  const exportMarkdown = () => {
+  const runExport = async (format: 'markdown' | 'docx') => {
+    if (!session || busy) return;
+    setBusy(format);
+    setExportError(null);
+    try {
+      const result = await researchWritingApi.exportSession(session.id, { style, format });
+      downloadBase64File(result.content_base64, result.filename, result.mime);
+      setUnknownKeys(result.unknown_keys);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : '导出失败');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const exportMarkdownLocal = () => {
     const blob = new Blob([draft], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -35,24 +119,32 @@ export const FinalizeStage = memo(function FinalizeStage() {
     URL.revokeObjectURL(url);
   };
 
-  const exportPdf = () => {
-    const printWindow = window.open('', '_blank', 'width=800,height=900');
-    if (!printWindow) return;
-    printWindow.document.write(
-      `<!doctype html><html><head><title>${escapeHtml(fileStem)}</title>` +
-        '<style>body{font-family:serif;max-width:720px;margin:32px auto;line-height:1.7}' +
-        'pre{white-space:pre-wrap;word-break:break-word;font-family:inherit}</style>' +
-        `</head><body><pre>${escapeHtml(draft)}</pre></body></html>`,
-    );
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
+  const exportPdf = async () => {
+    if (busy) return;
+    if (backendReady && session) {
+      setBusy('pdf');
+      setExportError(null);
+      try {
+        const result = await researchWritingApi.exportSession(session.id, {
+          style,
+          format: 'markdown',
+        });
+        setUnknownKeys(result.unknown_keys);
+        openPrintWindow(fileStem, decodeBase64Text(result.content_base64));
+      } catch (err) {
+        setExportError(err instanceof Error ? err.message : '格式化稿件失败');
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
+    openPrintWindow(fileStem, draft);
   };
 
   return (
     <StageShell
       title="定稿导出"
-      description="导出最终稿件。Markdown 可直接下载；PDF 通过系统打印对话框保存。"
+      description="导出最终稿件。后端写作会话支持引文格式与参考文献列表；PDF 通过系统打印对话框保存。"
     >
       <div className="flex-1 overflow-y-auto p-4">
         {!hasDraft ? (
@@ -62,29 +154,91 @@ export const FinalizeStage = memo(function FinalizeStage() {
         ) : (
           <div className="mx-auto flex max-w-lg flex-col gap-3">
             <div className="rounded border border-border bg-surface p-3 text-sm text-text-muted">
-              当前稿件 {draft.length} 字符，约 {draft.split(/\s+/).filter(Boolean).length} 词。
+              {backendReady ? (
+                <>
+                  会话稿件 {session?.draft.length ?? 0} 字符，导出时自动把 [cite:key]
+                  替换为引文并生成 References 列表。
+                </>
+              ) : (
+                <>
+                  当前稿件 {draft.length} 字符，约 {draft.split(/\s+/).filter(Boolean).length} 词。
+                </>
+              )}
             </div>
+
+            {backendReady ? (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-text-muted">引文格式</span>
+                {(['apa', 'ieee'] as CitationStyle[]).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`rounded border px-2 py-1 text-xs ${
+                      style === value
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-border text-text hover:bg-bg-hover'
+                    } disabled:opacity-50`}
+                    onClick={() => setStyle(value)}
+                    disabled={busy !== null}
+                  >
+                    {STYLE_LABEL[value]}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded bg-bg-hover p-2 text-xs text-text-muted">
+                未找到已汇编的后端写作会话：当前为本地草稿模式，DOCX
+                与参考文献列表不可用（请先在写作阶段用后端会话汇编稿件）。
+              </p>
+            )}
+
+            {exportError && (
+              <p className="rounded border border-error/30 bg-error/5 p-2 text-sm text-error">
+                {exportError}
+              </p>
+            )}
+            {unknownKeys.length > 0 && (
+              <p className="rounded border border-warning/30 bg-warning/10 p-2 text-xs text-warning">
+                以下引用 key 不在文献池中，未生成参考文献条目：{unknownKeys.join(', ')}
+              </p>
+            )}
+
+            {backendReady ? (
+              <>
+                <button
+                  className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover disabled:opacity-50"
+                  onClick={() => void runExport('docx')}
+                  disabled={busy !== null}
+                >
+                  <FileText size={16} />
+                  {busy === 'docx' ? '正在生成 Word…' : '导出 Word（.docx，含参考文献）'}
+                </button>
+                <button
+                  className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover disabled:opacity-50"
+                  onClick={() => void runExport('markdown')}
+                  disabled={busy !== null}
+                >
+                  <Download size={16} />
+                  {busy === 'markdown' ? '正在生成 Markdown…' : '导出 Markdown（含参考文献）'}
+                </button>
+              </>
+            ) : (
+              <button
+                className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover disabled:opacity-50"
+                onClick={exportMarkdownLocal}
+                disabled={busy !== null}
+              >
+                <Download size={16} />
+                导出 Markdown（.md）
+              </button>
+            )}
             <button
-              className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover"
-              onClick={exportMarkdown}
-            >
-              <Download size={16} />
-              导出 Markdown（.md）
-            </button>
-            <button
-              className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover"
-              onClick={exportPdf}
+              className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover disabled:opacity-50"
+              onClick={() => void exportPdf()}
+              disabled={busy !== null}
             >
               <Printer size={16} />
-              导出 PDF（系统打印对话框）
-            </button>
-            <button
-              className="flex cursor-not-allowed items-center gap-2 rounded border border-border px-3 py-2 text-sm text-text-muted opacity-60"
-              disabled
-              title="后端暂未提供论文 DOCX 导出接口"
-            >
-              <FileText size={16} />
-              导出 DOCX（暂未支持）
+              {busy === 'pdf' ? '正在准备打印稿…' : '导出 PDF（系统打印对话框）'}
             </button>
           </div>
         )}
