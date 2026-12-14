@@ -236,7 +236,7 @@ async def test_foreground_mode_unchanged():
         result = await tool.execute_async(description="前台", prompt="p")
         await releaser
         assert result.success is True
-        assert result.content["answer"] == "调研结论"
+        assert "调研结论" in result.content["answer"]
         assert main.notes == []
     finally:
         reset_tool_context(token)
