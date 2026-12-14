@@ -8,7 +8,7 @@
  */
 
 import { ArrowLeft, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { PipelineStepper } from './PipelineStepper';
@@ -92,12 +92,12 @@ function ProjectPicker() {
   const openProject = useResearchWorkspaceStore((s) => s.openProject);
   const loading = useResearchWorkspaceStore((s) => s.loading);
   const error = useResearchWorkspaceStore((s) => s.error);
+  const [projectId, setProjectId] = useState('');
 
   const handleOpen = () => {
-    const projectId = prompt('输入项目 ID（UUID）：');
-    if (projectId?.trim()) {
-      void openProject(projectId.trim());
-    }
+    const trimmed = projectId.trim();
+    if (!trimmed) return;
+    void openProject(trimmed);
   };
 
   return (
@@ -108,11 +108,24 @@ function ProjectPicker() {
           从选题构思到论文定稿，9 阶段流水线引导你的科研全过程。
         </p>
         {error && <p className="mb-4 rounded bg-error/5 p-2 text-sm text-error">{error}</p>}
+        <input
+          className="mb-3 w-full rounded border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
+          placeholder="输入项目 ID（UUID）"
+          value={projectId}
+          onChange={(e) => setProjectId(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleOpen();
+            }
+          }}
+          disabled={loading}
+        />
         <div className="flex gap-3 justify-center">
           <button
             className="rounded bg-primary px-4 py-2 text-sm text-white disabled:opacity-50"
             onClick={handleOpen}
-            disabled={loading}
+            disabled={loading || !projectId.trim()}
           >
             {loading ? '加载中...' : '打开项目'}
           </button>

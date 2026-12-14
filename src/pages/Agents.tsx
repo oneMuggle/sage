@@ -1,7 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
 
 import { agentsApi, type AgentProfile, type AgentUpdate } from '../shared/api';
-import { Button, PageHeader } from '../shared/ui';
+import { Button, Input, PageHeader } from '../shared/ui';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../shared/ui/Dialog/Dialog';
 import { ErrorState } from '../shared/ui/ErrorState';
 import { LoadingState } from '../shared/ui/LoadingState';
 import { RetryButton } from '../shared/ui/RetryButton';
@@ -16,6 +24,9 @@ export function Agents() {
   // 类型层面应当先拦)。EditAgentForm 动 name/description/system_prompt/
   // tools/model_config/max_iterations。
   const [editForm, setEditForm] = useState<Partial<AgentUpdate>>({});
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createId, setCreateId] = useState('');
+  const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,13 +84,17 @@ export function Agents() {
     }
   };
 
-  // M0 (2026-11-03): 新建专家 —— 先弹 prompt 要 id，再用默认 profile 创建。
+  // M0 (2026-11-03): 新建专家 —— 用受控 Dialog 收取 id（Electron 渲染进程不支持 window.prompt）。
   // 后续可扩展为独立创建向导（M1 画廊创建页）。
+  const openCreateDialog = () => {
+    setCreateId('');
+    setCreateOpen(true);
+  };
+
   const handleCreate = async () => {
-    const id = window.prompt('新专家 ID（英文短横线，例：writer-pro）');
-    if (!id) return;
-    const trimmed = id.trim();
-    if (!trimmed) return;
+    const trimmed = createId.trim();
+    if (!trimmed || creating) return;
+    setCreating(true);
     try {
       const created = await agentsApi.create({
         id: trimmed,
@@ -96,8 +111,13 @@ export function Agents() {
       setSelectedAgent(created);
       setEditing(true);
       setEditForm({});
+      setCreateOpen(false);
+      setCreateId('');
     } catch (err) {
       setError(`创建失败: ${err instanceof Error ? err.message : '未知错误'}`);
+      setCreateOpen(false);
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -165,7 +185,7 @@ export function Agents() {
         title="Agent 管理"
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="primary" onClick={handleCreate}>
+            <Button variant="primary" onClick={openCreateDialog}>
               新建专家
             </Button>
             <Button variant="secondary" onClick={loadAgents}>
@@ -253,6 +273,39 @@ export function Agents() {
           )}
         </div>
       </div>
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>新建专家</DialogTitle>
+            <DialogDescription>输入专家 ID（英文短横线，例：writer-pro）。</DialogDescription>
+          </DialogHeader>
+          <Input
+            autoFocus
+            placeholder="专家 ID"
+            value={createId}
+            onChange={(e) => setCreateId(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleCreate();
+              }
+            }}
+            disabled={creating}
+          />
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setCreateOpen(false)} disabled={creating}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void handleCreate()}
+              disabled={creating || !createId.trim()}
+            >
+              {creating ? '创建中...' : '创建'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
