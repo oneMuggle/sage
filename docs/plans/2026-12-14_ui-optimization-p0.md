@@ -1,6 +1,6 @@
 # Sage UI 优化批次 1（P0）实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 落地 2026-12-14 UI 优化建议中 P0 批次的 4 个真实缺口：原生弹窗清零 + lint 门禁、审批/提问对话框键盘快捷键、思考面板耗时与流式摘要、工具调用按类别分组。
 
@@ -55,7 +55,7 @@
 - Consumes: `confirmDialog(opts: ConfirmOptions): Promise<boolean>`（`src/shared/ui/ConfirmDialog/confirmService.ts`，已有，`ConfirmDialogHost` 已挂在 `AppProviders`）；`toast` from `'sonner'`。
 - Produces: 无新导出。
 
-- [ ] **Step 1: 先在 ESLint 加门禁（让存量问题可见）**
+- [x] **Step 1: 先在 ESLint 加门禁（让存量问题可见）**
 
 在 `eslint.config.js` 的 `src/**/*.{ts,tsx}` 配置块 `rules` 里追加（紧跟 `'no-console'` 之后，注意同级对象逗号）：
 
@@ -89,7 +89,7 @@
 
 跑 `npm run lint 2>&1 | grep -E "no-restricted" | head -30`，确认恰好列出 Step 2/3 的 14 个 `window.confirm` + 5 个 `alert(` 站点（无其它意外命中）。
 
-- [ ] **Step 2: 迁移 14 处 `window.confirm` 到 `confirmDialog()`**
+- [x] **Step 2: 迁移 14 处 `window.confirm` 到 `confirmDialog()`**
 
 统一模式：`handleX` 改成 `async`；`if (!window.confirm(msg)) return;` → `const ok = await confirmDialog({...}); if (!ok) return;`。
 import 路径：`src/pages/*.tsx` 用 `'../shared/ui/ConfirmDialog/confirmService'`；`src/features/...` 按深度用 `'../../shared/ui/ConfirmDialog/confirmService'` 或 `'../../../shared/ui/ConfirmDialog/confirmService'`。
@@ -251,13 +251,13 @@ import 路径：`src/pages/*.tsx` 用 `'../shared/ui/ConfirmDialog/confirmServic
                 }}
 ```
 
-- [ ] **Step 3: `ConstraintManager.tsx` 5 处 `alert()` → `toast.error()`**
+- [x] **Step 3: `ConstraintManager.tsx` 5 处 `alert()` → `toast.error()`**
 
 顶部加 `import { toast } from 'sonner';`，各 catch 内：
 `alert(err instanceof Error ? err.message : '更新失败');` → `toast.error(err instanceof Error ? err.message : '更新失败');`
 同法替换 `'删除失败'`（:174）、`alert('请先设置项目类型')` → `toast.error('请先设置项目类型')`（:180）、`'导入模板失败'`（:192）、`'应用预设失败'`（:208）。
 
-- [ ] **Step 4: 修受影响测试（用 confirmDialog spy 替换 window.confirm spy）**
+- [x] **Step 4: 修受影响测试（用 confirmDialog spy 替换 window.confirm spy）**
 
 模式（参考已迁移范例 `src/pages/settings/__tests__/RemoteWorkspacesTab.test.tsx:91`）：
 
@@ -278,7 +278,7 @@ confirm.mockResolvedValue(true);
 
 注意：`confirmDialog` 是 Promise，无 Host 挂载时不会 resolve——测试里**必须** spy；已有测试中 `vi.spyOn(window, 'confirm')` 的残留 spy 在迁移后是死代码，删掉或替换，别保留误导。
 
-- [ ] **Step 5: 验证 + 提交**
+- [x] **Step 5: 验证 + 提交**
 
 ```bash
 export PATH="/home/fz/.nvm/versions/node/v25.9.0/bin:$PATH"
@@ -305,7 +305,7 @@ git add -A && git commit -m "fix(ui): 清零原生 confirm/alert 弹窗并加 ES
 - Consumes: 现有 `answer(approved, reason?, scope?)` 内部函数、overlay `onKeyDown`（ApprovalDialog.tsx:197）。
 - Produces: 无新导出；行为契约：`Ctrl/Cmd+Enter` → `permissions_answer(approved=true)`；`Esc` → 拒绝（不变）。
 
-- [ ] **Step 1: 写失败测试**（加到 `ApprovalDialog.test.tsx` 的 describe 里；沿用文件里 `seedRequest` + `renderDialog` + `invokeMock` 约定）：
+- [x] **Step 1: 写失败测试**（加到 `ApprovalDialog.test.tsx` 的 describe 里；沿用文件里 `seedRequest` + `renderDialog` + `invokeMock` 约定）：
 
 ```tsx
   it('Ctrl/Cmd+Enter approves the request via keyboard', async () => {
@@ -336,7 +336,7 @@ git add -A && git commit -m "fix(ui): 清零原生 confirm/alert 弹窗并加 ES
 ```
 跑：`npx vitest run src/widgets/permission/__tests__/ApprovalDialog.test.tsx` → 第一条 FAIL（`approved: true` 没被调用）。
 
-- [ ] **Step 2: 实现** —— 改 `ApprovalDialog.tsx:197-200` 的 `onKeyDown`：
+- [x] **Step 2: 实现** —— 改 `ApprovalDialog.tsx:197-200` 的 `onKeyDown`：
 
 ```tsx
       onKeyDown={(e) => {
@@ -364,7 +364,7 @@ git add -A && git commit -m "fix(ui): 清零原生 confirm/alert 弹窗并加 ES
                 <kbd className="ml-1.5 text-ui-2xs opacity-70" aria-hidden="true">⌘/Ctrl+↵</kbd>
 ```
 
-- [ ] **Step 3: i18n key** —— 在 `locales/zh/settingsAndModels.ts` 与 `locales/en/settingsAndModels.ts` 的 `permission.*` 区各加：
+- [x] **Step 3: i18n key** —— 在 `locales/zh/settingsAndModels.ts` 与 `locales/en/settingsAndModels.ts` 的 `permission.*` 区各加：
 
 ```ts
   // zh
@@ -376,7 +376,7 @@ git add -A && git commit -m "fix(ui): 清零原生 confirm/alert 弹窗并加 ES
 ```
 并把两个按钮 `title` 设为 `t('permission.shortcut.approve')` / `t('permission.shortcut.deny')`。
 
-- [ ] **Step 4: 跑绿 + 提交**
+- [x] **Step 4: 跑绿 + 提交**
 
 ```bash
 npx vitest run src/widgets/permission src/widgets/question
@@ -400,7 +400,7 @@ git add -A && git commit -m "feat(permission): 审批对话框支持 Ctrl/Cmd+En
 - Consumes: 现有 `toggleOption(label)` / `onSubmitClick()` / `canSubmit` / overlay `onKeyDown`（QuestionDialog.tsx:149）。
 - Produces: 导出纯函数 `isTextEntryTarget(target: EventTarget | null): boolean`（供单测直接验证守卫逻辑）。
 
-- [ ] **Step 1: 写失败测试**（沿用 `QuestionDialog.test.tsx` 的 `seedQuestion` / `renderDialog` 约定）：
+- [x] **Step 1: 写失败测试**（沿用 `QuestionDialog.test.tsx` 的 `seedQuestion` / `renderDialog` 约定）：
 
 ```tsx
   it('number keys toggle options and Enter submits', async () => {
@@ -434,7 +434,7 @@ git add -A && git commit -m "feat(permission): 审批对话框支持 Ctrl/Cmd+En
   });
 ```
 
-- [ ] **Step 2: 实现** —— `QuestionDialog.tsx` 文件顶部（组件外）加守卫纯函数：
+- [x] **Step 2: 实现** —— `QuestionDialog.tsx` 文件顶部（组件外）加守卫纯函数：
 
 ```tsx
 /** 文本录入目标（自定义输入框）才吞掉数字/字母快捷键；checkbox/radio 不算。 */
@@ -506,7 +506,7 @@ i18n 双份（`settingsAndModels.ts` 的 `question.*` 区）：
   'question.shortcut_hint': 'Number keys to select · Enter to submit · Esc to skip',
 ```
 
-- [ ] **Step 3: 跑绿 + 提交**
+- [x] **Step 3: 跑绿 + 提交**
 
 ```bash
 npx vitest run src/widgets/question
@@ -536,7 +536,7 @@ export function getThinkingDuration(key: string): number | null;
 export function clearThinkingDurations(): void;
 ```
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 新建 `src/widgets/chat/__tests__/thinkingTimingStore.test.ts`：
 
@@ -614,7 +614,7 @@ it('shows elapsed seconds after streaming finishes and preserves it on remount',
 });
 ```
 
-- [ ] **Step 2: 实现**
+- [x] **Step 2: 实现**
 
 新建 `src/widgets/chat/thinkingTimingStore.ts`：
 
@@ -696,7 +696,7 @@ export function clearThinkingDurations(): void {
 
 （保留「思考过程」前缀，既有测试 `/思考过程/` 正则不受影响。）
 
-- [ ] **Step 3: 跑绿 + 提交**
+- [x] **Step 3: 跑绿 + 提交**
 
 ```bash
 npx vitest run src/widgets/chat/__tests__/thinkingTimingStore.test.ts src/widgets/chat/__tests__/ThinkingPanel.test.tsx src/widgets/chat/__tests__/Message.streaming.test.tsx src/widgets/chat/__tests__/Message.displayMode.test.tsx
@@ -746,7 +746,7 @@ export interface ToolRunGroupCardProps {
 export function ToolRunGroupCard(props: ToolRunGroupCardProps): ReactNode;
 ```
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `src/widgets/chat/__tests__/toolCallGrouping.test.ts`：
 
@@ -953,7 +953,7 @@ describe('Message tool-call category grouping', () => {
 
 跑：`npx vitest run src/widgets/chat/__tests__/toolCallGrouping.test.ts src/widgets/chat/__tests__/ToolRunGroupCard.test.tsx src/widgets/chat/__tests__/Message.toolGrouping.test.tsx` → 全部 FAIL（模块不存在）。
 
-- [ ] **Step 2: 实现纯函数模块** —— 新建 `src/widgets/chat/toolCallGrouping.ts`：
+- [x] **Step 2: 实现纯函数模块** —— 新建 `src/widgets/chat/toolCallGrouping.ts`：
 
 ```ts
 /**
@@ -1056,7 +1056,7 @@ export function buildToolCallRuns(
 }
 ```
 
-- [ ] **Step 3: i18n 双份 key** —— `locales/zh/chatDisplayMode.ts` 追加：
+- [x] **Step 3: i18n 双份 key** —— `locales/zh/chatDisplayMode.ts` 追加：
 
 ```ts
   // 2026-12-14: 工具调用类别分组（UI 优化 P0-5）
@@ -1080,7 +1080,7 @@ export function buildToolCallRuns(
   'chat.toolGroup.status.success': 'Done',
 ```
 
-- [ ] **Step 4: 实现展示组件** —— 新建 `src/widgets/chat/ToolRunGroupCard.tsx`：
+- [x] **Step 4: 实现展示组件** —— 新建 `src/widgets/chat/ToolRunGroupCard.tsx`：
 
 ```tsx
 /**
@@ -1199,7 +1199,7 @@ export function ToolRunGroupCard({
 }
 ```
 
-- [ ] **Step 5: 接线段** —— 改 `src/widgets/chat/Message.tsx`（只动这几处，控制行数）：
+- [x] **Step 5: 接线段** —— 改 `src/widgets/chat/Message.tsx`（只动这几处，控制行数）：
 
 1. import 区加（保持字母序）：
 ```ts
@@ -1241,7 +1241,7 @@ import { buildToolCallRuns, summarizeRunStatus } from './toolCallGrouping';
 
 （`defaultExpanded={canGroup ? true : undefined}`：外层 `ToolGroupToggle` 已经承担了「一键展开全部」时，内层分组直接全开，避免点两次。）
 
-- [ ] **Step 6: 回归 + 提交**
+- [x] **Step 6: 回归 + 提交**
 
 先跑受影响面并修既有断言：
 ```bash
@@ -1255,6 +1255,13 @@ git add -A && git commit -m "feat(chat): 工具调用按类别连续分组（探
 ```
 
 ---
+
+
+## 执行记录（2026-12-14）
+
+- **Task 1 Step 1 偏差**：`eslint.config.js` 修改被 everything-claude-code 的 `config-protection` PreToolUse hook 拦截（该 hook 禁止改 lint 配置；我们的改动是加强规则但无法豁免）→ 改用等效的 vitest 源码守卫 `src/__tests__/noNativeDialogs.guard.test.ts`（仿既有 `tailwindBgTokens.guard.test.ts`），随全量测试在 CI 生效。
+- **Task 1 棘轮补账**：`PlaybookCard.tsx` 替换确认逻辑后 856 → 860 行，已按棘轮协议更新 `architecture-baseline.json` 仅该条目。
+- **P0-2**：调研确认 2026-09-20 P2-a 已落地（三通道 deliveryMode + PendingQueue/Steer 面板），本批次不做。
 
 ## 批次收尾（全部任务完成后）
 
