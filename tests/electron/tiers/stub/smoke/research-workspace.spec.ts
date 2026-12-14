@@ -33,8 +33,13 @@ test('research workspace smoke: picker empty state and back navigation', async (
   await expect(
     page.getByText('从选题构思到论文定稿，9 阶段流水线引导你的科研全过程。'),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: '打开项目' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '新建项目' })).toBeVisible();
   await expect(page.getByRole('button', { name: '返回对话' })).toBeEnabled();
+
+  // 高级：手动输入项目 ID 仍可用（受控输入框，不触发 window.prompt）
+  await page.getByRole('button', { name: '高级：手动输入项目 ID' }).click();
+  await expect(page.getByPlaceholder('输入项目 ID（UUID）')).toBeVisible();
+  await expect(page.getByRole('button', { name: '打开项目' })).toBeDisabled();
 
   await page.getByRole('button', { name: '返回对话' }).click();
   // 无活动会话时 /chat 的门禁会重定向到 /welcome；两种落地都视为通过。

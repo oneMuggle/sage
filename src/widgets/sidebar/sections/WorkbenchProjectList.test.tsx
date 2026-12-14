@@ -238,6 +238,15 @@ describe('WorkbenchProjectList', () => {
     expect(screen.getByText('归档项目')).toBeInTheDocument();
   });
 
+  it('menu item 打开科研工作台 navigates to /research?project=<id>', async () => {
+    listMock.mockResolvedValue(projects);
+    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
+    await waitFor(() => screen.getByTestId('project-row-p1'));
+    fireEvent.click(screen.getByTestId('workbench-row-menu-p1'));
+    fireEvent.click(screen.getByText('打开科研工作台'));
+    expect(mockNavigate).toHaveBeenCalledWith('/research?project=p1');
+  });
+
   it('shows an all-projects entry that routes to /projects', async () => {
     listMock.mockResolvedValue(projects);
     renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
