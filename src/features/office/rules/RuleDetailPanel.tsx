@@ -2,6 +2,7 @@
 import { useState } from 'react';
 
 import { useI18n } from '../../../shared/lib/i18n';
+import { confirmDialog } from '../../../shared/ui/ConfirmDialog/confirmService';
 
 import type {
   Rule,
@@ -115,9 +116,13 @@ export function RuleDetailPanel({
             data-testid="rule-detail-delete"
             className="rounded border border-border px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
             disabled={busy}
-            onClick={() => {
-              if (!window.confirm(`${t('office.rules.detail.confirmDelete')} (${rule.name})`))
-                return;
+            onClick={async () => {
+              const ok = await confirmDialog({
+                title: `${t('office.rules.detail.confirmDelete')} (${rule.name})`,
+                confirmLabel: t('office.rules.detail.delete'),
+                danger: true,
+              });
+              if (!ok) return;
               void onDelete(rule.id);
             }}
           >

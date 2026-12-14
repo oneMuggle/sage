@@ -7,6 +7,7 @@
 
 import { Plus, Trash2, Edit2, Download, Sparkles, Copy, Check, Search } from 'lucide-react';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { toast } from 'sonner';
 
 import { projectApi, type ProjectConstraint, type ProjectType } from '../../shared/api';
 import { Button } from '../../shared/ui/Button';
@@ -116,7 +117,7 @@ export function ConstraintManager({ projectId, projectType, className }: Constra
       });
       setConstraints((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     } catch (err) {
-      alert(err instanceof Error ? err.message : '更新失败');
+      toast.error(err instanceof Error ? err.message : '更新失败');
     }
   };
 
@@ -171,13 +172,13 @@ export function ConstraintManager({ projectId, projectType, className }: Constra
       await projectApi.deleteConstraint(projectId, constraint.id);
       setConstraints((prev) => prev.filter((c) => c.id !== constraint.id));
     } catch (err) {
-      alert(err instanceof Error ? err.message : '删除失败');
+      toast.error(err instanceof Error ? err.message : '删除失败');
     }
   };
 
   const handleImportTemplate = async () => {
     if (!projectType) {
-      alert('请先设置项目类型');
+      toast.error('请先设置项目类型');
       return;
     }
     try {
@@ -189,7 +190,7 @@ export function ConstraintManager({ projectId, projectType, className }: Constra
         return Array.from(map.values());
       });
     } catch (err) {
-      alert(err instanceof Error ? err.message : '导入模板失败');
+      toast.error(err instanceof Error ? err.message : '导入模板失败');
     } finally {
       setImportingKey(null);
     }
@@ -205,7 +206,7 @@ export function ConstraintManager({ projectId, projectType, className }: Constra
         return Array.from(map.values());
       });
     } catch (err) {
-      alert(err instanceof Error ? err.message : '应用预设失败');
+      toast.error(err instanceof Error ? err.message : '应用预设失败');
     } finally {
       setImportingKey(null);
     }

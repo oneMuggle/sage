@@ -21,6 +21,7 @@ import {
 } from '../../features/manage-endpoints/api';
 import { useEndpointHealth } from '../../features/manage-endpoints/useEndpointHealth';
 import { useI18n } from '../../shared/lib/i18n';
+import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 
 import type { EndpointsTabProps } from './components';
 import { ProbeStatusDisplay, QuotaEditor } from './components/EndpointEditors';
@@ -294,15 +295,13 @@ export function EndpointsTab({ settings, updateSettings }: EndpointsTabProps) {
                 </button>
                 {!isEditing && (
                   <button
-                    onClick={() => {
+                    onClick={async () => {
                       // 切到另一个端点会覆盖当前草稿 —— 有改动时先征得确认。
-                      if (
-                        editingId !== null &&
-                        editingId !== ep.id &&
-                        editingDirty &&
-                        !window.confirm(t('settings.common.discard_confirm'))
-                      ) {
-                        return;
+                      if (editingId !== null && editingId !== ep.id && editingDirty) {
+                        const ok = await confirmDialog({
+                          title: t('settings.common.discard_confirm'),
+                        });
+                        if (!ok) return;
                       }
                       setEditingId(ep.id);
                       setEditForm({

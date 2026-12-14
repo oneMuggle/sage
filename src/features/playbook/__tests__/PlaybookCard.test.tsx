@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PlaybookCurrent } from '../../../shared/api/playbookApi';
+import * as confirmService from '../../../shared/ui/ConfirmDialog/confirmService';
 import { PlaybookCard } from '../PlaybookCard';
 
 const getCurrentMock = vi.fn();
@@ -570,7 +571,9 @@ describe('PlaybookCard', () => {
   it('解绑前需要确认', async () => {
     getCurrentMock.mockResolvedValue(bound);
     unbindMock.mockResolvedValue({ bound: false, state: {} });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirm = vi
+      .spyOn(confirmService, 'confirmDialog')
+      .mockResolvedValue(true);
     render(<PlaybookCard projectId="p1" />);
     await screen.findByTestId('playbook-card');
     openMore();

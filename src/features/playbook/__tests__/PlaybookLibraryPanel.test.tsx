@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PlaybookLibraryDetail } from '../../../shared/api/playbookApi';
+import * as confirmService from '../../../shared/ui/ConfirmDialog/confirmService';
 import { PlaybookLibraryPanel } from '../PlaybookLibraryPanel';
 
 const listLibraryMock = vi.fn();
@@ -62,7 +63,9 @@ describe('PlaybookLibraryPanel', () => {
       content: { format: 'sage.playbook' },
     });
     deleteLibraryMock.mockResolvedValue(undefined);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirm = vi
+      .spyOn(confirmService, 'confirmDialog')
+      .mockResolvedValue(true);
 
     render(<PlaybookLibraryPanel onClose={() => undefined} />);
     await screen.findByTestId('playbook-library-item-lib-1');
@@ -84,10 +87,11 @@ describe('PlaybookLibraryPanel', () => {
 
   it('取消删除时不调用删除接口', async () => {
     listLibraryMock.mockResolvedValue([ITEM]);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const confirm = vi.spyOn(confirmService, 'confirmDialog').mockResolvedValue(false);
     render(<PlaybookLibraryPanel onClose={() => undefined} />);
     await screen.findByTestId('playbook-library-delete-lib-1');
     fireEvent.click(screen.getByTestId('playbook-library-delete-lib-1'));
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(deleteLibraryMock).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
