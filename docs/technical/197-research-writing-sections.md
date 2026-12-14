@@ -58,7 +58,36 @@ DTO 增加 `draft` 字段；`create_writing_router` 增加 `section_writer_facto
 - 前端：`WritingStage.test.tsx`（能力探测回退、分节确认、创建入口）。
 - 本轮回归：research_writing + IPC contract 合计 74 passed；前端 workspace 套件 60 passed。
 
-## 七、相关文档
+## 七、定稿导出：参考文献 + 引文格式 + DOCX（2026-12-14）
+
+**后端**
+
+- `references.py`（纯函数）：`format_draft_with_references(draft, papers, style)`——
+  APA / IEEE 两种样式；连续 `[cite:a] [cite:b]` 合并为一组；未知 key 保持原样并收集进
+  `unknown_keys`；文末 `## References`（APA 按首作者字母序、IEEE 按首次出现编号）。
+  文献池 `authors` 为自由字符串，采用「原样拼接 + 姓氏启发式」的确定性简化。
+- `docx_export.py`（纯函数）：`render_docx(markdown) -> bytes`——本体系 Markdown 子集
+  （标题/段落/粗斜体）→ python-docx；字体 Times New Roman + SimSun（eastAsia）。
+- `POST /api/v1/research-writing/sessions/{id}/export`：body
+  `{style: apa|ieee, format: docx|markdown}` → `{filename, mime, content_base64,
+  style, format, reference_count, unknown_keys}`；未汇编 → 409；非法样式/格式 → 400；
+  文献池经既有 `_section_inputs` 装载护照。`assemble` 输出保持含 `[cite:key]` 的原始稿不变。
+
+**前端**
+
+- `researchWritingApi.exportSession` + `downloadBase64File`（第 11 个 IPC：
+  `research_writing_export_session`，manifest 520 条）。
+- `FinalizeStage`：探测最新已汇编会话；引文样式切换（APA/IEEE）；导出 Word / Markdown
+  （后端格式化 + 参考文献）；PDF 打印优先使用格式化 Markdown；未知引用提示；
+  无后端会话时回退本地草稿模式（Markdown 下载 + 打印，DOCX 不可用）。
+- `WritingWorkspace`：加载已汇编会话（store 稿为空时）与「汇编成稿」成功时把
+  `session.draft` 同步进 `researchWorkspaceStore.draft`（修复下游完整性/审稿/修订/定稿
+  读到空稿的交接缺口）。
+
+**测试**：`test_references.py`（13 例）、`test_export_router.py`（7 例，含 DOCX 读回与
+粗斜体）、`FinalizeStage.test.tsx`（7 例）、`WritingStage.test.tsx` 新增 2 例草稿同步。
+
+## 八、相关文档
 
 - [§193 科研流水线状态机与 checkpoint 推进闭环](./193-research-pipeline-state-machine.md)
 - [§195 文献调研 HTTP API 与科研工作区接管](./195-literature-http-api.md)
