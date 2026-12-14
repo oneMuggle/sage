@@ -127,7 +127,9 @@ class TestAgentToolInRunLoop:
         assert tool_result is not None
         assert tool_result.is_error is False
         payload = json.loads(tool_result.content)
-        assert payload["answer"] == "sub answer: 42"
+        assert payload["answer"].startswith('<subagent_result trust="untrusted_data">')
+        assert "sub answer: 42" in payload["answer"]
+        assert payload["stop_reason"] == "done"
         lane_id = payload["lane_id"]
 
         # Lane appeared in the real LaneRegistry and succeeded.

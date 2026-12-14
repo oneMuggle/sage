@@ -73,6 +73,10 @@ from backend.orchestration.llm_factory import build_llm_client_from_settings
 from backend.orchestration.models import Task
 from backend.orchestration.orch_settings import load_orch_settings, resolve_tool_call_budget
 from backend.orchestration.subagent_events import SubagentEventSink
+from backend.orchestration.subagent_settlement import (
+    settlement_stop_reason,
+    wrap_subagent_result,
+)
 from backend.orchestration.task_registry import TaskRegistry
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
 from backend.tools.bash_tool import BashOutputTool, BashTool
@@ -457,7 +461,11 @@ class AgentTool(BaseTool):
             return ToolResult(
                 success=False,
                 error=f"subagent_failed: {error}",
-                content={"lane_id": lane.lane_id},
+                content={
+                    "lane_id": lane.lane_id,
+                    "stop_reason": settlement_stop_reason(error),
+                    "answer_chars": 0,
+                },
             )
 
         lane_registry.mark_succeeded(lane.lane_id)
@@ -475,8 +483,10 @@ class AgentTool(BaseTool):
         return ToolResult(
             success=True,
             content={
-                "answer": answer[:SUBAGENT_ANSWER_CAP],
+                "answer": wrap_subagent_result(answer[:SUBAGENT_ANSWER_CAP]),
+                "answer_chars": min(len(answer), SUBAGENT_ANSWER_CAP),
                 "lane_id": lane.lane_id,
+                "stop_reason": "done",
                 "truncated": truncated,
             },
         )
@@ -691,7 +701,11 @@ class AgentTool(BaseTool):
             return ToolResult(
                 success=False,
                 error=f"subagent_failed: {error}",
-                content={"lane_id": lane.lane_id},
+                content={
+                    "lane_id": lane.lane_id,
+                    "stop_reason": settlement_stop_reason(error),
+                    "answer_chars": 0,
+                },
             )
 
         lane_registry.mark_succeeded(lane.lane_id)
@@ -722,8 +736,10 @@ class AgentTool(BaseTool):
         return ToolResult(
             success=True,
             content={
-                "answer": answer[:SUBAGENT_ANSWER_CAP],
+                "answer": wrap_subagent_result(answer[:SUBAGENT_ANSWER_CAP]),
+                "answer_chars": min(len(answer), SUBAGENT_ANSWER_CAP),
                 "lane_id": lane.lane_id,
+                "stop_reason": "done",
                 "truncated": truncated,
             },
         )

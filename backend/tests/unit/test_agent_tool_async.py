@@ -125,7 +125,9 @@ async def test_execute_async_forwards_events_and_succeeds():
 
     assert result.success is True
     content = result.content
-    assert content["answer"] == "调研结论"
+    assert "调研结论" in content["answer"]
+    assert content["answer"].startswith('<subagent_result trust="untrusted_data">')
+    assert content["stop_reason"] == "done"
     assert content["truncated"] is False
 
     mirrors = [e for e in emitted if e.get("state") == "subagent_event"]
@@ -172,7 +174,7 @@ async def test_execute_async_without_bridge_still_succeeds():
     tool, _fake = _make_tool([_acting(), _observing()])
     result = await tool.execute_async(description="调研", prompt="读文件")
     assert result.success is True
-    assert result.content["answer"] == "调研结论"
+    assert "调研结论" in result.content["answer"]
 
 
 @pytest.mark.asyncio()
@@ -206,5 +208,6 @@ async def test_execute_async_caps_answer():
     )
     result = await tool.execute_async(description="d", prompt="p")
     assert result.success is True
-    assert len(result.content["answer"]) == SUBAGENT_ANSWER_CAP
+    # 截断按 raw answer 计（answer_chars 封顶）；answer 文本为 trust 包裹形态。
+    assert result.content["answer_chars"] == SUBAGENT_ANSWER_CAP
     assert result.content["truncated"] is True

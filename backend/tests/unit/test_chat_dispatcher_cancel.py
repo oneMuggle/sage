@@ -148,6 +148,10 @@ def test_aggregate_in_flight_excludes_cancelled():
     assert "仍在并行运行" not in result  # in_flight=0 → 全部完成
     assert "（1 已取消）" in result  # 聚合头单列已取消
     assert "[状态: cancelled]" in result  # cancelled 子任务块仍展示
+    # P2-L：子任务正文 untrusted 包裹 + 聚合头提示；状态标记留在包裹外。
+    assert '<subagent_result trust="untrusted_data">' in result
+    assert "untrusted_data" in result
+    assert "[失败] <subagent_result" in result
 
     partial = [
         ChatTaskState(task_id="t1", agent_id="r", goal="g1", status="running"),
