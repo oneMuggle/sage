@@ -25,6 +25,17 @@ logger = logging.getLogger(__name__)
 #: 预检尾部的两个小节标题（测试与文档引用同一常量）。
 CLARIFY_SECTION_TITLE = "## 需求澄清（用户确认）"
 SCOUT_SECTION_TITLE = "## 事实侦察（只读预研）"
+#: 澄清完成后的行为约束——预检已问过，避免主模型对同一歧义二次提问。
+CLARIFY_DONE_NOTE = (
+    "（以上澄清已由预检完成——没有新的关键歧义时，不要向用户重复提出同样的问题。）"
+)
+
+
+def _format_bullet(item: Any) -> str:
+    """多行澄清结论（问句 + 选项答案）续行缩进，保持 markdown 单条目。"""
+    lines = str(item).splitlines() or [""]
+    head, *rest = lines
+    return "\n".join([f"- {head}", *(f"  {line}" for line in rest)])
 
 
 async def run_plan_mode_preflight(
@@ -61,8 +72,10 @@ async def run_plan_mode_preflight(
         parts = []
         clarifications = context.get("clarifications")
         if isinstance(clarifications, list) and clarifications:
-            bullets = "\n".join(f"- {item}" for item in clarifications)
-            parts.append(f"{CLARIFY_SECTION_TITLE}\n{bullets}")
+            bullets = "\n".join(_format_bullet(item) for item in clarifications)
+            parts.append(
+                f"{CLARIFY_SECTION_TITLE}\n{bullets}\n{CLARIFY_DONE_NOTE}"
+            )
         scout_facts = str(context.get("scout_facts") or "").strip()
         if scout_facts:
             parts.append(f"{SCOUT_SECTION_TITLE}\n{scout_facts}")
@@ -73,6 +86,7 @@ async def run_plan_mode_preflight(
 
 
 __all__ = [
+    "CLARIFY_DONE_NOTE",
     "CLARIFY_SECTION_TITLE",
     "SCOUT_SECTION_TITLE",
     "run_plan_mode_preflight",
