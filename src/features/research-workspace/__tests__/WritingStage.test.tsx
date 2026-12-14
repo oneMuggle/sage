@@ -105,6 +105,7 @@ describe('WritingStage', () => {
       pipelineState: null,
       loading: false,
       error: null,
+      draft: '',
     });
     mockProject.getLocation.mockResolvedValue('/ws');
     mockPipeline.listArtifacts.mockResolvedValue({ artifacts: [] });
@@ -207,5 +208,48 @@ describe('WritingStage', () => {
     expect(await screen.findByRole('button', { name: '创建写作会话' })).toBeInTheDocument();
     expect(screen.getByText(/构思阶段 RQ Brief/)).toBeInTheDocument();
     expect(screen.getByText(/文献阶段生成的护照/)).toBeInTheDocument();
+  });
+
+  it('加载已汇编会话时把后端稿同步到 store.draft', async () => {
+    mockWriting.listTemplates.mockResolvedValue([]);
+    mockWriting.listSessions.mockResolvedValue([
+      makeSession({ status: 'assembled', draft: '# 汇编稿\n\n方法正文 [cite:p1]。' }),
+    ]);
+    useResearchWorkspaceStore.setState({ draft: '' });
+
+    render(<WritingStage />);
+
+    await waitFor(() =>
+      expect(useResearchWorkspaceStore.getState().draft).toBe('# 汇编稿\n\n方法正文 [cite:p1]。'),
+    );
+  });
+
+  it('汇编成稿后把新稿同步到 store.draft', async () => {
+    mockWriting.listTemplates.mockResolvedValue([]);
+    const reviewed = makeSession({
+      status: 'writing',
+      sections: [
+        {
+          ...makeSession().sections[0],
+          status: 'reviewed',
+        },
+      ],
+    });
+    mockWriting.listSessions.mockResolvedValue([reviewed]);
+    mockWriting.assemble.mockResolvedValue(
+      makeSession({ status: 'assembled', draft: '# 新汇编稿\n\n方法正文 [cite:p1]。' }),
+    );
+    useResearchWorkspaceStore.setState({ draft: '' });
+
+    render(<WritingStage />);
+
+    const assembleBtn = await screen.findByText('汇编成稿');
+    expect(assembleBtn.closest('button')).not.toBeDisabled();
+    fireEvent.click(assembleBtn);
+
+    await waitFor(() =>
+      expect(useResearchWorkspaceStore.getState().draft).toBe('# 新汇编稿\n\n方法正文 [cite:p1]。'),
+    );
+    expect(mockWriting.assemble).toHaveBeenCalledWith('s1');
   });
 });

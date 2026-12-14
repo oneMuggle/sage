@@ -1,8 +1,8 @@
 /**
  * Research Writing IPC command routes.
  *
- * 10 个命令对应 backend/research_writing/router.py 的端点
- * （模板 / 会话 / 大纲 / 分节 / 汇编）。
+ * 11 个命令对应 backend/research_writing/router.py 的端点
+ * （模板 / 会话 / 大纲 / 分节 / 汇编 / 导出）。
  */
 import type { CommandRoute } from '../commands';
 
@@ -73,5 +73,13 @@ export const researchWritingRoutes: Record<string, CommandRoute> = {
     method: 'POST',
     path: (a) => `${sessionPath(a)}/assemble`,
     body: () => ({}),
+  },
+  research_writing_export_session: {
+    method: 'POST',
+    path: (a) => `${sessionPath(a)}/export`,
+    body: (a) => ({
+      style: a.style ?? 'apa',
+      format: a.format ?? 'docx',
+    }),
   },
 };

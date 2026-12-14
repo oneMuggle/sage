@@ -16,6 +16,7 @@ import {
 } from '../../../../shared/api/researchWritingApi';
 import { Markdown } from '../../../../widgets/markdown/Markdown';
 import { useIdeationStore } from '../../../research-ideation/ideationStore';
+import { useResearchWorkspaceStore } from '../../researchWorkspaceStore';
 
 const STATUS_LABEL: Record<string, string> = {
   drafting: '会话已建，待生成大纲',
@@ -70,6 +71,12 @@ export function WritingWorkspace({
       setSectionDrafts(
         Object.fromEntries(next.sections.map((section) => [section.section_id, section.content])),
       );
+      // 后端写作稿是下游阶段（完整性/审稿/修订/定稿）的稿源：
+      // store 为空时（刷新/重开项目）从已汇编会话补种，避免下游读到空稿。
+      const store = useResearchWorkspaceStore.getState();
+      if (next.draft.trim() && !store.draft.trim()) {
+        store.setDraft(next.draft);
+      }
     },
     [onStatusChange],
   );
@@ -173,7 +180,12 @@ export function WritingWorkspace({
 
   const handleAssemble = () => {
     if (!session) return;
-    void run(() => researchWritingApi.assemble(session.id));
+    void run(async () => {
+      const next = await researchWritingApi.assemble(session.id);
+      // 汇编即当前稿：显式覆盖 store.draft（修订阶段仍可继续覆盖）。
+      useResearchWorkspaceStore.getState().setDraft(next.draft);
+      return next;
+    });
   };
 
   const canCreate = Boolean(ideationSessionId && passportPath);

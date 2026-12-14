@@ -81,6 +81,19 @@ export interface WritingSessionView {
   updated_at: string;
 }
 
+export type CitationStyle = 'apa' | 'ieee';
+export type ExportFormat = 'docx' | 'markdown';
+
+export interface WritingExportResult {
+  filename: string;
+  mime: string;
+  content_base64: string;
+  style: CitationStyle;
+  format: ExportFormat;
+  reference_count: number;
+  unknown_keys: string[];
+}
+
 export const researchWritingApi = {
   async listTemplates(): Promise<WritingTemplateView[]> {
     try {
@@ -196,4 +209,42 @@ export const researchWritingApi = {
       throw handleApiError(error);
     }
   },
+
+  async exportSession(
+    sessionId: string,
+    options: { style?: CitationStyle; format?: ExportFormat } = {},
+  ): Promise<WritingExportResult> {
+    try {
+      return await invoke('research_writing_export_session', {
+        session_id: sessionId,
+        style: options.style ?? 'apa',
+        format: options.format ?? 'docx',
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
 };
+
+function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return buffer;
+}
+
+/** 把后端返回的 base64 信封内容作为文件下载（Electron / 浏览器回退模式通用）。 */
+export function downloadBase64File(base64: string, filename: string, mime: string): void {
+  const blob = new Blob([base64ToArrayBuffer(base64)], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
