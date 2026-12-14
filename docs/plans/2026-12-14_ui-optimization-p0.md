@@ -1262,6 +1262,8 @@ git add -A && git commit -m "feat(chat): 工具调用按类别连续分组（探
 - **Task 1 Step 1 偏差**：`eslint.config.js` 修改被 everything-claude-code 的 `config-protection` PreToolUse hook 拦截（该 hook 禁止改 lint 配置；我们的改动是加强规则但无法豁免）→ 改用等效的 vitest 源码守卫 `src/__tests__/noNativeDialogs.guard.test.ts`（仿既有 `tailwindBgTokens.guard.test.ts`），随全量测试在 CI 生效。
 - **Task 1 棘轮补账**：`PlaybookCard.tsx` 替换确认逻辑后 856 → 860 行，已按棘轮协议更新 `architecture-baseline.json` 仅该条目。
 - **P0-2**：调研确认 2026-09-20 P2-a 已落地（三通道 deliveryMode + PendingQueue/Steer 面板），本批次不做。
+- **Round 2（检阅修复，8251be44a）**：5 代理检阅后修复审批 Ctrl+Enter 拒绝框误批准、思考耗时真实卸载路径不落缓存+缓存键含 mode、verbose 档误分组、等待审批态丢失、QuestionDialog 复选框 Enter 误提交/数字键修饰键保护、richMedia 漏判、弹窗抢焦点、守卫补检裸 prompt/confirm。
+- **PR**：#3797（base main，分支 feat/ui-optimization-p0）。
 
 ## 批次收尾（全部任务完成后）
 
