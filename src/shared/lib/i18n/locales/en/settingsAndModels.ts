@@ -362,6 +362,8 @@ export const enSettingsAndModels = {
   'permission.remember_duration.session': 'Only this session',
   'permission.approve': 'Allow',
   'permission.deny': 'Deny',
+  'permission.shortcut.approve': 'Approve shortcut: Ctrl/Cmd+Enter',
+  'permission.shortcut.deny': 'Deny shortcut: Esc',
   'permission.deny_confirm': 'Confirm deny',
   'permission.deny_reason.placeholder':
     'Optional: tell the agent why (it will adjust its approach)',

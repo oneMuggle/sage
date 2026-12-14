@@ -348,6 +348,8 @@ export const zhSettingsAndModels = {
   'permission.remember_duration.session': '仅本次会话',
   'permission.approve': '允许',
   'permission.deny': '拒绝',
+  'permission.shortcut.approve': '允许快捷键：Ctrl/Cmd+Enter',
+  'permission.shortcut.deny': '拒绝快捷键：Esc',
   'permission.deny_confirm': '确认拒绝',
   'permission.deny_reason.placeholder': '可选：告诉模型为什么拒绝（它会据此调整方案）',
   'permission.deny_reason.hint': '反馈会随拒绝决议传给模型。',

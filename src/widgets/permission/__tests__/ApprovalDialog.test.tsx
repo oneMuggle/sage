@@ -517,4 +517,43 @@ describe('ApprovalDialog', () => {
     expect(screen.queryByTestId('permission-diff')).toBeNull();
     expect(screen.getByTestId('permission-args')).toBeInTheDocument();
   });
+
+  it('Ctrl/Cmd+Enter approves the request via keyboard', async () => {
+    seedRequest();
+    renderDialog();
+    const overlay = screen.getByTestId('permission-approval-dialog').parentElement!;
+    fireEvent.keyDown(overlay, { key: 'Enter', ctrlKey: true });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'permissions_answer',
+        expect.objectContaining({ requestId: 'req-42', approved: true }),
+      ),
+    );
+  });
+
+  it('Cmd+Enter also approves the request via keyboard', async () => {
+    seedRequest();
+    renderDialog();
+    const overlay = screen.getByTestId('permission-approval-dialog').parentElement!;
+    fireEvent.keyDown(overlay, { key: 'Enter', metaKey: true });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'permissions_answer',
+        expect.objectContaining({ requestId: 'req-42', approved: true }),
+      ),
+    );
+  });
+
+  it('Esc denies the request via keyboard', async () => {
+    seedRequest();
+    renderDialog();
+    const overlay = screen.getByTestId('permission-approval-dialog').parentElement!;
+    fireEvent.keyDown(overlay, { key: 'Escape' });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'permissions_answer',
+        expect.objectContaining({ requestId: 'req-42', approved: false }),
+      ),
+    );
+  });
 });

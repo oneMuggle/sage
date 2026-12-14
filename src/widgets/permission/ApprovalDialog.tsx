@@ -196,7 +196,15 @@ export function ApprovalDialog() {
       }}
       onKeyDown={(e) => {
         // Escape = 拒绝（显式决定，不做静默关闭；后端 fail-closed 语义一致）
-        if (e.key === 'Escape') void answer(false);
+        if (e.key === 'Escape') {
+          void answer(false);
+          return;
+        }
+        // Ctrl/Cmd+Enter = 允许（与 QuestionDialog 的 Enter 提交语义对齐）
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          void answer(true);
+        }
       }}
     >
       <div
@@ -430,6 +438,7 @@ export function ApprovalDialog() {
               <button
                 type="button"
                 data-testid="permission-deny"
+                title={t('permission.shortcut.deny')}
                 disabled={submitting}
                 onClick={() => {
                   // 对标 ZCode freeText：拒绝先展开反馈输入框；已展开时
@@ -443,15 +452,22 @@ export function ApprovalDialog() {
                 className="px-3 py-1.5 text-xs border border-border rounded text-text-secondary hover:text-text hover:bg-bg-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {denyExpanded ? t('permission.deny_confirm') : t('permission.deny')}
+                <kbd className="ml-1.5 text-ui-2xs opacity-70" aria-hidden="true">
+                  Esc
+                </kbd>
               </button>
               <button
                 type="button"
                 data-testid="permission-approve"
+                title={t('permission.shortcut.approve')}
                 disabled={submitting}
                 onClick={() => void answer(true)}
                 className="px-3 py-1.5 text-xs bg-primary text-text-inverse rounded hover:bg-primary-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('permission.approve')}
+                <kbd className="ml-1.5 text-ui-2xs opacity-70" aria-hidden="true">
+                  ⌘/Ctrl+↵
+                </kbd>
               </button>
             </div>
           </div>
