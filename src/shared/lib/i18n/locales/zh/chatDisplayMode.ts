@@ -24,6 +24,7 @@ export const zhChatDisplayMode = {
   'chat.toolGroup.execute': '执行命令',
   'chat.toolGroup.changes': '修改文件',
   'chat.toolGroup.status.running': '运行中',
+  'chat.toolGroup.status.waiting': '等待审批',
   'chat.toolGroup.status.error': '有失败',
   'chat.toolGroup.status.aborted': '已中止',
   'chat.toolGroup.status.success': '已完成',

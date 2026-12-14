@@ -39,6 +39,9 @@ describe('isUngroupableToolCall', () => {
     ).toBe(true);
     expect(isUngroupableToolCall(tc('agent'))).toBe(true);
     expect(isUngroupableToolCall(tc('dispatch_subagents'))).toBe(true);
+    expect(
+      isUngroupableToolCall(tc('bash', { metadata: { richMedia: [{ url: '/api/x' } as never] } })),
+    ).toBe(true);
     expect(isUngroupableToolCall(tc('read_file', { id: 't1' }), { t1: [{ id: 'a1' } as never] })).toBe(
       true,
     );

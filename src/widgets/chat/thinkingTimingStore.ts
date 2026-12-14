@@ -7,6 +7,8 @@
  */
 
 const finalDurations = new Map<string, number>();
+/** 模块级缓存上限：超出后按插入序淘汰最旧条目（防长会话无限增长）。 */
+const MAX_ENTRIES = 500;
 
 export function formatThinkingDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 1000) return '';
@@ -16,6 +18,10 @@ export function formatThinkingDurationMs(ms: number): string {
 export function recordThinkingDuration(key: string, ms: number): void {
   if (!Number.isFinite(ms) || ms <= 0) return;
   finalDurations.set(key, ms);
+  if (finalDurations.size > MAX_ENTRIES) {
+    const oldest = finalDurations.keys().next().value;
+    if (oldest !== undefined) finalDurations.delete(oldest);
+  }
 }
 
 export function getThinkingDuration(key: string): number | null {

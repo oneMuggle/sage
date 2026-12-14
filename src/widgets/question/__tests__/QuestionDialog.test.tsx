@@ -349,4 +349,22 @@ describe('QuestionDialog', () => {
     expect(screen.getByTestId('question-option-kbd-0')).toHaveTextContent('1');
     expect(screen.getByTestId('question-option-kbd-1')).toHaveTextContent('2');
   });
+
+  it('Enter on an option checkbox does not submit (native control behavior wins)', () => {
+    seedQuestion({ multi_select: true });
+    renderDialog();
+    const checkbox = optionInput(0);
+    fireEvent.click(checkbox);
+    fireEvent.keyDown(checkbox, { key: 'Enter' });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('ignores digit shortcuts with modifier keys', () => {
+    seedQuestion();
+    renderDialog();
+    const dialog = screen.getByTestId('question-dialog');
+    fireEvent.keyDown(dialog, { key: '1', ctrlKey: true });
+    fireEvent.keyDown(dialog, { key: '1', metaKey: true });
+    expect(optionInput(0).checked).toBe(false);
+  });
 });

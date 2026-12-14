@@ -1,6 +1,6 @@
 /**
  * 原生阻塞弹窗守卫 —— 禁止生产源码调用 window.confirm / window.alert /
- * window.prompt（以及裸 alert()/prompt()）。
+ * window.prompt（以及裸 alert()/prompt()/confirm()）。
  *
  * 背景（2026-12-14）：Electron 渲染进程不支持 window.prompt()（直接抛错崩溃，
  * 见 PR #3786）；window.confirm/alert 阻塞主线程、不适配主题与 i18n。
@@ -13,8 +13,10 @@
  * - 提示/报错 → sonner 的 toast.error()
  * - 文本输入 → 受控 <Dialog> 表单
  *
- * 注意：只扫描「去掉注释后的生产源码」（跳过 __tests__ 与 *.test.*）。
- * 裸 confirm() 不检测（存在同名本地方法，如 AddProjectDialog 的 confirm()）。
+ * 注意：扫描「去掉注释（与字符串字面量）后的生产源码」，跳过 __tests__ 与
+ * *.test.*。裸 confirm( 在两个文件里有同名本地方法/类方法（见
+ * BARE_CONFIRM_ALLOWLIST）；模板字符串 `${…}` 内的调用不作检测（可接受的
+ * 残余风险，正常代码不会在模板插值里写 prompt()）。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -26,8 +28,17 @@ const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src')
 
 /** window.confirm / window.alert / window.prompt 显式调用 */
 const WINDOW_DIALOG = /\bwindow\s*\.\s*(confirm|alert|prompt)\s*\(/g;
-/** 裸全局 alert()（前置不能是 . 或标识符字符；裸 prompt 不做检测——英文文案里有 "prompt (…)" 字样会误报） */
-const BARE_DIALOG = /(?<![.\w$])alert\s*\(/g;
+/** 裸全局 alert() / prompt()（前置不能是 . 或标识符字符） */
+const BARE_ALERT = /(?<![.\w$])alert\s*\(/g;
+const BARE_PROMPT = /(?<![.\w$])prompt\s*\(/g;
+/** 裸全局 confirm()（同名本地方法见白名单） */
+const BARE_CONFIRM = /(?<![.\w$])confirm\s*\(/g;
+
+/** 存在同名本地方法/类方法的文件（非全局 confirm，放行） */
+const BARE_CONFIRM_ALLOWLIST = new Set([
+  'widgets/sidebar/sections/AddProjectDialog.tsx', // 本地 confirm() 回调
+  'shared/api/worklogClient.ts', // WorkLogClient.confirm() 方法定义
+]);
 
 interface Violation {
   file: string;
@@ -56,6 +67,14 @@ function stripComments(source: string): string {
     .replace(/(^|[^:])\/\/.*$/gm, (m, p1: string) => p1 + ' '.repeat(m.length - p1.length));
 }
 
+/** 去掉字符串字面量（保留换行），避免文案里的 "prompt (...)" 之类误报。 */
+function stripStrings(source: string): string {
+  return source
+    .replace(/`(?:[^`\\]|\\.)*`/g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/'(?:[^'\\\n]|\\.)*'/g, (m) => ' '.repeat(m.length))
+    .replace(/"(?:[^"\\\n]|\\.)*"/g, (m) => ' '.repeat(m.length));
+}
+
 function lineAt(source: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index && i < source.length; i += 1) {
@@ -64,21 +83,31 @@ function lineAt(source: string, index: number): number {
   return line;
 }
 
+function scan(
+  source: string,
+  pattern: RegExp,
+  file: string,
+  violations: Violation[],
+): void {
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(source)) !== null) {
+    violations.push({ file, line: lineAt(source, match.index), token: match[0] });
+  }
+}
+
 describe('原生阻塞弹窗守卫', () => {
-  it('生产源码不得调用 window.confirm / window.alert / window.prompt / alert()', () => {
+  it('生产源码不得调用 window.confirm / window.alert / window.prompt / alert()/prompt()/confirm()', () => {
     const violations: Violation[] = [];
     for (const path of collectSourceFiles(SRC_DIR)) {
-      const source = stripComments(readFileSync(path, 'utf8'));
-      for (const pattern of [WINDOW_DIALOG, BARE_DIALOG]) {
-        pattern.lastIndex = 0;
-        let match: RegExpExecArray | null;
-        while ((match = pattern.exec(source)) !== null) {
-          violations.push({
-            file: relative(SRC_DIR, path),
-            line: lineAt(source, match.index),
-            token: match[0],
-          });
-        }
+      const file = relative(SRC_DIR, path);
+      const noComments = stripComments(readFileSync(path, 'utf8'));
+      scan(noComments, WINDOW_DIALOG, file, violations);
+      scan(noComments, BARE_ALERT, file, violations);
+      const noStrings = stripStrings(noComments);
+      scan(noStrings, BARE_PROMPT, file, violations);
+      if (!BARE_CONFIRM_ALLOWLIST.has(file)) {
+        scan(noStrings, BARE_CONFIRM, file, violations);
       }
     }
     expect(violations).toEqual([]);

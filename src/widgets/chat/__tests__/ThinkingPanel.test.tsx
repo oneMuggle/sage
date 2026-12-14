@@ -160,4 +160,28 @@ describe('ThinkingPanel — variant key + streaming auto-expand gating', () => {
     );
     expect(screen.getByRole('button', { name: /思考过程/ })).toHaveTextContent('4s');
   });
+
+  it('records duration when the streaming instance unmounts (real id-replacement path)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const reasoning = 'F-unmount-while-streaming-reasoning';
+
+    const { unmount } = render(
+      <ThinkingPanel reasoning={reasoning} isStreaming mode="trace" defaultExpanded={false} />,
+    );
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    // 模拟流结束时 replaceMessageId 先卸载旧实例（此时 isStreaming 仍为 true）
+    unmount();
+    render(
+      <ThinkingPanel
+        reasoning={reasoning}
+        isStreaming={false}
+        mode="trace"
+        defaultExpanded={false}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /思考过程/ })).toHaveTextContent('3s');
+  });
 });

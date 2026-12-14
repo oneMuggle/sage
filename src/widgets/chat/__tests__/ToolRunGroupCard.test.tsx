@@ -1,11 +1,16 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { usePermissionState } from '../../../entities/permission/permissionState';
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { ToolRunGroupCard } from '../ToolRunGroupCard';
 
 const renderCard = (ui: React.ReactElement) =>
   render(<I18nProvider defaultLocale="zh">{ui}</I18nProvider>);
+
+afterEach(() => {
+  usePermissionState.setState({ pendingBySession: {}, currentRequest: null });
+});
 
 describe('ToolRunGroupCard', () => {
   const items = [
@@ -67,5 +72,23 @@ describe('ToolRunGroupCard', () => {
     fireEvent.click(screen.getByTestId('tool-run-group-toggle'));
     expect(screen.getByText('a.ts')).toBeTruthy();
     expect(screen.getByText('b.ts')).toBeTruthy();
+  });
+
+  it('shows waiting-approval status when a child awaits permission', () => {
+    usePermissionState.setState({
+      pendingBySession: { s1: { tool_call_id: 'tc-1' } as never },
+    });
+    renderCard(
+      <ToolRunGroupCard
+        category="execute"
+        items={[
+          { tc: { id: 'tc-1', name: 'bash', args: { command: 'ls' }, result: undefined }, idx: 0 },
+          { tc: { id: 'tc-2', name: 'bash', args: { command: 'pwd' }, result: 'ok' }, idx: 1 },
+        ]}
+        status="running"
+        renderItem={(t) => <span key={String(t.args.command)}>{String(t.args.command)}</span>}
+      />,
+    );
+    expect(screen.getByLabelText('等待审批')).toBeTruthy();
   });
 });

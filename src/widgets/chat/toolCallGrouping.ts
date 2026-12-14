@@ -24,7 +24,7 @@ export type ToolCallRun =
   | { kind: 'single'; key: string; tc: ToolCall; idx: number }
   | { kind: 'group'; key: string; category: ToolCallCategory; items: ToolCallRunItem[] };
 
-export type ToolRunStatus = 'running' | 'error' | 'aborted' | 'success';
+export type ToolRunStatus = 'running' | 'waiting' | 'error' | 'aborted' | 'success';
 
 const EXPLORE_TOOLS = new Set(['read_file', 'list_dir', 'grep_search', 'glob_search', 'glob']);
 const EXECUTE_TOOLS = new Set(['bash', 'terminal', 'run_shell', 'repl', 'runtime_exec']);
@@ -45,6 +45,7 @@ export function isUngroupableToolCall(
     Boolean(tc.metadata?.blockReason) ||
     Boolean(tc.metadata?.imageData) ||
     Boolean(tc.metadata?.mediaRefs?.length) ||
+    Boolean(tc.metadata?.richMedia?.length) ||
     Boolean(tc.id && artifactsByToolCall?.[tc.id]?.length) ||
     tc.name === 'agent' ||
     tc.name === 'dispatch_subagents' ||
@@ -53,8 +54,10 @@ export function isUngroupableToolCall(
 }
 
 export function summarizeRunStatus(items: readonly ToolCallRunItem[]): ToolRunStatus {
+  // 注：inferToolStatus 不产出 'waiting' —— 等待审批由组件层按 permissionState
+  // 的 pendingBySession 精确匹配后覆盖（见 ToolRunGroupCard）。
   const statuses = items.map(({ tc }) => inferToolStatus(tc));
-  if (statuses.includes('running') || statuses.includes('waiting')) return 'running';
+  if (statuses.includes('running')) return 'running';
   if (statuses.includes('error')) return 'error';
   if (statuses.includes('aborted')) return 'aborted';
   return 'success';

@@ -24,6 +24,7 @@ export const enChatDisplayMode = {
   'chat.toolGroup.execute': 'Commands',
   'chat.toolGroup.changes': 'File changes',
   'chat.toolGroup.status.running': 'Running',
+  'chat.toolGroup.status.waiting': 'Awaiting approval',
   'chat.toolGroup.status.error': 'Has failures',
   'chat.toolGroup.status.aborted': 'Aborted',
   'chat.toolGroup.status.success': 'Done',

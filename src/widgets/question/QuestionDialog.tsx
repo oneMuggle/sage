@@ -17,12 +17,13 @@
  * 错误通过 sonner toast 暴露（与 ApprovalDialog 一致）。
  */
 import { HelpCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useQuestionState } from '../../entities/question/questionState';
 import { invoke } from '../../shared/api/desktopInvoke';
 import { useI18n } from '../../shared/lib/i18n';
+import { isTextEntryTarget } from '../../shared/lib/isTextEntryTarget';
 
 /** questions_answer 应答体（HTTP 恒 200，ok 字段区分成败） */
 interface AnswerResponse {
@@ -80,18 +81,6 @@ export function formatQuestionDialogJson(
   );
 }
 
-/** 文本录入目标（自定义输入框）才吞掉数字/字母快捷键；checkbox/radio 不算。 */
-export function isTextEntryTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  if (el.tagName === 'TEXTAREA') return true;
-  if (el.tagName === 'INPUT') {
-    const type = (el as HTMLInputElement).type;
-    return type !== 'checkbox' && type !== 'radio' && type !== 'button' && type !== 'submit';
-  }
-  return el.isContentEditable === true;
-}
-
 export function QuestionDialog() {
   const { t } = useI18n();
   const currentQuestion = useQuestionState((s) => s.currentQuestion);
@@ -100,14 +89,17 @@ export function QuestionDialog() {
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [custom, setCustom] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
 
   // 新提问到达时重置上一个提问遗留的局部 state（store 直接替换
-  // currentQuestion，组件不卸载，必须显式重置）
+  // currentQuestion，组件不卸载，必须显式重置）；并主动夺取焦点 ——
+  // 用户可能正在聊天输入框打字，遮罩不聚焦则键盘快捷键（Esc/数字/Enter）收不到。
   const requestId = currentQuestion?.request_id ?? null;
   useEffect(() => {
     setSelected([]);
     setCustom('');
     setSubmitting(false);
+    if (requestId) overlayRef.current?.focus();
   }, [requestId]);
 
   if (!currentQuestion) return null;
@@ -164,16 +156,21 @@ export function QuestionDialog() {
       void submit([], null);
       return;
     }
+    const targetTag = (e.target as HTMLElement | null)?.tagName;
     const typing = isTextEntryTarget(e.target);
     if (e.key === 'Enter' && canSubmit && !e.nativeEvent.isComposing) {
-      if (!typing || (e.target as HTMLElement).tagName === 'INPUT') {
-        e.preventDefault();
-        onSubmitClick();
-      }
+      // 自定义单行输入框 Enter 提交；textarea 保留换行；checkbox/radio/button
+      // 等表单控件交给原生键盘行为（避免"按 Enter 想勾选项却误提交"）。
+      if (typing && targetTag !== 'INPUT') return;
+      if (!typing && targetTag === 'INPUT') return;
+      e.preventDefault();
+      onSubmitClick();
       return;
     }
     if (typing) return;
-    // 1-9 数字键：切换对应选项（单选替换 / 多选 toggle）
+    // 1-9 数字键：切换对应选项（单选替换 / 多选 toggle）。
+    // 忽略组合键（Cmd/Ctrl+1 等平台快捷键）与长按重复（避免反复 toggle）。
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (/^[1-9]$/.test(e.key)) {
       const opt = currentQuestion.options[Number(e.key) - 1];
       if (opt) {
@@ -193,9 +190,7 @@ export function QuestionDialog() {
       role="presentation"
       /* 2026-09 修复: overlay 可聚焦, 保证弹出后直接按 Esc 生效 */
       tabIndex={-1}
-      ref={(node) => {
-        if (node && document.activeElement === document.body) node.focus();
-      }}
+      ref={overlayRef}
       onKeyDown={onKeyDown}
     >
       <div
@@ -254,13 +249,15 @@ export function QuestionDialog() {
                       </span>
                     ) : null}
                   </span>
-                  <kbd
-                    data-testid={`question-option-kbd-${index}`}
-                    aria-hidden="true"
-                    className="ml-auto mt-0.5 shrink-0 rounded border border-border px-1 text-ui-2xs text-muted tabular-nums"
-                  >
-                    {index + 1}
-                  </kbd>
+                  {index < 9 && (
+                    <kbd
+                      data-testid={`question-option-kbd-${index}`}
+                      aria-hidden="true"
+                      className="ml-auto mt-0.5 shrink-0 rounded border border-border px-1 text-ui-2xs text-muted tabular-nums"
+                    >
+                      {index + 1}
+                    </kbd>
+                  )}
                 </label>
               );
             })}
