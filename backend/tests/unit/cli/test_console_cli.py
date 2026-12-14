@@ -83,6 +83,16 @@ def test_parser_no_markdown_flag():
     assert parser.parse_args([]).no_markdown is False
 
 
+def test_parser_agent_flags():
+    parser = console.build_parser()
+    doctor_agent = parser.parse_args(["doctor", "--agent"])
+    assert doctor_agent.agent is True
+
+    fix_agent = parser.parse_args(["fix", "--agent", "界面白屏"])
+    assert fix_agent.agent is True
+    assert fix_agent.symptom == ["界面白屏"]
+
+
 def test_parser_sessions_and_global_flags():
     parser = console.build_parser()
     sessions = parser.parse_args(["sessions"])
@@ -180,3 +190,35 @@ def test_start_backend_action_reports_success(monkeypatch):
     monkeypatch.setattr(console, "ServerManager", FakeServerManager)
     outcome = console._start_backend_action()
     assert outcome == {"ok": True, "port": 9100, "pid": 42, "attached": False}
+
+
+def test_main_doctor_agent_wiring(monkeypatch):
+    manager = FakeManager()
+    client = FakeClient(events=[{"state": "done"}])
+    calls = []
+
+    class FakeApp:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def agent_repair(self):
+            calls.append("agent_repair")
+            return 0
+
+    monkeypatch.setattr(console, "_client_for", lambda args: (manager, client))
+    monkeypatch.setattr(console, "ConsoleApp", FakeApp)
+
+    assert console.main(["doctor", "--agent"]) == 0
+    assert calls == ["agent_repair"]
+    assert manager.stopped is True
+
+
+def test_main_doctor_agent_falls_back_when_backend_fails(monkeypatch, capsys):
+    def fail_client(args):
+        raise ServerStartError("backend down")
+
+    monkeypatch.setattr(console, "_client_for", fail_client)
+    monkeypatch.setattr(console, "run_doctor_with_fix", lambda **kwargs: 5)
+
+    assert console.main(["doctor", "--agent"]) == 5
+    assert "回退确定性解释" in capsys.readouterr().out

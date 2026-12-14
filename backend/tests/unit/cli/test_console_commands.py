@@ -42,6 +42,9 @@ class FakeApp:
     def doctor(self, *, fix=False, dry_run=False, explain=False):
         self.calls.append(("doctor", fix, dry_run, explain))
 
+    def agent_repair(self, symptom=None):
+        self.calls.append(("agent_repair", symptom))
+
     def compact(self):
         self.calls.append(("compact",))
 
@@ -110,6 +113,16 @@ def test_markdown_toggle():
     assert any(
         call[0] == "say" and "markdown: on" in call[1] for call in app.calls
     )
+
+
+def test_agent_repair_commands():
+    app = FakeApp()
+    dispatch_command(app, "/doctor agent")
+    assert ("agent_repair", None) in app.calls
+    dispatch_command(app, "/fix agent 界面白屏")
+    assert ("agent_repair", "界面白屏") in app.calls
+    dispatch_command(app, "/fix")
+    assert any("用法" in call[1] for call in app.calls if call[0] == "say")
 
 
 def test_skills_jobs_support_rescue_web():
