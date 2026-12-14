@@ -30,6 +30,11 @@ import {
   setThinkingExpanded,
   thinkingExpansionKey,
 } from './thinkingExpansionStore';
+import {
+  formatThinkingDurationMs,
+  getThinkingDuration,
+  recordThinkingDuration,
+} from './thinkingTimingStore';
 
 const URL_SPLIT_RE = /(https?:\/\/[^\s<>()]+)/;
 
@@ -218,6 +223,34 @@ export function ThinkingPanel({
 }) {
   const contract = getDisplayContract(mode);
   const variantKey = `${mode}:${thinkingExpansionKey(reasoning)}`;
+  // 2026-12-14: 思考耗时 —— 流式期间每秒 tick，流结束冻结并按内容哈希缓存
+  // （重挂载后从缓存恢复；见 thinkingTimingStore）。
+  const durationKeyRef = useRef(variantKey);
+  durationKeyRef.current = variantKey;
+  const startedAtRef = useRef<number | null>(null);
+  const [elapsedMs, setElapsedMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (isStreaming) {
+      if (startedAtRef.current === null) startedAtRef.current = Date.now();
+      const tick = () => {
+        if (startedAtRef.current !== null) setElapsedMs(Date.now() - startedAtRef.current);
+      };
+      tick();
+      const timer = setInterval(tick, 1000);
+      return () => clearInterval(timer);
+    }
+    const startedAt = startedAtRef.current;
+    if (startedAt !== null) {
+      const finalMs = Date.now() - startedAt;
+      startedAtRef.current = null;
+      recordThinkingDuration(durationKeyRef.current, finalMs);
+      setElapsedMs(finalMs);
+      return;
+    }
+    const cached = getThinkingDuration(durationKeyRef.current);
+    if (cached !== null) setElapsedMs(cached);
+  }, [isStreaming]);
   // 显式用户选择优先于档位默认：从未设置过才回落到 defaultExpanded。
   const [isExpanded, setIsExpanded] = useState(() => {
     const explicit = getThinkingExpanded(variantKey);
@@ -282,6 +315,9 @@ export function ThinkingPanel({
         <span className="flex items-center gap-2 min-w-0 flex-1">
           <span className="flex-shrink-0 text-ui-sm font-medium text-text-secondary">
             思考过程 ({reasoning.length} 字)
+            {formatThinkingDurationMs(elapsedMs ?? 0)
+              ? ` · ${formatThinkingDurationMs(elapsedMs ?? 0)}`
+              : ''}
           </span>
           {preview ? (
             <span data-testid="thinking-preview" className="truncate text-ui-xs text-muted min-w-0">
