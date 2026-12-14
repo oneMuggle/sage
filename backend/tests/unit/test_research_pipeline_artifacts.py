@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import tempfile
 from pathlib import Path
 
@@ -13,6 +15,10 @@ from backend.data.database import Database
 from backend.research_pipeline.artifacts import (
     MemoryArtifactStore,
     PipelineArtifactRepository,
+    SqliteArtifactStore,
+    passport_corpus,
+    passport_paper_keys,
+    passport_root,
 )
 from backend.research_pipeline.handoff import HANDOFF_KINDS, validate_stage_kind
 from backend.research_pipeline.router import (
@@ -180,3 +186,155 @@ def test_router_unknown_project_returns_404(client):
     assert resp.status_code == 404
     resp = client.get("/api/v1/research-pipeline/missing/artifacts")
     assert resp.status_code == 404
+
+
+class _BrokenStore:
+    async def list(self, project_id, stage=None):
+        raise RuntimeError("db down")
+
+
+def test_passport_root_fails_open_when_list_raises():
+    assert asyncio.run(passport_root(_BrokenStore(), "p1")) is None
+
+
+def test_passport_paper_keys_none_without_passport():
+    assert asyncio.run(passport_paper_keys(MemoryArtifactStore(), "p1")) is None
+
+
+def test_passport_paper_keys_reads_known_keys(tmp_path):
+    passport_dir = tmp_path / "passport"
+    passport_dir.mkdir()
+    (passport_dir / "papers.jsonl").write_text(
+        json.dumps({"paper_key": "p1"})
+        + "\n"
+        + json.dumps({"title": "no key"})
+        + "\n",
+        encoding="utf-8",
+    )
+    store = MemoryArtifactStore()
+    asyncio.run(store.record("p1", "literature", "passport", path=str(passport_dir)))
+
+    assert asyncio.run(passport_paper_keys(store, "p1")) == ["p1"]
+
+
+def test_passport_paper_keys_fails_open_on_corrupt_papers(tmp_path):
+    passport_dir = tmp_path / "passport"
+    passport_dir.mkdir()
+    (passport_dir / "papers.jsonl").write_text("{not json\n", encoding="utf-8")
+    store = MemoryArtifactStore()
+    asyncio.run(store.record("p1", "literature", "passport", path=str(passport_dir)))
+
+    assert asyncio.run(passport_paper_keys(store, "p1")) is None
+
+
+def test_passport_corpus_without_passport_returns_empty():
+    assert asyncio.run(passport_corpus(MemoryArtifactStore(), "p1")) == ([], [])
+
+
+def test_passport_corpus_fails_open_on_corrupt_papers(tmp_path):
+    passport_dir = tmp_path / "passport"
+    passport_dir.mkdir()
+    (passport_dir / "papers.jsonl").write_text("{not json\n", encoding="utf-8")
+    store = MemoryArtifactStore()
+    asyncio.run(store.record("p1", "literature", "passport", path=str(passport_dir)))
+
+    assert asyncio.run(passport_corpus(store, "p1")) == ([], [])
+
+
+def test_passport_corpus_ignores_corrupt_claims(tmp_path):
+    passport_dir = tmp_path / "passport"
+    passport_dir.mkdir()
+    (passport_dir / "papers.jsonl").write_text(
+        json.dumps({"paper_key": "p1"}) + "\n", encoding="utf-8"
+    )
+    (passport_dir / "claims.jsonl").write_text("{not json\n", encoding="utf-8")
+    store = MemoryArtifactStore()
+    asyncio.run(store.record("p1", "literature", "passport", path=str(passport_dir)))
+
+    papers, claims = asyncio.run(passport_corpus(store, "p1"))
+    assert papers == [{"paper_key": "p1"}]
+    assert claims == []
+
+
+def test_repository_transaction_requires_idle_connection(repo, db):
+    conn = db.get_connection()
+    conn.execute("BEGIN")
+    try:
+        with pytest.raises(RuntimeError, match="idle database connection"):
+            repo.record("p1", "ideation", "rq_brief")
+    finally:
+        conn.rollback()
+
+
+def _insert_artifact_then_fail(conn) -> None:
+    conn.execute(
+        """INSERT INTO research_pipeline_artifacts
+           (id, project_id, stage, kind, metadata_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (
+            "x1",
+            "p1",
+            "ideation",
+            "rq_brief",
+            "{}",
+            "2026-01-01T00:00:00+00:00",
+        ),
+    )
+    raise RuntimeError("boom")
+
+
+def test_repository_transaction_rolls_back_on_error(repo, db):
+    with pytest.raises(RuntimeError, match="boom"), repo._transaction() as conn:
+        _insert_artifact_then_fail(conn)
+
+    assert repo.list("p1") == []
+    assert db.get_connection().in_transaction is False
+
+
+def test_list_tolerates_corrupt_metadata(repo, db):
+    conn = db.get_connection()
+    insert = (
+        "INSERT INTO research_pipeline_artifacts "
+        "(id, project_id, stage, kind, metadata_json, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)"
+    )
+    conn.execute(
+        insert,
+        (
+            "bad",
+            "p1",
+            "ideation",
+            "rq_brief",
+            "{not json",
+            "2026-01-01T00:00:00+00:00",
+        ),
+    )
+    conn.execute(
+        insert,
+        (
+            "non_dict",
+            "p1",
+            "ideation",
+            "rq_brief",
+            '"text"',
+            "2026-01-02T00:00:00+00:00",
+        ),
+    )
+    conn.commit()
+
+    rows = repo.list("p1")
+    assert {row.id: row.metadata for row in rows} == {
+        "bad": {},
+        "non_dict": {},
+    }
+
+
+def test_sqlite_artifact_store_async_facade(repo):
+    store = SqliteArtifactStore(repo)
+    record = asyncio.run(
+        store.record(
+            "p1", "literature", "passport", path="/ws/passport.zip", sha256="abc"
+        )
+    )
+    assert asyncio.run(store.list("p1")) == [record]
+    assert asyncio.run(store.list("p1", stage="review")) == []

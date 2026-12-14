@@ -122,3 +122,120 @@ def test_real_mode_without_llm_exits_2(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         agentic_eval.main(["--json"])
     assert exc.value.code == 2
+
+
+def test_build_llm_client_delegates_to_factory(monkeypatch):
+    from backend.orchestration import llm_factory
+
+    sentinel = object()
+    monkeypatch.setattr(
+        llm_factory, "build_llm_client_from_settings", lambda: sentinel
+    )
+    assert agentic_eval._build_llm_client() is sentinel
+
+
+def test_single_shot_llm_call_adapter():
+    import asyncio
+
+    calls = []
+
+    class _Client:
+        async def chat(self, messages):
+            calls.append(messages)
+            return SimpleNamespace(content="审查意见")
+
+    call = agentic_eval._single_shot_llm_call(_Client())
+    assert asyncio.run(call("请审查")) == "审查意见"
+    assert calls == [[{"role": "user", "content": "请审查"}]]
+
+
+def test_single_shot_llm_call_tolerates_missing_content():
+    import asyncio
+
+    class _Client:
+        async def chat(self, messages):
+            return SimpleNamespace(content=None)
+
+    call = agentic_eval._single_shot_llm_call(_Client())
+    assert asyncio.run(call("请审查")) == ""
+
+
+def _stub_real_cases(monkeypatch):
+    async def _writing(**kwargs):
+        assert kwargs.get("llm_client") is not None
+        return {"ok": True, "word_count": 12}
+
+    async def _review(**kwargs):
+        assert kwargs.get("llm_client") is not None
+        assert callable(kwargs.get("llm_call"))
+        return {
+            "ok": True,
+            "reports": 3,
+            "bound_count": 3,
+            "unbound_count": 0,
+        }
+
+    monkeypatch.setattr(agentic_eval, "_run_writing_case", _writing)
+    monkeypatch.setattr(agentic_eval, "_run_review_case", _review)
+
+
+def test_real_mode_reuses_one_client_and_closes(monkeypatch, tmp_path):
+    closed = []
+
+    class _Client:
+        async def chat(self, messages):
+            return SimpleNamespace(content="")
+
+        async def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(agentic_eval, "_build_llm_client", lambda: _Client())
+    _stub_real_cases(monkeypatch)
+
+    report = agentic_eval.run_evaluation(fake=False, workspace_path=str(tmp_path))
+    assert report["mode"] == "real"
+    assert report["passed"] is True
+    assert closed == [True]
+
+
+def test_real_mode_close_failure_is_suppressed(monkeypatch, tmp_path):
+    class _Client:
+        async def chat(self, messages):
+            return SimpleNamespace(content="")
+
+        async def close(self):
+            raise RuntimeError("close boom")
+
+    monkeypatch.setattr(agentic_eval, "_build_llm_client", lambda: _Client())
+    _stub_real_cases(monkeypatch)
+
+    report = agentic_eval.run_evaluation(fake=False, workspace_path=str(tmp_path))
+    assert report["passed"] is True
+
+
+def test_format_report_lists_case_details():
+    text = agentic_eval._format_report(
+        {
+            "mode": "fake",
+            "passed": False,
+            "writing": {"ok": True, "word_count": 3, "unknown_keys": []},
+            "review": {
+                "ok": False,
+                "reports": 3,
+                "bound_count": 1,
+                "unbound_count": 2,
+            },
+        }
+    )
+    assert "科研 agentic 端到端评测（mode=fake）" in text
+    assert "writing  PASS  word_count=3" in text
+    assert "review   FAIL  reports=3 bound=1 unbound=2" in text
+    assert "总计: FAIL" in text
+
+
+def test_cli_fake_mode_prints_text_report(capsys):
+    code = agentic_eval.main(["--fake"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "科研 agentic 端到端评测（mode=fake）" in out
+    assert "总计: PASS" in out
