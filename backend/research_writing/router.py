@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Callable, List, Optional
@@ -20,6 +22,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.research_writing.assembler import AssemblerError, assemble_draft
+from backend.research_writing.docx_export import render_docx
 from backend.research_writing.inputs import (
     InputError,
     load_writing_inputs,
@@ -33,6 +36,7 @@ from backend.research_writing.models import (
 )
 from backend.research_writing.outline import OutlineArchitect
 from backend.research_writing.quality_check import check_writing_quality
+from backend.research_writing.references import format_draft_with_references
 from backend.research_writing.section_writer import (
     count_words,
     verify_section_citations,
@@ -41,6 +45,10 @@ from backend.research_writing.store import WritingSessionRepository
 from backend.research_writing.templates import get_template, list_templates
 
 log = logging.getLogger(__name__)
+
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+MARKDOWN_MIME = "text/markdown;charset=utf-8"
+_FILENAME_BAD_RE = re.compile(r'[\\/:*?"<>|\r\n\t]+')
 
 
 class SectionTemplateDTO(BaseModel):
@@ -110,6 +118,21 @@ class ConfirmOutlineRequest(BaseModel):
 
 class SaveSectionRequest(BaseModel):
     content: str
+
+
+class ExportRequest(BaseModel):
+    style: str = "apa"
+    format: str = "docx"
+
+
+class ExportSessionResponse(BaseModel):
+    filename: str
+    mime: str
+    content_base64: str
+    style: str
+    format: str
+    reference_count: int
+    unknown_keys: List[str]
 
 
 def create_writing_router(
@@ -475,7 +498,53 @@ def create_writing_router(
         repo.update_session(updated)
         return _session_to_dto(repo.get(session_id))
 
+    @router.post(
+        "/sessions/{session_id}/export", response_model=ExportSessionResponse
+    )
+    def export_session(session_id: uuid.UUID, body: ExportRequest):
+        repo = writing_repo_factory()
+        session = _load_session_or_404(repo, session_id)
+        if not (session.draft or "").strip():
+            raise HTTPException(status_code=409, detail="稿件尚未汇编，无法导出")
+        fmt = (body.format or "docx").strip().lower()
+        if fmt not in ("docx", "markdown"):
+            raise HTTPException(
+                status_code=400, detail=f"不支持的导出格式: {body.format!r}"
+            )
+        inputs = _section_inputs(session)
+        try:
+            formatted = format_draft_with_references(
+                session.draft, inputs.passport.papers, body.style
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        stem = _safe_filename_stem(session.title)
+        if fmt == "markdown":
+            payload = formatted.text.encode("utf-8")
+            filename = f"{stem}.md"
+            mime = MARKDOWN_MIME
+        else:
+            payload = render_docx(formatted.text)
+            filename = f"{stem}.docx"
+            mime = DOCX_MIME
+        return ExportSessionResponse(
+            filename=filename,
+            mime=mime,
+            content_base64=base64.b64encode(payload).decode("ascii"),
+            style=formatted.style,
+            format=fmt,
+            reference_count=len(formatted.references),
+            unknown_keys=list(formatted.unknown_keys),
+        )
+
     return router
+
+
+def _safe_filename_stem(title: str) -> str:
+    stem = _FILENAME_BAD_RE.sub(" ", (title or "").strip())
+    stem = re.sub(r"\s+", " ", stem).strip()
+    return stem[:80] or "paper"
 
 
 def _template_to_dto(template) -> TemplateDTO:
