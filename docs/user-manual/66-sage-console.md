@@ -52,6 +52,8 @@ python -m backend.cli.console
 | `/doctor` | 环境体检 |
 | `/doctor fix` | 体检并执行可自动修复项 |
 | `/doctor explain` | 体检并输出解释与建议处理顺序 |
+| `/doctor agent` | 把体检结果交给修复顾问（需配置模型） |
+| `/fix agent [症状]` | 启动带逐动作审批的修复顾问会话 |
 | `/markdown` / `/markdown off` | 查看 / 关闭 Markdown 渲染 |
 | `/compact` | 压缩当前会话上下文 |
 | `/skills` / `/skills run 名称` | 查看 / 执行技能 |
@@ -87,6 +89,8 @@ python -m backend.cli.console doctor            # 体检
 python -m backend.cli.console doctor --dry-run  # 只查看可修复项
 python -m backend.cli.console doctor --fix      # 逐项确认后修复
 python -m backend.cli.console doctor --explain  # 输出解释与建议处理顺序
+python -m backend.cli.console doctor --agent    # 交给修复顾问做智能诊断（需配置模型）
+python -m backend.cli.console fix --agent 界面白屏  # 进入修复顾问会话，逐动作审批
 python -m backend.cli.console fix               # 按症状引导（白屏/后端起不来/连不上模型/被拦截）
 ```
 

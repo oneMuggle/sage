@@ -293,6 +293,23 @@ class ConsoleApp:
             confirm=self.confirm,
         )
 
+    def agent_repair(self, symptom: Optional[str] = None) -> int:
+        """把 doctor 结果交给修复顾问，结束后自动复检并打印摘要。"""
+        from backend.cli.console_repair import (
+            build_repair_prompt,
+            collect_results,
+            summarize_before_after,
+        )
+
+        before = collect_results()
+        prompt = build_repair_prompt(before, symptom=symptom)
+        self.say("正在把 doctor 结果交给修复顾问…（工具调用仍需逐项审批）")
+        code = self.send_message(prompt)
+        after = collect_results()
+        self.say("")
+        self.say(summarize_before_after(before, after))
+        return code
+
     # ── 聊天流 ──────────────────────────────────────────────────────────
 
     def extract_attachments(self, text: str) -> Tuple[str, List[str]]:
