@@ -407,3 +407,26 @@ def test_markdown_flag_controls_renderer():
         markdown=False,
     )
     assert app_no_md.renderer.markdown is False
+
+
+def test_agent_repair_sends_prompt_and_summary(monkeypatch):
+    from backend.cli.doctor import CheckResult, Severity
+
+    before = [CheckResult("conda_env", Severity.CRITICAL, "环境不对", "conda activate")]
+    after = [CheckResult("conda_env", Severity.INFO, "环境正常", None)]
+    state = {"calls": 0}
+
+    def fake_collect():
+        state["calls"] += 1
+        return before if state["calls"] == 1 else after
+
+    monkeypatch.setattr("backend.cli.console_repair.collect_results", fake_collect)
+    app, client, out = _app([{"state": "done"}], interactive=False)
+
+    assert app.agent_repair("界面白屏") == 0
+    message = client.last_chat["message"]
+    assert "修复顾问" in message
+    assert "conda_env" in message
+    text = out.getvalue()
+    assert "复检摘要" in text
+    assert "已消失: conda_env" in text

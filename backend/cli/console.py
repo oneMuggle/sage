@@ -1,4 +1,4 @@
-# ruff: noqa: T201
+# ruff: noqa: T201, PLR0911
 """Sage Console 入口：`python -m backend.cli.console`。
 
 单一入口 ``sage``：
@@ -54,9 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--json", action="store_true", dest="as_json", help="JSON 输出")
     p_doctor.add_argument("--yes", action="store_true", help="跳过逐项确认（脚本用）")
     p_doctor.add_argument("--explain", action="store_true", help="输出解释与处理建议")
+    p_doctor.add_argument("--agent", action="store_true", help="交给修复顾问（需配置模型）")
 
     p_fix = sub.add_parser("fix", help="按症状引导修复")
     p_fix.add_argument("--yes", action="store_true", help="跳过逐项确认（脚本用）")
+    p_fix.add_argument("--agent", action="store_true", help="启动带逐动作审批的修复顾问")
+    p_fix.add_argument("symptom", nargs="*", help="症状描述（可选）")
 
     p_sessions = sub.add_parser("sessions", help="会话列表 / 新建 / 恢复")
     p_sessions.add_argument("action", choices=["list", "new", "resume"], nargs="?", default="list")
@@ -228,6 +231,26 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    if args.agent:
+        try:
+            manager, client = _client_for(args)
+        except ServerStartError as exc:
+            print(f"后端启动失败: {exc}")
+            print("回退确定性解释：")
+            return run_doctor_with_fix(explain=True, out=sys.stdout)
+
+        app = ConsoleApp(
+            client, verbose=args.verbose, interactive=sys.stdin.isatty()
+        )
+        try:
+            code = app.agent_repair()
+        finally:
+            manager.stop()
+        if code != 0:
+            print("修复顾问未完成（可能未配置模型端点）；回退确定性解释：")
+            run_doctor_with_fix(explain=True, out=sys.stdout)
+        return code
+
     return run_doctor_with_fix(
         fix=args.fix,
         dry_run=args.dry_run,
@@ -269,7 +292,42 @@ _SYMPTOMS = (
 )
 
 
+def _prompt_symptom_title() -> Optional[str]:
+    print("选择故障类型：")
+    for key, title, _checks in _SYMPTOMS:
+        print(f"  [{key}] {title}")
+    try:
+        choice = input("请选择 [1-4]: ").strip()
+    except (EOFError, KeyboardInterrupt, OSError):
+        print()
+        return None
+    selected = next((item for item in _SYMPTOMS if item[0] == choice), None)
+    return selected[1] if selected else None
+
+
 def cmd_fix(args: argparse.Namespace) -> int:
+    if args.agent:
+        symptom = " ".join(args.symptom).strip() or _prompt_symptom_title()
+        if symptom is None:
+            return 2
+        try:
+            manager, client = _client_for(args)
+        except ServerStartError as exc:
+            print(f"后端启动失败: {exc}")
+            print("回退确定性解释：")
+            return run_doctor_with_fix(explain=True, out=sys.stdout)
+
+        app = ConsoleApp(
+            client, verbose=args.verbose, interactive=sys.stdin.isatty()
+        )
+        try:
+            code = app.agent_repair(symptom=symptom)
+            if code == 0 and sys.stdin.isatty():
+                return app.run()
+            return code
+        finally:
+            manager.stop()
+
     print("选择故障类型：")
     for key, title, _checks in _SYMPTOMS:
         print(f"  [{key}] {title}")
