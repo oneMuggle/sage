@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { governance } = vi.hoisted(() => ({ governance: vi.fn() }));
@@ -131,6 +131,23 @@ describe('GovernanceShell', () => {
     governance.mockReturnValue({ ...makeGovernance(), project: null });
     renderAt('/projects/governance/p-1');
     expect(screen.getByTestId('governance-loading')).toBeInTheDocument();
+  });
+
+  it('科研工作台 button routes to /research?project=<id>', () => {
+    function LocationProbe() {
+      const loc = useLocation();
+      return <div data-testid="research-route">{loc.pathname + loc.search}</div>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/projects/governance/p-1']}>
+        <Routes>
+          <Route path="/projects/governance/:projectId" element={<GovernanceShell />} />
+          <Route path="/research" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByTestId('governance-research-cta'));
+    expect(screen.getByTestId('research-route').textContent).toBe('/research?project=p-1');
   });
 });
 
