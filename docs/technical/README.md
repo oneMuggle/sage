@@ -158,6 +158,7 @@
 | 214 | [Sage Console：前端失联时的终端 REPL/CLI](./214-sage-console.md) | headless 后端 + 瘦客户端（attach/spawn/失败自动降级 rescue）+ NDJSON 流式渲染 + 工具审批/提问内联 + 会话/技能/任务命令 + doctor 可执行修复注册表（--fix/--dry-run/审计/复检）+ 症状向导 + `SageCLI.cmd` 打包 |
 | 215 | [侦察工具面补齐：子代理 grep/glob/symbol](./215-scout-tool-surface.md) | 只读子代理注册 grep/glob/symbol（工作区边界 `enforce_workspace` 守卫，越界 `path_outside_workspace`）+ `tool_fact_extractor` 解析三种真实返回形状入账（grep_match/grep_files/glob_files/symbol_definition，上限 3 条、fail-open） |
 | 216 | [Todo 生命周期与完成闸门](./216-todo-lifecycle-gate.md) | 请求装配尾部注入 `<current-todos>`（仅 pending/in_progress，20 条/1200 字符上限，压缩后仍可见）+ `run_loop` 收尾一次性提醒（本 run 用过 todo_write 且仍有未完成项 → 注入 system 提醒并继续一轮，每 run 至多一次；`SAGE_TODO_CONTEXT` / `SAGE_TODO_GATE` 开关） |
+| 217 | [子代理结构化结算与 untrusted 包裹](./217-subagent-settlement.md) | `agent` 工具结果补 `stop_reason`（done/exhausted_iterations/timeout/error）与 `answer_chars`；子代理 answer 与 dispatcher 聚合正文统一包裹 `<subagent_result trust="untrusted_data">` + 聚合头 trust 提示（提示注入防线）|
 ---
 
 ## 核心章节（基础架构）
