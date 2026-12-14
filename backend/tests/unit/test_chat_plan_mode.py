@@ -22,3 +22,6 @@ def test_plan_mode_directive_content():
     assert "计划模式" in _PLAN_MODE_DIRECTIVE
     assert "只读" in _PLAN_MODE_DIRECTIVE
     assert "## 分步计划" in _PLAN_MODE_DIRECTIVE
+    # P2-M：澄清上限不再硬编码，改为遵循系统动态澄清指引。
+    assert "至多 2 个问题" not in _PLAN_MODE_DIRECTIVE
+    assert "系统澄清指引" in _PLAN_MODE_DIRECTIVE

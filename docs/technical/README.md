@@ -192,6 +192,7 @@
 | 212 | [侦察工具面补齐：子代理 grep/glob/symbol](./212-scout-tool-surface.md) | 只读子代理注册 grep/glob/symbol（工作区边界 `enforce_workspace` 守卫，越界 `path_outside_workspace`）+ `tool_fact_extractor` 解析三种真实返回形状入账（grep_match/grep_files/glob_files/symbol_definition，上限 3 条、fail-open） |
 | 213 | [Todo 生命周期与完成闸门](./213-todo-lifecycle-gate.md) | 请求装配尾部注入 `<current-todos>`（仅 pending/in_progress，20 条/1200 字符上限，压缩后仍可见）+ `run_loop` 收尾一次性提醒（本 run 用过 todo_write 且仍有未完成项 → 注入 system 提醒并继续一轮，每 run 至多一次；`SAGE_TODO_CONTEXT` / `SAGE_TODO_GATE` 开关） |
 | 214 | [子代理结构化结算与 untrusted 包裹](./214-subagent-settlement.md) | `agent` 工具结果补 `stop_reason`（done/exhausted_iterations/timeout/error）与 `answer_chars`；子代理 answer 与 dispatcher 聚合正文统一包裹 `<subagent_result trust="untrusted_data">` + 聚合头 trust 提示（提示注入防线）|
+| 215 | [计划模式复用只读预检（preflight）](./215-plan-mode-preflight.md) | plan mode 接入 `run_plan_preflight`（澄清 + 只读侦察 → 尾部易变区 + `scout_facts` client_meta，FactReconBlock 可见；fail-open + 既有开关门控）+ `_PLAN_MODE_DIRECTIVE` 澄清上限改遵循系统动态澄清指引 |
 ---
 
 ## 核心章节（基础架构）
