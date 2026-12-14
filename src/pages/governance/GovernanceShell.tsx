@@ -75,6 +75,7 @@ function GovernanceHeader({
   onBack,
   onStartSession,
 }: GovernanceHeaderProps) {
+  const navigate = useNavigate();
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -99,14 +100,24 @@ function GovernanceHeader({
         </span>
         {deadline && <DeadlineBadge deadline={deadline} />}
       </div>
-      <Button
-        size="sm"
-        onClick={onStartSession}
-        disabled={startingSession}
-        data-testid="governance-header-cta"
-      >
-        {startingSession ? '正在打开…' : '开始会话'}
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => navigate(`/research?project=${project.id}`)}
+          data-testid="governance-research-cta"
+        >
+          科研工作台
+        </Button>
+        <Button
+          size="sm"
+          onClick={onStartSession}
+          disabled={startingSession}
+          data-testid="governance-header-cta"
+        >
+          {startingSession ? '正在打开…' : '开始会话'}
+        </Button>
+      </div>
     </div>
   );
 }

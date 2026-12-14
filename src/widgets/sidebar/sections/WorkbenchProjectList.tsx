@@ -20,6 +20,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  FlaskConical,
   Folder,
   FolderOpen,
   MoreHorizontal,
@@ -438,6 +439,15 @@ export function WorkbenchProjectList({
                                 e.stopPropagation();
                                 setMenuOpenId(null);
                                 navigate(`/projects/governance/${project.id}`);
+                              }}
+                            />
+                            <MenuItem
+                              icon={<FlaskConical className="w-3.5 h-3.5" />}
+                              label="打开科研工作台"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setMenuOpenId(null);
+                                navigate(`/research?project=${project.id}`);
                               }}
                             />
                             <MenuItem
