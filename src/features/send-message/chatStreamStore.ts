@@ -794,10 +794,7 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
 
   consumeToolCallDraft: (sessionId, match) =>
     set((prev) => {
-      const next = consumeDraft(
-        selectSessionSlots(prev, sessionId).streamingToolDrafts,
-        match,
-      );
+      const next = consumeDraft(selectSessionSlots(prev, sessionId).streamingToolDrafts, match);
       if (next === null) return prev;
       return { sessions: writeSlots(prev.sessions, sessionId, { streamingToolDrafts: next }) };
     }),
