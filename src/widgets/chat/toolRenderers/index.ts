@@ -1,9 +1,18 @@
 export { ToolCallCard, inferToolStatus, formatDuration } from './ToolCallCard';
 export type { ToolStatus } from './ToolCallCard';
 export { BashToolRenderer } from './BashToolRenderer';
+export { FetchToolRenderer } from './FetchToolRenderer';
+export { FileReadToolRenderer } from './FileReadToolRenderer';
 export { FileWriteToolRenderer, isFileWriteTool } from './FileWriteToolRenderer';
+export { SearchToolRenderer } from './SearchToolRenderer';
 export { WebSearchToolRenderer } from './WebSearchToolRenderer';
-export { resolveToolRenderer, resolveToolVariant } from './registry';
+export {
+  listRegisteredToolRenderers,
+  registerToolRenderer,
+  resolveToolRenderer,
+  resolveToolVariant,
+  unregisterToolRenderer,
+} from './registry';
 export type { ToolRenderer, ToolRendererProps } from './registry';
 export { getToolVariant, getToolVariantConfig, VARIANT_CONFIGS } from './variants';
 export type { ToolVariant, ToolVariantConfig } from './variants';

@@ -258,7 +258,7 @@ describe('ToolCallResultDefensiveRender', () => {
       role: 'assistant',
       content: '工具返回',
       created_at: 0,
-      tool_calls: [{ name: 'read_file', args: {}, result: '42' }],
+      tool_calls: [{ name: 'custom_tool', args: {}, result: '42' }],
     };
     const { container } = renderWithI18n(<Message message={msg} />);
     expect(container.textContent).toContain('42');
