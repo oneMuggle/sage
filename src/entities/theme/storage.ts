@@ -52,6 +52,15 @@ export async function loadThemePreset(): Promise<string | null> {
   }
 }
 
+/** 同步读取本地缓存的预设 ID（供 ThemeProvider 首挂载初始化，避免异步竞态清掉首屏快照；远端值仍以 loadThemePreset 为准）。 */
+export function readCachedThemePresetSync(): string | null {
+  try {
+    return localStorage.getItem(PRESET_KEY);
+  } catch {
+    return null;
+  }
+}
+
 /** 保存主题预设 ID */
 export async function saveThemePreset(presetId: string): Promise<void> {
   try {
