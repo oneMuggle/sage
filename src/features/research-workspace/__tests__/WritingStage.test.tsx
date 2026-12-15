@@ -210,6 +210,18 @@ describe('WritingStage', () => {
     expect(screen.getByText(/文献阶段生成的护照/)).toBeInTheDocument();
   });
 
+  it('头部可打开导入已有稿件对话框', async () => {
+    mockWriting.listTemplates.mockResolvedValue([]);
+    mockWriting.listSessions.mockResolvedValue([]);
+
+    render(<WritingStage />);
+    await screen.findByRole('button', { name: '创建写作会话' });
+
+    fireEvent.click(screen.getByText('导入已有稿件'));
+
+    expect(await screen.findByRole('heading', { name: '导入已有稿件' })).toBeInTheDocument();
+  });
+
   it('加载已汇编会话时把后端稿同步到 store.draft', async () => {
     mockWriting.listTemplates.mockResolvedValue([]);
     mockWriting.listSessions.mockResolvedValue([

@@ -8,9 +8,11 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { projectApi, type ProjectSummary } from '../../../shared/api/projectApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { ResearchWorkspace } from '../ResearchWorkspace';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
+import type { PipelineStateView } from '../types';
 
 // jsdom 无 ResizeObserver；AddProjectDialog 的 Modal 依赖它
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -33,6 +35,31 @@ vi.mock('../../../shared/api/projectApi', async (importOriginal) => {
     },
   };
 });
+
+vi.mock('../../../shared/api/researchPipelineApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../shared/api/researchPipelineApi')>();
+  return {
+    ...actual,
+    researchPipelineApi: {
+      ...actual.researchPipelineApi,
+      get: vi.fn(),
+      init: vi.fn(),
+    },
+  };
+});
+
+function makeState(): PipelineStateView {
+  return {
+    project_id: 'p-1',
+    current_stage: 'writing',
+    status: 'active',
+    revision_round: 0,
+    checkpoints: [],
+    created_at: '2026-12-04T00:00:00Z',
+    updated_at: '2026-12-04T00:00:00Z',
+    next_stage_hint: null,
+  };
+}
 
 function makeProject(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
   return {
@@ -82,7 +109,7 @@ describe('ResearchWorkspace ProjectPicker', () => {
     );
   }
 
-  it('加载项目列表，点击项目行调用 openProject，并标记科研类型', async () => {
+  it('加载项目列表，点击已初始化项目行调用 openProject，并标记科研类型', async () => {
     vi.mocked(projectApi.list).mockResolvedValue([
       makeProject(),
       makeProject({
@@ -92,6 +119,7 @@ describe('ResearchWorkspace ProjectPicker', () => {
         projectType: 'research',
       }),
     ]);
+    vi.mocked(researchPipelineApi.get).mockResolvedValue(makeState());
     const promptSpy = vi.spyOn(window, 'prompt');
 
     renderWorkspace();
@@ -101,8 +129,42 @@ describe('ResearchWorkspace ProjectPicker', () => {
     expect(screen.getByText('科研')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('科研课题'));
-    expect(openProjectSpy).toHaveBeenCalledWith('p-2');
+    await waitFor(() => expect(openProjectSpy).toHaveBeenCalledWith('p-2'));
     expect(promptSpy).not.toHaveBeenCalled();
+  });
+
+  it('未初始化项目弹出起始阶段选择，并按所选阶段打开', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([
+      makeProject({ id: 'p-2', name: '科研课题', path: '/ws/research' }),
+    ]);
+    vi.mocked(researchPipelineApi.get).mockRejectedValue(new Error('404'));
+
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('科研课题'));
+
+    expect(await screen.findByText('选择起始阶段')).toBeInTheDocument();
+    expect(openProjectSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('模拟审稿'));
+    fireEvent.click(screen.getByText('开始'));
+
+    expect(openProjectSpy).toHaveBeenCalledWith('p-2', 'review');
+    expect(screen.queryByText('选择起始阶段')).toBeNull();
+  });
+
+  it('起始阶段选择可取消', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([
+      makeProject({ id: 'p-2', name: '科研课题', path: '/ws/research' }),
+    ]);
+    vi.mocked(researchPipelineApi.get).mockRejectedValue(new Error('404'));
+
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('科研课题'));
+    await screen.findByText('选择起始阶段');
+    fireEvent.click(screen.getByText('取消'));
+
+    expect(screen.queryByText('选择起始阶段')).toBeNull();
+    expect(openProjectSpy).not.toHaveBeenCalled();
   });
 
   it('搜索框按名称/路径过滤项目', async () => {
@@ -180,9 +242,26 @@ describe('ResearchWorkspace ProjectPicker', () => {
     vi.mocked(projectApi.list).mockResolvedValue([]);
     renderWorkspace('/research?project=deep-1');
 
-    await waitFor(() => expect(openProjectSpy).toHaveBeenCalledWith('deep-1'));
+    await waitFor(() => expect(openProjectSpy).toHaveBeenCalledWith('deep-1', undefined));
     expect(openProjectSpy).toHaveBeenCalledTimes(1);
     // 等待项目列表加载导致的异步 setState 落定，避免 act 警告
+    expect(await screen.findByText(/还没有项目/)).toBeInTheDocument();
+  });
+
+  it('深链 ?project=<id>&stage=<stage> 按指定阶段打开', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([]);
+    renderWorkspace('/research?project=deep-2&stage=pre_integrity');
+
+    await waitFor(() => expect(openProjectSpy).toHaveBeenCalledWith('deep-2', 'pre_integrity'));
+    expect(openProjectSpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/还没有项目/)).toBeInTheDocument();
+  });
+
+  it('深链 stage 参数非法时回落默认', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([]);
+    renderWorkspace('/research?project=deep-3&stage=nope');
+
+    await waitFor(() => expect(openProjectSpy).toHaveBeenCalledWith('deep-3', undefined));
     expect(await screen.findByText(/还没有项目/)).toBeInTheDocument();
   });
 

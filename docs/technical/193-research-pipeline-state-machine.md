@@ -71,13 +71,22 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
 - `backend/tests/unit/test_research_pipeline/test_router.py`：init 幂等、409 语义、REVIEW 决策流、完整性失败回退、跨 router 实例持久化。
 - 前端：`researchWorkspaceStore.test.ts`（confirm→advance 顺序、失败不推进、skip 必带理由）、`StageGateBar.test.tsx`（渲染/强制阶段/禁用态）。
 
-## 七、后续（不在本轮）
+## 七、灵活起步：起始阶段选择（2026-12-15）
+
+- `POST /init` 的 `start_stage` 接入 UI：项目选择器点击项目时先 `GET` 探测；未初始化 →
+  弹出「选择起始阶段」（9 阶段、默认构思）→ `openProject(id, startStage)` 以指定阶段初始化；
+  深链 `/research?project=<id>&stage=<stage>` 同语义（非法 stage 回落默认）。
+- `researchWorkspaceStore.openProject(projectId, startStage?)`：仅 init 分支透传
+  `init(projectId, startStage)`（旧调用不带第二参保持兼容）。
+- 配合写作/预检/审稿阶段的「导入已有稿件」（§193 §八），已有论文可直接从预检/审稿阶段起步。
+
+## 八、后续（不在本轮）
 
 - 阶段产物链与护照贯穿（project_id ↔ passport 绑定、handoff 合同）
 - literature 内核 HTTP API 与 UI 文献阶段接管
 - 分节写作 + 引用强制 + 汇编
 
-## 八、相关文档
+## 九、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约

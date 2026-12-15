@@ -68,7 +68,7 @@ interface ResearchWorkspaceState {
   lastPassportResume: PassportResumeView | null;
 
   /** 打开项目：调后端 /init，拉取初始状态 */
-  openProject: (projectId: string) => Promise<void>;
+  openProject: (projectId: string, startStage?: PipelineStageValue) => Promise<void>;
   /** 推进阶段 */
   advanceStage: (options?: {
     targetStage?: string;
@@ -144,7 +144,7 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
   lastPassportExport: null,
   lastPassportResume: null,
 
-  openProject: async (projectId: string) => {
+  openProject: async (projectId: string, startStage?: PipelineStageValue) => {
     set({
       loading: true,
       error: null,
@@ -166,7 +166,9 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
       set({ pipelineState: state, loading: false });
     } catch {
       try {
-        const state = await researchPipelineApi.init(projectId);
+        const state = startStage
+          ? await researchPipelineApi.init(projectId, startStage)
+          : await researchPipelineApi.init(projectId);
         set({ pipelineState: state, loading: false });
       } catch (initError) {
         const message = initError instanceof Error ? initError.message : '初始化失败';
