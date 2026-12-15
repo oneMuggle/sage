@@ -2,7 +2,7 @@
  * ReviewStage 测试：证据绑定展示（P1-2 并行互盲 + 证据绑定）。
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { peerReviewApi } from '../../../shared/api/peerReviewApi';
@@ -116,5 +116,14 @@ describe('ReviewStage 证据绑定', () => {
       }),
     );
     expect(screen.getByText(/文献池未参与 cite key 核对（未找到护照）/)).toBeInTheDocument();
+  });
+
+  it('稿件为空时提供前往写作与导入已有稿件入口', () => {
+    useResearchWorkspaceStore.setState({ activeProjectId: 'p1', draft: '' });
+    render(<ReviewStage />);
+
+    expect(screen.getByText('前往写作阶段')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('导入已有稿件'));
+    expect(screen.getByRole('heading', { name: '导入已有稿件' })).toBeInTheDocument();
   });
 });

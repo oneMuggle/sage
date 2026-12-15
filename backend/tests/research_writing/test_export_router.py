@@ -357,3 +357,111 @@ def test_render_docx_inline_styles():
     assert any(run.italic and run.text == "斜体" for run in body.runs)
     assert "References" in texts
     assert "[1] Entry" in texts
+
+
+def test_import_draft_creates_assembled_session(env):
+    client = env["client"]
+    resp = client.post(
+        f"{BASE}/sessions/import",
+        json={
+            "workspace_path": env["workspace"],
+            "workspace_id": "project-x",
+            "draft": "# 我的已有稿件\n\n正文第一段 [cite:p1]。",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["status"] == "assembled"
+    assert data["title"] == "我的已有稿件"
+    assert data["draft"].startswith("# 我的已有稿件")
+    assert data["sections"] == []
+    assert data["outline"] is None
+    assert data["template_id"] is None
+
+    listed = client.get(
+        f"{BASE}/sessions", params={"workspace_path": env["workspace"]}
+    )
+    assert listed.status_code == 200
+    assert any(item["id"] == data["id"] for item in listed.json())
+
+
+def test_import_draft_rejects_empty_content(env):
+    client = env["client"]
+    resp = client.post(
+        f"{BASE}/sessions/import",
+        json={"workspace_path": env["workspace"], "draft": "   "},
+    )
+    assert resp.status_code == 400
+    assert "稿件内容不能为空" in resp.json()["detail"]
+
+
+def test_import_draft_title_derivation(env):
+    client = env["client"]
+    resp = client.post(
+        f"{BASE}/sessions/import",
+        json={"workspace_path": env["workspace"], "draft": "纯文本第一行是标题\n第二行"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["title"] == "纯文本第一行是标题"
+
+    resp = client.post(
+        f"{BASE}/sessions/import",
+        json={
+            "workspace_path": env["workspace"],
+            "title": "手动标题",
+            "draft": "# 正文标题\n\n内容",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["title"] == "手动标题"
+
+
+def test_export_imported_draft_without_passport(env):
+    client = env["client"]
+    resp = client.post(
+        f"{BASE}/sessions/import",
+        json={
+            "workspace_path": env["workspace"],
+            "draft": "# 导入稿\n\n正文 [cite:ghost]。",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    session_id = resp.json()["id"]
+
+    resp = client.post(
+        f"{BASE}/sessions/{session_id}/export",
+        json={"style": "apa", "format": "markdown"},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["reference_count"] == 0
+    assert data["unknown_keys"] == ["ghost"]
+    text = base64.b64decode(data["content_base64"]).decode("utf-8")
+    assert "[cite:ghost]" in text
+    assert "## References" not in text
+
+
+def test_export_imported_draft_with_passport(env):
+    client = env["client"]
+    resp = client.post(
+        f"{BASE}/sessions/import",
+        json={
+            "workspace_path": env["workspace"],
+            "passport_dir": env["passport_dir"],
+            "draft": "正文 [cite:p1]。",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    session_id = resp.json()["id"]
+
+    resp = client.post(
+        f"{BASE}/sessions/{session_id}/export",
+        json={"style": "apa", "format": "markdown"},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["reference_count"] == 1
+    assert data["unknown_keys"] == []
+    text = base64.b64decode(data["content_base64"]).decode("utf-8")
+    assert "(Zhang, 2020)" in text
+    assert "Alice Zhang (2020). Paper p1." in text

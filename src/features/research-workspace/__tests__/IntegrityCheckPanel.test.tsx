@@ -108,6 +108,14 @@ describe('IntegrityCheckPanel', () => {
     expect(screen.getByText('进入模拟审稿')).toBeDisabled();
   });
 
+  it('空稿提示中可打开导入已有稿件对话框', () => {
+    seedStore('');
+    render(<IntegrityCheckPanel {...PANEL_PROPS} />);
+
+    fireEvent.click(screen.getByText('导入已有稿件'));
+    expect(screen.getByRole('heading', { name: '导入已有稿件' })).toBeInTheDocument();
+  });
+
   it('运行检查调用 API 并展示通过与引用接地', async () => {
     seedStore('草稿正文 [cite:p1]。');
     mockPipeline.integrityCheck.mockResolvedValue(makeResult());

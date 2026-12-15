@@ -9,6 +9,7 @@ import { memo, useEffect, useState } from 'react';
 
 import { peerReviewApi } from '../../../shared/api/peerReviewApi';
 import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
+import { DraftImportDialog } from '../components/DraftImportDialog';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
@@ -52,6 +53,7 @@ export const ReviewStage = memo(function ReviewStage() {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -128,6 +130,10 @@ export const ReviewStage = memo(function ReviewStage() {
               onClick={() => setViewingStage('writing')}
             >
               前往写作阶段
+            </button>
+            <span className="mx-1">或</span>
+            <button className="text-primary underline" onClick={() => setImportOpen(true)}>
+              导入已有稿件
             </button>
           </p>
         )}
@@ -250,6 +256,7 @@ export const ReviewStage = memo(function ReviewStage() {
         decision={report?.decision}
         disabledReason={!report ? '请先运行审稿' : isRejected ? 'REJECT 决策终止流水线' : null}
       />
+      <DraftImportDialog open={importOpen} onClose={() => setImportOpen(false)} />
     </StageShell>
   );
 });

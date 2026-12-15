@@ -12,6 +12,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { projectApi, type ProjectSummary } from '../../shared/api';
+import { researchPipelineApi } from '../../shared/api/researchPipelineApi';
 import {
   AddProjectDialog,
   type AddProjectSubmission,
@@ -19,11 +20,12 @@ import {
 
 import { PipelineStepper } from './PipelineStepper';
 import { SourcePanel } from './SourcePanel';
+import { STAGE_NAMES } from './StagePlaceholder';
 import { PassportPanel } from './components/PassportPanel';
 import { PipelineProgress } from './components/PipelineProgress';
 import { useResearchWorkspaceStore } from './researchWorkspaceStore';
 import { StageView } from './stages/StageView';
-import type { PipelineStageValue } from './types';
+import { PIPELINE_STAGES, type PipelineStageValue } from './types';
 
 export const ResearchWorkspace = memo(function ResearchWorkspace() {
   const navigate = useNavigate();
@@ -38,13 +40,18 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
   const openProject = useResearchWorkspaceStore((s) => s.openProject);
   const autoOpenedRef = useRef<string | null>(null);
 
-  // 深链：/research?project=<id> 直接打开项目（项目工作台 / 治理页入口）。
+  // 深链：/research?project=<id>[&stage=<stage>] 直接打开项目（可指定起始阶段）。
   useEffect(() => {
     const projectId = searchParams.get('project')?.trim();
     if (!projectId || pipelineState || loading || activeProjectId) return;
     if (autoOpenedRef.current === projectId) return;
     autoOpenedRef.current = projectId;
-    void openProject(projectId);
+    const stageParam = searchParams.get('stage')?.trim();
+    const startStage =
+      stageParam && (PIPELINE_STAGES as readonly string[]).includes(stageParam)
+        ? (stageParam as PipelineStageValue)
+        : undefined;
+    void openProject(projectId, startStage);
   }, [searchParams, pipelineState, loading, activeProjectId, openProject]);
 
   const activeStage: PipelineStageValue =
@@ -117,6 +124,8 @@ function ProjectPicker() {
   const [addOpen, setAddOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [projectId, setProjectId] = useState('');
+  const [startStageFor, setStartStageFor] = useState<ProjectSummary | null>(null);
+  const [startStage, setStartStage] = useState<PipelineStageValue>('ideation');
 
   const loadProjects = useCallback(async () => {
     setProjectsError(null);
@@ -136,6 +145,24 @@ function ProjectPicker() {
     const trimmed = projectId.trim();
     if (!trimmed) return;
     void openProject(trimmed);
+  };
+
+  const handleSelectProject = async (project: ProjectSummary) => {
+    if (loading) return;
+    try {
+      await researchPipelineApi.get(project.id);
+      void openProject(project.id);
+    } catch {
+      setStartStage('ideation');
+      setStartStageFor(project);
+    }
+  };
+
+  const confirmStartStage = () => {
+    if (!startStageFor) return;
+    const target = startStageFor;
+    setStartStageFor(null);
+    void openProject(target.id, startStage);
   };
 
   const handleRegister = async ({ path, templateName }: AddProjectSubmission) => {
@@ -188,7 +215,7 @@ function ProjectPicker() {
                     <button
                       type="button"
                       className="flex w-full items-center gap-2 rounded border border-border bg-bg px-3 py-2 text-left hover:bg-bg-hover disabled:opacity-50"
-                      onClick={() => void openProject(project.id)}
+                      onClick={() => void handleSelectProject(project)}
                       disabled={loading}
                     >
                       <FolderOpen
@@ -277,6 +304,53 @@ function ProjectPicker() {
         onClose={() => setAddOpen(false)}
         onSubmit={handleRegister}
       />
+      {startStageFor ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4">
+          <div className="w-full max-w-md rounded-xl border border-line bg-bg p-5 shadow-xl">
+            <h2 className="mb-1 text-sm font-medium text-text">选择起始阶段</h2>
+            <p className="mb-3 text-xs text-text-muted">
+              项目「{startStageFor.name}
+              」尚未初始化流水线。已有稿件或只想跑部分环节时，可选择更靠后的阶段；选定后不可回退。
+            </p>
+            <div className="mb-4 grid grid-cols-1 gap-1">
+              {PIPELINE_STAGES.map((stage) => (
+                <button
+                  key={stage}
+                  type="button"
+                  className={`flex items-center justify-between rounded border px-3 py-1.5 text-left text-sm ${
+                    startStage === stage
+                      ? 'border-primary bg-primary/10 text-primary'
+                      : 'border-border text-text hover:bg-bg-hover'
+                  }`}
+                  onClick={() => setStartStage(stage)}
+                >
+                  <span>{STAGE_NAMES[stage]}</span>
+                  {stage === 'ideation' ? (
+                    <span className="text-xs text-text-muted">默认</span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+            <p className="mb-4 text-xs text-text-muted">
+              提示：已有论文稿可从「完整性自检」或「模拟审稿」起步，并在阶段内使用「导入已有稿件」。
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                className="rounded border border-border px-3 py-1.5 text-sm text-text hover:bg-bg-hover"
+                onClick={() => setStartStageFor(null)}
+              >
+                取消
+              </button>
+              <button
+                className="rounded bg-primary px-3 py-1.5 text-sm text-white"
+                onClick={confirmStartStage}
+              >
+                开始
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

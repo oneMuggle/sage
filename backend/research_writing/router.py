@@ -25,6 +25,7 @@ from backend.research_writing.assembler import AssemblerError, assemble_draft
 from backend.research_writing.docx_export import render_docx
 from backend.research_writing.inputs import (
     InputError,
+    load_passport,
     load_writing_inputs,
 )
 from backend.research_writing.models import (
@@ -120,6 +121,14 @@ class SaveSectionRequest(BaseModel):
     content: str
 
 
+class ImportDraftRequest(BaseModel):
+    workspace_path: str
+    workspace_id: Optional[str] = None
+    title: Optional[str] = None
+    draft: str
+    passport_dir: Optional[str] = None
+
+
 class ExportRequest(BaseModel):
     style: str = "apa"
     format: str = "docx"
@@ -197,6 +206,36 @@ def create_writing_router(
         )
         repo = writing_repo_factory()
         repo.create(session)
+        return _session_to_dto(repo.get(session.id))
+
+    @router.post("/sessions/import", response_model=WritingSessionDTO)
+    def import_draft(body: ImportDraftRequest):
+        draft = (body.draft or "").strip()
+        if not draft:
+            raise HTTPException(status_code=400, detail="稿件内容不能为空")
+        workspace_path = (body.workspace_path or "").strip()
+        if not workspace_path:
+            raise HTTPException(status_code=400, detail="workspace_path 不能为空")
+        title = (body.title or "").strip() or _derive_import_title(draft)
+        now = datetime.now(timezone.utc)  # noqa: UP017
+        session = WritingSession(
+            id=uuid.uuid4(),
+            workspace_id=body.workspace_id,
+            workspace_path=workspace_path,
+            ideation_session_id=None,
+            passport_dir=(body.passport_dir or "").strip() or None,
+            template_id=None,
+            title=title,
+            status=WritingSessionStatus.ASSEMBLED,
+            outline=None,
+            sections=(),
+            draft=draft,
+            created_at=now,
+            updated_at=now,
+        )
+        repo = writing_repo_factory()
+        repo.create(session)
+        repo.update_session(session)
         return _session_to_dto(repo.get(session.id))
 
     @router.get("/sessions/{session_id}", response_model=WritingSessionDTO)
@@ -357,6 +396,20 @@ def create_writing_router(
                 status_code=exc.status_code, detail=str(exc)
             ) from exc
 
+    def _export_papers(session):
+        """导出用文献池：fail-open——无护照/装载失败返回空（References 为空）。"""
+        if not session.passport_dir:
+            return ()
+        try:
+            return load_passport(session.passport_dir, session.workspace_path).papers
+        except InputError as exc:
+            log.warning(
+                "导出时护照装载失败，参考文献列表将为空: session=%s err=%s",
+                session.id,
+                exc,
+            )
+            return ()
+
     @router.post(
         "/sessions/{session_id}/sections/{section_id}/generate",
         response_model=SectionStateDTO,
@@ -511,10 +564,10 @@ def create_writing_router(
             raise HTTPException(
                 status_code=400, detail=f"不支持的导出格式: {body.format!r}"
             )
-        inputs = _section_inputs(session)
+        papers = _export_papers(session)
         try:
             formatted = format_draft_with_references(
-                session.draft, inputs.passport.papers, body.style
+                session.draft, papers, body.style
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -545,6 +598,18 @@ def _safe_filename_stem(title: str) -> str:
     stem = _FILENAME_BAD_RE.sub(" ", (title or "").strip())
     stem = re.sub(r"\s+", " ", stem).strip()
     return stem[:80] or "paper"
+
+
+def _derive_import_title(draft: str) -> str:
+    for raw_line in draft.splitlines():
+        line = raw_line.strip()
+        if line.startswith("#") and line.lstrip("#").strip():
+            return line.lstrip("#").strip()[:120]
+    for raw_line in draft.splitlines():
+        line = raw_line.strip()
+        if line:
+            return line[:60]
+    return "导入稿件"
 
 
 def _template_to_dto(template) -> TemplateDTO:
