@@ -961,6 +961,8 @@ export function useChat() {
               // uiText 流程。错误类型标签 + 严重程度配色在 RetryBanner.tsx 的
               // RETRY_ERROR_META 单源维护；标签文本走 i18n/retryBanner.ts。
               if (evt.state === 'retry' && evt.retry_info) {
+                // P2-O: retry/failover 仅发生在首个增量之前 —— 防御性清空残留草稿
+                useChatStreamStore.getState().clearToolCallDrafts(sid);
                 useChatStreamStore.getState().setRetryInfo(sid, assistantId, evt.retry_info);
                 useChatStreamStore
                   .getState()

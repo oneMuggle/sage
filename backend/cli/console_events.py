@@ -38,6 +38,7 @@ KNOWN_STATES = frozenset(
         "acting",
         "observing",
         "content_delta",
+        "tool_call_delta",
         "retry",
         "heartbeat",
         "permission_request",
@@ -196,7 +197,9 @@ class EventRenderer:
                     self._needs_newline = True
             return None
 
-        if state in ("thinking", "acting", "observing", "idle"):
+        if state in ("thinking", "acting", "observing", "idle", "tool_call_delta"):
+            # P2-O: tool_call_delta（参数增量）逐块到达 —— 即使 verbose 也静默，
+            # 避免原始参数增量刷屏；正式工具调用由 tool_call/acting 渲染。
             return None
 
         if state == "retry":

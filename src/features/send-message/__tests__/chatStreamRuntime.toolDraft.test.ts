@@ -6,6 +6,7 @@ import type { AgentEvent } from '../../../shared/api';
 
 import { selectSessionSlots, useChatStreamStore } from '../chatStreamStore';
 import { applyTransparencyAndToolEvents } from '../chatStreamRuntime';
+import { draftsToToolCalls } from '../toolCallDraft';
 
 const SESS = 'sess-rt';
 const slots = () => selectSessionSlots(useChatStreamStore.getState(), SESS);
@@ -86,6 +87,13 @@ describe('applyTransparencyAndToolEvents — tool_call_delta (P2-O)', () => {
     expect(s.streamingToolCalls).toEqual([
       expect.objectContaining({ id: 'call_1', name: 'write_file', args: { path: 'a.md' } }),
     ]);
+  });
+
+  it('carries agent_id into draft so multi-agent grouping sees it', () => {
+    applyTransparencyAndToolEvents(deltaEvent({ agent_id: 'researcher' }), ctx());
+    const drafts = slots().streamingToolDrafts;
+    expect(drafts[0].agentId).toBe('researcher');
+    expect(draftsToToolCalls(drafts)[0].agentId).toBe('researcher');
   });
 
   it('acting without drafts works unchanged (legacy backend)', () => {

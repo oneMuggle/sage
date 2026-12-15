@@ -2891,6 +2891,9 @@ class SageAgent:
                     try:
                         if self._should_stream(self.llm_client):
                             saw_content_delta = False
+                            # P2-O: 已下发过工具参数增量 —— 同 content_delta 语义，
+                            # 之后的流失败不可回退非流式重放（草稿会重复/失败残留）。
+                            saw_tool_delta = False
                             try:
                                 async for evt_kind, payload in self.llm_client.chat_stream_events(
                                     messages, tools=available_tools or None
@@ -2920,6 +2923,7 @@ class SageAgent:
                                         # 之前实时下发，前端渲染草稿工具卡
                                         #（参数逐字追加）；payload 为
                                         # {index, id, name, arguments_delta}。
+                                        saw_tool_delta = True
                                         yield AgentEvent(
                                             state=AgentState.TOOL_CALL_DELTA,
                                             iteration=i,
@@ -2970,9 +2974,10 @@ class SageAgent:
                                     elif evt_kind == "response":
                                         response = payload
                             except LLMError as stream_err:
-                                if saw_content_delta:
+                                if saw_content_delta or saw_tool_delta:
                                     # RT2: 首个增量之后失败无法安全重放（重试会重复
-                                    # 下发内容）——打标记让外层急救环跳过本次溢出重试。
+                                    # 下发内容/草稿参数）——打标记让外层急救环跳过
+                                    # 本次溢出重试。P2-O：工具增量同 content 增量。
                                     stream_err._saw_content_delta = True  # type: ignore[attr-defined]
                                     raise
                                 logger.warning(
