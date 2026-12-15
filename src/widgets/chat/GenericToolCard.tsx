@@ -29,6 +29,9 @@ const STATUS_META: Record<
   aborted: { Icon: Ban, label: '已中止', cls: 'text-muted' },
 };
 
+/** P2-O: 草稿参数预览保留的尾部字符数（store 侧 tail 上限 2000）。 */
+const STREAMING_ARGS_PREVIEW_CHARS = 240;
+
 interface GenericToolCardProps {
   tc: ToolCall;
   /** 工具在消息内的序号（插件归属 testid 兼容既有命名）。 */
@@ -60,6 +63,11 @@ export function GenericToolCard({
   const durationLabel = tc.durationMs != null ? formatDuration(tc.durationMs) : null;
   // 被拦截的工具由 BlockedCard 承载可读原因，头部不再重复错误摘要。
   const failure = isBlocked ? null : errorSummary(tc);
+  // P2-O (2026-12-15): 流式参数草稿预览（tool_call_delta 驱动的 ACTING 前中间态）
+  const isDraft = tc.streamingArgs !== undefined;
+  const streamingArgsText = tc.streamingArgs ?? '';
+  const draftPreview = streamingArgsText.slice(-STREAMING_ARGS_PREVIEW_CHARS);
+  const draftTruncated = streamingArgsText.length > STREAMING_ARGS_PREVIEW_CHARS;
 
   return (
     <div className="flex flex-col gap-1.5 rounded border border-border bg-bg-subtle text-ui-sm">
@@ -72,6 +80,14 @@ export function GenericToolCard({
         <Wrench className="w-3 h-3 text-primary shrink-0" />
         <ToolCallTitle name={tc.name} args={tc.args} />
         <span className="font-mono text-ui-xs text-muted">{tc.name}</span>
+        {isDraft && (tc.streamingArgsLength ?? 0) > 0 && (
+          <span
+            className="text-ui-2xs tabular-nums text-muted shrink-0"
+            data-testid="tool-streaming-args-length"
+          >
+            已生成 {tc.streamingArgsLength} 字符
+          </span>
+        )}
         {durationLabel && (
           <span
             data-testid="tool-duration"
@@ -113,6 +129,15 @@ export function GenericToolCard({
       {!isBlocked && tc.result !== undefined && tc.result !== '' && !hasImage && (
         <div className="px-2 pb-1.5">
           <ToolEvidencePreview tc={tc} status={status} />
+        </div>
+      )}
+      {/* P2-O: 参数生成中的草稿预览 —— 尾部 N 字符、等宽、限高 */}
+      {isDraft && draftPreview.length > 0 && (
+        <div className="px-2 pb-1.5" data-testid="tool-streaming-args">
+          <pre className="m-0 max-h-24 overflow-hidden whitespace-pre-wrap break-all rounded bg-surface px-1.5 py-1 font-mono text-ui-2xs text-muted">
+            {draftTruncated ? '…' : ''}
+            {draftPreview}
+          </pre>
         </div>
       )}
       {extras}

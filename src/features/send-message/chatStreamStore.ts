@@ -25,6 +25,13 @@
 
 import { create } from 'zustand';
 
+import {
+  applyToolCallArgsDelta,
+  consumeDraft,
+  type StreamingToolDraft,
+  type ToolCallArgsDelta,
+} from './toolCallDraft';
+
 import type {
   AgentEvent,
   ChatConfig,
@@ -250,6 +257,13 @@ export interface WaveProgressState {
 export interface SessionStreamSlots {
   streaming: StreamingState | null;
   streamingToolCalls: ToolCall[];
+  /**
+   * P2-O (2026-12-15): 流式工具参数草稿（`tool_call_delta` 驱动，ACTING 之前
+   * 的参数生成中间态）。只活在本切片里；`useChat` 派生 overlay 渲染为
+   * "草稿工具卡"，`consumeToolCallDraft` 在对应 ACTING 到达时移除，
+   * step_done / startStream / finishStream 清空 —— 永不落库。
+   */
+  streamingToolDrafts: StreamingToolDraft[];
   taskBoard: TaskBoardState | null;
   // P1 todo 接线 (2026-08-21): todo_snapshot 全量快照（agent 自维护清单）。
   todos: TodoItem[];
@@ -350,6 +364,7 @@ export interface SessionStreamSlots {
 const EMPTY_SLOTS: SessionStreamSlots = {
   streaming: null,
   streamingToolCalls: [],
+  streamingToolDrafts: [],
   taskBoard: null,
   todos: [],
   completedSteps: [],
@@ -428,6 +443,14 @@ interface ChatStreamStoreState {
   // —— 工具调用 ——
   resetToolCalls: (sessionId: string) => void;
   appendOrUpdateToolCall: (sessionId: string, tc: ToolCall) => void;
+  // P2-O: 流式工具参数草稿（tool_call_delta 驱动，ACTING 前）
+  appendToolCallArgsDelta: (sessionId: string, delta: ToolCallArgsDelta) => void;
+  /** ACTING 到达时消费对应草稿（同 iteration 内 id 精确优先，name 兜底）。 */
+  consumeToolCallDraft: (
+    sessionId: string,
+    match: { iteration: number; id?: string; name?: string },
+  ) => void;
+  clearToolCallDrafts: (sessionId: string) => void;
 
   // —— 任务板 ——
   setTaskBoard: (sessionId: string, board: TaskBoardState | null) => void;
@@ -561,6 +584,7 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
           startTime: Date.now(),
         },
         streamingToolCalls: [],
+        streamingToolDrafts: [],
         taskBoard: null,
         todos: [],
         completedSteps: [],
@@ -757,6 +781,33 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
       };
     }),
 
+  // P2-O: 流式工具参数草稿（纯逻辑在 toolCallDraft.ts，store 只做薄委托）
+  appendToolCallArgsDelta: (sessionId, delta) =>
+    set((prev) => {
+      const drafts = selectSessionSlots(prev, sessionId).streamingToolDrafts;
+      return {
+        sessions: writeSlots(prev.sessions, sessionId, {
+          streamingToolDrafts: applyToolCallArgsDelta(drafts, delta),
+        }),
+      };
+    }),
+
+  consumeToolCallDraft: (sessionId, match) =>
+    set((prev) => {
+      const next = consumeDraft(
+        selectSessionSlots(prev, sessionId).streamingToolDrafts,
+        match,
+      );
+      if (next === null) return prev;
+      return { sessions: writeSlots(prev.sessions, sessionId, { streamingToolDrafts: next }) };
+    }),
+
+  clearToolCallDrafts: (sessionId) =>
+    set((prev) => {
+      if (selectSessionSlots(prev, sessionId).streamingToolDrafts.length === 0) return prev;
+      return { sessions: writeSlots(prev.sessions, sessionId, { streamingToolDrafts: [] }) };
+    }),
+
   setTaskBoard: (sessionId, board) =>
     set((prev) => ({ sessions: writeSlots(prev.sessions, sessionId, { taskBoard: board }) })),
 
@@ -843,6 +894,7 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
             retryInfoClearedAt: null,
           },
           streamingToolCalls: [],
+          streamingToolDrafts: [],
         }),
       };
     }),

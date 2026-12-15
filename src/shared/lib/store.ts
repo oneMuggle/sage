@@ -77,6 +77,11 @@ export interface ToolCall {
   name: string;
   args: Record<string, unknown>;
   result?: string;
+  /** P2-O (2026-12-15): 流式参数草稿标记 —— 参数未生成完时的尾部预览文本。
+   *  仅存在于流式 overlay 的草稿条目（永不落库）；acting 到达后转正式 ToolCall。 */
+  streamingArgs?: string;
+  /** P2-O: 草稿累计参数字符数（展示"已生成 N 字符"）。 */
+  streamingArgsLength?: number;
   /** M1 (2026-12-01): 前端计时——工具调用耗时毫秒（result 到达时计算） */
   durationMs?: number;
   /** M2 (2026-12-01): 产生此工具调用的智能体 ID（多智能体分组渲染用） */
