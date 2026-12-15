@@ -481,4 +481,34 @@ describe('长文本粘贴转附件', () => {
     });
     expect(result.current.files.map((f) => f.name)).toEqual(['clip.txt']);
   });
+
+  it('附件达到数量上限时超长粘贴不拦截（回退默认文本粘贴，不丢内容）', () => {
+    const flush = mockFileReader();
+    const { result } = renderHook(() => useFileUpload());
+    act(() => {
+      for (let i = 0; i < MAX_ATTACHMENT_COUNT; i += 1) {
+        result.current.addFile(makeFile(`f${i}.txt`, 'text/plain'));
+      }
+      flush();
+    });
+    expect(result.current.files).toHaveLength(MAX_ATTACHMENT_COUNT);
+    const evt = pasteEvent('z'.repeat(2001));
+    act(() => {
+      result.current.handlePaste(evt);
+    });
+    expect(
+      (evt as { preventDefault: ReturnType<typeof vi.fn> }).preventDefault,
+    ).not.toHaveBeenCalled();
+    expect(result.current.files).toHaveLength(MAX_ATTACHMENT_COUNT);
+  });
+
+  it('clipboardData 缺少 getData 时不抛错', () => {
+    const { result } = renderHook(() => useFileUpload());
+    const evt = { preventDefault: vi.fn(), clipboardData: { items: [] } } as never;
+    expect(() => {
+      act(() => {
+        result.current.handlePaste(evt);
+      });
+    }).not.toThrow();
+  });
 });

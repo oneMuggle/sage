@@ -109,7 +109,7 @@ interface UseFileUploadReturn {
   removeFile: (index: number) => void;
   removeImage: (index: number) => void;
   clearAll: () => void;
-  /** U13: 剪贴板粘贴图片（无图片时放行为默认粘贴文本） */
+  /** U13: 剪贴板粘贴图片/文件（无文件且非超长文本时放行为默认粘贴文本） */
   handlePaste: (e: React.ClipboardEvent) => void;
 }
 
@@ -299,15 +299,22 @@ export function useFileUpload(): UseFileUploadReturn {
         .map((item) => item.getAsFile())
         .filter((file): file is File => file !== null);
       if (pastedFiles.length === 0) {
-        const text = e.clipboardData?.getData('text/plain') ?? '';
+        const clipboard = e.clipboardData;
+        const text =
+          clipboard && typeof clipboard.getData === 'function'
+            ? (clipboard.getData('text/plain') ?? '')
+            : '';
         if (shouldConvertPasteToAttachment(text)) {
-          e.preventDefault();
+          const existing = [...filesRef.current, ...imagesRef.current];
           const baseName = translateStatic('chat.pasted_text_attachment_name');
-          const name = buildPastedTextFileName(
-            [...filesRef.current, ...imagesRef.current],
-            baseName,
-          );
-          addFile(new File([text], name, { type: 'text/plain' }));
+          const name = buildPastedTextFileName(existing, baseName);
+          const file = new File([text], name, { type: 'text/plain' });
+          // 预检失败（附件已满 10 个 / 超 25MB）时保持默认文本粘贴 ——
+          // 不能先 preventDefault 再丢内容（用户粘贴的文本不可恢复）。
+          if (preflightAttachment(file, existing, 'file', existing.length).ok) {
+            e.preventDefault();
+            addFile(file);
+          }
         }
         return;
       }

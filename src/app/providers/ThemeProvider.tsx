@@ -9,6 +9,7 @@ import { getThemeById, DEFAULT_THEME_ID, type ThemeColors } from '../../entities
 import {
   loadTheme,
   loadThemePreset,
+  readCachedThemePresetSync,
   saveTheme,
   saveThemePreset,
 } from '../../entities/theme/storage';
@@ -96,11 +97,18 @@ interface ThemeProviderProps {
 export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProviderProps) {
   const [mode, setModeState] = useState<ThemeMode>(defaultMode);
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(() => resolveSystemTheme());
-  const [presetId, setPresetIdState] = useState(DEFAULT_THEME_ID);
+  // 2026-12-15 (UI 优化批次 2): 初始 activeSource/preset 从本地缓存同步恢复 ——
+  // 否则首轮 effect 会按默认 indigo 走 resetThemeColors + 空快照，清掉
+  // index.html 刚回放的预设配色（异步 loadThemePreset 到达前竞态）。
+  const initialPresetId = (() => {
+    const cached = readCachedThemePresetSync();
+    return cached && getThemeById(cached) ? cached : DEFAULT_THEME_ID;
+  })();
+  const [presetId, setPresetIdState] = useState(initialPresetId);
   const [cssThemes, setCssThemes] = useState<ThemeCssPayload[]>([]);
   const [activeSource, setActiveSource] = useState<ActiveThemeSource>({
     kind: 'preset',
-    id: DEFAULT_THEME_ID,
+    id: initialPresetId,
   });
 
   useEffect(() => {
@@ -122,6 +130,16 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
     loadThemePreset().then((id) => {
       if (id && getThemeById(id)) {
         setPresetIdState(id);
+        // 修复既有缺陷：异步恢复预设时同步 activeSource，否则非默认预设重启后
+        // 颜色只在首屏快照里存在一瞬间、挂载后被默认色覆盖。用户上次激活的是
+        // CSS 主题时不覆盖 activeSource（由 CSS 恢复 effect 接管）。
+        let cssActive: string | null = null;
+        try {
+          cssActive = localStorage.getItem(ACTIVE_CSS_THEME_KEY);
+        } catch {
+          /* localStorage 不可用则视为无 CSS 主题 */
+        }
+        if (!cssActive) setActiveSource({ kind: 'preset', id });
       }
     });
   }, []);
