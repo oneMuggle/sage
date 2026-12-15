@@ -283,6 +283,80 @@ async def test_clarify_timeout_writes_assumption(monkeypatch):
 
 
 @pytest.mark.asyncio()
+async def test_clarify_escape_records_skipped_default_hint(monkeypatch):
+    """P2-N：用户 Escape 空提交（skipped）不再静默丢弃——写入未答结论。"""
+    complexity_response = json.dumps(
+        {"complexity": "medium", "research_needed": False, "reasoning": "test"}
+    )
+    client = FakeLLM(complexity_response, _CLARIFY_JSON)
+    _enable(monkeypatch, client=client, plan_scout_enabled=False)
+    gate = UserQuestionGate()
+
+    async def _skip_when_pending() -> None:
+        for _ in range(500):
+            await asyncio.sleep(0.01)
+            pending = gate.pending()
+            if pending:
+                gate.answer(pending[0].request_id, answers=[])
+                return
+        raise AssertionError("澄清提问未出现在 gate 中")
+
+    monkeypatch.setattr(plan_preflight, "get_question_gate", lambda: gate)
+    asyncio.get_running_loop().create_task(_skip_when_pending())
+
+    result = await plan_preflight.run_plan_preflight("目标", emit=None)
+
+    assert result is not None
+    clarifications = result.get("clarifications") or []
+    assert any(
+        "用户跳过" in c and "合理默认值" in c for c in clarifications
+    ), clarifications
+
+
+@pytest.mark.asyncio()
+async def test_clarify_outcome_ingested_as_entries(monkeypatch):
+    """P2-N：逐题澄清决策以 ClarifyEntry 形式进入账本入账口。"""
+    complexity_response = json.dumps(
+        {"complexity": "medium", "research_needed": False, "reasoning": "test"}
+    )
+    client = FakeLLM(complexity_response, _CLARIFY_JSON)
+    _enable(monkeypatch, client=client, plan_scout_enabled=False)
+    gate = UserQuestionGate()
+
+    async def _answer_when_pending() -> None:
+        for _ in range(500):
+            await asyncio.sleep(0.01)
+            pending = gate.pending()
+            if pending:
+                gate.answer(pending[0].request_id, answers=["Markdown 文档"])
+                return
+        raise AssertionError("澄清提问未出现在 gate 中")
+
+    monkeypatch.setattr(plan_preflight, "get_question_gate", lambda: gate)
+    asyncio.get_running_loop().create_task(_answer_when_pending())
+
+    captured = {}
+
+    def _spy(session_id, entries):
+        captured["session_id"] = session_id
+        captured["entries"] = list(entries)
+        return len(captured["entries"])
+
+    monkeypatch.setattr(plan_preflight, "ingest_clarify_facts", _spy)
+
+    result = await plan_preflight.run_plan_preflight(
+        "整理一份学习资料", emit=None, session_id="s-clarify"
+    )
+
+    assert result is not None
+    entries = captured.get("entries") or []
+    assert len(entries) == 1
+    assert entries[0].status == "answered"
+    assert "最终交付什么格式" in entries[0].question
+    assert "Markdown 文档" in entries[0].answer
+
+
+@pytest.mark.asyncio()
 async def test_clarify_invalid_questions_filtered(monkeypatch):
     """options 不合法的问题被过滤（validate_ask_user_args 校验），不炸 UI。"""
     bad_json = json.dumps(
