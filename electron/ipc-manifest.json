@@ -368,6 +368,7 @@
     "research_writing_generate_outline": { "method": "POST", "path": "/api/v1/research-writing/sessions/{session_id}/outline" },
     "research_writing_generate_section": { "method": "POST", "path": "/api/v1/research-writing/sessions/{session_id}/sections/{section_id}/generate" },
     "research_writing_get_session": { "method": "GET", "path": "/api/v1/research-writing/sessions/{session_id}" },
+    "research_writing_import_draft": { "method": "POST", "path": "/api/v1/research-writing/sessions/import" },
     "research_writing_list_sessions": { "method": "GET", "path": "/api/v1/research-writing/sessions" },
     "research_writing_list_templates": { "method": "GET", "path": "/api/v1/research-writing/templates" },
     "research_writing_save_section": { "method": "PUT", "path": "/api/v1/research-writing/sessions/{session_id}/sections/{section_id}" },

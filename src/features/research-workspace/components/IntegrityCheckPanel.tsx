@@ -11,6 +11,7 @@ import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import type { IntegrityCheckResult } from '../types';
 
+import { DraftImportDialog } from './DraftImportDialog';
 import { IntegrityReport } from './IntegrityReport';
 import { StageGateBar } from './StageGateBar';
 import { StageShell } from './StageShell';
@@ -33,6 +34,7 @@ export function IntegrityCheckPanel({
   const [result, setResult] = useState<IntegrityCheckResult | null>(null);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const hasDraft = draft.trim().length > 0;
 
@@ -64,7 +66,11 @@ export function IntegrityCheckPanel({
       <div className="flex-1 overflow-y-auto p-4">
         {!hasDraft && (
           <p className="mb-3 rounded bg-bg-hover p-3 text-sm text-text-muted">
-            稿件为空。请先在「论文写作」阶段撰写内容，再运行完整性检查。
+            稿件为空。请先在「论文写作」阶段撰写内容，或
+            <button className="mx-1 text-primary underline" onClick={() => setImportOpen(true)}>
+              导入已有稿件
+            </button>
+            ，再运行完整性检查。
           </p>
         )}
         {runError && (
@@ -107,6 +113,7 @@ export function IntegrityCheckPanel({
         integrityPassed={result?.passed ?? false}
         disabledReason={result ? null : '请先运行检查'}
       />
+      <DraftImportDialog open={importOpen} onClose={() => setImportOpen(false)} />
     </StageShell>
   );
 }

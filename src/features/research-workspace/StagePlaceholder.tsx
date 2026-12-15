@@ -4,7 +4,8 @@
 
 import type { PipelineStageValue } from './types';
 
-const STAGE_NAMES: Record<PipelineStageValue, string> = {
+// eslint-disable-next-line react-refresh/only-export-components
+export const STAGE_NAMES: Record<PipelineStageValue, string> = {
   ideation: '构思',
   literature: '文献调研',
   planning: '研究规划',

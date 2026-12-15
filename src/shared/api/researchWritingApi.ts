@@ -224,6 +224,26 @@ export const researchWritingApi = {
       throw handleApiError(error);
     }
   },
+
+  async importDraft(payload: {
+    workspacePath: string;
+    workspaceId?: string;
+    title?: string;
+    draft: string;
+    passportDir?: string;
+  }): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_import_draft', {
+        workspace_path: payload.workspacePath,
+        workspace_id: payload.workspaceId ?? null,
+        title: payload.title ?? null,
+        draft: payload.draft,
+        passport_dir: payload.passportDir ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
 };
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
