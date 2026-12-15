@@ -284,8 +284,7 @@ export function applyTransparencyAndToolEvents(
         index: delta.index,
         id: typeof delta.id === 'string' ? delta.id : '',
         name: typeof delta.name === 'string' ? delta.name : '',
-        arguments_delta:
-          typeof delta.arguments_delta === 'string' ? delta.arguments_delta : '',
+        arguments_delta: typeof delta.arguments_delta === 'string' ? delta.arguments_delta : '',
       });
       useChatStreamStore.getState().setStreamingMeta(sid, assistantId, {
         state: 'tool_call_delta',
