@@ -1,6 +1,6 @@
 // src/widgets/chat/progress/__tests__/useTaskTranscript.live.test.ts
-// P2-Q: 实时输出流活跃时轮询降频（2s → 10s）。
-import { renderHook } from '@testing-library/react';
+// P2-Q: 实时输出流活跃时轮询降频（2s → 10s）+ 在飞刷新排队。
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TaskTranscriptResponse } from '../../../../shared/api/orchEvents';
@@ -57,5 +57,33 @@ describe('useTaskTranscript — live polling cadence (P2-Q)', () => {
     expect(getTaskTranscriptMock.mock.calls.length).toBe(initial);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(getTaskTranscriptMock.mock.calls.length).toBe(initial + 1);
+  });
+
+  it('queues a refresh requested while a fetch is in flight', async () => {
+    let resolveFirst!: (value: TaskTranscriptResponse) => void;
+    getTaskTranscriptMock.mockReset();
+    getTaskTranscriptMock.mockImplementationOnce(
+      () =>
+        new Promise<TaskTranscriptResponse>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    getTaskTranscriptMock.mockResolvedValue(emptyResponse());
+
+    const { result } = renderHook(() =>
+      useTaskTranscript({ runId: 'run-1', taskId: 't1', enabled: true, live: false }),
+    );
+    // 首拉在飞 → refresh 请求被排队而非丢弃
+    expect(getTaskTranscriptMock).toHaveBeenCalledTimes(1);
+    act(() => {
+      result.current.refresh();
+    });
+    expect(getTaskTranscriptMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirst(emptyResponse());
+      await Promise.resolve();
+    });
+    expect(getTaskTranscriptMock).toHaveBeenCalledTimes(2);
   });
 });

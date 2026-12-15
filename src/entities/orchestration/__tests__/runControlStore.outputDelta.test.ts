@@ -118,6 +118,40 @@ describe('runControlStore — task.step.output_delta (P2-Q)', () => {
     expect(useRunControlStore.getState().liveOutputByRunId.get('run-1')).toBeUndefined();
   });
 
+  it('non-boundary task events (paused / plan update / lane.stalled) do not prune in-flight chunks', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(outputDelta(1, { stream: 'content', delta: '在飞' }));
+    for (const [seq, eventType] of [
+      [2, 'task.paused'],
+      [3, 'run.plan.updated'],
+      [4, 'lane.stalled'],
+    ] as const) {
+      store.applyEvent(
+        event({
+          seq,
+          event_id: `evt-${seq}`,
+          event_type: eventType,
+          entity: { task_id: 't1', agent_id: 'agent-1' },
+        }),
+      );
+    }
+    expect(liveFor()).toEqual([{ seq: 1, stream: 'content', delta: '在飞' }]);
+  });
+
+  it('setRunSnapshot keeps chunks newer than the snapshot watermark (lagging snapshot)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(outputDelta(5, { stream: 'content', delta: '在飞' }, { task_id: 't-new' }));
+    store.setRunSnapshot({
+      run_id: 'run-1',
+      status: 'running',
+      summary: {},
+      last_event_seq: 1, // 快照滞后于 seq 5 的实时块
+      updated_at: 1,
+      tasks: [],
+    });
+    expect(liveFor('t-new')).toEqual([{ seq: 5, stream: 'content', delta: '在飞' }]);
+  });
+
   it('reuses the eventsByRunId map reference for output_delta events', () => {
     const store = useRunControlStore.getState();
     store.applyEvent(event({ seq: 1, event_id: 'evt-1', event_type: 'task.started' }));

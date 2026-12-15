@@ -34,6 +34,30 @@ export interface LiveOutputChunk {
 export const MAX_LIVE_OUTPUT_CHUNKS = 200;
 export const MAX_LIVE_OUTPUT_CHARS = 32_000;
 
+/**
+ * P2-Q：可安全裁剪在飞输出段的边界事件白名单。
+ *
+ * 仅限 sink 在 flush 输出之后发布的事件（ACTING/OBSERVING/审批/提问/恢复）
+ * 与任务终态事件。`task.paused`/`task.resumed`、`run.plan.updated`、
+ * `lane.stalled` 等虽可能带 task_id，但与输出段无关 —— 若当作边界会误裁
+ * 正在流式输出的实时块。
+ */
+const OUTPUT_BOUNDARY_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'task.started',
+  'task.succeeded',
+  'task.completed',
+  'task.failed',
+  'task.cancelled',
+  'task.skipped',
+  'task.waiting_input',
+  'task.waiting_approval',
+  'task.approval_requested',
+  'task.approval_resolved',
+  'task.step.started',
+  'task.step.completed',
+  'task.step.failed',
+]);
+
 function trimLiveOutputChunks(chunks: LiveOutputChunk[]): LiveOutputChunk[] {
   let next =
     chunks.length > MAX_LIVE_OUTPUT_CHUNKS
@@ -468,8 +492,13 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
         );
         newLiveOutput = new Map(prev.liveOutputByRunId);
         newLiveOutput.set(run_id, byTask);
-      } else if (!isOutputDelta && event.entity?.task_id) {
-        // 畸形 output_delta 被丢弃且不算边界（不误裁在飞段）。
+      } else if (
+        !isOutputDelta &&
+        event.entity?.task_id &&
+        OUTPUT_BOUNDARY_EVENT_TYPES.has(event.event_type)
+      ) {
+        // 畸形 output_delta / 非边界事件（pause/plan 修订/lane.stalled 等）
+        // 不裁剪 —— 避免误删仍在流式输出的在飞段。
         const byTask = prev.liveOutputByRunId.get(run_id);
         if (byTask) {
           const pruned = pruneLiveOutputBefore(byTask, event.entity.task_id, seq);
@@ -529,13 +558,18 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
       newLastSeq.set(snapshot.run_id, snapshot.last_event_seq);
       const newResync = new Set(prev.resyncRequiredRunIds);
       newResync.delete(snapshot.run_id);
-      // P2-Q：快照中已不存在的 task 的实时输出缓冲一并回收。
+      // P2-Q：快照中已不存在的 task 的实时输出缓冲一并回收；
+      // 快照可能滞后于已应用的 SSE 事件 —— seq 高于快照水位线的在飞块保留
+      // （只在块 seq ≤ snapshot.last_event_seq 即快照确实已覆盖时裁剪）。
       let newLiveOutput = prev.liveOutputByRunId;
       const liveByTask = prev.liveOutputByRunId.get(snapshot.run_id);
       if (liveByTask && liveByTask.size > 0) {
         const snapshotTaskIds = new Set(snapshot.tasks.map((t) => t.task_id));
         const pruned = new Map(
-          [...liveByTask.entries()].filter(([taskId]) => snapshotTaskIds.has(taskId)),
+          [...liveByTask.entries()].filter(
+            ([taskId, chunks]) =>
+              snapshotTaskIds.has(taskId) || chunks.some((c) => c.seq > snapshot.last_event_seq),
+          ),
         );
         if (pruned.size !== liveByTask.size) {
           newLiveOutput = new Map(prev.liveOutputByRunId);

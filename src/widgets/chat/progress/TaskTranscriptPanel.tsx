@@ -241,14 +241,22 @@ export function TaskTranscriptPanel({
     liveStreaming: live && hasLiveText,
   });
   // 边界事件裁剪掉在飞段（live 文本 有→无）时立即拉一次 REST 固化 ——
-  // 否则权威行要等降频轮询（10s）才出现，文本会出现空窗。
+  // 否则权威行要等降频轮询（10s）才出现，文本会出现空窗。按 runId:taskId
+  // 重置基准，避免切换任务时对无实时文本的新任务误触发一次刷新。
+  const liveKey = `${runId}:${taskId}`;
   const hadLiveTextRef = useRef(false);
+  const liveKeyRef = useRef(liveKey);
   useEffect(() => {
+    if (liveKeyRef.current !== liveKey) {
+      liveKeyRef.current = liveKey;
+      hadLiveTextRef.current = hasLiveText;
+      return;
+    }
     if (hadLiveTextRef.current && !hasLiveText) {
       refresh();
     }
     hadLiveTextRef.current = hasLiveText;
-  }, [hasLiveText, refresh]);
+  }, [hasLiveText, refresh, liveKey]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [followupDraft, setFollowupDraft] = useState('');
 

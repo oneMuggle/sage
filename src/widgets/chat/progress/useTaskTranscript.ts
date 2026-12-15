@@ -49,10 +49,16 @@ export function useTaskTranscript({
   const nextSeqRef = useRef(0);
   const inflightRef = useRef(false);
   const generationRef = useRef(0);
+  // P2-Q: 在飞轮询期间到达的刷新请求排队（边界即时 refresh 不再被丢弃）。
+  const pendingSyncRef = useRef(false);
+  const syncRef = useRef<(reset: boolean) => Promise<void>>(async () => {});
 
   const sync = useCallback(
     async (reset: boolean) => {
-      if (inflightRef.current) return;
+      if (inflightRef.current) {
+        pendingSyncRef.current = true;
+        return;
+      }
       inflightRef.current = true;
       const generation = generationRef.current;
       if (reset) {
@@ -87,10 +93,17 @@ export function useTaskTranscript({
       } finally {
         inflightRef.current = false;
         if (generationRef.current === generation) setLoading(false);
+        if (pendingSyncRef.current) {
+          pendingSyncRef.current = false;
+          if (generationRef.current === generation) {
+            void syncRef.current(false);
+          }
+        }
       }
     },
     [runId, taskId],
   );
+  syncRef.current = sync;
 
   // 切换任务时重置并首拉
   useEffect(() => {
