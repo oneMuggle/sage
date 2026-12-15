@@ -52,11 +52,9 @@ export function SearchToolRenderer({ tc }: { tc: ToolCall }) {
         </span>
       }
       summary={
-        count !== null ? (
-          <span className="text-ui-xs" data-testid="search-tool-badge">
-            {count} matches
-          </span>
-        ) : undefined
+        <span className="text-ui-xs" data-testid="search-tool-badge">
+          {count !== null ? `${count} matches` : ''}
+        </span>
       }
       defaultCollapsed
     >
