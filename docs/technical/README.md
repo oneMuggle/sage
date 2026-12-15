@@ -195,6 +195,7 @@
 | 215 | [计划模式复用只读预检（preflight）](./215-plan-mode-preflight.md) | plan mode 接入 `run_plan_preflight`（澄清 + 只读侦察 → 尾部易变区 + `scout_facts` client_meta，FactReconBlock 可见；fail-open + 既有开关门控）+ `_PLAN_MODE_DIRECTIVE` 澄清上限改遵循系统动态澄清指引 |
 | 216 | [澄清决策账本 + 计划三节](./216-clarify-ledger.md) | 澄清逐题决策结构化（answered/skipped/unanswered；skip≠授权不再静默丢弃）→ 事实账本 clarified 1.0 / assumed 0.5（fail-open）+ 计划格式增「已确认边界/关键假设/待定问题」三节 |
 | 217 | [UI 优化批次 1（P0）：原生弹窗清零、对话框快捷键、思考耗时、工具调用分组](./217-ui-optimization-p0.md) | 14 处 `window.confirm` + 5 处 `alert()` 迁移到 `confirmDialog()`/`toast` + vitest 源码守卫门禁；审批/提问对话框 `Ctrl/Cmd+Enter`/`Esc`/1-9 键与弹窗抢焦点；思考面板流式耗时（cleanup 落缓存、内容哈希键）；连续同类工具调用（explore/execute/changes）分组父卡 + 等待审批态 + verbose 不分组 |
+| 218 | [工具参数流式化（tool_call_delta 草稿工具卡）](./218-tool-arg-stream.md) | LLM 流层新增 `tool_call_delta`（index/id/name/arguments_delta）→ AgentEvent → SSE；前端 `streamingToolDrafts` 草稿切片 + 草稿工具卡（参数逐字预览、已生成 N 字符）+ ACTING 到达无缝切换正式卡；草稿永不落库；已出工具增量后失败不重放 + 录放支持 |
 ---
 
 ## 核心章节（基础架构）

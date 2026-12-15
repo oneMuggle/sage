@@ -102,10 +102,10 @@ OpenClaw `input_delta` / deepseek-harness `tool-call-delta` / pi `updateArgs`）
 
 ## 实施步骤
 
-- [ ] 步骤 1：后端事件 + aggregator 增量 + `nothing_yielded` 防护 + record/replay + 后端单测
-- [ ] 步骤 2：前端类型 / store 草稿切片与动作 / runtime 分发与 consume / useChat overlay 与清理
-- [ ] 步骤 3：UI（GenericToolCard 预览、Message 草稿路由、agentStateMapping）+ 前端单测
-- [ ] 步骤 4：定向回归 + ruff / py38 / tsc / 架构门禁 + 独立代码审查与修复
+- [x] 步骤 1：后端事件 + aggregator 增量 + `nothing_yielded` 防护 + record/replay + 后端单测
+- [x] 步骤 2：前端类型 / store 草稿切片与动作 / runtime 分发与 consume / useChat overlay 与清理
+- [x] 步骤 3：UI（GenericToolCard 预览、Message 草稿路由、agentStateMapping）+ 前端单测
+- [x] 步骤 4：定向回归 + ruff / py38 / tsc / 架构门禁 + 独立代码审查与修复
 - [ ] 步骤 5：技术章节归档；PR（main）→ cherry-pick win7 → 双合并；删除本计划；记忆更新
 
 ## 风险与依赖
@@ -117,4 +117,4 @@ OpenClaw `input_delta` / deepseek-harness `tool-call-delta` / pi `updateArgs`）
 - **不做的事**：子代理 transcript 流式化（`task.step.output_delta`）属 P0-2 另项；
   专用渲染器（write_file 等）流式态仍走通用草稿卡，acting 后恢复正常专用卡。
 - **并行在途**：P2-N（澄清账本）由另一会话实施中；本项技术章节编号在合并时按
-  实际最新可用编号调整（预计 main §216 / win7 §219）。
+  实际最新可用编号调整（预计 main §218 / win7 §221）。
