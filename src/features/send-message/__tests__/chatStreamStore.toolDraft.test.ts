@@ -134,6 +134,28 @@ describe('streamingToolDrafts', () => {
     expect(slots().streamingToolDrafts.map((d) => d.index)).toEqual([0]);
   });
 
+  it('consumeToolCallDraft 同名多个候选时按最小 index 消费（对齐 build() 排序）', () => {
+    // 乱序插入：index 1 在前、index 0 在后
+    useChatStreamStore.getState().appendToolCallArgsDelta(SESS, {
+      iteration: 0,
+      index: 1,
+      name: 'bash',
+      arguments_delta: '{}',
+    });
+    useChatStreamStore.getState().appendToolCallArgsDelta(SESS, {
+      iteration: 0,
+      index: 0,
+      name: 'bash',
+      arguments_delta: '{}',
+    });
+    useChatStreamStore.getState().consumeToolCallDraft(SESS, {
+      iteration: 0,
+      id: 'call_new',
+      name: 'bash',
+    });
+    expect(slots().streamingToolDrafts.map((d) => d.index)).toEqual([1]);
+  });
+
   it('clearToolCallDrafts / startStream / finalizeStep 清空草稿', () => {
     const seed = () =>
       useChatStreamStore.getState().appendToolCallArgsDelta(SESS, {

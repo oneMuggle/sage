@@ -1503,12 +1503,15 @@ class LLMClient:
 
         - ``("content_delta", str)``      内容增量（原始流，未做 <think> 清理）
         - ``("reasoning_delta", str)``    推理增量（delta.reasoning_content / reasoning）
+        - ``("tool_call_delta", dict)``   P2-O 工具参数增量
+          （``{index, id, name, arguments_delta}``；ACTING 之前实时下发，
+          前端据渲染草稿工具卡）
         - ``("response", LLMResponse)``   流结束（终值仅 yield 一次）：content 为
           全量（已做 <think> 提取），tool_calls 为聚合结果，usage 已记入 tracker
 
         请求失败时抛 ``LLMError``（与 ``chat()`` 同一套分类规则）。首个事件
         之前失败（如上游不支持 stream+tools 返回 4xx）时调用方可安全回退
-        ``chat()`` 非流式；**已产出 content_delta 之后**失败不可重放，应按
+        ``chat()`` 非流式；**已产出 content_delta / tool_call_delta 之后**失败不可重放，应按
         失败终止。调用方（agent.run_loop）据 ``stream_unsupported`` 标记跳过
         后续迭代的流式尝试。
 

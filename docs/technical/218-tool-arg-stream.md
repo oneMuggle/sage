@@ -40,18 +40,21 @@ deepseek-harness `tool-call-delta`：参数边生成边出卡，`ACTING` 到达�
   `streamingArgsLength` 标记草稿）。
 - `chatStreamStore`：`SessionStreamSlots.streamingToolDrafts` 切片 +
   三个薄动作（`appendToolCallArgsDelta` / `consumeToolCallDraft` /
-  `clearToolCallDrafts`）；`startStream` / `finalizeStep` 重置。
+  `clearToolCallDrafts`）；`startStream` / `finalizeStep` 重置，`clearSession`
+  删除整个槽位（`EMPTY_SLOTS` 兜底）。
 - `chatStreamRuntime.applyTransparencyAndToolEvents`：`tool_call_delta`
-  校验（index 须为有限数字）后写草稿 + `setStreamingMeta(state=tool_call_delta)`；
-  `acting` 分支先 `consumeToolCallDraft` 再走既有 `appendOrUpdateToolCall`。
+  校验（index 须为有限数字）后写草稿（透传 `evt.agent_id` 供多智能体分组）
+  + `setStreamingMeta(state=tool_call_delta)`；`acting` 分支先
+  `consumeToolCallDraft` 再走既有 `appendOrUpdateToolCall`。
 - `useChat`：derivedMessages overlay 把草稿追加在 `streamingToolCalls` 之后
-  （`draftsToToolCalls`）；`finishStream` 清残留草稿 —— 草稿永不进
-  `messages.tool_calls`。
+  （`draftsToToolCalls`）；`finishStream` 清残留草稿；`retry`/`failover` 事件
+  防御性清草稿 —— 草稿永不进 `messages.tool_calls`。
 - **展示**：`Message.tsx` 对 `streamingArgs !== undefined` 的条目跳过专用
-  渲染器（参数未解析完 args 为空）；`GenericToolCard` 渲染预览块
-  （等宽、尾部 240 字符、限高 `max-h-24`、`data-testid="tool-streaming-args"`）
-  与「已生成 N 字符」（`tool-streaming-args-length`）；`toolStatus` 因
-  `result === undefined` 天然显示 running spinner。
+  渲染器（参数未解析完 args 为空）；`GenericToolCard` 对草稿条目（
+  `streamingArgs` 非空；草稿必无 result）渲染预览块（等宽、尾部 240 字符、
+  限高 `max-h-24`、`data-testid="tool-streaming-args"`）与「已生成 N 字符」
+  （`tool-streaming-args-length`）；`toolStatus` 因 `result === undefined`
+  天然显示 running spinner。
 - `agentStateMapping`：两处 exhaustive switch 补 `tool_call_delta`
   （text=null 不覆盖气泡占位；phase=Wrench/生成参数）。
 - 兼容：旧后端不发 `tool_call_delta` → 无草稿，行为与现状一致。
@@ -76,8 +79,13 @@ deepseek-harness `tool-call-delta`：参数边生成边出卡，`ACTING` 到达�
 
 - **大参数内存/渲染**：草稿只留尾部 2000 字符 + 累计长度，预览限高
   240 字符；避免每个 delta 触发大字符串常驻。
-- **重试/回退**：已下发工具增量后流失败不再重放（与 `content_delta`
-  同一语义）。
+- **重试/回退**：已下发工具增量后流失败不再重放（`llm_client` 层
+  `saw_tool_delta` 计入 `nothing_yielded`；`run_loop` 层 `saw_tool_delta`
+  阻止回退非流式重放，同 `content_delta` 语义）；前端 `retry`/`failover`
+  到达时防御性清空草稿。
+- **已知限制**：重连（renderer 重载 / 切回会话重放事件）路径不重建草稿
+  （也不重建 `streamingToolCalls`，既有重连能力缺口）—— 参数生成中途重连
+  只显示「生成参数」阶段文案，直到 `step_done`/`finishStream`。
 - **不做的事**：子代理 transcript 流式化（`task.step.output_delta`）属
   P0-2 另项；专用渲染器（write_file 等）流式态走通用草稿卡，ACTING 后
   恢复正常专用卡。

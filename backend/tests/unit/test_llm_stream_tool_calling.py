@@ -463,3 +463,29 @@ def test_agent_event_tool_call_delta_to_dict_and_normalize():
     bad = AgentEvent(state=AgentState.TOOL_CALL_DELTA, tool_call_delta=["x"])  # type: ignore[arg-type]
     assert bad.tool_call_delta is None
     assert "tool_call_delta" not in bad.to_dict()
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_no_fallback_after_tool_delta_yielded():
+    """P2-O：run_loop 流已下发 tool_call_delta 后失败 → 不回退非流式重放。"""
+    client = _FakeStreamClient()
+
+    async def broken_events(messages, tools=None, tool_choice=None):
+        yield (
+            "tool_call_delta",
+            {"index": 0, "id": "call_1", "name": "bash", "arguments_delta": "{"},
+        )
+        raise LLMError(LLMErrorType.SERVER_ERROR, "mid-stream drop")
+
+    client.chat_stream_events = broken_events
+    agent = _make_agent(client)
+
+    async def drain():
+        async for _evt in agent.run_loop([{"role": "user", "content": "x"}]):
+            pass
+
+    with pytest.raises(LLMError):
+        await drain()
+    # 已出工具增量 → 不得回退非流式重放 / 不得标记 stream_unsupported
+    client.chat.assert_not_awaited()
+    assert client.stream_unsupported is False

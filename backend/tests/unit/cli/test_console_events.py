@@ -147,6 +147,23 @@ def test_heartbeat_is_silent_even_verbose():
     assert out.getvalue() == ""
 
 
+def test_tool_call_delta_is_silent_even_verbose():
+    """P2-O：参数增量逐块到达 —— 即使 verbose 也不刷屏（正式调用由 acting/tool_call 渲染）。"""
+    out, renderer = _renderer(verbose=True)
+    renderer.render(
+        {
+            "state": "tool_call_delta",
+            "tool_call_delta": {
+                "index": 0,
+                "id": "call_1",
+                "name": "write_file",
+                "arguments_delta": '{"path":',
+            },
+        }
+    )
+    assert out.getvalue() == ""
+
+
 def test_format_event_json_is_compact_unicode():
     assert format_event_json({"state": "content_delta", "content": "你好"}) == (
         '{"state": "content_delta", "content": "你好"}'
