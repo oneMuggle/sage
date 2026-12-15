@@ -15,6 +15,7 @@ from backend.research_pipeline.checkpoints import (
     get_latest_checkpoint,
     init_pipeline,
     is_stage_confirmed,
+    reopen_stage,
     skip_checkpoint,
     skip_stage_checkpoint,
 )
@@ -235,3 +236,63 @@ def test_advance_without_current_checkpoint_rejected():
     drained = replace(state, checkpoints=())
     with pytest.raises(CheckpointError):
         advance_pipeline(drained, PipelineStage.PLANNING)
+
+
+def test_reopen_stage_back_appends_pending_checkpoint():
+    state = init_pipeline("p1")
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.PLANNING)
+    history_len = len(state.checkpoints)
+
+    reopened = reopen_stage(state, PipelineStage.LITERATURE, reason="  补文献  ")
+    assert reopened.current_stage == PipelineStage.LITERATURE
+    assert reopened.status == PipelineStatus.ACTIVE
+    assert len(reopened.checkpoints) == history_len + 1
+    cp = find_current_checkpoint(reopened)
+    assert cp.stage == PipelineStage.LITERATURE
+    assert cp.status == CheckpointStatus.PENDING
+    assert cp.note == "补文献"
+    # 历史 checkpoint 保留（先前一次 literature checkpoint 仍在）
+    assert (
+        sum(
+            1
+            for item in reopened.checkpoints
+            if item.stage == PipelineStage.LITERATURE
+        )
+        == 2
+    )
+    # 原状态不被修改
+    assert state.current_stage == PipelineStage.PLANNING
+
+
+def test_reopen_stage_same_stage_rearms_pending():
+    state = init_pipeline("p1")
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    state = _confirm_current(state)
+    assert find_current_checkpoint(state).status == CheckpointStatus.CONFIRMED
+
+    reopened = reopen_stage(state, PipelineStage.LITERATURE)
+    cp = find_current_checkpoint(reopened)
+    assert cp.status == CheckpointStatus.PENDING
+    assert cp.note is None
+    assert reopened.current_stage == PipelineStage.LITERATURE
+
+
+def test_reopen_stage_forward_jump_rejected():
+    state = init_pipeline("p1")
+    with pytest.raises(InvalidPipelineTransition, match="不能向前跳转"):
+        reopen_stage(state, PipelineStage.REVIEW)
+
+
+def test_reopen_stage_reactivates_completed():
+    state = init_pipeline("p1", start_stage=PipelineStage.POST_INTEGRITY)
+    state = _confirm_current(state)
+    state = advance_pipeline(state, PipelineStage.FINALIZE)
+    assert state.status == PipelineStatus.COMPLETED
+
+    reopened = reopen_stage(state, PipelineStage.POST_INTEGRITY)
+    assert reopened.status == PipelineStatus.ACTIVE
+    assert reopened.current_stage == PipelineStage.POST_INTEGRITY

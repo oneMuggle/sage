@@ -21,6 +21,8 @@ vi.mock('../../../shared/api/researchPipelineApi', () => ({
     confirmCheckpoint: vi.fn(),
     skipCheckpoint: vi.fn(),
     integrityCheck: vi.fn(),
+    reopen: vi.fn(),
+    reset: vi.fn(),
   },
 }));
 
@@ -522,6 +524,57 @@ describe('researchWorkspaceStore', () => {
       };
       useResearchWorkspaceStore.getState().setRevisionSession(session);
       expect(useResearchWorkspaceStore.getState().revisionSession).toEqual(session);
+    });
+  });
+
+  describe('reopenStage / resetPipeline', () => {
+    it('reopenStage 调用 API 并清空 viewingStage', async () => {
+      const next = makeState({ current_stage: 'writing' });
+      mockPipeline.reopen.mockResolvedValue(next);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        viewingStage: 'writing',
+      });
+
+      await useResearchWorkspaceStore.getState().reopenStage('writing', '补写');
+
+      expect(mockPipeline.reopen).toHaveBeenCalledWith('project-1', 'writing', '补写');
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.pipelineState).toEqual(next);
+      expect(store.viewingStage).toBeNull();
+      expect(store.loading).toBe(false);
+    });
+
+    it('reopenStage 失败记录错误', async () => {
+      mockPipeline.reopen.mockRejectedValue(new Error('不能向前跳转'));
+      useResearchWorkspaceStore.setState({ activeProjectId: 'project-1' });
+
+      await useResearchWorkspaceStore.getState().reopenStage('review');
+
+      expect(useResearchWorkspaceStore.getState().error).toBe('不能向前跳转');
+      expect(useResearchWorkspaceStore.getState().loading).toBe(false);
+    });
+
+    it('resetPipeline 调用 API 并清理 run 级缓存', async () => {
+      const next = makeState({ current_stage: 'ideation' });
+      mockPipeline.reset.mockResolvedValue(next);
+      useResearchWorkspaceStore.setState({
+        activeProjectId: 'project-1',
+        viewingStage: 'review',
+        draft: '保留稿',
+        peerReviewReport: {} as never,
+        revisionSession: {} as never,
+      });
+
+      await useResearchWorkspaceStore.getState().resetPipeline('ideation');
+
+      expect(mockPipeline.reset).toHaveBeenCalledWith('project-1', 'ideation');
+      const store = useResearchWorkspaceStore.getState();
+      expect(store.pipelineState).toEqual(next);
+      expect(store.viewingStage).toBeNull();
+      expect(store.peerReviewReport).toBeNull();
+      expect(store.revisionSession).toBeNull();
+      expect(store.draft).toBe('保留稿');
     });
   });
 });

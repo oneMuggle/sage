@@ -80,13 +80,31 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
   `init(projectId, startStage)`（旧调用不带第二参保持兼容）。
 - 配合写作/预检/审稿阶段的「导入已有稿件」（§193 §八），已有论文可直接从预检/审稿阶段起步。
 
-## 八、后续（不在本轮）
+## 八、阶段回退与重置（2026-12-15）
+
+- **reopen（回退/重做）**：`reopen_stage(state, target, reason=None)`（checkpoints.py）——
+  仅允许 `target <= current`（向前跳越抛 `InvalidPipelineTransition`）；追加新 PENDING
+  checkpoint（`reason` 写 note，历史保留）；`current_stage=target`、`status=ACTIVE`
+  （终态也可重新激活）、保留 revision_round。
+  `POST /{project_id}/reopen {target_stage, reason?}`（404 / 400 / 409）。
+- **reset（重新开始）**：`POST /{project_id}/reset {start_stage?}`（默认 ideation）——
+  `init_pipeline` 整体替换；仓储 `mutate(..., replace_checkpoints=True)` 在同一事务内
+  清掉旧 checkpoint 行（`SqliteStateStore` / `PipelineStore` / 内存 `StateStore` 均支持该参数）；
+  产物链、护照账本、写作会话不受影响。
+- **对话工具**：`research_pipeline` 新增 `reopen`（target_stage 必填）与 `reset`
+  （start_stage 可选）动作，注明属用户决策，仅明确要求时调用。
+- **工作区 UI**：工具栏「重新开始」→ `StageSelectModal`（9 阶段选择）→ `resetPipeline`；
+  回看历史阶段时出现横幅「正在回看 X（当前进行到 Y）」+「回到该阶段重做」（两步确认）→
+  `reopenStage`，可「回到当前阶段」。`StageSelectModal` 同时被起始阶段选择复用。
+- 前端 `researchPipelineApi.reopen/reset` + 2 个 IPC（manifest 523 条）。
+
+## 九、后续（不在本轮）
 
 - 阶段产物链与护照贯穿（project_id ↔ passport 绑定、handoff 合同）
 - literature 内核 HTTP API 与 UI 文献阶段接管
 - 分节写作 + 引用强制 + 汇编
 
-## 九、相关文档
+## 十、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约
