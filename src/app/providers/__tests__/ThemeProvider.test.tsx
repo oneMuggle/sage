@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getThemeById } from '../../../entities/theme/presets';
 import {
   ThemeProvider,
   formatThemeAuditJson,
@@ -20,6 +21,13 @@ vi.mock('../../../entities/theme/storage', () => ({
   saveTheme: (...args: unknown[]) => mockSave(...args),
   loadThemePreset: (...args: unknown[]) => mockLoadPreset(...args),
   saveThemePreset: (...args: unknown[]) => mockSavePreset(...args),
+  readCachedThemePresetSync: () => {
+    try {
+      return localStorage.getItem('sage-theme-preset');
+    } catch {
+      return null;
+    }
+  },
 }));
 
 describe('ThemeProvider async init', () => {
@@ -123,5 +131,30 @@ describe('ThemeProvider async init', () => {
     expect(writeText).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId('theme-audit-copy-json'));
     expect(writeText).toHaveBeenCalledTimes(2);
+  });
+
+  it('persisted preset restores activeSource and keeps the preload snapshot across mount', async () => {
+    localStorage.setItem('sage-theme-preset', 'ocean');
+    mockLoad.mockResolvedValue(null);
+    mockLoadPreset.mockResolvedValue('ocean');
+    const ocean = getThemeById('ocean')!;
+    render(
+      <ThemeProvider>
+        <div>child</div>
+      </ThemeProvider>,
+    );
+    await waitFor(() =>
+      expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe(
+        ocean.colors.primary,
+      ),
+    );
+    const snap = JSON.parse(localStorage.getItem('sage-theme-snapshot') ?? '{}') as {
+      mode?: string;
+      vars?: Record<string, string>;
+    };
+    expect(snap.mode).toBe('light');
+    // 首轮 effect 不得清空首屏回放的快照 vars（防异步竞态回归）
+    expect(Object.keys(snap.vars ?? {}).length).toBeGreaterThan(0);
+    expect(snap.vars?.['--color-primary']).toBe(ocean.colors.primary);
   });
 });

@@ -48,7 +48,7 @@ import {
   useFeatureExplicitlyDisabled,
   useFeatureUnlock,
 } from '../../shared/lib/hooks/useFeatureUnlock';
-import { useI18n } from '../../shared/lib/i18n';
+import { useI18n, type TranslationKey } from '../../shared/lib/i18n';
 import { suppressStartupSessionRestore } from '../../shared/lib/startupRestoreGuard';
 import { useStore } from '../../shared/lib/store';
 import { AttnBadge, BrandLogo, LiveDot, Tooltip, type LiveState } from '../../shared/ui';
@@ -96,7 +96,7 @@ const RAIL_WIDTH = 56;
 interface NavItem {
   path: string;
   label: string;
-  labelKey?: 'sidebar.nav.agents';
+  labelKey: TranslationKey;
   icon: LucideIcon;
 }
 
@@ -108,6 +108,7 @@ interface NavItem {
 interface NavGroupDef {
   groupKey: string;
   label: string;
+  labelKey: TranslationKey;
   icon: LucideIcon;
   collapsible: boolean;
   defaultCollapsed?: boolean;
@@ -115,35 +116,50 @@ interface NavGroupDef {
 }
 
 const coreNavItems: NavItem[] = [
-  { path: '/chat', label: '对话', icon: MessageSquare },
-  { path: '/tasks', label: '任务', icon: ListChecks },
-  { path: '/projects', label: '项目工作台', icon: Folder },
-  { path: '/todos', label: '待办', icon: ListTodo },
-  { path: '/goals', label: '闲时目标', icon: Target },
-  { path: '/memory', label: '记忆', icon: Brain },
+  { path: '/chat', label: '对话', labelKey: 'sidebar.nav.chat', icon: MessageSquare },
+  { path: '/tasks', label: '任务', labelKey: 'sidebar.nav.tasks', icon: ListChecks },
+  { path: '/projects', label: '项目工作台', labelKey: 'sidebar.nav.projects', icon: Folder },
+  { path: '/todos', label: '待办', labelKey: 'sidebar.nav.todos', icon: ListTodo },
+  { path: '/goals', label: '闲时目标', labelKey: 'sidebar.nav.goals', icon: Target },
+  { path: '/memory', label: '记忆', labelKey: 'sidebar.nav.memory', icon: Brain },
 ];
 const toolsNavItems: NavItem[] = [
-  { path: '/office', label: '文档工作台', icon: FileSpreadsheet },
-  { path: '/design', label: '设计工作台', icon: Palette },
-  { path: '/research', label: '科研工作区', icon: FlaskConical },
-  { path: '/knowledge', label: '知识库', icon: BookOpen },
-  { path: '/scheduled', label: '定时任务', icon: CalendarClock },
-  { path: '/skills', label: '技能', icon: Sparkles },
+  { path: '/office', label: '文档工作台', labelKey: 'sidebar.nav.office', icon: FileSpreadsheet },
+  { path: '/design', label: '设计工作台', labelKey: 'sidebar.nav.design', icon: Palette },
+  { path: '/research', label: '科研工作区', labelKey: 'sidebar.nav.research', icon: FlaskConical },
+  { path: '/knowledge', label: '知识库', labelKey: 'sidebar.nav.knowledge', icon: BookOpen },
+  { path: '/scheduled', label: '定时任务', labelKey: 'sidebar.nav.scheduled', icon: CalendarClock },
+  { path: '/skills', label: '技能', labelKey: 'sidebar.nav.skills', icon: Sparkles },
 ];
 const advancedNavItems: NavItem[] = [
   { path: '/agents', label: '智能体', labelKey: 'sidebar.nav.agents', icon: Bot },
-  { path: '/specialists', label: '专家', icon: Users },
-  { path: '/orchestration', label: '编排', icon: Network },
-  { path: '/arena', label: 'Arena', icon: UserCog },
-  { path: '/help', label: '帮助', icon: HelpCircle },
+  { path: '/specialists', label: '专家', labelKey: 'sidebar.nav.specialists', icon: Users },
+  { path: '/orchestration', label: '编排', labelKey: 'sidebar.nav.orchestration', icon: Network },
+  { path: '/arena', label: 'Arena', labelKey: 'sidebar.nav.arena', icon: UserCog },
+  { path: '/help', label: '帮助', labelKey: 'sidebar.nav.help', icon: HelpCircle },
 ];
 
 const navGroups: NavGroupDef[] = [
-  { groupKey: 'core', label: '核心', icon: Sparkles, collapsible: false, items: coreNavItems },
-  { groupKey: 'tools', label: '工具', icon: Wrench, collapsible: true, items: toolsNavItems },
+  {
+    groupKey: 'core',
+    label: '核心',
+    labelKey: 'sidebar.group.core',
+    icon: Sparkles,
+    collapsible: false,
+    items: coreNavItems,
+  },
+  {
+    groupKey: 'tools',
+    label: '工具',
+    labelKey: 'sidebar.group.tools',
+    icon: Wrench,
+    collapsible: true,
+    items: toolsNavItems,
+  },
   {
     groupKey: 'advanced',
     label: '高级',
+    labelKey: 'sidebar.group.advanced',
     icon: Bot,
     collapsible: true,
     defaultCollapsed: true,
@@ -151,7 +167,12 @@ const navGroups: NavGroupDef[] = [
   },
 ];
 
-const settingsNavItem: NavItem = { path: '/settings', label: '设置', icon: Settings };
+const settingsNavItem: NavItem = {
+  path: '/settings',
+  label: '设置',
+  labelKey: 'sidebar.nav.settings',
+  icon: Settings,
+};
 
 /**
  * P1-7: 未解锁高级入口的一句话说明。
@@ -310,7 +331,7 @@ export function Sidebar({ width = 320, collapsed = false, onToggleCollapse }: Si
   const requestUnlock = useCallback(
     async (item: NavItem, featureKey: string) => {
       const confirmed = await confirmDialog({
-        title: `${item.label} — ${t('sidebar.lockedHintTitle')}`,
+        title: `${t(item.labelKey)} — ${t('sidebar.lockedHintTitle')}`,
         message: `${LOCKED_FEATURE_HINTS[featureKey] ?? ''}\n\n${t('sidebar.lockedHintGeneric')}`,
         confirmLabel: t('sidebar.lockedHintOpen'),
         cancelLabel: t('sidebar.lockedHintDismiss'),
@@ -438,7 +459,7 @@ export function Sidebar({ width = 320, collapsed = false, onToggleCollapse }: Si
   /** NavItem → SidebarNavItemData（解析 i18n labelKey）。 */
   const toNavData = (item: NavItem): SidebarNavItemData => ({
     path: item.path,
-    label: item.labelKey === 'sidebar.nav.agents' ? t('sidebar.nav.agents') : item.label,
+    label: t(item.labelKey),
     icon: item.icon,
   });
 
@@ -526,7 +547,7 @@ export function Sidebar({ width = 320, collapsed = false, onToggleCollapse }: Si
               )}
               <NavGroup
                 groupKey={group.groupKey}
-                label={group.label}
+                label={t(group.labelKey)}
                 icon={group.icon}
                 collapsible={group.collapsible}
                 defaultCollapsed={group.defaultCollapsed}
@@ -578,10 +599,10 @@ export function Sidebar({ width = 320, collapsed = false, onToggleCollapse }: Si
 
         {/* 底部：设置 → 存活点 → 折叠/展开 */}
         <div className="pb-2 w-full flex flex-col items-center gap-1.5">
-          <Tooltip content={settingsNavItem.label} side="right">
+          <Tooltip content={t(settingsNavItem.labelKey)} side="right">
             <Link
               to={settingsNavItem.path}
-              aria-label={settingsNavItem.label}
+              aria-label={t(settingsNavItem.labelKey)}
               data-testid="sidebar-settings-link"
               className={clsx(
                 'flex items-center justify-center w-10 h-10 rounded-radius-sm transition-colors',
@@ -591,7 +612,7 @@ export function Sidebar({ width = 320, collapsed = false, onToggleCollapse }: Si
               )}
             >
               <Settings className="w-5 h-5" />
-              <span className="sr-only">{settingsNavItem.label}</span>
+              <span className="sr-only">{t(settingsNavItem.labelKey)}</span>
             </Link>
           </Tooltip>
 

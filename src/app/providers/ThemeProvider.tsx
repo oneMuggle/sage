@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
+import {
+  buildPresetVars,
+  buildThemePreloadSnapshot,
+  saveThemePreloadSnapshot,
+} from '../../entities/theme/preloadSnapshot';
 import { getThemeById, DEFAULT_THEME_ID, type ThemeColors } from '../../entities/theme/presets';
 import {
   loadTheme,
   loadThemePreset,
+  readCachedThemePresetSync,
   saveTheme,
   saveThemePreset,
 } from '../../entities/theme/storage';
@@ -45,32 +51,12 @@ function resolveSystemTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-/** 将 camelCase 键转为 CSS 变量名: primaryHover → --color-primary-hover */
-function camelToCssVar(key: string): string {
-  return '--color-' + key.replace(/([A-Z])/g, '-$1').toLowerCase();
-}
-
-/** hex (#rrggbb) → "R G B" (空格分隔, 用于 rgba()) */
-function hexToRgbTuple(hex: string): string {
-  const clean = hex.replace('#', '');
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `${r} ${g} ${b}`;
-}
-
-/** 应用主题预设颜色到 CSS 自定义属性 */
+/** 应用主题预设颜色到 CSS 自定义属性（变量展开复用 preloadSnapshot.buildPresetVars） */
 function applyThemeColors(colors: ThemeColors): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement.style;
-
-  for (const [key, value] of Object.entries(colors)) {
-    const cssVar = camelToCssVar(key);
-    root.setProperty(cssVar, value);
-    // 非 overlay 颜色同时设置 -rgb 变体
-    if (!value.startsWith('rgba')) {
-      root.setProperty(`${cssVar}-rgb`, hexToRgbTuple(value));
-    }
+  for (const [prop, value] of Object.entries(buildPresetVars(colors))) {
+    root.setProperty(prop, value);
   }
 }
 
@@ -111,11 +97,18 @@ interface ThemeProviderProps {
 export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProviderProps) {
   const [mode, setModeState] = useState<ThemeMode>(defaultMode);
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(() => resolveSystemTheme());
-  const [presetId, setPresetIdState] = useState(DEFAULT_THEME_ID);
+  // 2026-12-15 (UI 优化批次 2): 初始 activeSource/preset 从本地缓存同步恢复 ——
+  // 否则首轮 effect 会按默认 indigo 走 resetThemeColors + 空快照，清掉
+  // index.html 刚回放的预设配色（异步 loadThemePreset 到达前竞态）。
+  const initialPresetId = (() => {
+    const cached = readCachedThemePresetSync();
+    return cached && getThemeById(cached) ? cached : DEFAULT_THEME_ID;
+  })();
+  const [presetId, setPresetIdState] = useState(initialPresetId);
   const [cssThemes, setCssThemes] = useState<ThemeCssPayload[]>([]);
   const [activeSource, setActiveSource] = useState<ActiveThemeSource>({
     kind: 'preset',
-    id: DEFAULT_THEME_ID,
+    id: initialPresetId,
   });
 
   useEffect(() => {
@@ -137,6 +130,16 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
     loadThemePreset().then((id) => {
       if (id && getThemeById(id)) {
         setPresetIdState(id);
+        // 修复既有缺陷：异步恢复预设时同步 activeSource，否则非默认预设重启后
+        // 颜色只在首屏快照里存在一瞬间、挂载后被默认色覆盖。用户上次激活的是
+        // CSS 主题时不覆盖 activeSource（由 CSS 恢复 effect 接管）。
+        let cssActive: string | null = null;
+        try {
+          cssActive = localStorage.getItem(ACTIVE_CSS_THEME_KEY);
+        } catch {
+          /* localStorage 不可用则视为无 CSS 主题 */
+        }
+        if (!cssActive) setActiveSource({ kind: 'preset', id });
       }
     });
   }, []);
@@ -179,13 +182,20 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
   }, [resolved]);
 
   // 主题预设颜色只在 preset 源下生效; CSS 主题走自注入的 <style>。
+  // 同时落首屏预注入快照（index.html 在 bundle 加载前回放，防主题色闪烁）。
   useEffect(() => {
-    if (activeSource.kind !== 'preset') return;
+    if (activeSource.kind !== 'preset') {
+      // CSS 主题走自注入 <style>；清掉 preset 快照 vars（保留 mode）防陈旧配色
+      saveThemePreloadSnapshot({ mode: resolved, vars: {} });
+      return;
+    }
     const preset = getThemeById(activeSource.id);
     if (preset && activeSource.id !== DEFAULT_THEME_ID) {
       applyThemeColors(resolved === 'dark' ? preset.darkColors : preset.colors);
+      saveThemePreloadSnapshot(buildThemePreloadSnapshot(resolved, activeSource.id));
     } else {
       resetThemeColors();
+      saveThemePreloadSnapshot({ mode: resolved, vars: {} });
     }
   }, [resolved, activeSource]);
 
