@@ -6,6 +6,7 @@
 
 import { memo, useMemo, useState } from 'react';
 
+import { confirmDialog } from '../../../../shared/ui/ConfirmDialog/confirmService';
 import { Markdown } from '../../../../widgets/markdown/Markdown';
 import { useResearchWorkspaceStore } from '../../researchWorkspaceStore';
 
@@ -33,9 +34,15 @@ export const LegacyDraftEditor = memo(function LegacyDraftEditor() {
     return cjk + words;
   }, [draft]);
 
-  const handleGenerateSkeleton = () => {
+  const handleGenerateSkeleton = async () => {
     if (outline.length === 0) return;
-    if (draft.trim() && !window.confirm('将覆盖当前草稿，确认根据大纲重新生成？')) return;
+    if (draft.trim()) {
+      const ok = await confirmDialog({
+        title: '将覆盖当前草稿，确认根据大纲重新生成？',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const skeleton = outline
       .map((item) => {
         const heading = '#'.repeat(Math.min(item.level, 6));

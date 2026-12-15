@@ -517,4 +517,62 @@ describe('ApprovalDialog', () => {
     expect(screen.queryByTestId('permission-diff')).toBeNull();
     expect(screen.getByTestId('permission-args')).toBeInTheDocument();
   });
+
+  it('Ctrl/Cmd+Enter approves the request via keyboard', async () => {
+    seedRequest();
+    renderDialog();
+    const overlay = screen.getByTestId('permission-approval-dialog').parentElement!;
+    fireEvent.keyDown(overlay, { key: 'Enter', ctrlKey: true });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'permissions_answer',
+        expect.objectContaining({ requestId: 'req-42', approved: true }),
+      ),
+    );
+  });
+
+  it('Cmd+Enter also approves the request via keyboard', async () => {
+    seedRequest();
+    renderDialog();
+    const overlay = screen.getByTestId('permission-approval-dialog').parentElement!;
+    fireEvent.keyDown(overlay, { key: 'Enter', metaKey: true });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'permissions_answer',
+        expect.objectContaining({ requestId: 'req-42', approved: true }),
+      ),
+    );
+  });
+
+  it('Esc denies the request via keyboard', async () => {
+    seedRequest();
+    renderDialog();
+    const overlay = screen.getByTestId('permission-approval-dialog').parentElement!;
+    fireEvent.keyDown(overlay, { key: 'Escape' });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'permissions_answer',
+        expect.objectContaining({ requestId: 'req-42', approved: false }),
+      ),
+    );
+  });
+
+  it('Ctrl+Enter inside the deny feedback textarea denies with reason instead of approving', async () => {
+    seedRequest();
+    renderDialog();
+    fireEvent.click(screen.getByTestId('permission-deny'));
+    const textarea = screen.getByTestId('permission-deny-reason');
+    fireEvent.change(textarea, { target: { value: '路径不对' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'permissions_answer',
+        expect.objectContaining({ requestId: 'req-42', approved: false, reason: '路径不对' }),
+      ),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      'permissions_answer',
+      expect.objectContaining({ approved: true }),
+    );
+  });
 });

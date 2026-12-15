@@ -30,6 +30,11 @@ import {
   setThinkingExpanded,
   thinkingExpansionKey,
 } from './thinkingExpansionStore';
+import {
+  formatThinkingDurationMs,
+  getThinkingDuration,
+  recordThinkingDuration,
+} from './thinkingTimingStore';
 
 const URL_SPLIT_RE = /(https?:\/\/[^\s<>()]+)/;
 
@@ -218,6 +223,50 @@ export function ThinkingPanel({
 }) {
   const contract = getDisplayContract(mode);
   const variantKey = `${mode}:${thinkingExpansionKey(reasoning)}`;
+  // 2026-12-14: 思考耗时 —— 流式期间每秒 tick，流结束/卸载时冻结并缓存。
+  // 主路径是消息 id 替换先卸载旧实例（useChat.replaceMessageId 先于
+  // clearStream），因此必须在 effect cleanup 里落缓存，不能只靠 isStreaming
+  // 翻转为 false。耗时与展示档位无关 → 用不带 mode 的 reasoning 内容哈希做键。
+  const timingKey = thinkingExpansionKey(reasoning);
+  const timingKeyRef = useRef(timingKey);
+  useEffect(() => {
+    timingKeyRef.current = timingKey;
+  }, [timingKey]);
+  const startedAtRef = useRef<number | null>(null);
+  const [timing, setTiming] = useState<{ key: string; ms: number } | null>(null);
+
+  useEffect(() => {
+    if (isStreaming) {
+      if (startedAtRef.current === null) startedAtRef.current = Date.now();
+      const tick = () => {
+        if (startedAtRef.current !== null) {
+          setTiming({
+            key: timingKeyRef.current,
+            ms: Date.now() - startedAtRef.current,
+          });
+        }
+      };
+      tick();
+      const timer = setInterval(tick, 1000);
+      return () => {
+        clearInterval(timer);
+        const startedAt = startedAtRef.current;
+        if (startedAt !== null) {
+          startedAtRef.current = null;
+          recordThinkingDuration(timingKeyRef.current, Date.now() - startedAt);
+        }
+      };
+    }
+    const cached = getThinkingDuration(timingKeyRef.current);
+    if (cached !== null) setTiming({ key: timingKeyRef.current, ms: cached });
+    return undefined;
+  }, [isStreaming]);
+
+  // 渲染期读取终态缓存（不依赖 effect 依赖变化）→ 档位切换/重挂载后仍能
+  // 在非流式态取到该 reasoning 的耗时；key 不匹配的旧值直接丢弃。
+  const cachedTiming = isStreaming ? null : getThinkingDuration(timingKey);
+  const elapsedMs = cachedTiming ?? (timing && timing.key === timingKey ? timing.ms : null);
+  const durationLabel = formatThinkingDurationMs(elapsedMs ?? 0);
   // 显式用户选择优先于档位默认：从未设置过才回落到 defaultExpanded。
   const [isExpanded, setIsExpanded] = useState(() => {
     const explicit = getThinkingExpanded(variantKey);
@@ -282,6 +331,7 @@ export function ThinkingPanel({
         <span className="flex items-center gap-2 min-w-0 flex-1">
           <span className="flex-shrink-0 text-ui-sm font-medium text-text-secondary">
             思考过程 ({reasoning.length} 字)
+            {durationLabel ? ` · ${durationLabel}` : ''}
           </span>
           {preview ? (
             <span data-testid="thinking-preview" className="truncate text-ui-xs text-muted min-w-0">

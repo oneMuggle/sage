@@ -9,6 +9,7 @@ import { useEffect } from 'react';
 import { useDesignStore } from '../../entities/design/designStore';
 import type { DesignProject } from '../../entities/design/types';
 import { useI18n } from '../../shared/lib/i18n';
+import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 
 interface DesignProjectsListProps {
   onOpen: (projectId: string) => void;
@@ -79,8 +80,9 @@ export function DesignProjectsList({ onOpen }: DesignProjectsListProps) {
     );
   }
 
-  const handleDelete = (project: DesignProject) => {
-    if (!window.confirm(t('design.deleteConfirm'))) return;
+  const handleDelete = async (project: DesignProject) => {
+    const ok = await confirmDialog({ title: t('design.deleteConfirm'), danger: true });
+    if (!ok) return;
     void deleteProject(project.id);
   };
 
