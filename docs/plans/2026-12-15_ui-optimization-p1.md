@@ -1,6 +1,6 @@
 # Sage UI 优化批次 2（P1 精选）实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 落地 2026-12-14 UI 优化建议中 P1 批次经调研后仍存在的 4 个真实缺口：主题预设首屏预注入（防主题色闪烁）、硬编码调色板棘轮守卫（防 token 债务增长）、长文本粘贴自动转文本附件、侧栏/命令面板/Knowledge 视图标题 i18n 补齐。
 
@@ -49,7 +49,7 @@ export function saveThemePreloadSnapshot(snapshot: ThemePreloadSnapshot): void;
 export function readThemePreloadSnapshot(): ThemePreloadSnapshot | null;
 ```
 
-- [ ] **Step 1: 写失败测试** —— 新建 `src/entities/theme/__tests__/preloadSnapshot.test.ts`：
+- [x] **Step 1: 写失败测试** —— 新建 `src/entities/theme/__tests__/preloadSnapshot.test.ts`：
 
 ```ts
 import { readFileSync } from 'node:fs';
@@ -146,7 +146,7 @@ describe('theme preload snapshot', () => {
 
 跑：`npx vitest run src/entities/theme/__tests__/preloadSnapshot.test.ts` → FAIL（模块不存在）。
 
-- [ ] **Step 2: 实现新模块** —— 新建 `src/entities/theme/preloadSnapshot.ts`：
+- [x] **Step 2: 实现新模块** —— 新建 `src/entities/theme/preloadSnapshot.ts`：
 
 ```ts
 /**
@@ -234,7 +234,7 @@ export function readThemePreloadSnapshot(): ThemePreloadSnapshot | null {
 }
 ```
 
-- [ ] **Step 3: ThemeProvider 接线** —— `src/app/providers/ThemeProvider.tsx`：
+- [x] **Step 3: ThemeProvider 接线** —— `src/app/providers/ThemeProvider.tsx`：
   1. import 增加：`import { buildPresetVars, buildThemePreloadSnapshot, saveThemePreloadSnapshot } from '../../entities/theme/preloadSnapshot';`
   2. `applyThemeColors` 改用 `buildPresetVars`（保持对 DOM 的行为等价）：
 ```ts
@@ -268,7 +268,7 @@ function applyThemeColors(colors: ThemeColors): void {
   }, [resolved, activeSource]);
 ```
 
-- [ ] **Step 4: index.html 首屏脚本回放快照** —— 改首个 `<script>`（在 `document.documentElement.classList.add('dark')` 之后追加，保持 ES5 风格）：
+- [x] **Step 4: index.html 首屏脚本回放快照** —— 改首个 `<script>`（在 `document.documentElement.classList.add('dark')` 之后追加，保持 ES5 风格）：
 
 ```js
           try {
@@ -288,7 +288,7 @@ function applyThemeColors(colors: ThemeColors): void {
           }
 ```
 
-- [ ] **Step 5: 跑绿 + 回归 + 提交**
+- [x] **Step 5: 跑绿 + 回归 + 提交**
 
 ```bash
 npx vitest run src/entities/theme src/app/providers src/__tests__ 2>&1 | tail -15
@@ -308,7 +308,7 @@ git add -A && git commit -m "feat(theme): 首屏预注入 preset 调色板快照
 
 **Interfaces:** 无生产代码改动；守卫断言。
 
-- [ ] **Step 1: 写守卫测试（当前即绿，属棘轮型门禁）** —— 新建 `src/__tests__/tailwindPalette.guard.test.ts`：
+- [x] **Step 1: 写守卫测试（当前即绿，属棘轮型门禁）** —— 新建 `src/__tests__/tailwindPalette.guard.test.ts`：
 
 ```ts
 /**
@@ -374,7 +374,7 @@ describe('硬编码 Tailwind 调色板棘轮守卫', () => {
 });
 ```
 
-- [ ] **Step 2: 跑绿 + 提交**
+- [x] **Step 2: 跑绿 + 提交**
 
 ```bash
 npx vitest run src/__tests__/tailwindPalette.guard.test.ts 2>&1 | tail -8
@@ -403,7 +403,7 @@ export function shouldConvertPasteToAttachment(text: string): boolean;
 export function buildPastedTextFileName(existing: ReadonlyArray<{ name: string }>, baseName: string): string;
 ```
 
-- [ ] **Step 1: 写失败测试**（追加到 `useFileUpload.test.ts`，沿用其 `mockFileReader` / `renderHook` 帮手）：
+- [x] **Step 1: 写失败测试**（追加到 `useFileUpload.test.ts`，沿用其 `mockFileReader` / `renderHook` 帮手）：
 
 ```ts
   describe('长文本粘贴转附件', () => {
@@ -499,7 +499,7 @@ describe('粘贴转换纯函数', () => {
 });
 ```
 
-- [ ] **Step 2: 实现** —— `src/shared/lib/hooks/useFileUpload.ts`：
+- [x] **Step 2: 实现** —— `src/shared/lib/hooks/useFileUpload.ts`：
   1. import 增加：`import { translateStatic } from '../i18n/translations';`
   2. 模块级常量 + 纯函数（放在 `preflightAttachment` 附近）：
 ```ts
@@ -570,9 +570,9 @@ export function buildPastedTextFileName(
   'chat.pasted_text_attachment_name': 'pasted-text',
 ```
 
-- [ ] **Step 3: 确认 `.txt` 在白名单** —— 检查 `src/shared/lib/chatAttachmentFormats.ts` 的 `CHAT_DOCUMENT_EXTENSIONS` 含 `txt`（应已含；若不含则加 `txt` 并同步 `CHAT_DOCUMENT_ACCEPT`）。
+- [x] **Step 3: 确认 `.txt` 在白名单** —— 检查 `src/shared/lib/chatAttachmentFormats.ts` 的 `CHAT_DOCUMENT_EXTENSIONS` 含 `txt`（应已含；若不含则加 `txt` 并同步 `CHAT_DOCUMENT_ACCEPT`）。
 
-- [ ] **Step 4: 跑绿 + 提交**
+- [x] **Step 4: 跑绿 + 提交**
 
 ```bash
 npx vitest run src/shared/lib/hooks/__tests__/useFileUpload.test.ts src/widgets/chat/__tests__/ChatInput* src/widgets/welcome 2>&1 | tail -10
@@ -603,17 +603,17 @@ git add -A && git commit -m "feat(composer): 长文本粘贴自动转文本附�
 - `commandPalette.action.<id>.label` / `.desc`（按 `actionCommands` 实际清单逐条补，Step 3 先 grep 全量 id；至少覆盖 new-chat: 新建对话/创建一个新的对话会话 → New Chat/A start new chat session；toggle-theme: 切换主题/在亮色/暗色之间切换 → Toggle Theme/Switch between light and dark；add-project: 添加项目/选择工作目录并登记为项目 → Add Project/Pick a working directory and register it as a project；toggle-right-panel: 切换右侧面板/打开或关闭右侧面板（进度/产物/变更） → Toggle Right Panel/Open or close the right panel (progress/artifacts/changes)）
 - `knowledge.title` 知识库 / Knowledge · `knowledge.current_view` `当前视图:` / `Current view:` · `knowledge.view.browser` 浏览/Browse、`.search` 搜索/Search、`.chat` 对话/Chat、`.graph` 图谱/Graph、`.insights` 洞察/Insights、`.lint` 质量检查/Quality Check、`.review` 内容审核/Content Review、`.sources` 来源文件/Source Files、`.queue` 摄入队列/Ingestion Queue
 
-- [ ] **Step 1: 先加词典 key（zh/en 同模块 `chatAndSider.ts`）**
-- [ ] **Step 2: Sidebar.tsx 改造**
+- [x] **Step 1: 先加词典 key（zh/en 同模块 `chatAndSider.ts`）**
+- [x] **Step 2: Sidebar.tsx 改造**
   - `interface NavItem { path: string; label: string; labelKey: TranslationKey; icon: LucideIcon }`
   - 所有 nav items 填 `labelKey`；`NavGroupDef` 加 `labelKey`，`navGroups` 三组填 `sidebar.group.*`；`settingsNavItem` 填 `sidebar.nav.settings`；
   - `toNavData`：`label: t(item.labelKey)`（删除 agents 特判）；
   - group 渲染与设置项 Tooltip/aria-label 处按 `grep -n "group.label\|settingsNavItem.label\|toNavData" Sidebar.tsx` 逐处替换为 `t(...)`；import `type TranslationKey`（若未导入）。
-- [ ] **Step 3: commandItems.ts + CommandPalette.tsx**
+- [x] **Step 3: commandItems.ts + CommandPalette.tsx**
   - `grep -n "id:" src/widgets/command/commandItems.ts` 列出全部 action id；为每条 NavCommand/ActionCommand 补 `labelKey`/`descriptionKey`；
   - `CommandPalette.tsx`：引入/确认 `useI18n` 的 `t`；`navCommands.map` 与 `actionCommands.map` 的 `label`/`description` 渲染与 `value` 改本地化。
-- [ ] **Step 4: Knowledge.tsx**（如上 Interfaces 所述；`useI18n` 若未导入则补）
-- [ ] **Step 5: 新增 i18n 一致性测试** —— 新建 `src/__tests__/navLabels.i18n.test.ts`（放 `src/__tests__/` 避免 FSD 限制）：
+- [x] **Step 4: Knowledge.tsx**（如上 Interfaces 所述；`useI18n` 若未导入则补）
+- [x] **Step 5: 新增 i18n 一致性测试** —— 新建 `src/__tests__/navLabels.i18n.test.ts`（放 `src/__tests__/` 避免 FSD 限制）：
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -655,7 +655,7 @@ describe('导航/命令 i18n 词典', () => {
 });
 ```
 
-- [ ] **Step 6: 跑绿 + 回归 + 提交**
+- [x] **Step 6: 跑绿 + 回归 + 提交**
 
 ```bash
 npx vitest run src/widgets/layout src/widgets/command src/pages/__tests__ src/__tests__/navLabels.i18n.test.ts 2>&1 | tail -12
@@ -664,6 +664,14 @@ git add -A && git commit -m "feat(i18n): 侧栏导航/命令面板/Knowledge 视
 ```
 
 ---
+
+
+## 执行记录（2026-12-15）
+
+- Task 1 `db0ab6dee`：`entities/theme/preloadSnapshot.ts` + `ThemeProvider` 落快照 + `index.html` 首屏回放；测试改用 `process.cwd()` 读 index.html（jsdom 下 `import.meta.url` 非 file 协议）。
+- Task 2 `6b69f9b0d`：`src/__tests__/tailwindPalette.guard.test.ts`（基线 930）。
+- Task 3 `23dcf2c2e`：`useFileUpload` 长文本粘贴转 `.txt` 附件 + i18n key `chat.pasted_text_attachment_name`（阈值测试 `line\n`×18+line=19 行边界）。
+- Task 4 `7540ac173`：Sidebar/commandItems/CommandPalette/Knowledge i18n 补齐；`architecture-baseline.json` 两个 locale 文件补账（en 936→990、zh 973→1026，新增 53 行 key）。
 
 ## 批次收尾（全部任务完成后）
 
