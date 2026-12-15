@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import type { ProjectMaterial } from '../../../../shared/api/projectApi';
+import { confirmDialog } from '../../../../shared/ui/ConfirmDialog/confirmService';
 import { useResearchWorkspaceStore } from '../../researchWorkspaceStore';
 
 const STATUS_LABEL: Record<ProjectMaterial['status'], string> = {
@@ -126,10 +127,12 @@ export function MaterialsPanel() {
                 key={material.id}
                 material={material}
                 onToggle={(enabled) => void setMaterialEnabled(material.id, enabled)}
-                onRemove={() => {
-                  if (window.confirm('删除这条资料？操作不可撤销。')) {
-                    void removeMaterial(material.id);
-                  }
+                onRemove={async () => {
+                  const ok = await confirmDialog({
+                    title: '删除这条资料？操作不可撤销。',
+                    danger: true,
+                  });
+                  if (ok) void removeMaterial(material.id);
                 }}
               />
             ))}

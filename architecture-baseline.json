@@ -86,7 +86,7 @@
     "scripts/feedback_receiver.py": 1154,
     "src/features/office/OfficePreviewPanel.tsx": 881,
     "src/features/office/useOfficeDocuments.ts": 801,
-    "src/features/playbook/PlaybookCard.tsx": 856,
+    "src/features/playbook/PlaybookCard.tsx": 860,
     "src/features/project-type/MilestoneProgressWidget.test.tsx": 837,
     "src/features/project-type/PolymorphicArchetypeCards.tsx": 879,
     "src/features/send-message/__tests__/useChat.streamingAndGates.test.ts": 962,

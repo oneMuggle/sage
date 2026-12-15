@@ -48,9 +48,11 @@ import { RetryBanner } from './RetryBanner';
 import { SvgDiagramViewer } from './SvgDiagramViewer';
 import { ThinkingDisplay } from './ThinkingDisplay';
 import { ToolGroupToggle } from './ToolGroupToggle';
+import { ToolRunGroupCard } from './ToolRunGroupCard';
 import { TruncationNotice } from './TruncationNotice';
 import { FileChangeCards } from './changes/FileChangeCard';
 import { buildMessageContextMenuItems } from './messageContextMenu';
+import { buildToolCallRuns, summarizeRunStatus } from './toolCallGrouping';
 import { resolveToolRenderer } from './toolRenderers';
 
 interface MessageProps {
@@ -217,6 +219,13 @@ function MessageComponent({
   // （工具分组阈值 / 折叠默认态 / 是否展示思考面板）
   const { mode } = useDisplayMode(message.session_id, message.id);
   const contract = useMemo(() => getDisplayContract(mode), [mode]);
+  // 2026-12-14 (P0-5): 同类连续工具调用聚合（agent 分组路径保持原样；
+  // verbose 契约「完整明细不做工具分组」→ 不分组）
+  const toolRuns = useMemo(
+    () =>
+      agentGroups || mode === 'verbose' ? null : buildToolCallRuns(toolCalls, artifactsByToolCall),
+    [agentGroups, mode, toolCalls, artifactsByToolCall],
+  );
   const [toolGroupExpanded, setToolGroupExpanded] = useState(contract.toolGroupDefaultExpanded);
   // result 档：思考过程与可折叠工具调用统一收进一条汇总条，点一次就地展开完整明细。
   const [resultDetailExpanded, setResultDetailExpanded] = useState(false);
@@ -544,6 +553,21 @@ function MessageComponent({
                       {group.toolCalls.map(({ tc, idx }) => renderOne(tc, idx))}
                     </AgentToolGroup>
                   ));
+                }
+                if (toolRuns) {
+                  return toolRuns.map((run) => {
+                    if (run.kind === 'single') return renderOne(run.tc, run.idx);
+                    return (
+                      <ToolRunGroupCard
+                        key={run.key}
+                        category={run.category}
+                        items={run.items}
+                        status={summarizeRunStatus(run.items)}
+                        renderItem={renderOne}
+                        defaultExpanded={canGroup || resultDetailExpanded ? true : undefined}
+                      />
+                    );
+                  });
                 }
                 return toolCalls.map((tc, idx) => renderOne(tc, idx));
               })()}

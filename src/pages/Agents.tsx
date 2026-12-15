@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 
 import { agentsApi, type AgentProfile, type AgentUpdate } from '../shared/api';
 import { Button, Input, PageHeader } from '../shared/ui';
+import { confirmDialog } from '../shared/ui/ConfirmDialog/confirmService';
 import {
   Dialog,
   DialogContent,
@@ -138,9 +139,12 @@ export function Agents() {
   // M0 (2026-11-03): 删除专家 —— primary 受后端保护；其他需用户二次确认。
   const handleDelete = async () => {
     if (!selectedAgent) return;
-    const confirmed = window.confirm(
-      `确定删除专家「${selectedAgent.name}」(${selectedAgent.id})？\n此操作不可撤销。`,
-    );
+    const confirmed = await confirmDialog({
+      title: '删除专家',
+      message: `确定删除专家「${selectedAgent.name}」(${selectedAgent.id})？此操作不可撤销。`,
+      confirmLabel: '删除',
+      danger: true,
+    });
     if (!confirmed) return;
     try {
       await agentsApi.delete(selectedAgent.id);

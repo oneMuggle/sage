@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { agentsApi, sessionApi, specialistApi, type AgentProfile } from '../shared/api';
 import { useStore } from '../shared/lib/store';
 import { Button, PageHeader } from '../shared/ui';
+import { confirmDialog } from '../shared/ui/ConfirmDialog/confirmService';
 import { ErrorState } from '../shared/ui/ErrorState';
 import { LoadingState } from '../shared/ui/LoadingState';
 import { GroupChatDialog } from '../widgets/specialists/GroupChatDialog';
@@ -180,9 +181,12 @@ export function Specialists() {
   async function handleBatch(action: 'delete' | 'enable' | 'disable') {
     if (selectedIds.size === 0) return;
     if (action === 'delete') {
-      const confirmed = window.confirm(
-        `确定删除选中的 ${selectedIds.size} 位专家？此操作不可撤销。`,
-      );
+      const confirmed = await confirmDialog({
+        title: '批量删除专家',
+        message: `确定删除选中的 ${selectedIds.size} 位专家？此操作不可撤销。`,
+        confirmLabel: '删除',
+        danger: true,
+      });
       if (!confirmed) return;
     }
     setBatchBusy(true);

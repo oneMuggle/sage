@@ -2,6 +2,7 @@
 import { useState } from 'react';
 
 import { useI18n } from '../../../shared/lib/i18n';
+import { confirmDialog } from '../../../shared/ui/ConfirmDialog/confirmService';
 
 import type { RuleGroup } from './ruleTypes';
 
@@ -231,13 +232,12 @@ export function RuleGroupList({
                         aria-label={t('office.rules.group.delete')}
                         className="rounded border border-border px-1.5 py-1 text-xs text-text-secondary hover:bg-bg-hover disabled:opacity-50"
                         disabled={busy}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `${t('office.rules.group.confirmDelete')} (${group.name} · ${group.rules.length} ${t('office.rules.workspace.rulesCount')})`,
-                            )
-                          )
-                            return;
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: `${t('office.rules.group.confirmDelete')} (${group.name} · ${group.rules.length} ${t('office.rules.workspace.rulesCount')})`,
+                            danger: true,
+                          });
+                          if (!ok) return;
                           void onDelete(group.id);
                         }}
                       >

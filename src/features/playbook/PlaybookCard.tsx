@@ -23,6 +23,7 @@ import type {
   PlaybookVersion,
 } from '../../shared/api/playbookApi';
 import { Button } from '../../shared/ui/Button';
+import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 
 import { PlaybookActivityPanel } from './PlaybookActivityPanel';
 import { PlaybookAuthorPanel } from './PlaybookAuthorPanel';
@@ -344,16 +345,18 @@ export function PlaybookCard({ projectId, compact = false }: PlaybookCardProps) 
     });
   };
 
-  const handleCleanupRules = () => {
-    if (!window.confirm(t('playbook.confirm.cleanup'))) return;
+  const handleCleanupRules = async () => {
+    const ok = await confirmDialog({ title: t('playbook.confirm.cleanup'), danger: true });
+    if (!ok) return;
     void run('cleanup-rules', async () => {
       const removed = await playbookApi.cleanupRules(projectId);
       setNotice(tf('playbook.notice.cleaned', { count: removed }));
     });
   };
 
-  const handleUnbind = () => {
-    if (!window.confirm(t('playbook.confirm.unbind'))) return;
+  const handleUnbind = async () => {
+    const ok = await confirmDialog({ title: t('playbook.confirm.unbind'), danger: true });
+    if (!ok) return;
     void run('unbind', async () => {
       const data = await playbookApi.unbind(projectId);
       setCurrent(data);
@@ -678,11 +681,12 @@ export function PlaybookCard({ projectId, compact = false }: PlaybookCardProps) 
             <div key={stage.id} className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (isCurrent) return;
-                  if (window.confirm(tf('playbook.card.confirmSwitch', { stage: stage.label }))) {
-                    void handleConfirmStage(stage.id);
-                  }
+                  const ok = await confirmDialog({
+                    title: tf('playbook.card.confirmSwitch', { stage: stage.label }),
+                  });
+                  if (ok) void handleConfirmStage(stage.id);
                 }}
                 className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors ${
                   isCurrent

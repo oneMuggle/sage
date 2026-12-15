@@ -16,7 +16,7 @@
  * 错误通过 sonner toast 暴露（与项目其它 widget 一致）。
  */
 import { MessageSquare, ShieldAlert } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { usePermissionState } from '../../entities/permission/permissionState';
@@ -24,6 +24,7 @@ import type { PermissionRequest } from '../../shared/api';
 import { invoke } from '../../shared/api/desktopInvoke';
 import { projectApi } from '../../shared/api/projectApi';
 import { useI18n, type TranslationKey } from '../../shared/lib/i18n';
+import { isTextEntryTarget } from '../../shared/lib/isTextEntryTarget';
 import { useStore } from '../../shared/lib/store';
 import { useCurrentWorkspace } from '../../shared/lib/workspaceContext';
 import { ShikiCodeBlock } from '../chat/ShikiCodeBlock';
@@ -67,9 +68,11 @@ export function ApprovalDialog() {
   // 对标 ZCode freeText：拒绝反馈——点「拒绝」先展开输入框（可留空直接确认）
   const [denyReason, setDenyReason] = useState('');
   const [denyExpanded, setDenyExpanded] = useState(false);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
 
   // 新请求到达时重置上一个请求遗留的勾选/提交状态（store 直接替换
-  // currentRequest，组件不卸载，必须显式重置局部 state）
+  // currentRequest，组件不卸载，必须显式重置局部 state）；并主动夺取焦点 ——
+  // 用户可能正在聊天输入框打字，遮罩不聚焦则键盘快捷键（Esc/Ctrl+Enter）收不到。
   const requestId = currentRequest?.request_id ?? null;
   useEffect(() => {
     setRemember(false);
@@ -79,6 +82,7 @@ export function ApprovalDialog() {
     // 对标 ZCode freeText：拒绝反馈输入态随新请求重置
     setDenyReason('');
     setDenyExpanded(false);
+    if (requestId) overlayRef.current?.focus();
   }, [requestId]);
 
   // live-events P1 附带 (2026-09-07): 审批等待 OS 通知 —— 用户不在窗口前
@@ -191,12 +195,23 @@ export function ApprovalDialog() {
          生效 —— 弹出后直接按 Esc 无响应 (与快捷键注册表宣称行为不符)。 */
       tabIndex={-1}
       data-autofocus-overlay=""
-      ref={(node) => {
-        if (node && document.activeElement === document.body) node.focus();
-      }}
+      ref={overlayRef}
       onKeyDown={(e) => {
         // Escape = 拒绝（显式决定，不做静默关闭；后端 fail-closed 语义一致）
-        if (e.key === 'Escape') void answer(false);
+        if (e.key === 'Escape') {
+          void answer(false);
+          return;
+        }
+        // Ctrl/Cmd+Enter：默认允许；焦点在拒绝反馈输入框时提交拒绝（含理由），
+        // 避免用户打拒绝理由时快捷键反向批准。IME 组合态不触发。
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          if (denyExpanded && isTextEntryTarget(e.target)) {
+            void answer(false, denyReason.trim().slice(0, 500));
+          } else {
+            void answer(true);
+          }
+        }
       }}
     >
       <div
@@ -430,6 +445,7 @@ export function ApprovalDialog() {
               <button
                 type="button"
                 data-testid="permission-deny"
+                title={t('permission.shortcut.deny')}
                 disabled={submitting}
                 onClick={() => {
                   // 对标 ZCode freeText：拒绝先展开反馈输入框；已展开时
@@ -443,15 +459,22 @@ export function ApprovalDialog() {
                 className="px-3 py-1.5 text-xs border border-border rounded text-text-secondary hover:text-text hover:bg-bg-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {denyExpanded ? t('permission.deny_confirm') : t('permission.deny')}
+                <kbd className="ml-1.5 text-ui-2xs opacity-70" aria-hidden="true">
+                  Esc
+                </kbd>
               </button>
               <button
                 type="button"
                 data-testid="permission-approve"
+                title={t('permission.shortcut.approve')}
                 disabled={submitting}
                 onClick={() => void answer(true)}
                 className="px-3 py-1.5 text-xs bg-primary text-text-inverse rounded hover:bg-primary-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('permission.approve')}
+                <kbd className="ml-1.5 text-ui-2xs opacity-70" aria-hidden="true">
+                  ⌘/Ctrl+↵
+                </kbd>
               </button>
             </div>
           </div>

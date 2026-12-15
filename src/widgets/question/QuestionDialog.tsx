@@ -17,12 +17,13 @@
  * 错误通过 sonner toast 暴露（与 ApprovalDialog 一致）。
  */
 import { HelpCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useQuestionState } from '../../entities/question/questionState';
 import { invoke } from '../../shared/api/desktopInvoke';
 import { useI18n } from '../../shared/lib/i18n';
+import { isTextEntryTarget } from '../../shared/lib/isTextEntryTarget';
 
 /** questions_answer 应答体（HTTP 恒 200，ok 字段区分成败） */
 interface AnswerResponse {
@@ -88,14 +89,17 @@ export function QuestionDialog() {
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [custom, setCustom] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
 
   // 新提问到达时重置上一个提问遗留的局部 state（store 直接替换
-  // currentQuestion，组件不卸载，必须显式重置）
+  // currentQuestion，组件不卸载，必须显式重置）；并主动夺取焦点 ——
+  // 用户可能正在聊天输入框打字，遮罩不聚焦则键盘快捷键（Esc/数字/Enter）收不到。
   const requestId = currentQuestion?.request_id ?? null;
   useEffect(() => {
     setSelected([]);
     setCustom('');
     setSubmitting(false);
+    if (requestId) overlayRef.current?.focus();
   }, [requestId]);
 
   if (!currentQuestion) return null;
@@ -148,7 +152,32 @@ export function QuestionDialog() {
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     // Escape = 空提交（= 超时语义；不做静默关闭，后端软结果一致）
-    if (e.key === 'Escape') void submit([], null);
+    if (e.key === 'Escape') {
+      void submit([], null);
+      return;
+    }
+    const targetTag = (e.target as HTMLElement | null)?.tagName;
+    const typing = isTextEntryTarget(e.target);
+    if (e.key === 'Enter' && canSubmit && !e.nativeEvent.isComposing) {
+      // 自定义单行输入框 Enter 提交；textarea 保留换行；checkbox/radio/button
+      // 等表单控件交给原生键盘行为（避免"按 Enter 想勾选项却误提交"）。
+      if (typing && targetTag !== 'INPUT') return;
+      if (!typing && targetTag === 'INPUT') return;
+      e.preventDefault();
+      onSubmitClick();
+      return;
+    }
+    if (typing) return;
+    // 1-9 数字键：切换对应选项（单选替换 / 多选 toggle）。
+    // 忽略组合键（Cmd/Ctrl+1 等平台快捷键）与长按重复（避免反复 toggle）。
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (/^[1-9]$/.test(e.key)) {
+      const opt = currentQuestion.options[Number(e.key) - 1];
+      if (opt) {
+        e.preventDefault();
+        toggleOption(opt.label);
+      }
+    }
   };
 
   /* v8 ignore start */
@@ -161,9 +190,7 @@ export function QuestionDialog() {
       role="presentation"
       /* 2026-09 修复: overlay 可聚焦, 保证弹出后直接按 Esc 生效 */
       tabIndex={-1}
-      ref={(node) => {
-        if (node && document.activeElement === document.body) node.focus();
-      }}
+      ref={overlayRef}
       onKeyDown={onKeyDown}
     >
       <div
@@ -222,6 +249,15 @@ export function QuestionDialog() {
                       </span>
                     ) : null}
                   </span>
+                  {index < 9 && (
+                    <kbd
+                      data-testid={`question-option-kbd-${index}`}
+                      aria-hidden="true"
+                      className="ml-auto mt-0.5 shrink-0 rounded border border-border px-1 text-ui-2xs text-muted tabular-nums"
+                    >
+                      {index + 1}
+                    </kbd>
+                  )}
                 </label>
               );
             })}
@@ -247,6 +283,7 @@ export function QuestionDialog() {
 
           <div className="flex items-center justify-between pt-1">
             <div className="flex items-center gap-1.5">
+              <span className="text-ui-2xs text-muted">{t('question.shortcut_hint')}</span>
             </div>
             <button
               type="button"
