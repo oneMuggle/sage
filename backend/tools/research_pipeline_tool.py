@@ -1,7 +1,7 @@
 # ruff: noqa: UP006, UP007, UP035, UP045
 """research_pipeline 一等工具。
 
-action = status | init | confirm | skip | advance | artifacts | record_artifact
+action = status | init | confirm | skip | advance | reopen | reset | artifacts | record_artifact
 
 工具层只做参数解析 + 领域错误到 ``ToolResult`` 的映射；流水线语义
 （checkpoint 确认 / 阶段转换 / 产物 handoff 白名单）全部由
@@ -24,6 +24,7 @@ from backend.research_pipeline.checkpoints import (
     confirm_stage_checkpoint,
     find_current_checkpoint,
     init_pipeline,
+    reopen_stage,
     skip_stage_checkpoint,
 )
 from backend.research_pipeline.handoff import validate_stage_kind
@@ -42,6 +43,8 @@ _ACTIONS = (
     "confirm",
     "skip",
     "advance",
+    "reopen",
+    "reset",
     "artifacts",
     "record_artifact",
 )
@@ -85,7 +88,8 @@ class ResearchPipelineTool(BaseTool):
             description=(
                 "科研流水线一等工具（9 阶段：选题→文献→规划→写作→完整性→审稿→"
                 "修订→终检→终稿）。status/init/artifacts 查询类；confirm/skip/"
-                "advance 修改状态 —— confirm/skip 代表用户决策，仅在用户明确要求时调用。"
+                "advance/reopen/reset 修改状态 —— confirm/skip/reopen/reset 代表用户决策，"
+                "仅在用户明确要求时调用（reopen 只能回退到已到达阶段；reset 重置整个流水线）。"
             ),
             parameters={
                 "type": "object",
@@ -149,6 +153,10 @@ class ResearchPipelineTool(BaseTool):
                 return self._do_skip(state_repo, project_id, kwargs)
             if action == "advance":
                 return self._do_advance(state_repo, project_id, kwargs)
+            if action == "reopen":
+                return self._do_reopen(state_repo, project_id, kwargs)
+            if action == "reset":
+                return self._do_reset(state_repo, project_id, kwargs)
             if action == "artifacts":
                 return self._do_artifacts(db, state_repo, project_id, kwargs)
             return self._do_record_artifact(db, state_repo, project_id, kwargs)
@@ -281,6 +289,49 @@ class ResearchPipelineTool(BaseTool):
             return skip_stage_checkpoint(state, checkpoint_id, reason=reason)
 
         updated = repo.mutate(project_id, _apply)
+        return ToolResult(success=True, content={"state": self._state_content(updated)})
+
+    def _do_reopen(
+        self,
+        repo: PipelineStateRepository,
+        project_id: str,
+        kwargs: Dict[str, Any],
+    ) -> ToolResult:
+        target_raw = str(kwargs.get("target_stage") or "").strip()
+        if not target_raw:
+            return ToolResult(
+                success=False, error="invalid_argument: reopen 需要 target_stage"
+            )
+        target = self._parse_stage(target_raw)
+        reason = kwargs.get("reason")
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _NotInitializedError(
+                    f"流水线未初始化: {project_id}（先调用 action=init）"
+                )
+            return reopen_stage(state, target, reason=str(reason) if reason else None)
+
+        updated = repo.mutate(project_id, _apply)
+        return ToolResult(success=True, content={"state": self._state_content(updated)})
+
+    def _do_reset(
+        self,
+        repo: PipelineStateRepository,
+        project_id: str,
+        kwargs: Dict[str, Any],
+    ) -> ToolResult:
+        start_raw = kwargs.get("start_stage")
+        start = self._parse_stage(str(start_raw)) if start_raw else PipelineStage.IDEATION
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _NotInitializedError(
+                    f"流水线未初始化: {project_id}（先调用 action=init）"
+                )
+            return init_pipeline(project_id=project_id, start_stage=start)
+
+        updated = repo.mutate(project_id, _apply, replace_checkpoints=True)
         return ToolResult(success=True, content={"state": self._state_content(updated)})
 
     def _do_advance(
