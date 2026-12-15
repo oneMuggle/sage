@@ -12,6 +12,7 @@ import { projectApi, type ProjectSummary } from '../../shared/api/projectApi';
 import { skillsApi } from '../../shared/api/skillsApi';
 import type { Skill } from '../../shared/api/types';
 import { getRecentWikiProjects } from '../../shared/api-client/wiki';
+import { useI18n } from '../../shared/lib/i18n';
 import { useStore } from '../../shared/lib/store';
 
 import { actionCommands, navCommands } from './commandItems';
@@ -85,6 +86,7 @@ export function buildCommandPaletteAuditJson(input: CommandPaletteAuditInput = {
 
 export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const { sessions, setCurrentSessionId, createSession, loadSessions } = useStore();
   const { resolved, setMode } = useTheme();
   const [search, setSearch] = useState('');
@@ -377,12 +379,12 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 return (
                   <Command.Item
                     key={item.path}
-                    value={item.label}
+                    value={t(item.labelKey)}
                     onSelect={() => handleNav(item.path)}
                     className="flex items-center gap-2.5 px-3 py-2 rounded-radius-sm text-sm text-text cursor-default select-none aria-selected:bg-primary/10 aria-selected:text-primary data-[disabled]:opacity-50 transition-colors"
                   >
                     <Icon className="w-4 h-4 text-text-muted" />
-                    <span className="flex-1">{item.label}</span>
+                    <span className="flex-1">{t(item.labelKey)}</span>
                     {shortcut && (
                       <kbd className="ml-auto text-xs text-faint bg-bg-muted px-1.5 py-0.5 rounded border border-line">
                         ⌘{shortcut}
@@ -401,14 +403,14 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 return (
                   <Command.Item
                     key={cmd.id}
-                    value={`${cmd.label} ${cmd.description}`}
+                    value={`${t(cmd.labelKey)} ${t(cmd.descriptionKey)}`}
                     onSelect={() => runAction(cmd.id)}
                     className="flex items-center gap-2.5 px-3 py-2 rounded-radius-sm text-sm text-text cursor-default select-none aria-selected:bg-primary/10 aria-selected:text-primary data-[disabled]:opacity-50 transition-colors"
                   >
                     <Icon className="w-4 h-4 text-text-muted" />
                     <div className="flex-1">
-                      <div className="font-medium">{cmd.label}</div>
-                      <div className="text-xs text-text-muted">{cmd.description}</div>
+                      <div className="font-medium">{t(cmd.labelKey)}</div>
+                      <div className="text-xs text-text-muted">{t(cmd.descriptionKey)}</div>
                     </div>
                     {shortcut && (
                       <kbd className="ml-auto text-xs text-faint bg-bg-muted px-1.5 py-0.5 rounded border border-line">
