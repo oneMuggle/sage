@@ -164,6 +164,7 @@
 | 220 | [UI 优化批次 1（P0）：原生弹窗清零、对话框快捷键、思考耗时、工具调用分组](./220-ui-optimization-p0.md) | 14 处 `window.confirm` + 5 处 `alert()` 迁移到 `confirmDialog()`/`toast` + vitest 源码守卫门禁；审批/提问对话框 `Ctrl/Cmd+Enter`/`Esc`/1-9 键与弹窗抢焦点；思考面板流式耗时（cleanup 落缓存、内容哈希键）；连续同类工具调用（explore/execute/changes）分组父卡 + 等待审批态 + verbose 不分组（win7 同步 #3802，含 ComponentsTab 适配） |
 | 221 | [工具参数流式化（tool_call_delta 草稿工具卡）](./221-tool-arg-stream.md) | LLM 流层新增 `tool_call_delta`（index/id/name/arguments_delta）→ AgentEvent → SSE；前端 `streamingToolDrafts` 草稿切片 + 草稿工具卡（参数逐字预览、已生成 N 字符）+ ACTING 到达无缝切换正式卡；草稿永不落库；已出工具增量后失败不重放 + 录放支持 |
 | 222 | [工具渲染器扩展面：动态注册 API + 内置渲染器扩展](./222-tool-renderer-registry.md) | `toolRenderers/registry` 改可变 Map + `registerToolRenderer`/`unregisterToolRenderer`/`listRegisteredToolRenderers`（插件/MCP 扩展入口）；新增 FileRead/Search/Fetch 三个内置渲染器覆盖 read_file/list_dir/grep/glob/symbol/web_fetch/http_download |
+| 223 | [UI 优化批次 2（P1 精选）：主题首屏预注入、调色板棘轮守卫、长文本粘贴转附件、i18n 补齐](./223-ui-optimization-p1.md) | `sage-theme-snapshot` 首屏回放 preset 调色板 + ThemeProvider 初始竞态修复（同步缓存 preset + loadThemePreset 同步 activeSource）；硬编码 Tailwind 调色板棘轮守卫（去注释基线 929）；长文本粘贴（≥2000 字/≥20 行）经预检转 `.txt` 附件；侧栏导航/命令面板/Knowledge 视图标题 zh/en 词典化（win7 同步 #3817） |
 ---
 
 ## 核心章节（基础架构）
