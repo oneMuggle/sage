@@ -57,14 +57,98 @@ describe('runControlStore — task.step.output_delta (P2-Q)', () => {
     expect(useRunControlStore.getState().lastSeqByRunId.get('run-1')).toBe(2);
   });
 
-  it('defaults unknown stream to content and drops malformed payloads', () => {
+  it('drops malformed payloads (unknown stream / missing delta / no task_id)', () => {
     const store = useRunControlStore.getState();
-    store.applyEvent(outputDelta(1, { stream: 'weird', delta: 'x' }));
-    store.applyEvent(outputDelta(2, { stream: 'content', delta: '' }));
-    store.applyEvent(outputDelta(3, { stream: 'content' }));
-    store.applyEvent(outputDelta(4, { stream: 'content', delta: 'ok' }, {})); // 无 task_id
+    store.applyEvent(outputDelta(1, { stream: 'content', delta: 'x' }));
+    store.applyEvent(outputDelta(2, { stream: 'weird', delta: 'bad' })); // 未知流丢弃
+    store.applyEvent(outputDelta(3, { delta: 'no-stream' })); // 缺 stream 丢弃
+    store.applyEvent(outputDelta(4, { stream: 'content', delta: '' }));
+    store.applyEvent(outputDelta(5, { stream: 'content' }));
+    store.applyEvent(outputDelta(6, { stream: 'content', delta: 'ok' }, {})); // 无 task_id
 
     expect(liveFor()).toEqual([{ seq: 1, stream: 'content', delta: 'x' }]);
+  });
+
+  it('prunes finalized live chunks when a boundary (non-output) task event arrives', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(outputDelta(1, { stream: 'content', delta: '段一' }));
+    store.applyEvent(outputDelta(2, { stream: 'content', delta: '续' }));
+    expect(liveFor()).toHaveLength(2);
+
+    // 边界事件（sink 在其前已 flush 输出段）→ 裁剪 seq < 3 的实时块
+    store.applyEvent(
+      event({
+        seq: 3,
+        event_id: 'evt-3',
+        event_type: 'task.step.started',
+        entity: { task_id: 't1', agent_id: 'agent-1', step_id: 'tool-c1' },
+        payload: { step_id: 'tool-c1', step_name: 'read_file' },
+      }),
+    );
+    expect(liveFor()).toBeUndefined();
+
+    // 新一段实时输出（seq > 边界）重新可见
+    store.applyEvent(outputDelta(4, { stream: 'content', delta: '段二' }));
+    expect(liveFor()).toEqual([{ seq: 4, stream: 'content', delta: '段二' }]);
+  });
+
+  it('boundary of another task does not prune this task, terminal event prunes all', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(outputDelta(1, { stream: 'content', delta: 't1 输出' }));
+    store.applyEvent(
+      event({
+        seq: 2,
+        event_id: 'evt-2',
+        event_type: 'task.step.started',
+        entity: { task_id: 't2', agent_id: 'agent-2', step_id: 'tool-x' },
+        payload: { step_id: 'tool-x', step_name: 'bash' },
+      }),
+    );
+    expect(liveFor('t1')).toHaveLength(1);
+
+    store.applyEvent(
+      event({
+        seq: 3,
+        event_id: 'evt-3',
+        event_type: 'task.succeeded',
+        entity: { task_id: 't1', agent_id: 'agent-1' },
+      }),
+    );
+    expect(liveFor('t1')).toBeUndefined();
+    expect(useRunControlStore.getState().liveOutputByRunId.get('run-1')).toBeUndefined();
+  });
+
+  it('reuses the eventsByRunId map reference for output_delta events', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(event({ seq: 1, event_id: 'evt-1', event_type: 'task.started' }));
+    const mapBefore = useRunControlStore.getState().eventsByRunId;
+    store.applyEvent(outputDelta(2, { stream: 'content', delta: 'x' }));
+    expect(useRunControlStore.getState().eventsByRunId).toBe(mapBefore);
+  });
+
+  it('setRunSnapshot prunes live buffers for tasks missing from the snapshot', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(outputDelta(1, { stream: 'content', delta: 'keep' }, { task_id: 't1' }));
+    store.applyEvent(outputDelta(2, { stream: 'content', delta: 'gone' }, { task_id: 't-ghost' }));
+    store.setRunSnapshot({
+      run_id: 'run-1',
+      status: 'running',
+      summary: {},
+      last_event_seq: 2,
+      updated_at: 1,
+      tasks: [
+        {
+          task_id: 't1',
+          agent_id: 'agent-1',
+          status: 'running',
+          current_step_id: null,
+          output_preview: null,
+          error: null,
+        },
+      ],
+    });
+    expect(liveFor('t1')).toHaveLength(1);
+    expect(liveFor('t-ghost')).toBeUndefined();
   });
 
   it('trims live output buffer to bounded tail (chunks)', () => {

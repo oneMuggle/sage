@@ -45,7 +45,15 @@ function summarizeArgs(args: unknown): string {
   }
 }
 
-function ReasoningBlock({ text, mode }: { text: string; mode: DisplayMode }) {
+function ReasoningBlock({
+  text,
+  mode,
+  testId = 'task-transcript-reasoning',
+}: {
+  text: string;
+  mode: DisplayMode;
+  testId?: string;
+}) {
   // verbose（完整明细）与 detail 一样默认展开思考块。
   const open = mode === 'detail' || mode === 'verbose';
   const label =
@@ -55,7 +63,7 @@ function ReasoningBlock({ text, mode }: { text: string; mode: DisplayMode }) {
   return (
     <details
       open={open}
-      data-testid="task-transcript-reasoning"
+      data-testid={testId}
       className="rounded border border-border/60 bg-bg-hover/40 px-2 py-1"
     >
       <summary className="cursor-pointer text-ui-2xs text-text-muted select-none">{label}</summary>
@@ -209,32 +217,21 @@ export function TaskTranscriptPanel({
 }: TaskTranscriptPanelProps) {
   const { mode } = useDisplayMode(sessionId ?? null, null);
   // P2-Q: 订阅 canonical output_delta 的实时输出缓冲（run → task → 增量块）。
+  // 已完成段由 store 在边界事件（非 output_delta 任务事件）到达时裁剪掉，
+  // 这里只保留当前在飞段 —— 无需与 REST 消息做 seq cutoff 对账（REST 行
+  // seq 与 canonical seq 不同空间，且回填可能滞后于下一迭代的实时块）。
   const liveChunks = useRunControlStore(
     (s) => s.liveOutputByRunId.get(runId)?.get(taskId) ?? EMPTY_LIVE_CHUNKS,
   );
-  const liveKey = `${runId}:${taskId}`;
-  // REST 回填出新行时 cutoff 推进到当前最新 chunk seq —— 之前的实时文本
-  // 已由权威 transcript 行固化，seq 去重避免重复渲染。cutoff 带 key 隔离
-  // run/task 切换（旧 task 的 cutoff 不得压住新 task 的低位 seq）。
-  const [liveCutoff, setLiveCutoff] = useState<{ key: string; seq: number }>({
-    key: '',
-    seq: 0,
-  });
-  const latestLiveSeqRef = useRef(0);
-  useEffect(() => {
-    latestLiveSeqRef.current = liveChunks.length > 0 ? liveChunks[liveChunks.length - 1].seq : 0;
-  }, [liveChunks]);
-  const liveCutoffSeq = liveCutoff.key === liveKey ? liveCutoff.seq : 0;
   const liveText = useMemo(() => {
     let content = '';
     let reasoning = '';
     for (const chunk of liveChunks) {
-      if (chunk.seq <= liveCutoffSeq) continue;
       if (chunk.stream === 'reasoning') reasoning += chunk.delta;
       else content += chunk.delta;
     }
     return { content, reasoning };
-  }, [liveChunks, liveCutoffSeq]);
+  }, [liveChunks]);
   const hasLiveText = liveText.content.length > 0 || liveText.reasoning.length > 0;
   const { messages, loading, error, refresh } = useTaskTranscript({
     runId,
@@ -243,19 +240,15 @@ export function TaskTranscriptPanel({
     live,
     liveStreaming: live && hasLiveText,
   });
-  const prevMessagesRef = useRef(messages);
+  // 边界事件裁剪掉在飞段（live 文本 有→无）时立即拉一次 REST 固化 ——
+  // 否则权威行要等降频轮询（10s）才出现，文本会出现空窗。
+  const hadLiveTextRef = useRef(false);
   useEffect(() => {
-    // REST 回填出新行（尾 seq 变化）→ 推进 cutoff 去重已固化文本；挂载/重置
-    // 产生的空数组新引用不算回填（否则会把刚到的实时块误隐藏）。
-    const prev = prevMessagesRef.current;
-    if (prev === messages) return;
-    prevMessagesRef.current = messages;
-    const prevLastSeq = prev.length > 0 ? prev[prev.length - 1].seq : 0;
-    const nextLastSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
-    if (nextLastSeq !== prevLastSeq) {
-      setLiveCutoff({ key: liveKey, seq: latestLiveSeqRef.current });
+    if (hadLiveTextRef.current && !hasLiveText) {
+      refresh();
     }
-  }, [messages, liveKey]);
+    hadLiveTextRef.current = hasLiveText;
+  }, [hasLiveText, refresh]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [followupDraft, setFollowupDraft] = useState('');
 
@@ -326,7 +319,11 @@ export function TaskTranscriptPanel({
           {/* P2-Q: 实时输出尾块（output_delta 流；REST 回填后按 seq cutoff 去重） */}
           {liveText.reasoning && (
             <div className="mt-2" data-testid="task-transcript-live-reasoning">
-              <ReasoningBlock text={liveText.reasoning} mode={mode} />
+              <ReasoningBlock
+                text={liveText.reasoning}
+                mode={mode}
+                testId="task-transcript-live-reasoning-block"
+              />
             </div>
           )}
           {liveText.content && (
