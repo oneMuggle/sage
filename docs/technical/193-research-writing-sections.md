@@ -87,7 +87,22 @@ DTO 增加 `draft` 字段；`create_writing_router` 增加 `section_writer_facto
 **测试**：`test_references.py`（13 例）、`test_export_router.py`（7 例，含 DOCX 读回与
 粗斜体）、`FinalizeStage.test.tsx`（7 例）、`WritingStage.test.tsx` 新增 2 例草稿同步。
 
-## 八、相关文档
+## 八、导入已有稿件（2026-12-15）
+
+- 后端 `POST /api/v1/research-writing/sessions/import`：`{workspace_path, workspace_id?,
+  title?, draft, passport_dir?}` → 创建 `assembled` 写作会话（无大纲/分节；title 缺省取
+  首个 `# 标题` 或首行 60 字符/「导入稿件」）；空 draft / 空 workspace_path → 400。
+- export 文献池加载改 fail-open：`_export_papers(session)` 直读 `load_passport`
+  （无护照/装载失败 → `()`，References 为空、未知 key 进 `unknown_keys`），
+  导入稿无护照也能导出。
+- 前端 `DraftImportDialog`（粘贴 + .md/.txt 文件读取）：`listTemplates()` 探测后端——
+  可用则 `importDraft` 持久化会话（第 12 个 IPC `research_writing_import_draft`，
+  manifest 521 条），不可用则只写 `store.draft`；入口：写作阶段头部、
+  完整性检查空稿提示、模拟审稿空稿提示。
+- 测试：`test_export_router.py` 新增 5 例（导入/派生标题/空稿 400/无护照导出/带护照导出）；
+  前端 `DraftImportDialog.test.tsx` 4 例 + store/ResearchWorkspace/阶段入口新增用例。
+
+## 九、相关文档
 
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§191 文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md)

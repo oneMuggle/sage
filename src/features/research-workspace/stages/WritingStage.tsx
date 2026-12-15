@@ -11,6 +11,7 @@ import { memo, useEffect, useState } from 'react';
 
 import { projectApi } from '../../../shared/api/projectApi';
 import { researchWritingApi } from '../../../shared/api/researchWritingApi';
+import { DraftImportDialog } from '../components/DraftImportDialog';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { LegacyDraftEditor } from '../components/writing/LegacyDraftEditor';
@@ -25,6 +26,8 @@ export const WritingStage = memo(function WritingStage() {
   const [workspacePath, setWorkspacePath] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [sessionStatus, setSessionStatus] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,7 +65,18 @@ export const WritingStage = memo(function WritingStage() {
   const assembled = sessionStatus === 'assembled';
 
   return (
-    <StageShell title="论文写作" description="分节写作：生成大纲、逐节写作与引用核验、汇编成稿。">
+    <StageShell
+      title="论文写作"
+      description="分节写作：生成大纲、逐节写作与引用核验、汇编成稿。"
+      actions={
+        <button
+          className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover"
+          onClick={() => setImportOpen(true)}
+        >
+          导入已有稿件
+        </button>
+      }
+    >
       {mode === 'probing' ? (
         <p className="py-6 text-center text-sm text-text-muted">正在检测后端写作能力…</p>
       ) : mode === 'legacy' ? (
@@ -75,6 +89,7 @@ export const WritingStage = memo(function WritingStage() {
         </div>
       ) : workspacePath && activeProjectId ? (
         <WritingWorkspace
+          key={reloadKey}
           workspacePath={workspacePath}
           projectId={activeProjectId}
           onStatusChange={setSessionStatus}
@@ -89,6 +104,11 @@ export const WritingStage = memo(function WritingStage() {
             ? `写作未完成：${sessionStatus ?? '尚未创建写作会话'}（可先跳过本阶段）`
             : null
         }
+      />
+      <DraftImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={() => setReloadKey((key) => key + 1)}
       />
     </StageShell>
   );

@@ -128,6 +128,17 @@ describe('researchWorkspaceStore', () => {
       expect(useResearchWorkspaceStore.getState().pipelineState).toEqual(state);
     });
 
+    it('指定起始阶段时以 startStage 初始化', async () => {
+      const state = makeState({ current_stage: 'review' });
+      mockPipeline.get.mockRejectedValue(new Error('not found'));
+      mockPipeline.init.mockResolvedValue(state);
+
+      await useResearchWorkspaceStore.getState().openProject('project-1', 'review');
+
+      expect(mockPipeline.init).toHaveBeenCalledWith('project-1', 'review');
+      expect(useResearchWorkspaceStore.getState().pipelineState).toEqual(state);
+    });
+
     it('get 与 init 都失败时记录错误', async () => {
       mockPipeline.get.mockRejectedValue(new Error('not found'));
       mockPipeline.init.mockRejectedValue(new Error('init boom'));
