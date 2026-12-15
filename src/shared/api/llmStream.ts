@@ -11,6 +11,8 @@ export type AgentState =
   | 'acting'
   | 'observing'
   | 'content_delta'
+  // 2026-12-15 (P2-O): 工具参数流式增量（与 types/chatAndEventTypes.ts 同步）
+  | 'tool_call_delta'
   // 2026-10-13: LLM 重试事件（与 types/chatAndEventTypes.ts 同步）
   | 'retry'
   | 'done'

@@ -9,6 +9,8 @@ docstring）；本模块提供 tee 录制与按序回放两个纯 I/O 生成器�
 
 - ``{"kind": "content_delta", "text": str}``
 - ``{"kind": "reasoning_delta", "text": str}``
+- ``{"kind": "tool_call_delta", "delta": {index,id,name,arguments_delta}}``
+  （P2-O 工具参数流式增量）
 - ``{"kind": "response", "response": {LLMResponse asdict}}``
 - ``{"kind": "error", "message": str}``（录制中途异常——回放时重现为
   同位置抛错，保证失败路径也可测）
@@ -77,6 +79,8 @@ async def record_stream_events(
                 line = {"kind": "content_delta", "text": payload}
             elif kind == "reasoning_delta":
                 line = {"kind": "reasoning_delta", "text": payload}
+            elif kind == "tool_call_delta":
+                line = {"kind": "tool_call_delta", "delta": payload}
             elif kind == "response":
                 line = {"kind": "response", "response": _response_to_dict(payload)}
             else:
@@ -119,6 +123,9 @@ async def replay_stream_events(
                     yield "content_delta", event.get("text") or ""
                 elif kind == "reasoning_delta":
                     yield "reasoning_delta", event.get("text") or ""
+                elif kind == "tool_call_delta":
+                    delta = event.get("delta")
+                    yield "tool_call_delta", delta if isinstance(delta, dict) else {}
                 elif kind == "response":
                     yield "response", _response_from_dict(event.get("response") or {})
                 elif kind == "error":

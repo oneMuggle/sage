@@ -23,13 +23,15 @@ pytestmark = pytest.mark.unit
 # ---------------------- 枚举值 & 字符串继承 ----------------------
 
 
-def test_agent_state_enum_has_seventeen_states():
-    """状态机应有 17 个状态:IDLE/THINKING/REASONING/REASONING_DELTA/ACTING/OBSERVING/
-    CONTENT_DELTA/RETRY/HEARTBEAT/PERMISSION_REQUEST/ASK_USER_QUESTION/STEP_DONE/
-    ITERATION_CHECKPOINT/AWAITING_STEP_CONFIRM/STEER_CONSUMED/DONE/FAILED。
+def test_agent_state_enum_has_eighteen_states():
+    """状态机应有 18 个状态:IDLE/THINKING/REASONING/REASONING_DELTA/ACTING/OBSERVING/
+    CONTENT_DELTA/TOOL_CALL_DELTA/RETRY/HEARTBEAT/PERMISSION_REQUEST/ASK_USER_QUESTION/
+    STEP_DONE/ITERATION_CHECKPOINT/AWAITING_STEP_CONFIRM/STEER_CONSUMED/DONE/FAILED。
 
     CONTENT_DELTA 由 I4 引入,用于流式 LLM 响应 — 每个 token chunk 推一个
     CONTENT_DELTA 事件,前端 appendContent 累积实现逐字渲染。
+    TOOL_CALL_DELTA 由工具参数流式化 (P2-O, 2026-12-15) 引入 — ACTING 之前
+    实时下发 arguments 增量（index/id/name/arguments_delta），前端渲染草稿工具卡。
     REASONING 用于携带 LLM 思考/推理过程内容（reasoning_content）。
     PERMISSION_REQUEST 由 M1 工具安全加固引入 — 工具调用需要用户审批时
     携带 permission_request 字段,前端渲染审批对话框。
@@ -48,7 +50,7 @@ def test_agent_state_enum_has_seventeen_states():
     STEER_CONSUMED 由插话暂存区 (2026-11-07) 引入 — run_loop 迭代边界消费
     待处理插话时下发,前端据此移除暂存 chip 并将消息落到聊天历史。
     """
-    assert len(AgentState) == 17
+    assert len(AgentState) == 18
 
 
 def test_agent_state_enum_string_inheritance():
@@ -89,6 +91,7 @@ def test_agent_state_iteration_order():
         "acting",
         "observing",
         "content_delta",
+        "tool_call_delta",  # 2026-12-15 P2-O: 工具参数流式增量
         "retry",  # 2026-10-13: LLM 重试可见性
         "heartbeat",  # 2026-10-26: 重试退避心跳(只喂 watchdog,不渲染 UI)
         "permission_request",  # M1 工具安全加固

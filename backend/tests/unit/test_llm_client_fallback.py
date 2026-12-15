@@ -6,6 +6,7 @@
 每实例至多触发一次。
 """
 
+import json
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
@@ -243,6 +244,59 @@ async def test_stream_no_replay_after_content_yielded():
         with pytest.raises(LLMError):
             await _drain()
     # TIMEOUT 可重试但已出增量 → 一次尝试即终止, 不打 fallback
+    assert len(seen) == 1
+    assert seen[0] == "gpt-4o"
+
+
+@pytest.mark.asyncio()
+async def test_stream_no_replay_after_tool_delta_yielded():
+    """P2-O：已产出 tool_call_delta 后失败 → 终止; 不重试、不降级重放。"""
+    client = _make_client(fallback_model="gpt-4o-mini")
+    seen = []
+
+    class _ToolDeltaFailCM(_StreamCM):
+        async def aiter_lines(self):
+            chunk = {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_1",
+                                    "function": {
+                                        "name": "bash",
+                                        "arguments": '{"cmd":',
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+            yield f"data: {json.dumps(chunk)}"
+            raise httpx.ReadTimeout("mid-stream failure")
+
+    cms = [_ToolDeltaFailCM()]
+    with patch.object(client, "_get_client") as mock_get_client:
+        mock_http = Mock()
+
+        def _stream(method, url, json=None, **kwargs):
+            seen.append(json["model"])
+            return cms.pop(0)
+
+        mock_http.stream = Mock(side_effect=_stream)
+        mock_get_client.return_value = mock_http
+
+        async def _drain():
+            async for _evt in client.chat_stream_events(
+                [{"role": "user", "content": "hi"}]
+            ):
+                pass
+
+        with pytest.raises(LLMError):
+            await _drain()
+    # 已出工具增量 → 一次尝试即终止，不打 fallback
     assert len(seen) == 1
     assert seen[0] == "gpt-4o"
 

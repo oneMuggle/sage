@@ -22,6 +22,7 @@ const cases: Array<[AgentState, string | null, string?]> = [
   ['reasoning_delta', null],
   ['reasoning_final', null],
   ['content_delta', null],
+  ['tool_call_delta', null], // P2-O: 参数增量由草稿工具卡展示，不覆盖气泡占位
   ['idle', null],
   ['done', null],
   ['task_plan', null],
@@ -66,6 +67,13 @@ describe('agentStateToPhase', () => {
   it('null / undefined → null', () => {
     expect(agentStateToPhase(null)).toBeNull();
     expect(agentStateToPhase(undefined)).toBeNull();
+  });
+
+  it('tool_call_delta → Wrench + 生成参数 (P2-O)', () => {
+    expect(agentStateToPhase('tool_call_delta')).toEqual({
+      iconName: 'Wrench',
+      label: '生成参数',
+    });
   });
 });
 
