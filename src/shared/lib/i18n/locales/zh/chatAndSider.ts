@@ -15,6 +15,7 @@ export const zhChatAndSider = {
   'taskCenter.shellClose': '关闭',
   // ─── 侧边栏 ───────────────────────
   'sidebar.brand': 'Sage',
+  'chat.pasted_text_attachment_name': '粘贴文本',
   'sidebar.nav.chat': '对话',
   'sidebar.nav.memory': '记忆',
   'sidebar.nav.knowledge': '知识库',

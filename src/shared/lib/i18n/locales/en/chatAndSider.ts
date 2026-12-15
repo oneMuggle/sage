@@ -17,6 +17,7 @@ export const enChatAndSider = {
   'taskCenter.shellClose': 'Close',
   // ─── Sidebar ──────────────────────
   'sidebar.brand': 'Sage',
+  'chat.pasted_text_attachment_name': 'pasted-text',
   'sidebar.nav.chat': 'Chat',
   'sidebar.nav.memory': 'Memory',
   'sidebar.nav.knowledge': 'Knowledge',

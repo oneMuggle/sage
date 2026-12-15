@@ -10,11 +10,14 @@ import {
   CHAT_DOCUMENT_ACCEPT,
   CHAT_DOCUMENT_EXTENSIONS,
   CHAT_IMAGE_MIME_TYPES,
+  LONG_PASTE_CHAR_THRESHOLD,
   MAX_ATTACHMENT_COUNT,
   MAX_ATTACHMENT_SIZE,
+  buildPastedTextFileName,
   formatFileUploadJson,
   formatFileUploadSummary,
   preflightAttachment,
+  shouldConvertPasteToAttachment,
   useFileUpload,
 } from '../useFileUpload';
 
@@ -389,5 +392,93 @@ describe('formatFileUploadSummary / formatFileUploadJson', () => {
       isDragOver: true,
       supportedExtensionCount: CHAT_DOCUMENT_EXTENSIONS.size,
     });
+  });
+});
+
+describe('粘贴转换纯函数', () => {
+  it('shouldConvertPasteToAttachment: 字数或行数超阈值才转附件', () => {
+    expect(shouldConvertPasteToAttachment('a'.repeat(LONG_PASTE_CHAR_THRESHOLD - 1))).toBe(false);
+    expect(shouldConvertPasteToAttachment('a'.repeat(LONG_PASTE_CHAR_THRESHOLD))).toBe(true);
+    expect(shouldConvertPasteToAttachment('line\n'.repeat(18) + 'line')).toBe(false);
+    expect(shouldConvertPasteToAttachment('line\n'.repeat(20))).toBe(true);
+    expect(shouldConvertPasteToAttachment('   ')).toBe(false);
+  });
+  it('buildPastedTextFileName: 撞名时追加 -2/-3 后缀', () => {
+    expect(buildPastedTextFileName([], '粘贴文本')).toBe('粘贴文本.txt');
+    expect(buildPastedTextFileName([{ name: '粘贴文本.txt' }], '粘贴文本')).toBe('粘贴文本-2.txt');
+    expect(
+      buildPastedTextFileName([{ name: '粘贴文本.txt' }, { name: '粘贴文本-2.txt' }], '粘贴文本'),
+    ).toBe('粘贴文本-3.txt');
+  });
+});
+
+describe('长文本粘贴转附件', () => {
+  function pasteEvent(text: string, withFile = false) {
+    const preventDefault = vi.fn();
+    const items = withFile
+      ? [
+          {
+            kind: 'file',
+            type: 'text/plain',
+            getAsFile: () => makeFile('clip.txt', 'text/plain'),
+          },
+        ]
+      : [];
+    return {
+      preventDefault,
+      clipboardData: { items, getData: () => text },
+    } as never;
+  }
+
+  it('超过阈值的长文本粘贴 → 转成 .txt 附件（走既有 files 通道）并阻止默认粘贴', () => {
+    const flush = mockFileReader();
+    const { result } = renderHook(() => useFileUpload());
+    const evt = pasteEvent('line\n'.repeat(300));
+    act(() => {
+      result.current.handlePaste(evt);
+      flush();
+    });
+    expect((evt as { preventDefault: ReturnType<typeof vi.fn> }).preventDefault).toHaveBeenCalled();
+    expect(result.current.files).toHaveLength(1);
+    expect(result.current.files[0].type).toBe('text/plain');
+    expect(result.current.files[0].name.endsWith('.txt')).toBe(true);
+    expect(result.current.files[0].status).toBe('ready');
+  });
+
+  it('短文本粘贴保持默认行为（不拦截、不产生附件）', () => {
+    const { result } = renderHook(() => useFileUpload());
+    const evt = pasteEvent('hello world');
+    act(() => {
+      result.current.handlePaste(evt);
+    });
+    expect((evt as { preventDefault: ReturnType<typeof vi.fn> }).preventDefault).not.toHaveBeenCalled();
+    expect(result.current.files).toHaveLength(0);
+  });
+
+  it('连续粘贴长文本 → 文件名自动去重（-2 后缀）', () => {
+    const flush = mockFileReader();
+    const { result } = renderHook(() => useFileUpload());
+    act(() => {
+      result.current.handlePaste(pasteEvent('x'.repeat(2001)));
+      flush();
+    });
+    act(() => {
+      result.current.handlePaste(pasteEvent('y'.repeat(2001)));
+      flush();
+    });
+    expect(result.current.files).toHaveLength(2);
+    expect(result.current.files[0].name).not.toBe(result.current.files[1].name);
+    expect(result.current.files[1].name).toMatch(/-2\.txt$/);
+  });
+
+  it('剪贴板含文件时仍走原文件通道（不受长文本分支影响）', () => {
+    const flush = mockFileReader();
+    const { result } = renderHook(() => useFileUpload());
+    const evt = pasteEvent('x'.repeat(3000), true);
+    act(() => {
+      result.current.handlePaste(evt);
+      flush();
+    });
+    expect(result.current.files.map((f) => f.name)).toEqual(['clip.txt']);
   });
 });

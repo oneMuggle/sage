@@ -7,6 +7,7 @@ import {
   MAX_ATTACHMENT_COUNT,
   MAX_ATTACHMENT_SIZE,
 } from '../chatAttachmentFormats';
+import { translateStatic } from '../i18n/translations';
 
 export {
   CHAT_DOCUMENT_ACCEPT,
@@ -55,6 +56,31 @@ export function preflightAttachment(
     return { ok: false, reason: 'duplicate' };
   }
   return { ok: true };
+}
+
+/** 2026-12-15: 长文本粘贴转文本附件阈值（与 ZCode/pi 的 paste-to-attachment 对齐）。 */
+export const LONG_PASTE_CHAR_THRESHOLD = 2000;
+export const LONG_PASTE_LINE_THRESHOLD = 20;
+
+export function shouldConvertPasteToAttachment(text: string): boolean {
+  if (!text.trim()) return false;
+  if (text.length >= LONG_PASTE_CHAR_THRESHOLD) return true;
+  return text.split('\n').length >= LONG_PASTE_LINE_THRESHOLD;
+}
+
+/** 生成不与已有附件重名的文本附件名：`<base>.txt` → `<base>-2.txt` → … */
+export function buildPastedTextFileName(
+  existing: ReadonlyArray<{ name: string }>,
+  baseName: string,
+): string {
+  const names = new Set(existing.map((e) => e.name));
+  let candidate = `${baseName}.txt`;
+  let n = 2;
+  while (names.has(candidate)) {
+    candidate = `${baseName}-${n}.txt`;
+    n += 1;
+  }
+  return candidate;
 }
 
 export interface AttachedFile {
@@ -260,8 +286,11 @@ export function useFileUpload(): UseFileUploadReturn {
   }, []);
 
   // U13 (对标增强第二轮批次 B): 剪贴板粘贴图片 — 与按钮上传同管道
-  // (G6 images 附件)。剪贴板无文件时不 preventDefault,保持默认文本粘贴。
+  // (G6 images 附件)。剪贴板无文件时保持默认文本粘贴（2026-12-15 起超阈值
+  // 文本转为 .txt 附件，见下）。
   // P2 (2026-11-04): 扩展为粘贴任意文件（非图片走 addFile 文档通道）。
+  // 2026-12-15 (UI 优化批次 2 / P1-9): 无文件但文本超阈值（≥2000 字或 ≥20 行）
+  // 时转成 .txt 附件走既有附件管道，避免大段文本灌满输入框。
   const handlePaste = useCallback(
     (e: React.ClipboardEvent) => {
       const items = Array.from(e.clipboardData?.items ?? []);
@@ -269,7 +298,19 @@ export function useFileUpload(): UseFileUploadReturn {
         .filter((item) => item.kind === 'file')
         .map((item) => item.getAsFile())
         .filter((file): file is File => file !== null);
-      if (pastedFiles.length === 0) return;
+      if (pastedFiles.length === 0) {
+        const text = e.clipboardData?.getData('text/plain') ?? '';
+        if (shouldConvertPasteToAttachment(text)) {
+          e.preventDefault();
+          const baseName = translateStatic('chat.pasted_text_attachment_name');
+          const name = buildPastedTextFileName(
+            [...filesRef.current, ...imagesRef.current],
+            baseName,
+          );
+          addFile(new File([text], name, { type: 'text/plain' }));
+        }
+        return;
+      }
       e.preventDefault();
       pastedFiles.forEach((file) => {
         if (file.type.startsWith('image/')) addImage(file);
