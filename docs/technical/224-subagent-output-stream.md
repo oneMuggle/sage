@@ -40,11 +40,14 @@ canonical 事件枚举已有 `task.step.output_delta`（`StepEventType.STEP_OUTP
   （run → task → `LiveOutputChunk{seq, stream, delta}[]`）；`applyEvent` 对
   `task.step.output_delta` 严格校验载荷（`delta` 非空字符串、`stream ∈
   {content, reasoning}`，其余丢弃）并汇聚，尾截断（≤200 块 / ≤32k 字符）；
-  **任意非 output_delta 的任务事件 = 边界**：sink 已在其前 flush 完输出段 →
-  裁剪该 task 中 `seq < 边界 seq` 的实时块（只留在飞段；终态/等待事件同时
-  完成缓冲回收，`setRunSnapshot` 再按快照 task 集合清理）；**不写入
-  `eventsByRunId` 时间线历史**且已有历史时复用同一 Map 引用（防洪泛挤掉
-  状态事件 / 避免每条 delta 克隆 Map 触发整页重渲染）；`resetAll` 复位。
+  **白名单边界事件**（sink 在 flush 输出后发布的 `task.step.started/
+  completed/failed`、`task.waiting_*`、`task.approval_*`、`task.started` 与
+  任务终态）到达时裁剪该 task 中 `seq < 边界 seq` 的已完成段实时块（只留在
+  飞段；`task.paused/resumed`、`run.plan.updated`、`lane.stalled` 等不裁剪，
+  防误删在飞输出）；终态/等待事件同时完成缓冲回收，`setRunSnapshot` 按快照
+  task 集合清理且保留 seq 高于快照水位线的在飞块；**不写入 `eventsByRunId`
+  时间线历史**且已有历史时复用同一 Map 引用（防洪泛挤掉状态事件 / 避免每条
+  delta 克隆 Map 触发整页重渲染）；`resetAll` 复位。
 - `src/widgets/chat/progress/TaskTranscriptPanel.tsx`：订阅 `liveOutputByRunId`；
   REST 消息之后渲染「实时输出」尾块（`task-transcript-live-reasoning` 内嵌
   独立 testid 的 ReasoningBlock + `task-transcript-live-assistant` 流式文本 +
@@ -53,7 +56,8 @@ canonical 事件枚举已有 `task.step.output_delta`（`StepEventType.STEP_OUTP
   有实时文本时自动跟随滚动。
 - `src/widgets/chat/progress/useTaskTranscript.ts`：新选项 `liveStreaming`——
   `live && liveStreaming` 时轮询间隔 2s→10s（`LIVE_STREAM_POLL_INTERVAL_MS`），
-  其余保持 2s；重置与手动刷新不变。
+  其余保持 2s；在飞请求期间到达的 refresh 请求排队补跑（不再被 inflight
+  守卫丢弃）；重置与手动刷新不变。
 - `src/widgets/chat/progress/TaskDetailView.tsx`：`orchEvents` 过滤
   `task.step.output_delta`（状态时间线不逐块展示，实时文本由 Transcript 尾块承载）。
 
@@ -66,13 +70,14 @@ canonical 事件枚举已有 `task.step.output_delta`（`StepEventType.STEP_OUTP
   **95 passed** + `test_orch_events` / `test_orch_events_repo` /
   `test_snapshot_store` / `test_lane_board` **123 passed**；ruff / py38 扫描
   0 违规。
-- 前端：新增 `runControlStore.outputDelta.test.ts`（11 例：汇聚/畸形载荷丢弃/
-  边界裁剪/跨 task 不误裁/终态回收/Map 引用复用/快照清理/块与字符尾截断/
-  超大单块/投影函数/resetAll）与 `useTaskTranscript.live.test.ts`（2s vs 10s
-  降频，fake timers）；`TaskTranscriptPanel.test.tsx` 新增 4 例（实时尾块、
-  边界裁剪后 refresh、REST 回填不影响下一迭代实时输出、任务切换保留新任务
-  实时输出）；`entities/orchestration` + `widgets/chat/progress` 定向回归
-  **27 文件 / 178 例全绿**；`tsc --noEmit` / eslint / prettier 通过。
+- 前端：新增 `runControlStore.outputDelta.test.ts`（13 例：汇聚/畸形载荷丢弃/
+  边界裁剪/跨 task 不误裁/非边界事件不裁剪/终态回收/Map 引用复用/快照清理
+  与水位线保护/块与字符尾截断/超大单块/投影函数/resetAll）与
+  `useTaskTranscript.live.test.ts`（3 例：2s vs 10s 降频、在飞刷新排队，fake
+  timers）；`TaskTranscriptPanel.test.tsx` 新增 4 例（实时尾块、边界裁剪后
+  refresh、REST 回填不影响下一迭代实时输出、任务切换保留新任务实时输出）；
+  `entities/orchestration` + `widgets/chat/progress` 定向回归
+  **27 文件 / 181 例全绿**；`tsc --noEmit` / eslint / prettier 通过。
 
 ## 4. 风险与后续
 
