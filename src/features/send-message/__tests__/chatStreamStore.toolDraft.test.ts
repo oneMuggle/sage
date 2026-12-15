@@ -132,6 +132,13 @@ describe('streamingToolDrafts', () => {
       name: 'bash',
     });
     expect(slots().streamingToolDrafts.map((d) => d.index)).toEqual([0]);
+    // 再次消费同名（已无同名）→ 空名草稿兜底被收编
+    useChatStreamStore.getState().consumeToolCallDraft(SESS, {
+      iteration: 0,
+      id: 'call_new2',
+      name: 'bash',
+    });
+    expect(slots().streamingToolDrafts).toEqual([]);
   });
 
   it('consumeToolCallDraft 同名多个候选时按最小 index 消费（对齐 build() 排序）', () => {
