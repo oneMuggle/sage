@@ -21,7 +21,8 @@ deepseek-harness `tool-call-delta`：参数边生成边出卡，`ACTING` 到达�
   为槽位当前已知值（首块后补全），无任何增量的 chunk 不产事件；`build()`
   聚合逻辑不变。
 - **`_chat_stream_events_raw`**：`tool_calls` 分支逐条 `yield ("tool_call_delta", d)`
-  并更新 `first_token_at`；新增 `saw_tool_delta` 计入 `nothing_yielded`
+  （不更新 `first_token_at` —— TTFT 只计文本/推理首 token）；新增
+  `saw_tool_delta` 计入 `nothing_yielded`
   ——已下发工具增量后流失败直接终止（不重试/降级重放，否则草稿参数重复
   拼接）；重试/回退/端点切换重置段同步清零。
 - **`AgentState.TOOL_CALL_DELTA = "tool_call_delta"`** + `AgentEvent.tool_call_delta`
@@ -73,7 +74,7 @@ deepseek-harness `tool-call-delta`：参数边生成边出卡，`ACTING` 到达�
   草稿预览与 `agentStateMapping.test.ts` 映射；`send-message` +
   `widgets/chat` + mapping 定向回归 **259 文件 / 1516 例全绿**。
 - 门禁：ruff / py38 兼容扫描 0 违规；`tsc --noEmit` 通过；架构棘轮按协议
-  更新（agent.py 4854 / llm_client.py 1908 / chatStreamStore.ts 1088 /
+  更新（agent.py 4854 / llm_client.py 1909 / chatStreamStore.ts 1088 /
   useChat.ts 1284 / chatAndEventTypes.ts 1235）。
 
 ## 4. 风险与后续

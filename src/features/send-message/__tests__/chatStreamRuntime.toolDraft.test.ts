@@ -3,9 +3,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentEvent } from '../../../shared/api';
-
-import { selectSessionSlots, useChatStreamStore } from '../chatStreamStore';
 import { applyTransparencyAndToolEvents } from '../chatStreamRuntime';
+import { selectSessionSlots, useChatStreamStore } from '../chatStreamStore';
 import { draftsToToolCalls } from '../toolCallDraft';
 
 const SESS = 'sess-rt';
