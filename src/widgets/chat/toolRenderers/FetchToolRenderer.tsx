@@ -44,6 +44,7 @@ export function FetchToolRenderer({ tc }: { tc: ToolCall }) {
           ) : null}
         </span>
       }
+      summary={<span className="text-ui-xs" />}
       defaultCollapsed
     >
       <div className="font-mono text-ui-2xs text-text-secondary py-0.5 break-all">{url}</div>

@@ -91,15 +91,15 @@ export function FileReadToolRenderer({ tc }: { tc: ToolCall }) {
         </span>
       }
       summary={
-        badge ? (
-          <span className="text-ui-xs" data-testid="file-read-badge">
-            {badge}
-          </span>
-        ) : undefined
+        <span className="text-ui-xs" data-testid="file-read-badge">
+          {badge ?? ''}
+        </span>
       }
       defaultCollapsed
     >
-      <div className="font-mono text-ui-2xs text-text-secondary py-0.5">{targetPath}</div>
+      {targetPath !== fileName ? (
+        <div className="font-mono text-ui-2xs text-text-secondary py-0.5">{targetPath}</div>
+      ) : null}
       {!isList && <ToolEvidencePreview tc={tc} status={status} />}
     </ToolCallCard>
   );

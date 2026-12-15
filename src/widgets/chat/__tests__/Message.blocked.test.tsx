@@ -77,7 +77,7 @@ describe('Message 渲染拦截卡片（R19-W1）', () => {
   it('普通工具结果不渲染卡片，仍显示原始结果', () => {
     const ok: ToolCall = {
       id: 'tc-2',
-      name: 'web_fetch',
+      name: 'custom_tool',
       args: { url: 'https://example.com/x' },
       result: '抓取成功：正文内容',
     };
