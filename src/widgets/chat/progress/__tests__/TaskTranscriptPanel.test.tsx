@@ -5,7 +5,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { TaskTranscriptResponse } from '../../../../shared/api/orchEvents';
+import { useRunControlStore } from '../../../../entities/orchestration/runControlStore';
+import type { RunEvent, TaskTranscriptResponse } from '../../../../shared/api/orchEvents';
 import { orchRunControlClient } from '../../../../shared/api/orchRunControlClient';
 import { TaskTranscriptPanel } from '../TaskTranscriptPanel';
 
@@ -179,5 +180,77 @@ describe('TaskTranscriptPanel', () => {
     await waitFor(() =>
       expect(screen.getByTestId('task-transcript-fetch-error')).toHaveTextContent('ipc down'),
     );
+  });
+
+  // ------------------------------------------------------------------
+  // P2-Q: output_delta 实时输出尾块
+  // ------------------------------------------------------------------
+
+  function outputDeltaEvent(seq: number, payload: Record<string, unknown>): RunEvent {
+    return {
+      event_id: `evt-${seq}`,
+      run_id: 'run-1',
+      seq,
+      event_type: 'task.step.output_delta',
+      occurred_at: 1_700_000_000_000 + seq,
+      producer: 'subagent-runner',
+      producer_generation: 1,
+      entity: { task_id: 't1', agent_id: 'researcher' },
+      payload,
+      visibility: 'user',
+      schema_version: 'run-events@1.0',
+    };
+  }
+
+  it('渲染 output_delta 实时输出尾块（P2-Q）', async () => {
+    getTaskTranscriptMock.mockResolvedValue({
+      run_id: 'run-1',
+      task_id: 't1',
+      messages: [],
+      next_seq: 0,
+      has_more: false,
+    });
+    useRunControlStore.getState().resetAll();
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(1, { stream: 'reasoning', delta: '思考中' }));
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(2, { stream: 'content', delta: '实时结论' }));
+
+    render(<TaskTranscriptPanel runId="run-1" taskId="t1" live />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('task-transcript-live-assistant')).toHaveTextContent('实时结论'),
+    );
+    expect(screen.getByTestId('task-transcript-live-reasoning')).toHaveTextContent('思考中');
+    expect(screen.queryByTestId('task-transcript-empty')).toBeNull();
+  });
+
+  it('REST 回填新行后按 seq cutoff 去重实时尾块（P2-Q）', async () => {
+    getTaskTranscriptMock.mockResolvedValue({
+      run_id: 'run-1',
+      task_id: 't1',
+      messages: [],
+      next_seq: 0,
+      has_more: false,
+    });
+    useRunControlStore.getState().resetAll();
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(1, { stream: 'content', delta: '实时结论' }));
+
+    render(<TaskTranscriptPanel runId="run-1" taskId="t1" live />);
+    await waitFor(() =>
+      expect(screen.getByTestId('task-transcript-live-assistant')).toHaveTextContent('实时结论'),
+    );
+
+    // 下一次手动刷新返回权威行 → cutoff 推进到 seq 1 → 实时尾块被去重隐藏
+    getTaskTranscriptMock.mockResolvedValue(fixture());
+    fireEvent.click(screen.getByTestId('task-transcript-refresh'));
+
+    await waitFor(() => expect(screen.getByTestId('task-transcript-goal')).toBeInTheDocument());
+    expect(screen.queryByTestId('task-transcript-live-assistant')).toBeNull();
+    expect(screen.queryByTestId('task-transcript-live-reasoning')).toBeNull();
   });
 });

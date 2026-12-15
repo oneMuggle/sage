@@ -9,12 +9,19 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  type LiveOutputChunk,
+  useRunControlStore,
+} from '../../../entities/orchestration/runControlStore';
 import type { DisplayMode } from '../../../features/chat/displayMode/types';
 import { useDisplayMode } from '../../../features/chat/displayMode/useDisplayMode';
 import type { TaskTranscriptMessage } from '../../../shared/api/orchEvents';
 
 import { formatDuration } from './progressFormat';
 import { useTaskTranscript } from './useTaskTranscript';
+
+/** P2-Q: store 无该 task 实时输出时的稳定空数组（避免 selector 每次返回新引用）。 */
+const EMPTY_LIVE_CHUNKS: LiveOutputChunk[] = [];
 
 interface TaskTranscriptPanelProps {
   runId: string;
@@ -201,12 +208,54 @@ export function TaskTranscriptPanel({
   onFollowup,
 }: TaskTranscriptPanelProps) {
   const { mode } = useDisplayMode(sessionId ?? null, null);
+  // P2-Q: 订阅 canonical output_delta 的实时输出缓冲（run → task → 增量块）。
+  const liveChunks = useRunControlStore(
+    (s) => s.liveOutputByRunId.get(runId)?.get(taskId) ?? EMPTY_LIVE_CHUNKS,
+  );
+  const liveKey = `${runId}:${taskId}`;
+  // REST 回填出新行时 cutoff 推进到当前最新 chunk seq —— 之前的实时文本
+  // 已由权威 transcript 行固化，seq 去重避免重复渲染。cutoff 带 key 隔离
+  // run/task 切换（旧 task 的 cutoff 不得压住新 task 的低位 seq）。
+  const [liveCutoff, setLiveCutoff] = useState<{ key: string; seq: number }>({
+    key: '',
+    seq: 0,
+  });
+  const latestLiveSeqRef = useRef(0);
+  useEffect(() => {
+    latestLiveSeqRef.current = liveChunks.length > 0 ? liveChunks[liveChunks.length - 1].seq : 0;
+  }, [liveChunks]);
+  const liveCutoffSeq = liveCutoff.key === liveKey ? liveCutoff.seq : 0;
+  const liveText = useMemo(() => {
+    let content = '';
+    let reasoning = '';
+    for (const chunk of liveChunks) {
+      if (chunk.seq <= liveCutoffSeq) continue;
+      if (chunk.stream === 'reasoning') reasoning += chunk.delta;
+      else content += chunk.delta;
+    }
+    return { content, reasoning };
+  }, [liveChunks, liveCutoffSeq]);
+  const hasLiveText = liveText.content.length > 0 || liveText.reasoning.length > 0;
   const { messages, loading, error, refresh } = useTaskTranscript({
     runId,
     taskId,
     enabled: true,
     live,
+    liveStreaming: live && hasLiveText,
   });
+  const prevMessagesRef = useRef(messages);
+  useEffect(() => {
+    // REST 回填出新行（尾 seq 变化）→ 推进 cutoff 去重已固化文本；挂载/重置
+    // 产生的空数组新引用不算回填（否则会把刚到的实时块误隐藏）。
+    const prev = prevMessagesRef.current;
+    if (prev === messages) return;
+    prevMessagesRef.current = messages;
+    const prevLastSeq = prev.length > 0 ? prev[prev.length - 1].seq : 0;
+    const nextLastSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
+    if (nextLastSeq !== prevLastSeq) {
+      setLiveCutoff({ key: liveKey, seq: latestLiveSeqRef.current });
+    }
+  }, [messages, liveKey]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [followupDraft, setFollowupDraft] = useState('');
 
@@ -233,13 +282,13 @@ export function TaskTranscriptPanel({
     setFollowupDraft('');
   };
 
-  // 运行中在靠近底部时自动跟随新消息（用户上翻时不打扰）。
+  // 运行中在靠近底部时自动跟随新消息/实时输出（用户上翻时不打扰）。
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !live) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     if (nearBottom) el.scrollTop = el.scrollHeight;
-  }, [messages, live]);
+  }, [messages, liveText, live]);
 
   return (
     <div data-testid="task-transcript-panel" className="flex flex-col gap-2">
@@ -261,7 +310,7 @@ export function TaskTranscriptPanel({
           加载失败：{error}
         </div>
       )}
-      {messages.length === 0 ? (
+      {messages.length === 0 && !hasLiveText ? (
         <div data-testid="task-transcript-empty" className="text-xs text-text-muted">
           {loading ? '加载中…' : '暂无过程记录（任务可能尚未开始）'}
         </div>
@@ -274,6 +323,24 @@ export function TaskTranscriptPanel({
               </li>
             ))}
           </ul>
+          {/* P2-Q: 实时输出尾块（output_delta 流；REST 回填后按 seq cutoff 去重） */}
+          {liveText.reasoning && (
+            <div className="mt-2" data-testid="task-transcript-live-reasoning">
+              <ReasoningBlock text={liveText.reasoning} mode={mode} />
+            </div>
+          )}
+          {liveText.content && (
+            <div
+              data-testid="task-transcript-live-assistant"
+              className="mt-2 flex items-baseline gap-1 rounded border border-border/60 bg-surface px-2 py-1 text-xs text-text whitespace-pre-wrap break-words"
+            >
+              <span>{liveText.content}</span>
+              <span
+                aria-hidden="true"
+                className="inline-block w-1 h-3 bg-primary animate-pulse shrink-0"
+              />
+            </div>
+          )}
         </div>
       )}
       {canFollowup && onFollowup && (
