@@ -83,6 +83,10 @@ interface ResearchWorkspaceState {
   }) => Promise<void>;
   /** 跳过当前阶段 checkpoint（需理由）并推进 */
   skipStageAndAdvance: (reason: string) => Promise<void>;
+  /** 回到已到达的某阶段重做（向后或原地；追加新 checkpoint） */
+  reopenStage: (targetStage: PipelineStageValue, reason?: string) => Promise<void>;
+  /** 重置流水线（可选起始阶段；保留产物/护照/写作会话） */
+  resetPipeline: (startStage?: PipelineStageValue) => Promise<void>;
   /** 刷新当前状态 */
   refreshState: () => Promise<void>;
   /** 手动切换查看阶段 */
@@ -240,6 +244,38 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
       set({ pipelineState: state, viewingStage: null, loading: false });
     } catch (err) {
       const message = err instanceof Error ? err.message : '跳过失败';
+      set({ error: message, loading: false });
+    }
+  },
+
+  reopenStage: async (targetStage, reason) => {
+    const { activeProjectId } = get();
+    if (!activeProjectId) return;
+    set({ loading: true, error: null });
+    try {
+      const state = await researchPipelineApi.reopen(activeProjectId, targetStage, reason);
+      set({ pipelineState: state, viewingStage: null, loading: false });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '回退阶段失败';
+      set({ error: message, loading: false });
+    }
+  },
+
+  resetPipeline: async (startStage) => {
+    const { activeProjectId } = get();
+    if (!activeProjectId) return;
+    set({ loading: true, error: null });
+    try {
+      const state = await researchPipelineApi.reset(activeProjectId, startStage);
+      set({
+        pipelineState: state,
+        viewingStage: null,
+        peerReviewReport: null,
+        revisionSession: null,
+        loading: false,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '重置流水线失败';
       set({ error: message, loading: false });
     }
   },

@@ -249,3 +249,38 @@ def test_concurrent_confirm_has_single_winner(tmp_path: Path) -> None:
     assert sum(1 for result in results if result.success) == 1
     errors = [result.error or "" for result in results if not result.success]
     assert any("不可确认" in error for error in errors)
+
+
+def test_reopen_and_reset_actions(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    _confirm_and_advance(tool, target_stage="literature")
+    _confirm_and_advance(tool, target_stage="planning")
+
+    reopened = tool.execute(
+        action="reopen", target_stage="literature", reason="补文献"
+    )
+    assert reopened.success, reopened.error
+    state = tool.execute(action="status").content["state"]
+    assert state["current_stage"] == "literature"
+    assert state["checkpoints"][-1]["status"] == "pending"
+    assert state["checkpoints"][-1]["note"] == "补文献"
+
+    forward = tool.execute(action="reopen", target_stage="finalize")
+    assert not forward.success
+    assert "invalid_transition" in (forward.error or "")
+
+    missing_target = tool.execute(action="reopen")
+    assert not missing_target.success
+    assert "invalid_argument" in (missing_target.error or "")
+
+    reset = tool.execute(action="reset", start_stage="review")
+    assert reset.success, reset.error
+    state = tool.execute(action="status").content["state"]
+    assert state["current_stage"] == "review"
+    assert len(state["checkpoints"]) == 1
+
+    reset_default = tool.execute(action="reset")
+    assert reset_default.success
+    state = tool.execute(action="status").content["state"]
+    assert state["current_stage"] == "ideation"

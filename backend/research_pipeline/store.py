@@ -161,18 +161,25 @@ class PipelineStateRepository:
                 ),
             )
 
-    def mutate(self, project_id: str, mutate_fn):
+    def mutate(self, project_id: str, mutate_fn, *, replace_checkpoints: bool = False):
         """单一 ``BEGIN IMMEDIATE`` 事务内的 read-modify-write。
 
         与 REST / 智能体工具并发时防止丢更新：状态在锁内重新读取，``mutate_fn``
         的返回值在同一事务内落库。``mutate_fn`` 接收 ``Optional[PipelineState]``
         （None = 未初始化），返回 ``Optional[PipelineState]``；返回 None 表示
         不落库（只读或本次无变更），此时返回读到的状态。
+        ``replace_checkpoints=True`` 先删除该项目既有 checkpoint 行再写入
+        （用于 reset 这类整体替换语义）。
         """
         with self._transaction() as conn:
             state = self._get_with_conn(conn, project_id)
             updated = mutate_fn(state)
             if updated is not None:
+                if replace_checkpoints:
+                    conn.execute(
+                        "DELETE FROM research_pipeline_checkpoints WHERE project_id = ?",
+                        (project_id,),
+                    )
                 self._save_with_conn(conn, updated)
             return updated if updated is not None else state
 
@@ -205,9 +212,9 @@ class SqliteStateStore:
         self.repository.save(state)
         return state
 
-    async def mutate(self, project_id: str, mutate_fn):
+    async def mutate(self, project_id: str, mutate_fn, **kwargs):
         """异步外观：事务内 read-modify-write（见仓储同名方法）。"""
-        return self.repository.mutate(project_id, mutate_fn)
+        return self.repository.mutate(project_id, mutate_fn, **kwargs)
 
     async def get(self, project_id: str) -> Optional[PipelineState]:
         return self.repository.get(project_id)

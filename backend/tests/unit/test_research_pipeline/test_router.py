@@ -237,3 +237,78 @@ def test_state_persists_across_router_instances(db):
     loaded = client2.get("/api/v1/research-pipeline/p-persist").json()
     assert loaded["checkpoints"][0]["status"] == "confirmed"
     assert loaded["checkpoints"][0]["note"] == "持久化验证"
+
+
+def test_reopen_returns_to_earlier_stage(client):
+    state = _init(client)
+    cp = _current_checkpoint(state)
+    assert _confirm(client, "p1", cp["id"]).status_code == 200
+    resp = _advance(client, "p1", target_stage="literature")
+    assert resp.status_code == 200, resp.text
+    cp2 = _current_checkpoint(resp.json())
+    assert _confirm(client, "p1", cp2["id"]).status_code == 200
+    assert _advance(client, "p1", target_stage="planning").status_code == 200
+
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/reopen",
+        json={"target_stage": "literature", "reason": "补充文献"},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["current_stage"] == "literature"
+    assert data["status"] == "active"
+    latest = _current_checkpoint(data)
+    assert latest["status"] == "pending"
+    assert latest["note"] == "补充文献"
+
+
+def test_reopen_forward_jump_rejected(client):
+    _init(client)
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/reopen",
+        json={"target_stage": "review"},
+    )
+    assert resp.status_code == 409
+    assert "不能向前跳转" in resp.json()["detail"]
+
+
+def test_reopen_invalid_stage_and_uninitialized(client):
+    _init(client)
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/reopen",
+        json={"target_stage": "nope"},
+    )
+    assert resp.status_code == 400
+    resp = client.post(
+        "/api/v1/research-pipeline/missing/reopen",
+        json={"target_stage": "ideation"},
+    )
+    assert resp.status_code == 404
+
+
+def test_reset_replaces_state_and_accepts_start_stage(client):
+    state = _init(client)
+    cp = _current_checkpoint(state)
+    assert _confirm(client, "p1", cp["id"]).status_code == 200
+    assert _advance(client, "p1", target_stage="literature").status_code == 200
+
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/reset", json={"start_stage": "review"}
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["current_stage"] == "review"
+    assert data["status"] == "active"
+    assert len(data["checkpoints"]) == 1
+    assert data["checkpoints"][0]["status"] == "pending"
+
+    resp = client.post("/api/v1/research-pipeline/p1/reset", json={})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["current_stage"] == "ideation"
+
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/reset", json={"start_stage": "nope"}
+    )
+    assert resp.status_code == 400
+    resp = client.post("/api/v1/research-pipeline/missing/reset", json={})
+    assert resp.status_code == 404
