@@ -578,10 +578,20 @@ class StreamToolCallAggregator:
         # index -> {"id": str, "name": str, "arguments": str}
         self._partials: Dict[int, Dict[str, str]] = {}
 
-    def feed(self, delta_tool_calls: Any) -> None:
-        """消费一个 chunk 的 ``delta.tool_calls``（list 或 None），非法形状静默跳过。"""
+    def feed(self, delta_tool_calls: Any) -> List[Dict[str, Any]]:
+        """消费一个 chunk 的 ``delta.tool_calls``（list 或 None），非法形状静默跳过。
+
+        P2-O 工具参数流式化：返回本次消费出的增量事件列表（供上层实时下发
+        ``tool_call_delta``）——每项::
+
+            {"index": int, "id": str, "name": str, "arguments_delta": str}
+
+        id/name 为槽位当前已知值（首块后补全）；``arguments_delta`` 为本块新增的
+        参数片段。无任何增量（非法形状 / 空 chunk）→ 空列表。
+        """
+        events: List[Dict[str, Any]] = []
         if not isinstance(delta_tool_calls, list):
-            return
+            return events
         for delta in delta_tool_calls:
             if not isinstance(delta, dict):
                 continue
@@ -589,16 +599,33 @@ class StreamToolCallAggregator:
             if isinstance(index, bool) or not isinstance(index, int):
                 index = 0
             slot = self._partials.setdefault(index, {"id": "", "name": "", "arguments": ""})
+            id_before, name_before = slot["id"], slot["name"]
             if isinstance(delta.get("id"), str) and delta["id"] and not slot["id"]:
                 slot["id"] = delta["id"]
+            arguments_piece = ""
             function = delta.get("function")
-            if not isinstance(function, dict):
+            if isinstance(function, dict):
+                if isinstance(function.get("name"), str) and function["name"] and not slot["name"]:
+                    slot["name"] = function["name"]
+                piece = function.get("arguments")
+                if isinstance(piece, str):
+                    arguments_piece = piece
+                    slot["arguments"] += piece
+            if (
+                not arguments_piece
+                and slot["id"] == id_before
+                and slot["name"] == name_before
+            ):
                 continue
-            if isinstance(function.get("name"), str) and function["name"] and not slot["name"]:
-                slot["name"] = function["name"]
-            arguments_piece = function.get("arguments")
-            if isinstance(arguments_piece, str):
-                slot["arguments"] += arguments_piece
+            events.append(
+                {
+                    "index": index,
+                    "id": slot["id"],
+                    "name": slot["name"],
+                    "arguments_delta": arguments_piece,
+                }
+            )
+        return events
 
     def build(self) -> List[LLMToolCall]:
         """按 index 升序输出聚合结果；name 为空的残缺调用丢弃。"""
@@ -1513,6 +1540,9 @@ class LLMClient:
             content_parts: List[str] = []
             reasoning_parts: List[str] = []
             finish_reason: Optional[str] = None
+            # P2-O：已下发过 tool_call_delta —— 计入 nothing_yielded（增量后失败
+            # 不可重放，否则草稿参数会重复拼接）。
+            saw_tool_delta = False
             stream_model: str = hop.model
             stream_usage: Optional[Dict[str, Any]] = None
             # Task 5 (2026-09-15): capture pricing snapshot before stream
@@ -1619,7 +1649,10 @@ class LLMClient:
                                     yield ("content_delta", content_piece)
 
                                 if delta.get("tool_calls"):
-                                    aggregator.feed(delta["tool_calls"])
+                                    for _td in aggregator.feed(delta["tool_calls"]):
+                                        first_token_at = first_token_at or time.monotonic()
+                                        saw_tool_delta = True
+                                        yield ("tool_call_delta", _td)
                         break  # 流正常结束
 
                     except Exception as e:
@@ -1628,7 +1661,11 @@ class LLMClient:
                         except LLMError as llm_err:
                             last_llm_err = llm_err
                             has_failed_once = True
-                            nothing_yielded = not content_parts and not reasoning_parts
+                            nothing_yielded = (
+                                not content_parts
+                                and not reasoning_parts
+                                and not saw_tool_delta
+                            )
                             can_fallback = (
                                 not fallback_used
                                 and hop.fallback_model
@@ -1659,6 +1696,7 @@ class LLMClient:
                                     aggregator = StreamToolCallAggregator()
                                     content_parts = []
                                     reasoning_parts = []
+                                    saw_tool_delta = False
                                     finish_reason = None
                                     stream_usage = None
                                     continue
@@ -1705,6 +1743,7 @@ class LLMClient:
                             aggregator = StreamToolCallAggregator()
                             content_parts = []
                             reasoning_parts = []
+                            saw_tool_delta = False
                             finish_reason = None
                             stream_usage = None
                             # 2026-10-26: 退避等待期间每 5s 发一次 heartbeat 事件,
@@ -1723,7 +1762,9 @@ class LLMClient:
                 self._record_hop_health(hop, True)
                 break
 
-            nothing_yielded = not content_parts and not reasoning_parts
+            nothing_yielded = (
+                not content_parts and not reasoning_parts and not saw_tool_delta
+            )
             self._record_hop_health(hop, False, last_llm_err.type.value)
             hop_errors.append(
                 f"{hop.endpoint_name or hop.endpoint_id or hop.base_url}: "
@@ -1754,6 +1795,7 @@ class LLMClient:
                 aggregator = StreamToolCallAggregator()
                 content_parts = []
                 reasoning_parts = []
+                saw_tool_delta = False
                 finish_reason = None
                 stream_usage = None
                 hop_index += 1

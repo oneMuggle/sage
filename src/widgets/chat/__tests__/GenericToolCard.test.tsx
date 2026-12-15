@@ -106,4 +106,19 @@ describe('GenericToolCard', () => {
 
     expect(within(evidence).getByTestId('tool-evidence-full').textContent).toContain('ENOENT');
   });
+
+  it('shows a streaming args preview for draft tool calls (P2-O)', () => {
+    renderCard(
+      makeTc({
+        name: 'write_file',
+        args: {},
+        streamingArgs: '{"path": "src/a.ts", "content": "x"}',
+        streamingArgsLength: 380,
+      }),
+    );
+
+    expect(screen.getByTestId('tool-status')).toHaveAttribute('aria-label', '运行中');
+    expect(screen.getByTestId('tool-streaming-args').textContent).toContain('src/a.ts');
+    expect(screen.getByTestId('tool-streaming-args-length').textContent).toBe('已生成 380 字符');
+  });
 });

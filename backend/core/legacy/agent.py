@@ -2915,6 +2915,17 @@ class SageAgent:
                                             reasoning=payload,
                                             agent_id=self.agent_id,
                                         )
+                                    elif evt_kind == "tool_call_delta":
+                                        # 2026-12-15 (P2-O): 工具参数增量。ACTING
+                                        # 之前实时下发，前端渲染草稿工具卡
+                                        #（参数逐字追加）；payload 为
+                                        # {index, id, name, arguments_delta}。
+                                        yield AgentEvent(
+                                            state=AgentState.TOOL_CALL_DELTA,
+                                            iteration=i,
+                                            tool_call_delta=payload,
+                                            agent_id=self.agent_id,
+                                        )
                                     elif evt_kind == "retry":
                                         # 2026-10-13: LLM 请求重试事件。转成
                                         # AgentEvent(RETRY) 让前端实时显示重试

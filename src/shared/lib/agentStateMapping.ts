@@ -102,6 +102,7 @@ export function agentStateToText(state: AgentState, toolName?: string): string |
     case 'workspace_changed': // right-panel R5: 变更信号进 changesListStore,不进气泡占位
     case 'sources_used': // R81: 参考来源写入消息 sources,不进气泡占位
     case 'citation_report': // P2-4: 引用接地报告写入 client_meta,不进气泡占位
+    case 'tool_call_delta': // P2-O: 参数增量由草稿工具卡展示,不覆盖气泡占位
     case 'wave_progress': // 编排可观测性 (2026-12): wave 推进事件进 store,不进气泡占位
       return null;
     case 'suspended': // A4 Suspend-Resume: 挂起等 wake, 不渲染气泡占位 (2026-09 补齐)
@@ -144,6 +145,8 @@ export function agentStateToPhase(state: AgentState | null | undefined): PhaseDi
       return { iconName: 'Brain', label: '推理中' };
     case 'acting':
       return { iconName: 'Wrench', label: '执行工具' };
+    case 'tool_call_delta': // P2-O: 工具参数生成中（草稿工具卡已出）
+      return { iconName: 'Wrench', label: '生成参数' };
     case 'permission_request':
       // M1: 等待用户审批 — 指示器显示"等待确认"而非执行阶段
       return { iconName: 'Wrench', label: '等待确认' };

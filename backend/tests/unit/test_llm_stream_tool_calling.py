@@ -130,6 +130,33 @@ def test_aggregator_ignores_non_list_and_synthesizes_id():
     assert calls[0].arguments == "{}"
 
 
+def test_aggregator_feed_returns_delta_events():
+    """P2-O：feed 追加返回增量事件（index/id/name/arguments_delta）。"""
+    agg = StreamToolCallAggregator()
+    first = agg.feed([
+        {"index": 0, "id": "call_1", "function": {"name": "read_file", "arguments": '{"path": "a"'}}
+    ])
+    assert first == [
+        {
+            "index": 0,
+            "id": "call_1",
+            "name": "read_file",
+            "arguments_delta": '{"path": "a"',
+        }
+    ]
+    second = agg.feed([{"index": 0, "function": {"arguments": ', "b"'}}])
+    assert second == [
+        {"index": 0, "id": "call_1", "name": "read_file", "arguments_delta": ', "b"'}
+    ]
+    # 非法/空 chunk 与无任何增量的 chunk → 空列表（不产事件）
+    assert agg.feed(None) == []
+    assert agg.feed("garbage") == []
+    assert agg.feed([{"index": 0}]) == []
+    # 聚合结果不变
+    calls = agg.build()
+    assert calls[0].arguments == '{"path": "a", "b"'
+
+
 # =============================================================================
 # LLMClient.chat_stream_events
 # =============================================================================
@@ -197,6 +224,48 @@ async def test_chat_stream_events_aggregates_tool_calls():
     assert final.tool_calls[0].id == "call_9"
     # content_delta 与 tool_calls 可共存
     assert "让我先看状态。" in [p for k, p in events if k == "content_delta"]
+
+
+@pytest.mark.asyncio()
+async def test_chat_stream_events_yields_tool_call_deltas():
+    """P2-O：tool_calls 增量实时产出 tool_call_delta 事件（ACTING 之前）。"""
+    client = _make_client()
+    _wire_stream(
+        client,
+        [
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "call_7", "function": {"name": "write_file", "arguments": '{"path":'}},
+            ]}}]},
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "function": {"arguments": ' "a.md"}'}},
+            ]}}]},
+            "data: [DONE]",
+        ],
+    )
+
+    events = []
+    async for kind, payload in client.chat_stream_events(
+        [{"role": "user", "content": "hi"}],
+        tools=[{"type": "function", "function": {"name": "write_file"}}],
+    ):
+        events.append((kind, payload))
+
+    kinds = [k for k, _ in events]
+    assert kinds == ["tool_call_delta", "tool_call_delta", "response"]
+    assert events[0][1] == {
+        "index": 0,
+        "id": "call_7",
+        "name": "write_file",
+        "arguments_delta": '{"path":',
+    }
+    assert events[1][1] == {
+        "index": 0,
+        "id": "call_7",
+        "name": "write_file",
+        "arguments_delta": ' "a.md"}',
+    }
+    final = events[-1][1]
+    assert final.tool_calls[0].arguments == '{"path": "a.md"}'
 
 
 @pytest.mark.asyncio()
@@ -350,3 +419,47 @@ async def test_run_loop_env_off_disables_streaming(monkeypatch):
     assert events[-1].state.value == "done"
     assert events[-1].content == "from-non-stream"
     assert client.chat_stream_events_calls == 0
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_emits_tool_call_delta_events():
+    """P2-O：run_loop 把流层 tool_call_delta 转成 AgentEvent(TOOL_CALL_DELTA)。"""
+    payload = {
+        "index": 0,
+        "id": "call_3",
+        "name": "write_file",
+        "arguments_delta": '{"path":',
+    }
+    client = _FakeStreamClient(
+        events=[
+            ("tool_call_delta", payload),
+            ("response", LLMResponse(content="答案", tool_calls=[])),
+        ],
+        content="答案",
+    )
+    agent = _make_agent(client)
+
+    events = []
+    async for evt in agent.run_loop([{"role": "user", "content": "x"}]):
+        events.append(evt)
+
+    deltas = [e for e in events if e.state.value == "tool_call_delta"]
+    assert len(deltas) == 1
+    assert deltas[0].tool_call_delta == payload
+    assert deltas[0].to_dict()["tool_call_delta"] == payload
+
+
+def test_agent_event_tool_call_delta_to_dict_and_normalize():
+    from backend.core.legacy.agent_state import AgentEvent, AgentState
+
+    evt = AgentEvent(
+        state=AgentState.TOOL_CALL_DELTA,
+        iteration=2,
+        tool_call_delta={"index": 0, "id": "c1", "name": "bash", "arguments_delta": "{"},
+    )
+    assert evt.to_dict()["state"] == "tool_call_delta"
+    assert evt.to_dict()["tool_call_delta"]["arguments_delta"] == "{"
+    # 非 dict 归一 None（不可序列化值不进 wire）
+    bad = AgentEvent(state=AgentState.TOOL_CALL_DELTA, tool_call_delta=["x"])  # type: ignore[arg-type]
+    assert bad.tool_call_delta is None
+    assert "tool_call_delta" not in bad.to_dict()
