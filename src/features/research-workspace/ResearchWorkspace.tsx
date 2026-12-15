@@ -26,11 +26,14 @@ import { PipelineProgress } from './components/PipelineProgress';
 import { StageSelectModal } from './components/StageSelectModal';
 import { useResearchWorkspaceStore } from './researchWorkspaceStore';
 import { StageView } from './stages/StageView';
+import { StandaloneToolPage, isStandaloneToolId } from './standalone/StandaloneToolPage';
 import { PIPELINE_STAGES, type PipelineStageValue } from './types';
 
 export const ResearchWorkspace = memo(function ResearchWorkspace() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const rawTool = searchParams.get('tool')?.trim() ?? '';
+  const standaloneTool = isStandaloneToolId(rawTool) ? rawTool : null;
   const pipelineState = useResearchWorkspaceStore((s) => s.pipelineState);
   const viewingStage = useResearchWorkspaceStore((s) => s.viewingStage);
   const sourcePanelOpen = useResearchWorkspaceStore((s) => s.sourcePanelOpen);
@@ -51,7 +54,9 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
   }, [viewingStage]);
 
   // 深链：/research?project=<id>[&stage=<stage>] 直接打开项目（可指定起始阶段）。
+  // 单环节工具页（?tool=）不触发自动打开（?project= 仅作为文献池预选）。
   useEffect(() => {
+    if (standaloneTool) return;
     const projectId = searchParams.get('project')?.trim();
     if (!projectId || pipelineState || loading || activeProjectId) return;
     if (autoOpenedRef.current === projectId) return;
@@ -62,7 +67,7 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
         ? (stageParam as PipelineStageValue)
         : undefined;
     void openProject(projectId, startStage);
-  }, [searchParams, pipelineState, loading, activeProjectId, openProject]);
+  }, [searchParams, pipelineState, loading, activeProjectId, openProject, standaloneTool]);
 
   const activeStage: PipelineStageValue =
     viewingStage ?? pipelineState?.current_stage ?? 'ideation';
@@ -74,6 +79,10 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
     PIPELINE_STAGES.indexOf(viewingStage) < PIPELINE_STAGES.indexOf(currentStageValue)
       ? viewingStage
       : null;
+
+  if (standaloneTool) {
+    return <StandaloneToolPage tool={standaloneTool} />;
+  }
 
   if (!pipelineState && !loading && !error) {
     return <ProjectPicker />;
@@ -99,13 +108,26 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
         )}
         <div className="flex-1" />
         {pipelineState ? (
-          <button
-            className="rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover hover:text-text"
-            onClick={() => setResetOpen(true)}
-            title="重置流水线状态（保留产物与护照历史）"
-          >
-            重新开始
-          </button>
+          <>
+            <button
+              className="rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover hover:text-text"
+              onClick={() =>
+                navigate(
+                  `/research?tool=review&project=${encodeURIComponent(pipelineState.project_id)}`,
+                )
+              }
+              title="不经过流水线，单独运行审稿 / 完整性检查 / 引用检查 / 大纲"
+            >
+              单环节工具
+            </button>
+            <button
+              className="rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover hover:text-text"
+              onClick={() => setResetOpen(true)}
+              title="重置流水线状态（保留产物与护照历史）"
+            >
+              重新开始
+            </button>
+          </>
         ) : null}
         <button
           className="rounded p-1 text-text-muted hover:bg-bg-hover hover:text-text"
@@ -344,6 +366,28 @@ function ProjectPicker() {
         >
           高级：手动输入项目 ID
         </button>
+        <div className="mt-4 rounded-lg border border-border bg-surface p-4 text-left">
+          <p className="mb-2 text-xs font-medium text-text-muted">单环节工具（无需初始化流水线）</p>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { tool: 'review', label: '只审稿' },
+                { tool: 'integrity', label: '只完整性检查' },
+                { tool: 'citation', label: '只查引用' },
+                { tool: 'outline', label: '只要大纲' },
+              ] as const
+            ).map(({ tool, label }) => (
+              <button
+                key={tool}
+                type="button"
+                className="rounded border border-border px-3 py-1.5 text-xs text-text hover:bg-bg-hover"
+                onClick={() => navigate(`/research?tool=${tool}`)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         {manualOpen && (
           <div className="mt-2 flex items-center justify-center gap-2">
             <input

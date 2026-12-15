@@ -5,6 +5,7 @@
  */
 
 import type {
+  CitationCheckResult,
   IntegrityCheckResult,
   PassportBoundaryView,
   PassportExportView,
@@ -134,6 +135,39 @@ export const researchPipelineApi = {
         project_id: projectId,
         paper_content: paperContent,
         stage: stage ?? '',
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 单环节：7 模式完整性检查（不要求流水线已初始化）。 */
+  async standaloneIntegrityCheck(
+    paperContent: string,
+    options?: { stage?: string; projectId?: string | null; groundWithPassport?: boolean },
+  ): Promise<IntegrityCheckResult> {
+    try {
+      return await invoke<IntegrityCheckResult>('research_pipeline_standalone_integrity_check', {
+        paper_content: paperContent,
+        stage: options?.stage ?? '',
+        project_id: options?.projectId ?? null,
+        ground_with_passport: options?.groundWithPassport ?? true,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 单环节：引用检查（确定性，无 LLM）。 */
+  async citationCheck(
+    draft: string,
+    options?: { projectId?: string | null; style?: 'apa' | 'ieee' },
+  ): Promise<CitationCheckResult> {
+    try {
+      return await invoke<CitationCheckResult>('research_pipeline_standalone_citation_check', {
+        draft,
+        project_id: options?.projectId ?? null,
+        style: options?.style ?? 'apa',
       });
     } catch (error) {
       throw handleApiError(error);

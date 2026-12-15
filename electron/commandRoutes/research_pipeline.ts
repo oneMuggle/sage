@@ -124,4 +124,23 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       start_stage: args.start_stage ?? null,
     }),
   },
+  research_pipeline_standalone_integrity_check: {
+    method: 'POST',
+    path: () => '/api/v1/research-pipeline/standalone/integrity-check',
+    body: (args) => ({
+      paper_content: args.paper_content,
+      stage: args.stage ?? '',
+      project_id: args.project_id ?? null,
+      ground_with_passport: args.ground_with_passport ?? true,
+    }),
+  },
+  research_pipeline_standalone_citation_check: {
+    method: 'POST',
+    path: () => '/api/v1/research-pipeline/standalone/citation-check',
+    body: (args) => ({
+      draft: args.draft,
+      project_id: args.project_id ?? null,
+      style: args.style ?? 'apa',
+    }),
+  },
 };
