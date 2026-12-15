@@ -25,13 +25,6 @@
 
 import { create } from 'zustand';
 
-import {
-  applyToolCallArgsDelta,
-  consumeDraft,
-  type StreamingToolDraft,
-  type ToolCallArgsDelta,
-} from './toolCallDraft';
-
 import type {
   AgentEvent,
   ChatConfig,
@@ -54,6 +47,12 @@ import type { Message, ToolCall } from '../../shared/lib/store';
 import type { DeliveryMode } from './deliveryMode';
 import { reducePlanProgress, type PlanStageState } from './planProgress';
 import { THINKING_PLACEHOLDER } from './thinkingPlaceholder';
+import {
+  applyToolCallArgsDelta,
+  consumeDraft,
+  type StreamingToolDraft,
+  type ToolCallArgsDelta,
+} from './toolCallDraft';
 
 /**
  * 队列条目的发送参数 —— 与 `useChat.sendMessage` 的入参一一对应。

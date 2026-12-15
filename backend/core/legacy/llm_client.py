@@ -1653,7 +1653,8 @@ class LLMClient:
 
                                 if delta.get("tool_calls"):
                                     for _td in aggregator.feed(delta["tool_calls"]):
-                                        first_token_at = first_token_at or time.monotonic()
+                                        # TTFT 只计文本/推理首 token（既有契约
+                                        # test_generation_stats：无文本流 first_token_ms=None）
                                         saw_tool_delta = True
                                         yield ("tool_call_delta", _td)
                         break  # 流正常结束
