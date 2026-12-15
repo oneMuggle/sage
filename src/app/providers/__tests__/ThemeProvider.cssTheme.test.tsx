@@ -25,6 +25,7 @@ vi.mock('../../../entities/theme/storage', () => ({
   saveTheme: vi.fn().mockResolvedValue(undefined),
   loadThemePreset: vi.fn().mockResolvedValue(null),
   saveThemePreset: vi.fn().mockResolvedValue(undefined),
+  readCachedThemePresetSync: () => null,
 }));
 
 const mockedThemeCssClient = vi.mocked(themeCssClient);

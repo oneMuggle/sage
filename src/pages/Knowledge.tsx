@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 
 import { useResearchStore } from '../entities/wiki/research-store';
 import { useWikiStore } from '../entities/wiki/store';
+import { useI18n, type TranslationKey } from '../shared/lib/i18n';
 import {
   IconSidebar,
   LeftPanel,
@@ -19,19 +20,20 @@ import {
   WikiSearch,
 } from '../widgets/wiki';
 
-const VIEW_TITLES: Record<string, string> = {
-  browser: '浏览',
-  search: '搜索',
-  chat: '对话',
-  graph: '图谱',
-  insights: '洞察',
-  lint: '质量检查',
-  review: '内容审核',
-  sources: '来源文件',
-  queue: '摄入队列',
+const VIEW_TITLE_KEYS: Record<string, TranslationKey> = {
+  browser: 'knowledge.view.browser',
+  search: 'knowledge.view.search',
+  chat: 'knowledge.view.chat',
+  graph: 'knowledge.view.graph',
+  insights: 'knowledge.view.insights',
+  lint: 'knowledge.view.lint',
+  review: 'knowledge.view.review',
+  sources: 'knowledge.view.sources',
+  queue: 'knowledge.view.queue',
 };
 
 export function Knowledge() {
+  const { t } = useI18n();
   // selector 订阅 (F4): 只在关心的字段变化时重渲染。此前的 useState 镜像 +
   // 无 selector 的 store.subscribe 让 store 任何字段变化都整页重渲染,
   // 与旁边注释宣称的"带 selector"相反。
@@ -55,7 +57,7 @@ export function Knowledge() {
         <IconSidebar />
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="h-12 flex items-center px-5 border-b border-border bg-surface flex-shrink-0">
-            <h2 className="text-ui-xl font-semibold text-text">知识库</h2>
+            <h2 className="text-ui-xl font-semibold text-text">{t('knowledge.title')}</h2>
           </div>
           <div className="flex-1 overflow-hidden">
             <WikiProjectPicker />
@@ -86,10 +88,11 @@ export function Knowledge() {
           className="h-12 flex items-center px-5 border-b border-border bg-surface flex-shrink-0"
         >
           <h2 className="text-ui-xl font-semibold text-text">
-            知识库 · {VIEW_TITLES[activeView] || activeView}
+            {t('knowledge.title')} ·{' '}
+            {VIEW_TITLE_KEYS[activeView] ? t(VIEW_TITLE_KEYS[activeView]) : activeView}
           </h2>
           <span className="ml-auto text-xs text-muted">
-            当前视图:{' '}
+            {t('knowledge.current_view')}{' '}
             <code className="px-1 py-0.5 rounded bg-bg-muted text-primary">{activeView}</code>
           </span>
         </div>
