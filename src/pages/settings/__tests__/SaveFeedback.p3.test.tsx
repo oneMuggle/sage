@@ -6,12 +6,13 @@
  * 按钮永远可点、改动与否毫无提示 —— 用户既不知道自己有没有改过，也不知道
  * 切走会不会丢草稿。本文件锁住两条行为：保存按钮跟着 dirty 走，切走前提示。
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_SETTINGS, type AppSettings } from '../../../entities/setting/types';
 import { ATTACHMENT_RAG_STORAGE_KEY } from '../../../shared/api/attachmentRagConfig';
 import { I18nProvider } from '../../../shared/lib/i18n';
+import * as confirmService from '../../../shared/ui/ConfirmDialog/confirmService';
 import { AttachmentRagCard } from '../AttachmentRagCard';
 import { EndpointsTab } from '../EndpointsTab';
 import type { EndpointsTabProps } from '../components';
@@ -128,15 +129,17 @@ describe('EndpointsTab dirty 提示', () => {
     expect(screen.getByTestId('endpoint-unsaved-ep1')).toBeInTheDocument();
   });
 
-  it('草稿未保存时切到另一个端点会先确认；取消则留在原编辑器', () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('草稿未保存时切到另一个端点会先确认；取消则留在原编辑器', async () => {
+    const confirmSpy = vi
+      .spyOn(confirmService, 'confirmDialog')
+      .mockResolvedValue(false);
     try {
       renderTab(makeProps());
       fireEvent.click(screen.getAllByRole('button', { name: '编辑' })[0]);
       fireEvent.change(screen.getByDisplayValue('LM Studio'), { target: { value: 'LM Studio 2' } });
 
       fireEvent.click(screen.getAllByRole('button', { name: '编辑' })[0]);
-      expect(confirmSpy).toHaveBeenCalled();
+      await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
       // 拒绝放弃 → 草稿保留在原编辑器中
       expect(screen.getByDisplayValue('LM Studio 2')).toBeInTheDocument();
       expect(screen.queryByDisplayValue('Backup')).toBeNull();
@@ -146,7 +149,9 @@ describe('EndpointsTab dirty 提示', () => {
   });
 
   it('无改动时切换编辑器不会打扰用户', () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const confirmSpy = vi
+      .spyOn(confirmService, 'confirmDialog')
+      .mockResolvedValue(false);
     try {
       renderTab(makeProps());
       fireEvent.click(screen.getAllByRole('button', { name: '编辑' })[0]);

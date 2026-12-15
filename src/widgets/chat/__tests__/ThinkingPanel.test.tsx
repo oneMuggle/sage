@@ -1,7 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ThinkingPanel } from '../MessageMarkdownParts';
+import { clearThinkingDurations } from '../thinkingTimingStore';
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearThinkingDurations();
+});
 
 // ThinkingPanel 仅被 Message.tsx 使用，且内部使用字面中文标签 —— 无需 I18nProvider。
 // 每个测试使用独一无二的 reasoning 文本，避免模块级 memory Map 跨测试污染。
@@ -119,5 +125,63 @@ describe('ThinkingPanel — variant key + streaming auto-expand gating', () => {
       'aria-expanded',
       'true',
     );
+  });
+
+  it('shows elapsed seconds after streaming finishes and preserves it on remount', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const reasoning = 'E-duration-line-for-timing-test';
+
+    const { rerender, unmount } = render(
+      <ThinkingPanel reasoning={reasoning} isStreaming mode="trace" defaultExpanded={false} />,
+    );
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    rerender(
+      <ThinkingPanel
+        reasoning={reasoning}
+        isStreaming={false}
+        mode="trace"
+        defaultExpanded={false}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /思考过程/ })).toHaveTextContent('4s');
+
+    // 模拟流结束后消息 id 替换导致的重挂载：终态耗时从内存缓存恢复
+    unmount();
+    render(
+      <ThinkingPanel
+        reasoning={reasoning}
+        isStreaming={false}
+        mode="trace"
+        defaultExpanded={false}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /思考过程/ })).toHaveTextContent('4s');
+  });
+
+  it('records duration when the streaming instance unmounts (real id-replacement path)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const reasoning = 'F-unmount-while-streaming-reasoning';
+
+    const { unmount } = render(
+      <ThinkingPanel reasoning={reasoning} isStreaming mode="trace" defaultExpanded={false} />,
+    );
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    // 模拟流结束时 replaceMessageId 先卸载旧实例（此时 isStreaming 仍为 true）
+    unmount();
+    render(
+      <ThinkingPanel
+        reasoning={reasoning}
+        isStreaming={false}
+        mode="trace"
+        defaultExpanded={false}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /思考过程/ })).toHaveTextContent('3s');
   });
 });

@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 
 import { officeRulesApi } from '../../../shared/api/officeRulesApi';
 import type { WireCommitRuleItem, WireRuleGroup } from '../../../shared/api/types';
+import { confirmDialog } from '../../../shared/ui/ConfirmDialog/confirmService';
 
 import { RuleConflictResolver } from './RuleConflictResolver';
 import { RuleDraftCard } from './RuleDraftCard';
@@ -202,9 +203,10 @@ export function RuleExtractionDraft({ onCommitted }: RuleExtractionDraftProps) {
     setShowAddForm(false);
   };
 
-  const handleClose = () => {
+  const handleClose = async () => {
     if (rules.length > 0 && rules.some((r) => r.dirty || !r.selected)) {
-      if (!window.confirm('有未提交的修改，确定关闭吗？')) return;
+      const ok = await confirmDialog({ title: '有未提交的修改，确定关闭吗？', danger: true });
+      if (!ok) return;
     }
     close();
     reset();

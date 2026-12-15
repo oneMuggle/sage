@@ -13,6 +13,7 @@ import type {
   WireRulePack,
 } from '../../../../shared/api/types';
 import { I18nProvider } from '../../../../shared/lib/i18n';
+import * as confirmService from '../../../../shared/ui/ConfirmDialog/confirmService';
 import { downloadPlaybookText } from '../../../playbook/playbookDownload';
 import { RulesWorkspace } from '../RulesWorkspace';
 
@@ -87,7 +88,7 @@ function renderWorkspace({
 }
 
 describe('RulesWorkspace', () => {
-  let confirmSpy: MockInstance<typeof window.confirm>;
+  let confirmSpy: MockInstance<typeof confirmService.confirmDialog>;
 
   beforeEach(() => {
     Object.values(mockedApi).forEach((mock) => mock.mockReset());
@@ -95,7 +96,7 @@ describe('RulesWorkspace', () => {
     vi.mocked(toast.success).mockReset();
     vi.mocked(toast.error).mockReset();
     vi.mocked(toast.warning).mockReset();
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    confirmSpy = vi.spyOn(confirmService, 'confirmDialog').mockResolvedValue(true);
     mockedApi.listGroups.mockResolvedValue([GROUP]);
   });
 
@@ -438,7 +439,7 @@ describe('RulesWorkspace', () => {
   });
 
   it('does not delete a group when confirmation is cancelled', async () => {
-    confirmSpy.mockReturnValue(false);
+    confirmSpy.mockResolvedValue(false);
     renderWorkspace();
 
     await waitFor(() =>

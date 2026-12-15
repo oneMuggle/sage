@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { playbookApi } from '../../shared/api/playbookApi';
 import type { PlaybookLibraryDetail, PlaybookLibraryItem } from '../../shared/api/playbookApi';
 import { Button } from '../../shared/ui/Button';
+import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 
 import { PlaybookShareDialog } from './PlaybookShareDialog';
 import { downloadPlaybookText } from './playbookDownload';
@@ -89,8 +90,12 @@ export function PlaybookLibraryPanel({ onClose }: PlaybookLibraryPanelProps) {
     })();
   };
 
-  const handleDelete = (item: PlaybookLibraryItem) => {
-    if (!window.confirm(tf('playbook.library.confirmDelete', { name: item.name }))) {
+  const handleDelete = async (item: PlaybookLibraryItem) => {
+    const ok = await confirmDialog({
+      title: tf('playbook.library.confirmDelete', { name: item.name }),
+      danger: true,
+    });
+    if (!ok) {
       return;
     }
     setBusy('delete');

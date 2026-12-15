@@ -6,6 +6,7 @@ import type {
   ComponentPackageSummary,
   InstalledComponentSummary,
 } from '../../shared/types/electron-api';
+import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
 
 interface ComponentProgress {
   op?: string;
@@ -148,8 +149,12 @@ export function ComponentsTab() {
   const onRemove = useCallback(
     async (component: InstalledComponentSummary) => {
       if (!api) return;
-      const prompt = t('settings.components.remove_confirm').replace('{name}', component.name);
-      if (!window.confirm(prompt)) return;
+      const confirmed = await confirmDialog({
+        title: t('settings.components.remove_confirm').replace('{name}', component.name),
+        confirmLabel: t('settings.components.remove'),
+        danger: true,
+      });
+      if (!confirmed) return;
       setBusy('import');
       setError('');
       setMessage('');

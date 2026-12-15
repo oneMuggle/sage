@@ -31,6 +31,7 @@ import { useOfficeWorkspaceStore } from '../../../entities/office/officeWorkspac
 import { officeRulesApi } from '../../../shared/api/officeRulesApi';
 import { useKeepAliveTabs } from '../../../shared/lib/hooks/useKeepAliveTabs';
 import { useI18n, type TranslationKey } from '../../../shared/lib/i18n';
+import { confirmDialog } from '../../../shared/ui/ConfirmDialog/confirmService';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../shared/ui/Tabs';
 import { OfficeSpecLibrary } from '../OfficeSpecLibrary';
 import { officeDocumentPath } from '../officeDocumentPath';
@@ -153,10 +154,12 @@ export function RulesSubtabs({ workspacePath, onGoToDocuments }: RulesSubtabsPro
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm('确定丢弃这份草稿吗？')) {
-                          resetDraft();
-                        }
+                      onClick={async () => {
+                        const ok = await confirmDialog({
+                          title: '确定丢弃这份草稿吗？',
+                          danger: true,
+                        });
+                        if (ok) resetDraft();
                       }}
                       className="rounded border border-border px-2.5 py-1 text-ui-2xs text-text-secondary hover:bg-bg-hover"
                     >

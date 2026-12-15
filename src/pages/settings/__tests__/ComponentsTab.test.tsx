@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
+import * as confirmService from '../../../shared/ui/ConfirmDialog/confirmService';
 import { ComponentsTab } from '../ComponentsTab';
 
 function renderTab() {
@@ -89,7 +90,7 @@ describe('ComponentsTab', () => {
 
   it('removes an installed component after confirmation', async () => {
     const bridge = installBridge();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(confirmService, 'confirmDialog').mockResolvedValue(true);
     renderTab();
     await screen.findByText('Demo');
 
