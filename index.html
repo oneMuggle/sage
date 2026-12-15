@@ -19,6 +19,26 @@
           if (resolved === 'dark') {
             document.documentElement.classList.add('dark');
           }
+          // 2026-12-15 (UI 优化批次 2 / P1-8): 回放主题预设调色板快照 —— 非默认
+          // 预设的 --color-* 变量在 ThemeProvider 挂载前就生效，消除主题色闪烁。
+          try {
+            var raw = localStorage.getItem('sage-theme-snapshot');
+            if (raw) {
+              var snap = JSON.parse(raw);
+              if (snap && snap.mode === resolved && snap.vars) {
+                for (var key in snap.vars) {
+                  if (
+                    Object.prototype.hasOwnProperty.call(snap.vars, key) &&
+                    key.indexOf('--color-') === 0
+                  ) {
+                    document.documentElement.style.setProperty(key, snap.vars[key]);
+                  }
+                }
+              }
+            }
+          } catch (e2) {
+            // 快照不可用时静默跳过，ThemeProvider 挂载后会补上主题颜色
+          }
         } catch (e) {
           // Silently fail - ThemeProvider will handle it
         }
