@@ -6,12 +6,15 @@ MANDATORY 阶段不可跳过、REVIEW 决策推断、产物登记白名单、pro
 """
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 from backend.data.database import Database
 from backend.domain.risk import RiskClass
 from backend.domain.tool_policy import ToolPolicy
+from backend.research_pipeline.artifacts import PipelineArtifactRepository
 from backend.tools.research_pipeline_tool import ResearchPipelineTool
 
 
@@ -284,3 +287,230 @@ def test_reopen_and_reset_actions(tmp_path: Path) -> None:
     assert reset_default.success
     state = tool.execute(action="status").content["state"]
     assert state["current_stage"] == "ideation"
+
+
+# ── 单环节独立模式 actions（不要求流水线已初始化）──────────────────────────
+
+REVIEW_PAPER = "实验设置：我们在三个数据集上对比基线方法。结果见表2，准确率提升3.1%。"
+REVIEW_TEXT = (
+    "SUMMARY: 总体可接受\n"
+    "[MAJOR] 缺少对照 | 未说明对照设置 | 补充对照 | 第3节 | 三个数据集上对比基线方法\n"
+)
+
+
+class _FakeLLM:
+    def __init__(self, responder) -> None:
+        self._responder = responder
+        self.calls = []
+
+    async def chat(self, messages):
+        self.calls.append(messages)
+        return SimpleNamespace(content=self._responder(messages))
+
+
+def _seed_passport_artifact(db: Database, tmp_path: Path, project_id: str = "proj-1") -> None:
+    run_dir = tmp_path / "passport"
+    run_dir.mkdir(exist_ok=True)
+    rows = [
+        {"paper_key": "p1", "title": "Paper 1", "authors": ["Alice Zhang"], "year": "2020"},
+        {"paper_key": "p2", "title": "Paper 2", "authors": ["Bob Li"], "year": "2021"},
+    ]
+    (run_dir / "papers.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
+    )
+    repo = PipelineArtifactRepository(db)
+    repo.ensure_schema()
+    repo.record(
+        project_id=project_id,
+        stage="literature",
+        kind="passport",
+        path=str(run_dir) + ".zip",
+    )
+
+
+def _tool_with_llm(
+    tmp_path: Path, responder, project_id: str = "proj-1"
+) -> tuple:
+    db = Database(str(tmp_path / "test.db"))
+    llm = _FakeLLM(responder)
+    tool = ResearchPipelineTool(
+        policy=ToolPolicy(workspace_root=str(tmp_path)),
+        db_getter=lambda: db,
+        project_id_getter=lambda: project_id,
+        llm_getter=lambda: llm,
+    )
+    return tool, db, llm
+
+
+def test_citation_check_action_without_pipeline_state(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    result = tool.execute(
+        action="citation_check", paper_content="正文 [cite:a] 与 [cite:a]。"
+    )
+    assert result.success, result.error
+    content = result.content
+    assert content["checked"] is False
+    assert content["citation_count"] == 2
+    assert content["cited_keys"] == ["a"]
+
+    missing = tool.execute(action="citation_check")
+    assert not missing.success
+    assert "invalid_argument" in (missing.error or "")
+
+    bad_style = tool.execute(action="citation_check", paper_content="x", style="mla")
+    assert not bad_style.success
+    assert "invalid_argument" in (bad_style.error or "")
+
+
+def test_citation_check_action_with_passport_pool(tmp_path: Path) -> None:
+    db = Database(str(tmp_path / "test.db"))
+    _seed_passport_artifact(db, tmp_path)
+    tool = ResearchPipelineTool(
+        policy=ToolPolicy(workspace_root=str(tmp_path)),
+        db_getter=lambda: db,
+        project_id_getter=lambda: "proj-1",
+    )
+    result = tool.execute(
+        action="citation_check", paper_content="正文 [cite:p1] 与 [cite:ghost]。"
+    )
+    assert result.success, result.error
+    content = result.content
+    assert content["checked"] is True
+    assert content["paper_count"] == 2
+    assert content["cited_keys"] == ["p1"]
+    assert content["unknown_keys"] == ["ghost"]
+    assert content["uncited_keys"] == ["p2"]
+    assert len(content["references"]) == 1
+
+
+def test_integrity_check_action_without_pipeline_state(tmp_path: Path) -> None:
+    tool, _, llm = _tool_with_llm(
+        tmp_path,
+        lambda messages: json.dumps(
+            {"verdict": "PASS", "reasoning": "ok"}, ensure_ascii=False
+        ),
+    )
+    result = tool.execute(action="integrity_check", paper_content="稿子正文。")
+    assert result.success, result.error
+    report = result.content["report"]
+    assert report["passed"] is True
+    assert len(report["results"]) == 7
+    assert report["grounding"] is None
+    assert len(llm.calls) == 7
+
+    missing = tool.execute(action="integrity_check")
+    assert not missing.success
+    assert "invalid_argument" in (missing.error or "")
+
+
+def test_integrity_check_action_grounding_with_passport(tmp_path: Path) -> None:
+    tool, db, _ = _tool_with_llm(
+        tmp_path,
+        lambda messages: json.dumps(
+            {"verdict": "PASS", "reasoning": "ok"}, ensure_ascii=False
+        ),
+    )
+    _seed_passport_artifact(db, tmp_path)
+    result = tool.execute(
+        action="integrity_check", paper_content="正文引用 [cite:ghost]。"
+    )
+    assert result.success, result.error
+    report = result.content["report"]
+    assert report["grounding"] == {
+        "checked": True,
+        "paper_count": 2,
+        "unknown_keys": ["ghost"],
+    }
+    assert report["passed"] is False
+
+
+def test_llm_actions_report_unavailable_when_no_llm(tmp_path: Path) -> None:
+    db = Database(str(tmp_path / "test.db"))
+    tool = ResearchPipelineTool(
+        policy=ToolPolicy(workspace_root=str(tmp_path)),
+        db_getter=lambda: db,
+        project_id_getter=lambda: "proj-1",
+        llm_getter=lambda: None,
+    )
+    for action, kwargs in (
+        ("integrity_check", {"paper_content": "正文"}),
+        ("peer_review", {"paper_content": "正文"}),
+        ("outline", {"research_question": "问题", "template_id": "imrad"}),
+    ):
+        result = tool.execute(action=action, **kwargs)
+        assert not result.success
+        assert "llm_unavailable" in (result.error or "")
+
+
+def test_peer_review_action_without_pipeline_state(tmp_path: Path) -> None:
+    tool, _, _ = _tool_with_llm(tmp_path, lambda messages: REVIEW_TEXT)
+    result = tool.execute(
+        action="peer_review", paper_content=REVIEW_PAPER, paper_title="测试论文"
+    )
+    assert result.success, result.error
+    report = result.content["report"]
+    assert report["decision"] in ("reject", "major", "minor", "accept")
+    assert len(report["reviewer_reports"]) == 3
+    assert report["grounding"] == {
+        "checked": False,
+        "paper_count": 0,
+        "unbound_count": 0,
+    }
+
+    missing = tool.execute(action="peer_review")
+    assert not missing.success
+    assert "invalid_argument" in (missing.error or "")
+
+
+def test_peer_review_action_grounding_with_passport(tmp_path: Path) -> None:
+    tool, db, _ = _tool_with_llm(tmp_path, lambda messages: REVIEW_TEXT)
+    _seed_passport_artifact(db, tmp_path)
+    result = tool.execute(
+        action="peer_review", paper_content=REVIEW_PAPER, paper_title="测试论文"
+    )
+    assert result.success, result.error
+    report = result.content["report"]
+    assert report["grounding"] == {
+        "checked": True,
+        "paper_count": 2,
+        "unbound_count": 0,
+    }
+
+
+def test_outline_action_without_pipeline_state(tmp_path: Path) -> None:
+    outline_json = json.dumps(
+        {
+            "title": "单环节大纲",
+            "sections": [
+                {
+                    "id": "methodology",
+                    "title": "方法",
+                    "summary": "介绍方法",
+                    "source_keys": ["p1", "ghost"],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    tool, db, _ = _tool_with_llm(tmp_path, lambda messages: outline_json)
+    _seed_passport_artifact(db, tmp_path)
+    result = tool.execute(
+        action="outline", research_question="LLM 幻觉检测", template_id="imrad"
+    )
+    assert result.success, result.error
+    content = result.content
+    assert content["title"] == "单环节大纲"
+    assert content["template_id"] == "imrad"
+    assert content["paper_count"] == 2
+    assert content["sections"][0]["source_keys"] == ["p1"]
+    assert content["rejected_keys"] == ["ghost"]
+
+    missing = tool.execute(action="outline")
+    assert not missing.success
+    assert "invalid_argument" in (missing.error or "")
+
+    bad_template = tool.execute(
+        action="outline", research_question="问题", template_id="nope"
+    )
+    assert not bad_template.success
+    assert "invalid_argument" in (bad_template.error or "")

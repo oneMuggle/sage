@@ -1,7 +1,8 @@
 # ruff: noqa: UP006, UP007, UP035, UP045
 """research_pipeline 一等工具。
 
-action = status | init | confirm | skip | advance | reopen | reset | artifacts | record_artifact
+action = status | init | confirm | skip | advance | reopen | reset | artifacts
+       | record_artifact | integrity_check | citation_check | peer_review | outline
 
 工具层只做参数解析 + 领域错误到 ``ToolResult`` 的映射；流水线语义
 （checkpoint 确认 / 阶段转换 / 产物 handoff 白名单）全部由
@@ -9,15 +10,26 @@ action = status | init | confirm | skip | advance | reopen | reset | artifacts |
 仓储（``PipelineStateRepository`` / ``PipelineArtifactRepository``），
 智能体在对话里推进的状态，工作区刷新后即时可见。
 
+单环节 action（integrity_check / citation_check / peer_review / outline）不要求
+流水线已初始化，也不改写流水线状态；文献池取项目最新护照（缺失 fail-open）。
+同步 ``execute`` 内用 ``asyncio.run`` 桥接异步领域调用（沿用
+``decompose_tasks_tool`` 先例）。
+
 导入方向单向：``backend.tools`` 可依赖 ``backend.research_pipeline``，
 反之不允许。
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional
+import asyncio
+import uuid
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.domain.risk import RiskClass
-from backend.research_pipeline.artifacts import PipelineArtifactRepository
+from backend.literature.run_store import read_jsonl
+from backend.research_pipeline.artifacts import (
+    PipelineArtifactRepository,
+    latest_passport_dir,
+)
 from backend.research_pipeline.checkpoints import (
     CheckpointError,
     advance_pipeline,
@@ -28,12 +40,14 @@ from backend.research_pipeline.checkpoints import (
     skip_stage_checkpoint,
 )
 from backend.research_pipeline.handoff import validate_stage_kind
+from backend.research_pipeline.integrity_modes import run_all_modes
 from backend.research_pipeline.models import PipelineStage, PipelineState
 from backend.research_pipeline.pipeline_state_machine import (
     InvalidPipelineTransition,
     get_next_stage,
 )
 from backend.research_pipeline.store import PipelineStateRepository
+from backend.research_writing.references import check_draft_citations
 
 from .base import BaseTool, ToolResult, ToolSchema
 
@@ -47,6 +61,10 @@ _ACTIONS = (
     "reset",
     "artifacts",
     "record_artifact",
+    "integrity_check",
+    "citation_check",
+    "peer_review",
+    "outline",
 )
 
 
@@ -66,6 +84,12 @@ def _default_project_id() -> Optional[str]:
     return current_project_id()
 
 
+def _default_llm() -> Any:
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    return build_llm_client_from_settings()
+
+
 class ResearchPipelineTool(BaseTool):
     """科研流水线一等工具（confirm/skip/advance 会改写流水线状态）。"""
 
@@ -76,10 +100,12 @@ class ResearchPipelineTool(BaseTool):
         policy: Optional[Any] = None,
         db_getter: Optional[Callable[[], Any]] = None,
         project_id_getter: Optional[Callable[[], Optional[str]]] = None,
+        llm_getter: Optional[Callable[[], Any]] = None,
     ) -> None:
         super().__init__(policy=policy)
         self._db_getter = db_getter or _default_db
         self._project_id_getter = project_id_getter or _default_project_id
+        self._llm_getter = llm_getter or _default_llm
 
     def _build_schema(self) -> ToolSchema:
         stages = [stage.value for stage in PipelineStage]
@@ -90,6 +116,10 @@ class ResearchPipelineTool(BaseTool):
                 "修订→终检→终稿）。status/init/artifacts 查询类；confirm/skip/"
                 "advance/reopen/reset 修改状态 —— confirm/skip/reopen/reset 代表用户决策，"
                 "仅在用户明确要求时调用（reopen 只能回退到已到达阶段；reset 重置整个流水线）。"
+                "单环节工具（不要求流水线已初始化，也不改写状态）：integrity_check"
+                "（7 模式完整性检查，需 paper_content）、citation_check（引用检查，确定性）、"
+                "peer_review（模拟审稿面板，需 paper_content）、outline（按研究问题生成大纲，"
+                "需 research_question，可选 template_id）。"
             ),
             parameters={
                 "type": "object",
@@ -111,6 +141,18 @@ class ResearchPipelineTool(BaseTool):
                     "sha256": {"type": "string"},
                     "metadata": {"type": "object"},
                     "integrity_passed": {"type": "boolean"},
+                    "paper_content": {
+                        "type": "string",
+                        "description": "单环节稿件内容（integrity_check / citation_check / peer_review）",
+                    },
+                    "paper_title": {"type": "string"},
+                    "style": {"type": "string", "enum": ["apa", "ieee"]},
+                    "research_question": {
+                        "type": "string",
+                        "description": "单环节 outline 的研究问题",
+                    },
+                    "template_id": {"type": "string"},
+                    "ground_with_passport": {"type": "boolean"},
                 },
                 "required": ["action"],
             },
@@ -159,6 +201,14 @@ class ResearchPipelineTool(BaseTool):
                 return self._do_reset(state_repo, project_id, kwargs)
             if action == "artifacts":
                 return self._do_artifacts(db, state_repo, project_id, kwargs)
+            if action == "integrity_check":
+                return self._do_integrity_check(db, project_id, kwargs)
+            if action == "citation_check":
+                return self._do_citation_check(db, project_id, kwargs)
+            if action == "peer_review":
+                return self._do_peer_review(db, project_id, kwargs)
+            if action == "outline":
+                return self._do_outline(db, project_id, kwargs)
             return self._do_record_artifact(db, state_repo, project_id, kwargs)
         except _NotInitializedError as exc:
             return ToolResult(success=False, error=f"not_initialized: {exc}")
@@ -412,3 +462,247 @@ class ResearchPipelineTool(BaseTool):
             metadata=(metadata if isinstance(metadata, dict) else {}),
         )
         return ToolResult(success=True, content={"artifact": record.to_dict()})
+
+    # ── 单环节独立模式（不要求流水线已初始化，不改写流水线状态）──────────
+
+    def _get_llm(self) -> Any:
+        try:
+            return self._llm_getter()
+        except Exception as exc:  # noqa: BLE001 — 配置错误统一映射为 llm_unavailable
+            raise RuntimeError(str(exc)) from exc
+
+    def _llm_call(self) -> Callable[[str], Any]:
+        llm = self._get_llm()
+        if llm is None:
+            raise RuntimeError("未配置可用的 LLM 模型")
+
+        async def _call(prompt: str) -> str:
+            response = await llm.chat(messages=[{"role": "user", "content": prompt}])
+            return response.content
+
+        return _call
+
+    @staticmethod
+    def _passport_rows(
+        db: Any, project_id: str
+    ) -> Tuple[Optional[Any], List[Dict[str, Any]]]:
+        """项目最新护照目录与 papers.jsonl 行（无护照返回 (None, [])）。"""
+        artifact_repo = PipelineArtifactRepository(db)
+        artifact_repo.ensure_schema()
+        dir_path = latest_passport_dir(
+            artifact_repo.list(project_id, stage="literature")
+        )
+        if dir_path is None:
+            return None, []
+        try:
+            rows = read_jsonl(dir_path / "papers.jsonl")
+        except (OSError, ValueError):
+            return dir_path, []
+        return dir_path, [row for row in rows if isinstance(row, dict)]
+
+    @staticmethod
+    def _passport_paper_keys(
+        dir_path: Optional[Any], rows: List[Dict[str, Any]]
+    ) -> Optional[List[str]]:
+        """护照存在 → key 列表（可空）；无护照 → None（跳过接地）。"""
+        if dir_path is None:
+            return None
+        return [str(row["paper_key"]) for row in rows if row.get("paper_key")]
+
+    def _do_integrity_check(
+        self, db: Any, project_id: str, kwargs: Dict[str, Any]
+    ) -> ToolResult:
+        content = str(kwargs.get("paper_content") or "").strip()
+        if not content:
+            return ToolResult(
+                success=False, error="invalid_argument: paper_content 必填"
+            )
+        paper_keys: Optional[List[str]] = None
+        if kwargs.get("ground_with_passport", True) is not False:
+            dir_path, rows = self._passport_rows(db, project_id)
+            paper_keys = self._passport_paper_keys(dir_path, rows)
+        try:
+            llm_call = self._llm_call()
+        except RuntimeError as exc:
+            return ToolResult(success=False, error=f"llm_unavailable: {exc}")
+        report = asyncio.run(
+            run_all_modes(
+                paper_content=content,
+                stage=str(kwargs.get("stage") or ""),
+                llm_judge=llm_call,
+                paper_keys=paper_keys,
+            )
+        )
+        return ToolResult(success=True, content={"report": report.to_dict()})
+
+    def _do_citation_check(
+        self, db: Any, project_id: str, kwargs: Dict[str, Any]
+    ) -> ToolResult:
+        draft = str(kwargs.get("paper_content") or "")
+        if not draft.strip():
+            return ToolResult(
+                success=False, error="invalid_argument: paper_content 必填"
+            )
+        _, rows = self._passport_rows(db, project_id)
+        result = check_draft_citations(draft, rows, kwargs.get("style") or "apa")
+        return ToolResult(
+            success=True,
+            content={
+                "checked": result.checked,
+                "style": result.style,
+                "paper_count": result.paper_count,
+                "citation_count": result.citation_count,
+                "cited_keys": list(result.cited_keys),
+                "unknown_keys": list(result.unknown_keys),
+                "uncited_keys": list(result.uncited_keys),
+                "references": list(result.references),
+            },
+        )
+
+    def _do_peer_review(
+        self, db: Any, project_id: str, kwargs: Dict[str, Any]
+    ) -> ToolResult:
+        from backend.peer_review.reviewers import run_panel
+        from backend.peer_review.synthesizer import synthesize
+
+        content = str(kwargs.get("paper_content") or "").strip()
+        if not content:
+            return ToolResult(
+                success=False, error="invalid_argument: paper_content 必填"
+            )
+        title = str(kwargs.get("paper_title") or "")
+        paper_keys: Optional[List[str]] = None
+        if kwargs.get("ground_with_passport", True) is not False:
+            dir_path, rows = self._passport_rows(db, project_id)
+            paper_keys = self._passport_paper_keys(dir_path, rows)
+        try:
+            llm_call = self._llm_call()
+        except RuntimeError as exc:
+            return ToolResult(success=False, error=f"llm_unavailable: {exc}")
+
+        async def _run():
+            reports = await run_panel(content, llm_call, paper_keys=paper_keys)
+            report = await synthesize(
+                project_id=project_id,
+                paper_title=title,
+                reports=reports,
+                llm_call=llm_call,
+            )
+            return reports, report
+
+        reports, report = asyncio.run(_run())
+        data = report.to_dict()
+        data["grounding"] = {
+            "checked": paper_keys is not None,
+            "paper_count": len(paper_keys or []),
+            "unbound_count": sum(r.unbound_count for r in reports),
+        }
+        return ToolResult(success=True, content={"report": data})
+
+    def _do_outline(
+        self, db: Any, project_id: str, kwargs: Dict[str, Any]
+    ) -> ToolResult:
+        from backend.literature.pipeline_models import paper_record_from_dict
+        from backend.literature.run_store import read_json
+        from backend.research_ideation.models import RQBrief
+        from backend.research_writing.models import (
+            WritingSession,
+            WritingSessionStatus,
+        )
+        from backend.research_writing.outline import OutlineArchitect
+        from backend.research_writing.templates import get_template
+
+        question = str(kwargs.get("research_question") or "").strip()
+        if not question:
+            return ToolResult(
+                success=False, error="invalid_argument: research_question 必填"
+            )
+        template_id = str(kwargs.get("template_id") or "").strip() or None
+        try:
+            llm = self._get_llm()
+            if llm is None:
+                raise RuntimeError("未配置可用的 LLM 模型")
+        except RuntimeError as exc:
+            return ToolResult(success=False, error=f"llm_unavailable: {exc}")
+
+        dir_path, rows = self._passport_rows(db, project_id)
+        papers: List[Any] = []
+        for row in rows:
+            try:
+                papers.append(paper_record_from_dict(row))
+            except ValueError:
+                continue
+        claims: List[Dict[str, Any]] = []
+        outline_hint: Optional[Dict[str, Any]] = None
+        if dir_path is not None:
+            claims_path = dir_path / "claims.jsonl"
+            if claims_path.is_file():
+                try:
+                    claims = [
+                        row for row in read_jsonl(claims_path) if isinstance(row, dict)
+                    ]
+                except (OSError, ValueError):
+                    claims = []
+            raw = read_json(dir_path / "outline.json", default=None)
+            outline_hint = raw if isinstance(raw, dict) else None
+        brief = RQBrief(
+            research_question=question,
+            hypotheses=(),
+            key_concepts=(),
+            method_hints=(),
+            seed_literature=(),
+            user_intent="exploratory",
+        )
+        agent = OutlineArchitect(llm)
+
+        async def _run():
+            chosen = template_id
+            if chosen:
+                template = get_template(chosen)
+            else:
+                chosen = await agent.select_template(brief, papers)
+                template = get_template(chosen)
+            session = WritingSession(
+                id=uuid.uuid4(),
+                workspace_id=None,
+                workspace_path="",
+                ideation_session_id=None,
+                passport_dir=None,
+                template_id=chosen,
+                title=question[:120],
+                status=WritingSessionStatus.DRAFTING,
+                outline=None,
+            )
+            outline = await agent.generate_outline(
+                session=session,
+                brief=brief,
+                template=template,
+                papers=papers,
+                outline_hint=outline_hint,
+                claims=claims,
+            )
+            return chosen, outline
+
+        try:
+            chosen_template_id, outline = asyncio.run(_run())
+        except RuntimeError as exc:
+            return ToolResult(success=False, error=f"outline_failed: {exc}")
+        return ToolResult(
+            success=True,
+            content={
+                "title": outline.title,
+                "template_id": chosen_template_id,
+                "paper_count": len(papers),
+                "sections": [
+                    {
+                        "id": section.id,
+                        "title": section.title,
+                        "summary": section.summary,
+                        "source_keys": list(section.source_keys),
+                        "order": section.order,
+                    }
+                    for section in outline.sections
+                ],
+                "rejected_keys": list(outline.rejected_keys),
+            },
+        )

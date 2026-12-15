@@ -93,4 +93,13 @@ export const researchWritingRoutes: Record<string, CommandRoute> = {
       passport_dir: a.passport_dir ?? null,
     }),
   },
+  research_writing_standalone_outline: {
+    method: 'POST',
+    path: () => '/api/v1/research-writing/standalone/outline',
+    body: (a) => ({
+      research_question: a.research_question,
+      template_id: a.template_id ?? null,
+      project_id: a.project_id ?? null,
+    }),
+  },
 };

@@ -102,7 +102,28 @@ DTO 增加 `draft` 字段；`create_writing_router` 增加 `section_writer_facto
 - 测试：`test_export_router.py` 新增 5 例（导入/派生标题/空稿 400/无护照导出/带护照导出）；
   前端 `DraftImportDialog.test.tsx` 4 例 + store/ResearchWorkspace/阶段入口新增用例。
 
-## 九、相关文档
+## 九、单环节引用检查与大纲生成（2026-12-15）
+
+- `references.check_draft_citations(draft, papers, style)`（纯函数）：有文献池 → 复用
+  `format_draft_with_references` 得 `cited_keys / unknown_keys / references`，`uncited_keys`
+  = 池内未引 key；无池 → `checked=False` 仅扫描 `CITATION_RE` 去重首次出现序；
+  非法样式抛 `ValueError`。
+- `POST /api/v1/research-writing/standalone/outline`（`standalone_router.py`，以子路由挂载
+  到 `create_writing_router`——主 router 已接近 800 行棘轮上限）：body
+  `{research_question, template_id?, project_id?}` → `{title, template_id, paper_count,
+  sections, rejected_keys}`。用最小 `RQBrief(research_question=..., user_intent=
+  "exploratory")` + 临时 `WritingSession` 直接调 `OutlineArchitect`；显式模板校验 400；
+  缺省走 `select_template`；LLM 非法 JSON → 422。
+- 文献池 provider：`standalone_papers_provider` 可注入（测试）；缺省
+  `_default_papers_provider` 走产物链最新护照（`passport_root` → `papers.jsonl` /
+  `claims.jsonl` / `outline.json`），装载失败 fail-open 按空池继续。
+- 前端 `researchWritingApi.standaloneOutline`（第 3 个新 IPC：
+  `research_writing_standalone_outline`，manifest 526 条）；界面见 §190 §九。
+- 测试：`test_references.py` 新增 6 例 `check_draft_citations`；
+  `test_standalone_outline_router.py` 8 例（显式模板 + 文献池 source_keys 强校验 /
+  自动选模板 / 400 / 无项目空池 / provider 失败 fail-open / 422 / 503）。
+
+## 十、相关文档
 
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§191 文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md)
