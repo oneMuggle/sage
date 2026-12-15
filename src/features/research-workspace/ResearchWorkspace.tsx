@@ -23,6 +23,7 @@ import { SourcePanel } from './SourcePanel';
 import { STAGE_NAMES } from './StagePlaceholder';
 import { PassportPanel } from './components/PassportPanel';
 import { PipelineProgress } from './components/PipelineProgress';
+import { StageSelectModal } from './components/StageSelectModal';
 import { useResearchWorkspaceStore } from './researchWorkspaceStore';
 import { StageView } from './stages/StageView';
 import { PIPELINE_STAGES, type PipelineStageValue } from './types';
@@ -38,7 +39,16 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
   const error = useResearchWorkspaceStore((s) => s.error);
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
   const openProject = useResearchWorkspaceStore((s) => s.openProject);
+  const setViewingStage = useResearchWorkspaceStore((s) => s.setViewingStage);
+  const resetPipeline = useResearchWorkspaceStore((s) => s.resetPipeline);
+  const reopenStage = useResearchWorkspaceStore((s) => s.reopenStage);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [confirmingReopen, setConfirmingReopen] = useState(false);
   const autoOpenedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setConfirmingReopen(false);
+  }, [viewingStage]);
 
   // 深链：/research?project=<id>[&stage=<stage>] 直接打开项目（可指定起始阶段）。
   useEffect(() => {
@@ -56,6 +66,14 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
 
   const activeStage: PipelineStageValue =
     viewingStage ?? pipelineState?.current_stage ?? 'ideation';
+
+  const currentStageValue = pipelineState?.current_stage ?? null;
+  const viewedPastStage =
+    viewingStage &&
+    currentStageValue &&
+    PIPELINE_STAGES.indexOf(viewingStage) < PIPELINE_STAGES.indexOf(currentStageValue)
+      ? viewingStage
+      : null;
 
   if (!pipelineState && !loading && !error) {
     return <ProjectPicker />;
@@ -80,6 +98,15 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
           </span>
         )}
         <div className="flex-1" />
+        {pipelineState ? (
+          <button
+            className="rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover hover:text-text"
+            onClick={() => setResetOpen(true)}
+            title="重置流水线状态（保留产物与护照历史）"
+          >
+            重新开始
+          </button>
+        ) : null}
         <button
           className="rounded p-1 text-text-muted hover:bg-bg-hover hover:text-text"
           onClick={toggleSourcePanel}
@@ -104,11 +131,63 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
         {sourcePanelOpen && <SourcePanel />}
         <main className="flex flex-1 flex-col overflow-hidden">
           <PassportPanel />
+          {viewedPastStage && currentStageValue ? (
+            <div className="flex flex-wrap items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning">
+              <span>
+                正在回看「{STAGE_NAMES[viewedPastStage]}」阶段（当前进行到「
+                {STAGE_NAMES[currentStageValue]}」）。
+              </span>
+              {confirmingReopen ? (
+                <>
+                  <button
+                    className="rounded border border-warning/50 px-2 py-0.5 hover:bg-warning/20"
+                    onClick={() => {
+                      setConfirmingReopen(false);
+                      void reopenStage(viewedPastStage);
+                    }}
+                  >
+                    确认重做该阶段
+                  </button>
+                  <button
+                    className="rounded border border-border px-2 py-0.5 text-text hover:bg-bg-hover"
+                    onClick={() => setConfirmingReopen(false)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="rounded border border-warning/50 px-2 py-0.5 hover:bg-warning/20"
+                  onClick={() => setConfirmingReopen(true)}
+                >
+                  回到该阶段重做
+                </button>
+              )}
+              <button
+                className="rounded border border-border px-2 py-0.5 text-text hover:bg-bg-hover"
+                onClick={() => setViewingStage(null)}
+              >
+                回到当前阶段
+              </button>
+            </div>
+          ) : null}
           <div className="flex-1 overflow-y-auto">
             <StageView stage={activeStage} />
           </div>
         </main>
       </div>
+      {resetOpen ? (
+        <StageSelectModal
+          title="重新开始流水线"
+          description="重置后当前流水线状态机从所选阶段重新开始（checkpoint 历史清空）。产物链、护照账本与写作会话保留。"
+          confirmLabel="重新开始"
+          onConfirm={(stage) => {
+            setResetOpen(false);
+            void resetPipeline(stage);
+          }}
+          onClose={() => setResetOpen(false)}
+        />
+      ) : null}
     </div>
   );
 });
@@ -125,7 +204,6 @@ function ProjectPicker() {
   const [manualOpen, setManualOpen] = useState(false);
   const [projectId, setProjectId] = useState('');
   const [startStageFor, setStartStageFor] = useState<ProjectSummary | null>(null);
-  const [startStage, setStartStage] = useState<PipelineStageValue>('ideation');
 
   const loadProjects = useCallback(async () => {
     setProjectsError(null);
@@ -153,16 +231,8 @@ function ProjectPicker() {
       await researchPipelineApi.get(project.id);
       void openProject(project.id);
     } catch {
-      setStartStage('ideation');
       setStartStageFor(project);
     }
-  };
-
-  const confirmStartStage = () => {
-    if (!startStageFor) return;
-    const target = startStageFor;
-    setStartStageFor(null);
-    void openProject(target.id, startStage);
   };
 
   const handleRegister = async ({ path, templateName }: AddProjectSubmission) => {
@@ -305,51 +375,18 @@ function ProjectPicker() {
         onSubmit={handleRegister}
       />
       {startStageFor ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4">
-          <div className="w-full max-w-md rounded-xl border border-line bg-bg p-5 shadow-xl">
-            <h2 className="mb-1 text-sm font-medium text-text">选择起始阶段</h2>
-            <p className="mb-3 text-xs text-text-muted">
-              项目「{startStageFor.name}
-              」尚未初始化流水线。已有稿件或只想跑部分环节时，可选择更靠后的阶段；选定后不可回退。
-            </p>
-            <div className="mb-4 grid grid-cols-1 gap-1">
-              {PIPELINE_STAGES.map((stage) => (
-                <button
-                  key={stage}
-                  type="button"
-                  className={`flex items-center justify-between rounded border px-3 py-1.5 text-left text-sm ${
-                    startStage === stage
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border text-text hover:bg-bg-hover'
-                  }`}
-                  onClick={() => setStartStage(stage)}
-                >
-                  <span>{STAGE_NAMES[stage]}</span>
-                  {stage === 'ideation' ? (
-                    <span className="text-xs text-text-muted">默认</span>
-                  ) : null}
-                </button>
-              ))}
-            </div>
-            <p className="mb-4 text-xs text-text-muted">
-              提示：已有论文稿可从「完整性自检」或「模拟审稿」起步，并在阶段内使用「导入已有稿件」。
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                className="rounded border border-border px-3 py-1.5 text-sm text-text hover:bg-bg-hover"
-                onClick={() => setStartStageFor(null)}
-              >
-                取消
-              </button>
-              <button
-                className="rounded bg-primary px-3 py-1.5 text-sm text-white"
-                onClick={confirmStartStage}
-              >
-                开始
-              </button>
-            </div>
-          </div>
-        </div>
+        <StageSelectModal
+          title="选择起始阶段"
+          description={`项目「${startStageFor.name}」尚未初始化流水线。已有稿件或只想跑部分环节时，可选择更靠后的阶段；选定后不可回退。`}
+          hint="提示：已有论文稿可从「完整性自检」或「模拟审稿」起步，并在阶段内使用「导入已有稿件」。"
+          confirmLabel="开始"
+          onConfirm={(stage) => {
+            const target = startStageFor;
+            setStartStageFor(null);
+            void openProject(target.id, stage);
+          }}
+          onClose={() => setStartStageFor(null)}
+        />
       ) : null}
     </div>
   );

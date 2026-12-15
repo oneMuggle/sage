@@ -48,7 +48,14 @@ vi.mock('../../../shared/api/researchPipelineApi', async (importOriginal) => {
   };
 });
 
-function makeState(): PipelineStateView {
+vi.mock('../SourcePanel', () => ({ SourcePanel: () => <div data-testid="source-panel" /> }));
+vi.mock('../components/PassportPanel', () => ({ PassportPanel: () => null }));
+vi.mock('../components/PipelineProgress', () => ({ PipelineProgress: () => null }));
+vi.mock('../stages/StageView', () => ({
+  StageView: () => <div data-testid="stage-view" />,
+}));
+
+function makeState(overrides: Partial<PipelineStateView> = {}): PipelineStateView {
   return {
     project_id: 'p-1',
     current_stage: 'writing',
@@ -58,6 +65,7 @@ function makeState(): PipelineStateView {
     created_at: '2026-12-04T00:00:00Z',
     updated_at: '2026-12-04T00:00:00Z',
     next_stage_hint: null,
+    ...overrides,
   };
 }
 
@@ -77,11 +85,17 @@ function makeProject(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
 
 describe('ResearchWorkspace ProjectPicker', () => {
   const originalOpenProject = useResearchWorkspaceStore.getState().openProject;
+  const originalResetPipeline = useResearchWorkspaceStore.getState().resetPipeline;
+  const originalReopenStage = useResearchWorkspaceStore.getState().reopenStage;
   let openProjectSpy: ReturnType<typeof vi.fn>;
+  let resetPipelineSpy: ReturnType<typeof vi.fn>;
+  let reopenStageSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     openProjectSpy = vi.fn();
+    resetPipelineSpy = vi.fn();
+    reopenStageSpy = vi.fn();
     useResearchWorkspaceStore.setState({
       activeProjectId: null,
       pipelineState: null,
@@ -89,12 +103,18 @@ describe('ResearchWorkspace ProjectPicker', () => {
       loading: false,
       error: null,
       openProject: openProjectSpy as unknown as typeof originalOpenProject,
+      resetPipeline: resetPipelineSpy as unknown as typeof originalResetPipeline,
+      reopenStage: reopenStageSpy as unknown as typeof originalReopenStage,
     });
     vi.mocked(projectApi.listTemplates).mockResolvedValue([]);
   });
 
   afterEach(() => {
-    useResearchWorkspaceStore.setState({ openProject: originalOpenProject });
+    useResearchWorkspaceStore.setState({
+      openProject: originalOpenProject,
+      resetPipeline: originalResetPipeline,
+      reopenStage: originalReopenStage,
+    });
     vi.restoreAllMocks();
     delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
@@ -281,5 +301,59 @@ describe('ResearchWorkspace ProjectPicker', () => {
     await screen.findByText(/还没有项目/);
     fireEvent.click(screen.getByText('返回对话'));
     expect(screen.getByText('chat-page')).toBeInTheDocument();
+  });
+
+  it('重新开始：选择起始阶段后调用 resetPipeline', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([]);
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p-1',
+      pipelineState: makeState({ current_stage: 'review' }),
+      viewingStage: null,
+      loading: false,
+      error: null,
+    });
+    renderWorkspace();
+
+    fireEvent.click(screen.getByText('重新开始'));
+    expect(await screen.findByText('重新开始流水线')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('论文写作'));
+    fireEvent.click(screen.getAllByText('重新开始').at(-1)!);
+
+    expect(resetPipelineSpy).toHaveBeenCalledWith('writing');
+  });
+
+  it('回看历史阶段显示横幅，两步确认后调用 reopenStage', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([]);
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p-1',
+      pipelineState: makeState({ current_stage: 'review' }),
+      viewingStage: 'writing',
+      loading: false,
+      error: null,
+    });
+    renderWorkspace();
+
+    expect(await screen.findByText(/正在回看「论文写作」阶段/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('回到该阶段重做'));
+    expect(reopenStageSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('确认重做该阶段'));
+    expect(reopenStageSpy).toHaveBeenCalledWith('writing');
+  });
+
+  it('回看横幅可回到当前阶段', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([]);
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p-1',
+      pipelineState: makeState({ current_stage: 'review' }),
+      viewingStage: 'writing',
+      loading: false,
+      error: null,
+    });
+    renderWorkspace();
+
+    await screen.findByText(/正在回看/);
+    fireEvent.click(screen.getByText('回到当前阶段'));
+    expect(useResearchWorkspaceStore.getState().viewingStage).toBeNull();
+    expect(screen.queryByText(/正在回看/)).toBeNull();
   });
 });

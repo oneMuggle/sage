@@ -64,6 +64,33 @@ export const researchPipelineApi = {
     }
   },
 
+  async reopen(
+    projectId: string,
+    targetStage: string,
+    reason?: string,
+  ): Promise<PipelineStateView> {
+    try {
+      return await invoke<PipelineStateView>('research_pipeline_reopen', {
+        project_id: projectId,
+        target_stage: targetStage,
+        reason: reason ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async reset(projectId: string, startStage?: string): Promise<PipelineStateView> {
+    try {
+      return await invoke<PipelineStateView>('research_pipeline_reset', {
+        project_id: projectId,
+        start_stage: startStage ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
   async confirmCheckpoint(
     projectId: string,
     checkpointId: string,

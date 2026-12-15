@@ -48,6 +48,7 @@ from .checkpoints import (
     confirm_stage_checkpoint,
     find_current_checkpoint,
     init_pipeline,
+    reopen_stage,
     skip_stage_checkpoint,
 )
 from .handoff import validate_stage_kind
@@ -77,7 +78,9 @@ class PipelineStore(Protocol):
 
     async def get(self, project_id: str) -> Optional[PipelineState]: ...
 
-    async def mutate(self, project_id: str, mutate_fn) -> Optional[PipelineState]:
+    async def mutate(
+        self, project_id: str, mutate_fn, *, replace_checkpoints: bool = False
+    ) -> Optional[PipelineState]:
         """事务内 read-modify-write：``mutate_fn(Optional[state]) -> Optional[state]``。"""
         ...
 
@@ -132,6 +135,15 @@ class AdvanceRequest(BaseModel):
     target_stage: Optional[str] = None
     decision: Optional[str] = None
     integrity_passed: Optional[bool] = None
+
+
+class ReopenRequest(BaseModel):
+    target_stage: str
+    reason: Optional[str] = None
+
+
+class ResetPipelineRequest(BaseModel):
+    start_stage: Optional[str] = None
 
 
 class ConfirmCheckpointRequest(BaseModel):
@@ -213,7 +225,9 @@ class StateStore:
         async with self._lock:
             return self._states.get(project_id)
 
-    async def mutate(self, project_id: str, mutate_fn) -> Optional[PipelineState]:
+    async def mutate(
+        self, project_id: str, mutate_fn, *, replace_checkpoints: bool = False
+    ) -> Optional[PipelineState]:
         async with self._lock:
             updated = mutate_fn(self._states.get(project_id))
             if updated is not None:
@@ -397,6 +411,39 @@ def create_research_pipeline_router(
             updated = await store_impl.mutate(project_id, _apply)
         except (InvalidPipelineTransition, CheckpointError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return _to_state_response(updated)
+
+    @router.post("/{project_id}/reopen", response_model=PipelineStateDTO)
+    async def reopen_endpoint(project_id: str, body: ReopenRequest):
+        target = _parse_stage(body.target_stage)
+        store_impl = _store()
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _not_initialized_error(project_id)
+            return reopen_stage(state, target, reason=body.reason)
+
+        try:
+            updated = await store_impl.mutate(project_id, _apply)
+        except InvalidPipelineTransition as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return _to_state_response(updated)
+
+    @router.post("/{project_id}/reset", response_model=PipelineStateDTO)
+    async def reset_endpoint(project_id: str, body: ResetPipelineRequest):
+        start_stage = (
+            _parse_stage(body.start_stage) if body.start_stage else PipelineStage.IDEATION
+        )
+        store_impl = _store()
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _not_initialized_error(project_id)
+            return init_pipeline(project_id=project_id, start_stage=start_stage)
+
+        updated = await store_impl.mutate(
+            project_id, _apply, replace_checkpoints=True
+        )
         return _to_state_response(updated)
 
     @router.post(
@@ -596,7 +643,9 @@ __all__ = [
     "PipelineStateDTO",
     "PipelineStore",
     "RecordArtifactRequest",
+    "ReopenRequest",
     "ResetBoundaryStore",
+    "ResetPipelineRequest",
     "SkipCheckpointRequest",
     "StateStore",
     "create_research_pipeline_router",
