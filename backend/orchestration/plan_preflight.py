@@ -39,8 +39,16 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
+from backend.orchestration.clarify_ledger import (
+    STATUS_ANSWERED,
+    STATUS_SKIPPED,
+    STATUS_UNANSWERED,
+    ClarifyEntry,
+    ClarifyOutcome,
+    ingest_clarify_facts,
+)
 from backend.orchestration.orch_settings import load_orch_settings
 from backend.orchestration.plan_progress import (
     KIND_THINKING,
@@ -284,7 +292,7 @@ async def run_plan_preflight(
             },
         )
 
-        clarifications = await run_planning_stage(
+        clarify_raw = await run_planning_stage(
             emit,
             stage=PLAN_STAGE_CLARIFY,
             runner=lambda: _clarify(clarify_client, message, emit),
@@ -292,8 +300,12 @@ async def run_plan_preflight(
                 "无需澄清" if not value else f"收集到 {len(value)} 条澄清"
             ),
         )
+        clarifications, clarify_entries = _split_clarify_result(clarify_raw)
         if clarifications:
             result["clarifications"] = clarifications
+        # P2-N: 逐题澄清决策入账（clarified 1.0 / assumed 0.5；fail-open）。
+        if clarify_entries:
+            ingest_clarify_facts(session_id, clarify_entries)
 
         # === 研究后端路由 + scout 派发（M9: 2026-12-04）===
         # 路由器取代「complexity=complex → scout_deep / medium → scout_lite」
@@ -415,16 +427,31 @@ async def run_plan_preflight(
         return None
 
 
+def _split_clarify_result(
+    value: Any,
+) -> Tuple[List[str], Tuple[ClarifyEntry, ...]]:
+    """归一化澄清阶段返回值：ClarifyOutcome 或既有测试桩的 List[str]。"""
+    if isinstance(value, ClarifyOutcome):
+        return value.conclusions, value.entries
+    if isinstance(value, (list, tuple)):  # noqa: UP038 — py38 兼容
+        return [str(item) for item in value], ()
+    return [], ()
+
+
 async def _clarify(
     client: Any,
     message: str,
     emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]],
-) -> List[str]:
-    """歧义判定 + 提问 + 收集应答；返回澄清结论文本列表（空 = 无澄清）。"""
+) -> ClarifyOutcome:
+    """歧义判定 + 提问 + 收集应答；返回逐题决策 ClarifyOutcome。
+
+    P2-N：逐题记录 answered / skipped（Escape 空提交，skip ≠ 授权）/
+    unanswered（超时）；由调用方入账事实账本（clarified 1.0 / assumed 0.5）。
+    """
     gate = get_question_gate()
     if gate is None:
         # gate 未装配（极早启动/测试隔离场景）→ 按无人应答处理，不挂起。
-        return []
+        return ClarifyOutcome()
 
     await _emit(
         emit,
@@ -457,14 +484,13 @@ async def _clarify(
         )
     except Exception as exc:  # noqa: BLE001 — 判定失败必须跳过，绝不阻塞
         logger.warning("plan_preflight 澄清判定 LLM 调用失败，跳过: %s", exc)
-        return []
+        return ClarifyOutcome()
 
     questions = _parse_clarify_response(raw)
     if not questions:
-        return []
+        return ClarifyOutcome()
 
-    conclusions: List[str] = []
-    timed_out = False
+    entries: List[ClarifyEntry] = []
     # 切片用与 prompt 同一次读取的值 —— 保证「prompt 说最多 N 个」与实际
     # 提问数一致（LLM 调用期间用户改设置也不影响本轮）。
     for args in questions[:max_clarify]:
@@ -479,18 +505,34 @@ async def _clarify(
         await _emit(emit, {"state": "ask_user_question", "user_question": req.to_dict()})
         answer = await gate.request(req, timeout=_clarify_timeout_s())
         if answer.answered_by == "timeout":
-            timed_out = True
+            entries.append(
+                ClarifyEntry(
+                    question=req.question,
+                    status=STATUS_UNANSWERED,
+                    header=req.header,
+                )
+            )
             continue
         rendered = str(render_answer_result(answer.answers, answer.custom).content)
         if UNANSWERED_MARKER in rendered:
-            continue  # Escape 空提交 → 视为未澄清
-        conclusions.append(f"问: {req.question}\n{rendered}")
-
-    if timed_out and not conclusions:
-        conclusions.append(
-            "用户未应答澄清提问（超时）。请按合理默认值执行，并在计划中写明关键假设。"
+            # Escape 空提交 → skipped（skip ≠ 授权，仍按假设记录）
+            entries.append(
+                ClarifyEntry(
+                    question=req.question,
+                    status=STATUS_SKIPPED,
+                    header=req.header,
+                )
+            )
+            continue
+        entries.append(
+            ClarifyEntry(
+                question=req.question,
+                status=STATUS_ANSWERED,
+                answer=rendered,
+                header=req.header,
+            )
         )
-    return conclusions
+    return ClarifyOutcome(tuple(entries))
 
 
 def _parse_clarify_response(raw: Any) -> List[Dict[str, Any]]:
