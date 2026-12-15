@@ -62,18 +62,19 @@ deepseek-harness `tool-call-delta`：参数边生成边出卡，`ACTING` 到达�
 ## 3. 测试
 
 - 后端：`test_llm_stream_tool_calling` 新增 aggregator 增量返回、流事件
-  产出、run_loop 转发、`AgentEvent.to_dict` 归一 4 例；`test_llm_client_fallback`
-  新增「已出工具增量后失败不重放」；`test_llm_record_replay` 新增
-  `tool_call_delta` 录制/回放往返；`test_agent_state_transitions` 枚举计数
-  17→18 + 迭代顺序补 `tool_call_delta`。定向回归：agent*/llm* 家族
-  **735 passed**。
-- 前端：新增 `chatStreamStore.toolDraft.test.ts`（7 例）与
-  `chatStreamRuntime.toolDraft.test.ts`（4 例），扩展 `GenericToolCard.test.tsx`
+  产出、run_loop 转发、`AgentEvent.to_dict` 归一、run_loop 工具增量后失败
+  不回退 5 例；`test_llm_client_fallback` 新增「已出工具增量后失败不重放」；
+  `test_llm_record_replay` 新增 `tool_call_delta` 录制/回放往返；
+  `test_agent_state_transitions` 枚举计数 17→18 + 迭代顺序补
+  `tool_call_delta`；`test_console_events` 补 `KNOWN_STATES` 契约（自动覆盖）
+  + verbose 静默用例。
+- 前端：新增 `chatStreamStore.toolDraft.test.ts`（8 例）与
+  `chatStreamRuntime.toolDraft.test.ts`（5 例），扩展 `GenericToolCard.test.tsx`
   草稿预览与 `agentStateMapping.test.ts` 映射；`send-message` +
   `widgets/chat` + mapping 定向回归 **259 文件 / 1516 例全绿**。
 - 门禁：ruff / py38 兼容扫描 0 违规；`tsc --noEmit` 通过；架构棘轮按协议
-  更新（agent.py 4849 / llm_client.py 1905 / chatStreamStore.ts 1088 /
-  useChat.ts 1282 / chatAndEventTypes.ts 1235）。
+  更新（agent.py 4854 / llm_client.py 1908 / chatStreamStore.ts 1088 /
+  useChat.ts 1284 / chatAndEventTypes.ts 1235）。
 
 ## 4. 风险与后续
 
