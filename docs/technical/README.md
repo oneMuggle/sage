@@ -165,6 +165,7 @@
 | 221 | [工具参数流式化（tool_call_delta 草稿工具卡）](./221-tool-arg-stream.md) | LLM 流层新增 `tool_call_delta`（index/id/name/arguments_delta）→ AgentEvent → SSE；前端 `streamingToolDrafts` 草稿切片 + 草稿工具卡（参数逐字预览、已生成 N 字符）+ ACTING 到达无缝切换正式卡；草稿永不落库；已出工具增量后失败不重放 + 录放支持 |
 | 222 | [工具渲染器扩展面：动态注册 API + 内置渲染器扩展](./222-tool-renderer-registry.md) | `toolRenderers/registry` 改可变 Map + `registerToolRenderer`/`unregisterToolRenderer`/`listRegisteredToolRenderers`（插件/MCP 扩展入口）；新增 FileRead/Search/Fetch 三个内置渲染器覆盖 read_file/list_dir/grep/glob/symbol/web_fetch/http_download |
 | 223 | [UI 优化批次 2（P1 精选）：主题首屏预注入、调色板棘轮守卫、长文本粘贴转附件、i18n 补齐](./223-ui-optimization-p1.md) | `sage-theme-snapshot` 首屏回放 preset 调色板 + ThemeProvider 初始竞态修复（同步缓存 preset + loadThemePreset 同步 activeSource）；硬编码 Tailwind 调色板棘轮守卫（去注释基线 929）；长文本粘贴（≥2000 字/≥20 行）经预检转 `.txt` 附件；侧栏导航/命令面板/Knowledge 视图标题 zh/en 词典化（win7 同步 #3817） |
+| 224 | [子代理输出流式化：`task.step.output_delta` 实时 transcript](./224-subagent-output-stream.md) | `SubagentEventSink` 把 CONTENT_DELTA/REASONING_DELTA 节流合并为 canonical `task.step.output_delta`（300ms/2KB、边界 flush、32KB + 200 事件双预算、无 step_id）；前端 `liveOutputByRunId` 缓冲（边界事件白名单裁剪已完成段）+ `TaskTranscriptPanel` 实时尾块 + 实时流期间轮询 2s→10s |
 ---
 
 ## 核心章节（基础架构）

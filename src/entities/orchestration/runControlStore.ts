@@ -18,6 +18,59 @@ import type {
 import { projectRunPlanUpdated, type PlanRevisionInfo } from './planRevisionProjection';
 
 // ---------------------------------------------------------------------------
+// P2-Q: 子代理实时输出（task.step.output_delta）缓冲
+// ---------------------------------------------------------------------------
+
+export type LiveOutputStream = 'content' | 'reasoning';
+
+/** 实时输出增量块（canonical task.step.output_delta 事件载荷投影）。 */
+export interface LiveOutputChunk {
+  seq: number;
+  stream: LiveOutputStream;
+  delta: string;
+}
+
+/** 每任务实时输出缓冲上限（块数 / 总字符）—— 尾截断，仅用于实时尾块展示。 */
+export const MAX_LIVE_OUTPUT_CHUNKS = 200;
+export const MAX_LIVE_OUTPUT_CHARS = 32_000;
+
+function trimLiveOutputChunks(chunks: LiveOutputChunk[]): LiveOutputChunk[] {
+  let next =
+    chunks.length > MAX_LIVE_OUTPUT_CHUNKS
+      ? chunks.slice(chunks.length - MAX_LIVE_OUTPUT_CHUNKS)
+      : chunks;
+  let total = next.reduce((n, c) => n + c.delta.length, 0);
+  if (total <= MAX_LIVE_OUTPUT_CHARS) return next;
+  let start = 0;
+  while (start < next.length - 1 && total > MAX_LIVE_OUTPUT_CHARS) {
+    total -= next[start].delta.length;
+    start += 1;
+  }
+  next = next.slice(start);
+  if (next.length === 1 && next[0].delta.length > MAX_LIVE_OUTPUT_CHARS) {
+    const last = next[0];
+    next = [{ ...last, delta: last.delta.slice(-MAX_LIVE_OUTPUT_CHARS) }];
+  }
+  return next;
+}
+
+/** 从 output_delta 事件构造实时输出 chunk（非法载荷 → null）。 */
+export function projectOutputDeltaEvent(event: RunEvent): {
+  runId: string;
+  taskId: string;
+  chunk: LiveOutputChunk;
+} | null {
+  if (event.event_type !== 'task.step.output_delta') return null;
+  const taskId = event.entity?.task_id;
+  if (!taskId) return null;
+  const payload = (event.payload ?? {}) as Record<string, unknown>;
+  const delta = payload.delta;
+  if (typeof delta !== 'string' || delta.length === 0) return null;
+  const stream: LiveOutputStream = payload.stream === 'reasoning' ? 'reasoning' : 'content';
+  return { runId: event.run_id, taskId, chunk: { seq: event.seq, stream, delta } };
+}
+
+// ---------------------------------------------------------------------------
 // Store state shape
 // ---------------------------------------------------------------------------
 
@@ -33,6 +86,12 @@ export interface RunControlState {
 
   /** Bounded event history used by the detail timeline */
   eventsByRunId: Map<string, RunEvent[]>;
+
+  /**
+   * P2-Q（2026-12-15）：子代理实时输出缓冲 —— run → task → 增量块（尾截断）。
+   * 仅由 `task.step.output_delta` 事件写入；不写入 `eventsByRunId` 时间线历史。
+   */
+  liveOutputByRunId: Map<string, Map<string, LiveOutputChunk[]>>;
 
   /**
    * 2026-12-06（M3）：run.plan.updated → 每 run 的最新计划修订摘要。
@@ -322,6 +381,7 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
   lastSeqByRunId: new Map<string, number>(),
   seenEventIdsByRunId: new Map<string, Set<string>>(),
   eventsByRunId: new Map<string, RunEvent[]>(),
+  liveOutputByRunId: new Map<string, Map<string, LiveOutputChunk[]>>(),
   planRevisionsByRun: {} as Record<string, PlanRevisionInfo>,
   resyncRequiredRunIds: new Set<string>(),
   explicitTerminalRunIds: new Set<string>(),
@@ -363,10 +423,29 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
           }
         : prev.planRevisionsByRun;
 
+      // P2-Q：task.step.output_delta → 实时输出缓冲（不进时间线历史，
+      // 防事件洪泛挤掉状态事件；展示由 TaskTranscriptPanel 实时尾块消费）。
+      const deltaProjection = projectOutputDeltaEvent(event);
+      let newLiveOutput = prev.liveOutputByRunId;
+      if (deltaProjection) {
+        const byTask = new Map(prev.liveOutputByRunId.get(run_id) ?? []);
+        const existing = byTask.get(deltaProjection.taskId) ?? [];
+        byTask.set(
+          deltaProjection.taskId,
+          trimLiveOutputChunks([...existing, deltaProjection.chunk]),
+        );
+        newLiveOutput = new Map(prev.liveOutputByRunId);
+        newLiveOutput.set(run_id, byTask);
+      }
+
       // Keep a bounded immutable event history for the timeline.
       const newEvents = new Map(prev.eventsByRunId);
-      const history = [...(newEvents.get(run_id) ?? []), event];
-      newEvents.set(run_id, history.slice(-1000));
+      if (!deltaProjection) {
+        const history = [...(newEvents.get(run_id) ?? []), event];
+        newEvents.set(run_id, history.slice(-1000));
+      } else if (!newEvents.has(run_id)) {
+        newEvents.set(run_id, []);
+      }
 
       // Update seen + lastSeq
       const newSeen = new Map(prev.seenEventIdsByRunId);
@@ -379,6 +458,7 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
         runs: newRuns,
         explicitTerminalRunIds: newExplicit,
         eventsByRunId: newEvents,
+        liveOutputByRunId: newLiveOutput,
         planRevisionsByRun: newPlanRevisions,
         seenEventIdsByRunId: newSeen,
         lastSeqByRunId: newLastSeq,
@@ -457,6 +537,7 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
       lastSeqByRunId: new Map<string, number>(),
       seenEventIdsByRunId: new Map<string, Set<string>>(),
       eventsByRunId: new Map<string, RunEvent[]>(),
+      liveOutputByRunId: new Map<string, Map<string, LiveOutputChunk[]>>(),
       planRevisionsByRun: {},
       resyncRequiredRunIds: new Set<string>(),
       explicitTerminalRunIds: new Set<string>(),

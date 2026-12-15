@@ -20,6 +20,7 @@ from unittest.mock import patch
 import pytest
 
 from backend.core.legacy.agent_state import AgentEvent, AgentState, ToolCallRequest, ToolCallResult
+from backend.orchestration import subagent_events as se_mod
 from backend.orchestration.chat_dispatcher import ChatDispatcher, find_dispatcher_for_approval
 from backend.orchestration.orch_settings import OrchSettings
 from backend.orchestration.subagent_approval import AutoApproveEnforcer, build_subagent_enforcer
@@ -650,3 +651,122 @@ async def test_sink_question_does_not_resume_on_itself():
 
     started = [e for e in publisher.events if e.event_type == "task.started"]
     assert started == []
+
+
+# ---------------------------------------------------------------------------
+# P2-Q: output_delta 输出流式化
+# ---------------------------------------------------------------------------
+
+
+def _content_delta(text: str, iteration: int = 0) -> AgentEvent:
+    return AgentEvent(
+        state=AgentState.CONTENT_DELTA,
+        iteration=iteration,
+        agent_id="researcher",
+        content=text,
+    )
+
+
+def _reasoning_delta(text: str, iteration: int = 0) -> AgentEvent:
+    return AgentEvent(
+        state=AgentState.REASONING_DELTA,
+        iteration=iteration,
+        agent_id="researcher",
+        reasoning=text,
+    )
+
+
+class _Clock:
+    def __init__(self, start: float = 100.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.mark.asyncio()
+async def test_sink_output_delta_coalesces_and_flushes_on_boundary(monkeypatch):
+    """content/reasoning 增量节流合并；ACTING 边界前 flush；无 step_id/无镜像。"""
+    clock = _Clock()
+    monkeypatch.setattr(se_mod, "_mono", clock)
+    publisher = _RecordingPublisher()
+    sink, mirror, _ = _make_sink(publisher)
+
+    await sink(_reasoning_delta("想", iteration=0))  # 首次（距 0 已超间隔）立即 flush
+    clock.now = 100.1
+    await sink(_content_delta("你", iteration=0))  # 300ms 内 → 缓冲
+    clock.now = 100.2
+    await sink(_content_delta("好", iteration=0))
+    assert publisher.types == ["task.step.output_delta"]
+
+    await sink(_acting())  # 边界 → flush content 尾块后再发 step.started
+
+    assert publisher.types == [
+        "task.step.output_delta",
+        "task.step.output_delta",
+        "task.step.started",
+    ]
+    first, second = publisher.events[0], publisher.events[1]
+    assert first.entity == {"task_id": "t1", "agent_id": "researcher"}
+    assert first.payload == {"stream": "reasoning", "delta": "想", "iteration": 0}
+    assert second.payload == {"stream": "content", "delta": "你好", "iteration": 0}
+    # 输出增量不进聊天镜像（避免刷屏；镜像保持 acting 一条）
+    assert [m["phase"] for m in mirror if m.get("state") == "subagent_event"] == [
+        PHASE_TOOL_CALL
+    ]
+
+
+@pytest.mark.asyncio()
+async def test_sink_output_delta_threshold_flushes_without_waiting(monkeypatch):
+    """单流缓冲达 2KB 立即 flush（无需等间隔/边界）。"""
+    clock = _Clock()
+    monkeypatch.setattr(se_mod, "_mono", clock)
+    publisher = _RecordingPublisher()
+    sink, _, _ = _make_sink(publisher)
+
+    await sink(_content_delta("a", iteration=0))  # 首次 flush（last=0）
+    clock.now = 101.0
+    await sink(_content_delta("x" * (se_mod.OUTPUT_FLUSH_CHARS + 10), iteration=1))
+    assert publisher.types == ["task.step.output_delta", "task.step.output_delta"]
+    assert publisher.events[1].payload["stream"] == "content"
+    assert publisher.events[1].payload["iteration"] == 1
+    assert len(publisher.events[1].payload["delta"]) == se_mod.OUTPUT_FLUSH_CHARS + 10
+
+
+@pytest.mark.asyncio()
+async def test_sink_output_delta_budget_caps_total(monkeypatch):
+    """累计字符预算封顶后静默停发（尾块被截断到剩余额度）。"""
+    clock = _Clock()
+    monkeypatch.setattr(se_mod, "_mono", clock)
+    monkeypatch.setattr(se_mod, "MAX_OUTPUT_DELTA_CHARS", 10)
+    publisher = _RecordingPublisher()
+    sink, _, _ = _make_sink(publisher)
+
+    await sink(_content_delta("12345678", iteration=0))  # flush 8/10
+    clock.now += 1.0
+    await sink(_content_delta("abcdefgh", iteration=0))  # 剩余 2 → 截断 "ab"
+    clock.now += 1.0
+    await sink(_content_delta("zzz", iteration=0))  # 预算耗尽 → 不再缓冲/发射
+    await sink(_acting())
+
+    deltas = [
+        e.payload["delta"]
+        for e in publisher.events
+        if e.event_type == "task.step.output_delta"
+    ]
+    assert deltas == ["12345678", "ab"]
+    assert publisher.types[-1] == "task.step.started"
+
+
+@pytest.mark.asyncio()
+async def test_sink_output_delta_noop_without_publisher_and_keeps_mirror_budget():
+    """publish_event=None（合成 run）→ noop；输出增量不消耗 mirror 事件预算。"""
+    sink, mirror, _ = _make_sink(None, budget=1)
+
+    await sink(_content_delta("hi"))
+    await sink(_reasoning_delta("想"))
+    await sink(_acting())  # 仍应拿到唯一镜像预算
+
+    assert [m["phase"] for m in mirror if m.get("state") == "subagent_event"] == [
+        PHASE_TOOL_CALL
+    ]

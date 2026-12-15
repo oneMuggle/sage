@@ -134,7 +134,13 @@ export function TaskDetailView({
   const waitReasonText = waitReasonLabel(taskWaitReason);
   const eventsByRunId = useRunControlStore((s) => s.eventsByRunId);
   const orchEvents = useMemo(
-    () => (eventsByRunId.get(board.runId) ?? []).filter((e) => e.entity.task_id === activeTaskId),
+    () =>
+      (eventsByRunId.get(board.runId) ?? []).filter(
+        (e) =>
+          e.entity.task_id === activeTaskId &&
+          // P2-Q: output_delta 不进状态时间线（实时文本由 Transcript 尾块承载）
+          e.event_type !== 'task.step.output_delta',
+      ),
     [eventsByRunId, board.runId, activeTaskId],
   );
 
