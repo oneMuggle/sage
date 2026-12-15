@@ -274,6 +274,27 @@ export function applyTransparencyAndToolEvents(
     useChatStreamStore.getState().replaceReasoning(sid, assistantId, evt.reasoning);
   }
 
+  // P2-O: 工具参数增量 —— 写入草稿切片（草稿工具卡，参数逐字追加）。
+  // ACTING 到达时由下方 acting 分支消费草稿、切换为正式工具卡。
+  if (evt.state === 'tool_call_delta' && evt.tool_call_delta) {
+    const delta = evt.tool_call_delta;
+    if (typeof delta.index === 'number' && Number.isFinite(delta.index)) {
+      useChatStreamStore.getState().appendToolCallArgsDelta(sid, {
+        iteration: evt.iteration,
+        index: delta.index,
+        id: typeof delta.id === 'string' ? delta.id : '',
+        name: typeof delta.name === 'string' ? delta.name : '',
+        agentId: typeof evt.agent_id === 'string' ? evt.agent_id : undefined,
+        arguments_delta: typeof delta.arguments_delta === 'string' ? delta.arguments_delta : '',
+      });
+      useChatStreamStore.getState().setStreamingMeta(sid, assistantId, {
+        state: 'tool_call_delta',
+      });
+    } else {
+      logger.warn(requestId, 'P2-O.tool_call_delta.malformed', delta);
+    }
+  }
+
   // P0: 实时工具调用 — acting 事件到达时立即追加到 store
   // (2026-08-19) store 内按 id 去重,appendOrUpdateToolCall 自身持有列表
   if (evt.state === 'acting' && evt.tool_call) {
@@ -284,6 +305,12 @@ export function applyTransparencyAndToolEvents(
     } catch {
       // ignore parse errors
     }
+    // P2-O: ACTING 到达 → 消费对应参数草稿（草稿卡无缝切换为正式卡）
+    useChatStreamStore.getState().consumeToolCallDraft(sid, {
+      iteration: evt.iteration,
+      id: tc.id,
+      name: tc.function.name,
+    });
     // HIGH-3: 记录 tool_call.id,供 observing 用 id 精确匹配 (而非按 index 错配)
     useChatStreamStore.getState().appendOrUpdateToolCall(sid, {
       id: tc.id,

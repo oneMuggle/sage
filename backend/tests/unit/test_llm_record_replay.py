@@ -125,6 +125,51 @@ class TestRecordReplay:
             )
         assert len(list(tmp_path.iterdir())) == 2
 
+    def test_tool_call_delta_roundtrip(self, tmp_path):
+        """P2-O：tool_call_delta 录制落盘 + 回放还原为同形 dict 载荷。"""
+        events = [
+            (
+                "tool_call_delta",
+                {
+                    "index": 0,
+                    "id": "call_1",
+                    "name": "write_file",
+                    "arguments_delta": '{"path":',
+                },
+            ),
+            (
+                "tool_call_delta",
+                {
+                    "index": 0,
+                    "id": "call_1",
+                    "name": "write_file",
+                    "arguments_delta": ' "a.md"}',
+                },
+            ),
+        ]
+
+        async def _source():
+            for e in events:
+                yield e
+
+        recorded = asyncio.get_event_loop().run_until_complete(
+            _drain(record_stream_events(str(tmp_path), _source()))
+        )
+        assert recorded == events
+        lines = [
+            json.loads(line)
+            for line in sorted(tmp_path.iterdir())[0]
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert [line["kind"] for line in lines] == ["tool_call_delta", "tool_call_delta"]
+        assert lines[0]["delta"]["arguments_delta"] == '{"path":'
+
+        replayed = asyncio.get_event_loop().run_until_complete(
+            _drain(replay_stream_events(str(tmp_path)))
+        )
+        assert replayed == events
+
 
 class TestClientThreeModes:
     def _client(self):

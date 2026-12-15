@@ -401,6 +401,8 @@ export type AgentState =
   | 'suspended' // A4 Suspend-Resume: producer 主动让出, 等 wake 触发下一轮 (2026-09 补齐, 与后端 chat_stream_registry 一致)
   | 'observing'
   | 'content_delta'
+  // 2026-12-15 (P2-O): 工具参数流式增量（ACTING 之前到达），前端渲染草稿工具卡。
+  | 'tool_call_delta'
   // 2026-10-13: LLM 请求失败触发自动重试时推送,携带 retry_info 载荷,
   // 前端渲染"重试中 (2/3) | 原因: 请求超时 | 等待 2秒"提示。
   | 'retry'
@@ -1001,6 +1003,14 @@ export interface AgentEvent {
   // 2026-11-07: state === 'steer_consumed' 时携带被消费的插话 id 列表。
   // 前端据此移除暂存区 chip 并按 id 落聊天区（与撤回竞态的去重依据）。
   steer_info?: { ids: string[] };
+  // 2026-12-15 (P2-O): state === 'tool_call_delta' 时携带工具参数增量
+  // （{index, id, name, arguments_delta}，ACTING 之前实时下发）。
+  tool_call_delta?: {
+    index: number;
+    id?: string;
+    name?: string;
+    arguments_delta?: string;
+  };
   // 编排可观测性 (2026-12): state === 'wave_progress' 时的 wave 载荷。
   // 前端据此渲染多波次编排进度（当前波 / 总波数 / 波内任务）。
   wave_phase?: 'started' | 'completed';

@@ -31,6 +31,10 @@ class AgentState(str, Enum):
     # I4: 流式 LLM 响应时,每个 token chunk 推一个 CONTENT_DELTA 事件,
     # 前端 appendContent 累积,实现逐字流式
     CONTENT_DELTA = "content_delta"
+    # 2026-12-15 (P2-O): 流式工具调用参数增量事件（ACTING 之前到达）。
+    # 载荷 tool_call_delta = {index, id, name, arguments_delta}；前端据此渲染
+    # 草稿工具卡（参数逐字追加），ACTING 到达后替换为正式卡。
+    TOOL_CALL_DELTA = "tool_call_delta"
     # 2026-10-13: LLM 请求失败触发自动重试时推一个 RETRY 事件,携带重试
     # 次数/上限/原因/等待秒数,前端渲染"重试中"提示 —— 此前重试过程完全
     # 不可见,用户把正在退避等待误认为卡死。
@@ -150,12 +154,18 @@ class AgentEvent:
     # 2026-11-07: state=STEER_CONSUMED 时携带被消费的插话 id 列表,
     # 形态 {"ids": [...]}; 前端据此移除输入框上方的暂存 chip。
     steer_info: Optional[Dict[str, Any]] = None
+    # 2026-12-15 (P2-O): state=TOOL_CALL_DELTA 时携带参数增量
+    # （index / id / name / arguments_delta）。
+    tool_call_delta: Optional[Dict[str, Any]] = None
 
     def __post_init__(self) -> None:
         # finish_reason 只接受字符串: 测试替身 (MagicMock 响应) 等非 str 值归一为
         # None, 保证事件可 JSON 序列化、落库时 sqlite 可绑定。
         if not isinstance(self.finish_reason, str):
             self.finish_reason = None
+        # P2-O：tool_call_delta 只接受 dict，其他值归一 None（保证可序列化）。
+        if self.tool_call_delta is not None and not isinstance(self.tool_call_delta, dict):
+            self.tool_call_delta = None
         # generation_stats 只接受 {str: int}: 非法值同样归一为 None。
         stats = self.generation_stats
         if stats is not None and not (
@@ -201,6 +211,8 @@ class AgentEvent:
             _tr = self.tool_result.to_dict()
             _tr["is_error"] = bool(self.tool_result.is_error)
             d["tool_result"] = _tr
+        if self.tool_call_delta is not None:
+            d["tool_call_delta"] = self.tool_call_delta
         if self.error is not None:
             d["error"] = self.error
         if self.agent_id is not None:

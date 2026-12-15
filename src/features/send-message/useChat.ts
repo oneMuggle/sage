@@ -52,6 +52,7 @@ import { steerActiveOrchTask } from './orchSteer';
 import { applyOrchestrationEventToBoard } from './orchestrationEvents';
 import { notifySession, shouldNotify } from './sessionNotify';
 import { THINKING_PLACEHOLDER } from './thinkingPlaceholder';
+import { draftsToToolCalls } from './toolCallDraft';
 
 export { cancelSessionStream, deleteSessionCascade, type TaskBoard };
 
@@ -179,6 +180,7 @@ export function useChat() {
   const {
     streaming,
     streamingToolCalls,
+    streamingToolDrafts,
     taskBoard,
     completedSteps,
     preflightPhase,
@@ -249,10 +251,15 @@ export function useChat() {
     if (!streamingMessageId) {
       return visibleSteps.length > 0 ? [...messages, ...visibleSteps] : messages;
     }
+    // P2-O: 参数草稿（tool_call_delta）附在正式工具调用之后，以 streamingArgs 标记渲染草稿卡
+    const overlayToolCalls =
+      streamingToolDrafts.length > 0
+        ? [...streamingToolCalls, ...draftsToToolCalls(streamingToolDrafts)]
+        : streamingToolCalls;
     const overlay: Partial<Message> = {
       content: streamingContent,
       reasoning_content: streamingReasoning || null,
-      tool_calls: streamingToolCalls.length > 0 ? streamingToolCalls : undefined,
+      tool_calls: overlayToolCalls.length > 0 ? overlayToolCalls : undefined,
     };
     const overlayInStore = messages.some((m) => m.id === streamingMessageId);
     const overlayInCompleted = visibleSteps.some((m) => m.id === streamingMessageId);
@@ -272,7 +279,7 @@ export function useChat() {
         role: 'assistant',
         content: streamingContent,
         reasoning_content: streamingReasoning || null,
-        tool_calls: streamingToolCalls.length > 0 ? streamingToolCalls : undefined,
+        tool_calls: overlayToolCalls.length > 0 ? overlayToolCalls : undefined,
         created_at: Date.now(),
       });
     }
@@ -285,6 +292,7 @@ export function useChat() {
     streamingContent,
     streamingReasoning,
     streamingToolCalls,
+    streamingToolDrafts,
     completedSteps,
     streaming,
     currentSessionId,
@@ -674,6 +682,9 @@ export function useChat() {
         // 不再持有 ref — store 是单一数据源)。S2: 读本会话槽位。
         const streamSlots = selectSessionSlots(useChatStreamStore.getState(), sid);
         const streamSnapshot = streamSlots.streaming;
+        // P2-O: 流已结束 —— 残留的参数草稿（未等到 ACTING 的中间态）直接丢弃，
+        // 不进入终稿 tool_calls（草稿永不落库）。
+        useChatStreamStore.getState().clearToolCallDrafts(sid);
         // 优先用 done 事件自带的完整 content (避免混入 thinking 占位符)
         // 退回到 store streaming.content (向后兼容旧的非流式 done 事件)
         // 2026-10-29: 从未产出真实正文时,streaming.content 只是中间态占位符
@@ -950,6 +961,8 @@ export function useChat() {
               // uiText 流程。错误类型标签 + 严重程度配色在 RetryBanner.tsx 的
               // RETRY_ERROR_META 单源维护；标签文本走 i18n/retryBanner.ts。
               if (evt.state === 'retry' && evt.retry_info) {
+                // P2-O: retry/failover 仅发生在首个增量之前 —— 防御性清空残留草稿
+                useChatStreamStore.getState().clearToolCallDrafts(sid);
                 useChatStreamStore.getState().setRetryInfo(sid, assistantId, evt.retry_info);
                 useChatStreamStore
                   .getState()

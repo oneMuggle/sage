@@ -516,7 +516,9 @@ function MessageComponent({
                     </>
                   );
 
-                  if (SpecializedRenderer && !isBlocked) {
+                  // P2-O: 参数草稿（streamingArgs 标记）不走专用渲染器 —— 参数未
+                  // 解析完（args 为空）时专用卡字段全缺，统一走通用草稿卡。
+                  if (SpecializedRenderer && !isBlocked && tc.streamingArgs === undefined) {
                     return (
                       <div key={`${tc.name}-${idx}`} className="flex flex-col gap-1.5">
                         <SpecializedRenderer tc={tc} />
