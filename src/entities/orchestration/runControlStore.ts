@@ -54,6 +54,28 @@ function trimLiveOutputChunks(chunks: LiveOutputChunk[]): LiveOutputChunk[] {
   return next;
 }
 
+/**
+ * 裁剪某 task 已固化段的实时块（边界事件 seq 之前）。
+ *
+ * P2-Q：子代理输出段在任意非 output_delta 任务事件（step.started/completed、
+ * waiting、终态等）之前已由 sink flush 完毕 —— 该边界事件到达时，seq 更小的
+ * 实时块即为「已完成段」，删除后 live 缓冲只保留当前在飞段的增量。
+ * 返回新 Map；无需改动返回 null（调用方复用旧引用）。
+ */
+export function pruneLiveOutputBefore(
+  byTask: Map<string, LiveOutputChunk[]>,
+  taskId: string,
+  seq: number,
+): Map<string, LiveOutputChunk[]> | null {
+  const existing = byTask.get(taskId);
+  if (!existing || !existing.some((c) => c.seq < seq)) return null;
+  const remaining = existing.filter((c) => c.seq >= seq);
+  const next = new Map(byTask);
+  if (remaining.length > 0) next.set(taskId, remaining);
+  else next.delete(taskId);
+  return next;
+}
+
 /** 从 output_delta 事件构造实时输出 chunk（非法载荷 → null）。 */
 export function projectOutputDeltaEvent(event: RunEvent): {
   runId: string;
@@ -66,8 +88,14 @@ export function projectOutputDeltaEvent(event: RunEvent): {
   const payload = (event.payload ?? {}) as Record<string, unknown>;
   const delta = payload.delta;
   if (typeof delta !== 'string' || delta.length === 0) return null;
-  const stream: LiveOutputStream = payload.stream === 'reasoning' ? 'reasoning' : 'content';
-  return { runId: event.run_id, taskId, chunk: { seq: event.seq, stream, delta } };
+  // 严格校验流类型：未知值直接丢弃（不静默归入 content）。
+  const rawStream = payload.stream;
+  if (rawStream !== 'content' && rawStream !== 'reasoning') return null;
+  return {
+    runId: event.run_id,
+    taskId,
+    chunk: { seq: event.seq, stream: rawStream, delta },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -425,7 +453,11 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
 
       // P2-Q：task.step.output_delta → 实时输出缓冲（不进时间线历史，
       // 防事件洪泛挤掉状态事件；展示由 TaskTranscriptPanel 实时尾块消费）。
-      const deltaProjection = projectOutputDeltaEvent(event);
+      // 任意非 output_delta 的任务事件 = 边界：sink 已在该边界前 flush 完
+      // 输出段 → 裁剪 seq 更小的实时块（只留当前在飞段；终态/等待事件同时
+      // 完成缓冲回收）。
+      const isOutputDelta = event.event_type === 'task.step.output_delta';
+      const deltaProjection = isOutputDelta ? projectOutputDeltaEvent(event) : null;
       let newLiveOutput = prev.liveOutputByRunId;
       if (deltaProjection) {
         const byTask = new Map(prev.liveOutputByRunId.get(run_id) ?? []);
@@ -436,14 +468,29 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
         );
         newLiveOutput = new Map(prev.liveOutputByRunId);
         newLiveOutput.set(run_id, byTask);
+      } else if (!isOutputDelta && event.entity?.task_id) {
+        // 畸形 output_delta 被丢弃且不算边界（不误裁在飞段）。
+        const byTask = prev.liveOutputByRunId.get(run_id);
+        if (byTask) {
+          const pruned = pruneLiveOutputBefore(byTask, event.entity.task_id, seq);
+          if (pruned) {
+            newLiveOutput = new Map(prev.liveOutputByRunId);
+            if (pruned.size > 0) newLiveOutput.set(run_id, pruned);
+            else newLiveOutput.delete(run_id);
+          }
+        }
       }
 
       // Keep a bounded immutable event history for the timeline.
-      const newEvents = new Map(prev.eventsByRunId);
-      if (!deltaProjection) {
+      // delta 事件（含畸形 output_delta）不进历史：已有 run 历史时复用同一
+      // Map/数组引用，避免每次 output_delta 触发 Map 克隆与整页重渲染。
+      let newEvents = prev.eventsByRunId;
+      if (!isOutputDelta) {
+        newEvents = new Map(prev.eventsByRunId);
         const history = [...(newEvents.get(run_id) ?? []), event];
         newEvents.set(run_id, history.slice(-1000));
       } else if (!newEvents.has(run_id)) {
+        newEvents = new Map(prev.eventsByRunId);
         newEvents.set(run_id, []);
       }
 
@@ -482,10 +529,25 @@ export const useRunControlStore = create<RunControlState>((set, get) => ({
       newLastSeq.set(snapshot.run_id, snapshot.last_event_seq);
       const newResync = new Set(prev.resyncRequiredRunIds);
       newResync.delete(snapshot.run_id);
+      // P2-Q：快照中已不存在的 task 的实时输出缓冲一并回收。
+      let newLiveOutput = prev.liveOutputByRunId;
+      const liveByTask = prev.liveOutputByRunId.get(snapshot.run_id);
+      if (liveByTask && liveByTask.size > 0) {
+        const snapshotTaskIds = new Set(snapshot.tasks.map((t) => t.task_id));
+        const pruned = new Map(
+          [...liveByTask.entries()].filter(([taskId]) => snapshotTaskIds.has(taskId)),
+        );
+        if (pruned.size !== liveByTask.size) {
+          newLiveOutput = new Map(prev.liveOutputByRunId);
+          if (pruned.size > 0) newLiveOutput.set(snapshot.run_id, pruned);
+          else newLiveOutput.delete(snapshot.run_id);
+        }
+      }
       return {
         runs: newRuns,
         lastSeqByRunId: newLastSeq,
         resyncRequiredRunIds: newResync,
+        liveOutputByRunId: newLiveOutput,
       };
     });
   },

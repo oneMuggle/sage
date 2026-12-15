@@ -13,8 +13,10 @@ task_status 迁移，点开 Drawer 也没有子代理内部事件（task.step.* 
   （snapshot_store 已消费 task.step.*）与 observe_subagents 消费。
 
 设计约束：
-- **投影而非全量转发** —— 子代理 reasoning/content 不转发（token 与 UI
-  双重噪声）；结果只带截断预览；每子任务事件预算封顶（防事件洪流），
+- **投影而非全量转发** —— 子代理 reasoning/content **不进聊天镜像**
+  （token 与 UI 双重噪声），P2-Q 起改为节流合并为 canonical
+  ``task.step.output_delta``（300ms/2KB、边界 flush、32KB 与事件数双预算）；
+  结果只带截断预览；每子任务事件预算封顶（防事件洪流），
   超预算后静默丢弃（审批/提问转发不受预算限制 —— 安全通道不能被挤掉）。
 - sink 永不抛错：任何异常降级为 debug 日志（观测绝不能杀死执行）。
 """
@@ -72,6 +74,9 @@ OUTPUT_FLUSH_INTERVAL_S = 0.3
 OUTPUT_FLUSH_CHARS = 2000
 #: 每子任务累计发射的 output_delta 字符上限（防事件洪流 / orch_events 膨胀）。
 MAX_OUTPUT_DELTA_CHARS = 32_000
+#: 每子任务 output_delta 事件数硬上限（慢速小增量流兜底：即使每块都单独
+#: flush 也不会产生超过该数量的持久化事件）。
+MAX_OUTPUT_DELTA_EVENTS = 200
 
 
 class SubagentEventSink:
@@ -120,9 +125,10 @@ class SubagentEventSink:
         # P2-Q: 输出流式化缓冲 —— stream("content"/"reasoning") → 待合并片段。
         self._out_buffers: Dict[str, List[str]] = {}
         self._out_pending_chars: Dict[str, int] = {}
-        self._out_iteration: int = 0
+        self._out_iterations: Dict[str, int] = {}
         self._last_output_flush: float = 0.0
         self._output_chars_emitted: int = 0
+        self._output_events_emitted: int = 0
 
     async def __call__(self, evt: AgentEvent) -> None:
         try:
@@ -418,14 +424,19 @@ class SubagentEventSink:
         """
         if self._publish_event is None:
             return
-        if self._output_chars_emitted >= MAX_OUTPUT_DELTA_CHARS:
+        if (
+            self._output_chars_emitted >= MAX_OUTPUT_DELTA_CHARS
+            or self._output_events_emitted >= MAX_OUTPUT_DELTA_EVENTS
+        ):
             return
         buf = self._out_buffers.setdefault(stream, [])
         buf.append(text)
         self._out_pending_chars[stream] = (
             self._out_pending_chars.get(stream, 0) + len(text)
         )
-        self._out_iteration = iteration
+        self._out_iterations[stream] = iteration
+        # 间隔阈值只在有增量到达时检查（无定时器）：上游停顿期间缓冲尾块
+        # 不丢 —— 任何非增量（边界）事件进入 _project 时都会先 flush。
         now = _mono()
         if (
             self._out_pending_chars[stream] >= OUTPUT_FLUSH_CHARS
@@ -449,6 +460,8 @@ class SubagentEventSink:
             text = "".join(buf)
             buf.clear()
             self._out_pending_chars[stream] = 0
+            if self._output_events_emitted >= MAX_OUTPUT_DELTA_EVENTS:
+                continue
             remaining = MAX_OUTPUT_DELTA_CHARS - self._output_chars_emitted
             if remaining <= 0:
                 continue
@@ -457,6 +470,7 @@ class SubagentEventSink:
             if not text:
                 continue
             self._output_chars_emitted += len(text)
+            self._output_events_emitted += 1
             emitted_any = True
             await self._publish(
                 StepEventType.STEP_OUTPUT_DELTA.value,
@@ -464,7 +478,7 @@ class SubagentEventSink:
                 {
                     "stream": stream,
                     "delta": text,
-                    "iteration": self._out_iteration,
+                    "iteration": self._out_iterations.get(stream, 0),
                 },
             )
         if emitted_any:

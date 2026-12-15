@@ -26,7 +26,8 @@ canonical 事件枚举已有 `task.step.output_delta`（`StepEventType.STEP_OUTP
   `laneBoardStore.applyStepEvent` 忽略、`snapshot_store` 只推进
   last_event_seq、`runControlStore` 不改任务状态）。
 - **预算**：每子任务累计发射 ≤ `MAX_OUTPUT_DELTA_CHARS = 32_000` 字符
-  （尾块截断到剩余额度，超限静默停发，防事件洪流 / orch_events 膨胀）；
+  （尾块截断到剩余额度）且 ≤ `MAX_OUTPUT_DELTA_EVENTS = 200` 条事件
+  （慢速小增量流兜底），超限静默停发；两路流各自记录 iteration；
   `publish_event is None`（`agent` 工具合成 run）直接 noop；输出增量不进
   聊天镜像（`subagent_event`）、不占 mirror 事件预算。
 - 事件经既有 `_publish` → `EventHub.publish`：run 内单调 seq、持久化
@@ -37,14 +38,18 @@ canonical 事件枚举已有 `task.step.output_delta`（`StepEventType.STEP_OUTP
 - `src/shared/api/orchEvents.ts`：`StepEventType` 补 `'task.step.output_delta'`。
 - `src/entities/orchestration/runControlStore.ts`：新切片 `liveOutputByRunId`
   （run → task → `LiveOutputChunk{seq, stream, delta}[]`）；`applyEvent` 对
-  `task.step.output_delta` 校验载荷（delta 非空字符串、stream 缺省 content）
-  并汇聚，尾截断（≤200 块 / ≤32k 字符）；**不写入 `eventsByRunId` 时间线
-  历史**（防洪泛挤掉状态事件）；`resetAll` 复位。
+  `task.step.output_delta` 严格校验载荷（`delta` 非空字符串、`stream ∈
+  {content, reasoning}`，其余丢弃）并汇聚，尾截断（≤200 块 / ≤32k 字符）；
+  **任意非 output_delta 的任务事件 = 边界**：sink 已在其前 flush 完输出段 →
+  裁剪该 task 中 `seq < 边界 seq` 的实时块（只留在飞段；终态/等待事件同时
+  完成缓冲回收，`setRunSnapshot` 再按快照 task 集合清理）；**不写入
+  `eventsByRunId` 时间线历史**且已有历史时复用同一 Map 引用（防洪泛挤掉
+  状态事件 / 避免每条 delta 克隆 Map 触发整页重渲染）；`resetAll` 复位。
 - `src/widgets/chat/progress/TaskTranscriptPanel.tsx`：订阅 `liveOutputByRunId`；
-  REST 消息之后渲染「实时输出」尾块（`task-transcript-live-reasoning` 复用
-  ReasoningBlock + `task-transcript-live-assistant` 流式文本 + 脉动光标）；
-  REST 回填出新行（尾 seq 变化）时把 seq cutoff 推进到当前最新 chunk seq 去重
-  （cutoff 带 `runId:taskId` key 隔离切换；挂载/重置产生的空数组新引用不推进）；
+  REST 消息之后渲染「实时输出」尾块（`task-transcript-live-reasoning` 内嵌
+  独立 testid 的 ReasoningBlock + `task-transcript-live-assistant` 流式文本 +
+  脉动光标）；实时文本从有→无（边界裁剪）时立即 `refresh()` 拉 REST 固化行
+  —— 权威 transcript 行 seq 与 canonical seq 不同空间，不做跨空间对账；
   有实时文本时自动跟随滚动。
 - `src/widgets/chat/progress/useTaskTranscript.ts`：新选项 `liveStreaming`——
   `live && liveStreaming` 时轮询间隔 2s→10s（`LIVE_STREAM_POLL_INTERVAL_MS`），
@@ -54,24 +59,31 @@ canonical 事件枚举已有 `task.step.output_delta`（`StepEventType.STEP_OUTP
 
 ## 3. 测试
 
-- 后端：`test_subagent_events` 新增 4 例（合并 + 边界 flush、2KB 阈值立即
-  flush、预算封顶、无 publisher noop + 不占 mirror 预算）；定向回归
-  `test_subagent_events` / `test_subagent_runner` / `test_chat_dispatcher`
-  **91 passed** + `test_orch_events` / `test_orch_events_repo` /
-  `test_snapshot_store` / `test_lane_board` **123 passed**；ruff / py38
-  扫描 0 违规。
-- 前端：新增 `runControlStore.outputDelta.test.ts`（7 例：汇聚/缺省 stream/
-  畸形载荷/块与字符尾截断/超大单块/投影函数/resetAll）与
-  `useTaskTranscript.live.test.ts`（2s vs 10s 降频，fake timers）；
-  `TaskTranscriptPanel.test.tsx` 新增实时尾块渲染与 REST cutoff 去重 2 例；
-  `entities/orchestration` + `widgets/chat/progress` 定向回归
-  **27 文件 / 172 例全绿**；`tsc --noEmit` / eslint / prettier 通过。
+- 后端：新增 `test_subagent_events_output_delta.py`（8 例：合并 + 边界 flush、
+  2KB 阈值立即 flush、预算封顶、无 publisher noop + 不占 mirror 预算、各边界
+  状态前 flush、按流 iteration、事件数硬预算、提问恢复顺序）；定向回归
+  `test_subagent_events*` / `test_subagent_runner` / `test_chat_dispatcher`
+  **95 passed** + `test_orch_events` / `test_orch_events_repo` /
+  `test_snapshot_store` / `test_lane_board` **123 passed**；ruff / py38 扫描
+  0 违规。
+- 前端：新增 `runControlStore.outputDelta.test.ts`（11 例：汇聚/畸形载荷丢弃/
+  边界裁剪/跨 task 不误裁/终态回收/Map 引用复用/快照清理/块与字符尾截断/
+  超大单块/投影函数/resetAll）与 `useTaskTranscript.live.test.ts`（2s vs 10s
+  降频，fake timers）；`TaskTranscriptPanel.test.tsx` 新增 4 例（实时尾块、
+  边界裁剪后 refresh、REST 回填不影响下一迭代实时输出、任务切换保留新任务
+  实时输出）；`entities/orchestration` + `widgets/chat/progress` 定向回归
+  **27 文件 / 178 例全绿**；`tsc --noEmit` / eslint / prettier 通过。
 
 ## 4. 风险与后续
 
-- **事件量/DB**：300ms / 2KB 合并 + 32KB/任务预算（典型回答 5–20 个事件）；
-  output_delta 仍持久化到 `orch_events`（seq 连续性必需）。
-- **重复渲染**：REST 回填与实时尾块按 seq cutoff 去重（只影响展示，不落库）。
+- **事件量/DB**：300ms / 2KB 合并 + 32KB 与 200 条事件双预算；output_delta
+  仍持久化到 `orch_events`（seq 连续性必需）。`EventHub.publish` 的同步
+  SQLite 写入在多子代理并发下有锁竞争，如需进一步降频可另批做异步批量落库。
+- **重复渲染**：已完成段由 store 在边界事件处裁剪，实时尾块只反映当前在飞
+  段；边界 → REST 行到达之间有极短空窗（立即 refresh 收敛）。REST 行晚于
+  下一迭代实时块到达时后者保持可见（不再用 REST 时序推 cutoff）。
+- **10s 轮询窗口**：实时流活跃时 REST 轮询降频至 10s，`tool_call` /
+  `tool_result` 等仅由 REST 提供的行最多延迟 10s 出现（文本由 SSE 实时）。
 - **lane/snapshot 兼容**：output_delta 无 step_id 且 payload 不带
   `output_preview` → 不改变任务状态 / 不产生 lane 步骤条目。
 - **合成 run**（`agent` 工具，`publish_event=None`）：不产事件，行为同现状

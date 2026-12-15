@@ -30,7 +30,7 @@ OpenCode `Tool.progress` / hermes 工具进度）：
 | `backend/tests/unit/test_subagent_events.py` | 新增 output delta 用例（合并/阈值/边界 flush/预算/publish_event=None noop/不占 mirror 事件预算） |
 | `src/shared/api/orchEvents.ts` | `StepEventType` 联合补 `'task.step.output_delta'` |
 | `src/entities/orchestration/runControlStore.ts` | 新切片 `liveOutputByRunId`（run → task → `{seq, stream, delta}[]`，200 块 / 32k 字符尾截断）；`applyEvent` 校验并汇聚；**不写入 `eventsByRunId` 历史**（防洪泛/挤掉状态事件） |
-| `src/widgets/chat/progress/TaskTranscriptPanel.tsx` | 订阅 `liveOutputByRunId`；REST 消息之后渲染「实时输出」尾块（思考折叠块 + assistant 流式文本 + 光标）；按 seq cutoff 与 REST 回填去重 |
+| `src/widgets/chat/progress/TaskTranscriptPanel.tsx` | 订阅 `liveOutputByRunId`；REST 消息之后渲染「实时输出」尾块（思考折叠块 + assistant 流式文本 + 光标）；由 store 在边界事件处裁剪已完成段 + 实时块清空时立即 refresh REST 固化 |
 | `src/widgets/chat/progress/useTaskTranscript.ts` | 新选项 `liveStreaming?: boolean` → 轮询间隔 2s→10s（实时流期间降频，终态/无实时流保持 2s） |
 | `src/widgets/chat/progress/TaskDetailView.tsx` | `orchEvents` 过滤 `task.step.output_delta`（EventTimeline 不逐块展示） |
 | 测试 | 后端 `test_subagent_events` 扩展；前端 runControlStore / TaskTranscriptPanel 新增用例 |
