@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -189,6 +190,30 @@ async def test_recall_failure_returns_empty_list() -> None:
     mgr = _make_manager(memory, _SpyExtractor())
 
     assert await mgr._collect_known_facts("ruff 格式化") == []
+
+
+@pytest.mark.asyncio()
+async def test_collect_known_facts_includes_user_profile(monkeypatch) -> None:
+    """画像中的偏好/目标不经过 recall，也必须进入 existing_facts 防重抽。"""
+    memory = _FakeMemory(
+        recall_result={"episodic": [{"content": "用户偏好用 ruff 格式化"}]}
+    )
+    profile = SimpleNamespace(
+        list=lambda: [
+            {"content": "用户偏好简洁回答"},
+            {"content": "用户目标是发布论文"},
+        ]
+    )
+    monkeypatch.setattr(
+        "backend.memory.user_profile.get_user_profile", lambda: profile
+    )
+    mgr = _make_manager(memory, _SpyExtractor())
+
+    facts = await mgr._collect_known_facts("ruff 格式化")
+
+    assert "用户偏好用 ruff 格式化" in facts
+    assert "用户偏好简洁回答" in facts
+    assert "用户目标是发布论文" in facts
 
 
 @pytest.mark.asyncio()

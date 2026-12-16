@@ -5,7 +5,7 @@
 累积计数达阈值时向 scheduler_service 提交一次性 run-now 请求。
 
 设计要点（对标 deepseek-harness compactIfNeeded）：
-- 写入计数触发：累计 >= WRITE_THRESHOLD 条 → 触发增量 consolidation
+- 写入计数触发：累计 >= WRITE_THRESHOLD 条 → 触发增量 reflection（去重/合并）
 - 冲突 ADD 触发：冲突消解返回 ADD（非 UPDATE）→ 触发即时 reflection
 - 爆发检测：同一 scope+project 在 BURST_WINDOW_S 内写入 >= BURST_THRESHOLD
   条 → 触发去重（dedupe）
@@ -79,7 +79,9 @@ class EvolutionTrigger:
     ) -> None:
         """记忆写入后调用。
 
-        累计写入达 WRITE_THRESHOLD 时触发增量 consolidation（清理计数器）。
+        累计写入达 WRITE_THRESHOLD 时触发增量 reflection（清理计数器）。
+        合并/去重由 MemoryReflectionTask 负责；memory_consolidation 只做
+        晋升与重要性衰减，由每周定时任务执行。
         同一 scope+project 在 BURST_WINDOW_S 内写入达 BURST_THRESHOLD 时
         触发增量 dedupe（清理爆发窗口）。
 
@@ -101,7 +103,7 @@ class EvolutionTrigger:
         if self._write_counters[scope_key] >= self._write_threshold:
             if self._should_trigger("incremental_consolidation"):
                 await self._request_run(
-                    "memory_consolidation", "incremental_consolidation"
+                    "memory_reflection", "incremental_consolidation"
                 )
             self._write_counters[scope_key] = 0
 

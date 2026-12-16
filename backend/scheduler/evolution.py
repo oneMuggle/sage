@@ -196,7 +196,7 @@ class BaseEvolutionTask:
             response = await chat(messages=[{"role": "user", "content": prompt}])
             if tracker is not None:
                 tracker.record(response)
-            content = getattr(response, "content", None)
+            content = response if isinstance(response, str) else getattr(response, "content", None)
             if content is None and isinstance(response, dict):
                 content = response.get("content")
             text = content if isinstance(content, str) else str(content or "")
@@ -1697,30 +1697,9 @@ class PreferenceLearningTask(BaseEvolutionTask):
         )
 
         try:
-            # 兼容 LLMPort 风格（Message 对象）与简单 chat() 接口 ——
-            # 与 MemoryExtractor._extract_with_llm 同一适配模式
-            try:
-                from backend.domain.message import Message
-
-                response_msg = await llm.chat(
-                    messages=[Message(role="user", content=prompt)]
-                )
-                if tracker is not None:
-                    tracker.record(response_msg)
-                content = (
-                    response_msg.content
-                    if hasattr(response_msg, "content")
-                    else str(response_msg)
-                )
-            except (ImportError, TypeError, AttributeError):
-                response = await llm.chat(
-                    messages=[{"role": "user", "content": prompt}]
-                )
-                if tracker is not None:
-                    tracker.record(response)
-                content = (
-                    response if isinstance(response, str) else response.get("content", "")
-                )
+            # 统一走基类 _complete_text：正确处理生产 LLMResponse dataclass
+            # （.content）、dict 与纯字符串客户端，避免误用 .get() 丢结果。
+            content = await self._complete_text(llm, prompt, tracker)
         except Exception as exc:  # noqa: BLE001 — LLM 故障降级, 不抛出
             logger.warning(f"偏好学习 LLM 调用失败，忽略本轮 LLM 信号: {exc}")
             return {}, []
@@ -2963,22 +2942,10 @@ class MemoryReflectionTask(BaseEvolutionTask):
 
     async def _chat(self, llm, prompt: str, tracker=None) -> str:
         try:
-            try:
-                from backend.domain.message import Message
-
-                response_msg = await llm.chat(messages=[Message(role="user", content=prompt)])
-                if tracker is not None:
-                    tracker.record(response_msg)
-                return (
-                    response_msg.content
-                    if hasattr(response_msg, "content")
-                    else str(response_msg)
-                )
-            except (ImportError, TypeError, AttributeError):
-                response = await llm.chat(messages=[{"role": "user", "content": prompt}])
-                if tracker is not None:
-                    tracker.record(response)
-                return response if isinstance(response, str) else str(response.get("content", ""))
+            # 生产 LLMClient.chat 返回 LLMResponse dataclass（.content），
+            # 测试替身可能是 dict / str / 只有 complete() 的对象 —— 统一由
+            # 基类 _complete_text 解析，避免对 dataclass 调 .get() 每轮失败。
+            return await self._complete_text(llm, prompt, tracker) or ""
         except Exception as exc:  # noqa: BLE001 — LLM 故障降级
             logger.warning(f"记忆反思 LLM 调用失败，本轮跳过模型整理: {exc}")
             return ""

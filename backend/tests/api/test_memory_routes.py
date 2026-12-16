@@ -17,6 +17,10 @@ class _MemoryManager:
         self.calls.append(kwargs)
         return self.result
 
+    def memorize_with_conflict_check(self, **kwargs: Any):
+        self.calls.append(kwargs)
+        return self.result, "add"
+
     def search_memories(self, **kwargs: Any) -> List[Dict[str, Any]]:
         self.calls.append(kwargs)
         return [{"id": "memory-1", "content": "match"}]
@@ -46,7 +50,7 @@ def test_save_memory_forwards_session_id_and_returns_stable_envelope(monkeypatch
         )
     )
 
-    assert response == {"id": "memory-1", "status": "ok"}
+    assert response == {"id": "memory-1", "op": "add", "status": "ok"}
     assert manager.calls == [
         {
             "content": "prefers dark mode",
@@ -60,6 +64,25 @@ def test_save_memory_forwards_session_id_and_returns_stable_envelope(monkeypatch
             "title": None,
         }
     ]
+
+
+def test_save_memory_can_opt_out_of_conflict_check(monkeypatch) -> None:
+    manager = _MemoryManager()
+    monkeypatch.setattr(legacy_routes, "get_memory_manager", lambda: manager)
+
+    response = legacy_routes.save_memory(
+        legacy_routes.MemorySaveRequest(
+            content="prefers dark mode",
+            memory_type="semantic",
+            importance=8,
+            tags=["preference"],
+            session_id="session-1",
+            conflict_check=False,
+        )
+    )
+
+    assert response == {"id": "memory-1", "status": "ok"}
+    assert len(manager.calls) == 1
 
 
 def test_search_memory_forwards_session_id_and_normalizes_limit(monkeypatch) -> None:

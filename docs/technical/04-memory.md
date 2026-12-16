@@ -830,8 +830,11 @@ MEMORY.md：
 - **接线**: `MemoryManager.memorize_with_conflict_check()` 是唯一落点，
   `MemoryAdapter.store()`(自动提取主链路)默认经由它写入——任何消解
   失败 best-effort 退回直接 append，绝不阻塞对话。
-  `memory_save` 工具与 `POST /memory/save` 新增可选 `conflict_check`
-  参数(默认 false 保持旧语义)，响应带 `op` 字段。
+  `memory_save` 工具与 `POST /memory/save` 默认启用 `conflict_check`
+  (显式传 false 才直接 append)，响应带 `op` 字段。
+- **语义判定接线**: `MemoryManager` 通过 `get_shared_embedder` 持有进程级
+  共享嵌入器；`MemoryAdapter.reconfigure()` 同步替换共享单例。配置为
+  ONNX/HTTP 语义嵌入时，写入冲突消解才会使用 0.93 余弦的 UPDATE 带。
 
 ### 4.8.7 每周反思与四因子评分 (P4 已落地)
 
@@ -851,6 +854,22 @@ MEMORY.md：
 - **审计**: 每次操作写 `memories_evolution_log`(`reflect_invalidate` /
   `reflect_merge`)，任务级结果写 `evolution_log`(`memory_reflection`)；
   后者 `MAX(created_at)` 即"上次反思时间"，无需新表。
+- **触发口径**: 写入累计达 `WRITE_THRESHOLD`(默认 20) 时事件触发器请求的
+  是 `memory_reflection`（`trigger=incremental_consolidation`），而不是只做
+  晋升/衰减的 `memory_consolidation`；同归属 60 秒内 8 条写入触发
+  `burst_dedupe`，冲突消解返回 ADD 触发 `conflict_add_reflection`。
+- **LLM 响应解析**: 反思与偏好学习的 LLM 调用统一走基类
+  `_complete_text`，兼容生产 `LLMResponse.content`、dict 与纯字符串，
+  避免对 dataclass 调用 `.get()` 导致 MERGE/INVALIDATE 整轮丢失。
+
+**画像去重**(`backend/memory/user_profile.py`)：
+
+- `user_profile` 不在反思任务的两张 token 表中、也没有 scope/project 归属列，
+  由画像库自己的 upsert 负责治理；提取器的 `existing_facts` 通过
+  `MemoryAdapter.recent_fact_contents` / win7 `MemoryLifecycleManager._collect_known_facts`
+  读取画像内容，避免同一偏好被反复重抽。
+- 自由文本画像：完全相等 bump；字面 `SequenceMatcher >= 0.95` 或语义嵌入器
+  可用时余弦 `>= 0.92` → 写新行并 `supersedes` 旧行；类别不同不互相匹配。
 
 **四因子检索评分**(`backend/memory/scoring.py`)：
 

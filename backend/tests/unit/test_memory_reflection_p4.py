@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -232,6 +233,43 @@ class _FakeLLM:
     async def chat(self, messages):
         self.prompts.append(messages[-1]["content"] if isinstance(messages[-1], dict) else messages[-1].content)
         return self.reply
+
+
+class _LLMResponseClient:
+    """生产 LLMClient 形态：dict messages → 带 .content/.usage 的对象。"""
+
+    def __init__(self, reply: str):
+        self.reply = reply
+
+    async def chat(self, messages):
+        assert isinstance(messages[-1], dict)
+        return SimpleNamespace(content=self.reply, usage={"total_tokens": 7})
+
+
+def test_reflection_llm_merge_accepts_llmresponse_dataclass(
+    db: Database, manager: MemoryManager
+):
+    """生产 LLMResponse 没有 .get()；合并仍应真实执行。"""
+    m1 = _save_epi(manager, F3)
+    m2 = _save_epi(manager, F4)
+    base = NOW_MS - 2 * 86_400_000
+    _set_created(db, "memories_episodic", m1, base)
+    _set_created(db, "memories_episodic", m2, base + 86_400_000)
+
+    task = MemoryReflectionTask(
+        db=db,
+        memory_manager=manager,
+        llm_client=_LLMResponseClient(
+            '[{"op":"MERGE","ids":[2,1],"content":"用户习惯深夜集中处理邮件"}]'
+        ),
+    )
+    stats = task.run()
+
+    assert stats["merged"] == 1
+    assert manager.episodic.get_by_id(m1)["invalid_at"] is not None
+    merged = manager.episodic.search("深夜", limit=10)
+    assert len(merged) == 1
+    assert merged[0]["content"] == "用户习惯深夜集中处理邮件"
 
 
 def test_reflection_llm_merge_and_invalidate(db: Database, manager: MemoryManager):

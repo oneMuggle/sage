@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import tempfile
 import time
+from types import SimpleNamespace
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
 
@@ -117,6 +118,21 @@ class TestParsePreferenceJsonFreeText:
         """旧 prompt / 保守模型输出扁平 JSON 时仍能解析（无 free_text）。"""
         structured, free_text = self.task._parse_preference_json(
             '{"response_length": "short"}'
+        )
+        assert structured == {"response_length": "short"}
+        assert free_text == []
+
+    @pytest.mark.asyncio()
+    async def test_llmresponse_dataclass_shape_is_parsed(self):
+        task = PreferenceLearningTask.__new__(PreferenceLearningTask)
+        llm = MagicMock()
+        llm.chat = AsyncMock(
+            return_value=SimpleNamespace(
+                content='{"response_length": "short"}', usage={"total_tokens": 3}
+            )
+        )
+        structured, free_text = await task._analyze_preferences_with_llm(
+            llm, [{"content": "回答简短点"}]
         )
         assert structured == {"response_length": "short"}
         assert free_text == []

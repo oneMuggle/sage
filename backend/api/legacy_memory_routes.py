@@ -74,8 +74,9 @@ class MemorySaveRequest(BaseModel):
     session_id: Optional[str] = None
     # P1 作用域轴: None/'auto' → 按会话绑定自动判定; 可显式 'user'/'project'/'global'
     scope: Optional[str] = None
-    # P3: true 时走 Mem0 风格冲突消解写入 (NOOP/UPDATE/ADD), 响应带 op 字段
-    conflict_check: bool = False
+    # P3: 默认走 Mem0 风格冲突消解写入 (NOOP/UPDATE/ADD), 响应带 op 字段；
+    # 显式传 false 保留直接追加语义。
+    conflict_check: bool = True
     # M3-Task 7: 资产中心手动追加 —— 给定时写入该专家私有层（None = 共享层）
     agent_id: Optional[str] = None
     # 2026-11-17 记忆详情化: 可读标题（可选）；缺省由存储层按内容确定性生成
