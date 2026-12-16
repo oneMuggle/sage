@@ -11,6 +11,7 @@ import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { SIDER_SECTIONS_STORAGE_KEY } from '../../sidebar';
 import { Sidebar } from '../Sidebar';
+
 import { renderWithQuery } from './renderWithQuery';
 
 vi.mock('../../../features/manage-settings/useSettings', () => ({
