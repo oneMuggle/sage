@@ -5,6 +5,8 @@ to render a bound playbook and exercise the classification batch-move flow.
 
 Routes:
 - GET  /api/v1/projects
+- GET  /api/v1/projects/{pid}
+- GET  /api/v1/projects/{pid}/sessions
 - GET  /api/v1/projects/{pid}/playbook
 - POST /api/v1/projects/{pid}/playbook/actions/apply
 - GET  /api/v1/projects/{pid}/milestones
@@ -25,6 +27,8 @@ NOW_MS = 1793500000000
 
 def register_playbook_routes(registry: dict) -> None:
     registry[("GET", r"^/api/v1/projects$")] = _list_projects
+    registry[("GET", r"^/api/v1/projects/(?P<pid>[^/]+)$")] = _get_project
+    registry[("GET", r"^/api/v1/projects/(?P<pid>[^/]+)/sessions$")] = _sessions
     registry[("GET", r"^/api/v1/projects/(?P<pid>[^/]+)/playbook$")] = _current
     registry[
         ("POST", r"^/api/v1/projects/(?P<pid>[^/]+)/playbook/actions/apply$")
@@ -38,30 +42,43 @@ def register_playbook_routes(registry: dict) -> None:
     registry[("GET", r"^/api/v1/__stub/playbook-actions$")] = _debug_actions
 
 
+def _project_payload() -> dict:
+    return {
+        "id": PROJECT_ID,
+        "path": "/tmp/sage-playbook-e2e",
+        "name": "E2E 科研项目",
+        "created_at": 1,
+        "last_opened_at": 1,
+        "description": "",
+        "session_count": 0,
+        "last_session_id": None,
+        "allowed_paths": [],
+        "project_type": "research",
+        "project_stage": "proposal",
+        "vcs_mode": "builtin",
+        "detected_type": "research",
+        "status": "active",
+    }
+
+
 def _list_projects(ctx, body, **_):
     send_json(
         ctx,
         200,
         {
-            "projects": [
-                {
-                    "id": PROJECT_ID,
-                    "path": "/tmp/sage-playbook-e2e",
-                    "name": "E2E 科研项目",
-                    "created_at": 1,
-                    "last_opened_at": 1,
-                    "description": "",
-                    "session_count": 0,
-                    "last_session_id": None,
-                    "allowed_paths": [],
-                    "project_type": "research",
-                    "project_stage": "proposal",
-                    "vcs_mode": "builtin",
-                    "detected_type": "research",
-                }
-            ]
+            "projects": [_project_payload()],
+            "total": 1,
+            "has_more": False,
         },
     )
+
+
+def _get_project(ctx, body, **_):
+    send_json(ctx, 200, _project_payload())
+
+
+def _sessions(ctx, body, **_):
+    send_json(ctx, 200, {"sessions": [], "total": 0, "has_more": False})
 
 
 def _audit(undo: bool = False) -> dict:
