@@ -41,6 +41,7 @@ from backend.orchestration.plan_revisions import record_plan_revision
 from backend.orchestration.prompt_cache_gate import PromptCacheGate
 from backend.orchestration.report_schema import Assertion
 from backend.orchestration.run_event_adapter import build_run_event_sink
+from backend.orchestration.subagent_capacity import get_subagent_governor
 from backend.orchestration.subagent_events import SubagentEventSink
 from backend.orchestration.subagent_runner import (
     SubagentRunner,
@@ -1644,6 +1645,26 @@ class ChatDispatcher:
                     retry_of_raw,
                     task_id,
                 )
+            # P2-R: 单 run 子代理总数上限（0 = 不限）—— 超限任务显式标 failed
+            # 并参与聚合/级联，不进入 wave 执行。
+            _cap_limit = getattr(self.settings, "max_total_subagents_per_run", 24)
+            _cap_ok, _cap_used = get_subagent_governor().try_reserve_total(
+                self.run_id, limit=_cap_limit
+            )
+            if not _cap_ok:
+                state.status = "failed"
+                state.error = (
+                    f"subagent_limit_per_run: 本 run 子代理总数上限"
+                    f"（{_cap_limit}）已达（{_cap_used}），拒绝派发任务 {task_id}"
+                )
+                state.finished_at = time.time()
+                logger.warning(
+                    "run %s 子代理总数超限（limit=%s used=%s），任务 %s 拒绝派发",
+                    self.run_id,
+                    _cap_limit,
+                    _cap_used,
+                    task_id,
+                )
             self._states[state.task_id] = state
             states.append(state)
             self._emit_task_status(state)  # queued
@@ -1713,7 +1734,7 @@ class ChatDispatcher:
             task_skip: asyncio.Event,
             merged_cancel: asyncio.Event,
         ) -> None:
-            async with self._semaphore:
+            async with self._semaphore, get_subagent_governor().seat(self.run_id):
                 # P2-9 (2026-08-14) + P0-3 (2026-08-20): 取消后 queued 任务不再启动
                 # （转 cancelled）。守卫在 acquire 之后 —— 排队等槽的任务 cancel 前
                 # 已越过入口，拿到槽后再判一次才真正短路；running 子任务经

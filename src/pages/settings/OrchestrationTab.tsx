@@ -275,6 +275,14 @@ export function OrchestrationTab() {
           min={1}
         />
         <NumberField
+          anchor="orch.maxTotalSubagentsPerRun"
+          label={t('settings.orch.max_total_subagents_per_run.label')}
+          desc={t('settings.orch.max_total_subagents_per_run.desc')}
+          dataTestId="orch-max-total-subagents-per-run"
+          value={settings.orch.maxTotalSubagentsPerRun}
+          onChange={(v) => setOrch({ maxTotalSubagentsPerRun: v })}
+        />
+        <NumberField
           anchor="orch.maxRetries"
           label={t('settings.orch.max_retries.label')}
           dataTestId="orch-max-retries"
