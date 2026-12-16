@@ -292,9 +292,9 @@ class MemorySaveTool(BaseTool):
                     "conflict_check": {
                         "type": "boolean",
                         "description": (
-                            "写入前冲突消解 (P3, 默认 false): true 时与同归属"
-                            "活跃记忆比对——完全重复跳过写入(NOOP), "
-                            "同主题高相似写新行并取代旧行(UPDATE)"
+                            "写入前冲突消解 (P3, 默认 true): 与同归属活跃记忆"
+                            "比对——完全重复跳过写入(NOOP), 同主题高相似写新行"
+                            "并取代旧行(UPDATE); 传 false 可显式直接追加"
                         ),
                     },
                 },
@@ -310,7 +310,7 @@ class MemorySaveTool(BaseTool):
         tags: Optional[List[str]] = None,
         session_id: Optional[str] = None,
         scope: str = "auto",
-        conflict_check: bool = False,
+        conflict_check: bool = True,
         **kwargs: Any,
     ) -> ToolResult:
         """

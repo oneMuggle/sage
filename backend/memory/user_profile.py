@@ -57,6 +57,9 @@ ENVIRONMENT_MAX_ENTRIES = 3
 #: 去重判定：新内容与存量内容的最相似度阈值（>= 视为相似，走 supersedes）
 DEDUPE_RATIO = 0.95
 
+#: 语义嵌入器可用时的同义改写合并阈值（与反思去重 0.92 同口径）
+SEMANTIC_DEDUPE_RATIO = 0.92
+
 #: session 级快照缓存最大容量（LRU 淘汰）
 _SESSION_CACHE_MAX = 64
 
@@ -79,7 +82,12 @@ class UserProfileStore:
         '## USER PROFILE\\n- 用户偏好简洁回答'
     """
 
-    def __init__(self, db, char_limit: int = DEFAULT_CHAR_LIMIT) -> None:
+    def __init__(
+        self,
+        db,
+        char_limit: int = DEFAULT_CHAR_LIMIT,
+        embedder=None,
+    ) -> None:
         """初始化用户画像存储。
 
         Args:
@@ -88,6 +96,8 @@ class UserProfileStore:
         """
         self.db = db
         self.char_limit = char_limit
+        #: 可选嵌入器实例/工厂；None 时懒取进程级共享嵌入器。
+        self._embedder = embedder
         self._entries: List[Dict[str, Any]] = []
         #: 冻结快照条目（load/invalidate 时按重要性 + 字符上限截断的子集）。
         #: 供 ``get_snapshot()`` 与 ``get_core_items()`` 共用，保证 hex / legacy
@@ -568,18 +578,73 @@ class UserProfileStore:
         仅在 ``category`` 指定时按类别过滤，防止跨类别误判相似。
         """
         best = None
+        comparable: List[Dict[str, Any]] = []
         for e in self._entries:
             if e.get("invalidated_at") and e["invalidated_at"] > 0:
                 continue
             if category is not None and e.get("category") != category:
                 continue
+            comparable.append(e)
             existing = e["content"]
             if content == existing:
                 return {"kind": "exact", "id": e["id"], "ratio": 1.0}
             ratio = SequenceMatcher(None, content, existing).ratio()
             if ratio >= DEDUPE_RATIO and (best is None or ratio > best["ratio"]):
                 best = {"kind": "similar", "id": e["id"], "ratio": ratio}
+        semantic = self._semantic_match(content, comparable)
+        if semantic is not None and (best is None or semantic["ratio"] > best["ratio"]):
+            best = semantic
         return best
+
+    def _semantic_match(
+        self, content: str, candidates: List[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
+        """语义嵌入器可用时，按余弦相似度找同义画像（失败返回 None）。"""
+        embedder = self._resolve_semantic_embedder()
+        if embedder is None or not candidates:
+            return None
+        texts = [content] + [str(e.get("content") or "") for e in candidates]
+        try:
+            vectors = embedder.encode_batch(texts)
+        except Exception as exc:  # noqa: BLE001 — 语义失败退回字面判定
+            logger.debug("画像语义去重编码失败，退回字面判定: %s", exc)
+            return None
+        if not vectors or len(vectors) != len(texts):
+            return None
+        from backend.memory.conflict import _cosine_similarity
+
+        base = vectors[0]
+        best = None
+        for entry, vector in zip(candidates, vectors[1:]):  # noqa: B905 -- py3.8 兼容
+            ratio = _cosine_similarity(base, vector)
+            if ratio >= SEMANTIC_DEDUPE_RATIO and (
+                best is None or ratio > best["ratio"]
+            ):
+                best = {"kind": "similar", "id": entry["id"], "ratio": ratio}
+        return best
+
+    def _resolve_semantic_embedder(self):
+        """优先注入实例，否则懒取共享嵌入器；仅接受 is_semantic=True。"""
+        source = self._embedder
+        if source is None:
+            try:
+                from backend.memory.embedder_factory import get_shared_embedder
+            except Exception as exc:  # noqa: BLE001 — 无工厂按无语义处理
+                logger.debug("共享嵌入器工厂不可用: %s", exc)
+                return None
+            source = get_shared_embedder
+        try:
+            embedder = (
+                source
+                if hasattr(source, "encode") or hasattr(source, "encode_batch")
+                else source()
+            )
+        except Exception as exc:  # noqa: BLE001 — 实例化失败按无语义处理
+            logger.debug("画像语义嵌入器获取失败: %s", exc)
+            return None
+        if embedder is None or not getattr(embedder, "is_semantic", False):
+            return None
+        return embedder
 
 
 # 全局单例（与 get_memory_manager 同模式）

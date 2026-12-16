@@ -20,7 +20,11 @@ from backend.memory.embedder import (
     HashEmbedder,
     ModelEmbedder,
 )
-from backend.memory.embedder_factory import create_embedder
+from backend.memory.embedder_factory import (
+    create_embedder,
+    get_shared_embedder,
+    set_shared_embedder,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -113,6 +117,17 @@ class TestCreateEmbedder:
         monkeypatch.delenv("EMBED_BASE_URL", raising=False)
         monkeypatch.delenv("LLM_BASE_URL", raising=False)
         assert isinstance(create_embedder(), HashEmbedder)
+
+    def test_shared_embedder_singleton_replacement_and_reset(self, monkeypatch):
+        set_shared_embedder(None)
+        try:
+            first = get_shared_embedder()
+            assert get_shared_embedder() is first
+            replacement = HashEmbedder(dimensions=256)
+            set_shared_embedder(replacement)
+            assert get_shared_embedder() is replacement
+        finally:
+            set_shared_embedder(None)
 
 
 class TestModelEmbedderEncode:

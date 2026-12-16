@@ -1,7 +1,7 @@
 """EvolutionTrigger 单元测试。
 
 覆盖：
-- 写入计数达阈值 → 触发 incremental_consolidation
+- 写入计数达阈值 → 触发 memory_reflection（incremental_consolidation 标签）
 - 爆发检测 → 触发 burst_dedupe
 - 冲突 ADD → 触发 conflict_add_reflection
 - 防抖（cooldown）
@@ -63,7 +63,7 @@ class TestWriteThreshold:
         for i in range(3):
             _run(trigger.on_memory_written(f"m{i}", scope="user"))
         mock_scheduler.launch_evolution_task.assert_called_once_with(
-            "memory_consolidation", trigger="incremental_consolidation"
+            "memory_reflection", trigger="incremental_consolidation"
         )
 
     def test_counter_resets_after_trigger(self, trigger, mock_scheduler):
@@ -164,7 +164,7 @@ class TestPlainSchedulerBinding:
         )
         _run(trigger.on_memory_written("m1", scope="user"))
         assert scheduler.calls == [
-            ("memory_consolidation", "incremental_consolidation")
+            ("memory_reflection", "incremental_consolidation")
         ]
 
     def test_conflict_trigger_kwarg_passed_to_plain_object(self):
@@ -196,4 +196,4 @@ class TestPlainSchedulerBinding:
             cooldown_s=0.0,
         )
         _run(trigger.on_memory_written("m1", scope="user"))
-        assert scheduler.calls == ["memory_consolidation"]
+        assert scheduler.calls == ["memory_reflection"]

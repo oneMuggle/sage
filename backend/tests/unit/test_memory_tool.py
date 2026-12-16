@@ -194,6 +194,29 @@ def test_memory_save_default_importance_and_type():
     assert result.content["memory_type"] == "episodic"
 
 
+def test_memory_save_defaults_to_conflict_check():
+    """未显式传 conflict_check 时默认走冲突消解（与 HTTP /memory/save 对齐）。"""
+
+    class _ConflictManager(_FakeMemoryManager):
+        def __init__(self):
+            super().__init__()
+            self.conflict_calls = []
+
+        def memorize_with_conflict_check(self, **kwargs):
+            self.conflict_calls.append(kwargs)
+            return "mem-conflict", "add"
+
+    fake = _ConflictManager()
+    tool = MemorySaveTool(memory_manager=fake)
+    result = tool.execute(content="重要信息")
+
+    assert result.success is True
+    assert result.output == "mem-conflict"
+    assert result.content["conflict_op"] == "add"
+    assert len(fake.conflict_calls) == 1
+    assert fake.memorize_calls == []
+
+
 def test_memory_save_manager_exception_returns_failure():
     """manager 抛异常时返回失败"""
     fake = _FakeMemoryManager(raise_exc=ValueError("db down"))
