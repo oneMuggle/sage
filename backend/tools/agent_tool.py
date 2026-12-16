@@ -571,6 +571,41 @@ class AgentTool(BaseTool):
                 ),
             )
 
+        # P2-R: 全局子代理容量治理 —— 单 run 总数上限 + 全局并发席位
+        # （与 ChatDispatcher / API lane / 后台通路共享同一容量池）。
+        from backend.orchestration.subagent_capacity import (
+            get_subagent_governor,
+            resolve_max_total_per_run,
+        )
+
+        try:
+            from backend.tools.context import current_tool_context
+
+            _ctx = current_tool_context()
+        except Exception:  # noqa: BLE001 — 上下文缺失不阻塞执行
+            _ctx = None
+        _run_key = ""
+        if _ctx is not None:
+            _run_key = (
+                getattr(_ctx, "stream_id", None)
+                or getattr(_ctx, "session_id", None)
+                or ""
+            )
+        _governor = get_subagent_governor()
+        if _run_key:
+            _cap_limit = resolve_max_total_per_run()
+            _cap_ok, _cap_used = _governor.try_reserve_total(
+                _run_key, limit=_cap_limit
+            )
+            if not _cap_ok:
+                return ToolResult(
+                    success=False,
+                    error=(
+                        f"subagent_limit_per_run: 本 run 子代理总数上限"
+                        f"（{_cap_limit}）已达（{_cap_used}），拒绝派生子代理"
+                    ),
+                )
+
         llm_client = self._injected_llm_client
         if llm_client is None:
             llm_client = build_llm_client_from_settings()
@@ -584,13 +619,7 @@ class AgentTool(BaseTool):
         # 无桥（非流上下文/测试）→ emitter=None,行为退化为纯执行。
         from backend.tools.agent_event_bridge import get_stream_emitter
 
-        try:
-            from backend.tools.context import current_tool_context
-
-            ctx = current_tool_context()
-            session_id = ctx.session_id if ctx is not None else None
-        except Exception:  # noqa: BLE001 — 上下文缺失不阻塞执行
-            session_id = None
+        session_id = _ctx.session_id if _ctx is not None else None
         emitter = get_stream_emitter(session_id)
 
         task_registry = TaskRegistry()
@@ -652,12 +681,13 @@ class AgentTool(BaseTool):
                 inner_kwargs["session_id"] = session_id
             if func_accepts_kwarg(self._run_subagent_async, "role"):
                 inner_kwargs["role"] = role
-            answer, error = await asyncio.wait_for(
-                self._run_subagent_async(
-                    llm_client, description, prompt, **inner_kwargs
-                ),
-                timeout=SUBAGENT_TIMEOUT_S,
-            )
+            async with _governor.seat(_run_key):
+                answer, error = await asyncio.wait_for(
+                    self._run_subagent_async(
+                        llm_client, description, prompt, **inner_kwargs
+                    ),
+                    timeout=SUBAGENT_TIMEOUT_S,
+                )
         except (TimeoutError, asyncio.TimeoutError):  # noqa: UP041 — py3.8/3.10: asyncio.TimeoutError 不等于 builtin TimeoutError; 3.11+ 同一类
             # wait_for 已取消内层协程 —— 子 run_loop 在取消点收口,
             # 不存在遗弃线程（异步通路的 L12 根修）。

@@ -233,3 +233,37 @@ async def test_session_id_omitted_when_unset():
         result = await runner(_make_task(), "researcher")
 
     assert result["status"] == "succeeded"
+
+
+@pytest.mark.asyncio()
+async def test_run_id_passed_to_repo_list_pending():
+    """P2-S：runner 带 run_id 且 repo 支持 → list_pending 按 run 过滤。"""
+    from backend.orchestration.subagent_runner import SubagentRunner
+
+    seen = {}
+
+    class _RunAwareRepo:
+        def list_pending(self, task_id, apply_mode=None, run_id=None):
+            seen["args"] = (task_id, apply_mode, run_id)
+            return []
+
+        def mark_delivered(self, context_id):
+            return True
+
+    class _OkAgent:
+        async def run_loop(self, messages, max_iterations=None, llm_config=None):
+            yield AgentEvent(state=AgentState.DONE, content="done")
+
+    with patch(
+        "backend.orchestration.subagent_runner.get_enabled_agent",
+        return_value=_DUMMY_PROFILE,
+    ), patch(
+        "backend.orchestration.subagent_runner.SageAgent", return_value=_OkAgent()
+    ):
+        runner = SubagentRunner(
+            context_repo=_RunAwareRepo(), context_task_id="t1", run_id="run-9"
+        )
+        result = await runner(_make_task(), "researcher")
+
+    assert result["status"] == "succeeded"
+    assert seen["args"] == ("t1", "next_boundary", "run-9")

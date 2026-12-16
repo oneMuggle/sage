@@ -426,6 +426,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: 'orch 编排 并发 子任务 maxconcurrentsubagents',
   },
   {
+    key: 'orch.maxTotalSubagentsPerRun',
+    tab: 'orchestration',
+    label: '单 run 子代理总数上限',
+    labelEn: 'Max total subagents per run',
+    keywords: 'orch 编排 子代理 总数 上限 maxtotalsubagentsperrun',
+  },
+  {
     key: 'orch.maxRetries',
     tab: 'orchestration',
     label: '子任务重试次数',

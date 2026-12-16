@@ -5,7 +5,7 @@
  * （含 P1-3 的补丁提议与应用）。
  */
 
-import type { RevisionSession } from '../../features/research-workspace/types';
+import type { RevisionSession, RrMatrixView } from '../../features/research-workspace/types';
 
 import { invoke } from './desktopInvoke';
 import { handleApiError } from './utils';
@@ -13,6 +13,14 @@ import { handleApiError } from './utils';
 export interface ApplyPatchResult {
   session: RevisionSession;
   draft: string;
+}
+
+export interface RrFindingPayload {
+  role?: string;
+  severity?: string;
+  title?: string;
+  evidence?: string;
+  evidence_ok?: boolean;
 }
 
 export const revisionCoachApi = {
@@ -100,6 +108,22 @@ export const revisionCoachApi = {
         session_id: sessionId,
         patch_id: patchId,
         draft,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** R&R 追溯矩阵：路线图项 → 补丁 → 复验状态（确定性，无 LLM）。 */
+  async rrMatrix(
+    sessionId: string,
+    payload: { draft: string; findings?: RrFindingPayload[] },
+  ): Promise<RrMatrixView> {
+    try {
+      return await invoke<RrMatrixView>('revision_coach_rr_matrix', {
+        session_id: sessionId,
+        draft: payload.draft,
+        findings: payload.findings ?? [],
       });
     } catch (error) {
       throw handleApiError(error);

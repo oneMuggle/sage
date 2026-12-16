@@ -138,6 +138,10 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
         # v41 定时任务 per-task 时区（scheduled_tasks.timezone）
         # v42 闲时任务内容去重键 + 失败分类（off_peak_tasks.dedupe_key/failure_kind）
         # v43 后台子代理结果持久交付账本（agent_deliveries）
+        # v44 后台作业进程身份双因子（background_jobs.pid/proc_start_token）
+        # v45 目标运行时身份（usage_limited/心跳/回执）
+        # v46 深调研任务持久化（wiki_research_jobs）
+        # v47 持久化协作任务板 claim 列 + 续跑计数（orch_tasks）
         assert versions == {
             1,
             2,
@@ -189,8 +193,10 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             45,
             # v46 深调研任务持久化（wiki_research_jobs）
             46,
-            # v47 项目画像软失效/取代链（project_profile）
+            # v47 持久化协作任务板 claim 列 + 续跑计数（orch_tasks）
             47,
+            # v48 项目画像软失效/取代链（project_profile）
+            48,
         }
         # schema_version 表已建（账本就绪）
     finally:

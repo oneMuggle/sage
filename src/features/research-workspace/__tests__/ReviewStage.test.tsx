@@ -2,7 +2,7 @@
  * ReviewStage 测试：证据绑定展示（P1-2 并行互盲 + 证据绑定）。
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { peerReviewApi } from '../../../shared/api/peerReviewApi';
@@ -125,5 +125,63 @@ describe('ReviewStage 证据绑定', () => {
     expect(screen.getByText('前往写作阶段')).toBeInTheDocument();
     fireEvent.click(screen.getByText('导入已有稿件'));
     expect(screen.getByRole('heading', { name: '导入已有稿件' })).toBeInTheDocument();
+  });
+
+  it('填写目标期刊/会议时透传 venue；空值时保持原调用签名', async () => {
+    mockPeerReview.run.mockResolvedValue(makeReport());
+    vi.mocked(researchPipelineApi.recordArtifact).mockResolvedValue({} as never);
+    setup(makeReport());
+
+    fireEvent.change(screen.getByLabelText('目标期刊/会议'), {
+      target: { value: ' Nature Machine Intelligence ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '重新审稿' }));
+    await waitFor(() =>
+      expect(mockPeerReview.run).toHaveBeenCalledWith(
+        'p1',
+        '实验设置：我们在三个数据集上对比基线方法。',
+        '',
+        undefined,
+        'Nature Machine Intelligence',
+      ),
+    );
+
+    mockPeerReview.run.mockClear();
+    fireEvent.change(screen.getByLabelText('目标期刊/会议'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '重新审稿' }));
+    await waitFor(() =>
+      expect(mockPeerReview.run).toHaveBeenCalledWith(
+        'p1',
+        '实验设置：我们在三个数据集上对比基线方法。',
+      ),
+    );
+  });
+
+  it('渲染 Journal-Fit 审稿人标签', () => {
+    const report = makeReport();
+    report.reviewer_reports = [
+      {
+        role: 'journal_fit_reviewer',
+        summary: '契合度可接受',
+        rebuttal_strength: 0,
+        bound_count: 1,
+        unbound_count: 0,
+        findings: [
+          {
+            role: 'journal_fit_reviewer',
+            severity: 'minor',
+            title: 'scope 偏广',
+            detail: '需收窄',
+            suggestion: '聚焦',
+            location: '',
+            evidence: '实验设置：我们在三个数据集上对比基线方法。',
+            evidence_ok: true,
+          },
+        ],
+      },
+    ];
+    setup(report);
+    expect(screen.getByText('期刊契合度审稿人')).toBeInTheDocument();
+    expect(screen.getByText('scope 偏广')).toBeInTheDocument();
   });
 });
