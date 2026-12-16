@@ -16,6 +16,7 @@ minimax task_append）补齐两块缺口：
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import time
@@ -98,8 +99,8 @@ def normalize_report(data: Any) -> Optional[Dict[str, Any]]:
     summary = raw_summary.strip()[:_MAX_SUMMARY_CHARS]
     raw_status = data.get("status")
     status = raw_status if raw_status in _VALID_REPORT_STATUSES else "success"
-    files = _clean_str_list(data.get("files_changed"), _MAX_FILES)
-    issues = _clean_str_list(data.get("issues"), _MAX_ISSUES)
+    files = clean_report_list(data.get("files_changed"), _MAX_FILES)
+    issues = clean_report_list(data.get("issues"), _MAX_ISSUES)
     return {
         "summary": summary,
         "status": status,
@@ -108,8 +109,11 @@ def normalize_report(data: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def _clean_str_list(raw: Any, limit: int) -> List[str]:
-    """清洗字符串列表：条数上限 + 单条截断 + 列表总字符上限（防膨胀）。"""
+def clean_report_list(raw: Any, limit: int) -> List[str]:
+    """清洗字符串列表：条数上限 + 单条截断 + 列表总字符上限（防膨胀）。
+
+    ``report_tool.py`` 同源调用 —— 工具输出与 canonical 规范化一致。
+    """
     if not isinstance(raw, list):
         return []
     cleaned: List[str] = []
@@ -127,6 +131,30 @@ def _clean_str_list(raw: Any, limit: int) -> List[str]:
         cleaned.append(text)
         total += len(text)
     return cleaned
+
+
+def _accepts_kwarg(fn: Any, kwarg: str) -> bool:
+    """探测可调用对象是否接受 ``kwarg``（兼容旧窄签名 fake repo）。"""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):  # noqa: BLE001 — 内建/exotic 可调用
+        return False
+    if kwarg in sig.parameters:
+        return True
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD
+        for p in sig.parameters.values()
+    )
+
+
+def _pending_kwargs(
+    repo_list_pending: Any, apply_mode: str, run_id: str
+) -> Dict[str, Any]:
+    """构造 list_pending kwargs：repo 支持 run_id 才传（旧 fake 零感知）。"""
+    kwargs: Dict[str, Any] = {"apply_mode": apply_mode}
+    if run_id and _accepts_kwarg(repo_list_pending, "run_id"):
+        kwargs["run_id"] = run_id
+    return kwargs
 
 
 def parse_report_tool_result(raw: Any) -> Optional[Dict[str, Any]]:
@@ -291,7 +319,10 @@ class SubagentMessagingMixin:
         # 应得到 duplicate 而是不是 message_limit_reached。
         try:
             pending = self._context_repo.list_pending(
-                task_id, apply_mode=apply_mode, run_id=self.run_id
+                task_id,
+                **_pending_kwargs(
+                    self._context_repo.list_pending, apply_mode, self.run_id
+                ),
             )
         except Exception:  # noqa: BLE001 — 幂等探测失败不阻塞发送
             pending = []
@@ -424,7 +455,7 @@ class SubagentMessagingMixin:
         # 线程调用回退（同步工具被卸载到线程池时）：经宿主捕获的事件循环
         # 线程安全地投递；无循环可用则静默跳过（观测尽力而为）。
         loop = getattr(self, "_event_loop", None)
-        if loop is None or loop.is_closed():
+        if loop is None or loop.is_closed() or not loop.is_running():
             return
         try:
             asyncio.run_coroutine_threadsafe(_run(), loop)
@@ -442,7 +473,12 @@ class SubagentMessagingMixin:
             return
         try:
             pending = self._context_repo.list_pending(
-                state.task_id, apply_mode="new_followup", run_id=self.run_id
+                state.task_id,
+                **_pending_kwargs(
+                    self._context_repo.list_pending,
+                    "new_followup",
+                    self.run_id,
+                ),
             )
         except Exception as exc:  # noqa: BLE001 — 消费失败不阻塞收尾
             logger.debug("queued 消息拉取失败 task=%s: %s", state.task_id, exc)
@@ -558,6 +594,7 @@ __all__ = [
     "REPORT_DIRECTIVE",
     "SubagentMessagingMixin",
     "normalize_report",
+    "clean_report_list",
     "parse_report_tool_result",
     "format_report_note",
     "format_reports_block",

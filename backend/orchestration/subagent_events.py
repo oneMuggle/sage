@@ -131,8 +131,10 @@ class SubagentEventSink:
         # tool_call_id → {"name", "started", "arguments"}：observing 时算 duration；
         # P2-S：report 工具从 arguments 取结构化汇报（结果文本可能只序列化 output）。
         self._in_flight: Dict[str, Dict[str, Any]] = {}
-        # P2-S：已投影的 report tool_call_id（幂等：同一调用只投影一次）。
+        # P2-S：已投影的 report tool_call_id（幂等：同一调用只投影一次）；
+        # 独立计数兜底空 tool_call_id（上限判断不依赖集合大小）。
         self._reported_tool_calls: Set[str] = set()
+        self._reports_projected: int = 0
         # 2026-12-06：已发布 task.waiting_input（子代理提问）—— 下一个非提问
         # 事件视为恢复，补发 task.started(resumed_from=waiting_input)。
         self._awaiting_input: bool = False
@@ -288,7 +290,7 @@ class SubagentEventSink:
             return
         # L2：与 dispatcher 记账上限同口径 —— 超出 MAX_REPORTS_PER_TASK 后
         # 不再发布 task.reported（canonical/聚合/快照语义一致）。
-        if len(self._reported_tool_calls) >= MAX_REPORTS_PER_TASK:
+        if self._reports_projected >= MAX_REPORTS_PER_TASK:
             return
         report: Optional[Dict[str, Any]] = None
         if meta is not None:
@@ -297,6 +299,7 @@ class SubagentEventSink:
             report = normalize_report(tr.content or "")
         if report is None:
             return
+        self._reports_projected += 1
         if tool_call_id:
             self._reported_tool_calls.add(tool_call_id)
         self._emit_mirror(self._mirror(

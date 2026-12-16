@@ -117,7 +117,7 @@ send_message(task_id: str, message: str, mode: "steer" | "queue" = "steer")
 - [x] 步骤 6：dispatcher `_record_task_report` + 系统通知 + 聚合块 +
   background_snapshot + 单测。
 - [x] 步骤 7：前端类型 + 时间线标签/预览 + wait_reason 守卫 + 定向测试。
-- [ ] 步骤 8：全量门禁（ruff / py38 compat / tsc / eslint / prettier /
+- [x] 步骤 8：全量门禁（ruff / py38 compat / tsc / eslint / prettier /
   vitest 定向 / pytest 定向 / architecture ratchet 更新基线）；独立 subagent
   code review 并按发现修复。
 - [ ] 步骤 9：双分支 PR（main + release/win7，章节号按合并时点对齐）→ CI 绿

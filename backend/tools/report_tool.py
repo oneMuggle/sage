@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from backend.orchestration.subagent_messaging import REPORT_ITEM_MAX_CHARS
+from backend.orchestration.subagent_messaging import clean_report_list
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
 
 logger = logging.getLogger(__name__)
@@ -78,13 +78,7 @@ class ReportTool(BaseTool):
             summary = summary[:_MAX_SUMMARY_LEN]
 
         raw_files = kwargs.get("files_changed")
-        files_changed: List[str] = []
-        if isinstance(raw_files, list):
-            for f in raw_files[:_MAX_FILES]:
-                if isinstance(f, str) and f.strip():
-                    files_changed.append(
-                        f.strip()[:REPORT_ITEM_MAX_CHARS]
-                    )
+        files_changed: List[str] = clean_report_list(raw_files, _MAX_FILES)
 
         raw_status = kwargs.get("status")
         status: Optional[str] = (
@@ -92,11 +86,7 @@ class ReportTool(BaseTool):
         )
 
         raw_issues = kwargs.get("issues")
-        issues: List[str] = []
-        if isinstance(raw_issues, list):
-            for issue in raw_issues[:_MAX_ISSUES]:
-                if isinstance(issue, str) and issue.strip():
-                    issues.append(issue.strip()[:REPORT_ITEM_MAX_CHARS])
+        issues: List[str] = clean_report_list(raw_issues, _MAX_ISSUES)
 
         report = {
             "summary": summary,

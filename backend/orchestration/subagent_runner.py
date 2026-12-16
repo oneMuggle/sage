@@ -229,9 +229,6 @@ class SubagentRunner:
         session_id: Optional[str] = None,
         context_repo: Optional[Any] = None,
         context_task_id: Optional[str] = None,
-        # P2-S（2026-12-16）：run 隔离 —— 传给 context_repo.list_pending，
-        # 避免并发 run 同名 task_id（t1..tN）的 pending steering 互相注入。
-        run_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         pause_state: Optional[Any] = None,
         # TEC M3.1: 续跑派发禁用工具 —— 注入到子 agent 的 ToolPolicy.denied_tools。
@@ -244,6 +241,10 @@ class SubagentRunner:
         # 结构性换装为只读集（read_file/list_dir/检索/浏览器，无写/执行工具）。
         # reviewer lane 使用；默认 False 保持历史行为。
         readonly: bool = False,
+        # P2-S（2026-12-16）：run 隔离 —— 传给 context_repo.list_pending，
+        # 避免并发 run 同名 task_id（t1..tN）的 pending steering 互相注入。
+        # 置于签名末尾以免改变既有位置参数顺序。
+        run_id: Optional[str] = None,
     ) -> None:
         self._llm_config = llm_config
         # P0-3 (2026-08-20): 取消事件 —— ChatDispatcher._cancelled 传入，
@@ -567,27 +568,18 @@ class SubagentRunner:
         """
         if self._context_repo is None or not self._context_task_id:
             return
+        # P2-S：run 隔离 —— repo 支持 run_id 过滤时传入（旧测试桩窄签名
+        # 经 func_accepts_kwarg 探测后保持原调用形状；探测为 True 后的
+        # TypeError 不二次回退，交下方统一降级）。
+        _list_kwargs: Dict[str, Any] = {"apply_mode": "next_boundary"}
+        if self._run_id and func_accepts_kwarg(
+            self._context_repo.list_pending, "run_id"
+        ):
+            _list_kwargs["run_id"] = self._run_id
         try:
-            # P2-S：run 隔离 —— repo 支持 run_id 过滤时传入（旧测试桩窄签名
-            # 经 func_accepts_kwarg 探测后保持原调用形状）。
-            _list_kwargs: Dict[str, Any] = {"apply_mode": "next_boundary"}
-            if self._run_id and func_accepts_kwarg(
-                self._context_repo.list_pending, "run_id"
-            ):
-                _list_kwargs["run_id"] = self._run_id
             pending = self._context_repo.list_pending(
                 self._context_task_id, **_list_kwargs
             )
-        except TypeError:
-            try:
-                pending = self._context_repo.list_pending(
-                    self._context_task_id, apply_mode="next_boundary"
-                )
-            except Exception as exc:  # noqa: BLE001 — 拉取失败降级
-                logger.debug(
-                    "steering 拉取失败（忽略）task=%s: %s", self._context_task_id, exc
-                )
-                return
         except Exception as exc:  # noqa: BLE001 — 拉取失败降级
             logger.debug(
                 "steering 拉取失败（忽略）task=%s: %s", self._context_task_id, exc
