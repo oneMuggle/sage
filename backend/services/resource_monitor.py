@@ -1,5 +1,5 @@
 # ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
-"""系统资源水位监控（可选 psutil）。
+"""系统资源水位监控。
 
 用于两类准入判断（v36 任务系统可靠性批次）：
 
@@ -7,8 +7,7 @@
 - 闲时任务 dispatch 的资源门：CPU/内存/磁盘压力高时本轮不领取新任务，
   任务保持 QUEUED 且不消耗重试。
 
-psutil 是可选依赖：未安装时一律放行（可用性优先），并在首次加载时记录
-一条 info 日志，便于诊断"资源门为什么没有生效"。
+psutil 是资源门的明确依赖：未安装时判定为不可用，避免静默放行。
 """
 
 from __future__ import annotations
@@ -35,22 +34,23 @@ def _load_psutil() -> Optional[Any]:
             import psutil
 
             _psutil = psutil
-        except Exception:  # noqa: BLE001 — 可选依赖缺失按放行处理
+        except Exception:  # noqa: BLE001 — 依赖缺失在资源门处显式阻塞
             _psutil = None
             logger.info(
                 "psutil unavailable; RESOURCE conditions and off-peak "
-                "resource gate stay permissive"
+                "resource gate will block"
             )
     return _psutil
 
 
 def resource_snapshot() -> Dict[str, Any]:
-    """返回 CPU/内存/磁盘水位快照（psutil 缺失时 ``psutil=False``）。"""
+    """返回 CPU/内存/磁盘水位快照（psutil 缺失时 available=False）。"""
     psutil = _load_psutil()
     if psutil is None:
         return {
             "psutil": False,
-            "available": True,
+            "available": False,
+            "unavailable_reason": "psutil unavailable",
             "cpu_percent": None,
             "memory_percent": None,
             "disk_percent": None,
@@ -61,16 +61,17 @@ def resource_snapshot() -> Dict[str, Any]:
         disk = psutil.disk_usage("/").percent
         return {
             "psutil": True,
-            "available": None,  # 由调用方按阈值判定
+            "available": True,
             "cpu_percent": float(cpu),
             "memory_percent": float(memory),
             "disk_percent": float(disk),
         }
-    except Exception:  # noqa: BLE001 — 采样失败按放行处理
-        logger.warning("resource snapshot failed; treating as available", exc_info=True)
+    except Exception:  # noqa: BLE001 — 采样失败同样阻塞资源门
+        logger.warning("resource snapshot failed; treating as unavailable", exc_info=True)
         return {
             "psutil": True,
-            "available": True,
+            "available": False,
+            "unavailable_reason": "resource sample failed",
             "cpu_percent": None,
             "memory_percent": None,
             "disk_percent": None,
@@ -82,10 +83,14 @@ def is_resource_available(
     memory_percent_max: float = DEFAULT_MEMORY_MAX_PERCENT,
     disk_percent_max: float = DEFAULT_DISK_MAX_PERCENT,
 ) -> bool:
-    """资源水位是否低于阈值（psutil 缺失/采样失败时放行）。"""
+    """资源水位是否低于阈值（psutil 缺失/采样失败时拒绝）。"""
     snapshot = resource_snapshot()
-    if snapshot.get("available") is True:
-        return True
+    if snapshot.get("available") is not True:
+        logger.info(
+            "resource gate blocked: %s",
+            snapshot.get("unavailable_reason", "resource monitor unavailable"),
+        )
+        return False
     checks = (
         (snapshot.get("cpu_percent"), cpu_percent_max),
         (snapshot.get("memory_percent"), memory_percent_max),

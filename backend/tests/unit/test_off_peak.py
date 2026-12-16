@@ -39,6 +39,15 @@ from backend.services.off_peak_failure import (
 from backend.services.off_peak_service import OffPeakService
 
 
+@pytest.fixture(autouse=True)
+def _resource_gate_permissive(monkeypatch):
+    """队列/重试测试聚焦调度语义，资源门由独立资源测试覆盖。"""
+    monkeypatch.setattr(
+        "backend.services.off_peak_service.is_resource_available",
+        lambda: True,
+    )
+
+
 @pytest.fixture()
 def service() -> OffPeakService:
     # 使用 autouse 的 setup_test_db fixture 自动建好的临时库（含 v27 迁移）。
