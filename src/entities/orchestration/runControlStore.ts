@@ -368,9 +368,12 @@ function applyEventToSnapshot(
   const isWaitingEvent =
     event_type === 'task.waiting_input' || event_type === 'task.waiting_approval';
   const isStepLifecycle = event_type.startsWith('task.step.');
+  // P2-S：task.reported 是观测型汇报事件，不改变任务态、不清 wait_reason
+  // （与后端 snapshot_store 同口径）。
+  const isObservationalEvent = event_type === 'task.reported';
   if (typeof payload.wait_reason === 'string' && payload.wait_reason) {
     task.wait_reason = payload.wait_reason;
-  } else if (!isWaitingEvent && !isStepLifecycle) {
+  } else if (!isWaitingEvent && !isStepLifecycle && !isObservationalEvent) {
     task.wait_reason = null;
   }
 

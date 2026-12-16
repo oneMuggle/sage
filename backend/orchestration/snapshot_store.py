@@ -141,6 +141,10 @@ class SnapshotStore:
 
         task.last_event_seq = max(task.last_event_seq, event.seq)
         task.last_event_at = max(task.last_event_at, event.occurred_at)
+        # P2-S（2026-12-16）：子代理运行中汇报是观测事件，不改任务态 ——
+        # 不 bump revision（不扰动 steer 的 CAS 基准）、不清 wait_reason。
+        if event.event_type == "task.reported":
+            return
         task.producer_generation = max(task.producer_generation, event.producer_generation)
         task.revision += 1
         payload = event.payload

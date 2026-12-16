@@ -110,6 +110,29 @@ describe('useRunControlStore', () => {
     );
   });
 
+  it('task.reported 是观测事件：不清 wait_reason、不改任务状态 (P2-S)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(
+      event({
+        seq: 1,
+        event_id: 'r0',
+        event_type: 'task.waiting_input',
+        payload: { wait_reason: 'questionnaire' },
+      }),
+    );
+    store.applyEvent(
+      event({
+        seq: 2,
+        event_id: 'r1',
+        event_type: 'task.reported',
+        payload: { summary: '已定位根因', status: 'partial' },
+      }),
+    );
+    const task = useRunControlStore.getState().runs.get('run-1')?.tasks[0];
+    expect(task?.wait_reason).toBe('questionnaire');
+    expect(task?.status).toBe('waiting_input');
+  });
+
   it('lane 域事件只推进 seq，不造幽灵任务（2026-12-07）', () => {
     useRunControlStore.getState().applyEvent(
       event({

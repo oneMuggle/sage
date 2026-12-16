@@ -163,3 +163,30 @@ async def test_waiting_reason_enters_and_leaves_snapshot():
     ))
     snapshot = store.get_run_snapshot("run-1")
     assert snapshot.tasks[0].wait_reason is None
+
+
+@pytest.mark.asyncio()
+async def test_task_reported_is_observational_only():
+    """P2-S：task.reported 只推进 seq/时间，不 bump revision、不清 wait_reason。"""
+    store = SnapshotStore()
+    await store.apply_event(make_event(
+        run_id="run-1", seq=1, event_type="task.started", producer="test",
+        entity={"task_id": "t1"},
+    ))
+    await store.apply_event(make_event(
+        run_id="run-1", seq=2, event_type="task.waiting_approval", producer="test",
+        entity={"task_id": "t1"},
+        payload={"reason": "awaiting_approval", "wait_reason": "approval"},
+    ))
+    before = store.get_run_snapshot("run-1").tasks[0]
+    revision_before = before.revision
+    await store.apply_event(make_event(
+        run_id="run-1", seq=3, event_type="task.reported", producer="test",
+        entity={"task_id": "t1", "agent_id": "researcher"},
+        payload={"summary": "已定位根因", "status": "partial"},
+    ))
+    after = store.get_run_snapshot("run-1").tasks[0]
+    assert after.revision == revision_before
+    assert after.wait_reason == "approval"
+    assert after.status == "waiting_approval"
+    assert store.get_run_snapshot("run-1").last_event_seq == 3

@@ -43,6 +43,7 @@ from backend.orchestration.report_schema import Assertion
 from backend.orchestration.run_event_adapter import build_run_event_sink
 from backend.orchestration.subagent_capacity import get_subagent_governor
 from backend.orchestration.subagent_events import SubagentEventSink
+from backend.orchestration.subagent_messaging import SubagentMessagingMixin
 from backend.orchestration.subagent_runner import (
     SubagentRunner,
     run_lane_accepts_backoff,
@@ -238,6 +239,9 @@ class ChatTaskState:
     # M7（2026-12-04）：本任务的级联策略覆盖（fail/skip/continue）。
     # None = 跟随 ``OrchSettings.cascade_policy`` 全局默认。
     cascade_policy: Optional[str] = None
+    # P2-S（2026-12-16）：子代理运行中 report 工具汇报（子→父）——
+    # 进聚合块 / background_snapshot / conductor 系统通知。
+    reports: Optional[List[Dict[str, Any]]] = None
 
 
 def build_acceptance_block(states: Iterable[ChatTaskState]) -> str:
@@ -288,7 +292,7 @@ _ACTIVE_DISPATCHERS: Dict[str, ChatDispatcher] = {}
 _APPROVAL_MODES = ("ask", "auto")
 
 
-class ChatDispatcher:
+class ChatDispatcher(SubagentMessagingMixin):
     """并行执行子任务并向聊天流推送 task_status 事件的轻量调度器。"""
 
     def __init__(
@@ -417,6 +421,12 @@ class ChatDispatcher:
         self._task_pause_states: Dict[str, PauseState] = {}
         # M3.2: 已注入 re-plan 提示的失败任务（按 task 去重 + 每 run 上限）。
         self._replan_hinted_tasks: Set[str] = set()
+        # P2-S（2026-12-16）：运行中双向消息 —— conductor send_message 每任务
+        # 计数（幂等/防刷屏）、子代理 report 幂等键（run+task+tool_call）、
+        # conductor 系统通知计数（每 run 上限）。
+        self._tool_messages_per_task: Dict[str, int] = {}
+        self._report_keys: Set[str] = set()
+        self._report_note_count: int = 0
         # live-events P0: canonical RunEvent 通道（EventHub.publish）。None 时
         # 惰性解析 orch_run_control.get_event_hub()（启动即装配），再取不到
         # 则仅镜像聊天流 —— 双通道缺一不阻塞另一。
@@ -1405,15 +1415,24 @@ class ChatDispatcher:
             status = "running"
         else:
             status = "completed"
-        tasks = [
-            {
+        tasks = []
+        for s in self._states.values():
+            entry: Dict[str, Any] = {
                 "task_id": s.task_id,
                 "status": s.status,
                 "output_preview": self._preview(s),
                 "error": (s.error[:200] if s.error else None),
             }
-            for s in self._states.values()
-        ]
+            # P2-S：子代理运行中汇报摘要（仅非空时带键，保持旧形状不变）。
+            if s.reports:
+                entry["reports"] = [
+                    {
+                        "summary": r.get("summary", ""),
+                        "status": r.get("status", "success"),
+                    }
+                    for r in s.reports
+                ]
+            tasks.append(entry)
         snapshot: Dict[str, Any] = {"status": status, "tasks": tasks}
         # BD7: 聚合预览 —— 仅在已有后台派发时提供（none 态无 states 可聚合）。
         if self._bg_tasks:
@@ -1797,6 +1816,7 @@ class ChatDispatcher:
                         {"role": "assistant", "content": preset_text},
                     ]
                     state.finished_at = time.time()
+                    self._consume_queued_messages(state)
                     self._emit_task_status(state)
                     return
                 # RT23 (round23) / M4.3b: 设置任务 + run 归因 ContextVar ——
@@ -1820,6 +1840,8 @@ class ChatDispatcher:
                         content = await self._run_subagent(state)
                     state.status = "done"
                     state.output = content
+                    # P2-S：任务成功 → 消费 queued（new_followup）消息转 followup。
+                    self._consume_queued_messages(state)
                 except asyncio.TimeoutError:  # noqa: UP041 — py3.8 下 ≠ 内建 TimeoutError
                     state.status = "failed"
                     state.error = (
@@ -2162,6 +2184,10 @@ class ChatDispatcher:
             publish_event=self._make_publisher(),
             note_approval=lambda request_id: self._pending_approvals.setdefault(
                 request_id, state.task_id
+            ),
+            # P2-S：子代理 report 汇报（子→父）—— 记账 + conductor 系统通知。
+            note_report=lambda report, tool_call_id: self._record_task_report(
+                state, report, tool_call_id
             ),
         )
 
@@ -3127,18 +3153,27 @@ class ChatDispatcher:
                 _stats.append(f"耗时 {_duration_s} 秒")
             if _stats:
                 header_item += f"（{' · '.join(_stats)}）"
+            # P2-S：子代理运行中汇报（report）→ 每任务块前「运行中汇报」段；
+            # 无汇报时为空串，旧聚合文本逐字不变。
+            _reports = self._reports_block(state)
             if state.status == "done" and state.output:
-                body = wrap_subagent_result(
-                    state.output[: self.settings.max_subagent_result_chars]
-                )
+                _body_text = state.output[: self.settings.max_subagent_result_chars]
+                if _reports:
+                    _body_text = f"{_reports}\n{_body_text}"
+                body = wrap_subagent_result(_body_text)
                 block = f"{header_item}\n\n{body}"
             elif state.status == "failed":
                 err = (state.error or "未知错误")[
                     : self.settings.max_subagent_result_chars
                 ]
+                if _reports:
+                    err = f"{_reports}\n{err}"
                 block = f"{header_item}\n\n[失败] {wrap_subagent_result(err)}"
             else:
-                block = f"{header_item}\n\n[状态: {state.status}]"
+                status_line = f"[状态: {state.status}]"
+                if _reports:
+                    status_line = f"{_reports}\n{status_line}"
+                block = f"{header_item}\n\n{status_line}"
             # L2 (2026-08-23): followup 降级对 conductor 可见 —— 提示本块不含续聊上下文。
             if state.followup_degraded:
                 block += _FOLLOWUP_DEGRADED_NOTE

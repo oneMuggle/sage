@@ -26,6 +26,10 @@ from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.heartbeat import LaneHeartbeatPinger
 from backend.orchestration.models import Lane
 from backend.orchestration.orch_settings import resolve_tool_call_budget
+from backend.orchestration.subagent_messaging import (
+    REPORT_DIRECTIVE,
+    ensure_report_tool_visible,
+)
 from backend.orchestration.tdd_guard import TddGuard
 from backend.orchestration.workflow_mode import resolve_workflow_mode
 
@@ -395,6 +399,12 @@ class SubagentRunner:
             auto_enforcer = build_subagent_enforcer("auto")
             if auto_enforcer is not None:
                 child.permission_enforcer = auto_enforcer
+        # P2-S（2026-12-16）：子代理 report 工具（子→父运行中汇报）——
+        # specialist profile 的工具白名单默认不含 report，仅当子代理真实
+        # 工具注册表含 report 时补进白名单并追加沟通约定指令（测试桩/
+        # 只读换装注册表无 report → 零感知，prompt 逐字不变）。
+        if ensure_report_tool_visible(child):
+            user_content += REPORT_DIRECTIVE
         history = task.parameters.get("history")
         if (
             isinstance(history, list)

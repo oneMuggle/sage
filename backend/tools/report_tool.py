@@ -1,5 +1,5 @@
 # ruff: noqa: UP006, UP007, UP035, UP045 — Python 3.8 兼容
-"""``report`` 工具 —— 子智能体在完成时提交结构化执行报告。
+"""``report`` 工具 —— 子智能体向父代理提交执行汇报（运行中/完成时）。
 
 报告字段:
 - ``summary`` (必填): 一句话摘要（≤200 字）
@@ -7,8 +7,9 @@
 - ``status`` (可选): ``success`` / ``partial`` / ``failed``
 - ``issues`` (可选): 遗留问题列表
 
-工具结果经 SubagentEventSink 投影到 canonical task.* 事件流，
-前端据此渲染任务完成卡片（M4）。
+P2-S（2026-12-16）：编排子代理运行中可多次调用 —— ``SubagentEventSink``
+把 observing 结果解析为 canonical ``task.reported`` 事件，dispatcher 记账
+进聚合块并经系统通知提示 conductor（子→父运行中双向消息）。
 """
 
 from __future__ import annotations
@@ -61,8 +62,9 @@ class ReportTool(BaseTool):
         return ToolSchema(
             name="report",
             description=(
-                "提交任务执行报告。在任务完成时调用，"
-                "摘要产出、列出修改文件和遗留问题。"
+                "向父代理提交执行汇报。运行中有关键发现/阶段性进展/阻塞时"
+                "可多次调用；任务完成时也可提交最终摘要（summary 必填，"
+                "一句话，≤200 字），并可列出修改文件与遗留问题。"
             ),
             parameters=_REPORT_SCHEMA,
         )
