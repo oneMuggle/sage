@@ -3133,6 +3133,153 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 )
                 stats["profile_invalidated"] += 1
 
+    # ---- 项目画像 LLM 整理 ---------------------------------------------------
+
+    def _load_project_profile_store(self):
+        """按当前反思任务同一个 db 加载项目画像库。"""
+        from backend.memory.project_profile import ProjectProfileStore
+
+        store = ProjectProfileStore(self.db)
+        store.load()
+        return store
+
+    async def _reflect_project_profiles(self, tracker=None) -> Dict[str, int]:
+        """对项目画像按 (project_key, category) 分组做 LLM MERGE / INVALIDATE。"""
+        stats: Dict[str, int] = {
+            "project_profile_scanned": 0,
+            "project_profile_merged": 0,
+            "project_profile_invalidated": 0,
+            "project_profile_llm_available": 0,
+        }
+        try:
+            store = self._load_project_profile_store()
+            rows: List[dict] = []
+            for project_key in store.projects():
+                for entry in store.list(project_key) or []:
+                    row = dict(entry)
+                    row["project_key"] = project_key
+                    rows.append(row)
+        except Exception as exc:  # noqa: BLE001 — 画像读取失败不拖垮反思任务
+            logger.warning(f"项目画像反思加载失败: {exc}")
+            return stats
+        stats["project_profile_scanned"] = len(rows)
+        llm = self._resolve_llm()
+        stats["project_profile_llm_available"] = 1 if llm is not None else 0
+        if llm is None or len(rows) < 2:
+            return stats
+
+        grouped: Dict[tuple, List[dict]] = {}
+        for row in rows:
+            key = (
+                str(row.get("project_key") or ""),
+                str(row.get("category") or "convention"),
+            )
+            grouped.setdefault(key, []).append(row)
+        for (project_key, category), entries in grouped.items():
+            if len(entries) < 2:
+                continue
+            self._check_cancelled()
+            ordered = sorted(
+                entries, key=lambda r: int(r.get("created_at") or 0), reverse=True
+            )[: self.LLM_GROUP_LIMIT]
+            lines = [
+                f"{i}. {(r.get('content') or '')[: self.LLM_CONTENT_TRUNC]}"
+                for i, r in enumerate(ordered, 1)
+            ]
+            prompt = (
+                f"你是项目画像整理器。下面是同一项目（{project_key}）同一类别"
+                f"（{category}）下的近期画像条目。请输出一个 JSON 数组，"
+                "每项只允许两种操作：\n"
+                '1. {"op": "MERGE", "ids": [<同一主题的多条编号，2 条以上>], '
+                '"content": "<合并精炼后的一条项目约定/事实，不超过 120 字>"}\n'
+                '2. {"op": "INVALIDATE", "id": <编号>, "reason": '
+                '"<为什么已被更晚的记忆否定或过时>"}\n'
+                "规则：只在列表内部操作，编号必须真实存在；不同主题不要强行合并；"
+                "没有值得整理的就输出 []。只输出 JSON，无其他文字。\n\n"
+                + "\n".join(lines)
+            )
+            try:
+                content = await self._chat(llm, prompt, tracker)
+                for op_obj in self._parse_ops(content):
+                    self._apply_project_profile_op(
+                        op_obj, ordered, project_key, category, store, stats
+                    )
+            except EvolutionTaskCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001 — 单组失败不拖垮任务
+                logger.warning(
+                    f"项目画像反思组处理失败({project_key}/{category}): {exc}"
+                )
+        return stats
+
+    def _apply_project_profile_op(
+        self,
+        op_obj: dict,
+        sample: List[dict],
+        project_key: str,
+        category: str,
+        store,
+        stats: Dict[str, int],
+    ) -> None:
+        """应用一条项目画像 LLM 操作（编号 1-based）。"""
+        op = str(op_obj.get("op", "")).upper()
+        if op == "MERGE":
+            members: List[dict] = []
+            for raw_idx in op_obj.get("ids") or []:
+                try:
+                    idx = int(raw_idx) - 1
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx < len(sample):
+                    row = sample[idx]
+                    if all(m.get("id") != row.get("id") for m in members):
+                        members.append(row)
+            merged = str(op_obj.get("content") or "").strip()[:200]
+            if len(members) < 2 or not merged:
+                return
+            newest = max(members, key=lambda r: int(r.get("created_at") or 0))
+            importance = max(int(m.get("importance") or 5) for m in members)
+            new_id = store.merge_entries(
+                project_key,
+                [m.get("id") for m in members],
+                merged,
+                category=category,
+                importance=importance,
+                supersedes_id=newest.get("id"),
+            )
+            if not new_id:
+                return
+            for member in members:
+                _write_evolution_log(
+                    self.db,
+                    memory_type="project_profile",
+                    memory_id=member["id"],
+                    operation="reflect_merge",
+                    before_content=(member.get("content") or "")[:80],
+                    after_content=merged,
+                    reason="memory_reflection: project_profile merge",
+                )
+            stats["project_profile_merged"] += 1
+        elif op == "INVALIDATE":
+            try:
+                idx = int(op_obj.get("id")) - 1
+            except (TypeError, ValueError):
+                return
+            if not 0 <= idx < len(sample):
+                return
+            row = sample[idx]
+            reason = str(op_obj.get("reason") or "negated by newer fact")[:200]
+            if store.invalidate_entry(row.get("id")):
+                _write_evolution_log(
+                    self.db,
+                    memory_type="project_profile",
+                    memory_id=row["id"],
+                    operation="reflect_invalidate",
+                    before_content=(row.get("content") or "")[:200],
+                    reason=f"memory_reflection: {reason}"[:300],
+                )
+                stats["project_profile_invalidated"] += 1
+
     # ---- 主流程 -------------------------------------------------------------
 
     async def run_async(self) -> Dict[str, int]:
@@ -3201,6 +3348,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 groups, skip_ids=deduped_ids | invalidated_ids
             )
             stats.update(await self._reflect_user_profiles(tracker))
+            stats.update(await self._reflect_project_profiles(tracker))
 
             description = (
                 f"记忆反思完成: 扫描 {stats['scanned']}"

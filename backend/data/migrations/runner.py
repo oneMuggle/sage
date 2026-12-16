@@ -93,6 +93,9 @@ from backend.data.migrations.v45_goal_runtime_identity import (
 from backend.data.migrations.v46_wiki_research_jobs import (
     _v46_wiki_research_jobs,
 )
+from backend.data.migrations.v47_project_profile_soft_invalidation import (
+    _v47_project_profile_soft_invalidation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -716,6 +719,11 @@ register_migration(
 )
 register_migration(
     46, "wiki_research_jobs", _v46_wiki_research_jobs
+)
+register_migration(
+    47,
+    "project_profile_soft_invalidation",
+    _v47_project_profile_soft_invalidation,
 )
 
 

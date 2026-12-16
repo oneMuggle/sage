@@ -289,3 +289,55 @@ class TestProjectProfileRoutes:
 def test_scope_module_unchanged_public_surface() -> None:
     # P2 不应破坏 P1 公共 API
     assert set(memory_scope.VALID_SCOPES) == {"user", "project", "global"}
+
+
+def test_schema_has_project_profile_soft_invalidation_columns(db: Database) -> None:
+    cols = {
+        row["name"]
+        for row in db.get_connection().execute(
+            "PRAGMA table_info(project_profile)"
+        ).fetchall()
+    }
+    assert {"invalidated_at", "supersedes_id"} <= cols
+
+
+def test_project_profile_invalidate_entry_soft_invalidates(store: ProjectProfileStore):
+    pid = store.add(PROJ_A, "接口路径全部使用小写短横线")
+    snapshot = store.get_snapshot(PROJ_A)
+
+    assert store.invalidate_entry(pid) is True
+    assert store.invalidate_entry(pid) is False
+    assert store.list(PROJ_A) == []
+    assert store.get_snapshot(PROJ_A) == snapshot
+    row = store.db.get_connection().execute(
+        "SELECT invalidated_at FROM project_profile WHERE id = ?", (pid,)
+    ).fetchone()
+    assert row["invalidated_at"] > 0
+
+
+def test_project_profile_merge_entries_keeps_supersedes_chain(
+    store: ProjectProfileStore,
+):
+    old = store.add(PROJ_A, "接口路径全部使用小写短横线")
+    new = store.add(PROJ_A, "API 命名采用资源复数形式")
+
+    merged_id = store.merge_entries(
+        PROJ_A,
+        [old, new],
+        "接口路径小写并使用资源复数命名",
+        category="convention",
+        importance=7,
+        supersedes_id=new,
+    )
+
+    assert merged_id is not None
+    active = store.list(PROJ_A)
+    assert len(active) == 1
+    assert active[0]["id"] == merged_id
+    assert active[0]["content"] == "接口路径小写并使用资源复数命名"
+    assert active[0]["supersedes_id"] == new
+    rows = store.db.get_connection().execute(
+        "SELECT id, invalidated_at FROM project_profile WHERE id IN (?, ?)",
+        (old, new),
+    ).fetchall()
+    assert all(r["invalidated_at"] > 0 for r in rows)
