@@ -1332,6 +1332,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         # 2026-12-08：与 HeartbeatMonitor 共享同一 LaneRegistry
                         # （此前 dispatcher 自建实例，心跳监控对聊天编排失效）。
                         lane_registry=getattr(request.app.state, "lane_registry", None),
+                        # P2-U（2026-12-16）：首次派发钉死父 agent 权限快照
+                        # （仅收紧交集继承给子代理；含 plan mode force_mode）。
+                        permission_snapshot_getter=lambda: agent.permission_snapshot(),
                     )
                     # P2-9 (2026-08-14): 进程内注册表登记 —— 长连接期间 run 级
                     # cancel 端点能定位到本 dispatcher 并置位取消事件。

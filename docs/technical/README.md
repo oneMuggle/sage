@@ -202,6 +202,7 @@
 | 222 | [全局子代理容量治理：共享席位池 + 单 run 子代理总数上限](./222-global-subagent-capacity.md) | `SubagentCapacityGovernor` 进程级全局并发席位池（默认 12、FIFO 排队、取消不泄漏）+ per-run 总数上限 `max_total_subagents_per_run`（默认 24，0=不限）→ 超限 `subagent_limit_per_run`；ChatDispatcher/API lane/agent 工具（含后台通路）共用容量池 |
 | 223 | [运行中双向消息：conductor `send_message` + 子代理 `report` 汇报（P2-S）](./223-subagent-bidirectional-messaging.md) | conductor `send_message(steer / queue)` 写上下文消息（next_boundary 边界注入 / new_followup 任务成功后转 followup）+ 子代理 `report` 工具 → canonical `task.reported`（幂等 run+task+tool_call）+ 聚合块/conductor 系统通知；`task.reported` 观测型不改任务态/不清 wait_reason |
 | 224 | [持久化协作任务板 + write-ahead claim + 有界自动续跑](./224-task-board-auto-resume.md) | 迁移 v47 `orch_tasks` 增 `claim_owner`/`claimed_at`/`claim_expires_at`/`resume_attempts`；`TaskBoard` CAS claim/release + write-ahead `try_claim_auto_resume`（默认 2 次，env 可调/关闭）；ChatDispatcher 开跑前 claim/终态释放（冲突 `task_claim_conflict`）；lane_recovery 孤儿任务有界自动续跑（超限 `resume_attempts_exhausted`）；`GET /orch/runs/{id}/board` + `POST /orch/runs/{id}/auto-resume` |
+| 225 | [权限快照与审批租约：钉死 + 仅收紧交集 + deny-by-default + NotifyLease（P2-U）](./225-permission-snapshot-approval-lease.md) | 新模块 `permission_snapshot.py`：`PermissionSnapshot` 不可变快照（digest）+ `tighten_snapshot`/`tighten_with_profile` 仅收紧交集（mode 取更严/子 allow 规则丢弃/允许集取交）；`PermissionEnforcer.allowed_tools` deny-by-default（plugin/mcp 受限通配）；dispatcher 首次派发钉死父快照 → 子代理快照 = 父 ∩ profile；`ApprovalNotifyLease`（不可投递即 `no_channel`、`release` 撤销挂起 → `lease_released`）；任务生命周期 payload 透出 `permission_mode`/`permission_digest` |
 ---
 
 ## 核心章节（基础架构）

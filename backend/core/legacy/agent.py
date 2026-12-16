@@ -11,6 +11,7 @@ import dataclasses
 import enum
 import functools
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -214,6 +215,10 @@ _AGENT_CONCURRENT_LIMIT = 4
 
 from backend.tools.bash_validation import validate_bash
 from backend.tools.context import current_tool_context
+from backend.tools.permission_snapshot import (
+    build_enforcer_from_snapshot,
+    snapshot_from_enforcer,
+)
 from backend.tools.permissions import (
     DEFAULT_PERMISSION_MODE,
     PermissionDecision,
@@ -767,6 +772,13 @@ class SageAgent:
         # - approval_timeout: 审批等待秒数; None → gate 默认 300s。
         self.permission_enforcer: Optional[PermissionEnforcer] = None
         self.approval_timeout: Optional[float] = None
+        # P2-U（2026-12-16）：权限快照 / 审批租约。
+        # - injected_permission_snapshot：子代理注入的生效快照（仅收紧交集）；
+        # - _permission_snapshot：本 run 钉死的权限快照（run 起点捕获，整轮复用）；
+        # - approval_lease：子代理审批通知租约（ApprovalNotifyLease | None）。
+        self.injected_permission_snapshot: Optional[Any] = None
+        self._permission_snapshot: Optional[Any] = None
+        self.approval_lease: Optional[Any] = None
         # M2 part B: 提问等待秒数; None → gate 默认 300s（测试可缩短）。
         self.question_timeout: Optional[float] = None
 
@@ -2592,6 +2604,15 @@ class SageAgent:
         # M1: 权限执行器在 run 起点构造一次（读 settings: permission_mode /
         # permission_rules），整轮循环复用——避免每次工具调用都打 DB。
         enforcer = self._build_permission_enforcer()
+        # P2-U（2026-12-16）：run 起点钉死权限快照（含 force_mode 生效后的
+        # 最终模式）；整轮复用并供编排派发继承（仅收紧交集）。失败不阻塞。
+        if self._permission_snapshot is None:
+            try:
+                self._permission_snapshot = snapshot_from_enforcer(
+                    enforcer, source="run_start"
+                )
+            except Exception:  # noqa: BLE001 — 快照是增强，失败回落旧行为
+                self._permission_snapshot = None
 
         # B1: run 内工具结果上下文预算。工具结果此前无截断直入 messages,并在
         # 后续每轮迭代重复发送 —— read_file 上限 5MiB,一次大读取会把后续每轮
@@ -4161,6 +4182,14 @@ class SageAgent:
         if self.permission_enforcer is not None:
             return self.permission_enforcer
         validator = make_office_path_boundary(self._office_boundary_resolver)
+        # P2-U：子代理注入的权限快照 → 按快照构造（含 enabled 允许集
+        # deny-by-default；不包 trust escalation —— 与注入 enforcer 同语义）。
+        if self.injected_permission_snapshot is not None:
+            self._permission_snapshot = self.injected_permission_snapshot
+            return build_enforcer_from_snapshot(
+                self.injected_permission_snapshot,
+                path_boundary_validator=validator,
+            )
         try:
             base = load_enforcer_from_settings(path_boundary_validator=validator)
         except Exception as exc:  # noqa: BLE001 — DB 故障不应阻塞 agent 启动
@@ -4453,7 +4482,50 @@ class SageAgent:
             if self.approval_timeout is not None
             else DEFAULT_APPROVAL_TIMEOUT_S
         )
+        # P2-U：子代理审批租约 —— 通道不可投递立即 fail-closed；等待中
+        # 租约释放即时撤销（窄签名 gate 桩经签名探测后保持旧调用形状）。
+        lease = getattr(self, "approval_lease", None)
+        if lease is not None:
+            try:
+                params = inspect.signature(gate.request).parameters
+            except (TypeError, ValueError):  # noqa: BLE001 — 不可探测按旧签名
+                params = {}
+            has_lease = "lease" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in params.values()
+            )
+            if has_lease:
+                return await gate.request(req, timeout=timeout, lease=lease)
         return await gate.request(req, timeout=timeout)
+
+    def permission_snapshot(self) -> Optional[Any]:
+        """本轮 run 的权限快照（P2-U）。
+
+        已钉死（run 起点/注入快照）直接返回；否则从当前生效 enforcer 捕获
+        并钉死（编排 dispatcher 首次派发时经 getter 调用）。任何失败返回
+        None（调用方回落旧行为）。
+        """
+        if self._permission_snapshot is not None:
+            return self._permission_snapshot
+        try:
+            enforcer = self._build_permission_enforcer()
+            snap = snapshot_from_enforcer(enforcer, source="enforcer")
+        except Exception as exc:  # noqa: BLE001 — 快照是增强，失败降级
+            logger.debug("权限快照捕获失败（忽略）: %s", exc)
+            return None
+        self._permission_snapshot = snap
+        return snap
+
+    def build_permission_enforcer_from_snapshot(
+        self, snapshot: Any
+    ) -> PermissionEnforcer:
+        """P2-U：按注入的权限快照构造 enforcer（含 office 边界校验器，
+        不包 trust escalation —— 子代理专用）。同时钉死本实例快照。"""
+        validator = make_office_path_boundary(self._office_boundary_resolver)
+        self._permission_snapshot = snapshot
+        return build_enforcer_from_snapshot(
+            snapshot, path_boundary_validator=validator
+        )
 
     async def _await_question_answer(self, req: QuestionRequest) -> QuestionAnswer:
         """await 提问闸口应答；gate 未装配时按"无人应答"处理（不挂起）。

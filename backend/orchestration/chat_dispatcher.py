@@ -13,6 +13,7 @@ conductor（主 LLM）经 ``dispatch_subagents`` 工具调用本 dispatcher，�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -311,6 +312,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         event_hub: Optional[Any] = None,
         session_id: Optional[str] = None,
         step_confirm: bool = False,
+        # P2-U（2026-12-16）：权限快照 getter —— 首次派发时调用一次并从
+        # 父 agent 捕获快照钉死（整 run 复用；None = 不启用快照，旧行为）。
+        permission_snapshot_getter: Optional[Any] = None,
     ) -> None:
         # 安全修复波 (2026-08-23): 白名单校验必须在任何副作用（DB 连接、
         # worktree 清扫）之前 —— 非法 run_id 直接拒绝构造。
@@ -320,6 +324,10 @@ class ChatDispatcher(SubagentMessagingMixin):
         self.entry_queue = entry_queue
         self.run_id = run_id
         self.llm_config = llm_config
+        # P2-U（2026-12-16）：权限快照 —— 首次派发时经 getter 从父 agent
+        # 捕获并钉死（整 run 复用；mid-run settings 改动不影响子任务）。
+        self._permission_snapshot_getter = permission_snapshot_getter
+        self._permission_snapshot: Optional[Any] = None
         # P2-9 (2026-08-14): 执行参数配置化 —— 模块常量改实例引用。
         # 不传 → load_orch_settings() 从持久化 app_settings 回落默认。
         self.settings = settings or load_orch_settings()
@@ -1512,6 +1520,66 @@ class ChatDispatcher(SubagentMessagingMixin):
             "wall_clock_exceeded": self._wall_clock_exceeded,
         }
 
+    # ==================== P2-U（2026-12-16）：权限快照与审批租约 ====================
+
+    def _capture_permission_snapshot(self) -> None:
+        """首次派发时从父 agent 捕获权限快照并钉死（整 run 复用）。
+
+        getter 缺失/异常/返回 None → 不启用快照（SubagentRunner 侧回落
+        settings 快照），行为与旧版一致。观测与安全增强绝不阻塞派发。
+        """
+        if self._permission_snapshot is not None:
+            return
+        getter = self._permission_snapshot_getter
+        if getter is None:
+            return
+        try:
+            snap = getter()
+        except Exception as exc:  # noqa: BLE001 — 快照失败回落旧行为
+            logger.debug("permission snapshot getter 失败 run=%s: %s", self.run_id, exc)
+            snap = None
+        if snap is None:
+            return
+        self._permission_snapshot = snap
+        with contextlib.suppress(Exception):  # 日志失败忽略
+            logger.info(
+                "run=%s 权限快照已钉死 digest=%s mode=%s",
+                self.run_id,
+                snap.digest(),
+                getattr(getattr(snap, "mode", None), "value", "?"),
+            )
+
+    def _approval_channel_deliverable(self) -> bool:
+        """当前 run 的审批通道可投递性（P2-U 审批租约 deliverable 回调）。
+
+        - ``stream_id`` 为空（测试/纯 API run）→ True（不启用检查，旧行为）；
+        - 否则查活跃流注册表：entry 存在且未被取消即可送达前端；流已结束
+          （background 派发父轮已完成）→ False（fail-closed 立即拒绝）。
+          探测失败按 True（观测不可用不误杀）。
+        """
+        if not self.stream_id:
+            return True
+        try:
+            from backend.api.chat_stream_state import _ACTIVE_STREAMS
+
+            entry = _ACTIVE_STREAMS.get(self.stream_id)
+            return isinstance(entry, dict) and not entry.get("cancelled")
+        except Exception:  # noqa: BLE001 — 注册表不可用不误杀
+            return True
+
+    def _make_approval_lease(self, task_id: str) -> Any:
+        """P2-U：为子任务创建审批通知租约（构造失败返回 None → 旧行为）。"""
+        try:
+            from backend.services.permission_gate import ApprovalNotifyLease
+
+            return ApprovalNotifyLease(
+                key=f"{self.run_id}:{task_id}",
+                deliverable=self._approval_channel_deliverable,
+            )
+        except Exception as exc:  # noqa: BLE001 — 租约是增强，失败降级
+            logger.debug("审批租约创建失败（忽略）task=%s: %s", task_id, exc)
+            return None
+
     async def dispatch(self, tasks: List[Dict[str, str]]) -> str:
         """并行执行子任务，返回聚合 markdown（截断后进 conductor 上下文）。
 
@@ -1535,6 +1603,8 @@ class ChatDispatcher(SubagentMessagingMixin):
                 f"wall_clock_exceeded: 本 run 墙钟上限（{self._wall_clock_limit_min} 分钟）"
                 "已到，派发被拒绝。请直接基于已有结果输出最终汇总。"
             )
+        # P2-U：首次派发钉死权限快照（父 agent 生效权限，整 run 复用）。
+        self._capture_permission_snapshot()
         enforce_plan_approval(self.run_id)
         # Wave 2 P1-4: 首次 dispatch 时间戳（放函数开头，resume 场景多轮
         # dispatch 只记第一次）。P1-5: 同步落库 dispatched_at —— update_plan
@@ -2140,6 +2210,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         lane_id = self._lane_id_for(state.task_id)
         scratch_dir = self._scratch_dir_for(state)
         scratch_dir.mkdir(parents=True, exist_ok=True)
+        # P2-U（2026-12-16）：审批通知租约 —— 该子任务的审批请求经当前 SSE
+        # 流投递；流已结束/被取消（不可投递）即 fail-closed，任务结束释放。
+        approval_lease = self._make_approval_lease(state.task_id)
 
         parameters = {
             "goal": state.goal,
@@ -2263,6 +2336,9 @@ class ChatDispatcher(SubagentMessagingMixin):
                 run_id=self.run_id,
                 # M2.5: 任务级暂停（重试复用同一 PauseState）。
                 pause_state=self._pause_state_for(state.task_id),
+                # P2-U：父权限快照（仅收紧交集）+ 审批通知租约。
+                permission_snapshot=self._permission_snapshot,
+                approval_lease=approval_lease,
             ),
         )
         # O5 (2026-09-08): 子代理执行期间置位嵌套深度 —— AgentTool 据此
@@ -2336,6 +2412,10 @@ class ChatDispatcher(SubagentMessagingMixin):
             raise
         finally:
             exit_subagent_depth(depth_token)
+            # P2-U：租约释放 → 该子任务名下挂起审批立即以 lease_released 收口。
+            if approval_lease is not None:
+                with contextlib.suppress(Exception):  # 释放尽力而为
+                    approval_lease.release()
             finish_subtask_ledger(
                 ledger_run_id,
                 error=_ledger_error,
@@ -2651,6 +2731,17 @@ class ChatDispatcher(SubagentMessagingMixin):
         if event_type is None or publisher is None:
             return
         payload: Dict[str, Any] = {"goal": state.goal, "agent_id": state.agent_id}
+        # P2-U：权限快照摘要（观测字段；无快照不带键）。
+        _snap = getattr(self, "_permission_snapshot", None)
+        if _snap is not None:
+            try:
+                payload["permission_mode"] = getattr(
+                    getattr(_snap, "mode", None), "value", None
+                )
+                payload["permission_digest"] = _snap.digest()
+            except Exception:  # noqa: BLE001 — 观测字段失败不带键
+                payload.pop("permission_mode", None)
+                payload.pop("permission_digest", None)
         # 2026-12-08：依赖与标签透传 —— 依赖图（TaskDependencyGraph）与
         # 任务树摘要的数据源；计划项缺失时只有 label（goal 截断）。
         _plan_item = self._plan_by_id.get(state.task_id) or {}
