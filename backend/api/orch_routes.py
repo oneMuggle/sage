@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
+from backend.api.orch_board_routes import router as _board_router
 from backend.api.orch_pause_routes import router as _pause_router
 from backend.api.orchestration_plans_router import router as _plans_router
 from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由测试与文档语义保留
@@ -33,6 +34,7 @@ from backend.orchestration.plan_revisions import write_plan_markdown
 router = APIRouter(prefix="/orch", tags=["orchestration-runs"])
 router.include_router(_pause_router)
 router.include_router(_plans_router)
+router.include_router(_board_router)
 
 
 def with_db_lock(func):
@@ -98,6 +100,9 @@ def _run_detail(run: OrchRun) -> OrchRunDetail:
             # 任务层级：历史回放需返回父子与深度（spec 2026-09-19）。
             "parent_task_id": getattr(t, "parent_task_id", None),
             "depth": getattr(t, "depth", 0),
+            # P2-T：任务板 claim / 有界续跑账本可观测字段。
+            "claim_owner": getattr(t, "claim_owner", None),
+            "resume_attempts": getattr(t, "resume_attempts", 0),
         }
         for t in task_repo.list_by_run(run.run_id)
     ]
