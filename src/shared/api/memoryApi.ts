@@ -511,7 +511,13 @@ export const memoryApi = {
    * ``offset`` 透传后端 offset cursor,避免调用方自己再做 page→offset 换算。
    */
   async getMemories(
-    memoryType?: 'episodic' | 'semantic' | 'working' | 'session_summary' | 'all',
+    memoryType?:
+      | 'long_term'
+      | 'episodic'
+      | 'semantic'
+      | 'working'
+      | 'session_summary'
+      | 'all',
     page: number = 1,
     pageSize: number = 20,
     options?: {

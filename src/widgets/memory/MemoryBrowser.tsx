@@ -68,7 +68,7 @@ interface MemoryBrowserProps {
 }
 
 export function MemoryBrowser({
-  initialType = 'all',
+  initialType = 'long_term',
   refreshKey,
   focusMemoryId,
   onAgentFilterChange,
