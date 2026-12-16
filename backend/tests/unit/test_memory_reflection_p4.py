@@ -478,11 +478,15 @@ def test_candidate_selection_consumes_backlog_contiguously(db: Database, manager
     first, stats, next_cursor = task._select_candidates([], backlog, cursor, "backlog")
     assert [r["id"] for r in first] == ["b0", "b1", "b2", "b3"]
     assert stats["backlog_processed"] == 4
-    assert next_cursor == NOW_MS - 31
+    assert next_cursor == (NOW_MS - 30, "b3")
 
     second, _stats2, _cursor2 = task._select_candidates(
         [],
-        [r for r in backlog if r["created_at"] < next_cursor],
+        [
+            r
+            for r in backlog
+            if (r["created_at"], r["id"]) < next_cursor
+        ],
         next_cursor,
         "backlog",
     )
@@ -524,6 +528,29 @@ def test_candidate_selection_reserves_backlog_budget_when_recent_is_large(
     assert len(selected) == 4
     assert stats["recent_processed"] == 2
     assert stats["backlog_processed"] == 2
+
+
+def test_candidate_selection_same_millisecond_uses_id_tiebreaker(
+    db: Database, manager: MemoryManager
+):
+    task = MemoryReflectionTask(db=db, memory_manager=manager, llm_client=None)
+    task.MAX_PER_RUN = 2
+    backlog = [
+        {"id": i, "memory_layer": "episodic", "created_at": NOW_MS, "access_count": 0}
+        for i in ("c", "b", "a")
+    ]
+
+    first, _stats, cursor = task._select_candidates([], backlog, (NOW_MS + 1, None), "backlog")
+    assert [r["id"] for r in first] == ["c", "b"]
+    assert cursor == (NOW_MS, "b")
+
+    second, _stats2, _cursor2 = task._select_candidates(
+        [],
+        [r for r in backlog if (r["created_at"], r["id"]) < cursor],
+        cursor,
+        "backlog",
+    )
+    assert [r["id"] for r in second] == ["a"]
 
 
 # ============================ 阶段进度上报 ============================

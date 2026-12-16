@@ -573,30 +573,13 @@ class MemoryAdapter:
         即时反思。触发器未装配 scheduler 时为静默 no-op。
         """
         try:
-            from backend.memory.scope import derive_write_scope
-            from backend.scheduler.evolution_trigger import get_evolution_trigger
+            from backend.scheduler.evolution_trigger import notify_memory_write
         except Exception:  # noqa: BLE001 — 触发器模块缺失 → 静默 no-op
             return
-
-        scope: str = "user"
-        project_key: Optional[str] = None
-        episodic = getattr(self.memory_manager, "episodic", None)
-        db = getattr(episodic, "db", None)
-        if db is not None:
-            try:
-                scope, project_key = derive_write_scope(db, session_id)
-            except Exception:  # noqa: BLE001 — 作用域解析失败退回 user
-                scope, project_key = "user", None
-
         try:
-            trigger = get_evolution_trigger()
-            await trigger.on_memory_written(
-                memory_id or "", scope=scope, project_key=project_key
+            await notify_memory_write(
+                self.memory_manager, memory_id or "", conflict_op, session_id
             )
-            if conflict_op == "add":
-                await trigger.on_conflict_add(
-                    memory_id or "", scope=scope, project_key=project_key
-                )
         except Exception:  # noqa: BLE001 — trigger 失败不打断主流程
             logger.debug("evolution trigger failed", exc_info=True)
 

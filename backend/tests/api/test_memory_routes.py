@@ -39,6 +39,12 @@ def test_save_request_rejects_empty_content() -> None:
 def test_save_memory_forwards_session_id_and_returns_stable_envelope(monkeypatch) -> None:
     manager = _MemoryManager()
     monkeypatch.setattr(legacy_routes, "get_memory_manager", lambda: manager)
+    notified = []
+    monkeypatch.setattr(
+        legacy_routes,
+        "notify_memory_write_soon",
+        lambda *args: notified.append(args),
+    )
 
     response = legacy_routes.save_memory(
         legacy_routes.MemorySaveRequest(
@@ -64,11 +70,18 @@ def test_save_memory_forwards_session_id_and_returns_stable_envelope(monkeypatch
             "title": None,
         }
     ]
+    assert notified == [(manager, "memory-1", "add", "session-1")]
 
 
 def test_save_memory_can_opt_out_of_conflict_check(monkeypatch) -> None:
     manager = _MemoryManager()
     monkeypatch.setattr(legacy_routes, "get_memory_manager", lambda: manager)
+    notified = []
+    monkeypatch.setattr(
+        legacy_routes,
+        "notify_memory_write_soon",
+        lambda *args: notified.append(args),
+    )
 
     response = legacy_routes.save_memory(
         legacy_routes.MemorySaveRequest(
@@ -83,6 +96,7 @@ def test_save_memory_can_opt_out_of_conflict_check(monkeypatch) -> None:
 
     assert response == {"id": "memory-1", "status": "ok"}
     assert len(manager.calls) == 1
+    assert notified == [(manager, "memory-1", None, "session-1")]
 
 
 def test_search_memory_forwards_session_id_and_normalizes_limit(monkeypatch) -> None:

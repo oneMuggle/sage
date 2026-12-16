@@ -838,6 +838,13 @@ MEMORY.md：
 - **候选归属下推**: 冲突候选检索把 `scope/project_key` 传给存储层查询，
   再按 `candidate_limit` 取数；避免先按重要度/访问量取 top-N 后被其它归属
   的高重要记忆占满、导致同归属重复事实被误判为 ADD。
+- **向量候选**: 语义嵌入器可用时，冲突消解额外从 `VectorStore` 取语义 top-k
+  （按 `memory_id` 回表，过滤 invalid/归属/agent），与词面候选按 id 合并后再做
+  语义标注与排序截断；词面完全无交集的事实改判为 UPDATE。向量库不可用时静默
+  退回词面路径。`MemoryConflictResolver(vector_store=...)` 支持注入。
+- **手工保存通知**: `memory_save` 与 `POST /memory/save` 写入成功后经
+  `notify_memory_write_soon()` 通知 `EvolutionTrigger`；冲突消解的 `op='add'`
+  仍额外触发即时反思。同步入口有 running loop 时 `create_task`，否则 `asyncio.run`。
 
 ### 4.8.7 每周反思与四因子评分 (P4 已落地)
 
@@ -865,9 +872,11 @@ MEMORY.md：
   `_complete_text`，兼容生产 `LLMResponse.content`、dict 与纯字符串，
   避免对 dataclass 调用 `.get()` 导致 MERGE/INVALIDATE 整轮丢失。
 - **候选预算与 backlog 游标**: `MAX_PER_RUN` 截断时，若 recent 与 backlog
-  同时存在，backlog 至少保留一半预算且只消费按 `created_at` 降序的连续
-  前缀；游标推进到“实际处理的 backlog 最老一条 - 1”，被扫描但未处理的
-  backlog 保持原游标不动，避免旧记忆被永久跳过。
+  同时存在，backlog 至少保留一半预算且只消费按 `(created_at, id)` 降序的
+  连续前缀；游标是 `(created_at_ms, id)` 组合键（metrics 保留
+  `reflection_backlog_cursor_ms` 并新增 `reflection_backlog_cursor_id`），
+  推进到实际处理的最老一条，同毫秒多条记录也不会漏；被扫描但未处理的
+  backlog 保持原游标不动。
 
 **画像去重**(`backend/memory/user_profile.py`)：
 

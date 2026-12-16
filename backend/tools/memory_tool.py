@@ -16,10 +16,12 @@ Task 2 (Win7 parity) 修复要点
   ``limit`` clamp 到 ``[1, 100]``,默认 20。
 """
 
+import contextlib
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from backend.domain.risk import RiskClass
 from backend.domain.tool_policy import ToolPolicy
+from backend.scheduler.evolution_trigger import notify_memory_write_soon
 from backend.tools.context import current_tool_context
 
 from .base import BaseTool, ToolResult, ToolSchema
@@ -401,6 +403,11 @@ class MemorySaveTool(BaseTool):
         except Exception as e:
             return ToolResult(success=False, error=f"保存记忆失败: {str(e)}")
 
+        if memory_id:
+            with contextlib.suppress(Exception):
+                notify_memory_write_soon(
+                    self.memory, memory_id, conflict_op, effective_session_id
+                )
         return ToolResult(
             success=memory_id is not None,
             error=None if memory_id is not None else "保存记忆失败: 未返回记忆 ID",
