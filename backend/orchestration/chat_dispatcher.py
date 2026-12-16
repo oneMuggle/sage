@@ -459,6 +459,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         self.approval_mode: str = getattr(self.settings, "subagent_approval_mode", "ask")
         # live-events P1: 待决审批表 request_id → task_id，供 answer 路由回填。
         self._pending_approvals: Dict[str, str] = {}
+        # P2-U（2026-12-16）：活动审批租约 task_id → ApprovalNotifyLease
+        # （取消/结束时逐个 release → 挂起审批即时 lease_released 收口）。
+        self._active_approval_leases: Dict[str, Any] = {}
         # Phase 3 (2026-10-28): 待决步骤确认 —— task_id → (Future[str], loop)。
         # auto_confirm 步骤派发前创建，/runs/{run_id}/step-confirm 端点回填
         # continue/skip/abort；用户超时或取消则 abort。
@@ -612,6 +615,9 @@ class ChatDispatcher(SubagentMessagingMixin):
                 self.run_id,
             )
             self._pending_approvals.clear()
+        # P2-U：释放本 run 全部活动审批租约 —— 等待中的审批请求即时以
+        # lease_released 收口，不再空挂到超时；迟到批准随 future 已 done 失败。
+        self._release_approval_leases()
         # Phase 3: 唤醒并清空待决步骤确认 —— 等待中的任务以 abort 收口。
         if self._pending_step_confirms:
             logger.debug(
@@ -760,6 +766,8 @@ class ChatDispatcher(SubagentMessagingMixin):
         if state is None or state.status in _TERMINAL_STATUSES:
             return False
         skip.set()
+        # P2-U：单任务跳过 → 释放其审批租约（等待中的审批即时收口）。
+        self._release_approval_leases(task_id)
         return True
 
     # ------------------------------------------------------------------
@@ -1580,6 +1588,44 @@ class ChatDispatcher(SubagentMessagingMixin):
             logger.debug("审批租约创建失败（忽略）task=%s: %s", task_id, exc)
             return None
 
+    def _release_approval_leases(self, task_id: Optional[str] = None) -> None:
+        """P2-U：取消/结束时释放审批租约（挂起审批即时 lease_released 收口）。
+
+        ``task_id`` 为 None 释放全 run 租约（run 级 cancel）；否则只释放该任务。
+        跨线程取消（FastAPI 线程池）由 ``ApprovalNotifyLease.release`` 内部
+        经 ``loop.call_soon_threadsafe`` 收口 future。失败静默降级。
+        """
+        leases = getattr(self, "_active_approval_leases", None)
+        if not isinstance(leases, dict):
+            return
+        if task_id is None:
+            items = list(leases.values())
+            leases.clear()
+        else:
+            lease = leases.pop(task_id, None)
+            items = [lease] if lease is not None else []
+        for lease in items:
+            with contextlib.suppress(Exception):
+                lease.release()
+
+    def _consume_pending_approval(self, request_id: str) -> bool:
+        """P2-U：非 GUI 结局的审批收口 —— 若 request_id 仍在待决表则弹出并
+        返回 True（GUI 路径 resolve_approval 已弹出 → 返回 False 不重复投影）。"""
+        pending = getattr(self, "_pending_approvals", None)
+        if not isinstance(pending, dict):
+            return False
+        return pending.pop(request_id, None) is not None
+
+    def _drop_task_pending_approvals(self, task_id: str) -> None:
+        """P2-U：任务结束/取消时清理其名下待决审批映射（残留条目不外泄）。"""
+        pending = getattr(self, "_pending_approvals", None)
+        if not isinstance(pending, dict):
+            return
+        for request_id in [
+            rid for rid, tid in pending.items() if tid == task_id
+        ]:
+            pending.pop(request_id, None)
+
     async def dispatch(self, tasks: List[Dict[str, str]]) -> str:
         """并行执行子任务，返回聚合 markdown（截断后进 conductor 上下文）。
 
@@ -2213,6 +2259,8 @@ class ChatDispatcher(SubagentMessagingMixin):
         # P2-U（2026-12-16）：审批通知租约 —— 该子任务的审批请求经当前 SSE
         # 流投递；流已结束/被取消（不可投递）即 fail-closed，任务结束释放。
         approval_lease = self._make_approval_lease(state.task_id)
+        if approval_lease is not None:
+            self._active_approval_leases[state.task_id] = approval_lease
 
         parameters = {
             "goal": state.goal,
@@ -2296,6 +2344,14 @@ class ChatDispatcher(SubagentMessagingMixin):
             note_report=lambda report, tool_call_id: self._record_task_report(
                 state, report, tool_call_id
             ),
+            # P2-U：审批租约 —— 不可投递时不发等待态（no_channel 立即拒绝）；
+            # 非 GUI 结局（lease_released/timeout/interrupted）经 consume 收口。
+            approval_deliverable=(
+                approval_lease.deliverable
+                if approval_lease is not None
+                else None
+            ),
+            consume_approval=self._consume_pending_approval,
         )
 
         # M1: 与状态事件并行落盘过程消息（思考/正文/工具全文），供任务详情
@@ -2414,8 +2470,11 @@ class ChatDispatcher(SubagentMessagingMixin):
             exit_subagent_depth(depth_token)
             # P2-U：租约释放 → 该子任务名下挂起审批立即以 lease_released 收口。
             if approval_lease is not None:
+                self._active_approval_leases.pop(state.task_id, None)
                 with contextlib.suppress(Exception):  # 释放尽力而为
                     approval_lease.release()
+            # P2-U：任务收尾清理其名下待决审批映射（非 GUI 结局残留不外泄）。
+            self._drop_task_pending_approvals(state.task_id)
             finish_subtask_ledger(
                 ledger_run_id,
                 error=_ledger_error,

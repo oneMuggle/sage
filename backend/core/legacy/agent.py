@@ -2603,6 +2603,9 @@ class SageAgent:
 
         # M1: 权限执行器在 run 起点构造一次（读 settings: permission_mode /
         # permission_rules），整轮循环复用——避免每次工具调用都打 DB。
+        # P2-U：每轮 run 重置非注入快照（复用实例不继承陈旧快照；子代理
+        # 注入的快照保持）。
+        self._reset_permission_snapshot_for_run()
         enforcer = self._build_permission_enforcer()
         # P2-U（2026-12-16）：run 起点钉死权限快照（含 force_mode 生效后的
         # 最终模式）；整轮复用并供编排派发继承（仅收紧交集）。失败不阻塞。
@@ -4468,7 +4471,14 @@ class SageAgent:
         )
 
     async def _await_approval_answer(self, req: ApprovalRequest) -> ApprovalAnswer:
-        """await 审批闸口应答；gate 未装配时 default-deny（fail-closed）。"""
+        """await 审批闸口应答；gate 未装配时 default-deny（fail-closed）。
+
+        P2-U（2026-12-16）：与中断事件竞争 —— 任务取消/跳过/run 取消
+        （``interrupt()`` 置位 ``_interrupt_event``）时立即以 ``interrupted``
+        收口并在闸口撤销挂起请求，不再空挂到审批超时；子代理审批租约经
+        签名探测透传（通道不可投递即 no_channel / 等待中租约释放即时撤销；
+        窄签名 gate 桩保持旧调用形状）。
+        """
         gate = get_permission_gate()
         if gate is None:
             logger.warning(
@@ -4482,21 +4492,57 @@ class SageAgent:
             if self.approval_timeout is not None
             else DEFAULT_APPROVAL_TIMEOUT_S
         )
-        # P2-U：子代理审批租约 —— 通道不可投递立即 fail-closed；等待中
-        # 租约释放即时撤销（窄签名 gate 桩经签名探测后保持旧调用形状）。
-        lease = getattr(self, "approval_lease", None)
-        if lease is not None:
-            try:
-                params = inspect.signature(gate.request).parameters
-            except (TypeError, ValueError):  # noqa: BLE001 — 不可探测按旧签名
-                params = {}
-            has_lease = "lease" in params or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD
-                for p in params.values()
+        interrupt_event = getattr(self, "_interrupt_event", None)
+        if interrupt_event is not None and interrupt_event.is_set():
+            return ApprovalAnswer(
+                approved=False, remember=False, answered_by="interrupted"
             )
-            if has_lease:
-                return await gate.request(req, timeout=timeout, lease=lease)
-        return await gate.request(req, timeout=timeout)
+        request_kwargs: Dict[str, Any] = {"timeout": timeout}
+        lease = getattr(self, "approval_lease", None)
+        if lease is not None and self._callable_accepts_kwarg(
+            gate.request, "lease"
+        ):
+            request_kwargs["lease"] = lease
+        coro = gate.request(req, **request_kwargs)
+        if interrupt_event is None:
+            return await coro
+        wait_task = asyncio.ensure_future(coro)
+        stop_waiter = asyncio.ensure_future(interrupt_event.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {wait_task, stop_waiter},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            if not stop_waiter.done():
+                stop_waiter.cancel()
+        if wait_task in done:
+            return wait_task.result()
+        # 中断先到：撤销闸口挂起请求（gate.request 的 finally 会清理
+        # pending 表与租约绑定），按 interrupted 拒绝。
+        wait_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await wait_task
+        return ApprovalAnswer(
+            approved=False, remember=False, answered_by="interrupted"
+        )
+
+    @staticmethod
+    def _callable_accepts_kwarg(fn: Any, kwarg: str) -> bool:
+        """探测可调用对象是否接受 ``kwarg``（窄签名测试桩兼容层）。"""
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):  # noqa: BLE001 — 不可探测按旧签名
+            return False
+        return kwarg in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD
+            for p in params.values()
+        )
+
+    def _reset_permission_snapshot_for_run(self) -> None:
+        """P2-U：每轮 run 重置非注入权限快照（复用实例不继承陈旧快照）。"""
+        if self.injected_permission_snapshot is None:
+            self._permission_snapshot = None
 
     def permission_snapshot(self) -> Optional[Any]:
         """本轮 run 的权限快照（P2-U）。

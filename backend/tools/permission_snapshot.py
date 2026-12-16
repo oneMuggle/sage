@@ -92,9 +92,16 @@ class PermissionSnapshot:
     captured_at: int = 0
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "mode", _as_mode(self.mode))
+        # 严格类型校验（LOW-6）：非法 mode 不静默回落（回落默认会放宽）；
+        # allowed_tools 传字符串会按字符迭代 —— 显式拒绝（fail-loud）。
+        if not isinstance(self.mode, PermissionMode):
+            object.__setattr__(self, "mode", PermissionMode(self.mode))
         object.__setattr__(self, "rules", tuple(self.rules))
         allowed = self.allowed_tools
+        if isinstance(allowed, (str, bytes)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
+            raise TypeError(
+                "allowed_tools must be an iterable of tool names, not str/bytes"
+            )
         if allowed is not None and not isinstance(allowed, frozenset):
             object.__setattr__(
                 self,
@@ -153,20 +160,46 @@ class PermissionSnapshot:
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> PermissionSnapshot:
+        """反序列化；损坏输入 fail-closed（非法 mode / 错误类型 raise）。
+
+        - ``mode`` 非法 → ValueError（不静默回落默认模式，避免把只读快照放宽）；
+        - ``rules`` 非 list → ValueError（不静默丢弃 deny 规则）；
+        - ``allowed_tools`` 非 None/list/tuple/set/frozenset → ValueError
+          （避免坏类型退化为 None 无限制）。
+        """
+        raw_mode = raw.get("mode")
+        if not isinstance(raw_mode, str):
+            raise ValueError(
+                f"invalid permission snapshot mode: {raw_mode!r}"
+            )
+        try:
+            mode = PermissionMode(raw_mode)
+        except ValueError as exc:
+            raise ValueError(
+                f"invalid permission snapshot mode: {raw_mode!r}"
+            ) from exc
         rules_raw = raw.get("rules") or []
+        if not isinstance(rules_raw, list):
+            raise ValueError("permission snapshot rules must be a list")
         rules = []
-        if isinstance(rules_raw, list):
-            for item in rules_raw:
-                if isinstance(item, Mapping):
-                    rules.append(PermissionRule.from_dict(item))
+        for item in rules_raw:
+            if not isinstance(item, Mapping):
+                raise ValueError("permission snapshot rule must be a mapping")
+            rules.append(PermissionRule.from_dict(item))
         allowed_raw = raw.get("allowed_tools")
+        if allowed_raw is not None and not isinstance(  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
+            allowed_raw, (list, tuple, set, frozenset)
+        ):
+            raise ValueError(
+                "permission snapshot allowed_tools must be a list/tuple/set/frozenset or None"
+            )
         allowed = (
             frozenset(str(item) for item in allowed_raw)
             if isinstance(allowed_raw, (list, tuple, set, frozenset))  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
             else None
         )
         return cls(
-            mode=_as_mode(raw.get("mode")),
+            mode=mode,
             rules=tuple(rules),
             allowed_tools=allowed,
             source=str(raw.get("source") or "settings"),
@@ -207,8 +240,19 @@ def _merge_rules(
     parent_rules: Tuple[PermissionRule, ...],
     extra_rules: Iterable[PermissionRule],
 ) -> Tuple[PermissionRule, ...]:
-    """父规则 + 追加 deny/ask 规则（去重；allow 规则丢弃 —— 仅收紧）。"""
-    merged = list(parent_rules)
+    """子代理快照规则视图（仅收紧）。
+
+    **父 allow 规则一律丢弃** —— 规则层 allow 优先于 ask 与模式矩阵，父级
+    「记住允许」（或 ``allow *``）会绕过子代理收紧后的 ``read_only`` / 新增
+    ``ask``，使「仅收紧交集」失效（评审 HIGH-2）。保留父 deny/ask + 追加子
+    deny/ask（去重；子 allow 同样丢弃）。auto 模式的非危险放行另由
+    ``AutoApproveEnforcer`` 承担，不依赖规则层 allow。
+    """
+    merged = [
+        rule
+        for rule in parent_rules
+        if rule.decision in _TIGHTEN_RULE_DECISIONS
+    ]
     seen = {(rule.tool_pattern, rule.decision) for rule in merged}
     for rule in extra_rules:
         if rule.decision not in _TIGHTEN_RULE_DECISIONS:

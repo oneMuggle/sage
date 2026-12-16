@@ -44,9 +44,7 @@ def _snap(
     return PermissionSnapshot(
         mode=mode,
         rules=tuple(rules),
-        allowed_tools=(
-            frozenset(allowed) if allowed is not None else None
-        ),
+        allowed_tools=allowed,
         source=source,
         captured_at=1,
     )
@@ -139,8 +137,12 @@ def test_tighten_mode_never_widens_parent():
     assert tighten_snapshot(parent, child_strict).mode is PermissionMode.READ_ONLY
 
 
-def test_tighten_rules_appends_deny_ask_drops_allow():
-    parent = _snap(rules=[_rule("write_file", "allow")])
+def test_tighten_rules_drops_parent_and_child_allow():
+    """HIGH-2：父 allow 规则（如「记住允许」/allow *）不继承到子快照 —— 否则
+    会绕过子 mode 收紧/子 ask 规则；仅保留父 deny/ask + 追加子 deny/ask。"""
+    parent = _snap(
+        rules=[_rule("write_file", "allow"), _rule("bash", "deny")]
+    )
     child = _snap(
         rules=[
             _rule("bash", "allow"),  # 子 allow → 丢弃（永不放宽）
@@ -152,10 +154,34 @@ def test_tighten_rules_appends_deny_ask_drops_allow():
     out = tighten_snapshot(parent, child)
     patterns = [(r.tool_pattern, r.decision) for r in out.rules]
     assert patterns == [
-        ("write_file", "allow"),
+        ("bash", "deny"),
         ("write_file", "deny"),
         ("web_*", "ask"),
     ]
+
+
+def test_tighten_with_profile_child_constraints_beat_parent_allow():
+    """HIGH-2 集成：父 allow '*' + 子 read_only/ask —— 子约束生效不被父 allow 绕过。"""
+    parent = _snap(
+        mode=PermissionMode.WORKSPACE_WRITE,
+        rules=[_rule("*", "allow")],
+    )
+    child = tighten_with_profile(
+        parent,
+        {
+            "permission_mode": "read_only",
+            "permission_rules": [
+                {"tool_pattern": "bash", "decision": "ask"},
+            ],
+        },
+    )
+    enforcer = build_enforcer_from_snapshot(child)
+    denied_write = enforcer.check("write_file", {"file_path": "x"})
+    assert denied_write.allowed is False
+    assert denied_write.needs_approval is False
+    ask_bash = enforcer.check("bash", {"command": "ls"})
+    assert ask_bash.allowed is False
+    assert ask_bash.needs_approval is True
 
 
 def test_tighten_allowed_tools_intersection_rules():
@@ -341,6 +367,57 @@ def test_lease_deliverable_callback_error_is_not_deliverable():
 
     lease = ApprovalNotifyLease("k", _boom)
     assert lease.deliverable() is False
+
+
+@pytest.mark.asyncio()
+async def test_gate_request_lease_becomes_undeliverable_mid_wait(monkeypatch):
+    """HIGH-1：等待中通道不可投递（流结束/取消）→ 轮询 ≤ 间隔以 no_channel 收口。"""
+    import backend.services.permission_gate as pg
+
+    monkeypatch.setattr(pg, "LEASE_WATCH_INTERVAL_S", 0.02)
+    gate = pg.ApprovalGate()
+    state = {"ok": True}
+    lease = pg.ApprovalNotifyLease("run:t4", lambda: state["ok"])
+    task = asyncio.create_task(gate.request(_make_req(), timeout=5, lease=lease))
+    await asyncio.sleep(0.02)
+
+    state["ok"] = False
+    answer = await asyncio.wait_for(task, timeout=1)
+
+    assert answer.approved is False
+    assert answer.answered_by == "no_channel"
+
+
+@pytest.mark.asyncio()
+async def test_lease_release_from_other_thread_resolves_pending():
+    """HIGH-1/LOW-8：跨线程 release（取消路由线程池）安全收口挂起 future。"""
+    import threading
+
+    gate = ApprovalGate()
+    lease = ApprovalNotifyLease("run:t5", lambda: True)
+    task = asyncio.create_task(gate.request(_make_req(), timeout=5, lease=lease))
+    await asyncio.sleep(0.02)
+
+    worker = threading.Thread(target=lease.release)
+    worker.start()
+    worker.join()
+    answer = await asyncio.wait_for(task, timeout=1)
+
+    assert answer.approved is False
+    assert answer.answered_by == "lease_released"
+    assert lease.pending_count() == 0
+
+
+def test_lease_bind_after_release_is_immediately_rejected():
+    gate = ApprovalGate()
+    lease = ApprovalNotifyLease("run:t6", lambda: True)
+    lease.release()
+    # 已撤销租约：gate.request 立即 fail-closed（deliverable False）
+    answer = asyncio.run(
+        gate.request(_make_req(), timeout=5, lease=lease)
+    )
+    assert answer.approved is False
+    assert answer.answered_by == "no_channel"
 
 
 # ---------------------------------------------------------------------------
