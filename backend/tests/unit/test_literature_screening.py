@@ -58,6 +58,39 @@ def test_dedup_by_doi_and_normalized_title():
     assert flow["records_excluded"] == 0
 
 
+def test_dedup_is_transitive_across_title_and_doi():
+    papers = [
+        _paper("p1", title="Deep Learning", doi=None),
+        _paper("p2", title="Deep Learning", doi="10.1/x"),
+        _paper("p3", title="Deep Learning for Vision", doi="10.1/x"),
+    ]
+    report = screen_papers(papers)
+    decisions = {item["paper_key"]: item for item in report["items"]}
+    assert decisions["p2"]["decision"] == "duplicate"
+    assert decisions["p2"]["duplicate_of"] == "p1"
+    assert decisions["p3"]["decision"] == "duplicate"
+    assert decisions["p3"]["duplicate_of"] == "p1"
+    assert report["flow"]["duplicates_removed"] == 2
+    assert report["flow"]["records_screened"] == 1
+    assert report["flow"]["studies_included"] == 1
+
+
+def test_dedup_normalizes_doi_prefix_and_paper_key_fallback():
+    papers = [
+        _paper("p1", title="Alpha", doi="https://doi.org/10.1/ABC"),
+        _paper("p2", title="Beta", doi="10.1/abc"),
+        _paper("doi:10.1/abc", title="Gamma", doi=None),
+    ]
+    report = screen_papers(papers)
+    decisions = {item["paper_key"]: item for item in report["items"]}
+    assert decisions["p1"]["decision"] == "include"
+    assert decisions["p2"]["decision"] == "duplicate"
+    assert decisions["p2"]["duplicate_of"] == "p1"
+    assert decisions["doi:10.1/abc"]["decision"] == "duplicate"
+    assert decisions["doi:10.1/abc"]["duplicate_of"] == "p1"
+    assert report["flow"]["records_screened"] == 1
+
+
 def test_criteria_year_exclude_include_keywords():
     papers = [
         _paper("old", title="Old Study", year="2015"),

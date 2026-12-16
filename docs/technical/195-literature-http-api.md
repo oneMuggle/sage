@@ -76,8 +76,9 @@ P0-1（§193）之后 9 阶段流水线可端到端推进，但「文献」阶�
 - 判定顺序：人工覆盖 → 年份区间（缺失年份视为超界 `year_out_of_range`）→
   标题+摘要命中排除词 `excluded_keyword:<kw>`（大小写不敏感）→ 纳入词非空且全未命中
   `no_include_keyword` → 纳入。
-- 去重：DOI（小写）优先、其次规范化标题（`\W` 去除+小写）；保留首条，其余标
-  `duplicate`（`duplicate_of`）。
+- 去重：DOI（小写 + 剥离 `https://doi.org/` / `doi:` 前缀，缺 doi 回退 `paper_key` 的
+  `doi:`）优先、其次规范化标题（`\W` 去除+小写）；保留首条，其余标 `duplicate`
+  （`duplicate_of`）。重复条目携带的其余键也归并到规范首条（传递性去重）。
 - `flow`：`records_identified / duplicates_removed / records_screened / records_excluded /
   exclusion_reasons / studies_included`。
 - 落盘 `<run_dir>/prisma_screening.json`（`persist_report` / `load_report`）。
@@ -86,7 +87,8 @@ P0-1（§193）之后 9 阶段流水线可端到端推进，但「文献」阶�
 - 前端：`literatureApi.getPrisma`（404 → null）/ `prismaScreen` / `prismaDecide` +
   3 个 IPC（manifest 527 → 530）；`components/literature/PrismaPanel.tsx` 挂在
   `RunsPanel` 选中 run 下方（criteria 输入 / 流程计数 / 排除原因 / 条目列表 +
-  人工「纳入/排除」覆盖按钮）。
+  人工「纳入/排除」覆盖按钮）。加载报告后回填 criteria 输入；重跑筛选时沿用已有
+  `report.overrides`（`/screen` 的 `overrides` 为显式全量，`/decisions` 为合并）。
 
 ### 书目核验 Tier-0 字段级比对（`backend/literature/verify.py`）
 

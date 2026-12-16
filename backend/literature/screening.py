@@ -38,6 +38,27 @@ def _normalize_title(text: str) -> str:
     return re.sub(r"[\s\W_]+", "", (text or "").lower())
 
 
+def _dedup_doi(paper: Any) -> str:
+    """去重用的 DOI 规范化（小写 + 剥离 URL/``doi:`` 前缀；缺 doi 时回退
+    ``paper_key`` 的 ``doi:`` 形式），与 ``verify._doi_of`` 的口径一致。"""
+    raw = str(getattr(paper, "doi", None) or "").strip()
+    if not raw:
+        key = str(getattr(paper, "paper_key", "") or "").strip()
+        if key.lower().startswith("doi:"):
+            raw = key[4:].strip()
+    text = raw.lower()
+    for prefix in (
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+    return text.strip()
+
+
 def _as_int(value: Any) -> Optional[int]:
     if value is None or value == "":
         return None
@@ -173,7 +194,7 @@ def screen_papers(
         paper_key = str(getattr(paper, "paper_key", "") or "")
         title = str(getattr(paper, "title", "") or "")
         year = getattr(paper, "year", None)
-        doi = str(getattr(paper, "doi", None) or "").strip().lower()
+        doi = _dedup_doi(paper)
         title_key = _normalize_title(title)
 
         duplicate_of: Optional[str] = None
@@ -183,6 +204,12 @@ def screen_papers(
             duplicate_of = seen_title[title_key]
         if duplicate_of is not None:
             duplicate_count += 1
+            # 传递性去重：重复条目携带的其余键也归并到规范首条，
+            # 后续记录按任一键都能命中（如预印本与正式版各有 DOI/标题）。
+            if doi:
+                seen_doi.setdefault(doi, duplicate_of)
+            if title_key:
+                seen_title.setdefault(title_key, duplicate_of)
             items.append(
                 {
                     "paper_key": paper_key,

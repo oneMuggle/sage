@@ -109,14 +109,43 @@ describe('PrismaPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '运行筛选' }));
 
     await waitFor(() =>
-      expect(mockApi.prismaScreen).toHaveBeenCalledWith('/ws', 'run-1', {
-        include_keywords: ['LLM', '幻觉'],
-        exclude_keywords: ['retracted'],
-        min_year: 2020,
-        max_year: 2025,
-      }),
+      expect(mockApi.prismaScreen).toHaveBeenCalledWith(
+        '/ws',
+        'run-1',
+        {
+          include_keywords: ['LLM', '幻觉'],
+          exclude_keywords: ['retracted'],
+          min_year: 2020,
+          max_year: 2025,
+        },
+        [],
+      ),
     );
     expect(await screen.findByText(/识别 3 · 去重 -1/)).toBeInTheDocument();
+  });
+
+  it('回填已存报告的 criteria，重跑筛选时保留已有 overrides', async () => {
+    const existing = makeReport({
+      overrides: [{ paper_key: 'p2', decision: 'include', reason: '经典奠基工作' }],
+    });
+    mockApi.getPrisma.mockResolvedValue(existing);
+    mockApi.prismaScreen.mockResolvedValue(existing);
+    render(<PrismaPanel workspacePath="/ws" runId="run-1" />);
+
+    await waitFor(() => expect(screen.getByLabelText('纳入关键词')).toHaveValue('LLM'));
+    expect(screen.getByLabelText('起始年份')).toHaveValue('2020');
+    expect(screen.getByLabelText('排除关键词')).toHaveValue('');
+    expect(screen.getByLabelText('截止年份')).toHaveValue('');
+
+    fireEvent.click(screen.getByRole('button', { name: '运行筛选' }));
+    await waitFor(() =>
+      expect(mockApi.prismaScreen).toHaveBeenCalledWith(
+        '/ws',
+        'run-1',
+        { include_keywords: ['LLM'], exclude_keywords: [], min_year: 2020 },
+        [{ paper_key: 'p2', decision: 'include', reason: '经典奠基工作' }],
+      ),
+    );
   });
 
   it('人工覆盖：对 include 行点击「排除」调用 prismaDecide 并展示更新', async () => {
