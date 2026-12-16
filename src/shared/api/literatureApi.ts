@@ -98,6 +98,45 @@ export interface LiteratureSite {
   name: string;
 }
 
+export interface PrismaCriteria {
+  include_keywords: string[];
+  exclude_keywords: string[];
+  min_year: number | null;
+  max_year: number | null;
+}
+
+export interface PrismaFlow {
+  records_identified: number;
+  duplicates_removed: number;
+  records_screened: number;
+  records_excluded: number;
+  exclusion_reasons: Record<string, number>;
+  studies_included: number;
+}
+
+export interface PrismaItem {
+  paper_key: string;
+  title: string;
+  year: string | null;
+  decision: 'include' | 'exclude' | 'duplicate' | string;
+  reason: string;
+  duplicate_of: string | null;
+}
+
+export interface PrismaOverride {
+  paper_key: string;
+  decision: 'include' | 'exclude';
+  reason?: string;
+}
+
+export interface PrismaReport {
+  criteria: PrismaCriteria;
+  overrides: PrismaOverride[];
+  flow: PrismaFlow;
+  items: PrismaItem[];
+  generated_at: string;
+}
+
 export const literatureApi = {
   async listSites(): Promise<{ sites: LiteratureSite[] }> {
     try {
@@ -251,6 +290,57 @@ export const literatureApi = {
         workspace_path: workspacePath,
         run_id: runId,
         make_zip: makeZip,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** PRISMA 筛查报告（未运行过 → null；404 不视为错误）。 */
+  async getPrisma(workspacePath: string, runId: string): Promise<PrismaReport | null> {
+    try {
+      return await invoke<PrismaReport>('literature_run_prisma_get', {
+        workspace_path: workspacePath,
+        run_id: runId,
+      });
+    } catch (error) {
+      if ((error as { status_code?: number }).status_code === 404) {
+        return null;
+      }
+      throw handleApiError(error);
+    }
+  },
+
+  /** 运行 PRISMA 筛查（确定性：去重 → 纳入/排除 → 流程计数，结果落盘）。 */
+  async prismaScreen(
+    workspacePath: string,
+    runId: string,
+    criteria: Partial<PrismaCriteria> = {},
+    overrides: PrismaOverride[] = [],
+  ): Promise<PrismaReport> {
+    try {
+      return await invoke<PrismaReport>('literature_run_prisma_screen', {
+        workspace_path: workspacePath,
+        run_id: runId,
+        criteria,
+        overrides,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 记录人工纳入/排除覆盖（在已落盘 criteria 上合并重算）。 */
+  async prismaDecide(
+    workspacePath: string,
+    runId: string,
+    decisions: PrismaOverride[],
+  ): Promise<PrismaReport> {
+    try {
+      return await invoke<PrismaReport>('literature_run_prisma_decide', {
+        workspace_path: workspacePath,
+        run_id: runId,
+        decisions,
       });
     } catch (error) {
       throw handleApiError(error);

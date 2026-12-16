@@ -1,11 +1,12 @@
 # ruff: noqa: UP006, UP007, UP035, UP045
 """literature_pipeline 一等工具。
 
-action = create | next | prepare | record | run | validate | status | list
+action = create | next | prepare | record | run | validate | status | list | prisma
 
 工具层只做参数校验 + 领域错误到 ``ToolResult`` 的映射；所有流水线语义
 （导航 / 事务 / 确定性阶段 / 校验）由 ``backend.literature.pipeline``
-提供。导入方向单向：``backend.tools`` 可依赖 ``backend.literature``，
+提供。``prisma`` 为旁路筛选（不改流水线状态，落盘 ``prisma_screening.json``）。
+导入方向单向：``backend.tools`` 可依赖 ``backend.literature``，
 反之不允许。
 """
 from __future__ import annotations
@@ -26,9 +27,16 @@ from backend.literature.pipeline.phases import CONTRACT_VERSION as _CONTRACT_VER
 from backend.literature.pipeline.step_models import PipelineError
 from backend.literature.run_store import (
     create_run_with_retry as _create_run_with_retry,
+    list_papers,
     list_runs,
     load_run,
     run_status,
+)
+from backend.literature.screening import (
+    OverrideDecision,
+    ScreeningCriteria,
+    persist_report,
+    screen_papers,
 )
 
 from .base import BaseTool, ToolResult, ToolSchema
@@ -42,6 +50,7 @@ _ACTIONS = (
     "validate",
     "status",
     "list",
+    "prisma",
 )
 
 
@@ -55,8 +64,10 @@ class LiteraturePipelineTool(BaseTool):
             name="literature_pipeline",
             description=(
                 "文献调研流水线一等工具。"
-                "action ∈ {create, next, prepare, record, run, validate, status, list}。"
+                "action ∈ {create, next, prepare, record, run, validate, status, list, prisma}。"
                 "payload 承载 action 所需字段（topic/site_id/stage/result）。"
+                "prisma：PRISMA 系统综述筛选（payload.criteria + payload.overrides?），"
+                "读 run 文献池做确定性去重/纳入/排除并落盘报告。"
             ),
             parameters={
                 "type": "object",
@@ -73,6 +84,8 @@ class LiteraturePipelineTool(BaseTool):
                             "site_id": {"type": "string"},
                             "stage": {"type": "string"},
                             "result": {"type": "object"},
+                            "criteria": {"type": "object"},
+                            "overrides": {"type": "array"},
                         },
                     },
                 },
@@ -106,6 +119,8 @@ class LiteraturePipelineTool(BaseTool):
                 return self._do_validate(kwargs)
             if action == "status":
                 return self._do_status(kwargs)
+            if action == "prisma":
+                return self._do_prisma(kwargs)
             return self._do_list(kwargs)
         except PipelineError as e:
             return ToolResult(success=False, error=f"pipeline_error:{e.code}: {e.message}")
@@ -263,3 +278,33 @@ class LiteraturePipelineTool(BaseTool):
         return datetime.datetime.fromtimestamp(
             mtime, datetime.timezone.utc,  # noqa: UP017 — py38 兼容
         ).isoformat()
+
+    def _do_prisma(self, kwargs: Dict[str, Any]) -> ToolResult:
+        run_id = self._run_id(kwargs)
+        if not run_id:
+            return ToolResult(success=False, error="run_id 必填")
+        payload = self._payload(kwargs)
+        rd = self._resolve_run_dir(run_id)
+        try:
+            run = load_run(rd)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            raise PipelineError("invalid_run", f"meta.json 无效: {exc}") from exc
+        papers = list_papers(run)
+        if not papers:
+            return ToolResult(
+                success=False,
+                error="invalid_state: 文献池为空（先完成 search 阶段）",
+            )
+        criteria = ScreeningCriteria.from_dict(payload.get("criteria"))
+        raw_overrides = payload.get("overrides") or []
+        overrides = [
+            OverrideDecision.from_dict(row)
+            for row in raw_overrides
+            if isinstance(row, dict)
+        ]
+        try:
+            report = screen_papers(papers, criteria, overrides)
+        except ValueError as exc:
+            return ToolResult(success=False, error=f"invalid_argument: {exc}")
+        persist_report(rd, report)
+        return ToolResult(success=True, content=report)

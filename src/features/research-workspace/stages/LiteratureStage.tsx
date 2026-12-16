@@ -316,6 +316,7 @@ export const LiteratureStage = memo(function LiteratureStage() {
         <p className="py-6 text-center text-sm text-text-muted">正在解析项目工作区…</p>
       ) : (
         <RunsPanel
+          workspacePath={workspacePath}
           runs={runs}
           sites={sites}
           siteId={siteId}
