@@ -443,3 +443,17 @@ class TestUserProfileSemanticDedupe:
         store.add("用户喜欢喝黑咖啡", category="preference")
         store.add("用户偏好无糖美式咖啡", category="preference")
         assert len(store.list()) == 2
+
+    def test_invalidate_entry_soft_invalidates_without_refreshing_snapshot(self, store):
+        pid = store.add("第一条画像", category="preference")
+        snapshot = store.get_snapshot()
+
+        assert store.invalidate_entry(pid) is True
+        assert store.invalidate_entry(pid) is False
+        assert store.list() == []
+        # 冻结快照不因后台软失效而中途变化
+        assert store.get_snapshot() == snapshot
+        row = store.db.get_connection().execute(
+            "SELECT invalidated_at FROM user_profile WHERE id = ?", (pid,)
+        ).fetchone()
+        assert row["invalidated_at"] > 0

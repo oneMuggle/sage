@@ -318,6 +318,40 @@ def test_reflection_llm_garbage_is_noop(db: Database, manager: MemoryManager):
     assert row["status"] == "success"  # 任务本身不因模型输出质量失败
 
 
+def test_reflection_merges_user_profile_paraphrases(db: Database, manager: MemoryManager):
+    """user_profile 的自由文本同义改写由反思任务做类别内 LLM MERGE。"""
+    from backend.memory.user_profile import UserProfileStore
+
+    store = UserProfileStore(db)
+    store.load()
+    old = store.upsert("用户喜欢喝黑咖啡", category="preference", importance=7)
+    new = store.upsert("用户偏好无糖美式咖啡", category="preference", importance=6)
+    _set_created(db, "user_profile", old, NOW_MS - 1000)
+    _set_created(db, "user_profile", new, NOW_MS)
+    llm = _FakeLLM(
+        json.dumps(
+            [{"op": "MERGE", "ids": [1, 2], "content": "用户偏好无糖黑咖啡"}],
+            ensure_ascii=False,
+        )
+    )
+
+    task = MemoryReflectionTask(db=db, memory_manager=manager, llm_client=llm)
+    stats = task.run()
+
+    assert stats["profile_scanned"] == 2
+    assert stats["profile_merged"] == 1
+    fresh = UserProfileStore(db)
+    fresh.load()
+    active = fresh.list()
+    assert len(active) == 1
+    assert active[0]["content"] == "用户偏好无糖黑咖啡"
+    logs = db.get_connection().execute(
+        "SELECT operation FROM memories_evolution_log "
+        "WHERE memory_type = 'user_profile' ORDER BY rowid"
+    ).fetchall()
+    assert [r["operation"] for r in logs] == ["reflect_merge", "reflect_merge"]
+
+
 def test_reflection_last_run_recorded(db: Database, manager: MemoryManager):
     task = MemoryReflectionTask(db=db, memory_manager=manager, llm_client=None)
     task.run()
@@ -378,6 +412,77 @@ def test_reflection_backlog_scans_older_memories_and_advances_cursor(
         ).fetchall()
     }
     assert scanned_ids == set(ids)
+
+
+def test_candidate_selection_consumes_backlog_contiguously(db: Database, manager: MemoryManager):
+    """MAX_PER_RUN 截断后游标只越过实际处理的连续 backlog 前缀。"""
+    task = MemoryReflectionTask(
+        db=db,
+        memory_manager=manager,
+        llm_client=None,
+        config={"scan_mode": "backlog"},
+    )
+    task.MAX_PER_RUN = 4
+    backlog = [
+        {
+            "id": f"b{i}",
+            "memory_layer": "episodic",
+            "created_at": NOW_MS - i * 10,
+            "access_count": 0,
+        }
+        for i in range(10)
+    ]
+    cursor = NOW_MS + 100
+
+    first, stats, next_cursor = task._select_candidates([], backlog, cursor, "backlog")
+    assert [r["id"] for r in first] == ["b0", "b1", "b2", "b3"]
+    assert stats["backlog_processed"] == 4
+    assert next_cursor == NOW_MS - 31
+
+    second, _stats2, _cursor2 = task._select_candidates(
+        [],
+        [r for r in backlog if r["created_at"] < next_cursor],
+        next_cursor,
+        "backlog",
+    )
+    # 第二轮从上一轮游标之前继续，未处理的旧行不会被跳过
+    assert [r["id"] for r in second] == ["b4", "b5", "b6", "b7"]
+
+
+def test_candidate_selection_reserves_backlog_budget_when_recent_is_large(
+    db: Database, manager: MemoryManager
+):
+    task = MemoryReflectionTask(
+        db=db,
+        memory_manager=manager,
+        llm_client=None,
+        config={"scan_mode": "both"},
+    )
+    task.MAX_PER_RUN = 4
+    recent = [
+        {
+            "id": f"r{i}",
+            "memory_layer": "episodic",
+            "created_at": NOW_MS + i,
+            "access_count": 100 - i,
+        }
+        for i in range(10)
+    ]
+    backlog = [
+        {
+            "id": f"b{i}",
+            "memory_layer": "episodic",
+            "created_at": NOW_MS - 100 - i,
+            "access_count": 0,
+        }
+        for i in range(4)
+    ]
+
+    selected, stats, _cursor = task._select_candidates(recent, backlog, NOW_MS, "both")
+
+    assert len(selected) == 4
+    assert stats["recent_processed"] == 2
+    assert stats["backlog_processed"] == 2
 
 
 # ============================ 阶段进度上报 ============================

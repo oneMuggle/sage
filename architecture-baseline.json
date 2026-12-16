@@ -36,7 +36,7 @@
     "backend/office/word.py": 1901,
     "backend/orchestration/chat_dispatcher.py": 3302,
     "backend/orchestration/plan_preflight.py": 824,
-    "backend/scheduler/evolution.py": 3189,
+    "backend/scheduler/evolution.py": 3321,
     "backend/services/arena_draw_engine.py": 1054,
     "backend/services/project_wiki_generator.py": 903,
     "backend/services/scheduler.py": 2073,
