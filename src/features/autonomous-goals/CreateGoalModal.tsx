@@ -45,6 +45,19 @@ function defaultCondition(type: ConditionType): ExecutionCondition {
   }
 }
 
+function defaultConditionalConditions(
+  offPeakStart: string,
+  offPeakEnd: string,
+): ExecutionCondition[] {
+  return [
+    defaultCondition('idle'),
+    {
+      type: 'time_window',
+      params: { start: offPeakStart, end: offPeakEnd },
+    },
+  ];
+}
+
 export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
   const create = useGoalStore((s) => s.create);
 
@@ -119,7 +132,12 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
           max_hours: maxHours,
         },
         trigger_mode: triggerMode,
-        execution_conditions: triggerMode === 'conditional' ? conditions : [],
+        execution_conditions:
+          triggerMode === 'conditional'
+            ? conditions.length > 0
+              ? conditions
+              : defaultConditionalConditions(offPeakStart, offPeakEnd)
+            : [],
         ...(qualityGates.length > 0 ? { quality_gates: qualityGates } : {}),
       };
       await create(input);

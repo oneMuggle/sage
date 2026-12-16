@@ -252,6 +252,13 @@ class TestAdvanceBeforeExecute:
 
 
 class TestOffPeakLedgerWiring:
+    @pytest.fixture(autouse=True)
+    def _resource_gate_permissive(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.services.off_peak_service.is_resource_available",
+            lambda: True,
+        )
+
     @pytest.mark.asyncio()
     async def test_success_writes_completed_row(
         self, off_peak_service: OffPeakService, ledger: Any
