@@ -4,10 +4,14 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  CSS_THEME_PRELOAD_SNAPSHOT_KEY,
   THEME_PRELOAD_SNAPSHOT_KEY,
   buildPresetVars,
   buildThemePreloadSnapshot,
+  clearCssThemePreloadSnapshot,
+  readCssThemePreloadSnapshot,
   readThemePreloadSnapshot,
+  saveCssThemePreloadSnapshot,
   saveThemePreloadSnapshot,
 } from '../preloadSnapshot';
 import { DEFAULT_THEME_ID, type ThemeColors } from '../presets';
@@ -83,5 +87,23 @@ describe('theme preload snapshot', () => {
     const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
     expect(html).toContain(THEME_PRELOAD_SNAPSHOT_KEY);
     expect(html).toContain('setProperty');
+  });
+
+  it('css theme snapshot save/read/clear round-trips and rejects malformed payloads', () => {
+    expect(readCssThemePreloadSnapshot()).toBeNull();
+    saveCssThemePreloadSnapshot('neon', ':root{--color-bg:#000}');
+    expect(readCssThemePreloadSnapshot()).toEqual({ id: 'neon', css: ':root{--color-bg:#000}' });
+    clearCssThemePreloadSnapshot();
+    expect(readCssThemePreloadSnapshot()).toBeNull();
+    localStorage.setItem(CSS_THEME_PRELOAD_SNAPSHOT_KEY, JSON.stringify({ id: 1, css: '' }));
+    expect(readCssThemePreloadSnapshot()).toBeNull();
+    localStorage.setItem(CSS_THEME_PRELOAD_SNAPSHOT_KEY, JSON.stringify({ id: 'x', css: 42 }));
+    expect(readCssThemePreloadSnapshot()).toBeNull();
+  });
+
+  it('index.html pre-paint script injects the css theme snapshot style before bundle', () => {
+    const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
+    expect(html).toContain(CSS_THEME_PRELOAD_SNAPSHOT_KEY);
+    expect(html).toContain("'theme-' +");
   });
 });
