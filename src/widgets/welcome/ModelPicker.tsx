@@ -1,3 +1,4 @@
+import { useOptionalT, type TranslationKey } from '../../shared/lib/i18n';
 import {
   Select,
   SelectContent,
@@ -11,16 +12,14 @@ import {
 /** Task 8: 自动路由哨兵值；仅当全局 routing.mode === 'auto' 时作为选项出现。 */
 export const AUTO_MODEL_ID = 'auto';
 
-const AUTO_MODEL_LABEL = '自动路由（按任务选择模型）';
-
 type ModelTier = 'fast' | 'balanced' | 'powerful';
 
 /** tier 分组的固定顺序（R27）：快速 → 均衡 → 强力 → 未分类。 */
-const TIER_GROUPS: readonly { tier: ModelTier | null; label: string }[] = [
-  { tier: 'fast', label: '快速' },
-  { tier: 'balanced', label: '均衡' },
-  { tier: 'powerful', label: '强力' },
-  { tier: null, label: '未分类' },
+const TIER_GROUPS: readonly { tier: ModelTier | null; labelKey: TranslationKey }[] = [
+  { tier: 'fast', labelKey: 'welcome.model.tier_fast' },
+  { tier: 'balanced', labelKey: 'welcome.model.tier_balanced' },
+  { tier: 'powerful', labelKey: 'welcome.model.tier_powerful' },
+  { tier: null, labelKey: 'welcome.model.tier_none' },
 ];
 
 /** catalog 的 tier 是宽松字符串；未知值归入「未分类」。 */
@@ -64,9 +63,14 @@ export function ModelPicker({
   globalModelId,
   autoAvailable = false,
 }: ModelPickerProps) {
+  const t = useOptionalT();
   const selectedModel = models.find((m) => m.modelId === value);
   // R27: 至少一个候选项带可识别的 tier 才分组；否则保持平铺（现有用例走这条路径）。
   const hasTierData = models.some((model) => normalizeTier(model.tier) != null);
+  const autoModelLabel = t('welcome.model.auto_route');
+  const followGlobalLabel = `${t('welcome.model.follow_global')}${
+    globalModelId ? ` (${globalModelId})` : t('welcome.model.not_set')
+  }`;
 
   const renderModelItem = (model: ModelOption, grouped: boolean) => (
     <SelectItem key={`${model.endpointName}/${model.modelId}`} value={model.modelId}>
@@ -85,20 +89,18 @@ export function ModelPicker({
         onChange(val === 'global' ? null : val);
       }}
     >
-      <SelectTrigger aria-label="选择模型" className="w-56">
-        <SelectValue placeholder="选择模型">
+      <SelectTrigger aria-label={t('welcome.model.select_aria')} className="w-56">
+        <SelectValue placeholder={t('welcome.model.select_placeholder')}>
           {autoAvailable && value === AUTO_MODEL_ID
-            ? AUTO_MODEL_LABEL
+            ? autoModelLabel
             : selectedModel
               ? `${selectedModel.modelId} · ${selectedModel.endpointName}`
-              : `跟随全局${globalModelId ? ` (${globalModelId})` : '（未设置）'}`}
+              : followGlobalLabel}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
-        {autoAvailable && <SelectItem value={AUTO_MODEL_ID}>{AUTO_MODEL_LABEL}</SelectItem>}
-        <SelectItem value="global">
-          跟随全局{globalModelId ? ` (${globalModelId})` : '（未设置）'}
-        </SelectItem>
+        {autoAvailable && <SelectItem value={AUTO_MODEL_ID}>{autoModelLabel}</SelectItem>}
+        <SelectItem value="global">{followGlobalLabel}</SelectItem>
         {models.length > 0 ? (
           hasTierData ? (
             TIER_GROUPS.map((group) => {
@@ -107,8 +109,8 @@ export function ModelPicker({
               );
               if (groupModels.length === 0) return null;
               return (
-                <SelectGroup key={group.label}>
-                  <SelectLabel>{group.label}</SelectLabel>
+                <SelectGroup key={group.labelKey}>
+                  <SelectLabel>{t(group.labelKey)}</SelectLabel>
                   {groupModels.map((model) => renderModelItem(model, true))}
                 </SelectGroup>
               );
@@ -117,7 +119,7 @@ export function ModelPicker({
             models.map((model) => renderModelItem(model, false))
           )
         ) : (
-          <div className="px-2 py-1.5 text-sm text-muted">暂无可用模型</div>
+          <div className="px-2 py-1.5 text-sm text-muted">{t('welcome.model.empty')}</div>
         )}
       </SelectContent>
     </Select>
