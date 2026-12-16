@@ -192,6 +192,71 @@ class TestMetadataVerification:
         assert report["verified"] == 1
         assert (run.run_dir / "metadata_verification.json").is_file()
 
+    def test_compare_metadata_first_author_surname_variants(self):
+        from backend.literature.models import PaperRecord
+        from backend.literature.verify import compare_metadata
+
+        paper = PaperRecord("doi:10.1/x", "Deep Learning", ("Zhang, Alice",), "2024")
+        fm = compare_metadata(
+            paper,
+            {"title": "Deep Learning", "year": "2024", "authors": ["Alice Zhang"]},
+        )
+        assert fm.first_author_match is True
+        assert fm.matched is True
+
+        # 仅第二作者相同、第一作者不同 → 不匹配（旧 _author_overlap 会放过）
+        fm2 = compare_metadata(
+            paper,
+            {
+                "title": "Deep Learning",
+                "year": "2024",
+                "authors": ["Bob Li", "Alice Zhang"],
+            },
+        )
+        assert fm2.first_author_match is False
+        assert fm2.matched is False
+
+    def test_compare_metadata_year_and_missing_fields(self):
+        from backend.literature.models import PaperRecord
+        from backend.literature.verify import compare_metadata
+
+        paper = PaperRecord("doi:10.1/x", "Deep Learning", ("Alice Zhang",), "2024")
+        fm = compare_metadata(
+            paper, {"title": "Deep Learning", "authors": ["Alice Zhang"]}
+        )
+        assert fm.year_match is None
+        assert fm.matched is True
+
+        fm_conflict = compare_metadata(
+            paper,
+            {"title": "Deep Learning", "year": "2020", "authors": ["Alice Zhang"]},
+        )
+        assert fm_conflict.year_match is False
+        assert fm_conflict.matched is False
+
+        # 任一侧无作者：无法判定第一作者，不阻断
+        paper_no_authors = PaperRecord("doi:10.1/y", "Deep Learning", (), "2024")
+        fm_no_authors = compare_metadata(
+            paper_no_authors,
+            {"title": "Deep Learning", "year": "2024", "authors": ["Alice Zhang"]},
+        )
+        assert fm_no_authors.first_author_match is True
+        assert fm_no_authors.matched is True
+
+    def test_verify_paper_metadata_records_field_level_checks(self):
+        from backend.literature.verify import verify_paper_metadata
+
+        paper = self._paper()
+        good = {"title": "示例论文", "year": "2024", "authors": ["张三"]}
+        verdict = verify_paper_metadata(paper, [_FakeLookup("a", good)])
+        fields = verdict.checks[0]["fields"]
+        assert fields == {
+            "title_exact": True,
+            "first_author_match": True,
+            "year_match": True,
+            "matched": True,
+        }
+
 
 class TestEvidenceSupport:
     def test_claim_without_evidence_is_flagged(self):

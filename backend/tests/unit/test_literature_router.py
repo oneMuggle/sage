@@ -284,3 +284,133 @@ def test_passport_manifest(client, workspace):
     assert manifest["run_id"] == run["run_id"]
     assert manifest["paths"]["dir"]
     assert any(item["path"] == "README.md" for item in manifest["files"])
+
+
+# ── PRISMA 系统综述筛选 ──────────────────────────────────────
+
+_PRISMA_PAPERS = [
+    {
+        "paper_key": "p1",
+        "title": "LLM Hallucination Survey",
+        "authors": ["Alice Zhang"],
+        "year": "2024",
+        "abstract": "survey",
+    },
+    {
+        "paper_key": "p2",
+        "title": "Old Study",
+        "authors": ["Bob Li"],
+        "year": "2010",
+        "abstract": "",
+    },
+    {
+        "paper_key": "p3",
+        "title": "Retracted LLM Study",
+        "authors": ["Chen Wu"],
+        "year": "2023",
+        "abstract": "",
+    },
+]
+
+
+def _seed_papers(workspace: Path, run_id: str, papers: list) -> None:
+    run_dir = _run_dir(workspace, run_id)
+    (run_dir / "papers.jsonl").write_text(
+        "\n".join(json.dumps(p, ensure_ascii=False) for p in papers) + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_prisma_screen_persists_report_and_get_returns_it(client, workspace):
+    created = _create(client, workspace)
+    run_id = created["run_id"]
+    _seed_papers(workspace, run_id, _PRISMA_PAPERS)
+
+    resp = client.post(
+        f"{BASE}/{run_id}/prisma/screen",
+        json={
+            "workspace_path": str(workspace),
+            "criteria": {
+                "include_keywords": ["LLM"],
+                "exclude_keywords": ["retracted"],
+                "min_year": 2020,
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    report = resp.json()
+    decisions = {item["paper_key"]: item for item in report["items"]}
+    assert decisions["p1"]["decision"] == "include"
+    assert decisions["p2"]["decision"] == "exclude"
+    assert decisions["p2"]["reason"] == "year_out_of_range"
+    assert decisions["p3"]["reason"] == "excluded_keyword:retracted"
+    assert report["flow"]["studies_included"] == 1
+    assert (_run_dir(workspace, run_id) / "prisma_screening.json").is_file()
+
+    got = client.get(f"{BASE}/{run_id}/prisma", params=_ws(workspace))
+    assert got.status_code == 200, got.text
+    assert got.json()["flow"] == report["flow"]
+
+
+def test_prisma_get_before_screen_is_404(client, workspace):
+    created = _create(client, workspace)
+    resp = client.get(f"{BASE}/{created['run_id']}/prisma", params=_ws(workspace))
+    assert resp.status_code == 404
+
+
+def test_prisma_screen_empty_pool_returns_409(client, workspace):
+    created = _create(client, workspace)
+    resp = client.post(
+        f"{BASE}/{created['run_id']}/prisma/screen",
+        json={"workspace_path": str(workspace), "criteria": {}},
+    )
+    assert resp.status_code == 409
+
+
+def test_prisma_decisions_override_accumulates_and_rejects_invalid(client, workspace):
+    created = _create(client, workspace)
+    run_id = created["run_id"]
+    _seed_papers(workspace, run_id, _PRISMA_PAPERS)
+    first = client.post(
+        f"{BASE}/{run_id}/prisma/screen",
+        json={
+            "workspace_path": str(workspace),
+            "criteria": {"include_keywords": ["LLM"], "min_year": 2020},
+        },
+    )
+    assert first.status_code == 200, first.text
+
+    resp = client.post(
+        f"{BASE}/{run_id}/prisma/decisions",
+        json={
+            "workspace_path": str(workspace),
+            "decisions": [
+                {"paper_key": "p2", "decision": "include", "reason": "经典奠基工作"}
+            ],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    report = resp.json()
+    decisions = {item["paper_key"]: item for item in report["items"]}
+    assert decisions["p2"]["decision"] == "include"
+    assert decisions["p2"]["reason"] == "经典奠基工作"
+    assert report["flow"]["studies_included"] == 3
+    assert report["criteria"]["min_year"] == 2020
+
+    bad = client.post(
+        f"{BASE}/{run_id}/prisma/decisions",
+        json={
+            "workspace_path": str(workspace),
+            "decisions": [{"paper_key": "p1", "decision": "maybe"}],
+        },
+    )
+    assert bad.status_code == 400
+
+
+def test_prisma_decisions_before_screen_returns_409(client, workspace):
+    created = _create(client, workspace)
+    resp = client.post(
+        f"{BASE}/{created['run_id']}/prisma/decisions",
+        json={"workspace_path": str(workspace), "decisions": []},
+    )
+    assert resp.status_code == 409

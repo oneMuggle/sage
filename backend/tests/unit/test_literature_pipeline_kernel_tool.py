@@ -480,3 +480,78 @@ def test_e2e_degraded_path_five_markings(tmp_path: Path) -> None:
     assert step.success, step.error
     assert step.content["kind"] == "terminal"
     assert step.content["terminal_state"] == "completed_degraded"
+
+
+# ── prisma 分支：PRISMA 系统综述筛选 ──────────────────────────
+
+
+def _seed_prisma_run(tool: LiteraturePipelineTool, tmp_path: Path) -> str:
+    run_id = _create(tool, topic="LLM 幻觉检测")
+    run_dir = tmp_path / ".sage" / "literature_runs" / run_id
+    papers = [
+        {
+            "paper_key": "p1",
+            "title": "LLM Hallucination Survey",
+            "authors": ["Alice Zhang"],
+            "year": "2024",
+            "abstract": "",
+        },
+        {
+            "paper_key": "p2",
+            "title": "Old Study",
+            "authors": ["Bob Li"],
+            "year": "2010",
+            "abstract": "",
+        },
+    ]
+    (run_dir / "papers.jsonl").write_text(
+        "\n".join(json.dumps(p, ensure_ascii=False) for p in papers) + "\n",
+        encoding="utf-8",
+    )
+    return run_id
+
+
+def test_prisma_action_screens_persists_and_accepts_overrides(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    run_id = _seed_prisma_run(tool, tmp_path)
+
+    result = tool.execute(
+        action="prisma",
+        run_id=run_id,
+        payload={
+            "criteria": {"include_keywords": ["LLM"], "min_year": 2020},
+            "overrides": [
+                {"paper_key": "p2", "decision": "include", "reason": "经典奠基工作"}
+            ],
+        },
+    )
+    assert result.success, result.error
+    content = result.content
+    assert content["flow"]["studies_included"] == 2
+    assert content["flow"]["records_screened"] == 2
+    decisions = {item["paper_key"]: item for item in content["items"]}
+    assert decisions["p2"]["decision"] == "include"
+    assert decisions["p2"]["reason"] == "经典奠基工作"
+    run_dir = tmp_path / ".sage" / "literature_runs" / run_id
+    assert (run_dir / "prisma_screening.json").is_file()
+
+
+def test_prisma_action_errors_on_empty_pool_and_bad_decision(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    empty_run = _create(tool, topic="空池")
+    empty = tool.execute(action="prisma", run_id=empty_run, payload={})
+    assert not empty.success
+    assert "invalid_state" in (empty.error or "")
+
+    run_id = _seed_prisma_run(tool, tmp_path)
+    bad = tool.execute(
+        action="prisma",
+        run_id=run_id,
+        payload={"overrides": [{"paper_key": "p1", "decision": "maybe"}]},
+    )
+    assert not bad.success
+    assert "invalid_argument" in (bad.error or "")
+
+    missing = tool.execute(action="prisma", payload={})
+    assert not missing.success
+    assert "run_id" in (missing.error or "")

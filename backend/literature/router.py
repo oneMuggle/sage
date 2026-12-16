@@ -16,6 +16,9 @@
 - POST "/{run_id}/run"         确定性阶段（assemble / gates / export）
 - POST "/{run_id}/validate"    跑校验器
 - POST "/{run_id}/passport"    生成护照（v2 manifest）
+- POST "/{run_id}/prisma/screen"    PRISMA 系统综述筛选（criteria + overrides，落盘）
+- GET  "/{run_id}/prisma"          读取已落盘的 PRISMA 筛查报告
+- POST "/{run_id}/prisma/decisions" 记录人工纳入/排除覆盖并重算
 """
 
 from __future__ import annotations
@@ -23,10 +26,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.literature.models import SiteProfileError
 from backend.literature.passport import export_passport
@@ -42,10 +45,18 @@ from backend.literature.profile_store import get_default_store
 from backend.literature.run_store import (
     create_run_with_retry,
     is_valid_run_id,
+    list_papers,
     list_runs,
     load_run,
     run_status,
     write_json,
+)
+from backend.literature.screening import (
+    OverrideDecision,
+    ScreeningCriteria,
+    load_report,
+    persist_report,
+    screen_papers,
 )
 
 logger = logging.getLogger(__name__)
@@ -78,6 +89,30 @@ class RecordRequest(BaseModel):
 class PassportRequest(BaseModel):
     workspace_path: str
     make_zip: bool = True
+
+
+class PrismaCriteriaDTO(BaseModel):
+    include_keywords: List[str] = Field(default_factory=list)
+    exclude_keywords: List[str] = Field(default_factory=list)
+    min_year: Optional[int] = None
+    max_year: Optional[int] = None
+
+
+class PrismaOverrideDTO(BaseModel):
+    paper_key: str
+    decision: str
+    reason: str = ""
+
+
+class PrismaScreenRequest(BaseModel):
+    workspace_path: str
+    criteria: Optional[PrismaCriteriaDTO] = None
+    overrides: List[PrismaOverrideDTO] = Field(default_factory=list)
+
+
+class PrismaDecisionRequest(BaseModel):
+    workspace_path: str
+    decisions: List[PrismaOverrideDTO] = Field(default_factory=list)
 
 
 def create_literature_router() -> APIRouter:
@@ -209,6 +244,91 @@ def create_literature_router() -> APIRouter:
                 status_code=500, detail=f"护照生成失败: {exc}"
             ) from exc
         return manifest
+
+    @router.post("/{run_id}/prisma/screen")
+    def prisma_screen_endpoint(run_id: str, body: PrismaScreenRequest):
+        run_dir = _resolve_run_dir(body.workspace_path, run_id)
+        run = _load_run_or_404(run_dir)
+        papers = list_papers(run)
+        if not papers:
+            raise HTTPException(
+                status_code=409,
+                detail="文献池为空：先完成检索阶段（search）后再运行 PRISMA 筛查",
+            )
+        criteria_raw = (
+            {
+                "include_keywords": body.criteria.include_keywords,
+                "exclude_keywords": body.criteria.exclude_keywords,
+                "min_year": body.criteria.min_year,
+                "max_year": body.criteria.max_year,
+            }
+            if body.criteria is not None
+            else {}
+        )
+        criteria = ScreeningCriteria.from_dict(criteria_raw)
+        overrides = [
+            OverrideDecision(
+                paper_key=item.paper_key,
+                decision=item.decision.strip().lower(),
+                reason=item.reason,
+            )
+            for item in body.overrides
+        ]
+        try:
+            report = screen_papers(papers, criteria, overrides)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        persist_report(run_dir, report)
+        return report
+
+    @router.get("/{run_id}/prisma")
+    def prisma_get_endpoint(run_id: str, workspace_path: str = Query(...)):
+        run_dir = _resolve_run_dir(workspace_path, run_id)
+        try:
+            report = load_report(run_dir)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=409, detail=f"筛查报告损坏: {exc}"
+            ) from exc
+        if report is None:
+            raise HTTPException(status_code=404, detail="尚未运行 PRISMA 筛查")
+        return report
+
+    @router.post("/{run_id}/prisma/decisions")
+    def prisma_decide_endpoint(run_id: str, body: PrismaDecisionRequest):
+        run_dir = _resolve_run_dir(body.workspace_path, run_id)
+        run = _load_run_or_404(run_dir)
+        try:
+            previous = load_report(run_dir)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=409, detail=f"筛查报告损坏: {exc}"
+            ) from exc
+        if previous is None:
+            raise HTTPException(
+                status_code=409, detail="尚未运行 PRISMA 筛查，无法记录人工决策"
+            )
+        criteria = ScreeningCriteria.from_dict(previous.get("criteria"))
+        merged: Dict[str, Dict[str, Any]] = {}
+        for item in previous.get("overrides") or []:
+            if isinstance(item, dict) and item.get("paper_key"):
+                merged[str(item["paper_key"])] = item
+        for item in body.decisions:
+            key = item.paper_key.strip()
+            if not key:
+                continue
+            merged[key] = {
+                "paper_key": key,
+                "decision": item.decision.strip().lower(),
+                "reason": item.reason,
+            }
+        overrides = [OverrideDecision.from_dict(row) for row in merged.values()]
+        try:
+            report = screen_papers(list_papers(run), criteria, overrides)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        persist_report(run_dir, report)
+        return report
 
     return router
 
