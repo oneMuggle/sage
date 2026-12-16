@@ -6,6 +6,7 @@ import { useArtifacts } from '../../features/artifacts/useArtifacts';
 import { BtwOverlay } from '../../features/chat';
 import { useMessageJump } from '../../features/chat/useMessageJump';
 import type { MessageSource } from '../../shared/api/types/chatAndEventTypes';
+import { useOptionalT } from '../../shared/lib/i18n';
 import type { BlockedAction, Message as MessageType } from '../../shared/lib/store';
 
 import { ChatFindBar } from './ChatFindBar';
@@ -106,6 +107,7 @@ export function MessageList({
   onContinue,
   onAnswerVersionChange,
 }: MessageListProps) {
+  const t = useOptionalT();
   // U11: 只渲染最近 WINDOW_STEP 条, 更早的按需加载 —— 避免长会话全量
   // 重渲染(每条 Message 都可能含 ReactMarkdown/Shiki)。
   const [windowSize, setWindowSize] = useState(WINDOW_STEP);
@@ -229,26 +231,34 @@ export function MessageList({
       >
         {auditControls}
         <Sparkles className="w-8 h-8 mb-3 text-primary/40" />
-        <p className="text-lg mb-1">欢迎使用 Sage</p>
-        <p className="text-sm mb-4">开始一段新对话吧</p>
+        <p className="text-lg mb-1">{t('chat.empty.title')}</p>
+        <p className="text-sm mb-4">{t('chat.empty.subtitle')}</p>
         {onSuggestionClick && (
           <div
             className="flex flex-col gap-2 w-full max-w-xs px-4"
             data-testid="chat-empty-suggestions"
           >
-            {['帮我写一段代码', '帮我搜索最新资讯', '帮我整理一份笔记', '帮我分析一个问题'].map(
-              (prompt) => (
+            {(
+              [
+                'chat.empty.suggestion_code',
+                'chat.empty.suggestion_news',
+                'chat.empty.suggestion_notes',
+                'chat.empty.suggestion_analyze',
+              ] as const
+            ).map((key, idx) => {
+              const prompt = t(key);
+              return (
                 <button
-                  key={prompt}
+                  key={key}
                   type="button"
-                  data-testid={`chat-suggestion-${prompt.slice(2, 4)}`}
+                  data-testid={`chat-suggestion-${idx}`}
                   onClick={() => onSuggestionClick(prompt)}
                   className="px-3 py-2 text-xs text-left rounded-radius-sm border border-border bg-surface hover:bg-bg-hover transition-colors"
                 >
                   {prompt}
                 </button>
-              ),
-            )}
+              );
+            })}
           </div>
         )}
       </div>
@@ -268,7 +278,7 @@ export function MessageList({
             onClick={() => setWindowSize((w) => w + WINDOW_STEP)}
           >
             <ChevronUp className="w-3 h-3" />
-            加载更早消息（还有 {hiddenCount} 条）
+            {t('chat.empty.load_earlier').replace('{n}', String(hiddenCount))}
           </button>
         )}
         {turnItems.map((item) => {
