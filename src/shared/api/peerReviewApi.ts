@@ -15,6 +15,7 @@ export const peerReviewApi = {
     paperContent: string,
     paperTitle = '',
     roles?: string[],
+    venue = '',
   ): Promise<PeerReviewReport> {
     try {
       return await invoke<PeerReviewReport>('peer_review_run', {
@@ -22,6 +23,7 @@ export const peerReviewApi = {
         paper_title: paperTitle,
         paper_content: paperContent,
         roles: roles ?? null,
+        venue,
       });
     } catch (error) {
       throw handleApiError(error);

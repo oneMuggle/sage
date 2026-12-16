@@ -170,6 +170,31 @@ export interface RevisionSession {
   updated_at: string;
 }
 
+/** R&R 追溯矩阵单行（POST /revision-coach/{id}/rr-matrix）。 */
+export interface RrMatrixItemView {
+  item: string;
+  priority: number;
+  patches_total: number;
+  patches_applied: number;
+  rounds: number[];
+  status: string;
+  verified: boolean | null;
+  detail: string;
+}
+
+export interface RrMatrixFindingsCheckView {
+  checked: number;
+  resolved: number;
+  still_present: number;
+  unverifiable: number;
+}
+
+export interface RrMatrixView {
+  items: RrMatrixItemView[];
+  summary: Record<string, number>;
+  findings_check: RrMatrixFindingsCheckView | null;
+}
+
 /** 护照导出响应（POST /passport/export）。 */
 export interface PassportExportView {
   hash: string;
