@@ -153,6 +153,7 @@ class MemoryConflictResolver:
         candidate_limit: int = 5,
         llm_decide: Optional[Callable[[str, List[Candidate]], Optional[List[Dict[str, Any]]]]] = None,
         embedder=None,
+        vector_store=None,
     ) -> None:
         """
         Args:
@@ -167,6 +168,10 @@ class MemoryConflictResolver:
         self.candidate_limit = candidate_limit
         self.llm_decide = llm_decide
         self.embedder = embedder
+        #: 可选注入的向量库（测试/外部复用）；None 时按 embedder 懒构造。
+        self._vector_store = vector_store
+        self._vector_store_explicit = vector_store is not None
+        self._vector_store_embedder = None
 
     # ---- 嵌入器 ------------------------------------------------------------
 
@@ -235,6 +240,61 @@ class MemoryConflictResolver:
         for cand, vec in zip(candidates, vectors[1:]):
             cand.semantic_similarity = _cosine_similarity(base, vec)
 
+    def _current_vector_store(self):
+        """按当前语义嵌入器懒构造/复用 VectorStore；不可用返回 None。"""
+        if self._vector_store_explicit:
+            return self._vector_store
+        embedder = self._current_embedder()
+        if embedder is None or not hasattr(embedder, "encode_to_bytes"):
+            return None
+        if (
+            self._vector_store is not None
+            and self._vector_store_embedder is embedder
+        ):
+            return self._vector_store
+        db = getattr(self.episodic, "db", None) or getattr(self.semantic, "db", None)
+        if db is None:
+            return None
+        try:
+            from backend.memory.vector_store import VectorStore
+
+            dimensions = getattr(embedder, "dimensions", 256)
+            table_name = (
+                "memories_vec"
+                if dimensions == 256
+                else f"memories_vec_{dimensions}"
+            )
+            self._vector_store = VectorStore(
+                db, embedder, table_name=table_name
+            )
+            self._vector_store_embedder = embedder
+        except Exception as exc:  # noqa: BLE001 — 向量库缺席退回词面路径
+            logger.debug(f"冲突向量库初始化失败: {exc}")
+            return None
+        return self._vector_store
+
+    def _vector_hits(self, content: str) -> List[Dict[str, Any]]:
+        """语义嵌入器可用时取向量 top-k；库不可用/失败返回空列表。"""
+        if self._current_embedder() is None:
+            return []
+        store = self._current_vector_store()
+        if store is None:
+            return []
+        try:
+            return list(
+                store.search(
+                    content,
+                    top_k=self.candidate_limit,
+                    memory_type=None,
+                    session_id=None,
+                    soft_filter=True,
+                )
+                or []
+            )
+        except Exception as exc:  # noqa: BLE001 — 向量失败不影响词面候选
+            logger.debug(f"冲突向量候选检索失败: {exc}")
+            return []
+
     # ---- 判定 --------------------------------------------------------------
 
     def resolve(
@@ -276,9 +336,6 @@ class MemoryConflictResolver:
             noop = _literal_noop_decision(content, candidates)
             if noop is not None:
                 return noop
-
-        # 语义近邻标注（仅语义嵌入器可用时生效）
-        self._annotate_semantic(content, candidates)
 
         # LLM 钩子（返回 None → 回退启发式）
         if self.llm_decide is not None:
@@ -382,7 +439,47 @@ class MemoryConflictResolver:
                         row=dict(row),
                     )
                 )
-        pooled.sort(key=lambda c: c.similarity, reverse=True)
+        # 语义向量候选：覆盖完全改写、无词面交集的事实（去重后并入池）。
+        for hit in self._vector_hits(content):
+            rid = hit.get("memory_id")
+            memory_type = hit.get("memory_type")
+            if not rid or rid in seen_ids or memory_type not in (
+                "episodic",
+                "semantic",
+            ):
+                continue
+            store = self.episodic if memory_type == "episodic" else self.semantic
+            try:
+                row = store.get_by_id(rid)
+            except Exception:  # noqa: BLE001 — 单条读取失败跳过
+                continue
+            if not row or row.get("invalid_at") is not None:
+                continue
+            if (row.get("scope") or memory_scope.SCOPE_USER) != write_scope:
+                continue
+            if write_scope == memory_scope.SCOPE_PROJECT and (
+                row.get("project_key") != write_key
+            ):
+                continue
+            if agent_id is not None and row.get("agent_id") not in (None, agent_id):
+                continue
+            seen_ids.add(rid)
+            pooled.append(
+                Candidate(
+                    id=rid,
+                    memory_type=memory_type,
+                    content=row.get("content", "") or "",
+                    similarity=_similarity(content, row.get("content", "") or ""),
+                    row=dict(row),
+                )
+            )
+        # 先标注语义相似度再排序/截断：向量命中可能字面相似度为 0，
+        # 不能被字面 top-N 截断挤掉。
+        self._annotate_semantic(content, pooled)
+        pooled.sort(
+            key=lambda c: max(c.similarity, c.semantic_similarity or 0.0),
+            reverse=True,
+        )
         return pooled[: self.candidate_limit * 2]
 
     @staticmethod

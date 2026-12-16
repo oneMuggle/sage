@@ -197,3 +197,29 @@ class TestPlainSchedulerBinding:
         )
         _run(trigger.on_memory_written("m1", scope="user"))
         assert scheduler.calls == ["memory_reflection"]
+
+
+class TestNotifyMemoryWrite:
+    def test_add_triggers_conflict_reflection(self, monkeypatch):
+        """统一通知入口：写入会计数，ADD 额外触发即时反思。"""
+        from backend.scheduler import evolution_trigger as mod
+
+        class _SpyTrigger:
+            def __init__(self):
+                self.calls = []
+
+            async def on_memory_written(self, memory_id, scope=None, project_key=None):
+                self.calls.append(("written", memory_id, scope, project_key))
+
+            async def on_conflict_add(self, memory_id, scope=None, project_key=None):
+                self.calls.append(("conflict_add", memory_id, scope, project_key))
+
+        spy = _SpyTrigger()
+        monkeypatch.setattr(mod, "get_evolution_trigger", lambda: spy)
+
+        _run(mod.notify_memory_write(None, "m1", "add", "sess-1"))
+
+        assert spy.calls == [
+            ("written", "m1", "user", None),
+            ("conflict_add", "m1", "user", None),
+        ]

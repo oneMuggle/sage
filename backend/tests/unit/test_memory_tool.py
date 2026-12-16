@@ -194,7 +194,7 @@ def test_memory_save_default_importance_and_type():
     assert result.content["memory_type"] == "episodic"
 
 
-def test_memory_save_defaults_to_conflict_check():
+def test_memory_save_defaults_to_conflict_check(monkeypatch):
     """未显式传 conflict_check 时默认走冲突消解（与 HTTP /memory/save 对齐）。"""
 
     class _ConflictManager(_FakeMemoryManager):
@@ -207,6 +207,11 @@ def test_memory_save_defaults_to_conflict_check():
             return "mem-conflict", "add"
 
     fake = _ConflictManager()
+    notified = []
+    monkeypatch.setattr(
+        "backend.tools.memory_tool.notify_memory_write_soon",
+        lambda *args: notified.append(args),
+    )
     tool = MemorySaveTool(memory_manager=fake)
     result = tool.execute(content="重要信息")
 
@@ -215,6 +220,7 @@ def test_memory_save_defaults_to_conflict_check():
     assert result.content["conflict_op"] == "add"
     assert len(fake.conflict_calls) == 1
     assert fake.memorize_calls == []
+    assert notified == [(fake, "mem-conflict", "add", "sess-test")]
 
 
 def test_memory_save_manager_exception_returns_failure():

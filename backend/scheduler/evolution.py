@@ -2398,12 +2398,20 @@ class MemoryReflectionTask(BaseEvolutionTask):
         if not isinstance(data, dict):
             return None
         value = data.get("reflection_backlog_cursor_ms")
-        try:
-            return int(value) if value is not None else None
-        except (TypeError, ValueError):
-            return None
+        if value is not None:
+            try:
+                cursor_ms = int(value)
+            except (TypeError, ValueError):
+                pass
+            else:
+                raw_id = data.get("reflection_backlog_cursor_id")
+                cursor_id = str(raw_id) if raw_id else None
+                return (cursor_ms, cursor_id)
+        return None
 
-    def _collect_backlog(self, cursor_ms: int) -> List[dict]:
+    def _collect_backlog(
+        self, cursor_ms: int, cursor_id: Optional[str] = None
+    ) -> List[dict]:
         """按游标向前扫描旧记忆（每表 ``backlog_batch_limit`` 条）。
 
         活跃行才参与；已失效/被取代的记忆不再进反思候选。
@@ -2423,14 +2431,23 @@ class MemoryReflectionTask(BaseEvolutionTask):
             ("semantic", "memories_semantic", "", "NULL", "0"),
         ):
             try:
+                if cursor_id:
+                    where_cursor = (
+                        "invalid_at IS NULL AND (created_at < ? OR "
+                        "(created_at = ? AND id < ?))"
+                    )
+                    params = (cursor_ms, cursor_ms, cursor_id, batch_limit)
+                else:
+                    where_cursor = "invalid_at IS NULL AND created_at < ?"
+                    params = (cursor_ms, batch_limit)
                 cursor = conn.execute(
                     f"SELECT id, content, created_at, scope, project_key, "
                     f"{category_expr} AS memory_category, "
                     f"{access_expr} AS access_count "
                     f"FROM {table} "
-                    f"WHERE invalid_at IS NULL AND created_at < ? {extra} "
-                    f"ORDER BY created_at DESC LIMIT ?",
-                    (cursor_ms, batch_limit),
+                    f"WHERE {where_cursor} {extra} "
+                    f"ORDER BY created_at DESC, id DESC LIMIT ?",
+                    params,
                 )
             except Exception as exc:  # noqa: BLE001 — 表异常时按无候选处理
                 logger.warning(f"反思 backlog 读取失败({layer}): {exc}")
@@ -2459,8 +2476,8 @@ class MemoryReflectionTask(BaseEvolutionTask):
         cursor = self._load_backlog_cursor()
         if mode in ("backlog", "both"):
             if cursor is None:
-                cursor = self._backlog_start_cursor()
-            backlog = self._collect_backlog(cursor)
+                cursor = (self._backlog_start_cursor(), None)
+            backlog = self._collect_backlog(cursor[0], cursor[1])
         return self._select_candidates(recent, backlog, cursor, mode)
 
     def _select_candidates(
@@ -2471,6 +2488,13 @@ class MemoryReflectionTask(BaseEvolutionTask):
         mode: str,
     ):
         """按预算选择本轮候选，并返回不跳过未处理 backlog 的下一游标。"""
+        if isinstance(cursor, tuple):
+            cursor_state = cursor
+        elif cursor is None:
+            cursor_state = None
+        else:
+            cursor_state = (int(cursor), None)
+
         def _unique(rows: List[dict]) -> List[dict]:
             seen = set()
             out: List[dict] = []
@@ -2493,7 +2517,10 @@ class MemoryReflectionTask(BaseEvolutionTask):
             ),
             reverse=True,
         )
-        backlog_rows.sort(key=lambda r: int(r.get("created_at") or 0), reverse=True)
+        backlog_rows.sort(
+            key=lambda r: (int(r.get("created_at") or 0), str(r.get("id") or "")),
+            reverse=True,
+        )
 
         budget = self.MAX_PER_RUN
         if recent_rows and backlog_rows:
@@ -2522,15 +2549,18 @@ class MemoryReflectionTask(BaseEvolutionTask):
 
         if mode in ("backlog", "both"):
             if selected_backlog:
-                oldest = min(int(r.get("created_at") or 0) for r in selected_backlog)
-                next_cursor = max(0, oldest - 1)
+                oldest = selected_backlog[-1]
+                next_cursor = (
+                    int(oldest.get("created_at") or 0),
+                    oldest.get("id"),
+                )
             elif backlog_rows:
                 # 扫描到但未处理：保持游标不动，下一轮仍从同一批开始。
-                next_cursor = cursor
+                next_cursor = cursor_state
             else:
-                next_cursor = self._backlog_start_cursor()
+                next_cursor = (self._backlog_start_cursor(), None)
         else:
-            next_cursor = cursor
+            next_cursor = cursor_state
         return selected, stats, next_cursor
 
     @staticmethod
@@ -3314,7 +3344,12 @@ class MemoryReflectionTask(BaseEvolutionTask):
             stats.update(scan_stats)
             stats["scanned"] = len(rows)
             if backlog_cursor is not None:
-                stats["reflection_backlog_cursor_ms"] = backlog_cursor
+                if isinstance(backlog_cursor, tuple):
+                    stats["reflection_backlog_cursor_ms"] = int(backlog_cursor[0])
+                    if backlog_cursor[1] is not None:
+                        stats["reflection_backlog_cursor_id"] = backlog_cursor[1]
+                else:
+                    stats["reflection_backlog_cursor_ms"] = backlog_cursor
             self._report_progress(
                 "collect",
                 "扫描记忆",

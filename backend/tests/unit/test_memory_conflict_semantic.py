@@ -412,3 +412,52 @@ def test_annotate_semantic_ignores_malformed_batch(db: Database) -> None:
 
     resolver._annotate_semantic(NEW, candidates)
     assert all(c.semantic_similarity is None for c in candidates)
+
+
+def test_vector_candidate_finds_paraphrase_without_lexical_overlap(db: Database) -> None:
+    """词面候选为空时，语义向量命中仍应让完全改写的旧事实走 UPDATE。"""
+    old_text = "I enjoy jogging at dawn"
+    new_text = "Morning outdoor running is my habit"
+    manager = _manager(db)
+    old_id = manager.memorize(
+        old_text,
+        memory_type="episodic",
+        importance=6,
+        session_id="s1",
+        scope=SCOPE_USER,
+    )
+    embedder = FakeSemanticEmbedder(
+        {"jogging": VEC_CONCISE, "running": VEC_CONCISE}
+    )
+
+    class _FakeVectorStore:
+        def __init__(self):
+            self.calls = []
+
+        def search(self, query, **kwargs):
+            self.calls.append((query, kwargs))
+            return [
+                {
+                    "memory_id": old_id,
+                    "memory_type": "episodic",
+                    "session_id": "",
+                    "distance": 0.01,
+                }
+            ]
+
+    vector_store = _FakeVectorStore()
+    resolver = MemoryConflictResolver(
+        manager.episodic,
+        manager.semantic,
+        embedder=embedder,
+        vector_store=vector_store,
+    )
+    # 强制词面检索无命中，证明候选只来自向量路。
+    resolver.episodic.search = lambda *args, **kwargs: []
+    resolver.semantic.search = lambda *args, **kwargs: []
+
+    decision = resolver.resolve(new_text, scope=SCOPE_USER)
+
+    assert decision.op == OP_UPDATE
+    assert old_id in decision.superseded_ids
+    assert vector_store.calls

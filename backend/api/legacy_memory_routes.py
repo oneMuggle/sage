@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from backend.data.database import get_database
 from backend.memory import get_memory_manager
+from backend.scheduler.evolution_trigger import notify_memory_write_soon
 
 logger = logging.getLogger(__name__)
 
@@ -654,6 +655,8 @@ def save_memory(data: MemorySaveRequest):
                 agent_id=data.agent_id,
                 title=data.title,
             )
+            if memory_id:
+                notify_memory_write_soon(mm, memory_id, op, data.session_id)
             return {"id": memory_id, "op": op, "status": "ok"}
         memory_id = mm.memorize(
             content=data.content,
@@ -667,6 +670,7 @@ def save_memory(data: MemorySaveRequest):
         )
         if not memory_id:
             raise HTTPException(status_code=422, detail="记忆未写入")
+        notify_memory_write_soon(mm, memory_id, None, data.session_id)
         return {"id": memory_id, "status": "ok"}
     except HTTPException:
         raise
