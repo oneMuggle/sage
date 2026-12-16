@@ -2,7 +2,7 @@
  * UX-IA R1（2026-09-29，docs/plans/2026-09-29_ux-ia-round1.md）：
  * A1 顶部主操作条（新建对话 / 搜索）· A2 设置移至页脚 · A3 分组默认顺序与折叠。
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +11,7 @@ import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { SIDER_SECTIONS_STORAGE_KEY } from '../../sidebar';
 import { Sidebar } from '../Sidebar';
+import { renderWithQuery } from './renderWithQuery';
 
 vi.mock('../../../features/manage-settings/useSettings', () => ({
   useSettings: () => ({
@@ -37,7 +38,7 @@ function PathProbe() {
 }
 
 function renderSidebarAt(path: string) {
-  return render(
+  return renderWithQuery(
     <I18nProvider defaultLocale="zh">
       <MemoryRouter initialEntries={[path]}>
         <Sidebar />

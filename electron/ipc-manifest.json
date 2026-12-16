@@ -278,6 +278,7 @@
     "projects_diagnose": { "method": "GET", "path": "/api/v1/projects/{projectId}/diagnose" },
     "projects_extract_knowledge": { "method": "POST", "path": "/api/v1/projects/{projectId}/ai/extract-knowledge" },
     "projects_generate_rules": { "method": "POST", "path": "/api/v1/projects/generate-rules" },
+    "projects_get": { "method": "GET", "path": "/api/v1/projects/{projectId}" },
     "projects_get_advice": { "method": "GET", "path": "/api/v1/projects/{projectId}/ai/advice" },
     "projects_get_charter": { "method": "GET", "path": "/api/v1/projects/{projectId}/charter" },
     "projects_get_checkpoint": { "method": "GET", "path": "/api/v1/projects/{projectId}/checkpoints/{checkpointId}" },

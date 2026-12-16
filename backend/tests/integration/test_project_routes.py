@@ -54,7 +54,10 @@ async def _register(client: httpx.AsyncClient, path: Path) -> dict:
 async def test_list_projects_empty(client: httpx.AsyncClient) -> None:
     response = await client.get("/api/v1/projects")
     assert response.status_code == 200
-    assert response.json() == {"projects": []}
+    body = response.json()
+    assert body["projects"] == []
+    assert body["total"] == 0
+    assert body["has_more"] is False
 
 
 @pytest.mark.asyncio()
@@ -141,6 +144,102 @@ async def test_project_sessions_listing(
     assert response.status_code == 200
     sessions = response.json()["sessions"]
     assert [s["id"] for s in sessions] == [session_id]
+
+
+@pytest.mark.asyncio()
+async def test_list_projects_filters_archived_and_paginates(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    first_dir = tmp_path / "first-project"
+    second_dir = tmp_path / "second-project"
+    third_dir = tmp_path / "third-project"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    third_dir.mkdir()
+    first = await _register(client, first_dir)
+    await _register(client, second_dir)
+    await _register(client, third_dir)
+
+    archived = await client.patch(
+        f"/api/v1/projects/{first['id']}", json={"status": "archived"}
+    )
+    assert archived.status_code == 200, archived.text
+
+    active = (await client.get("/api/v1/projects")).json()
+    assert active["total"] == 2
+    assert active["has_more"] is False
+    assert [item["id"] for item in active["projects"]] != [first["id"]]
+
+    archived_page = (
+        await client.get("/api/v1/projects", params={"status": "archived"})
+    ).json()
+    assert archived_page["total"] == 1
+    assert [item["id"] for item in archived_page["projects"]] == [first["id"]]
+
+    page = (
+        await client.get(
+            "/api/v1/projects",
+            params={"status": "active", "limit": 1, "offset": 0},
+        )
+    ).json()
+    assert len(page["projects"]) == 1
+    assert page["total"] == 2
+    assert page["has_more"] is True
+
+
+@pytest.mark.asyncio()
+async def test_get_project_and_rename(
+    client: httpx.AsyncClient, project_dir: Path
+) -> None:
+    project = await _register(client, project_dir)
+    detail = await client.get(f"/api/v1/projects/{project['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["id"] == project["id"]
+
+    renamed = await client.patch(
+        f"/api/v1/projects/{project['id']}", json={"name": "年度报告"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "年度报告"
+    assert (await client.get("/api/v1/projects")).json()["projects"][0]["name"] == "年度报告"
+
+    opened = await client.post(f"/api/v1/projects/{project['id']}/sessions")
+    assert opened.json()["session"]["title"] == "年度报告"
+
+    empty = await client.patch(
+        f"/api/v1/projects/{project['id']}", json={"name": "  "}
+    )
+    assert empty.status_code == 400
+    assert empty.json()["detail"]["code"] == "invalid_project_name"
+
+
+@pytest.mark.asyncio()
+async def test_project_sessions_search_and_paginate(
+    client: httpx.AsyncClient, project_dir: Path
+) -> None:
+    project = await _register(client, project_dir)
+    for _ in range(3):
+        response = await client.post(f"/api/v1/projects/{project['id']}/sessions")
+        assert response.status_code == 201
+
+    page = (
+        await client.get(
+            f"/api/v1/projects/{project['id']}/sessions",
+            params={"limit": 2, "offset": 0},
+        )
+    ).json()
+    assert len(page["sessions"]) == 2
+    assert page["total"] == 3
+    assert page["has_more"] is True
+
+    empty_search = (
+        await client.get(
+            f"/api/v1/projects/{project['id']}/sessions",
+            params={"q": "不存在的标题"},
+        )
+    ).json()
+    assert empty_search["sessions"] == []
+    assert empty_search["total"] == 0
 
 
 @pytest.mark.asyncio()

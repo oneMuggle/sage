@@ -1,6 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 
 import { getArchetypeBlueprint } from '../../features/project-type/archetypeBlueprints';
+import {
+  projectQueryKeys,
+  useProjectDetailQuery,
+} from '../../features/project-type/useProjectQueries';
 import {
   memoryApi,
   projectApi,
@@ -39,6 +44,7 @@ export function computeBootstrapProgress(project: ProjectSummary): BootstrapProg
 
 export interface GovernanceData {
   project: ProjectSummary | null;
+  projectLoading?: boolean;
   milestones: ProjectMilestone[];
   profileEntries: ProjectProfileEntry[];
   activeProjectType: ProjectType;
@@ -70,7 +76,9 @@ export interface GovernanceData {
 }
 
 export function useGovernanceProject(projectId: string | undefined): GovernanceData {
-  const [project, setProject] = useState<ProjectSummary | null>(null);
+  const queryClient = useQueryClient();
+  const projectQuery = useProjectDetailQuery(projectId);
+  const project = projectQuery.data ?? null;
   const [milestones, setMilestones] = useState<ProjectMilestone[]>([]);
   const [profileEntries, setProfileEntries] = useState<ProjectProfileEntry[]>([]);
   const [scaffoldResult, setScaffoldResult] = useState<ProjectScaffoldResult | null>(null);
@@ -83,13 +91,8 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
   const [profileDraft, setProfileDraft] = useState('');
 
   const reload = useCallback(async () => {
-    try {
-      const list = await projectApi.list();
-      setProject(Array.isArray(list) ? (list.find((p) => p.id === projectId) ?? null) : null);
-    } catch {
-      setProject(null);
-    }
-  }, [projectId]);
+    await queryClient.invalidateQueries({ queryKey: projectQueryKeys.all });
+  }, [queryClient]);
 
   const reloadMilestones = useCallback(async () => {
     if (!project?.id) return;
@@ -110,10 +113,6 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
       setProfileEntries([]);
     }
   }, []);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
 
   useEffect(() => {
     void reloadMilestones();
@@ -146,9 +145,12 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
     if (!project) return;
     try {
       const nextStage = getArchetypeBlueprint(nextType).stages[0]?.id ?? null;
-      setProject(
-        await projectApi.update(project.id, { project_type: nextType, project_stage: nextStage }),
-      );
+      const updated = await projectApi.update(project.id, {
+        project_type: nextType,
+        project_stage: nextStage,
+      });
+      queryClient.setQueryData(projectQueryKeys.detail(project.id), updated);
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.lists });
     } catch {
       /* 保持旧值 */
     }
@@ -157,7 +159,9 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
   const changeProjectStage = async (nextStage: string) => {
     if (!project) return;
     try {
-      setProject(await projectApi.update(project.id, { project_stage: nextStage }));
+      const updated = await projectApi.update(project.id, { project_stage: nextStage });
+      queryClient.setQueryData(projectQueryKeys.detail(project.id), updated);
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.lists });
     } catch {
       /* 保持旧值 */
     }
@@ -166,7 +170,9 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
   const changeVcsMode = async (nextVcs: 'git' | 'builtin') => {
     if (!project) return;
     try {
-      setProject(await projectApi.update(project.id, { vcs_mode: nextVcs }));
+      const updated = await projectApi.update(project.id, { vcs_mode: nextVcs });
+      queryClient.setQueryData(projectQueryKeys.detail(project.id), updated);
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.lists });
     } catch {
       /* 保持旧值 */
     }
@@ -185,7 +191,8 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
         seedDefaultMilestones: true,
       });
       setScaffoldResult(res);
-      setProject(res.project);
+      queryClient.setQueryData(projectQueryKeys.detail(project.id), res.project);
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.lists });
       await reloadMilestones();
     } catch {
       /* 初始化失败时保留原状态 */
@@ -198,7 +205,8 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
     if (!project || startingSession) return null;
     setStartingSession(true);
     try {
-      const opened = await projectApi.open(project.id);
+      const opened = await projectApi.createSession(project.id);
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.all });
       return opened.session?.id ?? null;
     } catch {
       return null;
@@ -241,7 +249,11 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
     setSavingPaths(true);
     try {
       const saved = await projectApi.updateAllowedPaths(project.id, next);
-      setProject({ ...project, allowedPaths: saved });
+      queryClient.setQueryData(projectQueryKeys.detail(project.id), {
+        ...project,
+        allowedPaths: saved,
+      });
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.lists });
     } catch {
       /* 保持旧值 */
     } finally {
@@ -277,6 +289,7 @@ export function useGovernanceProject(projectId: string | undefined): GovernanceD
 
   return {
     project,
+    projectLoading: projectQuery.isLoading,
     milestones,
     profileEntries,
     activeProjectType,

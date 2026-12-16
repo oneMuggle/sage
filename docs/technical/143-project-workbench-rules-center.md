@@ -8,7 +8,7 @@
 
 - 应用侧栏（`src/widgets/sidebar/sections/WorkbenchProjectList.tsx`）：每行单一菜单入口，整行点击进入详情。
 - `/projects` 总览页（`src/pages/ProjectsOverview.tsx`）：搜索 + 类型筛选 + 状态筛选 + 排序 + 批量导出规则包。
-- 治理页（`src/pages/governance/GovernanceShell.tsx`）：5 章 Tab —— 概览 / 规则 / 资料 / 文件 / 设置。深链 `?tab=...`，旧 `knowledge=wiki` → `knowledge`，旧 `playbook` → `rules`。
+- 治理页（`src/pages/governance/GovernanceShell.tsx`）：4 章 Tab —— 对话 / 知识 / 规则 / 设置。深链 `?tab=...`，旧 `overview` → `conversations`，旧 `files`/`references` → `knowledge`（外部引用子页签），旧 `playbook` → `rules`。
 
 ## 2. 规则中心四层适配器
 

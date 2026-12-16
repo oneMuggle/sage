@@ -1,5 +1,7 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 import type { ProjectSummary } from '../../../shared/api/projectApi';
 import { I18nProvider } from '../../../shared/lib/i18n';
@@ -38,6 +40,10 @@ const updateMaterialMock = vi.fn();
 vi.mock('../../../shared/api/projectApi', () => ({
   projectApi: {
     list: (...args: unknown[]) => listMock(...args),
+    listPage: async (...args: unknown[]) => {
+      const projects = await listMock(...args);
+      return { projects, total: projects.length, hasMore: false };
+    },
     listTemplates: (...args: unknown[]) => listTemplatesMock(...args),
     register: (...args: unknown[]) => registerMock(...args),
     remove: (...args: unknown[]) => removeMock(...args),
@@ -50,6 +56,8 @@ vi.mock('../../../shared/api/projectApi', () => ({
     removeMaterial: (...args: unknown[]) => removeMaterialMock(...args),
     saveAnswerAsMaterial: (...args: unknown[]) => saveAnswerAsMaterialMock(...args),
     updateMaterial: (...args: unknown[]) => updateMaterialMock(...args),
+    listConstraints: () => Promise.resolve([]),
+    listMilestones: () => Promise.resolve([]),
   },
 }));
 
@@ -94,7 +102,26 @@ const session = {
   is_pinned: false,
 };
 
-const renderWithI18n = (ui: React.ReactNode) => render(<I18nProvider>{ui}</I18nProvider>);
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="location">{location.pathname}</span>;
+}
+
+const renderWithI18n = (ui: React.ReactNode) => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <I18nProvider>
+          {ui}
+          <LocationProbe />
+        </I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
 
 const baseProps = {
   collapsed: false,
@@ -144,9 +171,8 @@ describe('SidebarProjectList', () => {
     expect(screen.queryByText('0')).not.toBeInTheDocument();
   });
 
-  it('clicking a project row opens its session and notifies onOpenSession', async () => {
+  it('clicking a project row opens its workbench', async () => {
     listMock.mockResolvedValue(projects);
-    openMock.mockResolvedValue({ project: projects[0], session, created: false });
     const onOpenSession = vi.fn();
     renderWithI18n(<SidebarProjectList {...baseProps} onOpenSession={onOpenSession} />);
 
@@ -154,8 +180,9 @@ describe('SidebarProjectList', () => {
     fireEvent.click(screen.getAllByTestId('project-row')[0]);
 
     await waitFor(() => {
-      expect(openMock).toHaveBeenCalledWith('p1');
-      expect(onOpenSession).toHaveBeenCalledWith('s-new');
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/governance/p1');
+      expect(openMock).not.toHaveBeenCalled();
+      expect(onOpenSession).not.toHaveBeenCalled();
     });
   });
 
@@ -173,7 +200,7 @@ describe('SidebarProjectList', () => {
     });
   });
 
-  it('TwoStepDelete: second click removes the project from the list', async () => {
+  it('TwoStepDelete: second click opens the delete confirmation dialog', async () => {
     listMock.mockResolvedValue(projects);
     removeMock.mockResolvedValue(true);
     renderWithI18n(<SidebarProjectList {...baseProps} />);
@@ -183,6 +210,7 @@ describe('SidebarProjectList', () => {
     fireEvent.click(removeBtn); // 进入 armed
     expect(removeMock).not.toHaveBeenCalled();
     fireEvent.click(removeBtn); // 确认移除
+    fireEvent.click(await screen.findByTestId('delete-project-confirm'));
     await waitFor(() => {
       expect(removeMock).toHaveBeenCalledWith('p1');
     });
@@ -227,11 +255,11 @@ describe('SidebarProjectList', () => {
 
   it('marks a project as missing when open returns 410', async () => {
     listMock.mockResolvedValue(projects);
-    openMock.mockRejectedValue(Object.assign(new Error('gone'), { status_code: 410 }));
+    createSessionMock.mockRejectedValue(Object.assign(new Error('gone'), { status_code: 410 }));
     renderWithI18n(<SidebarProjectList {...baseProps} />);
 
     await waitFor(() => screen.getAllByTestId('project-row'));
-    fireEvent.click(screen.getAllByTestId('project-row')[0]);
+    fireEvent.click(screen.getAllByTestId('project-new-chat')[0]);
 
     await waitFor(() => {
       expect(screen.getByTestId('project-missing-badge')).toBeInTheDocument();

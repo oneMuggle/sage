@@ -42,8 +42,11 @@ async def test_patch_archives_and_restores(
     assert archived.status_code == 200, archived.text
     assert archived.json()["status"] == "archived"
 
-    listed = await client.get("/api/v1/projects")
+    listed = await client.get("/api/v1/projects", params={"status": "archived"})
     assert listed.json()["projects"][0]["status"] == "archived"
+
+    active = await client.get("/api/v1/projects")
+    assert active.json()["projects"] == []
 
     restored = await client.patch(
         f"/api/v1/projects/{project['id']}", json={"status": "active"}

@@ -7,13 +7,14 @@
  *   - 折叠态内容列卸载后 slotEl 归 null（Office 据此回退内联两栏）。
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../Sidebar';
+import { renderWithQuery } from './renderWithQuery';
 import { SidebarSlotProvider, useSidebarSlot } from '../SidebarSlotProvider';
 
 vi.mock('../../../features/manage-settings/useSettings', () => ({
@@ -73,7 +74,7 @@ function sidebarTree(path: string, collapsed = false) {
 
 describe('Sidebar — /office 内容列插槽', () => {
   it('/office 渲染 office slot，会话导航与 primary actions 不渲染', () => {
-    render(sidebarTree('/office'));
+  renderWithQuery(sidebarTree('/office'));
     expect(screen.getByTestId('sidebar-office-slot')).toBeInTheDocument();
     expect(screen.queryByTestId('sidebar-primary-actions')).toBeNull();
     expect(screen.queryByTestId('sidebar-scroll')).toBeNull();
@@ -83,7 +84,7 @@ describe('Sidebar — /office 内容列插槽', () => {
   });
 
   it('其他路由保持原有导航，且不渲染 office slot', () => {
-    render(sidebarTree('/chat'));
+  renderWithQuery(sidebarTree('/chat'));
     expect(screen.queryByTestId('sidebar-office-slot')).toBeNull();
     expect(screen.getByTestId('sidebar-primary-actions')).toBeInTheDocument();
     expect(screen.getByTestId('sidebar-scroll')).toBeInTheDocument();
@@ -91,7 +92,7 @@ describe('Sidebar — /office 内容列插槽', () => {
   });
 
   it('折叠时内容列卸载，slotEl 归 null（供 Office 回退内联两栏）', () => {
-    const { rerender } = render(sidebarTree('/office'));
+  const { rerender } = renderWithQuery(sidebarTree('/office'));
     expect(screen.getByTestId('slot-probe').getAttribute('data-has-slot')).toBe('yes');
 
     rerender(sidebarTree('/office', true));
@@ -102,7 +103,7 @@ describe('Sidebar — /office 内容列插槽', () => {
   });
 
   it('从 /office 切到其他路由后 slotEl 归 null，导航恢复', async () => {
-    render(sidebarTree('/office'));
+  renderWithQuery(sidebarTree('/office'));
     expect(screen.getByTestId('slot-probe').getAttribute('data-has-slot')).toBe('yes');
 
     fireEvent.click(screen.getByTestId('nav-to-chat'));
