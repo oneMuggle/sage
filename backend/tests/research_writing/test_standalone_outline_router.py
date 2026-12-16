@@ -163,6 +163,31 @@ def test_standalone_outline_invalid_llm_json_returns_422():
     assert resp.status_code == 422
 
 
+def test_standalone_outline_invalid_section_id_returns_422():
+    """LLM 返回合法 JSON 但 section id 非法 → 422（而不是 500）。"""
+    llm = _ScriptedLLM(
+        [
+            json.dumps(
+                {
+                    "title": "T",
+                    "sections": [
+                        {
+                            "id": "1. Introduction",
+                            "title": "引言",
+                            "summary": "",
+                            "source_keys": [],
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        ]
+    )
+    client = _client(lambda: OutlineArchitect(llm))
+    resp = _post(client, research_question="问题", template_id="imrad")
+    assert resp.status_code == 422
+
+
 def test_standalone_outline_llm_unavailable_503():
     def factory():
         raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")

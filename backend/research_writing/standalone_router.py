@@ -166,7 +166,7 @@ def create_standalone_writing_router(
                 outline_hint=outline_hint,
                 claims=claims,
             )
-        except RuntimeError as exc:
+        except (RuntimeError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return StandaloneOutlineResponse(
             title=outline.title,

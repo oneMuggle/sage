@@ -6,6 +6,7 @@ MANDATORY 阶段不可跳过、REVIEW 决策推断、产物登记白名单、pro
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from pathlib import Path
@@ -514,3 +515,58 @@ def test_outline_action_without_pipeline_state(tmp_path: Path) -> None:
     )
     assert not bad_template.success
     assert "invalid_argument" in (bad_template.error or "")
+
+
+def test_llm_actions_work_inside_running_event_loop(tmp_path: Path) -> None:
+    """WRITE_LOCAL 工具会被 agent 在事件循环内同步调用：asyncio.run 需走线程桥接。"""
+    outline_json = json.dumps(
+        {
+            "title": "单环节大纲",
+            "sections": [
+                {"id": "methodology", "title": "方法", "summary": "m", "source_keys": []}
+            ],
+        },
+        ensure_ascii=False,
+    )
+    pass_json = json.dumps({"verdict": "PASS", "reasoning": "ok"}, ensure_ascii=False)
+
+    async def _run_all():
+        results = []
+        scenarios = (
+            (lambda m: pass_json, {"action": "integrity_check", "paper_content": "正文"}),
+            (
+                lambda m: REVIEW_TEXT,
+                {"action": "peer_review", "paper_content": REVIEW_PAPER},
+            ),
+            (
+                lambda m: outline_json,
+                {
+                    "action": "outline",
+                    "research_question": "问题",
+                    "template_id": "imrad",
+                },
+            ),
+        )
+        for idx, (responder, kwargs) in enumerate(scenarios):
+            db = Database(str(tmp_path / f"loop-{idx}.db"))
+            llm = _FakeLLM(responder)
+            tool = ResearchPipelineTool(
+                policy=ToolPolicy(workspace_root=str(tmp_path)),
+                db_getter=lambda db=db: db,
+                project_id_getter=lambda: "proj-1",
+                llm_getter=lambda llm=llm: llm,
+            )
+            results.append(tool.execute(**kwargs))
+        return results
+
+    results = asyncio.run(_run_all())
+    for result in results:
+        assert result.success, result.error
+    assert results[0].content["report"]["passed"] is True
+    assert results[1].content["report"]["decision"] in (
+        "reject",
+        "major",
+        "minor",
+        "accept",
+    )
+    assert results[2].content["title"] == "单环节大纲"
