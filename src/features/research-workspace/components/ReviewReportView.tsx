@@ -10,6 +10,7 @@ export const REVIEW_ROLE_LABELS: Record<string, string> = {
   methodology_reviewer: '方法论审稿人',
   domain_reviewer: '领域专家',
   devils_advocate: '对抗审稿人',
+  journal_fit_reviewer: '期刊契合度审稿人',
   editorial_synthesizer: '编辑综合',
 };
 

@@ -8,6 +8,7 @@
 import { memo, useMemo, useState } from 'react';
 
 import { revisionCoachApi } from '../../../shared/api/revisionCoachApi';
+import { RrMatrixPanel } from '../components/RrMatrixPanel';
 import { StageGateBar } from '../components/StageGateBar';
 import { StageShell } from '../components/StageShell';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
@@ -221,6 +222,8 @@ export const RevisionStage = memo(function RevisionStage() {
                     ))}
                 </div>
               )}
+
+              <RrMatrixPanel session={session} report={report} draft={draft} />
 
               {session.status === 'active' && (
                 <div className="rounded border border-border bg-surface p-3">

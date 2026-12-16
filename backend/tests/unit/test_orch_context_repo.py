@@ -335,3 +335,25 @@ def test_to_dict_includes_all_fields(repo) -> None:
         assert key in d
     assert d["expected_task_revision"] == 2
     assert d["status"] == "pending"
+
+
+# ------------------------------------------------------------------ P2-S run 隔离
+
+
+def test_list_pending_filters_by_run_id(repo) -> None:
+    """H2：并发 run 同名 task_id 的 pending 消息按 run_id 隔离。"""
+    _seed_run_and_task("run-2", "task-1")
+    repo.create(
+        run_id="run-1", task_id="task-1", source="parent_agent",
+        message_type="additional_context", content_redacted="a",
+        apply_mode="next_boundary",
+    )
+    repo.create(
+        run_id="run-2", task_id="task-1", source="parent_agent",
+        message_type="additional_context", content_redacted="b",
+        apply_mode="next_boundary",
+    )
+    assert [m.content_redacted for m in repo.list_pending("task-1", run_id="run-1")] == ["a"]
+    assert [m.content_redacted for m in repo.list_pending("task-1", run_id="run-2")] == ["b"]
+    # None = 旧行为（不按 run 过滤）
+    assert len(repo.list_pending("task-1")) == 2

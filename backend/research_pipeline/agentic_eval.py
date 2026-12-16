@@ -38,7 +38,7 @@ from typing import Any, Callable, Dict, Optional, Sequence
 
 from backend.peer_review import agent_reviewer
 from backend.peer_review.models import ReviewerRole
-from backend.peer_review.reviewers import run_panel
+from backend.peer_review.reviewers import DEFAULT_PANEL_ROLES, run_panel
 from backend.research_ideation.models import RQBrief
 from backend.research_writing.agent_writer import write_section_with_tools
 from backend.research_writing.models import SectionPlan
@@ -256,7 +256,7 @@ async def _run_review_case(
     # 每份报告都必须有已绑定意见：单角色循环/回落失败产生的空报告
     # （unbound 同为 0）不得靠其他报告“凑数”通过
     per_report_bound = all(report.bound_count >= 1 for report in reports)
-    ok = len(reports) == 3 and unbound == 0 and per_report_bound
+    ok = len(reports) == len(DEFAULT_PANEL_ROLES) and unbound == 0 and per_report_bound
     return {
         "ok": ok,
         "reports": len(reports),
