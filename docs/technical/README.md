@@ -199,6 +199,7 @@
 | 219 | [工具渲染器扩展面：动态注册 API + 内置渲染器扩展](./219-tool-renderer-registry.md) | `toolRenderers/registry` 改可变 Map + `registerToolRenderer`/`unregisterToolRenderer`/`listRegisteredToolRenderers`（插件/MCP 扩展入口）；新增 FileRead/Search/Fetch 三个内置渲染器覆盖 read_file/list_dir/grep/glob/symbol/web_fetch/http_download |
 | 220 | [UI 优化批次 2（P1 精选）：主题首屏预注入、调色板棘轮守卫、长文本粘贴转附件、i18n 补齐](./220-ui-optimization-p1.md) | `sage-theme-snapshot` 首屏回放 preset 调色板 + ThemeProvider 初始竞态修复（同步缓存 preset + loadThemePreset 同步 activeSource）；硬编码 Tailwind 调色板棘轮守卫（去注释基线 929）；长文本粘贴（≥2000 字/≥20 行）经预检转 `.txt` 附件；侧栏导航/命令面板/Knowledge 视图标题 zh/en 词典化 |
 | 221 | [子代理输出流式化：`task.step.output_delta` 实时 transcript](./221-subagent-output-stream.md) | `SubagentEventSink` 把 CONTENT_DELTA/REASONING_DELTA 节流合并为 canonical `task.step.output_delta`（300ms/2KB、边界 flush、32KB + 200 事件双预算、无 step_id）；前端 `liveOutputByRunId` 缓冲（边界事件白名单裁剪已完成段）+ `TaskTranscriptPanel` 实时尾块 + 实时流期间轮询 2s→10s |
+| 222 | [全局子代理容量治理：共享席位池 + 单 run 子代理总数上限](./222-global-subagent-capacity.md) | `SubagentCapacityGovernor` 进程级全局并发席位池（默认 12、FIFO 排队、取消不泄漏）+ per-run 总数上限 `max_total_subagents_per_run`（默认 24，0=不限）→ 超限 `subagent_limit_per_run`；ChatDispatcher/API lane/agent 工具（含后台通路）共用容量池 |
 ---
 
 ## 核心章节（基础架构）
