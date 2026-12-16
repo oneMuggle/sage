@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Dict, List, Optional
 
+from backend.domain.risk import RiskClass
 from backend.orchestration.subagent_messaging import MAX_MESSAGE_CHARS
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
 
@@ -284,6 +285,12 @@ _SEND_MESSAGE_DESCRIPTION = (
 
 class SendMessageTool(BaseTool):
     """P2-S：conductor → 运行中子任务的运行中消息（steer | queue）。"""
+
+    # 有副作用：写 orch_context_messages（SQLite）+ 发布规范事件 ——
+    # 显式声明 WRITE_LOCAL（默认 READ 会被权限门禁/并行池误判），且不并发安全
+    # （同步 execute 在事件循环内联执行，确保 canonical 事件发布可用）。
+    risk = RiskClass.WRITE_LOCAL
+    concurrency_safe = False
 
     def __init__(self, dispatcher: Any) -> None:
         super().__init__()

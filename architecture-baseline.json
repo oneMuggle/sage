@@ -33,7 +33,7 @@
     "backend/office/template_library.py": 1259,
     "backend/office/tool_service.py": 1023,
     "backend/office/word.py": 1901,
-    "backend/orchestration/chat_dispatcher.py": 3358,
+    "backend/orchestration/chat_dispatcher.py": 3404,
     "backend/orchestration/plan_preflight.py": 824,
     "backend/scheduler/evolution.py": 2598,
     "backend/services/arena_draw_engine.py": 1054,

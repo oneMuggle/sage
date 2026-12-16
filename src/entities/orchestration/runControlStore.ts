@@ -301,6 +301,14 @@ function applyEventToSnapshot(
   const tasks = [...run.tasks];
   let taskIdx = tasks.findIndex((t) => t.task_id === taskId);
 
+  // P2-S：task.reported 是观测型事件 —— 未知任务直接忽略（乱序/回放不造
+  // 幽灵任务，与后端 snapshot_store 同口径）；只推进 run 级 seq/时间。
+  if (taskIdx < 0 && event_type === 'task.reported') {
+    const next = new Map(runs);
+    next.set(run_id, run);
+    return { runs: next, explicitTerminalRunIds };
+  }
+
   // Ensure task exists
   if (taskIdx < 0) {
     tasks.push({

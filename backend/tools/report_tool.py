@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from backend.orchestration.subagent_messaging import REPORT_ITEM_MAX_CHARS
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,9 @@ class ReportTool(BaseTool):
         if isinstance(raw_files, list):
             for f in raw_files[:_MAX_FILES]:
                 if isinstance(f, str) and f.strip():
-                    files_changed.append(f.strip())
+                    files_changed.append(
+                        f.strip()[:REPORT_ITEM_MAX_CHARS]
+                    )
 
         raw_status = kwargs.get("status")
         status: Optional[str] = (
@@ -93,7 +96,7 @@ class ReportTool(BaseTool):
         if isinstance(raw_issues, list):
             for issue in raw_issues[:_MAX_ISSUES]:
                 if isinstance(issue, str) and issue.strip():
-                    issues.append(issue.strip())
+                    issues.append(issue.strip()[:REPORT_ITEM_MAX_CHARS])
 
         report = {
             "summary": summary,

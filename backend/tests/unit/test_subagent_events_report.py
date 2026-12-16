@@ -161,6 +161,22 @@ async def test_report_without_publisher_still_notifies_parent():
     assert reports[0][0]["summary"] == "无发布器也汇报"
 
 
+@pytest.mark.asyncio()
+async def test_report_publish_capped_per_task():
+    """L2：与 dispatcher 记账上限同口径 —— 超 MAX_REPORTS_PER_TASK 不再发布。"""
+    from backend.orchestration.subagent_messaging import MAX_REPORTS_PER_TASK
+
+    publisher = _RecordingPublisher()
+    sink, _mirror, reports = _make_sink(publisher)
+    for i in range(MAX_REPORTS_PER_TASK + 2):
+        args = {"summary": f"汇报 {i}"}
+        await sink(_acting(f"tc-{i}", REPORT_TOOL_NAME, args))
+        await sink(_observing(f"tc-{i}", json.dumps(args)))
+
+    assert publisher.types.count("task.reported") == MAX_REPORTS_PER_TASK
+    assert len(reports) == MAX_REPORTS_PER_TASK
+
+
 # ---------------------------------------------------------------------------
 # SubagentRunner：report 暴露到 profile 白名单 + 沟通约定指令
 # ---------------------------------------------------------------------------

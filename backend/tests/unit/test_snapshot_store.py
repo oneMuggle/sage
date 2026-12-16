@@ -190,3 +190,17 @@ async def test_task_reported_is_observational_only():
     assert after.wait_reason == "approval"
     assert after.status == "waiting_approval"
     assert store.get_run_snapshot("run-1").last_event_seq == 3
+
+
+@pytest.mark.asyncio()
+async def test_task_reported_for_unknown_task_does_not_create_ghost():
+    """M3：乱序 task.reported（任务尚未建）不造幽灵任务。"""
+    store = SnapshotStore()
+    await store.apply_event(make_event(
+        run_id="run-1", seq=1, event_type="task.reported", producer="test",
+        entity={"task_id": "t-ghost", "agent_id": "researcher"},
+        payload={"summary": "早到的汇报"},
+    ))
+    snapshot = store.get_run_snapshot("run-1")
+    assert snapshot is not None
+    assert snapshot.tasks == []

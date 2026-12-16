@@ -37,6 +37,7 @@ from backend.domain.orch_events import (
     make_event,
 )
 from backend.orchestration.subagent_messaging import (
+    MAX_REPORTS_PER_TASK,
     REPORT_TOOL_NAME,
     normalize_report,
 )
@@ -284,6 +285,10 @@ class SubagentEventSink:
         """
         tool_call_id = tr.tool_call_id or ""
         if tool_call_id and tool_call_id in self._reported_tool_calls:
+            return
+        # L2：与 dispatcher 记账上限同口径 —— 超出 MAX_REPORTS_PER_TASK 后
+        # 不再发布 task.reported（canonical/聚合/快照语义一致）。
+        if len(self._reported_tool_calls) >= MAX_REPORTS_PER_TASK:
             return
         report: Optional[Dict[str, Any]] = None
         if meta is not None:
