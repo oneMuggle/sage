@@ -43,6 +43,7 @@ from backend.orchestration.report_schema import Assertion
 from backend.orchestration.run_event_adapter import build_run_event_sink
 from backend.orchestration.subagent_capacity import get_subagent_governor
 from backend.orchestration.subagent_events import SubagentEventSink
+from backend.orchestration.subagent_messaging import SubagentMessagingMixin
 from backend.orchestration.subagent_runner import (
     SubagentRunner,
     run_lane_accepts_backoff,
@@ -238,6 +239,9 @@ class ChatTaskState:
     # M7（2026-12-04）：本任务的级联策略覆盖（fail/skip/continue）。
     # None = 跟随 ``OrchSettings.cascade_policy`` 全局默认。
     cascade_policy: Optional[str] = None
+    # P2-S（2026-12-16）：子代理运行中 report 工具汇报（子→父）——
+    # 进聚合块 / background_snapshot / conductor 系统通知。
+    reports: Optional[List[Dict[str, Any]]] = None
 
 
 def build_acceptance_block(states: Iterable[ChatTaskState]) -> str:
@@ -288,7 +292,7 @@ _ACTIVE_DISPATCHERS: Dict[str, ChatDispatcher] = {}
 _APPROVAL_MODES = ("ask", "auto")
 
 
-class ChatDispatcher:
+class ChatDispatcher(SubagentMessagingMixin):
     """并行执行子任务并向聊天流推送 task_status 事件的轻量调度器。"""
 
     def __init__(
@@ -417,6 +421,20 @@ class ChatDispatcher:
         self._task_pause_states: Dict[str, PauseState] = {}
         # M3.2: 已注入 re-plan 提示的失败任务（按 task 去重 + 每 run 上限）。
         self._replan_hinted_tasks: Set[str] = set()
+        # P2-S（2026-12-16）：运行中双向消息 —— conductor send_message 每任务
+        # 计数（幂等/防刷屏）、子代理 report 幂等键（run+task+tool_call）、
+        # conductor 系统通知计数（每 run 上限）。
+        self._tool_messages_per_task: Dict[str, int] = {}
+        self._report_keys: Set[str] = set()
+        self._report_note_count: int = 0
+        # P2-S：followup 任务编号单调计数器（防并发 start_followup 撞 id）；
+        # 捕获当前事件循环供同步工具在线程池执行时回投 canonical 事件。
+        self._followup_seq: int = 0
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
+        try:
+            self._event_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._event_loop = None
         # live-events P0: canonical RunEvent 通道（EventHub.publish）。None 时
         # 惰性解析 orch_run_control.get_event_hub()（启动即装配），再取不到
         # 则仅镜像聊天流 —— 双通道缺一不阻塞另一。
@@ -1322,10 +1340,14 @@ class ChatDispatcher:
         parent = self._states.get(parent_task_id)
         if parent is None or parent.status != "done":
             return None
-        index = 1
-        while f"fu{index}" in self._states:
-            index += 1
-        new_task_id = f"fu{index}"
+        # P2-S（2026-12-16）：单调计数器选 fuN —— 后台 dispatch 尚未注册
+        # _states 前，两次同步连续调用不能撞同一 id（并发完成两个任务
+        # 各自有 queued new_followup 的场景）。
+        while True:
+            self._followup_seq += 1
+            new_task_id = f"fu{self._followup_seq}"
+            if new_task_id not in self._states:
+                break
         handle = self.start_background_dispatch(
             [
                 {
@@ -1405,15 +1427,24 @@ class ChatDispatcher:
             status = "running"
         else:
             status = "completed"
-        tasks = [
-            {
+        tasks = []
+        for s in self._states.values():
+            entry: Dict[str, Any] = {
                 "task_id": s.task_id,
                 "status": s.status,
                 "output_preview": self._preview(s),
                 "error": (s.error[:200] if s.error else None),
             }
-            for s in self._states.values()
-        ]
+            # P2-S：子代理运行中汇报摘要（仅非空时带键，保持旧形状不变）。
+            if s.reports:
+                entry["reports"] = [
+                    {
+                        "summary": r.get("summary", ""),
+                        "status": r.get("status", "success"),
+                    }
+                    for r in s.reports
+                ]
+            tasks.append(entry)
         snapshot: Dict[str, Any] = {"status": status, "tasks": tasks}
         # BD7: 聚合预览 —— 仅在已有后台派发时提供（none 态无 states 可聚合）。
         if self._bg_tasks:
@@ -1797,6 +1828,7 @@ class ChatDispatcher:
                         {"role": "assistant", "content": preset_text},
                     ]
                     state.finished_at = time.time()
+                    self._consume_queued_messages(state)
                     self._emit_task_status(state)
                     return
                 # RT23 (round23) / M4.3b: 设置任务 + run 归因 ContextVar ——
@@ -1820,6 +1852,8 @@ class ChatDispatcher:
                         content = await self._run_subagent(state)
                     state.status = "done"
                     state.output = content
+                    # P2-S：任务成功 → 消费 queued（new_followup）消息转 followup。
+                    self._consume_queued_messages(state)
                 except asyncio.TimeoutError:  # noqa: UP041 — py3.8 下 ≠ 内建 TimeoutError
                     state.status = "failed"
                     state.error = (
@@ -2163,6 +2197,10 @@ class ChatDispatcher:
             note_approval=lambda request_id: self._pending_approvals.setdefault(
                 request_id, state.task_id
             ),
+            # P2-S：子代理 report 汇报（子→父）—— 记账 + conductor 系统通知。
+            note_report=lambda report, tool_call_id: self._record_task_report(
+                state, report, tool_call_id
+            ),
         )
 
         # M1: 与状态事件并行落盘过程消息（思考/正文/工具全文），供任务详情
@@ -2199,6 +2237,8 @@ class ChatDispatcher:
                 # O1: 投递用 canonical task_id（t1..tN，与 steer 端点一致），
                 # 不是 lane 空间的 "task-tN"。
                 context_task_id=state.task_id,
+                # P2-S：run 隔离（并发 run 同名 task_id 不互相注入）。
+                run_id=self.run_id,
                 # M2.5: 任务级暂停（重试复用同一 PauseState）。
                 pause_state=self._pause_state_for(state.task_id),
             ),
@@ -2725,6 +2765,23 @@ class ChatDispatcher:
 
         return _publish
 
+    def _task_producer_generation(self, task_id: str) -> int:
+        """任务级 producer_generation（P2-S：供 SubagentMessagingMixin 发布
+        ``task.context.*`` 时与新世代对齐；观测通道缺失回落 0）。
+
+        放在 dispatcher 而非 mixin：``subagent_messaging`` 被 tools 链引用，
+        import-linter 禁止该链静态 import ``backend.api``。
+        """
+        try:
+            from backend.api.orch_run_control import get_snapshot_store
+
+            store = get_snapshot_store()
+            if store is not None:
+                return store.get_task_producer_generation(self.run_id, task_id)
+        except Exception:  # noqa: BLE001 — 观测通道缺失不阻塞
+            return 0
+        return 0
+
     async def resolve_approval(self, request_id: str, approved: bool) -> bool:
         """审批已应答 —— 回填 canonical ``task.approval_resolved`` + 聊天镜像。
 
@@ -3127,18 +3184,42 @@ class ChatDispatcher:
                 _stats.append(f"耗时 {_duration_s} 秒")
             if _stats:
                 header_item += f"（{' · '.join(_stats)}）"
+            # P2-S：子代理运行中汇报（report）→ 每任务块前「运行中汇报」段；
+            # 无汇报时为空串，旧聚合文本逐字不变。
+            _reports = self._reports_block(state)
+            _cap = self.settings.max_subagent_result_chars
             if state.status == "done" and state.output:
-                body = wrap_subagent_result(
-                    state.output[: self.settings.max_subagent_result_chars]
-                )
+                if _reports:
+                    # L3：汇报块与正文共享同一字符预算（不因前置而超限）。
+                    _tail = max(0, _cap - len(_reports) - 1)
+                    _body_text = (
+                        f"{_reports}\n{state.output[:_tail]}"
+                        if _tail > 0
+                        else _reports[:_cap]
+                    )
+                else:
+                    _body_text = state.output[:_cap]
+                body = wrap_subagent_result(_body_text)
                 block = f"{header_item}\n\n{body}"
             elif state.status == "failed":
-                err = (state.error or "未知错误")[
-                    : self.settings.max_subagent_result_chars
-                ]
+                err = (state.error or "未知错误")[:_cap]
+                if _reports:
+                    _tail = max(0, _cap - len(_reports) - 1)
+                    err = (
+                        f"{_reports}\n{err[:_tail]}"
+                        if _tail > 0
+                        else _reports[:_cap]
+                    )
                 block = f"{header_item}\n\n[失败] {wrap_subagent_result(err)}"
             else:
-                block = f"{header_item}\n\n[状态: {state.status}]"
+                # P2-S：汇报内容来自子代理 LLM —— 任何状态分支都经 untrusted
+                # 包裹（与 P2-L 边界一致，防提示注入）。
+                status_line = f"[状态: {state.status}]"
+                if _reports:
+                    status_line = (
+                        f"{wrap_subagent_result(_reports)}\n{status_line}"
+                    )
+                block = f"{header_item}\n\n{status_line}"
             # L2 (2026-08-23): followup 降级对 conductor 可见 —— 提示本块不含续聊上下文。
             if state.followup_degraded:
                 block += _FOLLOWUP_DEGRADED_NOTE
