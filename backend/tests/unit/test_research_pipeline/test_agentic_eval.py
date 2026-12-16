@@ -59,8 +59,8 @@ def test_writing_case_with_unknown_citation_fails(tmp_path):
 def test_fake_review_case_passes(tmp_path):
     result = agentic_eval.run_review_case(workspace_path=str(tmp_path))
     assert result["ok"] is True
-    assert result["reports"] == 3
-    assert result["bound_count"] == 3
+    assert result["reports"] == 4
+    assert result["bound_count"] == 4
     assert result["unbound_count"] == 0
 
 
@@ -103,9 +103,9 @@ def test_review_case_with_single_role_failure_fails(tmp_path):
         workspace_path=str(tmp_path),
         agent_factory=lambda _registry: _RoleAwareAgent(),
     )
-    # 另两个角色各 2 条已绑定（total=4 ≥ 3），失败角色 0 条；
+    # 另三个角色各 2 条已绑定（total=6 ≥ 3），失败角色 0 条；
     # 旧的全量 bound>=3 判据会误判通过，逐报告判据必须为 False
-    assert result["bound_count"] == 4
+    assert result["bound_count"] == 6
     assert result["unbound_count"] == 0
     assert result["ok"] is False
 

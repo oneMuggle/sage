@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from backend.api.chat_stream_registry import StreamRegistry
-from backend.data.migrations.v47_goal_conditional_condition_backfill import (
-    _v47_goal_conditional_condition_backfill,
+from backend.data.migrations.v48_goal_conditional_condition_backfill import (
+    _v48_goal_conditional_condition_backfill,
 )
 from backend.domain.autonomous_goals import (
     Goal,
@@ -166,7 +166,7 @@ def test_migration_backfills_only_empty_conditional_goal():
         ),
     )
 
-    _v47_goal_conditional_condition_backfill(conn)
+    _v48_goal_conditional_condition_backfill(conn)
     first = json.loads(
         conn.execute(
             "SELECT execution_conditions FROM autonomous_goals WHERE id='empty'"
@@ -182,7 +182,7 @@ def test_migration_backfills_only_empty_conditional_goal():
     ).fetchone()[0]
     assert json.loads(explicit) == [manual_condition().to_dict()]
 
-    _v47_goal_conditional_condition_backfill(conn)
+    _v48_goal_conditional_condition_backfill(conn)
     assert json.loads(
         conn.execute(
             "SELECT execution_conditions FROM autonomous_goals WHERE id='empty'"

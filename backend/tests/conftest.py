@@ -71,24 +71,30 @@ def _reset_compaction_singletons():
     窗口 / 漂移基线 —— 同样逐用例重置。
 
     P2-D: 项目指令冻结窗口同属进程级单例，一并在用后重置。
+
+    P2-R: 全局子代理容量 governor（in_use / run_totals 跨用例累积）逐用例
+    重置，防止上一个用例的 per-run 计数影响下一个用例。
     """
     from backend.chat.compaction import circuit_breaker
     from backend.chat.instruction_window import reset_instruction_windows
     from backend.chat.prefix_stability import reset_prefix_stability
     from backend.chat.skill_catalog_window import reset_skill_catalog_windows
     from backend.chat.token_meter import reset_estimators
+    from backend.orchestration.subagent_capacity import reset_subagent_governor
 
     circuit_breaker.reset()
     reset_estimators()
     reset_skill_catalog_windows()
     reset_instruction_windows()
     reset_prefix_stability()
+    reset_subagent_governor()
     yield
     circuit_breaker.reset()
     reset_estimators()
     reset_skill_catalog_windows()
     reset_instruction_windows()
     reset_prefix_stability()
+    reset_subagent_governor()
 
 
 @pytest.fixture(autouse=True)

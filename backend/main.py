@@ -1251,7 +1251,9 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("background job lost recovery failed (ignored)")
     # M7 (2026-12-04): 孤儿 lane 对账 —— 进程崩溃后 SQLite 里的 RUNNING lane
-    # 心跳超时，启动期置 failed 并标其所属 run 为 interrupted（不自动续跑）。
+    # 心跳超时，启动期置 failed 并标其所属 run 为 interrupted。
+    # P2-T (2026-12-16): 可续跑任务走持久化任务板有界自动续跑（默认 2 次，
+    # env SAGE_ORCH_MAX_RESUME_ATTEMPTS，0=关闭）；超限任务等人工 rerun。
     # fail-safe：任何异常仅告警，不阻断启动。
     try:
         from backend.orchestration.lane_recovery import reconcile_orphaned_lanes
@@ -1259,9 +1261,12 @@ async def lifespan(app: FastAPI):
         _recovery_result = reconcile_orphaned_lanes() if is_leader else None
         if _recovery_result is not None and _recovery_result.orphaned_lane_ids:
             logger.warning(
-                "孤儿 lane 对账：%d lane(s) → failed, %d run(s) → interrupted",
+                "孤儿 lane 对账：%d lane(s) → failed, %d run(s) → interrupted, "
+                "%d task(s) → 自动续跑, %d task(s) → 续跑耗尽",
                 len(_recovery_result.orphaned_lane_ids),
                 len(_recovery_result.interrupted_run_ids),
+                len(_recovery_result.resumed_task_ids),
+                len(_recovery_result.exhausted_task_ids),
             )
     except Exception:
         logger.exception("orphaned lane reconciliation failed (ignored)")

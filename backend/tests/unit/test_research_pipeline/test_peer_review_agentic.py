@@ -159,7 +159,7 @@ def test_run_panel_uses_role_specific_raw_call():
         raise AssertionError("unused")
 
     reports = asyncio.run(run_panel(PAPER, llm, raw_call_factory=factory))
-    assert len(reports) == 3
+    assert len(reports) == 4
     assert {role for role, _ in seen} == {report.role for report in reports}
 
 
@@ -220,7 +220,7 @@ def test_router_uses_agentic_reviewer_when_enabled(tmp_path, monkeypatch):
         },
     )
     assert resp.status_code == 200, resp.text
-    assert len(captured) == 3
+    assert len(captured) == 4
     workspaces = {workspace for _, _, workspace in captured}
     assert workspaces == {str((tmp_path / "ws").resolve())}
     assert any("文献证据摘录" in prompt for _, prompt, _ in captured)

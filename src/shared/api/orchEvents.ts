@@ -29,7 +29,9 @@ export type TaskEventType =
   | 'task.skipped'
   | 'task.paused'
   | 'task.resumed'
-  | 'task.progress';
+  | 'task.progress'
+  // P2-S（2026-12-16）：子代理运行中 report 汇报（子→父，观测型不改任务态）
+  | 'task.reported';
 
 export type StepEventType =
   | 'task.step.started'
