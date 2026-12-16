@@ -132,6 +132,30 @@ def test_build_matrix_findings_check():
     assert matrix.summary["total"] == 0
 
 
+def test_build_matrix_findings_with_empty_draft_are_unverifiable():
+    findings = [{"evidence": "证据一", "evidence_ok": True}]
+    matrix = build_rr_matrix(_session([]), draft="", findings=findings)
+    assert matrix.findings_check == {
+        "checked": 0,
+        "resolved": 0,
+        "still_present": 0,
+        "unverifiable": 1,
+    }
+
+
+def test_build_matrix_deletion_patch_verification():
+    patches = (_patch("d", "精简摘要", "冗长段落", "", applied=True),)
+    gone = build_rr_matrix(_session(["精简摘要"], patches), draft="正文仅剩精简内容")
+    assert gone.items[0].status == "applied"
+    assert gone.items[0].verified is True
+
+    still = build_rr_matrix(
+        _session(["精简摘要"], patches), draft="正文 冗长段落 仍在"
+    )
+    assert still.items[0].verified is False
+    assert still.summary["verification_failed"] == 1
+
+
 def test_build_matrix_empty_roadmap():
     matrix = build_rr_matrix(_session([]))
     assert matrix.items == ()

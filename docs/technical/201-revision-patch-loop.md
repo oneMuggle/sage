@@ -59,11 +59,12 @@
   - `status`：`applied`（存在已应用补丁）/ `patch_pending`（有补丁未应用）/
     `addressed`（无补丁但在轮次 `addressed_titles` 中）/ `open`（未处理）；
   - `verified`：`applied` 行里全部已应用补丁的 `new_text`（空白归一后）仍存在于当前稿件
-    → `true`；被后续改动覆盖 → `false`；未提供 draft → `null`。
+    → `true`；被后续改动覆盖 → `false`；未提供 draft → `null`。删除型补丁（`new_text`
+    为空）改为验证 `old_text` 已不在稿件中。
   - `summary`：`total / applied / patch_pending / addressed / open / verified /
     verification_failed`。
   - `findings_check`（传入 findings 时）：逐字证据原文复验——证据仍在稿件 → `still_present`；
-    已不在 → `resolved`；空证据或 `evidence_ok=False` → `unverifiable`。
+    已不在 → `resolved`；空证据、`evidence_ok=False` 或未提供 draft → `unverifiable`。
 - `POST /api/v1/revision-coach/{session_id}/rr-matrix` body `{draft, findings?}` → 矩阵 DTO；
   未知会话 404。IPC `revision_coach_rr_matrix`（manifest 527）。
 - 前端 `components/RrMatrixPanel.tsx`（挂载在 `RevisionStage`）：汇总行 + 表格（# / 审稿改进项 /
