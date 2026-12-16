@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { Sidebar } from '../../layout/Sidebar';
+import { renderWithQuery } from '../../layout/__tests__/renderWithQuery';
 
 const SECTIONS_CONFIG_KEY = 'sage:sider:sections:v1';
 
@@ -106,7 +107,7 @@ describe('Sidebar Sections Integration', () => {
   });
 
   it('renders the four remaining sections in default order', () => {
-    const { container } = render(
+    const { container } = renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -120,7 +121,7 @@ describe('Sidebar Sections Integration', () => {
   });
 
   it('no longer renders the removed todos/cron/team sections', () => {
-    const { container } = render(
+    const { container } = renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -137,7 +138,7 @@ describe('Sidebar Sections Integration', () => {
   });
 
   it('promotes todos/scheduled to nav entries so no feature is lost', () => {
-    render(
+    renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -152,7 +153,7 @@ describe('Sidebar Sections Integration', () => {
   });
 
   it('updates localStorage when collapsing a section', async () => {
-    render(
+    renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -185,7 +186,7 @@ describe('Sidebar Sections Integration', () => {
       }),
     );
 
-    const { container } = render(
+    const { container } = renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -207,7 +208,7 @@ describe('Sidebar Sections Integration', () => {
       JSON.stringify({ order: EXPECTED_SECTION_KEYS, collapsed: ['git'] }),
     );
 
-    render(
+    renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -227,7 +228,7 @@ describe('Sidebar Sections Integration', () => {
       JSON.stringify({ order: ['conversations', 'project', 'git'], collapsed: [] }),
     );
 
-    const { container } = render(
+    const { container } = renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -243,7 +244,7 @@ describe('Sidebar Sections Integration', () => {
   it('handles corrupt localStorage gracefully', async () => {
     localStorage.setItem(SECTIONS_CONFIG_KEY, '{invalid json');
 
-    const { container } = render(
+    const { container } = renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />
@@ -260,7 +261,7 @@ describe('Sidebar Sections Integration', () => {
     const incompleteOrder = { order: ['conversations'], collapsed: [] };
     localStorage.setItem(SECTIONS_CONFIG_KEY, JSON.stringify(incompleteOrder));
 
-    const { container } = render(
+    const { container } = renderWithQuery(
       <I18nProvider>
         <MemoryRouter>
           <Sidebar />

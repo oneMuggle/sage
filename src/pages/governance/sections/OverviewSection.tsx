@@ -93,7 +93,7 @@ function NextActionsCard({ actions, onStartSession }: NextActionsCardProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">一切就绪，可以开始工作了。</span>
           <Button size="sm" variant="secondary" onClick={onStartSession}>
-            开始会话
+            新对话
           </Button>
         </div>
       ) : (

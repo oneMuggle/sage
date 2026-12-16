@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../Sidebar';
+
+import { renderWithQuery } from './renderWithQuery';
 
 vi.mock('../../../features/manage-settings/useSettings', () => ({
   useSettings: () => ({
@@ -39,7 +41,7 @@ beforeEach(() => {
  */
 describe('Sidebar — footer version', () => {
   it('renders the injected build version instead of a hardcoded string', () => {
-    render(
+    renderWithQuery(
       <I18nProvider defaultLocale="zh">
         <MemoryRouter initialEntries={['/chat']}>
           <Sidebar />

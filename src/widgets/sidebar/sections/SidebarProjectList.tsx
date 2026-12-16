@@ -3,7 +3,7 @@
  *
  * Differences from WorkbenchProjectList:
  *  - Wrapped in SiderSection with collapsible header + maxHeight 30vh
- *  - Click on project row opens latest session (openProject)
+ *  - Click on project row opens the project workbench
  *  - Expanded row shows only sub-sessions (no overview/materials panels)
  *
  * Data & handlers come from useProjectSectionData hook.
@@ -13,6 +13,7 @@
 
 import { AlertTriangle, ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { ProjectTypeBadge } from '../../../features/project-type/ProjectTypeBadge';
 import { getArchetypeBlueprint } from '../../../features/project-type/archetypeBlueprints';
@@ -23,6 +24,7 @@ import { SiderSection } from '../SiderSection';
 import { TwoStepDelete } from '../TwoStepDelete';
 
 import { AddProjectDialog } from './AddProjectDialog';
+import { DeleteProjectDialog } from './DeleteProjectDialog';
 import { FolderMinusIcon, MessageDot } from './ProjectExpandedPanels';
 import { useProjectSectionData } from './useProjectSectionData';
 
@@ -66,8 +68,10 @@ export function SidebarProjectList({
   onOpenSession,
 }: SidebarProjectListProps) {
   const { t } = useI18n();
+  const navigate = useNavigate();
   const [copiedSnapshot, setCopiedSnapshot] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
   const data = useProjectSectionData({ onOpenSession });
 
   const {
@@ -84,7 +88,6 @@ export function SidebarProjectList({
     setDropActive,
     handleDropRegister,
     toggleExpand,
-    openProject,
     handleAddProject,
     closeAddDialog,
     handleRegisterProject,
@@ -176,10 +179,10 @@ export function SidebarProjectList({
           missing={missingIds.has(project.id)}
           busy={busyId === project.id}
           expanded={expandedIds.has(project.id)}
-          onOpen={() => void openProject(project)}
+          onOpen={() => navigate(`/projects/governance/${project.id}`)}
           onToggleExpand={() => toggleExpand(project)}
           onNewChat={() => void handleNewChatInProject(project)}
-          onRemove={() => void handleRemoveProject(project)}
+          onRemove={() => setDeleteTarget(project)}
         />
         {renderSubSessions(project)}
         {children.map((child) => renderNode(child, depth + 1))}
@@ -289,6 +292,11 @@ export function SidebarProjectList({
         isOpen={addDialogOpen}
         onClose={closeAddDialog}
         onSubmit={handleRegisterProject}
+      />
+      <DeleteProjectDialog
+        project={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={(project) => handleRemoveProject(project)}
       />
     </>
   );
@@ -418,8 +426,8 @@ function ProjectRow({
         </button>
         <TwoStepDelete
           data-testid="project-remove"
-          label={t('sider.project.remove')}
-          armedLabel={t('sider.project.remove_confirm')}
+          label="删除项目"
+          armedLabel="确认删除？"
           disabled={busy}
           icon={<FolderMinusIcon />}
           onConfirm={onRemove}

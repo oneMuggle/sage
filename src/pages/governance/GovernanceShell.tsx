@@ -16,9 +16,8 @@ import {
   parseGovernanceTab,
   type GovernanceTab,
 } from './governanceTabs';
-import { FilesSection } from './sections/FilesSection';
+import { ConversationsSection } from './sections/ConversationsSection';
 import { KnowledgeSection } from './sections/KnowledgeSection';
-import { OverviewSection } from './sections/OverviewSection';
 import { SettingsSection } from './sections/SettingsSection';
 import { useGovernanceProject, type GovernanceData } from './useGovernanceProject';
 
@@ -26,10 +25,9 @@ import { useGovernanceProject, type GovernanceData } from './useGovernanceProjec
 export { auditProjectGovernancePageGovernance } from './governanceAudit';
 
 const EN_TAB_LABELS: Record<string, string> = {
-  overview: 'Overview',
+  conversations: 'Conversations',
   rules: 'Rules',
   knowledge: 'Knowledge',
-  files: 'Files',
   settings: 'Settings',
 };
 
@@ -101,21 +99,23 @@ function GovernanceHeader({
         {deadline && <DeadlineBadge deadline={deadline} />}
       </div>
       <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => navigate(`/research?project=${project.id}`)}
-          data-testid="governance-research-cta"
-        >
-          科研工作台
-        </Button>
+        {(project.projectType ?? project.detectedType) === 'research' && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => navigate(`/research?project=${project.id}`)}
+            data-testid="governance-research-cta"
+          >
+            科研工作台
+          </Button>
+        )}
         <Button
           size="sm"
           onClick={onStartSession}
           disabled={startingSession}
           data-testid="governance-header-cta"
         >
-          {startingSession ? '正在打开…' : '开始会话'}
+          {startingSession ? '正在创建…' : '新对话'}
         </Button>
       </div>
     </div>
@@ -191,21 +191,24 @@ function GovernanceContent({
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
       <div className="space-y-4">
-        {activeTab === 'overview' && (
-          <OverviewSection data={data} onStartSession={onStartSession} onChangeTab={onChangeTab} />
+        {activeTab === 'conversations' && (
+          <ConversationsSection
+            data={data}
+            onStartSession={onStartSession}
+            onChangeTab={onChangeTab}
+          />
         )}
         {activeTab === 'rules' && (
           <RulesPanel
             projectId={projectId}
             onOpenSource={(entry) => {
-              if (entry.layer === 'playbook') onChangeTab('overview');
+              if (entry.layer === 'playbook') onChangeTab('conversations');
             }}
           />
         )}
         {activeTab === 'knowledge' && (
           <KnowledgeSection data={data} onStartSession={onStartSession} />
         )}
-        {activeTab === 'files' && <FilesSection projectId={projectId} />}
         {activeTab === 'settings' && (
           <SettingsSection data={data} activeTab={activeTab} onStartSession={onStartSession} />
         )}
@@ -214,13 +217,13 @@ function GovernanceContent({
   );
 }
 
-function GovernanceEmptyState({ onBack }: { onBack: () => void }) {
+function GovernanceEmptyState({ onBack, loading }: { onBack: () => void; loading?: boolean }) {
   return (
     <div
       className="flex-1 flex flex-col items-center justify-center gap-3 text-muted-foreground"
       data-testid="governance-loading"
     >
-      <p>项目不存在或加载失败</p>
+      <p>{loading ? '正在加载项目…' : '项目不存在或加载失败'}</p>
       <Button variant="secondary" size="sm" onClick={onBack}>
         返回工作台
       </Button>
@@ -240,6 +243,7 @@ function useGovernanceActions(projectId: string | undefined, data: GovernanceDat
     const sessionId = await data.startSession();
     if (!sessionId) return;
     useStore.getState().setCurrentSessionId(sessionId);
+    void useStore.getState().loadSessions(true);
     navigate('/chat');
   };
 
@@ -263,10 +267,18 @@ export function GovernanceShell() {
       navigate(governanceHref(projectId, 'rules'), { replace: true });
     }
   }, [activeTab, navigate, projectId, rawKnowledge]);
+  // 旧深链 ?tab=files / ?tab=references → 知识章的文件引用子页签
+  useEffect(() => {
+    if (!projectId) return;
+    const rawTab = searchParams.get('tab');
+    if ((rawTab === 'files' || rawTab === 'references') && activeTab === 'knowledge') {
+      navigate(`${governanceHref(projectId, 'knowledge')}&knowledge=files`, { replace: true });
+    }
+  }, [activeTab, navigate, projectId, searchParams]);
   const { changeTab, openChat, goBack } = useGovernanceActions(projectId, data);
 
   if (!data.project) {
-    return <GovernanceEmptyState onBack={goBack} />;
+    return <GovernanceEmptyState onBack={goBack} loading={data.projectLoading} />;
   }
 
   const project = data.project;

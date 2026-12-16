@@ -1,10 +1,12 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../Sidebar';
+
+import { renderWithQuery } from './renderWithQuery';
 
 // Capture the current path so we can assert that clicking "+ 新对话" navigates to /welcome
 function PathProbe() {
@@ -37,7 +39,7 @@ beforeEach(() => {
 });
 
 function renderSidebar() {
-  return render(
+  return renderWithQuery(
     <I18nProvider defaultLocale="zh">
       <MemoryRouter initialEntries={['/chat']}>
         <Sidebar />
@@ -71,7 +73,7 @@ describe('Sidebar — new chat button navigates to /welcome', () => {
 // route probe would not see a path update.
 describe('Sidebar — selecting a session from /welcome must stay a SPA navigation', () => {
   function renderSidebarOnWelcome() {
-    return render(
+    return renderWithQuery(
       <I18nProvider defaultLocale="zh">
         <MemoryRouter initialEntries={['/welcome']}>
           <Sidebar />

@@ -24,6 +24,7 @@ import {
   type ProjectContextBudget,
   type ProjectDiagnoseResult,
   type ProjectListWire,
+  type ProjectListResult,
   type ProjectMaterial,
   type ProjectMaterialStatus,
   type ProjectMaterialWire,
@@ -34,6 +35,7 @@ import {
   type ProjectScaffoldOptions,
   type ProjectScaffoldResult,
   type ProjectSessionsWire,
+  type ProjectSessionsResult,
   type ProjectStatus,
   type ProjectSummary,
   type ProjectType,
@@ -126,6 +128,9 @@ import {
   type ProjectReferenceWire,
 } from './projectApiTypes';
 /* eslint-enable import/order */
+
+/** 与后端 project_material_repo.MAX_MATERIAL_CONTENT_CHARS 保持一致。 */
+export const PROJECT_MATERIAL_CONTENT_MAX_CHARS = 64_000;
 
 // ── AI bootstrap wire mapping (2026-10-29) ────────────────────────────────
 
@@ -447,6 +452,9 @@ export type {
   ProjectMaterialStatus,
   ProjectMilestone,
   ProjectOpenResult,
+  ProjectStatus,
+  ProjectListResult,
+  ProjectSessionsResult,
   ProjectScaffoldOptions,
   ProjectScaffoldResult,
   ProjectSummary,
@@ -493,15 +501,49 @@ export const projectApi = {
    * P22: 拉取成功后批量同步各项目的 allowed_paths 到主进程注册表
    * （冷启动/页面刷新后的 rehydrate 入口）。
    */
-  async list(): Promise<ProjectSummary[]> {
+  async listPage(options?: {
+    status?: ProjectStatus | 'all';
+    limit?: number;
+    offset?: number;
+  }): Promise<ProjectListResult> {
     try {
-      const response = await invoke<ProjectListWire>('projects_list');
+      const args: Record<string, unknown> = {};
+      if (options?.status !== undefined) args.status = options.status;
+      if (options?.limit !== undefined) args.limit = options.limit;
+      if (options?.offset !== undefined) args.offset = options.offset;
+      const response =
+        Object.keys(args).length === 0
+          ? await invoke<ProjectListWire>('projects_list')
+          : await invoke<ProjectListWire>('projects_list', args);
       const projects = response.projects.map(mapProject);
       // 批量 fire-and-forget 同步；不阻塞返回
       for (const project of projects) {
         void syncAllowedPathsToMain(project.id, project.allowedPaths);
       }
-      return projects;
+      return {
+        projects,
+        total: response.total ?? projects.length,
+        hasMore: response.has_more ?? false,
+      };
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async list(options?: {
+    status?: ProjectStatus | 'all';
+    limit?: number;
+    offset?: number;
+  }): Promise<ProjectSummary[]> {
+    return (await projectApi.listPage(options)).projects;
+  },
+
+  async get(id: string): Promise<ProjectSummary> {
+    try {
+      const project = await invoke<ProjectWire>('projects_get', { projectId: id });
+      const mapped = mapProject(project);
+      void syncAllowedPathsToMain(mapped.id, mapped.allowedPaths);
+      return mapped;
     } catch (error) {
       throw handleApiError(error);
     }
@@ -627,7 +669,10 @@ export const projectApi = {
     }
   },
 
-  /** 从清单移除项目（不动磁盘文件与任何会话）。P22: 注销主进程注册项。 */
+  /**
+   * 硬删除项目注册行：磁盘文件与会话保留，项目规则/资料/里程碑/规程随项目级联删除。
+   * UI 必须走明确确认；只想隐藏用 setProjectStatus('archived')。
+   */
   async remove(id: string): Promise<boolean> {
     try {
       const response = await invoke<{ removed: boolean }>('projects_remove', { id });
@@ -668,14 +713,33 @@ export const projectApi = {
     }
   },
 
-  /** 项目下未归档会话（新→旧，上限 20）。 */
-  async listSessions(id: string): Promise<Session[]> {
+  /** 项目下未归档会话（新→旧，默认上限 20；支持标题搜索与分页）。 */
+  async listSessionsPage(
+    id: string,
+    options?: { q?: string; limit?: number; offset?: number },
+  ): Promise<ProjectSessionsResult> {
     try {
-      const response = await invoke<ProjectSessionsWire>('projects_list_sessions', { id });
-      return response.sessions;
+      const response = await invoke<ProjectSessionsWire>('projects_list_sessions', {
+        id,
+        q: options?.q,
+        limit: options?.limit,
+        offset: options?.offset,
+      });
+      return {
+        sessions: response.sessions,
+        total: response.total ?? response.sessions.length,
+        hasMore: response.has_more ?? false,
+      };
     } catch (error) {
       throw handleApiError(error);
     }
+  },
+
+  async listSessions(
+    id: string,
+    options?: { q?: string; limit?: number; offset?: number },
+  ): Promise<Session[]> {
+    return (await projectApi.listSessionsPage(id, options)).sessions;
   },
 
   /**
