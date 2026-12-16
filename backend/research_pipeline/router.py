@@ -7,6 +7,8 @@
 - POST   /{project_id}/checkpoints/{cp_id}/skip     跳过当前阶段 checkpoint（需理由）
 - POST   /{project_id}/advance                      推进到下一阶段（要求当前阶段已决策）
 - POST   /{project_id}/integrity-check              运行 7 模式失败清单检查
+- POST   /standalone/integrity-check                单环节：7 模式完整性检查（不要求已初始化）
+- POST   /standalone/citation-check                 单环节：引用检查（确定性，无 LLM）
 
 状态通过 store 持久化：默认内存 ``StateStore``；``main.py`` 注入 SQLite
 仓储（``SqliteStateStore``），重启后状态不丢。
@@ -33,6 +35,10 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.orchestration._lazy_lock import LazyLock
+from backend.research_writing.references import (
+    check_draft_citations,
+    normalize_citation_style,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +46,7 @@ from .artifacts import (
     ArtifactRecord,
     ArtifactStore,
     MemoryArtifactStore,
+    passport_corpus,
     passport_paper_keys,
 )
 from .checkpoints import (
@@ -207,6 +214,36 @@ class IntegrityCheckResponse(BaseModel):
     grounding: Optional[GroundingDTO] = None
 
 
+class StandaloneIntegrityCheckRequest(BaseModel):
+    """单环节完整性检查请求（不要求流水线已初始化）。"""
+
+    paper_content: str
+    stage: str = ""
+    #: 可选：项目 ID；提供时用其最新护照文献池做引用接地。
+    project_id: Optional[str] = None
+    ground_with_passport: bool = True
+
+
+class StandaloneCitationCheckRequest(BaseModel):
+    """单环节引用检查请求（确定性，无 LLM）。"""
+
+    draft: str
+    #: 可选：项目 ID；提供时用其最新护照文献池校验引用键。
+    project_id: Optional[str] = None
+    style: str = "apa"
+
+
+class StandaloneCitationCheckResponse(BaseModel):
+    checked: bool
+    style: str
+    paper_count: int
+    citation_count: int
+    cited_keys: List[str] = Field(default_factory=list)
+    unknown_keys: List[str] = Field(default_factory=list)
+    uncited_keys: List[str] = Field(default_factory=list)
+    references: List[str] = Field(default_factory=list)
+
+
 class StateStore:
     """内存流水线状态仓库（测试/无持久化场景的默认实现）。"""
 
@@ -338,6 +375,57 @@ def create_research_pipeline_router(
 
         state = await store_impl.mutate(body.project_id, _init_if_absent)
         return _to_state_response(state)
+
+    # ── 单环节独立模式（不要求流水线已初始化）────────────────────────────
+    # 必须注册在 `/{project_id}/...` 路由之前——`/standalone/integrity-check`
+    # 与 `/{project_id}/integrity-check` 形状相同，FastAPI 按注册顺序匹配。
+
+    @router.post(
+        "/standalone/integrity-check", response_model=IntegrityCheckResponse
+    )
+    async def standalone_integrity_check(body: StandaloneIntegrityCheckRequest):
+        if not (body.paper_content or "").strip():
+            raise HTTPException(status_code=400, detail="paper_content 不能为空")
+        llm_judge = _resolve_llm()
+        paper_keys: Optional[List[str]] = None
+        if body.ground_with_passport and body.project_id:
+            paper_keys = await passport_paper_keys(
+                _artifact_store(), body.project_id
+            )
+        report = await run_all_modes(
+            paper_content=body.paper_content,
+            stage=body.stage,
+            llm_judge=llm_judge,
+            paper_keys=paper_keys,
+        )
+        return _to_integrity_response(report)
+
+    @router.post(
+        "/standalone/citation-check",
+        response_model=StandaloneCitationCheckResponse,
+    )
+    async def standalone_citation_check(body: StandaloneCitationCheckRequest):
+        draft = body.draft or ""
+        if not draft.strip():
+            raise HTTPException(status_code=400, detail="draft 不能为空")
+        try:
+            normalize_citation_style(body.style)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        papers: List[Any] = []
+        if body.project_id:
+            papers, _ = await passport_corpus(_artifact_store(), body.project_id)
+        result = check_draft_citations(draft, papers, body.style)
+        return StandaloneCitationCheckResponse(
+            checked=result.checked,
+            style=result.style,
+            paper_count=result.paper_count,
+            citation_count=result.citation_count,
+            cited_keys=list(result.cited_keys),
+            unknown_keys=list(result.unknown_keys),
+            uncited_keys=list(result.uncited_keys),
+            references=list(result.references),
+        )
 
     @router.get("/{project_id}", response_model=PipelineStateDTO)
     async def get_state(project_id: str):

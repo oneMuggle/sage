@@ -9,6 +9,7 @@ import pytest
 from backend.literature.models import PaperRecord
 from backend.research_writing.references import (
     REFERENCES_HEADING,
+    check_draft_citations,
     format_draft_with_references,
     normalize_citation_style,
 )
@@ -174,3 +175,66 @@ def test_deterministic_output():
     first = format_draft_with_references(draft, papers, "ieee")
     second = format_draft_with_references(draft, papers, "ieee")
     assert first == second
+
+
+# ── 单环节引用检查（check_draft_citations）─────────────────────────────────
+
+
+def test_check_without_pool_reports_cited_keys_only():
+    result = check_draft_citations(
+        "正文 [cite:p1] 与 [cite:ghost] 和 [cite:p1]。", (), "apa"
+    )
+    assert result.checked is False
+    assert result.style == "apa"
+    assert result.paper_count == 0
+    assert result.citation_count == 3
+    assert result.cited_keys == ("p1", "ghost")
+    assert result.unknown_keys == ()
+    assert result.uncited_keys == ()
+    assert result.references == ()
+
+
+def test_check_with_pool_reports_cited_unknown_uncited_and_references():
+    papers = [
+        _paper("p1", title="First Study"),
+        _paper("p2", title="Second Study", authors=("Bob Li",), year="2021"),
+    ]
+    result = check_draft_citations("正文 [cite:p1] [cite:ghost] [cite:p1]。", papers, "apa")
+    assert result.checked is True
+    assert result.paper_count == 2
+    assert result.citation_count == 3
+    assert result.cited_keys == ("p1",)
+    assert result.unknown_keys == ("ghost",)
+    assert result.uncited_keys == ("p2",)
+    assert len(result.references) == 1
+    assert "First Study" in result.references[0]
+
+
+def test_check_ieee_style_numbering():
+    papers = [_paper("p1"), _paper("p2", authors=("Bob Li",), year="2021")]
+    result = check_draft_citations("[cite:p2] 与 [cite:p1]", papers, "ieee")
+    assert result.style == "ieee"
+    assert result.cited_keys == ("p2", "p1")
+    assert result.references[0].startswith("[1]")
+    assert result.uncited_keys == ()
+
+
+def test_check_no_citations_but_pool_lists_uncited():
+    result = check_draft_citations("纯文本，无引用。", [_paper("p1")], "apa")
+    assert result.checked is True
+    assert result.citation_count == 0
+    assert result.cited_keys == ()
+    assert result.uncited_keys == ("p1",)
+    assert result.references == ()
+
+
+def test_check_empty_draft_without_pool():
+    result = check_draft_citations("", [], "apa")
+    assert result.checked is False
+    assert result.citation_count == 0
+    assert result.cited_keys == ()
+
+
+def test_check_unknown_style_rejected():
+    with pytest.raises(ValueError, match="不支持的引文格式"):
+        check_draft_citations("正文", [], "mla")

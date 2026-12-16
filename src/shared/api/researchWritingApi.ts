@@ -94,6 +94,15 @@ export interface WritingExportResult {
   unknown_keys: string[];
 }
 
+/** 单环节大纲生成结果（POST /research-writing/standalone/outline）。 */
+export interface StandaloneOutlineResult {
+  title: string;
+  template_id: string;
+  paper_count: number;
+  sections: WritingOutlineSectionView[];
+  rejected_keys: string[];
+}
+
 export const researchWritingApi = {
   async listTemplates(): Promise<WritingTemplateView[]> {
     try {
@@ -239,6 +248,23 @@ export const researchWritingApi = {
         title: payload.title ?? null,
         draft: payload.draft,
         passport_dir: payload.passportDir ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 单环节大纲：不依赖 ideation 会话 / 写作会话；可选项目文献池。 */
+  async standaloneOutline(payload: {
+    researchQuestion: string;
+    templateId?: string | null;
+    projectId?: string | null;
+  }): Promise<StandaloneOutlineResult> {
+    try {
+      return await invoke<StandaloneOutlineResult>('research_writing_standalone_outline', {
+        research_question: payload.researchQuestion,
+        template_id: payload.templateId ?? null,
+        project_id: payload.projectId ?? null,
       });
     } catch (error) {
       throw handleApiError(error);

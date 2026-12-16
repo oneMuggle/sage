@@ -42,6 +42,10 @@ from backend.research_writing.section_writer import (
     count_words,
     verify_section_citations,
 )
+from backend.research_writing.standalone_router import (
+    StandalonePapersProvider,
+    create_standalone_writing_router,
+)
 from backend.research_writing.store import WritingSessionRepository
 from backend.research_writing.templates import get_template, list_templates
 
@@ -149,6 +153,7 @@ def create_writing_router(
     ideation_repo_factory: Callable[[], object],
     outline_agent_factory: Callable[[], OutlineArchitect],
     section_writer_factory: Optional[Callable[[], object]] = None,
+    standalone_papers_provider: Optional[StandalonePapersProvider] = None,
 ) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1/research-writing",
@@ -590,6 +595,13 @@ def create_writing_router(
             reference_count=len(formatted.references),
             unknown_keys=list(formatted.unknown_keys),
         )
+
+    router.include_router(
+        create_standalone_writing_router(
+            outline_agent_factory,
+            standalone_papers_provider=standalone_papers_provider,
+        )
+    )
 
     return router
 

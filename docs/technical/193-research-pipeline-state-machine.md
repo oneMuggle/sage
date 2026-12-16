@@ -78,7 +78,7 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
   深链 `/research?project=<id>&stage=<stage>` 同语义（非法 stage 回落默认）。
 - `researchWorkspaceStore.openProject(projectId, startStage?)`：仅 init 分支透传
   `init(projectId, startStage)`（旧调用不带第二参保持兼容）。
-- 配合写作/预检/审稿阶段的「导入已有稿件」（§193 §八），已有论文可直接从预检/审稿阶段起步。
+- 配合写作/预检/审稿阶段的「导入已有稿件」（§197 §八），已有论文可直接从预检/审稿阶段起步。
 
 ## 八、阶段回退与重置（2026-12-15）
 
@@ -98,13 +98,48 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
   `reopenStage`，可「回到当前阶段」。`StageSelectModal` 同时被起始阶段选择复用。
 - 前端 `researchPipelineApi.reopen/reset` + 2 个 IPC（manifest 523 条）。
 
-## 九、后续（不在本轮）
+## 九、单环节独立模式（2026-12-15）
+
+不初始化 / 不推进 9 阶段流水线也能单独调用四个科研能力（对标 ARS modes）：
+
+| 能力 | 后端端点 | 依赖 |
+|---|---|---|
+| 模拟审稿 | `POST /api/v1/peer-review/run`（既有，天然无状态依赖；`project_id` 仅用于护照文献池接地，可传空串） | LLM |
+| 7 模式完整性检查 | `POST /api/v1/research-pipeline/standalone/integrity-check` | LLM；可选项目文献池 |
+| 引用检查 | `POST /api/v1/research-pipeline/standalone/citation-check` | 确定性，无 LLM |
+| 大纲生成 | `POST /api/v1/research-writing/standalone/outline`（见 §197 §九） | LLM；可选项目文献池 |
+
+- **standalone integrity-check**：不要求流水线已初始化（不调用 `_require_state`），不写
+  checkpoint / 产物链。body `{paper_content, stage?, project_id?, ground_with_passport?}`；
+  空稿 400；LLM 不可用 503 fail-fast；`project_id` 给定时用其最新护照文献池做引用接地。
+  **路由必须注册在 `/{project_id}/...` 之前**——`/standalone/integrity-check` 与
+  `/{project_id}/integrity-check` 形状相同，FastAPI 按注册顺序匹配。
+- **standalone citation-check**：`references.check_draft_citations`（§197 §九）对
+  body `{draft, project_id?, style?}` 做确定性引用检查：有文献池（`passport_corpus`）→
+  `cited_keys / unknown_keys / uncited_keys / references`；无池 → 仅扫描 `[cite:*]`
+  （`checked=false`）。空稿 / 非法 style 400。
+- **对话工具**：`research_pipeline` 新增 4 个 action：`integrity_check` / `citation_check` /
+  `peer_review` / `outline`（不要求流水线已初始化，文献池取项目最新护照，缺失 fail-open；
+  同步 `execute` 内 `asyncio.run` 桥接；LLM 经注入的 `llm_getter`，缺省
+  `build_llm_client_from_settings`；LLM 缺失 → `llm_unavailable`）。
+- **前端**：`/research?tool=review|integrity|citation|outline[&project=<id>]` 渲染
+  `StandaloneToolPage`（页签 + 项目文献池选择 + 各工具页；不读写流水线 store）。
+  入口：ProjectPicker「单环节工具」四按钮、工作区工具栏「单环节工具」（带当前项目预选）。
+  `ReviewStage` 的报告展示抽为 `ReviewReportView` 供单环节审稿复用。
+  3 个新 IPC（`research_pipeline_standalone_integrity_check` /
+  `research_pipeline_standalone_citation_check` / `research_writing_standalone_outline`，
+  manifest 526 条）。
+- 测试：`test_standalone_router.py`（10 例）、`test_research_pipeline_tool.py` 新增 7 例、
+  `test_standalone_outline_router.py`（8 例，见 §197）；前端
+  `StandaloneToolPage.test.tsx`（10 例）+ `ResearchWorkspace.test.tsx` 新增 3 例。
+
+## 十、后续（不在本轮）
 
 - 阶段产物链与护照贯穿（project_id ↔ passport 绑定、handoff 合同）
 - literature 内核 HTTP API 与 UI 文献阶段接管
 - 分节写作 + 引用强制 + 汇编
 
-## 十、相关文档
+## 十一、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约

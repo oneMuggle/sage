@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from backend.data.database import _SQLITE_LOCK, Database
 from backend.literature.run_store import read_jsonl
@@ -45,6 +45,17 @@ class ArtifactStore(Protocol):
     ) -> List[ArtifactRecord]: ...
 
 
+def latest_passport_dir(records: Sequence[ArtifactRecord]) -> Optional[Path]:
+    """从产物记录（应已按最新在前排序）定位最新护照目录（zip 后缀剥离）。"""
+    for record in records:
+        if record.kind == "passport" and record.path:
+            raw_path = record.path
+            return Path(
+                raw_path[:-4] if raw_path.lower().endswith(".zip") else raw_path
+            )
+    return None
+
+
 async def _passport_dir(
     store: ArtifactStore, project_id: str
 ) -> Optional[Path]:
@@ -54,13 +65,7 @@ async def _passport_dir(
     except Exception:  # noqa: BLE001 — 接地失败不得阻塞检查主流程
         logger.warning("读取产物链失败，跳过引用接地: project=%s", project_id)
         return None
-    passport = next(
-        (a for a in artifacts if a.kind == "passport" and a.path), None
-    )
-    if passport is None:
-        return None
-    raw_path = passport.path or ""
-    return Path(raw_path[:-4] if raw_path.lower().endswith(".zip") else raw_path)
+    return latest_passport_dir(artifacts)
 
 
 async def passport_root(
@@ -339,6 +344,7 @@ __all__ = [
     "MemoryArtifactStore",
     "PipelineArtifactRepository",
     "SqliteArtifactStore",
+    "latest_passport_dir",
     "passport_corpus",
     "passport_paper_keys",
     "passport_root",
