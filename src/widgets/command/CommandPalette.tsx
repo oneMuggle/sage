@@ -1,6 +1,6 @@
 import { Command } from 'cmdk';
 import { Folder, Settings, Zap } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -255,10 +255,15 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         handleOpenSession(session.id);
       } catch (err) {
         onOpenChange(false);
-        toast.error(`打开项目失败：${err instanceof Error ? err.message : String(err)}`);
+        toast.error(
+          t('commandPalette.chrome.toast_open_project_failed').replace(
+            '{message}',
+            err instanceof Error ? err.message : String(err),
+          ),
+        );
       }
     },
-    [handleOpenSession, loadSessions, onOpenChange],
+    [handleOpenSession, loadSessions, onOpenChange, t],
   );
 
   // P9: 设置知识搜索范围（持久化 localStorage；选择是调参，不关闭面板）
@@ -275,7 +280,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const handleAddProject = useCallback(async () => {
     const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
     if (!api) {
-      toast.error('添加项目失败：IPC 桥接不可用');
+      toast.error(t('commandPalette.chrome.toast_add_project_ipc'));
       return;
     }
     try {
@@ -286,9 +291,14 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       await loadSessions(true);
       handleOpenSession(session.id);
     } catch (err) {
-      toast.error(`添加项目失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(
+        t('commandPalette.chrome.toast_add_project_failed').replace(
+          '{message}',
+          err instanceof Error ? err.message : String(err),
+        ),
+      );
     }
-  }, [handleOpenSession, loadSessions]);
+  }, [handleOpenSession, loadSessions, t]);
 
   /**
    * 项目模块 P2: 操作命令分派收敛 —— 键盘 ⌘数字 与 onSelect 两条路径
@@ -309,6 +319,14 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const recentSessions = [...sessions]
     .sort((a, b) => (b.last_message_at ?? b.updated_at) - (a.last_message_at ?? a.updated_at))
     .slice(0, 8);
+
+  // UI 优化批次 3：会话 ID 直达 —— 搜索词去 # 前缀后为 hex/连字符且 ≥4 位时，
+  // 用本地会话表做 ID 前缀匹配（不依赖后端全局搜索）。
+  const sessionIdQuery = search.trim().replace(/^#/, '').toLowerCase();
+  const sessionIdMatches = useMemo(() => {
+    if (sessionIdQuery.length < 4 || !/^[0-9a-f-]+$/.test(sessionIdQuery)) return [];
+    return sessions.filter((s) => s.id.toLowerCase().startsWith(sessionIdQuery)).slice(0, 5);
+  }, [sessionIdQuery, sessions]);
 
   // ⌘1-9 快捷键跳转 (U6 from OpenWorker)
   useEffect(() => {
@@ -348,7 +366,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     <Command.Dialog
       open={open}
       onOpenChange={onOpenChange}
-      label="命令面板"
+      label={t('commandPalette.chrome.label')}
       className="fixed top-[20%] left-1/2 -translate-x-1/2 w-full max-w-lg bg-surface border border-border rounded-radius-lg shadow-xl overflow-hidden z-50 animate-cmdk-enter"
       shouldFilter={search.length < 2}
     >
@@ -356,7 +374,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         <Command.Input
           value={search}
           onValueChange={setSearch}
-          placeholder="输入命令或搜索..."
+          placeholder={t('commandPalette.chrome.placeholder')}
           className="w-full h-12 bg-transparent text-sm text-text placeholder:text-text-muted outline-none"
           autoFocus
         />
@@ -364,15 +382,40 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       <Command.List className="max-h-80 overflow-y-auto p-1.5">
         {search.length < 2 && (
           <Command.Empty className="py-6 text-center text-sm text-text-muted">
-            无匹配结果
+            {t('commandPalette.chrome.empty')}
           </Command.Empty>
+        )}
+
+        {/* UI 优化批次 3：会话 ID 直达（#前缀或 hex 前缀命中本地会话表） */}
+        {search.length >= 2 && sessionIdMatches.length > 0 && (
+          <Command.Group heading={t('commandPalette.session_id_group')} className="mb-1.5">
+            {sessionIdMatches.map((session) => (
+              <Command.Item
+                key={session.id}
+                value={`session-id-${session.id}`}
+                onSelect={() => handleOpenSession(session.id)}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-radius-sm text-sm text-text cursor-default select-none aria-selected:bg-primary/10 aria-selected:text-primary data-[disabled]:opacity-50 transition-colors"
+              >
+                <span className="font-mono text-xs text-text-muted shrink-0">
+                  {session.id.slice(0, 8)}
+                </span>
+                <span className="truncate">{session.title || t('commandPalette.chrome.new_chat')}</span>
+                <span className="ml-auto text-xs text-text-muted shrink-0">
+                  {t('commandPalette.chrome.message_count').replace(
+                    '{n}',
+                    String(session.message_count),
+                  )}
+                </span>
+              </Command.Item>
+            ))}
+          </Command.Group>
         )}
 
         {/* 命令模式（搜索词 < 2 字符）：导航 + 操作 + 最近会话 */}
         {search.length < 2 && (
           <>
             {/* 导航 */}
-            <Command.Group heading="导航" className="mb-1.5">
+            <Command.Group heading={t('commandPalette.chrome.group_nav')} className="mb-1.5">
               {navCommands.map((item, index) => {
                 const Icon = item.icon;
                 const shortcut = KEYBOARD_SHORTCUTS[index];
@@ -396,7 +439,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             </Command.Group>
 
             {/* 操作 */}
-            <Command.Group heading="操作" className="mb-1.5">
+            <Command.Group heading={t('commandPalette.chrome.group_actions')} className="mb-1.5">
               {actionCommands.map((cmd, index) => {
                 const Icon = cmd.icon;
                 const shortcut = KEYBOARD_SHORTCUTS[navCommands.length + index];
@@ -424,7 +467,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
             {/* 项目模块 P2: 最近项目（打开 = 复用最近会话或新建并绑定） */}
             {projects.length > 0 && (
-              <Command.Group heading="项目" className="mb-1.5">
+              <Command.Group heading={t('commandPalette.chrome.group_projects')} className="mb-1.5">
                 {projects.slice(0, 8).map((project) => (
                   <Command.Item
                     key={project.id}
@@ -441,7 +484,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     </div>
                     {project.sessionCount > 0 && (
                       <span className="ml-auto text-xs text-text-muted">
-                        {project.sessionCount} 个会话
+                        {t('commandPalette.chrome.session_count').replace(
+                          '{n}',
+                          String(project.sessionCount),
+                        )}
                       </span>
                     )}
                   </Command.Item>
@@ -451,7 +497,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
             {/* P9: 知识范围（作用于搜索模式的知识结果；选择不关闭面板） */}
             {wikiRecents.length > 0 && (
-              <Command.Group heading="知识范围" className="mb-1.5">
+              <Command.Group heading={t('commandPalette.chrome.group_knowledge_scope')} className="mb-1.5">
                 <Command.Item
                   value="knowledge-scope-default"
                   onSelect={() => handleSetKnowledgeScope('')}
@@ -461,9 +507,9 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     {knowledgeScope === '' && '✓'}
                   </span>
                   <div className="flex-1 min-w-0">
-                    <div className="truncate">默认（最近打开）</div>
+                    <div className="truncate">{t('commandPalette.chrome.scope_default')}</div>
                     <div className="text-xs text-text-muted truncate">
-                      知识搜索跟随最近打开的 wiki 项目
+                      {t('commandPalette.chrome.scope_default_hint')}
                     </div>
                   </div>
                 </Command.Item>
@@ -480,9 +526,12 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                       {knowledgeScope === wikiRecents.map((r) => r.path).join(',') && '✓'}
                     </span>
                     <div className="flex-1 min-w-0">
-                      <div className="truncate">全部最近 wiki 项目</div>
+                      <div className="truncate">{t('commandPalette.chrome.scope_all')}</div>
                       <div className="text-xs text-text-muted truncate">
-                        跨项目合并搜索（{wikiRecents.length} 个）
+                        {t('commandPalette.chrome.scope_all_hint').replace(
+                          '{n}',
+                          String(wikiRecents.length),
+                        )}
                       </div>
                     </div>
                   </Command.Item>
@@ -508,7 +557,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
             {/* 最近会话 */}
             {recentSessions.length > 0 && (
-              <Command.Group heading="最近会话">
+              <Command.Group heading={t('commandPalette.chrome.group_recent_sessions')}>
                 {recentSessions.map((session) => (
                   <Command.Item
                     key={session.id}
@@ -516,9 +565,12 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     onSelect={() => handleOpenSession(session.id)}
                     className="flex items-center gap-2.5 px-3 py-2 rounded-radius-sm text-sm text-text cursor-default select-none aria-selected:bg-primary/10 aria-selected:text-primary data-[disabled]:opacity-50 transition-colors"
                   >
-                    <span className="truncate">{session.title || '新对话'}</span>
+                    <span className="truncate">{session.title || t('commandPalette.chrome.new_chat')}</span>
                     <span className="ml-auto text-xs text-text-muted">
-                      {session.message_count} 条消息
+                      {t('commandPalette.chrome.message_count').replace(
+                        '{n}',
+                        String(session.message_count),
+                      )}
                     </span>
                   </Command.Item>
                 ))}
@@ -534,13 +586,13 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             value="searching"
             className="py-4 text-center text-sm text-text-muted"
           >
-            搜索中…
+            {t('commandPalette.chrome.searching')}
           </Command.Item>
         )}
         {search.length >= 2 && !searching && globalResults && (
           <>
             {globalResults.sessions && globalResults.sessions.length > 0 && (
-              <Command.Group heading="会话">
+              <Command.Group heading={t('commandPalette.chrome.group_sessions')}>
                 {globalResults.sessions.map((s) => (
                   <Command.Item
                     key={s.id}
@@ -548,16 +600,19 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     onSelect={() => handleOpenSession(s.id)}
                     className="flex items-center gap-2.5 px-3 py-2 rounded-radius-sm text-sm text-text cursor-default select-none aria-selected:bg-primary/10 aria-selected:text-primary data-[disabled]:opacity-50 transition-colors"
                   >
-                    <span className="truncate">{s.title || '新对话'}</span>
+                    <span className="truncate">{s.title || t('commandPalette.chrome.new_chat')}</span>
                     <span className="ml-auto text-xs text-text-muted">
-                      {s.message_count} 条消息
+                      {t('commandPalette.chrome.message_count').replace(
+                        '{n}',
+                        String(s.message_count),
+                      )}
                     </span>
                   </Command.Item>
                 ))}
               </Command.Group>
             )}
             {globalResults.memories && globalResults.memories.length > 0 && (
-              <Command.Group heading="记忆">
+              <Command.Group heading={t('commandPalette.chrome.group_memories')}>
                 {globalResults.memories.map((m) => (
                   <Command.Item
                     key={m.id}
@@ -575,7 +630,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
               </Command.Group>
             )}
             {globalResults.knowledge && globalResults.knowledge.length > 0 && (
-              <Command.Group heading="知识库">
+              <Command.Group heading={t('commandPalette.chrome.group_knowledge')}>
                 {globalResults.knowledge.map((k) => (
                   <Command.Item
                     key={k.path}
@@ -596,7 +651,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             )}
             {/* P7: 项目搜索命中（名称/路径片段 → 打开项目） */}
             {globalResults.projects && globalResults.projects.length > 0 && (
-              <Command.Group heading="项目" className="mb-1.5">
+              <Command.Group heading={t('commandPalette.chrome.group_projects')} className="mb-1.5">
                 {globalResults.projects.map((p) => (
                   <Command.Item
                     key={p.id}
@@ -611,7 +666,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     </div>
                     {p.session_count > 0 && (
                       <span className="ml-auto text-xs text-text-muted">
-                        {p.session_count} 个会话
+                        {t('commandPalette.chrome.session_count').replace(
+                          '{n}',
+                          String(p.session_count),
+                        )}
                       </span>
                     )}
                   </Command.Item>
@@ -622,7 +680,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         )}
         {/* Task 4: 设置项搜索（客户端，search >= 2） */}
         {settingsResults.length > 0 && (
-          <Command.Group heading="设置">
+          <Command.Group heading={t('commandPalette.chrome.group_settings')}>
             {settingsResults.map((entry) => (
               <Command.Item
                 key={entry.key}
@@ -639,7 +697,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         )}
         {/* Task 4: 技能搜索（客户端，search >= 2） */}
         {skillsResults.length > 0 && (
-          <Command.Group heading="技能">
+          <Command.Group heading={t('commandPalette.chrome.group_skills')}>
             {skillsResults.map((skill) => (
               <Command.Item
                 key={skill.name}
@@ -667,16 +725,18 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           !globalResults?.projects?.length &&
           settingsResults.length === 0 &&
           skillsResults.length === 0 && (
-            <div className="py-6 text-center text-sm text-text-muted">无匹配结果</div>
+            <div className="py-6 text-center text-sm text-text-muted">
+              {t('commandPalette.chrome.empty')}
+            </div>
           )}
       </Command.List>
 
       {/* 底部提示 */}
       <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs text-text-muted">
-        <span>↑↓ 导航</span>
-        <span>⌘1-9 跳转</span>
-        <span>↵ 选择</span>
-        <span>esc 关闭</span>
+        <span>{t('commandPalette.chrome.hint_navigate')}</span>
+        <span>{t('commandPalette.chrome.hint_jump')}</span>
+        <span>{t('commandPalette.chrome.hint_select')}</span>
+        <span>{t('commandPalette.chrome.hint_close')}</span>
         <span
           role="status"
           data-testid="command-palette-copy-audit"
