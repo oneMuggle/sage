@@ -1038,6 +1038,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 from backend.tools.subagent_tool import (
                     CollectSubagentsTool,
                     DispatchSubagentsTool,
+                    SendMessageTool,
                 )
 
                 # Phase 3 (2026-10-28): preflight 复杂度决策步骤级确认的自动开关
@@ -1360,6 +1361,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     )
                     # BD (round12): 后台派发的收集侧工具（与 dispatch 配对）。
                     agent.tool_registry.register(CollectSubagentsTool(dispatcher))
+                    # P2-S（2026-12-16）：运行中双向消息 —— conductor 给运行中
+                    # 子任务发补充消息（steer=下一迭代边界注入 / queue=任务
+                    # 成功后转 followup）。与 dispatch 同一 tool-toggle 门。
+                    agent.tool_registry.register(SendMessageTool(dispatcher))
                     if (
                         agent.profile is not None
                         and agent.profile.get("tools") is not None
@@ -1367,6 +1372,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         agent.profile["tools"].append("dispatch_subagents")
                         # BD (round12): collect 与 dispatch 成对加入白名单。
                         agent.profile["tools"].append("collect_subagents")
+                        agent.profile["tools"].append("send_message")
                     # RP1 (round34, 2026-09-19): re-plan 工具族 —— conductor 在
                     # run 中动态调整计划（改 goal / 取消任务 / 加任务并声明依赖）。
                     # 与 dispatch_subagents 同一 tool-toggle 门：仅 multi 模式注册。

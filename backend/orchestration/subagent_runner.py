@@ -26,6 +26,10 @@ from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.heartbeat import LaneHeartbeatPinger
 from backend.orchestration.models import Lane
 from backend.orchestration.orch_settings import resolve_tool_call_budget
+from backend.orchestration.subagent_messaging import (
+    REPORT_DIRECTIVE,
+    ensure_report_tool_visible,
+)
 from backend.orchestration.tdd_guard import TddGuard
 from backend.orchestration.workflow_mode import resolve_workflow_mode
 
@@ -237,6 +241,10 @@ class SubagentRunner:
         # 结构性换装为只读集（read_file/list_dir/检索/浏览器，无写/执行工具）。
         # reviewer lane 使用；默认 False 保持历史行为。
         readonly: bool = False,
+        # P2-S（2026-12-16）：run 隔离 —— 传给 context_repo.list_pending，
+        # 避免并发 run 同名 task_id（t1..tN）的 pending steering 互相注入。
+        # 置于签名末尾以免改变既有位置参数顺序。
+        run_id: Optional[str] = None,
     ) -> None:
         self._llm_config = llm_config
         # P0-3 (2026-08-20): 取消事件 —— ChatDispatcher._cancelled 传入，
@@ -261,6 +269,7 @@ class SubagentRunner:
         # 不是 lane 的 "task-<id>" 前缀空间。
         self._context_repo = context_repo
         self._context_task_id = context_task_id
+        self._run_id = run_id
         # M3-Task 5: 记忆归属专家 —— 子代理的私有记忆写入应落在父会话
         # 绑定的专家层，而非上下文缺省值 "primary"。显式传入优先；
         # 为 None 时按「父会话绑定 > 环境工具上下文」解析。
@@ -395,6 +404,12 @@ class SubagentRunner:
             auto_enforcer = build_subagent_enforcer("auto")
             if auto_enforcer is not None:
                 child.permission_enforcer = auto_enforcer
+        # P2-S（2026-12-16）：子代理 report 工具（子→父运行中汇报）——
+        # specialist profile 的工具白名单默认不含 report，仅当子代理真实
+        # 工具注册表含 report 时补进白名单并追加沟通约定指令（测试桩/
+        # 只读换装注册表无 report → 零感知，prompt 逐字不变）。
+        if ensure_report_tool_visible(child):
+            user_content += REPORT_DIRECTIVE
         history = task.parameters.get("history")
         if (
             isinstance(history, list)
@@ -553,9 +568,17 @@ class SubagentRunner:
         """
         if self._context_repo is None or not self._context_task_id:
             return
+        # P2-S：run 隔离 —— repo 支持 run_id 过滤时传入（旧测试桩窄签名
+        # 经 func_accepts_kwarg 探测后保持原调用形状；探测为 True 后的
+        # TypeError 不二次回退，交下方统一降级）。
+        _list_kwargs: Dict[str, Any] = {"apply_mode": "next_boundary"}
+        if self._run_id and func_accepts_kwarg(
+            self._context_repo.list_pending, "run_id"
+        ):
+            _list_kwargs["run_id"] = self._run_id
         try:
             pending = self._context_repo.list_pending(
-                self._context_task_id, apply_mode="next_boundary"
+                self._context_task_id, **_list_kwargs
             )
         except Exception as exc:  # noqa: BLE001 — 拉取失败降级
             logger.debug(

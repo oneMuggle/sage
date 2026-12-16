@@ -173,36 +173,35 @@ class OrchestrationContextRepository:
         self,
         task_id: str,
         apply_mode: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> List[ContextMessage]:
         """All pending messages for ``task_id``, oldest first.
 
         ``apply_mode`` filters to a specific delivery class (e.g. only
-        ``next_boundary``). Without it, returns every pending message.
+        ``next_boundary``). ``run_id``（P2-S，2026-12-16）：按 run 隔离 ——
+        并发 run 的计划都用 t1..tN，不过滤会跨 run 消费/注入彼此的上下文
+        消息。None = 旧行为（不按 run 过滤）。
         """
+        clauses = ["task_id = ?", "status = 'pending'"]
+        params: List[object] = [task_id]
         if apply_mode:
-            rows = self.db.get_connection().execute(
-                """
-                SELECT context_id, run_id, task_id, source, message_type,
-                       content_redacted, apply_mode, expected_task_revision,
-                       created_at, created_by, status, applied_at, applied_step_id
-                FROM orch_context_messages
-                WHERE task_id = ? AND status = 'pending' AND apply_mode = ?
-                ORDER BY created_at ASC
-                """,
-                (task_id, apply_mode),
-            ).fetchall()
-        else:
-            rows = self.db.get_connection().execute(
-                """
-                SELECT context_id, run_id, task_id, source, message_type,
-                       content_redacted, apply_mode, expected_task_revision,
-                       created_at, created_by, status, applied_at, applied_step_id
-                FROM orch_context_messages
-                WHERE task_id = ? AND status = 'pending'
-                ORDER BY created_at ASC
-                """,
-                (task_id,),
-            ).fetchall()
+            clauses.append("apply_mode = ?")
+            params.append(apply_mode)
+        if run_id:
+            clauses.append("run_id = ?")
+            params.append(run_id)
+        where_sql = " AND ".join(clauses)
+        rows = self.db.get_connection().execute(
+            f"""
+            SELECT context_id, run_id, task_id, source, message_type,
+                   content_redacted, apply_mode, expected_task_revision,
+                   created_at, created_by, status, applied_at, applied_step_id
+            FROM orch_context_messages
+            WHERE {where_sql}
+            ORDER BY created_at ASC
+            """,
+            tuple(params),
+        ).fetchall()
         return [self._row_to_message(r) for r in rows]
 
     def list_for_task(self, task_id: str) -> List[ContextMessage]:

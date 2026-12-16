@@ -32,6 +32,8 @@ const EVENT_TYPES: ReadonlySet<string> = new Set([
   'task.paused',
   'task.resumed',
   'task.progress',
+  // P2-S（2026-12-16）：子代理运行中 report 汇报（子→父）
+  'task.reported',
   'task.step.created',
   'task.step.started',
   'task.step.completed',
