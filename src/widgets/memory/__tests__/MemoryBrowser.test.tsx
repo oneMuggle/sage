@@ -125,6 +125,19 @@ beforeEach(() => {
 });
 
 describe('MemoryBrowser 加载与列表', () => {
+  it('默认请求长期记忆视图（不把工作记忆/会话摘要计入总数）', async () => {
+    renderBrowser();
+    await screen.findAllByText('记忆内容A', {}, { timeout: 5000 });
+    await waitFor(() => {
+      expect(getMemoriesMock).toHaveBeenCalledWith(
+        'long_term',
+        1,
+        100,
+        expect.objectContaining({ signal: expect.anything() }),
+      );
+    });
+  }, 20000);
+
   it('加载中显示加载中', () => {
     getMemoriesMock.mockReturnValue(new Promise(() => {}));
     renderBrowser();
@@ -202,7 +215,7 @@ describe('MemoryBrowser 筛选', () => {
     fireEvent.click(specialistBtn);
     await waitFor(() => {
       expect(getMemoriesMock).toHaveBeenLastCalledWith(
-        undefined,
+        'long_term',
         1,
         100,
         expect.objectContaining({ agentId: 'specialist-x' }),
@@ -219,7 +232,7 @@ describe('MemoryBrowser 筛选', () => {
     fireEvent.click(sharedBtn);
     await waitFor(() => {
       expect(getMemoriesMock).toHaveBeenLastCalledWith(
-        undefined,
+        'long_term',
         1,
         100,
         expect.objectContaining({ agentId: 'shared' }),

@@ -99,6 +99,9 @@ from backend.data.migrations.v47_orch_task_board_claims import (
 from backend.data.migrations.v48_goal_conditional_condition_backfill import (
     _v48_goal_conditional_condition_backfill,
 )
+from backend.data.migrations.v49_project_profile_soft_invalidation import (
+    _v49_project_profile_soft_invalidation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -724,6 +727,11 @@ register_migration(
     48,
     "goal_conditional_condition_backfill",
     _v48_goal_conditional_condition_backfill,
+)
+register_migration(
+    49,
+    "project_profile_soft_invalidation",
+    _v49_project_profile_soft_invalidation,
 )
 
 

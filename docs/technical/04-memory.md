@@ -792,6 +792,11 @@ scope 轴解决的是**归属**(这条记忆属于谁)。两者正交。
 (用户/项目/全局，hover 显示 project_key 路径)，并提供"作用域"筛选行
 (纯前端过滤，不改后端分页契约)。
 
+记忆页默认筛选为 **长期记忆**（`type=long_term`，仅 episodic + semantic），
+`total` 与统计卡不再把 working / session_summary 算作长期记忆数量；两类运行态
+上下文仍可在筛选器中显式查看。后端 `type=all` / 缺省值保持原四层合并语义，
+仅前端默认与之区分，避免破坏既有 API 调用方。
+
 ### 4.8.5 项目画像 (P2 已落地)
 
 P1 的 scope 解决"检索时的可见性"；P2 补上"注入时的归属"——项目级
@@ -830,8 +835,21 @@ MEMORY.md：
 - **接线**: `MemoryManager.memorize_with_conflict_check()` 是唯一落点，
   `MemoryAdapter.store()`(自动提取主链路)默认经由它写入——任何消解
   失败 best-effort 退回直接 append，绝不阻塞对话。
-  `memory_save` 工具与 `POST /memory/save` 新增可选 `conflict_check`
-  参数(默认 false 保持旧语义)，响应带 `op` 字段。
+  `memory_save` 工具与 `POST /memory/save` 默认启用 `conflict_check`
+  (显式传 false 才直接 append)，响应带 `op` 字段。
+- **语义判定接线**: `MemoryManager` 通过 `get_shared_embedder` 持有进程级
+  共享嵌入器；`MemoryAdapter.reconfigure()` 同步替换共享单例。配置为
+  ONNX/HTTP 语义嵌入时，写入冲突消解才会使用 0.93 余弦的 UPDATE 带。
+- **候选归属下推**: 冲突候选检索把 `scope/project_key` 传给存储层查询，
+  再按 `candidate_limit` 取数；避免先按重要度/访问量取 top-N 后被其它归属
+  的高重要记忆占满、导致同归属重复事实被误判为 ADD。
+- **向量候选**: 语义嵌入器可用时，冲突消解额外从 `VectorStore` 取语义 top-k
+  （按 `memory_id` 回表，过滤 invalid/归属/agent），与词面候选按 id 合并后再做
+  语义标注与排序截断；词面完全无交集的事实改判为 UPDATE。向量库不可用时静默
+  退回词面路径。`MemoryConflictResolver(vector_store=...)` 支持注入。
+- **手工保存通知**: `memory_save` 与 `POST /memory/save` 写入成功后经
+  `notify_memory_write_soon()` 通知 `EvolutionTrigger`；冲突消解的 `op='add'`
+  仍额外触发即时反思。同步入口有 running loop 时 `create_task`，否则 `asyncio.run`。
 
 ### 4.8.7 每周反思与四因子评分 (P4 已落地)
 
@@ -851,6 +869,42 @@ MEMORY.md：
 - **审计**: 每次操作写 `memories_evolution_log`(`reflect_invalidate` /
   `reflect_merge`)，任务级结果写 `evolution_log`(`memory_reflection`)；
   后者 `MAX(created_at)` 即"上次反思时间"，无需新表。
+- **触发口径**: 写入累计达 `WRITE_THRESHOLD`(默认 20) 时事件触发器请求的
+  是 `memory_reflection`（`trigger=incremental_consolidation`），而不是只做
+  晋升/衰减的 `memory_consolidation`；同归属 60 秒内 8 条写入触发
+  `burst_dedupe`，冲突消解返回 ADD 触发 `conflict_add_reflection`。
+- **LLM 响应解析**: 反思与偏好学习的 LLM 调用统一走基类
+  `_complete_text`，兼容生产 `LLMResponse.content`、dict 与纯字符串，
+  避免对 dataclass 调用 `.get()` 导致 MERGE/INVALIDATE 整轮丢失。
+- **候选预算与 backlog 游标**: `MAX_PER_RUN` 截断时，若 recent 与 backlog
+  同时存在，backlog 至少保留一半预算且只消费按 `(created_at, id)` 降序的
+  连续前缀；游标是 `(created_at_ms, id)` 组合键（metrics 保留
+  `reflection_backlog_cursor_ms` 并新增 `reflection_backlog_cursor_id`），
+  推进到实际处理的最老一条，同毫秒多条记录也不会漏；被扫描但未处理的
+  backlog 保持原游标不动。
+
+**画像去重**(`backend/memory/user_profile.py`)：
+
+- `user_profile` 独立于两张 token 表；自由文本画像（`dimension IS NULL`）
+  由反思任务 `_reflect_user_profiles` 按 `category` 分组做 LLM `MERGE`/
+  `INVALIDATE`，成员用 `invalidate_entry()` 软失效并写
+  `memories_evolution_log`（`memory_type='user_profile'`）；不同类别不互相整理。
+- 提取器的 `existing_facts` 通过 `MemoryAdapter.recent_fact_contents` /
+  win7 `MemoryLifecycleManager._collect_known_facts` 读取画像内容，避免
+  同一偏好被反复重抽。
+- 自由文本画像：完全相等 bump；字面 `SequenceMatcher >= 0.95` 或语义嵌入器
+  可用时余弦 `>= 0.92` → 写新行并 `supersedes` 旧行；类别不同不互相匹配。
+
+**项目画像去重**(`backend/memory/project_profile.py`)：
+
+- schema v47 为 `project_profile` 补 `invalidated_at` / `supersedes_id`；
+  `_query_all()` 只读活跃行。`invalidate_entry()` 软失效单条且不刷新冻结快照；
+  `merge_entries()` 写入 `source='evolution'` 的合并行（带 supersedes 链）并在
+  同一事务中软失效成员，写失败回滚、不丢原条目。
+- 反思任务 `_reflect_project_profiles` 按 `(project_key, category)` 双轴分组，
+  复用同一套编号 MERGE/INVALIDATE 协议；绝不跨项目或跨类别合并。每个成员写
+  `memories_evolution_log`（`memory_type='project_profile'`），统计键为
+  `project_profile_scanned / merged / invalidated / llm_available`。
 
 **四因子检索评分**(`backend/memory/scoring.py`)：
 

@@ -41,7 +41,7 @@ def test_save_memory_forwards_agent_id_to_private_layer(monkeypatch) -> None:
         )
     )
 
-    assert response == {"id": "memory-private-1", "status": "ok"}
+    assert response == {"id": "memory-private-1", "op": "add", "status": "ok"}
     assert manager.calls[0]["agent_id"] == "specialist-writer"
 
 

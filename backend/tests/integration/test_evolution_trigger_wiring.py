@@ -120,14 +120,14 @@ class TestTriggerWiring:
 
         assert ("memory_reflection", "conflict_add_reflection") in scheduler.calls
 
-    def test_write_threshold_schedules_consolidation(self, trigger, restore_singleton, scheduler):
-        """写入计数达阈值 → 调度 memory_consolidation。"""
+    def test_write_threshold_schedules_reflection(self, trigger, restore_singleton, scheduler):
+        """写入计数达阈值 → 调度负责合并的 memory_reflection。"""
         trigger_module._trigger_instance = trigger  # noqa: SLF001
         adapter = _make_adapter(_PlainMemoryManager())
 
         _store(adapter)
 
-        assert ("memory_consolidation", "incremental_consolidation") in scheduler.calls
+        assert ("memory_reflection", "incremental_consolidation") in scheduler.calls
 
     def test_conflict_failure_falls_back_without_conflict_trigger(
         self, trigger, restore_singleton, scheduler
@@ -138,7 +138,7 @@ class TestTriggerWiring:
 
         _store(adapter)
 
-        assert ("memory_consolidation", "incremental_consolidation") in scheduler.calls
+        assert ("memory_reflection", "incremental_consolidation") in scheduler.calls
         assert ("memory_reflection", "conflict_add_reflection") not in scheduler.calls
 
     def test_missing_scheduler_is_noop(self, restore_singleton):

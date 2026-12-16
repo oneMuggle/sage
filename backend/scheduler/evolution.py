@@ -179,7 +179,7 @@ class BaseEvolutionTask:
             response = await chat(messages=[{"role": "user", "content": prompt}])
             if tracker is not None:
                 tracker.record(response)
-            content = getattr(response, "content", None)
+            content = response if isinstance(response, str) else getattr(response, "content", None)
             if content is None and isinstance(response, dict):
                 content = response.get("content")
             text = content if isinstance(content, str) else str(content or "")
@@ -1424,30 +1424,9 @@ class PreferenceLearningTask(BaseEvolutionTask):
         )
 
         try:
-            # 兼容 LLMPort 风格（Message 对象）与简单 chat() 接口 ——
-            # 与 MemoryExtractor._extract_with_llm 同一适配模式
-            try:
-                from backend.domain.message import Message
-
-                response_msg = await llm.chat(
-                    messages=[Message(role="user", content=prompt)]
-                )
-                if tracker is not None:
-                    tracker.record(response_msg)
-                content = (
-                    response_msg.content
-                    if hasattr(response_msg, "content")
-                    else str(response_msg)
-                )
-            except (ImportError, TypeError, AttributeError):
-                response = await llm.chat(
-                    messages=[{"role": "user", "content": prompt}]
-                )
-                if tracker is not None:
-                    tracker.record(response)
-                content = (
-                    response if isinstance(response, str) else response.get("content", "")
-                )
+            # 统一走基类 _complete_text：正确处理生产 LLMResponse dataclass
+            # （.content）、dict 与纯字符串客户端，避免误用 .get() 丢结果。
+            content = await self._complete_text(llm, prompt, tracker)
         except Exception as exc:  # noqa: BLE001 — LLM 故障降级, 不抛出
             logger.warning(f"偏好学习 LLM 调用失败，忽略本轮 LLM 信号: {exc}")
             return {}
@@ -2033,12 +2012,20 @@ class MemoryReflectionTask(BaseEvolutionTask):
         if not isinstance(data, dict):
             return None
         value = data.get("reflection_backlog_cursor_ms")
-        try:
-            return int(value) if value is not None else None
-        except (TypeError, ValueError):
-            return None
+        if value is not None:
+            try:
+                cursor_ms = int(value)
+            except (TypeError, ValueError):
+                pass
+            else:
+                raw_id = data.get("reflection_backlog_cursor_id")
+                cursor_id = str(raw_id) if raw_id else None
+                return (cursor_ms, cursor_id)
+        return None
 
-    def _collect_backlog(self, cursor_ms: int) -> List[dict]:
+    def _collect_backlog(
+        self, cursor_ms: int, cursor_id: Optional[str] = None
+    ) -> List[dict]:
         """按游标向前扫描旧记忆（每表 ``backlog_batch_limit`` 条）。
 
         活跃行才参与；已失效/被取代的记忆不再进反思候选。
@@ -2058,14 +2045,23 @@ class MemoryReflectionTask(BaseEvolutionTask):
             ("semantic", "memories_semantic", "", "NULL", "0"),
         ):
             try:
+                if cursor_id:
+                    where_cursor = (
+                        "invalid_at IS NULL AND (created_at < ? OR "
+                        "(created_at = ? AND id < ?))"
+                    )
+                    params = (cursor_ms, cursor_ms, cursor_id, batch_limit)
+                else:
+                    where_cursor = "invalid_at IS NULL AND created_at < ?"
+                    params = (cursor_ms, batch_limit)
                 cursor = conn.execute(
                     f"SELECT id, content, created_at, scope, project_key, "
                     f"{category_expr} AS memory_category, "
                     f"{access_expr} AS access_count "
                     f"FROM {table} "
-                    f"WHERE invalid_at IS NULL AND created_at < ? {extra} "
-                    f"ORDER BY created_at DESC LIMIT ?",
-                    (cursor_ms, batch_limit),
+                    f"WHERE {where_cursor} {extra} "
+                    f"ORDER BY created_at DESC, id DESC LIMIT ?",
+                    params,
                 )
             except Exception as exc:  # noqa: BLE001 — 表异常时按无候选处理
                 logger.warning(f"反思 backlog 读取失败({layer}): {exc}")
@@ -2094,50 +2090,92 @@ class MemoryReflectionTask(BaseEvolutionTask):
         cursor = self._load_backlog_cursor()
         if mode in ("backlog", "both"):
             if cursor is None:
-                cursor = self._backlog_start_cursor()
-            backlog = self._collect_backlog(cursor)
+                cursor = (self._backlog_start_cursor(), None)
+            backlog = self._collect_backlog(cursor[0], cursor[1])
+        return self._select_candidates(recent, backlog, cursor, mode)
 
-        seen = set()
-        merged: List[dict] = []
-        for row in recent + backlog:
-            key = (row.get("memory_layer"), row.get("id"))
-            if key in seen:
-                continue
-            seen.add(key)
-            merged.append(row)
+    def _select_candidates(
+        self,
+        recent: List[dict],
+        backlog: List[dict],
+        cursor,
+        mode: str,
+    ):
+        """按预算选择本轮候选，并返回不跳过未处理 backlog 的下一游标。"""
+        if isinstance(cursor, tuple):
+            cursor_state = cursor
+        elif cursor is None:
+            cursor_state = None
+        else:
+            cursor_state = (int(cursor), None)
 
-        # 优先级排序：access_count 高 → 常被召回的记忆更值得整合；
-        # 同分按 created_at 降序（新记忆优先于旧记忆）。
-        merged.sort(
+        def _unique(rows: List[dict]) -> List[dict]:
+            seen = set()
+            out: List[dict] = []
+            for row in rows:
+                key = (row.get("memory_layer"), row.get("id"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(row)
+            return out
+
+        recent_rows = _unique(recent)
+        backlog_rows = _unique(backlog)
+        # 新近候选按重要度/访问优先；backlog 必须按时间连续前缀消费，
+        # 否则任意优先级选择后推进游标会跳过未处理的旧行。
+        recent_rows.sort(
             key=lambda r: (
                 int(r.get("access_count") or 0),
                 int(r.get("created_at") or 0),
             ),
             reverse=True,
         )
+        backlog_rows.sort(
+            key=lambda r: (int(r.get("created_at") or 0), str(r.get("id") or "")),
+            reverse=True,
+        )
 
-        # 超 MAX_PER_RUN 的候选截断 —— backlog 游标保证下一轮继续覆盖
-        truncated = 0
-        if len(merged) > self.MAX_PER_RUN:
-            truncated = len(merged) - self.MAX_PER_RUN
-            merged = merged[: self.MAX_PER_RUN]
+        budget = self.MAX_PER_RUN
+        if recent_rows and backlog_rows:
+            # 给 backlog 预留至少一半预算，避免高活跃时旧记忆永久饿死。
+            backlog_quota = min(len(backlog_rows), max(1, budget // 2))
+            recent_quota = max(0, budget - backlog_quota)
+            selected_recent = recent_rows[:recent_quota]
+            selected_backlog = backlog_rows[:backlog_quota]
+        elif backlog_rows:
+            selected_recent = []
+            selected_backlog = backlog_rows[:budget]
+        else:
+            selected_recent = recent_rows[:budget]
+            selected_backlog = []
+
+        selected = selected_recent + selected_backlog
+        scanned = len(recent_rows) + len(backlog_rows)
+        stats: Dict[str, int] = {
+            "recent_scanned": len(recent_rows),
+            "backlog_scanned": len(backlog_rows),
+            "recent_processed": len(selected_recent),
+            "backlog_processed": len(selected_backlog),
+        }
+        if scanned > len(selected):
+            stats["truncated"] = scanned - len(selected)
 
         if mode in ("backlog", "both"):
-            if backlog:
-                oldest = min(int(r.get("created_at") or 0) for r in backlog)
-                next_cursor = max(0, oldest - 1)
+            if selected_backlog:
+                oldest = selected_backlog[-1]
+                next_cursor = (
+                    int(oldest.get("created_at") or 0),
+                    oldest.get("id"),
+                )
+            elif backlog_rows:
+                # 扫描到但未处理：保持游标不动，下一轮仍从同一批开始。
+                next_cursor = cursor_state
             else:
-                next_cursor = self._backlog_start_cursor()
+                next_cursor = (self._backlog_start_cursor(), None)
         else:
-            next_cursor = cursor
-
-        stats: Dict[str, int] = {
-            "recent_scanned": len(recent),
-            "backlog_scanned": len(backlog),
-        }
-        if truncated:
-            stats["truncated"] = truncated
-        return merged, stats, next_cursor
+            next_cursor = cursor_state
+        return selected, stats, next_cursor
 
     @staticmethod
     def _group_by_attribution(rows: List[dict]) -> Dict[tuple, List[dict]]:
@@ -2159,9 +2197,9 @@ class MemoryReflectionTask(BaseEvolutionTask):
         if source is not None:
             candidates.append(source)
         try:
-            from backend.memory.embedder_factory import create_embedder
+            from backend.memory.embedder_factory import get_shared_embedder
 
-            candidates.append(create_embedder)
+            candidates.append(get_shared_embedder)
         except Exception as exc:  # noqa: BLE001 — 工厂不可用按无语义处理
             logger.debug(f"语义嵌入器工厂不可用，去重退化为字面: {exc}")
         for candidate in candidates:
@@ -2378,22 +2416,10 @@ class MemoryReflectionTask(BaseEvolutionTask):
 
     async def _chat(self, llm, prompt: str, tracker=None) -> str:
         try:
-            try:
-                from backend.domain.message import Message
-
-                response_msg = await llm.chat(messages=[Message(role="user", content=prompt)])
-                if tracker is not None:
-                    tracker.record(response_msg)
-                return (
-                    response_msg.content
-                    if hasattr(response_msg, "content")
-                    else str(response_msg)
-                )
-            except (ImportError, TypeError, AttributeError):
-                response = await llm.chat(messages=[{"role": "user", "content": prompt}])
-                if tracker is not None:
-                    tracker.record(response)
-                return response if isinstance(response, str) else str(response.get("content", ""))
+            # 生产 LLMClient.chat 返回 LLMResponse dataclass（.content），
+            # 测试替身可能是 dict / str / 只有 complete() 的对象 —— 统一由
+            # 基类 _complete_text 解析，避免对 dataclass 调 .get() 每轮失败。
+            return await self._complete_text(llm, prompt, tracker) or ""
         except Exception as exc:  # noqa: BLE001 — LLM 故障降级
             logger.warning(f"记忆反思 LLM 调用失败，本轮跳过模型整理: {exc}")
             return ""
@@ -2416,6 +2442,288 @@ class MemoryReflectionTask(BaseEvolutionTask):
         except (json.JSONDecodeError, ValueError):
             return []
         return [o for o in data if isinstance(o, dict)][:20]
+
+    # ---- 用户画像 LLM 整理 ---------------------------------------------------
+
+    def _load_profile_store(self):
+        """按当前反思任务同一个 db 加载用户画像库（避免全局单例串库）。"""
+        from backend.memory.user_profile import UserProfileStore
+
+        store = UserProfileStore(self.db)
+        store.load()
+        return store
+
+    async def _reflect_user_profiles(self, tracker=None) -> Dict[str, int]:
+        """对自由文本用户画像做类别内 LLM MERGE / INVALIDATE。"""
+        stats: Dict[str, int] = {
+            "profile_scanned": 0,
+            "profile_merged": 0,
+            "profile_invalidated": 0,
+            "profile_llm_available": 0,
+        }
+        try:
+            store = self._load_profile_store()
+            rows = [r for r in (store.list() or []) if not r.get("dimension")]
+        except Exception as exc:  # noqa: BLE001 — 画像读取失败不拖垮反思任务
+            logger.warning(f"用户画像反思加载失败: {exc}")
+            return stats
+        stats["profile_scanned"] = len(rows)
+        llm = self._resolve_llm()
+        stats["profile_llm_available"] = 1 if llm is not None else 0
+        if llm is None or len(rows) < 2:
+            return stats
+
+        by_category: Dict[str, List[dict]] = {}
+        for row in rows:
+            by_category.setdefault(
+                str(row.get("category") or "preference"), []
+            ).append(row)
+        for category, entries in by_category.items():
+            if len(entries) < 2:
+                continue
+            self._check_cancelled()
+            ordered = sorted(
+                entries, key=lambda r: int(r.get("created_at") or 0), reverse=True
+            )[: self.LLM_GROUP_LIMIT]
+            lines = [
+                f"{i}. {(r.get('content') or '')[: self.LLM_CONTENT_TRUNC]}"
+                for i, r in enumerate(ordered, 1)
+            ]
+            prompt = (
+                f"你是用户画像整理器。下面是同一类别（{category}）下的近期画像条目。"
+                "请输出一个 JSON 数组，每项只允许两种操作：\n"
+                '1. {"op": "MERGE", "ids": [<同一主题的多条编号，2 条以上>], '
+                '"content": "<合并精炼后的一条用户画像，不超过 120 字>"}\n'
+                '2. {"op": "INVALIDATE", "id": <编号>, "reason": '
+                '"<为什么已被更晚的记忆否定或过时>"}\n'
+                "规则：只在列表内部操作，编号必须真实存在；不同主题不要强行合并；"
+                "没有值得整理的就输出 []。只输出 JSON，无其他文字。\n\n"
+                + "\n".join(lines)
+            )
+            try:
+                content = await self._chat(llm, prompt, tracker)
+                for op_obj in self._parse_ops(content):
+                    self._apply_profile_op(op_obj, ordered, category, store, stats)
+            except EvolutionTaskCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001 — 单组失败不拖垮任务
+                logger.warning(f"用户画像反思组处理失败({category}): {exc}")
+        return stats
+
+    def _apply_profile_op(
+        self,
+        op_obj: dict,
+        sample: List[dict],
+        category: str,
+        store,
+        stats: Dict[str, int],
+    ) -> None:
+        """应用一条画像 LLM 操作（编号 1-based），成员软失效并写审计。"""
+        op = str(op_obj.get("op", "")).upper()
+        if op == "MERGE":
+            members: List[dict] = []
+            for raw_idx in op_obj.get("ids") or []:
+                try:
+                    idx = int(raw_idx) - 1
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx < len(sample):
+                    row = sample[idx]
+                    if all(m.get("id") != row.get("id") for m in members):
+                        members.append(row)
+            merged = str(op_obj.get("content") or "").strip()[:200]
+            if len(members) < 2 or not merged:
+                return
+            importance = max(int(m.get("importance") or 5) for m in members)
+            new_id = store.upsert(
+                merged,
+                category=category,
+                importance=importance,
+                source="evolution",
+            )
+            if not new_id:
+                return
+            for member in members:
+                if member.get("id") == new_id:
+                    continue
+                if not store.invalidate_entry(member.get("id")):
+                    continue
+                _write_evolution_log(
+                    self.db,
+                    memory_type="user_profile",
+                    memory_id=member["id"],
+                    operation="reflect_merge",
+                    before_content=(member.get("content") or "")[:80],
+                    after_content=merged,
+                    reason="memory_reflection: user_profile merge",
+                )
+            stats["profile_merged"] += 1
+        elif op == "INVALIDATE":
+            try:
+                idx = int(op_obj.get("id")) - 1
+            except (TypeError, ValueError):
+                return
+            if not 0 <= idx < len(sample):
+                return
+            row = sample[idx]
+            reason = str(op_obj.get("reason") or "negated by newer fact")[:200]
+            if store.invalidate_entry(row.get("id")):
+                _write_evolution_log(
+                    self.db,
+                    memory_type="user_profile",
+                    memory_id=row["id"],
+                    operation="reflect_invalidate",
+                    before_content=(row.get("content") or "")[:200],
+                    reason=f"memory_reflection: {reason}"[:300],
+                )
+                stats["profile_invalidated"] += 1
+
+    # ---- 项目画像 LLM 整理 ---------------------------------------------------
+
+    def _load_project_profile_store(self):
+        """按当前反思任务同一个 db 加载项目画像库。"""
+        from backend.memory.project_profile import ProjectProfileStore
+
+        store = ProjectProfileStore(self.db)
+        store.load()
+        return store
+
+    async def _reflect_project_profiles(self, tracker=None) -> Dict[str, int]:
+        """对项目画像按 (project_key, category) 分组做 LLM MERGE / INVALIDATE。"""
+        stats: Dict[str, int] = {
+            "project_profile_scanned": 0,
+            "project_profile_merged": 0,
+            "project_profile_invalidated": 0,
+            "project_profile_llm_available": 0,
+        }
+        try:
+            store = self._load_project_profile_store()
+            rows: List[dict] = []
+            for project_key in store.projects():
+                for entry in store.list(project_key) or []:
+                    row = dict(entry)
+                    row["project_key"] = project_key
+                    rows.append(row)
+        except Exception as exc:  # noqa: BLE001 — 画像读取失败不拖垮反思任务
+            logger.warning(f"项目画像反思加载失败: {exc}")
+            return stats
+        stats["project_profile_scanned"] = len(rows)
+        llm = self._resolve_llm()
+        stats["project_profile_llm_available"] = 1 if llm is not None else 0
+        if llm is None or len(rows) < 2:
+            return stats
+
+        grouped: Dict[tuple, List[dict]] = {}
+        for row in rows:
+            key = (
+                str(row.get("project_key") or ""),
+                str(row.get("category") or "convention"),
+            )
+            grouped.setdefault(key, []).append(row)
+        for (project_key, category), entries in grouped.items():
+            if len(entries) < 2:
+                continue
+            self._check_cancelled()
+            ordered = sorted(
+                entries, key=lambda r: int(r.get("created_at") or 0), reverse=True
+            )[: self.LLM_GROUP_LIMIT]
+            lines = [
+                f"{i}. {(r.get('content') or '')[: self.LLM_CONTENT_TRUNC]}"
+                for i, r in enumerate(ordered, 1)
+            ]
+            prompt = (
+                f"你是项目画像整理器。下面是同一项目（{project_key}）同一类别"
+                f"（{category}）下的近期画像条目。请输出一个 JSON 数组，"
+                "每项只允许两种操作：\n"
+                '1. {"op": "MERGE", "ids": [<同一主题的多条编号，2 条以上>], '
+                '"content": "<合并精炼后的一条项目约定/事实，不超过 120 字>"}\n'
+                '2. {"op": "INVALIDATE", "id": <编号>, "reason": '
+                '"<为什么已被更晚的记忆否定或过时>"}\n'
+                "规则：只在列表内部操作，编号必须真实存在；不同主题不要强行合并；"
+                "没有值得整理的就输出 []。只输出 JSON，无其他文字。\n\n"
+                + "\n".join(lines)
+            )
+            try:
+                content = await self._chat(llm, prompt, tracker)
+                for op_obj in self._parse_ops(content):
+                    self._apply_project_profile_op(
+                        op_obj, ordered, project_key, category, store, stats
+                    )
+            except EvolutionTaskCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001 — 单组失败不拖垮任务
+                logger.warning(
+                    f"项目画像反思组处理失败({project_key}/{category}): {exc}"
+                )
+        return stats
+
+    def _apply_project_profile_op(
+        self,
+        op_obj: dict,
+        sample: List[dict],
+        project_key: str,
+        category: str,
+        store,
+        stats: Dict[str, int],
+    ) -> None:
+        """应用一条项目画像 LLM 操作（编号 1-based）。"""
+        op = str(op_obj.get("op", "")).upper()
+        if op == "MERGE":
+            members: List[dict] = []
+            for raw_idx in op_obj.get("ids") or []:
+                try:
+                    idx = int(raw_idx) - 1
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx < len(sample):
+                    row = sample[idx]
+                    if all(m.get("id") != row.get("id") for m in members):
+                        members.append(row)
+            merged = str(op_obj.get("content") or "").strip()[:200]
+            if len(members) < 2 or not merged:
+                return
+            newest = max(members, key=lambda r: int(r.get("created_at") or 0))
+            importance = max(int(m.get("importance") or 5) for m in members)
+            new_id = store.merge_entries(
+                project_key,
+                [m.get("id") for m in members],
+                merged,
+                category=category,
+                importance=importance,
+                supersedes_id=newest.get("id"),
+            )
+            if not new_id:
+                return
+            for member in members:
+                _write_evolution_log(
+                    self.db,
+                    memory_type="project_profile",
+                    memory_id=member["id"],
+                    operation="reflect_merge",
+                    before_content=(member.get("content") or "")[:80],
+                    after_content=merged,
+                    reason="memory_reflection: project_profile merge",
+                )
+            stats["project_profile_merged"] += 1
+        elif op == "INVALIDATE":
+            try:
+                idx = int(op_obj.get("id")) - 1
+            except (TypeError, ValueError):
+                return
+            if not 0 <= idx < len(sample):
+                return
+            row = sample[idx]
+            reason = str(op_obj.get("reason") or "negated by newer fact")[:200]
+            if store.invalidate_entry(row.get("id")):
+                _write_evolution_log(
+                    self.db,
+                    memory_type="project_profile",
+                    memory_id=row["id"],
+                    operation="reflect_invalidate",
+                    before_content=(row.get("content") or "")[:200],
+                    reason=f"memory_reflection: {reason}"[:300],
+                )
+                stats["project_profile_invalidated"] += 1
 
     # ---- 主流程 -------------------------------------------------------------
 
@@ -2444,7 +2752,12 @@ class MemoryReflectionTask(BaseEvolutionTask):
             stats.update(scan_stats)
             stats["scanned"] = len(rows)
             if backlog_cursor is not None:
-                stats["reflection_backlog_cursor_ms"] = backlog_cursor
+                if isinstance(backlog_cursor, tuple):
+                    stats["reflection_backlog_cursor_ms"] = int(backlog_cursor[0])
+                    if backlog_cursor[1] is not None:
+                        stats["reflection_backlog_cursor_id"] = backlog_cursor[1]
+                else:
+                    stats["reflection_backlog_cursor_ms"] = backlog_cursor
             self._report_progress(
                 "collect",
                 "扫描记忆",
@@ -2472,6 +2785,8 @@ class MemoryReflectionTask(BaseEvolutionTask):
             stats["merged"] = llm_stats["merged"]
             stats["invalidated"] = llm_stats["invalidated"]
             stats["llm_available"] = self._resolve_llm() is not None
+            stats.update(await self._reflect_user_profiles(tracker))
+            stats.update(await self._reflect_project_profiles(tracker))
 
             description = (
                 f"记忆反思完成: 扫描 {stats['scanned']}"

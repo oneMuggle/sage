@@ -15,7 +15,7 @@ from typing import List, Optional
 from backend.domain.memory import MemoryContext
 from backend.memory import ConsolidationPipeline, MemoryManager
 from backend.memory.auto_tag import extract_tags
-from backend.memory.embedder_factory import create_embedder
+from backend.memory.embedder_factory import get_shared_embedder, set_shared_embedder
 from backend.memory.manager import classify_memory_type
 from backend.memory.vector_store import VectorStore
 
@@ -72,7 +72,9 @@ class MemoryAdapter:
         # E9-1 (P9) + Round 1: 嵌入器工厂 —— 缺省 HashEmbedder (零依赖);
         # SAGE_EMBEDDER=onnx 且模型文件就位时升级为 ONNX 语义嵌入 (512 维);
         # SAGE_EMBEDDER=model 且端点配置时升级为 HTTP 语义嵌入 (ModelEmbedder)。
-        self.embedder = create_embedder()
+        # 走进程级共享单例 —— 冲突消解的语义判定要用同一个实例，
+        # 否则 ONNX 模型会被重复加载一份（~40 MB）。
+        self.embedder = get_shared_embedder()
         # Round 1: 向量回填线程一次性标志（防重入）
         self._backfill_started = False
         # 用户画像（USER.md 概念）: 缺省惰性取全局单例,失败时降级为 None
@@ -129,6 +131,7 @@ class MemoryAdapter:
         向量不迁移 (嵌入语义变更后旧向量无迁移价值), 新写入进新表。
         """
         self.embedder = embedder
+        set_shared_embedder(embedder)
         table_name = (
             "memories_vec"
             if embedder.dimensions == 256
@@ -570,30 +573,13 @@ class MemoryAdapter:
         即时反思。触发器未装配 scheduler 时为静默 no-op。
         """
         try:
-            from backend.memory.scope import derive_write_scope
-            from backend.scheduler.evolution_trigger import get_evolution_trigger
+            from backend.scheduler.evolution_trigger import notify_memory_write
         except Exception:  # noqa: BLE001 — 触发器模块缺失 → 静默 no-op
             return
-
-        scope: str = "user"
-        project_key: Optional[str] = None
-        episodic = getattr(self.memory_manager, "episodic", None)
-        db = getattr(episodic, "db", None)
-        if db is not None:
-            try:
-                scope, project_key = derive_write_scope(db, session_id)
-            except Exception:  # noqa: BLE001 — 作用域解析失败退回 user
-                scope, project_key = "user", None
-
         try:
-            trigger = get_evolution_trigger()
-            await trigger.on_memory_written(
-                memory_id or "", scope=scope, project_key=project_key
+            await notify_memory_write(
+                self.memory_manager, memory_id or "", conflict_op, session_id
             )
-            if conflict_op == "add":
-                await trigger.on_conflict_add(
-                    memory_id or "", scope=scope, project_key=project_key
-                )
         except Exception:  # noqa: BLE001 — trigger 失败不打断主流程
             logger.debug("evolution trigger failed", exc_info=True)
 
@@ -672,18 +658,32 @@ class MemoryAdapter:
             )
 
     def recent_fact_contents(self, limit: int = 20) -> List[str]:
-        """近期 episodic+semantic 记忆内容列表（供提取器 existing_facts 去重）。
+        """近期 episodic+semantic 记忆与用户画像内容列表（供提取器去重）。
 
         best-effort：任何失败返回空列表，不影响记忆写入主流程。
         """
         contents: List[str] = []
         try:
-            half = max(1, limit // 2)
+            # 先取画像并为其保留名额，避免 episodic/semantic 占满 limit
+            # 后画像内容被尾部截断（画像正是自动抽取偏好/目标的主落点）。
+            profile_contents: List[str] = []
+            if self.user_profile is not None:
+                profile_cap = max(1, min(limit // 2, max(2, limit // 4)))
+                for entry in self.user_profile.list() or []:
+                    text = str(entry.get("content") or "").strip()
+                    if text:
+                        profile_contents.append(text[:100])
+                        if len(profile_contents) >= profile_cap:
+                            break
+            half = max(1, (limit - len(profile_contents)) // 2)
             for store in (self.memory_manager.episodic, self.memory_manager.semantic):
                 for mem in store.get_recent(limit=half) or []:
                     text = (mem.get("summary") or mem.get("content") or "").strip()
                     if text:
                         contents.append(text[:100])
+            # 自动抽取的 preference/goal/environment 会写入 user_profile，
+            # 不在这两个表里；不带上画像内容时提取器会把同一偏好每轮重抽。
+            contents.extend(profile_contents)
         except Exception as exc:  # noqa: BLE001 — 去重提示失败可容忍
             logger.debug(f"读取近期记忆内容失败(existing_facts 降级为空): {exc}")
         return contents[:limit]

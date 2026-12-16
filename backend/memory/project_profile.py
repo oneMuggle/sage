@@ -191,6 +191,8 @@ class ProjectProfileStore:
                 "importance": importance,
                 "source": source,
                 "created_at": now,
+                "invalidated_at": 0,
+                "supersedes_id": None,
             }
         )
         logger.debug(f"Project profile saved: [{project_key}] [{category}] {content[:30]}")
@@ -213,14 +215,125 @@ class ProjectProfileStore:
             return True
         return False
 
+    def invalidate_entry(self, profile_id: str) -> bool:
+        """软失效单条项目画像（保留行供审计，不刷新冻结快照）。"""
+        if not profile_id:
+            return False
+        conn = self.db.get_connection()
+        row = conn.execute(
+            "SELECT project_key FROM project_profile "
+            "WHERE id = ? AND (invalidated_at = 0 OR invalidated_at IS NULL)",
+            (profile_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        key = row["project_key"]
+        now = _now_ms()
+        cursor = conn.execute(
+            "UPDATE project_profile SET invalidated_at = ?, updated_at = ? "
+            "WHERE id = ? AND (invalidated_at = 0 OR invalidated_at IS NULL)",
+            (now, now, profile_id),
+        )
+        conn.commit()
+        if cursor.rowcount <= 0:
+            return False
+        self._by_project[key] = [
+            e for e in self._by_project.get(key, []) if e.get("id") != profile_id
+        ]
+        return True
+
+    def merge_entries(
+        self,
+        project_key: str,
+        member_ids: List[str],
+        content: str,
+        category: str = "convention",
+        importance: int = 6,
+        supersedes_id: Optional[str] = None,
+    ) -> Optional[str]:
+        """写入一条合并产物并软失效成员；写失败时不动成员。"""
+        project_key = (project_key or "").strip()
+        content = (content or "").strip()
+        if not project_key or not content:
+            return None
+
+        from backend.memory.safety import get_scanner
+
+        scan = get_scanner().scan_write(content)
+        if scan.blocked:
+            logger.warning(
+                f"Project profile merge blocked: {scan.reason} (threat={scan.threat_level})"
+            )
+            return None
+        if category not in VALID_CATEGORIES:
+            category = "convention"
+        importance = max(1, min(int(importance), 10))
+        content = content[:200]
+
+        profile_id = uuid.uuid4().hex
+        now = _now_ms()
+        conn = self.db.get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO project_profile "
+                "(id, project_key, content, category, importance, source, "
+                "created_at, updated_at, invalidated_at, supersedes_id) "
+                "VALUES (?, ?, ?, ?, ?, 'evolution', ?, ?, 0, ?)",
+                (
+                    profile_id,
+                    project_key,
+                    content,
+                    category,
+                    importance,
+                    now,
+                    now,
+                    supersedes_id,
+                ),
+            )
+            for member_id in member_ids:
+                conn.execute(
+                    "UPDATE project_profile SET invalidated_at = ?, updated_at = ? "
+                    "WHERE id = ? AND project_key = ? "
+                    "AND (invalidated_at = 0 OR invalidated_at IS NULL)",
+                    (now, now, member_id, project_key),
+                )
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 — 合并失败保持原条目可用
+            conn.rollback()
+            logger.warning(f"Project profile merge failed: {exc}")
+            return None
+
+        entries = self._by_project.setdefault(project_key, [])
+        member_set = set(member_ids)
+        self._by_project[project_key] = [
+            e for e in entries if e.get("id") not in member_set
+        ]
+        self._by_project[project_key].append(
+            {
+                "id": profile_id,
+                "project_key": project_key,
+                "content": content,
+                "category": category,
+                "importance": importance,
+                "source": "evolution",
+                "created_at": now,
+                "invalidated_at": 0,
+                "supersedes_id": supersedes_id,
+            }
+        )
+        return profile_id
+
     # ---- 内部实现 ----------------------------------------------------------
 
     def _query_all(self) -> List[Dict[str, Any]]:
         try:
             conn = self.db.get_connection()
             rows = conn.execute(
-                "SELECT id, project_key, content, category, importance, source, created_at "
-                "FROM project_profile ORDER BY importance DESC, created_at ASC"
+                "SELECT id, project_key, content, category, importance, source, "
+                "created_at, invalidated_at, supersedes_id "
+                "FROM project_profile "
+                "WHERE (invalidated_at = 0 OR invalidated_at IS NULL) "
+                "ORDER BY importance DESC, created_at ASC"
             ).fetchall()
             return [
                 {
@@ -231,6 +344,8 @@ class ProjectProfileStore:
                     "importance": max(1, min(int(row["importance"] or 5), 10)),
                     "source": row["source"],
                     "created_at": row["created_at"],
+                    "invalidated_at": row["invalidated_at"] or 0,
+                    "supersedes_id": row["supersedes_id"],
                 }
                 for row in rows
             ]

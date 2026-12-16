@@ -29,6 +29,10 @@ def test_get_memory_manager_returns_memory_manager() -> None:
     """返回值应为 MemoryManager 实例。"""
     mm = get_memory_manager()
     assert isinstance(mm, MemoryManager)
+    # 与 win7 对齐：全局 manager 必须注入共享嵌入器入口，语义冲突
+    # 消解/反思语义去重才会真正启用（缺省工厂降级 Hash 时 is_semantic=False）。
+    assert callable(mm.embedder)
+    assert mm.embedder() is not None
 
 
 def test_singleton_preserves_working_memory() -> None:

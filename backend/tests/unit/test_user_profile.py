@@ -402,3 +402,58 @@ class TestUserProfileSessionSnapshot:
         assert len(store._session_snapshots) == _SESSION_CACHE_MAX
         assert "sess_000" not in store._session_snapshots
         assert f"sess_{_SESSION_CACHE_MAX:03d}" in store._session_snapshots
+
+
+class TestUserProfileSemanticDedupe:
+    """语义嵌入器可用时，同义改写的画像走 supersedes 而非继续堆积。"""
+
+    class _CoffeeEmbedder:
+        is_semantic = True
+        dimensions = 2
+
+        def encode_batch(self, texts):
+            return [
+                [1.0, 0.0] if "咖啡" in text else [0.0, 1.0] for text in texts
+            ]
+
+    class _NonSemanticEmbedder:
+        is_semantic = False
+        dimensions = 2
+
+        def encode_batch(self, texts):
+            raise AssertionError("非语义嵌入器不应触发语义匹配")
+
+    def test_semantic_paraphrase_supersedes_old_entry(self, db):
+        store = UserProfileStore(db, embedder=self._CoffeeEmbedder())
+        store.load()
+        first = store.add("用户喜欢喝黑咖啡", category="preference")
+        second = store.add("用户偏好无糖美式咖啡", category="preference")
+
+        assert first is not None
+        assert second is not None
+        assert second != first
+        active = store.list()
+        assert len(active) == 1
+        assert active[0]["id"] == second
+        assert active[0]["supersedes_id"] == first
+
+    def test_non_semantic_embedder_keeps_literal_threshold_behavior(self, db):
+        store = UserProfileStore(db, embedder=self._NonSemanticEmbedder())
+        store.load()
+        store.add("用户喜欢喝黑咖啡", category="preference")
+        store.add("用户偏好无糖美式咖啡", category="preference")
+        assert len(store.list()) == 2
+
+    def test_invalidate_entry_soft_invalidates_without_refreshing_snapshot(self, store):
+        pid = store.add("第一条画像", category="preference")
+        snapshot = store.get_snapshot()
+
+        assert store.invalidate_entry(pid) is True
+        assert store.invalidate_entry(pid) is False
+        assert store.list() == []
+        # 冻结快照不因后台软失效而中途变化
+        assert store.get_snapshot() == snapshot
+        row = store.db.get_connection().execute(
+            "SELECT invalidated_at FROM user_profile WHERE id = ?", (pid,)
+        ).fetchone()
+        assert row["invalidated_at"] > 0

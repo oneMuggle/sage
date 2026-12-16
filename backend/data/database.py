@@ -1029,7 +1029,9 @@ class Database:
                 importance INTEGER DEFAULT 5 CHECK (importance BETWEEN 1 AND 10),
                 source TEXT NOT NULL DEFAULT 'manual',
                 created_at INTEGER NOT NULL,
-                updated_at INTEGER
+                updated_at INTEGER,
+                invalidated_at INTEGER DEFAULT 0,
+                supersedes_id TEXT
             )
         """)
         cursor.execute("""
