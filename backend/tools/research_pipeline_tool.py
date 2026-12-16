@@ -21,6 +21,7 @@ action = status | init | confirm | skip | advance | reopen | reset | artifacts
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -50,6 +51,34 @@ from backend.research_pipeline.store import PipelineStateRepository
 from backend.research_writing.references import check_draft_citations
 
 from .base import BaseTool, ToolResult, ToolSchema
+
+
+def _run_async(coro: Any) -> Any:
+    """同步 execute 内执行协程：WRITE_LOCAL 工具会被 agent 直接在事件循环内
+    同步调用，此时裸 asyncio.run 会抛 RuntimeError；检测到运行中循环时换到
+    独立线程执行（沿用 parse_document_tool / wiki_tool 的桥接模式）。"""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    box: List[Any] = []
+    errors: List[BaseException] = []
+
+    def _runner() -> None:
+        loop = asyncio.new_event_loop()
+        try:
+            box.append(loop.run_until_complete(coro))
+        except BaseException as exc:  # noqa: BLE001 — 原样回抛给调用方
+            errors.append(exc)
+        finally:
+            loop.close()
+
+    thread = threading.Thread(target=_runner, name="research-pipeline-bridge")
+    thread.start()
+    thread.join()
+    if errors:
+        raise errors[0]
+    return box[0]
 
 _ACTIONS = (
     "status",
@@ -525,7 +554,7 @@ class ResearchPipelineTool(BaseTool):
             llm_call = self._llm_call()
         except RuntimeError as exc:
             return ToolResult(success=False, error=f"llm_unavailable: {exc}")
-        report = asyncio.run(
+        report = _run_async(
             run_all_modes(
                 paper_content=content,
                 stage=str(kwargs.get("stage") or ""),
@@ -590,7 +619,7 @@ class ResearchPipelineTool(BaseTool):
             )
             return reports, report
 
-        reports, report = asyncio.run(_run())
+        reports, report = _run_async(_run())
         data = report.to_dict()
         data["grounding"] = {
             "checked": paper_keys is not None,
@@ -673,20 +702,24 @@ class ResearchPipelineTool(BaseTool):
                 status=WritingSessionStatus.DRAFTING,
                 outline=None,
             )
-            outline = await agent.generate_outline(
-                session=session,
-                brief=brief,
-                template=template,
-                papers=papers,
-                outline_hint=outline_hint,
-                claims=claims,
-            )
-            return chosen, outline
+            try:
+                outline = await agent.generate_outline(
+                    session=session,
+                    brief=brief,
+                    template=template,
+                    papers=papers,
+                    outline_hint=outline_hint,
+                    claims=claims,
+                )
+            except (RuntimeError, ValueError) as exc:
+                return chosen, None, str(exc)
+            return chosen, outline, None
 
-        try:
-            chosen_template_id, outline = asyncio.run(_run())
-        except RuntimeError as exc:
-            return ToolResult(success=False, error=f"outline_failed: {exc}")
+        chosen_template_id, outline, outline_error = _run_async(_run())
+        if outline is None:
+            return ToolResult(
+                success=False, error=f"outline_failed: {outline_error}"
+            )
         return ToolResult(
             success=True,
             content={
