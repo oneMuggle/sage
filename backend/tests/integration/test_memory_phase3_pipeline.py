@@ -66,7 +66,8 @@ class PromptAwareLLM:
         self.prompts: list = []
 
     async def chat(self, messages):
-        prompt = messages[0].content
+        first = messages[0]
+        prompt = first.get("content", "") if isinstance(first, dict) else first.content
         self.prompts.append(prompt)
         if "请归纳" in prompt:
             return SimpleNamespace(content=self.summary)

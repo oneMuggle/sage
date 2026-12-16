@@ -5,7 +5,7 @@
 累积计数达阈值时向 scheduler_service 提交一次性 run-now 请求。
 
 设计要点（对标 deepseek-harness compactIfNeeded）：
-- 写入计数触发：累计 >= WRITE_THRESHOLD 条 → 触发增量 consolidation
+- 写入计数触发：累计 >= WRITE_THRESHOLD 条 → 触发增量 reflection（去重/合并）
 - 冲突 ADD 触发：冲突消解返回 ADD（非 UPDATE）→ 触发即时 reflection
 - 爆发检测：同一 scope+project 在 BURST_WINDOW_S 内写入 >= BURST_THRESHOLD
   条 → 触发去重（dedupe）
@@ -17,6 +17,7 @@ scheduler_service 不可用时静默 no-op，绝不抛异常。
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -79,7 +80,9 @@ class EvolutionTrigger:
     ) -> None:
         """记忆写入后调用。
 
-        累计写入达 WRITE_THRESHOLD 时触发增量 consolidation（清理计数器）。
+        累计写入达 WRITE_THRESHOLD 时触发增量 reflection（清理计数器）。
+        合并/去重由 MemoryReflectionTask 负责；memory_consolidation 只做
+        晋升与重要性衰减，由每周定时任务执行。
         同一 scope+project 在 BURST_WINDOW_S 内写入达 BURST_THRESHOLD 时
         触发增量 dedupe（清理爆发窗口）。
 
@@ -101,7 +104,7 @@ class EvolutionTrigger:
         if self._write_counters[scope_key] >= self._write_threshold:
             if self._should_trigger("incremental_consolidation"):
                 await self._request_run(
-                    "memory_consolidation", "incremental_consolidation"
+                    "memory_reflection", "incremental_consolidation"
                 )
             self._write_counters[scope_key] = 0
 
@@ -227,3 +230,55 @@ def set_evolution_trigger_scheduler(scheduler_service: Any) -> None:
     """lifespan 启动时调用，把 scheduler_service 注入到全局单例。"""
     trigger = get_evolution_trigger()
     trigger._scheduler = scheduler_service  # noqa: SLF001
+
+
+async def notify_memory_write(
+    memory_manager: Any,
+    memory_id: str,
+    conflict_op: Optional[str],
+    session_id: Optional[str],
+) -> None:
+    """统一的写入后触发器通知（best-effort，不向调用方抛异常）。"""
+    try:
+        from backend.memory.scope import derive_write_scope
+
+        scope, project_key = "user", None
+        db = getattr(getattr(memory_manager, "episodic", None), "db", None)
+        if db is not None and session_id:
+            try:
+                scope, project_key = derive_write_scope(db, session_id)
+            except Exception:  # noqa: BLE001 — scope 解析失败退回 user
+                scope, project_key = "user", None
+        trigger = get_evolution_trigger()
+        await trigger.on_memory_written(
+            memory_id or "", scope=scope, project_key=project_key
+        )
+        if conflict_op == "add":
+            await trigger.on_conflict_add(
+                memory_id or "", scope=scope, project_key=project_key
+            )
+    except Exception:  # noqa: BLE001 — 触发失败不打断主流程
+        logger.debug("evolution trigger notify failed", exc_info=True)
+
+
+def notify_memory_write_soon(
+    memory_manager: Any,
+    memory_id: str,
+    conflict_op: Optional[str],
+    session_id: Optional[str],
+) -> None:
+    """同步入口桥接：有运行 loop 则 create_task，否则 asyncio.run。"""
+    coro = notify_memory_write(memory_manager, memory_id, conflict_op, session_id)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            asyncio.run(coro)
+        except Exception:  # noqa: BLE001 — 触发失败不打断主流程
+            logger.debug("evolution trigger notify failed", exc_info=True)
+        return
+    try:
+        loop.create_task(coro)
+    except Exception:  # noqa: BLE001 — 无法调度时关闭协程避免告警
+        coro.close()
+        logger.debug("evolution trigger task scheduling failed", exc_info=True)

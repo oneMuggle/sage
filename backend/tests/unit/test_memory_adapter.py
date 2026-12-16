@@ -6,6 +6,7 @@
 - compress(): 压缩工作记忆
 """
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -481,3 +482,25 @@ class TestMemoryAdapterProfileIntegration:
         # store() 把 tags=[category] 放进 metadata
         call_kwargs = mock_memory_manager.memorize.call_args[1]
         assert call_kwargs["metadata"]["tags"] == ["preference"]
+
+
+def test_recent_fact_contents_includes_user_profile():
+    """自动抽取偏好落到 user_profile 后，提取器 known-facts 也必须看得到。"""
+
+    class _EmptyStore:
+        def get_recent(self, limit):
+            return []
+
+    class _Manager:
+        episodic = _EmptyStore()
+        semantic = _EmptyStore()
+
+    profile = SimpleNamespace(
+        list=lambda: [{"content": "用户偏好简洁回答"}, {"content": "用户目标是发布论文"}]
+    )
+    adapter = MemoryAdapter(_Manager(), user_profile=profile)
+
+    contents = adapter.recent_fact_contents(limit=4)
+
+    assert "用户偏好简洁回答" in contents
+    assert "用户目标是发布论文" in contents

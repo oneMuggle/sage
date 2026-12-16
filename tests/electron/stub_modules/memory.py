@@ -154,8 +154,12 @@ def _list(ctx, body, **_):
             f"SELECT id, content, session_id, created_at FROM {table} ORDER BY created_at DESC",
         ).fetchall()
         breakdown[layer] = len(rows)
-        if layer_filter and layer_filter != layer:
-            continue
+        if layer_filter:
+            if layer_filter == "long_term":
+                if layer not in ("episodic", "semantic"):
+                    continue
+            elif layer_filter != layer:
+                continue
         for r in rows:
             items.append({
                 "id": r[0],

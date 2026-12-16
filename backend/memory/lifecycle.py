@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 # 注入 LLM 提取器的「已知事实」条数上限——太少去重不生效，太多撑爆 prompt。
 KNOWN_FACTS_RECALL_LIMIT = 8
 
+#: 画像 known-facts 最多追加条数（避免撑爆提取 prompt）。
+PROFILE_KNOWN_FACTS_LIMIT = 4
+
 
 def _supports_kwarg(func: Any, name: str) -> bool:
     """Whether ``func`` accepts the keyword argument ``name``.
@@ -257,6 +260,21 @@ class MemoryLifecycleManager:
                 content = str(row.get("content") or "").strip()
                 if content:
                     facts.append(content)
+        # user_profile 的项目偏好/目标/环境不经过 recall；不带上画像
+        # 内容时提取器会把同一偏好每轮重新抽成新事实。
+        try:
+            from backend.memory.user_profile import get_user_profile
+
+            profile_added = 0
+            for entry in get_user_profile().list() or []:
+                content = str(entry.get("content") or "").strip()
+                if content:
+                    facts.append(content)
+                    profile_added += 1
+                    if profile_added >= PROFILE_KNOWN_FACTS_LIMIT:
+                        break
+        except Exception:  # noqa: BLE001 — 画像读取失败不影响已知事实
+            logger.warning("on_turn_complete: collect profile known facts failed", exc_info=True)
         return facts
 
     async def on_turn_complete(

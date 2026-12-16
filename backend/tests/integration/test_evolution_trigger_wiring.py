@@ -145,7 +145,7 @@ class TestTriggerWiring:
         assert ("memory_reflection", "conflict_add_reflection") in scheduler.calls
 
     def test_write_threshold_schedules_consolidation(self, lifecycle, scheduler):
-        """写入计数达阈值 → 调度 memory_consolidation。"""
+        """写入计数达阈值 → 调度负责合并的 memory_reflection。"""
         _run(
             lifecycle.on_turn_complete(
                 "sess-1",
@@ -155,7 +155,7 @@ class TestTriggerWiring:
                 ],
             )
         )
-        assert ("memory_consolidation", "incremental_consolidation") in scheduler.calls
+        assert ("memory_reflection", "incremental_consolidation") in scheduler.calls
 
     def test_memory_written_event_still_emitted(self, lifecycle):
         """接线不应影响既有 memory_written 事件。"""
@@ -192,7 +192,7 @@ class TestTriggerWiring:
                 ],
             )
         )
-        assert ("memory_consolidation", "incremental_consolidation") in scheduler.calls
+        assert ("memory_reflection", "incremental_consolidation") in scheduler.calls
         assert ("memory_reflection", "conflict_add_reflection") not in scheduler.calls
 
     def test_missing_scheduler_is_noop(self, restore_singleton):

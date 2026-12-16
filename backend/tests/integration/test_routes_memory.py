@@ -172,11 +172,19 @@ async def test_memory_list_pagination_envelope(client):
     """``page`` / ``page_size`` clamp + envelope 字段。"""
     await client.post(
         f"{PREFIX}/memory/save",
-        json={"content": "P 测试1", "memory_type": "episodic"},
+        json={
+            "content": "P 测试1",
+            "memory_type": "episodic",
+            "conflict_check": False,
+        },
     )
     await client.post(
         f"{PREFIX}/memory/save",
-        json={"content": "P 测试2", "memory_type": "episodic"},
+        json={
+            "content": "P 测试2",
+            "memory_type": "episodic",
+            "conflict_check": False,
+        },
     )
 
     resp = await client.get(

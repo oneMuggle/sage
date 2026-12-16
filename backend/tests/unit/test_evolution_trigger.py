@@ -1,7 +1,7 @@
 """EvolutionTrigger 单元测试。
 
 覆盖：
-- 写入计数达阈值 → 触发 incremental_consolidation
+- 写入计数达阈值 → 触发 memory_reflection（incremental_consolidation 标签）
 - 爆发检测 → 触发 burst_dedupe
 - 冲突 ADD → 触发 conflict_add_reflection
 - 防抖（cooldown）
@@ -50,7 +50,7 @@ def burst_trigger(mock_scheduler):
 
 
 def _run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 class TestWriteThreshold:
@@ -63,7 +63,7 @@ class TestWriteThreshold:
         for i in range(3):
             _run(trigger.on_memory_written(f"m{i}", scope="user"))
         mock_scheduler.launch_evolution_task.assert_called_once_with(
-            "memory_consolidation", trigger="incremental_consolidation"
+            "memory_reflection", trigger="incremental_consolidation"
         )
 
     def test_counter_resets_after_trigger(self, trigger, mock_scheduler):
@@ -164,7 +164,7 @@ class TestPlainSchedulerBinding:
         )
         _run(trigger.on_memory_written("m1", scope="user"))
         assert scheduler.calls == [
-            ("memory_consolidation", "incremental_consolidation")
+            ("memory_reflection", "incremental_consolidation")
         ]
 
     def test_conflict_trigger_kwarg_passed_to_plain_object(self):
@@ -196,4 +196,30 @@ class TestPlainSchedulerBinding:
             cooldown_s=0.0,
         )
         _run(trigger.on_memory_written("m1", scope="user"))
-        assert scheduler.calls == ["memory_consolidation"]
+        assert scheduler.calls == ["memory_reflection"]
+
+
+class TestNotifyMemoryWrite:
+    def test_add_triggers_conflict_reflection(self, monkeypatch):
+        """统一通知入口：写入会计数，ADD 额外触发即时反思。"""
+        from backend.scheduler import evolution_trigger as mod
+
+        class _SpyTrigger:
+            def __init__(self):
+                self.calls = []
+
+            async def on_memory_written(self, memory_id, scope=None, project_key=None):
+                self.calls.append(("written", memory_id, scope, project_key))
+
+            async def on_conflict_add(self, memory_id, scope=None, project_key=None):
+                self.calls.append(("conflict_add", memory_id, scope, project_key))
+
+        spy = _SpyTrigger()
+        monkeypatch.setattr(mod, "get_evolution_trigger", lambda: spy)
+
+        _run(mod.notify_memory_write(None, "m1", "add", "sess-1"))
+
+        assert spy.calls == [
+            ("written", "m1", "user", None),
+            ("conflict_add", "m1", "user", None),
+        ]

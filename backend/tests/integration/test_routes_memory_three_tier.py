@@ -96,6 +96,43 @@ async def test_memory_list_all_layers_includes_working_and_summary(
 
 
 @pytest.mark.asyncio()
+async def test_memory_list_long_term_excludes_working_and_summary(
+    client,
+    setup_test_db,
+):
+    """``type=long_term`` 只返回长期记忆（episodic + semantic）。"""
+    from backend.memory.registry import get_memory_manager, reset_memory_manager
+
+    reset_memory_manager()
+    mm = get_memory_manager()
+    ensure_session(setup_test_db, "s-api-lt")
+    mm.add_to_working("user", "in-progress message", session_id="s-api-lt")
+    mm.summary_store.create(
+        session_id="s-api-lt", content="summary text", status="ready"
+    )
+    mm.episodic.save(content="episodic fact", importance=5, session_id="s-api-lt")
+    mm.semantic.save(content="semantic fact", session_id="s-api-lt")
+
+    resp = await client.get(
+        f"{PREFIX}/memory/list",
+        params={"session_id": "s-api-lt", "type": "long_term"},
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["layer"] == "long_term"
+    sources = {item.get("source") for item in body["items"]}
+    assert sources == {"episodic", "semantic"}
+    assert body["source_breakdown"]["working"] == 0
+    assert body["source_breakdown"]["session_summary"] == 0
+    assert body["source_breakdown"]["episodic"] >= 1
+    assert body["source_breakdown"]["semantic"] >= 1
+    assert body["total"] == body["source_breakdown"]["episodic"] + body[
+        "source_breakdown"
+    ]["semantic"]
+
+
+@pytest.mark.asyncio()
 async def test_memory_list_source_breakdown_has_working_and_session_summary(
     client,
     setup_test_db,

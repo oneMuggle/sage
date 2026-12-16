@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from backend.data.database import get_database
 from backend.memory import get_memory_manager
+from backend.scheduler.evolution_trigger import notify_memory_write_soon
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +75,9 @@ class MemorySaveRequest(BaseModel):
     session_id: Optional[str] = None
     # P1 作用域轴: None/'auto' → 按会话绑定自动判定; 可显式 'user'/'project'/'global'
     scope: Optional[str] = None
-    # P3: true 时走 Mem0 风格冲突消解写入 (NOOP/UPDATE/ADD), 响应带 op 字段
-    conflict_check: bool = False
+    # P3: 默认走 Mem0 风格冲突消解写入 (NOOP/UPDATE/ADD), 响应带 op 字段；
+    # 显式传 false 保留直接追加语义。
+    conflict_check: bool = True
     # M3-Task 7: 资产中心手动追加 —— 给定时写入该专家私有层（None = 共享层）
     agent_id: Optional[str] = None
     # 2026-11-17 记忆详情化: 可读标题（可选）；缺省由存储层按内容确定性生成
@@ -653,6 +655,8 @@ def save_memory(data: MemorySaveRequest):
                 agent_id=data.agent_id,
                 title=data.title,
             )
+            if memory_id:
+                notify_memory_write_soon(mm, memory_id, op, data.session_id)
             return {"id": memory_id, "op": op, "status": "ok"}
         memory_id = mm.memorize(
             content=data.content,
@@ -666,6 +670,7 @@ def save_memory(data: MemorySaveRequest):
         )
         if not memory_id:
             raise HTTPException(status_code=422, detail="记忆未写入")
+        notify_memory_write_soon(mm, memory_id, None, data.session_id)
         return {"id": memory_id, "status": "ok"}
     except HTTPException:
         raise
