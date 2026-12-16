@@ -150,7 +150,7 @@ export const PANEL_DEFINITIONS: readonly PanelDefinition[] = [
     slot: 'right',
     label: '模型目录详情',
     migrationBatch: 'C',
-    currentOwner: 'pages/ModelCatalog.tsx（w-96 / w-[480px] 内联栏）',
+    currentOwner: 'pages/ModelCatalog.tsx（已收口 shared/ui/PanelShell，2026-12-16）',
   },
   {
     id: 'terminal',
