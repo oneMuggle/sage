@@ -65,6 +65,8 @@ ALIASES: Dict[str, str] = {
     # orch 对象整体转成 snake, ALIASES 缺对的话 _translate_key 翻不回 camel,
     # validate_settings_shape 白名单报 400 —— 设置页编排段任一保存都失败。
     "max_concurrent_subagents": "maxConcurrentSubagents",
+    # P2-R (2026-12-16): 单 run 子代理总数上限。
+    "max_total_subagents_per_run": "maxTotalSubagentsPerRun",
     "max_aggregate_chars": "maxAggregateChars",
     "max_subagent_result_chars": "maxSubagentResultChars",
     "max_retries": "maxRetries",
@@ -279,6 +281,8 @@ LEGAL_MODEL_SELECTIONS_KEYS: FrozenSet[str] = frozenset(
 LEGAL_ORCH_KEYS: FrozenSet[str] = frozenset(
     {
         "maxConcurrentSubagents",
+        # P2-R (2026-12-16): 单 run 子代理总数上限（0 = 不限）。
+        "maxTotalSubagentsPerRun",
         "maxAggregateChars",
         "maxSubagentResultChars",
         "maxRetries",

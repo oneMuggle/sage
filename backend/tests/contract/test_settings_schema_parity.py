@@ -184,11 +184,14 @@ def test_legal_orch_keys_is_stable() -> None:
     maxOptionsPerQuestion / maxClarifyQuestionsInPrompt /
     maxClarifyQuestionsPerRound)。2026-11-04 补 budgetMode（显式预算模式，
     取代 maxIterations==25 哨兵）。2026-11-23 补 allowDeepDecomposition
-    （M3.3 深层拆分开关）。
+    （M3.3 深层拆分开关）。2026-12-16 P2-R 补 maxTotalSubagentsPerRun
+    （单 run 子代理总数上限）。
     """
     assert frozenset(
         {
             "maxConcurrentSubagents",
+            # 2026-12-16 P2-R 单 run 子代理总数上限
+            "maxTotalSubagentsPerRun",
             "maxAggregateChars",
             "maxSubagentResultChars",
             "maxRetries",

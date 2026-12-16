@@ -685,6 +685,12 @@ async def _execute_plan_lanes(
 
     settings = load_orch_settings()
     sem = asyncio.Semaphore(settings.max_concurrent_subagents)
+    # P2-R: 全局子代理容量治理（与 ChatDispatcher / agent 工具共享席位池）。
+    from backend.orchestration.subagent_capacity import get_subagent_governor
+
+    governor = get_subagent_governor()
+    api_run_key = f"api-{plan.team_id}"
+    max_total = getattr(settings, "max_total_subagents_per_run", 24)
     data_dir = Path(get_database().db_path).parent
     scratch_root_dir = data_dir / settings.scratch_root / f"api-{plan.team_id}"
 
@@ -705,7 +711,17 @@ async def _execute_plan_lanes(
             )
 
         try:
-            async with sem:
+            # P2-R: 单 run 子代理总数上限 —— 超限 lane 直接 failed（不占席位）。
+            _cap_ok, _cap_used = governor.try_reserve_total(api_run_key, max_total)
+            if not _cap_ok:
+                _cap_err = (
+                    f"subagent_limit_per_run: 本 run 子代理总数上限"
+                    f"（{max_total}）已达（{_cap_used}）"
+                )
+                lane_registry.mark_failed(lane.lane_id, error=_cap_err)
+                task_registry.mark_failed(lane.task_id, error=_cap_err)
+                return
+            async with sem, governor.seat(api_run_key):
                 if was_cancelled():
                     return
                 task = task_registry.get_task(lane.task_id)

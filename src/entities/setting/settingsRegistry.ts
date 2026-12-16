@@ -378,6 +378,15 @@ export const settingsRegistry: Record<string, SettingMetadata> = {
     validate: (value) => (typeof value === 'number' && value >= 1 ? null : '并发数必须大于 0'),
     visibility: 'basic',
   },
+  // P2-R (2026-12-16): 单 run 子代理总数上限（0 = 不限）。
+  'orch.maxTotalSubagentsPerRun': orchNumber(
+    'orch.maxTotalSubagentsPerRun',
+    '单 run 子代理总数上限',
+    '每个 run 最多派生的子代理总数；0 = 不限',
+    24,
+    0,
+    1000,
+  ),
   'orch.maxRetries': orchNumber(
     'orch.maxRetries',
     '子任务重试次数',

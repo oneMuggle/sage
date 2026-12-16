@@ -16,7 +16,7 @@ triggers: [学术研究, 选题, 文献调研, 可行性报告, research-project
 
 - **9 阶段科研流水线**（`research_pipeline` 工具 / `/research` 工作区）：选题构思 → 文献调研 → 规划 → 写作 → 完整性自检 → 模拟审稿 → 修订 → 终检 → 定稿；支持 checkpoint 显式确认/带理由跳过、`reopen`（回退重做已到达阶段）与 `reset`（重置流水线）。
 - **结构化写作 / 定稿导出**（`/api/v1/research-writing`）：模板 → 大纲 → 分节写作 → 汇编 → 参考文献（APA/IEEE）+ DOCX/Markdown 导出；支持导入已有稿件。
-- **模拟审稿**（`/api/v1/peer-review`）：3 专业角色并发互盲 + 编辑综合；**7 模式完整性检查**（M1-M7）；**引用检查**（确定性，对照文献池校验 `[cite:key]`）。
+- **模拟审稿**（`/api/v1/peer-review`）：4 专业角色（含 Journal-Fit 期刊契合度，可传 `venue` 指定目标期刊/会议）并发互盲 + 编辑综合；**7 模式完整性检查**（M1-M7）；**引用检查**（确定性，对照文献池校验 `[cite:key]`）。
 - **单环节独立模式**：不初始化流水线也能单独运行审稿 / 完整性检查 / 引用检查 / 生成大纲（见下节）。
 
 ## 当前支持的功能（M1）
@@ -95,7 +95,7 @@ triggers: [学术研究, 选题, 文献调研, 可行性报告, research-project
 |---|---|---|---|
 | 只做完整性检查（7 模式） | `integrity_check` | `paper_content`（必填）、`stage?`、`ground_with_passport?` | LLM |
 | 只查引用 | `citation_check` | `paper_content`（必填）、`style?`（apa/ieee） | 无 LLM |
-| 只审稿 | `peer_review` | `paper_content`（必填）、`paper_title?`、`ground_with_passport?` | LLM |
+| 只审稿 | `peer_review` | `paper_content`（必填）、`paper_title?`、`venue?`（目标期刊/会议，Journal-Fit 用）、`ground_with_passport?` | LLM |
 | 只要大纲 | `outline` | `research_question`（必填）、`template_id?` | LLM |
 
 - 用户提到"只审稿 / 只查引用 / 只检查完整性 / 只要大纲"且不希望走完整流水线时，直接调用对应 action（稿件内容可由用户粘贴或从工作区文件读出后传入）。

@@ -33,6 +33,8 @@ function eventLabel(eventType: string): string {
     'task.resumed': '任务恢复',
     'task.waiting_input': '等待输入',
     'task.waiting_approval': '等待审批',
+    // P2-S：子代理运行中汇报（子→父）
+    'task.reported': '子代理汇报',
     'task.approval_requested': '请求审批',
     'task.approval_resolved': '审批已决',
     'task.step.started': '步骤开始',
@@ -95,7 +97,15 @@ function formatOffset(ms: number): string {
 }
 
 function extractPreview(payload: Record<string, unknown>): string | null {
-  const candidates = ['output_preview', 'preview', 'error', 'reason', 'name', 'tool_name'];
+  const candidates = [
+    'output_preview',
+    'preview',
+    'summary', // P2-S: task.reported 汇报摘要
+    'error',
+    'reason',
+    'name',
+    'tool_name',
+  ];
   for (const key of candidates) {
     const val = payload[key];
     if (typeof val === 'string' && val.length > 0) {

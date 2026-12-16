@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { revisionCoachApi } from '../../../shared/api/revisionCoachApi';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import { RevisionStage } from '../stages/RevisionStage';
-import type { PeerReviewReport, RevisionPatchView, RevisionSession } from '../types';
+import type { PeerReviewReport, RevisionPatchView, RevisionSession, RrMatrixView } from '../types';
 
 vi.mock('../../../shared/api/revisionCoachApi', () => ({
   revisionCoachApi: {
@@ -19,10 +19,25 @@ vi.mock('../../../shared/api/revisionCoachApi', () => ({
     getSession: vi.fn(),
     proposePatch: vi.fn(),
     applyPatch: vi.fn(),
+    rrMatrix: vi.fn(),
   },
 }));
 
 const mockApi = vi.mocked(revisionCoachApi);
+
+const EMPTY_MATRIX: RrMatrixView = {
+  items: [],
+  summary: {
+    total: 0,
+    applied: 0,
+    patch_pending: 0,
+    addressed: 0,
+    open: 0,
+    verified: 0,
+    verification_failed: 0,
+  },
+  findings_check: null,
+};
 
 const DRAFT = '我们在三个数据集上做了实验。实验只覆盖了单一模型，缺少对照。';
 
@@ -94,6 +109,7 @@ function setup(session: RevisionSession) {
 describe('RevisionStage 修订补丁闭环', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockApi.rrMatrix.mockResolvedValue(EMPTY_MATRIX);
   });
 
   it('提议补丁调用 API 并展示未应用条目', async () => {
@@ -153,5 +169,106 @@ describe('RevisionStage 修订补丁闭环', () => {
       }),
     );
     expect(screen.getByText(/第 1 轮应用 1 处修改/)).toBeInTheDocument();
+  });
+
+  it('R&R 追溯矩阵：展示汇总、行状态、复验徽标与原文复验', async () => {
+    mockApi.rrMatrix.mockResolvedValue({
+      items: [
+        {
+          item: '补充对照实验',
+          priority: 1,
+          patches_total: 1,
+          patches_applied: 1,
+          rounds: [1],
+          status: 'applied',
+          verified: true,
+          detail: '已修订并复验通过：补丁新文仍在当前稿件中',
+        },
+        {
+          item: '重写讨论',
+          priority: 2,
+          patches_total: 1,
+          patches_applied: 0,
+          rounds: [1],
+          status: 'patch_pending',
+          verified: null,
+          detail: '补丁待应用',
+        },
+      ],
+      summary: {
+        total: 2,
+        applied: 1,
+        patch_pending: 1,
+        addressed: 0,
+        open: 0,
+        verified: 1,
+        verification_failed: 0,
+      },
+      findings_check: { checked: 2, resolved: 1, still_present: 1, unverifiable: 0 },
+    });
+    setup(makeSession({ roadmap: ['补充对照实验', '重写讨论'] }));
+
+    expect(await screen.findByText('R&R 追溯矩阵')).toBeInTheDocument();
+    expect(await screen.findByText(/共 2 条 · 已修订 1（复验通过 1）/)).toBeInTheDocument();
+    expect(screen.getByText('已修订')).toBeInTheDocument();
+    expect(screen.getByText('待应用补丁')).toBeInTheDocument();
+    expect(screen.getByText('✔ 通过')).toBeInTheDocument();
+    expect(screen.getByText(/审稿意见原文复验：2 条带逐字证据的意见中/)).toBeInTheDocument();
+    expect(mockApi.rrMatrix).toHaveBeenCalledWith('rs1', { draft: DRAFT, findings: [] });
+  });
+
+  it('R&R 追溯矩阵：把审稿意见证据一并提交复验', async () => {
+    const report = makeReport();
+    report.reviewer_reports = [
+      {
+        role: 'methodology_reviewer',
+        summary: 's',
+        rebuttal_strength: 0,
+        findings: [
+          {
+            role: 'methodology_reviewer',
+            severity: 'major',
+            title: '缺少对照',
+            detail: 'd',
+            suggestion: '',
+            location: '',
+            evidence: '实验只覆盖了单一模型',
+            evidence_ok: true,
+          },
+        ],
+      },
+    ];
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p1',
+      draft: DRAFT,
+      peerReviewReport: report,
+      revisionSession: makeSession(),
+    });
+    render(<RevisionStage />);
+
+    await waitFor(() =>
+      expect(mockApi.rrMatrix).toHaveBeenCalledWith('rs1', {
+        draft: DRAFT,
+        findings: [
+          {
+            role: 'methodology_reviewer',
+            severity: 'major',
+            title: '缺少对照',
+            evidence: '实验只覆盖了单一模型',
+            evidence_ok: true,
+          },
+        ],
+      }),
+    );
+  });
+
+  it('R&R 追溯矩阵：失败时展示错误并可刷新恢复', async () => {
+    mockApi.rrMatrix.mockRejectedValue(new Error('会话不存在'));
+    setup(makeSession());
+    expect(await screen.findByText('会话不存在')).toBeInTheDocument();
+
+    mockApi.rrMatrix.mockResolvedValue(EMPTY_MATRIX);
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(await screen.findByText(/共 0 条/)).toBeInTheDocument();
   });
 });

@@ -24,6 +24,7 @@
 - ``wiki_search`` / ``wiki_answer``：定义于 tools/wiki_tool.py，当前未注册；
 - ``dispatch_subagents`` / ``collect_subagents`` / ``observe_subagents``：
   legacy_routes 编排模式下按会话动态注册；
+- ``send_message``（P2-S 运行中双向消息）：同上，与 dispatch 同一 tool-toggle 门；
 - ``update_pending_task`` / ``cancel_pending_task`` / ``add_task_to_plan``：
   同上（re-plan 工具族，tools/replan_tool.py，与 dispatch 同一 tool-toggle 门）；
 - MCP 工具：外部服务器运行期提供，命名 ``mcp__<server>__<tool>``；
@@ -380,6 +381,8 @@ CONTINUATION_DENIED_TOOLS: FrozenSet[str] = frozenset(
         "dispatch_subagents",
         "collect_subagents",
         "observe_subagents",
+        # P2-S：运行中双向消息（无人值守续跑无编排子任务可消息化）
+        "send_message",
         # 持久化未来行为
         "update_sage_config",
         "schedule_task",
