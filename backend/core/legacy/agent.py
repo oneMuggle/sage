@@ -2002,8 +2002,16 @@ class SageAgent:
             return False, tool.execute(**args)
 
         event = self._interrupt_event
-        if event is None or event.is_set():
+        if event is None:
             return False, await coro
+        if event.is_set():
+            # P2-U（评审 HIGH）：中断已置位（取消/跳过/run 取消）→ 不执行工具，
+            # 关闭未消费协程并报告取消（此前分支会照常 await coro 执行工具）。
+            close = getattr(coro, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
+            return True, None
 
         exec_task = asyncio.ensure_future(coro)
         stop_waiter = asyncio.ensure_future(event.wait())
@@ -4513,13 +4521,33 @@ class SageAgent:
                 {wait_task, stop_waiter},
                 return_when=asyncio.FIRST_COMPLETED,
             )
+        except asyncio.CancelledError:
+            # 评审 HIGH：外层取消（run 任务被取消）必须一并收口内部监督任务 ——
+            # 否则 gate.request 的 finally（清 _pending + 解绑租约）不会执行，
+            # 闸口挂起项/租约残留到超时。
+            wait_task.cancel()
+            stop_waiter.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await wait_task
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await stop_waiter
+            raise
         finally:
             if not stop_waiter.done():
                 stop_waiter.cancel()
+        # 评审 HIGH：中断优先于批准 —— 两者同轮完成或等待返回时中断已置位，
+        # 一律按 interrupted 拒绝（丢弃可能已批准的 wait_task 结果）。
+        if stop_waiter in done or interrupt_event.is_set():
+            if not wait_task.done():
+                wait_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await wait_task
+            return ApprovalAnswer(
+                approved=False, remember=False, answered_by="interrupted"
+            )
         if wait_task in done:
             return wait_task.result()
-        # 中断先到：撤销闸口挂起请求（gate.request 的 finally 会清理
-        # pending 表与租约绑定），按 interrupted 拒绝。
+        # 理论上不可达（wait 至少返回一个完成项）；保守取消收口。
         wait_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await wait_task
@@ -4529,9 +4557,17 @@ class SageAgent:
 
     @staticmethod
     def _callable_accepts_kwarg(fn: Any, kwarg: str) -> bool:
-        """探测可调用对象是否接受 ``kwarg``（窄签名测试桩兼容层）。"""
+        """探测可调用对象是否接受 ``kwarg``（MagicMock.side_effect 穿透）。
+
+        ``inspect.signature(MagicMock(side_effect=narrow))`` 恒为
+        ``(*args, **kwargs)`` —— 直接探测会误判接受任意 kwarg，调用落入窄签名
+        side_effect 抛 TypeError。与 ``subagent_runner.run_lane_accepts_*``
+        同款穿透逻辑。
+        """
+        probe = getattr(fn, "side_effect", None)
+        target = probe if callable(probe) else fn
         try:
-            params = inspect.signature(fn).parameters
+            params = inspect.signature(target).parameters
         except (TypeError, ValueError):  # noqa: BLE001 — 不可探测按旧签名
             return False
         return kwarg in params or any(

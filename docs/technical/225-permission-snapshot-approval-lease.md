@@ -59,7 +59,7 @@
 | `SageAgent` run_loop 起点 | `_reset_permission_snapshot_for_run`（复用实例每轮重钉；注入快照保持）→ `snapshot_from_enforcer(enforcer, source="run_start")` 钉死整轮（含 `force_mode` 生效后模式） |
 | `SageAgent.permission_snapshot()` | 已钉死直接返回；否则捕获并钉死（dispatcher getter 调用） |
 | `SageAgent.build_permission_enforcer_from_snapshot(snapshot)` | 子代理专用：按快照构造 enforcer 并钉死 |
-| `SageAgent._await_approval_answer` | 与 `_interrupt_event` 竞速（取消/跳过/run 取消 → 立即 `interrupted` 并撤销闸口挂起）；签名探测透传租约 |
+| `SageAgent._await_approval_answer` | 与 `_interrupt_event` 竞速：中断先到/同轮完成**优先于批准**（丢弃已批准结果 → `interrupted`）；外层取消一并取消并等待内部 `wait_task`（闸口 pending/租约绑定照常清理）；已置位中断时 `_await_tool_execution_inner` 不执行工具（关闭未消费协程，返回取消）；签名探测穿透 `MagicMock.side_effect` 透传租约 |
 | `ChatDispatcher.__init__` | 新可选 kwarg `permission_snapshot_getter`；`self._permission_snapshot` |
 | `ChatDispatcher.dispatch` | 首次派发 `_capture_permission_snapshot()` 钉死整 run（getter 异常/None → 不启用） |
 | `ChatDispatcher._publish_task_lifecycle` | payload 增 `permission_mode` / `permission_digest`（有快照时，观测字段） |
@@ -80,8 +80,11 @@
   - lease 不可投递 → 立即 `ApprovalAnswer(False, False, "no_channel")`（记审计）；
   - 等待中 watcher 每 `LEASE_WATCH_INTERVAL_S`（0.5s）轮询 `lease.deliverable()`
     —— 流关闭/取消后 ≤0.5s 以 `no_channel` 收口（不再空挂 300s）；
-  - 等待中 lease 绑定 request_id（解除在 finally）；`release()` 即可撤销为
-    `lease_released`；lease=None → 旧行为逐字不变。
+  - 等待中 lease 绑定 request_id（解除在 finally；`_bind` 先捕获事件循环再
+    判 active，绑定瞬间被跨线程 release 立即 `lease_released`）；`release()`
+    即可撤销为 `lease_released`；lease=None → 旧行为逐字不变；
+  - 等待被取消（`CancelledError`）时仍写审计（`answered_by="interrupted"`）后
+    重新抛出。
 - `SageAgent.approval_lease` + `_await_approval_answer`：签名探测
   `gate.request` 是否接受 `lease`（窄签名测试桩保持旧调用形状）；与
   `_interrupt_event` 竞速 —— 中断先到 → 取消闸口等待（finally 清 pending +
@@ -98,7 +101,9 @@
   判断上一 permission_request 是否仍待决 —— 非 GUI 结局（no_channel /
   lease_released / timeout / interrupted）补发 `task.approval_resolved`
   (approved=False) + `task.started(resumed_from=waiting_approval)` 恢复任务态；
-  GUI 路径已弹出 → 不重复投影；任务收尾 `_drop_task_pending_approvals` 清理残留。
+  GUI 路径已弹出 → 不重复投影；**GUI 拒绝同样补发 `task.started` 恢复
+  running**（此前仅 approved 发，拒绝后快照停留 waiting_approval）；任务收尾
+  `_drop_task_pending_approvals` 清理残留。
 
 ## 3. 测试
 
@@ -110,13 +115,15 @@
   快照交集 + auto 包装 + settings 回退 + 测试桩旧路径；`SageAgent` 注入快照/
   钉死/租约透传；`ChatDispatcher` 快照钉死一次/getter 异常忽略/可投递性/租约/
   生命周期 payload 摘要；
-- `backend/tests/unit/test_permission_snapshot_guards.py`（11 例，评审修复回归）：
-  `interrupted`（等待中/已置位）、dispatcher cancel 撤销挂起 future / cancel_task
-  只释目标租约、sink 不可投递跳过等待态、sink 非 GUI 收口（resolved +
-  resumed_from）与 GUI 不重复、快照损坏数据严格 raise、run 级快照重置、待决
-  审批 consume/drop；
+- `backend/tests/unit/test_permission_snapshot_guards.py`（17 例，两轮评审修复回归）：
+  `interrupted`（等待中/已置位/与批准同轮完成时中断优先）、外层取消清理闸口
+  pending 与租约、中断置位时工具不执行、dispatcher cancel 撤销挂起 future /
+  cancel_task 只释目标租约、sink 不可投递跳过等待态、sink 非 GUI 收口
+  （resolved + resumed_from）与 GUI 不重复、GUI 拒绝同样恢复 running、
+  gate 取消审计 interrupted、kwarg 探测穿透 MagicMock.side_effect、快照损坏
+  数据严格 raise、run 级快照重置、待决审批 consume/drop；
 - 回归：permission/orchestration 家族 370+ passed；ruff / import-linter / py38
-  兼容扫描 / 架构棘轮（baseline：legacy_routes 3670、agent 4972、
+  兼容扫描 / 架构棘轮（baseline：legacy_routes 3670、agent 5008、
   chat_dispatcher 3583、permissions 954）全过。
 
 ## 4. 风险与后续

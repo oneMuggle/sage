@@ -556,12 +556,13 @@ class SubagentEventSink:
             _entity_step(self._entity_task_id, self._agent_id),
             {"request_id": request_id, "approved": approved},
         )
-        if approved:
-            await self._publish(
-                "task.started",
-                _entity_step(self._entity_task_id, self._agent_id),
-                {"resumed_from": "waiting_approval"},
-            )
+        # P2-U（评审 LOW）：无论批准或拒绝都恢复任务态 —— 此前仅 approved
+        # 发 task.started，GUI 拒绝后快照停留在 waiting_approval 直到终态。
+        await self._publish(
+            "task.started",
+            _entity_step(self._entity_task_id, self._agent_id),
+            {"resumed_from": "waiting_approval"},
+        )
 
     # ------------------------------------------------------------------
     # P2-Q: 输出流式化（content/reasoning 增量 → task.step.output_delta）

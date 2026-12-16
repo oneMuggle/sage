@@ -96,7 +96,19 @@ class PermissionSnapshot:
         # allowed_tools 传字符串会按字符迭代 —— 显式拒绝（fail-loud）。
         if not isinstance(self.mode, PermissionMode):
             object.__setattr__(self, "mode", PermissionMode(self.mode))
-        object.__setattr__(self, "rules", tuple(self.rules))
+        rules = self.rules
+        if isinstance(rules, (str, bytes)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
+            raise TypeError(
+                "rules must be an iterable of PermissionRule, not str/bytes"
+            )
+        rules_tuple = tuple(rules)
+        for rule in rules_tuple:
+            if not isinstance(rule, PermissionRule):
+                raise TypeError(
+                    "rules entries must be PermissionRule, got "
+                    f"{type(rule).__name__}"
+                )
+        object.__setattr__(self, "rules", rules_tuple)
         allowed = self.allowed_tools
         if isinstance(allowed, (str, bytes)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
             raise TypeError(
@@ -178,9 +190,13 @@ class PermissionSnapshot:
             raise ValueError(
                 f"invalid permission snapshot mode: {raw_mode!r}"
             ) from exc
-        rules_raw = raw.get("rules") or []
-        if not isinstance(rules_raw, list):
-            raise ValueError("permission snapshot rules must be a list")
+        # 评审 LOW：falsy 非 list（""/{}）也显式拒绝，不静默当空列表丢弃 deny。
+        if "rules" in raw and raw.get("rules") is not None:
+            rules_raw = raw.get("rules")
+            if not isinstance(rules_raw, list):
+                raise ValueError("permission snapshot rules must be a list")
+        else:
+            rules_raw = []
         rules = []
         for item in rules_raw:
             if not isinstance(item, Mapping):

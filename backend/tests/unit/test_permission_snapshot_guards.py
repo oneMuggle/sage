@@ -18,6 +18,7 @@ from backend.orchestration.subagent_events import (
     SubagentEventSink,
 )
 from backend.services.permission_gate import (
+    ApprovalAnswer,
     ApprovalGate,
     ApprovalNotifyLease,
     ApprovalRequest,
@@ -356,3 +357,162 @@ def test_dispatcher_pending_approval_consume_and_drop():
     assert d._consume_pending_approval("req-1") is False  # noqa: SLF001
     d._drop_task_pending_approvals("t2")  # noqa: SLF001
     assert d._pending_approvals == {}  # noqa: SLF001
+
+
+# ---------------------------------------------------------------------------
+# 复核轮 HIGH 回归：外层取消清理 / 中断优先 / 中断不执行工具 / 审计 / 探测穿透
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_outer_cancel_cleans_gate_pending_and_lease(monkeypatch):
+    """复核 HIGH：外层任务取消时 wait_task 一并取消 → 闸口 pending 与租约绑定清理。"""
+    from backend.core.legacy import agent as agent_mod
+    from backend.core.legacy.agent import SageAgent
+
+    gate = ApprovalGate()
+    monkeypatch.setattr(agent_mod, "get_permission_gate", lambda: gate)
+    agent = SageAgent()
+    lease = ApprovalNotifyLease("run:t7", lambda: True)
+    agent.approval_lease = lease
+    agent._interrupt_event = asyncio.Event()  # noqa: SLF001
+
+    outer = asyncio.create_task(
+        agent._await_approval_answer(_make_req())  # noqa: SLF001
+    )
+    await asyncio.sleep(0.02)
+    assert len(gate.pending()) == 1
+    assert lease.pending_count() == 1
+
+    outer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+    await asyncio.sleep(0)
+
+    assert gate.pending() == []
+    assert lease.pending_count() == 0
+
+
+@pytest.mark.asyncio()
+async def test_interrupt_wins_over_simultaneous_approval(monkeypatch):
+    """复核 HIGH：中断与批准同轮完成 → 中断优先（丢弃批准结果）。"""
+    from backend.core.legacy import agent as agent_mod
+    from backend.core.legacy.agent import SageAgent
+
+    class _BothDoneGate:
+        def __init__(self) -> None:
+            self.finish = asyncio.Event()
+
+        async def request(self, req, timeout=None, lease=None):
+            await self.finish.wait()
+            return ApprovalAnswer(
+                approved=True, remember=False, answered_by="gui"
+            )
+
+    gate = _BothDoneGate()
+    monkeypatch.setattr(agent_mod, "get_permission_gate", lambda: gate)
+    agent = SageAgent()
+    agent._interrupt_event = asyncio.Event()  # noqa: SLF001
+
+    task = asyncio.create_task(
+        agent._await_approval_answer(_make_req())  # noqa: SLF001
+    )
+    await asyncio.sleep(0.02)
+    # 同轮置位中断与批准完成
+    agent._interrupt_event.set()  # noqa: SLF001
+    gate.finish.set()
+
+    answer = await asyncio.wait_for(task, timeout=1)
+    assert answer.approved is False
+    assert answer.answered_by == "interrupted"
+
+
+@pytest.mark.asyncio()
+async def test_interrupt_set_skips_tool_execution():
+    """复核 HIGH：中断已置位时工具不执行（此前仍 await 执行）。"""
+    from backend.core.legacy.agent import SageAgent
+
+    called = {"executed": False}
+
+    class _AsyncTool:
+        async def execute_async(self, **kwargs):
+            called["executed"] = True
+            return "ran"
+
+    agent = SageAgent()
+    agent._interrupt_event = asyncio.Event()  # noqa: SLF001
+    agent._interrupt_event.set()  # noqa: SLF001
+
+    cancelled, result = await agent._await_tool_execution(  # noqa: SLF001
+        _AsyncTool(), "dispatch_subagents", {"tasks": []}
+    )
+    assert cancelled is True
+    assert result is None
+    assert called["executed"] is False
+
+
+@pytest.mark.asyncio()
+async def test_gate_cancellation_records_interrupted_decision(monkeypatch):
+    """复核 LOW：等待被取消时也写审计（answered_by=interrupted）。"""
+    gate = ApprovalGate()
+    recorded = []
+    monkeypatch.setattr(
+        gate,
+        "_record_decision",
+        lambda req, ans, ms: recorded.append(ans),
+    )
+    lease = ApprovalNotifyLease("run:t8", lambda: True)
+    task = asyncio.create_task(
+        gate.request(_make_req(), timeout=5, lease=lease)
+    )
+    await asyncio.sleep(0.02)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(recorded) == 1
+    assert recorded[0].approved is False
+    assert recorded[0].answered_by == "interrupted"
+    assert lease.pending_count() == 0
+
+
+def test_kwarg_probe_penetrates_magicmock_side_effect():
+    """复核 MEDIUM：MagicMock(side_effect=narrow) 不误判接受 lease kwarg。"""
+    from unittest.mock import MagicMock
+
+    from backend.core.legacy.agent import SageAgent
+
+    def _narrow(req, timeout=None):
+        return None
+
+    def _wide(req, timeout=None, lease=None):
+        return None
+
+    assert (
+        SageAgent._callable_accepts_kwarg(  # noqa: SLF001
+            MagicMock(side_effect=_narrow), "lease"
+        )
+        is False
+    )
+    assert (
+        SageAgent._callable_accepts_kwarg(  # noqa: SLF001
+            MagicMock(side_effect=_wide), "lease"
+        )
+        is True
+    )
+
+
+def test_snapshot_rules_strict_edges():
+    """复核 LOW：falsy 非 list / 字符串规则容器同样严格拒绝。"""
+    with pytest.raises(ValueError, match="rules must be a list"):
+        PermissionSnapshot.from_dict(
+            {"mode": "workspace_write", "rules": ""}
+        )
+    with pytest.raises(ValueError, match="rules must be a list"):
+        PermissionSnapshot.from_dict(
+            {"mode": "workspace_write", "rules": {}}
+        )
+    with pytest.raises(TypeError):
+        PermissionSnapshot(mode=PermissionMode.READ_ONLY, rules="abc")
+    with pytest.raises(TypeError):
+        PermissionSnapshot(mode=PermissionMode.READ_ONLY, rules=["x"])

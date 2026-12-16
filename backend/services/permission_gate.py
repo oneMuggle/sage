@@ -489,10 +489,23 @@ class ApprovalNotifyLease:
     def _bind(
         self, request_id: str, future: asyncio.Future[ApprovalAnswer]
     ) -> None:
+        # 评审 LOW：先捕获事件循环再判 active/写入 —— 避免跨线程 release 在
+        # _loop 尚未捕获时走非循环线程 set_result；写入后二次确认 active，
+        # 绑定瞬间被 release 的竞态立即以 lease_released 收口。
+        with contextlib.suppress(RuntimeError):
+            self._loop = asyncio.get_running_loop()
         if self._active:
             self._pending[request_id] = future
-            with contextlib.suppress(RuntimeError):  # bind 恒在循环内
-                self._loop = asyncio.get_running_loop()
+            if not self._active:
+                self._pending.pop(request_id, None)
+                if not future.done():
+                    future.set_result(
+                        ApprovalAnswer(
+                            approved=False,
+                            remember=False,
+                            answered_by="lease_released",
+                        )
+                    )
             return
         # 已撤销租约上的迟到绑定：立即以 lease_released 收口（不挂起）。
         if not future.done():
@@ -559,6 +572,14 @@ class ApprovalGate:
         except asyncio.TimeoutError:  # noqa: UP041
             logger.info("审批请求超时 default-deny: request_id=%s tool=%s", req.request_id, req.tool_name)
             answer = ApprovalAnswer(approved=False, remember=False, answered_by="timeout")
+        except asyncio.CancelledError:
+            # 评审 LOW：外层取消（中断竞争取消等待 / 任务取消）也记审计 ——
+            # 此前 CancelledError 越过 _record_decision 导致 interrupted 无审计。
+            cancelled_answer = ApprovalAnswer(
+                approved=False, remember=False, answered_by="interrupted"
+            )
+            self._record_decision(req, cancelled_answer, registered_ms)
+            raise
         finally:
             if watcher is not None and not watcher.done():
                 watcher.cancel()
