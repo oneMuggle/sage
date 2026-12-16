@@ -1,5 +1,5 @@
 # ruff: noqa: UP006, UP007, UP035 — release/win7 Python 3.8 兼容
-"""v48：project_profile 软失效与取代链列。
+"""v49：project_profile 软失效与取代链列。
 
 为项目画像补齐与 user_profile / 持久记忆一致的时间有效区字段：
 `invalidated_at`（软失效时间戳）与 `supersedes_id`（新行指向被取代旧行）。
@@ -25,7 +25,7 @@ def _add_column(cursor: Any, table: str, column: str, ddl: str) -> None:
         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
 
 
-def _v48_project_profile_soft_invalidation(conn: Any) -> None:
+def _v49_project_profile_soft_invalidation(conn: Any) -> None:
     cursor = conn.cursor()
     if not _table_exists(cursor, "project_profile"):
         return

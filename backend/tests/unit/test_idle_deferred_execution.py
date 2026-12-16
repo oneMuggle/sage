@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 from backend.domain.execution_conditions import (
     ConditionType,
@@ -170,6 +172,16 @@ class TestConditionEvaluator:
         cond = idle_condition(15)  # 需要 15 分钟
         assert ce.evaluate(cond) is True
 
+    def test_idle_condition_blocked_by_foreground_activity(self):
+        detector = IdleDetector()
+        detector._last_activity_ts = time.monotonic() - 1200
+        ce = ConditionEvaluator(
+            idle_detector=detector,
+            time_window_manager=MagicMock(),
+            foreground_activity_probe=lambda: True,
+        )
+        assert ce.evaluate(idle_condition(15)) is False
+
     def test_idle_condition_not_satisfied(self):
         ce = self._make_evaluator(idle_seconds=60)  # 1 分钟
         cond = idle_condition(15)  # 需要 15 分钟
@@ -183,6 +195,23 @@ class TestConditionEvaluator:
         """未注入 goal_service 时乐观返回 True"""
         ce = self._make_evaluator()
         assert ce.evaluate(no_active_tasks_condition()) is True
+
+    def test_no_active_tasks_excludes_current_goal(self):
+        goal_service = MagicMock()
+        goal_service.list_goals = AsyncMock(
+            return_value=[SimpleNamespace(id="goal-self")]
+        )
+        ce = ConditionEvaluator(
+            idle_detector=IdleDetector(),
+            time_window_manager=MagicMock(),
+            goal_service=goal_service,
+        )
+        assert asyncio.run(
+            ce.evaluate_all_async(
+                [no_active_tasks_condition()],
+                exclude_goal_id="goal-self",
+            )
+        ) is True
 
     def test_resource_condition_uses_monitor(self, monkeypatch):
         """v36：RESOURCE 条件接真实资源门（测试注入受控水位）。"""

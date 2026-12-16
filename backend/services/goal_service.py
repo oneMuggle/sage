@@ -29,10 +29,12 @@ from backend.domain.autonomous_goals import (
     TimeWindow,
 )
 from backend.domain.execution_conditions import (
+    ConditionType,
     ExecutionCondition,
     TriggerMode,
 )
 from backend.services.checkpoint_manager import CheckpointManager, CheckpointReport
+from backend.services.condition_evaluator import ConditionEvaluator
 from backend.services.goal_gates import (
     gate_fingerprint,
     gate_max_attempts_for,
@@ -41,7 +43,11 @@ from backend.services.goal_gates import (
 )
 from backend.services.goal_verifier import GoalVerifier, VerifierVerdict, heuristic_complete
 from backend.services.notification_outbox import push_goal_notification
-from backend.services.task_recovery import register_loop_task, unregister_loop_task
+from backend.services.task_recovery import (
+    get_active_goal_ids,
+    register_loop_task,
+    unregister_loop_task,
+)
 from backend.services.time_window_manager import TimeWindowManager
 from backend.utils.timezones import utc_now
 
@@ -102,8 +108,15 @@ USAGE_RECOVERY_MAX_SECONDS = 6 * 3600.0
 #: G14：fresh-context handoff 各字段的字符上限（整段 prompt 约 ≤ 2000 字）。
 FRESH_CONTEXT_FIELD_LIMIT = 300
 
+#: 同一进程内同时执行的目标上限，避免多个闲时目标同时跑满资源。
+MAX_CONCURRENT_GOALS = 2
+
 #: v36：本进程世代。重启后 RUNNING 目标由恢复扫描置 PAUSED(restart)。
 GOAL_BOOT_ID = f"{socket.gethostname()}:{uuid.uuid4().hex[:8]}"
+
+
+class GoalConcurrencyLimitError(ValueError):
+    """并发目标数达到上限。"""
 
 
 class GoalService:
@@ -116,6 +129,8 @@ class GoalService:
         time_window_manager: Optional[TimeWindowManager] = None,
         verifier: Optional[GoalVerifier] = None,
         job_registry: Optional[Any] = None,
+        idle_detector: Optional[Any] = None,
+        condition_evaluator: Optional[ConditionEvaluator] = None,
     ) -> None:
         self.goal_repo = goal_repository or GoalRepository()
         self.checkpoint_mgr = checkpoint_manager or CheckpointManager()
@@ -124,6 +139,13 @@ class GoalService:
         # G9：等待屏障需要观测真实后台作业（JobRegistry）。未注入时，
         # job/session/delegation 类等待一律拒绝进入（fail-closed）。
         self.job_registry = job_registry
+        from backend.services.idle_detector import get_idle_detector
+
+        self.condition_evaluator = condition_evaluator or ConditionEvaluator(
+            idle_detector=idle_detector or get_idle_detector(),
+            time_window_manager=self.time_window_mgr,
+            goal_service=self,
+        )
         # 进程内执行循环句柄（goal_id → asyncio.Task）。pause/block/disarm/
         # cancel 需要能主动停止正在跑的长循环，而不是只改状态等下一轮检查。
         self._loop_tasks: Dict[str, asyncio.Task[Any]] = {}
@@ -157,6 +179,10 @@ class GoalService:
             fresh_context: G14：每轮 prompt 只用不可变目标 + 上一轮结构化
                 交接，不累积历史
         """
+        if trigger_mode is TriggerMode.CONDITIONAL and not execution_conditions:
+            raise ValueError(
+                "conditional goals require at least one execution condition"
+            )
         goal = Goal(
             id=f"goal_{uuid.uuid4().hex[:12]}",
             name=name,
@@ -206,6 +232,20 @@ class GoalService:
         2. 并发第二次调用 rowcount=0 → raise ConflictError
         3. 启动 asyncio.Task 执行循环（同时注册到 task_recovery 跟踪表）
         """
+        running = self.goal_repo.list_all(
+            status=GoalStatus.RUNNING,
+            limit=MAX_CONCURRENT_GOALS + 1,
+        )
+        active_goal_ids = set(get_active_goal_ids()) - {goal_id}
+        active_goal_ids.update(
+            goal.id for goal in running if goal.id != goal_id
+        )
+        if len(active_goal_ids) >= MAX_CONCURRENT_GOALS:
+            raise GoalConcurrencyLimitError(
+                "已达到并发目标上限 (%d)，请等待运行中的目标结束"
+                % MAX_CONCURRENT_GOALS
+            )
+
         now = utc_now()
         goal = self.goal_repo.claim_and_start(
             goal_id,
@@ -636,6 +676,28 @@ class GoalService:
         self.goal_repo.update(goal)
         return True
 
+    async def _conditions_allow_continuation(self, goal: Goal) -> bool:
+        """轮次边界复核条件目标；手动条件在手动启动后不再重复拦截。"""
+        if goal.trigger_mode is not TriggerMode.CONDITIONAL:
+            return True
+        if not goal.execution_conditions:
+            # 老数据/绕过 API 的空条件属于无效条件目标，不自动进入下一轮。
+            return False
+        if any(
+            condition.type is ConditionType.MANUAL
+            for condition in goal.execution_conditions
+        ):
+            return True
+        runtime_conditions = [
+            condition
+            for condition in goal.execution_conditions
+            if condition.type is not ConditionType.MANUAL
+        ]
+        return await self.condition_evaluator.evaluate_all_async(
+            runtime_conditions,
+            exclude_goal_id=goal.id,
+        )
+
     async def _execute_loop(self, goal_id: str) -> None:
         """
         主执行循环（TEC L1 heartbeat + L2 终态不可逆写入）
@@ -751,6 +813,22 @@ class GoalService:
                     self.goal_repo.update(goal)
                     claim_held = True
                     continue
+
+                if not await self._conditions_allow_continuation(goal):
+                    goal.status = GoalStatus.PENDING
+                    goal.status_reason = {
+                        "code": GoalReasonCode.CONDITION_UNMET,
+                        "detail": "执行条件未满足，等待下一轮调度",
+                    }
+                    self.goal_repo.release_claim(goal_id)
+                    self.goal_repo.update(goal)
+                    claim_held = False
+                    logger.info(
+                        "Goal %s: execution conditions no longer satisfied; "
+                        "returning to pending",
+                        goal_id,
+                    )
+                    break
 
                 # 2. 执行一轮（v36：轮次账本 + revision 快照）
                 revision_before = int(goal.revision)

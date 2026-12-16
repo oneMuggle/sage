@@ -1581,6 +1581,13 @@ async def lifespan(app: FastAPI):
 
     # I2: chat 流注册表 — 拆分 /chat/stream 为 create + attach,避免 LLM 被调两次
     app.state.streams = StreamRegistry()
+    from backend.services.foreground_activity import (
+        configure_foreground_activity_probe,
+    )
+
+    configure_foreground_activity_probe(
+        lambda: app.state.streams.has_active()
+    )
     sweeper_task = asyncio.create_task(
         _periodic_stream_sweeper(app.state.streams), name="chat-stream-sweeper"
     )
@@ -2687,4 +2694,3 @@ if __name__ == "__main__":
         traceback.print_exc(file=sys.stderr)
         sys.stderr.flush()
         raise
-

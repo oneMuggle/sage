@@ -195,8 +195,10 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             46,
             # v47 持久化协作任务板 claim 列 + 续跑计数（orch_tasks）
             47,
-            # v48 项目画像软失效/取代链（project_profile）
+            # v48 条件目标空条件默认值回填
             48,
+            # v49 项目画像软失效/取代链（project_profile）
+            49,
         }
         # schema_version 表已建（账本就绪）
     finally:
