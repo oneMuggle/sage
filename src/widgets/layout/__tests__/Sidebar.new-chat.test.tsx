@@ -5,6 +5,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../Sidebar';
+
 import { renderWithQuery } from './renderWithQuery';
 
 // Capture the current path so we can assert that clicking "+ 新对话" navigates to /welcome

@@ -31,9 +31,9 @@ vi.mock('../../../shared/api/sessionApi', () => ({
   },
 }));
 
+import { ConversationsSection } from '../sections/ConversationsSection';
 import type { GovernanceData } from '../useGovernanceProject';
 
-import { ConversationsSection } from '../sections/ConversationsSection';
 
 const project = {
   id: 'p-1',

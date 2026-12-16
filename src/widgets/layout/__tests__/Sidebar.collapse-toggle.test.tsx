@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { Sidebar } from '../Sidebar';
+
 import { renderWithQuery } from './renderWithQuery';
 
 function renderSidebar(opts: { collapsed?: boolean; onToggleCollapse?: () => void } = {}) {
