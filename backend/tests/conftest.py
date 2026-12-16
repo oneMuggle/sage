@@ -260,6 +260,11 @@ def setup_test_db(request):
     shutil.copyfile(request.getfixturevalue("template_db_path"), tmp_db_path)
     db_mod._db = db_mod.Database(db_path=tmp_db_path)
     db_mod._db.init_db()
+    from backend.services.foreground_activity import (
+        reset_foreground_activity_probe,
+    )
+
+    reset_foreground_activity_probe()
     reset_wake_store()
     reset_user_profile()
     reset_project_profile()
