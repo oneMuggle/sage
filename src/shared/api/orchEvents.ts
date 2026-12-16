@@ -35,7 +35,9 @@ export type StepEventType =
   | 'task.step.started'
   | 'task.step.completed'
   | 'task.step.failed'
-  | 'task.step.progress';
+  | 'task.step.progress'
+  // P2-Q（2026-12-15）：子代理输出增量（{stream, delta, iteration}）
+  | 'task.step.output_delta';
 
 export type ControlEventType =
   | 'task.context.append_requested'

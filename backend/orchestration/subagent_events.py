@@ -13,8 +13,10 @@ task_status 迁移，点开 Drawer 也没有子代理内部事件（task.step.* 
   （snapshot_store 已消费 task.step.*）与 observe_subagents 消费。
 
 设计约束：
-- **投影而非全量转发** —— 子代理 reasoning/content 不转发（token 与 UI
-  双重噪声）；结果只带截断预览；每子任务事件预算封顶（防事件洪流），
+- **投影而非全量转发** —— 子代理 reasoning/content **不进聊天镜像**
+  （token 与 UI 双重噪声），P2-Q 起改为节流合并为 canonical
+  ``task.step.output_delta``（300ms/2KB、边界 flush、32KB 与事件数双预算）；
+  结果只带截断预览；每子任务事件预算封顶（防事件洪流），
   超预算后静默丢弃（审批/提问转发不受预算限制 —— 安全通道不能被挤掉）。
 - sink 永不抛错：任何异常降级为 debug 日志（观测绝不能杀死执行）。
 """
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from backend.core.legacy.agent_state import AgentEvent, AgentState
 from backend.domain.orch_events import (
@@ -37,6 +39,11 @@ from backend.domain.orch_events import (
 from backend.services.permission_gate import summarize_tool_args
 
 logger = logging.getLogger(__name__)
+
+
+def _mono() -> float:
+    """单调时钟包装（P2-Q：输出节流计时；测试可 patch，避免全局 patch time）。"""
+    return time.monotonic()
 
 #: 每子任务转发的最大事件数（防事件洪流）。审批/提问转发不受此限制。
 MAX_EVENTS_PER_SUBTASK = 200
@@ -59,6 +66,17 @@ PHASE_QUESTION = "question"
 PHASE_FAILED = "failed"
 #: 2026-11-01: 子代理动态迭代预算自动延长（镜像到任务树 live 步骤）。
 PHASE_BUDGET_EXTENDED = "budget_extended"
+
+#: P2-Q（2026-12-15）：子代理输出流式化 —— CONTENT_DELTA / REASONING_DELTA
+#: 按流种类缓冲，300ms 或 2KB（先到为准）合并发布一条 ``task.step.output_delta``；
+#: 任何非增量状态（ACTING/OBSERVING/STEP_DONE/DONE/FAILED 等边界）前 flush。
+OUTPUT_FLUSH_INTERVAL_S = 0.3
+OUTPUT_FLUSH_CHARS = 2000
+#: 每子任务累计发射的 output_delta 字符上限（防事件洪流 / orch_events 膨胀）。
+MAX_OUTPUT_DELTA_CHARS = 32_000
+#: 每子任务 output_delta 事件数硬上限（慢速小增量流兜底：即使每块都单独
+#: flush 也不会产生超过该数量的持久化事件）。
+MAX_OUTPUT_DELTA_EVENTS = 200
 
 
 class SubagentEventSink:
@@ -104,6 +122,13 @@ class SubagentEventSink:
         # 2026-12-06：已发布 task.waiting_input（子代理提问）—— 下一个非提问
         # 事件视为恢复，补发 task.started(resumed_from=waiting_input)。
         self._awaiting_input: bool = False
+        # P2-Q: 输出流式化缓冲 —— stream("content"/"reasoning") → 待合并片段。
+        self._out_buffers: Dict[str, List[str]] = {}
+        self._out_pending_chars: Dict[str, int] = {}
+        self._out_iterations: Dict[str, int] = {}
+        self._last_output_flush: float = 0.0
+        self._output_chars_emitted: int = 0
+        self._output_events_emitted: int = 0
 
     async def __call__(self, evt: AgentEvent) -> None:
         try:
@@ -120,6 +145,15 @@ class SubagentEventSink:
         if self._awaiting_input and state is not AgentState.ASK_USER_QUESTION:
             # 子代理恢复（任何后续活动，含被降噪的 thinking/content 流）。
             await self._publish_resume_from_question()
+        # P2-Q: 文本/思考增量 → 合并缓冲，节流发布 task.step.output_delta；
+        # 非增量事件（边界）进入前先 flush 尾块，保证顺序：文本 → 工具调用/结果。
+        if state is AgentState.CONTENT_DELTA and evt.content:
+            await self._queue_output("content", evt.content, evt.iteration)
+            return
+        if state is AgentState.REASONING_DELTA and evt.reasoning:
+            await self._queue_output("reasoning", evt.reasoning, evt.iteration)
+            return
+        await self._flush_output()
         if state is AgentState.ACTING and evt.tool_call is not None:
             await self._on_tool_call(evt)
         elif state is AgentState.OBSERVING and evt.tool_result is not None:
@@ -132,7 +166,7 @@ class SubagentEventSink:
             await self._on_budget_checkpoint(evt)
         elif state is AgentState.FAILED:
             await self._on_failed(evt)
-        # THINKING / REASONING / CONTENT_DELTA / DONE：不转发（降噪）。
+        # THINKING / REASONING / DONE：不转发（降噪；文本经 output_delta 流式）。
 
     # -- 工具调用开始 --------------------------------------------------
 
@@ -379,6 +413,78 @@ class SubagentEventSink:
             )
 
     # ------------------------------------------------------------------
+    # P2-Q: 输出流式化（content/reasoning 增量 → task.step.output_delta）
+    # ------------------------------------------------------------------
+
+    async def _queue_output(self, stream: str, text: str, iteration: int) -> None:
+        """缓冲一段输出增量；达阈值（2KB）或间隔（300ms）后合并发布。
+
+        ``publish_event is None``（合成 run，如 ``agent`` 工具）直接 noop；
+        累计发射字符达 ``MAX_OUTPUT_DELTA_CHARS`` 后静默停发（预算封顶）。
+        """
+        if self._publish_event is None:
+            return
+        if (
+            self._output_chars_emitted >= MAX_OUTPUT_DELTA_CHARS
+            or self._output_events_emitted >= MAX_OUTPUT_DELTA_EVENTS
+        ):
+            return
+        buf = self._out_buffers.setdefault(stream, [])
+        buf.append(text)
+        self._out_pending_chars[stream] = (
+            self._out_pending_chars.get(stream, 0) + len(text)
+        )
+        self._out_iterations[stream] = iteration
+        # 间隔阈值只在有增量到达时检查（无定时器）：上游停顿期间缓冲尾块
+        # 不丢 —— 任何非增量（边界）事件进入 _project 时都会先 flush。
+        now = _mono()
+        if (
+            self._out_pending_chars[stream] >= OUTPUT_FLUSH_CHARS
+            or (now - self._last_output_flush) >= OUTPUT_FLUSH_INTERVAL_S
+        ):
+            await self._flush_output()
+
+    async def _flush_output(self) -> None:
+        """把两路输出缓冲各自合并为一条 ``task.step.output_delta`` 发布。
+
+        entity 仅带 ``task_id/agent_id``（无 step_id）：laneBoard 步骤时间线
+        忽略、snapshot 只推进 last_event_seq、runControlStore 不改任务状态。
+        """
+        if self._publish_event is None:
+            return
+        emitted_any = False
+        for stream in ("reasoning", "content"):
+            buf = self._out_buffers.get(stream)
+            if not buf:
+                continue
+            text = "".join(buf)
+            buf.clear()
+            self._out_pending_chars[stream] = 0
+            if self._output_events_emitted >= MAX_OUTPUT_DELTA_EVENTS:
+                continue
+            remaining = MAX_OUTPUT_DELTA_CHARS - self._output_chars_emitted
+            if remaining <= 0:
+                continue
+            if len(text) > remaining:
+                text = text[:remaining]
+            if not text:
+                continue
+            self._output_chars_emitted += len(text)
+            self._output_events_emitted += 1
+            emitted_any = True
+            await self._publish(
+                StepEventType.STEP_OUTPUT_DELTA.value,
+                {"task_id": self._entity_task_id, "agent_id": self._agent_id},
+                {
+                    "stream": stream,
+                    "delta": text,
+                    "iteration": self._out_iterations.get(stream, 0),
+                },
+            )
+        if emitted_any:
+            self._last_output_flush = _mono()
+
+    # ------------------------------------------------------------------
     # 辅助
     # ------------------------------------------------------------------
 
@@ -480,6 +586,9 @@ __all__ = [
     "MAX_RESULT_PREVIEW_CHARS",
     "MAX_STEP_PREVIEW_CHARS",
     "MAX_LIVE_LINE_CHARS",
+    "OUTPUT_FLUSH_INTERVAL_S",
+    "OUTPUT_FLUSH_CHARS",
+    "MAX_OUTPUT_DELTA_CHARS",
     "PHASE_TOOL_CALL",
     "PHASE_TOOL_RESULT",
     "PHASE_APPROVAL_REQUESTED",
