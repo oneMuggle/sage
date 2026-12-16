@@ -1,6 +1,6 @@
 # Sage UI 优化批次 3（P2 精选）实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 落地 2026-12-14 UI 优化建议中 P2 批次的 4 个真实缺口：CSS 主题首屏快照预注入（主题防闪烁闭环）、命令面板会话 ID 直达 + 面板 chrome i18n、Welcome 页 + 聊天空态 i18n 补齐、PanelShell 收口 ModelCatalog 详情/快照审核侧栏（migrationBatch C 首块）。
 
@@ -41,7 +41,7 @@ export function readCssThemePreloadSnapshot(): CssThemePreloadSnapshot | null;
 export function clearCssThemePreloadSnapshot(): void;
 ```
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
   - `preloadSnapshot.test.ts` 追加：
     ```ts
     it('css theme snapshot save/read/clear round-trips and rejects malformed', () => {
@@ -60,8 +60,8 @@ export function clearCssThemePreloadSnapshot(): void;
     });
     ```
   - `ThemeProvider.cssTheme.test.tsx` 追加：mock `themeCssClient.list` 返回 `[{ id:'neon', css:'body{color:red}' }]`、localStorage `sage-active-css-theme='neon'`，render 后 waitFor 断言 `readCssThemePreloadSnapshot()` 等于 `{id:'neon', css:'body{color:red}'}`；切回 preset（`setPresetId('indigo')`）后快照被 clear。
-- [ ] **Step 2: 实现 preloadSnapshot 追加** —— 参照同文件 `saveThemePreloadSnapshot` 的 try/catch 风格；read 校验 `typeof id === 'string' && typeof css === 'string'` 且非空。
-- [ ] **Step 3: ThemeProvider 同步 effect**（import 三函数）：
+- [x] **Step 2: 实现 preloadSnapshot 追加** —— 参照同文件 `saveThemePreloadSnapshot` 的 try/catch 风格；read 校验 `typeof id === 'string' && typeof css === 'string'` 且非空。
+- [x] **Step 3: ThemeProvider 同步 effect**（import 三函数）：
   ```ts
   // CSS 主题首屏快照：与 activeSource/cssThemes 保持同步（非 CSS 源或主题已删除 → 清空）
   useEffect(() => {
@@ -74,7 +74,7 @@ export function clearCssThemePreloadSnapshot(): void;
     else clearCssThemePreloadSnapshot();
   }, [activeSource, cssThemes]);
   ```
-- [ ] **Step 4: index.html 首屏脚本**（在 preset 快照回放块之后、ES5 风格）：
+- [x] **Step 4: index.html 首屏脚本**（在 preset 快照回放块之后、ES5 风格）：
   ```js
   try {
     var cssRaw = localStorage.getItem('sage-theme-css-snapshot');
@@ -91,7 +91,7 @@ export function clearCssThemePreloadSnapshot(): void;
     // CSS 主题快照不可用：ThemeProvider 异步加载后会补注入
   }
   ```
-- [ ] **Step 5: 跑绿 + 提交**：`npx vitest run src/entities/theme src/app/providers`；`npm run typecheck && npm run lint`；commit `feat(theme): CSS 主题首屏快照预注入，完成主题防闪烁闭环`。
+- [x] **Step 5: 跑绿 + 提交**：`npx vitest run src/entities/theme src/app/providers`；`npm run typecheck && npm run lint`；commit `feat(theme): CSS 主题首屏快照预注入，完成主题防闪烁闭环`。
 
 ---
 
@@ -106,8 +106,8 @@ export function clearCssThemePreloadSnapshot(): void;
 
 **Interfaces:** 无新导出；行为：搜索词（≥2 字符，去 `#` 前缀后）为十六进制/连字符且长度 ≥4 时，用 `useStore` 的 `sessions` 做 id 前缀匹配（忽略大小写，最多 5 条），在结果顶部渲染「会话 ID 命中」分组，选中 `handleOpenSession(s.id)`。
 
-- [ ] **Step 1: 失败测试** —— 渲染 CommandPalette（参考既有测试的 provider 包装：I18nProvider + MemoryRouter；mock 后端搜索为空），在 store 里预置 2 个会话（id 如 `abc12345-…` / `zzz99999-…`），输入 `#abc1` 后断言出现「会话 ID 命中」分组与标题，点击该项后断言 `handleOpenSession` 效果（`setCurrentSessionId` 被调用且面板 `onOpenChange(false)`）。
-- [ ] **Step 2: 实现**
+- [x] **Step 1: 失败测试** —— 渲染 CommandPalette（参考既有测试的 provider 包装：I18nProvider + MemoryRouter；mock 后端搜索为空），在 store 里预置 2 个会话（id 如 `abc12345-…` / `zzz99999-…`），输入 `#abc1` 后断言出现「会话 ID 命中」分组与标题，点击该项后断言 `handleOpenSession` 效果（`setCurrentSessionId` 被调用且面板 `onOpenChange(false)`）。
+- [x] **Step 2: 实现**
   ```ts
   const sessionIdQuery = search.trim().replace(/^#/, '').toLowerCase();
   const sessionIdMatches = useMemo(() => {
@@ -116,8 +116,8 @@ export function clearCssThemePreloadSnapshot(): void;
   }, [sessionIdQuery, sessions]);
   ```
   在 `{search.length >= 2 && ...}` 结果区最前渲染该分组（`Command.Item` value=`session-id-${s.id}`，显示 mono 8 位 id 前缀 + 标题 + 消息数），`onSelect={() => handleOpenSession(s.id)}`。
-- [ ] **Step 3: chrome i18n** —— 把 CommandPalette 中所有用户可见硬编码中文接入 `t(...)`：`label="命令面板"`、placeholder、无匹配结果、分组 heading（导航/操作/项目/知识范围/最近会话/会话/记忆/知识库/设置/技能）、默认（最近打开）/知识搜索跟随最近打开的 wiki 项目/全部最近 wiki 项目/跨项目合并搜索（{n} 个）、新对话、{n} 个会话、{n} 条消息、搜索中…、底部提示（↑↓ 导航 / ⌘1-9 跳转 / ↵ 选择 / esc 关闭）、新增「会话 ID 命中」。新增 key 统一 `commandPalette.chrome.*` / `commandPalette.session_id_group`；zh 值逐字等于现有文案（`{n}` 用 `.replace('{n}', String(n))`）。审计 sr-only 节点文案可保留中文（非用户可见）。
-- [ ] **Step 4: 跑绿 + 提交**：`npx vitest run src/widgets/command src/__tests__/navLabels.i18n.test.ts`；typecheck/lint/architecture-check（locale 文件超基线则按棘轮协议仅补该两文件条目）；commit `feat(command): 命令面板会话 ID 直达 + 面板文案 i18n`。
+- [x] **Step 3: chrome i18n** —— 把 CommandPalette 中所有用户可见硬编码中文接入 `t(...)`：`label="命令面板"`、placeholder、无匹配结果、分组 heading（导航/操作/项目/知识范围/最近会话/会话/记忆/知识库/设置/技能）、默认（最近打开）/知识搜索跟随最近打开的 wiki 项目/全部最近 wiki 项目/跨项目合并搜索（{n} 个）、新对话、{n} 个会话、{n} 条消息、搜索中…、底部提示（↑↓ 导航 / ⌘1-9 跳转 / ↵ 选择 / esc 关闭）、新增「会话 ID 命中」。新增 key 统一 `commandPalette.chrome.*` / `commandPalette.session_id_group`；zh 值逐字等于现有文案（`{n}` 用 `.replace('{n}', String(n))`）。审计 sr-only 节点文案可保留中文（非用户可见）。
+- [x] **Step 4: 跑绿 + 提交**：`npx vitest run src/widgets/command src/__tests__/navLabels.i18n.test.ts`；typecheck/lint/architecture-check（locale 文件超基线则按棘轮协议仅补该两文件条目）；commit `feat(command): 命令面板会话 ID 直达 + 面板文案 i18n`。
 
 ---
 
@@ -137,9 +137,9 @@ export function clearCssThemePreloadSnapshot(): void;
 - WorktreePicker：'Worktree 选项'、'不创建'、'新建 worktree'、'使用已有'、'选择分支'、'无可用分支'、'选择 worktree'、'无可用 worktree' → `welcome.worktree.*`。
 - MessageList 空态：'欢迎使用 Sage'、'开始一段新对话吧'、4 条建议（'帮我写一段代码' 等）→ `chat.empty.*`；audit 中文保留。
 
-- [ ] **Step 1: 先加 zh/en 词典 key**（`chatAndSider.ts`，zh 文案逐字复制自现状）
-- [ ] **Step 2: 逐文件替换为 `t(...)`（zh 行为不变）**
-- [ ] **Step 3: 测试**：`npx vitest run src/pages/__tests__/Welcome* src/widgets/welcome src/widgets/chat/__tests__/MessageList* src/__tests__/navLabels.i18n.test.ts`；typecheck/lint/architecture-check（棘轮补账）；commit `feat(i18n): Welcome 页与聊天空态文案补齐 zh/en 词典`。
+- [x] **Step 1: 先加 zh/en 词典 key**（`chatAndSider.ts`，zh 文案逐字复制自现状）
+- [x] **Step 2: 逐文件替换为 `t(...)`（zh 行为不变）**
+- [x] **Step 3: 测试**：`npx vitest run src/pages/__tests__/Welcome* src/widgets/welcome src/widgets/chat/__tests__/MessageList* src/__tests__/navLabels.i18n.test.ts`；typecheck/lint/architecture-check（棘轮补账）；commit `feat(i18n): Welcome 页与聊天空态文案补齐 zh/en 词典`。
 
 ---
 
@@ -156,11 +156,19 @@ export function clearCssThemePreloadSnapshot(): void;
 - **详情栏**（原 `<div className="w-96 border-l border-border p-4 overflow-auto bg-surface"><ModelDetails .../></div>`）→ 外层保留宽度容器 `<div className="w-96">`，内嵌 `<PanelShell testId="model-catalog-detail">`（若 ModelDetails 自带头部则 PanelShell 不传 title/actions，仅用其 section+滚动体；scroll 由 PanelShell body 提供，内层 `<div className="p-4">` 保留 padding）。确认 `model-catalog-*` 既有 testid 全部保留、无布局回归。
 - **快照审核栏**（原 `<aside className="w-[480px] border-l border-border bg-bg overflow-auto" data-testid="model-catalog-review">` + sticky header '快照审核' + 关闭按钮）→ `<div className="w-[480px]"><PanelShell testId="model-catalog-review" title={…'快照审核'} actions={关闭按钮（保留 data-testid="model-catalog-review-close" 与 aria/文案 '关闭审核'/'关闭 (Esc)'）}>{<SnapshotReview …/>}</PanelShell></div>`；Esc 关闭逻辑（现有 window keydown）不动。
 - 面板内文案可顺手走 `t`（新增 `modelCatalog.review.*` key）或保留原文（zh 测试逐字一致即可）。
-- [ ] **Step 1: 阅读 `ModelCatalog.test.tsx` 现状断言**，确认要保留的 testid/交互。
-- [ ] **Step 2: 迁移两处侧栏到 PanelShell**（保留宽度容器与全部既有 testid/aria）。
-- [ ] **Step 3: 跑绿 + 提交**：`npx vitest run src/pages/__tests__/ModelCatalog* src/shared/ui/__tests__/PanelShell.test.tsx`；typecheck/lint/architecture-check；commit `refactor(model-catalog): 快照审核/模型详情侧栏收口到 PanelShell`。
+- [x] **Step 1: 阅读 `ModelCatalog.test.tsx` 现状断言**，确认要保留的 testid/交互。
+- [x] **Step 2: 迁移两处侧栏到 PanelShell**（保留宽度容器与全部既有 testid/aria）。
+- [x] **Step 3: 跑绿 + 提交**：`npx vitest run src/pages/__tests__/ModelCatalog* src/shared/ui/__tests__/PanelShell.test.tsx`；typecheck/lint/architecture-check；commit `refactor(model-catalog): 快照审核/模型详情侧栏收口到 PanelShell`。
 
 ---
+
+
+## 执行记录（2026-12-16）
+
+- Task 1 `e6ef135e0`：`preloadSnapshot.ts` 增 CSS 快照 5 导出；`ThemeProvider` 同步 effect（非 CSS 源清空）；`index.html` ES5 预注入 `<style id="theme-<id>">`（复用 `injectPersistedStyle` 的 `theme-${id}` 约定）。
+- Task 2 `bcf7a6ab6`：CommandPalette 会话 ID 前缀匹配分组（`#` 前缀/hex≥4 位 → 本地 sessions 前缀命中 ≤5 条）+ 全部 chrome 文案 i18n（30 key）；locale 基线首次补账 990/1026→1020/1056。
+- Task 3 `353c3240d`：Welcome 4 条 toast + workbench 按钮、ModelPicker（AUTO_MODEL_LABEL 改 `t`、TIER_GROUPS labelKey、followGlobal 拼接）、ProjectPicker、WorktreePicker、MessageList 空态与 load-earlier i18n（39 key）；新增 `useOptionalT()`（无 I18nProvider 时回退 zh 词典——避免改 7 个既有单测文件）；locale 基线二次补账 1020/1056→1060/1095。建议项 testid 改为索引型 `chat-suggestion-${idx}`（无测试依赖旧值）。
+- Task 4 `84ed29105`：ModelCatalog 详情栏（`PanelShell testId="model-catalog-detail"`，保留 `w-96` 容器 + 内层 `p-4`）与快照审核栏（`PanelShell testId="model-catalog-review" title="快照审核"` + 关闭按钮保留 `model-catalog-review-close`）；`panelRegistry` currentOwner 注释更新。ModelCatalog+PanelShell 测试 53 通过。
 
 ## 批次收尾
 
