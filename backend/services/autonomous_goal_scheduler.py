@@ -17,7 +17,7 @@ from typing import Optional
 from backend.domain.autonomous_goals import GoalStatus
 from backend.domain.execution_conditions import TriggerMode
 from backend.services.condition_evaluator import ConditionEvaluator
-from backend.services.goal_service import GoalService
+from backend.services.goal_service import GoalConcurrencyLimitError, GoalService
 from backend.services.idle_detector import IdleDetector, get_idle_detector
 from backend.services.job_registry import get_job_registry
 from backend.services.time_window_manager import TimeWindowManager
@@ -98,6 +98,13 @@ class AutonomousGoalScheduler:
                 reason = ""
 
                 if goal.trigger_mode == TriggerMode.CONDITIONAL:
+                    if not goal.execution_conditions:
+                        logger.warning(
+                            "Conditional goal %s has no execution conditions; "
+                            "keeping it pending",
+                            goal.id,
+                        )
+                        continue
                     # 条件模式：评估 execution_conditions（异步版 — NO_ACTIVE_TASKS
                     # 需要 await goal_service.list_goals）
                     if await self.condition_evaluator.evaluate_all_async(
@@ -123,6 +130,9 @@ class AutonomousGoalScheduler:
                     logger.debug(
                         f"Goal {goal.id} ({goal.name}): {reason}, skipping"
                     )
+            except GoalConcurrencyLimitError as e:
+                logger.debug("Goal %s deferred: %s", goal.id, e)
+                continue
             except Exception as e:
                 logger.error(f"Failed to auto-start goal {goal.id}: {e}")
                 continue

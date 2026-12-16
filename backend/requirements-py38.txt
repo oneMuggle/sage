@@ -45,6 +45,7 @@ opentelemetry-exporter-otlp-proto-grpc==1.27.0
 python-dotenv==1.0.0
 pyyaml==6.0.1
 croniter==2.0.1
+psutil==5.9.0
 
 # --- Task 1 round 1 (2026-08-24): Win7 LTS 平台补包 ---
 # backports.zoneinfo 提供 py3.8 的 IANA timezone 校验 (Python 3.9+ 用内置 zoneinfo);

@@ -245,6 +245,13 @@ class StreamRegistry:
                 return stream_id
         return None
 
+    def has_active(self) -> bool:
+        """是否存在未挂起、未终态的前台对话流。"""
+        return any(
+            entry.status in ("pending", "running") and not entry.suspended
+            for entry in self._entries.values()
+        )
+
     async def suspend(
         self,
         stream_id: str,

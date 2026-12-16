@@ -96,6 +96,9 @@ from backend.data.migrations.v46_wiki_research_jobs import (
 from backend.data.migrations.v47_orch_task_board_claims import (
     _v47_orch_task_board_claims,
 )
+from backend.data.migrations.v48_goal_conditional_condition_backfill import (
+    _v48_goal_conditional_condition_backfill,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -716,6 +719,11 @@ register_migration(
 )
 register_migration(
     47, "orch_task_board_claims", _v47_orch_task_board_claims
+)
+register_migration(
+    48,
+    "goal_conditional_condition_backfill",
+    _v48_goal_conditional_condition_backfill,
 )
 
 

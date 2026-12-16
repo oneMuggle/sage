@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Callable, List, Optional
 
 from backend.domain.execution_conditions import (
     ConditionType,
@@ -42,10 +42,12 @@ class ConditionEvaluator:
         idle_detector: IdleDetector,
         time_window_manager: TimeWindowManager,
         goal_service: Optional[GoalService] = None,
+        foreground_activity_probe: Optional[Callable[[], bool]] = None,
     ) -> None:
         self._idle_detector = idle_detector
         self._time_window_manager = time_window_manager
         self._goal_service = goal_service
+        self._foreground_activity_probe = foreground_activity_probe
 
     def evaluate(
         self,
@@ -112,6 +114,8 @@ class ConditionEvaluator:
         self,
         condition: ExecutionCondition,
         now: Optional[datetime] = None,
+        *,
+        exclude_goal_id: Optional[str] = None,
     ) -> bool:
         """异步评估单条件。
 
@@ -119,19 +123,23 @@ class ConditionEvaluator:
         其余条件复用同步实现。
         """
         if condition.type == ConditionType.NO_ACTIVE_TASKS:
-            return await self._evaluate_no_active_tasks_async()
+            return await self._evaluate_no_active_tasks_async(exclude_goal_id)
         return self.evaluate(condition, now)
 
     async def evaluate_all_async(
         self,
         conditions: List[ExecutionCondition],
         now: Optional[datetime] = None,
+        *,
+        exclude_goal_id: Optional[str] = None,
     ) -> bool:
         """异步评估所有条件（AND 语义）。调度器应使用本方法。"""
         if not conditions:
             return True
         for condition in conditions:
-            if not await self.evaluate_async(condition, now):
+            if not await self.evaluate_async(
+                condition, now, exclude_goal_id=exclude_goal_id
+            ):
                 logger.debug(
                     "Condition %s not satisfied, blocking execution",
                     condition.type.value,
@@ -180,9 +188,21 @@ class ConditionEvaluator:
 
     def _evaluate_idle(self, params: dict) -> bool:
         """评估空闲条件"""
+        if self._has_active_foreground_activity():
+            return False
         min_idle_minutes = params.get("min_idle_minutes", 15)
         current_idle = self._idle_detector.get_idle_minutes()
         return current_idle >= min_idle_minutes
+
+    def _has_active_foreground_activity(self) -> bool:
+        """前台对话仍在生成时，窗口无输入不等于 Agent 空闲。"""
+        if self._foreground_activity_probe is not None:
+            return bool(self._foreground_activity_probe())
+        from backend.services.foreground_activity import (
+            has_active_foreground_activity,
+        )
+
+        return has_active_foreground_activity()
 
     def _evaluate_time_window(
         self,
@@ -240,7 +260,9 @@ class ConditionEvaluator:
         )
         return False
 
-    async def _evaluate_no_active_tasks_async(self) -> bool:
+    async def _evaluate_no_active_tasks_async(
+        self, exclude_goal_id: Optional[str] = None
+    ) -> bool:
         """异步评估无活动任务条件：查询 RUNNING 状态的目标。
 
         查询失败时保守返回 False —— "无法确认没有活动任务"不应触发新的
@@ -255,7 +277,9 @@ class ConditionEvaluator:
             running_goals = await self._goal_service.list_goals(
                 status=GoalStatus.RUNNING,
             )
-            return len(running_goals) == 0
+            return not any(
+                goal.id != exclude_goal_id for goal in running_goals
+            )
         except Exception:  # noqa: BLE001 — 查询失败保守阻塞
             logger.warning(
                 "Failed to check running goals; treating NO_ACTIVE_TASKS "
@@ -264,12 +288,16 @@ class ConditionEvaluator:
             )
             return False
 
-    def _get_condition_detail(self, condition: ExecutionCondition) -> str:
+    def _get_condition_detail(  # noqa: PLR0911 — 每个条件分支返回独立诊断
+        self, condition: ExecutionCondition
+    ) -> str:
         """获取条件当前的详细状态描述"""
         ct = condition.type
 
         if ct == ConditionType.IDLE:
             min_idle = condition.params.get("min_idle_minutes", 15)
+            if self._has_active_foreground_activity():
+                return "前台对话运行中"
             current = self._idle_detector.get_idle_minutes()
             return f"空闲 {current:.1f} 分钟 / 需要 {min_idle} 分钟"
 

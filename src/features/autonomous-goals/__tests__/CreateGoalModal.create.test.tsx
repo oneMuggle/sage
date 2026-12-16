@@ -147,6 +147,45 @@ describe('CreateGoalModal 创建按钮交互', () => {
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
   });
 
+  it('选择闲时执行且未添加条件时提交默认空闲与时间窗口条件', async () => {
+    createMock.mockResolvedValue({ ...SYNTHETIC_GOAL, trigger_mode: 'conditional' });
+    const { onClose } = renderModal();
+    fillRequiredFields();
+    fireEvent.click(screen.getByRole('radio', { name: '闲时执行' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
+    expect(createMock).toHaveBeenCalledWith({
+      ...EXPECTED_INPUT,
+      trigger_mode: 'conditional',
+      execution_conditions: [
+        { type: 'idle', params: { min_idle_minutes: 15 } },
+        {
+          type: 'time_window',
+          params: { start: '22:00', end: '06:00' },
+        },
+      ],
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('手工添加条件后按原条件提交，不叠加默认条件', async () => {
+    createMock.mockResolvedValue({ ...SYNTHETIC_GOAL, trigger_mode: 'conditional' });
+    renderModal();
+    fillRequiredFields();
+    fireEvent.click(screen.getByRole('radio', { name: '闲时执行' }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'manual' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
+    expect(createMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger_mode: 'conditional',
+        execution_conditions: [{ type: 'manual', params: {} }],
+      }),
+    );
+  });
+
   it('名称或描述为空时「创建」按钮保持禁用', () => {
     renderModal();
 

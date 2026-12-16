@@ -515,7 +515,13 @@ class TestOffPeakRepositorySemantics:
 
 class TestOffPeakResumeSession:
     @pytest.mark.asyncio()
-    async def test_new_session_mode_passes_flag_and_records_result(self) -> None:
+    async def test_new_session_mode_passes_flag_and_records_result(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            "backend.services.off_peak_service.is_resource_available",
+            lambda: True,
+        )
         svc = OffPeakService(repo=OffPeakRepository())
         task = svc.create_task(
             "sess-orig",
