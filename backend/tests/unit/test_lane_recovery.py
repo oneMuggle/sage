@@ -1,19 +1,25 @@
-"""lane_recovery 单元测试（M7 崩溃恢复）。
+"""lane_recovery 单元测试（M7 崩溃恢复 + P2-T 有界自动续跑）。
 
-覆盖三条路径：
+覆盖：
 1. 无孤儿 lane → 返回空结果
-2. 有孤儿 lane 但其 run 已非 running → lane 置 failed，run 不变
-3. 有孤儿 lane 且其 run 仍 running → lane 置 failed + run 置 interrupted
+2. 孤儿 lane + run running + 未超尝试上限 → 有界自动续跑（pending + attempts+1）
+3. 续跑次数耗尽 → failed attempts_exhausted，记入 exhausted_task_ids
+4. env/参数关闭自动续跑（limit=0）→ 保持旧 failed 行为
+5. run 已非 running → 不自动续跑，任务 failed orphaned_after_restart
+6. 多孤儿 lane 同 run → 各自续跑，run 只置 interrupted 一次
+7. 二次重启消耗第二次尝试，第三次耗尽
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import List, Optional
-from unittest.mock import MagicMock, patch
 
 import pytest
 
+from backend.data.orch_run_repo import OrchRun, OrchRunRepository
+from backend.data.orch_task_repo import OrchTaskRepository
 from backend.orchestration.lane_recovery import (
     reconcile_orphaned_lanes,
 )
@@ -47,24 +53,39 @@ class _FakeRegistry:
         return True
 
 
-class _FakeRunRepo:
-    """OrchRunRepository 替身：按 run_id 返回预设 run 状态。"""
-
-    def __init__(self, runs_by_id: dict):
-        self._runs_by_id = runs_by_id
-        self.updated_statuses: List[tuple[str, str]] = []
-
-    def get(self, run_id: str):
-        return self._runs_by_id.get(run_id)
-
-    def update_status(self, run_id: str, status: str) -> None:
-        self.updated_statuses.append((run_id, status))
+def _seed_run(run_id: str, status: str = "running") -> None:
+    OrchRunRepository().upsert(
+        OrchRun(
+            run_id=run_id,
+            session_id="sess-recovery",
+            status=status,
+            created_at=int(time.time() * 1000),
+            plan_json='{"tasks": []}',
+        )
+    )
 
 
-@dataclass
-class _FakeRun:
-    run_id: str
-    status: str
+def _seed_task(
+    run_id: str,
+    task_id: str = "t1",
+    status: str = "running",
+    resume_attempts: int = 0,
+) -> None:
+    repo = OrchTaskRepository()
+    repo.upsert_state(
+        task_id=task_id,
+        run_id=run_id,
+        agent_id="researcher",
+        goal="goal",
+        status=status,
+    )
+    if resume_attempts:
+        conn = repo.db.get_connection()
+        conn.execute(
+            "UPDATE orch_tasks SET resume_attempts = ? WHERE run_id = ? AND task_id = ?",
+            (resume_attempts, run_id, task_id),
+        )
+        conn.commit()
 
 
 def test_no_stalled_lanes_returns_empty():
@@ -73,106 +94,146 @@ def test_no_stalled_lanes_returns_empty():
     result = reconcile_orphaned_lanes(registry=registry)
     assert result.orphaned_lane_ids == []
     assert result.interrupted_run_ids == []
+    assert result.resumed_task_ids == []
+    assert result.exhausted_task_ids == []
+    assert "未知" in result.resume_prompt
     assert registry.failed_lanes == []
 
 
-@patch("backend.orchestration.lane_recovery.OrchRunRepository")
-@patch("backend.orchestration.lane_recovery.OrchTaskRepository")
-def test_orphaned_lane_marks_task_row_failed(mock_task_repo_cls, mock_run_repo_cls):
-    """C3：孤儿 lane 对账同步任务行 failed（interrupted 续跑可见性）。"""
-    lane = _FakeLane(
-        lane_id="lane-run-9-t1", task_id="task-t1", run_id="run-9"
-    )
-    registry = _FakeRegistry(stalled=[lane])
-    fake_run_repo = _FakeRunRepo({"run-9": _FakeRun("run-9", "running")})
-    mock_run_repo_cls.return_value = fake_run_repo
-
-    result = reconcile_orphaned_lanes(registry=registry)
-
-    assert result.orphaned_lane_ids == ["lane-run-9-t1"]
-    mock_task_repo_cls.return_value.mark_failed.assert_called_once_with(
-        "run-9", "task-t1", "orphaned_after_restart"
+def test_orphaned_lane_auto_resumes_task_within_bound():
+    """孤儿 lane + run running → write-ahead 续跑：pending + attempts+1 + 释放 claim。"""
+    _seed_run("run-a", "running")
+    _seed_task("run-a", "t1", "running")
+    registry = _FakeRegistry(
+        stalled=[_FakeLane(lane_id="lane-a-t1", task_id="t1", run_id="run-a")]
     )
 
+    result = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=2)
 
-@patch("backend.orchestration.lane_recovery.OrchRunRepository")
-@patch("backend.orchestration.lane_recovery._get_run_id_by_task_id")
-def test_lane_run_id_preferred_over_task_lookup(mock_lookup, mock_run_repo_cls):
-    """v30（2026-12-05）：lane 自带 run_id 时不再经 task_id 反查（并发 run 归属不定）。"""
-    lane = _FakeLane(lane_id="lane-run-9-t1", task_id="task-1", run_id="run-9")
-    registry = _FakeRegistry(stalled=[lane])
-    fake_run_repo = _FakeRunRepo({"run-9": _FakeRun("run-9", "running")})
-    mock_run_repo_cls.return_value = fake_run_repo
-
-    result = reconcile_orphaned_lanes(registry=registry)
-
-    mock_lookup.assert_not_called()
-    assert result.orphaned_lane_ids == ["lane-run-9-t1"]
-    assert result.interrupted_run_ids == ["run-9"]
-    assert fake_run_repo.updated_statuses == [("run-9", "interrupted")]
+    assert result.orphaned_lane_ids == ["lane-a-t1"]
+    assert result.resumed_task_ids == ["t1"]
+    assert result.exhausted_task_ids == []
+    assert result.interrupted_run_ids == ["run-a"]
+    task = OrchTaskRepository().get("run-a", "t1")
+    assert task.status == "pending"
+    assert task.resume_attempts == 1
+    assert task.claim_owner is None
+    assert task.error is None
+    assert OrchRunRepository().get("run-a").status == "interrupted"
+    assert registry.failed_lanes == [("lane-a-t1", "orphaned_after_restart")]
 
 
-@patch("backend.orchestration.lane_recovery.OrchRunRepository")
-@patch("backend.orchestration.lane_recovery.get_database")
-def test_orphaned_lane_but_run_not_running(mock_db, mock_run_repo_cls):
-    """lane 孤儿但其 run 已非 running → lane 置 failed，run 不变。"""
-    lane = _FakeLane(lane_id="lane-abc", task_id="task-1")
-    registry = _FakeRegistry(stalled=[lane])
-    # run 已是 completed 状态
-    fake_run_repo = _FakeRunRepo({"run-1": _FakeRun("run-1", "completed")})
-    mock_run_repo_cls.return_value = fake_run_repo
-    # mock DB cursor: task-1 → run-1
-    mock_cursor = MagicMock()
-    mock_cursor.fetchone.return_value = {"run_id": "run-1"}
-    mock_db.return_value.get_connection.return_value.cursor.return_value = mock_cursor
+def test_bounded_resume_exhausts_after_max_attempts():
+    """attempts 已达上限 → failed resume_attempts_exhausted，等人工处理。"""
+    _seed_run("run-b", "running")
+    _seed_task("run-b", "t1", "failed", resume_attempts=2)
+    registry = _FakeRegistry(
+        stalled=[_FakeLane(lane_id="lane-b-t1", task_id="t1", run_id="run-b")]
+    )
 
-    result = reconcile_orphaned_lanes(registry=registry)
+    result = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=2)
 
-    assert result.orphaned_lane_ids == ["lane-abc"]
-    assert result.interrupted_run_ids == []  # run 已非 running，不置 interrupted
-    assert registry.failed_lanes == [("lane-abc", "orphaned_after_restart")]
-    assert fake_run_repo.updated_statuses == []  # run 状态未变
+    assert result.resumed_task_ids == []
+    assert result.exhausted_task_ids == ["t1"]
+    assert result.interrupted_run_ids == ["run-b"]
+    task = OrchTaskRepository().get("run-b", "t1")
+    assert task.status == "failed"
+    assert "resume_attempts_exhausted" in (task.error or "")
+    assert task.resume_attempts == 2
 
 
-@patch("backend.orchestration.lane_recovery.OrchRunRepository")
-@patch("backend.orchestration.lane_recovery.get_database")
-def test_orphaned_lane_and_run_still_running(mock_db, mock_run_repo_cls):
-    """lane 孤儿且 run 仍 running → lane 置 failed + run 置 interrupted。"""
-    lane = _FakeLane(lane_id="lane-xyz", task_id="task-2")
-    registry = _FakeRegistry(stalled=[lane])
-    # run 仍是 running 状态
-    fake_run_repo = _FakeRunRepo({"run-2": _FakeRun("run-2", "running")})
-    mock_run_repo_cls.return_value = fake_run_repo
-    # mock DB cursor: task-2 → run-2
-    mock_cursor = MagicMock()
-    mock_cursor.fetchone.return_value = {"run_id": "run-2"}
-    mock_db.return_value.get_connection.return_value.cursor.return_value = mock_cursor
+def test_resume_disabled_when_limit_zero():
+    """max_resume_attempts=0 → 关闭自动续跑，保持旧 failed 行为。"""
+    _seed_run("run-c", "running")
+    _seed_task("run-c", "t1", "running")
+    registry = _FakeRegistry(
+        stalled=[_FakeLane(lane_id="lane-c-t1", task_id="t1", run_id="run-c")]
+    )
 
-    result = reconcile_orphaned_lanes(registry=registry)
+    result = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=0)
 
-    assert result.orphaned_lane_ids == ["lane-xyz"]
-    assert result.interrupted_run_ids == ["run-2"]
-    assert registry.failed_lanes == [("lane-xyz", "orphaned_after_restart")]
-    assert fake_run_repo.updated_statuses == [("run-2", "interrupted")]
+    assert result.resumed_task_ids == []
+    assert result.exhausted_task_ids == []
+    task = OrchTaskRepository().get("run-c", "t1")
+    assert task.status == "failed"
+    assert task.error == "orphaned_after_restart"
+    assert task.resume_attempts == 0
 
 
-@patch("backend.orchestration.lane_recovery.OrchRunRepository")
-@patch("backend.orchestration.lane_recovery.get_database")
-def test_multiple_orphaned_lanes_same_run(mock_db, mock_run_repo_cls):
-    """多个孤儿 lane 同属一个 run → run 只置 interrupted 一次。"""
-    lane1 = _FakeLane(lane_id="lane-1", task_id="task-a")
-    lane2 = _FakeLane(lane_id="lane-2", task_id="task-b")
-    registry = _FakeRegistry(stalled=[lane1, lane2])
-    fake_run_repo = _FakeRunRepo({"run-x": _FakeRun("run-x", "running")})
-    mock_run_repo_cls.return_value = fake_run_repo
-    # mock DB cursor: 两次调用分别返回 run-x
-    mock_cursor = MagicMock()
-    mock_cursor.fetchone.side_effect = [{"run_id": "run-x"}, {"run_id": "run-x"}]
-    mock_db.return_value.get_connection.return_value.cursor.return_value = mock_cursor
+def test_run_not_running_marks_task_failed_without_resume():
+    """run 已非 running → 不自动续跑，任务 failed orphaned_after_restart。"""
+    _seed_run("run-d", "completed")
+    _seed_task("run-d", "t1", "running")
+    registry = _FakeRegistry(
+        stalled=[_FakeLane(lane_id="lane-d-t1", task_id="t1", run_id="run-d")]
+    )
 
-    result = reconcile_orphaned_lanes(registry=registry)
+    result = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=2)
+
+    assert result.resumed_task_ids == []
+    assert result.exhausted_task_ids == []
+    assert result.interrupted_run_ids == []
+    task = OrchTaskRepository().get("run-d", "t1")
+    assert task.status == "failed"
+    assert task.error == "orphaned_after_restart"
+    assert OrchRunRepository().get("run-d").status == "completed"
+
+
+def test_multiple_orphaned_lanes_same_run():
+    """多个孤儿 lane 同属一个 run → 各自续跑，run 只置 interrupted 一次。"""
+    _seed_run("run-x", "running")
+    _seed_task("run-x", "task-a", "running")
+    _seed_task("run-x", "task-b", "running")
+    registry = _FakeRegistry(
+        stalled=[
+            _FakeLane(lane_id="lane-1", task_id="task-a", run_id="run-x"),
+            _FakeLane(lane_id="lane-2", task_id="task-b", run_id="run-x"),
+        ]
+    )
+
+    result = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=2)
 
     assert set(result.orphaned_lane_ids) == {"lane-1", "lane-2"}
-    assert result.interrupted_run_ids == ["run-x"]  # 去重后只一次
+    assert set(result.resumed_task_ids) == {"task-a", "task-b"}
+    assert result.interrupted_run_ids == ["run-x"]
     assert len(registry.failed_lanes) == 2
-    assert fake_run_repo.updated_statuses == [("run-x", "interrupted")]
+    assert OrchRunRepository().get("run-x").status == "interrupted"
+    assert OrchTaskRepository().get("run-x", "task-a").resume_attempts == 1
+    assert OrchTaskRepository().get("run-x", "task-b").resume_attempts == 1
+
+
+def test_second_restart_consumes_second_attempt_then_exhausts():
+    """二次重启消耗第二次尝试；第三次（attempts 满）耗尽为 failed。"""
+    _seed_run("run-e", "running")
+    _seed_task("run-e", "t1", "pending", resume_attempts=1)
+    lane = _FakeLane(lane_id="lane-e-t1", task_id="t1", run_id="run-e")
+    registry = _FakeRegistry(stalled=[lane])
+
+    result2 = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=2)
+
+    assert result2.resumed_task_ids == ["t1"]
+    assert OrchTaskRepository().get("run-e", "t1").resume_attempts == 2
+
+    # 让 run 再次进入 running（模拟续跑后再次崩溃）
+    OrchRunRepository().update_status("run-e", "running")
+    result3 = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=2)
+    assert result3.resumed_task_ids == []
+    assert result3.exhausted_task_ids == ["t1"]
+    task = OrchTaskRepository().get("run-e", "t1")
+    assert task.status == "failed"
+    assert "resume_attempts_exhausted" in (task.error or "")
+
+
+def test_lane_without_persisted_task_does_not_crash():
+    """孤儿 lane 找不到任务行（未落库/旧数据）→ 不抛错，仍对账 lane。"""
+    _seed_run("run-f", "running")
+    registry = _FakeRegistry(
+        stalled=[_FakeLane(lane_id="lane-f", task_id="ghost", run_id="run-f")]
+    )
+
+    result = reconcile_orphaned_lanes(registry=registry, max_resume_attempts=2)
+
+    assert result.orphaned_lane_ids == ["lane-f"]
+    assert result.resumed_task_ids == []
+    assert result.exhausted_task_ids == []
+    assert result.interrupted_run_ids == ["run-f"]

@@ -54,6 +54,7 @@ from backend.orchestration.subagent_settlement import (
     TRUST_NOTICE,
     wrap_subagent_result,
 )
+from backend.orchestration.task_board import TaskBoard
 from backend.orchestration.task_registry import TaskRegistry
 from backend.orchestration.topology import (
     DependencyCycleError,
@@ -349,6 +350,10 @@ class ChatDispatcher(SubagentMessagingMixin):
 
         self._orch_run_repo = OrchRunRepository()
         self._orch_task_repo = OrchTaskRepository()
+        # P2-T: 持久化协作任务板 —— write-ahead claim（开跑前落 claim，终态释放）+
+        # 有界续跑账本（lane_recovery 恢复路径共用同一 TaskBoard）。
+        self._task_board = TaskBoard(repo=self._orch_task_repo)
+        self._claim_owner = f"dispatcher:{self.run_id}:{id(self)}"
         # O3 (2026-09-08): 会话归因 —— 透传给 SubagentRunner → child.run_loop
         # → llm_client，让子代理 LLM 消耗落 usage_events.session_id（此前
         # 恒 NULL，会话级花费统计不含子代理）。init_orch_run 兜底再赋值。
@@ -1836,6 +1841,23 @@ class ChatDispatcher(SubagentMessagingMixin):
                 # 随 asyncio 任务传播）。必须位于 preset 回放早退之后：回放
                 # 不产生 LLM 调用，且早退路径不经 finally 清理（设置在早退
                 # 之前会泄漏归因到下一个任务）。
+                # P2-T: write-ahead claim —— 真正开跑前先落 claim（owner + 租约），
+                # 崩溃恢复据此判定孤儿并做有界自动续跑；其他活跃执行者占用时
+                # 任务明确失败（防并发重复执行）。
+                try:
+                    _claimed = self._task_board.claim(
+                        self.run_id, state.task_id, self._claim_owner
+                    )
+                except Exception:  # noqa: BLE001 — 任务板故障不阻断执行
+                    _claimed = True
+                if not _claimed:
+                    state.status = "failed"
+                    state.error = (
+                        f"task_claim_conflict: 任务 {state.task_id} 已被其他执行者占用"
+                    )
+                    state.finished_at = time.time()
+                    self._emit_task_status(state)
+                    return
                 set_current_task_id(state.task_id)
                 set_current_run_id(self.run_id)
                 # O2 (2026-09-08): wall-clock 超时 —— wait_for 取消内层协程
@@ -3002,6 +3024,13 @@ class ChatDispatcher(SubagentMessagingMixin):
                 parent_task_id=state.parent_task_id,
                 depth=state.depth,
             )
+            if _terminal:
+                try:
+                    self._task_board.release(
+                        self.run_id, state.task_id, owner=self._claim_owner
+                    )
+                except Exception:  # noqa: BLE001 — claim 释放失败不阻断
+                    logger.debug("task claim 释放失败 task_id=%s", state.task_id)
         except Exception as exc:  # noqa: BLE001 — 降级铁律
             logger.warning("orch_task 落库失败 task_id=%s err=%s", state.task_id, exc)
 

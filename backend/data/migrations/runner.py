@@ -93,6 +93,9 @@ from backend.data.migrations.v45_goal_runtime_identity import (
 from backend.data.migrations.v46_wiki_research_jobs import (
     _v46_wiki_research_jobs,
 )
+from backend.data.migrations.v47_orch_task_board_claims import (
+    _v47_orch_task_board_claims,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -710,6 +713,9 @@ register_migration(
 )
 register_migration(
     46, "wiki_research_jobs", _v46_wiki_research_jobs
+)
+register_migration(
+    47, "orch_task_board_claims", _v47_orch_task_board_claims
 )
 
 
