@@ -49,7 +49,31 @@
 - 前端 `RevisionStage.test.tsx`（3 例）：提议、应用写回 draft、delta 展示。
 - 回归：revision_coach 既有 14 例、research_pipeline 全套、IPC contract（manifest 508）。
 
-## 六、相关文档
+## 六、R&R 追溯矩阵（2026-12-16）
+
+评估 P1-4：审稿改进路线图项 → 修订补丁 → 复验状态 的确定性追踪。
+
+- `backend/revision_coach/rr_matrix.py`：`build_rr_matrix(session, draft="", findings=())`
+  （纯函数，无 LLM）。行 = `session.roadmap` 项（按优先级），列：
+  - `patches_total / patches_applied`、`rounds`（关联补丁与 `addressed_titles` 涉及的轮次）；
+  - `status`：`applied`（存在已应用补丁）/ `patch_pending`（有补丁未应用）/
+    `addressed`（无补丁但在轮次 `addressed_titles` 中）/ `open`（未处理）；
+  - `verified`：`applied` 行里全部已应用补丁的 `new_text`（空白归一后）仍存在于当前稿件
+    → `true`；被后续改动覆盖 → `false`；未提供 draft → `null`。
+  - `summary`：`total / applied / patch_pending / addressed / open / verified /
+    verification_failed`。
+  - `findings_check`（传入 findings 时）：逐字证据原文复验——证据仍在稿件 → `still_present`；
+    已不在 → `resolved`；空证据或 `evidence_ok=False` → `unverifiable`。
+- `POST /api/v1/revision-coach/{session_id}/rr-matrix` body `{draft, findings?}` → 矩阵 DTO；
+  未知会话 404。IPC `revision_coach_rr_matrix`（manifest 527）。
+- 前端 `components/RrMatrixPanel.tsx`（挂载在 `RevisionStage`）：汇总行 + 表格（# / 审稿改进项 /
+  补丁 已应用/总数 / 轮次 / 状态 / 复验徽标）+ 审稿意见原文复验摘要 + 刷新按钮；
+  随 `session.updated_at` 与 `draft`/`report` 变化自动刷新；findings 从
+  `peerReviewReport.reviewer_reports[].findings` 展平提交。
+- 测试：`test_rr_matrix.py`（纯函数 5 例 + 端点端到端 open→patch_pending→applied/verified +
+  404）；`RevisionStage.test.tsx` +3（面板渲染/证据提交/失败恢复）。
+
+## 七、相关文档
 
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§192 科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md)
