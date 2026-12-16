@@ -17,6 +17,18 @@ const projectId = (a: Record<string, unknown>): string => enc(a.projectId ?? a.p
 const constraintId = (a: Record<string, unknown>): string => enc(a.constraintId ?? a.constraint_id);
 const milestoneId = (a: Record<string, unknown>): string => enc(a.milestoneId ?? a.milestone_id);
 
+/** 只在参数实际提供时拼查询串；空参数保持旧路径形状（既有路径断言不受影响）。 */
+function withQuery(path: string, params: Record<string, unknown>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      search.set(key, String(value));
+    }
+  }
+  const query = search.toString();
+  return query ? `${path}?${query}` : path;
+}
+
 /** `wire name -> accepted arg names` (first one that is set wins); unset fields are not sent. */
 function pick(
   a: Record<string, unknown>,
@@ -171,7 +183,17 @@ export const projectRoutes: Record<string, CommandRoute> = {
   // { project, session, created }），前端拿到 session.id 后 setCurrent + 导航。
   projects_list: {
     method: 'GET',
-    path: () => '/api/v1/projects',
+    path: (a) =>
+      withQuery('/api/v1/projects', {
+        status: a.status,
+        limit: a.limit,
+        offset: a.offset,
+      }),
+  },
+  projects_get: {
+    method: 'GET',
+    path: (a) =>
+      `/api/v1/projects/${encodeURIComponent(String(a.projectId ?? a.project_id ?? a.id))}`,
   },
   projects_register: {
     method: 'POST',
@@ -239,7 +261,12 @@ export const projectRoutes: Record<string, CommandRoute> = {
   },
   projects_list_sessions: {
     method: 'GET',
-    path: (a) => `/api/v1/projects/${encodeURIComponent(String(a.id))}/sessions`,
+    path: (a) =>
+      withQuery(`/api/v1/projects/${encodeURIComponent(String(a.id))}/sessions`, {
+        q: a.q,
+        limit: a.limit,
+        offset: a.offset,
+      }),
   },
   projects_update_allowed_paths: {
     method: 'PUT',
@@ -254,6 +281,7 @@ export const projectRoutes: Record<string, CommandRoute> = {
     path: (a) => `/api/v1/projects/${encodeURIComponent(String(a.id))}`,
     body: (a) => {
       const body: Record<string, unknown> = {};
+      if (a.name !== undefined) body.name = a.name;
       if (a.description !== undefined) body.description = a.description;
       if (a.instructions !== undefined) body.instructions = a.instructions;
       if (a.project_type !== undefined) body.project_type = a.project_type;

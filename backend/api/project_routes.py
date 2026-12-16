@@ -461,10 +461,32 @@ def _milestone_model(milestone: ProjectMilestone) -> MilestoneModel:
 
 @router.get("", response_model=ProjectListResponse)
 @with_db_lock
-def list_projects() -> ProjectListResponse:
+def list_projects(
+    status: str = "active",
+    limit: int = 50,
+    offset: int = 0,
+) -> ProjectListResponse:
+    """项目清单（默认只看 active；归档页显式传 status=archived）。
+
+    旧调用不带参数时仍拿到 active 列表，但不再混入归档项目；
+    返回 total / has_more 供前端分页，不再在 50 条处静默截断。
+    """
+    if status not in ("active", "archived", "all"):
+        raise _error(400, "invalid_project_status", "项目状态只能是 active/archived/all")
+    if limit < 1 or limit > 200:
+        raise _error(400, "invalid_project_limit", "limit 必须在 1 到 200 之间")
+    if offset < 0:
+        raise _error(400, "invalid_project_offset", "offset 不能为负数")
     repo = ProjectRepository()
     stats = repo.session_stats()
-    return ProjectListResponse(projects=[_with_stats(p, stats) for p in repo.list()])
+    list_status = None if status == "all" else status
+    items = repo.list(limit=limit, offset=offset, status=list_status)
+    total = repo.count(list_status)
+    return ProjectListResponse(
+        projects=[_with_stats(p, stats) for p in items],
+        total=total,
+        has_more=offset + len(items) < total,
+    )
 
 
 @router.post("", response_model=ProjectModel)
@@ -528,6 +550,11 @@ def update_project(project_id: str, request: ProjectUpdateRequest) -> ProjectMod
         raise _error(404, "project_not_found", "项目不存在")
 
     fields_set = getattr(request, "model_fields_set", None) or getattr(request, "__fields_set__", set())
+    if "name" in fields_set and request.name is not None:
+        normalized_name = request.name.strip()
+        if not normalized_name:
+            raise _error(400, "invalid_project_name", "项目名称不能为空")
+        repo.update_name(project_id, normalized_name)
     if "description" in fields_set:
         repo.update_description(project_id, request.description)
     if "instructions" in fields_set:
@@ -884,13 +911,31 @@ def _remember_workspace_fail_open(workspace_path: str) -> None:
 
 @router.get("/{project_id}/sessions", response_model=ProjectSessionsResponse)
 @with_db_lock
-def list_project_sessions(project_id: str) -> ProjectSessionsResponse:
+def list_project_sessions(
+    project_id: str,
+    q: Optional[str] = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> ProjectSessionsResponse:
+    """项目会话列表：支持标题搜索与分页（默认沿用 20 条上限）。"""
+    if limit < 1 or limit > 100:
+        raise _error(400, "invalid_session_limit", "limit 必须在 1 到 100 之间")
+    if offset < 0:
+        raise _error(400, "invalid_session_offset", "offset 不能为负数")
     repo = ProjectRepository()
     project = repo.get(project_id)
     if project is None:
         raise _error(404, "project_not_found", "项目不存在")
-    sessions = repo.sessions_for_project(project.path)
-    return ProjectSessionsResponse(sessions=[s.to_dict() for s in sessions])
+    query = (q or "").strip() or None
+    sessions = repo.sessions_for_project(
+        project.path, limit=limit, offset=offset, query=query
+    )
+    total = repo.count_sessions_for_project(project.path, query=query)
+    return ProjectSessionsResponse(
+        sessions=[s.to_dict() for s in sessions],
+        total=total,
+        has_more=offset + len(sessions) < total,
+    )
 
 
 @router.post("/detect-type", response_model=ProjectTypeDetectResponse)
@@ -1414,6 +1459,19 @@ async def generate_rules_from_report(
             skipped_duplicates=0,
         )
     return RuleGenerationResultModel(**result.to_dict())
+
+
+@router.get("/{project_id}", response_model=ProjectModel)
+@with_db_lock
+def get_project(project_id: str) -> ProjectModel:
+    """读取单个项目（含会话聚合）。
+
+    放在所有单段静态 GET 路由之后，避免 ``/sub-types`` 等被动态段吞掉；
+    项目工作台不再从最多 50 条的清单里反查详情。
+    """
+    repo = ProjectRepository()
+    project = _get_project_or_404(project_id)
+    return _with_stats(project, repo.session_stats())
 
 
 __all__ = ["router"]

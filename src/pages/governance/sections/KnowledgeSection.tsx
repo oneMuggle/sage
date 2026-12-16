@@ -6,16 +6,21 @@ import {
 } from '../../../features/project-type/StudioMaterialsAndProfilePanels';
 import type { GovernanceData } from '../useGovernanceProject';
 
-type KnowledgeTab = 'materials' | 'profile';
+import { FilesSection } from './FilesSection';
+
+type KnowledgeTab = 'materials' | 'profile' | 'files';
 type GovernanceProject = NonNullable<GovernanceData['project']>;
 
 const KNOWLEDGE_TABS: ReadonlyArray<{ id: KnowledgeTab; label: string }> = [
   { id: 'materials', label: '项目资料' },
   { id: 'profile', label: 'AI 记忆' },
+  { id: 'files', label: '外部引用' },
 ];
 
 function parseKnowledgeTab(raw: string | null): KnowledgeTab {
-  return raw === 'profile' ? 'profile' : 'materials';
+  if (raw === 'profile') return 'profile';
+  if (raw === 'files') return 'files';
+  return 'materials';
 }
 
 interface KnowledgeTabBarProps {
@@ -111,6 +116,7 @@ export function KnowledgeSection({ data }: KnowledgeSectionProps) {
       />
       {activeTab === 'materials' && <MaterialsSubPanel data={data} project={project} />}
       {activeTab === 'profile' && <ProfileSubPanel data={data} project={project} />}
+      {activeTab === 'files' && <FilesSection projectId={project.id} />}
     </div>
   );
 }

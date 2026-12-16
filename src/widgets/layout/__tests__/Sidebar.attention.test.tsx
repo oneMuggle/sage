@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,7 @@ import { useQuestionState } from '../../../entities/question/questionState';
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../Sidebar';
+import { renderWithQuery } from './renderWithQuery';
 
 /**
  * U9 集成测试:Sidebar 中 Live-Dot（存活,无数字）与 Attention-Badge
@@ -78,7 +79,7 @@ const PENDING_QUESTION = {
 };
 
 function renderSidebar() {
-  return render(
+  return renderWithQuery(
     <I18nProvider defaultLocale="zh">
       <MemoryRouter initialEntries={['/chat']}>
         <Sidebar />
@@ -173,7 +174,7 @@ describe('Sidebar — U9 Live-Dot vs Attention-Badge 分离', () => {
  */
 describe('Sidebar — 折叠态 rail 的待处理角标', () => {
   function renderRail() {
-    return render(
+    return renderWithQuery(
       <I18nProvider defaultLocale="zh">
         <MemoryRouter initialEntries={['/chat']}>
           <Sidebar collapsed width={56} onToggleCollapse={() => {}} />

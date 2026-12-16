@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
@@ -6,6 +6,7 @@ import { FEATURE_UNLOCK_STORAGE_KEY } from '../../../shared/lib/hooks/useFeature
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../Sidebar';
+import { renderWithQuery } from './renderWithQuery';
 
 // vi.mock 工厂会被提升，直接引用外层 const 会 TDZ —— 必须走 vi.hoisted。
 const { confirmDialogMock } = vi.hoisted(() => ({
@@ -47,7 +48,7 @@ beforeEach(() => {
 });
 
 function renderSidebarAt(path: string) {
-  return render(
+  return renderWithQuery(
     <I18nProvider defaultLocale="zh">
       <MemoryRouter initialEntries={[path]}>
         <Sidebar />

@@ -10,6 +10,7 @@ import {
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../../../widgets/layout/Sidebar';
+import { renderWithQuery } from '../../../widgets/layout/__tests__/renderWithQuery';
 import {
   ArenaAccountsToggle,
   formatArenaAccountsToggleAuditJson,
@@ -50,7 +51,7 @@ beforeEach(() => {
  * localStorage 实现真实跨组件联动（避免 mock 内部通信）。
  */
 function renderBoth(initialPath = '/chat') {
-  return render(
+  return renderWithQuery(
     <I18nProvider defaultLocale="zh">
       <MemoryRouter initialEntries={[initialPath]}>
         <Sidebar />

@@ -31,6 +31,52 @@ async function wire(cmd: string, args: Record<string, unknown>) {
 describe('project-type IPC commands (never registered before)', () => {
   beforeEach(() => mockedFetch.mockReset());
 
+  it('projects_list forwards status/limit/offset as query params', async () => {
+    expect(
+      await wire('projects_list', { status: 'archived', limit: 50, offset: 100 }),
+    ).toEqual({
+      url: `${P}?status=archived&limit=50&offset=100`,
+      method: 'GET',
+      body: undefined,
+    });
+    expect(await wire('projects_list', {})).toEqual({
+      url: P,
+      method: 'GET',
+      body: undefined,
+    });
+  });
+
+  it('projects_get reads a single project by id', async () => {
+    expect(await wire('projects_get', { projectId: 'p 1' })).toEqual({
+      url: `${P}/p%201`,
+      method: 'GET',
+      body: undefined,
+    });
+  });
+
+  it('projects_update forwards the display name', async () => {
+    expect(await wire('projects_update', { id: 'p1', name: '年度报告' })).toEqual({
+      url: `${P}/p1`,
+      method: 'PATCH',
+      body: { name: '年度报告' },
+    });
+  });
+
+  it('projects_list_sessions forwards search and pagination', async () => {
+    expect(
+      await wire('projects_list_sessions', {
+        id: 'p1',
+        q: '年度',
+        limit: 20,
+        offset: 40,
+      }),
+    ).toEqual({
+      url: `${P}/p1/sessions?q=%E5%B9%B4%E5%BA%A6&limit=20&offset=40`,
+      method: 'GET',
+      body: undefined,
+    });
+  });
+
   it('projects_detect_type posts only the path', async () => {
     expect(await wire('projects_detect_type', { path: 'C:/work/p' })).toEqual({
       url: `${P}/detect-type`,

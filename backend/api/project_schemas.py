@@ -85,6 +85,7 @@ class ProjectLocationResponse(BaseModel):
 
 class ProjectUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     description: Optional[str] = Field(default=None, max_length=4000)
     instructions: Optional[str] = Field(default=None, max_length=16000)
     project_type: Optional[str] = Field(
@@ -151,6 +152,8 @@ class SaveAnswerRequest(BaseModel):
 class ProjectListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     projects: List[ProjectModel]
+    total: int = 0
+    has_more: bool = False
 
 
 class ProjectMutationResponse(BaseModel):
@@ -168,6 +171,8 @@ class ProjectOpenResponse(BaseModel):
 class ProjectSessionsResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sessions: List[Dict[str, Any]]
+    total: int = 0
+    has_more: bool = False
 
 
 class ProjectAllowedPathsRequest(BaseModel):

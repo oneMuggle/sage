@@ -9,6 +9,7 @@ import { Copy, Eye, FilePlus2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { projectApi } from '../../shared/api';
+import { PROJECT_MATERIAL_CONTENT_MAX_CHARS } from '../../shared/api/projectApi';
 import type { ProjectMaterial, ProjectType } from '../../shared/api/projectApiTypes';
 import { Button } from '../../shared/ui/Button';
 
@@ -98,6 +99,7 @@ export function StudioMaterialsTabPanel({
   const handleAddSnippet = async () => {
     const text = textSnippetInput.trim();
     if (!text || addingSnippet || typeof projectApi?.addMaterial !== 'function') return;
+    if (text.length > PROJECT_MATERIAL_CONTENT_MAX_CHARS) return;
     setAddingSnippet(true);
     try {
       await projectApi.addMaterial(projectId, { content: text });
@@ -239,6 +241,7 @@ export function StudioMaterialsTabPanel({
           type="text"
           value={textSnippetInput}
           onChange={(e) => setTextSnippetInput(e.target.value)}
+          maxLength={PROJECT_MATERIAL_CONTENT_MAX_CHARS}
           placeholder="或直接粘贴纯文本参考片段（如合同关键条款、文献核心摘要、会议纪要结论）..."
           data-testid="studio-material-text-input"
           className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-xs"
