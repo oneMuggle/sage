@@ -352,6 +352,47 @@ def test_reflection_merges_user_profile_paraphrases(db: Database, manager: Memor
     assert [r["operation"] for r in logs] == ["reflect_merge", "reflect_merge"]
 
 
+def test_reflection_merges_project_profile_within_project_and_category(
+    db: Database, manager: MemoryManager
+):
+    """项目画像只在同 project_key + 同 category 内做 LLM MERGE。"""
+    from backend.memory.project_profile import ProjectProfileStore
+
+    project = "/tmp/p4-project-profile"
+    store = ProjectProfileStore(db)
+    store.load()
+    old = store.add(project, "接口路径全部使用小写短横线", category="convention")
+    new = store.add(project, "API 命名采用资源复数形式", category="convention")
+    other = store.add(project, "数据库迁移统一使用 alembic", category="decision")
+    _set_created(db, "project_profile", old, NOW_MS - 1000)
+    _set_created(db, "project_profile", new, NOW_MS)
+    llm = _FakeLLM(
+        json.dumps(
+            [{"op": "MERGE", "ids": [1, 2], "content": "接口路径小写并使用资源复数命名"}],
+            ensure_ascii=False,
+        )
+    )
+
+    task = MemoryReflectionTask(db=db, memory_manager=manager, llm_client=llm)
+    stats = task.run()
+
+    assert stats["project_profile_scanned"] == 3
+    assert stats["project_profile_merged"] == 1
+    fresh = ProjectProfileStore(db)
+    fresh.load()
+    active = fresh.list(project)
+    assert len(active) == 2
+    assert {r["id"] for r in active if r["id"] == other} == {other}
+    assert any(
+        r["content"] == "接口路径小写并使用资源复数命名" for r in active
+    )
+    logs = db.get_connection().execute(
+        "SELECT operation FROM memories_evolution_log "
+        "WHERE memory_type = 'project_profile' ORDER BY rowid"
+    ).fetchall()
+    assert [r["operation"] for r in logs] == ["reflect_merge", "reflect_merge"]
+
+
 def test_reflection_last_run_recorded(db: Database, manager: MemoryManager):
     task = MemoryReflectionTask(db=db, memory_manager=manager, llm_client=None)
     task.run()

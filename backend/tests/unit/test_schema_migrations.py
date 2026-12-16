@@ -189,6 +189,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             45,
             # v46 深调研任务持久化（wiki_research_jobs）
             46,
+            # v47 项目画像软失效/取代链（project_profile）
+            47,
         }
         # schema_version 表已建（账本就绪）
     finally:

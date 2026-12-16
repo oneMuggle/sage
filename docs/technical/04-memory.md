@@ -881,6 +881,17 @@ MEMORY.md：
 - 自由文本画像：完全相等 bump；字面 `SequenceMatcher >= 0.95` 或语义嵌入器
   可用时余弦 `>= 0.92` → 写新行并 `supersedes` 旧行；类别不同不互相匹配。
 
+**项目画像去重**(`backend/memory/project_profile.py`)：
+
+- schema v47 为 `project_profile` 补 `invalidated_at` / `supersedes_id`；
+  `_query_all()` 只读活跃行。`invalidate_entry()` 软失效单条且不刷新冻结快照；
+  `merge_entries()` 写入 `source='evolution'` 的合并行（带 supersedes 链）并在
+  同一事务中软失效成员，写失败回滚、不丢原条目。
+- 反思任务 `_reflect_project_profiles` 按 `(project_key, category)` 双轴分组，
+  复用同一套编号 MERGE/INVALIDATE 协议；绝不跨项目或跨类别合并。每个成员写
+  `memories_evolution_log`（`memory_type='project_profile'`），统计键为
+  `project_profile_scanned / merged / invalidated / llm_available`。
+
 **四因子检索评分**(`backend/memory/scoring.py`)：
 
 ```
