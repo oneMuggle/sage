@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from concurrent.futures import Future
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -67,12 +68,17 @@ async def test_goal_loop_conditions_pass_exclude_self_and_manual_bypasses():
 
 
 @pytest.mark.asyncio()
-async def test_goal_loop_returns_to_pending_when_condition_becomes_false():
+async def test_goal_loop_returns_to_pending_when_condition_becomes_false(
+    monkeypatch,
+):
     class _AlwaysOpenWindow:
         def should_execute_now(self, goal):
             return True
 
     service = GoalService(time_window_manager=_AlwaysOpenWindow())
+    monkeypatch.setattr(
+        "backend.services.goal_service.get_active_goal_ids", lambda: set()
+    )
     goal = await service.create_goal(
         "idle",
         "desc",
@@ -113,6 +119,19 @@ async def test_goal_concurrency_limit():
 
     with pytest.raises(GoalConcurrencyLimitError):
         await service.start_execution(goals[2].id)
+
+
+def test_active_goal_ids_prunes_completed_tasks(monkeypatch):
+    from backend.services import task_recovery
+
+    done = Future()
+    done.set_result(None)
+    monkeypatch.setattr(
+        task_recovery, "_active_loop_tasks", {"stale-goal": done}
+    )
+
+    assert task_recovery.get_active_goal_ids() == set()
+    assert task_recovery._active_loop_tasks == {}
 
 
 def test_stream_registry_has_active_skips_suspended_and_terminal():
