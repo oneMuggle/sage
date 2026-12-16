@@ -451,7 +451,7 @@ def test_peer_review_action_without_pipeline_state(tmp_path: Path) -> None:
     assert result.success, result.error
     report = result.content["report"]
     assert report["decision"] in ("reject", "major", "minor", "accept")
-    assert len(report["reviewer_reports"]) == 3
+    assert len(report["reviewer_reports"]) == 4
     assert report["grounding"] == {
         "checked": False,
         "paper_count": 0,
@@ -476,6 +476,19 @@ def test_peer_review_action_grounding_with_passport(tmp_path: Path) -> None:
         "paper_count": 2,
         "unbound_count": 0,
     }
+
+
+def test_peer_review_action_passes_venue_to_prompt(tmp_path: Path) -> None:
+    tool, _, llm = _tool_with_llm(tmp_path, lambda messages: REVIEW_TEXT)
+    result = tool.execute(
+        action="peer_review",
+        paper_content=REVIEW_PAPER,
+        paper_title="测试论文",
+        venue="Nature Machine Intelligence",
+    )
+    assert result.success, result.error
+    prompts = [call[-1]["content"] for call in llm.calls]
+    assert any("Nature Machine Intelligence" in prompt for prompt in prompts)
 
 
 def test_outline_action_without_pipeline_state(tmp_path: Path) -> None:

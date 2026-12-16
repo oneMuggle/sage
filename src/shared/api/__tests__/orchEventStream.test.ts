@@ -209,3 +209,12 @@ describe('subscribeOrchEvents（direct fetch 兜底）', () => {
     expect(got).toEqual([]);
   });
 });
+
+describe('parseOrchEventLine — task.reported (P2-S)', () => {
+  it('接受 task.reported 事件（EVENT_TYPES 白名单）', () => {
+    const parsed = parseOrchEventLine(
+      JSON.stringify(envelope({ event_type: 'task.reported', payload: { summary: '进展' } })),
+    );
+    expect(parsed?.event_type).toBe('task.reported');
+  });
+});

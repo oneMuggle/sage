@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 from backend.core.legacy.agent_state import AgentEvent, AgentState
 from backend.domain.orch_events import (
@@ -35,6 +35,11 @@ from backend.domain.orch_events import (
     TaskEventType,
     WaitReason,
     make_event,
+)
+from backend.orchestration.subagent_messaging import (
+    MAX_REPORTS_PER_TASK,
+    REPORT_TOOL_NAME,
+    normalize_report,
 )
 from backend.services.permission_gate import summarize_tool_args
 
@@ -66,6 +71,8 @@ PHASE_QUESTION = "question"
 PHASE_FAILED = "failed"
 #: 2026-11-01: 子代理动态迭代预算自动延长（镜像到任务树 live 步骤）。
 PHASE_BUDGET_EXTENDED = "budget_extended"
+#: P2-S（2026-12-16）：子代理 report 工具汇报（子→父运行中消息）。
+PHASE_REPORT = "report"
 
 #: P2-Q（2026-12-15）：子代理输出流式化 —— CONTENT_DELTA / REASONING_DELTA
 #: 按流种类缓冲，300ms 或 2KB（先到为准）合并发布一条 ``task.step.output_delta``；
@@ -105,6 +112,9 @@ class SubagentEventSink:
         emit_chat: Callable[[Dict[str, Any]], None],
         publish_event: Optional[Callable[[RunEvent], Awaitable[None]]] = None,
         note_approval: Optional[Callable[[str], None]] = None,
+        # P2-S：子代理 report 汇报回调（report dict, tool_call_id）——
+        # dispatcher 用于记账 + conductor 系统通知；None = 不回调（老调用方兼容）。
+        note_report: Optional[Callable[[Dict[str, Any], str], None]] = None,
         max_events: int = MAX_EVENTS_PER_SUBTASK,
     ) -> None:
         self._run_id = run_id
@@ -116,9 +126,15 @@ class SubagentEventSink:
         self._emit_chat = emit_chat
         self._publish_event = publish_event
         self._note_approval = note_approval
+        self._note_report = note_report
         self._budget = max_events
-        # tool_call_id → {"name", "started"}：observing 时算 duration
+        # tool_call_id → {"name", "started", "arguments"}：observing 时算 duration；
+        # P2-S：report 工具从 arguments 取结构化汇报（结果文本可能只序列化 output）。
         self._in_flight: Dict[str, Dict[str, Any]] = {}
+        # P2-S：已投影的 report tool_call_id（幂等：同一调用只投影一次）；
+        # 独立计数兜底空 tool_call_id（上限判断不依赖集合大小）。
+        self._reported_tool_calls: Set[str] = set()
+        self._reports_projected: int = 0
         # 2026-12-06：已发布 task.waiting_input（子代理提问）—— 下一个非提问
         # 事件视为恢复，补发 task.started(resumed_from=waiting_input)。
         self._awaiting_input: bool = False
@@ -174,7 +190,11 @@ class SubagentEventSink:
         tc = evt.tool_call
         assert tc is not None
         args_summary = summarize_tool_args(tc.arguments)
-        self._in_flight[tc.id] = {"name": tc.name, "started": time.monotonic()}
+        self._in_flight[tc.id] = {
+            "name": tc.name,
+            "started": time.monotonic(),
+            "arguments": tc.arguments,
+        }
         self._emit_mirror(self._mirror(
             phase=PHASE_TOOL_CALL,
             iteration=evt.iteration,
@@ -247,6 +267,67 @@ class SubagentEventSink:
             logger.debug(
                 "runtime fact ingest 失败 task=%s: %s", self._task_id, exc
             )
+        # P2-S：子代理 report 工具结果 → canonical task.reported + 父代理回调。
+        if tool_name == REPORT_TOOL_NAME and not tr.is_error:
+            await self._on_report_result(evt, meta, tr)
+
+    # -- P2-S：report 汇报（子→父运行中消息） ---------------------------
+
+    async def _on_report_result(
+        self,
+        evt: AgentEvent,
+        meta: Optional[Dict[str, Any]],
+        tr: Any,
+    ) -> None:
+        """``report`` 工具 observing → canonical ``task.reported`` + 回调。
+
+        结构化载荷优先取 tool_call arguments（ACTING 时缓存）—— 结果文本
+        可能只序列化 ``output``（summary 纯串）；解析失败降级用结果文本。
+        同一 ``tool_call_id`` 只投影一次（幂等）。
+        """
+        tool_call_id = tr.tool_call_id or ""
+        if tool_call_id and tool_call_id in self._reported_tool_calls:
+            return
+        # L2：与 dispatcher 记账上限同口径 —— 超出 MAX_REPORTS_PER_TASK 后
+        # 不再发布 task.reported（canonical/聚合/快照语义一致）。
+        if self._reports_projected >= MAX_REPORTS_PER_TASK:
+            return
+        report: Optional[Dict[str, Any]] = None
+        if meta is not None:
+            report = normalize_report(meta.get("arguments"))
+        if report is None:
+            report = normalize_report(tr.content or "")
+        if report is None:
+            return
+        self._reports_projected += 1
+        if tool_call_id:
+            self._reported_tool_calls.add(tool_call_id)
+        self._emit_mirror(self._mirror(
+            phase=PHASE_REPORT,
+            iteration=evt.iteration,
+            preview=report["summary"][:MAX_RESULT_PREVIEW_CHARS],
+            tool_call_id=tool_call_id or None,
+            live_step=f"📣 汇报: {report['summary'][:80]}",
+        ))
+        await self._publish(
+            TaskEventType.TASK_REPORTED.value,
+            {"task_id": self._entity_task_id, "agent_id": self._agent_id},
+            {
+                "summary": report["summary"],
+                "status": report["status"],
+                "files_changed": report["files_changed"],
+                "issues": report["issues"],
+                "tool_call_id": tool_call_id,
+                "iteration": evt.iteration,
+            },
+        )
+        if self._note_report is not None:
+            try:
+                self._note_report(report, tool_call_id)
+            except Exception as exc:  # noqa: BLE001 — 记账失败不影响执行
+                logger.debug(
+                    "report 回调失败 task=%s: %s", self._task_id, exc
+                )
 
     # -- 审批请求（修复审批黑洞） ---------------------------------------
 
@@ -596,4 +677,5 @@ __all__ = [
     "PHASE_QUESTION",
     "PHASE_FAILED",
     "PHASE_BUDGET_EXTENDED",
+    "PHASE_REPORT",
 ]

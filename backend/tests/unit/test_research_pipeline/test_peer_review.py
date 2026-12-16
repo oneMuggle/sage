@@ -11,6 +11,8 @@ from backend.peer_review.models import (
     Severity,
 )
 from backend.peer_review.reviewers import (
+    DEFAULT_PANEL_ROLES,
+    UNSPECIFIED_VENUE,
     parse_findings,
     parse_rebuttal_strength,
     parse_summary,
@@ -96,12 +98,39 @@ async def test_run_reviewer_degrades_on_llm_failure():
 
 async def test_run_panel_default_roles():
     reports = await run_panel(PAPER, _echo)
-    assert len(reports) == 3
-    assert {r.role for r in reports} == {
-        ReviewerRole.METHODOLOGY,
-        ReviewerRole.DOMAIN,
-        ReviewerRole.DEVILS_ADVOCATE,
-    }
+    assert len(reports) == 4
+    assert {r.role for r in reports} == set(DEFAULT_PANEL_ROLES)
+    assert ReviewerRole.JOURNAL_FIT in {r.role for r in reports}
+
+
+async def test_journal_fit_prompt_includes_venue_or_default():
+    seen = []
+
+    async def recording(prompt: str) -> str:
+        seen.append(prompt)
+        return "SUMMARY: 契合度可接受"
+
+    report = await run_reviewer(ReviewerRole.JOURNAL_FIT, PAPER, recording)
+    assert report.role == ReviewerRole.JOURNAL_FIT
+    assert "目标期刊/会议" in seen[0]
+    assert UNSPECIFIED_VENUE in seen[0]
+
+    seen.clear()
+    await run_reviewer(
+        ReviewerRole.JOURNAL_FIT,
+        PAPER,
+        recording,
+        venue="Nature Machine Intelligence",
+    )
+    assert "Nature Machine Intelligence" in seen[0]
+
+    seen.clear()
+    await run_panel(PAPER, recording, [ReviewerRole.JOURNAL_FIT], venue="NeurIPS")
+    assert "NeurIPS" in seen[0]
+    # 非 Journal-Fit 角色 prompt 不含 venue 段
+    seen.clear()
+    await run_panel(PAPER, recording, [ReviewerRole.METHODOLOGY], venue="NeurIPS")
+    assert "NeurIPS" not in seen[0]
 
 
 async def test_run_panel_with_subset():
@@ -372,8 +401,8 @@ class _ConcurrencyProbe:
 async def test_run_panel_reviewers_run_concurrently():
     probe = _ConcurrencyProbe()
     reports = await run_panel(EVIDENCE_PAPER, probe)
-    assert len(reports) == 3
-    assert probe.max_active == 3
+    assert len(reports) == 4
+    assert probe.max_active == 4
 
 
 async def test_run_panel_reviewers_are_mutually_blind():
@@ -384,7 +413,7 @@ async def test_run_panel_reviewers_are_mutually_blind():
         return f"SUMMARY: 审稿意见-{len(seen)}"
 
     await run_panel(EVIDENCE_PAPER, recording)
-    assert len(seen) == 3
+    assert len(seen) == 4
     for prompt in seen:
         assert EVIDENCE_PAPER in prompt
         # 不得出现其他审稿人的输出
@@ -397,7 +426,7 @@ async def test_run_panel_timeout_degrades_each_reviewer():
         return "SUMMARY: late"
 
     reports = await run_panel(EVIDENCE_PAPER, slow, per_reviewer_timeout=0.05)
-    assert len(reports) == 3
+    assert len(reports) == 4
     assert all("超时" in r.summary for r in reports)
 
 

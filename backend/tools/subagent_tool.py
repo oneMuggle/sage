@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Dict, List, Optional
 
+from backend.domain.risk import RiskClass
+from backend.orchestration.subagent_messaging import MAX_MESSAGE_CHARS
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
 
 #: 工具参数 schema —— 单次调用最多 8 个任务（= MAX_PLAN_TASKS）。maxItems 管
@@ -244,3 +246,87 @@ class DispatchSubagentsTool(BaseTool):
             error="dispatch_subagents 是异步工具，必须经 run_loop 的 "
             "execute_async special-case 调用",
         )
+
+
+#: P2-S（2026-12-16）：conductor → 运行中子任务的补充消息 schema。
+SEND_MESSAGE_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "task_id": {
+            "type": "string",
+            "description": "目标子任务编号（t1..tN 或 fuN）",
+        },
+        "message": {
+            "type": "string",
+            "maxLength": MAX_MESSAGE_CHARS,
+            "description": f"补充消息内容（≤{MAX_MESSAGE_CHARS} 字符）",
+        },
+        "mode": {
+            "type": "string",
+            "enum": ["steer", "queue"],
+            "description": (
+                "steer（默认）= 子代理下一迭代边界注入，立即影响当前执行；"
+                "queue = 当前任务成功结束后自动作为 followup 继续执行"
+            ),
+        },
+    },
+    "required": ["task_id", "message"],
+}
+
+_SEND_MESSAGE_DESCRIPTION = (
+    "向本 run 内正在运行的子任务发送补充消息（运行中双向通信）。"
+    "task_id 为目标子任务编号；message 为补充内容（≤2000 字符）。"
+    "mode=steer（默认）：在子代理下一次迭代边界注入，立即影响当前执行；"
+    "mode=queue：排队等当前任务成功结束后自动作为 followup 继续执行。"
+    "任务已结束（done/failed/cancelled）时请改用 "
+    "dispatch_subagents(followup_of=<task_id>)。"
+)
+
+
+class SendMessageTool(BaseTool):
+    """P2-S：conductor → 运行中子任务的运行中消息（steer | queue）。"""
+
+    # 有副作用：写 orch_context_messages（SQLite）+ 发布规范事件 ——
+    # 显式声明 WRITE_LOCAL（默认 READ 会被权限门禁/并行池误判），且不并发安全
+    # （同步 execute 在事件循环内联执行，确保 canonical 事件发布可用）。
+    risk = RiskClass.WRITE_LOCAL
+    concurrency_safe = False
+
+    def __init__(self, dispatcher: Any) -> None:
+        super().__init__()
+        self._dispatcher = dispatcher
+
+    def _build_schema(self) -> ToolSchema:
+        return ToolSchema(
+            name="send_message",
+            description=_SEND_MESSAGE_DESCRIPTION,
+            parameters=SEND_MESSAGE_SCHEMA,
+        )
+
+    def execute(self, **kwargs: Any) -> ToolResult:  # noqa: PLR0911 — 校验逐条早退
+        """同步执行 —— 落库 + 规范事件发布均 fire-and-forget（不阻塞）。"""
+        task_id = kwargs.get("task_id")
+        message = kwargs.get("message")
+        mode = kwargs.get("mode") or "steer"
+        if not isinstance(task_id, str) or not task_id.strip():
+            return ToolResult(success=False, error="task_id 不可为空")
+        if not isinstance(message, str) or not message.strip():
+            return ToolResult(success=False, error="message 不可为空")
+        fn = getattr(self._dispatcher, "send_message", None)
+        if not callable(fn):
+            return ToolResult(
+                success=False, error="当前 dispatcher 不支持 send_message"
+            )
+        try:
+            result = fn(task_id.strip(), message, mode=mode)
+        except Exception as exc:  # noqa: BLE001 — 错误回传 conductor 决策
+            return ToolResult(
+                success=False, error=f"send_message 失败: {exc}"
+            )
+        if isinstance(result, dict) and result.get("success"):
+            return ToolResult(success=True, content=result)
+        if isinstance(result, dict):
+            return ToolResult(
+                success=False, error=str(result.get("error", "未知错误"))
+            )
+        return ToolResult(success=False, error="未知错误")

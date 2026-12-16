@@ -384,6 +384,7 @@
     "revision_coach_get": { "method": "GET", "path": "/api/v1/revision-coach/{session_id}" },
     "revision_coach_next_round": { "method": "POST", "path": "/api/v1/revision-coach/next-round" },
     "revision_coach_propose_patch": { "method": "POST", "path": "/api/v1/revision-coach/patches" },
+    "revision_coach_rr_matrix": { "method": "POST", "path": "/api/v1/revision-coach/{session_id}/rr-matrix" },
     "revision_coach_start": { "method": "POST", "path": "/api/v1/revision-coach/start" },
     "revision_coach_turn": { "method": "POST", "path": "/api/v1/revision-coach/turn" },
     "rollback_agent": { "method": "POST", "path": "/api/v1/agents/{agentId}/rollback" },

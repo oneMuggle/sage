@@ -469,6 +469,9 @@ export const enSettingsUi = {
   'settings.orch.max_scout_iterations.label': 'Scout iteration budget',
   'settings.orch.max_subagent_iterations.label': 'Subagent iteration limit',
   'settings.orch.max_subagent_result_chars.label': 'Single result truncation limit (chars)',
+  'settings.orch.max_total_subagents_per_run.desc':
+    'Maximum total subagents spawned per run (further tasks/calls are rejected); 0 = unlimited',
+  'settings.orch.max_total_subagents_per_run.label': 'Max total subagents per run',
   'settings.orch.max_tool_calls_per_run.desc':
     'Total tool calls per run (serial + parallel); when exceeded, the run ends with reason tool_budget_exceeded',
   'settings.orch.max_tool_calls_per_run.label': 'Tool call budget (per run, 0 = default)',

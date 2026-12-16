@@ -351,3 +351,47 @@ def test_scout_cache_ttl_clamped_to_lower_bound():
         }
         s = load_orch_settings()
     assert s.scout_cache_ttl_hours == 1
+
+
+# ---------------------------------------------------------------------------
+# P2-R (2026-12-16) — 单 run 子代理总数上限
+# ---------------------------------------------------------------------------
+
+
+def test_max_total_subagents_per_run_default_is_24():
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = None
+        s = load_orch_settings()
+    assert s.max_total_subagents_per_run == 24
+
+
+def test_max_total_subagents_per_run_override_and_zero():
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = {
+            "orch": {"maxTotalSubagentsPerRun": 8}
+        }
+        s = load_orch_settings()
+    assert s.max_total_subagents_per_run == 8
+    # 0 = 不限（合法非负值，不回落默认）
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = {
+            "orch": {"maxTotalSubagentsPerRun": 0}
+        }
+        s = load_orch_settings()
+    assert s.max_total_subagents_per_run == 0
+
+
+def test_max_total_subagents_per_run_bad_type_falls_back():
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = {
+            "orch": {"maxTotalSubagentsPerRun": "24", "maxRetries": 5}
+        }
+        s = load_orch_settings()
+    assert s.max_total_subagents_per_run == 24
+    assert s.max_retries == 5
+    with patch("backend.orchestration.orch_settings.SettingsRepository") as repo_cls:
+        repo_cls.return_value.get_json.return_value = {
+            "orch": {"maxTotalSubagentsPerRun": True}
+        }
+        s = load_orch_settings()
+    assert s.max_total_subagents_per_run == 24

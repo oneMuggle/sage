@@ -132,11 +132,13 @@ def test_event_type_enum_counts_and_samples():
     assert len(RunEventType) == 11
     assert RunEventType.RUN_RECOVERED == "run.recovered"
     # M2.5: += task.paused / task.resumed；2026-12-08: += task.skipped
-    assert len(TaskEventType) == 14
+    # P2-S（2026-12-16）: += task.reported
+    assert len(TaskEventType) == 15
     assert TaskEventType.TASK_WAITING_APPROVAL == "task.waiting_approval"
     assert TaskEventType.TASK_PAUSED == "task.paused"
     assert TaskEventType.TASK_RESUMED == "task.resumed"
     assert TaskEventType.TASK_SKIPPED == "task.skipped"
+    assert TaskEventType.TASK_REPORTED == "task.reported"
     assert len(StepEventType) == 7
     assert StepEventType.STEP_OUTPUT_DELTA == "task.step.output_delta"
     assert len(oe.ControlEventType) == 7
