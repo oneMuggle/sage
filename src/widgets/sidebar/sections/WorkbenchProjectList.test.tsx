@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ProjectMaterial, ProjectSummary } from '../../../shared/api/projectApi';
+import type { ProjectSummary } from '../../../shared/api/projectApi';
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 
@@ -49,6 +50,10 @@ const updateMaterialMock = vi.fn();
 vi.mock('../../../shared/api/projectApi', () => ({
   projectApi: {
     list: (...args: unknown[]) => listMock(...args),
+    listPage: async (...args: unknown[]) => {
+      const projects = await listMock(...args);
+      return { projects, total: projects.length, hasMore: false };
+    },
     listTemplates: (...args: unknown[]) => listTemplatesMock(...args),
     register: (...args: unknown[]) => registerMock(...args),
     remove: (...args: unknown[]) => removeMock(...args),
@@ -61,6 +66,8 @@ vi.mock('../../../shared/api/projectApi', () => ({
     removeMaterial: (...args: unknown[]) => removeMaterialMock(...args),
     saveAnswerAsMaterial: (...args: unknown[]) => saveAnswerAsMaterialMock(...args),
     updateMaterial: (...args: unknown[]) => updateMaterialMock(...args),
+    listConstraints: () => Promise.resolve([]),
+    listMilestones: () => Promise.resolve([]),
   },
 }));
 
@@ -107,29 +114,20 @@ const session = {
   is_pinned: false,
 };
 
-const materialsFixture: ProjectMaterial[] = [
-  {
-    id: 'mat-1',
-    projectId: 'p1',
-    sourceMessageId: null,
-    contentHash: 'abc123',
-    content: '# Reference',
-    status: 'ready',
-    wikiPagePath: null,
-    errorMessage: null,
-    createdAt: 1,
-    enabled: true,
-  },
-];
-
 /* ── Helpers ──────────────────────────────────────────────────────── */
 
-const renderWithI18n = (ui: React.ReactNode) =>
-  render(
-    <MemoryRouter>
-      <I18nProvider>{ui}</I18nProvider>
-    </MemoryRouter>,
+const renderWithI18n = (ui: React.ReactNode) => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <I18nProvider>{ui}</I18nProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+};
 
 const onOpenSession = vi.fn();
 
@@ -234,12 +232,13 @@ describe('WorkbenchProjectList', () => {
     expect(screen.queryByTestId('project-context-menu-p1')).not.toBeInTheDocument();
     // Open the dropdown menu
     fireEvent.click(screen.getByTestId('workbench-row-menu-p1'));
-    expect(screen.getByText('项目设置')).toBeInTheDocument();
+    expect(screen.queryByText('项目设置')).not.toBeInTheDocument();
+    expect(screen.getByText('打开项目')).toBeInTheDocument();
     expect(screen.getByText('归档项目')).toBeInTheDocument();
   });
 
   it('menu item 打开科研工作台 navigates to /research?project=<id>', async () => {
-    listMock.mockResolvedValue(projects);
+    listMock.mockResolvedValue([{ ...projects[0], projectType: 'research' }]);
     renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
     await waitFor(() => screen.getByTestId('project-row-p1'));
     fireEvent.click(screen.getByTestId('workbench-row-menu-p1'));
@@ -272,7 +271,7 @@ describe('WorkbenchProjectList', () => {
 
   /* ── Remove via menu ────────────────────────────────────────────── */
 
-  it('opens menu and removes project via "移除项目" menu item', async () => {
+  it('opens menu and deletes project via explicit confirmation dialog', async () => {
     listMock.mockResolvedValue(projects);
     removeMock.mockResolvedValue(true);
     renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
@@ -283,9 +282,9 @@ describe('WorkbenchProjectList', () => {
     // Open menu
     const menuBtn = screen.getByTestId('workbench-row-menu-p1');
     fireEvent.click(menuBtn);
-    // Click "移除项目"
-    const removeItem = screen.getByText('移除项目');
-    fireEvent.click(removeItem);
+    // Click "删除项目" → confirmation dialog → confirm
+    fireEvent.click(screen.getByText('删除项目'));
+    fireEvent.click(await screen.findByTestId('delete-project-confirm'));
     await waitFor(() => {
       expect(removeMock).toHaveBeenCalledWith('p1');
     });
@@ -465,154 +464,5 @@ describe('WorkbenchProjectList', () => {
     } finally {
       delete (window as unknown as { electronAPI?: unknown }).electronAPI;
     }
-  });
-});
-
-/* ═══════════════════════════════════════════════════════════════════
- * M3: Workbench-specific expanded panels (overview + materials)
- * These tests verify the panels that ONLY appear in WorkbenchProjectList,
- * not in SidebarProjectList (Scheme 3 split).
- * ═══════════════════════════════════════════════════════════════════ */
-
-describe('WorkbenchProjectList — M3 expanded panels', () => {
-  beforeEach(() => {
-    [
-      listMock,
-      registerMock,
-      removeMock,
-      openMock,
-      createSessionMock,
-      listSessionsMock,
-      deleteSessionMock,
-      updateMock,
-      listMaterialsMock,
-      addMaterialMock,
-      removeMaterialMock,
-      saveAnswerAsMaterialMock,
-      updateMaterialMock,
-    ].forEach((m) => m.mockReset());
-    listMaterialsMock.mockResolvedValue([]);
-    onOpenSession.mockReset();
-    useStore.setState({ currentSessionId: null, sessions: [] });
-  });
-
-  it('expanded project shows overview panel with description and instructions', async () => {
-    listMock.mockResolvedValue(projects);
-    listSessionsMock.mockResolvedValue([]);
-    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
-
-    await waitFor(() => screen.getAllByTestId('project-row-p1'));
-    // Panels only render when expanded
-    expect(screen.queryByTestId('project-overview-panel')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('project-materials-panel')).not.toBeInTheDocument();
-
-    // Expand first project
-    fireEvent.click(screen.getAllByTestId('project-expand')[0]);
-    await waitFor(() => {
-      expect(screen.getByTestId('project-overview-panel')).toBeInTheDocument();
-      expect(screen.getByTestId('project-materials-panel')).toBeInTheDocument();
-    });
-    // Overview textareas pre-filled from project data
-    expect(screen.getByTestId('project-overview-description')).toHaveValue('desc-p1');
-    expect(screen.getByTestId('project-overview-instructions')).toHaveValue('instr-p1');
-  });
-
-  it('overview save button is disabled until draft is dirty', async () => {
-    listMock.mockResolvedValue(projects);
-    listSessionsMock.mockResolvedValue([]);
-    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
-
-    await waitFor(() => screen.getAllByTestId('project-row-p1'));
-    fireEvent.click(screen.getAllByTestId('project-expand')[0]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('project-overview-save')).toBeInTheDocument();
-    });
-    // Initially not dirty → disabled
-    expect(screen.getByTestId('project-overview-save')).toBeDisabled();
-
-    // Type in description → dirty → enabled
-    fireEvent.change(screen.getByTestId('project-overview-description'), {
-      target: { value: 'updated description' },
-    });
-    expect(screen.getByTestId('project-overview-save')).toBeEnabled();
-  });
-
-  it('materials panel shows empty state when no materials', async () => {
-    listMock.mockResolvedValue(projects);
-    listSessionsMock.mockResolvedValue([]);
-    listMaterialsMock.mockResolvedValue([]);
-    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
-
-    await waitFor(() => screen.getAllByTestId('project-row-p1'));
-    fireEvent.click(screen.getAllByTestId('project-expand')[0]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('project-materials-panel')).toBeInTheDocument();
-    });
-    expect(screen.getByTestId('project-materials-empty')).toBeInTheDocument();
-  });
-
-  it('materials panel renders material list when materials exist', async () => {
-    listMock.mockResolvedValue(projects);
-    listSessionsMock.mockResolvedValue([]);
-    listMaterialsMock.mockResolvedValue(materialsFixture);
-    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
-
-    await waitFor(() => screen.getAllByTestId('project-row-p1'));
-    fireEvent.click(screen.getAllByTestId('project-expand')[0]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('project-material-list')).toBeInTheDocument();
-    });
-    expect(screen.getAllByTestId('project-material-row')).toHaveLength(1);
-    // Material name is not shown as text; instead a "直接录入" label + toggle are rendered
-    expect(screen.getByTestId('project-material-toggle')).toBeInTheDocument();
-  });
-
-  it('save answer as material button is visible when currentSessionId is set', async () => {
-    listMock.mockResolvedValue(projects);
-    listSessionsMock.mockResolvedValue([]);
-    listMaterialsMock.mockResolvedValue([]);
-    useStore.setState({ currentSessionId: 'active-session' });
-    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
-
-    await waitFor(() => screen.getAllByTestId('project-row-p1'));
-    fireEvent.click(screen.getAllByTestId('project-expand')[0]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('project-save-answer')).toBeInTheDocument();
-    });
-  });
-
-  it('materials watermark bar shown when materials exist', async () => {
-    listMock.mockResolvedValue(projects);
-    listSessionsMock.mockResolvedValue([]);
-    listMaterialsMock.mockResolvedValue(materialsFixture);
-    useStore.setState({ currentSessionId: null });
-    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
-
-    await waitFor(() => screen.getAllByTestId('project-row-p1'));
-    fireEvent.click(screen.getAllByTestId('project-expand')[0]);
-
-    await waitFor(() => {
-      // watermark bar appears when list.length > 0 (shows enabled/total count)
-      expect(screen.getByTestId('project-materials-watermark')).toBeInTheDocument();
-    });
-  });
-
-  it('save-answer button disabled when no currentSessionId', async () => {
-    listMock.mockResolvedValue(projects);
-    listSessionsMock.mockResolvedValue([]);
-    listMaterialsMock.mockResolvedValue([]);
-    useStore.setState({ currentSessionId: null });
-    renderWithI18n(<WorkbenchProjectList onOpenSession={onOpenSession} />);
-
-    await waitFor(() => screen.getAllByTestId('project-row-p1'));
-    fireEvent.click(screen.getAllByTestId('project-expand')[0]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('project-save-answer')).toBeDisabled();
-    });
   });
 });

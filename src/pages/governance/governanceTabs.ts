@@ -1,22 +1,23 @@
-export type GovernanceTab = 'overview' | 'rules' | 'knowledge' | 'files' | 'settings';
+export type GovernanceTab = 'conversations' | 'knowledge' | 'rules' | 'settings';
 
 export const GOVERNANCE_TABS: ReadonlyArray<{ id: GovernanceTab; label: string }> = [
-  { id: 'overview', label: '概览' },
+  { id: 'conversations', label: '对话' },
+  { id: 'knowledge', label: '知识' },
   { id: 'rules', label: '规则' },
-  { id: 'knowledge', label: '资料' },
-  { id: 'files', label: '文件' },
   { id: 'settings', label: '设置' },
 ];
 
 const LEGACY_TABS: Record<string, GovernanceTab> = {
+  overview: 'conversations',
   playbook: 'rules',
-  references: 'files',
+  files: 'knowledge',
+  references: 'knowledge',
 };
 
 export function parseGovernanceTab(raw: string | null | undefined): GovernanceTab {
-  if (!raw) return 'overview';
+  if (!raw) return 'conversations';
   if (GOVERNANCE_TABS.some((tab) => tab.id === raw)) return raw as GovernanceTab;
-  return LEGACY_TABS[raw] ?? 'overview';
+  return LEGACY_TABS[raw] ?? 'conversations';
 }
 
 export function governanceHref(projectId: string, tab: GovernanceTab): string {
