@@ -314,3 +314,39 @@ def test_is_row_visible_rejects_invalid_rows() -> None:
         )
         is False
     )
+
+
+def test_conflict_candidates_are_scope_filtered_before_top_n(
+    db: Database, manager: MemoryManager
+) -> None:
+    """同归属旧事实不能被其它归属的高重要记忆挤出 top-N。"""
+    # 先写 6 条 user 归属高重要记忆，全部包含 A 的检索词。
+    for i in range(6):
+        manager.memorize(
+            f"{A} 用户级补充条目 {i}",
+            memory_type="episodic",
+            importance=10,
+            session_id="s1",
+            scope="user",
+        )
+    target_id = manager.memorize(
+        A,
+        memory_type="episodic",
+        importance=1,
+        session_id="s-proj",
+        scope="project",
+        project_key=PROJ_A,
+    )
+
+    new_id, op = manager.memorize_with_conflict_check(
+        A,
+        memory_type="episodic",
+        importance=6,
+        session_id="s-proj",
+        scope="project",
+        project_key=PROJ_A,
+    )
+
+    assert op == OP_NOOP
+    assert new_id == target_id
+    assert manager.episodic.count() == 7  # 6 user + 1 project，未新增重复

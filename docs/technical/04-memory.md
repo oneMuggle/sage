@@ -835,6 +835,9 @@ MEMORY.md：
 - **语义判定接线**: `MemoryManager` 通过 `get_shared_embedder` 持有进程级
   共享嵌入器；`MemoryAdapter.reconfigure()` 同步替换共享单例。配置为
   ONNX/HTTP 语义嵌入时，写入冲突消解才会使用 0.93 余弦的 UPDATE 带。
+- **候选归属下推**: 冲突候选检索把 `scope/project_key` 传给存储层查询，
+  再按 `candidate_limit` 取数；避免先按重要度/访问量取 top-N 后被其它归属
+  的高重要记忆占满、导致同归属重复事实被误判为 ADD。
 
 ### 4.8.7 每周反思与四因子评分 (P4 已落地)
 
@@ -861,13 +864,20 @@ MEMORY.md：
 - **LLM 响应解析**: 反思与偏好学习的 LLM 调用统一走基类
   `_complete_text`，兼容生产 `LLMResponse.content`、dict 与纯字符串，
   避免对 dataclass 调用 `.get()` 导致 MERGE/INVALIDATE 整轮丢失。
+- **候选预算与 backlog 游标**: `MAX_PER_RUN` 截断时，若 recent 与 backlog
+  同时存在，backlog 至少保留一半预算且只消费按 `created_at` 降序的连续
+  前缀；游标推进到“实际处理的 backlog 最老一条 - 1”，被扫描但未处理的
+  backlog 保持原游标不动，避免旧记忆被永久跳过。
 
 **画像去重**(`backend/memory/user_profile.py`)：
 
-- `user_profile` 不在反思任务的两张 token 表中、也没有 scope/project 归属列，
-  由画像库自己的 upsert 负责治理；提取器的 `existing_facts` 通过
-  `MemoryAdapter.recent_fact_contents` / win7 `MemoryLifecycleManager._collect_known_facts`
-  读取画像内容，避免同一偏好被反复重抽。
+- `user_profile` 独立于两张 token 表；自由文本画像（`dimension IS NULL`）
+  由反思任务 `_reflect_user_profiles` 按 `category` 分组做 LLM `MERGE`/
+  `INVALIDATE`，成员用 `invalidate_entry()` 软失效并写
+  `memories_evolution_log`（`memory_type='user_profile'`）；不同类别不互相整理。
+- 提取器的 `existing_facts` 通过 `MemoryAdapter.recent_fact_contents` /
+  win7 `MemoryLifecycleManager._collect_known_facts` 读取画像内容，避免
+  同一偏好被反复重抽。
 - 自由文本画像：完全相等 bump；字面 `SequenceMatcher >= 0.95` 或语义嵌入器
   可用时余弦 `>= 0.92` → 写新行并 `supersedes` 旧行；类别不同不互相匹配。
 

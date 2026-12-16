@@ -352,6 +352,10 @@ class MemoryConflictResolver:
                     query,
                     limit=self.candidate_limit,
                     session_id=None,
+                    # 归属过滤下推到存储查询：避免先按重要度/访问量取
+                    # top-N 再过滤归属，同归属旧事实被其它归属挤掉。
+                    scope=write_scope,
+                    project_key=write_key,
                     agent_id=agent_id,
                 )
             except Exception as exc:  # noqa: BLE001 — 检索失败按无候选处理

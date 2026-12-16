@@ -248,6 +248,23 @@ class UserProfileStore:
             return True
         return False
 
+    def invalidate_entry(self, profile_id: str) -> bool:
+        """软失效单条画像（保留行供审计，不刷新冻结快照）。"""
+        if not profile_id:
+            return False
+        conn = self.db.get_connection()
+        now = _now_ms()
+        cursor = conn.execute(
+            "UPDATE user_profile SET invalidated_at = ?, updated_at = ? "
+            "WHERE id = ? AND (invalidated_at = 0 OR invalidated_at IS NULL)",
+            (now, now, profile_id),
+        )
+        conn.commit()
+        if cursor.rowcount <= 0:
+            return False
+        self._entries = [e for e in self._entries if e.get("id") != profile_id]
+        return True
+
     # ---- 会话级快照缓存 -----------------------------------------------------
 
     def preload_for_session(self, session_id: str) -> None:
