@@ -18,6 +18,9 @@ test('playbook smoke: 归类批量移动后可撤销', async () => {
     await page.evaluate(() => {
       window.location.hash = '#/projects/governance/p1';
     });
+    // 对话优先 IA：原概览折叠在对话页的“项目状态与治理”里，先展开再找项目规程卡。
+    await page.waitForSelector('[data-testid="project-status-toggle"]', { timeout: 20_000 });
+    await page.locator('[data-testid="project-status-toggle"]').click();
     await page.waitForSelector('[data-testid="playbook-card"]', { timeout: 20_000 });
     // compact 模式（OverviewSection 默认）将 PlaybookChecklist 与
     // PlaybookClassificationPanel 折叠在 <details> 内，需先展开才能断言内部 testid。

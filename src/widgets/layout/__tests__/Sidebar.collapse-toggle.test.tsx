@@ -1,12 +1,14 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { Sidebar } from '../Sidebar';
 
+import { renderWithQuery } from './renderWithQuery';
+
 function renderSidebar(opts: { collapsed?: boolean; onToggleCollapse?: () => void } = {}) {
-  return render(
+  return renderWithQuery(
     <I18nProvider>
       <MemoryRouter initialEntries={['/chat']}>
         <Sidebar collapsed={opts.collapsed} onToggleCollapse={opts.onToggleCollapse} />

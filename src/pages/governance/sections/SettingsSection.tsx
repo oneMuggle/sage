@@ -1,5 +1,6 @@
 import { Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 
 import {
   ProjectBootstrapPanel,
@@ -8,7 +9,6 @@ import {
 } from '../../../features/project-type';
 import {
   StudioAllowedPathsTabPanel,
-  StudioCharterTabPanel,
   StudioMetadataPanel,
 } from '../../../features/project-type/StudioMaterialsAndProfilePanels';
 import {
@@ -17,7 +17,7 @@ import {
   getArchetypeBlueprint,
   type ArchetypeStageMeta,
 } from '../../../features/project-type/archetypeBlueprints';
-import type { ProjectType } from '../../../shared/api';
+import { projectApi, type ProjectType } from '../../../shared/api';
 import { Button } from '../../../shared/ui/Button';
 import {
   Select,
@@ -50,6 +50,69 @@ function SettingsSectionHeading({ title, hint }: { title: string; hint?: string 
     <div className="space-y-0.5">
       <div className="text-sm font-semibold text-foreground">{title}</div>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+function ProjectNameEditor({
+  project,
+  onSaved,
+}: {
+  project: GovernanceProject;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(project.name);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setName(project.name);
+  }, [project.id, project.name]);
+
+  const save = async () => {
+    const next = name.trim();
+    if (!next || next === project.name || saving) return;
+    setSaving(true);
+    try {
+      await projectApi.update(project.id, { name: next });
+      toast.success('项目名称已更新');
+      onSaved();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-card p-3"
+      data-testid="project-name-editor"
+    >
+      <div className="min-w-[220px] flex-1 space-y-1">
+        <label className="text-ui-2xs font-medium text-muted-foreground">项目名称</label>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void save();
+          }}
+          maxLength={128}
+          data-testid="project-name-input"
+          className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs"
+        />
+        <p className="text-ui-2xs text-muted-foreground">
+          只改显示名称，不会重命名磁盘上的文件夹。
+        </p>
+      </div>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={saving || !name.trim() || name.trim() === project.name}
+        onClick={() => void save()}
+        data-testid="project-name-save"
+      >
+        {saving ? '保存中…' : '保存名称'}
+      </Button>
     </div>
   );
 }
@@ -230,6 +293,7 @@ export function SettingsSection({ data, activeTab }: SettingsSectionProps) {
       {/* 1. 基本信息（项目描述 + 会话指令） */}
       <section className="space-y-2">
         <SettingsSectionHeading title="基本信息" hint="项目描述与会话指令会作为每次会话的背景" />
+        <ProjectNameEditor project={project} onSaved={() => void data.reload()} />
         <StudioMetadataPanel
           projectId={project.id}
           projectType={data.activeProjectType}
@@ -239,23 +303,7 @@ export function SettingsSection({ data, activeTab }: SettingsSectionProps) {
         />
       </section>
 
-      {/* 2. 项目总纲（SAGE.md，折叠） */}
-      <section className="space-y-2">
-        <SettingsSectionHeading
-          title="项目总纲（SAGE.md）"
-          hint="项目最高优先级的背景说明，通常由 AI 初始化生成或手工维护"
-        />
-        <details className="rounded-lg border border-border bg-card">
-          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground">
-            编辑项目总纲（SAGE.md）
-          </summary>
-          <div className="px-3 pb-3">
-            <StudioCharterTabPanel projectId={project.id} projectPath={project.path} />
-          </div>
-        </details>
-      </section>
-
-      {/* 3. AI 初始化（默认不自动扫描） */}
+      {/* 2. AI 初始化（默认不自动扫描） */}
       <section className="space-y-2">
         <SettingsSectionHeading
           title="AI 初始化"
@@ -264,13 +312,13 @@ export function SettingsSection({ data, activeTab }: SettingsSectionProps) {
         <ProjectBootstrapPanel projectId={project.id} />
       </section>
 
-      {/* 4. 项目类型与版本控制 */}
+      {/* 3. 项目类型与版本控制 */}
       <section className="space-y-2">
         <SettingsSectionHeading title="项目类型与版本控制" />
         <ProjectControls data={data} project={project} stages={stages} nextStage={nextStage} />
       </section>
 
-      {/* 5. 高级（默认折叠） */}
+      {/* 4. 高级（默认折叠） */}
       <details
         className="rounded-lg border border-border bg-card/50"
         data-testid="governance-settings-advanced"

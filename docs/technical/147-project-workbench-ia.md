@@ -279,3 +279,40 @@ void api.listen('backend:ready', () => { if (!cancelled) void refresh(); })
 | release/win7 | #3039 | `2ac9da704`（cherry-pick，架构基线冲突手动解） |
 
 win7 侧的 cherry-pick 冲突集中在 `architecture-baseline.json`：保留 win7 的 `project_ai_routes.py: 861` / `project_schemas.py: 829`，仅更新 `project_routes.py` 到当前行数。
+
+## 147.15 对话优先与入口收敛（2026-12-16）
+
+真机走查之后，项目页的问题从“卡片太多”变成“第一落点错了”：五章里没有项目会话，
+右上角“开始会话”实际调用 `open`（复用最近会话），侧栏 hover 主按钮的结果还会
+随子会话缓存是否加载在“打开旧会话/新建会话”之间变化。
+
+本批改动：
+
+- 工作台章由「概览 / 规则 / 资料 / 文件 / 设置」收敛为「**对话 / 知识 / 规则 / 设置**」；
+  默认进入对话章。原概览内容折叠到对话章底部 `project-status-toggle` 之下，按需挂载。
+- 对话章（`sections/ConversationsSection.tsx`）复用 `useProjectSessionsQuery`：标题搜索、
+  每页 20 条加载更多、继续/重命名/置顶/归档/删除；顶部“新对话”始终调用
+  `POST /projects/{id}/sessions`。
+- 原“文件”成为知识章的第三个二级页签（项目资料 / AI 记忆 / 外部引用）；旧
+  `?tab=files`、`?tab=references` 深链转到知识章外部引用。
+- 项目页头 CTA 改为“新对话”；“科研工作台”只对 research 项目显示。
+- 侧栏行 click 进入项目工作台；hover 主按钮固定“新对话”；移除旧版
+  `ProjectOverviewPanel` / `ProjectMaterialsPanel` 展开渲染，避免与工作台重复编辑；
+  菜单移除“项目设置”“检查项目完整性”两个重复/误导入口。
+- 归档走服务端 `status=active|archived` 过滤，清单默认 active；`GET /projects` 返回
+  `total/has_more` 并支持 `limit/offset`（1–200）。新增 `GET /projects/{id}`，工作台不再
+  从 50 条清单里反查项目。项目清单/详情/会话统一走 TanStack Query（`useProjectQueries.ts`），
+  归档、重命名等 mutation 后统一 invalidate。
+- `PATCH /projects/{id}` 支持 `name`（复用 projects.name 作显示名，不碰磁盘目录）。
+- 硬删除确认框 `DeleteProjectDialog` 先读取规则/资料/里程碑数量并明确列出会级联删除的数据；
+  归档保留全部数据。
+- 资料文本框上限统一为 64,000（`PROJECT_MATERIAL_CONTENT_MAX_CHARS`，与后端
+  `MAX_MATERIAL_CONTENT_CHARS` 一致）。
+
+### 147.15.1 测试
+
+- 后端：项目清单归档过滤/分页、单项目 GET、重命名（含空名 400）、会话搜索分页。
+- 前端：四章导航与旧深链、工作台默认对话页、新对话调用 `createSession`、侧栏/列表删除确认、
+  清单 TanStack Query mock 适配。
+- Electron：`projects_list` 查询参数、`projects_get`、`projects_update` 的 `name`、
+  `projects_list_sessions` 的 `q/limit/offset`；`ipc-manifest.json` 重新生成。

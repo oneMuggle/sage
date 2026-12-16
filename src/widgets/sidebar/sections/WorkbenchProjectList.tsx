@@ -6,7 +6,7 @@
  *  - No SiderSection wrapper, no maxHeight constraint
  *  - Click on project row → navigate to governance (not toggleExpand)
  *  - Expand button separate from row click
- *  - Expanded row shows sub-sessions + overview + materials panels
+ *  - Expanded row shows sub-sessions; project content is edited in the workbench
  *
  * Data & handlers come from useProjectSectionData hook.
  *
@@ -24,7 +24,6 @@ import {
   Folder,
   FolderOpen,
   MoreHorizontal,
-  Play,
   Plus,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -45,12 +44,8 @@ import { Button } from '../../../shared/ui/Button';
 import { TwoStepDelete } from '../TwoStepDelete';
 
 import { AddProjectDialog } from './AddProjectDialog';
-import {
-  FolderMinusIcon,
-  MessageDot,
-  ProjectMaterialsPanel,
-  ProjectOverviewPanel,
-} from './ProjectExpandedPanels';
+import { DeleteProjectDialog } from './DeleteProjectDialog';
+import { MessageDot } from './ProjectExpandedPanels';
 import { useProjectSectionData } from './useProjectSectionData';
 
 export interface WorkbenchProjectListProps {
@@ -84,11 +79,17 @@ export function WorkbenchProjectList({
   const currentSessionId = useStore((s) => s.currentSessionId);
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const data = useProjectSectionData({ onOpenSession });
+  const data = useProjectSectionData({
+    onOpenSession,
+    status: filters?.status ?? 'active',
+  });
 
   const {
     projects,
+    hasMore,
+    loadMoreProjects,
     error,
     busyId,
     missingIds,
@@ -97,16 +98,7 @@ export function WorkbenchProjectList({
     loadingSubIds,
     deletingSessionId,
     dropActive,
-    materials,
-    loadingMaterials,
-    addingMaterial,
-    materialDraft,
-    removingMaterialId,
-    savingAnswerProjectId,
-    overviewDraft,
-    overviewSavingId,
     setDropActive,
-    setMaterialDraft,
     addDialogOpen,
     handleDropRegister,
     toggleExpand,
@@ -117,11 +109,6 @@ export function WorkbenchProjectList({
     handleNewChatInProject,
     handleRemoveProject,
     handleDeleteSessionInProject,
-    handleOverviewDraftChange,
-    handleOverviewSave,
-    handleAddMaterial,
-    handleRemoveMaterial,
-    handleSaveAnswerAsMaterial,
   } = data;
 
   const visibleProjects = filters ? filterAndSortProjects(projects, filters) : projects;
@@ -378,35 +365,21 @@ export function WorkbenchProjectList({
                     </span>
                   )}
                   <div className="hidden group-hover:flex items-center gap-1">
-                    {/* Primary action: start or create session */}
+                    {/* 唯一主操作：总是新建对话；继续旧对话去项目页的会话列表 */}
                     <button
                       type="button"
                       data-testid="project-primary-action"
-                      aria-label={
-                        project.sessionCount > 0
-                          ? t('sider.project.new_chat')
-                          : t('sider.project.new_chat')
-                      }
-                      title={project.sessionCount > 0 ? '开始会话' : '新建会话'}
+                      aria-label="新对话"
+                      title="新对话"
                       disabled={busy}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (project.sessionCount > 0) {
-                          // Open most recent session
-                          const sessions = subSessions[project.id];
-                          if (sessions && sessions.length > 0) {
-                            onOpenSession(sessions[0].id);
-                          } else {
-                            void handleNewChatInProject(project);
-                          }
-                        } else {
-                          void handleNewChatInProject(project);
-                        }
+                        void handleNewChatInProject(project);
                       }}
                       className="inline-flex items-center gap-1 rounded bg-primary/10 border border-primary/30 px-1.5 py-0.5 text-ui-2xs font-medium text-primary hover:bg-primary/15 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <Play className="w-3 h-3" />
-                      {project.sessionCount > 0 ? '会话' : '新建'}
+                      <Plus className="w-3 h-3" />
+                      新对话
                     </button>
 
                     {/* ··· More actions menu */}
@@ -442,16 +415,7 @@ export function WorkbenchProjectList({
                               }}
                             />
                             <MenuItem
-                              icon={<FlaskConical className="w-3.5 h-3.5" />}
-                              label="打开科研工作台"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMenuOpenId(null);
-                                navigate(`/research?project=${project.id}`);
-                              }}
-                            />
-                            <MenuItem
-                              label="新建会话"
+                              label="新对话"
                               onClick={async (e) => {
                                 e.stopPropagation();
                                 setMenuOpenId(null);
@@ -485,41 +449,37 @@ export function WorkbenchProjectList({
                                 }
                               }}
                             />
+                            {(project.projectType ?? project.detectedType) === 'research' && (
+                              <MenuItem
+                                icon={<FlaskConical className="w-3.5 h-3.5" />}
+                                label="打开科研工作台"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setMenuOpenId(null);
+                                  navigate(`/research?project=${project.id}`);
+                                }}
+                              />
+                            )}
                             <MenuItem
-                              icon={<FolderOpen className="w-3.5 h-3.5" />}
-                              label="项目设置"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMenuOpenId(null);
-                                navigate(`/projects/governance/${project.id}`);
-                              }}
-                            />
-                            <MenuItem
-                              label="检查项目完整性"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMenuOpenId(null);
-                                navigate(`/projects/governance/${project.id}?tab=rules`);
-                              }}
-                            />
-                            <MenuItem
-                              label="归档项目"
+                              label={project.status === 'archived' ? '恢复项目' : '归档项目'}
                               onClick={async (e) => {
                                 e.stopPropagation();
                                 setMenuOpenId(null);
-                                await projectApi.setProjectStatus(project.id, 'archived');
+                                await projectApi.setProjectStatus(
+                                  project.id,
+                                  project.status === 'archived' ? 'active' : 'archived',
+                                );
                                 await refresh();
                               }}
                             />
                             <div className="border-t border-border my-1" />
                             <MenuItem
-                              icon={<FolderMinusIcon />}
-                              label="移除项目"
+                              label="删除项目"
                               destructive
                               onClick={async (e) => {
                                 e.stopPropagation();
                                 setMenuOpenId(null);
-                                await handleRemoveProject(project);
+                                setDeleteTarget(project);
                               }}
                             />
                           </div>
@@ -529,42 +489,32 @@ export function WorkbenchProjectList({
                   </div>
                 </div>
                 {renderSubSessions(project)}
-                {expandedIds.has(project.id) && (
-                  <>
-                    <ProjectOverviewPanel
-                      project={project}
-                      draft={overviewDraft[project.id]}
-                      saving={overviewSavingId === project.id}
-                      onSave={(p) => void handleOverviewSave(p)}
-                      onChange={handleOverviewDraftChange}
-                    />
-                    <ProjectMaterialsPanel
-                      project={project}
-                      list={materials[project.id]}
-                      isLoading={loadingMaterials.has(project.id) && !materials[project.id]}
-                      isAdding={addingMaterial.has(project.id)}
-                      draftText={materialDraft[project.id] ?? ''}
-                      currentSessionId={currentSessionId}
-                      savingAnswer={savingAnswerProjectId === project.id}
-                      removingMaterialId={removingMaterialId}
-                      onSaveAnswer={(p) => void handleSaveAnswerAsMaterial(p)}
-                      onRemoveMaterial={(p, mid) => void handleRemoveMaterial(p, mid)}
-                      onDraftChange={(pid, text) =>
-                        setMaterialDraft((prev) => ({ ...prev, [pid]: text }))
-                      }
-                      onAddMaterial={(p) => void handleAddMaterial(p)}
-                    />
-                  </>
-                )}
               </div>
             );
           })
+        )}
+        {hasMore && (
+          <div className="px-3 py-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={loadMoreProjects}
+              data-testid="projects-load-more"
+            >
+              加载更多项目
+            </Button>
+          </div>
         )}
       </div>
       <AddProjectDialog
         isOpen={addDialogOpen}
         onClose={closeAddDialog}
         onSubmit={handleRegisterProject}
+      />
+      <DeleteProjectDialog
+        project={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={(project) => handleRemoveProject(project)}
       />
     </>
   );
