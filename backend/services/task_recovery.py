@@ -59,7 +59,7 @@ def unregister_loop_task(goal_id: str) -> None:
 def get_active_goal_ids() -> Set[str]:
     """返回当前进程内持有活跃 task 的目标 ID 集合。"""
     for goal_id, task in list(_active_loop_tasks.items()):
-        if task.done():
+        if task.done() is True:
             _active_loop_tasks.pop(goal_id, None)
     return set(_active_loop_tasks.keys())
 
