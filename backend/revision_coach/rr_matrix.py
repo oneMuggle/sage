@@ -78,13 +78,23 @@ class RrMatrix:
         }
 
 
+def _patch_verified(patch: Any, normalized_draft: str) -> bool:
+    """单个已应用补丁的复验：新文仍在稿件；删除型补丁（new_text 为空）
+    改为验证 old_text 已不在稿件中（否则空串子串恒真）。"""
+    new_text = _normalize(patch.new_text)
+    if new_text:
+        return new_text in normalized_draft
+    old_text = _normalize(patch.old_text)
+    return bool(old_text) and old_text not in normalized_draft
+
+
 def _check_findings(findings: Sequence[Any], draft: str) -> Dict[str, int]:
     normalized_draft = _normalize(draft)
     checked = resolved = still_present = unverifiable = 0
     for finding in findings or ():
         evidence = str(_field(finding, "evidence") or "")
         evidence_ok = _field(finding, "evidence_ok", True)
-        if not evidence.strip() or evidence_ok is False:
+        if not evidence.strip() or evidence_ok is False or not normalized_draft:
             unverifiable += 1
             continue
         checked += 1
@@ -123,7 +133,7 @@ def build_rr_matrix(
             status = "applied"
             if normalized_draft:
                 verified = all(
-                    _normalize(p.new_text) in normalized_draft for p in applied
+                    _patch_verified(p, normalized_draft) for p in applied
                 )
                 detail = (
                     "已修订并复验通过：补丁新文仍在当前稿件中"
