@@ -5,7 +5,7 @@
  * prismaScreen / prismaDecide。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   literatureApi,
@@ -54,26 +54,44 @@ export function PrismaPanel({ workspacePath, runId }: PrismaPanelProps) {
   const [excludeText, setExcludeText] = useState('');
   const [minYear, setMinYear] = useState('');
   const [maxYear, setMaxYear] = useState('');
+  const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      setReport(await literatureApi.getPrisma(workspacePath, runId));
+      const next = await literatureApi.getPrisma(workspacePath, runId);
+      if (requestId !== requestIdRef.current) return;
+      setReport(next);
+      if (next) {
+        setIncludeText(next.criteria.include_keywords.join(', '));
+        setExcludeText(next.criteria.exclude_keywords.join(', '));
+        setMinYear(next.criteria.min_year != null ? String(next.criteria.min_year) : '');
+        setMaxYear(next.criteria.max_year != null ? String(next.criteria.max_year) : '');
+      }
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'PRISMA 报告加载失败');
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   }, [workspacePath, runId]);
 
   useEffect(() => {
     setReport(null);
+    setBusy(false);
+    setIncludeText('');
+    setExcludeText('');
+    setMinYear('');
+    setMaxYear('');
     void load();
   }, [load]);
 
   const handleScreen = async () => {
     if (busy) return;
+    const requestId = ++requestIdRef.current;
+    setLoading(false);
     setBusy(true);
     setError(null);
     try {
@@ -85,29 +103,40 @@ export function PrismaPanel({ workspacePath, runId }: PrismaPanelProps) {
       const max = parseYear(maxYear);
       if (min !== null) criteria.min_year = min;
       if (max !== null) criteria.max_year = max;
-      setReport(await literatureApi.prismaScreen(workspacePath, runId, criteria));
+      const next = await literatureApi.prismaScreen(
+        workspacePath,
+        runId,
+        criteria,
+        report?.overrides ?? [],
+      );
+      if (requestId !== requestIdRef.current) return;
+      setReport(next);
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'PRISMA 筛查失败');
     } finally {
-      setBusy(false);
+      if (requestId === requestIdRef.current) setBusy(false);
     }
   };
 
   const handleOverride = async (item: PrismaItem) => {
     if (busy) return;
-    const decision = item.decision === 'include' ? 'exclude' : 'include';
+    const requestId = ++requestIdRef.current;
+    setLoading(false);
     setBusy(true);
     setError(null);
     try {
-      setReport(
-        await literatureApi.prismaDecide(workspacePath, runId, [
-          { paper_key: item.paper_key, decision, reason: '人工覆盖' },
-        ]),
-      );
+      const decision = item.decision === 'include' ? 'exclude' : 'include';
+      const next = await literatureApi.prismaDecide(workspacePath, runId, [
+        { paper_key: item.paper_key, decision, reason: '人工覆盖' },
+      ]);
+      if (requestId !== requestIdRef.current) return;
+      setReport(next);
     } catch (err) {
+      if (requestId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : '人工决策失败');
     } finally {
-      setBusy(false);
+      if (requestId === requestIdRef.current) setBusy(false);
     }
   };
 
@@ -153,7 +182,7 @@ export function PrismaPanel({ workspacePath, runId }: PrismaPanelProps) {
         <button
           className="rounded bg-primary px-2 py-1 text-xs text-white disabled:opacity-50"
           onClick={() => void handleScreen()}
-          disabled={busy}
+          disabled={busy || loading}
         >
           {busy ? '筛选中...' : '运行筛选'}
         </button>
