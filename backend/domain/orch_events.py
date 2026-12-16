@@ -272,6 +272,9 @@ class TaskEventType(str, Enum):
     TASK_SKIPPED = "task.skipped"
     TASK_PAUSED = "task.paused"
     TASK_RESUMED = "task.resumed"
+    #: P2-S（2026-12-16）：子代理运行中 ``report`` 工具汇报（子→父）。
+    #: 不改任务态；快照层只推进 seq/时间（不 bump revision / 不清 wait_reason）。
+    TASK_REPORTED = "task.reported"
 
 
 class StepEventType(str, Enum):
