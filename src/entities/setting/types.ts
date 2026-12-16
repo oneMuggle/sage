@@ -121,6 +121,8 @@ export interface WikiSettings {
 // 后端 OrchSettings 完全对齐（scratchRoot 此前仅后端配置，现透出设置页）。
 export interface OrchSettings {
   maxConcurrentSubagents: number; // 4
+  // P2-R (2026-12-16): 单 run 子代理总数上限（0 = 不限）。
+  maxTotalSubagentsPerRun: number; // 24
   maxAggregateChars: number; // 120 * 1024
   maxSubagentResultChars: number; // 50 * 1024
   maxRetries: number; // 2
@@ -341,6 +343,7 @@ const DEFAULT_MODEL_SELECTIONS: ModelSelections = {
 /** Sensible defaults for all settings */
 export const DEFAULT_ORCH_SETTINGS: OrchSettings = {
   maxConcurrentSubagents: 4,
+  maxTotalSubagentsPerRun: 24,
   maxAggregateChars: 120 * 1024,
   maxSubagentResultChars: 50 * 1024,
   maxRetries: 2,

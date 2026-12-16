@@ -1,7 +1,7 @@
 """模拟审稿系统 REST API 路由。
 
 端点：
-- POST /run    运行完整评审面板（3 专业 agent 并发互盲 + 编辑综合）
+- POST /run    运行完整评审面板（4 专业 agent 并发互盲 + 编辑综合）
 - GET  /roles 列出可用的审稿角色
 
 证据绑定：审稿意见的逐字证据始终做确定性校验；``ground_with_passport``
@@ -43,6 +43,8 @@ class RunReviewRequest(BaseModel):
     paper_title: str = ""
     paper_content: str
     roles: Optional[List[str]] = None
+    #: 目标期刊/会议（可选，仅注入 Journal-Fit 审稿人的 prompt）。
+    venue: str = ""
     #: 是否用项目最新护照的文献池校验意见中的 [cite:key]（默认开启）。
     ground_with_passport: bool = True
 
@@ -181,6 +183,7 @@ def create_peer_review_router(
             paper_keys=paper_keys,
             evidence_digest=evidence_digest,
             raw_call_factory=raw_call_factory,
+            venue=body.venue,
         )
         report = await synthesize(
             project_id=body.project_id,

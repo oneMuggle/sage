@@ -8,6 +8,7 @@
 - POST /complete-round         结束当前轮次并生成 delta 摘要
 - POST /next-round             开启下一轮修订（受 2 轮硬上限约束）
 - GET  /{session_id}           查询会话状态
+- POST /{session_id}/rr-matrix 构建 R&R 追溯矩阵（确定性：路线图项→补丁→复验）
 
 会话保存在进程内存中（本机单用户场景），不落盘；补丁应用结果通过响应
 返回给调用方（前端写回 store.draft）。
@@ -25,6 +26,7 @@ from backend.orchestration._lazy_lock import LazyLock
 from .coach import CoachError, coach_turn, complete_round, next_round, start_session
 from .models import LLMCallable, RevisionSession
 from .patches import apply_patch, propose_patch
+from .rr_matrix import build_rr_matrix
 
 
 class StartCoachRequest(BaseModel):
@@ -104,6 +106,36 @@ class RevisionSessionDTO(BaseModel):
 class ApplyPatchResponse(BaseModel):
     session: RevisionSessionDTO
     draft: str
+
+
+class RrFindingInput(BaseModel):
+    role: str = ""
+    severity: str = ""
+    title: str = ""
+    evidence: str = ""
+    evidence_ok: bool = True
+
+
+class RrMatrixRequest(BaseModel):
+    draft: str = ""
+    findings: List[RrFindingInput] = Field(default_factory=list)
+
+
+class RrMatrixItemDTO(BaseModel):
+    item: str
+    priority: int
+    patches_total: int
+    patches_applied: int
+    rounds: List[int] = Field(default_factory=list)
+    status: str
+    verified: Optional[bool] = None
+    detail: str = ""
+
+
+class RrMatrixResponse(BaseModel):
+    items: List[RrMatrixItemDTO] = Field(default_factory=list)
+    summary: Dict[str, int] = Field(default_factory=dict)
+    findings_check: Optional[Dict[str, int]] = None
 
 
 class SessionStore:
@@ -230,6 +262,18 @@ def create_revision_coach_router(
     async def get_session(session_id: str):
         session = await _require_session(session_store, session_id)
         return _to_response(session)
+
+    @router.post("/{session_id}/rr-matrix", response_model=RrMatrixResponse)
+    async def rr_matrix(session_id: str, body: RrMatrixRequest):
+        session = await _require_session(session_store, session_id)
+        matrix = build_rr_matrix(
+            session, draft=body.draft, findings=body.findings
+        )
+        return RrMatrixResponse(
+            items=[RrMatrixItemDTO(**item.to_dict()) for item in matrix.items],
+            summary=matrix.summary,
+            findings_check=matrix.findings_check,
+        )
 
     return router
 

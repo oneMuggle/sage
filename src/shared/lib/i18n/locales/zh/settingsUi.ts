@@ -434,6 +434,9 @@ export const zhSettingsUi = {
   'settings.orch.max_scout_iterations.label': '侦察迭代预算',
   'settings.orch.max_subagent_iterations.label': '子代理迭代上限',
   'settings.orch.max_subagent_result_chars.label': '单结果截断上限（字符）',
+  'settings.orch.max_total_subagents_per_run.desc':
+    '每个 run 最多派生的子代理总数（超过后任务/调用直接拒绝）；0 = 不限',
+  'settings.orch.max_total_subagents_per_run.label': '单 run 子代理总数上限',
   'settings.orch.max_tool_calls_per_run.desc':
     '单个 run 内工具调用总数上限（串行 + 并行累计），超限后本次 run 终止并归因 tool_budget_exceeded',
   'settings.orch.max_tool_calls_per_run.label': '工具调用预算（次/run，0=默认值）',

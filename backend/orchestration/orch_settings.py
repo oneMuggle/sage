@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 #: 与前端 src/entities/setting/types.ts 的 OrchSettings interface 对齐。
 _RAW_KEYS = {
     "maxConcurrentSubagents": "max_concurrent_subagents",
+    # P2-R (2026-12-16): 单 run 子代理总数上限（0 = 不限）。
+    "maxTotalSubagentsPerRun": "max_total_subagents_per_run",
     "maxAggregateChars": "max_aggregate_chars",
     "maxSubagentResultChars": "max_subagent_result_chars",
     "maxRetries": "max_retries",
@@ -118,6 +120,9 @@ CASCADE_POLICIES = _CASCADE_POLICIES
 @dataclass
 class OrchSettings:
     max_concurrent_subagents: int = 4
+    #: P2-R (2026-12-16): 单 run 子代理总数上限（0 = 不限）。由全局容量
+    #: governor 按 run_id（或 stream_id）计数，超限任务/调用显式拒绝。
+    max_total_subagents_per_run: int = 24
     max_aggregate_chars: int = 120 * 1024
     max_subagent_result_chars: int = 50 * 1024
     max_retries: int = 2
