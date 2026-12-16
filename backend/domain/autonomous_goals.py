@@ -71,6 +71,8 @@ class GoalReasonCode:
     VERIFIER_IMPOSSIBLE = "verifier-impossible"
     USAGE_LIMITED = "usage-limited"
     USER_REQUEST = "user-request"
+    #: 动态执行条件在轮次边界失效，目标回到 pending 等待下次调度。
+    CONDITION_UNMET = "condition-unmet"
     #: G8：确定性质量门禁连续失败达上限，目标自动阻塞。
     GATE_FAILED = "gate-failed"
     #: G9：目标显式进入等待（wait_on 屏障）。

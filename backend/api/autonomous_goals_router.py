@@ -465,6 +465,14 @@ async def create_goal(
     ),
 ) -> GoalOut:
     """创建新目标"""
+    if payload.trigger_mode == "conditional" and not payload.execution_conditions:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "trigger_mode=conditional requires at least one "
+                "execution condition"
+            ),
+        )
     service = _get_goal_service()
 
     async def _create() -> Dict[str, Any]:
@@ -654,6 +662,15 @@ async def update_goal(
             )
         if payload.fresh_context is not None:
             goal.fresh_context = payload.fresh_context
+
+        if goal.trigger_mode is TriggerMode.CONDITIONAL and not goal.execution_conditions:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "trigger_mode=conditional requires at least one "
+                    "execution condition"
+                ),
+            )
 
         updated = await service.update_goal(goal)
         return GoalOut.from_goal(updated).model_dump()

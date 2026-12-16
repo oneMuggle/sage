@@ -67,6 +67,60 @@ class TestGoalsCRUD:
         assert data["budget"]["max_rounds"] == 5
 
     @pytest.mark.asyncio()
+    async def test_create_conditional_goal_requires_conditions(self, client):
+        payload = {
+            "name": "Empty Idle Goal",
+            "description": "must not be accepted without a gate",
+            "trigger_mode": "conditional",
+            "execution_conditions": [],
+        }
+        resp = await client.post("/api/v1/goals", json=payload)
+        assert resp.status_code == 422
+        assert "at least one execution condition" in resp.text
+
+    @pytest.mark.asyncio()
+    async def test_create_conditional_goal_persists_conditions(self, client):
+        payload = {
+            "name": "Idle Goal",
+            "description": "wait for user idle and night window",
+            "trigger_mode": "conditional",
+            "execution_conditions": [
+                {"type": "idle", "params": {"min_idle_minutes": 15}},
+                {
+                    "type": "time_window",
+                    "params": {"start": "22:00", "end": "06:00"},
+                },
+            ],
+        }
+        resp = await client.post("/api/v1/goals", json=payload)
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["trigger_mode"] == "conditional"
+        assert data["execution_conditions"] == payload["execution_conditions"]
+
+    @pytest.mark.asyncio()
+    async def test_update_rejects_clearing_conditional_goal_conditions(self, client):
+        create_resp = await client.post(
+            "/api/v1/goals",
+            json={
+                "name": "Idle Goal",
+                "description": "keep a gate",
+                "trigger_mode": "conditional",
+                "execution_conditions": [
+                    {"type": "idle", "params": {"min_idle_minutes": 15}}
+                ],
+            },
+        )
+        goal_id = create_resp.json()["id"]
+        resp = await client.put(
+            f"/api/v1/goals/{goal_id}",
+            json={"execution_conditions": []},
+        )
+        assert resp.status_code == 422
+        detail = await client.get(f"/api/v1/goals/{goal_id}")
+        assert detail.json()["execution_conditions"]
+
+    @pytest.mark.asyncio()
     async def test_list_goals(self, client):
         """测试列出目标"""
         # 先创建两个
