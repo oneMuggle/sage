@@ -55,7 +55,29 @@
   未绑定、`ground_with_passport=false` 跳过文献池（逐字证据仍校验）、无护照不阻塞。
 - 回归：research_pipeline 全套 138 passed（含 IPC contract）；前端 workspace 套件。
 
-## 七、相关文档
+## 七、Journal-Fit 角色与 venue 透传（2026-12-16）
+
+评估 P1-4：审稿面板新增 Journal-Fit 角色，评估稿件与目标期刊/会议的契合度。
+
+- `ReviewerRole.JOURNAL_FIT = "journal_fit_reviewer"`（models）；`REVIEWER_PROMPTS`
+  新增 prompt：Associate Editor 视角审 scope 匹配 / 重要性与新颖性门槛 / 读者问题覆盖 /
+  格式与声明要求（数据可用性、伦理、利益冲突、开源），并给出更匹配 venue 类型的建议。
+- **默认面板 3 → 4 角色**：`DEFAULT_PANEL_ROLES`（methodology / domain / devils_advocate /
+  journal_fit）为 `run_panel` 缺省值；编辑综合仍单独负责。
+- `venue` 透传：`RunReviewRequest.venue: str = ""` → `run_panel(..., venue=)`
+  → `run_reviewer(..., venue=)`，仅注入 Journal-Fit prompt（「目标期刊/会议：{venue}」；
+  空值使用 `UNSPECIFIED_VENUE`「未指定（按通用高水平期刊标准评估）」）。
+- 工具 action `peer_review` 新增可选 `venue` 参数；`run_reviewer` / `run_panel` 的
+  `venue` 默认空串（向后兼容）。
+- 前端：`ReviewStage` 与单环节 `ReviewTool` 新增「目标期刊/会议」可选输入，非空时作为
+  第 5 参数传 `peerReviewApi.run(..., venue)`（空值保持原调用签名）；`ReviewReportView`
+  新增标签「期刊契合度审稿人」。
+- 测试：`test_peer_review.py` 默认面板 4 角色 + Journal-Fit prompt 含 venue/默认口径 +
+  并发/互盲/超时 3→4；`test_peer_review_agentic.py` / `test_peer_review_grounding_router.py` /
+  `test_research_pipeline_tool.py` / `agentic_eval.py` 同步 3→4；
+  `ReviewStage.test.tsx` venue 透传 + 角色标签；`StandaloneToolPage.test.tsx` venue 透传。
+
+## 八、相关文档
 
 - [§193 科研流水线状态机与 checkpoint 推进闭环](./193-research-pipeline-state-machine.md)
 - [§196 科研流水线阶段产物链与护照贯穿](./196-research-pipeline-artifact-chain.md)

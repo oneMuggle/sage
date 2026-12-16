@@ -172,6 +172,21 @@ describe('StandaloneToolPage', () => {
     await waitFor(() => expect(peerReviewApi.run).toHaveBeenCalledWith('', '正文'));
   });
 
+  it('审稿：填写目标期刊/会议时透传 venue', async () => {
+    vi.mocked(peerReviewApi.run).mockResolvedValue(REVIEW_REPORT);
+    renderPage('/research?tool=review');
+    fireEvent.change(screen.getByLabelText('目标期刊/会议'), {
+      target: { value: 'NeurIPS' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/粘贴论文稿件/), {
+      target: { value: '正文' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '运行审稿' }));
+    await waitFor(() =>
+      expect(peerReviewApi.run).toHaveBeenCalledWith('', '正文', '', undefined, 'NeurIPS'),
+    );
+  });
+
   it('审稿：失败时展示错误信息', async () => {
     vi.mocked(peerReviewApi.run).mockRejectedValue(new Error('LLM 不可用'));
     renderPage('/research?tool=review');

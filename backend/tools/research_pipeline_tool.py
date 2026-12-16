@@ -175,6 +175,10 @@ class ResearchPipelineTool(BaseTool):
                         "description": "单环节稿件内容（integrity_check / citation_check / peer_review）",
                     },
                     "paper_title": {"type": "string"},
+                    "venue": {
+                        "type": "string",
+                        "description": "单环节 peer_review：目标期刊/会议（Journal-Fit 审稿人用）",
+                    },
                     "style": {"type": "string", "enum": ["apa", "ieee"]},
                     "research_question": {
                         "type": "string",
@@ -600,6 +604,7 @@ class ResearchPipelineTool(BaseTool):
                 success=False, error="invalid_argument: paper_content 必填"
             )
         title = str(kwargs.get("paper_title") or "")
+        venue = str(kwargs.get("venue") or "")
         paper_keys: Optional[List[str]] = None
         if kwargs.get("ground_with_passport", True) is not False:
             dir_path, rows = self._passport_rows(db, project_id)
@@ -610,7 +615,9 @@ class ResearchPipelineTool(BaseTool):
             return ToolResult(success=False, error=f"llm_unavailable: {exc}")
 
         async def _run():
-            reports = await run_panel(content, llm_call, paper_keys=paper_keys)
+            reports = await run_panel(
+                content, llm_call, paper_keys=paper_keys, venue=venue
+            )
             report = await synthesize(
                 project_id=project_id,
                 paper_title=title,

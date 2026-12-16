@@ -9,6 +9,7 @@
  * - get: 获取修订会话状态
  * - propose_patch: 提议一条修订补丁（P1-3）
  * - apply_patch: 把补丁应用到稿件
+ * - rr_matrix: 构建 R&R 追溯矩阵（路线图项 → 补丁 → 复验状态）
  */
 import type { CommandRoute } from '../commands';
 
@@ -41,5 +42,10 @@ export const revisionCoachRoutes: Record<string, CommandRoute> = {
     method: 'POST',
     path: (args) =>
       `/api/v1/revision-coach/patches/${encodeURIComponent(String(args.patch_id))}/apply`,
+  },
+  revision_coach_rr_matrix: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/revision-coach/${encodeURIComponent(String(args.session_id))}/rr-matrix`,
   },
 };
