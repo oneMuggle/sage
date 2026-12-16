@@ -138,7 +138,61 @@ def list_memories(
 
         mm = get_memory_manager()
         # 2. 取数 (按 type 路由)
-        if normalized_type == "episodic":
+        if normalized_type == "long_term":
+            # 长期记忆视图：仅 episodic + semantic；working/session_summary
+            # 是会话运行态上下文，仍可通过各自 type 显式查看。
+            episodic_items = mm.episodic.get_recent(
+                limit=fetch_limit, session_id=session_id
+            )
+            semantic_items = mm.semantic.get_recent(
+                limit=fetch_limit, session_id=session_id
+            )
+            attach_feedback(mm.episodic.db, episodic_items)
+            attach_feedback(mm.episodic.db, semantic_items)
+            scorer = _build_quality_scorer(episodic_items, semantic_items)
+            merged = _enrich_memory_records(
+                episodic_items,
+                layer="episodic",
+                source="episodic",
+                scorer=scorer,
+            )
+            merged.extend(
+                _enrich_memory_records(
+                    semantic_items,
+                    layer="semantic",
+                    source="semantic",
+                    scorer=scorer,
+                )
+            )
+            merged = _filter_items_by_agent(merged, agent_id)
+            merged.sort(
+                key=lambda x: x.get("created_at_ms", x.get("timestamp_ms", 0)),
+                reverse=True,
+            )
+            items = merged
+            if agent_id is not None:
+                total = len(items)
+                source_breakdown = {
+                    "working": 0,
+                    "session_summary": 0,
+                    "episodic": sum(
+                        1 for it in items if it.get("source") == "episodic"
+                    ),
+                    "semantic": sum(
+                        1 for it in items if it.get("source") == "semantic"
+                    ),
+                }
+            else:
+                total = mm.episodic.count(session_id=session_id) + mm.semantic.count(
+                    session_id=session_id
+                )
+                source_breakdown = {
+                    "working": 0,
+                    "session_summary": 0,
+                    "episodic": len(episodic_items),
+                    "semantic": len(semantic_items),
+                }
+        elif normalized_type == "episodic":
             episodic_items = mm.episodic.get_recent(
                 limit=fetch_limit, session_id=session_id
             )

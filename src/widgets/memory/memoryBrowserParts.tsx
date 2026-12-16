@@ -46,6 +46,7 @@ export function truncate(s: string, max: number): string {
 // P2: 筛选轴类型与文案抽至此处，MemoryBrowser 保持 <800 行。
 export type MemoryFilter =
   | 'all'
+  | 'long_term'
   | 'episodic'
   | 'semantic'
   | 'working'
@@ -56,6 +57,7 @@ export type ScopeFilter = 'all' | 'user' | 'project' | 'global';
 
 export const FILTER_LABELS: Record<MemoryFilter, string> = {
   all: '全部',
+  long_term: '长期记忆',
   episodic: '情景记忆',
   semantic: '语义记忆',
   working: '工作记忆',

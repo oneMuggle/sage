@@ -144,7 +144,7 @@ export function Memory() {
         <ProjectProfileCard />
 
         <MemoryBrowser
-          initialType="all"
+          initialType="long_term"
           refreshKey={refreshKey}
           focusMemoryId={focusMemoryId}
           onAgentFilterChange={setExportAgentId}
