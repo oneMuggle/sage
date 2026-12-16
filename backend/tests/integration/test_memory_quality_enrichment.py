@@ -143,6 +143,7 @@ async def test_quality_scorer_corpus_is_per_request(client):
             "content": "第一轮独特内容 alpha",
             "memory_type": "episodic",
             "importance": 6,
+            "conflict_check": False,
         },
     )
     resp1 = await client.get(f"{PREFIX}/memory/list", params={"type": "episodic"})
@@ -155,6 +156,7 @@ async def test_quality_scorer_corpus_is_per_request(client):
             "content": "第一轮独特内容 alpha",
             "memory_type": "episodic",
             "importance": 6,
+            "conflict_check": False,
         },
     )
     resp2 = await client.get(f"{PREFIX}/memory/list", params={"type": "episodic"})
