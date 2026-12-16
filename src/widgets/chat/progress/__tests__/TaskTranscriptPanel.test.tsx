@@ -5,7 +5,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { TaskTranscriptResponse } from '../../../../shared/api/orchEvents';
+import { useRunControlStore } from '../../../../entities/orchestration/runControlStore';
+import type { RunEvent, TaskTranscriptResponse } from '../../../../shared/api/orchEvents';
 import { orchRunControlClient } from '../../../../shared/api/orchRunControlClient';
 import { TaskTranscriptPanel } from '../TaskTranscriptPanel';
 
@@ -178,6 +179,128 @@ describe('TaskTranscriptPanel', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('task-transcript-fetch-error')).toHaveTextContent('ipc down'),
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // P2-Q: output_delta 实时输出尾块
+  // ------------------------------------------------------------------
+
+  function outputDeltaEvent(
+    seq: number,
+    payload: Record<string, unknown>,
+    taskId = 't1',
+  ): RunEvent {
+    return {
+      event_id: `evt-${seq}`,
+      run_id: 'run-1',
+      seq,
+      event_type: 'task.step.output_delta',
+      occurred_at: 1_700_000_000_000 + seq,
+      producer: 'subagent-runner',
+      producer_generation: 1,
+      entity: { task_id: taskId, agent_id: 'researcher' },
+      payload,
+      visibility: 'user',
+      schema_version: 'run-events@1.0',
+    };
+  }
+
+  it('渲染 output_delta 实时输出尾块（P2-Q）', async () => {
+    getTaskTranscriptMock.mockResolvedValue({
+      run_id: 'run-1',
+      task_id: 't1',
+      messages: [],
+      next_seq: 0,
+      has_more: false,
+    });
+    useRunControlStore.getState().resetAll();
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(1, { stream: 'reasoning', delta: '思考中' }));
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(2, { stream: 'content', delta: '实时结论' }));
+
+    render(<TaskTranscriptPanel runId="run-1" taskId="t1" live />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('task-transcript-live-assistant')).toHaveTextContent('实时结论'),
+    );
+    expect(screen.getByTestId('task-transcript-live-reasoning')).toHaveTextContent('思考中');
+    expect(screen.queryByTestId('task-transcript-empty')).toBeNull();
+  });
+
+  it('边界事件裁剪在飞段后立即刷新 REST，实时尾块让位于权威行（P2-Q）', async () => {
+    getTaskTranscriptMock.mockResolvedValue({
+      run_id: 'run-1',
+      task_id: 't1',
+      messages: [],
+      next_seq: 0,
+      has_more: false,
+    });
+    useRunControlStore.getState().resetAll();
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(1, { stream: 'content', delta: '实时结论' }));
+
+    render(<TaskTranscriptPanel runId="run-1" taskId="t1" live />);
+    await waitFor(() =>
+      expect(screen.getByTestId('task-transcript-live-assistant')).toHaveTextContent('实时结论'),
+    );
+
+    // 边界事件（sink 已在其前 flush）→ store 裁剪实时块 → 面板触发 refresh
+    getTaskTranscriptMock.mockResolvedValue(fixture());
+    useRunControlStore.getState().applyEvent({
+      event_id: 'evt-9',
+      run_id: 'run-1',
+      seq: 9,
+      event_type: 'task.step.started',
+      occurred_at: 1_700_000_000_009,
+      producer: 'subagent-runner',
+      producer_generation: 1,
+      entity: { task_id: 't1', agent_id: 'researcher', step_id: 'tool-c1' },
+      payload: { step_id: 'tool-c1', step_name: 'web_search' },
+      visibility: 'user',
+      schema_version: 'run-events@1.0',
+    });
+
+    await waitFor(() => expect(screen.getByTestId('task-transcript-goal')).toBeInTheDocument());
+    expect(screen.queryByTestId('task-transcript-live-assistant')).toBeNull();
+  });
+
+  it('REST 回填旧行时不影响下一迭代的实时输出（P2-Q 时序回归）', async () => {
+    getTaskTranscriptMock.mockResolvedValue(fixture());
+    useRunControlStore.getState().resetAll();
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(50, { stream: 'content', delta: '下一段实时' }));
+
+    render(<TaskTranscriptPanel runId="run-1" taskId="t1" live />);
+
+    await waitFor(() => expect(screen.getByTestId('task-transcript-goal')).toBeInTheDocument());
+    // 权威行（上一迭代）到达后，下一迭代的实时尾块仍可见（不再用 REST 时序推 cutoff）
+    expect(screen.getByTestId('task-transcript-live-assistant')).toHaveTextContent('下一段实时');
+  });
+
+  it('切换任务时新任务的实时输出不被旧的 messages 状态吞掉（P2-Q）', async () => {
+    getTaskTranscriptMock.mockResolvedValue({
+      run_id: 'run-1',
+      task_id: 't2',
+      messages: [],
+      next_seq: 0,
+      has_more: false,
+    });
+    useRunControlStore.getState().resetAll();
+    useRunControlStore
+      .getState()
+      .applyEvent(outputDeltaEvent(5, { stream: 'content', delta: 't2 实时' }, 't2'));
+
+    const { rerender } = render(<TaskTranscriptPanel runId="run-1" taskId="t1" live />);
+    rerender(<TaskTranscriptPanel runId="run-1" taskId="t2" live />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('task-transcript-live-assistant')).toHaveTextContent('t2 实时'),
     );
   });
 });

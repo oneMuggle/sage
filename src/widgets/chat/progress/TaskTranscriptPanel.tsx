@@ -9,12 +9,19 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  type LiveOutputChunk,
+  useRunControlStore,
+} from '../../../entities/orchestration/runControlStore';
 import type { DisplayMode } from '../../../features/chat/displayMode/types';
 import { useDisplayMode } from '../../../features/chat/displayMode/useDisplayMode';
 import type { TaskTranscriptMessage } from '../../../shared/api/orchEvents';
 
 import { formatDuration } from './progressFormat';
 import { useTaskTranscript } from './useTaskTranscript';
+
+/** P2-Q: store 无该 task 实时输出时的稳定空数组（避免 selector 每次返回新引用）。 */
+const EMPTY_LIVE_CHUNKS: LiveOutputChunk[] = [];
 
 interface TaskTranscriptPanelProps {
   runId: string;
@@ -38,7 +45,15 @@ function summarizeArgs(args: unknown): string {
   }
 }
 
-function ReasoningBlock({ text, mode }: { text: string; mode: DisplayMode }) {
+function ReasoningBlock({
+  text,
+  mode,
+  testId = 'task-transcript-reasoning',
+}: {
+  text: string;
+  mode: DisplayMode;
+  testId?: string;
+}) {
   // verbose（完整明细）与 detail 一样默认展开思考块。
   const open = mode === 'detail' || mode === 'verbose';
   const label =
@@ -48,7 +63,7 @@ function ReasoningBlock({ text, mode }: { text: string; mode: DisplayMode }) {
   return (
     <details
       open={open}
-      data-testid="task-transcript-reasoning"
+      data-testid={testId}
       className="rounded border border-border/60 bg-bg-hover/40 px-2 py-1"
     >
       <summary className="cursor-pointer text-ui-2xs text-text-muted select-none">{label}</summary>
@@ -201,12 +216,47 @@ export function TaskTranscriptPanel({
   onFollowup,
 }: TaskTranscriptPanelProps) {
   const { mode } = useDisplayMode(sessionId ?? null, null);
+  // P2-Q: 订阅 canonical output_delta 的实时输出缓冲（run → task → 增量块）。
+  // 已完成段由 store 在边界事件（非 output_delta 任务事件）到达时裁剪掉，
+  // 这里只保留当前在飞段 —— 无需与 REST 消息做 seq cutoff 对账（REST 行
+  // seq 与 canonical seq 不同空间，且回填可能滞后于下一迭代的实时块）。
+  const liveChunks = useRunControlStore(
+    (s) => s.liveOutputByRunId.get(runId)?.get(taskId) ?? EMPTY_LIVE_CHUNKS,
+  );
+  const liveText = useMemo(() => {
+    let content = '';
+    let reasoning = '';
+    for (const chunk of liveChunks) {
+      if (chunk.stream === 'reasoning') reasoning += chunk.delta;
+      else content += chunk.delta;
+    }
+    return { content, reasoning };
+  }, [liveChunks]);
+  const hasLiveText = liveText.content.length > 0 || liveText.reasoning.length > 0;
   const { messages, loading, error, refresh } = useTaskTranscript({
     runId,
     taskId,
     enabled: true,
     live,
+    liveStreaming: live && hasLiveText,
   });
+  // 边界事件裁剪掉在飞段（live 文本 有→无）时立即拉一次 REST 固化 ——
+  // 否则权威行要等降频轮询（10s）才出现，文本会出现空窗。按 runId:taskId
+  // 重置基准，避免切换任务时对无实时文本的新任务误触发一次刷新。
+  const liveKey = `${runId}:${taskId}`;
+  const hadLiveTextRef = useRef(false);
+  const liveKeyRef = useRef(liveKey);
+  useEffect(() => {
+    if (liveKeyRef.current !== liveKey) {
+      liveKeyRef.current = liveKey;
+      hadLiveTextRef.current = hasLiveText;
+      return;
+    }
+    if (hadLiveTextRef.current && !hasLiveText) {
+      refresh();
+    }
+    hadLiveTextRef.current = hasLiveText;
+  }, [hasLiveText, refresh, liveKey]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [followupDraft, setFollowupDraft] = useState('');
 
@@ -233,13 +283,13 @@ export function TaskTranscriptPanel({
     setFollowupDraft('');
   };
 
-  // 运行中在靠近底部时自动跟随新消息（用户上翻时不打扰）。
+  // 运行中在靠近底部时自动跟随新消息/实时输出（用户上翻时不打扰）。
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !live) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
     if (nearBottom) el.scrollTop = el.scrollHeight;
-  }, [messages, live]);
+  }, [messages, liveText, live]);
 
   return (
     <div data-testid="task-transcript-panel" className="flex flex-col gap-2">
@@ -261,7 +311,7 @@ export function TaskTranscriptPanel({
           加载失败：{error}
         </div>
       )}
-      {messages.length === 0 ? (
+      {messages.length === 0 && !hasLiveText ? (
         <div data-testid="task-transcript-empty" className="text-xs text-text-muted">
           {loading ? '加载中…' : '暂无过程记录（任务可能尚未开始）'}
         </div>
@@ -274,6 +324,28 @@ export function TaskTranscriptPanel({
               </li>
             ))}
           </ul>
+          {/* P2-Q: 实时输出尾块（output_delta 流；REST 回填后按 seq cutoff 去重） */}
+          {liveText.reasoning && (
+            <div className="mt-2" data-testid="task-transcript-live-reasoning">
+              <ReasoningBlock
+                text={liveText.reasoning}
+                mode={mode}
+                testId="task-transcript-live-reasoning-block"
+              />
+            </div>
+          )}
+          {liveText.content && (
+            <div
+              data-testid="task-transcript-live-assistant"
+              className="mt-2 flex items-baseline gap-1 rounded border border-border/60 bg-surface px-2 py-1 text-xs text-text whitespace-pre-wrap break-words"
+            >
+              <span>{liveText.content}</span>
+              <span
+                aria-hidden="true"
+                className="inline-block w-1 h-3 bg-primary animate-pulse shrink-0"
+              />
+            </div>
+          )}
         </div>
       )}
       {canFollowup && onFollowup && (

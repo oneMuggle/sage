@@ -12,6 +12,8 @@ import type { TaskTranscriptMessage } from '../../../shared/api/orchEvents';
 import { orchRunControlClient } from '../../../shared/api/orchRunControlClient';
 
 const POLL_INTERVAL_MS = 2_000;
+/** P2-Q: 实时输出流活跃（output_delta 已推送）时的降频轮询间隔。 */
+const LIVE_STREAM_POLL_INTERVAL_MS = 10_000;
 const PAGE_SIZE = 200;
 /** 单轮最多续页数（防止异常 has_more 造成无限循环）。 */
 const MAX_PAGES_PER_SYNC = 5;
@@ -23,6 +25,8 @@ export interface UseTaskTranscriptOptions {
   enabled: boolean;
   /** 任务仍在运行时开启轮询。 */
   live: boolean;
+  /** P2-Q: 实时输出流活跃（canonical output_delta 已推送）→ 轮询降频 2s→10s。 */
+  liveStreaming?: boolean;
 }
 
 export interface UseTaskTranscriptResult {
@@ -37,6 +41,7 @@ export function useTaskTranscript({
   taskId,
   enabled,
   live,
+  liveStreaming = false,
 }: UseTaskTranscriptOptions): UseTaskTranscriptResult {
   const [messages, setMessages] = useState<TaskTranscriptMessage[]>([]);
   const [loading, setLoading] = useState(false);
@@ -44,10 +49,16 @@ export function useTaskTranscript({
   const nextSeqRef = useRef(0);
   const inflightRef = useRef(false);
   const generationRef = useRef(0);
+  // P2-Q: 在飞轮询期间到达的刷新请求排队（边界即时 refresh 不再被丢弃）。
+  const pendingSyncRef = useRef(false);
+  const syncRef = useRef<(reset: boolean) => Promise<void>>(async () => {});
 
   const sync = useCallback(
     async (reset: boolean) => {
-      if (inflightRef.current) return;
+      if (inflightRef.current) {
+        pendingSyncRef.current = true;
+        return;
+      }
       inflightRef.current = true;
       const generation = generationRef.current;
       if (reset) {
@@ -82,10 +93,17 @@ export function useTaskTranscript({
       } finally {
         inflightRef.current = false;
         if (generationRef.current === generation) setLoading(false);
+        if (pendingSyncRef.current) {
+          pendingSyncRef.current = false;
+          if (generationRef.current === generation) {
+            void syncRef.current(false);
+          }
+        }
       }
     },
     [runId, taskId],
   );
+  syncRef.current = sync;
 
   // 切换任务时重置并首拉
   useEffect(() => {
@@ -96,12 +114,13 @@ export function useTaskTranscript({
     if (enabled) void sync(true);
   }, [enabled, sync]);
 
-  // 运行中增量轮询
+  // 运行中增量轮询（P2-Q：实时输出流活跃时降频 2s→10s，其余保持 2s）
   useEffect(() => {
     if (!enabled || !live) return undefined;
-    const timer = setInterval(() => void sync(false), POLL_INTERVAL_MS);
+    const interval = liveStreaming ? LIVE_STREAM_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+    const timer = setInterval(() => void sync(false), interval);
     return () => clearInterval(timer);
-  }, [enabled, live, sync]);
+  }, [enabled, live, liveStreaming, sync]);
 
   const refresh = useCallback(() => {
     void sync(false);
