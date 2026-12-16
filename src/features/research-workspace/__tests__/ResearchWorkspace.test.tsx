@@ -285,6 +285,45 @@ describe('ResearchWorkspace ProjectPicker', () => {
     expect(await screen.findByText(/还没有项目/)).toBeInTheDocument();
   });
 
+  it('深链 ?tool=review 渲染单环节工具页且不自动打开项目', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([]);
+    renderWorkspace('/research?tool=review&project=deep-4');
+
+    expect(await screen.findByText('单环节工具')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '模拟审稿' })).toBeInTheDocument();
+    expect(openProjectSpy).not.toHaveBeenCalled();
+  });
+
+  it('ProjectPicker 提供单环节工具入口按钮', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([]);
+    renderWorkspace('/research');
+
+    await screen.findByText(/还没有项目/);
+    fireEvent.click(screen.getByRole('button', { name: '只审稿' }));
+    expect(await screen.findByText('单环节工具')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '模拟审稿' })).toBeInTheDocument();
+  });
+
+  it('工作区工具栏「单环节工具」带当前项目进入单环节页', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([makeProject()]);
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p-1',
+      pipelineState: makeState({ current_stage: 'review' }),
+      viewingStage: null,
+      loading: false,
+      error: null,
+    });
+    renderWorkspace('/research');
+
+    fireEvent.click(screen.getByRole('button', { name: '单环节工具' }));
+    expect(await screen.findByText('无需初始化流水线，单独运行某一环节')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '模拟审稿' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: '论文项目' })).toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText(/文献池项目/)).toHaveValue('p-1');
+  });
+
   it('返回对话 导航到 /chat', async () => {
     vi.mocked(projectApi.list).mockResolvedValue([]);
     render(

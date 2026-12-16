@@ -73,6 +73,18 @@ export interface IntegrityCheckResult {
   grounding?: IntegrityGroundingView | null;
 }
 
+/** 单环节引用检查结果（POST /research-pipeline/standalone/citation-check）。 */
+export interface CitationCheckResult {
+  checked: boolean;
+  style: string;
+  paper_count: number;
+  citation_count: number;
+  cited_keys: string[];
+  unknown_keys: string[];
+  uncited_keys: string[];
+  references: string[];
+}
+
 export interface ReviewFinding {
   role: string;
   severity: string;

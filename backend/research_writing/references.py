@@ -216,12 +216,78 @@ def format_draft_with_references(
     )
 
 
+@dataclass(frozen=True)
+class CitationCheckResult:
+    """单环节引用检查结果（只读，不改写稿件文本）。"""
+
+    style: str
+    checked: bool
+    paper_count: int
+    citation_count: int
+    cited_keys: Tuple[str, ...]
+    unknown_keys: Tuple[str, ...]
+    uncited_keys: Tuple[str, ...]
+    references: Tuple[str, ...]
+
+
+def check_draft_citations(
+    draft: str,
+    papers: Sequence[Any],
+    style: Optional[str] = "apa",
+) -> CitationCheckResult:
+    """检查稿件引用标记：可核验 key / 未知 key / 未引文献 / 参考文献预览。
+
+    - 有文献池：``format_draft_with_references`` 给出可核验被引 key（首次出现序）、
+      未知 key 与按样式格式化的参考文献；``uncited_keys`` = 池内未被引 key（池序）。
+    - 无文献池：``checked=False``，只统计正文中出现的 ``[cite:*]``（去重首次出现序），
+      不做未知/未引判定。
+    """
+    normalized = normalize_citation_style(style)
+    pool: Dict[str, Any] = {}
+    for paper in papers or ():
+        key = str(_field(paper, "paper_key") or "").strip()
+        if key and key not in pool:
+            pool[key] = paper
+
+    occurrences = CITATION_RE.findall(draft or "")
+    if not pool:
+        seen: List[str] = []
+        for key in occurrences:
+            if key not in seen:
+                seen.append(key)
+        return CitationCheckResult(
+            style=normalized,
+            checked=False,
+            paper_count=0,
+            citation_count=len(occurrences),
+            cited_keys=tuple(seen),
+            unknown_keys=(),
+            uncited_keys=(),
+            references=(),
+        )
+
+    formatted = format_draft_with_references(draft or "", pool.values(), normalized)
+    uncited = tuple(key for key in pool if key not in formatted.cited_keys)
+    return CitationCheckResult(
+        style=formatted.style,
+        checked=True,
+        paper_count=len(pool),
+        citation_count=len(occurrences),
+        cited_keys=formatted.cited_keys,
+        unknown_keys=formatted.unknown_keys,
+        uncited_keys=uncited,
+        references=formatted.references,
+    )
+
+
 __all__ = [
     "CITATION_RE",
     "CITATION_RUN_RE",
+    "CitationCheckResult",
     "FormattedDraft",
     "REFERENCES_HEADING",
     "SUPPORTED_STYLES",
+    "check_draft_citations",
     "format_draft_with_references",
     "normalize_citation_style",
 ]
