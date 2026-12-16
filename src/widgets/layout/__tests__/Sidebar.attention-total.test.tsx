@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +9,8 @@ import type { Todo } from '../../../shared/api/types';
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { useStore } from '../../../shared/lib/store';
 import { Sidebar } from '../Sidebar';
+
+import { renderWithQuery } from './renderWithQuery';
 
 /**
  * UX-IA R3 批次 D（UI 接线）：rail 底部的统一待处理总数。
@@ -59,7 +61,7 @@ function todo(status: Todo['status']): Todo {
 }
 
 function renderSidebar(props: Partial<Parameters<typeof Sidebar>[0]> = {}) {
-  return render(
+  return renderWithQuery(
     <I18nProvider defaultLocale="zh">
       <MemoryRouter initialEntries={['/chat']}>
         <Sidebar width={300} {...props} />

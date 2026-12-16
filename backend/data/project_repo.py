@@ -209,17 +209,45 @@ class ProjectRepository:
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         return None if row is None else _row_to_project(row)
 
-    def list(self, limit: int = DEFAULT_LIST_LIMIT, offset: int = 0) -> List[Project]:
+    def list(
+        self,
+        limit: int = DEFAULT_LIST_LIMIT,
+        offset: int = 0,
+        status: Optional[str] = None,
+    ) -> List[Project]:
+        """项目清单。
+
+        ``status`` 为 None 时保持旧行为（全量），路由层用显式 ``active`` /
+        ``archived`` 过滤归档，避免归档项目混进侧栏 active 清单。
+        """
         conn = self.db.get_connection()
+        where = ""
+        params: List[object] = []
+        if status is not None:
+            where = "WHERE status = ?"
+            params.append(status)
         rows = conn.execute(
-            """
+            f"""
             SELECT * FROM projects
+            {where}
             ORDER BY last_opened_at DESC, created_at DESC, id DESC
             LIMIT ? OFFSET ?
             """,
-            (limit, offset),
+            (*params, limit, offset),
         ).fetchall()
         return [_row_to_project(row) for row in rows]
+
+    def count(self, status: Optional[str] = None) -> int:
+        """项目总数（与 ``list(status=...)`` 同一筛选口径）。"""
+        conn = self.db.get_connection()
+        if status is None:
+            row = conn.execute("SELECT COUNT(*) AS total FROM projects").fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total FROM projects WHERE status = ?",
+                (status,),
+            ).fetchone()
+        return int(row["total"]) if row is not None else 0
 
     def touch(self, project_id: str, now_ms: Optional[int] = None) -> bool:
         """刷新最近打开时间（不存在返回 False）。"""
@@ -233,7 +261,11 @@ class ProjectRepository:
         return cursor.rowcount > 0
 
     def remove(self, project_id: str) -> bool:
-        """从清单移除项目。只删注册行，不动磁盘与任何会话/绑定。"""
+        """硬删除项目注册行。
+
+        磁盘文件与会话/绑定保留；项目域配置（规则、资料、里程碑、规程）由
+        ``ON DELETE CASCADE`` 一并删除。只想隐藏时使用 ``update_status(archived)``。
+        """
         conn = self.db.get_connection()
         cursor = conn.cursor()
         cursor.execute("DELETE FROM projects WHERE id = ?", (project_id,))
@@ -272,20 +304,59 @@ class ProjectRepository:
             for row in rows
         }
 
-    def sessions_for_project(self, path: str, limit: int = PROJECT_SESSIONS_LIMIT) -> List[Session]:
-        """列出归属某项目目录的未归档会话（最近更新优先）。"""
+    def sessions_for_project(
+        self,
+        path: str,
+        limit: int = PROJECT_SESSIONS_LIMIT,
+        offset: int = 0,
+        query: Optional[str] = None,
+    ) -> List[Session]:
+        """列出归属某项目目录的未归档会话（最近更新优先）。
+
+        ``query`` 只匹配标题，供项目工作台会话列表搜索；不改变无参调用的
+        既有行为（limit=20、offset=0、无搜索）。
+        """
         conn = self.db.get_connection()
+        where_query = ""
+        search_params: List[object] = []
+        if query:
+            where_query = " AND s.title LIKE ?"
+            search_params.append(f"%{query}%")
         rows = conn.execute(
-            """
+            f"""
             SELECT s.* FROM sessions s
             JOIN session_workspace_bindings b ON b.session_id = s.id
             WHERE b.workspace_path = ? AND b.revoked_at IS NULL AND s.is_archived = 0
+            {where_query}
             ORDER BY s.updated_at DESC, s.id DESC
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            (path, limit),
+            (path, *search_params, limit, offset),
         ).fetchall()
         return [Session.from_row(row) for row in rows]
+
+    def count_sessions_for_project(
+        self,
+        path: str,
+        query: Optional[str] = None,
+    ) -> int:
+        """项目未归档会话总数（与 ``sessions_for_project`` 同一筛选口径）。"""
+        conn = self.db.get_connection()
+        where_query = ""
+        search_params: List[object] = []
+        if query:
+            where_query = " AND s.title LIKE ?"
+            search_params.append(f"%{query}%")
+        row = conn.execute(
+            f"""
+            SELECT COUNT(*) AS total FROM sessions s
+            JOIN session_workspace_bindings b ON b.session_id = s.id
+            WHERE b.workspace_path = ? AND b.revoked_at IS NULL AND s.is_archived = 0
+            {where_query}
+            """,
+            (path, *search_params),
+        ).fetchone()
+        return int(row["total"]) if row is not None else 0
 
     def search(self, query: str, limit: int = 10) -> List[Project]:
         """按名称/路径模糊搜索项目（P7 全局搜索接入，最近打开优先）。
@@ -312,6 +383,17 @@ class ProjectRepository:
         cursor.execute(
             "UPDATE projects SET description = ? WHERE id = ?",
             (description, project_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def update_name(self, project_id: str, name: str) -> bool:
+        """更新项目显示名（不触碰磁盘目录名，不存在返回 False）。"""
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE projects SET name = ? WHERE id = ?",
+            (name, project_id),
         )
         conn.commit()
         return cursor.rowcount > 0

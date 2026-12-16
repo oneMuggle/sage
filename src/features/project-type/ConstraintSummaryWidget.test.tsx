@@ -4,6 +4,7 @@
  * 项目类型分类系统 - Phase 4.6
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -74,6 +75,13 @@ vi.mock('../../shared/api/projectApi', () => ({
       .mockResolvedValue([
         { id: 'proj-sider-1', path: '/workspace/proj-sider-1', name: 'sider', lastOpenedAt: 100 },
       ]),
+    listPage: vi.fn().mockResolvedValue({
+      projects: [
+        { id: 'proj-sider-1', path: '/workspace/proj-sider-1', name: 'sider', lastOpenedAt: 100 },
+      ],
+      total: 1,
+      hasMore: false,
+    }),
     addMaterial: vi.fn().mockResolvedValue({}),
     addMaterialFromFile: vi.fn().mockResolvedValue({}),
     confirmKnowledge: vi.fn().mockResolvedValue({}),
@@ -613,12 +621,16 @@ describe('ConstraintSummaryWidget', () => {
     fireEvent.click(screen.getByTestId('coding-hooks-copy-status-md-btn'));
 
     render(
-      <MemoryRouter>
-        <I18nProvider>
-          <GitStatusSection collapsed={false} onToggleCollapsed={vi.fn()} />
-          <ProjectsOverview />
-        </I18nProvider>
-      </MemoryRouter>,
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <I18nProvider>
+            <GitStatusSection collapsed={false} onToggleCollapsed={vi.fn()} />
+            <ProjectsOverview />
+          </I18nProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     // VSCode-style git panel: verify branch display, filter chips, and file list
     await screen.findByText('main');

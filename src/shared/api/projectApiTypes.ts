@@ -247,6 +247,8 @@ export interface ProjectMaterial {
 
 /** PATCH /projects/{id} 请求体：只传要改的字段, 后端 model_fields_set 语义保留未改字段 */
 export interface ProjectUpdatePatch {
+  /** 项目显示名（不改变磁盘目录名） */
+  name?: string;
   description?: string | null;
   instructions?: string | null;
   project_type?: ProjectType | null;
@@ -354,6 +356,8 @@ export interface ProjectWire {
 
 export interface ProjectListWire {
   projects: ProjectWire[];
+  total?: number;
+  has_more?: boolean;
 }
 
 export interface ProjectOpenWire {
@@ -364,6 +368,20 @@ export interface ProjectOpenWire {
 
 export interface ProjectSessionsWire {
   sessions: Session[];
+  total?: number;
+  has_more?: boolean;
+}
+
+export interface ProjectListResult {
+  projects: ProjectSummary[];
+  total: number;
+  hasMore: boolean;
+}
+
+export interface ProjectSessionsResult {
+  sessions: Session[];
+  total: number;
+  hasMore: boolean;
 }
 
 // ── P3 (2026-11-05): 模板目录 + 项目目录树 ────────────────────────────

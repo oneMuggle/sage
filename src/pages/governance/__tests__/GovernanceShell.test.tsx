@@ -8,9 +8,9 @@ vi.mock('../../../shared/lib/i18n', () => ({
   useI18n: () => ({ locale: 'zh', setLocale: vi.fn(), t: (key: string) => key }),
 }));
 vi.mock('../useGovernanceProject', () => ({ useGovernanceProject: governance }));
-vi.mock('../sections/OverviewSection', () => ({
-  OverviewSection: ({ onChangeTab }: { onChangeTab: (tab: string) => void }) => (
-    <div data-testid="section-overview">
+vi.mock('../sections/ConversationsSection', () => ({
+  ConversationsSection: ({ onChangeTab }: { onChangeTab: (tab: string) => void }) => (
+    <div data-testid="section-conversations">
       <button type="button" onClick={() => onChangeTab('settings')}>
         go-settings
       </button>
@@ -19,9 +19,6 @@ vi.mock('../sections/OverviewSection', () => ({
 }));
 vi.mock('../sections/KnowledgeSection', () => ({
   KnowledgeSection: () => <div data-testid="section-knowledge" />,
-}));
-vi.mock('../sections/FilesSection', () => ({
-  FilesSection: () => <div data-testid="section-files" />,
 }));
 vi.mock('../sections/SettingsSection', () => ({
   SettingsSection: () => <div data-testid="section-settings" />,
@@ -97,12 +94,14 @@ beforeEach(() => {
 });
 
 describe('GovernanceShell', () => {
-  it('renders five tabs and the overview section by default', () => {
+  it('renders four tabs and the conversations section by default', () => {
     renderAt('/projects/governance/p-1');
-    for (const id of ['overview', 'rules', 'knowledge', 'files', 'settings']) {
+    for (const id of ['conversations', 'knowledge', 'rules', 'settings']) {
       expect(screen.getByTestId(`governance-tab-${id}`)).toBeInTheDocument();
     }
-    expect(screen.getByTestId('section-overview')).toBeInTheDocument();
+    expect(screen.getByTestId('section-conversations')).toBeInTheDocument();
+    expect(screen.queryByTestId('governance-tab-overview')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('governance-tab-files')).not.toBeInTheDocument();
   });
 
   it('maps legacy ?tab=playbook deep links to the rules tab', () => {
@@ -112,8 +111,13 @@ describe('GovernanceShell', () => {
 
   it('switches sections when a tab is clicked', () => {
     renderAt('/projects/governance/p-1');
-    fireEvent.click(screen.getByTestId('governance-tab-files'));
-    expect(screen.getByTestId('section-files')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('governance-tab-knowledge'));
+    expect(screen.getByTestId('section-knowledge')).toBeInTheDocument();
+  });
+
+  it('maps the legacy files tab to knowledge', () => {
+    renderAt('/projects/governance/p-1?tab=files');
+    expect(screen.getByTestId('governance-tab-knowledge').className).toContain('border-primary');
   });
 
   it('renders the rules panel on the rules tab', () => {
@@ -133,11 +137,14 @@ describe('GovernanceShell', () => {
     expect(screen.getByTestId('governance-loading')).toBeInTheDocument();
   });
 
-  it('科研工作台 button routes to /research?project=<id>', () => {
+  it('科研工作台 button routes to /research?project=<id> for research projects', () => {
     function LocationProbe() {
       const loc = useLocation();
       return <div data-testid="research-route">{loc.pathname + loc.search}</div>;
     }
+    const result = makeGovernance();
+    result.project.projectType = 'research';
+    governance.mockReturnValue(result);
     render(
       <MemoryRouter initialEntries={['/projects/governance/p-1']}>
         <Routes>
@@ -149,12 +156,17 @@ describe('GovernanceShell', () => {
     fireEvent.click(screen.getByTestId('governance-research-cta'));
     expect(screen.getByTestId('research-route').textContent).toBe('/research?project=p-1');
   });
+
+  it('hides 科研工作台 button for non-research projects', () => {
+    renderAt('/projects/governance/p-1');
+    expect(screen.queryByTestId('governance-research-cta')).not.toBeInTheDocument();
+  });
 });
 
 describe('auditProjectGovernancePageGovernance', () => {
-  it('declares the new five-tab layout', () => {
+  it('declares the new four-tab layout', () => {
     const audit = auditProjectGovernancePageGovernance();
-    expect(audit.tabs).toEqual(['overview', 'rules', 'knowledge', 'files', 'settings']);
+    expect(audit.tabs).toEqual(['conversations', 'knowledge', 'rules', 'settings']);
     expect(audit.module).toBe('src/pages/governance/GovernanceShell.tsx');
   });
 });
