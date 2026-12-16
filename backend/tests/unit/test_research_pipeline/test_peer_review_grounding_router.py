@@ -93,7 +93,7 @@ def test_unknown_cite_key_is_unbound(client_factory, tmp_path):
     _seed_passport(store, tmp_path)
     data = _run(client_factory(store, "ghost"))
     assert data["grounding"]["checked"] is True
-    assert data["grounding"]["unbound_count"] == 3
+    assert data["grounding"]["unbound_count"] == 4
     assert data["reviewer_reports"][0]["findings"][0]["evidence_ok"] is False
 
 

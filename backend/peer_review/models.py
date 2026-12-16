@@ -23,6 +23,7 @@ class ReviewerRole(str, Enum):
     METHODOLOGY = "methodology_reviewer"
     DOMAIN = "domain_reviewer"
     DEVILS_ADVOCATE = "devils_advocate"
+    JOURNAL_FIT = "journal_fit_reviewer"
     EDITORIAL_SYNTHESIZER = "editorial_synthesizer"
 
 

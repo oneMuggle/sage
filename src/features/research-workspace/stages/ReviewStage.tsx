@@ -1,5 +1,5 @@
 /**
- * 模拟审稿阶段：3 专业角色 + 编辑综合的评审面板。
+ * 模拟审稿阶段：4 专业角色 + 编辑综合的评审面板。
  *
  * 展示决策、改进路线图与各审稿人 findings（severity 标注），
  * 按审稿决策推进流水线（accept → 定稿；minor/major → 修订；reject 终止）。
@@ -26,6 +26,7 @@ export const ReviewStage = memo(function ReviewStage() {
   const [runError, setRunError] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  const [venue, setVenue] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -50,7 +51,10 @@ export const ReviewStage = memo(function ReviewStage() {
     setRunning(true);
     setRunError(null);
     try {
-      const next = await peerReviewApi.run(activeProjectId, draft);
+      const targetVenue = venue.trim();
+      const next = targetVenue
+        ? await peerReviewApi.run(activeProjectId, draft, '', undefined, targetVenue)
+        : await peerReviewApi.run(activeProjectId, draft);
       setPeerReviewReport(next);
       // 产物链：审稿报告摘要登记（报告本身不落盘，metadata 为快照）。
       const findings = next.reviewer_reports.reduce(
@@ -90,10 +94,20 @@ export const ReviewStage = memo(function ReviewStage() {
   return (
     <StageShell
       title="模拟审稿"
-      description="3 个专业审稿角色 + 编辑综合，给出决策与改进路线图。"
+      description="4 个专业审稿角色 + 编辑综合，给出决策与改进路线图。"
       actions={actions}
     >
       <div className="flex-1 overflow-y-auto p-4">
+        <div className="mb-3 flex items-center gap-2 text-xs text-text-muted">
+          <label htmlFor="review-venue">目标期刊/会议</label>
+          <input
+            id="review-venue"
+            className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 text-xs text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
+            placeholder="可选，供 Journal-Fit 审稿人评估契合度（如 Nature Machine Intelligence / NeurIPS）"
+            value={venue}
+            onChange={(event) => setVenue(event.target.value)}
+          />
+        </div>
         {!hasDraft && (
           <p className="mb-3 rounded bg-bg-hover p-3 text-sm text-text-muted">
             稿件为空，无法审稿。
