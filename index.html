@@ -39,6 +39,23 @@
           } catch (e2) {
             // 快照不可用时静默跳过，ThemeProvider 挂载后会补上主题颜色
           }
+          // 2026-12-16 (UI 优化批次 3): CSS 主题首屏预注入 —— 激活的自定义 CSS
+          // 主题在 bundle 前直接以 <style id="theme-<id>"> 注入（与
+          // backgroundInjector 的 theme-${id} 约定一致，后续注入复用同一元素）。
+          try {
+            var cssRaw = localStorage.getItem('sage-theme-css-snapshot');
+            if (cssRaw) {
+              var cssSnap = JSON.parse(cssRaw);
+              if (cssSnap && typeof cssSnap.css === 'string' && typeof cssSnap.id === 'string') {
+                var themeStyle = document.createElement('style');
+                themeStyle.id = 'theme-' + cssSnap.id;
+                themeStyle.textContent = cssSnap.css;
+                document.head.appendChild(themeStyle);
+              }
+            }
+          } catch (e3) {
+            // CSS 主题快照不可用：ThemeProvider 异步加载后会补注入
+          }
         } catch (e) {
           // Silently fail - ThemeProvider will handle it
         }
