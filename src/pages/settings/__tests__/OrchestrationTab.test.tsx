@@ -558,3 +558,20 @@ describe('OrchestrationTab — 深层拆分开关 (M3.3)', () => {
     expect(snapshot).not.toContain('允许深层拆分');
   });
 });
+
+describe('OrchestrationTab — 单 run 子代理总数上限 (P2-R)', () => {
+  it('默认 24，修改后走部分更新契约并保留其余键', () => {
+    renderTab();
+    const input = screen.getByTestId('orch-max-total-subagents-per-run') as HTMLInputElement;
+    expect(input.value).toBe('24');
+
+    fireEvent.change(input, { target: { value: '10' } });
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      orch: expect.objectContaining({
+        maxTotalSubagentsPerRun: 10,
+        maxConcurrentSubagents: 4,
+        maxRetries: 2,
+      }),
+    });
+  });
+});
