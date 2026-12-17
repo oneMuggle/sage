@@ -18,6 +18,9 @@ import { Markdown } from '../../../../widgets/markdown/Markdown';
 import { useIdeationStore } from '../../../research-ideation/ideationStore';
 import { useResearchWorkspaceStore } from '../../researchWorkspaceStore';
 
+import { BilingualAbstractPanel } from './BilingualAbstractPanel';
+import { StyleCalibrationPanel } from './StyleCalibrationPanel';
+
 const STATUS_LABEL: Record<string, string> = {
   drafting: '会话已建，待生成大纲',
   outlined: '大纲待确认',
@@ -38,6 +41,7 @@ const QUALITY_KIND_LABEL: Record<string, string> = {
   vague_term: '空泛用词',
   meta_commentary: '元话语',
   uncited_strong_claim: '强断言缺引用',
+  material_gap: '材料缺口',
 };
 
 interface WritingWorkspaceProps {
@@ -122,6 +126,29 @@ export function WritingWorkspace({
     setError(null);
     try {
       applySession(await fn());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '写作操作失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 风格校准与章节正文无关：只合并 style_profile，保留章节编辑框中未保存的草稿。
+  const runStyleProfile = async (fn: () => Promise<WritingSessionView>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await fn();
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              style_profile: next.style_profile ?? null,
+              updated_at: next.updated_at,
+            }
+          : next,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : '写作操作失败');
     } finally {
@@ -259,6 +286,8 @@ export function WritingWorkspace({
             </span>
           </div>
 
+          <StyleCalibrationPanel session={session} busy={busy} onApply={runStyleProfile} />
+
           {session.status === 'outlined' && session.outline && (
             <div className="rounded border border-border bg-surface p-3">
               <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-text-muted">
@@ -311,10 +340,33 @@ export function WritingWorkspace({
               <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-text-muted">
                 汇编草稿（{session.draft.length} 字符）
               </h3>
+              {(session.material_gaps?.length ?? 0) > 0 && (
+                <div className="mb-2 rounded border border-warning/30 bg-warning/10 p-2 text-xs text-warning">
+                  仍有 {session.material_gaps?.length} 处材料缺口（[MATERIAL GAP]）待补齐：
+                  <ul className="mt-1 list-disc pl-4">
+                    {(session.material_gaps ?? []).map((gap, index) => (
+                      <li key={index}>
+                        {gap.note ? `【${gap.note}】` : ''}
+                        {gap.snippet}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="max-h-[50vh] overflow-y-auto">
                 <Markdown content={session.draft} tier="minimal" />
               </div>
             </div>
+          )}
+
+          {session.status === 'assembled' && (
+            <BilingualAbstractPanel
+              abstract={session.bilingual_abstract}
+              busy={busy}
+              onGenerate={() => {
+                void run(() => researchWritingApi.generateBilingualAbstract(session.id));
+              }}
+            />
           )}
         </div>
       )}

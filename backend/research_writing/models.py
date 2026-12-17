@@ -157,6 +157,10 @@ class WritingSession:
     outline: Optional[WritingOutline]
     sections: Tuple[SectionState, ...] = ()
     draft: str = ""
+    #: 风格校准画像（确定性统计 JSON；None 表示未校准）。
+    style_profile: Optional[Dict[str, Any]] = None
+    #: 双语摘要（``BilingualAbstract.to_dict()`` 形状；None 表示未生成）。
+    bilingual_abstract: Optional[Dict[str, Any]] = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
 

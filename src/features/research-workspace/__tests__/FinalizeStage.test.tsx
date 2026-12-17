@@ -31,6 +31,7 @@ vi.mock('../../../shared/api/researchWritingApi', async (importOriginal) => {
       ...actual.researchWritingApi,
       listSessions: vi.fn(),
       exportSession: vi.fn(),
+      generateBilingualAbstract: vi.fn(),
     },
   };
 });
@@ -237,5 +238,36 @@ describe('FinalizeStage', () => {
     fireEvent.click(screen.getByText('导出 PDF（系统打印对话框）'));
     expect(write).toHaveBeenCalledWith(expect.stringContaining('<pre>Hello world</pre>'));
     expect(print).toHaveBeenCalled();
+  });
+
+  it('材料缺口提示与双语摘要：展示缺口并可生成摘要', async () => {
+    const session = makeSession({
+      draft: '# 标题\n\n方法 [MATERIAL GAP: 缺少实验参数] 待补。',
+      material_gaps: [
+        {
+          note: '缺少实验参数',
+          snippet: '方法 [MATERIAL GAP: 缺少实验参数] 待补。',
+          paragraph: 1,
+        },
+      ],
+    });
+    mockWriting.listSessions.mockResolvedValue([session]);
+    mockWriting.generateBilingualAbstract.mockResolvedValue({
+      ...session,
+      bilingual_abstract: {
+        language_pair: 'zh-en',
+        zh: { abstract: '中文摘要正文。', keywords: ['检索增强'] },
+        en: { abstract: 'English abstract text.', keywords: ['RAG'] },
+      },
+    });
+
+    render(<FinalizeStage />);
+
+    expect(await screen.findByText(/仍有 1 处材料缺口/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('生成双语摘要'));
+
+    await waitFor(() => expect(mockWriting.generateBilingualAbstract).toHaveBeenCalledWith('s1'));
+    expect(await screen.findByText('中文摘要正文。')).toBeInTheDocument();
+    expect(screen.getByText('English abstract text.')).toBeInTheDocument();
   });
 });
