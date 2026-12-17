@@ -77,7 +77,48 @@
   `test_research_pipeline_tool.py` / `agentic_eval.py` 同步 3→4；
   `ReviewStage.test.tsx` venue 透传 + 角色标签；`StandaloneToolPage.test.tsx` venue 透传。
 
-## 八、相关文档
+## 八、审稿校准：gold set 决策误差画像（2026-12-17）
+
+评估 P1-4 后半「reviewer calibration（gold set）」：对照用户裁决的 gold set 测量审稿面板的
+决策误差（FNR/FPR），纯函数在 `backend/peer_review/calibration.py`（对标 ARS
+`calibration_mode_protocol.md`）。
+
+- **gold set 归一化** `normalize_gold_cases(raw)`：1–20 例，每例
+  `{paper_title?, paper_content, expected_decision}`（`accept/minor/major/reject`）；
+  空列表 / 超上限 / 非法决策 / 空稿件 → `ValueError`（路由 400）。
+- **二值侧指标** `compute_decision_error_profile(pairs)`：可接受侧 = `accept|minor`，
+  拒稿侧 = `major|reject`；FNR = 可接受侧金标被判拒稿侧（过严），FPR = 拒稿侧金标被判
+  可接受侧（过宽）；sensitivity / specificity / balanced accuracy / exact agreement
+  与比例（round 4 位）；阈值 **FNR < 0.15 且 FPR < 0.10**（严格小于，沿用 ARS）→
+  `passed`；缺任一侧 → 对应指标与 `passed` 为 `None`，`missing_sides` 标注缺失侧
+  （`acceptable` / `reject`）；Minor/Major 边界 2×2 计数（`minor_kept/minor_crossed/
+  major_crossed/major_kept`）仅在 `minor` 与 `major` 金标都出现时给出。
+- **金标隔离** `run_calibration(cases, review_fn)`：`review_fn(paper_title, paper_content)`
+  只收到稿件与标题，不接收 gold 标签；标签在面板决策返回后的比较阶段才使用。
+  逐例顺序执行；返回 `{n, cases[{index,paper_title,expected,predicted,direction}],
+  metrics, generated_at}`；`direction` = `exact | lenient | harsh`（按
+  `DECISION_SEVERITY` 比较）。
+- **REST** `POST /api/v1/peer-review/calibrate`：body
+  `{cases: [{paper_title?, paper_content, expected_decision}], venue?}`；先做 cases
+  语义校验（400：空 / 超限 / 非法决策 / 空稿件；结构缺失由 Pydantic 422），再取 LLM
+  （503）。逐例 `run_panel(paper_content, llm_call, venue=venue)` +
+  `synthesize(project_id="calibration", ..., strict=True)` → 预测决策；**严格失败语义**：
+  任一审稿人降级失败（`ReviewerReport.failed=True`）或综合 LLM 异常 / 缺可解析 DECISION
+  一律 502（不回退确定性推导，避免 LLM 故障被静默记成 `accept` 的伪校准结果）；
+  其余意外异常 502「审稿校准失败: {exc}」。单轮面板（不做重复集成 / 自助区间），
+  小样本结论不可外推（前端静态提示）。
+- **benchmark 第 10 类** `reviewer_calibration`（见 §199）：合成 `pairs` 直测
+  纯函数（4 例：完美一致 / 过严未达阈值 / 缺侧不可计算 / Minor-Major 边界计数）。
+- **前端**：`peerReviewApi.calibrate(cases, venue)`（IPC `peer_review_calibrate`，
+  manifest 537）；单环节页第 7 页签「审稿校准」（`/research?tool=review-calibration`，
+  `ReviewCalibrationTool`）：逐例添加/删除案例 → 运行 → 汇总指标与阈值判定 +
+  逐例金标/预测/方向（一致 / 过宽 / 过严）+ Minor-Major 边界。
+- **测试**：`test_reviewer_calibration.py` 16 例（画像指标、缺侧 None、阈值与
+  balanced accuracy 基于原始比率（非舍入值）、方向、归一化错误、金标隔离、路由
+  200/400/503/502（审稿失败与综合失败）、benchmark 第 10 类）；
+  `StandaloneToolPage.test.tsx` 新增 1 例（共 167 passed）。
+
+## 九、相关文档
 
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§192 科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md)

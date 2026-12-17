@@ -43,7 +43,22 @@ python -m backend.research_pipeline.benchmark --json   # 机器可读
   用例 schema、五类「探针」（直测底层函数防 fixture 漂移）、
   失败用例报告（[FAIL] 明细含 expected/actual）、未知类别、CLI JSON 成功与失败退出码。
 
-## 五、相关文档
+## 五、第 10 类 reviewer_calibration（2026-12-17）
+
+在既有 9 类（累计 45 例）基础上新增 `reviewer_calibration` 门禁类别（4 例，总计
+**10 类 49 例**），复用审稿校准纯函数（`backend/peer_review/calibration.py`，
+见 §195 §八）：用例给合成 `pairs: [{expected, predicted}]`，评估器调用
+`compute_decision_error_profile`，断言 `fnr / fpr / balanced_accuracy / passed /
+missing_sides / minor_major_boundary` 等语义期望。
+
+- `calibration_perfect_agreement`：四标签全一致 → fnr 0 / fpr 0 / balanced 1.0 / passed。
+- `calibration_over_harsh_fails_threshold`：可接受侧被判大修 → fnr 0.5 → passed=false。
+- `calibration_missing_reject_side_not_computable`：缺拒稿侧 → fpr/balanced/passed 为 null，
+  `missing_sides=["reject"]`，边界表 null。
+- `calibration_minor_major_boundary_counts`：Minor/Major 边界 2×2 计数（fnr 0.3333 / fpr 0.5）。
+- `_check_expected` 对该类做白名单键逐一比对（未知期望键 / 空期望 → 失败，防拼写静默通过）。
+
+## 六、相关文档
 
 - [§194 诚信门禁结构化](./194-integrity-grounding.md)
 - [§195 模拟审稿并行互盲 + 证据绑定](./195-peer-review-blind-evidence.md)

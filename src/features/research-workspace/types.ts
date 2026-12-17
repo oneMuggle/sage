@@ -262,3 +262,45 @@ export interface PassportResumeView {
   ledger_seq: number;
   verification: ArtifactVerificationView;
 }
+
+/** 审稿校准（gold set）输入单例。 */
+export type ReviewCalibrationDecision = 'accept' | 'minor' | 'major' | 'reject';
+
+export interface ReviewCalibrationCaseInput {
+  paperTitle: string;
+  paperContent: string;
+  expectedDecision: ReviewCalibrationDecision;
+}
+
+export interface ReviewCalibrationCaseResult {
+  index: number;
+  paper_title: string;
+  expected: string;
+  predicted: string;
+  direction: string;
+}
+
+export interface ReviewCalibrationMetrics {
+  n: number;
+  exact_agreement: number;
+  exact_agreement_rate: number | null;
+  acceptable_gold_n: number;
+  reject_gold_n: number;
+  sensitivity: number | null;
+  specificity: number | null;
+  fnr: number | null;
+  fpr: number | null;
+  balanced_accuracy: number | null;
+  minor_major_boundary: Record<string, number> | null;
+  passed: boolean | null;
+  missing_sides: string[];
+  thresholds: { fnr: number; fpr: number };
+}
+
+export interface ReviewCalibrationResult {
+  n: number;
+  cases: ReviewCalibrationCaseResult[];
+  metrics: ReviewCalibrationMetrics;
+  venue: string;
+  generated_at: string;
+}

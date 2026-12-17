@@ -16,8 +16,8 @@ triggers: [学术研究, 选题, 文献调研, 可行性报告, research-project
 
 - **9 阶段科研流水线**（`research_pipeline` 工具 / `/research` 工作区）：选题构思 → 文献调研 → 规划 → 写作 → 完整性自检 → 模拟审稿 → 修订 → 终检 → 定稿；支持 checkpoint 显式确认/带理由跳过、`reopen`（回退重做已到达阶段）与 `reset`（重置流水线）。
 - **结构化写作 / 定稿导出**（`/api/v1/research-writing`）：模板 → 大纲 → 分节写作 → 汇编 → 参考文献（APA/IEEE）+ DOCX/Markdown 导出；支持导入已有稿件。写作增强：anti-leakage 材料缺口 `[MATERIAL GAP]` 标注（材料未覆盖不凭记忆补全）、风格校准（从历史稿件样本提取确定性画像作为软性指引）、双语摘要（中英文独立撰写 + 关键词）。
-- **模拟审稿**（`/api/v1/peer-review`）：4 专业角色（含 Journal-Fit 期刊契合度，可传 `venue` 指定目标期刊/会议）并发互盲 + 编辑综合；**7 模式完整性检查**（M1-M7）；**引用检查**（确定性，对照文献池校验 `[cite:key]`）。
-- **单环节独立模式**：不初始化流水线也能单独运行审稿 / 完整性检查 / 引用检查 / 生成大纲 / 事实核查 / 双语摘要（见下节）。
+- **模拟审稿**（`/api/v1/peer-review`）：4 专业角色（含 Journal-Fit 期刊契合度，可传 `venue` 指定目标期刊/会议）并发互盲 + 编辑综合；**gold set 审稿校准**（`POST /api/v1/peer-review/calibrate`，对照用户裁决决策测 FNR/FPR 决策误差画像）；**7 模式完整性检查**（M1-M7）；**引用检查**（确定性，对照文献池校验 `[cite:key]`）。
+- **单环节独立模式**：不初始化流水线也能单独运行审稿 / 完整性检查 / 引用检查 / 生成大纲 / 事实核查 / 双语摘要 / 审稿校准（见下节）。
 
 ## 当前支持的功能（M1）
 
@@ -100,8 +100,9 @@ triggers: [学术研究, 选题, 文献调研, 可行性报告, research-project
 | 只要大纲 | `outline` | `research_question`（必填）、`template_id?` | LLM |
 
 - 双语摘要（中英文独立撰写 + 关键词）不在 `research_pipeline` 工具 action 中：走科研工作区单环节页 `/research?tool=bilingual-abstract` 或 HTTP `POST /api/v1/research-writing/standalone/bilingual-abstract`（`{draft, language_pair?}`）。
+- 审稿校准（gold set，FNR/FPR 决策误差画像）同样不在工具 action 中：走单环节页 `/research?tool=review-calibration` 或 HTTP `POST /api/v1/peer-review/calibrate`（`{cases: [{paper_title?, paper_content, expected_decision}], venue?}`，1–20 例）。
 - 用户提到"只审稿 / 只查引用 / 只检查完整性 / 只要大纲 / 查事实 / 事实核查"且不希望走完整流水线时，直接调用对应 action（稿件内容可由用户粘贴或从工作区文件读出后传入）。
-- 若用户想在自己的界面里操作，引导到科研工作区 `?tool=` 入口：`/research?tool=review|integrity|citation|outline|fact-check|bilingual-abstract`（项目选择页与工作区工具栏均有「单环节工具」入口）。
+- 若用户想在自己的界面里操作，引导到科研工作区 `?tool=` 入口：`/research?tool=review|integrity|citation|outline|fact-check|bilingual-abstract|review-calibration`（项目选择页与工作区工具栏均有「单环节工具」入口）。
 
 ## 与科研工作区联动
 

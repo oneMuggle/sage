@@ -842,6 +842,86 @@
           "项目部署在 /opt/sage-v2 目录"
         ]
       }
+    },
+    {
+      "kind": "reviewer_calibration",
+      "name": "calibration_perfect_agreement",
+      "pairs": [
+        {"expected": "accept", "predicted": "accept"},
+        {"expected": "minor", "predicted": "minor"},
+        {"expected": "major", "predicted": "major"},
+        {"expected": "reject", "predicted": "reject"}
+      ],
+      "expected": {
+        "n": 4,
+        "exact_agreement": 4,
+        "fnr": 0.0,
+        "fpr": 0.0,
+        "balanced_accuracy": 1.0,
+        "passed": true,
+        "missing_sides": [],
+        "minor_major_boundary": {
+          "minor_kept": 1,
+          "minor_crossed": 0,
+          "major_crossed": 0,
+          "major_kept": 1
+        }
+      }
+    },
+    {
+      "kind": "reviewer_calibration",
+      "name": "calibration_over_harsh_fails_threshold",
+      "pairs": [
+        {"expected": "minor", "predicted": "major"},
+        {"expected": "minor", "predicted": "accept"},
+        {"expected": "reject", "predicted": "reject"}
+      ],
+      "expected": {
+        "exact_agreement": 1,
+        "fnr": 0.5,
+        "fpr": 0.0,
+        "balanced_accuracy": 0.75,
+        "passed": false
+      }
+    },
+    {
+      "kind": "reviewer_calibration",
+      "name": "calibration_missing_reject_side_not_computable",
+      "pairs": [
+        {"expected": "accept", "predicted": "accept"},
+        {"expected": "minor", "predicted": "major"}
+      ],
+      "expected": {
+        "acceptable_gold_n": 2,
+        "reject_gold_n": 0,
+        "fnr": 0.5,
+        "fpr": null,
+        "balanced_accuracy": null,
+        "passed": null,
+        "missing_sides": ["reject"],
+        "minor_major_boundary": null
+      }
+    },
+    {
+      "kind": "reviewer_calibration",
+      "name": "calibration_minor_major_boundary_counts",
+      "pairs": [
+        {"expected": "minor", "predicted": "minor"},
+        {"expected": "minor", "predicted": "reject"},
+        {"expected": "major", "predicted": "minor"},
+        {"expected": "major", "predicted": "major"},
+        {"expected": "accept", "predicted": "accept"}
+      ],
+      "expected": {
+        "fnr": 0.3333,
+        "fpr": 0.5,
+        "minor_major_boundary": {
+          "minor_kept": 1,
+          "minor_crossed": 1,
+          "major_crossed": 1,
+          "major_kept": 1
+        }
+      }
     }
   ]
 }

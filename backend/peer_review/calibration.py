@@ -1,0 +1,297 @@
+"""审稿面板校准（gold set）：对照用户裁决金标测决策误差画像。
+
+对标 ARS ``academic-paper-reviewer/references/calibration_mode_protocol.md``：
+
+- 输入用户裁决的 gold set（每例：稿件 + 期望决策 accept/minor/major/reject）；
+- 对每例运行既有审稿面板 + 编辑综合，得到预测决策；
+- 决策二值侧：可接受侧 = accept / minor，拒稿侧 = major / reject；
+  - **FNR**（过严）= 可接受侧金标被判 major / reject；
+  - **FPR**（过宽）= 拒稿侧金标被判 accept / minor；
+  - **balanced accuracy** = (sensitivity + specificity) / 2；
+  - **exact agreement** = 四标签完全一致数与比例；
+  - **Minor/Major 边界 2×2**（两侧金标都出现时才可估计）；
+- 验收阈值沿用 ARS：FNR < 0.15 且 FPR < 0.10（严格小于）；缺任一侧 → 指标不可计算（None）；
+- **金标隔离**：``run_calibration`` 只把稿件标题 / 正文交给 ``review_fn``，gold 标签
+  在面板决策返回后再参与比较，不进入审稿 / 综合提示词；
+- 单轮面板（不做重复集成 / 自助区间）；小样本结论不可外推。
+
+typing 一律 Py3.8 原生形态（``Dict`` / ``List`` / ``Tuple``）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .models import ReviewDecision
+from .synthesizer import DECISION_SEVERITY
+
+#: ARS 双阈值：FNR < 0.15 且 FPR < 0.10。
+CALIBRATION_FNR_THRESHOLD = 0.15
+CALIBRATION_FPR_THRESHOLD = 0.10
+#: gold set 例数范围（上限 20 防一次请求打爆 LLM 预算；ARS full tier 推荐 5-20）。
+MIN_CASES = 1
+MAX_CASES = 20
+
+#: 可接受侧 / 拒稿侧决策集合。
+ACCEPTABLE_SIDE: Tuple[ReviewDecision, ...] = (
+    ReviewDecision.ACCEPT,
+    ReviewDecision.MINOR,
+)
+REJECT_SIDE: Tuple[ReviewDecision, ...] = (
+    ReviewDecision.MAJOR,
+    ReviewDecision.REJECT,
+)
+
+_RATE_DIGITS = 4
+
+
+@dataclass(frozen=True)
+class GoldCase:
+    """单条 gold set 案例（``expected`` 只在比较阶段使用，不传给审稿）。"""
+
+    index: int
+    paper_title: str
+    paper_content: str
+    expected: ReviewDecision
+
+
+def parse_gold_decision(raw: Any) -> ReviewDecision:
+    """解析 gold 裁决决策（仅 accept/minor/major/reject）。"""
+    text = str(raw or "").strip().lower()
+    try:
+        return ReviewDecision(text)
+    except ValueError as exc:
+        legal = "/".join(decision.value for decision in ReviewDecision)
+        raise ValueError(
+            f"expected_decision 非法: {raw!r}（允许: {legal}）"
+        ) from exc
+
+
+def normalize_gold_cases(raw_cases: Sequence[Any]) -> Tuple[GoldCase, ...]:
+    """校验并规范化 gold set 输入；非法输入抛 ValueError。"""
+    if not isinstance(raw_cases, (list, tuple)):  # noqa: UP038 — py38 兼容
+        raise ValueError("cases 必须是数组")
+    if len(raw_cases) < MIN_CASES:
+        raise ValueError("cases 不能为空（至少 1 例）")
+    if len(raw_cases) > MAX_CASES:
+        raise ValueError(f"cases 过多：最多 {MAX_CASES} 例")
+    cases: List[GoldCase] = []
+    for index, raw in enumerate(raw_cases):
+        if not isinstance(raw, dict):
+            raise ValueError(f"cases[{index}] 必须是对象")
+        content = raw.get("paper_content")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError(f"cases[{index}].paper_content 不能为空")
+        title = raw.get("paper_title")
+        title_text = title.strip() if isinstance(title, str) else ""
+        cases.append(
+            GoldCase(
+                index=index,
+                paper_title=title_text,
+                paper_content=content.strip(),
+                expected=parse_gold_decision(raw.get("expected_decision")),
+            )
+        )
+    return tuple(cases)
+
+
+def decision_direction(
+    expected: ReviewDecision, predicted: ReviewDecision
+) -> str:
+    """预测相对金标的方向：exact（一致）/ lenient（过宽）/ harsh（过严）。"""
+    if predicted == expected:
+        return "exact"
+    if DECISION_SEVERITY[predicted] < DECISION_SEVERITY[expected]:
+        return "lenient"
+    return "harsh"
+
+
+@dataclass(frozen=True)
+class DecisionErrorProfile:
+    """决策误差画像（对照 gold set 的二值侧指标 + 四标签一致率 + 边界计数）。"""
+
+    n: int
+    exact_agreement: int
+    exact_agreement_rate: Optional[float]
+    acceptable_gold_n: int
+    reject_gold_n: int
+    sensitivity: Optional[float]
+    specificity: Optional[float]
+    fnr: Optional[float]
+    fpr: Optional[float]
+    balanced_accuracy: Optional[float]
+    minor_major_boundary: Optional[Dict[str, int]]
+    passed: Optional[bool]
+    missing_sides: Tuple[str, ...]
+    thresholds: Dict[str, float]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "n": self.n,
+            "exact_agreement": self.exact_agreement,
+            "exact_agreement_rate": self.exact_agreement_rate,
+            "acceptable_gold_n": self.acceptable_gold_n,
+            "reject_gold_n": self.reject_gold_n,
+            "sensitivity": self.sensitivity,
+            "specificity": self.specificity,
+            "fnr": self.fnr,
+            "fpr": self.fpr,
+            "balanced_accuracy": self.balanced_accuracy,
+            "minor_major_boundary": self.minor_major_boundary,
+            "passed": self.passed,
+            "missing_sides": list(self.missing_sides),
+            "thresholds": dict(self.thresholds),
+        }
+
+
+def _rate(numerator: int, denominator: int) -> Optional[float]:
+    if denominator <= 0:
+        return None
+    return round(numerator / denominator, _RATE_DIGITS)
+
+
+def compute_decision_error_profile(
+    pairs: Sequence[Tuple[ReviewDecision, ReviewDecision]],
+) -> DecisionErrorProfile:
+    """由 (gold, predicted) 决策对计算误差画像（纯函数，无 LLM）。
+
+    缺任一侧（可接受侧 / 拒稿侧无金标）时对应指标与 ``passed`` 为 None，
+    并在 ``missing_sides`` 标出缺失侧；Minor/Major 边界表需要 ``minor`` 与
+    ``major`` 金标都出现，否则为 None。
+    """
+    pair_list = list(pairs)
+    n = len(pair_list)
+    exact = sum(1 for gold, pred in pair_list if gold == pred)
+
+    acceptable_gold = [
+        (gold, pred) for gold, pred in pair_list if gold in ACCEPTABLE_SIDE
+    ]
+    reject_gold = [(gold, pred) for gold, pred in pair_list if gold in REJECT_SIDE]
+
+    acceptable_n = len(acceptable_gold)
+    reject_n = len(reject_gold)
+    tp = sum(1 for _, pred in acceptable_gold if pred in ACCEPTABLE_SIDE)
+    fn = acceptable_n - tp
+    tn = sum(1 for _, pred in reject_gold if pred in REJECT_SIDE)
+    fp = reject_n - tn
+
+    # 阈值判定与 balanced accuracy 基于未舍入的原始比率（避免舍入边界误判）。
+    raw_sensitivity = tp / acceptable_n if acceptable_n else None
+    raw_specificity = tn / reject_n if reject_n else None
+    raw_fnr = fn / acceptable_n if acceptable_n else None
+    raw_fpr = fp / reject_n if reject_n else None
+    sensitivity = (
+        round(raw_sensitivity, _RATE_DIGITS) if raw_sensitivity is not None else None
+    )
+    specificity = (
+        round(raw_specificity, _RATE_DIGITS) if raw_specificity is not None else None
+    )
+    fnr = round(raw_fnr, _RATE_DIGITS) if raw_fnr is not None else None
+    fpr = round(raw_fpr, _RATE_DIGITS) if raw_fpr is not None else None
+    balanced_accuracy: Optional[float] = None
+    if raw_sensitivity is not None and raw_specificity is not None:
+        balanced_accuracy = round(
+            (raw_sensitivity + raw_specificity) / 2, _RATE_DIGITS
+        )
+
+    missing: List[str] = []
+    if acceptable_n == 0:
+        missing.append("acceptable")
+    if reject_n == 0:
+        missing.append("reject")
+
+    passed: Optional[bool] = None
+    if raw_fnr is not None and raw_fpr is not None:
+        passed = (
+            raw_fnr < CALIBRATION_FNR_THRESHOLD
+            and raw_fpr < CALIBRATION_FPR_THRESHOLD
+        )
+
+    minor_gold = [pred for gold, pred in pair_list if gold == ReviewDecision.MINOR]
+    major_gold = [pred for gold, pred in pair_list if gold == ReviewDecision.MAJOR]
+    boundary: Optional[Dict[str, int]] = None
+    if minor_gold and major_gold:
+        boundary = {
+            "minor_kept": sum(1 for p in minor_gold if p in ACCEPTABLE_SIDE),
+            "minor_crossed": sum(1 for p in minor_gold if p in REJECT_SIDE),
+            "major_crossed": sum(1 for p in major_gold if p in ACCEPTABLE_SIDE),
+            "major_kept": sum(1 for p in major_gold if p in REJECT_SIDE),
+        }
+
+    return DecisionErrorProfile(
+        n=n,
+        exact_agreement=exact,
+        exact_agreement_rate=_rate(exact, n),
+        acceptable_gold_n=acceptable_n,
+        reject_gold_n=reject_n,
+        sensitivity=sensitivity,
+        specificity=specificity,
+        fnr=fnr,
+        fpr=fpr,
+        balanced_accuracy=balanced_accuracy,
+        minor_major_boundary=boundary,
+        passed=passed,
+        missing_sides=tuple(missing),
+        thresholds={
+            "fnr": CALIBRATION_FNR_THRESHOLD,
+            "fpr": CALIBRATION_FPR_THRESHOLD,
+        },
+    )
+
+
+ReviewFn = Callable[[str, str], Awaitable[ReviewDecision]]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()  # noqa: UP017
+
+
+async def run_calibration(
+    cases: Sequence[GoldCase], review_fn: ReviewFn
+) -> Dict[str, Any]:
+    """逐例运行审稿函数并与 gold 比较。
+
+    ``review_fn(paper_title, paper_content)`` 只收到稿件本身（不接收 gold 标签），
+    金标隔离：标签仅在此处比较阶段使用。逐例顺序执行以控制 LLM 负载。
+    """
+    case_results: List[Dict[str, Any]] = []
+    pairs: List[Tuple[ReviewDecision, ReviewDecision]] = []
+    for case in cases:
+        predicted = await review_fn(case.paper_title, case.paper_content)
+        pairs.append((case.expected, predicted))
+        case_results.append(
+            {
+                "index": case.index,
+                "paper_title": case.paper_title,
+                "expected": case.expected.value,
+                "predicted": predicted.value,
+                "direction": decision_direction(case.expected, predicted),
+            }
+        )
+    profile = compute_decision_error_profile(pairs)
+    return {
+        "n": len(cases),
+        "cases": case_results,
+        "metrics": profile.to_dict(),
+        "generated_at": _now_iso(),
+    }
+
+
+__all__ = [
+    "ACCEPTABLE_SIDE",
+    "CALIBRATION_FNR_THRESHOLD",
+    "CALIBRATION_FPR_THRESHOLD",
+    "DecisionErrorProfile",
+    "GoldCase",
+    "MAX_CASES",
+    "MIN_CASES",
+    "REJECT_SIDE",
+    "ReviewFn",
+    "compute_decision_error_profile",
+    "decision_direction",
+    "normalize_gold_cases",
+    "parse_gold_decision",
+    "run_calibration",
+]
