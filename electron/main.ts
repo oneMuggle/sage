@@ -84,6 +84,7 @@ import {
 } from './schedulerNotifications';
 import { createWebhookDeliver } from './webhookDelivery';
 import { showPendingNotification } from './orchNotifications';
+import { createNotificationCoordinator } from './notificationCoordinator';
 import { applyTaskbarAttention, decideTaskbarAttention } from './notifyOverlay';
 import { readLogTimezone, writeLogTimezone } from './logTimezone';
 import { setLogTimezone } from './logger';
@@ -729,6 +730,23 @@ try {
 } catch {
   // 保持 DEFAULT（全开）
 }
+
+// P2-Z (round5 批次 D): 主进程统一通知协调器 —— outbox 轮询器 / 会话通知 /
+// 审批通知 / 反馈回复四条 OS 通知路径共用同一决策点：dedupeKey TTL 去重、
+// 主窗口聚焦抑制、子代理在跑抑制父完成通知、按 kind 声音档。
+const notificationCoordinator = createNotificationCoordinator({
+  isSupported: () => Notification.isSupported(),
+  isWindowFocused: () => {
+    const win = mainWindow;
+    return !!win && !win.isDestroyed() && win.isFocused();
+  },
+  display: ({ title, body, silent, onClick }) => {
+    const notification = new Notification({ title, body, silent });
+    if (onClick) notification.on('click', onClick);
+    notification.show();
+  },
+  log: (event, details) => logger.warn(event, details),
+});
 
 let demoModeFromSettings = false;
 try {
@@ -2507,44 +2525,57 @@ async function registerIpcHandlers(): Promise<void> {
     win?.close();
   });
 
-  // ─── S8 分会话 OS 通知 (对标增强第四轮批次 B) ───
+  // ─── S8 分会话 OS 通知 (对标增强第四轮批次 B; P2-Z 收敛到通知协调器) ───
   // Renderer 判定"该不该打扰"(目标会话非当前查看 / 窗口不可见)后调本通道;
-  // 主进程负责原生 Notification 展示、3s 去抖与点击聚焦。点击后向
-  // renderer 回发 'sage:event:session-notify-click',由 App 的桥接组件
-  // 路由跳转到对应会话(/chat?session=<id>)。
-  const SESSION_NOTIFY_THROTTLE_MS = 3000;
-  const lastNotifyAtBySession = new Map<string, number>();
+  // 展示判定（平台支持 / 去重 / 声音档 / 子代理在跑抑制父完成）统一走
+  // notificationCoordinator —— 旧 3s/会话节流由协调器 dedupeKey 窗口取代。
+  // 点击后向 renderer 回发 'sage:event:session-notify-click',由 App 的桥接
+  // 组件路由跳转到对应会话(/chat?session=<id>)。
+  const SESSION_NOTIFY_DEDUPE_WINDOW_MS = 3000;
+  const SESSION_NOTIFY_KINDS: ReadonlySet<string> = new Set(['done', 'failed', 'approval']);
 
   ipcMain.handle(
     'sage:session:notify',
-    (evt, payload: { sessionId: string; title?: string; body?: string }) => {
+    (
+      evt,
+      payload: {
+        sessionId: string;
+        title?: string;
+        body?: string;
+        kind?: string;
+        activeSubagents?: number;
+      },
+    ) => {
       if (!isTrustedRenderer(evt.sender)) throw new Error('未授权的窗口请求');
-      if (!Notification.isSupported()) return { shown: false };
       if (!notificationPrefs.enabled) return { shown: false, reason: 'disabled' };
       const { sessionId } = payload;
       if (!sessionId) return { shown: false };
 
-      const now = Date.now();
-      if (now - (lastNotifyAtBySession.get(sessionId) ?? 0) < SESSION_NOTIFY_THROTTLE_MS) {
-        return { shown: false };
-      }
-      lastNotifyAtBySession.set(sessionId, now);
-
-      const notification = new Notification({
+      const label =
+        typeof payload.kind === 'string' && SESSION_NOTIFY_KINDS.has(payload.kind)
+          ? payload.kind
+          : 'done';
+      const result = notificationCoordinator.notify({
+        kind: `session_${label}`,
+        dedupeKey: `session:${sessionId}:${label}`,
         title: payload.title || 'Sage',
         body: (payload.body || '').slice(0, 200),
-        silent: false,
+        dedupeWindowMs: SESSION_NOTIFY_DEDUPE_WINDOW_MS,
+        // S8 语义：renderer 已按"非当前会话 / 窗口不可见"判定，主进程不再重复聚焦抑制。
+        allowWhenFocused: true,
+        ...(typeof payload.activeSubagents === 'number'
+          ? { activeSubagents: payload.activeSubagents }
+          : {}),
+        onClick: () => {
+          const win = mainWindow ?? BrowserWindow.getAllWindows()[0];
+          if (!win) return;
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+          win.webContents.send('sage:event:session-notify-click', { sessionId });
+        },
       });
-      notification.on('click', () => {
-        const win = mainWindow ?? BrowserWindow.getAllWindows()[0];
-        if (!win) return;
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
-        win.webContents.send('sage:event:session-notify-click', { sessionId });
-      });
-      notification.show();
-      return { shown: true };
+      return result.shown ? { shown: true } : { shown: false, reason: result.reason };
     },
   );
 
@@ -2556,24 +2587,34 @@ async function registerIpcHandlers(): Promise<void> {
 
   // live-events P1 附带 (2026-09-07): 审批等待 OS 通知 —— 用户不在窗口前时
   // 子代理/主 agent 的 permission_request 不再被错过。点击通知聚焦窗口。
-  // Win7/老系统 Notification 不可用时静默降级（isSupported 守卫）。
-  ipcMain.handle('sage:notify:approval', (evt, payload: { title?: string; body?: string }) => {
-    if (!isTrustedRenderer(evt.sender)) return { ok: false, reason: 'untrusted' };
-    if (!Notification.isSupported()) return { ok: false, reason: 'unsupported' };
-    if (!notificationPrefs.enabled) return { ok: false, reason: 'disabled' };
-    const title = String(payload?.title ?? 'Sage 需要你的审批').slice(0, 120);
-    const body = String(payload?.body ?? '').slice(0, 300);
-    const notification = new Notification({ title, body, silent: false });
-    notification.on('click', () => {
-      const win = getSenderWindow(evt);
-      if (!win) return;
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-    });
-    notification.show();
-    return { ok: true };
-  });
+  // Win7/老系统 Notification 不可用时静默降级（协调器 unsupported 守卫）。
+  // P2-Z: 走通知协调器（urgent 声音档；按 requestId 去重；主窗口聚焦时
+  // in-app 审批对话框已可见 → 抑制 OS 通知）。
+  ipcMain.handle(
+    'sage:notify:approval',
+    (evt, payload: { title?: string; body?: string; requestId?: string }) => {
+      if (!isTrustedRenderer(evt.sender)) return { ok: false, reason: 'untrusted' };
+      if (!notificationPrefs.enabled) return { ok: false, reason: 'disabled' };
+      const title = String(payload?.title ?? 'Sage 需要你的审批').slice(0, 120);
+      const body = String(payload?.body ?? '').slice(0, 300);
+      const requestId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : '';
+      const result = notificationCoordinator.notify({
+        kind: 'approval_request',
+        dedupeKey: requestId ? `approval:${requestId}` : `approval:${title}:${body}`,
+        title,
+        body,
+        onClick: () => {
+          const win = getSenderWindow(evt);
+          if (!win) return;
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        },
+      });
+      if (result.shown) return { ok: true };
+      return { ok: false, reason: result.reason };
+    },
+  );
 
   // 2026-11-05: 任务栏注意力（等待审批/失败的轻量信号）。窗口聚焦时自动清除。
   ipcMain.handle(
@@ -2794,24 +2835,24 @@ async function registerIpcHandlers(): Promise<void> {
     getBackendUrl: () => BACKEND_URL,
     getAuthToken: () => backendAuthToken ?? undefined,
     // Phase 3.1：管理员回复已落本地库 → 弹 OS 通知；点击聚焦窗口并跳到反馈页。
-    // Win7/老系统 Notification 不可用时静默降级（isSupported 守卫）。
+    // P2-Z：走通知协调器（平台不支持/主窗口聚焦抑制由协调器统一裁决；
+    // 同一会话去重）。
     onRepliesReceived: (info) => {
-      if (!Notification.isSupported()) return;
       if (!notificationPrefs.enabled) return;
-      const notification = new Notification({
+      notificationCoordinator.notify({
+        kind: 'feedback_reply',
+        dedupeKey: `feedback:${info.conversationId}`,
         title: `管理员回复了你的反馈 · ${info.title}`,
         body: info.lastBody.slice(0, 160),
-        silent: false,
+        onClick: () => {
+          const win = mainWindow ?? BrowserWindow.getAllWindows()[0];
+          if (!win) return;
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+          win.webContents.send('sage:event:open-feedback');
+        },
       });
-      notification.on('click', () => {
-        const win = mainWindow ?? BrowserWindow.getAllWindows()[0];
-        if (!win) return;
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
-        win.webContents.send('sage:event:open-feedback');
-      });
-      notification.show();
     },
   });
 
@@ -2848,8 +2889,9 @@ async function registerIpcHandlers(): Promise<void> {
         payload?.quiet_hours
           ? payload.quiet_hours.in_window === true
           : isWithinQuietHours(notificationPrefs),
-      // 2026-11-23 M4.3a: 通知展示 + 编排深链点击统一走 orchNotifications。
-      notify: (item) => showPendingNotification(item, () => mainWindow),
+      // 2026-11-23 M4.3a: 通知展示 + 编排深链点击统一走 orchNotifications
+      // （P2-Z 起经 notificationCoordinator 裁决去重/聚焦/声音档）。
+      notify: (item) => showPendingNotification(item, () => mainWindow, notificationCoordinator),
       // 2026-11-06 Phase 3/4: 每条通知额外投递 Webhook / Slack（fire-and-forget）
       deliver: createWebhookDeliver(() => notificationPrefs, {
         fetchImpl: fetch as unknown as NonNullable<

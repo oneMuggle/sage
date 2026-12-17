@@ -311,8 +311,9 @@ const electronAPI = {
    * live-events P1 附带 (2026-09-07): 审批等待 OS 通知。main 进程经
    * Electron Notification 弹系统通知; 点击聚焦窗口。不支持的平台
    * （Win7 老系统）返回 {ok:false, reason:'unsupported'} 静默降级。
+   * P2-Z: requestId 用于协调器按请求去重。
    */
-  notifyApproval: (payload: { title?: string; body?: string }) =>
+  notifyApproval: (payload: { title?: string; body?: string; requestId?: string }) =>
     ipcRenderer.invoke('sage:notify:approval', payload) as Promise<{
       ok: boolean;
       reason?: string;
@@ -321,9 +322,20 @@ const electronAPI = {
   /**
    * S8 (round4): 分会话 OS 通知。Renderer 判定"该不该打扰"后触发;
    * 原生 Notification 展示与点击聚焦在 main('sage:session:notify')。
+   * P2-Z: kind（done|failed|approval）与 activeSubagents（该会话仍在跑的
+   * 子代理数）随载荷传入，供通知协调器做声音档与"子代理在跑抑制父完成"判定。
    */
-  notifySession: (payload: { sessionId: string; title: string; body: string }) =>
-    ipcRenderer.invoke('sage:session:notify', payload) as Promise<{ shown: boolean }>,
+  notifySession: (payload: {
+    sessionId: string;
+    title: string;
+    body: string;
+    kind?: 'done' | 'failed' | 'approval';
+    activeSubagents?: number;
+  }) =>
+    ipcRenderer.invoke('sage:session:notify', payload) as Promise<{
+      shown: boolean;
+      reason?: string;
+    }>,
 
   /**
    * PR-C (2026-07-02) + T-4b (2026-10-21): Skills load-new bridge.
