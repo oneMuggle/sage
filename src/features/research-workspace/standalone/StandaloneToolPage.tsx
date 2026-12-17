@@ -1,8 +1,8 @@
 /**
  * 单环节工具页：不初始化/不推进 9 阶段流水线，单独运行
- * 模拟审稿 / 完整性检查 / 引用检查 / 生成大纲 / 事实核查 / 双语摘要。
+ * 模拟审稿 / 完整性检查 / 引用检查 / 生成大纲 / 事实核查 / 双语摘要 / 审稿校准。
  *
- * 路由：/research?tool=review|integrity|citation|outline|fact-check|bilingual-abstract[&project=<id>]
+ * 路由：/research?tool=review|integrity|citation|outline|fact-check|bilingual-abstract|review-calibration[&project=<id>]
  */
 
 import { ArrowLeft } from 'lucide-react';
@@ -16,6 +16,7 @@ import { CitationTool } from './CitationTool';
 import { FactCheckTool } from './FactCheckTool';
 import { IntegrityTool } from './IntegrityTool';
 import { OutlineTool } from './OutlineTool';
+import { ReviewCalibrationTool } from './ReviewCalibrationTool';
 import { ReviewTool } from './ReviewTool';
 
 export const STANDALONE_TOOLS = [
@@ -25,6 +26,7 @@ export const STANDALONE_TOOLS = [
   'outline',
   'fact-check',
   'bilingual-abstract',
+  'review-calibration',
 ] as const;
 export type StandaloneToolId = (typeof STANDALONE_TOOLS)[number];
 
@@ -40,6 +42,7 @@ const TOOL_TABS: Array<{ id: StandaloneToolId; label: string }> = [
   { id: 'outline', label: '生成大纲' },
   { id: 'fact-check', label: '事实核查' },
   { id: 'bilingual-abstract', label: '双语摘要' },
+  { id: 'review-calibration', label: '审稿校准' },
 ];
 
 export function StandaloneToolPage({ tool }: { tool: StandaloneToolId }) {
@@ -138,6 +141,7 @@ export function StandaloneToolPage({ tool }: { tool: StandaloneToolId }) {
         {tool === 'outline' && <OutlineTool projectId={poolProjectId} />}
         {tool === 'fact-check' && <FactCheckTool projectId={poolProjectId} />}
         {tool === 'bilingual-abstract' && <BilingualAbstractTool />}
+        {tool === 'review-calibration' && <ReviewCalibrationTool />}
       </div>
     </div>
   );

@@ -275,10 +275,16 @@ async def run_reviewer(
             if isinstance(exc, asyncio.TimeoutError):
                 logger.warning("审稿 agent %s 超时（%ss）", role.value, timeout)
                 return ReviewerReport(
-                    role=role, summary=f"审稿 agent 超时（>{timeout}s）"
+                    role=role,
+                    summary=f"审稿 agent 超时（>{timeout}s）",
+                    failed=True,
                 )
             logger.warning("审稿 agent %s 调用失败: %s", role.value, exc)
-            return ReviewerReport(role=role, summary=f"审稿 agent 调用失败: {exc}")
+            return ReviewerReport(
+                role=role,
+                summary=f"审稿 agent 调用失败: {exc}",
+                failed=True,
+            )
 
     findings = bind_findings(parse_findings(raw, role), paper_content, paper_keys)
     strength = parse_rebuttal_strength(raw) if role == ReviewerRole.DEVILS_ADVOCATE else 0

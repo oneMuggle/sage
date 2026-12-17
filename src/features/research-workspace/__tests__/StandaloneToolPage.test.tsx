@@ -26,7 +26,7 @@ vi.mock('../../../shared/api/projectApi', async (importOriginal) => {
 });
 
 vi.mock('../../../shared/api/peerReviewApi', () => ({
-  peerReviewApi: { run: vi.fn(), roles: vi.fn() },
+  peerReviewApi: { run: vi.fn(), roles: vi.fn(), calibrate: vi.fn() },
 }));
 
 vi.mock('../../../shared/api/researchPipelineApi', async (importOriginal) => {
@@ -398,6 +398,92 @@ describe('StandaloneToolPage', () => {
     expect(screen.getByText('English abstract text.')).toBeTruthy();
     expect(screen.getByText(/关键词：检索增强；幻觉检测/)).toBeTruthy();
     expect(screen.getByText(/Keywords: RAG/)).toBeTruthy();
+  });
+
+  it('审稿校准：添加/删除金标案例、运行并展示 FNR/FPR 与逐例方向', async () => {
+    vi.mocked(peerReviewApi.calibrate).mockResolvedValue({
+      n: 2,
+      venue: 'NeurIPS',
+      generated_at: '2026-12-17T00:00:00+00:00',
+      cases: [
+        {
+          index: 0,
+          paper_title: '样例一',
+          expected: 'minor',
+          predicted: 'minor',
+          direction: 'exact',
+        },
+        {
+          index: 1,
+          paper_title: '',
+          expected: 'reject',
+          predicted: 'accept',
+          direction: 'lenient',
+        },
+      ],
+      metrics: {
+        n: 2,
+        exact_agreement: 1,
+        exact_agreement_rate: 0.5,
+        acceptable_gold_n: 1,
+        reject_gold_n: 1,
+        sensitivity: 1,
+        specificity: 0,
+        fnr: 0,
+        fpr: 1,
+        balanced_accuracy: 0.5,
+        minor_major_boundary: null,
+        passed: false,
+        missing_sides: [],
+        thresholds: { fnr: 0.15, fpr: 0.1 },
+      },
+    });
+    renderPage('/research?tool=review');
+
+    fireEvent.click(screen.getByRole('button', { name: '审稿校准' }));
+    expect(screen.getByRole('heading', { name: '审稿校准' })).toBeTruthy();
+    const runButton = screen.getByRole('button', { name: '运行校准' });
+    expect((runButton as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByPlaceholderText('论文标题（可选）'), {
+      target: { value: '样例一' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/粘贴该案例的论文稿件/), {
+      target: { value: '稿件一正文' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '添加案例' }));
+
+    fireEvent.change(screen.getByLabelText('期望决策'), { target: { value: 'reject' } });
+    fireEvent.change(screen.getByPlaceholderText(/粘贴该案例的论文稿件/), {
+      target: { value: '稿件二正文' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '添加案例' }));
+    expect(screen.getByText(/已添加 2 例/)).toBeTruthy();
+
+    // 加一例再删除，验证删除逻辑
+    fireEvent.change(screen.getByPlaceholderText(/粘贴该案例的论文稿件/), {
+      target: { value: '稿件三正文' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '添加案例' }));
+    expect(screen.getByText(/已添加 3 例/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: '删除' })[2]);
+    expect(screen.getByText(/已添加 2 例/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('目标期刊/会议'), { target: { value: 'NeurIPS' } });
+    fireEvent.click(screen.getByRole('button', { name: '运行校准' }));
+
+    await waitFor(() => expect(screen.getByText(/共 2 例 · 四标签一致 1\/2/)).toBeTruthy());
+    expect(peerReviewApi.calibrate).toHaveBeenCalledWith(
+      [
+        { paperTitle: '样例一', paperContent: '稿件一正文', expectedDecision: 'minor' },
+        { paperTitle: '', paperContent: '稿件二正文', expectedDecision: 'reject' },
+      ],
+      'NeurIPS',
+    );
+    expect(screen.getByText(/阈值判定：未达标/)).toBeTruthy();
+    expect(screen.getByText('#1 样例一')).toBeTruthy();
+    expect(screen.getByText('#2 案例 2')).toBeTruthy();
+    expect(screen.getByText('过宽')).toBeTruthy();
   });
 
   it('项目选择器：切换项目后写回 ?project= 并传给工具', async () => {
