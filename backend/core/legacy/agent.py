@@ -101,7 +101,12 @@ from backend.services.question_gate import (
 from backend.services.todo_service import get_todo_service
 from backend.services.worklog_service import get_worklog_service
 from backend.tools import ToolRegistry, register_all_tools
-from backend.tools.ask_user_tool import ASK_USER_QUESTION_TOOL_NAME, validate_ask_user_args
+from backend.tools.ask_user_tool import (
+    ASK_USER_QUESTION_TOOL_NAME,
+    format_late_answer_message,
+    resolve_timed_timeout,
+    validate_ask_user_args,
+)
 from backend.tools.base import ToolResult
 from backend.tools.executor import TIMEOUT_EXCEPTIONS, tool_timeout_message
 
@@ -3917,11 +3922,16 @@ class SageAgent:
                                 )
                                 is_error = True
                             else:
+                                # P2-X（2026-12-17）：timed 定时提问 —— 到期未答
+                                # 先返回 pending 软结果继续；迟到回答登记补答。
+                                timed_timeout = resolve_timed_timeout(args)
                                 question_req = QuestionRequest.create(
                                     question=args["question"],
                                     options=args["options"],
                                     header=args.get("header"),
                                     multi_select=bool(args.get("multi_select", False)),
+                                    timed=timed_timeout is not None,
+                                    timeout_secs=timed_timeout,
                                 )
                                 yield AgentEvent(
                                     state=AgentState.ASK_USER_QUESTION,
@@ -3930,6 +3940,26 @@ class SageAgent:
                                     agent_id=self.agent_id,
                                 )
                                 q_answer = await self._await_question_answer(question_req)
+                                # P2-X：定时提问到期未答 → 登记迟到回答 handler
+                                # （用户稍后提交经 handler 送达；旧阻塞路径无）。
+                                if q_answer.answered_by == "timed_out":
+                                    gate = get_question_gate()
+                                    if gate is not None and hasattr(
+                                        gate, "register_late"
+                                    ):
+                                        try:
+                                            gate.register_late(
+                                                question_req,
+                                                self._make_late_answer_handler(
+                                                    question_req, session_id
+                                                ),
+                                            )
+                                        except Exception:  # noqa: BLE001 — 登记失败降级
+                                            logger.debug(
+                                                "迟到回答登记失败 request=%s",
+                                                question_req.request_id,
+                                                exc_info=True,
+                                            )
                                 # gui 应答(含 Escape 空提交)清零; 超时/缺 gate 累加
                                 if q_answer.answered_by == "gui":
                                     self._consecutive_unanswered = 0
@@ -3946,10 +3976,16 @@ class SageAgent:
                                         for k, v in args.items()
                                         if k not in ("answers", "custom")
                                     }
+                                    q_kwargs: Dict[str, Any] = {
+                                        "answers": list(q_answer.answers),
+                                        "custom": q_answer.custom,
+                                    }
+                                    # 仅定时到期路径传 timed_out —— 旧路径调用
+                                    # 形状逐字不变（窄签名测试桩兼容）。
+                                    if q_answer.answered_by == "timed_out":
+                                        q_kwargs["timed_out"] = True
                                     q_result = tool.execute(
-                                        **injected_args,
-                                        answers=list(q_answer.answers),
-                                        custom=q_answer.custom,
+                                        **injected_args, **q_kwargs
                                     )
                                     is_error = not q_result.success
                                     if q_result.success:
@@ -4656,7 +4692,64 @@ class SageAgent:
             if self.question_timeout is not None
             else DEFAULT_QUESTION_TIMEOUT_S
         )
+        # P2-X：定时提问按题目自身 timeout_secs 等待（到期先继续、迟到可补答）。
+        if getattr(req, "timed", False):
+            timed = getattr(req, "timeout_secs", None)
+            if isinstance(timed, (int, float)) and not isinstance(timed, bool):  # noqa: UP038 - Py3.8 tuple form
+                timeout = float(timed)
         return await gate.request(req, timeout=timeout)
+
+    def _make_late_answer_handler(
+        self, req: QuestionRequest, session_id: Optional[str]
+    ) -> Any:
+        """P2-X：定时提问迟到回答 handler。
+
+        送达优先级：① 本 run 仍在运行（注入窗口打开）→ ``inject_user_message``
+        进下一迭代边界（user 消息，steer 落库）；② run 已结束 → 写
+        ``agent_deliveries`` 账本（kind=late_answer），下次会话轮次由
+        ``deliver_pending_agent_notes`` 补达；无 session_id / 空答 → False。
+        """
+
+        def _handle(late_req: QuestionRequest, answer: QuestionAnswer) -> bool:
+            text = format_late_answer_message(
+                late_req.request_id,
+                late_req.question,
+                answer.answers,
+                answer.custom,
+            )
+            if not text:
+                return False  # 空答（跳过）：不生成迟到消息
+            try:
+                if self.inject_user_message(text):
+                    return True
+            except Exception:  # noqa: BLE001 — 注入失败转账本
+                logger.debug(
+                    "迟到回答注入失败 request=%s", late_req.request_id, exc_info=True
+                )
+            if not session_id:
+                return False
+            try:
+                from backend.data.agent_delivery_repo import (
+                    AgentDeliveryRepository,
+                )
+
+                delivery_id = AgentDeliveryRepository().record(
+                    session_id=session_id,
+                    handle_id=f"late-answer-{late_req.request_id}",
+                    kind="late_answer",
+                    description=late_req.question[:120],
+                    content=text,
+                )
+                return delivery_id is not None
+            except Exception:  # noqa: BLE001 — 账本失败按未接受
+                logger.debug(
+                    "迟到回答账本落库失败 request=%s",
+                    late_req.request_id,
+                    exc_info=True,
+                )
+                return False
+
+        return _handle
 
     # ===== M6 HOOKS BEGIN: config loader (fail-open) =====
     def _load_m6_hooks(self) -> List[HookConfig]:

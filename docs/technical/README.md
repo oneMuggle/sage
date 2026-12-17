@@ -206,6 +206,7 @@
 | 226 | [编辑感知验证证据账本：verify-on-stop（仅代码编辑）](./226-verification-evidence.md) | `verification_evidence` 账本：代码扩展名白名单（prose 不触发）+ 验证命令白名单（复用 tdd_guard 测试命令 + tsc/mypy/ruff/eslint/npx）+ `analyze_messages` 从 run 消息重建（编辑/按 tool_call_id 配对验证 exit_code）+ `run_loop` 收尾一次性 system 提醒（每 run 至多一次，不硬阻断，`SAGE_VERIFY_ON_STOP` 门控，测试环境默认关） |
 | 227 | [计划漂移终态审计：approved digest 比对 + plan.drift + 一次对账提示](./227-plan-drift-audit.md) | `plan_freeze` 增 `build_plan_drift`/`detect_plan_drift`（digest + 增/删/改 task_id 差异）；`_finalize_orch_run` 收尾比对 approved_plan → canonical `plan.drift` 事件；`ChatDispatcher.dispatch` 漂移或计划未完成时追加一次「[计划对账]」提示（每 run 至多一次、非递归）；`OrchRunDetail.plan_drift` + 前端事件面（类型/白名单/时间线标签） |
 | 228 | [代码任务影响简报：确定性仓库种子 + 结构化 Impact Brief（P2-Y）](./228-impact-brief.md) | `impact_brief.py`：`build_impact_seed`（`project_profiler` 基础事实 + 目标关键词打分候选文件/测试，有界扫描）+ `render_impact_seed`/`summarize_impact_seed` + `IMPACT_BRIEF_SCOUT_SECTION` + `parse_impact_brief`（中英文别名/延续行/notes/条数长度上限）；`plan_preflight` code 后端注入种子并要求 scout 输出 `## 影响简报`（detail/result/planner context）；`scout_facts` 独立边界跳过；前端 `FactReconBlock` 影响简报子块 + `planProgress` 实时解析 |
+| 228 | [非阻塞定时提问：askTimed + 迟到回答补送（P2-X）](./228-timed-ask-nonblocking.md) | `ask_user_question` 增可选 `timed`/`timeout_secs`（默认 120，5–600）：到期未答先返回 pending 软结果继续；timed 超时进入 `UserQuestionGate` late 登记（TTL 300s）→ 迟到回答经原 run `inject_user_message`（下一迭代边界 user 消息）或 `agent_deliveries`（`kind=late_answer`）下次轮次补达；`QuestionRequest.to_dict` 条件附 `timed/expires_at`；前端 QuestionDialog 倒计时 + 超时保留仍可提交 |
 ---
 
 ## 核心章节（基础架构）

@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -49,14 +50,24 @@ class QuestionAnswerBody(BaseModel):
 
 @router.get("/pending")
 async def list_pending_questions(request: Request) -> Any:
-    """列出当前挂起的提问请求（gate 未初始化时返回空列表）。"""
+    """列出当前挂起的提问请求（gate 未初始化时返回空列表）。
+
+    P2-X：并入仍在 TTL 内的迟到可答提问（timed 超时后仍可补答；断线重连
+    补拉用，携带 timed/expires_at 字段）。
+    """
     forbidden = forbidden_origin_response(request)
     if forbidden is not None:
         return forbidden
     gate = get_question_gate()
     if gate is None:
         return []
-    return [req.to_dict() for req in gate.pending()]
+    pending = [req.to_dict() for req in gate.pending()]
+    late_fn = getattr(gate, "late_pending", None)
+    if callable(late_fn):
+        # 迟到补拉失败不影响挂起列表（安全降级）。
+        with contextlib.suppress(Exception):
+            pending.extend(req.to_dict() for req in late_fn())
+    return pending
 
 
 @router.post("/{request_id}/answer")

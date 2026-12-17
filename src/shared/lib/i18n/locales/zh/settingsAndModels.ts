@@ -381,6 +381,8 @@ export const zhSettingsAndModels = {
   'question.shortcut_hint': '数字键选择 · Enter 提交 · Esc 跳过',
   'question.multi_hint': '（可多选）',
   'question.toast.failed': '提交回答失败',
+  'question.timed.remaining': '剩余',
+  'question.timed.expired': '已超时，Agent 已继续执行；仍可提交答案，将作为后续补充消息送达。',
 
   // ─── M1 设置：工具权限 ────────────
   'settings.font.ui': '界面字体',

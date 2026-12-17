@@ -57,9 +57,7 @@ export function formatQuestionDialogMarkdown(
     `- **自定义输入**: ${custom.trim() || '无'}`,
     '',
     '## 候选选项',
-    ...question.options.map(
-      (o) => `- **${o.label}**${o.description ? `: ${o.description}` : ''}`,
-    ),
+    ...question.options.map((o) => `- **${o.label}**${o.description ? `: ${o.description}` : ''}`),
   ];
   return lines.join('\n');
 }
@@ -81,6 +79,14 @@ export function formatQuestionDialogJson(
   );
 }
 
+/** 倒计时显示（mm:ss） */
+function formatRemaining(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export function QuestionDialog() {
   const { t } = useI18n();
   const currentQuestion = useQuestionState((s) => s.currentQuestion);
@@ -95,15 +101,33 @@ export function QuestionDialog() {
   // currentQuestion，组件不卸载，必须显式重置）；并主动夺取焦点 ——
   // 用户可能正在聊天输入框打字，遮罩不聚焦则键盘快捷键（Esc/数字/Enter）收不到。
   const requestId = currentQuestion?.request_id ?? null;
+  const timed = currentQuestion?.timed === true;
+  const expiresAt = timed ? currentQuestion?.expires_at : undefined;
+  // P2-X：定时提问倒计时 —— remainingSecs 为 null 表示非定时/未启动。
+  const [remainingSecs, setRemainingSecs] = useState<number | null>(null);
   useEffect(() => {
     setSelected([]);
     setCustom('');
     setSubmitting(false);
     if (requestId) overlayRef.current?.focus();
   }, [requestId]);
+  useEffect(() => {
+    if (typeof expiresAt !== 'number') {
+      setRemainingSecs(null);
+      return;
+    }
+    const tick = (): void => {
+      const left = Math.ceil(expiresAt - Date.now() / 1000);
+      setRemainingSecs(Math.max(0, left));
+    };
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
 
   if (!currentQuestion) return null;
 
+  const expired = typeof expiresAt === 'number' && remainingSecs === 0;
   const multi = currentQuestion.multi_select;
   const customText = custom.trim();
   const canSubmit = selected.length > 0 || customText.length > 0;
@@ -151,8 +175,13 @@ export function QuestionDialog() {
   };
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
-    // Escape = 空提交（= 超时语义；不做静默关闭，后端软结果一致）
+    // Escape = 空提交（= 超时语义；不做静默关闭，后端软结果一致）。
+    // P2-X：已超时的定时提问仅关闭对话框（agent 已继续，空提交无意义）。
     if (e.key === 'Escape') {
+      if (expired) {
+        resolve();
+        return;
+      }
       void submit([], null);
       return;
     }
@@ -221,6 +250,23 @@ export function QuestionDialog() {
             ) : null}
           </p>
 
+          {typeof expiresAt === 'number' && (!expired || remainingSecs === null) ? (
+            <div
+              data-testid="question-countdown"
+              className="text-xs text-text-secondary tabular-nums"
+            >
+              {t('question.timed.remaining')} {formatRemaining(remainingSecs ?? 0)}
+            </div>
+          ) : null}
+          {expired ? (
+            <div
+              data-testid="question-timed-out-banner"
+              className="rounded border border-amber-400/60 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-600"
+            >
+              {t('question.timed.expired')}
+            </div>
+          ) : null}
+
           <div role={multi ? 'group' : 'radiogroup'} className="space-y-2">
             {currentQuestion.options.map((opt, index) => {
               const checked = selected.includes(opt.label);
@@ -229,9 +275,7 @@ export function QuestionDialog() {
                   key={`${opt.label}-${index}`}
                   data-testid={`question-option-${index}`}
                   className={`flex items-start gap-2 p-2.5 rounded border cursor-pointer select-none transition-colors ${
-                    checked
-                      ? 'border-primary bg-primary/10'
-                      : 'border-border hover:bg-bg-hover'
+                    checked ? 'border-primary bg-primary/10' : 'border-border hover:bg-bg-hover'
                   }`}
                 >
                   <input

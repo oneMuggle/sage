@@ -12,7 +12,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useQuestionState } from '../../../entities/question/questionState';
 import type { UserQuestion } from '../../../shared/api';
 import { I18nProvider } from '../../../shared/lib/i18n';
-import { formatQuestionDialogJson, formatQuestionDialogMarkdown, QuestionDialog } from '../QuestionDialog';
+import {
+  formatQuestionDialogJson,
+  formatQuestionDialogMarkdown,
+  QuestionDialog,
+} from '../QuestionDialog';
 
 const invokeMock = vi.fn();
 vi.mock('../../../shared/api/desktopInvoke', () => ({
@@ -366,5 +370,69 @@ describe('QuestionDialog', () => {
     fireEvent.keyDown(dialog, { key: '1', ctrlKey: true });
     fireEvent.keyDown(dialog, { key: '1', metaKey: true });
     expect(optionInput(0).checked).toBe(false);
+  });
+});
+
+// ============================================================================
+// P2-X（2026-12-17）：非阻塞定时提问（倒计时 + 超时仍可提交）
+// ============================================================================
+
+describe('QuestionDialog — timed ask (P2-X)', () => {
+  it('shows countdown for timed question and hides banner before expiry', async () => {
+    const expiresAt = Date.now() / 1000 + 120;
+    seedQuestion({ timed: true, timeout_secs: 120, expires_at: expiresAt });
+    renderDialog();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('question-countdown')).toHaveTextContent(/\d+:\d{2}/);
+    });
+    expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
+  });
+
+  it('shows timed-out banner once deadline passed and keeps submit available', async () => {
+    seedQuestion({
+      timed: true,
+      timeout_secs: 30,
+      expires_at: Date.now() / 1000 - 1,
+    });
+    renderDialog();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('question-timed-out-banner')).toBeInTheDocument();
+    });
+    // 仍可提交（迟到回答 → 后端 late 分支）
+    fireEvent.click(optionInput(0));
+    fireEvent.click(screen.getByTestId('question-submit'));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith('questions_answer', {
+        requestId: 'q-42',
+        answers: ['Markdown'],
+        custom: null,
+      });
+    });
+  });
+
+  it('Escape after expiry only closes dialog without submitting empty answer', async () => {
+    seedQuestion({
+      timed: true,
+      timeout_secs: 30,
+      expires_at: Date.now() / 1000 - 1,
+    });
+    renderDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId('question-timed-out-banner')).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(screen.getByTestId('question-dialog'), { key: 'Escape' });
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(useQuestionState.getState().currentQuestion).toBeNull();
+  });
+
+  it('legacy (non-timed) question shows neither countdown nor banner', () => {
+    seedQuestion();
+    renderDialog();
+    expect(screen.queryByTestId('question-countdown')).toBeNull();
+    expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
   });
 });

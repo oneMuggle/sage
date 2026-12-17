@@ -36,6 +36,16 @@ MAX_OPTIONS = 4
 #: 未应答时的软结果文案（agent 据此自行选择合理默认值）
 UNANSWERED_RESULT_TEXT = "用户未回答，请自行决定合理默认值"
 
+#: P2-X（2026-12-17）：定时提问（timed ask）常量 —— 到达 timeout_secs 仍未
+#: 回答时先返回 pending 软结果让 agent 继续；答案稍后仍可补答送达。
+DEFAULT_TIMED_ASK_TIMEOUT_S = 120
+MIN_TIMED_ASK_TIMEOUT_S = 5
+MAX_TIMED_ASK_TIMEOUT_S = 600
+TIMED_OUT_RESULT_TEXT = (
+    "用户暂未回答（已转入后台等待）。请继续推进不依赖该问题的工作；"
+    "若用户稍后回答，答案将作为补充消息送达。"
+)
+
 
 def _load_ask_user_limits() -> Dict[str, int]:
     """从 OrchSettings 加载 ask_user_question 的动态限制。
@@ -91,7 +101,9 @@ def _validate_options(options: Any) -> Optional[str]:  # noqa: PLR0911 — 级�
     return None
 
 
-def validate_ask_user_args(args: Dict[str, Any]) -> Optional[str]:
+def validate_ask_user_args(  # noqa: PLR0911 — 级联校验早退可读性优先
+    args: Dict[str, Any],
+) -> Optional[str]:
     """校验 LLM 传入的 ask_user_question 参数；合法返回 None，否则返回错误描述。
 
     约束（镜像 Claude AskUserQuestion）:
@@ -118,19 +130,82 @@ def validate_ask_user_args(args: Dict[str, Any]) -> Optional[str]:
     if multi_select is not None and not isinstance(multi_select, bool):
         return "multi_select 必须是布尔值（可选）"
 
+    # P2-X：定时提问参数（可选；不传 = 旧阻塞语义）。
+    timed = args.get("timed")
+    if timed is not None and not isinstance(timed, bool):
+        return "timed 必须是布尔值（可选）"
+    timeout_secs = args.get("timeout_secs")
+    if timeout_secs is not None:
+        if isinstance(timeout_secs, bool) or not isinstance(timeout_secs, int):
+            return "timeout_secs 必须是整数（可选）"
+        if not (
+            MIN_TIMED_ASK_TIMEOUT_S
+            <= timeout_secs
+            <= MAX_TIMED_ASK_TIMEOUT_S
+        ):
+            return (
+                f"timeout_secs 必须在 {MIN_TIMED_ASK_TIMEOUT_S}-"
+                f"{MAX_TIMED_ASK_TIMEOUT_S} 之间"
+            )
+
     return None
+
+
+def resolve_timed_timeout(args: Dict[str, Any]) -> Optional[int]:
+    """解析定时提问等待秒数；非 timed 返回 None（旧阻塞语义）。
+
+    ``timed=True`` 时取 ``timeout_secs``（缺省/非法回落默认 120）。
+    """
+    if args.get("timed") is not True:
+        return None
+    raw = args.get("timeout_secs")
+    if (
+        isinstance(raw, int)
+        and not isinstance(raw, bool)
+        and MIN_TIMED_ASK_TIMEOUT_S <= raw <= MAX_TIMED_ASK_TIMEOUT_S
+    ):
+        return raw
+    return DEFAULT_TIMED_ASK_TIMEOUT_S
+
+
+def format_late_answer_message(
+    request_id: str,
+    question: str,
+    answers: Sequence[str],
+    custom: Optional[str],
+) -> str:
+    """迟到回答注入文本（P2-X）：选项/补充文本；空答返回空串（不生成消息）。"""
+    selected = [str(a) for a in answers if str(a).strip()]
+    custom_text = custom.strip() if isinstance(custom, str) else ""
+    if not selected and not custom_text:
+        return ""
+    parts: List[str] = []
+    if selected:
+        parts.append("选项：" + "、".join(selected))
+    if custom_text:
+        parts.append(f"补充：{custom_text}")
+    return (
+        f"【用户迟到回答 · 问题 {request_id}】问题：{question}\n"
+        + "回答：" + "；".join(parts)
+    )
 
 
 def render_answer_result(
     answers: Sequence[str],
     custom: Optional[str],
+    *,
+    timed_out: bool = False,
 ) -> ToolResult:
     """把用户应答渲染为 ToolResult（纯函数，供 execute 复用）。
 
+    - ``timed_out=True``（P2-X 定时提问到期未答）→ 成功结果 +
+      ``TIMED_OUT_RESULT_TEXT`` pending 软提示（agent 继续，迟到回答后续送达）。
     - 有选项 / 有自由文本 → 成功结果，content 为渲染后的应答文本。
     - 两者皆空（超时 / 用户 Escape 空提交）→ 成功结果 +
       ``UNANSWERED_RESULT_TEXT`` 软提示（工具本身未失败，is_error=False）。
     """
+    if timed_out:
+        return ToolResult(success=True, content=TIMED_OUT_RESULT_TEXT)
     selected = [str(a) for a in answers if str(a).strip()]
     custom_text = custom.strip() if isinstance(custom, str) else ""
 
@@ -195,6 +270,23 @@ class AskUserQuestionTool(BaseTool):
                         "type": "boolean",
                         "description": "是否允许多选（默认 false）",
                     },
+                    "timed": {
+                        "type": "boolean",
+                        "description": (
+                            "可选：定时等待模式（默认 false = 阻塞等待）。"
+                            "true 时最多等待 timeout_secs，到期先继续执行；"
+                            "用户稍后回答将作为补充消息送达"
+                        ),
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "minimum": MIN_TIMED_ASK_TIMEOUT_S,
+                        "maximum": MAX_TIMED_ASK_TIMEOUT_S,
+                        "description": (
+                            f"可选：timed 模式等待秒数（默认 "
+                            f"{DEFAULT_TIMED_ASK_TIMEOUT_S}）"
+                        ),
+                    },
                 },
                 "required": ["question", "options"],
             },
@@ -208,15 +300,18 @@ class AskUserQuestionTool(BaseTool):
         multi_select: bool = False,
         answers: Optional[Sequence[str]] = None,
         custom: Optional[str] = None,
+        timed_out: bool = False,
         **kwargs,
     ) -> ToolResult:
         """渲染用户应答为 ToolResult。
 
-        ``answers`` / ``custom`` 由 agent 循环在闸口应答后注入；直接调用
-        （无注入）等价于空应答，渲染"用户未回答"软结果。
+        ``answers`` / ``custom`` / ``timed_out`` 由 agent 循环在闸口应答后
+        注入；直接调用（无注入）等价于空应答，渲染"用户未回答"软结果。
         ``question`` / ``header`` / ``options`` / ``multi_select`` 是 LLM
         原始参数，渲染阶段仅用于日志（校验已在 run_loop 前置完成）。
         """
         del header, options, multi_select, kwargs  # 渲染阶段不消费
         logger.debug("ask_user_question 渲染应答: question=%r answers=%r", question, answers)
-        return render_answer_result(answers or (), custom)
+        return render_answer_result(
+            answers or (), custom, timed_out=timed_out
+        )

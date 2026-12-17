@@ -666,6 +666,12 @@ export interface UserQuestion {
   multi_select: boolean;
   /** 创建时间戳（epoch 秒，浮点） */
   created_at: number;
+  /** P2-X：定时提问（true 时到期 agent 先继续；仍可迟到补答） */
+  timed?: boolean;
+  /** P2-X：定时等待秒数（timed 模式） */
+  timeout_secs?: number;
+  /** P2-X：到期时间戳（epoch 秒，浮点，供前端倒计时） */
+  expires_at?: number;
 }
 
 /** 流式聊天工具调用 (对应 OpenAI 工具调用格式) */
