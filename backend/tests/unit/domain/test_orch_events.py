@@ -129,8 +129,10 @@ def test_terminal_states_closed_for_all_levels():
 
 
 def test_event_type_enum_counts_and_samples():
-    assert len(RunEventType) == 11
+    # P2-W（2026-12-17）: += plan.drift（RunEventType 11 → 12）
+    assert len(RunEventType) == 12
     assert RunEventType.RUN_RECOVERED == "run.recovered"
+    assert RunEventType.PLAN_DRIFT == "plan.drift"
     # M2.5: += task.paused / task.resumed；2026-12-08: += task.skipped
     # P2-S（2026-12-16）: += task.reported
     assert len(TaskEventType) == 15
