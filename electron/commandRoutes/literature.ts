@@ -1,8 +1,9 @@
 /**
  * Literature runs IPC command routes.
  *
- * 10 个命令对应 backend/literature/router.py 的 10 个端点
- * （创建 / 列表 / 状态 / 导航 / 范围确认 / prepare / record / run / validate / passport）。
+ * 13 个命令对应 backend/literature/router.py 的 13 个端点
+ * （创建 / 列表 / 状态 / 导航 / 范围确认 / prepare / record / run / validate / passport
+ *  + PRISMA 筛查 screen / get / decisions）。
  */
 import type { CommandRoute } from '../commands';
 
@@ -95,6 +96,27 @@ export const literatureRoutes: Record<string, CommandRoute> = {
     body: (a) => ({
       workspace_path: a.workspace_path,
       make_zip: a.make_zip ?? true,
+    }),
+  },
+  literature_run_prisma_screen: {
+    method: 'POST',
+    path: (a) => `${runPath(a)}/prisma/screen`,
+    body: (a) => ({
+      workspace_path: a.workspace_path,
+      criteria: a.criteria ?? {},
+      overrides: a.overrides ?? [],
+    }),
+  },
+  literature_run_prisma_get: {
+    method: 'GET',
+    path: (a) => `${runPath(a)}/prisma?${workspaceQuery(a)}`,
+  },
+  literature_run_prisma_decide: {
+    method: 'POST',
+    path: (a) => `${runPath(a)}/prisma/decisions`,
+    body: (a) => ({
+      workspace_path: a.workspace_path,
+      decisions: a.decisions ?? [],
     }),
   },
 };

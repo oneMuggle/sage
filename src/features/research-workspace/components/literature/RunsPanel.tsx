@@ -13,6 +13,7 @@ import type {
   LiteratureStep,
 } from '../../../../shared/api/literatureApi';
 
+import { PrismaPanel } from './PrismaPanel';
 import { isTerminalDone } from './literatureSteps';
 
 const RUN_STATUS_LABEL: Record<string, string> = {
@@ -32,6 +33,7 @@ const TERMINAL_LABEL: Record<string, string> = {
 };
 
 interface RunsPanelProps {
+  workspacePath: string;
   runs: LiteratureRunSummary[];
   sites: LiteratureSite[];
   siteId: string;
@@ -62,6 +64,7 @@ interface RunsPanelProps {
 }
 
 export function RunsPanel({
+  workspacePath,
   runs,
   sites,
   siteId,
@@ -182,6 +185,7 @@ export function RunsPanel({
               runInChatBusy={runInChatBusy}
             />
           )}
+          <PrismaPanel workspacePath={workspacePath} runId={selectedRunId} />
         </div>
       )}
     </div>
