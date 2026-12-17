@@ -238,6 +238,8 @@ class RunEventType(str, Enum):
 
     RUN_CREATED = "run.created"
     RUN_PLAN_UPDATED = "run.plan.updated"
+    #: P2-W（2026-12-17）：终态对比已批准计划 digest 检测到漂移（审计事件）。
+    PLAN_DRIFT = "plan.drift"
     RUN_QUEUED = "run.queued"
     RUN_STARTED = "run.started"
     RUN_PAUSED = "run.paused"

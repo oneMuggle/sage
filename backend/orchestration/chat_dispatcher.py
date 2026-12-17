@@ -385,6 +385,10 @@ class ChatDispatcher(SubagentMessagingMixin):
         self._plan_by_id: Dict[str, dict] = {}
         # C5（2026-12-05）：计划级验证记录（reviewer 结论回写 plan_json）。
         self._plan_verification: Optional[Dict[str, Any]] = None
+        # P2-W：已批准计划快照缓存（内存漂移比对）+ 对账提示一次性标志。
+        self._approved_plan_snapshot: Optional[Dict[str, Any]] = None
+        self._approved_plan_digest: Optional[str] = None
+        self._plan_reconciled: bool = False
         self._plan_loaded = False
         # M13 (2026-12-04): 计划修订序号 —— 每次 LLM 动态调整 +1，随
         # chat plan_updated / canonical run.plan.updated 下发并持久化。
@@ -1018,7 +1022,14 @@ class ChatDispatcher(SubagentMessagingMixin):
             if run is None or not run.plan_json:
                 return
             raw = json.loads(run.plan_json)
-            if not isinstance(raw, dict) or raw.get("approved_plan"):
+            if not isinstance(raw, dict):
+                return
+            existing = raw.get("approved_plan")
+            if isinstance(existing, dict) and existing.get("digest"):
+                self._approved_plan_snapshot = existing
+                self._approved_plan_digest = str(existing.get("digest") or "") or None
+                return
+            if existing:
                 return
             from backend.orchestration.plan_freeze import freeze_approved_plan
 
@@ -1028,6 +1039,8 @@ class ChatDispatcher(SubagentMessagingMixin):
             raw["approved_plan"] = snapshot
             run.plan_json = json.dumps(raw, ensure_ascii=False)
             self._orch_run_repo.upsert(run)
+            self._approved_plan_snapshot = snapshot
+            self._approved_plan_digest = str(snapshot.get("digest") or "") or None
         except Exception as exc:  # noqa: BLE001 — 冻结元数据 fail-open
             logger.debug("计划冻结失败 run=%s: %s", self.run_id, exc)
 
@@ -2157,7 +2170,81 @@ class ChatDispatcher(SubagentMessagingMixin):
                 + ", ".join(skipped_cancelled)
                 + "。请勿重派；如需执行请用 add_task_to_plan 重新添加。"
             )
-        return aggregated
+        return self._maybe_append_plan_reconciliation(aggregated)
+
+    def _maybe_append_plan_reconciliation(self, aggregated: str) -> str:
+        """P2-W：计划漂移 / 未完成计划对账提示（每 run 至多一次，非递归）。
+
+        - 漂移：当前内存计划与已批准基线 digest 不一致；
+        - 未完成：全部计划任务已派发（plan_covered）但仍有非 done 任务；
+        - 命中时向聚合文本追加一次 ``[计划对账]`` 提示（不递归、不额外发工具
+          调用；``_plan_reconciled`` 保证每 run 至多一次），异常 fail-open。
+        """
+        if self._plan_reconciled or not self._plan_by_id:
+            return aggregated
+        try:
+            from backend.orchestration.plan_freeze import (
+                build_plan_drift,
+                canonical_plan_digest,
+            )
+
+            current_tasks = list(self._plan_by_id.values())
+            drift: Optional[Dict[str, Any]] = None
+            if self._approved_plan_snapshot:
+                drift = build_plan_drift(
+                    self._approved_plan_snapshot,
+                    current_tasks,
+                    current_revision=self._plan_revision,
+                )
+            elif self._approved_plan_digest:
+                current_digest = canonical_plan_digest(current_tasks)
+                if current_digest != self._approved_plan_digest:
+                    drift = {
+                        "approved_digest": self._approved_plan_digest,
+                        "current_digest": current_digest,
+                        "added_task_ids": [],
+                        "removed_task_ids": [],
+                        "changed_task_ids": [],
+                        "drift_count": 1,
+                    }
+            plan_ids = set(self._plan_by_id)
+            plan_covered = plan_ids.issubset(self._dispatched_plan_ids)
+            incomplete: List[str] = []
+            if plan_covered:
+                for tid in self._plan_by_id:
+                    state = self._states.get(tid)
+                    status = (
+                        getattr(state, "status", "pending")
+                        if state is not None
+                        else "pending"
+                    )
+                    if status != "done":
+                        incomplete.append(tid)
+            if drift is None and not incomplete:
+                return aggregated
+            self._plan_reconciled = True
+            parts: List[str] = []
+            if drift:
+                parts.append(
+                    "计划相对已批准基线发生漂移"
+                    f"（approved={drift.get('approved_digest')} → "
+                    f"current={drift.get('current_digest')}；"
+                    f"新增 {drift.get('added_task_ids') or []} / "
+                    f"删除 {drift.get('removed_task_ids') or []} / "
+                    f"修改 {drift.get('changed_task_ids') or []}）"
+                )
+            if incomplete:
+                parts.append("计划仍有未完成子任务：" + ", ".join(incomplete[:10]))
+            logger.warning("run %s 计划对账提示：%s", self.run_id, "；".join(parts))
+            return aggregated + (
+                "\n\n[计划对账] " + "；".join(parts)
+                + "。请核对计划与实际结果：若需调整计划请使用 update_pending_task / "
+                "cancel_pending_task / add_task_to_plan 并说明；否则基于现有结果直接给出"
+                "最终汇总。（每 run 至多一次对账提示）"
+            )
+        except Exception as exc:  # noqa: BLE001 — 对账增强不阻塞聚合
+            logger.debug("plan reconciliation note skipped: %s", exc)
+            return aggregated
 
     async def _run_subagent(self, state: ChatTaskState) -> str:
         """执行单个子任务；成功留存 worktree 待验收（A4），失败则清理。"""
