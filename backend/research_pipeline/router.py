@@ -9,6 +9,7 @@
 - POST   /{project_id}/integrity-check              运行 7 模式失败清单检查
 - POST   /standalone/integrity-check                单环节：7 模式完整性检查（不要求已初始化）
 - POST   /standalone/citation-check                 单环节：引用检查（确定性，无 LLM）
+- POST   /standalone/fact-check                     单环节：fact-check（逐条 claim 对照文献池验证）
 
 状态通过 store 持久化：默认内存 ``StateStore``；``main.py`` 注入 SQLite
 仓储（``SqliteStateStore``），重启后状态不丢。
@@ -76,6 +77,7 @@ from .pipeline_state_machine import (
     InvalidPipelineTransition,
     get_next_stage,
 )
+from .standalone_fact_check import create_standalone_fact_check_router
 
 
 class PipelineStore(Protocol):
@@ -426,6 +428,12 @@ def create_research_pipeline_router(
             uncited_keys=list(result.uncited_keys),
             references=list(result.references),
         )
+
+    # 单环节 fact-check 端点拆到独立子路由模块（架构棘轮：本文件贴近 800 行上限），
+    # 在 `/{project_id}` 路由之前挂载。
+    router.include_router(
+        create_standalone_fact_check_router(_resolve_llm, _artifact_store)
+    )
 
     @router.get("/{project_id}", response_model=PipelineStateDTO)
     async def get_state(project_id: str):
