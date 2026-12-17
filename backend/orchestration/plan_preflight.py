@@ -49,6 +49,13 @@ from backend.orchestration.clarify_ledger import (
     ClarifyOutcome,
     ingest_clarify_facts,
 )
+from backend.orchestration.impact_brief import (
+    IMPACT_BRIEF_SCOUT_SECTION,
+    build_impact_seed,
+    parse_impact_brief,
+    render_impact_seed,
+    summarize_impact_seed,
+)
 from backend.orchestration.orch_settings import load_orch_settings
 from backend.orchestration.plan_progress import (
     KIND_THINKING,
@@ -221,6 +228,19 @@ async def _emit(emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]], eve
         logger.debug("plan_preflight emit 失败: %s", event.get("state"), exc_info=True)
 
 
+def _build_code_scout_detail(
+    raw_facts: str, seed: Optional[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """code 后端侦察 detail：事实清单 + 可选影响简报 / 仓库种子元数据（P2-Y）。"""
+    detail = _scout_facts_detail(raw_facts)
+    brief = parse_impact_brief(raw_facts)
+    if brief:
+        detail["impact_brief"] = brief
+    if seed is not None:
+        detail["impact_seed"] = summarize_impact_seed(seed)
+    return detail
+
+
 async def run_plan_preflight(
     message: str,
     emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
@@ -376,28 +396,54 @@ async def run_plan_preflight(
                 )
             else:
                 # code / web → scout_lite + 后端专属 system prompt
+                # P2-Y: code 后端先用 project_profiler 确定性产出的仓库基础事实
+                # 作 scout 种子，并要求 scout 输出结构化「影响简报」小节。
+                is_code_backend = research_backend == "code"
+                impact_seed: Optional[Dict[str, Any]] = None
+                seed_text = ""
+                scout_system_prompt = research_prompt
+                if is_code_backend:
+                    try:
+                        workspace_root = _resolve_preflight_workspace(session_id)
+                        impact_seed = build_impact_seed(message, workspace_root)
+                    except Exception:  # noqa: BLE001 — 种子构建失败不阻塞侦察
+                        logger.debug("plan_preflight: impact seed 构建失败", exc_info=True)
+                        impact_seed = None
+                    seed_text = render_impact_seed(impact_seed)
+                    scout_system_prompt = f"{research_prompt}{IMPACT_BRIEF_SCOUT_SECTION}"
+
+                def _detail_builder(raw_facts: str) -> Dict[str, Any]:
+                    if is_code_backend:
+                        return _build_code_scout_detail(raw_facts, impact_seed)
+                    return _scout_facts_detail(raw_facts)
+
+                scout_kwargs: Dict[str, Any] = {
+                    "max_iterations": settings.max_scout_iterations,
+                    "fallback_client": client,
+                    "session_id": session_id,
+                    "system_prompt": scout_system_prompt,
+                }
+                if is_code_backend:
+                    scout_kwargs["seed_text"] = seed_text
                 facts = await run_planning_stage(
                     emit,
                     stage=PLAN_STAGE_SCOUT,
                     runner=lambda: _scout(
-                        scout_client,
-                        message,
-                        emit,
-                        clarifications,
-                        max_iterations=settings.max_scout_iterations,
-                        fallback_client=client,
-                        session_id=session_id,
-                        system_prompt=research_prompt,
+                        scout_client, message, emit, clarifications, **scout_kwargs
                     ),
                     describe_result=lambda value: (
                         "已收集事实" if value else "未收集到事实"
                     ),
-                    detail_result=lambda facts: _scout_facts_detail(facts),
+                    detail_result=_detail_builder,
                 )
                 if facts:
                     result["scout_facts"] = facts
-                    detail = _scout_facts_detail(facts)
+                    detail = _detail_builder(facts)
                     detail["research_report"] = routing_report
+                    if is_code_backend and isinstance(
+                        detail.get("impact_brief"), dict
+                    ):
+                        result["impact_brief"] = detail["impact_brief"]
                     result["scout_facts_detail"] = detail
                 # P1-4（2026-12-10）：web + complex 且 lite 零事实 → 升级 deep；
                 # 升级失败静默保留 lite 结果（deep 管线自带降级纪律）。
@@ -583,6 +629,7 @@ async def _scout(
     fallback_client: Optional[Any] = None,
     session_id: Optional[str] = None,
     system_prompt: Optional[str] = None,
+    seed_text: str = "",
 ) -> str:
     """只读侦察：产出分点事实清单（截断至 SCOUT_FACTS_MAX_CHARS，失败为空）。
 
@@ -592,6 +639,9 @@ async def _scout(
     ``session_id``：缓存 scope。侦察结果缓存命中时跳过 LLM 调用（M4）。
 
     M9: ``system_prompt`` 覆盖默认侦察人设 —— 路由到代码 / web 专属 scout。
+
+    P2-Y: ``seed_text``（code 后端确定性仓库基础事实）追加进 scout 用户
+    消息作为侦察起点；缓存键仍用原 goal（不改变缓存语义）。
     """
     await _emit(
         emit,
@@ -606,6 +656,14 @@ async def _scout(
     if clarifications:
         bullets = "\n".join(f"- {item}" for item in clarifications)
         goal = f"{message}\n\n用户澄清结论（侦察时一并核实）:\n{bullets}"
+
+    scout_goal = goal
+    seed_block = (seed_text or "").strip()
+    if seed_block:
+        scout_goal = (
+            f"{goal}\n\n仓库基础事实（确定性扫描，已核实，可直接作为侦察起点）:\n"
+            f"{seed_block}"
+        )
 
     # M4: 侦察缓存 —— 命中则跳过 LLM 调用，直接复用缓存 payload。
     # C7（2026-12-05）：缓存键附加工作区指纹（git HEAD + 关键文件 mtime）。
@@ -654,7 +712,7 @@ async def _scout(
     try:
         facts = await asyncio.wait_for(
             _run_scout_agent(
-                client, goal, max_iterations, emit=emit,
+                client, scout_goal, max_iterations, emit=emit,
                 session_id=session_id, system_prompt=system_prompt,
             ),
             timeout=_scout_timeout_s()
@@ -670,7 +728,7 @@ async def _scout(
             try:
                 facts = await asyncio.wait_for(
                     _run_scout_agent(
-                        fallback_client, goal, max_iterations, emit=emit,
+                        fallback_client, scout_goal, max_iterations, emit=emit,
                         session_id=session_id, system_prompt=system_prompt,
                     ),
                     timeout=_scout_timeout_s(),
