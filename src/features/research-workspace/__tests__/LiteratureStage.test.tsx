@@ -38,6 +38,9 @@ vi.mock('../../../shared/api/literatureApi', () => ({
     runStage: vi.fn(),
     validate: vi.fn(),
     exportPassport: vi.fn(),
+    getPrisma: vi.fn(),
+    prismaScreen: vi.fn(),
+    prismaDecide: vi.fn(),
   },
 }));
 
@@ -184,6 +187,7 @@ describe('LiteratureStage', () => {
       skipped: 0,
     });
     mockLiterature.getRun.mockResolvedValue(makeStatus());
+    mockLiterature.getPrisma.mockResolvedValue(null);
     mockPipeline.recordArtifact.mockResolvedValue({
       id: 'artifact-1',
       project_id: 'project-1',
@@ -250,9 +254,7 @@ describe('LiteratureStage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '在对话中执行' }));
 
-    await waitFor(() =>
-      expect(mockProject.createSession).toHaveBeenCalledWith('project-1'),
-    );
+    await waitFor(() => expect(mockProject.createSession).toHaveBeenCalledWith('project-1'));
     expect(mockNavigate).toHaveBeenCalledWith('/chat', {
       state: expect.objectContaining({
         pendingMessage: expect.stringContaining(`run_id: ${RUN_ID}`),

@@ -271,26 +271,67 @@ def _normalize(text: str) -> str:
     return re.sub(r"[\s\W_]+", "", (text or "").lower())
 
 
-def _author_overlap(left: Sequence[str], right: Sequence[str]) -> bool:
-    if not left or not right:
-        return True
-    left_names = {_normalize(name) for name in left if name.strip()}
-    right_names = {_normalize(name) for name in right if name.strip()}
-    return bool(left_names & right_names)
+def _surname(author: str) -> str:
+    """作者姓启发式：``Surname, Given`` 取逗号前；否则取最后一个空白词。"""
+    text = (author or "").strip()
+    if not text:
+        return ""
+    if "," in text:
+        head = text.split(",", 1)[0].strip()
+        if head:
+            return _normalize(head)
+    parts = text.split()
+    return _normalize(parts[-1]) if parts else ""
+
+
+@dataclass
+class FieldMatch:
+    """Tier-0 字段级比对结果（ARS：规范化标题完全相等 + 第一作者姓）。"""
+
+    title_exact: bool
+    first_author_match: bool
+    year_match: Optional[bool]
+    matched: bool
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "title_exact": self.title_exact,
+            "first_author_match": self.first_author_match,
+            "year_match": self.year_match,
+            "matched": self.matched,
+        }
+
+
+def compare_metadata(paper: PaperRecord, candidate: Dict[str, Any]) -> FieldMatch:
+    """字段级比对：规范化标题全等 + 第一作者姓一致 + 年份不冲突。
+
+    - 任一侧无作者信息时无法判定第一作者，按不阻断处理（True）；
+    - 年份任一侧缺失时 ``year_match`` 为 None（不阻断），两侧都有且不同则 False。
+    """
+    expected = _normalize(paper.title)
+    actual = _normalize(str(candidate.get("title") or ""))
+    title_exact = bool(expected) and expected == actual
+    paper_authors = [author for author in (paper.authors or ()) if author]
+    cand_authors = [str(author) for author in (candidate.get("authors") or []) if author]
+    if paper_authors and cand_authors:
+        first_author_match = _surname(paper_authors[0]) == _surname(cand_authors[0])
+    else:
+        first_author_match = True
+    if paper.year and candidate.get("year"):
+        year_match: Optional[bool] = str(paper.year) == str(candidate["year"])
+    else:
+        year_match = None
+    matched = title_exact and first_author_match and (year_match is not False)
+    return FieldMatch(
+        title_exact=title_exact,
+        first_author_match=first_author_match,
+        year_match=year_match,
+        matched=matched,
+    )
 
 
 def metadata_matches(paper: PaperRecord, candidate: Dict[str, Any]) -> bool:
-    if not candidate.get("title"):
-        return False
-    expected = _normalize(paper.title)
-    actual = _normalize(str(candidate.get("title") or ""))
-    if not expected or not actual or expected != actual:
-        return False
-    if paper.year and candidate.get("year") and str(paper.year) != str(candidate["year"]):
-        return False
-    if not _author_overlap(paper.authors, candidate.get("authors") or []):
-        return False
-    return True
+    return compare_metadata(paper, candidate).matched
 
 
 @dataclass
@@ -323,7 +364,8 @@ def verify_paper_metadata(
         if candidate is None:
             checks.append({"lookup": lookup.name, "ok": False, "reason": "no_data"})
             continue
-        ok = metadata_matches(paper, candidate)
+        field_match = compare_metadata(paper, candidate)
+        ok = field_match.matched
         matched += 1 if ok else 0
         checks.append(
             {
@@ -331,6 +373,7 @@ def verify_paper_metadata(
                 "ok": ok,
                 "title": candidate.get("title"),
                 "year": candidate.get("year"),
+                "fields": field_match.to_dict(),
             }
         )
     if matched >= min_consensus:

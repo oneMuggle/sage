@@ -215,6 +215,7 @@ run_dir/
 | `validate` | 只读 | `stage` | 重跑该阶段校验器（纯读，不写 verification.json），返回 passed/warned/failed/findings |
 | `status` | 只读 | — | 返回 `run_id` / `topic` / `status` / `created_at` / `run_status` / `recovery` 预算状态 |
 | `list` | 只读 | — | 列出工作区全部 run（`run_id` / `topic` / `status` / `created_at` / `updated_at`），按最近活动排序 |
+| `prisma` | 写（旁路） | `criteria`、`overrides?` | PRISMA 系统综述筛选：读 run 文献池做确定性去重/纳入/排除，落盘 `prisma_screening.json`，返回 `{flow, items, ...}`；空池 `invalid_state` |
 
 只读四件套 `next` / `status` / `list` / `validate` **零副作用**（不建目录、不落盘），单测断言 `next` 两次调用输出完全一致且文件 mtime 不变。工具领域结果在 `content["ok"]` / `content["code"]`；领域错误以 `ToolResult.error` 前缀 `pipeline_error:<code>:` 返回。
 
