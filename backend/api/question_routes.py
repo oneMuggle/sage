@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +30,12 @@ from backend.services.question_gate import get_question_gate
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/questions", tags=["questions"])
+
+#: P2-X 评审 M4：回答载荷上限 —— 迟到回答会持久化进 agent_deliveries 账本
+#: 并在后续轮次注入上下文，无上限会放大 DB 与上下文预算。
+MAX_ANSWERS_PER_QUESTION = 32
+MAX_ANSWER_ITEM_CHARS = 8192
+MAX_CUSTOM_ANSWER_CHARS = 8192
 
 
 class QuestionAnswerBody(BaseModel):
@@ -47,16 +54,37 @@ class QuestionAnswerBody(BaseModel):
         extra = "forbid"
 
 
+def _answer_size_error(body: QuestionAnswerBody) -> Optional[str]:
+    """回答载荷越界描述；合法返回 None（M4 上限校验）。"""
+    if len(body.answers) > MAX_ANSWERS_PER_QUESTION:
+        return f"answers 数量 {len(body.answers)} 超过上限 {MAX_ANSWERS_PER_QUESTION}"
+    if any(len(a) > MAX_ANSWER_ITEM_CHARS for a in body.answers):
+        return f"单项答案超过 {MAX_ANSWER_ITEM_CHARS} 字符上限"
+    if body.custom is not None and len(body.custom) > MAX_CUSTOM_ANSWER_CHARS:
+        return f"custom 超过 {MAX_CUSTOM_ANSWER_CHARS} 字符上限"
+    return None
+
+
 @router.get("/pending")
 async def list_pending_questions(request: Request) -> Any:
-    """列出当前挂起的提问请求（gate 未初始化时返回空列表）。"""
+    """列出当前挂起的提问请求（gate 未初始化时返回空列表）。
+
+    P2-X：并入仍在 TTL 内的迟到可答提问（timed 超时后仍可补答；断线重连
+    补拉用，携带 timed/expires_at 字段）。
+    """
     forbidden = forbidden_origin_response(request)
     if forbidden is not None:
         return forbidden
     gate = get_question_gate()
     if gate is None:
         return []
-    return [req.to_dict() for req in gate.pending()]
+    pending = [req.to_dict() for req in gate.pending()]
+    late_fn = getattr(gate, "late_pending", None)
+    if callable(late_fn):
+        # 迟到补拉失败不影响挂起列表（安全降级）。
+        with contextlib.suppress(Exception):
+            pending.extend(req.to_dict() for req in late_fn())
+    return pending
 
 
 @router.post("/{request_id}/answer")
@@ -70,11 +98,17 @@ async def answer_question(
 
     - Origin 不在白名单      → HTTP 403 ``{"ok": false, "error": "forbidden_origin"}``
     - gate 未初始化          → ``{"ok": false, "error": "question_gate_not_initialized"}``
+    - 载荷超限（P2-X M4）    → ``{"ok": false, "error": "answer_too_large"}``
     - id 未知 / 已过期       → ``{"ok": false, "error": "unknown_or_expired"}``
     """
     forbidden = forbidden_origin_response(request)
     if forbidden is not None:
         return forbidden  # type: ignore[return-value]
+
+    size_error = _answer_size_error(body)
+    if size_error is not None:
+        logger.info("提问回答载荷超限: request_id=%s %s", request_id, size_error)
+        return {"ok": False, "error": "answer_too_large"}
 
     gate = get_question_gate()
     if gate is None:
