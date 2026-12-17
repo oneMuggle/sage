@@ -35,6 +35,10 @@ os.environ.setdefault("SAGE_ORCH_CONFIRM_TIMEOUT", "1")
 # tests/unit/test_plan_preflight.py 内用 monkeypatch.setenv 显式开启。
 os.environ.setdefault("SAGE_ORCH_PLAN_PREFLIGHT", "0")
 
+# P2-V: 编辑感知验证证据账本收尾闸门默认在测试期关闭（存量 agent run_loop
+# 测试零感知）；新用例显式 monkeypatch.setenv("SAGE_VERIFY_ON_STOP", "1")。
+os.environ.setdefault("SAGE_VERIFY_ON_STOP", "0")
+
 # Phase 2: 排除 bench/ 目录（性能基准测试，手动跑，不进 CI）
 collect_ignore_glob = ["**/bench/*"]
 
