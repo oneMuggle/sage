@@ -6,6 +6,7 @@
 
 import type {
   CitationCheckResult,
+  FactCheckResult,
   IntegrityCheckResult,
   PassportBoundaryView,
   PassportExportView,
@@ -168,6 +169,22 @@ export const researchPipelineApi = {
         draft,
         project_id: options?.projectId ?? null,
         style: options?.style ?? 'apa',
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 单环节：事实核查（逐条 claim 对照文献池给出 verdict）。 */
+  async standaloneFactCheck(
+    draft: string,
+    options?: { projectId?: string | null; maxClaims?: number },
+  ): Promise<FactCheckResult> {
+    try {
+      return await invoke<FactCheckResult>('research_pipeline_standalone_fact_check', {
+        draft,
+        project_id: options?.projectId ?? null,
+        max_claims: options?.maxClaims ?? 20,
       });
     } catch (error) {
       throw handleApiError(error);
