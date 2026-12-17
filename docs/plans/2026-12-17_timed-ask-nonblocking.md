@@ -53,7 +53,7 @@
 | `src/shared/api/types/chatAndEventTypes.ts` | `UserQuestion` 增可选 `timed`/`timeout_secs`/`expires_at` |
 | `src/widgets/question/QuestionDialog.tsx` | 倒计时 + 超时保留对话框（banner）+ 过期拒空提交 |
 | `src/shared/lib/i18n/locales/{zh,en}/settingsAndModels.ts` | `question.timed.*` 文案 |
-| `docs/technical/NNN-timed-ask-nonblocking.md` + README | 技术章节（main §228 / win7 待定） |
+| `docs/technical/230-timed-ask-nonblocking.md` + README | 技术章节（main §230 / win7 §233；按 sage-2f 编号协调顺延） |
 
 ## 数据与契约
 

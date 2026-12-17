@@ -381,3 +381,224 @@ async def test_run_loop_timed_ask_emits_timed_event_and_registers_late(monkeypat
 
     pending = AgentDeliveryRepository().list_pending("sess-loop")
     assert any(item.kind == "late_answer" for item in pending)
+
+
+# ---------------------------------------------------------------------------
+# 独立评审修复回归（H1 / M1 / M2 / M3 / M4 / L1 / L2）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_gate_request_registers_late_handler_atomically_on_timeout():
+    """M1：gate.request 超时分支同步登记迟到表 —— 返回后立刻可 late 命中。"""
+    gate = UserQuestionGate()
+    req = _timed_req(30)
+    calls = []
+
+    def handler(late_req, late_answer):
+        calls.append((late_req, late_answer))
+        return True
+
+    answer = await gate.request(req, timeout=0.01, late_handler=handler)
+    assert answer.answered_by == "timed_out"
+    # 无需再调 register_late：迟到表已原子登记
+    assert gate.late_pending() == [req]
+    assert gate.answer(req.request_id, ["A"]) is True
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio()
+async def test_gate_request_does_not_register_late_on_gui_answer():
+    gate = UserQuestionGate()
+    req = _timed_req(30)
+    seen = []
+
+    def handler(late_req, late_answer):
+        seen.append(late_answer)
+        return True
+
+    task = asyncio.ensure_future(
+        gate.request(req, timeout=5, late_handler=handler)
+    )
+    await asyncio.sleep(0)
+    assert gate.answer(req.request_id, ["A"]) is True
+    answer = await task
+    assert answer.answered_by == "gui"
+    assert gate.late_pending() == []
+    assert seen == []
+
+
+def test_gate_late_retry_kept_on_handler_failure_and_consumed_on_empty():
+    """L1：非空答案 + handler 失败 → 保留条目可重试；空答案 → 消费。"""
+    gate = UserQuestionGate()
+    req = _timed_req(30)
+    attempts = []
+
+    def flaky(late_req, late_answer):
+        attempts.append(late_answer)
+        return len(attempts) > 1  # 首次失败，二次成功
+
+    gate.register_late(req, flaky)
+    assert gate.answer(req.request_id, ["A"]) is False
+    assert gate.late_pending() == [req]  # 保留可重试
+    assert gate.answer(req.request_id, ["A"]) is True
+    assert gate.late_pending() == []
+
+    # 空答案 + handler 拒绝 → 消费条目（不保留）
+    req2 = _timed_req(30)
+    gate.register_late(req2, lambda r, a: False)
+    assert gate.answer(req2.request_id, []) is False
+    assert gate.late_pending() == []
+
+
+def test_gate_late_registry_capped(monkeypatch):
+    """M3：迟到表容量上限（超限淘汰最早过期条目）。"""
+    from backend.services import question_gate as qg
+
+    gate = UserQuestionGate()
+    monkeypatch.setattr(qg, "MAX_LATE_ENTRIES", 3)
+    reqs = [_timed_req(30) for _ in range(5)]
+    for req in reqs:
+        gate.register_late(req, lambda r, a: True)
+    kept = gate.late_pending()
+    assert len(kept) == 3
+    assert reqs[0] not in kept
+    assert reqs[-1] in kept
+
+
+def test_question_request_to_dict_exposes_late_expires_at():
+    """L2：迟到窗口截止随 to_dict 下发（仅 timed 提问）。"""
+    timed = _timed_req(30)
+    payload = timed.to_dict()
+    assert payload["late_expires_at"] == pytest.approx(
+        payload["expires_at"] + LATE_ANSWER_TTL_S, abs=1e-6
+    )
+    legacy = QuestionRequest.create(question="q", options=_OPTIONS)
+    assert "late_expires_at" not in legacy.to_dict()
+
+
+@pytest.mark.asyncio()
+async def test_late_answer_steering_drain_marks_ledger_delivered():
+    """H1 正向：写前账本 + steering 真正 drain 进上下文 → 回执标记 delivered。"""
+    import uuid
+
+    from backend.api.chat_stream_support import deliver_pending_agent_notes
+    from backend.data.agent_delivery_repo import AgentDeliveryRepository
+
+    session_id = f"sess-h1a-{uuid.uuid4().hex[:8]}"
+    agent = SageAgent()
+    agent.begin_accept_steer()
+    assert deliver_pending_agent_notes(agent, session_id) == 0  # 注册交付回执
+
+    req = _timed_req(30)
+    handler = agent._make_late_answer_handler(req, session_id)  # noqa: SLF001
+    assert (
+        handler(req, QuestionAnswer(answers=("A",), custom=None, answered_by="late"))
+        is True
+    )
+
+    repo = AgentDeliveryRepository()
+    assert len(repo.list_pending(session_id)) == 1  # 写前账本先落 pending
+
+    drained = agent._drain_pending_user_messages()  # noqa: SLF001
+    assert any("选项：A" in item["text"] for item in drained)
+    # drain 回执 → 账本标记 delivered
+    assert repo.list_pending(session_id) == []
+    agent.end_accept_steer()
+
+
+@pytest.mark.asyncio()
+async def test_late_answer_ledger_redelivered_when_run_clears_undrained_steering():
+    """H1：注入的 steering 若被 run 收尾清空（未 drain），账本仍 pending，
+    下一轮 deliver_pending_agent_notes 补达，drain 后标记 delivered。"""
+    import uuid
+
+    from backend.api.chat_stream_support import deliver_pending_agent_notes
+    from backend.data.agent_delivery_repo import AgentDeliveryRepository
+
+    session_id = f"sess-h1-{uuid.uuid4().hex[:8]}"
+    agent = SageAgent()
+    agent.begin_accept_steer()
+    req = _timed_req(30)
+    handler = agent._make_late_answer_handler(req, session_id)  # noqa: SLF001
+    assert (
+        handler(req, QuestionAnswer(answers=("A",), custom=None, answered_by="late"))
+        is True
+    )
+    # run 收尾：未 drain 的 steering 被清空（run_loop finally / end_accept_steer）
+    agent.end_accept_steer()
+
+    repo = AgentDeliveryRepository()
+    pending = repo.list_pending(session_id)
+    assert [p.kind for p in pending] == ["late_answer"]
+    assert pending[0].delivery_id
+
+    # 同一 request 再次投递（幂等重试）不会在账本产生重复记录
+    agent.begin_accept_steer()
+    assert (
+        handler(req, QuestionAnswer(answers=("A",), custom=None, answered_by="late"))
+        is True
+    )
+    assert len(repo.list_pending(session_id)) == 1
+
+    # 下一轮：begin_accept_steer 后补达 → system notes（带 delivery_id）
+    injected = deliver_pending_agent_notes(agent, session_id)
+    assert injected == 1
+    notes = agent._drain_pending_system_notes()  # noqa: SLF001
+    assert any("选项：A" in note for note in notes)
+    assert repo.list_pending(session_id) == []
+    agent.end_accept_steer()
+
+
+@pytest.mark.asyncio()
+async def test_timed_out_does_not_count_as_consecutive_unanswered(monkeypatch):
+    """M2：timed_out 是正常「到期先继续」路径 —— 不占连续未应答配额。"""
+    import json
+    from unittest.mock import MagicMock
+
+    from backend.core.legacy.llm_client import LLMResponse, LLMToolCall
+    from backend.tools.ask_user_tool import ASK_USER_QUESTION_TOOL_NAME
+
+    def _ask_tool_call(call_id: str) -> LLMToolCall:
+        return LLMToolCall(
+            id=call_id,
+            name=ASK_USER_QUESTION_TOOL_NAME,
+            arguments=json.dumps(
+                {
+                    "question": "选哪个？",
+                    "options": _OPTIONS,
+                    "timed": True,
+                    "timeout_secs": 30,
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+    responses = [
+        LLMResponse(content="", tool_calls=[_ask_tool_call("call_q1")]),
+        LLMResponse(content="", tool_calls=[_ask_tool_call("call_q2")]),
+        LLMResponse(content="完成", tool_calls=[]),
+    ]
+
+    async def _chat(messages, *args, **kwargs):
+        return responses.pop(0)
+
+    agent = SageAgent()
+    agent.llm_client = MagicMock()
+    agent.llm_client.chat = _chat
+
+    async def _fake_await(req, session_id=None):
+        await asyncio.sleep(0)
+        return QuestionAnswer(answers=(), custom=None, answered_by="timed_out")
+
+    monkeypatch.setattr(agent, "_await_question_answer", _fake_await)
+
+    events = []
+    async for evt in agent.run_loop(
+        [{"role": "user", "content": "hi"}], session_id="sess-m2"
+    ):
+        events.append(evt)
+
+    assert events[-1].state.value == "done"
+    # 两次 timed_out 均不累加连续未应答计数
+    assert agent._consecutive_unanswered == 0  # noqa: SLF001

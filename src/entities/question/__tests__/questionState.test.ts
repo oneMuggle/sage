@@ -5,6 +5,7 @@ import type { UserQuestion } from '../../../shared/api';
 import {
   buildQuestionStateAuditJson,
   buildQuestionStateAuditSnapshot,
+  isKeptForLateAnswer,
   useQuestionState,
 } from '../questionState';
 
@@ -108,5 +109,72 @@ describe('useQuestionState', () => {
       currentSessionId: 'none',
       snapshot: 'pending:1|req:q-2|options:2|multi:no|session:none',
     });
+  });
+});
+
+describe('resolveOnStreamEnd (P2-X timed ask)', () => {
+  beforeEach(() => {
+    useQuestionState.setState({ currentQuestion: null, pendingBySession: {} });
+  });
+
+  it('clears legacy (non-timed) question on stream end', () => {
+    useQuestionState.getState().setFromEvent(makeQuestion(), 'sess-A');
+    useQuestionState.getState().resolveOnStreamEnd('sess-A');
+    expect(useQuestionState.getState().currentQuestion).toBeNull();
+    expect(useQuestionState.getState().pendingBySession).toEqual({});
+  });
+
+  it('keeps timed question while inside the late-answer window', () => {
+    const nowSecs = Date.now() / 1000;
+    useQuestionState.getState().setFromEvent(
+      makeQuestion({
+        timed: true,
+        timeout_secs: 30,
+        expires_at: nowSecs - 1,
+        late_expires_at: nowSecs + 120,
+      }),
+      'sess-A',
+    );
+    useQuestionState.getState().resolveOnStreamEnd('sess-A');
+    expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-1');
+  });
+
+  it('clears timed question once the late-answer window has expired', () => {
+    const nowSecs = Date.now() / 1000;
+    useQuestionState.getState().setFromEvent(
+      makeQuestion({
+        timed: true,
+        timeout_secs: 30,
+        expires_at: nowSecs - 400,
+        late_expires_at: nowSecs - 100,
+      }),
+      'sess-A',
+    );
+    useQuestionState.getState().resolveOnStreamEnd('sess-A');
+    expect(useQuestionState.getState().currentQuestion).toBeNull();
+  });
+
+  it('does not clear another session question on stream end', () => {
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-a' }), 'sess-A');
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-b' }), 'sess-B');
+    useQuestionState.getState().resolveOnStreamEnd('sess-A');
+    expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-b');
+  });
+
+  it('isKeptForLateAnswer falls back to expires_at when late_expires_at is missing', () => {
+    const nowMs = Date.now();
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ timed: true, expires_at: nowMs / 1000 + 60 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ timed: true, expires_at: nowMs / 1000 - 1 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(isKeptForLateAnswer({ ...makeQuestion(), session_id: 's' }, nowMs)).toBe(false);
   });
 });

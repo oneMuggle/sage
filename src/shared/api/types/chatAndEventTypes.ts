@@ -672,6 +672,8 @@ export interface UserQuestion {
   timeout_secs?: number;
   /** P2-X：到期时间戳（epoch 秒，浮点，供前端倒计时） */
   expires_at?: number;
+  /** P2-X：迟到回答窗口截止时间戳（epoch 秒，流结束后对话框保留到此为止） */
+  late_expires_at?: number;
 }
 
 /** 流式聊天工具调用 (对应 OpenAI 工具调用格式) */

@@ -27,7 +27,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,28 @@ DEFAULT_QUESTION_TIMEOUT_S = 300.0
 #: P2-X（2026-12-17）：定时提问超时后「迟到回答」可补答窗口（秒）。
 #: 窗口内用户仍可提交答案（late 分支经 handler 送达）；过期自动清理。
 LATE_ANSWER_TTL_S = 300.0
+#: 迟到登记表容量上限（防长驻进程无界增长；超限按最早过期淘汰）。
+MAX_LATE_ENTRIES = 64
+
+
+#: 迟到回答处理回调：接受返回 True（已送达/入账），拒绝返回 False。
+LateAnswerHandler = Callable[["QuestionRequest", "QuestionAnswer"], bool]
+
+
+class _LateEntry:
+    """迟到回答登记条目（req + 过期时间 + handler）。"""
+
+    __slots__ = ("request", "expires_at", "handler")
+
+    def __init__(
+        self,
+        request: QuestionRequest,
+        expires_at: float,
+        handler: LateAnswerHandler,
+    ) -> None:
+        self.request = request
+        self.expires_at = expires_at
+        self.handler = handler
 
 
 @dataclass(frozen=True)
@@ -97,6 +119,10 @@ class QuestionRequest:
                 payload["timeout_secs"] = self.timeout_secs
             if self.expires_at is not None:
                 payload["expires_at"] = self.expires_at
+                # 迟到回答窗口截止（前端流结束后保留对话框 / 重连补判用）。
+                payload["late_expires_at"] = (
+                    self.expires_at + LATE_ANSWER_TTL_S
+                )
         return payload
 
     @classmethod
@@ -159,42 +185,63 @@ class UserQuestionGate:
 
     def __init__(self) -> None:
         self._pending: Dict[str, Tuple[QuestionRequest, asyncio.Future[QuestionAnswer]]] = {}
-        # request_id → (req, expires_at 纪元秒, handler(req, answer)->bool)
-        self._late: Dict[
-            str,
-            Tuple[QuestionRequest, float, Any],
-        ] = {}
+        # request_id → _LateEntry（req + expires_at 纪元秒 + handler）
+        self._late: Dict[str, _LateEntry] = {}
 
     def _prune_late(self) -> None:
         now = time.time()
         for request_id in [
-            rid for rid, (_r, expires_at, _h) in self._late.items()
-            if expires_at < now
+            rid for rid, entry in self._late.items()
+            if entry.expires_at < now
         ]:
             self._late.pop(request_id, None)
+
+    def _register_late_entry(
+        self,
+        req: QuestionRequest,
+        handler: LateAnswerHandler,
+        ttl: float = LATE_ANSWER_TTL_S,
+    ) -> None:
+        """登记迟到回答 handler（内部原子入口；带过期清理 + 容量上限）。"""
+        self._prune_late()
+        if (
+            req.request_id not in self._late
+            and len(self._late) >= MAX_LATE_ENTRIES
+        ):
+            oldest = min(
+                self._late.items(), key=lambda kv: kv[1].expires_at
+            )[0]
+            self._late.pop(oldest, None)
+        self._late[req.request_id] = _LateEntry(
+            req, time.time() + float(ttl), handler
+        )
 
     def register_late(
         self,
         req: QuestionRequest,
-        handler: Any,
+        handler: LateAnswerHandler,
         ttl: float = LATE_ANSWER_TTL_S,
     ) -> None:
         """登记迟到回答 handler（P2-X）：定时提问超时后调用。"""
-        self._prune_late()
-        self._late[req.request_id] = (req, time.time() + float(ttl), handler)
+        self._register_late_entry(req, handler, ttl)
 
     def late_pending(self) -> List[QuestionRequest]:
         """仍在 TTL 内的迟到可答提问（断线重连补拉用）。"""
         self._prune_late()
-        return [entry[0] for entry in self._late.values()]
+        return [entry.request for entry in self._late.values()]
 
     async def request(
-        self, req: QuestionRequest, timeout: float = DEFAULT_QUESTION_TIMEOUT_S
+        self,
+        req: QuestionRequest,
+        timeout: float = DEFAULT_QUESTION_TIMEOUT_S,
+        late_handler: Optional[LateAnswerHandler] = None,
     ) -> QuestionAnswer:
         """注册 req 并等待应答；超时返回空应答。
 
         旧阻塞语义：``answered_by="timeout"``；P2-X 定时提问（``req.timed``）
         超时返回 ``answered_by="timed_out"``（agent 先继续，迟到回答可补答）。
+        提供 ``late_handler`` 时在该超时分支同步登记迟到表（与超时判定原子化，
+        消除「超时到登记之间 answer 落空」竞态窗口）。
         调用方（agent 循环）负责在 await 本方法**之前**把 ask_user_question
         事件推入流，否则前端无从知晓该请求。
         """
@@ -213,6 +260,9 @@ class UserQuestionGate:
                 answered_by,
                 req.request_id,
             )
+            if req.timed and late_handler is not None:
+                # 评审 M1：同同步块内登记 —— 用户恰在超时瞬间提交也能命中。
+                self._register_late_entry(req, late_handler)
             return QuestionAnswer(
                 answers=(), custom=None, answered_by=answered_by
             )
@@ -244,12 +294,13 @@ class UserQuestionGate:
                 )
             )
             return True
-        # P2-X：迟到回答分支（单次消费；过期或 handler 拒绝返回 False）。
+        self._prune_late()
+        # P2-X：迟到回答分支（单次消费；过期返回 False；handler 瞬时失败
+        # 且用户给出非空答案时回滚保留条目，允许重试）。
         late = self._late.pop(request_id, None)
         if late is None:
             return False
-        req, expires_at, handler = late
-        if time.time() > expires_at:
+        if time.time() > late.expires_at:
             return False
         late_answer = QuestionAnswer(
             answers=tuple(str(a) for a in answers),
@@ -257,15 +308,28 @@ class UserQuestionGate:
             answered_by="late",
         )
         try:
-            return bool(handler(req, late_answer))
+            accepted = bool(late.handler(late.request, late_answer))
         except Exception:  # noqa: BLE001 — handler 失败按未接受处理
             logger.debug(
                 "迟到回答处理失败 request_id=%s", request_id, exc_info=True
             )
-            return False
+            accepted = False
+        if accepted:
+            return True
+        has_content = any(str(a).strip() for a in answers) or bool(
+            isinstance(custom, str) and custom.strip()
+        )
+        if has_content and time.time() <= late.expires_at:
+            # 评审 L1：非空答案 + handler 瞬时失败 → 放回允许重试。
+            self._late[request_id] = late
+            logger.warning(
+                "迟到回答未被接受（保留重试窗口）request_id=%s", request_id
+            )
+        return False
 
     def pending(self) -> List[QuestionRequest]:
         """当前所有挂起请求（快照，按注册顺序）。"""
+        self._prune_late()
         return [req for req, future in self._pending.values() if not future.done()]
 
     def get_request(self, request_id: str) -> QuestionRequest | None:
@@ -308,8 +372,10 @@ __all__ = [
     "QuestionAnswer",
     "QuestionRequest",
     "UserQuestionGate",
+    "LateAnswerHandler",
     "DEFAULT_QUESTION_TIMEOUT_S",
     "LATE_ANSWER_TTL_S",
+    "MAX_LATE_ENTRIES",
     "init_question_gate",
     "get_question_gate",
     "reset_question_gate",

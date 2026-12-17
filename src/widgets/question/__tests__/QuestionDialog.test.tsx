@@ -6,7 +6,7 @@
  *   - mock sonner.toast，验证 ok=false / 抛错时的错误暴露。
  *   - 用 useQuestionState.setState 直接灌入提问。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useQuestionState } from '../../../entities/question/questionState';
@@ -24,8 +24,12 @@ vi.mock('../../../shared/api/desktopInvoke', () => ({
 }));
 
 const toastErrorMock = vi.fn();
+const toastSuccessMock = vi.fn();
 vi.mock('sonner', () => ({
-  toast: { error: (...args: unknown[]) => toastErrorMock(...args) },
+  toast: {
+    error: (...args: unknown[]) => toastErrorMock(...args),
+    success: (...args: unknown[]) => toastSuccessMock(...args),
+  },
 }));
 
 function makeQuestion(overrides: Partial<UserQuestion> = {}): UserQuestion {
@@ -43,8 +47,8 @@ function makeQuestion(overrides: Partial<UserQuestion> = {}): UserQuestion {
   };
 }
 
-function renderDialog(): void {
-  render(
+function renderDialog(): ReturnType<typeof render> {
+  return render(
     <I18nProvider>
       <QuestionDialog />
     </I18nProvider>,
@@ -65,8 +69,9 @@ function optionInput(index: number): HTMLInputElement {
 beforeEach(() => {
   invokeMock.mockReset();
   toastErrorMock.mockReset();
+  toastSuccessMock.mockReset();
   invokeMock.mockResolvedValue({ ok: true });
-  useQuestionState.setState({ currentQuestion: null });
+  useQuestionState.setState({ currentQuestion: null, pendingBySession: {} });
 });
 
 describe('QuestionDialog', () => {
@@ -434,5 +439,93 @@ describe('QuestionDialog — timed ask (P2-X)', () => {
     renderDialog();
     expect(screen.queryByTestId('question-countdown')).toBeNull();
     expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
+  });
+
+  it('countdown ticks down, flips to banner at zero, and clears the timer on unmount', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-17T12:00:00Z'));
+      const nowSecs = Date.now() / 1000;
+      seedQuestion({
+        timed: true,
+        timeout_secs: 30,
+        expires_at: nowSecs + 3,
+        late_expires_at: nowSecs + 303,
+      });
+      const { unmount } = renderDialog();
+
+      // 首帧即正确显示剩余时间（不出现虚假 0:00）
+      expect(screen.getByTestId('question-countdown')).toHaveTextContent('0:03');
+      expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.getByTestId('question-countdown')).toHaveTextContent('0:02');
+
+      act(() => {
+        vi.advanceTimersByTime(2100);
+      });
+      expect(screen.queryByTestId('question-countdown')).toBeNull();
+      expect(screen.getByTestId('question-timed-out-banner')).toBeInTheDocument();
+
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('successful submit after expiry shows the late-answer delivered toast', async () => {
+    seedQuestion({
+      timed: true,
+      timeout_secs: 30,
+      expires_at: Date.now() / 1000 - 1,
+      late_expires_at: Date.now() / 1000 + 60,
+    });
+    renderDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId('question-timed-out-banner')).toBeInTheDocument();
+    });
+
+    fireEvent.click(optionInput(0));
+    fireEvent.click(screen.getByTestId('question-submit'));
+
+    await waitFor(() => {
+      expect(toastSuccessMock).toHaveBeenCalledWith('已作为补充消息送达');
+    });
+  });
+
+  it('auto-closes the dialog once the late-answer window has expired', async () => {
+    const nowSecs = Date.now() / 1000;
+    seedQuestion({
+      timed: true,
+      timeout_secs: 30,
+      expires_at: nowSecs - 400,
+      late_expires_at: nowSecs - 100,
+    });
+    renderDialog();
+    await waitFor(() => {
+      expect(useQuestionState.getState().currentQuestion).toBeNull();
+    });
+  });
+
+  it('keeps the timed dialog after stream end while inside the late window', () => {
+    const nowSecs = Date.now() / 1000;
+    useQuestionState.getState().setFromEvent(
+      makeQuestion({
+        timed: true,
+        timeout_secs: 30,
+        expires_at: nowSecs + 30,
+        late_expires_at: nowSecs + 330,
+      }),
+      'sess-1',
+    );
+    renderDialog();
+    act(() => {
+      useQuestionState.getState().resolveOnStreamEnd('sess-1');
+    });
+    expect(screen.getByTestId('question-dialog')).toBeInTheDocument();
+    expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-42');
   });
 });

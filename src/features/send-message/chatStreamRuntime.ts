@@ -437,7 +437,8 @@ export function useChatReattachAndBtw(params: {
         useChatStreamStore.getState().resetToolCalls(sid);
         markStreamIdle(sid);
         usePermissionState.getState().resolve(sid);
-        useQuestionState.getState().resolve(sid);
+        // P2-X：定时提问仍在迟到回答窗口内则保留对话框（可继续补答）。
+        useQuestionState.getState().resolveOnStreamEnd(sid);
         // R25-D5: 对账 —— producer 的 DONE 持久化是权威,重载服务端真值
         void useStore.getState().loadMessages(sid);
         void useStore.getState().loadSessions(true);

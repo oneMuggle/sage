@@ -94,6 +94,7 @@ from backend.services.permission_gate import (
 )
 from backend.services.question_gate import (
     DEFAULT_QUESTION_TIMEOUT_S,
+    LateAnswerHandler,
     QuestionAnswer,
     QuestionRequest,
     get_question_gate,
@@ -3939,31 +3940,15 @@ class SageAgent:
                                     user_question=question_req.to_dict(),
                                     agent_id=self.agent_id,
                                 )
-                                q_answer = await self._await_question_answer(question_req)
-                                # P2-X：定时提问到期未答 → 登记迟到回答 handler
-                                # （用户稍后提交经 handler 送达；旧阻塞路径无）。
-                                if q_answer.answered_by == "timed_out":
-                                    gate = get_question_gate()
-                                    if gate is not None and hasattr(
-                                        gate, "register_late"
-                                    ):
-                                        try:
-                                            gate.register_late(
-                                                question_req,
-                                                self._make_late_answer_handler(
-                                                    question_req, session_id
-                                                ),
-                                            )
-                                        except Exception:  # noqa: BLE001 — 登记失败降级
-                                            logger.debug(
-                                                "迟到回答登记失败 request=%s",
-                                                question_req.request_id,
-                                                exc_info=True,
-                                            )
-                                # gui 应答(含 Escape 空提交)清零; 超时/缺 gate 累加
+                                q_answer = await self._await_question_answer(
+                                    question_req, session_id=session_id
+                                )
+                                # gui 应答(含 Escape 空提交)清零; 超时/缺 gate 累加。
+                                # P2-X：timed_out 是「到期先继续」的正常路径 ——
+                                # 既不累加也不清零（不占连续未应答配额）。
                                 if q_answer.answered_by == "gui":
                                     self._consecutive_unanswered = 0
-                                else:
+                                elif q_answer.answered_by != "timed_out":
                                     self._consecutive_unanswered += 1
                                 tool = self.tool_registry.get(tc.name)
                                 if tool is None:
@@ -4675,11 +4660,17 @@ class SageAgent:
             snapshot, path_boundary_validator=validator
         )
 
-    async def _await_question_answer(self, req: QuestionRequest) -> QuestionAnswer:
+    async def _await_question_answer(
+        self, req: QuestionRequest, session_id: Optional[str] = None
+    ) -> QuestionAnswer:
         """await 提问闸口应答；gate 未装配时按"无人应答"处理（不挂起）。
 
         与审批的 fail-closed 不同：提问超时/缺 gate 返回空应答，工具渲染
         "用户未回答"软结果，agent 带着它继续跑。
+
+        P2-X：定时提问按 ``req.timeout_secs`` 等待；``late_handler`` 经签名
+        探测透传给 ``gate.request``（与超时判定原子登记 —— 消除超时到登记
+        之间 answer 落空的竞态窗口）；窄签名 gate 桩回退到超时后补登记。
         """
         gate = get_question_gate()
         if gate is None:
@@ -4692,22 +4683,50 @@ class SageAgent:
             if self.question_timeout is not None
             else DEFAULT_QUESTION_TIMEOUT_S
         )
+        timed = bool(getattr(req, "timed", False))
         # P2-X：定时提问按题目自身 timeout_secs 等待（到期先继续、迟到可补答）。
-        if getattr(req, "timed", False):
-            timed = getattr(req, "timeout_secs", None)
-            if isinstance(timed, (int, float)) and not isinstance(timed, bool):  # noqa: UP038 - Py3.8 tuple form
-                timeout = float(timed)
-        return await gate.request(req, timeout=timeout)
+        if timed:
+            timed_secs = getattr(req, "timeout_secs", None)
+            if isinstance(timed_secs, (int, float)) and not isinstance(  # noqa: UP038 - Py3.8 tuple form
+                timed_secs, bool
+            ):
+                timeout = float(timed_secs)
+        request_kwargs: Dict[str, Any] = {"timeout": timeout}
+        passed_atomic = False
+        if timed and self._callable_accepts_kwarg(gate.request, "late_handler"):
+            request_kwargs["late_handler"] = self._make_late_answer_handler(
+                req, session_id
+            )
+            passed_atomic = True
+        answer = await gate.request(req, **request_kwargs)
+        if (
+            timed
+            and not passed_atomic
+            and answer.answered_by == "timed_out"
+            and hasattr(gate, "register_late")
+        ):
+            # 窄签名 gate 桩兼容：请求返回后才可登记（真实 gate 走原子路径）。
+            with contextlib.suppress(Exception):
+                gate.register_late(
+                    req, self._make_late_answer_handler(req, session_id)
+                )
+        return answer
 
     def _make_late_answer_handler(
         self, req: QuestionRequest, session_id: Optional[str]
-    ) -> Any:
-        """P2-X：定时提问迟到回答 handler。
+    ) -> LateAnswerHandler:
+        """P2-X：定时提问迟到回答 handler（写前账本 + steering 投递）。
 
-        送达优先级：① 本 run 仍在运行（注入窗口打开）→ ``inject_user_message``
-        进下一迭代边界（user 消息，steer 落库）；② run 已结束 → 写
-        ``agent_deliveries`` 账本（kind=late_answer），下次会话轮次由
-        ``deliver_pending_agent_notes`` 补达；无 session_id / 空答 → False。
+        送达语义（评审 H1）：
+        1. 非空答案一律**先写** ``agent_deliveries`` 账本（幂等键
+           ``late-answer-{request_id}``；已有记录复用其 delivery_id）；
+        2. 原 run 仍在运行（注入窗口打开）→ ``inject_user_message(text,
+           delivery_id=…)``：下一迭代边界以 user 消息进入上下文，drain 回执
+           标记 delivered；若 run 在同一边界收尾清空了未 drain 的 steering，
+           账本记录仍 pending → 下次轮次由 ``deliver_pending_agent_notes``
+           补达（at-least-once，不丢答案）；
+        3. 注入窗口关闭 → 账本记录成功即返回 True（下次轮次补达）；
+        4. 空答 / 无 session 且注入失败 → False（路由返回 unknown_or_expired）。
         """
 
         def _handle(late_req: QuestionRequest, answer: QuestionAnswer) -> bool:
@@ -4719,35 +4738,46 @@ class SageAgent:
             )
             if not text:
                 return False  # 空答（跳过）：不生成迟到消息
-            try:
-                if self.inject_user_message(text):
-                    return True
-            except Exception:  # noqa: BLE001 — 注入失败转账本
-                logger.debug(
-                    "迟到回答注入失败 request=%s", late_req.request_id, exc_info=True
-                )
-            if not session_id:
-                return False
-            try:
-                from backend.data.agent_delivery_repo import (
-                    AgentDeliveryRepository,
-                )
+            delivery_id: Optional[str] = None
+            if session_id:
+                try:
+                    from backend.data.agent_delivery_repo import (
+                        AgentDeliveryRepository,
+                    )
 
-                delivery_id = AgentDeliveryRepository().record(
-                    session_id=session_id,
-                    handle_id=f"late-answer-{late_req.request_id}",
-                    kind="late_answer",
-                    description=late_req.question[:120],
-                    content=text,
-                )
-                return delivery_id is not None
-            except Exception:  # noqa: BLE001 — 账本失败按未接受
+                    repo = AgentDeliveryRepository()
+                    handle_id = f"late-answer-{late_req.request_id}"
+                    existing = repo.get_by_handle(
+                        session_id, handle_id, "late_answer"
+                    )
+                    if existing is not None:
+                        delivery_id = existing.delivery_id
+                    else:
+                        delivery_id = repo.record(
+                            session_id=session_id,
+                            handle_id=handle_id,
+                            kind="late_answer",
+                            description=late_req.question[:120],
+                            content=text,
+                        )
+                except Exception:  # noqa: BLE001 — 账本失败降级为纯 steering
+                    logger.debug(
+                        "迟到回答账本落库失败 request=%s",
+                        late_req.request_id,
+                        exc_info=True,
+                    )
+                    delivery_id = None
+            try:
+                if self.inject_user_message(text, delivery_id=delivery_id):
+                    return True
+            except Exception:  # noqa: BLE001 — 注入失败降级为账本补达
                 logger.debug(
-                    "迟到回答账本落库失败 request=%s",
+                    "迟到回答注入失败 request=%s",
                     late_req.request_id,
                     exc_info=True,
                 )
-                return False
+            # 注入窗口关闭：账本记录成功（pending 下次轮次补达）即视为已受理。
+            return delivery_id is not None
 
         return _handle
 
@@ -4997,19 +5027,27 @@ class SageAgent:
         return True
 
     def inject_user_message(
-        self, content: str, message_id: Optional[str] = None
+        self,
+        content: str,
+        message_id: Optional[str] = None,
+        delivery_id: Optional[str] = None,
     ) -> Optional[str]:
         """RT5 (round7): 运行中向当前 run 注入用户补充消息（steering）。
 
         消息在**下一迭代边界**以 ``【用户补充】`` 前缀的 user 消息进入
         LLM 上下文——与编排链 O1 的边界投递同语义。注入窗口未打开时返回
         None（调用方回退排队语义）；成功返回消息 id，供撤回与消费回执使用。
+        ``delivery_id``（P2-X）：随条目排队，drain 真正进入上下文时经
+        ``_delivery_ack`` 标记交付账本 delivered（写前账本 at-least-once）。
         """
         text = (content or "").strip()
         if not text or not self._accepts_steer:
             return None
         item_id = message_id or str(uuid.uuid4())
-        self._pending_user_messages.append({"id": item_id, "text": text})
+        item: Dict[str, Any] = {"id": item_id, "text": text}
+        if delivery_id:
+            item["delivery_id"] = delivery_id
+        self._pending_user_messages.append(item)
         logger.info("steering: 已接收用户补充消息 (%d 字符)，下一迭代边界生效", len(text))
         return item_id
 
@@ -5086,8 +5124,14 @@ class SageAgent:
         return drained
 
     def _drain_pending_user_messages(self) -> List[Dict[str, Any]]:
-        """排空待注入消息（run_loop 迭代顶部调用），返回 ``{"id", "text"}`` 列表。"""
+        """排空待注入消息（run_loop 迭代顶部调用），返回 ``{"id", "text"}`` 列表。
+
+        P2-X：条目携带 ``delivery_id``（迟到回答写前账本）时，在真正进入本轮
+        上下文后经 ``_delivery_ack`` 批量回执 delivered（与 system notes 同款
+        at-least-once：未 drain 即被 run 收尾清空的条目保持 pending，下轮补达）。
+        """
         drained: List[Dict[str, Any]] = []
+        delivery_ids: List[str] = []
         try:
             while self._pending_user_messages:
                 item = self._pending_user_messages.popleft()
@@ -5095,11 +5139,20 @@ class SageAgent:
                     drained.append(
                         {"id": str(item.get("id") or uuid.uuid4()), "text": item["text"]}
                     )
+                    if item.get("delivery_id"):
+                        delivery_ids.append(str(item["delivery_id"]))
                 elif isinstance(item, str) and item:
                     # 防御性兼容旧队列形态（正常流程不会出现纯字符串）
                     drained.append({"id": str(uuid.uuid4()), "text": item})
         except Exception:  # noqa: BLE001 — steering 是增强，绝不杀死 run
             logger.warning("steering: 排空待注入消息失败", exc_info=True)
+        if delivery_ids and self._delivery_ack is not None:
+            try:
+                self._delivery_ack(delivery_ids)
+            except Exception:  # noqa: BLE001 — 回执失败 → 保持 pending 重投
+                logger.debug(
+                    "steering delivery ack 失败 ids=%s", delivery_ids, exc_info=True
+                )
         return drained
 
     def clear_cache(self) -> None:

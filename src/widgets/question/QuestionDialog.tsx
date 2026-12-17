@@ -103,8 +103,10 @@ export function QuestionDialog() {
   const requestId = currentQuestion?.request_id ?? null;
   const timed = currentQuestion?.timed === true;
   const expiresAt = timed ? currentQuestion?.expires_at : undefined;
-  // P2-X：定时提问倒计时 —— remainingSecs 为 null 表示非定时/未启动。
-  const [remainingSecs, setRemainingSecs] = useState<number | null>(null);
+  const lateExpiresAt = timed ? currentQuestion?.late_expires_at : undefined;
+  // P2-X：定时提问倒计时时钟 —— 每 500ms 推进一次触发重渲染；剩余秒数与
+  // 过期判定由当前时钟同步推导（首帧/切换提问不出现虚假 0:00 或陈旧帧）。
+  const [clockMs, setClockMs] = useState(0);
   useEffect(() => {
     setSelected([]);
     setCustom('');
@@ -112,22 +114,28 @@ export function QuestionDialog() {
     if (requestId) overlayRef.current?.focus();
   }, [requestId]);
   useEffect(() => {
-    if (typeof expiresAt !== 'number') {
-      setRemainingSecs(null);
-      return;
-    }
-    const tick = (): void => {
-      const left = Math.ceil(expiresAt - Date.now() / 1000);
-      setRemainingSecs(Math.max(0, left));
-    };
+    if (typeof expiresAt !== 'number') return;
+    const tick = (): void => setClockMs(Date.now());
     tick();
     const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
   }, [expiresAt]);
 
+  const nowMs = Math.max(clockMs, Date.now());
+  const remainingSecs =
+    typeof expiresAt === 'number' ? Math.max(0, Math.ceil(expiresAt - nowMs / 1000)) : null;
+  const expired = remainingSecs === 0;
+  const lateExpired = typeof lateExpiresAt === 'number' && nowMs >= lateExpiresAt * 1000;
+  // 迟到窗口关闭后服务端已丢弃该请求：自动关闭对话框（提交必然失败）。
+  useEffect(() => {
+    if (!lateExpired || !requestId) return;
+    if (useQuestionState.getState().currentQuestion?.request_id === requestId) {
+      resolve();
+    }
+  }, [lateExpired, requestId, resolve]);
+
   if (!currentQuestion) return null;
 
-  const expired = typeof expiresAt === 'number' && remainingSecs === 0;
   const multi = currentQuestion.multi_select;
   const customText = custom.trim();
   const canSubmit = selected.length > 0 || customText.length > 0;
@@ -142,6 +150,7 @@ export function QuestionDialog() {
   const submit = async (answers: readonly string[], customValue: string | null): Promise<void> => {
     if (submitting) return;
     const requestIdAtSubmit = currentQuestion.request_id;
+    const wasExpired = expired;
     setSubmitting(true);
     try {
       const resp = await invoke<AnswerResponse>('questions_answer', {
@@ -151,6 +160,9 @@ export function QuestionDialog() {
       });
       if (!resp || resp.ok !== true) {
         toast.error(`${t('question.toast.failed')}: ${resp?.error ?? 'unknown'}`);
+      } else if (wasExpired) {
+        // P2-X：超时后的提交走迟到回答分支 —— 告知用户答案已补送。
+        toast.success(t('question.timed.late_sent'));
       }
     } catch (err) {
       toast.error(
@@ -250,18 +262,18 @@ export function QuestionDialog() {
             ) : null}
           </p>
 
-          {typeof expiresAt === 'number' && (!expired || remainingSecs === null) ? (
+          {remainingSecs !== null && !expired ? (
             <div
               data-testid="question-countdown"
               className="text-xs text-text-secondary tabular-nums"
             >
-              {t('question.timed.remaining')} {formatRemaining(remainingSecs ?? 0)}
+              {t('question.timed.remaining')} {formatRemaining(remainingSecs)}
             </div>
           ) : null}
           {expired ? (
             <div
               data-testid="question-timed-out-banner"
-              className="rounded border border-amber-400/60 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-600"
+              className="rounded border border-warning/60 bg-warning/10 px-2.5 py-2 text-xs text-warning"
             >
               {t('question.timed.expired')}
             </div>

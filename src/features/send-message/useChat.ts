@@ -756,8 +756,9 @@ export function useChat() {
         // 对话框里的请求必然已失效,不能再让 UI 卡着)。S3: 只关**本会话**的
         // 挂起审批 —— 并行会话 B 的审批不能被 A 的流结束误关。
         usePermissionState.getState().resolve(sid);
-        // M2 part B: 同理关闭遗留的提问对话框(后端 gate 已超时按空应答处理)
-        useQuestionState.getState().resolve(sid);
+        // M2 part B: 同理关闭遗留的提问对话框(后端 gate 已超时按空应答处理)。
+        // P2-X：定时提问仍在迟到回答窗口内则保留对话框（可继续补答）。
+        useQuestionState.getState().resolveOnStreamEnd(sid);
         // 流结束后刷新侧栏会话列表（获取自动生成的标题 + S1 落库的运行态徽章）
         // hex 路径无 NDJSON session_updated 事件，此处兜底刷新
         void useStore.getState().loadSessions(true);

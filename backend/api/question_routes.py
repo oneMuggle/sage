@@ -31,6 +31,12 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/questions", tags=["questions"])
 
+#: P2-X 评审 M4：回答载荷上限 —— 迟到回答会持久化进 agent_deliveries 账本
+#: 并在后续轮次注入上下文，无上限会放大 DB 与上下文预算。
+MAX_ANSWERS_PER_QUESTION = 32
+MAX_ANSWER_ITEM_CHARS = 8192
+MAX_CUSTOM_ANSWER_CHARS = 8192
+
 
 class QuestionAnswerBody(BaseModel):
     """POST answer 请求体。
@@ -46,6 +52,17 @@ class QuestionAnswerBody(BaseModel):
         # pydantic v1/v2 双兼容写法（Win7 LTS 分支用 v1）；
         # v2-only 的 ConfigDict / model_config 会在 v1 下静默失效。
         extra = "forbid"
+
+
+def _answer_size_error(body: QuestionAnswerBody) -> Optional[str]:
+    """回答载荷越界描述；合法返回 None（M4 上限校验）。"""
+    if len(body.answers) > MAX_ANSWERS_PER_QUESTION:
+        return f"answers 数量 {len(body.answers)} 超过上限 {MAX_ANSWERS_PER_QUESTION}"
+    if any(len(a) > MAX_ANSWER_ITEM_CHARS for a in body.answers):
+        return f"单项答案超过 {MAX_ANSWER_ITEM_CHARS} 字符上限"
+    if body.custom is not None and len(body.custom) > MAX_CUSTOM_ANSWER_CHARS:
+        return f"custom 超过 {MAX_CUSTOM_ANSWER_CHARS} 字符上限"
+    return None
 
 
 @router.get("/pending")
@@ -81,11 +98,17 @@ async def answer_question(
 
     - Origin 不在白名单      → HTTP 403 ``{"ok": false, "error": "forbidden_origin"}``
     - gate 未初始化          → ``{"ok": false, "error": "question_gate_not_initialized"}``
+    - 载荷超限（P2-X M4）    → ``{"ok": false, "error": "answer_too_large"}``
     - id 未知 / 已过期       → ``{"ok": false, "error": "unknown_or_expired"}``
     """
     forbidden = forbidden_origin_response(request)
     if forbidden is not None:
         return forbidden  # type: ignore[return-value]
+
+    size_error = _answer_size_error(body)
+    if size_error is not None:
+        logger.info("提问回答载荷超限: request_id=%s %s", request_id, size_error)
+        return {"ok": False, "error": "answer_too_large"}
 
     gate = get_question_gate()
     if gate is None:

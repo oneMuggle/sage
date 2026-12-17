@@ -126,6 +126,17 @@ class AgentDeliveryRepository:
         ).fetchall()
         return [_row_to_delivery(row) for row in rows]
 
+    def get_by_handle(
+        self, session_id: str, handle_id: str, kind: str
+    ) -> Optional[AgentDelivery]:
+        """按幂等键 (session_id, handle_id, kind) 查记录；不存在返回 None（P2-X）。"""
+        row = self.db.get_connection().execute(
+            "SELECT * FROM agent_deliveries "
+            "WHERE session_id = ? AND handle_id = ? AND kind = ?",
+            (session_id, handle_id, kind),
+        ).fetchone()
+        return _row_to_delivery(row) if row is not None else None
+
     def mark_delivered(self, delivery_id: str) -> None:
         """投递成功 → delivered（幂等）。"""
         with _SQLITE_LOCK:

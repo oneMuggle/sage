@@ -35,6 +35,24 @@ export interface QuestionState {
   setFromEvent: (payload: UserQuestion, sessionId?: string) => void;
   /** 应答完成 / 流结束 / 流错误 → 关闭对话框；传 sessionId 时仅清除该会话的提问 */
   resolve: (sessionId?: string) => void;
+  /**
+   * P2-X：流结束时的会话清理 —— 定时提问仍在迟到回答窗口内则**保留**对话框
+   * （后端 gate 仍可接受迟到补答），其余照 resolve(sessionId) 语义清除。
+   */
+  resolveOnStreamEnd: (sessionId: string) => void;
+}
+
+/**
+ * P2-X：该提问在流结束后是否仍可迟到补答（保留对话框）。
+ *
+ * 仅 timed 提问在迟到窗口内保留：优先用后端下发的 late_expires_at；
+ * 缺省时按 expires_at（尚未到期一定仍可答）保守判断。
+ */
+export function isKeptForLateAnswer(q: PendingUserQuestion, nowMs: number = Date.now()): boolean {
+  if (q.timed !== true) return false;
+  if (typeof q.late_expires_at === 'number') return nowMs < q.late_expires_at * 1000;
+  if (typeof q.expires_at === 'number') return nowMs < q.expires_at * 1000;
+  return false;
 }
 
 function pickDisplayedQuestion(
@@ -60,8 +78,7 @@ export const useQuestionState = create<QuestionState>((set) => ({
       // 异会话请求不抢夺已展示的 —— 这是 2026-09 修复的核心:
       // A 卡提问时 B 的请求此前会把 A 顶掉且永不恢复。
       const currentQuestion =
-        displayed == null ||
-        (displayed.session_id ?? null) === (sessionId ?? null)
+        displayed == null || (displayed.session_id ?? null) === (sessionId ?? null)
           ? question
           : displayed;
       return { pendingBySession: pending, currentQuestion };
@@ -83,6 +100,21 @@ export const useQuestionState = create<QuestionState>((set) => ({
       if (!removedDisplayed) return { pendingBySession: pending };
       return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
     }),
+  resolveOnStreamEnd: (sessionId) =>
+    set((prev) => {
+      const nowMs = Date.now();
+      const pending: Record<string, PendingUserQuestion> = {};
+      let removedDisplayed = false;
+      for (const [k, q] of Object.entries(prev.pendingBySession)) {
+        if (q.session_id === sessionId && !isKeptForLateAnswer(q, nowMs)) {
+          if (prev.currentQuestion === q) removedDisplayed = true;
+          continue;
+        }
+        pending[k] = q;
+      }
+      if (!removedDisplayed) return { pendingBySession: pending };
+      return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
+    }),
 }));
 
 export interface QuestionStateAuditInput {
@@ -93,9 +125,7 @@ export interface QuestionStateAuditInput {
   currentSessionId?: string | null;
 }
 
-export function buildQuestionStateAuditSnapshot(
-  input: QuestionStateAuditInput = {},
-): string {
+export function buildQuestionStateAuditSnapshot(input: QuestionStateAuditInput = {}): string {
   const pendingCount = Math.max(0, input.pendingCount ?? 0);
   const currentRequestId = (input.currentRequestId ?? '').trim() || 'none';
   const optionCount = Math.max(0, input.optionCount ?? 0);
@@ -104,9 +134,7 @@ export function buildQuestionStateAuditSnapshot(
   return `pending:${pendingCount}|req:${currentRequestId}|options:${optionCount}|multi:${multiSelect ? 'yes' : 'no'}|session:${currentSessionId}`;
 }
 
-export function buildQuestionStateAuditJson(
-  input: QuestionStateAuditInput = {},
-): string {
+export function buildQuestionStateAuditJson(input: QuestionStateAuditInput = {}): string {
   const pendingCount = Math.max(0, input.pendingCount ?? 0);
   const currentRequestId = (input.currentRequestId ?? '').trim() || 'none';
   const optionCount = Math.max(0, input.optionCount ?? 0);

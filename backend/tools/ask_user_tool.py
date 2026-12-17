@@ -45,6 +45,8 @@ TIMED_OUT_RESULT_TEXT = (
     "用户暂未回答（已转入后台等待）。请继续推进不依赖该问题的工作；"
     "若用户稍后回答，答案将作为补充消息送达。"
 )
+#: 迟到回答正文总字符上限（超出截断 —— 防账本/后续上下文预算膨胀）。
+MAX_LATE_ANSWER_CHARS = 4000
 
 
 def _load_ask_user_limits() -> Dict[str, int]:
@@ -184,10 +186,13 @@ def format_late_answer_message(
         parts.append("选项：" + "、".join(selected))
     if custom_text:
         parts.append(f"补充：{custom_text}")
-    return (
+    text = (
         f"【用户迟到回答 · 问题 {request_id}】问题：{question}\n"
         + "回答：" + "；".join(parts)
     )
+    if len(text) > MAX_LATE_ANSWER_CHARS:
+        text = text[:MAX_LATE_ANSWER_CHARS] + "…（已截断）"
+    return text
 
 
 def render_answer_result(
