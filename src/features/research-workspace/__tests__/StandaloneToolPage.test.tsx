@@ -37,6 +37,7 @@ vi.mock('../../../shared/api/researchPipelineApi', async (importOriginal) => {
       ...actual.researchPipelineApi,
       standaloneIntegrityCheck: vi.fn(),
       citationCheck: vi.fn(),
+      standaloneFactCheck: vi.fn(),
     },
   };
 });
@@ -283,6 +284,55 @@ describe('StandaloneToolPage', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '检查引用' }));
     await waitFor(() => expect(screen.getByText('draft 不能为空')).toBeTruthy());
+  });
+
+  it('事实核查：页签可切换，运行后展示判定、依据、修正建议与来源', async () => {
+    vi.mocked(researchPipelineApi.standaloneFactCheck).mockResolvedValue({
+      claims: [
+        {
+          claim: '大语言模型会产生幻觉现象。',
+          verdict: 'supported',
+          basis: '摘要明确支持',
+          correction: '',
+          sources: ['p1'],
+        },
+        {
+          claim: '另一个足够长的核查论断内容。',
+          verdict: 'unsupported',
+          basis: '与证据矛盾',
+          correction: '请改为……',
+          sources: [],
+        },
+      ],
+      summary: {
+        total: 2,
+        supported: 1,
+        partially_supported: 0,
+        unsupported: 1,
+        unverifiable: 0,
+      },
+      paper_count: 2,
+      generated_at: '2026-12-17T00:00:00+00:00',
+    });
+    renderPage('/research?tool=review&project=p-1');
+
+    fireEvent.click(screen.getByRole('button', { name: '事实核查' }));
+    expect(screen.getByRole('heading', { name: '事实核查' })).toBeTruthy();
+
+    const draft = '大语言模型会产生幻觉现象。\n另一个足够长的核查论断内容。';
+    fireEvent.change(screen.getByPlaceholderText(/粘贴论文稿件/), {
+      target: { value: draft },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '运行核查' }));
+
+    await waitFor(() => expect(screen.getByText(/共 2 条论断/)).toBeTruthy());
+    expect(researchPipelineApi.standaloneFactCheck).toHaveBeenCalledWith(draft, {
+      projectId: 'p-1',
+    });
+    expect(screen.getByText('大语言模型会产生幻觉现象。')).toBeTruthy();
+    expect(screen.getByText(/依据：摘要明确支持/)).toBeTruthy();
+    expect(screen.getByText(/来源：p1/)).toBeTruthy();
+    expect(screen.getByText(/修正建议：请改为……/)).toBeTruthy();
   });
 
   it('生成大纲：加载模板、运行并展示章节与剔除警告', async () => {

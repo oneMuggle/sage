@@ -583,3 +583,79 @@ def test_llm_actions_work_inside_running_event_loop(tmp_path: Path) -> None:
         "accept",
     )
     assert results[2].content["title"] == "单环节大纲"
+
+
+def test_fact_check_action_judges_with_passport(tmp_path: Path) -> None:
+    tool, db, llm = _tool_with_llm(
+        tmp_path,
+        lambda messages: json.dumps(
+            {
+                "verdict": "supported",
+                "basis": "摘要支持",
+                "correction": "",
+                "sources": ["p1", "ghost"],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    run_dir = tmp_path / "fact-check-passport"
+    run_dir.mkdir(exist_ok=True)
+    rows = [
+        {
+            "paper_key": "p1",
+            "title": "Paper 1",
+            "authors": ["Alice Zhang"],
+            "year": "2020",
+            "abstract": "大语言模型在长文本任务上容易产生事实性幻觉。",
+        }
+    ]
+    (run_dir / "papers.jsonl").write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+    repo = PipelineArtifactRepository(db)
+    repo.ensure_schema()
+    repo.record(
+        project_id="proj-1",
+        stage="literature",
+        kind="passport",
+        path=str(run_dir) + ".zip",
+    )
+    result = tool.execute(
+        action="fact_check", paper_content="大语言模型会产生幻觉现象。"
+    )
+    assert result.success, result.error
+    report = result.content["report"]
+    item = report["claims"][0]
+    assert item["verdict"] == "supported"
+    assert item["sources"] == ["p1"]
+    assert report["summary"]["supported"] == 1
+    assert len(llm.calls) == 1
+
+
+def test_fact_check_action_errors(tmp_path: Path) -> None:
+    tool, _, _ = _tool_with_llm(tmp_path, lambda messages: "{}")
+    missing = tool.execute(action="fact_check")
+    assert not missing.success
+    assert "invalid_argument" in (missing.error or "")
+
+    # 无文献池 → 不调 LLM，直接 unverifiable
+    result = tool.execute(
+        action="fact_check", paper_content="大语言模型会产生幻觉现象。"
+    )
+    assert result.success, result.error
+    report = result.content["report"]
+    assert report["claims"][0]["verdict"] == "unverifiable"
+
+    db = Database(str(tmp_path / "nollm.db"))
+    no_llm = ResearchPipelineTool(
+        policy=ToolPolicy(workspace_root=str(tmp_path)),
+        db_getter=lambda: db,
+        project_id_getter=lambda: "proj-1",
+        llm_getter=lambda: None,
+    )
+    failed = no_llm.execute(
+        action="fact_check", paper_content="大语言模型会产生幻觉现象。"
+    )
+    assert not failed.success
+    assert "llm_unavailable" in (failed.error or "")

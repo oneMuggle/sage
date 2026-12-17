@@ -3,6 +3,7 @@
 
 action = status | init | confirm | skip | advance | reopen | reset | artifacts
        | record_artifact | integrity_check | citation_check | peer_review | outline
+       | fact_check
 
 工具层只做参数解析 + 领域错误到 ``ToolResult`` 的映射；流水线语义
 （checkpoint 确认 / 阶段转换 / 产物 handoff 白名单）全部由
@@ -10,10 +11,10 @@ action = status | init | confirm | skip | advance | reopen | reset | artifacts
 仓储（``PipelineStateRepository`` / ``PipelineArtifactRepository``），
 智能体在对话里推进的状态，工作区刷新后即时可见。
 
-单环节 action（integrity_check / citation_check / peer_review / outline）不要求
-流水线已初始化，也不改写流水线状态；文献池取项目最新护照（缺失 fail-open）。
-同步 ``execute`` 内用 ``asyncio.run`` 桥接异步领域调用（沿用
-``decompose_tasks_tool`` 先例）。
+单环节 action（integrity_check / citation_check / peer_review / outline /
+fact_check）不要求流水线已初始化，也不改写流水线状态；文献池取项目最新护照
+（缺失 fail-open）。同步 ``execute`` 内用 ``asyncio.run`` 桥接异步领域调用
+（沿用 ``decompose_tasks_tool`` 先例）。
 
 导入方向单向：``backend.tools`` 可依赖 ``backend.research_pipeline``，
 反之不允许。
@@ -94,6 +95,7 @@ _ACTIONS = (
     "citation_check",
     "peer_review",
     "outline",
+    "fact_check",
 )
 
 
@@ -148,7 +150,8 @@ class ResearchPipelineTool(BaseTool):
                 "单环节工具（不要求流水线已初始化，也不改写状态）：integrity_check"
                 "（7 模式完整性检查，需 paper_content）、citation_check（引用检查，确定性）、"
                 "peer_review（模拟审稿面板，需 paper_content）、outline（按研究问题生成大纲，"
-                "需 research_question，可选 template_id）。"
+                "需 research_question，可选 template_id）、fact_check（逐条 claim 对照文献池"
+                "给出 supported/partially_supported/unsupported/unverifiable 判定，需 paper_content）。"
             ),
             parameters={
                 "type": "object",
@@ -242,6 +245,8 @@ class ResearchPipelineTool(BaseTool):
                 return self._do_peer_review(db, project_id, kwargs)
             if action == "outline":
                 return self._do_outline(db, project_id, kwargs)
+            if action == "fact_check":
+                return self._do_fact_check(db, project_id, kwargs)
             return self._do_record_artifact(db, state_repo, project_id, kwargs)
         except _NotInitializedError as exc:
             return ToolResult(success=False, error=f"not_initialized: {exc}")
@@ -746,3 +751,48 @@ class ResearchPipelineTool(BaseTool):
                 "rejected_keys": list(outline.rejected_keys),
             },
         )
+
+    def _do_fact_check(
+        self, db: Any, project_id: str, kwargs: Dict[str, Any]
+    ) -> ToolResult:
+        from backend.research_pipeline.fact_check import run_fact_check
+        from backend.services import fulltext_retriever
+
+        content = str(kwargs.get("paper_content") or "").strip()
+        if not content:
+            return ToolResult(
+                success=False, error="invalid_argument: paper_content 必填"
+            )
+        try:
+            llm_call = self._llm_call()
+        except RuntimeError as exc:
+            return ToolResult(success=False, error=f"llm_unavailable: {exc}")
+        dir_path, rows = self._passport_rows(db, project_id)
+        claims: List[Dict[str, Any]] = []
+        if dir_path is not None:
+            claims_path = dir_path / "claims.jsonl"
+            if claims_path.is_file():
+                try:
+                    claims = [
+                        row for row in read_jsonl(claims_path) if isinstance(row, dict)
+                    ]
+                except (OSError, ValueError):
+                    claims = []
+
+        async def _retrieve(claim: str):
+            if dir_path is None:
+                return []
+            return await fulltext_retriever.aretrieve(
+                dir_path, rows, claim, top_k=3
+            )
+
+        report = _run_async(
+            run_fact_check(
+                content,
+                rows,
+                claims,
+                fulltext_hits_factory=_retrieve,
+                llm_call=llm_call,
+            )
+        )
+        return ToolResult(success=True, content={"report": report})

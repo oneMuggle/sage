@@ -1,8 +1,8 @@
 /**
  * 单环节工具页：不初始化/不推进 9 阶段流水线，单独运行
- * 模拟审稿 / 完整性检查 / 引用检查 / 生成大纲。
+ * 模拟审稿 / 完整性检查 / 引用检查 / 生成大纲 / 事实核查。
  *
- * 路由：/research?tool=review|integrity|citation|outline[&project=<id>]
+ * 路由：/research?tool=review|integrity|citation|outline|fact-check[&project=<id>]
  */
 
 import { ArrowLeft } from 'lucide-react';
@@ -12,11 +12,18 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { projectApi, type ProjectSummary } from '../../../shared/api';
 
 import { CitationTool } from './CitationTool';
+import { FactCheckTool } from './FactCheckTool';
 import { IntegrityTool } from './IntegrityTool';
 import { OutlineTool } from './OutlineTool';
 import { ReviewTool } from './ReviewTool';
 
-export const STANDALONE_TOOLS = ['review', 'integrity', 'citation', 'outline'] as const;
+export const STANDALONE_TOOLS = [
+  'review',
+  'integrity',
+  'citation',
+  'outline',
+  'fact-check',
+] as const;
 export type StandaloneToolId = (typeof STANDALONE_TOOLS)[number];
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -29,6 +36,7 @@ const TOOL_TABS: Array<{ id: StandaloneToolId; label: string }> = [
   { id: 'integrity', label: '完整性检查' },
   { id: 'citation', label: '引用检查' },
   { id: 'outline', label: '生成大纲' },
+  { id: 'fact-check', label: '事实核查' },
 ];
 
 export function StandaloneToolPage({ tool }: { tool: StandaloneToolId }) {
@@ -125,6 +133,7 @@ export function StandaloneToolPage({ tool }: { tool: StandaloneToolId }) {
         {tool === 'integrity' && <IntegrityTool projectId={poolProjectId} />}
         {tool === 'citation' && <CitationTool projectId={poolProjectId} />}
         {tool === 'outline' && <OutlineTool projectId={poolProjectId} />}
+        {tool === 'fact-check' && <FactCheckTool projectId={poolProjectId} />}
       </div>
     </div>
   );

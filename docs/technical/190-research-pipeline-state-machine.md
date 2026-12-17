@@ -100,7 +100,7 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
 
 ## 九、单环节独立模式（2026-12-15）
 
-不初始化 / 不推进 9 阶段流水线也能单独调用四个科研能力（对标 ARS modes）：
+不初始化 / 不推进 9 阶段流水线也能单独调用五个科研能力（对标 ARS modes；fact-check 2026-12-17 追加）：
 
 | 能力 | 后端端点 | 依赖 |
 |---|---|---|
@@ -108,6 +108,7 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
 | 7 模式完整性检查 | `POST /api/v1/research-pipeline/standalone/integrity-check` | LLM；可选项目文献池 |
 | 引用检查 | `POST /api/v1/research-pipeline/standalone/citation-check` | 确定性，无 LLM |
 | 大纲生成 | `POST /api/v1/research-writing/standalone/outline`（见 §193 §九） | LLM；可选项目文献池 |
+| 事实核查（fact-check） | `POST /api/v1/research-pipeline/standalone/fact-check` | LLM；可选项目文献池（papers + claims + 全文） |
 
 - **standalone integrity-check**：不要求流水线已初始化（不调用 `_require_state`），不写
   checkpoint / 产物链。body `{paper_content, stage?, project_id?, ground_with_passport?}`；
@@ -118,20 +119,31 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
   body `{draft, project_id?, style?}` 做确定性引用检查：有文献池（`passport_corpus`）→
   `cited_keys / unknown_keys / uncited_keys / references`；无池 → 仅扫描 `[cite:*]`
   （`checked=false`）。空稿 / 非法 style 400。
-- **对话工具**：`research_pipeline` 新增 4 个 action：`integrity_check` / `citation_check` /
-  `peer_review` / `outline`（不要求流水线已初始化，文献池取项目最新护照，缺失 fail-open；
-  同步 `execute` 内 `asyncio.run` 桥接；LLM 经注入的 `llm_getter`，缺省
+- **standalone fact-check（2026-12-17）**：`fact_check.run_fact_check`——`extract_claims`
+  确定性切句（跳过标题、剥列表前缀、去重、最短 8 字、封顶 20 条）→ 每条 claim 用
+  `build_grounding_block`（claims 保障 + 摘要相关性 + 全文命中：`passport_root` +
+  `fulltext_retriever.aretrieve`）组装证据 → LLM 严格 JSON 返回
+  `{verdict, basis, correction, sources}`；verdict ∈ `supported / partially_supported /
+  unsupported / unverifiable`；sources 过滤为文献池 paper_key；无证据不调 LLM 直接
+  `unverifiable`；LLM 异常 `unverifiable` + `llm_error:`；解析失败 `parse_error:`。
+  body `{draft, project_id?, max_claims?}`；空稿 / max_claims 越界 400；LLM 不可用 503。
+- **对话工具**：`research_pipeline` 新增 5 个 action：`integrity_check` / `citation_check` /
+  `peer_review` / `outline` / `fact_check`（不要求流水线已初始化，文献池取项目最新护照，
+  缺失 fail-open；同步 `execute` 内 `asyncio.run` 桥接；LLM 经注入的 `llm_getter`，缺省
   `build_llm_client_from_settings`；LLM 缺失 → `llm_unavailable`）。
-- **前端**：`/research?tool=review|integrity|citation|outline[&project=<id>]` 渲染
-  `StandaloneToolPage`（页签 + 项目文献池选择 + 各工具页；不读写流水线 store）。
-  入口：ProjectPicker「单环节工具」四按钮、工作区工具栏「单环节工具」（带当前项目预选）。
+- **前端**：`/research?tool=review|integrity|citation|outline|fact-check[&project=<id>]`
+  渲染 `StandaloneToolPage`（页签 + 项目文献池选择 + 各工具页；不读写流水线 store）。
+  入口：ProjectPicker「单环节工具」四按钮、工作区工具栏「单环节工具」（带当前项目预选）；
+  `fact-check` 页签 2026-12-17 追加（`FactCheckTool`：汇总 + 逐条 claim 判定/依据/
+  修正建议/来源）。
   `ReviewStage` 的报告展示抽为 `ReviewReportView` 供单环节审稿复用。
-  3 个新 IPC（`research_pipeline_standalone_integrity_check` /
-  `research_pipeline_standalone_citation_check` / `research_writing_standalone_outline`，
-  manifest 526 条）。
-- 测试：`test_standalone_router.py`（10 例）、`test_research_pipeline_tool.py` 新增 7 例、
-  `test_standalone_outline_router.py`（8 例，见 §193）；前端
-  `StandaloneToolPage.test.tsx`（10 例）+ `ResearchWorkspace.test.tsx` 新增 3 例。
+  4 个新 IPC（`research_pipeline_standalone_integrity_check` /
+  `research_pipeline_standalone_citation_check` / `research_writing_standalone_outline` /
+  `research_pipeline_standalone_fact_check`）。
+- 测试：`test_standalone_router.py`（10 例）、`test_standalone_fact_check.py`（4 例）、
+  `test_research_pipeline_tool.py` 新增 9 例、`test_standalone_outline_router.py`（8 例，
+  见 §193）；前端 `StandaloneToolPage.test.tsx`（12 例）+ `ResearchWorkspace.test.tsx`
+  新增 3 例。
 
 ## 十、后续（不在本轮）
 

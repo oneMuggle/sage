@@ -85,6 +85,30 @@ export interface CitationCheckResult {
   references: string[];
 }
 
+/** 单环节事实核查（POST /research-pipeline/standalone/fact-check）。 */
+export interface FactCheckClaimView {
+  claim: string;
+  verdict: string;
+  basis: string;
+  correction: string;
+  sources: string[];
+}
+
+export interface FactCheckSummaryView {
+  total: number;
+  supported: number;
+  partially_supported: number;
+  unsupported: number;
+  unverifiable: number;
+}
+
+export interface FactCheckResult {
+  claims: FactCheckClaimView[];
+  summary: FactCheckSummaryView;
+  paper_count: number;
+  generated_at: string;
+}
+
 export interface ReviewFinding {
   role: string;
   severity: string;
