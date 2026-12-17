@@ -548,7 +548,8 @@ def summarize_impact_seed(seed: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 _SECTION_HEADER_RE = re.compile(r"^\s*#{1,4}\s*(?P<title>[^#\n]{1,40}?)\s*$")
 _BRIEF_BULLET_RE = re.compile(r"^\s*(?:[-*•‣▪]|\d+[.)])\s*(?P<body>.+?)\s*$")
-_BRIEF_KEY_RE = re.compile(r"^\s*(?P<key>[^:：]{1,24}?)\s*[:：]\s*(?P<value>.*)$")
+#: 键不含 `.` `/`（避免把延续行里的 `path:line` 误判为键值行）。
+_BRIEF_KEY_RE = re.compile(r"^\s*(?P<key>[^:：./\n]{1,24}?)\s*[:：]\s*(?P<value>.*)$")
 
 _BRIEF_SECTION_TITLES = frozenset({"影响简报", "impactbrief", "impact_brief"})
 
