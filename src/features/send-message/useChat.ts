@@ -51,6 +51,7 @@ import { DEFAULT_DELIVERY_MODE, type DeliveryMode } from './deliveryMode';
 import { steerActiveOrchTask } from './orchSteer';
 import { applyOrchestrationEventToBoard } from './orchestrationEvents';
 import { notifySession, shouldNotify } from './sessionNotify';
+import { countRunningSubagents } from './subagentActivity';
 import { THINKING_PLACEHOLDER } from './thinkingPlaceholder';
 import { draftsToToolCalls } from './toolCallDraft';
 
@@ -607,12 +608,21 @@ export function useChat() {
 
       // S8 (round4): 后台会话注意力通知 —— 目标会话非当前查看 / 窗口不可见
       // 时,在完成/失败/等审批三个节点发 OS 通知;点击由 App 的桥接跳转回会话。
+      // P2-Z: kind 与 activeSubagents 随载荷入主进程通知协调器 —— 声音档按
+      // kind 取；done 时若该会话仍有在跑子代理（后台派发未收敛）则主进程抑制
+      // 「已完成」通知，避免误导。
       const maybeNotify = (kind: 'done' | 'failed' | 'approval', body: string): void => {
         if (!shouldNotify(sid, currentSessionId)) return;
         const labels = { done: '已完成', failed: '运行失败', approval: '等待审批' } as const;
         const session = useStore.getState().sessions.find((s) => s.id === sid);
         const title = session?.title ? `${session.title} · ${labels[kind]}` : labels[kind];
-        notifySession({ sessionId: sid, title, body });
+        notifySession({
+          sessionId: sid,
+          title,
+          body,
+          kind,
+          ...(kind === 'done' ? { activeSubagents: countRunningSubagents(sid) } : {}),
+        });
       };
 
       // I5-2: 中间态 (thinking/acting/observing) 的 uiText 应"覆盖"而非"追加"，

@@ -94,14 +94,13 @@ export function ApprovalDialog() {
     if (typeof bridge !== 'function') return;
     const sub = currentRequest.subagent;
     // R108: plugin_name 是后端注入的权威归属 (R95),只拼它,不从工具名猜
-    const pluginSuffix = currentRequest.plugin_name
-      ? ` · 插件 ${currentRequest.plugin_name}`
-      : '';
+    const pluginSuffix = currentRequest.plugin_name ? ` · 插件 ${currentRequest.plugin_name}` : '';
     const body =
       (sub
         ? `${currentRequest.tool_name} · 子任务 ${sub.task_id}（${sub.agent_id}）`
         : currentRequest.tool_name) + pluginSuffix;
-    bridge({ title: 'Sage 需要你的审批', body }).catch(() => {
+    // P2-Z: requestId 供主进程通知协调器按请求去重（同请求只弹一次）。
+    bridge({ title: 'Sage 需要你的审批', body, requestId: currentRequest.request_id }).catch(() => {
       // 通知失败不影响审批流程
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,9 +162,10 @@ export function ApprovalDialog() {
       }
       // 生成规则：目录加 /**，文件原样
       const targetPath = currentRequest.target_path;
-      const rule = targetPath.endsWith('/') || !targetPath.includes('.')
-        ? `${targetPath.replace(/\/$/, '')}/**`
-        : targetPath;
+      const rule =
+        targetPath.endsWith('/') || !targetPath.includes('.')
+          ? `${targetPath.replace(/\/$/, '')}/**`
+          : targetPath;
       // 追加到现有规则（去重）
       const existingRules = project.allowedPaths ?? [];
       if (existingRules.includes(rule)) {
@@ -259,8 +259,8 @@ export function ApprovalDialog() {
               data-testid="permission-subagent-context"
               className="px-2 py-1.5 rounded bg-primary/10 text-xs text-primary leading-relaxed"
             >
-              {t('permission.subagent_context')} [
-              {currentRequest.subagent.task_id} · {currentRequest.subagent.agent_id}]
+              {t('permission.subagent_context')} [{currentRequest.subagent.task_id} ·{' '}
+              {currentRequest.subagent.agent_id}]
               {currentRequest.subagent.goal ? `：${currentRequest.subagent.goal}` : ''}
             </div>
           )}
