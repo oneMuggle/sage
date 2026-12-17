@@ -63,6 +63,7 @@ const EVENT_TYPES: ReadonlySet<string> = new Set([
   'run.cancelled',
   'run.paused',
   'run.plan.updated',
+  'plan.drift',
   'run.queued',
   'run.resumed',
   'run.cancel_requested',

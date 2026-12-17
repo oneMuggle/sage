@@ -114,6 +114,45 @@ def _notify_orch_run_terminal(
         logger.debug("编排 run 终态通知失败 (%s): %s", run_id, exc)
 
 
+def _publish_plan_drift_event(
+    run_id: str, drift: Dict[str, Any], terminal_status: str
+) -> None:
+    """发布 canonical ``plan.drift`` 终态漂移审计事件（P2-W，fail-open）。"""
+    try:
+        from backend.api.orch_run_control import get_event_hub
+
+        hub = get_event_hub()
+    except Exception as exc:  # noqa: BLE001 — 观测通道缺失不影响收尾
+        logger.debug("plan.drift 事件发布跳过 (%s): %s", run_id, exc)
+        return
+    if hub is None:
+        return
+    try:
+        from backend.domain.orch_events import RunEventType, make_event
+
+        event = make_event(
+            run_id=run_id,
+            seq=0,
+            event_type=RunEventType.PLAN_DRIFT.value,
+            producer="chat-stream-support",
+            payload={**drift, "terminal_status": terminal_status},
+        )
+    except Exception as exc:  # noqa: BLE001 — 构造失败不影响收尾
+        logger.debug("plan.drift 事件构造失败 (%s): %s", run_id, exc)
+        return
+
+    async def _publish() -> None:
+        try:
+            await hub.publish(event)
+        except Exception as exc:  # noqa: BLE001 — 观测尽力而为
+            logger.debug("plan.drift 事件发布失败 (%s): %s", run_id, exc)
+
+    try:
+        asyncio.get_running_loop().create_task(_publish())
+    except RuntimeError:  # pragma: no cover — 均在协程上下文调用
+        return
+
+
 def _finalize_orch_run(
     run_id: Optional[str], status: str, final_summary: Optional[str]
 ) -> None:
@@ -124,6 +163,7 @@ def _finalize_orch_run(
 
     M4.3a: 闭环成功后补两件事 —— 发布 canonical run 终态事件
     （``run.completed`` / ``run.failed`` / ``run.cancelled``）、推系统通知。
+    P2-W: 终态对比已批准计划 digest，漂移则发布 ``plan.drift`` 审计事件。
     """
     if not run_id:
         return
@@ -131,7 +171,8 @@ def _finalize_orch_run(
     try:
         from backend.data.orch_run_repo import OrchRunRepository
 
-        OrchRunRepository().finalize(run_id, status, final_summary)
+        run_repo = OrchRunRepository()
+        run_repo.finalize(run_id, status, final_summary)
     except Exception as exc:  # noqa: BLE001 — 闭环失败不影响主流
         logger.warning("orch run finalize 失败 (%s): %s", run_id, exc)
         return
@@ -147,6 +188,25 @@ def _finalize_orch_run(
     else:
         effective_status = status if status in _RUN_TERMINAL_EVENT_TYPES else "failed"
     _publish_run_terminal_event(run_id, effective_status, final_summary)
+    try:
+        from backend.orchestration.plan_freeze import detect_plan_drift
+
+        run_row = run_repo.get(run_id)
+        drift = detect_plan_drift(getattr(run_row, "plan_json", None))
+        if drift:
+            logger.warning(
+                "计划漂移终态审计 run=%s approved=%s current=%s "
+                "added=%s removed=%s changed=%s",
+                run_id,
+                drift.get("approved_digest"),
+                drift.get("current_digest"),
+                drift.get("added_task_ids"),
+                drift.get("removed_task_ids"),
+                drift.get("changed_task_ids"),
+            )
+            _publish_plan_drift_event(run_id, drift, effective_status)
+    except Exception as exc:  # noqa: BLE001 — 审计 fail-open
+        logger.debug("plan drift audit skipped (%s): %s", run_id, exc)
     _notify_orch_run_terminal(run_id, effective_status, final_summary, session_id)
 
 

@@ -29,6 +29,86 @@ def canonical_plan_digest(tasks: List[Dict[str, Any]]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _clean_tasks(tasks: Any) -> List[Dict[str, Any]]:
+    if not isinstance(tasks, list):
+        return []
+    return [
+        dict(task)
+        for task in tasks
+        if isinstance(task, dict) and task.get("task_id")
+    ]
+
+
+def build_plan_drift(
+    approved: Optional[Dict[str, Any]],
+    current_tasks: Any,
+    current_revision: int = 0,
+) -> Optional[Dict[str, Any]]:
+    """比较已批准计划快照与当前任务列表；无漂移/无基线返回 None（P2-W）。
+
+    返回 payload：
+    ``{drift, approved_digest, current_digest, approved_revision,
+    current_revision, added_task_ids, removed_task_ids, changed_task_ids,
+    drift_count}``。
+    """
+    if not isinstance(approved, dict):
+        return None
+    approved_digest = approved.get("digest")
+    if not isinstance(approved_digest, str) or not approved_digest:
+        return None
+    clean_current = _clean_tasks(current_tasks)
+    current_digest = canonical_plan_digest(clean_current)
+    if current_digest == approved_digest:
+        return None
+    approved_tasks = _clean_tasks(approved.get("tasks"))
+    approved_by_id = {str(t["task_id"]): t for t in approved_tasks}
+    current_by_id = {str(t["task_id"]): t for t in clean_current}
+    added = sorted(tid for tid in current_by_id if tid not in approved_by_id)
+    removed = sorted(tid for tid in approved_by_id if tid not in current_by_id)
+    changed = sorted(
+        tid
+        for tid in current_by_id
+        if tid in approved_by_id
+        and canonical_plan_digest([current_by_id[tid]])
+        != canonical_plan_digest([approved_by_id[tid]])
+    )
+    return {
+        "drift": True,
+        "approved_digest": approved_digest,
+        "current_digest": current_digest,
+        "approved_revision": approved.get("revision"),
+        "current_revision": int(current_revision or 0),
+        "added_task_ids": added,
+        "removed_task_ids": removed,
+        "changed_task_ids": changed,
+        "drift_count": len(added) + len(removed) + len(changed),
+    }
+
+
+def detect_plan_drift(plan_json: Optional[str]) -> Optional[Dict[str, Any]]:
+    """从 orch_runs.plan_json 比较 approved digest 与当前 tasks（P2-W）。
+
+    无 approved_plan / 畸形 JSON / 无漂移 → None；全程 fail-open。
+    """
+    if not plan_json:
+        return None
+    try:
+        raw = json.loads(plan_json)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    try:
+        revision = int(raw.get("revision", 0) or 0)
+    except (TypeError, ValueError):
+        revision = 0
+    return build_plan_drift(
+        raw.get("approved_plan"),
+        raw.get("tasks") or [],
+        current_revision=revision,
+    )
+
+
 def _load_plan_tasks(
     plan_json: Optional[str],
 ) -> Optional[tuple]:

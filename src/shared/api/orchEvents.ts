@@ -76,7 +76,8 @@ export type RunEventType =
   | 'run.cancelled'
   | 'run.paused'
   | 'run.resumed'
-  | 'run.plan.updated';
+  | 'run.plan.updated'
+  | 'plan.drift';
 
 // ---------------------------------------------------------------------------
 // RunEvent — the unified envelope

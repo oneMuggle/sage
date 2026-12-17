@@ -67,6 +67,8 @@ class OrchRunDetail(BaseModel):
     # 已派发，PlanCard 据此锁定或消失）。
     confirmed_at: Optional[int] = None
     dispatched_at: Optional[int] = None
+    # P2-W（2026-12-17）：当前计划相对 approved_plan 的漂移审计（无漂移为 None）。
+    plan_drift: Optional[Dict[str, Any]] = None
 
 
 class SessionRunsResponse(BaseModel):
@@ -75,10 +77,19 @@ class SessionRunsResponse(BaseModel):
     runs: List[OrchRunDetail]
 
 
+def _safe_plan_drift(plan_json: Optional[str]) -> Optional[Dict[str, Any]]:
+    """P2-W: 计划漂移审计（fail-open；无漂移/异常 → None）。"""
+    try:
+        from backend.orchestration.plan_freeze import detect_plan_drift
+
+        return detect_plan_drift(plan_json)
+    except Exception:  # noqa: BLE001 — 观测增强
+        return None
+
+
 def _run_detail(run: OrchRun) -> OrchRunDetail:
     """C1 (2026-09-09): OrchRun → OrchRunDetail（get_run / 会话列表共用）。"""
-    task_repo = OrchTaskRepository()
-    # M4.3b: 金额按 run_id 从 usage_events 账本聚合（不入 orch_tasks）。
+    task_repo = OrchTaskRepository()    # M4.3b: 金额按 run_id 从 usage_events 账本聚合（不入 orch_tasks）。
     costs = UsageCostRepository().run_costs_usd(run.run_id)
     plan = json.loads(run.plan_json).get("tasks", [])
     tasks = [
@@ -124,6 +135,7 @@ def _run_detail(run: OrchRun) -> OrchRunDetail:
         # 2026-11-10: 确认/派发时间戳透传 —— 前端恢复锁定态。
         confirmed_at=run.confirmed_at,
         dispatched_at=run.dispatched_at,
+        plan_drift=_safe_plan_drift(run.plan_json),
     )
 
 
