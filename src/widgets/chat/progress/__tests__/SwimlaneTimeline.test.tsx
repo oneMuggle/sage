@@ -129,6 +129,17 @@ describe('SwimlaneTimeline', () => {
     expect(onSelectTask).toHaveBeenCalledWith('t1');
   });
 
+  it('键盘 Enter 触发 onSelectTask；行具备 role=button 与 aria-label', () => {
+    seedEvents([evt(1, 'task.started', BASE, 't1')]);
+    const onSelectTask = vi.fn();
+    render(<SwimlaneTimeline board={buildBoard()} onSelectTask={onSelectTask} />);
+    const row = screen.getByTestId('swimlane-row-t1');
+    expect(row.getAttribute('role')).toBe('button');
+    expect(row.getAttribute('aria-label')).toContain('实现登录接口');
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(onSelectTask).toHaveBeenCalledWith('t1');
+  });
+
   it('等待区间渲染为等待条并带 tooltip', () => {
     seedEvents([
       evt(1, 'task.started', BASE, 't1'),

@@ -131,10 +131,18 @@ const SwimlaneRowView = memo(function SwimlaneRowView({
   const nowLeft = nowPct >= 99.5 ? 'calc(100% - 1px)' : `${nowPct}%`;
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       data-testid={`swimlane-row-${row.taskId}`}
+      aria-label={`${row.agentId ?? 'agent'} ${row.label || row.taskId} ${SWIMLANE_STATUS_LABEL[row.status]}${elapsed ? ` ${elapsed}` : ''}，打开任务详情`}
       onClick={() => onSelectTask?.(row.taskId)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelectTask?.(row.taskId);
+        }
+      }}
       className="w-full text-left rounded px-1.5 py-1 hover:bg-bg-hover/60 transition-colors cursor-pointer"
     >
       <div className="flex items-center gap-1.5 text-xs min-w-0">
@@ -210,7 +218,7 @@ const SwimlaneRowView = memo(function SwimlaneRowView({
           />
         )}
       </div>
-    </button>
+    </div>
   );
 });
 
@@ -253,8 +261,15 @@ export function SwimlaneTimeline({ board, onSelectTask }: SwimlaneTimelineProps)
   );
 
   const { hasRunning } = model;
+  // 切 run 时重置 now（避免沿用上一个 run 的冻结时间）。
+  useEffect(() => {
+    setNow(Date.now());
+  }, [board.runId]);
+
   useEffect(() => {
     if (!hasRunning) return undefined;
+    // 从静止切入运行态时立即刷新 now（否则首帧用过期 now → 条宽 0/游标消失）。
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [hasRunning]);
