@@ -262,7 +262,7 @@ def _path_score(rel: str, terms: Sequence[str]) -> Tuple[int, List[str]]:
     matched: List[str] = []
     for term in terms:
         tscore = 0
-        if term == stem or term == name:
+        if term in (stem, name):
             tscore = 6
         elif term in name:
             tscore = 4
@@ -299,7 +299,7 @@ def _walk_repo(root: Path) -> Tuple[List[Tuple[str, int, str]], List[str]]:
                 test_paths.append(rel)
                 continue
             try:
-                size = os.path.getsize(full)
+                size = (root / rel).stat().st_size
             except OSError:
                 size = 0
             source_files.append((rel, size, language))
@@ -433,7 +433,7 @@ def build_impact_seed(
             return None
         root = root.resolve()
         terms = extract_goal_terms(goal)
-        profile = profile_project(root)
+        profile = profile_project(root, include_samples=False, include_git=False)
         candidate_files, candidate_tests = scan_candidate_files(root, terms)
         return {
             "root": str(root),
@@ -460,18 +460,14 @@ def render_impact_seed(
         return ""
     lines: List[str] = []
 
-    def _add_joined(label: str, values: Any, sep: str = "; ") -> None:
+    def _add_joined(label: str, values: Any, sep: str = "; ", limit: int = 8) -> None:
         if not isinstance(values, (list, tuple)):  # noqa: UP038 — py38 兼容
             return
         items = [str(v).strip() for v in values if str(v).strip()]
         if items:
-            lines.append(f"- {label}: {sep.join(items)}")
+            lines.append(f"- {label}: {sep.join(items[:limit])}")
 
-    _add_joined("技术栈", seed.get("tech_stack"))
-    _add_joined("构建命令", seed.get("build_commands"))
-    _add_joined("测试框架", seed.get("test_frameworks"))
-    _add_joined("lint 配置", seed.get("lint_configs"))
-    _add_joined("目标关键词", seed.get("terms"), sep=", ")
+    _add_joined("目标关键词", seed.get("terms"), sep=", ", limit=12)
     candidate_files = seed.get("candidate_files")
     if isinstance(candidate_files, list) and candidate_files:
         lines.append("- 候选相关文件（按目标关键词命中排序）:")
@@ -505,6 +501,10 @@ def render_impact_seed(
                 test_paths.append(test_path)
         if test_paths:
             lines.append("- 候选相关测试: " + "; ".join(test_paths))
+    _add_joined("构建命令", seed.get("build_commands"), limit=6)
+    _add_joined("测试框架", seed.get("test_frameworks"), limit=6)
+    _add_joined("lint 配置", seed.get("lint_configs"), limit=6)
+    _add_joined("技术栈", seed.get("tech_stack"), limit=6)
     text = "\n".join(lines)
     if len(text) <= max_chars:
         return text
