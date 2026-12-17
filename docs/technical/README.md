@@ -169,6 +169,7 @@
 | 225 | [全局子代理容量治理：共享席位池 + 单 run 子代理总数上限](./225-global-subagent-capacity.md) | `SubagentCapacityGovernor` 进程级全局并发席位池（默认 12、FIFO 排队、取消不泄漏）+ per-run 总数上限 `max_total_subagents_per_run`（默认 24，0=不限）→ 超限 `subagent_limit_per_run`；ChatDispatcher/API lane/agent 工具（含后台通路）共用容量池 |
 | 226 | [运行中双向消息：conductor `send_message` + 子代理 `report` 汇报（P2-S）](./226-subagent-bidirectional-messaging.md) | conductor `send_message(steer / queue)` 写上下文消息（next_boundary 边界注入 / new_followup 任务成功后转 followup）+ 子代理 `report` 工具 → canonical `task.reported`（幂等 run+task+tool_call）+ 聚合块/conductor 系统通知；`task.reported` 观测型不改任务态/不清 wait_reason |
 | 227 | [持久化协作任务板 + write-ahead claim + 有界自动续跑](./227-task-board-auto-resume.md) | 迁移 v47 `orch_tasks` 增 `claim_owner`/`claimed_at`/`claim_expires_at`/`resume_attempts`；`TaskBoard` CAS claim/release + write-ahead `try_claim_auto_resume`（默认 2 次，env 可调/关闭）；ChatDispatcher 开跑前 claim/终态释放（冲突 `task_claim_conflict`）；lane_recovery 孤儿任务有界自动续跑（超限 `resume_attempts_exhausted`）；`GET /orch/runs/{id}/board` + `POST /orch/runs/{id}/auto-resume` |
+| 228 | [编辑感知验证证据账本：verify-on-stop（仅代码编辑）](./228-verification-evidence.md) | `verification_evidence` 账本：代码扩展名白名单（prose 不触发）+ 验证命令白名单（复用 tdd_guard 测试命令 + tsc/mypy/ruff/eslint/npx）+ `analyze_messages` 从 run 消息重建（编辑/按 tool_call_id 配对验证 exit_code）+ `run_loop` 收尾一次性 system 提醒（每 run 至多一次，不硬阻断，`SAGE_VERIFY_ON_STOP` 门控，测试环境默认关） |
 ---
 
 ## 核心章节（基础架构）
