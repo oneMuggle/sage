@@ -143,4 +143,13 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       style: args.style ?? 'apa',
     }),
   },
+  research_pipeline_standalone_fact_check: {
+    method: 'POST',
+    path: () => '/api/v1/research-pipeline/standalone/fact-check',
+    body: (args) => ({
+      draft: args.draft,
+      project_id: args.project_id ?? null,
+      max_claims: args.max_claims ?? 20,
+    }),
+  },
 };
