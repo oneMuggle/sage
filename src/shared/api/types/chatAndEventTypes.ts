@@ -248,6 +248,46 @@ export interface ScoutFactsMeta {
   truncated?: boolean;
   /** P1-4（2026-12-10）：结构化侦察小节（有则前端按组渲染）。 */
   sections?: ScoutFactSection[];
+  /** P2-Y（2026-12-17）：scout 产出的结构化影响简报（有则渲染影响简报子块）。 */
+  impact_brief?: ImpactBriefMeta;
+  /** P2-Y：注入 scout 的确定性仓库种子摘要（展示元数据）。 */
+  impact_seed?: ImpactSeedMeta;
+}
+
+/**
+ * P2-Y（2026-12-17）：代码任务影响简报 —— 后端
+ * `impact_brief.parse_impact_brief` 解析 scout `## 影响简报` 小节的产物。
+ * 键为规范化名，值为逐条文本；仅非空键出现。
+ */
+export interface ImpactBriefMeta {
+  change_layer?: string[];
+  objective?: string[];
+  scope?: string[];
+  out_of_scope?: string[];
+  state_owners?: string[];
+  commit_sinks?: string[];
+  invariants?: string[];
+  affected_files?: string[];
+  affected_tests?: string[];
+  acceptance_criteria?: string[];
+  unresolved_questions?: string[];
+  /** 未识别键 / 自由行（后端保守保留） */
+  notes?: string[];
+}
+
+/** P2-Y：确定性仓库种子摘要（code 后端 scout 起点）。 */
+export interface ImpactSeedMeta {
+  tech_stack?: string[];
+  build_commands?: string[];
+  test_frameworks?: string[];
+  terms?: string[];
+  candidate_files?: {
+    path: string;
+    language?: string;
+    lines?: number;
+    matched_terms?: string[];
+  }[];
+  candidate_tests?: string[];
 }
 
 export interface MessageDisplayMeta {
