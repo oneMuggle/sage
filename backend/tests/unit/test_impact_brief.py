@@ -318,6 +318,33 @@ def test_parse_impact_brief_absent_or_empty_returns_none():
     assert parse_impact_brief("## 影响简报\n\n## 下一节") is None
 
 
+def test_parse_impact_brief_accepts_title_variants():
+    for heading in (
+        "## 影响简报（Impact Brief）",
+        "## 影响简报 (Impact Brief)",
+        "## Impact Brief",
+        "### impact_brief",
+    ):
+        raw = f"{heading}\n- 不变量: A 不变\n"
+        brief = parse_impact_brief(raw)
+        assert brief is not None, heading
+        assert brief["invariants"] == ["A 不变"]
+
+    # 简报内部更深子标题进 notes 保守保留；后续同级小节结束简报范围。
+    raw = (
+        "## 影响简报（Impact Brief）\n"
+        "### 子标题\n"
+        "- 不变量: A 不变\n"
+        "\n"
+        "## 其他\n"
+        "- 不变量: B 应为别处\n"
+    )
+    brief = parse_impact_brief(raw)
+    assert brief is not None
+    assert brief["invariants"] == ["A 不变"]
+    assert any("子标题" in note for note in brief.get("notes", []))
+
+
 def test_parse_impact_brief_caps_items_and_length():
     lines = ["## 影响简报"] + [f"- 不变量: inv-{i}" for i in range(15)]
     brief = parse_impact_brief("\n".join(lines))

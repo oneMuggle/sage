@@ -231,13 +231,23 @@ async def _emit(emit: Optional[Callable[[Dict[str, Any]], Awaitable[None]]], eve
 def _build_code_scout_detail(
     raw_facts: str, seed: Optional[Dict[str, Any]]
 ) -> Dict[str, Any]:
-    """code 后端侦察 detail：事实清单 + 可选影响简报 / 仓库种子元数据（P2-Y）。"""
+    """code 后端侦察 detail：事实清单 + 可选影响简报 / 仓库种子元数据（P2-Y）。
+
+    简报解析 / 种子摘要各自 fail-open：异常仅省略对应键，不拖垮事实清单。
+    """
     detail = _scout_facts_detail(raw_facts)
-    brief = parse_impact_brief(raw_facts)
+    try:
+        brief = parse_impact_brief(raw_facts)
+    except Exception:  # noqa: BLE001 — 简报解析失败不阻塞
+        logger.debug("plan_preflight: impact brief 解析失败", exc_info=True)
+        brief = None
     if brief:
         detail["impact_brief"] = brief
     if seed is not None:
-        detail["impact_seed"] = summarize_impact_seed(seed)
+        try:
+            detail["impact_seed"] = summarize_impact_seed(seed)
+        except Exception:  # noqa: BLE001 — 种子摘要失败不阻塞
+            logger.debug("plan_preflight: impact seed 摘要失败", exc_info=True)
     return detail
 
 
@@ -408,16 +418,27 @@ async def run_plan_preflight(
                         impact_seed = await asyncio.get_running_loop().run_in_executor(
                             None, build_impact_seed, message, workspace_root
                         )
-                    except Exception:  # noqa: BLE001 — 种子构建失败不阻塞侦察
+                        seed_text = render_impact_seed(impact_seed)
+                    except Exception:  # noqa: BLE001 — 种子构建/渲染失败不阻塞侦察
                         logger.debug("plan_preflight: impact seed 构建失败", exc_info=True)
                         impact_seed = None
-                    seed_text = render_impact_seed(impact_seed)
-                    scout_system_prompt = f"{research_prompt}{IMPACT_BRIEF_SCOUT_SECTION}"
+                        seed_text = ""
+                    # 影响简报契约排在结构化模板之后（尾部模板是模型最后看到的指令）。
+                    scout_system_prompt = (
+                        f"{research_prompt}{SCOUT_STRUCTURED_OUTPUT_TEMPLATE}"
+                        f"{IMPACT_BRIEF_SCOUT_SECTION}"
+                    )
+
+                detail_cache: Dict[str, Dict[str, Any]] = {}
 
                 def _detail_builder(raw_facts: str) -> Dict[str, Any]:
-                    if is_code_backend:
-                        return _build_code_scout_detail(raw_facts, impact_seed)
-                    return _scout_facts_detail(raw_facts)
+                    if not is_code_backend:
+                        return _scout_facts_detail(raw_facts)
+                    cached = detail_cache.get(raw_facts)
+                    if cached is None:
+                        cached = _build_code_scout_detail(raw_facts, impact_seed)
+                        detail_cache[raw_facts] = cached
+                    return dict(cached)
 
                 scout_kwargs: Dict[str, Any] = {
                     "max_iterations": settings.max_scout_iterations,
@@ -781,13 +802,14 @@ async def _run_scout_agent(
     subagent._owned_workspace_root = getattr(registry, "_owned_workspace_root", None)
     subagent.llm_client = client
 
+    system_content = system_prompt or _SCOUT_SYSTEM_PROMPT
+    if SCOUT_STRUCTURED_OUTPUT_TEMPLATE not in system_content:
+        system_content = f"{system_content}{SCOUT_STRUCTURED_OUTPUT_TEMPLATE}"
+
     messages = [
         {
             "role": "system",
-            "content": (
-                (system_prompt or _SCOUT_SYSTEM_PROMPT)
-                + SCOUT_STRUCTURED_OUTPUT_TEMPLATE
-            ),
+            "content": system_content,
         },
         {
             "role": "user",

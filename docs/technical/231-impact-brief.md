@@ -89,8 +89,9 @@
   测试匹配、结果上限）；种子构建/缺失根目录/渲染截断/摘要形状；简报解析（中文
   字段、英文别名 + 粗体键、延续行 + notes、下一小节边界、缺失/空返回 None、条数
   与长度上限、prompt 契约含全部键）。
-- `backend/tests/unit/test_scout_facts.py` 新增 1 例：影响简报小节不进
-  facts/sections。
+- `backend/tests/unit/test_scout_facts.py` 新增 4 例：影响简报小节（含标题变体）
+  不进 facts/sections 且不吞后续未知小节；仅简报输出返回空结构；client_meta 允许
+  无 facts 的简报。
 - `backend/tests/unit/test_impact_brief_wiring.py`（5 例）：code 后端种子注入 +
   system prompt + 简报落 result/detail/done 事件；web 后端不受影响；无简报小节
   不产出简报但种子仍在；种子构建失败降级；planner 忽略 context 的
