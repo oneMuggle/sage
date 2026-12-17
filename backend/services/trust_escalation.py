@@ -79,6 +79,10 @@ class TrustEscalationEnforcer:
     def rules(self):  # noqa: ANN201 — 与 base 同型
         return self._base.rules
 
+    @property
+    def allowed_tools(self):  # noqa: ANN201 — P2-U 权限快照允许集透传
+        return getattr(self._base, "allowed_tools", None)
+
     def check(  # noqa: PLR0911 — 每个提前 return 都是一条独立的安全否决，合并会掩盖哪条网拦住了
         self,
         tool_name: str,

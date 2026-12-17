@@ -161,6 +161,7 @@ def _build_orchestration_dispatcher(
     session_id: Optional[str] = None,
     step_confirm: bool = False,
     lane_registry: Any = None,
+    permission_snapshot_getter: Any = None,
 ) -> ChatDispatcher:
     """构造 ChatDispatcher；非法 run_id 的 ValueError 重抛为前端可读文案。
 
@@ -186,6 +187,8 @@ def _build_orchestration_dispatcher(
             session_id=session_id,
             step_confirm=step_confirm,
             lane_registry=lane_registry,
+            # P2-U（2026-12-16）：首次派发钉死父 agent 权限快照（可空）。
+            permission_snapshot_getter=permission_snapshot_getter,
         )
     except ValueError as exc:
         raise ValueError(

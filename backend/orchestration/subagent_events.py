@@ -115,6 +115,10 @@ class SubagentEventSink:
         # P2-S：子代理 report 汇报回调（report dict, tool_call_id）——
         # dispatcher 用于记账 + conductor 系统通知；None = 不回调（老调用方兼容）。
         note_report: Optional[Callable[[Dict[str, Any], str], None]] = None,
+        # P2-U：审批通道可投递性（租约 deliverable）与非 GUI 结局收口回调
+        # （consume_approval(request_id) -> 仍在待决表则 True 并弹出）。
+        approval_deliverable: Optional[Callable[[], bool]] = None,
+        consume_approval: Optional[Callable[[str], bool]] = None,
         max_events: int = MAX_EVENTS_PER_SUBTASK,
     ) -> None:
         self._run_id = run_id
@@ -127,6 +131,11 @@ class SubagentEventSink:
         self._publish_event = publish_event
         self._note_approval = note_approval
         self._note_report = note_report
+        self._approval_deliverable = approval_deliverable
+        self._consume_approval = consume_approval
+        # P2-U：已发 permission_request 但尚未观测到 GUI 回填的 request_id
+        # （下一事件到达时若仍待决 → 非 GUI 结局，补发 approval_resolved）。
+        self._pending_approval_ids: List[str] = []
         self._budget = max_events
         # tool_call_id → {"name", "started", "arguments"}：observing 时算 duration；
         # P2-S：report 工具从 arguments 取结构化汇报（结果文本可能只序列化 output）。
@@ -158,6 +167,10 @@ class SubagentEventSink:
 
     async def _project(self, evt: AgentEvent) -> None:
         state = evt.state
+        # P2-U：上一 permission_request 之后出现后续事件 —— 若 GUI 路径未
+        # 回填（no_channel/lease_released/timeout/interrupted 等非 GUI 结局），
+        # 先补发 approval_resolved + 恢复任务态，再投影本事件。
+        await self._settle_pending_approvals()
         if self._awaiting_input and state is not AgentState.ASK_USER_QUESTION:
             # 子代理恢复（任何后续活动，含被降噪的 thinking/content 流）。
             await self._publish_resume_from_question()
@@ -334,6 +347,15 @@ class SubagentEventSink:
     async def _on_permission_request(self, evt: AgentEvent) -> None:
         req = evt.permission_request or {}
         request_id = str(req.get("request_id", ""))
+        # P2-U：通道不可投递（租约 deliverable=False → gate 将立即 no_channel）
+        # —— 不发等待审批镜像/状态/通知/待决登记，避免 UI 停留在「等待审批」。
+        if self._approval_deliverable is not None:
+            try:
+                deliverable = bool(self._approval_deliverable())
+            except Exception:  # noqa: BLE001 — 探测失败按可投递（旧行为）
+                deliverable = True
+            if not deliverable:
+                return
         # 审批镜像不受事件预算限制 —— 安全通道不能被挤掉。
         self._emit_chat({
             "state": "permission_request",
@@ -352,6 +374,8 @@ class SubagentEventSink:
         ))
         if request_id and self._note_approval is not None:
             self._note_approval(request_id)
+        if request_id and self._consume_approval is not None:
+            self._pending_approval_ids.append(request_id)
         await self._publish(
             ControlEventType.TASK_APPROVAL_REQUESTED.value,
             _entity_step(self._entity_task_id, self._agent_id),
@@ -374,6 +398,52 @@ class SubagentEventSink:
             },
         )
         self._notify_awaiting_approval(request_id)
+
+    async def _settle_pending_approvals(self) -> None:
+        """P2-U：非 GUI 结局审批收口（等待态残留修复）。
+
+        子代理后续事件到达时，若上一 permission_request 仍在 dispatcher 待决
+        表（consume_approval 返回 True）—— 说明 GUI 路径未回填（no_channel /
+        lease_released / timeout / interrupted / default-deny）—— 补发
+        approval_resolved(approved=False) + task.started(resumed_from=
+        waiting_approval) 恢复任务态，避免快照停留在 waiting_approval。
+        GUI 路径已由 resolve_approval 弹出 → consume 返回 False 不重复投影。
+        """
+        if not self._pending_approval_ids or self._consume_approval is None:
+            return
+        pending = list(self._pending_approval_ids)
+        self._pending_approval_ids.clear()
+        for request_id in pending:
+            try:
+                still_pending = bool(self._consume_approval(request_id))
+            except Exception:  # noqa: BLE001 — 观测回调异常忽略
+                still_pending = False
+            if not still_pending:
+                continue
+            await self._emit_non_gui_approval_resolved(request_id)
+
+    async def _emit_non_gui_approval_resolved(self, request_id: str) -> None:
+        """非 GUI 结局审批收口：镜像 + canonical resolved + 恢复任务态。"""
+        self._emit_mirror(self._mirror(
+            phase=PHASE_APPROVAL_RESOLVED,
+            tool_name=None,
+            live_step="✗ 审批未送达/已撤销，按拒绝处理",
+            approved=False,
+        ))
+        await self._publish(
+            ControlEventType.TASK_APPROVAL_RESOLVED.value,
+            _entity_step(self._entity_task_id, self._agent_id),
+            {
+                "request_id": request_id,
+                "approved": False,
+                "reason": "approval_not_delivered",
+            },
+        )
+        await self._publish(
+            "task.started",
+            _entity_step(self._entity_task_id, self._agent_id),
+            {"resumed_from": "waiting_approval"},
+        )
 
     def _notify_awaiting_approval(self, request_id: str) -> None:
         """推"子代理任务等待审批"系统通知（M4.3a）。
@@ -486,12 +556,13 @@ class SubagentEventSink:
             _entity_step(self._entity_task_id, self._agent_id),
             {"request_id": request_id, "approved": approved},
         )
-        if approved:
-            await self._publish(
-                "task.started",
-                _entity_step(self._entity_task_id, self._agent_id),
-                {"resumed_from": "waiting_approval"},
-            )
+        # P2-U（评审 LOW）：无论批准或拒绝都恢复任务态 —— 此前仅 approved
+        # 发 task.started，GUI 拒绝后快照停留在 waiting_approval 直到终态。
+        await self._publish(
+            "task.started",
+            _entity_step(self._entity_task_id, self._agent_id),
+            {"resumed_from": "waiting_approval"},
+        )
 
     # ------------------------------------------------------------------
     # P2-Q: 输出流式化（content/reasoning 增量 → task.step.output_delta）
