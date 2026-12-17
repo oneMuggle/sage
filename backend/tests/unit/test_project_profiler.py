@@ -103,6 +103,19 @@ def test_source_samples_respect_file_and_line_limits(tmp_path: Path) -> None:
         assert len(sample.content.splitlines()) <= MAX_SAMPLE_LINES
 
 
+def test_profile_project_fast_mode_skips_samples_and_git(tmp_path: Path) -> None:
+    """P2-Y：include_samples/include_git=False 时跳过采样与 git 统计（默认不变）。"""
+    _make_project(tmp_path, {"src/app.py": "print('ok')\n"})
+
+    fast = profile_project(tmp_path, include_samples=False, include_git=False)
+
+    assert fast.source_samples == []
+    assert fast.git_stats.is_repo is False
+    # 基础事实（目录布局 / 技术栈）仍产出
+    assert fast.directory_layout
+    assert profile_project(tmp_path).source_samples  # 默认行为保持采样
+
+
 def test_symlink_outside_root_is_not_sampled(tmp_path: Path) -> None:
     outside = tmp_path.parent / f"{tmp_path.name}_outside"
     outside.mkdir(exist_ok=True)
