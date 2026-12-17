@@ -28,13 +28,19 @@ import { TaskTreeSection } from './TaskTreeSection';
 // P1 todo 接线 (2026-08-21): agent 自维护任务清单
 import { TodoListSection } from './TodoListSection';
 
-type ProgressSubTab = 'overview' | 'tasks' | 'trajectory';
+type ProgressSubTab = 'overview' | 'tasks' | 'swimlane' | 'trajectory';
 
 // 任务详情仅在点开某个任务时才需要。主 chunk 已贴着 bundle size 门禁预算，
 // 将 TaskDetailView（含 EventTimeline/ContextInput）拆到独立 chunk 按需加载。
 const LazyTaskDetailView = lazy(async () => {
   const mod = await import('./TaskDetailView');
   return { default: mod.TaskDetailView };
+});
+
+// 2026-12-17 泳道视图（agent×时间 Gantt）同样走懒加载，避免主 chunk 增长。
+const LazySwimlaneTimeline = lazy(async () => {
+  const mod = await import('./SwimlaneTimeline');
+  return { default: mod.SwimlaneTimeline };
 });
 
 interface ProgressSectionProps {
@@ -210,6 +216,18 @@ export function ProgressSection({
             <button
               type="button"
               className={`flex-1 py-2 text-xs font-medium transition-colors ${
+                subTab === 'swimlane'
+                  ? 'text-primary border-b-2 border-primary'
+                  : 'text-text-secondary hover:text-text'
+              }`}
+              onClick={() => setSubTab('swimlane')}
+              data-testid="progress-subtab-swimlane"
+            >
+              泳道
+            </button>
+            <button
+              type="button"
+              className={`flex-1 py-2 text-xs font-medium transition-colors ${
                 subTab === 'trajectory'
                   ? 'text-primary border-b-2 border-primary'
                   : 'text-text-secondary hover:text-text'
@@ -221,7 +239,19 @@ export function ProgressSection({
             </button>
           </div>
 
-          {subTab === 'trajectory' ? (
+          {subTab === 'swimlane' ? (
+            <div className="flex-1 min-h-0 overflow-y-auto p-3" data-testid="swimlane-view">
+              {taskBoard?.dispatchedAt ? (
+                <Suspense fallback={<div className="p-3 text-xs text-text-muted">加载泳道…</div>}>
+                  <LazySwimlaneTimeline board={taskBoard} onSelectTask={openTaskDetail} />
+                </Suspense>
+              ) : (
+                <div className="text-xs text-text-muted" data-testid="swimlane-empty">
+                  暂无已派发的编排任务
+                </div>
+              )}
+            </div>
+          ) : subTab === 'trajectory' ? (
             <div className="flex-1 min-h-0 overflow-y-auto">
               <TrajectoryPane sessionId={sessionId ?? null} />
             </div>
