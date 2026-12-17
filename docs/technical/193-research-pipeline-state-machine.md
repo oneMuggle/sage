@@ -120,12 +120,14 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
   `cited_keys / unknown_keys / uncited_keys / references`；无池 → 仅扫描 `[cite:*]`
   （`checked=false`）。空稿 / 非法 style 400。
 - **standalone fact-check（2026-12-17）**：`fact_check.run_fact_check`——`extract_claims`
-  确定性切句（跳过标题、剥列表前缀、去重、最短 8 字、封顶 20 条）→ 每条 claim 用
+  确定性切句（跳过标题、剥列表前缀、去重、最短 8 字、封顶 20 条；英文下保护小数/缩写
+  `e.g.`/`et al.`/URL，不误切）→ 每条 claim 先过**相关性门槛**（与 papers/claims 单元
+  有非停用词交集，全文命中视为相关；零交集 → 无证据不调 LLM）再用
   `build_grounding_block`（claims 保障 + 摘要相关性 + 全文命中：`passport_root` +
   `fulltext_retriever.aretrieve`）组装证据 → LLM 严格 JSON 返回
   `{verdict, basis, correction, sources}`；verdict ∈ `supported / partially_supported /
-  unsupported / unverifiable`；sources 过滤为文献池 paper_key；无证据不调 LLM 直接
-  `unverifiable`；LLM 异常 `unverifiable` + `llm_error:`；解析失败 `parse_error:`。
+  unsupported / unverifiable`；sources 过滤为文献池 paper_key；LLM 异常
+  `unverifiable` + `llm_error:`；解析失败（含单行代码围栏）`parse_error:`。
   body `{draft, project_id?, max_claims?}`；空稿 / max_claims 越界 400；LLM 不可用 503。
 - **对话工具**：`research_pipeline` 新增 5 个 action：`integrity_check` / `citation_check` /
   `peer_review` / `outline` / `fact_check`（不要求流水线已初始化，文献池取项目最新护照，

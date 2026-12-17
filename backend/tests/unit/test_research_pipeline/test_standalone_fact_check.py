@@ -56,17 +56,24 @@ def _seed_passport(store: MemoryArtifactStore, tmp_path, project_id="proj-1"):
 
 
 def test_fact_check_without_project_is_unverifiable():
+    calls = []
+
     async def llm(prompt: str) -> str:
-        raise AssertionError("no evidence; llm should not be called")
+        calls.append(prompt)
+        return "{}"
 
     client = _client(MemoryArtifactStore(), llm)
     resp = client.post(STANDALONE, json={"draft": "大语言模型会产生幻觉现象。"})
     assert resp.status_code == 200, resp.text
     data = resp.json()
+    assert calls == []
     assert data["summary"]["unverifiable"] == 1
     assert data["paper_count"] == 0
     assert len(data["claims"]) == 1
     assert data["claims"][0]["claim"] == "大语言模型会产生幻觉现象。"
+    basis = data["claims"][0]["basis"]
+    assert "llm_error" not in basis
+    assert "parse_error" not in basis
 
 
 def test_fact_check_with_passport_and_llm_judges_and_filters(tmp_path):

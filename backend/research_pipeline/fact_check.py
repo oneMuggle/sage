@@ -21,7 +21,11 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
-from backend.literature.grounding import build_grounding_block
+from backend.literature.grounding import (
+    build_grounding_block,
+    build_units,
+    query_terms,
+)
 
 MAX_CLAIMS = 20
 MIN_CLAIM_CHARS = 8
@@ -29,7 +33,72 @@ MIN_CLAIM_CHARS = 8
 VERDICTS = ("supported", "partially_supported", "unsupported", "unverifiable")
 
 _LIST_PREFIX_RE = re.compile(r"^(?:[-*+]\s+|\d+[.)、]\s+)")
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？；.!?;])\s*")
+_CJK_SENTENCE_END = "。！？；"
+_ASCII_SENTENCE_END = ".!?;"
+#: 英文缩写（不视为句末）：用于英文 "." 切句时的豁免。
+_ABBREVIATIONS = (
+    "e.g.",
+    "i.e.",
+    "et al.",
+    "vs.",
+    "fig.",
+    "figs.",
+    "no.",
+    "nos.",
+    "dr.",
+    "prof.",
+    "eq.",
+    "ref.",
+    "refs.",
+    "approx.",
+    "u.s.",
+    "u.k.",
+)
+#: 相关性门槛用英文停用词（相交仅命中停用词不算相关）。
+_STOPWORDS = frozenset(
+    {
+        "the",
+        "of",
+        "and",
+        "in",
+        "to",
+        "a",
+        "an",
+        "is",
+        "are",
+        "was",
+        "were",
+        "for",
+        "on",
+        "with",
+        "by",
+        "as",
+        "at",
+        "from",
+        "that",
+        "this",
+        "it",
+        "its",
+        "be",
+        "or",
+        "we",
+        "our",
+        "their",
+        "has",
+        "have",
+        "had",
+        "not",
+        "but",
+        "can",
+        "may",
+        "will",
+        "than",
+        "then",
+        "they",
+        "these",
+        "those",
+    }
+)
 
 FACT_CHECK_PROTOCOL = (
     "严格按以下 JSON 输出（不要 markdown 代码块）：\n"
@@ -49,6 +118,34 @@ def _get(obj: Any, key: str, default: Any = None) -> Any:
     return getattr(obj, key, default)
 
 
+def _split_sentences(line: str) -> List[str]:
+    """按句末标点切句：CJK 标点直接切；ASCII 标点仅在后跟空白/行尾且
+    不是常见缩写（e.g. / et al. 等）时切，避免切断小数、URL 与缩写。"""
+    parts: List[str] = []
+    buffer: List[str] = []
+    for index, char in enumerate(line):
+        buffer.append(char)
+        if char in _CJK_SENTENCE_END:
+            parts.append("".join(buffer))
+            buffer = []
+            continue
+        if char not in _ASCII_SENTENCE_END:
+            continue
+        next_char = line[index + 1] if index + 1 < len(line) else ""
+        if next_char and not next_char.isspace():
+            continue
+        so_far = "".join(buffer)
+        lowered = so_far.rstrip().lower()
+        if any(lowered.endswith(abbreviation) for abbreviation in _ABBREVIATIONS):
+            continue
+        parts.append(so_far)
+        buffer = []
+    tail = "".join(buffer)
+    if tail.strip():
+        parts.append(tail)
+    return [part.strip() for part in parts if part.strip()]
+
+
 def extract_claims(
     draft: str,
     *,
@@ -63,7 +160,7 @@ def extract_claims(
         if not line or line.startswith("#"):
             continue
         line = _LIST_PREFIX_RE.sub("", line).strip()
-        for part in _SENTENCE_SPLIT_RE.split(line):
+        for part in _split_sentences(line):
             claim = part.strip()
             if len(claim) < min_chars or claim in seen:
                 continue
@@ -91,12 +188,12 @@ def _strip_json_fence(text: str) -> str:
     stripped = (text or "").strip()
     if not stripped.startswith("```"):
         return stripped
-    lines = stripped.splitlines()
-    if lines and lines[0].strip().lower() in ("```", "```json"):
-        lines = lines[1:]
-    if lines and lines[-1].strip() == "```":
-        lines = lines[:-1]
-    return "\n".join(lines).strip()
+    stripped = re.sub(
+        r"^```\s*(?:json)?\s*", "", stripped, flags=re.IGNORECASE
+    )
+    if stripped.endswith("```"):
+        stripped = stripped[:-3]
+    return stripped.strip()
 
 
 def parse_fact_verdict(raw: str) -> Dict[str, Any]:
@@ -156,6 +253,32 @@ def _filter_sources(
     return out
 
 
+def _relevant_terms(text: str) -> set:
+    return {term for term in query_terms(text) if term not in _STOPWORDS}
+
+
+def _has_relevant_evidence(
+    claim: str,
+    papers: Sequence[Any],
+    claims: Sequence[Any],
+    fulltext_hits: Sequence[Any],
+) -> bool:
+    """证据与 claim 是否有词面交集（全文命中由检索按 query 召回，直接视为相关）。
+
+    ``build_grounding_block`` 的 abstracts 兜底会在零命中时塞入整池任意论文，
+    这里先做相关性门槛（停用词不计）：无相关单元 → 视为无证据（不调 LLM）。
+    """
+    if fulltext_hits:
+        return True
+    terms = _relevant_terms(claim)
+    if not terms:
+        return False
+    return any(
+        terms & _relevant_terms(unit.text)
+        for unit in build_units(papers, claims)
+    )
+
+
 async def run_fact_check(
     draft: str,
     papers: Sequence[Any] = (),
@@ -183,11 +306,13 @@ async def run_fact_check(
                 fulltext_hits = await fulltext_hits_factory(claim) or ()
             except Exception:  # noqa: BLE001 — 全文检索失败 fail-open
                 fulltext_hits = ()
-        evidence_block = build_grounding_block(
-            claim,
-            papers,
-            claims,
-            fulltext_hits=fulltext_hits,
+        relevant = _has_relevant_evidence(claim, papers, claims, fulltext_hits)
+        evidence_block = (
+            build_grounding_block(
+                claim, papers, claims, fulltext_hits=fulltext_hits
+            )
+            if relevant
+            else ""
         )
         if not evidence_block.strip():
             results.append(

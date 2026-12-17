@@ -40,6 +40,20 @@ def test_extract_claims_respects_max_claims():
     assert len(claims) == 2
 
 
+def test_extract_claims_keeps_decimals_abbreviations_and_urls():
+    draft = (
+        "The model achieves 92.4% accuracy in tests. "
+        "See e.g. Smith et al. 2020 for details. "
+        "Visit https://example.com/a.b for more."
+    )
+    claims = extract_claims(draft)
+    assert claims == [
+        "The model achieves 92.4% accuracy in tests.",
+        "See e.g. Smith et al. 2020 for details.",
+        "Visit https://example.com/a.b for more.",
+    ]
+
+
 def test_parse_fact_verdict_valid_json():
     parsed = parse_fact_verdict(
         json.dumps(
@@ -69,6 +83,13 @@ def test_parse_fact_verdict_tolerates_fence_and_string_sources():
     assert parsed["verdict"] == "partially_supported"
     assert parsed["sources"] == ["p1"]
     assert parsed["correction"] == "补充前提"
+
+
+def test_parse_fact_verdict_single_line_fence():
+    raw = '```json {"verdict": "supported", "basis": "ok"}```'
+    parsed = parse_fact_verdict(raw)
+    assert parsed["verdict"] == "supported"
+    assert parsed["basis"] == "ok"
 
 
 def test_parse_fact_verdict_unknown_verdict_and_invalid_json():
@@ -142,6 +163,33 @@ def test_run_fact_check_judges_and_filters_sources():
     assert item["sources"] == ["p1"]
     assert result["summary"]["supported"] == 1
     assert result["paper_count"] == 1
+
+
+def test_run_fact_check_irrelevant_papers_are_not_evidence():
+    calls = []
+    unrelated = {
+        "paper_key": "p9",
+        "title": "Quantum",
+        "abstract": "Quantum chromodynamics describes the strong interaction.",
+    }
+
+    async def llm(prompt: str) -> str:
+        calls.append(prompt)
+        return "{}"
+
+    result = asyncio.run(
+        run_fact_check(
+            "The stock market rose 5 percent yesterday.",
+            papers=[unrelated],
+            claims=[],
+            llm_call=llm,
+        )
+    )
+    assert calls == []
+    basis = result["claims"][0]["basis"]
+    assert result["claims"][0]["verdict"] == "unverifiable"
+    assert "llm_error" not in basis
+    assert "parse_error" not in basis
 
 
 def test_run_fact_check_llm_error_is_unverifiable():

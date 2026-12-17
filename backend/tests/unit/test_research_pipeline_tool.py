@@ -634,7 +634,7 @@ def test_fact_check_action_judges_with_passport(tmp_path: Path) -> None:
 
 
 def test_fact_check_action_errors(tmp_path: Path) -> None:
-    tool, _, _ = _tool_with_llm(tmp_path, lambda messages: "{}")
+    tool, _, llm = _tool_with_llm(tmp_path, lambda messages: "{}")
     missing = tool.execute(action="fact_check")
     assert not missing.success
     assert "invalid_argument" in (missing.error or "")
@@ -644,8 +644,10 @@ def test_fact_check_action_errors(tmp_path: Path) -> None:
         action="fact_check", paper_content="大语言模型会产生幻觉现象。"
     )
     assert result.success, result.error
+    assert llm.calls == []
     report = result.content["report"]
     assert report["claims"][0]["verdict"] == "unverifiable"
+    assert "llm_error" not in report["claims"][0]["basis"]
 
     db = Database(str(tmp_path / "nollm.db"))
     no_llm = ResearchPipelineTool(
