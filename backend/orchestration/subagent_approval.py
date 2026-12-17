@@ -59,6 +59,10 @@ class AutoApproveEnforcer:
     def rules(self):  # noqa: ANN201 — 与 base 同型
         return self._base.rules
 
+    @property
+    def allowed_tools(self):  # noqa: ANN201 — P2-U 权限快照允许集透传
+        return getattr(self._base, "allowed_tools", None)
+
     def check(
         self,
         tool_name: str,

@@ -22,6 +22,7 @@ await——Future 跨 task 解析是 asyncio 的常规用法。
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import difflib
 import json
 import logging
@@ -45,6 +46,9 @@ _SECRET_KEY_RE = re.compile(r"(key|token|password|secret|credential|auth)", re.I
 
 #: 未指定超时时的默认等待秒数（5 分钟，与 claw-code 审批超时一致）
 DEFAULT_APPROVAL_TIMEOUT_S = 300.0
+
+#: P2-U：审批租约等待中的可投递性轮询间隔（流结束/取消后 ≤该间隔 fail-closed）。
+LEASE_WATCH_INTERVAL_S = 0.5
 
 # ==================== U15: 写类工具审批 diff 预览 ====================
 
@@ -277,7 +281,9 @@ class ApprovalAnswer:
     Attributes:
         approved:    用户是否批准。
         remember:    是否把该决定持久化为规则（精确工具名 allow/deny）。
-        answered_by: 应答来源——``"gui"`` / ``"timeout"`` / ``"default-deny"``。
+        answered_by: 应答来源——``"gui"`` / ``"timeout"`` / ``"default-deny"``
+                     / ``"no_channel"``（P2-U 审批租约：无可投递通道立即
+                     fail-closed）/ ``"lease_released"``（P2-U 租约释放撤销）。
         reason:      拒绝时用户附带的文字反馈（对标 ZCode freeText；批准/
                      超时/默认拒绝路径为空串）。agent 拒绝分支把它拼进
                      reason，模型可据此调整方案而非盲目重放。
@@ -403,6 +409,121 @@ def _current_session_id() -> Optional[str]:
         return None
 
 
+class ApprovalNotifyLease:
+    """审批通知租约（P2-U，2026-12-16；对标 hermes ``NotifyLease``）。
+
+    子代理 / 后台任务在派发时取得租约，保证其审批请求始终有可投递通道：
+
+    - ``deliverable()`` 不可投递（父会话 SSE 流已结束 / 被取消）→
+      ``ApprovalGate.request`` 立即 fail-closed（``answered_by="no_channel"``），
+      不再空挂到 300s 超时；
+    - ``release()``（任务结束 / 取消 / 异常）→ 立即以
+      ``answered_by="lease_released"`` 拒绝该租约名下挂起请求，避免幽灵等待。
+
+    并发模型与 gate 相同：等待/绑定在单事件循环线程内；``release()`` 可能
+    由 FastAPI 线程池的取消路由（``cancel_run`` / ``cancel_task``）调用 ——
+    跨线程时经 ``loop.call_soon_threadsafe`` 在循环线程内收口 future，且
+    ``active`` 标志立即置 False（``deliverable()`` 立即为假）。
+    """
+
+    def __init__(self, key: str, deliverable: Callable[[], bool]) -> None:
+        self.key = key
+        self._deliverable_cb = deliverable
+        self._active = True
+        # request_id → Future（由 ApprovalGate.request 绑定/解绑）
+        self._pending: Dict[str, asyncio.Future[ApprovalAnswer]] = {}
+        # 绑定 future 时捕获的事件循环（跨线程 release 的线程安全桥）。
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def deliverable(self) -> bool:
+        """租约存活且通道可投递才为 True（回调异常按不可投递处理）。"""
+        if not self._active:
+            return False
+        try:
+            return bool(self._deliverable_cb())
+        except Exception:  # noqa: BLE001 — 通道探测失败按不可投递 fail-closed
+            return False
+
+    def release(self) -> int:
+        """撤销租约并立即拒绝名下挂起请求；返回被撤销的请求数（线程安全）。
+
+        跨线程调用（不在绑定 future 的事件循环线程内）时经
+        ``loop.call_soon_threadsafe`` 在循环线程内收口 future，返回当时
+        挂起数（尽力而为）；``active`` 标志立即置 False。
+        """
+        self._active = False
+        loop = self._loop
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if loop is not None and running is not loop:
+            if loop.is_closed():
+                return 0
+            try:
+                loop.call_soon_threadsafe(self._drain_released)
+            except Exception:  # noqa: BLE001 — 循环关闭竞态，尽力而为
+                return 0
+            return len(self._pending)
+        return self._drain_released()
+
+    def _drain_released(self) -> int:
+        released = 0
+        for future in list(self._pending.values()):
+            if not future.done():
+                future.set_result(
+                    ApprovalAnswer(
+                        approved=False,
+                        remember=False,
+                        answered_by="lease_released",
+                    )
+                )
+                released += 1
+        self._pending.clear()
+        return released
+
+    def _bind(
+        self, request_id: str, future: asyncio.Future[ApprovalAnswer]
+    ) -> None:
+        # 评审 LOW：先捕获事件循环再判 active/写入 —— 避免跨线程 release 在
+        # _loop 尚未捕获时走非循环线程 set_result；写入后二次确认 active，
+        # 绑定瞬间被 release 的竞态立即以 lease_released 收口。
+        with contextlib.suppress(RuntimeError):
+            self._loop = asyncio.get_running_loop()
+        if self._active:
+            self._pending[request_id] = future
+            if not self._active:
+                self._pending.pop(request_id, None)
+                if not future.done():
+                    future.set_result(
+                        ApprovalAnswer(
+                            approved=False,
+                            remember=False,
+                            answered_by="lease_released",
+                        )
+                    )
+            return
+        # 已撤销租约上的迟到绑定：立即以 lease_released 收口（不挂起）。
+        if not future.done():
+            future.set_result(
+                ApprovalAnswer(
+                    approved=False,
+                    remember=False,
+                    answered_by="lease_released",
+                )
+            )
+
+    def _unbind(self, request_id: str) -> None:
+        self._pending.pop(request_id, None)
+
+    def pending_count(self) -> int:
+        return len(self._pending)
+
+
 class ApprovalGate:
     """挂起 / 解析待审批请求的闸口。"""
 
@@ -410,17 +531,39 @@ class ApprovalGate:
         self._pending: Dict[str, Tuple[ApprovalRequest, asyncio.Future[ApprovalAnswer]]] = {}
 
     async def request(
-        self, req: ApprovalRequest, timeout: float = DEFAULT_APPROVAL_TIMEOUT_S
+        self,
+        req: ApprovalRequest,
+        timeout: float = DEFAULT_APPROVAL_TIMEOUT_S,
+        lease: Optional[ApprovalNotifyLease] = None,
     ) -> ApprovalAnswer:
         """注册 req 并等待应答；超时返回 default-deny。
 
         调用方（agent 循环）负责在 await 本方法**之前**把 permission_request
         事件推入流，否则前端无从知晓该请求。
+
+        ``lease``（P2-U，2026-12-16）：审批通知租约 —— 不可投递时立即
+        fail-closed（no_channel）不再空等；等待中租约释放则由 ``release``
+        以 lease_released 收口。
         """
+        registered_ms = int(time.time() * 1000)
+        if lease is not None and not lease.deliverable():
+            answer = ApprovalAnswer(
+                approved=False, remember=False, answered_by="no_channel"
+            )
+            self._record_decision(req, answer, registered_ms)
+            return answer
         loop = asyncio.get_running_loop()
         future: asyncio.Future[ApprovalAnswer] = loop.create_future()
         self._pending[req.request_id] = (req, future)
-        registered_ms = int(time.time() * 1000)
+        watcher: Optional[asyncio.Task[None]] = None
+        if lease is not None:
+            lease._bind(req.request_id, future)  # noqa: SLF001 — 同域协作
+            if not future.done():
+                # P2-U：等待中轮询可投递性 —— 父流结束/取消（不可投递）时
+                # ≤LEASE_WATCH_INTERVAL_S 以 no_channel 收口，不再空挂 300s。
+                watcher = asyncio.ensure_future(
+                    self._watch_lease(lease, future)
+                )
         try:
             answer = await asyncio.wait_for(future, timeout=timeout)
         # noqa 说明: py3.8 (Win7 LTS) 下 asyncio.TimeoutError 是
@@ -429,11 +572,44 @@ class ApprovalGate:
         except asyncio.TimeoutError:  # noqa: UP041
             logger.info("审批请求超时 default-deny: request_id=%s tool=%s", req.request_id, req.tool_name)
             answer = ApprovalAnswer(approved=False, remember=False, answered_by="timeout")
+        except asyncio.CancelledError:
+            # 评审 LOW：外层取消（中断竞争取消等待 / 任务取消）也记审计 ——
+            # 此前 CancelledError 越过 _record_decision 导致 interrupted 无审计。
+            cancelled_answer = ApprovalAnswer(
+                approved=False, remember=False, answered_by="interrupted"
+            )
+            self._record_decision(req, cancelled_answer, registered_ms)
+            raise
         finally:
+            if watcher is not None and not watcher.done():
+                watcher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await watcher
             self._pending.pop(req.request_id, None)
+            if lease is not None:
+                lease._unbind(req.request_id)  # noqa: SLF001 — 同域协作
         # C2 (2026-09-09): 决策落库（gui 批准/拒绝 + 超时 default-deny）。
         self._record_decision(req, answer, registered_ms)
         return answer
+
+    @staticmethod
+    async def _watch_lease(
+        lease: ApprovalNotifyLease,
+        future: asyncio.Future[ApprovalAnswer],
+    ) -> None:
+        """等待中轮询租约可投递性：不可投递 → future 立即 no_channel 收口。"""
+        while not future.done():
+            if not lease.deliverable():
+                if not future.done():
+                    future.set_result(
+                        ApprovalAnswer(
+                            approved=False,
+                            remember=False,
+                            answered_by="no_channel",
+                        )
+                    )
+                return
+            await asyncio.sleep(LEASE_WATCH_INTERVAL_S)
 
     @staticmethod
     def _record_decision(
@@ -544,6 +720,7 @@ __all__ = [
     "ApprovalAnswer",
     "ApprovalRequest",
     "ApprovalGate",
+    "ApprovalNotifyLease",
     "DEFAULT_APPROVAL_TIMEOUT_S",
     "ARG_VALUE_MAX_CHARS",
     "ARG_SUMMARY_MAX_CHARS",

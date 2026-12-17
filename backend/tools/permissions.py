@@ -43,6 +43,7 @@ from backend.domain.tool_names import (
     is_plugin_tool_wildcard,
     plugin_tool_belongs_to_plugin,
     plugin_tool_wildcard_for_plugin,
+    tool_name_in_allowlist,
 )
 from backend.tools.base import _is_safe_path
 from backend.tools.bash_validation import BashRisk, validate_bash
@@ -510,15 +511,26 @@ class PermissionEnforcer:
         path_boundary_validator: Optional[
             Callable[[str, Dict[str, Any]], Optional[PermissionDecision]]
         ] = None,
+        allowed_tools: Optional[FrozenSet[str]] = None,
     ) -> None:
         self._mode = mode
         self._rules: Tuple[PermissionRule, ...] = tuple(rules)
         self._bash_validator = bash_validator
         self._path_boundary_validator = path_boundary_validator
+        # P2-U（2026-12-16）：权限快照允许集 —— 非 None 时 deny-by-default
+        # （不在集合内的工具一律拒绝；None = 未声明，旧行为不受限）。
+        self._allowed_tools: Optional[FrozenSet[str]] = (
+            frozenset(allowed_tools) if allowed_tools is not None else None
+        )
 
     @property
     def mode(self) -> PermissionMode:
         return self._mode
+
+    @property
+    def allowed_tools(self) -> Optional[FrozenSet[str]]:
+        """权限快照允许集（None = 未声明；非 None = deny-by-default）。"""
+        return self._allowed_tools
 
     def force_mode(self, mode: PermissionMode) -> None:
         """PM1 (round8): 实例级模式覆盖（如计划模式 per-run 只读）。
@@ -531,7 +543,7 @@ class PermissionEnforcer:
     def rules(self) -> Tuple[PermissionRule, ...]:
         return self._rules
 
-    def check(
+    def check(  # noqa: PLR0911 — deny-by-default 前置分支 + 既有模式矩阵返回
         self,
         tool_name: str,
         args: Optional[Dict[str, Any]] = None,
@@ -552,6 +564,15 @@ class PermissionEnforcer:
         """
         args = args or {}
         capability = classify_tool(tool_name)
+        # --- 0. 权限快照 deny-by-default ------------------------------------
+        # P2-U：allowed_tools 非 None 时，不在允许集内的工具直接拒绝（含
+        # 未登记动态工具）；plugin/mcp 受限通配身份校验沿用统一匹配口径。
+        if self._allowed_tools is not None and not tool_name_in_allowlist(
+            tool_name, self._allowed_tools, plugin_name=plugin_name
+        ):
+            return _deny(
+                f"权限快照 deny-by-default：工具 {tool_name} 不在允许集合内"
+            )
         bash_result = self._validate_execute_command(capability, args)
 
         # --- 1. 规则层：deny 永远胜出 ----------------------------------------
