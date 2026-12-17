@@ -23,6 +23,7 @@ import {
 } from '../../features/send-message/chatStreamStore';
 import type { PlanStageState } from '../../features/send-message/planProgress';
 import type {
+  ImpactBriefMeta,
   ScoutFact,
   ScoutFactSection,
   ScoutFactsMeta,
@@ -46,6 +47,22 @@ const SOURCE_ICONS: Record<SourceKind, ComponentType<{ className?: string }>> = 
   tool: Wrench,
   other: Link2,
 };
+
+/** P2-Y：影响简报键的展示顺序与中文标签（与后端规范化键对齐）。 */
+const IMPACT_BRIEF_LABELS: { key: keyof ImpactBriefMeta; label: string }[] = [
+  { key: 'change_layer', label: '改动层级' },
+  { key: 'objective', label: '目标' },
+  { key: 'scope', label: '范围' },
+  { key: 'out_of_scope', label: '范围外' },
+  { key: 'state_owners', label: '状态归属' },
+  { key: 'commit_sinks', label: '提交汇点' },
+  { key: 'invariants', label: '不变量' },
+  { key: 'affected_files', label: '受影响文件' },
+  { key: 'affected_tests', label: '受影响测试' },
+  { key: 'acceptance_criteria', label: '验收标准' },
+  { key: 'unresolved_questions', label: '未决问题' },
+  { key: 'notes', label: '其他记录' },
+];
 
 /**
  * 从来源文本推断来源类型 —— 侦察事实的来源标注是自由文本（后端解析自
@@ -125,6 +142,16 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   const elapsedMs = liveStage?.elapsedMs;
   const scoutActive = isScoutActive(liveStage);
 
+  // P2-Y：影响简报（实时优先，回落落库 client_meta）。
+  const impactBrief: ImpactBriefMeta | undefined =
+    liveStage?.impactBrief ?? persistedFacts?.impact_brief;
+  const briefEntries = impactBrief
+    ? IMPACT_BRIEF_LABELS.flatMap(({ key, label }) => {
+        const items = impactBrief[key];
+        return items && items.length > 0 ? [{ key, label, items }] : [];
+      })
+    : [];
+
   // 侦察一旦开始过就保持自动展开：facts 只在 DONE 事件才带出，若在 DONE
   // 瞬间自动收起，用户会看到"刚填满就收起"—— 与核对事实的目标相悖。
   // 落库态（刷新后回看）不触发自动展开，默认折叠。
@@ -137,7 +164,9 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   const expanded = manualExpanded ?? autoExpand;
   const processExpanded = manualProcessExpanded ?? autoExpand;
 
-  if (!liveStage && facts.length === 0 && sections.length === 0) return null;
+  if (!liveStage && facts.length === 0 && sections.length === 0 && briefEntries.length === 0) {
+    return null;
+  }
 
   return (
     <div
@@ -227,6 +256,31 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
               ))}
             </ol>
           ) : null}
+
+          {briefEntries.length > 0 && (
+            <div className="space-y-1.5" data-testid="fact-recon-impact-brief">
+              <div className="text-text-muted font-medium">影响简报</div>
+              <dl className="space-y-1">
+                {briefEntries.map(({ key, label, items }) => (
+                  <div key={key} data-testid={`fact-recon-impact-brief-${key}`}>
+                    <dt className="text-text-muted">{label}</dt>
+                    <dd>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {items.map((item, index) => (
+                          <li
+                            key={`${key}-${index}-${item.slice(0, 16)}`}
+                            className="whitespace-pre-wrap break-words text-ui-sm text-text"
+                          >
+                            {item}
+                          </li>
+                        ))}
+                      </ul>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
 
           {truncated && (
             <div data-testid="fact-recon-truncated" className="text-text-muted">

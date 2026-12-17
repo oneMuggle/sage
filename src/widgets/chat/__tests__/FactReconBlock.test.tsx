@@ -321,3 +321,79 @@ describe('FactReconBlock — structured sections', () => {
     expect(screen.queryByTestId('fact-recon-truncated')).toBeNull();
   });
 });
+
+// P2-Y（2026-12-17）：影响简报结构化子块。
+describe('FactReconBlock — impact brief', () => {
+  beforeEach(() => {
+    useChatStreamStore.setState({ sessions: {} });
+  });
+
+  it('renders persisted impact brief fields under Chinese labels', () => {
+    const brief: ScoutFactsMeta = {
+      facts: [{ text: '甲', source: 'a' }],
+      fact_count: 1,
+      impact_brief: {
+        change_layer: ['commit-effect'],
+        invariants: ['web 后端输出逐字不变', '不得改动 web 后端'],
+        unresolved_questions: ['是否需要 UI 折叠'],
+      },
+      impact_seed: {
+        tech_stack: ['Python'],
+        build_commands: ['pytest'],
+        test_frameworks: ['pytest'],
+        terms: ['plan_preflight'],
+        candidate_files: [
+          {
+            path: 'backend/orchestration/plan_preflight.py',
+            language: 'python',
+            lines: 823,
+            matched_terms: ['plan_preflight'],
+          },
+        ],
+        candidate_tests: ['backend/tests/unit/test_plan_preflight.py'],
+      },
+    };
+    render(<FactReconBlock sessionId="s1" persistedFacts={brief} />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    const block = screen.getByTestId('fact-recon-impact-brief');
+    expect(block).toHaveTextContent('影响简报');
+    expect(block).toHaveTextContent('改动层级');
+    expect(block).toHaveTextContent('commit-effect');
+    expect(block).toHaveTextContent('不变量');
+    expect(block).toHaveTextContent('web 后端输出逐字不变');
+    expect(block).toHaveTextContent('未决问题');
+    expect(block).toHaveTextContent('是否需要 UI 折叠');
+  });
+
+  it('renders impact brief from live scout detail', () => {
+    seedLive('m1', { status: 'done', facts: [{ text: '实时事实', source: '' }] });
+    act(() => {
+      useChatStreamStore.getState().setPlanProgress('s1', {
+        stage: 'scout',
+        status: 'done',
+        kind: 'message',
+        text: '侦察完成',
+        detail: {
+          facts: [{ text: '实时事实', source: '' }],
+          fact_count: 1,
+          impact_brief: { change_layer: ['commit-effect'], objective: ['实时简报'] },
+        },
+      });
+    });
+    render(<FactReconBlock sessionId="s1" messageId="m1" />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-impact-brief')).toHaveTextContent('实时简报');
+  });
+
+  it('impact brief block absent when no brief exists', () => {
+    render(
+      <FactReconBlock
+        sessionId="s1"
+        messageId="m1"
+        persistedFacts={{ facts: [{ text: '事实', source: '' }], fact_count: 1 }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.queryByTestId('fact-recon-impact-brief')).toBeNull();
+  });
+});
