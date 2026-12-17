@@ -19,6 +19,7 @@ import {
   type WritingSessionView,
 } from '../../../shared/api/researchWritingApi';
 import { StageShell } from '../components/StageShell';
+import { BilingualAbstractPanel } from '../components/writing/BilingualAbstractPanel';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 
 const STYLE_LABEL: Record<CitationStyle, string> = {
@@ -57,7 +58,7 @@ function openPrintWindow(title: string, content: string): void {
   printWindow.print();
 }
 
-type BusyKind = 'markdown' | 'docx' | 'pdf' | null;
+type BusyKind = 'markdown' | 'docx' | 'pdf' | 'abstract' | null;
 
 export const FinalizeStage = memo(function FinalizeStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
@@ -104,6 +105,19 @@ export const FinalizeStage = memo(function FinalizeStage() {
       setUnknownKeys(result.unknown_keys);
     } catch (err) {
       setExportError(err instanceof Error ? err.message : '导出失败');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const generateAbstract = async () => {
+    if (!session || busy) return;
+    setBusy('abstract');
+    setExportError(null);
+    try {
+      setSession(await researchWritingApi.generateBilingualAbstract(session.id));
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : '双语摘要生成失败');
     } finally {
       setBusy(null);
     }
@@ -192,6 +206,13 @@ export const FinalizeStage = memo(function FinalizeStage() {
               </p>
             )}
 
+            {backendReady && session && (session.material_gaps?.length ?? 0) > 0 && (
+              <p className="rounded border border-warning/30 bg-warning/10 p-2 text-xs text-warning">
+                稿件仍有 {session.material_gaps?.length} 处材料缺口（[MATERIAL GAP]）待补齐：
+                {(session.material_gaps ?? []).map((gap) => gap.note || gap.snippet).join('；')}
+              </p>
+            )}
+
             {exportError && (
               <p className="rounded border border-error/30 bg-error/5 p-2 text-sm text-error">
                 {exportError}
@@ -240,6 +261,14 @@ export const FinalizeStage = memo(function FinalizeStage() {
               <Printer size={16} />
               {busy === 'pdf' ? '正在准备打印稿…' : '导出 PDF（系统打印对话框）'}
             </button>
+            {backendReady && session && (
+              <BilingualAbstractPanel
+                abstract={session.bilingual_abstract}
+                busy={busy === 'abstract'}
+                disabled={busy !== null}
+                onGenerate={() => void generateAbstract()}
+              />
+            )}
           </div>
         )}
       </div>

@@ -22,6 +22,7 @@
 | `vague_term` | 空泛夸大词 | EN 词表（`delve` / `comprehensive` / `robust` / `pivotal` / `paradigm` …）按词边界匹配，**`paradigm shift` 豁免**；ZH 4 词（`深入探讨` / `全面提升` / `极大地` / `至关重要`）；同词**聚合为一条**，snippet 为「term」出现 N 次 |
 | `meta_commentary` | 元话语 | `本节将(讨论\|介绍\|阐述\|分析\|聚焦)` / `this section (will\|discusses\|examines)` / `this paper will discuss` / `we now turn to`（IGNORECASE） |
 | `uncited_strong_claim` | 强断言无引用 | 仅 `requires_citations=True` 的章节启用：句内含强断言词（EN `all` / `always` / `never` / `undoubtedly` / `proves that`…；ZH `所有` / `总是` / `从未` / `显然` / `证明了` / `必然`…）且**不含** `[cite:` |
+| `material_gap` | 材料缺口占位符 | 段落内出现 `[MATERIAL GAP]` / `[MATERIAL GAP: 说明]`（anti-leakage 协议，见 §193 §十；按段落扫描，说明内可含句末标点）；提示补材料后替换为正文或删除该要点 |
 
 数据结构（frozen dataclass，py38 兼容写法）：
 

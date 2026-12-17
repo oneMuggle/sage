@@ -147,3 +147,19 @@ def test_issue_is_frozen_dataclass():
             snippet="x",
             suggestion="y",
         ).kind = "hacked"
+
+
+def test_material_gap_marker_flagged_as_advisory():
+    text = "方法部分 [MATERIAL GAP: 缺少实验参数] 待补。"
+    report = check_writing_quality(text, requires_citations=True)
+    assert report.counts.get("material_gap") == 1
+    issue = next(item for item in report.issues if item.kind == "material_gap")
+    assert issue.severity == "advisory"
+    assert "[MATERIAL GAP" in issue.snippet
+    assert report.clean is False
+
+
+def test_material_gap_with_punctuation_in_note_flagged():
+    text = "方法 [MATERIAL GAP: 缺数据。请补充] 待补。"
+    report = check_writing_quality(text)
+    assert report.counts.get("material_gap") == 1

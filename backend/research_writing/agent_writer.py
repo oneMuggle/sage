@@ -39,6 +39,7 @@ AGENT_TOOL_GUIDANCE = (
     "web_search / web_fetch（网络检索，受网络模式门禁）。\n"
     "- 引用只能来自上文「可引用文献」白名单中的 paper_key；"
     "检索到的新证据必须能归因到白名单 key，无法归因时不要编造引用。\n"
+    "- 工具探索仍无法覆盖的要点写 [MATERIAL GAP: 缺口说明] 占位，不要凭记忆补全。\n"
     "- 工具探索完成后，最终回复只输出该章节正文（Markdown），"
     "不要输出工具调用记录、解释或致谢。"
 )
@@ -85,6 +86,7 @@ async def write_section_with_tools(  # noqa: PLR0911 — 失败路径各自早�
     policy: Optional[ToolPolicy] = None,
     max_iterations_override: Optional[int] = None,
     timeout_override: Optional[float] = None,
+    style_profile=None,
 ) -> Optional[SectionDraft]:
     """运行工具循环生成单个章节；任何失败返回 None（调用方回退单发）。"""
     if not (workspace_path or "").strip():
@@ -110,6 +112,7 @@ async def write_section_with_tools(  # noqa: PLR0911 — 失败路径各自早�
             papers=papers,
             claims=claims,
             fulltext_hits=fulltext_hits,
+            style_profile=style_profile,
         )
         messages[-1]["content"] += AGENT_TOOL_GUIDANCE
     except Exception as exc:  # noqa: BLE001 — 提示词构建失败一律回退单发

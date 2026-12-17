@@ -50,6 +50,7 @@ vi.mock('../../../shared/api/researchWritingApi', async (importOriginal) => {
       ...actual.researchWritingApi,
       listTemplates: vi.fn(),
       standaloneOutline: vi.fn(),
+      standaloneBilingualAbstract: vi.fn(),
     },
   };
 });
@@ -372,6 +373,31 @@ describe('StandaloneToolPage', () => {
     expect(screen.getByText('参与文献 2 篇')).toBeTruthy();
     expect(screen.getByText('方法')).toBeTruthy();
     expect(screen.getByText(/文献池外引用键已剔除：ghost/)).toBeTruthy();
+  });
+
+  it('双语摘要：页签可切换，运行后展示中英文摘要与关键词', async () => {
+    vi.mocked(researchWritingApi.standaloneBilingualAbstract).mockResolvedValue({
+      language_pair: 'zh-en',
+      zh: { abstract: '中文摘要正文。', keywords: ['检索增强', '幻觉检测'] },
+      en: { abstract: 'English abstract text.', keywords: ['RAG'] },
+    });
+    renderPage('/research?tool=review');
+
+    fireEvent.click(screen.getByRole('button', { name: '双语摘要' }));
+    expect(screen.getByRole('heading', { name: '双语摘要' })).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(/粘贴论文稿件/), {
+      target: { value: '稿件正文。' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '生成摘要' }));
+
+    await waitFor(() => expect(screen.getByText('中文摘要正文。')).toBeTruthy());
+    expect(researchWritingApi.standaloneBilingualAbstract).toHaveBeenCalledWith({
+      draft: '稿件正文。',
+    });
+    expect(screen.getByText('English abstract text.')).toBeTruthy();
+    expect(screen.getByText(/关键词：检索增强；幻觉检测/)).toBeTruthy();
+    expect(screen.getByText(/Keywords: RAG/)).toBeTruthy();
   });
 
   it('项目选择器：切换项目后写回 ?project= 并传给工具', async () => {
