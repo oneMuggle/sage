@@ -57,9 +57,7 @@ export function formatQuestionDialogMarkdown(
     `- **自定义输入**: ${custom.trim() || '无'}`,
     '',
     '## 候选选项',
-    ...question.options.map(
-      (o) => `- **${o.label}**${o.description ? `: ${o.description}` : ''}`,
-    ),
+    ...question.options.map((o) => `- **${o.label}**${o.description ? `: ${o.description}` : ''}`),
   ];
   return lines.join('\n');
 }
@@ -81,10 +79,18 @@ export function formatQuestionDialogJson(
   );
 }
 
+/** 倒计时显示（mm:ss） */
+function formatRemaining(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export function QuestionDialog() {
   const { t } = useI18n();
   const currentQuestion = useQuestionState((s) => s.currentQuestion);
-  const resolve = useQuestionState((s) => s.resolve);
+  const resolveRequest = useQuestionState((s) => s.resolveRequest);
   // 已选选项 label（不可变数组；single-select 时替换，multi-select 时切换）
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [custom, setCustom] = useState('');
@@ -95,12 +101,37 @@ export function QuestionDialog() {
   // currentQuestion，组件不卸载，必须显式重置）；并主动夺取焦点 ——
   // 用户可能正在聊天输入框打字，遮罩不聚焦则键盘快捷键（Esc/数字/Enter）收不到。
   const requestId = currentQuestion?.request_id ?? null;
+  const timed = currentQuestion?.timed === true;
+  const expiresAt = timed ? currentQuestion?.expires_at : undefined;
+  const lateExpiresAt = timed ? currentQuestion?.late_expires_at : undefined;
+  // P2-X：定时提问倒计时时钟 —— 每 500ms 推进一次触发重渲染；剩余秒数与
+  // 过期判定由当前时钟同步推导（首帧/切换提问不出现虚假 0:00 或陈旧帧）。
+  const [clockMs, setClockMs] = useState(0);
   useEffect(() => {
     setSelected([]);
     setCustom('');
     setSubmitting(false);
     if (requestId) overlayRef.current?.focus();
   }, [requestId]);
+  useEffect(() => {
+    if (typeof expiresAt !== 'number' && typeof lateExpiresAt !== 'number') return;
+    const tick = (): void => setClockMs(Date.now());
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [expiresAt, lateExpiresAt]);
+
+  const nowMs = Math.max(clockMs, Date.now());
+  const remainingSecs =
+    typeof expiresAt === 'number' ? Math.max(0, Math.ceil(expiresAt - nowMs / 1000)) : null;
+  const expired = remainingSecs === 0;
+  const lateExpired = typeof lateExpiresAt === 'number' && nowMs >= lateExpiresAt * 1000;
+  // 迟到窗口关闭后服务端已丢弃该请求：按 request_id 精确关闭该对话框
+  // （不动其它会话的待答提问）。
+  useEffect(() => {
+    if (!lateExpired || !requestId) return;
+    resolveRequest(requestId);
+  }, [lateExpired, requestId, resolveRequest]);
 
   if (!currentQuestion) return null;
 
@@ -118,6 +149,7 @@ export function QuestionDialog() {
   const submit = async (answers: readonly string[], customValue: string | null): Promise<void> => {
     if (submitting) return;
     const requestIdAtSubmit = currentQuestion.request_id;
+    const wasExpired = expired;
     setSubmitting(true);
     try {
       const resp = await invoke<AnswerResponse>('questions_answer', {
@@ -127,18 +159,19 @@ export function QuestionDialog() {
       });
       if (!resp || resp.ok !== true) {
         toast.error(`${t('question.toast.failed')}: ${resp?.error ?? 'unknown'}`);
+      } else if (wasExpired) {
+        // P2-X：超时后的提交走迟到回答分支 —— 告知用户答案已补送。
+        toast.success(t('question.timed.late_sent'));
       }
     } catch (err) {
       toast.error(
         `${t('question.toast.failed')}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
-      // 无论 ok/error 都关闭 — 理由见文件头注。但仅当 store 中仍是本次
-      // 提交的提问时关闭：若提交在途时新提问 (Q2) 已到达，Q1 的 finally
-      // 不能把 Q2 的对话框一并清掉（否则 Q2 会静默走超时软默认）
-      if (useQuestionState.getState().currentQuestion?.request_id === requestIdAtSubmit) {
-        resolve();
-      }
+      // 无论 ok/error 都关闭 — 理由见文件头注。按 request_id 精确关闭：若
+      // 提交在途时新提问 (Q2) 已到达，Q1 的 finally 不能把 Q2 的对话框一并
+      // 清掉；也不波及其它会话的待答提问。
+      resolveRequest(requestIdAtSubmit);
     }
   };
 
@@ -151,8 +184,13 @@ export function QuestionDialog() {
   };
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
-    // Escape = 空提交（= 超时语义；不做静默关闭，后端软结果一致）
+    // Escape = 空提交（= 超时语义；不做静默关闭，后端软结果一致）。
+    // P2-X：已超时的定时提问仅关闭对话框（agent 已继续，空提交无意义）。
     if (e.key === 'Escape') {
+      if (expired) {
+        resolveRequest(currentQuestion.request_id);
+        return;
+      }
       void submit([], null);
       return;
     }
@@ -221,6 +259,23 @@ export function QuestionDialog() {
             ) : null}
           </p>
 
+          {remainingSecs !== null && !expired ? (
+            <div
+              data-testid="question-countdown"
+              className="text-xs text-text-secondary tabular-nums"
+            >
+              {t('question.timed.remaining')} {formatRemaining(remainingSecs)}
+            </div>
+          ) : null}
+          {expired ? (
+            <div
+              data-testid="question-timed-out-banner"
+              className="rounded border border-warning/60 bg-warning/10 px-2.5 py-2 text-xs text-warning"
+            >
+              {t('question.timed.expired')}
+            </div>
+          ) : null}
+
           <div role={multi ? 'group' : 'radiogroup'} className="space-y-2">
             {currentQuestion.options.map((opt, index) => {
               const checked = selected.includes(opt.label);
@@ -229,9 +284,7 @@ export function QuestionDialog() {
                   key={`${opt.label}-${index}`}
                   data-testid={`question-option-${index}`}
                   className={`flex items-start gap-2 p-2.5 rounded border cursor-pointer select-none transition-colors ${
-                    checked
-                      ? 'border-primary bg-primary/10'
-                      : 'border-border hover:bg-bg-hover'
+                    checked ? 'border-primary bg-primary/10' : 'border-border hover:bg-bg-hover'
                   }`}
                 >
                   <input

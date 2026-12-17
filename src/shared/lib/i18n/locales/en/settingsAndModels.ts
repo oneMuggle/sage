@@ -397,6 +397,10 @@ export const enSettingsAndModels = {
   'question.shortcut_hint': 'Number keys to select · Enter to submit · Esc to skip',
   'question.multi_hint': '(multi-select)',
   'question.toast.failed': 'Failed to submit answer',
+  'question.timed.remaining': 'Remaining',
+  'question.timed.expired':
+    'Timed out — the agent has continued. You can still submit; the answer will be delivered as a follow-up message.',
+  'question.timed.late_sent': 'Delivered as a follow-up message',
 
   // ─── M1 settings: tool permissions ─
   'settings.font.ui': 'Interface font',

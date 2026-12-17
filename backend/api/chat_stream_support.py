@@ -262,6 +262,9 @@ def _format_delivery_note(item) -> str:
         return f"【后台子代理完成·补达】任务：{item.description}\n结果：{item.content}"
     if item.kind == "cancelled":
         return f"【后台子代理已取消·补达】任务：{item.description}"
+    # P2-X（2026-12-17）：定时提问的迟到回答（run 已结束 → 下次轮次补达）。
+    if item.kind == "late_answer":
+        return item.content
     return f"【后台子代理失败·补达】任务：{item.description}\n错误：{item.content}"
 
 

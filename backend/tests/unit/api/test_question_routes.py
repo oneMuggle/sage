@@ -92,6 +92,37 @@ def test_answer_body_extra_forbid():
         QuestionAnswerBody(answers=["a"], unknown_field="x")
 
 
+@pytest.mark.asyncio()
+async def test_answer_payload_too_large_returns_error(monkeypatch):
+    """P2-X M4：回答载荷超限（条数/单项/custom 长度）→ answer_too_large。"""
+    called = []
+    gate = SimpleNamespace(answer=lambda rid, answers, custom: called.append(rid) or True)
+    _patch_gate(monkeypatch, gate)
+
+    too_many = await qr.answer_question(
+        "q1",
+        QuestionAnswerBody(answers=["a"] * (qr.MAX_ANSWERS_PER_QUESTION + 1)),
+        _FakeRequest(),
+    )
+    assert too_many == {"ok": False, "error": "answer_too_large"}
+
+    item_too_long = await qr.answer_question(
+        "q1",
+        QuestionAnswerBody(answers=["x" * (qr.MAX_ANSWER_ITEM_CHARS + 1)]),
+        _FakeRequest(),
+    )
+    assert item_too_long == {"ok": False, "error": "answer_too_large"}
+
+    custom_too_long = await qr.answer_question(
+        "q1",
+        QuestionAnswerBody(custom="y" * (qr.MAX_CUSTOM_ANSWER_CHARS + 1)),
+        _FakeRequest(),
+    )
+    assert custom_too_long == {"ok": False, "error": "answer_too_large"}
+    # 超限请求不会触达 gate.answer
+    assert called == []
+
+
 # ---------------------------------------------------------------------------
 # origin 守卫
 # ---------------------------------------------------------------------------
