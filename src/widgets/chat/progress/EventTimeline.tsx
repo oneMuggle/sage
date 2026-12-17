@@ -59,6 +59,7 @@ function eventLabel(eventType: string): string {
     'run.paused': '运行暂停',
     'run.resumed': '运行恢复',
     'run.plan.updated': '计划更新',
+    'plan.drift': '计划漂移',
   };
   return map[eventType] ?? eventType;
 }
