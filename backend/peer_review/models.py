@@ -98,6 +98,8 @@ class ReviewerReport:
     summary: str = ""
     # 反驳强度 1-5，仅 devils_advocate 使用
     rebuttal_strength: int = 0
+    #: LLM 调用失败/超时降级出的空报告标记（校准等严格路径据此判失败）。
+    failed: bool = False
 
     @property
     def max_severity(self) -> Optional[Severity]:
