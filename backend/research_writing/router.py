@@ -21,8 +21,12 @@ from typing import Callable, List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from backend.research_writing.anti_leakage import extract_material_gaps
 from backend.research_writing.assembler import AssemblerError, assemble_draft
 from backend.research_writing.docx_export import render_docx
+from backend.research_writing.enhancements_router import (
+    create_writing_enhancements_router,
+)
 from backend.research_writing.inputs import (
     InputError,
     load_passport,
@@ -101,6 +105,9 @@ class WritingSessionDTO(BaseModel):
     outline: Optional[WritingOutlineDTO]
     sections: List[SectionStateDTO]
     draft: str = ""
+    style_profile: Optional[dict] = None
+    bilingual_abstract: Optional[dict] = None
+    material_gaps: List[dict] = []
     created_at: str
     updated_at: str
 
@@ -173,6 +180,13 @@ def create_writing_router(
             raise HTTPException(
                 status_code=503, detail=f"LLM 不可用: {exc}"
             ) from exc
+
+    def _require_llm():
+        writer = _require_writer()
+        llm = getattr(writer, "llm", None)
+        if llm is None:
+            raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+        return llm
 
     @router.get("/templates", response_model=List[TemplateDTO])
     def templates_endpoint():
@@ -449,6 +463,7 @@ def create_writing_router(
                 claims=inputs.passport.claims,
                 fulltext_hits=fulltext_hits,
                 workspace_path=session.workspace_path,
+                style_profile=session.style_profile,
             )
         if draft is None:
             draft = await writer.generate(
@@ -458,6 +473,7 @@ def create_writing_router(
                 papers=inputs.passport.papers,
                 claims=inputs.passport.claims,
                 fulltext_hits=fulltext_hits,
+                style_profile=session.style_profile,
             )
         state = SectionState(
             section_id=section_id,
@@ -552,6 +568,12 @@ def create_writing_router(
             session,
             draft=draft,
             status=WritingSessionStatus.ASSEMBLED,
+            # 重新汇编且草稿变化时旧双语摘要失效（需基于新稿重新生成）。
+            bilingual_abstract=(
+                session.bilingual_abstract
+                if draft == session.draft
+                else None
+            ),
         )
         repo.update_session(updated)
         return _session_to_dto(repo.get(session_id))
@@ -600,6 +622,12 @@ def create_writing_router(
         create_standalone_writing_router(
             outline_agent_factory,
             standalone_papers_provider=standalone_papers_provider,
+            llm_resolver=_require_llm,
+        )
+    )
+    router.include_router(
+        create_writing_enhancements_router(
+            writing_repo_factory, _require_llm, _session_to_dto
         )
     )
 
@@ -728,6 +756,11 @@ def _session_to_dto(session: WritingSession) -> WritingSessionDTO:
             for state in session.sections
         ],
         draft=session.draft,
+        style_profile=session.style_profile,
+        bilingual_abstract=session.bilingual_abstract,
+        material_gaps=[
+            gap.to_dict() for gap in extract_material_gaps(session.draft)
+        ],
         created_at=session.created_at.isoformat(),
         updated_at=session.updated_at.isoformat(),
     )

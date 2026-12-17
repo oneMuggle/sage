@@ -87,6 +87,7 @@ class _FakeSectionWriter:
         claims=None,
         extra_instruction=None,
         fulltext_hits=(),
+        style_profile=None,
     ):
         content = f"{plan.title}正文，引用 [cite:p1]。"
         requires = (

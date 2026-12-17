@@ -107,3 +107,27 @@ def test_fulltext_hits_injected_only_for_allowed_keys():
     assert "（全文）" in user
     assert "白名单外全文证据" not in user
     assert "无键全文证据" not in user
+
+
+def test_system_prompt_carries_anti_leakage_directive():
+    from backend.research_writing.prompts import SYSTEM_SECTION_WRITING
+
+    assert "[MATERIAL GAP" in SYSTEM_SECTION_WRITING
+    assert "材料隔离" in SYSTEM_SECTION_WRITING
+    assert "事实性内容" in SYSTEM_SECTION_WRITING
+    messages = build_section_writing_messages(_brief(), _plan(["p1"]), papers=[])
+    assert "[MATERIAL GAP" in messages[0]["content"]
+
+
+def test_style_profile_injected_as_soft_guidance():
+    from backend.research_writing.style_profile import build_style_profile
+
+    profile = build_style_profile(["The study found results. However, it may vary."])
+    user = build_section_writing_messages(
+        _brief(), _plan(["p1"]), style_profile=profile.to_dict()
+    )[1]["content"]
+    assert "风格校准" in user
+    assert "学科规范" in user
+    assert "however" in user
+    plain = build_section_writing_messages(_brief(), _plan(["p1"]))[1]["content"]
+    assert "风格校准" not in plain

@@ -123,7 +123,63 @@ DTO 增加 `draft` 字段；`create_writing_router` 增加 `section_writer_facto
   `test_standalone_outline_router.py` 8 例（显式模板 + 文献池 source_keys 强校验 /
   自动选模板 / 400 / 无项目空池 / provider 失败 fail-open / 422 / 503）。
 
-## 十、相关文档
+## 十、写作增强：anti-leakage、风格校准、双语摘要（2026-12-17）
+
+对标 ARS `academic-paper`（anti_leakage_protocol / style_calibration_protocol /
+abstract_bilingual_agent）落地写作增强三件套；计划：`docs/plans/2026-12-17_writing-enhancements-p1-6.md`。
+
+### 1. anti-leakage 材料缺口（`backend/research_writing/anti_leakage.py`）
+
+- `MATERIAL_GAP_RE` 匹配 `[MATERIAL GAP]` / `[MATERIAL GAP: 缺口说明]`（大小写不敏感，
+  冒号兼容全角）；`extract_material_gaps(text, max_gaps=20)` → `MaterialGap{note, snippet, paragraph}`。
+- 分节写作系统提示（`SYSTEM_SECTION_WRITING`）新增材料隔离硬约束：事实性内容（主张、数据、
+  引用、实验流程）只能来自给定材料（brief / 文献卡片 / 证据片段 / claims）；材料未覆盖的大纲
+  要点写 `[MATERIAL GAP: 缺口说明]` 占位，不凭记忆补全；不得引入白名单外引用；方法节只描述
+  材料记载内容。agentic writer 的 `AGENT_TOOL_GUIDANCE` 同步提示（工具探索仍无法覆盖 → 占位）。
+- `check_writing_quality` 新增 advisory kind `material_gap`（见 §206）；`WritingSessionDTO`
+  新增读时派生字段 `material_gaps`（扫描 `draft`，汇编稿 / 导入稿适用；分节写作期间看每节
+  quality 的 `material_gap`）。
+- 前端：章节卡质量提示标签「材料缺口」；汇编视图与定稿页展示未补齐缺口数量与摘录（纯提示，
+  不阻塞确认/导出）。
+
+### 2. 风格校准（`backend/research_writing/style_profile.py`）
+
+- 纯函数 `build_style_profile(samples)`（1–5 篇，空 400）：确定性统计句长（均值/标准差）、
+  每段句数、谨慎措辞 / 衔接词 / 引述动词 top-3（中英词表）；`StyleProfile.to_dict/from_dict`
+  （读侧容错返回 None）；`format_style_guidance` 渲染优先级声明
+  （学科规范（硬性）> 目标期刊惯例（强）> 个人风格（软性））+ 统计摘要。
+- 端点（`enhancements_router.py` 子路由挂到 `create_writing_router`，主 router 防超 800 行棘轮）：
+  `POST /api/v1/research-writing/sessions/{id}/style-profile` `{samples: [str]}` → 存
+  `writing_sessions.style_profile_json`，返回会话 DTO；`DELETE .../style-profile` 清除。
+- 注入：`build_section_writing_messages(..., style_profile=...)` 追加「风格校准（软性指引）」块；
+  `generate_section` 把 `session.style_profile` 透传给单发 `SectionWriter` 与 agentic writer。
+- 存储：`writing_sessions` 幂等 ALTER 增 `style_profile_json TEXT`。
+
+### 3. 双语摘要（`backend/research_writing/bilingual_abstract.py`）
+
+- `generate_bilingual_abstract(llm, draft, language_pair="zh-en")`：prompt 要求两版独立撰写
+  （非逐字翻译）、结构对齐（背景/目的/方法/发现/意义）、摘要不含引用、中文 200-300 字 /
+  英文 150-250 词、各 3-6 关键词；严格 JSON `{"zh":{"abstract","keywords"},"en":{...}}`；
+  `parse_bilingual_abstract` 容忍 ```json 围栏、去重截断关键词（≤8），非法形状抛 ValueError；
+  LLM/空响应/解析失败统一 RuntimeError（路由 422）。
+- 端点：`POST /sessions/{id}/bilingual-abstract` `{language_pair?}`——需已汇编 draft（否则 409）、
+  无 LLM 503、解析失败 422；结果存 `writing_sessions.bilingual_abstract_json`，返回会话 DTO。
+  `POST /standalone/bilingual-abstract` `{draft, language_pair?}`——空稿 / 非法语言对 400、
+  无 LLM 503、解析失败 422，不落库直接返回 `{language_pair, zh, en}`。
+- 前端：`BilingualAbstractPanel`（WritingWorkspace 汇编视图 + FinalizeStage）+ 只读渲染
+  `BilingualAbstractRenderer` + 单环节第 6 页签「双语摘要」（`/research?tool=bilingual-abstract`，
+  `BilingualAbstractTool`）；4 个新 IPC（`research_writing_set_style_profile` /
+  `research_writing_clear_style_profile` / `research_writing_bilingual_abstract` /
+  `research_writing_standalone_bilingual_abstract`，manifest 536 条）。
+- 会话 DTO 新增可选字段 `style_profile` / `bilingual_abstract` / `material_gaps`。
+
+**测试**：后端 `test_anti_leakage.py` 7 + `test_style_profile.py` 8 + `test_bilingual_abstract.py` 9
++ `test_writing_enhancements_router.py` 8（风格校准读写/透传、材料缺口派生、双语摘要端点
+400/404/409/422/503、单环节双语摘要、重新汇编摘要失效）+ quality/prompts/store 各新增；
+前端 WritingStage / FinalizeStage / StandaloneToolPage 新增 4 例
+（research-workspace + IPC contract 共 166 passed）。
+
+## 十一、相关文档
 
 - [§193 科研流水线状态机与 checkpoint 推进闭环](./193-research-pipeline-state-machine.md)
 - [§195 文献调研 HTTP API 与科研工作区接管](./195-literature-http-api.md)

@@ -13,6 +13,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.data.database import _SQLITE_LOCK, Database
+from backend.research_writing.bilingual_abstract import (
+    normalize_bilingual_abstract,
+)
 from backend.research_writing.models import (
     SectionState,
     SectionStatus,
@@ -21,6 +24,7 @@ from backend.research_writing.models import (
     WritingSessionStatus,
     outline_from_dict,
 )
+from backend.research_writing.style_profile import StyleProfile
 
 
 def _serialize_outline(outline: Optional[WritingOutline]) -> Optional[str]:
@@ -33,6 +37,23 @@ def _serialize_verification(verification: Optional[Dict[str, Any]]) -> Optional[
     if verification is None:
         return None
     return json.dumps(verification)
+
+
+def _serialize_json_field(payload: Optional[Dict[str, Any]]) -> Optional[str]:
+    if payload is None:
+        return None
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _parse_optional_json(raw: Optional[str]) -> Optional[Dict[str, Any]]:
+    """解析可空 JSON 列；损坏 / 非对象一律按 None（读侧 fail-open）。"""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _now_iso() -> str:
@@ -87,6 +108,16 @@ class WritingSessionRepository:
                 # 旧库安全迁移：P0-4 新增汇编草稿列。
                 conn.execute(
                     "ALTER TABLE writing_sessions ADD COLUMN draft TEXT NOT NULL DEFAULT ''"
+                )
+            if "style_profile_json" not in columns:
+                # P1-6：风格校准画像列。
+                conn.execute(
+                    "ALTER TABLE writing_sessions ADD COLUMN style_profile_json TEXT"
+                )
+            if "bilingual_abstract_json" not in columns:
+                # P1-6：双语摘要列。
+                conn.execute(
+                    "ALTER TABLE writing_sessions ADD COLUMN bilingual_abstract_json TEXT"
                 )
             if not caller_owns_transaction:
                 conn.commit()
@@ -169,7 +200,8 @@ class WritingSessionRepository:
                    SET title = ?, status = ?, outline_json = ?,
                        workspace_id = ?, workspace_path = ?,
                        ideation_session_id = ?, passport_dir = ?,
-                       template_id = ?, draft = ?, updated_at = ?
+                       template_id = ?, draft = ?, style_profile_json = ?,
+                       bilingual_abstract_json = ?, updated_at = ?
                    WHERE id = ?""",
                 (
                     session.title,
@@ -181,6 +213,8 @@ class WritingSessionRepository:
                     session.passport_dir,
                     session.template_id,
                     session.draft,
+                    _serialize_json_field(session.style_profile),
+                    _serialize_json_field(session.bilingual_abstract),
                     _now_iso(),
                     str(session.id),
                 ),
@@ -308,6 +342,20 @@ class WritingSessionRepository:
             else None
         )
         sections = self._load_sections(uuid.UUID(row["id"]))
+        keys = row.keys()
+        raw_profile = _parse_optional_json(
+            row["style_profile_json"] if "style_profile_json" in keys else None
+        )
+        profile = (
+            StyleProfile.from_dict(raw_profile)
+            if raw_profile is not None
+            else None
+        )
+        raw_abstract = _parse_optional_json(
+            row["bilingual_abstract_json"]
+            if "bilingual_abstract_json" in keys
+            else None
+        )
         return WritingSession(
             id=uuid.UUID(row["id"]),
             workspace_id=row["workspace_id"],
@@ -319,7 +367,9 @@ class WritingSessionRepository:
             status=WritingSessionStatus(row["status"]),
             outline=outline,
             sections=tuple(sorted(sections, key=lambda state: state.position)),
-            draft=row["draft"] if "draft" in row.keys() else "",  # noqa: SIM118 — sqlite3.Row 的 in 检查值
+            draft=row["draft"] if "draft" in keys else "",
+            style_profile=profile.to_dict() if profile is not None else None,
+            bilingual_abstract=normalize_bilingual_abstract(raw_abstract),
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
         )

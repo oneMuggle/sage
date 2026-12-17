@@ -1,8 +1,8 @@
 /**
  * 单环节工具页：不初始化/不推进 9 阶段流水线，单独运行
- * 模拟审稿 / 完整性检查 / 引用检查 / 生成大纲 / 事实核查。
+ * 模拟审稿 / 完整性检查 / 引用检查 / 生成大纲 / 事实核查 / 双语摘要。
  *
- * 路由：/research?tool=review|integrity|citation|outline|fact-check[&project=<id>]
+ * 路由：/research?tool=review|integrity|citation|outline|fact-check|bilingual-abstract[&project=<id>]
  */
 
 import { ArrowLeft } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { projectApi, type ProjectSummary } from '../../../shared/api';
 
+import { BilingualAbstractTool } from './BilingualAbstractTool';
 import { CitationTool } from './CitationTool';
 import { FactCheckTool } from './FactCheckTool';
 import { IntegrityTool } from './IntegrityTool';
@@ -23,6 +24,7 @@ export const STANDALONE_TOOLS = [
   'citation',
   'outline',
   'fact-check',
+  'bilingual-abstract',
 ] as const;
 export type StandaloneToolId = (typeof STANDALONE_TOOLS)[number];
 
@@ -37,6 +39,7 @@ const TOOL_TABS: Array<{ id: StandaloneToolId; label: string }> = [
   { id: 'citation', label: '引用检查' },
   { id: 'outline', label: '生成大纲' },
   { id: 'fact-check', label: '事实核查' },
+  { id: 'bilingual-abstract', label: '双语摘要' },
 ];
 
 export function StandaloneToolPage({ tool }: { tool: StandaloneToolId }) {
@@ -134,6 +137,7 @@ export function StandaloneToolPage({ tool }: { tool: StandaloneToolId }) {
         {tool === 'citation' && <CitationTool projectId={poolProjectId} />}
         {tool === 'outline' && <OutlineTool projectId={poolProjectId} />}
         {tool === 'fact-check' && <FactCheckTool projectId={poolProjectId} />}
+        {tool === 'bilingual-abstract' && <BilingualAbstractTool />}
       </div>
     </div>
   );
