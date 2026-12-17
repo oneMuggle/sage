@@ -26,6 +26,9 @@ vi.mock('../../../shared/api/researchWritingApi', () => ({
     saveSection: vi.fn(),
     confirmSection: vi.fn(),
     assemble: vi.fn(),
+    setStyleProfile: vi.fn(),
+    clearStyleProfile: vi.fn(),
+    generateBilingualAbstract: vi.fn(),
   },
 }));
 
@@ -263,5 +266,85 @@ describe('WritingStage', () => {
       expect(useResearchWorkspaceStore.getState().draft).toBe('# 新汇编稿\n\n方法正文 [cite:p1]。'),
     );
     expect(mockWriting.assemble).toHaveBeenCalledWith('s1');
+  });
+
+  it('风格校准：粘贴样本分析并展示画像，可清除', async () => {
+    const profile = {
+      sample_count: 2,
+      sentence_count: 4,
+      paragraph_count: 1,
+      avg_sentence_words: 8.5,
+      sentence_length_std: 1.2,
+      avg_sentences_per_paragraph: 4,
+      hedging_terms: [{ term: 'may', count: 2 }],
+      transition_terms: [{ term: 'however', count: 1 }],
+      reporting_verbs: [],
+    };
+    mockWriting.listTemplates.mockResolvedValue([]);
+    mockWriting.listSessions.mockResolvedValue([makeSession()]);
+    mockWriting.setStyleProfile.mockResolvedValue(makeSession({ style_profile: profile }));
+
+    render(<WritingStage />);
+
+    const editor = await screen.findByPlaceholderText(/生成或手动撰写本节正文/);
+    fireEvent.change(editor, { target: { value: '未保存的编辑段落' } });
+
+    fireEvent.click(await screen.findByText(/风格校准（可选）/));
+    fireEvent.change(screen.getByLabelText('写作样本'), {
+      target: { value: 'However, it may vary.\n---\nThe study may fail.' },
+    });
+    fireEvent.click(screen.getByText('分析写作风格'));
+
+    await waitFor(() =>
+      expect(mockWriting.setStyleProfile).toHaveBeenCalledWith('s1', [
+        'However, it may vary.',
+        'The study may fail.',
+      ]),
+    );
+    expect(await screen.findByText(/已应用 · 2 篇样本/)).toBeInTheDocument();
+    expect(screen.getByText(/平均句长 8.5 词/)).toBeInTheDocument();
+    // 风格校准不清空章节编辑框中未保存的草稿
+    expect((editor as HTMLTextAreaElement).value).toBe('未保存的编辑段落');
+
+    mockWriting.clearStyleProfile.mockResolvedValue(makeSession({ style_profile: null }));
+    fireEvent.click(screen.getByText('清除风格校准'));
+    await waitFor(() => expect(mockWriting.clearStyleProfile).toHaveBeenCalledWith('s1'));
+  });
+
+  it('汇编视图展示材料缺口提示并可生成双语摘要', async () => {
+    const abstract = {
+      language_pair: 'zh-en',
+      zh: { abstract: '中文摘要正文。', keywords: ['检索增强'] },
+      en: { abstract: 'English abstract text.', keywords: ['RAG'] },
+    };
+    const assembled = makeSession({
+      status: 'assembled',
+      draft: '# 标题\n\n方法 [MATERIAL GAP: 缺少实验参数] 待补。',
+      material_gaps: [
+        {
+          note: '缺少实验参数',
+          snippet: '方法 [MATERIAL GAP: 缺少实验参数] 待补。',
+          paragraph: 1,
+        },
+      ],
+    });
+    mockWriting.listTemplates.mockResolvedValue([]);
+    mockWriting.listSessions.mockResolvedValue([assembled]);
+    mockWriting.generateBilingualAbstract.mockResolvedValue({
+      ...assembled,
+      bilingual_abstract: abstract,
+    });
+
+    render(<WritingStage />);
+
+    expect(await screen.findByText(/仍有 1 处材料缺口/)).toBeInTheDocument();
+    expect(screen.getByText(/【缺少实验参数】/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('生成双语摘要'));
+
+    await waitFor(() => expect(mockWriting.generateBilingualAbstract).toHaveBeenCalledWith('s1'));
+    expect(await screen.findByText('中文摘要正文。')).toBeInTheDocument();
+    expect(screen.getByText('English abstract text.')).toBeInTheDocument();
+    expect(screen.getByText(/关键词：检索增强/)).toBeInTheDocument();
   });
 });

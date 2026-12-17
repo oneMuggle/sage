@@ -127,6 +127,96 @@ def test_update_session_not_found(repo):
         repo.update_session(session)
 
 
+def test_style_profile_and_bilingual_abstract_roundtrip(repo):
+    from dataclasses import replace
+
+    profile = {
+        "sample_count": 1,
+        "sentence_count": 2,
+        "paragraph_count": 1,
+        "avg_sentence_words": 4.0,
+        "sentence_length_std": 0.0,
+        "avg_sentences_per_paragraph": 2.0,
+        "hedging_terms": [{"term": "may", "count": 1}],
+        "transition_terms": [],
+        "reporting_verbs": [],
+    }
+    abstract = {
+        "language_pair": "zh-en",
+        "zh": {"abstract": "中文摘要", "keywords": ["甲"]},
+        "en": {"abstract": "en", "keywords": ["a"]},
+    }
+    session = _make_session()
+    repo.create(session)
+    repo.update_session(
+        replace(session, style_profile=profile, bilingual_abstract=abstract)
+    )
+    loaded = repo.get(session.id)
+    assert loaded.style_profile == profile
+    assert loaded.bilingual_abstract == abstract
+    repo.update_session(
+        replace(loaded, style_profile=None, bilingual_abstract=None)
+    )
+    reloaded = repo.get(session.id)
+    assert reloaded.style_profile is None
+    assert reloaded.bilingual_abstract is None
+
+
+def test_malformed_json_columns_read_as_none(repo, db):
+    session = _make_session()
+    repo.create(session)
+    conn = db.get_connection()
+    conn.execute(
+        "UPDATE writing_sessions SET style_profile_json = ?, "
+        "bilingual_abstract_json = ? WHERE id = ?",
+        ('{"bad": 1}', '{"zh": {}}', str(session.id)),
+    )
+    conn.commit()
+    loaded = repo.get(session.id)
+    assert loaded.style_profile is None
+    assert loaded.bilingual_abstract is None
+
+
+def test_ensure_schema_migrates_old_session_table(db):
+    """旧库（无 draft / style_profile_json / bilingual_abstract_json 列）安全迁移。"""
+    conn = db.get_connection()
+    conn.execute(
+        """
+        CREATE TABLE writing_sessions (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT,
+            workspace_path TEXT NOT NULL,
+            ideation_session_id TEXT,
+            passport_dir TEXT,
+            template_id TEXT,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL,
+            outline_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """INSERT INTO writing_sessions
+           (id, workspace_id, workspace_path, ideation_session_id,
+            passport_dir, template_id, title, status, outline_json,
+            created_at, updated_at)
+           VALUES ('00000000-0000-0000-0000-000000000001', NULL, '/tmp/ws',
+                   NULL, NULL, NULL, '旧会话', 'drafting', NULL,
+                   '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')"""
+    )
+    conn.commit()
+    repository = WritingSessionRepository(db)
+    repository.ensure_schema()
+    loaded = repository.get(uuid.UUID("00000000-0000-0000-0000-000000000001"))
+    assert loaded is not None
+    assert loaded.title == "旧会话"
+    assert loaded.draft == ""
+    assert loaded.style_profile is None
+    assert loaded.bilingual_abstract is None
+
+
 def test_update_section(repo):
     outline = _make_outline()
     session = _make_session(outline=outline)

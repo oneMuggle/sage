@@ -18,6 +18,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.research_ideation.models import RQBrief
+from backend.research_writing.bilingual_abstract import (
+    DEFAULT_LANGUAGE_PAIR,
+    generate_bilingual_abstract,
+    validate_language_pair,
+)
 from backend.research_writing.models import WritingSession, WritingSessionStatus
 from backend.research_writing.outline import OutlineArchitect
 from backend.research_writing.templates import get_template
@@ -43,6 +48,11 @@ class StandaloneOutlineResponse(BaseModel):
     paper_count: int
     sections: List[dict]
     rejected_keys: List[str]
+
+
+class StandaloneBilingualAbstractRequest(BaseModel):
+    draft: str
+    language_pair: str = DEFAULT_LANGUAGE_PAIR
 
 
 async def load_standalone_writing_papers(
@@ -103,6 +113,7 @@ async def _default_papers_provider(
 def create_standalone_writing_router(
     outline_agent_factory: Callable[[], OutlineArchitect],
     standalone_papers_provider: Optional[StandalonePapersProvider] = None,
+    llm_resolver: Optional[Callable[[], Any]] = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/standalone", tags=["research-writing"])
     provider = standalone_papers_provider or _default_papers_provider
@@ -185,10 +196,34 @@ def create_standalone_writing_router(
             rejected_keys=list(outline.rejected_keys),
         )
 
+    @router.post("/bilingual-abstract")
+    async def standalone_bilingual_abstract(
+        body: StandaloneBilingualAbstractRequest,
+    ):
+        """单环节双语摘要：不依赖会话；空稿 / 非法语言对 400、无 LLM 503。"""
+        draft = (body.draft or "").strip()
+        if not draft:
+            raise HTTPException(status_code=400, detail="draft 不能为空")
+        try:
+            language_pair = validate_language_pair(body.language_pair)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if llm_resolver is None:
+            raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+        llm = llm_resolver()
+        if llm is None:
+            raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+        try:
+            result = await generate_bilingual_abstract(llm, draft, language_pair)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return result.to_dict()
+
     return router
 
 
 __all__ = [
+    "StandaloneBilingualAbstractRequest",
     "StandaloneOutlineRequest",
     "StandaloneOutlineResponse",
     "StandalonePapersProvider",

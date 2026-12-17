@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
 
+from backend.research_writing.anti_leakage import extract_material_gaps
 from backend.research_writing.section_writer import CITATION_RE, count_words
 
 #: 所有问题均为建议级，不参与任何门禁判定。
@@ -26,6 +27,7 @@ KIND_THROAT_CLEARING = "throat_clearing"
 KIND_VAGUE_TERM = "vague_term"
 KIND_META_COMMENTARY = "meta_commentary"
 KIND_UNCITED_STRONG_CLAIM = "uncited_strong_claim"
+KIND_MATERIAL_GAP = "material_gap"
 
 #: 铺垫开场（英文大小写不敏感；中文直接子串匹配）。
 _THROAT_CLEARING_PHRASES: Tuple[str, ...] = (
@@ -251,6 +253,17 @@ def check_writing_quality(
                             ),
                         )
                     )
+        # 材料缺口在段落层扫描：占位说明内可含句末标点，按句切分会切碎标记。
+        for gap in extract_material_gaps(paragraph, max_gaps=cap):
+            sentence_issues.append(
+                WritingQualityIssue(
+                    kind=KIND_MATERIAL_GAP,
+                    severity=ADVISORY,
+                    paragraph=paragraph_index,
+                    snippet=_snippet(gap.snippet),
+                    suggestion="材料缺口占位符：补充对应材料后替换为正文（或删除该要点）",
+                )
+            )
 
     vague_issues: List[WritingQualityIssue] = []
     for term, suggestion in _VAGUE_TERMS:
@@ -311,6 +324,7 @@ def _cap_per_kind(
 
 __all__ = [
     "ADVISORY",
+    "KIND_MATERIAL_GAP",
     "KIND_META_COMMENTARY",
     "KIND_THROAT_CLEARING",
     "KIND_UNCITED_STRONG_CLAIM",

@@ -77,8 +77,48 @@ export interface WritingSessionView {
   outline: WritingOutlineView | null;
   sections: WritingSectionStateView[];
   draft: string;
+  /** 风格校准画像（确定性统计；null/缺省 = 未校准）。 */
+  style_profile?: WritingStyleProfileView | null;
+  /** 双语摘要（独立撰写中英文两版 + 关键词；null/缺省 = 未生成）。 */
+  bilingual_abstract?: BilingualAbstractView | null;
+  /** 汇编稿 / 导入稿中残留的 [MATERIAL GAP] 材料缺口（读时派生）。 */
+  material_gaps?: WritingMaterialGapView[];
   created_at: string;
   updated_at: string;
+}
+
+export interface StyleTermCountView {
+  term: string;
+  count: number;
+}
+
+export interface WritingStyleProfileView {
+  sample_count: number;
+  sentence_count: number;
+  paragraph_count: number;
+  avg_sentence_words: number;
+  sentence_length_std: number;
+  avg_sentences_per_paragraph: number;
+  hedging_terms: StyleTermCountView[];
+  transition_terms: StyleTermCountView[];
+  reporting_verbs: StyleTermCountView[];
+}
+
+export interface BilingualAbstractVersionView {
+  abstract: string;
+  keywords: string[];
+}
+
+export interface BilingualAbstractView {
+  language_pair: string;
+  zh: BilingualAbstractVersionView;
+  en: BilingualAbstractVersionView;
+}
+
+export interface WritingMaterialGapView {
+  note: string;
+  snippet: string;
+  paragraph: number;
 }
 
 export type CitationStyle = 'apa' | 'ieee';
@@ -265,6 +305,59 @@ export const researchWritingApi = {
         research_question: payload.researchQuestion,
         template_id: payload.templateId ?? null,
         project_id: payload.projectId ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 风格校准：从历史稿件样本提取确定性风格画像并存到会话。 */
+  async setStyleProfile(sessionId: string, samples: string[]): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_set_style_profile', {
+        session_id: sessionId,
+        samples,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 清除会话上的风格校准画像。 */
+  async clearStyleProfile(sessionId: string): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_clear_style_profile', {
+        session_id: sessionId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 从已汇编草稿生成双语摘要（独立撰写中英文两版 + 关键词）。 */
+  async generateBilingualAbstract(
+    sessionId: string,
+    languagePair = 'zh-en',
+  ): Promise<WritingSessionView> {
+    try {
+      return await invoke('research_writing_bilingual_abstract', {
+        session_id: sessionId,
+        language_pair: languagePair,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 单环节双语摘要：粘贴稿件直接生成（不落库）。 */
+  async standaloneBilingualAbstract(payload: {
+    draft: string;
+    languagePair?: string;
+  }): Promise<BilingualAbstractView> {
+    try {
+      return await invoke<BilingualAbstractView>('research_writing_standalone_bilingual_abstract', {
+        draft: payload.draft,
+        language_pair: payload.languagePair ?? 'zh-en',
       });
     } catch (error) {
       throw handleApiError(error);

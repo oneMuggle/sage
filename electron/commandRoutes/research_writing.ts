@@ -1,8 +1,8 @@
 /**
  * Research Writing IPC command routes.
  *
- * 12 个命令对应 backend/research_writing/router.py 的端点
- * （模板 / 会话 / 大纲 / 分节 / 汇编 / 导出 / 导入已有稿件）。
+ * 16 个命令对应 backend/research_writing/router.py 的端点
+ * （模板 / 会话 / 大纲 / 分节 / 汇编 / 导出 / 导入已有稿件 / 风格校准 / 双语摘要）。
  */
 import type { CommandRoute } from '../commands';
 
@@ -100,6 +100,28 @@ export const researchWritingRoutes: Record<string, CommandRoute> = {
       research_question: a.research_question,
       template_id: a.template_id ?? null,
       project_id: a.project_id ?? null,
+    }),
+  },
+  research_writing_set_style_profile: {
+    method: 'POST',
+    path: (a) => `${sessionPath(a)}/style-profile`,
+    body: (a) => ({ samples: a.samples ?? [] }),
+  },
+  research_writing_clear_style_profile: {
+    method: 'DELETE',
+    path: (a) => `${sessionPath(a)}/style-profile`,
+  },
+  research_writing_bilingual_abstract: {
+    method: 'POST',
+    path: (a) => `${sessionPath(a)}/bilingual-abstract`,
+    body: (a) => ({ language_pair: a.language_pair ?? 'zh-en' }),
+  },
+  research_writing_standalone_bilingual_abstract: {
+    method: 'POST',
+    path: () => '/api/v1/research-writing/standalone/bilingual-abstract',
+    body: (a) => ({
+      draft: a.draft,
+      language_pair: a.language_pair ?? 'zh-en',
     }),
   },
 };
