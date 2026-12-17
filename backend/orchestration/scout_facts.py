@@ -13,6 +13,8 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.orchestration.impact_brief import is_impact_brief_heading
+
 #: 展示条数上限（scout 本身 ≤ 10 条，这里是防御性上限）
 SCOUT_FACTS_MAX_ITEMS = 12
 
@@ -120,7 +122,7 @@ def parse_scout_facts(raw: str) -> List[Dict[str, str]]:
 _STRUCTURED_SECTIONS = ("相关文件", "关键事实", "架构与结构", "建议起点")
 #: facts 合并顺序：关键事实优先，便于 planner/前端先看结论。
 _FACTS_SECTION_ORDER = ("关键事实", "相关文件", "架构与结构", "建议起点")
-_SECTION_HEADER_RE = re.compile(r"^\s*#{1,4}\s*(?P<title>[^#\n]{1,40}?)\s*$")
+_SECTION_HEADER_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<title>[^#\n]{0,40}?)\s*$")
 
 #: 相关文件行：``路径:行号 — 说明``（也容忍无说明 / 冒号分隔）。
 _FILE_ITEM_RE = re.compile(
@@ -147,19 +149,32 @@ def _normalize_section_title(raw: str) -> str:
     return (raw or "").strip().strip("：:").strip()
 
 
+#: P2-Y：影响简报小节由 ``impact_brief.parse_impact_brief`` 单独解析 ——
+#: 本解析器把它当作独立边界小节跳过（不混入 facts/sections，防重复展示）。
+#: 标题判定与 ``impact_brief`` 共用 ``is_impact_brief_heading``（容忍
+#: ``影响简报（Impact Brief）`` 等括号变体，两边边界不分叉）。
+
+
 def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
     """解析 lite scout 的结构化小节输出（P1-4）。
 
     仅**精确四个已知小节**（相关文件/关键事实/架构与结构/建议起点，容忍尾
-    冒号）会切分小节；其它 ``#`` 开头的行按普通内容保留（绝不丢行）。每条
-    bullet 拆成 ``{text, source}``；相关文件行以路径为来源；同名小节合并。
-    小节全空 → 返回 ``None``（调用方回退既有 bullet 解析）。
+    冒号）会切分小节；``影响简报`` 小节（P2-Y）作为独立边界跳过（由
+    ``impact_brief.parse_impact_brief`` 单独解析），其内部更深标题一并跳过、
+    同级/更高级的其它未知小节退出跳过后照常保留为内容（绝不丢行）；其它
+    ``#`` 开头的行按普通内容保留。每条 bullet 拆成 ``{text, source}``；
+    相关文件行以路径为来源；同名小节合并。小节全空 → 返回 ``None``（调用方
+    回退既有 bullet 解析）；但若检测到影响简报小节则返回空结构（避免回退
+    把简报内容重复混入 facts）。
     """
     if not raw or "#" not in raw:
         return None
     known = set(_STRUCTURED_SECTIONS)
     sections: List[Dict[str, Any]] = []
     current: Optional[Dict[str, Any]] = None
+    skipping = False
+    skip_level = 0
+    saw_impact_brief = False
 
     def _ensure(title: str) -> Dict[str, Any]:
         nonlocal current
@@ -178,10 +193,26 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
         header = _SECTION_HEADER_RE.match(line)
         if header:
             title = _normalize_section_title(header.group("title") or "")
+            level = len(header.group("hashes") or "")
             if title in known:
+                skipping = False
                 _ensure(title)
                 continue
+            if is_impact_brief_heading(title):
+                skipping = True
+                skip_level = level
+                saw_impact_brief = True
+                current = None
+                continue
+            if skipping:
+                if level > skip_level:
+                    # 影响简报内部子标题：仍属简报块，跳过。
+                    continue
+                # 同级/更高级的其它未知小节：退出跳过并按原逻辑保留为内容。
+                skipping = False
             # 未知 # 行（issue 引用 / 子标题 / 注释）→ 按内容保留，不当小节切开。
+        if skipping:
+            continue
         if current is None:
             # 小节前内容：按「关键事实」处理（保守保留）。
             _ensure("关键事实")
@@ -201,6 +232,8 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
 
     sections = [section for section in sections if section["items"]]
     if not sections:
+        if saw_impact_brief:
+            return {"sections": [], "facts": [], "truncated": False}
         return None
     # 合并 facts：关键事实 → 相关文件 → 架构与结构 → 建议起点；未知节追加在后。
     ordered: List[Dict[str, Any]] = []
@@ -252,7 +285,13 @@ def build_client_meta_json(detail: Optional[Dict[str, Any]]) -> Optional[str]:
     if not detail:
         return None
     facts = detail.get("facts")
-    if not isinstance(facts, list) or not facts:
+    has_facts = isinstance(facts, list) and len(facts) > 0
+    # P2-Y：仅影响简报 / 种子的 code 侦察 detail 也可落 client_meta。
+    if (
+        not has_facts
+        and not detail.get("impact_brief")
+        and not detail.get("impact_seed")
+    ):
         return None
     try:
         payload = json.dumps({"scout_facts": detail}, ensure_ascii=False)

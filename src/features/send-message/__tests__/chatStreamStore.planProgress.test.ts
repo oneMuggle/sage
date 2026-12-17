@@ -42,6 +42,37 @@ describe('chatStreamStore · planProgress', () => {
     expect(slots.preflightPhase).toBeNull();
   });
 
+  it('scout detail 的 impact_brief 进入 PlanStageState 且后续缺省事件不抹掉', () => {
+    const store = useChatStreamStore.getState();
+    store.startStream('s1', 'm1');
+    store.setPlanProgress('s1', {
+      stage: 'scout',
+      status: 'done',
+      kind: 'message',
+      text: '侦察完成',
+      detail: {
+        facts: [{ text: '事实', source: '' }],
+        impact_brief: { change_layer: ['commit-effect'], invariants: ['A 不变'] },
+      },
+    });
+    let stage = selectSessionSlots(useChatStreamStore.getState(), 's1').planProgress?.[0];
+    expect(stage?.impactBrief).toEqual({
+      change_layer: ['commit-effect'],
+      invariants: ['A 不变'],
+    });
+    store.setPlanProgress('s1', {
+      stage: 'scout',
+      status: 'done',
+      kind: 'message',
+      text: '后续事件',
+    });
+    stage = selectSessionSlots(useChatStreamStore.getState(), 's1').planProgress?.[0];
+    expect(stage?.impactBrief).toEqual({
+      change_layer: ['commit-effect'],
+      invariants: ['A 不变'],
+    });
+  });
+
   it('clearStream 收尾后清空 planProgress', () => {
     const store = useChatStreamStore.getState();
     store.startStream('s1', 'm1');

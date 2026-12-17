@@ -623,6 +623,9 @@ class Planner:
                     fact_context = value.strip()
                 elif key == "session_references" and isinstance(value, list):
                     session_references = value
+                elif key == "impact_brief" and isinstance(value, dict):
+                    # P2-Y: 影响简报原文已含在 scout_facts（不重复 dump 进其他上下文）
+                    continue
                 else:
                     rest[key] = value
 

@@ -1,5 +1,6 @@
 // src/features/send-message/planProgress.ts
 import type {
+  ImpactBriefMeta,
   PlanProgressItem,
   PlanProgressStage,
   ScoutFact,
@@ -26,6 +27,8 @@ export interface PlanStageState {
   factsTruncated?: boolean;
   /** P1-4（2026-12-10）：结构化侦察小节（相关文件/关键事实/架构/起点）。 */
   sections?: ScoutFactSection[];
+  /** P2-Y（2026-12-17）：scout 产出的结构化影响简报（后端 detail.impact_brief）。 */
+  impactBrief?: ImpactBriefMeta;
 }
 
 export const PLAN_STAGE_ORDER: PlanProgressStage[] = [
@@ -121,6 +124,60 @@ export function parseScoutSections(
   return sections;
 }
 
+/** 影响简报键白名单（与后端 impact_brief.parse_impact_brief 规范化键对齐）。 */
+const IMPACT_BRIEF_KEYS = [
+  'change_layer',
+  'objective',
+  'scope',
+  'out_of_scope',
+  'state_owners',
+  'commit_sinks',
+  'invariants',
+  'affected_files',
+  'affected_tests',
+  'acceptance_criteria',
+  'unresolved_questions',
+  'notes',
+] as const;
+/** 与后端 IMPACT_BRIEF_MAX_ITEMS_PER_FIELD 对齐。 */
+const MAX_BRIEF_ITEMS_PER_FIELD = 10;
+/** 与后端 IMPACT_BRIEF_MAX_ITEM_CHARS 对齐。 */
+const MAX_BRIEF_ITEM_LENGTH = 240;
+
+/**
+ * P2-Y：从 plan_progress 事件的 detail 里解析结构化影响简报。
+ *
+ * 保守策略：只认白名单键 + 字符串数组；非法项丢弃；无有效字段 → undefined。
+ */
+export function parseImpactBrief(
+  detail: Record<string, unknown> | undefined,
+): ImpactBriefMeta | undefined {
+  const raw = detail?.impact_brief;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const fields: Record<string, string[]> = {};
+  let found = false;
+  for (const key of IMPACT_BRIEF_KEYS) {
+    const value = record[key];
+    if (!Array.isArray(value)) continue;
+    const items: string[] = [];
+    for (const entry of value) {
+      if (items.length >= MAX_BRIEF_ITEMS_PER_FIELD) break;
+      if (typeof entry !== 'string') continue;
+      const text = entry.trim();
+      if (!text) continue;
+      items.push(
+        text.length > MAX_BRIEF_ITEM_LENGTH ? `${text.slice(0, MAX_BRIEF_ITEM_LENGTH)}…` : text,
+      );
+    }
+    if (items.length > 0) {
+      fields[key] = items;
+      found = true;
+    }
+  }
+  return found ? (fields as ImpactBriefMeta) : undefined;
+}
+
 export function reducePlanProgress(
   prev: PlanStageState[] | null,
   item: PlanProgressItem,
@@ -144,6 +201,9 @@ export function reducePlanProgress(
   // P1-4：结构化小节（缺省时沿用上一版，避免后续事件把已收到的小节抹掉）。
   const detailSections =
     item.stage === 'scout' && item.detail ? parseScoutSections(item.detail) : undefined;
+  // P2-Y：影响简报（缺省时沿用上一版，避免后续事件把已收到的影响简报抹掉）。
+  const detailBrief =
+    item.stage === 'scout' && item.detail ? parseImpactBrief(item.detail) : undefined;
 
   const next: PlanStageState = {
     stage: base.stage,
@@ -163,6 +223,11 @@ export function reducePlanProgress(
       ? { sections: detailSections }
       : base.sections
         ? { sections: base.sections }
+        : {}),
+    ...(detailBrief
+      ? { impactBrief: detailBrief }
+      : base.impactBrief
+        ? { impactBrief: base.impactBrief }
         : {}),
   };
 
