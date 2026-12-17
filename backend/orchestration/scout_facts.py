@@ -147,19 +147,27 @@ def _normalize_section_title(raw: str) -> str:
     return (raw or "").strip().strip("：:").strip()
 
 
+#: P2-Y：影响简报小节由 ``impact_brief.parse_impact_brief`` 单独解析 ——
+#: 本解析器把它当作独立边界小节跳过（不混入 facts/sections，防重复展示）。
+_IMPACT_BRIEF_TITLES = frozenset({"影响简报", "impactbrief", "impact_brief"})
+
+
 def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
     """解析 lite scout 的结构化小节输出（P1-4）。
 
     仅**精确四个已知小节**（相关文件/关键事实/架构与结构/建议起点，容忍尾
-    冒号）会切分小节；其它 ``#`` 开头的行按普通内容保留（绝不丢行）。每条
-    bullet 拆成 ``{text, source}``；相关文件行以路径为来源；同名小节合并。
-    小节全空 → 返回 ``None``（调用方回退既有 bullet 解析）。
+    冒号）会切分小节；``影响简报`` 小节（P2-Y）作为独立边界跳过（由
+    ``impact_brief.parse_impact_brief`` 单独解析）；其它 ``#`` 开头的行按
+    普通内容保留（绝不丢行）。每条 bullet 拆成 ``{text, source}``；相关
+    文件行以路径为来源；同名小节合并。小节全空 → 返回 ``None``（调用方
+    回退既有 bullet 解析）。
     """
     if not raw or "#" not in raw:
         return None
     known = set(_STRUCTURED_SECTIONS)
     sections: List[Dict[str, Any]] = []
     current: Optional[Dict[str, Any]] = None
+    skipping = False
 
     def _ensure(title: str) -> Dict[str, Any]:
         nonlocal current
@@ -179,9 +187,19 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
         if header:
             title = _normalize_section_title(header.group("title") or "")
             if title in known:
+                skipping = False
                 _ensure(title)
                 continue
+            title_key = re.sub(r"\s+", "", title.lower())
+            if title_key in _IMPACT_BRIEF_TITLES:
+                skipping = True
+                current = None
+                continue
+            if skipping:
+                continue
             # 未知 # 行（issue 引用 / 子标题 / 注释）→ 按内容保留，不当小节切开。
+        if skipping:
+            continue
         if current is None:
             # 小节前内容：按「关键事实」处理（保守保留）。
             _ensure("关键事实")
