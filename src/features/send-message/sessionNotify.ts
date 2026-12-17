@@ -11,6 +11,10 @@ export interface SessionNotifyPayload {
   sessionId: string;
   title: string;
   body: string;
+  /** P2-Z: 通知种类（主进程协调器声音档 + 子代理抑制判定用）。缺省 'done'。 */
+  kind?: 'done' | 'failed' | 'approval';
+  /** P2-Z: 该会话仍在跑的子代理任务数（>0 时主进程抑制 done 完成通知）。 */
+  activeSubagents?: number;
 }
 
 /** 触发 OS 通知（无 electron 桥时静默跳过） */

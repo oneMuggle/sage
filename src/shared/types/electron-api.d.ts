@@ -880,7 +880,7 @@ export interface ElectronAPI {
     filters?: { name: string; extensions: string[] }[];
   }) => Promise<string | null>;
   /** live-events P1 附带: 审批等待 OS 通知（点击聚焦窗口; 不支持平台降级）。 */
-  notifyApproval?: (payload: { title?: string; body?: string }) => Promise<{
+  notifyApproval?: (payload: { title?: string; body?: string; requestId?: string }) => Promise<{
     ok: boolean;
     reason?: string;
   }>;
@@ -889,7 +889,11 @@ export interface ElectronAPI {
     sessionId: string;
     title: string;
     body: string;
-  }) => Promise<{ shown: boolean }>;
+    /** P2-Z: 通知种类（声音档 + 子代理抑制判定用）。缺省 'done'。 */
+    kind?: 'done' | 'failed' | 'approval';
+    /** P2-Z: 该会话仍在跑的子代理任务数（>0 时主进程抑制 done 完成通知）。 */
+    activeSubagents?: number;
+  }) => Promise<{ shown: boolean; reason?: string }>;
   /** Optional bridge added in Task 8 (renderer→main log IPC). */
   log?: (level: LogLevel, msg: string, meta?: Record<string, unknown>) => Promise<unknown>;
   /** T13 (2026-07-02): Diagnostics card — list log files (newest first). */
