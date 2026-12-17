@@ -72,6 +72,7 @@ describe('ApprovalDialog OS notification', () => {
     expect(notifyMock).toHaveBeenCalledWith({
       title: 'Sage 需要你的审批',
       body: 'bash',
+      requestId: 'req-42',
     });
   });
 
@@ -89,14 +90,15 @@ describe('ApprovalDialog OS notification', () => {
     expect(notifyMock).toHaveBeenCalledWith({
       title: 'Sage 需要你的审批',
       body: 'bash · 子任务 t2（researcher）',
+      requestId: 'req-42',
     });
   });
 
   it('includes plugin attribution in the payload (R108)', async () => {
     renderDialog();
-    usePermissionState.getState().setFromEvent(
-      makeRequest({ tool_name: 'plugin__demo__echo', plugin_name: 'demo' }),
-    );
+    usePermissionState
+      .getState()
+      .setFromEvent(makeRequest({ tool_name: 'plugin__demo__echo', plugin_name: 'demo' }));
 
     await vi.waitFor(() => {
       expect(notifyMock).toHaveBeenCalledTimes(1);
@@ -104,6 +106,7 @@ describe('ApprovalDialog OS notification', () => {
     expect(notifyMock).toHaveBeenCalledWith({
       title: 'Sage 需要你的审批',
       body: 'plugin__demo__echo · 插件 demo',
+      requestId: 'req-42',
     });
   });
 
@@ -123,6 +126,7 @@ describe('ApprovalDialog OS notification', () => {
     expect(notifyMock).toHaveBeenCalledWith({
       title: 'Sage 需要你的审批',
       body: 'plugin__demo__echo · 子任务 t2（researcher） · 插件 demo',
+      requestId: 'req-42',
     });
   });
 
