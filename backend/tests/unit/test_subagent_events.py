@@ -476,8 +476,13 @@ def test_find_dispatcher_and_resolve_approval_roundtrip():
 
     assert "req-42" not in dispatcher._pending_approvals
     assert "task.approval_resolved" in publisher.types
-    # rejected → 不回 running
-    assert "task.started" not in publisher.types
+    # P2-U（评审 LOW）：拒绝同样恢复 running —— 此前仅 approved 发 task.started，
+    # GUI 拒绝后快照停留在 waiting_approval 直到终态。
+    assert "task.started" in publisher.types
+    resumed = [
+        e for e in publisher.events if e.event_type == "task.started"
+    ]
+    assert resumed[-1].payload.get("resumed_from") == "waiting_approval"
     mirrors = _drain(queue)
     assert any(
         m.get("state") == "subagent_event" and m.get("phase") == PHASE_APPROVAL_RESOLVED

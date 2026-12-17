@@ -11,6 +11,7 @@ import dataclasses
 import enum
 import functools
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -214,6 +215,10 @@ _AGENT_CONCURRENT_LIMIT = 4
 
 from backend.tools.bash_validation import validate_bash
 from backend.tools.context import current_tool_context
+from backend.tools.permission_snapshot import (
+    build_enforcer_from_snapshot,
+    snapshot_from_enforcer,
+)
 from backend.tools.permissions import (
     DEFAULT_PERMISSION_MODE,
     PermissionDecision,
@@ -767,6 +772,13 @@ class SageAgent:
         # - approval_timeout: 审批等待秒数; None → gate 默认 300s。
         self.permission_enforcer: Optional[PermissionEnforcer] = None
         self.approval_timeout: Optional[float] = None
+        # P2-U（2026-12-16）：权限快照 / 审批租约。
+        # - injected_permission_snapshot：子代理注入的生效快照（仅收紧交集）；
+        # - _permission_snapshot：本 run 钉死的权限快照（run 起点捕获，整轮复用）；
+        # - approval_lease：子代理审批通知租约（ApprovalNotifyLease | None）。
+        self.injected_permission_snapshot: Optional[Any] = None
+        self._permission_snapshot: Optional[Any] = None
+        self.approval_lease: Optional[Any] = None
         # M2 part B: 提问等待秒数; None → gate 默认 300s（测试可缩短）。
         self.question_timeout: Optional[float] = None
 
@@ -1990,8 +2002,16 @@ class SageAgent:
             return False, tool.execute(**args)
 
         event = self._interrupt_event
-        if event is None or event.is_set():
+        if event is None:
             return False, await coro
+        if event.is_set():
+            # P2-U（评审 HIGH）：中断已置位（取消/跳过/run 取消）→ 不执行工具，
+            # 关闭未消费协程并报告取消（此前分支会照常 await coro 执行工具）。
+            close = getattr(coro, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
+            return True, None
 
         exec_task = asyncio.ensure_future(coro)
         stop_waiter = asyncio.ensure_future(event.wait())
@@ -2591,7 +2611,19 @@ class SageAgent:
 
         # M1: 权限执行器在 run 起点构造一次（读 settings: permission_mode /
         # permission_rules），整轮循环复用——避免每次工具调用都打 DB。
+        # P2-U：每轮 run 重置非注入快照（复用实例不继承陈旧快照；子代理
+        # 注入的快照保持）。
+        self._reset_permission_snapshot_for_run()
         enforcer = self._build_permission_enforcer()
+        # P2-U（2026-12-16）：run 起点钉死权限快照（含 force_mode 生效后的
+        # 最终模式）；整轮复用并供编排派发继承（仅收紧交集）。失败不阻塞。
+        if self._permission_snapshot is None:
+            try:
+                self._permission_snapshot = snapshot_from_enforcer(
+                    enforcer, source="run_start"
+                )
+            except Exception:  # noqa: BLE001 — 快照是增强，失败回落旧行为
+                self._permission_snapshot = None
 
         # B1: run 内工具结果上下文预算。工具结果此前无截断直入 messages,并在
         # 后续每轮迭代重复发送 —— read_file 上限 5MiB,一次大读取会把后续每轮
@@ -4161,6 +4193,14 @@ class SageAgent:
         if self.permission_enforcer is not None:
             return self.permission_enforcer
         validator = make_office_path_boundary(self._office_boundary_resolver)
+        # P2-U：子代理注入的权限快照 → 按快照构造（含 enabled 允许集
+        # deny-by-default；不包 trust escalation —— 与注入 enforcer 同语义）。
+        if self.injected_permission_snapshot is not None:
+            self._permission_snapshot = self.injected_permission_snapshot
+            return build_enforcer_from_snapshot(
+                self.injected_permission_snapshot,
+                path_boundary_validator=validator,
+            )
         try:
             base = load_enforcer_from_settings(path_boundary_validator=validator)
         except Exception as exc:  # noqa: BLE001 — DB 故障不应阻塞 agent 启动
@@ -4439,7 +4479,14 @@ class SageAgent:
         )
 
     async def _await_approval_answer(self, req: ApprovalRequest) -> ApprovalAnswer:
-        """await 审批闸口应答；gate 未装配时 default-deny（fail-closed）。"""
+        """await 审批闸口应答；gate 未装配时 default-deny（fail-closed）。
+
+        P2-U（2026-12-16）：与中断事件竞争 —— 任务取消/跳过/run 取消
+        （``interrupt()`` 置位 ``_interrupt_event``）时立即以 ``interrupted``
+        收口并在闸口撤销挂起请求，不再空挂到审批超时；子代理审批租约经
+        签名探测透传（通道不可投递即 no_channel / 等待中租约释放即时撤销；
+        窄签名 gate 桩保持旧调用形状）。
+        """
         gate = get_permission_gate()
         if gate is None:
             logger.warning(
@@ -4453,7 +4500,114 @@ class SageAgent:
             if self.approval_timeout is not None
             else DEFAULT_APPROVAL_TIMEOUT_S
         )
-        return await gate.request(req, timeout=timeout)
+        interrupt_event = getattr(self, "_interrupt_event", None)
+        if interrupt_event is not None and interrupt_event.is_set():
+            return ApprovalAnswer(
+                approved=False, remember=False, answered_by="interrupted"
+            )
+        request_kwargs: Dict[str, Any] = {"timeout": timeout}
+        lease = getattr(self, "approval_lease", None)
+        if lease is not None and self._callable_accepts_kwarg(
+            gate.request, "lease"
+        ):
+            request_kwargs["lease"] = lease
+        coro = gate.request(req, **request_kwargs)
+        if interrupt_event is None:
+            return await coro
+        wait_task = asyncio.ensure_future(coro)
+        stop_waiter = asyncio.ensure_future(interrupt_event.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {wait_task, stop_waiter},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        except asyncio.CancelledError:
+            # 评审 HIGH：外层取消（run 任务被取消）必须一并收口内部监督任务 ——
+            # 否则 gate.request 的 finally（清 _pending + 解绑租约）不会执行，
+            # 闸口挂起项/租约残留到超时。
+            wait_task.cancel()
+            stop_waiter.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await wait_task
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await stop_waiter
+            raise
+        finally:
+            if not stop_waiter.done():
+                stop_waiter.cancel()
+        # 评审 HIGH：中断优先于批准 —— 两者同轮完成或等待返回时中断已置位，
+        # 一律按 interrupted 拒绝（丢弃可能已批准的 wait_task 结果）。
+        if stop_waiter in done or interrupt_event.is_set():
+            if not wait_task.done():
+                wait_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await wait_task
+            return ApprovalAnswer(
+                approved=False, remember=False, answered_by="interrupted"
+            )
+        if wait_task in done:
+            return wait_task.result()
+        # 理论上不可达（wait 至少返回一个完成项）；保守取消收口。
+        wait_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await wait_task
+        return ApprovalAnswer(
+            approved=False, remember=False, answered_by="interrupted"
+        )
+
+    @staticmethod
+    def _callable_accepts_kwarg(fn: Any, kwarg: str) -> bool:
+        """探测可调用对象是否接受 ``kwarg``（MagicMock.side_effect 穿透）。
+
+        ``inspect.signature(MagicMock(side_effect=narrow))`` 恒为
+        ``(*args, **kwargs)`` —— 直接探测会误判接受任意 kwarg，调用落入窄签名
+        side_effect 抛 TypeError。与 ``subagent_runner.run_lane_accepts_*``
+        同款穿透逻辑。
+        """
+        probe = getattr(fn, "side_effect", None)
+        target = probe if callable(probe) else fn
+        try:
+            params = inspect.signature(target).parameters
+        except (TypeError, ValueError):  # noqa: BLE001 — 不可探测按旧签名
+            return False
+        return kwarg in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD
+            for p in params.values()
+        )
+
+    def _reset_permission_snapshot_for_run(self) -> None:
+        """P2-U：每轮 run 重置非注入权限快照（复用实例不继承陈旧快照）。"""
+        if self.injected_permission_snapshot is None:
+            self._permission_snapshot = None
+
+    def permission_snapshot(self) -> Optional[Any]:
+        """本轮 run 的权限快照（P2-U）。
+
+        已钉死（run 起点/注入快照）直接返回；否则从当前生效 enforcer 捕获
+        并钉死（编排 dispatcher 首次派发时经 getter 调用）。任何失败返回
+        None（调用方回落旧行为）。
+        """
+        if self._permission_snapshot is not None:
+            return self._permission_snapshot
+        try:
+            enforcer = self._build_permission_enforcer()
+            snap = snapshot_from_enforcer(enforcer, source="enforcer")
+        except Exception as exc:  # noqa: BLE001 — 快照是增强，失败降级
+            logger.debug("权限快照捕获失败（忽略）: %s", exc)
+            return None
+        self._permission_snapshot = snap
+        return snap
+
+    def build_permission_enforcer_from_snapshot(
+        self, snapshot: Any
+    ) -> PermissionEnforcer:
+        """P2-U：按注入的权限快照构造 enforcer（含 office 边界校验器，
+        不包 trust escalation —— 子代理专用）。同时钉死本实例快照。"""
+        validator = make_office_path_boundary(self._office_boundary_resolver)
+        self._permission_snapshot = snapshot
+        return build_enforcer_from_snapshot(
+            snapshot, path_boundary_validator=validator
+        )
 
     async def _await_question_answer(self, req: QuestionRequest) -> QuestionAnswer:
         """await 提问闸口应答；gate 未装配时按"无人应答"处理（不挂起）。

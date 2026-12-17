@@ -13,6 +13,7 @@ conductor（主 LLM）经 ``dispatch_subagents`` 工具调用本 dispatcher，�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -311,6 +312,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         event_hub: Optional[Any] = None,
         session_id: Optional[str] = None,
         step_confirm: bool = False,
+        # P2-U（2026-12-16）：权限快照 getter —— 首次派发时调用一次并从
+        # 父 agent 捕获快照钉死（整 run 复用；None = 不启用快照，旧行为）。
+        permission_snapshot_getter: Optional[Any] = None,
     ) -> None:
         # 安全修复波 (2026-08-23): 白名单校验必须在任何副作用（DB 连接、
         # worktree 清扫）之前 —— 非法 run_id 直接拒绝构造。
@@ -320,6 +324,10 @@ class ChatDispatcher(SubagentMessagingMixin):
         self.entry_queue = entry_queue
         self.run_id = run_id
         self.llm_config = llm_config
+        # P2-U（2026-12-16）：权限快照 —— 首次派发时经 getter 从父 agent
+        # 捕获并钉死（整 run 复用；mid-run settings 改动不影响子任务）。
+        self._permission_snapshot_getter = permission_snapshot_getter
+        self._permission_snapshot: Optional[Any] = None
         # P2-9 (2026-08-14): 执行参数配置化 —— 模块常量改实例引用。
         # 不传 → load_orch_settings() 从持久化 app_settings 回落默认。
         self.settings = settings or load_orch_settings()
@@ -451,6 +459,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         self.approval_mode: str = getattr(self.settings, "subagent_approval_mode", "ask")
         # live-events P1: 待决审批表 request_id → task_id，供 answer 路由回填。
         self._pending_approvals: Dict[str, str] = {}
+        # P2-U（2026-12-16）：活动审批租约 task_id → ApprovalNotifyLease
+        # （取消/结束时逐个 release → 挂起审批即时 lease_released 收口）。
+        self._active_approval_leases: Dict[str, Any] = {}
         # Phase 3 (2026-10-28): 待决步骤确认 —— task_id → (Future[str], loop)。
         # auto_confirm 步骤派发前创建，/runs/{run_id}/step-confirm 端点回填
         # continue/skip/abort；用户超时或取消则 abort。
@@ -604,6 +615,9 @@ class ChatDispatcher(SubagentMessagingMixin):
                 self.run_id,
             )
             self._pending_approvals.clear()
+        # P2-U：释放本 run 全部活动审批租约 —— 等待中的审批请求即时以
+        # lease_released 收口，不再空挂到超时；迟到批准随 future 已 done 失败。
+        self._release_approval_leases()
         # Phase 3: 唤醒并清空待决步骤确认 —— 等待中的任务以 abort 收口。
         if self._pending_step_confirms:
             logger.debug(
@@ -752,6 +766,8 @@ class ChatDispatcher(SubagentMessagingMixin):
         if state is None or state.status in _TERMINAL_STATUSES:
             return False
         skip.set()
+        # P2-U：单任务跳过 → 释放其审批租约（等待中的审批即时收口）。
+        self._release_approval_leases(task_id)
         return True
 
     # ------------------------------------------------------------------
@@ -1512,6 +1528,104 @@ class ChatDispatcher(SubagentMessagingMixin):
             "wall_clock_exceeded": self._wall_clock_exceeded,
         }
 
+    # ==================== P2-U（2026-12-16）：权限快照与审批租约 ====================
+
+    def _capture_permission_snapshot(self) -> None:
+        """首次派发时从父 agent 捕获权限快照并钉死（整 run 复用）。
+
+        getter 缺失/异常/返回 None → 不启用快照（SubagentRunner 侧回落
+        settings 快照），行为与旧版一致。观测与安全增强绝不阻塞派发。
+        """
+        if self._permission_snapshot is not None:
+            return
+        getter = self._permission_snapshot_getter
+        if getter is None:
+            return
+        try:
+            snap = getter()
+        except Exception as exc:  # noqa: BLE001 — 快照失败回落旧行为
+            logger.debug("permission snapshot getter 失败 run=%s: %s", self.run_id, exc)
+            snap = None
+        if snap is None:
+            return
+        self._permission_snapshot = snap
+        with contextlib.suppress(Exception):  # 日志失败忽略
+            logger.info(
+                "run=%s 权限快照已钉死 digest=%s mode=%s",
+                self.run_id,
+                snap.digest(),
+                getattr(getattr(snap, "mode", None), "value", "?"),
+            )
+
+    def _approval_channel_deliverable(self) -> bool:
+        """当前 run 的审批通道可投递性（P2-U 审批租约 deliverable 回调）。
+
+        - ``stream_id`` 为空（测试/纯 API run）→ True（不启用检查，旧行为）；
+        - 否则查活跃流注册表：entry 存在且未被取消即可送达前端；流已结束
+          （background 派发父轮已完成）→ False（fail-closed 立即拒绝）。
+          探测失败按 True（观测不可用不误杀）。
+        """
+        if not self.stream_id:
+            return True
+        try:
+            from backend.api.chat_stream_state import _ACTIVE_STREAMS
+
+            entry = _ACTIVE_STREAMS.get(self.stream_id)
+            return isinstance(entry, dict) and not entry.get("cancelled")
+        except Exception:  # noqa: BLE001 — 注册表不可用不误杀
+            return True
+
+    def _make_approval_lease(self, task_id: str) -> Any:
+        """P2-U：为子任务创建审批通知租约（构造失败返回 None → 旧行为）。"""
+        try:
+            from backend.services.permission_gate import ApprovalNotifyLease
+
+            return ApprovalNotifyLease(
+                key=f"{self.run_id}:{task_id}",
+                deliverable=self._approval_channel_deliverable,
+            )
+        except Exception as exc:  # noqa: BLE001 — 租约是增强，失败降级
+            logger.debug("审批租约创建失败（忽略）task=%s: %s", task_id, exc)
+            return None
+
+    def _release_approval_leases(self, task_id: Optional[str] = None) -> None:
+        """P2-U：取消/结束时释放审批租约（挂起审批即时 lease_released 收口）。
+
+        ``task_id`` 为 None 释放全 run 租约（run 级 cancel）；否则只释放该任务。
+        跨线程取消（FastAPI 线程池）由 ``ApprovalNotifyLease.release`` 内部
+        经 ``loop.call_soon_threadsafe`` 收口 future。失败静默降级。
+        """
+        leases = getattr(self, "_active_approval_leases", None)
+        if not isinstance(leases, dict):
+            return
+        if task_id is None:
+            items = list(leases.values())
+            leases.clear()
+        else:
+            lease = leases.pop(task_id, None)
+            items = [lease] if lease is not None else []
+        for lease in items:
+            with contextlib.suppress(Exception):
+                lease.release()
+
+    def _consume_pending_approval(self, request_id: str) -> bool:
+        """P2-U：非 GUI 结局的审批收口 —— 若 request_id 仍在待决表则弹出并
+        返回 True（GUI 路径 resolve_approval 已弹出 → 返回 False 不重复投影）。"""
+        pending = getattr(self, "_pending_approvals", None)
+        if not isinstance(pending, dict):
+            return False
+        return pending.pop(request_id, None) is not None
+
+    def _drop_task_pending_approvals(self, task_id: str) -> None:
+        """P2-U：任务结束/取消时清理其名下待决审批映射（残留条目不外泄）。"""
+        pending = getattr(self, "_pending_approvals", None)
+        if not isinstance(pending, dict):
+            return
+        for request_id in [
+            rid for rid, tid in pending.items() if tid == task_id
+        ]:
+            pending.pop(request_id, None)
+
     async def dispatch(self, tasks: List[Dict[str, str]]) -> str:
         """并行执行子任务，返回聚合 markdown（截断后进 conductor 上下文）。
 
@@ -1535,6 +1649,8 @@ class ChatDispatcher(SubagentMessagingMixin):
                 f"wall_clock_exceeded: 本 run 墙钟上限（{self._wall_clock_limit_min} 分钟）"
                 "已到，派发被拒绝。请直接基于已有结果输出最终汇总。"
             )
+        # P2-U：首次派发钉死权限快照（父 agent 生效权限，整 run 复用）。
+        self._capture_permission_snapshot()
         enforce_plan_approval(self.run_id)
         # Wave 2 P1-4: 首次 dispatch 时间戳（放函数开头，resume 场景多轮
         # dispatch 只记第一次）。P1-5: 同步落库 dispatched_at —— update_plan
@@ -2140,6 +2256,11 @@ class ChatDispatcher(SubagentMessagingMixin):
         lane_id = self._lane_id_for(state.task_id)
         scratch_dir = self._scratch_dir_for(state)
         scratch_dir.mkdir(parents=True, exist_ok=True)
+        # P2-U（2026-12-16）：审批通知租约 —— 该子任务的审批请求经当前 SSE
+        # 流投递；流已结束/被取消（不可投递）即 fail-closed，任务结束释放。
+        approval_lease = self._make_approval_lease(state.task_id)
+        if approval_lease is not None:
+            self._active_approval_leases[state.task_id] = approval_lease
 
         parameters = {
             "goal": state.goal,
@@ -2223,6 +2344,14 @@ class ChatDispatcher(SubagentMessagingMixin):
             note_report=lambda report, tool_call_id: self._record_task_report(
                 state, report, tool_call_id
             ),
+            # P2-U：审批租约 —— 不可投递时不发等待态（no_channel 立即拒绝）；
+            # 非 GUI 结局（lease_released/timeout/interrupted）经 consume 收口。
+            approval_deliverable=(
+                approval_lease.deliverable
+                if approval_lease is not None
+                else None
+            ),
+            consume_approval=self._consume_pending_approval,
         )
 
         # M1: 与状态事件并行落盘过程消息（思考/正文/工具全文），供任务详情
@@ -2263,6 +2392,9 @@ class ChatDispatcher(SubagentMessagingMixin):
                 run_id=self.run_id,
                 # M2.5: 任务级暂停（重试复用同一 PauseState）。
                 pause_state=self._pause_state_for(state.task_id),
+                # P2-U：父权限快照（仅收紧交集）+ 审批通知租约。
+                permission_snapshot=self._permission_snapshot,
+                approval_lease=approval_lease,
             ),
         )
         # O5 (2026-09-08): 子代理执行期间置位嵌套深度 —— AgentTool 据此
@@ -2336,6 +2468,13 @@ class ChatDispatcher(SubagentMessagingMixin):
             raise
         finally:
             exit_subagent_depth(depth_token)
+            # P2-U：租约释放 → 该子任务名下挂起审批立即以 lease_released 收口。
+            if approval_lease is not None:
+                self._active_approval_leases.pop(state.task_id, None)
+                with contextlib.suppress(Exception):  # 释放尽力而为
+                    approval_lease.release()
+            # P2-U：任务收尾清理其名下待决审批映射（非 GUI 结局残留不外泄）。
+            self._drop_task_pending_approvals(state.task_id)
             finish_subtask_ledger(
                 ledger_run_id,
                 error=_ledger_error,
@@ -2651,6 +2790,17 @@ class ChatDispatcher(SubagentMessagingMixin):
         if event_type is None or publisher is None:
             return
         payload: Dict[str, Any] = {"goal": state.goal, "agent_id": state.agent_id}
+        # P2-U：权限快照摘要（观测字段；无快照不带键）。
+        _snap = getattr(self, "_permission_snapshot", None)
+        if _snap is not None:
+            try:
+                payload["permission_mode"] = getattr(
+                    getattr(_snap, "mode", None), "value", None
+                )
+                payload["permission_digest"] = _snap.digest()
+            except Exception:  # noqa: BLE001 — 观测字段失败不带键
+                payload.pop("permission_mode", None)
+                payload.pop("permission_digest", None)
         # 2026-12-08：依赖与标签透传 —— 依赖图（TaskDependencyGraph）与
         # 任务树摘要的数据源；计划项缺失时只有 label（goal 截断）。
         _plan_item = self._plan_by_id.get(state.task_id) or {}

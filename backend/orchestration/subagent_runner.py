@@ -245,6 +245,9 @@ class SubagentRunner:
         # 避免并发 run 同名 task_id（t1..tN）的 pending steering 互相注入。
         # 置于签名末尾以免改变既有位置参数顺序。
         run_id: Optional[str] = None,
+        # P2-U（2026-12-16）：权限快照（父→子仅收紧交集）与审批通知租约。
+        permission_snapshot: Optional[Any] = None,
+        approval_lease: Optional[Any] = None,
     ) -> None:
         self._llm_config = llm_config
         # P0-3 (2026-08-20): 取消事件 —— ChatDispatcher._cancelled 传入，
@@ -270,6 +273,9 @@ class SubagentRunner:
         self._context_repo = context_repo
         self._context_task_id = context_task_id
         self._run_id = run_id
+        # P2-U：父权限快照（None → 执行时从 settings 现取一次）与审批租约。
+        self._permission_snapshot = permission_snapshot
+        self._approval_lease = approval_lease
         # M3-Task 5: 记忆归属专家 —— 子代理的私有记忆写入应落在父会话
         # 绑定的专家层，而非上下文缺省值 "primary"。显式传入优先；
         # 为 None 时按「父会话绑定 > 环境工具上下文」解析。
@@ -395,21 +401,51 @@ class SubagentRunner:
             child._owned_workspace_root = getattr(  # noqa: SLF001 — 生命周期元数据
                 readonly_registry, "_owned_workspace_root", None
             )
+        # P2-S（2026-12-16）：子代理 report 工具（子→父运行中汇报）——
+        # specialist profile 的工具白名单默认不含 report，仅当子代理真实
+        # 工具注册表含 report 时补进白名单并追加沟通约定指令（测试桩/
+        # 只读换装注册表无 report → 零感知，prompt 逐字不变）。
+        # 注意：先于 P2-U 权限快照构造执行 —— 快照允许集须包含 report。
+        if ensure_report_tool_visible(child):
+            user_content += REPORT_DIRECTIVE
+        # P2-U（2026-12-16）：权限快照（仅收紧交集）+ 审批租约注入。
+        # 真实 SageAgent 具备 build_permission_enforcer_from_snapshot；测试桩
+        # 无该方法 → 保持旧路径（逐字不变）。
+        snapshot_builder = getattr(
+            child, "build_permission_enforcer_from_snapshot", None
+        )
+        snapshot_applied = False
+        if callable(snapshot_builder):
+            try:
+                effective = self._child_permission_snapshot(child)
+                if effective is not None:
+                    base_enforcer = snapshot_builder(effective)
+                    if self._approval_mode == "auto":
+                        from backend.orchestration.subagent_approval import (
+                            AutoApproveEnforcer,
+                        )
+
+                        child.permission_enforcer = AutoApproveEnforcer(
+                            base_enforcer
+                        )
+                    else:
+                        child.permission_enforcer = base_enforcer
+                    snapshot_applied = True
+            except Exception as exc:  # noqa: BLE001 — 快照失败回落旧路径
+                logger.warning("子代理权限快照构建失败（回落旧路径）: %s", exc)
         # live-events P1: auto 模式注入自动批准包装 enforcer（非危险工具
         # 放行，破坏性/可疑/边界升级仍转人工）。构造失败 → None → 子代理
-        # 走默认路径（从 settings 现读，逐次审批）。
-        if self._approval_mode == "auto":
+        # 走默认路径（从 settings 现读，逐次审批）。快照路径已应用时跳过。
+        if not snapshot_applied and self._approval_mode == "auto":
             from backend.orchestration.subagent_approval import build_subagent_enforcer
 
             auto_enforcer = build_subagent_enforcer("auto")
             if auto_enforcer is not None:
                 child.permission_enforcer = auto_enforcer
-        # P2-S（2026-12-16）：子代理 report 工具（子→父运行中汇报）——
-        # specialist profile 的工具白名单默认不含 report，仅当子代理真实
-        # 工具注册表含 report 时补进白名单并追加沟通约定指令（测试桩/
-        # 只读换装注册表无 report → 零感知，prompt 逐字不变）。
-        if ensure_report_tool_visible(child):
-            user_content += REPORT_DIRECTIVE
+        # P2-U：审批租约（通道不可投递即 fail-closed；任务结束由调用方释放）。
+        if self._approval_lease is not None:
+            with contextlib.suppress(Exception):  # 测试桩不可写属性时忽略
+                child.approval_lease = self._approval_lease
         history = task.parameters.get("history")
         if (
             isinstance(history, list)
@@ -507,6 +543,32 @@ class SubagentRunner:
             "output": structured if structured is not None else raw_output,
             "messages": messages,
         }
+
+    def _child_permission_snapshot(self, child: Any) -> Optional[Any]:
+        """P2-U：子代理生效权限快照 = 父快照（缺失则现取 settings）∩ 子 profile。
+
+        父快照为 dispatch 时钉死的 ``PermissionSnapshot``；仅收紧交集保证子
+        永不放宽父权限（mode 取更严、子规则只加 deny/ask、允许集取交）。
+        任何失败返回 None → 调用方回落旧路径。
+        """
+        try:
+            from backend.tools.permission_snapshot import (
+                snapshot_from_settings,
+                tighten_with_profile,
+            )
+        except Exception:  # noqa: BLE001 — 导入失败回落旧路径
+            return None
+        parent = self._permission_snapshot
+        if parent is None:
+            try:
+                parent = snapshot_from_settings()
+            except Exception as exc:  # noqa: BLE001 — 捕获失败回落旧路径
+                logger.debug(
+                    "子代理父权限快照缺失且 settings 捕获失败: %s", exc
+                )
+                return None
+        profile = getattr(child, "profile", None)
+        return tighten_with_profile(parent, profile)
 
     def _resolve_memory_agent_id(self) -> str:
         """解析子代理的记忆归属专家 id（M3-Task 5）。
