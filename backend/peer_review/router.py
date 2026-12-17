@@ -1,8 +1,9 @@
 """模拟审稿系统 REST API 路由。
 
 端点：
-- POST /run    运行完整评审面板（4 专业 agent 并发互盲 + 编辑综合）
-- GET  /roles 列出可用的审稿角色
+- POST /run         运行完整评审面板（4 专业 agent 并发互盲 + 编辑综合）
+- GET  /roles       列出可用的审稿角色
+- POST /calibrate   gold set 校准（逐例审稿对照裁决决策测 FNR/FPR 决策误差画像）
 
 证据绑定：审稿意见的逐字证据始终做确定性校验；``ground_with_passport``
 （默认 true）时额外用项目最新护照的文献池校验意见中的 ``[cite:key]``，
@@ -31,7 +32,8 @@ from backend.services import fulltext_retriever
 from backend.services.readonly_loop import workspace_from_sage_path
 
 from . import agent_reviewer
-from .models import LLMCallable, PeerReviewReport, ReviewerRole
+from .calibration import normalize_gold_cases, run_calibration
+from .models import LLMCallable, PeerReviewReport, ReviewDecision, ReviewerRole
 from .reviewers import run_panel
 from .synthesizer import synthesize
 
@@ -93,6 +95,53 @@ class PeerReviewReportDTO(BaseModel):
 
 class RolesResponse(BaseModel):
     roles: List[str]
+
+
+class CalibrationCaseRequest(BaseModel):
+    """gold set 单例：稿件 + 用户裁决决策（accept/minor/major/reject）。"""
+
+    paper_title: str = ""
+    paper_content: str
+    expected_decision: str
+
+
+class CalibrationRequest(BaseModel):
+    cases: List[CalibrationCaseRequest]
+    #: 目标期刊/会议（可选，透传给 Journal-Fit 审稿人 prompt）。
+    venue: str = ""
+
+
+class CalibrationCaseResultDTO(BaseModel):
+    index: int
+    paper_title: str
+    expected: str
+    predicted: str
+    direction: str
+
+
+class CalibrationMetricsDTO(BaseModel):
+    n: int
+    exact_agreement: int
+    exact_agreement_rate: Optional[float]
+    acceptable_gold_n: int
+    reject_gold_n: int
+    sensitivity: Optional[float]
+    specificity: Optional[float]
+    fnr: Optional[float]
+    fpr: Optional[float]
+    balanced_accuracy: Optional[float]
+    minor_major_boundary: Optional[dict]
+    passed: Optional[bool]
+    missing_sides: List[str]
+    thresholds: dict
+
+
+class CalibrationResponse(BaseModel):
+    n: int
+    cases: List[CalibrationCaseResultDTO]
+    metrics: CalibrationMetricsDTO
+    venue: str = ""
+    generated_at: str
 
 
 def create_peer_review_router(
@@ -201,6 +250,69 @@ def create_peer_review_router(
     @router.get("/roles", response_model=RolesResponse)
     async def list_roles():
         return RolesResponse(roles=[role.value for role in ReviewerRole])
+
+    @router.post("/calibrate", response_model=CalibrationResponse)
+    async def calibrate(body: CalibrationRequest):
+        """gold set 校准：逐例跑审稿面板 + 综合，对照裁决决策测 FNR/FPR。
+
+        校验顺序：先归一化 cases（语义错误 400，结构缺失由 Pydantic 422），
+        再取 LLM provider（不可用 503）。
+        """
+        try:
+            cases = normalize_gold_cases(
+                [
+                    {
+                        "paper_title": item.paper_title,
+                        "paper_content": item.paper_content,
+                        "expected_decision": item.expected_decision,
+                    }
+                    for item in body.cases
+                ]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        try:
+            llm_call = llm_provider()
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=503, detail=f"LLM 不可用: {exc}") from exc
+
+        async def _review(paper_title: str, paper_content: str) -> ReviewDecision:
+            reports = await run_panel(
+                paper_content, llm_call, venue=body.venue
+            )
+            failed = [report.summary for report in reports if report.failed]
+            if failed:
+                # 审稿降级报告若继续参与决策会被确定性规则推成 accept → 伪校准结果。
+                raise RuntimeError(
+                    "审稿人调用失败: " + "; ".join(failed)[:200]
+                )
+            report = await synthesize(
+                project_id="calibration",
+                paper_title=paper_title,
+                reports=reports,
+                llm_call=llm_call,
+                strict=True,
+            )
+            return report.decision
+
+        # 金标隔离：run_calibration 只把标题/正文交给 review_fn，标签在比较阶段使用。
+        try:
+            result = await run_calibration(cases, _review)
+        except Exception as exc:  # noqa: BLE001 — 单例失败中止整次校准
+            raise HTTPException(
+                status_code=502, detail=f"审稿校准失败: {exc}"
+            ) from exc
+
+        return CalibrationResponse(
+            n=result["n"],
+            cases=[CalibrationCaseResultDTO(**item) for item in result["cases"]],
+            metrics=CalibrationMetricsDTO(**result["metrics"]),
+            venue=body.venue,
+            generated_at=result["generated_at"],
+        )
 
     return router
 

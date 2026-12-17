@@ -196,6 +196,7 @@ async def synthesize(
     paper_title: str,
     reports: List[ReviewerReport],
     llm_call: Optional[LLMCallable] = None,
+    strict: bool = False,
 ) -> PeerReviewReport:
     """综合审稿报告，产出编辑决策与修订路线图。
 
@@ -209,6 +210,9 @@ async def synthesize(
         各专业 agent 的报告。
     llm_call
         LLM 调用。缺省时只用确定性规则推导决策，路线图为空。
+    strict
+        严格模式（校准路径用）：LLM 调用失败或输出缺少可解析 DECISION 时
+        抛 ``RuntimeError``，不回退确定性推导（避免 LLM 故障被静默记为决策）。
     """
     derived = derive_decision(reports)
 
@@ -229,6 +233,8 @@ async def synthesize(
     try:
         raw = await llm_call(prompt)
     except Exception as exc:  # noqa: BLE001
+        if strict:
+            raise RuntimeError(f"编辑综合调用失败: {exc}") from exc
         logger.warning("编辑综合调用失败，回退确定性决策: %s", exc)
         return PeerReviewReport(
             project_id=project_id,
@@ -240,6 +246,8 @@ async def synthesize(
         )
 
     proposed = parse_decision(raw)
+    if proposed is None and strict:
+        raise RuntimeError("编辑综合输出缺少可解析的 DECISION 行")
     decision = clamp_decision(derived, proposed)
     rationale = parse_rationale(raw)
     if not rationale:

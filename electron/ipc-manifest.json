@@ -204,6 +204,7 @@
     "orchestration_steer_task": { "method": "POST", "path": "/api/v1/orch/runs/{run_id}/tasks/{task_id}/steer" },
     "orchestration_step_confirm": { "method": "POST", "path": "/api/v1/orch/runs/{run_id}/step-confirm" },
     "orchestration_update_plan": { "method": "POST", "path": "/api/v1/orch/runs/{run_id}/plan" },
+    "peer_review_calibrate": { "method": "POST", "path": "/api/v1/peer-review/calibrate" },
     "peer_review_roles": { "method": "GET", "path": "/api/v1/peer-review/roles" },
     "peer_review_run": { "method": "POST", "path": "/api/v1/peer-review/run" },
     "permissions_answer": { "method": "POST", "path": "/api/v1/permissions/{requestId}/answer" },

@@ -36,8 +36,10 @@ from backend.memory.quality_scorer import (
     apply_candidate_budget,
     score_candidate,
 )
+from backend.peer_review.calibration import compute_decision_error_profile
 from backend.peer_review.models import (
     Finding,
+    ReviewDecision,
     ReviewerReport,
     ReviewerRole,
     Severity,
@@ -72,6 +74,7 @@ GATE_KINDS = (
     "writing_quality",
     "grounding_selection",
     "memory_governance",
+    "reviewer_calibration",
 )
 
 
@@ -330,6 +333,30 @@ def _eval_memory_governance(case: Dict[str, Any]) -> Dict[str, Any]:
     return {"error": f"unknown op: {op}"}
 
 
+def _eval_reviewer_calibration(case: Dict[str, Any]) -> Dict[str, Any]:
+    """审稿面板校准（第 10 类）：合成 (gold, predicted) 决策对 → 误差画像。"""
+    pairs = [
+        (
+            ReviewDecision(str(item["expected"]).strip().lower()),
+            ReviewDecision(str(item["predicted"]).strip().lower()),
+        )
+        for item in case.get("pairs") or ()
+    ]
+    profile = compute_decision_error_profile(pairs).to_dict()
+    return {
+        "n": profile["n"],
+        "exact_agreement": profile["exact_agreement"],
+        "acceptable_gold_n": profile["acceptable_gold_n"],
+        "reject_gold_n": profile["reject_gold_n"],
+        "fnr": profile["fnr"],
+        "fpr": profile["fpr"],
+        "balanced_accuracy": profile["balanced_accuracy"],
+        "passed": profile["passed"],
+        "missing_sides": profile["missing_sides"],
+        "minor_major_boundary": profile["minor_major_boundary"],
+    }
+
+
 _EVALUATORS = {
     "citation_grounding": _eval_citation,
     "integrity_verdict": _eval_verdict,
@@ -340,6 +367,7 @@ _EVALUATORS = {
     "writing_quality": _eval_writing_quality,
     "grounding_selection": _eval_grounding,
     "memory_governance": _eval_memory_governance,
+    "reviewer_calibration": _eval_reviewer_calibration,
 }
 
 
@@ -431,6 +459,24 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             if key in expected and actual.get(key) != expected[key]:
                 return False
         return True
+    if kind == "reviewer_calibration":
+        if not expected:
+            return False  # 空期望是恒真断言，不允许静默通过
+        known = {
+            "n",
+            "exact_agreement",
+            "acceptable_gold_n",
+            "reject_gold_n",
+            "fnr",
+            "fpr",
+            "balanced_accuracy",
+            "passed",
+            "missing_sides",
+            "minor_major_boundary",
+        }
+        if set(expected) - known:
+            return False  # 拼错的期望键不得静默通过
+        return all(actual.get(key) == value for key, value in expected.items())
     return False
 
 
