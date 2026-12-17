@@ -18,19 +18,22 @@ import os
 import re
 import secrets
 import shutil
-import socket
 import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Mapping, MutableMapping, Optional, Sequence, Tuple
 
-from backend.config import backend_connect_host, backend_host
+from backend.cli.web_hosts import (
+    build_web_url,
+    display_host as _display_host,
+    port_is_free as _port_is_free,
+)
+from backend.config import backend_host
 
 DEFAULT_PORT = 8765
 PORT_SEARCH_ATTEMPTS = 10
@@ -316,33 +319,8 @@ def detect_installed_browsers(
 
 
 # ── URL / port helpers ───────────────────────────────────────────────────────
-
-
-def _display_host(host: Optional[str]) -> str:
-    """监听地址 → URL 主机段：通配回落 127.0.0.1，IPv6 字面量加方括号。"""
-    resolved = (host or "").strip()
-    if not resolved:
-        return backend_connect_host()
-    return backend_connect_host({"SAGE_BACKEND_HOST": resolved})
-
-
-def build_web_url(port: int, token: str, host: Optional[str] = None) -> str:
-    """Return the browser URL carrying the local auth token as a query param."""
-    quoted = urllib.parse.quote(token, safe="")
-    return f"http://{_display_host(host)}:{port}/?token={quoted}"
-
-
-def _port_is_free(port: int, host: str = "127.0.0.1") -> bool:
-    # No SO_REUSEADDR: on Windows that can let us "bind" an already-listening
-    # port, defeating the purpose of the probe.
-    bind_host = (host or "").strip() or "127.0.0.1"
-    family = socket.AF_INET6 if ":" in bind_host else socket.AF_INET
-    with socket.socket(family, socket.SOCK_STREAM) as sock:
-        try:
-            sock.bind((bind_host, port))
-        except OSError:
-            return False
-    return True
+# build_web_url / _display_host / _port_is_free 已拆至 backend.cli.web_hosts，
+# 经上方 import 以原名 re-export（既有消费方与测试路径不变）。
 
 
 def pick_port(
