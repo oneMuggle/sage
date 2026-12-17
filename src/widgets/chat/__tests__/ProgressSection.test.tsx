@@ -240,4 +240,63 @@ describe('ProgressSection', () => {
     expect(await screen.findByTestId('task-detail-view')).toBeInTheDocument();
     expect(useOrchestrationFocusStore.getState().request).toBeNull();
   });
+
+  // 2026-12-17 泳道子视图（agent×时间 Gantt）。
+  it('泳道子视图：已派发 → 懒加载渲染 SwimlaneTimeline，点击行打开任务详情', async () => {
+    const board: TaskBoard = {
+      runId: 'orch-swim-1',
+      plan: [{ task_id: 't1', agent_id: 'code', goal: '实现登录接口' }],
+      statuses: {
+        t1: {
+          state: 'task_status',
+          run_id: 'orch-swim-1',
+          task_id: 't1',
+          status: 'running',
+          agent_id: 'code',
+          goal: '实现登录接口',
+          error: null,
+          output_preview: null,
+          runningSince: Date.now() - 5_000,
+        },
+      },
+      dispatchedAt: Date.now(),
+    };
+    render(
+      <ProgressSection
+        iteration={0}
+        streamingState={null}
+        toolCalls={[]}
+        isLoading={false}
+        taskBoard={board}
+      />,
+    );
+    // 默认概览不渲染泳道
+    expect(screen.queryByTestId('swimlane-timeline')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('progress-subtab-swimlane'));
+    expect(await screen.findByTestId('swimlane-timeline')).toBeInTheDocument();
+    expect(await screen.findByTestId('swimlane-row-t1')).toBeInTheDocument();
+    // 点击行 → 整面板切到任务详情
+    fireEvent.click(screen.getByTestId('swimlane-row-t1'));
+    expect(await screen.findByTestId('task-detail-view')).toBeInTheDocument();
+  });
+
+  it('泳道子视图：未派发 → 空态提示', () => {
+    const board: TaskBoard = {
+      runId: 'orch-swim-2',
+      plan: [{ task_id: 't1', agent_id: 'code', goal: 'G' }],
+      statuses: {},
+      dispatchedAt: null,
+    };
+    render(
+      <ProgressSection
+        iteration={0}
+        streamingState={null}
+        toolCalls={[]}
+        isLoading={false}
+        taskBoard={board}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('progress-subtab-swimlane'));
+    expect(screen.getByTestId('swimlane-empty')).toHaveTextContent('暂无已派发的编排任务');
+  });
 });
