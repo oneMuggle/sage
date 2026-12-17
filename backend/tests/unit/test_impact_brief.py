@@ -284,13 +284,18 @@ def test_parse_impact_brief_continuation_and_notes():
 - 受影响文件:
   - src/a.ts — 入口
   - src/b.ts — 共享组件
+  - src/c.py:12 — 带行号延续行
 - 备注: 这是未知键
 - 一段自由说明
 - 不变量: A 不变
 """
     brief = parse_impact_brief(raw)
     assert brief is not None
-    assert brief["affected_files"] == ["src/a.ts — 入口", "src/b.ts — 共享组件"]
+    assert brief["affected_files"] == [
+        "src/a.ts — 入口",
+        "src/b.ts — 共享组件",
+        "src/c.py:12 — 带行号延续行",
+    ]
     assert brief["invariants"] == ["A 不变"]
     assert brief["notes"] == ["备注: 这是未知键", "一段自由说明"]
 
