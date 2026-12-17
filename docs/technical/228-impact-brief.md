@@ -27,11 +27,15 @@
   打分 = 路径命中（文件名全等 6 / 文件名包含 4 / 路径包含 2）+ 内容命中（每术语
   最多 +3）；返回候选相关文件（≤12）与候选相关测试（≤8，按术语命中 + 候选
   文件 stem 匹配）。
-- `build_impact_seed(goal, workspace_root)`：`project_profiler.profile_project`
-  产出的技术栈 / 框架 / 构建命令 / 测试框架 / lint 配置 / 目录布局 + 候选文件 /
-  候选测试；异常 fail-open 返回 None。
+- `build_impact_seed(goal, workspace_root)`：`project_profiler.profile_project(
+  include_samples=False, include_git=False)`（轻量模式，跳过源码采样与 git
+  subprocess，实测全仓 ~0.7s）产出的技术栈 / 框架 / 构建命令 / 测试框架 / lint
+  配置 / 目录布局 + 候选文件 / 候选测试；异常 fail-open 返回 None。在 preflight
+  中经 `run_in_executor` 异步执行，不阻塞事件循环。
 - `render_impact_seed(seed, max_chars=1200)`：压缩为注入 scout 用户消息的种子
-  文本（`仓库基础事实（确定性扫描，已核实，可直接作为侦察起点）`）。
+  文本（`仓库基础事实（确定性扫描，已核实，可直接作为侦察起点）`）；渲染顺序
+  目标关键词 → 候选相关文件 → 候选相关测试 → 构建/测试/lint/技术栈（候选文件
+  不被冗长技术栈挤出预算）。
 - `summarize_impact_seed(seed)`：`scout_facts_detail["impact_seed"]` 展示元数据
   （`tech_stack` / `build_commands` / `test_frameworks` / `terms` /
   `candidate_files[{path, language, lines, matched_terms}]` /

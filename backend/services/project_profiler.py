@@ -663,11 +663,19 @@ def _collect_git_stats(root: Path) -> GitStats:
 # ── 对外入口 ────────────────────────────────────────────────────────────────
 
 
-def profile_project(root: Union[str, Path]) -> CodebaseProfile:
+def profile_project(
+    root: Union[str, Path],
+    *,
+    include_samples: bool = True,
+    include_git: bool = True,
+) -> CodebaseProfile:
     """采集项目代码库画像。
 
     Args:
         root: 项目根目录
+        include_samples: 是否采集源码样本（P2-Y：种子仅需基础事实可关闭，
+            避免源码遍历/读取开销）
+        include_git: 是否采集 Git 统计（同上，可关闭 subprocess 开销）
 
     Returns:
         CodebaseProfile；目录不存在时返回空画像
@@ -697,8 +705,10 @@ def profile_project(root: Union[str, Path]) -> CodebaseProfile:
     profile.ci_workflows = _collect_ci_workflows(root_path)
     profile.existing_rule_files = _collect_rule_files(root_path)
     profile.directory_layout = _collect_directory_layout(root_path)
-    profile.source_samples = _collect_source_samples(root_path)
-    profile.git_stats = _collect_git_stats(root_path)
+    if include_samples:
+        profile.source_samples = _collect_source_samples(root_path)
+    if include_git:
+        profile.git_stats = _collect_git_stats(root_path)
     return profile
 
 

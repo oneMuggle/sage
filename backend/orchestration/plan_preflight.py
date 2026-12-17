@@ -405,7 +405,9 @@ async def run_plan_preflight(
                 if is_code_backend:
                     try:
                         workspace_root = _resolve_preflight_workspace(session_id)
-                        impact_seed = build_impact_seed(message, workspace_root)
+                        impact_seed = await asyncio.get_running_loop().run_in_executor(
+                            None, build_impact_seed, message, workspace_root
+                        )
                     except Exception:  # noqa: BLE001 — 种子构建失败不阻塞侦察
                         logger.debug("plan_preflight: impact seed 构建失败", exc_info=True)
                         impact_seed = None
