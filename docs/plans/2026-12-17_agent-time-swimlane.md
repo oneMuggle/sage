@@ -74,8 +74,8 @@ buildSwimlaneModel(events: readonly RunEvent[], hints: readonly SwimlaneTaskHint
 - [x] 步骤 2：`swimlaneModel.ts` + 单测（投影/步骤配对/等待区间/回退/domain/刻度）
 - [x] 步骤 3：`SwimlaneTimeline.tsx` + 组件测试（渲染/now 线/点击/空态）
 - [x] 步骤 4：`ProgressSection.tsx` 接入泳道 tab + 测试
-- [ ] 步骤 5：门禁：tsc / eslint / prettier / 定向 vitest / architecture-check / ruff / py38 扫描
-- [ ] 步骤 6：技术章节（main §231 / win7 §234）+ README
+- [x] 步骤 5：门禁：tsc / eslint / prettier / 定向 vitest / architecture-check / ruff / py38 扫描
+- [x] 步骤 6：技术章节（main §231 / win7 §234）+ README
 - [ ] 步骤 7：双分支 PR（main + release/win7 cherry-pick）→ CI 绿 → squash 合并
 - [ ] 步骤 8：清理计划文档 PR + worktree/分支清理 + 记忆更新
 

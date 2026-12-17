@@ -3,10 +3,12 @@
 // UI 优化 2026-10-14: 顶部增加 sub-tab 切换「实时进度 / 完整轨迹」。
 // 轨迹原为独立 RightPanel Tab，合并入此组件作为第二个 sub-tab 视图。
 // 2026-11-02 进度面板优化: sub-tab 三切分「概览 / 任务 / 轨迹」。
+// 2026-12-17 泳道视图: 四切分「概览 / 任务 / 泳道 / 完整轨迹」。
 // 此前一个视图里同时塞了任务清单 + 编排计划 + 子代理执行情况，信息密度过高、
 // 需要滚动才能找到重点。切分后：
 //   概览 = StatusBar(常驻顶栏) + 焦点卡 + 任务清单 + 历史运行
 //   任务 = 任务树（点击行 → 整面板切到 TaskDetailView 看实时运行情况）
+//   泳道 = agent×时间 Gantt（SwimlaneTimeline，懒加载）
 //   轨迹 = 完整轨迹（原样保留）
 import { lazy, Suspense, useEffect, useState } from 'react';
 
@@ -137,7 +139,7 @@ export function ProgressSection({
   onRetryTask,
   onSelectRun,
 }: ProgressSectionProps) {
-  // 2026-11-02 进度面板优化: sub-tab 三切分 + 常驻状态栏 + 整面板任务详情。
+  // 2026-11-02 进度面板优化: sub-tab 切分 + 常驻状态栏 + 整面板任务详情（2026-12-17 加「泳道」为第四 tab）。
   const [subTab, setSubTab] = useState<ProgressSubTab>('overview');
   // 打开任务详情（整面板替换）；null = 回到任务列表。
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -187,7 +189,7 @@ export function ProgressSection({
         </div>
       ) : (
         <>
-          {/* sub-tab 切换行 —— 概览 / 任务 / 轨迹 */}
+          {/* sub-tab 切换行 —— 概览 / 任务 / 泳道 / 完整轨迹 */}
           <div className="flex border-b border-border shrink-0">
             <button
               type="button"

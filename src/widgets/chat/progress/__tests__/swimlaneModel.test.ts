@@ -322,6 +322,15 @@ describe('buildSwimlaneModel — 任务板提示回退与合并', () => {
     );
     expect(model.rows.map((r) => r.taskId)).toEqual(['t1']);
   });
+
+  it('仅 task.step.progress 事件不产生幽灵行', () => {
+    const model = buildSwimlaneModel(
+      [evt(1, 'task.step.progress', 1_000, { task_id: 'ghost', step_id: 's1' })],
+      NO_HINTS,
+      9_000,
+    );
+    expect(model.rows).toEqual([]);
+  });
 });
 
 describe('buildSwimlaneModel — 排序与时间域', () => {
@@ -364,6 +373,41 @@ describe('buildSwimlaneModel — 排序与时间域', () => {
     // 无 start 行不影响 hasRunning
     expect(model.hasRunning).toBe(false);
   });
+
+  it('无终态信号且步骤全闭合（处于两步骤之间）→ 视为运行中，不推导 done', () => {
+    const model = buildSwimlaneModel(
+      [
+        evt(1, 'task.started', 1_000),
+        evt(2, 'task.step.started', 1_100, { step_id: 's1' }),
+        evt(3, 'task.step.completed', 1_600, { step_id: 's1' }),
+      ],
+      NO_HINTS,
+      9_000,
+    );
+    const row = model.rows[0];
+    expect(row.status).toBe('running');
+    expect(row.end).toBeNull();
+    expect(model.hasRunning).toBe(true);
+    expect(model.domainEnd).toBe(9_000);
+  });
+
+  it('hint 终态缺 duration：以最晚步骤端点收口并纳入时间域', () => {
+    const model = buildSwimlaneModel(
+      [
+        evt(1, 'task.started', 1_000),
+        evt(2, 'task.step.started', 1_100, { step_id: 's1' }),
+        evt(3, 'task.step.completed', 3_100, { step_id: 's1' }),
+      ],
+      [{ task_id: 't1', status: 'done' }],
+      9_000,
+    );
+    const row = model.rows[0];
+    expect(row.status).toBe('done');
+    expect(row.end).toBe(3_100);
+    expect(model.domainStart).toBe(1_000);
+    expect(model.domainEnd).toBe(3_100);
+    expect(model.hasRunning).toBe(false);
+  });
 });
 
 describe('swimlaneSpanPct', () => {
@@ -381,6 +425,13 @@ describe('swimlaneSpanPct', () => {
     expect(swimlaneSpanPct(500, 500, model).width).toBe(0);
     expect(swimlaneSpanPct(600, 400, model).width).toBe(0);
   });
+
+  it('左侧部分越界按裁剪后区间计算宽度（不右移右边缘）', () => {
+    const model = { domainStart: 1_000, domainEnd: 5_000 };
+    expect(swimlaneSpanPct(500, 3_000, model)).toEqual({ left: 0, width: 50 });
+    expect(swimlaneSpanPct(500, 600, model).width).toBe(0);
+    expect(swimlaneSpanPct(6_000, 7_000, model)).toEqual({ left: 100, width: 0 });
+  });
 });
 
 describe('computeSwimlaneTicks', () => {
@@ -392,18 +443,17 @@ describe('computeSwimlaneTicks', () => {
     expect(ticks[4].pct).toBeCloseTo(100, 5);
   });
 
-  it('刻度对齐步长整数倍（非零起点）', () => {
-    const start = 1_003_000; // 非整秒
+  it('刻度自 domainStart 起相对偏移生成（非整秒起点首个刻度恒为 0%）', () => {
+    const start = 1_700_000_000_003; // 非整秒
     const ticks = computeSwimlaneTicks(start, start + 10_000);
-    // 10s 域 → 5s 步长，首个刻度为 1_005_000
-    expect(ticks[0].ts).toBe(1_005_000);
-    expect(ticks[0].label).toBe('2s');
-    for (const tick of ticks) {
-      expect(tick.ts).toBeGreaterThanOrEqual(start);
-      expect(tick.ts).toBeLessThanOrEqual(start + 10_000);
-      expect(tick.pct).toBeGreaterThanOrEqual(0);
-      expect(tick.pct).toBeLessThanOrEqual(100);
-    }
+    // 10s 域 → 5s 步长：0 / 5s / 10s（恒有 0% 的 0s 刻度）
+    expect(ticks.map((t) => t.label)).toEqual(['0s', '5s', '10s']);
+    expect(ticks[0]).toMatchObject({ ts: start, pct: 0 });
+    expect(ticks[1].ts).toBe(start + 5_000);
+    expect(ticks[2].pct).toBeCloseTo(100, 5);
+    // 1s 兜底短域：0s / 1s 两端，不再出现右缘 "0s"
+    const shortTicks = computeSwimlaneTicks(start, start + 1_000);
+    expect(shortTicks.map((t) => t.label)).toEqual(['0s', '1s']);
   });
 
   it('极小域仍返回至少一个刻度', () => {

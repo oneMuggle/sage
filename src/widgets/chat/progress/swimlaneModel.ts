@@ -201,8 +201,7 @@ export function buildSwimlaneModel(
     const isStepEvent =
       eventType === 'task.step.started' ||
       eventType === 'task.step.completed' ||
-      eventType === 'task.step.failed' ||
-      eventType === 'task.step.progress';
+      eventType === 'task.step.failed';
     const isLifecycleEvent =
       isStepEvent ||
       TERMINAL_EVENT_STATUS[eventType] !== undefined ||
@@ -242,7 +241,6 @@ export function buildSwimlaneModel(
       }
       continue;
     }
-    if (eventType === 'task.step.progress') continue;
 
     // 任务生命周期事件
     if (TERMINAL_EVENT_STATUS[eventType]) {
@@ -303,7 +301,9 @@ export function buildSwimlaneModel(
   // 收口：终态任务的未闭合步骤/等待以任务 end 收口；状态兜底。
   const rows: SwimlaneRow[] = [];
   for (const draft of drafts.values()) {
-    // 状态仲裁：事件终态 > hint 终态（事件流可能截断丢终态事件）> 事件状态 > hint 状态 > 推导。
+    // 状态仲裁：事件终态 > hint 终态（事件流可能截断丢终态事件）> 事件状态 >
+    // hint 状态 > 兜底。终态只能来自事件/快照的明确终态信号 —— 步骤全闭合
+    // 不代表任务结束（运行中常处于两个工具步骤之间），兜底一律视为运行中。
     const eventStatus = draft.eventStatus;
     const { hintStatus } = draft;
     const status: SwimlaneRowStatus =
@@ -313,16 +313,19 @@ export function buildSwimlaneModel(
           ? hintStatus
           : (eventStatus ??
             hintStatus ??
-            (draft.steps.some((s) => s.end === null)
-              ? 'running'
-              : draft.steps.length > 0
-                ? 'done'
-                : draft.start !== null
-                  ? 'running'
-                  : 'queued'));
+            (draft.start !== null || draft.steps.length > 0 ? 'running' : 'queued'));
     let { end } = draft;
-    if (end === null && isTerminalStatus(status) && draft.start !== null) {
-      end = draft.start;
+    if (end === null && isTerminalStatus(status)) {
+      // 终态但缺终态时间戳（事件截断/hint 无 duration）：以已观测到的
+      // 最晚步骤/等待端点收口，再退化到 start。
+      let latest = draft.start ?? Number.NEGATIVE_INFINITY;
+      for (const step of draft.steps) {
+        if (step.end !== null) latest = Math.max(latest, step.end);
+      }
+      for (const wait of draft.waits) {
+        if (wait.end !== null) latest = Math.max(latest, wait.end);
+      }
+      if (Number.isFinite(latest)) end = latest;
     }
     if (end !== null) {
       for (const step of draft.steps) {
@@ -357,15 +360,20 @@ export function buildSwimlaneModel(
   let minStart = Number.POSITIVE_INFINITY;
   let maxEnd = Number.NEGATIVE_INFINITY;
   let hasRunning = false;
-  for (const row of rows) {
-    if (row.start === null) continue;
-    minStart = Math.min(minStart, row.start);
-    if (row.end === null) {
+  // 聚合任务/步骤/等待全部区间端点（事件截断时步骤可能晚于任务 start）。
+  const consider = (start: number, end: number | null): void => {
+    minStart = Math.min(minStart, start);
+    if (end === null) {
       hasRunning = true;
-      maxEnd = Math.max(maxEnd, Math.max(now, row.start));
+      maxEnd = Math.max(maxEnd, Math.max(now, start));
     } else {
-      maxEnd = Math.max(maxEnd, row.end);
+      maxEnd = Math.max(maxEnd, Math.max(end, start));
     }
+  };
+  for (const row of rows) {
+    if (row.start !== null) consider(row.start, row.end);
+    for (const step of row.steps) consider(step.start, step.end);
+    for (const wait of row.waits) consider(wait.start, wait.end);
   }
 
   let domainStart: number;
@@ -384,17 +392,18 @@ export function buildSwimlaneModel(
   return { rows, domainStart, domainEnd, hasRunning };
 }
 
-/** 区间 → 轨道百分比（clamp 0–100，超界部分裁剪）。 */
+/** 区间 → 轨道百分比（先裁剪到 domain 再算，clamp 0–100）。 */
 export function swimlaneSpanPct(
   start: number,
   end: number,
   model: Pick<SwimlaneModel, 'domainStart' | 'domainEnd'>,
 ): SwimlanePct {
   const span = Math.max(1, model.domainEnd - model.domainStart);
-  const rawLeft = ((start - model.domainStart) / span) * 100;
-  const left = Math.min(100, Math.max(0, rawLeft));
-  const rawWidth = ((end - start) / span) * 100;
-  const width = Math.max(0, Math.min(100 - left, rawWidth));
+  const clip = (ts: number): number => Math.min(model.domainEnd, Math.max(model.domainStart, ts));
+  const clippedStart = clip(start);
+  const clippedEnd = clip(Math.max(end, start));
+  const left = ((clippedStart - model.domainStart) / span) * 100;
+  const width = Math.max(0, ((clippedEnd - clippedStart) / span) * 100);
   return { left, width };
 }
 
@@ -405,7 +414,8 @@ const TICK_STEPS_MS: readonly number[] = [
 
 /**
  * 时间轴刻度：从固定步长表选第一个使刻度数 ≤ maxTicks 的步长，
- * 刻度对齐步长整数倍，标签为相对 domainStart 的偏移（如 0s / 15s / 1m00s）。
+ * 刻度自 domainStart 起按步长偏移生成（0、step、2*step…），标签为相对偏移
+ * （如 0s / 15s / 1m00s）—— 第一个刻度恒为 0%（"0s"）。
  */
 export function computeSwimlaneTicks(
   domainStart: number,
@@ -422,18 +432,14 @@ export function computeSwimlaneTicks(
     }
   }
   const ticks: SwimlaneTick[] = [];
-  const first = Math.ceil(domainStart / step) * step;
   for (let i = 0; i <= maxTicks; i += 1) {
-    const ts = first + i * step;
-    if (ts > domainEnd + 1e-6) break;
+    const offset = i * step;
+    if (offset > span + 1e-6) break;
     ticks.push({
-      ts,
-      pct: ((ts - domainStart) / span) * 100,
-      label: formatElapsed(Math.max(0, ts - domainStart)),
+      ts: domainStart + offset,
+      pct: (offset / span) * 100,
+      label: formatElapsed(offset),
     });
-  }
-  if (ticks.length === 0) {
-    ticks.push({ ts: domainStart, pct: 0, label: '0s' });
   }
   return ticks;
 }
