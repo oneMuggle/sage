@@ -140,6 +140,12 @@ async def test_code_backend_injects_seed_and_brief(monkeypatch, tmp_path):
     assert "backend/chat/plan_preflight.py" in captured["goal"]
     assert "影响简报" in captured["system_prompt"]
     assert "改动层级" in captured["system_prompt"]
+    # 影响简报契约排在结构化模板之后（尾部模板是模型最后看到的指令）。
+    from backend.orchestration.research_router import SCOUT_STRUCTURED_OUTPUT_TEMPLATE
+
+    assert captured["system_prompt"].index(
+        SCOUT_STRUCTURED_OUTPUT_TEMPLATE
+    ) < captured["system_prompt"].index("## 影响简报")
     # 结构化简报进 result / detail。
     assert result["impact_brief"]["change_layer"] == ["commit-effect"]
     assert result["impact_brief"]["invariants"] == ["web 后端输出逐字不变"]
@@ -244,6 +250,66 @@ async def test_code_backend_seed_failure_degrades(monkeypatch, tmp_path):
     detail = result["scout_facts_detail"]
     assert "impact_seed" not in detail
     assert "impact_brief" in detail
+
+
+@pytest.mark.asyncio()
+async def test_code_backend_brief_parse_failure_fail_open(monkeypatch, tmp_path):
+    root = _seed_repo(tmp_path)
+    client = FakeLLM(_COMPLEXITY_MEDIUM, _NO_CLARIFY)
+    _enable(monkeypatch, client, plan_scout_enabled=True)
+    monkeypatch.setattr(
+        plan_preflight, "_resolve_preflight_workspace", lambda session_id: root
+    )
+
+    def boom(raw):
+        raise RuntimeError("parse down")
+
+    monkeypatch.setattr(plan_preflight, "parse_impact_brief", boom)
+
+    async def fake_scout(
+        client, goal, max_iterations, emit=None, session_id=None, system_prompt=None
+    ):
+        return _SCOUT_WITH_BRIEF
+
+    monkeypatch.setattr(plan_preflight, "_run_scout_agent", fake_scout)
+
+    result = await plan_preflight.run_plan_preflight(_CODE_GOAL, emit=None)
+
+    assert result is not None
+    assert "scout_facts" in result
+    assert "impact_brief" not in result
+    assert "impact_seed" in result["scout_facts_detail"]
+
+
+@pytest.mark.asyncio()
+async def test_detail_builder_parses_brief_once_per_run(monkeypatch, tmp_path):
+    root = _seed_repo(tmp_path)
+    client = FakeLLM(_COMPLEXITY_MEDIUM, _NO_CLARIFY)
+    _enable(monkeypatch, client, plan_scout_enabled=True)
+    monkeypatch.setattr(
+        plan_preflight, "_resolve_preflight_workspace", lambda session_id: root
+    )
+    calls = {"n": 0}
+    real_parse = plan_preflight.parse_impact_brief
+
+    def counting_parse(raw):
+        calls["n"] += 1
+        return real_parse(raw)
+
+    monkeypatch.setattr(plan_preflight, "parse_impact_brief", counting_parse)
+
+    async def fake_scout(
+        client, goal, max_iterations, emit=None, session_id=None, system_prompt=None
+    ):
+        return _SCOUT_WITH_BRIEF
+
+    monkeypatch.setattr(plan_preflight, "_run_scout_agent", fake_scout)
+
+    result = await plan_preflight.run_plan_preflight(_CODE_GOAL, emit=None)
+
+    assert result is not None
+    assert calls["n"] == 1
+    assert result["impact_brief"]["change_layer"] == ["commit-effect"]
 
 
 def test_planner_ignores_impact_brief_context_key():

@@ -64,90 +64,12 @@ _CAMEL_PART_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\d|\b)|[A-Z]?[a-z]+|[A-Z]+|\d+
 
 #: 常见英文停用词（不作为目标关键词）。
 _GOAL_STOPWORDS = frozenset(
-    {
-        "the",
-        "and",
-        "for",
-        "with",
-        "from",
-        "into",
-        "this",
-        "that",
-        "these",
-        "those",
-        "please",
-        "help",
-        "fix",
-        "add",
-        "bug",
-        "error",
-        "issue",
-        "feature",
-        "update",
-        "change",
-        "using",
-        "use",
-        "when",
-        "what",
-        "how",
-        "why",
-        "should",
-        "could",
-        "would",
-        "not",
-        "but",
-        "are",
-        "was",
-        "were",
-        "has",
-        "have",
-        "been",
-        "will",
-        "can",
-        "may",
-        "also",
-        "then",
-        "than",
-        "there",
-        "their",
-        "about",
-        "after",
-        "before",
-        "under",
-        "over",
-        "only",
-        "more",
-        "most",
-        "some",
-        "any",
-        "all",
-        "new",
-        "old",
-        "code",
-        "file",
-        "files",
-        "line",
-        "lines",
-        "task",
-        "goal",
-        "test",
-        "tests",
-        "method",
-        "function",
-        "class",
-        "module",
-        "implement",
-        "refactor",
-        "debug",
-        "make",
-        "check",
-        "need",
-        "want",
-        "does",
-        "like",
-        "just",
-        "here",
-    }
+    "the and for with from into this that these those please help fix add bug error issue "
+    "feature update change using use when what how why should could would not but are was "
+    "were has have been will can may also then than there their about after before under "
+    "over only more most some any all new old code file files line lines task goal test "
+    "tests method function class module implement refactor debug make check need want does "
+    "like just here".split()
 )
 
 #: code 后端 scout system prompt 追加的「影响简报」输出契约。
@@ -546,7 +468,7 @@ def summarize_impact_seed(seed: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 # 影响简报解析
 # ---------------------------------------------------------------------------
 
-_SECTION_HEADER_RE = re.compile(r"^\s*#{1,4}\s*(?P<title>[^#\n]{1,40}?)\s*$")
+_SECTION_HEADER_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<title>[^#\n]{0,40}?)\s*$")
 _BRIEF_BULLET_RE = re.compile(r"^\s*(?:[-*•‣▪]|\d+[.)])\s*(?P<body>.+?)\s*$")
 #: 键不含 `.` `/`（避免把延续行里的 `path:line` 误判为键值行）。
 _BRIEF_KEY_RE = re.compile(r"^\s*(?P<key>[^:：./\n]{1,24}?)\s*[:：]\s*(?P<value>.*)$")
@@ -556,6 +478,24 @@ _BRIEF_SECTION_TITLES = frozenset({"影响简报", "impactbrief", "impact_brief"
 
 def _normalize_heading(text: str) -> str:
     return re.sub(r"\s+", "", (text or "").strip().strip("：:").strip().lower())
+
+
+def is_impact_brief_heading(title: str) -> bool:
+    """判断 Markdown 标题是否为影响简报小节（容忍括号变体/中英混排）。
+
+    识别：``影响简报`` / ``Impact Brief`` / ``impact_brief`` 以及
+    ``影响简报（Impact Brief）`` 这类括号后缀变体（``scout_facts`` 与本模块
+    解析器共用，避免两边边界分叉）。
+    """
+    normalized = _normalize_heading(title)
+    if not normalized:
+        return False
+    if normalized in _BRIEF_SECTION_TITLES:
+        return True
+    stripped = re.sub(r"[（(][^（）()]*[)）]", "", normalized).strip()
+    if stripped in _BRIEF_SECTION_TITLES:
+        return True
+    return normalized.startswith("影响简报") or "impactbrief" in normalized
 
 
 def _normalize_key(text: str) -> str:
@@ -668,10 +608,9 @@ def _extract_brief_section_lines(raw: str) -> List[str]:
     for line in lines:
         header = _SECTION_HEADER_RE.match(line)
         if header:
-            title = _normalize_heading(header.group("title") or "")
-            stripped = line.lstrip()
-            level = len(stripped) - len(stripped.lstrip("#"))
-            if title in _BRIEF_SECTION_TITLES:
+            title = header.group("title") or ""
+            level = len(header.group("hashes") or "")
+            if is_impact_brief_heading(title):
                 in_section = True
                 section_level = level
                 continue
@@ -780,6 +719,7 @@ __all__ = [
     "MAX_SEED_WALK_ENTRIES",
     "build_impact_seed",
     "extract_goal_terms",
+    "is_impact_brief_heading",
     "parse_impact_brief",
     "render_impact_seed",
     "scan_candidate_files",

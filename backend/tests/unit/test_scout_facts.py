@@ -276,6 +276,54 @@ def test_impact_brief_section_excluded_from_facts_and_sections():
     assert all("影响简报目标内容" not in item["text"] for item in tail["facts"])
 
 
+def test_impact_brief_title_variants_skipped_and_trailing_unknown_section_kept():
+    raw = (
+        "## 关键事实\n"
+        "- 甲方事实内容足够长（来源：a）\n"
+        "## 影响简报（Impact Brief）\n"
+        "- 改动层级: presentation\n"
+        "### 子标题\n"
+        "- 简报内子行内容\n"
+        "## 风险与注意\n"
+        "- 风险事实内容足够长\n"
+    )
+    out = parse_structured_scout(raw)
+    assert out is not None
+    titles = [s["title"] for s in out["sections"]]
+    assert "影响简报" not in titles
+    texts = [item["text"] for item in out["facts"]]
+    assert not any("改动层级" in t for t in texts)
+    assert not any("简报内子行" in t for t in texts)
+    # 简报之后的同级未知小节退出跳过并被保留（绝不丢行）。
+    assert any("风险与注意" in t for t in texts)
+    assert any("风险事实内容足够长" in t for t in texts)
+
+
+def test_impact_brief_only_output_returns_empty_structure():
+    raw = "## 影响简报\n- 不变量: A 不变\n- 目标: B 目标\n"
+    assert parse_structured_scout(raw) == {
+        "sections": [],
+        "facts": [],
+        "truncated": False,
+    }
+    assert parse_scout_facts(raw) == []
+    detail = to_detail(raw)
+    assert detail["facts"] == []
+    assert detail["fact_count"] == 0
+
+
+def test_build_client_meta_json_allows_impact_brief_without_facts():
+    detail = {
+        "facts": [],
+        "fact_count": 0,
+        "impact_brief": {"invariants": ["A 不变"]},
+    }
+    meta = build_client_meta_json(detail)
+    assert meta is not None
+    payload = json.loads(meta)
+    assert payload["scout_facts"]["impact_brief"]["invariants"] == ["A 不变"]
+
+
 def test_duplicate_titles_merge_and_sections_keep_full_items():
     raw = (
         "## 关键事实\n"
