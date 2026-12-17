@@ -93,10 +93,10 @@
 
 ## 实施步骤
 
-- [ ] 步骤 1：`impact_brief.py` 种子构建 + 渲染 + 解析 + 单测（`test_impact_brief.py`）。
-- [ ] 步骤 2：`scout_facts.py` 跳过影响简报小节 + 单测。
-- [ ] 步骤 3：`plan_preflight.py` code 分支接线 + `planner.py` 键处理 + 接线单测。
-- [ ] 步骤 4：前端类型 / planProgress / FactReconBlock + vitest。
+- [x] 步骤 1：`impact_brief.py` 种子构建 + 渲染 + 解析 + 单测（`test_impact_brief.py`）。
+- [x] 步骤 2：`scout_facts.py` 跳过影响简报小节 + 单测。
+- [x] 步骤 3：`plan_preflight.py` code 分支接线 + `planner.py` 键处理 + 接线单测。
+- [x] 步骤 4：前端类型 / planProgress / FactReconBlock + vitest。
 - [ ] 步骤 5：全量门禁（ruff / py38 / tsc / eslint / prettier / vitest 定向 /
   pytest 定向 / architecture ratchet 基线更新）+ 技术文档章节 + subagent code review。
 - [ ] 步骤 6：双分支 PR（main + release/win7，章节号按合并时点对齐）→ CI 绿
