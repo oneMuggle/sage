@@ -102,6 +102,16 @@ def test_format_late_answer_message():
     assert format_late_answer_message("req-1", "q", (), "  ") == ""
 
 
+def test_format_late_answer_message_truncates_within_cap():
+    from backend.tools.ask_user_tool import MAX_LATE_ANSWER_CHARS
+
+    text = format_late_answer_message(
+        "req-1", "q", ["A"], "长" * (MAX_LATE_ANSWER_CHARS * 2)
+    )
+    assert len(text) <= MAX_LATE_ANSWER_CHARS
+    assert text.endswith("…（已截断）")
+
+
 # ---------------------------------------------------------------------------
 # QuestionGate：timed 超时 / late 登记 / TTL
 # ---------------------------------------------------------------------------

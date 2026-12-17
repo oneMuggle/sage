@@ -516,8 +516,8 @@ describe('QuestionDialog — timed ask (P2-X)', () => {
       makeQuestion({
         timed: true,
         timeout_secs: 30,
-        expires_at: nowSecs + 30,
-        late_expires_at: nowSecs + 330,
+        expires_at: nowSecs - 1,
+        late_expires_at: nowSecs + 329,
       }),
       'sess-1',
     );
@@ -527,5 +527,43 @@ describe('QuestionDialog — timed ask (P2-X)', () => {
     });
     expect(screen.getByTestId('question-dialog')).toBeInTheDocument();
     expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-42');
+  });
+
+  it('closes the dialog on stream end when the timed wait has not expired yet', () => {
+    const nowSecs = Date.now() / 1000;
+    useQuestionState.getState().setFromEvent(
+      makeQuestion({
+        timed: true,
+        timeout_secs: 30,
+        expires_at: nowSecs + 30,
+        late_expires_at: nowSecs + 330,
+      }),
+      'sess-1',
+    );
+    renderDialog();
+    act(() => {
+      useQuestionState.getState().resolveOnStreamEnd('sess-1');
+    });
+    expect(screen.queryByTestId('question-dialog')).toBeNull();
+    expect(useQuestionState.getState().currentQuestion).toBeNull();
+  });
+
+  it('auto-close on late-window expiry keeps another session question intact', async () => {
+    const nowSecs = Date.now() / 1000;
+    useQuestionState.getState().setFromEvent(
+      makeQuestion({
+        request_id: 'q-expired',
+        timed: true,
+        timeout_secs: 30,
+        expires_at: nowSecs - 400,
+        late_expires_at: nowSecs - 100,
+      }),
+      'sess-A',
+    );
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-other' }), 'sess-B');
+    renderDialog();
+    await waitFor(() => {
+      expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-other');
+    });
   });
 });

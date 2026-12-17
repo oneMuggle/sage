@@ -161,17 +161,53 @@ describe('resolveOnStreamEnd (P2-X timed ask)', () => {
     expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-b');
   });
 
-  it('isKeptForLateAnswer falls back to expires_at when late_expires_at is missing', () => {
+  it('clears a timed question whose wait has not timed out yet (run cancelled early)', () => {
+    const nowSecs = Date.now() / 1000;
+    useQuestionState.getState().setFromEvent(
+      makeQuestion({
+        timed: true,
+        timeout_secs: 30,
+        expires_at: nowSecs + 30,
+        late_expires_at: nowSecs + 330,
+      }),
+      'sess-A',
+    );
+    // 未到期即流结束说明 run 被取消/出错 —— 后端未登记 late handler，不应保留
+    useQuestionState.getState().resolveOnStreamEnd('sess-A');
+    expect(useQuestionState.getState().currentQuestion).toBeNull();
+  });
+
+  it('resolveRequest closes only the matching request id', () => {
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-a' }), 'sess-A');
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-b' }), 'sess-B');
+    useQuestionState.getState().resolveRequest('q-a');
+    expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-b');
+    expect(useQuestionState.getState().pendingBySession['sess-A']).toBeUndefined();
+    expect(useQuestionState.getState().pendingBySession['sess-B']?.request_id).toBe('q-b');
+    useQuestionState.getState().resolveRequest('q-b');
+    expect(useQuestionState.getState().currentQuestion).toBeNull();
+  });
+
+  it('isKeptForLateAnswer requires the timed wait to have expired', () => {
     const nowMs = Date.now();
+    // 未到期 → 不保留（流结束意味着 run 被取消，后端没有 late 登记）
     expect(
       isKeptForLateAnswer(
         { ...makeQuestion({ timed: true, expires_at: nowMs / 1000 + 60 }), session_id: 's' },
         nowMs,
       ),
-    ).toBe(true);
+    ).toBe(false);
+    // 已到期 + 无 late_expires_at → 按默认 300s 窗口保守保留
     expect(
       isKeptForLateAnswer(
         { ...makeQuestion({ timed: true, expires_at: nowMs / 1000 - 1 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(true);
+    // 已到期但超过默认 300s 回退窗口 → 不保留
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ timed: true, expires_at: nowMs / 1000 - 400 }), session_id: 's' },
         nowMs,
       ),
     ).toBe(false);

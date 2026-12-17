@@ -90,7 +90,7 @@ function formatRemaining(seconds: number): string {
 export function QuestionDialog() {
   const { t } = useI18n();
   const currentQuestion = useQuestionState((s) => s.currentQuestion);
-  const resolve = useQuestionState((s) => s.resolve);
+  const resolveRequest = useQuestionState((s) => s.resolveRequest);
   // 已选选项 label（不可变数组；single-select 时替换，multi-select 时切换）
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [custom, setCustom] = useState('');
@@ -114,25 +114,24 @@ export function QuestionDialog() {
     if (requestId) overlayRef.current?.focus();
   }, [requestId]);
   useEffect(() => {
-    if (typeof expiresAt !== 'number') return;
+    if (typeof expiresAt !== 'number' && typeof lateExpiresAt !== 'number') return;
     const tick = (): void => setClockMs(Date.now());
     tick();
     const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
-  }, [expiresAt]);
+  }, [expiresAt, lateExpiresAt]);
 
   const nowMs = Math.max(clockMs, Date.now());
   const remainingSecs =
     typeof expiresAt === 'number' ? Math.max(0, Math.ceil(expiresAt - nowMs / 1000)) : null;
   const expired = remainingSecs === 0;
   const lateExpired = typeof lateExpiresAt === 'number' && nowMs >= lateExpiresAt * 1000;
-  // 迟到窗口关闭后服务端已丢弃该请求：自动关闭对话框（提交必然失败）。
+  // 迟到窗口关闭后服务端已丢弃该请求：按 request_id 精确关闭该对话框
+  // （不动其它会话的待答提问）。
   useEffect(() => {
     if (!lateExpired || !requestId) return;
-    if (useQuestionState.getState().currentQuestion?.request_id === requestId) {
-      resolve();
-    }
-  }, [lateExpired, requestId, resolve]);
+    resolveRequest(requestId);
+  }, [lateExpired, requestId, resolveRequest]);
 
   if (!currentQuestion) return null;
 
@@ -169,12 +168,10 @@ export function QuestionDialog() {
         `${t('question.toast.failed')}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
-      // 无论 ok/error 都关闭 — 理由见文件头注。但仅当 store 中仍是本次
-      // 提交的提问时关闭：若提交在途时新提问 (Q2) 已到达，Q1 的 finally
-      // 不能把 Q2 的对话框一并清掉（否则 Q2 会静默走超时软默认）
-      if (useQuestionState.getState().currentQuestion?.request_id === requestIdAtSubmit) {
-        resolve();
-      }
+      // 无论 ok/error 都关闭 — 理由见文件头注。按 request_id 精确关闭：若
+      // 提交在途时新提问 (Q2) 已到达，Q1 的 finally 不能把 Q2 的对话框一并
+      // 清掉；也不波及其它会话的待答提问。
+      resolveRequest(requestIdAtSubmit);
     }
   };
 
@@ -191,7 +188,7 @@ export function QuestionDialog() {
     // P2-X：已超时的定时提问仅关闭对话框（agent 已继续，空提交无意义）。
     if (e.key === 'Escape') {
       if (expired) {
-        resolve();
+        resolveRequest(currentQuestion.request_id);
         return;
       }
       void submit([], null);

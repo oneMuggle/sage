@@ -40,19 +40,26 @@ export interface QuestionState {
    * （后端 gate 仍可接受迟到补答），其余照 resolve(sessionId) 语义清除。
    */
   resolveOnStreamEnd: (sessionId: string) => void;
+  /** P2-X：按 request_id 精确关闭一条提问（不动其它会话的待答提问） */
+  resolveRequest: (requestId: string) => void;
 }
+
+/** P2-X：后端默认迟到回答窗口（秒，与 question_gate.LATE_ANSWER_TTL_S 一致）。 */
+const DEFAULT_LATE_WINDOW_S = 300;
 
 /**
  * P2-X：该提问在流结束后是否仍可迟到补答（保留对话框）。
  *
- * 仅 timed 提问在迟到窗口内保留：优先用后端下发的 late_expires_at；
- * 缺省时按 expires_at（尚未到期一定仍可答）保守判断。
+ * 仅当 timed 提问**等待已到期**（now >= expires_at —— 此时后端超时分支已
+ * 原子登记 late handler）且仍在迟到窗口内才保留；未到期即流结束说明 run
+ * 被取消/出错，后端未登记 late，保留对话框只会误导用户。
+ * 窗口截止优先用后端的 late_expires_at，缺省按 expires_at + 300s。
  */
 export function isKeptForLateAnswer(q: PendingUserQuestion, nowMs: number = Date.now()): boolean {
   if (q.timed !== true) return false;
+  if (typeof q.expires_at !== 'number' || nowMs < q.expires_at * 1000) return false;
   if (typeof q.late_expires_at === 'number') return nowMs < q.late_expires_at * 1000;
-  if (typeof q.expires_at === 'number') return nowMs < q.expires_at * 1000;
-  return false;
+  return nowMs < (q.expires_at + DEFAULT_LATE_WINDOW_S) * 1000;
 }
 
 function pickDisplayedQuestion(
@@ -107,6 +114,20 @@ export const useQuestionState = create<QuestionState>((set) => ({
       let removedDisplayed = false;
       for (const [k, q] of Object.entries(prev.pendingBySession)) {
         if (q.session_id === sessionId && !isKeptForLateAnswer(q, nowMs)) {
+          if (prev.currentQuestion === q) removedDisplayed = true;
+          continue;
+        }
+        pending[k] = q;
+      }
+      if (!removedDisplayed) return { pendingBySession: pending };
+      return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
+    }),
+  resolveRequest: (requestId) =>
+    set((prev) => {
+      const pending: Record<string, PendingUserQuestion> = {};
+      let removedDisplayed = false;
+      for (const [k, q] of Object.entries(prev.pendingBySession)) {
+        if (q.request_id === requestId) {
           if (prev.currentQuestion === q) removedDisplayed = true;
           continue;
         }

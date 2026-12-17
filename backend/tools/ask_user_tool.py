@@ -191,7 +191,8 @@ def format_late_answer_message(
         + "回答：" + "；".join(parts)
     )
     if len(text) > MAX_LATE_ANSWER_CHARS:
-        text = text[:MAX_LATE_ANSWER_CHARS] + "…（已截断）"
+        marker = "…（已截断）"
+        text = text[: MAX_LATE_ANSWER_CHARS - len(marker)] + marker
     return text
 
 

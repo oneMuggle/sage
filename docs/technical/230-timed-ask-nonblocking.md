@@ -24,7 +24,8 @@
   success=True，agent 继续执行。
 - `format_late_answer_message(request_id, question, answers, custom)` 纯函数：
   `【用户迟到回答 · 问题 {id}】问题：…\n回答：选项：A；补充：…`；空答返回空串；
-  总长超过 `MAX_LATE_ANSWER_CHARS`（4000）截断并标注「…（已截断）」。
+  总长超过 `MAX_LATE_ANSWER_CHARS`（4000）截断（含「…（已截断）」标记在内
+  总长 ≤ 4000）。
 
 ### 2.2 闸口（`backend/services/question_gate.py`）
 
@@ -92,9 +93,12 @@
   `questions_answer` → 后端 late 分支，成功后 toast「已作为补充消息送达」
   （`question.timed.late_sent`）；过期后 Escape 仅关闭对话框（不再提交空答案）。
 - **流结束保留迟到窗口**：`useQuestionState.resolveOnStreamEnd(sid)` 替换流
-  结束/重连清理处的 `resolve(sid)` —— timed 提问仍在迟到窗口内（
-  `late_expires_at` 之前，缺省按 `expires_at`）则保留对话框继续可补答；
-  迟到窗口过期后对话框自动关闭（服务端已丢弃该请求）。
+  结束/重连清理处的 `resolve(sid)` —— 仅当 timed 提问**等待已到期**
+  （`expires_at` 已过，后端超时分支已原子登记 late handler）且仍在迟到窗口内
+  （`late_expires_at` 之前，缺省 `expires_at + 300s`）才保留对话框继续可补答；
+  未到期即流结束（run 被取消/出错，后端未登记 late）随流结束清除。迟到窗口
+  过期后对话框自动关闭（`resolveRequest(request_id)` 按 id 精确关闭，不动
+  其它会话的待答提问）；提交结束/过期 Escape 同样按 id 关闭。
 - i18n zh/en 补 `question.timed.remaining` / `question.timed.expired` /
   `question.timed.late_sent`。
 
