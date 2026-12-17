@@ -41,7 +41,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sage_core import Message, Role
 
-from backend.config import is_web_mode
+from backend.config import backend_connect_host, backend_host, is_web_mode
 from backend.services.startup_status import (
     STATE_DEGRADED,
     STATE_FAILED,
@@ -2329,10 +2329,11 @@ if __name__ == "__main__":
     )
 
     port = int(os.environ.get("PYTHON_BACKEND_PORT", "8765"))
+    host = backend_host()
     # v2: 把本机后端地址注入环境变量,让 backend.core.legacy.llm_client.LLMConfig
     # 知道走哪个 proxy URL(默认 http://127.0.0.1:8765,所以在大多数情况下是
     # no-op,但允许 dev/CI 通过环境变量覆盖)。
-    os.environ.setdefault("BACKEND_URL", f"http://127.0.0.1:{port}")
+    os.environ.setdefault("BACKEND_URL", f"http://{backend_connect_host()}:{port}")
 
     # 日志基线修复 #1: 启用 setup_logging()。此前从未被调用,根 logger 保持
     # 默认 WARNING 且无文件 handler → 后端模块 logger.* 的 INFO/DEBUG 全丢。
@@ -2354,8 +2355,8 @@ if __name__ == "__main__":
 
     _elapsed_serve = time.monotonic() - _startup_t0
     print(  # noqa: T201
-        f"[sage-startup] t={_elapsed_serve:.1f}s calling uvicorn.run() on :{port}",
+        f"[sage-startup] t={_elapsed_serve:.1f}s calling uvicorn.run() on {host}:{port}",
         file=sys.stderr,
         flush=True,
     )
-    uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
+    uvicorn.run(app, host=host, port=port, log_config=None)
