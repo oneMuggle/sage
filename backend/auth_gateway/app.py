@@ -494,7 +494,7 @@ def create_app(
                 status_code=403, content={"detail": "forbidden_origin"}
             )
         raw_path = request.scope.get("raw_path")
-        if isinstance(raw_path, bytes | bytearray) and raw_path:
+        if isinstance(raw_path, (bytes, bytearray)) and raw_path:  # noqa: UP038 — py38 兼容扫描要求
             # ASGI raw_path 可能包含查询串（Starlette TestClient 行为）：按 ? 剥离
             path_part = bytes(raw_path).split(b"?", 1)[0].decode("latin-1")
         else:
