@@ -12,6 +12,8 @@ import type {
   PassportExportView,
   PassportResumeView,
   PipelineStateView,
+  PlanningOutlineItemView,
+  PlanningOutlineView,
 } from '../../features/research-workspace/types';
 
 import { invoke } from './desktopInvoke';
@@ -270,6 +272,32 @@ export const researchPipelineApi = {
         passport_path: options.passportPath ?? null,
         force: options.force ?? false,
         note: options.note ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 读取规划阶段章节大纲（持久化；无记录时 items=[]、updated_at=null）。 */
+  async getPlanningOutline(projectId: string): Promise<PlanningOutlineView> {
+    try {
+      return await invoke<PlanningOutlineView>('research_pipeline_get_planning_outline', {
+        project_id: projectId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 保存规划阶段章节大纲（覆盖写；返回保存后的条目与 updated_at）。 */
+  async savePlanningOutline(
+    projectId: string,
+    items: PlanningOutlineItemView[],
+  ): Promise<PlanningOutlineView> {
+    try {
+      return await invoke<PlanningOutlineView>('research_pipeline_save_planning_outline', {
+        project_id: projectId,
+        items,
       });
     } catch (error) {
       throw handleApiError(error);

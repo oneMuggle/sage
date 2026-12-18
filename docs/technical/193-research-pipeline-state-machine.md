@@ -24,6 +24,7 @@ IDEATION → LITERATURE → PLANNING → WRITING → PRE_INTEGRITY → REVIEW �
 |---|---|
 | `research_pipelines` | `project_id`(PK) / `current_stage` / `status` / `revision_round` / `created_at` / `updated_at` |
 | `research_pipeline_checkpoints` | `id`(PK) / `project_id` / `stage` / `status` / `created_at` / `confirmed_at` / `user_decision` / `note` / `revision_round` |
+| `research_pipeline_outlines` | `project_id`(PK) / `outline_json` / `updated_at`（规划阶段章节树，见 §十；`backend/research_pipeline/outline_store.py`） |
 
 - checkpoint 历史只追加/改状态，不删除；读取按 `created_at, rowid` 装配 `PipelineState`。
 - 损坏行（未知 stage/status）读取时跳过并 `logger.warning`，不打断整体状态加载。
@@ -50,8 +51,10 @@ IDEATION → LITERATURE → PLANNING → WRITING → PRE_INTEGRITY → REVIEW �
 | `POST /{project_id}/checkpoints/{cp_id}/skip` | `{reason}` → 跳过（强制阶段 409） |
 | `POST /{project_id}/advance` | 推进（未确认 → 409） |
 | `POST /{project_id}/integrity-check` | 7 模式完整性检查（不改变状态） |
+| `GET /{project_id}/planning-outline` | 读取规划大纲（无记录 → `items: []`、`updated_at: null`；§十） |
+| `PUT /{project_id}/planning-outline` | `{items: [{id?, title, level}]}` → 保存（语义非法 400 / 结构缺失 422） |
 
-IPC 命令：`research_pipeline_confirm_checkpoint` / `research_pipeline_skip_checkpoint`（`electron/commandRoutes/research_pipeline.ts` + `electron/ipc-manifest.json`）。
+IPC 命令：`research_pipeline_confirm_checkpoint` / `research_pipeline_skip_checkpoint` / `research_pipeline_get_planning_outline` / `research_pipeline_save_planning_outline`（`electron/commandRoutes/research_pipeline.ts` + `electron/ipc-manifest.json`）。
 
 ## 五、前端门禁条（StageGateBar）
 
@@ -147,13 +150,39 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
   见 §197）；前端 `StandaloneToolPage.test.tsx`（12 例）+ `ResearchWorkspace.test.tsx`
   新增 3 例。
 
-## 十、后续（不在本轮）
+## 十、规划大纲持久化（2026-12-18）
+
+规划阶段章节大纲（`[{id, title, level}]`）此前仅存前端 Zustand 本地态，刷新/重开项目即丢失；
+现按项目持久化到 SQLite 表 `research_pipeline_outlines`（`outline_store.py`）：
+
+- `normalize_outline_items(raw)`（纯函数）：0–100 项；每项 `{id?, title, level}`——title strip 后
+  非空且 ≤200 字；level 必须为 int（非 bool）且 ∈ {1,2,3}；缺 id 或空白 id 自动生成 uuid4 hex，
+  显式 id 须为 str 且 ≤128 字符；重复 id 保留首个；非法（含条目形状/类型错误）抛 `ValueError`
+  （路由 400；顶层 `items` 缺失或非数组由 Pydantic 422）。
+- `PlanningOutlineRepository`（SQLite，幂等建表 / `INSERT OR REPLACE` / 损坏 JSON 与
+  「合法 JSON 但条目形状损坏」读侧清洗：全部损坏 → 按无记录，混合则保留合法条目）
+  与 `MemoryPlanningOutlineStore`（测试用）；`create_research_pipeline_router` 增
+  `outline_store` / `outline_store_factory`（缺省工厂惰性走 `get_database()`）。
+- 端点 `GET/PUT /api/v1/research-pipeline/{project_id}/planning-outline`（子路由
+  `outline_router.py`，架构棘轮；返回 `{project_id, items, updated_at}`）。
+- 前端 `researchWorkspaceStore`：`openProject` 期间保持 `loading` 直至大纲装载完成（fail-open，
+  仅当前项目写入；装载结果按本地编辑版本号丢弃过期回包）；`addOutlineItem / updateOutlineItem /
+  removeOutlineItem / moveOutlineItem` 变更后按项目防抖 300ms `PUT`（连续编辑合并一次；切换
+  项目不丢其他项目的待发保存，`openProject` / `closeWorkspace` 前先 flush），失败写 `error`
+  （后续保存成功清除）不阻塞本地编辑；2 个新 IPC
+  （`research_pipeline_get_planning_outline` / `research_pipeline_save_planning_outline`，
+  manifest 539 条；save 路由缺失 `items` 时不补默认值，避免静默清空）。
+- 测试：`test_planning_outline.py`（normalize 校验 / 内存与 SQLite 仓储 / 跨实例持久化 /
+  损坏 JSON / GET 空态 / PUT 往返与 400/422 校验）；前端 `researchWorkspaceStore.test.ts`
+  （恢复大纲 / 防抖合并保存 / 保存失败写 error / 无项目不保存）与 `PlanningStage.test.tsx` mock。
+
+## 十一、后续（不在本轮）
 
 - 阶段产物链与护照贯穿（project_id ↔ passport 绑定、handoff 合同）
 - literature 内核 HTTP API 与 UI 文献阶段接管
 - 分节写作 + 引用强制 + 汇编
 
-## 十一、相关文档
+## 十二、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约
