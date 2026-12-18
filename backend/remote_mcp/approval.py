@@ -118,7 +118,8 @@ class GateApprover:
             # 前端 PermissionRequest.risk 只认 safe / suspicious / destructive
             ui_risk = risk if risk in ("safe", "suspicious", "destructive") else "suspicious"
             request = ApprovalRequest.create(tool_name, args, ui_risk, message,
-                                             workspace_root=workspace.get("root"))
+                                             workspace_root=workspace.get("root"),
+                                             timeout_secs=self._timeout)
             request = dataclasses.replace(request, tool_name=TOOL_PREFIX + tool_name)
             future = asyncio.run_coroutine_threadsafe(gate.request(request, self._timeout), loop)
             answer = future.result(timeout=self._timeout + 10)

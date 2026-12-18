@@ -52,6 +52,7 @@ import {
 import { ChatSessionNotices } from '../widgets/chat/ChatSessionNotices';
 import { KeyboardShortcutsHelp } from '../widgets/chat/KeyboardShortcutsHelp';
 import { MemoryWriteHints } from '../widgets/chat/MemoryWriteHints';
+import { PendingInteractionBanner } from '../widgets/chat/PendingInteractionBanner';
 import { PendingQueuePanel } from '../widgets/chat/PendingQueuePanel';
 import { PendingSteerPanel } from '../widgets/chat/PendingSteerPanel';
 import { RecapCard } from '../widgets/chat/RecapCard';
@@ -802,6 +803,8 @@ export function Chat() {
           <PendingSteerPanel items={pendingSteer} onCancel={cancelSteer} />
           {/* Recap (2026-11-08): 进度总结卡片，/recap 触发后展示，可关闭 */}
           {recapResult && <RecapCard recap={recapResult} onDismiss={dismissRecap} />}
+          {/* 2026-12-18: 统一挂起交互横幅（审批/提问/步骤确认 + 倒计时） */}
+          <PendingInteractionBanner sessionId={currentSessionId ?? null} />
           <ChatInput
             onSend={handleSendMessageWithEditResend}
             onInterrupt={interrupt}

@@ -4543,6 +4543,11 @@ class SageAgent:
         # 已发布记录里的权威插件名；查不到就保持 None，前端不会
         # 提供整插件选项，路由也不会按字符串切分猜测。
         plugin_name = self._authoritative_plugin_name(tool_name)
+        timeout_secs = (
+            self.approval_timeout
+            if self.approval_timeout is not None
+            else DEFAULT_APPROVAL_TIMEOUT_S
+        )
         return ApprovalRequest.create(
             tool_name=tool_name,
             args=args,
@@ -4551,6 +4556,7 @@ class SageAgent:
             workspace_root=workspace_root,
             plugin_name=plugin_name,
             tool_call_id=tool_call_id,
+            timeout_secs=timeout_secs,
         )
 
     async def _await_approval_answer(self, req: ApprovalRequest) -> ApprovalAnswer:

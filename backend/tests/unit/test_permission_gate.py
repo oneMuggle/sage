@@ -454,3 +454,24 @@ def test_redact_sensitive_args_handles_non_dict_and_cycles():
     assert safe_str == "plain"
     assert safe_cycle["name"] == "x"
     assert "超过嵌套深度上限" in str(safe_cycle)
+
+
+def test_approval_request_create_with_timeout_sets_expires_at():
+    """2026-12-18：提供 timeout_secs 时 created_at+timeout → expires_at（to_dict 透出）。"""
+    req = ApprovalRequest.create(
+        tool_name="bash",
+        args={"command": "ls"},
+        risk="safe",
+        message="需要审批",
+        timeout_secs=300,
+    )
+    assert req.expires_at == pytest.approx(req.created_at + 300, abs=1e-6)
+    assert req.to_dict()["expires_at"] == pytest.approx(req.expires_at)
+
+
+def test_approval_request_create_without_timeout_omits_expires_at():
+    req = ApprovalRequest.create(
+        tool_name="bash", args={}, risk="safe", message="需要审批"
+    )
+    assert req.expires_at is None
+    assert "expires_at" not in req.to_dict()
