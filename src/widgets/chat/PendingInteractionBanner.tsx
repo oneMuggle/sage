@@ -26,10 +26,15 @@ export interface PendingInteractionBannerProps {
 export function PendingInteractionBanner({ sessionId }: PendingInteractionBannerProps) {
   const { t } = useI18n();
   const interactions = useSessionPendingInteractions(sessionId);
-  const active = interactions.length > 0;
-  const nowMs = useInteractionNow(active);
+  // 评审 M1：只有存在「还在倒计时」（remaining > 0）的项才启动 1s tick ——
+  // step_confirm / 已到 0:00 的项不空转重渲染。
+  const ticking = interactions.some((item) => {
+    const remaining = interactionRemainingMs(item, Date.now());
+    return remaining !== null && remaining > 0;
+  });
+  const nowMs = useInteractionNow(ticking);
 
-  if (!active) return null;
+  if (interactions.length === 0) return null;
 
   return (
     <div

@@ -4,6 +4,7 @@
 // 只读聚合现有 store（permission / question / chatStreamStore.stepConfirm），
 // 不新增任何拉取；与 useAttentionSnapshot 同纪律。
 import { useEffect, useMemo, useState } from 'react';
+import { useStoreWithEqualityFn } from 'zustand/traditional';
 
 import { usePermissionState } from '../../entities/permission/permissionState';
 import { useQuestionState } from '../../entities/question/questionState';
@@ -60,19 +61,25 @@ export function useSessionPendingInteractions(
 export function useAllPendingInteractions(): PendingInteraction[] {
   const permissions = usePermissionState((s) => s.pendingBySession);
   const questions = useQuestionState((s) => s.pendingBySession);
-  const stepEntries = useChatStreamStore((s) => {
-    const out: StepConfirmEntry[] = [];
-    for (const [sessionId, slots] of Object.entries(s.sessions)) {
-      if (slots.stepConfirm) {
-        out.push({
-          sessionId,
-          info: slots.stepConfirm,
-          runId: slots.taskBoard?.runId ?? null,
-        });
+  // 用 useStoreWithEqualityFn 而非 create hook 第二参（zustand 4 dev 对后者
+  // 打 [DEPRECATED] 警告）；自定义相等避免每条流增量都重渲染。
+  const stepEntries = useStoreWithEqualityFn(
+    useChatStreamStore,
+    (s) => {
+      const out: StepConfirmEntry[] = [];
+      for (const [sessionId, slots] of Object.entries(s.sessions)) {
+        if (slots.stepConfirm) {
+          out.push({
+            sessionId,
+            info: slots.stepConfirm,
+            runId: slots.taskBoard?.runId ?? null,
+          });
+        }
       }
-    }
-    return out;
-  }, stepConfirmEntriesEqual);
+      return out;
+    },
+    stepConfirmEntriesEqual,
+  );
   return useMemo(
     () =>
       collectPendingInteractions({
@@ -84,14 +91,22 @@ export function useAllPendingInteractions(): PendingInteraction[] {
   );
 }
 
-/** 1s 时钟（仅 active 时启动；unmount/关闭自动清理）—— 供倒计时展示。 */
+/**
+ * 1s 时钟（仅 active 时启动；unmount/关闭自动清理）—— 供倒计时展示。
+ *
+ * 返回的 nowMs（评审 M2）：inactive 时返回实时 Date.now()（不保留陈旧的
+ * 挂载时刻）；active 由 false→true 的首帧（effect 尚未跑）或计时漂移
+ * >3×interval 时同样直接返回 Date.now()，避免陈旧 nowMs 把倒计时闪现成极大值。
+ */
 export function useInteractionNow(active: boolean, intervalMs = 1000): number {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [at, setAt] = useState(0);
   useEffect(() => {
     if (!active) return;
-    setNowMs(Date.now());
-    const timer = setInterval(() => setNowMs(Date.now()), intervalMs);
+    setAt(Date.now());
+    const timer = setInterval(() => setAt(Date.now()), intervalMs);
     return () => clearInterval(timer);
   }, [active, intervalMs]);
-  return nowMs;
+  const fresh = Date.now();
+  if (!active || at <= 0 || fresh - at > intervalMs * 3) return fresh;
+  return at;
 }

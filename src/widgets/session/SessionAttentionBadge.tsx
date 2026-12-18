@@ -22,12 +22,14 @@ export interface SessionAttentionBadgeProps {
 export function SessionAttentionBadge({ sessionId }: SessionAttentionBadgeProps) {
   const { t } = useI18n();
   const interactions = useSessionPendingInteractions(sessionId);
-  const active = interactions.length > 0;
-  const nowMs = useInteractionNow(active);
+  const primary = interactions.length > 0 ? interactions[0] : null;
+  // 评审 M1：只有主项仍在倒计时（remaining > 0）才启动 1s tick。
+  const initialRemaining = primary ? interactionRemainingMs(primary, Date.now()) : null;
+  const ticking = initialRemaining !== null && initialRemaining > 0;
+  const nowMs = useInteractionNow(ticking);
 
-  if (!active) return null;
+  if (!primary) return null;
 
-  const primary = interactions[0];
   const remaining = interactionRemainingMs(primary, nowMs);
   const kindLabel = t(pendingInteractionKindLabelKey(primary.kind));
   const title =

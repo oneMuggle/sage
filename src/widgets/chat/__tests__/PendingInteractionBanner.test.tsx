@@ -95,17 +95,24 @@ describe('PendingInteractionBanner', () => {
     }
   });
 
-  it('shows step_confirm without countdown', () => {
-    useChatStreamStore.getState().setStepConfirm('sess-1', {
-      goal: '执行步骤 1',
-      stepId: 'step-1',
-    });
-    renderBanner();
+  it('shows step_confirm without countdown and without starting a timer', () => {
+    vi.useFakeTimers();
+    try {
+      useChatStreamStore.getState().setStepConfirm('sess-1', {
+        goal: '执行步骤 1',
+        stepId: 'step-1',
+      });
+      renderBanner();
 
-    const row = screen.getByTestId('pending-interaction-step_confirm');
-    expect(row).toHaveTextContent('待确认');
-    expect(row).toHaveTextContent('执行步骤 1');
-    expect(screen.queryByTestId('pending-interaction-countdown')).toBeNull();
+      const row = screen.getByTestId('pending-interaction-step_confirm');
+      expect(row).toHaveTextContent('待确认');
+      expect(row).toHaveTextContent('执行步骤 1');
+      expect(screen.queryByTestId('pending-interaction-countdown')).toBeNull();
+      // 评审 M1：无倒计时项不启动 1s tick
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores pending interactions of other sessions', () => {
@@ -136,6 +143,90 @@ describe('PendingInteractionBanner', () => {
 
       unmount();
       expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders multiple interactions ordered approval > question', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      const nowSecs = Date.now() / 1000;
+      seedQuestion('sess-1', nowSecs);
+      seedApproval('sess-1', nowSecs);
+      renderBanner();
+
+      const rows = screen.getAllByTestId(/^pending-interaction-(approval|question)$/);
+      expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual([
+        'pending-interaction-approval',
+        'pending-interaction-question',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to default 300s countdown for non-timed question', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      useQuestionState.getState().setFromEvent(
+        {
+          request_id: 'q-plain',
+          question: '普通提问',
+          options: [
+            { label: 'A', description: null },
+            { label: 'B', description: null },
+          ],
+          multi_select: false,
+          created_at: Date.now() / 1000,
+        },
+        'sess-1',
+      );
+      renderBanner();
+      expect(screen.getByTestId('pending-interaction-countdown')).toHaveTextContent('5:00');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to message title when approval has no tool name', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      usePermissionState.getState().setFromEvent(
+        {
+          request_id: 'perm-no-tool',
+          tool_name: '',
+          args_summary: '{}',
+          risk: 'safe',
+          message: '需要确认该操作',
+          created_at: Date.now() / 1000,
+        },
+        'sess-1',
+      );
+      renderBanner();
+      expect(screen.getByTestId('pending-interaction-approval')).toHaveTextContent(
+        '需要确认该操作',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses fresh clock when an interaction arrives after mount (M2)', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      renderBanner();
+      expect(screen.queryByTestId('pending-interaction-banner')).toBeNull();
+      // 10 分钟后才有挂起交互 —— 不得用挂载时的旧时钟闪现成极大值
+      vi.setSystemTime(new Date('2026-12-18T10:10:00Z'));
+      act(() => {
+        seedApproval('sess-1', Date.now() / 1000);
+      });
+      expect(screen.getByTestId('pending-interaction-countdown')).toHaveTextContent('1:30');
     } finally {
       vi.useRealTimers();
     }

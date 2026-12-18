@@ -26,6 +26,8 @@
   仅在该字段非 None 时附键（旧契约不变）。
 - `backend/core/legacy/agent.py`：`_build_approval_request` 传 `timeout_secs =
   self.approval_timeout if not None else DEFAULT_APPROVAL_TIMEOUT_S`。
+- `backend/remote_mcp/approval.py`：`GateApprover` 的 `ApprovalRequest.create`
+  同样传 `timeout_secs=self._timeout`（120s，与真实 gate 超时一致）。
 - 前端 `PermissionRequest` 类型增 `expires_at?: number`。
 
 ### 2.2 前端纯注册表（`src/features/pending-interaction/pendingInteractionRegistry.ts`）
@@ -50,9 +52,12 @@
 ### 2.3 订阅层与 UI
 
 - `usePendingInteractions.ts`：`useSessionPendingInteractions(sessionId)` /
-  `useAllPendingInteractions()`（只读聚合现有 store，不新增拉取；stepConfirm 用
-  自定义相等函数避免每条流增量重渲染）；`useInteractionNow(active)`（仅挂起时
-  1s 时钟，unmount 清理）。
+  `useAllPendingInteractions()`（只读聚合现有 store，不新增拉取；
+  `useStoreWithEqualityFn`（zustand/traditional）+ 自定义相等避免每条流增量重渲染
+  与 dev 废弃警告）；`useInteractionNow(active)`（1s 时钟，unmount 清理）——
+  inactive / 首次 active 翻转（effect 未跑）/ 计时漂移时直接返回实时 `Date.now()`
+  （不闪现陈旧时间）；横幅与徽章只在存在 `remaining > 0` 的项时开启 tick
+  （step_confirm / 已到 0:00 不空转重渲染）。
 - `src/widgets/chat/PendingInteractionBanner.tsx`：composer 上方横幅（`Chat.tsx`
   在 `<ChatInput>` 前渲染）—— 逐条展示 kind 标签 + 副标题（approval 优先工具名）
   + 倒计时（`剩余 m:ss`）；空则不渲染；`role="status"`。
@@ -78,9 +83,11 @@
   `test_agent_approval_gate.py`（事件 payload 带 expires_at = created_at + 超时；
   自定义 `approval_timeout` 生效）。
 - 前端：`pendingInteractionRegistry.test.ts`（三类映射/排序/waitReason/倒计时
-  推导与格式化/计数）；`PendingInteractionBanner.test.tsx`（空不渲染/审批/提问/
-  步骤确认/跨会话隔离/1s tick/卸载清定时器）；`SessionAttentionBadge.test.tsx`
-  （同上，会话行徽章）。
+  推导与格式化/计数）；`usePendingInteractions.test.tsx`（useAll 聚合/会话过滤/
+  时钟 false→true 新鲜度）；`PendingInteractionBanner.test.tsx`（空不渲染/审批/
+  提问/步骤确认无 tick/跨会话隔离/多交互排序/非 timed 回退 5:00/无工具名回退
+  message/1s tick/卸载清定时器/挂载后到达用新时钟）；`SessionAttentionBadge.test.tsx`
+  （同上 + 主项选择 approval 优先/跨会话 step_confirm 隔离）。
 
 ## 5. 风险与后续
 

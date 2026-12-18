@@ -88,16 +88,63 @@ describe('SessionAttentionBadge', () => {
     }
   });
 
-  it('shows kind label without countdown for step_confirm only', () => {
-    useChatStreamStore.getState().setStepConfirm('sess-1', {
+  it('shows kind label without countdown/timer for step_confirm only', () => {
+    vi.useFakeTimers();
+    try {
+      useChatStreamStore.getState().setStepConfirm('sess-1', {
+        goal: '执行步骤 1',
+        stepId: 'step-1',
+      });
+      renderBadge();
+
+      expect(screen.getByTestId('session-attention')).toBeInTheDocument();
+      expect(screen.getByTestId('session-attention-kind')).toHaveTextContent('待确认');
+      expect(screen.queryByTestId('session-attention-countdown')).toBeNull();
+      // 评审 M1：无倒计时不启动 1s tick
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('picks approval as primary when multiple interactions are pending', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      const nowSecs = Date.now() / 1000;
+      useQuestionState.getState().setFromEvent(
+        {
+          request_id: 'q-1',
+          question: '选哪个？',
+          options: [
+            { label: 'A', description: null },
+            { label: 'B', description: null },
+          ],
+          multi_select: false,
+          created_at: nowSecs,
+          timed: true,
+          timeout_secs: 60,
+          expires_at: nowSecs + 60,
+        },
+        'sess-1',
+      );
+      seedApproval('sess-1', nowSecs);
+      renderBadge();
+
+      expect(screen.getByTestId('session-attention').getAttribute('title')).toContain('待审批');
+      expect(screen.getByTestId('session-attention-countdown')).toHaveTextContent('1:30');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores step_confirm of other sessions', () => {
+    useChatStreamStore.getState().setStepConfirm('sess-other', {
       goal: '执行步骤 1',
       stepId: 'step-1',
     });
-    renderBadge();
-
-    expect(screen.getByTestId('session-attention')).toBeInTheDocument();
-    expect(screen.getByTestId('session-attention-kind')).toHaveTextContent('待确认');
-    expect(screen.queryByTestId('session-attention-countdown')).toBeNull();
+    renderBadge('sess-1');
+    expect(screen.queryByTestId('session-attention')).toBeNull();
   });
 
   it('ignores other sessions pending interactions', () => {
