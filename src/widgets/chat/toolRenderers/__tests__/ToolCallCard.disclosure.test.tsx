@@ -312,4 +312,29 @@ describe('ToolCallCard disclosure state machine (P1-2)', () => {
     rerender(strictEl({ ...tc, result: JSON.stringify({ success: true }) }));
     expect(screen.queryByTestId('card-body')).toBeNull();
   });
+
+  it('resets the deferred placeholder when a reused card switches between two large calls', () => {
+    vi.useFakeTimers();
+    try {
+      const bigA = 'a'.repeat(LARGE_TOOL_BODY_CHARS + 100);
+      const bigB = 'b'.repeat(LARGE_TOOL_BODY_CHARS + 100);
+      const { rerender } = renderCard({ id: 'big-a', name: 'bash', args: {}, result: bigA }, false);
+      act(() => {
+        vi.advanceTimersByTime(DEFERRED_BODY_DELAY_MS);
+      });
+      expect(screen.getByTestId('card-body')).toBeInTheDocument();
+
+      // 同实例换到另一个大 body call：延迟占位态应重置（不直接挂载）
+      rerender(cardEl({ id: 'big-b', name: 'bash', args: {}, result: bigB }, false));
+      expect(screen.getByTestId('tool-call-body-deferred')).toBeInTheDocument();
+      expect(screen.queryByTestId('card-body')).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(DEFERRED_BODY_DELAY_MS);
+      });
+      expect(screen.getByTestId('card-body')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

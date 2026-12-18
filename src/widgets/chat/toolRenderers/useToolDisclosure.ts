@@ -51,6 +51,8 @@ export function useToolDisclosure(
     initialToolDisclosureState(status, defaultCollapsed, savedOpen),
   );
   const [trackedCallId, setTrackedCallId] = useState<string | undefined>(callId);
+  // 大 body 延迟挂载就绪态（随 callId 变化一并重置，避免复用实例跳过占位期）。
+  const [deferredReady, setDeferredReady] = useState(false);
 
   // 组件实例被复用、callId 变化时：渲染期重置为新 call 的初始态（官方
   // "adjusting state when a prop changes" 模式）。React 会在提交前立即重渲染，
@@ -60,6 +62,7 @@ export function useToolDisclosure(
     current = initialToolDisclosureState(status, defaultCollapsed, savedOpen);
     setTrackedCallId(callId);
     setState(current);
+    setDeferredReady(false);
   }
 
   // 最新状态 ref：toggle 需要基于最新 state 计算 next 并写 store（避免把
@@ -91,17 +94,17 @@ export function useToolDisclosure(
     }
   }, [callId, setOverride]);
 
-  // 大 body 延迟挂载：展开时启动 300ms timer；收起/卸载即清（并重置就绪态）。
+  // 大 body 延迟挂载：展开时启动 300ms timer；收起/卸载/callId 变化即清（并重置就绪态）。
   const largeBody = isLargeToolBody(tc);
-  const [deferredReady, setDeferredReady] = useState(false);
   useEffect(() => {
     if (!current.open || !largeBody) {
       setDeferredReady(false);
       return;
     }
+    setDeferredReady(false);
     const timer = setTimeout(() => setDeferredReady(true), DEFERRED_BODY_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [current.open, largeBody]);
+  }, [current.open, largeBody, callId]);
 
   return {
     open: current.open,
