@@ -175,6 +175,7 @@
 | 231 | [代码任务影响简报：确定性仓库种子 + 结构化 Impact Brief（P2-Y）](./231-impact-brief.md) | `impact_brief.py`：`build_impact_seed`（`project_profiler` 基础事实 + 目标关键词打分候选文件/测试，有界扫描）+ `render_impact_seed`/`summarize_impact_seed` + `IMPACT_BRIEF_SCOUT_SECTION` + `parse_impact_brief`（中英文别名/延续行/notes/条数长度上限）；`plan_preflight` code 后端注入种子并要求 scout 输出 `## 影响简报`（detail/result/planner context）；`scout_facts` 独立边界跳过；前端 `FactReconBlock` 影响简报子块 + `planProgress` 实时解析 |
 | 232 | [主进程统一通知协调器：dedupeKey + 聚焦抑制 + 子代理抑制 + 声音档（P2-Z）](./232-notification-coordinator.md) | 新模块 `electron/notificationCoordinator.ts`（纯函数 + 注入）：dedupeKey TTL 去重（默认 30s、容量上限 200）、主窗口聚焦抑制（`allowWhenFocused` 豁免 S8）、`session_done` 在子代理在跑时抑制（renderer `subagentActivity.countRunningSubagents` 双源供给）、按 kind 声音档（urgent/normal/silent）；四条 OS 通知路径（outbox 轮询器 / 会话通知 / 审批通知 / 反馈回复）统一收敛 |
 | 233 | [非阻塞定时提问：askTimed + 迟到回答补送（P2-X）](./233-timed-ask-nonblocking.md) | `ask_user_question` 增可选 `timed`/`timeout_secs`（默认 120，5–600）：到期未答先返回 pending 软结果继续；timed 超时进入 `UserQuestionGate` late 登记（TTL 300s）→ 迟到回答先写 `agent_deliveries`（`kind=late_answer` 写前账本）再经原 run `inject_user_message`（下一迭代边界 user 消息，drain 回执 delivered）或下次轮次补达；`QuestionRequest.to_dict` 条件附 `timed/expires_at/late_expires_at`；前端 QuestionDialog 倒计时 + 流结束在迟到窗口内保留仍可提交 |
+| 234 | [Agent × 时间泳道：进度面板泳道子视图](./234-swimlane-agent-time.md) | `swimlaneModel.ts` 纯投影（RunEvent 流 + TaskBoard hints → 任务区间/步骤区间/等待区间/时间域/刻度，状态仲裁与回退兜底）+ `SwimlaneTimeline.tsx` Gantt 泳道组件（状态色任务条 + 步骤细条 + 等待条 + 1s ticker now 游标 + 相对时间轴 + tooltip + 点击进详情）+ `ProgressSection` 第四子 tab「泳道」（懒加载） |
 ---
 
 ## 核心章节（基础架构）
