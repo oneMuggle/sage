@@ -2413,6 +2413,17 @@ class ChatDispatcher(SubagentMessagingMixin):
         )
         self.lane_registry.create_lane(lane)
 
+        # 2026-12-18：停滞分级守护 —— 每子任务一个进度 tracker（idle 450s /
+        # in-tool 1200s），看门狗按退避节奏发 task.stalled 事件 + run 通知。
+        from backend.orchestration.stall_guard import (
+            StallConfig,
+            StallTracker,
+            watch_stall,
+        )
+
+        _stall_cfg = StallConfig.from_env()
+        _stall_tracker = StallTracker(_stall_cfg) if _stall_cfg.enabled else None
+
         # live-events P0: 子代理中间事件投影 —— 聊天镜像 + canonical
         # task.step.*。双通道均尽力而为，缺一不阻塞另一。
         sink = SubagentEventSink(
@@ -2439,6 +2450,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                 else None
             ),
             consume_approval=self._consume_pending_approval,
+            stall_tracker=_stall_tracker,
         )
 
         # M1: 与状态事件并行落盘过程消息（思考/正文/工具全文），供任务详情
@@ -2506,7 +2518,19 @@ class ChatDispatcher(SubagentMessagingMixin):
         _ledger_error: Optional[str] = None
         _ledger_cancelled = False
         depth_token = enter_subagent_depth(current_subagent_depth() + 1)
+        _stall_task: Optional[asyncio.Task] = None
         try:
+            if _stall_tracker is not None:
+                async def _on_stall_verdict(verdict: Any) -> None:
+                    await sink.emit_task_stalled(verdict.to_payload())
+
+                _stall_task = asyncio.create_task(
+                    watch_stall(
+                        _stall_tracker,
+                        _on_stall_verdict,
+                        poll_interval_s=_stall_cfg.poll_interval_s,
+                    )
+                )
             # RT10: backoff 仅对接受该 kwarg 的实现传递 —— 测试桩常见
             # (executor, lane, agent_id) 三参签名。mock.patch(side_effect=…)
             # 包装的 MagicMock 签名恒为 (*args, **kwargs)，须穿透到
@@ -2554,6 +2578,10 @@ class ChatDispatcher(SubagentMessagingMixin):
             _ledger_error = str(exc)
             raise
         finally:
+            if _stall_task is not None:
+                _stall_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await _stall_task
             exit_subagent_depth(depth_token)
             # P2-U：租约释放 → 该子任务名下挂起审批立即以 lease_released 收口。
             if approval_lease is not None:

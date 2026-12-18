@@ -23,6 +23,7 @@ task_status 迁移，点开 Drawer 也没有子代理内部事件（task.step.* 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
@@ -119,6 +120,8 @@ class SubagentEventSink:
         # （consume_approval(request_id) -> 仍在待决表则 True 并弹出）。
         approval_deliverable: Optional[Callable[[], bool]] = None,
         consume_approval: Optional[Callable[[str], bool]] = None,
+        # 2026-12-18：停滞分级 tracker（dispatcher 注入；None = 不跟踪）。
+        stall_tracker: Optional[Any] = None,
         max_events: int = MAX_EVENTS_PER_SUBTASK,
     ) -> None:
         self._run_id = run_id
@@ -133,6 +136,7 @@ class SubagentEventSink:
         self._note_report = note_report
         self._approval_deliverable = approval_deliverable
         self._consume_approval = consume_approval
+        self._stall_tracker = stall_tracker
         # P2-U：已发 permission_request 但尚未观测到 GUI 回填的 request_id
         # （下一事件到达时若仍待决 → 非 GUI 结局，补发 approval_resolved）。
         self._pending_approval_ids: List[str] = []
@@ -156,10 +160,26 @@ class SubagentEventSink:
         self._output_events_emitted: int = 0
 
     async def __call__(self, evt: AgentEvent) -> None:
+        # 2026-12-18：停滞分级 —— 任一子事件即进度活动（含被降噪的 delta/heartbeat）。
+        if self._stall_tracker is not None:
+            with contextlib.suppress(Exception):  # 观测绝不杀死执行
+                self._stall_tracker.touch()
         try:
             await self._project(evt)
         except Exception as exc:  # noqa: BLE001 — 观测绝不杀死执行
             logger.debug("subagent 事件投影失败 task=%s: %s", self._task_id, exc)
+        finally:
+            self._sync_stall_state()
+
+    def _sync_stall_state(self) -> None:
+        """把当前子代理阶段同步给停滞 tracker（in-tool / 等待用户挂起）。"""
+        if self._stall_tracker is None:
+            return
+        with contextlib.suppress(Exception):  # 观测绝不杀死执行
+            self._stall_tracker.set_state(
+                in_tool=bool(self._in_flight),
+                waiting=bool(self._pending_approval_ids) or self._awaiting_input,
+            )
 
     # ------------------------------------------------------------------
     # 投影主路径
@@ -443,6 +463,30 @@ class SubagentEventSink:
             "task.started",
             _entity_step(self._entity_task_id, self._agent_id),
             {"resumed_from": "waiting_approval"},
+        )
+
+    async def emit_task_stalled(self, verdict_payload: Dict[str, Any]) -> None:
+        """2026-12-18：发布停滞提醒（后台退避路径，不中断子代理）。
+
+        canonical ``task.stalled``（观测型：快照/前端不改任务态）+ run 级
+        通知（outbox kind ``orch_run_stalled``，点击深链到该任务）。
+        """
+        from backend.orchestration.stall_guard import build_stalled_payload
+
+        payload = build_stalled_payload(verdict_payload)
+        await self._publish(
+            TaskEventType.TASK_STALLED.value,
+            _entity_step(self._entity_task_id, self._agent_id),
+            payload,
+        )
+        # run 告警（push_run_notification 自身吞错；与审批等待同一条通知通道）。
+        from backend.services.orch_run_notifications import push_run_notification
+
+        push_run_notification(
+            self._run_id,
+            "stalled",
+            task_id=self._entity_task_id,
+            body=str(payload.get("summary") or ""),
         )
 
     def _notify_awaiting_approval(self, request_id: str) -> None:

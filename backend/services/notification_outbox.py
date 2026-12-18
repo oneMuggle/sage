@@ -62,6 +62,7 @@ ORCH_RUN_KINDS = frozenset(
         "orch_run_cancelled",
         "orch_run_awaiting_approval",
         "orch_run_updated",
+        "orch_run_stalled",
     }
 )
 

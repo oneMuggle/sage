@@ -35,6 +35,8 @@ function eventLabel(eventType: string): string {
     'task.waiting_approval': '等待审批',
     // P2-S：子代理运行中汇报（子→父）
     'task.reported': '子代理汇报',
+    // 2026-12-18：停滞分级守护观测事件
+    'task.stalled': '任务停滞',
     'task.approval_requested': '请求审批',
     'task.approval_resolved': '审批已决',
     'task.step.started': '步骤开始',
@@ -79,6 +81,7 @@ function eventColor(event: RunEvent): string {
   if (t.includes('succeeded') || t.includes('completed')) return 'text-green-600';
   if (t.includes('failed') || t.includes('error')) return 'text-red-500';
   if (t.includes('cancelled')) return 'text-text-muted';
+  if (t === 'task.stalled') return 'text-amber-500';
   if (t.includes('retrying') || t.includes('blocked')) return 'text-amber-500';
   if (t.includes('running') || t.includes('started')) return 'text-primary';
   return 'text-text-secondary';
