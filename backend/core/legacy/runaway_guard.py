@@ -8,7 +8,10 @@
 - ``same_error``        —— 窗口内相同错误结果 digest 重复出现（换参数撞同一堵墙）；
 - ``unchanged_result``  —— 窗口内相同非空结果 digest 重复出现（轮询类工具参数
                            微变但结果不变）；
-- ``unchanged_progress`` —— 连续多步 ``productive=False``（无新结果/无改动）。
+- ``unchanged_progress`` —— 连续多步无**工具性**进展（无新结果 digest / 文件改动 /
+                           产物 / todo 更新；assistant 正文不算进展 —— 模型在重复
+                           调用工具时常附一句说明文字）。纯正文步（无工具活动，
+                           如空响应重试）不计入连击。
 
 命中后由 run_loop 注入一条 system 软提醒（每类信号全 run 至多一次，不硬阻断；
 硬拦截仍归 B2 ``repeat_hard``）。``SAGE_RUNAWAY_GUARD=0`` 整体关闭。
@@ -87,8 +90,9 @@ class RunawayVerdict:
 
 
 def _tool_name(signature: str) -> str:
-    """从 ``工具名:参数JSON`` 签名里取工具名（容错无冒号）。"""
-    return signature.split(":", 1)[0] or signature
+    """从 ``工具名:参数JSON`` 签名里取工具名（无冒号时截断，防参数泄漏进提醒）。"""
+    name = str(signature).split(":", 1)[0] or str(signature)
+    return name if len(name) <= 60 else name[:59] + "…"
 
 
 def _make_verdict(signal: str, detail: str) -> RunawayVerdict:
@@ -129,12 +133,27 @@ class RunawayGuard:
         if not self.config.enabled:
             return ()
         self._flat_signatures.extend(record.signatures)
-        self._result_digests.extend(record.result_digests)
         self._error_digests.extend(record.error_hashes)
-        if record.productive:
-            self._unproductive_streak = 0
-        else:
-            self._unproductive_streak += 1
+        # 错误结果同时出现在 result_digests 与 error_hashes —— unchanged_result
+        # 只统计**非错误**结果，避免与 same_error 重复提醒（评审 L1）。
+        error_set = set(self._error_digests)
+        self._result_digests.extend(
+            digest for digest in record.result_digests if digest not in error_set
+        )
+        # 无进展连击只看**工具性进展**（新结果 / 文件改动 / 产物 / todo 更新）：
+        # 模型发起重复工具调用时常附带一句说明正文（content_chars），不能算
+        # 进展（评审 M1）；纯正文步（无工具活动，如空响应重试）不计入连击（L4）。
+        if record.signatures or record.result_digests or record.error_hashes:
+            has_progress = bool(
+                record.result_hashes
+                or record.file_changes
+                or record.artifacts
+                or record.todo_updates
+            )
+            if has_progress:
+                self._unproductive_streak = 0
+            else:
+                self._unproductive_streak += 1
 
         verdicts = []
         for verdict in (

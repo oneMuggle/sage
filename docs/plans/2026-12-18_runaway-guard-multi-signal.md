@@ -47,7 +47,7 @@
   （abab / same_error / unchanged_result / unchanged_progress / once-per-kind / 阈值边界 / env 关闭）。
 - [x] 步骤 3：`agent.py` run_loop 接线 + run_loop 级集成测试（伪造 llm 响应触发
   unchanged_progress 等 nudge；确认 system 提醒进入 messages 且不破坏工具消息次序）。
-- [ ] 步骤 4：文档 §234 + README + baseline 实值；全量门禁（ruff / import-linter /
+- [x] 步骤 4：文档 §234 + README + baseline 实值；全量门禁（ruff / import-linter /
   py38 / architecture）；独立 subagent code review 并按发现修复。
 - [ ] 步骤 5：main PR → CI 绿 → squash merge → win7 cherry-pick（py38 适配）→
   CI 绿 → merge → 计划删除 docs PR 双分支 → 清理 → 更新记忆。

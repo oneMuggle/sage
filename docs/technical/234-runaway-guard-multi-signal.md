@@ -22,10 +22,14 @@ legacy `run_loop` 的 B2 工具复读守卫只按单一信号判定：相同「�
   维护滑动窗口（工具签名 / 结果 digest / 错误 digest 各 window 个）与
   无进展连击计数；每类信号全 run 至多返回一次（`notified_signals`）。
 - 信号：
-  - `abab_cycle`：最近 4 个工具调用签名呈 A,B,A,B 且 A≠B；
+  - `abab_cycle`：最近 4 个工具调用签名呈 A,B,A,B 且 A≠B（detail 仅展示工具名，
+    无冒号超长签名截断 60 字符）；
   - `same_error`：窗口内相同错误 digest ≥ `same_error_limit`(2)；
-  - `unchanged_result`：窗口内相同非空结果 digest ≥ `unchanged_result_limit`(3)；
-  - `unchanged_progress`：连续 `no_progress_limit`(3) 步 `StepRecord.productive=False`。
+  - `unchanged_result`：窗口内相同**非错误**结果 digest ≥ `unchanged_result_limit`(3)
+    （错误结果只走 same_error，不重复提醒）；
+  - `unchanged_progress`：连续 `no_progress_limit`(3) 步**工具性**无进展（无新结果
+    digest / 文件改动 / 产物 / todo 更新）—— assistant 正文（模型发起重复调用时
+    常附一句说明）不算进展；纯正文步（无工具活动，如空响应重试）不计数。
 - `RunawayVerdict(signal, detail, nudge)`：中文 system 提醒文本（含简短证据，
   ≤300 字符）。
 - `action_repeat`（同签名重复）仍由既有 B2 守卫负责（软提醒/硬拦截），本模块
@@ -42,8 +46,10 @@ legacy `run_loop` 的 B2 工具复读守卫只按单一信号判定：相同「�
 
 - run 级 `_runaway_guard = RunawayGuard.from_env()`。
 - 每轮顶部 `build_step_record(...)` 后 `_runaway_guard.record_step(_step_record)`；
-  命中新信号 → `logger.warning` + `messages.append({"role": "system",
-  "content": verdict.nudge})`。
+  命中新信号 → `logger.warning` + 暂存 `_pending_runaway_nudges`，在**确定进入
+  本轮 LLM 调用前**（`_iter_message_start = len(messages)` 之前）统一
+  `messages.append({"role": "system", "content": nudge})` —— 预算 break / 中断
+  路径不会把从未发送的 system 消息残留在 `messages` 里（评审 L3）。
 - 软提醒不硬阻断（与 todo/verify 收尾闸门同款）；既有 B2 `repeat_soft` /
   `repeat_hard` 行为不变。
 
@@ -61,9 +67,12 @@ legacy `run_loop` 的 B2 工具复读守卫只按单一信号判定：相同「�
 ## 4. 测试
 
 - `backend/tests/unit/test_runaway_guard.py`：四类信号判定与 once-per-kind、
-  窗口滑动淘汰、productive 清零连击、env 开关、nudge 长度/证据、
+  窗口滑动淘汰（result / same_error 两类）、工具性进展清零连击、assistant 正文
+  不打断连击（M1）、纯正文步不计数（L4）、错误 digest 排除出 unchanged_result
+  （L1）、无冒号签名截断（L2）、window<4 clamp、env 开关、四类 nudge 长度 ≤300、
   `build_step_record` 的 `result_digests`（含重复、跳过空白）、run_loop 集成
-  （连续相同结果 → 注入多信号 system 提醒且 4 次调用均执行；env 关闭无提醒）。
+  （多信号 system 提醒注入且不破坏 assistant(tool_calls)→tool 消息次序；
+  ABAB 提醒；env 关闭无提醒）。
 - 既有回归：`test_agent_loop_guards.py` / `test_iteration_budget.py` /
   `test_agent*.py` 510 passed。
 
