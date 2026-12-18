@@ -252,6 +252,11 @@ export interface ScoutFactsMeta {
   impact_brief?: ImpactBriefMeta;
   /** P2-Y：注入 scout 的确定性仓库种子摘要（展示元数据）。 */
   impact_seed?: ImpactSeedMeta;
+  /**
+   * 2026-12-18：未检查负证据（UNKNOWN_NOT_CHECKED）—— scout 结构化输出
+   * `## 未检查` 小节单独解析（不混入 facts/sections）。
+   */
+  unchecked?: ScoutFact[];
 }
 
 /**

@@ -296,9 +296,16 @@ async def run_plan_preflight(
             logger.info("plan_preflight: 无 LLM 配置，跳过复杂度分类/澄清/侦察")
             return None
 
-        # 前哨小任务（澄清/侦察）默认关思考；侦察需要工具调用，故不传 task_type（不加路由 overlay）。
+        # 前哨小任务（澄清/侦察）默认关思考。侦察需要工具调用：路由按
+        # task_type="analysis"（powerful 档位）叠加，并传 required_capabilities
+        # 约束候选模型须声明 tool_use；无匹配时路由 fail-safe 保持默认模型。
         clarify_client = build_utility_llm_client(task_type="planning") or client
-        scout_client = build_utility_llm_client() or client
+        scout_client = (
+            build_utility_llm_client(
+                task_type="analysis", required_capabilities=["tool_use"]
+            )
+            or client
+        )
 
         result: Dict[str, Any] = {}
 
@@ -459,6 +466,32 @@ async def run_plan_preflight(
                     ),
                     detail_result=_detail_builder,
                 )
+                if is_code_backend and not facts:
+                    # 2026-12-18：code 专属侦察零事实 → 回退通用 explore scout
+                    # （默认人设 + 无仓库种子）再试一次；仍空则保留原空结果。
+                    logger.info(
+                        "plan_preflight: code 侦察零事实，回退通用 explore scout"
+                    )
+                    explore_kwargs: Dict[str, Any] = {
+                        "max_iterations": scout_kwargs["max_iterations"],
+                        "fallback_client": client,
+                        "session_id": session_id,
+                    }
+                    facts = await run_planning_stage(
+                        emit,
+                        stage=PLAN_STAGE_SCOUT,
+                        runner=lambda: _scout(
+                            scout_client,
+                            message,
+                            emit,
+                            clarifications,
+                            **explore_kwargs,
+                        ),
+                        describe_result=lambda value: (
+                            "已收集事实（explore 回退）" if value else "未收集到事实"
+                        ),
+                        detail_result=_detail_builder,
+                    )
                 if facts:
                     result["scout_facts"] = facts
                     detail = _detail_builder(facts)
@@ -690,7 +723,10 @@ async def _scout(
 
     # M4: 侦察缓存 —— 命中则跳过 LLM 调用，直接复用缓存 payload。
     # C7（2026-12-05）：缓存键附加工作区指纹（git HEAD + 关键文件 mtime）。
+    # 2026-12-18：缓存键再附加会话隐私 scope（有会话按会话隔离，无会话落
+    # "global" 桶）—— 侦察事实可能来自会话个性化记忆，不得跨会话串用。
     cache_service = _build_scout_cache_service()
+    cache_scope = session_id or "global"
     fingerprint = ""
     if cache_service is not None:
         try:
@@ -702,7 +738,7 @@ async def _scout(
         except Exception:  # noqa: BLE001 — 指纹不可用退化为仅 goal
             fingerprint = ""
     if cache_service is not None:
-        cached = cache_service.get(goal, fingerprint=fingerprint)
+        cached = cache_service.get(goal, fingerprint=fingerprint, scope=cache_scope)
         if cached is not None:
             cached_facts = str(cached.get("facts") or "").strip()[:SCOUT_FACTS_MAX_CHARS]
             await _emit(
@@ -722,7 +758,7 @@ async def _scout(
         if result and cache_service is not None:
             cache_service.put(
                 goal=goal,
-                scope=session_id or "global",
+                scope=cache_scope,
                 payload={"facts": result},
                 fingerprint=fingerprint,
             )

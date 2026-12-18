@@ -152,6 +152,11 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
       })
     : [];
 
+  // 2026-12-18：未检查负证据（UNKNOWN_NOT_CHECKED，实时优先回落落库）。
+  const liveUnchecked = liveStage?.unchecked ?? [];
+  const persistedUnchecked = persistedFacts?.unchecked ?? [];
+  const unchecked = liveUnchecked.length > 0 ? liveUnchecked : persistedUnchecked;
+
   // 侦察一旦开始过就保持自动展开：facts 只在 DONE 事件才带出，若在 DONE
   // 瞬间自动收起，用户会看到"刚填满就收起"—— 与核对事实的目标相悖。
   // 落库态（刷新后回看）不触发自动展开，默认折叠。
@@ -164,7 +169,13 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
   const expanded = manualExpanded ?? autoExpand;
   const processExpanded = manualProcessExpanded ?? autoExpand;
 
-  if (!liveStage && facts.length === 0 && sections.length === 0 && briefEntries.length === 0) {
+  if (
+    !liveStage &&
+    facts.length === 0 &&
+    sections.length === 0 &&
+    briefEntries.length === 0 &&
+    unchecked.length === 0
+  ) {
     return null;
   }
 
@@ -187,6 +198,11 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
           {factCount > 0 && (
             <span data-testid="fact-recon-count" className="text-text-muted">
               · {factCount} 条事实
+            </span>
+          )}
+          {unchecked.length > 0 && (
+            <span data-testid="fact-recon-unchecked-count" className="text-warning">
+              · {unchecked.length} 项未检查
             </span>
           )}
           {scoutActive && (
@@ -256,6 +272,25 @@ export function FactReconBlock({ sessionId, messageId, persistedFacts }: FactRec
               ))}
             </ol>
           ) : null}
+
+          {unchecked.length > 0 && (
+            <div className="space-y-1" data-testid="fact-recon-unchecked">
+              <div className="text-warning font-medium">未检查（UNKNOWN_NOT_CHECKED）</div>
+              <ul className="list-disc pl-4 space-y-1">
+                {unchecked.map((item, index) => (
+                  <li
+                    key={`${index}-${item.text.slice(0, 24)}`}
+                    data-testid={`fact-recon-unchecked-item-${index}`}
+                  >
+                    <div className="whitespace-pre-wrap break-words text-ui-sm text-text">
+                      {item.text}
+                    </div>
+                    {item.source && <SourceChip source={item.source} />}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {briefEntries.length > 0 && (
             <div className="space-y-1.5" data-testid="fact-recon-impact-brief">

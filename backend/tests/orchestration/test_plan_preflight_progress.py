@@ -48,7 +48,7 @@ def _patch_common(monkeypatch):
         llm_factory_module, "build_llm_client_from_settings", lambda: object()
     )
     monkeypatch.setattr(
-        llm_factory_module, "build_utility_llm_client", lambda task_type=None: object()
+        llm_factory_module, "build_utility_llm_client", lambda task_type=None, required_capabilities=None: object()
     )
     return classifier_module
 
