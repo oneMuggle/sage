@@ -218,3 +218,17 @@ describe('parseOrchEventLine — task.reported (P2-S)', () => {
     expect(parsed?.event_type).toBe('task.reported');
   });
 });
+
+describe('parseOrchEventLine — task.stalled (2026-12-18)', () => {
+  it('接受 task.stalled 事件（EVENT_TYPES 白名单）', () => {
+    const parsed = parseOrchEventLine(
+      JSON.stringify(
+        envelope({
+          event_type: 'task.stalled',
+          payload: { tier: 'idle', quiet_s: 455, threshold_s: 450, ordinal: 1 },
+        }),
+      ),
+    );
+    expect(parsed?.event_type).toBe('task.stalled');
+  });
+});

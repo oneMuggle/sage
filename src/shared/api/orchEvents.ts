@@ -31,7 +31,9 @@ export type TaskEventType =
   | 'task.resumed'
   | 'task.progress'
   // P2-S（2026-12-16）：子代理运行中 report 汇报（子→父，观测型不改任务态）
-  | 'task.reported';
+  | 'task.reported'
+  // 2026-12-18：停滞分级守护观测事件（idle/in-tool 超阈提醒，观测型不改任务态）
+  | 'task.stalled';
 
 export type StepEventType =
   | 'task.step.started'

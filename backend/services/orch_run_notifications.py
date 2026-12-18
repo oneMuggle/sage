@@ -54,6 +54,8 @@ _STATUS_TITLES: Dict[str, Tuple[str, str]] = {
     "failed": ("❌ 编排运行失败", "orch_run_failed"),
     "cancelled": ("🚫 编排运行已取消", "orch_run_cancelled"),
     "awaiting_approval": ("⏸ 编排任务等待审批", "orch_run_awaiting_approval"),
+    # 2026-12-18：停滞分级守护 run 级告警（退避提醒路径）。
+    "stalled": ("⏳ 编排任务停滞", "orch_run_stalled"),
 }
 
 

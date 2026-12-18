@@ -136,7 +136,8 @@ class SnapshotStore:
         # 未知任务直接忽略（乱序/回放不造幽灵任务）；已知任务只推进
         # seq/时间/producer_generation，不 bump revision（不扰动 steer 的
         # CAS 基准）、不清 wait_reason。
-        if event.event_type == "task.reported":
+        # 2026-12-18：task.stalled（停滞分级守护）同款观测语义。
+        if event.event_type in ("task.reported", "task.stalled"):
             if task is not None:
                 task.last_event_seq = max(task.last_event_seq, event.seq)
                 task.last_event_at = max(task.last_event_at, event.occurred_at)
