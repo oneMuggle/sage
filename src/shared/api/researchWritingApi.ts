@@ -134,6 +134,16 @@ export interface WritingExportResult {
   unknown_keys: string[];
 }
 
+/** 定稿演示文稿生成结果（POST /research-writing/sessions/{id}/presentation）。 */
+export interface WritingPresentationResult {
+  filename: string;
+  mime: string;
+  content_base64: string;
+  slide_count: number;
+  kind: 'talk' | 'poster';
+  title: string;
+}
+
 /** 单环节大纲生成结果（POST /research-writing/standalone/outline）。 */
 export interface StandaloneOutlineResult {
   title: string;
@@ -358,6 +368,21 @@ export const researchWritingApi = {
       return await invoke<BilingualAbstractView>('research_writing_standalone_bilingual_abstract', {
         draft: payload.draft,
         language_pair: payload.languagePair ?? 'zh-en',
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 从已汇编稿件生成演示文稿（talk 汇报 PPT / poster 海报 PPT，base64 信封）。 */
+  async generatePresentation(
+    sessionId: string,
+    kind: 'talk' | 'poster' = 'talk',
+  ): Promise<WritingPresentationResult> {
+    try {
+      return await invoke<WritingPresentationResult>('research_writing_generate_presentation', {
+        session_id: sessionId,
+        kind,
       });
     } catch (error) {
       throw handleApiError(error);

@@ -47,6 +47,7 @@ vi.mock('../../../shared/api/researchWritingApi', async (importOriginal) => {
       listSessions: vi.fn(),
       exportSession: vi.fn(),
       generateBilingualAbstract: vi.fn(),
+      generatePresentation: vi.fn(),
     },
   };
 });
@@ -396,5 +397,71 @@ describe('FinalizeStage', () => {
 
     expect(await screen.findByText('生成过程记录')).toBeInTheDocument();
     expect(screen.queryByText(/已生成 · checkpoint 4/)).toBeNull();
+  });
+
+  it('生成汇报/海报 PPT：调用 API、下载并登记 presentation 产物', async () => {
+    const mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    mockWriting.listSessions.mockResolvedValue([makeSession()]);
+    vi.mocked(researchPipelineApi.recordArtifact).mockResolvedValue({} as never);
+    mockWriting.generatePresentation.mockResolvedValue({
+      filename: '论文标题-slides.pptx',
+      mime,
+      content_base64: 'UEsDBA==',
+      slide_count: 6,
+      kind: 'talk',
+      title: '汇报标题',
+    });
+
+    render(<FinalizeStage />);
+    await screen.findByText(/会话稿件/);
+
+    fireEvent.click(screen.getByText('生成汇报 PPT（.pptx）'));
+
+    await waitFor(() =>
+      expect(mockWriting.generatePresentation).toHaveBeenCalledWith('s1', 'talk'),
+    );
+    expect(mockDownload).toHaveBeenCalledWith('UEsDBA==', '论文标题-slides.pptx', mime);
+    expect(researchPipelineApi.recordArtifact).toHaveBeenCalledWith('project-12345678', {
+      stage: 'finalize',
+      kind: 'presentation',
+      metadata: { kind: 'talk', slide_count: 6 },
+    });
+
+    mockWriting.generatePresentation.mockResolvedValue({
+      filename: '论文标题-poster.pptx',
+      mime,
+      content_base64: 'UEsDBA==',
+      slide_count: 1,
+      kind: 'poster',
+      title: '海报标题',
+    });
+    mockDownload.mockClear();
+    vi.mocked(researchPipelineApi.recordArtifact).mockClear();
+    fireEvent.click(screen.getByText('生成海报 PPT（单页 .pptx）'));
+    await waitFor(() =>
+      expect(mockWriting.generatePresentation).toHaveBeenCalledWith('s1', 'poster'),
+    );
+    await waitFor(() =>
+      expect(mockDownload).toHaveBeenCalledWith('UEsDBA==', '论文标题-poster.pptx', mime),
+    );
+    await waitFor(() =>
+      expect(researchPipelineApi.recordArtifact).toHaveBeenCalledWith('project-12345678', {
+        stage: 'finalize',
+        kind: 'presentation',
+        metadata: { kind: 'poster', slide_count: 1 },
+      }),
+    );
+  });
+
+  it('生成 PPT 失败时显示错误并恢复按钮', async () => {
+    mockWriting.listSessions.mockResolvedValue([makeSession()]);
+    mockWriting.generatePresentation.mockRejectedValue(new Error('未配置可用的 LLM 模型'));
+
+    render(<FinalizeStage />);
+    await screen.findByText(/会话稿件/);
+    fireEvent.click(screen.getByText('生成汇报 PPT（.pptx）'));
+
+    expect(await screen.findByText('未配置可用的 LLM 模型')).toBeInTheDocument();
+    expect(screen.getByText('生成汇报 PPT（.pptx）')).toBeInTheDocument();
   });
 });

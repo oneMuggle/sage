@@ -179,7 +179,45 @@ abstract_bilingual_agent）落地写作增强三件套；计划：`docs/plans/20
 前端 WritingStage / FinalizeStage / StandaloneToolPage 新增 4 例
 （research-workspace + IPC contract 共 166 passed）。
 
-## 十一、相关文档
+## 十一、定稿演示文稿：汇报 PPT / 海报 PPT（2026-12-18）
+
+对标评估 P2-7 后半（ResearchStudio Reel / nature-paper2ppt 方向的文本型演示文稿）：从已汇编
+稿件一键生成 `.pptx`（原生可编辑，标题/要点/演讲者备注），复用 Office 侧
+`backend/office/ppt.py` 的确定性 `generate_ppt`（python-pptx）。
+
+- `backend/research_writing/presentation.py`（纯函数 + LLM 抽取）：
+  - `normalize_presentation_kind(raw)`：`talk`（汇报 PPT）/ `poster`（海报 PPT 单页）；
+  - `build_presentation_messages(draft, kind)`：系统提示硬约束——只依据稿件、不得编造数据、
+    每页要点一句话、演讲者备注 1–3 句、严格 JSON；poster 要求 slides 恰好 1 页且 bullets 按
+    分区名开头（研究问题：… / 方法：… / 结果：… / 结论：…）；
+  - `parse_presentation_outline(raw, kind)` 严格 JSON（容忍 ```json 围栏）：title ≤200；
+    slides 数量 talk 3–20 / poster 恰 1；每页 title ≤200、bullets ≤8 条每条 ≤200 字、
+    notes ≤1500 字（截断）；非字符串要点忽略；poster 至少 1 条要点、talk 内容页（第 2 页起）
+    每页至少 1 条要点（首页标题页允许空）；`PresentationParseError(ValueError)`；
+  - `generate_presentation_outline(llm, draft, kind)`：非法 kind → `ValueError`；LLM 异常 /
+    空响应 → `RuntimeError`，解析失败 → `PresentationParseError`；
+  - `build_pptx_from_outline(outline, *, output_dir)`：talk 首页 `PptLayoutName.TITLE`、其余
+    `TITLE_CONTENT`，poster 单页 `TITLE_CONTENT`（正文占位符承载分区要点）（`PptSlideSpec`），
+    调 `generate_ppt(req, output_dir=...)` 写出；
+  - `presentation_filename(title, kind)`：安全化标题（坏字符 / 控制字符清洗）+ `-slides` /
+    `-poster` 后缀。
+- 端点 `POST /api/v1/research-writing/sessions/{session_id}/presentation`（`enhancements_router.py`）：
+  body `{kind?: "talk"}`；需已汇编 draft（409）、非法 kind 400、无 LLM 503、解析失败 422、
+  LLM 调用失败 502、PPTX 构建失败 500；PPTX 构建经 `run_in_threadpool` 在线程池执行（不阻塞
+  事件循环），临时目录生成后读 bytes 返回 base64 信封
+  `{filename, mime, content_base64, slide_count, kind, title}`（不落工作区文件）。
+- `backend/research_pipeline/handoff.py`：FINALIZE 允许 kind 追加 `presentation`；前端生成成功后
+  登记产物 `finalize/presentation`（metadata `{kind, slide_count}`，登记失败不影响下载）。
+- 前端：`researchWritingApi.generatePresentation(sessionId, kind)`（IPC
+  `research_writing_generate_presentation`，manifest 542）；`FinalizeStage` 后端会话模式下
+  新增「生成汇报 PPT（.pptx）」与「生成海报 PPT（单页 .pptx）」按钮，`downloadBase64File`
+  落盘。
+- 设计边界：不做 SVG / AI 绘图（ppt-master 的确定性 SVG→PPTX 链路保持不变）。
+- 测试：`test_presentation.py` 10 例（prompt / 解析边界 / fake LLM / pptx 读回页数与要点 /
+  文件名 / 路由 200/400/409/422/502/503/404 / handoff）；`FinalizeStage.test.tsx` 新增 2 例
+  （汇报 + 海报下载/产物登记、失败提示）。
+
+## 十二、相关文档
 
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§191 文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md)
