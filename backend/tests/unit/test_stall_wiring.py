@@ -219,6 +219,54 @@ def test_notification_queue_maps_stalled_status():
     assert "编排任务停滞" in items[0]["title"]
 
 
+@pytest.mark.asyncio()
+async def test_sink_note_approval_resolved_clears_waiting_and_touches():
+    clock = _Clock()
+    tracker = StallTracker(StallConfig(), now_fn=clock)
+    sink, _ = _make_sink(tracker, consume_approval=lambda _rid: False)
+    await sink(
+        AgentEvent(
+            state=AgentState.PERMISSION_REQUEST,
+            iteration=1,
+            agent_id="researcher",
+            permission_request={
+                "request_id": "r1",
+                "tool_name": "bash",
+                "risk": "high",
+                "message": "m",
+            },
+        )
+    )
+    assert tracker.waiting is True
+    clock.advance(10.0)
+    sink.note_approval_resolved("r1")
+    assert tracker.waiting is False
+    assert tracker.last_progress_at == clock.t
+
+
+@pytest.mark.asyncio()
+async def test_dispatcher_resolve_approval_notifies_live_sink(monkeypatch):
+    tracker = StallTracker(StallConfig())
+    sink, _ = _make_sink(tracker, consume_approval=lambda _rid: False)
+    sink._pending_approval_ids.append("req-live")
+    tracker.set_state(in_tool=False, waiting=True)
+
+    queue = _make_queue()
+    dispatcher = ChatDispatcher(
+        stream_id="s1",
+        entry_queue=queue,
+        run_id="orch-stall-approve",
+        settings=OrchSettings(max_retries=0),
+    )
+    dispatcher._pending_approvals["req-live"] = "t1"
+    dispatcher._live_sinks["t1"] = sink
+
+    resolved = await dispatcher.resolve_approval("req-live", True)
+    assert resolved is True
+    assert tracker.waiting is False
+    assert "req-live" not in sink._pending_approval_ids
+
+
 class _QuietThenDoneAgent:
     """THINKING 后长时间静默（无进度事件）→ 触发停滞提醒；随后正常完成。"""
 
