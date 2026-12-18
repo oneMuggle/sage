@@ -331,6 +331,9 @@ class ApprovalRequest:
     #: 执行上下文，「仅本次会话记住」靠它定位会话规则存储；
     #: 捕获不到时为 None，会话记住随之降级为不记住。
     session_id: Optional[str] = None
+    #: 2026-12-18：自动收口时间戳（epoch 秒，= created_at + timeout_secs）——
+    #: 统一 pending interaction 倒计时用；旧调用方不传时 None，to_dict 省略。
+    expires_at: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """流事件 / REST 响应共用的 JSON 形态。"""
@@ -350,6 +353,9 @@ class ApprovalRequest:
             payload["plugin_name"] = self.plugin_name
         if self.tool_call_id:
             payload["tool_call_id"] = self.tool_call_id
+        # 2026-12-18：倒计时截止（仅提供 timeout_secs 时；旧契约不变）
+        if self.expires_at is not None:
+            payload["expires_at"] = self.expires_at
         return payload
 
     @classmethod
@@ -362,20 +368,30 @@ class ApprovalRequest:
         workspace_root: Optional[str] = None,
         plugin_name: Optional[str] = None,
         tool_call_id: Optional[str] = None,
+        timeout_secs: Optional[float] = None,
     ) -> ApprovalRequest:
-        """工厂：生成 UUID + 时间戳 + 脱敏参数摘要 + 写类工具 diff 预览。"""
+        """工厂：生成 UUID + 时间戳 + 脱敏参数摘要 + 写类工具 diff 预览。
+
+        ``timeout_secs``（2026-12-18）：提供时计算 ``expires_at = created_at +
+        timeout_secs`` 供前端统一 pending interaction 倒计时（缺省 None 不进
+        to_dict，旧契约不变）。
+        """
+        now = time.time()
         return cls(
             request_id=str(uuid.uuid4()),
             tool_name=tool_name,
             args_summary=summarize_tool_args(args),
             risk=risk,
             message=message,
-            created_at=time.time(),
+            created_at=now,
             diff_preview=build_diff_preview(tool_name, args, workspace_root),
             target_path=extract_target_path(args),
             plugin_name=plugin_name or None,
             tool_call_id=tool_call_id or None,
             session_id=_current_session_id(),
+            expires_at=(
+                now + float(timeout_secs) if timeout_secs is not None else None
+            ),
         )
 
 

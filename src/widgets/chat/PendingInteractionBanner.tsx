@@ -1,0 +1,73 @@
+/**
+ * PendingInteractionBanner — composer 上方的统一挂起交互横幅
+ * （2026-12-18，round5 剩余 P2-2 统一 pending interaction 注册表 + 倒计时）。
+ *
+ * 把当前会话的待审批 / 待回答 / 待确认（useSessionPendingInteractions 只读聚合）
+ * 归一展示：kind 标签 + 标题（approval 用工具名优先）+ 倒计时（1s tick）；
+ * 空则不渲染。不新增请求、不阻断输入。
+ */
+import { Clock } from 'lucide-react';
+
+import {
+  formatInteractionCountdown,
+  interactionRemainingMs,
+  pendingInteractionKindLabelKey,
+} from '../../features/pending-interaction/pendingInteractionRegistry';
+import {
+  useInteractionNow,
+  useSessionPendingInteractions,
+} from '../../features/pending-interaction/usePendingInteractions';
+import { useI18n } from '../../shared/lib/i18n';
+
+export interface PendingInteractionBannerProps {
+  sessionId: string | null | undefined;
+}
+
+export function PendingInteractionBanner({ sessionId }: PendingInteractionBannerProps) {
+  const { t } = useI18n();
+  const interactions = useSessionPendingInteractions(sessionId);
+  // 评审 M1：只有存在「还在倒计时」（remaining > 0）的项才启动 1s tick ——
+  // step_confirm / 已到 0:00 的项不空转重渲染。
+  const ticking = interactions.some((item) => {
+    const remaining = interactionRemainingMs(item, Date.now());
+    return remaining !== null && remaining > 0;
+  });
+  const nowMs = useInteractionNow(ticking);
+
+  if (interactions.length === 0) return null;
+
+  return (
+    <div
+      data-testid="pending-interaction-banner"
+      role="status"
+      className="mx-4 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning"
+    >
+      {interactions.map((item) => {
+        const remaining = interactionRemainingMs(item, nowMs);
+        const subtitle = item.kind === 'approval' && item.toolName ? item.toolName : item.title;
+        return (
+          <span
+            key={`${item.kind}:${item.id}`}
+            data-testid={`pending-interaction-${item.kind}`}
+            title={item.title}
+            className="inline-flex min-w-0 max-w-full items-center gap-1.5"
+          >
+            <span className="font-medium shrink-0">
+              {t(pendingInteractionKindLabelKey(item.kind))}
+            </span>
+            <span className="min-w-0 truncate opacity-90">{subtitle}</span>
+            {remaining !== null ? (
+              <span
+                data-testid="pending-interaction-countdown"
+                className="inline-flex shrink-0 items-center gap-1 tabular-nums"
+              >
+                <Clock className="w-3 h-3" aria-hidden="true" />
+                {t('pendingInteraction.countdownPrefix')} {formatInteractionCountdown(remaining)}
+              </span>
+            ) : null}
+          </span>
+        );
+      })}
+    </div>
+  );
+}

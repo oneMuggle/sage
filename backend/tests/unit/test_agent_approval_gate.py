@@ -104,3 +104,25 @@ class TestApprovalGate:
         assert events[0].iteration == 7
         assert events[0].agent_id == "agent-test"
         assert box["decision"].allowed is True
+
+
+class TestApprovalRequestExpiresAt:
+    def test_permission_request_payload_carries_expires_at(self):
+        """2026-12-18：审批事件 payload 透出 expires_at（created_at + 超时秒数）。"""
+        from backend.services.permission_gate import DEFAULT_APPROVAL_TIMEOUT_S
+
+        agent = SageAgent()
+        events, _ = _collect_events_and_result(agent, _answer(True))
+        payload = events[0].permission_request
+        assert payload["expires_at"] == pytest.approx(
+            payload["created_at"] + DEFAULT_APPROVAL_TIMEOUT_S, abs=1e-6
+        )
+
+    def test_permission_request_expires_at_honors_custom_timeout(self):
+        agent = SageAgent()
+        agent.approval_timeout = 42.0
+        events, _ = _collect_events_and_result(agent, _answer(True))
+        payload = events[0].permission_request
+        assert payload["expires_at"] == pytest.approx(
+            payload["created_at"] + 42.0, abs=1e-6
+        )
