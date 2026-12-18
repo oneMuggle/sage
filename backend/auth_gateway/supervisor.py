@@ -345,16 +345,17 @@ class InstanceSupervisor:
                     handle.account_id,
                 )
             return
+        fallback_errors = (OSError, subprocess.TimeoutExpired, AttributeError)
         try:
             proc.terminate()
             proc.wait(timeout=STOP_GRACE_SECONDS)
             return
-        except Exception:  # noqa: BLE001 — 宽限后强杀
+        except fallback_errors:
             pass
         try:
             proc.kill()
             proc.wait(timeout=STOP_GRACE_SECONDS)
-        except Exception:  # noqa: BLE001
+        except fallback_errors:
             pass
 
     def _fail(self, account_id: str) -> None:
