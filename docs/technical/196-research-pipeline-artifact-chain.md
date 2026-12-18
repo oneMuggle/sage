@@ -18,7 +18,7 @@
 | pre_integrity / post_integrity | `integrity_report` |
 | review | `review_report` |
 | revision | `revision_delta` |
-| finalize | `export` |
+| finalize | `export` / `process_record` |
 
 ## 二、产物登记（`backend/research_pipeline/artifacts.py`）
 
