@@ -212,6 +212,7 @@
 | 232 | [Agent × 时间泳道：进度面板泳道子视图](./232-swimlane-agent-time.md) | `swimlaneModel.ts` 纯投影（RunEvent 流 + TaskBoard hints → 任务区间/步骤区间/等待区间/时间域/刻度，状态仲裁与回退兜底）+ `SwimlaneTimeline.tsx` Gantt 泳道组件（状态色任务条 + 步骤细条 + 等待条 + 1s ticker now 游标 + 相对时间轴 + tooltip + 点击进详情）+ `ProgressSection` 第四子 tab「泳道」（懒加载） |
 | 233 | [WebDAV MCP 原型 + MCP 配置敏感值加密 + MCP 工具按执行面门禁](./233-webdav-mcp-and-mcp-secrets.md) | `scripts/webdav-mcp-server/`：stdlib stdio MCP（webdav_list/stat/read，路径校验 + host 白名单含重定向/降级检查 + 读上限 + UTF-8 stdio）；`mcp_servers.json` env/headers 敏感值 SecretBox 落盘加密（旧明文兼容 / 下次保存迁移 / 解密失败保留密文）；`classify_tool` 对 `mcp__` 前缀归 EXECUTE（read_only 拒 / 默认逐次审批 / 不记住 / 不自动信任）+ 三类包装工具声明 `RiskClass.EXTERNAL` |
 | 234 | [多信号 Runaway 守卫：result / ABAB / same-error / no-progress 软提醒](./234-runaway-guard-multi-signal.md) | 新模块 `runaway_guard.py`：`RunawayGuard` 滑动窗口（8）四信号软提醒 —— `abab_cycle`（签名 A,B,A,B 交替）/`same_error`（同错误 ≥2）/`unchanged_result`（同非空结果 ≥3）/`unchanged_progress`（连续 3 步无进展），每类每 run 至多一次 system nudge；`StepRecord.result_digests` 扩展；`SAGE_RUNAWAY_GUARD` 开关；既有 B2 repeat 软/硬限不变 |
+| 235 | [侦察稳健性：scout 模型路由 + 缓存隐私 scope + 零事实回退 + 未检查负证据下沉](./235-scout-robustness.md) | scout 客户端按 `task_type=analysis` + `required_capabilities=[tool_use]` 走模型目录路由（能力透传，fail-safe 回落）；缓存键加入会话隐私 scope（`compute_cache_key` scope 空保持旧键，`_scout` 传 session_id or 'global'）；code 后端零事实回退通用 explore scout（不读写缓存/超时不重试）；`## 未检查`（UNKNOWN_NOT_CHECKED）负证据单独解析为 `unchecked`（不进 facts/sections）并下沉 `FactReconBlock` 未检查子块 |
 ---
 
 ## 核心章节（基础架构）

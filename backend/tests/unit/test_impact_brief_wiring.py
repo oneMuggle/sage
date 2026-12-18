@@ -39,7 +39,7 @@ def _enable(monkeypatch, client, **settings_overrides) -> None:
 
     monkeypatch.setattr(llm_factory, "build_llm_client_from_settings", lambda: client)
     monkeypatch.setattr(
-        llm_factory, "build_utility_llm_client", lambda task_type=None: client
+        llm_factory, "build_utility_llm_client", lambda task_type=None, required_capabilities=None: client
     )
     monkeypatch.setattr(
         plan_preflight, "get_question_gate", lambda: UserQuestionGate()

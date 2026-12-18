@@ -396,4 +396,55 @@ describe('FactReconBlock — impact brief', () => {
     fireEvent.click(screen.getByTestId('fact-recon-toggle'));
     expect(screen.queryByTestId('fact-recon-impact-brief')).toBeNull();
   });
+
+  it('renders unchecked negative evidence from persisted facts', () => {
+    const meta: ScoutFactsMeta = {
+      facts: [{ text: '事实', source: '' }],
+      fact_count: 1,
+      unchecked: [{ text: '未能核实缓存 TTL', source: '未覆盖' }],
+    };
+    render(<FactReconBlock sessionId="s1" persistedFacts={meta} />);
+    expect(screen.getByTestId('fact-recon-unchecked-count')).toHaveTextContent('1 项未检查');
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    const block = screen.getByTestId('fact-recon-unchecked');
+    expect(block).toHaveTextContent('UNKNOWN_NOT_CHECKED');
+    expect(screen.getByTestId('fact-recon-unchecked-item-0')).toHaveTextContent('未能核实缓存 TTL');
+  });
+
+  it('renders unchecked from live scout detail', () => {
+    seedLive('m1', { status: 'done', facts: [{ text: '实时事实', source: '' }] });
+    act(() => {
+      useChatStreamStore.getState().setPlanProgress('s1', {
+        stage: 'scout',
+        status: 'done',
+        kind: 'message',
+        text: '侦察完成',
+        detail: {
+          facts: [{ text: '实时事实', source: '' }],
+          fact_count: 1,
+          unchecked: [{ text: '未覆盖的实时范围', source: '' }],
+        },
+      });
+    });
+    render(<FactReconBlock sessionId="s1" messageId="m1" />);
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-unchecked')).toHaveTextContent('未覆盖的实时范围');
+  });
+
+  it('unchecked-only persisted detail still renders block', () => {
+    render(
+      <FactReconBlock
+        sessionId="s1"
+        persistedFacts={{
+          facts: [],
+          fact_count: 0,
+          unchecked: [{ text: '全部未检查', source: '' }],
+        }}
+      />,
+    );
+    expect(screen.getByTestId('fact-recon-block')).toBeInTheDocument();
+    expect(screen.getByTestId('fact-recon-unchecked-count')).toHaveTextContent('1 项未检查');
+    fireEvent.click(screen.getByTestId('fact-recon-toggle'));
+    expect(screen.getByTestId('fact-recon-unchecked')).toHaveTextContent('全部未检查');
+  });
 });

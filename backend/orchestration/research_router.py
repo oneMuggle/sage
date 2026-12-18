@@ -79,7 +79,9 @@ _WEB_SCOUT_SYSTEM_PROMPT = (
 
 #: P1-4（2026-12-10）：lite scout 的统一结构化输出模板（追加到任何 scout
 #: system prompt 之后）。解析器 ``scout_facts.parse_structured_scout`` 识别
-#: 这四个小节；LLM 未按结构输出时回退既有 bullet 解析。
+#: 这四个小节 + 2026-12-18 新增负证据小节「未检查」（UNKNOWN_NOT_CHECKED，
+#: 单独收集为 unchecked，不混入 facts/sections）；LLM 未按结构输出时回退
+#: 既有 bullet 解析。
 SCOUT_STRUCTURED_OUTPUT_TEMPLATE = (
     "\n\n最后按以下 Markdown 小标题输出侦察结果（没有内容的节可省略）：\n"
     "## 相关文件\n"
@@ -90,6 +92,8 @@ SCOUT_STRUCTURED_OUTPUT_TEMPLATE = (
     "- 结构/分层/关键模块的事实\n"
     "## 建议起点\n"
     "- 最值得先查看的文件/函数（仅指引，不是方案建议）\n"
+    "## 未检查\n"
+    "- 未能核实或未覆盖的范围（确认无法检查时才写，不要猜测）\n"
     "关键事实不超过 10 条；不做方案建议，不写任何文件。"
 )
 

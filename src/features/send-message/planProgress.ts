@@ -29,6 +29,8 @@ export interface PlanStageState {
   sections?: ScoutFactSection[];
   /** P2-Y（2026-12-17）：scout 产出的结构化影响简报（后端 detail.impact_brief）。 */
   impactBrief?: ImpactBriefMeta;
+  /** 2026-12-18：未检查负证据（UNKNOWN_NOT_CHECKED，后端 detail.unchecked）。 */
+  unchecked?: ScoutFact[];
 }
 
 export const PLAN_STAGE_ORDER: PlanProgressStage[] = [
@@ -178,6 +180,19 @@ export function parseImpactBrief(
   return found ? (fields as ImpactBriefMeta) : undefined;
 }
 
+/** 2026-12-18：解析未检查负证据（UNKNOWN_NOT_CHECKED）—— 保守白名单校验。 */
+export function parseUnchecked(detail: Record<string, unknown> | undefined): ScoutFact[] {
+  const raw = detail?.unchecked;
+  if (!Array.isArray(raw)) return [];
+  const items: ScoutFact[] = [];
+  for (const entry of raw) {
+    if (items.length >= MAX_FACTS_PER_STAGE) break;
+    const fact = sanitizeFact(entry);
+    if (fact) items.push(fact);
+  }
+  return items;
+}
+
 export function reducePlanProgress(
   prev: PlanStageState[] | null,
   item: PlanProgressItem,
@@ -204,12 +219,17 @@ export function reducePlanProgress(
   // P2-Y：影响简报（缺省时沿用上一版，避免后续事件把已收到的影响简报抹掉）。
   const detailBrief =
     item.stage === 'scout' && item.detail ? parseImpactBrief(item.detail) : undefined;
+  // 2026-12-18：未检查负证据（缺省时沿用上一版）。
+  const detailUnchecked =
+    item.stage === 'scout' && item.detail ? parseUnchecked(item.detail) : undefined;
 
   const next: PlanStageState = {
     stage: base.stage,
     status: item.status,
     lines,
-    elapsedMs: item.elapsed_ms ?? base.elapsedMs,
+    // 同一阶段再次 started（如 code 零事实 explore 回退重试）时重置 elapsedMs，
+    // 避免沿用上一次尝试的旧耗时。
+    elapsedMs: item.elapsed_ms ?? (item.status === 'started' ? undefined : base.elapsedMs),
     ...(detailFacts && detailFacts.length > 0
       ? {
           facts: detailFacts,
@@ -228,6 +248,11 @@ export function reducePlanProgress(
       ? { impactBrief: detailBrief }
       : base.impactBrief
         ? { impactBrief: base.impactBrief }
+        : {}),
+    ...(detailUnchecked && detailUnchecked.length > 0
+      ? { unchecked: detailUnchecked }
+      : base.unchecked
+        ? { unchecked: base.unchecked }
         : {}),
   };
 

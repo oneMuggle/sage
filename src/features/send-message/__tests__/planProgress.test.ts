@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import type { PlanProgressItem } from '../../../shared/api/types/chatAndEventTypes';
 import { agentStateToPhase, agentStateToText } from '../../../shared/lib/agentStateMapping';
-import { isPlanningActive, reducePlanProgress, type PlanStageState } from '../planProgress';
+import {
+  isPlanningActive,
+  parseUnchecked,
+  reducePlanProgress,
+  type PlanStageState,
+} from '../planProgress';
 
 function item(over: Partial<PlanProgressItem> = {}): PlanProgressItem {
   return {
@@ -240,6 +245,53 @@ describe('reducePlanProgress — P1-4 structured sections', () => {
   it('ignores malformed sections payloads', () => {
     const out = reducePlanProgress(null, item({ detail: { sections: 'nope' } }));
     expect(out[0].sections).toBeUndefined();
+  });
+});
+
+describe('reducePlanProgress — 未检查负证据（UNKNOWN_NOT_CHECKED）', () => {
+  it('parseUnchecked 解析 detail.unchecked 并丢弃非法项', () => {
+    const out = parseUnchecked({
+      unchecked: [
+        { text: '未能核实缓存 TTL', source: '未覆盖' },
+        { text: '', source: '' },
+        'bad',
+        { text: '未检查第三方接口超时', source: '' },
+      ],
+    });
+    expect(out).toEqual([
+      { text: '未能核实缓存 TTL', source: '未覆盖' },
+      { text: '未检查第三方接口超时', source: '' },
+    ]);
+  });
+
+  it('reducer 提取 unchecked 且后续缺省事件不抹掉', () => {
+    const detail = {
+      facts: [{ text: '甲', source: 'a' }],
+      fact_count: 1,
+      unchecked: [{ text: '未覆盖范围', source: '' }],
+    };
+    const first = reducePlanProgress(null, item({ status: 'done', detail }));
+    expect(first[0].unchecked).toEqual([{ text: '未覆盖范围', source: '' }]);
+    const second = reducePlanProgress(first, item({ status: 'done', text: 'next' }));
+    expect(second[0].unchecked).toEqual([{ text: '未覆盖范围', source: '' }]);
+  });
+
+  it('同一阶段再次 started 时重置 elapsedMs（explore 回退重试）', () => {
+    const first = reducePlanProgress(
+      null,
+      item({ status: 'done', elapsed_ms: 5000, text: '未收集到事实' }),
+    );
+    expect(first[0].elapsedMs).toBe(5000);
+    const second = reducePlanProgress(first, item({ status: 'started' }));
+    expect(second[0].elapsedMs).toBeUndefined();
+  });
+
+  it('非 scout 阶段忽略 detail.unchecked', () => {
+    const out = reducePlanProgress(
+      null,
+      item({ stage: 'clarify', detail: { unchecked: [{ text: 'x', source: '' }] } }),
+    );
+    expect(out[0].unchecked).toBeUndefined();
   });
 });
 
