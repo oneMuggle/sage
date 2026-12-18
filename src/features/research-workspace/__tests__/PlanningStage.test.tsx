@@ -4,11 +4,24 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import { PlanningStage } from '../stages/PlanningStage';
 import type { CheckpointView, PipelineStateView } from '../types';
+
+vi.mock('../../../shared/api/researchPipelineApi', () => ({
+  researchPipelineApi: {
+    getPlanningOutline: vi
+      .fn()
+      .mockResolvedValue({ project_id: 'project-1', items: [], updated_at: null }),
+    savePlanningOutline: vi.fn().mockResolvedValue({
+      project_id: 'project-1',
+      items: [],
+      updated_at: '2026-12-18T00:00:00+00:00',
+    }),
+  },
+}));
 
 function makeCheckpoint(status: CheckpointView['status'] = 'pending'): CheckpointView {
   return {

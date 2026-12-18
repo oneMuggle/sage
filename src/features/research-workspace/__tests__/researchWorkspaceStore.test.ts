@@ -23,6 +23,8 @@ vi.mock('../../../shared/api/researchPipelineApi', () => ({
     integrityCheck: vi.fn(),
     reopen: vi.fn(),
     reset: vi.fn(),
+    getPlanningOutline: vi.fn(),
+    savePlanningOutline: vi.fn(),
   },
 }));
 
@@ -86,6 +88,16 @@ function makeMaterial(overrides: Partial<ProjectMaterial> = {}): ProjectMaterial
 describe('researchWorkspaceStore', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPipeline.getPlanningOutline.mockResolvedValue({
+      project_id: 'project-1',
+      items: [],
+      updated_at: null,
+    });
+    mockPipeline.savePlanningOutline.mockResolvedValue({
+      project_id: 'project-1',
+      items: [],
+      updated_at: '2026-12-18T00:00:00+00:00',
+    });
     useResearchWorkspaceStore.setState({
       activeProjectId: null,
       pipelineState: null,
@@ -485,6 +497,189 @@ describe('researchWorkspaceStore', () => {
 
       useResearchWorkspaceStore.getState().moveOutlineItem('a', 1);
       expect(useResearchWorkspaceStore.getState().outline.map((i) => i.id)).toEqual(['b', 'a']);
+    });
+  });
+
+  describe('规划大纲持久化', () => {
+    it('openProject 恢复后端持久化的大纲', async () => {
+      mockPipeline.get.mockResolvedValue(makeState());
+      mockPipeline.getPlanningOutline.mockResolvedValue({
+        project_id: 'project-1',
+        items: [{ id: 'a', title: '引言', level: 1 }],
+        updated_at: '2026-12-18T00:00:00+00:00',
+      });
+
+      await useResearchWorkspaceStore.getState().openProject('project-1');
+
+      expect(mockPipeline.getPlanningOutline).toHaveBeenCalledWith('project-1');
+      expect(useResearchWorkspaceStore.getState().outline).toEqual([
+        { id: 'a', title: '引言', level: 1 },
+      ]);
+    });
+
+    it('openProject 装载大纲失败时 fail-open 为空大纲', async () => {
+      mockPipeline.get.mockResolvedValue(makeState());
+      mockPipeline.getPlanningOutline.mockRejectedValue(new Error('boom'));
+
+      await useResearchWorkspaceStore.getState().openProject('project-1');
+
+      expect(useResearchWorkspaceStore.getState().outline).toEqual([]);
+      expect(useResearchWorkspaceStore.getState().error).toBeNull();
+    });
+
+    it('大纲编辑防抖保存（连续编辑只发一次 PUT）', async () => {
+      vi.useFakeTimers();
+      try {
+        useResearchWorkspaceStore.setState({ activeProjectId: 'project-1', outline: [] });
+        const store = useResearchWorkspaceStore.getState();
+        store.addOutlineItem('引言', 1);
+        store.addOutlineItem('方法', 2);
+        expect(mockPipeline.savePlanningOutline).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(mockPipeline.savePlanningOutline).toHaveBeenCalledTimes(1);
+        const call = mockPipeline.savePlanningOutline.mock.calls[0];
+        expect(call[0]).toBe('project-1');
+        const items = call[1] as Array<{ title: string; level: number }>;
+        expect(items.map((item) => item.title)).toEqual(['引言', '方法']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('大纲保存失败写 error，后续保存成功清除错误', async () => {
+      vi.useFakeTimers();
+      try {
+        mockPipeline.savePlanningOutline.mockRejectedValueOnce(new Error('保存失败'));
+        useResearchWorkspaceStore.setState({ activeProjectId: 'project-1', outline: [] });
+        useResearchWorkspaceStore.getState().addOutlineItem('引言', 1);
+
+        await vi.advanceTimersByTimeAsync(300);
+        await Promise.resolve();
+
+        expect(useResearchWorkspaceStore.getState().outline).toHaveLength(1);
+        expect(useResearchWorkspaceStore.getState().error).toBe('保存失败');
+
+        useResearchWorkspaceStore.getState().addOutlineItem('方法', 2);
+        await vi.advanceTimersByTimeAsync(300);
+        await Promise.resolve();
+        expect(useResearchWorkspaceStore.getState().error).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('无激活项目时编辑大纲不发保存请求', async () => {
+      vi.useFakeTimers();
+      try {
+        useResearchWorkspaceStore.setState({ activeProjectId: null, outline: [] });
+        useResearchWorkspaceStore.getState().addOutlineItem('引言', 1);
+        await vi.advanceTimersByTimeAsync(400);
+        expect(mockPipeline.savePlanningOutline).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('切换项目不丢弃上一项目的待发保存', async () => {
+      vi.useFakeTimers();
+      try {
+        useResearchWorkspaceStore.setState({ activeProjectId: 'pA', outline: [] });
+        useResearchWorkspaceStore.getState().addOutlineItem('A节', 1);
+        useResearchWorkspaceStore.setState({ activeProjectId: 'pB', outline: [] });
+        useResearchWorkspaceStore.getState().addOutlineItem('B节', 1);
+
+        await vi.advanceTimersByTimeAsync(300);
+
+        const projectIds = mockPipeline.savePlanningOutline.mock.calls
+          .map((call) => call[0])
+          .sort();
+        expect(projectIds).toEqual(['pA', 'pB']);
+        const pACall = mockPipeline.savePlanningOutline.mock.calls.find((call) => call[0] === 'pA');
+        expect((pACall?.[1] as Array<{ title: string }>).map((item) => item.title)).toEqual([
+          'A节',
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('openProject 前先 flush 同项目待发保存', async () => {
+      vi.useFakeTimers();
+      try {
+        useResearchWorkspaceStore.setState({ activeProjectId: 'project-1', outline: [] });
+        useResearchWorkspaceStore.getState().addOutlineItem('待存节', 1);
+
+        const order: string[] = [];
+        mockPipeline.savePlanningOutline.mockImplementation(async () => {
+          order.push('save');
+          return {
+            project_id: 'project-1',
+            items: [],
+            updated_at: '2026-12-18T00:00:00+00:00',
+          };
+        });
+        mockPipeline.getPlanningOutline.mockImplementation(async () => {
+          order.push('load');
+          return {
+            project_id: 'project-1',
+            items: [{ id: 'a', title: '待存节', level: 1 as const }],
+            updated_at: '2026-12-18T00:00:00+00:00',
+          };
+        });
+        mockPipeline.get.mockResolvedValue(makeState());
+
+        await useResearchWorkspaceStore.getState().openProject('project-1');
+
+        expect(order).toEqual(['save', 'load']);
+        const savedItems = mockPipeline.savePlanningOutline.mock.calls[0][1] as Array<{
+          title: string;
+        }>;
+        expect(savedItems[0].title).toBe('待存节');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('装载大纲晚到且有本地编辑时不覆盖本地大纲', async () => {
+      vi.useFakeTimers();
+      try {
+        mockPipeline.get.mockResolvedValue(makeState());
+        let resolveOutline:
+          | ((value: {
+              project_id: string;
+              items: Array<{ id: string; title: string; level: 1 | 2 | 3 }>;
+              updated_at: string | null;
+            }) => void)
+          | undefined;
+        mockPipeline.getPlanningOutline.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              resolveOutline = resolve;
+            }),
+        );
+
+        const promise = useResearchWorkspaceStore.getState().openProject('project-1');
+        for (let i = 0; i < 6; i += 1) {
+          await Promise.resolve();
+        }
+        expect(resolveOutline).toBeDefined();
+
+        useResearchWorkspaceStore.getState().addOutlineItem('本地新节', 1);
+        resolveOutline?.({
+          project_id: 'project-1',
+          items: [{ id: 'srv', title: '服务端旧节', level: 1 }],
+          updated_at: null,
+        });
+        await promise;
+
+        expect(useResearchWorkspaceStore.getState().outline.map((item) => item.title)).toEqual([
+          '本地新节',
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

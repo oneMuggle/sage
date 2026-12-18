@@ -304,3 +304,16 @@ export interface ReviewCalibrationResult {
   venue: string;
   generated_at: string;
 }
+
+/** 规划阶段章节大纲条目（GET/PUT /research-pipeline/{project_id}/planning-outline）。 */
+export interface PlanningOutlineItemView {
+  id: string;
+  title: string;
+  level: 1 | 2 | 3;
+}
+
+export interface PlanningOutlineView {
+  project_id: string;
+  items: PlanningOutlineItemView[];
+  updated_at: string | null;
+}

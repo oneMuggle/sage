@@ -10,6 +10,8 @@
 - POST   /standalone/integrity-check                单环节：7 模式完整性检查（不要求已初始化）
 - POST   /standalone/citation-check                 单环节：引用检查（确定性，无 LLM）
 - POST   /standalone/fact-check                     单环节：fact-check（逐条 claim 对照文献池验证）
+- GET    /{project_id}/planning-outline             读取规划阶段章节大纲（持久化）
+- PUT    /{project_id}/planning-outline             保存规划阶段章节大纲（持久化）
 
 状态通过 store 持久化：默认内存 ``StateStore``；``main.py`` 注入 SQLite
 仓储（``SqliteStateStore``），重启后状态不丢。
@@ -71,6 +73,7 @@ from .models import (
     PipelineStage,
     PipelineState,
 )
+from .outline_router import create_planning_outline_router
 from .passport_router import register_passport_endpoints
 from .passport_store import MemoryResetBoundaryStore
 from .pipeline_state_machine import (
@@ -275,6 +278,17 @@ class StateStore:
             return self._states.get(project_id)
 
 
+def _default_outline_store():
+    """规划大纲缺省仓储：SQLite（按请求惰性建库；测试可注入内存/临时库）。"""
+    from backend.data.database import get_database
+
+    from .outline_store import PlanningOutlineRepository
+
+    repo = PlanningOutlineRepository(get_database())
+    repo.ensure_schema()
+    return repo
+
+
 def create_research_pipeline_router(
     llm_provider: Optional[Callable[[], LLMCallable]] = None,
     store: Optional[PipelineStore] = None,
@@ -286,6 +300,8 @@ def create_research_pipeline_router(
         Callable[[], ResetBoundaryStore]
     ] = None,
     passport_root_factory: Optional[Callable[[], Path]] = None,
+    outline_store: Optional[Any] = None,
+    outline_store_factory: Optional[Callable[[], Any]] = None,
 ) -> APIRouter:
     """创建流水线路由。
 
@@ -345,6 +361,15 @@ def create_research_pipeline_router(
                     Path(tempfile.gettempdir()) / "sage-research-passports"
                 )
         return passport_root_state
+
+    outline_state: Optional[Any] = outline_store
+    outline_factory = outline_store_factory or _default_outline_store
+
+    def _outline_store():
+        nonlocal outline_state
+        if outline_state is None:
+            outline_state = outline_factory()
+        return outline_state
 
     router = APIRouter(
         prefix="/api/v1/research-pipeline",
@@ -434,6 +459,8 @@ def create_research_pipeline_router(
     router.include_router(
         create_standalone_fact_check_router(_resolve_llm, _artifact_store)
     )
+    # 规划大纲持久化端点（子路由；同样在 `/{project_id}` 之前挂载）。
+    router.include_router(create_planning_outline_router(_outline_store))
 
     @router.get("/{project_id}", response_model=PipelineStateDTO)
     async def get_state(project_id: str):
