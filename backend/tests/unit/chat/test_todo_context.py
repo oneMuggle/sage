@@ -114,3 +114,45 @@ def test_gate_reminder_caps_items():
     assert reminder is not None
     assert reminder.count("- [ ] ") == tc.MAX_GATE_ITEMS
     assert "另有 5 项未列出" in reminder
+
+
+# ---------------------------------------------------------------------------
+# P2（2026-12-18）：depends_on 阻塞标注
+# ---------------------------------------------------------------------------
+
+
+def test_build_todo_block_marks_blocked_items():
+    block = tc.build_todo_block(
+        [
+            {"content": "调研", "status": "completed"},
+            {"content": "实现", "status": "in_progress"},
+            {"content": "测试", "status": "pending", "depends_on": ["实现"]},
+        ]
+    )
+    assert block is not None
+    assert "- [ ] 测试（被阻塞：等待「实现」完成）" in block
+    assert "- [ ] 实现（进行中）" in block
+
+
+def test_build_todo_block_no_blocked_marker_when_dep_completed():
+    block = tc.build_todo_block(
+        [
+            {"content": "调研", "status": "completed"},
+            {"content": "测试", "status": "pending", "depends_on": ["调研"]},
+        ]
+    )
+    assert block is not None
+    assert "被阻塞" not in block
+
+
+def test_build_todo_gate_reminder_marks_blocked_items():
+    todo_state.get_todo_store().replace(
+        "p2-blocked-s1",
+        [
+            {"content": "实现", "status": "in_progress"},
+            {"content": "测试", "status": "pending", "depends_on": ["实现"]},
+        ],
+    )
+    reminder = tc.build_todo_gate_reminder("p2-blocked-s1")
+    assert reminder is not None
+    assert "- [ ] 测试（被阻塞：等待「实现」完成）" in reminder

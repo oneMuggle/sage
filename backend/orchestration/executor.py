@@ -45,6 +45,7 @@ from backend.orchestration.run_event_adapter import (
     RunEventSink,
     lane_event_to_run_event,
 )
+from backend.orchestration.task_review import invoke_task_reviewer
 from backend.orchestration.workflow_mode import resolve_workflow_mode
 
 logger = logging.getLogger(__name__)
@@ -260,13 +261,15 @@ class LaneExecutor:
                     break
 
                 try:
-                    review_result = await self.task_reviewer(
+                    review_result = await invoke_task_reviewer(
+                        self.task_reviewer,
                         goal=task.parameters.get("goal", ""),
-                        implementer_output=str(
-                            (result or {}).get("output", "")
-                        ),
+                        implementer_output=str((result or {}).get("output", "")),
                         tdd_snapshot=guard.snapshot() if guard is not None else {},
                         acceptance_report=acceptance_summary,
+                        acceptance_criteria=task.parameters.get(
+                            "acceptance_criteria"
+                        ),
                     )
                 except Exception:
                     logger.exception("task_reviewer 异常，跳过本轮 TDD 复核")

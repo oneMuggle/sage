@@ -19,6 +19,9 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from backend.orchestration.dispatchable_agent import (
+    is_dispatchable_agent as _is_dispatchable_agent,
+)
 from backend.orchestration.llm_factory import build_llm_client_from_settings
 from backend.orchestration.models import Task, Team
 from backend.orchestration.plan_templates import (
@@ -43,32 +46,21 @@ MAX_ESTIMATED_ITERATIONS = 15
 #: 推送（后者会把原始 JSON 切片直接灌进 UI，且高频刷屏）。
 DRAFT_MILESTONE_CHARS = 400
 
-
-def _is_dispatchable_agent(agent_id: str) -> bool:
-    """agent_id 当前是否可被 ChatDispatcher 派发（存在且启用）。
-
-    F4 (2026-08-12): LLM 可能产出已下线/不存在的角色（如 content_writer、
-    editor），若照单全收，ChatDispatcher._run_subagent 会因
-    ``get_enabled_agent()`` 返回 None 而快速失败（spec §5.1），整批子任务
-    failed。这里在 planner 源头静默丢弃非法 hint，conductor 后续以默认
-    角色执行。
-
-    判定用与 _run_subagent 完全相同的 ``get_enabled_agent()``（读 SQLite
-    运行时状态），保证 planner 放行的 hint 一定能成功派发：
-    - 内存注册表 ``get_agent_registry()`` 不反映 SQLite enabled 状态
-      （toggle_agent 禁用后仍残留，用它校验会漏掉"已注册但禁用"一半）
-    - 自定义 agent 只存 SQLite 不在内存注册表，必须走 SQLite 查询
-
-    延迟 import 避免任何循环引用；每任务一次 SQLite 查询（≤8 任务，
-    开销可忽略）。
-    """
-    from backend.agents.profiles import get_enabled_agent
-
-    return get_enabled_agent(agent_id) is not None
-
 # Hard cap on a single task description (titles are capped at 200; the
 # description was previously bounded only by the LLM max_tokens).
 MAX_TASK_DESCRIPTION_CHARS = 4000
+#: P2（2026-12-18）：验收标准（acceptance）字符上限。
+MAX_ACCEPTANCE_CHARS = 500
+
+
+def normalize_plan_acceptance(value: Any) -> Optional[str]:
+    """验收标准归一：非空字符串 strip + 截断；否则 None（各入口共用口径）。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    return text[:MAX_ACCEPTANCE_CHARS]
 
 # task_type values the rest of the orchestration layer understands.
 KNOWN_TASK_TYPES = frozenset({"general", "research", "coding", "analysis", "testing"})
@@ -156,6 +148,12 @@ def sanitize_llm_plan_tasks(raw_tasks: Any) -> List[Dict[str, Any]]:
         writes = normalize_write_scopes(raw.get("writes"))
         if writes:
             parameters["writes"] = writes
+
+        # P2（2026-12-18）：验收标准（模板/LLM 可选字段）→ 结构化 parameters，
+        # 供 task_review / 计划级 reviewer 作为核对清单。
+        acceptance = normalize_plan_acceptance(raw.get("acceptance"))
+        if acceptance:
+            parameters["acceptance"] = acceptance
 
         sanitized.append(
             {

@@ -303,10 +303,13 @@ class SessionRepository:
         return cursor.rowcount > 0
 
     def delete(self, session_id: str) -> bool:
-        """删除会话"""
+        """删除会话（P2 2026-12-18：同事务清理该会话 session_todos 行）"""
         conn = self.db.get_connection()
         cursor = conn.cursor()
 
+        cursor.execute(
+            "DELETE FROM session_todos WHERE session_id = ?", (session_id,)
+        )
         cursor.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         conn.commit()
 
@@ -340,6 +343,10 @@ class SessionRepository:
         """永久删除全部归档会话（含消息），返回删除的会话数"""
         conn = self.db.get_connection()
         cursor = conn.cursor()
+        cursor.execute(
+            "DELETE FROM session_todos WHERE session_id IN "
+            "(SELECT id FROM sessions WHERE is_archived = 1)"
+        )
         cursor.execute(
             "DELETE FROM messages WHERE session_id IN "
             "(SELECT id FROM sessions WHERE is_archived = 1)"
@@ -777,6 +784,17 @@ def fork_session(
                 """,
                 (new_artifact_id, art["id"]),
             )
+        # P2（2026-12-18）：fork 继承源会话的 todo 清单 —— 分叉是"同一段工作
+        # 在另一条分支上的延续"，会话 todo 是会话级状态（重启/重开都恢复），
+        # 不应在新分支凭空消失。同事务复制当前快照；源会话行不受影响。
+        cursor.execute(
+            """
+            INSERT INTO session_todos (session_id, todos_json, updated_at)
+            SELECT ?, todos_json, ?
+            FROM session_todos WHERE session_id = ?
+            """,
+            (new_session_id, now, source.id),
+        )
         conn.commit()
     except Exception:
         conn.rollback()

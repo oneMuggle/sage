@@ -22,8 +22,52 @@ verdict 判定规则：
 
 from __future__ import annotations
 
+import inspect
 import re
 from typing import Any, Dict, List, Optional
+
+
+def callable_accepts_kwarg(func: Any, name: str) -> bool:
+    """签名探测：callable 是否接受指定关键字参数（含 **kwargs）。"""
+    try:
+        sig = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    params = sig.parameters
+    param = params.get(name)
+    if param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    ):
+        return True
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
+async def invoke_task_reviewer(
+    reviewer: Any,
+    *,
+    goal: str,
+    implementer_output: str,
+    tdd_snapshot: Dict[str, Any],
+    acceptance_report: Optional[Dict[str, Any]],
+    acceptance_criteria: Optional[str] = None,
+) -> Any:
+    """调用 task_reviewer：仅当 callable 接受 kwargs 时传入 acceptance_criteria。
+
+    旧窄签名 reviewer（不接受该 kwarg）保持原调用形状 —— 兼容既有测试桩。
+    """
+    kwargs: Dict[str, Any] = {
+        "goal": goal,
+        "implementer_output": implementer_output,
+        "tdd_snapshot": tdd_snapshot,
+        "acceptance_report": acceptance_report,
+    }
+    if acceptance_criteria and callable_accepts_kwarg(reviewer, "acceptance_criteria"):
+        kwargs["acceptance_criteria"] = acceptance_criteria
+    return await reviewer(**kwargs)
+
 
 #: reviewer 显式结论行（兼容中英文冒号）。
 _VERDICT_RE = re.compile(
@@ -101,6 +145,7 @@ def build_task_review_prompt(
     implementer_output: str,
     tdd_snapshot: Dict[str, Any],
     acceptance_report: Optional[Dict[str, Any]] = None,
+    acceptance_criteria: Optional[str] = None,
 ) -> str:
     """构造 task-level review prompt。
 
@@ -110,6 +155,8 @@ def build_task_review_prompt(
         tdd_snapshot: ``TddGuard.snapshot()``。
         acceptance_report: ``AcceptanceReport.to_dict()``；``None`` 表示本轮
             没有跑验收。
+        acceptance_criteria: P2（2026-12-18）计划模板/LLM 验收标准；非空时
+            追加「验收标准」节作为 Spec compliance 核对清单。
     """
     snapshot = tdd_snapshot or {}
     is_tdd = snapshot.get("mode") == "tdd"
@@ -120,10 +167,17 @@ def build_task_review_prompt(
         "### 任务目标",
         (goal or "").strip() or "（未提供目标）",
         "",
-        "### 实现者输出",
-        (implementer_output or "").strip() or "（无输出）",
-        "",
     ]
+    criteria_text = (acceptance_criteria or "").strip()
+    if criteria_text:
+        parts.extend(["### 验收标准", criteria_text, ""])
+    parts.extend(
+        [
+            "### 实现者输出",
+            (implementer_output or "").strip() or "（无输出）",
+            "",
+        ]
+    )
 
     if is_tdd:
         parts.append(_render_tdd_snapshot(snapshot))
@@ -133,9 +187,16 @@ def build_task_review_prompt(
         parts.append(_render_acceptance(acceptance_report))
         parts.append("")
 
-    dimensions = [
-        "1. **Spec compliance** — 实现是否覆盖任务目标里的全部要求，" "有无可核查的证据支撑。",
-    ]
+    spec_line = (
+        "1. **Spec compliance** — 实现是否覆盖任务目标里的全部要求，"
+        "有无可核查的证据支撑。"
+    )
+    if criteria_text:
+        spec_line = (
+            "1. **Spec compliance** — 实现是否覆盖任务目标与「验收标准」里的"
+            "全部要求，有无可核查的证据支撑。"
+        )
+    dimensions = [spec_line]
     if is_tdd:
         dimensions.append(
             "2. **TDD compliance** — 是否存在 red→green 证据链"

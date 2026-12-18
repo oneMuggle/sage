@@ -2416,6 +2416,9 @@ class SageAgent:
         # P2-V: 收尾验证闸门（每次 run 至多一次）—— 最后一次代码编辑之后
         # 缺少新鲜验证证据时注入一次 system 提醒并继续（不硬阻断）。
         _verify_gate_nudged = False
+        # P2（2026-12-18）: 可选 tool-less 完成 verifier 闸门（每次 run 至多
+        # 一次；默认关 SAGE_COMPLETION_VERIFIER=1，异常放行）。
+        _completion_verifier_nudged = False
         # B1 空响应守卫配置（对标 hermes turn_empty_response）
         # 切片 B: env 解析收敛到共享件 backend.chat.empty_response_guard
         empty_response_max = empty_response_max_retries()
@@ -3324,6 +3327,34 @@ class SageAgent:
                             )
                             messages.append(
                                 {"role": "system", "content": _verify_reminder}
+                            )
+                            continue
+                    # P2（2026-12-18）: 可选 tool-less 完成 verifier 闸门 ——
+                    # 独立审计判定高置信未完成时注入一次 system 提醒并继续
+                    # （每 run 至多一次，不硬阻断；默认关；异常放行）。
+                    if not _completion_verifier_nudged:
+                        try:
+                            from backend.chat.completion_verifier import (
+                                build_completion_verifier_reminder,
+                            )
+
+                            _completion_reminder = (
+                                await build_completion_verifier_reminder(messages)
+                            )
+                        except Exception:  # noqa: BLE001 — 闸门是增强
+                            _completion_reminder = None
+                        if _completion_reminder:
+                            _completion_verifier_nudged = True
+                            logger.info(
+                                "run_loop 完成度 verifier：判定未完成，"
+                                "注入提醒继续 (iteration %s)",
+                                i,
+                            )
+                            messages.append(
+                                {
+                                    "role": "system",
+                                    "content": _completion_reminder,
+                                }
                             )
                             continue
                     # M1: Background Review 复杂回合入队（对齐 hex ChatService 行为）。
