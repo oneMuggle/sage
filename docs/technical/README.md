@@ -178,6 +178,7 @@
 | 234 | [Agent × 时间泳道：进度面板泳道子视图](./234-swimlane-agent-time.md) | `swimlaneModel.ts` 纯投影（RunEvent 流 + TaskBoard hints → 任务区间/步骤区间/等待区间/时间域/刻度，状态仲裁与回退兜底）+ `SwimlaneTimeline.tsx` Gantt 泳道组件（状态色任务条 + 步骤细条 + 等待条 + 1s ticker now 游标 + 相对时间轴 + tooltip + 点击进详情）+ `ProgressSection` 第四子 tab「泳道」（懒加载） |
 | 235 | [多信号 Runaway 守卫：result / ABAB / same-error / no-progress 软提醒](./235-runaway-guard-multi-signal.md) | 新模块 `runaway_guard.py`：`RunawayGuard` 滑动窗口（8）四信号软提醒 —— `abab_cycle`（签名 A,B,A,B 交替）/`same_error`（同错误 ≥2）/`unchanged_result`（同非空结果 ≥3，排除错误 digest）/`unchanged_progress`（连续 3 步工具性无进展，assistant 正文不算），每类每 run 至多一次 system nudge（确定进入 LLM 调用前注入）；`StepRecord.result_digests` 扩展；`SAGE_RUNAWAY_GUARD` 开关；既有 B2 repeat 软/硬限不变 |
 | 236 | [侦察稳健性：scout 模型路由 + 缓存隐私 scope + 零事实回退 + 未检查负证据下沉](./236-scout-robustness.md) | scout 客户端按 `task_type=analysis` + `required_capabilities=[tool_use]` 走模型目录路由（能力透传，fail-safe 回落）；缓存键加入会话隐私 scope（`compute_cache_key` scope 空保持旧键，`_scout` 传 session_id or 'global'）；code 后端零事实回退通用 explore scout（不读写缓存/超时不重试）；`## 未检查`（UNKNOWN_NOT_CHECKED）负证据单独解析为 `unchecked`（不进 facts/sections）并下沉 `FactReconBlock` 未检查子块 |
+| 237 | [编排 Stall 分级：idle 450s / in-tool 1200s 停滞守护](./237-stall-tiers.md) | 新模块 `stall_guard.py`（活动时钟 + 双档阈值：idle 450s / in-tool 1200s，等待审批/提问挂起，退避提醒 2×/3 次）；后台 dispatcher 子代理退避提醒（canonical `task.stalled` 观测事件 + `orch_run_stalled` run 通知）；前台 `legacy_routes` 主 run 看门狗超阈 `agent.interrupt()` abort + `stall_timeout` 错误改写；前端事件枚举/白名单/观测 reducer/时间线标签 |
 ---
 
 ## 核心章节（基础架构）

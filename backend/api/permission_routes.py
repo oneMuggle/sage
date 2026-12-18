@@ -848,6 +848,15 @@ async def answer_approval(
     except Exception as exc:  # noqa: BLE001 — 回填失败不阻塞应答
         logger.warning("子代理审批回填失败 request_id=%s: %s", request_id, exc)
 
+    # 2026-12-18：停滞分级 —— 通知前台 stall watch 结束等待态（审批已应答，
+    # 否则批准后的工具执行期仍被当作等待用户，in-tool 档失效）。
+    try:
+        from backend.orchestration.stall_guard import resolve_approval_watch
+
+        resolve_approval_watch(request_id)
+    except Exception:  # noqa: BLE001 — 观测回调失败不影响应答
+        logger.debug("前台 stall watch 审批回调失败 request_id=%s", request_id)
+
     return {"ok": True}
 
 
