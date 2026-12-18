@@ -57,27 +57,27 @@ src/features/research-workspace/
 | API client | `src/shared/api/researchPipelineApi.ts` | get / init / advance / integrityCheck |
 | API client | `src/shared/api/peerReviewApi.ts` | run / get |
 | API client | `src/shared/api/revisionCoachApi.ts` | start / turn / finishRound / nextRound / get |
-| IPC route | `electron/commandRoutes/research_pipeline.ts` | 4 routes |
-| IPC route | `electron/commandRoutes/peer_review.ts` | 2 routes |
+| IPC route | `electron/commandRoutes/research_pipeline.ts` | 18 routes |
+| IPC route | `electron/commandRoutes/peer_review.ts` | 3 routes |
 | IPC route | `electron/commandRoutes/revision_coach.ts` | 5 routes |
 
 IPC route 遵循既有领域分文件模式：导出 `Record<string, CommandRoute>`，在 `electron/commandRoutes/index.ts` 的 `DOMAIN_ROUTES` 中展开注册，并同步 `electron/ipc-manifest.json`（`npm run ipc:manifest`）。
 
 ## 3. 状态管理
 
-`useResearchWorkspaceStore`（Zustand）管理全部前端态，**不持久化**（后端 StateStore 为内存态，重启丢失）。
+`useResearchWorkspaceStore`（Zustand）管理全部前端态；流水线状态与规划大纲持久化在后端 SQLite（见 §190），其余为会话内临时态。
 
 | 类别 | 字段 | 说明 |
 |---|---|---|
 | 项目级 | `activeProjectId` / `pipelineState` | 当前项目与后端流水线快照 |
 | UI 级 | `sourcePanelOpen` / `viewingStage` / `loading` / `error` | `viewingStage = null` 时跟随 `current_stage` |
 | 资料库 | `materials` / `materialsLoading` / `materialsError` | 走 `projectApi` 项目资料 API |
-| 本地态 | `outline` / `draft` | 大纲与稿件（后端暂无对应 API） |
+| 工作区态 | `outline` / `draft` | 规划大纲按项目持久化（GET/PUT `/research-pipeline/{id}/planning-outline`，打开项目装载、编辑防抖 300ms 保存）；`draft` 仍为本地草稿回退态 |
 | 共享态 | `peerReviewReport` / `revisionSession` | 跨阶段保留，避免切换阶段丢失 |
 
 关键行为：
 
-- **`openProject`**：先 `GET /research-pipeline/{id}`，失败回落 `POST /init`；开新项目时重置 `viewingStage`、`draft`、`outline`、共享态（否则会停留在上一个项目手动回看的阶段）。
+- **`openProject`**：先 `GET /research-pipeline/{id}`，失败回落 `POST /init`；开新项目时重置 `viewingStage`、`draft`、`outline`、共享态（否则会停留在上一个项目手动回看的阶段）；成功装载后 `GET /research-pipeline/{id}/planning-outline` 恢复持久化大纲（失败 fail-open 为空；仅在仍为当前项目时写入）。
 - **`advanceStage`**：调 `/advance` 后整体替换 `pipelineState` 并把 `viewingStage` 置 null，回到新的 `current_stage`；失败记录 `error`。
 - **资料乐观更新**：`setMaterialEnabled` 先本地翻转开关，成功采用服务端返回值，失败回滚并记错。
 - **资料去重**：`addMaterial` 对已存在的 id 不重复追加。
@@ -105,14 +105,14 @@ IPC route 遵循既有领域分文件模式：导出 `Record<string, CommandRout
 |---|---|---|
 | `Layout.tsx` 条件渲染 | `App.tsx` 独立路由 `/research` | 页面级工作区用路由更干净，天然支持深链 |
 | 「复用 literature API」 | 走 `projectApi` 项目资料 API | `backend/literature/` 是 CLI/agent 驱动，无 router；项目资料表是唯一可用的真实后端数据源 |
-| 大纲 / 稿件挂后端 | 规划大纲为 store 本地态；写作阶段有后端会话双模式（见 §193） | 后端无独立的规划大纲 API；写作会话已提供大纲/分节/draft 持久化，UI 保留本地回退 |
+| 大纲 / 稿件挂后端 | 规划大纲已按项目持久化（§190 §十）；写作阶段有后端会话双模式（见 §193） | 本地草稿回退模式仍为 store 内存态 |
 | DOCX 导出 | 按钮禁用 + 提示 | 后端 11 端点无导出能力，不假造客户端 docx 生成 |
 | PDF 导出 | 新窗口渲染 HTML 后 `window.print()` | 无后端 PDF 渲染；`pdf-lib` 会丢排版，打印对话框可让用户存 PDF |
 | Pre/Post 各写一套检查逻辑 | 共享 `IntegrityCheckPanel` + 两个薄封装 | 两阶段逻辑完全相同，仅 stage 与文案不同 |
 
 ## 7. 已知限制
 
-- **本地态不持久化**：流水线状态与 checkpoint 自 §190 起持久化于后端 SQLite（前端 `openProject` 从后端恢复）；但规划阶段大纲与「本地草稿回退模式」仍是 store 内存态，刷新/重启丢失——写作阶段的会话模式（§193）不受此限。
+- **本地草稿回退不持久化**：流水线状态与 checkpoint 自 §190 起持久化于后端 SQLite，规划大纲自 §190 §十 起按项目持久化（前端 `openProject` 从后端恢复、编辑防抖保存）；仅「本地草稿回退模式」仍是 store 内存态，刷新/重启丢失——写作阶段的会话模式（§193）不受此限。
 - **单项目**：一次只开一个工作区项目，不做多项目并行。
 - **离线不支持**：依赖后端流水线状态。
 
