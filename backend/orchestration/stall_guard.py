@@ -58,7 +58,7 @@ def register_approval_watch(request_id: str, watch: ForegroundStallWatch) -> Non
             _APPROVAL_WATCHES.pop(next(iter(_APPROVAL_WATCHES)), None)
         _APPROVAL_WATCHES[str(request_id)] = watch
     except Exception:  # noqa: BLE001 — 注册失败不影响主流程
-        pass
+        logger.debug("register_approval_watch 失败", exc_info=True)
 
 
 def resolve_approval_watch(request_id: str) -> None:
