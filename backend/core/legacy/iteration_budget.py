@@ -186,6 +186,9 @@ class StepRecord:
     error_hashes: Tuple[str, ...] = ()
     todo_updates: int = 0
     productive: bool = False
+    #: 2026-12-18：本步**全部**非空 tool 结果 digest（不去重；跨步重复也保留）——
+    #: runaway guard 判 unchanged_result 信号用；result_hashes 仍只记新 digest。
+    result_digests: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -297,6 +300,7 @@ def build_step_record(
     signatures: List[str] = []
     result_hashes: List[str] = []
     error_hashes: List[str] = []
+    result_digests: List[str] = []
     content_chars = 0
     file_changes = 0
     artifacts = 0
@@ -333,6 +337,9 @@ def build_step_record(
             else:
                 text = json.dumps(content, ensure_ascii=False, default=str)
             digest = _hash_text(text)
+            if text.strip():
+                # 空/纯空白结果不计入 runaway guard 的重复结果信号（无信息量）
+                result_digests.append(digest)
             if digest not in seen_result_hashes:
                 seen_result_hashes.add(digest)
                 result_hashes.append(digest)
@@ -355,6 +362,7 @@ def build_step_record(
         error_hashes=tuple(error_hashes),
         todo_updates=todo_updates,
         productive=productive,
+        result_digests=tuple(result_digests),
     )
 
 
