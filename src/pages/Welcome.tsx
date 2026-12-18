@@ -336,7 +336,7 @@ export function Welcome() {
       } catch (error) {
         if (draftGenerationRef.current !== generation) return null;
         const message = error instanceof Error ? error.message : String(error);
-        toast.error(`创建会话失败: ${message}`);
+        toast.error(t('welcome.toast.create_session_failed').replace('{message}', message));
         return null;
       } finally {
         if (draftGenerationRef.current === generation) {
@@ -412,7 +412,9 @@ export function Welcome() {
             await worktreeApi.create(sessionId, 'new', worktreeBranch);
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            toast.warning(`创建 worktree 失败: ${message}，将继续使用主工作区`);
+            toast.warning(
+              t('welcome.toast.create_worktree_failed').replace('{message}', message),
+            );
           }
         } else if (worktreeMode === 'open' && worktreeId) {
           // Switch to existing worktree
@@ -420,7 +422,9 @@ export function Welcome() {
             await worktreeApi.create(sessionId, 'open', worktreeId);
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            toast.warning(`切换到 worktree 失败: ${message}，将继续使用主工作区`);
+            toast.warning(
+              t('welcome.toast.switch_worktree_failed').replace('{message}', message),
+            );
           }
         }
 
@@ -437,7 +441,7 @@ export function Welcome() {
         return true;
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        toast.error(`创建会话失败: ${message}`);
+        toast.error(t('welcome.toast.create_session_failed').replace('{message}', message));
         setSubmitting(false);
         return false;
       }
@@ -540,14 +544,14 @@ export function Welcome() {
             onClick={() => navigate('/projects')}
             className="px-3 py-2 rounded border border-border"
           >
-            {locale === 'en' ? 'Project workbench' : '项目工作台'}
+            {t('welcome.workbench.project')}
           </button>
           <button
             type="button"
             onClick={() => navigate('/office')}
             className="px-3 py-2 rounded border border-border"
           >
-            {locale === 'en' ? 'Document workbench' : '文档工作台'}
+            {t('welcome.workbench.office')}
           </button>
         </div>
         <AssistantRecommendations

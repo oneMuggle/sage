@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   buildPresetVars,
   buildThemePreloadSnapshot,
+  clearCssThemePreloadSnapshot,
+  saveCssThemePreloadSnapshot,
   saveThemePreloadSnapshot,
 } from '../../entities/theme/preloadSnapshot';
 import { getThemeById, DEFAULT_THEME_ID, type ThemeColors } from '../../entities/theme/presets';
@@ -198,6 +200,19 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
       saveThemePreloadSnapshot({ mode: resolved, vars: {} });
     }
   }, [resolved, activeSource]);
+
+  // CSS 主题首屏快照（UI 优化批次 3）：与 activeSource/cssThemes 保持同步 ——
+  // 激活 CSS 主题时快照其 id+css 供 index.html 首屏预注入；非 CSS 源或主题已被
+  // 删除时清空，避免预注入陈旧样式。
+  useEffect(() => {
+    if (activeSource.kind !== 'css') {
+      clearCssThemePreloadSnapshot();
+      return;
+    }
+    const theme = cssThemes.find((t) => t.id === activeSource.id);
+    if (theme) saveCssThemePreloadSnapshot(theme.id, theme.css);
+    else clearCssThemePreloadSnapshot();
+  }, [activeSource, cssThemes]);
 
   const setMode = useCallback((next: ThemeMode): void => {
     setModeState(next);

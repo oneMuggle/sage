@@ -12,7 +12,14 @@ import { actionCommands, navCommands } from '../widgets/command/commandItems';
 
 describe('导航/命令 i18n 词典', () => {
   it('侧栏/命令面板/Knowledge 前缀下的全部 key 在 zh 与 en 均有非空翻译且 en 不回落 key 名', () => {
-    const prefixes = ['sidebar.nav.', 'sidebar.group.', 'commandPalette.', 'knowledge.'];
+    const prefixes = [
+      'sidebar.nav.',
+      'sidebar.group.',
+      'commandPalette.',
+      'knowledge.',
+      'welcome.',
+      'chat.empty.',
+    ];
     const keys = (Object.keys(translations.zh) as Array<keyof typeof translations.zh>).filter(
       (key) => prefixes.some((prefix) => key.startsWith(prefix)),
     );
