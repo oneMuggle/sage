@@ -148,6 +148,44 @@ describe('useRunControlStore', () => {
     expect(run?.last_event_seq).toBe(1);
   });
 
+  it('task.stalled 是观测事件：不清 wait_reason、不改任务状态 (2026-12-18)', () => {
+    const store = useRunControlStore.getState();
+    store.applyEvent(
+      event({
+        seq: 1,
+        event_id: 'st0',
+        event_type: 'task.waiting_input',
+        payload: { wait_reason: 'questionnaire' },
+      }),
+    );
+    store.applyEvent(
+      event({
+        seq: 2,
+        event_id: 'st1',
+        event_type: 'task.stalled',
+        payload: { tier: 'idle', quiet_s: 455, threshold_s: 450, ordinal: 1 },
+      }),
+    );
+    const task = useRunControlStore.getState().runs.get('run-1')?.tasks[0];
+    expect(task?.wait_reason).toBe('questionnaire');
+    expect(task?.status).toBe('waiting_input');
+  });
+
+  it('task.stalled 未知任务不造幽灵任务 (2026-12-18)', () => {
+    useRunControlStore.getState().applyEvent(
+      event({
+        seq: 1,
+        event_id: 'stg1',
+        event_type: 'task.stalled',
+        entity: { task_id: 'ghost-stall' },
+        payload: { tier: 'idle', quiet_s: 455, threshold_s: 450, ordinal: 1 },
+      }),
+    );
+    const run = useRunControlStore.getState().runs.get('run-1');
+    expect(run?.tasks).toHaveLength(0);
+    expect(run?.last_event_seq).toBe(1);
+  });
+
   it('lane 域事件只推进 seq，不造幽灵任务（2026-12-07）', () => {
     useRunControlStore.getState().applyEvent(
       event({

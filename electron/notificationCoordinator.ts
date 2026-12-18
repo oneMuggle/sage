@@ -38,6 +38,7 @@ export const KIND_SOUND_TIERS: Readonly<Record<string, NotificationSoundTier>> =
   session_approval: 'normal',
   orch_run_completed: 'normal',
   orch_run_cancelled: 'normal',
+  orch_run_stalled: 'normal',
   scheduled_task: 'normal',
   todo_reminder: 'normal',
   goal: 'normal',

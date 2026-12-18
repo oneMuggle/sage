@@ -303,7 +303,8 @@ function applyEventToSnapshot(
 
   // P2-S：task.reported 是观测型事件 —— 未知任务直接忽略（乱序/回放不造
   // 幽灵任务，与后端 snapshot_store 同口径）；只推进 run 级 seq/时间。
-  if (taskIdx < 0 && event_type === 'task.reported') {
+  // 2026-12-18：task.stalled（停滞分级守护）同款观测语义。
+  if (taskIdx < 0 && (event_type === 'task.reported' || event_type === 'task.stalled')) {
     const next = new Map(runs);
     next.set(run_id, run);
     return { runs: next, explicitTerminalRunIds };
@@ -377,8 +378,8 @@ function applyEventToSnapshot(
     event_type === 'task.waiting_input' || event_type === 'task.waiting_approval';
   const isStepLifecycle = event_type.startsWith('task.step.');
   // P2-S：task.reported 是观测型汇报事件，不改变任务态、不清 wait_reason
-  // （与后端 snapshot_store 同口径）。
-  const isObservationalEvent = event_type === 'task.reported';
+  // （与后端 snapshot_store 同口径）。2026-12-18：task.stalled 同款观测型。
+  const isObservationalEvent = event_type === 'task.reported' || event_type === 'task.stalled';
   if (typeof payload.wait_reason === 'string' && payload.wait_reason) {
     task.wait_reason = payload.wait_reason;
   } else if (!isWaitingEvent && !isStepLifecycle && !isObservationalEvent) {

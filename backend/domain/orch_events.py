@@ -277,6 +277,9 @@ class TaskEventType(str, Enum):
     #: P2-S（2026-12-16）：子代理运行中 ``report`` 工具汇报（子→父）。
     #: 不改任务态；快照层只推进 seq/时间（不 bump revision / 不清 wait_reason）。
     TASK_REPORTED = "task.reported"
+    #: 2026-12-18：停滞分级守护观测事件（idle 450s / in-tool 1200s 超阈提醒）。
+    #: 观测型 —— 不改任务态（同 task.reported：快照只推进 seq/时间）。
+    TASK_STALLED = "task.stalled"
 
 
 class StepEventType(str, Enum):

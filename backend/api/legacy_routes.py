@@ -9,6 +9,7 @@ API 路由定义
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 
 # I5: 流式视觉延迟 — DONE 事件的 content 拆成 chunk 逐个入队,
@@ -2867,6 +2868,19 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 导致 session 永远 running。默认 600s，可通过环境变量覆盖。
             _producer_started_at = time.monotonic()
 
+            # 2026-12-18：停滞分级前台看门狗 —— 进度感知（idle 450s / in-tool
+            # 1200s），超阈中断本轮并改写失败文案为 stall_timeout。
+            from backend.orchestration.stall_guard import (
+                ForegroundStallWatch,
+                StallConfig,
+                stall_abort_error_message,
+                watch_stall as _watch_stall,
+            )
+
+            _stall_cfg = StallConfig.from_env()
+            _fg_watch = ForegroundStallWatch(_stall_cfg) if _stall_cfg.enabled else None
+            _stall_abort_verdict = None
+
             async def _consume_run_loop():
                 """Execute agent.run_loop() with event processing.
 
@@ -2888,6 +2902,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 async for evt in agent.run_loop(
                     messages, llm_config=llm_config, session_id=data.session_id
                 ):
+                    # 2026-12-18：停滞分级 —— 每个事件都是进度活动并更新阶段
+                    # （acting→in-tool / observing→清 / 等待用户→挂起）。
+                    if _fg_watch is not None:
+                        _fg_watch.on_event(evt)
                     # 2026-09 step-by-step: 追踪最近一次事件 → RT7 partial 落盘时取
                     # step_index 用。中断发生在 for 循环中,loop 变量 evt 仍存最后一次值,
                     # 但显式存到 last_evt 更稳。
@@ -2996,13 +3014,30 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     # 2026-10-20: 处理 agent 循环的 FAILED 事件（如 max_iterations_exceeded）
                     # 将错误信息传递给 _producer_error，避免默认的"运行失败"
                     elif evt.state.value == "failed":
-                        _producer_error = getattr(evt, "error", None) or "Agent 运行失败"
+                        _failed_error = getattr(evt, "error", None) or "Agent 运行失败"
+                        _failed_payload: Optional[Dict[str, Any]] = None
+                        if (
+                            _stall_abort_verdict is not None
+                            and "interrupted" in str(_failed_error).lower()
+                        ):
+                            # 前台停滞 abort：把 "interrupted by user" 改写为
+                            # 明确的 stall_timeout 文案（不误导为用户操作）。
+                            _failed_error = stall_abort_error_message(
+                                _stall_abort_verdict
+                            )
+                            _failed_payload = evt.to_dict()
+                            _failed_payload["error"] = _failed_error
+                        _producer_error = _failed_error
                         logger.warning(
                             "[REQ %s] agent run_loop failed: %s",
                             request_id,
                             _producer_error,
                         )
-                        await entry.queue.put(evt.to_dict())
+                        await entry.queue.put(
+                            _failed_payload
+                            if _failed_payload is not None
+                            else evt.to_dict()
+                        )
                     # 2026-09 step-by-step: 每完成一次 ReAct 迭代(OBSERVING 之后),
                     # agent.py 在该迭代边界 yield STEP_DONE。这里把"当前 step 的累加器"
                     # 快照成一行 assistant 消息,重置累加器准备下一步。最终步骤由 done
@@ -3093,6 +3128,36 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 整轮任务 wall-clock 上限（函数式读取：app_settings > env > 默认 1800s；
             # UI 改后立即生效，无须重启后端）。0 → None = 不限。
             _timeout_s = llm_total_timeout_or_none()
+
+            async def _foreground_stall_watchdog() -> None:
+                """停滞分级看门狗：超阈即记录 verdict 并中断主 run（abort）。"""
+                nonlocal _stall_abort_verdict
+                if _fg_watch is None:
+                    return
+
+                def _on_stall_verdict(verdict: Any) -> None:
+                    nonlocal _stall_abort_verdict
+                    _stall_abort_verdict = verdict
+                    logger.warning(
+                        "[REQ %s] 前台停滞 abort：%s",
+                        request_id,
+                        stall_abort_error_message(verdict),
+                    )
+                    agent.interrupt()
+
+                await _watch_stall(
+                    _fg_watch.tracker,
+                    _on_stall_verdict,
+                    poll_interval_s=_fg_watch.config.poll_interval_s,
+                    stop_after_first=True,
+                    pre_poll=lambda: bool(
+                        getattr(getattr(agent, "_pause_state", None), "paused", False)
+                    ),
+                )
+
+            _stall_watch_task: Optional[asyncio.Task] = None
+            if _fg_watch is not None:
+                _stall_watch_task = asyncio.create_task(_foreground_stall_watchdog())
             try:
                 await asyncio.wait_for(
                     _consume_run_loop(),
@@ -3129,6 +3194,11 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         },
                     }
                 )
+            finally:
+                if _stall_watch_task is not None:
+                    _stall_watch_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await _stall_watch_task
 
             # run_loop 正常结束 (DONE) → 持久化 assistant + 更新 session。
             # LLMError 走 except 分支,此块不执行 (无 assistant 可保存)。
