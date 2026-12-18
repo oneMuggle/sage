@@ -18,6 +18,7 @@ import {
   type CitationStyle,
   type WritingSessionView,
 } from '../../../shared/api/researchWritingApi';
+import { ProcessRecordPanel } from '../components/ProcessRecordPanel';
 import { StageShell } from '../components/StageShell';
 import { BilingualAbstractPanel } from '../components/writing/BilingualAbstractPanel';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
@@ -63,6 +64,7 @@ type BusyKind = 'markdown' | 'docx' | 'pdf' | 'abstract' | null;
 export const FinalizeStage = memo(function FinalizeStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
   const draft = useResearchWorkspaceStore((s) => s.draft);
+  const pipelineUpdatedAt = useResearchWorkspaceStore((s) => s.pipelineState?.updated_at ?? '');
   const [session, setSession] = useState<WritingSessionView | null>(null);
   const [style, setStyle] = useState<CitationStyle>('apa');
   const [busy, setBusy] = useState<BusyKind>(null);
@@ -269,6 +271,14 @@ export const FinalizeStage = memo(function FinalizeStage() {
                 onGenerate={() => void generateAbstract()}
               />
             )}
+          </div>
+        )}
+        {activeProjectId && (
+          <div className="mx-auto mt-3 max-w-lg">
+            <ProcessRecordPanel
+              key={`${activeProjectId}-${pipelineUpdatedAt}`}
+              projectId={activeProjectId}
+            />
           </div>
         )}
       </div>

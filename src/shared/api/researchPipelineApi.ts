@@ -14,6 +14,7 @@ import type {
   PipelineStateView,
   PlanningOutlineItemView,
   PlanningOutlineView,
+  ProcessRecordView,
 } from '../../features/research-workspace/types';
 
 import { invoke } from './desktopInvoke';
@@ -283,6 +284,32 @@ export const researchPipelineApi = {
     try {
       return await invoke<PlanningOutlineView>('research_pipeline_get_planning_outline', {
         project_id: projectId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 读取过程记录（确定性：过程日志 + 修订/审稿轨迹 + Markdown；reflection=null）。 */
+  async getProcessRecord(projectId: string): Promise<ProcessRecordView> {
+    try {
+      return await invoke<ProcessRecordView>('research_pipeline_get_process_record', {
+        project_id: projectId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 生成过程记录；withReflection=true 时调 LLM 生成 AI 自省摘要。 */
+  async generateProcessRecord(
+    projectId: string,
+    withReflection = true,
+  ): Promise<ProcessRecordView> {
+    try {
+      return await invoke<ProcessRecordView>('research_pipeline_generate_process_record', {
+        project_id: projectId,
+        with_reflection: withReflection,
       });
     } catch (error) {
       throw handleApiError(error);

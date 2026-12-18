@@ -166,4 +166,17 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       items: args.items,
     }),
   },
+  research_pipeline_get_process_record: {
+    method: 'GET',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/process-record`,
+  },
+  research_pipeline_generate_process_record: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/process-record`,
+    body: (args) => ({
+      with_reflection: args.with_reflection ?? true,
+    }),
+  },
 };

@@ -3,10 +3,11 @@
  * + 本地草稿回退 + 未知引用提示。
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { projectApi } from '../../../shared/api/projectApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import {
   downloadBase64File,
   researchWritingApi,
@@ -15,12 +16,26 @@ import {
 } from '../../../shared/api/researchWritingApi';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 import { FinalizeStage } from '../stages/FinalizeStage';
+import type { ProcessRecordView } from '../types';
 
 vi.mock('../../../shared/api/projectApi', () => ({
   projectApi: {
     getLocation: vi.fn(),
   },
 }));
+
+vi.mock('../../../shared/api/researchPipelineApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../shared/api/researchPipelineApi')>();
+  return {
+    ...actual,
+    researchPipelineApi: {
+      ...actual.researchPipelineApi,
+      getProcessRecord: vi.fn(),
+      generateProcessRecord: vi.fn(),
+      recordArtifact: vi.fn(),
+    },
+  };
+});
 
 vi.mock('../../../shared/api/researchWritingApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../shared/api/researchWritingApi')>();
@@ -76,6 +91,40 @@ function toBase64(text: string): string {
   return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
 }
 
+function makeProcessRecord(): ProcessRecordView {
+  return {
+    project_id: 'project-12345678',
+    generated_at: '2026-12-18T00:00:00+00:00',
+    pipeline: {
+      current_stage: 'finalize',
+      status: 'completed',
+      revision_round: 1,
+      created_at: '2026-12-01T00:00:00+00:00',
+      updated_at: '2026-12-18T00:00:00+00:00',
+    },
+    stages: [],
+    timeline: [],
+    artifacts: [],
+    statistics: {
+      stages_visited: 5,
+      checkpoints_total: 4,
+      checkpoints_confirmed: 2,
+      checkpoints_skipped: 1,
+      checkpoints_pending: 1,
+      rework_checkpoints: 1,
+      skips: [],
+      revision_round: 1,
+      review_reports: 2,
+      review_decisions: ['minor', 'accept'],
+      integrity_reports: 1,
+      artifact_counts: { review_report: 2 },
+      artifacts_total: 4,
+    },
+    reflection: null,
+    markdown: '# 论文创建过程记录\n\n（内容）',
+  };
+}
+
 describe('FinalizeStage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -97,6 +146,8 @@ describe('FinalizeStage', () => {
 
     expect(await screen.findByText(/稿件为空，请先在「论文写作」阶段撰写内容/)).toBeInTheDocument();
     expect(screen.queryByText(/导出 Markdown/)).toBeNull();
+    // 过程记录不依赖稿件文本：无稿时仍可生成
+    expect(screen.getByText('生成过程记录')).toBeInTheDocument();
   });
 
   it('后端会话：默认按 APA 导出 Word 并触发下载', async () => {
@@ -269,5 +320,81 @@ describe('FinalizeStage', () => {
     await waitFor(() => expect(mockWriting.generateBilingualAbstract).toHaveBeenCalledWith('s1'));
     expect(await screen.findByText('中文摘要正文。')).toBeInTheDocument();
     expect(screen.getByText('English abstract text.')).toBeInTheDocument();
+  });
+
+  it('过程记录面板：生成记录、生成 AI 自省摘要并登记产物', async () => {
+    mockWriting.listSessions.mockResolvedValue([makeSession()]);
+    const baseRecord = makeProcessRecord();
+    vi.mocked(researchPipelineApi.getProcessRecord).mockResolvedValue(baseRecord);
+    vi.mocked(researchPipelineApi.generateProcessRecord).mockResolvedValue({
+      ...baseRecord,
+      reflection: {
+        behavior_summary: '流程平稳。',
+        what_ai_did_well: [],
+        what_ai_got_wrong: [],
+        suggestions: [],
+      },
+      markdown: '# 论文创建过程记录\n\n**行为概述**：流程平稳。',
+    });
+    vi.mocked(researchPipelineApi.recordArtifact).mockResolvedValue({} as never);
+
+    render(<FinalizeStage />);
+    await screen.findByText(/会话稿件/);
+
+    fireEvent.click(screen.getByText('生成过程记录'));
+    await waitFor(() =>
+      expect(researchPipelineApi.getProcessRecord).toHaveBeenCalledWith('project-12345678'),
+    );
+    expect(
+      await screen.findByText(/已生成 · checkpoint 4 · 审稿报告 2 · 产物 4/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('生成 AI 自省摘要'));
+    await waitFor(() =>
+      expect(researchPipelineApi.generateProcessRecord).toHaveBeenCalledWith(
+        'project-12345678',
+        true,
+      ),
+    );
+    expect(await screen.findByText('已含 AI 自省摘要')).toBeInTheDocument();
+    expect(researchPipelineApi.recordArtifact).toHaveBeenCalledWith('project-12345678', {
+      stage: 'finalize',
+      kind: 'process_record',
+      metadata: {
+        with_reflection: true,
+        generated_at: '2026-12-18T00:00:00+00:00',
+        stages_visited: 5,
+        checkpoints_total: 4,
+      },
+    });
+  });
+
+  it('过程记录加载失败时显示错误且不保留旧记录', async () => {
+    mockWriting.listSessions.mockResolvedValue([makeSession()]);
+    vi.mocked(researchPipelineApi.getProcessRecord).mockRejectedValue(new Error('未初始化'));
+    render(<FinalizeStage />);
+    await screen.findByText(/会话稿件/);
+
+    fireEvent.click(screen.getByText('生成过程记录'));
+
+    expect(await screen.findByText('未初始化')).toBeInTheDocument();
+    expect(screen.queryByText(/已生成 · checkpoint/)).toBeNull();
+  });
+
+  it('切换项目后过程记录面板重置（不显示旧项目记录）', async () => {
+    mockWriting.listSessions.mockResolvedValue([makeSession()]);
+    vi.mocked(researchPipelineApi.getProcessRecord).mockResolvedValue(makeProcessRecord());
+    render(<FinalizeStage />);
+    await screen.findByText(/会话稿件/);
+
+    fireEvent.click(screen.getByText('生成过程记录'));
+    expect(await screen.findByText(/已生成 · checkpoint 4/)).toBeInTheDocument();
+
+    act(() => {
+      useResearchWorkspaceStore.setState({ activeProjectId: 'project-other' });
+    });
+
+    expect(await screen.findByText('生成过程记录')).toBeInTheDocument();
+    expect(screen.queryByText(/已生成 · checkpoint 4/)).toBeNull();
   });
 });
