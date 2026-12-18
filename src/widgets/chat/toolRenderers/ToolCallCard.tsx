@@ -6,11 +6,11 @@
  */
 
 import { Ban, ChevronDown, ChevronRight, Loader2, XCircle, CheckCircle2 } from 'lucide-react';
-import { useState } from 'react';
 
 import type { ToolCall } from '../../../shared/lib/store';
 
 import { errorSummary, useToolStatus, type ToolStatus } from './toolStatus';
+import { useToolDisclosure } from './useToolDisclosure';
 import { getToolVariantConfig } from './variants';
 
 // 2026-12-06：状态模型迁到 toolStatus.ts（结构化失败判定 + 等待审批匹配）；
@@ -81,8 +81,14 @@ export function ToolCallCard({
   children,
   defaultCollapsed = false,
 }: ToolCallCardProps) {
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const status = useToolStatus(tc);
+  // 2026-12-18（P1-2）：折叠状态由状态机接管 —— running/waiting/error 自动展开、
+  // running|waiting→success 自动收起、用户 choice 按 callId 记忆、大 body 延迟挂载。
+  const { open, toggle, bodyMounted, bodyDeferredPending } = useToolDisclosure(tc, {
+    status,
+    defaultCollapsed,
+  });
+  const collapsed = !open;
   const StatusIcon = STATUS_ICON[status];
   const statusColor = STATUS_COLOR[status];
   const failureSummary = collapsed ? errorSummary(tc) : null;
@@ -110,11 +116,11 @@ export function ToolCallCard({
       <div
         role="button"
         tabIndex={0}
-        onClick={() => setCollapsed((prev) => !prev)}
+        onClick={toggle}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            setCollapsed((prev) => !prev);
+            toggle();
           }
         }}
         className={`w-full flex items-center gap-1.5 px-2 py-1.5 text-left hover:bg-bg-hover transition-colors cursor-pointer ${variantBg}`}
@@ -158,8 +164,17 @@ export function ToolCallCard({
         )}
       </div>
 
-      {/* Body — 折叠时隐藏 */}
-      {!collapsed && <div className="px-2 pb-1.5">{children}</div>}
+      {/* Body — 折叠时卸载；大 body 展开后延迟挂载（轻量占位） */}
+      {bodyMounted ? (
+        <div className="px-2 pb-1.5">{children}</div>
+      ) : bodyDeferredPending ? (
+        <div
+          data-testid="tool-call-body-deferred"
+          className="px-2 pb-1.5 text-ui-2xs text-text-muted"
+        >
+          …
+        </div>
+      ) : null}
     </div>
   );
 }
