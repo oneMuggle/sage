@@ -53,8 +53,10 @@ IDEATION → LITERATURE → PLANNING → WRITING → PRE_INTEGRITY → REVIEW �
 | `POST /{project_id}/integrity-check` | 7 模式完整性检查（不改变状态） |
 | `GET /{project_id}/planning-outline` | 读取规划大纲（无记录 → `items: []`、`updated_at: null`；§十） |
 | `PUT /{project_id}/planning-outline` | `{items: [{id?, title, level}]}` → 保存（语义非法 400 / 结构缺失 422） |
+| `GET /{project_id}/process-record` | 确定性过程记录（过程日志 + 修订/审稿轨迹 + Markdown；§十一） |
+| `POST /{project_id}/process-record` | `{with_reflection?: true}` → 过程记录 + 可选 AI 自省摘要（无 LLM 503 / 解析失败 422 / 调用失败 502） |
 
-IPC 命令：`research_pipeline_confirm_checkpoint` / `research_pipeline_skip_checkpoint` / `research_pipeline_get_planning_outline` / `research_pipeline_save_planning_outline`（`electron/commandRoutes/research_pipeline.ts` + `electron/ipc-manifest.json`）。
+IPC 命令：`research_pipeline_confirm_checkpoint` / `research_pipeline_skip_checkpoint` / `research_pipeline_get_planning_outline` / `research_pipeline_save_planning_outline` / `research_pipeline_get_process_record` / `research_pipeline_generate_process_record`（`electron/commandRoutes/research_pipeline.ts` + `electron/ipc-manifest.json`）。
 
 ## 五、前端门禁条（StageGateBar）
 
@@ -176,14 +178,54 @@ Store 动作：`completeStageAndAdvance()`（confirm → advance 两步）与 `s
   损坏 JSON / GET 空态 / PUT 往返与 400/422 校验）；前端 `researchWorkspaceStore.test.ts`
   （恢复大纲 / 防抖合并保存 / 保存失败写 error / 无项目不保存）与 `PlanningStage.test.tsx` mock。
 
-## 十一、后续（不在本轮）
+## 十一、过程记录（Process Record，2026-12-18）
+
+对标评估 P2-7 / ARS Stage 6 Process Summary（Paper Creation Process Record + AI
+Self-Reflection）。**设计取舍**：不新增第 10 个状态机阶段（保持 9 阶段状态机、前端门禁与
+护照/产物链合同稳定），以定稿阶段可生成的「过程记录」交付物落地同一能力。
+
+- `backend/research_pipeline/process_record.py`（纯函数为主，不直接访问 DB）：
+  - `build_process_record(state, artifacts)`：由持久化的 `research_pipelines` /
+    `research_pipeline_checkpoints` 与产物链 `research_pipeline_artifacts` 确定性拼装
+    `{project_id, generated_at, pipeline, stages, timeline, artifacts, statistics, reflection}`；
+    - `stages`：按 `PIPELINE_STAGE_ORDER` 列出出现的阶段（checkpoint 列表 + artifact_count）；
+    - `timeline`：checkpoint 创建/确认/跳过 + 产物登记事件按时间升序（≤200：超限保留头 66 +
+      尾 133 + 一条 `truncated` 占位事件）；
+    - `artifacts`：按 `created_at` 升序（产物仓储按最新在前返回，记录内统一时序），明细仅保留
+      最近 200 条（`artifacts_total` 与 `artifact_counts` 仍覆盖全部）；
+    - `statistics`：`stages_visited / checkpoints_total|confirmed|skipped|pending /
+      rework_checkpoints（同阶段额外 checkpoint = 返工）/ skips[] / revision_round /
+      review_reports / review_decisions[]（按时间升序、最近 ≤20 条；取自
+      review_report artifact.metadata.decision）/ integrity_reports / artifact_counts /
+      artifacts_total`。
+  - `render_process_record_markdown(record)`：五节 Markdown（阶段过程日志 / 修订与审稿轨迹 /
+    产物链 / 时间线 / AI 自省摘要；reflection=null 时写「（尚未生成 AI 自省摘要）」）。
+  - `generate_reflection(llm_call, record)`：LLM 严格 JSON（容忍 ```json 围栏）——
+    `{behavior_summary, what_ai_did_well, what_ai_got_wrong, suggestions}`；硬约束
+    「只依据给定事实、不得编造、无记录写无记录」；prompt 事实 JSON 在 4000 字符预算内
+    按条目边界裁剪（始终合法 JSON，带 `truncated` 标记）；`parse_reflection` 校验非空
+    behavior_summary、列表 ≤8 条 / 每条 ≤300 字符，非法形状抛 `ReflectionParseError`。
+- 端点（`process_record_router.py` 子路由，架构棘轮）：`GET /{project_id}/process-record`
+  → 确定性记录（reflection=null）+ `markdown`；`POST /{project_id}/process-record`
+  `{with_reflection?: true}`（空 body 视为 true）→ 为 true 时调 LLM 生成自省摘要
+  （无 LLM 503 / 解析失败 422 / LLM 调用失败 502）；流水线未初始化 404。
+- `handoff.py`：FINALIZE 允许 kind 追加 `process_record`（前端生成含自省摘要的记录后登记
+  产物 `finalize/process_record`，同一面板上下文只登记一次，登记失败不影响展示）。
+- 前端：`researchPipelineApi.getProcessRecord / generateProcessRecord` + 2 IPC（manifest 541）；
+  `ProcessRecordPanel`（挂 `FinalizeStage`，不依赖稿件是否存在；项目切换 / 流水线重置
+  会重置面板；加载失败清空旧记录）：「生成过程记录」→ Markdown 预览 + 「下载 .md」，
+  「生成 AI 自省摘要」→ 更新预览并登记产物。
+- 测试：`test_process_record.py`（构建统计/时间线、Markdown 五节、parse 边界、fake LLM 生成、
+  GET/POST、404/503/422/502、handoff kind）；`FinalizeStage.test.tsx` 新增 1 例。
+
+## 十二、后续（不在本轮）
 
 - 阶段产物链与护照贯穿（project_id ↔ passport 绑定、handoff 合同）
 - literature 内核 HTTP API 与 UI 文献阶段接管
 - 分节写作 + 引用强制 + 汇编
 
-## 十二、相关文档
+## 十三、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约
-- `docs/plans/2026-12-04_research-pipeline-closure.md` — 本轮实施计划（完成项已勾选）
+- `docs/plans/2026-12-18_process-record.md` — 过程记录实施计划
