@@ -152,4 +152,18 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       max_claims: args.max_claims ?? 20,
     }),
   },
+  research_pipeline_get_planning_outline: {
+    method: 'GET',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/planning-outline`,
+  },
+  research_pipeline_save_planning_outline: {
+    method: 'PUT',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/planning-outline`,
+    // 不默认 []：缺失 items 时让后端 422，避免静默清空已保存大纲
+    body: (args) => ({
+      items: args.items,
+    }),
+  },
 };
