@@ -22,7 +22,6 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from backend.utils.py_compat import to_thread
 from backend.auth_gateway.auth import (
     AuditLog,
     LocalAccountProvider,
@@ -37,6 +36,7 @@ from backend.auth_gateway.supervisor import (
     InstanceStartError,
     InstanceSupervisor,
 )
+from backend.utils.py_compat import to_thread
 
 logger = logging.getLogger(__name__)
 
