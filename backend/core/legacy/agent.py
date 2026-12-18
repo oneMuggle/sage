@@ -73,6 +73,7 @@ from backend.core.legacy.llm_client import (
     RetryAttemptStartedEvent,
     RetryEvent,
 )
+from backend.core.legacy.runaway_guard import RunawayGuard
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository, SessionRepository
 from backend.domain.scheduler import SchedulerServicePort
@@ -2677,6 +2678,9 @@ class SageAgent:
         _loop_hard_cap = max(int(effective_max_iterations), _budget_config.hard_cap) + 1
         _step_history: List[Any] = []
         _seen_result_hashes: set = set()
+        # 多信号 runaway 守卫（2026-12-18）：result/ABAB/same-error/no-progress
+        # 软提醒；是既有 B2 复读守卫（单签名计数）的补充，不新增硬阻断。
+        _runaway_guard = RunawayGuard.from_env()
         _auto_extensions = 0
         _manual_extensions = 0
         _auto_continue = False
@@ -2692,13 +2696,23 @@ class SageAgent:
                 # 2026-10-31 动态迭代预算: 先结算上一步，再判断是否到达检查点。
                 # 从 messages 增量推导 StepRecord，避免改动所有工具分支。
                 if _iter_message_start is not None:
-                    _step_history.append(
-                        build_step_record(
-                            i - 1,
-                            messages[_iter_message_start :],
-                            _seen_result_hashes,
-                        )
+                    _step_record = build_step_record(
+                        i - 1,
+                        messages[_iter_message_start :],
+                        _seen_result_hashes,
                     )
+                    _step_history.append(_step_record)
+                    # 多信号 runaway 守卫：首次命中每类信号注入一次 system
+                    # 软提醒（不硬阻断；硬拦截仍归 B2 repeat_hard）。
+                    for _verdict in _runaway_guard.record_step(_step_record):
+                        logger.warning(
+                            "runaway guard: %s — %s",
+                            _verdict.signal,
+                            _verdict.detail,
+                        )
+                        messages.append(
+                            {"role": "system", "content": _verdict.nudge}
+                        )
                 if i >= effective_max_iterations:
                     _audit = audit_window(
                         _step_history[-_budget_config.window :], _budget_config
