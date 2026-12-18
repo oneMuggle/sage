@@ -208,6 +208,7 @@
 | 228 | [代码任务影响简报：确定性仓库种子 + 结构化 Impact Brief（P2-Y）](./228-impact-brief.md) | `impact_brief.py`：`build_impact_seed`（`project_profiler` 基础事实 + 目标关键词打分候选文件/测试，有界扫描）+ `render_impact_seed`/`summarize_impact_seed` + `IMPACT_BRIEF_SCOUT_SECTION` + `parse_impact_brief`（中英文别名/延续行/notes/条数长度上限）；`plan_preflight` code 后端注入种子并要求 scout 输出 `## 影响简报`（detail/result/planner context）；`scout_facts` 独立边界跳过；前端 `FactReconBlock` 影响简报子块 + `planProgress` 实时解析 |
 | 229 | [主进程统一通知协调器：dedupeKey + 聚焦抑制 + 子代理抑制 + 声音档（P2-Z）](./229-notification-coordinator.md) | 新模块 `electron/notificationCoordinator.ts`（纯函数 + 注入）：dedupeKey TTL 去重（默认 30s、容量上限 200）、主窗口聚焦抑制（`allowWhenFocused` 豁免 S8）、`session_done` 在子代理在跑时抑制（renderer `subagentActivity.countRunningSubagents` 双源供给）、按 kind 声音档（urgent/normal/silent）；四条 OS 通知路径（outbox 轮询器 / 会话通知 / 审批通知 / 反馈回复）统一收敛 |
 | 230 | [非阻塞定时提问：askTimed + 迟到回答补送（P2-X）](./230-timed-ask-nonblocking.md) | `ask_user_question` 增可选 `timed`/`timeout_secs`（默认 120，5–600）：到期未答先返回 pending 软结果继续；timed 超时进入 `UserQuestionGate` late 登记（TTL 300s）→ 迟到回答经原 run `inject_user_message`（下一迭代边界 user 消息）或 `agent_deliveries`（`kind=late_answer`）下次轮次补达；`QuestionRequest.to_dict` 条件附 `timed/expires_at`；前端 QuestionDialog 倒计时 + 超时保留仍可提交 |
+| 231 | [内网服务器部署与运维：Web 模式 + 反代 + 备份](./231-server-deployment.md) | `SAGE_BACKEND_HOST` 可选监听地址（缺省 127.0.0.1，Web 启动器同步 host 探活/URL）；`scripts/deploy/`：systemd 单元、nginx/caddy 反代模板（HTTPS + 流式不缓冲）、sqlite3 backup API 一致性备份脚本；P0 共享令牌试点口径与排障清单 |
 ---
 
 ## 核心章节（基础架构）

@@ -18,17 +18,22 @@ import os
 import re
 import secrets
 import shutil
-import socket
 import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Mapping, MutableMapping, Optional, Sequence, Tuple
+
+from backend.cli.web_hosts import (
+    build_web_url,
+    display_host as _display_host,
+    port_is_free as _port_is_free,
+)
+from backend.config import backend_host
 
 DEFAULT_PORT = 8765
 PORT_SEARCH_ATTEMPTS = 10
@@ -314,23 +319,8 @@ def detect_installed_browsers(
 
 
 # ── URL / port helpers ───────────────────────────────────────────────────────
-
-
-def build_web_url(port: int, token: str) -> str:
-    """Return the browser URL carrying the local auth token as a query param."""
-    quoted = urllib.parse.quote(token, safe="")
-    return f"http://127.0.0.1:{port}/?token={quoted}"
-
-
-def _port_is_free(port: int) -> bool:
-    # No SO_REUSEADDR: on Windows that can let us "bind" an already-listening
-    # port, defeating the purpose of the probe.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        try:
-            sock.bind(("127.0.0.1", port))
-        except OSError:
-            return False
-    return True
+# build_web_url / _display_host / _port_is_free 已拆至 backend.cli.web_hosts，
+# 经上方 import 以原名 re-export（既有消费方与测试路径不变）。
 
 
 def pick_port(
@@ -372,9 +362,11 @@ def prepare_runtime_env(
         preferred = int(environ.get("PYTHON_BACKEND_PORT", DEFAULT_PORT))
     except ValueError:
         preferred = DEFAULT_PORT
-    port = pick_port(preferred, is_free=is_free)
+    host = backend_host(environ)
+    probe = is_free if is_free is not None else (lambda p: _port_is_free(p, host))
+    port = pick_port(preferred, is_free=probe)
     environ["PYTHON_BACKEND_PORT"] = str(port)
-    environ["BACKEND_URL"] = f"http://127.0.0.1:{port}"
+    environ["BACKEND_URL"] = f"http://{_display_host(host)}:{port}"
     return port, token
 
 
@@ -407,6 +399,7 @@ def ensure_dist(dist_path: Path) -> None:
 def wait_for_health(
     port: int,
     *,
+    host: Optional[str] = None,
     timeout: float = DEFAULT_HEALTH_TIMEOUT,
     interval: float = 0.5,
     opener: Optional[Callable[..., object]] = None,
@@ -416,7 +409,7 @@ def wait_for_health(
     Uses urllib rather than curl so it works on a bare Windows 7 box.
     """
     open_fn = opener or urllib.request.urlopen
-    health_url = f"http://127.0.0.1:{port}/health"
+    health_url = f"http://{_display_host(host)}:{port}/health"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -605,6 +598,7 @@ def _open_browser_when_ready(
     url: str,
     *,
     cli_browser: Optional[str] = None,
+    host: Optional[str] = None,
 ) -> None:
     """Open the browser after the backend is ready.
 
@@ -613,7 +607,7 @@ def _open_browser_when_ready(
     explicitly. Never falls back to the OS default browser — on Win7 that is
     IE, which cannot run the SPA bundle.
     """
-    if not wait_for_health(port):
+    if not wait_for_health(port, host=host):
         print(f"[Sage Web] 后端未在预期时间内就绪，请检查日志。可手动访问：{url}")
         return
 
@@ -756,6 +750,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(argv)
 
     port, token = prepare_runtime_env(os.environ)
+    host = backend_host(os.environ)
     dist_path = resolve_dist_path(os.environ)
     try:
         ensure_dist(dist_path)
@@ -763,7 +758,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"[Sage Web] {exc}", file=sys.stderr)
         return 2
 
-    url = build_web_url(port, token)
+    url = build_web_url(port, token, host)
     print(f"[Sage Web] 前端：{dist_path}")
     print(f"[Sage Web] 请在浏览器访问：{url}")
     print("[Sage Web] 按 Ctrl+C 停止服务。")
@@ -772,7 +767,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         threading.Thread(
             target=_open_browser_when_ready,
             args=(port, url),
-            kwargs={"cli_browser": args.browser},
+            kwargs={"cli_browser": args.browser, "host": host},
             daemon=True,
         ).start()
 
@@ -781,7 +776,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     from backend.main import app
 
-    uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
+    uvicorn.run(app, host=host, port=port, log_config=None)
     return 0
 
 
