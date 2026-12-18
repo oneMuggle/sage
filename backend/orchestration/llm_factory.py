@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.orchestration.routing_overlay import apply_auto_routing_overlay
 from backend.routing.routing_engine import RoutingEngine
 
 logger = logging.getLogger(__name__)
@@ -661,50 +662,6 @@ def load_routing_config() -> Tuple[str, int]:
     except Exception as exc:  # fail-safe: routing is optional
         logger.debug("llm_factory: routing config unavailable (%s); manual", exc)
         return "manual", _DEFAULT_CHAT_CONTEXT
-
-
-def apply_auto_routing_overlay(
-    cfg: Optional[Dict[str, Any]],
-    task_type: Optional[str] = None,
-    session_id: Optional[str] = None,
-    profile_model: Optional[str] = None,
-    required_capabilities: Optional[List[str]] = None,
-) -> Optional[Dict[str, Any]]:
-    """In auto mode, replace ``cfg['model']`` with the catalog-routed model.
-
-    Returns ``cfg`` unchanged when: not a dict, mode is manual, the user made an
-    explicit pick (session override / profile model — R23), or routing yields
-    nothing (including when ``required_capabilities`` filters out every model —
-    the routing engine's ValueError is swallowed by the fail-safe resolver).
-    Selection is scoped to ``cfg['endpoint_id']`` so the model keeps that
-    endpoint's credentials (Task 5 rationale).
-    """
-    if not isinstance(cfg, dict):
-        return cfg
-    mode, context_length = load_routing_config()
-    if mode != _ROUTING_AUTO:
-        return cfg
-    if resolve_chat_model(session_id, profile_model):
-        return cfg
-    # Endpoint coupling: the model must come from the endpoint whose api_key /
-    # base_url this cfg carries. Without a resolved endpoint id the engine would
-    # search the whole catalog and could pair a foreign model with these
-    # credentials — skip routing instead (R11).
-    endpoint_id = cfg.get("endpoint_id")
-    if not isinstance(endpoint_id, str) or not endpoint_id.strip():
-        return cfg
-    route_kwargs: Dict[str, Any] = {
-        "task_type": task_type or "chat",
-        "context_length": context_length,
-        "endpoint_id": endpoint_id,
-    }
-    # 仅当调用方声明能力需求时才传 —— 未声明路径的调用参数与旧契约逐字一致。
-    if required_capabilities:
-        route_kwargs["required_capabilities"] = required_capabilities
-    routed = resolve_routed_chat_model(**route_kwargs)
-    if not routed:
-        return cfg
-    return {**cfg, "model": routed}
 
 
 def load_llm_config_for_chat(

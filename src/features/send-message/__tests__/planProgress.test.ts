@@ -276,6 +276,16 @@ describe('reducePlanProgress — 未检查负证据（UNKNOWN_NOT_CHECKED）', (
     expect(second[0].unchecked).toEqual([{ text: '未覆盖范围', source: '' }]);
   });
 
+  it('同一阶段再次 started 时重置 elapsedMs（explore 回退重试）', () => {
+    const first = reducePlanProgress(
+      null,
+      item({ status: 'done', elapsed_ms: 5000, text: '未收集到事实' }),
+    );
+    expect(first[0].elapsedMs).toBe(5000);
+    const second = reducePlanProgress(first, item({ status: 'started' }));
+    expect(second[0].elapsedMs).toBeUndefined();
+  });
+
   it('非 scout 阶段忽略 detail.unchecked', () => {
     const out = reducePlanProgress(
       null,

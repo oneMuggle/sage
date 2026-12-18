@@ -35,7 +35,7 @@
     "backend/office/tool_service.py": 1023,
     "backend/office/word.py": 1901,
     "backend/orchestration/chat_dispatcher.py": 3671,
-    "backend/orchestration/plan_preflight.py": 942,
+    "backend/orchestration/plan_preflight.py": 961,
     "backend/scheduler/evolution.py": 3504,
     "backend/services/arena_draw_engine.py": 1054,
     "backend/services/project_wiki_generator.py": 903,

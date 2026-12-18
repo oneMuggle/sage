@@ -211,10 +211,6 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
                 skipping = False
                 _ensure(title)
                 continue
-            if title in _UNCHECKED_TITLES:
-                skipping = False
-                _ensure_unchecked()
-                continue
             if is_impact_brief_heading(title):
                 skipping = True
                 skip_level = level
@@ -223,10 +219,13 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
                 continue
             if skipping:
                 if level > skip_level:
-                    # 影响简报内部子标题：仍属简报块，跳过。
+                    # 影响简报内部子标题（含「未检查」等同名子标题）：仍属简报块，跳过。
                     continue
                 # 同级/更高级的其它未知小节：退出跳过并按原逻辑保留为内容。
                 skipping = False
+            if title in _UNCHECKED_TITLES:
+                _ensure_unchecked()
+                continue
             # 未知 # 行（issue 引用 / 子标题 / 注释）→ 按内容保留，不当小节切开。
         if skipping:
             continue
@@ -248,9 +247,20 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
         current["items"].append({"text": fact_text, "source": source})
 
     sections = [section for section in sections if section["items"]]
-    unchecked = unchecked_section["items"] if unchecked_section is not None else []
+    unchecked: List[Dict[str, str]] = []
+    if unchecked_section is not None:
+        seen_unchecked: set = set()
+        for item in unchecked_section["items"]:
+            key = (item["text"], item["source"])
+            if key in seen_unchecked:
+                continue
+            seen_unchecked.add(key)
+            unchecked.append(item)
+        unchecked = unchecked[:SCOUT_FACTS_MAX_ITEMS]
     if not sections:
-        if saw_impact_brief or unchecked:
+        # 检测到已识别的负向/边界小节（即使无条目，如空的 `## 未检查` 标题）
+        # 也返回空结构 —— 避免回退 bullet 解析把标题行泄漏成正向事实。
+        if saw_impact_brief or unchecked_section is not None:
             result: Dict[str, Any] = {
                 "sections": [],
                 "facts": [],
