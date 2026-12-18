@@ -112,6 +112,8 @@ async def test_run_loop_prompt_mode_yields_permission_request_then_executes_on_a
         "created_at",
         # 2026-12-06：触发审批的工具调用 id（前端工具卡「等待审批」关联键）。
         "tool_call_id",
+        # 2026-12-18：统一 pending interaction 倒计时（created_at + 超时秒数）。
+        "expires_at",
     }
     assert payload["tool_name"] == "bash"
     assert payload["tool_call_id"] == "call_term"
