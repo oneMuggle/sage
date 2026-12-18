@@ -59,7 +59,7 @@ approval / questionnaire / plan_confirm），提供倒计时与摘要；在**会
   排序 / waitReason / 倒计时推导与格式化 / 摘要）。
 - [x] 步骤 3：`usePendingInteractions` hook + `PendingInteractionBanner` +
   `SessionAttentionBadge` + `Chat.tsx`/`SessionItem.tsx` 接线 + i18n + 组件测试。
-- [ ] 步骤 4：文档 §236 + README + baseline；全量门禁（ruff / import-linter /
+- [x] 步骤 4：文档 §236 + README + baseline；全量门禁（ruff / import-linter /
   py38 / tsc / eslint / prettier / vitest 定向 / architecture）；独立 subagent
   code review 并按发现修复。
 - [ ] 步骤 5：main PR → CI 绿 → squash merge → win7 cherry-pick → CI 绿 → merge
