@@ -19,10 +19,7 @@ export interface ToolDisclosureState {
   lastStatus: ToolStatus;
 }
 
-export type ToolDisclosureEvent =
-  | { type: 'toggle' }
-  | { type: 'set'; open: boolean }
-  | { type: 'status'; status: ToolStatus };
+export type ToolDisclosureEvent = { type: 'toggle' } | { type: 'status'; status: ToolStatus };
 
 export interface ToolDisclosureOptions {
   autoCollapseOnComplete?: boolean;
@@ -73,8 +70,6 @@ export function reduceToolDisclosure(
   switch (event.type) {
     case 'toggle':
       return { ...state, open: !state.open, userOverridden: true };
-    case 'set':
-      return { ...state, open: event.open, userOverridden: true };
     case 'status': {
       const status = event.status;
       if (state.lastStatus === status) return state;

@@ -45,7 +45,10 @@ LRU（`MAX_DISCLOSURE_OVERRIDES=200`，超限淘汰最旧）；`setOverride(call
 - `useToolDisclosure(tc, {status, defaultCollapsed})` → `{open, toggle, bodyMounted,
   bodyDeferredPending}`：
   - 初始状态 + status 跃迁 effect（读 autoCollapse 配置）；
-  - 用户 toggle 后按 `callId` 写入 store（跨 remount 保留用户选择）；
+  - 用户 toggle 时按 `callId` 写入 store（跨 remount 保留用户选择；mount 不重复写，
+    不扰动 LRU）；
+  - 组件实例被复用、`tc.id` 变化（`Message` key 按 name+idx）时渲染期重置为新 call
+    的初始态 —— 旧 call 的 open/override 不泄漏到新 call；
   - 大 body 展开后启动 300ms timer 再挂载 body；收起 / 卸载即清 timer 并重置就绪态。
 - `ToolCallCard`：去掉局部 `useState(defaultCollapsed)`，改用 `useToolDisclosure`；
   header click / Enter/Space 调 `toggle`；`aria-expanded` 与 header 结构不变；
@@ -66,13 +69,16 @@ LRU（`MAX_DISCLOSURE_OVERRIDES=200`，超限淘汰最旧）；`setOverride(call
 ## 4. 测试
 
 - `toolDisclosure.test.ts`：初始状态（running/waiting/error auto-open、success/aborted
-  按默认、savedOverride 优先）、toggle/set、running→success 与 waiting→success
+  按默认、savedOverride 优先）、toggle、running→success 与 waiting→success
   自动收起、autoCollapse 关闭、error/aborted 自动展开、用户 override 不被覆盖、
-  同状态短路、localStorage 配置读取、`isLargeToolBody` 阈值与序列化。
+  同状态短路、localStorage 配置读取、`isLargeToolBody` 阈值与序列化；
+  `toolDisclosureStore`（setOverride/LRU 顺序/空 callId/容量上限 200 淘汰/clear）。
 - `ToolCallCard.disclosure.test.tsx`：组件集成（running 展开 → success 自动收起、
   折叠卡转 error 自动展开、手动收起跨 remount 记忆且不影响其它 call id、用户
   展开选择不被完成自动收起覆盖、大 body 延迟挂载 + 占位切换、小 body 即时挂载、
-  收起取消延迟挂载、卸载清 timer）。
+  收起取消延迟挂载、卸载清 timer；waiting 审批自动展开及 waiting→success 收起、
+  aborted 自动展开、autoCollapse 关闭保持展开、大 body 在已展开卡上出现时的延迟
+  占位、无 call id、同页多卡隔离、callId 变更重置、remount 不重写 store、StrictMode）。
 - 既有回归：`toolRenderers/__tests__` 全量 78 passed；Message displayMode/blocked/
   artifacts 12 passed；FileReferenceLinks 7 passed。
 

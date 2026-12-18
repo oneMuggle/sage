@@ -19,7 +19,7 @@
 
 - 初始状态：用户记忆（`savedOverride`）优先；否则 running / waiting / error 自动展开、
   其余按 `defaultCollapsed`；
-- 状态跃迁：waiting / error 自动展开；`running|waiting → success` 边沿自动收起
+- 状态跃迁：waiting / error / aborted 自动展开；`running|waiting → success` 边沿自动收起
   （`autoCollapseOnComplete` 可配置，默认开）；用户手动 toggle 后 `userOverridden=true`，
   后续状态跃迁不再覆盖；
 - 用户 toggle 按 `callId` 持久化到模块级 zustand store（有界 LRU 200）；

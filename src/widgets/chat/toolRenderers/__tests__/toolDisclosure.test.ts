@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ToolCall } from '../../../../shared/lib/store';
 import {
@@ -11,6 +11,7 @@ import {
   isLargeToolBody,
   reduceToolDisclosure,
 } from '../toolDisclosure';
+import { useToolDisclosureStore } from '../toolDisclosureStore';
 
 afterEach(() => {
   try {
@@ -53,13 +54,6 @@ describe('toolDisclosure reduceToolDisclosure', () => {
     const reopened = reduceToolDisclosure(closed, { type: 'toggle' });
     expect(reopened.open).toBe(true);
     expect(reopened.userOverridden).toBe(true);
-  });
-
-  it('set writes explicit open and marks userOverridden', () => {
-    const start = initialToolDisclosureState('success', true);
-    const next = reduceToolDisclosure(start, { type: 'set', open: true });
-    expect(next.open).toBe(true);
-    expect(next.userOverridden).toBe(true);
   });
 
   it('auto-collapses on running->success edge', () => {
@@ -148,5 +142,47 @@ describe('isLargeToolBody', () => {
   it('exposes the documented defaults', () => {
     expect(DEFERRED_BODY_DELAY_MS).toBe(300);
     expect(MAX_DISCLOSURE_OVERRIDES).toBe(200);
+  });
+});
+
+describe('toolDisclosureStore', () => {
+  beforeEach(() => {
+    useToolDisclosureStore.getState().clear();
+  });
+
+  it('setOverride stores per call id and refreshes LRU order', () => {
+    const { setOverride } = useToolDisclosureStore.getState();
+    setOverride('a', false);
+    setOverride('b', true);
+    setOverride('a', true);
+    const state = useToolDisclosureStore.getState();
+    expect(state.overrides).toEqual({ a: true, b: true });
+    expect(state.order).toEqual(['b', 'a']);
+  });
+
+  it('ignores an empty call id', () => {
+    const before = useToolDisclosureStore.getState().overrides;
+    useToolDisclosureStore.getState().setOverride('', true);
+    expect(useToolDisclosureStore.getState().overrides).toBe(before);
+  });
+
+  it('evicts the oldest override beyond MAX_DISCLOSURE_OVERRIDES (LRU cap)', () => {
+    const { setOverride } = useToolDisclosureStore.getState();
+    for (let i = 0; i < MAX_DISCLOSURE_OVERRIDES + 5; i += 1) {
+      setOverride(`c-${i}`, i % 2 === 0);
+    }
+    const state = useToolDisclosureStore.getState();
+    expect(Object.keys(state.overrides)).toHaveLength(MAX_DISCLOSURE_OVERRIDES);
+    expect(state.overrides['c-0']).toBeUndefined();
+    expect(state.overrides['c-4']).toBeUndefined();
+    expect(state.overrides['c-5']).toBeDefined();
+    expect(state.overrides[`c-${MAX_DISCLOSURE_OVERRIDES + 4}`]).toBeDefined();
+  });
+
+  it('clear resets overrides and order', () => {
+    useToolDisclosureStore.getState().setOverride('x', true);
+    useToolDisclosureStore.getState().clear();
+    expect(useToolDisclosureStore.getState().overrides).toEqual({});
+    expect(useToolDisclosureStore.getState().order).toEqual([]);
   });
 });

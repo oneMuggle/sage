@@ -2,9 +2,13 @@
 //
 // 工具卡折叠状态机的 React 接线（2026-12-18，round5 P1-2）：
 // - 初始状态 / 状态跃迁交给 toolDisclosure 纯函数；
-// - 用户 toggle 后按 callId 记入 toolDisclosureStore（跨 remount 保留）；
+// - 用户 toggle 时按 callId 记入 toolDisclosureStore（跨 remount 保留；仅 toggle
+//   写 store —— mount 不再重复写入/扰动 LRU）；
+// - 组件实例被复用于另一个 callId 时（Message 的 key 按 name+idx）渲染期重置为
+//   新 call 的初始态（React「prop 变化时调整 state」模式），旧 call 的 open/override
+//   不泄漏到新 call；
 // - 大 body（isLargeToolBody）展开后延迟 DEFERRED_BODY_DELAY_MS 再挂载，收起即清。
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ToolCall } from '../../../shared/lib/store';
 
@@ -46,46 +50,63 @@ export function useToolDisclosure(
   const [state, setState] = useState<ToolDisclosureState>(() =>
     initialToolDisclosureState(status, defaultCollapsed, savedOpen),
   );
+  const [trackedCallId, setTrackedCallId] = useState<string | undefined>(callId);
+
+  // 组件实例被复用、callId 变化时：渲染期重置为新 call 的初始态（官方
+  // "adjusting state when a prop changes" 模式）。React 会在提交前立即重渲染，
+  // 旧 call 的 open/userOverridden 不会泄漏到新 call。
+  let current = state;
+  if (trackedCallId !== callId) {
+    current = initialToolDisclosureState(status, defaultCollapsed, savedOpen);
+    setTrackedCallId(callId);
+    setState(current);
+  }
+
+  // 最新状态 ref：toggle 需要基于最新 state 计算 next 并写 store（避免把
+  // 副作用放进 setState updater）。
+  const currentRef = useRef(current);
+  currentRef.current = current;
 
   // 状态跃迁：waiting/error/aborted 自动展开；running|waiting → success 自动收起
-  // （autoCollapseOnComplete 读 localStorage 配置，默认开）。
+  // （autoCollapseOnComplete 读 localStorage 配置，默认开；在 updater 外读一次）。
   useEffect(() => {
-    setState((prev) =>
-      reduceToolDisclosure(
+    const autoCollapseOnComplete = isAutoCollapseOnCompleteEnabled();
+    setState((prev) => {
+      const next = reduceToolDisclosure(
         prev,
         { type: 'status', status },
-        { autoCollapseOnComplete: isAutoCollapseOnCompleteEnabled() },
-      ),
-    );
+        { autoCollapseOnComplete },
+      );
+      currentRef.current = next;
+      return next;
+    });
   }, [status]);
 
   const toggle = useCallback(() => {
-    setState((prev) => reduceToolDisclosure(prev, { type: 'toggle' }));
-  }, []);
-
-  // 用户手动选择持久化（按 callId；无 id 的旧数据不持久化）。
-  useEffect(() => {
-    if (callId && state.userOverridden) {
-      setOverride(callId, state.open);
+    const next = reduceToolDisclosure(currentRef.current, { type: 'toggle' });
+    currentRef.current = next;
+    setState(next);
+    if (callId) {
+      setOverride(callId, next.open);
     }
-  }, [callId, state.userOverridden, state.open, setOverride]);
+  }, [callId, setOverride]);
 
   // 大 body 延迟挂载：展开时启动 300ms timer；收起/卸载即清（并重置就绪态）。
   const largeBody = isLargeToolBody(tc);
   const [deferredReady, setDeferredReady] = useState(false);
   useEffect(() => {
-    if (!state.open || !largeBody) {
+    if (!current.open || !largeBody) {
       setDeferredReady(false);
       return;
     }
     const timer = setTimeout(() => setDeferredReady(true), DEFERRED_BODY_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [state.open, largeBody]);
+  }, [current.open, largeBody]);
 
   return {
-    open: state.open,
+    open: current.open,
     toggle,
-    bodyMounted: state.open && (!largeBody || deferredReady),
-    bodyDeferredPending: state.open && largeBody && !deferredReady,
+    bodyMounted: current.open && (!largeBody || deferredReady),
+    bodyDeferredPending: current.open && largeBody && !deferredReady,
   };
 }
