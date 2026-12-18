@@ -18,13 +18,13 @@
 ### 2.1 纯状态机（`src/widgets/chat/toolRenderers/toolDisclosure.ts`）
 
 - `ToolDisclosureState{open, userOverridden, lastStatus}`；
-  事件 `{type:'toggle'}` / `{type:'set', open}` / `{type:'status', status}`。
+  事件 `{type:'toggle'}` / `{type:'status', status}`。
 - `initialToolDisclosureState(status, defaultCollapsed, savedOpen?)`：
   - `savedOpen`（用户记忆）优先 → `{open: savedOpen, userOverridden: true}`；
   - 否则 `running` / `waiting` / `error` 自动展开；`success` / `aborted` 按
     `defaultCollapsed`。
 - `reduceToolDisclosure(state, event, {autoCollapseOnComplete})`：
-  - `toggle` / `set` → 更新 `open` 并置 `userOverridden = true`；
+  - `toggle` → 翻转 `open` 并置 `userOverridden = true`；
   - `status` 跃迁（同状态直接返回原 state）：`waiting` / `error` / `aborted` →
     自动展开；`running|waiting → success` 边沿 → 自动收起
     （`autoCollapseOnComplete` 默认 true）；**`userOverridden` 后状态跃迁不再覆盖 open**。
