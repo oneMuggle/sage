@@ -19,8 +19,6 @@ import {
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { usePermissionState } from '../../entities/permission/permissionState';
-import { useQuestionState } from '../../entities/question/questionState';
 import { useScheduledTaskStore } from '../../entities/scheduled/taskStore';
 import { useArtifactEventsStore } from '../../features/artifacts/artifactEventsStore';
 import {
@@ -41,6 +39,7 @@ import { ContextMenu } from '../../shared/ui/ContextMenu/ContextMenu';
 import { TwoStepDelete } from '../sidebar/TwoStepDelete';
 
 import { ForkTreeModal } from './ForkTreeModal';
+import { SessionAttentionBadge } from './SessionAttentionBadge';
 import { buildSessionContextMenuItems } from './sessionContextMenu';
 
 interface SessionItemProps {
@@ -101,8 +100,8 @@ export function SessionItem({
   // S7: 本次运行产物计数徽章
   const artifactCount = useArtifactEventsStore((s) => s.counts[session.id] ?? 0);
   // S4: 注意力点按会话聚合（旧实现是全局计数挂在"对话"导航上）
-  const hasPendingApproval = usePermissionState((s) => s.currentRequest?.session_id === session.id);
-  const hasPendingQuestion = useQuestionState((s) => s.currentQuestion?.session_id === session.id);
+  // 2026-12-18：改用统一挂起交互徽章（SessionAttentionBadge 内部聚合
+  // 审批 / 提问 / 步骤确认并展示倒计时）。
   // S9: 有启用的定时任务指向该会话 → ⏰ 标记
   const hasCron = useScheduledTaskStore((s) =>
     s.tasks.some((task) => task.session_id === session.id && task.enabled),
@@ -134,7 +133,6 @@ export function SessionItem({
   const suspended = !isLive && dbStatus === 'suspended';
   // 与后端 archive_stale 策略一致：运行中/挂起的会话不归档，避免提醒与流被隐藏。
   const archiveDisabled = isLive || dbStatus === 'running' || dbStatus === 'suspended';
-  const hasAttention = hasPendingApproval || hasPendingQuestion;
 
   // S5: mini 进度 —— 编排 5 元组优先，todo 完成度兜底
   const progress = slots.taskBoard?.progress;
@@ -359,14 +357,7 @@ export function SessionItem({
               </span>
             )}
             {/* S4: 会话状态徽章 —— 优先级 注意力 > 运行中 > 失败 > 挂起 > 刚完成 */}
-            {hasAttention && (
-              <span
-                data-testid="session-attention"
-                aria-label={t('session.attention')}
-                title={t('session.attention')}
-                className="inline-flex flex-shrink-0 w-2 h-2 rounded-full bg-warning animate-pulse"
-              />
-            )}
+            <SessionAttentionBadge sessionId={session.id} />
             {isRetrying && (
               <span
                 data-testid="session-retrying"

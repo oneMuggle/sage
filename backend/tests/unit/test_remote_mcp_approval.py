@@ -226,6 +226,8 @@ def test_gate_approver_round_trip(loop_thread, tmp_path, approved):
     assert "proj" in req.message
     assert req.diff_preview
     assert "+new" in req.diff_preview
+    # 评审 M3：remote MCP 审批（timeout=5）的 expires_at 必须与真实 gate 超时一致
+    assert req.expires_at == pytest.approx(req.created_at + 5, abs=1e-6)
 
 
 def test_gate_approver_timeout(loop_thread):

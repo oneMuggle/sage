@@ -641,6 +641,8 @@ export interface PermissionRequest {
    * 前端不按工具名字符串自行猜测插件名。
    */
   plugin_name?: string;
+  /** 2026-12-18：自动收口时间戳（epoch 秒，= created_at + 超时秒数；旧后端缺省）。 */
+  expires_at?: number;
 }
 
 /** 问题选项 — QuestionDialog 渲染为可选卡片 */
