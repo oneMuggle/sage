@@ -22,6 +22,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from backend.utils.py_compat import to_thread
 from backend.auth_gateway.auth import (
     AuditLog,
     LocalAccountProvider,
@@ -207,7 +208,7 @@ async def _monitor_loop(supervisor: InstanceSupervisor, interval: float) -> None
     while True:
         await asyncio.sleep(interval)
         try:
-            await asyncio.to_thread(supervisor.monitor_once)
+            await to_thread(supervisor.monitor_once)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — 巡检失败不终止循环
@@ -244,7 +245,7 @@ def create_app(
                 monitor_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await monitor_task
-            await asyncio.to_thread(supervisor.shutdown)
+            await to_thread(supervisor.shutdown)
 
     app = FastAPI(title="Sage Gateway", version="1.0.0", lifespan=lifespan)
     app.state.store = store
@@ -471,7 +472,7 @@ def create_app(
         if existing["disabled"]:
             raise HTTPException(status_code=400, detail="账号已禁用，不能启动实例")
         try:
-            handle = await asyncio.to_thread(supervisor.restart_instance, account_id)
+            handle = await to_thread(supervisor.restart_instance, account_id)
         except InstanceStartError as exc:
             raise HTTPException(
                 status_code=503, detail=f"实例重启失败: {exc}"
@@ -509,14 +510,14 @@ def create_app(
             return JSONResponse(status_code=400, content={"detail": "非法路径"})
         # 会话解析与实例拉起是阻塞调用（SQLite 短连接 / 子进程 spawn+探活），
         # 必须卸载到线程池，避免卡住网关的 asyncio 事件循环。
-        resolved = await asyncio.to_thread(_current_auth, request)
+        resolved = await to_thread(_current_auth, request)
         if resolved is None:
             return JSONResponse(
                 status_code=401, content={"detail": "未登录或会话已过期"}
             )
         account = resolved[1]
         try:
-            handle = await asyncio.to_thread(supervisor.ensure_running, account["id"])
+            handle = await to_thread(supervisor.ensure_running, account["id"])
         except InstanceStartError as exc:
             logger.warning(
                 "gateway: instance unavailable account=%s: %s", account["id"], exc
