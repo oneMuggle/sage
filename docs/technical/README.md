@@ -210,6 +210,7 @@
 | 230 | [非阻塞定时提问：askTimed + 迟到回答补送（P2-X）](./230-timed-ask-nonblocking.md) | `ask_user_question` 增可选 `timed`/`timeout_secs`（默认 120，5–600）：到期未答先返回 pending 软结果继续；timed 超时进入 `UserQuestionGate` late 登记（TTL 300s）→ 迟到回答经原 run `inject_user_message`（下一迭代边界 user 消息）或 `agent_deliveries`（`kind=late_answer`）下次轮次补达；`QuestionRequest.to_dict` 条件附 `timed/expires_at`；前端 QuestionDialog 倒计时 + 超时保留仍可提交 |
 | 231 | [内网服务器部署与运维：Web 模式 + 反代 + 备份](./231-server-deployment.md) | `SAGE_BACKEND_HOST` 可选监听地址（缺省 127.0.0.1，Web 启动器同步 host 探活/URL）；`scripts/deploy/`：systemd 单元、nginx/caddy 反代模板（HTTPS + 流式不缓冲）、sqlite3 backup API 一致性备份脚本；P0 共享令牌试点口径与排障清单 |
 | 232 | [Agent × 时间泳道：进度面板泳道子视图](./232-swimlane-agent-time.md) | `swimlaneModel.ts` 纯投影（RunEvent 流 + TaskBoard hints → 任务区间/步骤区间/等待区间/时间域/刻度，状态仲裁与回退兜底）+ `SwimlaneTimeline.tsx` Gantt 泳道组件（状态色任务条 + 步骤细条 + 等待条 + 1s ticker now 游标 + 相对时间轴 + tooltip + 点击进详情）+ `ProgressSection` 第四子 tab「泳道」（懒加载） |
+| 233 | [WebDAV MCP 原型 + MCP 配置敏感值加密 + MCP 工具按执行面门禁](./233-webdav-mcp-and-mcp-secrets.md) | `scripts/webdav-mcp-server/`：stdlib stdio MCP（webdav_list/stat/read，路径校验 + host 白名单含重定向/降级检查 + 读上限 + UTF-8 stdio）；`mcp_servers.json` env/headers 敏感值 SecretBox 落盘加密（旧明文兼容 / 下次保存迁移 / 解密失败保留密文）；`classify_tool` 对 `mcp__` 前缀归 EXECUTE（read_only 拒 / 默认逐次审批 / 不记住 / 不自动信任）+ 三类包装工具声明 `RiskClass.EXTERNAL` |
 ---
 
 ## 核心章节（基础架构）

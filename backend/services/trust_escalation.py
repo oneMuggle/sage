@@ -35,6 +35,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
+from backend.domain.tool_names import MCP_TOOL_PREFIX
 from backend.tools.bash_validation import BashRisk, validate_bash
 from backend.tools.permissions import (
     SELF_MODIFY_TOOLS,
@@ -102,6 +103,11 @@ class TrustEscalationEnforcer:
         # 边界类升级永不自动放行。
         reason = decision.reason or ""
         if any(marker in reason for marker in _BOUNDARY_REASON_MARKERS):
+            return decision
+
+        # MCP 外部工具：逐次人工确认，即便连续批准也不自动放行
+        # （入参 schema 任意，不能依赖「无 command」判据）。
+        if tool_name.startswith(MCP_TOOL_PREFIX):
             return decision
 
         # M4（sage-guide）：自管理工具（update_sage_config / schedule_task 等）
