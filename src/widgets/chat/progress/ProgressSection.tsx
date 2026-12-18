@@ -3,10 +3,12 @@
 // UI 优化 2026-10-14: 顶部增加 sub-tab 切换「实时进度 / 完整轨迹」。
 // 轨迹原为独立 RightPanel Tab，合并入此组件作为第二个 sub-tab 视图。
 // 2026-11-02 进度面板优化: sub-tab 三切分「概览 / 任务 / 轨迹」。
+// 2026-12-17 泳道视图: 四切分「概览 / 任务 / 泳道 / 完整轨迹」。
 // 此前一个视图里同时塞了任务清单 + 编排计划 + 子代理执行情况，信息密度过高、
 // 需要滚动才能找到重点。切分后：
 //   概览 = StatusBar(常驻顶栏) + 焦点卡 + 任务清单 + 历史运行
 //   任务 = 任务树（点击行 → 整面板切到 TaskDetailView 看实时运行情况）
+//   泳道 = agent×时间 Gantt（SwimlaneTimeline，懒加载）
 //   轨迹 = 完整轨迹（原样保留）
 import { lazy, Suspense, useEffect, useState } from 'react';
 
@@ -28,13 +30,19 @@ import { TaskTreeSection } from './TaskTreeSection';
 // P1 todo 接线 (2026-08-21): agent 自维护任务清单
 import { TodoListSection } from './TodoListSection';
 
-type ProgressSubTab = 'overview' | 'tasks' | 'trajectory';
+type ProgressSubTab = 'overview' | 'tasks' | 'swimlane' | 'trajectory';
 
 // 任务详情仅在点开某个任务时才需要。主 chunk 已贴着 bundle size 门禁预算，
 // 将 TaskDetailView（含 EventTimeline/ContextInput）拆到独立 chunk 按需加载。
 const LazyTaskDetailView = lazy(async () => {
   const mod = await import('./TaskDetailView');
   return { default: mod.TaskDetailView };
+});
+
+// 2026-12-17 泳道视图（agent×时间 Gantt）同样走懒加载，避免主 chunk 增长。
+const LazySwimlaneTimeline = lazy(async () => {
+  const mod = await import('./SwimlaneTimeline');
+  return { default: mod.SwimlaneTimeline };
 });
 
 interface ProgressSectionProps {
@@ -131,7 +139,7 @@ export function ProgressSection({
   onRetryTask,
   onSelectRun,
 }: ProgressSectionProps) {
-  // 2026-11-02 进度面板优化: sub-tab 三切分 + 常驻状态栏 + 整面板任务详情。
+  // 2026-11-02 进度面板优化: sub-tab 切分 + 常驻状态栏 + 整面板任务详情（2026-12-17 加「泳道」为第四 tab）。
   const [subTab, setSubTab] = useState<ProgressSubTab>('overview');
   // 打开任务详情（整面板替换）；null = 回到任务列表。
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -181,7 +189,7 @@ export function ProgressSection({
         </div>
       ) : (
         <>
-          {/* sub-tab 切换行 —— 概览 / 任务 / 轨迹 */}
+          {/* sub-tab 切换行 —— 概览 / 任务 / 泳道 / 完整轨迹 */}
           <div className="flex border-b border-border shrink-0">
             <button
               type="button"
@@ -210,6 +218,18 @@ export function ProgressSection({
             <button
               type="button"
               className={`flex-1 py-2 text-xs font-medium transition-colors ${
+                subTab === 'swimlane'
+                  ? 'text-primary border-b-2 border-primary'
+                  : 'text-text-secondary hover:text-text'
+              }`}
+              onClick={() => setSubTab('swimlane')}
+              data-testid="progress-subtab-swimlane"
+            >
+              泳道
+            </button>
+            <button
+              type="button"
+              className={`flex-1 py-2 text-xs font-medium transition-colors ${
                 subTab === 'trajectory'
                   ? 'text-primary border-b-2 border-primary'
                   : 'text-text-secondary hover:text-text'
@@ -221,7 +241,19 @@ export function ProgressSection({
             </button>
           </div>
 
-          {subTab === 'trajectory' ? (
+          {subTab === 'swimlane' ? (
+            <div className="flex-1 min-h-0 overflow-y-auto p-3" data-testid="swimlane-view">
+              {taskBoard?.dispatchedAt ? (
+                <Suspense fallback={<div className="p-3 text-xs text-text-muted">加载泳道…</div>}>
+                  <LazySwimlaneTimeline board={taskBoard} onSelectTask={openTaskDetail} />
+                </Suspense>
+              ) : (
+                <div className="text-xs text-text-muted" data-testid="swimlane-empty">
+                  暂无已派发的编排任务
+                </div>
+              )}
+            </div>
+          ) : subTab === 'trajectory' ? (
             <div className="flex-1 min-h-0 overflow-y-auto">
               <TrajectoryPane sessionId={sessionId ?? null} />
             </div>
