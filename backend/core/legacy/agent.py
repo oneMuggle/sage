@@ -73,6 +73,7 @@ from backend.core.legacy.llm_client import (
     RetryAttemptStartedEvent,
     RetryEvent,
 )
+from backend.core.legacy.runaway_guard import RunawayGuard
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository, SessionRepository
 from backend.domain.scheduler import SchedulerServicePort
@@ -2677,6 +2678,12 @@ class SageAgent:
         _loop_hard_cap = max(int(effective_max_iterations), _budget_config.hard_cap) + 1
         _step_history: List[Any] = []
         _seen_result_hashes: set = set()
+        # 多信号 runaway 守卫（2026-12-18）：result/ABAB/same-error/no-progress
+        # 软提醒；是既有 B2 复读守卫（单签名计数）的补充，不新增硬阻断。
+        _runaway_guard = RunawayGuard.from_env()
+        # 待注入的软提醒（评审 L3：确定进入本轮 LLM 调用前再落盘 —— 预算
+        # break / 中断路径不会把从未发送的 system 消息残留在 messages 里）。
+        _pending_runaway_nudges: List[str] = []
         _auto_extensions = 0
         _manual_extensions = 0
         _auto_continue = False
@@ -2692,13 +2699,21 @@ class SageAgent:
                 # 2026-10-31 动态迭代预算: 先结算上一步，再判断是否到达检查点。
                 # 从 messages 增量推导 StepRecord，避免改动所有工具分支。
                 if _iter_message_start is not None:
-                    _step_history.append(
-                        build_step_record(
-                            i - 1,
-                            messages[_iter_message_start :],
-                            _seen_result_hashes,
-                        )
+                    _step_record = build_step_record(
+                        i - 1,
+                        messages[_iter_message_start :],
+                        _seen_result_hashes,
                     )
+                    _step_history.append(_step_record)
+                    # 多信号 runaway 守卫：首次命中每类信号注入一次 system
+                    # 软提醒（不硬阻断；硬拦截仍归 B2 repeat_hard）。
+                    for _verdict in _runaway_guard.record_step(_step_record):
+                        logger.warning(
+                            "runaway guard: %s — %s",
+                            _verdict.signal,
+                            _verdict.detail,
+                        )
+                        _pending_runaway_nudges.append(_verdict.nudge)
                 if i >= effective_max_iterations:
                     _audit = audit_window(
                         _step_history[-_budget_config.window :], _budget_config
@@ -2894,6 +2909,15 @@ class SageAgent:
                 # Task 8 (M5): 压缩后、记录本轮消息起点前注入临时视觉/OCR
                 # 反馈（下一轮迭代开头按标记移除，不落持久化历史）。
                 await self._maybe_attach_tool_image_feedback(messages)
+
+                # 多信号 runaway 守卫软提醒（评审 L3）：确定进入本轮 LLM
+                # 调用前注入（预算 break / 中断 / 暂停路径不会残留未发消息）。
+                if _pending_runaway_nudges:
+                    messages.extend(
+                        {"role": "system", "content": _nudge}
+                        for _nudge in _pending_runaway_nudges
+                    )
+                    _pending_runaway_nudges.clear()
 
                 # 动态预算: 记录本轮消息起点（steering/压缩之后），下一轮顶部
                 # 用 messages[_iter_message_start:] 生成本 step 的进度快照。
