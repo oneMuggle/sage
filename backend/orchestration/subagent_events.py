@@ -171,6 +171,16 @@ class SubagentEventSink:
         finally:
             self._sync_stall_state()
 
+    def note_approval_resolved(self, request_id: str) -> None:
+        """2026-12-18：审批已应答（路由回调）→ 清待决 + 结束等待态并刷新时钟。"""
+        with contextlib.suppress(Exception):  # 观测绝不杀死执行
+            self._pending_approval_ids = [
+                x for x in self._pending_approval_ids if x != request_id
+            ]
+            if self._stall_tracker is not None:
+                self._stall_tracker.touch()
+            self._sync_stall_state()
+
     def _sync_stall_state(self) -> None:
         """把当前子代理阶段同步给停滞 tracker（in-tool / 等待用户挂起）。"""
         if self._stall_tracker is None:
@@ -466,27 +476,15 @@ class SubagentEventSink:
         )
 
     async def emit_task_stalled(self, verdict_payload: Dict[str, Any]) -> None:
-        """2026-12-18：发布停滞提醒（后台退避路径，不中断子代理）。
+        """2026-12-18：发布停滞提醒（后台退避路径）：canonical task.stalled + run 告警。"""
+        from backend.orchestration.stall_guard import emit_stalled_event
 
-        canonical ``task.stalled``（观测型：快照/前端不改任务态）+ run 级
-        通知（outbox kind ``orch_run_stalled``，点击深链到该任务）。
-        """
-        from backend.orchestration.stall_guard import build_stalled_payload
-
-        payload = build_stalled_payload(verdict_payload)
-        await self._publish(
-            TaskEventType.TASK_STALLED.value,
+        await emit_stalled_event(
+            self._publish,
             _entity_step(self._entity_task_id, self._agent_id),
-            payload,
-        )
-        # run 告警（push_run_notification 自身吞错；与审批等待同一条通知通道）。
-        from backend.services.orch_run_notifications import push_run_notification
-
-        push_run_notification(
             self._run_id,
-            "stalled",
-            task_id=self._entity_task_id,
-            body=str(payload.get("summary") or ""),
+            self._entity_task_id,
+            verdict_payload,
         )
 
     def _notify_awaiting_approval(self, request_id: str) -> None:

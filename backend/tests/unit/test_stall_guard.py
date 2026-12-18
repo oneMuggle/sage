@@ -21,6 +21,10 @@ from backend.orchestration.stall_guard import (
     StallConfig,
     StallTracker,
     StallVerdict,
+    clear_approval_watches,
+    register_approval_watch,
+    resolve_approval_watch,
+    stall_abort_error_if_applicable,
     stall_abort_error_message,
     watch_stall,
 )
@@ -298,6 +302,66 @@ class TestForegroundStallWatch:
         watch.on_event(object())
 
 
+class TestApprovalWaitClearing:
+    def test_approval_resolved_clears_waiting_and_restores_in_tool(self):
+        clear_approval_watches()
+        clock = _Clock()
+        watch = ForegroundStallWatch(_config(), now_fn=clock)
+        # 审批前工具已发出 ACTING（pending 集合保留），随后请求审批挂起
+        watch.on_event(_evt("acting", tool_call=SimpleNamespace(id="c1", name="bash")))
+        watch.on_event(
+            _evt(
+                "permission_request",
+                permission_request={"request_id": "req-1", "tool_name": "bash"},
+            )
+        )
+        assert watch.tracker.waiting is True
+        assert watch.tracker.in_tool is True
+        # 审批通过（无后续事件）：路由回调显式清等待态 → 回到 in-tool 计时
+        resolve_approval_watch("req-1")
+        assert watch.tracker.waiting is False
+        assert watch.tracker.in_tool is True
+        clock.advance(1200.0)
+        verdict = watch.poll()
+        assert verdict is not None
+        assert verdict.tier == "in_tool"
+
+    def test_resolve_unknown_request_is_noop(self):
+        clear_approval_watches()
+        resolve_approval_watch("missing")  # 不抛
+
+    def test_registry_caps_and_clears(self):
+        clear_approval_watches()
+        watch = ForegroundStallWatch(_config(), now_fn=_Clock())
+        for i in range(80):
+            register_approval_watch(f"r-{i}", watch)
+            register_approval_watch("", watch)  # 空 id 忽略
+        resolve_approval_watch("r-79")  # 最新在表内
+        clear_approval_watches()
+        resolve_approval_watch("r-78")  # 已清空，静默
+
+
+class TestStallAbortErrorIfApplicable:
+    def test_no_verdict_returns_none(self):
+        assert stall_abort_error_if_applicable("interrupted by user", None) is None
+
+    def test_interrupted_or_empty_error_rewrites(self):
+        verdict = StallVerdict(
+            tier="idle", quiet_s=451.0, threshold_s=450.0, ordinal=1, max_reminders=3
+        )
+        msg = stall_abort_error_if_applicable("interrupted by user", verdict)
+        assert msg is not None
+        assert msg.startswith("stall_timeout:")
+        assert stall_abort_error_if_applicable(None, verdict) is not None
+        assert stall_abort_error_if_applicable("", verdict) is not None
+
+    def test_unrelated_error_kept(self):
+        verdict = StallVerdict(
+            tier="idle", quiet_s=451.0, threshold_s=450.0, ordinal=1, max_reminders=3
+        )
+        assert stall_abort_error_if_applicable("network down", verdict) is None
+
+
 class TestWatchStall:
     @pytest.mark.asyncio()
     async def test_stop_after_first_fires_callback(self):
@@ -334,6 +398,27 @@ class TestWatchStall:
         assert verdicts == []
         task.cancel()
         await task
+
+    @pytest.mark.asyncio()
+    async def test_callback_exception_does_not_kill_watchdog(self):
+        config = _config(idle_limit_s=0.01, in_tool_limit_s=0.02, poll_interval_s=0.005)
+        tracker = StallTracker(config)
+        calls = {"n": 0}
+
+        def _boom(_v):
+            calls["n"] += 1
+            raise RuntimeError("boom")
+
+        task = asyncio.create_task(
+            watch_stall(
+                tracker,
+                _boom,
+                poll_interval_s=0.005,
+                stop_after_first=True,
+            )
+        )
+        await asyncio.wait_for(task, timeout=1.0)
+        assert calls["n"] == 1
 
     @pytest.mark.asyncio()
     async def test_async_callback_awaited_and_cancel_clean(self):

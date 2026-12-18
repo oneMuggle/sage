@@ -42,6 +42,39 @@ DEFAULT_BACKOFF = 2.0
 #: ForegroundStallWatch：这两个事件状态表示"等待用户"，停滞时钟挂起。
 _WAITING_STATES = frozenset({"permission_request", "ask_user_question"})
 
+#: 2026-12-18：待决审批 request_id → 前台 watch 注册表 —— /permissions/{id}/answer
+#: 路由应答后回调结束等待态（否则审批通过后的工具执行期仍被当作"等待用户"，
+#: in-tool 档失效）。容量上限防泄漏（正常应答/事件推进都会清理）。
+_APPROVAL_WATCHES: Dict[str, ForegroundStallWatch] = {}
+_MAX_APPROVAL_WATCHES = 64
+
+
+def register_approval_watch(request_id: str, watch: ForegroundStallWatch) -> None:
+    """登记待决审批对应的前台 stall watch（fail-open，超限淘汰最旧）。"""
+    if not request_id or watch is None:
+        return
+    try:
+        if len(_APPROVAL_WATCHES) >= _MAX_APPROVAL_WATCHES:
+            _APPROVAL_WATCHES.pop(next(iter(_APPROVAL_WATCHES)), None)
+        _APPROVAL_WATCHES[str(request_id)] = watch
+    except Exception:  # noqa: BLE001 — 注册失败不影响主流程
+        pass
+
+
+def resolve_approval_watch(request_id: str) -> None:
+    """审批已应答 → 通知对应前台 watch 结束等待态（幂等；未命中静默）。"""
+    try:
+        watch = _APPROVAL_WATCHES.pop(str(request_id), None)
+    except Exception:  # noqa: BLE001
+        return
+    if watch is not None:
+        watch.on_approval_resolved()
+
+
+def clear_approval_watches() -> None:
+    """清空注册表（测试用）。"""
+    _APPROVAL_WATCHES.clear()
+
 
 def _env_flag(name: str, default: bool = True) -> bool:
     raw = os.environ.get(name, "").strip().lower()
@@ -140,6 +173,27 @@ def build_stalled_payload(verdict_payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+async def emit_stalled_event(
+    publish: Any,
+    entity: Dict[str, Any],
+    run_id: str,
+    task_id: str,
+    verdict_payload: Dict[str, Any],
+) -> None:
+    """发布 canonical ``task.stalled`` + 推 run 停滞通知（后台退避提醒路径）。"""
+    from backend.services.orch_run_notifications import push_run_notification
+
+    payload = build_stalled_payload(verdict_payload)
+    await publish("task.stalled", entity, payload)
+    # push_run_notification 自身吞错；与审批等待同一条通知通道。
+    push_run_notification(
+        run_id,
+        "stalled",
+        task_id=task_id,
+        body=str(payload.get("summary") or ""),
+    )
+
+
 def stall_abort_error_message(verdict: StallVerdict) -> str:
     """前台 abort 的错误面文案（写入 chat failed 事件 / sessions.last_error）。"""
     phase = "工具执行" if verdict.tier == "in_tool" else "等待模型"
@@ -147,6 +201,18 @@ def stall_abort_error_message(verdict: StallVerdict) -> str:
         f"stall_timeout: 超过 {int(verdict.threshold_s)} 秒无进展"
         f"（{phase}，已静默 {int(verdict.quiet_s)}s），已自动中止本轮"
     )
+
+
+def stall_abort_error_if_applicable(
+    raw_error: Optional[str], verdict: Optional[StallVerdict]
+) -> Optional[str]:
+    """failed 事件错误改写判定：仅当已触发 stall abort 且原错误为
+    interrupted/空 时返回 ``stall_timeout`` 文案；否则 None（保持原错误）。"""
+    if verdict is None:
+        return None
+    if raw_error and "interrupted" not in str(raw_error).lower():
+        return None
+    return stall_abort_error_message(verdict)
 
 
 class StallTracker:
@@ -291,12 +357,29 @@ class ForegroundStallWatch:
                     self._pending_tools.discard(str(tid))
                 elif self._pending_tools:
                     self._pending_tools.pop()
+            elif state_value == "permission_request":
+                req = getattr(evt, "permission_request", None) or {}
+                rid = req.get("request_id") if isinstance(req, dict) else None
+                if rid:
+                    register_approval_watch(str(rid), self)
             self.tracker.set_state(
                 in_tool=bool(self._pending_tools),
                 waiting=state_value in _WAITING_STATES,
             )
         except Exception:  # noqa: BLE001 — 观测失败不阻塞主循环
             logger.debug("ForegroundStallWatch.on_event 失败", exc_info=True)
+
+    def on_approval_resolved(self) -> None:
+        """审批已应答（路由回调）：结束等待态并恢复计时（幂等，观测异常吞掉）。"""
+        try:
+            if not self.tracker.waiting:
+                return
+            self.tracker.set_state(
+                in_tool=bool(self._pending_tools), waiting=False
+            )
+            self.tracker.touch()
+        except Exception:  # noqa: BLE001 — 观测失败不阻塞主流程
+            logger.debug("on_approval_resolved 失败", exc_info=True)
 
     def poll(self, now: Optional[float] = None) -> Optional[StallVerdict]:
         return self.tracker.poll(now)
@@ -332,9 +415,12 @@ async def watch_stall(
             verdict = tracker.poll()
             if verdict is None:
                 continue
-            result = on_verdict(verdict)
-            if asyncio.iscoroutine(result):
-                await result
+            try:
+                result = on_verdict(verdict)
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:  # noqa: BLE001 — 回调异常不杀死看门狗/不掩盖主流程
+                logger.warning("watch_stall 回调失败", exc_info=True)
             if stop_after_first:
                 return
     except asyncio.CancelledError:
@@ -358,6 +444,11 @@ __all__ = [
     "StallTracker",
     "StallVerdict",
     "build_stalled_payload",
+    "clear_approval_watches",
+    "emit_stalled_event",
+    "register_approval_watch",
+    "resolve_approval_watch",
+    "stall_abort_error_if_applicable",
     "stall_abort_error_message",
     "watch_stall",
 ]

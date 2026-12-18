@@ -2874,6 +2874,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             from backend.orchestration.stall_guard import (
                 ForegroundStallWatch,
                 StallConfig,
+                stall_abort_error_if_applicable,
                 stall_abort_error_message,
                 watch_stall as _watch_stall,
             )
@@ -2934,6 +2935,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                         "content": delta,
                                     }
                                 )
+                                # 2026-12-18：分块回放本身是进度活动，刷新停滞时钟。
+                                if _fg_watch is not None:
+                                    _fg_watch.tracker.touch()
                                 await asyncio.sleep(_STREAMING_CHUNK_DELAY_S)
                         # 暂存 DONE 事件，不立即推入队列 —
                         # 待 post-loop 标题生成 + session_updated 事件后再推送，
@@ -2969,6 +2973,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                     "agent_id": evt.agent_id,
                                 }
                             )
+                            # 2026-12-18：分块回放本身是进度活动，刷新停滞时钟。
+                            if _fg_watch is not None:
+                                _fg_watch.tracker.touch()
                             await asyncio.sleep(_STREAMING_CHUNK_DELAY_S)
                         # 2026-09-02 bug fix: 之前用 evt.to_dict() 复制出来的 final 事件
                         # state 字段是 "reasoning",前端 appendReasoning 又把它当作增量追加,
@@ -3015,17 +3022,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     # 2026-10-20: 处理 agent 循环的 FAILED 事件（如 max_iterations_exceeded）
                     # 将错误信息传递给 _producer_error，避免默认的"运行失败"
                     elif evt.state.value == "failed":
-                        _failed_error = getattr(evt, "error", None) or "Agent 运行失败"
+                        _raw_error = getattr(evt, "error", None)
+                        _failed_error = _raw_error or "Agent 运行失败"
                         _failed_payload: Optional[Dict[str, Any]] = None
-                        if (
-                            _stall_abort_verdict is not None
-                            and "interrupted" in str(_failed_error).lower()
-                        ):
-                            # 前台停滞 abort：把 "interrupted by user" 改写为
-                            # 明确的 stall_timeout 文案（不误导为用户操作）。
-                            _failed_error = stall_abort_error_message(
-                                _stall_abort_verdict
-                            )
+                        _stall_error = stall_abort_error_if_applicable(
+                            _raw_error, _stall_abort_verdict
+                        )
+                        if _stall_error is not None:
+                            # 前台停滞 abort：把 "interrupted by user"/空错误
+                            # 改写为明确的 stall_timeout 文案。
+                            _failed_error = _stall_error
                             _failed_payload = evt.to_dict()
                             _failed_payload["error"] = _failed_error
                         _producer_error = _failed_error

@@ -59,7 +59,7 @@
 | `src/entities/orchestration/runControlStore.ts` | `task.stalled` 观测型（同 task.reported：未知任务忽略/不清 wait_reason） |
 | `src/widgets/chat/progress/EventTimeline.tsx` | 标签「任务停滞」+ 警示色 |
 | 测试 | 新 `test_stall_guard.py`（config/tracker/阈值/等待挂起/退避/after-event 映射/看门狗）；新 `test_stall_wiring.py`（sink tracker+emit_task_stalled/通知；dispatcher 端到端命中 task.stalled + orch_run_stalled）；runControlStore/EventTimeline 前端测试 |
-| 文档 | `docs/technical/236-stall-tiers.md`（win7 §237，合并前确认）+ README 行 |
+| 文档 | `docs/technical/236-stall-tiers.md`（win7 §237）+ README 行 |
 
 ## 技术方案细节
 
@@ -106,7 +106,7 @@
 - [x] 步骤 4：dispatcher 接线（tracker + 看门狗）+ 集成单测（task.stalled 事件 + orch_run_stalled 通知）
 - [x] 步骤 5：legacy_routes 前台 abort 接线 + 单测（阈值触发 interrupt + 错误改写；暂停不触发）
 - [x] 步骤 6：前端事件面（orchEvents/orchEventStream/runControlStore/EventTimeline）+ 测试
-- [ ] 步骤 7：门禁（ruff / py38 扫描 / tsc / eslint / prettier / arch / 定向 pytest+vitest）+ 独立 code review 修复
+- [x] 步骤 7：门禁（ruff / py38 扫描 / tsc / eslint / prettier / arch / 定向 pytest+vitest）+ 独立 code review 修复
 - [ ] 步骤 8：技术章节（main §236 / win7 §237）+ README；双分支 PR → CI 绿 → squash 合并
 - [ ] 步骤 9：计划删除 docs PR 双分支 + worktree/分支清理 + 记忆更新
 
