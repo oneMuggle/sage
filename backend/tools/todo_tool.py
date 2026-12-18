@@ -27,6 +27,10 @@ VALID_TODO_STATUSES = ("pending", "in_progress", "completed")
 #: 2026-12-06（claw-code verification_nudge 对标）：全部完成且无验证类条目时的提醒阈值。
 VERIFICATION_NUDGE_MIN_ITEMS = 3
 
+#: P2（2026-12-18）：可选依赖字段 depends_on 的条数 / 单条引用长度上限。
+MAX_TODO_DEPENDS_ON = 10
+MAX_TODO_DEP_REF_CHARS = 200
+
 #: 验证类关键词 —— 命中任一即视为清单已包含验证环节，不再提醒。
 #: 英文用词边界避免 latest/checkout/contest 之类子串误命中；中文补充常见同义词。
 _VERIFICATION_HINT_RE = re.compile(
@@ -58,6 +62,7 @@ def validate_todos(todos: Any) -> List[str]:
         return [f"todos 条目数 {len(todos)} 超过上限 {MAX_TODO_ITEMS}"]
 
     errors: List[str] = []
+    seen_content: Dict[str, int] = {}
     for index, item in enumerate(todos):
         label = f"todos[{index}]"
         if not isinstance(item, dict):
@@ -66,23 +71,93 @@ def validate_todos(todos: Any) -> List[str]:
         content = item.get("content")
         if not isinstance(content, str) or not content.strip():
             errors.append(f"{label}.content 必须是非空字符串")
+        else:
+            normalized_content = content.strip()
+            if normalized_content in seen_content:
+                errors.append(
+                    f"{label}.content 与 todos[{seen_content[normalized_content]}] 重复"
+                    "（depends_on 按 content 引用，content 必须唯一）"
+                )
+            else:
+                seen_content[normalized_content] = index
         status = item.get("status")
         if status not in VALID_TODO_STATUSES:
             errors.append(f"{label}.status 必须是 {'/'.join(VALID_TODO_STATUSES)} 之一")
         active_form = item.get("activeForm")
         if active_form is not None and not isinstance(active_form, str):
             errors.append(f"{label}.activeForm 必须是字符串（可选字段）")
+        depends_on = item.get("depends_on")
+        if depends_on is not None:
+            if not isinstance(depends_on, list):
+                errors.append(f"{label}.depends_on 必须是字符串数组（可选字段）")
+            else:
+                if len(depends_on) > MAX_TODO_DEPENDS_ON:
+                    errors.append(
+                        f"{label}.depends_on 最多 {MAX_TODO_DEPENDS_ON} 项"
+                    )
+                for dep_index, dep in enumerate(depends_on):
+                    if (
+                        not isinstance(dep, str)
+                        or not dep.strip()
+                        or len(dep) > MAX_TODO_DEP_REF_CHARS
+                    ):
+                        errors.append(
+                            f"{label}.depends_on[{dep_index}] 必须是非空字符串"
+                            f"（≤{MAX_TODO_DEP_REF_CHARS} 字）"
+                        )
     return errors
 
 
+def unmet_dependencies(
+    item: Dict[str, Any], todos: List[Dict[str, Any]]
+) -> List[str]:
+    """P2（2026-12-18）：返回 item 尚未满足的依赖内容列表。
+
+    依赖按其它条目的 ``content`` 匹配；目标条目不存在或未 completed 均视为
+    未满足（保守：拼写错误不被静默放行）。忽略自指与空项。
+    """
+    deps = item.get("depends_on")
+    if not isinstance(deps, list) or not deps:
+        return []
+    own = str(item.get("content") or "").strip()
+    status_by_content: Dict[str, str] = {}
+    for other in todos:
+        if not isinstance(other, dict):
+            continue
+        content = str(other.get("content") or "").strip()
+        if content and content not in status_by_content:
+            status_by_content[content] = str(other.get("status") or "")
+    unmet: List[str] = []
+    for dep in deps:
+        if not isinstance(dep, str):
+            continue
+        ref = dep.strip()
+        if not ref or ref == own:
+            continue
+        if status_by_content.get(ref) == "completed":
+            continue
+        if ref not in unmet:
+            unmet.append(ref)
+    return unmet
+
+
 def render_checklist(todos: List[Dict[str, Any]]) -> str:
-    """把 todos 渲染成 markdown checklist（in_progress 加进行中标记）。"""
+    """把 todos 渲染成 markdown checklist（in_progress 加进行中标记）。
+
+    P2（2026-12-18）：未完成条目有未满足的 ``depends_on`` 依赖时追加阻塞标注。
+    """
     lines = []
     for item in todos:
         status = item.get("status", "pending")
         line = _STATUS_PREFIX.get(status, "- [ ] ") + str(item.get("content", ""))
         if status == "in_progress":
             line += "（进行中）"
+        if status != "completed":
+            unmet = unmet_dependencies(item, todos)
+            if unmet:
+                shown = "、".join(unmet[:3])
+                more = "…" if len(unmet) > 3 else ""
+                line += f"（被阻塞：等待「{shown}」{more}完成）"
         lines.append(line)
     return "\n".join(lines)
 
@@ -145,6 +220,14 @@ class TodoWriteTool(BaseTool):
                                 "activeForm": {
                                     "type": "string",
                                     "description": "进行时态描述 (可选，如 '正在分析代码')",
+                                },
+                                "depends_on": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": (
+                                        "依赖的其它待办项 content 列表（可选；依赖未完成时"
+                                        "该项被阻塞，应先完成依赖项）"
+                                    ),
                                 },
                             },
                             "required": ["content", "status"],

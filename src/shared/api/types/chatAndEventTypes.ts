@@ -724,6 +724,8 @@ export interface TaskPlanItem {
   writes?: string[];
   // P1-5：同波并行任务的写范围重叠对端 task_id（后端注解，仅告警）。
   write_overlap_with?: string[];
+  // P2（2026-12-18）：验收标准（模板/LLM 结构化字段，可缺省）。
+  acceptance?: string;
 }
 
 export interface TaskPlanEvent {
@@ -904,6 +906,8 @@ export interface TodoItem {
   content: string;
   status: TodoStatus;
   activeForm?: string;
+  /** P2（2026-12-18）：依赖的其它待办项 content 列表（可选；未完成即阻塞）。 */
+  depends_on?: string[];
 }
 
 export interface TodoSnapshotEvent {

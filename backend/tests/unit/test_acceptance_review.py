@@ -230,3 +230,53 @@ def test_plan_items_prompt_requires_completion_criteria():
     from backend.api.orch_routes import _PLAN_ITEMS_PROMPT
 
     assert "完成定义（验收标准）" in _PLAN_ITEMS_PROMPT
+
+
+# ---------------------------------------------------------------------------
+# chat_dispatcher.build_template_acceptance_block（P2 2026-12-18）
+# ---------------------------------------------------------------------------
+
+
+def test_build_template_acceptance_block_empty_without_criteria():
+    from backend.orchestration.chat_dispatcher import (
+        build_template_acceptance_block,
+    )
+
+    assert build_template_acceptance_block([]) == ""
+    assert build_template_acceptance_block([_state("t1")]) == ""
+
+
+def test_build_template_acceptance_block_lists_criteria_per_task():
+    from backend.orchestration.chat_dispatcher import (
+        ChatTaskState,
+        build_template_acceptance_block,
+    )
+
+    s1 = ChatTaskState(
+        task_id="t1", agent_id="coder", goal="g", acceptance_criteria="单元测试通过"
+    )
+    s2 = ChatTaskState(
+        task_id="t2", agent_id="coder", goal="g", acceptance_criteria="  "
+    )
+    s3 = ChatTaskState(
+        task_id="t3", agent_id="coder", goal="g", acceptance_criteria="文档齐全"
+    )
+    block = build_template_acceptance_block([s1, s2, s3])
+    assert block.startswith("## 模板验收标准")
+    assert "- [t1] 单元测试通过" in block
+    assert "- [t3] 文档齐全" in block
+    assert "[t2]" not in block
+
+
+def test_build_template_acceptance_block_truncates_long_criteria():
+    from backend.orchestration.chat_dispatcher import (
+        ChatTaskState,
+        build_template_acceptance_block,
+    )
+
+    state = ChatTaskState(
+        task_id="t1", agent_id="coder", goal="g", acceptance_criteria="x" * 400
+    )
+    block = build_template_acceptance_block([state])
+    assert "x" * 300 in block
+    assert "x" * 301 not in block
