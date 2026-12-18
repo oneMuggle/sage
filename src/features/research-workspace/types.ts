@@ -317,3 +317,63 @@ export interface PlanningOutlineView {
   items: PlanningOutlineItemView[];
   updated_at: string | null;
 }
+
+/** 过程记录（GET/POST /research-pipeline/{project_id}/process-record）。 */
+export interface ProcessRecordStatisticsView {
+  stages_visited: number;
+  checkpoints_total: number;
+  checkpoints_confirmed: number;
+  checkpoints_skipped: number;
+  checkpoints_pending: number;
+  rework_checkpoints: number;
+  skips: Array<{ stage: string; note: string }>;
+  revision_round: number;
+  review_reports: number;
+  review_decisions: string[];
+  integrity_reports: number;
+  artifact_counts: Record<string, number>;
+  artifacts_total: number;
+}
+
+export interface ProcessRecordReflectionView {
+  behavior_summary: string;
+  what_ai_did_well: string[];
+  what_ai_got_wrong: string[];
+  suggestions: string[];
+}
+
+export interface ProcessRecordView {
+  project_id: string;
+  generated_at: string;
+  pipeline: {
+    current_stage: string;
+    status: string;
+    revision_round: number;
+    created_at: string;
+    updated_at: string;
+  };
+  stages: Array<{
+    stage: string;
+    order: number;
+    artifact_count: number;
+    checkpoints: Array<{
+      status: string;
+      user_decision: string | null;
+      note: string | null;
+      revision_round: number;
+      created_at: string;
+      confirmed_at: string | null;
+    }>;
+  }>;
+  timeline: Array<{ at: string; kind: string; stage: string; summary: string }>;
+  artifacts: Array<{
+    stage: string;
+    kind: string;
+    path: string | null;
+    metadata: Record<string, unknown>;
+    created_at: string;
+  }>;
+  statistics: ProcessRecordStatisticsView;
+  reflection: ProcessRecordReflectionView | null;
+  markdown: string;
+}

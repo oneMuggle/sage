@@ -12,6 +12,8 @@
 - POST   /standalone/fact-check                     单环节：fact-check（逐条 claim 对照文献池验证）
 - GET    /{project_id}/planning-outline             读取规划阶段章节大纲（持久化）
 - PUT    /{project_id}/planning-outline             保存规划阶段章节大纲（持久化）
+- GET    /{project_id}/process-record               确定性过程记录（过程日志 + 修订/审稿轨迹）
+- POST   /{project_id}/process-record               过程记录 + 可选 AI 自省摘要（LLM）
 
 状态通过 store 持久化：默认内存 ``StateStore``；``main.py`` 注入 SQLite
 仓储（``SqliteStateStore``），重启后状态不丢。
@@ -80,6 +82,7 @@ from .pipeline_state_machine import (
     InvalidPipelineTransition,
     get_next_stage,
 )
+from .process_record_router import create_process_record_router
 from .standalone_fact_check import create_standalone_fact_check_router
 
 
@@ -461,6 +464,19 @@ def create_research_pipeline_router(
     )
     # 规划大纲持久化端点（子路由；同样在 `/{project_id}` 之前挂载）。
     router.include_router(create_planning_outline_router(_outline_store))
+
+    # 过程记录端点（子路由；同样在 `/{project_id}` 之前挂载）。
+    async def _process_record_state(project_id: str) -> PipelineState:
+        return await _require_state(_store(), project_id)
+
+    async def _process_record_artifacts(project_id: str) -> List[Any]:
+        return await _artifact_store().list(project_id)
+
+    router.include_router(
+        create_process_record_router(
+            _process_record_state, _process_record_artifacts, _resolve_llm
+        )
+    )
 
     @router.get("/{project_id}", response_model=PipelineStateDTO)
     async def get_state(project_id: str):
