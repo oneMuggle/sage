@@ -84,7 +84,10 @@ from backend.orchestration.scout_fact_pipeline import (
     scout_event_to_progress as _scout_event_to_progress,
     tool_name as _tool_name,
 )
-from backend.orchestration.scout_facts import to_detail as _scout_facts_detail
+from backend.orchestration.scout_facts import (
+    parse_scout_facts as _parse_scout_facts,
+    to_detail as _scout_facts_detail,
+)
 from backend.services.question_gate import QuestionRequest, get_question_gate
 from backend.tools.ask_user_tool import render_answer_result, validate_ask_user_args
 from backend.utils.py_compat import TIMEOUT_ERRORS
@@ -296,9 +299,16 @@ async def run_plan_preflight(
             logger.info("plan_preflight: 无 LLM 配置，跳过复杂度分类/澄清/侦察")
             return None
 
-        # 前哨小任务（澄清/侦察）默认关思考；侦察需要工具调用，故不传 task_type（不加路由 overlay）。
+        # 前哨小任务（澄清/侦察）默认关思考。侦察需要工具调用：路由按
+        # task_type="analysis"（powerful 档位）叠加，并传 required_capabilities
+        # 约束候选模型须声明 tool_use；无匹配时路由 fail-safe 保持默认模型。
         clarify_client = build_utility_llm_client(task_type="planning") or client
-        scout_client = build_utility_llm_client() or client
+        scout_client = (
+            build_utility_llm_client(
+                task_type="analysis", required_capabilities=["tool_use"]
+            )
+            or client
+        )
 
         result: Dict[str, Any] = {}
 
@@ -440,6 +450,7 @@ async def run_plan_preflight(
                         detail_cache[raw_facts] = cached
                     return dict(cached)
 
+                code_diag: Dict[str, Any] = {}
                 scout_kwargs: Dict[str, Any] = {
                     "max_iterations": settings.max_scout_iterations,
                     "fallback_client": client,
@@ -448,6 +459,7 @@ async def run_plan_preflight(
                 }
                 if is_code_backend:
                     scout_kwargs["seed_text"] = seed_text
+                    scout_kwargs["diagnostics"] = code_diag
                 facts = await run_planning_stage(
                     emit,
                     stage=PLAN_STAGE_SCOUT,
@@ -459,6 +471,38 @@ async def run_plan_preflight(
                     ),
                     detail_result=_detail_builder,
                 )
+                if (
+                    is_code_backend
+                    and not _parse_scout_facts(facts or "")
+                    and not code_diag.get("timed_out")
+                ):
+                    # 2026-12-18：code 专属侦察零正向事实（含只有负证据）→ 回退
+                    # 通用 explore scout（默认人设 + 无仓库种子 + 不读写缓存，
+                    # 避免与 code 路径共用缓存键造成污染）；超时不重试；仍空保留原结果。
+                    logger.info(
+                        "plan_preflight: code 侦察零事实，回退通用 explore scout"
+                    )
+                    explore_kwargs: Dict[str, Any] = {
+                        "max_iterations": scout_kwargs["max_iterations"],
+                        "fallback_client": client,
+                        "session_id": session_id,
+                        "use_cache": False,
+                    }
+                    facts = await run_planning_stage(
+                        emit,
+                        stage=PLAN_STAGE_SCOUT,
+                        runner=lambda: _scout(
+                            scout_client,
+                            message,
+                            emit,
+                            clarifications,
+                            **explore_kwargs,
+                        ),
+                        describe_result=lambda value: (
+                            "已收集事实（explore 回退）" if value else "未收集到事实"
+                        ),
+                        detail_result=_detail_builder,
+                    )
                 if facts:
                     result["scout_facts"] = facts
                     detail = _detail_builder(facts)
@@ -653,6 +697,8 @@ async def _scout(
     session_id: Optional[str] = None,
     system_prompt: Optional[str] = None,
     seed_text: str = "",
+    use_cache: bool = True,
+    diagnostics: Optional[Dict[str, Any]] = None,
 ) -> str:
     """只读侦察：产出分点事实清单（截断至 SCOUT_FACTS_MAX_CHARS，失败为空）。
 
@@ -665,6 +711,10 @@ async def _scout(
 
     P2-Y: ``seed_text``（code 后端确定性仓库基础事实）追加进 scout 用户
     消息作为侦察起点；缓存键仍用原 goal（不改变缓存语义）。
+
+    ``use_cache=False``：explore 回退路径不读写缓存（避免与 code 路径共用
+    缓存键污染）。``diagnostics``：可选 dict，超时写入 ``timed_out=True``
+    （调用方据此不再触发回退重试，防阻塞翻倍）。
     """
     await _emit(
         emit,
@@ -690,7 +740,10 @@ async def _scout(
 
     # M4: 侦察缓存 —— 命中则跳过 LLM 调用，直接复用缓存 payload。
     # C7（2026-12-05）：缓存键附加工作区指纹（git HEAD + 关键文件 mtime）。
-    cache_service = _build_scout_cache_service()
+    # 2026-12-18：缓存键再附加会话隐私 scope（有会话按会话隔离，无会话落
+    # "global" 桶）—— 侦察事实可能来自会话个性化记忆，不得跨会话串用。
+    cache_service = _build_scout_cache_service() if use_cache else None
+    cache_scope = session_id or "global"
     fingerprint = ""
     if cache_service is not None:
         try:
@@ -702,7 +755,7 @@ async def _scout(
         except Exception:  # noqa: BLE001 — 指纹不可用退化为仅 goal
             fingerprint = ""
     if cache_service is not None:
-        cached = cache_service.get(goal, fingerprint=fingerprint)
+        cached = cache_service.get(goal, fingerprint=fingerprint, scope=cache_scope)
         if cached is not None:
             cached_facts = str(cached.get("facts") or "").strip()[:SCOUT_FACTS_MAX_CHARS]
             await _emit(
@@ -722,7 +775,7 @@ async def _scout(
         if result and cache_service is not None:
             cache_service.put(
                 goal=goal,
-                scope=session_id or "global",
+                scope=cache_scope,
                 payload={"facts": result},
                 fingerprint=fingerprint,
             )
@@ -744,6 +797,8 @@ async def _scout(
         logger.warning(
             "plan_preflight 侦察超时（%ss），跳过事实注入", _scout_timeout_s()
         )
+        if diagnostics is not None:
+            diagnostics["timed_out"] = True
         return ""
     except Exception as exc:  # noqa: BLE001 — 侦察失败不阻塞拆解
         logger.warning("plan_preflight 侦察失败，尝试普通客户端回退: %s", exc)

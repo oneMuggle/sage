@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.orchestration.routing_overlay import apply_auto_routing_overlay
 from backend.routing.routing_engine import RoutingEngine
 
 logger = logging.getLogger(__name__)
@@ -284,11 +285,16 @@ def _apply_utility_overrides(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def build_utility_llm_client(task_type: Optional[str] = None) -> Optional[Any]:
+def build_utility_llm_client(
+    task_type: Optional[str] = None,
+    required_capabilities: Optional[List[str]] = None,
+) -> Optional[Any]:
     """构建规划前哨（模式/复杂度分类、澄清）专用客户端。
 
     与 ``build_llm_client_from_settings`` 的差异：
     1. 应用按用途路由（仅在传入 task_type 且 routing.mode == "auto" 时生效）；
+       ``required_capabilities`` 透传给模型目录路由做能力过滤（如侦察要求
+       ``tool_use``；无匹配时 fail-safe 保持原模型）；
     2. 默认关思考 —— 二分类/澄清无需长推理，可省数十秒。
     """
     cfg = load_llm_config_from_settings()
@@ -296,7 +302,11 @@ def build_utility_llm_client(task_type: Optional[str] = None) -> Optional[Any]:
         return None
     try:
         if task_type:
-            cfg = apply_auto_routing_overlay(cfg, task_type=task_type)
+            cfg = apply_auto_routing_overlay(
+                cfg,
+                task_type=task_type,
+                required_capabilities=required_capabilities,
+            )
         from backend.core.legacy.llm_client import LLMClient, LLMConfig
 
         return LLMClient(LLMConfig(**_apply_utility_overrides(cfg)))
@@ -652,43 +662,6 @@ def load_routing_config() -> Tuple[str, int]:
     except Exception as exc:  # fail-safe: routing is optional
         logger.debug("llm_factory: routing config unavailable (%s); manual", exc)
         return "manual", _DEFAULT_CHAT_CONTEXT
-
-
-def apply_auto_routing_overlay(
-    cfg: Optional[Dict[str, Any]],
-    task_type: Optional[str] = None,
-    session_id: Optional[str] = None,
-    profile_model: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    """In auto mode, replace ``cfg['model']`` with the catalog-routed model.
-
-    Returns ``cfg`` unchanged when: not a dict, mode is manual, the user made an
-    explicit pick (session override / profile model — R23), or routing yields
-    nothing. Selection is scoped to ``cfg['endpoint_id']`` so the model keeps
-    that endpoint's credentials (Task 5 rationale).
-    """
-    if not isinstance(cfg, dict):
-        return cfg
-    mode, context_length = load_routing_config()
-    if mode != _ROUTING_AUTO:
-        return cfg
-    if resolve_chat_model(session_id, profile_model):
-        return cfg
-    # Endpoint coupling: the model must come from the endpoint whose api_key /
-    # base_url this cfg carries. Without a resolved endpoint id the engine would
-    # search the whole catalog and could pair a foreign model with these
-    # credentials — skip routing instead (R11).
-    endpoint_id = cfg.get("endpoint_id")
-    if not isinstance(endpoint_id, str) or not endpoint_id.strip():
-        return cfg
-    routed = resolve_routed_chat_model(
-        task_type=(task_type or "chat"),
-        context_length=context_length,
-        endpoint_id=endpoint_id,
-    )
-    if not routed:
-        return cfg
-    return {**cfg, "model": routed}
 
 
 def load_llm_config_for_chat(

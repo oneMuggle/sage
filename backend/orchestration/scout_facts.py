@@ -154,23 +154,29 @@ def _normalize_section_title(raw: str) -> str:
 #: 标题判定与 ``impact_brief`` 共用 ``is_impact_brief_heading``（容忍
 #: ``影响简报（Impact Brief）`` 等括号变体，两边边界不分叉）。
 
+#: 2026-12-18：负证据小节（UNKNOWN_NOT_CHECKED）—— 单独收集进 ``unchecked``，
+#: 不进 ``facts``/``sections``（它不是正向事实，前端单独展示「未检查」子块）。
+_UNCHECKED_TITLES = ("未检查", "未检查范围", "未覆盖")
+
 
 def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
     """解析 lite scout 的结构化小节输出（P1-4）。
 
-    仅**精确四个已知小节**（相关文件/关键事实/架构与结构/建议起点，容忍尾
-    冒号）会切分小节；``影响简报`` 小节（P2-Y）作为独立边界跳过（由
-    ``impact_brief.parse_impact_brief`` 单独解析），其内部更深标题一并跳过、
-    同级/更高级的其它未知小节退出跳过后照常保留为内容（绝不丢行）；其它
-    ``#`` 开头的行按普通内容保留。每条 bullet 拆成 ``{text, source}``；
-    相关文件行以路径为来源；同名小节合并。小节全空 → 返回 ``None``（调用方
-    回退既有 bullet 解析）；但若检测到影响简报小节则返回空结构（避免回退
-    把简报内容重复混入 facts）。
+    仅**精确四个正向已知小节**（相关文件/关键事实/架构与结构/建议起点，容忍
+    尾冒号）会切分小节；``未检查``（别名 未检查范围/未覆盖，负证据）单独收集
+    进 ``unchecked``（不出现在 sections/facts）；``影响简报`` 小节（P2-Y）作为
+    独立边界跳过（由 ``impact_brief.parse_impact_brief`` 单独解析），其内部更
+    深标题一并跳过、同级/更高级的其它未知小节退出跳过后照常保留为内容（绝不
+    丢行）；其它 ``#`` 开头的行按普通内容保留。每条 bullet 拆成 ``{text,
+    source}``；相关文件行以路径为来源；同名小节合并。小节全空 → 返回 ``None``
+    （调用方回退既有 bullet 解析）；但若检测到影响简报或未检查小节则返回空
+    结构（避免回退把已识别内容重复混入 facts）。
     """
     if not raw or "#" not in raw:
         return None
     known = set(_STRUCTURED_SECTIONS)
     sections: List[Dict[str, Any]] = []
+    unchecked_section: Optional[Dict[str, Any]] = None
     current: Optional[Dict[str, Any]] = None
     skipping = False
     skip_level = 0
@@ -185,6 +191,13 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
         current = {"title": title, "items": []}
         sections.append(current)
         return current
+
+    def _ensure_unchecked() -> Dict[str, Any]:
+        nonlocal current, unchecked_section
+        if unchecked_section is None:
+            unchecked_section = {"title": "未检查", "items": []}
+        current = unchecked_section
+        return unchecked_section
 
     for line in raw.splitlines():
         stripped = line.strip()
@@ -206,10 +219,13 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
                 continue
             if skipping:
                 if level > skip_level:
-                    # 影响简报内部子标题：仍属简报块，跳过。
+                    # 影响简报内部子标题（含「未检查」等同名子标题）：仍属简报块，跳过。
                     continue
                 # 同级/更高级的其它未知小节：退出跳过并按原逻辑保留为内容。
                 skipping = False
+            if title in _UNCHECKED_TITLES:
+                _ensure_unchecked()
+                continue
             # 未知 # 行（issue 引用 / 子标题 / 注释）→ 按内容保留，不当小节切开。
         if skipping:
             continue
@@ -231,9 +247,28 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
         current["items"].append({"text": fact_text, "source": source})
 
     sections = [section for section in sections if section["items"]]
+    unchecked: List[Dict[str, str]] = []
+    if unchecked_section is not None:
+        seen_unchecked: set = set()
+        for item in unchecked_section["items"]:
+            key = (item["text"], item["source"])
+            if key in seen_unchecked:
+                continue
+            seen_unchecked.add(key)
+            unchecked.append(item)
+        unchecked = unchecked[:SCOUT_FACTS_MAX_ITEMS]
     if not sections:
-        if saw_impact_brief:
-            return {"sections": [], "facts": [], "truncated": False}
+        # 检测到已识别的负向/边界小节（即使无条目，如空的 `## 未检查` 标题）
+        # 也返回空结构 —— 避免回退 bullet 解析把标题行泄漏成正向事实。
+        if saw_impact_brief or unchecked_section is not None:
+            result: Dict[str, Any] = {
+                "sections": [],
+                "facts": [],
+                "truncated": False,
+            }
+            if unchecked:
+                result["unchecked"] = unchecked
+            return result
         return None
     # 合并 facts：关键事实 → 相关文件 → 架构与结构 → 建议起点；未知节追加在后。
     ordered: List[Dict[str, Any]] = []
@@ -250,23 +285,33 @@ def parse_structured_scout(raw: str) -> Optional[Dict[str, Any]]:
             seen.add(key)
             all_facts.append(item)
     facts = all_facts[:SCOUT_FACTS_MAX_ITEMS]
-    return {
+    result = {
         "sections": sections,
         "facts": facts,
         "truncated": len(all_facts) > len(facts),
     }
+    if unchecked:
+        result["unchecked"] = unchecked
+    return result
 
 
 def to_detail(raw: str) -> Dict[str, Any]:
-    """生成 plan_progress.detail 载荷（事实清单 + 条数 + 是否截断 + 小节）。"""
+    """生成 plan_progress.detail 载荷（事实清单 + 条数 + 是否截断 + 小节）。
+
+    2026-12-18：结构化输出含「未检查」负证据小节时附 ``unchecked``（单独字段，
+    不混入 facts/sections）。
+    """
     structured = parse_structured_scout(raw)
     if structured is not None:
-        return {
+        detail: Dict[str, Any] = {
             "facts": structured["facts"],
             "fact_count": len(structured["facts"]),
             "truncated": structured["truncated"],
             "sections": structured["sections"],
         }
+        if structured.get("unchecked"):
+            detail["unchecked"] = structured["unchecked"]
+        return detail
     all_facts = _parse_all(raw)
     facts = all_facts[:SCOUT_FACTS_MAX_ITEMS]
     return {
@@ -287,10 +332,12 @@ def build_client_meta_json(detail: Optional[Dict[str, Any]]) -> Optional[str]:
     facts = detail.get("facts")
     has_facts = isinstance(facts, list) and len(facts) > 0
     # P2-Y：仅影响简报 / 种子的 code 侦察 detail 也可落 client_meta。
+    # 2026-12-18：仅未检查（负证据）的 detail 同样可落库。
     if (
         not has_facts
         and not detail.get("impact_brief")
         and not detail.get("impact_seed")
+        and not detail.get("unchecked")
     ):
         return None
     try:
