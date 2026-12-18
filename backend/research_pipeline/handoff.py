@@ -21,7 +21,7 @@ HANDOFF_KINDS: Dict[PipelineStage, FrozenSet[str]] = {
     PipelineStage.REVIEW: frozenset({"review_report"}),
     PipelineStage.REVISION: frozenset({"revision_delta"}),
     PipelineStage.POST_INTEGRITY: frozenset({"integrity_report"}),
-    PipelineStage.FINALIZE: frozenset({"export", "process_record"}),
+    PipelineStage.FINALIZE: frozenset({"export", "process_record", "presentation"}),
 }
 
 

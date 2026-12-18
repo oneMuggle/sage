@@ -12,6 +12,7 @@ import { Download, FileText, Printer } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 
 import { projectApi } from '../../../shared/api/projectApi';
+import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
 import {
   downloadBase64File,
   researchWritingApi,
@@ -59,7 +60,7 @@ function openPrintWindow(title: string, content: string): void {
   printWindow.print();
 }
 
-type BusyKind = 'markdown' | 'docx' | 'pdf' | 'abstract' | null;
+type BusyKind = 'markdown' | 'docx' | 'pdf' | 'abstract' | 'presentation' | null;
 
 export const FinalizeStage = memo(function FinalizeStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
@@ -120,6 +121,31 @@ export const FinalizeStage = memo(function FinalizeStage() {
       setSession(await researchWritingApi.generateBilingualAbstract(session.id));
     } catch (err) {
       setExportError(err instanceof Error ? err.message : '双语摘要生成失败');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const generatePresentation = async (kind: 'talk' | 'poster') => {
+    if (!session || busy) return;
+    setBusy('presentation');
+    setExportError(null);
+    try {
+      const result = await researchWritingApi.generatePresentation(session.id, kind);
+      downloadBase64File(result.content_base64, result.filename, result.mime);
+      if (activeProjectId) {
+        researchPipelineApi
+          .recordArtifact(activeProjectId, {
+            stage: 'finalize',
+            kind: 'presentation',
+            metadata: { kind: result.kind, slide_count: result.slide_count },
+          })
+          .catch(() => {
+            /* 产物登记失败不影响下载 */
+          });
+      }
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : '生成演示文稿失败');
     } finally {
       setBusy(null);
     }
@@ -243,6 +269,22 @@ export const FinalizeStage = memo(function FinalizeStage() {
                 >
                   <Download size={16} />
                   {busy === 'markdown' ? '正在生成 Markdown…' : '导出 Markdown（含参考文献）'}
+                </button>
+                <button
+                  className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover disabled:opacity-50"
+                  onClick={() => void generatePresentation('talk')}
+                  disabled={busy !== null}
+                >
+                  <FileText size={16} />
+                  {busy === 'presentation' ? '正在生成 PPT…' : '生成汇报 PPT（.pptx）'}
+                </button>
+                <button
+                  className="flex items-center gap-2 rounded border border-border bg-surface px-3 py-2 text-sm text-text hover:bg-bg-hover disabled:opacity-50"
+                  onClick={() => void generatePresentation('poster')}
+                  disabled={busy !== null}
+                >
+                  <FileText size={16} />
+                  {busy === 'presentation' ? '正在生成 PPT…' : '生成海报 PPT（单页 .pptx）'}
                 </button>
               </>
             ) : (
