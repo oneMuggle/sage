@@ -108,7 +108,7 @@ Sage 当前是单机单用户桌面架构（Electron + 本机 FastAPI 后端）�
 | 改造域 | 现有可复用模块 | 新建 / 扩展 |
 |---|---|---|
 | 部署运维 | `backend/main.py`（启动入口）、`backend/cli/web.py`（Web 模式启动器）、`npm run build:web`、`docs/technical/152-web-fallback-mode.md` | `scripts/deploy/sage-backend.service`、`scripts/deploy/nginx.conf.example`、`scripts/deploy/backup.sh`、部署文档 |
-| 认证与实例管理 | `SAGE_USER_DATA_DIR` / `SAGE_DB_PATH`（`backend/data/database.py:398`）、`LocalAuthMiddleware`（`backend/api/local_auth.py`）、`SecretBox`（`backend/services/secret_box.py`） | `backend/gateway/`（`app.py`、`auth/`、`router.py`、`instances.py`）、`backend/services/instance_supervisor.py`、`backend/api/auth_routes.py`、前端登录页 |
+| 认证与实例管理 | `SAGE_USER_DATA_DIR` / `SAGE_DB_PATH`（`backend/data/database.py:398`）、`LocalAuthMiddleware`（`backend/api/local_auth.py`）、`SecretBox`（`backend/services/secret_box.py`） | `backend/auth_gateway/`（`app.py`、`auth/`、`router.py`、`instances.py`）、`backend/services/instance_supervisor.py`、`backend/api/auth_routes.py`、前端登录页 |
 | 按用户推送 | `backend/api/chat_stream_registry.py`（多订阅者队列 fan-out）、`backend/orchestration/event_hub.py`、`notification_outbox` | `backend/services/user_channel_registry.py`、`backend/api/user_events_routes.py`、`src/shared/api/userEvents.ts` |
 | 知识库 | `backend/literature/fulltext_index.py`（FTS5 CJK bigram + 向量 + RRF）、`backend/tools/workspace_index.py`（增量索引）、`backend/memory/embedder.py`（OnnxEmbedder 离线向量）、`backend/services/document_parse/`、`backend/tools/parse_document_tool.py`、`backend/services/ocr/` | `backend/knowledge_service/`（`app.py`、`store.py`、`indexer.py`、`search.py`）、`backend/tools/kb_tools.py`、`src/pages/knowledge/` |
 | 应用台账 | `backend/services/external_services/{spec,builtin,registry,settings}.py`、`backend/services/job_registry.py`、`backend/services/scheduler.py`、`backend/tools/subprocess_util.py`、`backend/tools/permissions.py` | `backend/services/managed_services/`（`supervisor.py`、`probes.py`、`store.py`）、`backend/tools/http_request_tool.py`、前端应用台账看板 |
@@ -142,14 +142,14 @@ Sage 当前是单机单用户桌面架构（Electron + 本机 FastAPI 后端）�
 CREATE TABLE accounts (
   id TEXT PRIMARY KEY,            -- uuid
   username TEXT UNIQUE NOT NULL,
-  password_hash TEXT NOT NULL,    -- argon2id
+  password_hash TEXT NOT NULL,    -- stdlib scrypt（对 argon2id 的显式偏离，见 docs/technical/238 §2）
   display_name TEXT,
   role TEXT NOT NULL DEFAULT 'user',  -- user | admin
   disabled INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE auth_sessions (
-  id TEXT PRIMARY KEY,            -- 会话 cookie 值（随机 256bit）
+  id TEXT PRIMARY KEY,            -- sha256(会话 cookie 令牌)；库内不存明文
   account_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
@@ -306,14 +306,15 @@ ExternalServiceSpec(
 
 ### M2 · 认证网关与实例隔离（4–6 周）
 
-- [ ] `backend/gateway/`：登录/注销/会话、静态资源路由、实例反代
-- [ ] `accounts` / `auth_sessions` / `user_instances` 数据模型与迁移
-- [ ] `instance_supervisor`：端口分配、token 注入、探活、崩溃重启、停止回收
-- [ ] 每用户独立 `SAGE_USER_DATA_DIR` / `SAGE_DB_PATH`；P0 试点数据迁移脚本
-- [ ] 管理员账号管理（CLI 优先，Web 管理页次之）与认证审计
+- [x] `backend/auth_gateway/`：登录/注销/会话、静态资源路由、实例反代
+- [x] `accounts` / `auth_sessions` / `user_instances` 数据模型与迁移
+- [x] `instance_supervisor`：端口分配、token 注入、探活、崩溃重启、停止回收
+- [x] 每用户独立 `SAGE_USER_DATA_DIR` / `SAGE_DB_PATH`；P0 试点数据迁移脚本（`migrate-data` 子命令）
+- [x] 管理员账号管理（CLI 优先，Web 管理页次之）与认证审计 —— CLI + admin REST API + `audit.jsonl`；独立管理页 UI 不在本期
 - [ ] （可选）LDAP/OIDC Provider 适配
 
 验收：两个用户并发登录，会话、记忆、设置互不可见；杀掉用户实例进程后自动恢复；网关重启后用户重新认证可继续使用；安全评审（认证/用户数据）通过。
+（注：本地单测/集成已覆盖门禁与隔离注入；真机双用户并发验收待内网部署。）
 
 ### M3 · 按用户推送（2–3 周）
 
