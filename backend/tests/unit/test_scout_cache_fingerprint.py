@@ -65,8 +65,8 @@ def test_service_isolates_fingerprint(tmp_path, monkeypatch):
 
     service.put("goal-x", "s-1", {"facts": "A"}, fingerprint="fp-1")
 
-    assert service.get("goal-x", fingerprint="fp-1") == {"facts": "A"}
-    assert service.get("goal-x", fingerprint="fp-2") is None
+    assert service.get("goal-x", fingerprint="fp-1", scope="s-1") == {"facts": "A"}
+    assert service.get("goal-x", fingerprint="fp-2", scope="s-1") is None
 
 
 def test_purge_expired_removes_old_rows(tmp_path, monkeypatch):

@@ -73,6 +73,31 @@ describe('chatStreamStore · planProgress', () => {
     });
   });
 
+  it('scout detail 的 unchecked 进入 PlanStageState 且后续缺省事件不抹掉', () => {
+    const store = useChatStreamStore.getState();
+    store.startStream('s1', 'm1');
+    store.setPlanProgress('s1', {
+      stage: 'scout',
+      status: 'done',
+      kind: 'message',
+      text: '侦察完成',
+      detail: {
+        facts: [{ text: '事实', source: '' }],
+        unchecked: [{ text: '未能核实缓存 TTL', source: '' }],
+      },
+    });
+    let stage = selectSessionSlots(useChatStreamStore.getState(), 's1').planProgress?.[0];
+    expect(stage?.unchecked).toEqual([{ text: '未能核实缓存 TTL', source: '' }]);
+    store.setPlanProgress('s1', {
+      stage: 'scout',
+      status: 'done',
+      kind: 'message',
+      text: '后续事件',
+    });
+    stage = selectSessionSlots(useChatStreamStore.getState(), 's1').planProgress?.[0];
+    expect(stage?.unchecked).toEqual([{ text: '未能核实缓存 TTL', source: '' }]);
+  });
+
   it('clearStream 收尾后清空 planProgress', () => {
     const store = useChatStreamStore.getState();
     store.startStream('s1', 'm1');

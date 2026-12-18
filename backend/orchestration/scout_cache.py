@@ -64,16 +64,21 @@ def workspace_fingerprint(workspace: Optional[Path]) -> str:
         return ""
 
 
-def compute_cache_key(goal: str, fingerprint: str = "") -> str:
-    """归一化 goal + 工作区指纹 → sha256 hex（32 字节 → 64 hex）。
+def compute_cache_key(goal: str, fingerprint: str = "", scope: str = "") -> str:
+    """归一化 goal + 工作区指纹 + 会话隐私 scope → sha256 hex（64 hex）。
 
     归一化：strip + 连续空白折叠为单空格 + 小写。相同语义的 goal 应命中同一条
     缓存（即使措辞微调）；指纹变化（代码/依赖变更）时不命中。
+
+    2026-12-18：``scope`` 非空时拼入哈希材料 —— 侦察事实可能来自会话个性化
+    记忆，不同会话必须互相隔离（不跨会话串用）；``scope`` 为空串时与旧键
+    逐字一致（向后兼容）。
     """
     normalized = " ".join(goal.strip().split()).lower()
-    return hashlib.sha256(
-        f"{normalized}\x00{fingerprint}".encode()
-    ).hexdigest()
+    material = f"{normalized}\x00{fingerprint}"
+    if scope:
+        material = f"{material}\x00{scope}"
+    return hashlib.sha256(material.encode()).hexdigest()
 
 
 class ScoutCacheRepository:
@@ -133,10 +138,15 @@ class ScoutCacheService:
         self._ttl_ms = int(ttl_hours * 3600 * 1000)
         self._repo = ScoutCacheRepository()
 
-    def get(self, goal: str, fingerprint: str = "") -> Optional[Dict[str, Any]]:
-        """命中且未过期 → 返回 payload dict；否则 → None。"""
+    def get(
+        self, goal: str, fingerprint: str = "", scope: str = ""
+    ) -> Optional[Dict[str, Any]]:
+        """命中且未过期 → 返回 payload dict；否则 → None。
+
+        ``scope`` 需与写入时一致（会话隐私隔离；缺省空串 = 旧键语义）。
+        """
         try:
-            key = compute_cache_key(goal, fingerprint)
+            key = compute_cache_key(goal, fingerprint, scope)
             entry = self._repo.get(key)
             if entry is None:
                 return None
@@ -155,9 +165,9 @@ class ScoutCacheService:
         payload: Dict[str, Any],
         fingerprint: str = "",
     ) -> None:
-        """写入缓存。失败只记日志，不抛穿。"""
+        """写入缓存。失败只记日志，不抛穿。scope 同时进入缓存键与记录列。"""
         try:
-            key = compute_cache_key(goal, fingerprint)
+            key = compute_cache_key(goal, fingerprint, scope)
             now_ms = int(time.time() * 1000)
             self._repo.put(
                 cache_key=key,
