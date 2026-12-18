@@ -302,7 +302,7 @@ export function SwimlaneTimeline({ board, onSelectTask }: SwimlaneTimelineProps)
               <span
                 key={tick.ts}
                 data-testid={`swimlane-tick-${String(index)}`}
-                className="absolute top-0 text-[10px] text-text-muted tabular-nums whitespace-nowrap"
+                className="absolute top-0 text-ui-2xs text-text-muted tabular-nums whitespace-nowrap"
                 style={{
                   left: `${tick.pct}%`,
                   transform:
