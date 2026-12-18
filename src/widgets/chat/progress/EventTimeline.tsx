@@ -81,7 +81,7 @@ function eventColor(event: RunEvent): string {
   if (t.includes('succeeded') || t.includes('completed')) return 'text-green-600';
   if (t.includes('failed') || t.includes('error')) return 'text-red-500';
   if (t.includes('cancelled')) return 'text-text-muted';
-  if (t === 'task.stalled') return 'text-amber-500';
+  if (t === 'task.stalled') return 'text-warning';
   if (t.includes('retrying') || t.includes('blocked')) return 'text-amber-500';
   if (t.includes('running') || t.includes('started')) return 'text-primary';
   return 'text-text-secondary';
