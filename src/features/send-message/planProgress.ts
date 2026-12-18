@@ -227,7 +227,9 @@ export function reducePlanProgress(
     stage: base.stage,
     status: item.status,
     lines,
-    elapsedMs: item.elapsed_ms ?? base.elapsedMs,
+    // 同一阶段再次 started（如 code 零事实 explore 回退重试）时重置 elapsedMs，
+    // 避免沿用上一次尝试的旧耗时。
+    elapsedMs: item.elapsed_ms ?? (item.status === 'started' ? undefined : base.elapsedMs),
     ...(detailFacts && detailFacts.length > 0
       ? {
           facts: detailFacts,

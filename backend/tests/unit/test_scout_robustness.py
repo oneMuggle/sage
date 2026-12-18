@@ -293,6 +293,81 @@ async def test_web_backend_zero_facts_does_not_explore_fallback(monkeypatch):
     assert result is None or "scout_facts" not in (result or {})
 
 
+@pytest.mark.asyncio()
+async def test_code_zero_facts_timeout_skips_explore_fallback(monkeypatch):
+    client = FakeLLM(_COMPLEXITY_MEDIUM, _NO_CLARIFY)
+    _enable_preflight(monkeypatch, client, None, plan_scout_enabled=True)
+    monkeypatch.setattr(plan_preflight, "build_impact_seed", lambda *a, **k: None)
+
+    calls = {"n": 0}
+
+    async def fake_agent(*args, **kwargs):
+        calls["n"] += 1
+        raise TimeoutError()
+
+    monkeypatch.setattr(plan_preflight, "_run_scout_agent", fake_agent)
+    result = await plan_preflight.run_plan_preflight(
+        "重构 parse_config() 的超时处理", emit=None
+    )
+    # 超时不触发第二次 explore 回退（避免阻塞翻倍）。
+    assert calls["n"] == 1
+    assert result is None or "scout_facts" not in (result or {})
+
+
+@pytest.mark.asyncio()
+async def test_code_zero_positive_facts_but_unchecked_only_triggers_fallback(
+    monkeypatch,
+):
+    client = FakeLLM(_COMPLEXITY_MEDIUM, _NO_CLARIFY)
+    _enable_preflight(monkeypatch, client, None, plan_scout_enabled=True)
+    monkeypatch.setattr(plan_preflight, "build_impact_seed", lambda *a, **k: None)
+
+    results = [
+        "## 未检查\n- 未覆盖内容足够长\n",
+        "## 关键事实\n- 回退正事实内容足够长（来源：x）\n",
+    ]
+    calls = {"n": 0}
+
+    async def fake_agent(*args, **kwargs):
+        calls["n"] += 1
+        return results[min(calls["n"] - 1, len(results) - 1)]
+
+    monkeypatch.setattr(plan_preflight, "_run_scout_agent", fake_agent)
+    result = await plan_preflight.run_plan_preflight(
+        "重构 parse_config() 的超时处理", emit=None
+    )
+    assert calls["n"] == 2
+    assert result is not None
+    assert "回退正事实" in result.get("scout_facts", "")
+
+
+@pytest.mark.asyncio()
+async def test_explore_fallback_does_not_touch_scout_cache(monkeypatch):
+    from unittest.mock import MagicMock
+
+    cache = MagicMock()
+    cache.get.return_value = None
+    client = FakeLLM(_COMPLEXITY_MEDIUM, _NO_CLARIFY)
+    _enable_preflight(monkeypatch, client, None, plan_scout_enabled=True)
+    monkeypatch.setattr(plan_preflight, "_build_scout_cache_service", lambda: cache)
+    monkeypatch.setattr(plan_preflight, "build_impact_seed", lambda *a, **k: None)
+
+    calls = {"n": 0}
+
+    async def fake_agent(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return ""
+        return "## 关键事实\n- 回退正事实内容足够长（来源：x）\n"
+
+    monkeypatch.setattr(plan_preflight, "_run_scout_agent", fake_agent)
+    await plan_preflight.run_plan_preflight("重构 parse_config() 的超时处理", emit=None)
+    assert calls["n"] == 2
+    # 首次 code 尝试读缓存（miss、空结果不写）；explore 回退不读写缓存。
+    assert cache.get.call_count == 1
+    assert cache.put.call_count == 0
+
+
 # ---------------------------------------------------------------------------
 # 未检查负证据（UNKNOWN_NOT_CHECKED）
 # ---------------------------------------------------------------------------
@@ -358,6 +433,41 @@ class TestUncheckedNegativeEvidence:
     def test_to_detail_omits_unchecked_key_when_absent(self) -> None:
         detail = to_detail("## 关键事实\n- 甲方事实内容足够长\n")
         assert "unchecked" not in detail
+
+    def test_empty_unchecked_section_returns_empty_structure_without_leak(self) -> None:
+        # 空的 `## 未检查` 标题不应回退 bullet 解析泄漏成正向事实。
+        out = parse_structured_scout("## 未检查\n")
+        assert out == {"sections": [], "facts": [], "truncated": False}
+        detail = to_detail("## 未检查\n")
+        assert detail["facts"] == []
+        assert "unchecked" not in detail
+
+    def test_nested_unchecked_inside_impact_brief_is_skipped(self) -> None:
+        raw = (
+            "## 关键事实\n"
+            "- 甲方事实内容足够长（来源：a）\n"
+            "## 影响简报\n"
+            "- 不变量: A 不变\n"
+            "### 未检查\n"
+            "- 简报内子标题不应成为负证据\n"
+            "## 未检查\n"
+            "- 顶层未检查内容足够长\n"
+        )
+        out = parse_structured_scout(raw)
+        assert out is not None
+        assert [u["text"] for u in out["unchecked"]] == ["顶层未检查内容足够长"]
+
+    def test_unchecked_dedup_and_cap(self) -> None:
+        lines = ["- 未检查内容足够长"] * 3 + [
+            f"- 未检查条目{i}内容足够长" for i in range(20)
+        ]
+        raw = "## 未检查\n" + "\n".join(lines) + "\n"
+        out = parse_structured_scout(raw)
+        assert out is not None
+        unchecked = out["unchecked"]
+        assert len(unchecked) == 12
+        texts = [u["text"] for u in unchecked]
+        assert texts.count("未检查内容足够长") == 1
 
     def test_build_client_meta_json_allows_unchecked_only_detail(self) -> None:
         meta = build_client_meta_json(

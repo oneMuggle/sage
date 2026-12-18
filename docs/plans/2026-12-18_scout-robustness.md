@@ -17,18 +17,18 @@ round5 调研对预研侦察的剩余 P2 建议（原文）：「侦察模型路
 
 ## 涉及文件与模块
 
-| 文件 | 变更 |
-| --- | --- |
-| `backend/orchestration/llm_factory.py` | `apply_auto_routing_overlay(..., required_capabilities=None)` + `build_utility_llm_client(task_type=None, required_capabilities=None)` 透传能力过滤 |
-| `backend/orchestration/plan_preflight.py` | ① `scout_client = build_utility_llm_client(task_type="analysis", required_capabilities=["tool_use"]) or client`；② `_scout` 缓存 get/put 传 `scope=session_id or "global"`；③ code 后端零事实 → 通用 explore scout 回退重试一次 |
-| `backend/orchestration/scout_cache.py` | `compute_cache_key(goal, fingerprint="", scope="")`（scope 空保持旧键）；`ScoutCacheService.get(..., scope="")`；`put` 用传入 scope 进入 key |
-| `backend/orchestration/research_router.py` | `SCOUT_STRUCTURED_OUTPUT_TEMPLATE` 增可选小节 `## 未检查`（负证据，没有可省略） |
-| `backend/orchestration/scout_facts.py` | `未检查`（别名 `未检查范围`/`未覆盖`）小节单独解析为 `unchecked: [{text, source}]`，不进 `facts`/`sections`；`to_detail` 非空时附 `unchecked`；`build_client_meta_json` 允许仅 `unchecked` 的 detail |
-| `src/shared/api/types/chatAndEventTypes.ts` | `ScoutFactsMeta.unchecked?: ScoutFact[]` |
-| `src/features/send-message/planProgress.ts` | `PlanStageState.unchecked` + `parseUnchecked(detail)` + 单调合并 |
-| `src/widgets/chat/FactReconBlock.tsx` | 新增「未检查（UNKNOWN_NOT_CHECKED）」子块（`fact-recon-unchecked`，amber 样式，实时优先回落落库）；early-return 纳入 unchecked |
-| 测试 | `test_scout_robustness.py`（新增：路由参数/缓存 scope/零事实回退）、`test_scout_facts.py`（+未检查解析/隔离/落库允许）、`test_scout_cache*.py`（scope 隔离）、`test_llm_factory_utility.py`（能力透传）；前端 `planProgress`/`FactReconBlock` 测试 |
-| 文档 | `docs/technical/234-scout-robustness.md`（win7 §236，合并前再确认）+ README 行 |
+| 文件                                        | 变更                                                                                                                                                                                                                                               |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backend/orchestration/llm_factory.py`      | `apply_auto_routing_overlay(..., required_capabilities=None)` + `build_utility_llm_client(task_type=None, required_capabilities=None)` 透传能力过滤                                                                                                |
+| `backend/orchestration/plan_preflight.py`   | ① `scout_client = build_utility_llm_client(task_type="analysis", required_capabilities=["tool_use"]) or client`；② `_scout` 缓存 get/put 传 `scope=session_id or "global"`；③ code 后端零事实 → 通用 explore scout 回退重试一次                    |
+| `backend/orchestration/scout_cache.py`      | `compute_cache_key(goal, fingerprint="", scope="")`（scope 空保持旧键）；`ScoutCacheService.get(..., scope="")`；`put` 用传入 scope 进入 key                                                                                                       |
+| `backend/orchestration/research_router.py`  | `SCOUT_STRUCTURED_OUTPUT_TEMPLATE` 增可选小节 `## 未检查`（负证据，没有可省略）                                                                                                                                                                    |
+| `backend/orchestration/scout_facts.py`      | `未检查`（别名 `未检查范围`/`未覆盖`）小节单独解析为 `unchecked: [{text, source}]`，不进 `facts`/`sections`；`to_detail` 非空时附 `unchecked`；`build_client_meta_json` 允许仅 `unchecked` 的 detail                                               |
+| `src/shared/api/types/chatAndEventTypes.ts` | `ScoutFactsMeta.unchecked?: ScoutFact[]`                                                                                                                                                                                                           |
+| `src/features/send-message/planProgress.ts` | `PlanStageState.unchecked` + `parseUnchecked(detail)` + 单调合并                                                                                                                                                                                   |
+| `src/widgets/chat/FactReconBlock.tsx`       | 新增「未检查（UNKNOWN_NOT_CHECKED）」子块（`fact-recon-unchecked`，amber 样式，实时优先回落落库）；early-return 纳入 unchecked                                                                                                                     |
+| 测试                                        | `test_scout_robustness.py`（新增：路由参数/缓存 scope/零事实回退）、`test_scout_facts.py`（+未检查解析/隔离/落库允许）、`test_scout_cache*.py`（scope 隔离）、`test_llm_factory_utility.py`（能力透传）；前端 `planProgress`/`FactReconBlock` 测试 |
+| 文档                                        | `docs/technical/235-scout-robustness.md`（win7 §236）+ README 行                                                                                                                                                                     |
 
 ## 技术方案
 
@@ -43,13 +43,13 @@ round5 调研对预研侦察的剩余 P2 建议（原文）：「侦察模型路
 
 ## 实施步骤
 
-- [ ] 步骤 1：写计划文档（本文件）
-- [ ] 步骤 2：`llm_factory` 能力透传 + preflight `scout_client` 路由参数 + 单测
-- [ ] 步骤 3：`scout_cache` scope 进键 + `_scout` 传 scope + 单测
-- [ ] 步骤 4：code 零事实回退 explore + 单测
-- [ ] 步骤 5：负证据后端（template/解析/detail/client_meta）+ 单测
-- [ ] 步骤 6：负证据前端（types/planProgress/FactReconBlock）+ 测试
-- [ ] 步骤 7：门禁（ruff / py38 扫描 / tsc / eslint / prettier / architecture / 定向 vitest+pytest）+ 独立 code review 修复
+- [x] 步骤 1：写计划文档（本文件）
+- [x] 步骤 2：`llm_factory` 能力透传 + preflight `scout_client` 路由参数 + 单测
+- [x] 步骤 3：`scout_cache` scope 进键 + `_scout` 传 scope + 单测
+- [x] 步骤 4：code 零事实回退 explore + 单测
+- [x] 步骤 5：负证据后端（template/解析/detail/client_meta）+ 单测
+- [x] 步骤 6：负证据前端（types/planProgress/FactReconBlock）+ 测试
+- [x] 步骤 7：门禁（ruff / py38 扫描 / tsc / eslint / prettier / architecture / 定向 vitest+pytest）+ 独立 code review 修复
 - [ ] 步骤 8：技术章节（main §234 / win7 §236）+ README；双分支 PR → CI 绿 → squash 合并
 - [ ] 步骤 9：计划删除 docs PR 双分支 + worktree/分支清理 + 记忆更新
 
