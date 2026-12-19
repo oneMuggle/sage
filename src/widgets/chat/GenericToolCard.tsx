@@ -10,6 +10,7 @@ import type { ComponentType, ReactNode } from 'react';
 
 import { useI18n } from '../../shared/lib/i18n';
 import type { BlockedAction, ToolCall } from '../../shared/lib/store';
+import { parseToolCallEnvelope, toolErrorLabelKey } from '../../shared/lib/toolCallEnvelope';
 
 import { BlockedCard } from './BlockedCard';
 import { ToolCallTitle } from './MessageMarkdownParts';
@@ -58,6 +59,10 @@ export function GenericToolCard({
   const status = useToolStatus(tc);
   const meta = STATUS_META[status];
   const StatusIcon = meta.Icon;
+  // P1-1：结构化展示信封 + 类型化错误（code → i18n 标签 / retryable）。
+  const envelope = parseToolCallEnvelope(tc);
+  const typedError = envelope.error;
+  const displaySummary = envelope.display?.summary ?? null;
   const isBlocked = Boolean(tc.metadata?.blockReason);
   const hasImage = Boolean(tc.metadata?.imageData);
   const durationLabel = tc.durationMs != null ? formatDuration(tc.durationMs) : null;
@@ -103,6 +108,21 @@ export function GenericToolCard({
             data-testid="tool-error-summary"
           >
             {failure}
+          </span>
+        )}
+        {typedError && (
+          <span
+            data-testid="tool-error-code"
+            title={typedError.message}
+            className="text-ui-2xs text-error shrink-0 rounded border border-error/40 px-1"
+          >
+            {t(toolErrorLabelKey(typedError.code))}
+            {typedError.retryable ? ` · ${t('toolError.retryable')}` : ''}
+          </span>
+        )}
+        {displaySummary && (
+          <span data-testid="tool-display-summary" className="text-ui-2xs text-text-muted shrink-0">
+            {displaySummary}
           </span>
         )}
         {pluginOwner ? (

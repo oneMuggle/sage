@@ -422,7 +422,11 @@ class ReadFileTool(BaseTool):
             file_path = Path(path).expanduser()
 
             if not file_path.exists():
-                return ToolResult(success=False, error=f"文件不存在: {path}")
+                return ToolResult(
+                    success=False,
+                    error=f"文件不存在: {path}",
+                    error_info={"code": "not_found", "retryable": False},
+                )
 
             if not file_path.is_file():
                 return ToolResult(success=False, error=f"不是文件: {path}")
@@ -502,6 +506,14 @@ class ReadFileTool(BaseTool):
                     "max_read_bytes": max_bytes if truncated else None,
                     # LocalBridge P0: 整文件原始字节版本（与分页/截断无关）
                     "version": version,
+                },
+                display={
+                    "kind": "read",
+                    "summary": f"{len(lines)} 行",
+                    "details": {
+                        "total_lines": len(lines),
+                        "truncated": truncated,
+                    },
                 },
             )
 

@@ -354,6 +354,7 @@ class BashTool(BaseTool):
                 return ToolResult(
                     success=False,
                     error=f"命令执行超时（{timeout:g} 秒），子进程组已被终止",
+                    error_info={"code": "timeout", "retryable": True},
                 )
 
             stdout, out_truncated, _ = read_capped_output(stdout_path, cap=self._cfg.output_cap)
@@ -395,6 +396,18 @@ class BashTool(BaseTool):
             return ToolResult(
                 success=True,
                 content=self._decorate(content, shell, cwd),
+                display={
+                    "kind": "terminal",
+                    "summary": (
+                        f"exit {process.returncode}"
+                        if process.returncode is not None
+                        else "exit ?"
+                    ),
+                    "details": {
+                        "exit_code": process.returncode,
+                        "duration_seconds": round(duration, 3),
+                    },
+                },
             )
         finally:
             unlink_quietly(stdout_path)
