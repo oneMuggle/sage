@@ -225,6 +225,8 @@ def rerun_failed(
         raise HTTPException(status_code=404, detail="run not found")
     if run.status == "running":
         raise HTTPException(status_code=409, detail="run still running")
+    from backend.orchestration.planner import normalize_plan_acceptance
+
     detail = _run_detail(run)
     if not detail.plan:
         raise HTTPException(status_code=409, detail="run has no plan to rebuild")
@@ -304,6 +306,11 @@ def rerun_failed(
         # 并行写冲突预警的输入（归一化在 override 分支统一做）。
         if isinstance(item.get("writes"), list) and item["writes"]:
             entry["writes"] = [str(scope) for scope in item["writes"]]
+        # P2（2026-12-18）：重跑保留验收标准 —— 否则重试/自动续跑后
+        # task_review 与计划级「模板验收标准」核对清单丢失。
+        acceptance = normalize_plan_acceptance(item.get("acceptance"))
+        if acceptance:
+            entry["acceptance"] = acceptance
         if status == "done":
             entry["preset_output"] = (
                 str(task.get("output_preview") or "").strip()
@@ -646,9 +653,10 @@ _PLAN_ITEMS_PROMPT = """你是编排计划结构化助手。以下是一份用�
 3. depends_on 只引用更早任务的 id（t1、t2…）；任务总数不超过 {max_tasks} 个。
 4. 可选 parent_task_id 表示所属父任务，只引用更早任务的 id；它只影响归属和展示，不创建执行依赖。
 5. 可选 writes 字段：本任务预计写入的仓库相对路径/目录前缀列表（仅用于并行写冲突预警；不确定则省略）。
+6. 可选 acceptance 字段：该任务可检验的验收标准（一两句话；计划文本已给出则保留原意，否则可省略或空串）。
 
 只返回 JSON（无 markdown 围栏、无多余文本）:
-{{"tasks": [{{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher", "writes": []}}], "reasoning": "拆解策略说明"}}"""
+{{"tasks": [{{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher", "writes": [], "acceptance": ""}}], "reasoning": "拆解策略说明"}}"""
 
 
 #: 计划修订 prompt（2026-10-26）。给定当前计划 + 用户自然语言修订说明，
@@ -662,15 +670,16 @@ _PLAN_REVISION_PROMPT = """你是编排计划修订助手。下面是一份正�
 {text}
 
 要求:
-1. 只改动修订说明涉及的任务；未提及的任务必须原样保留（description、依赖关系与 writes 逐字不变）。
+1. 只改动修订说明涉及的任务；未提及的任务必须原样保留（description、依赖关系、writes 与 acceptance 逐字不变）。
 2. 每个任务的 description 必须自包含——执行者只能看到它，看不到本计划全文；把该步骤做什么/涉及对象/预期产出写清楚，并给出可检验的完成定义（验收标准）。
 3. agent_hint 从这些角色中选最合适的一个（无法确定则省略）: researcher / coder / writer / reviewer / memory_manager
 4. depends_on 只引用更早任务的 id（t1、t2…）；任务总数不超过 {max_tasks} 个。
 5. 可选 parent_task_id 表示所属父任务，只引用更早任务的 id；它只影响归属和展示，不创建执行依赖。
 6. 可选 writes 字段：本任务预计写入的仓库相对路径/目录前缀列表（仅用于并行写冲突预警；不确定则省略）。
+7. 可选 acceptance 字段：该任务可检验的验收标准（一两句话；未提及的任务原样保留，新任务可省略或空串）。
 
 只返回 JSON（无 markdown 围栏、无多余文本）:
-{"tasks": [{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher", "writes": []}], "reasoning": "本次修订做了什么"}"""
+{"tasks": [{"id": "t1", "title": "短标题", "description": "自包含目标", "depends_on": [], "parent_task_id": null, "agent_hint": "researcher", "writes": [], "acceptance": ""}], "reasoning": "本次修订做了什么"}"""
 
 
 class PlanItemsRequest(BaseModel):
@@ -692,6 +701,8 @@ class PlanItem(BaseModel):
     writes: List[str] = Field(default_factory=list)
     # P1-5：同波重叠对端 task_id（响应前由 annotate_plan_write_overlaps 注解）。
     write_overlap_with: List[str] = Field(default_factory=list)
+    # P2（2026-12-18）：验收标准（模板/LLM 结构化字段，可缺省）。
+    acceptance: Optional[str] = None
 
 
 class PlanItemsResponse(BaseModel):
@@ -746,7 +757,10 @@ async def plan_items(body: PlanItemsRequest) -> PlanItemsResponse:
       无法解析为任务列表（前端 toast 引导回落单 agent 执行按钮）。
     """
     from backend.orchestration.llm_factory import build_llm_client_from_settings
-    from backend.orchestration.planner import MAX_PLAN_TASKS
+    from backend.orchestration.planner import (
+        MAX_PLAN_TASKS,
+        normalize_plan_acceptance,
+    )
 
     if body.current_plan is not None and len(body.current_plan) > MAX_CURRENT_PLAN_ITEMS:
         raise HTTPException(
@@ -803,6 +817,9 @@ async def plan_items(body: PlanItemsRequest) -> PlanItemsResponse:
                 task.get("_parent_placeholder") or ""
             ),
             "writes": list(task["parameters"].get("writes") or []),
+            "acceptance": normalize_plan_acceptance(
+                task["parameters"].get("acceptance")
+            ),
         }
         for index, task in enumerate(tasks, 1)
     ]
@@ -825,6 +842,7 @@ async def plan_items(body: PlanItemsRequest) -> PlanItemsResponse:
             parent_task_id=entry["parent_task_id"],
             writes=entry["writes"],
             write_overlap_with=entry.get("write_overlap_with", []),
+            acceptance=entry.get("acceptance"),
         )
         for entry in raw_items
     ]

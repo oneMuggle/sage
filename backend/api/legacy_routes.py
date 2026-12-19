@@ -1192,6 +1192,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     # 归一为 {task_id, agent_id, goal, depends_on} 列表 —— 下游
                     # plan_block / init / task_plan 事件同构。override 路径透传
                     # 自带 task_id；decompose 路径从 Task 对象重新编号 t1..tN。
+                    from backend.orchestration.planner import (
+                        normalize_plan_acceptance,
+                    )
                     from backend.orchestration.write_scope import (
                         annotate_plan_write_overlaps,
                         normalize_write_scopes,
@@ -1213,6 +1216,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 "complexity": it.get("complexity"),
                                 # P1-5（2026-12-11）：写范围（告警用，不做硬锁）。
                                 "writes": normalize_write_scopes(it.get("writes")),
+                                # P2（2026-12-18）：验收标准透传（override 可选）。
+                                "acceptance": normalize_plan_acceptance(
+                                    it.get("acceptance")
+                                ),
                             }
                             for it in data.plan_override
                         ]
@@ -1243,6 +1250,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 "complexity": t.parameters.get("complexity"),
                                 # P1-5（2026-12-11）：写范围（planner 可选声明）。
                                 "writes": list(t.parameters.get("writes") or []),
+                                # P2（2026-12-18）：模板验收标准透传（可选）。
+                                "acceptance": normalize_plan_acceptance(
+                                    t.parameters.get("acceptance")
+                                ),
                             }
                             for i, t in enumerate(plan_tasks, 1)
                         ]

@@ -105,6 +105,80 @@ def _make_lane(registries, task, *, worktree=None, acceptance_checks=None):
 class TestTddGateLoop:
     """TDD 循环核心行为。"""
 
+    def test_reviewer_receives_acceptance_criteria_when_supported(
+        self, registries, tmp_path
+    ):
+        """P2（2026-12-18）：task.parameters 带验收标准时传给接受该 kwarg 的 reviewer。"""
+        task = Task(
+            task_id=f"task-tdd-{id(object()):x}",
+            name="tdd-test",
+            description="TDD loop test",
+            parameters={"acceptance_criteria": "验收：单元测试通过"},
+            packet=TaskPacket(objective="test", workflow_mode="tdd"),
+        )
+        registries["task_repo"].create(task)
+        lane = _make_lane(
+            registries, task,
+            worktree=str(tmp_path),
+            acceptance_checks=[["false"]],
+        )
+        seen = []
+
+        async def agent_runner(task_obj, agent_id):
+            return {"output": "attempt"}
+
+        async def task_reviewer(**kwargs):
+            seen.append(kwargs)
+            return {"verdict": "fail", "reason": "缺测试"}
+
+        executor = LaneExecutor(
+            lane_registry=registries["lane_registry"],
+            task_registry=registries["task_registry"],
+            event_recorder=registries["event_recorder"],
+            agent_runner=agent_runner,
+            task_reviewer=task_reviewer,
+        )
+        asyncio.run(executor.execute_lane(lane))
+        assert seen
+        assert seen[0].get("acceptance_criteria") == "验收：单元测试通过"
+
+    def test_narrow_reviewer_signature_without_criteria_kwarg_still_works(
+        self, registries, tmp_path
+    ):
+        """旧窄签名 reviewer（不接受 acceptance_criteria）不因签名探测崩溃。"""
+        task = Task(
+            task_id=f"task-tdd-{id(object()):x}",
+            name="tdd-test",
+            description="TDD loop test",
+            parameters={"acceptance_criteria": "验收：单元测试通过"},
+            packet=TaskPacket(objective="test", workflow_mode="tdd"),
+        )
+        registries["task_repo"].create(task)
+        lane = _make_lane(
+            registries, task,
+            worktree=str(tmp_path),
+            acceptance_checks=[["false"]],
+        )
+        calls = []
+
+        async def agent_runner(task_obj, agent_id):
+            return {"output": "attempt"}
+
+        async def task_reviewer(goal, implementer_output, tdd_snapshot, acceptance_report):
+            calls.append(1)
+            return {"verdict": "pass", "reason": "ok"}
+
+        executor = LaneExecutor(
+            lane_registry=registries["lane_registry"],
+            task_registry=registries["task_registry"],
+            event_recorder=registries["event_recorder"],
+            agent_runner=agent_runner,
+            task_reviewer=task_reviewer,
+        )
+        result = asyncio.run(executor.execute_lane(lane))
+        assert calls == [1]
+        assert result["status"] == "succeeded"
+
     def test_acceptance_failure_triggers_tdd_loop(self, registries, tmp_path):
         """acceptance 失败 + tdd 模式 + reviewer 判 fail → agent_runner 被多次调用。"""
         task = _make_task(registries, workflow_mode="tdd")

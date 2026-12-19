@@ -349,3 +349,45 @@ async def test_plan_items_carries_writes_and_overlap_annotation():
     assert items["t2"]["write_overlap_with"] == ["t1"]
     # t3 依赖 t1 → 第二波（串行），不与 t1 并发 → 不告警
     assert items["t3"]["write_overlap_with"] == []
+
+
+@pytest.mark.asyncio()
+async def test_plan_items_carries_acceptance():
+    """P2（2026-12-18）：LLM 输出的 acceptance 进入 items（修订往返不丢验收标准）。"""
+    response = json.dumps(
+        {
+            "tasks": [
+                {"id": "t1", "title": "A", "description": "a"},
+                {
+                    "id": "t2",
+                    "title": "B",
+                    "description": "b",
+                    "acceptance": " 单元测试通过 ",
+                },
+            ],
+            "reasoning": "r",
+        },
+        ensure_ascii=False,
+    )
+    with patch(
+        "backend.orchestration.llm_factory.build_llm_client_from_settings",
+        return_value=FakeLLM(response),
+    ):
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as ac:
+            resp = await ac.post(PLAN_ITEMS_PATH, json={"text": "计划"})
+
+    assert resp.status_code == 200, resp.text
+    items = {it["task_id"]: it for it in resp.json()["items"]}
+    assert items["t1"]["acceptance"] is None
+    assert items["t2"]["acceptance"] == "单元测试通过"
+
+
+def test_plan_items_prompts_mention_acceptance():
+    """两个 prompt 都要求输出 / 保留 acceptance（修订时未提及任务原样保留）。"""
+    from backend.api.orch_routes import _PLAN_ITEMS_PROMPT, _PLAN_REVISION_PROMPT
+
+    assert "acceptance" in _PLAN_ITEMS_PROMPT
+    assert "acceptance" in _PLAN_REVISION_PROMPT
+    assert "完成定义（验收标准）" in _PLAN_REVISION_PROMPT

@@ -39,6 +39,7 @@ from backend.orchestration.pause_state import PauseState
 from backend.orchestration.plan_approval_gate import enforce_plan_approval
 from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_hierarchy
 from backend.orchestration.plan_revisions import record_plan_revision
+from backend.orchestration.planner import normalize_plan_acceptance
 from backend.orchestration.prompt_cache_gate import PromptCacheGate
 from backend.orchestration.report_schema import Assertion
 from backend.orchestration.run_event_adapter import build_run_event_sink
@@ -241,6 +242,9 @@ class ChatTaskState:
     # M7（2026-12-04）：本任务的级联策略覆盖（fail/skip/continue）。
     # None = 跟随 ``OrchSettings.cascade_policy`` 全局默认。
     cascade_policy: Optional[str] = None
+    # P2（2026-12-18）：计划验收标准（模板/LLM acceptance）—— 透传给
+    # task_review / 计划级 reviewer 核对清单；None = 无。
+    acceptance_criteria: Optional[str] = None
     # P2-S（2026-12-16）：子代理运行中 report 工具汇报（子→父）——
     # 进聚合块 / background_snapshot / conductor 系统通知。
     reports: Optional[List[Dict[str, Any]]] = None
@@ -283,6 +287,27 @@ def build_acceptance_block(states: Iterable[ChatTaskState]) -> str:
     lines = ["## 验收检查结果", "", header]
     lines.extend(failed_lines)
     return "\n".join(lines)
+
+
+def build_template_acceptance_block(states: Iterable[ChatTaskState]) -> str:
+    """P2（2026-12-18）：计划验收标准 → 计划级 reviewer 输入区块。
+
+    逐任务列出结构化 acceptance（来自计划模板/LLM acceptance 字段）；无任何
+    条目返回空串（既有 review 目标逐字不变）。
+    """
+    lines: List[str] = []
+    for state in states:
+        criteria = getattr(state, "acceptance_criteria", None)
+        if isinstance(criteria, str) and criteria.strip():
+            tid = getattr(state, "task_id", "?")
+            lines.append(f"- [{tid}] {criteria.strip()[:300]}")
+    if not lines:
+        return ""
+    return (
+        "## 模板验收标准\n"
+        "以下为计划步骤声明的验收标准（逐项核对实现是否满足）：\n"
+        + "\n".join(lines)
+    )
 
 
 # P2-9 (2026-08-14): 进程内活动 dispatcher 注册表 —— 供 run 级 cancel 端点
@@ -1728,6 +1753,8 @@ class ChatDispatcher(SubagentMessagingMixin):
                 task_id = safe_id
             followup_of = raw.get("followup_of")
             plan_item = self._plan_by_id.get(task_id)
+            raw_acceptance = plan_item.get("acceptance") if plan_item else None
+            acceptance_criteria = normalize_plan_acceptance(raw_acceptance)
             plan_parent_task_id = (
                 plan_item.get("parent_task_id") if plan_item else None
             )
@@ -1772,6 +1799,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                 followup_degraded=followup_degraded,
                 parent_tool_call_id=self._current_tool_call_id,
                 cascade_policy=cascade_policy,
+                acceptance_criteria=acceptance_criteria,
             )
             if followup_of is not None and state.followup_parent_id is None:
                 logger.warning(
@@ -2358,6 +2386,9 @@ class ChatDispatcher(SubagentMessagingMixin):
             "scratch_dir": str(scratch_dir),
             "workspace_dir": str(workspace_dir) if workspace_dir else None,
         }
+        if state.acceptance_criteria:
+            # P2（2026-12-18）：计划验收标准透传给 LaneExecutor/task_review。
+            parameters["acceptance_criteria"] = state.acceptance_criteria
         # M12 (2026-12-04): 事实账本回读 —— 规划期已确认的事实随任务包下发
         # 给子代理，减少重复侦察。账本不可用/无事实时保持原 prompt 不变。
         from backend.orchestration.fact_context import load_fact_context
@@ -3608,6 +3639,13 @@ class ChatDispatcher(SubagentMessagingMixin):
             # Round 4 (2026-09-19): 验收检查结果注入 reviewer 输入
             # （advisory → 经 NEGATIVE_EVIDENCE 规则联动 verdict）。
             acceptance_block = build_acceptance_block(states)
+            template_block = build_template_acceptance_block(states)
+            if template_block:
+                acceptance_block = (
+                    f"{acceptance_block}\n\n{template_block}"
+                    if acceptance_block
+                    else template_block
+                )
             review = await self._run_review(
                 aggregated,
                 acceptance_block=acceptance_block,

@@ -411,3 +411,107 @@ def test_build_verification_nudge_tolerates_non_dict_items():
     from backend.tools.todo_tool import build_verification_nudge
 
     assert build_verification_nudge([1, 2, 3]) is None  # type: ignore[list-item]
+
+
+# ---------------------------------------------------------------------------
+# P2（2026-12-18）：depends_on 依赖校验 + 阻塞标注
+# ---------------------------------------------------------------------------
+
+
+def test_validate_todos_accepts_depends_on_string_list():
+    from backend.tools.todo_tool import validate_todos
+
+    assert (
+        validate_todos(
+            [
+                {"content": "调研", "status": "pending"},
+                {"content": "实现", "status": "pending", "depends_on": ["调研"]},
+            ]
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_deps",
+    [
+        "调研",
+        [""],
+        ["   "],
+        [123],
+        ["x" * 201],
+        [f"d{i}" for i in range(11)],
+    ],
+)
+def test_validate_todos_rejects_bad_depends_on(bad_deps):
+    from backend.tools.todo_tool import validate_todos
+
+    errors = validate_todos(
+        [{"content": "实现", "status": "pending", "depends_on": bad_deps}]
+    )
+    assert errors
+
+
+def test_unmet_dependencies_matches_by_content_and_ignores_self():
+    from backend.tools.todo_tool import unmet_dependencies
+
+    todos = [
+        {"content": "调研", "status": "completed"},
+        {"content": "实现", "status": "in_progress"},
+        {
+            "content": "测试",
+            "status": "pending",
+            "depends_on": ["调研", "实现", "缺失项", "测试", ""],
+        },
+    ]
+    assert unmet_dependencies(todos[2], todos) == ["实现", "缺失项"]
+
+
+def test_render_checklist_marks_blocked_items_and_truncates():
+    from backend.tools.todo_tool import render_checklist
+
+    todos = [
+        {"content": "A", "status": "pending"},
+        {"content": "B", "status": "pending"},
+        {"content": "C", "status": "pending"},
+        {"content": "D", "status": "pending"},
+        {
+            "content": "汇总",
+            "status": "pending",
+            "depends_on": ["A", "B", "C", "D"],
+        },
+        {"content": "完成态", "status": "completed", "depends_on": ["A"]},
+    ]
+    checklist = render_checklist(todos)
+    assert "- [ ] 汇总（被阻塞：等待「A、B、C」…完成）" in checklist
+    assert "- [ ] A（被阻塞" not in checklist
+    assert "- [x] 完成态" in checklist
+    assert "完成态（被阻塞" not in checklist
+
+
+def test_todo_write_roundtrips_depends_on_and_renders_blocked():
+    tool = TodoWriteTool()
+    result = tool.execute(
+        todos=[
+            {"content": "a", "status": "completed"},
+            {"content": "b", "status": "pending", "depends_on": ["a"]},
+            {"content": "c", "status": "pending", "depends_on": ["b"]},
+        ]
+    )
+    assert result.success is True
+    assert "（被阻塞：等待「b」完成）" in result.content["checklist"]
+    stored = get_todo_store().get(ANONYMOUS_SESSION_ID)
+    assert stored[2]["depends_on"] == ["b"]
+
+
+def test_validate_todos_rejects_duplicate_content_after_trim():
+    from backend.tools.todo_tool import validate_todos
+
+    errors = validate_todos(
+        [
+            {"content": "调研", "status": "pending"},
+            {"content": " 调研 ", "status": "completed"},
+        ]
+    )
+    assert errors
+    assert any("重复" in msg for msg in errors)

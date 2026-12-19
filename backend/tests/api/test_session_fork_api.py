@@ -434,3 +434,26 @@ def test_fork_mid_copy_failure_leaves_no_orphan(monkeypatch):
     assert {r["session_id"] for r in rows} == {source.id}
     # 源会话消息未被触碰
     assert len(MessageRepository().get_by_session(source.id)) == 5
+
+
+@pytest.mark.asyncio()
+async def test_fork_inherits_session_todos_snapshot(client):
+    """P2（2026-12-18）：fork 继承源会话 todo 快照（回退/分叉分支不丢任务板）。"""
+    from backend.data.session_todo_repo import SessionTodoRepository
+
+    create = await client.post(f"{PREFIX}/sessions", json={"title": "todo 继承"})
+    source_id = create.json()["id"]
+    _seed_messages(source_id, n=2)
+    todos = [
+        {"content": "调研", "status": "completed"},
+        {"content": "实现", "status": "in_progress"},
+    ]
+    SessionTodoRepository().upsert(source_id, todos)
+
+    resp = await client.post(f"{PREFIX}/sessions/{source_id}/fork", json={})
+    assert resp.status_code == 200, resp.text
+    forked = resp.json()
+
+    assert SessionTodoRepository().get(forked["id"]) == todos
+    # 源会话清单不受影响
+    assert SessionTodoRepository().get(source_id) == todos

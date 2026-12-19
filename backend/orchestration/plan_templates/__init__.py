@@ -254,6 +254,10 @@ def build_template_raw_tasks(
             "depends_on": list(task.depends_on),
             "task_type": source.get("task_type") or "general",
         }
+        if task.acceptance:
+            # P2（2026-12-18）：验收标准保留结构化字段（供 task_review /
+            # 计划级 reviewer 使用）；description 仍含文本供展示。
+            entry["acceptance"] = task.acceptance
         for key in ("agent_hint", "estimated_iterations", "complexity"):
             if key in parameters:
                 entry[key] = parameters[key]

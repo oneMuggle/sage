@@ -58,23 +58,48 @@ def open_todo_items(todos: Optional[Iterable[Any]]) -> List[Dict[str, Any]]:
     return items
 
 
-def _render_items(items: List[Dict[str, Any]], limit: int) -> str:
+def _blocked_suffix(
+    item: Dict[str, Any], all_todos: Optional[List[Dict[str, Any]]]
+) -> str:
+    """P2（2026-12-18）：未满足 depends_on 依赖 → 阻塞标注后缀（缺省空串）。"""
+    if not all_todos:
+        return ""
+    try:
+        from backend.tools.todo_tool import unmet_dependencies
+
+        unmet = unmet_dependencies(item, all_todos)
+    except Exception:  # noqa: BLE001 — 注入是增强，失败按无依赖处理
+        return ""
+    if not unmet:
+        return ""
+    shown = "、".join(unmet[:3])
+    more = "…" if len(unmet) > 3 else ""
+    return f"（被阻塞：等待「{shown}」{more}完成）"
+
+
+def _render_items(
+    items: List[Dict[str, Any]],
+    limit: int,
+    all_todos: Optional[List[Dict[str, Any]]] = None,
+) -> str:
     lines: List[str] = []
     for item in items[:limit]:
         line = "- [ ] " + str(item.get("content") or "").strip()
         if item.get("status") == "in_progress":
             line += "（进行中）"
+        line += _blocked_suffix(item, all_todos)
         lines.append(line)
     return "\n".join(lines)
 
 
 def build_todo_block(todos: Optional[Iterable[Any]]) -> Optional[str]:
     """pending/in_progress 清单 → 尾部 system 块；无未完成项返回 None。"""
-    items = open_todo_items(todos)
+    raw_todos = [t for t in todos if isinstance(t, dict)] if todos else []
+    items = open_todo_items(raw_todos)
     if not items:
         return None
     shown = items[:MAX_INJECTED_ITEMS]
-    body = _render_items(shown, MAX_INJECTED_ITEMS)
+    body = _render_items(shown, MAX_INJECTED_ITEMS, raw_todos)
     if len(items) > len(shown):
         body += f"\n（另有 {len(items) - len(shown)} 项未列出）"
     block = (
@@ -115,10 +140,11 @@ def build_todo_gate_reminder(session_id: Optional[str]) -> Optional[str]:
     """收尾闸门提醒（``SAGE_TODO_GATE=0`` 关闭；无未完成项返回 None）。"""
     if not _env_enabled("SAGE_TODO_GATE"):
         return None
-    items = open_todo_items(_load_session_todos(session_id))
+    stored = _load_session_todos(session_id)
+    items = open_todo_items(stored)
     if not items:
         return None
-    body = _render_items(items, MAX_GATE_ITEMS)
+    body = _render_items(items, MAX_GATE_ITEMS, stored or [])
     extra = (
         f"\n（另有 {len(items) - MAX_GATE_ITEMS} 项未列出）"
         if len(items) > MAX_GATE_ITEMS

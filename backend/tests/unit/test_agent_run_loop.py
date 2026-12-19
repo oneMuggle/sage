@@ -1678,3 +1678,72 @@ async def test_run_loop_todo_gate_env_off(monkeypatch):
 
     assert agent.llm_client.chat.await_count == 2
 
+
+# ==================== P2: 可选 tool-less 完成 verifier 闸门 ====================
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_completion_verifier_nudges_once_when_enabled(monkeypatch):
+    """SAGE_COMPLETION_VERIFIER=1 + verifier 否决 → 注入一次提醒继续，随后正常收尾。"""
+    monkeypatch.setenv("SAGE_COMPLETION_VERIFIER", "1")
+    agent = _gate_agent_side_effect(
+        [
+            _make_response(content="草稿答案"),
+            _make_response(content="最终答案"),
+        ]
+    )
+    messages = [{"role": "user", "content": "修好登录 bug"}]
+    reminder_mock = AsyncMock(side_effect=["verifier-reminder", None])
+    with patch(
+        "backend.chat.completion_verifier.build_completion_verifier_reminder",
+        new=reminder_mock,
+    ):
+        events = []
+        async for evt in agent.run_loop(messages):
+            events.append(evt)
+
+    assert agent.llm_client.chat.await_count == 2
+    assert reminder_mock.await_count == 1
+    assert any(
+        m.get("role") == "system" and m.get("content") == "verifier-reminder"
+        for m in messages
+    )
+    done_evt = next(e for e in events if e.state == AgentState.DONE)
+    assert done_evt.content == "最终答案"
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_completion_verifier_default_off_skips_verifier(monkeypatch):
+    """默认关：env 未设置时 verifier 不被调用，单轮直接 DONE。"""
+    monkeypatch.delenv("SAGE_COMPLETION_VERIFIER", raising=False)
+    agent = _gate_agent_side_effect([_make_response(content="答案是 42")])
+    verify_mock = AsyncMock(side_effect=AssertionError("verifier 不应被调用"))
+    with patch(
+        "backend.chat.completion_verifier.verify_completion", new=verify_mock
+    ):
+        async for _ in agent.run_loop(
+            [{"role": "user", "content": "问题"}]
+        ):
+            pass
+
+    assert agent.llm_client.chat.await_count == 1
+    assert verify_mock.await_count == 0
+
+
+@pytest.mark.asyncio()
+async def test_run_loop_completion_verifier_error_fails_open(monkeypatch):
+    """闸门异常不打断主循环（异常放行，仍正常 DONE）。"""
+    monkeypatch.setenv("SAGE_COMPLETION_VERIFIER", "1")
+    agent = _gate_agent_side_effect([_make_response(content="答案")])
+    with patch(
+        "backend.chat.completion_verifier.build_completion_verifier_reminder",
+        new=AsyncMock(side_effect=RuntimeError("boom")),
+    ):
+        events = []
+        async for evt in agent.run_loop([{"role": "user", "content": "问题"}]):
+            events.append(evt)
+
+    assert agent.llm_client.chat.await_count == 1
+    done_evt = next(e for e in events if e.state == AgentState.DONE)
+    assert done_evt.content == "答案"
+
