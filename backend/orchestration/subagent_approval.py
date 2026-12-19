@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
+from backend.domain.tool_names import MCP_TOOL_PREFIX
 from backend.tools.bash_validation import BashRisk, validate_bash
 from backend.tools.permissions import (
     PermissionDecision,
@@ -82,6 +83,10 @@ class AutoApproveEnforcer:
         # 边界类升级（写工作区外 / 边界解析失败）永不自动批准。
         reason = decision.reason or ""
         if any(marker in reason for marker in _BOUNDARY_REASON_MARKERS):
+            return decision
+
+        # MCP 外部工具可触达任意外部系统：编排自动批准不覆盖（逐次人工）。
+        if tool_name.startswith(MCP_TOOL_PREFIX):
             return decision
 
         # 执行面工具：只有能验证为非危险命令才自动批准。

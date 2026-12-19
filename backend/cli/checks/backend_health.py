@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 
 from backend.cli.doctor import CheckResult, Severity, register
+from backend.config import backend_connect_host
 
 
 @register
@@ -18,7 +19,7 @@ class BackendHealthCheck:
 
     def run(self) -> CheckResult:
         port = os.environ.get("PYTHON_BACKEND_PORT", "8765")
-        url = f"http://127.0.0.1:{port}/health"
+        url = f"http://{backend_connect_host()}:{port}/health"
         try:
             req = urllib.request.Request(url, method="GET")
             with urllib.request.urlopen(req, timeout=self.TIMEOUT_SECONDS) as resp:

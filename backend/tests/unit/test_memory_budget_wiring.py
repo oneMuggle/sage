@@ -62,6 +62,7 @@ def test_manager_layered_budget_truncates_and_marks(tmp_db_path):
     assert estimate_tokens(text) <= 700
     assert len(hits) <= 10
 
+<<<<<<< HEAD
     # 无预算路径不应用分层截断；单条预览仍受 preview_chars 上限约束
     # （win7 用 prune_for_context 折叠，main 用直接切片，两者都 ≤ 100 字符）。
     legacy_text, legacy_hits = manager.get_context_with_hits()
@@ -69,6 +70,14 @@ def test_manager_layered_budget_truncates_and_marks(tmp_db_path):
     legacy_episodic = [h for h in legacy_hits if h["memory_type"] == "episodic"]
     assert legacy_episodic
     assert len(legacy_episodic[0]["preview"]) <= 100
+=======
+    # 无预算路径：单条 preview 预算仍为 100 字符，但注入前经 recall_pruner
+    # 裁剪（头段保留 + 裁剪标记），不再是无标记硬截断。
+    legacy_text, _ = manager.get_context_with_hits()
+    assert "记忆已按预算截断" not in legacy_text
+    assert "记" * 40 in legacy_text
+    assert "已裁剪" in legacy_text
+>>>>>>> origin/main
 
 
 def test_working_and_summary_layers_respect_budget(tmp_db_path):

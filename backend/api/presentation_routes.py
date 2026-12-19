@@ -276,9 +276,12 @@ def refresh_templates_endpoint() -> TemplateRefreshResponse:
 
 @router.post("/render-svgs", response_model=RenderResponse)
 def render_svgs_endpoint(req: RenderSvgRequest) -> RenderResponse:
+<<<<<<< HEAD
     if not req.svg_slides:
         # pydantic v1 的 min_length 不作用于 list，这里显式拒绝以对齐 v2 的 422。
         raise HTTPException(status_code=422, detail="svg_slides 不能为空")
+=======
+>>>>>>> origin/main
     output_path = _resolve_output(req.workspace_path, req.filename)
     template_roots = _resolve_template_roots(req.template_ids)
     motion = _resolve_motion(req.motion, len(req.svg_slides))

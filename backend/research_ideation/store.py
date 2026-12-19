@@ -6,7 +6,11 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+<<<<<<< HEAD
 from typing import Optional, Tuple
+=======
+from typing import Optional
+>>>>>>> origin/main
 
 from backend.data.database import _SQLITE_LOCK, Database
 from backend.research_ideation.models import (
@@ -112,7 +116,11 @@ class IdeationSessionRepository:
                 raise ValueError(f"Ideation session {session.id} not found")
 
     @staticmethod
+<<<<<<< HEAD
     def _serialize_turns(turns: Tuple[IdeationTurn, ...]) -> str:
+=======
+    def _serialize_turns(turns: tuple[IdeationTurn, ...]) -> str:
+>>>>>>> origin/main
         return json.dumps(
             [
                 {
@@ -246,7 +254,11 @@ def _brief_from_dict(data: dict) -> RQBrief:
     )
 
 
+<<<<<<< HEAD
 def _predictions_from_dict(raw: object) -> Tuple[FalsificationPrediction, ...]:
+=======
+def _predictions_from_dict(raw: object) -> tuple[FalsificationPrediction, ...]:
+>>>>>>> origin/main
     """从 JSON 还原可证伪性预测列表（容错：非列表/非字典元素跳过）。"""
     if not isinstance(raw, list):
         return ()

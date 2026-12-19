@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from backend.orchestration.agent_executor import wrap_agent_runner
 from backend.orchestration.events import EventProvenance, EventRecorder, EventStream, LaneEvent
 from backend.orchestration.execution_registry import execution_registry
 from backend.orchestration.lane_registry import LaneRegistry
@@ -755,6 +756,10 @@ async def _execute_plan_lanes(
                     if "interrupt_event" not in str(exc):
                         raise
                     agent_runner = SubagentRunner(llm_config)
+                # P2（2026-12-19）：AgentExecutor 接缝包装（inprocess 默认零变化）。
+                agent_runner = wrap_agent_runner(
+                    agent_runner, interrupt_event=interrupt_event
+                )
                 executor = LaneExecutor(
                     lane_registry=lane_registry,
                     task_registry=task_registry,

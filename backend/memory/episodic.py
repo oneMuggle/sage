@@ -202,6 +202,10 @@ class EpisodicMemory:
             project_key: 项目目录（scope='project' 时生效）
             agent_id: M3 专家维度。None（默认）= 共享层，所有专家可见；
                 非空 = 该专家私有（读取过滤为「私有 ∪ 共享」）
+<<<<<<< HEAD
+=======
+            summary: 预生成的摘要；None 时从 content 自动生成
+>>>>>>> origin/main
             source: 写入来源标记（如 ``evolution``）；None 时沿用列默认 ``auto``
 
         Returns:

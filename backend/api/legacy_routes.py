@@ -1388,6 +1388,20 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         # BD (round12): collect 与 dispatch 成对加入白名单。
                         agent.profile["tools"].append("collect_subagents")
                         agent.profile["tools"].append("send_message")
+<<<<<<< HEAD
+=======
+                    # P2（2026-12-19）：可选 workflow 脚本工具 —— 默认关
+                    # （SAGE_WORKFLOW_SCRIPTS=1 开启），避免默认请求多背 schema。
+                    from backend.tools.workflow_script_tool import (
+                        register_workflow_script_tools,
+                    )
+
+                    register_workflow_script_tools(
+                        agent,
+                        dispatcher,
+                        workspace_root=dispatcher_workspace_root,
+                    )
+>>>>>>> origin/main
                     # RP1 (round34, 2026-09-19): re-plan 工具族 —— conductor 在
                     # run 中动态调整计划（改 goal / 取消任务 / 加任务并声明依赖）。
                     # 与 dispatch_subagents 同一 tool-toggle 门：仅 multi 模式注册。
@@ -3755,6 +3769,13 @@ from backend.api.legacy_memory_feedback_routes import (
 # 2026-12-10 P0: 记忆治理统计（计数 + 最近运行 + 策略值）。
 from backend.api.legacy_memory_governance_routes import (
     router as legacy_memory_governance_routes_router,
+<<<<<<< HEAD
+=======
+)
+from backend.api.legacy_memory_list_routes import router as legacy_memory_list_routes_router
+from backend.api.legacy_memory_quality_routes import (
+    router as legacy_memory_quality_routes_router,
+>>>>>>> origin/main
 )
 from backend.api.legacy_memory_list_routes import router as legacy_memory_list_routes_router
 from backend.api.legacy_memory_quality_routes import router as legacy_memory_quality_routes_router

@@ -226,6 +226,19 @@ class TestAnalyzeWithLLM:
         ]
 
     @pytest.mark.asyncio()
+    async def test_llmresponse_dataclass_shape_is_parsed(self):
+        task = PreferenceLearningTask.__new__(PreferenceLearningTask)
+        llm = MagicMock()
+        llm.chat = AsyncMock(
+            return_value=SimpleNamespace(
+                content='{"response_length": "short"}', usage={"total_tokens": 3}
+            )
+        )
+        messages = [{"content": "回答简短点"}]
+        result = await task._analyze_preferences_with_llm(llm, messages)
+        assert result == {"response_length": "short"}
+
+    @pytest.mark.asyncio()
     async def test_llm_failure_returns_empty(self):
         task = PreferenceLearningTask.__new__(PreferenceLearningTask)
         llm = MagicMock()

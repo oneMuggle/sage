@@ -35,11 +35,33 @@ _MAX_BROWSER_ID_LEN = 64
 
 
 def _is_loopback(request: Request) -> bool:
+<<<<<<< HEAD
     """Check if the request comes from localhost."""
     client = request.client
     if client is None:
         return False
     return client.host in {"127.0.0.1", "::1"}
+=======
+    """Check if the request comes from localhost.
+
+    同机反向代理（nginx/caddy）会把真实客户端地址写入 ``X-Forwarded-For`` /
+    ``X-Real-IP``，此时 ``request.client.host`` 恒为 127.0.0.1；这些头一旦
+    携带非回环地址即视为非本机请求，防止反代后的远程访问借回环假象调用
+    ``/api/v1/web/*``。
+    """
+    client = request.client
+    if client is None:
+        return False
+    if client.host not in {"127.0.0.1", "::1"}:
+        return False
+    for header in ("x-forwarded-for", "x-real-ip"):
+        raw = request.headers.get(header)
+        if raw:
+            first = raw.split(",")[0].strip()
+            if first not in {"127.0.0.1", "::1"}:
+                return False
+    return True
+>>>>>>> origin/main
 
 
 def _serialize_candidate(candidate: BrowserCandidate) -> dict:
