@@ -16,6 +16,27 @@ interface TodoListSectionProps {
   todos: TodoItem[];
 }
 
+/** P2（2026-12-18）：未完成条目尚未满足的 depends_on 依赖（按 content 匹配）。 */
+function unmetDependencies(item: TodoItem, todos: TodoItem[]): string[] {
+  const deps = item.depends_on;
+  if (!deps || deps.length === 0 || item.status === 'completed') return [];
+  // 与后端 unmet_dependencies 同口径：content 先 trim，重复 content 取首次出现。
+  const statusByContent = new Map<string, string>();
+  for (const t of todos) {
+    const content = (t.content ?? '').trim();
+    if (content && !statusByContent.has(content)) statusByContent.set(content, t.status);
+  }
+  const own = (item.content ?? '').trim();
+  const unmet: string[] = [];
+  for (const dep of deps) {
+    const ref = typeof dep === 'string' ? dep.trim() : '';
+    if (!ref || ref === own || statusByContent.get(ref) === 'completed') continue;
+    if (unmet.includes(ref)) continue;
+    unmet.push(ref);
+  }
+  return unmet;
+}
+
 export function TodoListSection({ todos }: TodoListSectionProps) {
   if (todos.length === 0) return null;
   const done = todos.filter((t) => t.status === 'completed').length;
@@ -49,6 +70,21 @@ export function TodoListSection({ todos }: TodoListSectionProps) {
           {item.status === 'in_progress' && item.activeForm && (
             <span className="text-primary shrink-0">{item.activeForm}</span>
           )}
+          {(() => {
+            const unmet = unmetDependencies(item, todos);
+            if (unmet.length === 0) return null;
+            const shown = unmet.slice(0, 3).join('、');
+            return (
+              <span
+                data-testid={`todo-blocked-${i}`}
+                className="text-warning text-ui-2xs shrink-0"
+                title={`被阻塞：等待「${unmet.join('、')}」完成`}
+              >
+                阻塞：等待 {shown}
+                {unmet.length > 3 ? '…' : ''}
+              </span>
+            );
+          })()}
         </div>
       ))}
     </div>

@@ -523,3 +523,62 @@ async def test_rerun_failed_preserves_writes(tmp_path, monkeypatch):
     override = {entry["task_id"]: entry for entry in resp.json()["plan_override"]}
     assert override["t1"]["writes"] == ["src/foo"]
     assert override["t2"]["writes"] == ["src/bar/"]
+
+
+@pytest.mark.asyncio()
+async def test_rerun_failed_preserves_acceptance(tmp_path, monkeypatch):
+    """P2（2026-12-18）：重跑重建条目保留验收标准（归一化：strip / 截断 / 空丢弃）。"""
+    import json
+    import time
+
+    from httpx import ASGITransport
+
+    from backend.data.orch_run_repo import OrchRun, OrchRunRepository
+    from backend.data.orch_task_repo import OrchTaskRepository
+    from backend.main import app
+
+    _init_tmp_db(tmp_path, monkeypatch)
+    run_id = "orch-rerun-acceptance"
+    plan_tasks = [
+        {
+            "task_id": "t1",
+            "goal": "g1",
+            "agent_id": "coder",
+            "acceptance": "  给出稳定复现步骤  ",
+        },
+        {"task_id": "t2", "goal": "g2", "agent_id": "coder", "acceptance": "   "},
+        {"task_id": "t3", "goal": "g3", "agent_id": "coder"},
+    ]
+    OrchRunRepository().upsert(
+        OrchRun(
+            run_id=run_id,
+            session_id="sess-rerun",
+            status="failed",
+            created_at=int(time.time() * 1000),
+            plan_json=json.dumps(
+                {"tasks": plan_tasks, "reasoning": ""}, ensure_ascii=False
+            ),
+            original_request="补测试",
+        )
+    )
+    repo = OrchTaskRepository()
+    for tid, goal in (("t1", "g1"), ("t2", "g2"), ("t3", "g3")):
+        repo.upsert_state(
+            run_id=run_id,
+            task_id=tid,
+            agent_id="coder",
+            goal=goal,
+            status="failed",
+            output_preview=None,
+        )
+
+    async with __import__("httpx").AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.post(f"/api/v1/orch/runs/{run_id}/rerun-failed")
+
+    assert resp.status_code == 200
+    override = {entry["task_id"]: entry for entry in resp.json()["plan_override"]}
+    assert override["t1"]["acceptance"] == "给出稳定复现步骤"
+    assert "acceptance" not in override["t2"]
+    assert "acceptance" not in override["t3"]

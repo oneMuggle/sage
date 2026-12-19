@@ -51,6 +51,8 @@ export interface TaskPlanItem {
   // P1-5（2026-12-11）：写范围与同波重叠告警（与 types.ts 双处一致）。
   writes?: string[];
   write_overlap_with?: string[];
+  // P2（2026-12-18）：验收标准（与 types.ts 双处一致）。
+  acceptance?: string;
 }
 
 export interface TaskPlanEvent {
