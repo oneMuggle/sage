@@ -52,7 +52,11 @@ describe('FileWriteToolRenderer — 工具卡文件名', () => {
       result: 'ok',
     } as unknown as ToolCall;
 
-    render(<FileWriteToolRenderer tc={tc} />);
+    render(
+      <I18nProvider>
+        <FileWriteToolRenderer tc={tc} />
+      </I18nProvider>,
+    );
     fireEvent.click(screen.getByTestId('file-write-path'));
 
     expect(useRightPanelStore.getState().selectedFilePath).toBe('src/components/NewWidget.tsx');

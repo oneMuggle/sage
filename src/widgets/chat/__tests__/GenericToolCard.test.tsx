@@ -121,4 +121,82 @@ describe('GenericToolCard', () => {
     expect(screen.getByTestId('tool-streaming-args').textContent).toContain('src/a.ts');
     expect(screen.getByTestId('tool-streaming-args-length').textContent).toBe('已生成 380 字符');
   });
+
+  it('shows typed error code label with retryable hint for error_info envelopes (P1-1)', () => {
+    renderCard(
+      makeTc({
+        name: 'bash',
+        result: JSON.stringify({
+          success: false,
+          error: '命令执行超时（1 秒），子进程组已被终止',
+          error_info: { code: 'timeout', retryable: true },
+        }),
+      }),
+    );
+
+    expect(screen.getByTestId('tool-status')).toHaveAttribute('aria-label', '失败');
+    expect(screen.getByTestId('tool-error-code').textContent).toBe('超时 · 可重试');
+  });
+
+  it('shows non-retryable typed error code without the retryable suffix', () => {
+    renderCard(
+      makeTc({
+        result: JSON.stringify({
+          success: false,
+          error: '文件不存在: /x',
+          error_info: { code: 'not_found', retryable: false },
+        }),
+      }),
+    );
+
+    expect(screen.getByTestId('tool-error-code').textContent).toBe('未找到');
+  });
+
+  it('falls back to the tool_error label for unknown typed codes', () => {
+    renderCard(makeTc({ result: JSON.stringify({ error_info: { code: 'quota_exceeded' } }) }));
+
+    expect(screen.getByTestId('tool-error-code').textContent).toBe('工具错误');
+  });
+
+  it('prefers the typed error code over legacy prefix inference', () => {
+    renderCard(
+      makeTc({
+        result: JSON.stringify({
+          success: false,
+          error: '[参数错误] x',
+          error_info: { code: 'blocked', retryable: false },
+        }),
+      }),
+    );
+
+    expect(screen.getByTestId('tool-error-code').textContent).toBe('已拦截');
+  });
+
+  it('suppresses the typed error chip when the card is blocked', () => {
+    renderCard(
+      makeTc({
+        name: 'web_fetch',
+        result: '该页面需要登录后访问',
+        metadata: { blockReason: 'login_wall' },
+      }),
+    );
+
+    expect(screen.queryByTestId('tool-error-code')).toBeNull();
+  });
+
+  it('shows the structured display summary from the envelope', () => {
+    renderCard(
+      makeTc({
+        name: 'bash',
+        result: JSON.stringify({
+          exit_code: 0,
+          stdout: 'hi',
+          display: { kind: 'terminal', summary: 'exit 0' },
+        }),
+      }),
+    );
+
+    expect(screen.getByTestId('tool-display-summary').textContent).toBe('exit 0');
+    expect(screen.queryByTestId('tool-error-code')).toBeNull();
+  });
 });
