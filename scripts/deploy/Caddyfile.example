@@ -1,0 +1,23 @@
+# Sage 内网服务器 Caddy 2 反向代理示例（HTTPS 同源部署）
+# 安装：合并到 /etc/caddy/Caddyfile，修改域名与证书路径后 systemctl reload caddy
+# 参考文档：docs/technical/231-server-deployment.md
+
+sage.internal {
+    tls /etc/caddy/certs/sage.internal.crt /etc/caddy/certs/sage.internal.key
+
+    request_body {
+        max_size 100MB
+    }
+
+    reverse_proxy 127.0.0.1:8765 {
+        # 流式响应（聊天 NDJSON / SSE 事件）立即刷新，不等待缓冲
+        flush_interval -1
+        transport http {
+            read_timeout 1h
+            write_timeout 1h
+        }
+    }
+
+    # 不配置访问日志：P0 共享令牌可能出现在 ?token= 首跳 URL，避免落盘；
+    # 如需日志，请用 format 过滤掉 uri 的 query，或待 M2 用户认证上线后再启用。
+}

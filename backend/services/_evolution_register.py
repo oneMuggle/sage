@@ -140,7 +140,11 @@ def _register_evolution_tasks(
     from backend.scheduler.evolution import create_evolution_tasks, get_registry
 
     registry = get_registry()
+<<<<<<< HEAD
     tasks = create_evolution_tasks({}, hooks=hooks)
+=======
+    tasks = create_evolution_tasks({})
+>>>>>>> origin/main
     registered: Dict[str, str] = {}
     for name, task in tasks.items():
         default_schedule = registry.get_schedule(name)
@@ -148,7 +152,11 @@ def _register_evolution_tasks(
             logger.warning("Unknown evolution task skipped: %s", name)
             continue
         minute, hour, dow = overrides.get(
+<<<<<<< HEAD
             name, default_schedule or _DEFAULT_SCHEDULE.get(name, ("0", "0", "*"))
+=======
+            name, default_schedule or _DEFAULT_SCHEDULE[name]
+>>>>>>> origin/main
         )
         cron_expr = _to_cron_expr(minute, hour, dow)
         try:

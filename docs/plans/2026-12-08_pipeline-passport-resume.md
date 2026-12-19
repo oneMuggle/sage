@@ -64,7 +64,11 @@ sage 现状：流水线状态已由 SQLite 持久化（P0-1），阶段产物链
 - **T5** 前端：`PassportPanel`（导出快照 / 账本列表 / 从快照续接对话框，
   显示待续接/已续接徽标与产物核验结论），装入 `ResearchWorkspace`。
 - **T6** Electron IPC 三条命令 + `npm run ipc:manifest` 重生成 + api client。
+<<<<<<< HEAD
 - **T7** 技术文档 §207 + README 索引行；计划勾选回写。
+=======
+- **T7** 技术文档 §203 + README 索引行；计划勾选回写。
+>>>>>>> origin/main
 
 ### 非目标
 
@@ -101,8 +105,13 @@ sage 现状：流水线状态已由 SQLite 持久化（P0-1），阶段产物链
 | `src/features/research-workspace/components/PassportPanel.tsx` | **新增** UI |
 | `src/features/research-workspace/ResearchWorkspace.tsx` | 挂载 PassportPanel |
 | `src/features/research-workspace/__tests__/PassportPanel.test.tsx` | **新增** 组件测试 |
+<<<<<<< HEAD
 | `docs/technical/207-research-pipeline-passport.md` | **新增** 技术章节（win7 编号 §207） |
 | `docs/technical/README.md` | 索引行（§207） |
+=======
+| `docs/technical/203-research-pipeline-passport.md` | **新增** 技术章节 |
+| `docs/technical/README.md` | 索引行（§203） |
+>>>>>>> origin/main
 | `docs/plans/2026-12-08_pipeline-passport-resume.md` | 本计划，实施中勾选 |
 
 ---
@@ -280,8 +289,14 @@ CREATE TABLE IF NOT EXISTS research_pipeline_reset_boundaries (
 - [x] T7 技术文档 §203 + README 索引 + 计划勾选；全量本地验证
       （ruff 干净 / 护照 4 文件 74 绿 / 工作区 vitest 10 文件 70 绿 / tsc 干净 /
       py38 编译 + 纯函数 44 绿 / prettier + eslint 干净 / ipc-contract 7+1 绿）
+<<<<<<< HEAD
 - [ ] T8 PR → CI 绿 → 用户确认合并 → cherry-pick win7（§ 重编号、py38 验证）→
       win7 PR → 用户确认合并 → 清理 → 记忆更新
+=======
+- [x] T8 PR #3608 → CI 绿 → 合并（`dbf913d8`）→ cherry-pick win7（§207 重编号、
+      py38 验证）→ win7 PR #3609 → CI 绿 → 合并（`2ae1c7e02`）→ 清理 → 记忆更新
+      （2026-12-08）
+>>>>>>> origin/main
 
 ---
 

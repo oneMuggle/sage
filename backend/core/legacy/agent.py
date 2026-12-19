@@ -1996,7 +1996,7 @@ class SageAgent:
                 coro = afn(**agent_kwargs)
             else:
                 coro = py_compat.to_thread(tool.execute, **args)
-        elif name == "dispatch_subagents":
+        elif name in ("dispatch_subagents", "run_workflow_script"):
             dispatch_kwargs = dict(args)
             if tool_call_id:
                 dispatch_kwargs["_tool_call_id"] = tool_call_id

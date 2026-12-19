@@ -1,0 +1,53 @@
+# 选题真实文献：种子文献对照真实文献池核验（P2-1）
+
+> 2026-12-06 新增。补齐选题构思的最后一块短板：`seed_literature` 此前完全由 LLM
+> 生成（标题可能虚构、作者/年份/URL 缺失）。现在 finalize 会把种子条目对照
+> workspace 内**已收集的真实文献池**做确定性标题匹配，命中者以真实元数据替换
+> 并标注 `is_verified`。
+> 计划：`docs/plans/2026-12-06_ideation-real-literature.md`（已完成）。
+
+## 一、模型（`backend/research_ideation/models.py`）
+
+- `SeedLiterature` 新增（带默认值，向后兼容）：
+  `is_verified: bool = False`、`verified_paper_key`、`verified_url`。
+- 真实元数据替换时保留原有的 `relevance_note`。
+
+## 二、核验逻辑（`backend/research_ideation/literature_verify.py`）
+
+- `collect_workspace_papers(workspace_path)`：只读扫描
+  - `<workspace>/.sage/literature_runs/*/papers.jsonl`（run 直产）
+  - `<workspace>/.sage/**/passport/papers.jsonl`（护照导出）
+  按 `paper_key`（缺省时用归一标题）去重；坏行/目录缺失容错跳过（warning）。
+- `match_paper(title, papers)`：归一标题（小写、去标点、空白折叠）后
+  - 完全相等 → 1.0；
+  - 一方包含另一方（英文 ≥8 字符；CJK ≥4 字）→ 1.0；
+  - 否则 token 集合 Jaccard；取最高分且 ≥ 0.6（`MATCH_THRESHOLD`）。
+- `verify_seeds(seeds, papers)`：命中 → 以真实 `title/authors/year/url` 替换
+  （`year` 支持 "2024" 字符串与夹杂文本提取）+ `is_verified=True` +
+  `verified_paper_key`/`verified_url`；未命中保留原样标未核验。
+
+## 三、Agent 接线（`agent.py finalize`）
+
+- brief 生成后，若 `session.workspace_id` 存在 → 收集文献池并核验；
+- 无 workspace 或文献池为空 → 全部未核验（与旧行为一致，接口不变）。
+
+## 四、REST / 前端
+
+- `SeedLiteratureDTO` 增加 `is_verified/verified_paper_key/verified_url`。
+- IdeationStage 种子列表：已核验（primary 徽标）/未核验（muted 徽标）；
+  已核验且有 URL → 「原文」新窗口链接。
+
+## 五、测试
+
+- `test_literature_verify.py`（11 例）：收集（双来源/去重/坏文件容错/缺失目录）、
+  匹配（精确/大小写标点/包含/CJK/无命中）、核验（真实元数据替换/空池/URL）。
+- `test_agent.py` 追加 2 例：workspace 文献池 → finalize 命中种子核验；
+  无 workspace → 全部未核验。
+- 前端 `IdeationStage.test.tsx`（2 例）：徽标 + 真实链接；产物登记数量。
+- 回归：research_ideation 全套 60 passed、research_pipeline 全套、IPC contract。
+
+## 六、相关文档
+
+- [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
+- [§191 文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md)
+- [§192 科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md)

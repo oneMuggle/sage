@@ -24,7 +24,11 @@ export const BUILTIN_GITHUB_CONFIG = {
     owner: 'oneMuggle',
     repo: 'sage',
     channelMap: { stable: true, beta: true, alpha: true },
+<<<<<<< HEAD
     excludeTagPatterns: ['^(?!.*-win7)'],
+=======
+    excludeTagPatterns: ['-win7$'],
+>>>>>>> origin/main
     requireArtifactSignature: true,
   },
 };

@@ -148,7 +148,11 @@ def _extract_total_tokens(response: Any) -> Optional[int]:
     if not isinstance(usage, dict) or not usage:
         return None
     raw = usage.get("total_tokens")
+<<<<<<< HEAD
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+=======
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):  # noqa: UP038
+>>>>>>> origin/main
         return None
     return int(raw)
 

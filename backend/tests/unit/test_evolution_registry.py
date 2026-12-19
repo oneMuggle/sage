@@ -87,7 +87,11 @@ class TestCreateAll:
         reg.register("task_a", FakeTask, ("0", "0", "*"))
         reg.register("task_b", FakeTask, ("0", "0", "*"))
 
+<<<<<<< HEAD
         with patch("backend.scheduler.evolution.get_database"):
+=======
+        with patch("backend.scheduler.evolution_registry.get_database"):
+>>>>>>> origin/main
             tasks = reg.create_all({}, None)
 
         assert set(tasks.keys()) == {"task_a", "task_b"}
@@ -101,7 +105,11 @@ class TestCreateAll:
 
         reg.register("task_a", FakeTask, ("0", "0", "*"))
 
+<<<<<<< HEAD
         with patch("backend.scheduler.evolution.get_database"):
+=======
+        with patch("backend.scheduler.evolution_registry.get_database"):
+>>>>>>> origin/main
             tasks = reg.create_all({"task_a": {"enabled": False}}, None)
 
         assert "task_a" not in tasks
@@ -116,9 +124,17 @@ class TestCreateAll:
         reg.register("task_a", FakeTask, ("0", "0", "*"), needs_memory_manager=True)
 
         mock_mm = MagicMock()
+<<<<<<< HEAD
         with patch("backend.scheduler.evolution.get_database"):
             with patch("backend.memory.registry.get_memory_manager", return_value=mock_mm):
                 tasks = reg.create_all({}, None)
+=======
+        with (
+            patch("backend.scheduler.evolution_registry.get_database"),
+            patch("backend.memory.registry.get_memory_manager", return_value=mock_mm),
+        ):
+            tasks = reg.create_all({}, None)
+>>>>>>> origin/main
 
         assert tasks["task_a"].mm is mock_mm
 
@@ -131,7 +147,11 @@ class TestCreateAll:
 
         reg.register("task_a", FakeTask, ("0", "0", "*"), takes_hooks=False)
 
+<<<<<<< HEAD
         with patch("backend.scheduler.evolution.get_database"):
+=======
+        with patch("backend.scheduler.evolution_registry.get_database"):
+>>>>>>> origin/main
             tasks = reg.create_all({}, hooks=MagicMock())
 
         assert tasks["task_a"].has_hooks is False
