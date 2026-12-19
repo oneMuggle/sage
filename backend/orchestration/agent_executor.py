@@ -452,8 +452,40 @@ class ExternalCommandAgentExecutor:
             main_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await main_task
+        # 已杀进程后把残余管道读到 EOF：否则暂停的 reader 不触发
+        # pipe_connection_lost → transport._try_finish 不来，Python 3.11 下
+        # proc.wait() 会永久挂起（退出 waiter 只在 connection_lost 中解析）。
+        await ExternalCommandAgentExecutor._drain_pipes(proc, _TERMINATE_GRACE_S)
         with contextlib.suppress(Exception):
-            await proc.wait()
+            await asyncio.wait_for(proc.wait(), timeout=_TERMINATE_GRACE_S)
+
+    @staticmethod
+    async def _drain_pipes(proc: Any, timeout: float) -> None:
+        """把残余 stdout/stderr 读到 EOF（已杀进程后触发管道收尾，有界）。"""
+
+        async def _drain(stream: Any) -> None:
+            if stream is None:
+                return
+            try:
+                while True:
+                    chunk = await stream.read(65536)
+                    if not chunk:
+                        break
+            except Exception:  # noqa: BLE001 — 收尾尽力而为
+                return
+
+        drain_tasks = [
+            asyncio.ensure_future(_drain(proc.stdout)),
+            asyncio.ensure_future(_drain(proc.stderr)),
+        ]
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(
+                asyncio.gather(*drain_tasks, return_exceptions=True),
+                timeout=timeout,
+            )
+        for drain_task in drain_tasks:
+            if not drain_task.done():
+                drain_task.cancel()
 
 
 def resolve_executor_name(
