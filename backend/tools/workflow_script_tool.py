@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 from typing import Any, Callable, Dict, Mapping, Optional
@@ -68,7 +69,11 @@ class ListWorkflowScriptsTool(BaseTool):
         )
 
     def execute(self, **kwargs: Any) -> ToolResult:
-        scripts = discover_workflow_scripts(self._workspace_root, self._env)
+        try:
+            scripts = discover_workflow_scripts(self._workspace_root, self._env)
+        except Exception as exc:  # noqa: BLE001 — 发现失败不得抛进 run_loop
+            logger.warning("list_workflow_scripts 发现失败: %s", exc)
+            return ToolResult(success=False, error=f"workflow_discovery_failed: {exc}")
         items: list = [
             {
                 "name": script.name,
@@ -150,6 +155,19 @@ class RunWorkflowScriptTool(BaseTool):
 
         return is_dispatchable_agent
 
+    async def _dispatch_internal(self, tasks: list) -> str:
+        """workflow 步骤派发：ChatDispatcher 支持 internal=True 时不触碰计划
+        生命周期（不关闭计划编辑窗口 / 不冻结批准快照 / 不追加计划对账提示）；
+        窄签名测试桩无该参数则原样调用。"""
+        fn = self._dispatcher.dispatch
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "internal" in params:
+            return await fn(tasks, internal=True)
+        return await fn(tasks)
+
     async def execute_async(  # noqa: PLR0911 — 参数/查找/运行多出口语义清晰
         self, **kwargs: Any
     ) -> ToolResult:
@@ -187,7 +205,7 @@ class RunWorkflowScriptTool(BaseTool):
             content: Dict[str, Any] = await run_workflow_script(
                 script,
                 input_text,
-                dispatch=self._dispatcher.dispatch,
+                dispatch=self._dispatch_internal,
                 agent_checker=self._resolve_agent_checker(),
             )
         except WorkflowScriptError as exc:
@@ -206,3 +224,30 @@ class RunWorkflowScriptTool(BaseTool):
                 "execute_async special-case 调用"
             ),
         )
+
+
+def register_workflow_script_tools(
+    agent: Any,
+    dispatcher: Any,
+    workspace_root: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+) -> bool:
+    """按 ``SAGE_WORKFLOW_SCRIPTS`` 门控给编排 conductor 注册 workflow 脚本工具。
+
+    开启时注册 ``list_workflow_scripts`` / ``run_workflow_script`` 并把两名字
+    追加进 profile 工具白名单（若存在白名单）；默认关闭（不注册）。返回是否注册。
+    """
+    if not workflow_scripts_enabled(env):
+        return False
+    registry = getattr(agent, "tool_registry", None)
+    if registry is None:
+        return False
+    registry.register(ListWorkflowScriptsTool(workspace_root=workspace_root))
+    registry.register(
+        RunWorkflowScriptTool(dispatcher, workspace_root=workspace_root)
+    )
+    profile = getattr(agent, "profile", None)
+    if isinstance(profile, dict) and profile.get("tools") is not None:
+        profile["tools"].append("list_workflow_scripts")
+        profile["tools"].append("run_workflow_script")
+    return True

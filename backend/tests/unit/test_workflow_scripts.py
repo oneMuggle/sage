@@ -204,6 +204,20 @@ class TestLoadAndDiscovery:
         assert by_name["shared"].description == "project-version"
         assert by_name["only-user"].source == "user"
 
+    def test_discover_skips_non_utf8_file_without_crashing(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        ws = tmp_path / "ws"
+        project_dir = ws / ".sage" / "workflows"
+        project_dir.mkdir(parents=True)
+        (project_dir / "bad.yaml").write_bytes(b"\xff\xfe\x00bad")
+        (project_dir / "good.yaml").write_text(
+            "name: good\nsteps:\n  - agent: a\n    prompt: x\n",
+            encoding="utf-8",
+        )
+        scripts = discover_workflow_scripts(str(ws), env={})
+        assert [s.name for s in scripts] == ["good"]
+
     def test_find_rejects_bad_name_shape(self, tmp_path, monkeypatch):
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
         assert find_workflow_script("../evil", env={}) is None
@@ -219,17 +233,27 @@ class TestExpandPrompt:
     def test_empty_values_replace(self):
         assert expand_prompt("x{{input}}y", input_text="", previous="") == "xy"
 
+    def test_single_pass_does_not_reexpand_injected_values(self):
+        out = expand_prompt(
+            "{{input}} and {{previous}}",
+            input_text="literal {{previous}}",
+            previous="SECRET",
+        )
+        assert out == "literal {{previous}} and SECRET"
+
 
 class _FakeDispatcher:
     def __init__(self, outputs=None, error=None):
         self.calls = []
         self.notify_calls = []
+        self.internal_flags = []
         self.workspace_root = None
         self._outputs = list(outputs or [])
         self._error = error
 
-    async def dispatch(self, tasks):
+    async def dispatch(self, tasks, *, internal=False):
         self.calls.append(tasks)
+        self.internal_flags.append(internal)
         if self._error is not None:
             raise RuntimeError(self._error)
         if self._outputs:
@@ -301,6 +325,21 @@ class TestRunWorkflowScript:
             await run_workflow_script(
                 script, "", dispatch=dispatcher.dispatch, agent_checker=lambda a: False
             )
+        assert dispatcher.calls == []
+
+    @pytest.mark.asyncio()
+    async def test_expanded_prompt_over_limit_rejected(self):
+        script = parse_workflow_script(
+            {
+                "name": "loud",
+                "steps": [
+                    {"id": "s1", "agent": "coder", "prompt": "{{input}}{{input}}{{input}}"}
+                ],
+            }
+        )
+        dispatcher = _FakeDispatcher()
+        with pytest.raises(WorkflowScriptError, match="prompt_too_long: step s1"):
+            await run_workflow_script(script, "x" * 8_000, dispatch=dispatcher.dispatch)
         assert dispatcher.calls == []
 
     @pytest.mark.asyncio()
@@ -388,6 +427,7 @@ class TestWorkflowScriptTools:
         assert res.content["output"] == "result!"
         assert dispatcher.calls[0][0]["goal"] == "do go"
         assert dispatcher.notify_calls == ["call-1"]
+        assert dispatcher.internal_flags == [True]
 
     @pytest.mark.asyncio()
     async def test_run_tool_error_paths(self, tmp_path):
@@ -451,3 +491,129 @@ async def test_run_loop_dispatches_workflow_script_via_execute_async():
     assert cancelled is False
     assert result.success is True
     assert tool.called_with == {"name": "flow", "_tool_call_id": "call-9"}
+
+
+class _NarrowDispatcher:
+    """窄签名 dispatch（无 internal 参数）：工具须回落原样调用。"""
+
+    def __init__(self):
+        self.calls = []
+
+    async def dispatch(self, tasks):
+        self.calls.append(tasks)
+        return "narrow-ok"
+
+
+class TestRegistrationAndSeamWiring:
+    def test_register_helper_gated_by_env(self, tmp_path):
+        from types import SimpleNamespace
+
+        from backend.tools.workflow_script_tool import register_workflow_script_tools
+
+        class _Registry:
+            def __init__(self):
+                self.names = []
+
+            def register(self, tool):
+                self.names.append(tool.schema.name)
+
+        agent = SimpleNamespace(
+            tool_registry=_Registry(), profile={"tools": ["read_file"]}
+        )
+        dispatcher = _FakeDispatcher()
+        assert register_workflow_script_tools(agent, dispatcher, env={}) is False
+        assert agent.tool_registry.names == []
+        assert agent.profile["tools"] == ["read_file"]
+
+        assert (
+            register_workflow_script_tools(
+                agent, dispatcher, env={"SAGE_WORKFLOW_SCRIPTS": "1"}
+            )
+            is True
+        )
+        assert agent.tool_registry.names == [
+            "list_workflow_scripts",
+            "run_workflow_script",
+        ]
+        assert agent.profile["tools"] == [
+            "read_file",
+            "list_workflow_scripts",
+            "run_workflow_script",
+        ]
+
+        no_profile = SimpleNamespace(tool_registry=_Registry(), profile=None)
+        assert (
+            register_workflow_script_tools(
+                no_profile, dispatcher, env={"SAGE_WORKFLOW_SCRIPTS": "1"}
+            )
+            is True
+        )
+
+    @pytest.mark.asyncio()
+    async def test_tool_falls_back_for_narrow_dispatch_signature(self, tmp_path):
+        env_dir = tmp_path / "flows"
+        env_dir.mkdir()
+        (env_dir / "flow.yaml").write_text(
+            "name: flow\nsteps:\n  - agent: coder\n    prompt: x\n",
+            encoding="utf-8",
+        )
+        narrow = _NarrowDispatcher()
+        tool = RunWorkflowScriptTool(
+            narrow,
+            env={"SAGE_WORKFLOW_SCRIPTS_DIR": str(env_dir)},
+            agent_checker=lambda a: True,
+        )
+        res = await tool.execute_async(name="flow")
+        assert res.success is True
+        assert res.content["output"] == "narrow-ok"
+        assert len(narrow.calls) == 1
+
+    @pytest.mark.asyncio()
+    async def test_chat_dispatcher_internal_dispatch_skips_plan_lifecycle(self):
+        from backend.orchestration.chat_dispatcher import ChatDispatcher
+        from backend.tests.unit.test_chat_dispatcher import (
+            _FakeSageAgent,
+            _make_queue,
+            _patch_subagents,
+        )
+
+        dispatcher = ChatDispatcher(
+            stream_id="s1", entry_queue=_make_queue(), run_id="orch-wf-internal"
+        )
+        fake = _FakeSageAgent(results=["wf result"])
+        with _patch_subagents(fake):
+            aggregated = await dispatcher.dispatch(
+                [{"agent_id": "researcher", "goal": "wf step"}], internal=True
+            )
+        assert dispatcher._first_dispatch_at is None
+        assert "wf result" in aggregated
+
+    @pytest.mark.asyncio()
+    async def test_chat_dispatcher_wraps_runner_with_agent_executor_seam(self):
+        from unittest.mock import patch
+
+        from backend.orchestration.agent_executor import SeamAgentRunner, wrap_agent_runner
+        from backend.orchestration.chat_dispatcher import ChatDispatcher
+        from backend.orchestration.subagent_runner import SubagentRunner
+        from backend.tests.unit.test_chat_dispatcher import (
+            _FakeSageAgent,
+            _make_queue,
+            _patch_subagents,
+        )
+
+        dispatcher = ChatDispatcher(
+            stream_id="s1", entry_queue=_make_queue(), run_id="orch-wf-seam"
+        )
+        fake = _FakeSageAgent(results=["seam ok"])
+        with _patch_subagents(fake), patch(
+            "backend.orchestration.chat_dispatcher.wrap_agent_runner",
+            wraps=wrap_agent_runner,
+        ) as spy:
+            await dispatcher.dispatch([{"agent_id": "researcher", "goal": "seam"}])
+        assert spy.call_count == 1
+        inner = spy.call_args[0][0]
+        assert isinstance(inner, SubagentRunner)
+        assert isinstance(spy.call_args[0][0], SubagentRunner)
+        assert "interrupt_event" in spy.call_args[1]
+        wrapped = wrap_agent_runner(inner)
+        assert isinstance(wrapped, SeamAgentRunner)

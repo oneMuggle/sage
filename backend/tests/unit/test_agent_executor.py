@@ -307,3 +307,36 @@ class TestExternalCommandExecutorSubprocess:
         )
         with pytest.raises(RuntimeError, match="external_agent_spawn_failed"):
             await ExternalCommandAgentExecutor(cfg).execute(self._task(), "coder")
+
+
+class TestReviewFixRegressions:
+    def test_empty_error_field_dropped_and_zero_output_accepted(self):
+        with pytest.raises(RuntimeError, match="output 为空"):
+            parse_external_response(json.dumps({"error": ""}), 0, "")
+        out = parse_external_response(json.dumps({"status": "succeeded", "output": 0}), 0, "")
+        assert out == {"status": "succeeded", "output": 0}
+        out_false = parse_external_response(
+            json.dumps({"status": "succeeded", "output": False}), 0, ""
+        )
+        assert out_false == {"status": "succeeded", "output": False}
+
+    def test_non_string_json_output_too_large_rejected(self):
+        big = {"blob": "x" * 250_000}
+        with pytest.raises(RuntimeError, match="external_agent_output_too_large"):
+            parse_external_response(
+                json.dumps({"status": "succeeded", "output": big}), 0, ""
+            )
+
+    @pytest.mark.asyncio()
+    async def test_flooding_stdout_is_bounded_and_killed(self):
+        script = "import sys; sys.stdout.write('x' * 2000000); sys.stdout.flush()"
+        cfg = ExternalExecutorConfig(
+            command=(sys.executable, "-c", script), timeout_seconds=30.0
+        )
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="external_agent_output_limit"):
+            await ExternalCommandAgentExecutor(cfg).execute(
+                SimpleNamespace(task_id="t1", name="n", description="d", parameters={}),
+                "coder",
+            )
+        assert time.monotonic() - started < 10.0

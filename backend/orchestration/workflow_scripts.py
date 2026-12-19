@@ -61,6 +61,8 @@ MAX_STEPS = 16
 MAX_PARALLEL_TASKS = 8
 MAX_TOTAL_TASKS = 24
 MAX_PROMPT_CHARS = 20_000
+#: 占位符展开后的 prompt 上限（防止 20k 模板 × 8k input 的多重放大）。
+MAX_EXPANDED_PROMPT_CHARS = 20_000
 MAX_WORKFLOW_FILE_BYTES = 256 * 1024
 MAX_DESCRIPTION_CHARS = 500
 MAX_AGENT_ID_CHARS = 64
@@ -72,6 +74,7 @@ MAX_OUTPUT_CHARS = 8_000
 
 PLACEHOLDER_INPUT = "{{input}}"
 PLACEHOLDER_PREVIOUS = "{{previous}}"
+_PLACEHOLDER_RE = re.compile(r"\{\{(input|previous)\}\}")
 
 
 class WorkflowScriptError(ValueError):
@@ -214,7 +217,7 @@ def load_workflow_script_file(path: Path, *, source: str = "user") -> WorkflowSc
         )
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise WorkflowScriptError(f"无法读取 {path.name}: {exc}") from exc
     try:
         data = (
@@ -278,7 +281,7 @@ def discover_workflow_scripts(
                 continue
             try:
                 script = load_workflow_script_file(path, source=source)
-            except WorkflowScriptError as exc:
+            except Exception as exc:  # noqa: BLE001 — 单个坏文件不得拖垮发现
                 logger.warning("跳过非法 workflow 脚本 %s: %s", path, exc)
                 continue
             if script.name in seen_names:
@@ -304,10 +307,17 @@ def find_workflow_script(
 
 
 def expand_prompt(template: str, *, input_text: str, previous: str) -> str:
-    """展开 ``{{input}}`` / ``{{previous}}`` 占位符（未知占位符原样保留）。"""
-    return template.replace(PLACEHOLDER_INPUT, input_text or "").replace(
-        PLACEHOLDER_PREVIOUS, previous or ""
-    )
+    """单遍展开 ``{{input}}`` / ``{{previous}}``（未知占位符原样保留）。
+
+    单遍正则替换：注入值里自带的字面量占位符不会被二次展开。
+    """
+
+    def _replace(match: re.Match) -> str:
+        if match.group(1) == "input":
+            return input_text or ""
+        return previous or ""
+
+    return _PLACEHOLDER_RE.sub(_replace, template)
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -345,15 +355,17 @@ async def run_workflow_script(
     previous = ""
     step_results: List[Dict[str, Any]] = []
     for step in script.steps:
-        tasks = [
-            {
-                "agent_id": task.agent,
-                "goal": expand_prompt(
-                    task.prompt, input_text=input_text, previous=previous
-                ),
-            }
-            for task in step.tasks
-        ]
+        tasks = []
+        for task in step.tasks:
+            goal = expand_prompt(
+                task.prompt, input_text=input_text, previous=previous
+            )
+            if len(goal) > MAX_EXPANDED_PROMPT_CHARS:
+                raise WorkflowScriptError(
+                    f"prompt_too_long: step {step.id} 展开后 prompt 超长"
+                    f"（{len(goal)} > {MAX_EXPANDED_PROMPT_CHARS}）"
+                )
+            tasks.append({"agent_id": task.agent, "goal": goal})
         try:
             aggregated = await dispatch(tasks)
         except Exception as exc:  # noqa: BLE001 — 归一为 workflow 运行错误
