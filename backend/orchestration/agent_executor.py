@@ -367,9 +367,17 @@ class ExternalCommandAgentExecutor:
                     int(returncode if returncode is not None else 0),
                 )
             finally:
-                feed_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await feed_task
+                # 任一 reader 抛 _OutputLimitError 提前退出时，兄弟 reader 与
+                # 喂 stdin 任务都要取消并回收（防 pending task / 未取异常告警）。
+                for pending_task in (feed_task, out_task, err_task):
+                    pending_task.cancel()
+                with contextlib.suppress(Exception):
+                    await asyncio.gather(
+                        feed_task,
+                        out_task,
+                        err_task,
+                        return_exceptions=True,
+                    )
 
         main = asyncio.ensure_future(_collect())
         interrupt_waiter: Optional[asyncio.Future] = None
@@ -378,6 +386,7 @@ class ExternalCommandAgentExecutor:
         wait_set = {main}
         if interrupt_waiter is not None:
             wait_set.add(interrupt_waiter)
+        terminate_needed = False
         try:
             done, _pending = await asyncio.wait(
                 wait_set,
@@ -388,6 +397,8 @@ class ExternalCommandAgentExecutor:
                 try:
                     stdout_bytes, stderr_bytes, returncode = main.result()
                 except _OutputLimitError as exc:
+                    # 输出超限时子进程可能已退出但孙进程仍持管道 —— 必须杀组。
+                    terminate_needed = True
                     raise RuntimeError(
                         f"external_agent_output_limit: 外部执行器{exc}"
                     ) from exc
@@ -405,7 +416,7 @@ class ExternalCommandAgentExecutor:
         finally:
             if interrupt_waiter is not None:
                 interrupt_waiter.cancel()
-            if not main.done() or proc.returncode is None:
+            if terminate_needed or not main.done() or proc.returncode is None:
                 await self._terminate(proc, main)
             else:
                 with contextlib.suppress(Exception):

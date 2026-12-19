@@ -242,9 +242,11 @@ def register_workflow_script_tools(
     registry = getattr(agent, "tool_registry", None)
     if registry is None:
         return False
-    registry.register(ListWorkflowScriptsTool(workspace_root=workspace_root))
     registry.register(
-        RunWorkflowScriptTool(dispatcher, workspace_root=workspace_root)
+        ListWorkflowScriptsTool(workspace_root=workspace_root, env=env)
+    )
+    registry.register(
+        RunWorkflowScriptTool(dispatcher, workspace_root=workspace_root, env=env)
     )
     profile = getattr(agent, "profile", None)
     if isinstance(profile, dict) and profile.get("tools") is not None:
