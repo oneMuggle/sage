@@ -46,12 +46,18 @@ def captured_run_loop_messages():
         yield calls
 
 
-def _ensure_session(session_id: str) -> None:
+def _ensure_session(session_id: str, project_id=None) -> None:
     conn = get_database().get_connection()
     conn.execute(
-        "INSERT OR IGNORE INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-        (session_id, "M3 ctx test", 1, 1),
+        "INSERT OR IGNORE INTO sessions "
+        "(id, title, created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?)",
+        (session_id, "M3 ctx test", 1, 1, project_id),
     )
+    if project_id is not None:
+        conn.execute(
+            "UPDATE sessions SET project_id = ? WHERE id = ?",
+            (project_id, session_id),
+        )
     conn.commit()
 
 
@@ -86,7 +92,7 @@ async def test_bound_workspace_with_registered_project_injects_metadata(
     ProjectRepository().update_description(project.id, "M3 测试项目描述")
     ProjectRepository().update_instructions(project.id, "M3 测试指令: 用中文回答")
 
-    _ensure_session(SESSION_BOUND)
+    _ensure_session(SESSION_BOUND, project.id)
     conn = get_database().get_connection()
     bind_session_workspace(conn, SESSION_BOUND, str(workspace))
 
@@ -113,7 +119,7 @@ async def test_bound_workspace_with_ready_materials_injects_block(
     )
     assert material.status == "ready"
 
-    _ensure_session(SESSION_BOUND)
+    _ensure_session(SESSION_BOUND, project.id)
     conn = get_database().get_connection()
     bind_session_workspace(conn, SESSION_BOUND, str(workspace))
 
@@ -141,7 +147,7 @@ async def test_material_added_via_api_is_injected_without_manual_ready(
     assert add_response.status_code == 201, add_response.text
     assert add_response.json()["status"] == "ready"
 
-    _ensure_session(SESSION_BOUND)
+    _ensure_session(SESSION_BOUND, project.id)
     conn = get_database().get_connection()
     bind_session_workspace(conn, SESSION_BOUND, str(workspace))
 
@@ -172,7 +178,7 @@ async def test_pending_materials_are_excluded_from_injection(
     )
     ProjectMaterialRepository().mark_failed(failed.id, "index error")
 
-    _ensure_session(SESSION_BOUND)
+    _ensure_session(SESSION_BOUND, project.id)
     conn = get_database().get_connection()
     bind_session_workspace(conn, SESSION_BOUND, str(workspace))
 

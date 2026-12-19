@@ -275,6 +275,21 @@ def update_session(
         update_data["is_pinned"] = 1 if data.is_pinned else 0
     if data.is_archived is not None:
         update_data["is_archived"] = 1 if data.is_archived else 0
+    fields_set = getattr(data, "model_fields_set", None) or getattr(data, "__fields_set__", set())
+    if "project_id" in fields_set:
+        project_id = (
+            data.project_id.strip()
+            if isinstance(data.project_id, str)
+            else data.project_id
+        )
+        if project_id:
+            from backend.data.project_repo import ProjectRepository
+
+            if ProjectRepository().get(project_id) is None:
+                raise HTTPException(status_code=404, detail="项目不存在")
+            update_data["project_id"] = project_id
+        else:
+            update_data["project_id"] = None
     # M0 (2026-11-03): 切换专家绑定。空串 = 解绑回主助手；非法 id 整体拒绝。
     if data.specialist_id is not None:
         try:

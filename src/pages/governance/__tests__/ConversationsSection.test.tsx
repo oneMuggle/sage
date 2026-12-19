@@ -3,13 +3,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { listSessionsPage, rename, setPinned, setArchived, deleteSession } = vi.hoisted(() => ({
-  listSessionsPage: vi.fn(),
-  rename: vi.fn(),
-  setPinned: vi.fn(),
-  setArchived: vi.fn(),
-  deleteSession: vi.fn(),
-}));
+const { listSessionsPage, rename, setPinned, setArchived, deleteSession, setProject, listSessions } =
+  vi.hoisted(() => ({
+    listSessionsPage: vi.fn(),
+    rename: vi.fn(),
+    setPinned: vi.fn(),
+    setArchived: vi.fn(),
+    deleteSession: vi.fn(),
+    setProject: vi.fn(),
+    listSessions: vi.fn(),
+  }));
 
 vi.mock('../../../shared/api', async () => {
   const actual = await vi.importActual<typeof import('../../../shared/api')>('../../../shared/api');
@@ -28,6 +31,8 @@ vi.mock('../../../shared/api/sessionApi', () => ({
     setPinned,
     setArchived,
     delete: deleteSession,
+    setProject,
+    list: listSessions,
   },
 }));
 
@@ -85,6 +90,7 @@ const session = {
   last_message_at: null,
   message_count: 2,
   is_pinned: false,
+  project_id: 'p-1',
 };
 
 function renderSection() {
@@ -111,7 +117,10 @@ describe('ConversationsSection', () => {
     setPinned.mockReset();
     setArchived.mockReset();
     deleteSession.mockReset();
+    setProject.mockReset();
+    listSessions.mockReset();
     listSessionsPage.mockResolvedValue({ sessions: [session], total: 1, hasMore: false });
+    setProject.mockResolvedValue({ ...session, project_id: null });
   });
 
   it('renders project conversations and lets the user rename one', async () => {
@@ -147,5 +156,29 @@ describe('ConversationsSection', () => {
     await screen.findByTestId('project-conversation-row');
     fireEvent.click(screen.getByText('归档'));
     await waitFor(() => expect(setArchived).toHaveBeenCalledWith('s1', true));
+  });
+
+  it('moves a conversation out of the project', async () => {
+    renderSection();
+    await screen.findByTestId('project-conversation-row');
+    fireEvent.click(screen.getByTestId('project-conversation-move-out'));
+    await waitFor(() => expect(setProject).toHaveBeenCalledWith('s1', null));
+  });
+
+  it('attaches an existing conversation into the project', async () => {
+    const other = {
+      ...session,
+      id: 's2',
+      title: '另一段对话',
+      project_id: null,
+    };
+    listSessions.mockResolvedValue([session, other]);
+    setProject.mockResolvedValue({ ...other, project_id: 'p-1' });
+    renderSection();
+    await screen.findByTestId('project-conversation-row');
+    fireEvent.click(screen.getByTestId('project-conversations-attach'));
+    const confirm = await screen.findByTestId('attach-conversation-confirm');
+    fireEvent.click(confirm);
+    await waitFor(() => expect(setProject).toHaveBeenCalledWith('s2', 'p-1'));
   });
 });

@@ -279,6 +279,16 @@ async def test_m3_blocks_and_plan_fact_ledger_go_to_tail(client):
 
     captured: dict = {}
     fake_binding = SimpleNamespace(workspace_path="/tmp/p17-fake-ws")
+    from backend.data.database import get_database
+
+    conn = get_database().get_connection()
+    conn.execute(
+        "INSERT OR REPLACE INTO projects (id, path, name, created_at, last_opened_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        ("p1", "/tmp/p17-fake-ws", "P1", 1, 1),
+    )
+    conn.execute("UPDATE sessions SET project_id = ? WHERE id = ?", ("p1", session_id))
+    conn.commit()
     with patch(
         "backend.api.legacy_routes._get_skill_adapter",
         return_value=_PlainSkillAdapter(),
@@ -288,9 +298,6 @@ async def test_m3_blocks_and_plan_fact_ledger_go_to_tail(client):
     ), patch(
         "backend.office.session_workspace.get_workspace_binding",
         return_value=fake_binding,
-    ), patch(
-        "backend.data.project_repo.ProjectRepository.get_project_for_workspace",
-        return_value=SimpleNamespace(id="p1"),
     ), patch(
         "backend.chat.project_context.build_project_metadata_block",
         return_value="META-HEAD-BLOCK",

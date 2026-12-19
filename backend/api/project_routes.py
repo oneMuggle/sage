@@ -171,7 +171,7 @@ def _error(status_code: int, code: str, message: str) -> HTTPException:
 
 
 def _with_stats(project: Project, stats: Dict[str, Any]) -> ProjectModel:
-    session_count, last_session_id = stats.get(project.path, (0, None))
+    session_count, last_session_id = stats.get(project.id, (0, None))
     data = project.to_dict()
     return ProjectModel(
         **data,
@@ -928,9 +928,9 @@ def list_project_sessions(
         raise _error(404, "project_not_found", "项目不存在")
     query = (q or "").strip() or None
     sessions = repo.sessions_for_project(
-        project.path, limit=limit, offset=offset, query=query
+        project.id, limit=limit, offset=offset, query=query
     )
-    total = repo.count_sessions_for_project(project.path, query=query)
+    total = repo.count_sessions_for_project(project.id, query=query)
     return ProjectSessionsResponse(
         sessions=[s.to_dict() for s in sessions],
         total=total,
