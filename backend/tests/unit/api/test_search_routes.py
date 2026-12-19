@@ -134,7 +134,7 @@ def test_search_projects_maps_session_count(monkeypatch):
             SimpleNamespace(id="p1", name="N", path="/w/one"),
             SimpleNamespace(id="p2", name="M", path="/w/two"),
         ],
-        session_stats=lambda: {"/w/one": (3, None)},
+        session_stats=lambda: {"p1": (3, None)},
     )
     monkeypatch.setattr(
         "backend.data.project_repo.ProjectRepository", lambda: repo

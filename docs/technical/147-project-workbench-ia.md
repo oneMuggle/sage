@@ -316,3 +316,15 @@ win7 侧的 cherry-pick 冲突集中在 `architecture-baseline.json`：保留 wi
   清单 TanStack Query mock 适配。
 - Electron：`projects_list` 查询参数、`projects_get`、`projects_update` 的 `name`、
   `projects_list_sessions` 的 `q/limit/offset`；`ipc-manifest.json` 重新生成。
+
+## 147.16 项目身份解耦 2A：会话显式归属（2026-12-19）
+
+项目归属不再由 `session_workspace_bindings.workspace_path == projects.path` 推导，
+改为 `sessions.project_id` 显式列（外键 `ON DELETE SET NULL`）：
+
+- 迁移只在列首次创建时按活跃绑定回填一次；此后移出项目的会话不会被工作目录重新吸回。
+- 项目会话列表/计数、项目搜索统计、项目顾问与 M3 项目上下文注入均改读 `project_id`；
+  workspace 绑定退回单纯的工具目录权限。
+- `PATCH /sessions/{id}` 新增 `project_id`（null/空串 = 移出）；会话 fork 继承项目归属。
+- 项目对话页新增「移出项目」「移入已有对话」；IPC `session_update` 透传 `projectId`。
+- 2B 尚未实施：`projects.path` 仍为必填，虚拟项目与无目录项目留待下一批。

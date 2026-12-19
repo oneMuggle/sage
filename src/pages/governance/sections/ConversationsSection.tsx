@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, MessageSquarePlus, Search } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -13,6 +13,7 @@ import { sessionApi } from '../../../shared/api/sessionApi';
 import { useStore, type Session } from '../../../shared/lib/store';
 import { formatRelativeTime } from '../../../shared/lib/utils';
 import { Button } from '../../../shared/ui/Button';
+import { Modal } from '../../../shared/ui/Modal';
 import { TwoStepDelete } from '../../../widgets/sidebar/TwoStepDelete';
 import type { GovernanceData } from '../useGovernanceProject';
 
@@ -40,6 +41,7 @@ interface ConversationRowProps {
   onCancelRename: () => void;
   onTogglePin: () => void;
   onArchive: () => void;
+  onMoveOut: () => void;
   onDelete: () => void;
 }
 
@@ -55,6 +57,7 @@ function ConversationRow({
   onCancelRename,
   onTogglePin,
   onArchive,
+  onMoveOut,
   onDelete,
 }: ConversationRowProps) {
   const skipBlurSave = useRef(false);
@@ -135,6 +138,15 @@ function ConversationRow({
         >
           归档
         </button>
+        <button
+          type="button"
+          onClick={onMoveOut}
+          disabled={busy}
+          data-testid="project-conversation-move-out"
+          className="rounded px-1.5 py-0.5 text-ui-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          移出项目
+        </button>
         <TwoStepDelete
           data-testid="project-conversation-delete"
           label="删除"
@@ -168,10 +180,39 @@ export function ConversationsSection({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [busySessionId, setBusySessionId] = useState<string | null>(null);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attachLoading, setAttachLoading] = useState(false);
+  const [attachSessions, setAttachSessions] = useState<Session[]>([]);
+  const [attachQuery, setAttachQuery] = useState('');
+  const [attachingId, setAttachingId] = useState<string | null>(null);
 
   const sessionsQuery = useProjectSessionsQuery(project?.id ?? '', search.trim());
   const sessions = flattenSessionPages(sessionsQuery.data);
   const total = sessionsQuery.data?.pages[0]?.total ?? sessions.length;
+
+  useEffect(() => {
+    if (!attachOpen || !project) return;
+    let cancelled = false;
+    setAttachLoading(true);
+    setAttachQuery('');
+    void sessionApi
+      .list({ limit: 100 })
+      .then((items) => {
+        if (!cancelled) setAttachSessions(items);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAttachSessions([]);
+          toast.error(`加载对话失败：${errorText(err)}`);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAttachLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [attachOpen, project]);
 
   if (!project) return null;
 
@@ -203,6 +244,29 @@ export function ConversationsSection({
     await mutateSession(session, () => sessionApi.rename(session.id, title), '重命名失败');
   };
 
+  const attachSession = async (session: Session) => {
+    if (attachingId) return;
+    setAttachingId(session.id);
+    try {
+      await sessionApi.setProject(session.id, project.id);
+      await refreshProjects();
+      void useStore.getState().loadSessions(true);
+      toast.success(`已将「${session.title || '未命名对话'}」移入项目`);
+      setAttachOpen(false);
+    } catch (err) {
+      toast.error(`移入项目失败：${errorText(err)}`);
+    } finally {
+      setAttachingId(null);
+    }
+  };
+
+  const attachCandidates = attachSessions.filter(
+    (session) =>
+      session.project_id !== project.id &&
+      (!attachQuery.trim() ||
+        session.title.toLowerCase().includes(attachQuery.trim().toLowerCase())),
+  );
+
   return (
     <div className="space-y-3" data-testid="project-conversations">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -212,10 +276,20 @@ export function ConversationsSection({
             {total > 0 ? `共 ${total} 个对话` : '这个项目还没有对话'}
           </p>
         </div>
-        <Button size="sm" onClick={onStartSession} data-testid="project-conversations-new">
-          <MessageSquarePlus className="mr-1.5 h-3.5 w-3.5" />
-          新对话
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setAttachOpen(true)}
+            data-testid="project-conversations-attach"
+          >
+            移入已有对话
+          </Button>
+          <Button size="sm" onClick={onStartSession} data-testid="project-conversations-new">
+            <MessageSquarePlus className="mr-1.5 h-3.5 w-3.5" />
+            新对话
+          </Button>
+        </div>
       </div>
 
       <div className="relative">
@@ -268,6 +342,13 @@ export function ConversationsSection({
                   session,
                   () => sessionApi.setArchived(session.id, true),
                   '归档失败',
+                )
+              }
+              onMoveOut={() =>
+                void mutateSession(
+                  session,
+                  () => sessionApi.setProject(session.id, null),
+                  '移出项目失败',
                 )
               }
               onDelete={() =>
@@ -325,6 +406,61 @@ export function ConversationsSection({
           </div>
         )}
       </div>
+      <Modal
+        isOpen={attachOpen}
+        onClose={() => setAttachOpen(false)}
+        title="移入已有对话"
+        footer={
+          <div className="flex justify-end">
+            <Button variant="ghost" size="sm" onClick={() => setAttachOpen(false)}>
+              关闭
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3" data-testid="attach-conversation-dialog">
+          <input
+            value={attachQuery}
+            onChange={(e) => setAttachQuery(e.target.value)}
+            placeholder="搜索对话标题"
+            className="input w-full"
+          />
+          {attachLoading ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">正在加载对话...</p>
+          ) : attachCandidates.length === 0 ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              没有可移入的对话。
+            </p>
+          ) : (
+            <ul className="max-h-72 space-y-1 overflow-y-auto">
+              {attachCandidates.map((session) => (
+                <li
+                  key={session.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-medium text-foreground">
+                      {session.title || '未命名对话'}
+                    </div>
+                    <div className="text-ui-2xs text-muted-foreground">
+                      {session.project_id ? '已在其他项目' : '未归属项目'}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={attachingId === session.id}
+                    onClick={() => void attachSession(session)}
+                    data-testid="attach-conversation-confirm"
+                  >
+                    移入
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

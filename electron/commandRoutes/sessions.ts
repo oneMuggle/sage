@@ -258,6 +258,8 @@ export const sessionRoutes: Record<string, CommandRoute> = {
       if (a.title != null) body.title = a.title;
       // M0 (2026-11-03): 会话级专家绑定 —— 空串 = 解绑回主助手，需显式下发。
       if (a.specialistId != null) body.specialist_id = a.specialistId;
+      // 2026-12-19: 项目归属 —— undefined 不更新，null 显式移出项目。
+      if (a.projectId !== undefined) body.project_id = a.projectId;
       return body;
     },
   },

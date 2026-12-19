@@ -1669,15 +1669,14 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     extract_active_files_from_text,
                 )
                 from backend.data.project_repo import ProjectRepository
-                from backend.office.session_workspace import get_workspace_binding
 
-                m3_binding = get_workspace_binding(
-                    get_database().get_connection(), data.session_id
+                m3_session = SessionRepository().get(data.session_id)
+                m3_project = (
+                    ProjectRepository().get(m3_session.project_id)
+                    if m3_session is not None and m3_session.project_id
+                    else None
                 )
-                if m3_binding is not None and m3_binding.workspace_path:
-                    m3_project = ProjectRepository().get_project_for_workspace(
-                        m3_binding.workspace_path
-                    )
+                if m3_project is not None:
                     active_files = extract_active_files_from_text(data.message) or None
                     for blk in (
                         build_project_metadata_block(m3_project),
@@ -1685,19 +1684,18 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     ):
                         if blk:
                             system_content += "\n\n" + blk
-                    if m3_project is not None:
-                        constraints_block = build_constraints_block(
-                            m3_project.id, active_files=active_files
-                        )
-                        if constraints_block:
-                            m3_tail_blocks.append(constraints_block)
-                        # L4 语义检索注入 (M4, 2026-10-12): 用用户消息做语义匹配,
-                        # 只注入最相关的 chunks; 降级时自动回退到全量注入。
-                        materials_block = build_project_materials_block_semantic(
-                            m3_project.id, data.message
-                        )
-                        if materials_block:
-                            m3_tail_blocks.append(materials_block)
+                    constraints_block = build_constraints_block(
+                        m3_project.id, active_files=active_files
+                    )
+                    if constraints_block:
+                        m3_tail_blocks.append(constraints_block)
+                    # L4 语义检索注入 (M4, 2026-10-12): 用用户消息做语义匹配,
+                    # 只注入最相关的 chunks; 降级时自动回退到全量注入。
+                    materials_block = build_project_materials_block_semantic(
+                        m3_project.id, data.message
+                    )
+                    if materials_block:
+                        m3_tail_blocks.append(materials_block)
             except Exception as m3_ctx_err:
                 logger.debug(
                     f"[REQ {request_id}] M3 project overview skipped: {m3_ctx_err}"
