@@ -1218,6 +1218,42 @@ class Database:
             cursor.execute("ALTER TABLE projects ADD COLUMN playbook_state TEXT")
         conn.commit()
 
+        # 2026-12-19: 会话显式归属项目（项目身份与 workspace 绑定解耦）。
+        # 仅在列首次创建时按活跃绑定做一次性回填；之后用户移出项目不会在
+        # 重启时被工作目录重新“吸回”项目。
+        cursor.execute("PRAGMA table_info(sessions)")
+        _session_project_columns = {row["name"] for row in cursor.fetchall()}
+        if "project_id" not in _session_project_columns:
+            cursor.execute(
+                "ALTER TABLE sessions ADD COLUMN project_id TEXT "
+                "REFERENCES projects(id) ON DELETE SET NULL"
+            )
+            cursor.execute(
+                """
+                UPDATE sessions
+                SET project_id = (
+                    SELECT p.id
+                    FROM session_workspace_bindings b
+                    JOIN projects p ON p.path = b.workspace_path
+                    WHERE b.session_id = sessions.id AND b.revoked_at IS NULL
+                    ORDER BY b.generation DESC
+                    LIMIT 1
+                )
+                WHERE project_id IS NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM session_workspace_bindings b
+                      JOIN projects p ON p.path = b.workspace_path
+                      WHERE b.session_id = sessions.id AND b.revoked_at IS NULL
+                  )
+                """
+            )
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_project "
+            "ON sessions(project_id)"
+        )
+        conn.commit()
+
         # Project playbooks (2026-10-31): 项目绑定的规程快照。每次绑定/编辑
         # 生成一个新版本，只有最新版本 active=1；规格完整存快照，内置规程
         # 升级不会改变已绑定项目的行为。

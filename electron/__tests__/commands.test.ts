@@ -499,6 +499,13 @@ describe('COMMAND_ROUTES', () => {
     expect(COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', title: 't' })).toEqual({
       title: 't',
     });
+    expect(
+      COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', projectId: 'p1' }),
+    ).toEqual({ project_id: 'p1' });
+    expect(
+      COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', projectId: null }),
+    ).toEqual({ project_id: null });
+    expect(COMMAND_ROUTES.session_update.body?.({ sessionId: 's1' })).toEqual({});
   });
 
   // 项目模块 P1 (2026-09-13): 最近项目注册表 + 项目内会话

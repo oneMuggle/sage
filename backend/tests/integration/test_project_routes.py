@@ -420,3 +420,73 @@ async def test_wiki_generate_falls_back_without_llm(
     body = response.json()
     assert body["pages_generated"] >= 1
     assert (project_dir / "wiki" / "architecture" / "overview.md").is_file()
+
+
+@pytest.mark.asyncio()
+async def test_project_membership_is_explicit_and_movable(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    from backend.data.database import get_database
+    from backend.office.session_workspace import bind_session_workspace
+
+    first_dir = tmp_path / "first-project"
+    second_dir = tmp_path / "second-project"
+    other_ws = tmp_path / "other-workspace"
+    for path in (first_dir, second_dir, other_ws):
+        path.mkdir()
+    first = await _register(client, first_dir)
+    second = await _register(client, second_dir)
+
+    created = await client.post(f"/api/v1/projects/{first['id']}/sessions")
+    assert created.status_code == 201, created.text
+    session = created.json()["session"]
+    session_id = session["id"]
+    assert session["project_id"] == first["id"]
+
+    # 工作区换绑不影响项目归属（成员关系是独立轴）
+    bind_session_workspace(
+        get_database().get_connection(),
+        session_id,
+        str(other_ws.resolve()),
+    )
+    listed = (await client.get(f"/api/v1/projects/{first['id']}/sessions")).json()
+    assert [item["id"] for item in listed["sessions"]] == [session_id]
+
+    moved = await client.patch(
+        f"/api/v1/sessions/{session_id}", json={"project_id": second["id"]}
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["project_id"] == second["id"]
+    assert (await client.get(f"/api/v1/projects/{first['id']}/sessions")).json()[
+        "sessions"
+    ] == []
+    assert [
+        item["id"]
+        for item in (await client.get(f"/api/v1/projects/{second['id']}/sessions")).json()[
+            "sessions"
+        ]
+    ] == [session_id]
+
+    removed = await client.patch(
+        f"/api/v1/sessions/{session_id}", json={"project_id": None}
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["project_id"] is None
+    assert (await client.get(f"/api/v1/projects/{second['id']}/sessions")).json()[
+        "sessions"
+    ] == []
+
+    unknown = await client.patch(
+        f"/api/v1/sessions/{session_id}", json={"project_id": "not-a-project"}
+    )
+    assert unknown.status_code == 404
+
+    # 删除项目：会话保留，归属清空
+    await client.patch(
+        f"/api/v1/sessions/{session_id}", json={"project_id": second["id"]}
+    )
+    deleted = await client.delete(f"/api/v1/projects/{second['id']}")
+    assert deleted.status_code == 200
+    session_after = await client.get(f"/api/v1/sessions/{session_id}")
+    assert session_after.status_code == 200
+    assert session_after.json()["project_id"] is None

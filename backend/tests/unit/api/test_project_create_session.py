@@ -72,6 +72,8 @@ def test_created_sessions_are_bound_to_the_project(client, ws_dir: Path) -> None
     b = client.post(f"/projects/{pid}/sessions").json()
     listed = client.get(f"/projects/{pid}/sessions").json()["sessions"]
     assert {s["id"] for s in listed} == {a["session"]["id"], b["session"]["id"]}
+    assert a["session"]["project_id"] == pid
+    assert b["session"]["project_id"] == pid
     # 响应里的项目聚合是新建之后的：1 -> 2
     assert a["project"]["session_count"] == 1
     assert b["project"]["session_count"] == 2

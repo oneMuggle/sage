@@ -57,6 +57,9 @@ class Session:
     is_pinned: bool = False
     is_archived: bool = False
     parent_id: Optional[str] = None
+    # 2026-12-19: 会话的项目归属（显式关系；无项目为 None）。
+    # 与 session_workspace_bindings 的工具工作区是两条独立的轴。
+    project_id: Optional[str] = None
     # M4 会话分叉：fork_root 记录分叉源会话 id；forked_at_message_id 记录
     # 分叉点（源会话中被复制的最后一条消息的 *源* id，None 表示复制到末尾）。
     fork_root: Optional[str] = None
@@ -102,6 +105,7 @@ class Session:
             is_pinned=bool(row["is_pinned"] or 0),
             is_archived=bool(row["is_archived"] or 0),
             parent_id=row["parent_id"],
+            project_id=(row["project_id"] if "project_id" in row_keys else None),
             fork_root=row["fork_root"],
             forked_at_message_id=row["forked_at_message_id"],
             # S1: 迁移前的存量行三列为 NULL/缺失 → 兜底 idle
@@ -127,6 +131,7 @@ class Session:
             "last_message_at": self.last_message_at,
             "message_count": self.message_count,
             "is_pinned": self.is_pinned,
+            "project_id": self.project_id,
             # 侧栏归档视图依赖：默认列表过滤未归档，归档列表需要该字段做状态展示
             "is_archived": self.is_archived,
             "metadata": json.loads(self.metadata) if self.metadata else None,
@@ -160,6 +165,7 @@ class SessionRepository:
         parent_id: Optional[str] = None,
         specialist_id: Optional[str] = None,
         conversation_type: str = "dm",
+        project_id: Optional[str] = None,
     ) -> Session:
         """创建新会话。
 
@@ -177,10 +183,19 @@ class SessionRepository:
         cursor.execute(
             """
             INSERT INTO sessions
-                (id, title, created_at, updated_at, parent_id, specialist_id, conversation_type)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (id, title, created_at, updated_at, parent_id, specialist_id, conversation_type, project_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-            (session_id, title, now, now, parent_id, bound_specialist, normalized_type),
+            (
+                session_id,
+                title,
+                now,
+                now,
+                parent_id,
+                bound_specialist,
+                normalized_type,
+                project_id,
+            ),
         )
 
         conn.commit()
@@ -191,6 +206,7 @@ class SessionRepository:
             created_at=now,
             updated_at=now,
             parent_id=parent_id,
+            project_id=project_id,
             specialist_id=bound_specialist,
             conversation_type=normalized_type,
         )
@@ -662,8 +678,8 @@ def fork_session(
     try:
         cursor.execute(
             """
-            INSERT INTO sessions (id, title, created_at, updated_at, last_message_at, message_count, fork_root, forked_at_message_id, specialist_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO sessions (id, title, created_at, updated_at, last_message_at, message_count, fork_root, forked_at_message_id, specialist_id, project_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 new_session_id,
@@ -677,6 +693,7 @@ def fork_session(
                 # M0 (2026-11-03): fork 继承源会话的专家绑定 —— 分叉的是
                 # 同一段工作在另一条分支上的延续，换专家会污染上下文语义。
                 source.specialist_id or "primary",
+                source.project_id,
             ),
         )
         # 逐条复制：插入顺序 = 源顺序，messages 表

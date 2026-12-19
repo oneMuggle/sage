@@ -37,6 +37,9 @@ class SessionUpdate(BaseModel):
 
     is_pinned: Optional[bool] = None
 
+    # 2026-12-19: 项目归属（传 null/空串 = 移出项目；未传 = 不更新）。
+    project_id: Optional[str] = None
+
     # 手动归档/恢复（侧栏会话条目菜单）。None = 不更新。
     is_archived: Optional[bool] = None
 

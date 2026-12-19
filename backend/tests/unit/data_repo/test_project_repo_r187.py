@@ -110,10 +110,10 @@ def test_open_project_and_create_project_session_lifecycle(isolated_project_env)
     _, s3 = create_project_session(proj.id, now_ms=4_000)
     assert s3.id != s1.id
 
-    sessions = repo.sessions_for_project(proj.path)
+    sessions = repo.sessions_for_project(proj.id)
     assert {s.id for s in sessions} == {s1.id, s3.id}
     stats = repo.session_stats()
-    assert stats[proj.path][0] == 2
+    assert stats[proj.id][0] == 2
 
     # Removing directory from disk causes open_project to raise ProjectPathMissingError
     shutil.rmtree(ws)

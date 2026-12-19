@@ -239,8 +239,8 @@ class ProjectAdvisor:
 
         constraint_count = len(ProjectConstraintRepository().list_by_project(project_id))
         material_count = len(ProjectMaterialRepository().list_by_project(project_id))
-        sessions = ProjectRepository().sessions_for_project(project.path, limit=5)
-        session_count = ProjectRepository().session_stats().get(project.path, (0, None))[0]
+        sessions = ProjectRepository().sessions_for_project(project.id, limit=5)
+        session_count = ProjectRepository().session_stats().get(project.id, (0, None))[0]
         wiki_root = Path(project.path) / "wiki"
 
         playbook_summary = None

@@ -273,45 +273,44 @@ class ProjectRepository:
         return cursor.rowcount > 0
 
     def session_stats(self) -> Dict[str, Tuple[int, Optional[str]]]:
-        """按目录聚合活跃绑定：path → (未归档会话数, 最近会话 id)。
+        """按项目聚合未归档会话：project_id → (会话数, 最近会话 id)。
 
-        "归属" = ``session_workspace_bindings`` 活跃绑定（revoked_at IS
-        NULL）join ``sessions``（is_archived = 0）。每会话至多一条活跃
-        绑定，因此 COUNT 即会话数。
+        项目归属只读 ``sessions.project_id``（2026-12-19 起显式关系），
+        不再从 workspace 绑定路径推导。
         """
         conn = self.db.get_connection()
         rows = conn.execute(
             """
-            SELECT b.workspace_path AS path,
+            SELECT s.project_id AS project_id,
                    COUNT(s.id) AS session_count,
                    (
                        SELECT s2.id
-                       FROM session_workspace_bindings b2
-                       JOIN sessions s2 ON s2.id = b2.session_id AND s2.is_archived = 0
-                       WHERE b2.workspace_path = b.workspace_path AND b2.revoked_at IS NULL
+                       FROM sessions s2
+                       WHERE s2.project_id = s.project_id AND s2.is_archived = 0
                        ORDER BY s2.updated_at DESC, s2.id DESC
                        LIMIT 1
                    ) AS last_session_id
-            FROM session_workspace_bindings b
-            JOIN sessions s ON s.id = b.session_id AND s.is_archived = 0
-            WHERE b.revoked_at IS NULL
-            GROUP BY b.workspace_path
+            FROM sessions s
+            WHERE s.project_id IS NOT NULL AND s.is_archived = 0
+            GROUP BY s.project_id
             """
         ).fetchall()
         return {
-            row["path"]: (int(row["session_count"]),
-                          row["last_session_id"] if row["last_session_id"] is not None else None)
+            row["project_id"]: (
+                int(row["session_count"]),
+                row["last_session_id"] if row["last_session_id"] is not None else None,
+            )
             for row in rows
         }
 
     def sessions_for_project(
         self,
-        path: str,
+        project_id: str,
         limit: int = PROJECT_SESSIONS_LIMIT,
         offset: int = 0,
         query: Optional[str] = None,
     ) -> List[Session]:
-        """列出归属某项目目录的未归档会话（最近更新优先）。
+        """列出显式归属某项目的未归档会话（最近更新优先）。
 
         ``query`` 只匹配标题，供项目工作台会话列表搜索；不改变无参调用的
         既有行为（limit=20、offset=0、无搜索）。
@@ -325,19 +324,18 @@ class ProjectRepository:
         rows = conn.execute(
             f"""
             SELECT s.* FROM sessions s
-            JOIN session_workspace_bindings b ON b.session_id = s.id
-            WHERE b.workspace_path = ? AND b.revoked_at IS NULL AND s.is_archived = 0
+            WHERE s.project_id = ? AND s.is_archived = 0
             {where_query}
             ORDER BY s.updated_at DESC, s.id DESC
             LIMIT ? OFFSET ?
             """,
-            (path, *search_params, limit, offset),
+            (project_id, *search_params, limit, offset),
         ).fetchall()
         return [Session.from_row(row) for row in rows]
 
     def count_sessions_for_project(
         self,
-        path: str,
+        project_id: str,
         query: Optional[str] = None,
     ) -> int:
         """项目未归档会话总数（与 ``sessions_for_project`` 同一筛选口径）。"""
@@ -350,11 +348,10 @@ class ProjectRepository:
         row = conn.execute(
             f"""
             SELECT COUNT(*) AS total FROM sessions s
-            JOIN session_workspace_bindings b ON b.session_id = s.id
-            WHERE b.workspace_path = ? AND b.revoked_at IS NULL AND s.is_archived = 0
+            WHERE s.project_id = ? AND s.is_archived = 0
             {where_query}
             """,
-            (path, *search_params),
+            (project_id, *search_params),
         ).fetchone()
         return int(row["total"]) if row is not None else 0
 
@@ -571,7 +568,7 @@ def _openable_project(project_id: str, now_ms: Optional[int]) -> Project:
 
 def _new_bound_session(project: Project, now_ms: Optional[int]) -> Session:
     """新建会话（标题取项目名，会话列表里即可辨识归属）并绑定到项目目录。"""
-    session = SessionRepository().create(title=project.name)
+    session = SessionRepository().create(title=project.name, project_id=project.id)
     bind_session_workspace(
         get_database().get_connection(), session.id, project.path, now_ms=now_ms
     )
@@ -590,7 +587,7 @@ def open_project(
     """
     project = _openable_project(project_id, now_ms)
 
-    existing = ProjectRepository().sessions_for_project(project.path, limit=1)
+    existing = ProjectRepository().sessions_for_project(project.id, limit=1)
     if existing:
         return project, existing[0], False
 
