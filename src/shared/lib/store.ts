@@ -26,6 +26,8 @@ export interface Session {
   message_count: number;
   is_pinned: boolean;
   is_archived?: boolean;
+  /** 2026-12-19: 显式项目归属；null/缺失 = 未归属任何项目 */
+  project_id?: string | null;
   metadata?: Record<string, unknown>;
   /** M4: 分叉源会话 id（非分叉会话为 null），侧栏 fork 徽标依赖此字段 */
   fork_root?: string | null;

@@ -275,6 +275,27 @@ export const sessionApi = {
   },
 
   /**
+   * 2026-12-19: 设置会话的项目归属（传 null 移出项目）。
+   * 与工作区绑定独立：不改工具工作目录。
+   */
+  async setProject(sessionId: string, projectId: string | null): Promise<Session> {
+    if (!isValidSessionId(sessionId)) {
+      throw new ApiException({
+        error: 'VALIDATION_ERROR',
+        message: '无效的会话ID格式',
+        details: { sessionId },
+      });
+    }
+    return withRetry(async () => {
+      try {
+        return await invoke<Session>('session_update', { sessionId, projectId });
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /**
    * M0 (2026-11-03): 切换会话绑定的专家。
    *
    * 只影响后续轮次的 persona / 工具白名单 / 模型 / 记忆策略，不触碰历史消息。

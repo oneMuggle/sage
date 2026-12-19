@@ -129,7 +129,7 @@ def _search_projects(query: str, limit: int) -> List[Dict[str, Any]]:
                 "id": p.id,
                 "name": p.name,
                 "path": p.path,
-                "session_count": stats.get(p.path, (0, None))[0],
+                "session_count": stats.get(p.id, (0, None))[0],
             }
             for p in projects
         ]
