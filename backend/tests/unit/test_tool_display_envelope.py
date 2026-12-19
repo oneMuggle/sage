@@ -76,6 +76,19 @@ class TestNormalizeToolError:
         assert "retryable" not in error
         assert len(error["message"]) == 500
 
+    def test_code_is_lowercased(self):
+        assert normalize_tool_error({"code": " TIMEOUT "}) == {"code": "timeout"}
+
+    def test_normalizers_do_not_mutate_input(self):
+        raw_display = {"kind": "terminal", "summary": " s ", "details": {"exit_code": 0}}
+        raw_error = {"code": " TIMEOUT ", "retryable": True}
+        snapshot_display = dict(raw_display)
+        snapshot_error = dict(raw_error)
+        normalize_tool_display(raw_display)
+        normalize_tool_error(raw_error)
+        assert raw_display == snapshot_display
+        assert raw_error == snapshot_error
+
 
 class TestToolResultToDict:
     def test_optional_envelopes_in_to_dict(self):
@@ -248,3 +261,24 @@ def test_read_file_attaches_read_display_and_not_found_error_info(tmp_path):
     missing = tool.execute(path=str(tmp_path / "nope.txt"))
     assert missing.success is False
     assert missing.error_info == {"code": "not_found", "retryable": False}
+
+
+def test_read_file_dedup_stub_keeps_read_display(tmp_path):
+    from backend.tools.file_tool import ReadFileTool
+
+    target = tmp_path / "hello.txt"
+    target.write_text("line1\nline2\nline3", encoding="utf-8")
+    tool = ReadFileTool()
+
+    first = tool.execute(path=str(target))
+    assert first.success is True
+    assert first.display is not None
+
+    again = tool.execute(path=str(target))
+    assert again.success is True
+    assert again.content["deduped"] is True
+    assert again.display == {
+        "kind": "read",
+        "summary": "3 行",
+        "details": {"total_lines": 3, "truncated": False},
+    }

@@ -7,7 +7,9 @@
 
 import { Ban, ChevronDown, ChevronRight, Loader2, XCircle, CheckCircle2 } from 'lucide-react';
 
+import { useI18n } from '../../../shared/lib/i18n';
 import type { ToolCall } from '../../../shared/lib/store';
+import { parseToolCallEnvelope, toolErrorLabelKey } from '../../../shared/lib/toolCallEnvelope';
 
 import { errorSummary, useToolStatus, type ToolStatus } from './toolStatus';
 import { useToolDisclosure } from './useToolDisclosure';
@@ -81,7 +83,13 @@ export function ToolCallCard({
   children,
   defaultCollapsed = false,
 }: ToolCallCardProps) {
+  const { t } = useI18n();
   const status = useToolStatus(tc);
+  // 2026-12-19（P1-1）：结构化展示信封 + 类型化错误（code → i18n 标签 / retryable）。
+  const envelope = parseToolCallEnvelope(tc);
+  const typedError = envelope.error;
+  const displaySummary = envelope.display?.summary ?? null;
+  const isBlocked = Boolean(tc.metadata?.blockReason);
   // 2026-12-18（P1-2）：折叠状态由状态机接管 —— running/waiting/error 自动展开、
   // running|waiting→success 自动收起、用户 choice 按 callId 记忆、大 body 延迟挂载。
   const { open, toggle, bodyMounted, bodyDeferredPending } = useToolDisclosure(tc, {
@@ -151,6 +159,21 @@ export function ToolCallCard({
         {durationLabel && tc.durationMs != null && (
           <span className={`shrink-0 text-ui-2xs tabular-nums ${durationColor(tc.durationMs)}`}>
             {durationLabel}
+          </span>
+        )}
+        {typedError && !isBlocked && (
+          <span
+            data-testid="tool-error-code"
+            title={typedError.message}
+            className="text-ui-2xs text-error shrink-0 rounded border border-error/40 px-1"
+          >
+            {t(toolErrorLabelKey(typedError.code))}
+            {typedError.retryable ? ` · ${t('toolError.retryable')}` : ''}
+          </span>
+        )}
+        {displaySummary && !isBlocked && (
+          <span data-testid="tool-display-summary" className="text-ui-2xs text-text-muted shrink-0">
+            {displaySummary}
           </span>
         )}
         {failureSummary && (

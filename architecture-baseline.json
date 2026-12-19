@@ -67,7 +67,7 @@
     "backend/tools/config_tool.py": 1115,
     "backend/tools/credential_vault.py": 1276,
     "backend/tools/download_tool.py": 1160,
-    "backend/tools/file_tool.py": 865,
+    "backend/tools/file_tool.py": 873,
     "backend/tools/office_analyze_tool.py": 978,
     "backend/tools/office_create_tool.py": 1890,
     "backend/tools/permissions.py": 957,

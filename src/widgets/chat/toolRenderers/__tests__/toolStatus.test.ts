@@ -106,3 +106,43 @@ describe('isToolAwaitingApproval', () => {
     expect(isToolAwaitingApproval('call-1', { s1: {} })).toBe(false);
   });
 });
+
+describe('P1-1 typed error envelope integration', () => {
+  it('keeps error status and uses the typed message for the summary', () => {
+    const tc = makeTc({
+      result: JSON.stringify({
+        success: false,
+        error: '命令执行超时（1 秒），子进程组已被终止',
+        error_info: { code: 'timeout', retryable: true },
+      }),
+    });
+    expect(inferToolStatus(tc)).toBe('error');
+    expect(errorSummary(tc)).toBe('命令执行超时（1 秒），子进程组已被终止');
+  });
+
+  it('prefers error_info.message when present', () => {
+    const tc = makeTc({
+      result: JSON.stringify({
+        success: false,
+        error_info: { code: 'not_found', message: '文件不存在: /x' },
+      }),
+    });
+    expect(inferToolStatus(tc)).toBe('error');
+    expect(errorSummary(tc)).toBe('文件不存在: /x');
+  });
+
+  it('keeps explicit success even when diagnostic error_code is present', () => {
+    const tc = makeTc({
+      result: JSON.stringify({ success: true, exit_code: 0, error_code: 'NONE' }),
+    });
+    expect(inferToolStatus(tc)).toBe('success');
+    expect(errorSummary(tc)).toBeNull();
+  });
+
+  it('summarises empty-string failures with documented fallbacks', () => {
+    expect(errorSummary(makeTc({ result: '', metadata: { isError: true } }))).toBe('工具执行失败');
+    expect(errorSummary(makeTc({ result: '', metadata: { blockReason: 'login_wall' } }))).toBe(
+      'login_wall',
+    );
+  });
+});

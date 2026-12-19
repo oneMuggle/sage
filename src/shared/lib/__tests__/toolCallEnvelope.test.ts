@@ -358,3 +358,51 @@ describe('normalizeToolCallEnvelope（P1 富媒体信封归一化）', () => {
     expect(out.metadata?.richMedia?.[0].id).toBe('m1');
   });
 });
+
+describe('parseToolError — explicit success suppresses typed detection (review fixes)', () => {
+  it('treats success=true / exit_code=0 results as success even with diagnostic codes', () => {
+    expect(
+      parseToolError(
+        makeTc({ result: JSON.stringify({ success: true, exit_code: 0, error_code: 'NONE' }) }),
+      ),
+    ).toBeNull();
+    expect(
+      parseToolError(
+        makeTc({ result: JSON.stringify({ success: true, error_info: { code: 'timeout' } }) }),
+      ),
+    ).toBeNull();
+    expect(
+      parseToolError(
+        makeTc({ result: JSON.stringify({ exit_code: 0, error_info: { code: 'timeout' } }) }),
+      ),
+    ).toBeNull();
+  });
+
+  it('still reports typed errors when success marker is absent or false', () => {
+    expect(
+      parseToolError(
+        makeTc({ result: JSON.stringify({ success: false, error_info: { code: 'timeout' } }) }),
+      )?.code,
+    ).toBe('timeout');
+    expect(
+      parseToolError(makeTc({ result: JSON.stringify({ error_info: { code: 'not_found' } }) }))
+        ?.code,
+    ).toBe('not_found');
+  });
+
+  it('caps display summaries at 200 chars (defense in depth)', () => {
+    const display = parseToolDisplay({ kind: 'read', summary: 'x'.repeat(500) });
+    expect(display?.summary).toHaveLength(200);
+  });
+
+  it('documents empty-string error fallbacks', () => {
+    expect(parseToolError(makeTc({ result: '', metadata: { isError: true } }))).toEqual({
+      code: 'tool_error',
+      message: '工具执行失败',
+      retryable: false,
+    });
+    expect(parseToolError(makeTc({ result: '', metadata: { blockReason: 'login_wall' } }))).toEqual(
+      { code: 'blocked_content', message: 'login_wall', retryable: false },
+    );
+  });
+});

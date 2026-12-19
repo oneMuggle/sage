@@ -172,6 +172,18 @@ describe('GenericToolCard', () => {
     expect(screen.getByTestId('tool-error-code').textContent).toBe('已拦截');
   });
 
+  it('suppresses the typed error chip when the card is blocked', () => {
+    renderCard(
+      makeTc({
+        name: 'web_fetch',
+        result: '该页面需要登录后访问',
+        metadata: { blockReason: 'login_wall' },
+      }),
+    );
+
+    expect(screen.queryByTestId('tool-error-code')).toBeNull();
+  });
+
   it('shows the structured display summary from the envelope', () => {
     renderCard(
       makeTc({

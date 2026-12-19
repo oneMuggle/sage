@@ -470,6 +470,14 @@ class ReadFileTool(BaseTool):
                             "version": cached[4],
                             "deduped": True,
                         },
+                        display={
+                            "kind": "read",
+                            "summary": f"{cached[3]} 行",
+                            "details": {
+                                "total_lines": cached[3],
+                                "truncated": False,
+                            },
+                        },
                     )
 
             # BOM 识别: UTF-16/UTF-8 BOM 文件按对应编码解码（并吃掉 BOM），

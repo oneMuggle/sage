@@ -87,7 +87,7 @@ def normalize_tool_error(error_info: Any) -> Optional[Dict[str, Any]]:
     code = error_info.get("code")
     if not isinstance(code, str) or not code.strip():
         return None
-    normalized: Dict[str, Any] = {"code": code.strip()[:64]}
+    normalized: Dict[str, Any] = {"code": code.strip().lower()[:64]}
     message = error_info.get("message")
     if isinstance(message, str) and message.strip():
         normalized["message"] = message.strip()[:500]

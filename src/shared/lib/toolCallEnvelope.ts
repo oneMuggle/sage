@@ -47,6 +47,8 @@ export interface ToolError {
 export const DEFAULT_RETRYABLE_CODES: ReadonlySet<string> = new Set(['invalid_args', 'timeout']);
 
 const ERROR_SUMMARY_MAX_CHARS = 160;
+/** 与后端 normalize_tool_display 的 summary 截断上限一致（纵深防御）。 */
+const DISPLAY_SUMMARY_MAX_CHARS = 200;
 
 /**
  * 解析结构化结果：JSON 对象字符串或对象本身；否则 null。
@@ -89,7 +91,7 @@ export function parseToolDisplay(raw: unknown): ToolDisplay | null {
   }
   const display: ToolDisplay = { kind: kind as ToolDisplayKind };
   if (typeof record.summary === 'string' && record.summary.trim() !== '') {
-    display.summary = record.summary.trim();
+    display.summary = record.summary.trim().slice(0, DISPLAY_SUMMARY_MAX_CHARS);
   }
   if (record.details !== undefined && record.details !== null) {
     display.details = record.details;
@@ -185,6 +187,20 @@ function parseTypedErrorFromStructured(
   return null;
 }
 
+let lastLowerResult: string | null = null;
+let lastLowerText: string | null = null;
+
+/** 遗留字符串启发式（error: / failed / traceback）；单条 memo 避免大结果重复 toLowerCase。 */
+function legacyStringErrorHeuristic(result: unknown): boolean {
+  if (typeof result !== 'string') return false;
+  if (result !== lastLowerResult) {
+    lastLowerResult = result;
+    lastLowerText = result.toLowerCase();
+  }
+  const lower = lastLowerText ?? '';
+  return lower.includes('error:') || lower.includes('failed') || lower.includes('traceback');
+}
+
 /**
  * 类型化错误解析（优先）→ web 拦截元数据 → 遗留结构化信号 / 字符串启发式。
  * 无错误返回 null。判定条件与旧 `inferToolStatus` 的结构化/字符串分支等价。
@@ -194,16 +210,21 @@ export function parseToolError(tc: ToolCall): ToolError | null {
   const structuredMsg = structuredErrorMessage(structured);
   const message = structuredMsg ?? rawFirstLine(tc.result);
 
-  // 类型化错误的 message 回退到 code（而非原始 JSON 文本首行）。
-  const typed = parseTypedErrorFromStructured(structured, structuredMsg);
-  if (typed) return typed;
+  const exitCode = pickExitCode(structured);
+  const structuredSuccess = Boolean(structured && (structured.success === true || exitCode === 0));
+
+  // 类型化错误的 message 回退到 code（而非原始 JSON 文本首行）；
+  // 显式成功（success=true / exit_code=0）抑制类型化判定，避免诊断类字段翻转状态。
+  if (!structuredSuccess) {
+    const typed = parseTypedErrorFromStructured(structured, structuredMsg);
+    if (typed) return typed;
+  }
 
   if (tc.metadata?.blockReason) {
     const fallback = message ?? tc.metadata.blockReason;
     return buildToolError('blocked_content', fallback, false, fallback);
   }
 
-  const exitCode = pickExitCode(structured);
   const structuredError = Boolean(
     structured &&
     (structured.is_error === true ||
@@ -213,13 +234,11 @@ export function parseToolError(tc: ToolCall): ToolError | null {
       (typeof structured.status === 'string' &&
         ERROR_STATUS_WORDS.has(structured.status.toLowerCase()))),
   );
-  const structuredSuccess = Boolean(structured && (structured.success === true || exitCode === 0));
-  const lowerRaw = typeof tc.result === 'string' ? tc.result.toLowerCase() : '';
-  const legacyHeuristic =
-    lowerRaw.includes('error:') || lowerRaw.includes('failed') || lowerRaw.includes('traceback');
 
-  if (!(tc.metadata?.isError || structuredError || (!structuredSuccess && legacyHeuristic))) {
-    return null;
+  if (!(tc.metadata?.isError || structuredError)) {
+    // 显式成功直接判成功（跳过字符串启发式，避免对大结果做 toLowerCase）。
+    if (structuredSuccess) return null;
+    if (!legacyStringErrorHeuristic(tc.result)) return null;
   }
   const errorMessage = message ?? '工具执行失败';
   return buildToolError(

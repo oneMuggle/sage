@@ -110,7 +110,7 @@ export function GenericToolCard({
             {failure}
           </span>
         )}
-        {typedError && (
+        {typedError && !isBlocked && (
           <span
             data-testid="tool-error-code"
             title={typedError.message}
