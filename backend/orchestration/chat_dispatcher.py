@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.data.database import get_database
 from backend.domain.orch_events import RunEvent, RunEventType, make_event
+from backend.orchestration.agent_executor import wrap_agent_runner
 from backend.orchestration.cascade import (
     CASCADE_POLICIES,
     TERMINAL_STATUSES as _TERMINAL_STATUSES,
@@ -2501,34 +2502,40 @@ class ChatDispatcher(SubagentMessagingMixin):
             await sink(evt)
             await transcript(evt)
 
+        # P2（2026-12-19）：AgentExecutor 接缝 —— inprocess（默认）仍走
+        # SubagentRunner；SAGE_AGENT_EXECUTOR=external 时路由到外部命令执行器。
+        _lane_interrupt = self._task_cancel_events.get(
+            state.task_id, self._cancelled
+        )
         executor = LaneExecutor(
             lane_registry=self.lane_registry,
             task_registry=self.task_registry,
             event_recorder=self.event_recorder,
             run_event_sink=build_run_event_sink(self._make_publisher()),
             run_id=self.run_id,
-            agent_runner=SubagentRunner(
-                self.llm_config,
-                # B3: 消费本任务 merged 取消事件（run 级取消 ∨ 单任务跳过）；
-                # 无档案（理论不可达，防御）回落 run 级事件。
-                interrupt_event=self._task_cancel_events.get(
-                    state.task_id, self._cancelled
+            agent_runner=wrap_agent_runner(
+                SubagentRunner(
+                    self.llm_config,
+                    # B3: 消费本任务 merged 取消事件（run 级取消 ∨ 单任务跳过）；
+                    # 无档案（理论不可达，防御）回落 run 级事件。
+                    interrupt_event=_lane_interrupt,
+                    # M1: 经 _event_sink 扇出到状态投影 + transcript 落盘。
+                    event_sink=_event_sink,
+                    approval_mode=self.approval_mode,
+                    session_id=self.session_id,
+                    context_repo=self._context_repo,
+                    # O1: 投递用 canonical task_id（t1..tN，与 steer 端点一致），
+                    # 不是 lane 空间的 "task-tN"。
+                    context_task_id=state.task_id,
+                    # P2-S：run 隔离（并发 run 同名 task_id 不互相注入）。
+                    run_id=self.run_id,
+                    # M2.5: 任务级暂停（重试复用同一 PauseState）。
+                    pause_state=self._pause_state_for(state.task_id),
+                    # P2-U：父权限快照（仅收紧交集）+ 审批通知租约。
+                    permission_snapshot=self._permission_snapshot,
+                    approval_lease=approval_lease,
                 ),
-                # M1: 经 _event_sink 扇出到状态投影 + transcript 落盘。
-                event_sink=_event_sink,
-                approval_mode=self.approval_mode,
-                session_id=self.session_id,
-                context_repo=self._context_repo,
-                # O1: 投递用 canonical task_id（t1..tN，与 steer 端点一致），
-                # 不是 lane 空间的 "task-tN"。
-                context_task_id=state.task_id,
-                # P2-S：run 隔离（并发 run 同名 task_id 不互相注入）。
-                run_id=self.run_id,
-                # M2.5: 任务级暂停（重试复用同一 PauseState）。
-                pause_state=self._pause_state_for(state.task_id),
-                # P2-U：父权限快照（仅收紧交集）+ 审批通知租约。
-                permission_snapshot=self._permission_snapshot,
-                approval_lease=approval_lease,
+                interrupt_event=_lane_interrupt,
             ),
         )
         # O5 (2026-09-08): 子代理执行期间置位嵌套深度 —— AgentTool 据此
