@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.data.database import get_database
 from backend.domain.orch_events import RunEvent, RunEventType, make_event
+from backend.orchestration.agent_executor import wrap_agent_runner
 from backend.orchestration.cascade import (
     CASCADE_POLICIES,
     TERMINAL_STATUSES as _TERMINAL_STATUSES,
@@ -1667,7 +1668,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         ]:
             pending.pop(request_id, None)
 
-    async def dispatch(self, tasks: List[Dict[str, str]]) -> str:
+    async def dispatch(
+        self, tasks: List[Dict[str, str]], *, internal: bool = False
+    ) -> str:
         """并行执行子任务，返回聚合 markdown（截断后进 conductor 上下文）。
 
         P2-7 (2026-08-14): 三态路由 —— task_id 匹配计划 → 计划权威（DB 单源；
@@ -1676,6 +1679,9 @@ class ChatDispatcher(SubagentMessagingMixin):
 
         Args:
             tasks: ``[{"task_id": ..., "agent_id": ..., "goal": ...}]``。
+            internal: True = workflow 脚本等内部派发（2026-12-19）：不触发
+                计划生命周期副作用（首次派发时间戳 / update_plan 编辑窗口
+                关闭 / 批准快照冻结 / plan 验证环 / 计划对账提示）。
         Returns: 聚合 markdown（截断后进 conductor 上下文，错误隔离聚合）。
         """
         # BU2 (round11): 预算触顶后拒绝后续批次 —— conductor 收到明确错误
@@ -1696,7 +1702,7 @@ class ChatDispatcher(SubagentMessagingMixin):
         # Wave 2 P1-4: 首次 dispatch 时间戳（放函数开头，resume 场景多轮
         # dispatch 只记第一次）。P1-5: 同步落库 dispatched_at —— update_plan
         # 据此返回 409（编辑生效窗口 = 首次派发前）。落库失败降级不阻塞。
-        if self._first_dispatch_at is None:
+        if self._first_dispatch_at is None and not internal:
             self._first_dispatch_at = time.time()
             self._mark_run_dispatched(int(self._first_dispatch_at * 1000))
             # 2026-12-08：run.started 生产端（此前仅 run.completed/failed/
@@ -1705,7 +1711,8 @@ class ChatDispatcher(SubagentMessagingMixin):
         # P2-7: 首 dispatch 从 orch_runs.plan_json 读权威计划建索引（只建一次）。
         self._ensure_plan_loaded()
         # P1-6（2026-12-11）：计划已锁定 —— 冻结批准快照（仅元数据，幂等）。
-        self._freeze_approved_plan()
+        if not internal:
+            self._freeze_approved_plan()
         states: List[ChatTaskState] = []
         # RP1 (round34): 被 cancel_pending_task 取消、本次派发请求中被跳过的
         # 任务编号 —— 聚合尾部显式告知 conductor，避免其反复重派已取消任务。
@@ -2183,7 +2190,12 @@ class ChatDispatcher(SubagentMessagingMixin):
         # P2-9/A8 fix round 1 (2026-08-14): 取消后不再拉 reviewer —— 单批全量
         # dispatch 中 cancel 时 plan_covered 已满足，跳过验证环避免浪费 token /
         # 落 review / 给已取消 run 推 task_review 事件。
-        if self.total_tasks and not self._reviewed and not self._cancelled.is_set():
+        if (
+            not internal
+            and self.total_tasks
+            and not self._reviewed
+            and not self._cancelled.is_set()
+        ):
             if self._plan_by_id:
                 # 计划权威下：计划全部 task_id 已派发 → 触发验证环
                 plan_covered = set(self._plan_by_id).issubset(self._dispatched_plan_ids)
@@ -2201,6 +2213,8 @@ class ChatDispatcher(SubagentMessagingMixin):
                 + ", ".join(skipped_cancelled)
                 + "。请勿重派；如需执行请用 add_task_to_plan 重新添加。"
             )
+        if internal:
+            return aggregated
         return self._maybe_append_plan_reconciliation(aggregated)
 
     def _maybe_append_plan_reconciliation(self, aggregated: str) -> str:
@@ -2501,34 +2515,40 @@ class ChatDispatcher(SubagentMessagingMixin):
             await sink(evt)
             await transcript(evt)
 
+        # P2（2026-12-19）：AgentExecutor 接缝 —— inprocess（默认）仍走
+        # SubagentRunner；SAGE_AGENT_EXECUTOR=external 时路由到外部命令执行器。
+        _lane_interrupt = self._task_cancel_events.get(
+            state.task_id, self._cancelled
+        )
         executor = LaneExecutor(
             lane_registry=self.lane_registry,
             task_registry=self.task_registry,
             event_recorder=self.event_recorder,
             run_event_sink=build_run_event_sink(self._make_publisher()),
             run_id=self.run_id,
-            agent_runner=SubagentRunner(
-                self.llm_config,
-                # B3: 消费本任务 merged 取消事件（run 级取消 ∨ 单任务跳过）；
-                # 无档案（理论不可达，防御）回落 run 级事件。
-                interrupt_event=self._task_cancel_events.get(
-                    state.task_id, self._cancelled
+            agent_runner=wrap_agent_runner(
+                SubagentRunner(
+                    self.llm_config,
+                    # B3: 消费本任务 merged 取消事件（run 级取消 ∨ 单任务跳过）；
+                    # 无档案（理论不可达，防御）回落 run 级事件。
+                    interrupt_event=_lane_interrupt,
+                    # M1: 经 _event_sink 扇出到状态投影 + transcript 落盘。
+                    event_sink=_event_sink,
+                    approval_mode=self.approval_mode,
+                    session_id=self.session_id,
+                    context_repo=self._context_repo,
+                    # O1: 投递用 canonical task_id（t1..tN，与 steer 端点一致），
+                    # 不是 lane 空间的 "task-tN"。
+                    context_task_id=state.task_id,
+                    # P2-S：run 隔离（并发 run 同名 task_id 不互相注入）。
+                    run_id=self.run_id,
+                    # M2.5: 任务级暂停（重试复用同一 PauseState）。
+                    pause_state=self._pause_state_for(state.task_id),
+                    # P2-U：父权限快照（仅收紧交集）+ 审批通知租约。
+                    permission_snapshot=self._permission_snapshot,
+                    approval_lease=approval_lease,
                 ),
-                # M1: 经 _event_sink 扇出到状态投影 + transcript 落盘。
-                event_sink=_event_sink,
-                approval_mode=self.approval_mode,
-                session_id=self.session_id,
-                context_repo=self._context_repo,
-                # O1: 投递用 canonical task_id（t1..tN，与 steer 端点一致），
-                # 不是 lane 空间的 "task-tN"。
-                context_task_id=state.task_id,
-                # P2-S：run 隔离（并发 run 同名 task_id 不互相注入）。
-                run_id=self.run_id,
-                # M2.5: 任务级暂停（重试复用同一 PauseState）。
-                pause_state=self._pause_state_for(state.task_id),
-                # P2-U：父权限快照（仅收紧交集）+ 审批通知租约。
-                permission_snapshot=self._permission_snapshot,
-                approval_lease=approval_lease,
+                interrupt_event=_lane_interrupt,
             ),
         )
         # O5 (2026-09-08): 子代理执行期间置位嵌套深度 —— AgentTool 据此
