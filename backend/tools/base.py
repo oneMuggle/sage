@@ -38,6 +38,10 @@ class ToolResult:
     # 文件路径等),与 ``content``(结构化 dict)解耦。``InprocToolAdapter``
     # 转发到 ``domain.tool.ToolResult.output``。新字段可选,旧工具不受影响。
     output: Any = None
+    # P1-1（2026-12-19）：结构化展示信封 {kind, summary?, details?}；可选。
+    display: Optional[Dict[str, Any]] = None
+    # P1-1（2026-12-19）：类型化错误信封 {code, message?, retryable?}；可选。
+    error_info: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -48,7 +52,49 @@ class ToolResult:
             result["error"] = self.error
         if self.output is not None:
             result["output"] = self.output
+        if self.display is not None:
+            result["display"] = self.display
+        if self.error_info is not None:
+            result["error_info"] = self.error_info
         return result
+
+
+#: P1-1：结构化展示信封的 kind 白名单（前端 parseToolDisplay 同源）。
+TOOL_DISPLAY_KINDS = frozenset({"terminal", "read", "diff", "search", "table", "text"})
+
+
+def normalize_tool_display(display: Any) -> Optional[Dict[str, Any]]:
+    """校验/规范化工具展示信封 ``{kind, summary?, details?}``；非法返回 None（fail-open）。"""
+    if not isinstance(display, dict):
+        return None
+    kind = display.get("kind")
+    if not isinstance(kind, str) or kind not in TOOL_DISPLAY_KINDS:
+        return None
+    normalized: Dict[str, Any] = {"kind": kind}
+    summary = display.get("summary")
+    if isinstance(summary, str) and summary.strip():
+        normalized["summary"] = summary.strip()[:200]
+    details = display.get("details")
+    if details is not None:
+        normalized["details"] = details
+    return normalized
+
+
+def normalize_tool_error(error_info: Any) -> Optional[Dict[str, Any]]:
+    """校验/规范化类型化错误信封 ``{code, message?, retryable?}``；非法返回 None。"""
+    if not isinstance(error_info, dict):
+        return None
+    code = error_info.get("code")
+    if not isinstance(code, str) or not code.strip():
+        return None
+    normalized: Dict[str, Any] = {"code": code.strip().lower()[:64]}
+    message = error_info.get("message")
+    if isinstance(message, str) and message.strip():
+        normalized["message"] = message.strip()[:500]
+    retryable = error_info.get("retryable")
+    if isinstance(retryable, bool):
+        normalized["retryable"] = retryable
+    return normalized
 
 
 def _is_safe_path(path: str, allowed_base: str) -> bool:

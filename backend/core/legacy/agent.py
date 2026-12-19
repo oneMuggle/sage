@@ -109,7 +109,7 @@ from backend.tools.ask_user_tool import (
     resolve_timed_timeout,
     validate_ask_user_args,
 )
-from backend.tools.base import ToolResult
+from backend.tools.base import ToolResult, normalize_tool_display, normalize_tool_error
 from backend.tools.executor import TIMEOUT_EXCEPTIONS, tool_timeout_message
 
 if TYPE_CHECKING:  # 仅类型标注用，避免 core → ports 的运行期导入边
@@ -4095,9 +4095,36 @@ class SageAgent:
                                                     )
                                                 else:
                                                     output_value = result.content
-                                                result_content = json.dumps(
-                                                    output_value, ensure_ascii=False, default=_json_default
+                                                # P1-1（2026-12-19）：结构化展示信封 —— 规范化后并入
+                                                # 结果 JSON（dict 保留原顶层字段 + display 键；
+                                                # 非 dict → {"content": ..., "display": ...}）。
+                                                display = (
+                                                    normalize_tool_display(result.display)
+                                                    if isinstance(result, ToolResult)
+                                                    else None
                                                 )
+                                                if display is not None:
+                                                    if isinstance(output_value, dict):
+                                                        result_content = json.dumps(
+                                                            {**output_value, "display": display},
+                                                            ensure_ascii=False,
+                                                            default=_json_default,
+                                                        )
+                                                    else:
+                                                        result_content = json.dumps(
+                                                            {
+                                                                "content": output_value,
+                                                                "display": display,
+                                                            },
+                                                            ensure_ascii=False,
+                                                            default=_json_default,
+                                                        )
+                                                else:
+                                                    result_content = json.dumps(
+                                                        output_value,
+                                                        ensure_ascii=False,
+                                                        default=_json_default,
+                                                    )
                                             else:
                                                 # R19-W1：web_fetch 反爬/登录墙拦截时
                                                 # result.content 是结构化 block 载荷
@@ -4116,7 +4143,25 @@ class SageAgent:
                                                     and failure_content.get("block_reason")
                                                     else None
                                                 )
-                                                if block_payload is not None:
+                                                # P1-1（2026-12-19）：类型化错误信封优先 ——
+                                                # {"success": false, "error": str, "error_info": {...}}。
+                                                error_info = normalize_tool_error(
+                                                    getattr(result, "error_info", None)
+                                                    if isinstance(result, ToolResult)
+                                                    else None
+                                                )
+                                                if error_info is not None:
+                                                    result_content = json.dumps(
+                                                        {
+                                                            "success": False,
+                                                            "error": result.error
+                                                            or "工具执行失败",
+                                                            "error_info": error_info,
+                                                        },
+                                                        ensure_ascii=False,
+                                                        default=_json_default,
+                                                    )
+                                                elif block_payload is not None:
                                                     result_content = json.dumps(
                                                         {
                                                             "content": result.error or "工具执行失败",
