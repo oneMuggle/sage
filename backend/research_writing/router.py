@@ -23,6 +23,9 @@ from pydantic import BaseModel
 
 from backend.research_writing.anti_leakage import extract_material_gaps
 from backend.research_writing.assembler import AssemblerError, assemble_draft
+from backend.research_writing.disclosure_router import (
+    create_ai_disclosure_router,
+)
 from backend.research_writing.docx_export import render_docx
 from backend.research_writing.enhancements_router import (
     create_writing_enhancements_router,
@@ -630,6 +633,7 @@ def create_writing_router(
             writing_repo_factory, _require_llm, _session_to_dto
         )
     )
+    router.include_router(create_ai_disclosure_router(writing_repo_factory))
 
     return router
 

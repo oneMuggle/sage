@@ -153,6 +153,34 @@ export interface StandaloneOutlineResult {
   rejected_keys: string[];
 }
 
+/** AI 使用声明 venue 选项（GET /research-writing/ai-disclosure/venues）。 */
+export interface AIDisclosureVenue {
+  key: string;
+  name: string;
+  language: string;
+  placement: string;
+}
+
+export interface AIDisclosureUse {
+  key: string;
+  label: string;
+}
+
+/** 定稿 AI 使用声明渲染结果（POST /research-writing/sessions/{id}/ai-disclosure）。 */
+export interface AIDisclosureResult {
+  venue: string;
+  venue_name: string;
+  language: string;
+  placement: string;
+  statement: string;
+  uses: AIDisclosureUse[];
+  required_elements: string[];
+  authorship_rule: string;
+  policy_note: string;
+  source_url: string;
+  access_date: string;
+}
+
 export const researchWritingApi = {
   async listTemplates(): Promise<WritingTemplateView[]> {
     try {
@@ -384,6 +412,32 @@ export const researchWritingApi = {
         session_id: sessionId,
         kind,
       });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 列出 AI 使用声明的 venue 披露政策（常用清单）。 */
+  async listAIDisclosureVenues(): Promise<AIDisclosureVenue[]> {
+    try {
+      return await invoke<AIDisclosureVenue[]>('research_writing_ai_disclosure_venues');
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 按 venue 政策生成 AI 使用声明草稿（确定性，不调 LLM）。 */
+  async generateAIDisclosure(
+    sessionId: string,
+    venue = 'generic',
+    toolName?: string,
+  ): Promise<AIDisclosureResult> {
+    try {
+      const payload: Record<string, unknown> = { session_id: sessionId, venue };
+      if (toolName?.trim()) {
+        payload.tool_name = toolName.trim();
+      }
+      return await invoke<AIDisclosureResult>('research_writing_generate_ai_disclosure', payload);
     } catch (error) {
       throw handleApiError(error);
     }
