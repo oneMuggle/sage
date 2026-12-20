@@ -302,6 +302,47 @@ class TestExtractorOccurredAt:
         assert _parse_occurred_at("不认识的日期", None) == (None, None)
         assert _parse_occurred_at("2023-13-99", None) == (None, None)
 
+    def test_extractor_parses_caused_by(self):
+        """M4 后续批次：LLM 输出的 caused_by 短语进 fact dict（null 忽略）。"""
+        import asyncio as _asyncio
+        import json as _json
+
+        from backend.memory.extractor import MemoryExtractor
+
+        class _FakeLLM:
+            async def chat(self, messages=None, **kwargs):
+                return _json.dumps(
+                    [
+                        {
+                            "content": "项目改用 ruff 做统一格式化",
+                            "importance": 6,
+                            "category": "environment",
+                            "caused_by": "团队统一了代码风格规范",
+                        },
+                        {
+                            "content": "用户喜欢简洁回答",
+                            "importance": 7,
+                            "category": "preference",
+                            "caused_by": "null",
+                        },
+                    ],
+                    ensure_ascii=False,
+                )
+
+        extractor = MemoryExtractor(llm_client=_FakeLLM())
+        facts = _asyncio.new_event_loop().run_until_complete(
+            extractor.extract(
+                user_message=(
+                    "我们决定项目改用 ruff 做统一格式化，因为团队统一了代码风格规范，"
+                    "另外我更喜欢简洁回答的文档呈现"
+                ),
+                assistant_message="好的，我记下了这个决定和你的偏好，后续会保持简洁风格的回答方式。",
+            )
+        )
+        assert facts
+        assert facts[0]["caused_by"] == "团队统一了代码风格规范"
+        assert "caused_by" not in facts[1]
+
 
 class TestAdapterTemporalRanking:
     """adapter.retrieve：时间查询窗内命中优先（按 occurred_at 重排）。"""

@@ -214,6 +214,8 @@ environment 类事实的直接来源）：
   或 experience（**助手自己**的动作、结果、经验，如"我修改了构建脚本并验证通过"）
 - entities: 事实中出现的实体名列表（人物/组织/项目/产品/技术名词，保留原文
   不翻译，最多 5 个；没有给 []）
+- caused_by: 可选。**仅当事实明确陈述因果关系**（如「因为 X 所以 Y」「改用 A 是因为…」）时，
+  给出直接原因 X 的简短描述（≤ 30 字）；没有给 null
 
 **重要**：不要把 category 写成 fact 或 event，这两类无法被记忆系统正确处理。
 所有关于用户的事实都应归入 preference 或 goal；环境事实归入 environment。
@@ -377,6 +379,10 @@ class MemoryExtractor:
                             break
                     if entities:
                         entry["entities"] = entities
+                # M4 后续批次：可选因果原因短语（写入时解析为 caused_by 边）
+                caused_by = str(fact.get("caused_by") or "").strip()[:80]
+                if caused_by and caused_by.lower() not in ("null", "none"):
+                    entry["caused_by"] = caused_by
                 valid_facts.append(entry)
 
         return valid_facts
