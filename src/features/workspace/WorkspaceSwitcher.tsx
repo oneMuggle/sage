@@ -226,14 +226,16 @@ export function WorkspaceSwitcher({
   const handleSelectProject = useCallback(
     async (project: ProjectSummary) => {
       if (busy) return;
+      if (!project.path) return;
+      const projectPath = project.path;
       setBusy(true);
       try {
         if (sessionId) {
-          await workspaceApi.bind(sessionId, project.path);
+          await workspaceApi.bind(sessionId, projectPath);
         }
         // 记住默认目录是次要动作：失败不回滚已完成的切换。
         try {
-          await workspaceApi.setPreference(project.path);
+          await workspaceApi.setPreference(projectPath);
         } catch (error) {
           clientLogger.warn('workspace switcher: 写入默认工作区偏好失败', {
             error: error instanceof Error ? error.message : String(error),

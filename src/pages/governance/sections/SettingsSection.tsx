@@ -309,7 +309,13 @@ export function SettingsSection({ data, activeTab }: SettingsSectionProps) {
           title="AI 初始化"
           hint="按需分析项目并生成建议；应用前需逐条勾选，不会自动修改文件"
         />
-        <ProjectBootstrapPanel projectId={project.id} />
+        {project.path ? (
+          <ProjectBootstrapPanel projectId={project.id} />
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            虚拟项目未绑定工作目录，跳过文件扫描与初始化。
+          </p>
+        )}
       </section>
 
       {/* 3. 项目类型与版本控制 */}
@@ -329,37 +335,43 @@ export function SettingsSection({ data, activeTab }: SettingsSectionProps) {
         <div className="space-y-3 px-3 pb-3">
           <div className="space-y-2">
             <SettingsSectionHeading title="目录初始化" hint="按项目类型生成目录骨架与规范模板" />
-            <ScaffoldButton
-              scaffolding={data.scaffolding}
-              onScaffold={() => void data.scaffold()}
-            />
+            {project.path && (
+              <ScaffoldButton
+                scaffolding={data.scaffolding}
+                onScaffold={() => void data.scaffold()}
+              />
+            )}
           </div>
           <div className="space-y-2" data-testid="settings-allowed-paths">
             <SettingsSectionHeading
               title="外部文件夹（只读）"
               hint="允许 AI 读取项目目录之外的文件，不会修改它们"
             />
-            <StudioAllowedPathsTabPanel
-              projectPath={project.path}
-              projectType={data.activeProjectType}
-              allowedPaths={project.allowedPaths ?? []}
-              newAllowedPath={data.newAllowedPath}
-              onNewAllowedPathChange={data.setNewAllowedPath}
-              savingPaths={data.savingPaths}
-              onAddAllowedPath={data.addAllowedPath}
-              onQuickAddPresetPath={data.quickAddPresetPath}
-              onRemoveAllowedPath={data.removeAllowedPath}
-            />
+            {project.path && (
+              <StudioAllowedPathsTabPanel
+                projectPath={project.path}
+                projectType={data.activeProjectType}
+                allowedPaths={project.allowedPaths ?? []}
+                newAllowedPath={data.newAllowedPath}
+                onNewAllowedPathChange={data.setNewAllowedPath}
+                savingPaths={data.savingPaths}
+                onAddAllowedPath={data.addAllowedPath}
+                onQuickAddPresetPath={data.quickAddPresetPath}
+                onRemoveAllowedPath={data.removeAllowedPath}
+              />
+            )}
           </div>
           <div data-testid="governance-advanced-widgets">
-            <ProjectOverviewWidgets project={project} />
+            {project.path && <ProjectOverviewWidgets project={project} />}
           </div>
           <div className="space-y-2">
             <SettingsSectionHeading
               title="项目 Wiki"
               hint="按需生成项目文档站；生成前会先给草稿预览，确认后才写入"
             />
-            <WikiGenerationPanel projectId={project.id} projectType={data.activeProjectType} />
+            {project.path && (
+              <WikiGenerationPanel projectId={project.id} projectType={data.activeProjectType} />
+            )}
           </div>
           <AuditCopyRow data={data} project={project} activeTab={activeTab} />
         </div>

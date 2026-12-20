@@ -516,6 +516,9 @@ describe('COMMAND_ROUTES', () => {
     expect(COMMAND_ROUTES.projects_register.method).toBe('POST');
     expect(COMMAND_ROUTES.projects_register.path({})).toBe('/api/v1/projects');
     expect(COMMAND_ROUTES.projects_register.body?.({ path: 'C:\\w' })).toEqual({ path: 'C:\\w' });
+    expect(
+      COMMAND_ROUTES.projects_register.body?.({ path: null, name: '虚拟项目' }),
+    ).toEqual({ path: null, name: '虚拟项目' });
 
     expect(COMMAND_ROUTES.projects_remove.method).toBe('DELETE');
     expect(COMMAND_ROUTES.projects_remove.path({ id: 'p/1' })).toBe('/api/v1/projects/p%2F1');

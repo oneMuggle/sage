@@ -272,7 +272,7 @@ function ProjectPicker() {
     (project) =>
       !normalizedQuery ||
       project.name.toLowerCase().includes(normalizedQuery) ||
-      project.path.toLowerCase().includes(normalizedQuery),
+      (project.path ?? '').toLowerCase().includes(normalizedQuery),
   );
 
   return (

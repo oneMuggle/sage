@@ -74,6 +74,8 @@ def _registered_ancestor_projects(root: Path) -> List[Project]:
 
     by_path: dict = {}
     for project in ProjectRepository().list(limit=CASCADE_PROJECT_LOOKUP_LIMIT):
+        if not project.path:
+            continue
         try:
             key = os.path.normcase(os.path.realpath(project.path))
         except OSError:
@@ -258,6 +260,8 @@ def discover_project_context_cascade(
         layers: List[CascadeLayer] = []
         deepest = root
         for project in projects:
+            if not project.path:
+                continue
             try:
                 directory = Path(os.path.realpath(project.path))
             except OSError:

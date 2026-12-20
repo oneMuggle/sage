@@ -213,12 +213,14 @@ export function Welcome() {
       .list()
       .then((list) => {
         setProjects(
-          list.map((p) => ({
+          list
+            .filter((p) => p.path)
+            .map((p) => ({
             id: p.id,
             name: p.name,
-            path: p.path,
+            path: p.path ?? '',
             sessionId: p.lastSessionId,
-          })),
+            })),
         );
       })
       .catch(() => {
