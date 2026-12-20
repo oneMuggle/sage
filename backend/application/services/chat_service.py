@@ -1566,6 +1566,11 @@ async def extract_and_store_memory(
                     memory_port, "entities"
                 ):
                     store_kwargs["entities"] = fact.get("entities")
+                # M4 后续批次：因果原因短语（写入时解析为 caused_by 边）
+                if fact.get("caused_by") and _store_supports_kwarg(
+                    memory_port, "caused_by"
+                ):
+                    store_kwargs["caused_by"] = fact.get("caused_by")
                 mid = await memory_port.store(**store_kwargs)
                 stored += 1
                 _ledger_record(mid, KIND_MEMORY, fact, "auto")

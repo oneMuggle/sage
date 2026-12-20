@@ -1,7 +1,7 @@
 {
   "version": 1,
   "files": {
-    "backend/adapters/out/memory/adapter.py": 989,
+    "backend/adapters/out/memory/adapter.py": 1051,
     "backend/adapters/out/skill/inproc.py": 1178,
     "backend/agents/profiles.py": 1325,
     "backend/api/arena_routes.py": 873,
@@ -17,7 +17,7 @@
   "backend/api/project_routes.py": 1513,
   "backend/api/project_schemas.py": 874,
     "backend/api/wiki_routes.py": 1901,
-    "backend/application/services/chat_service.py": 1620,
+    "backend/application/services/chat_service.py": 1624,
     "backend/core/legacy/agent.py": 5290,
     "backend/core/legacy/llm_client.py": 1909,
     "backend/data/database.py": 2925,

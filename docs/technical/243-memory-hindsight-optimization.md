@@ -137,6 +137,23 @@ Sage 已有三层记忆 + scope/冲突消解/周反思/质量治理，对标后�
   `_check_expected` known 键扩充。
 - **文档归档**：本文件（取代 `docs/plans/2026-12-20_memory-optimization-hindsight.md`）。
 
+### 6.1 后续批次 2（2026-12-21）
+
+- **`prefer_observations` 去重开关**：`SAGE_PREFER_OBSERVATIONS=1`（缺省关）。
+  `adapter.retrieve` 返回 observation 时，按 `source_memory_ids` 抑制其证据来源原始
+  事实在 episodic/semantic/core 的重复命中（信念+原文不双份注入）。
+- **`memory_links` 因果/时间边**：`EntityGraphStore.link_memories`（幂等替换）/
+  `links_for_memory`（出/入边）；`query_memories` 在实体打分后追加 memory_links 一跳
+  扩展（`CAUSAL_LINK_TYPES = causes/caused_by/temporal`，邻居分 = weight × 0.5 ×
+  max(seed_score, 0.2)，新邻居标 `via_links`）。写入侧：冲突消解 UPDATE 写 `temporal`
+  边（new→old，`conflict.apply_update`，best-effort）；extractor 输出可选 `caused_by`
+  短语（prompt/parser，null 忽略）→ chat_service 探测透传 → `adapter._link_causal`
+  用 `recall(caused_by)` 解析最相关既有记忆写 `caused_by` 边（weight 0.5，解析不到跳过）。
+- **预写答案页 markdown 投影**：`PagesStore.refresh` 成功后 `project_markdown` 把页面写到
+  `<project_key>/.sage/memory/pages/<name>.md`（YAML frontmatter：name/question/
+  updated_at/sources + 正文；文件名安全化保留中文）；项目目录不存在/未绑定静默跳过
+  （不制造垃圾目录）。
+
 ## 7. 测试与关键文件
 
 - 新增：`backend/tests/unit/memory/{test_memory_recall_golden,test_temporal_query,
