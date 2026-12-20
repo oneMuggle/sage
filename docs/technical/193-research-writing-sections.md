@@ -217,7 +217,53 @@ abstract_bilingual_agent）落地写作增强三件套；计划：`docs/plans/20
   文件名 / 路由 200/400/409/422/502/503/404 / handoff）；`FinalizeStage.test.tsx` 新增 2 例
   （汇报 + 海报下载/产物登记、失败提示）。
 
-## 十二、相关文档
+## 十二、定稿 AI 使用声明：venue 披露清单（2026-12-20）
+
+对标评估 P2-7 剩余子项「AI 使用声明/期刊披露（15 venue 级别规则可裁剪为常用清单）」。参考项目
+ARS disclosure mode 的轻量常用清单化：内置 15 个常见 venue 的披露政策（+ 通用模板，政策快照取自
+ARS 政策数据库，投稿前请核对官网），**确定性渲染、不调 LLM**，并按本流水线实际发生的 AI 使用
+记录填模板。
+
+- `backend/research_writing/ai_disclosure.py`（纯函数 + 常量清单）：
+  - `VENUE_PROFILES`（16 条 = 通用 + 15 venue）：`generic` / `iclr` / `neurips` /
+    `acl`（含 EMNLP）/ `nature` / `science` / `ieee` / `elsevier`（含 The Lancet）/ `icmje` /
+    `jama` / `bmj` / `nejm` / `plos` / `frontiers` / `zhhlzzs`（中华护理杂志社，中文）/
+    `eyescience`（国际眼科杂志，中文）；每条含 key / 别名 / language / placement（建议放置位置）/
+    required_elements（必需要素）/ authorship_rule / statement_template（占位符 `{tool}`
+    `{uses}` `{sections}`）/ source_url / access_date / policy_note；
+  - `normalize_venue(raw)`：key / 名称 / 别名大小写不敏感归一化（如 `the lancet` → `elsevier`、
+    `EMNLP` → `acl`、`中华护理杂志社` → `zhhlzzs`）；未知 venue 抛 `ValueError`；
+  - `collect_disclosure_uses(session, artifacts)`：从写作会话（`outline` / 分节有正文 → `drafting` /
+    `bilingual_abstract` / `style_profile`）与流水线产物 kind（`literature_run` / `passport` →
+    `literature_search`；`review_report` → `peer_review_simulation`；`revision_delta` →
+    `revision_assistance`；`integrity_report` → `integrity_check`；`presentation` → `presentation`；
+    `process_record` → `process_reflection`）派生使用类别；
+  - `affected_sections(session)`：大纲节标题（上限 20）；为空时渲染「稿件正文」/ the manuscript；
+  - `render_ai_disclosure(use_keys, sections, *, venue, tool_name=None)`：模板占位符全替换，
+    中文 venue 用中文标签与 `DEFAULT_TOOL_NAME_ZH`，英文 venue 用 `DEFAULT_TOOL_NAME_EN`；
+    返回 `{venue, venue_name, language, placement, statement, uses, required_elements,
+    authorship_rule, policy_note, source_url, access_date}`；
+  - `list_venue_options()`：venue 下拉选项（key / name / language / placement）。
+- 端点（`disclosure_router.py` 子路由，由 `create_writing_router` 挂载防主 router 超 800 行）：
+  - `GET /api/v1/research-writing/ai-disclosure/venues`；
+  - `POST /api/v1/research-writing/sessions/{session_id}/ai-disclosure` body
+    `{venue?: "generic", tool_name?}`；400 非法 venue / 404 未知会话 / 409 无 AI 使用记录；
+    产物链读取失败 fail-open（只用会话事实）；缺省 artifact lister 惰性走 SQLite。
+- 前端：`researchWritingApi.listAIDisclosureVenues()` / `generateAIDisclosure(sessionId, venue,
+  toolName?)`（IPC `research_writing_ai_disclosure_venues` / `research_writing_generate_ai_disclosure`，
+  manifest 544）；`AIDisclosurePanel`（FinalizeStage 后端会话模式，在双语摘要面板之后）：
+  venue 下拉 + 「AI 工具名称（可选）」输入框 + 「生成 AI 使用声明」+ 声明正文 / uses 标签 /
+  建议放置位置 / 必需要素 / 作者规则 / 政策快照 + 「复制声明」（剪贴板；不可用时提示手动复制）；
+  在途请求按请求序号守卫（切会话不串结果）。
+- 边界：使用事实只来自写作会话（大纲 / 分节正文 / 双语摘要 / 风格校准）与流水线产物链，
+  导入已有稿件等手工稿不产生 AI 使用记录（端点 409）；正文是依据公开政策快照生成的草稿，
+  投稿前请对照期刊最新要求与必需要素清单核对补全。
+- 测试：`test_ai_disclosure.py` 25 例（venue 清单与别名 / uses 派生 / 受影响章节按 order 排序 /
+  16 profile 占位符参数化渲染 / 中英兜底 / 端点 200/400/404/409 / 空 body 与 venue null /
+  artifact 注入与 fail-open）；`AIDisclosurePanel.test.tsx` 9 例（含在途请求竞态、剪贴板失败、
+  venue 回退、工具名）+ `FinalizeStage.test.tsx` 1 例。
+
+## 十三、相关文档
 
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§191 文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md)

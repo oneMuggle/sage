@@ -48,6 +48,8 @@ vi.mock('../../../shared/api/researchWritingApi', async (importOriginal) => {
       exportSession: vi.fn(),
       generateBilingualAbstract: vi.fn(),
       generatePresentation: vi.fn(),
+      listAIDisclosureVenues: vi.fn(),
+      generateAIDisclosure: vi.fn(),
     },
   };
 });
@@ -135,6 +137,7 @@ describe('FinalizeStage', () => {
     });
     mockProject.getLocation.mockResolvedValue('/ws');
     mockWriting.listSessions.mockResolvedValue([]);
+    mockWriting.listAIDisclosureVenues.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -463,5 +466,39 @@ describe('FinalizeStage', () => {
 
     expect(await screen.findByText('未配置可用的 LLM 模型')).toBeInTheDocument();
     expect(screen.getByText('生成汇报 PPT（.pptx）')).toBeInTheDocument();
+  });
+
+  it('AI 使用声明面板：选择 venue 并生成声明', async () => {
+    mockWriting.listSessions.mockResolvedValue([makeSession()]);
+    mockWriting.listAIDisclosureVenues.mockResolvedValue([
+      { key: 'generic', name: '通用（未指定期刊）', language: 'en', placement: '' },
+      { key: 'nature', name: 'Nature 系刊（Nature Portfolio）', language: 'en', placement: '' },
+    ]);
+    mockWriting.generateAIDisclosure.mockResolvedValue({
+      venue: 'nature',
+      venue_name: 'Nature 系刊（Nature Portfolio）',
+      language: 'en',
+      placement: 'Methods 小节（推荐）或致谢',
+      statement: 'AI use disclosure: The authors used Sage for outline generation.',
+      uses: [{ key: 'outline', label: 'outline generation' }],
+      required_elements: ['工具名称'],
+      authorship_rule: 'AI 工具不得列为作者',
+      policy_note: '',
+      source_url: '',
+      access_date: '2026-04-09',
+    });
+
+    render(<FinalizeStage />);
+    await screen.findByText(/会话稿件/);
+
+    fireEvent.change(await screen.findByLabelText('目标期刊 / 会议'), {
+      target: { value: 'nature' },
+    });
+    fireEvent.click(screen.getByText('生成 AI 使用声明'));
+
+    await waitFor(() =>
+      expect(mockWriting.generateAIDisclosure).toHaveBeenCalledWith('s1', 'nature'),
+    );
+    expect(await screen.findByText(/The authors used Sage/)).toBeInTheDocument();
   });
 });
