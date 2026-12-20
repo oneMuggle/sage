@@ -19,6 +19,7 @@ import {
   type CitationStyle,
   type WritingSessionView,
 } from '../../../shared/api/researchWritingApi';
+import { AIDisclosurePanel } from '../components/AIDisclosurePanel';
 import { ProcessRecordPanel } from '../components/ProcessRecordPanel';
 import { StageShell } from '../components/StageShell';
 import { BilingualAbstractPanel } from '../components/writing/BilingualAbstractPanel';
@@ -312,6 +313,9 @@ export const FinalizeStage = memo(function FinalizeStage() {
                 disabled={busy !== null}
                 onGenerate={() => void generateAbstract()}
               />
+            )}
+            {backendReady && session && (
+              <AIDisclosurePanel sessionId={session.id} disabled={busy !== null} />
             )}
           </div>
         )}
