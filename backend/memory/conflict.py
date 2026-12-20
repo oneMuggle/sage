@@ -551,6 +551,19 @@ class MemoryConflictResolver:
             project_key=project_key,
             **save_kwargs,
         )
+        # M4 后续批次：UPDATE 是时间上的因果接替 —— 写 temporal 边（new → old）
+        # 供实体图检索做一跳扩展（best-effort，失败不影响 UPDATE 主流程）。
+        if new_id and superseded:
+            try:
+                db = getattr(self.episodic, "db", None)
+                if db is not None:
+                    from backend.memory.entity_graph import EntityGraphStore
+
+                    EntityGraphStore(db).link_memories(
+                        new_id, superseded[0], "temporal", 1.0
+                    )
+            except Exception as exc:  # noqa: BLE001 — 链接失败不影响 UPDATE
+                logger.debug(f"temporal 边写入失败(已忽略): {exc}")
         return new_id or "", OP_UPDATE
 
     @staticmethod

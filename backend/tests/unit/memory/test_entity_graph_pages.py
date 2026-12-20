@@ -70,6 +70,39 @@ class TestEntityGraph:
         assert graph.entities_for_memory("m1") == []
         assert graph.query_memories("alembic") == []
 
+    def test_link_memories_and_links_for_memory(self, graph):
+        assert graph.link_memories("m2", "m1", "caused_by", 0.5) is True
+        assert graph.link_memories("m2", "m2", "causes", 1.0) is False  # 自链拒绝
+        links = graph.links_for_memory("m2")
+        assert links == [
+            {
+                "neighbor_id": "m1",
+                "link_type": "caused_by",
+                "weight": 0.5,
+                "direction": "out",
+            }
+        ]
+        # 反向查询（入边）
+        in_links = graph.links_for_memory("m1")
+        assert in_links[0]["direction"] == "in"
+        assert in_links[0]["neighbor_id"] == "m2"
+        # 同 key 幂等替换 weight
+        graph.link_memories("m2", "m1", "caused_by", 0.8)
+        assert graph.links_for_memory("m2")[0]["weight"] == 0.8
+
+    def test_query_expands_via_causal_links(self, graph):
+        graph.link_memory("m1", "episodic", ["Alembic"])
+        graph.link_memories("m2", "m1", "caused_by", 0.5)
+        # 非因果类型不参与扩展
+        graph.link_memories("m3", "m1", "noise", 1.0)
+        hits = graph.query_memories("alembic")
+        by_id = {h["memory_id"]: h for h in hits}
+        assert "m1" in by_id
+        assert "m2" in by_id
+        assert by_id["m2"].get("via_links") is True
+        assert 0.0 < by_id["m2"]["score"] < by_id["m1"]["score"]
+        assert "m3" not in by_id
+
 
 class TestPagesStore:
     def test_upsert_idempotent_and_defaults(self, pages):
@@ -180,6 +213,35 @@ class TestPagesStore:
         assert stats2["observations_consumed"] == 1
         assert "可回滚" in pages.get_by_id(pid)["content"]
 
+    def test_markdown_projection_writes_workspace_file(self, pages, db, tmp_path):
+        """refresh 成功后页面投影到 <project>/.sage/memory/pages/<name>.md。"""
+        from backend.memory.observation import ObservationStore
+
+        proj = tmp_path / "proj-md"
+        proj.mkdir()
+        ObservationStore(db).create(
+            "项目约定走 alembic 迁移", scope="project",
+            project_key=str(proj), source_memory_ids=["m1"],
+        )
+        pid = pages.upsert_page("项目约定", "约定有哪些？", project_key=str(proj))
+        asyncio.new_event_loop().run_until_complete(pages.refresh(pid))
+        path = proj / ".sage" / "memory" / "pages" / "项目约定.md"
+        assert path.is_file()
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith("---\n")
+        assert "name: 项目约定" in text
+        assert "alembic" in text
+
+    def test_markdown_projection_skips_missing_project_dir(self, pages, db, tmp_path):
+        """未绑定/不存在的项目目录不投影、不制造垃圾目录。"""
+        from backend.memory.pages import project_pages_dir
+
+        missing = str(tmp_path / "no-such-project")
+        assert project_pages_dir(missing) is None
+        pid = pages.upsert_page("项目约定", project_key=missing)
+        assert pages.project_markdown(pid) is None
+        assert not (tmp_path / "no-such-project").exists()
+
 
 class TestAdapterM4Wiring:
     def _build(self, db):
@@ -263,6 +325,64 @@ class TestAdapterM4Wiring:
         )
         assert [o for o in ctx2.observations if o.get("kind") == "page"] == []
         assert obs_id  # 观察本身不进 page（不同 kind）
+
+    def test_conflict_update_writes_temporal_link(self, db):
+        """冲突消解 UPDATE 是时间接替：写 temporal 边（new → old）。"""
+        from backend.memory.episodic import EpisodicMemory
+        from backend.memory.manager import MemoryManager
+        from backend.memory.semantic import SemanticMemory
+        from backend.memory.working import WorkingMemory
+
+        manager = MemoryManager(
+            working=WorkingMemory(max_size=5, max_tokens=1000),
+            episodic=EpisodicMemory(db),
+            semantic=SemanticMemory(db),
+        )
+        old_id, op1 = manager.memorize_with_conflict_check(
+            "用户偏好用 ruff 做代码格式化", memory_type="episodic", importance=6
+        )
+        assert op1 == "add"
+        new_id, op2 = manager.memorize_with_conflict_check(
+            "用户偏好用 ruff 做代码格式化并且要求中文注释",
+            memory_type="episodic",
+            importance=6,
+        )
+        assert op2 == "update"
+        links = EntityGraphStore(db).links_for_memory(new_id)
+        assert any(
+            lnk["neighbor_id"] == old_id and lnk["link_type"] == "temporal"
+            for lnk in links
+        )
+
+    def test_store_links_caused_by_edge(self, db):
+        """caused_by 短语经 recall 解析既有记忆 → 写 caused_by 边（weight 0.5）。"""
+        from backend.tests.conftest import ensure_session
+
+        ensure_session(db, "s-causal")
+        manager, adapter = self._build(db)
+        cause_id = manager.memorize(
+            "用户偏好简洁回答",
+            memory_type="episodic",
+            importance=6,
+            session_id="s-causal",
+        )
+        loop = asyncio.new_event_loop()
+        mid = loop.run_until_complete(
+            adapter.store(
+                "助手把回复压缩到三行以内",
+                session_id="s-causal",
+                importance=6,
+                caused_by="用户偏好简洁回答",
+            )
+        )
+        assert mid
+        links = EntityGraphStore(db).links_for_memory(mid)
+        assert any(
+            lnk["neighbor_id"] == cause_id
+            and lnk["link_type"] == "caused_by"
+            and lnk["weight"] == pytest.approx(0.5)
+            for lnk in links
+        )
 
 
 class TestMemoryToolsM4:

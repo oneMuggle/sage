@@ -59,6 +59,14 @@ CREATE TABLE IF NOT EXISTS memory_links (
 """
 
 
+#: 图检索扩展消费的 memory_links 类型（因果 + 时间；semantic 已由向量侧覆盖，
+#: entity 由 memory_entity_links 表达）
+CAUSAL_LINK_TYPES = ("causes", "caused_by", "temporal")
+
+#: 链接邻居的图分数衰减：neighbor_bonus = weight × 0.5 × max(seed_score, 0.2)
+_LINK_BONUS_SCALE = 0.5
+
+
 def _normalize_entity_name(name: str) -> str:
     return (name or "").strip().lower()
 
@@ -196,6 +204,53 @@ class EntityGraphStore:
         conn.commit()
         return cursor.rowcount or 0
 
+    # ---- memory_links（记忆间因果/时间边，M4 后续批次） --------------------
+
+    def link_memories(
+        self,
+        from_id: str,
+        to_id: str,
+        link_type: str,
+        weight: float = 1.0,
+        *,
+        now_ms: Optional[int] = None,
+    ) -> bool:
+        """写一条记忆间链接（幂等替换）。from/to 为空或相同返回 False。"""
+        if not from_id or not to_id or str(from_id) == str(to_id):
+            return False
+        now = now_ms if now_ms is not None else _now_ms()
+        conn = self.db.get_connection()
+        conn.execute(
+            "INSERT OR REPLACE INTO memory_links "
+            "(from_id, to_id, link_type, weight, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (str(from_id), str(to_id), str(link_type), float(weight), now),
+        )
+        conn.commit()
+        return True
+
+    def links_for_memory(self, memory_id: str) -> List[Dict[str, Any]]:
+        """该记忆的出/入边列表（neighbor_id/link_type/weight/direction）。"""
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            "SELECT from_id, to_id, link_type, weight FROM memory_links "
+            "WHERE from_id = ? OR to_id = ?",
+            (str(memory_id), str(memory_id)),
+        ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for row in rows:
+            fid, tid = str(row["from_id"]), str(row["to_id"])
+            neighbor = tid if fid == str(memory_id) else fid
+            out.append(
+                {
+                    "neighbor_id": neighbor,
+                    "link_type": str(row["link_type"]),
+                    "weight": float(row["weight"] or 0.0),
+                    "direction": "out" if fid == str(memory_id) else "in",
+                }
+            )
+        return out
+
     # ---- 读 ----------------------------------------------------------------
 
     def entities_for_memory(self, memory_id: str) -> List[str]:
@@ -262,6 +317,31 @@ class EntityGraphStore:
                     "memory_layer": layer_of.get(memory_id, "episodic"),
                     "score": score,
                     "shared_entities": count,
+                }
+            )
+        scored.sort(key=lambda it: it["score"], reverse=True)
+        # 因果/时间边一跳扩展：种子（实体命中）记忆的 memory_links 邻居计入
+        # 图分数（weight × 0.5 × seed_score），新邻居也进入候选。
+        seed_scores = {it["memory_id"]: it["score"] for it in scored[:8]}
+        link_bonus: Dict[str, float] = {}
+        for seed_id, seed_score in seed_scores.items():
+            for link in self.links_for_memory(seed_id):
+                if link["link_type"] not in CAUSAL_LINK_TYPES:
+                    continue
+                neighbor = link["neighbor_id"]
+                if neighbor in shared:
+                    continue
+                link_bonus[neighbor] = link_bonus.get(neighbor, 0.0) + (
+                    link["weight"] * _LINK_BONUS_SCALE * max(seed_score, 0.2)
+                )
+        for neighbor, bonus in link_bonus.items():
+            scored.append(
+                {
+                    "memory_id": neighbor,
+                    "memory_layer": "episodic",
+                    "score": min(bonus, 1.5),
+                    "shared_entities": 0,
+                    "via_links": True,
                 }
             )
         scored.sort(key=lambda it: it["score"], reverse=True)

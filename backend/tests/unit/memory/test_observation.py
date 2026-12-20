@@ -469,6 +469,53 @@ class TestObservationContextAndAdapter:
         assert "[待整合]" in text
         assert ctx.has_memories is True
 
+    def test_prefer_observations_suppresses_source_facts(
+        self, db, monkeypatch
+    ):
+        """SAGE_PREFER_OBSERVATIONS=1：返回观察时抑制其来源事实的重复命中。"""
+        from backend.adapters.out.memory.adapter import MemoryAdapter
+        from backend.memory.embedder import HashEmbedder
+        from backend.memory.episodic import EpisodicMemory
+        from backend.memory.manager import MemoryManager
+        from backend.memory.semantic import SemanticMemory
+        from backend.memory.working import WorkingMemory
+
+        manager = MemoryManager(
+            working=WorkingMemory(max_size=5, max_tokens=1000),
+            episodic=EpisodicMemory(db),
+            semantic=SemanticMemory(db),
+        )
+        adapter = MemoryAdapter(manager, embedder=HashEmbedder(dimensions=256))
+        mid = manager.memorize(
+            "用户偏好用 ruff 做代码格式化", memory_type="episodic", importance=6
+        )
+        store = ObservationStore(db)
+        oid = store.create(
+            "用户偏好用 ruff 做代码格式化", source_memory_ids=[mid]
+        )
+        loop = asyncio.new_event_loop()
+
+        # 缺省关：事实与观察同时返回
+        monkeypatch.delenv("SAGE_PREFER_OBSERVATIONS", raising=False)
+        ctx_off = loop.run_until_complete(
+            adapter.retrieve("ruff 格式化", session_id="s-pref", limit=5)
+        )
+        assert [o["id"] for o in ctx_off.observations] == [oid]
+        off_ids = [it.get("id") for it in (ctx_off.episodic + ctx_off.semantic)]
+        assert mid in off_ids
+
+        # 开：来源事实被抑制，观察仍在
+        monkeypatch.setenv("SAGE_PREFER_OBSERVATIONS", "1")
+        ctx_on = loop.run_until_complete(
+            adapter.retrieve("ruff 格式化", session_id="s-pref", limit=5)
+        )
+        assert [o["id"] for o in ctx_on.observations] == [oid]
+        on_ids = [
+            it.get("id")
+            for it in (ctx_on.episodic + ctx_on.semantic + ctx_on.core)
+        ]
+        assert mid not in on_ids
+
     def test_adapter_retrieve_returns_observations(self, db):
         from backend.adapters.out.memory.adapter import MemoryAdapter
         from backend.memory.embedder import HashEmbedder
