@@ -51,3 +51,21 @@
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§191 文献调研 HTTP API 与科研工作区接管](./191-literature-http-api.md)
 - [§192 科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md)
+
+## 七、对标优化 P0：选题新颖性核验（Scoop Check）
+
+> 2026-12-20（对标 ResearchStudio scoop_check / 双通道碰撞检索，M1 批次）
+
+- 新模块 `backend/research_ideation/novelty_check.py`：
+  - LLM 四轴拆解（problem_framing / core_mechanism / key_insight / application_domain）
+    + `signature_terms`（3–5）+ `alias_terms`（2–4）；LLM 不可用/解析失败回退
+    `key_concepts` 确定性词项；
+  - 双通道时间窗：signature 近 10 个月 / alias 近 48 个月（无日期保留，更早丢弃）；
+    通道内 overlap 打分 0–4（标题精确命中=4，否则按命中词项数封顶，0 分丢弃）→
+    `level = 5 − max_overlap`（5 no_overlap … 1 full_overlap）；
+  - 确定性 delta：最接近先验 + 建议分歧轴；候选标题去重按 overlap 取高排序（报告上限 10）；
+  - 默认检索 `openalex_search`（urllib，fail-soft）；无 LLM / 无检索 / 无候选 →
+    `status="unverified"` 显式降级（不阻塞），原因写入 `reasons`。
+- 路由：`POST /api/v1/research-ideation/novelty-check` `{session_id}`（需已 finalize
+  的 RQ Brief，否则 409）；`create_ideation_router` 增可选 `search_fn`（测试注入）。
+- 评测：benchmark 新类 `novelty_check`（5 例：overlap / level / 词项解析 / 双通道窗）。

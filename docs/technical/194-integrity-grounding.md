@@ -55,3 +55,30 @@
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§192 科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md)（artifact 注册表）
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md)（claims/passport v2）
+
+## 七、对标优化 P0：7 模式判定升级（4 值 + override 裁定 + 终检零容忍）
+
+> 2026-12-20（对标 academic-research-skills 7-mode 协议，M1 批次）
+
+- **verdict 扩四值**：`PASS / FAIL / SUSPECTED / INSUFFICIENT_EVIDENCE`
+  （后者=草稿缺少运行日志/代码等可核查材料，LLM 无法判断）。
+- **阻塞规则**（`is_blocking`，pre 阶段）：FAIL 永远阻塞且不可 override；SUSPECTED
+  阻塞（M4 例外：仅 flag）；INSUFFICIENT_EVIDENCE 对 M1/M3/M5/M6 阻塞（需用户补
+  日志/证据），对 M2/M4/M7 仅提示。`stage == "post_integrity"` 自动 `strict=True`
+  零容忍：SUSPECTED / INSUFFICIENT_EVIDENCE 全部阻塞（M4 也阻塞）。
+- **`passed` 收紧**：无 FAIL ∧ 引用接地无未知 key ∧ 无待裁定阻塞项。SUSPECTED 不再
+  静默带过：需逐条 `override_with_reason`（理由非空，留档）、`accept_insufficient`
+  （仅 INSUFFICIENT 项）清除，或修复后重跑得到 PASS；`fix` 只是处置记录不清除。
+- **override 端点**：`POST /api/v1/research-pipeline/{project_id}/integrity-check/override`
+  `{report_id, mode, action, reason}`（子路由 `integrity_router.py`，避开 800 行棘轮；
+  内存 `IntegrityReportStore` 按 `report_id` 暂存报告）；检查响应新增
+  `report_id/strict/pending_count/insufficient_count/overrides`，verdict 统一大写
+  （修复前端标签大小写失配）。
+- **审计留档**：检查自动登记 `integrity_report` 产物（metadata = `audit_summary()`，
+  不含全文）；override 追加更新留档；过程记录新增「六、失败模式审计日志
+  （Failure Mode Audit Log）」小节（按阶段取最新一份，含 verdicts/overrides/待裁定）。
+- **前端**：`IntegrityReport` 增「材料不足」标签/待裁定计数/逐项理由输入与
+  「记录裁定」「接受材料不足」按钮；`IntegrityCheckPanel` 经 `overrideIntegrityCheck`
+  （IPC `research_pipeline_integrity_override`）刷新结果。
+- **评测**：benchmark 新类 `integrity_gate`（6 例：全过 / 存疑阻塞（M4 例外）/
+  override 清除 / post 零容忍 / 材料不足分流 / FAIL 不可 override）。

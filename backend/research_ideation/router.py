@@ -1,16 +1,17 @@
 """研究构思（选题对话）REST API 路由。
 
-四个端点：
-- POST /start      开始一次新的苏格拉底式选题对话
-- POST /turn       追加一轮用户输入并获取 agent 响应
-- POST /finalize   基于当前对话生成 RQ Brief
-- GET  /{id}       获取 session 完整状态（对话 + brief）
+端点：
+- POST /start          开始一次新的苏格拉底式选题对话
+- POST /turn           追加一轮用户输入并获取 agent 响应
+- POST /finalize       基于当前对话生成 RQ Brief
+- POST /novelty-check  新颖性核验（Scoop Check，按 RQ Brief 双通道碰撞检索）
+- GET  /{id}           获取 session 完整状态（对话 + brief）
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Callable, List, Optional
+from typing import Any, Awaitable, Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -25,6 +26,10 @@ from backend.research_ideation.models import (
     NaiveBaseline,
     RQBrief,
     SeedLiterature,
+)
+from backend.research_ideation.novelty_check import (
+    openalex_search,
+    run_novelty_check,
 )
 from backend.research_ideation.quality_gate import (
     QualityReport,
@@ -47,6 +52,10 @@ class TurnRequest(BaseModel):
 
 
 class FinalizeRequest(BaseModel):
+    session_id: str
+
+
+class NoveltyCheckRequest(BaseModel):
     session_id: str
 
 
@@ -150,11 +159,13 @@ class SessionResponse(BaseModel):
 def create_ideation_router(
     session_provider: Callable[[], IdeationSessionRepository],
     agent_factory: Callable[[], ResearchIdeationAgent],
+    search_fn: Optional[Callable[[Any], Any]] = None,
 ) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1/research-ideation",
         tags=["research-ideation"],
     )
+    resolved_search_fn = search_fn or openalex_search
 
     @router.post("/start", response_model=SessionResponse)
     async def start(body: StartRequest):
@@ -201,6 +212,37 @@ def create_ideation_router(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return _session_to_response(session)
 
+    @router.post("/novelty-check")
+    async def novelty_check(body: NoveltyCheckRequest):
+        """新颖性核验（Scoop Check）：按 RQ Brief 做双通道碰撞检索。
+
+        无 LLM/检索失败时显式降级 status="unverified"（不阻塞）。
+        """
+        try:
+            session_id = uuid.UUID(body.session_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"无效的 session_id: {body.session_id}",
+            ) from exc
+        repo = session_provider()
+        session = repo.get(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="选题对话不存在")
+        brief = session.brief
+        if brief is None:
+            raise HTTPException(
+                status_code=409, detail="选题对话尚未 finalize，无 RQ Brief 可核验"
+            )
+        agent = agent_factory()
+        report = await run_novelty_check(
+            brief.research_question,
+            brief.key_concepts,
+            llm_call=_agent_llm_call(agent),
+            search_fn=resolved_search_fn,
+        )
+        return report.to_dict()
+
     @router.get("/{session_id}", response_model=SessionResponse)
     async def get_session(session_id: uuid.UUID):
         repo = session_provider()
@@ -213,6 +255,23 @@ def create_ideation_router(
 
 
 # ── Serialization helpers ─────────────────────────────────────────────
+
+
+def _agent_llm_call(
+    agent: Any,
+) -> Optional[Callable[[str], Awaitable[str]]]:
+    """把 agent.llm_client 适配为 novelty_check 需要的单轮 llm_call。"""
+    llm_client = getattr(agent, "llm_client", None)
+    if llm_client is None:
+        return None
+
+    async def _call(prompt: str) -> str:
+        response = await llm_client.chat(
+            messages=[{"role": "user", "content": prompt}]
+        )
+        return str(getattr(response, "content", "") or "")
+
+    return _call
 
 
 def _session_to_response(session: IdeationSession) -> SessionResponse:

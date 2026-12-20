@@ -27,6 +27,12 @@ const ROLE_LABELS: Record<string, string> = {
 
 const MAX_ROUNDS = 2;
 
+/**
+ * 修订前基线稿（按 session.id 暂存于模块级 Map）：切阶段卸载组件后仍保留，
+ * 避免 R&R 矩阵的防漂移比对静默失效；会话 id 为 UUID，进程内无清理压力。
+ */
+const baselineDraftBySession = new Map<string, string>();
+
 export const RevisionStage = memo(function RevisionStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
   const report = useResearchWorkspaceStore((s) => s.peerReviewReport);
@@ -61,7 +67,10 @@ export const RevisionStage = memo(function RevisionStage() {
   const startSession = () =>
     run(async () => {
       if (!activeProjectId) return;
-      setRevisionSession(await revisionCoachApi.start(activeProjectId, '', roadmap));
+      const created = await revisionCoachApi.start(activeProjectId, '', roadmap);
+      // 快照修订前基线稿，供 R&R 矩阵的修订防漂移评估（drift）比对
+      baselineDraftBySession.set(created.id, draft);
+      setRevisionSession(created);
     });
 
   const sendTurn = () =>
@@ -223,7 +232,12 @@ export const RevisionStage = memo(function RevisionStage() {
                 </div>
               )}
 
-              <RrMatrixPanel session={session} report={report} draft={draft} />
+              <RrMatrixPanel
+                session={session}
+                report={report}
+                draft={draft}
+                previousDraft={baselineDraftBySession.get(session.id)}
+              />
 
               {session.status === 'active' && (
                 <div className="rounded border border-border bg-surface p-3">
