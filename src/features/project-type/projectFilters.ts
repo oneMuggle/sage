@@ -24,7 +24,8 @@ export function filterAndSortProjects(
     if (filters.type !== 'all' && projectOverviewType(project) !== filters.type) return false;
     if (filters.status !== 'all' && projectStatus(project) !== filters.status) return false;
     if (!q) return true;
-    const haystack = `${project.name}\n${project.path}\n${project.description ?? ''}`.toLowerCase();
+  const haystack =
+    `${project.name}\n${project.path ?? ''}\n${project.description ?? ''}`.toLowerCase();
     return haystack.includes(q);
   });
   return [...filtered].sort((a, b) => {

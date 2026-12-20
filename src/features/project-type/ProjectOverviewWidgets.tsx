@@ -190,7 +190,7 @@ export function ProjectOverviewWidgets({ project }: ProjectOverviewWidgetsProps)
                 data-testid="overview-copy-path-btn"
                 onClick={async () => {
                   try {
-                    await navigator.clipboard?.writeText(project.path);
+                    await navigator.clipboard?.writeText(project.path ?? '');
                     setCopiedOverviewPath(true);
                     setTimeout(() => setCopiedOverviewPath(false), 1500);
                   } catch {

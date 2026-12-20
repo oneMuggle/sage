@@ -554,10 +554,12 @@ export const projectApi = {
    * 2026-09-17: 支持注册时携带 allowed_paths；登记后同步到主进程。
    */
   async register(
-    path: string,
+    path: string | null,
     options?: {
       allowedPaths?: string[];
       projectType?: ProjectType;
+      /** 2026-12-20: 虚拟项目名称（path 为空时必填） */
+      name?: string;
       /** P3 (2026-11-05): 创建时选模板 → 后端先脚手架化目录/文件再扫描 */
       templateName?: string;
     },
@@ -565,6 +567,7 @@ export const projectApi = {
     try {
       const project = await invoke<ProjectWire>('projects_register', {
         path,
+        name: options?.name,
         allowed_paths: options?.allowedPaths,
         project_type: options?.projectType,
         template_name: options?.templateName,

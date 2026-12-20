@@ -86,7 +86,7 @@ from backend.api.project_schemas import (
     WorkspaceCheckpointDetailResponse,
     WorkspaceCheckpointItemModel,
 )
-from backend.data.database import get_database, make_with_db_lock
+from backend.data.database import make_with_db_lock
 from backend.data.project_constraint_repo import (
     CONSTRAINT_TEMPLATES,
     ProjectConstraint,
@@ -111,10 +111,9 @@ from backend.data.project_repo import (
     create_project_session,
     open_project,
 )
-from backend.data.session_repo import MessageRepository
+from backend.data.session_repo import MessageRepository, SessionRepository
 from backend.office.allowed_paths import default_allowed_paths
 from backend.office.errors import OfficePathError
-from backend.office.session_workspace import get_workspace_binding
 from backend.office.storage import validate_workspace
 from backend.services.default_workspace import DefaultWorkspaceResolver
 from backend.services.git_integration import GitIntegration
@@ -187,6 +186,12 @@ def _get_project_or_404(project_id: str) -> Project:
     return project
 
 
+def _require_project_path(project: Project) -> str:
+    if not project.path:
+        raise _error(409, "project_path_unset", "项目未绑定工作目录")
+    return project.path
+
+
 def _scan_and_sync(
     project: Project, *, force: bool = False
 ) -> Tuple[Optional[ProjectTree], List[str]]:
@@ -194,6 +199,8 @@ def _scan_and_sync(
 
     嵌套关系属于派生数据：扫描失败只记日志，不影响注册/打开主流程。
     """
+    if not project.path:
+        return None, []
     root = Path(project.path)
     try:
         template = load_project_template(root)
@@ -318,6 +325,7 @@ def get_project_tree(project_id: str, refresh: bool = False) -> ProjectTreeRespo
     每次调用都会把扫描到的子项目幂等同步进注册表（只增不删）。
     """
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     tree, created = _scan_and_sync(project, force=refresh)
     if tree is None:
         raise _error(410, "project_path_missing", "项目目录不存在或无法读取")
@@ -338,8 +346,9 @@ def get_project_tree(project_id: str, refresh: bool = False) -> ProjectTreeRespo
 def get_project_location(project_id: str) -> ProjectLocationResponse:
     """返回项目目录的规范化绝对路径（只读，不刷新 last_opened_at、不建会话）。"""
     project = _get_project_or_404(project_id)
+    project_path = _require_project_path(project)
     try:
-        resolved = validate_workspace(Path(project.path))
+        resolved = validate_workspace(Path(project_path))
     except OfficePathError as exc:
         raise _error(410, "project_path_missing", "项目目录不存在或已被移动") from exc
     return ProjectLocationResponse(id=project.id, path=str(resolved))
@@ -352,6 +361,7 @@ def get_project_location(project_id: str) -> ProjectLocationResponse:
 async def bootstrap_scan(project_id: str) -> BootstrapScanResponse:
     """确定性扫描项目（不调用 LLM），供初始化向导立即展示扫描结果。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     data = await build_bootstrap_scan(project)
     repo = ProjectRepository()
     return BootstrapScanResponse(
@@ -369,6 +379,7 @@ async def bootstrap_suggest(
 ) -> BootstrapSuggestResponse:
     """生成 AI 初始化建议（LLM 可用时），供初始化向导第二步调用。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     data = await build_bootstrap_suggestions(project, use_llm=request.use_llm)
     return BootstrapSuggestResponse(
         suggestions=data["suggestions"],
@@ -387,6 +398,7 @@ async def bootstrap_preview(
 ) -> BootstrapPreviewResponse:
     """扫描项目并返回 AI 初始化建议（只读）。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     data = await build_bootstrap_preview(project, use_llm=request.use_llm)
     repo = ProjectRepository()
     return BootstrapPreviewResponse(
@@ -408,6 +420,7 @@ def bootstrap_apply(
 ) -> BootstrapApplyResponse:
     """应用用户确认的初始化建议（逐项幂等）。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     accept = (
         request.model_dump()
         if hasattr(request, "model_dump")
@@ -441,7 +454,8 @@ def bootstrap_apply(
 def init_project_git_route(project_id: str) -> GitInitResponse:
     """在项目目录执行 git init（仅在用户显式请求时调用）。"""
     project = _get_project_or_404(project_id)
-    result = init_project_git(project.path)
+    project_path = _require_project_path(project)
+    result = init_project_git(project_path)
     if result.get("initialized") or result.get("already_repo"):
         ProjectRepository().update_vcs_mode(project_id, "git")
     return GitInitResponse(**result)
@@ -492,11 +506,16 @@ def list_projects(
 @router.post("", response_model=ProjectModel)
 @with_db_lock
 def register_project(request: ProjectRegisterRequest) -> ProjectModel:
+    raw_path = request.path.strip() if isinstance(request.path, str) else request.path
+    path = raw_path or None
+    name = request.name.strip() if isinstance(request.name, str) else request.name
+    if path is None and not name:
+        raise _error(400, "invalid_project_name", "虚拟项目需要填写项目名称")
     try:
         detected_type = None
         project_type = request.project_type
-        if project_type is None:
-            result = detect_project_type(Path(request.path))
+        if path is not None and project_type is None:
+            result = detect_project_type(Path(path))
             detected_type = result.project_type
             project_type = detected_type
 
@@ -507,10 +526,11 @@ def register_project(request: ProjectRegisterRequest) -> ProjectModel:
             allowed_paths = default_allowed_paths()
 
         project = ProjectRepository().register(
-            request.path,
+            path,
             allowed_paths=allowed_paths,
             project_type=project_type,
             detected_type=detected_type,
+            name=name,
         )
     except OfficePathError as exc:
         raise _error(400, "invalid_workspace_path", "项目路径无效或目录不存在") from exc
@@ -519,7 +539,7 @@ def register_project(request: ProjectRegisterRequest) -> ProjectModel:
     # 让 scanner 能看到模板生成的目录/文件（例如 SAGE.md 触发 context_file
     # 子项目发现）。scaffold 本身幂等（已存在同名条目跳过），失败不阻断
     # 注册主流程——降级为普通空项目，让 UI 后续手动触发。
-    if request.template_name:
+    if project.path is not None and request.template_name:
         try:
             template = resolve_template(
                 project_type=project_type,
@@ -535,7 +555,8 @@ def register_project(request: ProjectRegisterRequest) -> ProjectModel:
             logger.info("project scaffold skipped for %s: %s", project.path, exc)
 
     # 设计 §7.4：注册时首次扫描，发现并登记子项目（失败忽略）
-    _scan_and_sync(project)
+    if project.path is not None:
+        _scan_and_sync(project)
     stats = ProjectRepository().session_stats()
     return _with_stats(project, stats)
 
@@ -676,6 +697,7 @@ def update_project_material(
 def get_project_context_budget(project_id: str) -> ProjectContextBudgetResponse:
     """获取项目五层受控上下文水位统计。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     return ProjectContextBudgetResponse(**inspect_project_context_budget(project))
 
 
@@ -684,6 +706,7 @@ def get_project_context_budget(project_id: str) -> ProjectContextBudgetResponse:
 def get_project_workspace_overview(project_id: str) -> ProjectWorkspaceOverviewResponse:
     """获取项目工作区多态资产台账（案卷文书、科研文献/实验产物、代码工程指示器）。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     return ProjectWorkspaceOverviewResponse(**inspect_project_workspace_overview(project))
 
 
@@ -694,6 +717,7 @@ def create_project_workspace_checkpoint(
 ) -> WorkspaceCheckpointItemModel:
     """为内置版本控制 (builtin VCS) 项目创建手动版本快照检查点。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     try:
         cp = create_project_checkpoint(project, request.label or "")
     except ValueError as exc:
@@ -708,6 +732,7 @@ def get_project_workspace_checkpoint(
 ) -> WorkspaceCheckpointDetailResponse:
     """获取指定内置版本控制检查点的文件清单与快照预览内容。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     try:
         detail = get_project_checkpoint_detail(project, checkpoint_id)
     except FileNotFoundError as exc:
@@ -721,6 +746,7 @@ def get_project_workspace_checkpoint(
 @with_db_lock
 def delete_project_workspace_checkpoint(project_id: str, checkpoint_id: str) -> MaterialMutationResponse:
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     try:
         delete_project_checkpoint(project, checkpoint_id)
     except FileNotFoundError as exc:
@@ -737,6 +763,7 @@ def restore_project_workspace_checkpoint(
 ) -> RestoreCheckpointResponse:
     """将项目工作区内的文本与规范文件还原到指定内置检查点快照。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     try:
         res = restore_project_checkpoint(project, checkpoint_id)
     except FileNotFoundError as exc:
@@ -751,6 +778,7 @@ def restore_project_workspace_checkpoint(
 def get_project_charter(project_id: str) -> ProjectCharterResponse:
     """读取项目工作区 L1 规范文件 SAGE.md 及其形态化推荐模板。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     return ProjectCharterResponse(**read_project_charter(project))
 
 
@@ -761,6 +789,7 @@ def update_project_charter(
 ) -> ProjectCharterResponse:
     """在线编辑并保存项目工作区 L1 规范文件 SAGE.md。"""
     project = _get_project_or_404(project_id)
+    _require_project_path(project)
     try:
         res = write_project_charter(project, body.content)
     except ValueError as exc:
@@ -788,9 +817,10 @@ def add_project_material_from_file(
 ) -> ProjectMaterialModel:
     """将项目工作区内的文件（文献 .bib/.tex/.md/.ipynb 或案卷 .docx/.xlsx/.pptx 等）一键纳入受控资料池。"""
     project = _get_project_or_404(project_id)
+    project_path = _require_project_path(project)
     try:
         content = extract_workspace_file_as_material_content(
-            Path(project.path), request.relative_path
+            Path(project_path), request.relative_path
         )
     except FileNotFoundError as exc:
         raise _error(404, "workspace_file_not_found", str(exc)) from exc
@@ -822,8 +852,8 @@ def save_answer_as_project_material(
             "仅可保存助手回答,用户消息不允许作为项目资料",
         )
 
-    binding = get_workspace_binding(get_database().get_connection(), message.session_id)
-    if binding is None or binding.workspace_path != project.path:
+    message_session = SessionRepository().get(message.session_id)
+    if message_session is None or message_session.project_id != project.id:
         raise _error(403, "message_project_mismatch", "消息不属于该项目")
 
     try:
@@ -893,13 +923,15 @@ def create_project_session_route(project_id: str) -> ProjectOpenResponse:
     )
 
 
-def _remember_workspace_fail_open(workspace_path: str) -> None:
+def _remember_workspace_fail_open(workspace_path: Optional[str]) -> None:
     """Persist ``workspace_path`` as the user's remembered default.
 
     Fail-open: any exception (path validation, database error) is logged and
     swallowed — a broken preference write must never prevent the user from
     opening a project they explicitly chose.
     """
+    if not workspace_path:
+        return
     try:
         DefaultWorkspaceResolver().remember_workspace(workspace_path)
     except Exception as exc:  # noqa: BLE001 — 显式目录写入失败不能阻塞打开流程
@@ -965,7 +997,8 @@ def scaffold_project_route(
     """按项目形态一键初始化标准子目录、SAGE.md、预设约束与阶段里程碑。"""
     repo = ProjectRepository()
     project = _get_project_or_404(project_id)
-    if not Path(project.path).is_dir():
+    project_path = _require_project_path(project)
+    if not Path(project_path).is_dir():
         raise _error(410, "project_path_missing", "项目目录不存在或已被移动")
     res = execute_project_scaffold(
         project,
@@ -1177,8 +1210,9 @@ def get_project_type_config() -> ProjectTypeConfigResponse:
 def get_project_git_status(project_id: str) -> GitStatusResponse:
     """获取项目 Git 仓库状态（分支、未提交变更、最近提交）。"""
     project = _get_project_or_404(project_id)
+    project_path = _require_project_path(project)
 
-    git = GitIntegration(project.path)
+    git = GitIntegration(project_path)
     if not git.is_git_repo():
         return GitStatusResponse(is_repo=False)
 
@@ -1202,7 +1236,8 @@ def get_project_git_status(project_id: str) -> GitStatusResponse:
 def get_project_diagnose(project_id: str) -> ProjectDiagnoseResponse:
     """获取项目本地运行环境满足度、测试命令入口与 Hooks 信任状态。"""
     project = _get_project_or_404(project_id)
-    data = inspect_project_runtime_and_hooks(project.id, project.path)
+    project_path = _require_project_path(project)
+    data = inspect_project_runtime_and_hooks(project.id, project_path)
     return ProjectDiagnoseResponse(**data)
 
 

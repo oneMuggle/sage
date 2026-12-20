@@ -50,7 +50,7 @@ class Project:
     """projects 表一行。"""
 
     id: str
-    path: str
+    path: Optional[str]
     name: str
     created_at: int
     last_opened_at: int
@@ -147,11 +147,12 @@ class ProjectRepository:
 
     def register(
         self,
-        path: str,
+        path: Optional[str],
         now_ms: Optional[int] = None,
         allowed_paths: Optional[List[str]] = None,
         project_type: Optional[str] = None,
         detected_type: Optional[str] = None,
+        name: Optional[str] = None,
     ) -> Project:
         """登记（或重新打开）一个项目目录，返回规范化后的项目行。
 
@@ -166,14 +167,44 @@ class ProjectRepository:
         Raises:
             OfficePathError: 目录不存在 / 不是目录 / 含 ``..`` 段。
         """
-        canonical = validate_workspace(Path(path))
-        canonical_str = str(canonical)
         ts = _now_ms(now_ms)
         conn = self.db.get_connection()
         cursor = conn.cursor()
 
         # allowed_paths 存为 JSON 字符串
         allowed_paths_json = json.dumps(allowed_paths or [])
+
+        if path is None:
+            display_name = (name or "").strip()
+            if not display_name:
+                raise ValueError("Project name is required when path is not set")
+            project_id = str(uuid.uuid4())
+            cursor.execute(
+                """
+                INSERT INTO projects
+                    (id, path, name, created_at, last_opened_at, allowed_paths,
+                     project_type, vcs_mode, detected_type)
+                VALUES (?, NULL, ?, ?, ?, ?, ?, 'builtin', NULL)
+                """,
+                (
+                    project_id,
+                    display_name,
+                    ts,
+                    ts,
+                    allowed_paths_json,
+                    project_type or "personal",
+                ),
+            )
+            conn.commit()
+            row = cursor.execute(
+                "SELECT * FROM projects WHERE id = ?", (project_id,)
+            ).fetchone()
+            assert row is not None
+            return _row_to_project(row)
+
+        canonical = validate_workspace(Path(path))
+        canonical_str = str(canonical)
+        display_name = (name or "").strip() or canonical.name
 
         # 推断 vcs_mode: 如果 project_type 是 "coding" 且存在 .git，用 "git"
         vcs_mode = "git" if (
@@ -192,7 +223,7 @@ class ProjectRepository:
                 detected_type = COALESCE(excluded.detected_type, projects.detected_type)
             """,
             (
-                str(uuid.uuid4()), canonical_str, canonical.name, ts, ts,
+                str(uuid.uuid4()), canonical_str, display_name, ts, ts,
                 allowed_paths_json, project_type, vcs_mode, detected_type,
             ),
         )
@@ -202,6 +233,16 @@ class ProjectRepository:
             "SELECT * FROM projects WHERE path = ?", (canonical_str,)
         ).fetchone()
         assert row is not None  # 刚写入
+        if name and row["name"] != display_name:
+            cursor.execute(
+                "UPDATE projects SET name = ? WHERE id = ?",
+                (display_name, row["id"]),
+            )
+            conn.commit()
+            row = cursor.execute(
+                "SELECT * FROM projects WHERE id = ?", (row["id"],)
+            ).fetchone()
+            assert row is not None
         return _row_to_project(row)
 
     def get(self, project_id: str) -> Optional[Project]:
@@ -555,12 +596,13 @@ def _openable_project(project_id: str, now_ms: Optional[int]) -> Project:
     if project is None:
         raise ProjectNotFoundError(f"Project '{project_id}' is not registered")
 
-    try:
-        validate_workspace(Path(project.path))
-    except OfficePathError as exc:
-        raise ProjectPathMissingError(
-            f"Project directory is missing on disk: {project.path}"
-        ) from exc
+    if project.path is not None:
+        try:
+            validate_workspace(Path(project.path))
+        except OfficePathError as exc:
+            raise ProjectPathMissingError(
+                f"Project directory is missing on disk: {project.path}"
+            ) from exc
 
     repo.touch(project_id, now_ms)
     return project
@@ -569,9 +611,10 @@ def _openable_project(project_id: str, now_ms: Optional[int]) -> Project:
 def _new_bound_session(project: Project, now_ms: Optional[int]) -> Session:
     """新建会话（标题取项目名，会话列表里即可辨识归属）并绑定到项目目录。"""
     session = SessionRepository().create(title=project.name, project_id=project.id)
-    bind_session_workspace(
-        get_database().get_connection(), session.id, project.path, now_ms=now_ms
-    )
+    if project.path is not None:
+        bind_session_workspace(
+            get_database().get_connection(), session.id, project.path, now_ms=now_ms
+        )
     return session
 
 

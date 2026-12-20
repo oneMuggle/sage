@@ -105,6 +105,8 @@ def _constraint_payloads(entries: Iterable[RuleEntry]) -> List[Dict[str, Any]]:
 
 def _doc_payloads(project: Project) -> Dict[str, str]:
     """项目总纲（SAGE.md / CLAUDE.md / AGENTS.md）直接读文件正文（含防护）。"""
+    if not project.path:
+        return {}
     project_path = Path(project.path)
     docs: Dict[str, str] = {}
     for filename in _DOC_FILENAMES:
@@ -405,7 +407,7 @@ def _diff_docs(
         body = str(text)
         if not name.strip() or not body.strip():
             continue
-        if project is None:
+        if project is None or not project.path:
             status, duplicate_of = "new", None
         else:
             existing_text = safe_read(Path(project.path) / name)

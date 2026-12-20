@@ -18,7 +18,6 @@ import pytest
 
 from backend.data.project_repo import ProjectRepository
 from backend.data.session_repo import Message, MessageRepository, SessionRepository
-from backend.office.session_workspace import bind_session_workspace
 
 
 @pytest.fixture()
@@ -40,11 +39,7 @@ def other_project(tmp_path, setup_test_db):
 @pytest.fixture()
 def session_with_binding(setup_test_db, project):
     """创建会话并绑定到项目。"""
-    session = SessionRepository().create(title="Test Session")
-    bind_session_workspace(
-        setup_test_db.get_connection(), session.id, project.path
-    )
-    return session
+    return SessionRepository().create(title="Test Session", project_id=project.id)
 
 
 class TestPatchProject:
@@ -218,9 +213,8 @@ class TestSaveAnswer:
         self, client, project, other_project, setup_test_db
     ):
         """message 属于其他项目 → 403。"""
-        other_session = SessionRepository().create(title="Other")
-        bind_session_workspace(
-            setup_test_db.get_connection(), other_session.id, other_project.path
+        other_session = SessionRepository().create(
+            title="Other", project_id=other_project.id
         )
         msg = MessageRepository().save(
             Message(

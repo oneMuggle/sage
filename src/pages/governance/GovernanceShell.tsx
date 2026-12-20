@@ -92,9 +92,9 @@ function GovernanceHeader({
         />
         <span
           className="max-w-[40ch] truncate font-mono text-xs text-muted-foreground"
-          title={project.path}
+          title={project.path ?? '未绑定工作目录（虚拟项目）'}
         >
-          {project.path}
+          {project.path ?? '未绑定工作目录（虚拟项目）'}
         </span>
         {deadline && <DeadlineBadge deadline={deadline} />}
       </div>

@@ -204,11 +204,23 @@ export function useProjectSectionData({
 
   /** 对话框确认：登记目录（可按模板脚手架化）→ 打开项目。 */
   const handleRegisterProject = useCallback(
-    async ({ path, templateName }: { path: string; templateName?: string }) => {
+    async ({
+      path,
+      name,
+      projectType,
+      templateName,
+    }: {
+      path: string | null;
+      name?: string;
+      projectType?: ProjectSummary['projectType'];
+      templateName?: string;
+    }) => {
       try {
         const project = await projectApi.register(
           path,
-          templateName ? { templateName } : undefined,
+          templateName || name || projectType
+            ? { templateName, name, projectType: projectType ?? undefined }
+            : undefined,
         );
         await openProject(project);
       } catch (err) {

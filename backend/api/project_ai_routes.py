@@ -702,6 +702,8 @@ async def generate_wiki(
     project = ProjectRepository().get(project_id)
     if project is None:
         raise _error(404, "project_not_found", "项目不存在")
+    if not project.path:
+        raise _error(409, "project_path_unset", "项目未绑定工作目录")
 
     generator = ProjectWikiGenerator()
 
@@ -741,6 +743,8 @@ async def scan_project_files(
     project = ProjectRepository().get(project_id)
     if project is None:
         raise _error(404, "project_not_found", "项目不存在")
+    if not project.path:
+        raise _error(409, "project_path_unset", "项目未绑定工作目录")
 
     lang_set = set(languages.split(",")) if languages else None
 
@@ -781,6 +785,8 @@ async def extract_project_symbols(
     project = ProjectRepository().get(project_id)
     if project is None:
         raise _error(404, "project_not_found", "项目不存在")
+    if not project.path:
+        raise _error(409, "project_path_unset", "项目未绑定工作目录")
 
     generator = ProjectWikiGenerator()
     files = generator.scan_files(

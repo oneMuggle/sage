@@ -333,3 +333,14 @@ win7 侧的 cherry-pick 冲突集中在 `architecture-baseline.json`：保留 wi
 - `PATCH /sessions/{id}` 新增 `project_id`（null/空串 = 移出）；会话 fork 继承项目归属。
 - 项目对话页新增「移出项目」「移入已有对话」；IPC `session_update` 透传 `projectId`。
 - 2B 尚未实施：`projects.path` 仍为必填，虚拟项目与无目录项目留待下一批。
+
+## 147.17 项目身份解耦 2B：虚拟项目（2026-12-20）
+
+- `projects.path` 改为可空且保留唯一索引；旧库通过关闭外键的 SQLite 重建迁移，保留项目 id 与全部子表。
+- `POST /projects` 支持 `{name, project_type}` 创建虚拟项目；`open` / `sessions` 对无目录项目跳过
+  workspace 校验与绑定，直接创建带 `project_id` 的会话。
+- 目录能力（tree / location / bootstrap / scaffold / git / checkpoint / charter / from-file /
+  context-budget / workspace-overview / git-status / diagnose / wiki scan/generate）统一返回
+  `409 project_path_unset`；规则、约束、资料文本、里程碑、规程继续工作。
+- 前端 `ProjectSummary.path` 可为 null；侧栏与治理页显示“未绑定工作目录（虚拟项目）”，并隐藏文件类入口。
+- 「新建项目」弹窗增加「创建虚拟项目」切换，填写名称与类型即可创建。

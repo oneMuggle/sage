@@ -61,6 +61,7 @@ export function ProjectContextMenu({
   onRemove,
 }: ProjectContextMenuProps) {
   const handleCopyPath = async () => {
+    if (!project.path) return;
     try {
       await navigator.clipboard.writeText(project.path);
       toast.success('已复制项目路径');
@@ -88,6 +89,7 @@ export function ProjectContextMenu({
           <ContextMenuPrimitive.Separator className="-mx-1 my-1 h-px bg-line" />
           <ContextMenuPrimitive.Item
             className={itemClass}
+            disabled={!project.path}
             onSelect={() => void runFolderAction(project.id, 'openFolder')}
           >
             <FolderOpen className="h-3.5 w-3.5" />
@@ -95,6 +97,7 @@ export function ProjectContextMenu({
           </ContextMenuPrimitive.Item>
           <ContextMenuPrimitive.Item
             className={itemClass}
+            disabled={!project.path}
             onSelect={() => void runFolderAction(project.id, 'revealFolder')}
           >
             <FolderOpen className="h-3.5 w-3.5" />
@@ -109,7 +112,11 @@ export function ProjectContextMenu({
             <ClipboardCheck className="h-3.5 w-3.5" />
             检查项目完整性
           </ContextMenuPrimitive.Item>
-          <ContextMenuPrimitive.Item className={itemClass} onSelect={() => void handleCopyPath()}>
+          <ContextMenuPrimitive.Item
+            className={itemClass}
+            disabled={!project.path}
+            onSelect={() => void handleCopyPath()}
+          >
             <Copy className="h-3.5 w-3.5" />
             复制路径
           </ContextMenuPrimitive.Item>

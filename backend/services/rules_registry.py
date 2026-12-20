@@ -367,6 +367,8 @@ class ProjectDocAdapter:
     layer = "doc"
 
     def read(self, project: Project) -> List[RuleEntry]:
+        if not project.path:
+            return []
         root = Path(os.path.realpath(project.path))
         if not root.is_dir():
             return []
