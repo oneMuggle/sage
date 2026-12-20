@@ -107,6 +107,9 @@ class MemoryAdapter:
         self.vector_store = None
         # M3 观察层存储（惰性构造；见 _get_observation_store）
         self._observation_store = None
+        # M4 实体图谱 / 预写答案页存储（惰性构造）
+        self._entity_graph_store = None
+        self._pages_store = None
         try:
             db = getattr(memory_manager.episodic, "db", None)
             if db is not None and hasattr(db, "get_connection"):
@@ -142,19 +145,87 @@ class MemoryAdapter:
 
     def _get_observation_store(self):
         """M3：惰性构造观察层存储；db 不可用/初始化失败返回 None。"""
-        if self._observation_store is not None:
-            return self._observation_store
+        store = getattr(self, "_observation_store", None)
+        if store is not None:
+            return store
         db = self._recall_db()
         if db is None:
             return None
         try:
             from backend.memory.observation import ObservationStore
 
-            self._observation_store = ObservationStore(db)
+            store = ObservationStore(db)
         except Exception as exc:  # noqa: BLE001 — 观察层不可用不阻塞检索
             logger.debug(f"观察层存储初始化失败: {exc}")
             return None
-        return self._observation_store
+        self._observation_store = store
+        return store
+
+    def _get_entity_graph_store(self):
+        """M4：惰性构造实体图谱存储；db 不可用/初始化失败返回 None。"""
+        store = getattr(self, "_entity_graph_store", None)
+        if store is not None:
+            return store
+        db = self._recall_db()
+        if db is None:
+            return None
+        try:
+            from backend.memory.entity_graph import EntityGraphStore
+
+            store = EntityGraphStore(db)
+        except Exception as exc:  # noqa: BLE001 — 图谱不可用不阻塞主流程
+            logger.debug(f"实体图谱存储初始化失败: {exc}")
+            return None
+        self._entity_graph_store = store
+        return store
+
+    def _get_pages_store(self):
+        """M4：惰性构造预写答案页存储；db 不可用/初始化失败返回 None。"""
+        store = getattr(self, "_pages_store", None)
+        if store is not None:
+            return store
+        db = self._recall_db()
+        if db is None:
+            return None
+        try:
+            from backend.memory.pages import PagesStore
+
+            store = PagesStore(db)
+        except Exception as exc:  # noqa: BLE001 — 页面不可用不阻塞主流程
+            logger.debug(f"预写答案页存储初始化失败: {exc}")
+            return None
+        self._pages_store = store
+        return store
+
+    def _link_entities(
+        self,
+        memory_id: Optional[str],
+        memory_type: str,
+        entities: Optional[List[str]],
+    ) -> None:
+        """M4：写入后把实体名链接到记忆（best-effort，不抛异常）。"""
+        if not memory_id or not entities or memory_type not in ("episodic", "semantic"):
+            return
+        store = self._get_entity_graph_store()
+        if store is None:
+            return
+        try:
+            row = None
+            if memory_type == "episodic":
+                row = self.memory_manager.episodic.get_by_id(memory_id)
+            else:
+                row = self.memory_manager.semantic.get_by_id(memory_id)
+            row = row or {}
+            store.link_memory(
+                memory_id,
+                memory_type,
+                entities,
+                scope=row.get("scope") or "user",
+                project_key=row.get("project_key"),
+                agent_id=row.get("agent_id"),
+            )
+        except Exception as exc:  # noqa: BLE001 — 实体链接失败不影响写入
+            logger.debug(f"实体链接失败(已忽略): {exc}")
 
     def reconfigure(self, embedder) -> None:
         """B1 (P11): 热重载嵌入器并按新维度重建向量虚拟表。
@@ -399,6 +470,28 @@ class MemoryAdapter:
             except Exception as exc:  # noqa: BLE001 — 图谱扩展失败不阻塞主路
                 logger.debug("[tag_graph] 扩展召回失败: %s", exc)
 
+        # M4 实体图谱召回（第四路）：query 命中实体名 → 链接记忆按
+        # tanh(共享实体数×0.5) 打分扩展，弱权重追加（同 tag_graph 策略）。
+        try:
+            entity_graph = self._get_entity_graph_store()
+            if entity_graph is not None:
+                existing_ids = {item.get("id") for item in fused}
+                for hit in entity_graph.query_memories(query, limit=5):
+                    mem_id = hit["memory_id"]
+                    if mem_id in existing_ids:
+                        continue
+                    mem = self.memory_manager.episodic.get_by_id(mem_id)
+                    if mem is None:
+                        mem = self.memory_manager.semantic.get_by_id(mem_id)
+                    if mem is not None and memory_scope.is_row_visible(
+                        mem, current_project_key, current_agent_id=agent_id
+                    ):
+                        mem["rrf_score"] = hit["score"] * 0.1
+                        mem["_entity_graph_boosted"] = True
+                        fused.append(mem)
+        except Exception as exc:  # noqa: BLE001 — 实体图扩展失败不阻塞主路
+            logger.debug("[entity_graph] 扩展召回失败: %s", exc)
+
         # 4. 分层：用户画像 + 项目画像（P2，始终注入）+ 高重要性 → core，
         # 其余 → episodic/semantic
         # 优化: 动态 core 槽位预算 —— 检索命中多时放宽
@@ -508,6 +601,30 @@ class MemoryAdapter:
                 observations = observations[:limit]
             except Exception as exc:  # noqa: BLE001 — 观察层检索失败不阻塞主路
                 logger.debug("[observation] 检索失败: %s", exc)
+        # M4 预写答案页：会话绑定工作区时注入项目常驻问题页（读 DB、无检索
+        # 无 LLM；进 observations 渲染【综合观察】，带来源观察数证据徽章）
+        if current_project_key:
+            try:
+                pages_store = self._get_pages_store()
+                if pages_store is not None:
+                    for page in pages_store.list_for_project(
+                        current_project_key, limit=3
+                    ):
+                        observations.append(
+                            {
+                                "id": page["id"],
+                                "content": page.get("content", ""),
+                                "title": page.get("name"),
+                                "proof_count": len(
+                                    page.get("source_observation_ids") or []
+                                ),
+                                "stale": False,
+                                "kind": "page",
+                                "scope": "project",
+                            }
+                        )
+            except Exception as exc:  # noqa: BLE001 — 页面注入失败不阻塞主路
+                logger.debug("[pages] 注入失败: %s", exc)
 
         return MemoryContext(
             working=keyword_results.get("working", []),
@@ -531,6 +648,7 @@ class MemoryAdapter:
         occurred_at: Optional[int] = None,
         occurred_precision: Optional[str] = None,
         perspective: Optional[str] = None,
+        entities: Optional[List[str]] = None,
     ) -> str:
         """存储记忆
 
@@ -588,6 +706,7 @@ class MemoryAdapter:
             perspective=perspective,
         )
         if conflict_id is not None:
+            self._link_entities(conflict_id, memory_type, entities)
             return conflict_id
 
         # 调用 MemoryManager.memorize() 存储记忆（透传分类结果与会话 ID）
@@ -616,6 +735,9 @@ class MemoryAdapter:
         # Round 1: 同 retrieve(), encode 含 HTTP/ONNX 推理, 挪线程执行器
         # (T2 的队列化由该方案覆盖 —— run_in_executor 同样不阻塞事件循环)。
         await self._vector_add(memory_id, content, memory_type, session_id)
+
+        # M4 实体图谱：实体名链接到记忆（增量维护，不再重启重建）
+        self._link_entities(memory_id, memory_type, entities)
 
         await self._notify_evolution_trigger(memory_id, None, session_id)
 

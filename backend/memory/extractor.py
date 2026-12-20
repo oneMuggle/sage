@@ -212,6 +212,8 @@ environment 类事实的直接来源）：
 - occurred_precision: occurred_at 的精度 day | month | year（无 occurred_at 留 null）
 - perspective: 事实视角 —— world（关于用户或外部世界的事实，用户自述默认 world）
   或 experience（**助手自己**的动作、结果、经验，如"我修改了构建脚本并验证通过"）
+- entities: 事实中出现的实体名列表（人物/组织/项目/产品/技术名词，保留原文
+  不翻译，最多 5 个；没有给 []）
 
 **重要**：不要把 category 写成 fact 或 event，这两类无法被记忆系统正确处理。
 所有关于用户的事实都应归入 preference 或 goal；环境事实归入 environment。
@@ -363,6 +365,18 @@ class MemoryExtractor:
                     if perspective in ("world", "experience")
                     else "world"
                 )
+                # M4 实体名（人物/组织/项目/技术名词，保留原文；≤5 个）
+                raw_entities = fact.get("entities")
+                if isinstance(raw_entities, list):
+                    entities: List[str] = []
+                    for raw_name in raw_entities:
+                        name = str(raw_name).strip()
+                        if name and name not in entities:
+                            entities.append(name[:40])
+                        if len(entities) >= 5:
+                            break
+                    if entities:
+                        entry["entities"] = entities
                 valid_facts.append(entry)
 
         return valid_facts

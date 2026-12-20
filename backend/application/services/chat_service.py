@@ -1561,6 +1561,11 @@ async def extract_and_store_memory(
                     memory_port, "perspective"
                 ):
                     store_kwargs["perspective"] = fact.get("perspective")
+                # M4 实体名（写入时链接实体图谱）
+                if fact.get("entities") and _store_supports_kwarg(
+                    memory_port, "entities"
+                ):
+                    store_kwargs["entities"] = fact.get("entities")
                 mid = await memory_port.store(**store_kwargs)
                 stored += 1
                 _ledger_record(mid, KIND_MEMORY, fact, "auto")

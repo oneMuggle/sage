@@ -335,7 +335,34 @@ CREATE TABLE IF NOT EXISTS observation_history (   -- 每次改写留旧快照�
 - `/memory/governance` 增补 observations 计数 / stale 数 / 上次整合时间。
 - `test_benchmark.py` 第 9 类增补 `observation` op（proof 重算 / stale 判定纯函数）。
 
-### M4 实体图谱、预写答案页与工具面（P1/P2，约 2–3 周）
+### M4 实体图谱、预写答案页与工具面（P1/P2，约 2–3 周）——已落地（2026-12-20，MVP）
+
+> **落地对照**（偏差：因果边存储表已建 `memory_links`，写入侧因果抽取/边创建未做，
+> 图检索分 = tanh(共享实体数×0.5)；页面无 UI 编辑入口；markdown 投影未做）：
+> - v52 迁移 `v52_memory_entities_pages.py`：`memory_entities` / `memory_entity_links` /
+>   `memory_links` / `memory_pages` / `memory_page_history` + 索引。
+> - `backend/memory/entity_graph.py::EntityGraphStore`：upsert_entity（规范化名/别名
+>   精确归并，按 scope/project/agent 隔离）、link_memory（写入即链接，增量维护）、
+>   query_memories（实体名子串命中查询 → tanh(共享实体数×0.5)，单字符实体不参与）、
+>   remove_memory_links、entities_for_memory。
+> - 写入接线：extractor prompt/parser 输出 `entities`（≤5，保留原文）→ chat_service
+>   签名探测透传 → `MemoryAdapter.store(entities=...)` 在 ADD/UPDATE 返回路径调用
+>   `_link_entities`。
+> - 检索接线：`adapter.retrieve` 在 tag_graph 之后追加实体图召回（弱权重 ×0.1、
+>   scope/agent 可见性过滤、已命中不重复）。
+> - `backend/memory/pages.py::PagesStore`：upsert_page（幂等）/ensure_default_pages
+>   （项目约定/架构决策/当前进行中三问）/refresh（delta：只读上次刷新后的新观察，
+>   无新观察零 LLM 调用；有 LLM 增量改写 + history，无 LLM 确定性追加兜底）/
+>   retract（来源观察失效 → 移出来源集 + `last_refreshed_at=NULL` 待刷新）/
+>   list_for_project。
+> - 注入：会话绑定工作区时 `adapter.retrieve` 把项目常驻页并入
+>   `MemoryContext.observations`（kind=page，proof_count=来源观察数）→
+>   `format()` 渲染进【综合观察】（读 DB 无检索无 LLM）。
+> - 工具面：`MemoryExpandTool`（memory_expand：记忆全文 + `source_message_id`
+>   对应 messages 原文片段）与 `MemoryReflectTool`（memory_reflect：分层证据包
+>   页面→观察→原始事实 + citations，不做内部 LLM 循环）注册进 memory bundle，
+>   工具黄金快照同步 137→139（focus 71→73 / headless 136→138 / offline 132→134）。
+> - 测试：`backend/tests/unit/memory/test_entity_graph_pages.py`（14 例）。
 
 #### 4.1 实体知识图谱（升级 `tag_graph`）
 
@@ -437,8 +464,8 @@ CREATE TABLE IF NOT EXISTS memory_page_history (...);  -- 历次版本
 - [x] **M3**（2026-12-20 后端完成，UI/benchmark 未做）：v51 迁移（observations + history + perspective）→
       整合四动作 + history → triage 分流 → RRF/观察层接线 + proof boost + stale →
       perspective → 治理计数
-- [ ] **M4**：实体图迁移 + 抽取 + 图检索路 → pages 表 + delta 刷新 +
-      retraction + 注入 → expand / memory_reflect 工具
+- [x] **M4**（2026-12-20 MVP 完成）：v52 迁移 + 实体抽取/图检索路 → pages 表 +
+      delta 刷新 + retraction + 注入 → memory_expand / memory_reflect 工具
 
 ## 5. 风险与兼容
 

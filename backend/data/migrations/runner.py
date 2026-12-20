@@ -108,6 +108,9 @@ from backend.data.migrations.v50_memory_occurred_at import (
 from backend.data.migrations.v51_memory_observations import (
     _v51_memory_observations,
 )
+from backend.data.migrations.v52_memory_entities_pages import (
+    _v52_memory_entities_pages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -748,6 +751,11 @@ register_migration(
     51,
     "memory_observations",
     _v51_memory_observations,
+)
+register_migration(
+    52,
+    "memory_entities_pages",
+    _v52_memory_entities_pages,
 )
 
 

@@ -423,7 +423,227 @@ class MemorySaveTool(BaseTool):
         )
 
 
+class MemoryExpandTool(BaseTool):
+    """记忆原文展开（M4，对标 hindsight expand）：按记忆 ID 取全文 + 来源消息原文。
+
+    观察层/检索命中的往往是摘要式文本；「当时到底怎么说的」这类问题需要
+    回到原始消息。本工具返回记忆全文 + ``source_message_id`` 指向的原始消息
+    片段（messages 表只读查询）。
+    """
+
+    risk = RiskClass.READ
+
+    def __init__(
+        self,
+        memory_manager: Any = None,
+        memory: Any = None,
+        policy: Optional[ToolPolicy] = None,
+    ) -> None:
+        super().__init__(policy=policy)
+        self.memory = memory if memory is not None else memory_manager
+
+    def set_memory_manager(self, memory_manager):
+        """设置记忆管理器(旧名, 兼容 SageAgent 注入路径)。"""
+        self.memory = memory_manager
+
+    def _build_schema(self) -> ToolSchema:
+        return ToolSchema(
+            name="memory_expand",
+            description="展开一条记忆的完整内容与来源消息原文片段",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "memory_id": {
+                        "type": "string",
+                        "description": "记忆 ID（来自 memory_search / memory_reflect 结果）",
+                    },
+                    "max_chars": {
+                        "type": "integer",
+                        "description": "原文片段字符上限（默认 800，上限 2000）",
+                    },
+                },
+                "required": ["memory_id"],
+            },
+        )
+
+    def execute(
+        self,
+        memory_id: str,
+        max_chars: int = 800,
+        **kwargs: Any,
+    ) -> ToolResult:
+        if self.memory is None:
+            return ToolResult(success=False, error="记忆管理器未初始化")
+        try:
+            limit_chars = max(100, min(int(max_chars or 800), 2000))
+        except (TypeError, ValueError):
+            limit_chars = 800
+        row = None
+        layer = None
+        for layer_name in ("episodic", "semantic"):
+            store = getattr(self.memory, layer_name, None)
+            if store is None:
+                continue
+            try:
+                row = store.get_by_id(memory_id)
+            except Exception:  # noqa: BLE001 — 单层查询失败试下一层
+                row = None
+            if row:
+                layer = layer_name
+                break
+        if row is None:
+            return ToolResult(success=False, error="未找到该记忆")
+        result: Dict[str, Any] = {
+            "id": memory_id,
+            "layer": layer,
+            "content": str(row.get("content") or "")[:limit_chars],
+            "title": row.get("title"),
+            "importance": row.get("importance"),
+            "created_at": row.get("created_at"),
+            "occurred_at": row.get("occurred_at"),
+            "source_session_id": row.get("session_id"),
+            "source_message_id": row.get("source_message_id"),
+        }
+        # 来源消息原文（messages 表只读；失败静默）
+        msg_id = row.get("source_message_id")
+        db = getattr(getattr(self.memory, "episodic", None), "db", None)
+        if msg_id and db is not None and hasattr(db, "get_connection"):
+            with contextlib.suppress(Exception):
+                message = db.get_connection().execute(
+                    "SELECT role, content FROM messages WHERE id = ?",
+                    (str(msg_id),),
+                ).fetchone()
+                if message is not None:
+                    result["source_message"] = {
+                        "role": message["role"],
+                        "content": str(message["content"] or "")[:limit_chars],
+                    }
+        return ToolResult(success=True, content=result, output=result)
+
+
+class MemoryReflectTool(BaseTool):
+    """深层记忆查询（M4，分层检索：观察/页面 → 原始事实，带引用 ID）。
+
+    对标 hindsight reflect 的检索阶梯（简化版：不做内部 LLM 循环——
+    把分层证据打包返回，由调用方 agent 做推理），供研究/编码场景的
+    「关于 X 我知道什么」类问题；简单直查仍用 memory_search。
+    """
+
+    risk = RiskClass.READ
+
+    def __init__(
+        self,
+        memory_manager: Any = None,
+        memory: Any = None,
+        policy: Optional[ToolPolicy] = None,
+    ) -> None:
+        super().__init__(policy=policy)
+        self.memory = memory if memory is not None else memory_manager
+
+    def set_memory_manager(self, memory_manager):
+        """设置记忆管理器(旧名, 兼容 SageAgent 注入路径)。"""
+        self.memory = memory_manager
+
+    def _build_schema(self) -> ToolSchema:
+        return ToolSchema(
+            name="memory_reflect",
+            description=(
+                "深层记忆查询：分层检索（综合观察/项目页面 → 原始事实），"
+                "返回带引用 ID 的证据包"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "要回答的问题或主题"},
+                    "limit": {
+                        "type": "integer",
+                        "description": "每层返回条数（默认 5，上限 20）",
+                    },
+                },
+                "required": ["query"],
+            },
+        )
+
+    def execute(
+        self,
+        query: str,
+        limit: int = 5,
+        **kwargs: Any,
+    ) -> ToolResult:
+        context = current_tool_context()
+        if self.memory is None:
+            return ToolResult(success=False, error="记忆管理器未初始化")
+        if context is None:
+            return ToolResult(success=False, error="记忆反思需要可信会话上下文")
+        try:
+            n = max(1, min(int(limit or 5), 20))
+        except (TypeError, ValueError):
+            n = 5
+        db = getattr(getattr(self.memory, "episodic", None), "db", None)
+        observations: List[Dict[str, Any]] = []
+        pages: List[Dict[str, Any]] = []
+        facts: List[Dict[str, Any]] = []
+        # 1) 观察层（证据支撑的信念）
+        if db is not None and hasattr(db, "get_connection"):
+            with contextlib.suppress(Exception):
+                from backend.memory.observation import ObservationStore, is_stale
+
+                for obs in ObservationStore(db).search(query, limit=n):
+                    obs["stale"] = is_stale(obs)
+                    observations.append(obs)
+            # 2) 项目预写答案页（会话绑定工作区时）
+            with contextlib.suppress(Exception):
+                from backend.memory import scope as memory_scope
+                from backend.memory.pages import PagesStore
+
+                project_key = memory_scope.resolve_session_project_key(
+                    db, context.session_id
+                )
+                if project_key:
+                    for page in PagesStore(db).list_for_project(project_key, limit=n):
+                        pages.append(
+                            {
+                                "id": page["id"],
+                                "name": page.get("name"),
+                                "content": page.get("content"),
+                            }
+                        )
+        # 3) 原始事实（ground truth 兜底）
+        with contextlib.suppress(Exception):
+            results = self.memory.search_memories(
+                query,
+                None,
+                n,
+                session_id=context.session_id,
+                agent_id=context.agent_id,
+            )
+            facts = [
+                item
+                for item in (results or [])
+                if not item.get("session_id")
+                or item.get("session_id") == context.session_id
+            ][:n]
+        citations = (
+            [o["id"] for o in observations]
+            + [p["id"] for p in pages]
+            + [str(f.get("id")) for f in facts if f.get("id")]
+        )
+        payload = {
+            "query": query,
+            "pages": pages,
+            "observations": observations,
+            "facts": facts,
+            "citations": citations,
+        }
+        return ToolResult(success=True, content=payload, output=payload)
+
+
 # ``MEMORY_TOOL_TYPES`` 必须在两个类定义之后填充——上面的类还未声明就
 # 引用会触发 NameError。把元组重新绑定到现有名称是 Python 推荐的
 # "forward reference" 替代方案，避免在类体里写字符串注解。
-MEMORY_TOOL_TYPES = (MemorySearchTool, MemorySaveTool)
+MEMORY_TOOL_TYPES = (
+    MemorySearchTool,
+    MemorySaveTool,
+    MemoryExpandTool,
+    MemoryReflectTool,
+)

@@ -71,7 +71,12 @@ from .git_tool import (
 )
 from .image_gen_tool import ImageGenerationTool
 from .literature_pipeline_tool import LiteraturePipelineTool
-from .memory_tool import MemorySaveTool, MemorySearchTool
+from .memory_tool import (
+    MemoryExpandTool,
+    MemoryReflectTool,
+    MemorySaveTool,
+    MemorySearchTool,
+)
 from .ocr_image_tool import OcrImageTool
 from .off_peak import EnqueueOffPeakTool
 from .office_analyze_tool import OfficeAnalyzeTool
@@ -195,6 +200,10 @@ def _install_web_fetch(ctx: ToolInstallContext) -> None:
 def _install_memory(ctx: ToolInstallContext) -> None:
     policy = ctx.policy
     ctx.registry.register(MemorySearchTool(policy=policy))
+    # M4：记忆原文展开（记忆 ID → 全文 + 来源消息原文）+ 深层分层查询
+    # （观察/页面 → 原始事实，带引用 ID），均为只读
+    ctx.registry.register(MemoryExpandTool(policy=policy))
+    ctx.registry.register(MemoryReflectTool(policy=policy))
     # Round 2 (session_search): 跨会话对话原文检索（READ 级）
     ctx.registry.register(SessionSearchTool(policy=policy))
     # v2 上下文管理 (2026-12): 分页读取指定会话消息，与 session_search 互补
