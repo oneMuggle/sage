@@ -22,6 +22,7 @@ from backend.memory import scope as memory_scope
 from backend.memory.auto_tag import derive_tags, normalize_tags
 from backend.memory.chinese_tokenizer import tokenize, tokenize_for_search
 from backend.memory.summary_text import truncate_summary
+from backend.memory.time_utils import to_ms as _to_ms
 from backend.memory.title_text import derive_title
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,39 @@ class EpisodicMemory:
             db: Database 实例
         """
         self.db = db
+        self._ensure_occurred_columns()
         self._init_fts()
+
+    def _ensure_occurred_columns(self) -> None:
+        """M2 时间双维列（occurred_at/occurred_precision）幂等补齐。
+
+        与 migrations v50 / database.init_db 同规则：绕过 init_db 直接构造
+        本类的旧库/测试库也能拿到列，save() 的 INSERT 才不会失败。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("PRAGMA table_info(memories_episodic)")
+        columns = {row["name"] for row in cursor.fetchall()}
+        if not columns:
+            return
+        changed = False
+        if "occurred_at" not in columns:
+            cursor.execute(
+                "ALTER TABLE memories_episodic ADD COLUMN occurred_at INTEGER"
+            )
+            changed = True
+        if "occurred_precision" not in columns:
+            cursor.execute(
+                "ALTER TABLE memories_episodic ADD COLUMN occurred_precision TEXT"
+            )
+            changed = True
+        if "perspective" not in columns:
+            cursor.execute(
+                "ALTER TABLE memories_episodic ADD COLUMN perspective TEXT"
+            )
+            changed = True
+        if changed:
+            conn.commit()
 
     def _init_fts(self) -> None:
         """初始化 FTS5 全文索引表（memories_episodic_fts）。
@@ -180,6 +213,9 @@ class EpisodicMemory:
         summary: Optional[str] = None,
         title: Optional[str] = None,
         source: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> str:
         """
         保存情景记忆
@@ -197,6 +233,9 @@ class EpisodicMemory:
                 非空 = 该专家私有（读取过滤为「私有 ∪ 共享」）
             summary: 预生成的摘要；None 时从 content 自动生成
             source: 写入来源标记（如 ``evolution``）；None 时沿用列默认 ``auto``
+            occurred_at: M2 时间双维——事件发生时间（毫秒或秒，自动归一），
+                None = 偏好/未知（此时检索退化为按 created_at）
+            occurred_precision: 发生日期精度 'day' | 'month' | 'year'
 
         Returns:
             生成的记忆 ID
@@ -227,13 +266,22 @@ class EpisodicMemory:
         if not (title or "").strip():
             title = derive_title(content)
 
+        # M2 时间双维：occurred_at 归一到毫秒；precision 只收合法枚举
+        occurred_ms = _to_ms(occurred_at) if occurred_at is not None else None
+        if occurred_precision not in ("day", "month", "year"):
+            occurred_precision = None
+        # M3 事实视角：world（关于用户/世界）| experience（助手自身经历）
+        if perspective not in ("world", "experience"):
+            perspective = None
+
         cursor.execute(
             """
             INSERT INTO memories_episodic
             (id, content, title, summary, session_id, memory_type, importance,
              source, tags, created_at, is_valid, scope, project_key, supersedes_id,
-             source_turn_id, source_message_id, memory_category, agent_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'auto'), ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+             source_turn_id, source_message_id, memory_category, agent_id,
+             occurred_at, occurred_precision, perspective)
+            VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'auto'), ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 memory_id,
@@ -253,6 +301,9 @@ class EpisodicMemory:
                 source_message_id,
                 memory_category,
                 agent_id,
+                occurred_ms,
+                occurred_precision,
+                perspective,
             ),
         )
 
@@ -395,7 +446,13 @@ class EpisodicMemory:
             sql_parts.append(agent_sql)
             params.extend(agent_params)
 
-        sql_parts.append("ORDER BY me.importance DESC, me.access_count DESC, me.created_at DESC LIMIT ?")
+        # M1 记忆优化：FTS 路径按 BM25 相关性主排序（bm25() 越小越相关），
+        # 旧静态序（importance/access/created）降为确定性 tiebreak —— 关键词
+        # 路的 RRF 名次从此反映"文本多相关"，而非"记忆多重要"。
+        sql_parts.append(
+            "ORDER BY bm25(memories_episodic_fts) ASC, "
+            "me.importance DESC, me.access_count DESC, me.created_at DESC LIMIT ?"
+        )
         params.append(limit)
 
         try:
@@ -653,7 +710,18 @@ class EpisodicMemory:
             logger.warning("向量索引删除失败 (memory_id=%s): %s", memory_id, exc)
 
         conn.commit()
+        if deleted:
+            self._notify_invalidation_linkage(memory_id)
         return deleted
+
+    def _notify_invalidation_linkage(self, memory_id: str) -> None:
+        """M3/M4 失效联动（观察层证据重算 / 页面 retract / 实体图清链接），best-effort。"""
+        try:
+            from backend.memory.linkage import on_memory_invalidated
+
+            on_memory_invalidated(self.db, memory_id)
+        except Exception as exc:  # noqa: BLE001 — 联动失败不影响删除/失效主流程
+            logger.debug("失效联动失败(已忽略): %s", exc)
 
     def invalidate(self, memory_id: str) -> bool:
         """P3 时间有效区：把记忆标记为"已被更新的事实取代"（invalid_at=now）。
@@ -679,6 +747,8 @@ class EpisodicMemory:
             except sqlite3.DatabaseError as exc:
                 logger.warning("向量索引失效清理失败 (memory_id=%s): %s", memory_id, exc)
         conn.commit()
+        if invalidated:
+            self._notify_invalidation_linkage(memory_id)
         return invalidated
 
     def update(

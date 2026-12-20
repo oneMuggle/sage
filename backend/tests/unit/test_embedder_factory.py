@@ -88,6 +88,44 @@ def test_onnx_model_ready_requires_both_files(monkeypatch, tmp_path):
     assert onnx_model_ready(str(model_dir))
 
 
+def test_factory_default_auto_selects_onnx_when_model_ready(monkeypatch, tmp_path):
+    """M1: 无显式偏好时，模型文件就位即自动走 onnx 分支（语义能力默认开启）。"""
+    import backend.memory.embedder_factory as factory
+
+    monkeypatch.delenv("SAGE_EMBEDDER", raising=False)
+    monkeypatch.setattr(factory, "_preferred_mode_from_settings", lambda: "")
+    model_dir = tmp_path / "bge"
+    model_dir.mkdir()
+    (model_dir / "model.onnx").write_text("x", encoding="utf-8")
+    (model_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("SAGE_EMBEDDING_MODEL_DIR", str(model_dir))
+
+    class _FakeOnnx:
+        def __init__(self, model_dir=None):
+            self.model_dir = model_dir
+            self.dimensions = BGE_SMALL_ZH_DIMENSIONS
+            self.is_semantic = True
+
+        def encode(self, text):
+            return [0.0] * 8
+
+    monkeypatch.setattr(factory, "OnnxEmbedder", _FakeOnnx)
+    embedder = factory.create_embedder()
+    assert isinstance(embedder, _FakeOnnx)
+    assert embedder.model_dir == str(model_dir)
+
+
+def test_factory_default_stays_hash_without_model(monkeypatch, tmp_path):
+    """模型文件缺失时缺省仍为 HashEmbedder（零依赖、零副作用）。"""
+    import backend.memory.embedder_factory as factory
+
+    monkeypatch.delenv("SAGE_EMBEDDER", raising=False)
+    monkeypatch.setattr(factory, "_preferred_mode_from_settings", lambda: "")
+    monkeypatch.setenv("SAGE_EMBEDDING_MODEL_DIR", str(tmp_path / "missing"))
+    embedder = factory.create_embedder()
+    assert isinstance(embedder, HashEmbedder)
+
+
 # =============================================================================
 # OnnxEmbedder: 假 ORT session / 假 tokenizer (不依赖 onnxruntime)
 # =============================================================================

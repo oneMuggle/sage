@@ -12,6 +12,7 @@ from backend.memory.scoring import (
     WEIGHTS,
     composite_score,
     confidence_factor,
+    final_score,
     importance_factor,
     rank_by_composite,
     recency_factor,
@@ -133,3 +134,68 @@ class TestRankByComposite:
         original_content = [r["content"] for r in rows]
         rank_by_composite(rows, now_ms=1_700_000_000_000)
         assert [r["content"] for r in rows] == original_content
+
+
+class TestRankV2:
+    """M1 乘性排序（对标 Hindsight combined scoring）：相关性主导。"""
+
+    NOW = 1_800_000_000_000
+
+    @staticmethod
+    def _worst_secondary(**overrides):
+        row = make_row(
+            importance=1,
+            created_at=TestRankV2.NOW - 3000 * DAY_MS,
+            accessed_at=TestRankV2.NOW - 3000 * DAY_MS,
+        )
+        row.update(overrides)
+        return row
+
+    @staticmethod
+    def _best_secondary(**overrides):
+        row = make_row(
+            importance=10,
+            source="evolution",
+            supersedes_id="old",
+            access_count=99,
+            created_at=TestRankV2.NOW,
+            accessed_at=TestRankV2.NOW,
+        )
+        row.update(overrides)
+        return row
+
+    def test_neutral_signals_degrade_to_relevance(self):
+        # recency/importance/confidence 全中性（缺省）→ boost 全为 1.0
+        row = {"rrf_score": 0.02}
+        assert final_score(row) == pytest.approx(relevance_factor(row))
+
+    def test_rank1_not_displaced_by_best_secondary_signals(self, monkeypatch):
+        monkeypatch.delenv("SAGE_MEMORY_RANK_V2", raising=False)
+        top = self._worst_secondary(id="top", rrf_score=0.03)
+        rival = self._best_secondary(id="rival", rrf_score=0.02)
+        ranked = rank_by_composite([rival, top], now_ms=self.NOW)
+        # 名次分 1/(1+ln rank)：rank1 与 rank2 之间留足 2x 落差，
+        # 乘性微调（合并最大 ±27%）翻不过相关性第一名。
+        assert ranked[0]["id"] == "top"
+        assert ranked[0]["final_score"] > ranked[1]["final_score"]
+
+    def test_near_ranks_can_reorder_by_secondary_signals(self, monkeypatch):
+        monkeypatch.delenv("SAGE_MEMORY_RANK_V2", raising=False)
+        top = make_row(id="top", rrf_score=0.03, importance=5,
+                       created_at=self.NOW, accessed_at=self.NOW)
+        mid = self._worst_secondary(id="mid", rrf_score=0.028)
+        later = self._best_secondary(id="later", rrf_score=0.027)
+        ranked = rank_by_composite([mid, later, top], now_ms=self.NOW)
+        ids = [r["id"] for r in ranked]
+        assert ids[0] == "top"      # 第一名不动
+        assert ids[1] == "later"    # 邻近名次按 freshness/importance 换位
+        assert ids[2] == "mid"
+
+    def test_flag_off_falls_back_to_legacy_additive(self, monkeypatch):
+        monkeypatch.setenv("SAGE_MEMORY_RANK_V2", "0")
+        top = self._worst_secondary(id="top", rrf_score=0.03)
+        rival = self._best_secondary(id="rival", rrf_score=0.02)
+        ranked = rank_by_composite([rival, top], now_ms=self.NOW)
+        # legacy 加性：fresh+high-importance 的 rival 压过陈旧 top
+        assert ranked[0]["id"] == "rival"
+        assert "final_score" not in ranked[0]

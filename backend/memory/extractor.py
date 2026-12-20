@@ -8,11 +8,63 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+import re
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional, Tuple
 
+from backend.memory.time_utils import to_ms as _to_ms
 from backend.memory.title_text import derive_title
 
 logger = logging.getLogger(__name__)
+
+# ---- M2 时间双维：occurred_at 解析 -----------------------------------------
+
+_OCC_YMD_RE = re.compile(r"^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?$")
+_OCC_YM_RE = re.compile(r"^(\d{4})[-/年](\d{1,2})月?$")
+_OCC_Y_RE = re.compile(r"^(\d{4})年?$")
+
+
+def _parse_occurred_at(  # noqa: PLR0911 — 逐格式早退，可读性优先
+    value: Any, precision: Any = None
+) -> Tuple[Optional[int], Optional[str]]:
+    """把 LLM 输出的 occurred_at（日期字符串/时间戳）归一为 (ms, precision)。
+
+    支持 ``YYYY-MM-DD``（day）、``YYYY-MM`` / ``YYYY年M月``（month）、
+    ``YYYY`` / ``YYYY年``（year）、ISO datetime（取日期）与数字时间戳。
+    无法解析返回 ``(None, None)`` —— 绝不因脏输出中断提取。
+    """
+    if value is None:
+        return None, None
+    prec = str(precision or "").strip().lower() or None
+    if prec not in ("day", "month", "year"):
+        prec = None
+    if isinstance(value, (int, float)):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
+        ms = _to_ms(value)
+        return (ms, prec or "day") if ms is not None else (None, None)
+    text = str(value).strip()
+    if not text:
+        return None, None
+    text = text.replace("T", " ").split(" ")[0].strip()
+    try:
+        m = _OCC_YMD_RE.match(text)
+        if m:
+            dt = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))  # noqa: DTZ001
+            return int(dt.timestamp() * 1000), prec or "day"
+        m = _OCC_YM_RE.match(text)
+        if m:
+            dt = datetime(int(m.group(1)), int(m.group(2)), 1)  # noqa: DTZ001
+            return int(dt.timestamp() * 1000), prec or "month"
+        m = _OCC_Y_RE.match(text)
+        if m:
+            dt = datetime(int(m.group(1)), 1, 1)  # noqa: DTZ001
+            return int(dt.timestamp() * 1000), prec or "year"
+    except ValueError:
+        return None, None
+    if text.isdigit():
+        ms = _to_ms(int(text))
+        if ms is not None:
+            return ms, prec or "day"
+    return None, None
 
 # ---------------------------------------------------------------------------
 # 提取门槛 —— 高价值信号关键词
@@ -154,6 +206,14 @@ environment 类事实的直接来源）：
   - goal：用户当前目标、计划、关注方向
   - environment：本机运行环境的长期事实（工具链/版本/路径/限制）
 - tags: 相关标签（1-3 个）
+- occurred_at: **仅当事实涉及明确时间点的事件**（如"上周我们决定…"）时，
+  以今天（{today}）为参照换算成绝对日期，格式 YYYY-MM-DD（粗粒度可给
+  YYYY-MM 或 YYYY）；长期偏好/身份/环境事实留 null
+- occurred_precision: occurred_at 的精度 day | month | year（无 occurred_at 留 null）
+- perspective: 事实视角 —— world（关于用户或外部世界的事实，用户自述默认 world）
+  或 experience（**助手自己**的动作、结果、经验，如"我修改了构建脚本并验证通过"）
+- entities: 事实中出现的实体名列表（人物/组织/项目/产品/技术名词，保留原文
+  不翻译，最多 5 个；没有给 []）
 
 **重要**：不要把 category 写成 fact 或 event，这两类无法被记忆系统正确处理。
 所有关于用户的事实都应归入 preference 或 goal；环境事实归入 environment。
@@ -238,6 +298,7 @@ class MemoryExtractor:
             assistant_message=assistant_message[:500],
             existing_facts="\n".join(selected_facts) if selected_facts else "（无）",
             tool_observations=tool_observations[:500].strip() or "（无）",
+            today=date.today().isoformat(),  # noqa: DTZ011 — 本地日期作 prompt 参照
         )
 
         # 调用 LLM（兼容 LLMPort 和简单 chat() 接口）
@@ -283,15 +344,40 @@ class MemoryExtractor:
                 # 2026-11-17 记忆详情化：LLM 给出的短标题优先；缺失时
                 # 确定性推导（不额外调用 LLM）。
                 fact_title = str(fact.get("title") or "").strip()[:60]
-                valid_facts.append(
-                    {
-                        "content": fact_content,
-                        "title": fact_title or derive_title(fact_content),
-                        "importance": min(max(int(fact.get("importance", 5)), 1), 10),
-                        "category": fact.get("category", "fact"),
-                        "tags": fact.get("tags", [])[:3],
-                    }
+                entry: Dict[str, Any] = {
+                    "content": fact_content,
+                    "title": fact_title or derive_title(fact_content),
+                    "importance": min(max(int(fact.get("importance", 5)), 1), 10),
+                    "category": fact.get("category", "fact"),
+                    "tags": fact.get("tags", [])[:3],
+                }
+                # M2 时间双维：可选事件发生时间（LLM 给的绝对日期 → ms）
+                occurred_ms, occurred_precision = _parse_occurred_at(
+                    fact.get("occurred_at"), fact.get("occurred_precision")
                 )
+                if occurred_ms is not None:
+                    entry["occurred_at"] = occurred_ms
+                    entry["occurred_precision"] = occurred_precision
+                # M3 事实视角（按说话人判定；缺省 world）
+                perspective = str(fact.get("perspective") or "").strip().lower()
+                entry["perspective"] = (
+                    perspective
+                    if perspective in ("world", "experience")
+                    else "world"
+                )
+                # M4 实体名（人物/组织/项目/技术名词，保留原文；≤5 个）
+                raw_entities = fact.get("entities")
+                if isinstance(raw_entities, list):
+                    entities: List[str] = []
+                    for raw_name in raw_entities:
+                        name = str(raw_name).strip()
+                        if name and name not in entities:
+                            entities.append(name[:40])
+                        if len(entities) >= 5:
+                            break
+                    if entities:
+                        entry["entities"] = entities
+                valid_facts.append(entry)
 
         return valid_facts
 
