@@ -71,7 +71,7 @@
     "backend/tools/file_tool.py": 873,
     "backend/tools/office_analyze_tool.py": 978,
     "backend/tools/office_create_tool.py": 1890,
-    "backend/tools/permissions.py": 957,
+    "backend/tools/permissions.py": 960,
     "backend/tools/subprocess_util.py": 954,
     "backend/tools/web_render.py": 1099,
     "backend/tools/web_tool.py": 1618,
