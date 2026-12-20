@@ -39,8 +39,7 @@ def other_project(tmp_path, setup_test_db):
 @pytest.fixture()
 def session_with_binding(setup_test_db, project):
     """创建会话并绑定到项目。"""
-    session = SessionRepository().create(title="Test Session", project_id=project.id)
-    return session
+    return SessionRepository().create(title="Test Session", project_id=project.id)
 
 
 class TestPatchProject:
