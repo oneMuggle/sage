@@ -3746,6 +3746,9 @@ from backend.api.legacy_memory_governance_routes import (
     router as legacy_memory_governance_routes_router,
 )
 from backend.api.legacy_memory_list_routes import router as legacy_memory_list_routes_router
+from backend.api.legacy_memory_observation_routes import (
+    router as legacy_memory_observation_routes_router,
+)
 from backend.api.legacy_memory_quality_routes import (
     router as legacy_memory_quality_routes_router,
 )
@@ -3761,5 +3764,6 @@ router.include_router(legacy_memory_quality_routes_router)
 router.include_router(legacy_memory_feedback_routes_router)
 router.include_router(legacy_memory_governance_routes_router)
 router.include_router(legacy_memory_archive_routes_router)
+router.include_router(legacy_memory_observation_routes_router)
 router.include_router(legacy_memory_update_routes_router)
 router.include_router(orch_routes_router)

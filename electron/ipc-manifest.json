@@ -48,6 +48,8 @@
     "get_memory_diagnostics": { "method": "GET", "path": "/api/v1/memory/diagnostics" },
     "get_memory_governance": { "method": "GET", "path": "/api/v1/memory/governance" },
     "get_messages": { "method": "GET", "path": "/api/v1/sessions/{sessionId}/messages" },
+    "get_observation_detail": { "method": "GET", "path": "/api/v1/memory/observations/{id}" },
+    "get_observations": { "method": "GET", "path": "/api/v1/memory/observations" },
     "get_preference": { "method": "GET", "path": "/api/v1/preferences/{key}" },
     "get_project_profile": { "method": "GET", "path": "/api/v1/memory/project-profile" },
     "get_quality_candidates": { "method": "GET", "path": "/api/v1/memory/quality-candidates" },

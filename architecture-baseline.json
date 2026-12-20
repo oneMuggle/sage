@@ -97,7 +97,7 @@
     "src/pages/Chat.tsx": 920,
     "src/pages/settings/settingsSearchEntries.ts": 892,
     "src/shared/api/demoInterceptors.ts": 824,
-    "src/shared/api/memoryApi.ts": 1147,
+    "src/shared/api/memoryApi.ts": 1283,
   "src/shared/api/projectApi.ts": 1709,
   "src/shared/api/projectApiTypes.ts": 1817,
     "src/shared/api/types.ts": 944,
