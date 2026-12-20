@@ -64,10 +64,15 @@ from .checkpoints import (
     skip_stage_checkpoint,
 )
 from .handoff import validate_stage_kind
-from .integrity_modes import (
-    IntegrityModesReport,
-    ModeCheckResult,
-    run_all_modes,
+from .integrity_modes import run_all_modes
+from .integrity_router import (
+    GroundingDTO,
+    IntegrityCheckResponse,
+    IntegrityReportStore,
+    ModeVerdictDTO,
+    create_integrity_override_router,
+    record_integrity_artifact,
+    to_integrity_response,
 )
 from .models import (
     CheckpointRecord,
@@ -177,12 +182,6 @@ class IntegrityCheckRequest(BaseModel):
     ground_with_passport: bool = True
 
 
-class GroundingDTO(BaseModel):
-    checked: bool
-    paper_count: int
-    unknown_keys: List[str] = Field(default_factory=list)
-
-
 class CheckpointDTO(BaseModel):
     id: str
     project_id: str
@@ -204,22 +203,6 @@ class PipelineStateDTO(BaseModel):
     created_at: str
     updated_at: str
     next_stage_hint: Optional[str] = None
-
-
-class ModeVerdictDTO(BaseModel):
-    mode: str
-    verdict: str
-    reasoning: str
-    checked_at: str
-
-
-class IntegrityCheckResponse(BaseModel):
-    passed: bool
-    has_suspected: bool
-    failure_count: int
-    suspected_count: int
-    results: List[ModeVerdictDTO] = Field(default_factory=list)
-    grounding: Optional[GroundingDTO] = None
 
 
 class StandaloneIntegrityCheckRequest(BaseModel):
@@ -378,6 +361,7 @@ def create_research_pipeline_router(
         prefix="/api/v1/research-pipeline",
         tags=["research-pipeline"],
     )
+    integrity_reports = IntegrityReportStore()
 
     def _resolve_llm() -> Optional[LLMCallable]:
         if llm_provider is None:
@@ -428,7 +412,7 @@ def create_research_pipeline_router(
             llm_judge=llm_judge,
             paper_keys=paper_keys,
         )
-        return _to_integrity_response(report)
+        return to_integrity_response(report)
 
     @router.post(
         "/standalone/citation-check",
@@ -461,6 +445,10 @@ def create_research_pipeline_router(
     # 在 `/{project_id}` 路由之前挂载。
     router.include_router(
         create_standalone_fact_check_router(_resolve_llm, _artifact_store)
+    )
+    # 完整性人工裁定（override）子路由：POST /{project_id}/integrity-check/override。
+    router.include_router(
+        create_integrity_override_router(integrity_reports, _artifact_store)
     )
     # 规划大纲持久化端点（子路由；同样在 `/{project_id}` 之前挂载）。
     router.include_router(create_planning_outline_router(_outline_store))
@@ -601,7 +589,9 @@ def create_research_pipeline_router(
             llm_judge=llm_judge,
             paper_keys=paper_keys,
         )
-        return _to_integrity_response(report)
+        await integrity_reports.save(report, project_id)
+        await record_integrity_artifact(_artifact_store(), project_id, report)
+        return to_integrity_response(report)
 
     @router.post("/{project_id}/artifacts", response_model=ArtifactDTO)
     async def record_artifact_endpoint(project_id: str, body: RecordArtifactRequest):
@@ -722,34 +712,6 @@ def _checkpoint_dto(cp):
         user_decision=data.get("user_decision"),
         revision_round=data.get("revision_round", 0),
         note=data.get("note"),
-    )
-
-
-def _to_integrity_response(report: IntegrityModesReport) -> IntegrityCheckResponse:
-    grounding: Optional[GroundingDTO] = None
-    if report.grounding:
-        grounding = GroundingDTO(
-            checked=bool(report.grounding.get("checked")),
-            paper_count=int(report.grounding.get("paper_count") or 0),
-            unknown_keys=[str(key) for key in report.grounding.get("unknown_keys") or []],
-        )
-    return IntegrityCheckResponse(
-        passed=report.passed,
-        has_suspected=report.has_suspected,
-        failure_count=len(report.failures),
-        suspected_count=len(report.suspected),
-        results=[_mode_verdict_dto(r) for r in report.results],
-        grounding=grounding,
-    )
-
-
-def _mode_verdict_dto(result: ModeCheckResult) -> ModeVerdictDTO:
-    data = result.to_dict()
-    return ModeVerdictDTO(
-        mode=data["mode"],
-        verdict=data["verdict"],
-        reasoning=data["reasoning"],
-        checked_at=data["checked_at"],
     )
 
 

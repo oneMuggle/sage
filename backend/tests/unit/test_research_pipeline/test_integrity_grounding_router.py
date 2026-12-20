@@ -70,8 +70,10 @@ def test_without_passport_skips_grounding(client):
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["grounding"] is None
-    # 无 LLM judge → 7 模式 SUSPECTED 不阻塞
-    assert data["passed"] is True
+    # 无 LLM judge → 7 模式 SUSPECTED → 待人工裁定（不静默通过）
+    assert data["passed"] is False
+    assert data["pending_count"] == 6
+    assert data["report_id"]
 
 
 def test_grounding_checks_known_citations(client, tmp_path):
@@ -80,9 +82,13 @@ def test_grounding_checks_known_citations(client, tmp_path):
 
     resp = _check(client, {"paper_content": "正文引用 [cite:p1] 与 [cite:p2]。"})
     assert resp.status_code == 200, resp.text
-    grounding = resp.json()["grounding"]
+    data = resp.json()
+    grounding = data["grounding"]
     assert grounding == {"checked": True, "paper_count": 2, "unknown_keys": []}
-    assert resp.json()["passed"] is True
+    # 引用接地通过（无 unknown key）且无 FAIL；但无 LLM judge → SUSPECTED 待裁定
+    assert data["failure_count"] == 0
+    assert data["pending_count"] == 6
+    assert data["passed"] is False
 
 
 def test_grounding_blocks_unknown_citations(client, tmp_path):

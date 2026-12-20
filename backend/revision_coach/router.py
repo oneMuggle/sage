@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from backend.orchestration._lazy_lock import LazyLock
 
 from .coach import CoachError, coach_turn, complete_round, next_round, start_session
+from .drift import DriftDisposition, assess_revision_drift
 from .models import LLMCallable, RevisionSession
 from .patches import apply_patch, propose_patch
 from .rr_matrix import build_rr_matrix
@@ -116,9 +117,29 @@ class RrFindingInput(BaseModel):
     evidence_ok: bool = True
 
 
+class DriftDispositionInput(BaseModel):
+    """漂移处置记录输入（kind + old_text 匹配 finding）。"""
+
+    kind: str
+    old_text: str
+    action: str
+    reason: str = Field(default="", max_length=2000)
+
+
 class RrMatrixRequest(BaseModel):
     draft: str = ""
     findings: List[RrFindingInput] = Field(default_factory=list)
+    #: 修订前稿件；提供时附带修订防漂移评估（drift）。宽容 null（旧客户端）。
+    previous_draft: Optional[str] = ""
+    drift_dispositions: Optional[List[DriftDispositionInput]] = None
+
+
+class DriftCheckRequest(BaseModel):
+    """独立漂移检查请求（确定性，无 LLM）。"""
+
+    old_draft: str
+    new_draft: str
+    dispositions: List[DriftDispositionInput] = Field(default_factory=list)
 
 
 class RrMatrixItemDTO(BaseModel):
@@ -136,6 +157,7 @@ class RrMatrixResponse(BaseModel):
     items: List[RrMatrixItemDTO] = Field(default_factory=list)
     summary: Dict[str, int] = Field(default_factory=dict)
     findings_check: Optional[Dict[str, int]] = None
+    drift: Optional[Dict[str, Any]] = None
 
 
 class SessionStore:
@@ -266,16 +288,45 @@ def create_revision_coach_router(
     @router.post("/{session_id}/rr-matrix", response_model=RrMatrixResponse)
     async def rr_matrix(session_id: str, body: RrMatrixRequest):
         session = await _require_session(session_store, session_id)
+        dispositions = _to_dispositions(body.drift_dispositions or [])
         matrix = build_rr_matrix(
-            session, draft=body.draft, findings=body.findings
+            session,
+            draft=body.draft,
+            findings=body.findings,
+            previous_draft=body.previous_draft or "",
+            drift_dispositions=dispositions,
         )
         return RrMatrixResponse(
             items=[RrMatrixItemDTO(**item.to_dict()) for item in matrix.items],
             summary=matrix.summary,
             findings_check=matrix.findings_check,
+            drift=matrix.drift,
+        )
+
+    @router.post("/drift-check")
+    async def drift_check(body: DriftCheckRequest):
+        """独立漂移检查：断言强度梯子 + 数字/引用 token 守恒 + 处置状态。"""
+        return assess_revision_drift(
+            body.old_draft,
+            body.new_draft,
+            _to_dispositions(body.dispositions),
         )
 
     return router
+
+
+def _to_dispositions(
+    items: List[DriftDispositionInput],
+) -> List[DriftDisposition]:
+    return [
+        DriftDisposition(
+            kind=item.kind,
+            old_text=item.old_text,
+            action=item.action,
+            reason=item.reason,
+        )
+        for item in items
+    ]
 
 
 async def _require_session(
@@ -311,6 +362,8 @@ __all__ = [
     "CoachTurnDTO",
     "CoachTurnRequest",
     "CompleteRoundRequest",
+    "DriftCheckRequest",
+    "DriftDispositionInput",
     "PatchDTO",
     "ProposePatchRequest",
     "RevisionRoundDTO",

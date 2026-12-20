@@ -35,6 +35,7 @@ export function IntegrityCheckPanel({
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [overridingMode, setOverridingMode] = useState<string | null>(null);
 
   const hasDraft = draft.trim().length > 0;
 
@@ -48,6 +49,31 @@ export function IntegrityCheckPanel({
       setRunError(err instanceof Error ? err.message : '完整性检查失败');
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleOverride = async (
+    mode: string,
+    action: 'override_with_reason' | 'accept_insufficient',
+    reason: string,
+  ) => {
+    if (!activeProjectId || !result?.report_id || overridingMode) return;
+    setOverridingMode(mode);
+    setRunError(null);
+    try {
+      setResult(
+        await researchPipelineApi.overrideIntegrityCheck(
+          activeProjectId,
+          result.report_id,
+          mode,
+          action,
+          reason,
+        ),
+      );
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : '裁定提交失败');
+    } finally {
+      setOverridingMode(null);
     }
   };
 
@@ -80,7 +106,11 @@ export function IntegrityCheckPanel({
         )}
         {result ? (
           <>
-            <IntegrityReport result={result} />
+            <IntegrityReport
+              result={result}
+              onOverride={(mode, action, reason) => void handleOverride(mode, action, reason)}
+              overridingMode={overridingMode}
+            />
             {result.grounding ? (
               <p
                 className={`mt-2 text-xs ${

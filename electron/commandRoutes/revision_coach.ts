@@ -48,4 +48,8 @@ export const revisionCoachRoutes: Record<string, CommandRoute> = {
     path: (args) =>
       `/api/v1/revision-coach/${encodeURIComponent(String(args.session_id))}/rr-matrix`,
   },
+  revision_coach_drift_check: {
+    method: 'POST',
+    path: () => '/api/v1/revision-coach/drift-check',
+  },
 };

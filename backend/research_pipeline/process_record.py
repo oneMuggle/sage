@@ -223,6 +223,8 @@ def build_process_record(
         stage_entries.values(), key=lambda entry: (entry["order"], entry["stage"])
     )
 
+    failure_mode_audit = _build_failure_mode_audit(ordered_artifacts)
+
     checkpoints_total = len(state.checkpoints or ())
     confirmed = sum(
         1 for cp in state.checkpoints or () if cp.status.value == "confirmed"
@@ -270,8 +272,53 @@ def build_process_record(
         "timeline": timeline,
         "artifacts": artifact_rows,
         "statistics": statistics,
+        "failure_mode_audit": failure_mode_audit,
         "reflection": None,
     }
+
+
+def _build_failure_mode_audit(ordered_artifacts: Sequence[Any]) -> Dict[str, Any]:
+    """按阶段聚合最新一份 ``integrity_report`` 产物审计摘要（含 overrides/待裁定）。"""
+    latest: Dict[str, Dict[str, Any]] = {}
+    for art in ordered_artifacts:
+        if getattr(art, "kind", "") != "integrity_report":
+            continue
+        meta = dict(getattr(art, "metadata", None) or {})
+        stage = str(getattr(art, "stage", "") or meta.get("stage") or "")
+        if not stage:
+            continue
+        verdicts = {
+            str(item.get("mode")): str(item.get("verdict"))
+            for item in meta.get("results") or ()
+            if isinstance(item, dict) and item.get("mode")
+        }
+        latest[stage] = {
+            "stage": stage,
+            "passed": bool(meta.get("passed")),
+            "strict": bool(meta.get("strict")),
+            "recorded_at": str(getattr(art, "created_at", "") or ""),
+            "verdicts": verdicts,
+            "overrides": [
+                {
+                    "mode": str(item.get("mode")),
+                    "action": str(item.get("action")),
+                    "reason": str(item.get("reason") or ""),
+                    "decided_at": str(item.get("decided_at") or ""),
+                }
+                for item in meta.get("overrides") or ()
+                if isinstance(item, dict)
+            ],
+            "pending_modes": [str(m) for m in meta.get("pending_modes") or ()],
+            "failure_modes": [str(m) for m in meta.get("failure_modes") or ()],
+        }
+    order = {"pre_integrity": 0, "post_integrity": 1}
+    stage_rows = [
+        latest[stage]
+        for stage in sorted(
+            latest, key=lambda s: (order.get(s, len(order)), s)
+        )
+    ]
+    return {"stages": stage_rows}
 
 
 def _cell(value: Any) -> str:
@@ -415,6 +462,40 @@ def render_process_record_markdown(record: Dict[str, Any]) -> str:
         ]
     else:
         lines.append("（尚未生成 AI 自省摘要）")
+
+    lines += ["", "## 六、失败模式审计日志（Failure Mode Audit Log）", ""]
+    audit_stages = (record.get("failure_mode_audit") or {}).get("stages") or []
+    if audit_stages:
+        for entry in audit_stages:
+            verdict_text = (
+                "、".join(
+                    f"{mode}={verdict}"
+                    for mode, verdict in sorted(
+                        (entry.get("verdicts") or {}).items()
+                    )
+                )
+                or "—"
+            )
+            lines.append(
+                "- {}（{}）：{}；结论 {}；待裁定 {}".format(
+                    _inline(entry.get("stage")),
+                    _inline(entry.get("recorded_at") or "—"),
+                    verdict_text,
+                    "通过" if entry.get("passed") else "未通过",
+                    "、".join(entry.get("pending_modes") or []) or "无",
+                )
+            )
+            for override in entry.get("overrides") or []:
+                lines.append(
+                    "  - 人工裁定 {} · {} · 理由：{} · {}".format(
+                        _inline(override.get("mode")),
+                        _inline(override.get("action")),
+                        _inline(override.get("reason") or "—"),
+                        _inline(override.get("decided_at") or "—"),
+                    )
+                )  # noqa: UP032 — 多占位符 format 可读性更好
+    else:
+        lines.append("（尚无完整性检查审计记录）")
     return "\n".join(lines).rstrip() + "\n"
 
 
