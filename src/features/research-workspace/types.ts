@@ -26,7 +26,7 @@ export type PipelineStatusValue = 'active' | 'paused' | 'completed' | 'failed';
 
 export type CheckpointStatusValue = 'pending' | 'confirmed' | 'skipped';
 
-export type ModeVerdictValue = 'PASS' | 'FAIL' | 'SUSPECTED';
+export type ModeVerdictValue = 'PASS' | 'FAIL' | 'SUSPECTED' | 'INSUFFICIENT_EVIDENCE';
 
 export interface CheckpointView {
   id: string;
@@ -64,6 +64,13 @@ export interface IntegrityGroundingView {
   unknown_keys: string[];
 }
 
+export interface IntegrityOverrideView {
+  mode: string;
+  action: string;
+  reason: string;
+  decided_at: string;
+}
+
 export interface IntegrityCheckResult {
   passed: boolean;
   has_suspected: boolean;
@@ -71,6 +78,11 @@ export interface IntegrityCheckResult {
   suspected_count: number;
   results: ModeVerdictView[];
   grounding?: IntegrityGroundingView | null;
+  report_id?: string;
+  strict?: boolean;
+  pending_count?: number;
+  insufficient_count?: number;
+  overrides?: IntegrityOverrideView[];
 }
 
 /** 单环节引用检查结果（POST /research-pipeline/standalone/citation-check）。 */
@@ -92,6 +104,10 @@ export interface FactCheckClaimView {
   basis: string;
   correction: string;
   sources: string[];
+  defect_stage?: string;
+  retrieval_method?: string;
+  severity?: string;
+  warn_kind?: string;
 }
 
 export interface FactCheckSummaryView {
@@ -102,9 +118,17 @@ export interface FactCheckSummaryView {
   unverifiable: number;
 }
 
+export interface FactCheckAuditView {
+  high_warn_count: number;
+  blocks_export: boolean;
+  findings: Array<Record<string, unknown>>;
+  uncited_assertions: Array<{ claim: string; trigger: string }>;
+}
+
 export interface FactCheckResult {
   claims: FactCheckClaimView[];
   summary: FactCheckSummaryView;
+  audit?: FactCheckAuditView;
   paper_count: number;
   generated_at: string;
 }
@@ -213,10 +237,33 @@ export interface RrMatrixFindingsCheckView {
   unverifiable: number;
 }
 
+/** 修订防漂移发现（断言强度/hedge/caveat）。 */
+export interface DriftFindingView {
+  kind: string;
+  old_text: string;
+  new_text: string;
+  old_strength: number;
+  new_strength: number;
+  detail: string;
+}
+
+export interface DriftAssessmentView {
+  status: string;
+  findings: DriftFindingView[];
+  pending: DriftFindingView[];
+  pending_count: number;
+  token_conservation: {
+    ok: boolean;
+    numbers: { added: string[]; removed: string[] };
+    citations: { added: string[]; removed: string[] };
+  };
+}
+
 export interface RrMatrixView {
   items: RrMatrixItemView[];
   summary: Record<string, number>;
   findings_check: RrMatrixFindingsCheckView | null;
+  drift?: DriftAssessmentView | null;
 }
 
 /** 护照导出响应（POST /passport/export）。 */

@@ -59,6 +59,17 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       stage: args.stage,
     }),
   },
+  research_pipeline_integrity_override: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/integrity-check/override`,
+    body: (args) => ({
+      report_id: args.report_id,
+      mode: args.mode,
+      action: args.action,
+      reason: args.reason ?? '',
+    }),
+  },
   research_pipeline_record_artifact: {
     method: 'POST',
     path: (args) =>

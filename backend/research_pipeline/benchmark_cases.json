@@ -922,6 +922,351 @@
           "major_kept": 1
         }
       }
+    },
+    {
+      "kind": "integrity_gate",
+      "name": "gate_all_pass_pre",
+      "stage": "pre_integrity",
+      "verdicts": {},
+      "expected": {
+        "passed": true,
+        "pending_modes": [],
+        "failure_modes": []
+      }
+    },
+    {
+      "kind": "integrity_gate",
+      "name": "gate_suspected_blocks_pre_except_m4",
+      "stage": "pre_integrity",
+      "verdicts": {
+        "M1": "suspected",
+        "M4": "suspected"
+      },
+      "expected": {
+        "passed": false,
+        "pending_modes": [
+          "M1"
+        ],
+        "failure_modes": []
+      }
+    },
+    {
+      "kind": "integrity_gate",
+      "name": "gate_override_with_reason_clears",
+      "stage": "pre_integrity",
+      "verdicts": {
+        "M1": "suspected"
+      },
+      "overrides": [
+        {
+          "mode": "M1",
+          "action": "override_with_reason",
+          "reason": "已人工复核"
+        }
+      ],
+      "expected": {
+        "passed": true,
+        "pending_modes": [],
+        "override_rejected": false
+      }
+    },
+    {
+      "kind": "integrity_gate",
+      "name": "gate_post_zero_tolerance_m4",
+      "stage": "post_integrity",
+      "verdicts": {
+        "M4": "suspected"
+      },
+      "expected": {
+        "passed": false,
+        "pending_modes": [
+          "M4"
+        ]
+      }
+    },
+    {
+      "kind": "integrity_gate",
+      "name": "gate_insufficient_m1_blocks_m2_flag",
+      "stage": "pre_integrity",
+      "verdicts": {
+        "M1": "insufficient_evidence",
+        "M2": "insufficient_evidence"
+      },
+      "expected": {
+        "passed": false,
+        "pending_modes": [
+          "M1"
+        ]
+      }
+    },
+    {
+      "kind": "integrity_gate",
+      "name": "gate_fail_cannot_be_overridden",
+      "stage": "pre_integrity",
+      "verdicts": {
+        "M2": "fail"
+      },
+      "overrides": [
+        {
+          "mode": "M2",
+          "action": "override_with_reason",
+          "reason": "想强行通过"
+        }
+      ],
+      "expected": {
+        "passed": false,
+        "failure_modes": [
+          "M2"
+        ],
+        "override_rejected": true
+      }
+    },
+    {
+      "kind": "revision_drift",
+      "name": "drift_strengthened_pending",
+      "old": "The treatment is associated with improved accuracy.",
+      "new": "The treatment causes improved accuracy.",
+      "expected": {
+        "status": "pending",
+        "kinds": [
+          "strengthened"
+        ],
+        "pending_count": 1,
+        "token_ok": true
+      }
+    },
+    {
+      "kind": "revision_drift",
+      "name": "drift_authorized_disposed",
+      "old": "The treatment is associated with improved accuracy.",
+      "new": "The treatment causes improved accuracy.",
+      "dispositions": [
+        {
+          "kind": "strengthened",
+          "old_text": "The treatment is associated with improved accuracy.",
+          "action": "authorize_with_reason",
+          "reason": "审稿人要求收紧表述"
+        }
+      ],
+      "expected": {
+        "status": "disposed",
+        "pending_count": 0
+      }
+    },
+    {
+      "kind": "revision_drift",
+      "name": "drift_tokens_changed",
+      "op": "tokens",
+      "old": "准确率达到 92%，引用 [cite:p1]。",
+      "new": "准确率达到 95%，引用 [cite:p1]。",
+      "expected": {
+        "ok": false,
+        "numbers_added": [
+          "95%"
+        ],
+        "numbers_removed": [
+          "92%"
+        ],
+        "citations_added": [],
+        "citations_removed": []
+      }
+    },
+    {
+      "kind": "revision_drift",
+      "name": "drift_weakened_is_also_drift",
+      "old": "该方法证明召回率提升。",
+      "new": "该方法可能与召回率提升相关。",
+      "expected": {
+        "status": "pending",
+        "kinds": [
+          "weakened"
+        ]
+      }
+    },
+    {
+      "kind": "revision_drift",
+      "name": "drift_strength_tier",
+      "op": "strength",
+      "sentence": "X proves Y.",
+      "expected": {
+        "tier": 5
+      }
+    },
+    {
+      "kind": "claim_audit",
+      "name": "claim_audit_unsupported_overclaim",
+      "item": {
+        "verdict": "unsupported",
+        "defect_stage": "synthesis_overclaim"
+      },
+      "expected": {
+        "severity": "high",
+        "warn_kind": "claim_not_supported",
+        "blocks_export": true
+      }
+    },
+    {
+      "kind": "claim_audit",
+      "name": "claim_audit_fabricated_reference",
+      "item": {
+        "verdict": "unverifiable",
+        "retrieval_method": "not_found",
+        "claim": "该方法已被证明有效 [cite:p9]。"
+      },
+      "expected": {
+        "severity": "high",
+        "warn_kind": "fabricated_reference",
+        "blocks_export": true
+      }
+    },
+    {
+      "kind": "claim_audit",
+      "name": "claim_audit_supported_ok",
+      "item": {
+        "verdict": "supported"
+      },
+      "expected": {
+        "severity": "ok",
+        "warn_kind": "",
+        "blocks_export": false
+      }
+    },
+    {
+      "kind": "claim_audit",
+      "name": "claim_audit_uncited_assertion",
+      "op": "uncited",
+      "draft": "The method proved strong gains on benchmark B.\nThis result is cited [cite:p1].",
+      "expected": {
+        "count": 1,
+        "triggers": [
+          "proved"
+        ]
+      }
+    },
+    {
+      "kind": "claim_audit",
+      "name": "claim_audit_stratified_select",
+      "op": "select",
+      "max_claims": 2,
+      "draft": "普通论断甲内容足够长。\n普通论断乙内容足够长。\n普通论断丙内容足够长。\n该方法把准确率提高到 92%。",
+      "expected": {
+        "selected": [
+          "该方法把准确率提高到 92%。",
+          "普通论断甲内容足够长。"
+        ]
+      }
+    },
+    {
+      "kind": "novelty_check",
+      "name": "novelty_overlap_single_term",
+      "op": "overlap",
+      "terms": {
+        "signature_terms": [
+          "graph memory"
+        ],
+        "alias_terms": [
+          "memory graph"
+        ]
+      },
+      "title": "graph memory survey",
+      "year": 2026,
+      "expected": {
+        "overlap": 1
+      }
+    },
+    {
+      "kind": "novelty_check",
+      "name": "novelty_overlap_exact_title",
+      "op": "overlap",
+      "terms": {
+        "signature_terms": [
+          "graph memory"
+        ],
+        "alias_terms": []
+      },
+      "title": "graph memory",
+      "channel": "signature",
+      "expected": {
+        "overlap": 4
+      }
+    },
+    {
+      "kind": "novelty_check",
+      "name": "novelty_level_full_overlap",
+      "op": "level",
+      "overlaps": [
+        2,
+        4
+      ],
+      "expected": {
+        "level": 1,
+        "level_label": "full_overlap"
+      }
+    },
+    {
+      "kind": "novelty_check",
+      "name": "novelty_terms_parse",
+      "op": "terms",
+      "raw": "{\"signature_terms\": [\"graph memory\"], \"alias_terms\": [\"memory graph\"]}",
+      "expected": {
+        "parsed": true,
+        "signature_terms": [
+          "graph memory"
+        ],
+        "alias_terms": [
+          "memory graph"
+        ]
+      }
+    },
+    {
+      "kind": "novelty_check",
+      "name": "novelty_filter_double_channel",
+      "op": "filter",
+      "terms": {
+        "signature_terms": [
+          "graph memory"
+        ],
+        "alias_terms": [
+          "memory graph"
+        ]
+      },
+      "now": "2026-12-20",
+      "candidates": [
+        {
+          "title": "graph memory for agents",
+          "year": 2026,
+          "month": 6
+        },
+        {
+          "title": "memory graph survey",
+          "year": 2024,
+          "month": 6
+        },
+        {
+          "title": "graph memory ancient",
+          "year": 2020,
+          "month": 1
+        },
+        {
+          "title": "unrelated topic",
+          "year": 2026,
+          "month": 11
+        }
+      ],
+      "expected": {
+        "kept": [
+          {
+            "title": "graph memory for agents",
+            "channel": "signature",
+            "overlap": 1
+          },
+          {
+            "title": "memory graph survey",
+            "channel": "alias",
+            "overlap": 1
+          }
+        ]
+      }
     }
   ]
 }

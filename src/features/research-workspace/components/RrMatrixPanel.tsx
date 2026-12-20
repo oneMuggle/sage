@@ -28,9 +28,11 @@ interface RrMatrixPanelProps {
   session: RevisionSession;
   report: PeerReviewReport | null;
   draft: string;
+  /** 修订前基线稿；提供时后端附带修订防漂移评估（drift）。 */
+  previousDraft?: string;
 }
 
-export function RrMatrixPanel({ session, report, draft }: RrMatrixPanelProps) {
+export function RrMatrixPanel({ session, report, draft, previousDraft }: RrMatrixPanelProps) {
   const [matrix, setMatrix] = useState<RrMatrixView | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,13 +52,18 @@ export function RrMatrixPanel({ session, report, draft }: RrMatrixPanelProps) {
             })),
           )
         : [];
-      setMatrix(await revisionCoachApi.rrMatrix(session.id, { draft, findings }));
+      setMatrix(
+        await revisionCoachApi.rrMatrix(
+          session.id,
+          previousDraft ? { draft, findings, previousDraft } : { draft, findings },
+        ),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : '矩阵加载失败');
     } finally {
       setLoading(false);
     }
-  }, [session.id, draft, report]);
+  }, [session.id, draft, report, previousDraft]);
 
   useEffect(() => {
     void load();
@@ -150,6 +157,36 @@ export function RrMatrixPanel({ session, report, draft }: RrMatrixPanelProps) {
               {matrix.findings_check.still_present} 条仍在；
               {matrix.findings_check.unverifiable} 条不可复验
             </p>
+          )}
+          {matrix.drift && (
+            <div className="mt-2 rounded border border-border bg-bg p-2">
+              <p className="text-text">
+                修订防漂移：
+                {matrix.drift.status === 'clean'
+                  ? '未发现断言强度/数字/引用漂移'
+                  : matrix.drift.status === 'disposed'
+                    ? `发现 ${matrix.drift.findings.length} 条漂移，已全部处置`
+                    : `发现 ${matrix.drift.findings.length} 条漂移，${matrix.drift.pending_count} 条待处置`}
+              </p>
+              {matrix.drift.findings.length > 0 && (
+                <ul className="mt-1 space-y-1 text-text-muted">
+                  {matrix.drift.findings.map((finding, index) => (
+                    <li key={index}>
+                      · {finding.detail}：「{finding.old_text}」→「{finding.new_text}」
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!matrix.drift.token_conservation.ok && (
+                <p className="mt-1 text-warning">
+                  token 变化：数字 +
+                  {matrix.drift.token_conservation.numbers.added.join('、') || '无'} / −
+                  {matrix.drift.token_conservation.numbers.removed.join('、') || '无'}；引用 +
+                  {matrix.drift.token_conservation.citations.added.join('、') || '无'} / −
+                  {matrix.drift.token_conservation.citations.removed.join('、') || '无'}
+                </p>
+              )}
+            </div>
           )}
         </>
       ) : !error ? (

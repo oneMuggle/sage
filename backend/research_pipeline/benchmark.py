@@ -11,6 +11,10 @@
 - ``writing_quality``     —— 写作质量纪律（P2-4，advisory 提示，不阻塞）
 - ``grounding_selection`` —— 证据选片（批次 3：相关性排序 / claims 保障 / 预算）
 - ``memory_governance``   —— 记忆治理（P2：预算回收 / 反馈修正 / 候选 / 批内去重）
+- ``integrity_gate``      —— 完整性门控（P0-4：阻塞规则 / override / post 零容忍）
+- ``revision_drift``      —— 修订防漂移（P0-3：断言强度梯子 / token 守恒 / 处置账本）
+- ``claim_audit``         —— claim 级引用审计（P0-2：分级 / 未引断言 / 分层采样）
+- ``novelty_check``       —— 新颖性核验（P0-1：overlap / level / 双通道时间窗）
 
 评分器只调用各模块既有纯函数（不复制逻辑），用例断言的是**语义期望**
 （unknown_keys / verdict / decision / outcome），全部门禁期望 100% 通过。
@@ -49,6 +53,12 @@ from backend.peer_review.synthesizer import derive_decision
 from backend.research_ideation.literature_verify import verify_seeds
 from backend.research_ideation.models import FalsificationPrediction, RQBrief, SeedLiterature
 from backend.research_ideation.quality_gate import check_falsification
+from backend.research_pipeline.benchmark_ext import (
+    eval_claim_audit,
+    eval_integrity_gate,
+    eval_novelty_check,
+    eval_revision_drift,
+)
 from backend.research_pipeline.integrity_modes import (
     check_citation_grounding,
     parse_verdict_detail,
@@ -75,6 +85,10 @@ GATE_KINDS = (
     "grounding_selection",
     "memory_governance",
     "reviewer_calibration",
+    "integrity_gate",
+    "revision_drift",
+    "claim_audit",
+    "novelty_check",
 )
 
 
@@ -368,6 +382,10 @@ _EVALUATORS = {
     "grounding_selection": _eval_grounding,
     "memory_governance": _eval_memory_governance,
     "reviewer_calibration": _eval_reviewer_calibration,
+    "integrity_gate": eval_integrity_gate,
+    "revision_drift": eval_revision_drift,
+    "claim_audit": eval_claim_audit,
+    "novelty_check": eval_novelty_check,
 }
 
 
@@ -476,6 +494,67 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
         }
         if set(expected) - known:
             return False  # 拼错的期望键不得静默通过
+        return all(actual.get(key) == value for key, value in expected.items())
+    if kind == "integrity_gate":
+        if not expected:
+            return False
+        known = {
+            "passed",
+            "pending_modes",
+            "failure_modes",
+            "override_rejected",
+        }
+        if set(expected) - known:
+            return False
+        return all(actual.get(key) == value for key, value in expected.items())
+    if kind == "revision_drift":
+        if not expected:
+            return False
+        known = {
+            "status",
+            "kinds",
+            "pending_count",
+            "token_ok",
+            "ok",
+            "numbers_added",
+            "numbers_removed",
+            "citations_added",
+            "citations_removed",
+            "tier",
+            "hits",
+        }
+        if set(expected) - known or "error" in actual:
+            return False
+        return all(actual.get(key) == value for key, value in expected.items())
+    if kind == "claim_audit":
+        if not expected:
+            return False
+        known = {
+            "severity",
+            "warn_kind",
+            "blocks_export",
+            "count",
+            "claims",
+            "triggers",
+            "selected",
+        }
+        if set(expected) - known or "error" in actual:
+            return False
+        return all(actual.get(key) == value for key, value in expected.items())
+    if kind == "novelty_check":
+        if not expected:
+            return False
+        known = {
+            "overlap",
+            "level",
+            "level_label",
+            "parsed",
+            "signature_terms",
+            "alias_terms",
+            "kept",
+        }
+        if set(expected) - known or "error" in actual:
+            return False
         return all(actual.get(key) == value for key, value in expected.items())
     return False
 

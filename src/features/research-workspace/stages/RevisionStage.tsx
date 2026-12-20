@@ -37,6 +37,7 @@ export const RevisionStage = memo(function RevisionStage() {
 
   const [busy, setBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  const [baselineDraft, setBaselineDraft] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [patchItem, setPatchItem] = useState('');
   const [oldText, setOldText] = useState('');
@@ -61,6 +62,8 @@ export const RevisionStage = memo(function RevisionStage() {
   const startSession = () =>
     run(async () => {
       if (!activeProjectId) return;
+      // 快照修订前基线稿，供 R&R 矩阵的修订防漂移评估（drift）比对
+      setBaselineDraft(draft);
       setRevisionSession(await revisionCoachApi.start(activeProjectId, '', roadmap));
     });
 
@@ -223,7 +226,12 @@ export const RevisionStage = memo(function RevisionStage() {
                 </div>
               )}
 
-              <RrMatrixPanel session={session} report={report} draft={draft} />
+              <RrMatrixPanel
+                session={session}
+                report={report}
+                draft={draft}
+                previousDraft={baselineDraft ?? undefined}
+              />
 
               {session.status === 'active' && (
                 <div className="rounded border border-border bg-surface p-3">
