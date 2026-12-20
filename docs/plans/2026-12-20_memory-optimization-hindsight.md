@@ -104,52 +104,72 @@ Sage 的记忆系统经过 145 文档 12 个批次（三层记忆、scope 轴、
 
 ### M1 量尺与排序（P0，约 1 周）
 
-#### 1.1 离线召回评测基线（先量尺，后改任何东西）
+#### 1.1 离线召回评测基线（先量尺，后改任何东西）——已落地
 
-- `recall_eval.py::evaluate_offline` 已有 precision/recall@k/MRR/nDCG 且无生产调用方。
-  新增 golden set：`backend/memory/eval/memory_recall_golden.jsonl`（query →
-  relevant_ids，从 `memory_recall_log` 抽样 + 人工标注，起步 50–100 条，覆盖
-  偏好/项目事实/时间事件/改述）。
-- 新增评测 runner（`scripts/eval_memory_recall.py` 或 benchmark 新类目），
-  输出新旧排序的对照表；任何排序/阈值/嵌入改动都必须贴这份对照。
-- 复用第 9 类 `memory_governance` 的接入方式进 `benchmark_cases.json` 门禁。
+- 新增 `backend/memory/eval/golden_set.json`：12 条合成记忆夹具 + 9 条
+  标注 query（偏好/项目事实/改述/多类；含"高重要不相关干扰项"），不依赖生产数据。
+- 新增 `backend/memory/eval/recall_benchmark.py`：临时 SQLite 库 → MemoryManager +
+  MemoryAdapter（显式注入 HashEmbedder 走确定性关键词路径）→ 分别以
+  `SAGE_MEMORY_RANK_V2=1/0` 跑 `RecallEvaluator.evaluate_offline`，输出
+  v2 vs legacy 对照表（CLI：`python -m backend.memory.eval.recall_benchmark`）。
+- 门禁测试 `backend/tests/unit/memory/test_memory_recall_golden.py`：
+  v2 在 golden set 上不劣于 legacy 且达基线。**实测：v2 MRR 1.000 /
+  recall@1 1.000 vs legacy MRR 0.833 / recall@1 0.667**
+  （legacy 把高重要干扰项排到第一位，v2 修正）。
+- 任何排序/阈值/嵌入改动都必须先跑这份对照，贴新旧指标再合入。
+- **遗留观察**：golden set 干扰项 importance 需 <8 —— adapter 的 core 提升
+  （importance≥8 → core 槽位）会把它们抬进 core，并在 `evaluate_offline`
+  的 core→semantic→episodic 顺序里排到第一位；该 core 提升与「相关性主导」
+  存在张力，本轮不改（不在 M1 范围）。
 
-#### 1.2 排序改「相关性主导 + 乘性微调」
+#### 1.2 排序改「相关性主导 + 乘性微调」——已落地（`SAGE_MEMORY_RANK_V2` 缺省启用）
 
 - **问题**：`scoring.py` 四因子加性公式里 importance(0.25)+confidence(0.20) 是
   45% 固定项，一条与查询无关的高重要/高访问记忆靠固定项即可压过相关性命中；
   且非混合检索行 `relevance_factor` 返回 0.5 中性，进一步放大了固定项。
-- **目标**（对标 `reranking.apply_combined_scoring`）：
-  `boost = 1 + α·(signal − 0.5)`，α 小，secondary signals 只能「微调」相关性。
-- 建议公式（M1 版本，flag 灰度 `SAGE_MEMORY_RANK_V2`）：
+- **实现**（对标 `reranking.apply_combined_scoring`，`final_score` 字段）：
 
   ```
-  relevance_norm = rrf_score / (2/61)           # 保留现有归一
-  final = relevance_norm
-        × (1 + 0.20·(recency − 0.5))            # ±10%
-        × (1 + 0.20·(importance − 0.5))         # ±10%
-        × (1 + 0.10·(confidence − 0.5))         # ±5%
+  relevance_rank = 1 / (1 + ln(rank))     # 按 rrf_score 排序的名次分
+  final = relevance_rank
+        × (1 + 0.20·(recency − 0.5))      # ±10%
+        × (1 + 0.20·(importance − 0.5))   # ±10%
+        × (1 + 0.10·(confidence − 0.5))   # ±5%
   ```
 
-  - 设相关性下限（如 `relevance_norm < 0.10` 的候选不参与排名，候选不足时不设限），
-    避免零相关靠 boost 上位。
+  - **为何不是 `rrf/(2/61)` 线性归一**：RRF 名次分差被 k=60 压得极扁
+    （相邻名次 ~1.5%），±10% 的乘性微调会把它整个吞掉——secondary 又压过
+    相关性。名次分 1/(1+ln rank) 对单路/加权双路 RRF 分数尺度不敏感，
+    rank1→rank2 留足 2x 落差：微调只在相邻名次内洗牌，永远翻不过第 1 名，
+    也无需额外相关性下限。
+  - **FTS 主路径改 BM25 主排序**（`episodic._search_fts` / `semantic._search_fts`）：
+    旧实现按 importance DESC / created_at DESC 静态排序——关键词路的 RRF
+    名次其实是"重要性名次"，名次相关性无从谈起。现改为
+    `ORDER BY bm25(fts) ASC, <旧静态键> DESC`（bm25 越小越相关，旧键做确定性
+    tiebreak）。
+  - **skip-vector 路径补 rrf_score**：HashEmbedder 路径此前直接沿用
+    `keyword_items`（无 rrf_score → relevance 恒中性 0.5），现走单路
+    `reciprocal_rank_fusion([keyword_items])` 把名次落成 rrf_score。
   - `composite_score` 字段仍照算（`domain/memory.py` 与前端仍读它），
-    `rank_by_composite` 按新 `final_score` 排序；开关关闭时逐位回到旧行为。
+    `rank_by_composite` 另打 `final_score` 并按它排序；`MemoryContext.format`
+    排序键优先 `final_score`。`SAGE_MEMORY_RANK_V2=0` 逐位回退旧行为。
   - M3 上线后增加 `proof_count` boost（`0.5+ln(n)/10` 同类曲线，α=0.1）。
-- **token 预算 packing 微规则**（对标 `select_facts_within_budget`）：
-  分层预算截断时超长条目「跳过自身、继续填后面的短条目」，全部放不下时
-  保底返回第一名——现状 `MemoryLayerBudget.fit` 是顺序二分截断，补这条规则。
-- 验收：golden set 上 recall@k/nDCG 不降且「不相关高重要记忆占比」下降；
-  `test_scoring.py` / `test_memory_reflection_p4.py` / `test_memory_context.py` 更新。
+- **token 预算 packing 微规则**（对标 `select_facts_within_budget`）——已落地：
+  `MemoryLayerBudget.pack_indexed`：按名次整条放得下才收、超长条目跳过自身
+  继续填后面的短条目；全部放不下时保底截断第一名。manager 的
+  working/episodic/semantic 三层接线。
+- 验收：golden set 对照 + `test_scoring.py` / `test_memory_reflection_p4.py`
+  按 v2 语义更新（legacy 断言加 `SAGE_MEMORY_RANK_V2=0` 覆盖）。
 
-#### 1.3 默认启用语义嵌入（配置级，零代码风险）
+#### 1.3 默认启用语义嵌入——已落地（后端 auto-select）
 
-- `HashEmbedder.is_semantic=False` 令语义去重带（0.93）与向量召回**整条关闭**。
-  `OnnxEmbedder`（bge-small-zh-v1.5，512 维，~40MB，本地无网络）已在仓库并带
-  共享单例（`embedder_factory.get_shared_embedder`）。
-- 方案：首启引导与设置页把 `embedding_mode` 默认设为 ONNX（可关闭回退 Hash）；
-  已有库后台补向量（沿用 `SAGE_VEC_BACKFILL_MAX` 回填链路）。
-- 门槛：golden set 对比必须显示净收益；冷启动耗时实测后写入门槛值。
+- `create_embedder()` 在无显式偏好/settings/env 时，若本地 ONNX 模型文件
+  就位（`onnx_model_ready(onnx_model_dir())`）**自动选择 onnx**；模型/依赖
+  缺失时降级 HashEmbedder（无副作用）。此前缺省 hash 让语义去重带（0.93）
+  与向量召回在默认配置下整条关闭。
+- `MemoryAdapter.__init__` 新增可选 `embedder` 注入（离线评测确定性用）。
+- 后续（未做）：设置页/首启引导把 `embedding_mode` 默认展示为 onnx +
+  模型下载引导。
 
 ### M2 时间双维（P0/P1，约 1 周）
 
@@ -373,9 +393,10 @@ CREATE TABLE IF NOT EXISTS memory_page_history (...);  -- 历次版本
 
 ## 4. 实施步骤（里程碑清单）
 
-- [ ] **M1**：golden set + 评测 runner（复用 `evaluate_offline`）→
-      乘性排序（flag `SAGE_MEMORY_RANK_V2`）→ 评测对照 → token packing 微规则 →
-      ONNX 默认引导
+- [x] **M1**（2026-12-20 完成）：golden set + 评测 runner（复用 `evaluate_offline`）→
+      乘性排序（flag `SAGE_MEMORY_RANK_V2`）+ FTS BM25 主排序 →
+      评测对照（v2 MRR 1.0 vs legacy 0.833）→ token packing 微规则 →
+      ONNX auto-select 默认引导
 - [ ] **M2**：v50 迁移（occurred_at/precision）→ extractor prompt →
       `temporal_query.py` → 检索时间窗/桶铺开/temporal boost
 - [ ] **M3**：v51 迁移（observations + history）→ 整合四动作 + history →

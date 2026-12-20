@@ -395,7 +395,13 @@ class EpisodicMemory:
             sql_parts.append(agent_sql)
             params.extend(agent_params)
 
-        sql_parts.append("ORDER BY me.importance DESC, me.access_count DESC, me.created_at DESC LIMIT ?")
+        # M1 记忆优化：FTS 路径按 BM25 相关性主排序（bm25() 越小越相关），
+        # 旧静态序（importance/access/created）降为确定性 tiebreak —— 关键词
+        # 路的 RRF 名次从此反映"文本多相关"，而非"记忆多重要"。
+        sql_parts.append(
+            "ORDER BY bm25(memories_episodic_fts) ASC, "
+            "me.importance DESC, me.access_count DESC, me.created_at DESC LIMIT ?"
+        )
         params.append(limit)
 
         try:

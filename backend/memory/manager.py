@@ -942,6 +942,20 @@ class MemoryManager:
         def _fit_layer(layer: str, text: str) -> str:
             return layer_plan.fit(layer, text) if layer_plan is not None else text
 
+        def _pack_layer(layer: str, candidates: List[Tuple[Any, str, str]]):
+            """按名次打包一层的条目：整条放得下才收，超长跳过继续（对标
+            hindsight 的 skip-and-continue）；全部放不下时保底截断第一名。
+            无预算时原样保留全部条目。返回 ``[(candidate, 行文本)]``。"""
+            nonlocal _budget_cut
+            if layer_plan is None:
+                return [(candidate, candidate[2]) for candidate in candidates]
+            packed = layer_plan.pack_indexed(
+                layer, [line for _cand, _summary, line in candidates]
+            )
+            if len(packed) < len(candidates):
+                _budget_cut = True
+            return [(candidates[i], fitted) for i, fitted in packed]
+
         # ---- 渲染：顺序与旧实现一致 ----
         if profile_snapshot:
             fitted_profile = _fit_layer("profile", profile_snapshot)
@@ -960,15 +974,17 @@ class MemoryManager:
                 parts.append("\n[项目画像已按记忆预算省略]")
 
         if working_context:
-            working_lines = []
+            working_candidates = []
             for msg in working_context:
                 role = msg.get("role", "unknown")
                 content = msg.get("content", "")
-                line = f"- [{role}]: {content[:preview_chars]}..."
-                fitted_line = _fit_layer("working", line)
-                if not fitted_line:
-                    _budget_cut = True
-                    break
+                working_candidates.append(
+                    (msg, content, f"- [{role}]: {content[:preview_chars]}...")
+                )
+            working_lines = []
+            for cand, fitted_line in _pack_layer("working", working_candidates):
+                msg, content = cand[0], cand[1]
+                role = msg.get("role", "unknown")
                 working_lines.append(fitted_line)
                 hits.append(
                     {
@@ -1000,14 +1016,14 @@ class MemoryManager:
                 )
 
         if recent_episodic:
-            episodic_lines = []
+            episodic_candidates = []
             for mem in recent_episodic:
                 raw_summary = mem.get("summary", mem.get("content", ""))
                 summary = prune_for_context(raw_summary, preview_chars)
-                fitted_line = _fit_layer("episodic", f"- {summary}...")
-                if not fitted_line:
-                    _budget_cut = True
-                    break
+                episodic_candidates.append((mem, summary, f"- {summary}..."))
+            episodic_lines = []
+            for cand, fitted_line in _pack_layer("episodic", episodic_candidates):
+                mem, summary = cand[0], cand[1]
                 episodic_lines.append(fitted_line)
                 _episodic_injected += 1
                 hits.append(
@@ -1025,14 +1041,14 @@ class MemoryManager:
                 parts.extend(episodic_lines)
 
         if recent_semantic:
-            semantic_lines = []
+            semantic_candidates = []
             for mem in recent_semantic:
                 raw_summary = mem.get("summary", mem.get("content", ""))
                 summary = prune_for_context(raw_summary, preview_chars)
-                fitted_line = _fit_layer("semantic", f"- {summary}...")
-                if not fitted_line:
-                    _budget_cut = True
-                    break
+                semantic_candidates.append((mem, summary, f"- {summary}..."))
+            semantic_lines = []
+            for cand, fitted_line in _pack_layer("semantic", semantic_candidates):
+                mem, summary = cand[0], cand[1]
                 semantic_lines.append(fitted_line)
                 _semantic_injected += 1
                 hits.append(

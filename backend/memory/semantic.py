@@ -373,7 +373,10 @@ class SemanticMemory:
                 params.append(f'%"{tag}"%')
             sql_parts.append(f"AND ({' OR '.join(tag_conditions)})")
 
-        sql_parts.append("ORDER BY ms.created_at DESC LIMIT ?")
+        # M1 记忆优化：BM25 相关性主排序 + created_at 确定性 tiebreak
+        sql_parts.append(
+            "ORDER BY bm25(memories_semantic_fts) ASC, ms.created_at DESC LIMIT ?"
+        )
         params.append(limit)
 
         try:

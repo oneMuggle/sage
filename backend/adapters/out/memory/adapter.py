@@ -57,13 +57,15 @@ class MemoryAdapter:
         embedder: 文本向量化器
     """
 
-    def __init__(self, memory_manager: MemoryManager, user_profile=None):
+    def __init__(self, memory_manager: MemoryManager, user_profile=None, embedder=None):
         """初始化记忆适配器
 
         Args:
             memory_manager: MemoryManager 实例,提供三层记忆的管理功能
             user_profile: 可选 UserProfileStore 实例;缺省用全局单例
                 ``get_user_profile()``（与 get_memory_manager 同模式）。
+            embedder: 可选 Embedder 注入（离线评测/测试的确定性注入）；
+                缺省用进程级共享单例。
         """
         self.memory_manager = memory_manager
         self.consolidation = ConsolidationPipeline(
@@ -74,7 +76,7 @@ class MemoryAdapter:
         # SAGE_EMBEDDER=model 且端点配置时升级为 HTTP 语义嵌入 (ModelEmbedder)。
         # 走进程级共享单例 —— 冲突消解的语义判定要用同一个实例，
         # 否则 ONNX 模型会被重复加载一份（~40 MB）。
-        self.embedder = get_shared_embedder()
+        self.embedder = embedder if embedder is not None else get_shared_embedder()
         # Round 1: 向量回填线程一次性标志（防重入）
         self._backfill_started = False
         # 用户画像（USER.md 概念）: 缺省惰性取全局单例,失败时降级为 None
@@ -262,8 +264,11 @@ class MemoryAdapter:
         #    字面哈希 (Hash, 256 维) 与关键词路高度重叠, 跳向量路只用关键词。
         # 优化: HashEmbedder 下跳向量路，避免重复计算
         if not getattr(self.embedder, "is_semantic", False):
-            # HashEmbedder：跳向量路，只用关键词
-            fused = keyword_items
+            # HashEmbedder：跳向量路，只用关键词。单路 RRF 把关键词名次
+            # 落成 rrf_score —— 旧路径直接沿用 keyword_items，rrf_score 缺失
+            # 让 relevance 恒为中性 0.5，关键词名次在重排里被整个丢掉
+            # （v2 乘性排序同样以名次相关性为基座）。
+            fused = reciprocal_rank_fusion([keyword_items], weights=[1.0], k=60)
             variant = "skip-vector"
             weights = [1.0, 0.0]
         else:

@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "description": "M1 记忆离线召回 golden set：合成记忆夹具 + 标注 query。供 recall_benchmark.py 在临时库中回放（不依赖生产数据）。",
+  "memories": [
+    {
+      "key": "proj_migration",
+      "type": "episodic",
+      "content": "项目决定用 alembic 管理数据库迁移脚本，所有表结构变更都必须走迁移文件",
+      "importance": 4,
+      "age_days": 45
+    },
+    {
+      "key": "distractor_db_viz",
+      "type": "episodic",
+      "content": "用户喜欢把数据库可视化工具推荐给同事，觉得图表比表格直观",
+      "importance": 7,
+      "age_days": 1,
+      "source": "evolution"
+    },
+    {
+      "key": "pref_ruff",
+      "type": "episodic",
+      "content": "用户偏好用 ruff 做 Python 代码格式化，并要求代码注释用中文",
+      "importance": 6,
+      "age_days": 10
+    },
+    {
+      "key": "distractor_format_tool",
+      "type": "episodic",
+      "content": "用户觉得代码格式化工具配置很繁琐，希望能一键搞定",
+      "importance": 7,
+      "age_days": 1
+    },
+    {
+      "key": "pref_concise",
+      "type": "episodic",
+      "content": "用户偏好简洁直接的回答，不喜欢冗长的铺垫",
+      "importance": 6,
+      "age_days": 15
+    },
+    {
+      "key": "episode_build",
+      "type": "episodic",
+      "content": "上周把 Electron 构建脚本从 npm run build 改成 electron-builder 打包，修复了 Windows 路径问题",
+      "importance": 6,
+      "age_days": 7
+    },
+    {
+      "key": "semantic_gil",
+      "type": "semantic",
+      "content": "Python 的 GIL 会限制多线程 CPU 密集任务，应改用多进程",
+      "importance": 5,
+      "age_days": 30
+    },
+    {
+      "key": "episode_debug",
+      "type": "episodic",
+      "content": "排查了记忆检索变慢的原因，发现是 FTS5 索引没有回填导致全表扫描",
+      "importance": 7,
+      "age_days": 5
+    },
+    {
+      "key": "distractor_meeting",
+      "type": "episodic",
+      "content": "周会同步了产品路线图，大家对齐了季度目标",
+      "importance": 7,
+      "age_days": 1
+    },
+    {
+      "key": "pref_reply_lang",
+      "type": "episodic",
+      "content": "用户要求助手始终用中文回复，技术术语可以保留英文",
+      "importance": 7,
+      "age_days": 20
+    },
+    {
+      "key": "project_test_cmd",
+      "type": "episodic",
+      "content": "这个项目的后端测试用 pytest 跑，环境是 conda 里的 sage-backend",
+      "importance": 5,
+      "age_days": 12
+    },
+    {
+      "key": "episode_travel",
+      "type": "episodic",
+      "content": "用户提到下周去上海出差，可能没时间处理邮件",
+      "importance": 3,
+      "age_days": 3
+    }
+  ],
+  "queries": [
+    {
+      "query": "数据库迁移",
+      "relevant": [
+        "proj_migration"
+      ]
+    },
+    {
+      "query": "ruff 格式化",
+      "relevant": [
+        "pref_ruff"
+      ]
+    },
+    {
+      "query": "回答要简洁",
+      "relevant": [
+        "pref_concise"
+      ]
+    },
+    {
+      "query": "Electron 构建脚本路径问题",
+      "relevant": [
+        "episode_build"
+      ]
+    },
+    {
+      "query": "GIL 多线程",
+      "relevant": [
+        "semantic_gil"
+      ]
+    },
+    {
+      "query": "记忆检索变慢",
+      "relevant": [
+        "episode_debug"
+      ]
+    },
+    {
+      "query": "回复语言用中文",
+      "relevant": [
+        "pref_reply_lang"
+      ]
+    },
+    {
+      "query": "pytest 测试环境",
+      "relevant": [
+        "project_test_cmd"
+      ]
+    },
+    {
+      "query": "上海出差",
+      "relevant": [
+        "episode_travel"
+      ]
+    }
+  ]
+}
