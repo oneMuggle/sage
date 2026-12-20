@@ -220,7 +220,28 @@ ALTER TABLE memories_episodic ADD COLUMN occurred_precision TEXT;      -- 'day' 
 - 测试：`backend/tests/unit/memory/test_temporal_query.py`（11 解析 + 3 邻近/boost
   + 3 桶铺开 + 4 存储/迁移/manager + 2 extractor 解析 + adapter 窗内优先 = 全部通过）。
 
-### M3 观察层与证据化整合（P1，核心，约 2–3 周）
+### M3 观察层与证据化整合（P1，核心，约 2–3 周）——后端已落地（2026-12-20），UI 未做
+
+> **落地对照**：3.1 数据模型 = v51 迁移 `v51_memory_observations.py` +
+> `backend/memory/observation.py::ObservationStore`（create/attach_evidence/
+> refine+history/invalidate/remove_source_memories/search(FTS+bm25)/count_stale/
+> is_stale）；3.2 整合流程 + 3.3 triage =
+> `backend/memory/observation_consolidation.py`（`triage_fact` 复用 conflict
+> 三带与否定极性；`ObservationConsolidator.consolidate_group` 四动作：attach
+> 不调 LLM / refine 用 LLM 重写保留演进史 / LLM 缺失退化为 attach+stale
+> （pending_refine）/ create；可选 `judge` 钩子与语义带；每组归属隔离），
+> 由 `MemoryReflectionTask._reflect_observations` 在周反思 / 增量反思 / 冲突
+> ADD 触发时接线（`observation_created/refined/attached/skipped/pending_refine`
+> 统计并入 evolution_log metrics）；3.4 检索接线 = `MemoryContext.observations`
+> 新字段 + `format()` 渲染【综合观察】（含 证据×N / [待整合]）+ adapter 观察层
+> 检索 + `scoring.proof_factor` 乘性 boost（α=0.1，无证据行中性不变）；
+> 3.5 perspective = extractor prompt + parser（缺省 world）+ 两张记忆表
+> `perspective` 列 + 全链透传（仅显式给出）；3.6 = `/memory/governance` 增补
+> `observations` / `observations_stale` 计数（老库缺表安全返回 0）；
+> **未做**：前端记忆页观察层 UI、benchmark 第 9 类 observation op（后续批次）。
+>
+> **偏差说明**：create 观测文本 = 事实文本（不额外调 LLM 润色，省调用）；
+> refine 的 LLM 调用逐条按簇触发；prefer_observations 去重开关未实现（后续）。
 
 #### 3.1 数据模型（migration v51）
 
@@ -413,9 +434,9 @@ CREATE TABLE IF NOT EXISTS memory_page_history (...);  -- 历次版本
       ONNX auto-select 默认引导
 - [x] **M2**（2026-12-20 完成）：v50 迁移（occurred_at/precision）→ extractor prompt →
       `temporal_query.py` → 检索时间窗/桶铺开/temporal boost
-- [ ] **M3**：v51 迁移（observations + history）→ 整合四动作 + history →
-      triage 分流 → RRF 接线 + proof boost + stale → perspective →
-      UI/治理/benchmark
+- [x] **M3**（2026-12-20 后端完成，UI/benchmark 未做）：v51 迁移（observations + history + perspective）→
+      整合四动作 + history → triage 分流 → RRF/观察层接线 + proof boost + stale →
+      perspective → 治理计数
 - [ ] **M4**：实体图迁移 + 抽取 + 图检索路 → pages 表 + delta 刷新 +
       retraction + 注入 → expand / memory_reflect 工具
 

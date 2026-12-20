@@ -463,6 +463,7 @@ class MemoryManager:
         title: Optional[str] = None,
         occurred_at: Optional[int] = None,
         occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> Optional[str]:
         """
         通用记忆存储接口
@@ -499,10 +500,12 @@ class MemoryManager:
         write_agent_id = self._resolve_write_agent(agent_id)
         # M2：仅调用方显式给出时才透传 occurred_*（缺省保持旧调用形态，
         # 避免破坏以严格签名替身 episodic.save/semantic.save 的既有测试）
-        occurred_kwargs: Dict[str, Any] = {}
+        extra_kwargs: Dict[str, Any] = {}
         if occurred_at is not None or occurred_precision is not None:
-            occurred_kwargs["occurred_at"] = occurred_at
-            occurred_kwargs["occurred_precision"] = occurred_precision
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
 
         if resolved == "working":
             seq = self.working.add(
@@ -526,7 +529,7 @@ class MemoryManager:
                 supersedes_id=supersedes_id,
                 agent_id=write_agent_id,
                 title=title or meta.get("title"),
-                **occurred_kwargs,
+                **extra_kwargs,
             )
 
         elif resolved == "semantic":
@@ -542,7 +545,7 @@ class MemoryManager:
                 supersedes_id=supersedes_id,
                 agent_id=write_agent_id,
                 title=title or (metadata or {}).get("title"),
-                **occurred_kwargs,
+                **extra_kwargs,
             )
 
         else:
@@ -597,6 +600,7 @@ class MemoryManager:
         title: Optional[str] = None,
         occurred_at: Optional[int] = None,
         occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> Tuple[str, str]:
         """带 P3 冲突消解的记忆写入。
 
@@ -610,10 +614,12 @@ class MemoryManager:
         """
         from backend.memory.conflict import OP_ADD, OP_NOOP, OP_UPDATE
 
-        occurred_kwargs: Dict[str, Any] = {}
+        extra_kwargs: Dict[str, Any] = {}
         if occurred_at is not None or occurred_precision is not None:
-            occurred_kwargs["occurred_at"] = occurred_at
-            occurred_kwargs["occurred_precision"] = occurred_precision
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
 
         resolved = classify_memory_type(memory_type, importance, content)
         if resolved not in ("episodic", "semantic"):
@@ -628,7 +634,7 @@ class MemoryManager:
                 project_key=project_key,
                 agent_id=agent_id,
                 title=title,
-                **occurred_kwargs,
+                **extra_kwargs,
             )
             return mid or "", OP_ADD
 
@@ -653,7 +659,7 @@ class MemoryManager:
                 session_id=session_id,
                 agent_id=agent_id,
                 title=title,
-                **occurred_kwargs,
+                **extra_kwargs,
             )
             return new_id or "", op
 
@@ -668,7 +674,7 @@ class MemoryManager:
             project_key=project_key,
             agent_id=agent_id,
             title=title,
-            **occurred_kwargs,
+            **extra_kwargs,
         )
         return mid or "", OP_ADD
 

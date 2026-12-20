@@ -45,12 +45,28 @@ def get_memory_governance():
             row = conn.execute(sql).fetchone()
             return int(row[0] or 0) if row else 0
 
+        def _safe_count(sql: str) -> int:
+            try:
+                return _count(sql)
+            except Exception:  # noqa: BLE001 — 老库缺表（如观察层未迁移）按 0
+                return 0
+
         counts = {
             "episodic": _count(
                 "SELECT COUNT(*) FROM memories_episodic WHERE is_valid = 1"
             ),
             "semantic": _count(
                 "SELECT COUNT(*) FROM memories_semantic WHERE invalid_at IS NULL"
+            ),
+            # M3 观察层（证据支撑的信念）与 stale 数（有新证据未整合）
+            "observations": _safe_count(
+                "SELECT COUNT(*) FROM memories_observations "
+                "WHERE invalid_at IS NULL"
+            ),
+            "observations_stale": _safe_count(
+                "SELECT COUNT(*) FROM memories_observations "
+                "WHERE invalid_at IS NULL AND last_evidence_at IS NOT NULL "
+                "AND last_evidence_at > updated_at"
             ),
             "summaries": _count("SELECT COUNT(*) FROM session_summaries"),
             "working_sessions": _count(

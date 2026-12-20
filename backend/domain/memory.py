@@ -41,6 +41,8 @@ class MemoryContext:
     episodic: List[Dict[str, Any]] = field(default_factory=list)
     semantic: List[Dict[str, Any]] = field(default_factory=list)
     core: List[Dict[str, Any]] = field(default_factory=list)
+    #: M3 观察层：证据支撑的信念（content/proof_count/stale/source_memory_ids）
+    observations: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def has_memories(self) -> bool:
@@ -49,7 +51,10 @@ class MemoryContext:
         Returns:
             True 如果任一层有记忆,否则 False
         """
-        return bool(self.working or self.episodic or self.semantic or self.core)
+        return bool(
+            self.working or self.episodic or self.semantic or self.core
+            or self.observations
+        )
 
     def format(self, budget_tokens: int = 1500) -> str:
         """格式化为可注入 prompt 的字符串（Token 预算感知）
@@ -104,6 +109,26 @@ class MemoryContext:
             if used_tokens + working_tokens <= budget_tokens:
                 parts.append(working_text)
                 used_tokens += working_tokens
+
+        # ---- 观察层：证据支撑的信念（M3，对标 Hindsight observations）----
+        # 去重后的信念文本 + 证据条数；有新证据未整合（stale）标 [待整合]。
+        if self.observations:
+            obs_lines: List[str] = []
+            for obs in self.observations[:5]:
+                content = str(obs.get("content", ""))[:120]
+                line = f"- {content}"
+                proof = int(obs.get("proof_count") or 0)
+                if proof:
+                    line += f"（证据×{proof}）"
+                if obs.get("stale"):
+                    line += "[待整合]"
+                line_tokens = self._estimate_tokens(line)
+                if used_tokens + line_tokens > budget_tokens:
+                    break
+                obs_lines.append(line)
+                used_tokens += line_tokens
+            if obs_lines:
+                parts.append("【综合观察】\n" + "\n".join(obs_lines))
 
         # ---- 情景 + 语义记忆：按重要性排序，填充剩余预算 ----
         # P4: 混合检索路径会带上 composite_score（四因子综合分）；

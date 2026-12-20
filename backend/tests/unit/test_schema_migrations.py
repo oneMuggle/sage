@@ -201,6 +201,8 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             49,
             # v50 记忆双时间维 occurred_at/occurred_precision（M2）
             50,
+            # v51 观察层 memories_observations/history/FTS + perspective 列（M3）
+            51,
         }
         # schema_version 表已建（账本就绪）
     finally:

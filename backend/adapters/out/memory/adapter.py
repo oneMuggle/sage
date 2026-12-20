@@ -105,6 +105,8 @@ class MemoryAdapter:
         # 初始化向量存储（需要 Database 实例）
         # 从 MemoryManager 中获取 db（EpisodicMemory 持有 db 引用）
         self.vector_store = None
+        # M3 观察层存储（惰性构造；见 _get_observation_store）
+        self._observation_store = None
         try:
             db = getattr(memory_manager.episodic, "db", None)
             if db is not None and hasattr(db, "get_connection"):
@@ -137,6 +139,22 @@ class MemoryAdapter:
         if db is None or not hasattr(db, "get_connection"):
             return None
         return db
+
+    def _get_observation_store(self):
+        """M3：惰性构造观察层存储；db 不可用/初始化失败返回 None。"""
+        if self._observation_store is not None:
+            return self._observation_store
+        db = self._recall_db()
+        if db is None:
+            return None
+        try:
+            from backend.memory.observation import ObservationStore
+
+            self._observation_store = ObservationStore(db)
+        except Exception as exc:  # noqa: BLE001 — 观察层不可用不阻塞检索
+            logger.debug(f"观察层存储初始化失败: {exc}")
+            return None
+        return self._observation_store
 
     def reconfigure(self, embedder) -> None:
         """B1 (P11): 热重载嵌入器并按新维度重建向量虚拟表。
@@ -473,11 +491,30 @@ class MemoryAdapter:
         except Exception as exc:  # noqa: BLE001 — 日志失败不阻塞返回
             logger.debug("[recall_eval] 日志记录失败: %s", exc)
 
+        # M3 观察层检索：证据支撑的信念（独立于事实层，进 MemoryContext.observations）
+        observations: List[dict] = []
+        obs_store = self._get_observation_store()
+        if obs_store is not None:
+            try:
+                from backend.memory.observation import is_stale
+
+                for hit in obs_store.search(query, limit=limit):
+                    if not memory_scope.is_row_visible(
+                        hit, current_project_key, current_agent_id=agent_id
+                    ):
+                        continue
+                    hit["stale"] = is_stale(hit)
+                    observations.append(hit)
+                observations = observations[:limit]
+            except Exception as exc:  # noqa: BLE001 — 观察层检索失败不阻塞主路
+                logger.debug("[observation] 检索失败: %s", exc)
+
         return MemoryContext(
             working=keyword_results.get("working", []),
             episodic=episodic[:limit],
             semantic=semantic[:limit],
             core=core[: _CORE_PROFILE_LIMIT + _CORE_PROJECT_LIMIT + _CORE_RETRIEVED_LIMIT],
+            observations=observations,
         )
 
     async def store(
@@ -493,6 +530,7 @@ class MemoryAdapter:
         title: Optional[str] = None,
         occurred_at: Optional[int] = None,
         occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> str:
         """存储记忆
 
@@ -547,6 +585,7 @@ class MemoryAdapter:
             memory_type,
             occurred_at=occurred_at,
             occurred_precision=occurred_precision,
+            perspective=perspective,
         )
         if conflict_id is not None:
             return conflict_id
@@ -554,11 +593,13 @@ class MemoryAdapter:
         # 调用 MemoryManager.memorize() 存储记忆（透传分类结果与会话 ID）
         # Phase 2 fix: 同时传 tags= 顶层参数 —— episodic 从 metadata["tags"] 读，
         # semantic 从 tags= 读。此前只走 metadata 导致 semantic 记忆丢失 tags。
-        # M2：occurred_* 仅在显式给出时透传（保旧调用形态）
-        occurred_kwargs = {}
+        # M2/M3：occurred_* / perspective 仅在显式给出时透传（保旧调用形态）
+        extra_kwargs = {}
         if occurred_at is not None or occurred_precision is not None:
-            occurred_kwargs["occurred_at"] = occurred_at
-            occurred_kwargs["occurred_precision"] = occurred_precision
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
         memory_id = self.memory_manager.memorize(
             content=content,
             memory_type=memory_type,
@@ -568,7 +609,7 @@ class MemoryAdapter:
             session_id=session_id,
             agent_id=agent_id,
             title=title,
-            **occurred_kwargs,
+            **extra_kwargs,
         )
 
         # 向量化存储（仅持久层记忆:工作记忆合成 id 不入向量库）
@@ -591,6 +632,7 @@ class MemoryAdapter:
         memory_type: str,
         occurred_at: Optional[int] = None,
         occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> Optional[str]:
         """写入前冲突消解（判定 + 落库委托 manager,单一事实来源）。
 
@@ -608,10 +650,12 @@ class MemoryAdapter:
 
         from backend.memory.conflict import OP_NOOP
 
-        occurred_kwargs = {}
+        extra_kwargs = {}
         if occurred_at is not None or occurred_precision is not None:
-            occurred_kwargs["occurred_at"] = occurred_at
-            occurred_kwargs["occurred_precision"] = occurred_precision
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
 
         try:
             memory_id, op = mm.memorize_with_conflict_check(
@@ -620,7 +664,7 @@ class MemoryAdapter:
                 importance=importance,
                 metadata=metadata,
                 session_id=session_id,
-                **occurred_kwargs,
+                **extra_kwargs,
             )
         except Exception as exc:  # noqa: BLE001 — 消解失败不阻塞写入
             logger.warning(f"冲突消解失败, 退回直接写入: {exc}")

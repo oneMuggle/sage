@@ -105,6 +105,9 @@ from backend.data.migrations.v49_project_profile_soft_invalidation import (
 from backend.data.migrations.v50_memory_occurred_at import (
     _v50_memory_occurred_at,
 )
+from backend.data.migrations.v51_memory_observations import (
+    _v51_memory_observations,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -740,6 +743,11 @@ register_migration(
     50,
     "memory_occurred_at",
     _v50_memory_occurred_at,
+)
+register_migration(
+    51,
+    "memory_observations",
+    _v51_memory_observations,
 )
 
 

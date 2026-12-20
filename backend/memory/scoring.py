@@ -49,6 +49,8 @@ RANK_V2_ALPHAS: Dict[str, float] = {
     "recency": 0.20,
     "importance": 0.20,
     "confidence": 0.10,
+    # M3：观察/信念行的证据强度微调（±5%）；普通事实行 proof_count 缺省中性
+    "proof": 0.10,
 }
 
 #: v2 排序开关：缺省启用；``SAGE_MEMORY_RANK_V2=0/false/off/no`` 回退旧
@@ -180,6 +182,20 @@ def _rank_relevance(rows: List[Dict[str, Any]]) -> List[float]:
     return out
 
 
+def proof_factor(row: Dict[str, Any]) -> float:
+    """M3 证据强度信号：``0.5 + ln(proof_count)/10`` 钳到 [0,1]。
+
+    无 ``proof_count``（普通事实行）→ 0.5 中性（boost = 1.0，行为不变）。
+    """
+    try:
+        n = int(row.get("proof_count") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if n <= 0:
+        return 0.5
+    return min(1.0, max(0.0, 0.5 + math.log(n) / 10.0))
+
+
 def final_score(
     row: Dict[str, Any],
     now_ms: Optional[float] = None,
@@ -200,6 +216,7 @@ def final_score(
         * _boost(recency_factor(row, now_ms=now_ms), RANK_V2_ALPHAS["recency"])
         * _boost(importance_factor(row), RANK_V2_ALPHAS["importance"])
         * _boost(confidence_factor(row), RANK_V2_ALPHAS["confidence"])
+        * _boost(proof_factor(row), RANK_V2_ALPHAS["proof"])
     )
 
 
@@ -239,6 +256,7 @@ __all__ = [
     "confidence_factor",
     "final_score",
     "importance_factor",
+    "proof_factor",
     "rank_by_composite",
     "rank_v2_enabled",
     "recency_factor",

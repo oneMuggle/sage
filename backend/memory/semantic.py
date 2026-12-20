@@ -75,7 +75,8 @@ class SemanticMemory:
                 project_key TEXT,
                 agent_id TEXT,
                 occurred_at INTEGER,
-                occurred_precision TEXT
+                occurred_precision TEXT,
+                perspective TEXT
             )
         """)
         columns = {
@@ -130,6 +131,11 @@ class SemanticMemory:
             cursor.execute(
                 "ALTER TABLE memories_semantic ADD COLUMN occurred_precision TEXT"
             )
+        # M3 事实视角列（与 migrations v51 同规则，幂等）
+        if "perspective" not in columns:
+            cursor.execute(
+                "ALTER TABLE memories_semantic ADD COLUMN perspective TEXT"
+            )
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_semantic_session_created "
             "ON memories_semantic(session_id, created_at DESC)"
@@ -156,6 +162,7 @@ class SemanticMemory:
         title: Optional[str] = None,
         occurred_at: Optional[int] = None,
         occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> str:
         """
         保存语义记忆
@@ -206,17 +213,19 @@ class SemanticMemory:
         occurred_ms = _to_ms(occurred_at) if occurred_at is not None else None
         if occurred_precision not in ("day", "month", "year"):
             occurred_precision = None
+        if perspective not in ("world", "experience"):
+            perspective = None
         cursor.execute(
             """
             INSERT INTO memories_semantic
             (id, content, title, summary, tags, session_id, created_at, scope,
              project_key, supersedes_id, agent_id,
-             occurred_at, occurred_precision)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             occurred_at, occurred_precision, perspective)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (memory_id, content, title, summary, tags_json, session_id, now,
              scope, project_key, supersedes_id, agent_id,
-             occurred_ms, occurred_precision),
+             occurred_ms, occurred_precision, perspective),
         )
 
         # 显式同步 FTS 索引（单一事实来源：Python 侧维护，不使用触发器，

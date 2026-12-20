@@ -210,6 +210,8 @@ environment 类事实的直接来源）：
   以今天（{today}）为参照换算成绝对日期，格式 YYYY-MM-DD（粗粒度可给
   YYYY-MM 或 YYYY）；长期偏好/身份/环境事实留 null
 - occurred_precision: occurred_at 的精度 day | month | year（无 occurred_at 留 null）
+- perspective: 事实视角 —— world（关于用户或外部世界的事实，用户自述默认 world）
+  或 experience（**助手自己**的动作、结果、经验，如"我修改了构建脚本并验证通过"）
 
 **重要**：不要把 category 写成 fact 或 event，这两类无法被记忆系统正确处理。
 所有关于用户的事实都应归入 preference 或 goal；环境事实归入 environment。
@@ -354,6 +356,13 @@ class MemoryExtractor:
                 if occurred_ms is not None:
                     entry["occurred_at"] = occurred_ms
                     entry["occurred_precision"] = occurred_precision
+                # M3 事实视角（按说话人判定；缺省 world）
+                perspective = str(fact.get("perspective") or "").strip().lower()
+                entry["perspective"] = (
+                    perspective
+                    if perspective in ("world", "experience")
+                    else "world"
+                )
                 valid_facts.append(entry)
 
         return valid_facts

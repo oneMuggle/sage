@@ -2725,6 +2725,61 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 )
                 stats["project_profile_invalidated"] += 1
 
+    # ---- M3 观察层整合 -----------------------------------------------------
+
+    async def _reflect_observations(
+        self, rows: List[dict], tracker=None
+    ) -> Dict[str, int]:
+        """M3 观察层整合：按归属分组事实 → ObservationConsolidator。
+
+        attach（restates，不调 LLM）/ refine（change，LLM 重写保留演进史）/
+        create（new）。best-effort：任何失败只记日志，绝不使反思任务失败。
+        """
+        stats: Dict[str, int] = {
+            "observation_created": 0,
+            "observation_refined": 0,
+            "observation_attached": 0,
+            "observation_skipped": 0,
+            "observation_pending_refine": 0,
+        }
+        if not rows or self.db is None:
+            return stats
+        try:
+            from backend.memory.observation import ObservationStore
+            from backend.memory.observation_consolidation import (
+                ObservationConsolidator,
+            )
+
+            store = ObservationStore(self.db)
+            llm = self._resolve_llm()
+            complete = None
+            if llm is not None:
+
+                async def complete(prompt: str) -> str:
+                    return await self._chat(llm, prompt, tracker)
+
+            consolidator = ObservationConsolidator(
+                store,
+                complete=complete,
+                embedder=self._resolve_semantic_embedder(),
+            )
+            for (scope, project_key), group_rows in self._group_by_attribution(
+                rows
+            ).items():
+                group_stats = await consolidator.consolidate_group(
+                    group_rows,
+                    scope=scope or "user",
+                    project_key=project_key,
+                )
+                stats["observation_created"] += group_stats["created"]
+                stats["observation_refined"] += group_stats["refined"]
+                stats["observation_attached"] += group_stats["attached"]
+                stats["observation_skipped"] += group_stats["skipped"]
+                stats["observation_pending_refine"] += group_stats["pending_refine"]
+        except Exception as exc:  # noqa: BLE001 — 观察层整合失败不影响反思主流程
+            logger.warning(f"观察层整合失败(已忽略): {exc}")
+        return stats
+
     # ---- 主流程 -------------------------------------------------------------
 
     async def run_async(self) -> Dict[str, int]:
@@ -2787,6 +2842,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
             stats["llm_available"] = self._resolve_llm() is not None
             stats.update(await self._reflect_user_profiles(tracker))
             stats.update(await self._reflect_project_profiles(tracker))
+            stats.update(await self._reflect_observations(rows, tracker))
 
             description = (
                 f"记忆反思完成: 扫描 {stats['scanned']}"

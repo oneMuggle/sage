@@ -1556,6 +1556,11 @@ async def extract_and_store_memory(
                     store_kwargs["occurred_precision"] = fact.get(
                         "occurred_precision"
                     )
+                # M3 事实视角（world/experience，按说话人判定）
+                if fact.get("perspective") and _store_supports_kwarg(
+                    memory_port, "perspective"
+                ):
+                    store_kwargs["perspective"] = fact.get("perspective")
                 mid = await memory_port.store(**store_kwargs)
                 stored += 1
                 _ledger_record(mid, KIND_MEMORY, fact, "auto")

@@ -109,6 +109,11 @@ class EpisodicMemory:
                 "ALTER TABLE memories_episodic ADD COLUMN occurred_precision TEXT"
             )
             changed = True
+        if "perspective" not in columns:
+            cursor.execute(
+                "ALTER TABLE memories_episodic ADD COLUMN perspective TEXT"
+            )
+            changed = True
         if changed:
             conn.commit()
 
@@ -210,6 +215,7 @@ class EpisodicMemory:
         source: Optional[str] = None,
         occurred_at: Optional[int] = None,
         occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> str:
         """
         保存情景记忆
@@ -264,6 +270,9 @@ class EpisodicMemory:
         occurred_ms = _to_ms(occurred_at) if occurred_at is not None else None
         if occurred_precision not in ("day", "month", "year"):
             occurred_precision = None
+        # M3 事实视角：world（关于用户/世界）| experience（助手自身经历）
+        if perspective not in ("world", "experience"):
+            perspective = None
 
         cursor.execute(
             """
@@ -271,8 +280,8 @@ class EpisodicMemory:
             (id, content, title, summary, session_id, memory_type, importance,
              source, tags, created_at, is_valid, scope, project_key, supersedes_id,
              source_turn_id, source_message_id, memory_category, agent_id,
-             occurred_at, occurred_precision)
-            VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'auto'), ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             occurred_at, occurred_precision, perspective)
+            VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'auto'), ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 memory_id,
@@ -294,6 +303,7 @@ class EpisodicMemory:
                 agent_id,
                 occurred_ms,
                 occurred_precision,
+                perspective,
             ),
         )
 
