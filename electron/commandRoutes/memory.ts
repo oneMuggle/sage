@@ -88,6 +88,22 @@ export const memoryRoutes: Record<string, CommandRoute> = {
     method: 'GET',
     path: () => '/api/v1/memory/governance',
   },
+  // 2026-12-21 观察层（M3 observations）：综合观察列表（证据/proof/stale）
+  get_observations: {
+    method: 'GET',
+    path: (a) => {
+      const params = new URLSearchParams({
+        page: String((a?.page as number) ?? 1),
+        page_size: String((a?.pageSize as number) ?? 20),
+      });
+      return `/api/v1/memory/observations?${params.toString()}`;
+    },
+  },
+  // 观察详情：证据来源记忆原文 + 演进史
+  get_observation_detail: {
+    method: 'GET',
+    path: (a) => `/api/v1/memory/observations/${encodeURIComponent(String(a?.id ?? ''))}`,
+  },
   // 2026-12-12 P2: 归档（软失效）记忆只读列表
   get_archived_memories: {
     method: 'GET',

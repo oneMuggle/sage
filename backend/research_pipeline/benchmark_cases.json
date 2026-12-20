@@ -844,6 +844,65 @@
       }
     },
     {
+      "kind": "memory_governance",
+      "name": "observation_stale_and_proof",
+      "op": "observation",
+      "stale_pairs": [
+        {"updated_at": 100, "last_evidence_at": 200},
+        {"updated_at": 200, "last_evidence_at": 100},
+        {"updated_at": 100}
+      ],
+      "proof_counts": [0, 1, 10, 1000000],
+      "expected": {
+        "stale_flags": [true, false, false],
+        "proof_gt_half": [false, false, true, true]
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "observation_triage_restates_attaches",
+      "op": "observation",
+      "triage": {
+        "content": "用户偏好用 ruff 做代码格式化",
+        "candidates": [
+          {"id": "obs-1", "content": "用户偏好用 ruff 做代码格式化"}
+        ]
+      },
+      "expected": {
+        "triage_kind": "attach",
+        "triage_target": "obs-1"
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "observation_triage_change_refines",
+      "op": "observation",
+      "triage": {
+        "content": "用户偏好用 ruff 做代码格式化并且要求中文注释",
+        "candidates": [
+          {"id": "obs-1", "content": "用户偏好用 ruff 做代码格式化"}
+        ]
+      },
+      "expected": {
+        "triage_kind": "refine",
+        "triage_target": "obs-1"
+      }
+    },
+    {
+      "kind": "memory_governance",
+      "name": "observation_triage_new_creates",
+      "op": "observation",
+      "triage": {
+        "content": "猫在窗台上睡着了",
+        "candidates": [
+          {"id": "obs-1", "content": "用户偏好用 ruff 做代码格式化"}
+        ]
+      },
+      "expected": {
+        "triage_kind": "create"
+      }
+    },
+    {
       "kind": "reviewer_calibration",
       "name": "calibration_perfect_agreement",
       "pairs": [

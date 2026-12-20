@@ -19,7 +19,7 @@ import json
 import logging
 import sqlite3
 import uuid
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from backend.data.database import fts_row_texts
 from backend.memory.auto_tag import derive_tags, normalize_tags
@@ -422,6 +422,22 @@ class ObservationStore:
         params.append(int(limit))
         rows = conn.execute(" ".join(sql), params).fetchall()
         return [_row_to_dict(r) for r in rows]
+
+    def list_paged(
+        self, limit: int = 20, offset: int = 0
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """分页列出活跃观察（updated_at 倒序）。返回 ``(items, total)``。"""
+        conn = self.db.get_connection()
+        total_row = conn.execute(
+            "SELECT COUNT(*) FROM memories_observations WHERE invalid_at IS NULL"
+        ).fetchone()
+        total = int(total_row[0] or 0) if total_row else 0
+        rows = conn.execute(
+            "SELECT * FROM memories_observations WHERE invalid_at IS NULL "
+            "ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?",
+            (int(limit), int(offset)),
+        ).fetchall()
+        return [_row_to_dict(r) for r in rows], total
 
     def list_history(
         self, obs_id: str, limit: int = HISTORY_MAX_ENTRIES
