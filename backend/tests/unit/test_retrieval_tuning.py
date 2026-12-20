@@ -33,12 +33,13 @@ def _make_adapter(embedder):
 
 @pytest.mark.asyncio()
 async def test_hash_embedder_skips_vector_path():
-    """字面哈希嵌入器: 跳向量路, 只用关键词 (哈希向量与关键词路高度重叠)。"""
+    """字面哈希嵌入器: 跳向量路, 只用关键词（单路 RRF 把名次落成 rrf_score）。"""
     adapter = _make_adapter(HashEmbedder(dimensions=256))
     captured = {}
 
     def fake_fusion(lists, weights=None, k=60):
         captured["weights"] = weights
+        captured["list_count"] = len(lists)
         return []
 
     from backend.memory import fusion as fusion_mod
@@ -50,23 +51,18 @@ async def test_hash_embedder_skips_vector_path():
     finally:
         fusion_mod.reciprocal_rank_fusion = original
 
-    # 融合函数根本不应被调用 —— 走了 skip-vector 分支
-    assert captured == {}
+    # M1 起 skip-vector 走单路 RRF（仅关键词一路、权重 [1.0]）：
+    # 向量路不参与融合，但关键词名次必须落进 rrf_score。
+    assert captured["list_count"] == 1
+    assert captured["weights"] == [1.0]
 
 
 @pytest.mark.asyncio()
 async def test_hash_embedder_result_is_keyword_only():
-    """skip-vector 分支下返回的是关键词路结果本身。"""
+    """skip-vector 分支下返回的是关键词路结果本身（单路 RRF 保序）。"""
     adapter = _make_adapter(HashEmbedder(dimensions=256))
 
-    from backend.memory import fusion as fusion_mod
-
-    original = fusion_mod.reciprocal_rank_fusion
-    fusion_mod.reciprocal_rank_fusion = lambda lists, weights=None, k=60: []
-    try:
-        context = await adapter.retrieve("query", "s1")
-    finally:
-        fusion_mod.reciprocal_rank_fusion = original
+    context = await adapter.retrieve("query", "s1")
 
     # 关键词路唯一的 k1 未达 core 门槛 (importance 5 < 8) 且非 semantic/fact
     assert [item["id"] for item in context.episodic] == ["k1"]
