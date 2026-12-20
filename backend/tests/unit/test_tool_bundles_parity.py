@@ -42,6 +42,8 @@ _EXPECTED_ONLINE = [
     "download_status",
     "download_cancel",
     "memory_search",
+    "memory_expand",
+    "memory_reflect",
     "session_search",
     "session_read",
     "execute_code",
@@ -183,6 +185,8 @@ _EXPECTED_SCHEMA_NAMES = [
     "download_status",
     "download_cancel",
     "memory_search",
+    "memory_expand",
+    "memory_reflect",
     "session_search",
     "session_read",
     "execute_code",
@@ -453,7 +457,7 @@ def test_standard_online_matches_golden_snapshot() -> None:
     registry = _install_via_facade()
 
     assert registry.list_names() == _EXPECTED_ONLINE
-    assert len(registry.list_names()) == len(set(registry.list_names())) == 137
+    assert len(registry.list_names()) == len(set(registry.list_names())) == 139
 
 
 def test_standard_risks_and_schemas_align_with_golden_snapshot() -> None:
@@ -477,7 +481,7 @@ def test_network_gating_counts_and_differences() -> None:
     intranet = _install_via_facade(NetworkMode.INTRANET).list_names()
     offline = _install_via_facade(NetworkMode.OFFLINE).list_names()
 
-    assert (len(online), len(intranet), len(offline)) == (137, 136, 132)
+    assert (len(online), len(intranet), len(offline)) == (139, 138, 134)
     assert set(online) - set(intranet) == {"web_search"}
     assert set(intranet) - set(offline) == {
         "web_fetch",
@@ -547,7 +551,7 @@ def test_focus_install_excludes_heavy_tool_surfaces() -> None:
     registry = _install_bundles(_harness("focus"))
     names = registry.list_names()
 
-    assert len(names) == 71
+    assert len(names) == 73
     assert not any(name.startswith("office_") for name in names)
     assert not any(name.startswith("browser_") for name in names)
     assert not any(name.startswith("design_") for name in names)
@@ -560,7 +564,7 @@ def test_headless_install_excludes_ask_user_only() -> None:
     registry = _install_bundles(_harness("headless"))
     names = registry.list_names()
 
-    assert len(names) == 136
+    assert len(names) == 138
     assert "ask_user_question" not in names
     assert set(_EXPECTED_ONLINE) - set(names) == {"ask_user_question"}
     _assert_subsequence(names)
@@ -597,7 +601,7 @@ def test_register_all_tools_reads_project_harness(tmp_path: Path) -> None:
 
     registry = _install_via_facade()
 
-    assert len(registry.list_names()) == 136
+    assert len(registry.list_names()) == 138
     assert "ask_user_question" not in registry.list_names()
 
 

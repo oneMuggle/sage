@@ -102,6 +102,11 @@ def create_embedder(preferred_mode: Optional[str] = None) -> Embedder:
         choice = _preferred_mode_from_settings()
     if not choice:
         choice = os.environ.get("SAGE_EMBEDDER", "").strip().lower()
+    if not choice:
+        # 2026-12-20 记忆优化 M1：缺省自动启用本地语义嵌入（模型文件就位时）。
+        # 此前缺省 hash 会让语义去重带（0.93）与向量召回在默认配置下整条
+        # 关闭；模型/依赖缺失时 onnx 分支自带降级回 HashEmbedder，无副作用。
+        choice = "onnx" if onnx_model_ready(onnx_model_dir()) else ""
 
     if choice == "onnx":
         model_dir = onnx_model_dir()

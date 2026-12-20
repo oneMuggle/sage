@@ -1416,20 +1416,25 @@ def _pop_env_observations(session_id: Optional[str]) -> str:
         return ""
 
 
-def _store_supports_title(memory_port: Any) -> bool:
-    """探测 ``memory_port.store`` 是否接受 ``title`` 参数。
+def _store_supports_kwarg(memory_port: Any, name: str) -> bool:
+    """探测 ``memory_port.store`` 是否接受给定关键字参数。
 
-    ``title`` 是 MemoryPort 协议外扩展（2026-11-17 记忆详情化）。历史实现 /
-    测试替身没有该参数，直接传会 TypeError 并让整轮提取静默失败。签名探测
-    失败（C 扩展、动态方法等）时保守返回 False —— 不传 title 只会损失一次
-    标题透传，写入本身照常进行。
+    协议外扩展参数（``title`` 2026-11-17 / ``occurred_at`` M2 2026-12-20）
+    在历史实现 / 测试替身上可能不存在，直接传会 TypeError 并让整轮提取
+    静默失败。签名探测失败（C 扩展、动态方法等）时保守返回 False ——
+    不传扩展参数只会损失一次透传，写入本身照常进行。
     """
     try:
         import inspect
 
-        return "title" in inspect.signature(memory_port.store).parameters
+        return name in inspect.signature(memory_port.store).parameters
     except (TypeError, ValueError):
         return False
+
+
+def _store_supports_title(memory_port: Any) -> bool:
+    """探测 ``memory_port.store`` 是否接受 ``title`` 参数。"""
+    return _store_supports_kwarg(memory_port, "title")
 
 
 #: 每会话每 24h 自动抽取写入上限；超出后本轮跳过（手动/用户显式写入不受限）。
@@ -1602,6 +1607,24 @@ async def extract_and_store_memory(
                 }
                 if _store_supports_title(memory_port):
                     store_kwargs["title"] = fact.get("title")
+                # M2 时间双维：extractor 给出绝对发生日期（事件型事实）时透传
+                if fact.get("occurred_at") is not None and _store_supports_kwarg(
+                    memory_port, "occurred_at"
+                ):
+                    store_kwargs["occurred_at"] = fact.get("occurred_at")
+                    store_kwargs["occurred_precision"] = fact.get(
+                        "occurred_precision"
+                    )
+                # M3 事实视角（world/experience，按说话人判定）
+                if fact.get("perspective") and _store_supports_kwarg(
+                    memory_port, "perspective"
+                ):
+                    store_kwargs["perspective"] = fact.get("perspective")
+                # M4 实体名（写入时链接实体图谱）
+                if fact.get("entities") and _store_supports_kwarg(
+                    memory_port, "entities"
+                ):
+                    store_kwargs["entities"] = fact.get("entities")
                 mid = await memory_port.store(**store_kwargs)
                 stored += 1
                 _ledger_record(mid, KIND_MEMORY, fact, "auto")

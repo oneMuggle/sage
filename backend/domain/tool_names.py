@@ -60,7 +60,7 @@ WEB_FETCH_TOOLS = ("web_fetch", "http_download")
 WEB_DL_JOBS_TOOLS = ("download_status", "download_cancel")
 WEB_TOOLS = WEB_SEARCH_TOOLS + WEB_FETCH_TOOLS + WEB_DL_JOBS_TOOLS
 
-MEMORY_TOOLS = ("memory_search", "memory_save")
+MEMORY_TOOLS = ("memory_search", "memory_expand", "memory_reflect", "memory_save")
 
 # Round 2 (session_search): 跨会话历史对话原文检索 —— 记忆库存抽取条目，
 # 本工具补原始对话的检索入口（对标 hermes session search）。
