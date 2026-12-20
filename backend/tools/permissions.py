@@ -112,6 +112,9 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "download_cancel": ToolCapability.WRITE,
     # --- 记忆 / 会话检索 ---
     "memory_search": ToolCapability.READ,
+    # M4：记忆原文展开 + 深层分层查询（只读）
+    "memory_expand": ToolCapability.READ,
+    "memory_reflect": ToolCapability.READ,
     "memory_save": ToolCapability.WRITE,
     "session_search": ToolCapability.READ,
     # v2 (2026-12): session_read — 分页读取单会话消息历史（READ 级）
