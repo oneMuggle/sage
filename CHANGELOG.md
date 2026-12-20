@@ -19,6 +19,63 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.97-win7] - 2026-12-20
+
+### Added
+- feat(memory): 记忆系统优化 M1-M4 同步（win7） (#3948)
+- feat(research): 定稿 AI 使用声明（P2-7 剩余）——常用 venue 披露清单 + 确定性声明草稿 (#3944)
+- feat(projects): 支持虚拟项目与可选工作目录（win7 同步） (#3942)
+- feat(orchestration): AgentExecutor 接缝 + 可选 workflow 脚本（round5 P2 长尾） (#3937) (#3939)
+- feat(tools): 结构化工具展示信封 + 类型化错误契约——display/error_info 贯通前后端（P1-1） (#3931) (#3933)
+- feat(research): 定稿演示文稿（P2-7 后半）——汇报 PPT / 海报 PPT（LLM 演示大纲 + office generate_ppt 构建 .pptx） (#3919)
+- feat(projects): 会话显式归属项目并支持移入移出（win7 同步） (#3927)
+- feat(ui): 工具卡折叠状态机——自动展开/收起 + 按 call id 记忆 + 大 body 延迟挂载（win7 同步） (#3921)
+- feat(orchestration): 任务规划 P2——验收标准贯通 task_review + todo 依赖/阻塞 + fork 一致性 + 可选完成 verifier (#3923)
+- feat(ui): 统一 Pending Interaction 注册表与倒计时——审批/提问/步骤确认归一 + waitReason 对齐（win7 同步） (#3913)
+- feat(orchestration): 编排 stall 分级——idle 450s / in-tool 1200s 停滞守护（前台 abort + 后台退避提醒 + run 告警）（win7 同步） (#3911)
+- feat(research): 过程记录（P2-7）——过程日志 + 修订/审稿轨迹 + 可选 AI 自省摘要 (#3899)
+- feat(orchestration): 多信号 runaway 守卫——ABAB/same-error/unchanged-result/no-progress 软提醒（win7 同步） (#3902)
+- feat(orchestration): 侦察稳健性——scout 模型路由 / 缓存隐私 scope / 零事实回退 / 未检查负证据下沉（win7 同步） (#3900)
+- feat(research): 规划大纲持久化——research_pipeline_outlines 表 + GET/PUT planning-outline (#3890)
+- feat(ui): agent×时间泳道——进度面板泳道子视图（swimlaneModel + SwimlaneTimeline）（win7 同步） (#3888)
+- feat(orchestration): P2-X——非阻塞定时提问（askTimed 定时继续 + 迟到回答补送）（win7 同步） (#3880)
+- feat(research): 审稿校准（gold set）——决策误差画像 FNR/FPR + benchmark 第 10 类 (#3872)
+- feat(orchestration): P2-Z——主进程统一通知协调器（dedupeKey + 聚焦抑制 + 子代理抑制 + 声音档）（win7 同步） (#3876)
+- feat(orchestration): P2-Y 代码任务影响简报——确定性仓库种子 + 结构化 Impact Brief（win7 同步） (#3874)
+- feat(research): 写作增强 P1-6——anti-leakage 标注 + 风格校准 + 双语摘要 (#3865)
+- feat(orchestration): P2-W——计划漂移终态审计（approved digest 比对 + plan.drift + 一次对账提示）（win7 同步） (#3863)
+- feat(orchestration): P2-U——权限快照与审批租约（钉死/仅收紧交集/deny-by-default/NotifyLease） (#3842) (#3856)
+- feat(research): fact-check 模式——逐条 claim 对照文献池的验证报告（win7 同步） (#3858)
+- feat(literature): PRISMA 系统综述筛选 + 书目核验 Tier-0 字段级规则（win7 同步） (#3844)
+- feat(chat): P2-V——编辑感知验证证据账本（verify-on-stop 仅代码编辑 + 一次性提醒）（win7 同步） (#3854)
+- feat(projects): 项目首页对话优先与入口收敛（win7 同步） (#3848)
+- feat(orchestration): P2-T——持久化协作任务板 + write-ahead claim + 有界自动续跑（win7 同步） (#3839)
+- feat(research): Journal-Fit 审稿角色 + R&R 追溯矩阵（win7 同步） (#3832)
+- feat(orchestration): P2-S——运行中双向消息（send_message steer/queue + 子代理 report 汇报） (#3834) (#3835)
+- feat(orchestration): P2-R——全局子代理容量治理（共享席位池 + 单 run 子代理总数上限）（win7 同步） (#3829)
+- feat(research): 科研流水线单环节独立模式（win7 同步） (#3824)
+- feat(orchestration): P2-Q——子代理输出流式化（task.step.output_delta 实时 transcript）（win7 同步） (#3822)
+- feat(ui): UI 优化批次 2（P1 精选）——主题首屏预注入、调色板棘轮守卫、长文本粘贴转附件、i18n 补齐（win7 同步） (#3817)
+- feat(ui): P2-P——工具渲染器扩展面（win7 同步） (#3812)
+- feat(orchestration): P2-O——工具参数流式化（tool_call_delta 草稿工具卡）（win7 同步） (#3808)
+- feat(research): 阶段回退/重做（reopen）与流水线重置（reset） (#3805)
+- feat(ui): UI 优化批次 1（P0）——原生弹窗清零、对话框快捷键、思考耗时、工具调用分组（win7 同步） (#3802)
+- feat(orchestration): P2-N——澄清决策账本 + 计划三节（win7 同步） (#3801)
+- feat(research): 流水线灵活起步——起始阶段选择 + 导入已有稿件 (#3799)
+- feat(research-writing): 定稿导出支持参考文献列表、引文格式与 DOCX（win7 同步） (#3794)
+- feat(orchestration): P2-M——plan mode 复用只读预检 + 澄清上限统一（win7 同步） (#3792)
+- feat(research-workspace): 项目选择改为列表 + 空态新建项目 + 项目入口 (#3790)
+- feat(orchestration): P2-L——子代理结构化结算 + untrusted 包裹（win7 同步） (#3781)
+- feat(cli): Sage Console agentic 修复 win7 同步——doctor/fix --agent 修复顾问 (#3777)
+- feat(orchestration): P2-K——todo 生命周期与完成闸门（win7 同步） (#3774)
+
+### Fixed
+- fix(memory): 记忆去重合并主链路修复（win7 同步） (#3850)
+- fix(goal): 仅清理真实已结束任务
+- fix(goal): 忽略已结束的残留任务并隔离并发测试
+- fix(autonomous-goals): 加固闲时执行条件与调度
+- fix(research-workspace): 移除 Electron 不支持的 window.prompt (#3788)
+
 ## [v0.4.9-alpha.96-win7] - 2026-12-13
 
 ### Added
