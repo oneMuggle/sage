@@ -362,7 +362,9 @@ export function OverviewSection({ data, onStartSession, onChangeTab }: OverviewS
       />
       <HealthSummaryCard projectId={project.id} />
       <StageSection projectId={project.id} onDecompose={openDecompose} />
-      <ProjectStructure project={project} projectType={data.activeProjectType} />
+      {project.path && (
+        <ProjectStructure project={project} projectType={data.activeProjectType} />
+      )}
       <TaskDecomposeDialog
         open={decompose.isOpen}
         onOpenChange={decompose.setIsOpen}

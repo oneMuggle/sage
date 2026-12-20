@@ -428,14 +428,16 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 {projects.slice(0, 8).map((project) => (
                   <Command.Item
                     key={project.id}
-                    value={`project-${project.name}-${project.path}`}
+              value={`project-${project.name}-${project.path ?? project.id}`}
                     onSelect={() => void handleOpenProject(project)}
                     className="flex items-center gap-2.5 px-3 py-2 rounded-radius-sm text-sm text-text cursor-default select-none aria-selected:bg-primary/10 aria-selected:text-primary data-[disabled]:opacity-50 transition-colors"
                   >
                     <Folder className="w-4 h-4 text-text-muted shrink-0" />
                     <div className="flex-1 min-w-0">
                       <div className="truncate">{project.name}</div>
-                      <div className="text-xs text-text-muted truncate">{project.path}</div>
+              <div className="text-xs text-text-muted truncate">
+                {project.path ?? '未绑定工作目录（虚拟项目）'}
+              </div>
                     </div>
                     {project.sessionCount > 0 && (
                       <span className="ml-auto text-xs text-text-muted">

@@ -273,15 +273,18 @@ export function ProjectArchetypeStudio({ className }: ProjectArchetypeStudioProp
                 type={activeProject.projectType ?? activeProject.detectedType}
                 detected={!activeProject.projectType && Boolean(activeProject.detectedType)}
               />
-              <span className="text-xs text-muted-foreground font-mono">{activeProject.path}</span>
+              <span className="text-xs text-muted-foreground font-mono">
+                {activeProject.path ?? '未绑定工作目录（虚拟项目）'}
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 data-testid="studio-copy-active-path-btn"
+                disabled={!activeProject.path}
                 onClick={async () => {
                   try {
-                    await navigator.clipboard?.writeText(activeProject.path);
+                    await navigator.clipboard?.writeText(activeProject.path ?? '');
                     setCopiedActivePath(true);
                     const activePathTimer = setTimeout(() => {
                       copyResetTimersRef.current.delete(activePathTimer);

@@ -12,7 +12,9 @@ from backend.office.models import _constrained_list
 
 class ProjectRegisterRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    path: str = Field(min_length=1, max_length=1024)
+    path: Optional[str] = Field(default=None, min_length=1, max_length=1024)
+    # 2026-12-20: 虚拟项目名称；path 缺省时必填。
+    name: Optional[str] = Field(default=None, max_length=128)
     allowed_paths: Optional[_constrained_list(str, max_length=50)] = Field(default=None)
     project_type: Optional[str] = Field(
         default=None,
@@ -52,7 +54,7 @@ class ProjectTemplateListResponse(BaseModel):
 class ProjectModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
-    path: str
+    path: Optional[str]
     name: str
     created_at: int
     last_opened_at: int

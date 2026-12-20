@@ -160,6 +160,8 @@ def delete_file_reference(
 @with_db_lock
 def scan_project_references(project_id: str) -> ProjectReferenceScanResponse:
     project = _get_project_or_404(project_id)
+    if not project.path:
+        raise _error(409, "project_path_unset", "项目未绑定工作目录")
     tree, created = _scan_and_sync(project, force=True)
     if tree is None:
         raise _error(410, "project_path_missing", "项目目录不存在或无法读取")

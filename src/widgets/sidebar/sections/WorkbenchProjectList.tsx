@@ -298,7 +298,7 @@ export function WorkbenchProjectList({
                       ? 'mx-1.5 px-1.5 py-1.5'
                       : 'border-b border-border/60 px-3 py-2.5 last:border-b-0'
                   }`}
-                  title={`${project.name}\n${project.path}`}
+                  title={`${project.name}\n${project.path ?? '未绑定工作目录（虚拟项目）'}`}
                 >
                   {selectable && (
                     <input
@@ -351,7 +351,9 @@ export function WorkbenchProjectList({
                         />
                       )}
                     </div>
-                    <div className="text-ui-2xs text-muted truncate">{project.path}</div>
+                    <div className="text-ui-2xs text-muted truncate">
+                      {project.path ?? '未绑定工作目录（虚拟项目）'}
+                    </div>
                   </div>
                   {project.sessionCount > 0 && (
                     <span
@@ -422,7 +424,8 @@ export function WorkbenchProjectList({
                                 await handleNewChatInProject(project);
                               }}
                             />
-                            <MenuItem
+                            {project.path && (
+                              <MenuItem
                               label="在文件管理器中显示"
                               onClick={async (e) => {
                                 e.stopPropagation();
@@ -433,22 +436,25 @@ export function WorkbenchProjectList({
                                   // ignore in test/offline mode
                                 }
                               }}
-                            />
-                            <MenuItem
+                              />
+                            )}
+                            {project.path && (
+                              <MenuItem
                               icon={<Copy className="w-3.5 h-3.5" />}
                               label={copiedPathId === project.id ? '已复制' : '复制路径'}
                               onClick={async (e) => {
                                 e.stopPropagation();
                                 setMenuOpenId(null);
                                 try {
-                                  await navigator.clipboard?.writeText(project.path);
+                                  await navigator.clipboard?.writeText(project.path ?? '');
                                   setCopiedPathId(project.id);
                                   setTimeout(() => setCopiedPathId(null), 1500);
                                 } catch {
                                   // ignore in test/offline mode
                                 }
                               }}
-                            />
+                              />
+                            )}
                             {(project.projectType ?? project.detectedType) === 'research' && (
                               <MenuItem
                                 icon={<FlaskConical className="w-3.5 h-3.5" />}

@@ -200,6 +200,7 @@ export const projectRoutes: Record<string, CommandRoute> = {
     path: () => '/api/v1/projects',
     body: (a) => {
       const body: Record<string, unknown> = { path: a.path };
+      if (a.name !== undefined) body.name = a.name;
       if (a.allowed_paths !== undefined) body.allowed_paths = a.allowed_paths;
       if (a.project_type !== undefined) body.project_type = a.project_type;
       // P3 (2026-11-05): 创建时选模板 → 后端先脚手架化再扫描目录树

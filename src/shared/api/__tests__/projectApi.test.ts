@@ -50,6 +50,23 @@ describe('projectApi', () => {
     );
   });
 
+  it('register() supports virtual project without path', async () => {
+    mockInvoke.mockResolvedValueOnce({ ...WIRE, path: null, name: '虚拟项目' });
+    const project = await projectApi.register(null, {
+      name: '虚拟项目',
+      projectType: 'research',
+    });
+    expect(mockInvoke).toHaveBeenCalledWith(
+      'projects_register',
+      expect.objectContaining({
+        path: null,
+        name: '虚拟项目',
+        project_type: 'research',
+      }),
+    );
+    expect(project.path).toBeNull();
+  });
+
   it('remove() passes id', async () => {
     mockInvoke.mockResolvedValueOnce({ removed: true });
     await projectApi.remove('p1');

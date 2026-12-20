@@ -345,6 +345,8 @@ def _apply_doc_candidate(
     filename = candidate.filename or ""
     if filename not in _IMPORT_WRITABLE_DOCS:
         return _result(cid, "failed", "仅支持导入项目根 SAGE.md")
+    if not project.path:
+        return _result(cid, "failed", "项目未绑定工作目录")
     root = os.path.realpath(project.path)
     target = Path(root) / filename
     if Path(os.path.realpath(str(target))).parent != Path(root):
