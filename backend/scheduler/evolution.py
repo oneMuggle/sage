@@ -2344,7 +2344,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
         ):
             try:
                 cursor = conn.execute(
-                    f"SELECT id, content, created_at, scope, project_key, "
+                    f"SELECT id, content, created_at, scope, project_key, agent_id, "
                     f"{category_expr} AS memory_category, "
                     f"{access_expr} AS access_count "
                     f"FROM {table} "
@@ -2441,7 +2441,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
                     where_cursor = "invalid_at IS NULL AND created_at < ?"
                     params = (cursor_ms, batch_limit)
                 cursor = conn.execute(
-                    f"SELECT id, content, created_at, scope, project_key, "
+                    f"SELECT id, content, created_at, scope, project_key, agent_id, "
                     f"{category_expr} AS memory_category, "
                     f"{access_expr} AS access_count "
                     f"FROM {table} "
@@ -3310,6 +3310,152 @@ class MemoryReflectionTask(BaseEvolutionTask):
                 )
                 stats["project_profile_invalidated"] += 1
 
+    # ---- M3 观察层整合 -----------------------------------------------------
+
+    def _filter_active_rows(self, rows: List[dict]) -> List[dict]:
+        """过滤掉已失效/被去重的行（观察层只能消费活跃事实）。
+
+        反思流程的启发式去重与 LLM MERGE/INVALIDATE 会对本批行做
+        invalidate；观察层若消费原始 rows 会把被否定的事实"复活"成信念。
+        """
+        ids = [str(r["id"]) for r in rows if r.get("id")]
+        if not ids or self.db is None:
+            return rows
+        conn = self.db.get_connection()
+        active = set()
+        placeholders = ",".join("?" for _ in ids)
+        for table, extra in (
+            ("memories_episodic", "AND is_valid = 1"),
+            ("memories_semantic", ""),
+        ):
+            try:
+                cur = conn.execute(
+                    f"SELECT id FROM {table} WHERE id IN ({placeholders}) "
+                    f"AND invalid_at IS NULL {extra}",
+                    ids,
+                )
+                active.update(str(row["id"]) for row in cur.fetchall())
+            except Exception:  # noqa: BLE001 — 单表查询失败按无活跃行
+                continue
+        return [r for r in rows if str(r.get("id")) in active]
+
+    async def _reflect_observations(
+        self, rows: List[dict], tracker=None
+    ) -> Dict[str, int]:
+        """M3 观察层整合：按归属分组事实 → ObservationConsolidator。
+
+        attach（restates，不调 LLM）/ refine（change，LLM 重写保留演进史）/
+        create（new）。只消费**活跃**事实（去重/LLM 合并失效后的行不再进
+        观察）；按 (scope, project_key, agent_id) 三维分组隔离；refine 的
+        LLM 调用受 ``observation_llm_max_calls``（默认 10，含页面刷新）
+        预算约束，循环响应任务取消。best-effort：任何失败只记日志，
+        绝不使反思任务失败。
+        """
+        stats: Dict[str, int] = {
+            "observation_created": 0,
+            "observation_refined": 0,
+            "observation_attached": 0,
+            "observation_skipped": 0,
+            "observation_pending_refine": 0,
+            "observation_pages_refreshed": 0,
+        }
+        if not rows or self.db is None:
+            return stats
+        try:
+            from backend.memory.observation import ObservationStore
+            from backend.memory.observation_consolidation import (
+                ObservationConsolidator,
+            )
+
+            active_rows = self._filter_active_rows(rows)
+            if not active_rows:
+                return stats
+            store = ObservationStore(self.db)
+            llm = self._resolve_llm()
+            complete = None
+            if llm is not None:
+
+                async def complete(prompt: str) -> str:
+                    return await self._chat(llm, prompt, tracker)
+
+            def _should_cancel() -> bool:
+                try:
+                    self._check_cancelled()
+                    return False
+                except EvolutionTaskCancelled:
+                    return True
+
+            try:
+                llm_cap = int(
+                    self.config.get("observation_llm_max_calls", 10)
+                )
+            except (TypeError, ValueError):
+                llm_cap = 10
+
+            consolidator = ObservationConsolidator(
+                store,
+                complete=complete,
+                embedder=self._resolve_semantic_embedder(),
+            )
+            # agent 维度参与分组：专家私有事实只与同专家私有观察整合
+            groups: Dict[tuple, List[dict]] = {}
+            for row in active_rows:
+                key = (
+                    row.get("scope") or "user",
+                    row.get("project_key"),
+                    row.get("agent_id"),
+                )
+                groups.setdefault(key, []).append(row)
+            llm_used = 0
+            for (scope, project_key, agent_id), group_rows in groups.items():
+                if _should_cancel():
+                    break
+                remaining = max(0, llm_cap - llm_used)
+                group_stats = await consolidator.consolidate_group(
+                    group_rows,
+                    scope=scope,
+                    project_key=project_key,
+                    agent_id=agent_id,
+                    llm_budget=remaining,
+                    should_cancel=_should_cancel,
+                )
+                llm_used += group_stats["llm_calls"]
+                stats["observation_created"] += group_stats["created"]
+                stats["observation_refined"] += group_stats["refined"]
+                stats["observation_attached"] += group_stats["attached"]
+                stats["observation_skipped"] += group_stats["skipped"]
+                stats["observation_pending_refine"] += group_stats["pending_refine"]
+
+            # M4 pages：项目归属整合完成后 delta 刷新常驻问题页
+            # （无新观察零 LLM 调用；预算耗尽时退化为确定性追加）
+            project_keys = sorted(
+                {
+                    pk
+                    for (scope, pk, _agent) in groups
+                    if scope == "project" and pk
+                }
+            )[:3]
+            if project_keys:
+                from backend.memory.pages import PagesStore
+
+                pages_store = PagesStore(self.db)
+                for pk in project_keys:
+                    for page_id in pages_store.ensure_default_pages(pk):
+                        remaining = max(0, llm_cap - llm_used)
+                        page_stats = await pages_store.refresh(
+                            page_id,
+                            complete=complete if remaining > 0 else None,
+                        )
+                        llm_used += page_stats.get("llm_calls", 0)
+                        stats["observation_pages_refreshed"] += page_stats.get(
+                            "updated", 0
+                        )
+        except EvolutionTaskCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 — 观察层整合失败不影响反思主流程
+            logger.warning(f"观察层整合失败(已忽略): {exc}")
+        return stats
+
     # ---- 主流程 -------------------------------------------------------------
 
     async def run_async(self) -> Dict[str, int]:
@@ -3384,6 +3530,7 @@ class MemoryReflectionTask(BaseEvolutionTask):
             )
             stats.update(await self._reflect_user_profiles(tracker))
             stats.update(await self._reflect_project_profiles(tracker))
+            stats.update(await self._reflect_observations(rows, tracker))
 
             description = (
                 f"记忆反思完成: 扫描 {stats['scanned']}"

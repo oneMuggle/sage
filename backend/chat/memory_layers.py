@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, Optional, Set
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.chat.token_estimator import estimate_tokens
 
@@ -130,6 +130,44 @@ class MemoryLayerBudget:
         if fitted:
             self.used[layer] = self.used.get(layer, 0) + estimate_tokens(fitted)
         return fitted
+
+    def pack_indexed(
+        self,
+        layer: str,
+        texts: Iterable[str],
+        *,
+        marker: str = TRUNCATION_MARKER,
+    ) -> List[Tuple[int, str]]:
+        """按名次把多条文本填进该层预算（对标 hindsight select_facts_within_budget）。
+
+        规则：
+        1. 按输入顺序（名次）整条放得下才收——绝不为了塞进一条超长记忆而
+           截断它；放不下的条目跳过自身，继续尝试后面的短条目；
+        2. 一条都放不下但有非空文本时，保底把第一条非空文本按剩余额度
+           截断收下（有命中就绝不返回空层）。
+
+        Returns:
+            ``[(原始下标, 已扣预算的文本), ...]``，保持输入顺序。
+        """
+        candidates = list(texts)
+        picked: List[Tuple[int, str]] = []
+        for idx, text in enumerate(candidates):
+            if not text:
+                continue
+            cost = estimate_tokens(text)
+            if cost <= self.remaining(layer):
+                self.used[layer] = self.used.get(layer, 0) + cost
+                picked.append((idx, text))
+        if picked:
+            return picked
+        for idx, text in enumerate(candidates):
+            if not text:
+                continue
+            fitted = self.fit(layer, text, marker=marker)
+            if fitted:
+                picked.append((idx, fitted))
+            break
+        return picked
 
 
 __all__ = [

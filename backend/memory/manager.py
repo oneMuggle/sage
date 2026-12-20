@@ -461,6 +461,9 @@ class MemoryManager:
         supersedes_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         title: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> Optional[str]:
         """
         通用记忆存储接口
@@ -484,6 +487,8 @@ class MemoryManager:
                 给定时按 ``memory_policy.write_scope`` 决定私有/共享。
             title: 2026-11-17 记忆详情化——可读标题；缺省由存储层按内容
                 确定性生成（``derive_title``）。
+            occurred_at: M2 时间双维——事件发生时间（ms，NULL=偏好/未知）
+            occurred_precision: 发生日期精度 'day' | 'month' | 'year'
 
         Returns:
             记忆 ID：
@@ -493,6 +498,14 @@ class MemoryManager:
         # 统一分类（模块级函数，与 MemoryAdapter 同一套规则）
         resolved = classify_memory_type(memory_type, importance, content)
         write_agent_id = self._resolve_write_agent(agent_id)
+        # M2：仅调用方显式给出时才透传 occurred_*（缺省保持旧调用形态，
+        # 避免破坏以严格签名替身 episodic.save/semantic.save 的既有测试）
+        extra_kwargs: Dict[str, Any] = {}
+        if occurred_at is not None or occurred_precision is not None:
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
 
         if resolved == "working":
             seq = self.working.add(
@@ -523,6 +536,7 @@ class MemoryManager:
                 supersedes_id=supersedes_id,
                 agent_id=write_agent_id,
                 title=title or meta.get("title"),
+                **extra_kwargs,
             )
 
         elif resolved == "semantic":
@@ -538,6 +552,7 @@ class MemoryManager:
                 supersedes_id=supersedes_id,
                 agent_id=write_agent_id,
                 title=title or meta.get("title"),
+                **extra_kwargs,
             )
 
         else:
@@ -590,6 +605,9 @@ class MemoryManager:
         project_key: Optional[str] = None,
         agent_id: Optional[str] = None,
         title: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> Tuple[str, str]:
         """带 P3 冲突消解的记忆写入。
 
@@ -602,6 +620,13 @@ class MemoryManager:
             NOOP 无既有 ID 可复用时 memory_id 为空串。
         """
         from backend.memory.conflict import OP_ADD, OP_NOOP, OP_UPDATE
+
+        extra_kwargs: Dict[str, Any] = {}
+        if occurred_at is not None or occurred_precision is not None:
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
 
         resolved = classify_memory_type(memory_type, importance, content)
         if resolved not in ("episodic", "semantic"):
@@ -616,6 +641,7 @@ class MemoryManager:
                 project_key=project_key,
                 agent_id=agent_id,
                 title=title,
+                **extra_kwargs,
             )
             return mid or "", OP_ADD
 
@@ -640,6 +666,7 @@ class MemoryManager:
                 session_id=session_id,
                 agent_id=agent_id,
                 title=title,
+                **extra_kwargs,
             )
             return new_id or "", op
 
@@ -654,6 +681,7 @@ class MemoryManager:
             project_key=project_key,
             agent_id=agent_id,
             title=title,
+            **extra_kwargs,
         )
         return mid or "", OP_ADD
 
@@ -949,6 +977,20 @@ class MemoryManager:
         def _fit_layer(layer: str, text: str) -> str:
             return layer_plan.fit(layer, text) if layer_plan is not None else text
 
+        def _pack_layer(layer: str, candidates: List[Tuple[Any, str, str]]):
+            """按名次打包一层的条目：整条放得下才收，超长跳过继续（对标
+            hindsight 的 skip-and-continue）；全部放不下时保底截断第一名。
+            无预算时原样保留全部条目。返回 ``[(candidate, 行文本)]``。"""
+            nonlocal _budget_cut
+            if layer_plan is None:
+                return [(candidate, candidate[2]) for candidate in candidates]
+            packed = layer_plan.pack_indexed(
+                layer, [line for _cand, _summary, line in candidates]
+            )
+            if len(packed) < len(candidates):
+                _budget_cut = True
+            return [(candidates[i], fitted) for i, fitted in packed]
+
         # ---- 渲染：顺序与旧实现一致 ----
         if profile_snapshot:
             fitted_profile = _fit_layer("profile", profile_snapshot)
@@ -967,15 +1009,17 @@ class MemoryManager:
                 parts.append("\n[项目画像已按记忆预算省略]")
 
         if working_context:
-            working_lines = []
+            working_candidates = []
             for msg in working_context:
                 role = msg.get("role", "unknown")
                 content = msg.get("content", "")
-                line = f"- [{role}]: {content[:preview_chars]}..."
-                fitted_line = _fit_layer("working", line)
-                if not fitted_line:
-                    _budget_cut = True
-                    break
+                working_candidates.append(
+                    (msg, content, f"- [{role}]: {content[:preview_chars]}...")
+                )
+            working_lines = []
+            for cand, fitted_line in _pack_layer("working", working_candidates):
+                msg, content = cand[0], cand[1]
+                role = msg.get("role", "unknown")
                 working_lines.append(fitted_line)
                 hits.append(
                     {
@@ -1007,14 +1051,14 @@ class MemoryManager:
                 )
 
         if recent_episodic:
-            episodic_lines = []
+            episodic_candidates = []
             for mem in recent_episodic:
                 raw_summary = mem.get("summary", mem.get("content", ""))
                 summary = prune_for_context(raw_summary, preview_chars)
-                fitted_line = _fit_layer("episodic", f"- {summary}...")
-                if not fitted_line:
-                    _budget_cut = True
-                    break
+                episodic_candidates.append((mem, summary, f"- {summary}..."))
+            episodic_lines = []
+            for cand, fitted_line in _pack_layer("episodic", episodic_candidates):
+                mem, summary = cand[0], cand[1]
                 episodic_lines.append(fitted_line)
                 _episodic_injected += 1
                 hits.append(
@@ -1032,14 +1076,14 @@ class MemoryManager:
                 parts.extend(episodic_lines)
 
         if recent_semantic:
-            semantic_lines = []
+            semantic_candidates = []
             for mem in recent_semantic:
                 raw_summary = mem.get("summary", mem.get("content", ""))
                 summary = prune_for_context(raw_summary, preview_chars)
-                fitted_line = _fit_layer("semantic", f"- {summary}...")
-                if not fitted_line:
-                    _budget_cut = True
-                    break
+                semantic_candidates.append((mem, summary, f"- {summary}..."))
+            semantic_lines = []
+            for cand, fitted_line in _pack_layer("semantic", semantic_candidates):
+                mem, summary = cand[0], cand[1]
                 semantic_lines.append(fitted_line)
                 _semantic_injected += 1
                 hits.append(

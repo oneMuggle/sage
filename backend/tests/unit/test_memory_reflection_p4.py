@@ -128,10 +128,23 @@ def test_rank_by_composite_marks_and_does_not_mutate():
     a = {"id": "a", "rrf_score": 0.03, "created_at": NOW_MS - 90 * 86_400_000}
     b = {"id": "b", "rrf_score": 0.02, "created_at": NOW_MS, "importance": 9}
     ranked = rank_by_composite([a, b], now_ms=NOW_MS)
-    assert [r["id"] for r in ranked] == ["b", "a"]
+    # 2026-12-20 记忆优化 M1（v2 乘性排序，缺省启用）：相关性主导 ——
+    # rrf 更高的 a 是名次第一名，±10% 的乘性微调翻不过它。
+    assert [r["id"] for r in ranked] == ["a", "b"]
     assert "composite_score" not in a
     assert "composite_score" not in b
+    assert ranked[0]["final_score"] > ranked[1]["final_score"]
+
+
+def test_rank_by_composite_legacy_formula_opt_out(monkeypatch):
+    """SAGE_MEMORY_RANK_V2=0 逐位回退旧加性排序（四因子的原意）。"""
+    monkeypatch.setenv("SAGE_MEMORY_RANK_V2", "0")
+    a = {"id": "a", "rrf_score": 0.03, "created_at": NOW_MS - 90 * 86_400_000}
+    b = {"id": "b", "rrf_score": 0.02, "created_at": NOW_MS, "importance": 9}
+    ranked = rank_by_composite([a, b], now_ms=NOW_MS)
+    assert [r["id"] for r in ranked] == ["b", "a"]
     assert ranked[0]["composite_score"] > ranked[1]["composite_score"]
+    assert "final_score" not in ranked[0]
 
 
 def test_format_prefers_composite_score():

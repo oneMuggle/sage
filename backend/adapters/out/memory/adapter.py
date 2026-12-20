@@ -42,6 +42,18 @@ def _extract_query_tags(query: str, max_tags: int = 5) -> List[str]:
     """
     return extract_tags(query, max_tags)
 
+def _temporal_sort_key(item: dict) -> float:
+    """时间窗内重排的排序键：优先 final_score，其次 composite/rrf。"""
+    for key in ("final_score", "composite_score", "rrf_score"):
+        value = item.get(key)
+        if value is not None:
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return 0.0
+    return 0.0
+
+
 class MemoryAdapter:
     """记忆端口适配器 - 将 MemoryPort 适配到现有的 MemoryManager
 
@@ -60,13 +72,15 @@ class MemoryAdapter:
         embedder: 文本向量化器
     """
 
-    def __init__(self, memory_manager: MemoryManager, user_profile=None):
+    def __init__(self, memory_manager: MemoryManager, user_profile=None, embedder=None):
         """初始化记忆适配器
 
         Args:
             memory_manager: MemoryManager 实例,提供三层记忆的管理功能
             user_profile: 可选 UserProfileStore 实例;缺省用全局单例
                 ``get_user_profile()``（与 get_memory_manager 同模式）。
+            embedder: 可选 Embedder 注入（离线评测/测试的确定性注入）；
+                缺省用进程级共享单例。
         """
         self.memory_manager = memory_manager
         self.consolidation = ConsolidationPipeline(
@@ -77,7 +91,7 @@ class MemoryAdapter:
         # SAGE_EMBEDDER=model 且端点配置时升级为 HTTP 语义嵌入 (ModelEmbedder)。
         # 走进程级共享单例 —— 冲突消解的语义判定要用同一个实例，
         # 否则 ONNX 模型会被重复加载一份（~40 MB）。
-        self.embedder = get_shared_embedder()
+        self.embedder = embedder if embedder is not None else get_shared_embedder()
         # Round 1: 向量回填线程一次性标志（防重入）
         self._backfill_started = False
         # 用户画像（USER.md 概念）: 缺省惰性取全局单例,失败时降级为 None
@@ -94,6 +108,11 @@ class MemoryAdapter:
         # 初始化向量存储（需要 Database 实例）
         # 从 MemoryManager 中获取 db（EpisodicMemory 持有 db 引用）
         self.vector_store = None
+        # M3 观察层存储（惰性构造；见 _get_observation_store）
+        self._observation_store = None
+        # M4 实体图谱 / 预写答案页存储（惰性构造）
+        self._entity_graph_store = None
+        self._pages_store = None
         try:
             db = getattr(memory_manager.episodic, "db", None)
             if db is not None and hasattr(db, "get_connection"):
@@ -126,6 +145,90 @@ class MemoryAdapter:
         if db is None or not hasattr(db, "get_connection"):
             return None
         return db
+
+    def _get_observation_store(self):
+        """M3：惰性构造观察层存储；db 不可用/初始化失败返回 None。"""
+        store = getattr(self, "_observation_store", None)
+        if store is not None:
+            return store
+        db = self._recall_db()
+        if db is None:
+            return None
+        try:
+            from backend.memory.observation import ObservationStore
+
+            store = ObservationStore(db)
+        except Exception as exc:  # noqa: BLE001 — 观察层不可用不阻塞检索
+            logger.debug(f"观察层存储初始化失败: {exc}")
+            return None
+        self._observation_store = store
+        return store
+
+    def _get_entity_graph_store(self):
+        """M4：惰性构造实体图谱存储；db 不可用/初始化失败返回 None。"""
+        store = getattr(self, "_entity_graph_store", None)
+        if store is not None:
+            return store
+        db = self._recall_db()
+        if db is None:
+            return None
+        try:
+            from backend.memory.entity_graph import EntityGraphStore
+
+            store = EntityGraphStore(db)
+        except Exception as exc:  # noqa: BLE001 — 图谱不可用不阻塞主流程
+            logger.debug(f"实体图谱存储初始化失败: {exc}")
+            return None
+        self._entity_graph_store = store
+        return store
+
+    def _get_pages_store(self):
+        """M4：惰性构造预写答案页存储；db 不可用/初始化失败返回 None。"""
+        store = getattr(self, "_pages_store", None)
+        if store is not None:
+            return store
+        db = self._recall_db()
+        if db is None:
+            return None
+        try:
+            from backend.memory.pages import PagesStore
+
+            store = PagesStore(db)
+        except Exception as exc:  # noqa: BLE001 — 页面不可用不阻塞主流程
+            logger.debug(f"预写答案页存储初始化失败: {exc}")
+            return None
+        self._pages_store = store
+        return store
+
+    def _link_entities(
+        self,
+        memory_id: Optional[str],
+        memory_type: str,
+        entities: Optional[List[str]],
+    ) -> None:
+        """M4：写入后把实体名链接到记忆（best-effort，不抛异常）。"""
+        if not memory_id or not entities or memory_type not in ("episodic", "semantic"):
+            return
+        store = self._get_entity_graph_store()
+        if store is None:
+            return
+        try:
+            row = None
+            if memory_type == "episodic":
+                row = self.memory_manager.episodic.get_by_id(memory_id)
+            else:
+                row = self.memory_manager.semantic.get_by_id(memory_id)
+            row = row or {}
+            store.link_memory(
+                memory_id,
+                memory_type,
+                entities,
+                scope=row.get("scope") or "user",
+                project_key=row.get("project_key"),
+                agent_id=row.get("agent_id"),
+            )
+        except Exception as exc:  # noqa: BLE001 — 实体链接失败不影响写入
+            logger.debug(f"实体链接失败(已忽略): {exc}")
 
     def reconfigure(self, embedder) -> None:
         """B1 (P11): 热重载嵌入器并按新维度重建向量虚拟表。
@@ -268,8 +371,11 @@ class MemoryAdapter:
         #    字面哈希 (Hash, 256 维) 与关键词路高度重叠, 跳向量路只用关键词。
         # 优化: HashEmbedder 下跳向量路，避免重复计算
         if not getattr(self.embedder, "is_semantic", False):
-            # HashEmbedder：跳向量路，只用关键词
-            fused = keyword_items
+            # HashEmbedder：跳向量路，只用关键词。单路 RRF 把关键词名次
+            # 落成 rrf_score —— 旧路径直接沿用 keyword_items，rrf_score 缺失
+            # 让 relevance 恒为中性 0.5，关键词名次在重排里被整个丢掉
+            # （v2 乘性排序同样以名次相关性为基座）。
+            fused = reciprocal_rank_fusion([keyword_items], weights=[1.0], k=60)
             variant = "skip-vector"
             weights = [1.0, 0.0]
         else:
@@ -304,7 +410,39 @@ class MemoryAdapter:
         # P4 四因子重排：RRF 只回答"像不像"。composite_score 在此基础上
         # 叠加时近性、重要性与可信度，让陈旧低可信的字面命中不再压过
         # 更新、更可信的语义次优事实。
+        # M1 v2：缺省按 final_score（相关性主导 + 乘性微调）排序。
         fused = rank_by_composite(fused)
+
+        # M2 时间双维：查询命中高置信时间词（去年/上个月/2023年/最近一周…）
+        # 时，按 occurred_at 做时间窗重排——窗内命中按相关性选 + 时间桶铺开 +
+        # 时间邻近度乘性 boost（±10%）；无 occurred_at / 窗外的命中降级为
+        # 兜底排在窗内之后（不丢弃——存量记忆 occurred_at 全为 NULL）。
+        try:
+            from backend.memory.temporal_query import (
+                parse_temporal_window,
+                spread_by_buckets,
+                temporal_boost,
+            )
+
+            temporal_window = parse_temporal_window(query)
+        except Exception as exc:  # noqa: BLE001 — 时间解析失败不阻塞主路
+            logger.debug("[temporal] 查询时间解析失败: %s", exc)
+            temporal_window = None
+        if temporal_window is not None:
+            in_window: List[dict] = []
+            outside: List[dict] = []
+            for item in fused:
+                occurred_at = item.get("occurred_at")
+                if occurred_at is not None and temporal_window.contains(occurred_at):
+                    boost = temporal_boost(occurred_at, temporal_window)
+                    for key in ("final_score", "composite_score"):
+                        if item.get(key) is not None:
+                            item[key] = float(item[key]) * boost
+                    in_window.append(item)
+                else:
+                    outside.append(item)
+            in_window.sort(key=_temporal_sort_key, reverse=True)
+            fused = spread_by_buckets(in_window, temporal_window) + outside
 
         # Phase 2: tag_graph 第三路召回（扩展已融合的候选集）
         # 策略：post-process —— 从 query 提取标签，查图谱关联记忆，
@@ -337,6 +475,28 @@ class MemoryAdapter:
                         fused.extend(tag_graph_items)
             except Exception as exc:  # noqa: BLE001 — 图谱扩展失败不阻塞主路
                 logger.debug("[tag_graph] 扩展召回失败: %s", exc)
+
+        # M4 实体图谱召回（第四路）：query 命中实体名 → 链接记忆按
+        # tanh(共享实体数×0.5) 打分扩展，弱权重追加（同 tag_graph 策略）。
+        try:
+            entity_graph = self._get_entity_graph_store()
+            if entity_graph is not None:
+                existing_ids = {item.get("id") for item in fused}
+                for hit in entity_graph.query_memories(query, limit=5):
+                    mem_id = hit["memory_id"]
+                    if mem_id in existing_ids:
+                        continue
+                    mem = self.memory_manager.episodic.get_by_id(mem_id)
+                    if mem is None:
+                        mem = self.memory_manager.semantic.get_by_id(mem_id)
+                    if mem is not None and memory_scope.is_row_visible(
+                        mem, current_project_key, current_agent_id=agent_id
+                    ):
+                        mem["rrf_score"] = hit["score"] * 0.1
+                        mem["_entity_graph_boosted"] = True
+                        fused.append(mem)
+        except Exception as exc:  # noqa: BLE001 — 实体图扩展失败不阻塞主路
+            logger.debug("[entity_graph] 扩展召回失败: %s", exc)
 
         # 4. 分层：用户画像 + 项目画像（P2，始终注入）+ 高重要性 → core，
         # 其余 → episodic/semantic
@@ -430,11 +590,60 @@ class MemoryAdapter:
         except Exception as exc:  # noqa: BLE001 — 日志失败不阻塞返回
             logger.debug("[recall_eval] 日志记录失败: %s", exc)
 
+        # M3 观察层检索：证据支撑的信念（独立于事实层，进 MemoryContext.observations）
+        observations: List[dict] = []
+        obs_store = self._get_observation_store()
+        if obs_store is not None:
+            try:
+                from backend.memory.observation import is_stale
+
+                # 多取候选（limit*4，agent 下推）再过滤——避免别的项目/专家
+                # 观察占满 top-N 导致当前会话召回饥饿
+                for hit in obs_store.search(
+                    query, limit=limit * 4, agent_id=agent_id
+                ):
+                    if not memory_scope.is_row_visible(
+                        hit, current_project_key, current_agent_id=agent_id
+                    ):
+                        continue
+                    hit["stale"] = is_stale(hit)
+                    observations.append(hit)
+                    if len(observations) >= limit:
+                        break
+                observations = observations[:limit]
+            except Exception as exc:  # noqa: BLE001 — 观察层检索失败不阻塞主路
+                logger.debug("[observation] 检索失败: %s", exc)
+        # M4 预写答案页：会话绑定工作区时注入项目常驻问题页（读 DB、无检索
+        # 无 LLM；进 observations 渲染【综合观察】，带来源观察数证据徽章）
+        if current_project_key:
+            try:
+                pages_store = self._get_pages_store()
+                if pages_store is not None:
+                    for page in pages_store.list_for_project(
+                        current_project_key, limit=3
+                    ):
+                        observations.append(
+                            {
+                                "id": page["id"],
+                                "content": page.get("content", ""),
+                                "title": page.get("name"),
+                                "proof_count": len(
+                                    page.get("source_observation_ids") or []
+                                ),
+                                "stale": False,
+                                "kind": "page",
+                                "scope": "project",
+                            }
+                        )
+            except Exception as exc:  # noqa: BLE001 — 页面注入失败不阻塞主路
+                logger.debug("[pages] 注入失败: %s", exc)
+
         return MemoryContext(
             working=keyword_results.get("working", []),
             episodic=episodic[:limit],
             semantic=semantic[:limit],
             core=core[: _CORE_PROFILE_LIMIT + _CORE_PROJECT_LIMIT + _CORE_RETRIEVED_LIMIT],
+            observations=observations,
         )
 
     async def store(
@@ -448,6 +657,10 @@ class MemoryAdapter:
         memory_category: Optional[str] = None,
         agent_id: Optional[str] = None,
         title: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
+        entities: Optional[List[str]] = None,
     ) -> str:
         """存储记忆
 
@@ -502,14 +715,29 @@ class MemoryAdapter:
         # UPDATE 写新行并使旧行失效;返回 None 表示按 ADD 走原路径。
         # 消解的任何失败都不阻塞写入（退回普通 append）。
         conflict_id = await self._resolve_conflict(
-            content, session_id, importance, metadata, memory_type
+            content,
+            session_id,
+            importance,
+            metadata,
+            memory_type,
+            occurred_at=occurred_at,
+            occurred_precision=occurred_precision,
+            perspective=perspective,
         )
         if conflict_id is not None:
+            self._link_entities(conflict_id, memory_type, entities)
             return conflict_id
 
         # 调用 MemoryManager.memorize() 存储记忆（透传分类结果与会话 ID）
         # Phase 2 fix: 同时传 tags= 顶层参数 —— episodic 从 metadata["tags"] 读，
         # semantic 从 tags= 读。此前只走 metadata 导致 semantic 记忆丢失 tags。
+        # M2/M3：occurred_* / perspective 仅在显式给出时透传（保旧调用形态）
+        extra_kwargs = {}
+        if occurred_at is not None or occurred_precision is not None:
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
         memory_id = self.memory_manager.memorize(
             content=content,
             memory_type=memory_type,
@@ -519,12 +747,16 @@ class MemoryAdapter:
             session_id=session_id,
             agent_id=agent_id,
             title=title,
+            **extra_kwargs,
         )
 
         # 向量化存储（仅持久层记忆:工作记忆合成 id 不入向量库）
         # Round 1: 同 retrieve(), encode 含 HTTP/ONNX 推理, 挪线程执行器
         # (T2 的队列化由该方案覆盖 —— run_in_executor 同样不阻塞事件循环)。
         await self._vector_add(memory_id, content, memory_type, session_id)
+
+        # M4 实体图谱：实体名链接到记忆（增量维护，不再重启重建）
+        self._link_entities(memory_id, memory_type, entities)
 
         return memory_id or ""
 
@@ -537,6 +769,9 @@ class MemoryAdapter:
         importance: int,
         metadata: dict,
         memory_type: str,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
+        perspective: Optional[str] = None,
     ) -> Optional[str]:
         """写入前冲突消解（判定 + 落库委托 manager,单一事实来源）。
 
@@ -554,6 +789,13 @@ class MemoryAdapter:
 
         from backend.memory.conflict import OP_NOOP
 
+        extra_kwargs = {}
+        if occurred_at is not None or occurred_precision is not None:
+            extra_kwargs["occurred_at"] = occurred_at
+            extra_kwargs["occurred_precision"] = occurred_precision
+        if perspective is not None:
+            extra_kwargs["perspective"] = perspective
+
         try:
             # 冲突消解内部可能走语义嵌入（ONNX 推理 / HTTP embedding 端点），
             # 属阻塞调用 —— 必须在执行器里跑，否则 SAGE_EMBEDDER=model 时
@@ -567,6 +809,7 @@ class MemoryAdapter:
                     importance=importance,
                     metadata=metadata,
                     session_id=session_id,
+                    **extra_kwargs,
                 ),
             )
         except Exception as exc:  # noqa: BLE001 — 消解失败不阻塞写入

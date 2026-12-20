@@ -199,6 +199,12 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             48,
             # v49 项目画像软失效/取代链（project_profile）
             49,
+            # v50 记忆双时间维 occurred_at/occurred_precision（M2）
+            50,
+            # v51 观察层 memories_observations/history/FTS + perspective 列（M3）
+            51,
+            # v52 实体知识图谱 + 预写答案页（M4）
+            52,
         }
         # schema_version 表已建（账本就绪）
     finally:
