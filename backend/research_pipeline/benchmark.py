@@ -330,6 +330,31 @@ def _eval_memory_governance(case: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "kept": [f["content"] for f in dedupe_facts(case.get("facts") or ())]
         }
+    if op == "observation":
+        # M3 观察层纯函数回归：stale 判定 / proof 强度信号 / triage 分流
+        from backend.memory.observation import is_stale
+        from backend.memory.observation_consolidation import triage_fact
+        from backend.memory.scoring import proof_factor
+
+        result: Dict[str, Any] = {}
+        if "stale_pairs" in case:
+            result["stale_flags"] = [
+                is_stale(pair) for pair in case.get("stale_pairs") or ()
+            ]
+        if "proof_counts" in case:
+            # 只比较是否越过中性 0.5（避免浮点字面量进 JSON 期望）
+            result["proof_gt_half"] = [
+                proof_factor({"proof_count": n}) > 0.5
+                for n in case.get("proof_counts") or ()
+            ]
+        if "triage" in case:
+            triage = case["triage"]
+            decision = triage_fact(
+                triage["content"], triage.get("candidates") or ()
+            )
+            result["triage_kind"] = decision.kind
+            result["triage_target"] = decision.observation_id
+        return result
     return {"error": f"unknown op: {op}"}
 
 
@@ -442,6 +467,10 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             "up_protected",
             "candidate_ids",
             "kept",
+            "stale_flags",
+            "proof_gt_half",
+            "triage_kind",
+            "triage_target",
         }
         if set(expected) - known:
             return False  # 拼错的期望键不得静默通过
@@ -455,6 +484,10 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             "up_protected",
             "candidate_ids",
             "kept",
+            "stale_flags",
+            "proof_gt_half",
+            "triage_kind",
+            "triage_target",
         ):
             if key in expected and actual.get(key) != expected[key]:
                 return False

@@ -10,6 +10,7 @@ import {
   MemoryBrowser,
   MemoryUsageHint,
   NewMemoryModal,
+  ObservationBrowser,
   ProjectProfileCard,
   UserProfileCard,
 } from '../widgets/memory';
@@ -142,6 +143,9 @@ export function Memory() {
 
         {/* P2 scope 轴: 项目级 MEMORY.md */}
         <ProjectProfileCard />
+
+        {/* 2026-12-21 观察层: 综合观察（证据支撑的信念，无观察时静默不渲染） */}
+        <ObservationBrowser />
 
         <MemoryBrowser
           initialType="long_term"
