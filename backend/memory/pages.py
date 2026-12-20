@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import sqlite3
 import uuid
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from backend.memory.observation import ObservationStore
@@ -22,6 +25,27 @@ from backend.memory.summary_text import truncate_summary
 from backend.memory.time_utils import now_ms as _now_ms
 
 logger = logging.getLogger(__name__)
+
+#: 投影文件名禁用字符（保留中文等原生字符，只替换 OS 非法字符）
+_ILLEGAL_FILENAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def _safe_filename(name: str) -> str:
+    cleaned = _ILLEGAL_FILENAME_RE.sub("_", (name or "").strip())
+    return (cleaned or "page")[:60]
+
+
+def project_pages_dir(project_key: Optional[str]) -> Optional[str]:
+    """工作区页面投影目录 ``<project_key>/.sage/memory/pages``。
+
+    项目目录不存在 / 未绑定 project_key 返回 None —— 不制造垃圾目录。
+    """
+    if not project_key:
+        return None
+    base = Path(project_key)
+    if not base.is_dir():
+        return None
+    return str(base / ".sage" / "memory" / "pages")
 
 #: 默认的每工作区常驻问题（name → question）
 DEFAULT_PAGE_QUESTIONS: Dict[str, str] = {
@@ -271,7 +295,40 @@ class PagesStore:
         )
         conn.commit()
         stats["updated"] = 1
+        # M4 后续批次：把刷新后的页面投影到工作区 markdown（best-effort）
+        self.project_markdown(page_id)
         return stats
+
+    def project_markdown(self, page_id: str) -> Optional[str]:
+        """把页面投影为工作区 markdown（``<project>/.sage/memory/pages/<name>.md``）。
+
+        项目目录不存在 / 未绑定 project_key 时静默跳过（不制造垃圾目录）。
+        返回写入路径或 None（best-effort，任何失败只记日志）。
+        """
+        page = self.get_by_id(page_id)
+        if page is None or page.get("invalid_at") is not None:
+            return None
+        pages_dir = project_pages_dir(page.get("project_key"))
+        if pages_dir is None:
+            return None
+        try:
+            os.makedirs(pages_dir, exist_ok=True)
+            path = os.path.join(pages_dir, f"{_safe_filename(page['name'])}.md")
+            front = [
+                "---",
+                f"name: {page.get('name') or ''}",
+                f"question: {page.get('question') or ''}",
+                f"updated_at: {int(page.get('updated_at') or 0)}",
+                f"sources: {len(page.get('source_observation_ids') or [])}",
+                "---",
+                "",
+            ]
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(front) + str(page.get("content") or "") + "\n")
+            return path
+        except OSError as exc:
+            logger.debug(f"page markdown 投影失败(已忽略): {exc}")
+            return None
 
     def retract(self, invalidated_observation_ids: List[str]) -> int:
         """来源观察失效 → 从页面来源集移除并把 last_refreshed_at 置空（待刷新）。"""

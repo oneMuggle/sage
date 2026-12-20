@@ -42,6 +42,21 @@ def _extract_query_tags(query: str, max_tags: int = 5) -> List[str]:
     """
     return extract_tags(query, max_tags)
 
+
+def _prefer_observations_enabled() -> bool:
+    """M3 prefer_observations 开关（缺省关；SAGE_PREFER_OBSERVATIONS=1 开启）。
+
+    开启时：返回 observation 的同时抑制其证据来源原始事实的重复命中
+    （信念 + 原文不双份注入）。
+    """
+    return os.environ.get("SAGE_PREFER_OBSERVATIONS", "").strip().lower() in (
+        "1",
+        "true",
+        "on",
+        "yes",
+    )
+
+
 def _temporal_sort_key(item: dict) -> float:
     """时间窗内重排的排序键：优先 final_score，其次 composite/rrf。"""
     for key in ("final_score", "composite_score", "rrf_score"):
@@ -229,6 +244,32 @@ class MemoryAdapter:
             )
         except Exception as exc:  # noqa: BLE001 — 实体链接失败不影响写入
             logger.debug(f"实体链接失败(已忽略): {exc}")
+
+    def _link_causal(
+        self, memory_id: Optional[str], caused_by: Optional[str]
+    ) -> None:
+        """M4 因果边（best-effort）：``caused_by`` 短语经 recall 解析最相关既有
+        记忆，写 ``caused_by`` 边（weight 0.5）；解析不到静默跳过。"""
+        if not memory_id or not caused_by:
+            return
+        store = self._get_entity_graph_store()
+        if store is None:
+            return
+        try:
+            hits = self.memory_manager.recall(caused_by, limit=3) or {}
+            candidates = list(hits.get("episodic") or []) + list(
+                hits.get("semantic") or []
+            )
+            target_id = None
+            for cand in candidates:
+                cid = str(cand.get("id") or "")
+                if cid and cid != str(memory_id):
+                    target_id = cid
+                    break
+            if target_id:
+                store.link_memories(memory_id, target_id, "caused_by", 0.5)
+        except Exception as exc:  # noqa: BLE001 — 因果边失败不影响写入
+            logger.debug(f"因果边写入失败(已忽略): {exc}")
 
     def reconfigure(self, embedder) -> None:
         """B1 (P11): 热重载嵌入器并按新维度重建向量虚拟表。
@@ -638,6 +679,24 @@ class MemoryAdapter:
             except Exception as exc:  # noqa: BLE001 — 页面注入失败不阻塞主路
                 logger.debug("[pages] 注入失败: %s", exc)
 
+        # M3 prefer_observations（SAGE_PREFER_OBSERVATIONS=1，缺省关）：返回
+        # observation 时抑制其证据来源原始事实的重复命中（信念+原文不双份注入）
+        if observations and _prefer_observations_enabled():
+            suppressed = {
+                str(mid)
+                for obs in observations
+                if obs.get("kind") != "page"
+                for mid in (obs.get("source_memory_ids") or [])
+            }
+            if suppressed:
+                episodic = [
+                    it for it in episodic if str(it.get("id")) not in suppressed
+                ]
+                semantic = [
+                    it for it in semantic if str(it.get("id")) not in suppressed
+                ]
+                core = [it for it in core if str(it.get("id")) not in suppressed]
+
         return MemoryContext(
             working=keyword_results.get("working", []),
             episodic=episodic[:limit],
@@ -661,6 +720,7 @@ class MemoryAdapter:
         occurred_precision: Optional[str] = None,
         perspective: Optional[str] = None,
         entities: Optional[List[str]] = None,
+        caused_by: Optional[str] = None,
     ) -> str:
         """存储记忆
 
@@ -726,6 +786,7 @@ class MemoryAdapter:
         )
         if conflict_id is not None:
             self._link_entities(conflict_id, memory_type, entities)
+            self._link_causal(conflict_id, caused_by)
             return conflict_id
 
         # 调用 MemoryManager.memorize() 存储记忆（透传分类结果与会话 ID）
@@ -757,6 +818,8 @@ class MemoryAdapter:
 
         # M4 实体图谱：实体名链接到记忆（增量维护，不再重启重建）
         self._link_entities(memory_id, memory_type, entities)
+        # M4 因果边（caused_by 短语 → recall 解析 → memory_links，best-effort）
+        self._link_causal(memory_id, caused_by)
 
         return memory_id or ""
 
