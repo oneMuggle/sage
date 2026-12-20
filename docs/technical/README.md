@@ -212,6 +212,7 @@
 | 关注层     | 文档                                                        |
 | ---------- | ----------------------------------------------------------- |
 | 基础架构   | 本目录 01-14                                                |
+| 243 | [记忆系统优化（对标 Hindsight M1–M4 + 后续批次）](./243-memory-hindsight-optimization.md) | 量尺与排序（golden set 离线评测 v2 MRR 1.0 vs 0.833；v2 名次分乘性排序 `SAGE_MEMORY_RANK_V2`；FTS BM25 主排序；pack_indexed；onnx 自动选择）/ 时间双维（v50 occurred_at + temporal_query 中文时间窗 + 桶铺开重排）/ 观察层（v51 observations+history+FTS；triage attach/refine/create；`_reflect_observations`；proof boost；perspective；失效联动 linkage）/ 实体图+预写答案页+`memory_expand`/`memory_reflect` 工具（v52）；后续批次：观察层前端 UI（`GET /memory/observations` + ObservationBrowser）+ benchmark observation op + 文档归档 |
 | 横切关注点 | 本目录 15-205                                               |
 
 ---

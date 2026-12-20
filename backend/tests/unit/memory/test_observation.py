@@ -243,7 +243,18 @@ class TestConsolidator:
         history = store.list_history(obs["id"])
         assert history[0]["content"] == base
 
-    def test_refine_without_llm_degrades_to_stale_attach(self, store):
+    def test_refine_without_llm_degrades_to_stale_attach(self, store, monkeypatch):
+        # 注入递增时钟：create/attach 若落在同一毫秒，last_evidence_at > updated_at
+        # 会偶发为 False（stale 判定是严格大于）——CI 快机上实测翻红过。
+        import backend.memory.observation as observation_mod
+
+        clock = {"t": T0}
+
+        def _tick() -> int:
+            clock["t"] += 1
+            return clock["t"]
+
+        monkeypatch.setattr(observation_mod, "_now_ms", _tick)
         cons = ObservationConsolidator(store, complete=None)
         base = "用户偏好用 ruff 做代码格式化"
         change = "用户偏好用 ruff 做代码格式化并且要求中文注释"

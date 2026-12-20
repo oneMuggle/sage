@@ -16,6 +16,7 @@ vi.mock('../../widgets/memory', () => ({
   MemoryBrowser: () => <div data-testid="memory-browser" />,
   MemoryUsageHint: () => null,
   NewMemoryModal: () => null,
+  ObservationBrowser: () => null,
   UserProfileCard: () => null,
   ProjectProfileCard: () => null,
 }));

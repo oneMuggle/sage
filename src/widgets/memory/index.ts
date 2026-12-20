@@ -6,6 +6,7 @@ export { MemoryUsageHint } from './MemoryUsageHint';
 export { MemoryItem } from './MemoryItem';
 export { MemoryPromoteButton } from './MemoryPromoteButton';
 export { NewMemoryModal } from './NewMemoryModal';
+export { ObservationBrowser } from './ObservationBrowser';
 export { ProjectProfileCard } from './ProjectProfileCard';
 export { UserProfileCard } from './UserProfileCard';
 

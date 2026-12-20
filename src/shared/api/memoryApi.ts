@@ -91,6 +91,53 @@ export interface ArchivedMemoriesResponse {
   offset: number;
 }
 
+/** 2026-12-21 观察层（M3 observations）：综合观察（证据支撑的信念）。 */
+export interface ObservationRecord {
+  id: string;
+  content: string;
+  title?: string | null;
+  scope?: string;
+  projectKey?: string | null;
+  agentId?: string | null;
+  proofCount: number;
+  sourceMemoryIds: string[];
+  tags?: string[];
+  createdAtMs: number;
+  updatedAtMs: number;
+  lastEvidenceAtMs?: number | null;
+  stale: boolean;
+}
+
+export interface ObservationsResponse {
+  items: ObservationRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** 观察详情：证据来源（回查记忆原文）+ 演进史（refine 前旧文本）。 */
+export interface ObservationSource {
+  id: string;
+  layer: 'episodic' | 'semantic' | null;
+  missing?: boolean;
+  content?: string | null;
+  title?: string | null;
+  importance?: number | null;
+  createdAtMs?: number | null;
+  invalidAtMs?: number | null;
+}
+
+export interface ObservationHistoryEntry {
+  content: string;
+  replacedAtMs: number;
+}
+
+export interface ObservationDetailResponse {
+  observation: ObservationRecord;
+  sources: ObservationSource[];
+  history: ObservationHistoryEntry[];
+}
+
 /** 2026-12-10 P0: 记忆治理面板数据。 */
 export interface MemoryGovernance {
   counts: {
@@ -117,6 +164,29 @@ type MemoryLayer = (typeof MEMORY_LAYERS)[number];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 后端 snake_case 观察行 → 前端 camelCase（失败字段给安全默认）。 */
+function mapObservationRecord(raw: Record<string, unknown>): ObservationRecord {
+  const sourceIds = Array.isArray(raw.source_memory_ids)
+    ? raw.source_memory_ids.map(String)
+    : [];
+  return {
+    id: String(raw.id ?? ''),
+    content: String(raw.content ?? ''),
+    title: typeof raw.title === 'string' ? raw.title : null,
+    scope: typeof raw.scope === 'string' ? raw.scope : undefined,
+    projectKey: typeof raw.project_key === 'string' ? raw.project_key : null,
+    agentId: typeof raw.agent_id === 'string' ? raw.agent_id : null,
+    proofCount: Number(raw.proof_count) || 0,
+    sourceMemoryIds: sourceIds,
+    tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
+    createdAtMs: Number(raw.created_at) || 0,
+    updatedAtMs: Number(raw.updated_at) || 0,
+    lastEvidenceAtMs:
+      raw.last_evidence_at != null ? Number(raw.last_evidence_at) || null : null,
+    stale: raw.stale === true,
+  };
 }
 
 function asNonNegativeInteger(value: unknown, fallback: number): number {
@@ -737,6 +807,72 @@ export const memoryApi = {
         });
         const rec = isRecord(raw) ? raw : {};
         return { restored: rec.restored === true };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /** 2026-12-21 观察层：综合观察分页列表（证据支撑的信念）。 */
+  async getObservations(page = 1, pageSize = 20): Promise<ObservationsResponse> {
+    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const safeSize = Math.min(100, Math.max(1, Math.floor(Number(pageSize) || 20)));
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('get_observations', {
+          page: safePage,
+          pageSize: safeSize,
+        });
+        const rec = isRecord(raw) ? raw : {};
+        const itemsRaw = Array.isArray(rec.items) ? rec.items : [];
+        return {
+          items: itemsRaw.filter(isRecord).map(mapObservationRecord),
+          total: Number(rec.total) || 0,
+          page: Number(rec.page) || safePage,
+          pageSize: Number(rec.page_size) || safeSize,
+        };
+      } catch (error) {
+        throw handleApiError(error);
+      }
+    });
+  },
+
+  /** 观察详情：证据来源记忆原文 + 演进史（refine 前旧文本）。 */
+  async getObservationDetail(id: string): Promise<ObservationDetailResponse> {
+    if (!id || typeof id !== 'string') {
+      throw new ApiException({
+        error: 'VALIDATION_ERROR',
+        message: '无效的观察ID',
+        details: { observationId: id },
+      });
+    }
+    return withRetry(async () => {
+      try {
+        const raw = await invoke<unknown>('get_observation_detail', { id });
+        const rec = isRecord(raw) ? raw : {};
+        const obsRaw = isRecord(rec.observation) ? rec.observation : {};
+        const sourcesRaw = Array.isArray(rec.sources) ? rec.sources : [];
+        const historyRaw = Array.isArray(rec.history) ? rec.history : [];
+        return {
+          observation: mapObservationRecord(obsRaw),
+          sources: sourcesRaw.filter(isRecord).map((s) => ({
+            id: String(s.id ?? ''),
+            layer:
+              s.layer === 'episodic' || s.layer === 'semantic'
+                ? (s.layer as 'episodic' | 'semantic')
+                : null,
+            missing: s.missing === true,
+            content: typeof s.content === 'string' ? s.content : null,
+            title: typeof s.title === 'string' ? s.title : null,
+            importance: typeof s.importance === 'number' ? s.importance : null,
+            createdAtMs: s.created_at != null ? Number(s.created_at) || null : null,
+            invalidAtMs: s.invalid_at != null ? Number(s.invalid_at) || null : null,
+          })),
+          history: historyRaw.filter(isRecord).map((h) => ({
+            content: String(h.content ?? ''),
+            replacedAtMs: Number(h.replaced_at) || 0,
+          })),
+        };
       } catch (error) {
         throw handleApiError(error);
       }
