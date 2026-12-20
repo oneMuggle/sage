@@ -8,13 +8,19 @@
 import { FolderOpen } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { projectApi, type ProjectTemplateSummary } from '../../../shared/api/projectApi';
+import {
+  projectApi,
+  type ProjectTemplateSummary,
+  type ProjectType,
+} from '../../../shared/api/projectApi';
 import { useI18n } from '../../../shared/lib/i18n';
 import { Button } from '../../../shared/ui/Button';
 import { Modal } from '../../../shared/ui/Modal';
 
 export interface AddProjectSubmission {
-  path: string;
+  path: string | null;
+  name?: string;
+  projectType?: ProjectType;
   templateName?: string;
 }
 
@@ -31,6 +37,9 @@ const sourceBadgeKey = (source: ProjectTemplateSummary['source']) =>
 export function AddProjectDialog({ isOpen, onClose, onSubmit }: AddProjectDialogProps) {
   const { t } = useI18n();
   const [path, setPath] = useState<string | null>(null);
+  const [virtual, setVirtual] = useState(false);
+  const [name, setName] = useState('');
+  const [projectType, setProjectType] = useState<ProjectType>('personal');
   const [templateName, setTemplateName] = useState<string | null>(null);
   const [templates, setTemplates] = useState<ProjectTemplateSummary[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
@@ -40,6 +49,9 @@ export function AddProjectDialog({ isOpen, onClose, onSubmit }: AddProjectDialog
   useEffect(() => {
     if (!isOpen) return;
     setPath(null);
+    setVirtual(false);
+    setName('');
+    setProjectType('personal');
     setTemplateName(null);
     setSubmitting(false);
     setLoadingTemplates(true);
@@ -71,10 +83,15 @@ export function AddProjectDialog({ isOpen, onClose, onSubmit }: AddProjectDialog
   };
 
   const confirm = async () => {
-    if (!path || submitting) return;
+    if (submitting) return;
+    if (virtual ? !name.trim() : !path) return;
     setSubmitting(true);
     try {
-      await onSubmit({ path, ...(templateName ? { templateName } : {}) });
+      await onSubmit(
+        virtual
+          ? { path: null, name: name.trim(), projectType }
+          : { path, ...(templateName ? { templateName } : {}) },
+      );
       onClose();
     } catch {
       // 调用方已 toast；保持对话框打开以便用户重试或换目录
@@ -93,15 +110,66 @@ export function AddProjectDialog({ isOpen, onClose, onSubmit }: AddProjectDialog
           <Button variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
             {t('common.cancel')}
           </Button>
-          <Button size="sm" onClick={() => void confirm()} disabled={!path || submitting}>
+          <Button
+            size="sm"
+            onClick={() => void confirm()}
+            disabled={(virtual ? !name.trim() : !path) || submitting}
+            data-testid="add-project-confirm"
+          >
             {t('sider.project.confirm_add')}
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-3 rounded-md border border-dashed border-border p-3">
+          <div>
+            <div className="text-ui-sm font-medium text-text">虚拟项目</div>
+            <div className="text-ui-2xs text-muted">不绑定工作目录，只保留项目规则、资料、里程碑与对话</div>
+          </div>
+          <Button
+            size="sm"
+            variant={virtual ? 'primary' : 'secondary'}
+            onClick={() => setVirtual((value) => !value)}
+            data-testid="add-project-virtual-toggle"
+          >
+            {virtual ? '绑定目录' : '创建虚拟项目'}
+          </Button>
+        </div>
+        {virtual && (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-ui-sm font-medium text-text">项目名称</span>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={128}
+                placeholder="例如：毕业论文 / 长期研究计划"
+                data-testid="add-project-virtual-name"
+                className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-ui-sm font-medium text-text">项目类型</span>
+              <select
+                value={projectType}
+                onChange={(e) => setProjectType(e.target.value as ProjectType)}
+                data-testid="add-project-virtual-type"
+                className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="personal">个人</option>
+                <option value="research">科研</option>
+                <option value="business">事务</option>
+                <option value="coding">编码</option>
+              </select>
+            </div>
+          </div>
+        )}
         {/* 目录选择 */}
-        <div className="flex flex-col gap-1.5">
+        <div
+          className="flex flex-col gap-1.5"
+          style={virtual ? { display: 'none' } : undefined}
+        >
           <span className="text-ui-sm font-medium text-text">
             {t('sider.project.directory_label')}
           </span>
@@ -121,7 +189,10 @@ export function AddProjectDialog({ isOpen, onClose, onSubmit }: AddProjectDialog
         </div>
 
         {/* 模板选择 */}
-        <div className="flex flex-col gap-1.5">
+        <div
+          className="flex flex-col gap-1.5"
+          style={virtual ? { display: 'none' } : undefined}
+        >
           <span className="text-ui-sm font-medium text-text">
             {t('sider.project.template_label')}
           </span>

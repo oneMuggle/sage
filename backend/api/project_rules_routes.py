@@ -57,7 +57,7 @@ def _project_or_404(project_id: str) -> Project:
     project = ProjectRepository().get(project_id)
     if project is None:
         raise _error(404, "project_not_found", "项目不存在")
-    if not Path(project.path).is_dir():
+    if project.path and not Path(project.path).is_dir():
         raise _error(410, "project_path_missing", "项目目录不存在或已被移动")
     return project
 
@@ -154,6 +154,8 @@ def _markdown_layer_path(project: Project, layer: str) -> Path:
     if layer == "global":
         return global_rules_path()
     if layer == "doc":
+        if not project.path:
+            raise _error(409, "project_path_unset", "项目未绑定工作目录")
         return Path(project.path) / "SAGE.md"
     raise _error(422, "invalid_layer", "不支持的规则层")
 
@@ -645,5 +647,4 @@ def apply_rule_patch(project_id: str, body: PatchApplyBody) -> Dict[str, Any]:
             },
         )
     return {"results": results, "applied": applied, "failed": failed}
-
 

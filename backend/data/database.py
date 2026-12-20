@@ -1157,7 +1157,7 @@ class Database:
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY,
-                path TEXT NOT NULL UNIQUE,
+                path TEXT UNIQUE,
                 name TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 last_opened_at INTEGER NOT NULL
@@ -1217,6 +1217,78 @@ class Database:
         if "playbook_state" not in _projects_columns:
             cursor.execute("ALTER TABLE projects ADD COLUMN playbook_state TEXT")
         conn.commit()
+
+        # 2026-12-20: projects.path 改为可空 UNIQUE（虚拟项目没有工作目录）。
+        # SQLite 无法 ALTER 去掉 NOT NULL，只能在保留全部列与 id 的前提下重建表。
+        cursor.execute("PRAGMA table_info(projects)")
+        _projects_info = cursor.fetchall()
+        _path_notnull = any(
+            row["name"] == "path" and int(row["notnull"] or 0) == 1
+            for row in _projects_info
+        )
+        if _path_notnull:
+            _fk_was_on = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+            conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                cursor.execute("DROP TABLE IF EXISTS projects_virtual_migration")
+                cursor.execute(
+                    """
+                    CREATE TABLE projects_virtual_migration (
+                        id TEXT PRIMARY KEY,
+                        path TEXT UNIQUE,
+                        name TEXT NOT NULL,
+                        created_at INTEGER NOT NULL,
+                        last_opened_at INTEGER NOT NULL,
+                        intent TEXT,
+                        description TEXT,
+                        instructions TEXT,
+                        allowed_paths TEXT DEFAULT '[]',
+                        project_sub_type TEXT,
+                        bootstrap_state TEXT,
+                        status TEXT NOT NULL DEFAULT 'active',
+                        project_type TEXT,
+                        project_stage TEXT,
+                        vcs_mode TEXT DEFAULT 'builtin',
+                        detected_type TEXT,
+                        playbook_state TEXT,
+                        parent_id TEXT,
+                        discovery_source TEXT
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO projects_virtual_migration (
+                        id, path, name, created_at, last_opened_at, intent,
+                        description, instructions, allowed_paths, project_sub_type,
+                        bootstrap_state, status, project_type, project_stage,
+                        vcs_mode, detected_type, playbook_state, parent_id,
+                        discovery_source
+                    )
+                    SELECT id, path, name, created_at, last_opened_at, intent,
+                           description, instructions, allowed_paths, project_sub_type,
+                           bootstrap_state, status, project_type, project_stage,
+                           vcs_mode, detected_type, playbook_state, parent_id,
+                           discovery_source
+                    FROM projects
+                    """
+                )
+                cursor.execute("DROP TABLE projects")
+                cursor.execute(
+                    "ALTER TABLE projects_virtual_migration RENAME TO projects"
+                )
+                cursor.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_projects_recent "
+                    "ON projects(last_opened_at DESC)"
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.execute(
+                    "PRAGMA foreign_keys=" + ("ON" if _fk_was_on else "OFF")
+                )
 
         # 2026-12-19: 会话显式归属项目（项目身份与 workspace 绑定解耦）。
         # 仅在列首次创建时按活跃绑定做一次性回填；之后用户移出项目不会在

@@ -20,7 +20,7 @@ import type { Session } from './types';
 export interface ProjectSummary {
   id: string;
   /** 规范化绝对路径（与 session_workspace_bindings.workspace_path 同口径） */
-  path: string;
+  path: string | null;
   /** 目录 basename，会话标题与行展示用 */
   name: string;
   createdAt: number;
@@ -333,7 +333,7 @@ export interface ProjectScaffoldResult {
 
 export interface ProjectWire {
   id: string;
-  path: string;
+  path: string | null;
   name: string;
   created_at: number;
   last_opened_at: number;
@@ -598,7 +598,7 @@ export interface ProjectAllowedPathsWire {
 export function mapProject(p: ProjectWire): ProjectSummary {
   return {
     id: p.id,
-    path: p.path,
+    path: p.path ?? null,
     name: p.name,
     createdAt: p.created_at,
     lastOpenedAt: p.last_opened_at,

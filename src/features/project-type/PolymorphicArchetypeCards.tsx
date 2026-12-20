@@ -132,17 +132,19 @@ export function PolymorphicArchetypeCards({
   const handleAddDecision = async () => {
     const trimmed = decisionInput.trim();
     if (!trimmed || savingDecision || typeof memoryApi?.createProjectProfile !== 'function') return;
+    const projectPath = project.path;
+    if (!projectPath) return;
     setSavingDecision(true);
     const fullContent = reasonInput.trim() ? `${trimmed} — ${reasonInput.trim()}` : trimmed;
     try {
       await memoryApi.createProjectProfile(fullContent, {
-        projectKey: project.path,
+        projectKey: projectPath,
         category: projectType === 'research' ? researchCategory : projectType === 'personal' ? 'note' : 'decision',
         importance: 5,
       });
       setDecisionInput('');
       setReasonInput('');
-      const refreshed = await memoryApi.getProjectProfile({ projectKey: project.path });
+      const refreshed = await memoryApi.getProjectProfile({ projectKey: projectPath });
       setProfileItems(refreshed?.items ?? []);
     } catch {
       // ignore in test/offline mode
@@ -516,11 +518,13 @@ export function PolymorphicArchetypeCards({
             </div>
           </div>
 
-          <CodingHooksGovernanceBar
-            workspacePath={project.path}
+          {project.path && (
+            <CodingHooksGovernanceBar
+              workspacePath={project.path}
             hasHooksConfig={Boolean(overview?.hasHooksJson || diagnoseInfo?.hooksConfigExists)}
             hookCount={diagnoseInfo?.hooksCount ?? (overview?.hasHooksJson ? 1 : 0)}
-          />
+            />
+          )}
         </Card>
       )}
 

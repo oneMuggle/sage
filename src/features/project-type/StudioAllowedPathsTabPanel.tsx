@@ -28,7 +28,7 @@ const ALLOWED_PATH_PRESETS: Record<ProjectType, Array<{ label: string; pattern: 
 };
 
 export interface StudioAllowedPathsTabPanelProps {
-  projectPath: string;
+  projectPath: string | null;
   projectType: ProjectType;
   allowedPaths: string[];
   newAllowedPath: string;
@@ -55,7 +55,7 @@ export function StudioAllowedPathsTabPanel({
 
   const handleCopyAllowedPaths = async () => {
     const lines = [
-      `# 外部目录只读白名单 (${projectPath})`,
+      `# 外部目录只读白名单 (${projectPath ?? '未绑定工作目录'})`,
       '',
       ...allowedPaths.map((p) => `- \`${p}\``),
     ];
@@ -92,7 +92,7 @@ export function StudioAllowedPathsTabPanel({
           )}
         </div>
         <p>
-          • 主工作区目录（<code className="font-mono">{projectPath}</code>
+          • 主工作区目录（<code className="font-mono">{projectPath ?? '未绑定'}</code>
           ）：允许 AI 读写文件与生成交付物。
         </p>
         <p>
@@ -145,7 +145,7 @@ export function StudioAllowedPathsTabPanel({
 
       {allowedPaths.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-          暂未配置额外只读路径（当前仅允许访问项目主目录 {projectPath}）
+          暂未配置额外只读路径（当前仅允许访问项目主目录 {projectPath ?? '未绑定' }）
         </div>
       ) : (
         <div className="space-y-1.5">

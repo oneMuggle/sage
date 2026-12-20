@@ -231,17 +231,18 @@ class ProjectAdvisor:
         from backend.data.project_material_repo import ProjectMaterialRepository
         from backend.services.project_profiler import profile_project
 
-        try:
-            codebase = profile_project(project.path)
-        except Exception:
-            logger.debug("Failed to profile project %s", project.path, exc_info=True)
-            codebase = None
+        codebase = None
+        if project.path:
+            try:
+                codebase = profile_project(project.path)
+            except Exception:
+                logger.debug("Failed to profile project %s", project.path, exc_info=True)
 
         constraint_count = len(ProjectConstraintRepository().list_by_project(project_id))
         material_count = len(ProjectMaterialRepository().list_by_project(project_id))
         sessions = ProjectRepository().sessions_for_project(project.id, limit=5)
         session_count = ProjectRepository().session_stats().get(project.id, (0, None))[0]
-        wiki_root = Path(project.path) / "wiki"
+        wiki_root = Path(project.path) / "wiki" if project.path else None
 
         playbook_summary = None
         try:
@@ -302,7 +303,7 @@ class ProjectAdvisor:
                 "constraints": constraint_count,
                 "materials": material_count,
                 "profile_entries": profile_count,
-                "wiki_exists": wiki_root.is_dir(),
+                "wiki_exists": wiki_root.is_dir() if wiki_root is not None else False,
             },
             "sessions": {
                 "count": session_count,

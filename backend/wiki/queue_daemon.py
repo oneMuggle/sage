@@ -23,13 +23,21 @@ def _candidate_projects() -> List[Path]:
     try:
         from backend.data.project_repo import ProjectRepository
 
-        paths.update(Path(project.path) for project in ProjectRepository().list(limit=200))
+        paths.update(
+            Path(project.path)
+            for project in ProjectRepository().list(limit=200)
+            if project.path
+        )
     except Exception:  # noqa: BLE001 - registry unavailable → skip
         logger.debug("wiki queue daemon: project registry unavailable", exc_info=True)
     try:
         from backend.storage.recent_projects import load_recent
 
-        paths.update(Path(project.path) for project in load_recent())
+        paths.update(
+            Path(project.path)
+            for project in load_recent()
+            if getattr(project, "path", None)
+        )
     except Exception:  # noqa: BLE001 - registry unavailable → skip
         logger.debug("wiki queue daemon: recent projects unavailable", exc_info=True)
     return sorted(path for path in paths if path.is_dir())

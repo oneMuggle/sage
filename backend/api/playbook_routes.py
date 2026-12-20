@@ -169,7 +169,7 @@ def _project_or_404(project_id: str) -> Project:
     project = ProjectRepository().get(project_id)
     if project is None:
         raise _error(404, "project_not_found", "项目不存在")
-    if not Path(project.path).is_dir():
+    if project.path and not Path(project.path).is_dir():
         raise _error(410, "project_path_missing", "项目目录不存在或已被移动")
     return project
 
@@ -959,6 +959,8 @@ def export_project_playbook_to_wiki(project_id: str) -> PlaybookWikiExportRespon
 
     project = _project_or_404(project_id)
     snapshot = _active_snapshot_or_404(project.id)
+    if not project.path:
+        raise _error(409, "project_path_unset", "项目未绑定工作目录")
     root = Path(project.path)
     relative = "wiki/guides/playbook-handbook.md"
     target = root / relative

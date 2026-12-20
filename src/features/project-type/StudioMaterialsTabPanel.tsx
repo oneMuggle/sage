@@ -17,7 +17,7 @@ import { SemanticSearchPanel } from './SemanticSearchPanel';
 
 export interface StudioMaterialsTabPanelProps {
   projectId: string;
-  projectPath: string;
+  projectPath: string | null;
   projectType?: ProjectType;
 }
 
@@ -38,7 +38,7 @@ export function StudioMaterialsTabPanel({
   const handleCopyMaterialsMarkdown = async () => {
     const enabledItems = materials.filter((m) => m.enabled !== false);
     const lines = [
-      `# 项目资料摘要 (${projectPath})`,
+      `# 项目资料摘要 (${projectPath ?? '未绑定工作目录'})`,
       '',
       ...enabledItems.map((m, i) => `### ${i + 1}. ${m.id}\n${m.content}`),
     ];
@@ -61,7 +61,7 @@ export function StudioMaterialsTabPanel({
         setMaterials([]);
       }
     }
-    if (typeof projectApi?.getWorkspaceOverview === 'function') {
+    if (projectPath && typeof projectApi?.getWorkspaceOverview === 'function') {
       try {
         const ov = await projectApi.getWorkspaceOverview(projectId);
         const paths = Array.from(
@@ -75,7 +75,7 @@ export function StudioMaterialsTabPanel({
         setDiscoverablePaths([]);
       }
     }
-  }, [projectId]);
+  }, [projectId, projectPath]);
 
   useEffect(() => {
     void loadMaterials();
@@ -83,7 +83,7 @@ export function StudioMaterialsTabPanel({
 
   const handleAddFromFile = async (targetPath?: string) => {
     const rel = (targetPath ?? filePathInput).trim();
-    if (!rel || addingFile || typeof projectApi?.addMaterialFromFile !== 'function') return;
+    if (!projectPath || !rel || addingFile || typeof projectApi?.addMaterialFromFile !== 'function') return;
     setAddingFile(true);
     try {
       await projectApi.addMaterialFromFile(projectId, rel);
@@ -160,7 +160,7 @@ export function StudioMaterialsTabPanel({
     <div className="space-y-3" data-testid="project-materials-studio-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
         <div>
-          项目资料库（绑定工作区 <code className="font-mono">{projectPath}</code>
+          项目资料库（工作区 <code className="font-mono">{projectPath ?? '未绑定'}</code>
           ）：支持提取工作区文件或直接录入文本片段，按需勾选是否参与本轮对话上下文。
         </div>
         {materials.length > 0 && (
@@ -221,6 +221,7 @@ export function StudioMaterialsTabPanel({
           type="text"
           value={filePathInput}
           onChange={(e) => setFilePathInput(e.target.value)}
+          disabled={!projectPath}
           placeholder="输入工作区相对路径一键提取入库（如 01_literature/references.bib 或 01_原始依据与佐证/合同.docx）"
           data-testid="studio-material-file-input"
           className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-mono"
@@ -228,7 +229,7 @@ export function StudioMaterialsTabPanel({
         <Button
           size="sm"
           onClick={() => void handleAddFromFile()}
-          disabled={!filePathInput.trim() || addingFile}
+          disabled={!projectPath || !filePathInput.trim() || addingFile}
           data-testid="studio-material-file-add"
         >
           <FilePlus2 className="mr-1 h-3.5 w-3.5" />

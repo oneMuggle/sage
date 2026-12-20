@@ -349,7 +349,7 @@ function ProjectRow({
       }}
       style={depth > 0 ? { paddingLeft: 6 + depth * 12 } : undefined}
       className="group flex items-center gap-1 mx-1.5 px-1.5 py-1.5 rounded cursor-pointer hover:bg-bg-hover"
-      title={`${project.name}\n${project.path}`}
+      title={`${project.name}\n${project.path ?? '未绑定工作目录（虚拟项目）'}`}
     >
       <button
         type="button"
@@ -399,7 +399,9 @@ function ProjectRow({
             />
           )}
         </div>
-        <div className="text-ui-2xs text-muted truncate">{project.path}</div>
+        <div className="text-ui-2xs text-muted truncate">
+          {project.path ?? '未绑定工作目录（虚拟项目）'}
+        </div>
       </div>
       {project.sessionCount > 0 && (
         <span

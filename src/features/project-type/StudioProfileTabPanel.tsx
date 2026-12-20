@@ -82,7 +82,7 @@ const PROFILE_PRESETS_BY_TYPE: Record<ProjectType, ProfilePresetItem[]> = {
 };
 
 export interface StudioProfileTabPanelProps {
-  projectPath: string;
+  projectPath: string | null;
   projectType?: ProjectType;
   /** M2: AI 知识提取需要 projectId 调用后端 API */
   projectId?: string;
@@ -150,7 +150,7 @@ export function StudioProfileTabPanel({
 
   const handleCopyMarkdown = async () => {
     const lines = [
-      `# MEMORY.md (${projectPath})`,
+      `# MEMORY.md (${projectPath ?? '未绑定工作目录'})`,
       '',
       ...filteredEntries.map(
         (e) => `- **[${CATEGORY_LABELS[e.category] ?? e.category} (${e.category})]** ${e.content}`,
@@ -170,7 +170,7 @@ export function StudioProfileTabPanel({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
         <div>
           项目级长期记忆（<code className="font-mono">MEMORY.md</code> · 绑定路径{' '}
-          <code className="font-mono">{projectPath}</code>
+              <code className="font-mono">{projectPath ?? '未绑定工作目录（虚拟项目）'}</code>
           ），仅在当前项目会话中注入系统提示词，保障跨项目语境隔离与 Prefix Cache 命中率。
         </div>
         {profileEntries.length > 0 && (
@@ -247,7 +247,7 @@ export function StudioProfileTabPanel({
                   setSavedL4Bundle(true);
                   if (typeof projectApi?.addMaterial === 'function') {
                     const md = [
-                      `# 项目记忆快照 (${projectPath})`,
+      `# 项目记忆快照 (${projectPath ?? '未绑定工作目录'})`,
                       ...filteredEntries.map(
                         (e) =>
                           `- [${CATEGORY_LABELS[e.category] ?? e.category}] ${e.content}`,
@@ -396,7 +396,7 @@ export function StudioProfileTabPanel({
               if (typeof projectApi?.addMaterial === 'function') {
                 try {
                   await projectApi.addMaterial(projectId, {
-                    content: `# ${blueprint.label} · 上下文护栏支柱 (${projectPath})\n${blueprint.contextPillars.map((p) => `- ${p}`).join('\n')}`,
+      content: `# ${blueprint.label} · 上下文护栏支柱 (${projectPath ?? '未绑定工作目录'})\n${blueprint.contextPillars.map((p) => `- ${p}`).join('\n')}`,
                   });
                 } catch {
                   // ignore in test/offline mode
