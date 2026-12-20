@@ -103,14 +103,14 @@ export function ObservationBrowser() {
                 )}
                 <span className="flex-1 text-xs text-text">{obs.content}</span>
                 <span
-                  className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary"
+                  className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-ui-2xs text-primary"
                   data-testid={`observation-proof-${obs.id}`}
                 >
                   证据×{obs.proofCount}
                 </span>
                 {obs.stale && (
                   <span
-                    className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning"
+                    className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-ui-2xs text-warning"
                     data-testid={`observation-stale-${obs.id}`}
                   >
                     待整合
@@ -123,19 +123,19 @@ export function ObservationBrowser() {
                   data-testid={`observation-detail-${obs.id}`}
                 >
                   {detailLoadingId === obs.id && !detail && (
-                    <div className="text-[11px] text-text-secondary">加载证据…</div>
+                    <div className="text-ui-xs text-text-secondary">加载证据…</div>
                   )}
                   {detail && (
                     <>
                       <div>
-                        <div className="mb-1 text-[11px] font-medium text-text-secondary">
+                        <div className="mb-1 text-ui-xs font-medium text-text-secondary">
                           证据来源
                         </div>
                         <ul className="flex flex-col gap-1">
                           {detail.sources.map((src) => (
                             <li
                               key={src.id}
-                              className="text-[11px] text-text-secondary"
+                              className="text-ui-xs text-text-secondary"
                               data-testid={`observation-source-${src.id}`}
                             >
                               {src.missing
@@ -147,7 +147,7 @@ export function ObservationBrowser() {
                       </div>
                       {detail.history.length > 0 && (
                         <div>
-                          <div className="mb-1 text-[11px] font-medium text-text-secondary">
+                          <div className="mb-1 text-ui-xs font-medium text-text-secondary">
                             演进史
                           </div>
                           <ul className="flex flex-col gap-1">
@@ -155,7 +155,7 @@ export function ObservationBrowser() {
                               <li
                                 // 历史快照按替换顺序倒序，内容可能重复 —— 用下标兜底 key
                                 key={`${obs.id}-history-${idx}`}
-                                className="text-[11px] text-text-secondary"
+                                className="text-ui-xs text-text-secondary"
                                 data-testid={`observation-history-${obs.id}-${idx}`}
                               >
                                 {`- ${h.content.slice(0, 120)}`}
