@@ -65,9 +65,10 @@ missing_sides / minor_major_boundary` 等语义期望。
 - [§197 修订 patch 闭环](./197-revision-patch-loop.md)
 - [§198 选题真实文献](./198-ideation-real-literature.md)
 
-## 七、M1 批次扩容：14 类 70 例（2026-12-20）
+## 七、M1 批次扩容：14 类 75 例（2026-12-20）
 
 - 新增 4 类（评估器拆到 `backend/research_pipeline/benchmark_ext.py`，主文件守 800 行棘轮）：
-  `integrity_gate`（6 例，完整性门控阻塞/override/零容忍）、`revision_drift`（5 例，
-  强度梯子/token 守恒/处置）、`claim_audit`（5 例，分级/未引断言/分层采样）、
-  `novelty_check`（5 例，overlap/level/词项解析/双通道窗）；总计 14 类 70 例全绿。
+  `integrity_gate`（6 例，完整性门控阻塞/override/零容忍）、`revision_drift`（7 例，
+  强度梯子含 plain↔proves 转换 / token 守恒与 token_pending / 处置）、`claim_audit`
+  （6 例，分级/未引断言含 CJK-英文混写/分层采样）、`novelty_check`（7 例，
+  overlap 含短词边界/level/词项解析/双通道窗含空通道回退）；总计 14 类 75 例全绿。

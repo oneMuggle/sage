@@ -252,3 +252,77 @@ def test_unknown_stage_does_not_record_artifact():
     )
     artifacts = client.get(f"{BASE}/p1/artifacts").json()["artifacts"]
     assert [a for a in artifacts if a["kind"] == "integrity_report"] == []
+
+
+def test_override_rejects_cross_project_report():
+    client = _make_client(_suspected_judge)
+    _init(client, "p1")
+    _init(client, "p2")
+    data = client.post(
+        f"{BASE}/p1/integrity-check",
+        json={"paper_content": "草稿正文", "stage": "pre_integrity"},
+    ).json()
+    resp = client.post(
+        f"{BASE}/p2/integrity-check/override",
+        json={
+            "report_id": data["report_id"],
+            "mode": "M1",
+            "action": "override_with_reason",
+            "reason": "跨项目改别人的报告",
+        },
+    )
+    assert resp.status_code == 404
+    # 原项目报告未被改动
+    resp = client.post(
+        f"{BASE}/p1/integrity-check/override",
+        json={
+            "report_id": data["report_id"],
+            "mode": "M1",
+            "action": "override_with_reason",
+            "reason": "正常复核",
+        },
+    )
+    assert resp.status_code == 200
+    assert [o["mode"] for o in resp.json()["overrides"]] == ["M1"]
+
+
+def test_fix_action_allowed_on_fail_but_does_not_clear():
+    client = _make_client(_fail_m2_judge)
+    _init(client)
+    data = client.post(
+        f"{BASE}/p1/integrity-check",
+        json={"paper_content": "草稿正文", "stage": "pre_integrity"},
+    ).json()
+    resp = client.post(
+        f"{BASE}/p1/integrity-check/override",
+        json={
+            "report_id": data["report_id"],
+            "mode": "M2",
+            "action": "fix",
+            "reason": "",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["passed"] is False
+    assert body["failure_count"] == 1
+    assert body["overrides"][0]["action"] == "fix"
+
+
+def test_override_reason_length_is_bounded():
+    client = _make_client(_suspected_judge)
+    _init(client)
+    data = client.post(
+        f"{BASE}/p1/integrity-check",
+        json={"paper_content": "草稿正文", "stage": "pre_integrity"},
+    ).json()
+    resp = client.post(
+        f"{BASE}/p1/integrity-check/override",
+        json={
+            "report_id": data["report_id"],
+            "mode": "M1",
+            "action": "override_with_reason",
+            "reason": "x" * 5000,
+        },
+    )
+    assert resp.status_code == 422

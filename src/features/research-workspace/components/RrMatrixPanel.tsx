@@ -167,6 +167,7 @@ export function RrMatrixPanel({ session, report, draft, previousDraft }: RrMatri
                   : matrix.drift.status === 'disposed'
                     ? `发现 ${matrix.drift.findings.length} 条漂移，已全部处置`
                     : `发现 ${matrix.drift.findings.length} 条漂移，${matrix.drift.pending_count} 条待处置`}
+                {matrix.drift.token_pending ? '；数字/引用 token 发生变化，待确认' : ''}
               </p>
               {matrix.drift.findings.length > 0 && (
                 <ul className="mt-1 space-y-1 text-text-muted">

@@ -169,3 +169,98 @@ def test_rr_matrix_includes_drift_when_previous_draft_given():
     no_prev = build_rr_matrix(session, draft=new)
     assert no_prev.drift is None
     assert no_prev.to_dict()["drift"] is None
+
+
+def test_detect_plain_to_strength_phrase_transitions():
+    strengthened = detect_claim_strength_drift(
+        "The method improves accuracy.", "The method proves accuracy."
+    )
+    assert [f.kind for f in strengthened] == ["strengthened"]
+    assert strengthened[0].old_strength == -1
+    assert strengthened[0].new_strength == 5
+
+    weakened = detect_claim_strength_drift(
+        "The method proves accuracy.", "The method improves accuracy."
+    )
+    assert [f.kind for f in weakened] == ["weakened"]
+
+
+def test_month_name_not_treated_as_hedge():
+    findings = detect_claim_strength_drift(
+        "In May 2024, the method reduces error.",
+        "In May 2024, the method lowers error.",
+    )
+    assert findings == []
+    lost = detect_claim_strength_drift(
+        "In May 2024, the method may reduce error.",
+        "In May 2024, the method reduces error.",
+    )
+    assert [f.kind for f in lost] == ["hedge_lost"]
+
+
+def test_chinese_caveat_false_positive_guards():
+    # 「不过滤」里的「不过」不算 caveat——只删了「然而」应判 caveat_removed
+    findings = detect_claim_strength_drift(
+        "本方法不过滤噪声，然而效果更好。", "本方法不过滤噪声，效果更好。"
+    )
+    assert [f.kind for f in findings] == ["caveat_removed"]
+
+
+def test_split_sentences_keeps_abbreviations():
+    sentences = split_sentences("Smith et al. 2024 showed gains. Next sentence here.")
+    assert sentences == ["Smith et al. 2024 showed gains.", "Next sentence here."]
+
+
+def test_tokens_only_change_makes_status_pending_and_ack_disposes():
+    old = "准确率达到 92%。"
+    new = "准确率达到 95%。"
+    report = assess_revision_drift(old, new)
+    assert report["status"] == "pending"
+    assert report["token_pending"] is True
+    assert report["pending_count"] == 0
+    acked = assess_revision_drift(
+        old,
+        new,
+        [
+            DriftDisposition(
+                kind="token_change",
+                old_text="",
+                action="authorize_with_reason",
+                reason="审稿人更正数据",
+            )
+        ],
+    )
+    assert acked["status"] == "disposed"
+    assert acked["token_pending"] is False
+
+
+def test_rr_matrix_endpoint_tolerates_null_drift_fields():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.revision_coach.router import (
+        SessionStore,
+        create_revision_coach_router,
+    )
+
+    store = SessionStore()
+    session = RevisionSession(id="rs-null", project_id="p1", roadmap=("x",), rounds=())
+    store._sessions["rs-null"] = session  # 预置会话（避免跨 loop 触发 LazyLock）
+
+    async def llm(prompt: str) -> str:
+        return "{}"
+
+    app = FastAPI()
+    app.include_router(create_revision_coach_router(lambda: llm, store))
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/revision-coach/rs-null/rr-matrix",
+        json={
+            "draft": "d",
+            "findings": [],
+            "previous_draft": None,
+            "drift_dispositions": None,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["drift"] is None

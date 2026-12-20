@@ -589,7 +589,7 @@ def create_research_pipeline_router(
             llm_judge=llm_judge,
             paper_keys=paper_keys,
         )
-        await integrity_reports.save(report)
+        await integrity_reports.save(report, project_id)
         await record_integrity_artifact(_artifact_store(), project_id, report)
         return to_integrity_response(report)
 

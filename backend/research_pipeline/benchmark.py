@@ -515,6 +515,7 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             "kinds",
             "pending_count",
             "token_ok",
+            "token_pending",
             "ok",
             "numbers_added",
             "numbers_removed",

@@ -252,6 +252,8 @@ export interface DriftAssessmentView {
   findings: DriftFindingView[];
   pending: DriftFindingView[];
   pending_count: number;
+  /** 数字/引用 token 发生变化且尚无 token_change 处置确认。 */
+  token_pending?: boolean;
   token_conservation: {
     ok: boolean;
     numbers: { added: string[]; removed: string[] };

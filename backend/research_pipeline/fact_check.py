@@ -55,26 +55,35 @@ HIGH_WARN_KINDS = (
 #: 内联引用标记（用于判断 unverifiable 断言是否带具体引用）。
 _CITE_TOKEN_RE = re.compile(r"\[cite:[A-Za-z0-9_-]+\]")
 
-#: 实证动词（未引断言扫描用）：英文按词边界，中文按子串。
+#: 实证动词（未引断言扫描用）：英文按字母边界，中文按子串。
 _ASSERTION_VERBS_EN = (
+    "shows",
     "showed",
+    "demonstrates",
     "demonstrated",
+    "observes",
     "observed",
+    "proves",
     "proved",
+    "confirms",
     "confirmed",
+    "finds",
     "found",
+    "reveals",
     "revealed",
 )
 _ASSERTION_VERBS_ZH = ("表明", "显示", "证明", "证实", "发现")
+#: 英文词按字母边界（Python \b 与 CJK 同属 \w——用字母边界避免「实验shows显著提升」漏判）。
 _ASSERTION_EN_RE = re.compile(
-    r"\b(?:" + "|".join(_ASSERTION_VERBS_EN) + r")\b", re.IGNORECASE
+    r"(?<![A-Za-z])(?:" + "|".join(_ASSERTION_VERBS_EN) + r")(?![A-Za-z])",
+    re.IGNORECASE,
 )
 
 #: 高影响 claim 判定（数值 / 引用 / 因果或证明类动词）→ 采样必检。
 _HIGH_IMPACT_RE = re.compile(
     r"\d+(?:\.\d+)?%?"
     r"|\[cite:"
-    r"|\b(?:causes?|leads?\s+to|determines?|proves?|demonstrates?|shows?)\b"
+    r"|(?<![A-Za-z])(?:causes?|leads?\s+to|determines?|proves?|demonstrates?|shows?)(?![A-Za-z])"
     r"|导致|决定|证明|证实|显著",
     re.IGNORECASE,
 )
@@ -458,10 +467,13 @@ async def run_fact_check(
     ``sampling``：``stratified``（默认，高影响 claim 全取 + 等距桶哨兵）或
     ``head``（按出现顺序取前 N 条）。
     """
+    all_claims = extract_claims(draft, max_claims=max(max_claims * 5, 100))
     if sampling == "head":
-        claim_list = extract_claims(draft, max_claims=max_claims)
+        claim_list = all_claims[:max_claims]
     else:
-        claim_list = select_claims_for_audit(draft, max_claims=max_claims)
+        picked = set(select_claims_for_audit(draft, max_claims=max_claims))
+        # 采样只决定「选哪些」，结果保持稿件文档顺序（展示/断言契约不变）
+        claim_list = [claim for claim in all_claims if claim in picked]
     allowed_keys: List[str] = []
     for paper in papers or ():
         key = str(_get(paper, "paper_key", "") or "").strip()

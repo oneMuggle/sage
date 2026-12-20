@@ -25,8 +25,10 @@ import json
 import re
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 #: 新颖性拆解四轴
@@ -195,11 +197,22 @@ def deterministic_query_terms(
 def _terms_for_channel(
     terms: NoveltyQueryTerms, channel: Optional[str]
 ) -> Tuple[str, ...]:
-    if channel == "signature":
+    """通道词项：该通道为空时回退到全部词项（避免空通道把候选判 0 分丢弃）。"""
+    if channel == "signature" and terms.signature_terms:
         return terms.signature_terms
-    if channel == "alias":
+    if channel == "alias" and terms.alias_terms:
         return terms.alias_terms
     return terms.signature_terms + terms.alias_terms
+
+
+@lru_cache(maxsize=512)
+def _term_pattern(term: str) -> re.Pattern:
+    """英文词项按字母边界匹配（防 AI 命中 training）；CJK 按子串匹配。"""
+    norm = _normalize(term)
+    if all(ord(char) < 128 for char in norm):
+        body = r"\s+".join(re.escape(part) for part in norm.split(" "))
+        return re.compile(r"(?<![A-Za-z])" + body + r"(?![A-Za-z])")
+    return re.compile(re.escape(norm))
 
 
 def score_overlap(
@@ -219,7 +232,7 @@ def score_overlap(
         norm_term = _normalize(term)
         if len(norm_term) >= 4 and norm_term == normalized_title:
             return 4
-    matched = {t for t in relevant if _normalize(t) in text}
+    matched = {t for t in relevant if _term_pattern(t).search(text)}
     return min(4, len(matched))
 
 
@@ -239,12 +252,14 @@ def level_label(level: Optional[int]) -> str:
 def _candidate_age_months(
     candidate: CollisionCandidate, now_year: int, now_month: int
 ) -> Optional[int]:
+    """候选距今年龄（月）。缺月份按年末最晚可能（12 月）处理——当前年论文
+    不因缺月份被误算成 11 个月而错归旧窗（保守保留在近窗）。"""
     if candidate.year is None:
         return None
     month = (
         candidate.month
         if isinstance(candidate.month, int) and 1 <= candidate.month <= 12
-        else 1
+        else 12
     )
     age = (now_year - candidate.year) * 12 + (now_month - month)
     return max(0, age)
@@ -395,17 +410,28 @@ def _year_month_from_date(date_text: Any) -> Tuple[Optional[int], Optional[int]]
 def openalex_search(
     terms: NoveltyQueryTerms, *, per_query: int = 10
 ) -> List[Dict[str, Any]]:
-    """默认检索实现：OpenAlex 关键词检索（fail-soft，失败返回空列表）。"""
+    """默认检索实现：OpenAlex 关键词检索（fail-soft，失败返回空列表）。
+
+    各查询词并发请求（线程池），最坏延迟 ≈ 单请求超时而非 N× 串行。
+    """
     queries = list(terms.signature_terms[:3]) + list(terms.alias_terms[:2])
-    seen: set = set()
-    out: List[Dict[str, Any]] = []
+    if not queries:
+        return []
     select = "title,publication_year,publication_date,doi"
-    for query in queries:
+
+    def _fetch(query: str) -> Any:
         url = (
             f"{OPENALEX_API}?search={urllib.parse.quote(query)}"
             f"&per-page={per_query}&select={select}"
         )
-        data = _http_get_json(url)
+        return _http_get_json(url)
+
+    with ThreadPoolExecutor(max_workers=min(len(queries), 5)) as pool:
+        responses = list(pool.map(_fetch, queries))
+
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for data in responses:
         if not isinstance(data, dict):
             continue
         for work in data.get("results") or ():
@@ -503,7 +529,7 @@ async def run_novelty_check(
         if inspect.iscoroutinefunction(search_fn):
             raw_candidates = await search_fn(terms)
         else:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             raw_candidates = await loop.run_in_executor(None, search_fn, terms)
     except Exception as exc:  # noqa: BLE001 — 检索失败不阻塞
         return _unverified_report(

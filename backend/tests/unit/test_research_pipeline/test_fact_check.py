@@ -354,3 +354,21 @@ def test_run_fact_check_reports_audit_blocks_export():
     assert finding["warn_kind"] == "claim_not_supported"
     assert result["claims"][0]["severity"] == "high"
     assert result["claims"][0]["warn_kind"] == "claim_not_supported"
+
+
+def test_scan_uncited_assertions_handles_cjk_adjacent_english():
+    findings = scan_uncited_assertions("实验shows显著提升。")
+    assert findings == [{"claim": "实验shows显著提升。", "trigger": "shows"}]
+
+
+def test_run_fact_check_keeps_document_order_with_stratified_sampling():
+    draft = (
+        "普通论断甲内容足够长。\n"
+        "普通论断乙内容足够长。\n"
+        "普通论断丙内容足够长。\n"
+        "该方法把准确率提高到 92%。"
+    )
+    result = asyncio.run(run_fact_check(draft, max_claims=2))
+    claims = [item["claim"] for item in result["claims"]]
+    # 选中的是高影响末句 + 一个哨兵，但结果按文档顺序排列
+    assert claims == ["普通论断甲内容足够长。", "该方法把准确率提高到 92%。"]

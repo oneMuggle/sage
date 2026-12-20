@@ -123,15 +123,15 @@ class DriftDispositionInput(BaseModel):
     kind: str
     old_text: str
     action: str
-    reason: str = ""
+    reason: str = Field(default="", max_length=2000)
 
 
 class RrMatrixRequest(BaseModel):
     draft: str = ""
     findings: List[RrFindingInput] = Field(default_factory=list)
-    #: 修订前稿件；提供时附带修订防漂移评估（drift）。
-    previous_draft: str = ""
-    drift_dispositions: List[DriftDispositionInput] = Field(default_factory=list)
+    #: 修订前稿件；提供时附带修订防漂移评估（drift）。宽容 null（旧客户端）。
+    previous_draft: Optional[str] = ""
+    drift_dispositions: Optional[List[DriftDispositionInput]] = None
 
 
 class DriftCheckRequest(BaseModel):
@@ -288,12 +288,12 @@ def create_revision_coach_router(
     @router.post("/{session_id}/rr-matrix", response_model=RrMatrixResponse)
     async def rr_matrix(session_id: str, body: RrMatrixRequest):
         session = await _require_session(session_store, session_id)
-        dispositions = _to_dispositions(body.drift_dispositions)
+        dispositions = _to_dispositions(body.drift_dispositions or [])
         matrix = build_rr_matrix(
             session,
             draft=body.draft,
             findings=body.findings,
-            previous_draft=body.previous_draft,
+            previous_draft=body.previous_draft or "",
             drift_dispositions=dispositions,
         )
         return RrMatrixResponse(

@@ -281,6 +281,13 @@ async def test_override_requires_reason_and_rejects_fail():
         apply_override(report, "M99", OverrideAction.FIX)
 
 
+async def test_fix_action_allowed_on_fail_and_does_not_clear():
+    failed = await run_all_modes(PAPER, llm_judge=_fail_only_m2_judge)
+    updated = apply_override(failed, "M2", OverrideAction.FIX, "")
+    assert updated.passed is False
+    assert [r.mode.value for r in updated.failures] == ["M2"]
+
+
 async def test_fix_action_does_not_clear_and_latest_override_wins():
     report = await run_all_modes(PAPER, llm_judge=_suspected_judge)
     updated = apply_override(report, "M1", OverrideAction.OVERRIDE_WITH_REASON, "复核")

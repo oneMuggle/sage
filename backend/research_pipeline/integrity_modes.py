@@ -392,9 +392,10 @@ def apply_override(
     reason_text = (reason or "").strip()
     if action_enum in _CLEARING_ACTIONS and not reason_text:
         raise ValueError(f"处置动作 {action_enum.value} 必须提供非空理由")
-    if result.verdict == ModeVerdict.FAIL:
+    if result.verdict == ModeVerdict.FAIL and action_enum in _CLEARING_ACTIONS:
         raise ValueError(
-            f"{mode_enum.value} 为 FAIL，不可 override：请修改稿件后重跑检查"
+            f"{mode_enum.value} 为 FAIL，不可 override 清除：请修改稿件后重跑检查"
+            "（可用 fix 记录回炉决定）"
         )
     if (
         action_enum == OverrideAction.ACCEPT_INSUFFICIENT

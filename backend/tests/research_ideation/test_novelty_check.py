@@ -292,3 +292,35 @@ def test_router_novelty_check_bad_session_id():
         json={"session_id": "not-a-uuid"},
     )
     assert resp.status_code == 400
+
+
+def test_score_overlap_short_ascii_terms_use_word_boundary():
+    terms = NoveltyQueryTerms(signature_terms=("AI",), alias_terms=())
+    assert score_overlap(terms, CollisionCandidate(title="training data pipeline")) == 0
+    assert score_overlap(terms, CollisionCandidate(title="an AI system for X")) == 1
+
+
+def test_filter_empty_channel_falls_back_to_all_terms():
+    terms = NoveltyQueryTerms(signature_terms=("graph memory",), alias_terms=())
+    candidates = [CollisionCandidate(title="graph memory survey", year=2024, month=6)]
+    scored = filter_and_score(candidates, terms, NOW)
+    assert [c.title for c in scored] == ["graph memory survey"]
+    assert scored[0].channel == "alias"
+    assert scored[0].overlap == 1
+
+
+def test_filter_alias_only_terms_score_recent_candidates():
+    terms = NoveltyQueryTerms(signature_terms=(), alias_terms=("memory graph",))
+    candidates = [
+        CollisionCandidate(title="memory graph survey", year=2026, month=10)
+    ]
+    scored = filter_and_score(candidates, terms, NOW)
+    assert [c.title for c in scored] == ["memory graph survey"]
+    assert scored[0].channel == "signature"
+
+
+def test_filter_missing_month_treated_as_recent():
+    terms = NoveltyQueryTerms(signature_terms=("graph memory",), alias_terms=())
+    candidates = [CollisionCandidate(title="graph memory 2026", year=2026, month=None)]
+    scored = filter_and_score(candidates, terms, NOW)
+    assert [c.channel for c in scored] == ["signature"]

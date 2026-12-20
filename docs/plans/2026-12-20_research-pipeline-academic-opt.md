@@ -285,8 +285,8 @@
 
 ### 验收
 
-- [x] `python -m backend.research_pipeline.benchmark` 全绿（14 类 70 例全部通过）
-- [x] 新增/受影响 pytest 全绿（519 passed；sage-backend 环境）
+- [x] `python -m backend.research_pipeline.benchmark` 全绿（14 类 75 例全部通过）
+- [x] 新增/受影响 pytest 全绿（535 passed；sage-backend 环境）
 - [x] `node scripts/architecture-check.mjs` 通过（文件行数棘轮；benchmark 评估器拆至 `benchmark_ext.py`）
 - [x] 前端 `tsc --noEmit` / vitest 相关用例通过 / eslint 通过
 - [x] 技术文档同步（§190 §十三 / §194 §七 / §197 §八 / §198 §七 / §199 §七 + README）

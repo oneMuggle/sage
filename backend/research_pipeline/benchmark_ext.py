@@ -120,6 +120,7 @@ def eval_revision_drift(case: Dict[str, Any]) -> Dict[str, Any]:
         "kinds": [finding["kind"] for finding in report["findings"]],
         "pending_count": report["pending_count"],
         "token_ok": report["token_conservation"]["ok"],
+        "token_pending": report.get("token_pending", False),
     }
 
 

@@ -92,7 +92,11 @@
   - `check_token_conservation(old, new)`：数值 token（先剥离 `[cite:...]` 避免引用
     key 数字混入）与 `[cite:key]` 的多重集增删；
   - `assess_revision_drift(old, new, dispositions)`：`status ∈ clean|pending|disposed`；
-    `restore` / 带非空理由的 `authorize_with_reason` 算已处置，`pause` 或缺理由留待处置。
+    `restore` / 带非空理由的 `authorize_with_reason` 算已处置，`pause` 或缺理由留待处置；
+    数字/引用 token 发生变化也令 `status` 非 clean（`token_pending=true`），需
+    `kind="token_change"` 的处置确认；强度比较把「无显式强度短语（-1）」按中性基线 1
+    处理（plain → proves 判 strengthened、proves → plain 判 weakened）；hedge 检测先
+    剥离大写月份名（防 "May 2024" 误作情态词），中文「但/不过」带负向断言防「不但/不过滤」误报。
 - `build_rr_matrix(..., previous_draft, drift_dispositions)` 增 `drift` 字段；
   `POST /revision-coach/{id}/rr-matrix` 请求/响应补字段；新增独立端点
   `POST /api/v1/revision-coach/drift-check`（IPC `revision_coach_drift_check`）。

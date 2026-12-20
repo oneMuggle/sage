@@ -240,6 +240,7 @@ Self-Reflection）。**设计取舍**：不新增第 10 个状态机阶段（保
   observed/found/revealed + 表明/显示/证明/证实/发现）无 `[cite:key]` → advisory 列表。
 - `select_claims_for_audit(draft, max_claims)` 分层采样（默认）：高影响 claim
   （数值/引用标记/因果或证明类动词）全取 + 其余等距桶哨兵补足；`sampling="head"` 保留旧行为。
+  `run_fact_check` 结果保持稿件文档顺序（采样只决定「选哪些」）。
 - `run_fact_check` 结果项增 `defect_stage/retrieval_method/severity/warn_kind`，
   顶层增 `audit: {high_warn_count, blocks_export, findings, uncited_assertions}`；
   单环节 fact-check DTO 透传（`FactCheckAuditDTO`）。

@@ -141,8 +141,8 @@ export const revisionCoachApi = {
         session_id: sessionId,
         draft: payload.draft,
         findings: payload.findings ?? [],
-        previous_draft: payload.previousDraft ?? null,
-        drift_dispositions: payload.driftDispositions ?? null,
+        previous_draft: payload.previousDraft ?? '',
+        drift_dispositions: payload.driftDispositions ?? [],
       });
     } catch (error) {
       throw handleApiError(error);

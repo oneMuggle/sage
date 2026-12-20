@@ -1267,6 +1267,86 @@
           }
         ]
       }
+    },
+    {
+      "kind": "revision_drift",
+      "name": "drift_plain_to_proves_strengthened",
+      "old": "The method improves accuracy.",
+      "new": "The method proves accuracy.",
+      "expected": {
+        "status": "pending",
+        "kinds": [
+          "strengthened"
+        ],
+        "pending_count": 1,
+        "token_ok": true
+      }
+    },
+    {
+      "kind": "revision_drift",
+      "name": "drift_tokens_only_pending",
+      "old": "准确率达到 92%。",
+      "new": "准确率达到 95%。",
+      "expected": {
+        "status": "pending",
+        "pending_count": 0,
+        "token_pending": true
+      }
+    },
+    {
+      "kind": "novelty_check",
+      "name": "novelty_overlap_short_ascii_boundary",
+      "op": "overlap",
+      "terms": {
+        "signature_terms": [
+          "AI"
+        ],
+        "alias_terms": []
+      },
+      "title": "training data pipeline",
+      "expected": {
+        "overlap": 0
+      }
+    },
+    {
+      "kind": "novelty_check",
+      "name": "novelty_filter_signature_only_alias_window",
+      "op": "filter",
+      "terms": {
+        "signature_terms": [
+          "graph memory"
+        ],
+        "alias_terms": []
+      },
+      "now": "2026-12-20",
+      "candidates": [
+        {
+          "title": "graph memory survey",
+          "year": 2024,
+          "month": 6
+        }
+      ],
+      "expected": {
+        "kept": [
+          {
+            "title": "graph memory survey",
+            "channel": "alias",
+            "overlap": 1
+          }
+        ]
+      }
+    },
+    {
+      "kind": "claim_audit",
+      "name": "claim_audit_uncited_cjk_english_mix",
+      "op": "uncited",
+      "draft": "实验shows显著提升。",
+      "expected": {
+        "count": 1,
+        "triggers": [
+          "shows"
+        ]
+      }
     }
   ]
 }

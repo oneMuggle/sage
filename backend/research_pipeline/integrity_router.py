@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections import OrderedDict
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 #: 报告存储上限（进程内存，超出按最旧淘汰）。
 MAX_STORED_REPORTS = 200
+
+#: 人工裁定理由最大长度（防超长文本写入产物/过程记录）。
+MAX_OVERRIDE_REASON_CHARS = 2000
 
 #: 可在产物链登记的完整性阶段（与 handoff 白名单一致）。
 _INTEGRITY_STAGES = ("pre_integrity", "post_integrity")
@@ -80,22 +83,30 @@ class OverrideRequest(BaseModel):
     report_id: str
     mode: str
     action: str
-    reason: str = ""
+    reason: str = Field(default="", max_length=MAX_OVERRIDE_REASON_CHARS)
 
 
 class IntegrityReportStore:
-    """按 report_id 暂存完整性报告（进程内存，本机单用户场景）。"""
+    """按 report_id 暂存完整性报告（进程内存，本机单用户场景）。
+
+    每条记录带归属 ``project_id``：override 端点据此拒绝跨项目修改报告。
+    ``apply_override`` 在锁内完成 read-modify-write，并发裁定不会互相覆盖。
+    """
 
     def __init__(self, max_entries: int = MAX_STORED_REPORTS) -> None:
-        self._reports: OrderedDict[str, IntegrityModesReport] = OrderedDict()
+        self._reports: OrderedDict[str, Tuple[str, IntegrityModesReport]] = (
+            OrderedDict()
+        )
         self._max_entries = max_entries
         self._lock = LazyLock()
 
-    async def save(self, report: IntegrityModesReport) -> IntegrityModesReport:
+    async def save(
+        self, report: IntegrityModesReport, project_id: str = ""
+    ) -> IntegrityModesReport:
         if not report.report_id:
             return report
         async with self._lock:
-            self._reports[report.report_id] = report
+            self._reports[report.report_id] = (project_id, report)
             self._reports.move_to_end(report.report_id)
             while len(self._reports) > self._max_entries:
                 self._reports.popitem(last=False)
@@ -103,7 +114,36 @@ class IntegrityReportStore:
 
     async def get(self, report_id: str) -> Optional[IntegrityModesReport]:
         async with self._lock:
-            return self._reports.get(report_id)
+            entry = self._reports.get(report_id)
+            return entry[1] if entry else None
+
+    async def apply_override(
+        self,
+        report_id: str,
+        project_id: str,
+        mode: str,
+        action: str,
+        reason: str = "",
+    ) -> IntegrityModesReport:
+        """原子 read-modify-write：归属校验 + 追加裁定 + 回存（单锁内完成）。
+
+        Raises
+        ------
+        LookupError
+            报告不存在，或不属于 ``project_id``（防跨项目修改）。
+        ValueError
+            裁定本身非法（见 ``integrity_modes.apply_override``）。
+        """
+        async with self._lock:
+            entry = self._reports.get(report_id)
+            if entry is None:
+                raise LookupError(f"完整性报告不存在或已过期: {report_id}")
+            owner, report = entry
+            if owner and owner != project_id:
+                raise LookupError(f"完整性报告不存在或不属于该项目: {report_id}")
+            updated = apply_override(report, mode, action, reason)
+            self._reports[report_id] = (owner, updated)
+            return updated
 
 
 async def record_integrity_artifact(
@@ -185,17 +225,14 @@ def create_integrity_override_router(
         response_model=IntegrityCheckResponse,
     )
     async def integrity_override(project_id: str, body: OverrideRequest):
-        report = await report_store.get(body.report_id)
-        if report is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"完整性报告不存在或已过期: {body.report_id}",
-            )
         try:
-            updated = apply_override(report, body.mode, body.action, body.reason)
+            updated = await report_store.apply_override(
+                body.report_id, project_id, body.mode, body.action, body.reason
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        await report_store.save(updated)
         await record_integrity_artifact(artifact_store_getter(), project_id, updated)
         return to_integrity_response(updated)
 
@@ -203,6 +240,7 @@ def create_integrity_override_router(
 
 
 __all__ = [
+    "MAX_OVERRIDE_REASON_CHARS",
     "GroundingDTO",
     "IntegrityCheckResponse",
     "IntegrityReportStore",

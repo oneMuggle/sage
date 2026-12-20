@@ -104,14 +104,13 @@ HEDGES: Tuple[str, ...] = (
     "似乎",
 )
 
-#: caveat 标记：削弱声明边界的限定语。
+#: caveat 标记（词表参考；实际匹配用下方正则，防「不过滤/不但」等误报）。
 CAVEATS: Tuple[str, ...] = (
     "however",
     "although",
     "limitation",
     "caveat",
     "not necessarily",
-    "however,",
     "但",
     "然而",
     "不过",
@@ -119,6 +118,22 @@ CAVEATS: Tuple[str, ...] = (
     "并非",
     "尚未",
     "需要注意",
+)
+
+#: caveat 匹配正则：英文按字母边界；中文「但/不过」加负向断言防误报。
+CAVEAT_REGEXES: Tuple[str, ...] = (
+    r"\bhowever\b",
+    r"\balthough\b",
+    r"\blimitation\b",
+    r"\bcaveat\b",
+    r"\bnot necessarily\b",
+    r"(?<![不非])但",
+    r"然而",
+    r"不过(?=[，,；;。.!?\s]|$)",
+    r"局限",
+    r"并非",
+    r"尚未",
+    r"需要注意",
 )
 
 #: 漂移类型。
@@ -130,23 +145,56 @@ DRIFT_KINDS: Tuple[str, ...] = (
     "caveat_removed",
 )
 
+#: token 变化确认用的处置 kind（数字/引用变化不是 finding，靠该 kind 的处置记录确认）。
+TOKEN_CHANGE_KIND = "token_change"
+
 #: 处置动作。
 DRIFT_ACTIONS: Tuple[str, ...] = ("restore", "authorize_with_reason", "pause")
 
 #: 句对齐最低相似度（低于则视为整段重写，不比较）。
 PAIR_SIMILARITY_THRESHOLD = 0.35
 
-_CJK_SENT_SPLIT_RE = re.compile(r"(?<=[。！？；])|\n+|(?<=[.!?])\s+")
+#: 无显式强度短语（-1）时的中性比较基线（介于 may-suggest(0) 与 associated-with(1) 之间）。
+_NEUTRAL_TIER = 1
+
+#: 英文缩写（切句豁免，与 fact_check._split_sentences 同口径）。
+_ABBREVIATIONS = (
+    "e.g.",
+    "i.e.",
+    "et al.",
+    "vs.",
+    "fig.",
+    "figs.",
+    "no.",
+    "nos.",
+    "dr.",
+    "prof.",
+    "eq.",
+    "ref.",
+    "refs.",
+    "approx.",
+    "u.s.",
+    "u.k.",
+)
+
+#: 月份名（「May」与 hedge "may" 冲突）——检测 hedge/caveat 前先剥离。
+#: 大小写敏感：只剥离首字母大写的月份（"In May 2024"），不误删小写情态词 "may"。
+_MONTH_RE = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\b"
+)
+
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?%?")
 _CITE_RE = re.compile(r"\[cite:([A-Za-z0-9_-]+)\]")
 _WS_RE = re.compile(r"\s+")
 
 
 def _compile_phrase(phrase: str) -> re.Pattern:
-    """ASCII 短语按词边界匹配（避免 improved 命中 prove）；CJK 短语按子串匹配。"""
+    """英文短语按字母边界匹配（避免 improved 命中 prove，且 CJK 邻接也能命中）；
+    CJK 短语按子串匹配。"""
     if all(ord(char) < 128 for char in phrase):
         body = r"\s+".join(re.escape(part) for part in phrase.split(" "))
-        return re.compile(r"\b" + body + r"\b", re.IGNORECASE)
+        return re.compile(r"(?<![A-Za-z])" + body + r"(?![A-Za-z])", re.IGNORECASE)
     return re.compile(re.escape(phrase), re.IGNORECASE)
 
 
@@ -155,7 +203,9 @@ _TIER_PATTERNS: Tuple[Tuple[int, Tuple[Tuple[str, re.Pattern], ...]], ...] = tup
     for tier, phrases in STRENGTH_LADDER
 )
 _HEDGE_PATTERNS = tuple(_compile_phrase(word) for word in HEDGES)
-_CAVEAT_PATTERNS = tuple(_compile_phrase(word) for word in CAVEATS)
+_CAVEAT_PATTERNS = tuple(
+    re.compile(regex, re.IGNORECASE) for regex in CAVEAT_REGEXES
+)
 
 
 @dataclass(frozen=True)
@@ -202,13 +252,44 @@ def _normalize(text: str) -> str:
     return _WS_RE.sub(" ", (text or "").strip())
 
 
+def _split_line(line: str) -> List[str]:
+    """单行切句：CJK 句末标点直接切；ASCII 句末标点后须空白且不在缩写内。"""
+    parts: List[str] = []
+    buffer: List[str] = []
+    for index, char in enumerate(line):
+        buffer.append(char)
+        if char in "。！？；":
+            parts.append("".join(buffer))
+            buffer = []
+            continue
+        if char not in ".!?":
+            continue
+        next_char = line[index + 1] if index + 1 < len(line) else ""
+        if next_char and not next_char.isspace():
+            continue
+        so_far = "".join(buffer)
+        lowered = so_far.rstrip().lower()
+        if any(lowered.endswith(abbreviation) for abbreviation in _ABBREVIATIONS):
+            continue
+        parts.append(so_far)
+        buffer = []
+    tail = "".join(buffer)
+    if tail.strip():
+        parts.append(tail)
+    return parts
+
+
 def split_sentences(text: str) -> List[str]:
-    """按行 + 句末标点切句（CJK 标点直接切；ASCII 句点后须有空白，避免切小数/URL）。"""
+    """按行 + 句末标点切句（缩写豁免；ASCII 句点后须有空白，避免切小数/URL）。"""
     sentences: List[str] = []
-    for part in _CJK_SENT_SPLIT_RE.split(text or ""):
-        sentence = _normalize(part)
-        if sentence:
-            sentences.append(sentence)
+    for raw_line in (text or "").splitlines():
+        line = _normalize(raw_line)
+        if not line:
+            continue
+        for part in _split_line(line):
+            sentence = _normalize(part)
+            if sentence:
+                sentences.append(sentence)
     return sentences
 
 
@@ -232,6 +313,20 @@ def sentence_strength(sentence: str) -> Tuple[int, Tuple[str, ...]]:
 def _has_any(sentence: str, patterns: Sequence[re.Pattern]) -> bool:
     text = sentence or ""
     return any(pattern.search(text) for pattern in patterns)
+
+
+def _strip_months(sentence: str) -> str:
+    """剥离月份名（「May」等与 hedge 冲突），仅用于 hedge/caveat 检测前预处理。"""
+    return _MONTH_RE.sub(" ", sentence or "")
+
+
+def _effective_tier(strength: int) -> int:
+    """无显式强度短语（-1）按中性基线参与比较（plain → proves 可判 strengthened）。"""
+    return _NEUTRAL_TIER if strength < 0 else strength
+
+
+def _strength_label(strength: int) -> str:
+    return "无" if strength < 0 else str(strength)
 
 
 def _pair_sentences(
@@ -268,11 +363,17 @@ def _pair_sentences(
 
 
 def _classify_pair(old_sentence: str, new_sentence: str) -> Optional[DriftFinding]:
-    """比较一对对齐句，按优先级产至多一条漂移发现。"""
+    """比较一对对齐句，按优先级产至多一条漂移发现。
+
+    强度比较把「无显式强度短语（-1）」按中性基线 1 处理：plain → proves 判
+    strengthened，proves → plain 判 weakened；-1 与关联类（1）互转不算漂移。
+    """
     old_strength, old_hits = sentence_strength(old_sentence)
     new_strength, new_hits = sentence_strength(new_sentence)
+    old_tier = _effective_tier(old_strength)
+    new_tier = _effective_tier(new_strength)
 
-    if old_strength >= 0 and new_strength > old_strength:
+    if new_tier > old_tier:
         return DriftFinding(
             kind="strengthened",
             old_text=old_sentence,
@@ -280,10 +381,13 @@ def _classify_pair(old_sentence: str, new_sentence: str) -> Optional[DriftFindin
             old_strength=old_strength,
             new_strength=new_strength,
             detail="断言强度上调: {} → {}（{} ⇒ {}）".format(
-                old_strength, new_strength, "/".join(old_hits), "/".join(new_hits)
+                _strength_label(old_strength),
+                _strength_label(new_strength),
+                "/".join(old_hits) or "无",
+                "/".join(new_hits) or "无",
             ),
         )
-    if old_strength >= 0 and 0 <= new_strength < old_strength:
+    if new_tier < old_tier:
         return DriftFinding(
             kind="weakened",
             old_text=old_sentence,
@@ -291,12 +395,17 @@ def _classify_pair(old_sentence: str, new_sentence: str) -> Optional[DriftFindin
             old_strength=old_strength,
             new_strength=new_strength,
             detail="断言强度下调: {} → {}（{} ⇒ {}）".format(
-                old_strength, new_strength, "/".join(old_hits), "/".join(new_hits)
+                _strength_label(old_strength),
+                _strength_label(new_strength),
+                "/".join(old_hits) or "无",
+                "/".join(new_hits) or "无",
             ),
         )
 
-    old_hedge = _has_any(old_sentence, _HEDGE_PATTERNS)
-    new_hedge = _has_any(new_sentence, _HEDGE_PATTERNS)
+    old_hedge_text = _strip_months(old_sentence)
+    new_hedge_text = _strip_months(new_sentence)
+    old_hedge = _has_any(old_hedge_text, _HEDGE_PATTERNS)
+    new_hedge = _has_any(new_hedge_text, _HEDGE_PATTERNS)
     if old_hedge and not new_hedge:
         return DriftFinding(
             kind="hedge_lost",
@@ -316,8 +425,8 @@ def _classify_pair(old_sentence: str, new_sentence: str) -> Optional[DriftFindin
             detail="新增模糊限制（hedge）",
         )
 
-    old_caveat = _has_any(old_sentence, _CAVEAT_PATTERNS)
-    new_caveat = _has_any(new_sentence, _CAVEAT_PATTERNS)
+    old_caveat = _has_any(old_hedge_text, _CAVEAT_PATTERNS)
+    new_caveat = _has_any(new_hedge_text, _CAVEAT_PATTERNS)
     if old_caveat and not new_caveat:
         return DriftFinding(
             kind="caveat_removed",
@@ -389,6 +498,8 @@ def assess_revision_drift(
 
     - ``restore`` / 带非空理由的 ``authorize_with_reason`` → 已处置；
     - ``pause`` 或缺理由 → 留在待处置；
+    - 数字/引用 token 发生变化也算漂移：需 ``kind="token_change"`` 的处置确认
+      （restore / 带理由 authorize_with_reason）才清除 ``token_pending``；
     - ``status``：无漂移 ``clean`` / 有未处置 ``pending`` / 全部已处置 ``disposed``。
     """
     findings = detect_claim_strength_drift(old_draft, new_draft)
@@ -411,9 +522,24 @@ def assess_revision_drift(
         else:
             # 无处置 / pause / 缺理由的 authorize / 未知动作 → 未处置（不静默放行）
             pending.append(finding)
-    if not findings:
+
+    token_changed = not tokens["ok"]
+    token_acknowledged = any(
+        disposition.kind == TOKEN_CHANGE_KIND
+        and (
+            disposition.action == "restore"
+            or (
+                disposition.action == "authorize_with_reason"
+                and bool(disposition.reason.strip())
+            )
+        )
+        for disposition in dispositions
+    )
+    token_pending = token_changed and not token_acknowledged
+
+    if not findings and not token_changed:
         status = "clean"
-    elif pending:
+    elif pending or token_pending:
         status = "pending"
     else:
         status = "disposed"
@@ -424,16 +550,19 @@ def assess_revision_drift(
         "pending_count": len(pending),
         "resolved": resolved_rows,
         "token_conservation": tokens,
+        "token_pending": token_pending,
     }
 
 
 __all__ = [
     "CAVEATS",
+    "CAVEAT_REGEXES",
     "DRIFT_ACTIONS",
     "DRIFT_KINDS",
     "HEDGES",
     "PAIR_SIMILARITY_THRESHOLD",
     "STRENGTH_LADDER",
+    "TOKEN_CHANGE_KIND",
     "DriftDisposition",
     "DriftFinding",
     "assess_revision_drift",
