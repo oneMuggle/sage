@@ -39,6 +39,18 @@ def _extract_query_tags(query: str, max_tags: int = 5) -> List[str]:
     return extract_tags(query, max_tags)
 
 
+def _temporal_sort_key(item: dict) -> float:
+    """时间窗内重排的排序键：优先 final_score，其次 composite/rrf。"""
+    for key in ("final_score", "composite_score", "rrf_score"):
+        value = item.get(key)
+        if value is not None:
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return 0.0
+    return 0.0
+
+
 class MemoryAdapter:
     """记忆端口适配器 - 将 MemoryPort 适配到现有的 MemoryManager
 
@@ -303,7 +315,39 @@ class MemoryAdapter:
         # P4 四因子重排：RRF 只回答"像不像"。composite_score 在此基础上
         # 叠加时近性、重要性与可信度，让陈旧低可信的字面命中不再压过
         # 更新、更可信的语义次优事实。
+        # M1 v2：缺省按 final_score（相关性主导 + 乘性微调）排序。
         fused = rank_by_composite(fused)
+
+        # M2 时间双维：查询命中高置信时间词（去年/上个月/2023年/最近一周…）
+        # 时，按 occurred_at 做时间窗重排——窗内命中按相关性选 + 时间桶铺开 +
+        # 时间邻近度乘性 boost（±10%）；无 occurred_at / 窗外的命中降级为
+        # 兜底排在窗内之后（不丢弃——存量记忆 occurred_at 全为 NULL）。
+        try:
+            from backend.memory.temporal_query import (
+                parse_temporal_window,
+                spread_by_buckets,
+                temporal_boost,
+            )
+
+            temporal_window = parse_temporal_window(query)
+        except Exception as exc:  # noqa: BLE001 — 时间解析失败不阻塞主路
+            logger.debug("[temporal] 查询时间解析失败: %s", exc)
+            temporal_window = None
+        if temporal_window is not None:
+            in_window: List[dict] = []
+            outside: List[dict] = []
+            for item in fused:
+                occurred_at = item.get("occurred_at")
+                if occurred_at is not None and temporal_window.contains(occurred_at):
+                    boost = temporal_boost(occurred_at, temporal_window)
+                    for key in ("final_score", "composite_score"):
+                        if item.get(key) is not None:
+                            item[key] = float(item[key]) * boost
+                    in_window.append(item)
+                else:
+                    outside.append(item)
+            in_window.sort(key=_temporal_sort_key, reverse=True)
+            fused = spread_by_buckets(in_window, temporal_window) + outside
 
         # Phase 2: tag_graph 第三路召回（扩展已融合的候选集）
         # 策略：post-process —— 从 query 提取标签，查图谱关联记忆，
@@ -447,6 +491,8 @@ class MemoryAdapter:
         memory_category: Optional[str] = None,
         agent_id: Optional[str] = None,
         title: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
     ) -> str:
         """存储记忆
 
@@ -494,7 +540,13 @@ class MemoryAdapter:
         # UPDATE 写新行并使旧行失效;返回 None 表示按 ADD 走原路径。
         # 消解的任何失败都不阻塞写入（退回普通 append）。
         conflict_id = await self._resolve_conflict(
-            content, session_id, importance, metadata, memory_type
+            content,
+            session_id,
+            importance,
+            metadata,
+            memory_type,
+            occurred_at=occurred_at,
+            occurred_precision=occurred_precision,
         )
         if conflict_id is not None:
             return conflict_id
@@ -502,6 +554,11 @@ class MemoryAdapter:
         # 调用 MemoryManager.memorize() 存储记忆（透传分类结果与会话 ID）
         # Phase 2 fix: 同时传 tags= 顶层参数 —— episodic 从 metadata["tags"] 读，
         # semantic 从 tags= 读。此前只走 metadata 导致 semantic 记忆丢失 tags。
+        # M2：occurred_* 仅在显式给出时透传（保旧调用形态）
+        occurred_kwargs = {}
+        if occurred_at is not None or occurred_precision is not None:
+            occurred_kwargs["occurred_at"] = occurred_at
+            occurred_kwargs["occurred_precision"] = occurred_precision
         memory_id = self.memory_manager.memorize(
             content=content,
             memory_type=memory_type,
@@ -511,6 +568,7 @@ class MemoryAdapter:
             session_id=session_id,
             agent_id=agent_id,
             title=title,
+            **occurred_kwargs,
         )
 
         # 向量化存储（仅持久层记忆:工作记忆合成 id 不入向量库）
@@ -531,6 +589,8 @@ class MemoryAdapter:
         importance: int,
         metadata: dict,
         memory_type: str,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
     ) -> Optional[str]:
         """写入前冲突消解（判定 + 落库委托 manager,单一事实来源）。
 
@@ -548,6 +608,11 @@ class MemoryAdapter:
 
         from backend.memory.conflict import OP_NOOP
 
+        occurred_kwargs = {}
+        if occurred_at is not None or occurred_precision is not None:
+            occurred_kwargs["occurred_at"] = occurred_at
+            occurred_kwargs["occurred_precision"] = occurred_precision
+
         try:
             memory_id, op = mm.memorize_with_conflict_check(
                 content=content,
@@ -555,6 +620,7 @@ class MemoryAdapter:
                 importance=importance,
                 metadata=metadata,
                 session_id=session_id,
+                **occurred_kwargs,
             )
         except Exception as exc:  # noqa: BLE001 — 消解失败不阻塞写入
             logger.warning(f"冲突消解失败, 退回直接写入: {exc}")

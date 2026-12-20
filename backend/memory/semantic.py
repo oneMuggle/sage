@@ -29,6 +29,7 @@ from backend.memory import scope as memory_scope
 from backend.memory.auto_tag import derive_tags, normalize_tags
 from backend.memory.chinese_tokenizer import tokenize, tokenize_for_search
 from backend.memory.summary_text import truncate_summary
+from backend.memory.time_utils import to_ms as _to_ms
 from backend.memory.title_text import derive_title
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,9 @@ class SemanticMemory:
                 created_at INTEGER NOT NULL,
                 scope TEXT DEFAULT 'user',
                 project_key TEXT,
-                agent_id TEXT
+                agent_id TEXT,
+                occurred_at INTEGER,
+                occurred_precision TEXT
             )
         """)
         columns = {
@@ -118,6 +121,15 @@ class SemanticMemory:
             cursor.execute(
                 "ALTER TABLE memories_semantic ADD COLUMN title TEXT"
             )
+        # M2 时间双维（与 migrations v50 同规则，幂等）
+        if "occurred_at" not in columns:
+            cursor.execute(
+                "ALTER TABLE memories_semantic ADD COLUMN occurred_at INTEGER"
+            )
+        if "occurred_precision" not in columns:
+            cursor.execute(
+                "ALTER TABLE memories_semantic ADD COLUMN occurred_precision TEXT"
+            )
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_semantic_session_created "
             "ON memories_semantic(session_id, created_at DESC)"
@@ -142,6 +154,8 @@ class SemanticMemory:
         supersedes_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         title: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
     ) -> str:
         """
         保存语义记忆
@@ -156,6 +170,8 @@ class SemanticMemory:
             project_key: 项目目录（scope='project' 时生效）
             agent_id: M3 专家维度。None（默认）= 共享层，所有专家可见；
                 非空 = 该专家私有（读取过滤为「私有 ∪ 共享」）
+            occurred_at: M2 时间双维——事件发生时间（毫秒或秒，自动归一）
+            occurred_precision: 发生日期精度 'day' | 'month' | 'year'
 
         Returns:
             生成的记忆 ID
@@ -187,15 +203,20 @@ class SemanticMemory:
         tags_json = json.dumps(tag_list, ensure_ascii=False)
 
         # 插入主表
+        occurred_ms = _to_ms(occurred_at) if occurred_at is not None else None
+        if occurred_precision not in ("day", "month", "year"):
+            occurred_precision = None
         cursor.execute(
             """
             INSERT INTO memories_semantic
             (id, content, title, summary, tags, session_id, created_at, scope,
-             project_key, supersedes_id, agent_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             project_key, supersedes_id, agent_id,
+             occurred_at, occurred_precision)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (memory_id, content, title, summary, tags_json, session_id, now,
-             scope, project_key, supersedes_id, agent_id),
+             scope, project_key, supersedes_id, agent_id,
+             occurred_ms, occurred_precision),
         )
 
         # 显式同步 FTS 索引（单一事实来源：Python 侧维护，不使用触发器，

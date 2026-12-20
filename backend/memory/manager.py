@@ -461,6 +461,8 @@ class MemoryManager:
         supersedes_id: Optional[str] = None,
         agent_id: Optional[str] = None,
         title: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
     ) -> Optional[str]:
         """
         通用记忆存储接口
@@ -484,6 +486,8 @@ class MemoryManager:
                 给定时按 ``memory_policy.write_scope`` 决定私有/共享。
             title: 2026-11-17 记忆详情化——可读标题；缺省由存储层按内容
                 确定性生成（``derive_title``）。
+            occurred_at: M2 时间双维——事件发生时间（ms，NULL=偏好/未知）
+            occurred_precision: 发生日期精度 'day' | 'month' | 'year'
 
         Returns:
             记忆 ID：
@@ -493,6 +497,12 @@ class MemoryManager:
         # 统一分类（模块级函数，与 MemoryAdapter 同一套规则）
         resolved = classify_memory_type(memory_type, importance, content)
         write_agent_id = self._resolve_write_agent(agent_id)
+        # M2：仅调用方显式给出时才透传 occurred_*（缺省保持旧调用形态，
+        # 避免破坏以严格签名替身 episodic.save/semantic.save 的既有测试）
+        occurred_kwargs: Dict[str, Any] = {}
+        if occurred_at is not None or occurred_precision is not None:
+            occurred_kwargs["occurred_at"] = occurred_at
+            occurred_kwargs["occurred_precision"] = occurred_precision
 
         if resolved == "working":
             seq = self.working.add(
@@ -516,6 +526,7 @@ class MemoryManager:
                 supersedes_id=supersedes_id,
                 agent_id=write_agent_id,
                 title=title or meta.get("title"),
+                **occurred_kwargs,
             )
 
         elif resolved == "semantic":
@@ -531,6 +542,7 @@ class MemoryManager:
                 supersedes_id=supersedes_id,
                 agent_id=write_agent_id,
                 title=title or (metadata or {}).get("title"),
+                **occurred_kwargs,
             )
 
         else:
@@ -583,6 +595,8 @@ class MemoryManager:
         project_key: Optional[str] = None,
         agent_id: Optional[str] = None,
         title: Optional[str] = None,
+        occurred_at: Optional[int] = None,
+        occurred_precision: Optional[str] = None,
     ) -> Tuple[str, str]:
         """带 P3 冲突消解的记忆写入。
 
@@ -595,6 +609,11 @@ class MemoryManager:
             NOOP 无既有 ID 可复用时 memory_id 为空串。
         """
         from backend.memory.conflict import OP_ADD, OP_NOOP, OP_UPDATE
+
+        occurred_kwargs: Dict[str, Any] = {}
+        if occurred_at is not None or occurred_precision is not None:
+            occurred_kwargs["occurred_at"] = occurred_at
+            occurred_kwargs["occurred_precision"] = occurred_precision
 
         resolved = classify_memory_type(memory_type, importance, content)
         if resolved not in ("episodic", "semantic"):
@@ -609,6 +628,7 @@ class MemoryManager:
                 project_key=project_key,
                 agent_id=agent_id,
                 title=title,
+                **occurred_kwargs,
             )
             return mid or "", OP_ADD
 
@@ -633,6 +653,7 @@ class MemoryManager:
                 session_id=session_id,
                 agent_id=agent_id,
                 title=title,
+                **occurred_kwargs,
             )
             return new_id or "", op
 
@@ -647,6 +668,7 @@ class MemoryManager:
             project_key=project_key,
             agent_id=agent_id,
             title=title,
+            **occurred_kwargs,
         )
         return mid or "", OP_ADD
 

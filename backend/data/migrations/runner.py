@@ -102,6 +102,9 @@ from backend.data.migrations.v48_goal_conditional_condition_backfill import (
 from backend.data.migrations.v49_project_profile_soft_invalidation import (
     _v49_project_profile_soft_invalidation,
 )
+from backend.data.migrations.v50_memory_occurred_at import (
+    _v50_memory_occurred_at,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -732,6 +735,11 @@ register_migration(
     49,
     "project_profile_soft_invalidation",
     _v49_project_profile_soft_invalidation,
+)
+register_migration(
+    50,
+    "memory_occurred_at",
+    _v50_memory_occurred_at,
 )
 
 

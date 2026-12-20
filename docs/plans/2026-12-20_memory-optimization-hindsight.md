@@ -171,12 +171,12 @@ Sage 的记忆系统经过 145 文档 12 个批次（三层记忆、scope 轴、
 - 后续（未做）：设置页/首启引导把 `embedding_mode` 默认展示为 onnx +
   模型下载引导。
 
-### M2 时间双维（P0/P1，约 1 周）
+### M2 时间双维（P0/P1，约 1 周）——已落地（2026-12-20）
 
-#### 2.1 Schema（migration v50）
+#### 2.1 Schema（migration v50）——已落地
 
 ```sql
--- memories_episodic / memories_semantic 各加：
+-- memories_episodic / memories_semantic 各加（v50_memory_occurred_at）：
 ALTER TABLE memories_episodic ADD COLUMN occurred_at INTEGER;          -- 事件发生时间 ms，NULL=偏好/未知
 ALTER TABLE memories_episodic ADD COLUMN occurred_precision TEXT;      -- 'day' | 'month' | 'year' | NULL
 -- semantic 表同构
@@ -184,27 +184,41 @@ ALTER TABLE memories_episodic ADD COLUMN occurred_precision TEXT;      -- 'day' 
 
 - 语义约定：`created_at` 即 Hindsight 的 `mentioned_at`（不改名，避免大面积契约
   改动），文档中明确「被告知时间」；`occurred_at` 是「发生时间」。
-- 幂等迁移沿用 `database.py` 的 `PRAGMA table_info` + 条件 `ALTER` 模式；
-  main + release/win7 双分支同步（py38：无 `zip(strict=)`）。
+- 实现：`backend/data/migrations/v50_memory_occurred_at.py` + runner 注册 v50 +
+  `test_schema_migrations` 版本集更新；`EpisodicMemory.__init__` /
+  `SemanticMemory._init_table` 另有同规则的幂等列补齐（绕过 init_db 的旧库/测试
+  库同样安全）；`episodic.save` / `semantic.save` 新增可选
+  `occurred_at` / `occurred_precision` 参数（秒级时间戳自动归一毫秒、非法 precision
+  归一 NULL）；`manager.memorize` / `memorize_with_conflict_check` /
+  `MemoryAdapter.store` 透传（仅显式给出时，保旧调用形态）。
 
-#### 2.2 抽取（`extractor.py`）
+#### 2.2 抽取（`extractor.py`）——已落地
 
-- `EXTRACTION_PROMPT` 增加输出字段 `occurred_at`：事件型事实必须给**绝对日期**
-  （prompt 注入当前日期作参照，把「上周/去年春天/上周五」转绝对；粗粒度日期
-  给区间的代表值 + `occurred_precision`）；偏好/长期特征留 NULL。
-- 新增字段全部可选，parser 容错（缺字段 = NULL），向后兼容旧 prompt 产物。
+- `EXTRACTION_PROMPT` 增加输出字段 `occurred_at`：事件型事实给**绝对日期**
+  （prompt 注入 `today` 作参照，把「上周/去年春天」转绝对）；偏好/长期特征留 null；
+  另加 `occurred_precision`（day|month|year）。
+- 新增 `extractor._parse_occurred_at`：`YYYY-MM-DD`→day、`YYYY-MM`/`YYYY年M月`→
+  month、`YYYY`/`YYYY年`→year、ISO datetime 取日期、数字时间戳兜底；
+  不可解析返回 (None, None) 不中断提取。新字段仅在有效时进入 fact dict。
+- `chat_service.extract_and_store_memory`：fact 带 `occurred_at` 且 store 签名
+  支持时透传（`_store_supports_kwarg` 探测，与 title 同模式）。
 
-#### 2.3 查询解析与检索（新模块 `backend/memory/temporal_query.py`）
+#### 2.3 查询解析与检索（新模块 `backend/memory/temporal_query.py`）——已落地
 
-- 中文时间表达解析：`去年 / 上个月 / 2023 年 / 最近一周 / 上周` →
-  时间窗 `(start_ms, end_ms)`；复用 `chinese_tokenizer` / `time_utils`。
-- 检索接线（`adapter.retrieve`）：query 命中时间表达时
-  - 候选按 `occurred_at ∈ 窗口` 过滤（NULL 的偏好类仍允许，但降权）；
-  - 窗内**按相关性选**而非按新近，且按时间桶铺开（hindsight temporal
-    spreading 简化版：窗口切 5–10 桶，每桶取最强匹配优先）；
-  - 加 `temporal_proximity` 乘性 boost（窗中心 1.0 / 边缘 0.0 → ±10%）。
+- 中文时间表达解析 `parse_temporal_window(query, now_ms)`：
+  显式 `YYYY年M月D日`/`YYYY-MM-DD`/`YYYY年M月`/`YYYY年` → 最近 N 天/周/月/年
+  → 今年/去年/前年 → 上个月/本月/下个月 → 上周/本周/下周（周一为周起点）→
+  今天/昨天/前天；无高置信表达返回 None。本地时区、纯函数。
+- 信号函数：`temporal_proximity`（窗中心 1.0 / 边缘 0.0 线性）、
+  `temporal_boost`（1 + 0.20·(proximity−0.5) → ±10%）、`bucket_index`、
+  `spread_by_buckets`（时间桶铺开：每桶最强匹配优先，无 occurred_at 归"其余"）。
+- 检索接线（`adapter.retrieve`）：query 命中时间表达时，窗内命中（按相关性选）
+  乘 temporal_boost 后桶铺开排前；无 occurred_at / 窗外命中降级为兜底排在窗内
+  之后（不丢弃——存量记忆 occurred_at 全 NULL）。
 - 冲突消解与反思维持「最近陈述（created_at）才是当前值」；`occurred_at`
   只用于检索与展示，不参与 supersede 判定。
+- 测试：`backend/tests/unit/memory/test_temporal_query.py`（11 解析 + 3 邻近/boost
+  + 3 桶铺开 + 4 存储/迁移/manager + 2 extractor 解析 + adapter 窗内优先 = 全部通过）。
 
 ### M3 观察层与证据化整合（P1，核心，约 2–3 周）
 
@@ -397,7 +411,7 @@ CREATE TABLE IF NOT EXISTS memory_page_history (...);  -- 历次版本
       乘性排序（flag `SAGE_MEMORY_RANK_V2`）+ FTS BM25 主排序 →
       评测对照（v2 MRR 1.0 vs legacy 0.833）→ token packing 微规则 →
       ONNX auto-select 默认引导
-- [ ] **M2**：v50 迁移（occurred_at/precision）→ extractor prompt →
+- [x] **M2**（2026-12-20 完成）：v50 迁移（occurred_at/precision）→ extractor prompt →
       `temporal_query.py` → 检索时间窗/桶铺开/temporal boost
 - [ ] **M3**：v51 迁移（observations + history）→ 整合四动作 + history →
       triage 分流 → RRF 接线 + proof boost + stale → perspective →
