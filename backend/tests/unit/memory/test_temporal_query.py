@@ -107,6 +107,18 @@ class TestParseTemporalWindow:
         assert parse_temporal_window("", now_ms=NOW) is None
         assert parse_temporal_window("   ", now_ms=NOW) is None
 
+    def test_extreme_year_does_not_raise(self):
+        # 9999年 → 下一年 10000 溢出；契约要求返回 None 而非抛异常
+        assert parse_temporal_window("9999年的事", now_ms=NOW) is None
+
+    def test_chinese_numeral_recent_days(self):
+        w = parse_temporal_window("最近二十天", now_ms=NOW)
+        assert w is not None
+        assert w.start_ms == NOW - 20 * 86_400_000
+        w2 = parse_temporal_window("最近二十五天", now_ms=NOW)
+        assert w2 is not None
+        assert w2.start_ms == NOW - 25 * 86_400_000
+
 
 class TestProximityAndBoost:
     def _window(self):

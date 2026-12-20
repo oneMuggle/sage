@@ -329,6 +329,20 @@ class ObservationStore:
         conn.commit()
         return bool(cursor.rowcount)
 
+    def observations_sourced_from(self, memory_id: str) -> List[str]:
+        """返回所有以该记忆为证据的活跃观察 ID（失效联动用）。"""
+        target = str(memory_id)
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            "SELECT id, source_memory_ids FROM memories_observations "
+            "WHERE invalid_at IS NULL"
+        ).fetchall()
+        return [
+            row["id"]
+            for row in rows
+            if target in [str(i) for i in _parse_json_list(row["source_memory_ids"])]
+        ]
+
     def remove_source_memories(self, memory_ids: Iterable[str]) -> int:
         """失效联动：源事实被删除/失效时重算受影响观察的证据集合。
 
@@ -401,9 +415,9 @@ class ObservationStore:
         if agent_id:
             if include_private:
                 sql.append("AND (agent_id IS NULL OR agent_id = ?)")
+                params.append(agent_id)
             else:
                 sql.append("AND agent_id IS NULL")
-            params.append(agent_id)
         sql.append("ORDER BY proof_count DESC, updated_at DESC LIMIT ?")
         params.append(int(limit))
         rows = conn.execute(" ".join(sql), params).fetchall()
@@ -460,9 +474,9 @@ class ObservationStore:
             if agent_id:
                 if include_private:
                     sql.append("AND (mo.agent_id IS NULL OR mo.agent_id = ?)")
+                    params.append(agent_id)
                 else:
                     sql.append("AND mo.agent_id IS NULL")
-                params.append(agent_id)
             sql.append(
                 "ORDER BY bm25(memories_observations_fts) ASC, "
                 "mo.proof_count DESC, mo.updated_at DESC LIMIT ?"
@@ -487,6 +501,15 @@ class ObservationStore:
         if scope:
             like_sql.append("AND scope = ?")
             like_params.append(scope)
+            if project_key is not None:
+                like_sql.append("AND project_key = ?")
+                like_params.append(project_key)
+        if agent_id:
+            if include_private:
+                like_sql.append("AND (agent_id IS NULL OR agent_id = ?)")
+                like_params.append(agent_id)
+            else:
+                like_sql.append("AND agent_id IS NULL")
         like_sql.append("ORDER BY updated_at DESC LIMIT ?")
         like_params.append(int(limit))
         try:

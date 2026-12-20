@@ -1,7 +1,7 @@
 {
   "version": 1,
   "files": {
-    "backend/adapters/out/memory/adapter.py": 983,
+    "backend/adapters/out/memory/adapter.py": 989,
     "backend/adapters/out/skill/inproc.py": 1178,
     "backend/agents/profiles.py": 1325,
     "backend/api/arena_routes.py": 873,
@@ -25,8 +25,8 @@
     "backend/data/settings_canonicalizer.py": 1146,
     "backend/main.py": 2363,
     "backend/mcp/pool.py": 967,
-    "backend/memory/episodic.py": 950,
-    "backend/memory/semantic.py": 838,
+    "backend/memory/episodic.py": 963,
+    "backend/memory/semantic.py": 851,
     "backend/memory/manager.py": 1648,
     "backend/office/edit.py": 1768,
     "backend/office/excel.py": 1262,
@@ -36,7 +36,7 @@
     "backend/office/word.py": 1901,
     "backend/orchestration/chat_dispatcher.py": 3773,
     "backend/orchestration/plan_preflight.py": 961,
-    "backend/scheduler/evolution.py": 2969,
+    "backend/scheduler/evolution.py": 3060,
     "backend/services/arena_draw_engine.py": 1054,
     "backend/services/project_wiki_generator.py": 903,
     "backend/services/scheduler.py": 2075,

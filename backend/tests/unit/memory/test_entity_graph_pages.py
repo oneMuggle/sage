@@ -151,6 +151,35 @@ class TestPagesStore:
         assert page["source_observation_ids"] == []
         assert page["last_refreshed_at"] is None
 
+    def test_refresh_picks_revised_source_observation(self, pages, db):
+        """已入来源集的观察被 refine 修订后，下一轮 delta 刷新应重吸收。"""
+        from backend.memory.observation import ObservationStore
+
+        obs_store = ObservationStore(db)
+        oid = obs_store.create(
+            "项目约定走 alembic",
+            scope="project",
+            project_key=PROJ,
+            source_memory_ids=["m1"],
+            now_ms=1_800_000_000_000,
+        )
+        pid = pages.upsert_page("项目约定", project_key=PROJ)
+        loop = asyncio.new_event_loop()
+        stats = loop.run_until_complete(pages.refresh(pid, now_ms=1_800_000_001_000))
+        assert stats["updated"] == 1
+        obs_store.refine(
+            oid,
+            "项目约定走 alembic 且迁移需可回滚",
+            source_memory_ids=["m2"],
+            now_ms=1_800_000_002_000,
+        )
+        stats2 = loop.run_until_complete(
+            pages.refresh(pid, now_ms=1_800_000_003_000)
+        )
+        assert stats2["updated"] == 1
+        assert stats2["observations_consumed"] == 1
+        assert "可回滚" in pages.get_by_id(pid)["content"]
+
 
 class TestAdapterM4Wiring:
     def _build(self, db):
@@ -336,6 +365,75 @@ class TestMemoryToolsM4:
         assert any(str(f.get("id")) == fid for f in payload["facts"])
         assert oid in payload["citations"]
         assert fid in payload["citations"]
+
+    def test_memory_expand_enforces_scope_and_invalidation(self, db):
+        from backend.memory.episodic import EpisodicMemory
+        from backend.memory.manager import MemoryManager
+        from backend.memory.semantic import SemanticMemory
+        from backend.memory.working import WorkingMemory
+        from backend.tests.conftest import ensure_session
+        from backend.tools.context import (
+            ToolExecutionContext,
+            reset_tool_context,
+            set_tool_context,
+        )
+        from backend.tools.memory_tool import MemoryExpandTool
+
+        ensure_session(db, "s-bound")
+        ensure_session(db, "s-other")
+        conn = db.get_connection()
+        conn.execute(
+            "INSERT INTO session_workspace_bindings "
+            "(session_id, workspace_path, generation, activated_at, revoked_at) "
+            "VALUES (?, ?, 1, 1, NULL)",
+            ("s-bound", PROJ),
+        )
+        conn.commit()
+        manager = MemoryManager(
+            working=WorkingMemory(max_size=5, max_tokens=1000),
+            episodic=EpisodicMemory(db),
+            semantic=SemanticMemory(db),
+        )
+        mid = manager.episodic.save(
+            "项目里的机密约定",
+            importance=6,
+            session_id="s-bound",
+            scope="project",
+            project_key=PROJ,
+        )
+
+        def _ctx(session_id):
+            return set_tool_context(
+                ToolExecutionContext(
+                    session_id=session_id,
+                    agent_id="primary",
+                    stream_id="stream-test",
+                    binding_generation=0,
+                    office_doc_scope=frozenset(),
+                )
+            )
+
+        tool = MemoryExpandTool(memory_manager=manager)
+        token = _ctx("s-other")
+        try:
+            denied = tool.execute(memory_id=mid)
+        finally:
+            reset_tool_context(token)
+        assert denied.success is False  # 其他项目会话不可见
+        token = _ctx("s-bound")
+        try:
+            allowed = tool.execute(memory_id=mid)
+        finally:
+            reset_tool_context(token)
+        assert allowed.success is True
+        # 失效后不可展开（不绕过取代/删除语义）
+        manager.episodic.invalidate(mid)
+        token = _ctx("s-bound")
+        try:
+            gone = tool.execute(memory_id=mid)
+        finally:
+            reset_tool_context(token)
+        assert gone.success is False
 
     def test_memory_tool_types_include_m4_tools(self):
         from backend.tools.memory_tool import (

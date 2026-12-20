@@ -103,9 +103,11 @@ def _to_int(raw: str) -> Optional[int]:
         return int(raw)
     if raw in _CN_NUM:
         return _CN_NUM[raw]
-    if raw.startswith("十"):  # 十一..十九
-        tail = _CN_NUM.get(raw[1:], 0) if len(raw) > 1 else 0
-        return 10 + tail
+    if "十" in raw:  # 十..九十九（十二 / 二十 / 二十五）
+        tens_part, _, ones_part = raw.partition("十")
+        tens = _CN_NUM.get(tens_part, 1) if tens_part else 1
+        ones = _CN_NUM.get(ones_part, 0) if ones_part else 0
+        return tens * 10 + ones
     return None
 
 
@@ -137,7 +139,10 @@ def parse_temporal_window(  # noqa: PLR0911 — 按优先级逐类早退，可�
     # 3) 显式年（2023年）
     m = _RE_YEAR.search(query)
     if m:
-        return _year_window(int(m.group(1)), m.group(0))
+        try:
+            return _year_window(int(m.group(1)), m.group(0))
+        except (ValueError, OverflowError):
+            pass
 
     # 4) 最近 N 天/周/月/年
     m = _RE_RECENT.search(query) or _RE_RECENT_WORD.search(query)

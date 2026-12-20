@@ -133,6 +133,47 @@ class TestObservationStore:
         store.attach_evidence(oid, ["m2"], now_ms=T0 + 5)
         assert store.count_stale() == 1
 
+    def test_search_like_fallback_respects_scope_and_agent(self, store, monkeypatch):
+        """LIKE 兜底路径同样应用 scope/project_key/agent 过滤（与 FTS 路径一致）。"""
+        import backend.memory.chinese_tokenizer as tokenizer_mod
+
+        monkeypatch.setattr(tokenizer_mod, "tokenize_for_search", lambda q: "")
+        store.create(
+            "数据库迁移甲", scope="project", project_key="/tmp/p1",
+            source_memory_ids=["m1"],
+        )
+        store.create(
+            "数据库迁移乙", scope="project", project_key="/tmp/p2",
+            source_memory_ids=["m2"],
+        )
+        store.create("数据库迁移共享", scope="user", source_memory_ids=["m3"])
+        store.create(
+            "数据库迁移专家私有", scope="user", agent_id="spec-x",
+            source_memory_ids=["m4"],
+        )
+        p1_hits = store.search(
+            "数据库迁移", scope="project", project_key="/tmp/p1"
+        )
+        assert {h["content"] for h in p1_hits} == {"数据库迁移甲"}
+        agent_hits = store.search("数据库迁移", agent_id="primary")
+        contents = {h["content"] for h in agent_hits}
+        assert "数据库迁移专家私有" not in contents
+        assert {
+            "数据库迁移甲",
+            "数据库迁移乙",
+            "数据库迁移共享",
+        } <= contents
+        shared_only = store.search(
+            "数据库迁移", agent_id="primary", include_private=False
+        )
+        assert shared_only
+        assert all(h.get("agent_id") is None for h in shared_only)
+        listed = store.list_active(
+            10, agent_id="primary", include_private=False
+        )
+        assert listed
+        assert all(h.get("agent_id") is None for h in listed)
+
 
 class TestTriage:
     def _cands(self):
@@ -257,6 +298,54 @@ class TestConsolidator:
         assert len(proj_obs) == 1
         assert user_obs[0]["id"] != proj_obs[0]["id"]
 
+    def test_agent_isolation_private_fact_does_not_touch_shared(self, store):
+        """专家私有事实不得挂到共享观察上（防止私有证据泄进共享观察）。"""
+        cons = ObservationConsolidator(store, complete=None)
+        text = "用户偏好用 ruff 做代码格式化"
+        # 先建共享观察
+        asyncio.new_event_loop().run_until_complete(
+            cons.consolidate_group([{"id": "s1", "content": text}], scope="user")
+        )
+        shared = store.list_active(10, scope="user")[0]
+        assert shared["agent_id"] is None
+        # 专家私有同文本事实 → 必须新建 spec-x 私有观察，而非 attach 共享观察
+        stats = asyncio.new_event_loop().run_until_complete(
+            cons.consolidate_group(
+                [{"id": "p1", "content": text}], scope="user", agent_id="spec-x"
+            )
+        )
+        assert stats["created"] == 1
+        assert stats["attached"] == 0
+        assert store.get_by_id(shared["id"])["proof_count"] == 1
+        agent_obs = [
+            o
+            for o in store.list_active(10, scope="user")
+            if o.get("agent_id") == "spec-x"
+        ]
+        assert len(agent_obs) == 1
+
+    def test_llm_budget_limits_refine_calls(self, store):
+        calls = []
+
+        async def complete(prompt: str) -> str:
+            calls.append(prompt)
+            return f"改写观察 {len(calls)}"
+
+        cons = ObservationConsolidator(store, complete=complete)
+        base = "用户偏好用 ruff 做代码格式化"
+        v2 = "用户偏好用 ruff 做代码格式化并且要求中文注释"
+        facts = [
+            {"id": "f1", "content": base, "created_at": 1},
+            {"id": "f2", "content": v2, "created_at": 2},
+        ]
+        # 预算 0：refine 不调 LLM，退化为 attach+stale（证据不丢）
+        stats = asyncio.new_event_loop().run_until_complete(
+            cons.consolidate_group(facts, scope="user", llm_budget=0)
+        )
+        assert stats["llm_calls"] == 0
+        assert calls == []
+        assert stats["pending_refine"] == 1
+
 
 class TestReflectionTaskObservationStep:
     def test_reflect_observations_best_effort(self, db, tmp_db_path):
@@ -302,6 +391,41 @@ class TestReflectionTaskObservationStep:
         store = ObservationStore(db)
         obs = store.list_active(10)[0]
         assert obs["proof_count"] == 2
+
+    def test_reflect_observations_skips_invalidated_rows(self, db):
+        """被去重/LLM 合并失效的行不再进观察（不能把被否定的事实复活）。"""
+        from backend.memory.episodic import EpisodicMemory
+        from backend.memory.manager import MemoryManager
+        from backend.memory.semantic import SemanticMemory
+        from backend.memory.working import WorkingMemory
+        from backend.scheduler.evolution import MemoryReflectionTask
+
+        manager = MemoryManager(
+            working=WorkingMemory(max_size=5, max_tokens=1000),
+            episodic=EpisodicMemory(db),
+            semantic=SemanticMemory(db),
+        )
+        m1 = manager.memorize(
+            "用户偏好用 ruff 做代码格式化", memory_type="episodic", importance=6
+        )
+        m2 = manager.memorize(
+            "用户不喜欢用 ruff 做代码格式化", memory_type="episodic", importance=6
+        )
+        manager.episodic.invalidate(m2)  # 已被新事实否定
+        rows = [
+            {"id": m1, "content": "用户偏好用 ruff 做代码格式化", "created_at": 1,
+             "scope": "user", "project_key": None, "agent_id": None},
+            {"id": m2, "content": "用户不喜欢用 ruff 做代码格式化", "created_at": 2,
+             "scope": "user", "project_key": None, "agent_id": None},
+        ]
+        task = MemoryReflectionTask(db=db, memory_manager=manager, llm_client=None)
+        stats = asyncio.new_event_loop().run_until_complete(
+            task._reflect_observations(rows)
+        )
+        assert stats["observation_created"] == 1
+        assert stats["observation_attached"] == 0
+        obs = ObservationStore(db).list_active(10)[0]
+        assert obs["source_memory_ids"] == [m1]  # 不含已失效的 m2
 
     def test_reflect_observations_never_raises(self, db):
         from backend.scheduler.evolution import MemoryReflectionTask

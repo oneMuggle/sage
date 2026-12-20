@@ -472,8 +472,11 @@ class MemoryExpandTool(BaseTool):
         max_chars: int = 800,
         **kwargs: Any,
     ) -> ToolResult:
+        context = current_tool_context()
         if self.memory is None:
             return ToolResult(success=False, error="记忆管理器未初始化")
+        if context is None:
+            return ToolResult(success=False, error="记忆原文展开需要可信会话上下文")
         try:
             limit_chars = max(100, min(int(max_chars or 800), 2000))
         except (TypeError, ValueError):
@@ -492,6 +495,24 @@ class MemoryExpandTool(BaseTool):
                 layer = layer_name
                 break
         if row is None:
+            return ToolResult(success=False, error="未找到该记忆")
+        # 已失效/被取代的记忆不可展开（避免绕过删除/取代语义）
+        if row.get("invalid_at") is not None or row.get("is_valid") in (0, False):
+            return ToolResult(success=False, error="未找到该记忆")
+        # 作用域/专家可见性（与 adapter.retrieve 同规则；判定失败 fail-closed）
+        db = getattr(getattr(self.memory, "episodic", None), "db", None)
+        try:
+            from backend.memory import scope as memory_scope
+
+            current_project_key = memory_scope.resolve_session_project_key(
+                db, context.session_id
+            )
+            visible = memory_scope.is_row_visible(
+                row, current_project_key, current_agent_id=context.agent_id
+            )
+        except Exception:  # noqa: BLE001 — 可见性判定失败按不可见
+            visible = False
+        if not visible:
             return ToolResult(success=False, error="未找到该记忆")
         result: Dict[str, Any] = {
             "id": memory_id,
@@ -583,23 +604,35 @@ class MemoryReflectTool(BaseTool):
         observations: List[Dict[str, Any]] = []
         pages: List[Dict[str, Any]] = []
         facts: List[Dict[str, Any]] = []
-        # 1) 观察层（证据支撑的信念）
+        project_key = None
         if db is not None and hasattr(db, "get_connection"):
-            with contextlib.suppress(Exception):
-                from backend.memory.observation import ObservationStore, is_stale
+            from backend.memory import scope as memory_scope
 
-                for obs in ObservationStore(db).search(query, limit=n):
-                    obs["stale"] = is_stale(obs)
-                    observations.append(obs)
-            # 2) 项目预写答案页（会话绑定工作区时）
             with contextlib.suppress(Exception):
-                from backend.memory import scope as memory_scope
-                from backend.memory.pages import PagesStore
-
                 project_key = memory_scope.resolve_session_project_key(
                     db, context.session_id
                 )
-                if project_key:
+            # 1) 观察层（证据支撑的信念）：scope/agent 可见性过滤（fail-closed），
+            #    多取候选再过滤，避免别的项目/专家观察占满限额造成召回饥饿
+            with contextlib.suppress(Exception):
+                from backend.memory.observation import ObservationStore, is_stale
+
+                for obs in ObservationStore(db).search(
+                    query, limit=n * 4, agent_id=context.agent_id
+                ):
+                    if not memory_scope.is_row_visible(
+                        obs, project_key, current_agent_id=context.agent_id
+                    ):
+                        continue
+                    obs["stale"] = is_stale(obs)
+                    observations.append(obs)
+                    if len(observations) >= n:
+                        break
+            # 2) 项目预写答案页（会话绑定工作区时）
+            if project_key:
+                with contextlib.suppress(Exception):
+                    from backend.memory.pages import PagesStore
+
                     for page in PagesStore(db).list_for_project(project_key, limit=n):
                         pages.append(
                             {

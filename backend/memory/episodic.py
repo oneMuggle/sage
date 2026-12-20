@@ -710,7 +710,18 @@ class EpisodicMemory:
             logger.warning("向量索引删除失败 (memory_id=%s): %s", memory_id, exc)
 
         conn.commit()
+        if deleted:
+            self._notify_invalidation_linkage(memory_id)
         return deleted
+
+    def _notify_invalidation_linkage(self, memory_id: str) -> None:
+        """M3/M4 失效联动（观察层证据重算 / 页面 retract / 实体图清链接），best-effort。"""
+        try:
+            from backend.memory.linkage import on_memory_invalidated
+
+            on_memory_invalidated(self.db, memory_id)
+        except Exception as exc:  # noqa: BLE001 — 联动失败不影响删除/失效主流程
+            logger.debug("失效联动失败(已忽略): %s", exc)
 
     def invalidate(self, memory_id: str) -> bool:
         """P3 时间有效区：把记忆标记为"已被更新的事实取代"（invalid_at=now）。
@@ -736,6 +747,8 @@ class EpisodicMemory:
             except sqlite3.DatabaseError as exc:
                 logger.warning("向量索引失效清理失败 (memory_id=%s): %s", memory_id, exc)
         conn.commit()
+        if invalidated:
+            self._notify_invalidation_linkage(memory_id)
         return invalidated
 
     def update(

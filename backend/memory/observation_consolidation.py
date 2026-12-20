@@ -221,9 +221,17 @@ class ObservationConsolidator:
         project_key: Optional[str] = None,
         agent_id: Optional[str] = None,
         category: Optional[str] = None,
+        llm_budget: Optional[int] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, int]:
         """整合一组同归属事实。facts: [{id, content, created_at?}]，按
-        created_at 升序处理（「最近陈述的才是当前值」）。"""
+        created_at 升序处理（「最近陈述的才是当前值」）。
+
+        ``agent_id`` 同时限定候选池：专家私有事实只与同专家私有观察整合
+        （共享事实只与共享观察整合），绝不跨 agent 挂证据/改写。
+        ``llm_budget`` 限制本轮 refine LLM 调用次数（超出退化为 attach+stale）；
+        ``should_cancel`` 在每条事实前检查，为真则提前结束（剩余留待下轮）。
+        """
         stats = {
             "created": 0,
             "refined": 0,
@@ -238,13 +246,20 @@ class ObservationConsolidator:
         )
         if not ordered:
             return stats
-        candidates = self.store.list_active(
-            200, scope=scope, project_key=project_key
-        )
+        # agent 维度归属隔离：候选池只含同 agent（None=共享）的观察
+        candidates = [
+            c
+            for c in self.store.list_active(
+                200, scope=scope, project_key=project_key
+            )
+            if (c.get("agent_id") or None) == (agent_id or None)
+        ]
         evidenced_ids = {
             str(i) for c in candidates for i in c.get("source_memory_ids", [])
         }
         for fact in ordered:
+            if should_cancel is not None and should_cancel():
+                break
             fact_id = str(fact["id"])
             fact_content = str(fact["content"]).strip()
             if fact_id in evidenced_ids:
@@ -269,7 +284,8 @@ class ObservationConsolidator:
                     None,
                 )
                 rewritten = None
-                if target is not None:
+                within_budget = llm_budget is None or stats["llm_calls"] < llm_budget
+                if target is not None and within_budget:
                     history = self.store.list_history(decision.observation_id, 2)
                     rewritten = await self._rewrite(
                         str(target.get("content", "")), history, fact_content

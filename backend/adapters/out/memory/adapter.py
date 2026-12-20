@@ -591,13 +591,19 @@ class MemoryAdapter:
             try:
                 from backend.memory.observation import is_stale
 
-                for hit in obs_store.search(query, limit=limit):
+                # 多取候选（limit*4，agent 下推）再过滤——避免别的项目/专家
+                # 观察占满 top-N 导致当前会话召回饥饿
+                for hit in obs_store.search(
+                    query, limit=limit * 4, agent_id=agent_id
+                ):
                     if not memory_scope.is_row_visible(
                         hit, current_project_key, current_agent_id=agent_id
                     ):
                         continue
                     hit["stale"] = is_stale(hit)
                     observations.append(hit)
+                    if len(observations) >= limit:
+                        break
                 observations = observations[:limit]
             except Exception as exc:  # noqa: BLE001 — 观察层检索失败不阻塞主路
                 logger.debug("[observation] 检索失败: %s", exc)

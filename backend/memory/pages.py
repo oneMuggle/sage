@@ -200,15 +200,21 @@ class PagesStore:
         page = dict(row)
         cutoff = int(page.get("last_refreshed_at") or 0)
         obs_store = ObservationStore(self.db)
+        # delta：以「最近活动时间」（updated_at / last_evidence_at 大者）> 上次
+        # 刷新时刻为准 —— 已入来源集的观察被 refine/attach 修订后仍应重刷；
+        # retract 把 last_refreshed_at 置 NULL 后 cutoff=0 → 全量活跃观察重消费
+        # （已撤观察已 invalid 不在 active 列表，页面随之去掉被撤事实）。
         observations = [
             obs
             for obs in obs_store.list_active(
                 200, scope=page["scope"], project_key=page.get("project_key")
             )
-            if int(obs.get("updated_at") or 0) > cutoff
-            and obs["id"] not in set(_parse_ids(page.get("source_observation_ids")))
-        ]
-        observations = observations[:MAX_REFRESH_OBSERVATIONS]
+            if max(
+                int(obs.get("updated_at") or 0),
+                int(obs.get("last_evidence_at") or 0),
+            )
+            > cutoff
+        ][:MAX_REFRESH_OBSERVATIONS]
         if not observations:
             return stats
         stats["observations_consumed"] = len(observations)
