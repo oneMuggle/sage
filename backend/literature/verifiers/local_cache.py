@@ -20,12 +20,14 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from backend.utils.sage_home import sage_home
+
 from .base import CitationVerifier
 
 _logger = logging.getLogger(__name__)
 
 _ENV_CACHE_PATH = "SAGE_CITATION_CACHE_PATH"
-_DEFAULT_RELATIVE = Path.home() / ".sage" / "citation_cache.db"
+_DEFAULT_RELATIVE = sage_home() / "citation_cache.db"
 _DEFAULT_TTL_S = 7 * 24 * 3600  # 7 天
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _ARXIV_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/([^/?#]+)")

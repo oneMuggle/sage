@@ -6,8 +6,14 @@ setlocal
 set "ROOT=%~dp0"
 set "SAGE_IS_PACKAGED=1"
 
+rem 自定义用户数据目录（安装向导可选）记录在 HKCU\Software\Sage\UserDataDir；
+rem 指针存在时 SAGE_HOME=<dir>\.sage，让后端 ~/.sage 状态跟随同一目录。
+set "SAGE_POINTER_DIR="
+if not defined SAGE_USER_DATA_DIR for /f "tokens=2,*" %%a in ('reg query "HKCU\Software\Sage" /v UserDataDir 2^>nul ^| findstr /i "UserDataDir"') do set "SAGE_POINTER_DIR=%%b"
+if defined SAGE_POINTER_DIR set "SAGE_USER_DATA_DIR=%SAGE_POINTER_DIR%"
 if not defined SAGE_USER_DATA_DIR set "SAGE_USER_DATA_DIR=%APPDATA%\Sage"
-if not defined SAGE_DB_PATH set "SAGE_DB_PATH=%APPDATA%\Sage\sage.db"
+if defined SAGE_POINTER_DIR if not defined SAGE_HOME set "SAGE_HOME=%SAGE_POINTER_DIR%\.sage"
+if not defined SAGE_DB_PATH set "SAGE_DB_PATH=%SAGE_USER_DATA_DIR%\sage.db"
 set "PYTHONPATH=%ROOT%resources\backend;%ROOT%resources\sage-core"
 
 if not exist "%ROOT%resources\python\python.exe" (

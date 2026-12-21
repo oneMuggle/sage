@@ -19,6 +19,8 @@ from typing import Dict, List, Optional, Union
 
 from pydantic import BaseModel, Field
 
+from backend.utils.sage_home import sage_home
+
 from .discovery import DiscoveredMcpServer, McpServerDiscoveryService
 
 logger = logging.getLogger(__name__)
@@ -76,7 +78,7 @@ class WorkspaceScopeManager:
             db_path: Optional path to SQLite database. Defaults to ~/.sage/workspace_mcp.db
         """
         if db_path is None:
-            db_path = Path.home() / ".sage" / "workspace_mcp.db"
+            db_path = sage_home() / "workspace_mcp.db"
 
         self._db_path = Path(db_path)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,19 +1,16 @@
 """检查 SAGE_USER_DATA_DIR 是否存在且可写。"""
 from __future__ import annotations
 
-import os
 import tempfile
 from pathlib import Path
 
 from backend.cli.doctor import CheckResult, Severity, register
+from backend.utils.sage_home import sage_user_root
 
 
 def _resolve_user_data_dir() -> Path:
-    """解析用户数据目录:env 优先,否则 ~/.sage。"""
-    env = os.environ.get("SAGE_USER_DATA_DIR")
-    if env:
-        return Path(env)
-    return Path.home() / ".sage"
+    """解析用户数据目录:SAGE_HOME > SAGE_USER_DATA_DIR > ~/.sage。"""
+    return sage_user_root()
 
 
 @register

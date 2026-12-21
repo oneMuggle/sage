@@ -19,6 +19,8 @@ import shutil
 from pathlib import Path
 from typing import Optional, TypedDict
 
+from backend.utils.sage_home import sage_home
+
 from ..registry import SkillRegistry
 
 logger = logging.getLogger(__name__)
@@ -79,7 +81,7 @@ class SkillMdDeleter:
             resolved = cwd_skills.resolve()
             self._skills_dir = resolved
             return resolved
-        home_skills = Path.home() / ".sage" / "skills"
+        home_skills = sage_home() / "skills"
         if home_skills.is_dir():
             resolved = home_skills.resolve()
             self._skills_dir = resolved

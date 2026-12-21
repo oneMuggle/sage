@@ -20,6 +20,8 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from backend.utils.sage_home import sage_home
+
 from .safe_writer import write_skill_file
 
 logger = logging.getLogger(__name__)
@@ -96,7 +98,7 @@ class SkillLoader:
             d.mkdir(parents=True, exist_ok=True)
             return d
 
-        user_dir = Path.home() / ".sage" / "skills"
+        user_dir = sage_home() / "skills"
         user_dir.mkdir(parents=True, exist_ok=True)
         return user_dir
 

@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 from zipfile import ZipFile
 
 from backend.domain.risk import RiskClass
+from backend.utils.sage_home import sage_user_root
 
 from .base import BaseTool, ToolResult, ToolSchema
 
@@ -60,9 +61,8 @@ class _SnapshotTooLargeError(Exception):
 
 
 def _user_data_root() -> Path:
-    """与 main.py / theme_storage 同口径：env 优先，回退 ``~/.sage``。"""
-    env = os.environ.get("SAGE_USER_DATA_DIR")
-    return Path(env) if env else Path.home() / ".sage"
+    """与 main.py / theme_storage 同口径：SAGE_HOME > SAGE_USER_DATA_DIR > ``~/.sage``。"""
+    return sage_user_root()
 
 
 def _checkpoint_dir(workspace_root: str) -> Path:

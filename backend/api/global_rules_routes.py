@@ -6,7 +6,7 @@
 设置页所需的读写入口，路径与注入侧**保持同一计算方式**，不接受客户端传参。
 
 安全约束：
-- 路径硬编码为 ``Path.home() / ".sage" / "SAGE.md"``；
+- 路径为用户级 Sage 主目录 ``sage_home() / "SAGE.md"``；
 - 写入前经 ``get_scanner().scan(level="all")`` 扫描，拦截提示注入与敏感信息。
   刻意不用 ``scan_write`` 的 strict 档：其持久化攻击模式（"always respond"、
   "remember to always"）正是全局规则的正常写法，用于用户主动编写的规则会误杀；
@@ -27,6 +27,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.memory.safety import get_scanner
+from backend.utils.sage_home import sage_home
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +42,8 @@ MAX_CONTENT_BYTES = 64 * 1024
 
 
 def _global_rules_path() -> Path:
-    """与 ``project_context._user_level_entries`` 保持同一路径，勿加环境变量覆盖。"""
-    return Path.home() / ".sage" / "SAGE.md"
+    """与 ``project_context._user_level_entries`` 保持同一路径（统一走 ``sage_home()``）。"""
+    return sage_home() / "SAGE.md"
 
 
 class GlobalRulesUpdateRequest(BaseModel):
