@@ -34,6 +34,7 @@ from backend.services.readonly_loop import workspace_from_sage_path
 from . import agent_reviewer
 from .calibration import (
     MAX_BOOTSTRAP_SAMPLES,
+    MAX_CALIBRATION_TOTAL_RUNS,
     MAX_REPLICATES,
     normalize_gold_cases,
     run_calibration,
@@ -65,6 +66,7 @@ class FindingDTO(BaseModel):
     location: str
     evidence: str = ""
     evidence_ok: bool = True
+    grounding: str = ""
 
 
 class ReviewerReportDTO(BaseModel):
@@ -307,6 +309,14 @@ def create_peer_review_router(
             raise HTTPException(
                 status_code=400,
                 detail=f"bootstrap_samples 需在 0-{MAX_BOOTSTRAP_SAMPLES} 之间",
+            )
+        if len(cases) * body.replicates > MAX_CALIBRATION_TOTAL_RUNS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"总审稿次数 {len(cases) * body.replicates} 超过上限 "
+                    f"{MAX_CALIBRATION_TOTAL_RUNS}（cases × replicates）"
+                ),
             )
 
         try:

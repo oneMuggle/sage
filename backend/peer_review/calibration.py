@@ -46,6 +46,8 @@ CALIBRATION_STATUS_DIRECTIONAL = "directional"
 CALIBRATION_STATUS_PROFILE_MEASURED = "profile_measured"
 #: bootstrap 样本上限。
 MAX_BOOTSTRAP_SAMPLES = 2000
+#: 单次校准请求总审稿次数上限（len(cases) × replicates），防 replicates 放大失控。
+MAX_CALIBRATION_TOTAL_RUNS = 60
 
 #: 可接受侧 / 拒稿侧决策集合。
 ACCEPTABLE_SIDE: Tuple[ReviewDecision, ...] = (
@@ -364,7 +366,7 @@ def bootstrap_decision_profile_intervals(
         if balanced is not None:
             ba_vals.append(balanced)
     alpha = (1 - ci_level) / 2
-    minimum = max(1, samples // 2)
+    minimum = max(1, (samples + 1) // 2)
 
     def _interval(values: List[float]) -> Optional[List[float]]:
         if len(values) < minimum:
@@ -428,15 +430,14 @@ async def run_calibration(
     status = calibration_status(
         len(cases), replicate_count, has_both_sides=has_both_sides
     )
-    agreement_rate = (
-        round(
+    agreement_rate: Optional[float] = None
+    if replicate_count > 1 and case_results:
+        # 单 replicate 无从谈「重复一致率」，保持 None（避免误读为稳定性已验证）
+        agreement_rate = round(
             sum(1 for item in case_results if item["replicate_agreement"])
             / len(case_results),
             _RATE_DIGITS,
         )
-        if case_results
-        else None
-    )
     intervals = (
         bootstrap_decision_profile_intervals(
             pairs, samples=bootstrap_samples, seed=bootstrap_seed

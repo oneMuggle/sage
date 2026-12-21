@@ -236,7 +236,7 @@ def _vague_term_occurrences(text: str, term: str) -> int:
     return text.count(term)
 
 
-_NUM_TOKEN_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)(%?)")
+_NUM_TOKEN_RE = re.compile(r"(?<![\w.,])(\d+(?:\.\d+)?)(%?)(?![\d.,])")
 _HYPHEN_TERM_RE = re.compile(r"\b[A-Za-z]+(?:-[A-Za-z]+)+\b")
 
 
@@ -245,24 +245,26 @@ def _consistency_issues(
 ) -> List[WritingQualityIssue]:
     """确定性一致性扫描：同一数值多写法、连字符/空格术语变体。"""
     issues: List[WritingQualityIssue] = []
-    variants_by_value: Dict[float, set] = {}
+    # 按 (数值, 百分号) 分桶——「10」与「10%」不是同一数值，避免误报
+    variants_by_value: Dict[Tuple[float, str], set] = {}
     for match in _NUM_TOKEN_RE.finditer(content or ""):
         raw = match.group(0)
         try:
             value = float(match.group(1))
         except ValueError:
             continue
-        variants_by_value.setdefault(value, set()).add(raw)
-    for value, variants in sorted(variants_by_value.items()):
+        variants_by_value.setdefault((value, match.group(2)), set()).add(raw)
+    for (value, percent), variants in sorted(variants_by_value.items()):
         if len(variants) <= 1:
             continue
         sample = "、".join(sorted(variants))
+        unit = "（百分数）" if percent else ""
         issues.append(
             WritingQualityIssue(
                 kind=KIND_CONSISTENCY,
                 severity=ADVISORY,
                 paragraph=_paragraph_index_for(paragraphs, sorted(variants)[0]),
-                snippet=f"数值 {value:g} 存在多种写法：{sample}",
+                snippet=f"数值 {value:g}{unit} 存在多种写法：{sample}",
                 suggestion="同一数值统一写法 / 精度 / 百分号",
             )
         )

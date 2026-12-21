@@ -147,7 +147,7 @@ def _grounding_from(raw: str) -> str:
     lowered = text.lower()
     if lowered.startswith(("论文", "paper")):
         return "paper"
-    if lowered.startswith(("外部", "external", "norm")):
+    if lowered.startswith(("外部", "external")):
         # 外部规范必须给出处（冒号后非空），否则视为无依据
         for separator in (":", "："):
             if separator in text:
@@ -171,7 +171,8 @@ def parse_findings(text: str, role: ReviewerRole) -> Tuple[Finding, ...]:
         parts = [p.strip() for p in match.group("body").split("|")]
         while len(parts) < 5:
             parts.append("")
-        grounding = _grounding_from(parts[5]) if len(parts) >= 6 else ""
+        # 依据栏取最后一段（证据/详情含竖线时仍能落在真实的第 6 栏上）
+        grounding = _grounding_from(parts[-1]) if len(parts) >= 6 else ""
         findings.append(
             Finding(
                 role=role,
@@ -217,6 +218,9 @@ def bind_findings(
             )
             ok = all(key in allowed for key in cited)
         grounding = finding.grounding or ("paper" if ok else "none")
+        if not ok and grounding == "paper":
+            # 声明 paper 但证据未通过确定性校验 → 视为无依据（避免 paper+未绑定矛盾）
+            grounding = "none"
         bound.append(
             dataclasses.replace(finding, evidence_ok=ok, grounding=grounding)
         )

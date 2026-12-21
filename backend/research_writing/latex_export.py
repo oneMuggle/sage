@@ -6,7 +6,8 @@
   ``**bold**`` / ``*italic*`` 行内片段（与 ``docx_export`` 同口径）；
 - ``[cite:key]`` → ``\\cite{bibkey}``（paper_key 安全化 + 冲突去重）；
 - 被引文献生成 BibTeX 条目并内嵌 ``filecontents*`` 环境——单个 .tex 自足，
-  ``pdflatex → bibtex → pdflatex ×2`` 即可成稿；
+  ``pdflatex → bibtex → pdflatex ×2`` 即可成稿；稿件含中文时自动改用
+  ``ctex`` 导言并返回 ``engine="xelatex"``（纯 ASCII 时为 ``pdflatex``）；
 - 未知 key 保持 ``[cite:key]`` 原样并记入 ``unknown_keys``；
 - ``References`` 小节整节跳过（由 BibTeX 生成）；``style`` 只做合法性校验
   （LaTeX 链路统一走 BibTeX + plain 样式，不区分 APA/IEEE 文本样式）。
@@ -42,9 +43,7 @@ _LATEX_TEMPLATE = (
     "{bib_block}"
     "\\end{{filecontents*}}\n"
     "\\documentclass{{{document_class}}}\n"
-    "\\usepackage[utf8]{{inputenc}}\n"
-    "\\usepackage{{hyperref}}\n"
-    "\\usepackage{{graphicx}}\n"
+    "{preamble}"
     "\\begin{{document}}\n"
     "\n"
     "{body}\n"
@@ -53,7 +52,25 @@ _LATEX_TEMPLATE = (
     "\\end{{document}}\n"
 )
 
+_LATIN_PREAMBLE = (
+    "\\usepackage[utf8]{inputenc}\n"
+    "\\usepackage{hyperref}\n"
+    "\\usepackage{graphicx}\n"
+)
+#: 含中文稿件：ctex（需 XeLaTeX；inputenc 在 XeLaTeX 下不适用，故替换）
+_CJK_PREAMBLE = (
+    "\\usepackage{ctex}\n"
+    "\\usepackage{hyperref}\n"
+    "\\usepackage{graphicx}\n"
+)
+
 _SECTION_COMMANDS = ("section", "subsection", "subsubsection")
+_YEAR_RE = re.compile(r"\d{4}")
+_BIB_ENTITIES = (("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"))
+
+
+def _has_cjk(text: str) -> bool:
+    return any("\u4e00" <= char <= "\u9fff" for char in (text or ""))
 
 
 def _field(paper: Any, name: str, default: Any = None) -> Any:
@@ -72,9 +89,18 @@ def _escape_latex(text: str) -> str:
 
 
 def _bib_clean(text: str) -> str:
-    """BibTeX 字段清理：去花括号/反斜杠并折叠空白。"""
-    cleaned = (text or "").replace("{", "").replace("}", "").replace("\\", "")
-    return " ".join(cleaned.split())
+    """BibTeX 字段清理：还原常见实体、去花括号/反斜杠，转义 LaTeX 特殊字符。
+
+    ``% & _ # $`` 在 .bib/.bbl 里不转义会被当注释/对齐符/下标导致编译失败或截断。
+    """
+    cleaned = text or ""
+    for entity, char in _BIB_ENTITIES:
+        cleaned = cleaned.replace(entity, char)
+    cleaned = cleaned.replace("{", "").replace("}", "").replace("\\", "")
+    cleaned = " ".join(cleaned.split())
+    for special in ("&", "%", "_", "#", "$"):
+        cleaned = cleaned.replace(special, "\\" + special)
+    return cleaned.replace("~", " ").replace("^", "")
 
 
 def sanitize_bib_key(raw: str, used: set) -> str:
@@ -96,7 +122,8 @@ def render_bibtex_entry(paper: Any, bib_key: str) -> str:
     authors = [_bib_clean(author) for author in _author_list(paper) if author]
     title = _bib_clean(str(_field(paper, "title") or "")) or "Untitled"
     venue = _bib_clean(str(_field(paper, "venue") or ""))
-    year = str(_field(paper, "year") or "").strip() or "n.d."
+    year_match = _YEAR_RE.search(str(_field(paper, "year") or ""))
+    year = year_match.group(0) if year_match else "n.d."
     doi = _bib_clean(str(_field(paper, "doi") or ""))
     url = _bib_clean(str(_field(paper, "url") or ""))
     entry_type = "article" if venue else "misc"
@@ -238,8 +265,10 @@ def render_latex_bundle(
     bibliography = (
         "\\bibliographystyle{plain}\n\\bibliography{references}\n" if entries else ""
     )
+    has_cjk = _has_cjk(draft)
     tex = _LATEX_TEMPLATE.format(
         document_class=document_class,
+        preamble=_CJK_PREAMBLE if has_cjk else _LATIN_PREAMBLE,
         bib_block=bib_text,
         body=body,
         bibliography=bibliography,
@@ -250,6 +279,7 @@ def render_latex_bundle(
         "bib_keys": dict(bib_by_key),
         "unknown_keys": unknown,
         "style": normalized_style,
+        "engine": "xelatex" if has_cjk else "pdflatex",
     }
 
 

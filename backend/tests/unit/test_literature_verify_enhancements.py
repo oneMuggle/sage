@@ -188,3 +188,18 @@ def test_lookup_with_cache_does_not_cache_negative(tmp_path):
     assert lookup_with_cache(inner, paper, cache)[0] is None
     assert lookup_with_cache(inner, paper, cache)[0] is None
     assert inner.calls == 2
+
+
+def test_arxiv_id_extraction_handles_pdf_suffix_and_old_style_ids():
+    pdf_paper = PaperRecord(
+        paper_key="x1",
+        title="T",
+        url="https://arxiv.org/pdf/2401.00001v2.pdf",
+    )
+    assert verify_mod._arxiv_of(pdf_paper) == "2401.00001v2"
+    old_paper = PaperRecord(
+        paper_key="x2",
+        title="T",
+        url="https://arxiv.org/abs/cs/0601001",
+    )
+    assert verify_mod._arxiv_of(old_paper) == "cs/0601001"

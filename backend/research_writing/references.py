@@ -165,6 +165,8 @@ def _gbt_reference(paper: Any, number: int) -> str:
         entry = f"[{number}] {author_part}. {title}[J]. {tail}."
     else:
         entry = f"[{number}] {author_part}. {title}[EB/OL]."
+        if year:
+            entry += f" {year}."
     link = _paper_link(paper)
     if link:
         entry += f" {link}."

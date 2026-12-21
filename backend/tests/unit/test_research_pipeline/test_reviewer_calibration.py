@@ -476,3 +476,30 @@ def test_calibrate_endpoint_validates_replicates_and_bootstrap():
     resp = client.post(f"{BASE}/calibrate", json={**body, "bootstrap_samples": -1})
     assert resp.status_code == 400
     assert "bootstrap_samples" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio()
+async def test_single_replicate_agreement_rate_is_none():
+    async def review(title, content):
+        return DEC.MINOR
+
+    cases = normalize_gold_cases(
+        [{"paper_title": "T", "paper_content": "稿件", "expected_decision": "minor"}]
+    )
+    result = await run_calibration(cases, review)
+    assert result["replicate_agreement_rate"] is None
+
+
+def test_calibrate_endpoint_rejects_total_run_budget():
+    async def llm(prompt: str) -> str:
+        return "SUMMARY: ok"
+
+    client = _client(lambda: llm)
+    cases = [
+        {"paper_content": f"稿件{i}", "expected_decision": "minor"} for i in range(20)
+    ]
+    resp = client.post(
+        f"{BASE}/calibrate", json={"cases": cases, "replicates": 5}
+    )
+    assert resp.status_code == 400
+    assert "上限" in resp.json()["detail"]

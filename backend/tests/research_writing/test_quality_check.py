@@ -189,3 +189,10 @@ def test_consistency_precision_and_hyphen_variants():
     ]
     assert any("92" in snippet for snippet in snippets)
     assert any("state-of-the-art" in snippet for snippet in snippets)
+
+
+def test_consistency_distinguishes_percent_and_plain_numbers():
+    report = check_writing_quality(
+        "We evaluate 10 models. Accuracy improves by 10%."
+    )
+    assert report.counts.get("consistency") is None

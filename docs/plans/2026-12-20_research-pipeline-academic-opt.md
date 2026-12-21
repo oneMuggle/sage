@@ -334,5 +334,5 @@
 
 ### M2 验收
 - [x] benchmark 全绿（18 类 95 例：新增 citation_verification 6 / prisma_dual 4 / ideation_contract 4 / citation_format 2）
-- [x] 受影响 pytest 全绿（sage-backend 901 passed；win7 同步时再跑 sage-backend-py38 + py38 守卫）
+- [x] 受影响 pytest 全绿（sage-backend 931 passed；win7 同步时再跑 sage-backend-py38 + py38 守卫）
 - [x] ruff / architecture-check / 前端 tsc+vitest / 技术文档同步（§191 §193 §195 §198 §199 §202 + README）

@@ -24,7 +24,6 @@ from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tupl
 from .models import PaperRecord, SiteProfile
 from .pipeline_models import Claim, ClaimVerdict
 from .run_store import LiteratureRun, list_papers, write_json
-from .verifiers import build_lookups as _build_lookups
 from .verifiers.adapter import AdapterCitationVerifier, enrich_verdicts_with_adapter_urls
 
 _USER_AGENT = "SageLiterature/1.0 (local research assistant)"
@@ -86,8 +85,12 @@ def _arxiv_of(paper: PaperRecord) -> Optional[str]:
     key = paper.paper_key.strip()
     if key.lower().startswith("arxiv:"):
         return key[6:].strip() or None
-    match = re.search(r"arxiv\.org/(?:abs|pdf)/([^/?#]+)", paper.url or "")
-    return match.group(1) if match else None
+    match = re.search(r"arxiv\.org/(?:abs|pdf)/([^?#]+)", paper.url or "")
+    if not match:
+        return None
+    # 兼容 /pdf/2401.00001v2.pdf 与旧式 cs/0601001
+    ident = re.sub(r"\.pdf$", "", match.group(1).strip()).strip("/")
+    return ident or None
 
 
 class CrossrefLookup:
@@ -212,7 +215,7 @@ class ArxivLookup:
             return None
         bare = re.sub(r"v\d+$", "", arxiv)
         url = "https://export.arxiv.org/api/query?id_list=" + urllib.parse.quote(
-            bare, safe=""
+            bare, safe="/"
         )
         text = _get_text(url)
         if not text:
@@ -444,9 +447,11 @@ class TTLMetadataCache:
     def _write(self, entries: Dict[str, Any]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(
+            tmp_path = self.path.with_name(self.path.name + ".tmp")
+            tmp_path.write_text(
                 json.dumps({"entries": entries}, ensure_ascii=False), encoding="utf-8"
             )
+            tmp_path.replace(self.path)
         except OSError:
             pass
 
@@ -509,8 +514,14 @@ class CachedLookup:
         self.name = inner.name
         self.cache = cache
 
+    def lookup_with_age(
+        self, paper: PaperRecord
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
+        """返回 (候选, 缓存年龄天数)；调用方据此标注 stale。"""
+        return lookup_with_cache(self.inner, paper, self.cache)
+
     def lookup(self, paper: PaperRecord) -> Optional[Dict[str, Any]]:
-        candidate, _age = lookup_with_cache(self.inner, paper, self.cache)
+        candidate, _age = self.lookup_with_age(paper)
         return candidate
 
 
@@ -610,7 +621,7 @@ def verify_run_metadata(
     min_consensus: int = 2,
     adapter_verifiers: Optional[Sequence[AdapterCitationVerifier]] = None,
 ) -> Dict[str, Any]:
-    lookups = list(lookups) if lookups is not None else _build_lookups()
+    lookups = list(lookups) if lookups is not None else default_lookups_cached()
     papers = list_papers(run)
     verdicts = [
         verify_paper_metadata(paper, lookups, min_consensus)

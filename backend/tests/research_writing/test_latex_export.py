@@ -43,7 +43,7 @@ def test_gbt7714_inline_and_references():
     assert "[1], [2]" in joined.text
     assert formatted.references == (
         "[1] Alice Zhang, Bob Li. Graph Memory[J]. Journal of AI, 2026. https://doi.org/10.1/x.",
-        "[2] Carol Wu, Dan Li, Eve Ma, et al. Web Survey[EB/OL]. https://example.com/p2.",
+        "[2] Carol Wu, Dan Li, Eve Ma, et al. Web Survey[EB/OL]. 2025. https://example.com/p2.",
     )
     check = check_draft_citations("见 [cite:p1]。[cite:ghost]", PAPERS, "gbt7714")
     assert check.unknown_keys == ("ghost",)
@@ -96,3 +96,32 @@ def test_render_latex_bundle_escapes_latex_specials():
 def test_render_latex_bundle_rejects_unknown_style():
     with pytest.raises(ValueError, match="bogus"):
         render_latex_bundle("x", [], style="bogus")
+
+
+def test_bibtex_escaping_and_year_sanitized():
+    papers = [
+        {
+            "paper_key": "p1",
+            "title": "R&amp;D 50% accuracy_a #1",
+            "authors": ["A_B"],
+            "year": "2020},\n@article{evil,",
+            "venue": "J",
+        }
+    ]
+    bundle = render_latex_bundle("x [cite:p1]", papers)
+    bib = bundle["bib"]
+    assert "R\\&D 50\\% accuracy\\_a \\#1" in bib
+    assert "year = {2020}" in bib
+    assert "@article{evil" not in bib
+
+
+def test_render_latex_bundle_cjk_uses_ctex_and_xelatex():
+    bundle = render_latex_bundle("## 引言\n\n中文正文。", [])
+    assert "\\usepackage{ctex}" in bundle["tex"]
+    assert "\\usepackage[utf8]{inputenc}" not in bundle["tex"]
+    assert bundle["engine"] == "xelatex"
+    ascii_bundle = render_latex_bundle(
+        "Hello [cite:p1]", [{"paper_key": "p1", "title": "T"}]
+    )
+    assert ascii_bundle["engine"] == "pdflatex"
+    assert "\\usepackage[utf8]{inputenc}" in ascii_bundle["tex"]

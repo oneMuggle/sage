@@ -235,6 +235,13 @@ class ResearchIdeationAgent:
                 "content": _FINALIZE_PROMPT,
             }
         ]
+        if (session.initial_direction or "").strip():
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"用户初始方向：{session.initial_direction}",
+                }
+            )
         for t in session.turns:
             role = "user" if t.role == "user" else "assistant"
             messages.append({"role": role, "content": t.content})

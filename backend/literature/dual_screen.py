@@ -100,14 +100,20 @@ def merge_dual_decisions(
             DECISION_EXCLUDE,
         ):
             decision = side_a["decision"]
-            reason = side_a["reason"] or "agreed"
+            reason = side_a["reason"] or side_b["reason"] or "agreed"
             if decision == DECISION_INCLUDE:
                 agreed_include += 1
             else:
                 agreed_exclude += 1
         else:
             decision = DECISION_UNCLEAR
-            reason = "disagreement"
+            if (
+                side_a["decision"] == DECISION_UNCLEAR
+                and side_b["decision"] == DECISION_UNCLEAR
+            ):
+                reason = "both_unclear"
+            else:
+                reason = "disagreement"
             unclear += 1
         items.append(
             {
@@ -160,6 +166,7 @@ def agreement_metrics(
             "expected_agreement": None,
             "kappa": None,
             "pabak": None,
+            "prevalence_extreme": False,
         }
     a_include = sum(
         1 for key in keys if decisions_a[key]["decision"] == DECISION_INCLUDE
@@ -254,12 +261,19 @@ def near_miss_items(
 def apply_dual_overrides(
     items: List[Dict[str, Any]], overrides: Sequence[OverrideDecision]
 ) -> List[Dict[str, Any]]:
-    """对 unclear 条目应用人工裁定；原决策保留在 ``pre_override``（可追溯）。"""
-    override_map = {
-        override.paper_key: override
-        for override in overrides or ()
-        if override.paper_key
-    }
+    """应用人工覆盖（可覆盖任意条目，含已一致项）；原决策保留在 ``pre_override``。
+
+    覆盖决策必须是 include / exclude，否则抛 ValueError（与 ``screen_papers`` 同口径）。
+    """
+    override_map: Dict[str, OverrideDecision] = {}
+    for override in overrides or ():
+        if not override.paper_key:
+            continue
+        if override.decision not in (DECISION_INCLUDE, DECISION_EXCLUDE):
+            raise ValueError(
+                f"非法人工覆盖决策: {override.decision!r}（可选: include / exclude）"
+            )
+        override_map[override.paper_key] = override
     for item in items:
         override = override_map.get(str(item.get("paper_key") or ""))
         if override is None:

@@ -384,15 +384,23 @@ def create_literature_router() -> APIRouter:
         ]
         if not decisions_a:
             base = screen_papers(papers, criteria, [])
-            decisions_a = [
-                {
-                    "paper_key": item["paper_key"],
-                    "decision": item["decision"],
-                    "reason": item["reason"],
-                }
-                for item in base["items"]
-                if item["decision"] in ("include", "exclude")
-            ]
+            for item in base["items"]:
+                if item["decision"] in ("include", "exclude"):
+                    decisions_a.append(
+                        {
+                            "paper_key": item["paper_key"],
+                            "decision": item["decision"],
+                            "reason": item["reason"],
+                        }
+                    )
+                elif item["decision"] == "duplicate":
+                    decisions_a.append(
+                        {
+                            "paper_key": item["paper_key"],
+                            "decision": "exclude",
+                            "reason": "duplicate",
+                        }
+                    )
         decisions_b: List[Dict[str, Any]] = [
             {
                 "paper_key": item.paper_key,

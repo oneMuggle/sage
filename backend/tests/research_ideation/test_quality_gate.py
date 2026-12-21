@@ -494,3 +494,33 @@ def test_check_method_lineage_old_ancestor():
         _brief(method_lineage=(MethodLineageNode(name="近年的图检索", age_years=3),))
     )
     assert recent == ()
+
+
+def test_bottleneck_duplicate_citation_counts_once():
+    # 同一文献重复引用只算 1 篇
+    issues = check_bottleneck(
+        _brief(bottleneck_statement="现有方法失效 [cite:p1]，而且仍然失效 [cite:p1]")
+    )
+    assert _codes(issues) == ["bottleneck_needs_citations"]
+
+
+def test_user_direction_grounded_against_initial_direction():
+    brief = _brief(
+        user_direction="联邦学习的隐私风险",
+        user_direction_disposition=UserDirectionDisposition(verdict="adopted"),
+    )
+    source = build_source_text(
+        brief, (), initial_direction="我想研究联邦学习的隐私风险"
+    )
+    assert "联邦学习的隐私风险" in source
+    assert check_user_direction(brief, source) == ()
+
+
+def test_method_lineage_age_type_coercion():
+    # 非整型年龄容错（不抛 TypeError）
+    weird = MethodLineageNode(name="x", age_years="20")  # type: ignore[arg-type]
+    assert _codes(check_method_lineage(_brief(method_lineage=(weird,)))) == [
+        "old_method_lineage"
+    ]
+    bad = MethodLineageNode(name="y", age_years="old")  # type: ignore[arg-type]
+    assert check_method_lineage(_brief(method_lineage=(bad,))) == ()

@@ -510,3 +510,31 @@ def test_effective_severity_downgrades_ungrounded_finding():
     )
     assert effective_severity(grounded) == Severity.CRITICAL
     assert effective_severity(ungrounded) == Severity.MAJOR
+
+
+def test_bind_findings_declared_paper_with_bad_evidence_becomes_none():
+    finding = Finding(
+        role=ReviewerRole.METHODOLOGY,
+        severity=Severity.MAJOR,
+        title="t",
+        detail="d",
+        evidence="稿件中不存在的证据",
+        grounding="paper",
+    )
+    bound = bind_findings((finding,), PAPER)
+    assert bound[0].evidence_ok is False
+    assert bound[0].grounding == "none"
+
+
+def test_finding_dto_preserves_grounding():
+    from backend.peer_review.router import FindingDTO
+
+    finding = Finding(
+        role=ReviewerRole.METHODOLOGY,
+        severity=Severity.MAJOR,
+        title="t",
+        detail="d",
+        grounding="none",
+    )
+    dto = FindingDTO(**finding.to_dict())
+    assert dto.grounding == "none"

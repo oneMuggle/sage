@@ -148,6 +148,36 @@ def test_apply_dual_overrides_keeps_pre_override():
     assert updated[0]["override"] is True
 
 
+def test_apply_dual_overrides_rejects_invalid_decision():
+    items = [
+        {
+            "paper_key": "p1",
+            "decision": "unclear",
+            "reason": "disagreement",
+            "pre_override": None,
+            "override": False,
+        }
+    ]
+    with pytest.raises(ValueError, match="非法人工覆盖决策"):
+        apply_dual_overrides(
+            items, [OverrideDecision(paper_key="p1", decision="maybe")]
+        )
+
+
+def test_merge_both_unclear_reason_and_agreed_uses_side_b_reason():
+    papers = [_paper("p1", "A"), _paper("p2", "B")]
+    decisions_a = normalize_decisions(
+        {"p1": "unclear", "p2": "include"}
+    )
+    decisions_b = normalize_decisions(
+        [{"paper_key": "p1", "decision": "unclear"}, {"paper_key": "p2", "decision": "include", "reason": "B 的理由"}]
+    )
+    merged = merge_dual_decisions(papers, decisions_a, decisions_b)
+    by_key = {item["paper_key"]: item for item in merged["items"]}
+    assert by_key["p1"]["reason"] == "both_unclear"
+    assert by_key["p2"]["reason"] == "B 的理由"
+
+
 def test_build_dual_report_assembles_all_sections():
     papers = [_paper("p1", "Graph memory A"), _paper("p2", "Quantum B")]
     criteria = ScreeningCriteria(include_keywords=("graph memory",))

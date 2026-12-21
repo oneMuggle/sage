@@ -295,7 +295,11 @@ def _session_to_response(session: IdeationSession) -> SessionResponse:
     brief_dto = None
     if session.brief is not None:
         # P2-3：质量报告是 brief+turns 的纯函数派生，读时重算（不落库）。
-        source_text = build_source_text(session.brief, session.turns)
+        source_text = build_source_text(
+            session.brief,
+            session.turns,
+            initial_direction=session.initial_direction,
+        )
         brief_dto = _brief_to_dto(session.brief, source_text)
     return SessionResponse(
         id=str(session.id),

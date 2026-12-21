@@ -433,9 +433,15 @@ def check_idea_quality(brief: RQBrief, source_text: str) -> IdeaQualityCheck:
     return IdeaQualityCheck(issues=tuple(issues), verdict=verdict, scores=tuple(scores))
 
 
-def build_source_text(brief: RQBrief, turns: Sequence[IdeationTurn] = ()) -> str:
-    """拼装"原文"：brief 各字段 + 对话内容（证据接地的比对基准）。"""
+def build_source_text(
+    brief: RQBrief,
+    turns: Sequence[IdeationTurn] = (),
+    initial_direction: str = "",
+) -> str:
+    """拼装"原文"：brief 各字段 + 对话内容（+ 初始方向）——证据接地的比对基准。"""
     parts: List[str] = [brief.research_question]
+    if initial_direction:
+        parts.append(initial_direction)
     parts.extend(brief.hypotheses)
     parts.extend(brief.key_concepts)
     parts.extend(brief.method_hints)
@@ -473,7 +479,7 @@ def check_bottleneck(brief: RQBrief) -> Tuple[GateIssue, ...]:
             ),
         )
     issues: List[GateIssue] = []
-    citations = _BOTTLENECK_CITE_RE.findall(text)
+    citations = set(_BOTTLENECK_CITE_RE.findall(text))
     if len(citations) < _BOTTLENECK_MIN_CITATIONS:
         issues.append(
             GateIssue(
@@ -543,7 +549,11 @@ def check_method_lineage(brief: RQBrief) -> Tuple[GateIssue, ...]:
     """方法谱系：祖先节点年龄 >16 年 → 提示「旧法重提」（advisory）。"""
     issues: List[GateIssue] = []
     for node in brief.method_lineage:
-        age = getattr(node, "age_years", None)
+        raw_age = getattr(node, "age_years", None)
+        try:
+            age = int(raw_age) if raw_age is not None else None
+        except (TypeError, ValueError):
+            age = None
         name = str(getattr(node, "name", "") or "")
         if age is not None and age > OLD_METHOD_AGE_YEARS:
             issues.append(
