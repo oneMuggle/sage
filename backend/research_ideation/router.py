@@ -99,6 +99,17 @@ class IdeaQualityDTO(BaseModel):
     pairwise_losses: int = 0
 
 
+class MethodLineageNodeDTO(BaseModel):
+    name: str
+    age_years: Optional[int] = None
+    provenance: str = ""
+
+
+class UserDirectionDispositionDTO(BaseModel):
+    verdict: str
+    reason: str = ""
+
+
 class GateIssueDTO(BaseModel):
     code: str
     message: str
@@ -132,6 +143,12 @@ class RQBriefDTO(BaseModel):
     naive_baseline: Optional[NaiveBaselineDTO] = None
     idea_quality: Optional[IdeaQualityDTO] = None
     quality_report: Optional[QualityReportDTO] = None
+    # ── M2 P1-4：IdeaSpark 式契约 ──
+    bottleneck_statement: str = ""
+    method_lineage: List[MethodLineageNodeDTO] = Field(default_factory=list)
+    user_direction: str = ""
+    excluded_direction: str = ""
+    user_direction_disposition: Optional[UserDirectionDispositionDTO] = None
 
 
 class IdeationTurnDTO(BaseModel):
@@ -323,6 +340,25 @@ def _brief_to_dto(brief: RQBrief, source_text: str = "") -> RQBriefDTO:
             _idea_quality_to_dto(brief.idea_quality) if brief.idea_quality else None
         ),
         quality_report=_quality_report_to_dto(report),
+        bottleneck_statement=brief.bottleneck_statement,
+        method_lineage=[
+            MethodLineageNodeDTO(
+                name=node.name,
+                age_years=node.age_years,
+                provenance=node.provenance,
+            )
+            for node in brief.method_lineage
+        ],
+        user_direction=brief.user_direction,
+        excluded_direction=brief.excluded_direction,
+        user_direction_disposition=(
+            UserDirectionDispositionDTO(
+                verdict=brief.user_direction_disposition.verdict,
+                reason=brief.user_direction_disposition.reason,
+            )
+            if brief.user_direction_disposition
+            else None
+        ),
     )
 
 

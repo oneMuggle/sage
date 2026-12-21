@@ -118,7 +118,27 @@
   200/400/503/502（审稿失败与综合失败）、benchmark 第 10 类）；
   `StandaloneToolPage.test.tsx` 新增 1 例（共 167 passed）。
 
-## 九、相关文档
+## 九、对标优化 P1：严重度 grounding + 校准 full 协议（2026-12-21）
+
+> 对标 ARS severity grounding / calibration full protocol（M2 批次）
+
+- **严重度 grounding**：`Finding` 增 `grounding`（"" 未声明 / `paper` 论文内证据 /
+  `external` 外部规范并给出处 / `none` 无依据）；审稿输出格式扩可选第 6 栏「依据」
+  （论文 | 外部规范:<出处> | 无，缺省兼容旧 4/5 栏格式）；`bind_findings` 为缺省项
+  推导（evidence_ok→paper，否则 none）；`effective_severity` 对 `grounding=="none"`
+  或未绑定证据统一降一级（单次降级，不叠加）——无依据的 CRITICAL/MAJOR 不再驱动
+  最严决策。
+- **校准 full 协议**：`run_calibration(..., replicates=1, bootstrap_samples=0,
+  bootstrap_seed=7)`——每例重复审稿 N 次（1–5）多数投票（平票取更严）、记录逐例
+  `replicates` 与 `replicate_agreement` / 总 `replicate_agreement_rate`；
+  `bootstrap_decision_profile_intervals`（确定性 seed 百分位 CI，缺侧过半 → None）；
+  `calibration_status` 状态纪律：`profile_measured`（n≥5 ∧ 双侧金标 ∧ replicates≥3）/
+  `directional`（n≥3）/ `not_calibrated`。
+- **路由**：`POST /peer-review/calibrate` 请求增 `replicates`（1–5，越界 400）、
+  `bootstrap_samples`（0–2000）、`bootstrap_seed`；响应增 `intervals`
+  （`CalibrationIntervalsDTO`）与 `replicates/calibration_status/replicate_agreement_rate`。
+
+## 十、相关文档
 
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
 - [§192 科研流水线阶段产物链与护照贯穿](./192-research-pipeline-artifact-chain.md)

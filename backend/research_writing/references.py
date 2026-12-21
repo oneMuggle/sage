@@ -20,7 +20,7 @@ CITATION_RUN_RE = re.compile(
     r"\[cite:[A-Za-z0-9_-]+\](?:\s*\[cite:[A-Za-z0-9_-]+\])*"
 )
 
-SUPPORTED_STYLES: Tuple[str, ...] = ("apa", "ieee")
+SUPPORTED_STYLES: Tuple[str, ...] = ("apa", "ieee", "gbt7714")
 REFERENCES_HEADING = "## References"
 
 
@@ -145,6 +145,32 @@ def _ieee_reference(paper: Any, number: int) -> str:
     return entry
 
 
+def _gbt_reference(paper: Any, number: int) -> str:
+    """GB/T 7714 顺序编码制（简化）：``[n] 作者. 题名[J]. 刊名, 年. 链接.``
+
+    无刊名时用 ``[EB/OL]`` 文献类型标识；作者超过 3 人截断为 ``et al``。
+    """
+    authors = _author_list(paper)
+    if not authors:
+        author_part = "Anonymous"
+    elif len(authors) > 3:
+        author_part = ", ".join(authors[:3]) + ", et al"
+    else:
+        author_part = ", ".join(authors)
+    title = str(_field(paper, "title") or "").strip() or "Untitled"
+    venue = str(_field(paper, "venue") or "").strip()
+    year = str(_field(paper, "year") or "").strip()
+    if venue:
+        tail = ", ".join(part for part in (venue, year) if part)
+        entry = f"[{number}] {author_part}. {title}[J]. {tail}."
+    else:
+        entry = f"[{number}] {author_part}. {title}[EB/OL]."
+    link = _paper_link(paper)
+    if link:
+        entry += f" {link}."
+    return entry
+
+
 def format_draft_with_references(
     draft: str,
     papers: Sequence[Any],
@@ -197,6 +223,11 @@ def format_draft_with_references(
         if normalized == "apa":
             ordered = sorted((by_key[key] for key in cited_order), key=_apa_sort_key)
             references = [_apa_reference(paper) for paper in ordered]
+        elif normalized == "gbt7714":
+            references = [
+                _gbt_reference(by_key[key], index + 1)
+                for index, key in enumerate(cited_order)
+            ]
         else:
             references = [
                 _ieee_reference(by_key[key], index + 1)

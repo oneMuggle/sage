@@ -72,3 +72,11 @@ missing_sides / minor_major_boundary` 等语义期望。
   强度梯子含 plain↔proves 转换 / token 守恒与 token_pending / 处置）、`claim_audit`
   （6 例，分级/未引断言含 CJK-英文混写/分层采样）、`novelty_check`（7 例，
   overlap 含短词边界/level/词项解析/双通道窗含空通道回退）；总计 14 类 75 例全绿。
+
+## 八、M2 批次扩容：18 类 95 例（2026-12-21）
+
+- 新增 4 类：`citation_verification`（6 例：标题相似度 / 字段比对 / DOI 门三值
+  lookup_verified）、`prisma_dual`（4 例：双筛合并 / 信度三报 / QC 抽样 / near-miss）、
+  `ideation_contract`（4 例：瓶颈陈述 / 用户方向 / 方法谱系）、`citation_format`
+  （2 例：GB/T 7714 参考文献 + LaTeX bundle）。期望键白名单 `EXT_EXPECTED_KEYS`
+  收在 `benchmark_ext.py`；总计 18 类 95 例全绿。

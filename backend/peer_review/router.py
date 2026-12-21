@@ -18,7 +18,7 @@ import logging
 from typing import Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.literature.grounding import build_review_digest
 from backend.research_pipeline.artifacts import (
@@ -32,7 +32,12 @@ from backend.services import fulltext_retriever
 from backend.services.readonly_loop import workspace_from_sage_path
 
 from . import agent_reviewer
-from .calibration import normalize_gold_cases, run_calibration
+from .calibration import (
+    MAX_BOOTSTRAP_SAMPLES,
+    MAX_REPLICATES,
+    normalize_gold_cases,
+    run_calibration,
+)
 from .models import LLMCallable, PeerReviewReport, ReviewDecision, ReviewerRole
 from .reviewers import run_panel
 from .synthesizer import synthesize
@@ -109,6 +114,11 @@ class CalibrationRequest(BaseModel):
     cases: List[CalibrationCaseRequest]
     #: 目标期刊/会议（可选，透传给 Journal-Fit 审稿人 prompt）。
     venue: str = ""
+    #: 每例重复审稿次数（1-5；full 协议 3/5 多数投票）。
+    replicates: int = 1
+    #: bootstrap 样本数（0 关闭；>0 时附带百分位置信区间）。
+    bootstrap_samples: int = 0
+    bootstrap_seed: int = 7
 
 
 class CalibrationCaseResultDTO(BaseModel):
@@ -117,6 +127,8 @@ class CalibrationCaseResultDTO(BaseModel):
     expected: str
     predicted: str
     direction: str
+    replicates: List[str] = Field(default_factory=list)
+    replicate_agreement: bool = True
 
 
 class CalibrationMetricsDTO(BaseModel):
@@ -136,10 +148,24 @@ class CalibrationMetricsDTO(BaseModel):
     thresholds: dict
 
 
+class CalibrationIntervalsDTO(BaseModel):
+    """bootstrap 百分位置信区间（样本数/置信水平 + 三个指标区间）。"""
+
+    samples: int = 0
+    ci_level: float = 0.95
+    fnr: Optional[List[float]] = None
+    fpr: Optional[List[float]] = None
+    balanced_accuracy: Optional[List[float]] = None
+
+
 class CalibrationResponse(BaseModel):
     n: int
     cases: List[CalibrationCaseResultDTO]
     metrics: CalibrationMetricsDTO
+    intervals: Optional[CalibrationIntervalsDTO] = None
+    replicates: int = 1
+    calibration_status: str = ""
+    replicate_agreement_rate: Optional[float] = None
     venue: str = ""
     generated_at: str
 
@@ -272,6 +298,17 @@ def create_peer_review_router(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        if not 1 <= body.replicates <= MAX_REPLICATES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"replicates 需在 1-{MAX_REPLICATES} 之间",
+            )
+        if not 0 <= body.bootstrap_samples <= MAX_BOOTSTRAP_SAMPLES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"bootstrap_samples 需在 0-{MAX_BOOTSTRAP_SAMPLES} 之间",
+            )
+
         try:
             llm_call = llm_provider()
         except HTTPException:
@@ -300,16 +337,27 @@ def create_peer_review_router(
 
         # 金标隔离：run_calibration 只把标题/正文交给 review_fn，标签在比较阶段使用。
         try:
-            result = await run_calibration(cases, _review)
+            result = await run_calibration(
+                cases,
+                _review,
+                replicates=body.replicates,
+                bootstrap_samples=body.bootstrap_samples,
+                bootstrap_seed=body.bootstrap_seed,
+            )
         except Exception as exc:  # noqa: BLE001 — 单例失败中止整次校准
             raise HTTPException(
                 status_code=502, detail=f"审稿校准失败: {exc}"
             ) from exc
 
+        intervals = result.get("intervals")
         return CalibrationResponse(
             n=result["n"],
             cases=[CalibrationCaseResultDTO(**item) for item in result["cases"]],
             metrics=CalibrationMetricsDTO(**result["metrics"]),
+            intervals=CalibrationIntervalsDTO(**intervals) if intervals else None,
+            replicates=result["replicates"],
+            calibration_status=result["calibration_status"],
+            replicate_agreement_rate=result["replicate_agreement_rate"],
             venue=body.venue,
             generated_at=result["generated_at"],
         )

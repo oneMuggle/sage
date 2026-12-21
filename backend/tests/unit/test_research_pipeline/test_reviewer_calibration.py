@@ -10,6 +10,8 @@ from backend.peer_review.calibration import (
     CALIBRATION_FNR_THRESHOLD,
     CALIBRATION_FPR_THRESHOLD,
     MAX_CASES,
+    bootstrap_decision_profile_intervals,
+    calibration_status,
     compute_decision_error_profile,
     decision_direction,
     normalize_gold_cases,
@@ -206,6 +208,8 @@ async def test_run_calibration_passes_only_title_and_content():
         "expected": "minor",
         "predicted": "minor",
         "direction": "exact",
+        "replicates": ["minor"],
+        "replicate_agreement": True,
     }
     assert result["metrics"]["fnr"] == 0.0
     assert result["metrics"]["fpr"] == 0.0
@@ -396,3 +400,79 @@ def test_calibrate_endpoint_returns_502_when_synthesizer_fails():
     )
     assert resp.status_code == 502
     assert "编辑综合调用失败" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio()
+async def test_run_calibration_replicates_majority_vote():
+    sequences = {
+        "甲": [DEC.MINOR, DEC.MAJOR, DEC.MINOR],
+        "乙": [DEC.ACCEPT, DEC.MAJOR],
+    }
+    counters = {"甲": 0, "乙": 0}
+
+    async def review(title, content):
+        key = "甲" if "甲" in content else "乙"
+        value = sequences[key][counters[key] % len(sequences[key])]
+        counters[key] += 1
+        return value
+
+    cases = normalize_gold_cases(
+        [
+            {"paper_title": "T1", "paper_content": "稿件甲", "expected_decision": "minor"},
+            {"paper_title": "T2", "paper_content": "稿件乙", "expected_decision": "major"},
+        ]
+    )
+    result = await run_calibration(cases, review, replicates=2)
+    assert result["replicates"] == 2
+    # 甲：minor + major 平票 → 更严 major
+    assert result["cases"][0]["predicted"] == "major"
+    assert result["cases"][0]["replicates"] == ["minor", "major"]
+    assert result["cases"][0]["replicate_agreement"] is False
+    # 乙：accept + major 平票 → 更严 major
+    assert result["cases"][1]["predicted"] == "major"
+    assert result["replicate_agreement_rate"] == 0.0
+
+
+def test_calibration_status_thresholds():
+    assert calibration_status(2, 3, has_both_sides=True) == "not_calibrated"
+    assert calibration_status(3, 1, has_both_sides=True) == "directional"
+    assert calibration_status(5, 1, has_both_sides=True) == "directional"
+    assert calibration_status(5, 3, has_both_sides=False) == "directional"
+    assert calibration_status(5, 3, has_both_sides=True) == "profile_measured"
+
+
+def test_bootstrap_intervals_deterministic_and_shaped():
+    pairs = _pairs(
+        ("accept", "accept"),
+        ("minor", "minor"),
+        ("minor", "major"),
+        ("major", "major"),
+        ("reject", "reject"),
+        ("reject", "major"),
+    )
+    first = bootstrap_decision_profile_intervals(pairs, samples=200, seed=7)
+    second = bootstrap_decision_profile_intervals(pairs, samples=200, seed=7)
+    assert first == second
+    assert first["samples"] == 200
+    for key in ("fnr", "fpr", "balanced_accuracy"):
+        interval = first[key]
+        assert interval is not None
+        assert len(interval) == 2
+        assert interval[0] <= interval[1]
+    # 样本数为 0 → 全 None
+    empty = bootstrap_decision_profile_intervals(pairs, samples=0)
+    assert empty["fnr"] is None
+
+
+def test_calibrate_endpoint_validates_replicates_and_bootstrap():
+    async def llm(prompt: str) -> str:
+        return "SUMMARY: ok"
+
+    client = _client(lambda: llm)
+    body = {"cases": [{"paper_content": "稿件正文", "expected_decision": "minor"}]}
+    resp = client.post(f"{BASE}/calibrate", json={**body, "replicates": 9})
+    assert resp.status_code == 400
+    assert "replicates" in resp.json()["detail"]
+    resp = client.post(f"{BASE}/calibrate", json={**body, "bootstrap_samples": -1})
+    assert resp.status_code == 400
+    assert "bootstrap_samples" in resp.json()["detail"]

@@ -163,3 +163,29 @@ def test_material_gap_with_punctuation_in_note_flagged():
     text = "方法 [MATERIAL GAP: 缺数据。请补充] 待补。"
     report = check_writing_quality(text)
     assert report.counts.get("material_gap") == 1
+
+
+def test_overclaim_terms_flagged():
+    report = check_writing_quality(
+        "Our method proves the effect conclusively and is unprecedented."
+    )
+    kinds = {issue.kind for issue in report.issues}
+    assert "overclaim" in kinds
+    assert report.counts.get("overclaim", 0) >= 1
+
+
+def test_em_dash_threshold():
+    text = "甲—乙—丙—丁。"  # 3 次：不超过阈值
+    assert check_writing_quality(text).counts.get("em_dash") is None
+    text_more = "甲—乙—丙—丁—戊。"  # 4 次：提示
+    assert check_writing_quality(text_more).counts.get("em_dash") == 1
+
+
+def test_consistency_precision_and_hyphen_variants():
+    text = "准确率 92% 与 92.0% 同时出现；state-of-the-art 与 state of the art 混用。"
+    report = check_writing_quality(text)
+    snippets = [
+        issue.snippet for issue in report.issues if issue.kind == "consistency"
+    ]
+    assert any("92" in snippet for snippet in snippets)
+    assert any("state-of-the-art" in snippet for snippet in snippets)

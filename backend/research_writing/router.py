@@ -35,6 +35,7 @@ from backend.research_writing.inputs import (
     load_passport,
     load_writing_inputs,
 )
+from backend.research_writing.latex_export import render_latex_bundle
 from backend.research_writing.models import (
     SectionState,
     SectionStatus,
@@ -590,11 +591,28 @@ def create_writing_router(
         if not (session.draft or "").strip():
             raise HTTPException(status_code=409, detail="稿件尚未汇编，无法导出")
         fmt = (body.format or "docx").strip().lower()
-        if fmt not in ("docx", "markdown"):
+        if fmt not in ("docx", "markdown", "latex"):
             raise HTTPException(
                 status_code=400, detail=f"不支持的导出格式: {body.format!r}"
             )
         papers = _export_papers(session)
+        stem = _safe_filename_stem(session.title)
+        if fmt == "latex":
+            try:
+                bundle = render_latex_bundle(session.draft, papers, style=body.style)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return ExportSessionResponse(
+                filename=f"{stem}.tex",
+                mime="application/x-tex",
+                content_base64=base64.b64encode(
+                    bundle["tex"].encode("utf-8")
+                ).decode("ascii"),
+                style=bundle["style"],
+                format=fmt,
+                reference_count=len(bundle["bib_keys"]),
+                unknown_keys=list(bundle["unknown_keys"]),
+            )
         try:
             formatted = format_draft_with_references(
                 session.draft, papers, body.style
@@ -602,7 +620,6 @@ def create_writing_router(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        stem = _safe_filename_stem(session.title)
         if fmt == "markdown":
             payload = formatted.text.encode("utf-8")
             filename = f"{stem}.md"

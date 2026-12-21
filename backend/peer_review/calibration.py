@@ -20,6 +20,7 @@ typing 一律 Py3.8 原生形态（``Dict`` / ``List`` / ``Tuple``）。
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
@@ -33,6 +34,18 @@ CALIBRATION_FPR_THRESHOLD = 0.10
 #: gold set 例数范围（上限 20 防一次请求打爆 LLM 预算；ARS full tier 推荐 5-20）。
 MIN_CASES = 1
 MAX_CASES = 20
+#: 重复运行上限（full 协议 3/5 次多数投票）。
+MAX_REPLICATES = 5
+#: full 协议门槛：≥5 例、双侧金标、replicates ≥3 → profile_measured。
+FULL_PROTOCOL_MIN_CASES = 5
+FULL_PROTOCOL_MIN_REPLICATES = 3
+#: directional 协议门槛：≥3 例。
+DIRECTIONAL_MIN_CASES = 3
+CALIBRATION_STATUS_NOT_CALIBRATED = "not_calibrated"
+CALIBRATION_STATUS_DIRECTIONAL = "directional"
+CALIBRATION_STATUS_PROFILE_MEASURED = "profile_measured"
+#: bootstrap 样本上限。
+MAX_BOOTSTRAP_SAMPLES = 2000
 
 #: 可接受侧 / 拒稿侧决策集合。
 ACCEPTABLE_SIDE: Tuple[ReviewDecision, ...] = (
@@ -248,18 +261,154 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()  # noqa: UP017
 
 
+def _majority_decision(decisions: Sequence[ReviewDecision]) -> ReviewDecision:
+    """多次重复审稿的多数投票；平票取更严（severity 数字更大）的一方。"""
+    if not decisions:
+        raise ValueError("decisions 不能为空")
+    counts: Dict[ReviewDecision, int] = {}
+    for decision in decisions:
+        counts[decision] = counts.get(decision, 0) + 1
+    best_count = max(counts.values())
+    tied = [decision for decision, count in counts.items() if count == best_count]
+    return max(tied, key=lambda decision: DECISION_SEVERITY[decision])
+
+
+def calibration_status(
+    n: int, replicates: int, *, has_both_sides: bool
+) -> str:
+    """校准协议状态（状态纪律，对标 ARS calibration_status）。
+
+    - ``profile_measured``：n ≥ 5、双侧金标齐备且 replicates ≥ 3（full 协议）；
+    - ``directional``：n ≥ 3（仅可作方向性参考）；
+    - ``not_calibrated``：其余。
+    """
+    if (
+        n >= FULL_PROTOCOL_MIN_CASES
+        and replicates >= FULL_PROTOCOL_MIN_REPLICATES
+        and has_both_sides
+    ):
+        return CALIBRATION_STATUS_PROFILE_MEASURED
+    if n >= DIRECTIONAL_MIN_CASES:
+        return CALIBRATION_STATUS_DIRECTIONAL
+    return CALIBRATION_STATUS_NOT_CALIBRATED
+
+
+def _raw_rates(
+    pairs: Sequence[Tuple[ReviewDecision, ReviewDecision]],
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    acceptable = [pair for pair in pairs if pair[0] in ACCEPTABLE_SIDE]
+    reject = [pair for pair in pairs if pair[0] in REJECT_SIDE]
+    fnr = (
+        sum(1 for _gold, pred in acceptable if pred in REJECT_SIDE) / len(acceptable)
+        if acceptable
+        else None
+    )
+    fpr = (
+        sum(1 for _gold, pred in reject if pred in ACCEPTABLE_SIDE) / len(reject)
+        if reject
+        else None
+    )
+    balanced = (
+        ((1.0 - fnr) + (1.0 - fpr)) / 2 if fnr is not None and fpr is not None else None
+    )
+    return fnr, fpr, balanced
+
+
+def _percentile(sorted_values: Sequence[float], q: float) -> Optional[float]:
+    if not sorted_values:
+        return None
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    position = (len(sorted_values) - 1) * q
+    lower = int(position)
+    upper = min(lower + 1, len(sorted_values) - 1)
+    fraction = position - lower
+    return sorted_values[lower] * (1 - fraction) + sorted_values[upper] * fraction
+
+
+def bootstrap_decision_profile_intervals(
+    pairs: Sequence[Tuple[ReviewDecision, ReviewDecision]],
+    *,
+    samples: int = 500,
+    seed: int = 7,
+    ci_level: float = 0.95,
+) -> Dict[str, Any]:
+    """对 (gold, predicted) 决策对做 bootstrap 百分位置信区间（确定性 seed）。
+
+    每个重采样样本若缺任一侧（可接受/拒稿金标）则该指标不计入；
+    有效样本不足一半时该指标区间为 None（不可估，不硬凑）。
+    """
+    pair_list = list(pairs)
+    samples = max(0, min(int(samples), MAX_BOOTSTRAP_SAMPLES))
+    empty: Dict[str, Any] = {
+        "samples": samples,
+        "ci_level": ci_level,
+        "fnr": None,
+        "fpr": None,
+        "balanced_accuracy": None,
+    }
+    if samples <= 0 or not pair_list:
+        return empty
+    rng = random.Random(seed)
+    n = len(pair_list)
+    fnr_vals: List[float] = []
+    fpr_vals: List[float] = []
+    ba_vals: List[float] = []
+    for _ in range(samples):
+        resample = [pair_list[rng.randrange(n)] for _ in range(n)]
+        fnr, fpr, balanced = _raw_rates(resample)
+        if fnr is not None:
+            fnr_vals.append(fnr)
+        if fpr is not None:
+            fpr_vals.append(fpr)
+        if balanced is not None:
+            ba_vals.append(balanced)
+    alpha = (1 - ci_level) / 2
+    minimum = max(1, samples // 2)
+
+    def _interval(values: List[float]) -> Optional[List[float]]:
+        if len(values) < minimum:
+            return None
+        ordered = sorted(values)
+        low = _percentile(ordered, alpha)
+        high = _percentile(ordered, 1 - alpha)
+        if low is None or high is None:
+            return None
+        return [round(low, _RATE_DIGITS), round(high, _RATE_DIGITS)]
+
+    return {
+        "samples": samples,
+        "ci_level": ci_level,
+        "fnr": _interval(fnr_vals),
+        "fpr": _interval(fpr_vals),
+        "balanced_accuracy": _interval(ba_vals),
+    }
+
+
 async def run_calibration(
-    cases: Sequence[GoldCase], review_fn: ReviewFn
+    cases: Sequence[GoldCase],
+    review_fn: ReviewFn,
+    *,
+    replicates: int = 1,
+    bootstrap_samples: int = 0,
+    bootstrap_seed: int = 7,
 ) -> Dict[str, Any]:
     """逐例运行审稿函数并与 gold 比较。
 
     ``review_fn(paper_title, paper_content)`` 只收到稿件本身（不接收 gold 标签），
     金标隔离：标签仅在此处比较阶段使用。逐例顺序执行以控制 LLM 负载。
+    ``replicates`` > 1 时每例重复审稿并多数投票（平票取更严）；
+    ``bootstrap_samples`` > 0 时附带 bootstrap 百分位置信区间。
     """
+    replicate_count = max(1, min(int(replicates), MAX_REPLICATES))
     case_results: List[Dict[str, Any]] = []
     pairs: List[Tuple[ReviewDecision, ReviewDecision]] = []
     for case in cases:
-        predicted = await review_fn(case.paper_title, case.paper_content)
+        decisions = [
+            await review_fn(case.paper_title, case.paper_content)
+            for _ in range(replicate_count)
+        ]
+        predicted = _majority_decision(decisions)
         pairs.append((case.expected, predicted))
         case_results.append(
             {
@@ -268,13 +417,41 @@ async def run_calibration(
                 "expected": case.expected.value,
                 "predicted": predicted.value,
                 "direction": decision_direction(case.expected, predicted),
+                "replicates": [decision.value for decision in decisions],
+                "replicate_agreement": all(
+                    decision == decisions[0] for decision in decisions
+                ),
             }
         )
     profile = compute_decision_error_profile(pairs)
+    has_both_sides = bool(profile.acceptable_gold_n and profile.reject_gold_n)
+    status = calibration_status(
+        len(cases), replicate_count, has_both_sides=has_both_sides
+    )
+    agreement_rate = (
+        round(
+            sum(1 for item in case_results if item["replicate_agreement"])
+            / len(case_results),
+            _RATE_DIGITS,
+        )
+        if case_results
+        else None
+    )
+    intervals = (
+        bootstrap_decision_profile_intervals(
+            pairs, samples=bootstrap_samples, seed=bootstrap_seed
+        )
+        if bootstrap_samples > 0
+        else None
+    )
     return {
         "n": len(cases),
         "cases": case_results,
         "metrics": profile.to_dict(),
+        "replicates": replicate_count,
+        "calibration_status": status,
+        "replicate_agreement_rate": agreement_rate,
+        "intervals": intervals,
         "generated_at": _now_iso(),
     }
 
@@ -283,12 +460,22 @@ __all__ = [
     "ACCEPTABLE_SIDE",
     "CALIBRATION_FNR_THRESHOLD",
     "CALIBRATION_FPR_THRESHOLD",
+    "CALIBRATION_STATUS_DIRECTIONAL",
+    "CALIBRATION_STATUS_NOT_CALIBRATED",
+    "CALIBRATION_STATUS_PROFILE_MEASURED",
+    "DIRECTIONAL_MIN_CASES",
     "DecisionErrorProfile",
+    "FULL_PROTOCOL_MIN_CASES",
+    "FULL_PROTOCOL_MIN_REPLICATES",
     "GoldCase",
+    "MAX_BOOTSTRAP_SAMPLES",
     "MAX_CASES",
+    "MAX_REPLICATES",
     "MIN_CASES",
     "REJECT_SIDE",
     "ReviewFn",
+    "bootstrap_decision_profile_intervals",
+    "calibration_status",
     "compute_decision_error_profile",
     "decision_direction",
     "normalize_gold_cases",

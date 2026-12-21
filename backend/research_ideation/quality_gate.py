@@ -182,10 +182,21 @@ class QualityReport:
     falsification: FalsificationCheck = field(default_factory=FalsificationCheck)
     naive_baseline: Tuple[GateIssue, ...] = ()
     idea_quality: IdeaQualityCheck = field(default_factory=IdeaQualityCheck)
+    #: M2 P1-4：IdeaSpark 式契约（全部 advisory）。
+    bottleneck: Tuple[GateIssue, ...] = ()
+    user_direction: Tuple[GateIssue, ...] = ()
+    method_lineage: Tuple[GateIssue, ...] = ()
 
     @property
     def issues(self) -> Tuple[GateIssue, ...]:
-        return self.falsification.issues + self.naive_baseline + self.idea_quality.issues
+        return (
+            self.falsification.issues
+            + self.naive_baseline
+            + self.idea_quality.issues
+            + self.bottleneck
+            + self.user_direction
+            + self.method_lineage
+        )
 
     @property
     def blocking(self) -> bool:
@@ -432,26 +443,148 @@ def build_source_text(brief: RQBrief, turns: Sequence[IdeationTurn] = ()) -> str
     return "\n".join(part for part in parts if part)
 
 
+# ── M2 P1-4：IdeaSpark 式契约检查（全部 advisory，不阻塞）──────────────
+
+_BOTTLENECK_CITE_RE = re.compile(r"\[cite:[A-Za-z0-9_-]+\]")
+_BOTTLENECK_MIN_CITATIONS = 2
+#: 瓶颈陈述里的「解法」措辞——应只写失败机制不写解法。
+_SOLUTION_MARKERS = (
+    "我们提出",
+    "本文提出",
+    "我们设计",
+    "我们引入",
+    "we propose",
+    "we introduce",
+    "we present",
+)
+_DIRECTION_VERDICTS = ("adopted", "departed", "n_a")
+#: 方法谱系年龄阈值：祖先节点超过该年龄 → 提示「旧法重提」。
+OLD_METHOD_AGE_YEARS = 16
+
+
+def check_bottleneck(brief: RQBrief) -> Tuple[GateIssue, ...]:
+    """瓶颈陈述契约：非空 + ≥2 处 [cite:key] 支撑 + 不写解法（advisory）。"""
+    text = _normalize_text(brief.bottleneck_statement)
+    if not text:
+        return (
+            GateIssue(
+                "missing_bottleneck",
+                "缺少瓶颈陈述：bottleneck_statement 需说明领域失败机制（只写问题不写解法）",
+            ),
+        )
+    issues: List[GateIssue] = []
+    citations = _BOTTLENECK_CITE_RE.findall(text)
+    if len(citations) < _BOTTLENECK_MIN_CITATIONS:
+        issues.append(
+            GateIssue(
+                "bottleneck_needs_citations",
+                f"瓶颈陈述需至少引用 {_BOTTLENECK_MIN_CITATIONS} 篇文献支撑（[cite:key]）",
+            )
+        )
+    lowered = text.lower()
+    if any(marker in lowered for marker in _SOLUTION_MARKERS):
+        issues.append(
+            GateIssue(
+                "bottleneck_mentions_solution",
+                "瓶颈陈述应只描述失败机制，不写解法（去掉「我们提出 / we propose」类措辞）",
+            )
+        )
+    return tuple(issues)
+
+
+def check_user_direction(brief: RQBrief, source_text: str) -> Tuple[GateIssue, ...]:
+    """用户方向契约：verbatim span 接地 + 处置必填 + departed 需理由（advisory）。"""
+    issues: List[GateIssue] = []
+    direction = _normalize_text(brief.user_direction)
+    excluded = _normalize_text(brief.excluded_direction)
+    if direction and source_text and not _is_grounded(direction, source_text):
+        issues.append(
+            GateIssue(
+                "direction_not_grounded",
+                "user_direction 必须是会话原文的逐字摘录",
+            )
+        )
+    if excluded and source_text and not _is_grounded(excluded, source_text):
+        issues.append(
+            GateIssue(
+                "excluded_direction_not_grounded",
+                "excluded_direction 必须是会话原文的逐字摘录",
+            )
+        )
+    if direction:
+        disposition = brief.user_direction_disposition
+        if disposition is None:
+            issues.append(
+                GateIssue(
+                    "missing_direction_disposition",
+                    "存在 user_direction 时须给出 adopted / departed / n_a 处置",
+                )
+            )
+        else:
+            verdict = _normalize_text(disposition.verdict).lower()
+            if verdict not in _DIRECTION_VERDICTS:
+                issues.append(
+                    GateIssue(
+                        "invalid_direction_disposition",
+                        f"user_direction_disposition 非法: {disposition.verdict!r}",
+                    )
+                )
+            elif verdict == "departed" and not _normalize_text(disposition.reason):
+                issues.append(
+                    GateIssue(
+                        "departed_without_reason",
+                        "偏离用户方向（departed）必须给出理由",
+                    )
+                )
+    return tuple(issues)
+
+
+def check_method_lineage(brief: RQBrief) -> Tuple[GateIssue, ...]:
+    """方法谱系：祖先节点年龄 >16 年 → 提示「旧法重提」（advisory）。"""
+    issues: List[GateIssue] = []
+    for node in brief.method_lineage:
+        age = getattr(node, "age_years", None)
+        name = str(getattr(node, "name", "") or "")
+        if age is not None and age > OLD_METHOD_AGE_YEARS:
+            issues.append(
+                GateIssue(
+                    "old_method_lineage",
+                    f"祖先节点「{name}」年龄 {age} 年（>{OLD_METHOD_AGE_YEARS}）——"
+                    "确认不是在重提旧法",
+                    False,
+                    name,
+                )
+            )
+    return tuple(issues)
+
+
 def evaluate_brief_quality(brief: RQBrief, source_text: str = "") -> QualityReport:
-    """跑完三块门禁，返回总报告。"""
+    """跑完全部门禁，返回总报告。"""
     return QualityReport(
         falsification=check_falsification(brief),
         naive_baseline=check_naive_baseline(brief),
         idea_quality=check_idea_quality(brief, source_text),
+        bottleneck=check_bottleneck(brief),
+        user_direction=check_user_direction(brief, source_text),
+        method_lineage=check_method_lineage(brief),
     )
 
 
 __all__ = [
     "DIRECTIONS",
+    "OLD_METHOD_AGE_YEARS",
     "REQUIRED_AXES",
     "FalsificationCheck",
     "GateIssue",
     "IdeaQualityCheck",
     "QualityReport",
     "build_source_text",
+    "check_bottleneck",
     "check_falsification",
     "check_idea_quality",
+    "check_method_lineage",
     "check_naive_baseline",
+    "check_user_direction",
     "evaluate_brief_quality",
     "falsification_structure_check",
 ]

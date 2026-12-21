@@ -31,6 +31,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from backend.literature.dual_screen import (
+    DUAL_FILE,
+    build_dual_report,
+)
 from backend.literature.models import SiteProfileError
 from backend.literature.passport import export_passport
 from backend.literature.pipeline import (
@@ -113,6 +117,24 @@ class PrismaScreenRequest(BaseModel):
 class PrismaDecisionRequest(BaseModel):
     workspace_path: str
     decisions: List[PrismaOverrideDTO] = Field(default_factory=list)
+
+
+class PrismaDualDecisionDTO(BaseModel):
+    paper_key: str
+    decision: str
+    reason: str = ""
+
+
+class PrismaDualScreenRequest(BaseModel):
+    """双人盲筛请求：decisions_a 省略时按 criteria 确定性生成；decisions_b 必填。"""
+
+    workspace_path: str
+    criteria: Optional[PrismaCriteriaDTO] = None
+    decisions_a: List[PrismaDualDecisionDTO] = Field(default_factory=list)
+    decisions_b: List[PrismaDualDecisionDTO] = Field(default_factory=list)
+    overrides: List[PrismaOverrideDTO] = Field(default_factory=list)
+    qc_size: int = 20
+    seed: int = 42
 
 
 def create_literature_router() -> APIRouter:
@@ -328,6 +350,83 @@ def create_literature_router() -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         persist_report(run_dir, report)
+        return report
+
+    @router.post("/{run_id}/prisma/dual")
+    def prisma_dual_endpoint(run_id: str, body: PrismaDualScreenRequest):
+        """双人盲筛：一致定案 / 分歧待裁定 + 信度三报 + QC 样本 + near-miss。"""
+        run_dir = _resolve_run_dir(body.workspace_path, run_id)
+        run = _load_run_or_404(run_dir)
+        papers = list_papers(run)
+        if not papers:
+            raise HTTPException(
+                status_code=409,
+                detail="文献池为空：先完成检索阶段（search）后再运行双人盲筛",
+            )
+        criteria_raw = (
+            {
+                "include_keywords": body.criteria.include_keywords,
+                "exclude_keywords": body.criteria.exclude_keywords,
+                "min_year": body.criteria.min_year,
+                "max_year": body.criteria.max_year,
+            }
+            if body.criteria is not None
+            else {}
+        )
+        criteria = ScreeningCriteria.from_dict(criteria_raw)
+        decisions_a: List[Dict[str, Any]] = [
+            {
+                "paper_key": item.paper_key,
+                "decision": item.decision,
+                "reason": item.reason,
+            }
+            for item in body.decisions_a
+        ]
+        if not decisions_a:
+            base = screen_papers(papers, criteria, [])
+            decisions_a = [
+                {
+                    "paper_key": item["paper_key"],
+                    "decision": item["decision"],
+                    "reason": item["reason"],
+                }
+                for item in base["items"]
+                if item["decision"] in ("include", "exclude")
+            ]
+        decisions_b: List[Dict[str, Any]] = [
+            {
+                "paper_key": item.paper_key,
+                "decision": item.decision,
+                "reason": item.reason,
+            }
+            for item in body.decisions_b
+        ]
+        if not decisions_b:
+            raise HTTPException(
+                status_code=400,
+                detail="decisions_b 不能为空：第二筛决策需独立提供（调用方 / LLM）",
+            )
+        overrides = [
+            OverrideDecision(
+                paper_key=item.paper_key,
+                decision=item.decision.strip().lower(),
+                reason=item.reason,
+            )
+            for item in body.overrides
+        ]
+        try:
+            report = build_dual_report(
+                papers,
+                criteria,
+                decisions_a,
+                decisions_b,
+                overrides=overrides,
+                qc_size=body.qc_size,
+                seed=body.seed,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        write_json(run_dir / DUAL_FILE, report)
         return report
 
     return router

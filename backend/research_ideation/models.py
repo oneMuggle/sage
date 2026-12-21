@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+from typing import Optional, Tuple
 
 
 class UserIntent(str, Enum):
@@ -96,6 +96,24 @@ class IdeaQuality:
 
 
 @dataclass(frozen=True)
+class MethodLineageNode:
+    """方法谱系节点（对标 IdeaSpark method_lineage 年龄带，检测「旧法重提」）。"""
+
+    name: str
+    age_years: Optional[int] = None
+    #: retrieved（来自文献池）/ parametric（模型记忆）/ ""
+    provenance: str = ""
+
+
+@dataclass(frozen=True)
+class UserDirectionDisposition:
+    """用户方向处置：adopted（遵循）/ departed（偏离，必须给理由）/ n_a。"""
+
+    verdict: str  # adopted | departed | n_a
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class RQBrief:
     """Research Question Brief：选题对话收敛后的结构化产出。"""
 
@@ -109,6 +127,14 @@ class RQBrief:
     falsification_predictions: tuple[FalsificationPrediction, ...] = ()
     naive_baseline: Optional[NaiveBaseline] = None
     idea_quality: Optional[IdeaQuality] = None
+    # ── M2 P1-4：IdeaSpark 式契约（全默认值，旧会话回读兼容）──
+    #: 瓶颈陈述：领域失败机制（只写问题不写解法，≥2 处 [cite:key] 支撑）。
+    bottleneck_statement: str = ""
+    method_lineage: Tuple[MethodLineageNode, ...] = ()
+    #: 用户明示方向 / 排除方向：必须是会话原文的逐字摘录。
+    user_direction: str = ""
+    excluded_direction: str = ""
+    user_direction_disposition: Optional[UserDirectionDisposition] = None
 
 
 @dataclass(frozen=True)

@@ -124,3 +124,26 @@ P0-1（§190）之后 9 阶段流水线可端到端推进，但「文献」阶�
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md)
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md)
 - [§190 科研流水线状态机与 checkpoint 推进闭环](./190-research-pipeline-state-machine.md)
+
+## 九、对标优化 P1：PRISMA 双人盲筛 QC + 引用存在性门补强（2026-12-21）
+
+> 对标 ARS sr-screener / 四索引存在性门（M2 批次）
+
+- 新 `backend/literature/dual_screen.py`（纯函数）：
+  - `merge_dual_decisions`：一致（include/exclude）定案；分歧/任一侧缺失 →
+    `unclear` 待裁定（`reason=disagreement / missing_screen:b`，**无静默默认**）；
+  - `agreement_metrics`：po / Cohen's kappa / PABAK 三报（pe=1 时 kappa None，
+    `prevalence_extreme` 标注）；`select_qc_sample`（排除条目可复现抽样，默认 ≥20、
+    seed 固定）；`near_miss_items`（排除但命中纳入关键词的边界条目）；
+    `apply_dual_overrides`（保留 `pre_override`）；`build_dual_report` 汇总。
+  - `POST /api/v1/literature-runs/{run_id}/prisma/dual`：`decisions_a` 省略时按
+    criteria 确定性生成第一筛；`decisions_b` 必填（独立第二筛，供调用方/LLM 提供）；
+    落盘 `prisma_dual_screen.json`。
+- `verify.py` 补强：新增 `ArxivLookup`（export.arxiv.org Atom 正则解析、fail-soft；
+  `default_lookups` 变四索引）；`title_similarity` + DOI 标题相似度门
+  （`< 0.70 → doi_mismatch`）；`PaperMetadataVerdict.lookup_verified` 三值
+  （`true` / `false` 仅全 doi_mismatch / `unresolvable` / `skipped`）；
+  `TTLMetadataCache`（JSON 文件、90 天 TTL、30 天 stale）与 `CachedLookup` /
+  `default_lookups_cached`（只缓存非空候选）；`verify_run_metadata` 报告增
+  `lookup_verified` 分布。
+- 评测：benchmark 新类 `prisma_dual`（4 例）与 `citation_verification`（6 例）。
