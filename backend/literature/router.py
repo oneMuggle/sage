@@ -14,6 +14,7 @@
 - POST "/{run_id}/prepare"     LLM 阶段 prepare（request.json）
 - POST "/{run_id}/record"      LLM 阶段 record（契约校验 + 发布产物）
 - POST "/{run_id}/run"         确定性阶段（assemble / gates / export）
+- POST "/{run_id}/auto"        LLM/命令步骤自动执行（next_step 驱动，需 LLM）
 - POST "/{run_id}/validate"    跑校验器
 - POST "/{run_id}/passport"    生成护照（v2 manifest）
 - POST "/{run_id}/prisma/screen"    PRISMA 系统综述筛选（criteria + overrides，落盘）
@@ -26,7 +27,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -44,8 +45,11 @@ from backend.literature.pipeline import (
     transactions as _transactions,
     validators as _validators,
 )
+from backend.literature.pipeline.auto_runner import MAX_AUTO_STEPS, run_auto
+from backend.literature.pipeline.invalidation import detect_stale_stages
 from backend.literature.pipeline.step_models import PipelineError
 from backend.literature.profile_store import get_default_store
+from backend.literature.run_lock import lock_status
 from backend.literature.run_store import (
     create_run_with_retry,
     is_valid_run_id,
@@ -95,6 +99,13 @@ class PassportRequest(BaseModel):
     make_zip: bool = True
 
 
+class AutoRunRequest(BaseModel):
+    """LLM 步骤自动执行请求：最多自动推进 max_steps 步（1-8）。"""
+
+    workspace_path: str
+    max_steps: int = 1
+
+
 class PrismaCriteriaDTO(BaseModel):
     include_keywords: List[str] = Field(default_factory=list)
     exclude_keywords: List[str] = Field(default_factory=list)
@@ -137,7 +148,10 @@ class PrismaDualScreenRequest(BaseModel):
     seed: int = 42
 
 
-def create_literature_router() -> APIRouter:
+def create_literature_router(
+    llm_provider: Optional[Callable[[], Any]] = None,
+) -> APIRouter:
+    """创建文献 run 路由；``llm_provider`` 返回 chat 客户端或 None（/auto 用）。"""
     router = APIRouter(
         prefix="/api/v1/literature-runs",
         tags=["literature-runs"],
@@ -196,6 +210,10 @@ def create_literature_router() -> APIRouter:
         run = _load_run_or_404(run_dir)
         payload = run_status(run)
         payload["recovery"] = _recovery.load_state(run_dir)
+        payload["lock"] = lock_status(run_dir)
+        payload["stale_stages"] = [
+            item.to_dict() for item in detect_stale_stages(run_dir)
+        ]
         return payload
 
     @router.get("/{run_id}/next")
@@ -242,6 +260,28 @@ def create_literature_router() -> APIRouter:
         run_dir = _resolve_run_dir(body.workspace_path, run_id)
         try:
             return _commands.run_stage(run_dir, body.stage)
+        except PipelineError as exc:
+            raise _pipeline_http_error(exc) from exc
+
+    @router.post("/{run_id}/auto")
+    async def auto_run_endpoint(run_id: str, body: AutoRunRequest):
+        """LLM/命令步骤自动执行：next_step 驱动，最多 max_steps 步。"""
+        run_dir = _resolve_run_dir(body.workspace_path, run_id)
+        if body.max_steps < 1 or body.max_steps > MAX_AUTO_STEPS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"max_steps 需在 1-{MAX_AUTO_STEPS} 之间",
+            )
+        client = llm_provider() if llm_provider is not None else None
+        if client is None:
+            raise HTTPException(status_code=503, detail="未配置可用的 LLM 模型")
+
+        async def _call(messages):
+            response = await client.chat(messages=messages)
+            return getattr(response, "content", "") or ""
+
+        try:
+            return await run_auto(run_dir, _call, max_steps=body.max_steps)
         except PipelineError as exc:
             raise _pipeline_http_error(exc) from exc
 
@@ -488,7 +528,12 @@ def _load_run_or_404(run_dir: Path):
 
 
 def _pipeline_http_error(exc: PipelineError) -> HTTPException:
-    status = 404 if exc.code == "invalid_run" else 400
+    if exc.code == "invalid_run":
+        status = 404
+    elif exc.code == "run_locked":
+        status = 409
+    else:
+        status = 400
     return HTTPException(status_code=status, detail=f"{exc.code}: {exc.message}")
 
 
@@ -533,6 +578,7 @@ def create_literature_sites_router() -> APIRouter:
 
 
 __all__ = [
+    "AutoRunRequest",
     "CreateRunRequest",
     "PassportRequest",
     "RecordRequest",

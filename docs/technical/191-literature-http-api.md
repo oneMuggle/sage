@@ -17,12 +17,13 @@ P0-1（§190）之后 9 阶段流水线可端到端推进，但「文献」阶�
 |---|---|
 | `POST ""` | `{workspace_path, topic, site_id?}` 创建 run；site_id 缺省时仅当恰好一个 profile 可用才自动选取，否则 400（站点中立性） |
 | `GET ""` | `?workspace_path=&limit=` 列出 run（含 `updated_at`） |
-| `GET "/{run_id}"` | `run_status` + `recovery` |
+| `GET "/{run_id}"` | `run_status` + `recovery` + `lock`（run.lock 状态）+ `stale_stages`（失效传播清单） |
 | `GET "/{run_id}/next"` | 导航器 `Step`（command / llm_step / user_step / terminal） |
 | `POST "/{run_id}/scope"` | `{answer}` 写 `scope.json`（内核用户答案格式：`answer` 非空） |
 | `POST "/{run_id}/prepare"` | LLM 阶段 prepare → `ProvenanceRequest` |
 | `POST "/{run_id}/record"` | LLM 阶段 record（五契约校验，拒绝以 `ok=false` 返回） |
 | `POST "/{run_id}/run"` | 确定性阶段 assemble / gates / export |
+| `POST "/{run_id}/auto"` | LLM/命令步骤自动执行（`{max_steps: 1-8}`；next_step 驱动，无 LLM 503；锁被占 409） |
 | `POST "/{run_id}/validate"` | 校验器报告 |
 | `POST "/{run_id}/passport"` | 护照 v2 manifest（含 counts / integrity / paths） |
 | `POST "/{run_id}/prisma/screen"` | `{workspace_path, criteria?, overrides?}` → PRISMA 筛选 + 落盘报告（空池 409） |

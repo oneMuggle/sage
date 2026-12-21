@@ -10,6 +10,7 @@ from typing import Optional, Tuple
 
 from backend.literature.run_store import load_run
 
+from .invalidation import detect_stale_stages
 from .phases import (
     SCOPE_FILE,
     phases_for,
@@ -178,17 +179,24 @@ def next_step(  # noqa: PLR0911 — 各终止态与各阶段类型各自早退�
 
     # 3. 逐阶段找第一个未满足的
     recovery = _recovery_counters(rd)
+    # 失效传播：已记录阶段若 receipt 输入/输出与当前文件不再一致 → 视为未满足
+    # （上游重跑后下游自动回退，附 stale finding）。
+    stale_by_stage = {item.stage: item for item in detect_stale_stages(rd)}
     for phase in phases_for(rd):
         if phase.stage == skipped:
             continue
-        if stage_satisfied(rd, phase.stage):
+        stale = stale_by_stage.get(phase.stage)
+        if stage_satisfied(rd, phase.stage) and stale is None:
             continue
-        findings = _read_findings(rd, phase.stage)
+        findings = list(_read_findings(rd, phase.stage))
+        if stale is not None:
+            findings.append(Finding(stale.kind, stale.message, stale.paths))
+        findings_tuple = tuple(findings)
         if phase.kind == StepKind.LLM_STEP:
-            return _build_llm_step(phase.stage, phase, findings, recovery)
+            return _build_llm_step(phase.stage, phase, findings_tuple, recovery)
         if phase.kind == StepKind.USER_STEP:
-            return _build_user_step(phase.stage, phase, findings, recovery)
-        return _build_command_step(phase.stage, phase, findings, recovery)
+            return _build_user_step(phase.stage, phase, findings_tuple, recovery)
+        return _build_command_step(phase.stage, phase, findings_tuple, recovery)
 
     # 4. 全部满足 → TERMINAL：降级 run 返回 COMPLETED_DEGRADED，否则 DONE。
     if degraded:

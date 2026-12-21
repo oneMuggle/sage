@@ -151,6 +151,8 @@ def test_initial_next_is_scope_user_step(client, workspace):
     assert status["papers"] == 0
     assert status["evidence"] == 0
     assert status["recovery"].get("stages") == {}
+    assert status["lock"] == {"locked": False, "stale": False, "holder": None}
+    assert status["stale_stages"] == []
 
     step = client.get(f"{BASE}/{run['run_id']}/next", params=_ws(workspace)).json()
     assert step["kind"] == "user_step"

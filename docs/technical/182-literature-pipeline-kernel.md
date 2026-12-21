@@ -240,8 +240,9 @@ run_dir/
 - 时区用 `datetime.timezone.utc` 并在 `strftime`/`fromtimestamp` 处标注 `# noqa: UP017`；
 - 文件顶部统一 `# ruff: noqa: UP006, UP007, UP035, UP045` 以放行旧式 typing 写法；
 - 路径统一按 `PurePosixPath` 语义归一化后比对，落盘再转原生路径（Windows 兼容）；
-- 并发：spec 规划中的同一 run 咨询锁（`run.lock`，pid + 心跳 + 5 分钟接管）**尚未实现**；
-  同一 run 目录应按单写者使用，并发 `record`/`run` 不受锁保护。
+- 并发：same-run 咨询锁 `run.lock` 已实现（`backend/literature/run_lock.py`，见 §十一）——
+  pid + 心跳 + 5 分钟过期接管（env `SAGE_LITERATURE_LOCK_STALE_SECONDS` 可调），
+  `prepare`/`record`/`run_stage` 全程持锁；锁被占 → `PipelineError("run_locked")`（HTTP 409）。
 
 ## 十、测试策略
 
@@ -258,3 +259,32 @@ run_dir/
 另由 `test_tool_bundles_parity` / `test_tool_capabilities` / `test_tool_names` 保证五处登记与全部内置工具名精确相等。架构棘轮将本内核各实现文件纳入基线（按分支实测）。
 
 **M5 真机验收**（真正端到端）要求：全程只用 `literature_pipeline` 工具 + 子 agent（不手打 CLI），receipt 齐全，产出 `export/final.md`，`verification_report.md` 无 fail。上述单测/契约测试**不构成** M5 的替代。
+
+## 十一、M3 补强：并发锁 / 失效传播 / LLM 步自动执行（2026-12-21）
+
+- **run.lock**（`backend/literature/run_lock.py`）：`acquire_run_lock(run_dir)` 上下文管理器——
+  `os.open(O_CREAT|O_EXCL)` 原子建 `<run_dir>/run.lock`（JSON：`{pid, owner, token,
+  acquired_at, heartbeat_at, heartbeat_epoch}`）；锁存在且心跳未过期 → `RunLockBusy`；
+  心跳超过 `stale_after`（默认 300s）→ 经 `run.lock.takeover` 守卫串行化接管
+  （O_EXCL 守卫 + 二次确认仍过期，`lock.takeovers=1`）；空文件写入窗口按真实 mtime
+  判忙（不立即接管）；持锁期间后台心跳线程按 `stale_after/3`（≤60s）自动刷新；
+  释放要求 token 与文件 inode 都仍属自己（`replace` 换 inode → 绝不删别人的锁）。
+  `lock_status(run_dir)` 只读查询。
+  `transactions.prepare` / `transactions.record` / `commands.run_stage` 全程持锁。
+- **失效传播**（`backend/literature/pipeline/invalidation.py`）：`detect_stale_stages(run_dir)`
+  比对已记录 receipt 的输入/输出 sha 与当前文件（`stale_inputs` / `modified_output` /
+  `missing_file`）；LLM 阶段另核对 `receipt.request_id == request.request_id`——
+  输入变更后仅 prepare（未 record）判 `request_superseded`（单次失败的 prepare 不能
+  洗白 stale）。命令阶段 receipt 记录真实输入（assemble 含 `draft_sections/*.md`、
+  gates 含 papers/evidence、export 含 papers），分节重写后 assemble/gates/export
+  自动回退。`navigator.next_step` 对 stale 阶段不再跳过（返回该阶段步骤并附同码
+  finding）；`GET /{run_id}` 增 `lock` + `stale_stages` 两个只读字段。
+- **LLM 步自动执行**（`backend/literature/pipeline/auto_runner.py`）：`run_auto(run_dir,
+  llm_call, max_steps)` 以 `next_step` 驱动——LLM 步走 prepare → `build_stage_messages`
+  （protocol system + prompt.md + 截断输入文件）→ `llm_call` → `parse_stage_result`
+  → `record`（五契约照常生效，不绕过内核）；COMMAND 步走 `run_stage`；USER_STEP /
+  TERMINAL / 任何失败显式停止（`stopped_reason`：parse_error / request_id_mismatch /
+  record_rejected / command_failed / run_locked / llm_error / error）；降级
+  （`RecordCode.DEGRADED` / 命令 `degraded=True`）不中止，与导航器「降级后继续走到
+  export」一致。同步内核调用走线程池（`/auto` 为 async 端点，避免阻塞事件循环）。
+  HTTP：`POST /{run_id}/auto`（`max_steps` 1–8，无 LLM 503）。

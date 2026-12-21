@@ -35,16 +35,8 @@ class ResearchTask:
     error: Optional[Dict[str, str]] = None
 
 
-async def generate_search_queries(topic: str, llm_call: Callable) -> List[str]:
-    """使用 LLM 生成多个搜索查询。
-
-    Args:
-        topic: 研究主题
-        llm_call: LLM 调用函数
-
-    Returns:
-        List[str]: 生成的搜索查询列表
-    """
+async def _generate_base_queries(topic: str, llm_call: Callable) -> List[str]:
+    """基础查询生成（3-5 条；LLM 失败回落 [topic]）。"""
     prompt = f"""你是一个研究助手。针对以下研究主题，生成 3-5 个不同的搜索查询，以获取全面的信息。
 
 研究主题: {topic}
@@ -83,6 +75,39 @@ async def generate_search_queries(topic: str, llm_call: Callable) -> List[str]:
         logger.error("generate_search_queries failed: error_type=%s", type(e).__name__)
         # 回退：使用主题作为查询
         return [topic]
+
+
+async def generate_search_queries(
+    topic: str, llm_call: Callable, *, perspectives: bool = False
+) -> List[str]:
+    """使用 LLM 生成多个搜索查询。
+
+    Args:
+        topic: 研究主题
+        llm_call: LLM 调用函数
+        perspectives: P2-3 STORM 视角增强（默认关闭）——追加多视角 persona
+            查询；增强失败宽容回落到基础查询，不影响既有行为。
+
+    Returns:
+        List[str]: 生成的搜索查询列表
+    """
+    base = await _generate_base_queries(topic, llm_call)
+    if not perspectives:
+        return base
+    try:
+        from backend.literature.perspective import (
+            build_persona_prompt,
+            build_persona_queries,
+            parse_personas,
+        )
+
+        raw = await llm_call(build_persona_prompt(topic), temperature=0.7)
+        personas = parse_personas(str(raw or ""))
+        extra = await build_persona_queries(topic, personas, llm_call)
+    except Exception as e:  # noqa: BLE001 — 视角增强失败不阻塞检索
+        logger.warning("perspective query expansion failed: %s", type(e).__name__)
+        extra = ()
+    return list(dict.fromkeys([*base, *extra]))[:8]
 
 
 async def synthesize_research(

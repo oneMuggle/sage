@@ -68,6 +68,17 @@ from backend.research_pipeline.benchmark_ext import (
     eval_prisma_dual,
     eval_revision_drift,
 )
+from backend.research_pipeline.benchmark_ext_m3 import (
+    eval_citation_metrics,
+    eval_figure_trace,
+    eval_literature_auto,
+    eval_literature_kernel,
+    eval_measurement,
+    eval_perspective_queries,
+    eval_presentation_qa,
+    eval_source_pool,
+    eval_sxs_eval,
+)
 from backend.research_pipeline.integrity_modes import (
     check_citation_grounding,
     parse_verdict_detail,
@@ -102,6 +113,15 @@ GATE_KINDS = (
     "prisma_dual",
     "ideation_contract",
     "citation_format",
+    "literature_kernel",
+    "literature_auto",
+    "source_pool",
+    "measurement",
+    "citation_metrics",
+    "sxs_eval",
+    "perspective_queries",
+    "figure_trace",
+    "presentation_qa",
 )
 
 
@@ -428,6 +448,15 @@ _EVALUATORS = {
     "prisma_dual": eval_prisma_dual,
     "ideation_contract": eval_ideation_contract,
     "citation_format": eval_citation_format,
+    "literature_kernel": eval_literature_kernel,
+    "literature_auto": eval_literature_auto,
+    "source_pool": eval_source_pool,
+    "measurement": eval_measurement,
+    "citation_metrics": eval_citation_metrics,
+    "sxs_eval": eval_sxs_eval,
+    "perspective_queries": eval_perspective_queries,
+    "figure_trace": eval_figure_trace,
+    "presentation_qa": eval_presentation_qa,
 }
 
 
