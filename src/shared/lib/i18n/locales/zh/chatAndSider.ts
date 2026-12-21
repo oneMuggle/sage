@@ -313,6 +313,11 @@ export const zhChatAndSider = {
   'wizard.done.title': '配置完成',
   'wizard.done.desc': '端点已保存并设为对话模型。之后可随时在 设置 → 服务端点 中修改。',
   'wizard.done.start': '开始使用 Sage',
+  'wizard.embedder.download_hint':
+    '可选：下载本地语义模型（约 90 MB）后，记忆检索将自动启用语义匹配（onnx 为缺省嵌入器）。',
+  'wizard.embedder.download_button': '下载语义模型',
+  'wizard.embedder.downloaded': '语义模型已下载',
+  'wizard.embedder.download_failed': '下载失败，可稍后在 设置 → 记忆 中重试',
   'chat.attachment_not_sent':
     '以下文件类型暂不支持：{files}。支持：图片、代码/文本文件、PDF、Word、Excel',
   'chat.memory_toggle': '查看本次引用的记忆',

@@ -164,12 +164,12 @@ export const settingsRegistry: Record<string, SettingMetadata> = {
   embedding_mode: enumSetting(
     'embedding_mode',
     '嵌入器模式',
-    'hash 为字面匹配；onnx 为本地语义模型，需要下载模型',
+    '缺省 onnx：本地语义模型（模型就绪时自动启用，需下载模型）；hash 为字面匹配',
     'preference',
-    'hash',
+    'onnx',
     [
+      { value: 'onnx', label: '本地语义嵌入（默认）' },
       { value: 'hash', label: '字面匹配' },
-      { value: 'onnx', label: '本地语义嵌入' },
     ],
     'next-request',
   ),

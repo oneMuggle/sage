@@ -1,6 +1,6 @@
 # 243 — 记忆系统优化（对标 Hindsight）
 
-> 日期：2026-12-20（M1–M4） / 2026-12-21（后续批次：观察层 UI + benchmark + 文档归档）
+> 日期：2026-12-20（M1–M4） / 2026-12-21（后续批次 1–3：观察层 UI + benchmark + 文档归档；core 门控 + ONNX 首启引导）
 > 分支：main PR #3947 `5923bac7d` / release/win7 PR #3948 `06993644c`
 > 状态：**已完成**（原计划文档 `docs/plans/2026-12-20_memory-optimization-hindsight.md` 已归档入本文并删除）
 
@@ -51,8 +51,10 @@ Sage 已有三层记忆 + scope/冲突消解/周反思/质量治理，对标后�
   超长跳过继续、全放不下保底截断第一名），manager working/episodic/semantic 接线。
 - **onnx 自动选择**：`create_embedder` 在无显式偏好/settings/env 且模型文件就位时缺省
   选 `onnx`（缺失仍降级 hash）；`MemoryAdapter` 支持 `embedder` 注入（评测确定性）。
-- 遗留观察：adapter 的 core 提升（importance≥8 → core 槽位）与「相关性主导」有张力，
-  golden set 干扰项需 importance<8，未改。
+- ~~遗留观察~~（后续批次 3 已解决）：adapter 的 core 提升（importance≥8 → core 槽位）与
+  「相关性主导」有张力（golden set 干扰项需 importance<8 规避）—— 批次 3 在 v2 下改为
+  「相关性前缀门控」：只有融合排序头部连续的高重要命中可提升进 core（遇到低重要命中
+  即停止），干扰项恢复 importance 9 后 v2 仍 MRR/recall@1 = 1.000（见 §6.2）。
 
 ## 3. M2 — 时间双维
 
@@ -119,7 +121,7 @@ Sage 已有三层记忆 + scope/冲突消解/周反思/质量治理，对标后�
   （`memory_reflect`：分层证据包 页面→观察→事实 + citations，不做内部 LLM 循环，可见性
   过滤）。注册进 memory bundle；工具黄金快照 137→139（focus 71→73 / headless 136→138 /
   offline 132→134）；`TOOL_CAPABILITIES` / `tool_names` / `toolCapabilities.ts` 同步。
-  未做：`memory_links` 因果边写入侧、pages markdown 投影。
+  未做：`memory_links` 因果边写入侧、pages markdown 投影（后续批次 2 已补：见 §6.1）。
 
 ## 6. 后续批次（2026-12-21）
 
@@ -154,6 +156,27 @@ Sage 已有三层记忆 + scope/冲突消解/周反思/质量治理，对标后�
   updated_at/sources + 正文；文件名安全化保留中文）；项目目录不存在/未绑定静默跳过
   （不制造垃圾目录）。
 
+### 6.2 后续批次 3（2026-12-21）
+
+- **core 提升相关性前缀门控（M1 遗留修正）**：`adapter.retrieve` 的
+  importance≥8 → core 提升在 v2 排序下只作用于**融合排序头部连续的高重要命中
+  前缀**（从第一名起；遇到第一条 importance<8 的命中即停止提升）
+  —— core 层在注入/评测顺序上先于 episodic/semantic，无条件硬提升会把弱相关
+  高重要干扰项抬到相关性第一名之前，与「相关性主导」冲突。其余高重要命中留在
+  原层按 `final_score` 排（importance 已有 ±10% 乘性微调）；legacy
+  （`SAGE_MEMORY_RANK_V2=0`）保持旧行为。golden set 三个干扰项 importance 7→9
+  恢复「高重要不相关干扰项」原意：v2 仍 MRR 1.000 / recall@1 1.000（修复前
+  0.889 / 0.778）。新增单测 `TestCorePromotionRelevanceGate`（4 例：v2 前缀
+  全量提升 / 遇低重要命中即停止 / 弱相关干扰项不越级 / legacy 旧行为）。
+- **ONNX 首启引导**：`settingsRegistry.embedding_mode` 缺省值 `'hash'`→`'onnx'`
+  （与 M1 后端 auto-select 一致）+ 描述/选项更新；设置页 `MemoryTab`：
+  `semantic===false` 时展示引导（模型未就绪 → 下载约 90 MB 自动启用；已就绪 →
+  点击「启用语义嵌入」），下载/本地导入成功后自动 `embedder_select('onnx')`
+  （下载→启用闭环）；首启向导 `OnboardingWizard` 完成页在 Electron 下载桥
+  （`modelDownload`）可用时提供可选「下载语义模型」入口（成功即尝试
+  `embedder_select('onnx')`）；zh/en i18n 补齐（`settings.memory.embedder_onnx_guide_*`
+  / `wizard.embedder.*`）。
+
 ## 7. 测试与关键文件
 
 - 新增：`backend/tests/unit/memory/{test_memory_recall_golden,test_temporal_query,
@@ -162,7 +185,9 @@ Sage 已有三层记忆 + scope/冲突消解/周反思/质量治理，对标后�
 - 更新：`test_scoring.py`（TestRankV2）、`test_memory_reflection_p4.py`（v2 + legacy flag
   回退）、`test_memory_layers.py`（TestPackIndexed）、`test_embedder_factory.py`（onnx
   auto-select）、`test_schema_migrations.py`（v50-52）、`test_tool_bundles_parity.py`
-  （黄金快照）、`test_retrieval_tuning.py`（skip-vector 单路 RRF 语义）。
+  （黄金快照）、`test_retrieval_tuning.py`（skip-vector 单路 RRF 语义）；
+  批次 3：`test_memory_adapter.py`（TestCorePromotionRelevanceGate）、
+  `MemoryTab.embedderOnnx.test.tsx`、`OnboardingWizard.test.tsx`（ONNX 首启引导）。
 - 核心模块：`backend/memory/{scoring,temporal_query,observation,observation_consolidation,
   entity_graph,pages,linkage,extractor,episodic,semantic,manager}.py`、
   `backend/adapters/out/memory/adapter.py`、`backend/scheduler/evolution.py::

@@ -7,7 +7,7 @@
  * - updateSettings 写入 endpoints + chatModel 选择
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testConnectionMock = vi.fn();
 const updateSettingsMock = vi.fn();
@@ -44,7 +44,11 @@ vi.mock('../../manage-settings/useSettings', () => ({
 }));
 
 import { I18nProvider } from '../../../shared/lib/i18n';
-import { OnboardingWizard, formatOnboardingWizardJson, formatOnboardingWizardMarkdown } from '../OnboardingWizard';
+import {
+  OnboardingWizard,
+  formatOnboardingWizardJson,
+  formatOnboardingWizardMarkdown,
+} from '../OnboardingWizard';
 
 let currentEndpoints: { baseUrl: string; apiKey: string; protocol: string }[] = [];
 
@@ -246,5 +250,65 @@ describe('OnboardingWizard — R26', () => {
     expect(parsed.saved).toBe(true);
 
     renderWizard();
+  });
+});
+
+describe('OnboardingWizard — ONNX 首启引导', () => {
+  beforeEach(() => {
+    currentEndpoints = [];
+    testConnectionMock.mockReset();
+    updateSettingsMock.mockReset();
+    updateSettingsMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+  });
+
+  async function driveToSaved() {
+    testConnectionMock.mockResolvedValue({
+      success: true,
+      message: 'ok',
+      latency: 5,
+      discoveredModels: [{ id: 'gpt-x' }],
+    });
+    renderWizard();
+    fireEvent.click(screen.getByTestId('wizard-next-0'));
+    fireEvent.change(screen.getByTestId('wizard-baseurl'), {
+      target: { value: 'https://api.example.com/v1' },
+    });
+    fireEvent.change(screen.getByTestId('wizard-apikey'), { target: { value: 'sk-1' } });
+    fireEvent.click(screen.getByTestId('wizard-next-1'));
+    fireEvent.click(screen.getByTestId('wizard-test'));
+    await waitFor(() => expect(screen.getByTestId('wizard-test-result')).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('wizard-model'), { target: { value: 'gpt-x' } });
+    fireEvent.click(screen.getByTestId('wizard-save'));
+    await waitFor(() => expect(screen.getByTestId('wizard-finish')).toBeInTheDocument());
+  }
+
+  it('无 Electron 下载桥时不渲染语义模型下载入口', async () => {
+    await driveToSaved();
+    expect(screen.queryByTestId('wizard-embedder-download')).not.toBeInTheDocument();
+  });
+
+  it('Electron 下载桥可用 → 完成页可选下载，下载成功后尝试启用 onnx', async () => {
+    const download = vi.fn().mockResolvedValue({ ok: true });
+    const apiInvoke = vi.fn().mockResolvedValue({});
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      invoke: apiInvoke,
+      modelDownload: { download },
+    };
+    await driveToSaved();
+    expect(screen.getByTestId('wizard-embedder-download')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('wizard-embedder-download-button'));
+    await waitFor(() => expect(download).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(apiInvoke).toHaveBeenCalledWith('embedder_select', { mode: 'onnx' }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('wizard-embedder-download-button')).toHaveTextContent(
+        '语义模型已下载',
+      ),
+    );
   });
 });

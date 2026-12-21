@@ -256,6 +256,10 @@ export const zhSettingsUi = {
   'settings.memory.model_file': '模型文件:',
   'settings.memory.model_not_ready': '未就绪',
   'settings.memory.model_ready': '已就绪',
+  'settings.memory.embedder_onnx_guide_download':
+    '缺省嵌入器为 onnx（本地语义模型）：下载模型（约 90 MB）后会自动启用语义匹配（当前为字面匹配）。',
+  'settings.memory.embedder_onnx_guide_ready':
+    '本地语义模型已就绪：点击「启用语义嵌入」即可开启语义匹配。',
   'settings.memory.restore': '恢复',
   'settings.memory.restore_failed': '恢复失败，详见服务端日志',
   'settings.memory.restore_scheduled': '恢复已安排：将在下次启动应用（已自动做恢复前安全备份）',
