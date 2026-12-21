@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -33,6 +33,10 @@ class FactCheckClaimDTO(BaseModel):
     basis: str = ""
     correction: str = ""
     sources: List[str] = Field(default_factory=list)
+    defect_stage: str = "not_applicable"
+    retrieval_method: str = "not_attempted"
+    severity: str = "ok"
+    warn_kind: str = ""
 
 
 class FactCheckSummaryDTO(BaseModel):
@@ -43,9 +47,19 @@ class FactCheckSummaryDTO(BaseModel):
     unverifiable: int = 0
 
 
+class FactCheckAuditDTO(BaseModel):
+    """claim 级审计摘要（对标 ARS finalizer）：high 级 blocks_export=True。"""
+
+    high_warn_count: int = 0
+    blocks_export: bool = False
+    findings: List[Dict[str, Any]] = Field(default_factory=list)
+    uncited_assertions: List[Dict[str, str]] = Field(default_factory=list)
+
+
 class FactCheckResponse(BaseModel):
     claims: List[FactCheckClaimDTO] = Field(default_factory=list)
     summary: FactCheckSummaryDTO = Field(default_factory=FactCheckSummaryDTO)
+    audit: FactCheckAuditDTO = Field(default_factory=FactCheckAuditDTO)
     paper_count: int = 0
     generated_at: str = ""
 
@@ -96,6 +110,7 @@ def create_standalone_fact_check_router(
         return FactCheckResponse(
             claims=[FactCheckClaimDTO(**item) for item in result["claims"]],
             summary=FactCheckSummaryDTO(**result["summary"]),
+            audit=FactCheckAuditDTO(**result["audit"]),
             paper_count=result["paper_count"],
             generated_at=result["generated_at"],
         )
@@ -104,6 +119,7 @@ def create_standalone_fact_check_router(
 
 
 __all__ = [
+    "FactCheckAuditDTO",
     "FactCheckClaimDTO",
     "FactCheckResponse",
     "FactCheckSummaryDTO",

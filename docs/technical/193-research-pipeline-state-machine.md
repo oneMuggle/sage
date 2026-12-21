@@ -224,7 +224,29 @@ Self-Reflection）。**设计取舍**：不新增第 10 个状态机阶段（保
 - literature 内核 HTTP API 与 UI 文献阶段接管
 - 分节写作 + 引用强制 + 汇编
 
-## 十三、相关文档
+## 十三、对标优化 P0：claim 级引用审计（fact-check 升级）
+
+> 2026-12-20（对标 ARS claim audit defect_stage / finalizer / uncited assertions / 分层采样，M1 批次）
+
+- `parse_fact_verdict` 增 `defect_stage`（source_description / metadata / citation_anchor /
+  synthesis_overclaim / negative_constraint_violation / not_applicable）与 `retrieval_method`
+  （not_attempted / not_found / failed / evidence_found），非法枚举回落默认值（向后兼容）。
+- `classify_claim_audit(item)` 确定性分级：unsupported + negative_constraint_violation →
+  high `negative_constraint_violation`；unsupported + 四类缺陷 → high `claim_not_supported`；
+  unverifiable + not_found 且 claim 带 `[cite:key]` → high `fabricated_reference`；
+  partially_supported → low `partial_support`；其余 unverifiable → low/medium。
+  high ⇒ `blocks_export=True`（供 FINALIZE 门禁消费，当前以 advisory 暴露）。
+- `scan_uncited_assertions(draft)`：实证动词（showed/demonstrated/proved/confirmed/
+  observed/found/revealed + 表明/显示/证明/证实/发现）无 `[cite:key]` → advisory 列表。
+- `select_claims_for_audit(draft, max_claims)` 分层采样（默认）：高影响 claim
+  （数值/引用标记/因果或证明类动词）全取 + 其余等距桶哨兵补足；`sampling="head"` 保留旧行为。
+  `run_fact_check` 结果保持稿件文档顺序（采样只决定「选哪些」）。
+- `run_fact_check` 结果项增 `defect_stage/retrieval_method/severity/warn_kind`，
+  顶层增 `audit: {high_warn_count, blocks_export, findings, uncited_assertions}`；
+  单环节 fact-check DTO 透传（`FactCheckAuditDTO`）。
+- 评测：benchmark 新类 `claim_audit`（6 例，含 CJK-英文混写未引断言）。
+
+## 十四、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约

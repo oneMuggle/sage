@@ -79,3 +79,28 @@
 - [§193 科研流水线状态机与 checkpoint 推进闭环](./193-research-pipeline-state-machine.md)
 - [§196 科研流水线阶段产物链与护照贯穿](./196-research-pipeline-artifact-chain.md)
 - [§200 模拟审稿并行互盲 + 证据绑定](./200-peer-review-blind-evidence.md)
+
+## 八、对标优化 P0：修订防漂移（断言强度梯子 + token 守恒 + 处置账本）
+
+> 2026-12-20（对标 ARS claim-strength ladder / token conservation / drift disposition，M1 批次）
+
+- 新模块 `backend/revision_coach/drift.py`（纯函数，无 LLM）：
+  - `detect_claim_strength_drift(old, new)`：句对齐（difflib）比较断言强度梯级
+    （consistent-with/may-suggest < associated-with < predicts < contributes-to
+    < affects/leads-to/causes < determines/demonstrates/proves，英文按字母边界、
+    中文按子串），双向检测 `strengthened / weakened / hedge_lost / hedge_added /
+    caveat_removed`；无显式强度短语（-1）按中性基线 1 参与比较（plain → proves 判
+    strengthened、proves → plain 判 weakened）；hedge 检测先剥离大写月份名（防
+    "May 2024" 误作情态词），中文「但/不过」带负向断言防「不但/不过滤」误报；
+  - `check_token_conservation(old, new)`：数值 token（先剥离 `[cite:...]` 避免引用
+    key 数字混入）与 `[cite:key]` 的多重集增删；
+  - `assess_revision_drift(old, new, dispositions)`：`status ∈ clean|pending|disposed`；
+    `restore` / 带非空理由的 `authorize_with_reason` 算已处置，`pause` 或缺理由留待处置；
+    数字/引用 token 变化也令 `status` 非 clean（`token_pending=true`），需
+    `kind="token_change"` 的处置确认。
+- `build_rr_matrix(..., previous_draft, drift_dispositions)` 增 `drift` 字段；
+  `POST /revision-coach/{id}/rr-matrix` 请求/响应补字段（宽容 null）；新增独立端点
+  `POST /api/v1/revision-coach/drift-check`（IPC `revision_coach_drift_check`）。
+- 前端：`RevisionStage` 开始会话时快照基线稿（模块级 Map，切阶段不失效）传
+  `RrMatrixPanel.previousDraft`；面板展示防漂移状态、逐条发现与 token 变化。
+- 评测：benchmark 新类 `revision_drift`（7 例）。

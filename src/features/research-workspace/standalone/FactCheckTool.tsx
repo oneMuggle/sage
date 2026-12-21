@@ -77,6 +77,43 @@ export function FactCheckTool({ projectId }: { projectId: string | null }) {
             {summary?.partially_supported ?? 0} · 不支持 {summary?.unsupported ?? 0} · 无法判定{' '}
             {summary?.unverifiable ?? 0} · 文献池 {result.paper_count} 篇
           </p>
+          {result.audit && (
+            <div
+              className={`rounded border p-2 text-xs ${
+                result.audit.blocks_export
+                  ? 'border-error/30 bg-error/5 text-error'
+                  : 'border-border bg-surface text-text-muted'
+              }`}
+            >
+              <p>
+                claim 审计：
+                {result.audit.high_warn_count > 0
+                  ? `${result.audit.high_warn_count} 条高等级告警（建议阻断导出前修正）`
+                  : '无高等级告警'}
+                {' · '}
+                未引断言 {result.audit.uncited_assertions.length} 条
+              </p>
+              {result.audit.findings.length > 0 && (
+                <ul className="mt-1 space-y-0.5">
+                  {result.audit.findings.map((finding, index) => (
+                    <li key={index}>
+                      · [{String(finding.severity ?? '')}] {String(finding.warn_kind ?? '')}：
+                      {String(finding.claim ?? '')}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {result.audit.uncited_assertions.length > 0 && (
+                <ul className="mt-1 space-y-0.5">
+                  {result.audit.uncited_assertions.map((item, index) => (
+                    <li key={index}>
+                      · 未引断言（{item.trigger}）：{item.claim}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           <ul className="space-y-2">
             {result.claims.map((claim, index) => (
               <li key={index} className="rounded border border-border bg-surface p-3 text-xs">

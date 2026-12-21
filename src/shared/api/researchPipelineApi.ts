@@ -145,6 +145,27 @@ export const researchPipelineApi = {
     }
   },
 
+  /** 记录完整性人工裁定（override）：清除阻塞项需提供非空理由。 */
+  async overrideIntegrityCheck(
+    projectId: string,
+    reportId: string,
+    mode: string,
+    action: 'fix' | 'override_with_reason' | 'accept_insufficient',
+    reason: string,
+  ): Promise<IntegrityCheckResult> {
+    try {
+      return await invoke<IntegrityCheckResult>('research_pipeline_integrity_override', {
+        project_id: projectId,
+        report_id: reportId,
+        mode,
+        action,
+        reason,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
   /** 单环节：7 模式完整性检查（不要求流水线已初始化）。 */
   async standaloneIntegrityCheck(
     paperContent: string,

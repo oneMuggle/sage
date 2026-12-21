@@ -19,6 +19,7 @@ vi.mock('../../../shared/api/researchPipelineApi', () => ({
     confirmCheckpoint: vi.fn(),
     skipCheckpoint: vi.fn(),
     integrityCheck: vi.fn(),
+    overrideIntegrityCheck: vi.fn(),
   },
 }));
 
@@ -172,5 +173,70 @@ describe('IntegrityCheckPanel', () => {
 
     expect(await screen.findByText('LLM 不可用')).toBeInTheDocument();
     expect(screen.getByText('进入模拟审稿')).toBeDisabled();
+  });
+
+  it('待裁定 SUSPECTED 项可填写理由记录裁定并刷新通过', async () => {
+    seedStore('草稿正文。');
+    mockPipeline.integrityCheck.mockResolvedValue(
+      makeResult({
+        passed: false,
+        has_suspected: true,
+        suspected_count: 1,
+        pending_count: 1,
+        report_id: 'r1',
+        results: [
+          {
+            mode: 'M2',
+            verdict: 'SUSPECTED',
+            reasoning: '引用存疑',
+            checked_at: '2026-12-04T00:00:00Z',
+          },
+        ],
+      }),
+    );
+    mockPipeline.overrideIntegrityCheck.mockResolvedValue(
+      makeResult({
+        passed: true,
+        report_id: 'r1',
+        results: [
+          {
+            mode: 'M2',
+            verdict: 'SUSPECTED',
+            reasoning: '引用存疑',
+            checked_at: '2026-12-04T00:00:00Z',
+          },
+        ],
+        overrides: [
+          {
+            mode: 'M2',
+            action: 'override_with_reason',
+            reason: '已核对原文',
+            decided_at: '2026-12-04T00:01:00Z',
+          },
+        ],
+      }),
+    );
+
+    render(<IntegrityCheckPanel {...PANEL_PROPS} />);
+    fireEvent.click(screen.getByText('运行检查'));
+
+    expect(await screen.findByText('有 1 项待人工裁定')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('填写裁定理由（必填）'), {
+      target: { value: '已核对原文' },
+    });
+    fireEvent.click(screen.getByText('记录裁定'));
+
+    await waitFor(() =>
+      expect(mockPipeline.overrideIntegrityCheck).toHaveBeenCalledWith(
+        'project-1',
+        'r1',
+        'M2',
+        'override_with_reason',
+        '已核对原文',
+      ),
+    );
+    expect(await screen.findByText('检查通过')).toBeInTheDocument();
+    expect(screen.getByText(/已裁定（已复核接受）：已核对原文/)).toBeInTheDocument();
+    expect(screen.getByText('进入模拟审稿')).not.toBeDisabled();
   });
 });

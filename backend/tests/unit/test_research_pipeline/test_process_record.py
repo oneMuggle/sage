@@ -572,3 +572,102 @@ def test_handoff_allows_process_record_under_finalize():
     assert validate_stage_kind("finalize", "export").value == "finalize"
     with pytest.raises(ValueError, match="不允许产物"):
         validate_stage_kind("ideation", "process_record")
+
+
+def test_failure_mode_audit_aggregates_latest_per_stage():
+    artifacts = [
+        ArtifactRecord(
+            id="i1",
+            project_id="p1",
+            stage="pre_integrity",
+            kind="integrity_report",
+            path=None,
+            sha256=None,
+            metadata={
+                "report_id": "r1",
+                "stage": "pre_integrity",
+                "strict": False,
+                "passed": False,
+                "results": [
+                    {"mode": "M1", "verdict": "suspected"},
+                    {"mode": "M2", "verdict": "pass"},
+                ],
+                "overrides": [],
+                "failure_modes": [],
+                "pending_modes": ["M1"],
+            },
+            created_at=_dt(3, 10).isoformat(),
+        ),
+        ArtifactRecord(
+            id="i2",
+            project_id="p1",
+            stage="pre_integrity",
+            kind="integrity_report",
+            path=None,
+            sha256=None,
+            metadata={
+                "report_id": "r1",
+                "stage": "pre_integrity",
+                "strict": False,
+                "passed": True,
+                "results": [
+                    {"mode": "M1", "verdict": "suspected"},
+                    {"mode": "M2", "verdict": "pass"},
+                ],
+                "overrides": [
+                    {
+                        "mode": "M1",
+                        "action": "override_with_reason",
+                        "reason": "已人工复核",
+                        "decided_at": _dt(3, 11).isoformat(),
+                    }
+                ],
+                "failure_modes": [],
+                "pending_modes": [],
+            },
+            created_at=_dt(3, 11).isoformat(),
+        ),
+        ArtifactRecord(
+            id="i3",
+            project_id="p1",
+            stage="post_integrity",
+            kind="integrity_report",
+            path=None,
+            sha256=None,
+            metadata={
+                "report_id": "r2",
+                "stage": "post_integrity",
+                "strict": True,
+                "passed": True,
+                "results": [{"mode": "M2", "verdict": "pass"}],
+                "overrides": [],
+                "failure_modes": [],
+                "pending_modes": [],
+            },
+            created_at=_dt(5, 12).isoformat(),
+        ),
+    ]
+    record = build_process_record(_state(), artifacts, generated_at=_dt(7, 0))
+    stages = record["failure_mode_audit"]["stages"]
+    assert [entry["stage"] for entry in stages] == [
+        "pre_integrity",
+        "post_integrity",
+    ]
+    pre = stages[0]
+    assert pre["passed"] is True  # 最新一份（含 override 留档）生效
+    assert pre["overrides"][0]["reason"] == "已人工复核"
+    assert pre["pending_modes"] == []
+    assert pre["verdicts"] == {"M1": "suspected", "M2": "pass"}
+    assert stages[1]["strict"] is True
+
+    markdown = render_process_record_markdown(record)
+    assert "## 六、失败模式审计日志（Failure Mode Audit Log）" in markdown
+    assert "pre_integrity" in markdown
+    assert "人工裁定 M1 · override_with_reason · 理由：已人工复核" in markdown
+
+
+def test_failure_mode_audit_empty_when_no_integrity_artifacts():
+    record = build_process_record(_state(), [], generated_at=_dt(7, 0))
+    assert record["failure_mode_audit"]["stages"] == []
+    markdown = render_process_record_markdown(record)
+    assert "（尚无完整性检查审计记录）" in markdown

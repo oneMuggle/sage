@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .drift import DriftDisposition, assess_revision_drift
 from .models import RevisionSession
 
 #: 行状态（应用 / 待应用补丁 / 已对话回应 / 未处理）。
@@ -67,6 +68,8 @@ class RrMatrix:
     items: Tuple[RrMatrixItem, ...]
     summary: Dict[str, int]
     findings_check: Optional[Dict[str, int]] = None
+    #: 修订防漂移评估（提供 previous_draft 时才有）：见 drift.assess_revision_drift。
+    drift: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -75,6 +78,7 @@ class RrMatrix:
             "findings_check": (
                 dict(self.findings_check) if self.findings_check else None
             ),
+            "drift": self.drift,
         }
 
 
@@ -114,8 +118,14 @@ def build_rr_matrix(
     session: RevisionSession,
     draft: str = "",
     findings: Sequence[Any] = (),
+    previous_draft: str = "",
+    drift_dispositions: Sequence[DriftDisposition] = (),
 ) -> RrMatrix:
-    """构建 R&R 追溯矩阵（纯函数，不调 LLM，不修改会话）。"""
+    """构建 R&R 追溯矩阵（纯函数，不调 LLM，不修改会话）。
+
+    提供 ``previous_draft`` 与 ``draft`` 时附带修订防漂移评估（断言强度 /
+    数字 / 引用 token 的静默变化 + 处置状态）。
+    """
     normalized_draft = _normalize(draft)
     items: List[RrMatrixItem] = []
     for index, roadmap_item in enumerate(session.roadmap, start=1):
@@ -177,8 +187,16 @@ def build_rr_matrix(
     )
 
     findings_check = _check_findings(findings, draft) if findings else None
+    drift = (
+        assess_revision_drift(previous_draft, draft, drift_dispositions)
+        if previous_draft.strip() and draft.strip()
+        else None
+    )
     return RrMatrix(
-        items=tuple(items), summary=summary, findings_check=findings_check
+        items=tuple(items),
+        summary=summary,
+        findings_check=findings_check,
+        drift=drift,
     )
 
 
