@@ -20,12 +20,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+from backend.utils.sage_home import sage_user_root
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ class SpillStore:
 
     def __init__(self, base_dir: Optional[Path] = None) -> None:
         if base_dir is None:
-            root = Path(os.environ.get("SAGE_USER_DATA_DIR", Path.home() / ".sage"))
+            root = sage_user_root()
             base_dir = root / "spills"
         self.base_dir = base_dir
 

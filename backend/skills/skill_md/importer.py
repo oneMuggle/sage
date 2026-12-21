@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from backend.utils.sage_home import sage_home
+
 from ...utils.py_compat import to_thread
 from ...wiki.files import secure_delete_path
 from ..registry import SkillRegistry
@@ -657,7 +659,7 @@ class SkillMdImporter:
                     "skills_dir preference 目录不可创建 %s，回退下一级: %s", preferred, exc
                 )
 
-        user = Path.home() / ".sage" / "skills"
+        user = sage_home() / "skills"
         try:
             user.mkdir(parents=True, exist_ok=True)
             return user

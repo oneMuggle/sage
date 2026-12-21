@@ -23,6 +23,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from backend.utils.sage_home import sage_user_root
+
 #: 文档根目录覆盖（应指向包含 ``user-manual/`` 与 ``technical/`` 的目录）。
 DOCS_ENV_VAR = "SAGE_DOCS_DIR"
 
@@ -74,8 +76,7 @@ def resolve_index_dir() -> Path:
     env = os.environ.get(INDEX_ENV_VAR)
     if env:
         return Path(env)
-    user_data = os.environ.get("SAGE_USER_DATA_DIR")
-    base = Path(user_data) if user_data else Path.home() / ".sage"
+    base = sage_user_root()
     return base / "sage-docs-index"
 
 

@@ -10,6 +10,8 @@ from typing import Dict, List, NamedTuple, Optional, Sequence
 
 import yaml
 
+from backend.utils.sage_home import sage_home
+
 from .knowledge import (
     is_sidecar_filename,
     merge_backends,
@@ -30,11 +32,11 @@ class ProfileRoot(NamedTuple):
 
 
 def user_sites_dir() -> Path:
-    """用户层站点目录（``$SAGE_LITERATURE_SITES_DIR`` 或 ``~/.sage/literature_sites``）。"""
+    """用户层站点目录（``$SAGE_LITERATURE_SITES_DIR`` 或 ``sage_home()/literature_sites``，默认 ``~/.sage/literature_sites``）。"""
     env_dir = os.environ.get("SAGE_LITERATURE_SITES_DIR", "").strip()
     if env_dir:
         return Path(env_dir).expanduser()
-    return Path.home() / ".sage" / "literature_sites"
+    return sage_home() / "literature_sites"
 
 
 class SiteProfileStore:

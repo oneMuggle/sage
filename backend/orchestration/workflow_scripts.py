@@ -47,6 +47,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tupl
 
 import yaml
 
+from backend.utils.sage_home import sage_home
+
 logger = logging.getLogger(__name__)
 
 #: 开关环境变量（默认关）与额外脚本目录（os.pathsep 分隔）。
@@ -245,11 +247,11 @@ def workflow_search_dirs(
     if workspace_root:
         dirs.append((Path(workspace_root) / ".sage" / "workflows", "project"))
     try:
-        home = Path.home()
+        home = sage_home()
     except Exception:  # pragma: no cover — 无 HOME 的极端环境
         home = None
     if home is not None:
-        dirs.append((home / ".sage" / "workflows", "user"))
+        dirs.append((home / "workflows", "user"))
     return dirs
 
 

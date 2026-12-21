@@ -180,3 +180,58 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 - **仅 release/win7**：main 分支不产出 core；Cython 模式也不产出 core（Cython 仍为实验性代码保护构建，core 只配合 Source）。
 - 运行时模型查找为 `userData/models`（`.sagepkg` 导入位置）> 安装包内置 `SAGE_BUNDLED_MODELS_DIR`；`.sagepkg` 安装到 `userData` 后优先于内置，因此 core 与全量包可无缝互转。模型缺位不阻断启动：Embedding 降级 `HashEmbedder`，OCR 引擎不可用。
 - core 依赖 `.sagepkg` 补装模型；若 CI 未配置 `SAGE_COMPONENT_SIGNING_KEY`，组件包构建当前仅打 warning 并跳过，此时 core 包无法完成模型补装。
+
+## 9. 用户数据目录生命周期（安装可选位置 + 卸载可选清理）
+
+> 2026-12-21，main #3962 / release/win7 同步。
+
+### 9.1 目录映射
+
+| 场景 | Electron userData（sage.db/settings/logs/models/Chromium…） | 后端用户级主目录（skills/personas/SAGE.md/文献缓存…） |
+|---|---|---|
+| 默认 | `%APPDATA%\Sage` | `~/.sage` |
+| 自定义根 R | `R` | `R\.sage`（Electron 注入 `SAGE_HOME=R\.sage`） |
+
+指针：`HKCU\Software\Sage` 值 `UserDataDir`（REG_SZ，每用户安装下 32/64 位共享）。
+
+- NSIS 安装页（`build/installer.nsh` `customPageAfterChangeDir`）写入；静默安装支持 `/DATADIR=<path>`。
+- `electron/bootstrapUserData.ts` 是 `main.ts` 中紧跟 `electron` 的首个副作用 import（必须早于 `crashGuard`/`logger`，二者模块加载即调用 `app.getPath('userData')`）：读指针 → 校验（盘符根/UNC/userProfile/安装目录/系统目录守卫）→ `app.setPath('userData', R)` → 写 `.sage-userdata` 所有权 marker → 导出 `SAGE_HOME`。校验失败按默认路径启动并在日志 `main: userData bootstrap` 中记录原因。
+- 打包启动器 `resources/SageDoctor.cmd` / `SageWeb.cmd` / `SageCLI.cmd` 同样读指针并设置 `SAGE_USER_DATA_DIR` / `SAGE_DB_PATH` / `SAGE_HOME`。
+- 后端统一解析：`backend/utils/sage_home.py` —— `sage_home()` = `SAGE_HOME` env > `~/.sage`；`sage_user_root()` = `SAGE_HOME` > `SAGE_USER_DATA_DIR` > `~/.sage`（供历史上前者优先的站点）。
+- 指针缺失或等于默认 `%APPDATA%\Sage`（不区分大小写）→ 行为与历史完全一致（不注入 `SAGE_HOME`，既有 `~/.sage` 数据不受影响）。
+
+### 9.2 安装期行为
+
+- 向导在安装目录页之后显示「用户数据位置」页（`--updated` 升级跳过）；文本框预填已存指针或默认路径。
+- 校验：盘符根、UNC、用户主目录本身/祖先、默认目录重叠、安装目录（同时检查 `$INSTDIR` 与 `$INSTDIR\${APP_FILENAME}` 两种补全形态）重叠、系统目录（WINDIR/SYSDIR/Program Files*）、AppData 根；非空目录必须含 `sage.db` 或 `.sage-userdata`。
+- 已有默认位置数据且选了新目录：`robocopy /E` 复制（不移动；原目录保留为备份，失败则不写指针）。
+- 成功：`CreateDirectory` + `.sage-userdata` marker + `WriteRegStr HKCU Software\Sage UserDataDir <R>`。显式选择默认 → `DeleteRegValue`。
+- 静默安装未带 `/DATADIR=` → 不改动既有指针（升级安全）。
+
+### 9.3 卸载期行为
+
+`customUnInstall` → `un.SageCleanupUserData`（`build/installer.nsh`）：
+
+- `--updated`（升级流程调起卸载器，由自带 `IsUpdatedParam` / `un.IsUpdatedParam` 以 `GetOptions "--updated"` 匹配）→ 直接返回，不询问不删除。
+- 交互：`MessageBox MB_YESNO|MB_DEFBUTTON2`（**默认「否」= 保留**），列出将删路径（数据目录 + 配置目录 + 自定义时遗留的旧默认目录）。
+- 静默卸载默认保留；`/CLEAN_DATA` 显式清理。
+- 删除守卫（逐目录）：非空非盘符根、非 reparse point（`GetFileAttributesW & 0x400`）、不与 `$INSTDIR`/`$PROFILE`（含祖先）/系统目录/AppData 根重叠、必须含所有权 marker（`sage.db` / `.sage-userdata` / `SAGE.md` / `skills` / `personas` / `literature_sites` / `workflows`）。
+- 删除用 `cmd /c rd /s /q`（对 junction 只删链接本身，不进入目标）；跳过/失败逐条写入 `%TEMP%\Sage-uninstall-report.txt` 并 DetailPrint。
+- 无论保留或清理：删除 `HKCU\Software\Sage` 指针。
+- **不使用** electron-builder `deleteAppDataOnUninstall`（无提示、`RMDir /r` 无守卫、不覆盖 `~/.sage`）。
+
+### 9.4 Linux / AppImage
+
+无安装器：用 `SAGE_USER_DATA_DIR` / `SAGE_HOME` 环境变量覆盖；`apt remove` 默认保留用户数据，手动删除 `~/.config/Sage` 与 `~/.sage`。
+
+### 9.5 验证
+
+- 静态契约：`tests/packaging/installer-user-data.spec.ts`（vitest）。
+- 单元：`electron/__tests__/bootstrapUserData.test.ts`、`backend/tests/unit/utils/test_sage_home.py`。
+- Windows 真机 smoke：`tests/packaging/windows-installer-smoke.ps1`（静默 `/DATADIR`、保留 / `/CLEAN_DATA`、`--updated` 不动数据、所有权守卫 + 手工交互清单）。
+
+### 9.6 已知限制
+
+- 应用内「修改数据存储位置」设置 UI 尚未提供（后续批次，ZCode 式复制迁移 + 重启生效）。
+- dev 模式（未打包）不重定向：仍用 `cwd/data` 与 `~/.sage`。
+- 安装期迁移只复制不移动（源目录保留为备份，用户可手动删除）。

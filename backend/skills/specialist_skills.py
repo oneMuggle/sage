@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Set, Tuple
 
 from backend.domain.skill_scope import resolve_skill_allowlist
+from backend.utils.sage_home import sage_home
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def specialists_root() -> Path:
     env = os.environ.get("SAGE_SPECIALISTS_DIR", "").strip()
     if env:
         return Path(env).expanduser()
-    return Path.home() / ".sage" / "specialists"
+    return sage_home() / "specialists"
 
 
 def skill_name_prefix(agent_id: str) -> str:
