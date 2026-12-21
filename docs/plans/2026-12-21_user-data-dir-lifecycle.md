@@ -165,25 +165,25 @@ if not defined SAGE_DB_PATH set "SAGE_DB_PATH=%SAGE_USER_DATA_DIR%\sage.db"
 
 ### M3 启动器与打包静态测试
 
-- [ ] 三个 `.cmd` 启动器按 §3.5 改造
-- [ ] 新建 `tests/packaging/installer-user-data.spec.ts`（§2 所列静态断言）
-- [ ] `npx vitest run tests/packaging/`
+- [x] 三个 `.cmd` 启动器按 §3.5 改造
+- [x] 新建 `tests/packaging/installer-user-data.spec.ts`（§2 所列静态断言）
+- [x] `npx vitest run tests/packaging/`
 
 ### M4 NSIS 安装页
 
-- [ ] `build/installer.nsh`：常量、`SageDataDirPageShow/Leave`、校验、`customPageAfterChangeDir`
-- [ ] `customInstall`：`/DATADIR=`、marker、robocopy 复制迁移、注册表写入/删除
+- [x] `build/installer.nsh`：常量、`SageDataDirPageShow/Leave`、校验、`customPageAfterChangeDir`
+- [x] `customInstall`：`/DATADIR=`、marker、robocopy 复制迁移、注册表写入/删除
 - [ ] 若本机可装 `makensis`（conda-forge `nsis`，独立环境不污染 base）则搭最小 harness 做编译级语法校验；否则以静态断言 + Windows smoke 脚本覆盖
 
 ### M5 NSIS 卸载清理
 
-- [ ] `customUnInstall` + `un.SageCleanupUserData` + 守卫 + `/CLEAN_DATA` + 报告 + 注册表清理（§3.4）
-- [ ] `tests/packaging/windows-installer-smoke.ps1`：交互（保留/删除）、静默默认保留、`/CLEAN_DATA`、升级 `--updated` 不动数据、`/DATADIR` 安装、自定义目录清理、非 marker 目录被跳过
+- [x] `customUnInstall` + `un.SageCleanupUserData` + 守卫 + `/CLEAN_DATA` + 报告 + 注册表清理（§3.4）
+- [x] `tests/packaging/windows-installer-smoke.ps1`：交互（保留/删除）、静默默认保留、`/CLEAN_DATA`、升级 `--updated` 不动数据、`/DATADIR` 安装、自定义目录清理、非 marker 目录被跳过
 
 ### M6 文档
 
-- [ ] `docs/technical/26-packaging-matrix.md`：新增章节（安装数据目录页、注册表指针、`/DATADIR=`、卸载提示与守卫、`/CLEAN_DATA`、升级不清理、Linux env 方案）
-- [ ] `docs/user-manual/01-desktop.md`：数据位置说明 + 安装/卸载行为
+- [x] `docs/technical/26-packaging-matrix.md`：新增章节（安装数据目录页、注册表指针、`/DATADIR=`、卸载提示与守卫、`/CLEAN_DATA`、升级不清理、Linux env 方案）
+- [x] `docs/user-manual/01-desktop.md`：数据位置说明 + 安装/卸载行为
 
 ### M7 收尾验证
 
