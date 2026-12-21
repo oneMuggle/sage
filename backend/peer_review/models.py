@@ -65,6 +65,10 @@ class Finding:
     ``evidence`` 为审稿人引用的稿件逐字片段，``evidence_ok`` 由确定性校验
     （:func:`reviewers.bind_findings`）写入：片段须真实存在于稿件，
     且其中的 ``[cite:key]`` 在提供护照文献池时必须全部可解析。
+
+    ``grounding`` 为意见所依赖的依据类型（对标 ARS severity grounding）：
+    ``""`` 未声明（按 evidence_ok 推导）/ ``"paper"`` 论文内证据 /
+    ``"external"`` 外部规范（给出处）/ ``"none"`` 无依据（确定性降级）。
     """
 
     role: ReviewerRole
@@ -75,6 +79,7 @@ class Finding:
     location: str = ""
     evidence: str = ""
     evidence_ok: bool = True
+    grounding: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -86,6 +91,7 @@ class Finding:
             "location": self.location,
             "evidence": self.evidence,
             "evidence_ok": self.evidence_ok,
+            "grounding": self.grounding,
         }
 
 

@@ -306,6 +306,26 @@ def test_export_defaults_to_apa_docx(env):
     assert data["format"] == "docx"
 
 
+def test_export_latex_bundle(env):
+    client = env["client"]
+    session_id = _prepare_assembled(client, env)
+    resp = client.post(
+        f"{BASE}/sessions/{session_id}/export",
+        json={"style": "apa", "format": "latex"},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["filename"].endswith(".tex")
+    assert data["mime"] == "application/x-tex"
+    assert data["format"] == "latex"
+    assert data["reference_count"] == 3
+    tex = base64.b64decode(data["content_base64"]).decode("utf-8")
+    assert "\\documentclass{article}" in tex
+    assert "\\cite{" in tex
+    assert "filecontents*" in tex
+    assert "\\bibliography{references}" in tex
+
+
 def test_export_reports_unknown_keys(env):
     client = env["client"]
     session_id = _prepare_assembled(client, env)

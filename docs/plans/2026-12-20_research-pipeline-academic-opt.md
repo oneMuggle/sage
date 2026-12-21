@@ -290,3 +290,49 @@
 - [x] `node scripts/architecture-check.mjs` 通过（文件行数棘轮；benchmark 评估器拆至 `benchmark_ext.py`）
 - [x] 前端 `tsc --noEmit` / vitest 相关用例通过 / eslint 通过
 - [x] 技术文档同步（§190 §十三 / §194 §七 / §197 §八 / §198 §七 / §199 §七 + README）
+
+---
+
+## 9. M2（P1 批次）实施设计
+
+> 分支：`feat/research-pipeline-academic-m2`（worktree `.worktrees/feat-research-pipeline-academic-m2`，基于 main `64a83914a`，M1 已合入）
+> 约束：`research_writing/router.py` 770/800 行、`benchmark.py` 692/800 行——新评估器一律进 `benchmark_ext.py`；writing router 只做最小接线。
+> 沿用 M1 约定：纯函数 + benchmark 新/扩用例 + 前端可选、py38 原生 typing（win7 同步时 PEP 604 守卫会拒 `X | Y` 注解）。
+
+### M2-1 审稿升级（P1-1）
+- `peer_review/models.py`：`Finding` 增 `grounding`（"" 未声明 / "paper" / "external" / "none"）。
+- `peer_review/reviewers.py`：OUTPUT_SPEC 增可选第 6 栏「依据」（论文|外部规范:出处|无）；`parse_findings` 解析；`bind_findings` 为缺省项推导（evidence_ok→paper，否则 none）。
+- `peer_review/synthesizer.py`：`effective_severity` 对 `grounding == "none"` 或未绑定证据统一降一级（单次降级，不叠加）。
+- `peer_review/calibration.py`：`run_calibration(..., replicates=1, bootstrap_samples=0, bootstrap_seed=7)`——逐例多次审稿多数投票（平票取更严）、replicate 一致率；`bootstrap_decision_profile_intervals`（确定性 seed、百分位 CI）；`calibration_status`（not_calibrated / directional / profile_measured：n≥5 双侧 replicates≥3）。
+- `peer_review/router.py`：CalibrationRequest 增 `replicates`（1–5）与 `bootstrap_samples`（0–2000），响应 metrics 增 `replicates/calibration_status/replicate_agreement_rate/fnr_ci/fpr_ci/balanced_accuracy_ci`。
+
+### M2-2 引用存在性门补强（P1-3）
+- `literature/verify.py`：新增 `ArxivLookup`（export.arxiv.org Atom 解析，fail-soft）；`title_similarity`（difflib 归一标题）+ DOI 标题相似度门（<0.70 → `doi_mismatch`）；`PaperMetadataVerdict` 增 `lookup_verified` 三值（true / false 仅 ID-keyed 全 mismatch / unresolvable）；`TTLMetadataCache`（JSON 文件、90 天 TTL、30 天 stale 提示）与 `lookup_with_cache` 组合器（测试注入 fake lookup）。
+- benchmark 新类 `citation_verification`（compare / similarity / verdict 分类）。
+
+### M2-3 写作规则库扩充（P1-5）
+- `research_writing/quality_check.py`：新增 `overclaim`（proves/conclusively/unprecedented/superior/revolutionary/无可辩驳/前所未有…）、AI-slop 词表扩充（compelling/meticulous/seamless/navigate/landscape/illuminate/unveil/transformative/innovative）、`em_dash`（"—" 超过 3 次提示）、`consistency`（同值不同精度写法、连字符/空格变体如 state-of-the-art vs state of the art）。全部 advisory。
+- benchmark `writing_quality` 扩例。
+
+### M2-4 PRISMA 双人盲筛 QC（P1-2）
+- 新 `literature/dual_screen.py`：`merge_dual_decisions`（一致→定案；分歧/缺一侧→unclear 待裁定，无静默默认；flow 计数）；`agreement_metrics`（po / Cohen's kappa / PABAK，极端 prevalence 并报，pe=1 时 kappa=None）；`select_qc_sample`（排除条目可复现抽样，默认 min 20）；`near_miss_items`（排除但命中纳入关键词的边界条目）；`build_dual_report`（合并 + 信度 + QC 样本 + near-miss + amendment log 透传）。
+- `literature/router.py`：`POST /{run_id}/prisma/dual`（`decisions_a` 可省略→按 criteria 确定性生成；`decisions_b` 由调用方/第二筛提供；落盘 `prisma_dual_screen.json`）。
+- benchmark 新类 `prisma_dual`。
+
+### M2-5 选题门禁 IdeaSpark 化（P1-4）
+- `research_ideation/models.py`：`MethodLineageNode(name, age_years, provenance)`、`UserDirectionDisposition(verdict, reason)`；`RQBrief` 增 `bottleneck_statement/method_lineage/user_direction/excluded_direction/user_direction_disposition`（全默认值，旧会话兼容）。
+- `quality_gate.py`：`check_bottleneck`（缺→missing_bottleneck；`[cite:key]` <2→bottleneck_needs_citations；含"我们提出"类解法措辞→bottleneck_mentions_solution）、`check_user_direction`（verbatim span 接地 + disposition 必填 + departed 需理由）、`check_method_lineage`（age_years >16 → old_method_lineage 提示）；并入 `QualityReport`（advisory）。
+- `agent.py` finalize prompt/解析 + `router.py` DTO 透传；前端 types 补可选字段。
+- lean pattern 库：`backend/skills/skill_md/shipped/research-ideation/references/ideation-patterns.md`（15 条 Definition/Operational signature/When to apply + anti-patterns 仅审计用）。
+- benchmark 新类 `ideation_contract`。
+
+### M2-6 导出统一（P1-6）
+- `research_writing/references.py`：`SUPPORTED_STYLES` 增 `gbt7714`（顺序编码制 [n]、[J]/[EB/OL] 文献类型标识）。
+- 新 `research_writing/latex_export.py`：`render_latex_bundle(draft, papers, style)` 纯函数——Markdown 子集→LaTeX（标题/段落/**bold**/*italic*/[cite:key]→\cite{bibkey}，key 安全化）+ references.bib 生成 + unknown_keys（bib 内嵌 filecontents 保证单文件可用）。
+- `research_writing/router.py` export 端点支持 `format="latex"`（最小接线 ≤10 行）。
+- benchmark 新类 `citation_format`（gbt7714 / latex 产物断言）。
+
+### M2 验收
+- [x] benchmark 全绿（18 类 95 例：新增 citation_verification 6 / prisma_dual 4 / ideation_contract 4 / citation_format 2）
+- [x] 受影响 pytest 全绿（sage-backend 931 passed；win7 同步时再跑 sage-backend-py38 + py38 守卫）
+- [x] ruff / architecture-check / 前端 tsc+vitest / 技术文档同步（§191 §193 §195 §198 §199 §202 + README）

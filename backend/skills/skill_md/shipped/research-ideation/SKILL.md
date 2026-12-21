@@ -68,3 +68,9 @@ triggers: [研究构思, 选题, 研究方向, ideation, RQ Brief, 苏格拉底]
 
 - 用户已有明确研究问题，直接进入 `research-project`
 - 用户只是查询文献（使用 `academic-search` / `literature-research`）
+
+## 按需参考
+
+- 候选生成时需要多样化的选题模式启发时，读 `references/ideation-patterns.md`
+  （lean 版 15 pattern：Definition / Operational signature / When to apply）；
+  其中 anti-patterns 只在**审计**候选时对照，不要在生成端注入。

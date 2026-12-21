@@ -15,6 +15,10 @@
 - ``revision_drift``      —— 修订防漂移（P0-3：断言强度梯子 / token 守恒 / 处置账本）
 - ``claim_audit``         —— claim 级引用审计（P0-2：分级 / 未引断言 / 分层采样）
 - ``novelty_check``       —— 新颖性核验（P0-1：overlap / level / 双通道时间窗）
+- ``citation_verification`` —— 引用存在性门（M2：标题相似度 / DOI 门 / 三值 lookup_verified）
+- ``prisma_dual``         —— PRISMA 双人盲筛（M2：合并 / 信度三报 / QC 抽样 / near-miss）
+- ``ideation_contract``   —— 选题契约（M2：瓶颈陈述 / 用户方向 / 方法谱系）
+- ``citation_format``     —— 引文格式（M2：GB/T 7714 + LaTeX 导出）
 
 评分器只调用各模块既有纯函数（不复制逻辑），用例断言的是**语义期望**
 （unknown_keys / verdict / decision / outcome），全部门禁期望 100% 通过。
@@ -54,9 +58,14 @@ from backend.research_ideation.literature_verify import verify_seeds
 from backend.research_ideation.models import FalsificationPrediction, RQBrief, SeedLiterature
 from backend.research_ideation.quality_gate import check_falsification
 from backend.research_pipeline.benchmark_ext import (
+    EXT_EXPECTED_KEYS,
+    eval_citation_format,
+    eval_citation_verification,
     eval_claim_audit,
+    eval_ideation_contract,
     eval_integrity_gate,
     eval_novelty_check,
+    eval_prisma_dual,
     eval_revision_drift,
 )
 from backend.research_pipeline.integrity_modes import (
@@ -89,6 +98,10 @@ GATE_KINDS = (
     "revision_drift",
     "claim_audit",
     "novelty_check",
+    "citation_verification",
+    "prisma_dual",
+    "ideation_contract",
+    "citation_format",
 )
 
 
@@ -411,6 +424,10 @@ _EVALUATORS = {
     "revision_drift": eval_revision_drift,
     "claim_audit": eval_claim_audit,
     "novelty_check": eval_novelty_check,
+    "citation_verification": eval_citation_verification,
+    "prisma_dual": eval_prisma_dual,
+    "ideation_contract": eval_ideation_contract,
+    "citation_format": eval_citation_format,
 }
 
 
@@ -588,6 +605,12 @@ def _check_expected(  # noqa: PLR0911 — 按门禁类别早退，语义清晰
             "kept",
         }
         if set(expected) - known or "error" in actual:
+            return False
+        return all(actual.get(key) == value for key, value in expected.items())
+    if kind in EXT_EXPECTED_KEYS:
+        if not expected:
+            return False
+        if set(expected) - EXT_EXPECTED_KEYS[kind] or "error" in actual:
             return False
         return all(actual.get(key) == value for key, value in expected.items())
     return False

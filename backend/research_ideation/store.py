@@ -15,9 +15,11 @@ from backend.research_ideation.models import (
     IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    MethodLineageNode,
     NaiveBaseline,
     RQBrief,
     SeedLiterature,
+    UserDirectionDisposition,
     UserIntent,
 )
 
@@ -189,6 +191,26 @@ class IdeationSessionRepository:
                     if brief.idea_quality
                     else None
                 ),
+                # M2 P1-4：IdeaSpark 式契约
+                "bottleneck_statement": brief.bottleneck_statement,
+                "method_lineage": [
+                    {
+                        "name": node.name,
+                        "age_years": node.age_years,
+                        "provenance": node.provenance,
+                    }
+                    for node in brief.method_lineage
+                ],
+                "user_direction": brief.user_direction,
+                "excluded_direction": brief.excluded_direction,
+                "user_direction_disposition": (
+                    {
+                        "verdict": brief.user_direction_disposition.verdict,
+                        "reason": brief.user_direction_disposition.reason,
+                    }
+                    if brief.user_direction_disposition
+                    else None
+                ),
             }
         )
 
@@ -243,6 +265,57 @@ def _brief_from_dict(data: dict) -> RQBrief:
         falsification_predictions=_predictions_from_dict(data.get("falsification_predictions")),
         naive_baseline=_naive_baseline_from_dict(data.get("naive_baseline")),
         idea_quality=_idea_quality_from_dict(data.get("idea_quality")),
+        bottleneck_statement=str(data.get("bottleneck_statement") or ""),
+        method_lineage=_method_lineage_from_dict(data.get("method_lineage")),
+        user_direction=str(data.get("user_direction") or ""),
+        excluded_direction=str(data.get("excluded_direction") or ""),
+        user_direction_disposition=_direction_disposition_from_dict(
+            data.get("user_direction_disposition")
+        ),
+    )
+
+
+def _method_lineage_from_dict(raw: object) -> tuple:
+    """从 JSON 还原方法谱系节点（容错：非列表/非字典元素跳过）。"""
+    if not isinstance(raw, list):
+        return ()
+    nodes = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        age_raw = item.get("age_years")
+        try:
+            age = (
+                int(age_raw)
+                if age_raw is not None and str(age_raw).strip() != ""
+                else None
+            )
+        except (TypeError, ValueError):
+            age = None
+        nodes.append(
+            MethodLineageNode(
+                name=name,
+                age_years=age,
+                provenance=str(item.get("provenance") or ""),
+            )
+        )
+    return tuple(nodes)
+
+
+def _direction_disposition_from_dict(
+    raw: object,
+) -> Optional[UserDirectionDisposition]:
+    """从 JSON 还原用户方向处置（非法/缺 verdict → None）。"""
+    if not isinstance(raw, dict):
+        return None
+    verdict = str(raw.get("verdict") or "").strip().lower()
+    if not verdict:
+        return None
+    return UserDirectionDisposition(
+        verdict=verdict, reason=str(raw.get("reason") or "")
     )
 
 

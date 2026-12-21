@@ -106,3 +106,17 @@ CLI `python -m backend.research_pipeline.benchmark` 现覆盖 30 例、7 类门�
   win7 的 `scripts/check_py38_compat.py` 与 `backend/tools/py38_hazard_scan.py`
   双守卫本地已验证 0 违规。
 - 性能：纯字符串扫描，单节 <1ms；读时派生，无持久化成本。
+
+## 六、对标优化 P1：规则库扩充（2026-12-21）
+
+> 对标 nature-polishing style-guardrails / ARS writing quality check / consistency sweep（M2 批次，全部 advisory）
+
+- **overclaim**（`KIND_OVERCLAIM`）：proves / proved / proven / conclusively /
+  unprecedented / superior / revolutionary / irrefutable + 中文 无可辩驳 / 前所未有 /
+  史无前例 / 彻底证明 / 完全颠覆——附安全替换建议。
+- **AI-slop 词表扩充**（并入 `vague_term`）：compelling / meticulous / seamless /
+  navigate / landscape / illuminate / unveil / transformative / innovative。
+- **em_dash**（`KIND_EM_DASH`）：「—」出现超过 `EM_DASH_THRESHOLD=3` 次提示
+  （Nature 系期刊默认避免破折号）。
+- **consistency**（`KIND_CONSISTENCY`）：同一数值多种写法（如 92% 与 92.0%）+
+  连字符/空格术语变体（如 state-of-the-art 与 state of the art 混用）。

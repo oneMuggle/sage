@@ -1406,6 +1406,450 @@
           "shows"
         ]
       }
+    },
+    {
+      "kind": "citation_verification",
+      "name": "cv_similarity_exact",
+      "op": "similarity",
+      "left": "Attention Is All You Need",
+      "right": "attention is all you need",
+      "expected": {
+        "similarity": 1.0
+      }
+    },
+    {
+      "kind": "citation_verification",
+      "name": "cv_similarity_partial",
+      "op": "similarity",
+      "left": "Graph Memory for Agents",
+      "right": "Graph Memory for Agents Survey",
+      "expected": {
+        "similarity": 0.8696
+      }
+    },
+    {
+      "kind": "citation_verification",
+      "name": "cv_compare_matched",
+      "op": "compare",
+      "paper": {
+        "paper_key": "p1",
+        "title": "Deep Residual Learning",
+        "authors": [
+          "Kaiming He"
+        ],
+        "year": 2016,
+        "doi": "10.1000/xyz"
+      },
+      "candidate": {
+        "title": "Deep residual learning!",
+        "authors": [
+          "He, Kaiming"
+        ],
+        "year": "2016"
+      },
+      "expected": {
+        "matched": true,
+        "title_exact": true,
+        "first_author_match": true,
+        "year_match": true
+      }
+    },
+    {
+      "kind": "citation_verification",
+      "name": "cv_verdict_doi_mismatch_false",
+      "op": "verdict",
+      "paper": {
+        "paper_key": "p1",
+        "title": "Graph Memory for Agents",
+        "authors": [
+          "Alice Zhang"
+        ],
+        "year": 2026,
+        "doi": "10.9999/wrong"
+      },
+      "lookups": [
+        {
+          "name": "crossref",
+          "candidate": {
+            "title": "Quantum Chromodynamics Review",
+            "authors": [
+              "Bob Li"
+            ],
+            "year": "2020"
+          }
+        },
+        {
+          "name": "openalex",
+          "candidate": {
+            "title": "Quantum Chromodynamics Review",
+            "authors": [
+              "Bob Li"
+            ],
+            "year": "2020"
+          }
+        }
+      ],
+      "expected": {
+        "status": "unverified",
+        "lookup_verified": "false",
+        "reasons": [
+          "doi_mismatch",
+          "doi_mismatch"
+        ]
+      }
+    },
+    {
+      "kind": "citation_verification",
+      "name": "cv_verdict_verified_true",
+      "op": "verdict",
+      "paper": {
+        "paper_key": "p1",
+        "title": "Graph Memory for Agents",
+        "authors": [
+          "Alice Zhang"
+        ],
+        "year": 2026,
+        "doi": "10.1000/ok"
+      },
+      "lookups": [
+        {
+          "name": "crossref",
+          "candidate": {
+            "title": "Graph Memory for Agents",
+            "authors": [
+              "Zhang, Alice"
+            ],
+            "year": "2026"
+          }
+        },
+        {
+          "name": "openalex",
+          "candidate": {
+            "title": "Graph Memory for Agents",
+            "authors": [
+              "Zhang, Alice"
+            ],
+            "year": "2026"
+          }
+        }
+      ],
+      "expected": {
+        "status": "verified",
+        "lookup_verified": "true",
+        "reasons": [
+          "ok",
+          "ok"
+        ]
+      }
+    },
+    {
+      "kind": "citation_verification",
+      "name": "cv_verdict_no_data_unresolvable",
+      "op": "verdict",
+      "paper": {
+        "paper_key": "p1",
+        "title": "Graph Memory for Agents",
+        "authors": [
+          "Alice Zhang"
+        ],
+        "year": 2026,
+        "doi": "10.1000/ok"
+      },
+      "lookups": [
+        {
+          "name": "crossref",
+          "candidate": null
+        }
+      ],
+      "expected": {
+        "status": "unverified",
+        "lookup_verified": "unresolvable",
+        "reasons": [
+          "no_data"
+        ]
+      }
+    },
+    {
+      "kind": "prisma_dual",
+      "name": "dual_merge_agree_disagree_missing",
+      "op": "merge",
+      "papers": [
+        {
+          "paper_key": "p1",
+          "title": "T1"
+        },
+        {
+          "paper_key": "p2",
+          "title": "T2"
+        },
+        {
+          "paper_key": "p3",
+          "title": "T3"
+        },
+        {
+          "paper_key": "p4",
+          "title": "T4"
+        }
+      ],
+      "decisions_a": [
+        {
+          "paper_key": "p1",
+          "decision": "include",
+          "reason": "in_scope"
+        },
+        {
+          "paper_key": "p2",
+          "decision": "include"
+        },
+        {
+          "paper_key": "p3",
+          "decision": "exclude",
+          "reason": "out_of_scope"
+        },
+        {
+          "paper_key": "p4",
+          "decision": "include",
+          "reason": "in_scope"
+        }
+      ],
+      "decisions_b": [
+        {
+          "paper_key": "p1",
+          "decision": "include"
+        },
+        {
+          "paper_key": "p2",
+          "decision": "exclude",
+          "reason": "off_topic"
+        },
+        {
+          "paper_key": "p3",
+          "decision": "exclude"
+        }
+      ],
+      "expected": {
+        "decisions": {
+          "p1": "include",
+          "p2": "unclear",
+          "p3": "exclude",
+          "p4": "unclear"
+        },
+        "reasons": {
+          "p1": "in_scope",
+          "p2": "disagreement",
+          "p3": "out_of_scope",
+          "p4": "missing_screen:b"
+        },
+        "flow": {
+          "records_screened": 4,
+          "agreed_include": 1,
+          "agreed_exclude": 1,
+          "unclear": 2,
+          "pending_adjudication": 2,
+          "overridden": 0,
+          "unclear_after_override": 2,
+          "included": 1,
+          "excluded": 1
+        }
+      }
+    },
+    {
+      "kind": "prisma_dual",
+      "name": "dual_agreement_metrics",
+      "op": "agreement",
+      "decisions_a": {
+        "a": "include",
+        "b": "include",
+        "c": "exclude",
+        "d": "exclude"
+      },
+      "decisions_b": {
+        "a": "include",
+        "b": "exclude",
+        "c": "exclude",
+        "d": "exclude"
+      },
+      "expected": {
+        "n": 4,
+        "observed_agreement": 0.75,
+        "kappa": 0.5,
+        "pabak": 0.5
+      }
+    },
+    {
+      "kind": "prisma_dual",
+      "name": "dual_qc_sample_size_zero",
+      "op": "qc",
+      "items": [
+        {
+          "paper_key": "p3",
+          "decision": "exclude"
+        },
+        {
+          "paper_key": "p1",
+          "decision": "exclude"
+        },
+        {
+          "paper_key": "p2",
+          "decision": "include"
+        }
+      ],
+      "size": 0,
+      "seed": 42,
+      "expected": {
+        "requested": 0,
+        "excluded_total": 2,
+        "selected": [],
+        "seed": 42
+      }
+    },
+    {
+      "kind": "prisma_dual",
+      "name": "dual_near_miss_boundary",
+      "op": "near_miss",
+      "papers": [
+        {
+          "paper_key": "p1",
+          "title": "Deep graph memory for NLP"
+        },
+        {
+          "paper_key": "p2",
+          "title": "Quantum optics"
+        }
+      ],
+      "items": [
+        {
+          "paper_key": "p1",
+          "decision": "exclude",
+          "reason": "excluded_keyword:survey"
+        },
+        {
+          "paper_key": "p2",
+          "decision": "exclude",
+          "reason": "no_include_keyword"
+        }
+      ],
+      "criteria": {
+        "include_keywords": [
+          "graph memory"
+        ]
+      },
+      "expected": {
+        "pairs": [
+          "p1:graph memory"
+        ]
+      }
+    },
+    {
+      "kind": "ideation_contract",
+      "name": "ideation_missing_bottleneck",
+      "expected": {
+        "codes": [
+          "missing_bottleneck"
+        ],
+        "blocking": false
+      }
+    },
+    {
+      "kind": "ideation_contract",
+      "name": "ideation_bottleneck_mentions_solution",
+      "bottleneck_statement": "现有方法在长文本失效 [cite:a] 与 [cite:b]，我们提出新方法",
+      "expected": {
+        "codes": [
+          "bottleneck_mentions_solution"
+        ]
+      }
+    },
+    {
+      "kind": "ideation_contract",
+      "name": "ideation_bottleneck_needs_citations",
+      "bottleneck_statement": "该方法在长文本上失效 [cite:a]",
+      "expected": {
+        "codes": [
+          "bottleneck_needs_citations"
+        ]
+      }
+    },
+    {
+      "kind": "ideation_contract",
+      "name": "ideation_direction_departed_and_old_lineage",
+      "bottleneck_statement": "失效 [cite:a] [cite:b]",
+      "source_text": "我想做图记忆增强的检索",
+      "user_direction": "图记忆增强的检索",
+      "user_direction_disposition": {
+        "verdict": "departed",
+        "reason": ""
+      },
+      "method_lineage": [
+        {
+          "name": "早期的图检索",
+          "age_years": 20
+        }
+      ],
+      "expected": {
+        "codes": [
+          "departed_without_reason",
+          "old_method_lineage"
+        ],
+        "blocking": false
+      }
+    },
+    {
+      "kind": "citation_format",
+      "name": "format_gbt7714_journal",
+      "style": "gbt7714",
+      "draft": "见 [cite:p1]。",
+      "papers": [
+        {
+          "paper_key": "p1",
+          "title": "Graph Memory",
+          "authors": [
+            "Alice Zhang",
+            "Bob Li"
+          ],
+          "venue": "Journal of AI",
+          "year": "2026",
+          "doi": "10.1/x"
+        }
+      ],
+      "expected": {
+        "style": "gbt7714",
+        "references": [
+          "[1] Alice Zhang, Bob Li. Graph Memory[J]. Journal of AI, 2026. https://doi.org/10.1/x."
+        ],
+        "cited_keys": [
+          "p1"
+        ],
+        "unknown_keys": []
+      }
+    },
+    {
+      "kind": "citation_format",
+      "name": "format_latex_bundle",
+      "op": "latex",
+      "draft": "# Title\n\n正文 [cite:p1] 与 [cite:missing]。\n\n## References\n\nold",
+      "papers": [
+        {
+          "paper_key": "p1",
+          "title": "Graph Memory",
+          "authors": [
+            "Alice Zhang"
+          ],
+          "venue": "Journal of AI",
+          "year": "2026"
+        }
+      ],
+      "expected": {
+        "bib_keys": {
+          "p1": "p1"
+        },
+        "unknown_keys": [
+          "missing"
+        ],
+        "tex_has_cite": true,
+        "tex_has_filecontents": true,
+        "bib_has_article": true
+      }
     }
   ]
 }
