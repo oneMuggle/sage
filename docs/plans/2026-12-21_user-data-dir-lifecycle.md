@@ -158,10 +158,10 @@ if not defined SAGE_DB_PATH set "SAGE_DB_PATH=%SAGE_USER_DATA_DIR%\sage.db"
 
 ### M2 Electron bootstrap
 
-- [ ] 新建 `electron/bootstrapUserData.ts`（§3.2）
-- [ ] `electron/main.ts`：插入 `import './bootstrapUserData';`（electron 之后、crashGuard 之前）+ logger 启动日志；bump `architecture-baseline.json`
-- [ ] 新建 `electron/__tests__/bootstrapUserData.test.ts`：指针有效/无效（相对路径、盘符根、==userProfile、在安装目录内、UNC）/等于默认/非打包/reg 输出解析（含带空格路径）
-- [ ] `npx vitest run electron/__tests__/bootstrapUserData.test.ts electron/__tests__/userDataPaths.test.ts electron/__tests__/backendLauncher.test.ts`
+- [x] 新建 `electron/bootstrapUserData.ts`（§3.2）
+- [x] `electron/main.ts`：插入 `import './bootstrapUserData';`（electron 之后、crashGuard 之前）+ logger 启动日志；bump `architecture-baseline.json`
+- [x] 新建 `electron/__tests__/bootstrapUserData.test.ts`：指针有效/无效（相对路径、盘符根、==userProfile、在安装目录内、UNC）/等于默认/非打包/reg 输出解析（含带空格路径）
+- [x] `npx vitest run electron/__tests__/bootstrapUserData.test.ts electron/__tests__/userDataPaths.test.ts electron/__tests__/backendLauncher.test.ts`
 
 ### M3 启动器与打包静态测试
 
@@ -188,7 +188,7 @@ if not defined SAGE_DB_PATH set "SAGE_DB_PATH=%SAGE_USER_DATA_DIR%\sage.db"
 ### M7 收尾验证
 
 - [ ] `npx tsc -p tsconfig.electron.json --noEmit`、`npm run lint`、`node scripts/architecture-check.mjs`
-- [ ] `npx vitest run electron/__tests__/bootstrapUserData.test.ts electron/__tests__/userDataPaths.test.ts tests/packaging/`
+- [x] `npx vitest run electron/__tests__/bootstrapUserData.test.ts electron/__tests__/userDataPaths.test.ts tests/packaging/`
 - [ ] `/home/fz/anaconda3/envs/sage-backend/bin/python -m pytest` 相关子集 + `ruff check` 改动文件
 - [ ] 按里程碑提交 conventional commits；push 分支 → 开 PR → 监控 CI
 - [ ] （后续）release/win7 cherry-pick（main PR 合并后）

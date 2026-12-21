@@ -44,6 +44,10 @@ import {
   Notification,
   shell,
 } from 'electron';
+// MUST stay before ./crashGuard and ./logger: logger.ts resolves
+// app.getPath('userData') at module load, so the custom data-dir redirect
+// (HKCU\Software\Sage\UserDataDir) has to happen first.
+import { getUserDataBootstrapReport } from './bootstrapUserData';
 import './crashGuard';
 import { logger } from './logger';
 import { release as osRelease } from 'node:os';
@@ -99,6 +103,7 @@ logger.info('main: process started', {
   platform: process.platform,
   packaged: app.isPackaged,
 });
+logger.info('main: userData bootstrap', getUserDataBootstrapReport());
 
 import { spawn, ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
