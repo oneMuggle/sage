@@ -13,7 +13,7 @@
       "key": "distractor_db_viz",
       "type": "episodic",
       "content": "用户喜欢把数据库可视化工具推荐给同事，觉得图表比表格直观",
-      "importance": 7,
+      "importance": 9,
       "age_days": 1,
       "source": "evolution"
     },
@@ -28,7 +28,7 @@
       "key": "distractor_format_tool",
       "type": "episodic",
       "content": "用户觉得代码格式化工具配置很繁琐，希望能一键搞定",
-      "importance": 7,
+      "importance": 9,
       "age_days": 1
     },
     {
@@ -63,7 +63,7 @@
       "key": "distractor_meeting",
       "type": "episodic",
       "content": "周会同步了产品路线图，大家对齐了季度目标",
-      "importance": 7,
+      "importance": 9,
       "age_days": 1
     },
     {

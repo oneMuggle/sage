@@ -168,6 +168,8 @@ export function MemoryTab() {
       if (res.ok) {
         toast.success(t('settings.memory.download_complete'));
         await loadEmbedderStatus();
+        // 2026-12-21 ONNX 首启引导：下载→启用闭环（onnx 为缺省嵌入器）
+        await selectEmbedder('onnx');
       } else {
         toast.error(
           t('settings.memory.download_failed').replace(
@@ -186,7 +188,7 @@ export function MemoryTab() {
     } finally {
       setDownloadingModel(false);
     }
-  }, [loadEmbedderStatus, t]);
+  }, [loadEmbedderStatus, selectEmbedder, t]);
 
   // 从本地磁盘导入嵌入模型（内网环境无外网时使用）
   const handleImportLocalModel = useCallback(async () => {
@@ -201,6 +203,8 @@ export function MemoryTab() {
       if (res.ok) {
         toast.success(t('settings.memory.model_import_complete'));
         await loadEmbedderStatus();
+        // 2026-12-21 ONNX 首启引导：导入→启用闭环（onnx 为缺省嵌入器）
+        await selectEmbedder('onnx');
       } else if (res.error !== 'cancelled') {
         toast.error(
           t('settings.memory.model_import_failed').replace(
@@ -219,7 +223,7 @@ export function MemoryTab() {
     } finally {
       setDownloadingModel(false);
     }
-  }, [loadEmbedderStatus, t]);
+  }, [loadEmbedderStatus, selectEmbedder, t]);
 
   // R19: 数据安全 —— 备份清单/手动备份/记忆导出
   const [backups, setBackups] = useState<
@@ -399,6 +403,14 @@ export function MemoryTab() {
                   </button>
                 )}
               </div>
+            )}
+            {/* 2026-12-21 ONNX 首启引导：onnx 为缺省嵌入器——未启用时说明下一步 */}
+            {embedderStatus.semantic === false && (
+              <p className="text-ui-xs text-text-secondary" data-testid="embedder-onnx-guide">
+                {embedderStatus.model_ready
+                  ? t('settings.memory.embedder_onnx_guide_ready')
+                  : t('settings.memory.embedder_onnx_guide_download')}
+              </p>
             )}
           </div>
         ) : (
