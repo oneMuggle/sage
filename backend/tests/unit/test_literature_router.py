@@ -321,6 +321,50 @@ def _seed_papers(workspace: Path, run_id: str, papers: list) -> None:
     )
 
 
+def test_prisma_dual_endpoint_merges_and_persists(client, workspace):
+    created = _create(client, workspace)
+    run_id = created["run_id"]
+    _seed_papers(workspace, run_id, _PRISMA_PAPERS)
+    resp = client.post(
+        f"{BASE}/{run_id}/prisma/dual",
+        json={
+            "workspace_path": str(workspace),
+            "criteria": {
+                "include_keywords": ["LLM"],
+                "exclude_keywords": ["retracted"],
+                "min_year": 2020,
+            },
+            "decisions_b": [
+                {"paper_key": "p1", "decision": "include"},
+                {"paper_key": "p2", "decision": "exclude"},
+                {"paper_key": "p3", "decision": "exclude"},
+            ],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    report = resp.json()
+    decisions = {item["paper_key"]: item["decision"] for item in report["items"]}
+    assert decisions == {"p1": "include", "p2": "exclude", "p3": "exclude"}
+    assert report["agreement"]["n"] == 3
+    assert report["agreement"]["observed_agreement"] == 1.0
+    assert (_run_dir(workspace, run_id) / "prisma_dual_screen.json").is_file()
+
+
+def test_prisma_dual_requires_second_screen(client, workspace):
+    created = _create(client, workspace)
+    run_id = created["run_id"]
+    _seed_papers(workspace, run_id, _PRISMA_PAPERS)
+    resp = client.post(
+        f"{BASE}/{run_id}/prisma/dual",
+        json={
+            "workspace_path": str(workspace),
+            "criteria": {"include_keywords": ["LLM"]},
+        },
+    )
+    assert resp.status_code == 400
+    assert "decisions_b" in resp.json()["detail"]
+
+
 def test_prisma_screen_persists_report_and_get_returns_it(client, workspace):
     created = _create(client, workspace)
     run_id = created["run_id"]

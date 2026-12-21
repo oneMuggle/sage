@@ -263,7 +263,23 @@ ARS 政策数据库，投稿前请核对官网），**确定性渲染、不调 L
   artifact 注入与 fail-open）；`AIDisclosurePanel.test.tsx` 9 例（含在途请求竞态、剪贴板失败、
   venue 回退、工具名）+ `FinalizeStage.test.tsx` 1 例。
 
-## 十三、相关文档
+## 十三、对标优化 P1：导出统一（GB/T 7714 + LaTeX）（2026-12-21）
+
+> 对标 ARS finalize / PaperOrchestra LaTeX 链（M2 批次）
+
+- `references.py`：`SUPPORTED_STYLES` 增 `gbt7714`（顺序编码制内联 `[n]`，
+  参考文献 `[n] 作者. 题名[J]. 刊名, 年. 链接.`；无刊名用 `[EB/OL]`；>3 作者截断
+  `et al`）。
+- 新 `research_writing/latex_export.py`：`render_latex_bundle(draft, papers, style)`
+  纯函数——Markdown 子集（标题/段落/**bold**/*italic*）→ LaTeX；`[cite:key]` →
+  `\cite{bibkey}`（`sanitize_bib_key` 安全化 + 冲突去重）；被引文献生成 BibTeX 并
+  内嵌 `filecontents*{references.bib}`（单 .tex 自足，`pdflatex→bibtex→pdflatex×2`）；
+  未知 key 保留 `[cite:key]` 入 `unknown_keys`；`## References` 节跳过。
+- `POST /research-writing/sessions/{id}/export` 的 `format` 增 `latex`
+  （`.tex` + `application/x-tex`，`reference_count` = bib 条数）。
+- 评测：benchmark 新类 `citation_format`（gbt7714 参考文献与 LaTeX bundle 断言）。
+
+## 十四、相关文档
 
 - [§193 科研流水线状态机与 checkpoint 推进闭环](./193-research-pipeline-state-machine.md)
 - [§195 文献调研 HTTP API 与科研工作区接管](./195-literature-http-api.md)

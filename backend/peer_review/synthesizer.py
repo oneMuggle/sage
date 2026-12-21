@@ -72,8 +72,8 @@ ROADMAP_HEADER_PATTERN = re.compile(r"^\s*ROADMAP\s*[:：]\s*$", re.IGNORECASE)
 
 
 def effective_severity(finding: Finding) -> Severity:
-    """确定性决策使用的有效严重度：未绑定证据的意见降一级。"""
-    if finding.evidence_ok:
+    """确定性决策使用的有效严重度：未绑定证据或无依据（grounding=none）降一级。"""
+    if finding.evidence_ok and finding.grounding != "none":
         return finding.severity
     return EVIDENCE_DOWNGRADE[finding.severity]
 

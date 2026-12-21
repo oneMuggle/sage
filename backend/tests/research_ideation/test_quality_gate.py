@@ -7,14 +7,19 @@ from backend.research_ideation.models import (
     IdeaQuality,
     IdeaQualityAxis,
     IdeationTurn,
+    MethodLineageNode,
     NaiveBaseline,
     RQBrief,
+    UserDirectionDisposition,
 )
 from backend.research_ideation.quality_gate import (
     build_source_text,
+    check_bottleneck,
     check_falsification,
     check_idea_quality,
+    check_method_lineage,
     check_naive_baseline,
+    check_user_direction,
     evaluate_brief_quality,
     falsification_structure_check,
 )
@@ -28,6 +33,7 @@ def _brief(**overrides) -> RQBrief:
         "method_hints": ("对照实验",),
         "seed_literature": (),
         "user_intent": "goal_oriented",
+        "bottleneck_statement": "长文本下检索召回噪声大 [cite:p1]，上下文预算受限 [cite:p2]",
     }
     base.update(overrides)
     return RQBrief(**base)
@@ -428,3 +434,93 @@ def test_evaluate_brief_quality_passes_complete_brief():
     assert not report.blocking
     assert report.verdict == "pass"
     assert not report.issues
+
+
+def test_check_bottleneck_contract_codes():
+    assert _codes(check_bottleneck(_brief(bottleneck_statement=""))) == [
+        "missing_bottleneck"
+    ]
+    assert _codes(check_bottleneck(_brief(bottleneck_statement="失效 [cite:p1]"))) == [
+        "bottleneck_needs_citations"
+    ]
+    assert _codes(
+        check_bottleneck(
+            _brief(bottleneck_statement="失效 [cite:p1] [cite:p2]，我们提出新方法")
+        )
+    ) == ["bottleneck_mentions_solution"]
+    assert check_bottleneck(_brief()) == ()
+
+
+def test_check_user_direction_grounding_and_disposition():
+    source = "我想做图记忆增强的检索"
+    base = {"user_direction": "图记忆增强的检索"}
+    assert _codes(check_user_direction(_brief(**base), source)) == [
+        "missing_direction_disposition"
+    ]
+    ok = check_user_direction(
+        _brief(
+            **base,
+            user_direction_disposition=UserDirectionDisposition(verdict="adopted"),
+        ),
+        source,
+    )
+    assert ok == ()
+    departed = check_user_direction(
+        _brief(
+            **base,
+            user_direction_disposition=UserDirectionDisposition(
+                verdict="departed", reason=""
+            ),
+        ),
+        source,
+    )
+    assert _codes(departed) == ["departed_without_reason"]
+    not_grounded = check_user_direction(
+        _brief(
+            user_direction="完全不同的方向",
+            user_direction_disposition=UserDirectionDisposition(verdict="n_a"),
+        ),
+        source,
+    )
+    assert _codes(not_grounded) == ["direction_not_grounded"]
+
+
+def test_check_method_lineage_old_ancestor():
+    old = check_method_lineage(
+        _brief(method_lineage=(MethodLineageNode(name="早期的图检索", age_years=20),))
+    )
+    assert _codes(old) == ["old_method_lineage"]
+    recent = check_method_lineage(
+        _brief(method_lineage=(MethodLineageNode(name="近年的图检索", age_years=3),))
+    )
+    assert recent == ()
+
+
+def test_bottleneck_duplicate_citation_counts_once():
+    # 同一文献重复引用只算 1 篇
+    issues = check_bottleneck(
+        _brief(bottleneck_statement="现有方法失效 [cite:p1]，而且仍然失效 [cite:p1]")
+    )
+    assert _codes(issues) == ["bottleneck_needs_citations"]
+
+
+def test_user_direction_grounded_against_initial_direction():
+    brief = _brief(
+        user_direction="联邦学习的隐私风险",
+        user_direction_disposition=UserDirectionDisposition(verdict="adopted"),
+    )
+    source = build_source_text(
+        brief, (), initial_direction="我想研究联邦学习的隐私风险"
+    )
+    assert "联邦学习的隐私风险" in source
+    assert check_user_direction(brief, source) == ()
+
+
+def test_method_lineage_age_type_coercion():
+    # 非整型年龄容错（不抛 TypeError）
+    weird = MethodLineageNode(name="x", age_years="20")  # type: ignore[arg-type]
+    assert _codes(check_method_lineage(_brief(method_lineage=(weird,)))) == [
+        "old_method_lineage"
+    ]
+    bad = MethodLineageNode(name="y", age_years="old")  # type: ignore[arg-type]
+    assert check_method_lineage(_brief(method_lineage=(bad,))) == ()

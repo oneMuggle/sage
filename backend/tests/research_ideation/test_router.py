@@ -319,6 +319,7 @@ def _quality_brief(**overrides) -> RQBrief:
         "method_hints": ("对照实验",),
         "seed_literature": (),
         "user_intent": "goal_oriented",
+        "bottleneck_statement": "长文本下检索召回噪声大 [cite:p1]，上下文预算受限 [cite:p2]",
         "falsification_predictions": (
             FalsificationPrediction(
                 minimal_experiment="在 200 条标注样本上对比有无检索增强",

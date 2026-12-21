@@ -1,5 +1,7 @@
 """模拟审稿系统单元测试。"""
 
+import asyncio
+
 import pytest
 
 from backend.peer_review.models import (
@@ -13,6 +15,7 @@ from backend.peer_review.models import (
 from backend.peer_review.reviewers import (
     DEFAULT_PANEL_ROLES,
     UNSPECIFIED_VENUE,
+    bind_findings,
     parse_findings,
     parse_rebuttal_strength,
     parse_summary,
@@ -22,6 +25,7 @@ from backend.peer_review.reviewers import (
 from backend.peer_review.synthesizer import (
     clamp_decision,
     derive_decision,
+    effective_severity,
     parse_decision,
     parse_roadmap,
     synthesize,
@@ -258,11 +262,6 @@ def test_severity_ordering_covers_all(severity):
 
 # ── P1-2：并行互盲 + 证据绑定 ──────────────────────────────────────────────
 
-import asyncio  # noqa: E402
-
-from backend.peer_review.reviewers import bind_findings  # noqa: E402
-from backend.peer_review.synthesizer import effective_severity  # noqa: E402
-
 EVIDENCE_PAPER = "实验设置：我们在三个数据集上对比基线方法。结果见表2，准确率提升3.1%。"
 
 
@@ -441,3 +440,101 @@ async def test_run_reviewer_binds_evidence_from_parsed_output():
     report = await run_reviewer(ReviewerRole.METHODOLOGY, EVIDENCE_PAPER, evidenced)
     assert report.findings[0].evidence_ok is True
     assert report.bound_count == 1
+
+
+def test_parse_findings_grounding_column():
+    text = (
+        "[MAJOR] 缺对照 | 详情 | 建议 | 位置 | 证据一 | 论文\n"
+        "[MAJOR] 引文错误 | 详情 | 建议 | 位置 | 证据二 | 外部规范:APA 7.0\n"
+        "[MINOR] 格式 | 详情 | 建议 | 位置 | 证据三 | 外部规范\n"
+        "[COMMENT] 文风 | 详情 | 建议 | 位置 | 证据四 | 无\n"
+        "[COMMENT] 旧格式 | 详情 | 建议 | 位置 | 证据五\n"
+    )
+    findings = parse_findings(text, ReviewerRole.METHODOLOGY)
+    assert [f.grounding for f in findings] == [
+        "paper",
+        "external",
+        "none",
+        "none",
+        "",
+    ]
+
+
+def test_bind_findings_derives_grounding_when_undeclared():
+    findings = (
+        Finding(
+            role=ReviewerRole.METHODOLOGY,
+            severity=Severity.MAJOR,
+            title="t",
+            detail="d",
+            evidence=PAPER,
+        ),
+        Finding(
+            role=ReviewerRole.METHODOLOGY,
+            severity=Severity.MAJOR,
+            title="t",
+            detail="d",
+            evidence="稿件中不存在的证据",
+        ),
+        Finding(
+            role=ReviewerRole.METHODOLOGY,
+            severity=Severity.MINOR,
+            title="t",
+            detail="d",
+            evidence="稿件中不存在的证据",
+            grounding="external",
+        ),
+    )
+    bound = bind_findings(findings, PAPER)
+    assert [f.grounding for f in bound] == ["paper", "none", "external"]
+    assert [f.evidence_ok for f in bound] == [True, False, False]
+
+
+def test_effective_severity_downgrades_ungrounded_finding():
+    grounded = Finding(
+        role=ReviewerRole.METHODOLOGY,
+        severity=Severity.CRITICAL,
+        title="t",
+        detail="d",
+        evidence=PAPER,
+        grounding="paper",
+    )
+    ungrounded = Finding(
+        role=ReviewerRole.METHODOLOGY,
+        severity=Severity.CRITICAL,
+        title="t",
+        detail="d",
+        evidence=PAPER,
+        evidence_ok=True,
+        grounding="none",
+    )
+    assert effective_severity(grounded) == Severity.CRITICAL
+    assert effective_severity(ungrounded) == Severity.MAJOR
+
+
+def test_bind_findings_declared_paper_with_bad_evidence_becomes_none():
+    finding = Finding(
+        role=ReviewerRole.METHODOLOGY,
+        severity=Severity.MAJOR,
+        title="t",
+        detail="d",
+        evidence="稿件中不存在的证据",
+        grounding="paper",
+    )
+    bound = bind_findings((finding,), PAPER)
+    assert bound[0].evidence_ok is False
+    assert bound[0].grounding == "none"
+
+
+def test_finding_dto_preserves_grounding():
+    from backend.peer_review.router import FindingDTO
+
+    finding = Finding(
+        role=ReviewerRole.METHODOLOGY,
+        severity=Severity.MAJOR,
+        title="t",
+        detail="d",
+        grounding="none",
+    )
+    dto = FindingDTO(**finding.to_dict())
+    assert dto.grounding == "none"

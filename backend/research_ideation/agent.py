@@ -25,9 +25,11 @@ from backend.research_ideation.models import (
     IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    MethodLineageNode,
     NaiveBaseline,
     RQBrief,
     SeedLiterature,
+    UserDirectionDisposition,
     UserIntent,
 )
 from backend.research_ideation.store import IdeationSessionRepository
@@ -72,12 +74,22 @@ _FINALIZE_PROMPT = (
     "    ],\n"
     '    "pairwise_wins": 0, "pairwise_losses": 0\n'
     "  },\n"
-    '  "user_intent": "exploratory 或 goal_oriented"\n'
+    '  "user_intent": "exploratory 或 goal_oriented",\n'
+    '  "bottleneck_statement": "领域瓶颈：只写失败机制不写解法，句中带至少 2 处 [cite:paper_key]",\n'
+    '  "method_lineage": [\n'
+    '    {"name": "方法或思路名", "age_years": 20, "provenance": "retrieved 或 parametric"}\n'
+    "  ],\n"
+    '  "user_direction": "用户明示的方向（会话原文逐字摘录；没有则空字符串）",\n'
+    '  "excluded_direction": "用户排除的方向（会话原文逐字摘录；没有则空字符串）",\n'
+    '  "user_direction_disposition": {"verdict": "adopted 或 departed 或 n_a", "reason": "偏离时必须写理由"}\n'
     "}\n"
     "另外必须给出以下三块内容，否则选题不可证伪，会被判为提示问题：\n"
     "- falsification_predictions：至少一条，说明怎样才算被推翻（最小实验 + 指标 + 预期方向 + 承重变量 + 负控）\n"
     "- naive_baseline：最朴素的版本是什么，以及它为什么已经不行\n"
     "- idea_quality：A/B/C 三轴评分，每轴必须引用对话原文的**逐字片段**作为证据\n"
+    "- bottleneck_statement：领域瓶颈陈述（失败机制，不写解法；引用至少 2 篇文献 [cite:key]）\n"
+    "- method_lineage：候选思路的方法谱系祖先（name + age_years + provenance），用于检测旧法重提\n"
+    "- user_direction / excluded_direction：从对话原文**逐字摘录**；并给出 adopted/departed/n_a 处置（departed 必须写理由）\n"
 )
 
 
@@ -223,6 +235,13 @@ class ResearchIdeationAgent:
                 "content": _FINALIZE_PROMPT,
             }
         ]
+        if (session.initial_direction or "").strip():
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"用户初始方向：{session.initial_direction}",
+                }
+            )
         for t in session.turns:
             role = "user" if t.role == "user" else "assistant"
             messages.append({"role": role, "content": t.content})
@@ -254,6 +273,13 @@ class ResearchIdeationAgent:
             falsification_predictions=_parse_predictions(data.get("falsification_predictions")),
             naive_baseline=_parse_naive_baseline(data.get("naive_baseline")),
             idea_quality=_parse_idea_quality(data.get("idea_quality")),
+            bottleneck_statement=str(data.get("bottleneck_statement") or ""),
+            method_lineage=_parse_method_lineage(data.get("method_lineage")),
+            user_direction=str(data.get("user_direction") or ""),
+            excluded_direction=str(data.get("excluded_direction") or ""),
+            user_direction_disposition=_parse_direction_disposition(
+                data.get("user_direction_disposition")
+            ),
         )
 
 
@@ -330,4 +356,49 @@ def _parse_idea_quality(raw: object) -> Optional[IdeaQuality]:
         axes=tuple(axes),
         pairwise_wins=_as_int(raw.get("pairwise_wins")),
         pairwise_losses=_as_int(raw.get("pairwise_losses")),
+    )
+
+
+def _parse_method_lineage(raw: object) -> tuple:
+    """解析方法谱系节点（容错：非列表/无 name 元素跳过）。"""
+    if not isinstance(raw, list):
+        return ()
+    nodes = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        age_raw = item.get("age_years")
+        try:
+            age = (
+                int(age_raw)
+                if age_raw is not None and str(age_raw).strip() != ""
+                else None
+            )
+        except (TypeError, ValueError):
+            age = None
+        nodes.append(
+            MethodLineageNode(
+                name=name,
+                age_years=age,
+                provenance=str(item.get("provenance") or ""),
+            )
+        )
+    return tuple(nodes)
+
+
+def _parse_direction_disposition(
+    raw: object,
+) -> Optional[UserDirectionDisposition]:
+    """解析用户方向处置（缺 verdict 返回 None，由门禁如实报缺处置）。"""
+    if not isinstance(raw, dict):
+        return None
+    verdict = str(raw.get("verdict") or "").strip().lower()
+    if not verdict:
+        return None
+    return UserDirectionDisposition(
+        verdict=verdict,
+        reason=str(raw.get("reason") or ""),
     )
