@@ -53,8 +53,8 @@ Sage 已有三层记忆 + scope/冲突消解/周反思/质量治理，对标后�
   选 `onnx`（缺失仍降级 hash）；`MemoryAdapter` 支持 `embedder` 注入（评测确定性）。
 - ~~遗留观察~~（后续批次 3 已解决）：adapter 的 core 提升（importance≥8 → core 槽位）与
   「相关性主导」有张力（golden set 干扰项需 importance<8 规避）—— 批次 3 在 v2 下改为
-  「头名门控」：只有融合排序第一名的高重要命中可提升进 core，干扰项恢复 importance 9
-  后 v2 仍 MRR/recall@1 = 1.000（见 §6.2）。
+  「相关性前缀门控」：只有融合排序头部连续的高重要命中可提升进 core（遇到低重要命中
+  即停止），干扰项恢复 importance 9 后 v2 仍 MRR/recall@1 = 1.000（见 §6.2）。
 
 ## 3. M2 — 时间双维
 
@@ -158,15 +158,16 @@ Sage 已有三层记忆 + scope/冲突消解/周反思/质量治理，对标后�
 
 ### 6.2 后续批次 3（2026-12-21）
 
-- **core 提升相关性头名门控（M1 遗留修正）**：`adapter.retrieve` 的
-  importance≥8 → core 提升在 v2 排序下只作用于**融合排序第一名**（`fused[0]`）
+- **core 提升相关性前缀门控（M1 遗留修正）**：`adapter.retrieve` 的
+  importance≥8 → core 提升在 v2 排序下只作用于**融合排序头部连续的高重要命中
+  前缀**（从第一名起；遇到第一条 importance<8 的命中即停止提升）
   —— core 层在注入/评测顺序上先于 episodic/semantic，无条件硬提升会把弱相关
   高重要干扰项抬到相关性第一名之前，与「相关性主导」冲突。其余高重要命中留在
   原层按 `final_score` 排（importance 已有 ±10% 乘性微调）；legacy
   （`SAGE_MEMORY_RANK_V2=0`）保持旧行为。golden set 三个干扰项 importance 7→9
   恢复「高重要不相关干扰项」原意：v2 仍 MRR 1.000 / recall@1 1.000（修复前
-  0.889 / 0.778）。新增单测 `TestCorePromotionRelevanceGate`（3 例：v2 头名
-  门控 / 弱相关干扰项不越级 / legacy 旧行为）。
+  0.889 / 0.778）。新增单测 `TestCorePromotionRelevanceGate`（4 例：v2 前缀
+  全量提升 / 遇低重要命中即停止 / 弱相关干扰项不越级 / legacy 旧行为）。
 - **ONNX 首启引导**：`settingsRegistry.embedding_mode` 缺省值 `'hash'`→`'onnx'`
   （与 M1 后端 auto-select 一致）+ 描述/选项更新；设置页 `MemoryTab`：
   `semantic===false` 时展示引导（模型未就绪 → 下载约 90 MB 自动启用；已就绪 →

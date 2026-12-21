@@ -82,9 +82,7 @@ describe('MemoryTab — ONNX 首启引导', () => {
       return Promise.resolve(null);
     });
     renderTab();
-    await waitFor(() =>
-      expect(screen.queryByText('嵌入器状态加载中…')).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText('嵌入器状态加载中…')).not.toBeInTheDocument());
     expect(screen.queryByTestId('embedder-onnx-guide')).not.toBeInTheDocument();
   });
 

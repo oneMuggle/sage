@@ -44,7 +44,11 @@ vi.mock('../../manage-settings/useSettings', () => ({
 }));
 
 import { I18nProvider } from '../../../shared/lib/i18n';
-import { OnboardingWizard, formatOnboardingWizardJson, formatOnboardingWizardMarkdown } from '../OnboardingWizard';
+import {
+  OnboardingWizard,
+  formatOnboardingWizardJson,
+  formatOnboardingWizardMarkdown,
+} from '../OnboardingWizard';
 
 let currentEndpoints: { baseUrl: string; apiKey: string; protocol: string }[] = [];
 
@@ -276,9 +280,7 @@ describe('OnboardingWizard — ONNX 首启引导', () => {
     fireEvent.change(screen.getByTestId('wizard-apikey'), { target: { value: 'sk-1' } });
     fireEvent.click(screen.getByTestId('wizard-next-1'));
     fireEvent.click(screen.getByTestId('wizard-test'));
-    await waitFor(() =>
-      expect(screen.getByTestId('wizard-test-result')).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByTestId('wizard-test-result')).toBeInTheDocument());
     fireEvent.change(screen.getByTestId('wizard-model'), { target: { value: 'gpt-x' } });
     fireEvent.click(screen.getByTestId('wizard-save'));
     await waitFor(() => expect(screen.getByTestId('wizard-finish')).toBeInTheDocument());

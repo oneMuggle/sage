@@ -573,19 +573,24 @@ class MemoryAdapter:
         # M1 遗留修正（相关性主导）：core 层在注入与评测顺序上先于
         # episodic/semantic，importance≥8 的无条件硬提升会把排序靠后的命中
         # 抬到相关性第一名之前（golden set 高重要干扰项曾被迫 importance<8）。
-        # v2 下只有当前融合排序第一名（fused[0]）的高重要命中可提升进 core
-        # ——提升永不改变相关性顺序；其余高重要命中留在原层按 final_score
-        # 排（importance 已以 ±10% 乘性微调进入 final_score）。
+        # v2 下改为「相关性前缀门控」：只有融合排序头部连续的高重要命中
+        # （从第一名起、中间不隔任何低重要命中）才可提升进 core —— 提升
+        # 永不改变相关性顺序；其余高重要命中留在原层按 final_score 排
+        # （importance 已以 ±10% 乘性微调进入 final_score）。
         # legacy（SAGE_MEMORY_RANK_V2=0）保持旧行为：任意位置提升。
         v2_rank = rank_v2_enabled()
-        for idx, item in enumerate(fused[: limit * 2]):
+        promoting = True
+        for item in fused[: limit * 2]:
             importance = item.get("importance", 5)
-            if importance >= 8 and (not v2_rank or idx == 0):
+            if importance >= 8 and (promoting or not v2_rank):
                 core_retrieved.append(item)
-            elif item.get("memory_type") == "semantic" or item.get("category") == "fact":
-                semantic.append(item)
             else:
-                episodic.append(item)
+                if v2_rank:
+                    promoting = False
+                if item.get("memory_type") == "semantic" or item.get("category") == "fact":
+                    semantic.append(item)
+                else:
+                    episodic.append(item)
 
         core = (
             core_profile[:_CORE_PROFILE_LIMIT]

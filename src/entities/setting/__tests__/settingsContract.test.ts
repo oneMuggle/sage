@@ -24,9 +24,7 @@ describe('settings contract', () => {
     const searchable = Object.values(settingsRegistry).filter(
       (metadata) => metadata.visibility !== 'internal',
     );
-    expect(
-      searchable.some((metadata) => /api.?key|password/i.test(metadata.label)),
-    ).toBe(false);
+    expect(searchable.some((metadata) => /api.?key|password/i.test(metadata.label))).toBe(false);
   });
 
   it('marks dangerous or delayed settings with non-basic visibility or risk', () => {

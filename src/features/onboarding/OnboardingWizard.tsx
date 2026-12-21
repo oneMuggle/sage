@@ -206,10 +206,7 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
           {t('wizard.done.start')}
         </button>
         {embedderDownloadApi && (
-          <div
-            className="mt-4 border-t border-border pt-3"
-            data-testid="wizard-embedder-download"
-          >
+          <div className="mt-4 border-t border-border pt-3" data-testid="wizard-embedder-download">
             <p className="text-xs text-text-secondary">{t('wizard.embedder.download_hint')}</p>
             <div className="mt-2 flex items-center gap-2">
               <button
@@ -280,8 +277,7 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
             ))}
           </div>
           {/* v8 ignore start */}
-          <div className="flex items-center gap-1">
-          </div>
+          <div className="flex items-center gap-1"></div>
           {/* v8 ignore stop */}
         </div>
 
