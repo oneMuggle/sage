@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from backend.data.playbook_repo import PlaybookRepository
 from backend.data.project_constraint_repo import ProjectConstraintRepository
 from backend.data.project_repo import Project
+from backend.utils.sage_home import sage_home
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +175,7 @@ _DOC_MAX_BYTES = 1024 * 1024
 
 def global_rules_path() -> Path:
     """与 ``backend/api/global_rules_routes._global_rules_path`` 同一路径。"""
-    return Path.home() / ".sage" / "SAGE.md"
+    return sage_home() / "SAGE.md"
 
 
 def _rule_text(rule: Any) -> str:

@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from backend.utils.sage_home import sage_home
+
 logger = logging.getLogger(__name__)
 
 HARNESS_DIR_NAME = ".sage"
@@ -188,16 +190,17 @@ def _environment(environ: Optional[Mapping[str, str]]) -> Mapping[str, str]:
     return os.environ if environ is None else environ
 
 
-def _user_root(
+def _user_sage_dir(
     user_home: Optional[Any],
     environ: Mapping[str, str],
 ) -> Path:
+    """用户级 harness 目录（.../.sage）：参数 > SAGE_HARNESS_HOME > SAGE_HOME > ~/.sage。"""
     if user_home is not None:
-        return Path(user_home).expanduser()
+        return Path(user_home).expanduser() / HARNESS_DIR_NAME
     configured = environ.get(HARNESS_HOME_ENV, "").strip()
     if configured:
-        return Path(configured).expanduser()
-    return Path.home()
+        return Path(configured).expanduser() / HARNESS_DIR_NAME
+    return sage_home(environ)
 
 
 def _workspace_root(
@@ -218,7 +221,7 @@ def user_harness_path(
     environ: Optional[Mapping[str, str]] = None,
 ) -> Path:
     """用户层配置文件路径：``<home>/.sage/harness.yaml``。"""
-    return _user_root(user_home, _environment(environ)) / HARNESS_DIR_NAME / HARNESS_FILE_NAME
+    return _user_sage_dir(user_home, _environment(environ)) / HARNESS_FILE_NAME
 
 
 def project_harness_path(
@@ -238,7 +241,7 @@ def user_harness_files_dir(
 ) -> Path:
     """用户层 fileized harness 目录：``<home>/.sage/harness``。"""
     env = _environment(environ)
-    return _user_root(user_home, env) / HARNESS_DIR_NAME / HARNESS_FILES_DIR_NAME
+    return _user_sage_dir(user_home, env) / HARNESS_FILES_DIR_NAME
 
 
 def project_harness_files_dir(

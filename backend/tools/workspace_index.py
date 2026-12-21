@@ -29,6 +29,8 @@ from typing import Any, Dict, List, Optional, Tuple  # noqa: UP035 — py3.8 纪
 
 import numpy as np
 
+from backend.utils.sage_home import sage_user_root
+
 logger = logging.getLogger(__name__)
 
 #: 源码扩展名白名单（v1：代码 + 文档；二进制/媒体不入索引）
@@ -61,8 +63,7 @@ def _index_dir(workspace_root: str) -> Path:
     key = hashlib.sha1(
         os.path.normcase(os.path.abspath(workspace_root)).encode("utf-8")
     ).hexdigest()
-    env = os.environ.get("SAGE_USER_DATA_DIR")
-    base = Path(env) if env else Path.home() / ".sage"
+    base = sage_user_root()
     return base / "workspace-index" / key
 
 

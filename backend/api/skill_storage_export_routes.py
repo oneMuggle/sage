@@ -25,6 +25,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
+from backend.utils.sage_home import sage_home
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -44,7 +46,7 @@ def _resolve_writable_skills_root() -> tuple:
     """返回 (可写技能根目录, 来源)。优先级与 importer 保持一致。
 
     来源: ``env`` ($SAGE_SKILLS_DIR) > ``preference`` (设置项 skills_dir)
-    > ``default`` (~/.sage/skills)。仅解析不 mkdir —— 存储信息接口是只读的。
+    > ``default`` (sage_home()/skills，默认 ~/.sage/skills)。仅解析不 mkdir —— 存储信息接口是只读的。
     """
     env = os.environ.get("SAGE_SKILLS_DIR", "").strip()
     if env:
@@ -57,7 +59,7 @@ def _resolve_writable_skills_root() -> tuple:
         preferred = None
     if preferred is not None:
         return preferred, "preference"
-    return Path.home() / ".sage" / "skills", "default"
+    return sage_home() / "skills", "default"
 
 
 def _is_within(child: Path, parent: Path) -> bool:

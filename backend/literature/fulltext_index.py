@@ -29,6 +29,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 import numpy as np
 
+from backend.utils.sage_home import sage_home
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_CHUNK_CHARS = 800
@@ -478,7 +480,7 @@ def _default_index_root() -> Path:
     env = os.environ.get("SAGE_GROUNDING_INDEX_ROOT")
     if env:
         return Path(env)
-    return Path.home() / ".sage" / "grounding-index"
+    return sage_home() / "grounding-index"
 
 
 def ensure_passport_index(

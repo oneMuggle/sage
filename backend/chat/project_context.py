@@ -25,6 +25,7 @@ from typing import Iterator, List, Optional, Tuple, Union
 
 from backend.data.project_material_repo import ProjectMaterial
 from backend.data.project_repo import Project
+from backend.utils.sage_home import sage_home
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ def _user_level_entries(
     """
     entries: List[ContextEntry] = []
     try:
-        user_file = Path.home() / ".sage" / "SAGE.md"
+        user_file = sage_home() / "SAGE.md"
         if not user_file.is_file():
             return entries, total_chars
         resolved = Path(os.path.realpath(str(user_file)))

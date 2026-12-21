@@ -21,6 +21,8 @@ from typing import Any, List, Optional, Union
 
 from pydantic import BaseModel, Field
 
+from backend.utils.sage_home import sage_home
+
 logger = logging.getLogger(__name__)
 
 
@@ -91,7 +93,7 @@ class SkillDiscoveryService:
             return Path(env_dir)
 
         # Default to ~/.sage/skills
-        return Path.home() / ".sage" / "skills"
+        return sage_home() / "skills"
 
     @property
     def skills_dir(self) -> Path:

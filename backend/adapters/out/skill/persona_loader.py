@@ -49,6 +49,7 @@ import yaml
 
 from backend.skills.skill_md.validation import sanitize_for_logging
 from backend.tools.permissions import PermissionMode
+from backend.utils.sage_home import sage_home
 
 logger = logging.getLogger(__name__)
 
@@ -306,7 +307,7 @@ def discover_persona_dirs() -> List[Path]:
         if p.is_dir():
             roots.append(p)
 
-    user_personas = Path.home() / ".sage" / "personas"
+    user_personas = sage_home() / "personas"
     if user_personas.is_dir() and user_personas not in roots:
         roots.append(user_personas)
 

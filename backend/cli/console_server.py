@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, Mapping, Optional
 
 from backend.cli.web import _port_is_free, pick_port
 from backend.config import backend_connect_host, backend_host
+from backend.utils.sage_home import sage_user_root
 
 DEFAULT_PORT = 8765
 PORT_SEARCH_ATTEMPTS = 10
@@ -65,8 +66,7 @@ def _repo_root() -> Path:
 
 
 def _user_data_dir(environ: Mapping[str, str]) -> Path:
-    value = environ.get("SAGE_USER_DATA_DIR")
-    return Path(value) if value else Path.home() / ".sage"
+    return sage_user_root(environ)
 
 
 def _port_from_url(url: str) -> int:

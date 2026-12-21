@@ -36,6 +36,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.utils.sage_home import sage_home
+
 logger = logging.getLogger(__name__)
 
 
@@ -239,8 +241,8 @@ def _get_user() -> str:
 # ─────────────────────────────────────────────────────────────────────
 
 
-#: 全局模板库位置（XDG 兼容，简化为 ~/.sage/templates）。
-GLOBAL_TEMPLATE_DIR = Path.home() / ".sage" / "templates"
+#: 全局模板库位置（默认 ~/.sage/templates；SAGE_HOME 可覆盖，见 backend.utils.sage_home）。
+GLOBAL_TEMPLATE_DIR = sage_home() / "templates"
 
 
 def load_global_templates() -> List[ProjectTemplate]:
