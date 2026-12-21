@@ -1,7 +1,7 @@
 {
   "version": 1,
   "files": {
-    "backend/adapters/out/memory/adapter.py": 1093,
+    "backend/adapters/out/memory/adapter.py": 1106,
     "backend/adapters/out/skill/inproc.py": 1178,
     "backend/agents/profiles.py": 1328,
     "backend/api/arena_routes.py": 873,
@@ -107,8 +107,8 @@
     "src/entities/setting/settingsRegistry.ts": 810,
   "src/shared/api/types/chatAndEventTypes.ts": 1296,
     "src/shared/api/types/domainEntityTypes.ts": 936,
-    "src/shared/lib/i18n/locales/en/chatAndSider.ts": 990,
-    "src/shared/lib/i18n/locales/zh/chatAndSider.ts": 1026,
+    "src/shared/lib/i18n/locales/en/chatAndSider.ts": 995,
+    "src/shared/lib/i18n/locales/zh/chatAndSider.ts": 1031,
     "src/shared/types/electron-api.d.ts": 1051,
     "src/widgets/chat/ChatInput.tsx": 1006,
     "src/widgets/chat/Message.tsx": 1034,

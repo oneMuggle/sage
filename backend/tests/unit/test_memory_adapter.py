@@ -504,3 +504,100 @@ def test_recent_fact_contents_includes_user_profile():
 
     assert "用户偏好简洁回答" in contents
     assert "用户目标是发布论文" in contents
+
+
+class TestCorePromotionRelevanceGate:
+    """M1 遗留修正：v2 相关性主导下 core 提升改为融合排序「相关性前缀门控」。"""
+
+    @staticmethod
+    def _two_hot_recall():
+        return {
+            "working": [],
+            "episodic": [
+                {"id": "hot1", "content": "高重要事实一", "importance": 9},
+                {"id": "hot2", "content": "高重要事实二", "importance": 9},
+            ],
+            "semantic": [],
+        }
+
+    @pytest.mark.asyncio()
+    async def test_v2_gate_promotes_leading_run_of_important_hits(
+        self, adapter, mock_memory_manager, monkeypatch
+    ):
+        monkeypatch.delenv("SAGE_MEMORY_RANK_V2", raising=False)
+        adapter.user_profile = None
+        adapter.vector_store = None
+        mock_memory_manager.recall.return_value = self._two_hot_recall()
+
+        context = await adapter.retrieve("q", "s", limit=5)
+
+        # 融合排序头部连续的高重要命中（前缀）可全部提升进 core，顺序保持
+        core_ids = [c.get("id") for c in context.core if c.get("id")]
+        assert core_ids == ["hot1", "hot2"]
+        assert context.episodic == []
+
+    @pytest.mark.asyncio()
+    async def test_v2_gate_stops_after_low_importance_hit(
+        self, adapter, mock_memory_manager, monkeypatch
+    ):
+        monkeypatch.delenv("SAGE_MEMORY_RANK_V2", raising=False)
+        adapter.user_profile = None
+        adapter.vector_store = None
+        mock_memory_manager.recall.return_value = {
+            "working": [],
+            "episodic": [
+                {"id": "hot1", "content": "高重要事实一", "importance": 9},
+                {"id": "rel", "content": "普通相关事实", "importance": 4},
+                {"id": "hot2", "content": "高重要事实二", "importance": 9},
+            ],
+            "semantic": [],
+        }
+
+        context = await adapter.retrieve("q", "s", limit=5)
+
+        # 前缀在遇到低重要命中即停止提升：hot2 不越级进 core
+        assert [c.get("id") for c in context.core if c.get("id")] == ["hot1"]
+        assert [c.get("id") for c in context.episodic] == ["rel", "hot2"]
+
+    @pytest.mark.asyncio()
+    async def test_v2_gate_does_not_promote_weak_relevance_distractor(
+        self, adapter, mock_memory_manager, monkeypatch
+    ):
+        monkeypatch.delenv("SAGE_MEMORY_RANK_V2", raising=False)
+        adapter.user_profile = None
+        adapter.vector_store = None
+        mock_memory_manager.recall.return_value = {
+            "working": [],
+            "episodic": [
+                {"id": "rel", "content": "普通相关事实", "importance": 4},
+                {"id": "hot", "content": "高重要干扰项", "importance": 9},
+            ],
+            "semantic": [],
+        }
+
+        context = await adapter.retrieve("q", "s", limit=5)
+
+        assert [c.get("id") for c in context.core if c.get("id")] == []
+        assert [c.get("id") for c in context.episodic] == ["rel", "hot"]
+
+    @pytest.mark.asyncio()
+    async def test_legacy_still_promotes_any_important_hit(
+        self, adapter, mock_memory_manager, monkeypatch
+    ):
+        monkeypatch.setenv("SAGE_MEMORY_RANK_V2", "0")
+        adapter.user_profile = None
+        adapter.vector_store = None
+        mock_memory_manager.recall.return_value = {
+            "working": [],
+            "episodic": [
+                {"id": "rel", "content": "普通相关事实", "importance": 4},
+                {"id": "hot", "content": "高重要干扰项", "importance": 9},
+            ],
+            "semantic": [],
+        }
+
+        context = await adapter.retrieve("q", "s", limit=5)
+
+        # legacy 无门控：任意高重要命中照旧提升进 core
+        core_ids = [c.get("id") for c in context.core if c.get("id")]
+        assert "hot" in core_ids
