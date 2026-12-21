@@ -173,7 +173,7 @@ if not defined SAGE_DB_PATH set "SAGE_DB_PATH=%SAGE_USER_DATA_DIR%\sage.db"
 
 - [x] `build/installer.nsh`：常量、`SageDataDirPageShow/Leave`、校验、`customPageAfterChangeDir`
 - [x] `customInstall`：`/DATADIR=`、marker、robocopy 复制迁移、注册表写入/删除
-- [ ] 若本机可装 `makensis`（conda-forge `nsis`，独立环境不污染 base）则搭最小 harness 做编译级语法校验；否则以静态断言 + Windows smoke 脚本覆盖
+- [x] 用 conda 独立环境 `nsis-check`（makensis 3.13）搭 harness 编译级校验：安装器/卸载器两个变体均 0 error
 
 ### M5 NSIS 卸载清理
 
@@ -187,9 +187,9 @@ if not defined SAGE_DB_PATH set "SAGE_DB_PATH=%SAGE_USER_DATA_DIR%\sage.db"
 
 ### M7 收尾验证
 
-- [ ] `npx tsc -p tsconfig.electron.json --noEmit`、`npm run lint`、`node scripts/architecture-check.mjs`
+- [x] `npx tsc -p tsconfig.electron.json --noEmit`、`npm run lint`、`node scripts/architecture-check.mjs`
 - [x] `npx vitest run electron/__tests__/bootstrapUserData.test.ts electron/__tests__/userDataPaths.test.ts tests/packaging/`
-- [ ] `/home/fz/anaconda3/envs/sage-backend/bin/python -m pytest` 相关子集 + `ruff check` 改动文件
+- [x] `/home/fz/anaconda3/envs/sage-backend/bin/python -m pytest` 相关子集 + `ruff check` 改动文件
 - [ ] 按里程碑提交 conventional commits；push 分支 → 开 PR → 监控 CI
 - [ ] （后续）release/win7 cherry-pick（main PR 合并后）
 

@@ -247,7 +247,8 @@ function runBootstrap(electronApp: BootstrapAppLike, deps: BootstrapDeps): Boots
   const validation = validateCustomUserDataDir(pointerRaw, {
     defaultUserDataDir: defaultDir,
     userProfile: env.USERPROFILE ?? env.HOME ?? '',
-    installDir: deps.installDir !== undefined ? deps.installDir : deriveInstallDir(electronApp, platform),
+    installDir:
+      deps.installDir !== undefined ? deps.installDir : deriveInstallDir(electronApp, platform),
     platform,
     env,
   });

@@ -29,9 +29,7 @@ describe('NSIS installer: user data dir page', () => {
   it('persists the choice under HKCU\\Software\\Sage\\UserDataDir', () => {
     expect(installer).toContain('!define SAGE_DATA_REG_KEY "Software\\Sage"');
     expect(installer).toContain('!define SAGE_DATA_REG_VALUE "UserDataDir"');
-    expect(installer).toContain(
-      'WriteRegStr HKCU "${SAGE_DATA_REG_KEY}" "${SAGE_DATA_REG_VALUE}"',
-    );
+    expect(installer).toContain('WriteRegStr HKCU "${SAGE_DATA_REG_KEY}" "${SAGE_DATA_REG_VALUE}"');
   });
 
   it('supports silent installs via /DATADIR=', () => {
@@ -92,7 +90,11 @@ describe('electron-builder config', () => {
 });
 
 describe('launcher .cmd files honor the registry pointer', () => {
-  for (const rel of ['resources/SageDoctor.cmd', 'resources/SageWeb.cmd', 'resources/SageCLI.cmd']) {
+  for (const rel of [
+    'resources/SageDoctor.cmd',
+    'resources/SageWeb.cmd',
+    'resources/SageCLI.cmd',
+  ]) {
     it(`${rel} reads HKCU\\Software\\Sage\\UserDataDir and exports SAGE_HOME`, () => {
       const content = read(rel);
       expect(content).toContain('HKCU\\Software\\Sage');
