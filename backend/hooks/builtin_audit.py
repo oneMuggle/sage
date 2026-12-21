@@ -12,9 +12,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
 
+from backend.utils.sage_home import sage_home
+
 logger = logging.getLogger(__name__)
 
-_DEFAULT_LOG_DIR = Path.home() / ".sage"
+_DEFAULT_LOG_DIR = sage_home()
 _DEFAULT_LOG_FILE = "audit.jsonl"
 _DEFAULT_MAX_SIZE_MB = 50
 

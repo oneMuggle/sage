@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.domain.risk import RiskClass
+from backend.utils.sage_home import sage_user_root
 
 from .base import BaseTool, ToolResult, ToolSchema
 from .checkpoint_tool import EXCLUDED_DIRS
@@ -212,8 +213,7 @@ def _cache_db_path(workspace_root: str) -> Path:
     key = hashlib.sha1(
         os.path.normcase(os.path.abspath(workspace_root)).encode("utf-8")
     ).hexdigest()
-    env = os.environ.get("SAGE_USER_DATA_DIR")
-    base = Path(env) if env else Path.home() / ".sage"
+    base = sage_user_root()
     return base / "symbol-index" / key / "index.sqlite3"
 
 

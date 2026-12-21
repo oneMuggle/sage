@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.auth_gateway.store import GatewayStore
+from backend.utils.sage_home import sage_home
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,7 @@ class GatewaySettings:
     def from_env(cls, env: Optional[Dict[str, str]] = None) -> GatewaySettings:
         env = os.environ if env is None else env
         root = Path(
-            env.get("SAGE_GATEWAY_DATA_ROOT") or (Path.home() / ".sage" / "gateway")
+            env.get("SAGE_GATEWAY_DATA_ROOT") or (sage_home(env) / "gateway")
         )
         repo_root = Path(__file__).resolve().parents[2]
         secure_raw = (env.get("SAGE_GATEWAY_COOKIE_SECURE") or "1").strip().lower()

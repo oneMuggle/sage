@@ -125,6 +125,11 @@ chmod +x sage_0.1.0_x86_64.AppImage
 | macOS | `~/Library/Application Support/Sage/settings.json` |
 | Linux | `~/.config/Sage/settings.json` |
 
+> **自定义位置**：Windows 安装向导的「用户数据位置」页可以把全部用户数据
+> （上表路径 + 下文的 `~/.sage` 内容）放到自选目录（例如 `D:\SageData`）。
+> 选好后应用与命令行工具都会自动使用新位置；也可以用环境变量
+> `SAGE_USER_DATA_DIR`（数据根）与 `SAGE_HOME`（`~/.sage` 等价目录）手动覆盖。
+
 ## 1.7 常见问题
 
 ### Q: 启动报「端口被占用」
@@ -155,6 +160,17 @@ A: Sage 在冷启动期间会自动等待后端就绪并重试失败的拉取（
 ### Windows
 设置 → 应用 → Sage → 卸载
 
+卸载过程中会询问「是否同时删除 Sage 用户数据？」：
+
+- 默认按钮是「否」——保留聊天记录、设置、模型、日志，以及技能、人设、
+  全局规则（`~/.sage` 或自定义数据目录下的 `.sage`）。日后重新安装 Sage
+  可继续使用。
+- 选择「是」将永久删除上述目录（安装时选择了自定义数据目录的，显示并删除
+  的就是该目录）。清理结果写入 `%TEMP%\Sage-uninstall-report.txt`。
+- 升级安装/应用内自动更新**不会**触发该询问，也不会触碰用户数据。
+- 静默卸载（`Uninstall Sage.exe /S`）默认保留用户数据；加 `/CLEAN_DATA`
+  参数可静默清理。
+
 ### macOS
 拖动 Sage.app 到废纸篓
 
@@ -163,10 +179,14 @@ A: Sage 在冷启动期间会自动等待后端就绪并重试失败的拉取（
 sudo apt remove sage   # Debian
 sudo dnf remove sage   # Fedora
 ```
+卸载后用户数据默认保留；如需删除：`rm -rf ~/.config/Sage ~/.sage`（或你
+设置的 `SAGE_USER_DATA_DIR` / `SAGE_HOME` 目录）。
 
 ## 1.9 数据与隐私
 
 - **聊天历史** 存储在本地 SQLite：`%APPDATA%\Sage\sage.db`
 - **API Key** 存储在本地 `settings.json`（明文，建议自行加密磁盘）
 - **审计日志**：`%APPDATA%\Sage\audit\audit.jsonl`
+- **技能 / 人设 / 全局规则 / 文献缓存**：`~/.sage`（安装时选择了自定义
+  数据目录的，位于 `<自定义目录>\.sage`）
 - **不上传任何数据到第三方**（除 LLM Provider API 调用）

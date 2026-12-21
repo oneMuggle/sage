@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Sequence
 
 from backend.cli.doctor import CheckResult, Severity, register
+from backend.utils.sage_home import sage_home
 
 _NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _FENCE = "---"
@@ -27,7 +28,7 @@ def discover_skill_roots() -> List[Path]:
     roots: List[Path] = []
     configured = os.environ.get("SAGE_SKILLS_DIR", "").strip()
     candidates = [Path(configured).expanduser()] if configured else []
-    candidates.extend((Path.cwd() / "skills", Path.home() / ".sage" / "skills"))
+    candidates.extend((Path.cwd() / "skills", sage_home() / "skills"))
     for candidate in candidates:
         if candidate.is_dir() and candidate not in roots:
             roots.append(candidate)

@@ -48,6 +48,7 @@ from backend.services.rules_transfer import (
     render_rules_agents_md,
     render_rules_markdown,
 )
+from backend.utils.sage_home import sage_home
 
 logger = logging.getLogger(__name__)
 
@@ -369,7 +370,7 @@ def _apply_global_candidate(
     if candidate.status == "duplicate":
         return _result(cid, "skipped", "已存在相同内容")
     target = global_rules_path()
-    expected_parent = (Path.home() / ".sage").resolve()
+    expected_parent = sage_home().resolve()
     if target.resolve().parent != expected_parent:
         return _result(cid, "failed", "全局规则路径不合法")
     scan_reason = _scan_text_or_raise(text)

@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 
     from .script_runner import ScriptRunner
 
+from backend.utils.sage_home import sage_home
+
 from ..registry import SkillRegistry
 from .frontmatter import (
     SkillMdParseError,
@@ -121,7 +123,7 @@ def discover_skill_md_dirs() -> List[Path]:
     if cwd_skills.is_dir() and cwd_skills not in roots:
         roots.append(cwd_skills)
 
-    user_skills = Path.home() / ".sage" / "skills"
+    user_skills = sage_home() / "skills"
     if user_skills.is_dir() and user_skills not in roots:
         roots.append(user_skills)
 
