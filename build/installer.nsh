@@ -47,7 +47,7 @@
 ;
 ; 卸载（customUnInstall → un.SageCleanupUserData）：
 ;   - 交互询问（默认「否」= 保留）；静默卸载默认保留，/CLEAN_DATA 显式清理
-;   - ${isUpdated}（升级流程调起卸载器）绝不清理、不询问
+;   - 升级流程（electron-builder 以 --updated 调起卸载器）绝不清理、不询问
 ;   - 删除前做路径守卫（盘符根/系统目录/用户主目录/安装目录重叠/
 ;     reparse point）与所有权 marker 校验；删除用 cmd rd /s /q
 ;     （对 junction 只删链接本身，不进入目标）
@@ -88,6 +88,24 @@
   ${EndIf}
 !macroend
 
+; 输出 $R7 = "1" 当命令行带 --updated（electron-builder 更新流程调起安装器/卸载器）。
+; 独立实现（FileFunc GetOptions）而非 StdUtils 的 isUpdated 条件：自定义 include
+; 在公共脚本头里展开时 StdUtils 的 !addplugindir 尚未出现（CI 实证：
+; "Plugin not found, cannot call StdUtils::TestParameter"）。保留 $0/$1。
+!macro SageIsUpdatedParamBody
+  Push $0
+  Push $1
+  ${GetParameters} $0
+  ${GetOptions} $0 "--updated" $1
+  ${If} ${Errors}
+    StrCpy $R7 "0"
+  ${Else}
+    StrCpy $R7 "1"
+  ${EndIf}
+  Pop $1
+  Pop $0
+!macroend
+
 !ifdef BUILD_UNINSTALLER
 
 ; ── 卸载器：可选清理用户数据 ─────────────────────────────────────────────
@@ -101,6 +119,10 @@ Var SageUnPrompt
 
 Function un.SagePathEqOrUnder
   !insertmacro SagePathEqOrUnderBody
+FunctionEnd
+
+Function un.IsUpdatedParam
+  !insertmacro SageIsUpdatedParamBody
 FunctionEnd
 
 ; $0 = candidate，$1 = base；$R7 = "1" 表示两者相等或互相包含（对称重叠）。
@@ -290,7 +312,8 @@ Function un.SageCleanupUserData
   Push $4
 
   ; 升级流程（electron-builder 以 --updated 调起卸载器）：绝不清理、不询问
-  ${If} ${isUpdated}
+  Call un.IsUpdatedParam
+  ${If} $R7 == 1
     Goto sageUnCleanupDone
   ${EndIf}
 
@@ -390,6 +413,10 @@ Var SageDataDirDlgBrowse
 
 Function SagePathEqOrUnder
   !insertmacro SagePathEqOrUnderBody
+FunctionEnd
+
+Function IsUpdatedParam
+  !insertmacro SageIsUpdatedParamBody
 FunctionEnd
 
 ; $0 = candidate，$1 = base；$R7 = "1" 表示两者相等或互相包含（对称重叠）。
@@ -661,7 +688,8 @@ Function SageDataDirBrowseClick
 FunctionEnd
 
 Function SageDataDirPageShow
-  ${If} ${isUpdated}
+  Call IsUpdatedParam
+  ${If} $R7 == 1
     Abort
   ${EndIf}
 

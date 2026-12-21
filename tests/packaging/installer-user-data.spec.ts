@@ -41,12 +41,12 @@ describe('NSIS installer: user data dir page', () => {
     expect(bootstrapTs).toContain("SAGE_USER_DATA_MARKER = '.sage-userdata'");
   });
 
-  it('skips the page on updates (isUpdated guard)', () => {
-    // Inside SageDataDirPageShow the ${isUpdated} test must precede Abort.
+  it('skips the page on updates (--updated guard)', () => {
     const idx = installer.indexOf('Function SageDataDirPageShow');
     expect(idx).toBeGreaterThan(-1);
     const fn = installer.slice(idx, installer.indexOf('FunctionEnd', idx));
-    expect(fn).toContain('${isUpdated}');
+    expect(fn).toContain('Call IsUpdatedParam');
+    expect(fn).toContain('Abort');
   });
 });
 
@@ -58,14 +58,26 @@ describe('NSIS uninstaller: optional user data cleanup', () => {
     expect(macro).toContain('un.SageCleanupUserData');
   });
 
-  it('never cleans during updates (isUpdated guard in cleanup)', () => {
+  it('never cleans during updates (--updated guard in cleanup)', () => {
     const idx = installer.indexOf('Function un.SageCleanupUserData');
     expect(idx).toBeGreaterThan(-1);
     const fn = installer.slice(idx, installer.indexOf('FunctionEnd', idx));
-    expect(fn).toContain('${isUpdated}');
-    const guardIdx = fn.indexOf('${isUpdated}');
+    expect(fn).toContain('Call un.IsUpdatedParam');
+    const guardIdx = fn.indexOf('Call un.IsUpdatedParam');
     const workIdx = fn.indexOf('ReadRegStr');
     if (workIdx !== -1) expect(guardIdx).toBeLessThan(workIdx);
+  });
+
+  it('does not expand ${isUpdated} (StdUtils plugin is not registered yet at include time)', () => {
+    const code = installer
+      .split('\n')
+      .filter((line) => !line.trim().startsWith(';'))
+      .join('\n');
+    expect(code).not.toContain('${isUpdated}');
+    // both guard helpers must be present and use the --updated option
+    expect(installer).toContain('Function IsUpdatedParam');
+    expect(installer).toContain('Function un.IsUpdatedParam');
+    expect(installer).toContain('"--updated"');
   });
 
   it('prompts with No as default and supports /CLEAN_DATA for silent runs', () => {
