@@ -28,6 +28,31 @@ KIND_VAGUE_TERM = "vague_term"
 KIND_META_COMMENTARY = "meta_commentary"
 KIND_UNCITED_STRONG_CLAIM = "uncited_strong_claim"
 KIND_MATERIAL_GAP = "material_gap"
+KIND_OVERCLAIM = "overclaim"
+KIND_EM_DASH = "em_dash"
+KIND_CONSISTENCY = "consistency"
+
+#: em dash（—）超过该次数提示（Nature 系期刊默认避免破折号）。
+EM_DASH_THRESHOLD = 3
+
+#: overclaim（超声称）词表（英文按词边界；中文子串）。
+_OVERCLAIM_TERMS: Tuple[Tuple[str, str], ...] = (
+    ("proves", "改用 suggests / indicates（除非确有形式证明）"),
+    ("proved", "改用 suggested / indicated"),
+    ("proven", "改用 shown / demonstrated"),
+    ("conclusively", "删去或给出证据边界"),
+    ("unprecedented", "说明与既有工作的具体差异"),
+    ("superior", "给出对比基线与幅度"),
+    ("revolutionary", "改用 novel / improved"),
+    ("irrefutable", "改用 supporting evidence"),
+)
+_OVERCLAIM_TERMS_ZH: Tuple[Tuple[str, str], ...] = (
+    ("无可辩驳", "改用有证据支持"),
+    ("前所未有", "说明与既有工作的具体差异"),
+    ("史无前例", "说明与既有工作的具体差异"),
+    ("彻底证明", "改用结果表明 / 支持"),
+    ("完全颠覆", "说明对比基线与幅度"),
+)
 
 #: 铺垫开场（英文大小写不敏感；中文直接子串匹配）。
 _THROAT_CLEARING_PHRASES: Tuple[str, ...] = (
@@ -74,6 +99,15 @@ _VAGUE_TERMS: Tuple[Tuple[str, str], ...] = (
     ("cutting-edge", "改用 recent / advanced / state-of-the-art"),
     ("groundbreaking", "改用 novel / innovative / original"),
     ("realm", "改用 domain / field / area"),
+    ("compelling", "改用 persuasive / clear"),
+    ("meticulous", "改用 careful / detailed"),
+    ("seamless", "改用 smooth / integrated"),
+    ("navigate", "改用 manage / address / handle"),
+    ("landscape", "改用 field / area"),
+    ("illuminate", "改用 clarify / explain"),
+    ("unveil", "改用 introduce / present"),
+    ("transformative", "改用 substantial / significant"),
+    ("innovative", "改用 new / improved（说明新在哪里）"),
 )
 
 #: 中文空泛词（子串计数）。
@@ -202,6 +236,57 @@ def _vague_term_occurrences(text: str, term: str) -> int:
     return text.count(term)
 
 
+_NUM_TOKEN_RE = re.compile(r"(?<![\w.,])(\d+(?:\.\d+)?)(%?)(?![\d.,])")
+_HYPHEN_TERM_RE = re.compile(r"\b[A-Za-z]+(?:-[A-Za-z]+)+\b")
+
+
+def _consistency_issues(
+    content: str, paragraphs: List[str]
+) -> List[WritingQualityIssue]:
+    """确定性一致性扫描：同一数值多写法、连字符/空格术语变体。"""
+    issues: List[WritingQualityIssue] = []
+    # 按 (数值, 百分号) 分桶——「10」与「10%」不是同一数值，避免误报
+    variants_by_value: Dict[Tuple[float, str], set] = {}
+    for match in _NUM_TOKEN_RE.finditer(content or ""):
+        raw = match.group(0)
+        try:
+            value = float(match.group(1))
+        except ValueError:
+            continue
+        variants_by_value.setdefault((value, match.group(2)), set()).add(raw)
+    for (value, percent), variants in sorted(variants_by_value.items()):
+        if len(variants) <= 1:
+            continue
+        sample = "、".join(sorted(variants))
+        unit = "（百分数）" if percent else ""
+        issues.append(
+            WritingQualityIssue(
+                kind=KIND_CONSISTENCY,
+                severity=ADVISORY,
+                paragraph=_paragraph_index_for(paragraphs, sorted(variants)[0]),
+                snippet=f"数值 {value:g}{unit} 存在多种写法：{sample}",
+                suggestion="同一数值统一写法 / 精度 / 百分号",
+            )
+        )
+    lowered = (content or "").lower()
+    hyphen_terms = sorted(
+        {match.group(0).lower() for match in _HYPHEN_TERM_RE.finditer(content or "")}
+    )
+    for term in hyphen_terms:
+        spaced = term.replace("-", " ")
+        if spaced != term and spaced in lowered:
+            issues.append(
+                WritingQualityIssue(
+                    kind=KIND_CONSISTENCY,
+                    severity=ADVISORY,
+                    paragraph=_paragraph_index_for(paragraphs, term),
+                    snippet=f"「{term}」与「{spaced}」混用",
+                    suggestion="同一术语统一连字符写法",
+                )
+            )
+    return issues
+
+
 def check_writing_quality(
     text: str,
     requires_citations: bool = False,
@@ -293,7 +378,38 @@ def check_writing_quality(
             )
         )
 
-    issues = _cap_per_kind(sentence_issues + vague_issues, cap)
+    extra_issues: List[WritingQualityIssue] = []
+    for term, suggestion in _OVERCLAIM_TERMS + _OVERCLAIM_TERMS_ZH:
+        count = (
+            _vague_term_occurrences(content, term)
+            if term.isascii()
+            else content.count(term)
+        )
+        if count <= 0:
+            continue
+        extra_issues.append(
+            WritingQualityIssue(
+                kind=KIND_OVERCLAIM,
+                severity=ADVISORY,
+                paragraph=_paragraph_index_for(paragraphs, term),
+                snippet=f"「{term}」出现 {count} 次",
+                suggestion=suggestion,
+            )
+        )
+    em_dash_count = content.count("—")
+    if em_dash_count > EM_DASH_THRESHOLD:
+        extra_issues.append(
+            WritingQualityIssue(
+                kind=KIND_EM_DASH,
+                severity=ADVISORY,
+                paragraph=_paragraph_index_for(paragraphs, "—"),
+                snippet=f"「—」出现 {em_dash_count} 次（阈值 {EM_DASH_THRESHOLD}）",
+                suggestion="改用分号、括号或逗号；Nature 系期刊默认避免破折号",
+            )
+        )
+    extra_issues.extend(_consistency_issues(content, paragraphs))
+
+    issues = _cap_per_kind(sentence_issues + vague_issues + extra_issues, cap)
     counts: Dict[str, int] = {}
     for issue in issues:
         counts[issue.kind] = counts.get(issue.kind, 0) + 1
@@ -324,8 +440,12 @@ def _cap_per_kind(
 
 __all__ = [
     "ADVISORY",
+    "EM_DASH_THRESHOLD",
+    "KIND_CONSISTENCY",
+    "KIND_EM_DASH",
     "KIND_MATERIAL_GAP",
     "KIND_META_COMMENTARY",
+    "KIND_OVERCLAIM",
     "KIND_THROAT_CLEARING",
     "KIND_UNCITED_STRONG_CLAIM",
     "KIND_VAGUE_TERM",

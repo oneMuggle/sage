@@ -322,7 +322,7 @@ class TestEvidenceSupport:
         good = {"title": "示例论文", "year": "2024", "authors": ["张三"]}
         monkeypatch.setattr(
             cli,
-            "default_lookups",
+            "default_lookups_cached",
             lambda: [_FakeLookup("a", good), _FakeLookup("b", good)],
         )
         assert cli.main(["verify-metadata", "--run", str(run_dir)]) == 0

@@ -55,7 +55,7 @@ from .run_store import (
 from .support import apply_claim_support, summarize_claim_support
 from .verify import (
     apply_evidence_support,
-    default_lookups,
+    default_lookups_cached,
     verify_run_access,
     verify_run_metadata,
 )
@@ -366,7 +366,7 @@ def _dispatch(args: argparse.Namespace) -> int:  # noqa: PLR0911 — 每个子�
         return 0
 
     if args.command == "verify-metadata":
-        report = verify_run_metadata(run, default_lookups(), args.min_consensus)
+        report = verify_run_metadata(run, default_lookups_cached(), args.min_consensus)
         _print({"ok": True, **report})
         return 0 if not report.get("unverified") else 1
 

@@ -137,7 +137,7 @@ def test_oa_axis_does_not_pollute_metadata_axis() -> None:
 
     names = {item.name for item in default_lookups()}
     assert "unpaywall" not in names
-    assert names == {"crossref", "openalex", "semantic_scholar"}
+    assert names == {"crossref", "openalex", "semantic_scholar", "arxiv"}
 
 
 def test_verify_run_access_writes_report(tmp_path, monkeypatch) -> None:

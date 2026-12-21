@@ -31,6 +31,27 @@ export interface RQBrief {
   idea_quality?: IdeaQuality | null;
   /** P2-3：选题质量门禁报告（后端读时重算的纯函数派生，不落库）。 */
   quality_report?: QualityReport | null;
+  /** M2 P1-4：领域瓶颈陈述（失败机制，不写解法）。 */
+  bottleneck_statement?: string;
+  /** M2 P1-4：方法谱系祖先（旧法重提检测）。 */
+  method_lineage?: MethodLineageNode[];
+  /** M2 P1-4：用户明示方向 / 排除方向（会话原文逐字摘录）。 */
+  user_direction?: string;
+  excluded_direction?: string;
+  user_direction_disposition?: UserDirectionDisposition | null;
+}
+
+/** M2 P1-4：方法谱系节点。 */
+export interface MethodLineageNode {
+  name: string;
+  age_years?: number | null;
+  provenance?: string;
+}
+
+/** M2 P1-4：用户方向处置（adopted / departed / n_a）。 */
+export interface UserDirectionDisposition {
+  verdict: string;
+  reason: string;
 }
 
 /** P2-3：单条可证伪性预测。 */

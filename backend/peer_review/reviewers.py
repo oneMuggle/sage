@@ -46,10 +46,12 @@ logger = logging.getLogger(__name__)
 OUTPUT_SPEC = (
     "严格按以下格式输出，不要添加其他内容：\n"
     "SUMMARY: <一句话总体评价>\n"
-    "[SEVERITY] 标题 | 详情 | 修改建议 | 位置 | 证据\n"
+    "[SEVERITY] 标题 | 详情 | 修改建议 | 位置 | 证据 | 依据\n"
     "SEVERITY 取值只能是 CRITICAL / MAJOR / MINOR / COMMENT。\n"
     "证据必须是稿件中的逐字原文片段（不超过 200 字），说明该问题所依据的具体内容；"
     "找不到原文依据的意见不要提出。\n"
+    "依据声明问题所依赖的根据类型：论文（稿件内证据）/ 外部规范:<出处> / 无。\n"
+    "无依据（依据=无）的 CRITICAL/MAJOR 意见会被确定性降级。\n"
     "每条意见一行，没有意见则只输出 SUMMARY 行。"
 )
 
@@ -137,11 +139,29 @@ def _severity_from(raw: str) -> Severity:
     return Severity.COMMENT
 
 
+def _grounding_from(raw: str) -> str:
+    """解析第 6 栏「依据」→ paper / external / none；缺省返回 ""（未声明）。"""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    if lowered.startswith(("论文", "paper")):
+        return "paper"
+    if lowered.startswith(("外部", "external")):
+        # 外部规范必须给出处（冒号后非空），否则视为无依据
+        for separator in (":", "："):
+            if separator in text:
+                source = text.split(separator, 1)[1].strip()
+                return "external" if source else "none"
+        return "none"
+    return "none"
+
+
 def parse_findings(text: str, role: ReviewerRole) -> Tuple[Finding, ...]:
     """从 LLM 输出解析意见列表。
 
-    单行格式为 ``[SEVERITY] 标题 | 详情 | 修改建议 | 位置 | 证据``，
-    缺失的字段留空（旧格式 4 字段仍可解析，证据为空 → 未绑定）。
+    单行格式为 ``[SEVERITY] 标题 | 详情 | 修改建议 | 位置 | 证据 | 依据``，
+    缺失的字段留空（旧格式 4/5 字段仍可解析，证据为空 → 未绑定、依据缺省）。
     """
     findings: List[Finding] = []
     for line in (text or "").splitlines():
@@ -151,6 +171,8 @@ def parse_findings(text: str, role: ReviewerRole) -> Tuple[Finding, ...]:
         parts = [p.strip() for p in match.group("body").split("|")]
         while len(parts) < 5:
             parts.append("")
+        # 依据栏取最后一段（证据/详情含竖线时仍能落在真实的第 6 栏上）
+        grounding = _grounding_from(parts[-1]) if len(parts) >= 6 else ""
         findings.append(
             Finding(
                 role=role,
@@ -160,6 +182,7 @@ def parse_findings(text: str, role: ReviewerRole) -> Tuple[Finding, ...]:
                 suggestion=parts[2],
                 location=parts[3],
                 evidence=parts[4],
+                grounding=grounding,
             )
         )
     return tuple(findings)
@@ -179,7 +202,8 @@ def bind_findings(
 
     - ``evidence`` 去空白归一后必须出现在稿件中（空证据 → 未绑定）；
     - 片段/详情/建议中出现的 ``[cite:key]``：提供了 ``paper_keys`` 时
-      必须全部可解析，否则未绑定。
+      必须全部可解析，否则未绑定；
+    - ``grounding`` 未声明（""）时按 evidence_ok 推导（绑定 → paper，否则 none）。
     """
     normalized_paper = _normalize(paper_content)
     allowed = set(paper_keys) if paper_keys is not None else None
@@ -193,7 +217,13 @@ def bind_findings(
                 f"{finding.detail}\n{finding.suggestion}\n{finding.evidence}"
             )
             ok = all(key in allowed for key in cited)
-        bound.append(dataclasses.replace(finding, evidence_ok=ok))
+        grounding = finding.grounding or ("paper" if ok else "none")
+        if not ok and grounding == "paper":
+            # 声明 paper 但证据未通过确定性校验 → 视为无依据（避免 paper+未绑定矛盾）
+            grounding = "none"
+        bound.append(
+            dataclasses.replace(finding, evidence_ok=ok, grounding=grounding)
+        )
     return tuple(bound)
 
 

@@ -13,9 +13,11 @@ from backend.research_ideation.models import (
     IdeaQualityAxis,
     IdeationSession,
     IdeationTurn,
+    MethodLineageNode,
     NaiveBaseline,
     RQBrief,
     SeedLiterature,
+    UserDirectionDisposition,
     UserIntent,
 )
 from backend.research_ideation.store import IdeationSessionRepository
@@ -296,3 +298,40 @@ def test_brief_without_new_fields_is_backward_compatible(repo):
     assert loaded.brief.falsification_predictions == ()
     assert loaded.brief.naive_baseline is None
     assert loaded.brief.idea_quality is None
+
+
+def test_brief_contract_fields_round_trip(repo):
+    """M2 P1-4 契约字段必须完整落库/回读（不能静默回退默认值）。"""
+    session = _make_session()
+    repo.create(session)
+    brief = RQBrief(
+        research_question="图记忆增强检索",
+        hypotheses=("假设",),
+        key_concepts=("图记忆",),
+        method_hints=("对照实验",),
+        seed_literature=(),
+        user_intent="goal_oriented",
+        bottleneck_statement="长文本失效 [cite:p1] [cite:p2]",
+        method_lineage=(
+            MethodLineageNode(name="早期的图检索", age_years=20, provenance="retrieved"),
+        ),
+        user_direction="图记忆增强的检索",
+        excluded_direction="纯提示工程",
+        user_direction_disposition=UserDirectionDisposition(
+            verdict="departed", reason="更强的对照设计"
+        ),
+    )
+    repo.update(replace(session, brief=brief, status=UserIntent.BRIEF_READY))
+
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.brief is not None
+    assert loaded.brief.bottleneck_statement == "长文本失效 [cite:p1] [cite:p2]"
+    assert loaded.brief.method_lineage == (
+        MethodLineageNode(name="早期的图检索", age_years=20, provenance="retrieved"),
+    )
+    assert loaded.brief.user_direction == "图记忆增强的检索"
+    assert loaded.brief.excluded_direction == "纯提示工程"
+    assert loaded.brief.user_direction_disposition == UserDirectionDisposition(
+        verdict="departed", reason="更强的对照设计"
+    )

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import time
@@ -17,17 +18,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from .models import PaperRecord, SiteProfile
 from .pipeline_models import Claim, ClaimVerdict
 from .run_store import LiteratureRun, list_papers, write_json
-from .verifiers import build_lookups as _build_lookups
 from .verifiers.adapter import AdapterCitationVerifier, enrich_verdicts_with_adapter_urls
 
 _USER_AGENT = "SageLiterature/1.0 (local research assistant)"
 _TIMEOUT_S = 8.0
 _UNPAYWALL_MIN_INTERVAL_S = 1.0
+#: DOI 指向的候选与稿件标题相似度低于该阈值 → doi_mismatch（对标 ARS ≥0.70）。
+DOI_TITLE_SIMILARITY_THRESHOLD = 0.70
+#: 元数据查询缓存：90 天 TTL / 30 天后 stale 提示（对标 ARS SQLite 缓存口径）。
+CACHE_TTL_DAYS = 90
+CACHE_STALE_DAYS = 30
 
 ACCESS_STATUSES: Tuple[str, ...] = ("subscription", "oa", "closed", "unknown")
 _ACCESS_PRIORITY = {"subscription": 3, "oa": 2, "closed": 1, "unknown": 0}
@@ -52,6 +58,17 @@ def _get_json(url: str) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
+def _get_text(url: str, accept: str = "application/atom+xml") -> Optional[str]:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": _USER_AGENT, "Accept": accept}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
+            return response.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
 def _doi_of(paper: PaperRecord) -> Optional[str]:
     doi = (paper.doi or "").strip()
     if not doi and paper.paper_key.lower().startswith("doi:"):
@@ -68,8 +85,12 @@ def _arxiv_of(paper: PaperRecord) -> Optional[str]:
     key = paper.paper_key.strip()
     if key.lower().startswith("arxiv:"):
         return key[6:].strip() or None
-    match = re.search(r"arxiv\.org/(?:abs|pdf)/([^/?#]+)", paper.url or "")
-    return match.group(1) if match else None
+    match = re.search(r"arxiv\.org/(?:abs|pdf)/([^?#]+)", paper.url or "")
+    if not match:
+        return None
+    # 兼容 /pdf/2401.00001v2.pdf 与旧式 cs/0601001
+    ident = re.sub(r"\.pdf$", "", match.group(1).strip()).strip("/")
+    return ident or None
 
 
 class CrossrefLookup:
@@ -156,8 +177,59 @@ class SemanticScholarLookup:
         }
 
 
+def _parse_arxiv_feed(text: str) -> Optional[Dict[str, Any]]:
+    """解析 arXiv Atom feed 的第一个 entry（正则无 XML 依赖；解析失败返回 None）。"""
+    entry_match = re.search(r"<entry>(.*?)</entry>", text or "", re.DOTALL)
+    if not entry_match:
+        return None
+    entry = entry_match.group(1)
+    title_match = re.search(r"<title>(.*?)</title>", entry, re.DOTALL)
+    title = " ".join(title_match.group(1).split()) if title_match else ""
+    if not title:
+        return None
+    authors = [
+        " ".join(name.split())
+        for name in re.findall(
+            r"<author>\s*<name>(.*?)</name>", entry, re.DOTALL
+        )
+    ]
+    published = re.search(r"<published>(\d{4})", entry)
+    doi_match = re.search(r"<arxiv:doi[^>]*>(.*?)</arxiv:doi>", entry, re.DOTALL)
+    return {
+        "source": "arxiv",
+        "title": title,
+        "year": published.group(1) if published else None,
+        "authors": [a for a in authors if a],
+        "doi": doi_match.group(1).strip() if doi_match else None,
+    }
+
+
+class ArxivLookup:
+    """arXiv 元数据查询（export.arxiv.org Atom API；fail-soft）。"""
+
+    name = "arxiv"
+
+    def lookup(self, paper: PaperRecord) -> Optional[Dict[str, Any]]:
+        arxiv = _arxiv_of(paper)
+        if not arxiv:
+            return None
+        bare = re.sub(r"v\d+$", "", arxiv)
+        url = "https://export.arxiv.org/api/query?id_list=" + urllib.parse.quote(
+            bare, safe="/"
+        )
+        text = _get_text(url)
+        if not text:
+            return None
+        return _parse_arxiv_feed(text)
+
+
 def default_lookups() -> List[MetadataLookup]:
-    return [CrossrefLookup(), OpenAlexLookup(), SemanticScholarLookup()]
+    return [
+        CrossrefLookup(),
+        OpenAlexLookup(),
+        SemanticScholarLookup(),
+        ArxivLookup(),
+    ]
 
 
 def merge_access_status(*statuses: str) -> str:
@@ -334,17 +406,149 @@ def metadata_matches(paper: PaperRecord, candidate: Dict[str, Any]) -> bool:
     return compare_metadata(paper, candidate).matched
 
 
+def title_similarity(left: str, right: str) -> float:
+    """归一标题相似度（difflib ratio 0..1；任一侧为空返回 0.0，全等返回 1.0）。"""
+    a = _normalize(left or "")
+    b = _normalize(right or "")
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    return round(difflib.SequenceMatcher(None, a, b).ratio(), 4)
+
+
+class TTLMetadataCache:
+    """外部元数据查询的本地 TTL 缓存（JSON 文件，fail-soft）。
+
+    - 默认 90 天 TTL（过期条目视为未命中）；30 天后查询结果标记 stale 提示；
+    - 文件损坏/不可写时视为无缓存，不阻断核验。
+    """
+
+    def __init__(
+        self,
+        path: Optional[Path] = None,
+        ttl_days: int = CACHE_TTL_DAYS,
+        stale_days: int = CACHE_STALE_DAYS,
+        now: Optional[Callable[[], float]] = None,
+    ) -> None:
+        self.path = Path(path) if path is not None else Path.home() / ".sage" / "metadata-cache.json"
+        self.ttl_s = float(ttl_days) * 86400.0
+        self.stale_s = float(stale_days) * 86400.0
+        self._now = now or time.time
+
+    def _load(self) -> Dict[str, Any]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        entries = data.get("entries") if isinstance(data, dict) else None
+        return entries if isinstance(entries, dict) else {}
+
+    def _write(self, entries: Dict[str, Any]) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.path.with_name(self.path.name + ".tmp")
+            tmp_path.write_text(
+                json.dumps({"entries": entries}, ensure_ascii=False), encoding="utf-8"
+            )
+            tmp_path.replace(self.path)
+        except OSError:
+            pass
+
+    def get(self, key: str) -> Tuple[bool, Optional[Dict[str, Any]], Optional[int]]:
+        """返回 (命中, 值, 缓存年龄天数)；过期/缺失视为未命中。"""
+        entries = self._load()
+        record = entries.get(key)
+        if not isinstance(record, dict):
+            return False, None, None
+        fetched_at = record.get("fetched_at")
+        value = record.get("value")
+        if not isinstance(fetched_at, (int, float)) or not isinstance(value, dict):  # noqa: UP038 - Py3.8 win7 LTS requires tuple form
+            return False, None, None
+        age_s = self._now() - float(fetched_at)
+        if age_s > self.ttl_s:
+            return False, None, None
+        age_days = int(age_s // 86400)
+        return True, value, age_days
+
+    def set(self, key: str, value: Dict[str, Any]) -> None:
+        entries = self._load()
+        entries[key] = {"fetched_at": self._now(), "value": value}
+        self._write(entries)
+
+    def is_stale(self, age_days: Optional[int]) -> bool:
+        return age_days is not None and age_days * 86400 >= self.stale_s
+
+
+def _cache_key(lookup_name: str, paper: PaperRecord) -> str:
+    ident = _doi_of(paper) or _arxiv_of(paper) or paper.paper_key
+    return f"{lookup_name}:{ident}"
+
+
+def lookup_with_cache(
+    lookup: MetadataLookup,
+    paper: PaperRecord,
+    cache: Optional[TTLMetadataCache],
+) -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
+    """走缓存的 lookup：返回 (候选, 缓存年龄天数；未命中/直查为 None)。
+
+    只缓存非空候选（负面结果不缓存，避免网络抖动被永久化）。
+    """
+    if cache is None:
+        return lookup.lookup(paper), None
+    key = _cache_key(lookup.name, paper)
+    hit, value, age_days = cache.get(key)
+    if hit:
+        return value, age_days
+    candidate = lookup.lookup(paper)
+    if candidate is not None:
+        cache.set(key, candidate)
+    return candidate, None
+
+
+class CachedLookup:
+    """带 TTL 缓存的 MetadataLookup 包装器（组合式，不改动原 lookup）。"""
+
+    def __init__(self, inner: MetadataLookup, cache: TTLMetadataCache) -> None:
+        self.inner = inner
+        self.name = inner.name
+        self.cache = cache
+
+    def lookup_with_age(
+        self, paper: PaperRecord
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
+        """返回 (候选, 缓存年龄天数)；调用方据此标注 stale。"""
+        return lookup_with_cache(self.inner, paper, self.cache)
+
+    def lookup(self, paper: PaperRecord) -> Optional[Dict[str, Any]]:
+        candidate, _age = self.lookup_with_age(paper)
+        return candidate
+
+
+def default_lookups_cached(
+    cache_path: Optional[Path] = None,
+) -> List[MetadataLookup]:
+    """默认四索引 lookup 的带缓存版本（共享同一 TTLMetadataCache）。"""
+    cache = TTLMetadataCache(cache_path)
+    return [CachedLookup(lookup, cache) for lookup in default_lookups()]
+
+
 @dataclass
 class PaperMetadataVerdict:
     paper_key: str
     status: str  # verified | partial | unverified | skipped
     matched: int = 0
     checks: List[Dict[str, Any]] = field(default_factory=list)
+    #: 三值存在性（对标 ARS lookup_verified）：
+    #: "true"=共识可信；"false"=仅限 ID 索引命中但标题严重不符（doi_mismatch）；
+    #: "unresolvable"=无数据/部分命中/混合；"skipped"=无 DOI/arXiv 未查询。
+    lookup_verified: str = "unresolvable"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "paper_key": self.paper_key,
             "status": self.status,
+            "lookup_verified": self.lookup_verified,
             "matched": self.matched,
             "checks": list(self.checks),
         }
@@ -356,7 +560,9 @@ def verify_paper_metadata(
     min_consensus: int = 2,
 ) -> PaperMetadataVerdict:
     if not (_doi_of(paper) or _arxiv_of(paper)):
-        return PaperMetadataVerdict(paper.paper_key, "skipped")
+        return PaperMetadataVerdict(
+            paper.paper_key, "skipped", lookup_verified="skipped"
+        )
     checks: List[Dict[str, Any]] = []
     matched = 0
     for lookup in lookups:
@@ -367,22 +573,46 @@ def verify_paper_metadata(
         field_match = compare_metadata(paper, candidate)
         ok = field_match.matched
         matched += 1 if ok else 0
-        checks.append(
-            {
-                "lookup": lookup.name,
-                "ok": ok,
-                "title": candidate.get("title"),
-                "year": candidate.get("year"),
-                "fields": field_match.to_dict(),
-            }
-        )
+        entry: Dict[str, Any] = {
+            "lookup": lookup.name,
+            "ok": ok,
+            "title": candidate.get("title"),
+            "year": candidate.get("year"),
+            "fields": field_match.to_dict(),
+        }
+        if not ok:
+            similarity = title_similarity(
+                paper.title, str(candidate.get("title") or "")
+            )
+            entry["title_similarity"] = similarity
+            entry["reason"] = (
+                "doi_mismatch"
+                if similarity < DOI_TITLE_SIMILARITY_THRESHOLD
+                else "field_mismatch"
+            )
+        checks.append(entry)
     if matched >= min_consensus:
         status = "verified"
     elif matched >= 1:
         status = "partial"
     else:
         status = "unverified"
-    return PaperMetadataVerdict(paper.paper_key, status, matched, checks)
+    data_checks = [c for c in checks if c.get("reason") != "no_data"]
+    if status == "verified":
+        lookup_verified = "true"
+    elif data_checks and all(
+        c.get("reason") == "doi_mismatch" for c in data_checks
+    ):
+        lookup_verified = "false"
+    else:
+        lookup_verified = "unresolvable"
+    return PaperMetadataVerdict(
+        paper.paper_key,
+        status,
+        matched,
+        checks,
+        lookup_verified=lookup_verified,
+    )
 
 
 def verify_run_metadata(
@@ -391,7 +621,7 @@ def verify_run_metadata(
     min_consensus: int = 2,
     adapter_verifiers: Optional[Sequence[AdapterCitationVerifier]] = None,
 ) -> Dict[str, Any]:
-    lookups = list(lookups) if lookups is not None else _build_lookups()
+    lookups = list(lookups) if lookups is not None else default_lookups_cached()
     papers = list_papers(run)
     verdicts = [
         verify_paper_metadata(paper, lookups, min_consensus)
@@ -399,6 +629,11 @@ def verify_run_metadata(
     ]
     if adapter_verifiers:
         enrich_verdicts_with_adapter_urls(papers, verdicts, adapter_verifiers)
+    lookup_verified_counts: Dict[str, int] = {}
+    for verdict in verdicts:
+        lookup_verified_counts[verdict.lookup_verified] = (
+            lookup_verified_counts.get(verdict.lookup_verified, 0) + 1
+        )
     report = {
         "min_consensus": min_consensus,
         "items": [verdict.to_dict() for verdict in verdicts],
@@ -406,6 +641,7 @@ def verify_run_metadata(
         "partial": sum(1 for v in verdicts if v.status == "partial"),
         "unverified": sum(1 for v in verdicts if v.status == "unverified"),
         "skipped": sum(1 for v in verdicts if v.status == "skipped"),
+        "lookup_verified": dict(sorted(lookup_verified_counts.items())),
     }
     write_json(run.run_dir / "metadata_verification.json", report)
     return report

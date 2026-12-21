@@ -72,3 +72,29 @@
   的 RQ Brief，否则 409）；`create_ideation_router` 增可选 `search_fn`（测试注入）。
 - 评测：benchmark 新类 `novelty_check`（7 例：overlap 含短词边界 / level / 词项解析 /
   双通道窗含空通道回退）。
+
+## 八、对标优化 P1：选题契约（IdeaSpark 式）+ pattern 参考库（2026-12-21）
+
+> 对标 ResearchStudio IdeaSpark bottleneck / method_lineage / user_direction（M2 批次，全部 advisory）
+
+- `RQBrief` 新增字段（全默认值，旧会话兼容；store 序列化/回读同步补齐）：
+  `bottleneck_statement`（领域失败机制，只写问题不写解法）、
+  `method_lineage`（`MethodLineageNode{name, age_years, provenance}`）、
+  `user_direction` / `excluded_direction`（会话原文逐字摘录）、
+  `user_direction_disposition`（`{verdict: adopted|departed|n_a, reason}`）。
+- 质量门禁新增三块（并入 `QualityReport`，advisory 不阻塞）：
+  - `check_bottleneck`：缺 → `missing_bottleneck`；去重后 `[cite:key]` <2 →
+    `bottleneck_needs_citations`；含「我们提出/we propose」类解法措辞 →
+    `bottleneck_mentions_solution`；
+  - `check_user_direction`：方向 span 必须逐字命中原文（含 initial_direction，
+    `build_source_text` 已纳入；`direction_not_grounded`）+ 有方向须给处置
+    （`missing_direction_disposition` / `invalid_direction_disposition`）+
+    departed 需理由（`departed_without_reason`）；
+  - `check_method_lineage`：祖先节点 `age_years > 16` → `old_method_lineage`
+    （旧法重提提示；年龄类型容错）。
+- finalize prompt/解析与 DTO 透传（`MethodLineageNodeDTO`/`UserDirectionDispositionDTO`）；
+  前端 `research-ideation/types.ts` 补可选字段。
+- lean pattern 库：`backend/skills/skill_md/shipped/research-ideation/references/ideation-patterns.md`
+  （15 pattern Definition/Operational signature/When to apply + anti-patterns 仅审计用），
+  SKILL.md「按需参考」指向它。
+- 评测：benchmark 新类 `ideation_contract`（4 例）。
