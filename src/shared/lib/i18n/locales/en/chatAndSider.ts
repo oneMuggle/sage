@@ -322,6 +322,11 @@ export const enChatAndSider = {
   'wizard.done.desc':
     'Endpoint saved and set as chat model. Change it anytime in Settings → Endpoints.',
   'wizard.done.start': 'Start using Sage',
+  'wizard.embedder.download_hint':
+    'Optional: download the local semantic model (~90 MB) to enable semantic memory search (onnx is the default embedder).',
+  'wizard.embedder.download_button': 'Download semantic model',
+  'wizard.embedder.downloaded': 'Semantic model downloaded',
+  'wizard.embedder.download_failed': 'Download failed — retry later in Settings → Memory',
   'chat.attachment_not_sent':
     'Unsupported file types: {files}. Supported: images, code/text files, PDF, Word, Excel',
   'chat.memory_toggle': 'View memories used for this reply',

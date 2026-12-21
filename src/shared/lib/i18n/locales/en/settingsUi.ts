@@ -274,6 +274,10 @@ export const enSettingsUi = {
   'settings.memory.model_file': 'Model file:',
   'settings.memory.model_not_ready': 'Not ready',
   'settings.memory.model_ready': 'Ready',
+  'settings.memory.embedder_onnx_guide_download':
+    'The default embedder is onnx (local semantic model): download the model (~90 MB) to enable semantic matching automatically (currently literal matching).',
+  'settings.memory.embedder_onnx_guide_ready':
+    'Local semantic model is ready: click "Enable semantic embedding" to turn on semantic matching.',
   'settings.memory.restore': 'Restore',
   'settings.memory.restore_failed': 'Restore failed; see the server logs',
   'settings.memory.restore_scheduled':

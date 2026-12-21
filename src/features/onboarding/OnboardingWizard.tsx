@@ -17,6 +17,7 @@ import {
   type EndpointConfig,
   type EndpointProtocol,
 } from '../../entities/setting/types';
+import { invoke } from '../../shared/api/desktopInvoke';
 import { useI18n } from '../../shared/lib/i18n';
 import { productMessages } from '../../shared/lib/productMessages';
 import { testEndpointConnection, type ConnectionTestResult } from '../manage-endpoints/api';
@@ -89,6 +90,30 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  // 2026-12-21 ONNX 首启引导：完成页可选下载本地语义模型（下载桥可用时）。
+  const [embedderDownload, setEmbedderDownload] = useState<
+    'idle' | 'downloading' | 'done' | 'error'
+  >('idle');
+  const embedderDownloadApi =
+    typeof window !== 'undefined' ? window.electronAPI?.modelDownload : undefined;
+
+  const handleDownloadEmbedderModel = async () => {
+    if (!embedderDownloadApi) return;
+    setEmbedderDownload('downloading');
+    try {
+      const res = await embedderDownloadApi.download();
+      if (res.ok) {
+        setEmbedderDownload('done');
+        // onnx 为缺省嵌入器：下载完毕即尝试启用语义嵌入（失败静默，设置页可重试）
+        void invoke('embedder_select', { mode: 'onnx' }).catch(() => undefined);
+      } else {
+        setEmbedderDownload('error');
+      }
+    } catch {
+      setEmbedderDownload('error');
+    }
+  };
 
   const needsKey = protocol !== 'ollama';
 
@@ -180,6 +205,34 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
         >
           {t('wizard.done.start')}
         </button>
+        {embedderDownloadApi && (
+          <div
+            className="mt-4 border-t border-border pt-3"
+            data-testid="wizard-embedder-download"
+          >
+            <p className="text-xs text-text-secondary">{t('wizard.embedder.download_hint')}</p>
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="wizard-embedder-download-button"
+                disabled={embedderDownload === 'downloading' || embedderDownload === 'done'}
+                onClick={() => void handleDownloadEmbedderModel()}
+                className="px-3 py-1.5 text-xs rounded-radius-sm border border-border text-text hover:bg-bg-hover disabled:opacity-50"
+              >
+                {embedderDownload === 'downloading'
+                  ? t('settings.common.loading')
+                  : embedderDownload === 'done'
+                    ? t('wizard.embedder.downloaded')
+                    : t('wizard.embedder.download_button')}
+              </button>
+              {embedderDownload === 'error' && (
+                <span role="alert" className="text-ui-xs text-error">
+                  {t('wizard.embedder.download_failed')}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

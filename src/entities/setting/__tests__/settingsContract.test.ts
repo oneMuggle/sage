@@ -16,6 +16,10 @@ describe('settings contract', () => {
     );
   });
 
+  it('keeps embedding_mode default on onnx (M1 auto-select default)', () => {
+    expect(settingsRegistry.embedding_mode.defaultValue).toBe('onnx');
+  });
+
   it('does not expose credential-bearing keys in searchable registry metadata', () => {
     const searchable = Object.values(settingsRegistry).filter(
       (metadata) => metadata.visibility !== 'internal',
