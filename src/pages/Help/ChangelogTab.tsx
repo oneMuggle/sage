@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 
@@ -7,6 +7,8 @@ import { parseChangelog, generateSummary } from '../../lib/changelogParser';
 
 export function ChangelogTab() {
   const [expandedVersions, setExpandedVersions] = useState<Set<string>>(new Set(['current']));
+  const [refreshing, setRefreshing] = useState(false);
+  const queryClient = useQueryClient();
 
   const {
     data: changelogResult,
@@ -28,6 +30,23 @@ export function ChangelogTab() {
     staleTime: 5 * 60 * 1000,
   });
   const changelog = changelogResult?.content;
+
+  // 手动刷新：force=true 跳过主进程 6h TTL 缓存（否则按钮在 TTL 内是 no-op）。
+  const handleRefresh = async (): Promise<void> => {
+    setRefreshing(true);
+    try {
+      const forced = await window.electronAPI?.changelogAPI?.readRemote?.(true);
+      if (forced?.content) {
+        queryClient.setQueryData(['changelog-remote'], forced);
+        return;
+      }
+      await refetch();
+    } catch {
+      await refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const { data: availableReleaseNotes = [] } = useQuery({
     queryKey: ['release-notes-list'],
@@ -101,11 +120,11 @@ export function ChangelogTab() {
           <button
             type="button"
             data-testid="changelog-refresh"
-            onClick={() => void refetch()}
-            disabled={isFetching}
+            onClick={() => void handleRefresh()}
+            disabled={refreshing || isFetching}
             className="px-2 py-0.5 rounded border border-border text-text-secondary hover:bg-bg-hover disabled:opacity-50"
           >
-            {isFetching ? '刷新中...' : '刷新'}
+            {refreshing || isFetching ? '刷新中...' : '刷新'}
           </button>
         </div>
       )}

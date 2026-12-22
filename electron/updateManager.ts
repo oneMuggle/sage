@@ -334,23 +334,18 @@ export class UpdateManager {
     if (!this.activeProvider) {
       throw new Error('UpdateManager not initialised');
     }
-    const state = await this.stateManager.getState();
     try {
       const release = await this.activeProvider.checkForUpdates(channel);
-      state.lastCheckTime = new Date().toISOString();
       if (!release) {
         this.lastNormalisedRelease = null;
-        state.updateAvailable = false;
-        state.availableUpdate = null;
-        await this.stateManager.setState(state);
-        this.notifyStateChange(state);
+        await this.applyCheckOutcome({ updateAvailable: false, availableUpdate: null });
         return { updateAvailable: false };
       }
       // Version guard: never offer a downgrade. Mirrors the legacy manifest
       // path, which applies isNewerVersion before reporting an update.
       let isNewer: boolean;
       try {
-        isNewer = this.isNewerVersion(release.version, state.currentVersion);
+        isNewer = this.isNewerVersion(release.version, (await this.stateManager.getState()).currentVersion);
       } catch {
         // Unparseable version - silently report no update rather than
         // surfacing a provider/config problem as an update failure.
@@ -358,21 +353,18 @@ export class UpdateManager {
       }
       if (!isNewer) {
         this.lastNormalisedRelease = null;
-        state.updateAvailable = false;
-        state.availableUpdate = null;
-        await this.stateManager.setState(state);
-        this.notifyStateChange(state);
+        await this.applyCheckOutcome({ updateAvailable: false, availableUpdate: null });
         return { updateAvailable: false };
       }
       this.lastNormalisedRelease = release;
       const firstAsset = release.assets[0];
-      state.updateAvailable = true;
-      state.availableUpdate = {
-        version: release.version,
-        releaseNotes: release.releaseNotes,
-      };
-      await this.stateManager.setState(state);
-      this.notifyStateChange(state);
+      await this.applyCheckOutcome({
+        updateAvailable: true,
+        availableUpdate: {
+          version: release.version,
+          releaseNotes: release.releaseNotes,
+        },
+      });
 
       const config = await this.configManager.getConfig();
       if (config.updateStrategy !== 'manual' && !this.automaticUpdateInProgress) {
@@ -391,12 +383,58 @@ export class UpdateManager {
       // Persist the check attempt but keep any previously-known available
       // update untouched.
       try {
-        state.lastCheckTime = new Date().toISOString();
-        await this.stateManager.setState(state);
+        await this.applyCheckOutcome(null, false);
       } catch {
         // best-effort: never let a state write failure mask the check error
       }
       return { updateAvailable: false, error: message };
+    }
+  }
+
+  /**
+   * 2026-12-22: persist a check outcome by re-reading the latest state first
+   * and merging only the fields this check owns — a stale snapshot taken
+   * before the network call would clobber concurrent writes (e.g. a download
+   * completing and setting pendingUpdate while the check was in flight).
+   * `patch === null` records only lastCheckTime (failed check).
+   */
+  private async applyCheckOutcome(
+    patch: {
+      updateAvailable: boolean;
+      availableUpdate: UpdateState['availableUpdate'];
+    } | null,
+    notify = true,
+  ): Promise<void> {
+    const fresh = await this.stateManager.getState();
+    fresh.lastCheckTime = new Date().toISOString();
+    if (patch) {
+      fresh.updateAvailable = patch.updateAvailable;
+      fresh.availableUpdate = patch.availableUpdate;
+    }
+    await this.stateManager.setState(fresh);
+    if (notify) this.notifyStateChange(fresh);
+  }
+
+  /**
+   * 2026-12-22: locate a previously-downloaded provider installer in
+   * userData/update-cache by matching the pendingUpdate sha512. Returns the
+   * path when the file exists and verifies, else null.
+   */
+  private async resolveCachedInstaller(state: UpdateState): Promise<string | null> {
+    const pending = state.pendingUpdate;
+    if (!pending?.filename || !pending.sha512) return null;
+    if (!/^[a-f0-9]{128}$/i.test(pending.sha512)) return null;
+    const candidate = path.join(
+      app.getPath('userData'),
+      'update-cache',
+      path.basename(pending.filename),
+    );
+    try {
+      const buf = await fs.readFile(candidate);
+      const actual = crypto.createHash('sha512').update(buf).digest('hex');
+      return actual === pending.sha512.toLowerCase() ? candidate : null;
+    } catch {
+      return null;
     }
   }
 
@@ -412,7 +450,17 @@ export class UpdateManager {
     this.automaticUpdateInProgress = true;
     try {
       const state = await this.stateManager.getState();
-      if (state.pendingUpdate?.version !== release.version) {
+      // 2026-12-22: 幂等跳过前确认安装包仍在缓存中（文件被清理/哈希不符则重下），
+      // 避免"跳过下载 → 安装不存在的文件"。
+      let downloadReady = false;
+      if (state.pendingUpdate?.version === release.version) {
+        const cached = await this.resolveCachedInstaller(state);
+        if (cached) {
+          this.providerInstallerPath = this.providerInstallerPath ?? cached;
+          downloadReady = true;
+        }
+      }
+      if (!downloadReady) {
         await this.performProviderDownload(undefined, undefined);
       }
       if (strategy === 'auto-install') {
@@ -909,6 +957,18 @@ export class UpdateManager {
 
     if (!state.pendingUpdate) {
       throw new Error('No pending update to install');
+    }
+
+    // 2026-12-22: providerInstallerPath 只在本进程下载时赋值，重启后为 null；
+    // 若不恢复会落入 updater.quitAndInstall() 空路径（provider 路径从未经
+    // electron-updater 下载）并乐观翻转状态。先按 pendingUpdate 的 sha512
+    // 从 userData/update-cache 找回安装包；找不到则直接失败、保持状态可重试，
+    // 绝不落入 quitAndInstall。
+    if (this.activeProvider && !this.providerInstallerPath) {
+      this.providerInstallerPath = await this.resolveCachedInstaller(state);
+    }
+    if (this.activeProvider && !this.providerInstallerPath) {
+      throw new Error('未找到已下载的安装包（可能已被清理）；请重新检查更新并下载后再安装');
     }
 
     // Prepare the filesystem before committing state. If preparation fails,

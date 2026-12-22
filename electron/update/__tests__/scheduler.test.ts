@@ -124,6 +124,26 @@ describe('UpdateScheduler', () => {
     scheduler.stop();
   });
 
+  it('chunks delays beyond the setTimeout maximum instead of overflowing to 1ms', async () => {
+    const MAX_TIMEOUT_MS = 2_147_483_647;
+    const hours = 800; // 2,880,000,000 ms > MAX_TIMEOUT_MS
+    const manager = makeManager({ hours });
+    const scheduler = new UpdateScheduler(manager as never, { initialDelayMs: 1000 });
+    await scheduler.start();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(manager.checkForUpdates).toHaveBeenCalledTimes(1);
+
+    // First chunk elapses — must NOT fire a check yet.
+    await vi.advanceTimersByTimeAsync(MAX_TIMEOUT_MS);
+    expect(manager.checkForUpdates).toHaveBeenCalledTimes(1);
+
+    // Remaining chunk completes the full 800h delay → second check fires.
+    await vi.advanceTimersByTimeAsync(hours * HOUR_MS - MAX_TIMEOUT_MS);
+    expect(manager.checkForUpdates).toHaveBeenCalledTimes(2);
+    scheduler.stop();
+  });
+
   it('stop() cancels pending timers and unsubscribes from config changes', async () => {
     const manager = makeManager({ hours: 1 });
     const scheduler = new UpdateScheduler(manager as never, { initialDelayMs: 1000 });

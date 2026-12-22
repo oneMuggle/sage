@@ -58,10 +58,11 @@ export class ChangelogService {
     this.now = deps.now ?? Date.now;
   }
 
-  async getChangelog(): Promise<RemoteChangelogResult> {
+  async getChangelog(opts: { force?: boolean } = {}): Promise<RemoteChangelogResult> {
     const now = this.now();
     const cached = await this.readCache();
-    if (cached && now - Date.parse(cached.fetchedAt) < CHANGELOG_CACHE_TTL_MS) {
+    // force=true（手动刷新）跳过 TTL 短路，仍带 ETag 条件请求。
+    if (!opts.force && cached && now - Date.parse(cached.fetchedAt) < CHANGELOG_CACHE_TTL_MS) {
       return { source: 'cache', content: cached.content, fetchedAt: cached.fetchedAt };
     }
     let repo: { owner: string; repo: string } | null = null;

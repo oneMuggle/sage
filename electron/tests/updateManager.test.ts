@@ -1817,6 +1817,8 @@ describe('UpdateManager — provider 路径状态机与自动策略 (2026-12-22)
   });
 
   interface ProviderTestState {
+    currentVersion?: string;
+    pendingInstallAttempt?: unknown;
     updateAvailable?: boolean;
     availableUpdate?: { version: string; releaseNotes?: string } | null;
     lastCheckTime?: string | null;
@@ -2041,6 +2043,98 @@ describe('UpdateManager — provider 路径状态机与自动策略 (2026-12-22)
     await manager.checkForUpdates();
 
     expect(fakeProvider.downloadAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-downloads when the cached installer was removed after a pending download', async () => {
+    const { release, filePath } = await makeInstaller();
+    const fakeProvider = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn().mockResolvedValue(filePath),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider, {
+      strategy: 'auto-download',
+    });
+    await manager.checkForUpdates();
+    expect(fakeProvider.downloadAsset).toHaveBeenCalledTimes(1);
+
+    // Cache cleaned between checks → installer no longer present.
+    await fs.rm(path.join(mockUserData, 'update-cache'), { recursive: true, force: true });
+    await manager.checkForUpdates();
+
+    expect(fakeProvider.downloadAsset).toHaveBeenCalledTimes(2);
+  });
+
+  it('a fresh process reuses the verified cached installer instead of re-downloading', async () => {
+    const { release, filePath } = await makeInstaller();
+    const makeProvider = () => ({
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn().mockResolvedValue(filePath),
+      ping: vi.fn(),
+    });
+    const providerA = makeProvider();
+    const { manager: managerA } = await createProviderManager(() => providerA, {
+      strategy: 'auto-download',
+    });
+    await managerA.checkForUpdates();
+    expect(providerA.downloadAsset).toHaveBeenCalledTimes(1);
+
+    // Simulated restart: new UpdateManager instance, providerInstallerPath = null.
+    const providerB = makeProvider();
+    const { manager: managerB } = await createProviderManager(() => providerB, {
+      strategy: 'auto-download',
+    });
+    await managerB.checkForUpdates();
+
+    expect(providerB.downloadAsset).not.toHaveBeenCalled();
+    const state = await readState();
+    expect(state.pendingUpdate?.version).toBe('9.9.9');
+  });
+
+  it('installUpdate refuses a provider install when the cached installer is gone (no quitAndInstall fallthrough)', async () => {
+    const { release, filePath } = await makeInstaller();
+    const providerA = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn().mockResolvedValue(filePath),
+      ping: vi.fn(),
+    };
+    const { manager: managerA } = await createProviderManager(() => providerA, {
+      strategy: 'manual',
+    });
+    await managerA.checkForUpdates();
+    await managerA.downloadUpdate();
+
+    await fs.rm(path.join(mockUserData, 'update-cache'), { recursive: true, force: true });
+    const providerB = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn(),
+      downloadAsset: vi.fn(),
+      ping: vi.fn(),
+    };
+    const { manager: managerB } = await createProviderManager(() => providerB, {
+      strategy: 'manual',
+    });
+
+    await expect(managerB.installUpdate()).rejects.toThrow(/未找到已下载的安装包/);
+    const state = await readState();
+    expect(state.pendingUpdate?.version).toBe('9.9.9');
+    expect(state.pendingInstallAttempt ?? null).toBeNull();
+    expect(state.currentVersion).toBe('1.0.0');
   });
 
   it('getActiveGithubRepo resolves the builtin GitHub repo when no user provider exists', async () => {

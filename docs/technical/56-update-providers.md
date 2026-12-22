@@ -335,8 +335,8 @@ mock 通过 `page.addInitScript` 注入 `window.electronAPI.providers.{list,get,
 
 ### 11.2 provider 路径状态机对齐 + 自动策略接通
 
-- `UpdateManager.performProviderCheck` 此前只返回 CheckResult **不写 UpdateState**（弹窗永不弹出、重启即丢）。现与 legacy 路径对齐：写入 `lastCheckTime / updateAvailable / availableUpdate{version, releaseNotes}` → `setState` → `notifyStateChange`；检查失败保留既有 `availableUpdate`，只刷新 `lastCheckTime`。
-- 检查到更新后按 `config.updateStrategy` 触发 `runProviderAutomaticUpdate`：`auto-download` 自动下载（幂等：`pendingUpdate.version` 相同则跳过）；`auto-install` 仅 Windows 执行静默安装（NSIS `/S --force-run`），非 Windows 降级为仅下载。
+- `UpdateManager.performProviderCheck` 此前只返回 CheckResult **不写 UpdateState**（弹窗永不弹出、重启即丢）。现与 legacy 路径对齐：写入 `lastCheckTime / updateAvailable / availableUpdate{version, releaseNotes}` → `setState` → `notifyStateChange`；写回前重读最新状态只合并检查字段（避免网络请求期间的并发写入被旧快照覆盖）；检查失败保留既有 `availableUpdate`，只刷新 `lastCheckTime`。
+- 检查到更新后按 `config.updateStrategy` 触发 `runProviderAutomaticUpdate`：`auto-download` 自动下载（幂等：`pendingUpdate.version` 相同且 `userData/update-cache/` 中安装包仍在且 sha512 校验通过才跳过，否则重下）；`auto-install` 仅 Windows 执行静默安装（NSIS `/S --force-run`），非 Windows 降级为仅下载。`installUpdate` 在 provider 路径下若 `providerInstallerPath` 为空（跨重启）会先按 `pendingUpdate` 的 sha512 从 `update-cache` 恢复，恢复失败直接拒绝（保持状态可重试，绝不落入 `updater.quitAndInstall()` 空路径）。
 - 新增 `update:get-state` IPC（`UpdateManager.getState()`）+ preload `updates.getState()`；`UpdateDialog` 挂载时拉一次初始状态 hydration（事件可能先到时不覆盖）。
 
 ### 11.3 定时/启动自动检查调度器
@@ -361,7 +361,7 @@ mock 通过 `page.addInitScript` 注入 `window.electronAPI.providers.{list,get,
 - **缓存**：`userData/changelog-cache.json` = `{ etag?, fetchedAt, content }`；TTL 6h，过期后带 `If-None-Match`（304 → 刷新 fetchedAt）。
 - **校验**：响应 ≤ 2MB、包含 `## [` 版本段。纯文本读取，无执行面。
 - **降级顺序**：新鲜缓存 → 远端 → 过期缓存（`stale: true`）→ 打包内本地 `CHANGELOG.md`。
-- **IPC/前端**：`sage:changelog:read-remote` → `{ source: 'remote'|'cache'|'local', content, fetchedAt?, stale? }`（`sage:changelog:read` 保留为本地兜底）；preload `changelogAPI.readRemote()`；`ChangelogTab` 改走远端，来源栏显示来源/更新时间 + 刷新按钮，`readRemote` 缺失时回退 `read()`。
+- **IPC/前端**：`sage:changelog:read-remote` → `{ source: 'remote'|'cache'|'local', content, fetchedAt?, stale? }`（`sage:changelog:read` 保留为本地兜底）；payload `{force: true}`（preload `changelogAPI.readRemote(true)`）跳过 TTL 短路供手动刷新；`ChangelogTab` 改走远端，来源栏显示来源/更新时间 + 刷新按钮（force 刷新），`readRemote` 缺失时回退 `read()`。
 
 ### 11.5 链路修复
 

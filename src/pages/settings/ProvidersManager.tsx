@@ -163,8 +163,7 @@ export function ProvidersManager(): JSX.Element {
       channelMap: { stable: true, beta: true, alpha: true },
       // 2026-12-22: 非 generic-http 源默认开启资产签名校验（fail-closed）；
       // generic-http 恒为 true（协议要求）。
-      requireArtifactSignature:
-        providerType === 'generic-http' ? true : requireArtifactSignature,
+      requireArtifactSignature: providerType === 'generic-http' ? true : requireArtifactSignature,
     };
     if (providerType === 'github' || providerType === 'gitee') {
       config.owner = owner.trim();

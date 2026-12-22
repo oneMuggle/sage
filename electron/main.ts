@@ -2489,11 +2489,16 @@ async function registerIpcHandlers(): Promise<void> {
 
   // 2026-12-22: 从公开仓库拉取最新 CHANGELOG（6h 缓存 + ETag；失败降级到
   // 过期缓存 / 打包内本地文件，降级语义见 remoteChangelog.ts）。
-  ipcMain.handle('sage:changelog:read-remote', async (evt) => {
+  // payload.force=true（手动刷新）跳过 TTL 短路强制走一次网络请求。
+  ipcMain.handle('sage:changelog:read-remote', async (evt, payload?: unknown) => {
     if (!isTrustedRenderer(evt.sender)) {
       throw new Error('未授权的窗口请求');
     }
-    return getChangelogService().getChangelog();
+    const force =
+      typeof payload === 'object' &&
+      payload !== null &&
+      (payload as { force?: unknown }).force === true;
+    return getChangelogService().getChangelog({ force });
   });
 
   ipcMain.handle('sage:changelog:read-release-notes', (evt, version: string) => {

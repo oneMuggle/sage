@@ -863,8 +863,12 @@ const electronAPI = {
   changelogAPI: {
     read: (): Promise<string> => ipcRenderer.invoke('sage:changelog:read') as Promise<string>,
     // 2026-12-22: 远端 CHANGELOG 拉取（缓存/本地兜底见返回的 source 字段）。
-    readRemote: (): Promise<RemoteChangelogResult> =>
-      ipcRenderer.invoke('sage:changelog:read-remote') as Promise<RemoteChangelogResult>,
+    // force=true（手动刷新）跳过主进程 6h TTL 短路。
+    readRemote: (force?: boolean): Promise<RemoteChangelogResult> =>
+      ipcRenderer.invoke(
+        'sage:changelog:read-remote',
+        force ? { force: true } : undefined,
+      ) as Promise<RemoteChangelogResult>,
     readReleaseNotes: (version: string): Promise<string | null> =>
       ipcRenderer.invoke('sage:changelog:read-release-notes', version) as Promise<string | null>,
     listReleaseNotes: (): Promise<string[]> =>

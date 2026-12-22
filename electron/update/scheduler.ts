@@ -4,6 +4,8 @@ import type { UpdateManager } from '../updateManager';
 
 export const DEFAULT_INITIAL_DELAY_MS = 60_000;
 const HOUR_MS = 60 * 60 * 1000;
+/** Node setTimeout 上限 (2^31 - 1 ms)；超出会溢出为 1ms 并触发检查循环。 */
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export interface UpdateSchedulerOptions {
   /** Delay before the first automatic check after start() (default 60s). */
@@ -72,9 +74,16 @@ export class UpdateScheduler {
     this.clearTimer();
     if (!this.started) return;
     const generation = this.generation;
+    const chunk = Math.min(delayMs, MAX_TIMEOUT_MS);
     this.timer = setTimeout(() => {
+      if (!this.started || generation !== this.generation) return;
+      if (delayMs > chunk) {
+        // 超长间隔分段重排（不提前检查、不溢出成 1ms 循环）。
+        void this.arm(delayMs - chunk);
+        return;
+      }
       void this.fire(generation);
-    }, delayMs);
+    }, chunk);
     // Never keep the app alive just for an update check.
     const maybeUnref = this.timer as unknown as { unref?: () => void };
     maybeUnref.unref?.();

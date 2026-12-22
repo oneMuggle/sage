@@ -82,7 +82,8 @@ export function registerUpdateIpc(
   register('update:get-config', async (event) => {
     requireTrusted(event as IpcMainInvokeEvent);
     return updateManager.getConfig();
-  });  register('update:set-channel', async (event, payload?: unknown) => {
+  });
+  register('update:set-channel', async (event, payload?: unknown) => {
     requireTrusted(event as IpcMainInvokeEvent);
     if (typeof payload !== 'string' || !UPDATE_CHANNELS.includes(payload as UpdateChannel)) {
       throw new Error('无效的更新渠道');

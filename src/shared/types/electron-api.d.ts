@@ -11,9 +11,11 @@
  */
 
 import type { DataDirMigrateResult, DataDirState } from '../../../electron/dataDirIpc';
+import type { RemoteChangelogResult } from '../../../electron/remoteChangelog';
 import type { UpdateChannel, UpdateConfig, UpdateStrategy } from '../../../electron/updateConfig';
 import type { UpdateStateChangedEvent } from '../../../electron/updateIpc';
 import type { CheckResult } from '../../../electron/updateManager';
+import type { UpdateState } from '../../../electron/updateState';
 import type { RemoteMcpElectronApiBridge } from '../api/remoteMcpApi';
 import type {
   JournalFillFromContentRequest,
@@ -937,8 +939,8 @@ export interface ElectronAPI {
   /** 更新日志 API — 读取 CHANGELOG.md 和用户友好的 release-notes */
   changelogAPI?: {
     read: () => Promise<string>;
-    /** 2026-12-22: 从公开仓库拉取最新 CHANGELOG（缓存/本地兜底见 source 字段）。 */
-    readRemote: () => Promise<RemoteChangelogResult>;
+    /** 2026-12-22: 从公开仓库拉取最新 CHANGELOG（缓存/本地兜底见 source 字段）。force=true 跳过主进程 TTL 缓存。 */
+    readRemote: (force?: boolean) => Promise<RemoteChangelogResult>;
     readReleaseNotes: (version: string) => Promise<string | null>;
     listReleaseNotes: () => Promise<string[]>;
   };

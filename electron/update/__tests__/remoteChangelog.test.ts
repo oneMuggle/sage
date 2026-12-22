@@ -19,11 +19,7 @@ import {
 const CHANGELOG_TEXT = '# Changelog\n\n## [v1.0.0] - 2026-12-01\n\n- feat(example): 示例\n';
 const REPO = { owner: 'oneMuggle', repo: 'sage' };
 
-function makeResponse(opts: {
-  status?: number;
-  body?: string;
-  etag?: string;
-}): {
+function makeResponse(opts: { status?: number; body?: string; etag?: string }): {
   ok: boolean;
   status: number;
   text: () => Promise<string>;
@@ -93,6 +89,22 @@ describe('ChangelogService', () => {
     expect(result.source).toBe('cache');
     expect(result.content).toBe(CHANGELOG_TEXT);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('force=true bypasses the fresh-cache short circuit (manual refresh)', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(makeResponse({ body: CHANGELOG_TEXT, etag: 'W/"e1"' }))
+      .mockResolvedValueOnce(makeResponse({ status: 304 }));
+    const service = makeService({ fetchImpl: fetchImpl as never });
+    await service.getChangelog();
+
+    // Still within TTL, but the user pressed refresh.
+    const result = await service.getChangelog({ force: true });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(result.source).toBe('remote');
+    expect(result.content).toBe(CHANGELOG_TEXT);
   });
 
   it('sends If-None-Match on TTL expiry and reuses cached content on 304', async () => {

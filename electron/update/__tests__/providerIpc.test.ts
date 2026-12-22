@@ -1,16 +1,20 @@
 import { describe, it, expect, vi } from 'vitest';
 import { registerProviderIpc } from '../../../electron/update/providerIpc';
 
+type IpcHandler = (event: unknown, payload?: unknown) => unknown;
+
 function setup() {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const handlers: Record<string, any> = {};
+  const handlers: Record<string, IpcHandler> = {};
   const store = {
     add: vi.fn(async () => 'new-id'),
     get: vi.fn(async () => null),
     update: vi.fn(async () => undefined),
   };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ipcMain = { handle: (ch: string, h: any) => { handlers[ch] = h; } };
+  const ipcMain = {
+    handle: (ch: string, h: IpcHandler) => {
+      handlers[ch] = h;
+    },
+  };
   registerProviderIpc(ipcMain as never, {
     providerStore: store as never,
     updateManager: {} as never,
@@ -21,12 +25,17 @@ function setup() {
 
 describe('providerIpc', () => {
   it('registers all 8 channels', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const handlers: Record<string, any> = {};
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const ipcMain = { handle: (ch: string, h: any) => { handlers[ch] = h; } };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    registerProviderIpc(ipcMain as any, { providerStore: {} as any, updateManager: {} as any, isTrustedSender: () => true });
+    const handlers: Record<string, IpcHandler> = {};
+    const ipcMain = {
+      handle: (ch: string, h: IpcHandler) => {
+        handlers[ch] = h;
+      },
+    };
+    registerProviderIpc(ipcMain as never, {
+      providerStore: {} as never,
+      updateManager: {} as never,
+      isTrustedSender: () => true,
+    });
     expect(handlers['provider:list']).toBeDefined();
     expect(handlers['provider:get']).toBeDefined();
     expect(handlers['provider:add']).toBeDefined();
@@ -144,6 +153,50 @@ describe('providerIpc', () => {
         { id: 'gh', patch: { config: { excludeTagPatterns: ['['] } } },
       ),
     ).rejects.toThrow(/无效正则/);
+    expect(store.update).not.toHaveBeenCalled();
+  });
+
+  it('persists the merged config on a partial provider:update (keeps owner/repo/channelMap)', async () => {
+    const { handlers, store } = setup();
+    store.get.mockResolvedValueOnce({
+      id: 'gh',
+      type: 'github',
+      displayName: 'GH',
+      enabled: true,
+      isDefault: false,
+      createdAt: '',
+      updatedAt: '',
+      config: {
+        owner: 'oneMuggle',
+        repo: 'sage',
+        channelMap: { stable: true },
+        requireArtifactSignature: true,
+      },
+    } as never);
+    await handlers['provider:update'](
+      { sender: {} },
+      { id: 'gh', patch: { config: { excludeTagPatterns: ['-win7$'] } } },
+    );
+
+    expect(store.update).toHaveBeenCalledWith(
+      'gh',
+      expect.objectContaining({
+        config: expect.objectContaining({
+          owner: 'oneMuggle',
+          repo: 'sage',
+          channelMap: { stable: true },
+          requireArtifactSignature: true,
+          excludeTagPatterns: ['-win7$'],
+        }),
+      }),
+    );
+  });
+
+  it('rejects a non-object patch.config on provider:update', async () => {
+    const { handlers, store } = setup();
+    await expect(
+      handlers['provider:update']({ sender: {} }, { id: 'gh', patch: { config: 'oops' } }),
+    ).rejects.toThrow(/无效的更新源配置/);
     expect(store.update).not.toHaveBeenCalled();
   });
 });
