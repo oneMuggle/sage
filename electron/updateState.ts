@@ -132,7 +132,7 @@ export class StateManager {
       lastKnownGoodInstallDate: new Date().toISOString(),
       crashCount: 0,
       rollbackWindowDays: 7,
-      updateStrategy: 'auto-download',
+      updateStrategy: 'manual',
       lastCheckTime: null,
       updateAvailable: false,
       availableUpdate: null,

@@ -146,7 +146,8 @@ export class ConfigManager {
   }
   private getDefaultConfig(): UpdateConfig {
     return {
-      updateStrategy: 'auto-download',
+      // 2026-12-22: 自动下载/静默升级默认都不勾选 —— 一切自动动作需用户显式开启。
+      updateStrategy: 'manual',
       channel: 'stable',
       rollbackWindowDays: 7,
       autoRollbackThreshold: 3,

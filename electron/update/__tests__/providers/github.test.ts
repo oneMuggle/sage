@@ -1,5 +1,19 @@
 // electron/update/__tests__/providers/github.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+
+const { electronUserDataDir } = vi.hoisted(() => ({
+  electronUserDataDir: '/tmp/sage-github-download-test',
+}));
+vi.mock('electron', () => ({
+  app: {
+    getPath: (name: string) => {
+      if (name === 'userData') return electronUserDataDir;
+      throw new Error(`Unknown path: ${name}`);
+    },
+  },
+}));
 
 import { createGithubReleasesProvider } from '../../../../electron/update/providers/github';
 
@@ -435,5 +449,47 @@ describe('GitHubReleasesProvider', () => {
     await p.checkForUpdates('stable');
     const opts = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
     expect(opts.headers.Authorization).toBe('Bearer ghp_xxx');
+  });
+
+  it('downloadAsset writes into userData/update-cache instead of cwd-relative cache/', async () => {
+    await fs.rm(electronUserDataDir, { recursive: true, force: true });
+    const bytes = Buffer.from('installer-bytes');
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () =>
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    });
+    const provider = createGithubReleasesProvider({
+      id: 'p',
+      displayName: 'GH',
+      config: {
+        owner: 'o',
+        repo: 'r',
+        channelMap: { stable: true },
+        requireArtifactSignature: true,
+      },
+    });
+
+    const filePath = await provider.downloadAsset(
+      {
+        version: '1.2.3',
+        channel: 'stable',
+        publishedAt: '2026-12-22T00:00:00Z',
+        assets: [
+          {
+            id: '7',
+            name: 'Sage-Setup-1.2.3.exe',
+            size: bytes.length,
+            downloadUrl: 'https://example.com/Sage-Setup-1.2.3.exe',
+          },
+        ],
+      },
+      '7',
+    );
+
+    expect(filePath).toBe(path.join(electronUserDataDir, 'update-cache', 'sage-update-1.2.3.tmp'));
+    expect(await fs.readFile(filePath)).toEqual(bytes);
+    await fs.rm(electronUserDataDir, { recursive: true, force: true });
   });
 });
