@@ -2524,7 +2524,15 @@ from backend.literature.router import (
     create_literature_sites_router,
 )
 
-app.include_router(create_literature_router())
+
+def _literature_llm_provider():
+    """文献 run /auto 端点的 LLM 客户端工厂（未配置 → None → 503）。"""
+    from backend.orchestration.llm_factory import build_llm_client_from_settings
+
+    return build_llm_client_from_settings()
+
+
+app.include_router(create_literature_router(llm_provider=_literature_llm_provider))
 app.include_router(create_literature_sites_router())
 
 

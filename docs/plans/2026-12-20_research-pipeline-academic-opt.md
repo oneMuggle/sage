@@ -202,8 +202,8 @@
 ## 5. 实施步骤（建议批次）
 
 - [x] **M1（P0 批次）**：P0-4 完整性门升级（改动最小、安全收益最大）→ P0-3 修订防漂移（纯函数）→ P0-2 claim 级引用审计 → P0-1 新颖性核验（2026-12-20 已实施，见 §8）
-- [ ] **M2（P1 批次）**：P1-1 审稿升级 → P1-3 引用存在性门 → P1-5 写作规则库 → P1-2 PRISMA 双筛 → P1-4 选题门禁 → P1-6 导出统一
-- [ ] **M3（P2 批次）**：按需择取 P2-1（编排）→ P2-2（评测）→ P2-3（STORM）→ P2-4（多产物/图表）→ P2-5/6/7
+- [x] **M2（P1 批次）**：P1-1 审稿升级 → P1-3 引用存在性门 → P1-5 写作规则库 → P1-2 PRISMA 双筛 → P1-4 选题门禁 → P1-6 导出统一（2026-12-21 已实施，见 §9）
+- [x] **M3（P2 批次）**：按需择取 P2-1（编排）→ P2-2（评测）→ P2-3（STORM）→ P2-4（多产物/图表）→ P2-5/6；P2-7 专利线不做（2026-12-21 已实施，见 §10）
 - 每项均附 benchmark 新类，确保全部走「确定性门禁 + 有标签样例」的既有评测轨道（`backend/research_pipeline/benchmark.py` + `benchmark_cases.json`），并同步 main / release/win7 双分支。
 
 ## 6. 风险评估与依赖
@@ -336,3 +336,62 @@
 - [x] benchmark 全绿（18 类 95 例：新增 citation_verification 6 / prisma_dual 4 / ideation_contract 4 / citation_format 2）
 - [x] 受影响 pytest 全绿（sage-backend 931 passed；win7 同步时再跑 sage-backend-py38 + py38 守卫）
 - [x] ruff / architecture-check / 前端 tsc+vitest / 技术文档同步（§191 §193 §195 §198 §199 §202 + README）
+
+---
+
+## 10. M3（P2 批次）实施设计
+
+> 分支：`feat/research-pipeline-academic-m3`（worktree `.worktrees/feat-research-pipeline-academic-m3`，基于 main `725c7bacd`，M1/M2 已合入）
+> 约束：`research_pipeline/router.py` 753/800、`research_writing/router.py` 787/800、`benchmark.py` 715/800——新逻辑一律进新模块 / 子路由。
+> 沿用 M1/M2 约定：纯函数 + benchmark 新类 + py38 原生 typing（win7 同步时 PEP 604 守卫会拒 `X | Y` 注解）。
+> 边界：**P2-7 专利线不做**（不在科研流水线范围，保持 YAGNI）。
+
+### M3-1 文献内核并发锁 + 失效传播（P2-1 ①⑤）
+- 新 `backend/literature/run_lock.py`：`acquire_run_lock(run_dir, *, pid, now, stale_after, token)` 上下文管理器——`run.lock`（JSON：pid/owner/token/acquired_at/heartbeat_at/heartbeat_epoch）；`os.open(O_CREAT|O_EXCL)` 原子建锁；锁存在且心跳未超过 `stale_after`（默认 300s，env `SAGE_LITERATURE_LOCK_STALE_SECONDS`）→ `RunLockBusy`；过期 → 接管（记 takeovers）；`heartbeat()` 刷新；释放仅当 token 相符（不删别人的锁）。`lock_status(run_dir, now)` 只读查询。
+- 挂点：`transactions.prepare` / `transactions.record` / `commands.run_stage` 均包在锁内；`RunLockBusy` → `PipelineError("run_locked")`（router 映射 409）。`GET /{run_id}` payload 增 `lock`。
+- 新 `backend/literature/pipeline/invalidation.py`：`detect_stale_stages(run_dir)`——对每个已记录 receipt 的阶段，比对 receipt/request 记录的输入 sha 与当前文件 sha（`stale_inputs` / `modified_output` / `missing_file`）；navigator 对 stale 阶段不跳过并附 `Finding("stale_inputs")`（失效传播：上游重跑 → 下游自动变回未满足）；`GET /{run_id}` 增 `stale_stages`。
+- benchmark 新类 `literature_kernel`（锁取得/忙拒/过期接管/错 token 释放幂等 + stale 检测/传播）。
+
+### M3-2 LLM 步骤自动执行（P2-1 ②）
+- 新 `backend/literature/pipeline/auto_runner.py`：`build_stage_messages(run_dir, stage, request, max_input_chars=8000)`（prompt.md + 输入文件（截断）+ request_id 协议）；`parse_stage_result(raw, request_id)`（围栏容忍；缺 request_id 补填；不一致 → error）；`async run_auto(run_dir, llm_call, max_steps=4)`——next_step 驱动：LLM 步 → prepare → llm_call → parse → record；COMMAND 步 → run_stage；USER_STEP/TERMINAL/失败 → 停；返回 {steps, stopped_reason, next}。
+- `literature/router.py`：`create_literature_router(llm_provider=None)`；`POST /{run_id}/auto`（max_steps 1–8，默认 1；无 LLM → 503）。
+- 前端：RunsPanel llm_step 分支加「自动执行」按钮（`literatureApi.autoRun` + IPC `literature_run_auto` + manifest 再生）。
+- benchmark：`literature_auto`（fake llm：合法结果→ok；坏 JSON→parse_error；request_id 不一致→contract_rejected；command 步自动跑）。
+
+### M3-3 来源/事实池统一协议 + 双项目桥接 + 规划大纲 hint（P2-1 ③④）
+- 新 `backend/research_pipeline/source_pool.py`：`PoolPaper`/`PoolFact`；adapter `pool_from_literature_papers` / `pool_from_passport_corpus` / `pool_from_orch_facts`；`merge_pools`（DOI / 归一标题+年去重，记 duplicate origins）；`pool_stats`。
+- 新 `backend/research_pipeline/stage_bridge.py`：`PHASE_TO_STAGES`（6 阶段 → 9 阶段多对一）、`pipeline_stage_to_phase`、`project_phase_for_completed`（由已完成阶段集合推当前 ResearchPhase）、`bridge_report(project_phase, pipeline_stage)`。
+- 新 `backend/research_pipeline/outline_hint.py`：`outline_hint_from_planning_items(items)`（level ≤2 → sections；id `s01…`；无项 → None），`research_pipeline_tool._do_outline` 在 passport 无 outline_hint 时回退规划大纲。
+- benchmark 新类 `source_pool`。
+
+### M3-4 评测体系升级（P2-2）
+- 新 `backend/research_pipeline/measurement.py`：held-out 测量信封——`build_envelope(experiment_id, rubric_text, judge_results, adjudicated=None)`（rubric_sha256、judge_families 去重、replicates、agreement 重算、raw 与裁定并列）、`not_run_envelope(experiment_id, reason)`（NOT_RUN 一等公民）、`validate_envelope`（家族 ≥2 / replicate ≥2 / sha256 形状 / agreement 一致）。
+- 新 `backend/research_writing/citation_metrics.py`：`citation_f1(cited_keys, gold_keys, p0_keys=())`（precision/recall/f1 + missing_p0 + p0_recall）+ `citation_f1_from_text`；接入 `agentic_eval` writing 用例结果（新增 `citation_f1` 字段，不改 `ok` 语义）。
+- 新 `backend/research_pipeline/sxs_eval.py`：`run_sxs_pair(left, right, judge_call, rubric)` 正反两序成对评测（`parse_sxs_verdict`、`aggregate_sxs` 位置偏置不一致 → tie + position_bias）。
+- 文档：`docs/technical/244-research-capability-matrix.md`（机制 → 证据等级 → 可声明上限）+ README 行。
+- benchmark 新类 `measurement`（envelope 合法性 / NOT_RUN）+ `citation_metrics` + `sxs_eval`。
+
+### M3-5 STORM 视角提问（P2-3）
+- 新 `backend/literature/perspective.py`：`parse_personas(raw, max_personas=3)`（宽容解析）、`build_persona_prompt(topic)`、`compress_dialogue_history(turns, recent=4, max_words=2500)`（近 4 轮全文、旧轮只留问题——STORM 压缩）、`unused_evidence_questions(used_urls, results, limit=3)`（未被引用的相关结果打分出题）、`build_persona_queries(topic, personas, llm_call)`。
+- `wiki/deep_research.py`：`generate_search_queries(..., perspectives=False, persona_llm_call=None)` 可选视角增强（默认关闭，不改变现有行为）。
+- benchmark 新类 `perspective_queries`。
+
+### M3-6 图表 trace + 演示实测 QA（P2-4）
+- 新 `backend/research_pipeline/figure_trace.py`：`FigureTraceEntry`（artifact_id/source_data/transformation{script,hash}|pointer/caption_claim/supported_claims/limitations——6 必填 key）、`parse_figure_table_trace(raw)`、`validate_trace_entries(entries)`（缺 key→FAIL；vague transformation→untraceable）、`cross_check_manuscript(entries, draft)`（双向：列出 claim 必须引用该 artifact；稿件对该 artifact 的使用必须列出；limitation 可见性；block vs advisory 分级）。
+- 新 `backend/research_writing/presentation_qa.py`：`classify_fill_ratio`（OVERFLOW>1.10 / SPILLAGE 1.00–1.10 / FULL 0.90–1.00 / SPARSE 0.70–0.90 / EMPTY<0.70）+ `inspect_pptx_bytes(data)`（python-pptx 读文本框几何 + 字号估算行数 → fullRatio 分档 + 溢出/稀疏汇总）——`enhancements_router` presentation 响应增 `qa`。
+- benchmark 新类 `figure_trace` 与 `presentation_qa`。
+
+### M3-7 文稿多版本留痕（P2-5）
+- 迁移 v53 `writing_draft_versions`（session_id/version/draft/char_count/created_at，幂等）+ `research_writing/store.py`：`update_session` 草稿变更时自动快照（按 session 递增 version）；`list_draft_versions` / `get_draft_version` / `restore_draft_version`（恢复 = 快照当前 + 回写旧稿）。
+- 新子路由 `research_writing/draft_router.py`：`GET /sessions/{id}/draft-versions`、`GET /sessions/{id}/draft-versions/{version}`、`POST /sessions/{id}/draft-versions/{version}/restore`（挂在主 router，避开 787/800 棘轮）。
+- 测试：store round-trip + 恢复 + 迁移幂等。
+
+### M3-8 Skill 分层瘦身（P2-6）
+- 参照 research-ideation 先例，把长 shipped skill 的可选大块移入 `references/`：`paper-writing`、`cnki-research`、`academic-search`（SKILL.md 保留核心路由 + 按需引用指针）。
+- 测试：shipped skills 装载 / 资源索引断言。
+
+### M3 验收
+- [x] benchmark 全绿（27 类 140 例：新增 9 类 45 例 —— literature_kernel 7 / literature_auto 5 / source_pool 5 / measurement 5 / citation_metrics 4 / sxs_eval 4 / perspective_queries 4 / figure_trace 6 / presentation_qa 5；评估器拆到 `benchmark_ext_m3.py`，`benchmark_ext.py` 保留 M2 评估器 + `EXT_EXPECTED_KEYS`）
+- [x] 受影响 pytest 全绿（research_pipeline+research_writing+tools 756 + literature/skills/deep_research/migrations 429 + literature 全套 652；review 修复后 994 复跑通过；ruff 通过；architecture-check 通过——main.py / test_schema_migrations.py 基线随棘轮协议 +8/+41；前端 tsc + vitest 22 + prettier 通过；py38 守卫 0 违规 + hazard 扫描 0）
+- [x] 技术文档同步（182 §九/§十一、191 端点表、199 §九、202 §七、新 244 能力矩阵 + README 行）
+- [x] review 修复（4 HIGH：run.lock 写入窗口/接管守卫串行化/inode 释放/自动心跳线程；失效检测 request_superseded 防 prepare 洗白；assembled/gates/export receipt 记真实输入；2 MEDIUM：auto_runner 降级不中止 + run_locked stopped_reason + 线程池卸载；3 LOW：source_pool DOI 去重登记标题、figure_trace 归一化 artifact 匹配、benchmark `_case_int`）

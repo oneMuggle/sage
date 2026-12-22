@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import secrets
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.literature.pipeline_models import outline_from_dict
+from backend.literature.run_lock import RunLockBusy, acquire_run_lock
 from backend.literature.run_store import atomic_write_text, read_json, write_json
 
 from .phases import find_phase, validate_section_id
@@ -110,13 +112,29 @@ def _require_llm_stage(rd: Path, stage: str):
     return phase
 
 
+@contextmanager
+def _run_lock(rd: Path):
+    """事务级 run 咨询锁：忙 → PipelineError("run_locked")。"""
+    try:
+        with acquire_run_lock(rd):
+            yield
+    except RunLockBusy as exc:
+        raise PipelineError("run_locked", str(exc)) from exc
+
+
 def prepare(run_dir: Path, stage: str) -> ProvenanceRequest:
+    """为阶段 prepare 请求（持 run.lock）；幂等语义见 _prepare_unlocked。"""
+    rd = Path(run_dir)
+    with _run_lock(rd):
+        return _prepare_unlocked(rd, stage)
+
+
+def _prepare_unlocked(rd: Path, stage: str) -> ProvenanceRequest:
     """为阶段 prepare 请求：写 prompt.md + request.json。
 
     幂等：若已存在 request 且输入 sha256 全匹配，直接返回旧 request。
     输入变更 → 新 request_id。
     """
-    rd = Path(run_dir)
     phase = _require_llm_stage(rd, stage)
 
     inputs = _snapshot_inputs(rd, phase.inputs)
@@ -256,14 +274,22 @@ def _write_receipt(
     })
 
 
-def record(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早退，语义互斥
+def record(
     run_dir: Path, stage: str, result_payload: dict,
+) -> RecordOutcome:
+    """把 result.json 内容发布为产物（持 run.lock）；契约见 _record_unlocked。"""
+    rd = Path(run_dir)
+    with _run_lock(rd):
+        return _record_unlocked(rd, stage, result_payload)
+
+
+def _record_unlocked(  # noqa: PLR0911 — 每条契约拒绝 + 各发布结论各自早退，语义互斥
+    rd: Path, stage: str, result_payload: dict,
 ) -> RecordOutcome:
     """把 result.json 内容发布为产物，跑校验器，写 receipt。
 
     五条契约（含 4b：产物非空 / 大纲结构合法）任一失败 → 拒绝、不落盘、不消耗重试预算。
     """
-    rd = Path(run_dir)
     _require_llm_stage(rd, stage)  # 未知/非 LLM stage → PipelineError
 
     # ── 契约 1: request 存在且 request_id 一致 ────────────────

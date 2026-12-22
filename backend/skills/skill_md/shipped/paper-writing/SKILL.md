@@ -48,36 +48,15 @@ triggers: []
 
 ### 4. 生成 docx（office_create 一次成形）
 
-调 `office_create`（doc_type=word），content 结构：
-
-```json
-{
-  "title": "论文标题",
-  "format_spec": {
-    "page": {"size": "A4", "margins_cm": {"top": 2.5, "bottom": 2.5, "left": 3.0, "right": 3.0}},
-    "body": {"font_size_pt": 12, "line_spacing": 1.5, "first_line_indent_cm": 0.74},
-    "headings": {"h1": {"font_size_pt": 15, "bold": true}},
-    "footer": {"page_number": true},
-    "numbering": true,
-    "toc": {},
-    "figure_index": {},
-    "table_index": {}
-  },
-  "metadata": {"author": "作者名", "keywords": "关键词1；关键词2"}
-  "references": [{"key": "zhang2023", "ref_type": "journal", "title": "...", "authors": ["..."], "year": "2023", "source": "..."}],
-  "citation_style": "gbt7714",
-  "paragraphs": [
-    {"text": "引言", "heading": "h1"},
-    {"text": "如文献所述……", "citations": ["zhang2023"]}
-  ]
-}
-```
+调 `office_create`（doc_type=word），content 为
+`{title, format_spec, metadata, references, citation_style, paragraphs}`
+——完整 JSON 字段形状与要点读 `references/docx-content-schema.md`。
 
 要点：`format_spec` 只在用户明示格式要求时才细配；参考文献节自动生成，
 标题不要写"参考文献"段；标题文本不要手写编号（numbering 引擎生成）。
 `toc`/`figure_index`/`table_index` 需要目录/插图清单/表格清单时才加；
-生成时在 office_create 带 `refresh_toc: true`（需本机 Word + pywin32），
-交付即真页码，无需手动更新域。
+生成时在 office_create 带 `refresh_toc: true`（需本机 Word + pywin32，
+或事后调 `office_refresh_toc`），交付即真页码，无需手动更新域。
 
 ### 5. 自检与修复（交付前必做）
 
@@ -88,30 +67,12 @@ triggers: []
   references 后重新生成；
 - 迭代直到 `ok=true` 或用户接受。
 
-## 版式补充能力
+## 按需参考
 
-- 标题层级支持 h1-h5（四级/五级标题编号 1.1.1.1 自动续排）
-- 首页不同页眉页脚（封面页无页眉/不同页脚，first_page_different）
-- 奇偶页页眉页脚（odd_even_pages，书籍排版场景）
-- 横排分节（section_breaks：宽表格页单独横排，其余纵向）
-- 目录域（toc）+ **真页码刷新**：office_create 带 `refresh_toc: true`
-  或事后调 `office_refresh_toc`（Word COM）；无 Word 环境在 Word 里
-  Ctrl+A → F9 手动更新
-- 图表目录（figure_index / table_index：插图清单/表格清单各占一页，
-  收录 SEQ 题注；随刷新域一并得真页码）
-- 交叉引用占位符（{{fig:题注}}/{{tbl:题注}} → REF 域，见第 2 步）
-- 嵌入照片/扫描件 >8MB 时，本机装有 Pillow 会自动压缩到阈值内
-  （`pip install -r backend/requirements-optional.txt`）；未安装则
-  >10MB 的图会被拒绝，请先手工压缩
-
-## 数据表附表（可选）
-
-论文需要数据附表（问卷统计/实验数据）时，用 `office_create`（doc_type=excel）
-生成 xlsx：`header_style` 表头样式、`freeze_header` 冻结首行、
-`autofit_columns` 自适应列宽、`number_formats` 数字格式（金额/百分比）、
-`conditional_formats` 数据条/色阶、`data_validations` 下拉选项、
-`print_setup` 打印横向单页宽——跟 Sage 说需求即可，无需手写格式。
-文档核心属性（作者/主题/关键词，`metadata`）与 Word 侧同款支持。
+- 执行第 4 步、需要 office_create content 的完整字段形状（JSON 示例 + 要点）时，
+  读 `references/docx-content-schema.md`
+- 用户要求进阶版式（页眉页脚 / 分节 / 图表目录 / 真页码刷新）或数据附表
+  （问卷统计 / 实验数据 xlsx）时，读 `references/format-capabilities.md`
 
 ## 不做的事（YAGNI）
 

@@ -79,6 +79,22 @@ export interface LiteratureRecordOutcome {
   receipt_path: string | null;
 }
 
+export interface LiteratureAutoStep {
+  stage: string;
+  kind: 'llm' | 'command';
+  code: string;
+  ok: boolean;
+  error?: string;
+  findings?: string[];
+  degraded?: boolean;
+}
+
+export interface LiteratureAutoResult {
+  steps: LiteratureAutoStep[];
+  stopped_reason: string;
+  next: LiteratureStep;
+}
+
 export interface LiteraturePassportManifest {
   schema_version: string;
   run_id: string;
@@ -192,6 +208,18 @@ export const literatureApi = {
       return await invoke('literature_run_next', {
         workspace_path: workspacePath,
         run_id: runId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  async autoRun(workspacePath: string, runId: string, maxSteps = 1): Promise<LiteratureAutoResult> {
+    try {
+      return await invoke('literature_run_auto', {
+        workspace_path: workspacePath,
+        run_id: runId,
+        max_steps: maxSteps,
       });
     } catch (error) {
       throw handleApiError(error);

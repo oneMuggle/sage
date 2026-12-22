@@ -175,6 +175,7 @@ async def _run_writing_case(
             "unknown_keys": [],
             "content": "",
             "verification": {},
+            "citation_f1": {},
         }
 
     verification = draft.verification or {}
@@ -184,12 +185,21 @@ async def _run_writing_case(
         and bool(verification.get("ok"))
         and draft.word_count > 0
     )
+    # P2-2 ②：citation F1（gold = 本节 source_keys；P0 必引 = source_keys 全集）。
+    from backend.research_writing.citation_metrics import citation_f1_from_text
+
+    citation_metrics = citation_f1_from_text(
+        draft.content or "",
+        _EVAL_PLAN.source_keys,
+        p0_keys=_EVAL_PLAN.source_keys,
+    )
     return {
         "ok": ok,
         "word_count": draft.word_count,
         "unknown_keys": unknown_keys,
         "content": draft.content,
         "verification": verification,
+        "citation_f1": citation_metrics,
     }
 
 
@@ -352,7 +362,11 @@ def _format_report(report: Dict[str, Any]) -> str:
         case = report.get(name) or {}
         status = "PASS" if case.get("ok") else "FAIL"
         if name == "writing":
-            detail = f"word_count={case.get('word_count')} unknown={case.get('unknown_keys')}"
+            f1 = (case.get("citation_f1") or {}).get("f1")
+            detail = (
+                f"word_count={case.get('word_count')} "
+                f"unknown={case.get('unknown_keys')} f1={f1}"
+            )
         else:
             detail = (
                 f"reports={case.get('reports')} "

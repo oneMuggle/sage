@@ -12,7 +12,7 @@ import base64
 import dataclasses
 import tempfile
 import uuid
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -31,6 +31,7 @@ from backend.research_writing.presentation import (
     normalize_presentation_kind,
     presentation_filename,
 )
+from backend.research_writing.presentation_qa import inspect_pptx_bytes
 from backend.research_writing.style_profile import build_style_profile
 
 
@@ -59,6 +60,8 @@ class PresentationResponse(BaseModel):
     slide_count: int
     kind: str
     title: str
+    #: P2-4 实测 QA：文本框 fullRatio 五档 + 溢出清单（advisory）。
+    qa: Optional[Dict[str, Any]] = None
 
 
 def _render_presentation_pptx(outline: Dict[str, Any]) -> bytes:
@@ -172,6 +175,7 @@ def create_writing_enhancements_router(
             raise HTTPException(
                 status_code=500, detail=f"PPTX 构建失败: {exc}"
             ) from exc
+        qa = await run_in_threadpool(inspect_pptx_bytes, payload)
         return PresentationResponse(
             filename=presentation_filename(session.title, kind),
             mime=PPTX_MIME,
@@ -179,6 +183,7 @@ def create_writing_enhancements_router(
             slide_count=len(outline["slides"]),
             kind=kind,
             title=outline["title"],
+            qa=qa,
         )
 
     return router

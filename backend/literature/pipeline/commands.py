@@ -29,7 +29,13 @@ from backend.literature.run_store import (
 )
 from backend.literature.verify import apply_evidence_support, verify_run_metadata
 
-from .phases import DRAFT_DIR, EXPORT_ARTIFACTS, GATE_ARTIFACTS, find_phase
+from .phases import (
+    DRAFT_DIR,
+    EXPORT_ARTIFACTS,
+    GATE_ARTIFACTS,
+    find_phase,
+    outline_sections,
+)
 from .recovery import (
     degraded_banner_line,
     has_degraded_banner,
@@ -79,6 +85,24 @@ def _result(
     }
 
 
+def _receipt_input_paths(rd: Path, stage: str) -> Sequence[str]:
+    """命令阶段 receipt 记录的真实输入集（静态最小集 + 动态输入）。
+
+    失效传播基于 receipt 的输入哈希；命令阶段实际读过的文件不止
+    ``PhaseSpec.inputs``：assemble 还读 ``draft_sections/*.md``（分节
+    重写后下游必须失效），gates 还读 ``papers.jsonl`` / ``evidence.jsonl``，
+    export 还读 ``papers.jsonl``。
+    """
+    paths = list(find_phase(rd, stage).inputs)
+    if stage == "assemble":
+        paths += [f"{DRAFT_DIR}/{sid}.md" for sid in outline_sections(rd)]
+    elif stage == "gates":
+        paths += ["papers.jsonl", "evidence.jsonl"]
+    elif stage == "export":
+        paths += ["papers.jsonl"]
+    return paths
+
+
 def _write_receipt(rd: Path, stage: str) -> None:
     """命令阶段完成标记：全部输出落盘后记录输入/输出 sha256（R8-16.4）。"""
     phase = find_phase(rd, stage)
@@ -87,7 +111,8 @@ def _write_receipt(rd: Path, stage: str) -> None:
         "recorded_at": _now_iso(),
         "command": True,
         "inputs": [
-            {"path": rel, "sha256": sha256_file(rd / rel)} for rel in phase.inputs
+            {"path": rel, "sha256": sha256_file(rd / rel)}
+            for rel in _receipt_input_paths(rd, stage)
         ],
         "outputs": [
             {"path": rel, "sha256": sha256_file(rd / rel)} for rel in phase.outputs
@@ -265,13 +290,19 @@ def _export_stage(run_dir: Path) -> Dict[str, Any]:
 def run_stage(
     run_dir: Path, stage: str, lookups: Optional[Sequence[Any]] = None,
 ) -> Dict[str, Any]:
-    """执行确定性阶段，返回该阶段摘要。"""
+    """执行确定性阶段（持 run.lock），返回该阶段摘要。"""
+    from backend.literature.run_lock import RunLockBusy, acquire_run_lock
+
     rd = Path(run_dir)
     find_phase(rd, stage)  # 未知名 → PipelineError("unknown_stage")
-    if stage == "assemble":
-        return _assemble(rd)
-    if stage == "gates":
-        return _gates(rd, lookups)
-    if stage == "export":
-        return _export_stage(rd)
+    try:
+        with acquire_run_lock(rd):
+            if stage == "assemble":
+                return _assemble(rd)
+            if stage == "gates":
+                return _gates(rd, lookups)
+            if stage == "export":
+                return _export_stage(rd)
+    except RunLockBusy as exc:
+        raise PipelineError("run_locked", str(exc)) from exc
     raise PipelineError("not_command_stage", f"{stage} 不是确定性阶段")
