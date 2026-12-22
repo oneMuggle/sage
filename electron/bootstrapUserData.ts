@@ -303,7 +303,8 @@ export function validateCustomUserDataDir(
   return { ok: true, dir: normalized };
 }
 
-function deriveInstallDir(electronApp: BootstrapAppLike, platform: NodeJS.Platform): string | null {
+/** Derive the install root from app.getAppPath() (<install>/resources/app.asar → <install>). */
+export function resolveInstallDir(electronApp: BootstrapAppLike, platform: NodeJS.Platform): string | null {
   try {
     if (!electronApp.isPackaged || typeof electronApp.getAppPath !== 'function') return null;
     const appPath = electronApp.getAppPath();
@@ -359,7 +360,7 @@ function runBootstrap(electronApp: BootstrapAppLike, deps: BootstrapDeps): Boots
     defaultUserDataDir: defaultDir,
     userProfile: env.USERPROFILE ?? env.HOME ?? '',
     installDir:
-      deps.installDir !== undefined ? deps.installDir : deriveInstallDir(electronApp, platform),
+      deps.installDir !== undefined ? deps.installDir : resolveInstallDir(electronApp, platform),
     platform,
     env,
   });
