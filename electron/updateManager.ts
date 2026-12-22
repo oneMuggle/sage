@@ -132,6 +132,8 @@ export class UpdateManager {
   private lastCheckedUpdate: CheckedUpdate | null = null;
   private lastCheckedReleaseNotes: string | undefined = undefined;
   private stateChangeListeners: Array<(state: UpdateState) => void> = [];
+  /** 2026-12-22: config mutation listeners (scheduler reschedule hook). */
+  private configChangeListeners: Array<() => void> = [];
   private automaticUpdateInProgress = false;
   private checkPromise: Promise<CheckResult> | null = null;
   // Task 1.7: pluggable provider injection.
@@ -277,12 +279,30 @@ export class UpdateManager {
     };
   }
 
+  /** 2026-12-22: register a listener that fires after every persisted config change. */
+  onConfigChange(listener: () => void): () => void {
+    this.configChangeListeners.push(listener);
+    return () => {
+      this.configChangeListeners = this.configChangeListeners.filter((l) => l !== listener);
+    };
+  }
+
   private notifyStateChange(state: UpdateState): void {
     for (const listener of this.stateChangeListeners) {
       try {
         listener(state);
       } catch {
         // Listener errors must not break the update flow
+      }
+    }
+  }
+
+  private notifyConfigChange(): void {
+    for (const listener of this.configChangeListeners) {
+      try {
+        listener();
+      } catch {
+        // Listener errors must not break config updates
       }
     }
   }
@@ -304,20 +324,30 @@ export class UpdateManager {
    * successful `init()`), this bypasses `performCheckForUpdates` and calls
    * `activeProvider.checkForUpdates()` instead. The returned `NormalisedRelease`
    * is cached for the subsequent `downloadUpdate()` call.
+   *
+   * 2026-12-22: aligned with the legacy path — the outcome is persisted into
+   * UpdateState and broadcast so UpdateDialog surfaces available updates; when
+   * the user opted into an automatic strategy, download/install is triggered
+   * here as well (the default strategy is manual — nothing runs automatically).
    */
   private async performProviderCheck(channel: string): Promise<CheckResult> {
     if (!this.activeProvider) {
       throw new Error('UpdateManager not initialised');
     }
+    const state = await this.stateManager.getState();
     try {
       const release = await this.activeProvider.checkForUpdates(channel);
+      state.lastCheckTime = new Date().toISOString();
       if (!release) {
         this.lastNormalisedRelease = null;
+        state.updateAvailable = false;
+        state.availableUpdate = null;
+        await this.stateManager.setState(state);
+        this.notifyStateChange(state);
         return { updateAvailable: false };
       }
       // Version guard: never offer a downgrade. Mirrors the legacy manifest
       // path, which applies isNewerVersion before reporting an update.
-      const state = await this.stateManager.getState();
       let isNewer: boolean;
       try {
         isNewer = this.isNewerVersion(release.version, state.currentVersion);
@@ -328,10 +358,27 @@ export class UpdateManager {
       }
       if (!isNewer) {
         this.lastNormalisedRelease = null;
+        state.updateAvailable = false;
+        state.availableUpdate = null;
+        await this.stateManager.setState(state);
+        this.notifyStateChange(state);
         return { updateAvailable: false };
       }
       this.lastNormalisedRelease = release;
       const firstAsset = release.assets[0];
+      state.updateAvailable = true;
+      state.availableUpdate = {
+        version: release.version,
+        releaseNotes: release.releaseNotes,
+      };
+      await this.stateManager.setState(state);
+      this.notifyStateChange(state);
+
+      const config = await this.configManager.getConfig();
+      if (config.updateStrategy !== 'manual' && !this.automaticUpdateInProgress) {
+        await this.runProviderAutomaticUpdate(config.updateStrategy, release);
+      }
+
       return {
         updateAvailable: true,
         version: release.version,
@@ -341,8 +388,80 @@ export class UpdateManager {
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : String(e);
       logger.error?.('Provider checkForUpdates failed', e);
+      // Persist the check attempt but keep any previously-known available
+      // update untouched.
+      try {
+        state.lastCheckTime = new Date().toISOString();
+        await this.stateManager.setState(state);
+      } catch {
+        // best-effort: never let a state write failure mask the check error
+      }
       return { updateAvailable: false, error: message };
     }
+  }
+
+  /**
+   * 2026-12-22: automatic strategy on the provider path (auto-download /
+   * auto-install). Failures here never demote the check result — the update
+   * simply stays available for a manual download.
+   */
+  private async runProviderAutomaticUpdate(
+    strategy: UpdateStrategy,
+    release: NormalisedRelease,
+  ): Promise<void> {
+    this.automaticUpdateInProgress = true;
+    try {
+      const state = await this.stateManager.getState();
+      if (state.pendingUpdate?.version !== release.version) {
+        await this.performProviderDownload(undefined, undefined);
+      }
+      if (strategy === 'auto-install') {
+        if (process.platform === 'win32') {
+          try {
+            await this.installUpdate();
+          } catch (installErr) {
+            // The download stays pending so the user can install manually.
+            logger.warn?.('provider auto-install failed', installErr);
+          }
+        } else {
+          // Provider auto-install is Windows-only (see installUpdate); the
+          // download stays pending and the dialog prompts a manual install.
+          logger.warn?.('provider auto-install skipped: non-Windows platform');
+        }
+      }
+    } catch (downloadErr) {
+      logger.warn?.('provider auto-download failed', downloadErr);
+    } finally {
+      this.automaticUpdateInProgress = false;
+    }
+  }
+
+  /**
+   * 2026-12-22: resolve the GitHub owner/repo backing the active provider
+   * (used by the remote changelog fetcher). Returns null when the active
+   * provider is not GitHub.
+   */
+  async getActiveGithubRepo(): Promise<{ owner: string; repo: string } | null> {
+    if (!this.activeProvider || this.activeProvider.type !== 'github') return null;
+    if (this.activeProvider.id === BUILTIN_GITHUB_CONFIG.id) {
+      return {
+        owner: BUILTIN_GITHUB_CONFIG.config.owner,
+        repo: BUILTIN_GITHUB_CONFIG.config.repo,
+      };
+    }
+    const cfg = this.deps.providerStore
+      ? await this.deps.providerStore.get(this.activeProvider.id)
+      : null;
+    const githubCfg = cfg?.config as { owner?: unknown; repo?: unknown } | undefined;
+    if (
+      typeof githubCfg?.owner === 'string' &&
+      typeof githubCfg?.repo === 'string' &&
+      githubCfg.owner.length > 0 &&
+      githubCfg.repo.length > 0
+    ) {
+      return { owner: githubCfg.owner, repo: githubCfg.repo };
+    }
+    return null;
   }
 
   /**
@@ -721,6 +840,7 @@ export class UpdateManager {
     // cause lost updates. Add mutex or atomic rename in ConfigManager.
     const config = await this.configManager.getConfig();
     await this.configManager.setConfig({ ...config, updateStrategy: strategy });
+    this.notifyConfigChange();
   }
 
   async getConfig(): Promise<UpdateConfig> {
@@ -733,6 +853,7 @@ export class UpdateManager {
     // Channel change invalidates any cached check result from a previous
     // check (which may have targeted a different channel's manifest).
     this.lastCheckedUpdate = null;
+    this.notifyConfigChange();
   }
 
   /**
@@ -752,7 +873,9 @@ export class UpdateManager {
     if (next.channel !== config.channel || next.updateServerUrl !== config.updateServerUrl) {
       this.lastCheckedUpdate = null;
     }
-    return this.configManager.getConfig();
+    const stored = await this.configManager.getConfig();
+    this.notifyConfigChange();
+    return stored;
   }
 
   private isUpdaterCachePath(filePath: string): boolean {

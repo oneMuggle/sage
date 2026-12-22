@@ -324,7 +324,54 @@ mock 通过 `page.addInitScript` 注入 `window.electronAPI.providers.{list,get,
 
 ---
 
-## 11. 文件索引
+## 11. 自动更新调度与更新日志拉取（2026-12-22）
+
+仓库公开后补齐"自动更新 + 更新日志"两块缺口，同时把默认行为改保守：
+
+### 11.1 默认策略 = manual
+
+- `ConfigManager` 默认 `updateStrategy` 从 `auto-download` 改为 **`manual`**（`electron/updateConfig.ts`、`electron/updateState.ts` 默认状态、`settingsRegistry` 元数据同步）。
+- **自动下载与静默升级默认都不勾选**，一切自动动作需用户在 设置 → 更新 显式开启；已持久化的用户配置不回写。
+
+### 11.2 provider 路径状态机对齐 + 自动策略接通
+
+- `UpdateManager.performProviderCheck` 此前只返回 CheckResult **不写 UpdateState**（弹窗永不弹出、重启即丢）。现与 legacy 路径对齐：写入 `lastCheckTime / updateAvailable / availableUpdate{version, releaseNotes}` → `setState` → `notifyStateChange`；检查失败保留既有 `availableUpdate`，只刷新 `lastCheckTime`。
+- 检查到更新后按 `config.updateStrategy` 触发 `runProviderAutomaticUpdate`：`auto-download` 自动下载（幂等：`pendingUpdate.version` 相同则跳过）；`auto-install` 仅 Windows 执行静默安装（NSIS `/S --force-run`），非 Windows 降级为仅下载。
+- 新增 `update:get-state` IPC（`UpdateManager.getState()`）+ preload `updates.getState()`；`UpdateDialog` 挂载时拉一次初始状态 hydration（事件可能先到时不覆盖）。
+
+### 11.3 定时/启动自动检查调度器
+
+`electron/update/scheduler.ts` 的 `UpdateScheduler`：
+
+| 行为 | 说明 |
+|---|---|
+| 首查 | `start()` 后延迟 `initialDelayMs`（默认 60s），避开启动/健康检查竞争 |
+| 周期 | 每次检查后按 `config.checkIntervalHours` 重排（默认 24h） |
+| 禁用 | `checkIntervalHours <= 0` 时整体不调度 |
+| 重排 | 订阅 `UpdateManager.onConfigChange()`（`setStrategy/setChannel/setConfigPatch` 触发） |
+| 失败 | 仅 `logger.warn`，不抛错、不弹窗；与手动检查经 `checkPromise` 合流 |
+
+装配点：`electron/main.ts` `registerIpcHandlers()`（`registerUpdateIpc` 之后，`compatAppFeatures.updateCheck=false` 时不启动）；`before-quit` 清理处 `stop()`。
+
+### 11.4 更新日志拉取（远端 CHANGELOG）
+
+`electron/remoteChangelog.ts` 的 `ChangelogService`：
+
+- **来源**：`https://raw.githubusercontent.com/{owner}/{repo}/main/CHANGELOG.md`；`owner/repo` 解析自当前 active GitHub 更新源（`UpdateManager.getActiveGithubRepo()`；内置默认 `oneMuggle/sage`）；active provider 非 GitHub 类型直接走本地。
+- **缓存**：`userData/changelog-cache.json` = `{ etag?, fetchedAt, content }`；TTL 6h，过期后带 `If-None-Match`（304 → 刷新 fetchedAt）。
+- **校验**：响应 ≤ 2MB、包含 `## [` 版本段。纯文本读取，无执行面。
+- **降级顺序**：新鲜缓存 → 远端 → 过期缓存（`stale: true`）→ 打包内本地 `CHANGELOG.md`。
+- **IPC/前端**：`sage:changelog:read-remote` → `{ source: 'remote'|'cache'|'local', content, fetchedAt?, stale? }`（`sage:changelog:read` 保留为本地兜底）；preload `changelogAPI.readRemote()`；`ChangelogTab` 改走远端，来源栏显示来源/更新时间 + 刷新按钮，`readRemote` 缺失时回退 `read()`。
+
+### 11.5 链路修复
+
+- `github.ts` `downloadAsset` 落点由相对路径 `cache/` 改为 `userData/update-cache/sage-update-<version>.tmp`（打包后 cwd 可能只读）。
+- `ProvidersManager` 添加表单新增 **排除 tag 正则**（逗号分隔，GitHub 类型，如 `-win7$`）与 **要求资产签名校验** 开关（新源默认 `true` fail-closed）；`providerIpc` 在 `provider:add` / `provider:update` 校验 `excludeTagPatterns`（字符串数组且正则可编译）与 `requireArtifactSignature`（布尔）。
+- 发布侧配合：alpha 阶段内置 `channelMap` 维持三渠道 `true`；首个正式版发布时把 `stable` 切 `false`。macOS 仍无构建产物、Linux 不支持自动安装（不在本轮范围）。
+
+---
+
+## 12. 文件索引
 
 | 路径 | 行数（approximate） | 说明 |
 |---|---|---|
@@ -336,7 +383,9 @@ mock 通过 `page.addInitScript` 注入 `window.electronAPI.providers.{list,get,
 | `electron/update/providers/gitee.ts` | ~140 | Gitee API |
 | `electron/update/providers/gitlab.ts` | ~140 | GitLab API |
 | `electron/update/providerStore.ts` | ~150 | electron-store + safeStorage |
-| `electron/update/providerIpc.ts` | ~120 | IPC + maskToken |
+| `electron/update/providerIpc.ts` | ~160 | IPC + maskToken + github 配置校验 |
+| `electron/update/scheduler.ts` | ~110 | 周期更新检查调度器（2026-12-22） |
+| `electron/remoteChangelog.ts` | ~170 | 远端 CHANGELOG 拉取（TTL 缓存/ETag/降级链，2026-12-22） |
 | `electron/update/featureFlag.ts` | ~40 | env-based flag |
 | `src/shared/updateFeatureFlag.ts` | ~25 | renderer 端 flag |
 | `src/pages/settings/ProvidersManager.tsx` | ~200 | UI |
@@ -345,7 +394,7 @@ mock 通过 `page.addInitScript` 注入 `window.electronAPI.providers.{list,get,
 
 ---
 
-## 12. 关联章节
+## 13. 关联章节
 
 - [`./20-electron.md`](./20-electron.md) — Electron 桌面壳（含 UpdateManager 启动流程）
 - [`./30-release-tiers.md`](./30-release-tiers.md) — alpha/beta/stable 渠道定义（channelMap 直接对应 stable/alpha/beta 三个 channel）

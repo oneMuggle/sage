@@ -156,6 +156,8 @@ import { startAgentBrowserHost } from './agentBrowserHost';
 import { handleBrowserPanelCommand } from './browserPanel';
 import { registerUpdateIpc } from './updateIpc';
 import { registerDataDirIpc } from './dataDirIpc';
+import { UpdateScheduler } from './update/scheduler';
+import { ChangelogService } from './remoteChangelog';
 import { registerFeedbackIpc } from './feedback/feedbackIpc';
 import { getFeedbackConfig } from './feedback/feedbackConfig';
 import { getGlobalSyncer, initGlobalFeedbackSyncer } from './feedback/feedbackSyncer';
@@ -659,6 +661,35 @@ async function reportUpdateStartupFailure(reason: string): Promise<boolean> {
 
 let cleanupUpdateIpc: (() => void) | null = null;
 let cleanupProviderIpc: (() => void) | null = null;
+// 2026-12-22: 周期更新检查调度器（启动延迟首查 + checkIntervalHours 周期）。
+let updateScheduler: UpdateScheduler | null = null;
+// 2026-12-22: 更新日志拉取服务（lazy 构造，首次 IPC 调用时初始化）。
+let changelogService: ChangelogService | null = null;
+
+/** 2026-12-22: 打包内 CHANGELOG.md 读取（离线兜底 + sage:changelog:read）。 */
+function readLocalChangelogFile(): string {
+  const isPackaged = app.isPackaged;
+  const filePath = isPackaged
+    ? join(process.resourcesPath, 'CHANGELOG.md')
+    : join(__dirname, '..', '..', 'CHANGELOG.md');
+  return readFileSync(filePath, 'utf-8');
+}
+
+function getChangelogService(): ChangelogService {
+  if (!changelogService) {
+    changelogService = new ChangelogService({
+      repoResolver: async () => (updateManager ? updateManager.getActiveGithubRepo() : null),
+      localReader: async () => {
+        try {
+          return readLocalChangelogFile();
+        } catch {
+          return null;
+        }
+      },
+    });
+  }
+  return changelogService;
+}
 
 // PR-B: backend auto-restart state
 //
@@ -2449,16 +2480,20 @@ async function registerIpcHandlers(): Promise<void> {
       throw new Error('未授权的窗口请求');
     }
     try {
-      const isPackaged = app.isPackaged;
-      const filePath = isPackaged
-        ? join(process.resourcesPath, 'CHANGELOG.md')
-        : join(__dirname, '..', '..', 'CHANGELOG.md');
-      logger.info('main: reading CHANGELOG', { isPackaged, filePath, __dirname });
-      return readFileSync(filePath, 'utf-8');
+      return readLocalChangelogFile();
     } catch (err) {
       logger.error('main: failed to read CHANGELOG', { error: String(err) });
       throw new Error(`无法读取更新日志: ${err instanceof Error ? err.message : String(err)}`);
     }
+  });
+
+  // 2026-12-22: 从公开仓库拉取最新 CHANGELOG（6h 缓存 + ETag；失败降级到
+  // 过期缓存 / 打包内本地文件，降级语义见 remoteChangelog.ts）。
+  ipcMain.handle('sage:changelog:read-remote', async (evt) => {
+    if (!isTrustedRenderer(evt.sender)) {
+      throw new Error('未授权的窗口请求');
+    }
+    return getChangelogService().getChangelog();
   });
 
   ipcMain.handle('sage:changelog:read-release-notes', (evt, version: string) => {
@@ -3018,6 +3053,17 @@ async function registerIpcHandlers(): Promise<void> {
       app.quit();
     },
   });
+
+  // 2026-12-22: 定时更新检查调度器。首查延迟 60s 避开启动竞争；间隔来自
+  // update-config.json 的 checkIntervalHours（<=0 禁用）；检查结果写入
+  // UpdateState 并经 update:state-changed 推给 UpdateDialog。
+  // 兼容档位 L3（compatAppFeatures.updateCheck=false）整体关闭。
+  updateScheduler?.stop();
+  updateScheduler = null;
+  if (compatAppFeatures.updateCheck) {
+    updateScheduler = new UpdateScheduler(updateManager);
+    void updateScheduler.start();
+  }
 
   // ─── T11: Diagnostic export IPC handlers ──────────────────────────────
   // Renderer calls diagnostic:preview to show a summary of the trace dataset
@@ -3895,6 +3941,8 @@ app.on('before-quit', () => {
   remoteMcp = null;
   cleanupUpdateIpc?.();
   cleanupUpdateIpc = null;
+  updateScheduler?.stop();
+  updateScheduler = null;
   cleanupProviderIpc?.();
   cleanupProviderIpc = null;
   if (agentBrowserHandle) {

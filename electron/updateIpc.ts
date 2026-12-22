@@ -35,6 +35,7 @@ export function registerUpdateIpc(
     'update:get-config',
     'update:set-channel',
     'update:set-config-patch',
+    'update:get-state',
   ];
   const requireTrusted = (event: IpcMainInvokeEvent): void => {
     if (!options.isTrustedRenderer(event.sender)) throw new Error('未授权的窗口请求');
@@ -81,8 +82,7 @@ export function registerUpdateIpc(
   register('update:get-config', async (event) => {
     requireTrusted(event as IpcMainInvokeEvent);
     return updateManager.getConfig();
-  });
-  register('update:set-channel', async (event, payload?: unknown) => {
+  });  register('update:set-channel', async (event, payload?: unknown) => {
     requireTrusted(event as IpcMainInvokeEvent);
     if (typeof payload !== 'string' || !UPDATE_CHANNELS.includes(payload as UpdateChannel)) {
       throw new Error('无效的更新渠道');
@@ -95,6 +95,12 @@ export function registerUpdateIpc(
       throw new Error('无效的更新配置');
     }
     return updateManager.setConfigPatch(payload as Record<string, unknown>);
+  });
+  // 2026-12-22: 初始状态 hydration — 后台调度器/上次会话产生的可用更新
+  // 需在 UpdateDialog 挂载时可见（弹窗只订阅事件、拿不到初始快照）。
+  register('update:get-state', async (event) => {
+    requireTrusted(event as IpcMainInvokeEvent);
+    return updateManager.getState();
   });
 
   // State events are relayed to the renderer via the sendToRenderer callback

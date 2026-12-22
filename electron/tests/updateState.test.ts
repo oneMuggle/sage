@@ -45,7 +45,7 @@ describe('StateManager', () => {
     const state = await stateManager.getState();
     expect(state.currentVersion).toBe('1.0.0');
     expect(state.crashCount).toBe(0);
-    expect(state.updateStrategy).toBe('auto-download');
+    expect(state.updateStrategy).toBe('manual');
   });
 
   it('persists and retrieves state', async () => {

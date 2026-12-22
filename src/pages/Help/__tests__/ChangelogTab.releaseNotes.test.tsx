@@ -106,3 +106,36 @@ describe('ChangelogTab release-notes 渲染', () => {
     expect(screen.queryByText('用户友好的说明条目')).not.toBeInTheDocument();
   });
 });
+
+describe('ChangelogTab 远端更新日志 (2026-12-22)', () => {
+  it('优先使用 readRemote 并在来源栏显示公开仓库与刷新按钮', async () => {
+    const readRemote = vi.fn().mockResolvedValue({
+      source: 'remote',
+      content: CHANGELOG,
+      fetchedAt: '2026-12-22T10:00:00.000Z',
+    });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      changelogAPI: {
+        read: mocks.read,
+        readRemote,
+        readReleaseNotes: mocks.readReleaseNotes,
+        listReleaseNotes: mocks.listReleaseNotes,
+      },
+    };
+    renderTab();
+
+    await waitFor(() => expect(readRemote).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText('当前版本: v0.4.9-alpha.89')).toBeInTheDocument());
+    expect(screen.getByTestId('changelog-source')).toHaveTextContent('来自公开仓库');
+    expect(screen.getByTestId('changelog-refresh')).toBeInTheDocument();
+    expect(mocks.read).not.toHaveBeenCalled();
+  });
+
+  it('readRemote 不可用时回退到本地 read', async () => {
+    renderTab();
+
+    await waitFor(() => expect(mocks.read).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText('当前版本: v0.4.9-alpha.89')).toBeInTheDocument());
+    expect(screen.getByTestId('changelog-source')).toHaveTextContent('应用内置');
+  });
+});

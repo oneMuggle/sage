@@ -89,11 +89,16 @@ export function createGithubReleasesProvider(config: {
       }
       const buf = Buffer.from(await res.arrayBuffer());
       const fs = await import('node:fs/promises');
-      const path = `cache/sage-update-${release.version}.tmp`;
-      await fs.mkdir('cache', { recursive: true });
-      await fs.writeFile(path, buf);
+      const pathMod = await import('node:path');
+      // 2026-12-22: 落点改 userData/update-cache —— 相对路径 cache/ 依赖 cwd
+      // 可写，打包后 cwd 可能落在只读安装目录（Program Files）导致下载失败。
+      const { app } = await import('electron');
+      const cacheDir = pathMod.join(app.getPath('userData'), 'update-cache');
+      const filePath = pathMod.join(cacheDir, `sage-update-${release.version}.tmp`);
+      await fs.mkdir(cacheDir, { recursive: true });
+      await fs.writeFile(filePath, buf);
       opts?.onProgress?.(buf.length, buf.length);
-      return path;
+      return filePath;
     },
 
     async ping(opts) {

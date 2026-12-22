@@ -2,24 +2,32 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 
+import type { RemoteChangelogResult } from '../../../electron/remoteChangelog';
 import { parseChangelog, generateSummary } from '../../lib/changelogParser';
 
 export function ChangelogTab() {
   const [expandedVersions, setExpandedVersions] = useState<Set<string>>(new Set(['current']));
 
   const {
-    data: changelog,
+    data: changelogResult,
     isLoading,
     error,
+    refetch,
+    isFetching,
   } = useQuery({
-    queryKey: ['changelog'],
-    queryFn: async () => {
+    queryKey: ['changelog-remote'],
+    queryFn: async (): Promise<RemoteChangelogResult> => {
+      // 2026-12-22: 优先从公开仓库拉取最新 CHANGELOG（主进程带 6h 缓存 +
+      // 过期缓存/本地兜底）；桥接缺失（旧 mock / Web）时回退到本地打包文件。
+      const remote = await window.electronAPI?.changelogAPI?.readRemote?.();
+      if (remote?.content) return remote;
       const content = await window.electronAPI?.changelogAPI?.read();
       if (!content) throw new Error('无法读取更新日志');
-      return content;
+      return { source: 'local', content };
     },
     staleTime: 5 * 60 * 1000,
   });
+  const changelog = changelogResult?.content;
 
   const { data: availableReleaseNotes = [] } = useQuery({
     queryKey: ['release-notes-list'],
@@ -72,6 +80,35 @@ export function ChangelogTab() {
 
   return (
     <div className="max-w-4xl mx-auto px-8 py-8">
+      {/* 2026-12-22: 数据来源 + 手动刷新（远端仓库 / 本地缓存 / 应用内置） */}
+      {changelogResult && (
+        <div
+          className="mb-3 flex items-center justify-end gap-2 text-xs text-text-secondary"
+          data-testid="changelog-source-bar"
+        >
+          <span data-testid="changelog-source">
+            {changelogResult.source === 'remote'
+              ? '来自公开仓库'
+              : changelogResult.source === 'cache'
+                ? changelogResult.stale
+                  ? '离线缓存（已过期）'
+                  : '本地缓存'
+                : '应用内置'}
+          </span>
+          {changelogResult.fetchedAt && (
+            <span>· 更新于 {new Date(changelogResult.fetchedAt).toLocaleString()}</span>
+          )}
+          <button
+            type="button"
+            data-testid="changelog-refresh"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            className="px-2 py-0.5 rounded border border-border text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+          >
+            {isFetching ? '刷新中...' : '刷新'}
+          </button>
+        </div>
+      )}
       {/* Current Version Summary */}
       {summary.currentVersion && (
         <section className="mb-8">

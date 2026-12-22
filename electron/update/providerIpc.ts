@@ -41,6 +41,7 @@ export function registerProviderIpc(
       _e: unknown,
       cfg: Omit<ProviderInstanceConfig, 'id' | 'createdAt' | 'updatedAt'>
     ): Promise<{ id: string }> => {
+      if (cfg.type === 'github') validateGithubConfig(cfg.config);
       const id = await deps.providerStore.add(cfg);
       return { id };
     },
@@ -48,6 +49,18 @@ export function registerProviderIpc(
       _e: unknown,
       { id, patch }: { id: string; patch: Partial<ProviderInstanceConfig> }
     ): Promise<{ ok: boolean }> => {
+      // 2026-12-22: patch 携带 config 时先合并再校验（excludeTagPatterns 正则 /
+      // requireArtifactSignature 布尔），阻止无效值落盘。
+      if (patch.config) {
+        const existing = await deps.providerStore.get(id);
+        if (existing?.type === 'github') {
+          const mergedConfig: Record<string, unknown> = {
+            ...(existing.config as unknown as Record<string, unknown>),
+            ...(patch.config as unknown as Record<string, unknown>),
+          };
+          validateGithubConfig(mergedConfig);
+        }
+      }
       await deps.providerStore.update(id, patch);
       return { ok: true };
     },
@@ -111,4 +124,33 @@ function maskToken(cfg: ProviderInstanceConfig): ProviderInstanceConfig {
     return { ...cfg, config: { ...cfg.config, token: '***masked***' } };
   }
   return cfg;
+}
+
+/** 2026-12-22: GitHub 更新源配置字段校验（用户表单新增字段的落盘门禁）。 */
+function validateGithubConfig(config: unknown): void {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    throw new Error('无效的更新源配置');
+  }
+  const cfg = config as Record<string, unknown>;
+  if (cfg.excludeTagPatterns !== undefined) {
+    if (
+      !Array.isArray(cfg.excludeTagPatterns) ||
+      cfg.excludeTagPatterns.some((p) => typeof p !== 'string')
+    ) {
+      throw new Error('excludeTagPatterns 必须是字符串数组');
+    }
+    for (const pattern of cfg.excludeTagPatterns as string[]) {
+      try {
+        new RegExp(pattern);
+      } catch {
+        throw new Error(`excludeTagPatterns 含无效正则: ${pattern}`);
+      }
+    }
+  }
+  if (
+    cfg.requireArtifactSignature !== undefined &&
+    typeof cfg.requireArtifactSignature !== 'boolean'
+  ) {
+    throw new Error('requireArtifactSignature 必须是布尔值');
+  }
 }

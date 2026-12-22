@@ -32,7 +32,7 @@ describe('ConfigManager', () => {
 
   it('returns default config when file does not exist', async () => {
     const config = await configManager.getConfig();
-    expect(config.updateStrategy).toBe('auto-download');
+    expect(config.updateStrategy).toBe('manual');
     expect(config.channel).toBe('stable');
     expect(config.rollbackWindowDays).toBe(7);
     expect(config.autoRollbackThreshold).toBe(3);

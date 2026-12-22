@@ -1785,3 +1785,320 @@ describe('UpdateManager — 内置 GitHub provider 下载完整性校验 (sha256
     expect(verifyArtifact).not.toHaveBeenCalled();
   });
 });
+
+describe('UpdateManager — provider 路径状态机与自动策略 (2026-12-22)', () => {
+  function writeConfig(updateStrategy: string): Promise<void> {
+    return fs.writeFile(
+      `${mockUserData}/update-config.json`,
+      JSON.stringify({
+        updateStrategy,
+        channel: 'stable',
+        rollbackWindowDays: 7,
+        autoRollbackThreshold: 3,
+        checkIntervalHours: 24,
+        updateServerUrl: 'https://updates.sage.app',
+        enableTelemetry: false,
+        cacheRetentionDays: 30,
+      }),
+    );
+  }
+
+  beforeEach(async () => {
+    await fs.mkdir(mockUserData, { recursive: true });
+    await fs.rm(`${mockUserData}/update-state.json`, { force: true });
+    await fs.rm(`${mockUserData}/update-config.json`, { force: true });
+    await writeConfig('manual');
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await fs.rm(mockUserData, { recursive: true, force: true });
+  });
+
+  interface ProviderTestState {
+    updateAvailable?: boolean;
+    availableUpdate?: { version: string; releaseNotes?: string } | null;
+    lastCheckTime?: string | null;
+    pendingUpdate?: { version: string } | null;
+  }
+
+  async function readState(): Promise<ProviderTestState> {
+    const { StateManager: Fresh } = await import('../updateState');
+    return (await new Fresh().getState()) as ProviderTestState;
+  }
+
+  async function makeInstaller(releaseVersion = '9.9.9') {
+    const bytes = Buffer.from('SAGE-FAKE-INSTALLER-BYTES');
+    const filePath = path.join(mockUserData, 'dl-cache', `Sage-Setup-${releaseVersion}.exe`);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, bytes);
+    const checksum = {
+      algo: 'sha256' as const,
+      value: crypto.createHash('sha256').update(bytes).digest('hex'),
+    };
+    const release = {
+      version: releaseVersion,
+      channel: 'stable',
+      publishedAt: new Date().toISOString(),
+      releaseNotes: `## notes ${releaseVersion}`,
+      assets: [
+        {
+          id: 'asset-1',
+          name: `Sage-Setup-${releaseVersion}.exe`,
+          size: bytes.length,
+          downloadUrl: `https://updates.sage.app/dl/Sage-Setup-${releaseVersion}.exe`,
+          checksum,
+        },
+      ],
+    };
+    return { release, filePath, bytes };
+  }
+
+  async function createProviderManager(
+    buildImpl: () => unknown,
+    opts: {
+      strategy?: string;
+      storeList?: () => unknown[];
+      storeGet?: (id: string) => unknown;
+    } = {},
+  ) {
+    await writeConfig(opts.strategy ?? 'manual');
+    const { UpdateManager: Fresh } = await import('../updateManager');
+    const fakeStore = {
+      list: async () =>
+        (opts.storeList
+          ? opts.storeList()
+          : [
+              {
+                id: 'user-fake',
+                type: 'generic-http',
+                displayName: 'User fake',
+                enabled: true,
+                isDefault: true,
+                createdAt: '',
+                updatedAt: '',
+                config: {},
+              },
+            ]) as unknown[],
+      get: async (id: string) => (opts.storeGet ? opts.storeGet(id) : null),
+    };
+    const fakeRegistry = { build: vi.fn(buildImpl) };
+    const manager = new Fresh({
+      providerStore: fakeStore as never,
+      providerRegistry: fakeRegistry as never,
+    });
+    await manager.init();
+    return { manager };
+  }
+
+  it('manual (default) check persists UpdateState and notifies listeners without downloading', async () => {
+    const { release } = await makeInstaller();
+    const fakeProvider = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn(),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider);
+    const events: ProviderTestState[] = [];
+    manager.onStateChange((state: ProviderTestState) => events.push(state));
+
+    const result = await manager.checkForUpdates();
+
+    expect(result.updateAvailable).toBe(true);
+    expect(result.version).toBe('9.9.9');
+    expect(result.releaseNotes).toBe('## notes 9.9.9');
+    const state = await readState();
+    expect(state.updateAvailable).toBe(true);
+    expect(state.availableUpdate?.version).toBe('9.9.9');
+    expect(state.availableUpdate?.releaseNotes).toBe('## notes 9.9.9');
+    expect(typeof state.lastCheckTime).toBe('string');
+    expect(Number.isNaN(Date.parse(state.lastCheckTime as string))).toBe(false);
+    expect(events.length).toBeGreaterThanOrEqual(1);
+    expect(fakeProvider.downloadAsset).not.toHaveBeenCalled();
+  });
+
+  it('clears availableUpdate when the provider reports no newer release', async () => {
+    const { release } = await makeInstaller('0.0.1');
+    const fakeProvider = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn(),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider);
+
+    const result = await manager.checkForUpdates();
+
+    expect(result.updateAvailable).toBe(false);
+    const state = await readState();
+    expect(state.updateAvailable).toBe(false);
+    expect(state.availableUpdate ?? null).toBeNull();
+    expect(typeof state.lastCheckTime).toBe('string');
+  });
+
+  it('keeps the previous availableUpdate when a later provider check fails', async () => {
+    const { release } = await makeInstaller();
+    const fakeProvider = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi
+        .fn()
+        .mockResolvedValueOnce(release)
+        .mockRejectedValueOnce(new Error('network down')),
+      downloadAsset: vi.fn(),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider);
+    await manager.checkForUpdates();
+
+    const failed = await manager.checkForUpdates();
+
+    expect(failed.updateAvailable).toBe(false);
+    expect(failed.error).toContain('network down');
+    const state = await readState();
+    expect(state.updateAvailable).toBe(true);
+    expect(state.availableUpdate?.version).toBe('9.9.9');
+  });
+
+  it('auto-download strategy downloads immediately after a successful check', async () => {
+    const { release, filePath } = await makeInstaller();
+    const fakeProvider = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn().mockResolvedValue(filePath),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider, {
+      strategy: 'auto-download',
+    });
+
+    const result = await manager.checkForUpdates();
+
+    expect(result.updateAvailable).toBe(true);
+    expect(fakeProvider.downloadAsset).toHaveBeenCalledTimes(1);
+    const state = await readState();
+    expect(state.pendingUpdate?.version).toBe('9.9.9');
+  });
+
+  it('auto-install on non-Windows still downloads and leaves the installer pending', async () => {
+    const { release, filePath } = await makeInstaller();
+    const fakeProvider = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn().mockResolvedValue(filePath),
+      ping: vi.fn(),
+    };
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      const { manager } = await createProviderManager(() => fakeProvider, {
+        strategy: 'auto-install',
+      });
+
+      const result = await manager.checkForUpdates();
+
+      expect(result.updateAvailable).toBe(true);
+      expect(fakeProvider.downloadAsset).toHaveBeenCalledTimes(1);
+      const state = await readState();
+      expect(state.pendingUpdate?.version).toBe('9.9.9');
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  });
+
+  it('skips re-downloading a version that is already pending', async () => {
+    const { release, filePath } = await makeInstaller();
+    const fakeProvider = {
+      type: 'github',
+      id: '__builtin__',
+      displayName: 'Fake',
+      channels: [],
+      checkForUpdates: vi.fn().mockResolvedValue(release),
+      downloadAsset: vi.fn().mockResolvedValue(filePath),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider, {
+      strategy: 'auto-download',
+    });
+
+    await manager.checkForUpdates();
+    await manager.checkForUpdates();
+
+    expect(fakeProvider.downloadAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it('getActiveGithubRepo resolves the builtin GitHub repo when no user provider exists', async () => {
+    const { manager } = await createProviderManager(
+      () => {
+        throw new Error('registry.build must not be called for the builtin fallback');
+      },
+      { storeList: () => [] },
+    );
+
+    expect(await manager.getActiveGithubRepo()).toEqual({ owner: 'oneMuggle', repo: 'sage' });
+  });
+
+  it('getActiveGithubRepo returns null when the active provider is not GitHub', async () => {
+    const fakeProvider = {
+      type: 'generic-http',
+      id: 'user-fake',
+      displayName: 'User fake',
+      channels: [],
+      checkForUpdates: vi.fn(),
+      downloadAsset: vi.fn(),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider);
+
+    expect(await manager.getActiveGithubRepo()).toBeNull();
+  });
+
+  it('getActiveGithubRepo resolves a user-configured GitHub provider repo', async () => {
+    const cfg = {
+      id: 'user-gh',
+      type: 'github' as const,
+      displayName: 'User GH',
+      enabled: true,
+      isDefault: true,
+      createdAt: '',
+      updatedAt: '',
+      config: {
+        owner: 'acme',
+        repo: 'app',
+        channelMap: { stable: true },
+        requireArtifactSignature: true,
+      },
+    };
+    const fakeProvider = {
+      type: 'github',
+      id: 'user-gh',
+      displayName: 'User GH',
+      channels: [],
+      checkForUpdates: vi.fn(),
+      downloadAsset: vi.fn(),
+      ping: vi.fn(),
+    };
+    const { manager } = await createProviderManager(() => fakeProvider, {
+      storeList: () => [cfg],
+      storeGet: (id: string) => (id === 'user-gh' ? cfg : null),
+    });
+
+    expect(await manager.getActiveGithubRepo()).toEqual({ owner: 'acme', repo: 'app' });
+  });
+});
