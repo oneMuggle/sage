@@ -96,6 +96,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: 'llm retry total budget 重试 总时长 预算 上限 秒 不限',
   },
   {
+    key: 'llmRetryStatusCodes',
+    tab: 'basic',
+    label: '额外重试状态码',
+    labelEn: 'Extra retry status codes',
+    keywords: 'llm retry status codes 额外 重试 状态码 403 400 多选 自动重试',
+  },
+  {
     key: 'llmTotalTimeoutS',
     tab: 'basic',
     label: '整轮任务总耗时上限（秒）',

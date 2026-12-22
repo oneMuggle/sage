@@ -59,6 +59,8 @@ EXPECTED_TOP_KEYS = frozenset(
         "llmRetryMaxDelayS",
         # 2026-10-30: 自动重试总时长预算（秒）— 0 = 不限；UI 可配置。
         "llmRetryTotalBudgetS",
+        # 2026-12-22: 额外可重试 HTTP 状态码数组（默认 [403]）— UI 多选可配置。
+        "llmRetryStatusCodes",
         # 2026-10-22: 整轮任务 wall-clock 上限（秒）— 0 = 不限；函数式读取
         "llmTotalTimeoutS",
         # 2026-10-28: LLM 代理上游超时（秒）— 替代 llm_proxy_routes 硬编码 60s。

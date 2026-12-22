@@ -15,7 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from backend.core.retry_defaults import RETRY_DEFAULTS, RETRY_KEYS, RETRY_RANGES
+from backend.core.retry_defaults import (
+    DEFAULT_RETRY_STATUS_CODES,
+    RETRY_DEFAULTS,
+    RETRY_KEYS,
+    RETRY_RANGES,
+    RETRY_STATUS_CODES_RANGE,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TYPES_TS = REPO_ROOT / "src" / "entities" / "setting" / "types.ts"
@@ -75,3 +81,40 @@ def test_frontend_limits_match_backend_ranges(key: str) -> None:
     backend_lower, backend_upper = RETRY_RANGES[key]
     assert float(lower_match.group(1)) == float(backend_lower)
     assert float(upper_match.group(1)) == float(backend_upper)
+
+
+# ---------------------------------------------------------------------------
+# 额外重试状态码（2026-12-22）
+# ---------------------------------------------------------------------------
+
+
+def _load_status_code_options_block() -> str:
+    source = TYPES_TS.read_text(encoding="utf-8")
+    start = source.index("export const LLM_RETRY_STATUS_CODE_OPTIONS")
+    end = source.index("as const", start)
+    return source[start:end]
+
+
+def test_frontend_status_codes_default_matches_backend() -> None:
+    """前端 DEFAULT_SETTINGS.llmRetryStatusCodes 与后端默认值一致（防漂移）。"""
+    block = _load_default_settings_block()
+    match = re.search(r"llmRetryStatusCodes\s*:\s*\[([^\]]*)\]", block)
+    assert match is not None, (
+        "types.ts DEFAULT_SETTINGS 中未找到 llmRetryStatusCodes 数组字面量"
+    )
+    codes = tuple(int(x) for x in re.findall(r"\d+", match.group(1)))
+    assert codes == tuple(DEFAULT_RETRY_STATUS_CODES), (
+        f"llmRetryStatusCodes 前后端默认漂移: 前端={codes} "
+        f"后端={DEFAULT_RETRY_STATUS_CODES}。"
+        " 请同步 src/entities/setting/types.ts 与 backend/core/retry_defaults.py。"
+    )
+
+
+def test_frontend_status_code_options_within_backend_range() -> None:
+    """前端多选候选必须落在后端取值域内，且不提供 401（永不重试）。"""
+    block = _load_status_code_options_block()
+    options = [int(x) for x in re.findall(r"\d+", block)]
+    assert options, "types.ts 未找到 LLM_RETRY_STATUS_CODE_OPTIONS 数值字面量"
+    lower, upper = RETRY_STATUS_CODES_RANGE
+    assert all(lower <= code <= upper for code in options)
+    assert 401 not in options

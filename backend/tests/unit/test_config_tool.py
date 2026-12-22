@@ -453,6 +453,26 @@ def test_update_general_rejects_invalid_retry_total_budget(monkeypatch):
     assert "llmRetryTotalBudgetS" in res.error
 
 
+def test_update_general_rejects_invalid_retry_status_codes(monkeypatch):
+    """2026-12-22: llmRetryStatusCodes 越界/类型非法被拒。"""
+    tool = UpdateSageConfigTool()
+    FakeRepo, _ = _fake_repo_for_general_updates()
+    monkeypatch.setattr("backend.tools.config_tool.SettingsRepository", FakeRepo)
+
+    res = tool.execute(target="general", updates={"llmRetryStatusCodes": [999]})
+    assert res.success is False
+    assert "llmRetryStatusCodes" in res.error
+
+
+def test_update_general_accepts_valid_retry_status_codes(monkeypatch):
+    tool = UpdateSageConfigTool()
+    FakeRepo, _ = _fake_repo_for_general_updates()
+    monkeypatch.setattr("backend.tools.config_tool.SettingsRepository", FakeRepo)
+
+    res = tool.execute(target="general", updates={"llmRetryStatusCodes": [400, 403]})
+    assert res.success is True
+
+
 # ---- M1.2 自透明对等：version / routing / preferences / self 四个只读 section ----
 
 

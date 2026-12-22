@@ -149,6 +149,14 @@ def test_validate_settings_shape_rejects_unknown_top_key() -> None:
         validate_settings_shape({"foo": "bar", "streaming": True})
 
 
+def test_validate_settings_shape_accepts_retry_status_codes() -> None:
+    """2026-12-22: llmRetryStatusCodes 在白名单内，snake_case 别名可归一。"""
+    validate_settings_shape({"llmRetryStatusCodes": [400, 403]})
+    assert to_camel({"llm_retry_status_codes": [400]}) == {
+        "llmRetryStatusCodes": [400]
+    }
+
+
 def test_validate_settings_shape_rejects_unknown_endpoint_key() -> None:
     settings = {"endpoints": [{"id": "x", "baseUrl": "u", "foo": "bar"}]}
     with pytest.raises(ValueError, match=r"unknown endpoint field 'foo'"):
