@@ -345,7 +345,10 @@ export class UpdateManager {
       // path, which applies isNewerVersion before reporting an update.
       let isNewer: boolean;
       try {
-        isNewer = this.isNewerVersion(release.version, (await this.stateManager.getState()).currentVersion);
+        isNewer = this.isNewerVersion(
+          release.version,
+          (await this.stateManager.getState()).currentVersion,
+        );
       } catch {
         // Unparseable version - silently report no update rather than
         // surfacing a provider/config problem as an update failure.
