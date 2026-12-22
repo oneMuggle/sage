@@ -176,7 +176,7 @@ Tauri 矩阵**不参与**预发布段：alpha / beta / RC 阶段不发 Tauri 构
 
 `customUnInstall` → `un.SageCleanupUserData`（`build/installer.nsh`）：
 
-- `${isUpdated}`（升级流程调起卸载器）→ 直接返回，不询问不删除。
+- `--updated`（升级流程调起卸载器，由自带 `IsUpdatedParam` / `un.IsUpdatedParam` 以 `GetOptions "--updated"` 匹配）→ 直接返回，不询问不删除。
 - 交互：`MessageBox MB_YESNO|MB_DEFBUTTON2`（**默认「否」= 保留**），列出将删路径（数据目录 + 配置目录 + 自定义时遗留的旧默认目录）。
 - 静默卸载默认保留；`/CLEAN_DATA` 显式清理。
 - 删除守卫（逐目录）：非空非盘符根、非 reparse point（`GetFileAttributesW & 0x400`）、不与 `$INSTDIR`/`$PROFILE`（含祖先）/系统目录/AppData 根重叠、必须含所有权 marker（`sage.db` / `.sage-userdata` / `SAGE.md` / `skills` / `personas` / `literature_sites` / `workflows`）。

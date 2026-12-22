@@ -23,12 +23,14 @@
  *   - packaged, invalid pointer: ignored (fall back to default) + report.
  *
  * The pointer is written by the NSIS installer data-dir page
- * (build/installer.nsh, customPageAfterChangeDir) and read again by the
- * uninstaller — keep the registry key/value names in sync with
- * SAGE_DATA_REG_KEY / SAGE_DATA_REG_VALUE there.
+ * (build/installer.nsh, customPageAfterChangeDir), the in-app 「数据存储位置」
+ * setting (electron/dataDirIpc.ts → writeUserDataDirPointer) and read again
+ * by the uninstaller — keep the registry key/value names in sync with
+ * SAGE_DATA_REG_KEY / SAGE_DATA_REG_VALUE there. Non-Windows platforms use a
+ * pointer file <appData>/sage-data-dir instead of the registry.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, posix, win32 } from 'node:path';
 import { app } from 'electron';
 
@@ -36,6 +38,7 @@ export const SAGE_DATA_REG_KEY = 'HKCU\\Software\\Sage';
 export const SAGE_DATA_REG_VALUE = 'UserDataDir';
 export const SAGE_USER_DATA_MARKER = '.sage-userdata';
 export const SAGE_HOME_ENV = 'SAGE_HOME';
+export const SAGE_DATA_POINTER_FILE = 'sage-data-dir';
 
 export type BootstrapSource = 'registry' | 'default' | 'invalid-pointer' | 'not-packaged';
 
@@ -52,7 +55,7 @@ export interface BootstrapReport {
 /** Structural subset of Electron's App used here (keeps unit tests mockable). */
 export interface BootstrapAppLike {
   isPackaged?: boolean;
-  getPath(name: 'userData'): string;
+  getPath(name: 'userData' | 'appData'): string;
   setPath?(name: 'userData', path: string): void;
   getAppPath?(): string;
 }
@@ -87,6 +90,12 @@ export interface ValidateUserDataDirResult {
 }
 
 let bootstrapReport: BootstrapReport | null = null;
+let defaultUserDataDir: string | null = null;
+
+/** Default (pre-redirect) userData dir seen by the last packaged bootstrap, or null in dev. */
+export function getDefaultUserDataDir(): string | null {
+  return defaultUserDataDir;
+}
 
 /**
  * Parse one `reg query KEY /v NAME` output line:
@@ -129,6 +138,94 @@ export function readRegistryUserDataDir(
   } catch {
     return null;
   }
+}
+
+export interface PointerLocation {
+  platform?: NodeJS.Platform;
+  /** win32: registry query fn; default `reg query`. */
+  registryQuery?: (key: string, valueName: string) => string | null;
+  /** non-win32: directory holding the pointer file (Electron appData). */
+  appDataDir?: string;
+}
+
+/** Read the custom data-dir pointer (win32 registry / non-win32 pointer file). */
+export function readUserDataDirPointer(loc: PointerLocation = {}): string | null {
+  const platform = loc.platform ?? process.platform;
+  if (platform === 'win32') return readRegistryUserDataDir(loc.registryQuery);
+  if (!loc.appDataDir) return null;
+  try {
+    const raw = readFileSync(posix.join(loc.appDataDir, SAGE_DATA_POINTER_FILE), 'utf8');
+    const first = raw.split(/\r?\n/)[0];
+    const value = (first ?? '').trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+}
+
+export interface WritePointerDeps {
+  platform?: NodeJS.Platform;
+  /** non-win32: directory holding the pointer file. */
+  appDataDir?: string;
+  /** win32: runs `reg` with the given args (injectable for tests). */
+  execReg?: (args: string[]) => void;
+}
+
+function defaultExecReg(args: string[]): void {
+  execFileSync('reg', args, {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 5000,
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+}
+
+/**
+ * Persist (or clear, when `dir` is null) the custom data-dir pointer.
+ * win32: `reg add` / `reg delete` under HKCU\Software\Sage\UserDataDir
+ * (same key the NSIS installer + uninstaller use). Other platforms: a
+ * single-line pointer file <appDataDir>/sage-data-dir.
+ */
+export function writeUserDataDirPointer(dir: string | null, deps: WritePointerDeps = {}): void {
+  const platform = deps.platform ?? process.platform;
+  const trimmed = (dir ?? '').trim();
+  if (platform === 'win32') {
+    const run = deps.execReg ?? defaultExecReg;
+    if (trimmed) {
+      run([
+        'add',
+        SAGE_DATA_REG_KEY,
+        '/v',
+        SAGE_DATA_REG_VALUE,
+        '/t',
+        'REG_SZ',
+        '/d',
+        trimmed,
+        '/f',
+      ]);
+    } else {
+      try {
+        run(['delete', SAGE_DATA_REG_KEY, '/v', SAGE_DATA_REG_VALUE, '/f']);
+      } catch {
+        // deleting an absent value exits non-zero — idempotent clear.
+      }
+    }
+    return;
+  }
+  if (!deps.appDataDir) {
+    throw new Error('writeUserDataDirPointer requires appDataDir on non-win32');
+  }
+  const file = posix.join(deps.appDataDir, SAGE_DATA_POINTER_FILE);
+  if (!trimmed) {
+    try {
+      unlinkSync(file);
+    } catch {
+      // ENOENT — already cleared.
+    }
+    return;
+  }
+  mkdirSync(deps.appDataDir, { recursive: true });
+  writeFileSync(file, trimmed + '\n', 'utf8');
 }
 
 export function validateCustomUserDataDir(
@@ -226,6 +323,14 @@ function defaultEnsureDir(dir: string): void {
   if (!existsSync(marker)) writeFileSync(marker, 'sage-user-data\n', 'utf8');
 }
 
+function safeAppDataDir(electronApp: BootstrapAppLike): string | undefined {
+  try {
+    return electronApp.getPath('appData') || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function applyConfiguredUserDataDir(
   electronApp: BootstrapAppLike,
   deps: BootstrapDeps = {},
@@ -241,7 +346,13 @@ function runBootstrap(electronApp: BootstrapAppLike, deps: BootstrapDeps): Boots
   if (!electronApp.isPackaged) return { source: 'not-packaged', dir: null };
 
   const defaultDir = electronApp.getPath('userData');
-  const pointerRaw = deps.readPointer ? deps.readPointer() : readRegistryUserDataDir();
+  defaultUserDataDir = defaultDir;
+  const pointerRaw = deps.readPointer
+    ? deps.readPointer()
+    : readUserDataDirPointer({
+        platform,
+        appDataDir: platform === 'win32' ? undefined : safeAppDataDir(electronApp),
+      });
   if (!pointerRaw || !pointerRaw.trim()) return { source: 'default', dir: defaultDir };
 
   const validation = validateCustomUserDataDir(pointerRaw, {
