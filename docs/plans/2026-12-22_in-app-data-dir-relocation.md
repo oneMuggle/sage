@@ -145,31 +145,31 @@ dataDir: {
 ## 4. 实施步骤
 
 ### M0 清理
-- [ ] 删除 `docs/plans/2026-12-21_user-data-dir-lifecycle.md`
-- [ ] 修 `docs/technical/26-packaging-matrix.md` §6.3 措辞
+- [x] 删除 `docs/plans/2026-12-21_user-data-dir-lifecycle.md`
+- [x] 修 `docs/technical/26-packaging-matrix.md` §6.3 措辞
 
 ### M1 指针读写扩展（bootstrapUserData.ts）
-- [ ] `readUserDataDirPointer` / `writeUserDataDirPointer` / `getDefaultUserDataDir`
-- [ ] `bootstrapUserData.test.ts` 补 posix 指针文件 + 写/删指针用例
+- [x] `readUserDataDirPointer` / `writeUserDataDirPointer` / `getDefaultUserDataDir`
+- [x] `bootstrapUserData.test.ts` 补 posix 指针文件 + 写/删指针用例
 
 ### M2 迁移核心（userDataMigration.ts）
-- [ ] 实现 + `userDataMigration.test.ts`（排除项/`.sage`/非空拒绝/符号链接跳过/失败清理）
+- [x] 实现 + `userDataMigration.test.ts`（排除项/`.sage`/非空拒绝/符号链接跳过/失败清理）
 
 ### M3 IPC + preload + wiring
-- [ ] `dataDirIpc.ts` + `dataDirIpc.test.ts`
-- [ ] preload `dataDir` 桥 + `selectDirectory` opts 扩展；main.ts 对话 handler 扩展 + 注册（bump baseline）
-- [ ] `electron-api.d.ts` 类型
+- [x] `dataDirIpc.ts` + `dataDirIpc.test.ts`
+- [x] preload `dataDir` 桥 + `selectDirectory` opts 扩展；main.ts 对话 handler 扩展 + 注册（bump baseline）
+- [x] `electron-api.d.ts` 类型
 
 ### M4 设置页 UI
-- [ ] `DataDirSection.tsx` + BasicTab 挂载 + i18n（zh/en）+ 搜索条目 + baseline bump
-- [ ] `DataDirSection.test.tsx`
+- [x] `DataDirSection.tsx` + BasicTab 挂载 + i18n（zh/en）+ 搜索条目 + baseline bump
+- [x] `DataDirSection.test.tsx`
 
 ### M5 文档
-- [ ] `26-packaging-matrix.md` §6.7；`01-desktop.md` 设置页入口
+- [x] `26-packaging-matrix.md` §6.7；`01-desktop.md` 设置页入口
 
 ### M6 验证
-- [ ] tsc（electron + 全量 typecheck）、lint、prettier、architecture-check
-- [ ] vitest：新测试 + 相关既有（BasicTab / settingsSearchIndex / i18n / ipc-contract / packaging）
+- [x] tsc（electron + 全量 typecheck）、lint、prettier、architecture-check
+- [x] vitest：新测试 + 相关既有（BasicTab / settingsSearchIndex / i18n / ipc-contract / packaging）
 - [ ] 提交 + push + PR + CI；合并后 release/win7 同步
 
 ## 5. 风险

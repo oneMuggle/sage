@@ -137,8 +137,10 @@ async function handleMigrate(
   if (!state.isPackaged) return migrateError('not-packaged', '仅安装版支持应用内迁移');
 
   const targetRaw =
-    payload && typeof payload === 'object' && typeof (payload as { targetDir?: unknown }).targetDir === 'string'
-      ? ((payload as { targetDir: string }).targetDir)
+    payload &&
+    typeof payload === 'object' &&
+    typeof (payload as { targetDir?: unknown }).targetDir === 'string'
+      ? (payload as { targetDir: string }).targetDir
       : '';
   if (!targetRaw.trim()) return migrateError('empty-target', '目标目录为空');
 

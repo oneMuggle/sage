@@ -10,8 +10,8 @@
  * PR-C (2026-07-02): added skills bridge for Rescan + Import buttons.
  */
 
-import type { UpdateChannel, UpdateConfig, UpdateStrategy } from '../../../electron/updateConfig';
 import type { DataDirMigrateResult, DataDirState } from '../../../electron/dataDirIpc';
+import type { UpdateChannel, UpdateConfig, UpdateStrategy } from '../../../electron/updateConfig';
 import type { UpdateStateChangedEvent } from '../../../electron/updateIpc';
 import type { CheckResult } from '../../../electron/updateManager';
 import type { RemoteMcpElectronApiBridge } from '../api/remoteMcpApi';
@@ -828,6 +828,8 @@ export interface ElectronAPI {
   selectDirectory: (opts: {
     intent: 'create' | 'open';
     defaultPath?: string;
+    title?: string;
+    buttonLabel?: string;
   }) => Promise<string | null>;
   /** 打开原生单文件选择器（Wiki 来源导入）；取消返回 null。 */
   selectFile?: (opts?: {

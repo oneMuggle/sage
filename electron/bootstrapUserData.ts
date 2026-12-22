@@ -304,7 +304,10 @@ export function validateCustomUserDataDir(
 }
 
 /** Derive the install root from app.getAppPath() (<install>/resources/app.asar → <install>). */
-export function resolveInstallDir(electronApp: BootstrapAppLike, platform: NodeJS.Platform): string | null {
+export function resolveInstallDir(
+  electronApp: BootstrapAppLike,
+  platform: NodeJS.Platform,
+): string | null {
   try {
     if (!electronApp.isPackaged || typeof electronApp.getAppPath !== 'function') return null;
     const appPath = electronApp.getAppPath();

@@ -215,6 +215,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: 'demo 演示 示例数据 离线',
   },
   {
+    key: 'dataDir',
+    tab: 'basic',
+    label: '数据存储位置',
+    labelEn: 'Data storage location',
+    keywords: 'data dir userdata sage home 数据目录 存储位置 迁移 转移 disk',
+  },
+  {
     key: 'permission_mode',
     tab: 'tools-connections',
     label: '权限模式',

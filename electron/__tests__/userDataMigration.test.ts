@@ -175,7 +175,8 @@ describe('migrateUserData', () => {
       let copyCalls = 0;
       const failingFs = {
         lstat: async (p: string) => (await import('node:fs/promises')).lstat(p),
-        mkdir: async (p: string, o: { recursive: true }) => (await import('node:fs/promises')).mkdir(p, o),
+        mkdir: async (p: string, o: { recursive: true }) =>
+          (await import('node:fs/promises')).mkdir(p, o),
         readdir: async (p: string) => (await import('node:fs/promises')).readdir(p),
         copyFile: async (s: string, d: string) => {
           copyCalls += 1;

@@ -2700,7 +2700,9 @@ async function registerIpcHandlers(): Promise<void> {
       const result = await dialog.showOpenDialog(win ?? undefined!, {
         properties,
         defaultPath: opts?.defaultPath,
-        title: opts?.title ?? (opts?.intent === 'create' ? '选择要创建的项目目录' : '选择要打开的项目目录'),
+        title:
+          opts?.title ??
+          (opts?.intent === 'create' ? '选择要创建的项目目录' : '选择要打开的项目目录'),
         buttonLabel: opts?.buttonLabel ?? (opts?.intent === 'create' ? '在此创建' : '打开'),
       });
       if (result.canceled || result.filePaths.length === 0) return null;

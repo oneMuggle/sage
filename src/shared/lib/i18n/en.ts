@@ -13,6 +13,7 @@ import { enPetPack } from './locales/en/petPack';
 import { enPlaybook } from './locales/en/playbook';
 import { enRules } from './locales/en/rules';
 import { enSettingsAndModels } from './locales/en/settingsAndModels';
+import { enSettingsDataDir } from './locales/en/settingsDataDir';
 import { enSettingsUi } from './locales/en/settingsUi';
 import { enTaskCenter } from './locales/en/taskCenter';
 import { enWorkspaceAndTools } from './locales/en/workspaceAndTools';
@@ -34,6 +35,7 @@ export const en: Record<TranslationKey, string> = {
   ...enRules,
   ...enSettingsAndModels,
   ...enSettingsUi,
+  ...enSettingsDataDir,
   ...enTaskCenter,
   ...enWorkspaceAndTools,
   ...pausedMemoryEn,

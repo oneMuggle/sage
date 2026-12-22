@@ -1,5 +1,5 @@
 // electron/__tests__/dataDirIpc.test.ts
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
   app: {
@@ -201,9 +201,9 @@ describe('data-dir:migrate', () => {
   it('rejects untrusted renderers', async () => {
     const { handlers } = setup();
     const handler = handlers.get('data-dir:migrate') as Handler;
-    await expect(handler({ sender: { id: 'untrusted' } }, { targetDir: 'D:\\SageData' })).rejects.toThrow(
-      '未授权的窗口请求',
-    );
+    await expect(
+      handler({ sender: { id: 'untrusted' } }, { targetDir: 'D:\\SageData' }),
+    ).rejects.toThrow('未授权的窗口请求');
   });
 });
 
