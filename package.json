@@ -118,6 +118,7 @@
     "vitest": "^3.2.7"
   },
   "overrides": {
+    "plist": "^5.0.1",
     "source-map-js": "1.2.2",
     "tinypool": "2.2.0",
     "cross-spawn": "^7.1.2",
