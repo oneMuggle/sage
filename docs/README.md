@@ -53,6 +53,7 @@ Sage 维护两条独立分支：
 | [`superpowers/specs/`](./superpowers/specs/) | 设计 spec 归档 | 见同目录 README.md |
 | [`philosophy/`](./philosophy/) | 哲学/反模式/决策框架 | 缓慢演化,极少更新 |
 | [`verification/`](./verification/) | 9 大目标验证地图 | 见同目录 README.md |
+| [`marketing/`](./marketing/) | 对外宣传物料(产品页 `landing-page.html`) | 单文件 HTML,离线可看,改动随版本更新 |
 
 > 维护规则来源:`feature-development.md`(项目根)。
 
