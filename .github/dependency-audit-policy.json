@@ -2479,6 +2479,20 @@
       "controls": "aiohttp is not a direct dependency; Sage uses httpx for HTTP client needs; transitive dependency audit reviewed quarterly",
       "exception": "temporary exception pending upstream dependency resolution",
       "notes": "pre-existing win7 baseline issue unrelated to P3.2. aiohttp 3.10.11 is installed transitively; CVEs affect versions < 4.0.0."
+    },
+    {
+      "owner": "Sage maintainers",
+      "review_by": "2027-01-01",
+      "source": "pip",
+      "package": "pillow",
+      "package_version": "10.4.0",
+      "advisory": "GHSA-rr9w-vmjp-9cg9",
+      "advisory_url": "https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9",
+      "affected_path": "Win7 LTS Python 3.8 production path",
+      "actual_reachability": "not reachable through Sage code paths; the crash requires PIL.ImageMath lambda_eval integer divide/modulo against INT32_MIN in a mode-I image crafted from an untrusted TIFF; Sage uses Pillow only for trusted image compression/embedding and never calls ImageMath",
+      "controls": "hardware divide exception DoS (crash only) via ImageMath DIV/MOD on INT32_MIN/-1; last affected 13.0.0 (no fixed upstream release yet, not even for Python 3.10+); no ImageMath usage in backend (grep-verified); track upstream fix and bump Pillow once a patched release ships; quarterly pip audit review",
+      "exception": "temporary exception pending an upstream Pillow fix (all versions including latest 13.0.0 are affected)",
+      "notes": "2026-12-22 triage: GHSA-rr9w-vmjp-9cg9 (ImageMath integer division/modulo hardware exception; GitHub reviewed 2026-12-21). No fixed version available (last_affected 13.0.0). Re-evaluate by 2027-01-01 or on upstream fix, whichever first."
     }
   ]
 }
