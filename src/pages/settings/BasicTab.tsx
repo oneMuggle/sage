@@ -7,12 +7,17 @@
 
 import { useEffect, useState } from 'react';
 
-import { DEFAULT_SETTINGS, RETRY_LIMITS } from '../../entities/setting/types';
+import {
+  DEFAULT_SETTINGS,
+  LLM_RETRY_STATUS_CODE_OPTIONS,
+  RETRY_LIMITS,
+} from '../../entities/setting/types';
 import { isValidDisplayMode, type DisplayMode } from '../../features/chat/displayMode/types';
 import { useConfirmedPreference } from '../../features/manage-settings/useConfirmedPreference';
 import { useSettings } from '../../features/manage-settings/useSettings';
 import { getInputHistorySize, setInputHistorySize } from '../../shared/lib/hooks/useInputHistory';
 import { useI18n } from '../../shared/lib/i18n';
+import type { TranslationKey } from '../../shared/lib/i18n';
 import { NumberField as NumberInput } from '../../shared/ui/NumberField';
 
 import { AttachmentRagCard } from './AttachmentRagCard';
@@ -30,6 +35,7 @@ export interface BasicTabAuditInput {
   llmRetryBaseDelayS: number;
   llmRetryMaxDelayS: number;
   llmRetryTotalBudgetS: number;
+  llmRetryStatusCodes: number[];
   llmTotalTimeoutS: number;
   llmProxyTimeoutS: number;
   timezone: string;
@@ -42,6 +48,22 @@ function retrySourceLabel(value: number, defaultValue: number): string {
   return value === defaultValue ? '默认' : '已自定义';
 }
 
+/** 2026-12-22: 额外重试状态码的来源标注（数组按序列化比较，存储侧始终升序去重）。 */
+function retryCodesSourceLabel(codes: number[]): string {
+  return JSON.stringify(codes) === JSON.stringify(DEFAULT_SETTINGS.llmRetryStatusCodes)
+    ? '默认'
+    : '已自定义';
+}
+
+/** 2026-12-22: 「额外重试状态码」选项 → i18n 标签键（显式映射，避免动态模板字符串）。 */
+const RETRY_STATUS_CODE_LABEL_KEYS: Record<number, TranslationKey> = {
+  400: 'settings.basic.retry_status_code.400',
+  403: 'settings.basic.retry_status_code.403',
+  408: 'settings.basic.retry_status_code.408',
+  409: 'settings.basic.retry_status_code.409',
+  422: 'settings.basic.retry_status_code.422',
+};
+
 // eslint-disable-next-line react-refresh/only-export-components
 export function formatBasicTabAuditSnapshot(input: BasicTabAuditInput): string {
   return [
@@ -51,6 +73,7 @@ export function formatBasicTabAuditSnapshot(input: BasicTabAuditInput): string {
     `- 退避基数(秒): ${input.llmRetryBaseDelayS}（来源：${retrySourceLabel(input.llmRetryBaseDelayS, DEFAULT_SETTINGS.llmRetryBaseDelayS)}）`,
     `- 最大退避(秒): ${input.llmRetryMaxDelayS}（来源：${retrySourceLabel(input.llmRetryMaxDelayS, DEFAULT_SETTINGS.llmRetryMaxDelayS)}）`,
     `- 重试总时长预算(秒): ${input.llmRetryTotalBudgetS === 0 ? '不限' : input.llmRetryTotalBudgetS}（来源：${retrySourceLabel(input.llmRetryTotalBudgetS, DEFAULT_SETTINGS.llmRetryTotalBudgetS)}）`,
+    `- 额外重试状态码: ${input.llmRetryStatusCodes.length ? input.llmRetryStatusCodes.join(', ') : '无'}（来源：${retryCodesSourceLabel(input.llmRetryStatusCodes)}）`,
     `- LLM 任务上限(秒): ${input.llmTotalTimeoutS === 0 ? '不限' : input.llmTotalTimeoutS}`,
     `- LLM 代理超时(秒): ${input.llmProxyTimeoutS}`,
     `- IANA 时区: ${input.timezone || '默认'}`,
@@ -68,6 +91,7 @@ export function formatBasicTabAuditJson(input: BasicTabAuditInput): string {
       llmRetryBaseDelayS: input.llmRetryBaseDelayS,
       llmRetryMaxDelayS: input.llmRetryMaxDelayS,
       llmRetryTotalBudgetS: input.llmRetryTotalBudgetS,
+      llmRetryStatusCodes: input.llmRetryStatusCodes,
       llmTotalTimeoutS: input.llmTotalTimeoutS,
       llmProxyTimeoutS: input.llmProxyTimeoutS,
       timezone: input.timezone || 'Asia/Shanghai',
@@ -80,9 +104,15 @@ export function formatBasicTabAuditJson(input: BasicTabAuditInput): string {
 }
 
 /** 重试参数来源徽标：与后端默认值一致 → 「默认」，否则「已自定义」。 */
-function RetrySourceBadge({ value, defaultValue }: { value: number; defaultValue: number }) {
+function RetrySourceBadge({
+  value,
+  defaultValue,
+}: {
+  value: number | number[];
+  defaultValue: number | number[];
+}) {
   const { t } = useI18n();
-  const isDefault = value === defaultValue;
+  const isDefault = JSON.stringify(value) === JSON.stringify(defaultValue);
   return (
     <span
       data-testid="setting-retry-source"
@@ -524,6 +554,42 @@ export function BasicTab() {
             onChange={(v) => updateSettings({ llmRetryTotalBudgetS: v })}
             className="w-20 px-2 py-1 text-xs border border-border rounded-radius-sm bg-bg text-text focus:outline-none focus:border-primary"
           />
+        </SettingRow>
+        <SettingRow
+          anchor="llmRetryStatusCodes"
+          label={t('settings.basic.retry_status_codes_label')}
+          desc={t('settings.basic.retry_status_codes_desc')}
+        >
+          <RetrySourceBadge
+            value={settings.llmRetryStatusCodes ?? DEFAULT_SETTINGS.llmRetryStatusCodes}
+            defaultValue={DEFAULT_SETTINGS.llmRetryStatusCodes}
+          />
+          <div
+            data-testid="settings-llm-retry-status-codes"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1"
+          >
+            {LLM_RETRY_STATUS_CODE_OPTIONS.map((code) => {
+              const current = settings.llmRetryStatusCodes ?? DEFAULT_SETTINGS.llmRetryStatusCodes;
+              const checked = current.includes(code);
+              return (
+                <label key={code} className="text-xs flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid={`settings-llm-retry-status-code-${code}`}
+                    checked={checked}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                        ? [...current, code]
+                        : current.filter((c) => c !== code);
+                      const deduped = Array.from(new Set(next)).sort((a, b) => a - b);
+                      updateSettings({ llmRetryStatusCodes: deduped });
+                    }}
+                  />
+                  <span className="text-text">{t(RETRY_STATUS_CODE_LABEL_KEYS[code])}</span>
+                </label>
+              );
+            })}
+          </div>
         </SettingRow>
       </section>
       <section>

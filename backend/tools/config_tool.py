@@ -71,6 +71,8 @@ _ALLOWED_GENERAL_FIELDS = {
     "llmRetryMaxDelayS",
     # 2026-10-30: 自动重试总时长预算（秒，0 = 不限）—— 与 UI「重试总时长预算」同源。
     "llmRetryTotalBudgetS",
+    # 2026-12-22: 额外可重试 HTTP 状态码数组（默认 [403]）—— 与 UI「额外重试状态码」同源。
+    "llmRetryStatusCodes",
     "llmTotalTimeoutS",
     # 2026-10-28: LLM 代理上游超时（秒）—— 企业网关卡顿 / 关闭流式输出时的长回复
     # 需要它配合调大，否则 60s 硬编码会中断整段生成。
@@ -288,6 +290,14 @@ def _validate_general_updates(updates: Dict[str, Any]) -> Optional[str]:
                 # RetrySettingsValueError 消息已含字段名和原始值 (LLM 自己提交),
                 # 直接拼入错误串.
                 _llm_retry_field_errors.append(str(exc))
+    # 2026-12-22: 额外重试状态码（独立于四个数值键，校验复用 validate_retry_values）
+    if "llmRetryStatusCodes" in updates:
+        try:
+            validate_retry_values(
+                {"llmRetryStatusCodes": updates["llmRetryStatusCodes"]}
+            )
+        except ValueError as exc:
+            _llm_retry_field_errors.append(str(exc))
     if "llmTotalTimeoutS" in updates:
         v = updates["llmTotalTimeoutS"]
         if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 86400:

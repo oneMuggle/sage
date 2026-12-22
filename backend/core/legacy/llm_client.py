@@ -13,7 +13,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import timezone
-from typing import Any, AsyncGenerator, Callable, Dict, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 import httpx
 
@@ -50,6 +50,24 @@ _RETRYABLE_ERROR_TYPES = frozenset(
         LLMErrorType.NETWORK,
     }
 )
+
+
+def _is_retryable_error(llm_err: LLMError, retry_status_codes: FrozenSet[int]) -> bool:
+    """该错误是否可走自动重试（2026-12-22 扩展）。
+
+    - 内置可重试类型（429 / 5xx / 超时 / 网络）始终可重试、不可配置关闭；
+    - 其余错误仅在「分类为通用 UNKNOWN、状态码命中用户配置的额外状态码
+      集合（``llmRetryStatusCodes``）、且未被标记 ``non_retryable``」时可重试。
+      上下文溢出（CONTEXT_OVERFLOW）、认证失败（AUTH_FAILED）、模型不支持
+      图片输入与代理安全拦截因此天然被排除。
+    """
+    if llm_err.type in _RETRYABLE_ERROR_TYPES:
+        return True
+    return (
+        llm_err.type == LLMErrorType.UNKNOWN
+        and llm_err.status_code in retry_status_codes
+        and not llm_err.non_retryable
+    )
 
 #: 上下文溢出的响应体特征串（小写匹配）。覆盖主流 provider 的措辞：
 #: OpenAI "maximum context length"、Anthropic "prompt is too long"、
@@ -107,6 +125,11 @@ def _is_image_unsupported_text(text: str) -> bool:
     return any(marker in lowered for marker in _IMAGE_UNSUPPORTED_MARKERS)
 
 
+#: LLM 代理安全拦截（blocked_provider_target）的特征串 — 403 属配置/安全问题，
+#: 即使「额外重试状态码」勾选 403 也不应重试（2026-12-22）。
+_BLOCKED_PROVIDER_MARKER = "blocked_provider_target"
+
+
 def _detect_native_compaction_rejection(
     exc: Exception, body_text: str, model_id: str = "",
 ) -> None:
@@ -142,12 +165,13 @@ def _detect_native_compaction_rejection(
         mark_native_compaction_rejected(model)
 
 
-def _retry_settings() -> Tuple[int, float, float, float]:
+def _retry_settings() -> Tuple[int, float, float, float, FrozenSet[int]]:
     """读重试配置：委托给 ``resolve_retry_settings()``，env > app_settings > 默认。
 
     任何解析失败回退默认（由 ``resolve_retry_settings`` 内部处理），永不抛错。
     返回:
-        (max_attempts, base_delay, max_delay, total_budget) 元组
+        (max_attempts, base_delay, max_delay, total_budget, retry_status_codes) 元组
+        retry_status_codes 为额外可重试 HTTP 状态码集合（2026-12-22）
 
     兼容性:
         测试 monkeypatch ``_LLM_RETRY_MAX_DELAY_S`` 等别名时，这些别名作为
@@ -177,6 +201,7 @@ def _retry_settings() -> Tuple[int, float, float, float]:
         settings.base_delay_s,
         settings.max_delay_s,
         settings.total_budget_s,
+        settings.retry_status_codes,
     )
 
 
@@ -741,7 +766,10 @@ class LLMClient:
                                                           / SERVER_ERROR (5xx)
                                                           / CONTEXT_OVERFLOW (400/413
                                                             且命中溢出特征串)
-                                                          / UNKNOWN (其余)
+                                                          / UNKNOWN (其余；状态码
+                                                            命中 llmRetryStatusCodes
+                                                            时可重试，见
+                                                            ``_is_retryable_error``)
         - ``ValueError`` / ``KeyError``                   → PARSING（``json.JSONDecodeError``
                                                             是 ValueError 子类）
         - 其余异常                                        → UNKNOWN
@@ -818,10 +846,27 @@ class LLMClient:
                         "或在「设置 → 模型 → 视觉能力」中标记为“不支持图片”，"
                         "以启用视觉理解模型或本地 OCR 回退。",
                         status_code=status,
+                        # 2026-12-22: 重试必然同样失败；即使勾选 400/422 也不重试。
+                        non_retryable=True,
                     )
                 # M5(v6)：检测 provider 拒绝 context_management 参数。
                 # 命中时标记该模型，后续请求不再注入原生压缩参数。
                 _detect_native_compaction_rejection(exc, body_text, model_id=model_id)
+            # 2026-12-22: LLM 代理安全拦截（blocked_provider_target）→ 403 属
+            # 配置/安全问题，即使「额外重试状态码」勾选 403 也不重试。
+            if status == 403:
+                body_text = ""
+                try:
+                    body_text = exc.response.text or ""
+                except Exception:  # noqa: BLE001 — 流式/已关闭响应读不出正文，按空处理
+                    body_text = ""
+                if _BLOCKED_PROVIDER_MARKER in body_text:
+                    raise LLMError(
+                        LLMErrorType.UNKNOWN,
+                        f"LLM HTTP 错误: {status}",
+                        status_code=status,
+                        non_retryable=True,
+                    )
             raise LLMError(LLMErrorType.UNKNOWN, f"LLM HTTP 错误: {status}", status_code=status)
         if isinstance(exc, (ValueError, KeyError)):  # noqa: UP038  (Py3.8: isinstance 不支持 X | Y)
             logger.error(f"LLM 响应解析失败: {exc}")
@@ -974,16 +1019,26 @@ class LLMClient:
         return client
 
     @staticmethod
-    def _should_failover(llm_err: LLMError, *, nothing_yielded: bool = True) -> bool:
+    def _should_failover(
+        llm_err: LLMError,
+        *,
+        nothing_yielded: bool = True,
+        retry_status_codes: FrozenSet[int] = frozenset(),
+    ) -> bool:
         """该错误是否应触发切换下一端点。
 
-        - 可重试类错误：单跳内重试耗尽后才走到这里 → 切换；
+        - 可重试类错误（内置集合 + 用户在「额外重试状态码」勾选的 4xx）：
+          单跳内重试耗尽后才走到这里 → 切换；
         - 认证类（401 / 403）：不重试，直接切换；
+        - ``non_retryable``（模型不支持图片 / 代理安全拦截）：换端点也无济于事；
         - 流式已产出增量：不可重放，禁止切换。
         """
-        if not nothing_yielded:
+        if not nothing_yielded or llm_err.non_retryable:
             return False
-        if llm_err.type in _RETRYABLE_ERROR_TYPES or llm_err.type == LLMErrorType.AUTH_FAILED:
+        if (
+            _is_retryable_error(llm_err, retry_status_codes)
+            or llm_err.type == LLMErrorType.AUTH_FAILED
+        ):
             return True
         return llm_err.status_code == 403
 
@@ -1104,8 +1159,12 @@ class LLMClient:
         hops = self._failover_hops()
         hop_index = 0
         hop_errors: List[str] = []
+        # 实际尝试过的端点数 —— 仅当确实发生切换（>1）时错误消息才汇总端点列表；
+        # 不可重试错误（如代理安全拦截 403）在第一跳即终止时不应声称「已尝试 N 个端点」。
+        hops_attempted = 0
         while True:
             hop = hops[hop_index]
+            hops_attempted += 1
             # 仅当 hop 就是 config 主端点时才复用 _get_client；主端点冷却被
             # 后移等场景下 chain[0] 可能是备用端点，必须按 hop 凭据建客户端。
             client = (
@@ -1126,7 +1185,10 @@ class LLMClient:
 
             # L3 重试退避: 限流/服务端错误/超时/网络失败按指数退避重试
             # （尊重 retry-after）。请求整体重放安全——非流式,无部分产出。
-            max_attempts, base_delay, max_delay, total_budget = _retry_settings()
+            # 2026-12-22: 用户在「额外重试状态码」勾选的 4xx 也走同一套退避。
+            max_attempts, base_delay, max_delay, total_budget, retry_status_codes = (
+                _retry_settings()
+            )
             attempt = 0
             fallback_used = False
             retry_started = _retry_now()
@@ -1168,7 +1230,7 @@ class LLMClient:
                             has_failed_once = True
                             if (
                                 attempt >= max_attempts
-                                or llm_err.type not in _RETRYABLE_ERROR_TYPES
+                                or not _is_retryable_error(llm_err, retry_status_codes)
                             ):
                                 # D-1 (round5 批次 D): 主模型重试耗尽 → 降级
                                 # fallback_model 再来一轮（每实例至多一次）。
@@ -1177,7 +1239,7 @@ class LLMClient:
                                     not fallback_used
                                     and hop.fallback_model
                                     and hop.fallback_model != body.get("model")
-                                    and llm_err.type in _RETRYABLE_ERROR_TYPES
+                                    and _is_retryable_error(llm_err, retry_status_codes)
                                 ):
                                     fallback_used = True
                                     body["model"] = hop.fallback_model
@@ -1240,7 +1302,10 @@ class LLMClient:
                 f"{hop.endpoint_name or hop.endpoint_id or hop.base_url}: "
                 f"{last_llm_err.message}"
             )
-            if self._should_failover(last_llm_err) and hop_index + 1 < len(hops):
+            if (
+                self._should_failover(last_llm_err, retry_status_codes=retry_status_codes)
+                and hop_index + 1 < len(hops)
+            ):
                 next_hop = hops[hop_index + 1]
                 self._record_hop_failover(hop)
                 if failover_callback is not None:
@@ -1262,10 +1327,10 @@ class LLMClient:
                 )
                 hop_index += 1
                 continue
-            if len(hops) > 1:
+            if hops_attempted > 1:
                 raise LLMError(
                     last_llm_err.type,
-                    f"{last_llm_err.message}（已尝试 {len(hops)} 个端点："
+                    f"{last_llm_err.message}（已尝试 {hops_attempted} 个端点："
                     + "；".join(hop_errors)
                     + "）",
                     status_code=last_llm_err.status_code,
@@ -1523,11 +1588,13 @@ class LLMClient:
         hops = self._failover_hops()
         hop_index = 0
         hop_errors: List[str] = []
+        hops_attempted = 0
         # 第二轮 C1: 首字延迟 / 总耗时计时（含重试等待与跨端点切换，即用户实际等待的时间）
         stream_started = time.monotonic()
         first_token_at: Optional[float] = None
         while True:
             hop = hops[hop_index]
+            hops_attempted += 1
             # 仅当 hop 就是 config 主端点时才复用 _get_client；主端点冷却被
             # 后移等场景下 chain[0] 可能是备用端点，必须按 hop 凭据建客户端。
             client = (
@@ -1558,7 +1625,10 @@ class LLMClient:
             # L3 重试退避（流式版）: 仅在"尚未产出任何增量"时重试——此时重放
             # 安全（调用方没收到过任何事件）;已有增量后失败无法安全重放,按原
             # 错误面终止（调用方语义见 run_loop）。
-            max_attempts, base_delay, max_delay, total_budget = _retry_settings()
+            # 2026-12-22: 用户在「额外重试状态码」勾选的 4xx 也走同一套退避。
+            max_attempts, base_delay, max_delay, total_budget, retry_status_codes = (
+                _retry_settings()
+            )
             attempt = 0
             fallback_used = False
             # 2026-11-03: 预算现在计入在途请求耗时；记录上一次失败，供"预算不足以
@@ -1682,13 +1752,15 @@ class LLMClient:
                                 raise
                             if (
                                 attempt >= max_attempts
-                                or llm_err.type not in _RETRYABLE_ERROR_TYPES
+                                or not _is_retryable_error(llm_err, retry_status_codes)
                             ):
                                 # D-1 (round5 批次 D): 主模型重试耗尽且未产出任何增量 →
                                 # 降级 fallback_model 再来一轮（每实例至多一次）。
                                 # 与 chat() 同口径：仅对可重试类型的失败降级；
                                 # 鉴权/参数类错误换模型也无济于事，直接 raise。
-                                if can_fallback and llm_err.type in _RETRYABLE_ERROR_TYPES:
+                                if can_fallback and _is_retryable_error(
+                                    llm_err, retry_status_codes
+                                ):
                                     fallback_used = True
                                     body["model"] = hop.fallback_model
                                     attempt = 0
@@ -1775,7 +1847,9 @@ class LLMClient:
                 f"{last_llm_err.message}"
             )
             if self._should_failover(
-                last_llm_err, nothing_yielded=nothing_yielded
+                last_llm_err,
+                nothing_yielded=nothing_yielded,
+                retry_status_codes=retry_status_codes,
             ) and hop_index + 1 < len(hops):
                 next_hop = hops[hop_index + 1]
                 self._record_hop_failover(hop)
@@ -1804,10 +1878,10 @@ class LLMClient:
                 stream_usage = None
                 hop_index += 1
                 continue
-            if len(hops) > 1 and nothing_yielded:
+            if hops_attempted > 1 and nothing_yielded:
                 raise LLMError(
                     last_llm_err.type,
-                    f"{last_llm_err.message}（已尝试 {len(hops)} 个端点："
+                    f"{last_llm_err.message}（已尝试 {hops_attempted} 个端点："
                     + "；".join(hop_errors)
                     + "）",
                     status_code=last_llm_err.status_code,

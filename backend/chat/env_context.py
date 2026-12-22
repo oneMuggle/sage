@@ -41,21 +41,28 @@ _RETRY_SOURCE_LABELS = {
 
 
 def _retry_config_lines(raw: dict) -> Dict[str, str]:
-    """构造四个重试参数的展示行（生效值 + 来源标注）。
+    """构造重试参数的展示行（四组数值参数 + 额外重试状态码；生效值 + 来源标注）。
 
-    恒定返回全部四个键 —— 未显式设置的键也要以"默认值"呈现，否则 LLM
+    恒定返回全部重试键 —— 未显式设置的键也要以"默认值"呈现，否则 LLM
     会把"回退默认"误判成"未显式设置"。
 
     取值走 ``resolve_retry_settings()``，与 ``llm_client`` 运行时同源，
     避免摘要里的值和实际重试行为分叉。
     """
-    from backend.core.retry_defaults import resolve_retry_settings
+    from backend.core.retry_defaults import (
+        RETRY_STATUS_CODES_KEY,
+        resolve_retry_settings,
+    )
 
     resolved = resolve_retry_settings(raw)
 
     def _line(source: str, value: str) -> str:
         label = _RETRY_SOURCE_LABELS.get(source, source)
         return f"{value} (来源: {label})"
+
+    codes_label = ",".join(
+        str(c) for c in sorted(resolved.retry_status_codes)
+    ) or "无"
 
     return {
         "llmRetryMaxAttempts": _line(
@@ -70,6 +77,10 @@ def _retry_config_lines(raw: dict) -> Dict[str, str]:
         "llmRetryTotalBudgetS": _line(
             resolved.sources["llmRetryTotalBudgetS"],
             f"{resolved.total_budget_s}s",
+        ),
+        # 2026-12-22: 额外可重试状态码（生效集合 + 来源）
+        RETRY_STATUS_CODES_KEY: _line(
+            resolved.sources[RETRY_STATUS_CODES_KEY], codes_label
         ),
     }
 
@@ -131,7 +142,7 @@ def build_configuration_summary_block() -> str:
     仅暴露非敏感字段（API key / secret 等不在此出现，``app_settings``
     中的 ``endpoints`` 整块跳过）。任何失败返回空串（不注入块）。
 
-    四个 LLM 重试参数恒定列出并标注来源（用户设置 / 环境变量 / 默认），
+    LLM 重试参数（含额外重试状态码）恒定列出并标注来源（用户设置 / 环境变量 / 默认），
     避免 LLM 把"回退默认"误判成"未显式设置"。
 
     块末尾带一句"仅在用户主动询问或报告问题时才基于配置给出调整

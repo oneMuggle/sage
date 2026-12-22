@@ -165,6 +165,9 @@ class SettingsPayload(BaseModel):
     llmRetryMaxDelayS: Optional[float] = None  # noqa: N815
     # 自动重试总时长预算（秒）：0 = 不限；默认 180。UI 可配置，函数式读取。
     llmRetryTotalBudgetS: Optional[int] = None  # noqa: N815
+    # 2026-12-22: 额外可重试 HTTP 状态码（默认 [403]）；除内置可重试类型外，
+    # 命中这些状态码的通用 UNKNOWN 错误也自动重试。取值校验在 canonicalizer。
+    llmRetryStatusCodes: Optional[List[int]] = None  # noqa: N815
 
     # ----- 整轮任务 wall-clock 上限 (2026-10-22) -----
     # 0 = 不限；正值单位秒；UI 改后立即生效（函数式读取）
@@ -244,6 +247,9 @@ class LegacySettingsPayload(BaseModel):
     llmRetryMaxDelayS: Optional[float] = None  # noqa: N815
     # 自动重试总时长预算（秒）：0 = 不限；默认 180。UI 可配置，函数式读取。
     llmRetryTotalBudgetS: Optional[int] = None  # noqa: N815
+    # 2026-12-22: 额外可重试 HTTP 状态码（默认 [403]）；除内置可重试类型外，
+    # 命中这些状态码的通用 UNKNOWN 错误也自动重试。取值校验在 canonicalizer。
+    llmRetryStatusCodes: Optional[List[int]] = None  # noqa: N815
 
     # ----- 整轮任务 wall-clock 上限 (2026-10-22) -----
     # 0 = 不限；正值单位秒；UI 改后立即生效（函数式读取）

@@ -284,6 +284,9 @@ export interface AppSettings {
   // 2026-10-30: 自动重试总时长预算（秒）。0 = 不限。
   // 从首次尝试起算，退避前累计耗时超过预算即停止（后端 resolve_retry_settings() 读取）。
   llmRetryTotalBudgetS: number; // 300
+  // 2026-12-22: 额外可重试 HTTP 状态码（默认 [403]）。除内置可重试类型
+  // （429/5xx/超时/网络）外，命中这些状态码的通用 UNKNOWN 错误也自动重试。
+  llmRetryStatusCodes: number[]; // [403]
 
   // 2026-10-22: 整轮任务 wall-clock 上限（秒）。0 = 不限。
   // 与后端 SettingsPayload.llmTotalTimeoutS 对齐；后端函数式读取，改后立即生效。
@@ -428,6 +431,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   llmRetryMaxDelayS: 60.0,
   // 2026-10-30: 自动重试总时长预算默认 300s（与后端 RETRY_DEFAULTS 对齐）。
   llmRetryTotalBudgetS: 300,
+  // 2026-12-22: 额外可重试状态码默认 [403]（与后端 DEFAULT_RETRY_STATUS_CODES 对齐）。
+  llmRetryStatusCodes: [403],
 
   // 2026-10-22: 整轮任务 wall-clock 默认上限（秒）= 2 × subagentTaskTimeoutS 默认 900s。
   llmTotalTimeoutS: 1800,
@@ -470,6 +475,10 @@ export const RETRY_LIMITS: {
   llmRetryMaxDelayS: { min: 1, max: 3600 },
   llmRetryTotalBudgetS: { min: 0, max: 86400 },
 } as const;
+
+// 2026-12-22: 「额外重试状态码」多选候选（与后端 RETRY_STATUS_CODES_RANGE 400–599 对齐；
+// 401 认证失败不提供选项且后端永不重试）。
+export const LLM_RETRY_STATUS_CODE_OPTIONS = [400, 403, 408, 409, 422] as const;
 
 /**
  * Resolve the endpoint that backs a given model selection.
