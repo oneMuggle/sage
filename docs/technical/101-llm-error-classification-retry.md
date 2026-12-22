@@ -30,7 +30,9 @@ peer closed connection without sending complete message body (incomplete chunked
 | `httpx.HTTPStatusError` 429 | `RATE_LIMITED` | ✅ |
 | `httpx.HTTPStatusError` 5xx | `SERVER_ERROR` | ✅ |
 | `httpx.HTTPStatusError` 400/413 且响应体命中上下文溢出特征串 | `CONTEXT_OVERFLOW` | ❌ |
-| `httpx.HTTPStatusError` 其余 | `UNKNOWN` | ❌ |
+| `httpx.HTTPStatusError` 其余（含通用 400 / 403） | `UNKNOWN` | 状态码命中用户配置的 `llmRetryStatusCodes` 时可重试（2026-12-22） |
+| `httpx.HTTPStatusError` 400 命中「模型不支持图片」特征串 | `UNKNOWN`（`non_retryable=True`） | ❌ |
+| `httpx.HTTPStatusError` 403 命中 `blocked_provider_target`（代理安全拦截） | `UNKNOWN`（`non_retryable=True`） | ❌ |
 | `ValueError` / `KeyError`（含 `json.JSONDecodeError`） | `PARSING` | ❌ |
 | 其余异常 | `UNKNOWN` | ❌ |
 
@@ -49,6 +51,11 @@ _RETRYABLE_ERROR_TYPES = frozenset(
 
 `UNKNOWN` **不在**其中——这是本次修复的关键：分类落到 `UNKNOWN` 的失败，
 无论底层是什么网络层异常，都会直接终止而不重试。
+
+2026-12-22 起，重试判定统一走 `_is_retryable_error(llm_err, retry_status_codes)`：
+内置集合之外，**分类为 `UNKNOWN`、状态码命中用户配置的 `llmRetryStatusCodes`、
+且未被标记 `non_retryable`** 的错误也可重试。`CONTEXT_OVERFLOW`、`AUTH_FAILED`、
+模型不支持图片与代理安全拦截因此天然被排除（即使勾选了对应状态码）。
 
 ## 根因：httpx 异常继承链与 `ConnectError` 不相交
 
@@ -136,7 +143,7 @@ if not nothing_yielded:
 ## 重试参数
 
 重试次数与退避时长全部**可由用户在设置 UI 调整**（设置 → 基础 → LLM 重试）。
-四个参数恒定显示在主区（不再折叠于「高级选项」），每项旁标注「默认 / 已自定义」。
+四组数值参数 + 额外重试状态码多选恒定显示在主区（不再折叠于「高级选项」），每项旁标注「默认 / 已自定义」。
 
 | 设置项 | 键名 | 默认值 | 有效范围 |
 | --- | --- | --- | --- |
@@ -144,6 +151,7 @@ if not nothing_yielded:
 | 退避基数（秒） | `llmRetryBaseDelayS` | 2.0 | 0–600 |
 | 最大退避（秒） | `llmRetryMaxDelayS` | 60.0 | 1–3600 |
 | 重试总时长预算（秒） | `llmRetryTotalBudgetS` | 300 | 0–86400；0 = 不限 |
+| 额外重试状态码 | `llmRetryStatusCodes` | `[403]` | 400–599 整数数组（去重，≤20 个）；空数组 = 不额外重试 |
 
 默认值由 `backend/core/retry_defaults.py::RETRY_DEFAULTS` **唯一定义**；
 前端 `src/entities/setting/types.ts::DEFAULT_SETTINGS` 必须逐项一致，
@@ -184,7 +192,7 @@ if not nothing_yielded:
 ### 配置摘要可见性（2026-11-03）
 
 `backend/chat/env_context.py` 注入 LLM 的 `<current-configuration>` 块中，
-四个重试参数恒定列出并标注来源（用户设置 / 环境变量 / 默认），例如：
+重试参数（含额外重试状态码）恒定列出并标注来源（用户设置 / 环境变量 / 默认），例如：
 
 ```
 - llmRetryMaxAttempts: 5 (来源: 默认)
@@ -379,4 +387,28 @@ budget_remaining_s: Optional[float] = None  # 本次等待后剩余预算，>= 0
 （后端确认才算成功）；唯一调用方 `settingsStore.updateSettings` 在返回 `false`
 时弹出 `toast.error('settings.save_failed_sync')`，5 秒节流避免连点刷屏。
 文案由纯 TS 模块 `src/shared/lib/i18n/translations.ts` 的 `translateStatic()`
-提供（Electron 主进程编译链不能引用 `.tsx` 的 i18n Provider）。
+提供（Electron 主进程构建链不能引用 `.tsx` 的 i18n Provider）。
+
+## 额外可重试状态码（2026-12-22）
+
+内置可重试集合（429 / 5xx / 超时 / 网络）不变、不可关；新增设置
+`llmRetryStatusCodes`（设置 → 基础 → LLM 重试 → 「额外重试状态码」多选，
+默认 `[403]`）让用户把通用 4xx 纳入同一套指数退避重试。
+
+- **候选**：400 / 403 / 408 / 409 / 422（UI 复选框组，多选，升序去重存储）。
+  401 不提供选项且永不重试（`AUTH_FAILED`）。
+- **谓词**：`_is_retryable_error()` 取代原先散落的
+  `llm_err.type in _RETRYABLE_ERROR_TYPES` 判断（`chat()` / `chat_stream_events()`
+  的重试判定、fallback_model 降级判定、`_should_failover()` 共用）。
+- **永不重试的例外**：上下文溢出（`CONTEXT_OVERFLOW`）、模型不支持图片输入
+  （`LLMError.non_retryable=True`）、LLM 代理安全拦截 403
+  `blocked_provider_target`（`non_retryable=True`）。`non_retryable` 错误同样不参与
+  端点故障转移。
+- **故障转移一致**：勾选的状态码重试耗尽后与 429/5xx 一样切换下一端点；
+  既有「403 直切」语义保留（取消勾选 403 也不回归）。
+- **配置链**：`retry_defaults.py` 新增 `RETRY_STATUS_CODES_KEY` /
+  `DEFAULT_RETRY_STATUS_CODES` / `RETRY_STATUS_CODES_RANGE`(400–599) /
+  `RETRY_STATUS_CODES_MAX`(20)；env `SAGE_LLM_RETRY_STATUS_CODES="400,403"` 最高优先；
+  `SettingsPayload`/`LegacySettingsPayload`、`LEGAL_TOP_KEYS`、`ALIASES`
+  （`llm_retry_status_codes`）、`config_tool`、`env_context` 摘要与前端
+  `DEFAULT_SETTINGS` / `TOP_KEYS` 同步。写入侧非法值被拒（HTTP 422，字段级错误）。

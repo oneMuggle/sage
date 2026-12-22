@@ -28,6 +28,7 @@ def _patch_app_settings(monkeypatch, payload):
         "SAGE_LLM_RETRY_BASE_DELAY_S",
         "SAGE_LLM_RETRY_MAX_DELAY_S",
         "SAGE_LLM_RETRY_TOTAL_BUDGET_S",
+        "SAGE_LLM_RETRY_STATUS_CODES",
     ):
         monkeypatch.delenv(env_key, raising=False)
 
@@ -50,7 +51,7 @@ class TestAppSettingsRead:
                 "llmRetryTotalBudgetS": 420,
             },
         )
-        assert _retry_settings() == (8, 3.5, 90.0, 420.0)
+        assert _retry_settings() == (8, 3.5, 90.0, 420.0, frozenset({403}))
 
     def test_snake_case_keys_are_applied(self, monkeypatch):
         """snake_case 残留此前被静默忽略 —— 回归点。"""
@@ -63,29 +64,30 @@ class TestAppSettingsRead:
                 "llm_retry_total_budget_s": 500,
             },
         )
-        assert _retry_settings() == (7, 4.0, 120.0, 500.0)
+        assert _retry_settings() == (7, 4.0, 120.0, 500.0, frozenset({403}))
 
     def test_float_valued_max_attempts_accepted(self, monkeypatch):
         """前端 NumberField 可能送出 5.0，此前被 isinstance(int) 判死 —— 回归点。"""
         _patch_app_settings(monkeypatch, {"llmRetryMaxAttempts": 5.0})
-        max_attempts, _base, _max_delay, _budget = _retry_settings()
+        max_attempts, _base, _max_delay, _budget, _codes = _retry_settings()
         assert max_attempts == 5
         assert isinstance(max_attempts, int)
 
     def test_partial_override_keeps_defaults(self, monkeypatch):
         _patch_app_settings(monkeypatch, {"llmRetryMaxAttempts": 9})
-        max_attempts, base_delay, max_delay, budget = _retry_settings()
+        max_attempts, base_delay, max_delay, budget, codes = _retry_settings()
         assert max_attempts == 9
         assert base_delay == 2.0
         assert max_delay == 60.0
         assert budget == 300.0
+        assert codes == frozenset({403})
 
 
 class TestInvalidValueLogging:
     def test_invalid_max_attempts_logs_warning(self, monkeypatch, caplog):
         _patch_app_settings(monkeypatch, {"llmRetryMaxAttempts": 0})
         with caplog.at_level(logging.WARNING, logger="backend.core.retry_defaults"):
-            max_attempts, _base, _max_delay, _budget = _retry_settings()
+            max_attempts, _base, _max_delay, _budget, _codes = _retry_settings()
         assert max_attempts == 5
         assert "llmRetryMaxAttempts" in caplog.text
         # 警告须指明值来自哪一层，用户才能判断是「设错了」还是「没保存」
@@ -94,7 +96,7 @@ class TestInvalidValueLogging:
     def test_invalid_max_delay_logs_warning(self, monkeypatch, caplog):
         _patch_app_settings(monkeypatch, {"llmRetryMaxDelayS": 0.5})
         with caplog.at_level(logging.WARNING, logger="backend.core.retry_defaults"):
-            _max_attempts, _base, max_delay, _budget = _retry_settings()
+            _max_attempts, _base, max_delay, _budget, _codes = _retry_settings()
         assert max_delay == 60.0
         assert "llmRetryMaxDelayS" in caplog.text
 
@@ -102,7 +104,7 @@ class TestInvalidValueLogging:
         _patch_app_settings(monkeypatch, {})
         monkeypatch.setenv("SAGE_LLM_RETRY_MAX_ATTEMPTS", "abc")
         with caplog.at_level(logging.WARNING, logger="backend.core.retry_defaults"):
-            max_attempts, _base, _max_delay, _budget = _retry_settings()
+            max_attempts, _base, _max_delay, _budget, _codes = _retry_settings()
         assert max_attempts == 5
         assert "llmRetryMaxAttempts" in caplog.text
         assert "env" in caplog.text
@@ -112,20 +114,20 @@ class TestEnvPrecedence:
     def test_env_overrides_app_settings(self, monkeypatch):
         _patch_app_settings(monkeypatch, {"llmRetryMaxAttempts": 10})
         monkeypatch.setenv("SAGE_LLM_RETRY_MAX_ATTEMPTS", "20")
-        max_attempts, _base, _max_delay, _budget = _retry_settings()
+        max_attempts, _base, _max_delay, _budget, _codes = _retry_settings()
         assert max_attempts == 20
 
     def test_env_overrides_app_settings_delay(self, monkeypatch):
         _patch_app_settings(monkeypatch, {"llmRetryBaseDelayS": 3.0})
         monkeypatch.setenv("SAGE_LLM_RETRY_BASE_DELAY_S", "7")
-        _max_attempts, base_delay, _max_delay, _budget = _retry_settings()
+        _max_attempts, base_delay, _max_delay, _budget, _codes = _retry_settings()
         assert base_delay == 7.0
 
 
 class TestDefaults:
     def test_empty_app_settings_returns_new_defaults(self, monkeypatch):
         _patch_app_settings(monkeypatch, {})
-        assert _retry_settings() == (5, 2.0, 60.0, 300.0)
+        assert _retry_settings() == (5, 2.0, 60.0, 300.0, frozenset({403}))
 
     def test_missing_repo_returns_new_defaults(self, monkeypatch):
         """SettingsRepository 读失败不应抛错，回退默认。"""
@@ -134,6 +136,7 @@ class TestDefaults:
             "SAGE_LLM_RETRY_BASE_DELAY_S",
             "SAGE_LLM_RETRY_MAX_DELAY_S",
             "SAGE_LLM_RETRY_TOTAL_BUDGET_S",
+            "SAGE_LLM_RETRY_STATUS_CODES",
         ):
             monkeypatch.delenv(env_key, raising=False)
 
@@ -143,4 +146,34 @@ class TestDefaults:
         monkeypatch.setattr(
             "backend.data.settings_repo.SettingsRepository.get_json", boom
         )
-        assert _retry_settings() == (5, 2.0, 60.0, 300.0)
+        assert _retry_settings() == (5, 2.0, 60.0, 300.0, frozenset({403}))
+
+
+class TestRetryStatusCodes:
+    """2026-12-22: 额外可重试状态码（llmRetryStatusCodes）经 _retry_settings 透出."""
+
+    def test_app_settings_status_codes_applied(self, monkeypatch):
+        _patch_app_settings(monkeypatch, {"llmRetryStatusCodes": [400, 403]})
+        codes = _retry_settings()[4]
+        assert codes == frozenset({400, 403})
+
+    def test_snake_case_status_codes_applied(self, monkeypatch):
+        _patch_app_settings(monkeypatch, {"llm_retry_status_codes": [408]})
+        assert _retry_settings()[4] == frozenset({408})
+
+    def test_default_is_403_when_unset(self, monkeypatch):
+        _patch_app_settings(monkeypatch, {})
+        assert _retry_settings()[4] == frozenset({403})
+
+    def test_empty_list_disables_extra_codes(self, monkeypatch):
+        _patch_app_settings(monkeypatch, {"llmRetryStatusCodes": []})
+        assert _retry_settings()[4] == frozenset()
+
+    def test_env_overrides_status_codes(self, monkeypatch):
+        _patch_app_settings(monkeypatch, {"llmRetryStatusCodes": [408]})
+        monkeypatch.setenv("SAGE_LLM_RETRY_STATUS_CODES", "400,403")
+        assert _retry_settings()[4] == frozenset({400, 403})
+
+    def test_invalid_status_codes_fall_back_to_default(self, monkeypatch):
+        _patch_app_settings(monkeypatch, {"llmRetryStatusCodes": [999]})
+        assert _retry_settings()[4] == frozenset({403})

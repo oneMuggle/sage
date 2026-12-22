@@ -116,6 +116,13 @@ describe('sanitizeForBackend (2026-08-26 canonical cleanup)', () => {
     expect(out.llmRetryTotalBudgetS).toBe(300);
   });
 
+  it('passes llmRetryStatusCodes array through untouched (2026-12-22)', () => {
+    const out = __test__sanitizeForBackend({
+      llmRetryStatusCodes: [400, 403],
+    } as unknown as LooseSettings) as unknown as LooseSettings;
+    expect(out.llmRetryStatusCodes).toEqual([400, 403]);
+  });
+
   it('passes through non-finite retry values untouched for backend fallback', () => {
     const out = __test__sanitizeForBackend({
       llmRetryMaxAttempts: Number.NaN,

@@ -20,8 +20,11 @@ from unittest.mock import patch
 import pytest
 
 from backend.core.retry_defaults import (
+    DEFAULT_RETRY_STATUS_CODES,
     RETRY_DEFAULTS,
     RETRY_KEYS,
+    RETRY_STATUS_CODES_KEY,
+    RETRY_STATUS_CODES_MAX,
     RetrySettings,
     RetrySettingsValueError,
     resolve_retry_settings,
@@ -37,6 +40,7 @@ def _clear_retry_env(monkeypatch):
         "SAGE_LLM_RETRY_BASE_DELAY_S",
         "SAGE_LLM_RETRY_MAX_DELAY_S",
         "SAGE_LLM_RETRY_TOTAL_BUDGET_S",
+        "SAGE_LLM_RETRY_STATUS_CODES",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -88,7 +92,7 @@ class TestAppSettingsOverride:
         assert result.base_delay_s == 5.0
         assert result.max_delay_s == 120.0
         assert result.total_budget_s == 600.0
-        assert all(v == "app_settings" for v in result.sources.values())
+        assert all(result.sources[k] == "app_settings" for k in RETRY_KEYS)
 
     def test_snake_case_keys_normalized(self):
         """to_camel 归一化: snake_case 键也能被识别."""
@@ -103,7 +107,7 @@ class TestAppSettingsOverride:
         assert result.base_delay_s == 3.0
         assert result.max_delay_s == 90.0
         assert result.total_budget_s == 450.0
-        assert all(v == "app_settings" for v in result.sources.values())
+        assert all(result.sources[k] == "app_settings" for k in RETRY_KEYS)
 
     def test_partial_override(self):
         """只设一个键，其余走默认."""
@@ -150,7 +154,7 @@ class TestEnvOverride:
         assert result.base_delay_s == 4.0
         assert result.max_delay_s == 90.0
         assert result.total_budget_s == 500.0
-        assert all(v == "env" for v in result.sources.values())
+        assert all(result.sources[k] == "env" for k in RETRY_KEYS)
 
     def test_env_empty_string_treated_as_unset(self):
         """空串 env 不应覆盖."""
@@ -371,3 +375,100 @@ class TestDefensive:
     def test_non_mapping_input(self):
         result = resolve_retry_settings([1, 2, 3])  # type: ignore[arg-type]
         assert result.max_attempts == 5
+
+
+# ---------------------------------------------------------------------------
+# 额外重试状态码（2026-12-22）
+# ---------------------------------------------------------------------------
+
+
+class TestRetryStatusCodes:
+    def test_default_is_403_only(self):
+        result = resolve_retry_settings(None)
+        assert result.retry_status_codes == frozenset({403})
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "default"
+
+    def test_app_settings_list_overrides(self):
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: [400, 403]})
+        assert result.retry_status_codes == frozenset({400, 403})
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "app_settings"
+
+    def test_snake_case_key_normalized(self):
+        result = resolve_retry_settings({"llm_retry_status_codes": [400]})
+        assert result.retry_status_codes == frozenset({400})
+
+    def test_empty_list_disables_extra_codes(self):
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: []})
+        assert result.retry_status_codes == frozenset()
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "app_settings"
+
+    def test_duplicates_are_deduped(self):
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: [403, 400, 403]})
+        assert result.retry_status_codes == frozenset({400, 403})
+
+    def test_float_valued_int_accepted(self):
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: [400.0]})
+        assert result.retry_status_codes == frozenset({400})
+
+    def test_env_overrides_app_settings(self, monkeypatch):
+        monkeypatch.setenv("SAGE_LLM_RETRY_STATUS_CODES", "400, 403")
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: [408]})
+        assert result.retry_status_codes == frozenset({400, 403})
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "env"
+
+    def test_invalid_out_of_range_falls_back(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="backend.core.retry_defaults"):
+            result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: [200, 403]})
+        assert result.retry_status_codes == frozenset(DEFAULT_RETRY_STATUS_CODES)
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "default"
+        assert RETRY_STATUS_CODES_KEY in caplog.text
+
+    def test_invalid_type_falls_back(self):
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: "403"})
+        assert result.retry_status_codes == frozenset(DEFAULT_RETRY_STATUS_CODES)
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "default"
+
+    def test_bool_element_rejected(self):
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: [True]})
+        assert result.retry_status_codes == frozenset(DEFAULT_RETRY_STATUS_CODES)
+
+    def test_string_element_rejected(self):
+        """2026-12-22: 列表内不接受数字字符串（仅 env 形态允许字符串）。"""
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: ["403"]})
+        assert result.retry_status_codes == frozenset(DEFAULT_RETRY_STATUS_CODES)
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "default"
+
+    def test_too_many_codes_rejected(self):
+        codes = list(range(400, 400 + RETRY_STATUS_CODES_MAX + 1))
+        result = resolve_retry_settings({RETRY_STATUS_CODES_KEY: codes})
+        assert result.retry_status_codes == frozenset(DEFAULT_RETRY_STATUS_CODES)
+
+    def test_invalid_env_falls_back(self, caplog):
+        with patch.dict(
+            os.environ, {"SAGE_LLM_RETRY_STATUS_CODES": "abc"}
+        ), caplog.at_level(logging.WARNING, logger="backend.core.retry_defaults"):
+            result = resolve_retry_settings(None)
+        assert result.retry_status_codes == frozenset(DEFAULT_RETRY_STATUS_CODES)
+        assert result.sources[RETRY_STATUS_CODES_KEY] == "default"
+
+    def test_validate_accepts_valid_list(self):
+        validate_retry_values({RETRY_STATUS_CODES_KEY: [400, 403]})
+
+    def test_validate_accepts_empty_list(self):
+        validate_retry_values({RETRY_STATUS_CODES_KEY: []})
+
+    def test_validate_rejects_non_list(self):
+        with pytest.raises(RetrySettingsValueError) as exc_info:
+            validate_retry_values({RETRY_STATUS_CODES_KEY: "403"})
+        assert exc_info.value.field == RETRY_STATUS_CODES_KEY
+
+    def test_validate_rejects_out_of_range(self):
+        with pytest.raises(RetrySettingsValueError) as exc_info:
+            validate_retry_values({RETRY_STATUS_CODES_KEY: [999]})
+        assert exc_info.value.field == RETRY_STATUS_CODES_KEY
+
+    def test_validate_rejects_too_many(self):
+        codes = list(range(400, 400 + RETRY_STATUS_CODES_MAX + 1))
+        with pytest.raises(RetrySettingsValueError):
+            validate_retry_values({RETRY_STATUS_CODES_KEY: codes})
+

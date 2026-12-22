@@ -91,12 +91,56 @@ describe('BasicTab — LLM 重试 section', () => {
     // 描述文本 —— 2026-11-02：语义修正为「总尝试次数（含首次请求）」
     expect(screen.getByText(/LLM 请求的总尝试次数（含首次请求）/)).toBeTruthy();
 
-    // 2026-11-03: 每个重试字段都带来源徽标；默认值下 4 个均为「默认」
+    // 2026-11-03: 每个重试字段都带来源徽标；默认值下全部为「默认」
+    // 2026-12-22: 新增「额外重试状态码」行 → 5 个徽标
     const badges = screen.getAllByTestId('setting-retry-source');
-    expect(badges).toHaveLength(4);
+    expect(badges).toHaveLength(5);
     for (const badge of badges) {
       expect(badge.textContent).toBe('默认');
     }
+  });
+
+  it('额外重试状态码默认勾选 403，其余未勾选', () => {
+    renderTab();
+
+    expect(screen.getByText('额外重试状态码')).toBeTruthy();
+    expect(
+      (screen.getByTestId('settings-llm-retry-status-code-403') as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId('settings-llm-retry-status-code-400') as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId('settings-llm-retry-status-code-408') as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId('settings-llm-retry-status-code-409') as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId('settings-llm-retry-status-code-422') as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
+  it('勾选 400 触发 updateSettings 并保持升序', async () => {
+    renderTab();
+
+    fireEvent.click(screen.getByTestId('settings-llm-retry-status-code-400'));
+
+    await waitFor(() => {
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        llmRetryStatusCodes: [400, 403],
+      });
+    });
+  });
+
+  it('取消勾选 403 触发 updateSettings（空数组 = 不额外重试任何状态码）', async () => {
+    renderTab();
+
+    fireEvent.click(screen.getByTestId('settings-llm-retry-status-code-403'));
+
+    await waitFor(() => {
+      expect(mocks.updateSettings).toHaveBeenCalledWith({ llmRetryStatusCodes: [] });
+    });
   });
 
   it('修改最大尝试次数触发 updateSettings', async () => {
@@ -206,6 +250,7 @@ describe('BasicTab — LLM 重试 section', () => {
       llmRetryBaseDelayS: 1,
       llmRetryMaxDelayS: 30,
       llmRetryTotalBudgetS: 180,
+      llmRetryStatusCodes: [400, 403],
       llmTotalTimeoutS: 1800,
       llmProxyTimeoutS: 60,
       timezone: 'Asia/Shanghai',
@@ -219,6 +264,8 @@ describe('BasicTab — LLM 重试 section', () => {
     // 2026-11-03: 重试项标注来源（3/1/30/180 均非后端默认 5/2/60/300）
     expect(snapshot).toContain('- LLM 最大尝试次数: 3（来源：已自定义）');
     expect(snapshot).toContain('- 退避基数(秒): 1（来源：已自定义）');
+    // 2026-12-22: 额外重试状态码列出并标注来源
+    expect(snapshot).toContain('- 额外重试状态码: 400, 403（来源：已自定义）');
 
     const json = JSON.parse(
       formatBasicTabAuditJson({
@@ -227,6 +274,7 @@ describe('BasicTab — LLM 重试 section', () => {
         llmRetryBaseDelayS: 2,
         llmRetryMaxDelayS: 60,
         llmRetryTotalBudgetS: 180,
+        llmRetryStatusCodes: [403],
         llmTotalTimeoutS: 0,
         llmProxyTimeoutS: 300,
         timezone: '',
@@ -240,6 +288,7 @@ describe('BasicTab — LLM 重试 section', () => {
       llmRetryBaseDelayS: 2,
       llmRetryMaxDelayS: 60,
       llmRetryTotalBudgetS: 180,
+      llmRetryStatusCodes: [403],
       llmTotalTimeoutS: 0,
       llmProxyTimeoutS: 300,
       timezone: 'Asia/Shanghai',
@@ -304,6 +353,7 @@ describe('BasicTab — LLM 任务上限 section', () => {
       llmRetryBaseDelayS: 1,
       llmRetryMaxDelayS: 30,
       llmRetryTotalBudgetS: 180,
+      llmRetryStatusCodes: [403],
       llmTotalTimeoutS: 0,
       llmProxyTimeoutS: 300,
       timezone: 'Asia/Shanghai',
@@ -311,6 +361,8 @@ describe('BasicTab — LLM 任务上限 section', () => {
       demoMode: false,
     });
     expect(snapshot).toContain('LLM 任务上限(秒): 不限');
+    // 默认 [403] 标注为「默认」
+    expect(snapshot).toContain('- 额外重试状态码: 403（来源：默认）');
   });
 });
 

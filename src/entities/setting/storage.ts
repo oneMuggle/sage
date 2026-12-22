@@ -54,6 +54,9 @@ const TOP_KEYS: ReadonlySet<keyof AppSettings> = new Set([
   // 2026-10-30: 自动重试总时长预算（秒）— 漏了会被 sanitizeForBackend 静默丢弃，
   // 用户 UI 配置永远到不了后端。
   'llmRetryTotalBudgetS',
+  // 2026-12-22: 额外可重试状态码数组（默认 [403]）— 漏了会被 sanitizeForBackend
+  // 静默丢弃，用户在 UI 多选的配置永远到不了后端。
+  'llmRetryStatusCodes',
   // 2026-10-22: 整轮任务 wall-clock 上限（秒）— 漏了会被 sanitizeForBackend 静默丢弃。
   'llmTotalTimeoutS',
   // 2026-10-28: LLM 代理上游超时（秒）— 漏了后端永远用 60s 硬编码。

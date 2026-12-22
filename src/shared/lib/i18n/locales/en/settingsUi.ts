@@ -65,6 +65,15 @@ export const enSettingsUi = {
   'settings.basic.retry_max_label': 'Max attempts',
   'settings.basic.retry_source.custom': 'Customized',
   'settings.basic.retry_source.default': 'Default',
+  // 2026-12-22: extra retry status codes (multi-select, 403 checked by default)
+  'settings.basic.retry_status_codes_label': 'Extra retry status codes',
+  'settings.basic.retry_status_codes_desc':
+    'Beyond the always-retried 429 rate limit, 5xx server errors, timeouts and network failures, checked HTTP status codes also trigger automatic retries with the settings above (generic errors only; context overflow and unsupported image input are never retried). 403 is checked by default.',
+  'settings.basic.retry_status_code.400': '400 Bad Request',
+  'settings.basic.retry_status_code.403': '403 Forbidden',
+  'settings.basic.retry_status_code.408': '408 Request Timeout',
+  'settings.basic.retry_status_code.409': '409 Conflict',
+  'settings.basic.retry_status_code.422': '422 Unprocessable Entity',
   'settings.basic.retry_total_budget_desc':
     'Total time spent waiting since the first attempt. Once this budget is exhausted, automatic retries stop. Range 0-86400; 0 = unlimited.',
   'settings.basic.retry_total_budget_label': 'Total retry budget (s)',

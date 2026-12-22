@@ -36,6 +36,10 @@ class LLMError(Exception):
     message: str
     status_code: Optional[int] = None
     retry_after: Optional[int] = None  # 仅 RATE_LIMITED 时使用（秒）
+    # 2026-12-22: 分类为 UNKNOWN 但语义上永久失败（如模型不支持图片输入、
+    # LLM 代理安全拦截）。即使 status_code 在用户配置的额外重试状态码集合内，
+    # 也不参与自动重试。后端内部标记，不进 to_dict()。
+    non_retryable: bool = False
 
     def __post_init__(self) -> None:
         # dataclass 不会自动调用 super().__init__，手动把 message 传给 Exception，
