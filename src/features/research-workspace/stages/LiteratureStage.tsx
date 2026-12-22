@@ -56,6 +56,7 @@ export const LiteratureStage = memo(function LiteratureStage() {
   const [error, setError] = useState<string | null>(null);
   const [copyHint, setCopyHint] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
+  const [autoRunBusy, setAutoRunBusy] = useState(false);
   const runInChatPendingRef = useRef(false);
 
   useEffect(() => {
@@ -268,6 +269,26 @@ export const LiteratureStage = memo(function LiteratureStage() {
     }
   };
 
+  const handleAutoRun = async () => {
+    if (!workspacePath || !selectedRunId || autoRunBusy) return;
+    setAutoRunBusy(true);
+    setError(null);
+    try {
+      const result = await literatureApi.autoRun(workspacePath, selectedRunId, 1);
+      await refreshRun(selectedRunId);
+      const failed = result.steps.find((s) => !s.ok);
+      if (failed) {
+        setError(
+          `自动执行失败（${failed.stage}）：${failed.code}${failed.error ? ` — ${failed.error}` : ''}`,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '自动执行失败');
+    } finally {
+      setAutoRunBusy(false);
+    }
+  };
+
   const tabs = (
     <div className="flex rounded border border-border">
       <button
@@ -342,6 +363,8 @@ export const LiteratureStage = memo(function LiteratureStage() {
           onCopyInstruction={handleCopyInstruction}
           onRunInChat={activeProjectId ? handleRunInChat : undefined}
           runInChatBusy={creatingSession}
+          onAutoRun={handleAutoRun}
+          autoRunBusy={autoRunBusy}
         />
       )}
       <StageGateBar

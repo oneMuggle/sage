@@ -61,6 +61,10 @@ interface RunsPanelProps {
   onRunInChat?: () => void;
   /** 会话创建中（禁用「在对话中执行」防重复点击）。 */
   runInChatBusy?: boolean;
+  /** 后端自动执行当前 LLM 步骤（next_step 驱动，调用 /auto；可选）。 */
+  onAutoRun?: () => void;
+  /** 自动执行中（禁用「自动执行」防重复点击）。 */
+  autoRunBusy?: boolean;
 }
 
 export function RunsPanel({
@@ -90,6 +94,8 @@ export function RunsPanel({
   onCopyInstruction,
   onRunInChat,
   runInChatBusy,
+  onAutoRun,
+  autoRunBusy,
 }: RunsPanelProps) {
   return (
     <div className="flex-1 overflow-y-auto px-4 py-3">
@@ -183,6 +189,8 @@ export function RunsPanel({
               onCopyInstruction={onCopyInstruction}
               onRunInChat={onRunInChat}
               runInChatBusy={runInChatBusy}
+              onAutoRun={onAutoRun}
+              autoRunBusy={autoRunBusy}
             />
           )}
           <PrismaPanel workspacePath={workspacePath} runId={selectedRunId} />
@@ -245,6 +253,8 @@ interface StepCardProps {
   onCopyInstruction: () => void;
   onRunInChat?: () => void;
   runInChatBusy?: boolean;
+  onAutoRun?: () => void;
+  autoRunBusy?: boolean;
 }
 
 function StepCard({
@@ -261,6 +271,8 @@ function StepCard({
   onCopyInstruction,
   onRunInChat,
   runInChatBusy,
+  onAutoRun,
+  autoRunBusy,
 }: StepCardProps) {
   return (
     <div className="rounded border border-border bg-surface p-3">
@@ -311,6 +323,15 @@ function StepCard({
           {step.input_paths.length > 0 && <span>输入：{step.input_paths.join('、')}</span>}
           {step.output_path && <span>输出：{step.output_path}</span>}
           <div className="flex items-center gap-2">
+            {onAutoRun && (
+              <button
+                className="rounded bg-primary px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
+                onClick={onAutoRun}
+                disabled={autoRunBusy}
+              >
+                {autoRunBusy ? '执行中...' : '自动执行'}
+              </button>
+            )}
             {onRunInChat && (
               <button
                 className="rounded bg-primary px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
@@ -329,8 +350,8 @@ function StepCard({
             {copyHint && <span className="text-xs text-success">{copyHint}</span>}
           </div>
           <p>
-            该步骤由智能体执行：点击「在对话中执行」会创建绑定当前项目的会话并自动发送指令；
-            也可复制指令到已有对话。
+            该步骤由智能体执行：「自动执行」由后端直接调用模型完成本步（需已在设置中配置模型）；
+            也可点击「在对话中执行」创建绑定当前项目的会话并自动发送指令，或复制指令到已有对话。
           </p>
         </div>
       )}

@@ -120,3 +120,26 @@ CLI `python -m backend.research_pipeline.benchmark` 现覆盖 30 例、7 类门�
   （Nature 系期刊默认避免破折号）。
 - **consistency**（`KIND_CONSISTENCY`）：同一数值多种写法（如 92% 与 92.0%）+
   连字符/空格术语变体（如 state-of-the-art 与 state of the art 混用）。
+
+## 七、对标优化 M3：写作侧补强（2026-12-21）
+
+- **草稿多版本留痕**（P2-5，迁移 v53 `writing_draft_versions`）：
+  `WritingSessionRepository.update_session` 草稿内容变化（且非空）自动快照
+  （每会话 version 递增、`char_count`、`created_at`）；端点见
+  `backend/research_writing/draft_router.py`——
+  `GET /sessions/{id}/draft-versions`（列表无正文）、
+  `GET /sessions/{id}/draft-versions/{version}`（全文）、
+  `POST .../draft-versions/{version}/restore`（恢复 = 写回 draft 并自动记为新版本，
+  旧版本永不被覆盖）。
+- **演示实测 QA**（P2-4 ②，`presentation_qa.py`）：`inspect_pptx_bytes` 读回
+  `.pptx` 按「字号 × 框宽估算行数 → 估算高/框高 = fullRatio」五档
+  （OVERFLOW>1.10 / SPILLAGE 1.00–1.10 / FULL 0.90–1.00 / SPARSE 0.70–0.90 /
+  EMPTY<0.70，与 Reel/paper2poster 同阈值）；`POST /sessions/{id}/presentation`
+  响应增 `qa` 字段（advisory，估算非渲染实测）。
+- **citation F1**（P2-2 ②，`citation_metrics.py`）：`citation_f1(cited, gold,
+  p0)` → precision/recall/F1 + `missing_p0` + `p0_recall`（gold=节
+  `source_keys`，P0 必引漏引单列）；`agentic_eval` 写作用例结果增
+  `citation_f1` 字段（不改 `ok` 语义）。
+- **Skill 分层**（P2-6）：`paper-writing` / `cnki-research` / `academic-search`
+  大块正文移入 `references/`（按需指针 + 资源索引自动收录），SKILL.md 瘦身
+  并设行数上限守卫（`test_shipped_skill_layering.py`）。

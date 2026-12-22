@@ -31,22 +31,11 @@ triggers: []
    `https://kns.cnki.net/kns8s/defaultresult/index?kw=<关键词>&korder=SU`
    - **`wait_for=".result-list, .search-result-wrap, #result-table, .s-main"`**：
      搜索结果由 XHR 异步加载，加 `wait_for` 让导航等待结果容器出现再返回。
-3. `browser_snapshot` 读取结果页；需要翻页时用 `browser_interact` 点击
+3. `browser_snapshot` 读取结果页；翻页用 `browser_interact` 点击
    「下一页」，不要手工拼接带 `QueryID`/`v=` 的详情页 URL。
-4. **点击搜索按钮后**：若首次 `browser_snapshot` 结果列表为空，
-   不要立即判断失败——SPA 搜索请求可能还在进行，请等待 2–3 秒后重新
-   `browser_snapshot`；或改用 `browser_navigate wait_for=...` 直接导航到
-   结果 URL（见上方）。
-5. **知网内网镜像库 / 旧版 KNS 5.5** 部分版本把搜索结果放在 `<iframe>` / `frameset/<frame>` 内，
-   `browser_snapshot` 现已通过 CDP 自动扫描**任意子 frame**（同源 / 跨域 / frameset / 多层嵌套），
-   结果里直接含结果链接。每个来自子 frame 的元素都带 `frame_url` 字段标注来源；
-   若仍有 `frames_needing_confirmation` 提示，说明该 frame 域名未授权，请在设置→网络→浏览器站点策略中放行。
-   **旧版入口 URL 形态**：`https://<host>/kns/brief/result.aspx?dbprefix=...` 或 `.../Kns55/brief/...`。
-   结果页面 URL 不要直接复制到新窗口——`QueryID` 会话态缺失会让页面空白。
-6. **翻页 / 详情点击**：
-   - 翻页按钮 `#Page_next`、条目里的详情链接都在结果 frame 内——**必须用 `browser_interact ref=<ref>` 点击**，不要按文本定位（`text=` 只作用于顶层文档）。
-   - 每次翻页 / 进详情后**重新 `browser_snapshot`**，旧 ref 失效。
-7. 热门/高频检索可能触发滑块验证码：停下来请用户在窗口中完成，
+4. 空结果页 / 旧版 KNS 5.5 / 内网镜像 / 子 frame / 翻页与详情点击的
+   处理细节，读 `references/legacy-kns-and-frames.md`。
+5. 热门/高频检索可能触发滑块验证码：停下来请用户在窗口中完成，
    不要自动破解。
 
 ## 2. 打开文献详情
@@ -78,3 +67,9 @@ triggers: []
 - 仅用于个人学习/科研，遵守知网 robots 与机构协议；
 - 不并发轰炸、不批量转售、不绕过登录/付费墙；
 - 不把 cookie、令牌、账号密码写入聊天或文件。
+
+## 按需参考
+
+- 检索页是旧版 KNS 5.5 / 内网镜像（结果在 iframe/frameset 里）、首次
+  `browser_snapshot` 结果为空、或需要翻页/进详情时，读
+  `references/legacy-kns-and-frames.md`

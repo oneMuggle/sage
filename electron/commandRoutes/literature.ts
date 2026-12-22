@@ -82,6 +82,14 @@ export const literatureRoutes: Record<string, CommandRoute> = {
       stage: a.stage,
     }),
   },
+  literature_run_auto: {
+    method: 'POST',
+    path: (a) => `${runPath(a)}/auto`,
+    body: (a) => ({
+      workspace_path: a.workspace_path,
+      max_steps: a.max_steps ?? 1,
+    }),
+  },
   literature_run_validate: {
     method: 'POST',
     path: (a) => `${runPath(a)}/validate`,

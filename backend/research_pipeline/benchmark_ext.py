@@ -1,15 +1,3 @@
-"""benchmark 评估器扩展（P0 批次四类新门禁）。
-
-从 ``benchmark.py`` 拆出（架构棘轮：主文件贴近 800 行上限）：
-
-- ``eval_integrity_gate``   —— 完整性门控：阻塞/待裁定/passed 与 override 效果
-- ``eval_revision_drift``   —— 修订防漂移：findings/token 守恒/处置状态
-- ``eval_claim_audit``      —— claim 级引用审计：分级/未引断言/分层采样
-- ``eval_novelty_check``    —— 新颖性核验：overlap/level/词项解析/双通道窗
-
-只调用各模块既有纯函数（不复制逻辑）。
-"""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -447,6 +435,55 @@ EXT_EXPECTED_KEYS: Dict[str, frozenset] = {
             "bib_keys",
         }
     ),
+    "literature_kernel": frozenset(
+        {
+            "busy",
+            "released",
+            "takeovers",
+            "held_token",
+            "stale",
+            "next_stage",
+            "needs_work",
+        }
+    ),
+    "literature_auto": frozenset(
+        {"codes", "kinds", "stopped_reason", "next_stage", "llm_calls"}
+    ),
+    "source_pool": frozenset(
+        {
+            "paper_keys",
+            "aliases",
+            "fact_count",
+            "duplicate_reasons",
+            "mapped_phase",
+            "aligned",
+            "current_phase",
+            "hint_titles",
+            "hint_ids",
+        }
+    ),
+    "measurement": frozenset(
+        {
+            "status",
+            "families",
+            "replicates",
+            "agreement",
+            "valid",
+            "errors",
+            "reason",
+        }
+    ),
+    "citation_metrics": frozenset(
+        {"precision", "recall", "f1", "missing_p0", "p0_recall"}
+    ),
+    "sxs_eval": frozenset({"winner", "position_bias", "consistent", "has_error"}),
+    "perspective_queries": frozenset(
+        {"personas", "words", "has_omit", "contains", "absent", "urls"}
+    ),
+    "figure_trace": frozenset(
+        {"count", "codes", "severities", "ok", "blocking", "advisory"}
+    ),
+    "presentation_qa": frozenset({"band", "font_pt"}),
 }
 
 

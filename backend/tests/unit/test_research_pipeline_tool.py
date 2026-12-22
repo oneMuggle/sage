@@ -530,6 +530,52 @@ def test_outline_action_without_pipeline_state(tmp_path: Path) -> None:
     assert "invalid_argument" in (bad_template.error or "")
 
 
+def test_outline_action_uses_planning_outline_hint_fallback(
+    tmp_path: Path,
+) -> None:
+    """护照无 outline.json 时，规划大纲（章节树）作为 outline_hint 注入。"""
+    outline_json = json.dumps(
+        {
+            "title": "单环节大纲",
+            "sections": [
+                {
+                    "id": "methodology",
+                    "title": "方法",
+                    "summary": "介绍方法",
+                    "source_keys": ["p1"],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    tool, db, llm = _tool_with_llm(tmp_path, lambda messages: outline_json)
+    _seed_passport_artifact(db, tmp_path)
+    from backend.research_pipeline.outline_store import PlanningOutlineRepository
+
+    repo = PlanningOutlineRepository(db)
+    repo.ensure_schema()
+    repo.save(
+        "proj-1",
+        [
+            {"id": "a", "title": "引言", "level": 1},
+            {"id": "b", "title": "相关工作", "level": 2},
+            {"id": "c", "title": "要点一", "level": 3},
+        ],
+    )
+    result = tool.execute(
+        action="outline", research_question="LLM 幻觉检测", template_id="imrad"
+    )
+    assert result.success, result.error
+    prompts = [call[-1]["content"] for call in llm.calls]
+    assert any(
+        "文献流水线先验" in prompt
+        and "引言" in prompt
+        and "相关工作" in prompt
+        and "要点一" not in prompt
+        for prompt in prompts
+    )
+
+
 def test_llm_actions_work_inside_running_event_loop(tmp_path: Path) -> None:
     """WRITE_LOCAL 工具会被 agent 在事件循环内同步调用：asyncio.run 需走线程桥接。"""
     outline_json = json.dumps(

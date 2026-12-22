@@ -36,6 +36,7 @@ vi.mock('../../../shared/api/literatureApi', () => ({
     prepare: vi.fn(),
     record: vi.fn(),
     runStage: vi.fn(),
+    autoRun: vi.fn(),
     validate: vi.fn(),
     exportPassport: vi.fn(),
     getPrisma: vi.fn(),
@@ -325,6 +326,59 @@ describe('LiteratureStage', () => {
     });
 
     expect(screen.queryByRole('button', { name: '在对话中执行' })).not.toBeInTheDocument();
+  });
+
+  it('llm_step 可后端自动执行并刷新下一步', async () => {
+    mockLiterature.nextStep
+      .mockResolvedValueOnce(
+        makeStep({
+          step_id: 'search',
+          kind: 'llm_step',
+          stage: 'search',
+          title: '检索文献',
+          prompt_path: 'provenance/search/prompt.md',
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeStep({
+          step_id: 'evidence',
+          kind: 'llm_step',
+          stage: 'evidence',
+          title: '抽取证据',
+        }),
+      );
+    mockLiterature.autoRun.mockResolvedValue({
+      steps: [{ stage: 'search', kind: 'llm', code: 'ok', ok: true }],
+      stopped_reason: 'max_steps',
+      next: makeStep({ stage: 'evidence', kind: 'llm_step', title: '抽取证据' }),
+    });
+    await openFirstRun();
+
+    fireEvent.click(await screen.findByRole('button', { name: '自动执行' }));
+
+    await waitFor(() => expect(mockLiterature.autoRun).toHaveBeenCalledWith('/ws', RUN_ID, 1));
+    expect(await screen.findByText('抽取证据')).toBeInTheDocument();
+  });
+
+  it('自动执行失败时展示错误', async () => {
+    mockLiterature.nextStep.mockResolvedValue(
+      makeStep({
+        step_id: 'search',
+        kind: 'llm_step',
+        stage: 'search',
+        title: '检索文献',
+      }),
+    );
+    mockLiterature.autoRun.mockResolvedValue({
+      steps: [{ stage: 'search', kind: 'llm', code: 'parse_error', ok: false, error: 'bad' }],
+      stopped_reason: 'parse_error',
+      next: makeStep({ stage: 'search', kind: 'llm_step', title: '检索文献' }),
+    });
+    await openFirstRun();
+
+    fireEvent.click(await screen.findByRole('button', { name: '自动执行' }));
+
+    expect(await screen.findByText(/自动执行失败（search）：parse_error/)).toBeInTheDocument();
   });
 
   it('命令步可执行并展示结果', async () => {
