@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.98] - 2026-12-22
+
+### Added
+- feat(llm): 自动重试支持额外状态码多选（默认 403，可选 400/408/409/422） (#3968)
+- feat(research): 科研流水线优化 M3（对标 academic 参考项目）——文献内核锁/失效传播/自动执行、评测体系、图表 QA、草稿多版本、skill 分层 (#3965)
+- feat(research): 科研流水线优化 M2（对标 academic 参考项目）——审稿 grounding/校准 full、PRISMA 双筛、引用存在性门、选题契约、写作规则库、GB/T 7714+LaTeX 导出 (#3961)
+- feat(installer): 安装可选用户数据目录位置 + 卸载可选清理用户数据 (#3962)
+- feat(memory): core 提升相关性头名门控 + ONNX 首启引导（M1 遗留清尾） (#3959)
+- feat(research): 科研流水线优化 M1（对标 academic 参考项目）——完整性门四值/override、修订防漂移、claim 审计、新颖性核验 (#3955)
+- feat(memory): prefer_observations 去重开关 + memory_links 因果/时间边 + pages markdown 投影 (#3956)
+- feat(memory): 观察层 UI + benchmark observation op + 文档归档（M1-M4 后续批次） (#3951)
+
+### Fixed
+- fix(deps): 依赖审计豁免 4 条——parse5×2/plist/pillow 新公告（2026-12-21 GitHub review 后全仓翻红） (#3967)
+
 ## [v0.4.9-alpha.97] - 2026-12-20
 
 ### Added
