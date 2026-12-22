@@ -141,11 +141,9 @@ def _is_title_shape(shape: Any, slide: Any) -> bool:
         title = slide.shapes.title
         if title is not None and shape.shape_id == title.shape_id:
             return True
-    except Exception:  # noqa: BLE001 — 无标题占位符的版式
-        pass
-    try:
+        # 普通文本框没有 placeholder_format（抛 ValueError）→ 非标题。
         return shape.placeholder_format.idx == 0
-    except Exception:  # noqa: BLE001 — 普通文本框没有 placeholder_format
+    except Exception:  # noqa: BLE001 — 无标题占位符的版式/普通文本框
         return False
 
 
