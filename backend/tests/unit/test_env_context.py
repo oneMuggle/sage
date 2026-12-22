@@ -258,6 +258,7 @@ _RETRY_ENV_VARS = (
     "SAGE_LLM_RETRY_BASE_DELAY_S",
     "SAGE_LLM_RETRY_MAX_DELAY_S",
     "SAGE_LLM_RETRY_TOTAL_BUDGET_S",
+    "SAGE_LLM_RETRY_STATUS_CODES",
 )
 
 
@@ -276,6 +277,8 @@ class TestRetryConfigSummary:
         assert "llmRetryMaxAttempts: 5 (来源: 默认)" in block
         assert "llmRetryBaseDelayS: 2.0s (来源: 默认)" in block
         assert "llmRetryMaxDelayS: 60.0s (来源: 默认)" in block
+        # 2026-12-22: 额外可重试状态码默认 403 也须可见
+        assert "llmRetryStatusCodes: 403 (来源: 默认)" in block
 
     def test_retry_keys_reflect_user_settings(self, monkeypatch):
         """用户在设置页设的值必须出现在摘要里，并标注"用户设置"。"""
@@ -293,6 +296,17 @@ class TestRetryConfigSummary:
         assert "llmRetryBaseDelayS: 3.5s (来源: 用户设置)" in block
         assert "llmRetryMaxDelayS: 90.0s (来源: 用户设置)" in block
         assert "llmRetryTotalBudgetS: 420.0s (来源: 用户设置)" in block
+
+    def test_retry_status_codes_reflect_user_settings(self, monkeypatch):
+        """2026-12-22: 用户勾选的额外重试状态码须列出并标注来源。"""
+        _patch_settings_repo(monkeypatch, {"llmRetryStatusCodes": [400, 403]})
+        block = build_configuration_summary_block()
+        assert "llmRetryStatusCodes: 400,403 (来源: 用户设置)" in block
+
+    def test_retry_status_codes_empty_renders_none(self, monkeypatch):
+        _patch_settings_repo(monkeypatch, {"llmRetryStatusCodes": []})
+        block = build_configuration_summary_block()
+        assert "llmRetryStatusCodes: 无 (来源: 用户设置)" in block
 
     def test_retry_key_source_env(self, monkeypatch):
         """env 覆盖时标注"环境变量"，LLM 能看出值并非用户所设。"""

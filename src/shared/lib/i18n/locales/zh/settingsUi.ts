@@ -61,6 +61,15 @@ export const zhSettingsUi = {
   'settings.basic.retry_max_label': '最大尝试次数',
   'settings.basic.retry_source.custom': '已自定义',
   'settings.basic.retry_source.default': '默认',
+  // 2026-12-22: 额外重试状态码（多选，默认勾选 403）
+  'settings.basic.retry_status_codes_label': '额外重试状态码',
+  'settings.basic.retry_status_codes_desc':
+    '除始终重试的 429 限流、5xx 服务端错误、超时与网络中断外，勾选的 HTTP 状态码命中时也按上方重试参数自动重试（仅通用错误；上下文溢出与不支持的图片输入不会重试）。默认勾选 403。',
+  'settings.basic.retry_status_code.400': '400 请求错误',
+  'settings.basic.retry_status_code.403': '403 禁止访问',
+  'settings.basic.retry_status_code.408': '408 请求超时',
+  'settings.basic.retry_status_code.409': '409 冲突',
+  'settings.basic.retry_status_code.422': '422 无法处理',
   'settings.basic.retry_total_budget_desc':
     '从首次尝试起算，退避前累计耗时超过该值即停止自动重试。范围 0–86400；0 = 不限。',
   'settings.basic.retry_total_budget_label': '重试总时长预算（秒）',

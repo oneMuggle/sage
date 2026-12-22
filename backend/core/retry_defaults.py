@@ -2,12 +2,14 @@
 
 本模块集中定义:
 1. ``RETRY_DEFAULTS`` — 四个重试参数的后端默认值（前端 DEFAULT_SETTINGS 须与之对齐）
-2. ``RetrySettings`` — 解析后的不可变配置对象（含来源标注）
-3. ``resolve_retry_settings(raw)`` — 统一的解析函数：
+2. ``DEFAULT_RETRY_STATUS_CODES`` — 额外可重试 HTTP 状态码默认值（2026-12-22）
+3. ``RetrySettings`` — 解析后的不可变配置对象（含来源标注）
+4. ``resolve_retry_settings(raw)`` — 统一的解析函数：
    - ``to_camel()`` 归一化入参键名（消除 snake_case 残留不可见问题）
    - ``env`` > ``app_settings`` > ``RETRY_DEFAULTS`` 三级优先级
    - 类型/范围校验失败时 ``logger.warning`` 并回退默认（绝不静默丢弃）
    - ``base_delay_s <= max_delay_s`` 交叉校验
+   - ``llmRetryStatusCodes`` 单独解析（列表/逗号串 → 升序去重元组）
 
 调用方:
 - ``backend.core.legacy.llm_client._retry_settings()`` — 运行时重试参数
@@ -26,7 +28,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,25 @@ _ENV_TO_KEY: Dict[str, str] = {
     "SAGE_LLM_RETRY_TOTAL_BUDGET_S": "llmRetryTotalBudgetS",
 }
 
+# ---------------------------------------------------------------------------
+# 额外重试状态码（2026-12-22）
+# ---------------------------------------------------------------------------
+# 除内置可重试类型（429 / 5xx / 超时 / 网络）外，用户可多选希望自动重试的
+# HTTP 状态码（仅对分类为通用 UNKNOWN 的错误生效；上下文溢出 / 不支持的图片
+# 输入 / 401 / 代理安全拦截不在此列）。默认仅 403（与前端
+# DEFAULT_SETTINGS.llmRetryStatusCodes 对齐）。
+# 独立于 RETRY_DEFAULTS / RETRY_KEYS（那两处是四个数值键，契约测试按数值解析）。
+
+RETRY_STATUS_CODES_KEY: str = "llmRetryStatusCodes"
+#: 默认额外重试状态码
+DEFAULT_RETRY_STATUS_CODES: Tuple[int, ...] = (403,)
+#: 状态码取值域（闭区间）
+RETRY_STATUS_CODES_RANGE: Tuple[int, int] = (400, 599)
+#: 最多允许配置的状态码个数
+RETRY_STATUS_CODES_MAX: int = 20
+#: 环境变量名 — 逗号分隔，如 "400,403"
+_ENV_RETRY_STATUS_CODES: str = "SAGE_LLM_RETRY_STATUS_CODES"
+
 
 # ---------------------------------------------------------------------------
 # RetrySettings 数据类
@@ -89,6 +110,7 @@ class RetrySettings:
         max_delay_s: 单次退避上限（秒）；>= 1.0
         total_budget_s: 自动重试总时长预算（秒）；0 = 不限
         sources: 每个键的来源标注 — "app_settings" | "env" | "default"
+        retry_status_codes: 额外可重试 HTTP 状态码集合（2026-12-22）
     """
 
     max_attempts: int
@@ -96,6 +118,7 @@ class RetrySettings:
     max_delay_s: float
     total_budget_s: float
     sources: Mapping[str, str]
+    retry_status_codes: FrozenSet[int] = frozenset()
 
 
 class RetrySettingsValueError(ValueError):
@@ -175,6 +198,57 @@ def _coerce_float(value: Any) -> Optional[float]:
     return candidate
 
 
+def _parse_status_codes(raw: Any, *, from_env: bool = False) -> Optional[Tuple[int, ...]]:
+    """把原始配置解析为升序去重的状态码元组；非法返回 None（2026-12-22）。
+
+    - ``from_env=True`` 接受逗号/空白分隔的字符串（环境变量形态，如 "400,403"）；
+    - ``from_env=False`` 只接受 list/tuple（app_settings / 写入侧校验），
+      元素须为 **int（非 bool）或整数值 float**——不接受字符串元素，
+      避免持久化 `["403"]` 后前端严格比较（`includes`）勾选状态错乱；
+    - 元素须为 400–599；空列表合法（= 不额外重试任何状态码）；
+    - 去重后超过 ``RETRY_STATUS_CODES_MAX`` 视为非法。
+    """
+    if from_env and isinstance(raw, str):
+        tokens = raw.replace(",", " ").split()
+        if not tokens:
+            return None
+        items: Any = tokens
+    elif isinstance(raw, (list, tuple)):  # noqa: UP038 - py38 isinstance 不支持 X | Y
+        items = list(raw)
+    else:
+        return None
+
+    lower, upper = RETRY_STATUS_CODES_RANGE
+    codes = set()
+    for item in items:
+        code = _status_code_from_item(item, from_env=from_env)
+        if code is None or code < lower or code > upper:
+            return None
+        codes.add(code)
+    if len(codes) > RETRY_STATUS_CODES_MAX:
+        return None
+    return tuple(sorted(codes))
+
+
+def _status_code_from_item(item: Any, *, from_env: bool) -> Optional[int]:
+    """把单个状态码元素解析为 int；非法返回 None。
+
+    列表内只接受 int（非 bool）与整数值 float；数字字符串仅在环境变量
+    形态（``from_env=True``）的 token 中允许。
+    """
+    if isinstance(item, bool):
+        return None
+    if isinstance(item, int):
+        return item
+    if isinstance(item, float):
+        if not math.isfinite(item) or item != int(item):
+            return None
+        return int(item)
+    if from_env and isinstance(item, str) and item.isdigit():
+        return int(item)
+    return None
+
+
 def _validate_one(
     key: str,
     raw: Any,
@@ -250,6 +324,17 @@ def validate_retry_values(
                 key, f"{key} 必须在 {lower} 到 {upper} 之间: {raw!r}"
             )
         validated[key] = float(coerced)
+
+    # 2026-12-22: 额外重试状态码（独立于四个数值键，单独校验）
+    if RETRY_STATUS_CODES_KEY in normalized:
+        raw_codes = normalized[RETRY_STATUS_CODES_KEY]
+        if _parse_status_codes(raw_codes, from_env=False) is None:
+            lower, upper = RETRY_STATUS_CODES_RANGE
+            raise RetrySettingsValueError(
+                RETRY_STATUS_CODES_KEY,
+                f"{RETRY_STATUS_CODES_KEY} 必须是 {lower} 到 {upper} 之间的整数"
+                f"状态码数组（最多 {RETRY_STATUS_CODES_MAX} 个）: {raw_codes!r}",
+            )
 
     _validate_base_vs_max(normalized, validated, effective_values)
 
@@ -396,10 +481,41 @@ def resolve_retry_settings(
         sources["llmRetryBaseDelayS"] = "default"
         sources["llmRetryMaxDelayS"] = "default"
 
+    # 5. 额外重试状态码（2026-12-22）: env > app_settings > 默认
+    env_codes_val = os.environ.get(_ENV_RETRY_STATUS_CODES, "").strip()
+    if env_codes_val:
+        raw_codes: Any = env_codes_val
+        parsed_codes = _parse_status_codes(env_codes_val, from_env=True)
+        codes_source = "env"
+    elif normalized.get(RETRY_STATUS_CODES_KEY) is not None:
+        raw_codes = normalized[RETRY_STATUS_CODES_KEY]
+        parsed_codes = _parse_status_codes(raw_codes, from_env=False)
+        codes_source = "app_settings"
+    else:
+        raw_codes = list(DEFAULT_RETRY_STATUS_CODES)
+        parsed_codes = DEFAULT_RETRY_STATUS_CODES
+        codes_source = "default"
+
+    if parsed_codes is None:
+        lower, upper = RETRY_STATUS_CODES_RANGE
+        logger.warning(
+            "%s=%r 无效 (须为 %s 到 %s 之间的状态码数组, 来源=%s), 回退默认 %s",
+            RETRY_STATUS_CODES_KEY,
+            raw_codes,
+            lower,
+            upper,
+            codes_source,
+            list(DEFAULT_RETRY_STATUS_CODES),
+        )
+        parsed_codes = DEFAULT_RETRY_STATUS_CODES
+        codes_source = "default"
+    sources[RETRY_STATUS_CODES_KEY] = codes_source
+
     return RetrySettings(
         max_attempts=max_attempts,
         base_delay_s=base_delay_s,
         max_delay_s=max_delay_s,
         total_budget_s=total_budget_s,
         sources=sources,
+        retry_status_codes=frozenset(parsed_codes),
     )

@@ -121,6 +121,8 @@ ALIASES: Dict[str, str] = {
     "llm_retry_max_delay_s": "llmRetryMaxDelayS",
     # 2026-10-30: 自动重试总时长预算（秒，0 = 不限）。
     "llm_retry_total_budget_s": "llmRetryTotalBudgetS",
+    # 2026-12-22: 额外可重试 HTTP 状态码数组 — 与 retry_defaults.RETRY_STATUS_CODES_KEY 对齐。
+    "llm_retry_status_codes": "llmRetryStatusCodes",
     "llm_total_timeout_s": "llmTotalTimeoutS",
     # 2026-10-28: ask_user_question 工具的可配置限制。
     "max_consecutive_unanswered_questions": "maxConsecutiveUnansweredQuestions",
@@ -166,6 +168,9 @@ LEGAL_TOP_KEYS: FrozenSet[str] = frozenset(
         # 2026-10-30: 自动重试总时长预算（秒）— 0 = 不限；UI 可配置，
         # _retry_settings() 函数式读取，改后下一次 LLM 请求即生效。
         "llmRetryTotalBudgetS",
+        # 2026-12-22: 额外可重试 HTTP 状态码数组（默认 [403]）— 除内置可重试
+        # 类型外，命中这些状态码的通用 UNKNOWN 错误也自动重试。
+        "llmRetryStatusCodes",
         # 2026-10-22: 整轮任务 wall-clock 上限（秒）— 0 = 不限；函数式读取
         # 立即生效，无须重启后端。前端 DEFAULT_SETTINGS = 1800。
         "llmTotalTimeoutS",

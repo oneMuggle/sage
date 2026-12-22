@@ -125,6 +125,7 @@ export const SETTINGS_AUDIT_SECTIONS: readonly SettingsAuditSectionDef[] = [
         llmRetryBaseDelayS: Number(s.llmRetryBaseDelayS),
         llmRetryMaxDelayS: Number(s.llmRetryMaxDelayS),
         llmRetryTotalBudgetS: Number(s.llmRetryTotalBudgetS),
+        llmRetryStatusCodes: Array.isArray(s.llmRetryStatusCodes) ? [...s.llmRetryStatusCodes] : [],
         llmTotalTimeoutS: Number(s.llmTotalTimeoutS),
         llmProxyTimeoutS: Number(s.llmProxyTimeoutS),
         timezone: s.timezone || '',
