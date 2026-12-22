@@ -100,6 +100,24 @@ class WritingSessionRepository:
                 )
                 """
             )
+            # P2-5：草稿多版本留痕（时间戳版本，update_session 变更时自动快照）。
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS writing_draft_versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    draft TEXT NOT NULL,
+                    char_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(session_id, version)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_writing_draft_versions_session "
+                "ON writing_draft_versions(session_id, version DESC)"
+            )
             columns = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(writing_sessions)")
@@ -195,6 +213,10 @@ class WritingSessionRepository:
 
     def update_session(self, session: WritingSession) -> None:
         with self._transaction() as conn:
+            prior = conn.execute(
+                "SELECT draft FROM writing_sessions WHERE id = ?",
+                (str(session.id),),
+            ).fetchone()
             cursor = conn.execute(
                 """UPDATE writing_sessions
                    SET title = ?, status = ?, outline_json = ?,
@@ -221,6 +243,67 @@ class WritingSessionRepository:
             )
             if cursor.rowcount == 0:
                 raise ValueError(f"writing session {session.id} not found")
+            old_draft = (prior["draft"] if prior is not None else "") or ""
+            new_draft = session.draft or ""
+            # P2-5：草稿内容变化（且非空）→ 自动落一个时间戳版本快照。
+            if new_draft.strip() and new_draft != old_draft:
+                self._snapshot_draft_locked(conn, session.id, new_draft)
+
+    def _snapshot_draft_locked(
+        self, conn, session_id: uuid.UUID, draft: str
+    ) -> int:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(version), 0) AS v FROM writing_draft_versions "
+            "WHERE session_id = ?",
+            (str(session_id),),
+        ).fetchone()
+        version = int(row["v"]) + 1
+        conn.execute(
+            """INSERT INTO writing_draft_versions
+               (session_id, version, draft, char_count, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (str(session_id), version, draft, len(draft), _now_iso()),
+        )
+        return version
+
+    def list_draft_versions(
+        self, session_id: uuid.UUID
+    ) -> List[Dict[str, Any]]:
+        """草稿版本列表（不含正文，version 倒序）。"""
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """SELECT version, char_count, created_at FROM writing_draft_versions
+               WHERE session_id = ? ORDER BY version DESC""",
+            (str(session_id),),
+        ).fetchall()
+        return [
+            {
+                "version": int(row["version"]),
+                "char_count": int(row["char_count"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    def get_draft_version(
+        self, session_id: uuid.UUID, version: int
+    ) -> Optional[Dict[str, Any]]:
+        """取某版本草稿全文；不存在返回 None。"""
+        conn = self.db.get_connection()
+        row = conn.execute(
+            """SELECT version, draft, char_count, created_at
+               FROM writing_draft_versions
+               WHERE session_id = ? AND version = ?""",
+            (str(session_id), int(version)),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "version": int(row["version"]),
+            "draft": row["draft"],
+            "char_count": int(row["char_count"]),
+            "created_at": row["created_at"],
+        }
 
     def update_section(
         self,

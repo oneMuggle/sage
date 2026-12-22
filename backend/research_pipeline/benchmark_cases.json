@@ -848,14 +848,36 @@
       "name": "observation_stale_and_proof",
       "op": "observation",
       "stale_pairs": [
-        {"updated_at": 100, "last_evidence_at": 200},
-        {"updated_at": 200, "last_evidence_at": 100},
-        {"updated_at": 100}
+        {
+          "updated_at": 100,
+          "last_evidence_at": 200
+        },
+        {
+          "updated_at": 200,
+          "last_evidence_at": 100
+        },
+        {
+          "updated_at": 100
+        }
       ],
-      "proof_counts": [0, 1, 10, 1000000],
+      "proof_counts": [
+        0,
+        1,
+        10,
+        1000000
+      ],
       "expected": {
-        "stale_flags": [true, false, false],
-        "proof_gt_half": [false, false, true, true]
+        "stale_flags": [
+          true,
+          false,
+          false
+        ],
+        "proof_gt_half": [
+          false,
+          false,
+          true,
+          true
+        ]
       }
     },
     {
@@ -865,7 +887,10 @@
       "triage": {
         "content": "用户偏好用 ruff 做代码格式化",
         "candidates": [
-          {"id": "obs-1", "content": "用户偏好用 ruff 做代码格式化"}
+          {
+            "id": "obs-1",
+            "content": "用户偏好用 ruff 做代码格式化"
+          }
         ]
       },
       "expected": {
@@ -880,7 +905,10 @@
       "triage": {
         "content": "用户偏好用 ruff 做代码格式化并且要求中文注释",
         "candidates": [
-          {"id": "obs-1", "content": "用户偏好用 ruff 做代码格式化"}
+          {
+            "id": "obs-1",
+            "content": "用户偏好用 ruff 做代码格式化"
+          }
         ]
       },
       "expected": {
@@ -895,7 +923,10 @@
       "triage": {
         "content": "猫在窗台上睡着了",
         "candidates": [
-          {"id": "obs-1", "content": "用户偏好用 ruff 做代码格式化"}
+          {
+            "id": "obs-1",
+            "content": "用户偏好用 ruff 做代码格式化"
+          }
         ]
       },
       "expected": {
@@ -906,10 +937,22 @@
       "kind": "reviewer_calibration",
       "name": "calibration_perfect_agreement",
       "pairs": [
-        {"expected": "accept", "predicted": "accept"},
-        {"expected": "minor", "predicted": "minor"},
-        {"expected": "major", "predicted": "major"},
-        {"expected": "reject", "predicted": "reject"}
+        {
+          "expected": "accept",
+          "predicted": "accept"
+        },
+        {
+          "expected": "minor",
+          "predicted": "minor"
+        },
+        {
+          "expected": "major",
+          "predicted": "major"
+        },
+        {
+          "expected": "reject",
+          "predicted": "reject"
+        }
       ],
       "expected": {
         "n": 4,
@@ -931,9 +974,18 @@
       "kind": "reviewer_calibration",
       "name": "calibration_over_harsh_fails_threshold",
       "pairs": [
-        {"expected": "minor", "predicted": "major"},
-        {"expected": "minor", "predicted": "accept"},
-        {"expected": "reject", "predicted": "reject"}
+        {
+          "expected": "minor",
+          "predicted": "major"
+        },
+        {
+          "expected": "minor",
+          "predicted": "accept"
+        },
+        {
+          "expected": "reject",
+          "predicted": "reject"
+        }
       ],
       "expected": {
         "exact_agreement": 1,
@@ -947,8 +999,14 @@
       "kind": "reviewer_calibration",
       "name": "calibration_missing_reject_side_not_computable",
       "pairs": [
-        {"expected": "accept", "predicted": "accept"},
-        {"expected": "minor", "predicted": "major"}
+        {
+          "expected": "accept",
+          "predicted": "accept"
+        },
+        {
+          "expected": "minor",
+          "predicted": "major"
+        }
       ],
       "expected": {
         "acceptable_gold_n": 2,
@@ -957,7 +1015,9 @@
         "fpr": null,
         "balanced_accuracy": null,
         "passed": null,
-        "missing_sides": ["reject"],
+        "missing_sides": [
+          "reject"
+        ],
         "minor_major_boundary": null
       }
     },
@@ -965,11 +1025,26 @@
       "kind": "reviewer_calibration",
       "name": "calibration_minor_major_boundary_counts",
       "pairs": [
-        {"expected": "minor", "predicted": "minor"},
-        {"expected": "minor", "predicted": "reject"},
-        {"expected": "major", "predicted": "minor"},
-        {"expected": "major", "predicted": "major"},
-        {"expected": "accept", "predicted": "accept"}
+        {
+          "expected": "minor",
+          "predicted": "minor"
+        },
+        {
+          "expected": "minor",
+          "predicted": "reject"
+        },
+        {
+          "expected": "major",
+          "predicted": "minor"
+        },
+        {
+          "expected": "major",
+          "predicted": "major"
+        },
+        {
+          "expected": "accept",
+          "predicted": "accept"
+        }
       ],
       "expected": {
         "fnr": 0.3333,
@@ -1849,6 +1924,971 @@
         "tex_has_cite": true,
         "tex_has_filecontents": true,
         "bib_has_article": true
+      }
+    },
+    {
+      "kind": "literature_kernel",
+      "name": "lock_busy_refused_and_released",
+      "op": "lock_busy",
+      "expected": {
+        "busy": true,
+        "released": true
+      }
+    },
+    {
+      "kind": "literature_kernel",
+      "name": "lock_stale_takeover",
+      "op": "lock_takeover",
+      "epoch": 1000.0,
+      "now": 1400.0,
+      "expected": {
+        "takeovers": 1,
+        "held_token": "new",
+        "released": true
+      }
+    },
+    {
+      "kind": "literature_kernel",
+      "name": "invalidation_input_changed",
+      "op": "invalidation",
+      "mutate": "input",
+      "expected": {
+        "stale": [
+          [
+            "search",
+            "stale_inputs"
+          ]
+        ],
+        "next_stage": "search",
+        "needs_work": [
+          "stale_inputs"
+        ]
+      }
+    },
+    {
+      "kind": "literature_kernel",
+      "name": "invalidation_output_modified",
+      "op": "invalidation",
+      "mutate": "output",
+      "expected": {
+        "stale": [
+          [
+            "search",
+            "modified_output"
+          ]
+        ],
+        "next_stage": "search",
+        "needs_work": [
+          "modified_output"
+        ]
+      }
+    },
+    {
+      "kind": "literature_kernel",
+      "name": "invalidation_file_deleted",
+      "op": "invalidation",
+      "mutate": "delete",
+      "expected": {
+        "stale": [
+          [
+            "search",
+            "missing_file"
+          ]
+        ],
+        "next_stage": "search",
+        "needs_work": [
+          "missing_file"
+        ]
+      }
+    },
+    {
+      "kind": "literature_kernel",
+      "name": "invalidation_clean_advances",
+      "op": "invalidation",
+      "mutate": "none",
+      "expected": {
+        "stale": [],
+        "next_stage": "evidence",
+        "needs_work": []
+      }
+    },
+    {
+      "kind": "literature_auto",
+      "name": "search_step_ok",
+      "scope": "聚焦 X",
+      "max_steps": 1,
+      "llm_outputs": [
+        {
+          "artifacts": {
+            "query_log.jsonl": [
+              {
+                "query": "q",
+                "site_id": "s",
+                "result_count": 1
+              }
+            ],
+            "papers.jsonl": [
+              {
+                "paper_key": "p1",
+                "title": "Title p1",
+                "authors": [
+                  "A"
+                ],
+                "year": "2024",
+                "venue": "V",
+                "doi": "",
+                "url": ""
+              },
+              {
+                "paper_key": "p2",
+                "title": "Title p2",
+                "authors": [
+                  "A"
+                ],
+                "year": "2024",
+                "venue": "V",
+                "doi": "",
+                "url": ""
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "codes": [
+          "ok"
+        ],
+        "kinds": [
+          "llm"
+        ],
+        "stopped_reason": "max_steps",
+        "next_stage": "evidence",
+        "llm_calls": 1
+      }
+    },
+    {
+      "kind": "literature_auto",
+      "name": "bad_json_parse_error",
+      "scope": "聚焦 X",
+      "max_steps": 1,
+      "llm_outputs": [
+        "not json"
+      ],
+      "expected": {
+        "codes": [
+          "parse_error"
+        ],
+        "stopped_reason": "parse_error",
+        "llm_calls": 1
+      }
+    },
+    {
+      "kind": "literature_auto",
+      "name": "request_id_mismatch_stops",
+      "scope": "聚焦 X",
+      "max_steps": 1,
+      "llm_outputs": [
+        {
+          "request_id": "lit-WRONG",
+          "artifacts": {}
+        }
+      ],
+      "expected": {
+        "codes": [
+          "request_id_mismatch"
+        ],
+        "stopped_reason": "request_id_mismatch",
+        "next_stage": "search"
+      }
+    },
+    {
+      "kind": "literature_auto",
+      "name": "user_step_requires_human",
+      "max_steps": 2,
+      "llm_outputs": [],
+      "expected": {
+        "codes": [],
+        "stopped_reason": "user_step_required",
+        "llm_calls": 0,
+        "next_stage": "scope_confirm"
+      }
+    },
+    {
+      "kind": "literature_auto",
+      "name": "command_assemble_auto_run",
+      "setup": "command_assemble",
+      "max_steps": 1,
+      "llm_outputs": [],
+      "expected": {
+        "codes": [
+          "ok"
+        ],
+        "kinds": [
+          "command"
+        ],
+        "stopped_reason": "max_steps",
+        "next_stage": "gates",
+        "llm_calls": 0
+      }
+    },
+    {
+      "kind": "source_pool",
+      "name": "adapt_and_merge_dedupe",
+      "literature": [
+        {
+          "paper_key": "p1",
+          "title": "Graph Memory",
+          "year": "2024",
+          "doi": ""
+        },
+        {
+          "paper_key": "p2",
+          "title": "Other",
+          "year": "2023",
+          "doi": "10.1/a"
+        }
+      ],
+      "passport": [
+        {
+          "paper_key": "q1",
+          "title": "Graph memory!",
+          "year": "2024"
+        },
+        {
+          "paper_key": "q2",
+          "title": "Different title",
+          "year": "2023",
+          "doi": "https://doi.org/10.1/A"
+        }
+      ],
+      "facts": [
+        {
+          "text": "Fact one.",
+          "source": "scout"
+        },
+        {
+          "text": "fact  ONE!"
+        }
+      ],
+      "expected": {
+        "paper_keys": [
+          "lit:p1",
+          "lit:p2"
+        ],
+        "aliases": [
+          [
+            "p1",
+            "q1"
+          ],
+          [
+            "p2",
+            "q2"
+          ]
+        ],
+        "fact_count": 1,
+        "duplicate_reasons": [
+          "title_year",
+          "doi",
+          "fact_text"
+        ]
+      }
+    },
+    {
+      "kind": "source_pool",
+      "name": "stage_bridge_aligned",
+      "stage": "review",
+      "project_phase": "writing",
+      "completed_stages": [
+        "ideation",
+        "literature",
+        "writing"
+      ],
+      "expected": {
+        "mapped_phase": "writing",
+        "aligned": true,
+        "current_phase": "writing"
+      }
+    },
+    {
+      "kind": "source_pool",
+      "name": "stage_bridge_mismatch",
+      "stage": "review",
+      "project_phase": "planning",
+      "expected": {
+        "mapped_phase": "writing",
+        "aligned": false
+      }
+    },
+    {
+      "kind": "source_pool",
+      "name": "completed_stages_finalize_is_output",
+      "completed_stages": [
+        "ideation",
+        "finalize"
+      ],
+      "expected": {
+        "current_phase": "output"
+      }
+    },
+    {
+      "kind": "source_pool",
+      "name": "planning_outline_hint_levels",
+      "outline_items": [
+        {
+          "id": "a",
+          "title": "引言",
+          "level": 1
+        },
+        {
+          "id": "b",
+          "title": "背景",
+          "level": 2
+        },
+        {
+          "id": "c",
+          "title": "要点一",
+          "level": 3
+        },
+        {
+          "id": "d",
+          "title": "方法",
+          "level": 1
+        }
+      ],
+      "expected": {
+        "hint_titles": [
+          "引言",
+          "背景",
+          "方法"
+        ],
+        "hint_ids": [
+          "s01",
+          "s02",
+          "s03"
+        ]
+      }
+    },
+    {
+      "kind": "measurement",
+      "name": "measured_envelope_valid",
+      "experiment_id": "exp-1",
+      "rubric": "rubric text",
+      "judge_results": [
+        {
+          "case_id": "c1",
+          "judge_family": "fam-a",
+          "replicate": 1,
+          "verdict": "pass"
+        },
+        {
+          "case_id": "c1",
+          "judge_family": "fam-a",
+          "replicate": 2,
+          "verdict": "pass"
+        },
+        {
+          "case_id": "c1",
+          "judge_family": "fam-b",
+          "replicate": 1,
+          "verdict": "fail"
+        },
+        {
+          "case_id": "c1",
+          "judge_family": "fam-b",
+          "replicate": 2,
+          "verdict": "pass"
+        }
+      ],
+      "expected": {
+        "status": "measured",
+        "families": [
+          "fam-a",
+          "fam-b"
+        ],
+        "replicates": 2,
+        "agreement": 0.5,
+        "valid": true,
+        "errors": []
+      }
+    },
+    {
+      "kind": "measurement",
+      "name": "not_run_envelope_first_class",
+      "op": "not_run",
+      "experiment_id": "exp-2",
+      "reason": "llm_not_configured",
+      "expected": {
+        "status": "not_run",
+        "valid": true,
+        "reason": "llm_not_configured"
+      }
+    },
+    {
+      "kind": "measurement",
+      "name": "single_family_invalid",
+      "experiment_id": "exp-3",
+      "rubric": "r",
+      "judge_results": [
+        {
+          "case_id": "c1",
+          "judge_family": "fam-a",
+          "replicate": 1,
+          "verdict": "pass"
+        },
+        {
+          "case_id": "c1",
+          "judge_family": "fam-a",
+          "replicate": 2,
+          "verdict": "pass"
+        }
+      ],
+      "expected": {
+        "status": "measured",
+        "families": [
+          "fam-a"
+        ],
+        "replicates": 2,
+        "agreement": 1.0,
+        "valid": false,
+        "errors": [
+          "too_few_judge_families"
+        ]
+      }
+    },
+    {
+      "kind": "measurement",
+      "name": "tampered_agreement_caught",
+      "op": "tamper",
+      "experiment_id": "exp-4",
+      "rubric": "r",
+      "judge_results": [
+        {
+          "case_id": "c1",
+          "judge_family": "fam-a",
+          "replicate": 1,
+          "verdict": "pass"
+        },
+        {
+          "case_id": "c1",
+          "judge_family": "fam-a",
+          "replicate": 2,
+          "verdict": "pass"
+        },
+        {
+          "case_id": "c1",
+          "judge_family": "fam-b",
+          "replicate": 1,
+          "verdict": "fail"
+        },
+        {
+          "case_id": "c1",
+          "judge_family": "fam-b",
+          "replicate": 2,
+          "verdict": "pass"
+        }
+      ],
+      "override_agreement": 0.99,
+      "expected": {
+        "valid": false,
+        "errors": [
+          "agreement_mismatch"
+        ],
+        "agreement": 0.99
+      }
+    },
+    {
+      "kind": "measurement",
+      "name": "empty_results_degrade_not_run",
+      "experiment_id": "exp-5",
+      "rubric": "r",
+      "judge_results": [],
+      "expected": {
+        "status": "not_run",
+        "families": [],
+        "replicates": 0,
+        "agreement": null,
+        "valid": true,
+        "errors": [],
+        "reason": "no_judge_results"
+      }
+    },
+    {
+      "kind": "citation_metrics",
+      "name": "perfect_citation_f1",
+      "cited": [
+        "p1",
+        "p2"
+      ],
+      "gold": [
+        "p1",
+        "p2"
+      ],
+      "p0": [
+        "p1"
+      ],
+      "expected": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "missing_p0": [],
+        "p0_recall": 1.0
+      }
+    },
+    {
+      "kind": "citation_metrics",
+      "name": "partial_with_missing_p0",
+      "cited": [
+        "p1",
+        "extra"
+      ],
+      "gold": [
+        "p1",
+        "p2"
+      ],
+      "p0": [
+        "p2"
+      ],
+      "expected": {
+        "precision": 0.5,
+        "recall": 0.5,
+        "f1": 0.5,
+        "missing_p0": [
+          "p2"
+        ],
+        "p0_recall": 0.0
+      }
+    },
+    {
+      "kind": "citation_metrics",
+      "name": "from_text_extracts_cite_keys",
+      "draft": "结果 [cite:p1]，方法见 [cite:p2]。",
+      "gold": [
+        "p1",
+        "p2"
+      ],
+      "p0": [
+        "p1"
+      ],
+      "expected": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "missing_p0": [],
+        "p0_recall": 1.0
+      }
+    },
+    {
+      "kind": "citation_metrics",
+      "name": "empty_citations_zero_f1",
+      "cited": [],
+      "gold": [
+        "p1"
+      ],
+      "expected": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "missing_p0": [],
+        "p0_recall": 1.0
+      }
+    },
+    {
+      "kind": "sxs_eval",
+      "name": "parse_fenced_lowercase",
+      "op": "parse",
+      "raw": "```json\n{\"winner\": \"a\", \"reason\": \"r\"}\n```",
+      "expected": {
+        "winner": "A",
+        "has_error": false
+      }
+    },
+    {
+      "kind": "sxs_eval",
+      "name": "aggregate_consistent_left",
+      "op": "aggregate",
+      "first": "A",
+      "second": "B",
+      "expected": {
+        "winner": "left",
+        "position_bias": false,
+        "consistent": true
+      }
+    },
+    {
+      "kind": "sxs_eval",
+      "name": "aggregate_position_bias_tie",
+      "op": "aggregate",
+      "first": "A",
+      "second": "A",
+      "expected": {
+        "winner": "tie",
+        "position_bias": true,
+        "consistent": false
+      }
+    },
+    {
+      "kind": "sxs_eval",
+      "name": "run_always_a_flags_bias",
+      "op": "run",
+      "judge_output": "{\"winner\": \"A\", \"reason\": \"x\"}",
+      "expected": {
+        "winner": "tie",
+        "position_bias": true,
+        "consistent": false
+      }
+    },
+    {
+      "kind": "perspective_queries",
+      "name": "personas_fenced_dedupe",
+      "op": "personas",
+      "raw": "```json\n[\"方法学者\", \"产业应用者\", \"方法学者\", \"伦理学者\"]\n```",
+      "expected": {
+        "personas": [
+          "方法学者",
+          "产业应用者",
+          "伦理学者"
+        ]
+      }
+    },
+    {
+      "kind": "perspective_queries",
+      "name": "compress_recent_full_old_questions_only",
+      "op": "compress",
+      "turns": [
+        {
+          "user": "q0",
+          "agent": "a0"
+        },
+        {
+          "user": "q1",
+          "agent": "a1"
+        },
+        {
+          "user": "q2",
+          "agent": "a2 [1][2]"
+        },
+        {
+          "user": "q3",
+          "agent": "a3"
+        }
+      ],
+      "recent": 2,
+      "expect_contains": [
+        "q0",
+        "q1",
+        "q2",
+        "q3",
+        "a2",
+        "a3"
+      ],
+      "expect_absent": [
+        "a0",
+        "a1",
+        "[1][2]"
+      ],
+      "expected": {
+        "has_omit": true,
+        "contains": [
+          "q0",
+          "q1",
+          "q2",
+          "q3",
+          "a2",
+          "a3"
+        ],
+        "absent": [
+          "a0",
+          "a1",
+          "[1][2]"
+        ]
+      }
+    },
+    {
+      "kind": "perspective_queries",
+      "name": "compress_truncates_words",
+      "op": "compress",
+      "turns": [
+        [
+          "q",
+          "w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w w "
+        ]
+      ],
+      "recent": 1,
+      "max_words": 20,
+      "expected": {
+        "words": 20,
+        "has_omit": false
+      }
+    },
+    {
+      "kind": "perspective_queries",
+      "name": "unused_evidence_focus_scores",
+      "op": "unused",
+      "used": [
+        "u1"
+      ],
+      "results": [
+        {
+          "url": "u1",
+          "title": "used",
+          "snippet": "graph"
+        },
+        {
+          "url": "u2",
+          "title": "graph memory retrieval",
+          "snippet": "graph memory"
+        },
+        {
+          "url": "u3",
+          "title": "unrelated",
+          "snippet": "cooking"
+        },
+        {
+          "url": "u4",
+          "title": "graph graph",
+          "snippet": "graph only"
+        }
+      ],
+      "focus": "graph memory",
+      "limit": 2,
+      "expected": {
+        "urls": [
+          "u2",
+          "u4"
+        ]
+      }
+    },
+    {
+      "kind": "figure_trace",
+      "name": "parse_wrapped_dict",
+      "op": "parse",
+      "raw": "{\"figure_table_trace\": [{\"artifact_id\": \"fig1\", \"source_data\": \"results/ablation.csv\", \"transformation\": {\"script\": \"make_fig1.py\", \"hash\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"caption_claim\": \"图 1 显示稀疏检索器在深层更好\", \"supported_manuscript_claims\": [\"稀疏检索器在深层显著更好\"], \"limitations\": [\"仅两个数据集\"]}]}",
+      "expected": {
+        "count": 1
+      }
+    },
+    {
+      "kind": "figure_trace",
+      "name": "missing_key_blocks",
+      "op": "validate",
+      "entries": [
+        {
+          "artifact_id": "fig1",
+          "transformation": {
+            "script": "make_fig1.py",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "caption_claim": "图 1 显示稀疏检索器在深层更好",
+          "supported_manuscript_claims": [
+            "稀疏检索器在深层显著更好"
+          ],
+          "limitations": [
+            "仅两个数据集"
+          ]
+        }
+      ],
+      "expected": {
+        "codes": [
+          "missing_key"
+        ],
+        "severities": [
+          "block"
+        ]
+      }
+    },
+    {
+      "kind": "figure_trace",
+      "name": "vague_transformation_untraceable",
+      "op": "validate",
+      "entries": [
+        {
+          "artifact_id": "fig1",
+          "source_data": "results/ablation.csv",
+          "transformation": "computed manually",
+          "caption_claim": "图 1 显示稀疏检索器在深层更好",
+          "supported_manuscript_claims": [
+            "稀疏检索器在深层显著更好"
+          ],
+          "limitations": [
+            "仅两个数据集"
+          ]
+        }
+      ],
+      "expected": {
+        "codes": [
+          "untraceable_transformation"
+        ],
+        "severities": [
+          "block"
+        ]
+      }
+    },
+    {
+      "kind": "figure_trace",
+      "name": "empty_limitations_advisory",
+      "op": "validate",
+      "entries": [
+        {
+          "artifact_id": "fig1",
+          "source_data": "results/ablation.csv",
+          "transformation": {
+            "script": "make_fig1.py",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "caption_claim": "图 1 显示稀疏检索器在深层更好",
+          "supported_manuscript_claims": [
+            "稀疏检索器在深层显著更好"
+          ],
+          "limitations": []
+        }
+      ],
+      "expected": {
+        "codes": [
+          "limitations_empty"
+        ],
+        "severities": [
+          "advisory"
+        ]
+      }
+    },
+    {
+      "kind": "figure_trace",
+      "name": "cross_check_visibility_ok",
+      "op": "cross_check",
+      "entries": [
+        {
+          "artifact_id": "fig1",
+          "source_data": "results/ablation.csv",
+          "transformation": {
+            "script": "make_fig1.py",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "caption_claim": "图 1 显示稀疏检索器在深层更好",
+          "supported_manuscript_claims": [
+            "稀疏检索器在深层显著更好"
+          ],
+          "limitations": [
+            "仅两个数据集"
+          ]
+        }
+      ],
+      "draft": "稀疏检索器在深层显著更好（见 fig1）。局限：仅两个数据集。",
+      "expected": {
+        "ok": true,
+        "blocking": 0,
+        "advisory": 0,
+        "codes": []
+      }
+    },
+    {
+      "kind": "figure_trace",
+      "name": "cross_check_blocks_missing_claim",
+      "op": "cross_check",
+      "entries": [
+        {
+          "artifact_id": "fig1",
+          "source_data": "results/ablation.csv",
+          "transformation": {
+            "script": "make_fig1.py",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "caption_claim": "图 1 显示稀疏检索器在深层更好",
+          "supported_manuscript_claims": [
+            "稀疏检索器在深层显著更好"
+          ],
+          "limitations": [
+            "仅两个数据集"
+          ]
+        }
+      ],
+      "draft": "本文方法在深层更好（见 fig1）。",
+      "expected": {
+        "ok": false,
+        "blocking": 3,
+        "advisory": 0,
+        "codes": [
+          "artifact_used_not_listed",
+          "claim_not_in_manuscript",
+          "limitation_not_visible"
+        ]
+      }
+    },
+    {
+      "kind": "presentation_qa",
+      "name": "classify_overflow",
+      "ratio": 1.2,
+      "expected": {
+        "band": "OVERFLOW"
+      }
+    },
+    {
+      "kind": "presentation_qa",
+      "name": "classify_full",
+      "ratio": 0.95,
+      "expected": {
+        "band": "FULL"
+      }
+    },
+    {
+      "kind": "presentation_qa",
+      "name": "classify_empty",
+      "ratio": 0.5,
+      "expected": {
+        "band": "EMPTY"
+      }
+    },
+    {
+      "kind": "presentation_qa",
+      "name": "estimate_short_text_empty",
+      "op": "estimate",
+      "paragraphs": [
+        [
+          "短句",
+          null
+        ]
+      ],
+      "width": 400.0,
+      "height": 300.0,
+      "default_font": 18.0,
+      "expected": {
+        "band": "EMPTY",
+        "font_pt": 18.0
+      }
+    },
+    {
+      "kind": "presentation_qa",
+      "name": "estimate_long_text_overflow",
+      "op": "estimate",
+      "paragraphs": [
+        [
+          "很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容很长的要点内容",
+          null
+        ]
+      ],
+      "width": 200.0,
+      "height": 50.0,
+      "default_font": 18.0,
+      "expected": {
+        "band": "OVERFLOW",
+        "font_pt": 18.0
+      }
+    },
+    {
+      "kind": "literature_kernel",
+      "name": "request_superseded_after_prepare",
+      "op": "invalidation",
+      "mutate": "input_then_prepare",
+      "expected": {
+        "stale": [
+          [
+            "search",
+            "request_superseded"
+          ]
+        ],
+        "next_stage": "search",
+        "needs_work": [
+          "request_superseded"
+        ]
       }
     }
   ]

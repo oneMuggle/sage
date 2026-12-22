@@ -80,3 +80,18 @@ missing_sides / minor_major_boundary` 等语义期望。
   `ideation_contract`（4 例：瓶颈陈述 / 用户方向 / 方法谱系）、`citation_format`
   （2 例：GB/T 7714 参考文献 + LaTeX bundle）。期望键白名单 `EXT_EXPECTED_KEYS`
   收在 `benchmark_ext.py`；总计 18 类 95 例全绿。
+
+## 九、M3 批次扩容：27 类 140 例（2026-12-21）
+
+- 新增 9 类（评估器拆到 `benchmark_ext_m3.py`，`benchmark_ext.py` 保留 M2 评估器 +
+  `EXT_EXPECTED_KEYS` 白名单）：
+  - `literature_kernel`（7 例：run.lock 忙拒 / 过期接管 + 失效传播 input/output/delete 三态 + 干净推进 + request_superseded）；
+  - `literature_auto`（5 例：fake LLM search 步 / 坏 JSON / request_id 不符 / user_step 不代答 / command 自动跑）；
+  - `source_pool`（5 例：三池适配合并去重 / 阶段桥接对齐与错配 / 规划大纲 hint）；
+  - `measurement`（5 例：测量信封合法 / NOT_RUN 一等公民 / 单家族无效 / 篡改 agreement 捕获 / 空结果降级）；
+  - `citation_metrics`（4 例：全对 / 部分 + P0 漏引 / 正文提取 / 空引用）；
+  - `sxs_eval`（4 例：解析 / 一致左胜 / 位置偏置 / 运行期恒 A）；
+  - `perspective_queries`（4 例：persona 解析 / 历史压缩旧问答 / 词数截断 / 未用证据打分）；
+  - `figure_trace`（6 例：解析 / 缺 key block / 含糊 transformation / 空 limitations advisory / 双向核对正反）；
+  - `presentation_qa`（5 例：五档分类 + 文本框估算 sparse/overflow）。
+  总计 **27 类 140 例**全绿；`benchmark.py` 744 行内。

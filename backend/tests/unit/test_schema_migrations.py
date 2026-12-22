@@ -204,7 +204,9 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             # v51 观察层 memories_observations/history/FTS + perspective 列（M3）
             51,
             # v52 实体知识图谱 + 预写答案页（M4）
+            # v53 写作草稿多版本留痕（writing_draft_versions）
             52,
+            53,
         }
         # schema_version 表已建（账本就绪）
     finally:
@@ -820,5 +822,44 @@ def test_v42_adds_dedupe_key_and_failure_kind_idempotently() -> None:
             for row in conn.execute("PRAGMA table_info(off_peak_tasks)")
         }
         assert cols_after == cols
+    finally:
+        conn.close()
+
+
+def test_v53_writing_draft_versions_idempotent() -> None:
+    """v53：writing_draft_versions 表 + 索引齐备；二次执行幂等。"""
+    import sqlite3
+
+    from backend.data.migrations.runner import MIGRATIONS, _v53_writing_draft_versions
+
+    assert (53, "writing_draft_versions") in [
+        (v, name) for v, name, _fn in MIGRATIONS
+    ]
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        _v53_writing_draft_versions(conn)
+        _v53_writing_draft_versions(conn)
+        cols = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(writing_draft_versions)"
+            )
+        }
+        assert cols == {
+            "id",
+            "session_id",
+            "version",
+            "draft",
+            "char_count",
+            "created_at",
+        }
+        indexes = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_writing_draft_versions_session" in indexes
     finally:
         conn.close()

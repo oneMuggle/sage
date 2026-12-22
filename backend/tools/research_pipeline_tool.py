@@ -646,10 +646,8 @@ class ResearchPipelineTool(BaseTool):
         from backend.literature.pipeline_models import paper_record_from_dict
         from backend.literature.run_store import read_json
         from backend.research_ideation.models import RQBrief
-        from backend.research_writing.models import (
-            WritingSession,
-            WritingSessionStatus,
-        )
+        from backend.research_pipeline.outline_hint import planning_outline_hint
+        from backend.research_writing.models import WritingSession, WritingSessionStatus
         from backend.research_writing.outline import OutlineArchitect
         from backend.research_writing.templates import get_template
 
@@ -686,6 +684,8 @@ class ResearchPipelineTool(BaseTool):
                     claims = []
             raw = read_json(dir_path / "outline.json", default=None)
             outline_hint = raw if isinstance(raw, dict) else None
+        if outline_hint is None:  # P2-1 ④：护照无 hint 时回退规划大纲（fail-open）
+            outline_hint = planning_outline_hint(db, project_id)
         brief = RQBrief(
             research_question=question,
             hypotheses=(),
