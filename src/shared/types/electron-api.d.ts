@@ -10,6 +10,7 @@
  * PR-C (2026-07-02): added skills bridge for Rescan + Import buttons.
  */
 
+import type { DataDirMigrateResult, DataDirState } from '../../../electron/dataDirIpc';
 import type { UpdateChannel, UpdateConfig, UpdateStrategy } from '../../../electron/updateConfig';
 import type { UpdateStateChangedEvent } from '../../../electron/updateIpc';
 import type { CheckResult } from '../../../electron/updateManager';
@@ -407,6 +408,13 @@ export interface ProvidersElectronApiBridge {
   test: (id: string) => Promise<{ ok: boolean; latencyMs: number; error?: string }>;
 }
 
+/** 应用内「数据存储位置」桥（2026-12-22）—— 桌面端可用；web/旧 preload 为 undefined。 */
+export interface DataDirElectronApiBridge {
+  getState(): Promise<DataDirState>;
+  migrate(targetDir: string): Promise<DataDirMigrateResult>;
+  relaunch(): Promise<{ ok: boolean }>;
+}
+
 export interface UpdateElectronApiBridge {
   check: () => Promise<CheckResult>;
   download: () => Promise<void>;
@@ -788,6 +796,8 @@ export interface ElectronAPI {
   media: MediaElectronApiBridge;
   journal: JournalElectronApiBridge;
   updates: UpdateElectronApiBridge;
+  /** 应用内「数据存储位置」设置（可选：web / 旧 preload 无此桥）。 */
+  dataDir?: DataDirElectronApiBridge;
   providers: ProvidersElectronApiBridge;
   /**
    * 用户反馈系统 (2026-10-29):管理员转发 URL + 共享密钥 + 双向会话。
@@ -818,6 +828,8 @@ export interface ElectronAPI {
   selectDirectory: (opts: {
     intent: 'create' | 'open';
     defaultPath?: string;
+    title?: string;
+    buttonLabel?: string;
   }) => Promise<string | null>;
   /** 打开原生单文件选择器（Wiki 来源导入）；取消返回 null。 */
   selectFile?: (opts?: {

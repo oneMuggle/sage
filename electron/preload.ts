@@ -21,6 +21,7 @@ import type { WindowControlsBridge } from '../src/shared/api/windowControlsClien
 import type {
   ArenaTokenElectronApiBridge,
   ArenaTokenStatus,
+  DataDirElectronApiBridge,
   DiagnosticElectronApiBridge,
   FeedbackElectronApiBridge,
   FileElectronApiBridge,
@@ -62,6 +63,7 @@ import type {
 } from '../src/shared/api/types';
 import type { CheckResult } from './updateManager';
 import type { UpdateStateChangedEvent } from './updateIpc';
+import type { DataDirMigrateResult, DataDirState } from './dataDirIpc';
 import type { UpdateChannel, UpdateConfig, UpdateStrategy } from './updateConfig';
 import type { LogLevel } from '../src/shared/log/levels';
 
@@ -283,8 +285,12 @@ const electronAPI = {
    * Phase 6 (2026-06-27): Native folder picker for LLM Wiki.
    * Returns absolute path string, or null if user cancelled.
    */
-  selectDirectory: (opts: { intent: 'create' | 'open'; defaultPath?: string }) =>
-    ipcRenderer.invoke('sage:dialog:select-directory', opts) as Promise<string | null>,
+  selectDirectory: (opts: {
+    intent: 'create' | 'open';
+    defaultPath?: string;
+    title?: string;
+    buttonLabel?: string;
+  }) => ipcRenderer.invoke('sage:dialog:select-directory', opts) as Promise<string | null>,
 
   /**
    * 2026-10-29: 项目目录操作 —— 渲染层只传 projectId，主进程从后端解析路径。
@@ -515,6 +521,13 @@ const electronAPI = {
         args: req,
       }) as Promise<JournalFillFromContentResponse>,
   } satisfies JournalElectronApiBridge,
+
+  dataDir: {
+    getState: () => ipcRenderer.invoke('data-dir:get-state') as Promise<DataDirState>,
+    migrate: (targetDir: string) =>
+      ipcRenderer.invoke('data-dir:migrate', { targetDir }) as Promise<DataDirMigrateResult>,
+    relaunch: () => ipcRenderer.invoke('data-dir:relaunch') as Promise<{ ok: boolean }>,
+  } satisfies DataDirElectronApiBridge,
 
   updates: {
     check: () => ipcRenderer.invoke('update:check') as Promise<CheckResult>,

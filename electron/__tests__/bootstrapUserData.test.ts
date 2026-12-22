@@ -1,6 +1,6 @@
 // electron/__tests__/bootstrapUserData.test.ts
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -376,5 +376,137 @@ describe('applyConfiguredUserDataDir', () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe('pointer file (non-win32)', () => {
+  it('readUserDataDirPointer reads appData/sage-data-dir (first line, trimmed)', () => {
+    const base = mkdtempSync(join(tmpdir(), 'sage-ptr-'));
+    try {
+      writeFileSync(join(base, 'sage-data-dir'), '  /data/sage\nsecond-line\n', 'utf8');
+      expect(mod.readUserDataDirPointer({ platform: 'linux', appDataDir: base })).toBe(
+        '/data/sage',
+      );
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('readUserDataDirPointer returns null when the file is missing or blank', () => {
+    const base = mkdtempSync(join(tmpdir(), 'sage-ptr-'));
+    try {
+      expect(mod.readUserDataDirPointer({ platform: 'linux', appDataDir: base })).toBeNull();
+      writeFileSync(join(base, 'sage-data-dir'), '   \n', 'utf8');
+      expect(mod.readUserDataDirPointer({ platform: 'linux', appDataDir: base })).toBeNull();
+      expect(mod.readUserDataDirPointer({ platform: 'linux' })).toBeNull();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('writeUserDataDirPointer writes and clears the pointer file', () => {
+    const base = mkdtempSync(join(tmpdir(), 'sage-ptr-'));
+    try {
+      const appData = join(base, 'appdata');
+      mod.writeUserDataDirPointer('/data/sage', { platform: 'linux', appDataDir: appData });
+      expect(readFileSync(join(appData, 'sage-data-dir'), 'utf8')).toBe('/data/sage\n');
+      mod.writeUserDataDirPointer(null, { platform: 'linux', appDataDir: appData });
+      expect(existsSync(join(appData, 'sage-data-dir'))).toBe(false);
+      // clearing again is a no-op
+      mod.writeUserDataDirPointer(null, { platform: 'linux', appDataDir: appData });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('writeUserDataDirPointer requires appDataDir on non-win32', () => {
+    expect(() => mod.writeUserDataDirPointer('/data/sage', { platform: 'linux' })).toThrow();
+  });
+
+  it('applyConfiguredUserDataDir reads the pointer file on linux', () => {
+    const base = mkdtempSync(join(tmpdir(), 'sage-ptr-'));
+    try {
+      const appData = join(base, 'appdata');
+      const defaultDir = join(appData, 'Sage');
+      const target = join(base, 'custom-data');
+      mkdirSync(appData, { recursive: true });
+      writeFileSync(join(appData, 'sage-data-dir'), target + '\n', 'utf8');
+      const setPath = vi.fn();
+      const app = {
+        isPackaged: true,
+        getPath: vi.fn((name: string) => {
+          if (name === 'userData') return defaultDir;
+          if (name === 'appData') return appData;
+          throw new Error(`unexpected getPath(${name})`);
+        }),
+        setPath,
+      };
+      const env = { HOME: base } as NodeJS.ProcessEnv;
+      const report = mod.applyConfiguredUserDataDir(
+        app as unknown as import('../bootstrapUserData').BootstrapAppLike,
+        { platform: 'linux', env },
+      );
+      expect(report).toMatchObject({ source: 'registry', dir: target });
+      expect(setPath).toHaveBeenCalledWith('userData', target);
+      expect(env.SAGE_HOME).toBe(join(target, '.sage'));
+      expect(existsSync(join(target, '.sage-userdata'))).toBe(true);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('writeUserDataDirPointer (win32)', () => {
+  it('adds the registry value via reg add', () => {
+    const calls: string[][] = [];
+    mod.writeUserDataDirPointer('D:\\SageData', {
+      platform: 'win32',
+      execReg: (args) => calls.push(args),
+    });
+    expect(calls).toEqual([
+      [
+        'add',
+        'HKCU\\Software\\Sage',
+        '/v',
+        'UserDataDir',
+        '/t',
+        'REG_SZ',
+        '/d',
+        'D:\\SageData',
+        '/f',
+      ],
+    ]);
+  });
+
+  it('clears via reg delete and swallows not-found errors', () => {
+    const calls: string[][] = [];
+    mod.writeUserDataDirPointer(null, {
+      platform: 'win32',
+      execReg: (args) => {
+        calls.push(args);
+      },
+    });
+    expect(calls).toEqual([['delete', 'HKCU\\Software\\Sage', '/v', 'UserDataDir', '/f']]);
+
+    expect(() =>
+      mod.writeUserDataDirPointer(null, {
+        platform: 'win32',
+        execReg: () => {
+          throw new Error('not found');
+        },
+      }),
+    ).not.toThrow();
+  });
+});
+
+describe('getDefaultUserDataDir', () => {
+  it('records the pre-redirect default when packaged bootstrap runs', () => {
+    const { app } = makeFakeApp();
+    mod.applyConfiguredUserDataDir(app, {
+      platform: 'win32',
+      env: { ...WIN_ENV },
+      readPointer: () => null,
+    });
+    expect(mod.getDefaultUserDataDir()).toBe(WIN_DEFAULT);
   });
 });

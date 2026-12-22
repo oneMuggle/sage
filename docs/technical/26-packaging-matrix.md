@@ -176,7 +176,7 @@ Tauri 矩阵**不参与**预发布段：alpha / beta / RC 阶段不发 Tauri 构
 
 `customUnInstall` → `un.SageCleanupUserData`（`build/installer.nsh`）：
 
-- `${isUpdated}`（升级流程调起卸载器）→ 直接返回，不询问不删除。
+- `--updated`（升级流程调起卸载器，由自带 `IsUpdatedParam` / `un.IsUpdatedParam` 以 `GetOptions "--updated"` 匹配）→ 直接返回，不询问不删除。
 - 交互：`MessageBox MB_YESNO|MB_DEFBUTTON2`（**默认「否」= 保留**），列出将删路径（数据目录 + 配置目录 + 自定义时遗留的旧默认目录）。
 - 静默卸载默认保留；`/CLEAN_DATA` 显式清理。
 - 删除守卫（逐目录）：非空非盘符根、非 reparse point（`GetFileAttributesW & 0x400`）、不与 `$INSTDIR`/`$PROFILE`（含祖先）/系统目录/AppData 根重叠、必须含所有权 marker（`sage.db` / `.sage-userdata` / `SAGE.md` / `skills` / `personas` / `literature_sites` / `workflows`）。
@@ -196,6 +196,17 @@ Tauri 矩阵**不参与**预发布段：alpha / beta / RC 阶段不发 Tauri 构
 
 ### 6.6 已知限制
 
-- 应用内「修改数据存储位置」设置 UI 尚未提供（后续批次，ZCode 式复制迁移 + 重启生效）。
 - dev 模式（未打包）不重定向：仍用 `cwd/data` 与 `~/.sage`。
 - 安装期迁移只复制不移动（源目录保留为备份，用户可手动删除）。
+
+### 6.7 应用内修改数据存储位置（设置 → 基础 → 数据存储位置）
+
+> 2026-12-22 追加（M2 批次）；`DataDirSection` + `electron/dataDirIpc.ts` + `electron/userDataMigration.ts`。
+
+- 入口：设置页「基础」tab 的「数据」分区，显示当前数据目录与配置目录（`.sage`）及「默认/自定义」徽标；web 模式 / 旧 preload 无 `electronAPI.dataDir` 时整段隐藏。
+- 流程（ZCode 式复制迁移）：选择空目录或新目录 → 页内确认 → `data-dir:migrate`：复用 bootstrap 校验（盘符根/UNC/profile/安装目录/系统目录）→ 复制 userData（顶层排除 Chromium 缓存：`Cache`/`Code Cache`/`GPUCache`/`Dawn*`/`GrShaderCache`/`ShaderCache`/`Crashpad`，跳过符号链接）→ `.sage` 整树复制到 `<目标>\.sage`（当前已是自定义布局时随 userData 树一次带走）→ **成功才写指针** → 提示重启（「立即重启」= `app.relaunch()` + `app.quit()`，下次启动由 `bootstrapUserData` 生效）。
+- 约定：目标必须为空目录或不存在（仅允许 `.sage-userdata` marker）——避免与无关数据合并；复制失败自动清理本次创建的目标、不写指针、原目录不动；原目录保留为备份可手动删除。选择默认目录或「恢复默认位置」→ 清除指针。
+- 指针写入：win32 `reg add HKCU\Software\Sage /v UserDataDir …`（与安装器/卸载器同键）；非 win32 写 `<appData>/sage-data-dir` 单行指针文件（`bootstrapUserData` 同步支持，Linux 可用）。
+- 禁用条件：`SAGE_USER_DATA_DIR` 环境变量生效（env 优先）或非打包（dev）构建；迁移单飞（进行中再次请求返回 `in-flight`）。
+- IPC：`data-dir:get-state` / `data-dir:migrate` / `data-dir:relaunch`（`electron/dataDirIpc.ts`，全部 `isTrustedRenderer` 守卫；直接 invoke 通道，不进 `sage:invoke` / COMMAND_ROUTES manifest）。
+- 测试：`electron/__tests__/dataDirIpc.test.ts`、`electron/__tests__/userDataMigration.test.ts`、`src/pages/settings/__tests__/DataDirSection.test.tsx`。

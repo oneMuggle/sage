@@ -155,6 +155,7 @@ import type { AgentBrowserBridgeHandle } from './agentBrowserBridge';
 import { startAgentBrowserHost } from './agentBrowserHost';
 import { handleBrowserPanelCommand } from './browserPanel';
 import { registerUpdateIpc } from './updateIpc';
+import { registerDataDirIpc } from './dataDirIpc';
 import { registerFeedbackIpc } from './feedback/feedbackIpc';
 import { getFeedbackConfig } from './feedback/feedbackConfig';
 import { getGlobalSyncer, initGlobalFeedbackSyncer } from './feedback/feedbackSyncer';
@@ -2683,7 +2684,15 @@ async function registerIpcHandlers(): Promise<void> {
   // Folder picker for LLM Wiki project create/open (added 2026-06-27)
   ipcMain.handle(
     'sage:dialog:select-directory',
-    async (evt, opts: { intent: 'create' | 'open'; defaultPath?: string }) => {
+    async (
+      evt,
+      opts: {
+        intent: 'create' | 'open';
+        defaultPath?: string;
+        title?: string;
+        buttonLabel?: string;
+      },
+    ) => {
       if (!isTrustedRenderer(evt.sender)) throw new Error('未授权的窗口请求');
       const win = BrowserWindow.fromWebContents(evt.sender);
       const properties: ('openDirectory' | 'createDirectory')[] = ['openDirectory'];
@@ -2691,8 +2700,10 @@ async function registerIpcHandlers(): Promise<void> {
       const result = await dialog.showOpenDialog(win ?? undefined!, {
         properties,
         defaultPath: opts?.defaultPath,
-        title: opts?.intent === 'create' ? '选择要创建的项目目录' : '选择要打开的项目目录',
-        buttonLabel: opts?.intent === 'create' ? '在此创建' : '打开',
+        title:
+          opts?.title ??
+          (opts?.intent === 'create' ? '选择要创建的项目目录' : '选择要打开的项目目录'),
+        buttonLabel: opts?.buttonLabel ?? (opts?.intent === 'create' ? '在此创建' : '打开'),
       });
       if (result.canceled || result.filePaths.length === 0) return null;
       return result.filePaths[0];
@@ -2997,6 +3008,14 @@ async function registerIpcHandlers(): Promise<void> {
     // live window reference (including after window recreation).
     sendToRenderer: (_channel, payload) => {
       mainWindow?.webContents.send('update:state-changed', payload);
+    },
+  });
+  registerDataDirIpc(ipcMain, {
+    isTrustedRenderer,
+    getApp: () => app,
+    relaunch: () => {
+      app.relaunch();
+      app.quit();
     },
   });
 
