@@ -109,13 +109,13 @@ export function DataDirSection() {
                 className="text-xs text-text font-mono break-all text-right"
                 data-testid="data-dir-current"
               >
-                {t('settings.dataDir.current_label')}：{state.currentUserDataDir}
+                {`${t('settings.dataDir.current_label')}: ${state.currentUserDataDir}`}
               </div>
               <div
                 className="text-xs text-muted font-mono break-all text-right"
                 data-testid="data-dir-home"
               >
-                {t('settings.dataDir.home_label')}：{state.currentHomeDir}
+                {`${t('settings.dataDir.home_label')}: ${state.currentHomeDir}`}
               </div>
               <span
                 className="text-ui-2xs px-1.5 py-0.5 rounded bg-bg-muted text-muted"
