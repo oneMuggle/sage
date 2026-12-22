@@ -22,6 +22,7 @@ import { NumberField as NumberInput } from '../../shared/ui/NumberField';
 
 import { AttachmentRagCard } from './AttachmentRagCard';
 import { ContextTurnLimitSelect } from './ContextTurnLimitSelect';
+import { DataDirSection } from './DataDirSection';
 import { DemoModeSection } from './DemoModeSection';
 import { FontSettingsSection } from './FontSettingsSection';
 import { ResetDefaultsSection } from './ResetDefaultsSection';
@@ -685,6 +686,7 @@ export function BasicTab() {
       <AttachmentRagCard />
       <section>
         <h3 className="text-sm font-semibold text-text mb-3">{t('settings.basic.section.data')}</h3>
+        <DataDirSection />
         <ResetDefaultsSection />
       </section>
     </div>

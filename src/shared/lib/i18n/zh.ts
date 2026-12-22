@@ -14,6 +14,7 @@ import { zhPetPack } from './locales/zh/petPack';
 import { zhPlaybook } from './locales/zh/playbook';
 import { zhRules } from './locales/zh/rules';
 import { zhSettingsAndModels } from './locales/zh/settingsAndModels';
+import { zhSettingsDataDir } from './locales/zh/settingsDataDir';
 import { zhSettingsUi } from './locales/zh/settingsUi';
 import { zhTaskCenter } from './locales/zh/taskCenter';
 import { zhWorkspaceAndTools } from './locales/zh/workspaceAndTools';
@@ -35,6 +36,7 @@ export const zh = {
   ...zhRules,
   ...zhSettingsAndModels,
   ...zhSettingsUi,
+  ...zhSettingsDataDir,
   ...zhTaskCenter,
   ...zhWorkspaceAndTools,
   ...pausedMemoryZh,
