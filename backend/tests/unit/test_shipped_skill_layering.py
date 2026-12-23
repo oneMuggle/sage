@@ -12,7 +12,12 @@ SHIPPED = (
 
 
 def test_long_skills_use_on_demand_references() -> None:
-    for name in ("paper-writing", "cnki-research", "academic-search"):
+    for name in (
+        "paper-writing",
+        "cnki-research",
+        "academic-search",
+        "patent-disclosure",
+    ):
         skill_dir = SHIPPED / name
         body = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
         assert "## 按需参考" in body, f"{name} 缺「按需参考」小节"
@@ -29,6 +34,7 @@ def test_long_skills_skill_md_line_budget() -> None:
         "paper-writing": 100,
         "cnki-research": 90,
         "academic-search": 95,
+        "patent-disclosure": 95,
     }
     for name, limit in budgets.items():
         text = (SHIPPED / name / "SKILL.md").read_text(encoding="utf-8")

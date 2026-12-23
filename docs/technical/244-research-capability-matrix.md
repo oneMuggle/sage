@@ -3,7 +3,7 @@
 > 一页纸声明：每个机制「现在能声称什么、不能声称什么」。
 > 对标 ARS held-out 测量契约的 **Maximum licensed claim**——把证据等级与
 > 可对外声明的上限写死，防止把确定性门禁的通过率说成「论文质量提升」。
-> 关联：§199 科研流水线评测基准（27 类 140 例）、§210 agentic 端到端评测、
+> 关联：§199 科研流水线评测基准（28 类 163 例）、§210 agentic 端到端评测、
 > `backend/research_pipeline/measurement.py`（测量信封）。
 
 ## 证据等级（由弱到强）
@@ -11,7 +11,7 @@
 | 等级 | 含义 | 本仓库载体 |
 |---|---|---|
 | E0 设计 | 只有契约/文档 | 无 |
-| E1 确定性门禁 | 带标签样例全绿的纯函数门禁（不涉 LLM 随机性） | benchmark 27 类 140 例 + pytest |
+| E1 确定性门禁 | 带标签样例全绿的纯函数门禁（不涉 LLM 随机性） | benchmark 28 类 163 例 + pytest |
 | E2 端到端（fake） | 工具循环/管线全流程 fake 模式通过 | `agentic_eval --fake` |
 | E3 测量信封（live） | ≥2 judge 家族 × ≥2 replicate、rubric 预注册(sha256)、agreement 重算 | `measurement.py` 信封（需配置 LLM 手动跑） |
 | E4 外部复现 | 第三方独立复现 | 暂无 |
@@ -37,11 +37,12 @@
 | STORM 视角提问（M3） | E1：perspective_queries 4 | persona 解析 / 历史压缩 / 未用证据出题的确定性行为 | 检索召回提升 |
 | 图表 trace + 演示实测 QA（M3） | E1：figure_trace 6 + presentation_qa 5 | 条目 6 必填 key 校验、正反双向核对；fullRatio 五档估算（近似） | 渲染级排版正确（估算非渲染） |
 | 草稿多版本留痕（M3） | pytest（store + 端点） | 草稿变更自动快照、时间戳版本永不被覆盖、恢复留痕 | 人工编辑体验改进 |
+| 专利线（M4）：路由 / 查新门禁 / 交底自检 / 对照表 / 修订记录 | E1：patent_line 23 | 子技能路由与须点名门控；两轮合并去重、无摘要封顶、D1 日期门、三态门禁（不过降级）；六章自检；空证据不得标强；append-only 修订记录 | 专利授权前景 / 法律意见（对照表固定免责） |
 | agentic 写作/审稿端到端（M2 前） | E2：agentic_eval --fake | 工具循环 → 事件收口 → 确定性核验契约成立 | 真实模型生成质量 |
 
 ## live 测量怎么跑（E3）
 
-- 确定性门禁：`python -m backend.research_pipeline.benchmark`（27 类 140 例）；
+- 确定性门禁：`python -m backend.research_pipeline.benchmark`（28 类 163 例）；
 - 端到端：`python -m backend.research_pipeline.agentic_eval --fake`（CI）或去掉
   `--fake`（需配置 LLM）；
 - 测量信封字段与校验：`backend/research_pipeline/measurement.py`
