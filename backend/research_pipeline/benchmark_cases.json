@@ -2890,6 +2890,481 @@
           "request_superseded"
         ]
       }
+    },
+    {
+      "kind": "patent_line",
+      "name": "route_disclosure_intake",
+      "op": "route",
+      "text": "帮我写一份关于智能调度方法的专利交底书",
+      "expected": {
+        "skill": "disclosure",
+        "explicit": false,
+        "requires_explicit": false
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "route_novelty_belongs_to_disclosure",
+      "op": "route",
+      "text": "帮我做一下查新，看看有没有最接近的现有技术",
+      "expected": {
+        "skill": "disclosure",
+        "explicit": false,
+        "requires_explicit": false
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "route_search_fields",
+      "op": "route",
+      "text": "按发明人张三检索他公布的专利",
+      "expected": {
+        "skill": "search",
+        "explicit": false,
+        "requires_explicit": false
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "route_reader_by_pub_number",
+      "op": "route",
+      "text": "请读一下 CN119781913A 这份专利",
+      "expected": {
+        "skill": "reader",
+        "explicit": false,
+        "requires_explicit": false
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "route_chart_requires_explicit",
+      "op": "route",
+      "text": "帮我做一份权利要求对照表，做 FTO 初筛",
+      "expected": {
+        "skill": "chart",
+        "explicit": true,
+        "requires_explicit": true
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "route_docket_beats_application",
+      "op": "route",
+      "text": "把交底和申请一起做，走案卷",
+      "expected": {
+        "skill": "docket",
+        "explicit": true,
+        "requires_explicit": true
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "route_generic_patent_unmatched",
+      "op": "route",
+      "text": "帮我看看这个专利",
+      "expected": {
+        "skill": null,
+        "explicit": false,
+        "requires_explicit": false
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "merge_two_rounds_same_class_first",
+      "op": "merge_rounds",
+      "round1": [
+        {
+          "pub_number": "CN100A",
+          "title": "T1",
+          "ipc_codes": [
+            "B01J20"
+          ]
+        },
+        {
+          "pub_number": "CN101A",
+          "title": "T2",
+          "ipc_codes": [
+            "C02F1"
+          ]
+        }
+      ],
+      "round2": [
+        {
+          "pub_number": "CN102A",
+          "title": "T3",
+          "ipc_codes": [
+            "B01J20"
+          ]
+        },
+        {
+          "pub_number": "CN100A",
+          "title": "T1 dup",
+          "ipc_codes": [
+            "B01J20"
+          ]
+        }
+      ],
+      "class_codes": [
+        "B01J20"
+      ],
+      "expected": {
+        "pub_numbers": [
+          "CN100A",
+          "CN102A",
+          "CN101A"
+        ],
+        "same_class": [
+          true,
+          true,
+          false
+        ],
+        "rounds": [
+          [
+            1,
+            2
+          ],
+          [
+            2
+          ],
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "pool_no_abstract_capped_at_two",
+      "op": "pool",
+      "candidates": [
+        {
+          "pub_number": "A1",
+          "abstract": "有摘要"
+        },
+        {
+          "pub_number": "A2",
+          "abstract": ""
+        },
+        {
+          "pub_number": "A3",
+          "abstract": "有摘要"
+        }
+      ],
+      "scores": {
+        "A1": 4,
+        "A2": 5,
+        "A3": 4
+      },
+      "top": 8,
+      "expected": {
+        "top_pub": [
+          "A1",
+          "A3",
+          "A2"
+        ],
+        "top_scores": [
+          4,
+          4,
+          2
+        ]
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "d1_respects_date_gate",
+      "op": "d1",
+      "candidates": [
+        {
+          "pub_number": "CN200A",
+          "pub_date": "2025-06-01",
+          "score": 5
+        },
+        {
+          "pub_number": "CN201A",
+          "pub_date": "2024-01-10",
+          "score": 4
+        }
+      ],
+      "case_date": "2024-06-30",
+      "expected": {
+        "pinned": true,
+        "pub_number": "CN201A",
+        "label": "CN201A"
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "d1_unpinned_without_dates",
+      "op": "d1",
+      "candidates": [
+        {
+          "pub_number": "CN300A",
+          "pub_date": "",
+          "score": 5
+        }
+      ],
+      "case_date": "2024-06-30",
+      "expected": {
+        "pinned": false,
+        "pub_number": "",
+        "label": "D1=未钉住"
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "gate_pass_full_evidence",
+      "op": "gate",
+      "pinned": true,
+      "evidence_level": "full",
+      "features": [
+        {
+          "id": "F1",
+          "dimension": "资源刻画",
+          "literature": "D1",
+          "reference": "单一 CPU 阈值",
+          "case": "窗口平滑聚合资源画像"
+        }
+      ],
+      "d1_pub_number": "CN900A",
+      "expected": {
+        "verdict": "过",
+        "creative_downgrade": false,
+        "first_line": "**门禁状态**：过 · 证据级别：公开文本已通读 · D1：CN900A"
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "gate_doubt_abstract_only",
+      "op": "gate",
+      "pinned": true,
+      "evidence_level": "abstract",
+      "features": [
+        {
+          "id": "F1",
+          "dimension": "资源刻画",
+          "literature": "D1",
+          "reference": "单一 CPU 阈值",
+          "case": "窗口平滑聚合资源画像"
+        }
+      ],
+      "d1_pub_number": "CN900A",
+      "expected": {
+        "verdict": "带疑点过",
+        "creative_downgrade": false,
+        "first_line": "**门禁状态**：带疑点过 · 证据级别：摘要 · D1：CN900A"
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "gate_fail_unpinned_downgrade",
+      "op": "gate",
+      "pinned": false,
+      "evidence_level": "abstract",
+      "features": [
+        {
+          "id": "F1",
+          "dimension": "资源刻画",
+          "literature": "D1",
+          "reference": "单一 CPU 阈值",
+          "case": "窗口平滑聚合资源画像"
+        }
+      ],
+      "expected": {
+        "verdict": "不过",
+        "creative_downgrade": true,
+        "first_line": "**门禁状态**：不过 · 证据级别：摘要 · D1：D1=未钉住"
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "gate_fail_no_substantive_feature",
+      "op": "gate",
+      "pinned": true,
+      "evidence_level": "full",
+      "features": [
+        {
+          "id": "F1",
+          "dimension": "x",
+          "literature": "D1",
+          "reference": "同一做法",
+          "case": "同一做法"
+        }
+      ],
+      "d1_pub_number": "CN900A",
+      "expected": {
+        "verdict": "不过",
+        "creative_downgrade": true,
+        "first_line": "**门禁状态**：不过 · 证据级别：公开文本已通读 · D1：CN900A"
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "features_same_id_conflict",
+      "op": "features",
+      "rows": [
+        {
+          "id": "F1",
+          "case": "构造甲"
+        },
+        {
+          "id": "F1",
+          "case": "构造乙"
+        }
+      ],
+      "expected": {
+        "codes": [
+          "feature_id_conflict"
+        ]
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "features_d2_restatement_allowed",
+      "op": "features",
+      "rows": [
+        {
+          "id": "F2",
+          "literature": "D1",
+          "case": "双阈值触发"
+        },
+        {
+          "id": "F2",
+          "literature": "D2（补行，组合风险）",
+          "case": "窗口平滑与双阈值联用"
+        }
+      ],
+      "expected": {
+        "codes": []
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "disclosure_complete_passes",
+      "op": "disclosure",
+      "text": "## 一、技术背景与现有技术\n\n### 1.1 现有技术\n\n检索说明：在国家知识产权局专利公布公告系统，以「窗口平滑」为检索词进行检索。\n\n- CN123456789A 一种调度方法，来源：https://patents.google.com/patent/CN123456789A/en\n\n**最接近的现有技术（D1）**：CN123456789A\n\n| 编号 | 对比点 | 对比文献 | D1 / 对比文献怎么做 | 本案怎么做 |\n|------|--------|----------|---------------------|------------|\n| F1 | 资源刻画 | D1 | 单一阈值 | 窗口平滑聚合 |\n\n### 1.2 现有技术存在的缺点\n\n- 单一阈值对突发负载不敏感。\n\n## 二、本发明所要解决的技术问题\n\n- 提高调度稳定性。\n\n## 三、技术方案详细阐述\n\n- 窗口平滑聚合。\n\n## 四、与现有技术相比的优点\n\n- 抗突发。\n\n## 五、技术关键点和欲保护点\n\n- F1 窗口平滑聚合。\n\n## 六、其它\n\n- 无。",
+      "expected": {
+        "ok": true,
+        "codes": []
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "disclosure_missing_chapters_and_url",
+      "op": "disclosure",
+      "text": "## 一、技术背景与现有技术\n\n### 1.1 现有技术\n\n- CN123456789A 一种调度方法\n\n## 二、本发明所要解决的技术问题\n\n- 提高调度稳定性。",
+      "expected": {
+        "ok": false,
+        "codes": [
+          "missing_chapter",
+          "missing_chapter",
+          "missing_chapter",
+          "missing_chapter",
+          "missing_subsection",
+          "missing_search_statement",
+          "missing_source_url"
+        ]
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "chart_strong_without_evidence_downgraded",
+      "op": "chart",
+      "scenario": "infringement",
+      "rows": [
+        {
+          "feature_id": "F1",
+          "claim_text": "A",
+          "target": "对比文件1",
+          "mapping": "相同",
+          "evidence": "",
+          "strength": "强"
+        },
+        {
+          "feature_id": "F2",
+          "claim_text": "B",
+          "target": "对比文件1",
+          "mapping": "不同",
+          "evidence": "对比文件1公开了X",
+          "strength": "中"
+        }
+      ],
+      "expected": {
+        "summary": {
+          "相同": 1,
+          "实质相同": 0,
+          "不同": 1,
+          "无对应": 0
+        },
+        "finding_codes": [
+          "strong_without_evidence"
+        ],
+        "strengths": [
+          "弱",
+          "中"
+        ],
+        "disclaimer": "本对照表为技术底稿，不构成法律意见。",
+        "weak_count": 1
+      }
+    },
+    {
+      "kind": "patent_line",
+      "name": "chart_none_mapping_must_be_none_strength",
+      "op": "chart",
+      "scenario": "fto",
+      "rows": [
+        {
+          "feature_id": "F1",
+          "mapping": "无对应",
+          "evidence": "",
+          "strength": "中"
+        }
+      ],
+      "expected": {
+        "finding_codes": [
+          "strong_without_evidence",
+          "mapping_strength_conflict"
+        ],
+        "strengths": [
+          "弱"
+        ],
+        "weak_count": 1
+      }
+    },
+    {
+      "name": "revision_append_creates_header",
+      "op": "revision",
+      "existing": "",
+      "user_summary": "补充实施例参数",
+      "delivery_summary": "已合入实施例 2 参数",
+      "artifacts": [
+        "一种XX方法_20261222143025.md"
+      ],
+      "local_time": "2026-12-22 14:30:25",
+      "utc_time": "2026-12-22T06:30:25Z",
+      "expected": {
+        "has_header": true,
+        "preserves_old": true,
+        "has_kind_label": true
+      },
+      "revision_kind": "merge",
+      "kind": "patent_line"
+    },
+    {
+      "name": "revision_preserves_existing_entries",
+      "op": "revision",
+      "existing": "## 旧条目\n\n- 旧摘要\n\n",
+      "user_summary": "更正常数",
+      "delivery_summary": "常数改为 0.5",
+      "artifacts": "一种XX方法_20261222150000.md,一种XX方法_20261222150000.docx",
+      "local_time": "2026-12-22 15:00:00",
+      "utc_time": "2026-12-22T07:00:00Z",
+      "expected": {
+        "has_header": true,
+        "preserves_old": true,
+        "has_kind_label": true
+      },
+      "revision_kind": "correct",
+      "kind": "patent_line"
     }
   ]
 }
