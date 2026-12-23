@@ -1,4 +1,5 @@
 // Sage landing page — scroll reveal, slideshow controls, demo video fallback
+/* global document, IntersectionObserver, requestAnimationFrame, setTimeout, clearTimeout */
 // Scroll reveal
 const observerOptions = {
   threshold: 0.1,
