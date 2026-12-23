@@ -30,7 +30,7 @@ const slideTabs = document.querySelectorAll('.slide-tab');
 const slideDots = document.querySelectorAll('.slide-dot');
 const prevBtn = document.getElementById('slidePrev');
 const nextBtn = document.getElementById('slideNext');
-const totalSlides = 4;
+const totalSlides = 5;
 let currentSlide = 0;
 
 function goToSlide(idx) {
