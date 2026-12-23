@@ -106,6 +106,36 @@
   Pop $0
 !macroend
 
+; 输出 $R5 = 当前用户 Roaming AppData、$R4 = 当前用户 Local AppData、
+; $R3 = ProgramData（所有用户共享目录）。
+; 不用 $APPDATA/$LOCALAPPDATA：「所有用户」安装模式（SetShellVarContext all）
+; 下它们会变成 C:\ProgramData —— 2026-12-23 事件：数据目录页把
+; C:\ProgramData\Sage 当默认路径预填（该目录不存在），校验拿到空串后误报
+; 「目录  非空且不是 Sage 数据目录」。SHGetFolderPathW(CSIDL_*|CSIDL_FLAG_CREATE,
+; 0x1a/0x1c/0x23 | 0x8000) 与 shell 上下文无关，始终是当前用户的真实目录；
+; 失败回退 $PROFILE 下的 AppData 布局 / ProgramData 环境变量。破坏 $0/$1。
+!macro SageUserShellFoldersBody
+  Push $0
+  Push $1
+  System::Call 'shell32::SHGetFolderPathW(p 0, i 0x801a, p 0, i 0, w .r5) i .r0'
+  ${If} $0 != 0
+  ${OrIf} $R5 == ""
+    StrCpy $R5 "$PROFILE\AppData\Roaming"
+  ${EndIf}
+  System::Call 'shell32::SHGetFolderPathW(p 0, i 0x801c, p 0, i 0, w .r4) i .r0'
+  ${If} $0 != 0
+  ${OrIf} $R4 == ""
+    StrCpy $R4 "$PROFILE\AppData\Local"
+  ${EndIf}
+  System::Call 'shell32::SHGetFolderPathW(p 0, i 0x8023, p 0, i 0, w .r3) i .r0'
+  ${If} $0 != 0
+  ${OrIf} $R3 == ""
+    ReadEnvStr $R3 ProgramData
+  ${EndIf}
+  Pop $1
+  Pop $0
+!macroend
+
 !ifdef BUILD_UNINSTALLER
 
 ; ── 卸载器：可选清理用户数据 ─────────────────────────────────────────────
@@ -123,6 +153,10 @@ FunctionEnd
 
 Function un.IsUpdatedParam
   !insertmacro SageIsUpdatedParamBody
+FunctionEnd
+
+Function un.SageUserShellFolders
+  !insertmacro SageUserShellFoldersBody
 FunctionEnd
 
 ; $0 = candidate，$1 = base；$R7 = "1" 表示两者相等或互相包含（对称重叠）。
@@ -152,12 +186,23 @@ Function un.SageDeleteDataDir
   Push $2
   Push $3
 
+  ; $R5 = 当前用户 Roaming AppData，$R4 = Local（供下方 AppData 根守卫用；
+  ; $APPDATA 在「所有用户」卸载上下文中是 C:\ProgramData，不能直接用）
+  Call un.SageUserShellFolders
+
   ${If} $R0 == ""
     Goto sageUnDelDone
   ${EndIf}
 
-  ; 规范化
-  GetFullPathName $0 "$R0"
+  ; 规范化（kernel32 GetFullPathNameW：不要求路径已存在。NSIS 内建
+  ; GetFullPathName 对不存在的路径会清空输出）
+  StrCpy $1 "$R0"
+  System::Call 'kernel32::GetFullPathNameW(w r1, i ${NSIS_MAX_STRLEN}, w .r0, p 0) i .r2'
+  ${If} $2 == 0
+  ${OrIf} $0 == ""
+    StrCpy $SageUnReport "$SageUnReport$R0 : 无法解析路径，跳过$\r$\n"
+    Goto sageUnDelDone
+  ${EndIf}
   StrCpy $R0 "$0"
 
   ; 去尾部反斜杠；剥到盘符（"D:"）即命中保护规则
@@ -239,14 +284,23 @@ Function un.SageDeleteDataDir
     Goto sageUnDelSkipGuard
   ${EndIf}
 
-  ; %APPDATA% / %LOCALAPPDATA% 本身或其祖先不允许（其下子目录允许）
-  StrCpy $0 "$APPDATA"
+  ; ProgramData（$R3，所有用户共享目录）不允许删除
+  StrCpy $0 "$R0"
+  StrCpy $1 "$R3"
+  Call un.SagePathOverlaps
+  ${If} $R7 == 1
+    Goto sageUnDelSkipGuard
+  ${EndIf}
+
+  ; %APPDATA% / %LOCALAPPDATA%（当前用户；$R5/$R4 来自 SHGetFolderPathW，
+  ; 与 shell 上下文无关）本身或其祖先不允许（其下子目录允许）
+  StrCpy $0 "$R5"
   StrCpy $1 "$R0"
   Call un.SagePathEqOrUnder
   ${If} $R7 == 1
     Goto sageUnDelSkipGuard
   ${EndIf}
-  StrCpy $0 "$LOCALAPPDATA"
+  StrCpy $0 "$R4"
   StrCpy $1 "$R0"
   Call un.SagePathEqOrUnder
   ${If} $R7 == 1
@@ -322,14 +376,17 @@ Function un.SageCleanupUserData
 
   ; 读取安装期写入的自定义数据目录指针
   ReadRegStr $4 HKCU "${SAGE_DATA_REG_KEY}" "${SAGE_DATA_REG_VALUE}"
+  ; $R5 = 当前用户 Roaming AppData（$APPDATA 在「所有用户」卸载上下文中
+  ; 是 C:\ProgramData，不能直接用）
+  Call un.SageUserShellFolders
   ${If} $4 == ""
-    StrCpy $SageUnDataDir "$APPDATA\${PRODUCT_FILENAME}"
+    StrCpy $SageUnDataDir "$R5\${PRODUCT_FILENAME}"
     StrCpy $SageUnHomeDir "$PROFILE\.sage"
     StrCpy $SageUnLegacyDir ""
   ${Else}
     StrCpy $SageUnDataDir "$4"
     StrCpy $SageUnHomeDir "$4\.sage"
-    StrCpy $SageUnLegacyDir "$APPDATA\${PRODUCT_FILENAME}"
+    StrCpy $SageUnLegacyDir "$R5\${PRODUCT_FILENAME}"
   ${EndIf}
 
   ; /CLEAN_DATA（静默卸载/运维显式清理）
@@ -407,7 +464,7 @@ FunctionEnd
 
 Var SageDataDirChosen      ; "" = 默认/未选择；否则自定义绝对路径
 Var SageDataDirExplicit    ; "1" = 页面或 /DATADIR= 显式给出选择
-Var SageDataDirDefault     ; 默认用户数据目录（$APPDATA\${PRODUCT_FILENAME}）
+Var SageDataDirDefault     ; 默认用户数据目录（<当前用户 Roaming AppData>\${PRODUCT_FILENAME}）
 Var SageDataDirDlgText
 Var SageDataDirDlgBrowse
 
@@ -417,6 +474,10 @@ FunctionEnd
 
 Function IsUpdatedParam
   !insertmacro SageIsUpdatedParamBody
+FunctionEnd
+
+Function SageUserShellFolders
+  !insertmacro SageUserShellFoldersBody
 FunctionEnd
 
 ; $0 = candidate，$1 = base；$R7 = "1" 表示两者相等或互相包含（对称重叠）。
@@ -441,7 +502,7 @@ FunctionEnd
 ; 输入 $R0 = 原始候选路径
 ; 输出 $R1 = 错误消息（"" 表示通过），$R0 = 规范化后的绝对路径，
 ;      $R2 = "1" 表示与默认用户数据目录等价（调用方按“默认”处理）
-; 破坏 $0-$3、$R7。
+; 破坏 $0-$3、$R3-$R5、$R7。
 Function SageValidateDataDir
   Push $0
   Push $1
@@ -450,6 +511,10 @@ Function SageValidateDataDir
 
   StrCpy $R1 ""
   StrCpy $R2 "0"
+
+  ; $R5 = 当前用户 Roaming AppData，$R4 = Local（下方 AppData 根守卫用；
+  ; $APPDATA 在「所有用户」安装模式下是 C:\ProgramData，不能直接用）
+  Call SageUserShellFolders
 
   ; 去首尾双引号（浏览对话框/命令行可能带引号）
   StrCpy $0 "$R0" 1
@@ -465,8 +530,19 @@ Function SageValidateDataDir
     Goto sageVdDone
   ${EndIf}
 
-  ; 规范化为绝对路径
-  GetFullPathName $0 "$R0"
+  ; 规范化为绝对路径。NSIS 内建 GetFullPathName 要求路径已存在（exec.c 的
+  ; EW_GETFULLPATHNAME 会 file_exists() 检查，失败即清空输出 + 置错误标志），
+  ; 会把尚不存在的新目录变成空串 —— 2026-12-23 事件：空串绕过全部守卫，
+  ; 非空检查又把 "$R0\*.*" 当成 `\*.*`（当前盘根目录）来扫，误报
+  ; 「目录  非空且不是 Sage 数据目录」。改用 kernel32::GetFullPathNameW
+  ; （不要求存在，语义与原意一致：允许用户新建目录）。
+  StrCpy $1 "$R0"
+  System::Call 'kernel32::GetFullPathNameW(w r1, i ${NSIS_MAX_STRLEN}, w .r0, p 0) i .r2'
+  ${If} $2 == 0
+  ${OrIf} $0 == ""
+    StrCpy $R1 "无法解析目录路径：$R0"
+    Goto sageVdDone
+  ${EndIf}
   StrCpy $R0 "$0"
 
   ; 盘符根（D:\ 或 D:）拒绝
@@ -567,14 +643,23 @@ Function SageValidateDataDir
     Goto sageVdErrProtected
   ${EndIf}
 
-  ; %APPDATA% / %LOCALAPPDATA% 本身及其祖先不允许（其下子目录允许）
-  StrCpy $0 "$APPDATA"
+  ; ProgramData（$R3，所有用户共享目录，普通用户不可写）子树不允许
+  StrCpy $0 "$R0"
+  StrCpy $1 "$R3"
+  Call SagePathOverlaps
+  ${If} $R7 == 1
+    Goto sageVdErrProtected
+  ${EndIf}
+
+  ; %APPDATA% / %LOCALAPPDATA%（当前用户；$R5/$R4 来自 SHGetFolderPathW，
+  ; 与 shell 上下文无关）本身及其祖先不允许（其下子目录允许）
+  StrCpy $0 "$R5"
   StrCpy $1 "$R0"
   Call SagePathEqOrUnder
   ${If} $R7 == 1
     Goto sageVdErrProtected
   ${EndIf}
-  StrCpy $0 "$LOCALAPPDATA"
+  StrCpy $0 "$R4"
   StrCpy $1 "$R0"
   Call SagePathEqOrUnder
   ${If} $R7 == 1
@@ -615,7 +700,7 @@ Function SageValidateDataDir
   Goto sageVdDone
 
   sageVdErrProtected:
-  StrCpy $R1 "不能选择系统目录（Windows/System32/Program Files/AppData 根）或其上级目录。"
+  StrCpy $R1 "不能选择系统目录（Windows/System32/Program Files/ProgramData/AppData 根）或其上级目录。"
 
   sageVdDone:
   Pop $3
@@ -644,10 +729,14 @@ Function SageMigrateUserData
   Push $3
   StrCpy $R6 "0"
 
-  ${If} ${FileExists} "$APPDATA\${PRODUCT_FILENAME}\sage.db"
+  ; $R5 = 当前用户 Roaming AppData（默认位置数据源；「所有用户」安装模式下
+  ; $APPDATA 是 C:\ProgramData，不能直接用）
+  Call SageUserShellFolders
+
+  ${If} ${FileExists} "$R5\${PRODUCT_FILENAME}\sage.db"
   ${AndIfNot} ${FileExists} "$SageDataDirChosen\sage.db"
     DetailPrint "正在复制现有用户数据到 $SageDataDirChosen（请勿关闭安装程序）..."
-    nsExec::ExecToStack 'robocopy "$APPDATA\${PRODUCT_FILENAME}" "$SageDataDirChosen" /E /NFL /NDL /NJH /NJS /NP /R:2 /W:1'
+    nsExec::ExecToStack 'robocopy "$R5\${PRODUCT_FILENAME}" "$SageDataDirChosen" /E /NFL /NDL /NJH /NJS /NP /R:2 /W:1'
     Pop $0
     Pop $1
     ${If} $0 >= 8
@@ -693,7 +782,11 @@ Function SageDataDirPageShow
     Abort
   ${EndIf}
 
-  StrCpy $SageDataDirDefault "$APPDATA\${PRODUCT_FILENAME}"
+  ; 默认数据目录 = 当前用户 Roaming AppData\Sage（SHGetFolderPathW，与
+  ; 「所有用户」安装模式的 SetShellVarContext 无关；应用侧 Electron
+  ; userData 永远按当前用户的 %APPDATA%\Sage 解析）
+  Call SageUserShellFolders
+  StrCpy $SageDataDirDefault "$R5\${PRODUCT_FILENAME}"
 
   nsDialogs::Create 1018
   Pop $0
@@ -703,7 +796,7 @@ Function SageDataDirPageShow
 
   !insertmacro MUI_HEADER_TEXT "用户数据位置" "选择 Sage 用户数据的存放位置。"
 
-  ${NSD_CreateLabel} 0 0 100% 44u "Sage 的用户数据（聊天数据库、设置、模型、日志，以及技能、人设与全局规则）默认保存在：$\r$\n$APPDATA\${PRODUCT_FILENAME}$\r$\n$\r$\n如需更改，请在下方输入或选择新的目录；保持默认即使用默认位置。"
+  ${NSD_CreateLabel} 0 0 100% 44u "Sage 的用户数据（聊天数据库、设置、模型、日志，以及技能、人设与全局规则）默认保存在：$\r$\n$SageDataDirDefault$\r$\n$\r$\n如需更改，请在下方输入或选择新的目录；保持默认即使用默认位置。"
   Pop $0
 
   ${NSD_CreateText} 0 48u 78% 12u ""
@@ -762,7 +855,8 @@ FunctionEnd
       StrCpy $SageDataDirExplicit "1"
       StrCpy $SageDataDirChosen ""
       StrCpy $R0 "$1"
-      StrCpy $SageDataDirDefault "$APPDATA\${PRODUCT_FILENAME}"
+      Call SageUserShellFolders
+      StrCpy $SageDataDirDefault "$R5\${PRODUCT_FILENAME}"
       Call SageValidateDataDir
       ${If} $R1 != ""
         ${IfNot} ${Silent}
@@ -782,7 +876,7 @@ FunctionEnd
     DetailPrint "用户数据目录：保持默认/既有设置"
   ${ElseIf} $SageDataDirChosen == ""
     DeleteRegValue HKCU "${SAGE_DATA_REG_KEY}" "${SAGE_DATA_REG_VALUE}"
-    DetailPrint "用户数据目录：默认 ($APPDATA\${PRODUCT_FILENAME})"
+    DetailPrint "用户数据目录：默认 ($SageDataDirDefault)"
   ${Else}
     DetailPrint "用户数据目录：$SageDataDirChosen"
     Call SageMigrateUserData

@@ -40,6 +40,7 @@ const WIN_ENV = {
   USERPROFILE: 'C:\\Users\\u',
   WINDIR: 'C:\\Windows',
   PROGRAMFILES: 'C:\\Program Files',
+  ProgramData: 'C:\\ProgramData',
 } as NodeJS.ProcessEnv;
 
 function makeFakeApp(overrides: Partial<Record<string, unknown>> = {}) {
@@ -208,6 +209,16 @@ describe('validateCustomUserDataDir (win32)', () => {
       reason: 'protected-system-path',
     });
     expect(mod.validateCustomUserDataDir('C:\\Program Files\\SageData', base)).toMatchObject({
+      ok: false,
+      reason: 'protected-system-path',
+    });
+    // ProgramData: shared machine dir, never a valid per-user data root
+    // (the "all users" installer once prefilled C:\ProgramData\Sage).
+    expect(mod.validateCustomUserDataDir('C:\\ProgramData', base)).toMatchObject({
+      ok: false,
+      reason: 'protected-system-path',
+    });
+    expect(mod.validateCustomUserDataDir('C:\\ProgramData\\Sage', base)).toMatchObject({
       ok: false,
       reason: 'protected-system-path',
     });
