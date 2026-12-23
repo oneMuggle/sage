@@ -85,7 +85,7 @@ Win7 LTS 派生 tag 追加 `-lts` 后缀。完整分级规则见 [`docs/technica
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│  桌面客户端  Electron 21 + React 18 + Vite 5 (src/, electron/) │
+│  桌面客户端  Electron 21 + React 18 + Vite 7 (src/, electron/) │
 │  · FSD 分层前端  · preload IPC 白名单  · 自动更新  · 托盘        │
 ├──────────────────────────────────────────────────────────┤
 │  Python 后端  FastAPI (backend/)  —— 六边形架构               │
@@ -93,7 +93,7 @@ Win7 LTS 派生 tag 追加 `-lts` 后缀。完整分级规则见 [`docs/technica
 │  · 记忆系统 (工作/情景/语义)  · Office 引擎  · MCP 客户端       │
 │  · 消息网关 (Telegram)  · 调度器  · 自演化 (人审批)             │
 ├──────────────────────────────────────────────────────────┤
-│  数据层  SQLite (会话/记忆/审计)  +  ChromaDB (向量)  —— 全部本地 │
+│  数据层  SQLite (会话/记忆/审计)  +  sqlite-vec (向量) —— 全部本地 │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -123,7 +123,7 @@ Win7 LTS 派生 tag 追加 `-lts` 后缀。完整分级规则见 [`docs/technica
 ## 常见问题
 
 **Q: 记忆系统不工作？**
-检查 `EMBEDDING_MODEL` 配置与 ChromaDB 是否安装（`pip show chromadb`）；可在设置 → 诊断中运行 Sage Doctor（[手册 §11](./docs/user-manual/11-sage-doctor.md)）。
+检查 `EMBEDDING_MODEL` 配置与本地向量检索（`sqlite-vec`）是否就绪（`pip show sqlite-vec`）；可在设置 → 诊断中运行 Sage Doctor（[手册 §11](./docs/user-manual/11-sage-doctor.md)）。
 
 **Q: Windows 7 下无法运行 / 哪里下载 Win7 版？**
 main release 自 2026-06-23 起不再支持 Win7。请从 [LTS release](https://github.com/oneMuggle/sage/releases?q=tag%3Av*-lts) 下载 `Sage-Setup-${version}-win7.exe`，前置需安装 KB3033929（SHA-2 签名），仅 x64。
