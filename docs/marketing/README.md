@@ -40,8 +40,8 @@ python3 -m http.server 8000 -d docs/marketing
 | --- | --- | --- | --- |
 | 顶栏导航 | `<header>` | layout.css | 锚点：`#features` `#showcase` `#demo` `#architecture` + GitHub / 下载 |
 | Hero | `section.hero` | layout.css | 标题、副标题、CTA、平台徽章（Badge 文案反映发布档位） |
-| 核心能力 | `section#features` | sections.css | 8 张 `.feature-card`（与根 README「Sage 能做什么」表对应） |
-| 亮点与特点 | `section#showcase` | sections.css | 4 个轮播 tab（`.slide-tab`）↔ 4 个 `.slide` |
+| 核心能力 | `section#features` | sections.css | 9 张 `.feature-card`（与根 README「Sage 能做什么」表对应） |
+| 亮点与特点 | `section#showcase` | sections.css | 5 个轮播 tab（`.slide-tab`）↔ 5 个 `.slide` |
 | 本地优先架构 | `section#architecture` | sections.css | 三层架构条（桌面客户端 / Python 后端 / 数据层） |
 | 设计原则 | `section.principles` | sections.css | 4 条原则（与 `PHILOSOPHY.md` 对应） |
 | 底部 CTA | `section.cta-section` | layout.css | 下载 / Win7 LTS / GitHub |
@@ -49,12 +49,12 @@ python3 -m http.server 8000 -d docs/marketing
 
 ## 内容在哪改
 
-- **功能卡文案**：`landing-page.html` 里 `section#features` 的 `.feature-card`（8 张，增删卡直接复制/删除整块）。
+- **功能卡文案**：`landing-page.html` 里 `section#features` 的 `.feature-card`（9 张，增删卡直接复制/删除整块）。
 - **轮播幻灯片**：`landing-page.html` 的 `#slides` 内 `.slide` 块。⚠️ 增删 slide 时必须**四处同步**：
   1. `.slide`（含 `data-index`）
   2. `.slide-tab` 按钮（`data-slide`，tab 文案）
   3. `.slide-dot` 圆点（`data-slide`）
-  4. `js/landing-page.js` 里的 `const totalSlides = 4;`
+  4. `js/landing-page.js` 里的 `const totalSlides = 5;`
 - **设计 token（配色/圆角/字体/阴影）**：`css/base.css` 的 `:root`。颜色请统一走变量，不要写死新色值。
 - **导航锚点**：`<header>` nav 里的 `href="#..."` 必须指向存在的元素 `id`。
 - **演示视频**：把 `sage-demo.mp4` 放进 `assets/` 即自动可播（`<source src="assets/sage-demo.mp4">`）。
