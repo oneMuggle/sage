@@ -258,8 +258,11 @@ describe('useChat streaming deltas & gates', () => {
     // 2026-10-29: 首个 content_delta 必须替换占位符而非接在后面 ——
     // 旧行为 '👀 观察结果…答案是 2' 是 bug,用户看到 "占位符 + 真实正文" 拼接
     // 在迭代上限失败时尤其糟糕(只看到一句占位符,真实内容被吞)。
-    const afterChunks = result.current.messages.find((m) => m.role === 'assistant');
-    expect(afterChunks?.content).toBe('答案是 2');
+    // 2026-12-23 合批：content_delta 进 50ms 合批窗口，断言改为 waitFor 等 flush。
+    await waitFor(() => {
+      const afterChunks = result.current.messages.find((m) => m.role === 'assistant');
+      expect(afterChunks?.content).toBe('答案是 2');
+    });
 
     // done 事件触发 finishStream, lastDoneContent 覆盖 store content → 与流式累计一致
     act(() => {
@@ -308,8 +311,11 @@ describe('useChat streaming deltas & gates', () => {
     act(() => {
       capturedCb!({ payload: { state: 'content_delta', iteration: 1, content: '正文' } });
     });
-    const afterFirstToken = result.current.messages.find((m) => m.role === 'assistant');
-    expect(afterFirstToken?.content).toBe('正文');
+    // 2026-12-23 合批：首个 token 在 50ms 窗口 flush 后落入 streaming.content。
+    await waitFor(() => {
+      const afterFirstToken = result.current.messages.find((m) => m.role === 'assistant');
+      expect(afterFirstToken?.content).toBe('正文');
+    });
 
     // 后续的 observing 事件不得覆盖已流式的正文
     act(() => {
@@ -821,11 +827,14 @@ describe('useChat LLM 重试事件', () => {
       act(() => {
         capturedCb!({ payload: { state: 'content_delta', iteration: 0, content: 'partial' } });
       });
-      const liveSlot = useChatStreamStore.getState().sessions[VALID_SESSION_ID]?.streaming;
-      expect(liveSlot?.messageId).toBeTruthy();
-      // content_delta 到达后 retryInfo 已被即时清空
-      expect(liveSlot?.retryInfo).toBeNull();
-      expect(liveSlot?.retryInfoClearedAt).toBeTypeOf('number');
+      // 2026-12-23 合批：retryInfo 自动清除发生在 flush 窗口后，waitFor 等待落盘。
+      await waitFor(() => {
+        const liveSlot = useChatStreamStore.getState().sessions[VALID_SESSION_ID]?.streaming;
+        expect(liveSlot?.messageId).toBeTruthy();
+        // content_delta 到达后 retryInfo 已被即时清空
+        expect(liveSlot?.retryInfo).toBeNull();
+        expect(liveSlot?.retryInfoClearedAt).toBeTypeOf('number');
+      });
 
       act(() => {
         capturedCb!({ payload: { state: 'done', iteration: 1, content: 'ok' } });

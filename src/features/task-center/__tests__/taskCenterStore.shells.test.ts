@@ -66,6 +66,17 @@ describe('registerShell', () => {
     store.registerShell({ shell_id: 'sh-1', command: 'a', status: 'exited', exit_code: 0 });
     expect(useTaskCenterStore.getState().tasks['shell:sh-1'].status).toBe('succeeded');
   });
+
+  it('重复轮询同一条 shell 保持 tasks 引用不变（2026-12-23 相等守卫）', () => {
+    const store = useTaskCenterStore.getState();
+    store.registerShell({ shell_id: 'sh-1', command: 'a', status: 'running', age_seconds: 10 });
+    const firstTasks = useTaskCenterStore.getState().tasks;
+    store.registerShell({ shell_id: 'sh-1', command: 'a', status: 'running', age_seconds: 20 });
+    expect(useTaskCenterStore.getState().tasks).toBe(firstTasks);
+    store.registerShell({ shell_id: 'sh-1', command: 'a', status: 'exited', exit_code: 0 });
+    expect(useTaskCenterStore.getState().tasks).not.toBe(firstTasks);
+    expect(useTaskCenterStore.getState().tasks['shell:sh-1'].status).toBe('succeeded');
+  });
 });
 
 describe('removeMissingShells', () => {

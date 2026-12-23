@@ -67,6 +67,9 @@ const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 3;
 const ZOOM_STEP = 1.25;
 
+/** 2026-12-23: 渲染 trailing 防抖（流式期间 code 每合批窗口都变，避免每次重跑 mermaid.render）。 */
+const MERMAID_RENDER_DEBOUNCE_MS = 250;
+
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 
 /** 读取 SVG 自身尺寸（viewBox 优先，回退 width/height 属性，再回退布局盒） */
@@ -187,32 +190,39 @@ export function MermaidDiagram({ code, theme }: MermaidDiagramProps) {
     let cancelled = false;
     const id = `sage-mermaid-${++renderSeq}`;
     setError(null);
-    loadMermaid()
-      .then(async (mermaid) => {
-        // 每次渲染前按当前主题重设（dark/light 切换后新渲染即跟随）
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          theme,
-          maxTextSize: 50000,
-          maxEdges: 500,
+    // 2026-12-23: 防抖期间清掉旧图（显示 loading 骨架），避免 code 已变仍
+    // 显示/导出上一张图；快照与当前 code 不一致的问题由此消除。
+    setSvg(null);
+    // 2026-12-23: 防抖后再渲染 —— code/theme 稳定 250ms 才跑 mermaid.parse/render。
+    const timer = setTimeout(() => {
+      loadMermaid()
+        .then(async (mermaid) => {
+          // 每次渲染前按当前主题重设（dark/light 切换后新渲染即跟随）
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: 'strict',
+            theme,
+            maxTextSize: 50000,
+            maxEdges: 500,
+          });
+          // 解析预检 —— 语法错误在此抛出，错误详情比 render 失败更具体
+          if (typeof mermaid.parse === 'function') {
+            await mermaid.parse(code);
+          }
+          const { svg: out } = await mermaid.render(id, code);
+          if (cancelled) return;
+          setSvg(out);
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setError(err instanceof Error ? err.message : String(err));
         });
-        // 解析预检 —— 语法错误在此抛出，错误详情比 render 失败更具体
-        if (typeof mermaid.parse === 'function') {
-          await mermaid.parse(code);
-        }
-        const { svg: out } = await mermaid.render(id, code);
-        if (cancelled) return;
-        setSvg(out);
-        setZoom(1);
-        setPan({ x: 0, y: 0 });
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
-      });
+    }, MERMAID_RENDER_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [code, theme]);
 
@@ -257,7 +267,7 @@ export function MermaidDiagram({ code, theme }: MermaidDiagramProps) {
       return;
     }
     const scale = Math.min(container.clientWidth / size.w, container.clientHeight / size.h);
-    setZoom(clampZoom(+(scale.toFixed(3))));
+    setZoom(clampZoom(+scale.toFixed(3)));
     setPan({ x: 0, y: 0 });
   }, [viewportEl, resetView]);
 

@@ -216,6 +216,23 @@ export const useTaskCenterStore = create<TaskCenterState>((set) => ({
         shell.status === 'running' ? 'running' : shell.exit_code === 0 ? 'succeeded' : 'failed';
       const startedAt =
         existing?.startedAt ?? Date.now() - Math.max(0, (shell.age_seconds ?? 0) * 1000);
+      const title = shell.command.trim().slice(0, 120) || shell.shell_id;
+      const exitCode = shell.exit_code ?? null;
+      const finishing = status !== 'running' && existing?.finishedAt == null;
+      // 2026-12-23: 相等守卫 —— 每 3s 轮询结果与现条目全等时返回原 state，
+      // 避免 TaskCenter 订阅方无谓重渲染（数据本身不变）。
+      if (
+        existing &&
+        existing.kind === 'shell' &&
+        existing.title === title &&
+        existing.startedAt === startedAt &&
+        existing.status === status &&
+        existing.shellId === shell.shell_id &&
+        existing.exitCode === exitCode &&
+        !finishing
+      ) {
+        return state;
+      }
       return {
         tasks: {
           ...state.tasks,
@@ -223,14 +240,12 @@ export const useTaskCenterStore = create<TaskCenterState>((set) => ({
             ...(existing ?? {}),
             id,
             kind: 'shell',
-            title: shell.command.trim().slice(0, 120) || shell.shell_id,
+            title,
             startedAt,
             status,
             shellId: shell.shell_id,
-            exitCode: shell.exit_code ?? null,
-            ...(status !== 'running' && existing?.finishedAt == null
-              ? { finishedAt: Date.now() }
-              : {}),
+            exitCode,
+            ...(finishing ? { finishedAt: Date.now() } : {}),
           } as TaskCenterEntry,
         },
       };
