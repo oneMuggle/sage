@@ -80,4 +80,24 @@ describe('runDirectoryStore', () => {
     expect(findActiveRunForSession(runs, 's3')).toBeNull();
     expect(findActiveRunForSession(runs, null)).toBeNull();
   });
+
+  it('runs 未变时保持原数组引用（2026-12-23 相等守卫）', async () => {
+    listRunDirectory.mockResolvedValue({ generated_at: 1, scope: 'all', runs: [run()] });
+    await useRunDirectoryStore.getState().refresh();
+    const firstRuns = useRunDirectoryStore.getState().runs;
+    expect(firstRuns).toHaveLength(1);
+
+    listRunDirectory.mockResolvedValue({ generated_at: 2, scope: 'all', runs: [run()] });
+    await useRunDirectoryStore.getState().refresh();
+    expect(useRunDirectoryStore.getState().runs).toBe(firstRuns);
+
+    listRunDirectory.mockResolvedValue({
+      generated_at: 3,
+      scope: 'all',
+      runs: [run({ status: 'completed' })],
+    });
+    await useRunDirectoryStore.getState().refresh();
+    expect(useRunDirectoryStore.getState().runs).not.toBe(firstRuns);
+    expect(useRunDirectoryStore.getState().runs[0].status).toBe('completed');
+  });
 });

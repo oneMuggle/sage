@@ -48,12 +48,13 @@ import {
   type QueuedSendOptions,
 } from './chatStreamStore';
 import { DEFAULT_DELIVERY_MODE, type DeliveryMode } from './deliveryMode';
+import { deriveStreamMessages } from './deriveStreamMessages';
 import { steerActiveOrchTask } from './orchSteer';
 import { applyOrchestrationEventToBoard } from './orchestrationEvents';
 import { notifySession, shouldNotify } from './sessionNotify';
+import { createStreamDeltaCoalescer } from './streamDeltaCoalescer';
 import { countRunningSubagents } from './subagentActivity';
 import { THINKING_PLACEHOLDER } from './thinkingPlaceholder';
-import { draftsToToolCalls } from './toolCallDraft';
 
 export { cancelSessionStream, deleteSessionCascade, type TaskBoard };
 
@@ -227,77 +228,33 @@ export function useChat() {
   const streamingContent = streaming?.content ?? '';
   const streamingReasoning = streaming?.reasoning ?? '';
 
-  const derivedMessages = useMemo<Message[]>(() => {
-    // 2026-09 step-by-step: 多步 run 时把已完成的步骤消息拼接在 store.messages 之后。
-    // 拼接顺序:store.messages(持久化/加载) → completedSteps(本 run 已完成步骤快照)
-    // → 流式覆盖层(若 streaming.messageId 不在 store.messages / completedSteps 中,
-    //   说明当前正在流的是新一步,需要追加一个虚拟消息承载流式内容)
-    //
-    // 2026-10-21 dedup: loadMessages 落库服务端行后, completedSteps 里的本地
-    // 快照会与服务端行 (step_index 相同) 叠加导致重复渲染. 以 step_index 去重:
-    // 服务端行优先, completedSteps 中同 step_index 的条目丢弃.
-    const persistedStepIndexes = new Set<number>(
-      messages.filter((m) => m.step_index != null).map((m) => m.step_index as number),
-    );
-    // 2026-11-04: step_done 会把已完成步骤实体化进 store.messages（同一 id，
-    // completedSteps 仍保留一份用于服务端回读前的兜底）。渲染时按 id 去重，
-    // 否则同一个气泡会出现两次；服务端行落库后仍按 step_index 兜底去重。
-    const storeMessageIds = new Set<string>(messages.map((m) => m.id));
-    const visibleSteps = completedSteps.filter(
-      (m) =>
-        !storeMessageIds.has(m.id) &&
-        (m.step_index == null || !persistedStepIndexes.has(m.step_index)),
-    );
-
-    if (!streamingMessageId) {
-      return visibleSteps.length > 0 ? [...messages, ...visibleSteps] : messages;
-    }
-    // P2-O: 参数草稿（tool_call_delta）附在正式工具调用之后，以 streamingArgs 标记渲染草稿卡
-    const overlayToolCalls =
-      streamingToolDrafts.length > 0
-        ? [...streamingToolCalls, ...draftsToToolCalls(streamingToolDrafts)]
-        : streamingToolCalls;
-    const overlay: Partial<Message> = {
-      content: streamingContent,
-      reasoning_content: streamingReasoning || null,
-      tool_calls: overlayToolCalls.length > 0 ? overlayToolCalls : undefined,
-    };
-    const overlayInStore = messages.some((m) => m.id === streamingMessageId);
-    const overlayInCompleted = visibleSteps.some((m) => m.id === streamingMessageId);
-    let next = messages.map((m) => (m.id === streamingMessageId ? { ...m, ...overlay } : m));
-    if (visibleSteps.length > 0) {
-      next = [
-        ...next,
-        ...visibleSteps.map((m) => (m.id === streamingMessageId ? { ...m, ...overlay } : m)),
-      ];
-    }
-    if (!overlayInStore && !overlayInCompleted && streaming) {
-      // 当前流式 messageId 不在 store.messages 也不在 completedSteps(说明是
-      // 刚切到下一步,还没序列化到 store),追加一个虚拟消息承载流式内容
-      next.push({
-        id: streamingMessageId,
-        session_id: currentSessionId ?? '',
-        role: 'assistant',
-        content: streamingContent,
-        reasoning_content: streamingReasoning || null,
-        tool_calls: overlayToolCalls.length > 0 ? overlayToolCalls : undefined,
-        created_at: Date.now(),
-      });
-    }
-    return next;
+  const derivedMessages = useMemo<Message[]>(
+    () =>
+      deriveStreamMessages({
+        messages,
+        completedSteps,
+        streamingMessageId,
+        streamingContent,
+        streamingReasoning,
+        streamingToolCalls,
+        streamingToolDrafts,
+        streaming,
+        currentSessionId,
+      }),
     // MEDIUM-6: 拆细 deps — 仅依赖 streaming 中实际用到的字段,
     // 避免 currentAgentId/iteration/state 等无关变化触发 messages 数组重建
-  }, [
-    messages,
-    streamingMessageId,
-    streamingContent,
-    streamingReasoning,
-    streamingToolCalls,
-    streamingToolDrafts,
-    completedSteps,
-    streaming,
-    currentSessionId,
-  ]);
+    [
+      messages,
+      streamingMessageId,
+      streamingContent,
+      streamingReasoning,
+      streamingToolCalls,
+      streamingToolDrafts,
+      completedSteps,
+      streaming,
+      currentSessionId,
+    ],
+  );
 
   /**
    * P2-c (2026-09-20): 会话忙时的唯一投递入口。
@@ -635,6 +592,29 @@ export function useChat() {
         useChatStreamStore.getState().replaceContent(sid, assistantId, next);
       };
 
+      // 2026-12-23 UI 流式渲染优化：token 级增量合批（50ms 窗口 / 4KB 上限）。
+      // 批内 content/reasoning/toolArgs/state/agentMeta 一次 applyStreamDelta
+      // 落盘；任何非增量事件经 accept 的 barrier 先 flush 再走既有流程。
+      const coalescer = createStreamDeltaCoalescer({
+        onFlush: (batch) => {
+          useChatStreamStore.getState().applyStreamDelta(sid, assistantId, {
+            ...(batch.content
+              ? { contentDelta: batch.content, replaceContent: !hasRealContent }
+              : {}),
+            ...(batch.reasoning ? { reasoningDelta: batch.reasoning } : {}),
+            ...(batch.toolArgs.length > 0 ? { toolArgs: batch.toolArgs } : {}),
+            ...(batch.state != null ? { state: batch.state } : {}),
+            ...(batch.agentMeta
+              ? {
+                  currentAgentId: batch.agentMeta.currentAgentId,
+                  iteration: batch.agentMeta.iteration,
+                }
+              : {}),
+          });
+          if (batch.content) hasRealContent = true;
+        },
+      });
+
       const handleError = (err: unknown): void => {
         logger.error(requestId, 'useChat.send.failed', err);
         if (err instanceof ApiException && err.llmError) {
@@ -685,6 +665,9 @@ export function useChat() {
       const finishStream = (flushQueue = false): void => {
         if (finished) return;
         finished = true;
+        // 2026-12-23 合批器：终态前先把缓冲增量落盘（保底 barrier），并清定时器。
+        coalescer.flushNow();
+        coalescer.dispose();
         // Round 3 (2026-09-19): 流结束兜底清掉编排前置阶段指示 —— 拆解失败
         // 降级 single 时不会有 task_plan 来清，防止指示条跨 run 残留。
         useChatStreamStore.getState().setPreflightPhase(sid, null);
@@ -817,6 +800,9 @@ export function useChat() {
           {
             onEvent: (evt) => {
               if (finished) return;
+              // 2026-12-23 增量合批：content/reasoning/tool_call_delta 进缓冲返回 true；
+              // 其它事件先 flush 缓冲（barrier）再落入下方既有流程，顺序语义不变。
+              if (coalescer.accept(evt)) return;
               // 会话标题更新事件 (producer 在 DONE 前推送)
               // 精确更新单个会话标题，避免全量 reload 抖动
               if (evt.type === 'session_updated') {

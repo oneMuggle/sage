@@ -35,8 +35,11 @@ export const useRunDirectoryStore = create<RunDirectoryState>((set, get) => ({
     set({ loading: true });
     try {
       const resp = await orchRunClient.listRunDirectory('all', RUN_DIRECTORY_LIMIT);
+      // 2026-12-23: 相等守卫 —— runs 未变时保持原数组引用，避免每 3s 轮询触发
+      // Chat / useUnifiedTasks 订阅方无谓重渲染（数据本身不变）。
+      const runsUnchanged = JSON.stringify(get().runs) === JSON.stringify(resp.runs);
       set({
-        runs: resp.runs,
+        ...(runsUnchanged ? {} : { runs: resp.runs }),
         generatedAt: resp.generated_at,
         loading: false,
         error: null,

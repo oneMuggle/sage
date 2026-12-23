@@ -46,6 +46,11 @@ import type { Message, ToolCall } from '../../shared/lib/store';
 
 import type { DeliveryMode } from './deliveryMode';
 import { reducePlanProgress, type PlanStageState } from './planProgress';
+import {
+  applyStreamDeltaToSessions,
+  hasStreamingMetaChange,
+  type StreamDeltaPatch,
+} from './streamDeltaApply';
 import { THINKING_PLACEHOLDER } from './thinkingPlaceholder';
 import {
   applyToolCallArgsDelta,
@@ -411,13 +416,12 @@ interface ChatStreamStoreState {
   ) => void;
   appendContent: (sessionId: string, messageId: string, next: string) => void;
   replaceContent: (sessionId: string, messageId: string, next: string) => void;
+  /** 2026-12-23 流式合批：单次 set 应用一批增量（streamDeltaApply.ts）。 */
+  applyStreamDelta: (sessionId: string, messageId: string, patch: StreamDeltaPatch) => void;
   appendReasoning: (sessionId: string, messageId: string, next: string) => void;
   /**
-   * 整体替换 streaming.reasoning —— 2026-09-02 修复引入。
-   * 后端在每段 reasoning 流式末尾发一条 `state: 'reasoning_final'` 事件,
-   * 携带 done_reasoning 全量(对齐持久化字段);前端必须 replace 而非 append,
-   * 否则 deltas + final 双重累积会导致用户视觉上"思考过程重复两遍"。
-   * 与已有 replaceContent 对称 — append 用于流式 delta,replace 用于收尾全量。
+   * 整体替换 streaming.reasoning（2026-09-02 引入）：reasoning_final 发 done_reasoning
+   * 全量，必须 replace 而非 append，否则 deltas + final 双重累积"思考过程重复两遍"。
    */
   replaceReasoning: (sessionId: string, messageId: string, next: string) => void;
   /** 更新 meta 字段（currentAgentId / iteration / state），不碰 content/reasoning */
@@ -468,24 +472,14 @@ interface ChatStreamStoreState {
   setPlanProgress: (sessionId: string, item: PlanProgressItem) => void;
   /** Task 9 (2026-12-02): 写入/清空波次进度（多波次执行指示）。 */
   setWaveProgress: (sessionId: string, progress: WaveProgressState | null) => void;
-  /**
-   * 2026-10-28 (Plan Mode 增强): 写入/清空计划模式的执行模式推荐。
-   * 由 `plan_execution_mode` 事件驱动（该事件在 DONE 之前到达）。
-   */
+  /** 2026-10-28 (Plan Mode 增强): 写入/清空执行模式推荐（plan_execution_mode 事件驱动）。 */
   setExecutionModeRecommendation: (
     sessionId: string,
     recommendation: ExecutionModeRecommendation | null,
   ) => void;
-  /**
-   * 2026-10-28 (Plan Mode 增强 Phase 2): 写入/清空复杂任务深度调研结果。
-   * 由 `research_complete` 事件驱动（scout_deep 完成后到达）。
-   */
+  /** 2026-10-28 (Plan Mode 增强 Phase 2): 写入/清空深度调研结果（research_complete 驱动）。 */
   setResearchReport: (sessionId: string, report: ResearchReport | null) => void;
-  /**
-   * 2026-10-28 (Plan Mode 增强 Phase 3): 写入/清空步骤确认对话框信息。
-   * 由 `awaiting_step_confirm` 事件驱动（auto_confirm 步骤到达时）。
-   * 用户响应后传 null 清空。
-   */
+  /** 2026-10-28 (Plan Mode 增强 Phase 3): 写入/清空步骤确认信息（awaiting_step_confirm 驱动）。 */
   setStepConfirm: (sessionId: string, info: StepConfirmInfo | null) => void;
   /** 2026-11-05 M5: 写入/清空动态预算检查点（iteration_checkpoint 事件驱动）。 */
   setBudgetCheckpoint: (sessionId: string, info: BudgetCheckpointInfo | null) => void;
@@ -660,17 +654,20 @@ export const useChatStreamStore = create<ChatStreamStoreState>((set, get) => ({
         : prev;
     }),
 
+  applyStreamDelta: (sessionId, messageId, patch) =>
+    set((prev) => {
+      const sessions = applyStreamDeltaToSessions(prev.sessions, sessionId, messageId, patch);
+      return sessions ? { sessions } : prev;
+    }),
+
   setStreamingMeta: (sessionId, messageId, patch) =>
     set((prev) => {
       const slots = selectSessionSlots(prev, sessionId);
       if (!slots.streaming || slots.streaming.messageId !== messageId) return prev;
-      // 2026-10-20: 非 retry 状态到达时自动清 retryInfo —— Banner 随之消失
-      // 2026-11-03: 改为立即清除（原 3s 延迟隐藏）。原因：
-      // - reasoning / content_delta 事件持续到达时，每次 setStreamingMeta 都会
-      //   重置延迟定时器，导致 banner 在用户看到"思考内容已出现"后仍停留 3s，
-      //   造成"出现思考内容后依然显示重试中"的体验错位。
-      // - Claude Code / 主流 AI 应用均在新内容到达时立即消失重试横幅。
-      // - retryInfoClearedAt 保留，供 useChat.ts 判定"本轮曾重试过"。
+      // 2026-12-23 相等守卫：字段全等且无 retry 自动清除要做 → no-op（消除每事件冗余 set）。
+      if (!hasStreamingMetaChange(slots.streaming, patch)) return prev;
+      // 2026-10-20: 非 retry 状态到达即清 retryInfo（Banner 立即消失）；
+      // retryInfoClearedAt 保留，供 useChat.ts 判定"本轮曾重试过"。2026-11-03 由 3s 延迟改为立即清除。
       const autoClearRetry =
         patch.state !== undefined && patch.state !== 'retry' && slots.streaming.retryInfo != null;
       if (autoClearRetry) {

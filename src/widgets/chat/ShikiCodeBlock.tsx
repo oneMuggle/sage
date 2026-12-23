@@ -79,6 +79,9 @@ interface ShikiCodeBlockProps {
 /** P2: 超过该行数的代码块默认折叠（对标 Cherry Studio 长代码折叠） */
 const FOLD_THRESHOLD_LINES = 30;
 
+/** 2026-12-23: 高亮 trailing 防抖（流式期间 children 每合批窗口都变，避免每次重算 codeToHtml）。 */
+const HIGHLIGHT_DEBOUNCE_MS = 120;
+
 export function ShikiCodeBlock({ language, children }: ShikiCodeBlockProps) {
   const { t } = useI18n();
   const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
@@ -93,24 +96,30 @@ export function ShikiCodeBlock({ language, children }: ShikiCodeBlockProps) {
   useEffect(() => {
     let cancelled = false;
     const code = children.replace(/\n$/, '');
-
-    getHighlighter()
-      .then((hl) => {
-        if (cancelled) return;
-        const lang = language && hl.getLoadedLanguages().includes(language) ? language : 'text';
-        const html = hl.codeToHtml(code, {
-          lang,
-          themes: { dark: 'github-dark', light: 'github-light' },
-          defaultColor: false,
+    // 2026-12-23: 防抖期间清掉旧高亮（回退渲染当前 children 的 plain <pre>），
+    // 避免复用实例切换文件时显示上一个文件的高亮快照（与复制/行数不一致）。
+    setHighlightedHtml(null);
+    // 2026-12-23: 防抖后再高亮 —— 内容稳定 120ms 才跑一次 codeToHtml。
+    const timer = setTimeout(() => {
+      getHighlighter()
+        .then((hl) => {
+          if (cancelled) return;
+          const lang = language && hl.getLoadedLanguages().includes(language) ? language : 'text';
+          const html = hl.codeToHtml(code, {
+            lang,
+            themes: { dark: 'github-dark', light: 'github-light' },
+            defaultColor: false,
+          });
+          setHighlightedHtml(html);
+        })
+        .catch(() => {
+          // fallback: 不设置高亮
         });
-        setHighlightedHtml(html);
-      })
-      .catch(() => {
-        // fallback: 不设置高亮
-      });
+    }, HIGHLIGHT_DEBOUNCE_MS);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [children, language]);
 
