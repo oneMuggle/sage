@@ -85,8 +85,8 @@ python3 -m http.server 8000 -d docs/marketing
 
 ## 双分支归属
 
-`docs/marketing/` 当前**只存在于 `release/win7` 分支**（main 上没有）。如需同步到 main，
-整目录 cherry-pick/拷贝即可（页面本身不依赖分支差异内容）。
+`docs/marketing/` 在 `main` 与 `release/win7` 双分支均有（内容一致）。改动需双分支同步——
+先在一个分支改完，再 cherry-pick / 同步 PR 到另一分支；页面本身不依赖分支差异内容。
 
 ## 验证清单（改完必过）
 
