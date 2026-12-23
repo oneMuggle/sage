@@ -12,6 +12,7 @@ import { normalizeToolCallEnvelope } from '../../shared/lib/toolCallEnvelope';
 
 import { selectSessionSlots, type TaskBoardState, useChatStreamStore } from './chatStreamStore';
 import { applyOrchestrationEventToBoard } from './orchestrationEvents';
+import { createStreamDeltaCoalescer } from './streamDeltaCoalescer';
 import {
   isValidCitationReport,
   isValidCitationsPayload,
@@ -414,9 +415,23 @@ export function useChatReattachAndBtw(params: {
       let acc = '';
       let accReasoning = '';
       const handle: ActiveStreamHandle = { streamId: null, cancel: null, finish: null };
+      // 2026-12-23 重接路径合批：增量事件 50ms 窗口合并为一次 applyStreamDelta；
+      // acc/accReasoning 在 accept 前按原条件累积，中断时全量不丢。
+      const coalescer = createStreamDeltaCoalescer({
+        onFlush: (batch) => {
+          if (assistantId === null) return;
+          useChatStreamStore.getState().applyStreamDelta(sid, assistantId, {
+            contentFull: acc,
+            reasoningFull: accReasoning,
+            ...(batch.state != null ? { state: batch.state } : {}),
+          });
+        },
+      });
       const finishReattach = (finalContent: string | null, errText?: string) => {
         if (finished) return;
         finished = true;
+        coalescer.flushNow();
+        coalescer.dispose();
         try {
           handle.cancel?.();
         } catch {
@@ -488,27 +503,13 @@ export function useChatReattachAndBtw(params: {
               if (evt.state === 'heartbeat') {
                 return;
               }
-              if (evt.state === 'content_delta' && evt.content) {
-                acc += evt.content;
-                useChatStreamStore.getState().replaceContent(sid, messageId, acc);
-                // 2026-11-03: 重接路径同步触发 retryInfo 清除 —— 与主路径
-                // setStreamingMeta 的 auto-clear 行为一致。此前 content_delta
-                // 仅 replaceContent，导致重试横幅在内容到达后仍停留（用户
-                // 感知"思考内容出现后依然显示重试中"）。
-                useChatStreamStore.getState().setStreamingMeta(sid, messageId, {
-                  state: evt.state,
-                });
-                return;
-              }
+              // 2026-12-23 合批：先累积全量 acc（中断/终态兜底），再把增量事件交给
+              // 合批器；非增量事件经 barrier 先 flush 再落下方既有流程。
+              if (evt.state === 'content_delta' && evt.content) acc += evt.content;
               if ((evt.state === 'reasoning_delta' || evt.state === 'reasoning') && evt.reasoning) {
                 accReasoning += evt.reasoning;
-                useChatStreamStore.getState().replaceReasoning(sid, messageId, accReasoning);
-                // 2026-11-03: reasoning 事件同样触发 retryInfo 立即清除
-                useChatStreamStore.getState().setStreamingMeta(sid, messageId, {
-                  state: evt.state,
-                });
-                return;
               }
+              if (coalescer.accept(evt)) return;
               if (evt.state === 'reasoning_final') {
                 accReasoning = evt.reasoning ?? accReasoning;
                 useChatStreamStore.getState().replaceReasoning(sid, messageId, accReasoning);
