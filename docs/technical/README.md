@@ -251,6 +251,7 @@
 | 243 | [记忆系统优化（对标 Hindsight M1–M4 + 后续批次）](./243-memory-hindsight-optimization.md) | 量尺与排序（golden set 离线评测 v2 MRR 1.0 vs 0.833；v2 名次分乘性排序 `SAGE_MEMORY_RANK_V2`；FTS BM25 主排序；pack_indexed；onnx 自动选择）/ 时间双维（v50 occurred_at + temporal_query 中文时间窗 + 桶铺开重排）/ 观察层（v51 observations+history+FTS；triage attach/refine/create；`_reflect_observations`；proof boost；perspective；失效联动 linkage）/ 实体图+预写答案页+`memory_expand`/`memory_reflect` 工具（v52）；后续批次：观察层前端 UI（`GET /memory/observations` + ObservationBrowser）+ benchmark observation op + 文档归档 |
 | 244 | [科研流水线能力矩阵（Capability Matrix）](./244-research-capability-matrix.md) | 机制 × 证据等级（E1 确定性门禁 / E2 fake 端到端 / E3 测量信封 live）× 可声明上限（maximum licensed claim）+ 不可声明边界；live 测量信封字段（≥2 judge 家族 × ≥2 replicate + rubric_sha256 + agreement 重算 + NOT_RUN 一等公民）；M1–M4 全机制一览 |
 | 245 | [专利线扩展（对标 patent-disclosure-skill）](./245-patent-line.md) | `backend/patent/` 确定性底座（子技能路由 + 须点名门控 / 查新两轮召回 + D1 三态门禁 / 交底书六章自检 / 权利要求对照表 / 修订对话记录）+ shipped skill `patent-disclosure`（路由式 + 5 references 按需）+ `/api/v1/patent` 四端点 + benchmark `patent_line` 23 例（总计 28 类 163 例） |
+| 246 | [UI 流式渲染性能优化（增量合批 / 单次写入 / 重型块防抖 / 轮询守卫）](./246-ui-streaming-render-perf.md) | `streamDeltaCoalescer` 50ms/4KB 增量合批 + barrier（content/reasoning/tool_call_delta）；`applyStreamDelta` 单次 set 写入 + `setStreamingMeta` 相等守卫；Shiki 120ms / Mermaid 250ms 防抖（窗口内清旧快照）；`runDirectoryStore`/`taskCenterStore` 相等守卫；`deriveStreamMessages` 抽取；含 Win7 卡顿根因分析与后续路线 |
 | 横切关注点 | 本目录 15-203                                               |
 
 ---
