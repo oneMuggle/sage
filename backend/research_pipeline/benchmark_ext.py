@@ -484,6 +484,34 @@ EXT_EXPECTED_KEYS: Dict[str, frozenset] = {
         {"count", "codes", "severities", "ok", "blocking", "advisory"}
     ),
     "presentation_qa": frozenset({"band", "font_pt"}),
+    "patent_line": frozenset(
+        {
+            "skill",
+            "explicit",
+            "requires_explicit",
+            "pub_numbers",
+            "same_class",
+            "rounds",
+            "top_pub",
+            "top_scores",
+            "pinned",
+            "pub_number",
+            "label",
+            "verdict",
+            "creative_downgrade",
+            "first_line",
+            "codes",
+            "ok",
+            "summary",
+            "finding_codes",
+            "strengths",
+            "disclaimer",
+            "weak_count",
+            "has_header",
+            "preserves_old",
+            "has_kind_label",
+        }
+    ),
 }
 
 

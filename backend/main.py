@@ -2536,6 +2536,12 @@ app.include_router(create_literature_router(llm_provider=_literature_llm_provide
 app.include_router(create_literature_sites_router())
 
 
+# Patent line: /api/v1/patent（专利线确定性底座——路由 / 查新门禁 / 交底自检 / 对照表）
+from backend.patent.router import create_patent_router
+
+app.include_router(create_patent_router())
+
+
 # Off-Peak 闲时任务: /api/v1/off-peak
 from backend.api.off_peak_router import router as off_peak_router
 
