@@ -292,9 +292,14 @@ export function validateCustomUserDataDir(
     }
   }
   const env = opts.env ?? process.env;
-  const protectedRoots = [env.WINDIR, env.PROGRAMFILES, env['PROGRAMFILES(X86)']].filter(
-    (p): p is string => Boolean(p && p.trim()),
-  );
+  // ProgramData：所有用户共享目录，普通用户不可写（2026-12-23：安装器在
+  // 「所有用户」安装模式曾把 C:\ProgramData\Sage 当默认路径预填）。
+  const protectedRoots = [
+    env.WINDIR,
+    env.PROGRAMFILES,
+    env['PROGRAMFILES(X86)'],
+    env.ProgramData ?? env.PROGRAMDATA,
+  ].filter((p): p is string => Boolean(p && p.trim()));
   for (const root of protectedRoots) {
     if (contains(root, normalized) || contains(normalized, root)) {
       return { ok: false, reason: 'protected-system-path' };

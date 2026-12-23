@@ -195,7 +195,7 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 指针：`HKCU\Software\Sage` 值 `UserDataDir`（REG_SZ，每用户安装下 32/64 位共享）。
 
 - NSIS 安装页（`build/installer.nsh` `customPageAfterChangeDir`）写入；静默安装支持 `/DATADIR=<path>`。
-- `electron/bootstrapUserData.ts` 是 `main.ts` 中紧跟 `electron` 的首个副作用 import（必须早于 `crashGuard`/`logger`，二者模块加载即调用 `app.getPath('userData')`）：读指针 → 校验（盘符根/UNC/userProfile/安装目录/系统目录守卫）→ `app.setPath('userData', R)` → 写 `.sage-userdata` 所有权 marker → 导出 `SAGE_HOME`。校验失败按默认路径启动并在日志 `main: userData bootstrap` 中记录原因。
+- `electron/bootstrapUserData.ts` 是 `main.ts` 中紧跟 `electron` 的首个副作用 import（必须早于 `crashGuard`/`logger`，二者模块加载即调用 `app.getPath('userData')`）：读指针 → 校验（盘符根/UNC/userProfile/安装目录/系统目录守卫，含 ProgramData）→ `app.setPath('userData', R)` → 写 `.sage-userdata` 所有权 marker → 导出 `SAGE_HOME`。校验失败按默认路径启动并在日志 `main: userData bootstrap` 中记录原因。
 - 打包启动器 `resources/SageDoctor.cmd` / `SageWeb.cmd` / `SageCLI.cmd` 同样读指针并设置 `SAGE_USER_DATA_DIR` / `SAGE_DB_PATH` / `SAGE_HOME`。
 - 后端统一解析：`backend/utils/sage_home.py` —— `sage_home()` = `SAGE_HOME` env > `~/.sage`；`sage_user_root()` = `SAGE_HOME` > `SAGE_USER_DATA_DIR` > `~/.sage`（供历史上前者优先的站点）。
 - 指针缺失或等于默认 `%APPDATA%\Sage`（不区分大小写）→ 行为与历史完全一致（不注入 `SAGE_HOME`，既有 `~/.sage` 数据不受影响）。
@@ -203,8 +203,9 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 ### 9.2 安装期行为
 
 - 向导在安装目录页之后显示「用户数据位置」页（`--updated` 升级跳过）；文本框预填已存指针或默认路径。
-- 校验：盘符根、UNC、用户主目录本身/祖先、默认目录重叠、安装目录（同时检查 `$INSTDIR` 与 `$INSTDIR\${APP_FILENAME}` 两种补全形态）重叠、系统目录（WINDIR/SYSDIR/Program Files*）、AppData 根；非空目录必须含 `sage.db` 或 `.sage-userdata`。
-- 已有默认位置数据且选了新目录：`robocopy /E` 复制（不移动；原目录保留为备份，失败则不写指针）。
+- 默认路径 = **当前用户** Roaming AppData`\Sage`（经 `SHGetFolderPathW(CSIDL_APPDATA|CREATE)` 取得，`SageUserShellFolders`）。不能用 `$APPDATA`：「所有用户」安装模式下 electron-builder 会 `SetShellVarContext all`，`$APPDATA`/`$LOCALAPPDATA` 变成 `C:\ProgramData`（2026-12-23 修复：曾把不存在的 `C:\ProgramData\Sage` 当默认预填，随后校验误报「目录  非空且不是 Sage 数据目录」）。
+- 校验：路径规范化走 `kernel32::GetFullPathNameW`（不要求目录已存在——NSIS 内建 `GetFullPathName` 对不存在的路径输出空串并置错误标志，曾致空串穿透守卫）；盘符根、UNC、用户主目录本身/祖先、默认目录重叠、安装目录（同时检查 `$INSTDIR` 与 `$INSTDIR\${APP_FILENAME}` 两种补全形态）重叠、系统目录（WINDIR/SYSDIR/Program Files*/**ProgramData 子树**）、当前用户 AppData 根（`SHGetFolderPathW`，同上不受 shell 上下文影响）；非空目录必须含 `sage.db` 或 `.sage-userdata`。
+- 已有默认位置数据且选了新目录：`robocopy /E` 复制（不移动；原目录保留为备份，失败则不写指针；源取当前用户 Roaming AppData`\Sage`）。
 - 成功：`CreateDirectory` + `.sage-userdata` marker + `WriteRegStr HKCU Software\Sage UserDataDir <R>`。显式选择默认 → `DeleteRegValue`。
 - 静默安装未带 `/DATADIR=` → 不改动既有指针（升级安全）。
 
@@ -213,9 +214,9 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 `customUnInstall` → `un.SageCleanupUserData`（`build/installer.nsh`）：
 
 - `--updated`（升级流程调起卸载器，由自带 `IsUpdatedParam` / `un.IsUpdatedParam` 以 `GetOptions "--updated"` 匹配）→ 直接返回，不询问不删除。
-- 交互：`MessageBox MB_YESNO|MB_DEFBUTTON2`（**默认「否」= 保留**），列出将删路径（数据目录 + 配置目录 + 自定义时遗留的旧默认目录）。
+- 交互：`MessageBox MB_YESNO|MB_DEFBUTTON2`（**默认「否」= 保留**），列出将删路径（数据目录 + 配置目录 + 自定义时遗留的旧默认目录）。默认目录同样取当前用户 Roaming AppData（`SHGetFolderPathW`），不受卸载 shell 上下文影响。
 - 静默卸载默认保留；`/CLEAN_DATA` 显式清理。
-- 删除守卫（逐目录）：非空非盘符根、非 reparse point（`GetFileAttributesW & 0x400`）、不与 `$INSTDIR`/`$PROFILE`（含祖先）/系统目录/AppData 根重叠、必须含所有权 marker（`sage.db` / `.sage-userdata` / `SAGE.md` / `skills` / `personas` / `literature_sites` / `workflows`）。
+- 删除守卫（逐目录）：非空非盘符根、非 reparse point（`GetFileAttributesW & 0x400`）、不与 `$INSTDIR`/`$PROFILE`（含祖先）/系统目录/**ProgramData 子树**/当前用户 AppData 根重叠、必须含所有权 marker（`sage.db` / `.sage-userdata` / `SAGE.md` / `skills` / `personas` / `literature_sites` / `workflows`）。
 - 删除用 `cmd /c rd /s /q`（对 junction 只删链接本身，不进入目标）；跳过/失败逐条写入 `%TEMP%\Sage-uninstall-report.txt` 并 DetailPrint。
 - 无论保留或清理：删除 `HKCU\Software\Sage` 指针。
 - **不使用** electron-builder `deleteAppDataOnUninstall`（无提示、`RMDir /r` 无守卫、不覆盖 `~/.sage`）。

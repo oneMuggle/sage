@@ -48,6 +48,42 @@ describe('NSIS installer: user data dir page', () => {
     expect(fn).toContain('Call IsUpdatedParam');
     expect(fn).toContain('Abort');
   });
+
+  it('computes the default data dir from the current-user shell folder, not $APPDATA', () => {
+    // 「所有用户」安装模式（SetShellVarContext all）下 $APPDATA 是
+    // C:\ProgramData —— 2026-12-23：页面把 C:\ProgramData\Sage 当默认预填，
+    // 其不存在又触发 GetFullPathName 空串误报。默认值必须走
+    // SHGetFolderPathW(CSIDL_APPDATA|CSIDL_FLAG_CREATE=0x801a)。
+    expect(installer).toContain('SageUserShellFolders');
+    expect(installer).toContain('shell32::SHGetFolderPathW');
+    expect(installer).toContain('0x801a');
+    expect(installer).not.toMatch(/StrCpy \$SageDataDirDefault "\$APPDATA/);
+    expect(installer).not.toMatch(/StrCpy \$SageUnDataDir "\$APPDATA/);
+  });
+
+  it('normalizes candidate paths without requiring existence (kernel32 GetFullPathNameW)', () => {
+    // NSIS 内建 GetFullPathName 要求路径已存在（exec.c EW_GETFULLPATHNAME
+    // 会 file_exists 检查，失败清空输出）—— 空串会绕过全部守卫并把
+    // "$R0\*.*" 扫成 `\*.*`（当前盘根），误报「目录  非空且不是 Sage 数据目录」。
+    const idx = installer.indexOf('Function SageValidateDataDir');
+    expect(idx).toBeGreaterThan(-1);
+    const fn = installer.slice(idx, installer.indexOf('FunctionEnd', idx));
+    expect(fn).toContain('kernel32::GetFullPathNameW');
+    expect(fn).not.toContain('GetFullPathName $0 "$R0"');
+    expect(fn).toContain('无法解析目录路径');
+  });
+
+  it('rejects the ProgramData subtree (shared machine dir, not per-user writable)', () => {
+    // ProgramData 经 SHGetFolderPathW(CSIDL_COMMON_APPDATA|CREATE=0x8023) 取得
+    // ——「所有用户」安装模式曾把 C:\ProgramData\Sage 当默认预填。
+    expect(installer).toContain('0x8023');
+    const vIdx = installer.indexOf('Function SageValidateDataDir');
+    const vFn = installer.slice(vIdx, installer.indexOf('FunctionEnd', vIdx));
+    expect(vFn).toContain('$R3');
+    const dIdx = installer.indexOf('Function un.SageDeleteDataDir');
+    const dFn = installer.slice(dIdx, installer.indexOf('FunctionEnd', dIdx));
+    expect(dFn).toContain('$R3');
+  });
 });
 
 describe('NSIS uninstaller: optional user data cleanup', () => {
