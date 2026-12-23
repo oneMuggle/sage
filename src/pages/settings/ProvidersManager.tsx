@@ -81,6 +81,10 @@ export function ProvidersManager(): JSX.Element {
   const [projectId, setProjectId] = useState('');
   const [manifestUrl, setManifestUrl] = useState('');
   const [publicKey, setPublicKey] = useState('');
+  // 2026-12-22: GitHub 源的 tag 排除正则（逗号分隔，防误选 -win7 之类的
+  // 分支构建）与资产签名校验开关（新源默认 fail-closed）。
+  const [excludeTagPatterns, setExcludeTagPatterns] = useState('');
+  const [requireArtifactSignature, setRequireArtifactSignature] = useState(true);
 
   const resetAddForm = () => {
     setProviderType('github');
@@ -92,6 +96,8 @@ export function ProvidersManager(): JSX.Element {
     setProjectId('');
     setManifestUrl('');
     setPublicKey('');
+    setExcludeTagPatterns('');
+    setRequireArtifactSignature(true);
   };
 
   const refresh = async (): Promise<void> => {
@@ -155,7 +161,9 @@ export function ProvidersManager(): JSX.Element {
   const handleSubmitAdd = async (): Promise<void> => {
     const config: Record<string, unknown> = {
       channelMap: { stable: true, beta: true, alpha: true },
-      requireArtifactSignature: false,
+      // 2026-12-22: 非 generic-http 源默认开启资产签名校验（fail-closed）；
+      // generic-http 恒为 true（协议要求）。
+      requireArtifactSignature: providerType === 'generic-http' ? true : requireArtifactSignature,
     };
     if (providerType === 'github' || providerType === 'gitee') {
       config.owner = owner.trim();
@@ -168,7 +176,13 @@ export function ProvidersManager(): JSX.Element {
     } else if (providerType === 'generic-http') {
       config.manifestUrl = manifestUrl.trim();
       config.publicKey = publicKey.trim();
-      config.requireArtifactSignature = true;
+    }
+    if (providerType === 'github') {
+      const patterns = excludeTagPatterns
+        .split(',')
+        .map((pattern) => pattern.trim())
+        .filter((pattern) => pattern.length > 0);
+      if (patterns.length > 0) config.excludeTagPatterns = patterns;
     }
 
     setBusyId('__add__');
@@ -392,6 +406,38 @@ export function ProvidersManager(): JSX.Element {
                   />
                 </div>
               </div>
+            )}
+
+            {providerType === 'github' && (
+              <div>
+                <label htmlFor="provider-exclude-tags" className="block text-text-secondary mb-1">
+                  {t('settings.providers.field.exclude_tags')}
+                </label>
+                <input
+                  id="provider-exclude-tags"
+                  data-testid="provider-exclude-tags-input"
+                  type="text"
+                  value={excludeTagPatterns}
+                  onChange={(e) => setExcludeTagPatterns(e.target.value)}
+                  placeholder="-win7$"
+                  className="w-full px-2.5 py-1.5 rounded-radius-sm border border-border bg-surface text-text font-mono"
+                />
+                <p className="mt-1 text-2xs text-text-muted">
+                  {t('settings.providers.field.exclude_tags_help')}
+                </p>
+              </div>
+            )}
+
+            {providerType !== 'generic-http' && (
+              <label className="flex items-center gap-2 text-text-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="provider-require-signature-input"
+                  checked={requireArtifactSignature}
+                  onChange={(e) => setRequireArtifactSignature(e.target.checked)}
+                />
+                <span>{t('settings.providers.field.require_signature')}</span>
+              </label>
             )}
 
             {providerType !== 'generic-http' && (

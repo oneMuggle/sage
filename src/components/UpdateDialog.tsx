@@ -132,6 +132,21 @@ export function UpdateDialog() {
         /* ignore — rollback button stays disabled */
       });
 
+    // 2026-12-22: 初始状态 hydration —— 弹窗只订阅增量事件，后台调度器或
+    // 上次会话产生的可用更新需要主动拉一次快照才会显示。
+    const initialPromise = window.electronAPI?.updates?.getState?.();
+    if (initialPromise) {
+      void initialPromise
+        .then((initial) => {
+          if (!mountedRef.current || !initial) return;
+          // 事件可能先到：已有更实时的 state 时不覆盖。
+          setState((current) => current ?? initial);
+        })
+        .catch(() => {
+          /* ignore — 保持仅事件驱动 */
+        });
+    }
+
     return unlisten;
   }, []);
 

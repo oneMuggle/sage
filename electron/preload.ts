@@ -66,6 +66,8 @@ import type { CheckResult } from './updateManager';
 import type { UpdateStateChangedEvent } from './updateIpc';
 import type { DataDirMigrateResult, DataDirState } from './dataDirIpc';
 import type { UpdateChannel, UpdateConfig, UpdateStrategy } from './updateConfig';
+import type { UpdateState } from './updateState';
+import type { RemoteChangelogResult } from './remoteChangelog';
 import type { LogLevel } from '../src/shared/log/levels';
 
 /** UnlistenFn signature mirrors Tauri 2.x for drop-in Phase 2 compatibility. */
@@ -556,6 +558,7 @@ const electronAPI = {
       ipcRenderer.invoke('update:set-channel', channel) as Promise<void>,
     setConfigPatch: (patch: Partial<UpdateConfig>) =>
       ipcRenderer.invoke('update:set-config-patch', patch) as Promise<UpdateConfig>,
+    getState: () => ipcRenderer.invoke('update:get-state') as Promise<UpdateState>,
     checkWith: (providerId: string, channel?: string) =>
       ipcRenderer.invoke('update:check-with', {
         providerId,
@@ -872,6 +875,13 @@ const electronAPI = {
    */
   changelogAPI: {
     read: (): Promise<string> => ipcRenderer.invoke('sage:changelog:read') as Promise<string>,
+    // 2026-12-22: 远端 CHANGELOG 拉取（缓存/本地兜底见返回的 source 字段）。
+    // force=true（手动刷新）跳过主进程 6h TTL 短路。
+    readRemote: (force?: boolean): Promise<RemoteChangelogResult> =>
+      ipcRenderer.invoke(
+        'sage:changelog:read-remote',
+        force ? { force: true } : undefined,
+      ) as Promise<RemoteChangelogResult>,
     readReleaseNotes: (version: string): Promise<string | null> =>
       ipcRenderer.invoke('sage:changelog:read-release-notes', version) as Promise<string | null>,
     listReleaseNotes: (): Promise<string[]> =>

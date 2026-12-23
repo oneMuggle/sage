@@ -3,7 +3,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { I18nProvider } from '../../../shared/lib/i18n';
-import { ProvidersManager, formatProvidersListJson, formatProvidersListMarkdown } from '../ProvidersManager';
+import {
+  ProvidersManager,
+  formatProvidersListJson,
+  formatProvidersListMarkdown,
+} from '../ProvidersManager';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -16,8 +20,22 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const defaultList = [
-  { id: 'a', type: 'github' as const, displayName: 'G1', enabled: true, isDefault: true, config: {} },
-  { id: 'b', type: 'gitee' as const, displayName: 'G2', enabled: true, isDefault: false, config: {} },
+  {
+    id: 'a',
+    type: 'github' as const,
+    displayName: 'G1',
+    enabled: true,
+    isDefault: true,
+    config: {},
+  },
+  {
+    id: 'b',
+    type: 'gitee' as const,
+    displayName: 'G2',
+    enabled: true,
+    isDefault: false,
+    config: {},
+  },
 ];
 
 beforeEach(() => {
@@ -129,5 +147,38 @@ describe('ProvidersManager', () => {
 
     renderManager();
     await screen.findByTestId('provider-row-a');
+  });
+
+  it('submits excludeTagPatterns and fail-closed requireArtifactSignature for github providers (2026-12-22)', async () => {
+    renderManager();
+    await screen.findByTestId('provider-row-a');
+
+    fireEvent.click(screen.getByTestId('providers-add-button'));
+    await screen.findByTestId('providers-add-dialog');
+    fireEvent.change(screen.getByTestId('provider-display-name-input'), {
+      target: { value: 'GH' },
+    });
+    fireEvent.change(screen.getByTestId('provider-owner-input'), {
+      target: { value: 'oneMuggle' },
+    });
+    fireEvent.change(screen.getByTestId('provider-repo-input'), {
+      target: { value: 'sage' },
+    });
+    fireEvent.change(screen.getByTestId('provider-exclude-tags-input'), {
+      target: { value: '-win7$, -lts$' },
+    });
+    fireEvent.click(screen.getByTestId('providers-submit-add'));
+
+    await waitFor(() =>
+      expect(mocks.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'github',
+          config: expect.objectContaining({
+            requireArtifactSignature: true,
+            excludeTagPatterns: ['-win7$', '-lts$'],
+          }),
+        }),
+      ),
+    );
   });
 });

@@ -321,4 +321,27 @@ describe('UpdateDialog', () => {
     await emitState({ type: 'state', state });
     await screen.findByTestId('update-dialog');
   });
+
+  it('挂载时经 updates.getState() hydration 已有可用更新 (2026-12-22)', async () => {
+    const getState = vi.fn().mockResolvedValue(
+      updateState({
+        availableUpdate: { version: '2.0.0', releaseNotes: '远端说明' },
+      }),
+    );
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      updates: {
+        download: mocks.download,
+        install: mocks.install,
+        rollback: mocks.rollback,
+        canRollback: mocks.canRollback,
+        onStateChanged: mocks.onStateChanged,
+        getState,
+      },
+    };
+    renderDialog();
+
+    await waitFor(() => expect(getState).toHaveBeenCalled());
+    expect(await screen.findByTestId('update-dialog')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/2\.0\.0/)).toBeInTheDocument());
+  });
 });

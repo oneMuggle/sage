@@ -637,7 +637,7 @@ export const settingsRegistry: Record<string, SettingMetadata> = {
     '更新策略',
     '手动检查、自动下载或自动安装',
     'electron',
-    'auto-download',
+    'manual',
     [
       { value: 'manual', label: '手动检查' },
       { value: 'auto-download', label: '自动下载' },
