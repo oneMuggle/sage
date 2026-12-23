@@ -3,11 +3,11 @@
 // Scroll reveal
 const observerOptions = {
   threshold: 0.1,
-  rootMargin: '0px 0px -50px 0px'
+  rootMargin: '0px 0px -50px 0px',
 };
 
 const observer = new IntersectionObserver((entries) => {
-  entries.forEach(entry => {
+  entries.forEach((entry) => {
     if (entry.isIntersecting) {
       entry.target.style.opacity = '1';
       entry.target.style.transform = 'translateY(0)';
@@ -15,12 +15,14 @@ const observer = new IntersectionObserver((entries) => {
   });
 }, observerOptions);
 
-document.querySelectorAll('.feature-card, .arch-layer, .principle, .slide-copy, .slide-visual').forEach(el => {
-  el.style.opacity = '0';
-  el.style.transform = 'translateY(20px)';
-  el.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
-  observer.observe(el);
-});
+document
+  .querySelectorAll('.feature-card, .arch-layer, .principle, .slide-copy, .slide-visual')
+  .forEach((el) => {
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(20px)';
+    el.style.transition = 'opacity 0.5s ease, transform 0.5s ease';
+    observer.observe(el);
+  });
 
 // Slideshow controls
 const slidesContainer = document.getElementById('slides');
@@ -51,7 +53,7 @@ function updateSlideState() {
   // Re-trigger observer for the new slide's elements
   const activeSlide = slidesContainer.querySelectorAll('.slide')[currentSlide];
   if (activeSlide) {
-    activeSlide.querySelectorAll('.slide-copy, .slide-visual').forEach(el => {
+    activeSlide.querySelectorAll('.slide-copy, .slide-visual').forEach((el) => {
       el.style.opacity = '0';
       el.style.transform = 'translateY(20px)';
       requestAnimationFrame(() => observer.observe(el));
@@ -59,11 +61,11 @@ function updateSlideState() {
   }
 }
 
-slideTabs.forEach(tab => {
+slideTabs.forEach((tab) => {
   tab.addEventListener('click', () => goToSlide(parseInt(tab.dataset.slide)));
 });
 
-slideDots.forEach(dot => {
+slideDots.forEach((dot) => {
   dot.addEventListener('click', () => goToSlide(parseInt(dot.dataset.slide)));
 });
 
