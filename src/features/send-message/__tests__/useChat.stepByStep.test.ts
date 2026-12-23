@@ -142,6 +142,11 @@ describe('useChat — step-by-step 流式显示 (2026-10-21)', () => {
   it('keeps the streaming reply visible after switching away and back (Bug #1)', async () => {
     const result = await startStream();
     await emitEvent({ state: 'content_delta', iteration: 1, content: '流式正文' });
+    // 2026-12-23 合批：等 50ms flush 窗口把增量落入 store 后再切会话。
+    await waitFor(() => {
+      const assistants = assistantMessages(result.current.messages);
+      expect(assistants[0]?.content).toContain('流式正文');
+    });
 
     // 切到别的会话 —— loadMessages 把 store.messages 换成别的会话的消息
     await act(async () => {
@@ -263,9 +268,7 @@ describe('useChat — step-by-step 流式显示 (2026-10-21)', () => {
     });
 
     // step 0 只应出现一次（服务端行 + 本地 completedSteps 快照不应叠加）
-    const stepZero = assistantMessages(result.current.messages).filter(
-      (m) => m.step_index === 0,
-    );
+    const stepZero = assistantMessages(result.current.messages).filter((m) => m.step_index === 0);
     expect(stepZero).toHaveLength(1);
   });
 
@@ -380,9 +383,9 @@ describe('useChat — step-by-step 流式显示 (2026-10-21)', () => {
 
     // step_done 后新建的下一步占位行没有产出真实内容 → finishStream 必须清扫。
     await waitFor(() => {
-      expect(
-        result.current.messages.every((m) => !isIntermediatePlaceholderText(m.content)),
-      ).toBe(true);
+      expect(result.current.messages.every((m) => !isIntermediatePlaceholderText(m.content))).toBe(
+        true,
+      );
     });
   });
 });

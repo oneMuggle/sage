@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_SETTINGS } from '../../../entities/setting/types';
@@ -79,8 +79,11 @@ describe('reattach ownership and teardown', () => {
       emit({ state: 'reasoning_delta', reasoning: 'x' });
       emit({ state: 'reasoning_delta', reasoning: 'y' });
     });
-    expect(slots().streaming?.content).toBe('ab');
-    expect(slots().streaming?.reasoning).toBe('xy');
+    // 2026-12-23 合批（重接路径）：等 50ms flush 窗口落盘。
+    await waitFor(() => {
+      expect(slots().streaming?.content).toBe('ab');
+      expect(slots().streaming?.reasoning).toBe('xy');
+    });
     act(() => emit({ state: 'reasoning_final', reasoning: 'final thought' }));
     expect(slots().streaming?.reasoning).toBe('final thought');
     act(() => {
