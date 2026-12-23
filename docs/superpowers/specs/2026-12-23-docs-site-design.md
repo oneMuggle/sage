@@ -1,7 +1,7 @@
 # Sage 文档站（docs-site）设计
 
 - 日期：2026-12-23
-- 状态：已确认，实施中
+- 状态：已实施（2026-12-23）
 - 参考：https://deepseek-harness.github.io/deepseek-harness/guide/quickstart（VitePress 结构：guide / develop / reference）
 
 ## 背景与目标
@@ -100,3 +100,14 @@ docs-site/
 - **Pages 权限**：`gh api` 可能无 admin 权限启用 Pages → 手工开启指引兜底。
 - **内容过时**：文档站与代码漂移 → 各页遵循"以代码事实为准"，reference/links.md 指向权威章节。
 - **npm 依赖新增**（vitepress）→ 独立 lockfile 不进依赖审计；若日后纳入审计需单独评估豁免。
+
+## 实施记录（2026-12-23）
+
+- `docs-site/` 建成：VitePress 1.6.4，首页 + guide 11 篇 + develop 6 篇 + reference 3 篇（20 页）
+- 本地验证：`npm run docs:build` 通过（dead-link 全过）；Playwright 冒烟通过
+  （首页 6 特性卡、hero/侧边栏/导航跳转、本地搜索 `PRISMA` 命中、375px 无横向溢出、零 console 报错）
+- `.github/workflows/docs.yml` 就绪（build → deploy-pages，node 22.12，独立 concurrency `docs-pages`）
+- GitHub Pages 已通过 API 启用（`build_type: workflow`，https://onemuggle.github.io/sage/）
+- 备注：根 `.gitignore` 的 `reference/` 非锚定规则会忽略 `docs-site/reference/`，
+  已在 `docs-site/.gitignore` 用 `!reference/` 覆盖
+- 备注：`docs-site/postcss.config.js` 空插件隔断根 Tailwind postcss 配置向子目录传播
