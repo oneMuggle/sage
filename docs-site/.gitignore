@@ -1,3 +1,5 @@
 node_modules/
 .vitepress/cache/
 .vitepress/dist/
+# 覆盖仓库根 .gitignore 的非锚定 `reference/`（根目录参考素材），本站 reference 目录需要入库
+!reference/
