@@ -95,3 +95,12 @@ missing_sides / minor_major_boundary` 等语义期望。
   - `figure_trace`（6 例：解析 / 缺 key block / 含糊 transformation / 空 limitations advisory / 双向核对正反）；
   - `presentation_qa`（5 例：五档分类 + 文本框估算 sparse/overflow）。
   总计 **27 类 140 例**全绿；`benchmark.py` 744 行内。
+
+## 十、M4 批次扩容：28 类 163 例（2026-12-22）
+
+- 新增 1 类 `patent_line`（23 例，评估器拆到 `benchmark_ext_m4.py`，按 `op` 分派：
+  route 7 / merge_rounds 1 / pool 1 / d1 2 / gate 4 / features 2 / disclosure 2 /
+  chart 2 / revision 2）：子技能路由与须点名门控、查新两轮去重合并、无摘要精排封顶、
+  D1 日期门与未钉住、三态门禁与降级、逐特征表 F 号口径、交底书自检、对照表空证据降强、
+  修订记录 append-only。期望键白名单 `EXT_EXPECTED_KEYS["patent_line"]`；
+  总计 **28 类 163 例**全绿。

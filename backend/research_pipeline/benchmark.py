@@ -79,6 +79,7 @@ from backend.research_pipeline.benchmark_ext_m3 import (
     eval_source_pool,
     eval_sxs_eval,
 )
+from backend.research_pipeline.benchmark_ext_m4 import eval_patent_line
 from backend.research_pipeline.integrity_modes import (
     check_citation_grounding,
     parse_verdict_detail,
@@ -122,6 +123,7 @@ GATE_KINDS = (
     "perspective_queries",
     "figure_trace",
     "presentation_qa",
+    "patent_line",
 )
 
 
@@ -457,6 +459,7 @@ _EVALUATORS = {
     "perspective_queries": eval_perspective_queries,
     "figure_trace": eval_figure_trace,
     "presentation_qa": eval_presentation_qa,
+    "patent_line": eval_patent_line,
 }
 
 
