@@ -164,9 +164,7 @@ describe('parseAgentErrorLimit — agent/source fields (2026-10-29)', () => {
   });
 
   it('keeps decimal precision when new fields present', () => {
-    const parsed = parseAgentErrorLimit(
-      'spend_limit_exceeded (limit=50.00, agent=primary)',
-    );
+    const parsed = parseAgentErrorLimit('spend_limit_exceeded (limit=50.00, agent=primary)');
     expect(parsed?.value).toBe(50);
     expect(parsed?.text).toBe('50.00');
     expect(parsed?.agent).toBe('primary');
@@ -221,8 +219,36 @@ describe('mapLLMErrorToText (regression — agent codes must not leak in)', () =
 
   it('keeps existing LLM transport mappings intact', () => {
     expect(mapLLMErrorToText(err({ type: 'auth_failed' }))).toMatch(/API Key/);
-    expect(mapLLMErrorToText(err({ type: 'network_error' }))).toMatch(/网络/);
-    expect(mapLLMErrorToText(err({ type: 'timeout' }))).toMatch(/超时/);
+    // 2026-12-24: network_error / timeout 优先展示后端 detail；message 为空时回落静态文案
+    expect(mapLLMErrorToText(err({ type: 'network_error', message: '' }))).toMatch(/网络/);
+    expect(mapLLMErrorToText(err({ type: 'timeout', message: '' }))).toMatch(/超时/);
+  });
+
+  it('prefers backend detail message for network/timeout/server/parsing/unknown', () => {
+    const networkDetail =
+      'LLM 连接中断: peer closed connection (incomplete chunked read)（流式响应被对端提前关闭…）';
+    expect(mapLLMErrorToText(err({ type: 'network_error', message: networkDetail }))).toBe(
+      networkDetail,
+    );
+    const timeoutDetail =
+      'LLM 代理超时：上游长时间未返回任何数据。可在「设置 → 基础 → LLM 代理超时」中调大超时时间';
+    expect(mapLLMErrorToText(err({ type: 'timeout', message: timeoutDetail }))).toBe(timeoutDetail);
+    expect(
+      mapLLMErrorToText(err({ type: 'server_error', message: 'LLM 服务端错误 (HTTP 502)' })),
+    ).toBe('LLM 服务端错误 (HTTP 502)');
+    expect(
+      mapLLMErrorToText(err({ type: 'parsing_error', message: 'LLM 响应格式异常: bad json' })),
+    ).toBe('LLM 响应格式异常: bad json');
+    const imageHint = '该模型可能不支持图片输入。请更换支持视觉的对话模型';
+    expect(mapLLMErrorToText(err({ type: 'unknown', message: imageHint }))).toBe(imageHint);
+  });
+
+  it('trims detail and keeps static text for auth_failed / rate_limited', () => {
+    expect(mapLLMErrorToText(err({ type: 'network_error', message: '  详情  ' }))).toBe('详情');
+    expect(mapLLMErrorToText(err({ type: 'auth_failed', message: 'raw' }))).toMatch(/API Key/);
+    expect(
+      mapLLMErrorToText(err({ type: 'rate_limited', message: 'raw', retry_after: 30 })),
+    ).toMatch(/30/);
   });
 
   it('still appends retry_after hint for rate_limited', () => {

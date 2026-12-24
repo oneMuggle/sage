@@ -75,6 +75,25 @@ describe('Message — truncation notice (B2)', () => {
     );
     expect(screen.queryByTestId('message-truncated')).toBeNull();
   });
+
+  it('shows an interrupted notice and continue button for mid-stream failure', () => {
+    const onContinue = vi.fn();
+    const { unmount } = render(
+      withI18n(
+        <Message message={assistant({ finish_reason: 'interrupted' })} onContinue={onContinue} />,
+      ),
+    );
+    expect(screen.getByTestId('message-interrupted')).toHaveTextContent('生成中断，内容可能不完整');
+    expect(screen.queryByTestId('message-truncated')).toBeNull();
+    fireEvent.click(screen.getByTestId('continue-generating'));
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // 非最后一条（无 onContinue）仍显示中断提示，但不显示按钮
+    render(withI18n(<Message message={assistant({ finish_reason: 'interrupted' })} />));
+    expect(screen.getByTestId('message-interrupted')).toBeInTheDocument();
+    expect(screen.queryByTestId('continue-generating')).toBeNull();
+  });
 });
 
 describe('Message — read aloud (B1)', () => {

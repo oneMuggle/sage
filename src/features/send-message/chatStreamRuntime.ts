@@ -446,7 +446,14 @@ export function useChatReattachAndBtw(params: {
         if (finalContent !== null) {
           updateMessage(assistantId, { content: finalContent });
         } else if (errText) {
-          updateMessage(assistantId, { content: `[错误] ${errText}` });
+          if (acc) {
+            // 2026-12-24: 首字后流中断 —— 保留已累积正文并标记 interrupted
+            // （与后端 partial 落库行同标记；loadMessages 对账后以服务端行为准，
+            // 渲染「生成中断」提示 +「继续生成」），不再用错误文案覆盖已输出内容。
+            updateMessage(assistantId, { content: acc, finish_reason: 'interrupted' });
+          } else {
+            updateMessage(assistantId, { content: `[错误] ${errText}` });
+          }
         }
         useChatStreamStore.getState().clearStream(sid, assistantId);
         useChatStreamStore.getState().resetToolCalls(sid);

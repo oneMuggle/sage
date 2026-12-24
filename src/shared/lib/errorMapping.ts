@@ -28,10 +28,33 @@ const STATIC_MESSAGES: Record<LLMErrorTypeFE, string> = {
   unknown: '未知错误',
 };
 
+/**
+ * 后端 `message` 比静态文案更具体的错误类型：优先展示 trim 后的 message，
+ * 空/缺失时才回落静态文案。
+ *
+ * 2026-12-24: 与 SSE failed 事件透传 `err.message` 的口径统一 —— 此前
+ * network_error 一律显示静态「无法连接到 LLM 服务，请检查网络」，丢掉了后端
+ * 新增的「LLM 连接中断: …（…检查上游网关的读超时配置）」等可操作提示；
+ * timeout / unknown 同理（代理超时可操作文案、模型不支持图片提示、HTTP 状态码）。
+ * auth_failed / rate_limited 的静态文案更完整（含「请在设置中检查」/ retry_after
+ * 建议），保持静态。
+ */
+const PREFER_DETAIL_TYPES: ReadonlySet<LLMErrorTypeFE> = new Set([
+  'network_error',
+  'timeout',
+  'server_error',
+  'parsing_error',
+  'unknown',
+]);
+
 export function mapLLMErrorToText(err: LLMErrorResponse): string {
   const base = STATIC_MESSAGES[err.type];
   if (err.type === 'rate_limited' && err.retry_after) {
     return `${base}（建议 ${err.retry_after} 秒后重试）`;
+  }
+  const detail = typeof err.message === 'string' ? err.message.trim() : '';
+  if (PREFER_DETAIL_TYPES.has(err.type) && detail) {
+    return detail;
   }
   return base ?? err.message;
 }
@@ -98,20 +121,16 @@ const ITERATION_LIMIT_SOURCE_LABELS: Record<string, string> = {
 
 /** 上限来源层级 → 用户该去哪调。 */
 const ITERATION_LIMIT_HINTS: Record<string, string> = {
-  'orch.global':
-    '可在「设置 → 编排 → Agent 迭代次数上限」调高后重试，或拆分任务减少往返。',
-  profile:
-    '可在 Agent 编辑面板调整该 Agent 的最大迭代次数后重试，或拆分任务减少往返。',
+  'orch.global': '可在「设置 → 编排 → Agent 迭代次数上限」调高后重试，或拆分任务减少往返。',
+  profile: '可在 Agent 编辑面板调整该 Agent 的最大迭代次数后重试，或拆分任务减少往返。',
   explicit: '该上限由本次调用指定，可拆分任务减少往返后重试。',
-  default:
-    '可在「设置 → 编排 → Agent 迭代次数上限」调高后重试，或拆分任务减少往返。',
+  default: '可在「设置 → 编排 → Agent 迭代次数上限」调高后重试，或拆分任务减少往返。',
   dynamic:
     '自动预算已用完且进度审计未通过。可在「设置 → 编排 → 预算模式」调高各档预算或切换为固定模式后重试，也可直接回复「继续」沿用当前预算续跑。',
 };
 
 const DEFAULT_ITERATION_HINT =
   '可在「设置 → 编排 → Agent 迭代次数上限」调高后重试，或拆分任务减少往返。';
-
 
 /**
  * 上限值的中文单位。按错误码区分，裸码路径不查此表。
