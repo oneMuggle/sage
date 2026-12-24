@@ -66,6 +66,7 @@ import type { CheckResult } from './updateManager';
 import type { UpdateStateChangedEvent } from './updateIpc';
 import type { DataDirMigrateResult, DataDirState } from './dataDirIpc';
 import type { GpuPolicyState } from './gpuPolicyIpc';
+import { parseRendererPerfTier } from './rendererPerfTier';
 import type { UpdateChannel, UpdateConfig, UpdateStrategy } from './updateConfig';
 import type { UpdateState } from './updateState';
 import type { RemoteChangelogResult } from './remoteChangelog';
@@ -837,13 +838,11 @@ const electronAPI = {
     }>;
   },
 
-  /**
-   * 演示模式同步标志 (2026-08-27): main 进程在演示模式激活时经
-   * webPreferences.additionalArguments 注入 --sage-demo-mode=1。
-   * renderer 的 isDemoMode() 优先读它 — settings store 在首屏请求时尚未
-   * 从存储加载完成, 只读 store 会竞态漏拦截。
-   */
+  /** 演示模式同步标志 (2026-08-27): main 经 additionalArguments 注入 --sage-demo-mode=1
+   *  （settings store 首屏前未加载，isDemoMode() 优先读它避免竞态）。 */
   demoMode: process.argv.includes('--sage-demo-mode=1'),
+  /** 2026-12-24 (§248): 渲染性能档 — GPU 关闭的软件渲染注入（index.css 据此降级）。 */
+  perfTier: parseRendererPerfTier(process.argv),
 
   /**
    * P2-3.11 (2026-09-13): Artifacts 独立窗口。

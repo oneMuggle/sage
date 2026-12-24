@@ -159,7 +159,7 @@ export function ShikiCodeBlock({ language, children }: ShikiCodeBlockProps) {
         {/* 头部栏 */}
         <div
           data-testid="code-block-header"
-          className="sticky top-0 z-10 flex items-center justify-between px-3 py-1.5 bg-[#282c34]/95 backdrop-blur-sm border-b border-white/10 rounded-t-md text-ui-xs text-gray-300"
+          className="sticky top-0 z-10 flex items-center justify-between px-3 py-1.5 bg-[#282c34]/95 sage-backdrop-sm border-b border-white/10 rounded-t-md text-ui-xs text-gray-300"
         >
           <span className="font-mono">{language || 'text'}</span>
           {/* P20: 行数徽章 */}
@@ -228,7 +228,7 @@ export function ShikiCodeBlock({ language, children }: ShikiCodeBlockProps) {
             <button
               onClick={() => setFolded(false)}
               data-testid="code-expand"
-              className="absolute inset-x-0 bottom-2 mx-auto w-fit flex items-center gap-1 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 text-xs backdrop-blur-sm transition-colors"
+              className="absolute inset-x-0 bottom-2 mx-auto w-fit flex items-center gap-1 px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 text-xs sage-backdrop-sm transition-colors"
             >
               <ArrowDown className="w-3 h-3" />
               {t('codeBlock.expandLines').replace('{n}', String(lineCount))}

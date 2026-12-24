@@ -946,6 +946,8 @@ export interface ElectronAPI {
    * settings 加载完成前即可命中拦截。
    */
   demoMode?: boolean;
+  /** 2026-12-24 (§248): 渲染性能档 — 'software' 表示 GPU 关闭（index.css 按 data-perf 降级）。 */
+  perfTier?: 'software' | 'hardware';
   /** 更新日志 API — 读取 CHANGELOG.md 和用户友好的 release-notes */
   changelogAPI?: {
     read: () => Promise<string>;

@@ -150,12 +150,14 @@ export function SessionUsageBadge({ usage }: SessionUsageBadgeProps) {
 
       {open && (
         <span
-          className="absolute bottom-full left-0 z-50 mb-2 block w-80 rounded-lg border border-border bg-surface-overlay p-3 text-left shadow-xl backdrop-blur-sm"
+          className="absolute bottom-full left-0 z-50 mb-2 block w-80 rounded-lg border border-border bg-surface-overlay p-3 text-left shadow-xl sage-backdrop-sm"
           data-testid="session-usage-popover"
         >
           <span className="mb-2 flex items-center justify-between gap-1.5">
             <span className="text-xs font-medium text-text">{t('chat.status.usage')}</span>
-            <span className="shrink-0 truncate text-ui-2xs text-text-muted">{usage.session_id}</span>
+            <span className="shrink-0 truncate text-ui-2xs text-text-muted">
+              {usage.session_id}
+            </span>
           </span>
 
           <span className="block text-ui-2xs text-text-secondary">

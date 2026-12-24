@@ -253,6 +253,7 @@
 | 245 | [专利线扩展（对标 patent-disclosure-skill）](./245-patent-line.md) | `backend/patent/` 确定性底座（子技能路由 + 须点名门控 / 查新两轮召回 + D1 三态门禁 / 交底书六章自检 / 权利要求对照表 / 修订对话记录）+ shipped skill `patent-disclosure`（路由式 + 5 references 按需）+ `/api/v1/patent` 四端点 + benchmark `patent_line` 23 例（总计 28 类 163 例） |
 | 246 | [UI 流式渲染性能优化（增量合批 / 单次写入 / 重型块防抖 / 轮询守卫）](./246-ui-streaming-render-perf.md) | `streamDeltaCoalescer` 50ms/4KB 增量合批 + barrier（content/reasoning/tool_call_delta）；`applyStreamDelta` 单次 set 写入 + `setStreamingMeta` 相等守卫；Shiki 120ms / Mermaid 250ms 防抖（窗口内清旧快照）；`runDirectoryStore`/`taskCenterStore` 相等守卫；`deriveStreamMessages` 抽取；含 Win7 卡顿根因分析与后续路线 |
 | 247 | [GPU 策略分层（非 Win7 默认硬件加速 / Win7 保守软件路径 / 可切换开关）](./247-gpu-policy-tiers.md) | `electron/gpuPolicy.ts` 决策矩阵（非 legacy 默认开 / legacy 默认关 / `SAGE_DISABLE_GPU` > `SAGE_ENABLE_GPU` / 设置偏好 / packaged unclean 自动回落）+ flag 方案（软件路径与历史一致；GPU 路径仅留 `CalculateNativeWinOcclusion`）+ `gpu-policy.json` 持久化 + `gpu-policy:*` IPC + 设置页 `GpuAccelerationSection` |
+| 248 | [软件渲染 CSS 性能档（backdrop-blur 收口 / 动画降级 / 消息项 content-visibility）](./248-css-perf-tier.md) | `--sage-perf-tier=software` argv → preload `perfTier` → `html[data-perf='software']`；backdrop-filter 变量化 `.sage-backdrop-{sm,md,xs}`（软件档 none）；软件档动画/过渡 0.01ms + iteration-count 1；消息项 `.sage-cv-item` content-visibility:auto（160px 估算）；硬件档视觉不变 |
 | 横切关注点 | 本目录 15-203                                               |
 
 ---
