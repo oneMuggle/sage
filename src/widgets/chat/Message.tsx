@@ -1,5 +1,6 @@
 import { BookOpen, ChevronDown, FileText, Zap } from 'lucide-react';
 import { memo, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import type { Artifact } from '../../features/artifacts/artifactApi';
 import { MediaAttachment } from '../../features/chat/MediaAttachment';
@@ -9,6 +10,10 @@ import { useDisplayMode } from '../../features/chat/displayMode/useDisplayMode';
 import { getQuotableSelection } from '../../features/chat/selectionQuote';
 import { useRightPanelStore } from '../../features/right-panel/rightPanelStore';
 import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
+import {
+  buildStreamingOverlayMessage,
+  selectStreamingOverlaySlice,
+} from '../../features/send-message/streamSlotsView';
 import { THINKING_PLACEHOLDER } from '../../features/send-message/thinkingPlaceholder';
 import { copyToClipboard } from '../../shared/lib/clipboard';
 import { usePluginNames } from '../../shared/lib/hooks/usePluginNames';
@@ -97,7 +102,7 @@ interface MessageProps {
 // - 仅当 message 引用变、isStreaming 变化、knowledgeRefs/attachments 引用变时才重渲染
 // - 在每个 content_delta 触发 N 条历史消息重渲染的场景下,这是关键优化
 function MessageComponent({
-  message,
+  message: baseMessage,
   onFeedback,
   knowledgeRefs,
   attachments,
@@ -119,8 +124,23 @@ function MessageComponent({
 }: MessageProps) {
   const { t } = useI18n();
   const bubbleRef = useRef<HTMLDivElement | null>(null);
-  const isUser = message.role === 'user';
-  const isAssistant = message.role === 'assistant';
+  const isUser = baseMessage.role === 'user';
+  const isAssistant = baseMessage.role === 'assistant';
+  // 2026-12-24 (§249): 流式气泡叶子自订阅 —— 仅 streaming 槽位匹配的消息订阅
+  // content/reasoning/toolCalls/drafts 热字段（shallow 比较；切到其它消息后
+  // 引用变化或槽位清空返回共享 EMPTY 切片，不触发无关重渲染）。useChat 的
+  // messages 不再随内容 flush 重建（Chat 页零重渲染），实时覆盖在此合并。
+  const liveSlice = useChatStreamStore(
+    useShallow((s) =>
+      selectStreamingOverlaySlice(
+        s,
+        isAssistant && isStreaming === true ? baseMessage.session_id : null,
+        isAssistant && isStreaming === true ? baseMessage.id : null,
+      ),
+    ),
+  );
+  const liveOverlay = useMemo(() => buildStreamingOverlayMessage(liveSlice), [liveSlice]);
+  const message: MessageType = liveOverlay ? { ...baseMessage, ...liveOverlay } : baseMessage;
   // M2 (2026-11-07) 群聊：assistant 气泡显示实际发言专家的头像与名字。
   const agentDirectory = useAgentDirectory();
   const senderAgent = message.sender_agent_id

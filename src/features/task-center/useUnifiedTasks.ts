@@ -3,6 +3,7 @@
  * 每个挂载点各自执行 memo 计算；另用 ref + useEffect 维护后台会话首见时间。
  */
 import { useEffect, useMemo, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useEvolutionRunStore } from '../../entities/evolution/evolutionRunStore';
 import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
@@ -50,7 +51,29 @@ const ACTIVE_STATUSES = new Set(['queued', 'running', 'paused', 'awaiting_approv
 
 export function useUnifiedTasks(): UnifiedTasksResult {
   const registryTasks = useTaskCenterStore((s) => s.tasks);
-  const streamSessions = useChatStreamStore((s) => s.sessions);
+  // §249: 结构性订阅（useShallow 浅等）—— 流式 content/reasoning flush 不改
+  // 下列投影 → 任务中心 / 侧边栏角标不再按 flush 频率重渲染。
+  const streamActiveIds = useChatStreamStore(
+    useShallow((s) =>
+      Object.entries(s.sessions)
+        .filter(([, slots]) => slots.streaming != null)
+        .map(([sid]) => sid),
+    ),
+  );
+  const streamBoardSids = useChatStreamStore(
+    useShallow((s) =>
+      Object.entries(s.sessions)
+        .filter(([, slots]) => slots.taskBoard != null)
+        .map(([sid]) => sid),
+    ),
+  );
+  const streamBoards = useChatStreamStore(
+    useShallow((s) =>
+      Object.entries(s.sessions)
+        .filter(([, slots]) => slots.taskBoard != null)
+        .map(([, slots]) => slots.taskBoard!),
+    ),
+  );
   const lanes = useLaneBoardStore((s) => s.lanes);
   const directoryRuns = useRunDirectoryStore((s) => s.runs);
   const sessions = useStore((s) => s.sessions);
@@ -70,12 +93,8 @@ export function useUnifiedTasks(): UnifiedTasksResult {
   const streamStartsRef = useRef<Map<string, number>>(new Map());
 
   const activeStreamIds = useMemo(
-    () =>
-      Object.entries(streamSessions)
-        .filter(([, slots]) => slots.streaming != null)
-        .map(([id]) => id)
-        .filter((id) => id !== currentSessionId),
-    [streamSessions, currentSessionId],
+    () => streamActiveIds.filter((id) => id !== currentSessionId),
+    [streamActiveIds, currentSessionId],
   );
 
   // 维护首见时间：进入即记，退出即删
@@ -130,8 +149,9 @@ export function useUnifiedTasks(): UnifiedTasksResult {
     // 由 TaskCenter 直接"打开子代理线程"（定位到任务详情）。
     // M4.2: 同 id 的 canonical 行在此合并 —— canonical 定状态，内存补
     // liveStep / 待审批 / 真实会话标题。
-    for (const [sid, slots] of Object.entries(streamSessions)) {
-      const board = slots.taskBoard;
+    for (let i = 0; i < streamBoardSids.length; i += 1) {
+      const sid = streamBoardSids[i];
+      const board = streamBoards[i];
       if (!board) continue;
       const title = sessionTitle.get(sid) ?? sid;
       const planById = new Map(board.plan.map((p) => [p.task_id, p]));
@@ -211,7 +231,8 @@ export function useUnifiedTasks(): UnifiedTasksResult {
     offPeakTasks,
     jobs,
     evolutionRuns,
-    streamSessions,
+    streamBoardSids,
+    streamBoards,
     directoryRuns,
   ]);
 
