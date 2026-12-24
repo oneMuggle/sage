@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.99] - 2026-12-24
+
+### Added
+- feat(llm): 流中断 partial 落库 +「继续生成」与错误文案口径统一 (#4006)
+- feat(ui): 软件渲染 CSS 性能档——backdrop-blur 收口 / 动画降级 / 消息项 content-visibility (#4001)
+- feat(ui): GPU 策略分层——非 Win7 默认硬件加速 / Win7 保守软件路径 + 设置开关 + unclean 自动回落 (#3997)
+- feat(research): 专利线扩展（对标 patent-disclosure-skill）——子技能路由 / 查新两轮召回 + D1 三态门禁 / 交底自检 / 对照表 / 修订记录 (#3981)
+- feat(update): 自动更新与更新日志拉取——默认 manual 策略 + 定时检查调度器 + 远端 CHANGELOG (#3973)
+- feat(settings): 应用内「数据存储位置」——迁移数据目录（复制 + 重启生效） (#3966)
+
+### Fixed
+- fix(media): 附件上传 multipart 手工构造 + 联网工具 is_blocking 防事件循环阻塞 (#4000)
+- fix(llm): 对齐 LLM 代理读超时与请求预算头，消除流式 incomplete chunked read (#3998)
+- fix(installer): 「所有用户」安装模式数据目录页误报「非空」——默认路径取当前用户 Roaming + 路径规范化不要求存在 (#3983)
+
+### Changed
+- perf(ui): 流式渲染增量合批与冗余写入收敛（UI 卡顿优化 P0） (#3987)
+
 ## [v0.4.9-alpha.98] - 2026-12-22
 
 ### Added
