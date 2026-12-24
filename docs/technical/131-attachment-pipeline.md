@@ -498,3 +498,54 @@ _ATTACHMENT_EXT_RE = re.compile(r"^[a-z0-9]{1,16}$")
 | PDF 视觉通道 | 已完成「页标记文本 + 图表抽取 + 内联引用」（见 §156）；剩余：视觉模型逐页读图与命中页低 DPI 复核 |
 | 上下文计量 | `ContextMeter` 显示附件占 token，超 100k 截断时给 inline 提示 |
 | 编排 / 插话路径 | planner 提示词注入附件概要；插话请求支持 `attachment_media_ids` 或明确告知不含附件 |
+
+## 14. 上传 multipart 修复与事件循环防阻塞（2026-12-24）
+
+**现象**：输入框粘贴大段文本（≥2000 字或 ≥20 行，§220 的粘贴转附件）后，
+`粘贴文本.txt` 胶囊一直转圈不结束。定位出两个叠加根因。
+
+### 14.1 主进程 multipart 序列化失效（所有文档附件上传 422）
+
+`electron/mediaIpc.ts` 曾用 `formdata-node@6` 的规格 FormData 直接作
+`node-fetch@2` 的 `body`。node-fetch v2 不认识规格 FormData（只认
+`form-data` 包的 `getBoundary()` 流或 Node Stream），`Body()` 走
+`Buffer.from(String(body))` 兜底 —— 实际发出的是 16 字节字面量
+`"[object FormData]"`，Content-Type 被设成 `text/plain;charset=UTF-8`，
+FastAPI 的 `file: UploadFile = File(...)` 校验不到 multipart 字段，
+恒定返回 422 `{"detail":[{"type":"missing","loc":["body","file"]}]}`。
+选中即上传（`useFileUpload.startEagerUpload`）与发送兜底上传
+（`Chat.tsx` attachments 循环）都走该 IPC，全部受影响。
+
+**修复**：`buildAttachmentMultipart()` 手工拼 multipart Buffer（与
+`electron/specialistIpc.ts` / `skillsIpc.ts` 同模式，不用 formdata-node）：
+
+- boundary `----sage-<32 hex>`（`randomBytes(16)`）；
+- 文件名剥掉 `\r\n"` 后以 **UTF-8 字节**直写 `filename="..."`（starlette
+  原样回读，`粘贴文本.txt` 不糊）；
+- headers 显式 `Content-Type: multipart/form-data; boundary=...`；
+- `fetch` 加 `timeout`（`DEFAULT_UPLOAD_TIMEOUT_MS = 60_000`，
+  `registerMediaIpc` 第 4 参数可注入），超时抛
+  `Upload failed: request timeout after <N>ms` —— 后端僵死时胶囊及时变红。
+
+**测试缺口修复**：旧 `mediaIpc.test.ts` 同时 mock 了 node-fetch 和
+formdata-node（序列化层全 mock），该 bug 从未被单测覆盖。现 mock 改为
+「once 覆盖、缺省转发真实 node-fetch」，并新增真实序列化 describe（本地
+`http.createServer` 捕获原始请求：boundary 格式 / `name="file"` /
+UTF-8 文件名 / payload 字节逐一相等 / 二进制不重编码 / 超时拒绝）。
+
+### 14.2 联网同步工具阻塞事件循环（转圈数分钟的放大器）
+
+`agent.py` 的 run_loop 分发对未声明 `is_blocking` 的工具在**事件循环线程
+直接执行** `tool.execute(**args)`。
+`WebSearchTool` / `WebFetchTool`（`backend/tools/web_tool.py`）与
+`HttpDownloadTool`（`backend/tools/download_tool.py`）均为同步 `execute()`
+（`retrying_send` 同步 httpx + 退避 sleep），网络慢时会把整个 FastAPI
+事件循环冻住 —— 2026-12-24 实测一次 Bing→DuckDuckGo 超时重试链把全站
+冻结约 6 分钟（uvicorn 无 access log，上传与前端轮询全部排队，子代理
+300s 超时取消后恢复）。
+
+**修复**：三个类补 `is_blocking = True`（`agent.py` 走
+`py_compat.to_thread`，保留 `current_tool_context()` ContextVar）。
+**约束**：之后新增的同步联网/出网工具必须声明 `is_blocking = True`
+（或实现 `execute_async`），并在
+`backend/tests/unit/test_blocking_network_tools.py` 补断言。
