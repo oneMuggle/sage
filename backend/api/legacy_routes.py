@@ -3586,18 +3586,43 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # RT7 (round7): 用户中断且 DONE 未产出时，把已流出的 partial
             # 内容落盘为 assistant 消息（带 [已中断] 标记）——对齐 Claude
             # Code 的 partial 保留语义：重载后 UI 与 DB 一致，续聊上下文
-            # 完整。LLMError / 自然完成路径不落 partial（保持既有语义）。
-            if _cancelled_by_user and not done_content and streamed_partial_parts:
-                partial_text = "".join(streamed_partial_parts).strip()
-                if partial_text:
+            # 完整。
+            # 2026-12-24: 首字后失败（LLM 连接中断/超时等非用户取消的 failed）
+            # 同口径落盘当前未完成 step 的 partial，finish_reason="interrupted"，
+            # 前端据此展示「生成中断」提示 +「继续生成」。失败路径正文不 strip、
+            # 不加尾标（与前端 live 内容逐字节一致，便于 (role, content) 对账；
+            # 中断语义交给 finish_reason）。自然完成由 done_content 落库、
+            # suspended 挂起等待批准 —— 两者都不落 partial。
+            _partial_from_failure = (
+                not _cancelled_by_user
+                and getattr(entry, "status", None) != "suspended"
+                and run_outcome != "completed"
+                and _producer_error is not None
+            )
+            if (
+                (_cancelled_by_user or _partial_from_failure)
+                and not done_content
+                and streamed_partial_parts
+            ):
+                raw_partial_text = "".join(streamed_partial_parts)
+                partial_text = (
+                    raw_partial_text.strip() if _cancelled_by_user else raw_partial_text
+                )
+                if partial_text.strip():
                     try:
                         message_repo.save(
                             DbMessage(
                                 id=str(uuid.uuid4()),
                                 session_id=data.session_id,
                                 role="assistant",
-                                content=partial_text + "\n\n[已中断]",
-                                reasoning_content=None,
+                                content=(
+                                    partial_text + "\n\n[已中断]"
+                                    if _cancelled_by_user
+                                    else partial_text
+                                ),
+                                reasoning_content=(
+                                    None if _cancelled_by_user else done_reasoning
+                                ),
                                 # alpha.36 (Bug #4): 中断时也持久化已累积的工具调用,
                                 # 切会话再切回能看到中断前已发生的工具步骤。
                                 # 2026-09 step-by-step: 累加器已在 STEP_DONE 时重置,
@@ -3635,6 +3660,10 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 ),
                                 created_at=int(time.time() * 1000),
                                 model=(llm_config.get("model") if llm_config else "local"),
+                                # 2026-12-24: 失败中断标记（前端渲染「生成中断」+「继续生成」）
+                                finish_reason=(
+                                    None if _cancelled_by_user else "interrupted"
+                                ),
                             )
                         )
                         if (
@@ -3646,13 +3675,14 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                             {"state": "partial_persisted", "content": partial_text}
                         )
                         logger.info(
-                            "[REQ %s] 中断 partial 已落盘 (%d 字符)",
+                            "[REQ %s] %s partial 已落盘 (%d 字符)",
                             request_id,
+                            "中断" if _cancelled_by_user else "失败",
                             len(partial_text),
                         )
                     except Exception as partial_err:  # noqa: BLE001 — 收尾尽力而为
                         logger.warning(
-                            "[REQ %s] 中断 partial 落盘失败: %s", request_id, partial_err
+                            "[REQ %s] partial 落盘失败: %s", request_id, partial_err
                         )
             if getattr(entry, "status", None) == "suspended":
                 _terminal_status = "suspended"

@@ -474,7 +474,52 @@ chunked 流。首字前中断会走 `NETWORK` 重试（但每次仍可能被同�
 | `backend/tests/unit/test_llm_client_proxy_timeout_header.py` | 三处请求携带预算头 / `use_proxy=False` 不携带 / 错误文案提示 |
 | `backend/tests/integration/test_llm_proxy_routes.py` | 预算头不透传上游；流式/非流式路由按预算头对齐超时（300 → 305） |
 
-### 后续（未实施）
+## 流中断 partial 落库 +「继续生成」与错误文案口径统一（2026-12-24）
 
-- 首字后中断的 partial 落库 + 「继续生成」UX。
-- 前端 `errorMapping.ts` 的 `network_error` 静态文案与 SSE failed 原始消息口径统一。
+前序章节留下的两项后续的落地。
+
+### 首字后中断：partial 落库 +「继续生成」
+
+- **后端落库**（`backend/api/legacy_routes.py` producer finally）：partial 落库条件由
+  「仅用户中断（RT7）」扩展到「非取消的失败终态」——`not _cancelled_by_user` 且
+  非 `suspended`、`run_outcome != "completed"`、`_producer_error is not None`，且
+  当前未完成 step 有 `streamed_partial_parts`。失败路径：
+  - 正文不 strip、不加 `[已中断]` 尾标（与前端 live 内容逐字节一致，`(role, content)`
+    对账可精确命中；装饰会污染下一轮 LLM 上下文）；
+  - `finish_reason="interrupted"`，`reasoning_content` 保留当前 step 已累积推理；
+  - 首字前失败无 `streamed_partial_parts` → 不落库（行为不变）；自然完成 / suspended
+    不落 partial；已完成 step 仍由 `step_done` 单独落库，不重复。
+- **前端展示**：
+  - `TruncationNotice.tsx` 支持 `finish_reason="interrupted"`：显示
+    `chat.interrupted_notice`（「生成中断，内容可能不完整」）+ 同一「继续生成」按钮
+    （`data-testid="message-interrupted"`，按钮仍只在会话最后一条非流式消息出现）；
+  - `useChat.ts`：`sendMessage` 闭包记录 `streamFailed`（onError / 启动 catch 置位），
+    `finishStream` 在本轮失败且有真实正文时写 `finish_reason: 'interrupted'`；
+  - `chatStreamRuntime.ts` `finishReattach`：重接遇到 failed 且已有累积正文时保留
+    正文并标记 interrupted（不再用 `[错误] …` 覆盖）。
+- 「继续生成」复用既有 `handleContinue`（发送 `chat.continue_prompt` 用户消息），
+  续写请求带上 partial assistant 行作为上下文。协议层断点续传仍不支持（见上文
+  「续写能力现状」），这是应用层续写。
+
+### 错误文案口径统一（errorMapping.ts）
+
+`mapLLMErrorToText` 新增 `PREFER_DETAIL_TYPES = {network_error, timeout,
+server_error, parsing_error, unknown}`：这些类型的后端 `message` 更具体（含排查
+提示 / 代理超时可操作文案 / HTTP 状态码 / 图片不支持提示），优先返回 trim 后的
+message，空则回退静态文案；`auth_failed` / `rate_limited` 保持静态（后者仍拼
+`retry_after` 建议）。REST `llmError` 路径与 SSE failed 透传原始消息的展示口径
+由此一致。
+
+### 测试覆盖
+
+| 文件 | 用例 |
+| --- | --- |
+| `backend/tests/integration/test_chat_stream_persist.py` | 首字后 LLMError 中断 → partial 落库（content 原样、`finish_reason="interrupted"`、会话 failed）；首字前失败不落 partial |
+| `src/widgets/chat/__tests__/Message.readingR2.test.tsx` | `finish_reason="interrupted"` 提示与「继续生成」按钮 |
+| `src/features/send-message/__tests__/useChat.finishReason.test.ts` | 流失败后写 `finish_reason='interrupted'`；首字前失败不写 |
+| `src/features/send-message/__tests__/useChat.reattach.test.tsx` | 重接 failed 保留已累积正文 + interrupted 标记 |
+| `src/shared/lib/errorMapping.test.ts` | detail 优先（network/timeout/server/parsing/unknown）、空回退、auth/rate_limited 静态 |
+
+### 后续
+
+- 协议层断点续传（`Last-Event-ID` / KV cache 续采样）：上游网关不支持，不在单侧可控范围。
