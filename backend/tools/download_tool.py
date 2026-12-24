@@ -324,6 +324,10 @@ class HttpDownloadTool(BaseTool):
     # 出网 + 写盘，取更严的语义：只读模式禁止，交互模式询问
     risk = RiskClass.EXTERNAL
 
+    # 2026-12-24: execute 走同步 httpx（重试/流式落盘），不卸载会把整个
+    # FastAPI 事件循环冻住（agent.py 按 is_blocking 分发到线程池）。
+    is_blocking = True
+
     def __init__(
         self,
         policy: Optional[ToolPolicy] = None,
