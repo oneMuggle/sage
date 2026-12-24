@@ -227,4 +227,28 @@ describe('reattach ownership and teardown', () => {
     // streaming 槽位保持活跃（后续 content_delta / done 到达时自动清 retryInfo）
     expect(slots().streaming).not.toBeNull();
   });
+
+  // 2026-12-24: 重接路径首字后失败 —— 保留已累积正文并标记 interrupted
+  // （不再用 [错误] 文案覆盖；渲染「生成中断」+「继续生成」）。
+  it('reattach failed event keeps streamed partial and marks finish_reason interrupted', async () => {
+    const hook = renderHook(() => useChat());
+    await act(async () => {
+      await hook.result.current.reattachActiveStream(sid);
+    });
+    act(() => {
+      emit({ state: 'content_delta', content: '已输出的一半' });
+    });
+    act(() => {
+      emit({
+        state: 'failed',
+        error: { type: 'network_error', message: 'LLM 连接中断: incomplete chunked read' },
+      } as Partial<AgentEvent>);
+    });
+    await waitFor(() => {
+      expect(useStore.getState().messages).toHaveLength(1);
+    });
+    const msg = useStore.getState().messages[0];
+    expect(msg.content).toBe('已输出的一半');
+    expect(msg.finish_reason).toBe('interrupted');
+  });
 });

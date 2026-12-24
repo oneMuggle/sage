@@ -11,6 +11,7 @@ export const chatReadingZh = {
   'chat.read_aloud_code_omitted': '此处代码已略过。',
   // B2 截断提示 + 继续生成
   'chat.truncated_notice': '回答达到长度上限，已被截断',
+  'chat.interrupted_notice': '生成中断，内容可能不完整',
   'chat.continue_generating': '继续生成',
   'chat.continue_prompt': '请从上次中断的地方继续，不要重复已经输出的内容。',
   // B4 会话内查找
@@ -55,6 +56,7 @@ export const chatReadingEn: Record<keyof typeof chatReadingZh, string> = {
   'chat.read_aloud_stop': 'Stop reading',
   'chat.read_aloud_code_omitted': 'Code omitted.',
   'chat.truncated_notice': 'The reply hit the length limit and was cut off',
+  'chat.interrupted_notice': 'Generation was interrupted; the reply may be incomplete',
   'chat.continue_generating': 'Continue generating',
   'chat.continue_prompt':
     'Please continue exactly where you left off, without repeating what you already wrote.',

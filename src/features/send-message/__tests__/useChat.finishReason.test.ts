@@ -7,7 +7,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePermissionState } from '../../../entities/permission/permissionState';
 import { useQuestionState } from '../../../entities/question/questionState';
-import { DEFAULT_SETTINGS, SETTINGS_STORAGE_KEY, SETTINGS_VERSION } from '../../../entities/setting/types';
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  SETTINGS_VERSION,
+} from '../../../entities/setting/types';
 import { useSettingsStore } from '../../../features/manage-settings/settingsStore';
 import { useStore } from '../../../shared/lib/store';
 import { useChatStreamStore } from '../chatStreamStore';
@@ -112,4 +116,58 @@ describe('useChat — finish_reason (B2)', () => {
     expect(reply.content).toBe('完整回答');
     expect(reply).not.toHaveProperty('finish_reason');
   });
+
+  it('marks finish_reason interrupted when the stream fails after content deltas', async () => {
+    const reply = await sendWithEvents([
+      { state: 'content_delta', iteration: 1, content: '前半段' },
+      {
+        state: 'failed',
+        iteration: 1,
+        error: { type: 'network_error', message: 'LLM 连接中断: incomplete chunked read' },
+      },
+    ]);
+    expect(reply.content).toBe('前半段');
+    expect(reply.finish_reason).toBe('interrupted');
+  });
+
+  it('keeps placeholder content and no interrupted marker when failing before any content', async () => {
+    const reply = await sendWithEvents([
+      {
+        state: 'failed',
+        iteration: 1,
+        error: { type: 'network_error', message: 'LLM 连接中断: connect failed' },
+      },
+    ]);
+    expect(reply.content).toBe('[错误: 模型未返回任何内容]');
+    expect(reply.finish_reason).toBeUndefined();
+  });
 });
+
+async function sendWithEvents(events: Record<string, unknown>[]) {
+  seedActiveEndpoint();
+  invokeMock.mockResolvedValueOnce({ streamId: 'stream-1' });
+  listenMock.mockImplementationOnce(
+    async (_name: string, cb: (e: { payload: Record<string, unknown> }) => void) => {
+      Promise.resolve().then(() => {
+        for (const evt of events) cb({ payload: evt });
+      });
+      return vi.fn();
+    },
+  );
+  const { result } = renderHook(() => useChat());
+  await act(async () => {
+    await useSettingsStore.getState().loadSettings();
+  });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await result.current.sendMessage('ping');
+  });
+  await waitFor(() => {
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.isLoading).toBe(false);
+  });
+  return result.current.messages[1];
+}

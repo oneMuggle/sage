@@ -636,6 +636,10 @@ export function useChat() {
       // I5: onDone 时存 done 事件的 content (完整回答, 不是累积的 ref,
       // 因为 ref 里混了 '🤔 思考中…' 占位符)。finishStream 用这个写 store。
       let finished = false;
+      // 2026-12-24: 本轮流是否以失败收尾（onError / 启动 catch）。用于
+      // finishStream 在失败且有真实正文时标记 finish_reason='interrupted'
+      // （与后端 partial 落库行一致，渲染「生成中断」+「继续生成」）。
+      let streamFailed = false;
       let lastDoneContent: string | null = null;
       // client_message_id 协议: DONE 携带 assistant 消息的服务端 id
       let lastDoneMessageId: string | null = null;
@@ -693,12 +697,18 @@ export function useChat() {
               ? '[错误: 模型未返回任何内容]'
               : '';
         }
+        // 2026-12-24: 首字后流中断（onError / 启动 catch）——已流出真实正文时写入
+        // finish_reason='interrupted'（与后端 partial 落库行同标记）；无正文失败
+        // 保持原占位文案不变。
+        const failedFinishReason =
+          streamFailed && hasRealContent && finalContent ? 'interrupted' : null;
+        const finalFinishReason = lastDoneFinishReason ?? failedFinishReason;
         if (finalContent || finalReasoning || finalToolCalls.length > 0) {
           updateMessage(assistantId, {
             content: finalContent,
             reasoning_content: finalReasoning || undefined,
             tool_calls: finalToolCalls.length > 0 ? finalToolCalls : undefined,
-            ...(lastDoneFinishReason ? { finish_reason: lastDoneFinishReason } : {}),
+            ...(finalFinishReason ? { finish_reason: finalFinishReason } : {}),
             ...(lastDoneGenerationStats ? { generation_stats: lastDoneGenerationStats } : {}),
           });
         }
@@ -1010,6 +1020,7 @@ export function useChat() {
             },
             onError: (err) => {
               if (finished) return;
+              streamFailed = true;
               handleError(err);
               // S8: 后台会话失败提醒（前台当前会话不打扰）
               maybeNotify('failed', err instanceof Error ? err.message.slice(0, 120) : '运行失败');
@@ -1051,6 +1062,7 @@ export function useChat() {
         // chatStream 启动失败 (validate / listen 失败等)
         // onDone/onError 不会触发,这里兜底
         if (!finished) {
+          streamFailed = true;
           handleError(err);
           finishStream();
         }
