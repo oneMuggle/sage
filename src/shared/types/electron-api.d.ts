@@ -11,6 +11,7 @@
  */
 
 import type { DataDirMigrateResult, DataDirState } from '../../../electron/dataDirIpc';
+import type { GpuPolicyState } from '../../../electron/gpuPolicyIpc';
 import type { RemoteChangelogResult } from '../../../electron/remoteChangelog';
 import type { UpdateChannel, UpdateConfig, UpdateStrategy } from '../../../electron/updateConfig';
 import type { UpdateStateChangedEvent } from '../../../electron/updateIpc';
@@ -416,6 +417,13 @@ export interface ProvidersElectronApiBridge {
 export interface DataDirElectronApiBridge {
   getState(): Promise<DataDirState>;
   migrate(targetDir: string): Promise<DataDirMigrateResult>;
+  relaunch(): Promise<{ ok: boolean }>;
+}
+
+/** GPU 策略设置桥（2026-12-23，§247）—— 桌面端可用；web/旧 preload 为 undefined。 */
+export interface GpuPolicyElectronApiBridge {
+  getState(): Promise<GpuPolicyState>;
+  setEnabled(enabled: boolean | null): Promise<GpuPolicyState>;
   relaunch(): Promise<{ ok: boolean }>;
 }
 
@@ -857,6 +865,8 @@ export interface ElectronAPI {
   updates: UpdateElectronApiBridge;
   /** 应用内「数据存储位置」设置（可选：web / 旧 preload 无此桥）。 */
   dataDir?: DataDirElectronApiBridge;
+  /** GPU 策略设置（可选：web / 旧 preload 无此桥）。 */
+  gpuPolicy?: GpuPolicyElectronApiBridge;
   providers: ProvidersElectronApiBridge;
   /**
    * 用户反馈系统 (2026-10-29):管理员转发 URL + 共享密钥 + 双向会话。

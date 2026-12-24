@@ -157,6 +157,8 @@ import { startAgentBrowserHost } from './agentBrowserHost';
 import { handleBrowserPanelCommand } from './browserPanel';
 import { registerUpdateIpc } from './updateIpc';
 import { registerDataDirIpc } from './dataDirIpc';
+import { registerGpuPolicyIpc } from './gpuPolicyIpc';
+import { buildGpuFlagPlan, compatFlagsForGpu, initGpuPolicyAtBoot } from './gpuPolicy';
 import { UpdateScheduler } from './update/scheduler';
 import { ChangelogService } from './remoteChangelog';
 import { registerFeedbackIpc } from './feedback/feedbackIpc';
@@ -337,96 +339,30 @@ const MAIN_WINDOW_SHOW_FALLBACK_MS = isDev ? 120_000 : 15_000;
 // with 4GB RAM don't OOM-kill during chat streaming
 const V8_MAX_OLD_SPACE_SIZE_MB = 2048;
 
-// Win7 compat: disable GPU + sandbox BEFORE app ready.
-// Order matters — these flags must be set before `whenReady()`.
-//
-// Why each flag:
-//   - disableHardwareAcceleration: Win7 GPU drivers are flaky under V8/Blink;
-//     falling back to software compositing is more reliable on legacy GPUs.
-//   - --no-sandbox: Win7 lacks the SUID chrome-sandbox helper (chmod 4755
-//     chrome-sandbox), so Electron refuses to launch sandboxed.
-//   - --disable-gpu: forces CPU compositor path; Win7 D3D11 drivers
-//     often crash Electron's GPU process.
-//   - --disable-software-rasterizer: opt out of Skia software rasterizer
-//     to avoid Win7 GPU driver DLL conflicts.
-//   - --in-process-gpu: keep GPU in main process (Win7 multi-process model
-//     is more crash-prone than single-process).
-//   - --disable-features=VizDisplayCompositor: skip Chromium's Viz
-//     display compositor; Win7 D3D11 not feature-complete.
-//   - --js-flags=--max-old-space-size=${V8_MAX_OLD_SPACE_SIZE_MB}: cap V8 heap to 2GB so Win7
-//     systems with 4GB RAM don't OOM-kill during chat streaming.
-//
-// S2 (P3 安全批次): sandbox 按平台条件化。--no-sandbox 此前无条件生效,
-// Win10/11 用户白白失去渲染进程隔离。现在仅旧版 Windows (6.x, 即 Win7/8
-// 的 SUID-less chrome-sandbox 场景) 与 SAGE_NO_SANDBOX=1 显式逃生门关闭
-// sandbox; 现代平台恢复 Chromium sandbox —— preload 只依赖 electron 运行
-// 时 API (contextBridge/ipcRenderer), 满足 sandboxed preload 约束。
-// GPU 系 flag 仍保留 (Electron 升级专项统一重审)。
-const NEEDS_NO_SANDBOX = isLegacyWindows() || process.env.SAGE_NO_SANDBOX === '1';
-installDefaultWebContentsHardening((url) => openExternalSafely(url)); // Electron 21 公告缓解，见模块注释
-app.disableHardwareAcceleration();
-if (NEEDS_NO_SANDBOX) {
-  app.commandLine.appendSwitch('no-sandbox');
-}
-app.commandLine.appendSwitch('disable-gpu');
-app.commandLine.appendSwitch('disable-software-rasterizer');
-app.commandLine.appendSwitch('in-process-gpu');
-// 2026-09-17: Win7 内网闪退缓解 — 缺 KB2670838 / KB3033929 时 Chromium 106
-// 找不到 DirectWrite/Vulkan 支持, 关 SkiaRenderer + ChromeOS 视频解码 + Vulkan
-// 后降级到软件渲染路径。注意 Chromium 的 appendSwitch('disable-features', ...)
-// 多次调用以最后一次为准, 所以 Win7 分支必须把全部禁用的 feature 写在同一
-// 个 appendSwitch 里, 否则会被后面的 switch 覆盖。
-// 2026-11-11: Win7 桌宠透明实验 — 默认保留 VizDisplayCompositor（它是 Win7 启动
-// 稳定性的关键缓解项，关闭曾修复内网闪退）。仅当显式设置
-// SAGE_PET_TRANSPARENCY_EXPERIMENT=1 时才移除它，供真机验证透明窗口是否恢复；
-// 验证失败可直接取消该环境变量回滚，不影响普通用户的启动稳定性。
-const PET_DISABLE_FEATURES_BASE =
-  'Vulkan,UseSkiaRenderer,CalculateNativeWinOcclusion,UseChromeOSDirectVideoDecoder';
-const petTransparencyExperiment =
-  isLegacyWindows() && process.env.SAGE_PET_TRANSPARENCY_EXPERIMENT === '1';
-const disableFeaturesList = petTransparencyExperiment
-  ? PET_DISABLE_FEATURES_BASE
-  : `VizDisplayCompositor,${PET_DISABLE_FEATURES_BASE}`;
-app.commandLine.appendSwitch('disable-features', disableFeaturesList);
-app.commandLine.appendSwitch('js-flags', `--max-old-space-size=${V8_MAX_OLD_SPACE_SIZE_MB}`);
-app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
-// P3 (plan §5.9): arena token 窗口反节流 —— 隐藏窗口被 Chromium 判为后台/
-// 被遮挡时会节流定时器, grecaptcha 长时间不回调 (reference token_server.py
-// 实测必需)。CalculateNativeWinOcclusion 已并入上面的 disable-features
-// (appendSwitch 同名后写覆盖, 不能二次单独追加)。
-app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-// Win7 旧版 Windows 进一步降级: 关闭 GPU 合成 + GPU sandbox + /dev/shm
-// (Chromium 在 Win7 上 /dev/shm 不存在会 fallback 到 tmp, 提前关掉减少日志噪音)
-// 桌宠透明实验模式 (SAGE_PET_TRANSPARENCY_EXPERIMENT=1) 跳过 disable-gpu-compositing，
-// 否则窗口合成器无 per-pixel alpha，透明注定失败；sandbox/dev-shm 与透明无关，照常关闭。
-if (isLegacyWindows()) {
-  if (!petTransparencyExperiment) {
-    app.commandLine.appendSwitch('disable-gpu-compositing');
-  }
-  app.commandLine.appendSwitch('disable-gpu-sandbox');
-  app.commandLine.appendSwitch('disable-dev-shm-usage');
-}
-
 // ── 2026-11-08: 启动看门狗 / 兼容档位 / 崩溃 journal ─────────────────────────
 // 任何写入失败都 fail-open：诊断是增强能力，绝不能反过来阻断启动。
+// （2026-12-23 上移：GPU 策略要读上一次运行状态，必须先于 GPU flag 应用。）
 const DIAG_DIR = join(resolveSageUserDataDir(), 'diagnostics');
 const LAST_RUN_FILE = join(DIAG_DIR, 'last-run.json');
 const CRASH_JOURNAL_FILE = join(DIAG_DIR, 'crash-journal.jsonl');
 const COMPAT_PROFILE_FILE = join(DIAG_DIR, 'compat.json');
 const DOCTOR_LAST_FILE = join(DIAG_DIR, 'doctor-last.json');
+const GPU_POLICY_FILE = join(DIAG_DIR, 'gpu-policy.json');
 const BOOT_ID = `${new Date().toISOString()}-${randomUUID().slice(0, 8)}`;
 
+const previousRun = readLastRun(LAST_RUN_FILE);
+const previousKind = classifyPrevious(previousRun);
+const bootCrashCount = previousKind === 'unclean' ? 1 : 0;
+
+// ── 2026-11-08 兼容档位（安全模式）: 先于 GPU 策略读取 ──────────────────────
+// GPU 决策需要「安全模式 / compat 档位」状态（安全模式强制软件路径），
+// 因此兼容档位读取/自愈/升档必须在 GPU flag 应用之前（同属 app ready 前的模块顶层）。
 let compatProfile = readCompatProfile(COMPAT_PROFILE_FILE);
 const safeModeEnv = process.env.SAGE_SAFE_MODE ?? '';
 const forcedSafeModeActive = /^[0-3]$/.test(safeModeEnv);
 if (forcedSafeModeActive) {
   compatProfile = newProfile(Number.parseInt(safeModeEnv, 10), 'env: SAGE_SAFE_MODE');
 }
-const previousRun = readLastRun(LAST_RUN_FILE);
-const previousKind = classifyPrevious(previousRun);
-const bootCrashCount = previousKind === 'unclean' ? 1 : 0;
 if (!forcedSafeModeActive && previousKind === 'clean' && compatProfile.level > 0) {
   // 自愈：连续 3 次正常启动后自动降一档，避免一次误判导致永久降级。
   const stable = (compatProfile.stableBoots ?? 0) + 1;
@@ -458,7 +394,60 @@ if (!forcedSafeModeActive && previousKind === 'unclean' && compatProfile.level <
     logger.warn('main: write compat profile failed', { err: String(err) });
   }
 }
-for (const flag of effectiveFlags(compatProfile)) {
+
+// ── GPU 策略分层（2026-12-23，§247）: 必须在 app ready 之前应用 ─────────────
+// 非 legacy 平台默认开启硬件加速；legacy Windows（Win7/8）保持保守软件路径；
+// SAGE_DISABLE_GPU=1 强制软件（最高优先）；安全模式 / compat 档位 L1+ 强制软件；
+// SAGE_ENABLE_GPU=1 强制开启；设置页开关持久化在 gpu-policy.json（下次启动生效）；
+// packaged 下上次启用 GPU 且异常退出（unclean）→ 本次自动回落软件并持久化
+// enabled:false。策略/flag 方案纯逻辑见 electron/gpuPolicy.ts（详见 docs/technical/247）。
+// S2 (P3 安全批次): sandbox 按平台条件化（--no-sandbox 仅旧版 Windows 或
+// SAGE_NO_SANDBOX=1）；现代平台保持 Chromium sandbox。
+const LEGACY_WINDOWS = isLegacyWindows();
+const NEEDS_NO_SANDBOX = LEGACY_WINDOWS || process.env.SAGE_NO_SANDBOX === '1';
+installDefaultWebContentsHardening((url) => openExternalSafely(url)); // Electron 21 公告缓解，见模块注释
+const SAFE_MODE_ACTIVE = forcedSafeModeActive || compatProfile.level >= 1;
+const gpuDecision = initGpuPolicyAtBoot({
+  policyFile: GPU_POLICY_FILE,
+  legacyWindows: LEGACY_WINDOWS,
+  env: process.env,
+  previousRunUnclean: previousKind === 'unclean',
+  isPackaged: app.isPackaged,
+  safeMode: SAFE_MODE_ACTIVE,
+  onWriteError: (err) => logger.warn('main: write gpu policy failed', { err: String(err) }),
+});
+logger.info('main: gpu policy', {
+  hardwareAcceleration: gpuDecision.hardwareAcceleration,
+  source: gpuDecision.source,
+  legacyWindows: LEGACY_WINDOWS,
+  platformDefault: gpuDecision.platformDefault,
+  autoFailed: gpuDecision.autoFailed,
+  reason: gpuDecision.reason,
+});
+// 2026-11-11: Win7 桌宠透明实验（SAGE_PET_TRANSPARENCY_EXPERIMENT=1）只在软件
+// 路径生效：跳过 disable-gpu-compositing 并去掉 VizDisplayCompositor 禁用。
+const petTransparencyExperiment =
+  LEGACY_WINDOWS && process.env.SAGE_PET_TRANSPARENCY_EXPERIMENT === '1';
+const gpuFlagPlan = buildGpuFlagPlan({
+  hardwareAcceleration: gpuDecision.hardwareAcceleration,
+  legacyWindows: LEGACY_WINDOWS,
+  petTransparencyExperiment,
+  needsNoSandbox: NEEDS_NO_SANDBOX,
+});
+if (gpuFlagPlan.disableHardwareAcceleration) app.disableHardwareAcceleration();
+for (const sw of gpuFlagPlan.switches) app.commandLine.appendSwitch(sw.name, sw.value);
+app.commandLine.appendSwitch('js-flags', `--max-old-space-size=${V8_MAX_OLD_SPACE_SIZE_MB}`);
+app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+// P3 (plan §5.9): arena token 窗口反节流 —— 隐藏窗口被 Chromium 判为后台/
+// 被遮挡时会节流定时器, grecaptcha 长时间不回调 (reference token_server.py
+// 实测必需)。CalculateNativeWinOcclusion 的禁用已随 gpuFlagPlan 写入 disable-features。
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+for (const flag of compatFlagsForGpu(
+  effectiveFlags(compatProfile),
+  gpuDecision.hardwareAcceleration,
+)) {
   app.commandLine.appendSwitch(flag);
 }
 const compatAppFeatures = effectiveAppFeatures(compatProfile);
@@ -3070,6 +3059,17 @@ async function registerIpcHandlers(): Promise<void> {
   registerDataDirIpc(ipcMain, {
     isTrustedRenderer,
     getApp: () => app,
+    relaunch: () => {
+      app.relaunch();
+      app.quit();
+    },
+  });
+  registerGpuPolicyIpc(ipcMain, {
+    isTrustedRenderer,
+    policyFile: GPU_POLICY_FILE,
+    legacyWindows: LEGACY_WINDOWS,
+    bootDecision: gpuDecision,
+    safeMode: SAFE_MODE_ACTIVE,
     relaunch: () => {
       app.relaunch();
       app.quit();
