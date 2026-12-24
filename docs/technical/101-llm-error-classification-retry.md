@@ -412,3 +412,69 @@ budget_remaining_s: Optional[float] = None  # 本次等待后剩余预算，>= 0
   `SettingsPayload`/`LegacySettingsPayload`、`LEGAL_TOP_KEYS`、`ALIASES`
   （`llm_retry_status_codes`）、`config_tool`、`env_context` 摘要与前端
   `DEFAULT_SETTINGS` / `TOP_KEYS` 同步。写入侧非法值被拒（HTTP 422，字段级错误）。
+
+## 流式代理超时对齐（2026-12-24）
+
+### 背景
+
+用户偶发：
+
+```
+LLM 连接中断: peer closed connection without sending complete message body
+(incomplete chunked read)
+```
+
+即 `httpx.RemoteProtocolError`（分类 `NETWORK`）。根因是**两层超时口径不一致**：
+
+- 聊天请求默认经本机 LLM 代理（`LLMClient.use_proxy=True`）。代理上游 httpx 的
+  read 超时取自 `llmProxyTimeoutS`，**默认 60s**（见上文「代理上游超时（2026-10-28）」）。
+- `LLMClient` 给单次请求的超时是动态计算的 `compute_dynamic_timeout()`
+  （60s × (1+上下文/1000) × 模型因子，上限 `llmTotalTimeoutS`：后端兜底 300s /
+  前端默认 1800s）。
+
+外层允许等 300–1800s，内层代理 60s 收不到字节就掐断。流式响应头/首个 chunk
+已发出后代理无法再改状态码，只能异常中止 chunked 响应 → 调用方读到不完整
+chunked 流。首字前中断会走 `NETWORK` 重试（但每次仍可能被同一 60s 截断，直到
+重试预算耗尽）；**首字后中断**按「已产出增量不可重放」契约直接失败，用户看到
+该报错。
+
+### 方案：请求预算头把总时限统一到最外层 LLMClient
+
+- **内部头 `X-Sage-LLM-Timeout-S`**（已入 `PROXY_INTERNAL_HEADERS`，不转发上游）：
+  `LLMClient._proxy_timeout_headers()` 在 `use_proxy=True` 时随 `chat()` /
+  `chat_stream()` / `chat_stream_events()` 的每次请求携带该次尝试的超时预算
+  （`attempt_timeout` 或 `config.timeout`）；`use_proxy=False`（单测直连）不发送。
+- **代理解析**：`_request_upstream_timeout_seconds(header_value)` — 合法正有限
+  浮点 → `min(max(预算 + 5, 5), 21600)`（**+5s 宽限**保证外层 LLMClient 的
+  deadline 总是先触发，超时以 `TIMEOUT` 语义暴露并有可操作文案，而不是 chunked
+  流中断）；缺失/非法/非正/NaN → 回退 `_proxy_timeout_seconds()`
+  （app_settings.llmProxyTimeoutS > env > 默认 60s）。
+- **两条路径统一**：流式 `_proxy_streaming(..., upstream_timeout_s=...)` 与非流式
+  `_client_for_resolved_address(address, timeout_seconds=...)` 都使用解析后的超时。
+- **语义变化**：`llmProxyTimeoutS` 对聊天请求不再是有效截止点（由 LLMClient 的
+  动态超时 + 重试预算负责）；仅作测试连接等不带预算头的代理请求的兜底。设置
+  UI 文案（zh/en）已同步。
+
+### 可操作文案与诊断日志
+
+- `RemoteProtocolError` / `ReadError` / `WriteError` 分支保留原始 httpx 文本并
+  追加提示（「若反复出现，多为上游或网关长时间无输出被断开，可稍后重试、更换
+  端点/网络，或检查上游网关的读超时配置」）。
+- `llm_proxy streaming upstream interrupted` 日志补充 `(<异常类型>: <脱敏摘要>)`：
+  `_safe_exception_summary()` 把 URL → `<url>`、`Authorization: ...` → `<redacted>`、
+  `Bearer ...` → `Bearer <redacted>` 并限长 200。排查时可据此区分：`ReadTimeout`
+  （代理侧读超时）/ `RemoteProtocolError`（上游/网关断）/ `CancelledError`
+  （调用方放弃）。
+
+### 测试覆盖
+
+| 文件 | 用例 |
+| --- | --- |
+| `backend/tests/unit/test_llm_proxy_timeout_alignment.py` | 预算头解析（宽限/夹取/回退）、异常摘要脱敏、超时透传、流式中断日志脱敏 |
+| `backend/tests/unit/test_llm_client_proxy_timeout_header.py` | 三处请求携带预算头 / `use_proxy=False` 不携带 / 错误文案提示 |
+| `backend/tests/integration/test_llm_proxy_routes.py` | 预算头不透传上游；流式/非流式路由按预算头对齐超时（300 → 305） |
+
+### 后续（未实施）
+
+- 首字后中断的 partial 落库 + 「继续生成」UX。
+- 前端 `errorMapping.ts` 的 `network_error` 静态文案与 SSE failed 原始消息口径统一。
