@@ -127,7 +127,7 @@ export function ContextMeter({ usage, placement = 'top', align = 'right' }: Cont
 
       {open && (
         <span
-          className={`absolute ${popoverAnchor} z-50 ${popoverPos} block w-80 rounded-lg border border-border bg-surface-overlay p-3 text-left shadow-xl backdrop-blur-sm`}
+          className={`absolute ${popoverAnchor} z-50 ${popoverPos} block w-80 rounded-lg border border-border bg-surface-overlay p-3 text-left shadow-xl sage-backdrop-sm`}
           data-testid="context-meter-popover"
         >
           <span className="mb-2 flex items-center justify-between gap-1.5">
