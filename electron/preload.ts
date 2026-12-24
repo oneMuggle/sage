@@ -850,13 +850,11 @@ const electronAPI = {
     }>;
   },
 
-  /**
-   * 演示模式同步标志 (2026-08-27): main 进程在演示模式激活时经
-   * webPreferences.additionalArguments 注入 --sage-demo-mode=1。
-   * renderer 的 isDemoMode() 优先读它 — settings store 在首屏请求时尚未
-   * 从存储加载完成, 只读 store 会竞态漏拦截。
-   */
+  /** 演示模式同步标志 (2026-08-27): main 经 additionalArguments 注入 --sage-demo-mode=1
+   *  （settings store 首屏前未加载，isDemoMode() 优先读它避免竞态）。 */
   demoMode: process.argv.includes('--sage-demo-mode=1'),
+  /** 2026-12-24 (§248): 渲染性能档 — 内联字面量（sandboxed preload 不能相对 require；与 rendererPerfTier.ts 一致性有测试守护）。 */
+  perfTier: process.argv.includes('--sage-perf-tier=software') ? 'software' : 'hardware',
 
   /**
    * P2-3.11 (2026-09-13): Artifacts 独立窗口。
