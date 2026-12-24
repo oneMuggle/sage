@@ -4,7 +4,8 @@
 覆盖 review 阶段补的两块：
 - H1：``chat()`` / ``chat_stream()`` 两条 HTTP 路径都必须把 Anthropic beta
   header（或其他 provider 额外 header）合入请求；默认路径（未配置原生压缩）
-  不应向 httpx 传 ``headers=`` kwarg，避免破坏既有 mock 签名。
+  不应携带 Anthropic 原生头（2026-12-24 起仍会携带代理超时预算头
+  ``X-Sage-LLM-Timeout-S``，见 docs/technical/101）。
 - H3：``_detect_native_compaction_rejection`` 优先使用调用方传入的
   ``model_id``，仅在缺失时回退到解析 httpx 异常中的 request body。
 """
@@ -21,6 +22,7 @@ from backend.chat.native_compaction import (
     clear_native_compaction_rejections,
 )
 from backend.core.legacy.llm_client import (
+    LLM_REQUEST_TIMEOUT_HEADER,
     LLMClient,
     LLMConfig,
     _detect_native_compaction_rejection,
@@ -83,16 +85,17 @@ class TestChatNativeHeaders:
                 await client.chat([{"role": "user", "content": "hi"}])
 
                 call_kwargs = mock_http.post.call_args.kwargs
-                assert call_kwargs.get("headers") == {
-                    "Anthropic-Beta": "context-management-2025-06-27",
-                }
+                headers = call_kwargs.get("headers")
+                assert headers is not None
+                assert headers["Anthropic-Beta"] == "context-management-2025-06-27"
+                assert LLM_REQUEST_TIMEOUT_HEADER in headers
                 assert "context_management" in call_kwargs["json"]
         finally:
             del MODEL_NATIVE_COMPACTION["test-ant-h1"]
 
     @pytest.mark.asyncio()
     async def test_chat_omits_headers_kwarg_when_disabled(self, ok_response):
-        """默认路径（无原生压缩配置）不应传 ``headers=`` kwarg。"""
+        """默认路径（无原生压缩配置）不应携带 Anthropic 原生头；仅剩代理超时预算头。"""
         client = LLMClient(
             LLMConfig(
                 provider="openai",
@@ -109,7 +112,9 @@ class TestChatNativeHeaders:
             await client.chat([{"role": "user", "content": "hi"}])
 
             call_kwargs = mock_http.post.call_args.kwargs
-            assert "headers" not in call_kwargs
+            headers = call_kwargs.get("headers", {})
+            assert "Anthropic-Beta" not in headers
+            assert set(headers) == {LLM_REQUEST_TIMEOUT_HEADER}
 
 
 class TestChatStreamNativeHeaders:
@@ -158,9 +163,10 @@ class TestChatStreamNativeHeaders:
                 assert chunks == ["ok"]
 
                 call_kwargs = mock_http.stream.call_args.kwargs
-                assert call_kwargs.get("headers") == {
-                    "Anthropic-Beta": "context-management-2025-06-27",
-                }
+                headers = call_kwargs.get("headers")
+                assert headers is not None
+                assert headers["Anthropic-Beta"] == "context-management-2025-06-27"
+                assert LLM_REQUEST_TIMEOUT_HEADER in headers
         finally:
             del MODEL_NATIVE_COMPACTION["test-ant-stream"]
 

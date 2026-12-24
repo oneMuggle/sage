@@ -143,7 +143,7 @@ fetch(`${LLM_PROXY_BASE}/v1/models`, {
 | --------- | -------------------------- | -------------------------------------------------------- | ---------------------------------------- |
 | 400       | `missing_provider_url`     | 缺 `X-LLM-Provider-Url` 头                               | `连接失败: 400 ...`                      |
 | 400       | `invalid_provider_url`     | 头不是 `http://`/`https://`,或含 userinfo (`user:pass@`) | `连接失败: 400 ...`                      |
-| 504       | `upstream_timeout`         | 上游 60s 无响应                                          | `连接失败: 504 ...`                      |
+| 504       | `upstream_timeout`         | 上游读超时无响应（默认 60s；带 `X-Sage-LLM-Timeout-S` 预算头时按预算 + 5s 宽限） | `连接失败: 504 ...`                      |
 | 502       | `upstream_unreachable`     | TCP 连接失败(`httpx.ConnectError`)                       | `连接失败: 502 ...`                      |
 | 502       | `upstream_transport_error` | 其它传输层错误(half-close / 协议错等)                    | `连接失败: 502 ...`                      |
 | 4xx       | (上游原始)                 | 上游 401/403/404/429 等                                  | 透传,前端 `fetchModels` 抛 `HTTP <code>` |
@@ -183,6 +183,11 @@ Sage 的设计允许用户在前端同时配多个端点(OpenAI / Ollama / 自�
   严格按 RFC 7230 §6.1 列表过滤请求和响应头(Host / Connection / Content-Length 等)
 - **`X-LLM-Provider-Url` 内部头**:
   永不透传给上游,避免「上游把我们的代理头又当 X-LLM-Provider-Url 用」的循环
+- **`X-Sage-LLM-Timeout-S` 内部头**（2026-12-24）:
+  `LLMClient` 随请求携带的单次请求超时预算（秒），代理据此对齐上游读超时
+  （预算 + 5s 宽限）并同样永不透传上游。无预算头的请求（测试连接等）回退
+  `llmProxyTimeoutS` 设置。详见 `101-llm-error-classification-retry.md`
+  「流式代理超时对齐（2026-12-24）」
 - **拒绝 URL userinfo**:
   上游 URL 含 `user:pass@` 时返回 400,防止凭据泄露到后端 log
 - **path 规范化**:
@@ -297,6 +302,15 @@ os.environ.setdefault("BACKEND_URL", f"http://127.0.0.1:{port}")
 ```
 
 确保 `LLMConfig` 默认值能拿到正确的本机后端地址。
+
+### 请求超时预算头（2026-12-24）
+
+`LLMClient` 的 `chat()` / `chat_stream()` / `chat_stream_events()` 在
+`use_proxy=True` 时，为每次请求附加 `X-Sage-LLM-Timeout-S`（本次尝试的超时预算，
+秒）。代理用 `_request_upstream_timeout_seconds()` 解析：合法正数 → 预算 + 5s 宽限
+（外层 LLMClient 的 deadline 先触发，超时走 `TIMEOUT` 语义而非 chunked 流中断）；
+缺失/非法 → 回退 `llmProxyTimeoutS`（默认 60s）。该头已入 `PROXY_INTERNAL_HEADERS`，
+不会转发到上游。
 
 ### SSE 流式支持
 
