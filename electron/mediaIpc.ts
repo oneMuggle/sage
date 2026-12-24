@@ -25,17 +25,22 @@ export type RegisterIpcHandler = (
   handler: (...args: unknown[]) => unknown,
 ) => void;
 
+/** 上传请求默认超时：后端事件循环僵死时让附件胶囊及时变红，而不是无限转圈。 */
+export const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
+
 /**
  * Register media IPC handlers.
  *
  * @param register - IPC registration function (ipcMain.handle in prod, stub in tests)
  * @param getBackendUrl - Returns backend base URL (e.g., 'http://127.0.0.1:8765')
  * @param getAuthToken - Returns auth token for backend requests
+ * @param uploadTimeoutMs - Request timeout in ms (default 60s; tests inject small values)
  */
 export function registerMediaIpc(
   register: RegisterIpcHandler,
   getBackendUrl: () => string,
   getAuthToken: () => string | undefined,
+  uploadTimeoutMs: number = DEFAULT_UPLOAD_TIMEOUT_MS,
 ): void {
   // ── media:upload-attachment ─────────────────────────────────────────────
   // Multipart upload for chat attachments (audio files for ASR, etc.).
@@ -82,11 +87,25 @@ export function registerMediaIpc(
       size: payload.buffer.byteLength,
     });
 
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers,
-      body,
-    });
+    let resp: import('node-fetch').Response;
+    try {
+      resp = await fetch(url, {
+        method: 'POST',
+        headers,
+        body,
+        timeout: uploadTimeoutMs,
+      });
+    } catch (err) {
+      const type = (err as { type?: string } | null)?.type;
+      if (type === 'request-timeout' || type === 'body-timeout') {
+        logger.error('media:upload-attachment timeout', {
+          filename: payload.filename,
+          timeoutMs: uploadTimeoutMs,
+        });
+        throw new Error(`Upload failed: request timeout after ${uploadTimeoutMs}ms`);
+      }
+      throw err;
+    }
 
     // 尝试解析 JSON（无论 HTTP 状态）—— 后端在 4xx/5xx 时返回 {error_code, error}
     let json: { media_ref?: unknown; api_url?: string; error?: string; error_code?: string };

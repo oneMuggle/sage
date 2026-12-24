@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { registerMediaIpc } from '../mediaIpc';
+import { DEFAULT_UPLOAD_TIMEOUT_MS, registerMediaIpc } from '../mediaIpc';
 
 const fetchMock = vi.fn();
 vi.mock('node-fetch', () => ({ default: (...args: unknown[]) => fetchMock(...args) }));
 vi.mock('../logger', () => ({ logger: { info: vi.fn(), error: vi.fn() } }));
 
-function handler() {
+function handler(timeoutMs?: number) {
   let invoke: (...args: unknown[]) => unknown = () => {};
-  registerMediaIpc((_name, fn) => { invoke = fn; }, () => 'http://127.0.0.1:8765', () => 'test-token');
+  registerMediaIpc((_name, fn) => { invoke = fn; }, () => 'http://127.0.0.1:8765', () => 'test-token', timeoutMs);
   return invoke;
 }
 
@@ -40,5 +40,18 @@ describe('Electron21 multipart compatibility', () => {
   ])('rejects header injection before sending $filename', async (metadata) => {
     await expect(handler()(null, { ...metadata, buffer: new ArrayBuffer(1) })).rejects.toThrow(/Invalid/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('passes the upload timeout to node-fetch', async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ media_ref: 'm', api_url: '/m' }) });
+    await handler()(null, { buffer: new ArrayBuffer(1), filename: 'a.txt', contentType: 'text/plain' });
+    expect(fetchMock.mock.calls[0][1].timeout).toBe(DEFAULT_UPLOAD_TIMEOUT_MS);
+  });
+
+  it('maps node-fetch timeout errors to a clear message', async () => {
+    fetchMock.mockRejectedValue({ type: 'request-timeout' });
+    await expect(
+      handler(60)(null, { buffer: new ArrayBuffer(1), filename: 'a.txt', contentType: 'text/plain' }),
+    ).rejects.toThrow('Upload failed: request timeout after 60ms');
   });
 });

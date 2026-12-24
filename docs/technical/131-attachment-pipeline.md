@@ -492,3 +492,35 @@ _ATTACHMENT_EXT_RE = re.compile(r"^[a-z0-9]{1,16}$")
 | 工作区文件选择器 | 附件仅来自拖放 / 文件选择 / 粘贴，没有「从工作区选文件」的入口。 |
 | 附件限额配置化 | 25 MB / 10 个仍是前后端硬编码常量（`MAX_ATTACHMENT_SIZE` / `MAX_ATTACHMENT_COUNT`），未做成设置项。 |
 | 统一 `DocumentExtractor` 注册表 | 聊天附件走 `extract_attachment_text`；`@` 引用走 `backend.office.{ppt,word,excel,pdf}` 的 `read_*`；知识库导入与 Office 工作台各自维护，尚未收敛到单一注册表。 |
+
+## 14. 上传超时与事件循环防阻塞（2026-12-24）
+
+### 14.1 主进程上传加超时（multipart 本分支已有）
+
+win7 的 `electron/mediaIpc.ts` 已经手工拼 multipart Buffer（Electron 21 无
+WHATWG FormData 序列化，node-fetch v2 只认 `form-data` 包的 `getBoundary()`
+流 —— main 分支直到 2026-12-24 才改为同模式，之前规格 FormData 被序列成
+`"[object FormData]"` 恒 422）。本次补齐：
+
+- `fetch` 加 `timeout`（`DEFAULT_UPLOAD_TIMEOUT_MS = 60_000`，
+  `registerMediaIpc` 第 4 参数可注入），超时抛
+  `Upload failed: request timeout after <N>ms` —— 后端僵死时附件胶囊
+  及时变红，不再无限转圈；
+- `mediaIpc.offline.test.ts` 补 timeout 透传与超时错误映射断言。
+
+### 14.2 联网同步工具阻塞事件循环
+
+`agent.py` 的 run_loop 分发对未声明 `is_blocking` 的工具在**事件循环线程
+直接执行** `tool.execute(**args)`。`WebSearchTool` / `WebFetchTool`
+（`backend/tools/web_tool.py`）与 `HttpDownloadTool`
+（`backend/tools/download_tool.py`）均为同步 `execute()`
+（`retrying_send` 同步 httpx + 退避 sleep），网络慢时会把整个 FastAPI
+事件循环冻住 —— 2026-12-24 实测一次 Bing→DuckDuckGo 超时重试链把全站
+冻结约 6 分钟（uvicorn 无 access log，上传与前端轮询全部排队，子代理
+300s 超时取消后恢复）。
+
+**修复**：三个类补 `is_blocking = True`（`agent.py` 走
+`py_compat.to_thread`，保留 `current_tool_context()` ContextVar）。
+**约束**：之后新增的同步联网/出网工具必须声明 `is_blocking = True`
+（或实现 `execute_async`），并在
+`backend/tests/unit/test_blocking_network_tools.py` 补断言。
