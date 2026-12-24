@@ -31,6 +31,7 @@ from unittest.mock import patch
 
 import pytest
 
+from backend.core.errors import LLMError, LLMErrorType
 from backend.core.legacy.agent_state import AgentEvent, AgentState
 from backend.data.session_repo import MessageRepository, SessionRepository
 from backend.main import app
@@ -266,3 +267,57 @@ async def test_streaming_chat_without_reasoning_has_null_reasoning_content(clien
     assert (
         asst_msg.reasoning_content is None
     ), f"reasoning_content should be None when no reasoning event, got {asst_msg.reasoning_content!r}"
+
+
+@pytest.mark.asyncio()
+async def test_midstream_failure_persists_partial_with_interrupted_marker(client):
+    """2026-12-24: 首字后流中断（LLMError）→ 已流式 partial 落库，finish_reason=interrupted。
+
+    刷新/切会话后部分回答不丢失，前端凭 finish_reason 展示「生成中断」+「继续生成」。
+    失败路径正文不 strip/不加尾标（与前端 live 内容逐字节一致，便于对账）。
+    """
+    session = SessionRepository().create(title="partial on failure")
+
+    async def mock_run_loop(messages, max_iterations=5, **kwargs):
+        yield AgentEvent(state=AgentState.CONTENT_DELTA, iteration=0, content="前半段")
+        yield AgentEvent(state=AgentState.CONTENT_DELTA, iteration=0, content="继续写")
+        raise LLMError(
+            LLMErrorType.NETWORK,
+            "LLM 连接中断: peer closed connection (incomplete chunked read)",
+        )
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        MockAgent.return_value.run_loop = mock_run_loop
+        MockAgent.return_value.memory_manager = None
+
+        await _run_stream_and_wait(client, session.id, "写一段长文")
+
+    persisted = MessageRepository().get_by_session(session.id)
+    roles = [m.role for m in persisted]
+    assert roles == ["user", "assistant"], f"expected user+partial assistant, got {roles}"
+    asst_msg = persisted[1]
+    assert asst_msg.content == "前半段继续写"
+    assert asst_msg.finish_reason == "interrupted"
+    # 失败不改变会话终态语义
+    refreshed = SessionRepository().get(session.id)
+    assert refreshed is not None
+    assert refreshed.run_status == "failed"
+
+
+@pytest.mark.asyncio()
+async def test_pre_content_failure_does_not_persist_partial(client):
+    """首字前失败（无任何 content_delta）不产生 partial 行，保持既有行为。"""
+    session = SessionRepository().create(title="no partial before content")
+
+    async def mock_run_loop(messages, max_iterations=5, **kwargs):
+        yield AgentEvent(state=AgentState.THINKING, iteration=0)
+        raise LLMError(LLMErrorType.NETWORK, "connect failed")
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        MockAgent.return_value.run_loop = mock_run_loop
+        MockAgent.return_value.memory_manager = None
+
+        await _run_stream_and_wait(client, session.id, "首字前失败")
+
+    persisted = MessageRepository().get_by_session(session.id)
+    assert [m.role for m in persisted] == ["user"]
