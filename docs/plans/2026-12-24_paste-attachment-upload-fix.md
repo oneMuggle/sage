@@ -94,11 +94,11 @@ function buildMultipartBody(buffer: ArrayBuffer, filename: string, contentType: 
 
 ## 实施步骤
 
-- [ ] 步骤 1：`electron/mediaIpc.ts` 改手工 multipart + 超时；`npx vitest run electron/__tests__/mediaIpc.test.ts`
-- [ ] 步骤 2：`mediaIpc.test.ts` 补真实序列化回归测试 + 超时用例，全绿
-- [ ] 步骤 3：后端三个工具类补 `is_blocking = True` + 单测断言；跑相关 pytest
-- [ ] 步骤 4：`tsc` / eslint 变更文件通过；`npm run build`（或等价 typecheck）通过
-- [ ] 步骤 5：更新 `docs/technical/131-attachment-pipeline.md`；commit + push + 建 PR（main）
+- [x] 步骤 1：`electron/mediaIpc.ts` 改手工 multipart + 超时；`npx vitest run electron/__tests__/mediaIpc.test.ts`
+- [x] 步骤 2：`mediaIpc.test.ts` 补真实序列化回归测试 + 超时用例，全绿
+- [x] 步骤 3：后端三个工具类补 `is_blocking = True` + 单测断言；跑相关 pytest
+- [x] 步骤 4：`tsc` / eslint 变更文件通过；`npm run build`（或等价 typecheck）通过
+- [x] 步骤 5：更新 `docs/technical/131-attachment-pipeline.md`；commit + push + 建 PR（main，PR #4000）
 - [ ] 步骤 6：CI 绿后 cherry-pick 到 `release/win7`（新 worktree）并建 PR
 - [ ] 步骤 7：两个 PR 合并后删除本计划文档（并入 §131 后的归档流程）
 
