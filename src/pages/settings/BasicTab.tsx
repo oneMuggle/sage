@@ -25,6 +25,7 @@ import { ContextTurnLimitSelect } from './ContextTurnLimitSelect';
 import { DataDirSection } from './DataDirSection';
 import { DemoModeSection } from './DemoModeSection';
 import { FontSettingsSection } from './FontSettingsSection';
+import { GpuAccelerationSection } from './GpuAccelerationSection';
 import { ResetDefaultsSection } from './ResetDefaultsSection';
 import { ThemeModeSelect } from './ThemeModeSelect';
 import { ThemeSelector } from './ThemeSelector';
@@ -686,6 +687,7 @@ export function BasicTab() {
       <AttachmentRagCard />
       <section>
         <h3 className="text-sm font-semibold text-text mb-3">{t('settings.basic.section.data')}</h3>
+        <GpuAccelerationSection />
         <DataDirSection />
         <ResetDefaultsSection />
       </section>

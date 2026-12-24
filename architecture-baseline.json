@@ -82,7 +82,7 @@
     "backend/zotero/client.py": 1195,
     "electron/__tests__/commands.test.ts": 1514,
     "electron/main.ts": 3983,
-    "electron/preload.ts": 1088,
+    "electron/preload.ts": 1098,
     "electron/tests/updateIntegration.test.ts": 882,
     "electron/tests/updateManager.test.ts": 2253,
     "electron/updateManager.ts": 1742,

@@ -1,12 +1,11 @@
 /**
- * 设置项搜索索引条目表。
- *
- * 自 `settingsSearchIndex.ts` 拆出，以满足单文件 800 行质量门禁；
- * 查询/格式化/治理函数仍在 `settingsSearchIndex.ts`，对外 API 不变。
+ * 设置项搜索索引条目表（自 settingsSearchIndex.ts 拆出，满足 800 行门禁）；
+ * 查询/格式化/治理函数仍在 settingsSearchIndex.ts，对外 API 不变。
  */
 
 import { BROWSER_EXTENSION_SETTINGS_SEARCH_ENTRIES } from './settingsSearchEntriesBrowserExtension';
 import { CHAT_SETTINGS_SEARCH_ENTRIES } from './settingsSearchEntriesChat';
+import { PERF_SETTINGS_SEARCH_ENTRIES } from './settingsSearchEntriesPerf';
 import { PET_SETTINGS_SEARCH_ENTRIES } from './settingsSearchEntriesPet';
 import type { SettingsTabKey } from './settingsTabs';
 
@@ -910,4 +909,5 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   ...PET_SETTINGS_SEARCH_ENTRIES,
   ...BROWSER_EXTENSION_SETTINGS_SEARCH_ENTRIES,
   ...CHAT_SETTINGS_SEARCH_ENTRIES,
+  ...PERF_SETTINGS_SEARCH_ENTRIES,
 ];

@@ -114,9 +114,11 @@ openclaw `ChatRunPresentation.publish('animation-frame')` + 80ms tool 节流。
 
 ## 四、后续路线（独立 PR）
 
-1. **GPU 策略分层**：参考 ZCode `desktopChromiumHardwareAccelerationEnabled`
+1. **GPU 策略分层**：~~参考 ZCode `desktopChromiumHardwareAccelerationEnabled`
    （默认开、启动最早期读盘），复用 `compatProfile` + unclean-boot 自动回落；
-   win7 默认保守关、提供开关（需真机验证闪退回归）。
+   win7 默认保守关、提供开关（需真机验证闪退回归）~~ → **已落地，见 §247**
+   （2026-12-23：非 Win7 默认硬件加速、Win7 默认保守 + 开关/`SAGE_ENABLE_GPU`、
+   unclean-boot 自动回落、`SAGE_DISABLE_GPU` 逃生门）。
 2. **CSS 收口**：`backdrop-blur` 收口 CSS 变量按性能档位关闭；持续动画降级；
    消息项 `content-visibility: auto`；长会话窗口化/虚拟化（ZCode live-tail 模式）。
 3. **Chat 页订阅拆分**：流式气泡自订阅 content/reasoning（`useChat` 不再订阅
