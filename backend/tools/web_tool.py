@@ -280,6 +280,10 @@ class WebSearchTool(BaseTool):
     # A1: 出网调用 — 最严门禁（只读模式禁止，交互模式询问）
     risk = RiskClass.EXTERNAL
 
+    # 2026-12-24: execute 走同步 httpx 重试/退避（retrying_send），不卸载会把
+    # 整个 FastAPI 事件循环冻住（agent.py 按 is_blocking 分发到线程池）。
+    is_blocking = True
+
     def __init__(self, policy: Optional[ToolPolicy] = None) -> None:
         super().__init__(policy=policy)
         # 兼容保留的常驻 client（UA 头测试引用）；execute 走逐调用现建，
@@ -496,6 +500,10 @@ class WebFetchTool(BaseTool):
 
     # A1: 出网调用 — 最严门禁（只读模式禁止，交互模式询问）
     risk = RiskClass.EXTERNAL
+
+    # 2026-12-24: execute 走同步 httpx 重试/退避（retrying_send），不卸载会把
+    # 整个 FastAPI 事件循环冻住（agent.py 按 is_blocking 分发到线程池）。
+    is_blocking = True
 
     #: mode 合法取值。text 只给正文，links/tables 额外带对应段，raw 给原始 HTML
     VALID_MODES = ("text", "links", "tables", "raw", "files")
