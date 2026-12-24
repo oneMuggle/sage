@@ -258,7 +258,11 @@ export function MessageList({
   return (
     <>
       {/* 第二轮 B4: 会话内查找栏（Ctrl/Cmd+F），在列表根节点之外，自身文字不参与匹配 */}
-      <ChatFindBar messages={messages} />
+      <ChatFindBar
+        messages={messages}
+        sessionId={sessionId}
+        streamingMessageId={streamingMessageId}
+      />
       <div ref={rootRef} data-message-list-audit={auditSnapshot} className="p-4 space-y-4">
         {auditControls}
         {hiddenCount > 0 && (

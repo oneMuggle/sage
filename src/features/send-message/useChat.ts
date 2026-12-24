@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { useShallow } from 'zustand/react/shallow';
 
 import { getEffective } from '../../entities/model-catalog/api';
 import type { EffectiveModel } from '../../entities/model-catalog/types';
@@ -53,6 +54,7 @@ import { steerActiveOrchTask } from './orchSteer';
 import { applyOrchestrationEventToBoard } from './orchestrationEvents';
 import { notifySession, shouldNotify } from './sessionNotify';
 import { createStreamDeltaCoalescer } from './streamDeltaCoalescer';
+import { selectStructuralSlots } from './streamSlotsView';
 import { countRunningSubagents } from './subagentActivity';
 import { THINKING_PLACEHOLDER } from './thinkingPlaceholder';
 
@@ -175,14 +177,17 @@ export function useChat() {
   }, []);
 
   // 流式当前 assistant 消息的内容覆盖 (派生 messages 的最后一条) —— 2026-08-19
-  // 搬到 chatStreamStore(独立 zustand),跨路由切换保留,避免 Chat 页卸载后
-  // widget 看到 '🤔 思考中…' 占位符看不到真实 LLM 进度。
-  // S2: 读当前会话的槽位 —— 切到会话 B 就看 B 的实时进度(A 的流在后台
-  // 继续累积,切回 A 时内容完整可见)。
+  // 搬到 chatStreamStore(独立 zustand),跨路由切换保留。
+  // 2026-12-24 (§249): 订阅拆分 —— 这里只订阅结构性字段（shallow 比较），
+  // content / reasoning / streamingToolDrafts 等热字段由流式气泡叶子（Message 内
+  // useShallow 订阅 selectStreamingOverlaySlice）消费；热字段 flush 不再触发
+  // useChat 重渲染（Chat 页零重渲染）。
   const {
-    streaming,
+    streamingMessageId,
+    streamingState,
+    currentAgentId,
+    iteration,
     streamingToolCalls,
-    streamingToolDrafts,
     taskBoard,
     completedSteps,
     preflightPhase,
@@ -190,7 +195,7 @@ export function useChat() {
     pendingQueue,
     queuePaused,
     pendingSteer,
-  } = useChatStreamStore((s) => selectSessionSlots(s, currentSessionId));
+  } = useChatStreamStore(useShallow((s) => selectStructuralSlots(s, currentSessionId)));
 
   // Phase 6: /btw 补充消息状态(component-local,与流式 chat 无关)
   const [isBtwStreaming, setIsBtwStreaming] = useState(false);
@@ -203,7 +208,7 @@ export function useChat() {
   //  (ChatInput 禁用 / compact / learn / fork 守卫)都是当前会话语义,收窄后
   //  行为恰好正确;流仍在后台跑,不受影响。
   const isLoading =
-    currentSessionId != null && (activeSids.has(currentSessionId) || streaming != null);
+    currentSessionId != null && (activeSids.has(currentSessionId) || streamingMessageId != null);
 
   const markStreamActive = useCallback((sid: string, handle: ActiveStreamHandle): void => {
     activeHandleRef.current.set(sid, handle);
@@ -220,40 +225,19 @@ export function useChat() {
   }, []);
 
   /**
-   * 派生 messages: 当 streaming 时, 替换 store.messages 中对应 id 的 content 和 reasoning_content
-   * — widget 看到的最后一条 assistant 消息会"长出"内容
+   * 派生 messages：基础消息 + completedSteps 去重拼接 + 流式虚拟占位行
+   * （§249：不含实时内容覆盖 —— 流式气泡在 Message 内叶子自订阅，
+   * 本数组在内容 flush 期间引用稳定 → Chat 页零重渲染）。
    */
-  // MEDIUM-6: 提取 streaming 中实际用到的字段到局部变量,便于 useMemo 细粒度 deps
-  const streamingMessageId = streaming?.messageId ?? null;
-  const streamingContent = streaming?.content ?? '';
-  const streamingReasoning = streaming?.reasoning ?? '';
-
   const derivedMessages = useMemo<Message[]>(
     () =>
       deriveStreamMessages({
         messages,
         completedSteps,
         streamingMessageId,
-        streamingContent,
-        streamingReasoning,
-        streamingToolCalls,
-        streamingToolDrafts,
-        streaming,
         currentSessionId,
       }),
-    // MEDIUM-6: 拆细 deps — 仅依赖 streaming 中实际用到的字段,
-    // 避免 currentAgentId/iteration/state 等无关变化触发 messages 数组重建
-    [
-      messages,
-      streamingMessageId,
-      streamingContent,
-      streamingReasoning,
-      streamingToolCalls,
-      streamingToolDrafts,
-      completedSteps,
-      streaming,
-      currentSessionId,
-    ],
+    [messages, completedSteps, streamingMessageId, currentSessionId],
   );
 
   /**
@@ -1235,13 +1219,13 @@ export function useChat() {
     interrupt,
     loadMessages: loadMessagesCallback,
     /** 阶段 4: 当前流式处理中的 agent ID (供 UI 显示"当前处理 agent") */
-    currentAgentId: streaming?.currentAgentId ?? null,
+    currentAgentId,
     /** P1/P2: 当前正在流式输出的消息 ID (供 Message 组件判断 isStreaming) */
-    streamingMessageId: streaming?.messageId ?? null,
+    streamingMessageId,
     /** P2: 当前 ReAct 迭代轮次 */
-    iteration: streaming?.iteration ?? 0,
+    iteration,
     /** P2: 当前流式状态 (供 ActiveAgentIndicator 显示阶段) */
-    streamingState: streaming?.state ?? null,
+    streamingState,
     /** P0: 当前流式工具调用列表 (供 ProgressSection 显示实时工具进度) */
     streamingToolCalls,
     /** Multi-Agent Orchestration: 编排任务板 (供 TaskTreeSection 渲染任务树) */

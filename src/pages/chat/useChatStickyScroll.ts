@@ -1,12 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   useChatStreamStore,
+  type StreamingState,
   type TaskBoardState,
 } from '../../features/send-message/chatStreamStore';
 import { restoreRunToBoard } from '../../features/send-message/orchestrationEvents';
+import type { StreamingToolDraft } from '../../features/send-message/toolCallDraft';
 import { orchRunClient } from '../../shared/api/orchRunClient';
-import type { Message as MessageType } from '../../shared/lib/store';
+import type { Message as MessageType, ToolCall } from '../../shared/lib/store';
 
 const BOTTOM_THRESHOLD_PX = 96;
 
@@ -30,6 +32,19 @@ export function useChatStickyScroll({
   const lastMsg = messages[messages.length - 1];
   const previousMessagesRef = useRef<typeof messages>([]);
 
+  // 单帧内合并的滚底调度（layout effect 与流式 store 订阅共用）。
+  const scheduleScroll = useCallback((): void => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = scrollRef.current;
+      if (!el) return;
+      const top = el.scrollHeight;
+      programmaticTopRef.current = top;
+      el.scrollTop = top;
+    });
+  }, []);
+
   useEffect(() => {
     wasAtBottomRef.current = true;
     lastMsgLengthRef.current = 0;
@@ -48,16 +63,7 @@ export function useChatStickyScroll({
     previousMessagesRef.current = messages;
 
     if (!addedUserMessage && !wasAtBottomRef.current) return;
-    if (scrollRafRef.current !== null) return;
-
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      const el = scrollRef.current;
-      if (!el) return;
-      const top = el.scrollHeight;
-      programmaticTopRef.current = top;
-      el.scrollTop = top;
-    });
+    scheduleScroll();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- messages 本身不加入 deps
   }, [
     messages.length,
@@ -65,7 +71,35 @@ export function useChatStickyScroll({
     lastMsg?.reasoning_content,
     lastMsg?.tool_calls?.length,
     streamingMessageId,
+    scheduleScroll,
   ]);
+
+  // 2026-12-24 (§249): §249 订阅拆分后 messages prop 不再随流式内容变化 ——
+  // 通过 store 订阅（非 React 渲染路径）跟随流式内容/推理/工具增量自动滚底。
+  // 引用比较（streaming 对象 / 工具数组 / 草稿数组）：等长替换与草稿参数增长
+  // 也会换引用，不像长度签名会漏；无长字符串比较成本。
+  useEffect(() => {
+    if (!currentSessionId || !streamingMessageId) return;
+    let lastStreaming: StreamingState | null = null;
+    let lastToolCalls: ToolCall[] | null = null;
+    let lastDrafts: StreamingToolDraft[] | null = null;
+    const unsub = useChatStreamStore.subscribe((state) => {
+      const slots = state.sessions[currentSessionId];
+      const streaming = slots?.streaming;
+      if (!streaming || streaming.messageId !== streamingMessageId) return;
+      const toolCalls = slots.streamingToolCalls;
+      const drafts = slots.streamingToolDrafts;
+      if (streaming === lastStreaming && toolCalls === lastToolCalls && drafts === lastDrafts) {
+        return;
+      }
+      lastStreaming = streaming;
+      lastToolCalls = toolCalls;
+      lastDrafts = drafts;
+      if (!wasAtBottomRef.current) return;
+      scheduleScroll();
+    });
+    return unsub;
+  }, [currentSessionId, streamingMessageId, scheduleScroll]);
 
   useEffect(
     () => () => {

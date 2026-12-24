@@ -123,8 +123,10 @@ openclaw `ChatRunPresentation.publish('animation-frame')` + 80ms tool 节流。
    消息项 `content-visibility: auto`；长会话窗口化/虚拟化（ZCode live-tail 模式）~~
    → **部分落地，见 §248**（2026-12-24：软件渲染性能档 `html[data-perf='software']`
    + backdrop-blur 变量化 + 动画降级 + 消息项 content-visibility；**长会话虚拟化仍待做**）。
-3. **Chat 页订阅拆分**：流式气泡自订阅 content/reasoning（`useChat` 不再订阅
-   整个 slots），MessageList memo 组合。
+3. **Chat 页订阅拆分**：~~流式气泡自订阅 content/reasoning（`useChat` 不再订阅
+   整个 slots），MessageList memo 组合~~ → **已落地，见 §249**（2026-12-24：
+   `streamSlotsView` 结构性切片 + `Message` 叶子自订阅 overlay；`useChat` /
+   `SessionItem` / `useUnifiedTasks` 只订阅结构性字段，flush 期间 Chat 页零重渲染）。
 4. **后端/relay 层合批**：16–30ms / 4KB 上限 + barrier + 语义等价测试。
 5. **预算化 e2e**：openclaw 式 mutation batch 计数 / idle longtask / CDP CPU 4x
    降速慢 CPU 模拟。
