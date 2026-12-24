@@ -24,6 +24,7 @@ import type {
   DataDirElectronApiBridge,
   DiagnosticElectronApiBridge,
   FeedbackElectronApiBridge,
+  GpuPolicyElectronApiBridge,
   FileElectronApiBridge,
   ImportResult,
   ImportedOfficeFile,
@@ -64,6 +65,7 @@ import type {
 import type { CheckResult } from './updateManager';
 import type { UpdateStateChangedEvent } from './updateIpc';
 import type { DataDirMigrateResult, DataDirState } from './dataDirIpc';
+import type { GpuPolicyState } from './gpuPolicyIpc';
 import type { UpdateChannel, UpdateConfig, UpdateStrategy } from './updateConfig';
 import type { UpdateState } from './updateState';
 import type { RemoteChangelogResult } from './remoteChangelog';
@@ -530,6 +532,14 @@ const electronAPI = {
       ipcRenderer.invoke('data-dir:migrate', { targetDir }) as Promise<DataDirMigrateResult>,
     relaunch: () => ipcRenderer.invoke('data-dir:relaunch') as Promise<{ ok: boolean }>,
   } satisfies DataDirElectronApiBridge,
+
+  /** GPU 策略（2026-12-23，§247）—— 设置页读取/写入持久化偏好（下次启动生效）。 */
+  gpuPolicy: {
+    getState: () => ipcRenderer.invoke('gpu-policy:get-state') as Promise<GpuPolicyState>,
+    setEnabled: (enabled: boolean | null) =>
+      ipcRenderer.invoke('gpu-policy:set-enabled', { enabled }) as Promise<GpuPolicyState>,
+    relaunch: () => ipcRenderer.invoke('gpu-policy:relaunch') as Promise<{ ok: boolean }>,
+  } satisfies GpuPolicyElectronApiBridge,
 
   updates: {
     check: () => ipcRenderer.invoke('update:check') as Promise<CheckResult>,
