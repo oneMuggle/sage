@@ -41,8 +41,10 @@ import contextlib
 import hmac
 import json
 import logging
+import math
 import os
 import posixpath
+import re
 import socket
 import ssl
 import time as _time
@@ -89,16 +91,26 @@ HOP_BY_HOP_HEADERS: FrozenSet[str] = frozenset(
 
 # 代理专用、不应回流到上游的 header
 PROXY_INTERNAL_HEADERS: FrozenSet[str] = frozenset(
-    {"x-llm-provider-url", "x-sage-local-authorization"}
+    {"x-llm-provider-url", "x-sage-local-authorization", "x-sage-llm-timeout-s"}
 )
 
 # 代理上游超时（秒）。2026-10-28 起可由 app_settings.llmProxyTimeoutS 配置。
 # 语义提醒：httpx.Timeout 的 read 段是「两次收到字节之间的最大间隔」——
 # 流式响应只要字节持续流动就不会触发；非流式响应必须等完整生成结束，
 # 因此关闭「流式输出」后该值应大于预期生成耗时（建议 300s+）。
+# 2026-12-24 起：LLMClient 携带 ``X-Sage-LLM-Timeout-S`` 预算头时，本次请求的
+# 上游读超时改为跟随该预算（+宽限），不再用本值提前切断（见
+# ``_request_upstream_timeout_seconds``）。本值成为无预算请求（测试连接等）的兜底。
 PROXY_TIMEOUT_SECONDS: float = 60.0
 PROXY_TIMEOUT_MIN_SECONDS: float = 5.0
 PROXY_TIMEOUT_MAX_SECONDS: float = 1800.0
+#: LLMClient 通过该内部头传入本次请求的超时预算（秒）。代理据此把上游读超时
+#: 对齐到调用方预算 + 宽限（宽限保证外层 client 的 deadline 总是先触发，超时以
+#: TIMEOUT 语义暴露而非 chunked 流中断）。头值属内部可信输入，上限独立于用户
+#: 设置的 1800s 范围（防御性封顶 6 小时）。
+PROXY_REQUEST_TIMEOUT_HEADER: str = "x-sage-llm-timeout-s"
+PROXY_REQUEST_TIMEOUT_GRACE_SECONDS: float = 5.0
+PROXY_REQUEST_TIMEOUT_MAX_SECONDS: float = 21600.0
 DNS_TIMEOUT_SECONDS: float = 5.0
 DNS_MAX_CONCURRENCY: int = 16
 _DNS_EXECUTOR = ThreadPoolExecutor(
@@ -299,15 +311,45 @@ def _proxy_timeout_seconds() -> float:
     return PROXY_TIMEOUT_SECONDS
 
 
-def _client_for_resolved_address(address: str) -> httpx.AsyncClient:
+def _request_upstream_timeout_seconds(header_value: Optional[str]) -> float:
+    """解析内部超时预算头 ``X-Sage-LLM-Timeout-S``（秒）。
+
+    - 合法正有限浮点 → 预算 + 宽限（``PROXY_REQUEST_TIMEOUT_GRACE_SECONDS``），
+      夹在 [PROXY_TIMEOUT_MIN_SECONDS, PROXY_REQUEST_TIMEOUT_MAX_SECONDS]；
+    - 缺失 / 非数字 / 非正 / NaN / Inf → 回退 ``_proxy_timeout_seconds()``
+      （app_settings.llmProxyTimeoutS > env > 默认 60s）。
+
+    宽限保证外层 LLMClient 的单次请求 deadline 总是先于代理读超时触发：
+    超时以 TIMEOUT 语义暴露（可重试、文案可操作），而不是 chunked 流中断。
+    """
+    if header_value:
+        try:
+            budget = float(header_value)
+        except (TypeError, ValueError):
+            budget = 0.0
+        if math.isfinite(budget) and budget > 0:
+            aligned = budget + PROXY_REQUEST_TIMEOUT_GRACE_SECONDS
+            return min(
+                max(aligned, PROXY_TIMEOUT_MIN_SECONDS),
+                PROXY_REQUEST_TIMEOUT_MAX_SECONDS,
+            )
+    return _proxy_timeout_seconds()
+
+
+def _client_for_resolved_address(
+    address: str, timeout_seconds: Optional[float] = None
+) -> httpx.AsyncClient:
     # Build through AsyncClient so respx and other transport instrumentation keep
     # working.  Mutate only the pinned httpcore pool's backend afterwards.
     if tuple(httpcore.__version__.split(".")[:2]) != _SUPPORTED_HTTPCORE_SERIES:
         raise RuntimeError(
             "Unsupported httpcore version: fixed-IP transport unavailable"
         )
+    effective_timeout = (
+        timeout_seconds if timeout_seconds is not None else _proxy_timeout_seconds()
+    )
     client = httpx.AsyncClient(
-        timeout=httpx.Timeout(_proxy_timeout_seconds()),
+        timeout=httpx.Timeout(effective_timeout),
         trust_env=False,
     )
     transport = getattr(client, "_transport", None)
@@ -602,6 +644,23 @@ def _safe_url_for_log(provider_url: str, max_len: int = 80) -> str:
     return safe
 
 
+def _safe_exception_summary(exc: BaseException, max_len: int = 200) -> str:
+    """异常文本的 log-safe 摘要：URL / 凭据模式脱敏 + 压缩空白 + 限长。
+
+    仅用于诊断日志，不改变返回给调用方的结构化 detail。
+    """
+    text = str(exc) or ""
+    text = re.sub(r"https?://\S+", "<url>", text)
+    text = re.sub(
+        r"(?i)(authorization\s*[:=]\s*)(?:bearer\s+)?\S+", r"\1<redacted>", text
+    )
+    text = re.sub(r"(?i)\bbearer\s+\S+", "Bearer <redacted>", text)
+    text = " ".join(text.split())
+    if len(text) > max_len:
+        return text[: max_len - 3] + "..."
+    return text
+
+
 def _safe_record_trace(record: TraceRecord) -> None:
     """Append a TraceRecord to the recorder; never let recorder errors break the proxy.
 
@@ -741,6 +800,12 @@ async def proxy_to_llm(path: str, request: Request) -> Response:
         or body_wants_stream
     )
 
+    # 2026-12-24: 优先采用 LLMClient 随请求携带的单次请求超时预算（+宽限），
+    # 让代理读超时与调用方 deadline 对齐；无预算头（测试连接等）回退设置值。
+    upstream_timeout_s = _request_upstream_timeout_seconds(
+        request.headers.get(PROXY_REQUEST_TIMEOUT_HEADER)
+    )
+
     # 5. 代理请求
     logger.info(
         "llm_proxy: %s %s -> %s%s",
@@ -762,6 +827,7 @@ async def proxy_to_llm(path: str, request: Request) -> Response:
             trace_endpoint=_trace_endpoint,
             trace_req_headers=_trace_req_headers,
             trace_req_body=_trace_req_body,
+            upstream_timeout_s=upstream_timeout_s,
         )
 
     # 非流式路径：也需要强制 Accept-Encoding: identity，避免上游返回压缩响应
@@ -769,7 +835,9 @@ async def proxy_to_llm(path: str, request: Request) -> Response:
     non_streaming_headers = {**fwd_headers, "Accept-Encoding": "identity"}
     response_body = b""
     try:
-        async with _client_for_resolved_address(resolved_address) as client, client.stream(
+        async with _client_for_resolved_address(
+            resolved_address, timeout_seconds=upstream_timeout_s
+        ) as client, client.stream(
             method=request.method,
             url=upstream_url,
             headers=non_streaming_headers,
@@ -930,6 +998,7 @@ async def _proxy_streaming(
     trace_endpoint: str = "",
     trace_req_headers: Dict[str, str] | None = None,
     trace_req_body: bytes = b"",
+    upstream_timeout_s: Optional[float] = None,
 ) -> StreamingResponse:
     """v2: SSE/chunked 流式透传。
 
@@ -952,6 +1021,8 @@ async def _proxy_streaming(
         trace_endpoint: FastAPI 路由的 path(如 ``/api/v1/llm/v1/chat/completions``)。
         trace_req_headers: 已过滤 hop-by-hop 的请求头快照(供 recorder 使用)。
         trace_req_body: 完整 request body(供 recorder 使用)。
+        upstream_timeout_s: 本次上游读超时(秒)。None → 回退 ``_proxy_timeout_seconds()``；
+            调用方（路由）会传入按 ``X-Sage-LLM-Timeout-S`` 预算头对齐后的值。
     """
     # 上游先建流,确认状态码 + 头信息可用,再交给 generator yield。
     # 若上游一上来就 4xx/5xx,直接抛对应 HTTPException 让 FastAPI 序列化 detail。
@@ -961,11 +1032,18 @@ async def _proxy_streaming(
     # httpx aiter_bytes 自动解压时会抛 ``zlib.error: Error -3 ... incorrect
     # header check``(实测:minimaxi 在某些代理下会响应压缩)。显式 identity 让上游
     # 返回未压缩字节流,SSE 解析才能稳。
+    effective_timeout_s = (
+        upstream_timeout_s
+        if upstream_timeout_s is not None
+        else _proxy_timeout_seconds()
+    )
     client = (
-        _client_for_resolved_address(resolved_address)
+        _client_for_resolved_address(
+            resolved_address, timeout_seconds=effective_timeout_s
+        )
         if resolved_address is not None
         else httpx.AsyncClient(
-            timeout=httpx.Timeout(_proxy_timeout_seconds()),
+            timeout=httpx.Timeout(effective_timeout_s),
             trust_env=False,
         )
     )
@@ -1167,8 +1245,10 @@ async def _proxy_streaming(
                 # the context manager so the connection is released deterministically.
                 _streamed_error = type(exc).__name__
                 logger.warning(
-                    "llm_proxy streaming upstream interrupted: %s",
+                    "llm_proxy streaming upstream interrupted: %s (%s: %s)",
                     _safe_url_for_log(upstream_url),
+                    type(exc).__name__,
+                    _safe_exception_summary(exc),
                     extra={
                         "event": "llm_proxy_stream_error",
                         "error_type": type(exc).__name__,

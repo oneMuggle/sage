@@ -43,7 +43,7 @@ export const enSettingsUi = {
   'settings.basic.language_heading': 'Language',
   'settings.basic.language_label': 'Interface language',
   'settings.basic.llm_proxy_timeout.desc':
-    'When proxying to a model endpoint, the maximum wait between two received byte chunks. Enterprise gateways that stall beyond this trigger "LLM connection interrupted"; with streaming disabled, set it above the total generation time (300+ recommended). Range 5-1800, applies from the next request.',
+    'Fallback upstream read timeout when proxying to a model endpoint (max wait between received byte chunks). Chat/model calls send their own per-request timeout budget (computed from model and context) and are aligned automatically, so they are not limited by this value; it only applies to proxy requests without a timeout budget (e.g. connection tests). Range 5-1800, applies from the next request.',
   'settings.basic.llm_proxy_timeout.label': 'Upstream read timeout (s)',
   'settings.basic.llm_retry': 'LLM retry',
   'settings.basic.llm_retry.max_delay.desc':

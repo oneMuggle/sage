@@ -221,7 +221,7 @@ async def test_fallback_model_stays_inside_primary_hop():
     # 主跳：2 次主模型 + 2 次 fallback 全部 429 → 切到第二跳
     models = []
 
-    async def _primary_post(path, json=None):
+    async def _primary_post(path, json=None, **kwargs):
         models.append(json["model"])
         return _err(429)
 

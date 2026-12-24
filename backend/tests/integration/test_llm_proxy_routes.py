@@ -1151,3 +1151,99 @@ async def test_streaming_upstream_500_records_trace(client):
     assert rec.response_streamed is True  # 流式路径标记
     # response body 应包含上游返回的 JSON
     assert b"Internal server error" in rec.response_body
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-24: 请求超时预算头对齐（X-Sage-LLM-Timeout-S）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_timeout_budget_header_not_forwarded_to_upstream(client):
+    """内部超时预算头只用于代理侧读超时，不得透传上游。"""
+    sse = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
+    with respx.mock(base_url=UPSTREAM, assert_all_called=False) as mock:
+        route = mock.post("/v1/chat/completions").mock(
+            return_value=Response(
+                200, content=sse, headers={"content-type": "text/event-stream"}
+            )
+        )
+        resp = await client.post(
+            f"{PROXY_BASE}/v1/chat/completions",
+            headers={
+                "X-LLM-Provider-Url": UPSTREAM,
+                "X-Sage-LLM-Timeout-S": "300",
+                "Content-Type": "application/json",
+            },
+            content=b'{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true}',
+        )
+    assert resp.status_code == 200
+    assert route.called
+    forwarded_headers = {k.lower() for k in route.calls.last.request.headers}
+    assert "x-sage-llm-timeout-s" not in forwarded_headers
+
+
+def _spy_on_resolved_client(monkeypatch):
+    """捕获 _client_for_resolved_address 收到的 timeout_seconds 并原样委托。"""
+    import backend.api.llm_proxy_routes as proxy_routes
+
+    captured = {}
+    real_builder = proxy_routes._client_for_resolved_address
+
+    def spy(address, timeout_seconds=None):
+        captured["timeout_seconds"] = timeout_seconds
+        return real_builder(address, timeout_seconds=timeout_seconds)
+
+    monkeypatch.setattr(proxy_routes, "_client_for_resolved_address", spy)
+    return captured
+
+
+@pytest.mark.asyncio()
+async def test_streaming_request_aligns_proxy_timeout_to_budget_header(
+    client, monkeypatch
+):
+    """流式请求：代理上游读超时 = 预算头 + 宽限（300 → 305）。"""
+    captured = _spy_on_resolved_client(monkeypatch)
+    sse = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
+    with respx.mock(base_url=UPSTREAM, assert_all_called=False) as mock:
+        mock.post("/v1/chat/completions").mock(
+            return_value=Response(
+                200, content=sse, headers={"content-type": "text/event-stream"}
+            )
+        )
+        resp = await client.post(
+            f"{PROXY_BASE}/v1/chat/completions",
+            headers={
+                "X-LLM-Provider-Url": UPSTREAM,
+                "X-Sage-LLM-Timeout-S": "300",
+                "Content-Type": "application/json",
+            },
+            content=b'{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true}',
+        )
+    assert resp.status_code == 200
+    assert captured["timeout_seconds"] == 305.0
+
+
+@pytest.mark.asyncio()
+async def test_non_streaming_request_aligns_proxy_timeout_to_budget_header(
+    client, monkeypatch
+):
+    """非流式请求：同样按预算头对齐（300 → 305）。"""
+    captured = _spy_on_resolved_client(monkeypatch)
+    with respx.mock(base_url=UPSTREAM, assert_all_called=False) as mock:
+        mock.post("/v1/chat/completions").mock(
+            return_value=Response(
+                200, json={"choices": [{"message": {"content": "ok"}}]}
+            )
+        )
+        resp = await client.post(
+            f"{PROXY_BASE}/v1/chat/completions",
+            headers={
+                "X-LLM-Provider-Url": UPSTREAM,
+                "X-Sage-LLM-Timeout-S": "300",
+                "Content-Type": "application/json",
+            },
+            content=b'{"model":"m","messages":[{"role":"user","content":"hi"}]}',
+        )
+    assert resp.status_code == 200
+    assert captured["timeout_seconds"] == 305.0

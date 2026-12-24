@@ -39,7 +39,7 @@ export const zhSettingsUi = {
   'settings.basic.language_heading': '语言 / Language',
   'settings.basic.language_label': '界面语言',
   'settings.basic.llm_proxy_timeout.desc':
-    '代理转发到模型端点时，两次收到字节之间的最大等待时间。企业网关偶发卡顿超过该值会触发「LLM 连接中断」；关闭流式输出后应设为大于整段生成耗时（建议 300 以上）。范围 5–1800，改后下一次请求生效。',
+    '代理转发到模型端点时的兜底上游读超时（两次收到字节之间的最大等待时间）。聊天/模型调用会随请求携带自身的超时预算（按模型与上下文动态计算）并据此自动对齐，不再受此值限制；该值仅用于测试连接等不带超时预算的代理请求。范围 5–1800，改后下一次请求生效。',
   'settings.basic.llm_proxy_timeout.label': '上游读超时（秒）',
   'settings.basic.llm_retry': 'LLM 重试',
   'settings.basic.llm_retry.max_delay.desc':

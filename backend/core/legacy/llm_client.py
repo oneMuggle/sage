@@ -25,6 +25,13 @@ logger = logging.getLogger(__name__)
 # 部分 provider（如 DeepSeek）把推理内容用此标签包裹在 content 字段中。
 THINK_TAG_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
 
+#: 本机 LLM 代理请求携带的单次请求超时预算头（秒）。
+#: 代理（backend/api/llm_proxy_routes.py）据此把上游读超时对齐到本次请求的预算
+#: （另加宽限），避免代理内置超时（llmProxyTimeoutS，默认 60s）早于调用方超时
+#: 切断流式响应 —— 那会把本应可重试的 TIMEOUT 变成调用方眼中的 chunked 流中断
+#: （``RemoteProtocolError: ... incomplete chunked read``）。2026-12-24。
+LLM_REQUEST_TIMEOUT_HEADER = "X-Sage-LLM-Timeout-S"
+
 # ===== L3 请求层重试退避（对标增强第二轮批次 B）=====
 # 2026-11-03: 默认值统一从 ``backend.core.retry_defaults.RETRY_DEFAULTS`` 读取。
 # 以下 4 个别名保留供测试 monkeypatch 使用（如 ``_LLM_RETRY_MAX_DELAY_S = 0.01``）。
@@ -739,6 +746,18 @@ class LLMClient:
             )
         return self._client
 
+    def _proxy_timeout_headers(self, timeout_s: float) -> Dict[str, str]:
+        """代理模式下携带本次请求的超时预算头。
+
+        代理（``/api/v1/llm/*``）据此把上游读超时对齐到本次请求的预算，
+        不再用更短的内置超时（默认 60s）提前切断流式响应。
+        ``use_proxy=False``（单测直连上游）不发送。
+        """
+        if not self.config.use_proxy:
+            return {}
+        seconds = max(1.0, float(timeout_s))
+        return {LLM_REQUEST_TIMEOUT_HEADER: f"{seconds:.1f}"}
+
     async def close(self):
         """关闭 HTTP 客户端"""
         if self._client and not self._client.is_closed:
@@ -788,7 +807,12 @@ class LLMClient:
         # 子类，但不是 ConnectError 子类，因此必须单列分支（不会落入上条 ConnectError）。
         if isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)):  # noqa: UP038
             logger.error(f"LLM 流传输中断: {exc}")
-            raise LLMError(LLMErrorType.NETWORK, f"LLM 连接中断: {exc}")
+            raise LLMError(
+                LLMErrorType.NETWORK,
+                f"LLM 连接中断: {exc}"
+                "（流式响应被对端提前关闭；若反复出现，多为上游或网关长时间无输出被断开，"
+                "可稍后重试、更换端点/网络，或检查上游网关的读超时配置）",
+            )
         if isinstance(exc, httpx.HTTPStatusError):
             status = exc.response.status_code
             if status == 401:
@@ -1213,11 +1237,15 @@ class LLMClient:
                             )
                         attempt_timeout = min(dynamic_timeout, remaining_now)
                     client.timeout = httpx.Timeout(attempt_timeout)
+                    request_headers = {
+                        **native_headers,
+                        **self._proxy_timeout_headers(attempt_timeout),
+                    }
                     try:
                         response = await client.post(
                             "/v1/chat/completions",
                             json=body,
-                            **({"headers": native_headers} if native_headers else {}),
+                            **({"headers": request_headers} if request_headers else {}),
                         )
                         response.raise_for_status()
                         data = response.json()
@@ -1451,6 +1479,12 @@ class LLMClient:
         if self.config.thinking_budget is not None:
             body["thinking_budget"] = self.config.thinking_budget
         native_headers = self._inject_native_compaction(body, self.config.model)
+        # 2026-12-24: 与 chat()/_chat_stream_events_raw 同口径 —— 携带本次请求的
+        # 超时预算头，代理据此对齐上游读超时（本路径超时 = config.timeout）。
+        request_headers = {
+            **native_headers,
+            **self._proxy_timeout_headers(self.config.timeout),
+        }
 
         # ===== M6 USAGE BEGIN: 流式 usage 捕获 (final chunk 若携带 usage) =====
         stream_model: str = self.config.model
@@ -1465,7 +1499,7 @@ class LLMClient:
             async with client.stream(
                 "POST", "/v1/chat/completions",
                 json=body,
-                **({"headers": native_headers} if native_headers else {}),
+                **({"headers": request_headers} if request_headers else {}),
             ) as response:
                 response.raise_for_status()
 
@@ -1672,10 +1706,14 @@ class LLMClient:
                                 ),
                             )
                     client.timeout = httpx.Timeout(attempt_timeout)
+                    request_headers = {
+                        **native_headers,
+                        **self._proxy_timeout_headers(attempt_timeout),
+                    }
                     try:
                         async with client.stream(
                             "POST", "/v1/chat/completions", json=body,
-                            **({"headers": native_headers} if native_headers else {}),
+                            **({"headers": request_headers} if request_headers else {}),
                         ) as response:
                             if response.status_code >= 400:
                                 # 预读错误体：代理的 upstream_timeout 标记在 body 里；
