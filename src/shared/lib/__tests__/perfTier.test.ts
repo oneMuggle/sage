@@ -120,6 +120,7 @@ describe('index.css 软件性能档规则（§248）', () => {
       'buildRendererAdditionalArguments(isDemoProcess(), gpuDecision.hardwareAcceleration)',
     );
     const preloadSrc = readFileSync(join(process.cwd(), 'electron/preload.ts'), 'utf-8');
-    expect(preloadSrc).toContain('parseRendererPerfTier(process.argv)');
+    // sandboxed preload 不能相对 require：内联 argv 字面量（与 demoMode 同款）
+    expect(preloadSrc).toContain(`process.argv.includes('--sage-perf-tier=software')`);
   });
 });

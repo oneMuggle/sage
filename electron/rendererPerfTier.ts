@@ -28,8 +28,3 @@ export function buildRendererAdditionalArguments(
   if (!hardwareAcceleration) args.push(PERF_TIER_SOFTWARE_ARG);
   return args.length > 0 ? { additionalArguments: args } : {};
 }
-
-/** preload 端解析：argv 含 --sage-perf-tier=software → 'software'，否则 'hardware'。 */
-export function parseRendererPerfTier(argv: readonly string[]): RendererPerfTier {
-  return argv.includes(PERF_TIER_SOFTWARE_ARG) ? 'software' : 'hardware';
-}

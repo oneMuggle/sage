@@ -21,7 +21,7 @@ main.ts createMainWindow
        buildRendererAdditionalArguments(isDemoProcess(), gpuDecision.hardwareAcceleration)
        → 软件档注入 `--sage-perf-tier=software`（与 demo 的 `--sage-demo-mode=1` 同机制）
 preload.ts
-  └─ electronAPI.perfTier = parseRendererPerfTier(process.argv)
+  └─ electronAPI.perfTier = process.argv.includes('--sage-perf-tier=software') ? ... （内联字面量）
 renderer main.tsx（createRoot 前）
   └─ initRendererPerfTier() → software 时 document.documentElement.dataset.perf = 'software'
        （硬件档 / web 端不设属性；删除残留属性）
@@ -30,11 +30,15 @@ index.css
 ```
 
 - `electron/rendererPerfTier.ts`（纯逻辑）：`PERF_TIER_SOFTWARE_ARG` /
-  `DEMO_MODE_ARG` / `buildRendererAdditionalArguments` / `parseRendererPerfTier`。
+  `DEMO_MODE_ARG` / `buildRendererAdditionalArguments`。
 - `src/shared/lib/perfTier.ts`：`resolveRendererPerfTier` /
   `applyRendererPerfTier` / `initRendererPerfTier`。
 - `electron-api.d.ts`：`perfTier?: 'software' | 'hardware'`（可选；web / 旧 preload 缺省）。
-- preload 用 `parseRendererPerfTier(process.argv)` 解析（与 helper 同源，无内联字面量漂移）。
+- preload 内联 argv 字面量判断（`process.argv.includes('--sage-perf-tier=software')`）：
+  **sandboxed preload 不支持相对 require**，不能 import 本模块（此前尝试运行时
+  import 导致 preload 整体失败、`electronAPI` 缺失）；字面量与
+  `PERF_TIER_SOFTWARE_ARG` 的一致性由 `electron/__tests__/rendererPerfTier.test.ts`
+  守护（含「preload 不运行时 import rendererPerfTier」断言）。
 
 ## 三、CSS 规则（`src/index.css` 末尾「软件渲染性能档」段）
 
@@ -60,8 +64,8 @@ index.css
 
 ## 四、测试与门禁
 
-- `electron/__tests__/rendererPerfTier.test.ts`（5 例：additionalArguments 组合 /
-  argv 解析）。
+- `electron/__tests__/rendererPerfTier.test.ts`（6 例：additionalArguments 组合 /
+  preload 沙箱约束 + 字面量一致性断言）。
 - `src/shared/lib/__tests__/perfTier.test.ts`（8 例：resolve/apply/init 语义 +
   index.css 软件档规则块内断言（sm/md/xs none、动画降级、cv-item、anchor-flash
   回退）+ 全量扫描 src 非测试源码无 Tailwind `backdrop-blur` 残留 +
