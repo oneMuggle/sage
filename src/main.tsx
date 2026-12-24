@@ -3,6 +3,11 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { AppProviders } from './app/providers';
 import './index.css';
+import { initRendererPerfTier } from './shared/lib/perfTier';
+
+// 2026-12-24 (§248): 软件渲染性能档 —— 首帧前写 html[data-perf='software']
+// （硬件档 / web 端不设属性；index.css 据此降级 backdrop-filter/动画）。
+initRendererPerfTier();
 
 // Window-level error handlers — forward to console.error so the Electron
 // main process logger (electron/main.ts console-message handler) picks them up.

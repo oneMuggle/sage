@@ -158,6 +158,7 @@ import { registerUpdateIpc } from './updateIpc';
 import { registerDataDirIpc } from './dataDirIpc';
 import { registerGpuPolicyIpc } from './gpuPolicyIpc';
 import { buildGpuFlagPlan, compatFlagsForGpu, initGpuPolicyAtBoot } from './gpuPolicy';
+import { buildRendererAdditionalArguments } from './rendererPerfTier';
 import { UpdateScheduler } from './update/scheduler';
 import { ChangelogService } from './remoteChangelog';
 import { registerFeedbackIpc } from './feedback/feedbackIpc';
@@ -1509,10 +1510,9 @@ function createMainWindow(): void {
       // 否则后台 SSE 事件流、1s tick、重试倒计时全部被拖慢,导致"任务挂
       // 后台后通知延迟/丢失"。仅影响隐藏期间 CPU 占用略升。
       backgroundThrottling: false,
-      // 演示模式 (2026-08-27): 同步把演示标志传给 renderer (preload 读 argv
-      // 暴露)。首屏请求早于 loadSettings 完成, renderer 的 isDemoMode() 若
-      // 只读 settings store 会竞态漏拦截 → 请求打到已跳过的后端报错。
-      ...(isDemoProcess() ? { additionalArguments: ['--sage-demo-mode=1'] } : {}),
+      // 演示模式 (2026-08-27) + 软件渲染性能档 (2026-12-24, §248): 经 argv 同步给
+      // preload/renderer（首屏前生效；后者供 index.css 按 data-perf 降级）。
+      ...buildRendererAdditionalArguments(isDemoProcess(), gpuDecision.hardwareAcceleration),
     },
   });
   setMainWindow(win);

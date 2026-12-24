@@ -119,8 +119,10 @@ openclaw `ChatRunPresentation.publish('animation-frame')` + 80ms tool 节流。
    win7 默认保守关、提供开关（需真机验证闪退回归）~~ → **已落地，见 §247**
    （2026-12-23：非 Win7 默认硬件加速、Win7 默认保守 + 开关/`SAGE_ENABLE_GPU`、
    unclean-boot 自动回落、`SAGE_DISABLE_GPU` 逃生门）。
-2. **CSS 收口**：`backdrop-blur` 收口 CSS 变量按性能档位关闭；持续动画降级；
-   消息项 `content-visibility: auto`；长会话窗口化/虚拟化（ZCode live-tail 模式）。
+2. **CSS 收口**：~~`backdrop-blur` 收口 CSS 变量按性能档位关闭；持续动画降级；
+   消息项 `content-visibility: auto`；长会话窗口化/虚拟化（ZCode live-tail 模式）~~
+   → **部分落地，见 §248**（2026-12-24：软件渲染性能档 `html[data-perf='software']`
+   + backdrop-blur 变量化 + 动画降级 + 消息项 content-visibility；**长会话虚拟化仍待做**）。
 3. **Chat 页订阅拆分**：流式气泡自订阅 content/reasoning（`useChat` 不再订阅
    整个 slots），MessageList memo 组合。
 4. **后端/relay 层合批**：16–30ms / 4KB 上限 + barrier + 语义等价测试。

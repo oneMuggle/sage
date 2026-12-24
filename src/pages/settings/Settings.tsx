@@ -342,7 +342,7 @@ export function Settings() {
       {/* Right content panel */}
       <div className="flex-1 flex flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto">
-          <div className="sticky top-0 z-10 border-b border-line bg-bg/95 px-6 py-4 backdrop-blur">
+          <div className="sticky top-0 z-10 border-b border-line bg-bg/95 px-6 py-4 sage-backdrop-md">
             <div className="max-w-3xl mx-auto">
               <SettingsPageHeader title={activeTabLabel} description={activeTabDescription} />
             </div>
