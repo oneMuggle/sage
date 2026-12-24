@@ -109,7 +109,11 @@ describe('useChat 流式增量合批（2026-12-23）', () => {
       },
     );
 
-    const { result } = renderHook(() => useChat());
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useChat();
+    });
     await waitForSettingsLoaded();
 
     let sendPromise: Promise<void>;
@@ -135,10 +139,26 @@ describe('useChat 流式增量合批（2026-12-23）', () => {
     // 合批窗口未到：没有逐条写入
     expect(contents).toHaveLength(0);
 
+    const rendersBeforeFlush = renders;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60);
     });
     expect(contents).toEqual(['你好！']);
+    // 首次 flush 把 state 置为 content_delta / iteration 0→1 —— 结构性字段变化，
+    // 最多 1 次重渲染（ActiveAgentIndicator 类消费方需要它）。
+    expect(renders).toBeLessThanOrEqual(rendersBeforeFlush + 1);
+
+    // §249 订阅拆分：第二次 flush（结构不变、仅 content 追加）只通知流式气泡
+    // 叶子（Message 内 overlay 订阅），useChat 的结构切片 shallow 相等 → 零重渲染。
+    const rendersBeforeSecondFlush = renders;
+    act(() => {
+      capturedCb!({ payload: { state: 'content_delta', iteration: 1, content: '再来' } });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(contents).toEqual(['你好！', '你好！再来']);
+    expect(renders).toBe(rendersBeforeSecondFlush);
 
     // barrier：新一批增量后紧跟 acting —— acting 处理前缓冲同步落盘，
     // 占位符不得覆盖已流式正文（hasRealContent 在 flush 时置位）。
@@ -156,11 +176,11 @@ describe('useChat 流式增量合批（2026-12-23）', () => {
     });
     expect(
       selectSessionSlots(useChatStreamStore.getState(), VALID_SESSION_ID).streaming?.content,
-    ).toBe('你好！继续');
+    ).toBe('你好！再来继续');
 
     unsub();
     act(() => {
-      capturedCb!({ payload: { state: 'done', iteration: 1, content: '你好！继续' } });
+      capturedCb!({ payload: { state: 'done', iteration: 1, content: '你好！再来继续' } });
     });
     await act(async () => {
       await sendPromise!;

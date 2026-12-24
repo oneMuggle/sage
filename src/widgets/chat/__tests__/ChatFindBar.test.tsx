@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dispatchFindShortcut } from '../../../features/chat/chatFind';
 import { useMessageJumpStore } from '../../../features/chat/messageJumpStore';
+import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
 import { I18nProvider } from '../../../shared/lib/i18n';
 import { ChatFindBar } from '../ChatFindBar';
 
@@ -43,6 +44,7 @@ const pending = () => useMessageJumpStore.getState().pending;
 beforeEach(() => {
   vi.useFakeTimers();
   useMessageJumpStore.setState({ pending: null });
+  useChatStreamStore.getState().resetAll();
 });
 
 afterEach(() => {
@@ -110,6 +112,31 @@ describe('ChatFindBar (B4)', () => {
     typeQuery('sage');
     fireEvent.keyDown(screen.getByTestId('chat-find-input'), { key: 'Enter', isComposing: true });
     expect(count()).toHaveTextContent('3/3');
+  });
+
+  it('§249: searches streaming bubble overlay content before it is persisted to store', () => {
+    useChatStreamStore.getState().startStream('s1', 'stream-msg', { initialContent: '占位' });
+    render(
+      <I18nProvider defaultLocale="zh">
+        <ChatFindBar
+          messages={[
+            { id: 'm1', role: 'user', content: '问题' },
+            { id: 'stream-msg', role: 'assistant', content: '占位' },
+          ]}
+          sessionId="s1"
+          streamingMessageId="stream-msg"
+        />
+      </I18nProvider>,
+    );
+    openBar();
+    act(() => {
+      useChatStreamStore
+        .getState()
+        .applyStreamDelta('s1', 'stream-msg', { contentDelta: '流式正文关键字' });
+    });
+    typeQuery('关键字');
+    expect(count()).toHaveTextContent('1/1');
+    expect(pending()).toMatchObject({ messageId: 'stream-msg', highlightIndex: 0 });
   });
 
   it('Esc closes the bar without reaching window listeners; Ctrl+F reopens it empty', () => {

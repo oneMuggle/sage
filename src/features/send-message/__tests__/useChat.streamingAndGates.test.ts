@@ -13,7 +13,7 @@ import { SETTINGS_STORAGE_KEY, SETTINGS_VERSION } from '../../../entities/settin
 import { DEFAULT_SETTINGS } from '../../../entities/setting/types';
 import { useSettingsStore } from '../../../features/manage-settings/settingsStore';
 import { useStore } from '../../../shared/lib/store';
-import { useChatStreamStore } from '../chatStreamStore';
+import { selectSessionSlots, useChatStreamStore } from '../chatStreamStore';
 import { useChat } from '../useChat';
 
 // 必须使用工厂函数，vitest 才能正确 hoist
@@ -38,6 +38,14 @@ vi.mock('../../../shared/api/backendRequest', async (importOriginal) => {
 });
 
 const VALID_SESSION_ID = '11111111-2222-3333-4444-555555555555';
+
+/** 2026-12-24 (§249): 实时流式内容由流式气泡叶子（Message 内自订阅）合并渲染，
+ *  useChat().messages 不再携带内容覆盖 —— 中间态断言统一读 store 流式槽位。 */
+function streamContent(): string {
+  return (
+    selectSessionSlots(useChatStreamStore.getState(), VALID_SESSION_ID).streaming?.content ?? ''
+  );
+}
 
 /**
  * useSettings 现在 async；renderHook 之后 settings 还在 loading。
@@ -227,8 +235,7 @@ describe('useChat streaming deltas & gates', () => {
       capturedCb!({ payload: { state: 'thinking', iteration: 0 } });
     });
     // 关键断言 1: thinking 后 content 应该是单个 "🤔 思考中…",不是重复
-    const afterThinking = result.current.messages.find((m) => m.role === 'assistant');
-    expect(afterThinking?.content).toBe('🤔 思考中…');
+    expect(streamContent()).toBe('🤔 思考中…');
 
     act(() => {
       capturedCb!({
@@ -236,14 +243,12 @@ describe('useChat streaming deltas & gates', () => {
       });
     });
     // 关键断言 2: acting 后应该是 "🔧 调工具 read_file…",之前 thinking 占位已清掉
-    const afterActing = result.current.messages.find((m) => m.role === 'assistant');
-    expect(afterActing?.content).toBe('🔧 调工具 read_file…');
+    expect(streamContent()).toBe('🔧 调工具 read_file…');
 
     act(() => {
       capturedCb!({ payload: { state: 'observing', iteration: 0 } });
     });
-    const afterObserving = result.current.messages.find((m) => m.role === 'assistant');
-    expect(afterObserving?.content).toBe('👀 观察结果…');
+    expect(streamContent()).toBe('👀 观察结果…');
 
     // content_delta chunks 走 append,累积到当前 content (当前是 observing 占位)
     act(() => {
@@ -260,8 +265,7 @@ describe('useChat streaming deltas & gates', () => {
     // 在迭代上限失败时尤其糟糕(只看到一句占位符,真实内容被吞)。
     // 2026-12-23 合批：content_delta 进 50ms 合批窗口，断言改为 waitFor 等 flush。
     await waitFor(() => {
-      const afterChunks = result.current.messages.find((m) => m.role === 'assistant');
-      expect(afterChunks?.content).toBe('答案是 2');
+      expect(streamContent()).toBe('答案是 2');
     });
 
     // done 事件触发 finishStream, lastDoneContent 覆盖 store content → 与流式累计一致
@@ -313,16 +317,14 @@ describe('useChat streaming deltas & gates', () => {
     });
     // 2026-12-23 合批：首个 token 在 50ms 窗口 flush 后落入 streaming.content。
     await waitFor(() => {
-      const afterFirstToken = result.current.messages.find((m) => m.role === 'assistant');
-      expect(afterFirstToken?.content).toBe('正文');
+      expect(streamContent()).toBe('正文');
     });
 
     // 后续的 observing 事件不得覆盖已流式的正文
     act(() => {
       capturedCb!({ payload: { state: 'observing', iteration: 1 } });
     });
-    const afterObs = result.current.messages.find((m) => m.role === 'assistant');
-    expect(afterObs?.content).toBe('正文');
+    expect(streamContent()).toBe('正文');
 
     // 后续 acting 事件同样不得覆盖
     act(() => {
@@ -334,8 +336,7 @@ describe('useChat streaming deltas & gates', () => {
         },
       });
     });
-    const afterAct = result.current.messages.find((m) => m.role === 'assistant');
-    expect(afterAct?.content).toBe('正文');
+    expect(streamContent()).toBe('正文');
 
     // 流以错误收尾(无 DONE),模拟迭代上限 —— 必须保留已流式的正文
     act(() => {
@@ -470,9 +471,8 @@ describe('useChat M1 permission_request wiring', () => {
       ...PERM_PAYLOAD,
       session_id: VALID_SESSION_ID,
     });
-    // 且没有污染消息气泡（permission_request 不产生占位文本,保留 acting 占位）
-    const mid = result.current.messages.find((m) => m.role === 'assistant');
-    expect(mid?.content).toBe('🔧 行动中…');
+    // 且没有污染流式内容（permission_request 不产生占位文本,保留 acting 占位）
+    expect(streamContent()).toBe('🔧 行动中…');
 
     // 用户批准后后端继续: observing → done
     act(() => {
@@ -647,9 +647,8 @@ describe('useChat M2 ask_user_question wiring', () => {
       ...QUESTION_PAYLOAD,
       session_id: VALID_SESSION_ID,
     });
-    // 且没有污染消息气泡（ask_user_question 不产生占位文本,保留 acting 占位）
-    const mid = result.current.messages.find((m) => m.role === 'assistant');
-    expect(mid?.content).toBe('🔧 行动中…');
+    // 且没有污染流式内容（ask_user_question 不产生占位文本,保留 acting 占位）
+    expect(streamContent()).toBe('🔧 行动中…');
 
     // 用户应答后后端继续: observing → done
     act(() => {

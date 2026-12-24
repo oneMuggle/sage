@@ -18,13 +18,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useScheduledTaskStore } from '../../entities/scheduled/taskStore';
 import { useArtifactEventsStore } from '../../features/artifacts/artifactEventsStore';
-import {
-  selectSessionSlots,
-  useChatStreamStore,
-} from '../../features/send-message/chatStreamStore';
+import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
+import { selectStructuralSlots } from '../../features/send-message/streamSlotsView';
 import { downloadHtmlFile, downloadMarkdownFile, sessionApi } from '../../shared/api/sessionApi';
 import { copyToClipboard } from '../../shared/lib/clipboard';
 import { mapAgentErrorToText } from '../../shared/lib/errorMapping';
@@ -96,7 +95,9 @@ export function SessionItem({
 
   // S2/S4: 该会话的实时流槽位 —— 运行中指示、mini 进度、变更计数都从这里
   // 派生（跨页面保留；会话无流时返回共享空槽位，引用稳定不触发重渲染）。
-  const slots = useChatStreamStore((s) => selectSessionSlots(s, session.id));
+  // §249: 只订阅结构性切片（useShallow）—— 流式 content/reasoning flush 不再
+  // 重渲染侧边栏会话项（跨页面常驻）。
+  const slots = useChatStreamStore(useShallow((s) => selectStructuralSlots(s, session.id)));
   // S7: 本次运行产物计数徽章
   const artifactCount = useArtifactEventsStore((s) => s.counts[session.id] ?? 0);
   // S4: 注意力点按会话聚合（旧实现是全局计数挂在"对话"导航上）
@@ -107,10 +108,10 @@ export function SessionItem({
     s.tasks.some((task) => task.session_id === session.id && task.enabled),
   );
 
-  const isLive = slots.streaming != null;
+  const isLive = slots.streamingMessageId != null;
   // 2026-10-30: 重试中 —— 流槽位已携带 retryInfo（LLM 退避重试期间），
   // 用琥珀色徽章与普通"运行中"区分，侧栏也能感知 504/超时重试。
-  const retryInfo = slots.streaming?.retryInfo ?? null;
+  const retryInfo = slots.retryInfo;
   const isRetrying = isLive && retryInfo !== null;
   const retryTitle = retryInfo
     ? `${t('session.status_retrying')

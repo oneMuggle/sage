@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { useLaneBoardStore } from '../../../entities/orchestration/laneBoardStore';
@@ -24,6 +24,31 @@ describe('useUnifiedTasks', () => {
     expect(result.current.all).toEqual([]);
     expect(result.current.groups).toEqual({ active: [], failed: [], finished: [] });
     expect(result.current.attentionCount).toBe(0);
+  });
+
+  it('§249: 流式内容/推理 flush 不触发重渲染（结构性投影未变）', () => {
+    useStore.setState({
+      sessions: [{ id: 's1', title: '会话一' }],
+      currentSessionId: 's0',
+    } as never);
+    useChatStreamStore.getState().startStream('s1', 'm1', { initialContent: '🤔 思考中…' });
+
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useUnifiedTasks();
+    });
+    const rendersBefore = renders;
+    const allBefore = result.current.all;
+
+    act(() => {
+      useChatStreamStore.getState().applyStreamDelta('s1', 'm1', {
+        contentDelta: '正文',
+        reasoningDelta: '想法',
+      });
+    });
+    expect(renders).toBe(rendersBefore);
+    expect(result.current.all).toBe(allBefore);
   });
 
   it('registry + goal + scheduled 三源合并并按状态分组', () => {
@@ -115,10 +140,7 @@ describe('useUnifiedTasks', () => {
     const { result } = renderHook(() => useUnifiedTasks());
     const sub = result.current.all.filter((e) => e.source === 'subagent');
 
-    expect(sub.map((e) => e.id).sort()).toEqual([
-      'subagent:s1:run-1:t1',
-      'subagent:s1:run-1:t2',
-    ]);
+    expect(sub.map((e) => e.id).sort()).toEqual(['subagent:s1:run-1:t1', 'subagent:s1:run-1:t2']);
     expect(sub.find((e) => e.id.endsWith(':t1'))!.status).toBe('running');
     expect(sub.find((e) => e.id.endsWith(':t1'))!.meta.liveStep).toBe('🔧 read_file');
     expect(sub.find((e) => e.id.endsWith(':t2'))!.status).toBe('failed');

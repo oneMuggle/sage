@@ -7,6 +7,7 @@
 // highlightQuery / highlightIndex），尾窗外的消息会自动扩窗。
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import {
   buildFindMatches,
@@ -15,6 +16,11 @@ import {
 } from '../../features/chat/chatFind';
 import { requestMessageJump } from '../../features/chat/messageJumpStore';
 import { clearFindHighlights } from '../../features/chat/textHighlight';
+import { useChatStreamStore } from '../../features/send-message/chatStreamStore';
+import {
+  buildStreamingOverlayMessage,
+  selectStreamingOverlaySlice,
+} from '../../features/send-message/streamSlotsView';
 import { useI18n } from '../../shared/lib/i18n';
 
 /** 输入防抖：长会话里逐字重算命中列表没有必要 */
@@ -25,6 +31,10 @@ const ICON_BUTTON =
 
 interface ChatFindBarProps {
   messages: ReadonlyArray<FindableMessage>;
+  /** §249: 当前会话 ID —— 配合 streamingMessageId 订阅流式气泡 overlay 正文 */
+  sessionId?: string | null;
+  /** §249: 当前流式消息 ID（提供时把叶子 overlay 内容并入查找文本） */
+  streamingMessageId?: string | null;
 }
 
 export function formatChatFindResultsMarkdown(
@@ -65,7 +75,7 @@ export function formatChatFindResultsJson(
 }
 
 /** 常驻外壳：只监听打开事件；关闭时不渲染任何内容 */
-export function ChatFindBar({ messages }: ChatFindBarProps) {
+export function ChatFindBar({ messages, sessionId, streamingMessageId }: ChatFindBarProps) {
   // 0 = 关闭；每次 Ctrl+F 递增，已打开时用于重新聚焦输入框
   const [openNonce, setOpenNonce] = useState(0);
 
@@ -81,7 +91,15 @@ export function ChatFindBar({ messages }: ChatFindBarProps) {
   const close = useCallback(() => setOpenNonce(0), []);
 
   if (openNonce === 0) return null;
-  return <ChatFindPanel messages={messages} focusNonce={openNonce} onClose={close} />;
+  return (
+    <ChatFindPanel
+      messages={messages}
+      sessionId={sessionId}
+      streamingMessageId={streamingMessageId}
+      focusNonce={openNonce}
+      onClose={close}
+    />
+  );
 }
 
 interface ChatFindPanelProps extends ChatFindBarProps {
@@ -89,7 +107,13 @@ interface ChatFindPanelProps extends ChatFindBarProps {
   onClose: () => void;
 }
 
-function ChatFindPanel({ messages, focusNonce, onClose }: ChatFindPanelProps) {
+function ChatFindPanel({
+  messages,
+  sessionId,
+  streamingMessageId,
+  focusNonce,
+  onClose,
+}: ChatFindPanelProps) {
   const { t } = useI18n();
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
@@ -107,9 +131,25 @@ function ChatFindPanel({ messages, focusNonce, onClose }: ChatFindPanelProps) {
     return () => clearTimeout(timer);
   }, [input]);
 
+  // §249: 流式期间气泡正文只在叶子 overlay（chatStreamStore），base 行 content
+  // 仍是占位 —— 把 overlay 内容并入查找副本（仅查找栏打开时订阅，无界面重渲染）。
+  const liveSlice = useChatStreamStore(
+    useShallow((s) =>
+      selectStreamingOverlaySlice(s, sessionId ?? null, streamingMessageId ?? null),
+    ),
+  );
+  const searchableMessages = useMemo<ReadonlyArray<FindableMessage>>(() => {
+    if (!streamingMessageId || !liveSlice.matched) return messages;
+    const overlay = buildStreamingOverlayMessage(liveSlice);
+    if (!overlay) return messages;
+    return messages.map((m) =>
+      m.id === streamingMessageId ? { ...m, content: overlay.content } : m,
+    );
+  }, [messages, liveSlice, streamingMessageId]);
+
   const matches = useMemo(
-    () => (query ? buildFindMatches(messages, query) : []),
-    [query, messages],
+    () => (query ? buildFindMatches(searchableMessages, query) : []),
+    [query, searchableMessages],
   );
   // 只在查找词变化或用户翻页时跳转 —— 流式输出会不断换新 messages，不能因此
   // 把视图拉走。跳转时经 ref 读取最新的命中列表与查找词。
