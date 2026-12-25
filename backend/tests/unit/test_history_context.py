@@ -151,6 +151,62 @@ def test_replayed_duplicate_call_ids_stay_balanced_after_truncate():
         assert is_balanced(kept)
 
 
+def _two_turn_tool_rows(result_len: int = 5000):
+    """两轮对话：第一轮的步骤结果 5000 字，第二轮的步骤结果 5000 字。"""
+
+    def raw(marker):
+        return json.dumps(
+            [
+                {
+                    "id": f"call-{marker}",
+                    "name": "bash",
+                    "args": {},
+                    "result": marker * result_len,
+                }
+            ],
+            ensure_ascii=False,
+        )
+
+    return [
+        _row("user", "第一轮"),
+        _row("assistant", "", tool_calls=raw("a")),
+        _row("assistant", "第一轮完"),
+        _row("user", "第二轮"),
+        _row("assistant", "", tool_calls=raw("b")),
+        _row("assistant", "第二轮完"),
+    ]
+
+
+def test_tool_replay_aging_degrades_old_turns():
+    """按龄降级：age 0 用基础上限；age 1 折半（SAGE_REPLAY_TOOL_RESULT_CHARS=500）。"""
+    rows = _two_turn_tool_rows(result_len=5000)
+    with patch.dict(os.environ, {"SAGE_REPLAY_TOOL_RESULT_CHARS": "500"}):
+        history = db_rows_to_history(rows)
+    tool_msgs = [m for m in history if m["role"] == "tool"]
+    assert len(tool_msgs) == 2
+    # 第一轮（age 1）→ 上限 250，降级标记
+    assert "早期工具结果已降级：原长 5000 字符" in tool_msgs[0]["content"]
+    assert len(tool_msgs[0]["content"]) <= 250
+    # 第二轮（age 0）→ 上限 500，当轮标记
+    assert "工具结果已截断：原长 5000 字符" in tool_msgs[1]["content"]
+    assert len(tool_msgs[1]["content"]) <= 500
+
+
+def test_tool_replay_aging_disabled_env():
+    rows = _two_turn_tool_rows(result_len=5000)
+    with patch.dict(
+        os.environ,
+        {"SAGE_REPLAY_TOOL_RESULT_CHARS": "500", "SAGE_REPLAY_TOOL_AGING": "0"},
+    ):
+        history = db_rows_to_history(rows)
+    tool_msgs = [m for m in history if m["role"] == "tool"]
+    # 关闭降级：两轮都用基础上限 500，不出现降级标记
+    for m in tool_msgs:
+        assert "工具结果已截断：原长 5000 字符" in m["content"]
+        assert "早期工具结果已降级" not in m["content"]
+        assert len(m["content"]) <= 500
+
+
 def test_drops_reasoning_content():
     rows = [_row("assistant", "答", reasoning_content="思考过程")]
     history = db_rows_to_history(rows)

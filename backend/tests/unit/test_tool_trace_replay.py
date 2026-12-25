@@ -10,8 +10,12 @@ from unittest.mock import patch
 
 from backend.chat.tool_trace_replay import (
     DEFAULT_REPLAY_TOOL_RESULT_CHARS,
+    ENV_REPLAY_TOOL_AGING,
     ENV_REPLAY_TOOL_RESULT_CHARS,
     ENV_REPLAY_TOOL_STEPS,
+    compute_step_ages,
+    replay_cap_for_age,
+    replay_tool_aging_enabled,
     replay_tool_step,
     replay_tool_steps_enabled,
     resolve_replay_tool_result_chars,
@@ -201,3 +205,57 @@ def test_result_chars_env_parsing():
         assert resolve_replay_tool_result_chars() == 100  # 正值下限
     with patch.dict(os.environ, {ENV_REPLAY_TOOL_RESULT_CHARS: "0"}):
         assert resolve_replay_tool_result_chars() == 0  # 不截断
+
+
+# ---- 按龄降级 ----
+
+
+def test_replay_aging_tiers():
+    with patch.dict(os.environ, {}, clear=False):
+        os.environ.pop(ENV_REPLAY_TOOL_AGING, None)
+        assert replay_cap_for_age(2000, 0) == 2000
+        assert replay_cap_for_age(2000, 1) == 1000
+        assert replay_cap_for_age(2000, 2) == 400
+        assert replay_cap_for_age(2000, 9) == 400
+        # 基础上限 0（不截断）→ 所有龄都不截断
+        assert replay_cap_for_age(0, 3) == 0
+        # 降级档下限 100 且不超过基础上限
+        assert replay_cap_for_age(100, 0) == 100
+        assert replay_cap_for_age(100, 2) == 100
+
+
+def test_replay_aging_env_flag_off_uses_base_cap():
+    with patch.dict(os.environ, {}, clear=False):
+        os.environ.pop(ENV_REPLAY_TOOL_AGING, None)
+        assert replay_tool_aging_enabled() is True
+    with patch.dict(os.environ, {ENV_REPLAY_TOOL_AGING: "0"}):
+        assert replay_tool_aging_enabled() is False
+        assert replay_cap_for_age(2000, 2) == 2000
+    with patch.dict(os.environ, {ENV_REPLAY_TOOL_AGING: "off"}):
+        assert replay_cap_for_age(2000, 1) == 2000
+
+
+def test_replay_aged_marker_wording():
+    long_result = "H" * 5000 + "T" * 5000
+    raw = json.dumps([{"id": "c1", "name": "bash", "args": {}, "result": long_result}])
+    msgs = replay_tool_step("", raw, max_result_chars=200, aged=True)
+    content = msgs[1]["content"]
+    assert "早期工具结果已降级：原长 10000 字符" in content
+    assert len(content) <= 200
+    normal = replay_tool_step("", raw, max_result_chars=200)
+    assert "工具结果已截断：原长 10000 字符" in normal[1]["content"]
+
+
+def test_compute_step_ages():
+    # 序列：user, step, assistant, user, step, step, assistant
+    entries = [
+        ("user", False),
+        ("assistant", True),
+        ("assistant", False),
+        ("user", False),
+        ("assistant", True),
+        ("assistant", True),
+        ("assistant", False),
+    ]
+    assert compute_step_ages(entries) == [1, 0, 0]
+    assert compute_step_ages([]) == []
