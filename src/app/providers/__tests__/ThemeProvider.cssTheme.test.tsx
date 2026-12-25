@@ -2,7 +2,11 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { injectPersistedStyle } from '../../../features/theme/backgroundInjector';
+import {
+  readCssThemePreloadSnapshot,
+  saveCssThemePreloadSnapshot,
+} from '../../../entities/theme/preloadSnapshot';
+import { injectPersistedStyle, removePersistedStyle } from '../../../features/theme/backgroundInjector';
 import { themeCssClient } from '../../../shared/api/themeCssClient';
 import { ThemeProvider } from '../ThemeProvider';
 import { useTheme } from '../useTheme';
@@ -17,6 +21,7 @@ vi.mock('../../../shared/api/themeCssClient', () => ({
 // Mock backgroundInjector
 vi.mock('../../../features/theme/backgroundInjector', () => ({
   injectPersistedStyle: vi.fn(),
+  removePersistedStyle: vi.fn(),
 }));
 
 // Mock storage
@@ -30,9 +35,10 @@ vi.mock('../../../entities/theme/storage', () => ({
 
 const mockedThemeCssClient = vi.mocked(themeCssClient);
 const mockedInjectPersistedStyle = vi.mocked(injectPersistedStyle);
+const mockedRemovePersistedStyle = vi.mocked(removePersistedStyle);
 
 function TestConsumer() {
-  const { cssThemes, activeSource, setActiveCssTheme, refreshCssThemes } = useTheme();
+  const { cssThemes, activeSource, setActiveCssTheme, refreshCssThemes, setPresetId } = useTheme();
   return (
     <div>
       <div data-testid="css-themes-count">{cssThemes.length}</div>
@@ -42,6 +48,9 @@ function TestConsumer() {
       </div>
       <button data-testid="switch-css-theme" onClick={() => setActiveCssTheme('test-theme-1')}>
         Switch
+      </button>
+      <button data-testid="switch-preset-theme" onClick={() => setPresetId('indigo')}>
+        Preset
       </button>
       <button data-testid="refresh" onClick={() => void refreshCssThemes()}>
         Refresh
@@ -216,5 +225,79 @@ describe('ThemeProvider CSS theme integration', () => {
     await waitFor(() => {
       expect(screen.getByTestId('css-themes-count').textContent).toBe('0');
     });
+  });
+
+  it('persists active CSS theme css into the preload snapshot and clears it on preset switch', async () => {
+    const mockThemes = [
+      {
+        id: 'test-theme-1',
+        name: 'Test Theme 1',
+        css: ':root { --bg-base: #fff; }',
+        appearance: 'light' as const,
+        created_at: 1700000000000,
+        updated_at: 1700000000000,
+      },
+    ];
+    mockedThemeCssClient.list.mockResolvedValue(mockThemes);
+    localStorage.setItem('sage-active-css-theme', 'test-theme-1');
+
+    render(
+      <ThemeProvider>
+        <TestConsumer />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(readCssThemePreloadSnapshot()).toEqual({
+        id: 'test-theme-1',
+        css: ':root { --bg-base: #fff; }',
+      });
+    });
+
+    screen.getByTestId('switch-preset-theme').click();
+
+    await waitFor(() => {
+      expect(readCssThemePreloadSnapshot()).toBeNull();
+    });
+  });
+
+  it('keeps the persisted CSS preload snapshot when the theme list fails to load (first-mount race)', async () => {
+    mockedThemeCssClient.list.mockRejectedValue(new Error('backend down'));
+    localStorage.setItem('sage-active-css-theme', 'neon');
+    saveCssThemePreloadSnapshot('neon', ':root{--color-bg:#000}');
+
+    render(
+      <ThemeProvider>
+        <TestConsumer />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockedThemeCssClient.list).toHaveBeenCalled();
+    });
+    // 首挂载 effect 不得在异步加载失败时把首屏回放用的快照清掉
+    expect(readCssThemePreloadSnapshot()).toEqual({
+      id: 'neon',
+      css: ':root{--color-bg:#000}',
+    });
+    expect(localStorage.getItem('sage-active-css-theme')).toBe('neon');
+  });
+
+  it('cleans stale preload style/marker/snapshot when the saved CSS theme no longer exists', async () => {
+    mockedThemeCssClient.list.mockResolvedValue([]);
+    localStorage.setItem('sage-active-css-theme', 'deleted-theme');
+    saveCssThemePreloadSnapshot('deleted-theme', ':root{--color-bg:#111}');
+
+    render(
+      <ThemeProvider>
+        <TestConsumer />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockedRemovePersistedStyle).toHaveBeenCalledWith('deleted-theme');
+    });
+    expect(localStorage.getItem('sage-active-css-theme')).toBeNull();
+    expect(readCssThemePreloadSnapshot()).toBeNull();
   });
 });

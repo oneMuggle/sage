@@ -437,3 +437,73 @@ describe('CommandPalette 知识范围多根 (P13)', () => {
     expect(copyJson).toHaveTextContent('已复制 JSON');
   });
 });
+
+describe('CommandPalette 会话 ID 直达（UI 优化批次 3）', () => {
+  beforeEach(() => {
+    useStore.setState({
+      sessions: [
+        {
+          id: 'abc12345-0000-0000-0000-000000000001',
+          title: '第一会话',
+          created_at: 0,
+          updated_at: 0,
+          last_message_at: null,
+          message_count: 2,
+          is_pinned: false,
+        },
+        {
+          id: 'zzz99999-0000-0000-0000-000000000002',
+          title: '第二会话',
+          created_at: 0,
+          updated_at: 0,
+          last_message_at: null,
+          message_count: 5,
+          is_pinned: false,
+        },
+      ],
+      currentSessionId: null,
+    });
+    mockBackendRequest.mockReset();
+    mockBackendRequest.mockResolvedValue({});
+    projectListMock.mockReset();
+    projectListMock.mockResolvedValue([]);
+    getRecentWikiProjectsMock.mockReset();
+    getRecentWikiProjectsMock.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('输入 # 前缀的会话 ID 片段 → 渲染「会话 ID 命中」分组并可跳转', async () => {
+    renderPalette();
+    fireEvent.change(screen.getByPlaceholderText('输入命令或搜索...'), {
+      target: { value: '#abc1' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('会话 ID 命中')).toBeInTheDocument();
+    });
+    expect(screen.getByText('第一会话')).toBeInTheDocument();
+    expect(screen.queryByText('第二会话')).not.toBeInTheDocument();
+    // 命中会话 ID 时不得同时显示「无匹配结果」兜底
+    expect(screen.queryByText('无匹配结果')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('第一会话'));
+    await waitFor(() => {
+      expect(useStore.getState().currentSessionId).toBe('abc12345-0000-0000-0000-000000000001');
+    });
+  });
+
+  it('非 hex 或无匹配时不渲染会话 ID 分组', async () => {
+    renderPalette();
+    fireEvent.change(screen.getByPlaceholderText('输入命令或搜索...'), {
+      target: { value: '不存在的会话' },
+    });
+
+    await waitFor(() => {
+      expect(mockBackendRequest).toHaveBeenCalled();
+    });
+    expect(screen.queryByText('会话 ID 命中')).not.toBeInTheDocument();
+  });
+});
