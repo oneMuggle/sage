@@ -212,6 +212,8 @@ class EditTool(BaseTool):
                 "old_string 必须与文件内容逐字符一致（含空白与缩进）；"
                 "默认要求匹配唯一，多处匹配时须显式 replace_all=true。"
                 "文件不存在时报错（创建新文件请用 write_file）。"
+                "小范围精确修改优先用本工具（可多次调用/用 replace_all），"
+                "不要写临时 python 脚本做文本替换。"
             ),
             parameters={
                 "type": "object",
