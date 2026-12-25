@@ -687,6 +687,7 @@ export function Chat() {
               <MessageList
                 messages={messages}
                 sessionId={currentSessionId}
+                scrollRef={scrollRef}
                 runStatus={currentSession?.run_status}
                 streamingMessageId={streamingMessageId}
                 onFork={handleFork}
