@@ -1089,6 +1089,45 @@ format_spec）+ `test_tool_bundles_parity` + `test_office_create_schema_contract
 文本逐值相同。估算相关套件 **102 passed**；ruff / py38 扫描 0 违规；架构棘轮
 全绿。无任何估算口径/调用行为变化。
 
+### 8.22 跨轮工具轨迹回放：工具步骤投影（2026-12-25）
+
+**问题**：跨轮请求历史重建（`db_rows_to_history` / `events_to_history`）把带
+`tool_calls` 的 assistant 步骤行整行跳过，一次 run 的工具轨迹只存在于本轮
+内存循环。正常收尾靠最终文本兜底；中途失败（`tool_budget_exceeded` / 中断 /
+取消）则下轮完全失忆（实证会话 `ba560f66`：100 次 bash 调用在"继续"后不可见，
+新轮 hist 仅 911 tokens）。对标 `/home/fz/project/agent` 全部 8 个参考实现
+（DSH / opencode / ZCode / hermes / pi / minimax / claw-code / openclaw）均
+全量持久化并跨轮回放工具轨迹。
+
+**关键事实**：工具结果早已持久化 —— producer 在 OBSERVING 回填 result 进
+`accumulated_tool_calls`，STEP_DONE 落盘为 assistant 行的 `tool_calls` JSON
+（`[{id, name, args, result}]`），`session_events.message.appended` 同 payload
+双写。无需新增持久化/新事件类型。
+
+**改动**：
+- 新增 `backend/chat/tool_trace_replay.py`：步骤行 → OpenAI 兼容
+  `assistant(tool_calls)` + `role="tool"` 消息序列；未配对调用（无 result）
+  丢弃；无配对时退化为纯文本（content 非空）或跳过；永不抛错。单结果字符
+  上限默认 2000（头 75% + 尾 25% + 截断标记，`SAGE_REPLAY_TOOL_RESULT_CHARS`
+  可调，≤0 不截断）。
+- `db_rows_to_history` / `events_to_history` 成对接入（parity 契约）；
+  `SAGE_REPLAY_TOOL_STEPS=0` 回退旧行为（整行跳过）。
+- 安全网复用：`truncate_history` → `find_balanced_cut` 配对平衡切点；
+  `estimate_messages_tokens` 已计入 tool_calls JSON 与 tool 行 content；
+  `context_breakdown` 既有 `history_tool` 分类。
+
+**实证**（只读重放会话 `ba560f66` 事件日志）：旧投影 8 条/≈1.6k tokens →
+回放 432 条/≈155.9k tokens（assistant 211 + tool 217 + user 4），配对平衡
+无悬挂/孤儿；预算 111.6k / 50k / 10k / 3k 截断后均保持配对平衡。
+
+**测试**：`test_tool_trace_replay.py`（15 例，新增）；`test_history_context.py`、
+`test_event_projection.py` 契约更新 + 配对 parity 新用例（三文件 49 例）；
+`backend/tests/unit/chat/` 等 932 例 + 相关 integration 16 例全绿。
+
+**配对安全**：回放侧丢弃未配对调用；合成 id 带步序号、跨行重复 call id
+（部分 provider 每响应复用 `call_0`）在投影侧全局去重（`~N` 后缀）——
+`find_balanced_cut` 按 id 集合配对，重复 id 会破坏截断平衡，去重后回归。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |
@@ -1124,6 +1163,7 @@ v4 轮新增套件（`test_compaction_v4` + `test_token_meter_v4` = 54 例）在
 | `backend/chat/token_estimator.py` | 统一 token 估算（reasoning 块 / tiktoken 可选） |
 | `backend/chat/token_meter.py` | TokenMeter 锚定校准（`RunningEstimator` EMA，按 `provider:model` 隔离） |
 | `backend/chat/tool_pairing.py` | tool_call ↔ tool 配对安全截断 |
+| `backend/chat/tool_trace_replay.py` | 跨轮工具轨迹回放（步骤行 → OpenAI 兼容 assistant/tool 消息序列） |
 | `backend/chat/memory_budget.py` | 动态记忆预算 |
 | `backend/chat/spill.py` | Spill 存取（spill 触发阈值由 `tool_result_cap` 统一控制） |
 | `backend/chat/overflow_recovery.py` | 溢出恢复（激进剪枝 + 重试） |
