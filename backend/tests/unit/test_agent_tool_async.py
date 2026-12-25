@@ -278,3 +278,57 @@ async def test_execute_async_caps_answer():
     # 截断按 raw answer 计（answer_chars 封顶）；answer 文本为 trust 包裹形态。
     assert result.content["answer_chars"] == SUBAGENT_ANSWER_CAP
     assert result.content["truncated"] is True
+
+
+# ---------------------------------------------------------------------------
+# M9（2026-12-25 第二轮）：超时自动转后台
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_execute_async_timeout_adopts_to_background_when_stream_active():
+    """超时 + 活跃流/可解析主 agent → 不取消，转后台继续并完成后通知。"""
+    from backend.tools import agent_background
+
+    notes: List[str] = []
+
+    class _MainAgent:
+        def inject_system_note(self, note, delivery_id=None):
+            notes.append(note)
+            return True
+
+    class _SlowThenDone(_ScriptedSubagent):
+        async def run_loop(self, messages, max_iterations=None, llm_config=None):
+            await asyncio.sleep(0.3)
+            yield AgentEvent(state=AgentState.DONE, content="后台结论", agent_id="subagent")
+
+    slow = _SlowThenDone([])
+    tool = AgentTool(
+        llm_client=object(),
+        subagent_factory=lambda registry: slow,
+        main_agent_resolver=lambda stream_id: _MainAgent(),
+    )
+    ctx = type("Ctx", (), {"session_id": "sess-bg", "stream_id": "stream-bg"})()
+    try:
+        with patch(
+            "backend.tools.context.current_tool_context", create=True
+        ) as mock_ctx, patch.object(
+            agent_tool_module, "SUBAGENT_TIMEOUT_S", 0.05
+        ):
+            mock_ctx.return_value = ctx
+            result = await tool.execute_async(description="慢任务", prompt="等")
+
+        assert result.success is True
+        assert result.content["status"] == "running"
+        assert result.content["adopted_from_timeout"] is True
+        assert result.content["handle_id"].startswith("bg-")
+        assert slow.cancelled is False
+
+        # 任务继续跑完 → 后台完成通知注入主 agent
+        for _ in range(40):
+            if notes:
+                break
+            await asyncio.sleep(0.05)
+        assert any("【后台子代理完成】" in n and "后台结论" in n for n in notes)
+    finally:
+        agent_background.reset_background_state()
