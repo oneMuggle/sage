@@ -44,6 +44,7 @@ from typing import Any, Dict
 from urllib.parse import parse_qs, urlparse
 
 from .common import StubContext, send_json, send_ndjson
+from .perf_stream import PERF_STREAM_MARKER, handle_perf_stream
 
 
 #: Marker in the chat message that makes the stub stream emit a
@@ -76,6 +77,7 @@ def register_chat_routes(registry: dict):
     registry[("PUT", r"^/api/v1/sessions/(?P<sid>[^/]+)/workspace$")] = _bind_workspace
     registry[("DELETE", r"^/api/v1/sessions/(?P<sid>[^/]+)/workspace$")] = _revoke_workspace
     registry[("GET", r"^/api/v1/sessions/(?P<sid>[^/]+)$")] = _get_session
+    registry[("GET", r"^/api/v1/sessions/(?P<sid>[^/]+)/model$")] = _get_session_model
     registry[("POST", r"^/api/v1/chat/stream$")] = _create_stream
     registry[("GET", r"^/api/v1/chat/stream/(?P<sid>[^/]+)$")] = _attach_stream
     registry[("GET", r"^/api/v1/permissions/pending$")] = _list_pending_permissions
@@ -132,6 +134,16 @@ def _get_session(ctx: StubContext, body: dict, *, sid: str):
         send_json(ctx, 404, {"detail": "会话不存在"})
         return
     send_json(ctx, 200, _session_to_dict(row))
+
+
+def _get_session_model(ctx: StubContext, body: dict, *, sid: str):
+    """U8 session-level model override: stub always follows the global model.
+
+    Real route: ``GET /api/v1/sessions/{sid}/model`` → ``SessionModelWire``.
+    Without this route every chat send paid `withRetry` backoff (1s+2s+4s)
+    in `sessionApi.getModelOverride` before the stream was even created.
+    """
+    send_json(ctx, 200, {"session_id": sid, "model": None})
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -317,6 +329,10 @@ def _attach_stream(ctx: StubContext, body: dict, *, sid: str):
 
     if QUESTION_TEST_MARKER in message:
         _handle_gated_question_stream(ctx)
+        return
+
+    if PERF_STREAM_MARKER in message:
+        handle_perf_stream(ctx, message)
         return
 
     if PERM_TEST_MARKER not in message:

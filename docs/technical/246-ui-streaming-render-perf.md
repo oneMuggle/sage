@@ -133,5 +133,8 @@ openclaw `ChatRunPresentation.publish('animation-frame')` + 80ms tool 节流。
    **已落地，见 §251**（2026-12-25：`chat_stream_batching.py` 在后端 attach
    生成器出口合并连续 delta（24ms 窗口 / 4096 字符上限 / barrier），事件形状
    不变、渲染层与 Electron relay 零改动；含语义等价折叠测试）。
-5. **预算化 e2e**：openclaw 式 mutation batch 计数 / idle longtask / CDP CPU 4x
-   降速慢 CPU 模拟。
+5. **预算化 e2e**：~~openclaw 式 mutation batch 计数 / idle longtask / CDP CPU 4x
+   降速慢 CPU 模拟~~ → **已落地，见 §252**（2026-12-25：`electron/perfBudget.ts`
+   预算评估 + stub-deep `perf-budget.spec.ts`（CPU 4x / mutation 批次 /
+   longtask + idle / 240 token 完整性 / 时长预算）+ stub `__PERF_STREAM__`
+   长流标记；§246 后续路线全部收官）。
