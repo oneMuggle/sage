@@ -728,6 +728,25 @@ class SageAgent:
                 todo_service_getter=get_todo_service,
                 worklog_service_getter=get_worklog_service,
             )
+            # 2026-12-25 M10: 延迟工具组 —— 非主助手专家（writer/ppt-maker 等）的
+            # profile 白名单引用了被延迟的重型工具（office_* / design_* 等）时
+            # 立即激活对应组，专家会话工具面完整。主助手（primary）的白名单是全量
+            # 厨房清单、不代表「本轮需要」—— primary 的延迟组走 chat 装配层的
+            # 信号（技能/@office/关键词/会话持久化）与 load_tool_group 显式加载。
+            _profile_tools = (
+                (self.profile or {}).get("tools")
+                if isinstance(self.profile, dict)
+                else None
+            )
+            if _profile_tools and self.agent_id != "primary":
+                try:
+                    from backend.tools.tool_groups import (
+                        activate_groups_for_tool_names,
+                    )
+
+                    activate_groups_for_tool_names(self.tool_registry, _profile_tools)
+                except Exception as group_err:  # noqa: BLE001 — 激活动作 fail-open
+                    logger.debug("延迟工具组激活失败（按未激活处理）: %s", group_err)
             # 注入记忆管理器：register_all_tools 创建的 MemorySearchTool /
             # MemorySaveTool 默认 self.memory=None，runtime 调用会返回
             # "未初始化"。G4 后 self.memory_manager 是全局单例，但工具仍需

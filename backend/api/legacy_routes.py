@@ -865,6 +865,25 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 agent_id=_effective_agent_id,
                 scheduler_service_getter=get_scheduler_service,
             )
+            # 2026-12-25 M10: 延迟工具组 —— 会话持久化组 / @office 文档 /
+            # 用户消息关键词信号 → 自动激活（技能 allowed-tools 信号在 R38 块补齐）。
+            try:
+                from backend.tools.tool_groups import activate_chat_deferred_groups
+
+                _activated_groups = activate_chat_deferred_groups(
+                    agent.tool_registry,
+                    data.session_id,
+                    text=data.message or "",
+                    office_scope=bool(getattr(_tool_ctx, "office_doc_scope", None)),
+                )
+                if _activated_groups:
+                    logger.info(
+                        f"[REQ {request_id}] 延迟工具组已激活: {_activated_groups}"
+                    )
+            except Exception as _group_err:  # noqa: BLE001 — fail-open
+                logger.debug(
+                    f"[REQ {request_id}] deferred tool-group activation skipped: {_group_err}"
+                )
             # 2026-10-28: 输出长度 —— 请求自带端点配置时, 上方 llm_config 直接由
             # request 字段组装(不经 load_llm_config_for_chat), 全局 maxOutputTokens
             # 与 profile max_tokens 需在此单独并入; agent 刚创建, profile 才可读。
@@ -1927,6 +1946,34 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 )
                 if r38_block:
                     dynamic_context_parts.append(r38_block)
+                # 2026-12-25 M10: 激活技能的 allowed-tools 命中延迟工具组 → 自动加载
+                if r38_activated_skill_list:
+                    try:
+                        _r38_names = [
+                            str(s.get("name"))
+                            for s in r38_activated_skill_list
+                            if isinstance(s, dict) and s.get("name")
+                        ]
+                        _allowed_for = getattr(
+                            r38_skills_port, "allowed_tools_for", None
+                        )
+                        _r38_tools = (
+                            _allowed_for(_r38_names) if callable(_allowed_for) else []
+                        )
+                        if _r38_tools:
+                            from backend.tools.tool_groups import (
+                                activate_chat_deferred_groups,
+                            )
+
+                            activate_chat_deferred_groups(
+                                agent.tool_registry,
+                                data.session_id,
+                                tool_names=_r38_tools,
+                            )
+                    except Exception as _r38_grp_err:  # noqa: BLE001 — fail-open
+                        logger.debug(
+                            f"[REQ {request_id}] skill→tool-group activation skipped: {_r38_grp_err}"
+                        )
             except Exception as r38_skill_err:
                 logger.debug(
                     f"[REQ {request_id}] R38 A16 skill auto-activation skipped: {r38_skill_err}"

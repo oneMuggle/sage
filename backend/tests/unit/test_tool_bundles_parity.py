@@ -411,6 +411,9 @@ def _isolate_harness(
     monkeypatch.setenv("SAGE_HARNESS_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("SAGE_WORKSPACE", str(tmp_path / "workspace"))
     monkeypatch.delenv("SAGE_HARNESS_PRESET", raising=False)
+    # 2026-12-25 M10: 本文件的黄金快照描述「全量 eager 注册面」—— 关闭延迟
+    # 工具组（默认延迟行为由本文件末尾的 M10 用例与 test_tool_groups.py 覆盖）。
+    monkeypatch.setenv("SAGE_DEFERRED_TOOL_GROUPS", "none")
     clear_harness_cache()
     yield
     clear_harness_cache()
@@ -677,3 +680,45 @@ def test_execute_code_shares_registry() -> None:
 
     assert tool is not None
     assert _has_attr_value(tool, registry)
+
+
+# ===== 2026-12-25 M10: 重型工具组延迟加载（默认延迟 office/design） =====
+
+_DEFERRED_PREFIXES = ("office_", "design_")
+
+
+def _expected_eager() -> List[str]:
+    return [name for name in _EXPECTED_ONLINE if not name.startswith(_DEFERRED_PREFIXES)]
+
+
+def test_default_deferral_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SAGE_DEFERRED_TOOL_GROUPS", raising=False)
+    registry = _install_via_facade()
+    # eager 面 = 全量黄金快照减 office_*/design_*，末尾追加 load_tool_group 元工具
+    assert registry.list_names() == _expected_eager() + ["load_tool_group"]
+    # 延迟组可用；全部补装后与全量黄金快照的差集被完整找回
+    mgr = getattr(registry, "deferred_tool_groups", None)
+    assert mgr is not None
+    assert set(mgr.available_groups()) == {"office", "design"}
+    for group in mgr.available_groups():
+        assert mgr.load(group)[1] == "loaded"
+    assert set(registry.list_names()) - {"load_tool_group"} == set(_EXPECTED_ONLINE)
+
+
+def test_default_deferral_install_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SAGE_DEFERRED_TOOL_GROUPS", raising=False)
+    from backend.tools.tool_bundles import install_default_bundles
+
+    registry = ToolRegistry()
+    report = install_default_bundles(
+        registry, ToolPolicy(), NetworkPolicy(mode=NetworkMode.ONLINE)
+    )
+    assert "office_list" not in report.installed
+    assert "office_list" not in registry.list_names()
+    assert "bash" in report.installed
+
+
+def test_env_none_restores_full_snapshot() -> None:
+    """``SAGE_DEFERRED_TOOL_GROUPS=none`` 一键回到全量 eager 黄金快照。"""
+    registry = _install_via_facade()
+    assert registry.list_names() == _EXPECTED_ONLINE

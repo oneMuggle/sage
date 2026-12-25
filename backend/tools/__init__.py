@@ -252,6 +252,14 @@ def register_all_tools(
         len(report.skipped),
         len(report.failed),
     )
+    # 2026-12-25 M10: 存在延迟工具组时追加 load_tool_group 元工具（按需加载；
+    # 排在注册表末尾，模型经它显式加载 office / design 等重型工具组）。
+    from .tool_group_tool import LoadToolGroupTool
+    from .tool_groups import get_deferred_group_manager
+
+    _deferred_mgr = get_deferred_group_manager(registry)
+    if _deferred_mgr is not None and _deferred_mgr.has_deferred():
+        registry.register(LoadToolGroupTool(registry, policy=policy))
 
 
 __all__ = [
