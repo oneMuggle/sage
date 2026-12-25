@@ -129,11 +129,61 @@ def _load_session_todos(session_id: Optional[str]) -> Optional[List[Dict[str, An
     return stored if isinstance(stored, list) else None
 
 
+#: 已完成摘要最多列出的条目数（2026-12-25 第二轮 M7）
+MAX_COMPLETED_ITEMS = 8
+#: 单条已完成内容的截断长度
+_MAX_COMPLETED_ITEM_CHARS = 60
+
+
+def build_completed_block(todos: Optional[Iterable[Any]]) -> Optional[str]:
+    """已完成 todo 摘要块（2026-12-25 M7）；无完成项 → None。
+
+    「继续」回合此前看不到任何完成信息（current-todos 只注 pending/in_progress），
+    模型会重造计划甚至重复已完成步骤；本块给出已完成清单一行摘要。
+    """
+    raw_todos = [t for t in todos if isinstance(t, dict)] if todos else []
+    completed = [
+        " ".join(str(t.get("content") or "").split())[: _MAX_COMPLETED_ITEM_CHARS]
+        for t in raw_todos
+        if t.get("status") == "completed" and str(t.get("content") or "").strip()
+    ]
+    if not completed:
+        return None
+    shown = completed[-MAX_COMPLETED_ITEMS:]
+    listed = "；".join(shown)
+    note = f"本会话已完成 {len(completed)} 项待办"
+    note += (
+        f"（按完成顺序，列最近 {len(shown)} 项）"
+        if len(completed) > len(shown)
+        else "（按完成顺序）"
+    )
+    block = (
+        "<completed-todos>\n"
+        f"{note}：{listed}\n"
+        "如用户说「继续」，从最后完成项之后接着做，并先复核已完成产出。\n"
+        "</completed-todos>"
+    )
+    if len(block) > MAX_BLOCK_CHARS:
+        suffix = "…</completed-todos>"
+        block = block[: MAX_BLOCK_CHARS - len(suffix)] + suffix
+    return block
+
+
 def build_todo_context(session_id: Optional[str]) -> Optional[str]:
-    """请求装配用尾部块（``SAGE_TODO_CONTEXT=0`` 关闭）。"""
+    """请求装配用尾部块（``SAGE_TODO_CONTEXT=0`` 关闭）。
+
+    2026-12-25 M7: 未完成清单（``<current-todos>``）+ 已完成摘要
+    （``<completed-todos>``）合并输出；两者皆无 → None。
+    """
     if not _env_enabled("SAGE_TODO_CONTEXT"):
         return None
-    return build_todo_block(_load_session_todos(session_id))
+    todos = _load_session_todos(session_id)
+    parts = [
+        part
+        for part in (build_todo_block(todos), build_completed_block(todos))
+        if part
+    ]
+    return "\n".join(parts) if parts else None
 
 
 def build_todo_gate_reminder(session_id: Optional[str]) -> Optional[str]:

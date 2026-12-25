@@ -737,6 +737,59 @@ class AgentTool(BaseTool):
                 publish_event=None,  # 合成 run 不入 canonical/快照,防污染编排历史
             )
 
+        def _finalize_run(ans: str, err: Optional[str]) -> None:
+            """lane/task/合成事件终态收尾（正常路径与超时转后台回调共用，M9）。"""
+            if err is not None:
+                lane_registry.mark_failed(lane.lane_id, error=err)
+                event_recorder.record(
+                    LaneEvent.FAILED,
+                    lane_id=lane.lane_id,
+                    task_id=task.task_id,
+                    agent_id="subagent",
+                    provenance=EventProvenance.LIVE_LANE,
+                    metadata={"error": err[:500]},
+                )
+                task_registry.mark_failed(task.task_id, error=err)
+                if emitter is not None:
+                    emitter({
+                        "state": "task_status",
+                        "run_id": mirror_run_id,
+                        "task_id": "a1",
+                        "status": "failed",
+                        "agent_id": "subagent",
+                        "goal": description,
+                        "error": err[:500],
+                        "retry_count": 0,
+                        "output_preview": None,
+                        "parent_tool_call_id": _tool_call_id,
+                    })
+                return
+            lane_registry.mark_succeeded(lane.lane_id)
+            event_recorder.record(
+                LaneEvent.SUCCEEDED,
+                lane_id=lane.lane_id,
+                task_id=task.task_id,
+                agent_id="subagent",
+                provenance=EventProvenance.LIVE_LANE,
+                metadata={"answer_chars": len(ans)},
+            )
+            task_registry.mark_completed(
+                task.task_id, result={"answer_chars": len(ans)}
+            )
+            if emitter is not None:
+                emitter({
+                    "state": "task_status",
+                    "run_id": mirror_run_id,
+                    "task_id": "a1",
+                    "status": "done",
+                    "agent_id": "subagent",
+                    "goal": description,
+                    "error": None,
+                    "retry_count": 0,
+                    "output_preview": ans[:500],
+                    "parent_tool_call_id": _tool_call_id,
+                })
+
         try:
             # O3: session_id 仅在非空且内层方法接受时透传 —— 集成测试常以
             # 窄签名桩整体替换 _run_subagent_async，探测后透传兼容两者。
@@ -752,14 +805,69 @@ class AgentTool(BaseTool):
             if func_accepts_kwarg(self._run_subagent_async, "trace"):
                 inner_kwargs["trace"] = trace
             async with _governor.seat(_run_key):
-                answer, error = await asyncio.wait_for(
+                # 2026-12-25 第二轮 M9: wait_for → ensure_future + wait(timeout)。
+                # 超时不再无条件取消 —— 有活跃流时可转入后台继续跑（不丢已做工作）；
+                # 无流/配额满等不可转入场景回退「取消 + 失败」（历史行为）。
+                sub_task = asyncio.ensure_future(
                     self._run_subagent_async(
                         llm_client, description, prompt, **inner_kwargs
-                    ),
-                    timeout=SUBAGENT_TIMEOUT_S,
+                    )
                 )
-        except TIMEOUT_ERRORS:  # py38: wait_for 抛 asyncio.TimeoutError（与本型不同类）
-            # wait_for 已取消内层协程 —— 子 run_loop 在取消点收口,
+                try:
+                    _done, _pending = await asyncio.wait(
+                        {sub_task}, timeout=SUBAGENT_TIMEOUT_S
+                    )
+                except asyncio.CancelledError:
+                    if not sub_task.done():
+                        sub_task.cancel()
+                    raise
+                if _done:
+                    answer, error = sub_task.result()
+                else:
+                    from backend.tools.agent_background import adopt_timed_out_task
+
+                    adopted = adopt_timed_out_task(
+                        task=sub_task,
+                        resolver=self._main_agent_resolver,
+                        description=description,
+                        finalize=_finalize_run,
+                        trace=trace,
+                    )
+                    if adopted is None:
+                        sub_task.cancel()
+                        try:
+                            await sub_task  # 等协程在取消点收口（保证 cancelled 状态落地）
+                        except asyncio.CancelledError:
+                            pass
+                        except Exception as sub_exc:  # noqa: BLE001 — 超时收口吞子代理自身异常
+                            logger.debug("超时收口时子代理异常: %s", sub_exc)
+                        raise TimeoutError()
+                    adopted_handle = str(adopted.get("handle_id") or "")
+                    logger.info(
+                        "Sub-agent exceeded %.1fs sync window; adopted to background handle=%s",
+                        SUBAGENT_TIMEOUT_S,
+                        adopted_handle,
+                    )
+                    _partial_note = _format_partial_trace(trace)
+                    return ToolResult(
+                        success=True,
+                        content={
+                            "status": "running",
+                            "adopted_from_timeout": True,
+                            "handle_id": adopted_handle,
+                            "lane_id": lane.lane_id,
+                            "partial": trace,
+                            "message": (
+                                f"子代理超过同步等待窗（{SUBAGENT_TIMEOUT_S:g} 秒）已"
+                                "转入后台继续运行（未取消）"
+                                + (f"（{_partial_note}）" if _partial_note else "")
+                                + "；完成后会以【后台子代理完成】通知你，期间可继续其他"
+                                "工作，不要重复派发同一任务。"
+                            ),
+                        },
+                    )
+        except TIMEOUT_ERRORS:  # py38: asyncio.TimeoutError（与本型不同类）
+            # 不可转入后台的超时：子协程已在上面 cancel —— 在取消点收口,
             # 不存在遗弃线程（异步通路的 L12 根修）。
             logger.warning(
                 "Sub-agent timed out after %.1fs (coroutine cancelled, lane FAILED)",
@@ -777,30 +885,8 @@ class AgentTool(BaseTool):
             error = str(exc)
             answer = ""
 
+        _finalize_run(answer, error)
         if error is not None:
-            lane_registry.mark_failed(lane.lane_id, error=error)
-            event_recorder.record(
-                LaneEvent.FAILED,
-                lane_id=lane.lane_id,
-                task_id=task.task_id,
-                agent_id="subagent",
-                provenance=EventProvenance.LIVE_LANE,
-                metadata={"error": error[:500]},
-            )
-            task_registry.mark_failed(task.task_id, error=error)
-            if emitter is not None:
-                emitter({
-                    "state": "task_status",
-                    "run_id": mirror_run_id,
-                    "task_id": "a1",
-                    "status": "failed",
-                    "agent_id": "subagent",
-                    "goal": description,
-                    "error": error[:500],
-                    "retry_count": 0,
-                    "output_preview": None,
-                    "parent_tool_call_id": _tool_call_id,
-                })
             return ToolResult(
                 success=False,
                 error=f"subagent_failed: {error}",
@@ -811,30 +897,6 @@ class AgentTool(BaseTool):
                     "partial": trace,
                 },
             )
-
-        lane_registry.mark_succeeded(lane.lane_id)
-        event_recorder.record(
-            LaneEvent.SUCCEEDED,
-            lane_id=lane.lane_id,
-            task_id=task.task_id,
-            agent_id="subagent",
-            provenance=EventProvenance.LIVE_LANE,
-            metadata={"answer_chars": len(answer)},
-        )
-        task_registry.mark_completed(task.task_id, result={"answer_chars": len(answer)})
-        if emitter is not None:
-            emitter({
-                "state": "task_status",
-                "run_id": mirror_run_id,
-                "task_id": "a1",
-                "status": "done",
-                "agent_id": "subagent",
-                "goal": description,
-                "error": None,
-                "retry_count": 0,
-                "output_preview": answer[:500],
-                "parent_tool_call_id": _tool_call_id,
-            })
 
         truncated = len(answer) > SUBAGENT_ANSWER_CAP
         return ToolResult(
