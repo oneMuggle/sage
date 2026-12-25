@@ -255,3 +255,6 @@ def test_office_read_unknown_doc_indistinguishable_from_stale(tmp_path: Path):
     assert r1.success is False
     assert r2.success is False
     assert r1.error == r2.error
+    # 2026-12-25 第二轮 M8: 错误文案可操作（指引先 office_list 取 doc_id）
+    assert "document_not_found" in r1.error
+    assert "office_list" in r1.error

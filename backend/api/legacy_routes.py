@@ -610,6 +610,17 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 刻意 new 一个独立实例而非用下方 producer 内的 session_repo 变量 ——
             # 那个变量在数百行之后才绑定，早期失败路径 finally 会 UnboundLocalError。
             run_status_applied = False
+            # 2026-12-25 第二轮 M6: 在置 running（会清空 last_error）前捕获上一轮
+            # 终态 —— 供尾部 <resume-digest>（中断提示：应用重启/失败原因/步数）。
+            _resume_run_state = None
+            try:
+                from backend.chat.resume_digest import capture_run_state
+
+                _resume_run_state = await to_thread(
+                    capture_run_state, data.session_id
+                )
+            except Exception as resume_err:  # noqa: BLE001 — fail-open
+                logger.debug("续接状态捕获失败: %s", resume_err)
             try:
                 run_status_applied = await to_thread(
                     SessionRepository().update_run_status, data.session_id, "running"
@@ -1759,6 +1770,20 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             except Exception as _todo_ctx_err:  # noqa: BLE001 — 注入失败不阻断
                 logger.debug(
                     f"[REQ {request_id}] todo 上下文注入跳过: {_todo_ctx_err}"
+                )
+            # 2026-12-25 第二轮 M6: 会话续接摘要（中断/失败态 + 最近修改文件 +
+            # 用户最近指令）——「继续」/中断后直接续接，不重探索（SAGE_RESUME_DIGEST=0 关闭）。
+            try:
+                from backend.chat.resume_digest import build_resume_digest
+
+                _resume_block = build_resume_digest(
+                    data.session_id, _resume_run_state
+                )
+                if _resume_block:
+                    dynamic_context_parts.append(_resume_block)
+            except Exception as _resume_digest_err:  # noqa: BLE001 — 注入失败不阻断
+                logger.debug(
+                    f"[REQ {request_id}] resume digest 注入跳过: {_resume_digest_err}"
                 )
             # 专家技能允许集（M1，spec §5.1）：从 agent.profile 解析一次，
             # L5 技能清单 + R38 自动激活共用。None = 不受限（主助手）。
