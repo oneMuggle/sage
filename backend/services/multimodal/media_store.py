@@ -255,6 +255,23 @@ class MediaStore:
             ), content
         return None
 
+    def resolve_path(self, media_id: str) -> Optional[Path]:
+        """轻量解析媒体文件绝对路径（不读内容）。
+
+        与 ``load`` 同一查找口径（``<id>.*``，跳过 sidecar），供附件上下文
+        注入 ``path=``，让模型可直接 ``read_file`` 分页读取原始附件而非重抄。
+        """
+        if not _is_valid_media_id(media_id):
+            return None
+        for f in self.root.rglob(f"{media_id}.*"):
+            if f.name.endswith(".meta.json"):
+                continue
+            try:
+                return f.resolve()
+            except OSError:  # noqa: PERF203 — 单个文件 resolve 失败跳过
+                continue
+        return None
+
     def delete(self, media_id: str) -> bool:
         """删除媒体文件及其 sidecar。"""
         if not _is_valid_media_id(media_id):

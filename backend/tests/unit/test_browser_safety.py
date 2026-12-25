@@ -575,3 +575,80 @@ def test_to_public_dict_inlines_bounded_thumbnail(tmp_path):
     public_missing = missing.to_public_dict()
     assert "thumbnail_data_url" not in public_missing
     assert public_missing["thumbnail_unavailable"] is True
+
+
+# --- 2026-12-25 M1: 等待原语（wait_for_decision / find_pending） ---
+
+
+def test_wait_for_decision_returns_none_on_timeout(registry):
+    pending = _create(registry, "fp-w1")
+    assert registry.wait_for_decision(pending.id, 0.05) is None
+    # 超时不消费 pending：用户稍后仍可在面板裁决
+    assert registry.get(pending.id) is not None
+
+
+def test_wait_for_decision_wakes_on_resolve(registry):
+    import threading
+
+    pending = _create(registry, "fp-w2")
+
+    def _resolve_later():
+        import time
+
+        time.sleep(0.05)
+        registry.resolve(pending.id, "session")
+
+    worker = threading.Thread(target=_resolve_later, daemon=True)
+    worker.start()
+    assert registry.wait_for_decision(pending.id, 2.0) == "session"
+    worker.join(timeout=2)
+    # 裁决结果在留存期内可重复读取（多个等待方共享）
+    assert registry.wait_for_decision(pending.id, 0.01) == "session"
+
+
+def test_wait_for_decision_unknown_or_zero_timeout(registry):
+    assert registry.wait_for_decision("missing-id", 0.05) is None
+    pending = _create(registry, "fp-w3")
+    assert registry.wait_for_decision(pending.id, 0) is None
+
+
+def test_find_pending_matches_kind_domain_conversation(registry):
+    first = _create(registry, "fp-f1", session="s1", conversation="c1")
+    assert (
+        registry.find_pending(
+            kind=first.kind, domain=first.domain, conversation_id="c1", session_id="s1"
+        ).id
+        == first.id
+    )
+    # 不同对话 / 不同 session 不命中
+    assert (
+        registry.find_pending(
+            kind=first.kind, domain=first.domain, conversation_id="c2", session_id="s1"
+        )
+        is None
+    )
+    assert (
+        registry.find_pending(
+            kind=first.kind, domain=first.domain, conversation_id="c1", session_id="s2"
+        )
+        is None
+    )
+
+
+def test_clear_wakes_waiting_threads(registry):
+    import threading
+
+    pending = _create(registry, "fp-w4")
+    result = {}
+
+    def _waiter():
+        result["decision"] = registry.wait_for_decision(pending.id, 2.0)
+
+    worker = threading.Thread(target=_waiter, daemon=True)
+    worker.start()
+    import time
+
+    time.sleep(0.05)
+    registry.clear()
+    worker.join(timeout=2)
+    assert result.get("decision") is None
