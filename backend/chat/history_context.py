@@ -28,6 +28,9 @@ from backend.chat.context_budget_model import (
 )
 from backend.chat.tool_pairing import find_balanced_cut
 from backend.chat.tool_trace_replay import (
+    compute_step_ages,
+    replay_cap_for_age,
+    replay_tool_aging_enabled,
     replay_tool_step,
     replay_tool_steps_enabled,
     resolve_replay_tool_result_chars,
@@ -95,8 +98,9 @@ def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, Any]]:
     - 带非空 ``tool_calls`` 的 assistant 步骤行（2026-12-25 跨轮工具轨迹
       回放）：展开为 assistant(tool_calls) + tool 结果消息序列（与 run 内
       消息形态一致，见 ``tool_trace_replay``）；未配对调用丢弃；无配对
-      时退化为纯文本（content 非空）或跳过；``SAGE_REPLAY_TOOL_STEPS=0``
-      回退旧行为（整行跳过）；
+      时退化为纯文本（content 非空）或跳过；单结果按轮龄降级上限
+      （age 0 用基础上限，age 1 折半，age ≥ 2 取 1/5；``SAGE_REPLAY_TOOL_AGING=0``
+      关闭）；``SAGE_REPLAY_TOOL_STEPS=0`` 回退旧行为（整行跳过）；
     - ``reasoning_content`` 一律剥离（多数 OpenAI 兼容上游不接受该入参，
       DeepSeek reasoner 会直接报错）；
     - 空 / 纯空白 content 跳过。
@@ -111,17 +115,8 @@ def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, Any]]:
             break
     rows = rows[last_sep_idx + 1:]
 
-    history: List[Dict[str, Any]] = []
-    # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
-    replay_enabled = replay_tool_steps_enabled()
-    replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
-    # 回放状态：步序号（合成 id 防碰撞）+ 已见 call id（重复 id 去重，
-    # 与 events_to_history 以同序状态推进保持 parity）
-    replay_step_seq = 0
-    replay_seen_ids: set = set()
-    # 连续重复 user 消息去重：与 events_to_history 保持语义一致，
-    # 避免 LLM 看到的"最后一个 user 消息"不是用户实际发送的最新消息。
-    last_user_content: Optional[str] = None
+    # 过滤遍（规则不变）：收集 (role, content, tool_calls) 投影序列
+    filtered: List[Tuple[str, Optional[str], Any]] = []
     for row in rows:
         # 防御性:即使未先切片,也不允许 separator 进入请求
         if getattr(row, "subtype", None) == "topic_separator":
@@ -133,26 +128,57 @@ def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, Any]]:
         if role not in _HISTORY_ROLES:
             continue
         tool_calls = getattr(row, "tool_calls", None)
+        content = getattr(row, "content", None)
         if tool_calls:
+            filtered.append((role, content, tool_calls))
+            continue
+        if content is None or not str(content).strip():
+            continue
+        filtered.append((role, str(content), None))
+
+    # 按龄降级：步骤行的轮龄 = 其后 user 消息条数（与 events_to_history
+    # 用同一纯函数，两边序列等价 → parity）
+    step_ages = compute_step_ages(
+        [(role, tool_calls is not None) for role, _c, tool_calls in filtered]
+    )
+
+    history: List[Dict[str, Any]] = []
+    # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
+    replay_enabled = replay_tool_steps_enabled()
+    replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
+    # 按龄降级开关（关闭时所有轮龄都用基础上限，标记也不走降级措辞）
+    replay_aging = replay_tool_aging_enabled()
+    # 回放状态：步序号（合成 id 防碰撞）+ 已见 call id（重复 id 去重，
+    # 与 events_to_history 以同序状态推进保持 parity）
+    replay_step_seq = 0
+    replay_seen_ids: set = set()
+    # 连续重复 user 消息去重：与 events_to_history 保持语义一致，
+    # 避免 LLM 看到的"最后一个 user 消息"不是用户实际发送的最新消息。
+    last_user_content: Optional[str] = None
+    for role, content, tool_calls in filtered:
+        if tool_calls is not None:
             # 2026-12-25: 跨轮工具轨迹回放 —— 步骤行展开为
-            # assistant(tool_calls) + tool 结果消息。
+            # assistant(tool_calls) + tool 结果消息；按轮龄降级上限。
             if replay_enabled:
+                age = (
+                    step_ages[replay_step_seq]
+                    if replay_step_seq < len(step_ages)
+                    else 0
+                )
                 expanded = replay_tool_step(
-                    getattr(row, "content", None),
+                    content,
                     tool_calls,
-                    max_result_chars=replay_cap,
+                    max_result_chars=replay_cap_for_age(replay_cap, age),
                     step_index=replay_step_seq,
                     seen_ids=replay_seen_ids,
+                    aged=age > 0 and replay_aging,
                 )
                 replay_step_seq += 1
                 if expanded:
                     history.extend(expanded)
                     last_user_content = None
             continue
-        content = getattr(row, "content", None)
-        if content is None or not str(content).strip():
-            continue
-        content_str = str(content)
+        content_str = content or ""
         # user 消息去重：连续相同内容只保留最后一条
         if role == "user":
             if content_str == last_user_content:

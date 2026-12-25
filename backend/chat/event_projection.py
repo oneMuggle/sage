@@ -19,10 +19,13 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.chat.surface_ops import ordered_appended_events
 from backend.chat.tool_trace_replay import (
+    compute_step_ages,
+    replay_cap_for_age,
+    replay_tool_aging_enabled,
     replay_tool_step,
     replay_tool_steps_enabled,
     resolve_replay_tool_result_chars,
@@ -170,7 +173,8 @@ def events_to_history(
     - ``tool_calls`` 非空的 assistant 事件（2026-12-25 跨轮工具轨迹回放）：
       展开为 assistant(tool_calls) + tool 结果消息序列（与
       ``db_rows_to_history`` / run 内消息形态逐条对齐）；未配对调用丢弃；
-      无配对时退化为纯文本（content 非空）或跳过；``SAGE_REPLAY_TOOL_STEPS=0``
+      无配对时退化为纯文本（content 非空）或跳过；单结果按轮龄降级上限
+      （``SAGE_REPLAY_TOOL_AGING=0`` 关闭）；``SAGE_REPLAY_TOOL_STEPS=0``
       回退旧行为（整行跳过）；
     - 空 / 纯空白 content 跳过。
     """
@@ -212,18 +216,8 @@ def events_to_history(
             break
     visible = visible[last_sep_idx + 1:]
 
-    history: List[Dict[str, Any]] = []
-    # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
-    replay_enabled = replay_tool_steps_enabled()
-    replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
-    # 回放状态：步序号（合成 id 防碰撞）+ 已见 call id（重复 id 去重，
-    # 与 db_rows_to_history 以同序状态推进保持 parity）
-    replay_step_seq = 0
-    replay_seen_ids: set = set()
-    # 连续重复 user 消息去重：用户可能因网络问题或误操作重复发送相同内容，
-    # 投影时只保留最后一次（避免 LLM 看到的"最后一个 user 消息"不是最新的）。
-    # assistant 消息打断连续性 —— 同一轮对话内的重复才算"连续"。
-    last_user_content: Optional[str] = None
+    # 过滤遍（规则不变）：收集 (role, content, tool_calls) 投影序列
+    filtered: List[Tuple[str, Optional[str], Any]] = []
     for event in visible:
         payload = _event_payload(event)
         # 防御性：即使未先切片，也不允许 separator 进入请求
@@ -233,26 +227,58 @@ def events_to_history(
         if role not in _HISTORY_ROLES:
             continue
         tool_calls = payload.get("tool_calls")
+        content = payload.get("content")
         if tool_calls:
+            filtered.append((role, content, tool_calls))
+            continue
+        if content is None or not str(content).strip():
+            continue
+        filtered.append((role, str(content), None))
+
+    # 按龄降级：步骤行的轮龄 = 其后 user 消息条数（与 db_rows_to_history
+    # 用同一纯函数，两边序列等价 → parity）
+    step_ages = compute_step_ages(
+        [(role, tool_calls is not None) for role, _c, tool_calls in filtered]
+    )
+
+    history: List[Dict[str, Any]] = []
+    # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
+    replay_enabled = replay_tool_steps_enabled()
+    replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
+    # 按龄降级开关（关闭时所有轮龄都用基础上限，标记也不走降级措辞）
+    replay_aging = replay_tool_aging_enabled()
+    # 回放状态：步序号（合成 id 防碰撞）+ 已见 call id（重复 id 去重，
+    # 与 db_rows_to_history 以同序状态推进保持 parity）
+    replay_step_seq = 0
+    replay_seen_ids: set = set()
+    # 连续重复 user 消息去重：用户可能因网络问题或误操作重复发送相同内容，
+    # 投影时只保留最后一次（避免 LLM 看到的"最后一个 user 消息"不是最新的）。
+    # assistant 消息打断连续性 —— 同一轮对话内的重复才算"连续"。
+    last_user_content: Optional[str] = None
+    for role, content, tool_calls in filtered:
+        if tool_calls is not None:
             # 2026-12-25: 跨轮工具轨迹回放 —— 步骤事件展开为
-            # assistant(tool_calls) + tool 结果消息（与表投影 parity）。
+            # assistant(tool_calls) + tool 结果消息；按轮龄降级上限。
             if replay_enabled:
+                age = (
+                    step_ages[replay_step_seq]
+                    if replay_step_seq < len(step_ages)
+                    else 0
+                )
                 expanded = replay_tool_step(
-                    payload.get("content"),
+                    content,
                     tool_calls,
-                    max_result_chars=replay_cap,
+                    max_result_chars=replay_cap_for_age(replay_cap, age),
                     step_index=replay_step_seq,
                     seen_ids=replay_seen_ids,
+                    aged=age > 0 and replay_aging,
                 )
                 replay_step_seq += 1
                 if expanded:
                     history.extend(expanded)
                     last_user_content = None
             continue
-        content = payload.get("content")
-        if content is None or not str(content).strip():
-            continue
-        content_str = str(content)
+        content_str = content or ""
         # user 消息去重：连续相同内容只保留最后一条
         if role == "user":
             if content_str == last_user_content:
