@@ -236,6 +236,10 @@ _PRIMARY_SEED_TOOLS = (
     # 风险分级，通配只放宽「可见性」不绕过审批。子代理白名单不加
     # （最小权限；需要时由 primary 委派能力而非直接暴露 MCP）。
     "mcp__*",
+    # 2026-12-25 M10: 延迟工具组加载元工具 —— office/design 等重工具组默认
+    # 不注册（省 ~16k schema tokens/请求）；模型需要时经 load_tool_group 按需
+    # 加载（见 backend/tools/tool_groups.py）。READ 面 coordinator-only。
+    "load_tool_group",
 )
 
 # coder：bash 三件齐备（同上）。2026-09-03 PR #381 把 TerminalTool 重写为

@@ -33,6 +33,9 @@ class ToolRegistry:
         self._tools: Dict[str, BaseTool] = {}
         # A1: 每个工具注册时声明的风险类别（BaseTool.risk，缺省 READ）
         self._risks: Dict[str, RiskClass] = {}
+        # 2026-12-25 M10: 延迟工具组管理器挂载点（install_default_bundles 设置；
+        # None = 未启用延迟加载 / 无延迟组）。
+        self.deferred_tool_groups: Any = None
 
     def register(self, tool: BaseTool) -> None:
         """

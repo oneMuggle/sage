@@ -25,6 +25,14 @@ pytestmark = pytest.mark.unit
 def registry() -> ToolRegistry:
     reg = ToolRegistry()
     register_all_tools(reg)
+    # 2026-12-25 M10: 重型工具组默认延迟加载 —— 本文件验证 profile 白名单
+    # 过滤契约，先把延迟组补齐再断言（延迟行为本身由 test_tool_groups.py 覆盖）。
+    from backend.tools.tool_groups import get_deferred_group_manager
+
+    _mgr = get_deferred_group_manager(reg)
+    if _mgr is not None:
+        for _group in _mgr.available_groups():
+            _mgr.load(_group)
     return reg
 
 

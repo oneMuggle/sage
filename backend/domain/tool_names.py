@@ -319,6 +319,11 @@ OFF_PEAK_TOOLS = ("enqueue_off_peak",)
 # 与 ``agent`` 同组（ORCH_TOOLS）—— 都服务于 in-loop 编排面。
 REPORT_TOOLS = ("report",)
 
+# 延迟工具组加载元工具（2026-12-25 M10）：``load_tool_group`` 按需把默认延迟的
+# 重型工具组（office / design 等）补装进注册表；仅存在延迟组时 register_all_tools
+# 会注册它（见 backend/tools/tool_groups.py）。READ 面。
+TOOL_GROUP_TOOLS = ("load_tool_group",)
+
 #: 全部静态注册的内置工具名（排序去重）。新增内置工具时把名字加进对应
 #: 分组即可；tests/unit/test_tool_names.py 会对照 register_all_tools 的
 #: 实际注册面校验本清单无遗漏、无多余。
@@ -355,6 +360,7 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(RESEARCH_PIPELINE_TOOLS)
         | set(OFF_PEAK_TOOLS)
         | set(REPORT_TOOLS)
+        | set(TOOL_GROUP_TOOLS)
     )
 )
 
@@ -664,6 +670,7 @@ __all__ = [
     "PLUGIN_TOOL_PREFIX",
     "PROFILE_TOOLS",
     "REPORT_TOOLS",
+    "TOOL_GROUP_TOOLS",
     "RESEARCH_PIPELINE_TOOLS",
     "RUNTIME_EXEC_TOOLS",
     "RUNTIME_PROBE_TOOLS",
