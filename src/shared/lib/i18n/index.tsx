@@ -71,6 +71,20 @@ export function useOptionalI18n(): I18nContextValue | null {
   return useContext(I18nContext);
 }
 
+/**
+ * 可选翻译函数（2026-12-16，UI 优化批次 3）：有 Provider 用当前 locale，
+ * 无 Provider（组件被单测直接渲染等）回退 zh 词典 —— 与 useOptionalI18n
+ * 同族，避免为「有 Provider 就本地化」的部件改动大量既有单测包装。
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useOptionalT(): (key: TranslationKey) => string {
+  const ctx = useOptionalI18n();
+  return useCallback(
+    (key: TranslationKey) => (ctx ? ctx.t(key) : (translations.zh[key] ?? key)),
+    [ctx],
+  );
+}
+
 // eslint-disable-next-line react-refresh/only-export-components
 export function formatI18nProviderSummary(locale: Locale = 'zh'): string {
   const safeLocale: Locale = locale === 'en' ? 'en' : 'zh';

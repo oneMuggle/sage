@@ -1,6 +1,7 @@
 import { Search } from 'lucide-react';
 import { useState, useMemo } from 'react';
 
+import { useOptionalT } from '../../shared/lib/i18n';
 import { Input } from '../../shared/ui/Input';
 import {
   Select,
@@ -24,6 +25,7 @@ export interface ProjectPickerProps {
 }
 
 export function ProjectPicker({ value, onChange, projects }: ProjectPickerProps) {
+  const t = useOptionalT();
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredProjects = useMemo(() => {
@@ -41,9 +43,9 @@ export function ProjectPicker({ value, onChange, projects }: ProjectPickerProps)
       value={value ?? 'default'}
       onValueChange={(val: string) => onChange(val === 'default' ? null : val)}
     >
-      <SelectTrigger aria-label="选择项目" className="w-48">
-        <SelectValue placeholder="选择项目">
-          {selectedProject ? selectedProject.name : '选择项目'}
+      <SelectTrigger aria-label={t('welcome.project.select')} className="w-48">
+        <SelectValue placeholder={t('welcome.project.select')}>
+          {selectedProject ? selectedProject.name : t('welcome.project.select')}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -51,14 +53,14 @@ export function ProjectPicker({ value, onChange, projects }: ProjectPickerProps)
           <div className="relative">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
             <Input
-              placeholder="搜索项目..."
+              placeholder={t('welcome.project.search')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-8 h-8 text-sm"
             />
           </div>
         </div>
-        <SelectItem value="default">默认工作区（~/Sage/）</SelectItem>
+        <SelectItem value="default">{t('welcome.project.default_workspace')}</SelectItem>
         {filteredProjects.length > 0 ? (
           filteredProjects.map((project) => (
             <SelectItem key={project.id} value={project.id}>
@@ -67,7 +69,7 @@ export function ProjectPicker({ value, onChange, projects }: ProjectPickerProps)
           ))
         ) : (
           <div className="px-2 py-1.5 text-sm text-muted">
-            {projects.length === 0 ? '暂无可用项目' : '未找到匹配的项目'}
+            {projects.length === 0 ? t('welcome.project.empty') : t('welcome.project.no_match')}
           </div>
         )}
       </SelectContent>

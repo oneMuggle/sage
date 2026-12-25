@@ -23,7 +23,7 @@ import {
 } from '../entities/model-catalog/api';
 import type { CandidateModel, SnapshotMeta } from '../entities/model-catalog/types';
 import { useSettings } from '../features/manage-settings/useSettings';
-import { PageHeader } from '../shared/ui';
+import { PageHeader, PanelShell, PanelShellAction } from '../shared/ui';
 import {
   CAPABILITY_LABELS,
   CatalogCards,
@@ -524,13 +524,18 @@ export default function ModelCatalog() {
               />
             )}
           </div>
-          <div className="w-96 border-l border-border p-4 overflow-auto bg-surface">
-            <ModelDetails
-              item={selected}
-              endpointId={endpointId}
-              onStatusChange={setPageStatus}
-              onReload={reload}
-            />
+          {/* UI 优化批次 3：模型详情侧栏收口到 PanelShell（migrationBatch C） */}
+          <div className="w-96">
+            <PanelShell testId="model-catalog-detail">
+              <div className="p-4">
+                <ModelDetails
+                  item={selected}
+                  endpointId={endpointId}
+                  onStatusChange={setPageStatus}
+                  onReload={reload}
+                />
+              </div>
+            </PanelShell>
           </div>
         </div>
 
@@ -561,24 +566,23 @@ export default function ModelCatalog() {
       </div>
 
       {activeSnapshot && (
-        <aside
-          className="w-[480px] border-l border-border bg-bg overflow-auto"
-          data-testid="model-catalog-review"
-        >
-          <div className="sticky top-0 bg-bg border-b border-border px-4 py-2 flex items-center justify-between">
-            <h3 className="text-sm font-semibold">快照审核</h3>
-            <button
-              type="button"
-              data-testid="model-catalog-review-close"
-              onClick={closeReview}
-              aria-label="关闭审核"
-              className="text-xs px-2 py-1 border border-border rounded hover:bg-bg-hover"
-            >
-              关闭 (Esc)
-            </button>
-          </div>
-          <SnapshotReview snapshotId={activeSnapshot} onClose={closeReview} />
-        </aside>
+        <div className="w-[480px]">
+          <PanelShell
+            testId="model-catalog-review"
+            title="快照审核"
+            actions={
+              <PanelShellAction
+                label="关闭审核"
+                testId="model-catalog-review-close"
+                onClick={closeReview}
+              >
+                关闭 (Esc)
+              </PanelShellAction>
+            }
+          >
+            <SnapshotReview snapshotId={activeSnapshot} onClose={closeReview} />
+          </PanelShell>
+        </div>
       )}
     </div>
   );
