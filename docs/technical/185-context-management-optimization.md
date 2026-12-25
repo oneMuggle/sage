@@ -1126,6 +1126,30 @@ format_spec）+ `test_tool_bundles_parity` + `test_office_create_schema_contract
 （部分 provider 每响应复用 `call_0`）在投影侧全局去重（`~N` 后缀）——
 `find_balanced_cut` 按 id 集合配对，重复 id 会破坏截断平衡，去重后回归。
 
+### 8.23 跨轮工具轨迹按龄降级（2026-12-25）
+
+P1-2 后续项（§8.22 回放的上下文经济学）。
+
+**轮龄**：age = 该步骤行之后的 user 消息条数（age 0 = 最近一轮的 run）。
+
+**改动**：
+- `tool_trace_replay`：`replay_cap_for_age(base_cap, age)` —— age 0 用基础
+  上限；age 1 折半；age ≥ 2 取 1/5（下限 100 字且不超过基础上限）；基础上限
+  ≤0（不截断）时各龄均不截断。`compute_step_ages` 纯函数（两投影同序同
+  数据 → parity）。`replay_tool_step(aged=)` 降级截断用独立标记
+  `…[早期工具结果已降级：原长 N 字符]…`（当轮仍为 `工具结果已截断`）。
+- `db_rows_to_history` / `events_to_history` 改为 过滤遍 → 轮龄计算 → 输出遍。
+- 开关 `SAGE_REPLAY_TOOL_AGING`（默认开；0 关闭 → 所有龄都用基础上限、
+  标记也不走降级措辞）。
+- 对齐参考实现：ZCode microcompact 清旧工具结果 / DSH tool-result pruner /
+  openclaw cache-TTL 的"旧结果降级"思路。
+
+**实证**（会话 `ba560f66` 只读重放）：aging 关 155,462 tokens → 默认开
+146,564 tokens（31 条老结果降级），配对平衡；轮次更多的会话收益随龄增大。
+
+**测试**：+7 例（档位 / aged 标记 / 开关回滚 / 两轮端到端 / 多轮 parity）——
+投影三文件 56 例、unit/chat 等回归 941 例全绿。
+
 ## 9. 测试
 
 | 套件 | 用例数 | 文件 |

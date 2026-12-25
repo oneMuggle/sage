@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -140,6 +141,44 @@ def test_parity_duplicate_call_ids_deduped(setup_test_db):
     step_calls = [m for m in history if m.get("tool_calls")]
     assert step_calls[0]["tool_calls"][0]["id"] == "call_0"
     assert step_calls[1]["tool_calls"][0]["id"] != "call_0"
+
+
+def test_parity_tool_aging_multi_turn(setup_test_db, monkeypatch):
+    """两轮工具轨迹：按龄降级后表/事件两投影仍逐条一致。"""
+    monkeypatch.setenv("SAGE_REPLAY_TOOL_RESULT_CHARS", "500")
+    sid = "s-parity-tools-aging"
+    ensure_session(setup_test_db, sid)
+    repo = MessageRepository()
+    now = 1700000000000
+
+    def tools(marker):
+        return json.dumps(
+            [
+                {
+                    "id": f"call-{marker}",
+                    "name": "bash",
+                    "args": {"cmd": "ls"},
+                    "result": marker * 5000,
+                }
+            ],
+            ensure_ascii=False,
+        )
+
+    repo.save(_msg(sid, 1, "user", "第一轮", now + 1))
+    repo.save(_msg(sid, 2, "assistant", "", now + 2, tool_calls=tools("a")))
+    repo.save(_msg(sid, 3, "assistant", "第一轮完", now + 3))
+    repo.save(_msg(sid, 4, "user", "第二轮", now + 4))
+    repo.save(_msg(sid, 5, "assistant", "", now + 5, tool_calls=tools("b")))
+    repo.save(_msg(sid, 6, "assistant", "第二轮完", now + 6))
+
+    _assert_parity(setup_test_db, sid)
+    history = events_to_history(SessionEventRepository().get_by_session(sid))
+    tool_msgs = [m for m in history if m["role"] == "tool"]
+    assert len(tool_msgs) == 2
+    assert "早期工具结果已降级：原长 5000 字符" in tool_msgs[0]["content"]
+    assert len(tool_msgs[0]["content"]) <= 250
+    assert "工具结果已截断：原长 5000 字符" in tool_msgs[1]["content"]
+    assert len(tool_msgs[1]["content"]) <= 500
 
 
 def test_parity_segment_slicing(setup_test_db):
