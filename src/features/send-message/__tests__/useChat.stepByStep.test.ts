@@ -144,8 +144,9 @@ describe('useChat — step-by-step 流式显示 (2026-10-21)', () => {
     await emitEvent({ state: 'content_delta', iteration: 1, content: '流式正文' });
     // 2026-12-23 合批：等 50ms flush 窗口把增量落入 store 后再切会话。
     await waitFor(() => {
-      const assistants = assistantMessages(result.current.messages);
-      expect(assistants[0]?.content).toContain('流式正文');
+      expect(
+        selectSessionSlots(useChatStreamStore.getState(), SESSION_ID).streaming?.content,
+      ).toContain('流式正文');
     });
 
     // 切到别的会话 —— loadMessages 把 store.messages 换成别的会话的消息
@@ -162,9 +163,18 @@ describe('useChat — step-by-step 流式显示 (2026-10-21)', () => {
       });
     });
 
+    // 2026-12-24 (§249): 实时内容由流式气泡叶子（Message 内 useShallow 订阅
+    // selectStreamingOverlaySlice）合并渲染，derived messages 只负责行结构 ——
+    // 切回后虚拟占位行仍在（唯一一条 assistant 且 id 与流式槽位一致），
+    // store 槽位内容完整可见。
     const assistants = assistantMessages(result.current.messages);
     expect(assistants).toHaveLength(1);
-    expect(assistants[0].content).toContain('流式正文');
+    expect(assistants[0].id).toBe(
+      selectSessionSlots(useChatStreamStore.getState(), SESSION_ID).streaming?.messageId,
+    );
+    expect(
+      selectSessionSlots(useChatStreamStore.getState(), SESSION_ID).streaming?.content,
+    ).toContain('流式正文');
   });
 
   it('snapshots per-step reasoning into completedSteps on step_done (Bug #2)', async () => {
