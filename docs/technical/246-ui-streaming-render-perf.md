@@ -129,6 +129,9 @@ openclaw `ChatRunPresentation.publish('animation-frame')` + 80ms tool 节流。
    整个 slots），MessageList memo 组合~~ → **已落地，见 §249**（2026-12-24：
    `streamSlotsView` 结构性切片 + `Message` 叶子自订阅 overlay；`useChat` /
    `SessionItem` / `useUnifiedTasks` 只订阅结构性字段，flush 期间 Chat 页零重渲染）。
-4. **后端/relay 层合批**：16–30ms / 4KB 上限 + barrier + 语义等价测试。
+4. **后端/relay 层合批**：~~16–30ms / 4KB 上限 + barrier + 语义等价测试~~ →
+   **已落地，见 §251**（2026-12-25：`chat_stream_batching.py` 在后端 attach
+   生成器出口合并连续 delta（24ms 窗口 / 4096 字符上限 / barrier），事件形状
+   不变、渲染层与 Electron relay 零改动；含语义等价折叠测试）。
 5. **预算化 e2e**：openclaw 式 mutation batch 计数 / idle longtask / CDP CPU 4x
    降速慢 CPU 模拟。
