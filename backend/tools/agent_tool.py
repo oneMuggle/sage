@@ -58,7 +58,7 @@ import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.domain.network_policy import NetworkPolicy
 from backend.domain.tool_policy import BACKGROUND_DENY, DEFAULT_MAX_TOOL_CALLS_PER_RUN, ToolPolicy
@@ -193,6 +193,63 @@ SUBAGENT_TIMEOUT_S: float = _resolve_timeout()
 #: 默认（explore）子代理提示词 —— 文本定义在 subagent_roles，保留本名字供
 #: 既有导入方使用。
 SUBAGENT_SYSTEM_PROMPT = EXPLORE_SYSTEM_PROMPT
+
+#: 超时部分进展里最多保留的最近工具名条数（2026-12-25 M3.2）
+_TRACE_TOOLS_CAP = 10
+
+
+def _format_partial_trace(trace: Optional[Dict[str, Any]]) -> str:
+    """把子代理中断时的进展摘要渲染成一行（空进展返回空串）。"""
+    if not isinstance(trace, dict):
+        return ""
+    parts: List[str] = []
+    iterations = trace.get("iterations")
+    if isinstance(iterations, int) and iterations > 0:
+        parts.append(f"已执行 {iterations} 步")
+    tools = trace.get("tools")
+    if isinstance(tools, list) and tools:
+        shown = "、".join(str(t) for t in tools[-5:])
+        parts.append(f"最近工具：{shown}")
+    last_error = trace.get("last_error")
+    if isinstance(last_error, str) and last_error.strip():
+        parts.append(f"最后错误：{last_error.strip()[:160]}")
+    return "；".join(parts)
+
+
+def _record_subagent_trace(
+    trace: Optional[Dict[str, Any]], event: Any, state_value: Any
+) -> None:
+    """M3.2: 从 run_loop 事件里记录迭代数/最近工具/最后错误（失败静默）。"""
+    if trace is None:
+        return
+    try:
+        iteration = getattr(event, "iteration", None)
+        if isinstance(iteration, int) and iteration + 1 > int(
+            trace.get("iterations") or 0
+        ):
+            trace["iterations"] = iteration + 1
+        tool_call = getattr(event, "tool_call", None)
+        if state_value == "acting" and tool_call is not None:
+            name = getattr(tool_call, "name", None)
+            if not name and isinstance(tool_call, dict):
+                name = tool_call.get("name")
+            if name:
+                tools = trace.setdefault("tools", [])
+                tools.append(str(name))
+                if len(tools) > _TRACE_TOOLS_CAP:
+                    del tools[: len(tools) - _TRACE_TOOLS_CAP]
+        tool_result = getattr(event, "tool_result", None)
+        if state_value == "observing" and tool_result is not None:
+            is_error = getattr(tool_result, "is_error", None)
+            if is_error is None and isinstance(tool_result, dict):
+                is_error = tool_result.get("is_error")
+            if is_error:
+                content = getattr(tool_result, "content", None)
+                if content is None and isinstance(tool_result, dict):
+                    content = tool_result.get("content")
+                trace["last_error"] = str(content or "")[:200]
+    except Exception:  # noqa: BLE001 — 遥测失败绝不影响子代理执行
+        pass
 
 
 def _new_subagent_workspace() -> Path:
@@ -425,6 +482,10 @@ class AgentTool(BaseTool):
         # CREATED -> READY -> RUNNING so the board shows the live run.
         lane_registry.mark_ready(lane.lane_id)
         lane_registry.mark_running(lane.lane_id)
+        # 2026-12-25 M3.1: task 也要 CREATED→RUNNING。此前从未调用 mark_running
+        # → 成功/失败路径的 mark_failed/mark_completed 因状态校验抛 ValueError
+        # 被 registry 吞掉，orch_plan_tasks 留在 created 的孤儿行。
+        task_registry.mark_running(task.task_id)
 
         try:
             answer, error = self._run_subagent_sync(
@@ -650,6 +711,12 @@ class AgentTool(BaseTool):
         )
         lane_registry.mark_ready(lane.lane_id)
         lane_registry.mark_running(lane.lane_id)
+        # 2026-12-25 M3.1: task 也 CREATED→RUNNING（同同步通路：修孤儿行）。
+        task_registry.mark_running(task.task_id)
+
+        # 2026-12-25 M3.2: 超时部分进展 —— 事件循环里记录最近工具/迭代/错误，
+        # 超时取消时随错误文案与 content.partial 返回，避免「300s 超时零结果」。
+        trace: Dict[str, Any] = {"iterations": 0, "tools": [], "last_error": None}
 
         # 前端轻量任务板的 run/task 键（与编排 run 空间隔离）
         mirror_run_id = f"agent-{task.task_id}"
@@ -682,6 +749,8 @@ class AgentTool(BaseTool):
                 inner_kwargs["session_id"] = session_id
             if func_accepts_kwarg(self._run_subagent_async, "role"):
                 inner_kwargs["role"] = role
+            if func_accepts_kwarg(self._run_subagent_async, "trace"):
+                inner_kwargs["trace"] = trace
             async with _governor.seat(_run_key):
                 answer, error = await asyncio.wait_for(
                     self._run_subagent_async(
@@ -696,8 +765,11 @@ class AgentTool(BaseTool):
                 "Sub-agent timed out after %.1fs (coroutine cancelled, lane FAILED)",
                 SUBAGENT_TIMEOUT_S,
             )
+            partial_note = _format_partial_trace(trace)
             error = (
                 f"timeout: 子代理执行超时（{SUBAGENT_TIMEOUT_S:g} 秒），已取消"
+                + (f"（{partial_note}）" if partial_note else "")
+                + "。可缩小任务范围后重试，或用 background=true 改为后台执行"
             )
             answer = ""
         except Exception as exc:  # noqa: BLE001 — 子代理崩溃,lane 失败,主循环继续
@@ -736,6 +808,7 @@ class AgentTool(BaseTool):
                     "lane_id": lane.lane_id,
                     "stop_reason": settlement_stop_reason(error),
                     "answer_chars": 0,
+                    "partial": trace,
                 },
             )
 
@@ -826,6 +899,7 @@ class AgentTool(BaseTool):
         event_sink: Optional[SubagentEventSink] = None,
         session_id: Optional[str] = None,
         role: Optional[SubagentRole] = None,
+        trace: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, Optional[str]]:
         """Drive ``run_loop`` to completion; return (answer, error).
 
@@ -834,8 +908,20 @@ class AgentTool(BaseTool):
 
         ``session_id``（O3, 2026-09-08）非空时透传 child.run_loop 做
         usage_events 会话归因 —— 单委派子代理的 LLM 消耗自此计入主会话。
+
+        ``trace``（2026-12-25 M3.2）非 None 时就地记录迭代数/最近工具/最后错误，
+        超时被取消后由调用方渲染为「部分进展」。
         """
         subagent = self._build_subagent(role)
+        # 2026-12-25 M3.3: 置位子代理嵌套深度 —— 嵌套派生守卫（O5）与出网闸门
+        # 「子代理无人值守」判定都依赖它；此前本通路 depth 恒为 0。
+        from backend.orchestration.depth import (
+            current_subagent_depth,
+            enter_subagent_depth,
+            exit_subagent_depth,
+        )
+
+        _depth_token = enter_subagent_depth(current_subagent_depth() + 1)
         try:
             # Inject the LLM client post-construction so tests can pass mocks and
             # production reuses the settings-derived client without SageAgent
@@ -886,6 +972,7 @@ class AgentTool(BaseTool):
                     await event_sink(event)
                 state = getattr(event, "state", None)
                 state_value = getattr(state, "value", state)
+                _record_subagent_trace(trace, event, state_value)
                 if state_value == "done":
                     saw_done = True
                     answer = event.content or ""
@@ -899,6 +986,7 @@ class AgentTool(BaseTool):
                 return "", f"subagent_exhausted_iterations (limit={subagent_iterations})"
             return answer, None
         finally:
+            exit_subagent_depth(_depth_token)
             _cleanup_subagent_workspace(getattr(subagent, "_owned_workspace_root", None))
 
     def _build_subagent(self, role: Optional[SubagentRole] = None) -> Any:

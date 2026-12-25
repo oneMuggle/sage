@@ -710,7 +710,9 @@ class WebFetchTool(BaseTool):
 
         from .http_site_gate import gate_error_message, gate_http_url
 
-        gate = gate_http_url(url, session_id="")
+        # 会话归属由闸门从当前工具上下文回落（不再硬编码空串 —— 空串会把
+        # 「本次会话允许」记成进程级全局放行，见 http_site_gate 模块说明）。
+        gate = gate_http_url(url)
         if not gate.allowed:
             return ToolResult(success=False, error=gate_error_message(gate))
 

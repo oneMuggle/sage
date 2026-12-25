@@ -80,6 +80,8 @@ SOURCE_MARKERS: Tuple[Tuple[str, str, Optional[str]], ...] = (
     ("skills_activated", "以下是根据用户本次消息自动激活的技能指令", None),
     ("attachments", "<attachments>", "</attachments>"),
     ("attachments", "<attached_document", "</attached_document>"),
+    # 2026-12-25 M2.3: 会话历史附件清单（跨轮常驻，按 attachments 组分账）
+    ("attachments", "<session_attachments>", "</session_attachments>"),
 )
 
 #: 展示顺序（前端按此序列出；未出现的来源不输出）。

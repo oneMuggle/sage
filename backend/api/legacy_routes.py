@@ -2129,10 +2129,24 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     if r37_figures:
                         r37_figures_total += len(r37_figures)
                     r37_pages = _attachment_pdf.count_page_markers(r37_text)
+                    # 2026-12-25 M2.2: 原始文件绝对路径 —— 模型可 read_file 分页回读
+                    # 附件原文，不必把大段附件正文重新生成写盘（会话优化：91 次
+                    # heredoc 转写 6 万字的根因就是附件不可寻址）。
+                    r37_abs_path = ""
+                    try:
+                        if _r37_ref.file_path:
+                            _r37_cand = os.path.realpath(
+                                os.path.join(str(r37_store.root), _r37_ref.file_path)
+                            )
+                            if os.path.exists(_r37_cand):
+                                r37_abs_path = _r37_cand
+                    except Exception:  # noqa: BLE001 — 路径解析失败不阻断注入
+                        r37_abs_path = ""
                     r37_doc_attrs = (
                         f" id={repr(r37_mid)}"
                         + f" name={repr(r37_filename)}"
                         + f" type={repr(r37_mime)}"
+                        + (f" path={repr(r37_abs_path)}" if r37_abs_path else "")
                     )
                     if r37_pages:
                         r37_doc_attrs += f' pages="{r37_pages}"'
@@ -2183,6 +2197,28 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             except Exception as r37_att_err:
                 logger.debug(f"[REQ {request_id}] attachment media inject skipped: {r37_att_err}")
             # ===== R37 文本文档附件注入 END =====
+            # 2026-12-25 M2.3: 会话历史附件清单（跨轮常驻）—— 附件正文只在当轮
+            # 作为 <attached_document> 注入，下一轮即从上下文消失；常驻清单给出
+            # 原始文件路径（read_file 可分页回读），避免模型重抄/重找。
+            try:
+                from backend.chat.attachment_manifest import (
+                    build_session_attachment_block,
+                )
+
+                _sam_exclude = {
+                    str(item.get("media_id") or "")
+                    for item in r_attachments_status
+                    if isinstance(item, dict)
+                }
+                _sam_block = build_session_attachment_block(
+                    data.session_id, exclude_ids=_sam_exclude
+                )
+                if _sam_block:
+                    dynamic_context_parts.append(_sam_block)
+            except Exception as _sam_err:  # noqa: BLE001 — 注入失败不阻断聊天
+                logger.debug(
+                    f"[REQ {request_id}] session attachment manifest skipped: {_sam_err}"
+                )
 
             # 项目 allowed_paths 命中的工作区外文件允许注入；未命中按
             # skipped 原因透出给模型（见 attachment_resolver 模块文档）。

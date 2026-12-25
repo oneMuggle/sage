@@ -608,7 +608,11 @@ class WriteFileTool(BaseTool):
     def _build_schema(self) -> ToolSchema:
         return ToolSchema(
             name="write_file",
-            description="写入内容到文件。如果文件存在则覆盖。",
+            description=(
+                "写入内容到文件。如果文件存在则覆盖；append=true 为追加模式。"
+                "写入整文件或大段文本时优先使用本工具（大文本可分多次 append），"
+                "不要用 bash 的 cat > file <<EOF 重定向。"
+            ),
             parameters={
                 "type": "object",
                 "properties": {
