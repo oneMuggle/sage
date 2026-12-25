@@ -2,12 +2,12 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { injectPersistedStyle, removePersistedStyle } from '../../../features/theme/backgroundInjector';
-import { themeCssClient } from '../../../shared/api/themeCssClient';
 import {
   readCssThemePreloadSnapshot,
   saveCssThemePreloadSnapshot,
 } from '../../../entities/theme/preloadSnapshot';
+import { injectPersistedStyle, removePersistedStyle } from '../../../features/theme/backgroundInjector';
+import { themeCssClient } from '../../../shared/api/themeCssClient';
 import { ThemeProvider } from '../ThemeProvider';
 import { useTheme } from '../useTheme';
 
