@@ -248,8 +248,8 @@ def _record_subagent_trace(
                 if content is None and isinstance(tool_result, dict):
                     content = tool_result.get("content")
                 trace["last_error"] = str(content or "")[:200]
-    except Exception:  # noqa: BLE001 — 遥测失败绝不影响子代理执行
-        pass
+    except Exception as exc:  # noqa: BLE001 — 遥测失败绝不影响子代理执行
+        logger.debug("subagent trace record skipped: %s", exc)
 
 
 def _new_subagent_workspace() -> Path:
