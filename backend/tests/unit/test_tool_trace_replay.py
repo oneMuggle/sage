@@ -114,6 +114,27 @@ def test_replay_synthesizes_id_when_missing():
     assert msgs[1]["tool_call_id"] == call_id
 
 
+def test_replay_synthetic_ids_unique_across_steps():
+    """缺失 id 的合成 id 跨步骤行不碰撞（step_index 入 id）。"""
+    raw = json.dumps([{"name": "bash", "args": {}, "result": "ok"}])
+    a = replay_tool_step("", raw, step_index=0)
+    b = replay_tool_step("", raw, step_index=1)
+    assert a[0]["tool_calls"][0]["id"] != b[0]["tool_calls"][0]["id"]
+
+
+def test_replay_dedupes_repeated_call_ids_with_seen_ids():
+    """provider 跨响应复用 call id（如 call_0）→ seen_ids 去重且配对一致。"""
+    raw = json.dumps([{"id": "call_0", "name": "bash", "args": {}, "result": "ok"}])
+    seen = set()
+    first = replay_tool_step("", raw, seen_ids=seen)
+    second = replay_tool_step("", raw, seen_ids=seen)
+    assert first[0]["tool_calls"][0]["id"] == "call_0"
+    assert first[1]["tool_call_id"] == "call_0"
+    deduped = second[0]["tool_calls"][0]["id"]
+    assert deduped != "call_0"
+    assert second[1]["tool_call_id"] == deduped
+
+
 def test_replay_skips_calls_without_name():
     raw = json.dumps(
         [
@@ -136,7 +157,7 @@ def test_replay_caps_long_result_head_and_tail():
     assert "工具结果已截断：原长 10000 字符" in content
     assert content.startswith("H")
     assert content.endswith("T")
-    assert len(content) < 400
+    assert len(content) <= 200  # 含截断标记在内不超过上限
 
 
 def test_replay_cap_zero_means_unlimited():

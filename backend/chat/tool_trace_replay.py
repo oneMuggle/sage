@@ -39,7 +39,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger(__name__)
 
@@ -100,20 +100,23 @@ def _parse_raw_calls(raw: Any) -> List[Dict[str, Any]]:
     if isinstance(raw, str):
         try:
             data = json.loads(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return []
     if not isinstance(data, list):
         return []
     return [item for item in data if isinstance(item, dict)]
 
 
-def _call_fields(item: Dict[str, Any], index: int) -> Optional[Dict[str, Any]]:
+def _call_fields(
+    item: Dict[str, Any], index: int, step_index: int = 0
+) -> Optional[Dict[str, Any]]:
     """归一化单个调用为 ``{id, name, args, result}``；name 缺失返回 None。
 
     兼容两种持久化形状：
     - Sage 现行：``{id, name, args, result}``；
     - OpenAI 风格：``{id, type, function: {name, arguments}}``（+ 可选 result）。
-    缺失 id 时合成确定性配对 id（两条投影同序遍历同数据 → parity 成立）。
+    缺失 id 时合成确定性配对 id（带步序号防跨行碰撞；两条投影同序遍历
+    同数据 → parity 成立）。
     """
     fn = item.get("function")
     if isinstance(fn, dict):
@@ -125,7 +128,11 @@ def _call_fields(item: Dict[str, Any], index: int) -> Optional[Dict[str, Any]]:
     if name is None or not str(name).strip():
         return None
     call_id = item.get("id")
-    call_id_str = str(call_id) if call_id not in (None, "") else f"replay-call-{index}"
+    call_id_str = (
+        str(call_id)
+        if call_id not in (None, "")
+        else f"replay-call-{step_index}-{index}"
+    )
     return {
         "id": call_id_str,
         "name": str(name),
@@ -142,17 +149,23 @@ def _result_text(result: Any) -> Optional[str]:
         return result
     try:
         return json.dumps(result, ensure_ascii=False, default=str)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return str(result)
 
 
 def _cap_result_text(text: str, max_chars: int) -> str:
-    """按字符上限截断结果：头 75% + 尾 25% + 截断标记。0/负 = 不截断。"""
+    """按字符上限截断结果：头 75% + 尾 25% + 截断标记。
+
+    含截断标记在内的总长不超过 ``max_chars``；0/负 = 不截断。
+    """
     if max_chars <= 0 or len(text) <= max_chars:
         return text
-    head_len = int(max_chars * _HEAD_RATIO)
-    tail_len = max_chars - head_len
     marker = f"\n…[工具结果已截断：原长 {len(text)} 字符]…\n"
+    keep = max_chars - len(marker)
+    if keep <= 0:
+        return text[:max_chars]
+    head_len = int(keep * _HEAD_RATIO)
+    tail_len = keep - head_len
     if tail_len <= 0:
         return text[:head_len] + marker
     return text[:head_len] + marker + text[-tail_len:]
@@ -166,8 +179,25 @@ def _arguments_text(args: Any) -> str:
         return json.dumps(
             args if args is not None else {}, ensure_ascii=False, default=str
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return "{}"
+
+
+def _unique_call_id(call_id: str, seen_ids: Set[str]) -> str:
+    """全局唯一化 call id：冲突时追加 ``~N`` 后缀。
+
+    ``find_balanced_cut`` 按 id **集合**配对，重复 id 会让后一个块的调用
+    被前一个块的结果"误判满足" → 截断可留下孤儿 tool 消息（API 400）。
+    """
+    if call_id not in seen_ids:
+        seen_ids.add(call_id)
+        return call_id
+    suffix = 2
+    while f"{call_id}~{suffix}" in seen_ids:
+        suffix += 1
+    unique = f"{call_id}~{suffix}"
+    seen_ids.add(unique)
+    return unique
 
 
 def replay_tool_step(
@@ -175,8 +205,16 @@ def replay_tool_step(
     raw_tool_calls: Any,
     *,
     max_result_chars: Optional[int] = None,
+    step_index: int = 0,
+    seen_ids: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
     """一条 assistant 步骤行 → OpenAI 兼容消息序列（永不抛错）。
+
+    Args:
+        step_index: 步骤行序号（缺失 id 时的合成 id 带此序号，防跨行碰撞）。
+        seen_ids: 跨行共享的 call id 集合；传入时对重复 id 去重（部分
+            provider 每响应复用 ``call_0`` 之类）。两条投影需以等价顺序
+            传入同一状态以保持 parity。
 
     Returns:
         有配对调用：``[assistant(tool_calls), tool, tool, ...]``；
@@ -196,12 +234,14 @@ def replay_tool_step(
 
     paired: List[Dict[str, Any]] = []
     for idx, item in enumerate(items):
-        fields = _call_fields(item, idx)
+        fields = _call_fields(item, idx, step_index)
         if fields is None:
             continue
         result_text = _result_text(fields.get("result"))
         if result_text is None:
             continue  # 未配对调用：丢弃
+        if seen_ids is not None:
+            fields["id"] = _unique_call_id(fields["id"], seen_ids)
         fields["result_text"] = result_text
         paired.append(fields)
 

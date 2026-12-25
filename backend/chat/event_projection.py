@@ -216,6 +216,10 @@ def events_to_history(
     # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
     replay_enabled = replay_tool_steps_enabled()
     replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
+    # 回放状态：步序号（合成 id 防碰撞）+ 已见 call id（重复 id 去重，
+    # 与 db_rows_to_history 以同序状态推进保持 parity）
+    replay_step_seq = 0
+    replay_seen_ids: set = set()
     # 连续重复 user 消息去重：用户可能因网络问题或误操作重复发送相同内容，
     # 投影时只保留最后一次（避免 LLM 看到的"最后一个 user 消息"不是最新的）。
     # assistant 消息打断连续性 —— 同一轮对话内的重复才算"连续"。
@@ -237,7 +241,10 @@ def events_to_history(
                     payload.get("content"),
                     tool_calls,
                     max_result_chars=replay_cap,
+                    step_index=replay_step_seq,
+                    seen_ids=replay_seen_ids,
                 )
+                replay_step_seq += 1
                 if expanded:
                     history.extend(expanded)
                     last_user_content = None

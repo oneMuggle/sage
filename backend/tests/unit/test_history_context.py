@@ -122,6 +122,35 @@ def test_tool_replay_disabled_restores_skip():
         ]
 
 
+def test_replayed_duplicate_call_ids_stay_balanced_after_truncate():
+    """重复 call id（provider 每响应复用 call_0）去重后，截断仍保持配对平衡。
+
+    回归：find_balanced_cut 按 id 集合配对，重复 id 会让后块调用被前块
+    结果误判满足 → 截断可留下孤儿 tool 消息（API 400）。
+    """
+    from backend.chat.tool_pairing import is_balanced
+
+    raw = json.dumps(
+        [{"id": "call_0", "name": "bash", "args": {}, "result": "x" * 50}],
+        ensure_ascii=False,
+    )
+    rows = [
+        _row("user", "第一轮"),
+        _row("assistant", "", tool_calls=raw),
+        _row("assistant", "第一轮完"),
+        _row("user", "第二轮"),
+        _row("assistant", "", tool_calls=raw),
+        _row("assistant", "第二轮完"),
+    ]
+    history = db_rows_to_history(rows)
+    # 两个步骤行的 call id 已去重（配对自洽）
+    step_calls = [m for m in history if m.get("tool_calls")]
+    assert step_calls[0]["tool_calls"][0]["id"] != step_calls[1]["tool_calls"][0]["id"]
+    for budget in (5, 20, 60, 100):
+        kept, _ = truncate_history(history, budget_tokens=budget)
+        assert is_balanced(kept)
+
+
 def test_drops_reasoning_content():
     rows = [_row("assistant", "答", reasoning_content="思考过程")]
     history = db_rows_to_history(rows)

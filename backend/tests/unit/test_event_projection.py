@@ -119,6 +119,29 @@ def test_parity_tool_step_with_result(setup_test_db):
     assert history[3] == {"role": "assistant", "content": "查到了"}
 
 
+def test_parity_duplicate_call_ids_deduped(setup_test_db):
+    """重复 call id（provider 每响应复用 call_0）两边去重结果一致（parity）。"""
+    sid = "s-parity-tools-dup"
+    ensure_session(setup_test_db, sid)
+    repo = MessageRepository()
+    now = 1700000000000
+    tools = (
+        '[{"id":"call_0","name":"bash","args":{"cmd":"ls"},"result":"ok"}]'
+    )
+    repo.save(_msg(sid, 1, "user", "第一轮", now + 1))
+    repo.save(_msg(sid, 2, "assistant", "", now + 2, tool_calls=tools))
+    repo.save(_msg(sid, 3, "assistant", "完", now + 3))
+    repo.save(_msg(sid, 4, "user", "第二轮", now + 4))
+    repo.save(_msg(sid, 5, "assistant", "", now + 5, tool_calls=tools))
+    repo.save(_msg(sid, 6, "assistant", "完", now + 6))
+
+    _assert_parity(setup_test_db, sid)
+    history = events_to_history(SessionEventRepository().get_by_session(sid))
+    step_calls = [m for m in history if m.get("tool_calls")]
+    assert step_calls[0]["tool_calls"][0]["id"] == "call_0"
+    assert step_calls[1]["tool_calls"][0]["id"] != "call_0"
+
+
 def test_parity_segment_slicing(setup_test_db):
     sid = "s-parity-2"
     ensure_session(setup_test_db, sid)

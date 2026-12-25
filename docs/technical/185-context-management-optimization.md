@@ -1118,9 +1118,13 @@ format_spec）+ `test_tool_bundles_parity` + `test_office_create_schema_contract
 回放 432 条/≈155.9k tokens（assistant 211 + tool 217 + user 4），配对平衡
 无悬挂/孤儿；预算 111.6k / 50k / 10k / 3k 截断后均保持配对平衡。
 
-**测试**：`test_tool_trace_replay.py`（13 例，新增）；`test_history_context.py`、
-`test_event_projection.py` 契约更新 + 配对 parity 新用例；`backend/tests/unit/chat/`
-等 932 例 + 相关 integration 16 例全绿。
+**测试**：`test_tool_trace_replay.py`（15 例，新增）；`test_history_context.py`、
+`test_event_projection.py` 契约更新 + 配对 parity 新用例（三文件 49 例）；
+`backend/tests/unit/chat/` 等 932 例 + 相关 integration 16 例全绿。
+
+**配对安全**：回放侧丢弃未配对调用；合成 id 带步序号、跨行重复 call id
+（部分 provider 每响应复用 `call_0`）在投影侧全局去重（`~N` 后缀）——
+`find_balanced_cut` 按 id 集合配对，重复 id 会破坏截断平衡，去重后回归。
 
 ## 9. 测试
 

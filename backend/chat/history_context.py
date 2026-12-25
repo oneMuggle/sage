@@ -115,6 +115,10 @@ def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, Any]]:
     # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
     replay_enabled = replay_tool_steps_enabled()
     replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
+    # 回放状态：步序号（合成 id 防碰撞）+ 已见 call id（重复 id 去重，
+    # 与 events_to_history 以同序状态推进保持 parity）
+    replay_step_seq = 0
+    replay_seen_ids: set = set()
     # 连续重复 user 消息去重：与 events_to_history 保持语义一致，
     # 避免 LLM 看到的"最后一个 user 消息"不是用户实际发送的最新消息。
     last_user_content: Optional[str] = None
@@ -137,7 +141,10 @@ def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, Any]]:
                     getattr(row, "content", None),
                     tool_calls,
                     max_result_chars=replay_cap,
+                    step_index=replay_step_seq,
+                    seen_ids=replay_seen_ids,
                 )
+                replay_step_seq += 1
                 if expanded:
                     history.extend(expanded)
                     last_user_content = None
