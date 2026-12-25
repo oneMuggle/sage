@@ -514,3 +514,135 @@ async def _run_background(
         else:
             _mark_delivery_dropped(_delivery_id)
         _finish_job(handle_id, "failed", result.error or "unknown")
+<<<<<<< HEAD
+=======
+
+
+def adopt_timed_out_task(
+    *,
+    task: asyncio.Task[Any],
+    resolver: Any,
+    description: str,
+    finalize: Callable[[str, Optional[str]], None],
+    trace: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """2026-12-25 第二轮 M9: 把超时的子代理任务**转入后台继续跑**（不取消）。
+
+    与 ``start_background`` 共享前置约束：闲时执行轮拒绝、需要活跃聊天流 +
+    可解析主 agent、每 stream 后台子代理配额。任一不满足返回 None —— 调用方
+    负责取消 ``task`` 并走原「超时取消 + lane FAILED」路径（无流测试/离线
+    调用方行为不变）。
+
+    转入成功后：句柄登记进 ``_BACKGROUND_TASKS``（可被
+    ``reset_background_state`` 统一取消）；任务完成时经 done-callback：
+    ``finalize(answer, error)``（lane/task 终态 + 合成事件）→ write-ahead
+    交付账本 → 「【后台子代理完成/失败】」通知注入主 agent 下一迭代边界。
+    不注册 JobRegistry（任务已在进行中，``register(starter=…)`` 语义不匹配；
+    ``trace`` 仅留档于返回值，不参与通知文案）。
+
+    Returns:
+        句柄字典 ``{"handle_id": str, "status": "running"}``；不可转入返回 None。
+    """
+    if is_off_peak_turn():
+        return None
+    from backend.tools.context import current_tool_context
+
+    ctx = current_tool_context()
+    stream_id = getattr(ctx, "stream_id", None) if ctx is not None else None
+    session_id = getattr(ctx, "session_id", None) if ctx is not None else None
+    main_agent = resolve_main_agent(resolver, stream_id)
+    if not stream_id or main_agent is None:
+        return None
+    running = _BACKGROUND_COUNTS.get(stream_id, 0)
+    if running >= MAX_BACKGROUND_AGENTS_PER_STREAM:
+        return None
+    handle_id = f"bg-{uuid.uuid4().hex[:12]}"
+    _BACKGROUND_TASKS[handle_id] = task
+    _BACKGROUND_COUNTS[stream_id] = running + 1
+    logger.info(
+        "超时子代理转入后台继续 handle=%s stream=%s running=%d",
+        handle_id,
+        stream_id,
+        running + 1,
+    )
+
+    def _on_done(t: asyncio.Task[Any]) -> None:
+        answer = ""
+        error: Optional[str] = None
+        cancelled = False
+        try:
+            answer, error = t.result()
+        except asyncio.CancelledError:
+            cancelled = True
+            error = "cancelled: 后台子代理被取消"
+        except Exception as exc:  # noqa: BLE001 — 后台崩溃转通知，不冒泡
+            logger.exception("后台接管的子代理崩溃 handle=%s", handle_id)
+            error = str(exc) or exc.__class__.__name__
+        try:
+            finalize(answer, error)
+        except Exception:  # noqa: BLE001 — 终态收尾失败不影响通知
+            logger.debug("后台接管终态收尾失败 handle=%s", handle_id, exc_info=True)
+        try:
+            if cancelled:
+                _delivery_id = _record_delivery(
+                    session_id=session_id,
+                    stream_id=stream_id,
+                    handle_id=handle_id,
+                    job_id=None,
+                    kind="cancelled",
+                    description=description,
+                    content="",
+                )
+                if _claim_job_notification(None):
+                    _notify_main_agent(
+                        main_agent,
+                        f"【后台子代理已取消】任务：{description}",
+                        delivery_id=_delivery_id,
+                    )
+                else:
+                    _mark_delivery_dropped(_delivery_id)
+            elif error is not None:
+                _delivery_id = _record_delivery(
+                    session_id=session_id,
+                    stream_id=stream_id,
+                    handle_id=handle_id,
+                    job_id=None,
+                    kind="failed",
+                    description=description,
+                    content=str(error)[:2000],
+                )
+                if _claim_job_notification(None):
+                    _notify_main_agent(
+                        main_agent,
+                        f"【后台子代理失败】任务：{description}\n错误：{error}",
+                        delivery_id=_delivery_id,
+                    )
+                else:
+                    _mark_delivery_dropped(_delivery_id)
+            else:
+                _delivery_id = _record_delivery(
+                    session_id=session_id,
+                    stream_id=stream_id,
+                    handle_id=handle_id,
+                    job_id=None,
+                    kind="completed",
+                    description=description,
+                    content=str(answer)[:2000],
+                )
+                if _claim_job_notification(None):
+                    _notify_main_agent(
+                        main_agent,
+                        f"【后台子代理完成】任务：{description}\n结果：{str(answer)[:2000]}",
+                        delivery_id=_delivery_id,
+                    )
+                else:
+                    _mark_delivery_dropped(_delivery_id)
+        except Exception:  # noqa: BLE001 — 通知失败不影响句柄回收
+            logger.debug("后台接管通知失败 handle=%s", handle_id, exc_info=True)
+        finally:
+            _BACKGROUND_TASKS.pop(handle_id, None)
+            _release_background_count(stream_id)
+
+    task.add_done_callback(_on_done)
+    return {"handle_id": handle_id, "status": "running"}
+>>>>>>> origin/main

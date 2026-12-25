@@ -163,7 +163,13 @@ if denial is not None:
 - [x] 步骤 5：ruff / py38 兼容扫描 / 架构棘轮 / 两轮 code review
 - [x] 步骤 6：文档 §8.6（含 review 修正：精度过滤、`_tool_calls_list`
       生产行归一化、账本截断标注等）
+<<<<<<< HEAD
 - [ ] 步骤 7：提交 + PR + CI；cherry-pick 到 `release/win7` + 兼容适配 + win7 PR
+=======
+- [x] 步骤 7：提交 + PR + CI；cherry-pick 到 `release/win7` + 兼容适配 + win7 PR
+      （main PR #3605 `d3c22dfa5`；win7 PR #3606 `d6056817e`，文档并入 win7
+      `189-context-management-optimization.md` §8.6，py38 574 passed）
+>>>>>>> origin/main
 
 ## 风险评估与依赖
 

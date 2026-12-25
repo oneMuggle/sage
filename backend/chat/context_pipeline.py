@@ -323,11 +323,19 @@ class ContextPipeline:
     ) -> Tuple[int, int]:
         """Layer 1: 微压缩（旧工具结果替换为哨兵）。
 
+<<<<<<< HEAD
         委托给 ``backend.core.legacy.context_microcompact.micro_compact``。
         """
         from backend.core.legacy.context_microcompact import micro_compact
 
         return micro_compact(messages)
+=======
+        委托给 ``backend.core.legacy.context_microcompact.micro_compact``（M4: 传 session_id 落 spill）。
+        """
+        from backend.core.legacy.context_microcompact import micro_compact
+
+        return micro_compact(messages, session_id=self.session_id)
+>>>>>>> origin/main
 
     def _layer_first_aid(
         self, messages: List[Dict[str, Any]]

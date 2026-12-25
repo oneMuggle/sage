@@ -32,6 +32,13 @@ pytestmark = pytest.mark.unit
 def _registered_names() -> set:
     registry = ToolRegistry()
     register_all_tools(registry, policy=ToolPolicy(), network_policy=NetworkPolicy())
+    # 2026-12-25 M10: 重型工具组默认延迟加载 —— 全量注册面 = eager + 全部延迟组。
+    from backend.tools.tool_groups import get_deferred_group_manager
+
+    _mgr = get_deferred_group_manager(registry)
+    if _mgr is not None:
+        for _group in _mgr.available_groups():
+            _mgr.load(_group)
     return set(registry.list_names())
 
 

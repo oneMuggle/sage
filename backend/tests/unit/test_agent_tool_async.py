@@ -169,6 +169,73 @@ async def test_execute_async_timeout_cancels_subagent():
 
 
 @pytest.mark.asyncio()
+async def test_execute_async_timeout_includes_partial_trace():
+    """2026-12-25 M3.2: 超时 → 错误文案与 content.partial 带部分进展。"""
+    error_event = AgentEvent(
+        state=AgentState.OBSERVING,
+        iteration=0,
+        agent_id="subagent",
+        tool_result=ToolCallResult(
+            tool_call_id="tc-1", content="boom: 404 not found", is_error=True
+        ),
+    )
+    with patch.object(agent_tool_module, "SUBAGENT_TIMEOUT_S", 0.05):
+        tool, _fake = _make_tool(
+            [
+                _acting(tool_id="tc-1", name="web_fetch"),
+                error_event,
+                _acting(tool_id="tc-2", name="web_search"),
+            ],
+            hang_before_done=True,
+        )
+        result = await tool.execute_async(description="慢任务", prompt="等")
+
+    assert result.success is False
+    assert "timeout" in (result.error or "")
+    assert "已执行 1 步" in (result.error or "")
+    assert "web_fetch" in (result.error or "")
+    assert "background=true" in (result.error or "")
+    partial = result.content["partial"]
+    assert partial["tools"] == ["web_fetch", "web_search"]
+    assert partial["iterations"] == 1
+    assert "boom: 404" in partial["last_error"]
+
+
+@pytest.mark.asyncio()
+async def test_execute_async_marks_task_running_and_completed():
+    """2026-12-25 M3.1: 任务经过 CREATED→RUNNING→终态（修 created 孤儿行）。"""
+    calls: List[tuple] = []
+
+    class _RecordingTaskRegistry:
+        def create_task(self, task):
+            calls.append(("create", task.task_id))
+            return task
+
+        def mark_running(self, task_id):
+            calls.append(("running", task_id))
+            return True
+
+        def mark_completed(self, task_id, result=None):
+            calls.append(("completed", task_id))
+            return True
+
+        def mark_failed(self, task_id, error=None):
+            calls.append(("failed", task_id))
+            return True
+
+    tool, _fake = _make_tool([_acting(), _observing()])
+    with patch.object(agent_tool_module, "TaskRegistry", _RecordingTaskRegistry):
+        result = await tool.execute_async(description="调研", prompt="读文件")
+
+    assert result.success is True
+    kinds = [c[0] for c in calls]
+    assert kinds[:2] == ["create", "running"]
+    assert "completed" in kinds
+    task_ids = {c[1] for c in calls}
+    assert len(task_ids) == 1
+
+
+@pytest.mark.asyncio()
 async def test_execute_async_without_bridge_still_succeeds():
     """无桥（非流上下文）→ 行为退化为纯执行,不产生镜像也不崩溃。"""
     tool, _fake = _make_tool([_acting(), _observing()])
@@ -211,3 +278,57 @@ async def test_execute_async_caps_answer():
     # 截断按 raw answer 计（answer_chars 封顶）；answer 文本为 trust 包裹形态。
     assert result.content["answer_chars"] == SUBAGENT_ANSWER_CAP
     assert result.content["truncated"] is True
+
+
+# ---------------------------------------------------------------------------
+# M9（2026-12-25 第二轮）：超时自动转后台
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_execute_async_timeout_adopts_to_background_when_stream_active():
+    """超时 + 活跃流/可解析主 agent → 不取消，转后台继续并完成后通知。"""
+    from backend.tools import agent_background
+
+    notes: List[str] = []
+
+    class _MainAgent:
+        def inject_system_note(self, note, delivery_id=None):
+            notes.append(note)
+            return True
+
+    class _SlowThenDone(_ScriptedSubagent):
+        async def run_loop(self, messages, max_iterations=None, llm_config=None):
+            await asyncio.sleep(0.3)
+            yield AgentEvent(state=AgentState.DONE, content="后台结论", agent_id="subagent")
+
+    slow = _SlowThenDone([])
+    tool = AgentTool(
+        llm_client=object(),
+        subagent_factory=lambda registry: slow,
+        main_agent_resolver=lambda stream_id: _MainAgent(),
+    )
+    ctx = type("Ctx", (), {"session_id": "sess-bg", "stream_id": "stream-bg"})()
+    try:
+        with patch(
+            "backend.tools.context.current_tool_context", create=True
+        ) as mock_ctx, patch.object(
+            agent_tool_module, "SUBAGENT_TIMEOUT_S", 0.05
+        ):
+            mock_ctx.return_value = ctx
+            result = await tool.execute_async(description="慢任务", prompt="等")
+
+        assert result.success is True
+        assert result.content["status"] == "running"
+        assert result.content["adopted_from_timeout"] is True
+        assert result.content["handle_id"].startswith("bg-")
+        assert slow.cancelled is False
+
+        # 任务继续跑完 → 后台完成通知注入主 agent
+        for _ in range(40):
+            if notes:
+                break
+            await asyncio.sleep(0.05)
+        assert any("【后台子代理完成】" in n and "后台结论" in n for n in notes)
+    finally:
+        agent_background.reset_background_state()

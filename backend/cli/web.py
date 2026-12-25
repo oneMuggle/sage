@@ -18,17 +18,29 @@ import os
 import re
 import secrets
 import shutil
+<<<<<<< HEAD
 import socket
+=======
+>>>>>>> origin/main
 import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Mapping, MutableMapping, Optional, Sequence, Tuple
+<<<<<<< HEAD
+=======
+
+from backend.cli.web_hosts import (
+    build_web_url,
+    display_host as _display_host,
+    port_is_free as _port_is_free,
+)
+from backend.config import backend_host
+>>>>>>> origin/main
 
 DEFAULT_PORT = 8765
 PORT_SEARCH_ATTEMPTS = 10
@@ -41,6 +53,7 @@ class WebFallbackError(RuntimeError):
 
 
 # ── Browser compatibility ────────────────────────────────────────────────────
+<<<<<<< HEAD
 
 
 @dataclass(frozen=True)
@@ -314,23 +327,283 @@ def detect_installed_browsers(
 
 
 # ── URL / port helpers ───────────────────────────────────────────────────────
+=======
+>>>>>>> origin/main
 
 
-def build_web_url(port: int, token: str) -> str:
-    """Return the browser URL carrying the local auth token as a query param."""
-    quoted = urllib.parse.quote(token, safe="")
-    return f"http://127.0.0.1:{port}/?token={quoted}"
+@dataclass(frozen=True)
+class BrowserCandidate:
+    """Represents a detected browser with version and compatibility info."""
+
+    id: str  # "chrome" / "firefox" / "edge"
+    display_name: str  # "Google Chrome"
+    executable: Path  # absolute path
+    version: Optional[Tuple[int, ...]]  # parsed version, None if unparseable
+    min_version: Tuple[int, ...]  # minimum required version
+    compatible: bool  # version >= min_version (False if version is None)
 
 
-def _port_is_free(port: int) -> bool:
-    # No SO_REUSEADDR: on Windows that can let us "bind" an already-listening
-    # port, defeating the purpose of the probe.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+# Minimum browser versions for ES2020 + ES Modules support
+_BROWSER_MIN_VERSIONS: Mapping[str, Tuple[int, ...]] = {
+    "chrome": (109,),
+    "edge": (109,),
+    "firefox": (102,),
+}
+
+# Windows browser catalog: (id, display_name, relative_path, min_version)
+_WINDOWS_BROWSER_CATALOG: Sequence[Tuple[str, str, str, Tuple[int, ...]]] = (
+    ("chrome", "Google Chrome", r"Google\Chrome\Application\chrome.exe", (109,)),
+    ("edge", "Microsoft Edge", r"Microsoft\Edge\Application\msedge.exe", (109,)),
+    ("firefox", "Mozilla Firefox", r"Mozilla Firefox\firefox.exe", (102,)),
+)
+_WINDOWS_BROWSER_ROOTS = ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")
+
+# macOS browser catalog: (id, display_name, absolute_path, min_version)
+_MACOS_BROWSER_CATALOG: Sequence[Tuple[str, str, str, Tuple[int, ...]]] = (
+    (
+        "chrome",
+        "Google Chrome",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        (109,),
+    ),
+    (
+        "edge",
+        "Microsoft Edge",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        (109,),
+    ),
+    (
+        "firefox",
+        "Mozilla Firefox",
+        "/Applications/Firefox.app/Contents/MacOS/firefox",
+        (102,),
+    ),
+)
+
+# Linux browser names for shutil.which
+_LINUX_BROWSER_NAMES: Sequence[Tuple[str, str, str, Tuple[int, ...]]] = (
+    ("chrome", "Google Chrome", "google-chrome", (109,)),
+    ("chrome", "Google Chrome", "google-chrome-stable", (109,)),
+    ("chrome", "Chromium", "chromium", (109,)),
+    ("chrome", "Chromium", "chromium-browser", (109,)),
+    ("edge", "Microsoft Edge", "microsoft-edge", (109,)),
+    ("edge", "Microsoft Edge", "microsoft-edge-stable", (109,)),
+    ("firefox", "Mozilla Firefox", "firefox", (102,)),
+)
+
+
+def _parse_version(text: str) -> Optional[Tuple[int, ...]]:
+    """Extract the first X.Y.Z.W version pattern from text."""
+    match = re.search(r"(\d+(?:\.\d+){0,3})", text)
+    if not match:
+        return None
+    parts = match.group(1).split(".")
+    try:
+        return tuple(int(p) for p in parts)
+    except ValueError:
+        return None
+
+
+_VERSION_DIR_RE = re.compile(r"^(\d+)\.\d+\.\d+\.\d+$")
+
+
+def _chromium_major_from_version_dirs(exe: Path) -> Optional[int]:
+    """Return the major version from sibling ``X.Y.Z.W/`` directories.
+
+    Chromium-based browsers (Chrome, Edge) on Windows keep version
+    sub-directories next to the executable.  Scanning them is the only
+    safe way to read the version on Windows — invoking
+    ``chrome.exe --version`` spawns a GUI window instead of writing to
+    stdout.  The same technique is used by
+    :func:`backend.tools.browser_cdp.chromium_major_version`.
+    """
+    try:
+        exe_dir = exe.parent
+        versions = [
+            int(match.group(1))
+            for name in os.listdir(exe_dir)
+            for match in [_VERSION_DIR_RE.fullmatch(name)]
+            if match and (exe_dir / name).is_dir()
+        ]
+        if versions:
+            return max(versions)
+    except OSError:
+        pass
+    return None
+
+
+def _read_browser_version(
+    exe: Path,
+    *,
+    browser_id: Optional[str] = None,
+    runner: Optional[Callable[..., subprocess.CompletedProcess]] = None,
+) -> Optional[Tuple[int, ...]]:
+    """Read browser version.
+
+    On Windows, Chromium-based browsers (Chrome / Edge) are detected via the
+    sibling version-directory scan to avoid spawning GUI windows.  Firefox on
+    every platform and Chromium on POSIX fall back to ``exe --version``.
+
+    Returns parsed version tuple or None on failure/timeout.
+    """
+    # Windows + Chromium: directory scan (no spawn).
+    if os.name == "nt" and browser_id in ("chrome", "edge"):
+        major = _chromium_major_from_version_dirs(exe)
+        if major is not None:
+            return (major,)
+
+    run_fn = runner or subprocess.run
+    try:
+        result = run_fn(
+            [str(exe), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=VERSION_TIMEOUT,
+        )
+        # Chrome/Edge/Firefox all output version to stdout
+        output = result.stdout.strip()
+        if not output:
+            # Some browsers output to stderr
+            output = result.stderr.strip()
+        return _parse_version(output)
+    except (
+        subprocess.TimeoutExpired,
+        subprocess.SubprocessError,
+        OSError,
+        ValueError,
+    ):
+        return None
+
+
+def _get_windows_candidates(
+    environ: Mapping[str, str],
+    *,
+    exists: Callable[[Path], bool] = Path.exists,
+) -> Sequence[Tuple[str, str, Path, Tuple[int, ...]]]:
+    """Generate Windows browser candidates from environment variables."""
+    roots = []
+    for key in _WINDOWS_BROWSER_ROOTS:
+        value = environ.get(key)
+        if value:
+            roots.append(Path(value))
+
+    candidates = []
+    seen_keys: set = set()
+    for browser_id, display_name, relative, min_version in _WINDOWS_BROWSER_CATALOG:
+        for root in roots:
+            path = root / relative
+            key = (browser_id, display_name)
+            try:
+                if exists(path) and key not in seen_keys:
+                    candidates.append((browser_id, display_name, path, min_version))
+                    seen_keys.add(key)
+            except OSError:
+                continue
+    return candidates
+
+
+def _get_macos_candidates(
+    *,
+    exists: Callable[[Path], bool] = Path.exists,
+) -> Sequence[Tuple[str, str, Path, Tuple[int, ...]]]:
+    """Generate macOS browser candidates."""
+    candidates = []
+    for browser_id, display_name, path_str, min_version in _MACOS_BROWSER_CATALOG:
+        path = Path(path_str)
         try:
-            sock.bind(("127.0.0.1", port))
+            if exists(path):
+                candidates.append((browser_id, display_name, path, min_version))
         except OSError:
-            return False
-    return True
+            continue
+    return candidates
+
+
+def _get_linux_candidates(
+    *,
+    which: Callable[[str], Optional[str]] = shutil.which,
+) -> Sequence[Tuple[str, str, Path, Tuple[int, ...]]]:
+    """Generate Linux browser candidates using shutil.which."""
+    candidates = []
+    seen_keys: set = set()
+    for browser_id, display_name, name, min_version in _LINUX_BROWSER_NAMES:
+        path_str = which(name)
+        key = (browser_id, display_name)
+        if path_str and key not in seen_keys:
+            candidates.append((browser_id, display_name, Path(path_str), min_version))
+            seen_keys.add(key)
+    return candidates
+
+
+def _get_platform_candidates(
+    environ: Mapping[str, str],
+    *,
+    os_name: Optional[str] = None,
+    exists: Callable[[Path], bool] = Path.exists,
+    which: Callable[[str], Optional[str]] = shutil.which,
+) -> Sequence[Tuple[str, str, Path, Tuple[int, ...]]]:
+    """Generate platform-specific browser candidates."""
+    platform = os_name or os.name
+    if platform == "nt":
+        return _get_windows_candidates(environ, exists=exists)
+    elif platform == "posix":
+        # Try macOS first, then Linux
+        macos_candidates = _get_macos_candidates(exists=exists)
+        if macos_candidates:
+            return macos_candidates
+        return _get_linux_candidates(which=which)
+    return []
+
+
+def _make_version_reader() -> Callable[..., Optional[Tuple[int, ...]]]:
+    """Return a callable that forwards ``browser_id`` to :func:`_read_browser_version`."""
+    def _reader(
+        exe: Path, *, browser_id: Optional[str] = None
+    ) -> Optional[Tuple[int, ...]]:
+        return _read_browser_version(exe, browser_id=browser_id)
+    return _reader
+
+
+def detect_installed_browsers(
+    environ: Mapping[str, str],
+    *,
+    os_name: Optional[str] = None,
+    exists: Callable[[Path], bool] = Path.exists,
+    which: Callable[[str], Optional[str]] = shutil.which,
+    version_reader: Optional[Callable[..., Optional[Tuple[int, ...]]]] = None,
+) -> List[BrowserCandidate]:
+    """Detect all installed browsers with version and compatibility info.
+
+    Returns a list of BrowserCandidate instances, ordered by preference
+    (Chrome > Edge > Firefox).
+    """
+    # Wrap the reader so browser_id is forwarded — the default reader uses
+    # it to choose the right strategy on Windows (directory scan for Chromium).
+    default_reader = _make_version_reader()
+    read_version = version_reader or default_reader
+    candidates = _get_platform_candidates(
+        environ, os_name=os_name, exists=exists, which=which
+    )
+
+    result = []
+    for browser_id, display_name, exe, min_version in candidates:
+        version = read_version(exe, browser_id=browser_id)
+        compatible = version is not None and version >= min_version
+        result.append(
+            BrowserCandidate(
+                id=browser_id,
+                display_name=display_name,
+                executable=exe,
+                version=version,
+                min_version=min_version,
+                compatible=compatible,
+            )
+        )
+    return result
+
+
+# ── URL / port helpers ───────────────────────────────────────────────────────
+# build_web_url / _display_host / _port_is_free 已拆至 backend.cli.web_hosts，
+# 经上方 import 以原名 re-export（既有消费方与测试路径不变）。
 
 
 def pick_port(
@@ -372,9 +645,11 @@ def prepare_runtime_env(
         preferred = int(environ.get("PYTHON_BACKEND_PORT", DEFAULT_PORT))
     except ValueError:
         preferred = DEFAULT_PORT
-    port = pick_port(preferred, is_free=is_free)
+    host = backend_host(environ)
+    probe = is_free if is_free is not None else (lambda p: _port_is_free(p, host))
+    port = pick_port(preferred, is_free=probe)
     environ["PYTHON_BACKEND_PORT"] = str(port)
-    environ["BACKEND_URL"] = f"http://127.0.0.1:{port}"
+    environ["BACKEND_URL"] = f"http://{_display_host(host)}:{port}"
     return port, token
 
 
@@ -407,6 +682,7 @@ def ensure_dist(dist_path: Path) -> None:
 def wait_for_health(
     port: int,
     *,
+    host: Optional[str] = None,
     timeout: float = DEFAULT_HEALTH_TIMEOUT,
     interval: float = 0.5,
     opener: Optional[Callable[..., object]] = None,
@@ -416,7 +692,7 @@ def wait_for_health(
     Uses urllib rather than curl so it works on a bare Windows 7 box.
     """
     open_fn = opener or urllib.request.urlopen
-    health_url = f"http://127.0.0.1:{port}/health"
+    health_url = f"http://{_display_host(host)}:{port}/health"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -605,6 +881,10 @@ def _open_browser_when_ready(
     url: str,
     *,
     cli_browser: Optional[str] = None,
+<<<<<<< HEAD
+=======
+    host: Optional[str] = None,
+>>>>>>> origin/main
 ) -> None:
     """Open the browser after the backend is ready.
 
@@ -613,7 +893,11 @@ def _open_browser_when_ready(
     explicitly. Never falls back to the OS default browser — on Win7 that is
     IE, which cannot run the SPA bundle.
     """
+<<<<<<< HEAD
     if not wait_for_health(port):
+=======
+    if not wait_for_health(port, host=host):
+>>>>>>> origin/main
         print(f"[Sage Web] 后端未在预期时间内就绪，请检查日志。可手动访问：{url}")
         return
 
@@ -756,6 +1040,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(argv)
 
     port, token = prepare_runtime_env(os.environ)
+    host = backend_host(os.environ)
     dist_path = resolve_dist_path(os.environ)
     try:
         ensure_dist(dist_path)
@@ -763,7 +1048,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"[Sage Web] {exc}", file=sys.stderr)
         return 2
 
-    url = build_web_url(port, token)
+    url = build_web_url(port, token, host)
     print(f"[Sage Web] 前端：{dist_path}")
     print(f"[Sage Web] 请在浏览器访问：{url}")
     print("[Sage Web] 按 Ctrl+C 停止服务。")
@@ -772,7 +1057,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         threading.Thread(
             target=_open_browser_when_ready,
             args=(port, url),
+<<<<<<< HEAD
             kwargs={"cli_browser": args.browser},
+=======
+            kwargs={"cli_browser": args.browser, "host": host},
+>>>>>>> origin/main
             daemon=True,
         ).start()
 
@@ -781,7 +1070,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     from backend.main import app
 
-    uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
+    uvicorn.run(app, host=host, port=port, log_config=None)
     return 0
 
 

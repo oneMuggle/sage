@@ -39,8 +39,13 @@
 | `backend/peer_review/router.py` | 修改 | `ground_with_passport` 时装载语料并构建摘录 |
 | `backend/tests/unit/test_research_pipeline/test_peer_review_evidence.py` | 新增 | 提示词含摘录；路由装载语料；空语料降级 |
 | `docs/plans/2026-12-09_research-writing-grounding.md` | 本文件 | 实施中勾选 |
+<<<<<<< HEAD
 | `docs/technical/209-literature-grounding-pack.md` | 完成后新增 | 技术章节（win7 同步时按独立编号顺延） |
 | `docs/technical/README.md` | 完成后追加索引行 | win7 编号 209（独立序列） |
+=======
+| `docs/technical/205-literature-grounding-pack.md` | 完成后新增 | 技术章节（win7 同步时按独立编号顺延） |
+| `docs/technical/README.md` | 完成后追加索引行 | main 编号 205（合并时确认） |
+>>>>>>> origin/main
 
 ## 技术方案
 
@@ -808,19 +813,31 @@ git commit -m "feat(peer-review): 审稿提示词注入护照证据摘录（互�
 
 ### 任务 4：技术文档与计划收尾
 
+<<<<<<< HEAD
 - [x] **步骤 1：新增 `docs/technical/209-literature-grounding-pack.md`**
+=======
+- [x] **步骤 1：新增 `docs/technical/205-literature-grounding-pack.md`**
+>>>>>>> origin/main
 
 内容：背景（400 字全量摘要 → 相关性选片）、打分/排序/预算规则、写作与审稿两处接线、
 fail-open 与确定性边界、未做事项（嵌入检索/工具循环）。
 
+<<<<<<< HEAD
 - [x] **步骤 2：`docs/technical/README.md` 追加 209 索引行**（win7 独立章号）
+=======
+- [x] **步骤 2：`docs/technical/README.md` 追加 205 索引行**（合并前确认 main 最大章号）
+>>>>>>> origin/main
 
 - [x] **步骤 3：勾选本计划全部步骤**
 
 - [x] **步骤 4：提交**
 
 ```bash
+<<<<<<< HEAD
 git add docs/technical/209-literature-grounding-pack.md docs/technical/README.md \
+=======
+git add docs/technical/205-literature-grounding-pack.md docs/technical/README.md \
+>>>>>>> origin/main
   docs/plans/2026-12-09_research-writing-grounding.md
 git commit -m "docs(technical): 文献证据接地选片（写作/审稿）"
 ```

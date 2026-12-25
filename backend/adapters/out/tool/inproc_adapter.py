@@ -116,7 +116,34 @@ class InprocToolAdapter:
             )
         return specs
 
+<<<<<<< HEAD
     async def execute(self, name: str, args: Dict[str, Any]) -> ToolResult:  # noqa: PLR0911 (router/dispatcher: 7 returns justified)
+=======
+    def activate_deferred_groups(
+        self,
+        session_id: Optional[str],
+        *,
+        text: str = "",
+        tool_names: Any = (),
+        office_scope: bool = False,
+    ) -> List[str]:
+        """2026-12-25 M10: hex 聊天装配层的延迟工具组激活入口。
+
+        委托 ``backend.tools.tool_groups.activate_chat_deferred_groups``（会话
+        持久化组 / 技能 allowed-tools / @office / 用户消息关键词）。fail-open。
+        """
+        from backend.tools.tool_groups import activate_chat_deferred_groups
+
+        return activate_chat_deferred_groups(
+            self._registry,
+            session_id,
+            text=text,
+            tool_names=tool_names or (),
+            office_scope=office_scope,
+        )
+
+    async def execute(self, name: str, args: Dict[str, Any]) -> ToolResult:
+>>>>>>> origin/main
         """按名称执行工具并返回端口侧的 ``ToolResult``。
 
         M2 增强：

@@ -156,3 +156,79 @@ def test_build_todo_gate_reminder_marks_blocked_items():
     reminder = tc.build_todo_gate_reminder("p2-blocked-s1")
     assert reminder is not None
     assert "- [ ] 测试（被阻塞：等待「实现」完成）" in reminder
+<<<<<<< HEAD
+=======
+
+
+# ---------------------------------------------------------------------------
+# M7（2026-12-25 第二轮）：已完成 todo 摘要块
+# ---------------------------------------------------------------------------
+
+
+def test_completed_block_lists_completed_items():
+    block = tc.build_completed_block(
+        [
+            {"content": "校对第一章", "status": "completed"},
+            {"content": "校对第二章", "status": "completed"},
+            {"content": "排版", "status": "pending"},
+        ]
+    )
+    assert block is not None
+    assert block.startswith("<completed-todos>")
+    assert "已完成 2 项待办" in block
+    assert "校对第一章；校对第二章" in block
+    assert "排版" not in block
+    assert "继续" in block
+    assert block.rstrip().endswith("</completed-todos>")
+
+
+def test_completed_block_none_when_no_completed_items():
+    assert tc.build_completed_block([]) is None
+    assert tc.build_completed_block(None) is None
+    assert (
+        tc.build_completed_block([{"content": "x", "status": "pending"}]) is None
+    )
+
+
+def test_completed_block_caps_items_and_len():
+    todos = [
+        {"content": f"完成项 {i}", "status": "completed"} for i in range(12)
+    ]
+    block = tc.build_completed_block(todos)
+    assert block is not None
+    assert "已完成 12 项待办（按完成顺序，列最近 8 项）" in block
+    assert "完成项 0" not in block
+    assert "完成项 11" in block
+    assert len(block) <= tc.MAX_BLOCK_CHARS
+
+
+def test_build_todo_context_includes_completed_when_all_done():
+    todo_state.get_todo_store().replace(
+        "m7-all-done",
+        [
+            {"content": "步骤 A", "status": "completed"},
+            {"content": "步骤 B", "status": "completed"},
+        ],
+    )
+    block = tc.build_todo_context("m7-all-done")
+    assert block is not None
+    assert "<completed-todos>" in block
+    assert "<current-todos>" not in block
+    assert "步骤 A" in block
+
+
+def test_build_todo_context_combines_open_and_completed():
+    todo_state.get_todo_store().replace(
+        "m7-mixed",
+        [
+            {"content": "已完成步骤", "status": "completed"},
+            {"content": "待办步骤", "status": "pending"},
+        ],
+    )
+    block = tc.build_todo_context("m7-mixed")
+    assert block is not None
+    assert "<current-todos>" in block
+    assert "<completed-todos>" in block
+    assert "待办步骤" in block
+    assert "已完成步骤" in block
+>>>>>>> origin/main

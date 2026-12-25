@@ -403,3 +403,46 @@ def test_duplicate_dedupe_protects_media_and_errors():
     micro_compact(msgs, dedupe_duplicates=True)
     assert msgs[2]["content"] is media
     assert msgs[4]["content"] is media
+<<<<<<< HEAD
+=======
+
+
+# ---- M4 (2026-12-25): 清空前 spill ----
+
+
+def test_generic_clear_with_session_spills_and_links_locator(monkeypatch, tmp_path):
+    """给 session_id 时：清空前原文落 SpillStore，哨兵带 spill:// 指针可读回。"""
+    from backend.chat.spill import SpillStore
+    from backend.core.legacy.context_microcompact import CLEARED_SENTINEL_PREFIX
+
+    monkeypatch.setenv("SAGE_USER_DATA_DIR", str(tmp_path))
+    messages = _many_old_results(6) + [_tool_msg("read_file", _BULK, "recent")]
+    micro_compact(messages, session_id="sess-spill-1")
+
+    content = messages[0]["content"]
+    assert content.startswith(CLEARED_SENTINEL_PREFIX)
+    assert "spill://" in content
+    assert "read_spill" in content
+    locator = content.split("spill://", 1)[1].split("（", 1)[0]
+    page = SpillStore().load("spill://" + locator)
+    assert page.content.startswith("文文文")
+    assert len(page.content) == len(_BULK)
+
+
+def test_spilled_sentinel_is_not_reprocessed(monkeypatch, tmp_path):
+    """带指针哨兵按前缀判定已清空 —— 二次压缩不重复清/不重复 spill。"""
+    monkeypatch.setenv("SAGE_USER_DATA_DIR", str(tmp_path))
+    messages = _many_old_results(KEEP_RECENT_TOOL_GROUPS * 2)
+    micro_compact(messages, session_id="sess-spill-2")
+    snapshot = [dict(msg) for msg in messages]
+
+    micro_compact(messages, session_id="sess-spill-2")
+    assert messages == snapshot
+
+
+def test_without_session_still_writes_bare_sentinel():
+    """无 session_id（默认）→ 与历史行为逐字节一致：裸 CLEARED_SENTINEL。"""
+    messages = _many_old_results(6) + [_tool_msg("read_file", _BULK, "recent")]
+    micro_compact(messages)
+    assert messages[0]["content"] == CLEARED_SENTINEL
+>>>>>>> origin/main

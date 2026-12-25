@@ -158,7 +158,11 @@ python -m backend.literature.cli corpus-summary --run-dir runs/<id>
 
 注意该子命令用 `--run-dir`，其他子命令用 `--run`；两者指向的都是 `runs/<id>/` 这个运行目录本身。
 
+<<<<<<< HEAD
 详细说明见 `docs/technical/190-research-pipeline-evidence-loop.md`。
+=======
+详细说明见 `docs/technical/186-research-pipeline-evidence-loop.md`。
+>>>>>>> origin/main
 
 ## 设计规则
 

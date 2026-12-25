@@ -71,6 +71,14 @@ MIN_TOKEN_SAVINGS = 256
 #: 实现会拒绝该条 tool 消息。
 CLEARED_SENTINEL = "[旧工具结果已清除]"
 
+<<<<<<< HEAD
+=======
+#: 2026-12-25 M4: 已清空哨兵前缀（判定「是否已清空」用 —— 带 spill 指针的
+#: 哨兵形如 ``[旧工具结果已清除，完整内容见 spill://…（可用 read_spill 分页读回）]``；
+#: 未提供 session_id 时仍写裸 ``CLEARED_SENTINEL``）。
+CLEARED_SENTINEL_PREFIX = "[旧工具结果已清除"
+
+>>>>>>> origin/main
 #: P2: 旧读取结果已被后续写入覆盖时的占位内容（Trident supersede）。
 #: 该文件的最新内容一定来自后续读取或写入结果，旧读取可确定性淘汰。
 SUPERSEDED_SENTINEL = "[旧工具结果已过期：该文件后续被修改]"
@@ -332,8 +340,14 @@ def _duplicate_result_indexes(messages: List[Dict[str, Any]]) -> Set[int]:
         content = msg.get("content")
         if not isinstance(content, str) or len(content) < _MIN_DEDUP_CHARS:
             continue
+<<<<<<< HEAD
         if content in (
             CLEARED_SENTINEL,
+=======
+        if isinstance(content, str) and content.startswith(CLEARED_SENTINEL_PREFIX):
+            continue
+        if content in (
+>>>>>>> origin/main
             SUPERSEDED_SENTINEL,
             DEDUPED_SENTINEL,
         ):
@@ -364,7 +378,12 @@ def _clearable_indexes(
             continue
         if _tool_name_of(msg, name_index) not in MICROCOMPACTABLE_TOOLS:
             continue
+<<<<<<< HEAD
         if msg.get("content") == CLEARED_SENTINEL:
+=======
+        _content = msg.get("content")
+        if isinstance(_content, str) and _content.startswith(CLEARED_SENTINEL_PREFIX):
+>>>>>>> origin/main
             continue
         # P0-4: 媒体保护
         if _has_media_content(msg.get("content")):
@@ -391,7 +410,14 @@ def _stale_indexes_filtered(
     result: Set[int] = set()
     for index in _stale_read_indexes(messages):
         msg = messages[index]
+<<<<<<< HEAD
         if msg.get("content") in (CLEARED_SENTINEL, SUPERSEDED_SENTINEL):
+=======
+        _content = msg.get("content")
+        if _content == SUPERSEDED_SENTINEL or (
+            isinstance(_content, str) and _content.startswith(CLEARED_SENTINEL_PREFIX)
+        ):
+>>>>>>> origin/main
             continue
         if _has_media_content(msg.get("content")):
             continue
@@ -457,6 +483,34 @@ def estimate_savings(
     return max(0, saved)
 
 
+def _init_spill_store(session_id: Optional[str]) -> Any:
+    """M4: 给定时按需创建 SpillStore；失败返回 None（退化到裸哨兵）。"""
+    if not session_id:
+        return None
+    try:
+        from backend.chat.spill import SpillStore
+
+        return SpillStore()
+    except Exception:  # noqa: BLE001 — spill 不可用不影响压缩主链
+        return None
+
+
+def _spill_sentinel(
+    spill_store: Any, session_id: str, content: str, tool_name: str
+) -> str:
+    """M4: 清空前把原文写入 SpillStore，返回带 locator 的哨兵；失败回退裸哨兵。"""
+    if not content:
+        return CLEARED_SENTINEL
+    try:
+        ref = spill_store.save(session_id, content, suggested_name=tool_name)
+    except Exception:  # noqa: BLE001 — 落盘失败回退裸哨兵
+        return CLEARED_SENTINEL
+    return (
+        f"{CLEARED_SENTINEL_PREFIX}，完整内容见 {ref.locator}"
+        "（可用 read_spill 分页读回）]"
+    )
+
+
 def micro_compact(
     messages: List[Dict[str, Any]],
     min_token_savings: int = MIN_TOKEN_SAVINGS,
@@ -465,6 +519,10 @@ def micro_compact(
     now_ms: Optional[int] = None,
     clear_error_results: bool = False,
     dedupe_duplicates: Optional[bool] = None,
+<<<<<<< HEAD
+=======
+    session_id: Optional[str] = None,
+>>>>>>> origin/main
 ) -> Tuple[int, int]:
     """就地清空白名单工具的旧结果，返回 (压缩前 token 估算, 压缩后估算)。
 
@@ -582,9 +640,25 @@ def micro_compact(
         except Exception as exc:  # noqa: BLE001 — 压缩路径绝不因单条消息失败
             logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)
     if apply_generic:
+<<<<<<< HEAD
         for index in generic_indexes:
             try:
                 messages[index]["content"] = CLEARED_SENTINEL
+=======
+        spill_store = _init_spill_store(session_id)
+        name_index = _tool_name_index(messages) if spill_store is not None else {}
+        for index in generic_indexes:
+            try:
+                sentinel = CLEARED_SENTINEL
+                if spill_store is not None:
+                    sentinel = _spill_sentinel(
+                        spill_store,
+                        session_id,
+                        str(messages[index].get("content") or ""),
+                        _tool_name_of(messages[index], name_index) or "tool",
+                    )
+                messages[index]["content"] = sentinel
+>>>>>>> origin/main
                 cleared += 1
             except Exception as exc:  # noqa: BLE001 — 压缩路径绝不因单条消息失败
                 logger.debug("microcompact 跳过第 %d 条消息: %s", index, exc)

@@ -23,6 +23,15 @@ Merge rules
 
 A missing or corrupt user file degrades to built-in defaults plus a
 logged warning — startup never crashes because of MCP config.
+
+Secrets
+-------
+Sensitive ``env`` / ``headers`` values (key names containing any
+:data:`SENSITIVE_KEY_MARKERS` substring) are encrypted at rest with
+SecretBox (``enc:`` prefix) on save and decrypted transparently on
+load. Legacy plaintext entries keep working and are migrated on the
+next save; when SecretBox is unavailable values stay plaintext
+(honest degradation, same as ``secret_box`` semantics).
 """
 
 from __future__ import annotations
@@ -290,25 +299,135 @@ def builtin_names() -> List[str]:
 
 
 def _config_from_dict(raw: Dict[str, object]) -> ServerConfig:
-    """Parse one user JSON entry into a validated ServerConfig."""
+    """Parse one user JSON entry into a validated ServerConfig.
+
+    env/headers 中的 SecretBox 密文在这里透明解密（旧明文条目原样兼容）。
+    """
     # r64: url 必须透传——否则 HTTP 传输的用户服务器重启后退化为
     # command="" 被当无效条目跳过（丢失）。
     raw_url = raw.get("url")
+    name = str(raw.get("name", ""))
     return validate_server_config(
-        name=str(raw.get("name", "")),
+        name=name,
         command=str(raw.get("command", "")),
         url=raw_url if isinstance(raw_url, str) and raw_url.strip() else None,
         args=tuple(raw.get("args") or ()),  # type: ignore[arg-type]
         disabled_tools=tuple(raw.get("disabled_tools") or ()),  # type: ignore[arg-type]
-        headers=dict(raw.get("headers") or {}),  # type: ignore[arg-type]
-        env=dict(raw.get("env") or {}),  # type: ignore[arg-type]
+        headers=_decrypted_map(name, "headers", raw.get("headers")),
+        env=_decrypted_map(name, "env", raw.get("env")),
         enabled=bool(raw.get("enabled", True)),
         required=bool(raw.get("required", False)),
         timeout_seconds=float(raw.get("timeout_seconds", 30.0) or 30.0),
     )
 
 
+<<<<<<< HEAD
 def load_user_server_configs(path: Optional[Path] = None) -> List[ServerConfig]:
+=======
+# ---- secrets at rest (SecretBox) -------------------------------------------
+
+#: env / headers 键名包含这些子串（大小写不敏感）时视为敏感值，落盘前经
+#: SecretBox 加密（enc: 前缀），读写两侧透明加解密。与 REST 脱敏共用
+#: 同一组标记（backend/api/mcp_routes.py 引用本常量），避免清单漂移。
+SENSITIVE_KEY_MARKERS = (
+    "key",
+    "token",
+    "secret",
+    "password",
+    "auth",
+    "credential",
+    "pat",
+    "private",
+)
+
+
+def is_sensitive_field(key: str) -> bool:
+    """键名是否命中敏感标记（与 REST 脱敏口径一致）。"""
+    lowered = key.lower()
+    return any(marker in lowered for marker in SENSITIVE_KEY_MARKERS)
+
+
+def _secret_account(server_name: str, section: str, key: str) -> str:
+    return f"mcp:{server_name}:{section}:{key}"
+
+
+def _encrypt_value(value: str, account: str) -> str:
+    """敏感值落盘加密（幂等：已 enc: 包裹跳过；失败 fail-open 保留明文）。"""
+    try:
+        from backend.services.secret_box import encrypt_secret, is_wrapped
+    except Exception:  # noqa: BLE001 — SecretBox 不可用时诚实降级为明文
+        return value
+    if not value or is_wrapped(value):
+        return value
+    try:
+        return encrypt_secret(value, account)
+    except Exception:  # noqa: BLE001 — 加密失败不阻断保存
+        logger.warning("MCP config: encrypt failed for %s (kept plaintext)", account)
+        return value
+
+
+def _decrypt_value(value: str, account: str) -> str:
+    """读侧解密：非密文原样返回；密文解密失败保留原密文并告警。
+
+    保留原密文（而非清空）保证后续保存不会把磁盘上的密文覆盖成空串；
+    运行时该值按未解密字符串使用会自然认证失败，提示用户重新录入凭据。
+    """
+    try:
+        from backend.services.secret_box import decrypt_secret, is_wrapped
+    except Exception:  # noqa: BLE001
+        return value
+    if not is_wrapped(value):
+        return value
+    try:
+        return decrypt_secret(value)
+    except Exception:  # noqa: BLE001 — 换机器/后端不可用：保留密文
+        logger.error(
+            "MCP config: decrypt failed for %s (ciphertext kept; re-enter the credential in settings)",
+            account,
+        )
+        return value
+
+
+def _persisted_dict(config: ServerConfig) -> Dict[str, object]:
+    """to_dict + 敏感 env/headers 值加密（写盘前）。"""
+    data = config.to_dict()
+    for section in ("env", "headers"):
+        mapping = data.get(section)
+        if not isinstance(mapping, dict):
+            continue
+        data[section] = {
+            key: (
+                _encrypt_value(value, _secret_account(config.name, section, key))
+                if isinstance(value, str) and is_sensitive_field(key)
+                else value
+            )
+            for key, value in mapping.items()
+        }
+    return data
+
+
+def _decrypted_map(server_name: str, section: str, mapping: object) -> Dict[str, object]:
+    """读盘后把 env/headers 中 **敏感键** 的 enc: 密文解密回明文。
+
+    与写侧 ``is_sensitive_field`` 口径对称：非敏感键即使以 ``enc:`` 开头
+    也原样保留（不误解密、不清空）。
+    """
+    result: Dict[str, object] = {}
+    if not isinstance(mapping, dict):
+        return result
+    for key, value in mapping.items():
+        key_str = str(key)
+        if isinstance(value, str) and is_sensitive_field(key_str):
+            result[key_str] = _decrypt_value(
+                value, _secret_account(server_name, section, key_str)
+            )
+        else:
+            result[key_str] = value
+    return result
+
+
+def load_user_server_configs(path: Path | None = None) -> List[ServerConfig]:
+>>>>>>> origin/main
     """Load user server configs from the JSON file.
 
     Missing file → empty list (not an error). Corrupt file or invalid
@@ -368,7 +487,7 @@ def save_user_server_configs(configs: List[ServerConfig], path: Optional[Path] =
     if len(names) != len(set(names)):
         raise McpConfigError("duplicate server names in config list")
 
-    payload = {"version": 1, "servers": [c.to_dict() for c in configs]}
+    payload = {"version": 1, "servers": [_persisted_dict(c) for c in configs]}
     path.parent.mkdir(parents=True, exist_ok=True)
 
     fd, tmp_name = tempfile.mkstemp(

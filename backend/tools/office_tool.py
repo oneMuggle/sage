@@ -202,6 +202,17 @@ class OfficeReadTool(BaseTool):
         if not result.get("success"):
             error = result.get("error", {})
             code = error.get("code", "read_failed")
+            if code == "document_not_found":
+                # 2026-12-25 第二轮 M8: 可操作错误文案（真实会话曾传 doc_id="none"
+                # 猜 id）。未知 doc 与 stale 绑定共用同一文案（不可区分语义保持）。
+                return ToolResult(
+                    success=False,
+                    error=(
+                        "document_not_found: 未找到该 doc_id（或会话工作区绑定已失效）；"
+                        "请先调用 office_list 获取当前会话可用的 doc_id 后重试，"
+                        "不要传猜测的占位值"
+                    ),
+                )
             return ToolResult(success=False, error=code)
 
         return ToolResult(success=True, content=result.get("content"))

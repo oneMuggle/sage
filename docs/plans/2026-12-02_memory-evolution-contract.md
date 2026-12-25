@@ -93,7 +93,11 @@
 | `backend/memory/episodic.py` | G5 | 写入口收口 |
 | `backend/scheduler/evolution_maintenance.py` | G1 G2 | 补跑触发条件 |
 | 新增 `backend/memory/trust.py` | G6 | 不可信快照包装器 |
+<<<<<<< HEAD
 | 新增 `docs/technical/188-memory-evolution-contract.md` | 全部 | 契约文档 |
+=======
+| 新增 `docs/technical/184-memory-evolution-contract.md` | 全部 | 契约文档 |
+>>>>>>> origin/main
 
 ---
 
@@ -273,7 +277,11 @@ UNTRUSTED_SNAPSHOT_PREFIX = (
 - [x] **步骤 5**：单测 —— 校验 `evolution_log` 行含正确的
       `trigger_type` / `trigger_condition` / `tokens_used`；
       校验 `retention_days` 覆盖生效
+<<<<<<< HEAD
 - [x] **步骤 6**：`docs/technical/188-memory-evolution-contract.md` 第一版
+=======
+- [x] **步骤 6**：`docs/technical/184-memory-evolution-contract.md` 第一版
+>>>>>>> origin/main
 
 ### 批次二：一致性 + 边界
 

@@ -126,3 +126,9 @@ def test_capability_is_not_logged(caplog, monkeypatch):
         initialize_local_auth_token()
 
     assert token not in caplog.text
+
+
+def test_placeholder_token_is_rejected(monkeypatch):
+    monkeypatch.setenv("SAGE_LOCAL_AUTH_TOKEN", "change-me-to-a-strong-random-token")
+    with pytest.raises(RuntimeError, match="占位"):
+        initialize_local_auth_token()

@@ -37,7 +37,11 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
+<<<<<<< HEAD
 from typing import Dict, List, Optional, Sequence, Tuple, Union
+=======
+from typing import Dict, List, Optional, Sequence, Tuple
+>>>>>>> origin/main
 
 from .models import LLMCallable
 
@@ -364,8 +368,13 @@ class IntegrityModesReport:
 
 def apply_override(
     report: IntegrityModesReport,
+<<<<<<< HEAD
     mode: Union[FailureMode, str],
     action: Union[OverrideAction, str],
+=======
+    mode: FailureMode | str,
+    action: OverrideAction | str,
+>>>>>>> origin/main
     reason: str = "",
 ) -> IntegrityModesReport:
     """对报告追加一条人工裁定（纯函数，返回新报告）。

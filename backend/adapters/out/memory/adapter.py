@@ -16,10 +16,14 @@ from typing import Any, Dict, List, Optional
 from backend.domain.memory import MemoryContext
 from backend.memory import ConsolidationPipeline, MemoryManager
 from backend.memory.auto_tag import extract_tags
+<<<<<<< HEAD
 from backend.memory.embedder_factory import (
     get_shared_embedder,
     set_shared_embedder,
 )
+=======
+from backend.memory.embedder_factory import get_shared_embedder, set_shared_embedder
+>>>>>>> origin/main
 from backend.memory.manager import classify_memory_type
 from backend.memory.vector_store import VectorStore
 
@@ -834,6 +838,11 @@ class MemoryAdapter:
         # M4 因果边（caused_by 短语 → recall 解析 → memory_links，best-effort）
         self._link_causal(memory_id, caused_by)
 
+<<<<<<< HEAD
+=======
+        await self._notify_evolution_trigger(memory_id, None, session_id)
+
+>>>>>>> origin/main
         return memory_id or ""
 
     # ---- P3 冲突消解 -------------------------------------------------------
@@ -873,6 +882,7 @@ class MemoryAdapter:
             extra_kwargs["perspective"] = perspective
 
         try:
+<<<<<<< HEAD
             # 冲突消解内部可能走语义嵌入（ONNX 推理 / HTTP embedding 端点），
             # 属阻塞调用 —— 必须在执行器里跑，否则 SAGE_EMBEDDER=model 时
             # 一次写入会把事件循环卡满 HTTP 超时（默认 10s）。
@@ -887,6 +897,15 @@ class MemoryAdapter:
                     session_id=session_id,
                     **extra_kwargs,
                 ),
+=======
+            memory_id, op = mm.memorize_with_conflict_check(
+                content=content,
+                memory_type=memory_type,
+                importance=importance,
+                metadata=metadata,
+                session_id=session_id,
+                **extra_kwargs,
+>>>>>>> origin/main
             )
         except Exception as exc:  # noqa: BLE001 — 消解失败不阻塞写入
             logger.warning(f"冲突消解失败, 退回直接写入: {exc}")
@@ -895,7 +914,30 @@ class MemoryAdapter:
         # NOOP 复用既有行——其向量早已入库（若有),不重复写
         if op != OP_NOOP:
             await self._vector_add(memory_id, content, memory_type, session_id)
+        await self._notify_evolution_trigger(memory_id, op, session_id)
         return memory_id
+
+    async def _notify_evolution_trigger(
+        self,
+        memory_id: Optional[str],
+        conflict_op: Optional[str],
+        session_id: str,
+    ) -> None:
+        """记忆写入后通知事件驱动进化触发器（best-effort，绝不抛异常）。
+
+        每条持久化事实都计入写入阈值；冲突消解返回 ``add`` 时额外触发
+        即时反思。触发器未装配 scheduler 时为静默 no-op。
+        """
+        try:
+            from backend.scheduler.evolution_trigger import notify_memory_write
+        except Exception:  # noqa: BLE001 — 触发器模块缺失 → 静默 no-op
+            return
+        try:
+            await notify_memory_write(
+                self.memory_manager, memory_id or "", conflict_op, session_id
+            )
+        except Exception:  # noqa: BLE001 — trigger 失败不打断主流程
+            logger.debug("evolution trigger failed", exc_info=True)
 
     async def _vector_add(
         self,
@@ -978,8 +1020,13 @@ class MemoryAdapter:
         """
         contents: List[str] = []
         try:
+<<<<<<< HEAD
             # 自动抽取的 preference/goal/environment 会写入 user_profile，
             # 不在这两个表里；不带上画像内容时提取器会把同一偏好每轮重抽。
+=======
+            # 先取画像并为其保留名额，避免 episodic/semantic 占满 limit
+            # 后画像内容被尾部截断（画像正是自动抽取偏好/目标的主落点）。
+>>>>>>> origin/main
             profile_contents: List[str] = []
             if self.user_profile is not None:
                 profile_cap = max(1, min(limit // 2, max(2, limit // 4)))
@@ -995,6 +1042,11 @@ class MemoryAdapter:
                     text = (mem.get("summary") or mem.get("content") or "").strip()
                     if text:
                         contents.append(text[:100])
+<<<<<<< HEAD
+=======
+            # 自动抽取的 preference/goal/environment 会写入 user_profile，
+            # 不在这两个表里；不带上画像内容时提取器会把同一偏好每轮重抽。
+>>>>>>> origin/main
             contents.extend(profile_contents)
         except Exception as exc:  # noqa: BLE001 — 去重提示失败可容忍
             logger.debug(f"读取近期记忆内容失败(existing_facts 降级为空): {exc}")

@@ -21,7 +21,10 @@ import type { WindowControlsBridge } from '../src/shared/api/windowControlsClien
 import type {
   ArenaTokenElectronApiBridge,
   ArenaTokenStatus,
+<<<<<<< HEAD
   ComponentsElectronApiBridge,
+=======
+>>>>>>> origin/main
   DataDirElectronApiBridge,
   DiagnosticElectronApiBridge,
   FeedbackElectronApiBridge,

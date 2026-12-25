@@ -232,6 +232,13 @@ class TestBuiltinToolDeclarations:
         """所有内置工具经 register_all_tools 注册后风险符合预期"""
         registry = ToolRegistry()
         register_all_tools(registry)
+        # 2026-12-25 M10: 重型工具组默认延迟加载 —— 全部加载后再验收风险声明。
+        from backend.tools.tool_groups import get_deferred_group_manager
+
+        _mgr = get_deferred_group_manager(registry)
+        if _mgr is not None:
+            for _group in _mgr.available_groups():
+                _mgr.load(_group)
 
         expected = {
             "read_file": RiskClass.READ,
@@ -260,6 +267,11 @@ class TestBuiltinToolDeclarations:
             "literature_pipeline": RiskClass.WRITE_LOCAL,
             # 科研流水线一等工具：confirm/skip/advance 改写流水线状态
             "research_pipeline": RiskClass.WRITE_LOCAL,
+<<<<<<< HEAD
+=======
+            # 2026-12-25 M10: 延迟工具组加载元工具（仅补装注册表，READ 面）
+            "load_tool_group": RiskClass.READ,
+>>>>>>> origin/main
         }
         for name, risk in expected.items():
             assert registry.risk_of(name) is risk, f"{name} risk mismatch"
