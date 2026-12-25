@@ -19,9 +19,9 @@ deepseek-harness）定位到四条叠加原因：
 3. **常驻轮询无条件 set**：`runDirectoryStore.refresh` 每 3s 替换 `runs` 数组、
    `taskCenterStore.registerShell` 每次重建 tasks 对象 → 订阅方周期无谓重渲染。
 4. **软件合成放大**：`electron/main.ts` 全平台 `app.disableHardwareAcceleration()`
-   + `--disable-gpu`（win7 另叠 `disable-gpu-compositing`）→ 全部绘制/滚动走 CPU；
-   `backgroundThrottling:false` + 关闭 `CalculateNativeWinOcclusion` → 后台全速跑
-   （属后续「GPU 策略分层」议题，本轮未动）。
+   - `--disable-gpu`（win7 另叠 `disable-gpu-compositing`）→ 全部绘制/滚动走 CPU；
+     `backgroundThrottling:false` + 关闭 `CalculateNativeWinOcclusion` → 后台全速跑
+     （属后续「GPU 策略分层」议题，本轮未动）。
 
 参考实现：ZCode `continuousStreamCoalescer`（16ms/4KB/128 事件 + barrier）、
 deepseek-harness `createSnapshotStore({flush:'raf'})` + 3 帧发布、
@@ -121,8 +121,10 @@ openclaw `ChatRunPresentation.publish('animation-frame')` + 80ms tool 节流。
    unclean-boot 自动回落、`SAGE_DISABLE_GPU` 逃生门）。
 2. **CSS 收口**：~~`backdrop-blur` 收口 CSS 变量按性能档位关闭；持续动画降级；
    消息项 `content-visibility: auto`；长会话窗口化/虚拟化（ZCode live-tail 模式）~~
-   → **部分落地，见 §248**（2026-12-24：软件渲染性能档 `html[data-perf='software']`
-   + backdrop-blur 变量化 + 动画降级 + 消息项 content-visibility；**长会话虚拟化仍待做**）。
+   → **已落地，见 §248 + §250**（2026-12-24/25：软件渲染性能档
+   `html[data-perf='software']` + backdrop-blur 变量化 + 动画降级 + 消息项
+   content-visibility（§248）；长会话按 turn 行 `@tanstack/react-virtual` 虚拟
+   滚动 + live tail 常驻文档流 + jump `revealMessage` 重试（§250））。
 3. **Chat 页订阅拆分**：~~流式气泡自订阅 content/reasoning（`useChat` 不再订阅
    整个 slots），MessageList memo 组合~~ → **已落地，见 §249**（2026-12-24：
    `streamSlotsView` 结构性切片 + `Message` 叶子自订阅 overlay；`useChat` /

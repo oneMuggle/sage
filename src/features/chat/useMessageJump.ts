@@ -18,6 +18,9 @@ import { highlightFindMatches, highlightSearchHits, scrollRangeIntoView } from '
 /** 定位后高亮持续时间 */
 export const JUMP_FLASH_MS = 1600;
 
+/** §250: 虚拟化目标行挂载等待的最大重试帧数（约 30 帧 ≈ 0.5s） */
+export const MAX_REVEAL_RETRY_FRAMES = 30;
+
 /** 标题比较用的归一化：去掉链接/图片/行内代码/强调标记与结尾的 # 序列 */
 export function normalizeHeadingText(text: string): string {
   return text
@@ -72,6 +75,14 @@ interface UseMessageJumpOptions {
   messages: ReadonlyArray<{ id: string }>;
   windowSize: number;
   setWindowSize: (updater: (prev: number) => number) => void;
+  /**
+   * §250: 虚拟化列表的行定位钩子 —— 目标元素未挂载时调用（如 virtualizer
+   * scrollToIndex）。返回 true 表示已发起滚动、按 rAF 重试等待挂载；
+   * 未提供时保持原「等下一次渲染」语义。
+   */
+  revealMessage?: (messageId: string) => boolean;
+  /** §250: 定位成功后的回调（MessageList 用于收敛 virtualizer 的 scrollState） */
+  onJumpSettled?: () => void;
 }
 
 export function useMessageJump({
@@ -79,6 +90,8 @@ export function useMessageJump({
   messages,
   windowSize,
   setWindowSize,
+  revealMessage,
+  onJumpSettled,
 }: UseMessageJumpOptions): { effectiveWindow: number; flashId: string | null } {
   const pending = useMessageJumpStore((s) => s.pending);
   // 本列表已处理过的请求 nonce。"已处理"与扩窗、高亮在同一批 React 状态里提交；
@@ -95,11 +108,21 @@ export function useMessageJump({
   useEffect(() => {
     if (!active || targetIndex < 0) return;
     const { nonce, messageId, headingText, headingIndex, highlightQuery, highlightIndex } = active;
-    const frame = requestAnimationFrame(() => {
+    let cancelled = false;
+    let frames = 0;
+    let raf = 0;
+    const attempt = (): void => {
+      if (cancelled) return;
       const root = rootRef.current;
       const el = root?.querySelector<HTMLElement>(`[data-message-id="${escapeAttr(messageId)}"]`);
-      // 目标尚未挂载：保留请求，等下一次渲染或 TTL 过期
-      if (!root || !el) return;
+      if (!root || !el) {
+        // 目标尚未挂载：虚拟化列表先滚到目标行再按帧重试；普通列表等下一次渲染。
+        if (frames < MAX_REVEAL_RETRY_FRAMES && revealMessage?.(messageId)) {
+          frames += 1;
+          raf = requestAnimationFrame(attempt);
+        }
+        return;
+      }
       const target =
         headingText || headingIndex != null
           ? (findHeadingElement(el, headingText, headingIndex) ?? el)
@@ -121,10 +144,15 @@ export function useMessageJump({
       setWindowSize((prev) => Math.max(prev, required));
       // 会话内查找逐条翻页时只突出当前命中，不再闪烁整条消息
       if (!findMode) setFlash({ id: messageId, nonce });
+      onJumpSettled?.();
       setHandledNonce(nonce);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [active, targetIndex, required, rootRef, setWindowSize]);
+    };
+    raf = requestAnimationFrame(attempt);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [active, targetIndex, required, rootRef, setWindowSize, revealMessage, onJumpSettled]);
 
   useEffect(() => {
     if (handledNonce != null) useMessageJumpStore.getState().consume(handledNonce);

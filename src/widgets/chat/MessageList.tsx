@@ -1,5 +1,15 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronUp, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 
 import type { Artifact } from '../../features/artifacts/artifactApi';
 import { useArtifacts } from '../../features/artifacts/useArtifacts';
@@ -13,13 +23,33 @@ import { Message } from './Message';
 import { SelectionQuoteButton } from './SelectionQuoteButton';
 import { TopicSeparator } from './TopicSeparator';
 import { TurnGroup } from './TurnGroup';
-import { groupMessagesIntoTurns } from './turnGrouping';
+import {
+  computeScrollMargin,
+  ESTIMATED_ROW_HEIGHT,
+  findTurnRowIndex,
+  ROW_OVERSCAN,
+  shouldVirtualizeMessageList,
+  splitLiveTailRow,
+  VIRTUAL_SCROLL_END_THRESHOLD_PX,
+} from './messageListVirtualization';
+import { groupMessagesIntoTurns, type TurnItem } from './turnGrouping';
 
 /** U11 (批次 C-3): 尾窗渲染步长 —— "加载更早"每次多显示的条数 */
 const WINDOW_STEP = 60;
 
 /** 对话阅读导航 A1: 定位命中后的短暂高亮（JUMP_FLASH_MS 后移除） */
 const JUMP_FLASH_CLASS = 'rounded-radius-sm ring-2 ring-primary/50 bg-primary/5 transition-shadow';
+
+/** §250: 虚拟化行高估算（模块级常量函数：避免每次渲染换引用让 virtual-core 重算） */
+function estimateTurnRowHeight(): number {
+  return ESTIMATED_ROW_HEIGHT;
+}
+
+/** §250: virtualizer 上 jump 定位 / scrollState 收敛用到的最小接口 */
+interface VirtualScrollHandle {
+  scrollToIndex: (index: number, opts?: { align?: 'start' | 'center' | 'end' | 'auto' }) => void;
+  scrollToOffset: (offset: number, opts?: { align?: 'start' | 'center' | 'end' | 'auto' }) => void;
+}
 
 export interface MessageListAuditInput {
   totalCount: number;
@@ -48,6 +78,8 @@ interface MessageListProps {
   /** right-panel R1 批次 B: 当前会话 ID —— 拉取产物列表建立
    * tool_call_id → 产物[] 映射，供消息内联产物 chip 点击直达预览 */
   sessionId?: string | null;
+  /** §250: Chat 页消息滚动容器 ref —— 提供且 turn 行数 ≥ 阈值时启用虚拟滚动 */
+  scrollRef?: RefObject<HTMLElement | null>;
   /** R96: 当前会话运行状态 —— 非 running 时切换会话自动展开全部消息 */
   runStatus?: string;
   knowledgeRefs?: Record<string, { id: string; title: string }[]>;
@@ -68,12 +100,12 @@ interface MessageListProps {
   onQuote?: (message: MessageType) => void;
   /** 对话阅读导航 A4: 划词引用回调（提供时在消息正文选中文本会浮出"引用"按钮） */
   onQuoteSelection?: (text: string) => void;
-  /** P0-1: 保存此条消息到长期记忆（提供时 user/assistant 消息显示"保存到记忆"） */
+  /** P0-1: 保存此条消息到长期记忆（提供时 user/assistant 消息显示"保存到记忆"按钮） */
   onSaveToMemory?: (message: MessageType) => void;
   /** P0-6: 打开记忆浏览器并定位到该条记忆 */
   onOpenMemory?: (memoryId: string) => void;
   /** M2-Task 4: 打开专家知识引用（按 source_type 跳 Wiki / 项目资料 / toast） */
-  onOpenKnowledgeSource?: (source: MessageSource) => void;
+  onOpenKnowledgeSource?: (message: MessageSource) => void;
   /** R44: 空态建议提示词点击回调 */
   onSuggestionClick?: (prompt: string) => void;
   /** R19-W1: 网页访问拦截卡片动作回调（透传给 Message → BlockedCard） */
@@ -87,6 +119,7 @@ interface MessageListProps {
 export function MessageList({
   messages,
   sessionId,
+  scrollRef,
   runStatus,
   knowledgeRefs,
   attachments,
@@ -139,22 +172,125 @@ export function MessageList({
     }
   }, [runStatus, messages.length]);
 
+  // §250: 长会话虚拟化判定 —— 不依赖尾窗/R96（虚拟滚动本身限定挂载行数）。
+  // 行单位 = TurnItem（groupMessagesIntoTurns 输出）；只有提供滚动容器 ref 时
+  // 才做全量分组（plain 路径沿用尾窗分组，不重复计算）。
+  // 边界：行单位是 turn —— 单 turn 内数百条消息（agent 轨迹）仍在该行内全量
+  // 渲染（由 TurnGroup 折叠 + §248 content-visibility 缓解，不在本轮范围）。
+  const allTurnItems = useMemo(
+    () => (scrollRef != null ? groupMessagesIntoTurns(messages) : []),
+    [scrollRef, messages],
+  );
+  const virtualize = shouldVirtualizeMessageList({
+    rowCount: allTurnItems.length,
+    hasScrollRef: scrollRef != null,
+  });
+
   // 对话阅读导航 A1: 消费"定位到消息"请求 —— 目标在尾窗外时临时扩窗，
   // 定位后高亮并把窗口固化为扩大后的大小。
   const rootRef = useRef<HTMLDivElement>(null);
+  const revealMessageRef = useRef<((messageId: string) => boolean) | null>(null);
+  const virtualScrollRef = useRef<VirtualScrollHandle | null>(null);
+  const revealMessage = useCallback((messageId: string): boolean => {
+    return revealMessageRef.current ? revealMessageRef.current(messageId) : false;
+  }, []);
+  const settleVirtualScroll = useCallback((): void => {
+    // reveal 的 scrollToIndex 会留下 virtual-core 的 scrollState（最多 reconcile
+    // 5s）；用定位后的当前位置重新锚定让 reconcile 下一帧收敛并清空 —— 否则
+    // 后续行高变化会把刚做的 heading/命中精确定位拉回"整行居中"。
+    const handle = virtualScrollRef.current;
+    if (!handle) return;
+    handle.scrollToOffset(scrollRef?.current?.scrollTop ?? 0);
+  }, [scrollRef]);
   const { effectiveWindow, flashId } = useMessageJump({
     rootRef,
     messages,
     windowSize,
     setWindowSize,
+    revealMessage,
+    onJumpSettled: settleVirtualScroll,
   });
 
-  const hiddenCount = Math.max(0, messages.length - effectiveWindow);
-  const visible = messages.slice(messages.length - effectiveWindow);
+  // §250: 虚拟化时全量行都进入虚拟列表（hiddenCount=0，无「加载更早」）；
+  // plain 路径保持原尾窗语义不变。
+  const hiddenCount = virtualize ? 0 : Math.max(0, messages.length - effectiveWindow);
+  const visible = virtualize ? messages : messages.slice(messages.length - effectiveWindow);
   const lastId = messages[messages.length - 1]?.id;
 
   // ZCode 启发: 将连续 assistant/tool 消息分组为 Turn，支持折叠
-  const turnItems = useMemo(() => groupMessagesIntoTurns(visible), [visible]);
+  const windowedTurnItems = useMemo(
+    () => (virtualize ? [] : groupMessagesIntoTurns(visible)),
+    [virtualize, visible],
+  );
+  const turnItems = virtualize ? allTurnItems : windowedTurnItems;
+
+  // §250: 最后一行 live tail 常驻常规文档流（ZCode live-tail 模式：流式轮不
+  // 进绝对定位虚拟行，避免测高回填导致轮尾跳动/重挂载）；其余行进虚拟列表。
+  const { virtualRows, liveRow } = useMemo(() => splitLiveTailRow(turnItems), [turnItems]);
+  const spacerRef = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const getVirtualRowKey = useCallback(
+    (index: number) => virtualRows[index]?.id ?? index,
+    [virtualRows],
+  );
+  const virtualizer = useVirtualizer({
+    enabled: virtualize,
+    count: virtualRows.length,
+    getScrollElement: () => scrollRef?.current ?? null,
+    estimateSize: estimateTurnRowHeight,
+    overscan: ROW_OVERSCAN,
+    getItemKey: getVirtualRowKey,
+    scrollMargin,
+    anchorTo: 'end',
+    // 负阈值 = 禁用 virtual-core 基于「虚拟列表距底距离」的 wasAtEnd 判定
+    // （该距离不含 live tail：长 live tail 时会把"在 live tail 内上滚阅读"
+    // 误判为贴底，行测高时整屏平移）。贴底测高补偿改由下方
+    // shouldAdjustScrollPositionOnItemSizeChange 按真实容器距底距离 + 行位置
+    // 谓词完成；anchorTo:'end' 仅保留「行 key 变化时锚定视口」能力。
+    scrollEndThreshold: -1,
+  });
+
+  // scrollMargin：spacer 相对滚动容器顶部的偏移（p-4 包边等），布局阶段实测。
+  useLayoutEffect(() => {
+    if (!virtualize) return;
+    const margin = computeScrollMargin(spacerRef.current, scrollRef?.current ?? null);
+    setScrollMargin((prev) => (prev === margin ? prev : margin));
+  }, [virtualize, firstId, sessionId, scrollRef]);
+
+  // §250: 测高补偿谓词 + jump 定位句柄（布局阶段同步写入，不在 render 期写 ref）。
+  useLayoutEffect(() => {
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
+      const el = scrollRef?.current;
+      if (el) {
+        const distance = el.scrollHeight - el.clientHeight - el.scrollTop;
+        // distance - delta：本次测高已让 DOM 长高（绝对定位子项已溢入
+        // scrollHeight），校验"增长前"是否贴底，保证贴底测高补偿不丢。
+        if (
+          distance <= VIRTUAL_SCROLL_END_THRESHOLD_PX ||
+          distance - delta <= VIRTUAL_SCROLL_END_THRESHOLD_PX
+        ) {
+          return true;
+        }
+      }
+      // 非贴底：等价 virtual-core 默认口径（首测必补偿 + 仅视口上方行 +
+      // 回滚方向抑制），防止上滚阅读时内容被拉回。
+      const firstMeasure = !instance.itemSizeCache.has(item.key);
+      return (
+        item.start < (instance.scrollOffset ?? 0) &&
+        (firstMeasure || instance.scrollDirection !== 'backward')
+      );
+    };
+    revealMessageRef.current = virtualize
+      ? (messageId: string): boolean => {
+          const rowIndex = findTurnRowIndex(virtualRows, messageId);
+          if (rowIndex < 0) return false;
+          virtualizer.scrollToIndex(rowIndex, { align: 'center' });
+          return true;
+        }
+      : null;
+    virtualScrollRef.current = virtualize ? virtualizer : null;
+  });
+
   const [copiedSnapshot, setCopiedSnapshot] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const auditInput: MessageListAuditInput = {
@@ -255,6 +391,71 @@ export function MessageList({
     );
   }
 
+  const renderStandaloneMessage = (message: MessageType): ReactNode =>
+    message.subtype === 'topic_separator' ? (
+      <TopicSeparator content={message.content} />
+    ) : (
+      <Message
+        message={message}
+        knowledgeRefs={knowledgeRefs?.[message.id]}
+        attachments={attachments?.[message.id]}
+        isStreaming={message.id === streamingMessageId}
+        onFork={onFork}
+        onRewind={onRewind}
+        onEditResend={onEditResend}
+        onRegenerate={onRegenerate}
+        onDelete={onDelete}
+        onQuote={onQuote}
+        onQuoteSelection={onQuoteSelection}
+        onSaveToMemory={onSaveToMemory}
+        onOpenMemory={onOpenMemory}
+        onOpenKnowledgeSource={onOpenKnowledgeSource}
+        artifactsByToolCall={artifactsByToolCall}
+        onBlockedAction={onBlockedAction}
+        onContinue={message.id === lastId && !streamingMessageId ? onContinue : undefined}
+        onAnswerVersionChange={
+          message.id === lastId && !streamingMessageId ? onAnswerVersionChange : undefined
+        }
+      />
+    );
+
+  const renderTurnItem = (item: TurnItem): ReactNode => {
+    if (item.kind === 'standalone') return renderStandaloneMessage(item.message);
+    return (
+      <TurnGroup
+        messages={item.messages}
+        turnId={item.id}
+        streamingMessageId={streamingMessageId}
+        flashId={flashId}
+        knowledgeRefs={knowledgeRefs}
+        attachments={attachments}
+        artifactsByToolCall={artifactsByToolCall}
+        defaultExpanded={runStatus !== 'running'}
+        onFork={onFork}
+        onRewind={onRewind}
+        onEditResend={onEditResend}
+        onRegenerate={onRegenerate}
+        onDelete={onDelete}
+        onQuote={onQuote}
+        onQuoteSelection={onQuoteSelection}
+        onSaveToMemory={onSaveToMemory}
+        onOpenMemory={onOpenMemory}
+        onOpenKnowledgeSource={onOpenKnowledgeSource}
+        onBlockedAction={onBlockedAction}
+        onContinue={
+          item.messages[item.messages.length - 1]?.id === lastId && !streamingMessageId
+            ? onContinue
+            : undefined
+        }
+        onAnswerVersionChange={
+          item.messages[item.messages.length - 1]?.id === lastId && !streamingMessageId
+            ? onAnswerVersionChange
+            : undefined
+        }
+      />
+    );
+  };
+
   return (
     <>
       {/* 第二轮 B4: 会话内查找栏（Ctrl/Cmd+F），在列表根节点之外，自身文字不参与匹配 */}
@@ -263,9 +464,13 @@ export function MessageList({
         sessionId={sessionId}
         streamingMessageId={streamingMessageId}
       />
-      <div ref={rootRef} data-message-list-audit={auditSnapshot} className="p-4 space-y-4">
+      <div
+        ref={rootRef}
+        data-message-list-audit={auditSnapshot}
+        className={virtualize ? 'p-4' : 'p-4 space-y-4'}
+      >
         {auditControls}
-        {hiddenCount > 0 && (
+        {!virtualize && hiddenCount > 0 && (
           <button
             data-testid="load-earlier"
             className="mx-auto flex items-center gap-1 px-3 py-1.5 text-xs border border-border rounded-radius-sm text-text-secondary hover:bg-bg-hover transition-colors"
@@ -275,87 +480,84 @@ export function MessageList({
             加载更早消息（还有 {hiddenCount} 条）
           </button>
         )}
-        {turnItems.map((item) => {
-          if (item.kind === 'standalone') {
-            const message = item.message;
-            return (
-              <div
-                key={item.id}
-                data-message-id={message.id}
-                data-jump-flash={flashId === message.id ? 'true' : undefined}
-                className={flashId === message.id ? JUMP_FLASH_CLASS : undefined}
-              >
-                {message.subtype === 'topic_separator' ? (
-                  <TopicSeparator content={message.content} />
+        {virtualize ? (
+          <>
+            <div
+              ref={spacerRef}
+              data-testid="message-list-virtual-spacer"
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                position: 'relative',
+                width: '100%',
+              }}
+            >
+              {virtualizer.getVirtualItems().map((vi) => {
+                const item = virtualRows[vi.index];
+                if (!item) return null;
+                return (
+                  <div
+                    key={item.id}
+                    data-index={vi.index}
+                    ref={virtualizer.measureElement}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      transform: `translateY(${vi.start - scrollMargin}px)`,
+                    }}
+                  >
+                    {item.kind === 'standalone' ? (
+                      <div
+                        data-message-id={item.message.id}
+                        data-jump-flash={flashId === item.message.id ? 'true' : undefined}
+                        className={`pb-4 ${flashId === item.message.id ? JUMP_FLASH_CLASS : ''}`}
+                      >
+                        {renderStandaloneMessage(item.message)}
+                      </div>
+                    ) : (
+                      <div className="pb-4">{renderTurnItem(item)}</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {liveRow && (
+              <div key={liveRow.id} data-live-tail="true">
+                {liveRow.kind === 'standalone' ? (
+                  <div
+                    data-message-id={liveRow.message.id}
+                    data-jump-flash={flashId === liveRow.message.id ? 'true' : undefined}
+                    className={flashId === liveRow.message.id ? JUMP_FLASH_CLASS : undefined}
+                  >
+                    {renderStandaloneMessage(liveRow.message)}
+                  </div>
                 ) : (
-                  <Message
-                    message={message}
-                    knowledgeRefs={knowledgeRefs?.[message.id]}
-                    attachments={attachments?.[message.id]}
-                    isStreaming={message.id === streamingMessageId}
-                    onFork={onFork}
-                    onRewind={onRewind}
-                    onEditResend={onEditResend}
-                    onRegenerate={onRegenerate}
-                    onDelete={onDelete}
-                    onQuote={onQuote}
-                    onQuoteSelection={onQuoteSelection}
-                    onSaveToMemory={onSaveToMemory}
-                    onOpenMemory={onOpenMemory}
-                    onOpenKnowledgeSource={onOpenKnowledgeSource}
-                    artifactsByToolCall={artifactsByToolCall}
-                    onBlockedAction={onBlockedAction}
-                    onContinue={
-                      message.id === lastId && !streamingMessageId ? onContinue : undefined
-                    }
-                    onAnswerVersionChange={
-                      message.id === lastId && !streamingMessageId
-                        ? onAnswerVersionChange
-                        : undefined
-                    }
-                  />
+                  renderTurnItem(liveRow)
                 )}
               </div>
-            );
-          }
+            )}
+          </>
+        ) : (
+          turnItems.map((item) => {
+            if (item.kind === 'standalone') {
+              const message = item.message;
+              return (
+                <div
+                  key={item.id}
+                  data-message-id={message.id}
+                  data-jump-flash={flashId === message.id ? 'true' : undefined}
+                  className={flashId === message.id ? JUMP_FLASH_CLASS : undefined}
+                >
+                  {renderStandaloneMessage(message)}
+                </div>
+              );
+            }
 
-          // kind === 'turn'
-          return (
-            <div key={item.id}>
-              <TurnGroup
-                messages={item.messages}
-                turnId={item.id}
-                streamingMessageId={streamingMessageId}
-                flashId={flashId}
-                knowledgeRefs={knowledgeRefs}
-                attachments={attachments}
-                artifactsByToolCall={artifactsByToolCall}
-                defaultExpanded={runStatus !== 'running'}
-                onFork={onFork}
-                onRewind={onRewind}
-                onEditResend={onEditResend}
-                onRegenerate={onRegenerate}
-                onDelete={onDelete}
-                onQuote={onQuote}
-                onQuoteSelection={onQuoteSelection}
-                onSaveToMemory={onSaveToMemory}
-                onOpenMemory={onOpenMemory}
-                onOpenKnowledgeSource={onOpenKnowledgeSource}
-                onBlockedAction={onBlockedAction}
-                onContinue={
-                  item.messages[item.messages.length - 1]?.id === lastId && !streamingMessageId
-                    ? onContinue
-                    : undefined
-                }
-                onAnswerVersionChange={
-                  item.messages[item.messages.length - 1]?.id === lastId && !streamingMessageId
-                    ? onAnswerVersionChange
-                    : undefined
-                }
-              />
-            </div>
-          );
-        })}
+            // kind === 'turn'
+            return <div key={item.id}>{renderTurnItem(item)}</div>;
+          })
+        )}
       </div>
       <BtwOverlay />
       {onQuoteSelection && <SelectionQuoteButton rootRef={rootRef} onQuote={onQuoteSelection} />}
