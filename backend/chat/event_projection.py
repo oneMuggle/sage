@@ -22,6 +22,11 @@ import logging
 from typing import Any, Dict, List, Optional, Sequence
 
 from backend.chat.surface_ops import ordered_appended_events
+from backend.chat.tool_trace_replay import (
+    replay_tool_step,
+    replay_tool_steps_enabled,
+    resolve_replay_tool_result_chars,
+)
 from backend.data.session_event_repo import (
     EVENT_COMPACTION_PERFORMED,
     EVENT_MESSAGE_APPENDED,
@@ -143,8 +148,8 @@ def _surface_ordered_appended(
 
 def events_to_history(
     events: Sequence[Any], *, surface_fold: bool = True
-) -> List[Dict[str, str]]:
-    """把 session_events 投影成请求用 ``{"role", "content"}`` 列表。
+) -> List[Dict[str, Any]]:
+    """把 session_events 投影成请求用 OpenAI 兼容消息列表。
 
     语义与 ``history_context.db_rows_to_history`` 逐条对齐（parity 契约，
     含压缩后的会话）：
@@ -162,8 +167,11 @@ def events_to_history(
       才入投影（与 get_active_segment / db_rows_to_history 同逻辑）；
     - 只认 ``message.appended`` 事件产生历史消息，其余类型仅参与折叠；
     - 只保留 ``user`` / ``assistant`` 角色；
-    - ``tool_calls`` 非空的 assistant 事件跳过（裸 ReAct 中间态，重放
-      进请求缺 tool 结果配对会被 API 拒绝）；
+    - ``tool_calls`` 非空的 assistant 事件（2026-12-25 跨轮工具轨迹回放）：
+      展开为 assistant(tool_calls) + tool 结果消息序列（与
+      ``db_rows_to_history`` / run 内消息形态逐条对齐）；未配对调用丢弃；
+      无配对时退化为纯文本（content 非空）或跳过；``SAGE_REPLAY_TOOL_STEPS=0``
+      回退旧行为（整行跳过）；
     - 空 / 纯空白 content 跳过。
     """
     # 第一遍：收集压缩/删除事件宣告排除的消息 id（session 级永久排除 ——
@@ -204,7 +212,14 @@ def events_to_history(
             break
     visible = visible[last_sep_idx + 1:]
 
-    history: List[Dict[str, str]] = []
+    history: List[Dict[str, Any]] = []
+    # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
+    replay_enabled = replay_tool_steps_enabled()
+    replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
+    # 回放状态：步序号（合成 id 防碰撞）+ 已见 call id（重复 id 去重，
+    # 与 db_rows_to_history 以同序状态推进保持 parity）
+    replay_step_seq = 0
+    replay_seen_ids: set = set()
     # 连续重复 user 消息去重：用户可能因网络问题或误操作重复发送相同内容，
     # 投影时只保留最后一次（避免 LLM 看到的"最后一个 user 消息"不是最新的）。
     # assistant 消息打断连续性 —— 同一轮对话内的重复才算"连续"。
@@ -217,7 +232,22 @@ def events_to_history(
         role = str(payload.get("role") or "").strip()
         if role not in _HISTORY_ROLES:
             continue
-        if payload.get("tool_calls"):
+        tool_calls = payload.get("tool_calls")
+        if tool_calls:
+            # 2026-12-25: 跨轮工具轨迹回放 —— 步骤事件展开为
+            # assistant(tool_calls) + tool 结果消息（与表投影 parity）。
+            if replay_enabled:
+                expanded = replay_tool_step(
+                    payload.get("content"),
+                    tool_calls,
+                    max_result_chars=replay_cap,
+                    step_index=replay_step_seq,
+                    seen_ids=replay_seen_ids,
+                )
+                replay_step_seq += 1
+                if expanded:
+                    history.extend(expanded)
+                    last_user_content = None
             continue
         content = payload.get("content")
         if content is None or not str(content).strip():
