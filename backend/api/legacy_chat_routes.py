@@ -21,6 +21,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from backend.api.chat_session_lifecycle import _build_compaction_llm_callable, _safe_log_field
+from backend.api.chat_stream_batching import iter_batched_events
 from backend.api.chat_stream_registry import SENTINEL, StreamRegistry
 from backend.api.chat_stream_state import _ACTIVE_STREAMS, interrupt_stream
 from backend.api.chat_stream_support import _ndjson
@@ -222,18 +223,14 @@ async def chat_stream_attach(stream_id: str, request: Request):
         if subscriber_queue is None:
             return
         try:
-            while True:
-                try:
-                    # 短 timeout 让多消费者场景下能感知 producer done 状态。
-                    event = await asyncio.wait_for(subscriber_queue.get(), timeout=1.0)
-                except asyncio.TimeoutError:  # noqa: UP041 — Py3.10 中 asyncio.TimeoutError ≠ built-in TimeoutError
-                    # 1s 内没新事件 — 检查 producer 是否已结束
-                    # 注: Python 3.10 中 asyncio.TimeoutError 不等同内置 TimeoutError
-                    if entry.status in ("done", "failed"):
-                        break
-                    continue
-                if event is SENTINEL:
-                    break
+            # §251: 连续 delta 合批（24ms 窗口 / 4KB 上限 / barrier）—— 非增量
+            # 事件前先 flush 缓冲，事件形状不变（仅 content/reasoning 拼接），
+            # 渲染层零改动；空闲 1s 且 producer 结束仍能收敛。
+            async for event in iter_batched_events(
+                subscriber_queue,
+                lambda: entry.status in ("done", "failed"),
+                sentinel=SENTINEL,
+            ):
                 yield _ndjson(event)
         except asyncio.CancelledError:
             # 客户端断开 — 后台 producer 继续跑，其他 subscriber 不受影响。
