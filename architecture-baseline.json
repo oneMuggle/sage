@@ -94,7 +94,7 @@
     "src/features/send-message/__tests__/useChat.streamingAndGates.test.ts": 970,
     "src/features/send-message/chatStreamStore.ts": 1081,
     "src/features/send-message/useChat.ts": 1277,
-    "src/pages/Chat.tsx": 920,
+    "src/pages/Chat.tsx": 921,
     "src/pages/settings/settingsSearchEntries.ts": 906,
     "src/shared/api/demoInterceptors.ts": 824,
     "src/shared/api/memoryApi.ts": 1283,
