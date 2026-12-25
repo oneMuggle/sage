@@ -27,12 +27,20 @@ from backend.chat.context_budget_model import (
     resolve_history_budget,
 )
 from backend.chat.tool_pairing import find_balanced_cut
+from backend.chat.tool_trace_replay import (
+    replay_tool_step,
+    replay_tool_steps_enabled,
+    resolve_replay_tool_result_chars,
+)
 
 logger = logging.getLogger(__name__)
 
 #: 进入请求的历史角色白名单 —— legacy 流式路径只落盘 user / assistant /
-#: 压缩续接（assistant）三类行；tool 行与带 tool_calls 的 assistant 行
-#: （裸 ReAct 中间态，不入库）防御性跳过。
+#: 压缩续接（assistant）三类行；tool 角色行不存在（工具结果内嵌在
+#: assistant 步骤行的 ``tool_calls`` JSON 里）防御性跳过。
+#: 带 ``tool_calls`` 的 assistant 行：跨轮工具轨迹回放（2026-12-25）——
+#: 展开为 assistant(tool_calls) + tool 消息序列（``tool_trace_replay``）；
+#: ``SAGE_REPLAY_TOOL_STEPS=0`` 时回退旧行为（整行跳过）。
 _HISTORY_ROLES = ("user", "assistant")
 
 # 历史预算公式统一由 ``backend.chat.context_budget_model`` 提供（P1-5）。
@@ -75,17 +83,20 @@ def history_token_budget(
     )
 
 
-def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, str]]:
-    """把 MessageRepository 行（DbMessage）转成请求用 ``{"role", "content"}`` 列表。
+def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, Any]]:
+    """把 MessageRepository 行（DbMessage）转成请求用的 OpenAI 兼容消息列表。
 
     规则：
     - 段感知切片（context-isolation）：找到最后一个 ``subtype='topic_separator'`` 行，
       只保留它之后的行（包括分隔符之后的 user/assistant 消息）；
-    - 只保留 ``user`` / ``assistant`` 行（tool 行 / 未知角色跳过）；
+    - 只保留 ``user`` / ``assistant`` 行（未知角色跳过）；
     - ``compacted_at`` 非空的展示历史跳过（2026-11-05 非破坏性压缩：
       压缩前原文保留在会话页面，但不进入 LLM 上下文）；
-    - 带非空 ``tool_calls`` 的 assistant 行跳过 —— 那是裸 agent.chat() 路径
-      可能留下的中间态，重放进请求缺 tool 结果配对会被 API 拒绝；
+    - 带非空 ``tool_calls`` 的 assistant 步骤行（2026-12-25 跨轮工具轨迹
+      回放）：展开为 assistant(tool_calls) + tool 结果消息序列（与 run 内
+      消息形态一致，见 ``tool_trace_replay``）；未配对调用丢弃；无配对
+      时退化为纯文本（content 非空）或跳过；``SAGE_REPLAY_TOOL_STEPS=0``
+      回退旧行为（整行跳过）；
     - ``reasoning_content`` 一律剥离（多数 OpenAI 兼容上游不接受该入参，
       DeepSeek reasoner 会直接报错）；
     - 空 / 纯空白 content 跳过。
@@ -100,7 +111,10 @@ def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, str]]:
             break
     rows = rows[last_sep_idx + 1:]
 
-    history: List[Dict[str, str]] = []
+    history: List[Dict[str, Any]] = []
+    # 跨轮工具轨迹回放开关（默认开；SAGE_REPLAY_TOOL_STEPS=0 回滚旧行为）
+    replay_enabled = replay_tool_steps_enabled()
+    replay_cap = resolve_replay_tool_result_chars() if replay_enabled else 0
     # 连续重复 user 消息去重：与 events_to_history 保持语义一致，
     # 避免 LLM 看到的"最后一个 user 消息"不是用户实际发送的最新消息。
     last_user_content: Optional[str] = None
@@ -114,7 +128,19 @@ def db_rows_to_history(rows: Sequence[Any]) -> List[Dict[str, str]]:
         role = (getattr(row, "role", None) or "").strip()
         if role not in _HISTORY_ROLES:
             continue
-        if getattr(row, "tool_calls", None):
+        tool_calls = getattr(row, "tool_calls", None)
+        if tool_calls:
+            # 2026-12-25: 跨轮工具轨迹回放 —— 步骤行展开为
+            # assistant(tool_calls) + tool 结果消息。
+            if replay_enabled:
+                expanded = replay_tool_step(
+                    getattr(row, "content", None),
+                    tool_calls,
+                    max_result_chars=replay_cap,
+                )
+                if expanded:
+                    history.extend(expanded)
+                    last_user_content = None
             continue
         content = getattr(row, "content", None)
         if content is None or not str(content).strip():

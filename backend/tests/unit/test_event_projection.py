@@ -58,7 +58,8 @@ def test_parity_roles_tool_calls_empty_content(setup_test_db):
     repo.save(_msg(sid, 3, "tool", "工具结果", now + 3))
     # system 行：白名单外 → 两边都跳过
     repo.save(_msg(sid, 4, "system", "内嵌 system", now + 4))
-    # 带 tool_calls 的 assistant 行（裸 ReAct 中间态）→ 两边都跳过
+    # 带 tool_calls 但无结果配对的 assistant 行（2026-12-25 契约更新）：
+    # 未配对调用丢弃 → content 非空退化为纯文本（两边一致）
     repo.save(
         _msg(
             sid,
@@ -79,9 +80,43 @@ def test_parity_roles_tool_calls_empty_content(setup_test_db):
     assert history == [
         {"role": "user", "content": "第一句"},
         {"role": "assistant", "content": "第一答"},
+        {"role": "assistant", "content": "调用工具"},
         {"role": "user", "content": "第二句"},
         {"role": "assistant", "content": "第二答"},
     ]
+
+
+def test_parity_tool_step_with_result(setup_test_db):
+    """2026-12-25 跨轮工具轨迹回放：带 result 的步骤行两边展开逐条一致。"""
+    sid = "s-parity-tools"
+    ensure_session(setup_test_db, sid)
+    repo = MessageRepository()
+    now = 1700000000000
+
+    repo.save(_msg(sid, 1, "user", "查一下目录", now + 1))
+    repo.save(
+        _msg(
+            sid,
+            2,
+            "assistant",
+            "",
+            now + 2,
+            tool_calls=(
+                '[{"id":"c1","name":"bash","args":{"cmd":"ls"},'
+                '"result":"file.txt"}]'
+            ),
+        )
+    )
+    repo.save(_msg(sid, 3, "assistant", "查到了", now + 3))
+
+    _assert_parity(setup_test_db, sid)
+    history = events_to_history(SessionEventRepository().get_by_session(sid))
+    assert history[0] == {"role": "user", "content": "查一下目录"}
+    assert history[1]["role"] == "assistant"
+    assert history[1]["tool_calls"][0]["id"] == "c1"
+    assert history[1]["tool_calls"][0]["function"]["name"] == "bash"
+    assert history[2] == {"role": "tool", "tool_call_id": "c1", "content": "file.txt"}
+    assert history[3] == {"role": "assistant", "content": "查到了"}
 
 
 def test_parity_segment_slicing(setup_test_db):

@@ -4,6 +4,7 @@
 纯函数测试，不触碰 SQLite：行对象用 session_repo.Message 构造。
 """
 
+import json
 import os
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -55,15 +56,70 @@ def test_filters_roles_and_keeps_order():
     ]
 
 
-def test_skips_assistant_with_tool_calls_and_empty_content():
+def test_skips_empty_assistant_content():
     rows = [
-        _row("assistant", "带工具调用", tool_calls='[{"id":"t1"}]'),
         _row("assistant", ""),
         _row("assistant", "   "),
         _row("assistant", None),
         _row("user", "正常"),
     ]
     assert db_rows_to_history(rows) == [{"role": "user", "content": "正常"}]
+
+
+def test_tool_calls_row_without_pairing_degrades_to_text_or_skip():
+    """带 tool_calls 但无结果配对的老格式行：content 非空退化为纯文本，空则跳过。"""
+    rows = [
+        _row("assistant", "带工具调用", tool_calls='[{"id":"t1"}]'),
+        _row("assistant", "", tool_calls='[{"id":"t2","name":"bash"}]'),
+        _row("user", "正常"),
+    ]
+    assert db_rows_to_history(rows) == [
+        {"role": "assistant", "content": "带工具调用"},
+        {"role": "user", "content": "正常"},
+    ]
+
+
+def test_replays_tool_step_rows_as_assistant_and_tool_messages():
+    """2026-12-25 跨轮工具轨迹回放：步骤行展开为 assistant(tool_calls)+tool。"""
+    raw = json.dumps(
+        [{"id": "c1", "name": "bash", "args": {"cmd": "ls"}, "result": "ok"}],
+        ensure_ascii=False,
+    )
+    rows = [
+        _row("user", "跑个命令"),
+        _row("assistant", "", tool_calls=raw),
+        _row("assistant", "完成了"),
+    ]
+    history = db_rows_to_history(rows)
+    assert history[0] == {"role": "user", "content": "跑个命令"}
+    assert history[1]["role"] == "assistant"
+    assert history[1]["tool_calls"] == [
+        {
+            "id": "c1",
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "arguments": json.dumps({"cmd": "ls"}, ensure_ascii=False),
+            },
+        }
+    ]
+    assert history[2] == {"role": "tool", "tool_call_id": "c1", "content": "ok"}
+    assert history[3] == {"role": "assistant", "content": "完成了"}
+
+
+def test_tool_replay_disabled_restores_skip():
+    """SAGE_REPLAY_TOOL_STEPS=0 → 回滚旧行为：带 tool_calls 行整行跳过。"""
+    raw = json.dumps([{"id": "c1", "name": "bash", "args": {}, "result": "ok"}])
+    rows = [
+        _row("user", "问"),
+        _row("assistant", "", tool_calls=raw),
+        _row("user", "下一问"),
+    ]
+    with patch.dict(os.environ, {"SAGE_REPLAY_TOOL_STEPS": "0"}):
+        assert db_rows_to_history(rows) == [
+            {"role": "user", "content": "问"},
+            {"role": "user", "content": "下一问"},
+        ]
 
 
 def test_drops_reasoning_content():
