@@ -304,6 +304,12 @@ def test_office_tools_visible_to_llm_with_context():
 
     registry = ToolRegistry()
     register_all_tools(registry)
+    # 2026-12-25 M10: office 组默认延迟加载 —— 补装后 office 工具才在注册表里。
+    from backend.tools.tool_groups import get_deferred_group_manager
+
+    _mgr = get_deferred_group_manager(registry)
+    if _mgr is not None:
+        _mgr.load("office")
 
     ctx = ToolExecutionContext(
         session_id="sess-x",

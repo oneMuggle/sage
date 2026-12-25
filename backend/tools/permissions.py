@@ -243,6 +243,9 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     # report 归 READ —— 子智能体提交执行报告，仅回传结构化数据，
     # 无文件/配置/网络副作用（与 structured_output 同口径）。
     "report": ToolCapability.READ,
+    # 2026-12-25 M10: load_tool_group 归 READ —— 仅把默认延迟的工具组补装进
+    # 本会话注册表（能力面扩大但不执行动作）；被加载的写工具照常过逐工具门禁。
+    "load_tool_group": ToolCapability.READ,
     # --- 自管理（生效面受 SELF_MODIFY_TOOLS 逐次审批约束） ---
     "read_sage_config": ToolCapability.READ,
     "diagnose_sage_config": ToolCapability.READ,
