@@ -4,7 +4,11 @@
  * index.html 的首屏内联脚本读取本快照并直接写 --color-* CSS 变量，
  * 避免非默认预设（或暗色预设）在 ThemeProvider 挂载前先按默认配色渲染。
  * 快照由 ThemeProvider 在应用模式/预设后写入 —— 单一事实来源，index.html
- * 无需重复预设表。自定义 CSS 主题（异步 <style> 注入）不在本快照范围。
+ * 无需重复预设表。
+ *
+ * 另含 CSS 主题快照（sage-theme-css-snapshot，见文件下半部）：把激活自定义
+ * CSS 主题的 id+css 文本落盘，index.html 首屏直接注入 <style id="theme-<id>">
+ * （与 backgroundInjector 的 theme-${id} 约定一致），避免 CSS 主题首帧闪默认色。
  */
 import { DEFAULT_THEME_ID, getThemeById, type ThemeColors } from './presets';
 

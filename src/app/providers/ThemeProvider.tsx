@@ -15,7 +15,7 @@ import {
   saveTheme,
   saveThemePreset,
 } from '../../entities/theme/storage';
-import { injectPersistedStyle } from '../../features/theme/backgroundInjector';
+import { injectPersistedStyle, removePersistedStyle } from '../../features/theme/backgroundInjector';
 import type { ThemeCssPayload } from '../../features/theme/themeCssTypes';
 import { themeCssClient } from '../../shared/api/themeCssClient';
 
@@ -108,6 +108,9 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
   })();
   const [presetId, setPresetIdState] = useState(initialPresetId);
   const [cssThemes, setCssThemes] = useState<ThemeCssPayload[]>([]);
+  // 异步主题列表是否已成功加载 —— CSS 快照清理的确认门控（首挂载加载完成前
+  // 不得清掉 index.html 刚回放的 sage-theme-css-snapshot，批次 2 同类竞态）。
+  const [cssThemesLoaded, setCssThemesLoaded] = useState(false);
   const [activeSource, setActiveSource] = useState<ActiveThemeSource>({
     kind: 'preset',
     id: initialPresetId,
@@ -151,6 +154,7 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
     try {
       const themes = await themeCssClient.list();
       setCssThemes(themes);
+      setCssThemesLoaded(true);
       for (const theme of themes) {
         injectPersistedStyle(theme.id, theme.css);
       }
@@ -167,13 +171,24 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
   useEffect(() => {
     try {
       const savedCssThemeId = localStorage.getItem(ACTIVE_CSS_THEME_KEY);
-      if (savedCssThemeId && cssThemes.some((t) => t.id === savedCssThemeId)) {
+      if (!savedCssThemeId) return;
+      if (cssThemes.some((t) => t.id === savedCssThemeId)) {
         setActiveSource({ kind: 'css', id: savedCssThemeId });
+      } else if (cssThemesLoaded) {
+        // 主题已被删除（另一实例删除/快照陈旧）：清掉首屏预注入残留的
+        // <style id="theme-<id>">、本地激活标记与 CSS 快照，避免旧样式继续生效。
+        removePersistedStyle(savedCssThemeId);
+        clearCssThemePreloadSnapshot();
+        try {
+          localStorage.removeItem(ACTIVE_CSS_THEME_KEY);
+        } catch {
+          /* ignore */
+        }
       }
     } catch {
       // localStorage 不可用时忽略
     }
-  }, [cssThemes]);
+  }, [cssThemes, cssThemesLoaded]);
 
   const resolved: 'light' | 'dark' = mode === 'system' ? systemTheme : mode;
 
@@ -202,17 +217,30 @@ export function ThemeProvider({ children, defaultMode = 'system' }: ThemeProvide
   }, [resolved, activeSource]);
 
   // CSS 主题首屏快照（UI 优化批次 3）：与 activeSource/cssThemes 保持同步 ——
-  // 激活 CSS 主题时快照其 id+css 供 index.html 首屏预注入；非 CSS 源或主题已被
-  // 删除时清空，避免预注入陈旧样式。
+  // 激活 CSS 主题时快照其 id+css 供 index.html 首屏预注入。首挂载时 activeSource
+  // 固定为 preset、主题列表尚未异步返回，本地仍标记激活 CSS 主题时先保留快照
+  // （否则会重演批次 2 的「首轮 effect 清掉首屏快照」竞态：list 失败/慢或窗口
+  // 退出时快照永久丢失）；确认不在 CSS 主题上（加载完成或用户切 preset）才清。
   useEffect(() => {
-    if (activeSource.kind !== 'css') {
-      clearCssThemePreloadSnapshot();
+    const theme =
+      activeSource.kind === 'css'
+        ? cssThemes.find((t) => t.id === activeSource.id)
+        : undefined;
+    if (theme) {
+      saveCssThemePreloadSnapshot(theme.id, theme.css);
       return;
     }
-    const theme = cssThemes.find((t) => t.id === activeSource.id);
-    if (theme) saveCssThemePreloadSnapshot(theme.id, theme.css);
-    else clearCssThemePreloadSnapshot();
-  }, [activeSource, cssThemes]);
+    let pendingCssRestore = false;
+    if (!cssThemesLoaded) {
+      try {
+        pendingCssRestore = Boolean(localStorage.getItem(ACTIVE_CSS_THEME_KEY));
+      } catch {
+        pendingCssRestore = false;
+      }
+    }
+    if (pendingCssRestore) return;
+    clearCssThemePreloadSnapshot();
+  }, [activeSource, cssThemes, cssThemesLoaded]);
 
   const setMode = useCallback((next: ThemeMode): void => {
     setModeState(next);

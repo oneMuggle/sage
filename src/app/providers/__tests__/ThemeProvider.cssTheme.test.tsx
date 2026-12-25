@@ -2,9 +2,12 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { readCssThemePreloadSnapshot } from '../../../entities/theme/preloadSnapshot';
-import { injectPersistedStyle } from '../../../features/theme/backgroundInjector';
+import { injectPersistedStyle, removePersistedStyle } from '../../../features/theme/backgroundInjector';
 import { themeCssClient } from '../../../shared/api/themeCssClient';
+import {
+  readCssThemePreloadSnapshot,
+  saveCssThemePreloadSnapshot,
+} from '../../../entities/theme/preloadSnapshot';
 import { ThemeProvider } from '../ThemeProvider';
 import { useTheme } from '../useTheme';
 
@@ -18,6 +21,7 @@ vi.mock('../../../shared/api/themeCssClient', () => ({
 // Mock backgroundInjector
 vi.mock('../../../features/theme/backgroundInjector', () => ({
   injectPersistedStyle: vi.fn(),
+  removePersistedStyle: vi.fn(),
 }));
 
 // Mock storage
@@ -31,6 +35,7 @@ vi.mock('../../../entities/theme/storage', () => ({
 
 const mockedThemeCssClient = vi.mocked(themeCssClient);
 const mockedInjectPersistedStyle = vi.mocked(injectPersistedStyle);
+const mockedRemovePersistedStyle = vi.mocked(removePersistedStyle);
 
 function TestConsumer() {
   const { cssThemes, activeSource, setActiveCssTheme, refreshCssThemes, setPresetId } = useTheme();
@@ -254,5 +259,45 @@ describe('ThemeProvider CSS theme integration', () => {
     await waitFor(() => {
       expect(readCssThemePreloadSnapshot()).toBeNull();
     });
+  });
+
+  it('keeps the persisted CSS preload snapshot when the theme list fails to load (first-mount race)', async () => {
+    mockedThemeCssClient.list.mockRejectedValue(new Error('backend down'));
+    localStorage.setItem('sage-active-css-theme', 'neon');
+    saveCssThemePreloadSnapshot('neon', ':root{--color-bg:#000}');
+
+    render(
+      <ThemeProvider>
+        <TestConsumer />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockedThemeCssClient.list).toHaveBeenCalled();
+    });
+    // 首挂载 effect 不得在异步加载失败时把首屏回放用的快照清掉
+    expect(readCssThemePreloadSnapshot()).toEqual({
+      id: 'neon',
+      css: ':root{--color-bg:#000}',
+    });
+    expect(localStorage.getItem('sage-active-css-theme')).toBe('neon');
+  });
+
+  it('cleans stale preload style/marker/snapshot when the saved CSS theme no longer exists', async () => {
+    mockedThemeCssClient.list.mockResolvedValue([]);
+    localStorage.setItem('sage-active-css-theme', 'deleted-theme');
+    saveCssThemePreloadSnapshot('deleted-theme', ':root{--color-bg:#111}');
+
+    render(
+      <ThemeProvider>
+        <TestConsumer />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockedRemovePersistedStyle).toHaveBeenCalledWith('deleted-theme');
+    });
+    expect(localStorage.getItem('sage-active-css-theme')).toBeNull();
+    expect(readCssThemePreloadSnapshot()).toBeNull();
   });
 });

@@ -46,7 +46,13 @@
             var cssRaw = localStorage.getItem('sage-theme-css-snapshot');
             if (cssRaw) {
               var cssSnap = JSON.parse(cssRaw);
-              if (cssSnap && typeof cssSnap.css === 'string' && typeof cssSnap.id === 'string') {
+              if (
+                cssSnap &&
+                typeof cssSnap.css === 'string' &&
+                cssSnap.css &&
+                typeof cssSnap.id === 'string' &&
+                cssSnap.id
+              ) {
                 var themeStyle = document.createElement('style');
                 themeStyle.id = 'theme-' + cssSnap.id;
                 themeStyle.textContent = cssSnap.css;

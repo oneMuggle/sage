@@ -719,6 +719,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         {/* Task 4: 无匹配兜底（全局搜索 + 设置 + 技能全空） */}
         {search.length >= 2 &&
           !searching &&
+          sessionIdMatches.length === 0 &&
           !globalResults?.sessions?.length &&
           !globalResults?.memories?.length &&
           !globalResults?.knowledge?.length &&

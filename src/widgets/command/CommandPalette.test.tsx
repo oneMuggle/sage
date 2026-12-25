@@ -486,6 +486,8 @@ describe('CommandPalette 会话 ID 直达（UI 优化批次 3）', () => {
     });
     expect(screen.getByText('第一会话')).toBeInTheDocument();
     expect(screen.queryByText('第二会话')).not.toBeInTheDocument();
+    // 命中会话 ID 时不得同时显示「无匹配结果」兜底
+    expect(screen.queryByText('无匹配结果')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText('第一会话'));
     await waitFor(() => {

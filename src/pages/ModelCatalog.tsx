@@ -23,7 +23,7 @@ import {
 } from '../entities/model-catalog/api';
 import type { CandidateModel, SnapshotMeta } from '../entities/model-catalog/types';
 import { useSettings } from '../features/manage-settings/useSettings';
-import { PageHeader, PanelShell } from '../shared/ui';
+import { PageHeader, PanelShell, PanelShellAction } from '../shared/ui';
 import {
   CAPABILITY_LABELS,
   CatalogCards,
@@ -571,15 +571,13 @@ export default function ModelCatalog() {
             testId="model-catalog-review"
             title="快照审核"
             actions={
-              <button
-                type="button"
-                data-testid="model-catalog-review-close"
+              <PanelShellAction
+                label="关闭审核"
+                testId="model-catalog-review-close"
                 onClick={closeReview}
-                aria-label="关闭审核"
-                className="text-xs px-2 py-1 border border-border rounded hover:bg-bg-hover"
               >
                 关闭 (Esc)
-              </button>
+              </PanelShellAction>
             }
           >
             <SnapshotReview snapshotId={activeSnapshot} onClose={closeReview} />
