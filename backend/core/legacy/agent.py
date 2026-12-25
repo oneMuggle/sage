@@ -2407,6 +2407,28 @@ class SageAgent:
         if self.llm_client is None and not llm_config:
             raise AgentError("LLM 未配置,无法运行 Agent 循环")
 
+        # 2026-12-25 M10: 延迟工具组 —— 用最近一条用户消息做关键词激活兜底
+        # （chat producer 已做过全信号激活；直接 run_loop 的调用方/测试经此兜底）。
+        try:
+            if getattr(self.tool_registry, "deferred_tool_groups", None) is not None:
+                _last_text = ""
+                for _m in reversed(messages or []):
+                    if isinstance(_m, dict) and _m.get("role") == "user":
+                        _c = _m.get("content")
+                        if isinstance(_c, str) and _c.strip():
+                            _last_text = _c
+                            break
+                if _last_text:
+                    from backend.tools.tool_groups import (
+                        activate_chat_deferred_groups,
+                    )
+
+                    activate_chat_deferred_groups(
+                        self.tool_registry, session_id, text=_last_text
+                    )
+        except Exception as _grp_err:  # noqa: BLE001 — fail-open
+            logger.debug("run_loop 延迟工具组激活跳过: %s", _grp_err)
+
         # 每次 run_loop 重置未应答计数(跨会话不累积)
         self._consecutive_unanswered = 0
         # M3: 每-run 重置压缩守卫（跨 run 不累积）

@@ -18,7 +18,7 @@
   "backend/api/project_schemas.py": 874,
     "backend/api/wiki_routes.py": 1901,
     "backend/application/services/chat_service.py": 1645,
-    "backend/core/legacy/agent.py": 5309,
+    "backend/core/legacy/agent.py": 5331,
     "backend/core/legacy/llm_client.py": 2021,
     "backend/data/database.py": 2925,
     "backend/data/session_repo.py": 1279,

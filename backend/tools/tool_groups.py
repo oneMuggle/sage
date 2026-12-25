@@ -71,8 +71,9 @@ TOOL_GROUPS: Dict[str, ToolGroup] = {
         ),
         tool_prefixes=("office_",),
         keyword_pattern=(
-            r"\.(?:docx|xlsx|pptx)\b|\b(?:excel|powerpoint|pptx|docx|xlsx)\b"
-            r"|word\s*文档|幻灯片|演示文稿|office_(?:create|update|read|list|lint|analyze|convert)"
+            r"\.(?:docx|xlsx|pptx|pdf)\b"
+            r"|\b(?:word|excel|powerpoint|pptx|docx|xlsx|pdf)\b"
+            r"|幻灯片|演示文稿|office_(?:create|update|read|list|lint|analyze|convert)"
         ),
     ),
     "design": ToolGroup(

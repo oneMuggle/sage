@@ -55,6 +55,8 @@ def test_groups_for_tool_names():
 
 def test_groups_for_text_keywords():
     assert groups_for_text("把这份内容整理成 Word 文档并导出 .docx") == ("office",)
+    assert groups_for_text("帮我建 word 到桌面") == ("office",)
+    assert groups_for_text("把这个 pdf 转成图片") == ("office",)
     assert groups_for_text("帮我做个 landing page 原型设计") == ("design",)
     assert groups_for_text("用浏览器登录那个网站") == ("browser",)
     assert groups_for_text("你好，今天天气怎么样") == ()
