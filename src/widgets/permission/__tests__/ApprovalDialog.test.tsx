@@ -75,7 +75,11 @@ beforeEach(() => {
   invokeMock.mockReset();
   toastErrorMock.mockReset();
   invokeMock.mockResolvedValue({ ok: true });
-  usePermissionState.setState({ currentRequest: null });
+  usePermissionState.setState({
+    currentRequest: null,
+    pendingBySession: {},
+    dockSessionId: null,
+  });
   useStore.setState({ sessions: [] });
 });
 
@@ -234,14 +238,12 @@ describe('ApprovalDialog', () => {
     const scope = screen.getByTestId('permission-remember-scope');
     expect(scope).toHaveTextContent('plugin__demo__hello');
     expect(scope).toHaveTextContent('plugin__demo__*');
-    expect(
-      (screen.getByTestId('permission-remember-scope-tool') as HTMLInputElement).checked,
-    ).toBe(true);
+    expect((screen.getByTestId('permission-remember-scope-tool') as HTMLInputElement).checked).toBe(
+      true,
+    );
 
     fireEvent.click(screen.getByTestId('permission-remember-scope-plugin'));
-    expect(
-      screen.getByTestId('permission-remember-scope-plugin-warning'),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId('permission-remember-scope-plugin-warning')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('permission-approve'));
 
     await waitFor(() => {
@@ -488,9 +490,9 @@ describe('ApprovalDialog', () => {
       expect((screen.getByTestId('permission-remember') as HTMLInputElement).checked).toBe(false);
     });
     fireEvent.click(screen.getByTestId('permission-remember'));
-    expect(
-      (screen.getByTestId('permission-remember-scope-tool') as HTMLInputElement).checked,
-    ).toBe(true);
+    expect((screen.getByTestId('permission-remember-scope-tool') as HTMLInputElement).checked).toBe(
+      true,
+    );
     expect(
       (screen.getByTestId('permission-remember-scope-plugin') as HTMLInputElement).checked,
     ).toBe(false);
@@ -574,5 +576,25 @@ describe('ApprovalDialog', () => {
       'permissions_answer',
       expect.objectContaining({ approved: true }),
     );
+  });
+});
+
+// ============================================================================
+// 2026-12-26：Chat 页 ApprovalDock 让位
+// ============================================================================
+
+describe('ApprovalDialog — dock yield', () => {
+  it('yields to the chat ApprovalDock when dockSessionId matches the request session', () => {
+    seedRequest({ request_id: 'req-dock' }, 'sess-1');
+    usePermissionState.setState({ dockSessionId: 'sess-1' });
+    renderDialog();
+    expect(screen.queryByTestId('permission-approval-dialog')).toBeNull();
+  });
+
+  it('still renders when the dock owns another session', () => {
+    seedRequest({ request_id: 'req-dock2' }, 'sess-1');
+    usePermissionState.setState({ dockSessionId: 'sess-other' });
+    renderDialog();
+    expect(screen.getByTestId('permission-approval-dialog')).toBeInTheDocument();
   });
 });

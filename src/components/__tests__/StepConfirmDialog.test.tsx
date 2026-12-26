@@ -132,4 +132,11 @@ describe('StepConfirmDialog', () => {
     render(<StepConfirmDialog step={makeStep({ categories: [] })} onConfirm={vi.fn()} />);
     expect(screen.queryByTestId('step-categories')).not.toBeInTheDocument();
   });
+
+  it('非模态：不再渲染 fixed 全屏遮罩层（composer 内联面板）', () => {
+    render(<StepConfirmDialog step={makeStep()} onConfirm={vi.fn()} />);
+    const card = screen.getByTestId('step-confirm-dialog');
+    expect(card.closest('.fixed.inset-0')).toBeNull();
+    expect(screen.queryByTestId('step-confirm-dialog-overlay')).toBeNull();
+  });
 });
