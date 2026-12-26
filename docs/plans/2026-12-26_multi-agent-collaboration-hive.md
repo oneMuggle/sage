@@ -124,7 +124,7 @@ sage 现有编排是**单中心父子编排**：conductor 一个主控 + 若干�
 - [ ] M4c 座位跨 run 会话持久化 + 休眠恢复 + afresh 换新
 - [x] M5a 群任务板派发规则纯函数（就绪/每人一次 offered/for 指派/点名一次/tried 跳过 + 确定性 suggest_next）（#7 规则侧；2026-12-26 落地）
 - [x] M5c 派发控制器接线（hive_room_dispatch_next：suggest→子代理执行→task 事件回写 done/trouble 换座）+ 整体复核 finished（review 事件为收口门槛、任务变更作废复核）（2026-12-26 P1-3/P1-4 落地）
-- [ ] M5d each 模式执行（各想各的：每人同题互不可见 + 第一人合成）
+- [x] M5d each 模式执行（add_task 自动展开每座位副本 for_seat 锁定 + 合成任务 needs=全部副本 for_seat=第一人；build_room_task_goal 注入「上游任务结果」——needs 依赖升级为信息流）（2026-12-26 P1-6 落地）
 - [x] M6a 轮次预算 60（doing 计轮 / 达 60 停派 round_budget_exhausted / user say 清零）（2026-12-26 P1-4 落地）
 - [ ] M6b 唤醒调度接线（wake/passed、@定向唤醒、resting、未读游标与回滚）
 - [x] M7a 对话侧 conductor 群工具（hive_room_open/view/add_task/task_change/next_offer/say/finish，multi 模式动态注册 + 摘要格式化）（#9 对话侧；2026-12-26 P1-2 落地）
