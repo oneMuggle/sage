@@ -849,13 +849,12 @@ async def _run_scout_agent(
     # 惰性导入：backend.core.legacy.agent 反向依赖 backend.tools，模块顶层
     # 导入会成环（agent_tool 同款注释）。
     from backend.core.legacy.agent import SageAgent
-    from backend.tools.agent_tool import (
-        _cleanup_subagent_workspace,
-        build_readonly_tool_registry,
-    )
+    from backend.domain.tool_policy import ToolPolicy
+    from backend.tools.agent_tool import _cleanup_subagent_workspace, build_readonly_tool_registry
 
     subagent = SageAgent(bare=True)
-    registry = build_readonly_tool_registry()
+    # M5: 侦察只读工区 = 会话工作区（此前随机空 tmp 目录 → 读项目一律 path_outside_workspace）
+    registry = build_readonly_tool_registry(ToolPolicy(workspace_root=str(_resolve_preflight_workspace(session_id))))
     subagent.tool_registry = registry
     subagent._owned_workspace_root = getattr(registry, "_owned_workspace_root", None)
     subagent.llm_client = client

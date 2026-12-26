@@ -131,6 +131,10 @@ def ingest_tool_facts(
         repo = FactLedgerRepository()
         for nf in facts:
             repo.record(candidate=build_fact(session_id, nf, confidence=0.8))
+        # M9 (2026-12-26): 成功工具事实 → 作废同 scope 受阻/未能核实类事实。
+        from backend.orchestration.fact_validity import retract_refuted_blocked_facts
+
+        retract_refuted_blocked_facts(repo, session_id, reason="tool_fact_ingested")
     except Exception:  # noqa: BLE001 — 事实入账失败不影响侦察主流程
         logger.debug("tool_facts 入账失败，跳过", exc_info=True)
 
@@ -168,6 +172,15 @@ def ingest_runtime_tool_facts(
                     run_id, nf, confidence=0.8, source=tool_name or None
                 )
             )
+        # M9: run 内成功读取证据 → 作废 run/会话 scope 受阻类事实（f62999e2：
+        # writer 读通仓库后 scout 的"不可读"事实仍是 active）。
+        from backend.orchestration.fact_validity import (
+            retract_refuted_blocked_facts_for_run,
+        )
+
+        retract_refuted_blocked_facts_for_run(
+            repo, run_id, reason=f"runtime_tool:{tool_name}"
+        )
     except Exception:  # noqa: BLE001 — 运行期事实回写绝不影响执行
         logger.debug("runtime_tool_facts 入账失败，跳过", exc_info=True)
 
