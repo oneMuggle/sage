@@ -235,7 +235,12 @@ describe('parseOrchEventLine — task.stalled (2026-12-18)', () => {
 
 describe('parseOrchEventLine — Agent Hive P0 协作观测事件 (2026-12-26)', () => {
   it('接受 task.peer_message / task.escalated / task.blocked 事件（EVENT_TYPES 白名单）', () => {
-    for (const event_type of ['task.peer_message', 'task.escalated', 'task.blocked']) {
+    const types = [
+      'task.peer_message',
+      'task.escalated',
+      'task.blocked',
+    ] as const;
+    for (const event_type of types) {
       const parsed = parseOrchEventLine(
         JSON.stringify(envelope({ event_type, payload: { ask_id: 'pa1' } })),
       );
