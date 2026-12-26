@@ -192,12 +192,15 @@ def build_child_tool_policy(
     guard: Optional[Any],
     denied_tools: Optional[FrozenSet[str]] = None,
     background_mode: str = BACKGROUND_ALLOW,
+    session_workspace: Optional[str] = None,
 ) -> Optional[ToolPolicy]:
     """构造子 agent 的 ToolPolicy（TEC M3 防自派生扩展）。
 
     与历史行为一致：``policy_root is None`` 时返回 ``None``（不注入策略），
     除非续跑调度方显式要求收紧 —— ``denied_tools`` 非空或 ``background_mode``
-    不是 ``"allow"``。
+    不是 ``"allow"``。M5 (2026-12-26): ``session_workspace`` 区别于
+    ``policy_root`` 时读边界/相对路径基点 = 会话工作区、写入隔离 =
+    ``policy_root``（读工区、写 scratch）。
 
     设计点：
     - ``resolve_tool_call_budget()`` 保持 UI 设置 > env > 默认值的优先级。
@@ -206,10 +209,12 @@ def build_child_tool_policy(
     """
     denied = denied_tools or frozenset()
     has_restriction = bool(denied) or background_mode != BACKGROUND_ALLOW
-    if policy_root is None and not has_restriction:
+    if policy_root is None and not has_restriction and not session_workspace:
         return None
+    writable = (policy_root,) if session_workspace and policy_root and session_workspace != policy_root else ()
     return ToolPolicy(
-        workspace_root=policy_root,
+        workspace_root=session_workspace or policy_root,
+        writable_roots=writable,
         max_tool_calls_per_run=resolve_tool_call_budget(),
         tdd_guard=guard,
         denied_tools=denied,
@@ -337,6 +342,7 @@ class SubagentRunner:
             guard,
             self._denied_tools,
             self._background_mode,
+            task.parameters.get("session_workspace"),
         )
 
         # 把 guard 写回 parameters，让 executor 在 agent_runner 返回后

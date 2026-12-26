@@ -20,7 +20,7 @@ TEC M3 追加「防自派生」两个面（参考 ZCode ``toolDenylist`` +
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, Optional
+from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 # 默认值与方案 §3.2 设计一致
 _DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -72,6 +72,9 @@ class ToolPolicy:
     denied_tools: FrozenSet[str] = frozenset()
     # TEC M3.2: 子代理后台派发策略。
     background_mode: str = BACKGROUND_ALLOW
+    # M5 (2026-12-26): 可写根集合 —— 非空时写入工具以此为准（workspace_root
+    # 仍作相对路径解析基点与只读边界，如子代理「读会话工区、写 scratch」）。
+    writable_roots: Tuple[str, ...] = ()
 
     @classmethod
     def from_config(cls, cfg: Dict[str, Any]) -> ToolPolicy:

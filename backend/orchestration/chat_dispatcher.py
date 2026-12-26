@@ -1339,8 +1339,7 @@ class ChatDispatcher(SubagentMessagingMixin):
             run = self._orch_run_repo.get(self.run_id)
             if run and run.plan_json:
                 raw = json.loads(run.plan_json)
-                tasks = raw.get("tasks", []) if isinstance(raw, dict) else []
-                tasks = sanitize_plan_tasks(tasks, logger=logger, run_id=self.run_id)
+                tasks = sanitize_plan_tasks(raw.get("tasks", []) if isinstance(raw, dict) else [], logger=logger, run_id=self.run_id)
                 self._plan_by_id = {
                     t["task_id"]: t
                     for t in tasks
@@ -2398,6 +2397,7 @@ class ChatDispatcher(SubagentMessagingMixin):
             "agent_id": state.agent_id,
             "scratch_dir": str(scratch_dir),
             "workspace_dir": str(workspace_dir) if workspace_dir else None,
+            "session_workspace": self.workspace_root,
         }
         if state.acceptance_criteria:
             # P2（2026-12-18）：计划验收标准透传给 LaneExecutor/task_review。
