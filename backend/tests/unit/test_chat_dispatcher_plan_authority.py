@@ -1,4 +1,4 @@
-"""P2-7 — 计划权威派发：匹配用计划 goal/agent、未知回退 tool 值、缺省自分配。"""
+"""P2-7 + M3 — 计划权威派发：冲突调用参数视为计划修订、未知回退 tool 值、缺省自分配。"""
 from __future__ import annotations
 
 import asyncio
@@ -30,8 +30,8 @@ async def _drain(d: ChatDispatcher):
 
 
 @pytest.mark.asyncio()
-async def test_plan_matched_task_uses_plan_goal_agent(tmp_path, monkeypatch):
-    """task_id 匹配计划 → goal/agent 以计划为准（覆盖 tool-passed 值）。"""
+async def test_plan_matched_task_call_args_override_as_revision(tmp_path, monkeypatch):
+    """M3：调用参数与计划冲突 → 以调用参数为准并落一条计划修订（不再静默丢弃）。"""
     plan = json.dumps(
         {
             "tasks": [
@@ -44,15 +44,30 @@ async def test_plan_matched_task_uses_plan_goal_agent(tmp_path, monkeypatch):
     )
     d = _mk_dispatcher(tmp_path, monkeypatch, plan)
     await _drain(d)
-    # conductor 故意传错 goal/agent —— 计划权威应覆盖
+    # t1 传修正后的 goal/agent → 覆盖为调用参数并记修订；t2 与计划一致 → 计划值。
     out = await d.dispatch(
-        [{"task_id": "t1", "agent_id": "wrong", "goal": "错误目标"},
-         {"task_id": "t2", "agent_id": "wrong", "goal": "错误目标"}]
+        [{"task_id": "t1", "agent_id": "coder", "goal": "修正后的目标1"},
+         {"task_id": "t2", "agent_id": "researcher", "goal": "计划目标2"}]
     )
-    assert d._states["t1"].goal == "计划目标1"
-    assert d._states["t1"].agent_id == "writer"
+    assert d._states["t1"].goal == "修正后的目标1"
+    assert d._states["t1"].agent_id == "coder"
+    assert d._plan_by_id["t1"]["goal"] == "修正后的目标1"
     assert d._states["t2"].goal == "计划目标2"
+    assert "dispatch 调用参数修订" in out  # 聚合头部给 conductor 的显式回执
     assert "ok" in out
+
+
+@pytest.mark.asyncio()
+async def test_adjusted_plan_task_keeps_plan_authority(tmp_path, monkeypatch):
+    """显式编辑过（update_pending_task）的计划项：调用参数不得回滚最新编辑。"""
+    plan = json.dumps({"tasks": [{"task_id": "t1", "agent_id": "writer", "goal": "G1"}], "reasoning": ""})
+    d = _mk_dispatcher(tmp_path, monkeypatch, plan)
+    await _drain(d)
+    edited = d.update_pending_task("t1", goal="人工编辑后的目标")
+    assert edited["success"] is True
+    await d.dispatch([{"task_id": "t1", "agent_id": "wrong", "goal": "陈旧参数"}])
+    assert d._states["t1"].goal == "人工编辑后的目标"
+    assert d._states["t1"].agent_id == "writer"
 
 
 @pytest.mark.asyncio()
@@ -72,9 +87,9 @@ async def test_missing_task_id_auto_assigns(tmp_path, monkeypatch):
     plan = json.dumps({"tasks": [{"task_id": "t1", "agent_id": "writer", "goal": "G1"}], "reasoning": ""})
     d = _mk_dispatcher(tmp_path, monkeypatch, plan)
     await _drain(d)
-    # 计划 t1 一并派发（conductor 传错 goal/agent → 计划覆盖为 writer/G1）——
-    # 随后缺省任务自分配必须跳过 t1（计划编号已占用）落到 t2。
-    await d.dispatch([{"task_id": "t1", "agent_id": "wrong", "goal": "错"},
+    # 计划 t1 一并派发（与计划一致的 goal/agent）—— 随后缺省任务自分配必须
+    # 跳过 t1（计划编号已占用）落到 t2。
+    await d.dispatch([{"task_id": "t1", "agent_id": "writer", "goal": "G1"},
                       {"agent_id": "researcher", "goal": "无编号"}])
     assigned = [k for k in d._states if k.startswith("t") and d._states[k].goal == "无编号"]
     # 计划权威下 t1 已被计划占用 → 自分配跳过 → t2（不撞计划编号）
@@ -92,12 +107,12 @@ async def test_plan_by_id_built_once_at_first_dispatch(tmp_path, monkeypatch):
     run = repo.get("orch-test")
     run.plan_json = json.dumps({"tasks": [{"task_id": "t1", "agent_id": "coder", "goal": "编辑后"}], "reasoning": ""})
     repo.upsert(run)
-    await d.dispatch([{"task_id": "t1", "agent_id": "wrong", "goal": "x"}])
+    await d.dispatch([{"task_id": "t1", "agent_id": "coder", "goal": "编辑后"}])
     assert d._states["t1"].goal == "编辑后"
     assert d._states["t1"].agent_id == "coder"
     # 首派发后再改库 → 缓存不重建：第二次派发仍用首次索引
     run = repo.get("orch-test")
     run.plan_json = json.dumps({"tasks": [{"task_id": "t1", "agent_id": "writer", "goal": "再改"}], "reasoning": ""})
     repo.upsert(run)
-    await d.dispatch([{"task_id": "t1", "agent_id": "wrong", "goal": "x"}])
+    await d.dispatch([{"task_id": "t1", "agent_id": "coder", "goal": "编辑后"}])
     assert d._states["t1"].goal == "编辑后"  # 缓存生效，不读到"再改"

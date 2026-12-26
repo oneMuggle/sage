@@ -315,7 +315,7 @@ def test_run_scout_agent_emits_thinking_and_tool_progress(monkeypatch):
     monkeypatch.setattr(
         agent_tool_module,
         "build_readonly_tool_registry",
-        lambda: types.SimpleNamespace(_owned_workspace_root=None),
+        lambda *a, **k: types.SimpleNamespace(_owned_workspace_root=None),
     )
     monkeypatch.setattr(
         agent_tool_module, "_cleanup_subagent_workspace", lambda *a, **k: None
@@ -427,7 +427,7 @@ def _patch_scout_agent(monkeypatch, events):
     monkeypatch.setattr(
         agent_tool_module,
         "build_readonly_tool_registry",
-        lambda: types.SimpleNamespace(_owned_workspace_root=None),
+        lambda *a, **k: types.SimpleNamespace(_owned_workspace_root=None),
     )
     monkeypatch.setattr(
         agent_tool_module, "_cleanup_subagent_workspace", lambda *a, **k: None

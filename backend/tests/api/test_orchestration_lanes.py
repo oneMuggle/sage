@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-SEED_AGENTS = {"primary", "researcher", "coder", "memory_manager"}
+SEED_AGENTS = {"primary", "researcher", "coder", "memory_manager", "code-analyst"}
 
 
 @pytest.fixture()

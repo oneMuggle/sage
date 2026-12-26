@@ -48,7 +48,7 @@ BUILTIN_TEMPLATES: Dict[str, OrchestrationTemplate] = {
     "gather-analyze-report": OrchestrationTemplate(
         id="gather-analyze-report",
         name="收集-分析-报告",
-        description="researcher 收集 → researcher 分析 → writer 报告（三阶段串行）",
+        description="researcher 收集 → code-analyst 分析 → writer 报告（三阶段串行）",
         stages=[
             TemplateStage(
                 id="t1",
@@ -57,7 +57,7 @@ BUILTIN_TEMPLATES: Dict[str, OrchestrationTemplate] = {
             ),
             TemplateStage(
                 id="t2",
-                agent_id="researcher",
+                agent_id="code-analyst",
                 goal="分析已收集资料，提炼洞察与结论：{request}",
                 depends_on=["t1"],
             ),

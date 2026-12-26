@@ -37,6 +37,25 @@ if TYPE_CHECKING:
 MEMORY_TOOL_TYPES: Tuple[type, ...] = ()
 
 
+def _ensure_memory(tool: Any) -> Any:
+    """M11 (2026-12-26): 惰性回退全局 MemoryManager 单例。
+
+    ``SageAgent(bare=True)`` 构造后才换装只读注册表（scout / agent 子代理）——
+    构造器 ``inject_memory_manager`` 的注入时机已过，记忆工具保持未初始化
+    （f62999e2：scout ``memory_search`` 报"记忆管理器未初始化"）。首次调用
+    惰性取全局单例；取不到时保持原错误。返回解析后的 manager。
+    """
+    if getattr(tool, "memory", None) is not None:
+        return tool.memory
+    try:
+        from backend.memory.registry import get_memory_manager
+
+        tool.memory = get_memory_manager()
+    except Exception:  # noqa: BLE001 — 回退失败保持"未初始化"错误
+        return None
+    return tool.memory
+
+
 def inject_memory_manager(registry, memory_manager) -> int:
     """遍历 registry，把 ``memory_manager`` 灌进所有记忆工具。
 
@@ -185,7 +204,7 @@ class MemorySearchTool(BaseTool):
             scope: ``session``(默认)/空 维持会话内检索; ``project`` /
                 ``user`` / ``global`` 走 P1 作用域轴跨会话检索。
         """
-        if self.memory is None:
+        if _ensure_memory(self) is None:
             return ToolResult(success=False, error="记忆管理器未初始化")
 
         try:
@@ -341,7 +360,7 @@ class MemorySaveTool(BaseTool):
         context = current_tool_context()
         normalized_scope = (scope or "auto").strip().lower()
         guard_failed: Optional[str] = None
-        if self.memory is None:
+        if _ensure_memory(self) is None:
             guard_failed = "记忆管理器未初始化"
         elif context is None:
             guard_failed = "记忆保存需要可信会话上下文"
@@ -473,7 +492,7 @@ class MemoryExpandTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         context = current_tool_context()
-        if self.memory is None:
+        if _ensure_memory(self) is None:
             return ToolResult(success=False, error="记忆管理器未初始化")
         if context is None:
             return ToolResult(success=False, error="记忆原文展开需要可信会话上下文")
@@ -592,7 +611,7 @@ class MemoryReflectTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         context = current_tool_context()
-        if self.memory is None:
+        if _ensure_memory(self) is None:
             return ToolResult(success=False, error="记忆管理器未初始化")
         if context is None:
             return ToolResult(success=False, error="记忆反思需要可信会话上下文")

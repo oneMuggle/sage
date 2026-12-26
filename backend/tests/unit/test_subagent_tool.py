@@ -40,8 +40,9 @@ class TestSchema:
             "type": "object",
             "description": "可选 JSON Schema；子 agent 最终回复将被约束/校验为符合它的 JSON 对象",
         }
-        # P2-7 (2026-08-14): conductor 必须回传计划编号 task_id → required 三键。
-        assert tasks["items"]["required"] == ["agent_id", "goal", "task_id"]
+        # P2-7 (2026-08-14): conductor 必须回传计划编号 task_id；M11 收窄 ——
+        # 计划已含 task_id 时 goal/agent_id 可省略并复用计划。
+        assert tasks["items"]["required"] == ["task_id"]
 
 
 class TestExecuteAsync:
@@ -132,11 +133,11 @@ class TestRunLoopSpecialCase:
 
 
 def test_input_schema_requires_task_id():
-    """task_id 必填，与 agent_id/goal 同列 required。"""
+    """task_id 必填；M11 起 goal/agent_id 可省略（复用计划）。"""
     items = INPUT_SCHEMA["properties"]["tasks"]["items"]
     assert "task_id" in items["properties"]
     assert items["properties"]["task_id"] == {"type": "string"}
-    assert items["required"] == ["agent_id", "goal", "task_id"]
+    assert items["required"] == ["task_id"]
 
 
 def test_input_schema_supports_followup_of():

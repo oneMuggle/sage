@@ -1741,6 +1741,11 @@ class SageAgent:
         tool = self.tool_registry.get(tc.name)
         if tool is None:
             return False
+        # M1: 异步执行工具不进并行池（池内是线程同步 execute，会漏 coroutine）。
+        from backend.core.legacy.tool_dispatch import is_async_executing_tool
+
+        if is_async_executing_tool(tool):
+            return False
         declared = getattr(tool, "concurrency_safe", None)
         if declared is None:
             declared = getattr(tool, "risk", RiskClass.READ) == RiskClass.READ
@@ -1999,33 +2004,15 @@ class SageAgent:
 
             return False, _FailedResult()
 
-        if name == "agent":
-            # live-events P2 (2026-09-07): 优先走 execute_async —— 子代理作为
-            # 原生协程落在事件循环上：wait_for 超时/中断取消都能真正收口
-            # （根修 L12 遗弃线程），子代理中间事件经 agent_event_bridge
-            # 投影进聊天流。仅当工具未实现 execute_async（测试桩/旧扩展）
-            # 才回落同步执行通路（行为与历史一致）。走 py_compat.to_thread
-            # 而非裸 run_in_executor：后者在线程池里新建空 context，
-            # 会丢掉 ToolExecutionContext（current_tool_context() 返回 None）。
-            afn = getattr(tool, "execute_async", None)
-            if callable(afn):
-                agent_kwargs = dict(args)
-                if tool_call_id:
-                    agent_kwargs["_tool_call_id"] = tool_call_id
-                coro = afn(**agent_kwargs)
-            else:
-                coro = py_compat.to_thread(tool.execute, **args)
-        elif name in ("dispatch_subagents", "run_workflow_script"):
-            dispatch_kwargs = dict(args)
-            if tool_call_id:
-                dispatch_kwargs["_tool_call_id"] = tool_call_id
-            coro = tool.execute_async(**dispatch_kwargs)
-        elif getattr(tool, "is_blocking", False):
-            # 与上方 agent 分支同理：裸 run_in_executor 丢 ContextVar，
-            # 走 py_compat.to_thread 保持 current_tool_context() 可见。
-            coro = py_compat.to_thread(tool.execute, **args)
-        else:
-            return False, tool.execute(**args)
+        # M1 (2026-12-26): 执行分发选择抽到 tool_dispatch（能力探测：
+        # execute_async / 协程 execute / 返回 awaitable 统一走协程路径）。
+        from backend.core.legacy.tool_dispatch import select_tool_execution
+
+        coro, direct_result, is_direct = select_tool_execution(
+            tool, name, args, tool_call_id
+        )
+        if is_direct:
+            return False, direct_result
 
         event = self._interrupt_event
         if event is None:
