@@ -20,6 +20,7 @@ from backend.tools.hive_tools import (
     HiveRoomFinishTool,
     HiveRoomNextOfferTool,
     HiveRoomOpenTool,
+    HiveRoomReviewTool,
     HiveRoomSayTool,
     HiveRoomTaskChangeTool,
     HiveRoomViewTool,
@@ -133,8 +134,15 @@ def test_tool_flow_open_add_offer_change_say_finish():
     assert said.success is True
     assert "conductor：收尾前再核对" in said.content["summary"]
 
+    review = HiveRoomReviewTool().execute(
+        room_id=room_id, seat_id="s1", summary="复核通过"
+    )
+    assert review.success is True
+    assert "已复核" in review.content["summary"]
+
     fin = HiveRoomFinishTool().execute(room_id=room_id)
     assert fin.success is True
+    assert fin.content["finished"] is True
     assert "状态：已收口" in fin.content["summary"]
 
 
@@ -282,7 +290,7 @@ async def test_dispatch_next_done_writes_back_report_summary():
         "why": "offer",
     }
     call = dispatcher.calls[0][0]
-    assert call["task_id"] == "room-t1"
+    assert call["task_id"] == "room-t1-e4"
     assert call["agent_id"] == "researcher"
     assert "「分析仓库」" in call["goal"]
     assert "结构盘点" in call["goal"]
@@ -322,6 +330,7 @@ async def test_dispatch_next_none_when_no_ready():
     assert res.success is True
     assert res.content["offer"] is None
     assert res.content["outcome"] == "none"
+    assert res.content["reason"] == "no_ready_task"
 
 
 @pytest.mark.asyncio()
@@ -367,3 +376,32 @@ def test_register_hive_tools_with_dispatcher_adds_dispatch_tool():
     agent2 = _FakeAgent(registry=registry2)
     assert register_hive_tools(agent2, object()) is True
     assert HIVE_DISPATCH_TOOL_NAME not in registry2.names
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_next_seat_followup_continuity():
+    # 单座位房间：同一座位连续两任务 → 第二次派发带 followup_of 继承会话
+    res = HiveRoomOpenTool().execute(
+        title="独座群", seats=[{"agent_id": "researcher"}]
+    )
+    room_id = res.content["room_id"]
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="任务一")
+    d = _FakeDispatcher("done")
+    r1 = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r1.content["outcome"] == "done"
+    first_id = d.calls[0][0]["task_id"]
+
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="任务二")
+    r2 = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r2.content["outcome"] == "done"
+    second_call = d.calls[1][0]
+    assert second_call["followup_of"] == first_id
+
+
+def test_finish_tool_note_when_not_finished():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="任务")
+    fin = HiveRoomFinishTool().execute(room_id=room_id)
+    assert fin.success is True
+    assert fin.content["finished"] is False
+    assert "整体复核" in fin.content["note"]

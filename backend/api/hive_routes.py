@@ -72,6 +72,11 @@ class TroubleIn(BaseModel):
     task_id: Optional[str] = None
 
 
+class ReviewIn(BaseModel):
+    seat_id: str
+    summary: str
+
+
 @router.post("")
 def open_room(payload: RoomOpenIn) -> Dict[str, Any]:
     seats = [
@@ -157,6 +162,15 @@ def trouble(room_id: str, payload: TroubleIn) -> Dict[str, Any]:
             seat_id=payload.seat_id,
             task_id=payload.task_id,
         )
+    except ValueError as exc:
+        raise _http_error(exc)
+
+
+@router.post("/{room_id}/review")
+def review_room(room_id: str, payload: ReviewIn) -> Dict[str, Any]:
+    """成员整体复核（全部任务 done 后才可 finish 收口）。"""
+    try:
+        return _service().review(room_id, payload.seat_id, payload.summary)
     except ValueError as exc:
         raise _http_error(exc)
 

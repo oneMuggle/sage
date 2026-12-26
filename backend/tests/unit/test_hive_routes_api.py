@@ -179,6 +179,18 @@ async def test_say_pause_trouble_finish_and_next_offer(tmp_path, monkeypatch):
             f"{BASE}/{room_id}/tasks/t1/change", json={"change": "done"}
         )
         await client.post(f"{BASE}/{room_id}/pause", json={"paused": False})
+        # 未复核 → finish 被忽略
+        not_yet = await client.post(f"{BASE}/{room_id}/finish")
+        assert not_yet.status_code == 200
+        assert not_yet.json()["finished"] is False
+
+        reviewed = await client.post(
+            f"{BASE}/{room_id}/review",
+            json={"seat_id": "s1", "summary": "复核通过"},
+        )
+        assert reviewed.status_code == 200
+        assert reviewed.json()["review_complete"] is True
+
         finished = await client.post(f"{BASE}/{room_id}/finish")
         assert finished.status_code == 200
         assert finished.json()["finished"] is True

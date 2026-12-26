@@ -20,6 +20,12 @@ from backend.domain.risk import RiskClass
 from backend.orchestration.hive import room_scheduler
 from backend.orchestration.hive.room_service import HiveRoomService
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
+from backend.tools.hive_dispatch_tool import (
+    HIVE_DISPATCH_TOOL_NAME,
+    HiveRoomDispatchNextTool,
+    build_room_task_goal,
+    pick_dispatch_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,12 +36,10 @@ HIVE_ROOM_TOOL_NAMES = (
     "hive_room_add_task",
     "hive_room_task_change",
     "hive_room_next_offer",
+    "hive_room_review",
     "hive_room_say",
     "hive_room_finish",
 )
-
-#: 群任务派发工具名（需要 dispatcher 绑定，单独注册）。
-HIVE_DISPATCH_TOOL_NAME = "hive_room_dispatch_next"
 
 _SUMMARY_MAX_TASKS = 30
 _SUMMARY_MAX_MESSAGES = 5
@@ -58,6 +62,12 @@ def format_room_summary(view: Dict[str, Any]) -> str:
     head = f"群「{view.get('title') or '未命名群'}」(room_id={room_id}｜状态：{state}"
     if view.get("each"):
         head += "｜each 模式"
+    rounds = int(view.get("rounds") or 0)
+    budget = int(view.get("round_budget") or 0)
+    if budget:
+        head += f"｜轮次 {rounds}/{budget}"
+    if view.get("review_complete") and not view.get("finished"):
+        head += "｜已复核"
     head += ")"
 
     lines: List[str] = [head]
@@ -114,6 +124,11 @@ def format_room_summary(view: Dict[str, Any]) -> str:
         last = troubles[-1]
         lines.append(
             f"最近 trouble：{last.get('seat_id') or '?'}：{_clip(last.get('reason'))}"
+        )
+    if view.get("round_budget_exhausted"):
+        lines.append(
+            f"注意：轮次预算已满（{rounds}/{budget or '?'}）—— 等待用户说话后继续"
+            "（人说话自动清零）。"
         )
     return "\n".join(lines)
 
@@ -415,9 +430,60 @@ class HiveRoomNextOfferTool(_HiveToolBase):
             return ToolResult(
                 success=False, error=f"hive_room_next_offer 失败: {exc}"
             )
-        return ToolResult(
-            success=True, content={"room_id": room_id, "offer": offer}
+        content: Dict[str, Any] = {"room_id": room_id, "offer": offer}
+        if offer is None:
+            reason = "unknown"
+            try:
+                view = self._svc().view(room_id) or {}
+                reason = room_scheduler.no_offer_reason(
+                    view, offered=offered_pairs, named=named
+                )
+            except Exception as exc:  # noqa: BLE001 — 原因解释是增强
+                logger.debug("no_offer_reason 计算失败: %s", exc)
+            content["reason"] = reason
+        return ToolResult(success=True, content=content)
+
+
+class HiveRoomReviewTool(_HiveToolBase):
+    """成员整体复核：写入 review 事件（全部任务 done 后才可 finish 收口）。"""
+
+    def _build_schema(self) -> ToolSchema:
+        return ToolSchema(
+            name="hive_room_review",
+            description=(
+                "提交整体复核结论（由某个成员/座位做出）：全部任务 done 之后、"
+                "hive_room_finish 之前必须有一次复核；复核后再改/加任务则复核作废。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "room_id": {"type": "string"},
+                    "seat_id": {"type": "string", "description": "复核人座位（s1..sN）"},
+                    "summary": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "复核结论（一句话，≤500 字符）",
+                    },
+                },
+                "required": ["room_id", "seat_id", "summary"],
+            },
         )
+
+    def execute(self, **kwargs: Any) -> ToolResult:
+        room_id = str(kwargs.get("room_id") or "").strip()
+        if not room_id:
+            return ToolResult(success=False, error="room_id 不可为空")
+        try:
+            view = self._svc().review(
+                room_id,
+                str(kwargs.get("seat_id") or ""),
+                str(kwargs.get("summary") or ""),
+            )
+        except ValueError as exc:
+            return ToolResult(success=False, error=str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return ToolResult(success=False, error=f"hive_room_review 失败: {exc}")
+        return self._view_result(view)
 
 
 class HiveRoomSayTool(_HiveToolBase):
@@ -493,233 +559,20 @@ class HiveRoomFinishTool(_HiveToolBase):
             return ToolResult(success=False, error=str(exc))
         except Exception as exc:  # noqa: BLE001
             return ToolResult(success=False, error=f"hive_room_finish 失败: {exc}")
-        return self._view_result(view)
-
-
-def build_room_task_goal(
-    view: Dict[str, Any], tid: str, seat_id: str, task: Dict[str, Any]
-) -> str:
-    """把群任务包成子代理 goal（含群名/座位/任务标题细节 + 产出约定）。"""
-    seat = (view.get("seats") or {}).get(seat_id) or {}
-    title = _clip(view.get("title"), 80) or "未命名群"
-    return (
-        f"【群「{title}」任务 {tid} · 座位 {seat_id}"
-        f"（{seat.get('name', seat_id)}/{seat.get('agent_id', '?')}）】\n"
-        f"{task.get('title') or ''}\n"
-        f"{task.get('details') or ''}\n\n"
-        "完成标准：在最终回复里第一行给出结论摘要（≤200 字）；"
-        "这是群协作任务，只完成本任务，不要代做其他任务。"
-    )
-
-
-def pick_dispatch_summary(state: Any, aggregated: Any = "") -> str:
-    """从 dispatch 后的子任务状态挑产出摘要：report 优先 → output → 聚合文本。"""
-    reports = getattr(state, "reports", None) or []
-    if reports and isinstance(reports[-1], dict):
-        text = str(reports[-1].get("summary") or "").strip()
-        if text:
-            return text[:1000]
-    out = getattr(state, "output", None)
-    text = " ".join(str(out or "").split())
-    if not text:
-        text = " ".join(str(aggregated or "").split())
-    return (text[:300] or "（无摘要）")
-
-
-class HiveRoomDispatchNextTool(_HiveToolBase):
-    """按确定性派活建议派一个群任务给子代理执行并回写任务板（async）。
-
-    闭环：``suggest_next``（offer→named）→ ``change_task(doing, by=seat:<sid>)``
-    （CAS on_rev）→ ``dispatcher.dispatch``（task_id=``room-<tid>`` 避开计划
-    权威命名空间）→ 成功 ``change_task(done)`` 附产出摘要；失败
-    ``trouble(seat_id, task_id)``（任务回 open、该座位记 tried → 下次建议
-    自动换人）。
-    """
-
-    def __init__(
-        self, dispatcher: Any, service: Optional[HiveRoomService] = None
-    ) -> None:
-        super().__init__(service)
-        self._dispatcher = dispatcher
-
-    def _build_schema(self) -> ToolSchema:
-        return ToolSchema(
-            name=HIVE_DISPATCH_TOOL_NAME,
-            description=(
-                "按群任务板的确定性派活建议选出一个就绪任务与空闲座位，标记 doing "
-                "并派对应角色的子代理执行；成功回写 done（附产出摘要），失败写 "
-                "trouble（任务放回、该座位记 tried，下次建议会换人）。"
-                "offered/named 语义同 hive_room_next_offer。"
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "room_id": {"type": "string"},
-                    "offered": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": '可选：已看过的 "t1:s1" 列表',
-                    },
-                    "named": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "可选：已点名的 task 列表",
-                    },
-                },
-                "required": ["room_id"],
-            },
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:  # noqa: PLR0911
-        room_id = str(kwargs.get("room_id") or "").strip()
-        if not room_id:
-            return ToolResult(success=False, error="room_id 不可为空")
-        offered_pairs = []
-        for item in kwargs.get("offered") or []:
-            text = str(item)
-            if ":" in text:
-                tid, sid = text.split(":", 1)
-                offered_pairs.append((tid.strip(), sid.strip()))
-        named = [str(n) for n in (kwargs.get("named") or []) if str(n)]
-        svc = self._svc()
-        try:
-            view = svc.view(room_id)
-        except Exception as exc:  # noqa: BLE001
-            return ToolResult(
-                success=False, error=f"hive_room_dispatch_next 失败: {exc}"
-            )
-        if view is None:
-            return ToolResult(success=False, error=f"room_not_found: {room_id}")
-        offer = room_scheduler.suggest_next(
-            view, offered=offered_pairs, named=named
-        )
-        if offer is None:
-            return ToolResult(
-                success=True,
-                content={
-                    "room_id": room_id,
-                    "offer": None,
-                    "outcome": "none",
-                    "summary": format_room_summary(view),
-                },
-            )
-        tid = offer["task_id"]
-        seat_id = offer["seat_id"]
-        task = (view.get("tasks") or {}).get(tid) or {}
-        seat = (view.get("seats") or {}).get(seat_id) or {}
-        agent_id = str(seat.get("agent_id") or "")
-        if not agent_id:
-            return ToolResult(
-                success=False, error=f"unknown_seat: 座位 {seat_id} 缺 agent_id"
-            )
-        try:
-            started = svc.change_task(
-                room_id,
-                tid,
-                "doing",
-                by=f"seat:{seat_id}",
-                on_rev=task.get("rev"),
-            )
-        except ValueError as exc:
-            return ToolResult(success=False, error=str(exc))
-        cur = (started.get("tasks") or {}).get(tid) or {}
-        if cur.get("state") != "doing" or cur.get("assignee") != seat_id:
-            return ToolResult(
-                success=True,
-                content={
-                    "room_id": room_id,
-                    "offer": offer,
-                    "outcome": "conflict",
-                    "summary": format_room_summary(started),
-                },
-            )
-        dispatch_id = f"room-{tid}"
-        goal = build_room_task_goal(view, tid, seat_id, task)
-        try:
-            aggregated = await self._dispatcher.dispatch(
-                [
-                    {
-                        "task_id": dispatch_id,
-                        "agent_id": agent_id,
-                        "goal": goal,
-                    }
-                ]
-            )
-        except Exception as exc:  # noqa: BLE001 — dispatch 层异常：任务放回
-            latest = self._safe_trouble(
-                svc, room_id, f"dispatch 失败: {exc}", seat_id, tid
-            )
-            return ToolResult(
-                success=True,
-                content={
-                    "room_id": room_id,
-                    "offer": offer,
-                    "outcome": "error",
-                    "error": str(exc)[:200],
-                    "summary": format_room_summary(latest or started),
-                },
-            )
-        state = None
-        states = getattr(self._dispatcher, "_states", None)
-        if isinstance(states, dict):
-            state = states.get(dispatch_id)
-        status = getattr(state, "status", None)
-        if status == "done":
-            summary_text = pick_dispatch_summary(state, aggregated)
-            latest = svc.change_task(
-                room_id,
-                tid,
-                "done",
-                by=f"seat:{seat_id}",
-                report={"summary": summary_text},
-            )
-            return ToolResult(
-                success=True,
-                content={
-                    "room_id": room_id,
-                    "offer": offer,
-                    "outcome": "done",
-                    "output_summary": summary_text,
-                    "summary": format_room_summary(latest),
-                },
-            )
-        error_text = str(
-            getattr(state, "error", None) or "子代理未完成任务"
-        )
-        latest = self._safe_trouble(
-            svc, room_id, error_text, seat_id, tid, by=f"seat:{seat_id}"
-        )
-        return ToolResult(
-            success=True,
-            content={
-                "room_id": room_id,
-                "offer": offer,
-                "outcome": "trouble",
-                "error": error_text[:200],
-                "summary": format_room_summary(latest or started),
-            },
-        )
-
-    @staticmethod
-    def _safe_trouble(
-        svc: HiveRoomService,
-        room_id: str,
-        reason: str,
-        seat_id: str,
-        tid: str,
-        by: str = "room_runner",
-    ) -> Optional[Dict[str, Any]]:
-        try:
-            return svc.trouble(
-                room_id,
-                str(reason)[:200] or "子代理失败",
-                seat_id=seat_id,
-                task_id=tid,
-                by=by,
-            )
-        except Exception as exc:  # noqa: BLE001 — trouble 回写失败不掩盖主结果
-            logger.warning("hive trouble 回写失败 room=%s task=%s: %s", room_id, tid, exc)
-            return None
+        content = {
+            "room_id": view.get("room_id"),
+            "summary": format_room_summary(view),
+            "finished": bool(view.get("finished")),
+        }
+        if not content["finished"]:
+            if view.get("review_complete"):
+                content["note"] = "尚有任务未全部 done —— 收口被忽略。"
+            else:
+                content["note"] = (
+                    "收口被忽略：需全部任务 done 且最近一次任务改动之后存在整体复核"
+                    "（hive_room_review）。"
+                )
+        return ToolResult(success=True, content=content)
 
 
 #: 注册序（与 HIVE_ROOM_TOOL_NAMES 对齐）。
@@ -729,6 +582,7 @@ _HIVE_TOOL_CLASSES = (
     HiveRoomAddTaskTool,
     HiveRoomTaskChangeTool,
     HiveRoomNextOfferTool,
+    HiveRoomReviewTool,
     HiveRoomSayTool,
     HiveRoomFinishTool,
 )
@@ -778,6 +632,7 @@ __all__ = [
     "HiveRoomFinishTool",
     "HiveRoomNextOfferTool",
     "HiveRoomOpenTool",
+    "HiveRoomReviewTool",
     "HiveRoomSayTool",
     "HiveRoomTaskChangeTool",
     "HiveRoomViewTool",

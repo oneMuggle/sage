@@ -67,7 +67,8 @@ def test_basic_fold_and_view_shape():
         ),
         _ev(9, "task", {"task_id": "t2", "change": "doing"}, by="seat:s2", on_rev="e5"),
         _ev(10, "task", {"task_id": "t2", "change": "done"}, by="seat:s2", on_rev="e9"),
-        _ev(11, "finished", {}),
+        _ev(11, "review", {"seat_id": "s1", "summary": "整体复核通过"}),
+        _ev(12, "finished", {}),
     ]
     view = project_room(events)
 
@@ -80,6 +81,7 @@ def test_basic_fold_and_view_shape():
         "seat_id": "s1",
         "name": "苜蓿",
         "agent_id": "researcher",
+        "last_dispatch_id": None,
     }
     assert view["task_order"] == ["t1", "t2"]
     t1 = view["tasks"]["t1"]
@@ -92,9 +94,14 @@ def test_basic_fold_and_view_shape():
     assert view["tasks"]["t2"]["needs"] == ["t1"]
     assert view["tasks"]["t2"]["assignee"] == "s2"
     assert view["messages"][0]["text"] == "开干"
+    assert view["review_complete"] is True
+    assert view["review_event"] == "e11"
+    assert view["reviews"][-1]["seat_id"] == "s1"
+    assert view["rounds"] == 2
+    assert view["round_budget_exhausted"] is False
     assert view["finished"] is True
-    assert view["finished_event"] == "e11"
-    assert view["rev"] == "e11"
+    assert view["finished_event"] == "e12"
+    assert view["rev"] == "e12"
     assert view["paused"] is False
 
 
@@ -173,22 +180,34 @@ def test_finished_requires_all_done_and_is_invalidated_by_new_task():
     assert view["finished"] is False
     assert view["finished_event"] is None
 
-    # 全部 done 后 finished 生效
-    done_events = events + [
+    # 全部 done 但无整体复核 → finished 仍被忽略
+    done_no_review = events + [
         _ev(7, "task", {"task_id": "t1", "change": "done"}, by="seat:s1"),
         _ev(8, "task", {"task_id": "t2", "change": "done"}, by="seat:s2"),
         _ev(9, "finished", {}),
     ]
+    view_nr = project_room(done_no_review)
+    assert view_nr["finished"] is False
+    assert view_nr["review_complete"] is False
+
+    # 全部 done + 整体复核后 finished 生效
+    done_events = events + [
+        _ev(7, "task", {"task_id": "t1", "change": "done"}, by="seat:s1"),
+        _ev(8, "task", {"task_id": "t2", "change": "done"}, by="seat:s2"),
+        _ev(9, "review", {"seat_id": "s1", "summary": "复核通过"}),
+        _ev(10, "finished", {}),
+    ]
     view = project_room(done_events)
     assert view["finished"] is True
-    assert view["finished_event"] == "e9"
+    assert view["finished_event"] == "e10"
 
     # finished 之后新增任务 → 旧复核作废
     view2 = project_room(
-        done_events + [_ev(10, "add", {"task_id": "t3", "title": "补漏"})]
+        done_events + [_ev(11, "add", {"task_id": "t3", "title": "补漏"})]
     )
     assert view2["finished"] is False
     assert view2["finished_event"] is None
+    assert view2["review_complete"] is False
 
     # 空任务群不能 finish
     empty_view = project_room(
@@ -243,3 +262,74 @@ def test_empty_events():
     assert view["room_id"] is None
     assert view["tasks"] == {}
     assert view["rev"] is None
+
+
+def test_rounds_budget_and_user_say_reset():
+    events = _base_events()  # e1 open/e2 s1/e3 s2/e4 t1/e5 t2/e6 say(user)
+    for i in range(7, 7 + 60):
+        events.append(
+            _ev(i, "task", {"task_id": "t1", "change": "doing"}, by="seat:s1")
+        )
+    view = project_room(events)
+    assert view["rounds"] == 60
+    assert view["round_budget"] == 60
+    assert view["round_budget_exhausted"] is True
+
+    # 人说话清零
+    view2 = project_room(
+        events + [_ev(80, "say", {"text": "继续"}, by="user")]
+    )
+    assert view2["rounds"] == 0
+    assert view2["round_budget_exhausted"] is False
+
+    # 非 user 发言不清零
+    view3 = project_room(
+        events + [_ev(80, "say", {"text": "收到"}, by="conductor")]
+    )
+    assert view3["rounds"] == 60
+    assert view3["round_budget_exhausted"] is True
+
+
+def test_review_invalidated_by_later_task_change():
+    events = _base_events() + [
+        _ev(7, "task", {"task_id": "t1", "change": "done"}, by="seat:s1"),
+        _ev(8, "task", {"task_id": "t2", "change": "done"}, by="seat:s2"),
+        _ev(9, "review", {"seat_id": "s1", "summary": "复核通过"}),
+    ]
+    view = project_room(events)
+    assert view["review_complete"] is True
+    assert view["review_event"] == "e9"
+
+    # 复核后再改任务 → 复核作废
+    view2 = project_room(
+        events + [_ev(10, "task", {"task_id": "t1", "change": "need"}, by="seat:s1")]
+    )
+    assert view2["review_complete"] is False
+    assert view2["review_event"] is None
+
+    # 非法 review（未知座位/空摘要）忽略
+    view3 = project_room(
+        events
+        + [
+            _ev(10, "task", {"task_id": "t1", "change": "need"}, by="seat:s1"),
+            _ev(11, "review", {"seat_id": "s9", "summary": "x"}),
+            _ev(12, "review", {"seat_id": "s1", "summary": "  "}),
+        ]
+    )
+    assert view3["review_complete"] is False
+    assert len(view3["reviews"]) == 1
+
+
+def test_dispatch_id_recorded_on_seat_last_dispatch():
+    events = _base_events() + [
+        _ev(
+            7,
+            "task",
+            {"task_id": "t1", "change": "doing", "dispatch_id": "room-t1-e4"},
+            by="seat:s1",
+            on_rev="e4",
+        ),
+    ]
+    view = project_room(events)
+    assert view["seats"]["s1"]["last_dispatch_id"] == "room-t1-e4"
+    assert view["seats"]["s2"]["last_dispatch_id"] is None
