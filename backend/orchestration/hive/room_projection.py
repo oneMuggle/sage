@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Optional
 
 #: 事件类型全集（本模块只认这些；其它 kind 忽略）。
 EVENT_KINDS = ("open", "seat", "say", "add", "task", "paused", "trouble", "finished")
