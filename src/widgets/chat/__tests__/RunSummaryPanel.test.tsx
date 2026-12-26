@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChangesListStore } from '../../../features/changes/changesListStore';
 import type { TaskBoardState } from '../../../features/send-message/chatStreamStore';
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
+import { useRunDirectoryStore } from '../../../entities/orchestration/runDirectoryStore';
 import { RunSummaryPanel } from '../RunSummaryPanel';
 
 const SESSION = 'sess-1';
@@ -40,6 +41,7 @@ beforeEach(() => {
   useChangesListStore.setState({ bySession: {}, errors: {}, loadingBy: {} } as never);
   // 默认不让它真的去拉 workspace 变更（各用例按需覆盖）
   useChangesListStore.setState({ fetch: vi.fn().mockResolvedValue(undefined) } as never);
+  useRunDirectoryStore.setState({ runs: [], generatedAt: null, loading: false, error: null });
 });
 
 describe('RunSummaryPanel (P2-6)', () => {
@@ -383,5 +385,66 @@ describe('RunSummaryPanel (P2-6)', () => {
       iteration: 2,
     });
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(SESSION));
+  });
+  it('2026-12-26: 展示 directory run 的 final_summary（运行总结段）', () => {
+    seedBoard({ runId: 'run-final' });
+    useRunDirectoryStore.setState({
+      runs: [
+        {
+          run_id: 'run-final',
+          session_id: SESSION,
+          status: 'completed',
+          created_at: Date.now(),
+          dispatched_at: null,
+          confirmed_at: null,
+          original_request: null,
+          final_summary: '全部子任务完成：已生成学习资料。',
+          plan: [],
+          tasks: [],
+        },
+      ],
+      generatedAt: Date.now(),
+      loading: false,
+      error: null,
+    });
+    render(<RunSummaryPanel sessionId={SESSION} />);
+    expect(screen.getByTestId('run-summary-final')).toHaveTextContent(
+      '全部子任务完成：已生成学习资料。',
+    );
+  });
+
+  it('2026-12-26: 仅有 final_summary 时面板仍渲染（非空壳）', () => {
+    seedBoard({ runId: 'run-final-only' });
+    useRunDirectoryStore.setState({
+      runs: [
+        {
+          run_id: 'run-final-only',
+          session_id: SESSION,
+          status: 'completed',
+          created_at: Date.now(),
+          dispatched_at: null,
+          confirmed_at: null,
+          original_request: null,
+          final_summary: '仅总结',
+          plan: [],
+          tasks: [],
+        },
+      ],
+      generatedAt: Date.now(),
+      loading: false,
+      error: null,
+    });
+    render(<RunSummaryPanel sessionId={SESSION} />);
+    expect(screen.getByTestId('run-summary-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('run-summary-final')).toHaveTextContent('仅总结');
+  });
+
+  it('2026-12-26: 无 final_summary 时不渲染运行总结段', () => {
+    seedBoard({
+      runId: 'run-no-final',
+      verification: { status: 'PASS', verdict: 'pass', assertion_count: 1, evidence: [] },
+    });
+    render(<RunSummaryPanel sessionId={SESSION} />);
+    expect(screen.queryByTestId('run-summary-final')).toBeNull();
   });
 });

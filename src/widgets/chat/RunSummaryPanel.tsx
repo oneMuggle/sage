@@ -10,6 +10,7 @@ import {
   type TaskBoardState,
 } from '../../features/send-message/chatStreamStore';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
+import { useRunDirectoryStore } from '../../entities/orchestration/runDirectoryStore';
 import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
 import { normalizeVerification, verificationReasonText } from './verificationNarrative';
@@ -65,6 +66,13 @@ export function RunSummaryPanel({ sessionId, onRerunFailed, board }: RunSummaryP
   });
 
   const changes = useChangesListStore((s) => (sessionId ? s.bySession[sessionId] : undefined));
+  // 2026-12-26：运行总结（final_summary）—— canonical run 目录（DB 真相层）
+  // 按 runId 匹配（TaskCenterRuntimeHost 每 3s 轮询刷新）。
+  const finalSummary = useRunDirectoryStore((s) => {
+    const runId = taskBoard?.runId;
+    if (!runId) return null;
+    return s.runs.find((r) => r.run_id === runId)?.final_summary ?? null;
+  });
   const changesError = useChangesListStore((s) => (sessionId ? s.errors[sessionId] : undefined));
   const fetchChanges = useChangesListStore((s) => s.fetch);
   const terminalOpen = useTerminalPanelStore((s) => s.open);
@@ -104,7 +112,8 @@ export function RunSummaryPanel({ sessionId, onRerunFailed, board }: RunSummaryP
     fileCount === 0 &&
     !changesError &&
     roster.length === 0 &&
-    !taskBoard.verification
+    !taskBoard.verification &&
+    !finalSummary
   )
     return null;
 
@@ -163,6 +172,12 @@ export function RunSummaryPanel({ sessionId, onRerunFailed, board }: RunSummaryP
 
       {!collapsed && (
         <div className="mt-1.5 max-h-40 overflow-y-auto space-y-1.5">
+          {finalSummary ? (
+            <div data-testid="run-summary-final">
+              <div className="mb-0.5 text-text-muted">运行总结</div>
+              <div className="whitespace-pre-wrap text-text-secondary">{finalSummary}</div>
+            </div>
+          ) : null}
           {failedTasks.length > 0 ? (
             <div data-testid="run-summary-failures">
               <div className="mb-0.5 text-text-muted">未完成的任务</div>

@@ -196,7 +196,7 @@ QuestionForm 标题区渲染：
 - Modify: `src/widgets/chat/RunSummaryPanel.tsx`（从 `useRunDirectoryStore` 按 `taskBoard.runId` 取 `final_summary`；展开区顶部渲染 `data-testid="run-summary-final"`「运行总结」段；空内容守卫加 `&& !finalSummary`）
 - Modify: `src/widgets/chat/__tests__/RunSummaryPanel.test.tsx`（补一条：directory run 带 final_summary → 面板展开显示；无 final_summary → 不渲染）
 
-- [ ] Step 1: 测试先行（RED）→ 实现 → GREEN；`npx vitest run src/widgets/chat/__tests__/RunSummaryPanel.test.tsx` + tsc，commit：`feat(orch): 运行摘要面板展示 final_summary`。
+- [x] Step 1: 测试先行（RED）→ 实现 → GREEN；`npx vitest run src/widgets/chat/__tests__/RunSummaryPanel.test.tsx` + tsc，commit：`feat(orch): 运行摘要面板展示 final_summary`。
 
 ---
 
