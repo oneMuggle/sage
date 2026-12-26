@@ -225,18 +225,21 @@ def sanitize_plan_tasks(
     logger: Any = None,
     run_id: str = "",
 ) -> List[Dict[str, Any]]:
-    """读侧计划任务清洗（:func:`sanitize_plan_graph` + 可选告警日志）。
+    """读侧计划任务归一（dispatcher 首派发读 ``orch_runs.plan_json`` 时调用）。
 
-    dispatcher 首派发读 ``orch_runs.plan_json`` 时调用：兼容历史 run 里
-    字符串化的 ``depends_on``（``"['task-…']"``）并剪掉悬空/成环边，
-    让波次调度 / 级联 / 上游产出注入对存量计划同样生效。
+    只做 ``depends_on`` 容错归一（字符串化列表如 ``"['task-…']"`` →
+    ``["task-…"]``）并记录校验告警，**不剪边** —— 悬空/自依赖在运行期由
+    ``_states`` 过滤（上游产出注入与波次调度都按已派发状态取依赖），
+    成环由 ``find_cycle`` 在派发前拒绝；严格剪边校验在写入口
+    （:func:`sanitize_plan_graph` / ``validate_plan_graph``）执行。
     """
-    cleaned, warnings = sanitize_plan_graph(tasks)
-    if warnings and logger is not None:
+    cleaned = normalize_plan_items(tasks)
+    errors = validate_plan_graph(cleaned)
+    if errors and logger is not None:
         logger.warning(
-            "计划依赖图读侧清理 run=%s（%d 处）: %s",
+            "计划依赖图读侧告警 run=%s（%d 项）: %s",
             run_id,
-            len(warnings),
-            "; ".join(warnings[:5]),
+            len(errors),
+            "; ".join(errors[:5]),
         )
     return cleaned

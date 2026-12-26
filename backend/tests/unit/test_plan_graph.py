@@ -248,7 +248,7 @@ def test_upstream_results_block_reaches_done_dependency(tmp_path, monkeypatch):
     assert "### t1（researcher）" in block
 
 
-def test_sanitize_plan_tasks_logs_warnings():
+def test_sanitize_plan_tasks_normalizes_and_logs_warnings():
     class _Logger:
         def __init__(self):
             self.calls = []
@@ -258,9 +258,10 @@ def test_sanitize_plan_tasks_logs_warnings():
 
     logger = _Logger()
     cleaned = sanitize_plan_tasks(
-        [{"task_id": "t2", "depends_on": ["ghost"]}],
+        [{"task_id": "t2", "depends_on": "['t1', 'ghost']"}],
         logger=logger,
         run_id="orch-x",
     )
-    assert cleaned[0]["depends_on"] == []
+    # 容错归一保留原边（不剪边 —— 悬空依赖运行期由 _states 过滤）。
+    assert cleaned[0]["depends_on"] == ["t1", "ghost"]
     assert any("orch-x" in c and "悬空" in c for c in logger.calls)

@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.data.database import get_database
 from backend.domain.orch_events import RunEvent, RunEventType, make_event
+from backend.orchestration import dispatch_override
 from backend.orchestration.agent_executor import wrap_agent_runner
 from backend.orchestration.cascade import (
     CASCADE_POLICIES,
@@ -1733,12 +1734,10 @@ class ChatDispatcher(SubagentMessagingMixin):
             raw_schema = raw.get("output_schema")
             output_schema = raw_schema if isinstance(raw_schema, dict) else None
             if raw_task_id and raw_task_id in self._plan_by_id:
-                # P2-7 计划权威：goal/agent 以计划为准（计划卡
-                # 编辑在派发前生效的杠杆点）。depends_on 直接随 plan_json 透传。
                 plan_item = self._plan_by_id[raw_task_id]
                 task_id = raw_task_id
-                agent_id = str(plan_item.get("agent_id", raw.get("agent_id", "primary")))
-                goal = str(plan_item.get("goal", raw.get("goal", "")))
+                # M3: 调用参数与计划冲突 → 视为计划修订（不再静默丢弃修正）。
+                agent_id, goal = dispatch_override.apply_dispatch_overrides(plan_item, raw, self)
                 self._dispatched_plan_ids.add(task_id)
             elif raw_task_id:
                 # 未知 task_id（不在计划）→ 回退 tool-passed 值，允许 conductor 动态加任务。
@@ -1874,6 +1873,7 @@ class ChatDispatcher(SubagentMessagingMixin):
             states.append(state)
             self._emit_task_status(state)  # queued
 
+        dispatch_override.publish_plan_overrides(self)
         # P1 拓扑调度 (spec 2026-08-21): 派发前环预检 —— 拒单时未发任何
         # 子代理、仅 queued 事件。错误经工具层回传 conductor 可自纠重派。
         batch_plan_deps: Dict[str, List[str]] = {}
@@ -3412,6 +3412,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                 + (f"（{skipped} 已跳过）" if skipped else "")
                 + "。\n\n"
             )
+        header += getattr(self, "_dispatch_override_notice", "")
         # BU3 (round11): 预算触顶提示 —— 让 conductor 知道取消原因是预算
         # 而非失败，直接基于已有结果汇总。
         # BU11 (round21): 墙钟触顶标注 —— 与预算触顶同款措辞（互斥时墙钟优先）。
