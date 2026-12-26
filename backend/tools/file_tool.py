@@ -29,6 +29,7 @@ from backend.domain.risk import RiskClass
 from backend.domain.tool_policy import ToolPolicy
 from backend.office.allowed_paths import get_session_allowed_paths, is_allowed
 from backend.tools.context import current_tool_context
+from backend.tools.path_resolver import is_within_roots, resolve_tool_path
 
 from .base import BaseTool, ToolResult, ToolSchema
 from .file_guard import (
@@ -261,28 +262,21 @@ def _check_read_access(
     path: str,
     workspace_root: Optional[str],
     enforce_workspace: bool,
+    extra_roots: Tuple[str, ...] = (),
 ) -> Optional[ToolResult]:
-    """检查 READ 路径权限（workspace + allowed_paths）。
+    """检查 READ 路径权限（workspace + writable_roots + allowed_paths）。
 
     2026-09-17 allowed_paths 扩展: 路径不在 workspace 内时，检查当前 session
     绑定项目的 allowed_paths 规则。匹配任一规则 → 放行；否则拒绝。
-
-    Args:
-        path: 待检查的文件路径
-        workspace_root: workspace 根目录（可为 None）
-        enforce_workspace: 是否强制 workspace/allowed_paths 边界
-
-    Returns:
-        ``ToolResult(success=False)`` 表示拒绝；``None`` 表示放行
+    M5 (2026-12-26): 额外读根 ``extra_roots``（如子代理的可写 scratch）与
+    workspace_root 同等放行；包含判断统一走 ``is_within_roots``（严格
+    relative_to，消解符号链接）。
     """
     if not enforce_workspace:
         return None
 
-    # 延迟导入避免循环依赖
-    from .base import _is_safe_path
-
-    # 情况 1: 路径在 workspace 内 → 放行
-    if workspace_root and _is_safe_path(path, workspace_root):
+    # 情况 1: 路径在 workspace（或额外读根）内 → 放行
+    if workspace_root and is_within_roots(path, (workspace_root, *extra_roots)):
         return None
 
     # 情况 2: 检查 allowed_paths
@@ -297,15 +291,10 @@ def _check_read_access(
         )
         return None
 
-    # 拒绝
+    # 拒绝（空 allowed_paths 时给可行动提示）
     if workspace_root:
-        return ToolResult(
-            success=False,
-            error=(
-                f"path_outside_workspace: resolved path is not under {workspace_root} "
-                f"and not in project allowed_paths"
-            ),
-        )
+        hint = "" if allowed_paths else "（该工作区未登记为 project，allowed_paths 为空）"
+        return ToolResult(success=False, error=f"path_outside_workspace: resolved path is not under {workspace_root} and not in project allowed_paths{hint}")
     return None
 
 
@@ -396,12 +385,15 @@ class ReadFileTool(BaseTool):
         if "::" in path:
             return self._read_archive_entry(path, offset, limit)
 
-        # allowed_paths 扩展：使用统一的读取权限检查
+        # M5: 相对路径按声明的 workspace_root 解析（不再用进程 CWD）；
+        # allowed_paths 扩展：使用统一的读取权限检查。
+        if not via_reference:
+            path = resolve_tool_path(path, self._policy.workspace_root)
         blocked = (
             None
             if via_reference
             else _check_read_access(
-                path, self._policy.workspace_root, self._enforce_read_workspace
+                path, self._policy.workspace_root, self._enforce_read_workspace, self._policy.writable_roots
             )
         )
         if blocked is not None:
@@ -654,14 +646,16 @@ class WriteFileTool(BaseTool):
         LocalBridge P0: 凭据路径拒写；``expected_version`` 乐观锁校验。
         """
         root = self._policy.workspace_root
-        if root:
-            if not _path_within_workspace(path, root):
-                resolved = os.path.realpath(str(Path(path).expanduser()))
+        writable = tuple(self._policy.writable_roots)
+        if writable or root:
+            path = resolve_tool_path(path, writable[0] if writable else root)
+            allowed_roots = writable or (root,)
+            if not any(_path_within_workspace(path, r) for r in allowed_roots):
                 return ToolResult(
                     success=False,
                     error=(
-                        f"path_outside_workspace: 写入目标 resolve 后 ({resolved}) 不在 "
-                        f"workspace 根目录 ({root}) 之内，拒绝写入"
+                        f"path_outside_workspace: 写入目标 resolve 后 ({path}) 不在 "
+                        f"可写根 {list(allowed_roots)} 之内，拒绝写入"
                     ),
                 )
         else:
@@ -810,12 +804,15 @@ class ListDirTool(BaseTool):
         # P5 文件引用：权限检查前先把项目内虚拟路径翻译成真实目标
         path, via_reference = self._translate_virtual_path(path)
 
-        # allowed_paths 扩展：使用统一的读取权限检查
+        # M5: 相对路径按声明的 workspace_root 解析（不再用进程 CWD）；
+        # allowed_paths 扩展：使用统一的读取权限检查。
+        if not via_reference:
+            path = resolve_tool_path(path, self._policy.workspace_root)
         blocked = (
             None
             if via_reference
             else _check_read_access(
-                path, self._policy.workspace_root, self._enforce_read_workspace
+                path, self._policy.workspace_root, self._enforce_read_workspace, self._policy.writable_roots
             )
         )
         if blocked is not None:
@@ -828,7 +825,7 @@ class ListDirTool(BaseTool):
                 path,
             )
         try:
-            dir_path = Path(path).expanduser()
+            dir_path = Path(path)
 
             if not dir_path.exists():
                 return ToolResult(success=False, error=f"目录不存在: {path}")

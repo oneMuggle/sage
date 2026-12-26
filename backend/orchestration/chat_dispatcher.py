@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.data.database import get_database
 from backend.domain.orch_events import RunEvent, RunEventType, make_event
+from backend.orchestration import dispatch_override
 from backend.orchestration.agent_executor import wrap_agent_runner
 from backend.orchestration.cascade import (
     CASCADE_POLICIES,
@@ -38,6 +39,7 @@ from backend.orchestration.models import Lane, RecoveryPolicy, Task, TaskPacket
 from backend.orchestration.orch_settings import OrchSettings, load_orch_settings
 from backend.orchestration.pause_state import PauseState
 from backend.orchestration.plan_approval_gate import enforce_plan_approval
+from backend.orchestration.plan_graph import coerce_depends_on, sanitize_plan_tasks
 from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_hierarchy
 from backend.orchestration.plan_revisions import record_plan_revision
 from backend.orchestration.planner import normalize_plan_acceptance
@@ -59,6 +61,7 @@ from backend.orchestration.subagent_settlement import (
 )
 from backend.orchestration.task_board import TaskBoard
 from backend.orchestration.task_registry import TaskRegistry
+from backend.orchestration.task_settlement import apply_task_settlement
 from backend.orchestration.topology import (
     DependencyCycleError,
     build_waves,
@@ -819,7 +822,7 @@ class ChatDispatcher(SubagentMessagingMixin):
     def _plan_deps_map(self) -> Dict[str, List[str]]:
         """计划层依赖图 —— 环检测与波次重算共用。"""
         return {
-            tid: [str(d) for d in (item.get("depends_on") or [])]
+            tid: coerce_depends_on(item.get("depends_on"))
             for tid, item in self._plan_by_id.items()
         }
 
@@ -886,6 +889,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         fail-open：验证记录是增强信息，绝不阻塞聚合结果返回。
         """
         try:
+            from backend.orchestration.review import apply_verification_streak
+
+            verification = apply_verification_streak(self._plan_verification, verification)
             self._plan_verification = verification
             status = str(verification.get("status") or "FAIL")
             self._persist_plan(f"verify:{status}")
@@ -1337,7 +1343,7 @@ class ChatDispatcher(SubagentMessagingMixin):
             run = self._orch_run_repo.get(self.run_id)
             if run and run.plan_json:
                 raw = json.loads(run.plan_json)
-                tasks = raw.get("tasks", []) if isinstance(raw, dict) else []
+                tasks = sanitize_plan_tasks(raw.get("tasks", []) if isinstance(raw, dict) else [], logger=logger, run_id=self.run_id)
                 self._plan_by_id = {
                     t["task_id"]: t
                     for t in tasks
@@ -1731,12 +1737,10 @@ class ChatDispatcher(SubagentMessagingMixin):
             raw_schema = raw.get("output_schema")
             output_schema = raw_schema if isinstance(raw_schema, dict) else None
             if raw_task_id and raw_task_id in self._plan_by_id:
-                # P2-7 计划权威：goal/agent 以计划为准（计划卡
-                # 编辑在派发前生效的杠杆点）。depends_on 直接随 plan_json 透传。
                 plan_item = self._plan_by_id[raw_task_id]
                 task_id = raw_task_id
-                agent_id = str(plan_item.get("agent_id", raw.get("agent_id", "primary")))
-                goal = str(plan_item.get("goal", raw.get("goal", "")))
+                # M3: 调用参数与计划冲突 → 视为计划修订（不再静默丢弃修正）。
+                agent_id, goal = dispatch_override.apply_dispatch_overrides(plan_item, raw, self)
                 self._dispatched_plan_ids.add(task_id)
             elif raw_task_id:
                 # 未知 task_id（不在计划）→ 回退 tool-passed 值，允许 conductor 动态加任务。
@@ -1872,16 +1876,14 @@ class ChatDispatcher(SubagentMessagingMixin):
             states.append(state)
             self._emit_task_status(state)  # queued
 
+        dispatch_override.publish_plan_overrides(self)
         # P1 拓扑调度 (spec 2026-08-21): 派发前环预检 —— 拒单时未发任何
         # 子代理、仅 queued 事件。错误经工具层回传 conductor 可自纠重派。
         batch_plan_deps: Dict[str, List[str]] = {}
         for raw_item in tasks:
             rid = raw_item.get("task_id")
             if rid and rid in self._plan_by_id:
-                batch_plan_deps[str(rid)] = [
-                    str(d)
-                    for d in (self._plan_by_id[rid].get("depends_on") or [])
-                ]
+                batch_plan_deps[str(rid)] = coerce_depends_on(self._plan_by_id[rid].get("depends_on"))
         cycle = find_cycle(batch_plan_deps)
         if cycle:
             raise ValueError(
@@ -2039,8 +2041,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                         )
                     else:
                         content = await self._run_subagent(state)
-                    state.status = "done"
-                    state.output = content
+                    apply_task_settlement(state, content)
                     # P2-S：任务成功 → 消费 queued（new_followup）消息转 followup。
                     self._consume_queued_messages(state)
                 except asyncio.TimeoutError:  # noqa: UP041 — py3.8 下 ≠ 内建 TimeoutError
@@ -2096,7 +2097,7 @@ class ChatDispatcher(SubagentMessagingMixin):
         for state in states:
             plan_item = self._plan_by_id.get(state.task_id)
             raw_deps = (
-                [str(d) for d in (plan_item.get("depends_on") or [])]
+                coerce_depends_on(plan_item.get("depends_on"))
                 if plan_item
                 else []
             )
@@ -2355,8 +2356,8 @@ class ChatDispatcher(SubagentMessagingMixin):
         item = self._plan_by_id.get(task_id)
         if not isinstance(item, dict):
             return ""
-        deps = item.get("depends_on")
-        if not isinstance(deps, list) or not deps:
+        deps = coerce_depends_on(item.get("depends_on"))
+        if not deps:
             return ""
         parts: List[str] = []
         for dep in deps:
@@ -2399,6 +2400,7 @@ class ChatDispatcher(SubagentMessagingMixin):
             "agent_id": state.agent_id,
             "scratch_dir": str(scratch_dir),
             "workspace_dir": str(workspace_dir) if workspace_dir else None,
+            "session_workspace": self.workspace_root,
         }
         if state.acceptance_criteria:
             # P2（2026-12-18）：计划验收标准透传给 LaneExecutor/task_review。
@@ -3413,6 +3415,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                 + (f"（{skipped} 已跳过）" if skipped else "")
                 + "。\n\n"
             )
+        header += getattr(self, "_dispatch_override_notice", "")
         # BU3 (round11): 预算触顶提示 —— 让 conductor 知道取消原因是预算
         # 而非失败，直接基于已有结果汇总。
         # BU11 (round21): 墙钟触顶标注 —— 与预算触顶同款措辞（互斥时墙钟优先）。
@@ -3644,14 +3647,11 @@ class ChatDispatcher(SubagentMessagingMixin):
             # gate 分支与 reviewer 分支同一不变量：验证失败绝不阻塞聚合。
             try:
                 self._stamp_review_verdict(states, "fail", 0)
-                self._emit_task_review(
-                    f"task-review-{self.run_id}",
-                    "fail",
-                    0,
-                    f"确定性门禁：{gate.get('reason')}",
-                )
+                self._emit_task_review(f"task-review-{self.run_id}", "fail", 0, f"确定性门禁：{gate.get('reason')}")
                 self._record_plan_verification(gate)
-                return aggregated + build_deterministic_block(gate)
+                from backend.orchestration.review import verification_escalation_note as _esc_note
+
+                return aggregated + build_deterministic_block(gate) + _esc_note(self._plan_verification)
             except Exception as exc:  # noqa: BLE001 — 验证记录失败降级
                 logger.warning("确定性验证记录失败，跳过: %s", exc)
                 return aggregated
@@ -3681,10 +3681,10 @@ class ChatDispatcher(SubagentMessagingMixin):
             )
             # C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL +
             # evidence）写回 plan_json 与 plan_updated。
-            from backend.orchestration.review import build_plan_verification
+            from backend.orchestration import review as _review
 
-            self._record_plan_verification(build_plan_verification(review))
-            return aggregated + review["block"]
+            self._record_plan_verification(_review.build_plan_verification(review))
+            return aggregated + review["block"] + _review.verification_escalation_note(self._plan_verification)
         except Exception as exc:  # noqa: BLE001 — 复核失败降级
             logger.warning("编排复核失败，跳过验证: %s", exc)
             return aggregated

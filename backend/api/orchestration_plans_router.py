@@ -94,10 +94,28 @@ def update_plan(run_id: str, body: PlanUpdateRequest) -> Dict[str, Any]:
     if isinstance(complexity_v, str) and complexity_v.strip():
         existing_complexity = complexity_v.strip().lower()
     reasoning = body.reasoning if body.reasoning is not None else existing_reasoning
+    # M2 (2026-12-26): 依赖图归一 + 严格校验 —— 悬空/自依赖/成环直接 422，
+    # 不再静默落库（对照 deepseek-harness assertTaskGraphCandidate /
+    # hermes initial_task_state 拒绝 unknown parent）。
+    from backend.orchestration.plan_graph import (
+        normalize_plan_items,
+        validate_plan_graph,
+    )
+
+    plan_tasks = normalize_plan_items(body.plan)
+    graph_errors = validate_plan_graph(plan_tasks)
+    if graph_errors:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_plan_graph",
+                "errors": graph_errors,
+            },
+        )
     # A1（2026-12-05）：基于原 dict 更新（保留 verification/team 等未知字段），
     # revision 自增；旧实现整盘重建会静默丢失 verification。
     new_plan: Dict[str, Any] = dict(prev)
-    new_plan["tasks"] = body.plan
+    new_plan["tasks"] = plan_tasks
     new_plan["reasoning"] = reasoning
     # M8（2026-12-04）：门禁依赖 message 级复杂度结论，
     # 修订计划时必须保留原始 ``complexity`` —— 否则用户编辑后门禁失效。
@@ -110,7 +128,7 @@ def update_plan(run_id: str, body: PlanUpdateRequest) -> Dict[str, Any]:
     return {
         "ok": True,
         "run_id": run_id,
-        "plan": body.plan,
+        "plan": plan_tasks,
         "revision": current_revision + 1,
     }
 

@@ -9,6 +9,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from backend.agents.code_analyst import code_analyst_profile as _code_analyst_profile
+
 # 工具名单一来源（防漂移）：种子白名单的工具名一律从这里组合，
 # 不写字面量 —— 历史两次漂移（terminal、file_read）见 tool_names 模块注释。
 from backend.domain.tool_names import (
@@ -152,9 +154,8 @@ _PRIMARY_SEED_TOOLS = (
     # 生成 / 校验期刊模板成稿。fill/generate 是 WRITE_LOCAL；parse/validate
     # 是 READ。doc_id/spec_id 模式都需工作区绑定。
     *JOURNAL_TOOLS,
-    # 2026-09-04: 本地开发环境助手 — 只拿探测+诊断（READ 类，coordinator
-    # 安全）; runtime_exec 不放 primary（EXEC，与 PR #396 coordinator/executor
-    # 边界一致 —— primary 不直接执行，由 coder 子代理委派）。
+    # 2026-09-04: 本地开发环境助手 — 只拿探测+诊断（READ 类，coordinator 安全）;
+    # runtime_exec 不放 primary（EXEC —— primary 不直接执行，由 coder 委派）。
     *RUNTIME_PROBE_TOOLS,
     # D1: bash 三件套尾部追加。
     *EXEC_TOOLS,
@@ -606,8 +607,7 @@ def create_default_agents() -> List[AgentProfile]:
             role="slide-deck-creator",
             description="把材料/大纲做成结构化的 .pptx 演示文稿（汇报、课件、路演）",
             # 工作流门禁与硬约束见 PPT_MAKER_SYSTEM_PROMPT；流程细节沉淀在
-            # shipped 技能 ppt-making（skills/skill_md/shipped/）。新 id 经
-            # ensure_default_agents「缺失即插」进存量 DB，无需迁移链。
+            # shipped 技能 ppt-making；新 id 经 ensure_default_agents 缺失即插。
             system_prompt=PPT_MAKER_SYSTEM_PROMPT,
             tools=list(_PPT_MAKER_SEED_TOOLS),
             memory_access=["semantic"],
@@ -629,9 +629,9 @@ def create_default_agents() -> List[AgentProfile]:
             ),
             tools=[],
         ),
-        # 2026-11-07 feat/sage-guide-specialist：Sage 自身专家，默认启用。
-        # 存量 DB 由 ensure_default_agents()「缺则插」自动补齐。
+        # 2026-11-07 feat/sage-guide-specialist：Sage 自身专家，默认启用；存量 DB 缺则插。
         _sage_guide_profile(),
+        _code_analyst_profile(),  # M4: 只读代码分析角色（code_analyst.py）
     ]
 
 

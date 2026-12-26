@@ -18,7 +18,7 @@ def test_builtin_gather_analyze_report():
     assert [s.id for s in t.stages] == ["t1", "t2", "t3"]
     assert t.stages[2].depends_on == ["t1", "t2"]
     # 全 stage 用可派发角色（偏差 2：gather/analyze 不存在 → researcher/writer）
-    assert all(s.agent_id in {"researcher", "writer", "coder", "reviewer"} for s in t.stages)
+    assert all(s.agent_id in {"researcher", "writer", "coder", "reviewer", "code-analyst"} for s in t.stages)
 
 
 def test_get_unknown_returns_none():

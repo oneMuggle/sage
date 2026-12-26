@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from backend.orchestration.plan_graph import coerce_depends_on
 from backend.orchestration.topology import DependencyCycleError, build_waves
 
 #: 单任务写范围条目上限（防病态 LLM 输出撑爆 plan_json / 事件载荷）。
@@ -126,7 +127,8 @@ def detect_plan_write_overlaps(plan_items: Any) -> Dict[str, List[str]]:
         return {}
     deps_by_id: Dict[str, List[str]] = {}
     for item in items:
-        raw_deps = item.get("depends_on") or []
+        # M2 (2026-12-26): 统一依赖归一（兼容字符串化 depends_on）。
+        raw_deps = coerce_depends_on(item.get("depends_on"))
         deps_by_id[item["task_id"]] = [
             dep for dep in raw_deps if isinstance(dep, str)
         ]

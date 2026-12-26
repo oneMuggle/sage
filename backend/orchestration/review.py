@@ -342,3 +342,43 @@ def build_plan_verification(review: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(gate, str) and gate:
         record["gate"] = gate
     return record
+
+
+def apply_verification_streak(
+    prev: Optional[Dict[str, Any]], verification: Dict[str, Any]
+) -> Dict[str, Any]:
+    """M8 (2026-12-26): FAIL 连续计数（bounded retry 依据）；非 FAIL 清零。
+
+    返回新 dict（不改入参）—— 在 ``_record_plan_verification`` 里与上一轮
+    ``_plan_verification`` 合并，写入 key ``failure_streak: int``。
+    """
+    merged = dict(verification)
+    prev_streak = 0
+    if isinstance(prev, dict):
+        try:
+            prev_streak = int(prev.get("failure_streak", 0) or 0)
+        except (TypeError, ValueError):
+            prev_streak = 0
+    merged["failure_streak"] = (
+        prev_streak + 1 if str(merged.get("status")) == "FAIL" else 0
+    )
+    return merged
+
+
+def verification_escalation_note(
+    verification: Optional[Dict[str, Any]], limit: int = 2
+) -> str:
+    """FAIL 连续达上限 → 暂停自动重试并请用户确认的指令块（否则空串）。"""
+    v = verification or {}
+    if str(v.get("status")) != "FAIL":
+        return ""
+    try:
+        streak = int(v.get("failure_streak", 0) or 0)
+    except (TypeError, ValueError):
+        streak = 0
+    if streak < limit:
+        return ""
+    return (
+        f"\n- ⚠ 验证已连续 {streak} 次 FAIL（上限 {limit}）：请停止重试并向用户"
+        "确认处置方向（补充权限/收窄目标/人工接管），禁止把 FAIL 当成功汇总。\n"
+    )

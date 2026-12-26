@@ -1054,6 +1054,20 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     logger.warning("编排语义判定失败，降级 single: %s", exc)
                     mode = "single"
             if mode == "multi":
+                # M6 (2026-12-26): 会话工作区绑定守卫 —— 用户消息点名绝对路径与
+                # 当前绑定不一致 → 自动重绑（f62999e2：绑定校对稿工区、任务在仓库）。
+                try:
+                    from backend.office.workspace_binding_guard import (
+                        sync_session_workspace_with_message,
+                    )
+
+                    _rebind = sync_session_workspace_with_message(
+                        get_database().get_connection(), data.session_id, data.message
+                    )
+                    if _rebind:
+                        logger.info("会话工作区按消息路径重绑: %s", _rebind)
+                except Exception as rebind_exc:  # noqa: BLE001 — 守卫增强不阻塞
+                    logger.debug("工作区绑定守卫失败: %s", rebind_exc)
                 from backend.orchestration.chat_dispatcher import _ACTIVE_DISPATCHERS
                 from backend.orchestration.planner import Planner
                 from backend.orchestration.scout_facts import (
@@ -1138,6 +1152,25 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 # 后续事实账本注入与会话引用仍然生效。
                                 preflight_context = {}
                                 _scout_detail = None
+                            # M10 (2026-12-26): 确定性路径探测（无 LLM）—— 消息点名路径 +
+                            # 会话工作区可读性进 planner context，防 scout 误判污染规划。
+                            try:
+                                from backend.office.session_workspace import (
+                                    get_workspace_binding,
+                                )
+                                from backend.orchestration.path_probe import (
+                                    probe_message_paths,
+                                )
+
+                                _binding = get_workspace_binding(
+                                    get_database().get_connection(), data.session_id
+                                )
+                                preflight_context["path_probe"] = probe_message_paths(
+                                    data.message,
+                                    _binding.workspace_path if _binding else None,
+                                )
+                            except Exception as probe_exc:  # noqa: BLE001 — 增强不阻塞
+                                logger.debug("路径探测失败: %s", probe_exc)
                             # M12 + 2026-12-05：事实账本**无条件**回读 ——
                             # preflight 未产出 context 时也要把同会话已入账的
                             # active/contested 事实注入拆解上下文。
@@ -1221,102 +1254,16 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     mode = "single"
                 if mode == "multi":
                     # 归一为 {task_id, agent_id, goal, depends_on} 列表 —— 下游
-                    # plan_block / init / task_plan 事件同构。override 路径透传
-                    # 自带 task_id；decompose 路径从 Task 对象重新编号 t1..tN。
-                    from backend.orchestration.planner import (
-                        normalize_plan_acceptance,
+                    # plan_block / init / task_plan 事件同构。构造 / 层级归一 /
+                    # 依赖图校验 / 写范围注解抽到 orchestration.plan_items（M2，
+                    # 含 blocked_by → tN 映射修复与架构棘轮减负）。
+                    from backend.orchestration.plan_items import build_plan_items
+
+                    plan_items: List[Dict[str, Any]] = build_plan_items(
+                        plan_override=data.plan_override,
+                        plan_tasks=plan_tasks,
+                        logger=logger,
                     )
-                    from backend.orchestration.write_scope import (
-                        annotate_plan_write_overlaps,
-                        normalize_write_scopes,
-                    )
-
-                    plan_items: List[Dict[str, Any]]
-                    if data.plan_override:
-                        plan_items = [
-                            {
-                                "task_id": str(it["task_id"]),
-                                "agent_id": str(it.get("agent_id", "primary")),
-                                "goal": str(it.get("goal", "")),
-                                "depends_on": list(it.get("depends_on") or []),
-                                # 层级透传（override 可带 parent；depth 由下方
-                                # 归一化统一重算，客户端值不作权威）。
-                                "parent_task_id": it.get("parent_task_id"),
-                                # M3.3: 预估字段透传（缺省 None，前端可选展示）。
-                                "estimated_iterations": it.get("estimated_iterations"),
-                                "complexity": it.get("complexity"),
-                                # P1-5（2026-12-11）：写范围（告警用，不做硬锁）。
-                                "writes": normalize_write_scopes(it.get("writes")),
-                                # P2（2026-12-18）：验收标准透传（override 可选）。
-                                "acceptance": normalize_plan_acceptance(
-                                    it.get("acceptance")
-                                ),
-                            }
-                            for it in data.plan_override
-                        ]
-                    else:
-                        # 任务层级（spec 2026-09-19）：Task 的 parent 是真实
-                        # task_id，计划项用 t1..tN 编号 → 需要索引映射后透传，
-                        # 否则前端树与 dispatcher 都拿不到父子关系。
-                        _index_by_task_id = {
-                            t.task_id: f"t{i}"
-                            for i, t in enumerate(plan_tasks, 1)
-                        }
-                        plan_items = [
-                            {
-                                "task_id": f"t{i}",
-                                "agent_id": t.parameters.get("agent_hint", "primary"),
-                                "goal": t.description or t.name,
-                                "depends_on": list(t.blocked_by),
-                                "parent_task_id": (
-                                    _index_by_task_id.get(t.parent_task_id)
-                                    if getattr(t, "parent_task_id", None)
-                                    else None
-                                ),
-                                "depth": int(getattr(t, "depth", 0) or 0),
-                                # M3.3: Planner 预估（缺省 None，前端可选展示）。
-                                "estimated_iterations": t.parameters.get(
-                                    "estimated_iterations"
-                                ),
-                                "complexity": t.parameters.get("complexity"),
-                                # P1-5（2026-12-11）：写范围（planner 可选声明）。
-                                "writes": list(t.parameters.get("writes") or []),
-                                # P2（2026-12-18）：模板验收标准透传（可选）。
-                                "acceptance": normalize_plan_acceptance(
-                                    t.parameters.get("acceptance")
-                                ),
-                            }
-                            for i, t in enumerate(plan_tasks, 1)
-                        ]
-                    # 层级归一化（spec 2026-09-19）：depth 以后端计算为准，
-                    # override 传入值不采信；坏引用/超深 fail-open 剪枝为根。
-                    try:
-                        from backend.orchestration.plan_hierarchy import (
-                            normalize_task_hierarchy,
-                        )
-
-                        plan_items = normalize_task_hierarchy(plan_items)
-                    except Exception as hierarchy_err:  # noqa: BLE001 — 降级铁律
-                        logger.warning(
-                            "计划层级归一化失败，回落无层级: %s", hierarchy_err
-                        )
-                        plan_items = [
-                            {
-                                k: v
-                                for k, v in item.items()
-                                if k not in {"depth", "parent_task_id"}
-                            }
-                            for item in plan_items
-                        ]
-
-                    # P1-5（2026-12-11）：波内写范围重叠注解 —— 计划卡在派发
-                    # 前即可见徽章。仅告警（不改调度/不加依赖），失败降级跳过。
-                    try:
-                        annotate_plan_write_overlaps(plan_items)
-                    except Exception as scope_err:  # noqa: BLE001 — 告警增强
-                        logger.warning(
-                            "写范围重叠检测失败，跳过: %s", scope_err
-                        )
 
                     # Phase 3 (2026-10-28): 步骤级确认 —— 开启时对计划条目跑
                     # confirm_marker 规则引擎（零 LLM/零网络），命中破坏性/不可逆

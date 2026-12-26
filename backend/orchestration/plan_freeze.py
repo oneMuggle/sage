@@ -14,6 +14,8 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
+from backend.orchestration.plan_graph import coerce_depends_on
+
 #: 冻结快照序列化上限（minimax 512KiB 同量级；正常计划 ≪ 32KB）。
 MAX_FROZEN_PLAN_BYTES = 512 * 1024
 
@@ -171,7 +173,7 @@ def build_compacted_plan_block(
         goal = " ".join(str(task.get("goal") or "").split())
         if len(goal) > goal_max_chars:
             goal = goal[: goal_max_chars - 1] + "…"
-        deps = [str(dep) for dep in (task.get("depends_on") or []) if str(dep)]
+        deps = [str(dep) for dep in coerce_depends_on(task.get("depends_on")) if str(dep)]
         dep_suffix = f"（依赖 {', '.join(deps)}）" if deps else ""
         lines.append(f"- {index}. [{agent}] {task_id}: {goal}{dep_suffix}")
     return "\n".join(lines)

@@ -30,6 +30,7 @@ from backend.data.database import (  # noqa: F401 — _SQLITE_LOCK 由测试与�
 from backend.data.orch_run_repo import OrchRun, OrchRunRepository
 from backend.data.orch_task_repo import OrchTaskRepository
 from backend.data.usage_cost_repo import UsageCostRepository
+from backend.orchestration.plan_graph import coerce_depends_on
 from backend.orchestration.plan_revisions import write_plan_markdown
 
 router = APIRouter(prefix="/orch", tags=["orchestration-runs"])
@@ -246,8 +247,7 @@ def rerun_failed(
             if not isinstance(it, dict):
                 continue
             tid = str(it.get("task_id") or f"t{i + 1}")
-            raw = it.get("depends_on")
-            deps_of[tid] = [str(d) for d in raw] if isinstance(raw, list) else []
+            deps_of[tid] = coerce_depends_on(it.get("depends_on"))
         for tid in payload.task_ids:
             if tid not in plan_ids:
                 raise HTTPException(status_code=404, detail=f"task not found: {tid}")
@@ -292,9 +292,9 @@ def rerun_failed(
                 item.get("agent_id") or task.get("agent_id") or "primary"
             ),
         }
-        deps = item.get("depends_on")
-        if isinstance(deps, list) and deps:
-            entry["depends_on"] = [str(d) for d in deps]
+        deps = coerce_depends_on(item.get("depends_on"))
+        if deps:
+            entry["depends_on"] = deps
         # 重跑保留层级（spec 2026-09-19）：否则重跑后的任务树退化为平铺。
         if item.get("parent_task_id"):
             entry["parent_task_id"] = str(item["parent_task_id"])

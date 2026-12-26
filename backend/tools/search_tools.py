@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from backend.domain.tool_policy import ToolPolicy
+from backend.tools.path_resolver import resolve_tool_path
 
 from .base import BaseTool, ToolResult, ToolSchema
 from .file_tool import MAX_READ_SIZE_BYTES, _contains_binary_marker, detect_bom_encoding
@@ -65,7 +66,8 @@ def _resolve_search_root(tool: BaseTool, path: Optional[str]) -> Tuple[Optional[
     调用方直接返回该错误结果。
     """
     if path:
-        root = str(Path(path).expanduser())
+        # M5: 相对路径按声明的 workspace_root 解析（不再用进程 CWD）。
+        root = resolve_tool_path(path, tool._policy.workspace_root)  # noqa: SLF001
         if not Path(root).exists():
             return None, ToolResult(success=False, error=f"搜索路径不存在: {path}")
         if not Path(root).is_dir():
