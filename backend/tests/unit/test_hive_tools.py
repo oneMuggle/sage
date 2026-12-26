@@ -11,9 +11,12 @@ from typing import Any, Dict, List
 import pytest
 
 from backend.domain.risk import RiskClass
+from backend.orchestration.hive.room_service import HiveRoomService
 from backend.tools.hive_tools import (
+    HIVE_DISPATCH_TOOL_NAME,
     HIVE_ROOM_TOOL_NAMES,
     HiveRoomAddTaskTool,
+    HiveRoomDispatchNextTool,
     HiveRoomFinishTool,
     HiveRoomNextOfferTool,
     HiveRoomOpenTool,
@@ -225,3 +228,142 @@ def test_register_hive_tools_idempotent_and_defensive():
     # profile.tools 为 None（无白名单）→ 仍注册成功
     agent_none = _FakeAgent(registry=_FakeRegistry(), tools=None)
     assert register_hive_tools(agent_none) is True
+
+
+# ---------------------------------------------------------------------------
+# P1-3: hive_room_dispatch_next
+# ---------------------------------------------------------------------------
+
+
+class _DispState:
+    def __init__(self, status, output="", error=None, reports=None):
+        self.status = status
+        self.output = output
+        self.error = error
+        self.reports = reports
+
+
+class _FakeDispatcher:
+    def __init__(self, outcome="done"):
+        self.outcome = outcome
+        self.calls = []
+        self._states = {}
+
+    async def dispatch(self, tasks):
+        self.calls.append(tasks)
+        tid = tasks[0]["task_id"]
+        if self.outcome == "done":
+            self._states[tid] = _DispState(
+                "done",
+                output="盘完了：共 42 个文件",
+                reports=[{"summary": "结构盘点完成", "status": "success"}],
+            )
+            return "aggregated"
+        if self.outcome == "failed":
+            self._states[tid] = _DispState("failed", error="boom: 子代理失败")
+            return "aggregated"
+        raise RuntimeError("budget_exceeded")
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_next_done_writes_back_report_summary():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(
+        room_id=room_id, title="结构盘点", details="看目录"
+    )
+    dispatcher = _FakeDispatcher("done")
+    res = await HiveRoomDispatchNextTool(dispatcher).execute(room_id=room_id)
+    assert res.success is True
+    assert res.content["outcome"] == "done"
+    assert res.content["output_summary"] == "结构盘点完成"
+    assert res.content["offer"] == {
+        "task_id": "t1",
+        "seat_id": "s1",
+        "why": "offer",
+    }
+    call = dispatcher.calls[0][0]
+    assert call["task_id"] == "room-t1"
+    assert call["agent_id"] == "researcher"
+    assert "「分析仓库」" in call["goal"]
+    assert "结构盘点" in call["goal"]
+    view = HiveRoomService().view(room_id)
+    task = view["tasks"]["t1"]
+    assert task["state"] == "done"
+    assert task["assignee"] == "s1"
+    assert task["report"]["summary"] == "结构盘点完成"
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_next_trouble_releases_and_failover_to_next_seat():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    failed = _FakeDispatcher("failed")
+    res = await HiveRoomDispatchNextTool(failed).execute(room_id=room_id)
+    assert res.content["outcome"] == "trouble"
+    view = HiveRoomService().view(room_id)
+    task = view["tasks"]["t1"]
+    assert task["state"] == "open"
+    assert task["tried"] == ["s1"]
+
+    # 下一次派活自动换座（s1 已 tried → s2）
+    ok = _FakeDispatcher("done")
+    res2 = await HiveRoomDispatchNextTool(ok).execute(room_id=room_id)
+    assert res2.content["offer"]["seat_id"] == "s2"
+    assert ok.calls[0][0]["agent_id"] == "writer"
+    assert res2.content["outcome"] == "done"
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_next_none_when_no_ready():
+    room_id = _open_room()
+    res = await HiveRoomDispatchNextTool(_FakeDispatcher("done")).execute(
+        room_id=room_id
+    )
+    assert res.success is True
+    assert res.content["offer"] is None
+    assert res.content["outcome"] == "none"
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_next_exception_marks_trouble():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    boom = _FakeDispatcher("raise")
+    res = await HiveRoomDispatchNextTool(boom).execute(room_id=room_id)
+    assert res.content["outcome"] == "error"
+    assert "budget_exceeded" in res.content["error"]
+    task = HiveRoomService().view(room_id)["tasks"]["t1"]
+    assert task["state"] == "open"
+    assert task["tried"] == ["s1"]
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_next_conflict_when_cas_loses():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+
+    class _StaleService(HiveRoomService):
+        def change_task(self, room_id, task_id, change, **kwargs):
+            # 模拟 CAS 落选：返回原 view（任务仍是 open，非 doing）
+            return self.view(room_id)
+
+    svc = _StaleService()
+    res = await HiveRoomDispatchNextTool(
+        _FakeDispatcher("done"), service=svc
+    ).execute(room_id=room_id)
+    assert res.content["outcome"] == "conflict"
+    assert res.content["offer"]["task_id"] == "t1"
+
+
+def test_register_hive_tools_with_dispatcher_adds_dispatch_tool():
+    registry = _FakeRegistry()
+    agent = _FakeAgent(registry=registry)
+    assert register_hive_tools(agent, _FakeDispatcher()) is True
+    assert HIVE_DISPATCH_TOOL_NAME in registry.names
+    assert HIVE_DISPATCH_TOOL_NAME in agent.profile["tools"]
+    assert len(registry.names) == len(HIVE_ROOM_TOOL_NAMES) + 1
+    # 无 dispatch 能力的 dispatcher → 不注册派发工具
+    registry2 = _FakeRegistry()
+    agent2 = _FakeAgent(registry=registry2)
+    assert register_hive_tools(agent2, object()) is True
+    assert HIVE_DISPATCH_TOOL_NAME not in registry2.names

@@ -1369,7 +1369,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     # 运行时动态注册（含 profile 白名单追加）。
                     from backend.tools.hive_tools import register_hive_tools
 
-                    register_hive_tools(agent)
+                    register_hive_tools(agent, dispatcher)
                     # P2（2026-12-19）：可选 workflow 脚本工具 —— 默认关
                     # （SAGE_WORKFLOW_SCRIPTS=1 开启），避免默认请求多背 schema。
                     from backend.tools.workflow_script_tool import (
