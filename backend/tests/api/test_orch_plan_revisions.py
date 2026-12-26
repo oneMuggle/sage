@@ -354,3 +354,32 @@ async def test_export_plan_markdown_500_when_write_fails(monkeypatch):
     async with _client() as ac:
         resp = await ac.post(MARKDOWN_PATH.format(run_id=run.run_id))
     assert resp.status_code == 500
+
+
+@pytest.mark.asyncio()
+async def test_update_plan_rejects_invalid_depends_on_graph():
+    """M2：悬空依赖 / 自依赖 / 成环 → 422，不落库（f62999e2 全断链回归）。"""
+    run = _make_run("run-m8-invalid-graph")
+    async with _client() as ac:
+        resp = await ac.post(
+            PLAN_PATH.format(run_id=run.run_id),
+            json={
+                "plan": [
+                    {"task_id": "t1", "agent_id": "primary", "goal": "g1"},
+                    {
+                        "task_id": "t2",
+                        "agent_id": "researcher",
+                        "goal": "g2",
+                        # 悬空：计划里没有该 task_id
+                        "depends_on": ["task-4b4dc1e88931"],
+                    },
+                ],
+            },
+        )
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail["code"] == "invalid_plan_graph"
+    assert any("悬空依赖" in e for e in detail["errors"])
+    # 校验失败不得落库：库里计划仍是原始单任务
+    stored = json.loads(OrchRunRepository().get(run.run_id).plan_json)
+    assert [t["task_id"] for t in stored["tasks"]] == ["t1"]

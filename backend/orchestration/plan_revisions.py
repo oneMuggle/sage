@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from backend.data.database import get_database
+from backend.orchestration.plan_graph import coerce_depends_on
 
 
 def record_plan_revision(
@@ -100,7 +101,7 @@ def plan_to_markdown(run_id: str, plan_json: str) -> str:
         task_id = task.get("task_id", f"t{i}")
         agent = task.get("agent_id", "?")
         goal = task.get("goal", "")
-        deps = task.get("depends_on", [])
+        deps = coerce_depends_on(task.get("depends_on"))
         lines.append(f"### {task_id}  [{agent}]")
         lines.append(f"\n{goal}\n")
         if deps:

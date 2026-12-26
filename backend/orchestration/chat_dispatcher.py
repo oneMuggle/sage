@@ -38,6 +38,7 @@ from backend.orchestration.models import Lane, RecoveryPolicy, Task, TaskPacket
 from backend.orchestration.orch_settings import OrchSettings, load_orch_settings
 from backend.orchestration.pause_state import PauseState
 from backend.orchestration.plan_approval_gate import enforce_plan_approval
+from backend.orchestration.plan_graph import coerce_depends_on, sanitize_plan_tasks
 from backend.orchestration.plan_hierarchy import HierarchyError, normalize_task_hierarchy
 from backend.orchestration.plan_revisions import record_plan_revision
 from backend.orchestration.planner import normalize_plan_acceptance
@@ -819,7 +820,7 @@ class ChatDispatcher(SubagentMessagingMixin):
     def _plan_deps_map(self) -> Dict[str, List[str]]:
         """计划层依赖图 —— 环检测与波次重算共用。"""
         return {
-            tid: [str(d) for d in (item.get("depends_on") or [])]
+            tid: coerce_depends_on(item.get("depends_on"))
             for tid, item in self._plan_by_id.items()
         }
 
@@ -1338,6 +1339,7 @@ class ChatDispatcher(SubagentMessagingMixin):
             if run and run.plan_json:
                 raw = json.loads(run.plan_json)
                 tasks = raw.get("tasks", []) if isinstance(raw, dict) else []
+                tasks = sanitize_plan_tasks(tasks, logger=logger, run_id=self.run_id)
                 self._plan_by_id = {
                     t["task_id"]: t
                     for t in tasks
@@ -1878,10 +1880,7 @@ class ChatDispatcher(SubagentMessagingMixin):
         for raw_item in tasks:
             rid = raw_item.get("task_id")
             if rid and rid in self._plan_by_id:
-                batch_plan_deps[str(rid)] = [
-                    str(d)
-                    for d in (self._plan_by_id[rid].get("depends_on") or [])
-                ]
+                batch_plan_deps[str(rid)] = coerce_depends_on(self._plan_by_id[rid].get("depends_on"))
         cycle = find_cycle(batch_plan_deps)
         if cycle:
             raise ValueError(
@@ -2096,7 +2095,7 @@ class ChatDispatcher(SubagentMessagingMixin):
         for state in states:
             plan_item = self._plan_by_id.get(state.task_id)
             raw_deps = (
-                [str(d) for d in (plan_item.get("depends_on") or [])]
+                coerce_depends_on(plan_item.get("depends_on"))
                 if plan_item
                 else []
             )
@@ -2355,8 +2354,8 @@ class ChatDispatcher(SubagentMessagingMixin):
         item = self._plan_by_id.get(task_id)
         if not isinstance(item, dict):
             return ""
-        deps = item.get("depends_on")
-        if not isinstance(deps, list) or not deps:
+        deps = coerce_depends_on(item.get("depends_on"))
+        if not deps:
             return ""
         parts: List[str] = []
         for dep in deps:
