@@ -144,18 +144,18 @@
 ## 6. 实施步骤（可独立验证的里程碑）
 
 - [x] M0 复盘取证（本文件 §2/§3）
-- [ ] M1 async 工具执行统一 + `report`/`collect_subagents` 回归测试（#1）
-- [ ] M2 计划依赖图映射修复 + `validate_plan_graph` 接入所有计划入口 + 历史数据迁移（#2）
-- [ ] M3 conductor 覆盖计划走修订通道（#3）
-- [ ] M4 角色能力预检 + `code-analyst` 只读角色 + planner/template 修正（#4）
-- [ ] M5 工区/路径 resolver 统一、scout 使用会话工区、allowed_paths 可行动报错（#5）
-- [ ] M6 会话工作区绑定校验 + 路径失配确认 + project 行校验（#6）
-- [ ] M7 任务结算状态机（`no_output`/`failed`/`needs_review`）+ 级联接通 + 结构化输出校验（#7）
-- [ ] M8 验证 FAIL → 有界重试/暂停 + gate 失败升级路径（#8）
-- [ ] M9 事实账本 `verified/refuted` + 反驳触发计划复核 + scout 事实标注未核实（#9）
-- [ ] M10 确定性路径前置探测（#10）
-- [ ] M11 P2 项（上游注入增强/入参瘦身/清理去重/口径统一/记忆生命周期）
-- [ ] 回归：用本会话（f62999e2）场景写 1 条集成测试：错误工区绑定 + researcher 误派 + report failed → 断言 t1 failed → 下游不执行 → conductor 收到能力/权限修复建议（经 ask_user_question）。
+- [x] M1 async 工具执行统一 + `report`/`collect_subagents` 回归测试（#1）—— `tool_dispatch.py` 能力探测（execute_async / 协程 execute / awaitable），async 工具不进并行池；`test_async_tool_execution_wiring.py`
+- [x] M2 计划依赖图映射修复 + `validate_plan_graph` 接入所有计划入口 + 历史数据迁移（#2）—— `plan_graph.py` + `plan_items.py`（blocked_by→tN 映射）、`update_plan` 422、dispatcher 读侧 coerce、`plan_freeze/plan_revisions/write_scope/orch_routes` 消费点归一；`test_plan_graph.py`
+- [x] M3 conductor 覆盖计划走修订通道（#3）—— `dispatch_override.py`（冲突写回计划项 + run.plan.updated(action=override) + reason=dispatch_override + 聚合回执）；`_adjusted_plan_ids` 显式编辑保护；`test_dispatch_override.py`
+- [x] M4 角色能力预检 + `code-analyst` 只读角色 + planner/template 修正（#4）—— `agents/code_analyst.py` + `capability_preflight.py`（planner 与 runner 双点改派）、prompt/模板改派；`test_capability_preflight.py`
+- [x] M5 工区/路径 resolver 统一、scout 使用会话工区、allowed_paths 可行动报错（#5）—— `tools/path_resolver.py`、`ToolPolicy.writable_roots`、file/search 工具统一解析+校验、scout 绑会话工区、子代理「读工区/写 scratch」；`test_path_resolver_and_workspace_policy.py`
+- [x] M6 会话工作区绑定校验 + 路径失配确认 + project 行校验（#6）—— `office/workspace_binding_guard.py`（消息点名声明的已存在目录失配 → 自动重绑 + project_registered 标记），multi 编排入口接入；`test_workspace_binding_guard.py`
+- [x] M7 任务结算状态机（`no_output`/`failed`/`needs_review`）+ 级联接通 + 结构化输出校验（#7）—— `task_settlement.py`（report failed → failed；空产出 → `subagent_no_output`；schema 校验 → `subagent_output_schema_invalid`；partial 保持 done）；级联/重规划经既有 fail 路径收敛；`test_task_settlement.py`
+- [x] M8 验证 FAIL → 有界重试/暂停 + gate 失败升级路径（#8）—— `review.apply_verification_streak` / `verification_escalation_note`（连续 FAIL 计数，达 2 次 → 停止重试并请用户确认指令块）；`test_verification_policy.py`
+- [x] M9 事实账本 `verified/refuted` + 反驳触发计划复核 + scout 事实标注未核实（#9）—— `fact_validity.py`（成功工具事实入账即作废同 run/会话 scope 受阻类 active 事实）；planner scout 区块标注"未核实假设不得写成硬前提"；`test_fact_validity.py`
+- [x] M10 确定性路径前置探测（#10）—— `path_probe.py`（无 LLM 探测消息路径+会话工区可读性）写入 `preflight_context.path_probe`；`test_path_probe.py`
+- [ ] M11 P2 项（上游注入增强/入参瘦身/清理去重/口径统一/记忆生命周期）—— 本次未做，留作后续
+- [x] 回归（核心场景已覆盖）：错误工区绑定（`test_workspace_binding_guard`）+ researcher 误派改派（`test_capability_preflight`）+ report failed → t1 failed → 下游级联未执行（`test_task_settlement` 集成用例）；conductor 经 `ask_user_question` 的端到端权限询问链路留作后续
 
 ## 7. 风险评估与依赖
 
