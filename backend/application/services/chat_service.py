@@ -433,6 +433,27 @@ class ChatService:
         if extra_system_messages:
             history = list(history) + list(extra_system_messages)
 
+        # 2026-12-25 M10: 延迟工具组自动激活（与 legacy 装配层同信号；best-effort）：
+        # 会话持久化组 + 本轮激活技能的 allowed-tools + 用户消息关键词 →
+        # 赶在下方 _build_llm_tools 一次性快照之前加载，本轮工具面即含新组。
+        try:
+            _activate_groups = getattr(self.tools, "activate_deferred_groups", None)
+            if callable(_activate_groups):
+                _skill_tools: List[str] = []
+                _allowed_for = getattr(self.skills, "allowed_tools_for", None)
+                if activated_skill_names and callable(_allowed_for):
+                    _skill_tools = list(_allowed_for(activated_skill_names) or [])
+                _activate_groups(
+                    session_id,
+                    text=user_message.content or "",
+                    tool_names=_skill_tools,
+                )
+        except Exception as _defer_err:  # noqa: BLE001 — fail-open
+            logger.debug(
+                "[ChatService] deferred tool-group activation skipped: %s",
+                _defer_err,
+            )
+
         # 3) 构建 LLM 工具 schema（循环外一次性快照，跨轮不变）
         llm_tools = self._build_llm_tools(span)
 

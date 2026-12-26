@@ -716,6 +716,27 @@ class InprocSkillAdapter:
             logging.getLogger(__name__).debug("A16 auto_activate failed: %s", exc)
             return _Result()
 
+    def allowed_tools_for(
+        self, names: Optional[Iterable[str]]
+    ) -> List[str]:
+        """给定技能名集合 → 各 SKILL.md ``allowed-tools`` 的并集（保序去重）。
+
+        2026-12-25 M10：供聊天层按「本轮自动激活的技能」自动加载延迟工具组
+        （如 office-ooxml → office 组）。best-effort：未知/非 SKILL.md 技能
+        忽略，任何异常返回已收集部分。
+        """
+        result: List[str] = []
+        try:
+            for name in names or ():
+                skill = self._registry.get(str(name))
+                doc = getattr(skill, "_doc", None)
+                for tool in getattr(doc, "allowed_tools", None) or ():
+                    if tool and str(tool) not in result:
+                        result.append(str(tool))
+        except Exception:  # noqa: BLE001 — best-effort 契约
+            return result
+        return result
+
     # ========== M10: slash command 暴露 ==========
 
     async def execute_command(

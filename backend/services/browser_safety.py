@@ -42,6 +42,8 @@ PENDING_TTL_SECONDS = 600.0
 APPROVAL_TTL_SECONDS = 120.0
 #: 拒绝指纹有效期（秒）—— 期间同一操作不再重复弹确认
 DENIAL_TTL_SECONDS = 300.0
+#: 裁决结果留存（秒）—— 等待方被唤醒后读取；多等待方共享同一裁决
+DECISION_RETENTION_SECONDS = 60.0
 
 SITE_ACCESS_OPTIONS: Tuple[str, ...] = ("session", "always", "deny")
 SENSITIVE_ACTION_OPTIONS: Tuple[str, ...] = ("approve", "deny")
@@ -554,14 +556,24 @@ class ConfirmationRegistry:
         self._approvals: Dict[str, Tuple[float, str]] = {}
         # fingerprint -> (expires_at, session_id)
         self._denials: Dict[str, Tuple[float, str]] = {}
+        # confirmation_id -> Event（wait_for_decision 等待裁决；create 时登记）
+        self._waiters: Dict[str, threading.Event] = {}
+        # confirmation_id -> (decision, expires_at)（resolve 后留存，供等待方读取）
+        self._decisions: Dict[str, Tuple[str, float]] = {}
 
     def _purge(self, now: float) -> None:
-        for key in [key for key, (_item, exp) in self._pending.items() if exp <= now]:
+        expired = [key for key, (_item, exp) in self._pending.items() if exp <= now]
+        for key in expired:
             self._pending.pop(key, None)
+            evt = self._waiters.pop(key, None)
+            if evt is not None:
+                evt.set()  # 唤醒等待方：pending 已过期，读不到 decision 按超时处理
         for key in [key for key, (exp, _sid) in self._approvals.items() if exp <= now]:
             self._approvals.pop(key, None)
         for key in [key for key, (exp, _sid) in self._denials.items() if exp <= now]:
             self._denials.pop(key, None)
+        for key in [key for key, (_d, exp) in self._decisions.items() if exp <= now]:
+            self._decisions.pop(key, None)
 
     def create(
         self,
@@ -593,7 +605,31 @@ class ConfirmationRegistry:
         with self._lock:
             self._purge(now)
             self._pending[pending.id] = (pending, now + PENDING_TTL_SECONDS)
+            self._waiters[pending.id] = threading.Event()
         return pending
+
+    def find_pending(
+        self,
+        *,
+        kind: str,
+        domain: str,
+        conversation_id: str = "",
+        session_id: str = "",
+    ) -> Optional[PendingConfirmation]:
+        """查找同语义的已有待确认项（并行调用合并用，避免重复弹窗）。"""
+        now = _now()
+        with self._lock:
+            self._purge(now)
+            items = [item for item, _exp in self._pending.values()]
+        for item in items:
+            if item.kind != kind or item.domain != domain:
+                continue
+            if conversation_id and item.conversation_id != conversation_id:
+                continue
+            if session_id and item.session_id != session_id:
+                continue
+            return item
+        return None
 
     def get(self, confirmation_id: str) -> Optional[PendingConfirmation]:
         now = _now()
@@ -643,7 +679,40 @@ class ConfirmationRegistry:
                         now + DENIAL_TTL_SECONDS,
                         pending.session_id,
                     )
+            waiver = self._waiters.pop(confirmation_id, None)
+            self._decisions[confirmation_id] = (
+                normalized,
+                now + DECISION_RETENTION_SECONDS,
+            )
+        if waiver is not None:
+            waiver.set()  # 锁外唤醒：等待 HTTP 出网闸门 wait_for_decision 的调用方
         return pending
+
+    def wait_for_decision(
+        self, confirmation_id: str, timeout: float
+    ) -> Optional[str]:
+        """等待确认单被裁决；返回 decision（如 session/always/deny）。
+
+        已裁决（留存期内）立即返回；超时/未知 id/被清理 → None（pending 保留，
+        用户稍后仍可在面板裁决）。
+        """
+        if not confirmation_id or timeout <= 0:
+            return None
+        now = _now()
+        with self._lock:
+            self._purge(now)
+            recorded = self._decisions.get(confirmation_id)
+            evt = self._waiters.get(confirmation_id)
+        if recorded is not None:
+            return recorded[0]
+        if evt is None:
+            return None
+        if not evt.wait(timeout):
+            return None
+        with self._lock:
+            self._purge(_now())
+            recorded = self._decisions.get(confirmation_id)
+        return recorded[0] if recorded is not None else None
 
     def consume_approval(self, fingerprint: str, session_id: Optional[str] = None) -> bool:
         """消费一次性批准（命中即删除）；过期/缺失/会话不匹配返回 False。
@@ -680,11 +749,16 @@ class ConfirmationRegistry:
 
     def reset_session(self, session_id: str) -> None:
         """清理某会话的待确认项、批准与拒绝指纹。"""
+        woken: List[threading.Event] = []
         with self._lock:
             for key in [
                 key for key, (item, _exp) in self._pending.items() if item.session_id == session_id
             ]:
                 self._pending.pop(key, None)
+                evt = self._waiters.pop(key, None)
+                if evt is not None:
+                    woken.append(evt)
+                self._decisions.pop(key, None)
             for key in [
                 key for key, (_exp, sid) in self._approvals.items() if sid == session_id
             ]:
@@ -693,12 +767,19 @@ class ConfirmationRegistry:
                 key for key, (_exp, sid) in self._denials.items() if sid == session_id
             ]:
                 self._denials.pop(key, None)
+        for evt in woken:
+            evt.set()
 
     def clear(self) -> None:
         with self._lock:
+            woken = list(self._waiters.values())
             self._pending.clear()
             self._approvals.clear()
             self._denials.clear()
+            self._waiters.clear()
+            self._decisions.clear()
+        for evt in woken:
+            evt.set()
 
 
 _REGISTRY: Optional[ConfirmationRegistry] = None

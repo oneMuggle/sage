@@ -17,6 +17,7 @@ import 全部走 ``.子模块``（而不是 ``from backend.tools import ...``）
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Optional, Tuple
 
 from backend.application.kernel.harness_config import HarnessConfig, select_bundles
@@ -160,6 +161,8 @@ from .wait_background_tool import WaitBackgroundTool
 from .wake_on_background_tool import WakeOnBackgroundTool
 from .wake_tool import WakeSessionAtTool
 from .web_tool import WebFetchTool, WebSearchTool
+
+logger = logging.getLogger(__name__)
 
 # ===== 安装函数：每个函数体内部的顺序即该 bundle 的注册顺序 =====
 
@@ -660,4 +663,31 @@ def install_default_bundles(
         todo_service_getter,
         worklog_service_getter,
     )
-    return install_bundles(ctx, select_bundle_objects(harness), strict=strict)
+    selected = select_bundle_objects(harness)
+    # 2026-12-25 M10: 重型工具组延迟加载 —— 延迟组内 bundle 不进 eager 安装，
+    # 交给 registry.deferred_tool_groups（DeferredToolGroupManager）按需补装。
+    # 无延迟组（env 关闭 / harness 已排除全部）→ 行为与历史逐字节相同。
+    from .tool_groups import TOOL_GROUPS, DeferredToolGroupManager, resolve_deferred_groups
+
+    deferred_group_names = resolve_deferred_groups()
+    bundles_by_group: Dict[str, Tuple[Any, ...]] = {}
+    for gname in deferred_group_names:
+        group = TOOL_GROUPS.get(gname)
+        if group is None:
+            continue
+        matched = tuple(b for b in selected if b.name in group.bundles)
+        if matched:
+            bundles_by_group[gname] = matched
+    deferred_bundle_names = {
+        b.name for bundles in bundles_by_group.values() for b in bundles
+    }
+    eager = tuple(b for b in selected if b.name not in deferred_bundle_names)
+    report = install_bundles(ctx, eager, strict=strict)
+    if bundles_by_group:
+        try:
+            registry.deferred_tool_groups = DeferredToolGroupManager(
+                registry=registry, ctx=ctx, bundles_by_group=bundles_by_group
+            )
+        except Exception:  # noqa: BLE001 — 挂载失败按无延迟组降级
+            logger.warning("延迟工具组管理器挂载失败，按无延迟组处理", exc_info=True)
+    return report

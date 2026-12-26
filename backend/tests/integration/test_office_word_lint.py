@@ -319,6 +319,12 @@ def test_lint_tool_registered_and_known() -> None:
 
     registry = ToolRegistry()
     register_all_tools(registry, policy=ToolPolicy())
+    # 2026-12-25 M10: office 组默认延迟加载 —— 补装后再断言注册面。
+    from backend.tools.tool_groups import get_deferred_group_manager
+
+    _mgr = get_deferred_group_manager(registry)
+    if _mgr is not None:
+        _mgr.load("office")
     assert "office_lint_word" in set(registry.list_names())
     assert "office_lint_word" in set(ALL_BUILTIN_TOOL_NAMES)
 

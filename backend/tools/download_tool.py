@@ -459,7 +459,9 @@ class HttpDownloadTool(BaseTool):
 
         from .http_site_gate import gate_error_message, gate_http_url
 
-        gate = gate_http_url(url, session_id="")
+        # 会话归属由闸门从当前工具上下文回落（同 web_fetch：空串会退化成
+        # 进程级全局放行）。
+        gate = gate_http_url(url)
         if not gate.allowed:
             return ToolResult(success=False, error=gate_error_message(gate))
 

@@ -610,6 +610,17 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             # 刻意 new 一个独立实例而非用下方 producer 内的 session_repo 变量 ——
             # 那个变量在数百行之后才绑定，早期失败路径 finally 会 UnboundLocalError。
             run_status_applied = False
+            # 2026-12-25 第二轮 M6: 在置 running（会清空 last_error）前捕获上一轮
+            # 终态 —— 供尾部 <resume-digest>（中断提示：应用重启/失败原因/步数）。
+            _resume_run_state = None
+            try:
+                from backend.chat.resume_digest import capture_run_state
+
+                _resume_run_state = await to_thread(
+                    capture_run_state, data.session_id
+                )
+            except Exception as resume_err:  # noqa: BLE001 — fail-open
+                logger.debug("续接状态捕获失败: %s", resume_err)
             try:
                 run_status_applied = await to_thread(
                     SessionRepository().update_run_status, data.session_id, "running"
@@ -855,6 +866,25 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 agent_id=_effective_agent_id,
                 scheduler_service_getter=get_scheduler_service,
             )
+            # 2026-12-25 M10: 延迟工具组 —— 会话持久化组 / @office 文档 /
+            # 用户消息关键词信号 → 自动激活（技能 allowed-tools 信号在 R38 块补齐）。
+            try:
+                from backend.tools.tool_groups import activate_chat_deferred_groups
+
+                _activated_groups = activate_chat_deferred_groups(
+                    agent.tool_registry,
+                    data.session_id,
+                    text=data.message or "",
+                    office_scope=bool(getattr(_tool_ctx, "office_doc_scope", None)),
+                )
+                if _activated_groups:
+                    logger.info(
+                        f"[REQ {request_id}] 延迟工具组已激活: {_activated_groups}"
+                    )
+            except Exception as _group_err:  # noqa: BLE001 — fail-open
+                logger.debug(
+                    f"[REQ {request_id}] deferred tool-group activation skipped: {_group_err}"
+                )
             # 2026-10-28: 输出长度 —— 请求自带端点配置时, 上方 llm_config 直接由
             # request 字段组装(不经 load_llm_config_for_chat), 全局 maxOutputTokens
             # 与 profile max_tokens 需在此单独并入; agent 刚创建, profile 才可读。
@@ -1760,6 +1790,20 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 logger.debug(
                     f"[REQ {request_id}] todo 上下文注入跳过: {_todo_ctx_err}"
                 )
+            # 2026-12-25 第二轮 M6: 会话续接摘要（中断/失败态 + 最近修改文件 +
+            # 用户最近指令）——「继续」/中断后直接续接，不重探索（SAGE_RESUME_DIGEST=0 关闭）。
+            try:
+                from backend.chat.resume_digest import build_resume_digest
+
+                _resume_block = build_resume_digest(
+                    data.session_id, _resume_run_state
+                )
+                if _resume_block:
+                    dynamic_context_parts.append(_resume_block)
+            except Exception as _resume_digest_err:  # noqa: BLE001 — 注入失败不阻断
+                logger.debug(
+                    f"[REQ {request_id}] resume digest 注入跳过: {_resume_digest_err}"
+                )
             # 专家技能允许集（M1，spec §5.1）：从 agent.profile 解析一次，
             # L5 技能清单 + R38 自动激活共用。None = 不受限（主助手）。
             # 首次调用 _get_skill_adapter 会同步扫盘，用 to_thread 包裹。
@@ -1903,6 +1947,34 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 )
                 if r38_block:
                     dynamic_context_parts.append(r38_block)
+                # 2026-12-25 M10: 激活技能的 allowed-tools 命中延迟工具组 → 自动加载
+                if r38_activated_skill_list:
+                    try:
+                        _r38_names = [
+                            str(s.get("name"))
+                            for s in r38_activated_skill_list
+                            if isinstance(s, dict) and s.get("name")
+                        ]
+                        _allowed_for = getattr(
+                            r38_skills_port, "allowed_tools_for", None
+                        )
+                        _r38_tools = (
+                            _allowed_for(_r38_names) if callable(_allowed_for) else []
+                        )
+                        if _r38_tools:
+                            from backend.tools.tool_groups import (
+                                activate_chat_deferred_groups,
+                            )
+
+                            activate_chat_deferred_groups(
+                                agent.tool_registry,
+                                data.session_id,
+                                tool_names=_r38_tools,
+                            )
+                    except Exception as _r38_grp_err:  # noqa: BLE001 — fail-open
+                        logger.debug(
+                            f"[REQ {request_id}] skill→tool-group activation skipped: {_r38_grp_err}"
+                        )
             except Exception as r38_skill_err:
                 logger.debug(
                     f"[REQ {request_id}] R38 A16 skill auto-activation skipped: {r38_skill_err}"
@@ -2130,10 +2202,24 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     if r37_figures:
                         r37_figures_total += len(r37_figures)
                     r37_pages = _attachment_pdf.count_page_markers(r37_text)
+                    # 2026-12-25 M2.2: 原始文件绝对路径 —— 模型可 read_file 分页回读
+                    # 附件原文，不必把大段附件正文重新生成写盘（会话优化：91 次
+                    # heredoc 转写 6 万字的根因就是附件不可寻址）。
+                    r37_abs_path = ""
+                    try:
+                        if _r37_ref.file_path:
+                            _r37_cand = os.path.realpath(
+                                os.path.join(str(r37_store.root), _r37_ref.file_path)
+                            )
+                            if os.path.exists(_r37_cand):
+                                r37_abs_path = _r37_cand
+                    except Exception:  # noqa: BLE001 — 路径解析失败不阻断注入
+                        r37_abs_path = ""
                     r37_doc_attrs = (
                         f" id={repr(r37_mid)}"
                         + f" name={repr(r37_filename)}"
                         + f" type={repr(r37_mime)}"
+                        + (f" path={repr(r37_abs_path)}" if r37_abs_path else "")
                     )
                     if r37_pages:
                         r37_doc_attrs += f' pages="{r37_pages}"'
@@ -2184,6 +2270,28 @@ async def chat_stream_create(data: ChatRequest, request: Request):
             except Exception as r37_att_err:
                 logger.debug(f"[REQ {request_id}] attachment media inject skipped: {r37_att_err}")
             # ===== R37 文本文档附件注入 END =====
+            # 2026-12-25 M2.3: 会话历史附件清单（跨轮常驻）—— 附件正文只在当轮
+            # 作为 <attached_document> 注入，下一轮即从上下文消失；常驻清单给出
+            # 原始文件路径（read_file 可分页回读），避免模型重抄/重找。
+            try:
+                from backend.chat.attachment_manifest import (
+                    build_session_attachment_block,
+                )
+
+                _sam_exclude = {
+                    str(item.get("media_id") or "")
+                    for item in r_attachments_status
+                    if isinstance(item, dict)
+                }
+                _sam_block = build_session_attachment_block(
+                    data.session_id, exclude_ids=_sam_exclude
+                )
+                if _sam_block:
+                    dynamic_context_parts.append(_sam_block)
+            except Exception as _sam_err:  # noqa: BLE001 — 注入失败不阻断聊天
+                logger.debug(
+                    f"[REQ {request_id}] session attachment manifest skipped: {_sam_err}"
+                )
 
             # 项目 allowed_paths 命中的工作区外文件允许注入；未命中按
             # skipped 原因透出给模型（见 attachment_resolver 模块文档）。
