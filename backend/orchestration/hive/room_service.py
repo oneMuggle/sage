@@ -341,6 +341,25 @@ class HiveRoomService:
         self._sync_finished_flags(room_id, new_view)
         return new_view
 
+    def afresh(
+        self, room_id: str, seat_id: str, reason: str = "", by: str = "user"
+    ) -> Dict[str, Any]:
+        """座位会话丢失换新（afresh）：清座位延续（last_dispatch_id）并记事件。
+
+        此后该座位下一次派发的 goal 会附带群最近发言重建上下文。
+        """
+        self._require_room(room_id)
+        view = self._require_view(room_id)
+        sid = str(seat_id or "").strip()
+        if sid not in view["seats"]:
+            raise ValueError(f"unknown_seat: 座位 {sid} 不存在")
+        payload: Dict[str, Any] = {"seat_id": sid}
+        text = str(reason or "").strip()[:200]
+        if text:
+            payload["reason"] = text
+        self._store.append_event(room_id, "afresh", by, payload)
+        return self.view(room_id) or {}
+
     def review(
         self,
         room_id: str,

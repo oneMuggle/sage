@@ -460,3 +460,42 @@ async def test_needs_upstream_results_injected_into_goal():
     goal = d.calls[-1][0]["goal"]
     assert "上游任务结果" in goal
     assert "结构盘点完成" in goal
+
+
+@pytest.mark.asyncio()
+async def test_seat_prior_outputs_injected_into_goal():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    d = _FakeDispatcher("done")
+    await HiveRoomDispatchNextTool(d).execute(room_id=room_id)  # t1 done by s1
+
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="写报告")
+    r = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r.content["outcome"] == "done"
+    goal = d.calls[-1][0]["goal"]
+    assert "在本群此前的产出" in goal
+    assert "- t1：结构盘点完成" in goal
+
+
+@pytest.mark.asyncio()
+async def test_afresh_goal_rebuilds_context_and_breaks_followup_chain():
+    res = HiveRoomOpenTool().execute(
+        title="重启群", seats=[{"agent_id": "researcher"}]
+    )
+    room_id = res.content["room_id"]
+    HiveRoomSayTool().execute(room_id=room_id, text="先盘点目录", by="user")
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    d = _FakeDispatcher("done")
+    r1 = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r1.content["outcome"] == "done"
+
+    HiveRoomService().afresh(room_id, "s1", reason="会话丢失")
+
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="写报告")
+    r2 = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r2.content["outcome"] == "done"
+    second = d.calls[1][0]
+    assert "followup_of" not in second
+    goal = second["goal"]
+    assert "【座位重启（afresh）】" in goal
+    assert "先盘点目录" in goal

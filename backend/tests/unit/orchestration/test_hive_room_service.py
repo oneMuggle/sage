@@ -343,3 +343,24 @@ def test_each_mode_add_task_expands_copies_and_synthesis():
     svc.change_task(room_id, "t1-s1", "done", by="seat:s1")
     svc.change_task(room_id, "t1-s2", "done", by="seat:s2")
     assert ready_task_ids(svc.view(room_id)) == ["t1"]
+
+
+def test_afresh_validation_and_semantics():
+    svc = HiveRoomService()
+    room_id = _open_two_seat_room(svc)["room_id"]
+    with pytest.raises(ValueError, match="unknown_seat"):
+        svc.afresh(room_id, "s9")
+
+    v1 = svc.add_task(room_id, "结构盘点")
+    svc.change_task(
+        room_id,
+        "t1",
+        "doing",
+        by="seat:s1",
+        on_rev=v1["tasks"]["t1"]["rev"],
+        dispatch_id="room-t1-e4",
+    )
+    assert svc.view(room_id)["seats"]["s1"]["last_dispatch_id"] == "room-t1-e4"
+    view = svc.afresh(room_id, "s1", reason="会话丢失")
+    assert view["seats"]["s1"]["last_dispatch_id"] is None
+    assert view["seats"]["s1"]["afresh_event"]

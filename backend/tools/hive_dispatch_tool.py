@@ -33,16 +33,35 @@ def _clip(text: Any, limit: int = 160) -> str:
 def build_room_task_goal(
     view: Dict[str, Any], tid: str, seat_id: str, task: Dict[str, Any]
 ) -> str:
-    """把群任务包成子代理 goal（含群名/座位/任务标题细节/上游结果 + 产出约定）。
+    """把群任务包成子代理 goal（上下文块 + 任务 + 产出约定）。
 
-    ``needs`` 中已 done 的任务把 ``report.summary`` 拼成「【上游任务结果】」
-    块前置 —— 依赖从"执行顺序"升级为"信息流"（each 合成任务即靠它拿到
-    各成员结论）。
+    上下文块（按顺序前置，缺省不出现）：
+
+    - 【座位重启（afresh)】：该座位上一个 dispatch 被 afresh 重置（会话丢失）
+      时，列出群最近 ≤5 条发言重建上下文；
+    - 【上游任务结果】：``needs`` 中已 done 任务的 ``report.summary``（依赖
+      从"执行顺序"升级为"信息流"；each 合成任务靠它拿到各成员结论）；
+    - 【座位在此前产出】：该座位（assignee==seat_id）最近 ≤3 个 done 任务的
+      summary —— 来自事件投影，跨 run/进程天然延续。
     """
     seat = (view.get("seats") or {}).get(seat_id) or {}
     title = _clip(view.get("title"), 80) or "未命名群"
-    upstream_lines: List[str] = []
     tasks = view.get("tasks") or {}
+    blocks: List[str] = []
+
+    if seat.get("afresh_event") and not seat.get("last_dispatch_id"):
+        recent = view.get("messages") or []
+        quote = "\n".join(
+            f"- {m.get('by')}：{_clip(m.get('text'), 120)}" for m in recent[-5:]
+        )
+        blocks.append(
+            "【座位重启（afresh）】你此前在该座位的会话上下文已丢失；"
+            "以下为群最近发言，请据此重新建立上下文"
+            + (f"：\n{quote}" if quote else "。")
+            + "\n\n"
+        )
+
+    upstream_lines: List[str] = []
     for need_id in [str(n) for n in (task.get("needs") or [])]:
         dep = tasks.get(need_id)
         if not isinstance(dep, dict) or dep.get("state") != "done":
@@ -54,15 +73,37 @@ def build_room_task_goal(
         upstream_lines.append(
             f"- {need_id}（座位 {dep.get('assignee') or '?'}）：{_clip(summary, 200)}"
         )
-    upstream_block = ""
     if upstream_lines:
-        upstream_block = (
+        blocks.append(
             "【上游任务结果（可直接引用，无需重复执行）】\n"
             + "\n".join(upstream_lines)
             + "\n\n"
         )
+
+    own_lines: List[str] = []
+    for other_id in reversed(view.get("task_order") or []):
+        if other_id == tid:
+            continue
+        other = tasks.get(other_id)
+        if not isinstance(other, dict):
+            continue
+        if other.get("assignee") != seat_id or other.get("state") != "done":
+            continue
+        report = other.get("report") if isinstance(other.get("report"), dict) else {}
+        summary = str((report or {}).get("summary") or "").strip()
+        if not summary:
+            continue
+        own_lines.append(f"- {other_id}：{_clip(summary, 160)}")
+        if len(own_lines) >= 3:
+            break
+    if own_lines:
+        blocks.append(
+            f"【你（座位 {seat_id} {seat.get('name', seat_id)}）在本群此前的产出"
+            "（可延续引用）】\n" + "\n".join(own_lines) + "\n\n"
+        )
+
     return (
-        upstream_block
+        "".join(blocks)
         + f"【群「{title}」任务 {tid} · 座位 {seat_id}"
         f"（{seat.get('name', seat_id)}/{seat.get('agent_id', '?')}）】\n"
         f"{task.get('title') or ''}\n"

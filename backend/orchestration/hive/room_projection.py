@@ -27,6 +27,8 @@
 9. ``review`` 事件（payload {seat_id, summary}）记入 ``reviews`` 并置
    ``review_complete``；座位无效/摘要为空则忽略。``doing`` 变更可带
    ``dispatch_id`` → 记入该座位 ``last_dispatch_id``（座位会话延续用）。
+10. ``afresh`` 事件（payload {seat_id, reason?}）重置该座位：清
+   ``last_dispatch_id`` 并记 ``afresh_event``（会话丢失换新，下次派发重建上下文）。
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ EVENT_KINDS = (
     "paused",
     "trouble",
     "review",
+    "afresh",
     "finished",
 )
 
@@ -221,6 +224,7 @@ def project_room(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 "name": str(payload.get("name") or seat_id),
                 "agent_id": str(payload.get("agent_id") or ""),
                 "last_dispatch_id": None,
+                "afresh_event": None,
             }
             view["seat_order"].append(seat_id)
         elif kind == "say":
@@ -287,6 +291,12 @@ def project_room(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 )
                 view["review_complete"] = True
                 view["review_event"] = event.get("event_id")
+        elif kind == "afresh":
+            sid = str(payload.get("seat_id") or "")
+            seat_state = view["seats"].get(sid)
+            if seat_state is not None:
+                seat_state["last_dispatch_id"] = None
+                seat_state["afresh_event"] = event.get("event_id")
         elif kind == "finished":
             if _all_tasks_done(view) and view.get("review_complete"):
                 view["finished"] = True
