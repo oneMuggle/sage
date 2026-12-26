@@ -78,6 +78,23 @@
 
 ## 八、边界与后续里程碑
 
-- **不做（后续）**：`ApprovalDialog` / `StepConfirmDialog` 的 Dock 化（保持模态）；多题一次问卷面板（当前为逐题 + 进度 chip）；回答写回为持久用户气泡（当前为工具卡内只读记录）；ZCode 式隐藏宽限 + snooze。
+- **后续**：多题一次问卷面板（当前为逐题 + 进度 chip）；回答写回为持久用户气泡（当前为工具卡内只读记录）；ZCode 式隐藏宽限 + snooze。审批/步骤确认 Dock 化已于同日下午落地（见 §九）。
 - **棘轮**：`architecture-baseline.json` 已按协议 bump `src/pages/Chat.tsx`(924)、`src/shared/api/types/chatAndEventTypes.ts`(1306)、`backend/orchestration/plan_preflight.py`(964)；`agent.py` 净缩 1 行。
 - **测试**：`QuestionDock.test.tsx`（7）、`AskQuestionRenderer.test.tsx`（10）、`QuestionDialog.test.tsx`（37，含 6 新）、`questionState.test.ts`（+4）、`PendingInteractionBanner.test.tsx`（+2）、`RunSummaryPanel.test.tsx`（+3）、后端 `test_timed_ask.py`（26，含 3 新）、`test_plan_preflight_clarify_batch.py`（1）。
+
+## 九、审批 / 步骤确认 Dock 化（2026-12-26 续）
+
+承接二~五节的提问内联化，把剩余两类挂起交互也移出模态：
+
+| 交互     | 旧形态                                         | 现形态                                                                                     |
+| -------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 工具审批 | 全局全屏模态 `ApprovalDialog`（遮罩 + 抢焦点） | Chat 页 composer 上方 `ApprovalDock`（非模态）；全局 `ApprovalDialog` 降级右下角浮动兜底卡 |
+| 步骤确认 | `StepConfirmDialog` fixed 全屏遮罩             | Chat 页 composer 上方内联面板（去遮罩，`step-confirm-dialog` testid 不变）                 |
+
+- **ApprovalForm 抽取**（`src/widgets/permission/ApprovalForm.tsx`）：双宿主共用；`escapeBehavior` 参数 —— 浮动卡 `'deny'`（旧语义：Esc=拒绝）、Dock `'ignore'`（**Esc 不决定**，审批是安全决定，误按不应替用户拒绝）；Ctrl/Cmd+Enter=允许不变；去掉抢焦点与 `data-autofocus-overlay`。
+- **dockSessionId 防双显**（`permissionState`，同 questionState 模式）：`ApprovalDock` 挂载登记会话，全局 `ApprovalDialog` 本会话让位；`permissionForSession` 按会话取数。
+- **OS 通知**（`notifyApproval`）保留在全局 `ApprovalDialog` effect（Dock 不重复发；让位时照常触发）。
+- **testid 兼容**：Dock 与浮动卡的内层卡片都带 `permission-approval-dialog`（E2E `permission.spec.ts` 选择器不变）；Dock 外层 `approval-dock`。
+- **PendingInteractionBanner 不改**：审批行保留（提供「剩余 m:ss」倒计时 —— ApprovalForm 无倒计时）。
+- **Chat.tsx** 挂载顺序 `ApprovalDock` → `QuestionDock` → `PendingInteractionBanner`（审批 > 提问优先级）；棘轮 bump `src/pages/Chat.tsx` 924→926。
+- 测试：`ApprovalDock.test.tsx`（8）、`ApprovalDialog.test.tsx` +2（让位）、`permissionState.test.ts` +3、`StepConfirmDialog.test.tsx` +1。

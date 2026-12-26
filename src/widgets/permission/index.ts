@@ -2,6 +2,10 @@
  * Permission Widgets — M1 工具安全加固审批 UI
  */
 export { ApprovalDialog } from './ApprovalDialog';
+export { ApprovalDock } from './ApprovalDock';
+export type { ApprovalDockProps } from './ApprovalDock';
+export { ApprovalForm } from './ApprovalForm';
+export type { ApprovalFormProps } from './ApprovalForm';
 export { RemoteApprovalBridge } from './RemoteApprovalBridge';
 
 export interface PermissionBarrelAuditInput {
