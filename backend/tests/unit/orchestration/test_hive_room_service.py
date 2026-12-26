@@ -194,6 +194,13 @@ def test_pause_and_finish_flags_sync_and_invalidation():
     assert store.get_room(room_id)["status"] == "open"
 
     svc.change_task(room_id, "t1", "done", by="seat:s1")
+    # 全 done 但无整体复核 → finish 仍被忽略
+    view = svc.finish(room_id)
+    assert view["finished"] is False
+    assert store.get_room(room_id)["status"] == "open"
+
+    review_view = svc.review(room_id, "s1", "整体复核通过")
+    assert review_view["review_complete"] is True
     view = svc.finish(room_id)
     assert view["finished"] is True
     row = store.get_room(room_id)
@@ -244,3 +251,63 @@ def test_store_list_events_after_event_id():
     assert [e["event_id"] for e in after] == ["e2", "e3"]
     # 未知房间 append 返回 None
     assert store.append_event("room-nope", "say", "user", {"text": "x"}) is None
+
+
+def test_review_validations_and_gating():
+    svc = HiveRoomService()
+    room_id = _open_two_seat_room(svc)["room_id"]
+    with pytest.raises(ValueError, match="unknown_seat"):
+        svc.review(room_id, "s9", "x")
+    with pytest.raises(ValueError, match="不可为空"):
+        svc.review(room_id, "s1", "  ")
+
+    svc.add_task(room_id, "唯一任务")
+    svc.change_task(room_id, "t1", "done", by="seat:s1")
+    view = svc.review(room_id, "s1", "复核通过")
+    assert view["review_complete"] is True
+    assert view["reviews"][-1]["summary"] == "复核通过"
+
+    # 复核后再改任务 → 复核作废，finish 被忽略
+    svc.change_task(room_id, "t1", "need", by="seat:s1")
+    view = svc.finish(room_id)
+    assert view["finished"] is False
+    assert view["review_complete"] is False
+
+
+def test_rounds_budget_exhausted_and_user_say_resets():
+    svc = HiveRoomService()
+    room_id = _open_two_seat_room(svc)["room_id"]
+    svc.add_task(room_id, "唯一任务")
+    for _ in range(60):
+        svc.change_task(room_id, "t1", "doing", by="seat:s1")
+    view = svc.view(room_id)
+    assert view["rounds"] == 60
+    assert view["round_budget_exhausted"] is True
+    assert svc.suggest_next(room_id) is None
+
+    # 人说话清零 → 可继续派活（补一个新任务，空闲座位 s2 接）
+    view = svc.say(room_id, "继续", by="user")
+    assert view["rounds"] == 0
+    assert view["round_budget_exhausted"] is False
+    svc.add_task(room_id, "第二任务")
+    assert svc.suggest_next(room_id) == {
+        "task_id": "t2",
+        "seat_id": "s2",
+        "why": "offer",
+    }
+
+
+def test_change_task_dispatch_id_recorded_on_seat():
+    svc = HiveRoomService()
+    room_id = _open_two_seat_room(svc)["room_id"]
+    v1 = svc.add_task(room_id, "结构盘点")
+    view = svc.change_task(
+        room_id,
+        "t1",
+        "doing",
+        by="seat:s1",
+        on_rev=v1["tasks"]["t1"]["rev"],
+        dispatch_id="room-t1-e4",
+    )
+    assert view["seats"]["s1"]["last_dispatch_id"] == "room-t1-e4"
+    assert view["seats"]["s2"]["last_dispatch_id"] is None

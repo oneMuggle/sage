@@ -193,8 +193,13 @@ class HiveRoomService:
         on_rev: Optional[str] = None,
         report: Optional[Dict[str, Any]] = None,
         made: Optional[List[str]] = None,
+        dispatch_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """任务状态变更（open/doing/need/done）；CAS 由投影按 ``on_rev`` 裁决。"""
+        """任务状态变更（open/doing/need/done）；CAS 由投影按 ``on_rev`` 裁决。
+
+        ``dispatch_id``（可选）：doing 变更记录的派发 id —— 投影据此更新该座位
+        ``last_dispatch_id``（座位会话延续用）。
+        """
         self._require_room(room_id)
         view = self._require_view(room_id)
         tid = str(task_id or "").strip()
@@ -205,6 +210,8 @@ class HiveRoomService:
                 f"invalid_change: {change!r}（可选 {' | '.join(TASK_STATES)}）"
             )
         payload: Dict[str, Any] = {"task_id": tid, "change": change}
+        if dispatch_id:
+            payload["dispatch_id"] = str(dispatch_id)[:120]
         if isinstance(report, dict):
             summary = str(report.get("summary") or "").strip()[
                 :REPORT_SUMMARY_MAX_CHARS
@@ -268,8 +275,31 @@ class HiveRoomService:
         self._sync_finished_flags(room_id, new_view)
         return new_view
 
+    def review(
+        self,
+        room_id: str,
+        seat_id: str,
+        summary: str,
+        by: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """成员整体复核：写 ``review`` 事件（全部任务 done 后才能让 finish 收口）。"""
+        self._require_room(room_id)
+        view = self._require_view(room_id)
+        sid = str(seat_id or "").strip()
+        if sid not in view["seats"]:
+            raise ValueError(f"unknown_seat: 座位 {sid} 不存在")
+        text = str(summary or "").strip()[:500]
+        if not text:
+            raise ValueError("review summary 不可为空")
+        self._store.append_event(
+            room_id, "review", by or f"seat:{sid}", {"seat_id": sid, "summary": text}
+        )
+        new_view = self.view(room_id) or {}
+        self._sync_finished_flags(room_id, new_view)
+        return new_view
+
     def finish(self, room_id: str, by: str = "user") -> Dict[str, Any]:
-        """请求收口：全部任务 done 时投影置 finished（否则忽略，视图不变）。"""
+        """请求收口：全部任务 done 且整体复核完成时投影置 finished（否则忽略）。"""
         self._require_room(room_id)
         self._store.append_event(room_id, "finished", by, {"by": by})
         new_view = self.view(room_id) or {}

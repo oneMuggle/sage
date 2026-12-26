@@ -18,6 +18,7 @@ from backend.orchestration.hive.room_names import (
 )
 from backend.orchestration.hive.room_scheduler import (
     idle_seat_ids,
+    no_offer_reason,
     ready_task_ids,
     suggest_next,
 )
@@ -185,3 +186,21 @@ def test_suggest_next_picks_first_ready_task_in_order():
         ],
     )
     assert suggest_next(view) == {"task_id": "t2", "seat_id": "s1", "why": "offer"}
+
+
+def test_suggest_next_stops_on_round_budget_exhausted():
+    view = _view(["s1"], [_task("t1")], )
+    view["round_budget_exhausted"] = True
+    assert suggest_next(view) is None
+
+
+def test_no_offer_reason_cases():
+    assert no_offer_reason(_view(["s1"], [_task("t1")], finished=True)) == "finished"
+    assert no_offer_reason(_view(["s1"], [_task("t1")], paused=True)) == "paused"
+    exhausted = _view(["s1"], [_task("t1")])
+    exhausted["round_budget_exhausted"] = True
+    assert no_offer_reason(exhausted) == "round_budget_exhausted"
+    assert no_offer_reason(_view(["s1"], [])) == "no_ready_task"
+    busy = _view(["s1"], [_task("t1"), _task("t2", state="doing", assignee="s1")])
+    assert no_offer_reason(busy) == "no_idle_seat"
+    assert no_offer_reason(_view(["s1"], [_task("t1", tried=["s1"])])) == "exhausted"

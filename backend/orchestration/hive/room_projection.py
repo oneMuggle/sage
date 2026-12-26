@@ -18,7 +18,15 @@
 5. 任何被接受的 ``add``/``task`` 变更使 ``finished`` 复位（旧复核作废）。
 6. ``trouble``（seat_id+task_id）把 seat 记入 ``task["tried"]``；若该 seat 正
    doing 此任务 → 任务放回 ``open`` 并清 assignee。
-7. ``finished`` 仅当已有任务且全部 ``done`` 时生效（``finished_event``）；否则忽略。
+7. ``finished`` 仅当已有任务且全部 ``done`` **且** 最近一次任务改动之后存在
+   整体复核（``review`` 事件）时生效；否则忽略。新 ``add``/``task`` 变更同时
+   作废 ``finished`` 与复核。
+8. **轮次预算**：每接受一次 ``doing`` 变更计一轮（``rounds``）；达到
+   ``MAX_ROOM_ROUNDS``（60，对齐 dsh-Go BUDGET=60）即 ``round_budget_exhausted``；
+   ``say``（``by="user"``）清零。
+9. ``review`` 事件（payload {seat_id, summary}）记入 ``reviews`` 并置
+   ``review_complete``；座位无效/摘要为空则忽略。``doing`` 变更可带
+   ``dispatch_id`` → 记入该座位 ``last_dispatch_id``（座位会话延续用）。
 """
 
 from __future__ import annotations
@@ -26,10 +34,23 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, Optional
 
 #: 事件类型全集（本模块只认这些；其它 kind 忽略）。
-EVENT_KINDS = ("open", "seat", "say", "add", "task", "paused", "trouble", "finished")
+EVENT_KINDS = (
+    "open",
+    "seat",
+    "say",
+    "add",
+    "task",
+    "paused",
+    "trouble",
+    "review",
+    "finished",
+)
 
 #: 任务状态机取值。
 TASK_STATES = ("open", "doing", "need", "done")
+
+#: 每房间轮次预算（人说话前最多接受的 doing 变更数；dsh-Go BUDGET=60）。
+MAX_ROOM_ROUNDS = 60
 
 #: 进度序（CAS 冲突裁决用）：done 单独优先，其余按此序。
 _STATE_PROGRESS = {"open": 0, "doing": 1, "need": 1, "done": 2}
@@ -60,6 +81,12 @@ def _empty_view() -> Dict[str, Any]:
         "messages": [],
         "paused": False,
         "troubles": [],
+        "reviews": [],
+        "review_complete": False,
+        "review_event": None,
+        "rounds": 0,
+        "round_budget": MAX_ROOM_ROUNDS,
+        "round_budget_exhausted": False,
         "finished": False,
         "finished_event": None,
         "rev": None,
@@ -135,6 +162,13 @@ def _apply_task_change(
     seat = str(payload.get("seat_id") or "") or _seat_from_by(event.get("by"))
     if change == "doing":
         task["assignee"] = seat or None
+        view["rounds"] = int(view.get("rounds") or 0) + 1
+        if view["rounds"] >= MAX_ROOM_ROUNDS:
+            view["round_budget_exhausted"] = True
+        if seat and payload.get("dispatch_id"):
+            seat_state = view["seats"].get(seat)
+            if seat_state is not None:
+                seat_state["last_dispatch_id"] = str(payload.get("dispatch_id"))
     elif change == "open":
         task["assignee"] = None
     elif change == "done":
@@ -150,6 +184,8 @@ def _apply_task_change(
     )
     view["finished"] = False
     view["finished_event"] = None
+    view["review_complete"] = False
+    view["review_event"] = None
 
 
 def _all_tasks_done(view: Dict[str, Any]) -> bool:
@@ -184,6 +220,7 @@ def project_room(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 "seat_id": seat_id,
                 "name": str(payload.get("name") or seat_id),
                 "agent_id": str(payload.get("agent_id") or ""),
+                "last_dispatch_id": None,
             }
             view["seat_order"].append(seat_id)
         elif kind == "say":
@@ -196,6 +233,9 @@ def project_room(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                     "to": [str(t) for t in (payload.get("to") or [])],
                 }
             )
+            if str(event.get("by") or "") == "user":
+                view["rounds"] = 0
+                view["round_budget_exhausted"] = False
         elif kind == "add":
             tid = str(payload.get("task_id") or "")
             if tid and tid not in view["tasks"]:
@@ -203,6 +243,8 @@ def project_room(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 view["task_order"].append(tid)
                 view["finished"] = False
                 view["finished_event"] = None
+                view["review_complete"] = False
+                view["review_event"] = None
         elif kind == "task":
             _apply_task_change(view, event, payload)
         elif kind == "paused":
@@ -229,8 +271,24 @@ def project_room(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                     task["rev"] = event.get("event_id") or task["rev"]
                     view["finished"] = False
                     view["finished_event"] = None
+                    view["review_complete"] = False
+                    view["review_event"] = None
+        elif kind == "review":
+            seat_id = str(payload.get("seat_id") or "")
+            summary = str(payload.get("summary") or "")[:500]
+            if seat_id and seat_id in view["seats"] and summary.strip():
+                view["reviews"].append(
+                    {
+                        "event_id": event.get("event_id"),
+                        "time": event.get("time"),
+                        "seat_id": seat_id,
+                        "summary": summary,
+                    }
+                )
+                view["review_complete"] = True
+                view["review_event"] = event.get("event_id")
         elif kind == "finished":
-            if _all_tasks_done(view):
+            if _all_tasks_done(view) and view.get("review_complete"):
                 view["finished"] = True
                 view["finished_event"] = event.get("event_id")
     view["rev"] = ordered[-1].get("event_id") if ordered else None

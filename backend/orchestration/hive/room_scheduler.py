@@ -10,7 +10,8 @@
   只给指定座位；取 ``seat_order`` 首位 → ``{"why": "offer"}``；
 - **named**：全部候选都已看过一遍仍没人接 → 对第一个未点名的就绪任务点名
   第一候选一次 → ``{"why": "named"}``；
-- ``paused`` / ``finished`` / 无就绪 / 无空闲 → ``None``。
+- ``paused`` / ``finished`` / ``round_budget_exhausted``（人说话前 60 轮已满）/
+  无就绪 / 无空闲 → ``None``（原因见 :func:`no_offer_reason`）。
 
 ``offered``（已看过集合 ``{(task_id, seat_id)}``）与 ``named``（已点名任务
 集合）由调用方持有（宿主记忆）；缺省为空集即"首次派活"。
@@ -69,7 +70,11 @@ def suggest_next(
     named: Optional[Iterable[str]] = None,
 ) -> Optional[Dict[str, str]]:
     """确定性派活建议；无可派返回 ``None``。"""
-    if view.get("paused") or view.get("finished"):
+    if (
+        view.get("paused")
+        or view.get("finished")
+        or view.get("round_budget_exhausted")
+    ):
         return None
     ready = ready_task_ids(view)
     if not ready:
@@ -110,4 +115,28 @@ def suggest_next(
     return None
 
 
-__all__ = ["idle_seat_ids", "ready_task_ids", "suggest_next"]
+def no_offer_reason(
+    view: Dict[str, Any],
+    offered: Optional[Iterable[Any]] = None,
+    named: Optional[Iterable[str]] = None,
+) -> str:
+    """``suggest_next`` 返回 None 时的确定性原因（供工具/摘要解释）。
+
+    取值：finished / paused / round_budget_exhausted / no_ready_task /
+    no_idle_seat / exhausted（候选被 tried/offered/named 耗尽）。
+    """
+    _ = (offered, named)  # 仅当候选耗尽时区分 exhausted；语义保留参数
+    if view.get("finished"):
+        return "finished"
+    if view.get("paused"):
+        return "paused"
+    if view.get("round_budget_exhausted"):
+        return "round_budget_exhausted"
+    if not ready_task_ids(view):
+        return "no_ready_task"
+    if not idle_seat_ids(view):
+        return "no_idle_seat"
+    return "exhausted"
+
+
+__all__ = ["idle_seat_ids", "no_offer_reason", "ready_task_ids", "suggest_next"]
