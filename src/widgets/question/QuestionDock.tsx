@@ -14,10 +14,15 @@
 import { ChevronDown, HelpCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { questionForSession, useQuestionState } from '../../entities/question/questionState';
+import {
+  batchForSession,
+  questionForSession,
+  useQuestionState,
+} from '../../entities/question/questionState';
 import { useI18n } from '../../shared/lib/i18n';
 
 import { QuestionForm } from './QuestionForm';
+import { QuestionnairePanel } from './QuestionnairePanel';
 
 export interface QuestionDockProps {
   sessionId: string | null | undefined;
@@ -26,6 +31,7 @@ export interface QuestionDockProps {
 export function QuestionDock({ sessionId }: QuestionDockProps) {
   const { t } = useI18n();
   const question = useQuestionState((s) => questionForSession(s, sessionId));
+  const batch = useQuestionState((s) => batchForSession(s, sessionId));
   const setDockSession = useQuestionState((s) => s.setDockSession);
   const [collapsed, setCollapsed] = useState(false);
   const requestId = question?.request_id ?? null;
@@ -40,6 +46,19 @@ export function QuestionDock({ sessionId }: QuestionDockProps) {
   useEffect(() => {
     setCollapsed(false);
   }, [requestId]);
+
+  // 2026-12-26 一次问卷：同批多题（clarify）→ stepper 面板（不做 slim 折叠）
+  if (batch && batch.length > 1) {
+    return (
+      <QuestionnairePanel
+        questions={batch}
+        outerClassName="mx-auto mb-1.5 max-w-3xl"
+        cardClassName="rounded-radius-sm border border-border bg-bg-subtle px-3 py-2"
+        testId="question-questionnaire"
+        role="region"
+      />
+    );
+  }
 
   if (!question) return null;
 

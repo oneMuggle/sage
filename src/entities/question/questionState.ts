@@ -32,6 +32,12 @@ export interface QuestionState {
   /** 当前待待应答提问；null 表示无挂起提问（对话框隐藏） */
   currentQuestion: PendingUserQuestion | null;
   /**
+   * 2026-12-26：按会话积累的同批（澄清问卷）提问，按 batch_index 排序。
+   * 仅 batch_total>1 的载荷进入；Dock/Dialog 在批次长度 >1 时渲染
+   * QuestionnairePanel（一次问卷 stepper）。
+   */
+  batchBySession: Record<string, PendingUserQuestion[]>;
+  /**
    * 2026-12-26：Chat 页 QuestionDock 当前挂载的会话 —— 全局浮动
    * QuestionDialog 据此让位（该会话的提问由 composer Dock 渲染，避免双显）。
    * null 表示无 Dock 挂载（非 Chat 页面 → 浮动卡兜底）。
@@ -61,6 +67,15 @@ export function questionForSession(
   sessionId: string | null | undefined,
 ): PendingUserQuestion | null {
   return state.pendingBySession[sessionId ?? '__global__'] ?? null;
+}
+
+/** 2026-12-26：取指定会话的同批提问（澄清问卷，已按 batch_index 排序）；无批次返回 null。 */
+export function batchForSession(
+  state: Pick<QuestionState, 'batchBySession'>,
+  sessionId: string | null | undefined,
+): PendingUserQuestion[] | null {
+  const list = state.batchBySession[sessionId ?? '__global__'];
+  return list && list.length > 0 ? list : null;
 }
 
 /** P2-X：后端默认迟到回答窗口（秒，与 question_gate.LATE_ANSWER_TTL_S 一致）。 */
@@ -95,9 +110,56 @@ function pickDisplayedQuestion(
   return list.length > 0 ? list[0] : null;
 }
 
+/** 2026-12-26：该载荷是否属于多题批次（batch_total>1 才进 batchBySession）。 */
+function isBatchPayload(q: PendingUserQuestion): boolean {
+  return (
+    typeof q.batch_index === 'number' && typeof q.batch_total === 'number' && q.batch_total > 1
+  );
+}
+
+function dropBatchForSession(
+  batch: Record<string, PendingUserQuestion[]>,
+  sessionId: string,
+): Record<string, PendingUserQuestion[]> {
+  const next: Record<string, PendingUserQuestion[]> = {};
+  for (const [k, list] of Object.entries(batch)) {
+    if (list.some((q) => (q.session_id ?? null) === sessionId)) continue;
+    next[k] = list;
+  }
+  return next;
+}
+
+function filterBatchByRequest(
+  batch: Record<string, PendingUserQuestion[]>,
+  requestId: string,
+): Record<string, PendingUserQuestion[]> {
+  const next: Record<string, PendingUserQuestion[]> = {};
+  for (const [k, list] of Object.entries(batch)) {
+    const kept = list.filter((q) => q.request_id !== requestId);
+    if (kept.length > 0) next[k] = kept;
+  }
+  return next;
+}
+
+function filterBatchOnStreamEnd(
+  batch: Record<string, PendingUserQuestion[]>,
+  sessionId: string,
+  nowMs: number,
+): Record<string, PendingUserQuestion[]> {
+  const next: Record<string, PendingUserQuestion[]> = {};
+  for (const [k, list] of Object.entries(batch)) {
+    const kept = list.filter(
+      (q) => (q.session_id ?? null) !== sessionId || isKeptForLateAnswer(q, nowMs),
+    );
+    if (kept.length > 0) next[k] = kept;
+  }
+  return next;
+}
+
 export const useQuestionState = create<QuestionState>((set) => ({
   currentQuestion: null,
   pendingBySession: {},
+  batchBySession: {},
   dockSessionId: null,
   // 浅拷贝载荷：流事件对象来自 IPC 反序列化，复制一份避免调用方
   // 后续 mutate 同一引用造成 UI 与 store 不一致。
@@ -115,12 +177,28 @@ export const useQuestionState = create<QuestionState>((set) => ({
         displayed == null || (displayed.session_id ?? null) === (sessionId ?? null)
           ? question
           : displayed;
-      return { pendingBySession: pending, currentQuestion };
+      if (!isBatchPayload(question)) {
+        return { pendingBySession: pending, currentQuestion };
+      }
+      // 2026-12-26 一次问卷：同批提问按 request_id 去重积累，按 batch_index 排序。
+      const existing = (prev.batchBySession[key] ?? []).filter(
+        (item) => item.request_id !== question.request_id,
+      );
+      const merged = [...existing, question].sort(
+        (a, b) => (a.batch_index ?? 0) - (b.batch_index ?? 0),
+      );
+      return {
+        pendingBySession: pending,
+        currentQuestion,
+        batchBySession: { ...prev.batchBySession, [key]: merged },
+      };
     }),
   resolve: (sessionId) =>
     set((prev) => {
       // 未指定会话 = 全清（QuestionDialog 提交后调用）
-      if (sessionId == null) return { currentQuestion: null, pendingBySession: {} };
+      if (sessionId == null) {
+        return { currentQuestion: null, pendingBySession: {}, batchBySession: {} };
+      }
       const pending: Record<string, PendingUserQuestion> = {};
       let removedDisplayed = false;
       for (const [k, q] of Object.entries(prev.pendingBySession)) {
@@ -130,8 +208,10 @@ export const useQuestionState = create<QuestionState>((set) => ({
         }
         pending[k] = q;
       }
-      if (!removedDisplayed) return { pendingBySession: pending };
-      return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
+      const batchBySession = dropBatchForSession(prev.batchBySession, sessionId);
+      const base = { pendingBySession: pending, batchBySession };
+      if (!removedDisplayed) return base;
+      return { ...base, currentQuestion: pickDisplayedQuestion(pending) };
     }),
   resolveOnStreamEnd: (sessionId) =>
     set((prev) => {
@@ -145,8 +225,10 @@ export const useQuestionState = create<QuestionState>((set) => ({
         }
         pending[k] = q;
       }
-      if (!removedDisplayed) return { pendingBySession: pending };
-      return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
+      const batchBySession = filterBatchOnStreamEnd(prev.batchBySession, sessionId, nowMs);
+      const base = { pendingBySession: pending, batchBySession };
+      if (!removedDisplayed) return base;
+      return { ...base, currentQuestion: pickDisplayedQuestion(pending) };
     }),
   resolveRequest: (requestId) =>
     set((prev) => {
@@ -159,8 +241,10 @@ export const useQuestionState = create<QuestionState>((set) => ({
         }
         pending[k] = q;
       }
-      if (!removedDisplayed) return { pendingBySession: pending };
-      return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
+      const batchBySession = filterBatchByRequest(prev.batchBySession, requestId);
+      const base = { pendingBySession: pending, batchBySession };
+      if (!removedDisplayed) return base;
+      return { ...base, currentQuestion: pickDisplayedQuestion(pending) };
     }),
   setDockSession: (sessionId) => set({ dockSessionId: sessionId }),
 }));

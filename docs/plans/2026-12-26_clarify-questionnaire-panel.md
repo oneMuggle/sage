@@ -21,10 +21,12 @@
 ### Task 1: 后端 `_clarify` 批量并行（先 TDD）
 
 **Files:**
+
 - Modify: `backend/orchestration/plan_preflight.py`（`_clarify`：建全部 reqs → 全部 emit → gather）
 - Modify: `backend/tests/unit/test_plan_preflight_clarify_batch.py`（+1 新测试；既有 `test_clarify_batch_fields_annotate_progress` 保持通过——它按出现顺序逐题应答仍兼容）
 
 **测试（RED 先行）**：`test_clarify_emits_all_questions_before_awaiting_answers`
+
 - FakeLLM 两题 + `monkeypatch.setenv("SAGE_ORCH_CLARIFY_TIMEOUT", "0.3")` + 自建 events 列表 emit。
 - waiter 任务：循环 ≤2s 观察 events，**等到 2 条 `ask_user_question` 事件且 `gate.pending()` 同时 ≥2** 才一次性应答两个（各选 options[0]）。
 - 断言：result clarifications 两条都是已答（无「合理默认值」）。
@@ -39,10 +41,12 @@
 ### Task 2: questionState `batchBySession`
 
 **Files:**
+
 - Modify: `src/entities/question/questionState.ts`
 - Modify: `src/entities/question/__tests__/questionState.test.ts`
 
 **Interfaces:**
+
 ```ts
 export interface QuestionState {
   // …既有字段…
@@ -54,6 +58,7 @@ export function batchForSession(
   sessionId: string | null | undefined,
 ): PendingUserQuestion[] | null; // 空/缺省 → null
 ```
+
 - `setFromEvent`：既有 pending/currentQuestion 逻辑不动；若 `batch_index`/`batch_total` 皆数字且 `batch_total > 1`，按 `request_id` upsert 进 `batchBySession[key]` 并按 `batch_index` 排序。
 - `resolve(null)` 全清含 batch；`resolve(sessionId)` 删该会话 key；`resolveRequest(requestId)` 从所有批次移除该题（空批次删 key）；`resolveOnStreamEnd(sessionId)` 对批次用 `isKeptForLateAnswer` 同谓词过滤（空则删 key）。
 
@@ -65,6 +70,7 @@ export function batchForSession(
 ### Task 3: QuestionnairePanel + Dock/Dialog 批次分支
 
 **Files:**
+
 - Create: `src/widgets/question/QuestionnairePanel.tsx`
 - Create: `src/widgets/question/__tests__/QuestionnairePanel.test.tsx`
 - Modify: `src/widgets/question/QuestionDock.tsx`（`batchForSession` 长度 >1 → 渲染面板）
@@ -74,15 +80,17 @@ export function batchForSession(
 - Modify: `src/shared/lib/i18n/locales/{zh,en}/settingsAndModels.ts`（`question.questionnaire.*` 词条）
 
 **Interfaces:**
+
 ```ts
 export interface QuestionnairePanelProps {
   questions: PendingUserQuestion[]; // 已按 batch_index 排序
-  testId?: string;                  // 内层卡片 testid
+  testId?: string; // 内层卡片 testid
   role?: 'dialog' | 'region';
   cardClassName?: string;
   outerClassName?: string;
 }
 ```
+
 UI：header（HelpCircle + `question.title` + 进度 chip `question.batch.progress` + N 个进度点 `questionnaire-dot-{i}`）→ 当前题文本 + header chip + 选项（radio/checkbox，testid `questionnaire-option-{i}`）+ 自定义输入（`question-custom`）→ footer：`上一题`（`questionnaire-prev`，index=0 禁用）/ `下一题`（`questionnaire-next`）或最后一题 `提交`（`questionnaire-submit`，`submitting` 禁用）。
 提交：按题序遍历批次 → 每题 `invoke('questions_answer', {requestId, answers: 按选项原始顺序的选中label, custom: trim后非空或 null})`（未作答 → `[]`/null）→ **循环结束后**统一 `resolveRequest` 各 id；失败题计数 toast。
 `QuestionDock`：`batch = useQuestionState((s) => batchForSession(s, sessionId))`；`batch && batch.length > 1` → `<QuestionnairePanel questions={batch} testId="question-questionnaire" role="region" cardClassName="rounded-radius-sm border border-border bg-bg-subtle px-3 py-2" />`（外层 `mx-auto mb-1.5 max-w-3xl`；批次模式不做 slim 折叠）。
