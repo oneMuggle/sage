@@ -4815,9 +4815,9 @@ class SageAgent:
         与审批的 fail-closed 不同：提问超时/缺 gate 返回空应答，工具渲染
         "用户未回答"软结果，agent 带着它继续跑。
 
-        P2-X：定时提问按 ``req.timeout_secs`` 等待；``late_handler`` 经签名
-        探测透传给 ``gate.request``（与超时判定原子登记 —— 消除超时到登记
-        之间 answer 落空的竞态窗口）；窄签名 gate 桩回退到超时后补登记。
+        P2-X：定时提问按 ``req.timeout_secs`` 等待；``late_handler`` 经签名探测
+        透传给 ``gate.request``（2026-12-26 起对所有提问生效；超时判定原子登记
+        消除竞态窗口）；窄签名 gate 桩回退到超时后补登记。
         """
         gate = get_question_gate()
         if gate is None:
@@ -4840,16 +4840,15 @@ class SageAgent:
                 timeout = float(timed_secs)
         request_kwargs: Dict[str, Any] = {"timeout": timeout}
         passed_atomic = False
-        if timed and self._callable_accepts_kwarg(gate.request, "late_handler"):
+        if self._callable_accepts_kwarg(gate.request, "late_handler"):
             request_kwargs["late_handler"] = self._make_late_answer_handler(
                 req, session_id
             )
             passed_atomic = True
         answer = await gate.request(req, **request_kwargs)
         if (
-            timed
-            and not passed_atomic
-            and answer.answered_by == "timed_out"
+            not passed_atomic
+            and answer.answered_by in ("timed_out", "timeout")
             and hasattr(gate, "register_late")
         ):
             # 窄签名 gate 桩兼容：请求返回后才可登记（真实 gate 走原子路径）。
@@ -4862,7 +4861,7 @@ class SageAgent:
     def _make_late_answer_handler(
         self, req: QuestionRequest, session_id: Optional[str]
     ) -> LateAnswerHandler:
-        """P2-X：定时提问迟到回答 handler（写前账本 + steering 投递）。
+        """迟到回答 handler（P2-X 定时提问 / 2026-12-26 泛化到所有提问；写前账本 + steering 投递）。
 
         送达语义（评审 H1）：
         1. 非空答案一律**先写** ``agent_deliveries`` 账本（幂等键

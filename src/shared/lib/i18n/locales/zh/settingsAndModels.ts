@@ -384,6 +384,11 @@ export const zhSettingsAndModels = {
   'question.timed.remaining': '剩余',
   'question.timed.expired': '已超时，Agent 已继续执行；仍可提交答案，将作为后续补充消息送达。',
   'question.timed.late_sent': '已作为补充消息送达',
+  'question.dock.waiting': '等待回答',
+  'question.dock.expand': '展开',
+  'question.dock.collapse': '收起',
+  'question.batch.progress': '第 {n}/{total} 题',
+  'question.subagent.from': '来自子任务',
 
   // ─── M1 设置：工具权限 ────────────
   'settings.font.ui': '界面字体',
