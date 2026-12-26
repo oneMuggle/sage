@@ -114,6 +114,7 @@ from backend.data.migrations.v52_memory_entities_pages import (
 from backend.data.migrations.v53_writing_draft_versions import (
     _v53_writing_draft_versions,
 )
+from backend.data.migrations.v54_hive_rooms import _v54_hive_rooms
 
 logger = logging.getLogger(__name__)
 
@@ -765,6 +766,7 @@ register_migration(
     "writing_draft_versions",
     _v53_writing_draft_versions,
 )
+register_migration(54, "hive_rooms", _v54_hive_rooms)
 
 
 def ensure_version_table(conn: Any) -> None:
