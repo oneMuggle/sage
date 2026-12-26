@@ -118,9 +118,11 @@ sage 现有编排是**单中心父子编排**：conductor 一个主控 + 若干�
 - [x] M1 树内对等消息（ask_peer/answer_peer 对等问答 + 同批名册 + 每 run 20 次提问预算 + 迟到回答注入；父子通道沿用既有 send_message/report）（#1，2026-12-26 Hive P0 落地）
 - [x] M2a 子代理阻塞/升级（task_block typed block + 同因重复升级 + escalate 3 次预算 + conductor 系统通知 + canonical 观测事件 task.blocked/task.peer_message/task.escalated）（#2 agent 侧、#3；2026-12-26 落地）
 - [ ] M2b 任务板 Agent 认领（take/step/done/drop）+ board API 代操作 + review 回流（顺延 P1 群模式）
-- [ ] M3 room 事件表 + `project()` 纯函数 + conformance 录像（Python/TS 双实现一致）（#5）
-- [ ] M4 座位=会话绑定 + 休眠恢复 + 命名（#6）
-- [ ] M5 群任务板派发（每人一次/for/点名一次/tried/passed/整体复核 finished + each 模式）（#7）
+- [x] M3 room 事件表（v54）+ `project_room()` 纯函数（乱序无关/CAS 裁决/落选保留）（#5 后端侧；2026-12-26 落地）；conformance 录像 + TS 双实现顺延群页 UI 迭代
+- [x] M4a 座位事件 + 中文主题命名（蜜源植物池，同群不重名）+ 座位目录（#6 命名侧；2026-12-26 落地）
+- [ ] M4b 座位=会话绑定 + 休眠恢复 + afresh 换新
+- [x] M5a 群任务板派发规则纯函数（就绪/每人一次 offered/for 指派/点名一次/tried 跳过 + 确定性 suggest_next）（#7 规则侧；2026-12-26 落地）
+- [ ] M5b 派发控制器接线（suggest → 子代理执行 → task 事件回写）+ 整体复核 finished + each 模式
 - [ ] M6 唤醒预算（wake/passed、@定向、人说话唤醒、60 轮、paused/resting、未读游标与回滚）（#8）
 - [ ] M7 群页/蜂巢页 UI + 手动 take/assign/停下（#9）
 - [ ] M8（P2）feed 化（epoch/after/ack/x:k）与跨会话 peers（wait 让步语义）

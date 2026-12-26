@@ -1,6 +1,6 @@
 # Agent Hive P1：群（room）模式 MVP 实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 落地"蜂巢"核心的群协作底座：事件记录 + 确定性投影、座位命名、CAS 任务变更、确定性派活建议（每人一次/`for` 指派/点名一次/失败转交 `tried`）与 REST API。对话侧工具与群页 UI 留作后续迭代。
 
@@ -30,10 +30,10 @@
 **Interfaces:**
 - Produces 表：`hive_rooms(room_id TEXT PK, title TEXT NOT NULL, cwd TEXT, each INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_clock INTEGER NOT NULL DEFAULT 0, last_event_id TEXT, paused INTEGER NOT NULL DEFAULT 0, finished_at INTEGER)`；`hive_room_events(room_id TEXT NOT NULL, event_id TEXT NOT NULL, clock INTEGER NOT NULL, time INTEGER NOT NULL, by TEXT NOT NULL, on_rev TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(room_id, event_id))` + 索引 `idx_hive_room_events_room(room_id, event_id)`。
 
-- [ ] **Step 1: 写迁移**（`_v54_hive_rooms(conn)` 执行两条 `CREATE TABLE IF NOT EXISTS` + `CREATE INDEX IF NOT EXISTS`，末尾 `conn.commit()`；文件头 `# ruff: noqa: UP006, UP007, UP035`）。
-- [ ] **Step 2: runner 注册**：`from backend.data.migrations.v54_hive_rooms import _v54_hive_rooms`；在 v53 的 `register_migration(...)` 之后追加 `register_migration(54, "hive_rooms", _v54_hive_rooms)`。
-- [ ] **Step 3: 测试** `test_hive_migration.py`：`get_database().init_db()` 后两表存在（`sqlite_master`）、`PRAGMA table_info` 含关键列、再跑一次 `run_pending_migrations` 不报错（幂等）；MIGRATIONS 末项版本 == 54 且严格递增。
-- [ ] **Step 4: 跑测试 + Commit**：`feat(hive): v54 迁移 —— hive_rooms / hive_room_events 事件表`
+- [x] **Step 1: 写迁移**（`_v54_hive_rooms(conn)` 执行两条 `CREATE TABLE IF NOT EXISTS` + `CREATE INDEX IF NOT EXISTS`，末尾 `conn.commit()`；文件头 `# ruff: noqa: UP006, UP007, UP035`）。
+- [x] **Step 2: runner 注册**：`from backend.data.migrations.v54_hive_rooms import _v54_hive_rooms`；在 v53 的 `register_migration(...)` 之后追加 `register_migration(54, "hive_rooms", _v54_hive_rooms)`。
+- [x] **Step 3: 测试** `test_hive_migration.py`：`get_database().init_db()` 后两表存在（`sqlite_master`）、`PRAGMA table_info` 含关键列、再跑一次 `run_pending_migrations` 不报错（幂等）；MIGRATIONS 末项版本 == 54 且严格递增。
+- [x] **Step 4: 跑测试 + Commit**：`feat(hive): v54 迁移 —— hive_rooms / hive_room_events 事件表`
 
 ---
 
@@ -63,9 +63,9 @@ def project_room(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]
 - `trouble`（带 seat_id+task_id）→ `task.tried` 追加 seat_id；若该 seat 正 doing 此任务 → 任务回 `open` 清 assignee（放回）。
 - `finished`：仅当存在任务且全部 `done` 时置 `finished=True`、`finished_event=event_id`，否则忽略。
 
-- [ ] **Step 1: 写失败测试**（basic fold；view 形状；乱序输入与顺序输入投影一致；add 重复忽略；CAS 接受/落选 others 保留（同 on_rev 两条分支、done 胜、done 不被回退）；done report/made；finished 仅全 done 生效且后续 task 变更使其作废；trouble 释放回 open + tried；paused 开合）。
-- [ ] **Step 2: 实现 `project_room`**（纯函数、无 IO；`_event_seq(event_id)` 解析 `e<n>`，非法回退 0 并保持稳定排序）。
-- [ ] **Step 3: 跑测试 + Commit**：`feat(hive): 群（room）事件确定性投影 project_room`
+- [x] **Step 1: 写失败测试**（basic fold；view 形状；乱序输入与顺序输入投影一致；add 重复忽略；CAS 接受/落选 others 保留（同 on_rev 两条分支、done 胜、done 不被回退）；done report/made；finished 仅全 done 生效且后续 task 变更使其作废；trouble 释放回 open + tried；paused 开合）。
+- [x] **Step 2: 实现 `project_room`**（纯函数、无 IO；`_event_seq(event_id)` 解析 `e<n>`，非法回退 0 并保持稳定排序）。
+- [x] **Step 3: 跑测试 + Commit**：`feat(hive): 群（room）事件确定性投影 project_room`
 
 ---
 
@@ -94,8 +94,8 @@ def suggest_next(view, offered=None, named=None) -> Optional[Dict[str, str]]
 # named：所有候选都 offered 过 → 对第一个未 named 的 ready 任务点名第一候选，why="named"。
 ```
 
-- [ ] **Step 1: 写失败测试**：name_seats 唯一/超池补名/避让 existing；ready_task_ids 依赖就绪与悬空；idle_seat_ids 排除 busy；suggest_next：for 限定、tried 跳过、offered 递增到 named、named 已点不再点、paused/finished → None、无 idle → None。
-- [ ] **Step 2: 实现两模块**。**Step 3: 跑测试 + Commit**：`feat(hive): 群座位命名与确定性派活建议（每人一次/for/点名一次/tried）`
+- [x] **Step 1: 写失败测试**：name_seats 唯一/超池补名/避让 existing；ready_task_ids 依赖就绪与悬空；idle_seat_ids 排除 busy；suggest_next：for 限定、tried 跳过、offered 递增到 named、named 已点不再点、paused/finished → None、无 idle → None。
+- [x] **Step 2: 实现两模块**。**Step 3: 跑测试 + Commit**：`feat(hive): 群座位命名与确定性派活建议（每人一次/for/点名一次/tried）`
 
 ---
 
@@ -133,9 +133,9 @@ class HiveRoomService:
 - `change_task` 校验 change ∈ TASK_STATES、任务存在；`on_rev` 透传（CAS 由投影裁决）；`report` 压成 `{"summary", "checks"?, "remaining"?}`（有界）。
 - 状态列同步：paused 事件后同步 `hive_rooms.paused`；`finish` 后若投影 `finished=True` 则 `status='finished', finished_at=now`；后续被接受的 task/add 使 finished 复位 → `status='open', finished_at=NULL`。
 
-- [ ] **Step 1: 写失败测试**：open_room 建 2 席命名（s1/s2，中文名不重复、view.seats）；add_task 依赖校验/成环拒绝/重复 id 避让；say 截断与 to；change_task doing→done 带 report（assignee 推断自 `by="seat:s1"`）；CAS 冲突（先读 rev 再以旧 rev 写 → 落选进 others）；trouble 释放任务回 open 且 tried 记录；pause/finish 状态列同步与 finished 作废；list_rooms；未知 room → view None / 服务方法 `ValueError`。
-- [ ] **Step 2: 实现 store + service**（store 全部经过 `_SQLITE_LOCK`；`append_event` 在锁内取 last_clock+1 写 `e{clock}` 并更新 room 行）。
-- [ ] **Step 3: 跑测试 + Commit**：`feat(hive): 群存储与服务（open/say/add/change/trouble/paused/finish）`
+- [x] **Step 1: 写失败测试**：open_room 建 2 席命名（s1/s2，中文名不重复、view.seats）；add_task 依赖校验/成环拒绝/重复 id 避让；say 截断与 to；change_task doing→done 带 report（assignee 推断自 `by="seat:s1"`）；CAS 冲突（先读 rev 再以旧 rev 写 → 落选进 others）；trouble 释放任务回 open 且 tried 记录；pause/finish 状态列同步与 finished 作废；list_rooms；未知 room → view None / 服务方法 `ValueError`。
+- [x] **Step 2: 实现 store + service**（store 全部经过 `_SQLITE_LOCK`；`append_event` 在锁内取 last_clock+1 写 `e{clock}` 并更新 room 行）。
+- [x] **Step 3: 跑测试 + Commit**：`feat(hive): 群存储与服务（open/say/add/change/trouble/paused/finish）`
 
 ---
 
@@ -159,18 +159,18 @@ class HiveRoomService:
 - `POST "/{room_id}/finish"` → view
 - `GET "/{room_id}/next-offer"` → `{"offer": {...}|None}`
 
-- [ ] **Step 1: 写 API 测试**（照 `test_orch_board_api.py` 模式：`httpx.AsyncClient(transport=ASGITransport(app=app))` + `_init_tmp_db`）：开房 → 加任务 → change doing/done → 404 未知房 → 400 非法 change/成环依赖 → next-offer 形状。
-- [ ] **Step 2: 实现路由并挂载**（main.py import 行参照 `usage_router` 风格，`app.include_router(hive_router, prefix="/api/v1")`）。
-- [ ] **Step 3: 验证**：`pytest tests/unit/test_hive_routes_api.py tests/unit/orchestration/hive -q`；`node scripts/architecture-check.mjs`；ruff。
-- [ ] **Step 4: Commit**：`feat(hive): /api/v1/hive/rooms REST 端点 + main.py 挂载`
+- [x] **Step 1: 写 API 测试**（照 `test_orch_board_api.py` 模式：`httpx.AsyncClient(transport=ASGITransport(app=app))` + `_init_tmp_db`）：开房 → 加任务 → change doing/done → 404 未知房 → 400 非法 change/成环依赖 → next-offer 形状。
+- [x] **Step 2: 实现路由并挂载**（main.py import 行参照 `usage_router` 风格，`app.include_router(hive_router, prefix="/api/v1")`）。
+- [x] **Step 3: 验证**：`pytest tests/unit/test_hive_routes_api.py tests/unit/orchestration/hive -q`；`node scripts/architecture-check.mjs`；ruff。
+- [x] **Step 4: Commit**：`feat(hive): /api/v1/hive/rooms REST 端点 + main.py 挂载`
 
 ---
 
 ### Task 6: 收尾
 
-- [ ] `docs/plans/2026-12-26_multi-agent-collaboration-hive.md` §7 的 M3 部分勾选并注明（投影/M4 服务与命名/M5 调度规则落地；UI 与对话侧工具/D 唤醒预算留后续）；本计划全部勾选。
-- [ ] 回归：`cd backend && pytest tests/unit/orchestration/hive tests/unit/test_hive_migration.py tests/unit/test_hive_routes_api.py -q`；ruff；架构棘轮；silent-exceptions。
-- [ ] Commit 文档勾选。
+- [x] `docs/plans/2026-12-26_multi-agent-collaboration-hive.md` §7 的 M3 部分勾选并注明（投影/M4 服务与命名/M5 调度规则落地；UI 与对话侧工具/D 唤醒预算留后续）；本计划全部勾选。
+- [x] 回归：`cd backend && pytest tests/unit/orchestration/hive tests/unit/test_hive_migration.py tests/unit/test_hive_routes_api.py -q`；ruff；架构棘轮；silent-exceptions。
+- [x] Commit 文档勾选。
 
 ## 风险与备注
 
