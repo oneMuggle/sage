@@ -308,6 +308,16 @@ class SubagentRunner:
             raise RuntimeError("subagent runner 缺少 agent_id")
         if get_enabled_agent(agent_id) is None:
             raise RuntimeError(f"agent {agent_id!r} 不存在或已禁用，无法派发")
+        # M4 (2026-12-26): 能力预检 —— 所选角色缺少任务所需工具（如 researcher
+        # 无文件读工具却接本地仓库分析，f62999e2 实测 7 任务全空产出）→ 改派。
+        from backend.orchestration.capability_preflight import preflight_agent_for_task
+
+        verdict = preflight_agent_for_task(
+            agent_id, str(getattr(task, "description", "") or "")
+        )
+        if verdict["changed"]:
+            logger.warning("子任务能力预检改派: %s", verdict["reason"])
+            agent_id = verdict["agent_id"]
 
         goal = task.parameters.get("goal", "")
         scratch_dir = task.parameters.get("scratch_dir")

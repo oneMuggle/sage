@@ -141,6 +141,10 @@ def test_already_current_no_upsert(monkeypatch):
         },
         "reviewer": {"id": "reviewer", "enabled": True, "tools": []},
         "sage-guide": {"id": "sage-guide", "enabled": True, "tools": []},
+        "code-analyst": {
+            "id": "code-analyst", "enabled": True,
+            "tools": list(profiles._code_analyst_profile().tools),
+        },
     }
     repo = _seed_repo(monkeypatch, stored)
     profiles.ensure_default_agents()

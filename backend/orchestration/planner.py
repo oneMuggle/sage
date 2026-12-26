@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from backend.orchestration.capability_preflight import adjust_agent_hint
 from backend.orchestration.dispatchable_agent import (
     is_dispatchable_agent as _is_dispatchable_agent,
 )
@@ -148,6 +149,8 @@ def sanitize_llm_plan_tasks(raw_tasks: Any) -> List[Dict[str, Any]]:
         writes = normalize_write_scopes(raw.get("writes"))
         if writes:
             parameters["writes"] = writes
+        if "agent_hint" in parameters:  # M4: 能力预检 —— 本地文件类任务误派 researcher 时改派
+            parameters["agent_hint"] = adjust_agent_hint(parameters["agent_hint"], description, writes)
 
         # P2（2026-12-18）：验收标准（模板/LLM 可选字段）→ 结构化 parameters，
         # 供 task_review / 计划级 reviewer 作为核对清单。
@@ -681,7 +684,7 @@ Instructions:
 1. Break the goal into discrete, actionable tasks (at most {MAX_PLAN_TASKS}).
 2. Express dependencies via "depends_on" referencing earlier task ids only.
 {hierarchy_rule}
-3. Use "agent_hint" to suggest an executor role (e.g. researcher, coder, memory_manager) or omit.
+3. Use "agent_hint" to suggest an executor role ("code-analyst" for local repo/file analysis, "researcher" for web research, "coder" for code changes, "memory_manager") or omit.
 3b. For every task add "estimated_iterations" (integer 1-{MAX_ESTIMATED_ITERATIONS}: expected ReAct
     iterations) and "complexity" (one of low / medium / high).
 3c. Optionally add "writes": a list of workspace-relative file or directory paths this task
@@ -697,7 +700,7 @@ Output format — return ONLY valid JSON, no markdown fences, no extra text:
       "description": "Detailed description of the work",
       "depends_on": [],
       "parent_task_id": null,
-      "agent_hint": "researcher",
+      "agent_hint": "code-analyst",
       "estimated_iterations": 4,
       "complexity": "medium",
       "writes": []
