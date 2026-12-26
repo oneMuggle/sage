@@ -61,6 +61,7 @@ from backend.orchestration.subagent_settlement import (
 )
 from backend.orchestration.task_board import TaskBoard
 from backend.orchestration.task_registry import TaskRegistry
+from backend.orchestration.task_settlement import apply_task_settlement
 from backend.orchestration.topology import (
     DependencyCycleError,
     build_waves,
@@ -2037,8 +2038,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                         )
                     else:
                         content = await self._run_subagent(state)
-                    state.status = "done"
-                    state.output = content
+                    apply_task_settlement(state, content)
                     # P2-S：任务成功 → 消费 queued（new_followup）消息转 followup。
                     self._consume_queued_messages(state)
                 except asyncio.TimeoutError:  # noqa: UP041 — py3.8 下 ≠ 内建 TimeoutError
