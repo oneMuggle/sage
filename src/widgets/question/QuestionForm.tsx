@@ -109,6 +109,9 @@ export function QuestionForm({
   const multi = question.multi_select;
   const customText = custom.trim();
   const canSubmit = selected.length > 0 || customText.length > 0;
+  const batchIndex = typeof question.batch_index === 'number' ? question.batch_index : null;
+  const batchTotal = typeof question.batch_total === 'number' ? question.batch_total : null;
+  const subagent = question.subagent;
 
   const toggleOption = (label: string): void => {
     setSelected((prev) => {
@@ -211,6 +214,16 @@ export function QuestionForm({
               {question.header}
             </span>
           ) : null}
+          {batchIndex !== null && batchTotal !== null && batchTotal > 1 ? (
+            <span
+              data-testid="question-batch-progress"
+              className="px-1.5 py-0.5 text-ui-2xs rounded border border-border text-text-secondary tabular-nums"
+            >
+              {t('question.batch.progress')
+                .replace('{n}', String(batchIndex + 1))
+                .replace('{total}', String(batchTotal))}
+            </span>
+          ) : null}
           <div className="ml-auto flex items-center gap-1">{headerActions}</div>
         </div>
 
@@ -221,6 +234,14 @@ export function QuestionForm({
               <span className="ml-1 text-xs text-text-secondary">{t('question.multi_hint')}</span>
             ) : null}
           </p>
+
+          {subagent ? (
+            <div data-testid="question-subagent" className="text-xs text-text-secondary">
+              {`${t('question.subagent.from')} ${[subagent.task_id, subagent.agent_id]
+                .filter(Boolean)
+                .join(' · ')}${subagent.goal ? ` — ${subagent.goal}` : ''}`}
+            </div>
+          ) : null}
 
           {remainingSecs !== null && !expired ? (
             <div

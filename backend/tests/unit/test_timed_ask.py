@@ -141,6 +141,21 @@ def test_question_request_to_dict_timed_fields_conditional():
     )
 
 
+def test_question_request_to_dict_batch_fields_conditional():
+    """2026-12-26：批量澄清进度字段可选附加（无批量上下文时旧键集逐字不变）。"""
+    plain = QuestionRequest.create(question="q", options=_OPTIONS)
+    payload = plain.to_dict()
+    assert "batch_index" not in payload
+    assert "batch_total" not in payload
+
+    batched = QuestionRequest.create(
+        question="q", options=_OPTIONS, batch_index=1, batch_total=3
+    )
+    bp = batched.to_dict()
+    assert bp["batch_index"] == 1
+    assert bp["batch_total"] == 3
+
+
 @pytest.mark.asyncio()
 async def test_gate_timed_request_timeout_answered_by_timed_out():
     gate = UserQuestionGate()

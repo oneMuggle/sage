@@ -387,6 +387,8 @@ export const zhSettingsAndModels = {
   'question.dock.waiting': '等待回答',
   'question.dock.expand': '展开',
   'question.dock.collapse': '收起',
+  'question.batch.progress': '第 {n}/{total} 题',
+  'question.subagent.from': '来自子任务',
 
   // ─── M1 设置：工具权限 ────────────
   'settings.font.ui': '界面字体',

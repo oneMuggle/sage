@@ -404,6 +404,8 @@ export const enSettingsAndModels = {
   'question.dock.waiting': 'Waiting for answer',
   'question.dock.expand': 'Expand',
   'question.dock.collapse': 'Collapse',
+  'question.batch.progress': 'Question {n}/{total}',
+  'question.subagent.from': 'From sub-task',
 
   // ─── M1 settings: tool permissions ─
   'settings.font.ui': 'Interface font',

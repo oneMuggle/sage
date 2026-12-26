@@ -683,6 +683,16 @@ export interface UserQuestion {
   expires_at?: number;
   /** P2-X：迟到回答窗口截止时间戳（epoch 秒，流结束后对话框保留到此为止） */
   late_expires_at?: number;
+  /** 2026-12-26：子代理提问来源（subagent_events._on_question 附加；主 agent 提问无此字段） */
+  subagent?: {
+    run_id?: string;
+    task_id?: string;
+    agent_id?: string;
+    goal?: string;
+  };
+  /** 2026-12-26：批量澄清进度（plan_preflight）：0-based 下标 / 总题数 */
+  batch_index?: number;
+  batch_total?: number;
 }
 
 /** 流式聊天工具调用 (对应 OpenAI 工具调用格式) */

@@ -606,12 +606,15 @@ async def _clarify(
     entries: List[ClarifyEntry] = []
     # 切片用与 prompt 同一次读取的值 —— 保证「prompt 说最多 N 个」与实际
     # 提问数一致（LLM 调用期间用户改设置也不影响本轮）。
-    for args in questions[:max_clarify]:
+    batch = questions[:max_clarify]
+    for idx, args in enumerate(batch):
         req = QuestionRequest.create(
             question=args["question"],
             options=args["options"],
             header=args.get("header"),
             multi_select=bool(args.get("multi_select", False)),
+            batch_index=idx,
+            batch_total=len(batch),
         )
         # 与 run_loop 的 ask_user_question 事件同形 —— 前端 QuestionDialog
         # 既有通道渲染并应答（POST /api/v1/questions/{id}/answer）。

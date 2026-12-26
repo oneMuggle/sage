@@ -162,9 +162,9 @@ QuestionForm 标题区渲染：
 - `subagent` 存在 → 一行 `data-testid="question-subagent"`：`子任务 {task_id} · {agent_id}：{goal}`（缺省字段降级跳过）。
 - `batch_index`/`batch_total` 皆为数字且 total>1 → chip `data-testid="question-batch-progress"`：`第 {batch_index+1}/{batch_total} 题`。
 
-- [ ] Step 1: 后端先 TDD：`test_timed_ask.py` 加 to_dict 批量字段条件测试（RED）→ 实现 question_gate 字段 → GREEN；`plan_preflight` 接线 + 测试。
-- [ ] Step 2: 前端类型 + QuestionForm 展示 + 测试（`QuestionDialog.test.tsx` 追加 subagent / batch chip 断言）；bump 基线。
-- [ ] Step 3: 后端 `pytest backend/tests/unit/test_timed_ask.py backend/tests/unit/test_plan_preflight.py -q` + 前端相关测试 + tsc，commit：`feat(orch): 提问显示子代理来源与批量澄清进度`。
+- [x] Step 1: 后端先 TDD：`test_timed_ask.py` 加 to_dict 批量字段条件测试（RED）→ 实现 question_gate 字段 → GREEN；`plan_preflight` 接线 + 测试。
+- [x] Step 2: 前端类型 + QuestionForm 展示 + 测试（`QuestionDialog.test.tsx` 追加 subagent / batch chip 断言）；bump 基线。
+- [x] Step 3: 后端 `pytest backend/tests/unit/test_timed_ask.py backend/tests/unit/test_plan_preflight.py -q` + 前端相关测试 + tsc，commit：`feat(orch): 提问显示子代理来源与批量澄清进度`。
 
 ---
 
