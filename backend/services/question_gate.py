@@ -262,7 +262,8 @@ class UserQuestionGate:
         旧阻塞语义：``answered_by="timeout"``；P2-X 定时提问（``req.timed``）
         超时返回 ``answered_by="timed_out"``（agent 先继续，迟到回答可补答）。
         提供 ``late_handler`` 时在该超时分支同步登记迟到表（与超时判定原子化，
-        消除「超时到登记之间 answer 落空」竞态窗口）。
+        消除「超时到登记之间 answer 落空」竞态窗口）—— 2026-12-26 起对所有
+        提问生效（非 timed 超时同样可迟到补答）。
         调用方（agent 循环）负责在 await 本方法**之前**把 ask_user_question
         事件推入流，否则前端无从知晓该请求。
         """
@@ -281,7 +282,7 @@ class UserQuestionGate:
                 answered_by,
                 req.request_id,
             )
-            if req.timed and late_handler is not None:
+            if late_handler is not None:
                 # 评审 M1：同同步块内登记 —— 用户恰在超时瞬间提交也能命中。
                 self._register_late_entry(req, late_handler)
             return QuestionAnswer(

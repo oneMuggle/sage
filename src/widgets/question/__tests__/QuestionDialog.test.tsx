@@ -42,7 +42,7 @@ function makeQuestion(overrides: Partial<UserQuestion> = {}): UserQuestion {
       { label: 'PDF', description: '排版文档' },
     ],
     multi_select: false,
-    created_at: 1753718400.123,
+    created_at: Date.now() / 1000,
     ...overrides,
   };
 }
@@ -434,11 +434,20 @@ describe('QuestionDialog — timed ask (P2-X)', () => {
     expect(useQuestionState.getState().currentQuestion).toBeNull();
   });
 
-  it('legacy (non-timed) question shows neither countdown nor banner', () => {
+  it('legacy (non-timed) question shows the derived countdown (default 300s wait)', () => {
     seedQuestion();
     renderDialog();
-    expect(screen.queryByTestId('question-countdown')).toBeNull();
+    // 2026-12-26：非 timed 提问按 created_at + 300s 推导倒计时（后端默认等待）
+    expect(screen.getByTestId('question-countdown')).toHaveTextContent('剩余');
     expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
+  });
+
+  it('legacy (non-timed) question shows expired banner once the default wait passed', async () => {
+    seedQuestion({ created_at: Date.now() / 1000 - 301 });
+    renderDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId('question-timed-out-banner')).toBeInTheDocument();
+    });
   });
 
   it('countdown ticks down, flips to banner at zero, and clears the timer on unmount', () => {

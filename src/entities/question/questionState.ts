@@ -64,21 +64,28 @@ export function questionForSession(
 }
 
 /** P2-X：后端默认迟到回答窗口（秒，与 question_gate.LATE_ANSWER_TTL_S 一致）。 */
-const DEFAULT_LATE_WINDOW_S = 300;
+export const DEFAULT_LATE_WINDOW_S = 300;
+
+/** 非 timed 提问的默认等待秒数（与 question_gate.DEFAULT_QUESTION_TIMEOUT_S 一致）。 */
+export const DEFAULT_QUESTION_TIMEOUT_S = 300;
 
 /**
- * P2-X：该提问在流结束后是否仍可迟到补答（保留对话框）。
+ * P2-X（2026-12-26 泛化）：该提问在流结束后是否仍可迟到补答（保留对话框）。
  *
- * 仅当 timed 提问**等待已到期**（now >= expires_at —— 此时后端超时分支已
- * 原子登记 late handler）且仍在迟到窗口内才保留；未到期即流结束说明 run
- * 被取消/出错，后端未登记 late，保留对话框只会误导用户。
- * 窗口截止优先用后端的 late_expires_at，缺省按 expires_at + 300s。
+ * 等待**已到期**（此时后端超时分支已原子登记 late handler）且仍在迟到
+ * 窗口内才保留；未到期即流结束说明 run 被取消/出错，后端未登记 late，
+ * 保留对话框只会误导用户。
+ * timed 提问用载荷 expires_at / late_expires_at；非 timed 提问按
+ * created_at + 默认 300s 推导超时点（+300s 迟到窗口）—— 后端 2026-12-26
+ * 起对所有提问超时都登记 late handler。
  */
 export function isKeptForLateAnswer(q: PendingUserQuestion, nowMs: number = Date.now()): boolean {
-  if (q.timed !== true) return false;
-  if (typeof q.expires_at !== 'number' || nowMs < q.expires_at * 1000) return false;
-  if (typeof q.late_expires_at === 'number') return nowMs < q.late_expires_at * 1000;
-  return nowMs < (q.expires_at + DEFAULT_LATE_WINDOW_S) * 1000;
+  const expiresAtS =
+    typeof q.expires_at === 'number' ? q.expires_at : q.created_at + DEFAULT_QUESTION_TIMEOUT_S;
+  if (nowMs < expiresAtS * 1000) return false;
+  const lateExpiresAtS =
+    typeof q.late_expires_at === 'number' ? q.late_expires_at : expiresAtS + DEFAULT_LATE_WINDOW_S;
+  return nowMs < lateExpiresAtS * 1000;
 }
 
 function pickDisplayedQuestion(

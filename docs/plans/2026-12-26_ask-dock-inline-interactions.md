@@ -182,10 +182,10 @@ QuestionForm 标题区渲染：
 
 **语义：** 非 timed 提问超时后（300s），agent 照旧收到 `UNANSWERED_RESULT_TEXT` 软结果继续；但后端现在也登记迟到 handler —— 用户之后提交的答案经既有 `agent_deliveries` 账本（`late_answer`）以 steering 消息送达（与 P2-X 定时提问同一条通道）。前端在所有提问上展示推导倒计时；超时后显示「已超时，Agent 已继续执行；仍可提交答案」banner；迟到窗口过完自动关闭。
 
-- [ ] Step 1: 后端 gate 泛化 + agent 接线（保持 agent.py 行数不超基线）+ 测试（新用例 + 既有 timed 测试全绿）。
-- [ ] Step 2: 前端 questionState 泛化 + 测试。
-- [ ] Step 3: QuestionForm 倒计时/迟到泛化 + 测试（改夹具/改 legacy 用例）。
-- [ ] Step 4: `pytest backend/tests/unit/test_timed_ask.py backend/tests/unit/test_question_gate.py -q` + 前端相关测试 + tsc + architecture-check，commit：`feat(orch): 迟到回答与超时倒计时泛化到所有用户提问`。
+- [x] Step 1: 后端 gate 泛化 + agent 接线（保持 agent.py 行数不超基线）+ 测试（新用例 + 既有 timed 测试全绿）。
+- [x] Step 2: 前端 questionState 泛化 + 测试。
+- [x] Step 3: QuestionForm 倒计时/迟到泛化 + 测试（改夹具/改 legacy 用例）。
+- [x] Step 4: `pytest backend/tests/unit/test_timed_ask.py backend/tests/unit/test_question_gate.py -q` + 前端相关测试 + tsc + architecture-check，commit：`feat(orch): 迟到回答与超时倒计时泛化到所有用户提问`。
 
 ---
 

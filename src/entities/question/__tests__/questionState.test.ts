@@ -214,6 +214,31 @@ describe('resolveOnStreamEnd (P2-X timed ask)', () => {
     ).toBe(false);
     expect(isKeptForLateAnswer({ ...makeQuestion(), session_id: 's' }, nowMs)).toBe(false);
   });
+
+  it('isKeptForLateAnswer covers legacy questions via the default 300s timeout', () => {
+    const nowMs = Date.now();
+    // 未到默认超时 → 不保留（流结束意味着 run 被取消，后端没有 late 登记）
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ created_at: nowMs / 1000 - 60 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(false);
+    // 已过默认超时、仍在 300s 迟到窗口内 → 保留
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ created_at: nowMs / 1000 - 350 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(true);
+    // 超过 超时 + 迟到窗口 → 不保留
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ created_at: nowMs / 1000 - 700 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe('dockSessionId / questionForSession (2026-12-26)', () => {

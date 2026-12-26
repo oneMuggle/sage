@@ -20,7 +20,11 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { PendingUserQuestion } from '../../entities/question/questionState';
-import { useQuestionState } from '../../entities/question/questionState';
+import {
+  DEFAULT_LATE_WINDOW_S,
+  DEFAULT_QUESTION_TIMEOUT_S,
+  useQuestionState,
+} from '../../entities/question/questionState';
 import { invoke } from '../../shared/api/desktopInvoke';
 import { useI18n } from '../../shared/lib/i18n';
 import { isTextEntryTarget } from '../../shared/lib/isTextEntryTarget';
@@ -74,9 +78,17 @@ export function QuestionForm({
   const [submitting, setSubmitting] = useState(false);
 
   const requestId = question.request_id;
-  const timed = question.timed === true;
-  const expiresAt = timed ? question.expires_at : undefined;
-  const lateExpiresAt = timed ? question.late_expires_at : undefined;
+  // 2026-12-26：倒计时/过期对**所有**提问生效 —— timed 用载荷字段，非 timed
+  // 按 created_at + 默认 300s 推导（与后端 question_gate 默认等待一致；
+  // 后端超时后 Agent 已带着"未回答"软结果继续，迟到回答仍可补送）。
+  const expiresAt =
+    typeof question.expires_at === 'number'
+      ? question.expires_at
+      : question.created_at + DEFAULT_QUESTION_TIMEOUT_S;
+  const lateExpiresAt =
+    typeof question.late_expires_at === 'number'
+      ? question.late_expires_at
+      : expiresAt + DEFAULT_LATE_WINDOW_S;
   // P2-X：定时提问倒计时时钟 —— 每 500ms 推进一次触发重渲染；剩余秒数与
   // 过期判定由当前时钟同步推导（首帧/切换提问不出现虚假 0:00 或陈旧帧）。
   const [clockMs, setClockMs] = useState(0);

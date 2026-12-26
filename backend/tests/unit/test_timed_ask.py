@@ -627,3 +627,55 @@ async def test_timed_out_does_not_count_as_consecutive_unanswered(monkeypatch):
     assert events[-1].state.value == "done"
     # 两次 timed_out 均不累加连续未应答计数
     assert agent._consecutive_unanswered == 0  # noqa: SLF001
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-26：迟到回答泛化 —— 非 timed 提问超时同样登记 late handler
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_gate_request_registers_late_handler_for_legacy_on_timeout():
+    """非 timed 提问超时（answered_by=timeout）也登记迟到表，迟到补答同通道。"""
+    gate = UserQuestionGate()
+    req = QuestionRequest.create(question="q", options=_OPTIONS)
+    calls = []
+
+    def handler(late_req, late_answer):
+        calls.append((late_req, late_answer))
+        return True
+
+    answer = await gate.request(req, timeout=0.01, late_handler=handler)
+    assert answer.answered_by == "timeout"
+    assert gate.late_pending() == [req]
+
+    assert gate.answer(req.request_id, ["A"], "补充") is True
+    assert len(calls) == 1
+    late_req, late_answer = calls[0]
+    assert late_req.request_id == req.request_id
+    assert late_answer.answered_by == "late"
+    assert gate.late_pending() == []
+
+
+@pytest.mark.asyncio()
+async def test_await_question_answer_registers_late_for_legacy_timeout(monkeypatch):
+    """agent._await_question_answer 对非 timed 提问也透传 late_handler。"""
+    from backend.core.legacy import agent as agent_mod
+
+    gate = UserQuestionGate()
+    monkeypatch.setattr(agent_mod, "get_question_gate", lambda: gate)
+    agent = SageAgent()
+    agent.question_timeout = 0.05
+    req = QuestionRequest(
+        request_id="req-legacy-late",
+        question="q",
+        header=None,
+        options=(),
+        multi_select=False,
+        created_at=0.0,
+    )
+    answer = await asyncio.wait_for(
+        agent._await_question_answer(req), timeout=1
+    )  # noqa: SLF001
+    assert answer.answered_by == "timeout"
+    assert [r.request_id for r in gate.late_pending()] == ["req-legacy-late"]
