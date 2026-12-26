@@ -1741,13 +1741,10 @@ class SageAgent:
         tool = self.tool_registry.get(tc.name)
         if tool is None:
             return False
-        # M1 (2026-12-26): 异步执行工具不进并行池 —— 池内走线程内同步
-        # ``tool.execute(**args)``，对 execute_async / 协程 execute 工具会
-        # 得到未 await 的 coroutine（report 实测）。回落串行路径后由
-        # ``_await_tool_execution_inner`` 统一 await。
-        if callable(getattr(tool, "execute_async", None)) or inspect.iscoroutinefunction(
-            getattr(tool, "execute", None)
-        ):
+        # M1: 异步执行工具不进并行池（池内是线程同步 execute，会漏 coroutine）。
+        from backend.core.legacy.tool_dispatch import is_async_executing_tool
+
+        if is_async_executing_tool(tool):
             return False
         declared = getattr(tool, "concurrency_safe", None)
         if declared is None:
@@ -2007,42 +2004,15 @@ class SageAgent:
 
             return False, _FailedResult()
 
-        # M1 (2026-12-26): async 工具统一探测 —— 所有实现 execute_async 的工具
-        # （agent / dispatch_subagents / run_workflow_script / collect_subagents /
-        # observe_subagents / …）与 execute 本身为协程函数的工具（report /
-        # read_spill）一律走协程路径并参与中断竞争。此前只有三个白名单名字
-        # 走 coroutine，其余 async 工具落进同步分支，把未 await 的 coroutine
-        # 对象当结果返回给模型（f62999e2 会话 t8 实测
-        # "<coroutine object ReportTool.execute …>"）。
-        async_fn = getattr(tool, "execute_async", None)
-        needs_tool_call_id = name in (
-            "agent",
-            "dispatch_subagents",
-            "run_workflow_script",
+        # M1 (2026-12-26): 执行分发选择抽到 tool_dispatch（能力探测：
+        # execute_async / 协程 execute / 返回 awaitable 统一走协程路径）。
+        from backend.core.legacy.tool_dispatch import select_tool_execution
+
+        coro, direct_result, is_direct = select_tool_execution(
+            tool, name, args, tool_call_id
         )
-        if callable(async_fn):
-            async_kwargs = dict(args)
-            if tool_call_id and needs_tool_call_id:
-                async_kwargs["_tool_call_id"] = tool_call_id
-            coro = async_fn(**async_kwargs)
-        elif name == "agent":
-            # 旧式 agent 工具（无 execute_async，测试桩/扩展）回落同步通路。
-            # 走 py_compat.to_thread 而非裸 run_in_executor：后者在线程池里
-            # 新建空 context，会丢掉 ToolExecutionContext。
-            coro = py_compat.to_thread(tool.execute, **args)
-        elif getattr(tool, "is_blocking", False):
-            # 与上方 agent 分支同理：裸 run_in_executor 丢 ContextVar，
-            # 走 py_compat.to_thread 保持 current_tool_context() 可见。
-            coro = py_compat.to_thread(tool.execute, **args)
-        elif inspect.iscoroutinefunction(getattr(tool, "execute", None)):
-            coro = tool.execute(**args)
-        else:
-            result = tool.execute(**args)
-            if inspect.isawaitable(result):
-                # 鸭子类型协程兜底：绝不要把 coroutine 对象当结果透传给模型。
-                coro = result
-            else:
-                return False, result
+        if is_direct:
+            return False, direct_result
 
         event = self._interrupt_event
         if event is None:
