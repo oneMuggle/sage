@@ -115,8 +115,9 @@ sage 现有编排是**单中心父子编排**：conductor 一个主控 + 若干�
 ## 7. 实施步骤（可独立验证的里程碑）
 
 - [ ] M0 双轨收敛：确认 chat_dispatcher 轨为唯一事件/任务板事实源（旧 lane/team 轨冻结只读）
-- [ ] M1 树内对等消息（send_message 任意寻址 + ask_peer + 提问因果栈与 20 次预算）（#1）
-- [ ] M2 任务板 Agent 认领（take/step/done/drop/block + 同因升级 + review 回流）+ board API 代操作（#2、#3）
+- [x] M1 树内对等消息（ask_peer/answer_peer 对等问答 + 同批名册 + 每 run 20 次提问预算 + 迟到回答注入；父子通道沿用既有 send_message/report）（#1，2026-12-26 Hive P0 落地）
+- [x] M2a 子代理阻塞/升级（task_block typed block + 同因重复升级 + escalate 3 次预算 + conductor 系统通知 + canonical 观测事件 task.blocked/task.peer_message/task.escalated）（#2 agent 侧、#3；2026-12-26 落地）
+- [ ] M2b 任务板 Agent 认领（take/step/done/drop）+ board API 代操作 + review 回流（顺延 P1 群模式）
 - [ ] M3 room 事件表 + `project()` 纯函数 + conformance 录像（Python/TS 双实现一致）（#5）
 - [ ] M4 座位=会话绑定 + 休眠恢复 + 命名（#6）
 - [ ] M5 群任务板派发（每人一次/for/点名一次/tried/passed/整体复核 finished + each 模式）（#7）
