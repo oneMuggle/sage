@@ -31,6 +31,12 @@ export interface QuestionState {
   pendingBySession: Record<string, PendingUserQuestion>;
   /** 当前待待应答提问；null 表示无挂起提问（对话框隐藏） */
   currentQuestion: PendingUserQuestion | null;
+  /**
+   * 2026-12-26：Chat 页 QuestionDock 当前挂载的会话 —— 全局浮动
+   * QuestionDialog 据此让位（该会话的提问由 composer Dock 渲染，避免双显）。
+   * null 表示无 Dock 挂载（非 Chat 页面 → 浮动卡兜底）。
+   */
+  dockSessionId: string | null;
   /** 流事件到达 → 弹出对话框（不可变替换，不 mutate 旧对象）；sessionId 记录归属 */
   setFromEvent: (payload: UserQuestion, sessionId?: string) => void;
   /** 应答完成 / 流结束 / 流错误 → 关闭对话框；传 sessionId 时仅清除该会话的提问 */
@@ -42,6 +48,19 @@ export interface QuestionState {
   resolveOnStreamEnd: (sessionId: string) => void;
   /** P2-X：按 request_id 精确关闭一条提问（不动其它会话的待答提问） */
   resolveRequest: (requestId: string) => void;
+  /** 2026-12-26：QuestionDock 挂载/卸载时登记（null=无 Dock） */
+  setDockSession: (sessionId: string | null) => void;
+}
+
+/**
+ * 2026-12-26：取指定会话的挂起提问（Dock 用；区别于 currentQuestion 的
+ * "首个待答"语义 —— 并发会话时 Dock 只显示自己会话的提问）。
+ */
+export function questionForSession(
+  state: Pick<QuestionState, 'pendingBySession'>,
+  sessionId: string | null | undefined,
+): PendingUserQuestion | null {
+  return state.pendingBySession[sessionId ?? '__global__'] ?? null;
 }
 
 /** P2-X：后端默认迟到回答窗口（秒，与 question_gate.LATE_ANSWER_TTL_S 一致）。 */
@@ -72,6 +91,7 @@ function pickDisplayedQuestion(
 export const useQuestionState = create<QuestionState>((set) => ({
   currentQuestion: null,
   pendingBySession: {},
+  dockSessionId: null,
   // 浅拷贝载荷：流事件对象来自 IPC 反序列化，复制一份避免调用方
   // 后续 mutate 同一引用造成 UI 与 store 不一致。
   setFromEvent: (payload, sessionId) =>
@@ -88,7 +108,6 @@ export const useQuestionState = create<QuestionState>((set) => ({
         displayed == null || (displayed.session_id ?? null) === (sessionId ?? null)
           ? question
           : displayed;
-      return { pendingBySession: pending, currentQuestion };
       return { pendingBySession: pending, currentQuestion };
     }),
   resolve: (sessionId) =>
@@ -136,6 +155,7 @@ export const useQuestionState = create<QuestionState>((set) => ({
       if (!removedDisplayed) return { pendingBySession: pending };
       return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
     }),
+  setDockSession: (sessionId) => set({ dockSessionId: sessionId }),
 }));
 
 export interface QuestionStateAuditInput {

@@ -401,6 +401,9 @@ export const enSettingsAndModels = {
   'question.timed.expired':
     'Timed out — the agent has continued. You can still submit; the answer will be delivered as a follow-up message.',
   'question.timed.late_sent': 'Delivered as a follow-up message',
+  'question.dock.waiting': 'Waiting for answer',
+  'question.dock.expand': 'Expand',
+  'question.dock.collapse': 'Collapse',
 
   // ─── M1 settings: tool permissions ─
   'settings.font.ui': 'Interface font',
