@@ -1,5 +1,8 @@
 /**
- * ``StepConfirmDialog`` — 步骤确认对话框（Phase 3 Week 4, 2026-10-28）。
+ * ``StepConfirmDialog`` — 步骤确认面板（Phase 3 Week 4, 2026-10-28）。
+ *
+ * 2026-12-26：由 fixed 全屏遮罩弹窗改为 composer 上方内联面板（非模态，
+ * 与 QuestionDock / ApprovalDock 同区）—— 不打断对话流、不遮上下文。
  *
  * 当 plan 执行到标记为 `auto_confirm` 的步骤时弹出，展示：
  * - 当前步骤描述 + 影响预估
@@ -47,18 +50,15 @@ function categoryLabel(cat: string): string {
 
 export function StepConfirmDialog({ step, onConfirm }: StepConfirmDialogProps) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      data-testid="step-confirm-dialog-overlay"
-    >
+    <div className="mx-auto mb-1.5 max-w-3xl">
       <div
-        className="bg-surface-elevated border rounded-lg shadow-lg max-w-lg w-full mx-4 p-6 space-y-4"
+        className="rounded-radius-sm border border-warning/40 bg-bg-subtle px-3 py-2 space-y-2 text-ui-xs"
         data-testid="step-confirm-dialog"
       >
         {/* Header */}
-        <div className="flex items-center gap-3">
-          <AlertTriangle className="w-6 h-6 text-amber-500 flex-shrink-0" />
-          <h2 className="text-lg font-semibold">步骤确认</h2>
+        <div className="flex items-center gap-2">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
+          <h2 className="text-sm font-semibold text-text">步骤确认</h2>
         </div>
 
         {/* Current step */}
@@ -126,7 +126,7 @@ export function StepConfirmDialog({ step, onConfirm }: StepConfirmDialogProps) {
         )}
 
         {/* Actions */}
-        <div className="flex gap-3 pt-4 border-t">
+        <div className="flex gap-3 pt-2 border-t">
           <button
             type="button"
             onClick={() => onConfirm('continue')}

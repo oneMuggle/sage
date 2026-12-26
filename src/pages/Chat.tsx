@@ -59,6 +59,7 @@ import { RecapCard } from '../widgets/chat/RecapCard';
 import { RightPanel } from '../widgets/chat/RightPanel';
 import { TerminalPanel } from '../widgets/chat/TerminalPanel';
 import { RewindDialog } from '../widgets/chat/rewind/RewindDialog';
+import { ApprovalDock } from '../widgets/permission';
 import { QuestionDock } from '../widgets/question';
 import { ArchivesModal } from '../widgets/session';
 
@@ -805,7 +806,8 @@ export function Chat() {
           <PendingSteerPanel items={pendingSteer} onCancel={cancelSteer} />
           {/* Recap (2026-11-08): 进度总结卡片，/recap 触发后展示，可关闭 */}
           {recapResult && <RecapCard recap={recapResult} onDismiss={dismissRecap} />}
-          {/* 2026-12-26: 提问 Dock（composer 上方非模态；全局浮动卡据此让位） */}
+          {/* 2026-12-26: 审批/提问 Dock（composer 上方非模态；全局浮动卡据此让位） */}
+          <ApprovalDock sessionId={currentSessionId} />
           <QuestionDock sessionId={currentSessionId} />
           {/* 2026-12-18: 统一挂起交互横幅（审批/提问/步骤确认 + 倒计时） */}
           <PendingInteractionBanner sessionId={currentSessionId ?? null} />
