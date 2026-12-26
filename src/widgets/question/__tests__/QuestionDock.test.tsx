@@ -50,6 +50,10 @@ beforeEach(() => {
   useQuestionState.setState({
     currentQuestion: null,
     pendingBySession: {},
+<<<<<<< HEAD
+=======
+    batchBySession: {},
+>>>>>>> origin/main
     dockSessionId: null,
   });
 });
@@ -132,4 +136,20 @@ describe('QuestionDock', () => {
     });
     expect(screen.getByTestId('question-dock')).toBeInTheDocument();
   });
+<<<<<<< HEAD
+=======
+
+  it('renders the questionnaire panel for a multi-question batch (2026-12-26)', () => {
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'qb-0', batch_index: 0, batch_total: 2 }), 'sess-1');
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'qb-1', batch_index: 1, batch_total: 2 }), 'sess-1');
+    renderDock('sess-1');
+    expect(screen.getByTestId('question-questionnaire')).toBeInTheDocument();
+    expect(screen.queryByTestId('question-dock')).toBeNull();
+    expect(screen.getByTestId('question-batch-progress')).toHaveTextContent('第 1/2 题');
+  });
+>>>>>>> origin/main
 });

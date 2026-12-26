@@ -1,0 +1,32 @@
+# Sage 内网服务器后端（Web 模式）systemd 单元模板
+# 安装：复制到 /etc/systemd/system/sage-backend.service，
+#       按实际路径修改 WorkingDirectory / ExecStart / User 后执行：
+#       systemctl daemon-reload && systemctl enable --now sage-backend
+# 参考文档：docs/technical/231-server-deployment.md
+
+[Unit]
+Description=Sage backend (web mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sage
+Group=sage
+WorkingDirectory=/opt/sage
+EnvironmentFile=/etc/sage/sage.env
+# 将 HOME 指向数据目录，承载 ~/.sage 下的缓存/索引/审计等（工作区索引、
+# 审计日志、技能目录等默认落在 $HOME/.sage，避免写入真实用户主目录）
+Environment=HOME=/var/lib/sage
+ExecStart=/opt/sage/.venv/bin/python -m backend.main
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65535
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ReadWritePaths=/var/lib/sage
+
+[Install]
+WantedBy=multi-user.target

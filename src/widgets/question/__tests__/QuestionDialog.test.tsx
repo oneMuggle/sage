@@ -71,7 +71,11 @@ beforeEach(() => {
   toastErrorMock.mockReset();
   toastSuccessMock.mockReset();
   invokeMock.mockResolvedValue({ ok: true });
+<<<<<<< HEAD
   useQuestionState.setState({ currentQuestion: null, pendingBySession: {} });
+=======
+  useQuestionState.setState({ currentQuestion: null, pendingBySession: {}, batchBySession: {} });
+>>>>>>> origin/main
 });
 
 describe('QuestionDialog', () => {
@@ -625,4 +629,26 @@ describe('QuestionDialog — subagent source, batch progress & dock yield', () =
     renderDialog();
     expect(screen.getByTestId('question-dialog')).toBeInTheDocument();
   });
+<<<<<<< HEAD
+=======
+});
+
+// ============================================================================
+// 2026-12-26：多题一次问卷（浮动宿主）
+// ============================================================================
+
+describe('QuestionDialog — questionnaire batch', () => {
+  it('renders the questionnaire panel for a multi-question batch', () => {
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'qb-0', batch_index: 0, batch_total: 2 }), 'sess-1');
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'qb-1', batch_index: 1, batch_total: 2 }), 'sess-1');
+    renderDialog();
+    expect(screen.getByTestId('question-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('question-batch-progress')).toHaveTextContent('第 1/2 题');
+    expect(screen.getByTestId('questionnaire-question-text')).toBeInTheDocument();
+  });
+>>>>>>> origin/main
 });

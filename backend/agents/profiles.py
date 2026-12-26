@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional
 
 from backend.agents.code_analyst import code_analyst_profile as _code_analyst_profile
 
+from backend.agents.code_analyst import code_analyst_profile as _code_analyst_profile
+
 # 工具名单一来源（防漂移）：种子白名单的工具名一律从这里组合，
 # 不写字面量 —— 历史两次漂移（terminal、file_read）见 tool_names 模块注释。
 from backend.domain.tool_names import (

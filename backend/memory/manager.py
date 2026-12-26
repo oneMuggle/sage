@@ -551,7 +551,11 @@ class MemoryManager:
                 project_key=project_key,
                 supersedes_id=supersedes_id,
                 agent_id=write_agent_id,
+<<<<<<< HEAD
                 title=title or meta.get("title"),
+=======
+                title=title or (metadata or {}).get("title"),
+>>>>>>> origin/main
                 **extra_kwargs,
             )
 

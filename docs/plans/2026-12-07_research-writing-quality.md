@@ -37,7 +37,11 @@
 - **T3** 前端：`WritingWorkspace` 章节卡片新增「写作质量提示（N）」可折叠列表
   （kind 中文标签 + 句子摘录 + 建议），纯提示、不禁用任何按钮。
 - **T4** 评测基准扩容：`GATE_KINDS` 第 7 类 `"writing_quality"`（延续 P2-2 的回归棘轮）。
+<<<<<<< HEAD
 - **T5** 文档：`docs/technical/206-research-writing-quality.md` + README 索引行。
+=======
+- **T5** 文档：`docs/technical/202-research-writing-quality.md` + README 索引行。
+>>>>>>> origin/main
 
 ### 非目标
 
@@ -63,7 +67,11 @@
 | `src/shared/api/researchWritingApi.ts` | `WritingSectionStateView.quality` 类型 |
 | `src/features/research-workspace/components/writing/WritingWorkspace.tsx` | 质量提示卡片 |
 | `src/features/research-workspace/__tests__/WritingStage.test.tsx` | 增补：提示渲染测试 |
+<<<<<<< HEAD
 | `docs/technical/206-research-writing-quality.md` | 新增技术文档 |
+=======
+| `docs/technical/202-research-writing-quality.md` | 新增技术文档 |
+>>>>>>> origin/main
 | `docs/technical/README.md` | 索引行 |
 | `docs/plans/2026-12-07_research-writing-quality.md` | 本计划（实施中勾选） |
 
@@ -154,7 +162,11 @@ def check_writing_quality(
 - [x] T2：补 router 测试（DTO 携带 quality / 空章节 None / 模板节解析失败退化）→ 接线 → 通过
 - [x] T3：补 `WritingStage.test.tsx`（有提示渲染折叠列表、无提示不渲染）→ 实现 UI → 通过
 - [x] T4：补 benchmark 测试 + 6 用例 → 跑 `python -m backend.research_pipeline.benchmark` 全绿
+<<<<<<< HEAD
 - [x] T5：全量验证（ruff / 受影响 pytest / tsc / vitest 定向 / py38 守卫）→ 文档 §206 + README
+=======
+- [x] T5：全量验证（ruff / 受影响 pytest / tsc / vitest 定向 / py38 守卫）→ 文档 §202 + README
+>>>>>>> origin/main
 - [ ] T6：提交 → push → PR → CI 监控 → 用户确认合并 → cherry-pick release/win7（重编号 + py38 复验）
 
 ## 风险评估与依赖

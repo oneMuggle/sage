@@ -6,13 +6,23 @@
  *
  * Design notes:
  *   - Pure module (no top-level side effects).
- *   - Renderer sends ArrayBuffer + metadata; main process constructs
- *     FormData and POSTs to backend (invokeBackend is JSON-only).
+ *   - Renderer sends ArrayBuffer + metadata; main process builds the
+ *     multipart body and POSTs to backend (invokeBackend is JSON-only).
+ *   - 2026-12-24: the multipart body is hand-built (same pattern as
+ *     skillsIpc.ts / specialistIpc.ts). The previous formdata-node v6
+ *     FormData + node-fetch v2 combination silently serialized to the
+ *     literal string "[object FormData]" with Content-Type text/plain —
+ *     node-fetch v2 only recognizes form-data's getBoundary() streams —
+ *     so FastAPI rejected every upload with HTTP 422 (missing `file`).
  *   - Follows officeIpc.ts pattern: register function injected by main.ts.
  */
 
+<<<<<<< HEAD
 import { randomBytes } from 'node:crypto';
 
+=======
+import { randomBytes } from 'crypto';
+>>>>>>> origin/main
 import fetch from 'node-fetch';
 
 import { logger } from './logger';
@@ -28,6 +38,44 @@ export type RegisterIpcHandler = (
 /** 上传请求默认超时：后端事件循环僵死时让附件胶囊及时变红，而不是无限转圈。 */
 export const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
 
+<<<<<<< HEAD
+=======
+/** 把 ArrayBuffer（或结构化克隆后的 TypedArray）拷成 Buffer。 */
+function toBuffer(buffer: ArrayBuffer): Buffer {
+  if (ArrayBuffer.isView(buffer)) {
+    const view = buffer as unknown as ArrayBufferView;
+    return Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+  }
+  return Buffer.from(new Uint8Array(buffer));
+}
+
+/**
+ * 手工构造 multipart/form-data 请求体（字段名 `file`）。
+ *
+ * node-fetch v2 只认 form-data 包的 getBoundary() 流，不认识规格 FormData；
+ * 直接传 FormData 会把 body 退化成 "[object FormData]" 字符串
+ * （见文件头 2026-12-24 注释）。
+ */
+export function buildAttachmentMultipart(
+  buffer: ArrayBuffer,
+  filename: string,
+  contentType: string,
+): { body: Buffer; contentType: string } {
+  const boundary = `----sage-${randomBytes(16).toString('hex')}`;
+  // 文件名来自渲染进程 —— 剥掉会破坏 multipart 头结构的字符（防头注入）。
+  const safeName = filename.replace(/[\r\n"]/gu, '_');
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: ${contentType}\r\n\r\n`,
+    'utf8',
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  return {
+    body: Buffer.concat([head, toBuffer(buffer), tail]),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
+>>>>>>> origin/main
 /**
  * Register media IPC handlers.
  *
@@ -44,7 +92,7 @@ export function registerMediaIpc(
 ): void {
   // ── media:upload-attachment ─────────────────────────────────────────────
   // Multipart upload for chat attachments (audio files for ASR, etc.).
-  // Renderer sends ArrayBuffer; we construct FormData and POST to backend.
+  // Renderer sends ArrayBuffer; we build the multipart body and POST to backend.
   register('media:upload-attachment', (async (
     _event: unknown,
     payload: { buffer: ArrayBuffer; filename: string; contentType: string },
@@ -56,6 +104,7 @@ export function registerMediaIpc(
       throw new Error('media:upload-attachment: missing required payload fields');
     }
 
+<<<<<<< HEAD
     // node-fetch 2 does not serialize WHATWG FormData. Encode exact bytes;
     // no ReadableStream/global fetch APIs absent in Electron 21 are required.
     if (typeof payload.filename !== 'string' || /[\r\n\0]/.test(payload.filename)) {
@@ -79,6 +128,19 @@ export function registerMediaIpc(
       headers['X-Sage-Local-Authorization'] = `Bearer ${authToken}`;
     }
     // Boundary and Content-Length correspond to the actual Buffer body.
+=======
+    const multipart = buildAttachmentMultipart(
+      payload.buffer,
+      payload.filename,
+      payload.contentType || 'application/octet-stream',
+    );
+
+    // Build headers (auth token if available)
+    const headers: Record<string, string> = { 'Content-Type': multipart.contentType };
+    if (authToken) {
+      headers['X-Sage-Local-Authorization'] = `Bearer ${authToken}`;
+    }
+>>>>>>> origin/main
 
     const url = `${backendUrl}/api/v1/chat/attachments`;
     logger.info('media:upload-attachment', {
@@ -92,7 +154,11 @@ export function registerMediaIpc(
       resp = await fetch(url, {
         method: 'POST',
         headers,
+<<<<<<< HEAD
         body,
+=======
+        body: multipart.body,
+>>>>>>> origin/main
         timeout: uploadTimeoutMs,
       });
     } catch (err) {
