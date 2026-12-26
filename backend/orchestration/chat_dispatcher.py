@@ -889,6 +889,9 @@ class ChatDispatcher(SubagentMessagingMixin):
         fail-open：验证记录是增强信息，绝不阻塞聚合结果返回。
         """
         try:
+            from backend.orchestration.review import apply_verification_streak
+
+            verification = apply_verification_streak(self._plan_verification, verification)
             self._plan_verification = verification
             status = str(verification.get("status") or "FAIL")
             self._persist_plan(f"verify:{status}")
@@ -3644,14 +3647,11 @@ class ChatDispatcher(SubagentMessagingMixin):
             # gate 分支与 reviewer 分支同一不变量：验证失败绝不阻塞聚合。
             try:
                 self._stamp_review_verdict(states, "fail", 0)
-                self._emit_task_review(
-                    f"task-review-{self.run_id}",
-                    "fail",
-                    0,
-                    f"确定性门禁：{gate.get('reason')}",
-                )
+                self._emit_task_review(f"task-review-{self.run_id}", "fail", 0, f"确定性门禁：{gate.get('reason')}")
                 self._record_plan_verification(gate)
-                return aggregated + build_deterministic_block(gate)
+                from backend.orchestration.review import verification_escalation_note as _esc_note
+
+                return aggregated + build_deterministic_block(gate) + _esc_note(self._plan_verification)
             except Exception as exc:  # noqa: BLE001 — 验证记录失败降级
                 logger.warning("确定性验证记录失败，跳过: %s", exc)
                 return aggregated
@@ -3681,10 +3681,10 @@ class ChatDispatcher(SubagentMessagingMixin):
             )
             # C5（2026-12-05）：计划级验证记录（PASS/PARTIAL/FAIL +
             # evidence）写回 plan_json 与 plan_updated。
-            from backend.orchestration.review import build_plan_verification
+            from backend.orchestration import review as _review
 
-            self._record_plan_verification(build_plan_verification(review))
-            return aggregated + review["block"]
+            self._record_plan_verification(_review.build_plan_verification(review))
+            return aggregated + review["block"] + _review.verification_escalation_note(self._plan_verification)
         except Exception as exc:  # noqa: BLE001 — 复核失败降级
             logger.warning("编排复核失败，跳过验证: %s", exc)
             return aggregated
