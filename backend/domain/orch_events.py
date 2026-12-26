@@ -280,6 +280,12 @@ class TaskEventType(str, Enum):
     #: 2026-12-18：停滞分级守护观测事件（idle 450s / in-tool 1200s 超阈提醒）。
     #: 观测型 —— 不改任务态（同 task.reported：快照只推进 seq/时间）。
     TASK_STALLED = "task.stalled"
+    #: Agent Hive P0（2026-12-26）：子代理对等消息（ask_peer/answer_peer）。
+    #: 观测型 —— 不改任务态（快照只推进 seq/时间）。
+    TASK_PEER_MESSAGE = "task.peer_message"
+    #: Agent Hive P0（2026-12-26）：子代理升级提问（escalate，需父代理/用户裁决）。
+    #: 观测型 —— 不改任务态。
+    TASK_ESCALATED = "task.escalated"
 
 
 class StepEventType(str, Enum):

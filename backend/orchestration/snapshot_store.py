@@ -137,7 +137,16 @@ class SnapshotStore:
         # seq/时间/producer_generation，不 bump revision（不扰动 steer 的
         # CAS 基准）、不清 wait_reason。
         # 2026-12-18：task.stalled（停滞分级守护）同款观测语义。
-        if event.event_type in ("task.reported", "task.stalled"):
+        # Agent Hive P0（2026-12-26）：task.blocked 是子代理**自报**阻塞
+        # （任务仍由 dispatcher 执行到终态，不得改状态/revision），
+        # task.peer_message / task.escalated 同款观测语义。
+        if event.event_type in (
+            "task.reported",
+            "task.stalled",
+            "task.blocked",
+            "task.peer_message",
+            "task.escalated",
+        ):
             if task is not None:
                 task.last_event_seq = max(task.last_event_seq, event.seq)
                 task.last_event_at = max(task.last_event_at, event.occurred_at)
