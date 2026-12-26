@@ -49,7 +49,7 @@ def _patch_main_agent(monkeypatch: pytest.MonkeyPatch, agent: object) -> None:
     import backend.domain.active_agent_registry as registry
 
     monkeypatch.setattr(
-        registry, "resolve_main_agent_for_session", lambda sid: agent
+        registry, "resolve_main_agent_for_session", lambda _sid: agent
     )
 
 
