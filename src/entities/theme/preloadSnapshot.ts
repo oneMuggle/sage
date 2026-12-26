@@ -4,7 +4,11 @@
  * index.html 的首屏内联脚本读取本快照并直接写 --color-* CSS 变量，
  * 避免非默认预设（或暗色预设）在 ThemeProvider 挂载前先按默认配色渲染。
  * 快照由 ThemeProvider 在应用模式/预设后写入 —— 单一事实来源，index.html
- * 无需重复预设表。自定义 CSS 主题（异步 <style> 注入）不在本快照范围。
+ * 无需重复预设表。
+ *
+ * 另含 CSS 主题快照（sage-theme-css-snapshot，见文件下半部）：把激活自定义
+ * CSS 主题的 id+css 文本落盘，index.html 首屏直接注入 <style id="theme-<id>">
+ * （与 backgroundInjector 的 theme-${id} 约定一致），避免 CSS 主题首帧闪默认色。
  */
 import { DEFAULT_THEME_ID, getThemeById, type ThemeColors } from './presets';
 
@@ -80,4 +84,48 @@ export function readThemePreloadSnapshot(): ThemePreloadSnapshot | null {
     /* 损坏的快照按无快照处理 */
   }
   return null;
+}
+
+// ─── CSS 主题首屏快照（2026-12-16，UI 优化批次 3）───────────────────────────
+// 激活自定义 CSS 主题时，<style> 由 ThemeProvider 异步拉取后才注入 → 首帧闪
+// 默认配色。把激活主题的 id + css 文本快照到 localStorage，index.html 首屏
+// 直接注入 <style id="theme-<id>">（与 backgroundInjector 的 theme-${id} 约定
+// 一致：后续 injectPersistedStyle 复用同一元素，不产生重复 style）。
+
+export const CSS_THEME_PRELOAD_SNAPSHOT_KEY = 'sage-theme-css-snapshot';
+
+export interface CssThemePreloadSnapshot {
+  id: string;
+  css: string;
+}
+
+export function saveCssThemePreloadSnapshot(id: string, css: string): void {
+  if (!id || !css) return;
+  try {
+    localStorage.setItem(CSS_THEME_PRELOAD_SNAPSHOT_KEY, JSON.stringify({ id, css }));
+  } catch {
+    /* localStorage 不可用 → 首帧按默认配色，由 ThemeProvider 挂载后补注入 */
+  }
+}
+
+export function readCssThemePreloadSnapshot(): CssThemePreloadSnapshot | null {
+  try {
+    const raw = localStorage.getItem(CSS_THEME_PRELOAD_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CssThemePreloadSnapshot>;
+    if (typeof parsed.id === 'string' && parsed.id && typeof parsed.css === 'string' && parsed.css) {
+      return { id: parsed.id, css: parsed.css };
+    }
+  } catch {
+    /* 损坏的快照按无快照处理 */
+  }
+  return null;
+}
+
+export function clearCssThemePreloadSnapshot(): void {
+  try {
+    localStorage.removeItem(CSS_THEME_PRELOAD_SNAPSHOT_KEY);
+  } catch {
+    /* localStorage 不可用 */
+  }
 }

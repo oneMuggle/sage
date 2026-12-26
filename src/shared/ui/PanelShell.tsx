@@ -52,14 +52,17 @@ export interface PanelShellActionProps {
   label: string;
   onClick?: () => void;
   pressed?: boolean;
+  /** 可选 testid（调用方需要精确定位时） */
+  testId?: string;
   children: ReactNode;
 }
 
 /** 面板头部动作按钮：统一 28px 热区 + 必带可访问标签。 */
-export function PanelShellAction({ label, onClick, pressed, children }: PanelShellActionProps) {
+export function PanelShellAction({ label, onClick, pressed, testId, children }: PanelShellActionProps) {
   return (
     <button
       type="button"
+      data-testid={testId}
       onClick={onClick}
       aria-label={label}
       aria-pressed={pressed}
@@ -215,7 +218,7 @@ export function PanelShell({
       <span className="sr-only">
         <span
           role="status"
-          data-testid="panel-shell-copy-audit"
+          data-testid={`${testId ?? 'panel-shell'}-copy-audit`}
           onClick={() => void handleCopyAudit()}
           title="复制面板壳层治理快照"
         >
@@ -223,7 +226,7 @@ export function PanelShell({
         </span>
         <span
           role="status"
-          data-testid="panel-shell-copy-audit-json"
+          data-testid={`${testId ?? 'panel-shell'}-copy-audit-json`}
           onClick={() => void handleCopyAuditJson()}
           title="复制面板壳层治理 JSON"
         >
