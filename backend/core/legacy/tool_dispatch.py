@@ -32,8 +32,13 @@ __all__ = ["is_async_executing_tool", "select_tool_execution"]
 
 
 def is_async_executing_tool(tool: Any) -> bool:
-    """工具是否走协程执行（不得进入线程池同步执行通路）。"""
-    return callable(
+    """工具是否走协程执行（不得进入线程池同步执行通路）。
+
+    用 ``iscoroutinefunction`` 而非 callable 探测 —— MagicMock 等替身对象的
+    未声明属性会自动生成 truthy callable 子 mock（legacy 测试 40 例回归的
+    根因），真实工具/AsyncMock 的 async 方法才判 True。
+    """
+    return inspect.iscoroutinefunction(
         getattr(tool, "execute_async", None)
     ) or inspect.iscoroutinefunction(getattr(tool, "execute", None))
 
@@ -50,7 +55,7 @@ def select_tool_execution(
     同步瞬时工具不参与中断竞争，行为与历史一致。
     """
     async_fn = getattr(tool, "execute_async", None)
-    if callable(async_fn):
+    if inspect.iscoroutinefunction(async_fn):
         async_kwargs = dict(args)
         if tool_call_id and name in _TOOL_CALL_ID_NAMES:
             async_kwargs["_tool_call_id"] = tool_call_id

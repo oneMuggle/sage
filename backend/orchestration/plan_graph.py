@@ -76,14 +76,21 @@ def coerce_depends_on(raw: Any) -> List[str]:
 
 
 def normalize_plan_items(items: Iterable[Any]) -> List[Dict[str, Any]]:
-    """浅拷贝计划项列表，每项 ``depends_on`` 归一为 ``list[str]``。"""
+    """浅拷贝计划项列表；``depends_on`` 存在时归一为 ``list[str]``。
+
+    原项没有 ``depends_on`` 键时不注入（保持用户/上游 JSON 逐字不变；
+    校验与消费端都把缺失视为空列表）。
+    """
     normalized: List[Dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict):
             continue
-        normalized.append(
-            {**item, "depends_on": coerce_depends_on(item.get("depends_on"))}
-        )
+        if "depends_on" in item:
+            normalized.append(
+                {**item, "depends_on": coerce_depends_on(item.get("depends_on"))}
+            )
+        else:
+            normalized.append(dict(item))
     return normalized
 
 

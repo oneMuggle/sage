@@ -59,7 +59,8 @@ def test_normalize_plan_items_fills_depends_on_list():
         {"task_id": "t2", "depends_on": "['t1']"},
     ]
     out = normalize_plan_items(items)
-    assert out[0]["depends_on"] == []
+    # 原项无 depends_on 键时不注入（保持 JSON 逐字不变；消费端缺省视为 []）
+    assert "depends_on" not in out[0]
     assert out[1]["depends_on"] == ["t1"]
     # 浅拷贝，不改原 dict
     assert "depends_on" not in items[0]

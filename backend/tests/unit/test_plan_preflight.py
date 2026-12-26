@@ -491,9 +491,10 @@ async def test_run_scout_agent_extracts_done_and_cleans_workspace(monkeypatch):
 
     answer = await plan_preflight._run_scout_agent(object(), "目标")
     assert answer == "关键事实清单"
-    # 清理拿到的是只读注册表创建的临时工作区（真实 Path），且只清一次
+    # M5 (2026-12-26): 侦察只读工区改绑会话工作区（不再创建随机空 tmp 目录）——
+    # owned root 为 None，cleanup 仍被调用一次（幂等无操作）。
     assert len(cleaned) == 1
-    assert cleaned[0] is not None
+    assert cleaned[0] is None
 
 
 @pytest.mark.asyncio()
