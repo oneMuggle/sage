@@ -86,8 +86,14 @@ def test_memory_search_schema():
     assert schema.parameters["required"] == ["query"]
 
 
-def test_memory_search_without_manager_fails():
-    """memory_manager 未设置 → 返回错误"""
+def test_memory_search_without_manager_fails(monkeypatch):
+    """无注入 manager 且全局单例不可用（M11 惰性回退失败）→ 返回错误"""
+    import backend.memory.registry as mem_registry
+
+    def _boom():
+        raise RuntimeError("no manager")
+
+    monkeypatch.setattr(mem_registry, "get_memory_manager", _boom)
     tool = MemorySearchTool()
     result = tool.execute(query="anything")
     assert result.success is False
@@ -154,7 +160,13 @@ def test_memory_save_schema():
     assert schema.parameters["required"] == ["content"]
 
 
-def test_memory_save_without_manager_fails():
+def test_memory_save_without_manager_fails(monkeypatch):
+    import backend.memory.registry as mem_registry
+
+    def _boom():
+        raise RuntimeError("no manager")
+
+    monkeypatch.setattr(mem_registry, "get_memory_manager", _boom)
     tool = MemorySaveTool()
     result = tool.execute(content="some fact")
     assert result.success is False

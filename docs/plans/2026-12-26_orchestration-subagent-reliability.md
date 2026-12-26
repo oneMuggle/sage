@@ -154,7 +154,7 @@
 - [x] M8 验证 FAIL → 有界重试/暂停 + gate 失败升级路径（#8）—— `review.apply_verification_streak` / `verification_escalation_note`（连续 FAIL 计数，达 2 次 → 停止重试并请用户确认指令块）；`test_verification_policy.py`
 - [x] M9 事实账本 `verified/refuted` + 反驳触发计划复核 + scout 事实标注未核实（#9）—— `fact_validity.py`（成功工具事实入账即作废同 run/会话 scope 受阻类 active 事实）；planner scout 区块标注"未核实假设不得写成硬前提"；`test_fact_validity.py`
 - [x] M10 确定性路径前置探测（#10）—— `path_probe.py`（无 LLM 探测消息路径+会话工区可读性）写入 `preflight_context.path_probe`；`test_path_probe.py`
-- [ ] M11 P2 项（上游注入增强/入参瘦身/清理去重/口径统一/记忆生命周期）—— 本次未做，留作后续
+- [~] M11 P2 项 —— 已做：上游产出注入增强（快照可过期提示 + `wrap_subagent_result` untrusted 包裹）；派发入参瘦身（`dispatch_subagents` required 收窄为 `task_id`，计划已有任务只传 task_id 复用计划 goal/agent，防长 goal 截断）；记忆初始化一致性（`memory_tool` 惰性回退全局 MemoryManager 单例，修 scout/agent 子代理"记忆管理器未初始化"）。留后续：run 收尾清理 orch_scratch、权限字段口径统一、任务卡 review_verdict 徽章（前端）。
 - [x] 回归（核心场景已覆盖）：错误工区绑定（`test_workspace_binding_guard`）+ researcher 误派改派（`test_capability_preflight`）+ report failed → t1 failed → 下游级联未执行（`test_task_settlement` 集成用例）；conductor 经 `ask_user_question` 的端到端权限询问链路留作后续
 
 ## 7. 风险评估与依赖

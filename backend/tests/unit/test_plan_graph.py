@@ -247,6 +247,9 @@ def test_upstream_results_block_reaches_done_dependency(tmp_path, monkeypatch):
     block = d._upstream_results_block("t2")
     assert "上游发现：仓库可读" in block
     assert "### t1（researcher）" in block
+    # M11: 上游块标注快照可能过期 + untrusted 包裹
+    assert "上游数据快照，可能已过期" in block
+    assert '<subagent_result trust="untrusted_data">' in block
 
 
 def test_sanitize_plan_tasks_normalizes_and_logs_warnings():
