@@ -1151,6 +1151,25 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 # 后续事实账本注入与会话引用仍然生效。
                                 preflight_context = {}
                                 _scout_detail = None
+                            # M10 (2026-12-26): 确定性路径探测（无 LLM）—— 消息点名路径 +
+                            # 会话工作区可读性进 planner context，防 scout 误判污染规划。
+                            try:
+                                from backend.office.session_workspace import (
+                                    get_workspace_binding,
+                                )
+                                from backend.orchestration.path_probe import (
+                                    probe_message_paths,
+                                )
+
+                                _binding = get_workspace_binding(
+                                    get_database().get_connection(), data.session_id
+                                )
+                                preflight_context["path_probe"] = probe_message_paths(
+                                    data.message,
+                                    _binding.workspace_path if _binding else None,
+                                )
+                            except Exception as probe_exc:  # noqa: BLE001 — 增强不阻塞
+                                logger.debug("路径探测失败: %s", probe_exc)
                             # M12 + 2026-12-05：事实账本**无条件**回读 ——
                             # preflight 未产出 context 时也要把同会话已入账的
                             # active/contested 事实注入拆解上下文。
