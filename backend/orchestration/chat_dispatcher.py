@@ -48,6 +48,7 @@ from backend.orchestration.report_schema import Assertion
 from backend.orchestration.run_event_adapter import build_run_event_sink
 from backend.orchestration.subagent_capacity import get_subagent_governor
 from backend.orchestration.subagent_events import SubagentEventSink
+from backend.orchestration.agent_collab import AgentCollabMixin
 from backend.orchestration.subagent_messaging import SubagentMessagingMixin
 from backend.orchestration.subagent_runner import (
     SubagentRunner,
@@ -144,8 +145,7 @@ _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 #: 生产值来自 LLM 计划（``t1``..``tN``）或自分配计数器，格式严格可控。
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
-#: Phase 3 (2026-10-28): auto_confirm 步骤等待用户应答的上限秒数。
-#: 超时按 abort 收口 —— 避免用户离开后 run 永久挂起。
+#: Phase 3 (2026-10-28): auto_confirm 步骤等待用户应答的上限秒数；超时按 abort 收口 —— 避免用户离开后 run 永久挂起。
 STEP_CONFIRM_TIMEOUT_SECONDS = 600
 
 #: Phase 3 (2026-10-28): 终态集合 —— ``in_flight`` 计算、级联取消、
@@ -323,7 +323,7 @@ _ACTIVE_DISPATCHERS: Dict[str, ChatDispatcher] = {}
 _APPROVAL_MODES = ("ask", "auto")
 
 
-class ChatDispatcher(SubagentMessagingMixin):
+class ChatDispatcher(SubagentMessagingMixin, AgentCollabMixin):
     """并行执行子任务并向聊天流推送 task_status 事件的轻量调度器。"""
 
     def __init__(
@@ -449,8 +449,7 @@ class ChatDispatcher(SubagentMessagingMixin):
         # BU11 (round21): run 级墙钟上限触发标志 + 记录值（分钟）。
         self._wall_clock_exceeded = False
         self._wall_clock_limit_min = 0
-        # BD (round12): 后台派发句柄 —— 同一时刻至多一个在飞；collect 侧
-        # shield 等待，超时/取消不杀派发本身。
+        # BD (round12): 后台派发句柄 —— 同一时刻至多一个在飞；collect 侧 shield 等待，超时/取消不杀派发本身。
         self._bg_task: Optional[asyncio.Task] = None
         # M2.2: 多个后台派发并存（collect 收全部在飞派发）。
         self._bg_tasks: Set[asyncio.Task] = set()
@@ -2073,6 +2072,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                     logger.warning("subagent %s failed: %s", state.task_id, exc)
                 finally:
                     state.finished_at = time.time()
+                    self._resolve_peer_asks_for_task(state.task_id, state.status)
                     self._emit_task_status(state)
                     # M3.2: 失败终态 → 向 conductor 注入带失败上下文的 re-plan 提示
                     if state.status == "failed":
@@ -2543,7 +2543,7 @@ class ChatDispatcher(SubagentMessagingMixin):
                     # 不是 lane 空间的 "task-tN"。
                     context_task_id=state.task_id,
                     # P2-S：run 隔离（并发 run 同名 task_id 不互相注入）。
-                    run_id=self.run_id,
+                    run_id=self.run_id, peer_messenger=self,
                     # M2.5: 任务级暂停（重试复用同一 PauseState）。
                     pause_state=self._pause_state_for(state.task_id),
                     # P2-U：父权限快照（仅收紧交集）+ 审批通知租约。
