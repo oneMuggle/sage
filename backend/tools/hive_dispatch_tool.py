@@ -13,7 +13,7 @@ report 优先）/ 失败或异常 trouble 放回换座；座位会话延续（�
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from backend.domain.risk import RiskClass
 from backend.orchestration.hive import room_scheduler
@@ -33,11 +33,37 @@ def _clip(text: Any, limit: int = 160) -> str:
 def build_room_task_goal(
     view: Dict[str, Any], tid: str, seat_id: str, task: Dict[str, Any]
 ) -> str:
-    """把群任务包成子代理 goal（含群名/座位/任务标题细节 + 产出约定）。"""
+    """把群任务包成子代理 goal（含群名/座位/任务标题细节/上游结果 + 产出约定）。
+
+    ``needs`` 中已 done 的任务把 ``report.summary`` 拼成「【上游任务结果】」
+    块前置 —— 依赖从"执行顺序"升级为"信息流"（each 合成任务即靠它拿到
+    各成员结论）。
+    """
     seat = (view.get("seats") or {}).get(seat_id) or {}
     title = _clip(view.get("title"), 80) or "未命名群"
+    upstream_lines: List[str] = []
+    tasks = view.get("tasks") or {}
+    for need_id in [str(n) for n in (task.get("needs") or [])]:
+        dep = tasks.get(need_id)
+        if not isinstance(dep, dict) or dep.get("state") != "done":
+            continue
+        report = dep.get("report") if isinstance(dep.get("report"), dict) else {}
+        summary = str((report or {}).get("summary") or "").strip()
+        if not summary:
+            continue
+        upstream_lines.append(
+            f"- {need_id}（座位 {dep.get('assignee') or '?'}）：{_clip(summary, 200)}"
+        )
+    upstream_block = ""
+    if upstream_lines:
+        upstream_block = (
+            "【上游任务结果（可直接引用，无需重复执行）】\n"
+            + "\n".join(upstream_lines)
+            + "\n\n"
+        )
     return (
-        f"【群「{title}」任务 {tid} · 座位 {seat_id}"
+        upstream_block
+        + f"【群「{title}」任务 {tid} · 座位 {seat_id}"
         f"（{seat.get('name', seat_id)}/{seat.get('agent_id', '?')}）】\n"
         f"{task.get('title') or ''}\n"
         f"{task.get('details') or ''}\n\n"

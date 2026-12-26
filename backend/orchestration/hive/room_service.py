@@ -146,7 +146,13 @@ class HiveRoomService:
         for_seat: Optional[str] = None,
         by: str = "user",
     ) -> Dict[str, Any]:
-        """加任务到群任务板（needs 必须引用已存在任务且不成环）。"""
+        """加任务到群任务板（needs 必须引用已存在任务且不成环）。
+
+        ``each`` 群（各想各的）：自动展开为每座位一份任务副本
+        （``{tid}-{sid}``，for_seat 锁定、成员作答互不可见）+ 一份合成任务
+        （id=``tid``，needs=全部副本、for_seat=第一个座位，标题 ``合成：...``）；
+        each 群不接受显式 ``for_seat``。
+        """
         self._require_room(room_id)
         title_text = str(title or "").strip()
         if not title_text:
@@ -171,10 +177,22 @@ class HiveRoomService:
             raise ValueError(f"unknown_seat: 座位 {for_seat} 不存在")
         if need_list:
             self._check_deps_acyclic(view, tid, need_list)
+        details_text = str(details or "")[:DETAILS_MAX_CHARS]
+        if view.get("each"):
+            if for_seat:
+                raise ValueError(
+                    "each 模式不支持 for_seat（每座位各一份，自动按座位展开）"
+                )
+            self._add_each_task(
+                room_id, view, tid, title_text, details_text, need_list, by
+            )
+            new_view = self.view(room_id) or {}
+            self._sync_finished_flags(room_id, new_view)
+            return new_view
         payload: Dict[str, Any] = {
             "task_id": tid,
             "title": title_text[:200],
-            "details": str(details or "")[:DETAILS_MAX_CHARS],
+            "details": details_text,
             "needs": need_list,
         }
         if for_seat:
@@ -183,6 +201,54 @@ class HiveRoomService:
         new_view = self.view(room_id) or {}
         self._sync_finished_flags(room_id, new_view)
         return new_view
+
+    def _add_each_task(
+        self,
+        room_id: str,
+        view: Dict[str, Any],
+        tid: str,
+        title_text: str,
+        details_text: str,
+        need_list: List[str],
+        by: str,
+    ) -> None:
+        """each 模式展开：每座位一份副本（互不可见）+ 一份合成任务（第一人）。"""
+        seat_ids = [str(s) for s in (view.get("seat_order") or [])]
+        if not seat_ids:
+            raise ValueError("each 群没有座位")
+        for sid in seat_ids:
+            copy_id = f"{tid}-{sid}"
+            if copy_id in view["tasks"]:
+                raise ValueError(f"task_exists: 任务 {copy_id} 已存在")
+        for sid in seat_ids:
+            self._store.append_event(
+                room_id,
+                "add",
+                by,
+                {
+                    "task_id": f"{tid}-{sid}",
+                    "title": title_text[:200],
+                    "details": details_text,
+                    "needs": list(need_list),
+                    "for_seat": sid,
+                },
+            )
+        synthesis_note = (
+            "\n（each 模式合成任务：各成员独立作答的结论已作为上游；"
+            "请汇总并给出最终结论）"
+        )
+        self._store.append_event(
+            room_id,
+            "add",
+            by,
+            {
+                "task_id": tid,
+                "title": ("合成：" + title_text)[:200],
+                "details": (details_text + synthesis_note)[:DETAILS_MAX_CHARS],
+                "needs": [f"{tid}-{sid}" for sid in seat_ids] + list(need_list),
+                "for_seat": seat_ids[0],
+            },
+        )
 
     def change_task(  # noqa: PLR0911 — 校验逐条早退可读性更好
         self,
