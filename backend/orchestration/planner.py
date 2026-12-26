@@ -632,7 +632,7 @@ class Planner:
 
         sections: List[str] = []
         if scout_facts:
-            sections.append(f"侦察发现（只读侦察员产出，拆解的事实依据）:\n{scout_facts}")
+            sections.append(f"侦察发现（只读侦察员产出，属未核实假设，不得写成硬前提；与用户消息冲突时以用户消息为准）:\n{scout_facts}")
         if fact_context:
             sections.append(
                 f"事实账本（同一会话已验证事实，冲突项已标注）:\n{fact_context}"
