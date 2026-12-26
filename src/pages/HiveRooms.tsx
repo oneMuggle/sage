@@ -37,6 +37,7 @@ export function HiveRooms() {
 
   const [newTitle, setNewTitle] = useState('');
   const [newSeats, setNewSeats] = useState('researcher, writer');
+  const [eachMode, setEachMode] = useState(false);
   const [offer, setOffer] = useState<HiveOfferResponse | null>(null);
 
   useEffect(() => {
@@ -47,9 +48,10 @@ export function HiveRooms() {
     const title = newTitle.trim();
     const seats = parseHiveSeats(newSeats);
     if (!title || seats.length === 0) return;
-    const roomId = await createRoom(title, seats);
+    const roomId = await createRoom(title, seats, eachMode);
     if (roomId) {
       setNewTitle('');
+      setEachMode(false);
       setOffer(null);
     }
   };
@@ -80,6 +82,14 @@ export function HiveRooms() {
               }}
               className="w-full px-2 py-1 rounded border border-border bg-bg text-text text-ui-sm"
             />
+            <label className="flex items-center gap-1.5 text-ui-xs text-text-secondary">
+              <input
+                type="checkbox"
+                checked={eachMode}
+                onChange={(e) => setEachMode(e.target.checked)}
+              />
+              {t('hive.createEach')}
+            </label>
             <button
               type="button"
               onClick={() => void handleCreate()}

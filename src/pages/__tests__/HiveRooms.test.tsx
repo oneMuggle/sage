@@ -179,4 +179,25 @@ describe('HiveRooms 页面', () => {
     fireEvent.click(screen.getByRole('button', { name: '派活建议' }));
     await waitFor(() => expect(screen.getByText(/t1 → s1/)).toBeTruthy());
   });
+
+  it('勾选 each 模式后开群带 each:true', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText('分析仓库')).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText('群标题（要做什么）'), {
+      target: { value: '各想各的' },
+    });
+    fireEvent.click(screen.getByLabelText('各想各的（each 模式）'));
+    fireEvent.click(screen.getByRole('button', { name: '开群' }));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith('hive_room_open', {
+        title: '各想各的',
+        seats: [
+          { agent_id: 'researcher' },
+          { agent_id: 'writer' },
+        ],
+        each: true,
+      });
+    });
+  });
 });

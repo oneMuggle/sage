@@ -8,6 +8,7 @@ export const enHive = {
   'hive.emptyRooms': 'No rooms yet — enter a title and seats on the left, then click "Open room"',
   'hive.createTitle': 'Room title (what to do)',
   'hive.createSeats': 'Seat roles (comma separated, e.g. researcher, writer)',
+  'hive.createEach': 'Each mode (independent answers)',
   'hive.create': 'Open room',
   'hive.selectRoom': 'Pick a room on the left',
   'hive.refresh': 'Refresh',

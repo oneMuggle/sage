@@ -36,7 +36,11 @@ export interface HiveRoomState {
   load: () => Promise<void>;
   selectRoom: (roomId: string) => Promise<void>;
   refreshCurrent: () => Promise<void>;
-  createRoom: (title: string, seats: HiveSeatInput[]) => Promise<string | null>;
+  createRoom: (
+    title: string,
+    seats: HiveSeatInput[],
+    each?: boolean,
+  ) => Promise<string | null>;
   addTask: (roomId: string, title: string) => Promise<void>;
   changeTask: (
     roomId: string,
@@ -86,10 +90,14 @@ export const useHiveRoomStore = create<HiveRoomState>((set, get) => ({
     await get().selectRoom(cur.room_id);
   },
 
-  async createRoom(title, seats) {
+  async createRoom(title, seats, each) {
     set({ error: null });
     try {
-      const view = await hiveClient.openRoom({ title, seats });
+      const view = await hiveClient.openRoom({
+        title,
+        seats,
+        ...(each ? { each: true } : {}),
+      });
       set({ current: view });
       await get().load();
       return view.room_id;
