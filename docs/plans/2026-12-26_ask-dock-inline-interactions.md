@@ -120,9 +120,9 @@ export function AskQuestionRenderer({ tc }: { tc: ToolCall }): JSX.Element;
 
 渲染（复用 `ToolCallCard`）：标题 = HelpCircle 图标 + 「询问用户」 + header chip + 问题文本（truncate）；summary = 状态标签（`等待回答 / 已回答 / 未回答（按默认继续）/ 已转后台等待`，`data-testid="ask-question-status"`）；展开体 `data-testid="ask-question-record"`：完整问题、选项列表（已回答的 label 高亮 + ✓）、补充说明、未答/转后台说明。数据只来自 `tc.args`（question/header/options/multi_select）与 `tc.result` —— 已落库，刷新/回放后仍在。
 
-- [ ] Step 1: 写 `AskQuestionRenderer.test.tsx`（parse 五态 + 渲染 pending/answered/unanswered/timed_out 的 testid 与文本；渲染用 I18nProvider 包裹）。
-- [ ] Step 2: 实现渲染器 + registry 注册 + index 导出，测试转绿。
-- [ ] Step 3: `npx vitest run src/widgets/chat/toolRenderers` + `npx tsc --noEmit`，commit：`feat(ui): ask_user_question 专用工具渲染器（问答记录留痕）`。
+- [x] Step 1: 写 `AskQuestionRenderer.test.tsx`（parse 五态 + 渲染 pending/answered/unanswered/timed_out 的 testid 与文本；渲染用 I18nProvider 包裹）。
+- [x] Step 2: 实现渲染器 + registry 注册 + index 导出，测试转绿。
+- [x] Step 3: `npx vitest run src/widgets/chat/toolRenderers` + `npx tsc --noEmit`，commit：`feat(ui): ask_user_question 专用工具渲染器（问答记录留痕）`。
 
 ---
 

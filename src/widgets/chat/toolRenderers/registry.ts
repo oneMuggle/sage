@@ -14,6 +14,7 @@ import type { ComponentType } from 'react';
 import type { ToolCall } from '../../../shared/lib/store';
 
 import { BashToolRenderer } from './BashToolRenderer';
+import { AskQuestionRenderer } from './AskQuestionRenderer';
 import { FetchToolRenderer } from './FetchToolRenderer';
 import { FileReadToolRenderer } from './FileReadToolRenderer';
 import { FileWriteToolRenderer } from './FileWriteToolRenderer';
@@ -47,6 +48,9 @@ const REGISTRY = new Map<string, ToolRenderer>([
   ['symbol_search', SearchToolRenderer],
   ['web_fetch', FetchToolRenderer],
   ['http_download', FetchToolRenderer],
+
+  // 2026-12-26：问答留痕 —— ask_user_question 专用卡（verdict + 只读问答记录）
+  ['ask_user_question', AskQuestionRenderer],
 ]);
 
 function normalizeToolNames(names: string | string[]): string[] {
