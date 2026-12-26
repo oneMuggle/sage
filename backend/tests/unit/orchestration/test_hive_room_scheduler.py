@@ -168,7 +168,6 @@ def test_suggest_next_skips_tried_seats():
 
 
 def test_suggest_next_stops_on_paused_finished_or_no_idle():
-    view = _view(["s1"], [_task("t1")])
     assert suggest_next(_view(["s1"], [_task("t1")], paused=True)) is None
     assert suggest_next(_view(["s1"], [_task("t1")], finished=True)) is None
     busy = _view(["s1"], [_task("t1"), _task("t2", state="doing", assignee="s1")])

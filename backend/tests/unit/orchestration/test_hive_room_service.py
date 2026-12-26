@@ -48,9 +48,9 @@ def test_open_room_creates_named_seats():
     assert view2["seats"]["s1"]["name"] == "苜蓿"
     assert view2["seats"]["s2"]["name"] != "苜蓿"
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="至少需要一名成员"):
         svc.open_room("空成员", [])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="成员数量上限"):
         svc.open_room("超员", [{"agent_id": "x"}] * 9)
 
 
@@ -72,7 +72,7 @@ def test_add_task_defaults_needs_and_validations():
         svc.add_task(room_id, "重复", task_id="t1")
     with pytest.raises(ValueError, match="unknown_seat"):
         svc.add_task(room_id, "y", for_seat="s9")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="title"):
         svc.add_task(room_id, "  ")
 
 
@@ -104,7 +104,7 @@ def test_say_and_to():
     assert msg["to"] == ["s1"]
     view = svc.say(room_id, "长" * 5000)
     assert len(view["messages"][-1]["text"]) == 4000
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="不可为空"):
         svc.say(room_id, "   ")
 
 
@@ -171,7 +171,7 @@ def test_trouble_releases_task_and_marks_tried():
     assert t1["assignee"] is None
     assert t1["tried"] == ["s1"]
     assert view["troubles"][-1]["reason"] == "读不到仓库"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="不可为空"):
         svc.trouble(room_id, "  ")
 
 

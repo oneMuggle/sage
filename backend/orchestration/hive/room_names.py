@@ -57,7 +57,7 @@ def name_seats(count: int, existing: Iterable[str] = ()) -> List[str]:
             return out
     n = 1
     while len(out) < want:
-        cand = "蜂{}".format(n)
+        cand = f"蜂{n}"
         n += 1
         if cand in used:
             continue
