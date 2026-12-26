@@ -2366,8 +2366,8 @@ class ChatDispatcher(SubagentMessagingMixin):
                 continue
             if state.status == "done" and state.output:
                 parts.append(
-                    f"### {state.task_id}（{state.agent_id}）\n"
-                    f"{state.output[:UPSTREAM_ITEM_MAX_CHARS]}"
+                    f"### {state.task_id}（{state.agent_id}）（上游数据快照，可能已过期；冲突时以当前工作区为准）\n"
+                    f"{wrap_subagent_result(state.output[:UPSTREAM_ITEM_MAX_CHARS])}"
                 )
             elif state.status == "failed":
                 err = (state.error or "unknown")[:200]

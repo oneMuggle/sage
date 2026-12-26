@@ -53,7 +53,10 @@ INPUT_SCHEMA: Dict[str, Any] = {
                         "description": "可选：要重派的已失败/被取消子任务 task_id（本 run 内）。新任务继承源任务的 scratch 工作现场与失败原因，适合修正方法后重做",
                     },
                 },
-                "required": ["agent_id", "goal", "task_id"],
+                # M11 (2026-12-26): required 收窄为 task_id —— 计划已含该
+                # task_id 时 goal/agent_id 可省略并复用计划（避免重复长 goal
+                # 让单次调用参数 JSON 过长被截断；f62999e2 实测）。
+                "required": ["task_id"],
             },
         },
         "background": {
@@ -66,8 +69,10 @@ INPUT_SCHEMA: Dict[str, Any] = {
 
 _TOOL_DESCRIPTION = (
     "并行派发子 agent 执行任务。适用于已拆解为多个子任务的复杂目标："
-    "传入 [{task_id, agent_id, goal, output_schema?}] 列表（最多 8 个），每个子 agent 独立运行并把"
-    "结果聚合返回。agent_id 必须是已启用的角色（如 researcher / writer）。"
+    "传入 [{task_id, agent_id?, goal?, output_schema?}] 列表（最多 8 个），每个子 agent 独立运行并把"
+    "结果聚合返回。计划已含该 task_id 时只需传 task_id（可选 output_schema）：goal/agent_id 可省略并复用计划"
+    "（推荐——避免重复长 goal 导致单次调用参数过长被截断）；新任务/改写目标时才传 goal。"
+    "agent_id 必须是已启用的角色（如 researcher / code-analyst / writer）。"
     "task_id 必须回传 task_plan 中的计划编号（t1..tN）。"
     "对已完成的子任务需要补充要求/追问时，传 followup_of=<已完成 task_id> 继续同一上下文。"
     "对失败/被取消的子任务需要修正方法后重做时，传 retry_of=<失败 task_id> 新任务会继承其工作现场与失败原因。"
