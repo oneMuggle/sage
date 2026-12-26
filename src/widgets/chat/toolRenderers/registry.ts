@@ -13,8 +13,8 @@ import type { ComponentType } from 'react';
 
 import type { ToolCall } from '../../../shared/lib/store';
 
-import { BashToolRenderer } from './BashToolRenderer';
 import { AskQuestionRenderer } from './AskQuestionRenderer';
+import { BashToolRenderer } from './BashToolRenderer';
 import { FetchToolRenderer } from './FetchToolRenderer';
 import { FileReadToolRenderer } from './FileReadToolRenderer';
 import { FileWriteToolRenderer } from './FileWriteToolRenderer';

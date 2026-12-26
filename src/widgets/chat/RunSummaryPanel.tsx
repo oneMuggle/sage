@@ -3,6 +3,7 @@ import { clsx } from 'clsx';
 import { AlertTriangle, CheckCircle2, ChevronDown, FileCode2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { useRunDirectoryStore } from '../../entities/orchestration/runDirectoryStore';
 import { useChangesListStore } from '../../features/changes/changesListStore';
 import {
   selectSessionSlots,
@@ -10,7 +11,6 @@ import {
   type TaskBoardState,
 } from '../../features/send-message/chatStreamStore';
 import { useTerminalPanelStore } from '../../features/terminal-panel/terminalPanelStore';
-import { useRunDirectoryStore } from '../../entities/orchestration/runDirectoryStore';
 import { agentColorHex, getStatusLampClass } from '../../shared/lib/agentIdentity';
 
 import { normalizeVerification, verificationReasonText } from './verificationNarrative';
