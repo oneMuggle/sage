@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from backend.data.database import get_database
 from backend.domain.orch_events import RunEvent, RunEventType, make_event
 from backend.orchestration import dispatch_override
+from backend.orchestration.agent_collab import AgentCollabMixin
 from backend.orchestration.agent_executor import wrap_agent_runner
 from backend.orchestration.cascade import (
     CASCADE_POLICIES,
@@ -48,7 +49,6 @@ from backend.orchestration.report_schema import Assertion
 from backend.orchestration.run_event_adapter import build_run_event_sink
 from backend.orchestration.subagent_capacity import get_subagent_governor
 from backend.orchestration.subagent_events import SubagentEventSink
-from backend.orchestration.agent_collab import AgentCollabMixin
 from backend.orchestration.subagent_messaging import SubagentMessagingMixin
 from backend.orchestration.subagent_runner import (
     SubagentRunner,

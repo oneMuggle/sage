@@ -17,10 +17,10 @@ import pytest
 from backend.core.legacy.tool_dispatch import select_tool_execution
 from backend.orchestration.subagent_messaging import REPORT_DIRECTIVE
 from backend.tools.collab_tools import (
-    AnswerPeerTool,
-    AskPeerTool,
     COLLAB_DIRECTIVE,
     COLLAB_TOOL_NAMES,
+    AnswerPeerTool,
+    AskPeerTool,
     EscalateTool,
     TaskBlockTool,
     ensure_tools_visible,
@@ -101,31 +101,38 @@ async def test_ask_peer_tool_delegates():
     assert m.calls == [("ask_peer", "t1", "t2", "X 呢？", 10.0)]
 
     res = await tool.execute(to_task_id=" ", question="q")
-    assert res.success is False and res.error == "to_task_id 不可为空"
+    assert res.success is False
+    assert res.error == "to_task_id 不可为空"
     res = await tool.execute(to_task_id="t2", question="  ")
-    assert res.success is False and res.error == "question 不可为空"
+    assert res.success is False
+    assert res.error == "question 不可为空"
 
 
 def test_answer_block_escalate_delegate_and_error_mapping():
     m = _RecordingMessenger(answer_result={"success": False, "error": "unknown_ask: xx"})
     res = AnswerPeerTool(m, "t2").execute(ask_id="pa1", answer="好")
-    assert res.success is False and "unknown_ask" in res.error
+    assert res.success is False
+    assert "unknown_ask" in res.error
     assert m.calls[-1] == ("answer_peer", "t2", "pa1", "好")
 
     m2 = _RecordingMessenger()
     res = TaskBlockTool(m2, "t1").execute(kind="capability", reason="读不到仓库")
-    assert res.success is True and res.content["occurrence"] == 1
+    assert res.success is True
+    assert res.content["occurrence"] == 1
     assert m2.calls[-1] == ("block_task", "t1", "capability", "读不到仓库")
 
     res = TaskBlockTool(m2, "t1").execute(kind="capability", reason="  ")
-    assert res.success is False and res.error == "reason 不可为空"
+    assert res.success is False
+    assert res.error == "reason 不可为空"
 
     res = EscalateTool(m2, "t1").execute(question="选哪个？", options=["A", 7, None])
-    assert res.success is True and res.content["status"] == "escalated"
+    assert res.success is True
+    assert res.content["status"] == "escalated"
     assert m2.calls[-1] == ("escalate_task", "t1", "选哪个？", ["A", "7"])
 
     res = EscalateTool(m2, "t1").execute(question="  ")
-    assert res.success is False and res.error == "question 不可为空"
+    assert res.success is False
+    assert res.error == "question 不可为空"
 
 
 @pytest.mark.asyncio()
