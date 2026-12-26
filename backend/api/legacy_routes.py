@@ -1053,6 +1053,20 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                     logger.warning("编排语义判定失败，降级 single: %s", exc)
                     mode = "single"
             if mode == "multi":
+                # M6 (2026-12-26): 会话工作区绑定守卫 —— 用户消息点名绝对路径与
+                # 当前绑定不一致 → 自动重绑（f62999e2：绑定校对稿工区、任务在仓库）。
+                try:
+                    from backend.office.workspace_binding_guard import (
+                        sync_session_workspace_with_message,
+                    )
+
+                    _rebind = sync_session_workspace_with_message(
+                        get_database().get_connection(), data.session_id, data.message
+                    )
+                    if _rebind:
+                        logger.info("会话工作区按消息路径重绑: %s", _rebind)
+                except Exception as rebind_exc:  # noqa: BLE001 — 守卫增强不阻塞
+                    logger.debug("工作区绑定守卫失败: %s", rebind_exc)
                 from backend.orchestration.chat_dispatcher import _ACTIVE_DISPATCHERS
                 from backend.orchestration.planner import Planner
                 from backend.orchestration.scout_facts import (
