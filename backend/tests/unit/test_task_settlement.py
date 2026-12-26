@@ -22,7 +22,13 @@ pytestmark = pytest.mark.unit
 
 
 def _state(**kwargs):
-    base = dict(status="running", output=None, error=None, reports=None, output_schema=None)
+    base = {
+        "status": "running",
+        "output": None,
+        "error": None,
+        "reports": None,
+        "output_schema": None,
+    }
     base.update(kwargs)
     return SimpleNamespace(**base)
 
