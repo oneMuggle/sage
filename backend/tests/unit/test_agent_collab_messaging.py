@@ -256,3 +256,78 @@ def test_peer_inbox_bounded_drops_oldest():
     assert len(inbox) == agent_collab.PEER_INBOX_MAX_PER_TASK
     assert inbox[0] == "msg-2"
     assert inbox[-1] == f"msg-{agent_collab.PEER_INBOX_MAX_PER_TASK + 1}"
+
+
+# ---------------------------------------------------------------------------
+# ChatDispatcher 接线（Task 6）：mixin 继承 + 终态 hook
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_terminal_hook_resolves_pending_asks():
+    """ChatDispatcher._run_one_inner finally → _resolve_peer_asks_for_task 接通。"""
+    import time
+    from unittest.mock import patch
+
+    from backend.core.legacy.agent_state import AgentEvent, AgentState
+    from backend.data.orch_run_repo import OrchRun, OrchRunRepository
+    from backend.orchestration.agent_collab import PeerAsk
+    from backend.orchestration.chat_dispatcher import ChatDispatcher
+    from backend.orchestration.orch_settings import OrchSettings
+
+    run_id = "orch-hive-p0-disp"
+    if OrchRunRepository().get(run_id) is None:
+        OrchRunRepository().upsert(
+            OrchRun(
+                run_id=run_id,
+                session_id="sess-hive",
+                status="running",
+                created_at=int(time.time() * 1000),
+                plan_json='{"tasks": []}',
+            )
+        )
+
+    class _Q:
+        def __init__(self) -> None:
+            self.items: List[Any] = []
+
+        def put_nowait(self, item: Any) -> None:
+            self.items.append(item)
+
+    class _FakeAgent:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def run_loop(self, messages, max_iterations=None, llm_config=None):
+            yield AgentEvent(state=AgentState.DONE, content="完成")
+
+    d = ChatDispatcher(
+        stream_id="s1",
+        entry_queue=_Q(),
+        run_id=run_id,
+        settings=OrchSettings(prompt_cache_gate_enabled=False, max_retries=0),
+    )
+    # 继承校验：真实 ChatDispatcher 具备协作混入方法
+    assert callable(getattr(d, "ask_peer", None))
+    assert callable(getattr(d, "block_task", None))
+
+    fut = asyncio.get_running_loop().create_future()
+    d._collab()["asks"]["pa1"] = PeerAsk(
+        ask_id="pa1",
+        run_id=run_id,
+        from_task="t9",
+        to_task="t1",
+        question="悬而未决",
+        future=fut,
+        created_at=time.time(),
+    )
+    with patch(
+        "backend.orchestration.subagent_runner.get_enabled_agent",
+        return_value={"system_prompt": "p", "tools": []},
+    ), patch("backend.orchestration.subagent_runner.SageAgent", _FakeAgent):
+        await d.dispatch(
+            [{"task_id": "t1", "agent_id": "researcher", "goal": "任务"}]
+        )
+
+    assert fut.done()
+    assert fut.result() == {"status": "unanswered", "reason": "target_done"}
