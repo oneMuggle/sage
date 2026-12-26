@@ -1364,6 +1364,12 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         # BD (round12): collect 与 dispatch 成对加入白名单。
                         agent.profile["tools"].append("collect_subagents")
                         agent.profile["tools"].append("send_message")
+                    # Agent Hive P1-2（2026-12-26）：群协作工具（conductor 开群/
+                    # 任务板/派活建议/收口）—— 与 dispatch 同一 tool-toggle 门、
+                    # 运行时动态注册（含 profile 白名单追加）。
+                    from backend.tools.hive_tools import register_hive_tools
+
+                    register_hive_tools(agent)
                     # P2（2026-12-19）：可选 workflow 脚本工具 —— 默认关
                     # （SAGE_WORKFLOW_SCRIPTS=1 开启），避免默认请求多背 schema。
                     from backend.tools.workflow_script_tool import (

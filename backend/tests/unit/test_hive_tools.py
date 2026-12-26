@@ -1,0 +1,227 @@
+"""Agent Hive P1-2：conductor 群协作工具（hive_tools）单测。
+
+覆盖：format_room_summary 形状；open→add→offer→doing→done→say→finish 全链路；
+错误映射（未知房 / 非法参数）；register_hive_tools 幂等与防御；风险声明。
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+import pytest
+
+from backend.domain.risk import RiskClass
+from backend.tools.hive_tools import (
+    HIVE_ROOM_TOOL_NAMES,
+    HiveRoomAddTaskTool,
+    HiveRoomFinishTool,
+    HiveRoomNextOfferTool,
+    HiveRoomOpenTool,
+    HiveRoomSayTool,
+    HiveRoomTaskChangeTool,
+    HiveRoomViewTool,
+    format_room_summary,
+    register_hive_tools,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _open_room() -> str:
+    res = HiveRoomOpenTool().execute(
+        title="分析仓库",
+        seats=[{"agent_id": "researcher"}, {"agent_id": "writer"}],
+    )
+    assert res.success is True
+    room_id = res.content["room_id"]
+    assert "成员：" in res.content["summary"]
+    assert "状态：进行中" in res.content["summary"]
+    return room_id
+
+
+def test_format_room_summary_shape():
+    view = {
+        "room_id": "room-x",
+        "title": "分析仓库",
+        "each": True,
+        "paused": False,
+        "finished": False,
+        "seats": {
+            "s1": {"seat_id": "s1", "name": "苜蓿", "agent_id": "researcher"}
+        },
+        "seat_order": ["s1"],
+        "tasks": {
+            "t1": {
+                "task_id": "t1",
+                "title": "结构盘点",
+                "state": "doing",
+                "assignee": "s1",
+                "needs": [],
+                "tried": [],
+                "rev": "e5",
+            }
+        },
+        "task_order": ["t1"],
+        "messages": [
+            {"by": "user", "text": "开干", "to": []},
+            {"by": "conductor", "text": "注意边界", "to": ["s1"]},
+        ],
+        "troubles": [
+            {"seat_id": "s1", "reason": "读不到仓库", "task_id": "t1"}
+        ],
+    }
+    text = format_room_summary(view)
+    assert text.startswith("群「分析仓库」(room_id=room-x｜状态：进行中｜each 模式)")
+    assert "- s1 苜蓿（researcher）" in text
+    assert "任务板（1 个：doing 1）：" in text
+    assert "- [doing] t1 结构盘点（assigned s1｜rev e5）" in text
+    assert "- conductor（to s1）：注意边界" in text
+    assert "最近 trouble：s1：读不到仓库" in text
+
+    paused = dict(view, paused=True, each=False)
+    assert "状态：已暂停" in format_room_summary(paused)
+    finished = dict(view, finished=True)
+    assert "状态：已收口" in format_room_summary(finished)
+
+
+def test_tool_flow_open_add_offer_change_say_finish():
+    room_id = _open_room()
+
+    add = HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    assert add.success is True
+    assert "[open] t1 结构盘点" in add.content["summary"]
+
+    view = HiveRoomViewTool().execute(room_id=room_id)
+    assert view.success is True
+    assert view.content["room_id"] == room_id
+
+    offer = HiveRoomNextOfferTool().execute(room_id=room_id)
+    assert offer.content["offer"] == {
+        "task_id": "t1",
+        "seat_id": "s1",
+        "why": "offer",
+    }
+    offer2 = HiveRoomNextOfferTool().execute(room_id=room_id, offered=["t1:s1"])
+    assert offer2.content["offer"]["seat_id"] == "s2"
+    named = HiveRoomNextOfferTool().execute(
+        room_id=room_id, offered=["t1:s1", "t1:s2"]
+    )
+    assert named.content["offer"]["why"] == "named"
+
+    doing = HiveRoomTaskChangeTool().execute(
+        room_id=room_id, task_id="t1", change="doing", by="seat:s1"
+    )
+    assert doing.success is True
+    assert "[doing] t1" in doing.content["summary"]
+    assert "assigned s1" in doing.content["summary"]
+
+    done = HiveRoomTaskChangeTool().execute(
+        room_id=room_id,
+        task_id="t1",
+        change="done",
+        by="seat:s1",
+        report_summary="盘完了",
+        made=["report.md"],
+    )
+    assert done.success is True
+    assert "[done] t1" in done.content["summary"]
+
+    said = HiveRoomSayTool().execute(room_id=room_id, text="收尾前再核对")
+    assert said.success is True
+    assert "conductor：收尾前再核对" in said.content["summary"]
+
+    fin = HiveRoomFinishTool().execute(room_id=room_id)
+    assert fin.success is True
+    assert "状态：已收口" in fin.content["summary"]
+
+
+def test_error_mapping_unknown_room_and_bad_args():
+    open_bad = HiveRoomOpenTool().execute(title="x", seats=[])
+    assert open_bad.success is False
+    assert "至少需要一名成员" in open_bad.error
+
+    room_id = _open_room()
+    for res in (
+        HiveRoomViewTool().execute(room_id="room-nope"),
+        HiveRoomAddTaskTool().execute(room_id="room-nope", title="x"),
+        HiveRoomTaskChangeTool().execute(
+            room_id="room-nope", task_id="t1", change="done"
+        ),
+        HiveRoomNextOfferTool().execute(room_id="room-nope"),
+        HiveRoomSayTool().execute(room_id="room-nope", text="x"),
+        HiveRoomFinishTool().execute(room_id="room-nope"),
+    ):
+        assert res.success is False
+        assert "room_not_found" in res.error
+
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="占位任务")
+    bad_change = HiveRoomTaskChangeTool().execute(
+        room_id=room_id, task_id="t1", change="bogus"
+    )
+    assert bad_change.success is False
+    assert "invalid_change" in bad_change.error
+
+    missing = HiveRoomViewTool().execute(room_id="  ")
+    assert missing.success is False
+
+
+def test_schemas_and_risk_declarations():
+    assert HiveRoomOpenTool().name == "hive_room_open"
+    assert HiveRoomTaskChangeTool().schema.parameters["properties"]["change"][
+        "enum"
+    ] == ["open", "doing", "need", "done"]
+
+    assert HiveRoomOpenTool().risk is RiskClass.WRITE_LOCAL
+    assert HiveRoomAddTaskTool().risk is RiskClass.WRITE_LOCAL
+    assert HiveRoomTaskChangeTool().risk is RiskClass.WRITE_LOCAL
+    assert HiveRoomSayTool().risk is RiskClass.WRITE_LOCAL
+    assert HiveRoomFinishTool().risk is RiskClass.WRITE_LOCAL
+    assert HiveRoomViewTool().risk is RiskClass.READ
+    assert HiveRoomNextOfferTool().risk is RiskClass.READ
+
+
+class _FakeRegistry:
+    def __init__(self, raise_on_register: bool = False) -> None:
+        self.names: List[str] = []
+        self.raise_on_register = raise_on_register
+
+    def register(self, tool: Any) -> None:
+        if self.raise_on_register:
+            raise RuntimeError("boom")
+        self.names.append(tool.name)
+
+
+class _FakeAgent:
+    def __init__(self, registry: Any = None, tools: Any = ("read_file",)) -> None:
+        if registry is not None:
+            self.tool_registry = registry
+        self.profile: Dict[str, Any] = {
+            "tools": list(tools) if tools is not None else None
+        }
+
+
+def test_register_hive_tools_idempotent_and_defensive():
+    registry = _FakeRegistry()
+    agent = _FakeAgent(registry=registry)
+    assert register_hive_tools(agent) is True
+    assert registry.names == list(HIVE_ROOM_TOOL_NAMES)
+    assert "hive_room_open" in agent.profile["tools"]
+    assert len(agent.profile["tools"]) == 1 + len(HIVE_ROOM_TOOL_NAMES)
+
+    # 幂等：再调一次不重复追加白名单
+    assert register_hive_tools(agent) is True
+    for name in HIVE_ROOM_TOOL_NAMES:
+        assert agent.profile["tools"].count(name) == 1
+
+    # registry 缺失 → False
+    assert register_hive_tools(_FakeAgent()) is False
+    # register 抛错 → False（不冒泡）
+    assert (
+        register_hive_tools(
+            _FakeAgent(registry=_FakeRegistry(raise_on_register=True))
+        )
+        is False
+    )
+    # profile.tools 为 None（无白名单）→ 仍注册成功
+    agent_none = _FakeAgent(registry=_FakeRegistry(), tools=None)
+    assert register_hive_tools(agent_none) is True
