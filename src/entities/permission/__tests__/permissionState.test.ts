@@ -5,6 +5,7 @@ import type { PermissionRequest } from '../../../shared/api';
 import {
   buildPermissionStateAuditJson,
   buildPermissionStateAuditSnapshot,
+  permissionForSession,
   usePermissionState,
 } from '../permissionState';
 
@@ -109,5 +110,39 @@ describe('usePermissionState', () => {
       currentSessionId: 'none',
       snapshot: 'pending:1|req:req-2|tool:write_file|risk:none|session:none',
     });
+  });
+});
+
+describe('dockSessionId / permissionForSession (2026-12-26)', () => {
+  beforeEach(() => {
+    usePermissionState.setState({
+      currentRequest: null,
+      pendingBySession: {},
+      dockSessionId: null,
+    });
+  });
+
+  it('defaults to null and can be set and cleared', () => {
+    expect(usePermissionState.getState().dockSessionId).toBeNull();
+    usePermissionState.getState().setDockSession('sess-A');
+    expect(usePermissionState.getState().dockSessionId).toBe('sess-A');
+    usePermissionState.getState().setDockSession(null);
+    expect(usePermissionState.getState().dockSessionId).toBeNull();
+  });
+
+  it('permissionForSession returns only the requested session request', () => {
+    usePermissionState.getState().setFromEvent(makeRequest({ request_id: 'req-a' }), 'sess-A');
+    usePermissionState.getState().setFromEvent(makeRequest({ request_id: 'req-b' }), 'sess-B');
+    const state = usePermissionState.getState();
+    expect(permissionForSession(state, 'sess-A')?.request_id).toBe('req-a');
+    expect(permissionForSession(state, 'sess-B')?.request_id).toBe('req-b');
+    expect(permissionForSession(state, 'sess-C')).toBeNull();
+  });
+
+  it('pendingBySession changes do not disturb dockSessionId', () => {
+    usePermissionState.getState().setDockSession('sess-A');
+    usePermissionState.getState().setFromEvent(makeRequest({ request_id: 'req-a' }), 'sess-A');
+    usePermissionState.getState().resolve('sess-A');
+    expect(usePermissionState.getState().dockSessionId).toBe('sess-A');
   });
 });
