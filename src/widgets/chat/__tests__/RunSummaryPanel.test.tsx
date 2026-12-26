@@ -2,10 +2,10 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useRunDirectoryStore } from '../../../entities/orchestration/runDirectoryStore';
 import { useChangesListStore } from '../../../features/changes/changesListStore';
 import type { TaskBoardState } from '../../../features/send-message/chatStreamStore';
 import { useChatStreamStore } from '../../../features/send-message/chatStreamStore';
-import { useRunDirectoryStore } from '../../../entities/orchestration/runDirectoryStore';
 import { RunSummaryPanel } from '../RunSummaryPanel';
 
 const SESSION = 'sess-1';
