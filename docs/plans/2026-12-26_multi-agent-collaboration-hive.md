@@ -124,6 +124,7 @@ sage 现有编排是**单中心父子编排**：conductor 一个主控 + 若干�
 - [x] M5a 群任务板派发规则纯函数（就绪/每人一次 offered/for 指派/点名一次/tried 跳过 + 确定性 suggest_next）（#7 规则侧；2026-12-26 落地）
 - [ ] M5b 派发控制器接线（suggest → 子代理执行 → task 事件回写）+ 整体复核 finished + each 模式
 - [ ] M6 唤醒预算（wake/passed、@定向、人说话唤醒、60 轮、paused/resting、未读游标与回滚）（#8）
+- [x] M7a 对话侧 conductor 群工具（hive_room_open/view/add_task/task_change/next_offer/say/finish，multi 模式动态注册 + 摘要格式化）（#9 对话侧；2026-12-26 P1-2 落地）
 - [ ] M7 群页/蜂巢页 UI + 手动 take/assign/停下（#9）
 - [ ] M8（P2）feed 化（epoch/after/ack/x:k）与跨会话 peers（wait 让步语义）
 - [ ] 回归：以会话 f62999e2 的场景（分析仓库）改写为"开群 3 成员 + 认领 + 复核"集成测试，断言无零产出/错误前提
