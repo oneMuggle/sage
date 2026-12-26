@@ -194,3 +194,29 @@ async def test_say_pause_trouble_finish_and_next_offer(tmp_path, monkeypatch):
         finished = await client.post(f"{BASE}/{room_id}/finish")
         assert finished.status_code == 200
         assert finished.json()["finished"] is True
+
+
+@pytest.mark.asyncio()
+async def test_afresh_endpoint(tmp_path, monkeypatch):
+    _init_tmp_db(tmp_path, monkeypatch)
+    async with _client() as client:
+        room_id = (
+            await client.post(
+                BASE,
+                json={"title": "群", "seats": [{"agent_id": "researcher"}]},
+            )
+        ).json()["room_id"]
+        resp = await client.post(
+            f"{BASE}/{room_id}/afresh",
+            json={"seat_id": "s1", "reason": "会话丢失"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["seats"]["s1"]["afresh_event"]
+        bad = await client.post(
+            f"{BASE}/{room_id}/afresh", json={"seat_id": "s9"}
+        )
+        assert bad.status_code == 400
+        no_room = await client.post(
+            f"{BASE}/room-nope/afresh", json={"seat_id": "s1"}
+        )
+        assert no_room.status_code == 404

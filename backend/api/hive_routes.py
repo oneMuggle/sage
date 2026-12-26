@@ -77,6 +77,11 @@ class ReviewIn(BaseModel):
     summary: str
 
 
+class AfreshIn(BaseModel):
+    seat_id: str
+    reason: str = ""
+
+
 @router.post("")
 def open_room(payload: RoomOpenIn) -> Dict[str, Any]:
     seats = [
@@ -162,6 +167,15 @@ def trouble(room_id: str, payload: TroubleIn) -> Dict[str, Any]:
             seat_id=payload.seat_id,
             task_id=payload.task_id,
         )
+    except ValueError as exc:
+        raise _http_error(exc)
+
+
+@router.post("/{room_id}/afresh")
+def afresh_room(room_id: str, payload: AfreshIn) -> Dict[str, Any]:
+    """座位会话丢失换新（afresh）：清座位延续，下次派发重建上下文。"""
+    try:
+        return _service().afresh(room_id, payload.seat_id, reason=payload.reason)
     except ValueError as exc:
         raise _http_error(exc)
 

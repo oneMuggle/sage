@@ -82,6 +82,7 @@ def test_basic_fold_and_view_shape():
         "name": "苜蓿",
         "agent_id": "researcher",
         "last_dispatch_id": None,
+        "afresh_event": None,
     }
     assert view["task_order"] == ["t1", "t2"]
     t1 = view["tasks"]["t1"]
@@ -333,3 +334,23 @@ def test_dispatch_id_recorded_on_seat_last_dispatch():
     view = project_room(events)
     assert view["seats"]["s1"]["last_dispatch_id"] == "room-t1-e4"
     assert view["seats"]["s2"]["last_dispatch_id"] is None
+
+
+def test_afresh_resets_seat_dispatch_and_marks_event():
+    events = _base_events() + [
+        _ev(
+            7,
+            "task",
+            {"task_id": "t1", "change": "doing", "dispatch_id": "room-t1-e4"},
+            by="seat:s1",
+            on_rev="e4",
+        ),
+        _ev(8, "afresh", {"seat_id": "s1", "reason": "会话丢失"}),
+    ]
+    view = project_room(events)
+    assert view["seats"]["s1"]["last_dispatch_id"] is None
+    assert view["seats"]["s1"]["afresh_event"] == "e8"
+
+    # 未知座位 afresh 忽略
+    view2 = project_room(events + [_ev(9, "afresh", {"seat_id": "s9"})])
+    assert view2["seats"]["s1"]["afresh_event"] == "e8"
