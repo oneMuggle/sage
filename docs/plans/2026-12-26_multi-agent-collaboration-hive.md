@@ -121,7 +121,7 @@ sage 现有编排是**单中心父子编排**：conductor 一个主控 + 若干�
 - [x] M3 room 事件表（v54）+ `project_room()` 纯函数（乱序无关/CAS 裁决/落选保留）（#5 后端侧；2026-12-26 落地）；conformance 录像 + TS 双实现顺延群页 UI 迭代
 - [x] M4a 座位事件 + 中文主题命名（蜜源植物池，同群不重名）+ 座位目录（#6 命名侧；2026-12-26 落地）
 - [x] M4b 座位会话延续（dispatch_id → 座位 last_dispatch_id → 下次派发 followup_of 继承子代理历史；同 run 内；2026-12-26 P1-4 落地）
-- [ ] M4c 座位跨 run 会话持久化 + 休眠恢复 + afresh 换新
+- [x] M4c 座位上下文延续（跨 run：goal 注入「座位在本群此前产出」≤3 条）+ afresh 重启语义（afresh 事件清 last_dispatch；下次派发注入「座位重启 + 群最近发言」重建；POST /hive/rooms/{id}/afresh）（2026-12-26 P1-7 落地）
 - [x] M5a 群任务板派发规则纯函数（就绪/每人一次 offered/for 指派/点名一次/tried 跳过 + 确定性 suggest_next）（#7 规则侧；2026-12-26 落地）
 - [x] M5c 派发控制器接线（hive_room_dispatch_next：suggest→子代理执行→task 事件回写 done/trouble 换座）+ 整体复核 finished（review 事件为收口门槛、任务变更作废复核）（2026-12-26 P1-3/P1-4 落地）
 - [x] M5d each 模式执行（add_task 自动展开每座位副本 for_seat 锁定 + 合成任务 needs=全部副本 for_seat=第一人；build_room_task_goal 注入「上游任务结果」——needs 依赖升级为信息流）（2026-12-26 P1-6 落地）
