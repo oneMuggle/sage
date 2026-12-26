@@ -17,9 +17,16 @@
  *
  * 错误通过 sonner toast 暴露（与 ApprovalDialog 一致）。
  */
+<<<<<<< HEAD
 import { useQuestionState } from '../../entities/question/questionState';
 
 import { QuestionForm } from './QuestionForm';
+=======
+import { batchForSession, useQuestionState } from '../../entities/question/questionState';
+
+import { QuestionForm } from './QuestionForm';
+import { QuestionnairePanel } from './QuestionnairePanel';
+>>>>>>> origin/main
 
 export interface QuestionDialogSnapshot {
   request_id: string;
@@ -72,11 +79,30 @@ export function formatQuestionDialogJson(
 export function QuestionDialog() {
   const currentQuestion = useQuestionState((s) => s.currentQuestion);
   const dockSessionId = useQuestionState((s) => s.dockSessionId);
+<<<<<<< HEAD
+=======
+  const batch = useQuestionState((s) => batchForSession(s, currentQuestion?.session_id));
+>>>>>>> origin/main
   if (!currentQuestion) return null;
   // Chat 页 Dock 正渲染同一会话的提问 → 浮动卡让位（避免双显）
   if (dockSessionId != null && (currentQuestion.session_id ?? null) === dockSessionId) {
     return null;
   }
+<<<<<<< HEAD
+=======
+  // 2026-12-26 一次问卷：同批多题 → stepper 面板（浮动宿主）
+  if (batch && batch.length > 1) {
+    return (
+      <QuestionnairePanel
+        questions={batch}
+        outerClassName="fixed bottom-4 right-4 z-50 w-full max-w-sm"
+        cardClassName="bg-surface border border-border rounded-lg p-4 shadow-xl"
+        testId="question-dialog"
+        role="dialog"
+      />
+    );
+  }
+>>>>>>> origin/main
   return (
     <QuestionForm
       question={currentQuestion}

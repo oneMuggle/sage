@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+<<<<<<< HEAD
 from typing import Any, List, Tuple
+=======
+from typing import Any
+>>>>>>> origin/main
 
 from backend.research_project.models import Feasibility, ResearchGap, TopicCard
 from backend.research_project.patterns import load_patterns
@@ -45,7 +49,11 @@ class TopicSelectionService:
     def __init__(self, llm_client: Any) -> None:
         self._llm = llm_client
 
+<<<<<<< HEAD
     async def identify_gaps(self, literature_context: str) -> List[ResearchGap]:
+=======
+    async def identify_gaps(self, literature_context: str) -> list[ResearchGap]:
+>>>>>>> origin/main
         """调用 LLM 从文献摘要中识别研究空白。"""
         response = await self._llm.chat(
             system=_GAP_SYSTEM_PROMPT,
@@ -63,9 +71,15 @@ class TopicSelectionService:
 
     async def generate_topic_cards(
         self,
+<<<<<<< HEAD
         gaps: List[ResearchGap],
         domain_hint: str = "",
     ) -> List[TopicCard]:
+=======
+        gaps: list[ResearchGap],
+        domain_hint: str = "",
+    ) -> list[TopicCard]:
+>>>>>>> origin/main
         """调用 LLM 根据研究空白 + 研究模式生成选题卡片。"""
         patterns = load_patterns()
         patterns_desc = "\n".join(f"- {p.name}: {p.description}" for p in patterns)
@@ -92,7 +106,11 @@ class TopicSelectionService:
         ]
 
 
+<<<<<<< HEAD
 def _as_tuple(value: Any) -> Tuple[str, ...]:
+=======
+def _as_tuple(value: Any) -> tuple[str, ...]:
+>>>>>>> origin/main
     """把 LLM 返回的 list-ish 字段归一化为 tuple；标量字符串包成单元素元组。"""
     if value is None:
         return ()

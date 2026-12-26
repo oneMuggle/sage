@@ -25,7 +25,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from backend.mcp.client import McpClientError
-from backend.mcp.config import McpConfigError, ServerConfig, validate_server_config
+from backend.mcp.config import (
+    SENSITIVE_KEY_MARKERS,
+    McpConfigError,
+    ServerConfig,
+    validate_server_config,
+)
 from backend.mcp.oauth_store import get_oauth_token_store
 from backend.mcp.pool import McpServerPool, get_pool
 
@@ -35,18 +40,10 @@ router = APIRouter(tags=["mcp"])
 
 #: env keys containing any of these substrings (case-insensitive) are
 #: redacted in GET responses — never echo secrets to the renderer.
+#: 与 backend.mcp.config 的落盘加密共用同一组标记（单一事实源）。
 #: Note "pat" also masks keys containing "path" (e.g. CHROME_PATH) —
 #: acceptable: over-redaction of a non-secret beats leaking a PAT.
-REDACT_KEY_MARKERS = (
-    "key",
-    "token",
-    "secret",
-    "password",
-    "auth",
-    "credential",
-    "pat",
-    "private",
-)
+REDACT_KEY_MARKERS = SENSITIVE_KEY_MARKERS
 REDACTED = "***"
 
 

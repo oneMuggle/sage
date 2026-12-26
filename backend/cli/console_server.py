@@ -28,7 +28,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
+<<<<<<< HEAD
 from backend.cli.web import pick_port
+=======
+from backend.cli.web import _port_is_free, pick_port
+from backend.config import backend_connect_host, backend_host
+>>>>>>> origin/main
 from backend.utils.sage_home import sage_user_root
 
 DEFAULT_PORT = 8765
@@ -163,9 +168,23 @@ class ServerManager:
             preferred = int(port or self.environ.get("PYTHON_BACKEND_PORT") or DEFAULT_PORT)
         except (TypeError, ValueError):
             preferred = DEFAULT_PORT
+<<<<<<< HEAD
         chosen = pick_port(preferred, attempts=PORT_SEARCH_ATTEMPTS)
         token = secrets.token_urlsafe(32)
         base_url = f"http://127.0.0.1:{chosen}"
+=======
+        host = backend_host(self.environ)
+        if host == "127.0.0.1":
+            chosen = pick_port(preferred, attempts=PORT_SEARCH_ATTEMPTS)
+        else:
+            chosen = pick_port(
+                preferred,
+                is_free=lambda p: _port_is_free(p, host),
+                attempts=PORT_SEARCH_ATTEMPTS,
+            )
+        token = secrets.token_urlsafe(32)
+        base_url = f"http://{backend_connect_host(self.environ)}:{chosen}"
+>>>>>>> origin/main
 
         user_data = _user_data_dir(self.environ)
         log_path = user_data / "logs" / "console-backend.log"

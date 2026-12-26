@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from backend.config import is_web_mode
 
 _TOKEN_ENV = "SAGE_LOCAL_AUTH_TOKEN"
+_PLACEHOLDER_TOKEN_PREFIX = "change-me"
 _OWNERSHIP_TOKEN_ENV = "SAGE_BACKEND_OWNERSHIP_TOKEN"
 _OWNERSHIP_HEADER = "x-sage-backend-ownership"
 _TOKEN_BYTES = 32
@@ -67,6 +68,11 @@ def initialize_local_auth_token() -> str:
     global _local_auth_token
     configured = os.environ.get(_TOKEN_ENV)
     if configured:
+        if configured.strip().lower().startswith(_PLACEHOLDER_TOKEN_PREFIX):
+            raise RuntimeError(
+                "SAGE_LOCAL_AUTH_TOKEN 仍是部署模板占位值（change-me…）："
+                "请在 /etc/sage/sage.env 替换为强随机令牌后重启"
+            )
         _local_auth_token = configured
     elif not _local_auth_token:
         _local_auth_token = secrets.token_urlsafe(_TOKEN_BYTES)

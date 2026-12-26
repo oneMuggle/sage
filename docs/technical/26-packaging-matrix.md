@@ -148,6 +148,7 @@ prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name,
 
 Tauri 矩阵**不参与**预发布段：alpha / beta / RC 阶段不发 Tauri 构建。仅当 main 进入 stable 时才同步触发 Tauri stable 构建（`release.yml` 加 `tauri-build` 步骤，条件为 tag 不含 `-alpha` / `-beta` / `-rc` / `-lts`）。Tauri 矩阵的常规 CI 维持现状（`ci.yml` 跑常规检查）。
 
+<<<<<<< HEAD
 ## 8. Win7 core 最小安装包变体
 
 面向「内网终端已部署模型」「仅用远端 LLM、无需本地 embedding/OCR」等轻量分发场景，`release/win7` 在每次 `-win7` tag 发布时，除全量 Source 包与实验性 Cython 包外，再产出一个不含内置 AI 模型的 **core** 安装包。
@@ -186,6 +187,14 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 > 2026-12-21，main #3962 / release/win7 同步。
 
 ### 9.1 目录映射
+=======
+
+## 6. 用户数据目录生命周期（安装可选位置 + 卸载可选清理）
+
+> 2026-12-21，分支 `feat/user-data-dir-lifecycle`。
+
+### 6.1 目录映射
+>>>>>>> origin/main
 
 | 场景 | Electron userData（sage.db/settings/logs/models/Chromium…） | 后端用户级主目录（skills/personas/SAGE.md/文献缓存…） |
 |---|---|---|
@@ -200,7 +209,11 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 - 后端统一解析：`backend/utils/sage_home.py` —— `sage_home()` = `SAGE_HOME` env > `~/.sage`；`sage_user_root()` = `SAGE_HOME` > `SAGE_USER_DATA_DIR` > `~/.sage`（供历史上前者优先的站点）。
 - 指针缺失或等于默认 `%APPDATA%\Sage`（不区分大小写）→ 行为与历史完全一致（不注入 `SAGE_HOME`，既有 `~/.sage` 数据不受影响）。
 
+<<<<<<< HEAD
 ### 9.2 安装期行为
+=======
+### 6.2 安装期行为
+>>>>>>> origin/main
 
 - 向导在安装目录页之后显示「用户数据位置」页（`--updated` 升级跳过）；文本框预填已存指针或默认路径。
 - 默认路径 = **当前用户** Roaming AppData`\Sage`（经 `SHGetFolderPathW(CSIDL_APPDATA|CREATE)` 取得，`SageUserShellFolders`）。不能用 `$APPDATA`：「所有用户」安装模式下 electron-builder 会 `SetShellVarContext all`，`$APPDATA`/`$LOCALAPPDATA` 变成 `C:\ProgramData`（2026-12-23 修复：曾把不存在的 `C:\ProgramData\Sage` 当默认预填，随后校验误报「目录  非空且不是 Sage 数据目录」）。
@@ -209,7 +222,11 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 - 成功：`CreateDirectory` + `.sage-userdata` marker + `WriteRegStr HKCU Software\Sage UserDataDir <R>`。显式选择默认 → `DeleteRegValue`。
 - 静默安装未带 `/DATADIR=` → 不改动既有指针（升级安全）。
 
+<<<<<<< HEAD
 ### 9.3 卸载期行为
+=======
+### 6.3 卸载期行为
+>>>>>>> origin/main
 
 `customUnInstall` → `un.SageCleanupUserData`（`build/installer.nsh`）：
 
@@ -221,22 +238,38 @@ core 仅移走内置模型目录 `resources/models`，其余 `extraResources` �
 - 无论保留或清理：删除 `HKCU\Software\Sage` 指针。
 - **不使用** electron-builder `deleteAppDataOnUninstall`（无提示、`RMDir /r` 无守卫、不覆盖 `~/.sage`）。
 
+<<<<<<< HEAD
 ### 9.4 Linux / AppImage
 
 无安装器：用 `SAGE_USER_DATA_DIR` / `SAGE_HOME` 环境变量覆盖；`apt remove` 默认保留用户数据，手动删除 `~/.config/Sage` 与 `~/.sage`。
 
 ### 9.5 验证
+=======
+### 6.4 Linux / AppImage
+
+无安装器：用 `SAGE_USER_DATA_DIR` / `SAGE_HOME` 环境变量覆盖；`apt remove` 默认保留用户数据，手动删除 `~/.config/Sage` 与 `~/.sage`。
+
+### 6.5 验证
+>>>>>>> origin/main
 
 - 静态契约：`tests/packaging/installer-user-data.spec.ts`（vitest）。
 - 单元：`electron/__tests__/bootstrapUserData.test.ts`、`backend/tests/unit/utils/test_sage_home.py`。
 - Windows 真机 smoke：`tests/packaging/windows-installer-smoke.ps1`（静默 `/DATADIR`、保留 / `/CLEAN_DATA`、`--updated` 不动数据、所有权守卫 + 手工交互清单）。
 
+<<<<<<< HEAD
 ### 9.6 已知限制
+=======
+### 6.6 已知限制
+>>>>>>> origin/main
 
 - dev 模式（未打包）不重定向：仍用 `cwd/data` 与 `~/.sage`。
 - 安装期迁移只复制不移动（源目录保留为备份，用户可手动删除）。
 
+<<<<<<< HEAD
 ### 9.7 应用内修改数据存储位置（设置 → 基础 → 数据存储位置）
+=======
+### 6.7 应用内修改数据存储位置（设置 → 基础 → 数据存储位置）
+>>>>>>> origin/main
 
 > 2026-12-22 追加（M2 批次）；`DataDirSection` + `electron/dataDirIpc.ts` + `electron/userDataMigration.ts`。
 

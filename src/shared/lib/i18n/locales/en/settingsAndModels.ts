@@ -406,6 +406,12 @@ export const enSettingsAndModels = {
   'question.dock.collapse': 'Collapse',
   'question.batch.progress': 'Question {n}/{total}',
   'question.subagent.from': 'From sub-task',
+<<<<<<< HEAD
+=======
+  'question.questionnaire.prev': 'Previous',
+  'question.questionnaire.next': 'Next',
+  'question.questionnaire.submit': 'Submit all',
+>>>>>>> origin/main
 
   // ─── M1 settings: tool permissions ─
   'settings.font.ui': 'Interface font',

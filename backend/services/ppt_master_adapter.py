@@ -27,7 +27,11 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+<<<<<<< HEAD
 from typing import List, Optional, Sequence, Tuple
+=======
+from typing import Optional, Sequence, Tuple
+>>>>>>> origin/main
 
 __all__ = [
     "PptMasterAdapter",
@@ -50,8 +54,11 @@ __all__ = [
 _DEFAULT_TIMEOUT_S = 180.0
 _NARRATION_TIMEOUT_S = 600.0
 _GUARD_MARKER = "attribution_guard.py"
+<<<<<<< HEAD
 # 技能脚本内部使用 PEP 604（`str | int`）等 3.9+ 语法，3.8 解释器会直接 TypeError。
 _MIN_PYTHON = (3, 9)
+=======
+>>>>>>> origin/main
 
 # svg_to_pptx.py -t/--transition 的常用子集（原生转场键，全部由技能支持）。
 SUPPORTED_TRANSITIONS = frozenset({"none", "fade", "push", "wipe", "split", "morph", "cut", "zoom"})
@@ -184,7 +191,11 @@ def _resolve_skill_root(explicit: Optional[Path]) -> Path:
     环境变量/默认位置允许指向技能目录本身，或其上层仓库根（自动加
     skills/ppt-master）。
     """
+<<<<<<< HEAD
     candidates: List[Path] = []
+=======
+    candidates: list[Path] = []
+>>>>>>> origin/main
     if explicit is not None:
         candidates.append(Path(explicit))
 
@@ -250,6 +261,7 @@ class PptMasterAdapter:
                 "ppt-master 完整性校验失败（attribution_guard 非零退出）："
                 f"{result.stderr.strip() or result.stdout.strip()}"
             )
+<<<<<<< HEAD
         version = self._interpreter_version()
         if version < _MIN_PYTHON:
             raise PptMasterEnvError(
@@ -262,10 +274,16 @@ class PptMasterAdapter:
             "skill_root": str(self.skill_root),
             "python": self.python_executable,
             "python_version": f"{version[0]}.{version[1]}",
+=======
+        return {
+            "skill_root": str(self.skill_root),
+            "python": self.python_executable,
+>>>>>>> origin/main
             "narration_ready": self.check_narration_ready(),
             "tts_providers": self.check_tts_providers(),
         }
 
+<<<<<<< HEAD
     def _interpreter_version(self) -> tuple:
         """探测目标解释器版本；无法解析时报环境错误。"""
         result = self._run(
@@ -289,6 +307,8 @@ class PptMasterAdapter:
                 f"无法解析解释器版本输出：{text!r}"
             ) from exc
 
+=======
+>>>>>>> origin/main
     def check_narration_ready(self) -> bool:
         """旁白能力探测：edge-tts 是否可在当前后端环境 import。
 
@@ -589,11 +609,19 @@ class PptMasterAdapter:
             ) from exc
 
 
+<<<<<<< HEAD
 def _motion_args(motion: Optional[MotionOptions]) -> List[str]:
     """把动效参数映射为 svg_to_pptx.py 的 argv 片段（None 时为空）。"""
     if motion is None:
         return []
     argv: List[str] = []
+=======
+def _motion_args(motion: Optional[MotionOptions]) -> list[str]:
+    """把动效参数映射为 svg_to_pptx.py 的 argv 片段（None 时为空）。"""
+    if motion is None:
+        return []
+    argv: list[str] = []
+>>>>>>> origin/main
     if motion.transition is not None:
         argv.extend(["-t", motion.transition])
     if motion.transition_duration is not None:
@@ -609,11 +637,19 @@ def _motion_args(motion: Optional[MotionOptions]) -> List[str]:
 
 def _narration_args(
     audio_dir: Optional[Path], use_narration_timings: bool
+<<<<<<< HEAD
 ) -> List[str]:
     """把旁白参数映射为 svg_to_pptx.py 的 argv 片段（无旁白时为空）。"""
     if audio_dir is None:
         return []
     argv: List[str] = ["--narration-audio-dir", str(audio_dir)]
+=======
+) -> list[str]:
+    """把旁白参数映射为 svg_to_pptx.py 的 argv 片段（无旁白时为空）。"""
+    if audio_dir is None:
+        return []
+    argv: list[str] = ["--narration-audio-dir", str(audio_dir)]
+>>>>>>> origin/main
     if use_narration_timings:
         argv.append("--use-narration-timings")
     return argv

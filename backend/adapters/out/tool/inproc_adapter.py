@@ -139,7 +139,11 @@ class InprocToolAdapter:
             office_scope=office_scope,
         )
 
+<<<<<<< HEAD
     async def execute(self, name: str, args: Dict[str, Any]) -> ToolResult:  # noqa: PLR0911 (router/dispatcher: 7 returns justified)
+=======
+    async def execute(self, name: str, args: Dict[str, Any]) -> ToolResult:
+>>>>>>> origin/main
         """按名称执行工具并返回端口侧的 ``ToolResult``。
 
         M2 增强：

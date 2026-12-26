@@ -38,7 +38,11 @@
 | `backend/peer_review/reviewers.py` / `router.py` | 修改 | 审稿摘录合并 fulltext 单元（passport 目录经新 helper 取得） |
 | `backend/research_pipeline/artifacts.py` | 修改 | 新增 `passport_root(store, project_id) -> Optional[Path]`（复用 `_passport_dir`） |
 | `backend/tests/**` | 补充 | 写作/审稿路由注入 fake retriever 的既有提示词包含全文片段 |
+<<<<<<< HEAD
 | `docs/technical/210-literature-fulltext-grounding.md` | 完成后新增 | 技术章节（win7 独立编号；main 为 §207） |
+=======
+| `docs/technical/206-literature-fulltext-grounding.md` | 完成后新增 | 技术章节（win7 顺延编号） |
+>>>>>>> origin/main
 | `docs/technical/README.md` | 完成后追加索引行 | main 编号合并时确认 |
 
 ## 技术方案
@@ -111,7 +115,11 @@
 - [x] 任务 3：`services/fulltext_retriever.py` + 测试（含 fake embedder/超时/fail-open）
 - [x] 任务 4：写作接入（section_writer/prompts/router + 测试）
 - [x] 任务 5：审稿接入（artifacts.passport_root/reviewers/router + 测试）
+<<<<<<< HEAD
 - [x] 任务 6：文档（技术章节 §207 main / §210 win7）+ 计划勾选 + PR + 代码审查 + 双分支
+=======
+- [x] 任务 6：文档（技术章节 §206 main / win7 顺延）+ 计划勾选 + PR + 代码审查 + 双分支
+>>>>>>> origin/main
 
 ## 风险
 

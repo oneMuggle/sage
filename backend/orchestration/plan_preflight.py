@@ -607,8 +607,13 @@ async def _clarify(
     # 切片用与 prompt 同一次读取的值 —— 保证「prompt 说最多 N 个」与实际
     # 提问数一致（LLM 调用期间用户改设置也不影响本轮）。
     batch = questions[:max_clarify]
+<<<<<<< HEAD
     for idx, args in enumerate(batch):
         req = QuestionRequest.create(
+=======
+    reqs = [
+        QuestionRequest.create(
+>>>>>>> origin/main
             question=args["question"],
             options=args["options"],
             header=args.get("header"),
@@ -616,10 +621,20 @@ async def _clarify(
             batch_index=idx,
             batch_total=len(batch),
         )
-        # 与 run_loop 的 ask_user_question 事件同形 —— 前端 QuestionDialog
-        # 既有通道渲染并应答（POST /api/v1/questions/{id}/answer）。
+        for idx, args in enumerate(batch)
+    ]
+    # 2026-12-26 一次问卷：先发射全部 ask_user_question 事件（前端合并为单面板
+    # stepper 一次提交），再 gather 并发等待全部应答（每请求独立超时 fail-open）。
+    # 与 run_loop 的 ask_user_question 事件同形 —— 前端既有通道渲染并应答
+    # （POST /api/v1/questions/{id}/answer）。
+    for req in reqs:
         await _emit(emit, {"state": "ask_user_question", "user_question": req.to_dict()})
-        answer = await gate.request(req, timeout=_clarify_timeout_s())
+    timeout = _clarify_timeout_s()
+    answers = await asyncio.gather(
+        *(gate.request(req, timeout=timeout) for req in reqs)
+    )
+    for req_index, req in enumerate(reqs):
+        answer = answers[req_index]
         if answer.answered_by == "timeout":
             entries.append(
                 ClarifyEntry(

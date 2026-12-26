@@ -140,9 +140,15 @@ class QuestionRequest:
         header: Optional[str] = None,
         multi_select: bool = False,
         timed: bool = False,
+<<<<<<< HEAD
         timeout_secs: Optional[int] = None,
         batch_index: Optional[int] = None,
         batch_total: Optional[int] = None,
+=======
+        timeout_secs: int | None = None,
+        batch_index: int | None = None,
+        batch_total: int | None = None,
+>>>>>>> origin/main
     ) -> QuestionRequest:
         """工厂：生成 UUID + 时间戳，规范化选项。
 

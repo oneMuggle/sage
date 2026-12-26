@@ -865,7 +865,11 @@ class AgentTool(BaseTool):
                             ),
                         },
                     )
+<<<<<<< HEAD
         except (TimeoutError, asyncio.TimeoutError):  # noqa: UP041 — py3.8/3.10: asyncio.TimeoutError 不等于 builtin TimeoutError; 3.11+ 同一类
+=======
+        except TIMEOUT_ERRORS:  # py38: asyncio.TimeoutError（与本型不同类）
+>>>>>>> origin/main
             # 不可转入后台的超时：子协程已在上面 cancel —— 在取消点收口,
             # 不存在遗弃线程（异步通路的 L12 根修）。
             logger.warning(
