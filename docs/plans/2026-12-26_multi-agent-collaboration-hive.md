@@ -128,6 +128,7 @@ sage 现有编排是**单中心父子编排**：conductor 一个主控 + 若干�
 - [x] M6a 轮次预算 60（doing 计轮 / 达 60 停派 round_budget_exhausted / user say 清零）（2026-12-26 P1-4 落地）
 - [ ] M6b 唤醒调度接线（wake/passed、@定向唤醒、resting、未读游标与回滚）
 - [x] M7a 对话侧 conductor 群工具（hive_room_open/view/add_task/task_change/next_offer/say/finish，multi 模式动态注册 + 摘要格式化）（#9 对话侧；2026-12-26 P1-2 落地）
+- [x] M7b 群协作页 /hive（群列表+开群+视图板：成员/任务板开始-完成-放回/发言/复核/收口/派活建议；electron/commandRoutes/hive.ts 11 条 IPC + manifest 560；hiveClient/hiveRoomStore/HiveRoomBoard；zh/en hive 词典）（#9 前端侧；2026-12-26 P1-5 落地）
 - [ ] M7 群页/蜂巢页 UI + 手动 take/assign/停下（#9）
 - [ ] M8（P2）feed 化（epoch/after/ack/x:k）与跨会话 peers（wait 让步语义）
 - [ ] 回归：以会话 f62999e2 的场景（分析仓库）改写为"开群 3 成员 + 认领 + 复核"集成测试，断言无零产出/错误前提
