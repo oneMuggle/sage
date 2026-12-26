@@ -1,6 +1,8 @@
 export { ToolCallCard, inferToolStatus, formatDuration } from './ToolCallCard';
 export type { ToolStatus } from './ToolCallCard';
 export { BashToolRenderer } from './BashToolRenderer';
+export { AskQuestionRenderer, parseAskAnswerResult } from './AskQuestionRenderer';
+export type { AskAnswerStatus, ParsedAskAnswer } from './AskQuestionRenderer';
 export { FetchToolRenderer } from './FetchToolRenderer';
 export { FileReadToolRenderer } from './FileReadToolRenderer';
 export { FileWriteToolRenderer, isFileWriteTool } from './FileWriteToolRenderer';

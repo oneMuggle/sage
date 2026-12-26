@@ -31,6 +31,12 @@ export interface QuestionState {
   pendingBySession: Record<string, PendingUserQuestion>;
   /** 当前待待应答提问；null 表示无挂起提问（对话框隐藏） */
   currentQuestion: PendingUserQuestion | null;
+  /**
+   * 2026-12-26：Chat 页 QuestionDock 当前挂载的会话 —— 全局浮动
+   * QuestionDialog 据此让位（该会话的提问由 composer Dock 渲染，避免双显）。
+   * null 表示无 Dock 挂载（非 Chat 页面 → 浮动卡兜底）。
+   */
+  dockSessionId: string | null;
   /** 流事件到达 → 弹出对话框（不可变替换，不 mutate 旧对象）；sessionId 记录归属 */
   setFromEvent: (payload: UserQuestion, sessionId?: string) => void;
   /** 应答完成 / 流结束 / 流错误 → 关闭对话框；传 sessionId 时仅清除该会话的提问 */
@@ -42,24 +48,44 @@ export interface QuestionState {
   resolveOnStreamEnd: (sessionId: string) => void;
   /** P2-X：按 request_id 精确关闭一条提问（不动其它会话的待答提问） */
   resolveRequest: (requestId: string) => void;
+  /** 2026-12-26：QuestionDock 挂载/卸载时登记（null=无 Dock） */
+  setDockSession: (sessionId: string | null) => void;
+}
+
+/**
+ * 2026-12-26：取指定会话的挂起提问（Dock 用；区别于 currentQuestion 的
+ * "首个待答"语义 —— 并发会话时 Dock 只显示自己会话的提问）。
+ */
+export function questionForSession(
+  state: Pick<QuestionState, 'pendingBySession'>,
+  sessionId: string | null | undefined,
+): PendingUserQuestion | null {
+  return state.pendingBySession[sessionId ?? '__global__'] ?? null;
 }
 
 /** P2-X：后端默认迟到回答窗口（秒，与 question_gate.LATE_ANSWER_TTL_S 一致）。 */
-const DEFAULT_LATE_WINDOW_S = 300;
+export const DEFAULT_LATE_WINDOW_S = 300;
+
+/** 非 timed 提问的默认等待秒数（与 question_gate.DEFAULT_QUESTION_TIMEOUT_S 一致）。 */
+export const DEFAULT_QUESTION_TIMEOUT_S = 300;
 
 /**
- * P2-X：该提问在流结束后是否仍可迟到补答（保留对话框）。
+ * P2-X（2026-12-26 泛化）：该提问在流结束后是否仍可迟到补答（保留对话框）。
  *
- * 仅当 timed 提问**等待已到期**（now >= expires_at —— 此时后端超时分支已
- * 原子登记 late handler）且仍在迟到窗口内才保留；未到期即流结束说明 run
- * 被取消/出错，后端未登记 late，保留对话框只会误导用户。
- * 窗口截止优先用后端的 late_expires_at，缺省按 expires_at + 300s。
+ * 等待**已到期**（此时后端超时分支已原子登记 late handler）且仍在迟到
+ * 窗口内才保留；未到期即流结束说明 run 被取消/出错，后端未登记 late，
+ * 保留对话框只会误导用户。
+ * timed 提问用载荷 expires_at / late_expires_at；非 timed 提问按
+ * created_at + 默认 300s 推导超时点（+300s 迟到窗口）—— 后端 2026-12-26
+ * 起对所有提问超时都登记 late handler。
  */
 export function isKeptForLateAnswer(q: PendingUserQuestion, nowMs: number = Date.now()): boolean {
-  if (q.timed !== true) return false;
-  if (typeof q.expires_at !== 'number' || nowMs < q.expires_at * 1000) return false;
-  if (typeof q.late_expires_at === 'number') return nowMs < q.late_expires_at * 1000;
-  return nowMs < (q.expires_at + DEFAULT_LATE_WINDOW_S) * 1000;
+  const expiresAtS =
+    typeof q.expires_at === 'number' ? q.expires_at : q.created_at + DEFAULT_QUESTION_TIMEOUT_S;
+  if (nowMs < expiresAtS * 1000) return false;
+  const lateExpiresAtS =
+    typeof q.late_expires_at === 'number' ? q.late_expires_at : expiresAtS + DEFAULT_LATE_WINDOW_S;
+  return nowMs < lateExpiresAtS * 1000;
 }
 
 function pickDisplayedQuestion(
@@ -72,6 +98,7 @@ function pickDisplayedQuestion(
 export const useQuestionState = create<QuestionState>((set) => ({
   currentQuestion: null,
   pendingBySession: {},
+  dockSessionId: null,
   // 浅拷贝载荷：流事件对象来自 IPC 反序列化，复制一份避免调用方
   // 后续 mutate 同一引用造成 UI 与 store 不一致。
   setFromEvent: (payload, sessionId) =>
@@ -88,7 +115,6 @@ export const useQuestionState = create<QuestionState>((set) => ({
         displayed == null || (displayed.session_id ?? null) === (sessionId ?? null)
           ? question
           : displayed;
-      return { pendingBySession: pending, currentQuestion };
       return { pendingBySession: pending, currentQuestion };
     }),
   resolve: (sessionId) =>
@@ -136,6 +162,7 @@ export const useQuestionState = create<QuestionState>((set) => ({
       if (!removedDisplayed) return { pendingBySession: pending };
       return { pendingBySession: pending, currentQuestion: pickDisplayedQuestion(pending) };
     }),
+  setDockSession: (sessionId) => set({ dockSessionId: sessionId }),
 }));
 
 export interface QuestionStateAuditInput {

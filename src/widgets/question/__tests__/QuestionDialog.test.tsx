@@ -42,7 +42,7 @@ function makeQuestion(overrides: Partial<UserQuestion> = {}): UserQuestion {
       { label: 'PDF', description: '排版文档' },
     ],
     multi_select: false,
-    created_at: 1753718400.123,
+    created_at: Date.now() / 1000,
     ...overrides,
   };
 }
@@ -434,11 +434,20 @@ describe('QuestionDialog — timed ask (P2-X)', () => {
     expect(useQuestionState.getState().currentQuestion).toBeNull();
   });
 
-  it('legacy (non-timed) question shows neither countdown nor banner', () => {
+  it('legacy (non-timed) question shows the derived countdown (default 300s wait)', () => {
     seedQuestion();
     renderDialog();
-    expect(screen.queryByTestId('question-countdown')).toBeNull();
+    // 2026-12-26：非 timed 提问按 created_at + 300s 推导倒计时（后端默认等待）
+    expect(screen.getByTestId('question-countdown')).toHaveTextContent('剩余');
     expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
+  });
+
+  it('legacy (non-timed) question shows expired banner once the default wait passed', async () => {
+    seedQuestion({ created_at: Date.now() / 1000 - 301 });
+    renderDialog();
+    await waitFor(() => {
+      expect(screen.getByTestId('question-timed-out-banner')).toBeInTheDocument();
+    });
   });
 
   it('countdown ticks down, flips to banner at zero, and clears the timer on unmount', () => {
@@ -565,5 +574,55 @@ describe('QuestionDialog — timed ask (P2-X)', () => {
     await waitFor(() => {
       expect(useQuestionState.getState().currentQuestion?.request_id).toBe('q-other');
     });
+  });
+});
+
+// ============================================================================
+// 2026-12-26：子代理来源标注 + 批量澄清进度 + Dock 让位
+// ============================================================================
+
+describe('QuestionDialog — subagent source, batch progress & dock yield', () => {
+  it('renders the subagent source line when the question comes from a sub-task', () => {
+    seedQuestion({
+      request_id: 'q-subagent',
+      subagent: { run_id: 'r-1', task_id: 'task-7', agent_id: 'agent-x', goal: '整理文献' },
+    });
+    renderDialog();
+    const row = screen.getByTestId('question-subagent');
+    expect(row).toHaveTextContent('来自子任务');
+    expect(row).toHaveTextContent('task-7 · agent-x');
+    expect(row).toHaveTextContent('整理文献');
+  });
+
+  it('does not render a subagent line for main-agent questions', () => {
+    seedQuestion({ request_id: 'q-main' });
+    renderDialog();
+    expect(screen.queryByTestId('question-subagent')).toBeNull();
+  });
+
+  it('renders the batch progress chip when batch_total > 1', () => {
+    seedQuestion({ request_id: 'q-b1', batch_index: 0, batch_total: 3 });
+    renderDialog();
+    expect(screen.getByTestId('question-batch-progress')).toHaveTextContent('第 1/3 题');
+  });
+
+  it('hides the batch chip for single-question batches', () => {
+    seedQuestion({ request_id: 'q-b-only', batch_index: 0, batch_total: 1 });
+    renderDialog();
+    expect(screen.queryByTestId('question-batch-progress')).toBeNull();
+  });
+
+  it('yields to the chat QuestionDock when dockSessionId matches the question session', () => {
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-dock' }), 'sess-1');
+    useQuestionState.setState({ dockSessionId: 'sess-1' });
+    renderDialog();
+    expect(screen.queryByTestId('question-dialog')).toBeNull();
+  });
+
+  it('still renders when the dock owns another session', () => {
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-dock2' }), 'sess-1');
+    useQuestionState.setState({ dockSessionId: 'sess-other' });
+    renderDialog();
+    expect(screen.getByTestId('question-dialog')).toBeInTheDocument();
   });
 });

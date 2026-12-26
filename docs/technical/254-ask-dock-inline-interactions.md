@@ -1,0 +1,83 @@
+# 提问 Dock 与问答内联交互（QuestionDock / 问答留痕 / 超时泛化 / 总结收口）
+
+> 2026-12-26 新增。对标 `/home/fz/project/agent`（deepseek-harness 的
+> QuestionComposer + QuestionReplyView、opencode 的 SessionQuestionDock、
+> openclaw 的 question dock、hermes 的时间线内联澄清卡、ZCode 的弹窗 +
+> ask-question 专用渲染器）对 Sage 编排提问/总结交互的评估与优化落地。
+> 分支 `feat/ask-dock-inline-summary`。
+
+## 一、背景：现状四个缺口
+
+| 现象                                                                                | 根因                                                                                            |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| LLM 提问弹出全屏强模态（`fixed inset-0` 遮罩 + 抢焦点），遮住计划/任务/工具输出     | `QuestionDialog` 挂在 `App.tsx` 根部，任何页面都弹；思考「怎么答」所需的上下文全被盖住          |
+| 对话流里 `ask_user_question` 走通用工具卡，**回答不留痕**（回放看不到当时选了什么） | 未注册专用渲染器；`agentStateToText('ask_user_question')` 返回 null（注释明说占位由模态框承载） |
+| 子代理提问不显示来源；澄清预检 ≤3 题串行弹窗无进度                                  | `user_question.subagent` 已随事件下发但 UI 不渲染；`_clarify` 逐题发事件无批次信息              |
+| 非 timed 提问超时（300s）后**没有**迟到回答通道；`final_summary` 落库但 UI 无展示   | late-answer handler 仅在 `req.timed` 时登记；`DirectoryRun.final_summary` 只进 OS 通知截 120 字 |
+
+## 二、提问呈现分层（前端）
+
+三个组件按职责分层，同一提问**只渲染一处**：
+
+| 组件                                      | 位置                                                                     | 形态                                                   | 何时显示                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------- |
+| `src/widgets/question/QuestionDock.tsx`   | Chat 页 composer 上方（`Chat.tsx` 挂在 `PendingInteractionBanner` 之前） | 非模态内嵌面板；可折叠为 slim 行                       | 当前会话有挂起提问（`pendingBySession[会话]`）       |
+| `src/widgets/question/QuestionDialog.tsx` | 全局（`App.tsx` 挂载）                                                   | 右下角**非模态浮动卡**（无遮罩、不抢焦点）             | 有挂起提问且未被本会话 Dock 接管（非 Chat 页面兜底） |
+| `src/widgets/question/QuestionForm.tsx`   | 两者共用                                                                 | 表单主体（选项/自定义/倒计时/过期 banner/快捷键/提交） | —                                                    |
+
+- **数据源**：`useQuestionState.pendingBySession[sessionId]`（`questionForSession` 辅助函数），并发会话互不干扰。
+- **Dock 登记**：`questionState.dockSessionId`（`setDockSession`，Dock 挂载/卸载时登记/清空）—— 全局 `QuestionDialog` 与 `PendingInteractionBanner` 都据此对「Dock 已接管的会话的 question」让位（`PendingInteractionBanner` 仍显示 approval / step_confirm）。
+- **Escape 语义**：Dock 内 = 收起（折叠为 `question-dock-collapsed` slim 行，**不提交**）；浮动卡内 = 空提交（= 超时语义，旧行为保留）。新提问到达自动重新展开。
+- **不再抢焦点**：旧模态的 `overlayRef.focus()` 已移除；非模态面板只有用户点击后才持有键盘焦点（1-9 / Enter / Esc 随之生效）。
+- 提交语义不变：`invoke('questions_answer', {requestId, answers, custom})` → 无论成败 `resolveRequest(requestId)` 精确关闭（不波及并发会话/新到达提问）。
+
+## 三、问答留痕：`AskQuestionRenderer`
+
+`src/widgets/chat/toolRenderers/AskQuestionRenderer.tsx`，注册到 `resolveToolRenderer` 注册面（`REGISTRY['ask_user_question']`）：
+
+- `parseAskAnswerResult(result)` 五态解析（对齐 `backend/tools/ask_user_tool.py::render_answer_result` 的文本契约）：
+  - `result == null` → `pending`（等待回答）
+  - `'用户已回答:'` 开头（`- <label>` 行 + 可选 `补充说明: ` 行）→ `answered`
+  - 含 `用户未回答` → `unanswered`（按默认继续）
+  - 含 `用户暂未回答` → `timed_out`（已转后台等待）
+  - 其他 → `unknown`
+- 行摘要给 verdict（`data-testid="ask-question-status"`）；展开为只读问答记录（`ask-question-record`，已选项高亮 `ask-answer-chosen-{i}` + 补充说明）。
+- 数据只来自已落库的 `ToolCall`（args / result），**无新协议** —— 刷新/回放后问答记录仍在。
+
+## 四、子代理来源 + 批量澄清进度
+
+- **契约**（可选附加，旧载荷逐字不变）：
+  - `QuestionRequest.batch_index / batch_total`（`question_gate.py`；`create()` 同名 kwargs；`to_dict()` 仅两者皆非 None 时附加）；前端 `UserQuestion` 类型镜像。
+  - `user_question.subagent`（`subagent_events._on_question` 已下发 `{run_id, task_id, agent_id, goal}`）—— 前端类型补 `subagent?`。
+- **呈现**（QuestionForm）：
+  - `question-batch-progress` chip：`第 n/N 题`（仅 `batch_total > 1`）。
+  - `question-subagent` 行：`来自子任务 {task_id} · {agent_id} — {goal}`。
+- **接线**：`plan_preflight._clarify` 逐题带 `batch_index=idx, batch_total=len(batch)`。
+
+## 五、超时 / 迟到回答泛化（所有提问）
+
+- **后端**：
+  - `UserQuestionGate.request` 超时分支：`if late_handler is not None:` 即登记迟到表（不再要求 `req.timed`）。非 timed 超时 `answered_by="timeout"` / 软结果 `UNANSWERED_RESULT_TEXT` 不变，但此后提交的答案走 late 分支 → `agent_deliveries` 账本（`kind=late_answer`，幂等键 `late-answer-{request_id}`）+ steering 注入 / 下轮补达。
+  - `agent._await_question_answer`：对所有提问透传 `late_handler`（签名探测走原子路径；窄签名桩回退条件扩为 `answered_by in ("timed_out", "timeout")`）。
+- **前端**：
+  - `questionState.isKeptForLateAnswer`：timed 用载荷 `expires_at/late_expires_at`；非 timed 按 `created_at + DEFAULT_QUESTION_TIMEOUT_S(300)` 推导超时点、`+DEFAULT_LATE_WINDOW_S(300)` 迟到窗口（常量与 `question_gate` 对齐）。
+  - `QuestionForm`：倒计时 / 过期 banner / 迟到窗口自动关闭对**所有**提问生效（`expires_at ?? created_at + 300`）。
+
+## 六、运行总结收口
+
+- `src/widgets/chat/RunSummaryPanel.tsx`：按 `taskBoard.runId` 从 `useRunDirectoryStore`（canonical `GET /api/v1/orch/runs/directory`，TaskCenterRuntimeHost 每 3s 轮询）取 `DirectoryRun.final_summary`，展开区顶部渲染「运行总结」段（`data-testid="run-summary-final"`）；空内容守卫纳入 `finalSummary`（仅有总结也渲染面板）。
+
+## 七、常量速查
+
+| 常量                                          | 值           | 位置                                                                                            |
+| --------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------- |
+| `DEFAULT_QUESTION_TIMEOUT_S`                  | 300          | `question_gate.py` / `src/entities/question/questionState.ts` / `pendingInteractionRegistry.ts` |
+| `LATE_ANSWER_TTL_S` / `DEFAULT_LATE_WINDOW_S` | 300          | `question_gate.py` / `questionState.ts`                                                         |
+| `DEFAULT_TIMED_ASK_TIMEOUT_S`                 | 120（5–600） | `ask_user_tool.py`（P2-X，未变）                                                                |
+| `MAX_LATE_ENTRIES`                            | 64           | `question_gate.py`（未变）                                                                      |
+
+## 八、边界与后续里程碑
+
+- **不做（后续）**：`ApprovalDialog` / `StepConfirmDialog` 的 Dock 化（保持模态）；多题一次问卷面板（当前为逐题 + 进度 chip）；回答写回为持久用户气泡（当前为工具卡内只读记录）；ZCode 式隐藏宽限 + snooze。
+- **棘轮**：`architecture-baseline.json` 已按协议 bump `src/pages/Chat.tsx`(924)、`src/shared/api/types/chatAndEventTypes.ts`(1306)、`backend/orchestration/plan_preflight.py`(964)；`agent.py` 净缩 1 行。
+- **测试**：`QuestionDock.test.tsx`（7）、`AskQuestionRenderer.test.tsx`（10）、`QuestionDialog.test.tsx`（37，含 6 新）、`questionState.test.ts`（+4）、`PendingInteractionBanner.test.tsx`（+2）、`RunSummaryPanel.test.tsx`（+3）、后端 `test_timed_ask.py`（26，含 3 新）、`test_plan_preflight_clarify_batch.py`（1）。
