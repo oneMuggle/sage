@@ -8,6 +8,7 @@ export const zhHive = {
   'hive.emptyRooms': '还没有群 —— 在左侧输入标题与成员后点击「开群」',
   'hive.createTitle': '群标题（要做什么）',
   'hive.createSeats': '成员角色（逗号分隔，如 researcher, writer）',
+  'hive.createEach': '各想各的（each 模式）',
   'hive.create': '开群',
   'hive.selectRoom': '从左侧选择一个群',
   'hive.refresh': '刷新',

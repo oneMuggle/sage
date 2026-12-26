@@ -12,6 +12,7 @@ export interface HiveSeat {
   name: string;
   agent_id: string;
   last_dispatch_id?: string | null;
+  afresh_event?: string | null;
 }
 
 export interface HiveTask {
