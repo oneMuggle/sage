@@ -151,6 +151,89 @@ def format_escalation_note(
     )
 
 
+def _accepts_kwarg(fn: Any, kwarg: str) -> bool:
+    """探测可调用对象是否接受 ``kwarg``（兼容旧窄签名 fake repo）。"""
+    import inspect
+
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):  # noqa: BLE001 — 内建/exotic 可调用
+        return False
+    if kwarg in sig.parameters:
+        return True
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def deliver_pending_context(
+    context_repo: Any,
+    context_task_id: Optional[str],
+    run_id: Optional[str],
+    messages: List[Dict[str, Any]],
+    messenger: Optional[Any] = None,
+) -> None:
+    """拉取 pending steering（+ 对等子代理 inbox）注入子代理上下文。
+
+    从 ``SubagentRunner._deliver_pending_context`` 迁入（O1，2026-09-08）：
+    每条 steering 以 user role 追加（带来源/类型前缀），随后
+    ``mark_delivered`` 完成 pending → delivered 生命周期迁移。任何失败只
+    debug 降级 —— steering 是增强能力，绝不因此杀死或阻塞子任务。
+
+    Agent Hive P0（2026-12-26）：末尾额外 drain ``messenger`` 的对等
+    inbox（ask_peer 提问 / 迟到回答），以 user role 追加注入上下文。
+    """
+    if context_repo is not None and context_task_id:
+        _list_kwargs: Dict[str, Any] = {"apply_mode": "next_boundary"}
+        if run_id and _accepts_kwarg(context_repo.list_pending, "run_id"):
+            _list_kwargs["run_id"] = run_id
+        try:
+            pending = context_repo.list_pending(context_task_id, **_list_kwargs)
+        except Exception as exc:  # noqa: BLE001 — 拉取失败降级
+            logger.debug(
+                "steering 拉取失败（忽略）task=%s: %s", context_task_id, exc
+            )
+            pending = []
+        for message in pending:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"【父代理/用户补充 · {message.message_type}】"
+                        f"{message.content_redacted}"
+                    ),
+                }
+            )
+            try:
+                context_repo.mark_delivered(message.context_id)
+            except Exception as exc:  # noqa: BLE001 — 迁移失败降级
+                logger.debug(
+                    "steering mark_delivered 失败（忽略）ctx=%s: %s",
+                    message.context_id,
+                    exc,
+                )
+            logger.info(
+                "steering 已投递 task=%s ctx=%s type=%s",
+                context_task_id,
+                message.context_id,
+                message.message_type,
+            )
+    if messenger is not None and context_task_id:
+        drain = getattr(messenger, "drain_peer_inbox", None)
+        if callable(drain):
+            try:
+                peer_texts = drain(context_task_id)
+            except Exception as exc:  # noqa: BLE001 — 协作 inbox 是增强
+                logger.debug(
+                    "peer inbox drain 失败（忽略）task=%s: %s",
+                    context_task_id,
+                    exc,
+                )
+                peer_texts = []
+            for text in peer_texts or []:
+                messages.append({"role": "user", "content": text})
+
+
 def build_collab_event(
     *,
     run_id: str,
@@ -671,6 +754,7 @@ __all__ = [
     "PeerAsk",
     "REPEAT_BLOCK_ESCALATE_THRESHOLD",
     "build_collab_event",
+    "deliver_pending_context",
     "format_block_note",
     "format_escalation_note",
     "format_peer_answer",
