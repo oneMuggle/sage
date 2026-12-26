@@ -6,7 +6,7 @@
  */
 
 import { Target, CheckCircle2, Clock, AlertCircle, Sparkles, RefreshCw } from 'lucide-react';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 import { projectApi, type ProjectMilestone, type ProjectType } from '../../shared/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../shared/ui/Card';
@@ -38,6 +38,10 @@ export function MilestoneProgressWidget({ projectId, projectType }: MilestonePro
   const [convertedCompletedL3, setConvertedCompletedL3] = useState(false);
   const [convertedCompletedL4, setConvertedCompletedL4] = useState(false);
   const [copiedMilestoneId, setCopiedMilestoneId] = useState<string | null>(null);
+  // 确认复制的 1500ms 复位定时器：useRef 追踪 + 卸载清理 —— 未清理时定时器
+  // 在组件卸载/测试环境拆除后触发 setState（jsdom 报 "window is not defined"
+  // 未捕获异常，曾致 CI Frontend 偶发红灯）。
+  const copiedResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [savedStagesDistL3, setSavedStagesDistL3] = useState(false);
   const [savedStagesDistL4, setSavedStagesDistL4] = useState(false);
 
@@ -64,6 +68,17 @@ export function MilestoneProgressWidget({ projectId, projectType }: MilestonePro
   useEffect(() => {
     void fetchMilestones();
   }, [fetchMilestones]);
+
+  // 卸载时清理确认复制的复位定时器（防卸载后 setState / 环境拆除后触发）。
+  useEffect(
+    () => () => {
+      if (copiedResetTimerRef.current) {
+        clearTimeout(copiedResetTimerRef.current);
+        copiedResetTimerRef.current = null;
+      }
+    },
+    [],
+  );
 
   const handleQuickSeed = async () => {
     if (seeding || typeof projectApi?.createMilestone !== 'function') return;
@@ -620,7 +635,13 @@ export function MilestoneProgressWidget({ projectId, projectType }: MilestonePro
                               `[${milestone.status}] ${milestone.title}${milestone.dueDate ? ` (截止: ${milestone.dueDate})` : ''}`,
                             );
                             setCopiedMilestoneId(milestone.id);
-                            setTimeout(() => setCopiedMilestoneId(null), 1500);
+                            if (copiedResetTimerRef.current) {
+                              clearTimeout(copiedResetTimerRef.current);
+                            }
+                            copiedResetTimerRef.current = setTimeout(() => {
+                              copiedResetTimerRef.current = null;
+                              setCopiedMilestoneId(null);
+                            }, 1500);
                           } catch {
                             // ignore in test/offline mode
                           }
