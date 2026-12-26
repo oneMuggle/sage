@@ -135,13 +135,16 @@ def test_event_type_enum_counts_and_samples():
     assert RunEventType.PLAN_DRIFT == "plan.drift"
     # M2.5: += task.paused / task.resumed；2026-12-08: += task.skipped
     # P2-S（2026-12-16）: += task.reported；2026-12-18: += task.stalled
-    assert len(TaskEventType) == 16
+    # Agent Hive P0（2026-12-26）: += task.peer_message / task.escalated
+    assert len(TaskEventType) == 18
     assert TaskEventType.TASK_WAITING_APPROVAL == "task.waiting_approval"
     assert TaskEventType.TASK_PAUSED == "task.paused"
     assert TaskEventType.TASK_RESUMED == "task.resumed"
     assert TaskEventType.TASK_SKIPPED == "task.skipped"
     assert TaskEventType.TASK_REPORTED == "task.reported"
     assert TaskEventType.TASK_STALLED == "task.stalled"
+    assert TaskEventType.TASK_PEER_MESSAGE == "task.peer_message"
+    assert TaskEventType.TASK_ESCALATED == "task.escalated"
     assert len(StepEventType) == 7
     assert StepEventType.STEP_OUTPUT_DELTA == "task.step.output_delta"
     assert len(oe.ControlEventType) == 7
