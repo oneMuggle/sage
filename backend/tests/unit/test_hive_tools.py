@@ -405,3 +405,58 @@ def test_finish_tool_note_when_not_finished():
     assert fin.success is True
     assert fin.content["finished"] is False
     assert "整体复核" in fin.content["note"]
+
+
+@pytest.mark.asyncio()
+async def test_each_mode_copies_then_synthesis_gets_upstream_summaries():
+    res = HiveRoomOpenTool().execute(
+        title="各想各的",
+        seats=[{"agent_id": "researcher"}, {"agent_id": "writer"}],
+        each=True,
+    )
+    room_id = res.content["room_id"]
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="方案建议")
+    d = _FakeDispatcher("done")
+
+    # 副本各自派发（for_seat 锁定），互不可见（副本 goal 无上游块）
+    r1 = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r1.content["outcome"] == "done"
+    assert r1.content["offer"] == {
+        "task_id": "t1-s1",
+        "seat_id": "s1",
+        "why": "offer",
+    }
+    assert d.calls[0][0]["agent_id"] == "researcher"
+    assert "上游任务结果" not in d.calls[0][0]["goal"]
+
+    r2 = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r2.content["offer"]["task_id"] == "t1-s2"
+    assert d.calls[1][0]["agent_id"] == "writer"
+
+    # 两份副本 done → 合成任务就绪，goal 带上游摘要（各成员结论）
+    r3 = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r3.content["outcome"] == "done"
+    assert r3.content["offer"]["task_id"] == "t1"
+    assert d.calls[2][0]["agent_id"] == "researcher"
+    goal = d.calls[2][0]["goal"]
+    assert "上游任务结果" in goal
+    assert "- t1-s1（座位 s1）：结构盘点完成" in goal
+    assert "- t1-s2（座位 s2）：结构盘点完成" in goal
+
+
+@pytest.mark.asyncio()
+async def test_needs_upstream_results_injected_into_goal():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    d = _FakeDispatcher("done")
+    await HiveRoomDispatchNextTool(d).execute(room_id=room_id)  # t1 done by s1
+
+    add2 = HiveRoomAddTaskTool().execute(
+        room_id=room_id, title="写报告", needs=["t1"]
+    )
+    assert add2.success is True
+    r = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r.content["outcome"] == "done"
+    goal = d.calls[-1][0]["goal"]
+    assert "上游任务结果" in goal
+    assert "结构盘点完成" in goal

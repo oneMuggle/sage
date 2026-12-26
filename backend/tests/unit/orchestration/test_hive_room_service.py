@@ -311,3 +311,35 @@ def test_change_task_dispatch_id_recorded_on_seat():
     )
     assert view["seats"]["s1"]["last_dispatch_id"] == "room-t1-e4"
     assert view["seats"]["s2"]["last_dispatch_id"] is None
+
+
+def test_each_mode_add_task_expands_copies_and_synthesis():
+    svc = HiveRoomService()
+    room_id = svc.open_room(
+        "各想各的",
+        [{"agent_id": "researcher"}, {"agent_id": "writer"}],
+        each=True,
+    )["room_id"]
+    view = svc.add_task(room_id, "方案建议", details="给出方案")
+    assert view["each"] is True
+    assert view["task_order"] == ["t1-s1", "t1-s2", "t1"]
+    copies = [view["tasks"]["t1-s1"], view["tasks"]["t1-s2"]]
+    assert copies[0]["for_seat"] == "s1"
+    assert copies[1]["for_seat"] == "s2"
+    assert copies[0]["title"] == "方案建议"
+    assert copies[0]["needs"] == []
+    assert copies[1]["needs"] == []
+    syn = view["tasks"]["t1"]
+    assert syn["title"] == "合成：方案建议"
+    assert syn["needs"] == ["t1-s1", "t1-s2"]
+    assert syn["for_seat"] == "s1"
+
+    with pytest.raises(ValueError, match="each 模式不支持 for_seat"):
+        svc.add_task(room_id, "x", for_seat="s1")
+
+    from backend.orchestration.hive.room_scheduler import ready_task_ids
+
+    assert ready_task_ids(svc.view(room_id)) == ["t1-s1", "t1-s2"]
+    svc.change_task(room_id, "t1-s1", "done", by="seat:s1")
+    svc.change_task(room_id, "t1-s2", "done", by="seat:s2")
+    assert ready_task_ids(svc.view(room_id)) == ["t1"]
