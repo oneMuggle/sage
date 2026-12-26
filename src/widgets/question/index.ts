@@ -2,6 +2,10 @@
  * Question Widgets — M2 part B: AskUserQuestion 提问 UI
  */
 export { QuestionDialog } from './QuestionDialog';
+export { QuestionDock } from './QuestionDock';
+export type { QuestionDockProps } from './QuestionDock';
+export { QuestionForm } from './QuestionForm';
+export type { QuestionFormProps } from './QuestionForm';
 
 export interface QuestionBarrelAuditInput {
   exportedSymbols: string[];

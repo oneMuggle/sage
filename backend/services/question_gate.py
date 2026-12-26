@@ -101,6 +101,9 @@ class QuestionRequest:
     timed: bool = False
     timeout_secs: Optional[int] = None
     expires_at: Optional[float] = None
+    # 批量澄清进度（plan_preflight，2026-12-26）：0-based 下标 / 总题数。
+    batch_index: Optional[int] = None
+    batch_total: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """流事件 / REST 响应共用的 JSON 形态（前端契约，改动需同步前端 agent）。"""
@@ -123,6 +126,10 @@ class QuestionRequest:
                 payload["late_expires_at"] = (
                     self.expires_at + LATE_ANSWER_TTL_S
                 )
+        # 2026-12-26：批量澄清进度（可选附加；无批量上下文时载荷逐字不变）。
+        if self.batch_index is not None and self.batch_total is not None:
+            payload["batch_index"] = self.batch_index
+            payload["batch_total"] = self.batch_total
         return payload
 
     @classmethod
@@ -134,6 +141,8 @@ class QuestionRequest:
         multi_select: bool = False,
         timed: bool = False,
         timeout_secs: int | None = None,
+        batch_index: int | None = None,
+        batch_total: int | None = None,
     ) -> QuestionRequest:
         """工厂：生成 UUID + 时间戳，规范化选项。
 
@@ -170,6 +179,18 @@ class QuestionRequest:
                 if timed
                 and isinstance(timeout_secs, int)
                 and not isinstance(timeout_secs, bool)
+                else None
+            ),
+            batch_index=(
+                batch_index
+                if isinstance(batch_index, int)
+                and not isinstance(batch_index, bool)
+                else None
+            ),
+            batch_total=(
+                batch_total
+                if isinstance(batch_total, int)
+                and not isinstance(batch_total, bool)
                 else None
             ),
         )
@@ -241,7 +262,8 @@ class UserQuestionGate:
         旧阻塞语义：``answered_by="timeout"``；P2-X 定时提问（``req.timed``）
         超时返回 ``answered_by="timed_out"``（agent 先继续，迟到回答可补答）。
         提供 ``late_handler`` 时在该超时分支同步登记迟到表（与超时判定原子化，
-        消除「超时到登记之间 answer 落空」竞态窗口）。
+        消除「超时到登记之间 answer 落空」竞态窗口）—— 2026-12-26 起对所有
+        提问生效（非 timed 超时同样可迟到补答）。
         调用方（agent 循环）负责在 await 本方法**之前**把 ask_user_question
         事件推入流，否则前端无从知晓该请求。
         """
@@ -260,7 +282,7 @@ class UserQuestionGate:
                 answered_by,
                 req.request_id,
             )
-            if req.timed and late_handler is not None:
+            if late_handler is not None:
                 # 评审 M1：同同步块内登记 —— 用户恰在超时瞬间提交也能命中。
                 self._register_late_entry(req, late_handler)
             return QuestionAnswer(

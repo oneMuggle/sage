@@ -8,6 +8,7 @@
  */
 import { Clock } from 'lucide-react';
 
+import { useQuestionState } from '../../entities/question/questionState';
 import {
   formatInteractionCountdown,
   interactionRemainingMs,
@@ -25,7 +26,13 @@ export interface PendingInteractionBannerProps {
 
 export function PendingInteractionBanner({ sessionId }: PendingInteractionBannerProps) {
   const { t } = useI18n();
-  const interactions = useSessionPendingInteractions(sessionId);
+  // 2026-12-26：Chat 页 QuestionDock 接管该会话的提问时，横幅对 question 让位
+  // （Dock 自带的折叠 slim 行 / 表单是同一条提示，避免同屏双显）。
+  const dockSessionId = useQuestionState((s) => s.dockSessionId);
+  const interactions = useSessionPendingInteractions(sessionId).filter(
+    (item) =>
+      !(item.kind === 'question' && dockSessionId != null && dockSessionId === (sessionId ?? null)),
+  );
   // 评审 M1：只有存在「还在倒计时」（remaining > 0）的项才启动 1s tick ——
   // step_confirm / 已到 0:00 的项不空转重渲染。
   const ticking = interactions.some((item) => {

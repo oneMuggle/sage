@@ -6,6 +6,7 @@ import {
   buildQuestionStateAuditJson,
   buildQuestionStateAuditSnapshot,
   isKeptForLateAnswer,
+  questionForSession,
   useQuestionState,
 } from '../questionState';
 
@@ -212,5 +213,64 @@ describe('resolveOnStreamEnd (P2-X timed ask)', () => {
       ),
     ).toBe(false);
     expect(isKeptForLateAnswer({ ...makeQuestion(), session_id: 's' }, nowMs)).toBe(false);
+  });
+
+  it('isKeptForLateAnswer covers legacy questions via the default 300s timeout', () => {
+    const nowMs = Date.now();
+    // 未到默认超时 → 不保留（流结束意味着 run 被取消，后端没有 late 登记）
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ created_at: nowMs / 1000 - 60 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(false);
+    // 已过默认超时、仍在 300s 迟到窗口内 → 保留
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ created_at: nowMs / 1000 - 350 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(true);
+    // 超过 超时 + 迟到窗口 → 不保留
+    expect(
+      isKeptForLateAnswer(
+        { ...makeQuestion({ created_at: nowMs / 1000 - 700 }), session_id: 's' },
+        nowMs,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('dockSessionId / questionForSession (2026-12-26)', () => {
+  beforeEach(() => {
+    useQuestionState.setState({
+      currentQuestion: null,
+      pendingBySession: {},
+      dockSessionId: null,
+    });
+  });
+
+  it('defaults to null and can be set and cleared', () => {
+    expect(useQuestionState.getState().dockSessionId).toBeNull();
+    useQuestionState.getState().setDockSession('sess-A');
+    expect(useQuestionState.getState().dockSessionId).toBe('sess-A');
+    useQuestionState.getState().setDockSession(null);
+    expect(useQuestionState.getState().dockSessionId).toBeNull();
+  });
+
+  it('questionForSession returns only the requested session question', () => {
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-a' }), 'sess-A');
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-b' }), 'sess-B');
+    const state = useQuestionState.getState();
+    expect(questionForSession(state, 'sess-A')?.request_id).toBe('q-a');
+    expect(questionForSession(state, 'sess-B')?.request_id).toBe('q-b');
+    expect(questionForSession(state, 'sess-C')).toBeNull();
+  });
+
+  it('pendingBySession changes do not disturb dockSessionId', () => {
+    useQuestionState.getState().setDockSession('sess-A');
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-a' }), 'sess-A');
+    useQuestionState.getState().resolveRequest('q-a');
+    expect(useQuestionState.getState().dockSessionId).toBe('sess-A');
   });
 });

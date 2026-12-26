@@ -10,7 +10,7 @@ import { PendingInteractionBanner } from '../PendingInteractionBanner';
 beforeEach(() => {
   vi.useRealTimers();
   usePermissionState.setState({ currentRequest: null, pendingBySession: {} });
-  useQuestionState.setState({ currentQuestion: null, pendingBySession: {} });
+  useQuestionState.setState({ currentQuestion: null, pendingBySession: {}, dockSessionId: null });
   useChatStreamStore.setState({ sessions: {} });
 });
 
@@ -230,5 +230,24 @@ describe('PendingInteractionBanner', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('hides the question row while a QuestionDock owns that session (2026-12-26)', () => {
+    const nowSecs = Date.now() / 1000;
+    seedApproval('sess-1', nowSecs);
+    seedQuestion('sess-1', nowSecs);
+    useQuestionState.setState({ dockSessionId: 'sess-1' });
+    renderBanner();
+    // question 项让位给 Dock（同屏只渲染一处），approval 仍显示
+    expect(screen.queryByTestId('pending-interaction-question')).toBeNull();
+    expect(screen.getByTestId('pending-interaction-approval')).toBeInTheDocument();
+  });
+
+  it('keeps the question row when the dock owns another session', () => {
+    const nowSecs = Date.now() / 1000;
+    seedQuestion('sess-1', nowSecs);
+    useQuestionState.setState({ dockSessionId: 'sess-other' });
+    renderBanner();
+    expect(screen.getByTestId('pending-interaction-question')).toBeInTheDocument();
   });
 });
