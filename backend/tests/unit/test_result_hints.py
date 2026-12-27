@@ -27,12 +27,22 @@ def test_read_last_page_no_hint():
     assert hint == ""
 
 
-def test_read_byte_truncated_hints_paging():
-    # 字节截断且已到截断后的最后一行 → 提示用 offset/limit 分页
+def test_read_byte_truncated_last_prefix_line_hints_grep():
+    # review H1：字节截断且已是前缀最后一行 → 不得引导 offset/limit 越过截断边界
     next_offset, hint = read_page_hints(0, 10, 10, True, 5 * 1024 * 1024)
     assert next_offset is None
-    assert "分页" in hint
     assert str(5 * 1024 * 1024) in hint
+    assert "grep_search" in hint
+    assert "分页读取剩余内容" not in hint
+
+
+def test_read_byte_truncated_middle_prefix_line_notes_prefix_limit():
+    # 前缀内仍可翻页，但必须注明截断边界（不能把前缀行数冒充全文件）
+    next_offset, hint = read_page_hints(0, 5, 10, True, 5 * 1024 * 1024)
+    assert next_offset == 6
+    assert "offset=6" in hint
+    assert "仅前 10 行" in hint
+    assert "grep_search" in hint
 
 
 def test_grep_and_glob_hints_mention_limits():

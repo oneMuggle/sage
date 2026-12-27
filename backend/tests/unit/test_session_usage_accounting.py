@@ -63,6 +63,17 @@ def test_record_accumulates_session_totals(tracker_with_db):
     assert other_cost == 0
 
 
+def test_record_unknown_model_cost_none_still_counts_tokens(tracker_with_db):
+    """review M4：成本未知（model 无价目→None）按 0 计，token 账目照常累加。"""
+    _create_session("s-nocost")
+
+    tracker_with_db.record("no-such-model-xyz", 12, 8, session_id="s-nocost")
+
+    tokens, cost = _session_totals("s-nocost")
+    assert tokens == 20
+    assert cost == 0
+
+
 def test_record_with_none_session_skips_accounting(tracker_with_db):
     # 未归因用量（session_id=None）不得报错
     tracker_with_db.record("gpt-4o", 10, 5, session_id=None)

@@ -1,7 +1,8 @@
 """bash 结构化工具引导单测（会话 0129a189 P1-1）。
 
 对标 hermes `tools/schemas.py::_rewrite_terminal`：仅当 read_file/grep_search
-真实可用时，把「别用 shell 读/搜/改文本文件」追加到 bash 描述末尾。
+真实可用时，把「别用 shell 读/搜/改文本文件」追加到 bash 描述末尾；文案按
+实际可用结构化工具动态生成（review M3）。
 """
 
 from __future__ import annotations
@@ -35,18 +36,25 @@ class _StubRegistry:
 
 def test_guidance_appended_when_structured_tools_available():
     from backend.tools.tool_bundles import (
-        BASH_STRUCTURED_TOOL_GUIDANCE,
+        BASH_STRUCTURED_TOOL_GUIDANCE_MARKER,
         _apply_structured_tool_bash_guidance,
+        _build_bash_guidance,
     )
 
     reg = _StubRegistry(["bash", "read_file", "grep_search", "glob_search"])
     before = reg.get("bash").schema.description
     _apply_structured_tool_bash_guidance(reg)
     after = reg.get("bash").schema.description
-    assert after == before + BASH_STRUCTURED_TOOL_GUIDANCE
-    assert "不要用本工具读/搜/改文本文件" in after
+    # 文案按实际可用工具动态生成：有 glob_search / 无 edit_file
+    assert after == before + _build_bash_guidance(
+        {"bash", "read_file", "grep_search", "glob_search"}
+    )
+    assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in after
     assert "read_file" in after
     assert "grep_search" in after
+    assert "glob_search" in after
+    assert "edit_file" not in after
+    assert "write_file" not in after
 
 
 def test_guidance_skipped_when_structured_tools_missing():
@@ -60,7 +68,7 @@ def test_guidance_skipped_when_structured_tools_missing():
 
 def test_guidance_is_idempotent():
     from backend.tools.tool_bundles import (
-        BASH_STRUCTURED_TOOL_GUIDANCE,
+        BASH_STRUCTURED_TOOL_GUIDANCE_MARKER,
         _apply_structured_tool_bash_guidance,
     )
 
@@ -68,4 +76,22 @@ def test_guidance_is_idempotent():
     _apply_structured_tool_bash_guidance(reg)
     _apply_structured_tool_bash_guidance(reg)
     desc = reg.get("bash").schema.description
-    assert desc.count(BASH_STRUCTURED_TOOL_GUIDANCE.strip()) == 1
+    assert desc.count(BASH_STRUCTURED_TOOL_GUIDANCE_MARKER) == 1
+
+
+def test_guidance_wired_in_real_registration():
+    """review M3：真实 register_all_tools 链路（含 get_schemas_for_llm 出口）。"""
+    from backend.domain.network_policy import NetworkPolicy
+    from backend.domain.tool_policy import ToolPolicy
+    from backend.tools import ToolRegistry, register_all_tools
+    from backend.tools.tool_bundles import BASH_STRUCTURED_TOOL_GUIDANCE_MARKER
+
+    registry = ToolRegistry()
+    register_all_tools(registry, policy=ToolPolicy(), network_policy=NetworkPolicy())
+
+    desc = registry.get("bash").schema.description
+    assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in desc
+    assert "read_file" in desc
+    assert "grep_search" in desc
+    schemas = {s["name"]: s for s in registry.get_schemas_for_llm()}
+    assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in schemas["bash"]["description"]

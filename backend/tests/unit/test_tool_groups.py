@@ -91,6 +91,21 @@ def test_groups_for_text_new_groups():
     assert groups_for_text("修改 sage 配置") == ("sage_config",)
 
 
+def test_groups_for_text_review_m2_regressions():
+    """review M2：误触发收紧 + 中文边界漏触补齐。"""
+    # 误触发（收紧后不再命中）
+    assert groups_for_text("修改 nginx 配置") == ()
+    assert groups_for_text("我每天都要上班，帮我跑一下测试") == ()
+    assert groups_for_text("整理一下每周例会纪要") == ()
+    assert groups_for_text("看看 worklog_service.py 的实现") == ()
+    # 漏触（补足自然表达 / 中文相邻 OCR）
+    assert groups_for_text("帮我ocr一下这张图") == ("multimodal",)
+    assert groups_for_text("帮我打开这个网页看看") == ("browser",)
+    assert groups_for_text("帮我看看这个网页的内容") == ("browser",)
+    assert groups_for_text("访问这个网站") == ("browser",)
+    assert groups_for_text("帮我跑一下自检") == ("self_status",)
+
+
 def test_default_install_defers_heavy_groups(monkeypatch):
     monkeypatch.delenv(ENV_DEFERRED_GROUPS, raising=False)
     registry = _default_registry()

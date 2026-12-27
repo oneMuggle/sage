@@ -5,6 +5,12 @@
 两列从未被累加（恒 0）——会话列表/导出/账目视图读到的都是空账。本模块在
 ``UsageTracker._persist`` 落库之后同步执行一条 UPDATE 累加；独立 fail-open：
 任何失败只记 debug，不影响用量落库与聊天主流程。
+
+``total_cost`` 口径（review M4）：按**已知成本**累加——``cost_usd=None``
+（模型无价目）按 0 计，初始 NULL 首次累加后写为已知成本之和（与
+``usage_daily_rollups`` 的 NULL=未知 语义不同：会话行仅用 0 表示"无已知成本"）。
+跨事务容忍：usage_events 提交后本 UPDATE 失败只丢当次累加（fail-open），
+历史会话账目不回填。
 """
 
 from __future__ import annotations

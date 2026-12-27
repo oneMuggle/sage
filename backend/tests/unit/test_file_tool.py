@@ -77,6 +77,33 @@ def test_read_file_full_page_has_no_next_offset_hint(tmp_path):
     assert "hint" not in result.content
 
 
+def test_read_file_trailing_newline_no_phantom_next_offset(tmp_path):
+    """review M1：尾随换行产生的幻影空行不得让 next_offset 指向空行。"""
+    target = tmp_path / "trail.txt"
+    target.write_text("row1\nrow2\nrow3\n", encoding="utf-8")
+
+    result = ReadFileTool().execute(path=str(target), offset=1, limit=3)
+
+    assert result.content["next_offset"] is None
+    assert "hint" not in result.content
+
+
+def test_read_file_byte_truncated_hint_guides_grep_not_offset(tmp_path):
+    """review H1：字节截断时提示 grep_search（offset/limit 无法越过截断边界）。"""
+    from backend.domain.tool_policy import ToolPolicy
+
+    target = tmp_path / "big.txt"
+    target.write_text("\n".join(f"row{i}" for i in range(1, 200)), encoding="utf-8")
+    tool = ReadFileTool(policy=ToolPolicy(max_read_bytes=64))
+
+    result = tool.execute(path=str(target))
+
+    assert result.content["truncated"] is True
+    hint = result.content.get("hint", "")
+    assert "grep_search" in hint
+    assert "分页读取剩余内容" not in hint
+
+
 def test_read_file_missing(tmp_path):
     """文件不存在返回失败"""
     tool = ReadFileTool()

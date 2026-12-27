@@ -27,8 +27,10 @@ def read_page_hints(
     Args:
         shown_start: 已显示首行的 0-based 起始下标。
         shown_end: 已显示末行的排他边界（切片 end）。
-        total_lines: 文件（或按字节截断后文本）的总行数。
-        truncated: 是否因字节上限被截断。
+        total_lines: 可读行数（调用方已剔除 split 尾随幻影行，review M1）。
+        truncated: 是否因字节上限被截断——此时只加载了前 ``total_lines`` 行
+            前缀，``offset/limit`` 只能在已加载前缀内切片、**无法越过截断边界**
+            （review H1），提示绝不引导用 offset 读"剩余字节"，而是引导 grep_search。
         max_bytes: 字节上限（truncated=True 时用于文案）。
 
     Returns:
@@ -37,15 +39,21 @@ def read_page_hints(
     """
     if shown_end < total_lines:
         next_offset = shown_end + 1
+        suffix = ""
+        if truncated:
+            suffix = (
+                f"（注：文件超过 {max_bytes} 字节，仅前 {total_lines} 行为可读前缀；"
+                "更靠后的内容请用 grep_search 定位）"
+            )
         hint = (
             f"[已显示第 {shown_start + 1}-{shown_end} 行（共 {total_lines} 行）；"
-            f"用 offset={next_offset} 继续读取。]"
+            f"用 offset={next_offset} 继续读取。]{suffix}"
         )
         return next_offset, hint
     if truncated:
         return None, (
-            f"[文件超过 {max_bytes} 字节已按字节截断；"
-            "用 offset/limit 分页读取剩余内容。]"
+            f"[文件超过 {max_bytes} 字节，仅加载了前 {total_lines} 行前缀；"
+            "offset/limit 无法越过截断边界——请用 grep_search 定位目标行。]"
         )
     return None, ""
 
