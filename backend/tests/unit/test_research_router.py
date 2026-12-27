@@ -85,10 +85,12 @@ class TestClassifyResearchBackend:
         [
             "https://example.com/docs/guide 的说明文档",
             "参考 http://x.io/docs/guide",
+            "file:/tmp/x 的说明",
+            "s3:/bucket/data 列表",
         ],
     )
     def test_url_is_not_local_path(self, message: str) -> None:
-        """URL 的 ``://`` 不得被误判为本地路径。"""
+        """URL/URI scheme 不得被误判为本地路径（review L2）。"""
         assert classify_research_backend(message) == "web"
 
     def test_academic_priority_over_local_path(self) -> None:

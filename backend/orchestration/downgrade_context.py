@@ -109,6 +109,41 @@ def _render_unchecked(scout_detail: Optional[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _render_unchecked_dedup(
+    scout_detail: Optional[Dict[str, Any]], scout_raw: str
+) -> str:
+    """unchecked 渲染 + 与侦察原文去重（原文已含同文案的行不重复追加）。"""
+    lines = [ln for ln in _render_unchecked(scout_detail).splitlines() if ln.strip()]
+    if scout_raw and lines:
+        lines = [ln for ln in lines if ln[2:].strip() not in scout_raw]
+    return "\n".join(lines)
+
+
+def _render_fact_context(fact_context: Any, facts_body: str) -> str:
+    """事实账本（同会话已验证事实）→ 独立小节；与侦察正文重复的行剔除。
+
+    事实账本是此前轮次 + 预检入账的累积事实，与「本轮侦察原文」不是同源
+    内容——即使侦察原文存在也要保留未重叠的账本行（review M2）。
+    """
+    if not isinstance(fact_context, str) or not fact_context.strip():
+        return ""
+    lines = [ln for ln in fact_context.strip().splitlines() if ln.strip()]
+    kept = [ln for ln in lines if ln.strip() not in facts_body]
+    return "\n".join(kept)
+
+
+def _fence_untrusted(body: str) -> str:
+    """上游数据围栏：侦察事实来自仓库文件/网络（untrusted）——转义关闭标签后
+    包 ``<subagent_result trust="untrusted_data">``（与 subagent_settlement
+    同源约定，review M3）。"""
+    if not body.strip():
+        return ""
+    from backend.orchestration.subagent_settlement import wrap_subagent_result
+
+    safe = body.replace("</subagent_result>", "&lt;/subagent_result&gt;")
+    return wrap_subagent_result(safe)
+
+
 def build_downgrade_fact_block(
     preflight_context: Optional[Dict[str, Any]],
     scout_detail: Optional[Dict[str, Any]] = None,
@@ -117,9 +152,9 @@ def build_downgrade_fact_block(
 ) -> str:
     """预检产出 → 单智能体尾部注入块；无任何可用输入返回 ""（不注入）。
 
-    取值优先级：侦察原文 ``scout_facts`` > 结构化 ``sections`` 渲染 >
-    事实账本 ``fact_context``。侦察原文已含「未检查」小节 → 仅回退渲染时
-    补 ``scout_detail.unchecked``，避免重复。
+    小节：澄清结论（可信）/ 侦察事实（untrusted 围栏）/ 事实账本（去重追加）/
+    未检查范围（与侦察原文行级去重）。侦察事实取侦察原文 ``scout_facts`` >
+    结构化 ``sections`` 渲染。
     """
     ctx = preflight_context if isinstance(preflight_context, dict) else {}
     clarifications_raw = ctx.get("clarifications")
@@ -131,12 +166,9 @@ def build_downgrade_fact_block(
     scout_raw = ctx.get("scout_facts")
     scout_raw = scout_raw.strip() if isinstance(scout_raw, str) else ""
     facts_body = scout_raw or _render_sections(scout_detail)
-    if not facts_body:
-        fact_ctx = ctx.get("fact_context")
-        if isinstance(fact_ctx, str) and fact_ctx.strip():
-            facts_body = f"### 事实账本（同一会话已验证事实）\n{fact_ctx.strip()}"
-    unchecked = "" if scout_raw else _render_unchecked(scout_detail)
-    if not clarifications and not facts_body and not unchecked:
+    fact_ctx_section = _render_fact_context(ctx.get("fact_context"), facts_body)
+    unchecked = _render_unchecked_dedup(scout_detail, scout_raw)
+    if not clarifications and not facts_body and not fact_ctx_section and not unchecked:
         return ""
     parts: List[str] = [
         "## 编排预检产出（拆解未通过，已转为单智能体直接执行；"
@@ -148,13 +180,20 @@ def build_downgrade_fact_block(
     if facts_body:
         parts.append(
             "### 侦察事实（只读侦察产出，属未核实假设；与工具实测冲突时以实测为准）\n"
-            f"{facts_body}"
+            f"{_fence_untrusted(facts_body)}"
         )
+    if fact_ctx_section:
+        parts.append(f"### 事实账本（同一会话已验证事实）\n{fact_ctx_section}")
     if unchecked:
-        parts.append(f"### 未检查范围（侦察未覆盖，需要时可自行核实）\n{unchecked}")
+        parts.append(
+            "### 未检查范围（侦察未覆盖，需要时可自行核实）\n"
+            f"{_fence_untrusted(unchecked)}"
+        )
     block = "\n\n".join(parts)
     if max_chars and len(block) > max_chars:
-        cutoff = max(1, max_chars - len(TRUNCATED_SUFFIX))
+        if max_chars <= len(TRUNCATED_SUFFIX) + 1:
+            return block[:max_chars]
+        cutoff = max_chars - len(TRUNCATED_SUFFIX)
         block = block[:cutoff].rstrip() + TRUNCATED_SUFFIX
     return block
 
@@ -196,7 +235,10 @@ async def retry_single_task_decomposition(
                 f"重试拆解为 {len(getattr(value, 'tasks', []) or [])} 个任务"
             ),
         )
-        return list(plan.tasks) if plan else []
+        if not plan:
+            return None
+        tasks = list(plan.tasks)
+        return tasks or None
     except Exception as exc:  # noqa: BLE001 — 重试失败 fail-open，保持降级
         logger.debug("拆解重试失败（保持降级）: %s", exc)
         return None
@@ -217,13 +259,20 @@ async def apply_downgrade_facts(
         emit_plan_progress,
     )
 
-    block = build_downgrade_fact_block(preflight_context, scout_detail)
+    try:
+        block = build_downgrade_fact_block(preflight_context, scout_detail)
+    except Exception as exc:  # noqa: BLE001 — 构建失败仍须推进度事件（不静默）
+        logger.debug("降级事实块构建失败: %s", exc)
+        block = ""
     logger.info(
         "编排拆解仅 %d 个任务 → 降级 single（预检事实注入 %d 字）",
         plan_task_count,
         len(block),
     )
-    text = f"拆解仅 {plan_task_count} 个任务，编排降级为单智能体执行"
+    if plan_task_count > 0:
+        text = f"拆解仅 {plan_task_count} 个任务，编排降级为单智能体执行"
+    else:
+        text = "拆解未产出任务，编排降级为单智能体执行"
     if block:
         text += f"（预检事实 {len(block)} 字已注入主上下文）"
     await emit_plan_progress(

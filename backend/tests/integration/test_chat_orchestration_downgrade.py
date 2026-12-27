@@ -208,3 +208,113 @@ async def test_downgrade_injects_preflight_facts_into_single_context():
         and "降级" in p.get("text", "")
         for p in progress_payloads
     ), f"降级必须推进度事件（不静默），实际 plan_progress={progress_payloads}"
+
+
+@pytest.mark.asyncio()
+async def test_no_preflight_output_skips_retry_and_injection():
+    """review H1：预检无产出（None→{}，但 path_probe 恒写入）不得触发重试/注入。"""
+    captured_messages: list = []
+    decompose_calls: list = []
+
+    async def mock_run_loop(messages, max_iterations=5, **kwargs):
+        from backend.core.legacy.agent_state import AgentEvent, AgentState
+
+        captured_messages.extend(messages)
+        yield AgentEvent(state=AgentState.DONE, iteration=0, content="单任务输出")
+
+    async def always_one_task(message, context=None, progress=None):
+        decompose_calls.append(context)
+        return _one_task_plan(message, context)
+
+    async def fake_preflight(message, emit=None, session_id=None):
+        return None
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        instance = MockAgent.return_value
+        instance.run_loop = mock_run_loop
+        instance.tool_registry = type(
+            "TR", (), {"register": lambda self, tool: None}
+        )()
+        instance.profile = {"tools": ["list_dir"]}
+
+        with patch("backend.orchestration.planner.Planner") as MockPlanner:
+            MockPlanner.return_value.decompose_request = always_one_task
+            with patch(
+                "backend.orchestration.plan_preflight.run_plan_preflight",
+                fake_preflight,
+            ):
+                async with httpx.AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://test"
+                ) as ac:
+                    events = await _stream_events(
+                        ac,
+                        {
+                            "session_id": "s",
+                            "message": "我有个问题",
+                            "orchestration_mode": "force_multi",
+                        },
+                    )
+
+    assert len(decompose_calls) == 1, "预检无产出时不得重试拆解"
+    all_text = "\n".join(str(m.get("content") or "") for m in captured_messages)
+    assert "编排预检产出" not in all_text, "预检无产出不得注入预检块"
+    progress_payloads = [
+        e.get("plan_progress", {})
+        for e in events
+        if e.get("state") == "plan_progress"
+    ]
+    assert any(
+        p.get("stage") == "decompose"
+        and p.get("status") == "skipped"
+        and "降级" in p.get("text", "")
+        and "已注入" not in p.get("text", "")
+        for p in progress_payloads
+    ), f"降级事件必须仍推送且标注未注入，实际={progress_payloads}"
+
+
+@pytest.mark.asyncio()
+async def test_decompose_exception_does_not_retry():
+    """review H2：首次拆解抛异常已降级 → 不得再重试（mode != multi）。"""
+    decompose_calls: list = []
+
+    async def mock_run_loop(messages, max_iterations=5, **kwargs):
+        from backend.core.legacy.agent_state import AgentEvent, AgentState
+
+        yield AgentEvent(state=AgentState.DONE, iteration=0, content="单任务输出")
+
+    async def boom_decompose(message, context=None, progress=None):
+        decompose_calls.append(context)
+        raise RuntimeError("llm boom")
+
+    async def fake_preflight(message, emit=None, session_id=None):
+        return {"scout_facts": "SCOUT_FACT_MARKER 侦察事实"}
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        instance = MockAgent.return_value
+        instance.run_loop = mock_run_loop
+        instance.tool_registry = type(
+            "TR", (), {"register": lambda self, tool: None}
+        )()
+        instance.profile = {"tools": ["list_dir"]}
+
+        with patch("backend.orchestration.planner.Planner") as MockPlanner:
+            MockPlanner.return_value.decompose_request = boom_decompose
+            with patch(
+                "backend.orchestration.plan_preflight.run_plan_preflight",
+                fake_preflight,
+            ):
+                async with httpx.AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://test"
+                ) as ac:
+                    events = await _stream_events(
+                        ac,
+                        {
+                            "session_id": "s",
+                            "message": "分析这个项目并给出优化建议",
+                            "orchestration_mode": "force_multi",
+                        },
+                    )
+
+    assert len(decompose_calls) == 1, "拆解异常已降级，不得再触发重试"
+    states = [e["state"] for e in events]
+    assert "task_plan" not in states

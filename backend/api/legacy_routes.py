@@ -1090,6 +1090,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 preflight_complexity: Optional[str] = None
                 preflight_context: Optional[Dict[str, Any]] = None
                 _scout_detail: Optional[Dict[str, Any]] = None
+                preflight_has_output = False
                 if data.plan_override:
                     # A10 (2026-08-14): override 路径 —— items 自带 task_id，
                     # 直接透传，不重枚举；run_id 复用 resume 返回的 new_run_id。
@@ -1153,6 +1154,9 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                                 # 后续事实账本注入与会话引用仍然生效。
                                 preflight_context = {}
                                 _scout_detail = None
+                            # 2026-12-27: 预检是否真有产出（澄清/侦察）—— 后续
+                            # path_probe/session_references 恒写入，不能用 dict 真值判断。
+                            preflight_has_output = bool(preflight_context)
                             # M10 (2026-12-26): 确定性路径探测（无 LLM）—— 消息点名路径 +
                             # 会话工作区可读性进 planner context，防 scout 误判污染规划。
                             try:
@@ -1252,10 +1256,12 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 if (
                     len(plan_tasks) <= 1
                     and not data.plan_override
-                    and preflight_context
+                    and mode == "multi"
+                    and preflight_has_output
                 ):
                     # 2026-12-27: 预检有产出却只拆出 ≤1 个任务 → 带反馈重试一次拆解
                     # （hermes kanban_decompose「2–6 任务」粒度约束），仍 ≤1 才降级。
+                    # mode != multi（拆解异常已降级）时不做重试（review H2）。
                     try:
                         from backend.orchestration.downgrade_context import (
                             retry_single_task_decomposition,
@@ -1279,7 +1285,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
 
                         _dg_block = await apply_downgrade_facts(
                             entry.queue.put,
-                            preflight_context,
+                            preflight_context if preflight_has_output else {},
                             _scout_detail,
                             plan_task_count=len(plan_tasks),
                         )
