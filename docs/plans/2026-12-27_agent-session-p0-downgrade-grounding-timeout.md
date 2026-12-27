@@ -398,13 +398,23 @@ if error_info is not None:
 
 ## 实施步骤（跟踪）
 
-- [ ] T1 research_router 本地路径 → code（测试 + 实现 + commit）
-- [ ] T2 downgrade_context 新模块（测试 + 实现 + commit）
-- [ ] T3 legacy_routes 接线（集成测试 + 实现 + commit）
-- [ ] T4 接地 system prompt（测试 + 实现 + commit）
-- [ ] T5 bash 超时契约（测试 + 实现 + commit）
+- [x] T1 research_router 本地路径 → code（测试 + 实现 + commit `4df9d69ad`）
+- [x] T2 downgrade_context 新模块（测试 + 实现 + commit `1ad77e2c4`）
+- [x] T3 legacy_routes 接线（集成测试 + 实现 + commit `e7ac20e96`）
+- [x] T4 接地 system prompt（测试 + 实现 + commit `b66516985`）
+- [x] T5 bash 超时契约（测试 + 实现 + commit `59b360baa`）
 - [ ] 全量门禁：目标 pytest 套件 + ruff + check_py38_compat + check_silent_exceptions + architecture-check
 - [ ] push 分支 + 开 PR + 监控 CI
+
+### 实施偏差记录（对照 Task 2/3 原文）
+
+- T3 集成测试落在新文件 `backend/tests/integration/test_chat_orchestration_downgrade.py`
+  （复用 `test_chat_orchestration_stream` 的 `_mock_plan/_stream_events`）：
+  `test_chat_orchestration_stream.py` 已 726/800 行（不在架构基线），追加会超限。
+- `extend_timeout_for_inner_timeout` 用「token 扫描」而非单一正则：覆盖
+  `timeout -k 5 180 pytest` 这类选项带数字参数形态（取该段数字最大值）。
+- `apply_downgrade_facts` 的进度事件文案附带注入字数；`_scout_detail` /
+  `preflight_context` 在 multi 分支入口上提初始化（防异常分支未绑定）。
 
 ## 风险评估与依赖
 
