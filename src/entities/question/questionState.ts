@@ -56,7 +56,18 @@ export interface QuestionState {
   resolveRequest: (requestId: string) => void;
   /** 2026-12-26：QuestionDock 挂载/卸载时登记（null=无 Dock） */
   setDockSession: (sessionId: string | null) => void;
+  /**
+   * 2026-12-27（ZCode snooze 语义）：已 snooze（用户首次有效操作 → 暂缓自动
+   * 超时）的 request_id 集合。snoozed 的提问不再展示自动继续倒计时/过期 banner。
+   */
+  snoozedIds: Record<string, true>;
+  /** 2026-12-27：标记某提问已 snooze（幂等；乐观标记防重复请求） */
+  markSnoozed: (requestId: string) => void;
 }
+
+/** 2026-12-27（ZCode hiddenGrace）：提问到达后的「隐藏宽限」秒数 ——
+ * 宽限期内不显示自动继续倒计时（仅静态等待提示）；过后才出现倒计时。 */
+export const QUESTION_HIDDEN_GRACE_S = 60;
 
 /**
  * 2026-12-26：取指定会话的挂起提问（Dock 用；区别于 currentQuestion 的
@@ -156,11 +167,29 @@ function filterBatchOnStreamEnd(
   return next;
 }
 
+/** 2026-12-27：从 snoozedIds 中移除已结算的 request_id（无变化时返回原引用）。 */
+function withoutSnoozed(
+  snoozed: Record<string, true>,
+  removeIds: readonly string[],
+): Record<string, true> {
+  if (removeIds.length === 0) return snoozed;
+  let changed = false;
+  const next: Record<string, true> = { ...snoozed };
+  for (const id of removeIds) {
+    if (next[id]) {
+      delete next[id];
+      changed = true;
+    }
+  }
+  return changed ? next : snoozed;
+}
+
 export const useQuestionState = create<QuestionState>((set) => ({
   currentQuestion: null,
   pendingBySession: {},
   batchBySession: {},
   dockSessionId: null,
+  snoozedIds: {},
   // 浅拷贝载荷：流事件对象来自 IPC 反序列化，复制一份避免调用方
   // 后续 mutate 同一引用造成 UI 与 store 不一致。
   setFromEvent: (payload, sessionId) =>
@@ -197,19 +226,30 @@ export const useQuestionState = create<QuestionState>((set) => ({
     set((prev) => {
       // 未指定会话 = 全清（QuestionDialog 提交后调用）
       if (sessionId == null) {
-        return { currentQuestion: null, pendingBySession: {}, batchBySession: {} };
+        return { currentQuestion: null, pendingBySession: {}, batchBySession: {}, snoozedIds: {} };
       }
       const pending: Record<string, PendingUserQuestion> = {};
+      const removedIds: string[] = [];
       let removedDisplayed = false;
       for (const [k, q] of Object.entries(prev.pendingBySession)) {
         if (q.session_id === sessionId) {
+          removedIds.push(q.request_id);
           if (prev.currentQuestion === q) removedDisplayed = true;
           continue;
         }
         pending[k] = q;
       }
+      for (const list of Object.values(prev.batchBySession)) {
+        for (const q of list) {
+          if ((q.session_id ?? null) === sessionId) removedIds.push(q.request_id);
+        }
+      }
       const batchBySession = dropBatchForSession(prev.batchBySession, sessionId);
-      const base = { pendingBySession: pending, batchBySession };
+      const base = {
+        pendingBySession: pending,
+        batchBySession,
+        snoozedIds: withoutSnoozed(prev.snoozedIds, removedIds),
+      };
       if (!removedDisplayed) return base;
       return { ...base, currentQuestion: pickDisplayedQuestion(pending) };
     }),
@@ -217,16 +257,29 @@ export const useQuestionState = create<QuestionState>((set) => ({
     set((prev) => {
       const nowMs = Date.now();
       const pending: Record<string, PendingUserQuestion> = {};
+      const removedIds: string[] = [];
       let removedDisplayed = false;
       for (const [k, q] of Object.entries(prev.pendingBySession)) {
         if (q.session_id === sessionId && !isKeptForLateAnswer(q, nowMs)) {
+          removedIds.push(q.request_id);
           if (prev.currentQuestion === q) removedDisplayed = true;
           continue;
         }
         pending[k] = q;
       }
+      for (const list of Object.values(prev.batchBySession)) {
+        for (const q of list) {
+          if ((q.session_id ?? null) === sessionId && !isKeptForLateAnswer(q, nowMs)) {
+            removedIds.push(q.request_id);
+          }
+        }
+      }
       const batchBySession = filterBatchOnStreamEnd(prev.batchBySession, sessionId, nowMs);
-      const base = { pendingBySession: pending, batchBySession };
+      const base = {
+        pendingBySession: pending,
+        batchBySession,
+        snoozedIds: withoutSnoozed(prev.snoozedIds, removedIds),
+      };
       if (!removedDisplayed) return base;
       return { ...base, currentQuestion: pickDisplayedQuestion(pending) };
     }),
@@ -242,11 +295,20 @@ export const useQuestionState = create<QuestionState>((set) => ({
         pending[k] = q;
       }
       const batchBySession = filterBatchByRequest(prev.batchBySession, requestId);
-      const base = { pendingBySession: pending, batchBySession };
+      const base = {
+        pendingBySession: pending,
+        batchBySession,
+        snoozedIds: withoutSnoozed(prev.snoozedIds, [requestId]),
+      };
       if (!removedDisplayed) return base;
       return { ...base, currentQuestion: pickDisplayedQuestion(pending) };
     }),
   setDockSession: (sessionId) => set({ dockSessionId: sessionId }),
+  markSnoozed: (requestId) =>
+    set((prev) => {
+      if (prev.snoozedIds[requestId]) return prev;
+      return { snoozedIds: { ...prev.snoozedIds, [requestId]: true } };
+    }),
 }));
 
 export interface QuestionStateAuditInput {

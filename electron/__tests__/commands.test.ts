@@ -499,12 +499,12 @@ describe('COMMAND_ROUTES', () => {
     expect(COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', title: 't' })).toEqual({
       title: 't',
     });
-    expect(
-      COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', projectId: 'p1' }),
-    ).toEqual({ project_id: 'p1' });
-    expect(
-      COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', projectId: null }),
-    ).toEqual({ project_id: null });
+    expect(COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', projectId: 'p1' })).toEqual({
+      project_id: 'p1',
+    });
+    expect(COMMAND_ROUTES.session_update.body?.({ sessionId: 's1', projectId: null })).toEqual({
+      project_id: null,
+    });
     expect(COMMAND_ROUTES.session_update.body?.({ sessionId: 's1' })).toEqual({});
   });
 
@@ -516,9 +516,10 @@ describe('COMMAND_ROUTES', () => {
     expect(COMMAND_ROUTES.projects_register.method).toBe('POST');
     expect(COMMAND_ROUTES.projects_register.path({})).toBe('/api/v1/projects');
     expect(COMMAND_ROUTES.projects_register.body?.({ path: 'C:\\w' })).toEqual({ path: 'C:\\w' });
-    expect(
-      COMMAND_ROUTES.projects_register.body?.({ path: null, name: '虚拟项目' }),
-    ).toEqual({ path: null, name: '虚拟项目' });
+    expect(COMMAND_ROUTES.projects_register.body?.({ path: null, name: '虚拟项目' })).toEqual({
+      path: null,
+      name: '虚拟项目',
+    });
 
     expect(COMMAND_ROUTES.projects_remove.method).toBe('DELETE');
     expect(COMMAND_ROUTES.projects_remove.path({ id: 'p/1' })).toBe('/api/v1/projects/p%2F1');
@@ -1101,10 +1102,22 @@ describe('question IPC routes (M2 part B: AskUserQuestion)', () => {
     expect(r.body!({ requestId: 'r-1' })).toEqual({ answers: [], custom: null });
   });
 
+  it('has questions_snooze route: POST with url-encoded requestId (no body)', () => {
+    const r = COMMAND_ROUTES.questions_snooze;
+    expect(r).toBeDefined();
+    expect(r.method).toBe('POST');
+    expect(r.path({ requestId: 'abc-123' })).toBe('/api/v1/questions/abc-123/snooze');
+    expect(r.path({ requestId: 'id/with slash' })).toBe(
+      '/api/v1/questions/id%2Fwith%20slash/snooze',
+    );
+    expect(r.body).toBeUndefined();
+  });
+
   it('question routes use /api/v1 prefix (防 404 guard)', () => {
     const paths = [
       COMMAND_ROUTES.questions_pending.path({}),
       COMMAND_ROUTES.questions_answer.path({ requestId: 'x' }),
+      COMMAND_ROUTES.questions_snooze.path({ requestId: 'x' }),
     ];
     paths.forEach((p) => expect(p).toMatch(/^\/api\/v1\//));
   });

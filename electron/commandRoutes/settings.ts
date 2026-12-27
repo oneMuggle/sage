@@ -175,6 +175,12 @@ export const settingsRoutes: Record<string, CommandRoute> = {
       custom: a.custom ?? null,
     }),
   },
+  // 2026-12-27: snooze（提问面板内首次有效操作 → 暂缓自动超时，ZCode 语义）。
+  // 无 body —— 后端端点不接受请求体。
+  questions_snooze: {
+    method: 'POST',
+    path: (a) => `/api/v1/questions/${encodeURIComponent(String(a.requestId))}/snooze`,
+  },
 
   // scheduled tasks (Phase 8)
   scheduled_list_tasks: {

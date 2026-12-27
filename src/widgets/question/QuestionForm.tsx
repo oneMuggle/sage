@@ -23,6 +23,7 @@ import type { PendingUserQuestion } from '../../entities/question/questionState'
 import {
   DEFAULT_LATE_WINDOW_S,
   DEFAULT_QUESTION_TIMEOUT_S,
+  QUESTION_HIDDEN_GRACE_S,
   useQuestionState,
 } from '../../entities/question/questionState';
 import { invoke } from '../../shared/api/desktopInvoke';
@@ -72,6 +73,8 @@ export function QuestionForm({
 }: QuestionFormProps) {
   const { t } = useI18n();
   const resolveRequest = useQuestionState((s) => s.resolveRequest);
+  const markSnoozed = useQuestionState((s) => s.markSnoozed);
+  const snoozed = useQuestionState((s) => s.snoozedIds[question.request_id] === true);
   // 已选选项 label（不可变数组；single-select 时替换，multi-select 时切换）
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [custom, setCustom] = useState('');
@@ -110,8 +113,12 @@ export function QuestionForm({
   const nowMs = Math.max(clockMs, Date.now());
   const remainingSecs =
     typeof expiresAt === 'number' ? Math.max(0, Math.ceil(expiresAt - nowMs / 1000)) : null;
-  const expired = remainingSecs === 0;
-  const lateExpired = typeof lateExpiresAt === 'number' && nowMs >= lateExpiresAt * 1000;
+  // 2026-12-27（ZCode hiddenGrace / snooze）：宽限期内不显示自动继续倒计时；
+  // snoozed 后后端跳过剩余超时 —— 不再展示过期 banner / 不再按迟到窗口自动关闭。
+  const inGrace = nowMs < (question.created_at + QUESTION_HIDDEN_GRACE_S) * 1000;
+  const expired = !snoozed && remainingSecs === 0;
+  const lateExpired =
+    !snoozed && typeof lateExpiresAt === 'number' && nowMs >= lateExpiresAt * 1000;
   // 迟到窗口关闭后服务端已丢弃该请求：按 request_id 精确关闭（不动其它会话）。
   useEffect(() => {
     if (!lateExpired || !requestId) return;
@@ -168,7 +175,18 @@ export function QuestionForm({
     void submit(ordered, customText.length > 0 ? customText : null);
   };
 
+  // 2026-12-27（ZCode snooze）：首次有效操作（面板内点击/键入）→ 暂缓自动超时。
+  // 乐观 markSnoozed 防重复请求；失败静默（作答路径不受影响，后端仍按原超时收口）。
+  const maybeSnooze = (): void => {
+    if (snoozed) return;
+    markSnoozed(requestId);
+    void invoke('questions_snooze', { requestId }).catch(() => {
+      // snooze 失败静默：作答路径不受影响
+    });
+  };
+
   const onKeyDown = (e: React.KeyboardEvent): void => {
+    maybeSnooze();
     if (e.key === 'Escape') {
       if (escapeBehavior === 'collapse') {
         onCollapse?.();
@@ -208,7 +226,7 @@ export function QuestionForm({
   };
 
   return (
-    <div className={outerClassName} onKeyDown={onKeyDown}>
+    <div className={outerClassName} onKeyDown={onKeyDown} onMouseDown={maybeSnooze}>
       <div
         role={role}
         aria-label={t('question.title')}
@@ -255,7 +273,7 @@ export function QuestionForm({
             </div>
           ) : null}
 
-          {remainingSecs !== null && !expired ? (
+          {remainingSecs !== null && !expired && !snoozed && !inGrace ? (
             <div
               data-testid="question-countdown"
               className="text-xs text-text-secondary tabular-nums"
