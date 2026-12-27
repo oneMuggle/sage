@@ -1088,6 +1088,8 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                 # Phase 3 (2026-10-28): preflight 复杂度决策步骤级确认的自动开关
                 # （complex → 弹确认；preflight 关闭/override 路径 → None → 不弹）。
                 preflight_complexity: Optional[str] = None
+                preflight_context: Optional[Dict[str, Any]] = None
+                _scout_detail: Optional[Dict[str, Any]] = None
                 if data.plan_override:
                     # A10 (2026-08-14): override 路径 —— items 自带 task_id，
                     # 直接透传，不重枚举；run_id 复用 resume 返回的 new_run_id。
@@ -1247,10 +1249,48 @@ async def chat_stream_create(data: ChatRequest, request: Request):
                         mode = "single"
                         plan_tasks = []
                     run_id = f"orch-{uuid.uuid4()}"
+                if (
+                    len(plan_tasks) <= 1
+                    and not data.plan_override
+                    and preflight_context
+                ):
+                    # 2026-12-27: 预检有产出却只拆出 ≤1 个任务 → 带反馈重试一次拆解
+                    # （hermes kanban_decompose「2–6 任务」粒度约束），仍 ≤1 才降级。
+                    try:
+                        from backend.orchestration.downgrade_context import (
+                            retry_single_task_decomposition,
+                        )
+
+                        _retry_tasks = await retry_single_task_decomposition(
+                            entry.queue.put, data.message, preflight_context
+                        )
+                        if _retry_tasks is not None:
+                            plan_tasks = list(_retry_tasks)
+                    except Exception as _retry_exc:  # noqa: BLE001 — 重试失败保持降级
+                        logger.debug("拆解重试失败: %s", _retry_exc)
                 if len(plan_tasks) <= 1 and not data.plan_override:
                     # LLM 没拆开（或降级单任务）→ 视为没开编排；
                     # override 单任务仍保持 multi（恢复流尊重用户指定计划）。
+                    # 2026-12-27: 降级不再静默——推 decompose skipped 进度事件，并把
+                    # 预检产出（侦察事实/澄清结论/事实账本）注入 _plan_fact_tail。
                     mode = "single"
+                    try:
+                        from backend.orchestration.downgrade_context import apply_downgrade_facts
+
+                        _dg_block = await apply_downgrade_facts(
+                            entry.queue.put,
+                            preflight_context,
+                            _scout_detail,
+                            plan_task_count=len(plan_tasks),
+                        )
+                        if _dg_block:
+                            _plan_fact_tail = (
+                                f"{_plan_fact_tail}\n\n{_dg_block}"
+                                if _plan_fact_tail
+                                else _dg_block
+                            )
+                    except Exception as _dg_exc:  # noqa: BLE001 — 降级增强不阻塞
+                        logger.debug("降级预检事实注入失败: %s", _dg_exc)
                 if mode == "multi":
                     # 归一为 {task_id, agent_id, goal, depends_on} 列表 —— 下游
                     # plan_block / init / task_plan 事件同构。构造 / 层级归一 /
