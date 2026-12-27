@@ -38,8 +38,22 @@ logger = logging.getLogger(__name__)
 ENV_DEFERRED_GROUPS = "SAGE_DEFERRED_TOOL_GROUPS"
 #: 会话级持久化键（sessions.metadata JSON）
 SESSION_META_KEY = "tool_groups"
-#: 默认延迟组（office 15.2k + design 1.1k ≈ 工具面 46%）
-DEFAULT_DEFERRED_GROUPS: Tuple[str, ...] = ("office", "design")
+#: 默认延迟组（2026-12-27 P1-2 扩容：office 13.6k + design 1.1k + browser 2.3k
+#: + multimodal/schedule/sage_config/literature_research/document_parse/
+#: self_status/worklog ≈ 4.4k → eager 工具面 30k → ~8.6k tokens；对标
+#: hermes deferral，`SAGE_DEFERRED_TOOL_GROUPS=none` 一键回全量）
+DEFAULT_DEFERRED_GROUPS: Tuple[str, ...] = (
+    "office",
+    "design",
+    "browser",
+    "multimodal",
+    "schedule",
+    "sage_config",
+    "literature_research",
+    "document_parse",
+    "self_status",
+    "worklog",
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +67,8 @@ class ToolGroup:
     tool_prefixes: Tuple[str, ...] = ()
     #: 用户消息关键词正则（已 lower，保守匹配；空 = 不参与文本匹配）
     keyword_pattern: str = ""
+    #: 前缀不可表达时的精确工具名（P1-2：multimodal/schedule/... 各组混名工具）
+    tool_names: Tuple[str, ...] = ()
 
 
 TOOL_GROUPS: Dict[str, ToolGroup] = {
@@ -91,7 +107,68 @@ TOOL_GROUPS: Dict[str, ToolGroup] = {
         bundles=("browser",),
         description="内置浏览器导航/快照/交互/截图/登录态（browser_* 12 个工具）",
         tool_prefixes=("browser_",),
-        keyword_pattern=r"browser_|浏览器",
+        keyword_pattern=(
+            r"browser_|浏览器|截图|打开网页|网页操作|网页登录|网页点击"
+        ),
+    ),
+    "multimodal": ToolGroup(
+        name="multimodal",
+        bundles=("multimodal",),
+        description="语音合成/识别、图片生成、OCR 图片文字识别（4 个工具）",
+        tool_names=("text_to_speech", "speech_to_text", "generate_image", "ocr_image"),
+        keyword_pattern=(
+            r"语音|朗读|配音|语音识别|转文字|生成.{0,4}图片|画一张|画图|绘图"
+            r"|\bocr\b|文字识别|图片.*文字|识图"
+        ),
+    ),
+    "schedule": ToolGroup(
+        name="schedule",
+        bundles=("schedule",),
+        description="定时任务（每天/每周/定时提醒）与定时唤醒会话（4 个工具）",
+        tool_prefixes=("schedule_",),
+        tool_names=("list_scheduled_tasks", "cancel_scheduled_task", "wake_session_at"),
+        keyword_pattern=(
+            r"定时|计划任务|每天.*(?:提醒|执行|跑)|每周|cron|schedule_task"
+            r"|wake_session_at|提醒我"
+        ),
+    ),
+    "sage_config": ToolGroup(
+        name="sage_config",
+        bundles=("sage_config",),
+        description="读取/修改/诊断 sage 自身配置（3 个工具）",
+        tool_names=("read_sage_config", "update_sage_config", "diagnose_sage_config"),
+        keyword_pattern=(
+            r"sage_config|update_sage_config|read_sage_config|diagnose_sage_config"
+            r"|修改.*配置|诊断.*配置"
+        ),
+    ),
+    "literature_research": ToolGroup(
+        name="literature_research",
+        bundles=("literature", "research_pipeline"),
+        description="文献调研流水线与科研流水线（2 个工具）",
+        tool_names=("literature_pipeline", "research_pipeline"),
+        keyword_pattern=r"literature_pipeline|research_pipeline|科研流水线|文献流水线",
+    ),
+    "document_parse": ToolGroup(
+        name="document_parse",
+        bundles=("document_parse", "file_summary"),
+        description="文档解析与文件摘要（2 个工具）",
+        tool_names=("parse_document", "file_summary"),
+        keyword_pattern=r"parse_document|file_summary|解析(?:这个)?文档|文档摘要|文件摘要",
+    ),
+    "self_status": ToolGroup(
+        name="self_status",
+        bundles=("self_status",),
+        description="sage 自检/诊断/用量（3 个工具）",
+        tool_names=("sage_self_status", "sage_doctor", "sage_usage"),
+        keyword_pattern=r"sage_self_status|sage_doctor|sage_usage|自检|健康检查",
+    ),
+    "worklog": ToolGroup(
+        name="worklog",
+        bundles=("worklog",),
+        description="工作日志记录与查询（2 个工具）",
+        tool_names=("add_worklog", "list_worklogs"),
+        keyword_pattern=r"worklog|工作日志|记录工作",
     ),
 }
 
@@ -123,14 +200,16 @@ def resolve_deferred_groups() -> Tuple[str, ...]:
 
 
 def groups_for_tool_names(names: Iterable[str]) -> Tuple[str, ...]:
-    """按工具名前缀反查应激活的组（技能 allowed-tools / profile 白名单）。"""
+    """按工具名前缀/精确名反查应激活的组（技能 allowed-tools / profile 白名单）。"""
     result: List[str] = []
     for raw in names or ():
         name = str(raw or "")
         for group in TOOL_GROUPS.values():
             if group.name in result:
                 continue
-            if any(name.startswith(prefix) for prefix in group.tool_prefixes):
+            if any(name.startswith(prefix) for prefix in group.tool_prefixes) or (
+                name in group.tool_names
+            ):
                 result.append(group.name)
     return tuple(result)
 
