@@ -117,3 +117,12 @@
 - `RrMatrixPanel` 提示：`round_completed` 且路线图项全部处理（total>0 且 open=0 且
   patch_pending=0）→「早停」提示可直接进入终检（无需开启下一轮）；`max_rounds_reached`
   且有未处理/待应用项 → 裁决警告（列出未关闭计数，确认后带警告进入终检）。
+
+## 十、agentic 迭代上限 REST 透传（2026-12-27）
+
+- 写作：`POST /api/v1/research-writing/sessions/{id}/sections/{sid}/generate` 增可选 body
+  `{max_iterations?: 1–50}` → `agent_writer.write_section_with_tools(max_iterations_override=...)`
+  （无 body 兼容旧调用；越界 422）。
+- 审稿：`POST /api/v1/peer-review/run` 增 `max_iterations?: 1–50` → agentic 审稿
+  `functools.partial(agent_reviewer.review_with_tools, ..., max_iterations_override=...)`
+  （越界 422）。

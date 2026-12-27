@@ -36,6 +36,8 @@ class PipelineStateDTO(BaseModel):
     status: str
     revision_round: int
     max_revision_rounds: int = MAX_REVISION_ROUNDS
+    auto_advance: bool = False
+    auto_advance_streak: int = 0
     checkpoints: List[CheckpointDTO] = Field(default_factory=list)
     created_at: str
     updated_at: str
@@ -71,6 +73,8 @@ def to_state_response(state: PipelineState) -> PipelineStateDTO:
         status=data["status"],
         revision_round=data["revision_round"],
         max_revision_rounds=data.get("max_revision_rounds", MAX_REVISION_ROUNDS),
+        auto_advance=bool(data.get("auto_advance", False)),
+        auto_advance_streak=int(data.get("auto_advance_streak", 0)),
         checkpoints=[checkpoint_dto(cp) for cp in data["checkpoints"]],
         created_at=data["created_at"],
         updated_at=data["updated_at"],

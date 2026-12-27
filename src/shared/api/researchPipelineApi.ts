@@ -110,6 +110,18 @@ export const researchPipelineApi = {
     }
   },
 
+  /** 阶段收尾开关：信任模式（非强制阶段自动确认；连续 4 次后插回显式确认）。 */
+  async autoAdvance(projectId: string, enabled: boolean): Promise<PipelineStateView> {
+    try {
+      return await invoke<PipelineStateView>('research_pipeline_auto_advance', {
+        project_id: projectId,
+        enabled,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
   /** 入口建议：按项目已有素材推荐起始阶段（未初始化也可调用）。 */
   async entrySuggestion(projectId: string): Promise<EntrySuggestionView> {
     try {

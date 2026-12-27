@@ -388,6 +388,7 @@ def _state_from_snapshot(snapshot: Mapping[str, Any]) -> PipelineState:
         revision_round=int(snapshot["revision_round"]),
         checkpoints=checkpoints,
         max_revision_rounds=int(snapshot.get("max_revision_rounds") or 2),
+        auto_advance=bool(snapshot.get("auto_advance", False)),
         created_at=_parse_ts(snapshot["created_at"]),
         updated_at=_parse_ts(snapshot["updated_at"]),
     )
@@ -407,6 +408,8 @@ def _states_match(
     if data["max_revision_rounds"] != int(
         snapshot.get("max_revision_rounds") or 2
     ):
+        return False
+    if bool(data["auto_advance"]) != bool(snapshot.get("auto_advance", False)):
         return False
     current_checkpoints = [
         (cp["id"], cp["status"]) for cp in data["checkpoints"]

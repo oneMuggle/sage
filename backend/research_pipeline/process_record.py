@@ -250,6 +250,8 @@ def build_process_record(
         "rework_checkpoints": rework,
         "skips": skips,
         "revision_round": state.revision_round,
+        "max_revision_rounds": state.max_revision_rounds,
+        "auto_advance": state.auto_advance,
         "review_reports": artifact_counts.get("review_report", 0),
         "review_decisions": all_decisions[-MAX_REVIEW_DECISIONS:],
         "integrity_reports": artifact_counts.get("integrity_report", 0),

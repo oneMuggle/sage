@@ -13,7 +13,12 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .artifacts import passport_corpus
-from .checkpoints import CheckpointError, complete_pipeline, jump_to_stage
+from .checkpoints import (
+    CheckpointError,
+    complete_pipeline,
+    jump_to_stage,
+    set_auto_advance,
+)
 from .entry_suggestion import build_entry_suggestion
 from .models import PipelineStage, PipelineState
 from .pipeline_state_machine import InvalidPipelineTransition
@@ -23,6 +28,10 @@ from .state_dto import to_state_response
 class JumpRequest(BaseModel):
     target_stage: str
     reason: Optional[str] = None
+
+
+class AutoAdvanceRequest(BaseModel):
+    enabled: bool
 
 
 class EntryMaterialDTO(BaseModel):
@@ -97,6 +106,21 @@ def create_pipeline_flex_router(
         updated = await store_impl.mutate(project_id, _apply)
         return to_state_response(updated)
 
+    @router.post("/{project_id}/auto-advance")
+    async def auto_advance_endpoint(project_id: str, body: AutoAdvanceRequest):
+        """开关信任模式（非强制阶段自动确认；连续 4 次后插回一次显式确认）。"""
+        store_impl = store_getter()
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise HTTPException(
+                    status_code=404, detail=f"流水线未初始化: {project_id}"
+                )
+            return set_auto_advance(state, body.enabled)
+
+        updated = await store_impl.mutate(project_id, _apply)
+        return to_state_response(updated)
+
     @router.get(
         "/{project_id}/entry-suggestion",
         response_model=EntrySuggestionResponse,
@@ -150,6 +174,7 @@ def create_pipeline_flex_router(
 
 
 __all__ = [
+    "AutoAdvanceRequest",
     "EntryGapDTO",
     "EntryMaterialDTO",
     "EntrySuggestionResponse",

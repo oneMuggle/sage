@@ -402,7 +402,13 @@ class ResearchPipelineTool(BaseTool):
                 raise _NotInitializedError(
                     f"流水线未初始化: {project_id}（先调用 action=init）"
                 )
-            return init_pipeline(project_id=project_id, start_stage=start)
+            # 与 REST /reset 一致：保留项目级配置（修订上限 / 信任模式）
+            return init_pipeline(
+                project_id=project_id,
+                start_stage=start,
+                max_revision_rounds=state.max_revision_rounds,
+                auto_advance=state.auto_advance,
+            )
 
         updated = repo.mutate(project_id, _apply, replace_checkpoints=True)
         return ToolResult(success=True, content={"state": self._state_content(updated)})
