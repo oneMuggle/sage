@@ -542,3 +542,26 @@ async def test_dispatch_acks_on_success_and_keeps_unread_on_failure():
         for w in HiveRoomWakesTool().execute(room_id=room_id).content["wakes"]
     }
     assert names2 == {"s1"}  # s2 已 ack，s1 未 ack 仍待唤醒
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_ack_does_not_swallow_midrun_messages():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    HiveRoomSayTool().execute(room_id=room_id, text="开工吧", by="user")
+
+    class _MidSayDispatcher(_FakeDispatcher):
+        async def dispatch(self, tasks):
+            # 子代理运行期间用户又说话了 → done 后 ack 不应把它标已读
+            HiveRoomService().say(room_id, "运行中补充", by="user")
+            return await super().dispatch(tasks)
+
+    d = _MidSayDispatcher("done")
+    r = await HiveRoomDispatchNextTool(d).execute(room_id=room_id)
+    assert r.content["outcome"] == "done"
+    wakes = {
+        w["seat_id"]: w
+        for w in HiveRoomWakesTool().execute(room_id=room_id).content["wakes"]
+    }
+    assert "s1" in wakes  # 运行期间新发言仍待唤醒
+    assert "运行中补充" in wakes["s1"]["wake_text"]

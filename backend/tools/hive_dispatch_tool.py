@@ -227,6 +227,9 @@ class HiveRoomDispatchNextTool(BaseTool):
                 success=False, error=f"unknown_seat: 座位 {seat_id} 缺 agent_id"
             )
         dispatch_id = f"room-{tid}-{str(task.get('rev') or 'e0')}"
+        # 唤醒 ack 基线 = 派发开始时的群 rev：游标只推进到此刻，运行期间新到
+        # 的发言仍算未读（下次仍待唤醒），不会被 done 后的 ack 吞掉。
+        wake_basis = view.get("rev")
         try:
             started = svc.change_task(
                 room_id,
@@ -297,9 +300,10 @@ class HiveRoomDispatchNextTool(BaseTool):
                 by=f"seat:{seat_id}",
                 report={"summary": summary_text},
             )
-            # 唤醒送达 → 推进该座位游标（失败路径不 ack：未读保留 = 回滚）。
+            # 唤醒送达 → 游标推进到派发开始时的 rev（失败路径不 ack：未读
+            # 保留 = 回滚）；派发期间新到的消息仍待唤醒。
             try:
-                svc.ack_wake(room_id, seat_id)
+                svc.ack_wake(room_id, seat_id, event_id=wake_basis or None)
             except Exception as exc:  # noqa: BLE001 — ack 失败不影响主结果
                 logger.debug(
                     "wake ack 失败 room=%s seat=%s: %s", room_id, seat_id, exc

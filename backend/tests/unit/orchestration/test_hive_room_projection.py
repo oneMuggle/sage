@@ -354,3 +354,17 @@ def test_afresh_resets_seat_dispatch_and_marks_event():
     # 未知座位 afresh 忽略
     view2 = project_room(events + [_ev(9, "afresh", {"seat_id": "s9"})])
     assert view2["seats"]["s1"]["afresh_event"] == "e8"
+
+
+def test_cas_same_rank_tie_break_numeric_across_digit_boundary():
+    # e9(done? no) doing 与 e10 need 同进度：后到者按数值序 e10 > e9 应胜
+    events = _base_events() + [
+        _ev(7, "task", {"task_id": "t1", "change": "doing"}, by="seat:s1", on_rev="e4"),
+        _ev(9, "task", {"task_id": "t1", "change": "doing"}, by="seat:s2", on_rev="e4"),
+        _ev(10, "task", {"task_id": "t1", "change": "need"}, by="seat:s1", on_rev="e4"),
+    ]
+    view = project_room(events)
+    t1 = view["tasks"]["t1"]
+    assert t1["state"] == "need"
+    assert t1["rev"] == "e10"
+    assert t1["others"] == []

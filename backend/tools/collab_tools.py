@@ -174,7 +174,7 @@ class TaskBlockTool(BaseTool):
                 "上报当前任务无法推进的阻塞（不会终止任务，仅通知父代理处置）。"
                 "kind：dependency=上游依赖缺失 / needs_input=缺信息待澄清 / "
                 "capability=缺工具或权限 / transient=暂时性故障。"
-                "同一原因重复上报会自动升级为需人工/重规划处置。"
+                "同一 kind 重复上报会自动升级为需人工/重规划处置。"
             ),
             parameters={
                 "type": "object",

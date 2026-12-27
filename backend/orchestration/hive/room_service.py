@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -27,6 +28,11 @@ logger = logging.getLogger(__name__)
 
 #: 群成员数量上限。
 MAX_ROOM_SEATS = 8
+
+#: 任务 id 合法形状（与 dispatcher 的 `_TASK_ID_RE` 同口径；上限 60 留出
+#: each 副本 `-sN` 后缀空间）。显式 task_id 不合规直接拒绝 —— 否则 dispatcher
+#: 会静默改名导致派发态查找错位。
+_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$")
 
 #: 发言 / 任务细节 / 汇报摘要的字符上限（防事件体膨胀）。
 SAY_MAX_CHARS = 4000
@@ -179,6 +185,10 @@ class HiveRoomService:
             while f"t{idx}" in view["tasks"]:
                 idx += 1
             tid = f"t{idx}"
+        if not _TASK_ID_RE.fullmatch(tid):
+            raise ValueError(
+                f"invalid_task_id: {tid!r}（仅允许 [A-Za-z0-9][A-Za-z0-9_-]{{0,59}}）"
+            )
         if tid in need_list:
             raise ValueError("依赖成环: 任务不能依赖自己")
         if for_seat and str(for_seat) not in view["seats"]:

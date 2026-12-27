@@ -131,7 +131,8 @@ def _change_wins(change: str, event_id: Any, task: Dict[str, Any]) -> bool:
     cur_rank = _STATE_PROGRESS.get(current, 0)
     if new_rank != cur_rank:
         return new_rank > cur_rank
-    return str(event_id) > str(task.get("rev") or "")
+    # 数值序号比较（字符串比较在 e9→e10 跨位数时会颠倒顺序）。
+    return _event_seq(event_id) > _event_seq(task.get("rev"))
 
 
 def _apply_task_change(

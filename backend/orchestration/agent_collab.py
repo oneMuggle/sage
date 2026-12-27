@@ -119,7 +119,7 @@ def format_block_note(
         f"{_single_line(reason, _NOTE_REASON_MAX_CHARS)}"
     )
     if escalated:
-        text += f"（重复同因阻塞 第 {occurrence} 次，已升级）"
+        text += f"（重复同类阻塞 第 {occurrence} 次，已升级）"
     else:
         text += f"（第 {occurrence} 次）"
     return (

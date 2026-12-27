@@ -383,3 +383,17 @@ def test_wakes_and_ack_cursor_flow():
 
     with pytest.raises(ValueError, match="unknown_seat"):
         svc.ack_wake(room_id, "s9")
+
+
+def test_add_task_rejects_unsafe_task_id():
+    svc = HiveRoomService()
+    room_id = _open_two_seat_room(svc)["room_id"]
+    with pytest.raises(ValueError, match="invalid_task_id"):
+        svc.add_task(room_id, "坏 id", task_id="我的任务")
+    with pytest.raises(ValueError, match="invalid_task_id"):
+        svc.add_task(room_id, "坏 id", task_id="a b")
+    with pytest.raises(ValueError, match="invalid_task_id"):
+        svc.add_task(room_id, "过长", task_id="x" * 61)
+    # 合法形状（含短横线/下划线）照常
+    view = svc.add_task(room_id, "正常", task_id="task_1-ok")
+    assert "task_1-ok" in view["tasks"]
