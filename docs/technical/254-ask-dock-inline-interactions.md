@@ -78,7 +78,7 @@
 
 ## 八、边界与后续里程碑
 
-- **后续**：回答写回为持久用户气泡（当前为工具卡内只读记录）；ZCode 式隐藏宽限 + snooze。审批/步骤确认 Dock 化见 §九；多题一次问卷面板见 §十（2026-12-26 均已落地）。
+- **后续**：ZCode 式隐藏宽限 + snooze。审批/步骤确认 Dock 化见 §九；多题一次问卷面板见 §十；回答写回持久用户气泡见 §十一（均已落地）。
 - **棘轮**：`architecture-baseline.json` 已按协议 bump `src/pages/Chat.tsx`(924)、`src/shared/api/types/chatAndEventTypes.ts`(1306)、`backend/orchestration/plan_preflight.py`(964)；`agent.py` 净缩 1 行。
 - **测试**：`QuestionDock.test.tsx`（7）、`AskQuestionRenderer.test.tsx`（10）、`QuestionDialog.test.tsx`（37，含 6 新）、`questionState.test.ts`（+4）、`PendingInteractionBanner.test.tsx`（+2）、`RunSummaryPanel.test.tsx`（+3）、后端 `test_timed_ask.py`（26，含 3 新）、`test_plan_preflight_clarify_batch.py`（1）。
 
@@ -109,3 +109,13 @@
 - **宿主**：`QuestionDock`（`batch` 长度 >1 → `question-questionnaire`，不做 slim 折叠）；浮动 `QuestionDialog` 同分支（`question-dialog`）。
 - **测试**：后端 `test_clarify_emits_all_questions_before_awaiting_answers`（waiter 仅在两条事件均已发射且 gate 同时挂起 ≥2 时应答 —— 旧串行实现必超时失败）；前端 `QuestionnairePanel.test.tsx`（3）、`questionState.test.ts` +5、`QuestionDock` +1、`QuestionDialog` +1。
 - **棘轮 bump**：`backend/orchestration/plan_preflight.py` 964→973。
+
+## 十一、回答写回持久用户气泡（2026-12-27 续）
+
+用户对 `ask_user_question` 的作答除工具卡内只读记录（§三 AskQuestionRenderer）外，再在对话流呈现一条右对齐「用户回复」气泡（对齐 deepseek-harness `QuestionReplyView`）：
+
+- **前端派生、零后端改动**：数据源是已落库的 `ToolCall`（`args.question` + `result` 文本，复用 `parseAskAnswerResult`）—— 刷新/回放自然持久；**不**在后端 messages 表插入 user message（消息表即 LLM 历史，插入会重复注入答案）。
+- **`QuestionReplyBubbles`**（`src/widgets/chat/QuestionReplyBubble.tsx`）：过滤 `ask_user_question` 且 `status === 'answered'` 的调用；每条渲染 `question-reply-bubble`（头行 `回复提问` + 问题 truncate/title 全文；`question-reply-answers` 已选（`、` 连接）；`question-reply-custom` 补充）。未答/超时/转后台不渲染（走工具卡 verdict）。
+- **挂载**：`Message.tsx` 工具卡区块之后、正文气泡之前；棘轮 bump `Message.tsx` 1006→1010。
+- **i18n**：`question.reply.label/selected/custom`（zh/en）。
+- **测试**：`QuestionReplyBubble.test.tsx`（6：单选+补充 / 多选保序 / 仅自定义 / pending·未答·超时不渲染 / 非 ask 忽略 / 多条）+ `Message.questionReply.test.tsx`（3 集成）。
