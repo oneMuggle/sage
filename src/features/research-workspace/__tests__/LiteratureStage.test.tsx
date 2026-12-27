@@ -475,3 +475,66 @@ describe('LiteratureStage', () => {
     });
   });
 });
+
+describe('LiteratureStage 自动推进步数（P2）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'project-1',
+      pipelineState: null,
+      loading: false,
+      error: null,
+    });
+    mockProject.getLocation.mockResolvedValue('/ws');
+    useStore.setState({ currentSessionId: null });
+    mockLiterature.listSites.mockResolvedValue({
+      sites: [{ id: 'test-site', name: 'Test Site' }],
+    });
+    mockLiterature.listRuns.mockResolvedValue({
+      runs: [
+        {
+          run_id: RUN_ID,
+          topic: 'LLM 幻觉检测',
+          status: 'active',
+          created_at: '2026-12-05T08:00:00+00:00',
+          updated_at: '2026-12-05T08:10:00+00:00',
+        },
+      ],
+      skipped: 0,
+    });
+    mockLiterature.getRun.mockResolvedValue(makeStatus());
+    mockLiterature.getPrisma.mockResolvedValue(null);
+    mockPipeline.recordArtifact.mockResolvedValue({
+      id: 'artifact-1',
+      project_id: 'project-1',
+      stage: 'ideation',
+      kind: 'rq_brief',
+      path: null,
+      sha256: null,
+      metadata: {},
+      created_at: '2026-12-05T08:00:00+00:00',
+    });
+  });
+
+  it('选择自动推进步数后调用 autoRun 带所选步数', async () => {
+    mockLiterature.nextStep.mockResolvedValue(
+      makeStep({
+        step_id: 'search',
+        kind: 'llm_step',
+        stage: 'search',
+        title: '检索文献',
+      }),
+    );
+    mockLiterature.autoRun.mockResolvedValue({
+      steps: [{ stage: 'search', kind: 'llm', code: 'ok', ok: true }],
+      stopped_reason: 'max_steps',
+      next: makeStep({ stage: 'evidence', kind: 'llm_step', title: '抽取证据' }),
+    });
+    await openFirstRun();
+
+    fireEvent.change(screen.getByLabelText('自动推进步数'), { target: { value: '4' } });
+    fireEvent.click(await screen.findByRole('button', { name: '自动执行' }));
+
+    await waitFor(() => expect(mockLiterature.autoRun).toHaveBeenCalledWith('/ws', RUN_ID, 4));
+  });
+});

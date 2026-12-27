@@ -224,3 +224,59 @@ def test_router_uses_agentic_reviewer_when_enabled(tmp_path, monkeypatch):
     workspaces = {workspace for _, _, workspace in captured}
     assert workspaces == {str((tmp_path / "ws").resolve())}
     assert any("文献证据摘录" in prompt for _, prompt, _ in captured)
+
+
+def test_router_passes_max_iterations_to_agentic_reviewer(tmp_path, monkeypatch):
+    store = _seed_passport_under_sage(tmp_path)
+    captured_kwargs = []
+
+    async def fake_review(role, prompt, *, workspace_path, **kwargs):
+        captured_kwargs.append(kwargs)
+        return f"SUMMARY: agentic {role.value}\n"
+
+    monkeypatch.setattr(agent_reviewer, "agentic_enabled", lambda: True)
+    monkeypatch.setattr(agent_reviewer, "review_with_tools", fake_review)
+
+    async def llm(_prompt):
+        return "SUMMARY: single\n"
+
+    app = FastAPI()
+    app.include_router(
+        create_peer_review_router(llm_provider=lambda: llm, artifact_store=store)
+    )
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/peer-review/run",
+        json={
+            "project_id": "proj-1",
+            "paper_title": "T",
+            "paper_content": PAPER,
+            "max_iterations": 7,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert captured_kwargs
+    assert all(kw.get("max_iterations_override") == 7 for kw in captured_kwargs)
+
+
+def test_router_rejects_bad_max_iterations(tmp_path, monkeypatch):
+    store = _seed_passport_under_sage(tmp_path)
+
+    async def llm(_prompt):
+        return "SUMMARY: single\n"
+
+    app = FastAPI()
+    app.include_router(
+        create_peer_review_router(llm_provider=lambda: llm, artifact_store=store)
+    )
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/peer-review/run",
+        json={
+            "project_id": "proj-1",
+            "paper_title": "T",
+            "paper_content": PAPER,
+            "max_iterations": 0,
+        },
+    )
+    assert resp.status_code == 422
