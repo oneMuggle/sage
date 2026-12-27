@@ -211,6 +211,23 @@ class WritingSessionRepository:
         ).fetchall()
         return [self._row_to_session(row) for row in rows]
 
+    def list_sessions_by_workspace_id(
+        self, workspace_id: str, limit: int = 50
+    ) -> List[WritingSession]:
+        """列出绑定某项目（workspace_id = 流水线 project_id）的写作会话。
+
+        供入口建议（entry-suggestion）探测「是否已有稿件」等素材；
+        按 updated_at 倒序。
+        """
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """SELECT * FROM writing_sessions
+               WHERE workspace_id = ?
+               ORDER BY updated_at DESC LIMIT ?""",
+            (workspace_id, limit),
+        ).fetchall()
+        return [self._row_to_session(row) for row in rows]
+
     def update_session(self, session: WritingSession) -> None:
         with self._transaction() as conn:
             prior = conn.execute(

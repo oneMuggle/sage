@@ -136,3 +136,50 @@ async def test_sqlite_state_store_async_facade(repo):
     loaded = await store.get("p-async")
     assert loaded is not None
     assert loaded.project_id == "p-async"
+
+
+def test_max_revision_rounds_persisted_roundtrip(repo):
+    state = init_pipeline("p1", max_revision_rounds=3)
+    repo.save(state)
+    loaded = repo.get("p1")
+    assert loaded is not None
+    assert loaded.max_revision_rounds == 3
+
+
+def test_migrates_legacy_table_without_max_revision_rounds(db):
+    conn = db.get_connection()
+    conn.execute(
+        """CREATE TABLE research_pipelines (
+            project_id TEXT PRIMARY KEY,
+            current_stage TEXT NOT NULL,
+            status TEXT NOT NULL,
+            revision_round INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )"""
+    )
+    conn.execute(
+        """INSERT INTO research_pipelines
+           (project_id, current_stage, status, revision_round, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (
+            "legacy",
+            "ideation",
+            "active",
+            0,
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-01T00:00:00+00:00",
+        ),
+    )
+    conn.commit()
+
+    repo = PipelineStateRepository(db)
+    repo.ensure_schema()
+
+    columns = [
+        row[1] for row in conn.execute("PRAGMA table_info(research_pipelines)").fetchall()
+    ]
+    assert "max_revision_rounds" in columns
+    loaded = repo.get("legacy")
+    assert loaded is not None
+    assert loaded.max_revision_rounds == 2

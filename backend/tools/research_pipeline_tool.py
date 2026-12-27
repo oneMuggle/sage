@@ -21,9 +21,6 @@ fact_check）不要求流水线已初始化，也不改写流水线状态；文�
 """
 from __future__ import annotations
 
-import asyncio
-import threading
-import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.domain.risk import RiskClass
@@ -52,34 +49,14 @@ from backend.research_pipeline.store import PipelineStateRepository
 from backend.research_writing.references import check_draft_citations
 
 from .base import BaseTool, ToolResult, ToolSchema
-
-
-def _run_async(coro: Any) -> Any:
-    """同步 execute 内执行协程：WRITE_LOCAL 工具会被 agent 直接在事件循环内
-    同步调用，此时裸 asyncio.run 会抛 RuntimeError；检测到运行中循环时换到
-    独立线程执行（沿用 parse_document_tool / wiki_tool 的桥接模式）。"""
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-    box: List[Any] = []
-    errors: List[BaseException] = []
-
-    def _runner() -> None:
-        loop = asyncio.new_event_loop()
-        try:
-            box.append(loop.run_until_complete(coro))
-        except BaseException as exc:  # noqa: BLE001 — 原样回抛给调用方
-            errors.append(exc)
-        finally:
-            loop.close()
-
-    thread = threading.Thread(target=_runner, name="research-pipeline-bridge")
-    thread.start()
-    thread.join()
-    if errors:
-        raise errors[0]
-    return box[0]
+from .research_pipeline_actions import (
+    _NotInitializedError,
+    _run_async,
+    run_complete,
+    run_entry_suggestion,
+    run_jump,
+    run_outline,
+)
 
 _ACTIONS = (
     "status",
@@ -88,6 +65,9 @@ _ACTIONS = (
     "skip",
     "advance",
     "reopen",
+    "jump",
+    "complete",
+    "entry_suggestion",
     "reset",
     "artifacts",
     "record_artifact",
@@ -97,10 +77,6 @@ _ACTIONS = (
     "outline",
     "fact_check",
 )
-
-
-class _NotInitializedError(Exception):
-    """流水线尚未初始化（各写动作的前置失败）。"""
 
 
 def _default_db() -> Any:
@@ -144,9 +120,12 @@ class ResearchPipelineTool(BaseTool):
             name="research_pipeline",
             description=(
                 "科研流水线一等工具（9 阶段：选题→文献→规划→写作→完整性→审稿→"
-                "修订→终检→终稿）。status/init/artifacts 查询类；confirm/skip/"
-                "advance/reopen/reset 修改状态 —— confirm/skip/reopen/reset 代表用户决策，"
-                "仅在用户明确要求时调用（reopen 只能回退到已到达阶段；reset 重置整个流水线）。"
+                "修订→终检→终稿）。status/artifacts/entry_suggestion 查询类；confirm/skip/"
+                "advance/reopen/jump/complete/reset 修改状态 —— confirm/skip/reopen/jump/"
+                "complete/reset 代表用户决策，仅在用户明确要求时调用（reopen 只能回退到已到达"
+                "阶段；jump 向前跳转换入口，强制阶段不可跳过、落点自动钳制；complete 阶段性"
+                "收尾置 completed；reset 重置整个流水线）。entry_suggestion 按项目已有素材"
+                "推荐起始阶段（只读，未初始化也可用）。"
                 "单环节工具（不要求流水线已初始化，也不改写状态）：integrity_check"
                 "（7 模式完整性检查，需 paper_content）、citation_check（引用检查，确定性）、"
                 "peer_review（模拟审稿面板，需 paper_content）、outline（按研究问题生成大纲，"
@@ -233,6 +212,12 @@ class ResearchPipelineTool(BaseTool):
                 return self._do_advance(state_repo, project_id, kwargs)
             if action == "reopen":
                 return self._do_reopen(state_repo, project_id, kwargs)
+            if action == "jump":
+                return run_jump(state_repo, project_id, kwargs)
+            if action == "complete":
+                return run_complete(state_repo, project_id)
+            if action == "entry_suggestion":
+                return run_entry_suggestion(db, state_repo, project_id)
             if action == "reset":
                 return self._do_reset(state_repo, project_id, kwargs)
             if action == "artifacts":
@@ -643,113 +628,12 @@ class ResearchPipelineTool(BaseTool):
     def _do_outline(
         self, db: Any, project_id: str, kwargs: Dict[str, Any]
     ) -> ToolResult:
-        from backend.literature.pipeline_models import paper_record_from_dict
-        from backend.literature.run_store import read_json
-        from backend.research_ideation.models import RQBrief
-        from backend.research_pipeline.outline_hint import planning_outline_hint
-        from backend.research_writing.models import WritingSession, WritingSessionStatus
-        from backend.research_writing.outline import OutlineArchitect
-        from backend.research_writing.templates import get_template
-
-        question = str(kwargs.get("research_question") or "").strip()
-        if not question:
-            return ToolResult(
-                success=False, error="invalid_argument: research_question 必填"
-            )
-        template_id = str(kwargs.get("template_id") or "").strip() or None
-        try:
-            llm = self._get_llm()
-            if llm is None:
-                raise RuntimeError("未配置可用的 LLM 模型")
-        except RuntimeError as exc:
-            return ToolResult(success=False, error=f"llm_unavailable: {exc}")
-
-        dir_path, rows = self._passport_rows(db, project_id)
-        papers: List[Any] = []
-        for row in rows:
-            try:
-                papers.append(paper_record_from_dict(row))
-            except ValueError:
-                continue
-        claims: List[Dict[str, Any]] = []
-        outline_hint: Optional[Dict[str, Any]] = None
-        if dir_path is not None:
-            claims_path = dir_path / "claims.jsonl"
-            if claims_path.is_file():
-                try:
-                    claims = [
-                        row for row in read_jsonl(claims_path) if isinstance(row, dict)
-                    ]
-                except (OSError, ValueError):
-                    claims = []
-            raw = read_json(dir_path / "outline.json", default=None)
-            outline_hint = raw if isinstance(raw, dict) else None
-        if outline_hint is None:  # P2-1 ④：护照无 hint 时回退规划大纲（fail-open）
-            outline_hint = planning_outline_hint(db, project_id)
-        brief = RQBrief(
-            research_question=question,
-            hypotheses=(),
-            key_concepts=(),
-            method_hints=(),
-            seed_literature=(),
-            user_intent="exploratory",
-        )
-        agent = OutlineArchitect(llm)
-
-        async def _run():
-            chosen = template_id
-            if chosen:
-                template = get_template(chosen)
-            else:
-                chosen = await agent.select_template(brief, papers)
-                template = get_template(chosen)
-            session = WritingSession(
-                id=uuid.uuid4(),
-                workspace_id=None,
-                workspace_path="",
-                ideation_session_id=None,
-                passport_dir=None,
-                template_id=chosen,
-                title=question[:120],
-                status=WritingSessionStatus.DRAFTING,
-                outline=None,
-            )
-            try:
-                outline = await agent.generate_outline(
-                    session=session,
-                    brief=brief,
-                    template=template,
-                    papers=papers,
-                    outline_hint=outline_hint,
-                    claims=claims,
-                )
-            except (RuntimeError, ValueError) as exc:
-                return chosen, None, str(exc)
-            return chosen, outline, None
-
-        chosen_template_id, outline, outline_error = _run_async(_run())
-        if outline is None:
-            return ToolResult(
-                success=False, error=f"outline_failed: {outline_error}"
-            )
-        return ToolResult(
-            success=True,
-            content={
-                "title": outline.title,
-                "template_id": chosen_template_id,
-                "paper_count": len(papers),
-                "sections": [
-                    {
-                        "id": section.id,
-                        "title": section.title,
-                        "summary": section.summary,
-                        "source_keys": list(section.source_keys),
-                        "order": section.order,
-                    }
-                    for section in outline.sections
-                ],
-                "rejected_keys": list(outline.rejected_keys),
-            },
+        return run_outline(
+            db,
+            project_id,
+            kwargs,
+            get_llm=self._get_llm,
+            passport_rows=self._passport_rows,
         )
 
     def _do_fact_check(

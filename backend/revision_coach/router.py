@@ -35,6 +35,7 @@ class StartCoachRequest(BaseModel):
     project_id: str
     paper_title: str = ""
     roadmap: List[str] = Field(default_factory=list)
+    max_rounds: Optional[int] = Field(default=None, ge=1, le=5)
 
 
 class CoachTurnRequest(BaseModel):
@@ -216,6 +217,9 @@ def create_revision_coach_router(
             paper_title=body.paper_title,
             roadmap=body.roadmap,
             llm_call=llm_call,
+            max_rounds=(
+                body.max_rounds if body.max_rounds is not None else MAX_REVISION_ROUNDS
+            ),
         )
         await session_store.save(session)
         return _to_response(session)
@@ -349,7 +353,7 @@ def _to_response(session: RevisionSession) -> RevisionSessionDTO:
         paper_title=data["paper_title"],
         status=data["status"],
         current_round=data["current_round"],
-        max_rounds=MAX_REVISION_ROUNDS,
+        max_rounds=data.get("max_rounds", MAX_REVISION_ROUNDS),
         roadmap=data["roadmap"],
         turns=[CoachTurnDTO(**turn) for turn in data["turns"]],
         rounds=[RevisionRoundDTO(**round_) for round_ in data["rounds"]],

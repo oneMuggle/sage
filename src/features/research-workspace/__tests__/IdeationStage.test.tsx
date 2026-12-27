@@ -383,3 +383,43 @@ describe('IdeationStage 轮次上限细节', () => {
     expect(screen.getByText('10/10 轮')).toBeInTheDocument();
   });
 });
+
+describe('IdeationStage 收敛提示', () => {
+  const baseTurns = [
+    { role: 'agent', content: 'a', turn_number: 1, detected_intent: null },
+    { role: 'user', content: 'b', turn_number: 2, detected_intent: null },
+    { role: 'agent', content: 'c', turn_number: 3, detected_intent: 'converging' },
+  ];
+
+  it('converging 状态展示收敛提示条', () => {
+    useIdeationStore.setState({
+      sessionId: 's1',
+      status: 'converging',
+      turns: baseTurns,
+      brief: null,
+      isLoading: false,
+      error: null,
+      maxTurns: 10,
+      maxTurnsCeiling: 40,
+    });
+    useResearchWorkspaceStore.setState({ activeProjectId: 'p1' });
+    render(<IdeationStage />);
+    expect(screen.getByText(/对话已进入收敛（判据达标）/)).toBeInTheDocument();
+  });
+
+  it('exploring 状态不展示收敛提示条', () => {
+    useIdeationStore.setState({
+      sessionId: 's1',
+      status: 'exploring',
+      turns: baseTurns,
+      brief: null,
+      isLoading: false,
+      error: null,
+      maxTurns: 10,
+      maxTurnsCeiling: 40,
+    });
+    useResearchWorkspaceStore.setState({ activeProjectId: 'p1' });
+    render(<IdeationStage />);
+    expect(screen.queryByText(/对话已进入收敛/)).not.toBeInTheDocument();
+  });
+});
