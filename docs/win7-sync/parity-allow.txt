@@ -352,3 +352,35 @@ backend/tests/unit/test_browser_session_ownership.py
 backend/office/models/_excel.py
 backend/office/models/_shared.py
 backend/office/excel_recalc.py
+
+# ==== 2026-12-27 #4030 全量合并后 parity 收口：已审阅的 win7 必要差异（21 项） ====
+# main@983dacf1b → release/win7 全量同步（#4030，736ab533c）后 parity 实测 real=21，
+# 逐项审阅均属 win7 必要差异（非漏合入），按类登记：
+# -- win7 轨道指向/环境差异：发布说明 workflow 指向 release/win7、ChangelogTab 链接指向 win7、
+#    sage-web.bat 的 conda 环境名、featureFlag 仅匹配 -win7 tag、generate-release-notes 的 hasContent 跳过 --
+.github/workflows/generate-release-notes.yml
+scripts/generate-release-notes.mjs
+scripts/sage-web.bat
+src/pages/Help/ChangelogTab.tsx
+electron/update/featureFlag.ts
+# -- pydantic v1 适配：svg_slides 显式 422（v1 min_length 不作用于 list）、prompt_routes _constrained_list 双版本范式 --
+backend/api/presentation_routes.py
+backend/api/prompt_routes.py
+# -- py38 typing/语法回写：Union/List（Optional[List] 等未归一形态）、with(...) 嵌套 --
+backend/auth_gateway/store.py
+backend/design/design_studio.py
+backend/research_pipeline/integrity_modes.py
+backend/tests/unit/test_evolution_registry.py
+# -- win7 测试/架构差异：ppt_master 3.9+ 解释器探测与 skipif、evolution trigger 的 MemoryLifecycleManager 接线、
+#    browser_launcher 桩 / offline 气隙 fixture、win7 独有质量合并与 craft 测试 --
+backend/services/ppt_master_adapter.py
+backend/tests/integration/test_evolution_trigger_wiring.py
+backend/tests/presentation/test_ppt_master_adapter.py
+backend/tests/presentation/test_ppt_master_real_smoke.py
+backend/tests/unit/test_browser_firefox.py
+backend/tests/unit/test_browser_login_parallel.py
+backend/tests/unit/test_design_studio.py
+backend/tests/unit/test_evolution_tasks.py
+backend/tests/unit/test_firefox_cookie_compat.py
+# -- 仅 prettier 换行差异（main 侧压成一行），语义完全一致 --
+src/shared/api/scheduledClient.ts

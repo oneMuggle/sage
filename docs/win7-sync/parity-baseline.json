@@ -1,8 +1,8 @@
 {
-  "real": 7,
+  "real": 0,
   "main_only": 0,
-  "actionable": 7,
-  "updated_at": "2026-11-25",
-  "updated_by": "Word 样式模板 M2（#3265）+ Design Studio Office（#3280）+ 记忆系统 P0（#3277）三批 win7 同步后实测",
-  "note": "actionable = real + main-only。棘轮：超过该值 CI fail；收敛后请下调本文件。main-only=0 —— main 侧增量（M2/M7/记忆 P0/附件错误透传等）已全部同步到 release/win7。real=7 为 design_studio(2)+firefox/browser(2)+memory evolution(1)+prompt_routes(1)+sage-web.bat(1)，均属已审计的 win7 必要差异。"
+  "actionable": 0,
+  "updated_at": "2026-12-27",
+  "updated_by": "#4030 main@983dacf1b → release/win7 全量合并后 parity 收口（21 项 win7 必要差异已登记 parity-allow.txt）",
+  "note": "actionable = real + main-only。棘轮：超过该值 CI fail；收敛后请下调本文件。基线为 main@983dacf1b 时点实测：unmerged=0 / main-only=0 / real=0（原 real=7 的 design_studio/firefox/prompt_routes/sage-web.bat 等 7 项与 #4030 合并后新增 14 项一并在 2026-12-27 审阅登记进 parity-allow.txt）。"
 }
