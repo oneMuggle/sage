@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Optional
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -52,7 +53,7 @@ def stub_drive():
         yield mock_drive
 
 
-async def _create_goal(client: AsyncClient, session_id: str | None = None) -> str:
+async def _create_goal(client: AsyncClient, session_id: Optional[str] = None) -> str:
     """建一个目标并返回其 id。"""
     payload = {"name": "续跑目标", "description": "TEC M1 集成测试"}
     if session_id is not None:

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import pytest
 
@@ -43,7 +43,7 @@ class _FakeRegistry:
 
     def __init__(self, stalled: List[_FakeLane]):
         self._stalled = stalled
-        self.failed_lanes: List[tuple[str, Optional[str]]] = []
+        self.failed_lanes: List[Tuple[str, Optional[str]]] = []
 
     def get_stalled_lanes(self, stalled_after_ms: int = 300_000) -> List[Lane]:
         return self._stalled  # type: ignore[return-value]

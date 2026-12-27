@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 import pytest
 
@@ -28,30 +29,30 @@ class FakeAdapter:
 
     def __init__(
         self,
-        quality: QualityOutcome | None = None,
-        convert_error: Exception | None = None,
-        quality_error: Exception | None = None,
-        apply_error: Exception | None = None,
-        narration_error: Exception | None = None,
+        quality: Optional[QualityOutcome] = None,
+        convert_error: Optional[Exception] = None,
+        quality_error: Optional[Exception] = None,
+        apply_error: Optional[Exception] = None,
+        narration_error: Optional[Exception] = None,
     ) -> None:
         self._quality = quality or _passed_quality()
         self._convert_error = convert_error
         self._quality_error = quality_error
         self._apply_error = apply_error
         self._narration_error = narration_error
-        self.quality_calls: list[Path] = []
-        self.convert_calls: list[tuple[Path, Path]] = []
-        self.convert_motions: list[MotionOptions | None] = []
-        self.convert_narration: list[tuple[object, bool]] = []
-        self.apply_calls: list[tuple[Path, list[Path]]] = []
-        self.narration_calls: list[tuple[Path, str, str, str, str]] = []
-        self.seen_svgs: list[str] = []
+        self.quality_calls: List[Path] = []
+        self.convert_calls: List[Tuple[Path, Path]] = []
+        self.convert_motions: List[Optional[MotionOptions]] = []
+        self.convert_narration: List[Tuple[object, bool]] = []
+        self.apply_calls: List[Tuple[Path, List[Path]]] = []
+        self.narration_calls: List[Tuple[Path, str, str, str, str]] = []
+        self.seen_svgs: List[str] = []
         # 质量门禁时刻 / 转换时刻的 notes 目录快照（用于验证写入时机）
-        self.notes_at_quality: dict[str, str] | None = None
-        self.notes_at_convert: dict[str, str] | None = None
+        self.notes_at_quality: Optional[Dict[str, str]] = None
+        self.notes_at_convert: Optional[Dict[str, str]] = None
 
     @staticmethod
-    def _read_notes(project_dir: Path) -> dict[str, str]:
+    def _read_notes(project_dir: Path) -> Dict[str, str]:
         notes_dir = Path(project_dir) / "notes"
         if not notes_dir.is_dir():
             return {}
@@ -76,7 +77,7 @@ class FakeAdapter:
         project_dir: Path,
         output_path: Path,
         *,
-        motion: MotionOptions | None = None,
+        motion: Optional[MotionOptions] = None,
         narration_audio_dir=None,
         use_narration_timings: bool = False,
     ) -> ConversionOutcome:

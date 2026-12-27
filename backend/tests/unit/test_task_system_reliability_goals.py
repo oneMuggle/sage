@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, List
 from unittest.mock import MagicMock
 
 import pytest
@@ -171,7 +171,7 @@ class TestSchedulerSingleFlight:
             idle_detector=MagicMock(),
             condition_evaluator=MagicMock(),
         )
-        calls: list[int] = []
+        calls: List[int] = []
 
         async def _slow_tick() -> None:
             calls.append(1)

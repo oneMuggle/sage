@@ -34,6 +34,7 @@ export const enChatAndSider = {
   'sidebar.nav.scheduled': 'Scheduled',
   'sidebar.nav.specialists': 'Specialists',
   'sidebar.nav.orchestration': 'Orchestration',
+  'sidebar.nav.hive': 'Hive',
   'sidebar.nav.arena': 'Arena',
   'sidebar.nav.help': 'Help',
   'sidebar.group.core': 'Core',

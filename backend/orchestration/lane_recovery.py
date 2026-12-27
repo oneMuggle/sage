@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Set
 
 from backend.data.database import get_database
 from backend.data.orch_run_repo import OrchRunRepository
@@ -110,7 +110,7 @@ def reconcile_orphaned_lanes(
     orphaned_lane_ids: List[str] = []
     resumed_task_ids: List[str] = []
     exhausted_task_ids: List[str] = []
-    affected_run_ids = set()
+    affected_run_ids: Set[str] = set()
     for lane in stalled:
         if lane.status != LaneStatus.RUNNING:
             # get_stalled_lanes 已过滤，但防御性再判一次

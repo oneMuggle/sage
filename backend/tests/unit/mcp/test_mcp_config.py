@@ -22,6 +22,12 @@ from backend.mcp.config import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _pin_secret_scheme(monkeypatch):
+    """固定 SecretBox scheme，避免落盘加密测试触达真实 OS 密钥库。"""
+    monkeypatch.setenv("SAGE_SECRET_SCHEME", "test")
+
+
 class TestValidate:
     def test_valid_config_is_frozen(self):
         c = validate_server_config(name="srv-1", command="node", args=("a.js",))

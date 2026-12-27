@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
+from typing import List
 
 import pytest
 
@@ -332,10 +333,10 @@ _FORBIDDEN_SHORT = {
 }
 
 
-def _forbidden_imports(src: str) -> list[str]:
+def _forbidden_imports(src: str) -> List[str]:
     """解析源码，返回命中的禁用导入描述；空列表表示守卫通过。"""
     tree = ast.parse(src)
-    hits: list[str] = []
+    hits: List[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:

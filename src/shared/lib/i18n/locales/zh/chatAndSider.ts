@@ -33,6 +33,7 @@ export const zhChatAndSider = {
   'sidebar.nav.scheduled': '定时任务',
   'sidebar.nav.specialists': '专家',
   'sidebar.nav.orchestration': '编排',
+  'sidebar.nav.hive': '群协作',
   'sidebar.nav.arena': 'Arena',
   'sidebar.nav.help': '帮助',
   'sidebar.group.core': '核心',

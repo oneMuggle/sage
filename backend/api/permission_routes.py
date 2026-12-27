@@ -48,6 +48,7 @@ from pydantic import BaseModel, Field
 
 from backend.data.settings_repo import SettingsRepository
 from backend.domain.tool_names import (
+    MCP_TOOL_PREFIX,
     PLUGIN_TOOL_PREFIX,
     is_plugin_tool_reference,
     plugin_tool_belongs_to_plugin,
@@ -657,8 +658,9 @@ def _derive_remembered_pattern(
     """remember 时的 pattern 安全派生（持久化/会话共用）。
 
     派生失败返回 None（只记 warning，调用方一律降级为不
-    记住）：工具范围含 fnmatch 元字符（FIX-3，防 ``*``
-    落成永久 allow-all），或整插件范围拿不到待审批请求
+    记住）：MCP 外部工具一律不记住（``mcp__`` 前缀，保持逐次确认）；
+    工具范围含 fnmatch 元字符（FIX-3，防 ``*``
+    落成永久 allow-all）；或整插件范围拿不到待审批请求
     自带的服务端权威插件名 / 工具不属于该插件（R95）。
     客户端在两种范围下都没有 pattern 表达能力。
     """
@@ -675,6 +677,12 @@ def _derive_remembered_pattern(
             )
             return None
         return pattern
+    if tool_name.startswith(MCP_TOOL_PREFIX):
+        logger.warning(
+            "MCP 外部工具不支持记住审批（保持逐次确认）: tool_name=%r",
+            tool_name,
+        )
+        return None
     if _FNMATCH_METACHAR_RE.search(tool_name):
         logger.warning(
             "拒绝持久化含 fnmatch 元字符的审批规则（降级为不记住）: tool_name=%r",

@@ -16,7 +16,7 @@ import time
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict
 from unittest.mock import MagicMock
 
 import pytest
@@ -273,7 +273,7 @@ class TestSchedulerOccurrenceWiring:
             task, occurrence_run_id=make_run_id(task.id, slot), scheduled_at=slot
         )
 
-        snapshot: dict[str, Any] = scheduler_service.get_doctor_snapshot()
+        snapshot: Dict[str, Any] = scheduler_service.get_doctor_snapshot()
 
         assert snapshot["recent_occurrences"]
         assert snapshot["occurrence_status_counts"].get(STATUS_COMPLETED, 0) >= 1

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -37,7 +38,7 @@ def _make_skill(
     tmp_path: Path,
     *,
     guard_exit: int = 0,
-    report: dict | None = _PASS_REPORT,
+    report: Optional[dict] = _PASS_REPORT,
     converter_ok: bool = True,
     converter_delay: float = 0.0,
     apply_ok: bool = True,

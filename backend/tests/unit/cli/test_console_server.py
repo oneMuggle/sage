@@ -105,6 +105,35 @@ def test_start_spawns_with_token_port_and_writes_state(tmp_path, monkeypatch):
     assert not (tmp_path / "console-server.json").exists()
 
 
+def test_start_uses_configured_backend_host(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_pick(preferred, *, is_free=None, attempts=10):
+        seen["is_free"] = is_free
+        return 9150
+
+    monkeypatch.setattr(console_server, "pick_port", fake_pick)
+    spawned = {}
+
+    def fake_spawn(args, **kwargs):
+        spawned["kwargs"] = kwargs
+        return FakeProc()
+
+    manager = _manager(
+        tmp_path,
+        spawn=fake_spawn,
+        health_probe=lambda url: True,
+        sleep=lambda _: None,
+        clock=lambda: 0.0,
+    )
+    manager.environ["SAGE_BACKEND_HOST"] = "192.168.1.10"
+    handle = manager.start()
+
+    assert handle.base_url == "http://192.168.1.10:9150"
+    assert spawned["kwargs"]["env"]["BACKEND_URL"] == "http://192.168.1.10:9150"
+    assert callable(seen["is_free"])
+
+
 def test_start_attaches_without_spawning(tmp_path):
     manager = _manager(
         tmp_path,

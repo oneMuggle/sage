@@ -39,6 +39,7 @@ from typing import (
 )
 
 from backend.domain.tool_names import (
+    MCP_TOOL_PREFIX,
     PLUGIN_TOOL_PREFIX,
     is_plugin_tool_wildcard,
     plugin_tool_belongs_to_plugin,
@@ -322,10 +323,12 @@ _VALID_RULE_DECISIONS = ("allow", "deny", "ask")
 def classify_tool(tool_name: str) -> ToolCapability:
     """查表返回工具能力；内置工具由覆盖守卫保证全部登记。
 
-    未登记工具回退 ``WRITE``（fail-safe）；``plugin__`` 前缀的动态插件
-    工具统一归 ``EXECUTE``。
+    未登记工具回退 ``WRITE``（fail-safe）；``plugin__`` 前缀的动态插件工具
+    与 ``mcp__`` 前缀的外部 MCP 工具统一归 ``EXECUTE``（对机器外产生动作，
+    按执行面走模式矩阵：read_only 拒绝、workspace_write / prompt 逐次审批、
+    full_access 放行）。
     """
-    if tool_name.startswith(PLUGIN_TOOL_PREFIX):
+    if tool_name.startswith((PLUGIN_TOOL_PREFIX, MCP_TOOL_PREFIX)):
         return ToolCapability.EXECUTE
     return TOOL_CAPABILITIES.get(tool_name, DEFAULT_TOOL_CAPABILITY)
 

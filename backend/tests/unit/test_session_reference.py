@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from backend.orchestration.session_reference import (
     SessionReference,
@@ -33,7 +34,7 @@ class ObjectSession:
     id: str
     title: str
     created_at: int
-    updated_at: int | None = None
+    updated_at: Optional[int] = None
 
 
 def _session(sid, title, days_ago=0):

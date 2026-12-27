@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import List, Optional, Tuple
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,18 +38,18 @@ def _template(kind: str, template_id: str) -> TemplateEntry:
 class FakeService:
     def __init__(
         self,
-        result: RenderResult | None = None,
-        render_error: Exception | None = None,
-        env_error: Exception | None = None,
+        result: Optional[RenderResult] = None,
+        render_error: Optional[Exception] = None,
+        env_error: Optional[Exception] = None,
     ) -> None:
         self._result = result or RenderResult(success=True, quality_passed=True)
         self._render_error = render_error
         self._env_error = env_error
-        self.render_svgs_calls: list[tuple[list[str], Path, list[Path], object]] = []
-        self.render_project_calls: list[tuple[Path, Path, list[Path]]] = []
-        self.convert_document_calls: list[tuple[Path, Path, str]] = []
-        self._convert_document_result: dict | None = None
-        self._convert_document_error: Exception | None = None
+        self.render_svgs_calls: List[Tuple[List[str], Path, List[Path], object]] = []
+        self.render_project_calls: List[Tuple[Path, Path, List[Path]]] = []
+        self.convert_document_calls: List[Tuple[Path, Path, str]] = []
+        self._convert_document_result: Optional[dict] = None
+        self._convert_document_error: Optional[Exception] = None
 
     def check_environment(self) -> dict:
         if self._env_error is not None:
@@ -99,12 +100,12 @@ class FakeService:
 class FakeRegistry:
     def __init__(
         self,
-        entries: list[TemplateEntry] | None = None,
-        list_error: Exception | None = None,
-        refresh_error: Exception | None = None,
+        entries: Optional[List[TemplateEntry]] = None,
+        list_error: Optional[Exception] = None,
+        refresh_error: Optional[Exception] = None,
         refresh_count: int = 0,
-        resolve_error: Exception | None = None,
-        resolve_result: list[Path] | None = None,
+        resolve_error: Optional[Exception] = None,
+        resolve_result: Optional[List[Path]] = None,
     ) -> None:
         self._entries = entries or []
         self._list_error = list_error
@@ -113,14 +114,14 @@ class FakeRegistry:
         self._resolve_error = resolve_error
         self._resolve_result = resolve_result or []
         self.ensure_fresh_calls = 0
-        self.list_calls: list[str | None] = []
+        self.list_calls: List[Optional[str]] = []
         self.refresh_calls = 0
-        self.resolve_calls: list[list[str]] = []
+        self.resolve_calls: List[List[str]] = []
 
     def ensure_fresh(self) -> None:
         self.ensure_fresh_calls += 1
 
-    def list_templates(self, kind=None) -> list[TemplateEntry]:
+    def list_templates(self, kind=None) -> List[TemplateEntry]:
         self.list_calls.append(kind)
         if self._list_error is not None:
             raise self._list_error
@@ -141,7 +142,7 @@ class FakeRegistry:
 
 @pytest.fixture()
 def client(monkeypatch: pytest.MonkeyPatch):
-    def _install(service: FakeService, registry: FakeRegistry | None = None) -> TestClient:
+    def _install(service: FakeService, registry: Optional[FakeRegistry] = None) -> TestClient:
         monkeypatch.setattr(routes, "_service", service)
         monkeypatch.setattr(routes, "_registry", registry or FakeRegistry())
         return TestClient(app)

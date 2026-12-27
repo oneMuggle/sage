@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import List, Optional, Tuple
+
 import pytest
 
 from backend.api.chat_stream_support import deliver_pending_agent_notes
@@ -24,13 +26,13 @@ class _FakeAgent:
     def __init__(self, accept: bool = True, raise_on_inject: bool = False) -> None:
         self.accept = accept
         self.raise_on_inject = raise_on_inject
-        self.notes: list[tuple[str, str | None]] = []
+        self.notes: List[Tuple[str, Optional[str]]] = []
         self.ack_hook = None
 
     def set_delivery_ack(self, hook) -> None:
         self.ack_hook = hook
 
-    def inject_system_note(self, note: str, delivery_id: str | None = None) -> bool:
+    def inject_system_note(self, note: str, delivery_id: Optional[str] = None) -> bool:
         if self.raise_on_inject:
             raise RuntimeError("inject boom")
         if not self.accept:

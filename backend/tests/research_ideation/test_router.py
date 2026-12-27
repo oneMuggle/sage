@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from typing import Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -53,8 +54,8 @@ def client(mock_repo, mock_agent):
 def _session(
     *,
     status: UserIntent = UserIntent.EXPLORING,
-    turns: tuple[IdeationTurn, ...] = (),
-    brief: RQBrief | None = None,
+    turns: Tuple[IdeationTurn, ...] = (),
+    brief: Optional[RQBrief] = None,
 ) -> IdeationSession:
     return IdeationSession(
         id=uuid.uuid4(),

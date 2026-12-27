@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 from unittest.mock import patch
 
 import pytest
@@ -75,12 +75,12 @@ class FakeTargetRepo:
     """内存态 ``SessionTargetRepository`` 替身，可记录调用。"""
 
     def __init__(self) -> None:
-        self.rows: dict[str, _FakeTarget] = {}
+        self.rows: Dict[str, _FakeTarget] = {}
         self.claim_attempts: List[str] = []
         self.releases: List[str] = []
-        self.phase_writes: List[tuple[str, str]] = []
+        self.phase_writes: List[Tuple[str, str]] = []
         self.continued_touches: List[str] = []
-        self.heartbeats: List[tuple[str, int]] = []
+        self.heartbeats: List[Tuple[str, int]] = []
 
     def upsert(self, session_id: str, goal_id: str, phase: str = PHASE_ACTIVE) -> SessionTarget:
         now = utc_now()

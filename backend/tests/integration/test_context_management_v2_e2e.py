@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import List
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -28,7 +29,7 @@ from backend.tools.session_search_tool import SessionSearchTool
 # ─────────────────────────────────────────────────────────────────────
 
 
-def _make_messages(n: int, content_len: int = 200) -> list[dict]:
+def _make_messages(n: int, content_len: int = 200) -> List[dict]:
     """构造 n 条交替 user/assistant 消息，每条约 content_len 字符。"""
     msgs = []
     roles = ["user", "assistant"]
@@ -39,7 +40,7 @@ def _make_messages(n: int, content_len: int = 200) -> list[dict]:
     return msgs
 
 
-def _make_tool_messages(n_pairs: int, result_len: int = 500) -> list[dict]:
+def _make_tool_messages(n_pairs: int, result_len: int = 500) -> List[dict]:
     """构造 n_pairs 对 tool_call + tool 消息。"""
     msgs = [{"role": "user", "content": "请执行操作"}]
     for i in range(n_pairs):

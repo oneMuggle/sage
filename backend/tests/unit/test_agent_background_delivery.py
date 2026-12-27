@@ -7,6 +7,7 @@ delivered 由 drain 回执标记，不在生产端立即标记。
 from __future__ import annotations
 
 import asyncio
+from typing import List, Optional, Tuple
 
 import pytest
 
@@ -25,7 +26,7 @@ def _db(tmp_path, monkeypatch):
 
 
 class _FakeTool:
-    def __init__(self, result: ToolResult | None = None, exc: Exception | None = None):
+    def __init__(self, result: Optional[ToolResult] = None, exc: Optional[Exception] = None):
         self._result = result
         self._exc = exc
 
@@ -39,13 +40,13 @@ class _FakeTool:
 class _FakeAgent:
     def __init__(self, accept: bool = True) -> None:
         self.accept = accept
-        self.notes: list[tuple[str, str | None]] = []
+        self.notes: List[Tuple[str, Optional[str]]] = []
         self.ack_hook = None
 
     def set_delivery_ack(self, hook) -> None:
         self.ack_hook = hook
 
-    def inject_system_note(self, note: str, delivery_id: str | None = None) -> bool:
+    def inject_system_note(self, note: str, delivery_id: Optional[str] = None) -> bool:
         if not self.accept:
             return False
         self.notes.append((note, delivery_id))

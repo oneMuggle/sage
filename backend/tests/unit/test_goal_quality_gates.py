@@ -14,7 +14,7 @@ lint / 构建），失败输出直接驱动下一轮；连续同一门禁失败�
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Dict, Optional
 
 import pytest
 
@@ -43,7 +43,7 @@ pytestmark = pytest.mark.unit
 
 
 def _goal(**kwargs: Any) -> Goal:
-    base: dict[str, Any] = {"id": "goal-gates", "name": "n", "description": "d"}
+    base: Dict[str, Any] = {"id": "goal-gates", "name": "n", "description": "d"}
     base.update(kwargs)
     return Goal(**base)
 
@@ -256,7 +256,7 @@ class TestGateFeedback:
     def test_gate_attempt_streak(self) -> None:
         fp = gate_fingerprint("pytest -q")
 
-        def _round(n: int, fingerprint: str | None) -> ExecutionRound:
+        def _round(n: int, fingerprint: Optional[str]) -> ExecutionRound:
             return ExecutionRound(
                 round_number=n,
                 started_at=utc_now(),

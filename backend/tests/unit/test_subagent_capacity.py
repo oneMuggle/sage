@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import List
 
 import pytest
 
@@ -43,7 +44,7 @@ def test_global_concurrency_cap_queues_extra_seats():
     async def scenario():
         gov = SubagentCapacityGovernor(max_concurrent=2)
         gate = asyncio.Event()
-        entered: list[int] = []
+        entered: List[int] = []
 
         async def worker(idx: int) -> None:
             async with gov.seat("run-a"):
@@ -73,7 +74,7 @@ def test_global_concurrency_cap_queues_extra_seats():
 def test_release_hands_off_slot_to_next_waiter_fifo():
     async def scenario():
         gov = SubagentCapacityGovernor(max_concurrent=1)
-        order: list[str] = []
+        order: List[str] = []
         gates = {name: asyncio.Event() for name in ("first", "second", "third")}
 
         async def worker(name: str) -> None:
@@ -102,7 +103,7 @@ def test_cancel_waiting_task_does_not_leak_seat():
     async def scenario():
         gov = SubagentCapacityGovernor(max_concurrent=1)
         holder_gate = asyncio.Event()
-        entered: list[str] = []
+        entered: List[str] = []
 
         async def holder() -> None:
             async with gov.seat("run-cancel"):
