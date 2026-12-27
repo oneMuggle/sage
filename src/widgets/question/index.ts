@@ -6,6 +6,8 @@ export { QuestionDock } from './QuestionDock';
 export type { QuestionDockProps } from './QuestionDock';
 export { QuestionForm } from './QuestionForm';
 export type { QuestionFormProps } from './QuestionForm';
+export { QuestionnairePanel } from './QuestionnairePanel';
+export type { QuestionnairePanelProps } from './QuestionnairePanel';
 
 export interface QuestionBarrelAuditInput {
   exportedSymbols: string[];

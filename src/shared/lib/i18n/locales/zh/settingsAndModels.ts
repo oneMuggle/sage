@@ -389,6 +389,9 @@ export const zhSettingsAndModels = {
   'question.dock.collapse': '收起',
   'question.batch.progress': '第 {n}/{total} 题',
   'question.subagent.from': '来自子任务',
+  'question.questionnaire.prev': '上一题',
+  'question.questionnaire.next': '下一题',
+  'question.questionnaire.submit': '提交全部',
 
   // ─── M1 设置：工具权限 ────────────
   'settings.font.ui': '界面字体',

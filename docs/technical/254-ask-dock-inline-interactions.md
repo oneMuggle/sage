@@ -78,7 +78,7 @@
 
 ## 八、边界与后续里程碑
 
-- **后续**：多题一次问卷面板（当前为逐题 + 进度 chip）；回答写回为持久用户气泡（当前为工具卡内只读记录）；ZCode 式隐藏宽限 + snooze。审批/步骤确认 Dock 化已于同日下午落地（见 §九）。
+- **后续**：回答写回为持久用户气泡（当前为工具卡内只读记录）；ZCode 式隐藏宽限 + snooze。审批/步骤确认 Dock 化见 §九；多题一次问卷面板见 §十（2026-12-26 均已落地）。
 - **棘轮**：`architecture-baseline.json` 已按协议 bump `src/pages/Chat.tsx`(924)、`src/shared/api/types/chatAndEventTypes.ts`(1306)、`backend/orchestration/plan_preflight.py`(964)；`agent.py` 净缩 1 行。
 - **测试**：`QuestionDock.test.tsx`（7）、`AskQuestionRenderer.test.tsx`（10）、`QuestionDialog.test.tsx`（37，含 6 新）、`questionState.test.ts`（+4）、`PendingInteractionBanner.test.tsx`（+2）、`RunSummaryPanel.test.tsx`（+3）、后端 `test_timed_ask.py`（26，含 3 新）、`test_plan_preflight_clarify_batch.py`（1）。
 
@@ -98,3 +98,14 @@
 - **PendingInteractionBanner 不改**：审批行保留（提供「剩余 m:ss」倒计时 —— ApprovalForm 无倒计时）。
 - **Chat.tsx** 挂载顺序 `ApprovalDock` → `QuestionDock` → `PendingInteractionBanner`（审批 > 提问优先级）；棘轮 bump `src/pages/Chat.tsx` 924→926。
 - 测试：`ApprovalDock.test.tsx`（8）、`ApprovalDialog.test.tsx` +2（让位）、`permissionState.test.ts` +3、`StepConfirmDialog.test.tsx` +1。
+
+## 十、多题一次问卷面板（2026-12-26 续）
+
+澄清预检（`plan_preflight._clarify`）从「发一题 → 等一题 → 再发下一题」改为**一次问卷**：
+
+- **后端**：`_clarify` 创建全部 `QuestionRequest`（带 `batch_index/batch_total`）→ 逐条 emit `ask_user_question` → `asyncio.gather(gate.request(req, timeout))` 并发等待（每请求独立超时 fail-open；entry 归类逻辑不变；兼容 py38 —— 不用 `zip(strict=)`）。
+- **前端 store**：`questionState.batchBySession`（`batchForSession` 取值）—— 仅 `batch_total>1` 的载荷按 `request_id` 去重、按 `batch_index` 排序积累；`resolve`/`resolveOnStreamEnd`/`resolveRequest` 同步清理批次（既有单题路径零改动）。
+- **新组件 `QuestionnairePanel`**（`src/widgets/question/QuestionnairePanel.tsx`）：单面板 stepper —— 第 n/N 题 + 进度点、上一题/下一题、草稿按题保留（selected/custom）、末题「提交全部」；提交对每题调一次既有 `questions_answer`（未作答题空答案 = skipped 语义，与单题 Escape 一致），全部 invoke 完成后统一 `resolveRequest`。
+- **宿主**：`QuestionDock`（`batch` 长度 >1 → `question-questionnaire`，不做 slim 折叠）；浮动 `QuestionDialog` 同分支（`question-dialog`）。
+- **测试**：后端 `test_clarify_emits_all_questions_before_awaiting_answers`（waiter 仅在两条事件均已发射且 gate 同时挂起 ≥2 时应答 —— 旧串行实现必超时失败）；前端 `QuestionnairePanel.test.tsx`（3）、`questionState.test.ts` +5、`QuestionDock` +1、`QuestionDialog` +1。
+- **棘轮 bump**：`backend/orchestration/plan_preflight.py` 964→973。

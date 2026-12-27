@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { UserQuestion } from '../../../shared/api';
 import {
+  batchForSession,
   buildQuestionStateAuditJson,
   buildQuestionStateAuditSnapshot,
   isKeptForLateAnswer,
@@ -272,5 +273,85 @@ describe('dockSessionId / questionForSession (2026-12-26)', () => {
     useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-a' }), 'sess-A');
     useQuestionState.getState().resolveRequest('q-a');
     expect(useQuestionState.getState().dockSessionId).toBe('sess-A');
+  });
+});
+
+describe('batchBySession (2026-12-26 一次问卷)', () => {
+  beforeEach(() => {
+    useQuestionState.setState({
+      currentQuestion: null,
+      pendingBySession: {},
+      batchBySession: {},
+      dockSessionId: null,
+    });
+  });
+
+  it('accumulates batch questions sorted by batch_index', () => {
+    // 乱序到达仍按 batch_index 排序
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'q-1', batch_index: 1, batch_total: 3 }), 'sess-A');
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'q-0', batch_index: 0, batch_total: 3 }), 'sess-A');
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'q-2', batch_index: 2, batch_total: 3 }), 'sess-A');
+    const batch = batchForSession(useQuestionState.getState(), 'sess-A');
+    expect(batch?.map((q) => q.request_id)).toEqual(['q-0', 'q-1', 'q-2']);
+  });
+
+  it('ignores non-batch payloads and single-question batches', () => {
+    useQuestionState.getState().setFromEvent(makeQuestion({ request_id: 'q-single' }), 'sess-A');
+    useQuestionState
+      .getState()
+      .setFromEvent(
+        makeQuestion({ request_id: 'q-b01', batch_index: 0, batch_total: 1 }),
+        'sess-A',
+      );
+    expect(batchForSession(useQuestionState.getState(), 'sess-A')).toBeNull();
+  });
+
+  it('resolveRequest removes the member from the batch', () => {
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'q-0', batch_index: 0, batch_total: 2 }), 'sess-A');
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'q-1', batch_index: 1, batch_total: 2 }), 'sess-A');
+    useQuestionState.getState().resolveRequest('q-0');
+    expect(
+      batchForSession(useQuestionState.getState(), 'sess-A')?.map((q) => q.request_id),
+    ).toEqual(['q-1']);
+    useQuestionState.getState().resolveRequest('q-1');
+    expect(batchForSession(useQuestionState.getState(), 'sess-A')).toBeNull();
+  });
+
+  it('resolve(session) drops the session batch and resolve() clears all', () => {
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'q-a0', batch_index: 0, batch_total: 2 }), 'sess-A');
+    useQuestionState
+      .getState()
+      .setFromEvent(makeQuestion({ request_id: 'q-b0', batch_index: 0, batch_total: 2 }), 'sess-B');
+    useQuestionState.getState().resolve('sess-A');
+    expect(batchForSession(useQuestionState.getState(), 'sess-A')).toBeNull();
+    expect(batchForSession(useQuestionState.getState(), 'sess-B')).not.toBeNull();
+    useQuestionState.getState().resolve();
+    expect(batchForSession(useQuestionState.getState(), 'sess-B')).toBeNull();
+  });
+
+  it('resolveOnStreamEnd clears unanswered batches (wait not timed out yet)', () => {
+    useQuestionState.getState().setFromEvent(
+      makeQuestion({
+        request_id: 'q-s0',
+        batch_index: 0,
+        batch_total: 2,
+        created_at: Date.now() / 1000,
+      }),
+      'sess-A',
+    );
+    useQuestionState.getState().resolveOnStreamEnd('sess-A');
+    expect(batchForSession(useQuestionState.getState(), 'sess-A')).toBeNull();
   });
 });
