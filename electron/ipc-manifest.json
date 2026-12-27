@@ -354,6 +354,7 @@
     "report_generate": { "method": "POST", "path": "/api/v1/reports/generate" },
     "report_get": { "method": "GET", "path": "/api/v1/reports/{id}" },
     "report_list": { "method": "GET", "path": "/api/v1/reports" },
+    "research_ideation_extend": { "method": "POST", "path": "/api/v1/research-ideation/extend" },
     "research_ideation_finalize": { "method": "POST", "path": "/api/v1/research-ideation/finalize" },
     "research_ideation_get": { "method": "GET", "path": "/api/v1/research-ideation/{session_id}" },
     "research_ideation_start": { "method": "POST", "path": "/api/v1/research-ideation/start" },

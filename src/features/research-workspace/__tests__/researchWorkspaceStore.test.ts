@@ -711,6 +711,7 @@ describe('researchWorkspaceStore', () => {
         paper_title: '论文',
         status: 'active',
         current_round: 1,
+        max_rounds: 2,
         roadmap: [],
         turns: [],
         rounds: [],

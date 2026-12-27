@@ -100,7 +100,8 @@ def get_next_stage(
     decision
         REVIEW 阶段的用户决策：``"accept"`` / ``"minor"`` / ``"major"`` / ``"reject"``。
     integrity_passed
-        PRE_INTEGRITY / POST_INTEGRITY 的检查结果。
+        PRE_INTEGRITY / POST_INTEGRITY 的检查结果。REVISION 默认 → POST_INTEGRITY
+        （重审路径须显式指定 target_stage）。
 
     Returns
     -------
@@ -133,6 +134,10 @@ def get_next_stage(
         if decision_lower == "reject":
             raise InvalidPipelineTransition("REJECT 决策终止流水线，无下一阶段")
         raise InvalidPipelineTransition(f"未知决策: {decision}")
+
+    if current == PipelineStage.REVISION:
+        # 默认走终检主路径；重审（→ REVIEW）须显式指定 target_stage
+        return PipelineStage.POST_INTEGRITY
 
     allowed = VALID_TRANSITIONS.get(current, frozenset())
     if len(allowed) == 1:
