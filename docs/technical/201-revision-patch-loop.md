@@ -34,6 +34,8 @@
 | `POST /patches/{patch_id}/apply` | {session_id, draft} → {session, draft}（新稿件） |
 
 业务校验失败 → 409；会话 DTO 增加 `patches`（含 `applied` 便捷字段）。
+2026-12-27 起会话 DTO 另含 `max_rounds`（= `MAX_REVISION_ROUNDS` 单一来源）：前端
+`RevisionStage` 的轮次显示 /「开启第 N 轮」判定 / 达上限文案一律读它，不再硬编码「2 轮」。
 
 ## 四、前端（RevisionStage）
 

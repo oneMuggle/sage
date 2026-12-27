@@ -242,3 +242,12 @@ def test_rest_propose_patch_conflict():
         },
     )
     assert resp.status_code == 409
+
+
+def test_rest_session_exposes_max_rounds():
+    from backend.research_pipeline.pipeline_state_machine import MAX_REVISION_ROUNDS
+
+    client = _client()
+    started = client.post(f"{BASE}/start", json={"project_id": "p1"})
+    assert started.status_code == 200, started.text
+    assert started.json()["max_rounds"] == MAX_REVISION_ROUNDS

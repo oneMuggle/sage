@@ -50,8 +50,20 @@ const DIRECTION_LABEL: Record<string, string> = {
 
 export const IdeationStage = memo(function IdeationStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
-  const { status, turns, brief, isLoading, error, maxTurns, start, sendTurn, finalize, reset } =
-    useIdeationStore();
+  const {
+    status,
+    turns,
+    brief,
+    isLoading,
+    error,
+    maxTurns,
+    maxTurnsCeiling,
+    start,
+    sendTurn,
+    extend,
+    finalize,
+    reset,
+  } = useIdeationStore();
   const recordedBriefRef = useRef<string | null>(null);
 
   // 产物链：RQ Brief 就绪后登记到流水线（按项目+问题去重；失败静默）。
@@ -75,7 +87,9 @@ export const IdeationStage = memo(function IdeationStage() {
       });
   }, [activeProjectId, brief]);
 
-  const handleStart = (direction: string) => start(direction, activeProjectId ?? undefined);
+  const handleStart = (direction: string, maxTurnsChoice: number) =>
+    start(direction, activeProjectId ?? undefined, maxTurnsChoice);
+  const handleExtend = (additionalTurns: number) => extend(additionalTurns);
 
   // P2-3：选题质量门禁存在阻塞问题时禁用阶段推进。
   const gateBlockedReason = gateDisabledReason(brief);
@@ -86,7 +100,7 @@ export const IdeationStage = memo(function IdeationStage() {
         {STATUS_LABEL[status] ?? status}
       </span>
       <span className="text-xs text-text-muted">
-        {turns.length}/{maxTurns} 轮
+        {Math.min(turns.length, maxTurns)}/{maxTurns} 轮
       </span>
     </>
   );
@@ -113,6 +127,9 @@ export const IdeationStage = memo(function IdeationStage() {
           error={error}
           onSend={sendTurn}
           onFinalize={finalize}
+          onExtend={handleExtend}
+          maxTurns={maxTurns}
+          maxTurnsCeiling={maxTurnsCeiling}
         />
       )}
       <StageGateBar disabledReason={gateBlockedReason} confirmLabel="确认构思，进入文献阶段" />
@@ -126,12 +143,13 @@ function IdleView({
   error,
   projectId,
 }: {
-  onStart: (direction: string) => Promise<void>;
+  onStart: (direction: string, maxTurns: number) => Promise<void>;
   isLoading: boolean;
   error: string | null;
   projectId: string | null;
 }) {
   const [direction, setDirection] = useState('');
+  const [maxTurnsChoice, setMaxTurnsChoice] = useState(10);
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
@@ -142,6 +160,19 @@ function IdleView({
           value={direction}
           onChange={(e) => setDirection(e.target.value)}
         />
+        <div className="mt-2 flex items-center gap-2 text-xs text-text-muted">
+          <label htmlFor="ideation-max-turns">构思轮数</label>
+          <select
+            id="ideation-max-turns"
+            className="rounded border border-border bg-surface px-2 py-1 text-xs text-text"
+            value={maxTurnsChoice}
+            onChange={(e) => setMaxTurnsChoice(Number(e.target.value))}
+          >
+            <option value={4}>快速（4 轮）</option>
+            <option value={10}>标准（10 轮）</option>
+            <option value={20}>深入（20 轮）</option>
+          </select>
+        </div>
         {projectId ? (
           <p className="mt-1 text-xs text-text-muted">已绑定项目 {projectId.slice(0, 8)}</p>
         ) : null}
@@ -149,7 +180,7 @@ function IdleView({
         <button
           className="mt-3 rounded bg-primary px-4 py-1.5 text-sm text-white disabled:opacity-50"
           disabled={!direction.trim() || isLoading}
-          onClick={() => void onStart(direction.trim())}
+          onClick={() => void onStart(direction.trim(), maxTurnsChoice)}
         >
           {isLoading ? '启动中...' : '开始构思'}
         </button>
@@ -164,12 +195,18 @@ function ConversationView({
   error,
   onSend,
   onFinalize,
+  onExtend,
+  maxTurns,
+  maxTurnsCeiling,
 }: {
   turns: IdeationTurn[];
   isLoading: boolean;
   error: string | null;
   onSend: (message: string) => Promise<void>;
   onFinalize: () => Promise<void>;
+  onExtend: (additionalTurns: number) => Promise<void>;
+  maxTurns: number;
+  maxTurnsCeiling: number;
 }) {
   return (
     <>
@@ -185,8 +222,11 @@ function ConversationView({
         <TurnInput
           onSend={onSend}
           onFinalize={onFinalize}
+          onExtend={onExtend}
           isLoading={isLoading}
           turnCount={turns.length}
+          maxTurns={maxTurns}
+          maxTurnsCeiling={maxTurnsCeiling}
         />
       </div>
     </>
@@ -211,18 +251,27 @@ function TurnBubble({ turn }: { turn: IdeationTurn }) {
 function TurnInput({
   onSend,
   onFinalize,
+  onExtend,
   isLoading,
   turnCount,
+  maxTurns,
+  maxTurnsCeiling,
 }: {
   onSend: (message: string) => Promise<void>;
   onFinalize: () => Promise<void>;
+  onExtend: (additionalTurns: number) => Promise<void>;
   isLoading: boolean;
   turnCount: number;
+  maxTurns: number;
+  maxTurnsCeiling: number;
 }) {
   const [input, setInput] = useState('');
+  const atCap = turnCount >= maxTurns;
+  const atCeiling = maxTurns >= maxTurnsCeiling;
+  const extendBy = Math.max(1, Math.min(5, maxTurnsCeiling - maxTurns));
 
   const handleSend = () => {
-    if (!input.trim() || isLoading) return;
+    if (!input.trim() || isLoading || atCap) return;
     void onSend(input.trim());
     setInput('');
   };
@@ -241,17 +290,35 @@ function TurnInput({
               handleSend();
             }
           }}
-          disabled={isLoading}
+          disabled={isLoading || atCap}
         />
         <button
           className="rounded bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
-          disabled={!input.trim() || isLoading}
+          disabled={!input.trim() || isLoading || atCap}
           onClick={handleSend}
         >
           发送
         </button>
       </div>
-      {turnCount >= 3 && (
+      {atCap && (
+        <div className="flex items-center justify-between gap-2 rounded border border-warning/40 bg-warning/5 px-2 py-1.5 text-xs text-text">
+          {atCeiling ? (
+            <span>已达全局上限（{maxTurns} 轮），请生成 Brief。</span>
+          ) : (
+            <>
+              <span>已达轮次上限（{maxTurns} 轮），可继续扩展或现在生成 Brief。</span>
+              <button
+                className="rounded border border-primary px-2 py-1 text-primary hover:bg-primary/5 disabled:opacity-50"
+                disabled={isLoading}
+                onClick={() => void onExtend(extendBy)}
+              >
+                再聊 {extendBy} 轮
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {(turnCount >= 3 || atCap) && (
         <button
           className="self-end rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5 disabled:opacity-50"
           disabled={isLoading}

@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field
 
 from backend.research_ideation.agent import ResearchIdeationAgent
 from backend.research_ideation.models import (
+    MAX_MAX_TURNS,
+    MIN_MAX_TURNS,
     FalsificationPrediction,
     IdeaQuality,
     IdeaQualityAxis,
@@ -44,11 +46,17 @@ from backend.research_ideation.store import IdeationSessionRepository
 class StartRequest(BaseModel):
     initial_direction: str
     workspace_id: Optional[str] = None
+    max_turns: Optional[int] = Field(default=None, ge=MIN_MAX_TURNS, le=MAX_MAX_TURNS)
 
 
 class TurnRequest(BaseModel):
     session_id: str
     user_message: str
+
+
+class ExtendRequest(BaseModel):
+    session_id: str
+    additional_turns: int = Field(ge=1, le=MAX_MAX_TURNS)
 
 
 class FinalizeRequest(BaseModel):
@@ -166,6 +174,7 @@ class SessionResponse(BaseModel):
     turns: List[IdeationTurnDTO]
     brief: Optional[RQBriefDTO]
     max_turns: int
+    max_turns_ceiling: int = MAX_MAX_TURNS
     created_at: str
     updated_at: str
 
@@ -187,10 +196,14 @@ def create_ideation_router(
     @router.post("/start", response_model=SessionResponse)
     async def start(body: StartRequest):
         agent = agent_factory()
-        session = await agent.start(
-            initial_direction=body.initial_direction,
-            workspace_id=body.workspace_id,
-        )
+        try:
+            session = await agent.start(
+                initial_direction=body.initial_direction,
+                workspace_id=body.workspace_id,
+                max_turns=body.max_turns,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _session_to_response(session)
 
     @router.post("/turn", response_model=SessionResponse)
@@ -205,6 +218,25 @@ def create_ideation_router(
         agent = agent_factory()
         try:
             session = await agent.turn(session_id, body.user_message)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return _session_to_response(session)
+
+    @router.post("/extend", response_model=SessionResponse)
+    async def extend(body: ExtendRequest):
+        """达轮次上限后延展会话（上限协商，替代直接 409 硬停）。"""
+        try:
+            session_id = uuid.UUID(body.session_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"无效的 session_id: {body.session_id}",
+            ) from exc
+        agent = agent_factory()
+        try:
+            session = await agent.extend(session_id, body.additional_turns)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RuntimeError as exc:
@@ -309,6 +341,7 @@ def _session_to_response(session: IdeationSession) -> SessionResponse:
         turns=[_turn_to_dto(t) for t in session.turns],
         brief=brief_dto,
         max_turns=session.max_turns,
+        max_turns_ceiling=MAX_MAX_TURNS,
         created_at=session.created_at.isoformat(),
         updated_at=session.updated_at.isoformat(),
     )
