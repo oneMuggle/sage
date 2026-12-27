@@ -276,7 +276,26 @@ Self-Reflection）。**设计取舍**：不新增第 10 个状态机阶段（保
   `backend/tools/research_pipeline_actions.py`，outline 单环节 action 一并外移，主工具回到
   800 行棘轮内）。
 
-## 十五、相关文档
+## 十五、灵活性 P2：信任模式自适应 checkpoint（auto_advance）（2026-12-27）
+
+- **状态字段**：`PipelineState.auto_advance: bool = False`、`auto_advance_streak: int = 0`
+  （SQLite 两列 `auto_advance`/`auto_advance_streak INTEGER NOT NULL DEFAULT 0`，旧库经
+  `_ensure_columns`（PRAGMA+ALTER）幂等迁移；`PipelineStateDTO` 同步下发）。
+- **语义**（`checkpoints.advance_pipeline`）：当前 checkpoint PENDING 且
+  `auto_advance && 当前阶段非 MANDATORY && streak < AUTO_ADVANCE_AWARENESS_GUARD(4)` →
+  自动确认（CONFIRMED，`user_decision` 记 `"auto"` provenance），`streak+1`；
+  `streak >= 4` → `CheckpointError("连续自动推进已达 4 次，请再次显式确认…")`
+  （ARS awareness guard：连续自动推进后插回一次显式确认）。
+  **MANDATORY 三阶段（pre_integrity/review/post_integrity）永远显式确认**，信任模式不覆盖。
+- 显式 `confirm_stage_checkpoint` / `skip_stage_checkpoint` 成功即清零 streak；
+  信任模式下 `skip` 空理由允许（note 默认「信任模式跳过」），非信任模式仍拒绝。
+- `set_auto_advance(state, enabled)`（切换清零 streak）；`init_pipeline` 增
+  `auto_advance` 参数；`reopen_stage`/`jump_to_stage` 保留 flag、streak 归零；
+  `/reset` 保留既有 `auto_advance`（streak 归零）。
+- 端点：`POST /{project_id}/auto-advance {enabled}`（flex 子路由；未初始化 404）。
+- 过程记录：`statistics` 增 `max_revision_rounds`、`auto_advance`。
+
+## 十六、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约
