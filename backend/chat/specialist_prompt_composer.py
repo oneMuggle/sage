@@ -30,6 +30,18 @@ _SYSTEM_SAFETY_RULES = """## 安全规则
 """
 
 
+# [1b] 事实接地纪律（2026-12-27，会话 0129a189 复盘 P0-3：报告凭记忆写出
+# 未核实事实——Chromium 98（实为 106）/ Electron「2022-04」（实为 2022-09）。
+# 对标 opencode system-prompt/meta.txt「Evidence before synthesis」+
+# ZCode identity.ts 的 `file_path:line_number` 引用规范。）
+_GROUNDING_PROMPT = """## 证据与事实接地
+
+- 版本号、日期、数量、配置默认值等事实性断言必须来自本轮工具输出或注入的侦察事实/事实账本；没有证据时明确标注「未核实」，不得凭记忆补全。
+- 引用代码位置统一用 `path:line` 格式（如 `backend/main.py:1860`），且该行必须是你本轮实际读到的。
+- 侦察事实与工具实测冲突时，以实测为准并说明冲突。
+"""
+
+
 # [4] 场景块
 _PLAN_MODE_BLOCK = """## 计划模式
 
@@ -82,6 +94,9 @@ def compose_system_prompt(
 
     # [1] 系统安全规则
     parts.append(_SYSTEM_SAFETY_RULES)
+
+    # [1b] 事实接地纪律（证据先于断言）
+    parts.append(_GROUNDING_PROMPT)
 
     # [2] 基座能力声明
     # TODO: 按 specialist_profile.skills 条件渲染（M1 实现）
