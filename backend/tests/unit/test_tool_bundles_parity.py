@@ -682,24 +682,65 @@ def test_execute_code_shares_registry() -> None:
     assert _has_attr_value(tool, registry)
 
 
-# ===== 2026-12-25 M10: 重型工具组延迟加载（默认延迟 office/design） =====
+# ===== 2026-12-25 M10 / 2026-12-27 P1-2: 重型工具组延迟加载（默认延迟 10 组） =====
 
-_DEFERRED_PREFIXES = ("office_", "design_")
+_DEFERRED_PREFIXES = ("office_", "design_", "browser_")
+#: P1-2 扩容：前缀不可表达的延迟组工具（multimodal/schedule/sage_config/
+#: literature_research/document_parse/self_status/worklog）。
+_DEFERRED_NAMES = frozenset(
+    {
+        "text_to_speech",
+        "speech_to_text",
+        "generate_image",
+        "ocr_image",
+        "schedule_task",
+        "list_scheduled_tasks",
+        "cancel_scheduled_task",
+        "wake_session_at",
+        "read_sage_config",
+        "update_sage_config",
+        "diagnose_sage_config",
+        "literature_pipeline",
+        "research_pipeline",
+        "parse_document",
+        "file_summary",
+        "sage_self_status",
+        "sage_doctor",
+        "sage_usage",
+        "add_worklog",
+        "list_worklogs",
+    }
+)
 
 
 def _expected_eager() -> List[str]:
-    return [name for name in _EXPECTED_ONLINE if not name.startswith(_DEFERRED_PREFIXES)]
+    return [
+        name
+        for name in _EXPECTED_ONLINE
+        if not name.startswith(_DEFERRED_PREFIXES) and name not in _DEFERRED_NAMES
+    ]
 
 
 def test_default_deferral_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SAGE_DEFERRED_TOOL_GROUPS", raising=False)
     registry = _install_via_facade()
-    # eager 面 = 全量黄金快照减 office_*/design_*，末尾追加 load_tool_group 元工具
+    # eager 面 = 全量黄金快照减默认延迟组，末尾追加 load_tool_group 元工具
     assert registry.list_names() == _expected_eager() + ["load_tool_group"]
     # 延迟组可用；全部补装后与全量黄金快照的差集被完整找回
     mgr = getattr(registry, "deferred_tool_groups", None)
     assert mgr is not None
-    assert set(mgr.available_groups()) == {"office", "design"}
+    assert set(mgr.available_groups()) == {
+        "office",
+        "design",
+        "browser",
+        "multimodal",
+        "schedule",
+        "sage_config",
+        "literature_research",
+        "document_parse",
+        "self_status",
+        "worklog",
+    }
     for group in mgr.available_groups():
         assert mgr.load(group)[1] == "loaded"
     assert set(registry.list_names()) - {"load_tool_group"} == set(_EXPECTED_ONLINE)

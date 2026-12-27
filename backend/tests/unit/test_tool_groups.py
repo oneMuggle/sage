@@ -33,7 +33,18 @@ def _default_registry():
 def test_default_deferred_groups(monkeypatch):
     monkeypatch.delenv(ENV_DEFERRED_GROUPS, raising=False)
     assert resolve_deferred_groups() == DEFAULT_DEFERRED_GROUPS
-    assert DEFAULT_DEFERRED_GROUPS == ("office", "design")
+    assert DEFAULT_DEFERRED_GROUPS == (
+        "office",
+        "design",
+        "browser",
+        "multimodal",
+        "schedule",
+        "sage_config",
+        "literature_research",
+        "document_parse",
+        "self_status",
+        "worklog",
+    )
 
 
 def test_env_override_and_unknown_ignored(monkeypatch):
@@ -51,6 +62,10 @@ def test_groups_for_tool_names():
     ) == ("office", "design")
     assert groups_for_tool_names(["browser_navigate"]) == ("browser",)
     assert groups_for_tool_names(["bash"]) == ()
+    # P1-2：前缀不可表达的组走精确名反查
+    assert groups_for_tool_names(["generate_image"]) == ("multimodal",)
+    assert groups_for_tool_names(["parse_document"]) == ("document_parse",)
+    assert groups_for_tool_names(["sage_doctor"]) == ("self_status",)
 
 
 def test_groups_for_text_keywords():
@@ -63,24 +78,69 @@ def test_groups_for_text_keywords():
     assert groups_for_text("") == ()
 
 
-def test_default_install_defers_office_and_design(monkeypatch):
+def test_groups_for_text_new_groups():
+    """P1-2 新增组的关键词激活（保守匹配）。"""
+    assert groups_for_text("帮我截图看看这个网页") == ("browser",)
+    assert groups_for_text("生成一张图片") == ("multimodal",)
+    assert groups_for_text("把这段语音转文字") == ("multimodal",)
+    assert groups_for_text("每天提醒我喝水") == ("schedule",)
+    assert groups_for_text("查一下 sage_doctor 状态") == ("self_status",)
+    assert groups_for_text("帮我记一条工作日志") == ("worklog",)
+    assert groups_for_text("跑一下科研流水线") == ("literature_research",)
+    assert groups_for_text("解析这个文档给我摘要") == ("document_parse",)
+    assert groups_for_text("修改 sage 配置") == ("sage_config",)
+
+
+def test_groups_for_text_review_m2_regressions():
+    """review M2：误触发收紧 + 中文边界漏触补齐。"""
+    # 误触发（收紧后不再命中）
+    assert groups_for_text("修改 nginx 配置") == ()
+    assert groups_for_text("我每天都要上班，帮我跑一下测试") == ()
+    assert groups_for_text("整理一下每周例会纪要") == ()
+    assert groups_for_text("看看 worklog_service.py 的实现") == ()
+    # 漏触（补足自然表达 / 中文相邻 OCR）
+    assert groups_for_text("帮我ocr一下这张图") == ("multimodal",)
+    assert groups_for_text("帮我打开这个网页看看") == ("browser",)
+    assert groups_for_text("帮我看看这个网页的内容") == ("browser",)
+    assert groups_for_text("访问这个网站") == ("browser",)
+    assert groups_for_text("帮我跑一下自检") == ("self_status",)
+
+
+def test_default_install_defers_heavy_groups(monkeypatch):
     monkeypatch.delenv(ENV_DEFERRED_GROUPS, raising=False)
     registry = _default_registry()
     names = set(registry.list_names())
-    # 延迟族不在 eager 面里
+    # 延迟族不在 eager 面里（P1-2 扩容：browser/multimodal/schedule/... 共 10 组）
     assert "office_list" not in names
     assert "office_create" not in names
     assert "design_generate" not in names
+    assert "browser_navigate" not in names
+    assert "generate_image" not in names
+    assert "schedule_task" not in names
     # 非延迟族仍在
     assert "read_file" in names
     assert "bash" in names
-    assert "browser_navigate" in names
+    assert "web_search" in names
     # 元工具在场
     assert "load_tool_group" in names
     mgr = get_deferred_group_manager(registry)
     assert mgr is not None
-    assert set(mgr.available_groups()) == {"office", "design"}
+    assert set(mgr.available_groups()) == {
+        "office",
+        "design",
+        "browser",
+        "multimodal",
+        "schedule",
+        "sage_config",
+        "literature_research",
+        "document_parse",
+        "self_status",
+        "worklog",
+    }
     assert mgr.loaded_groups() == ()
+    # 显式加载后延迟族工具出现
+    assert mgr.load("browser")[1] == "loaded"
+    assert "browser_navigate" in registry.list_names()
 
 
 def test_env_none_restores_full_registration(monkeypatch):

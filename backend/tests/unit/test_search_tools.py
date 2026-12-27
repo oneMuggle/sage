@@ -171,6 +171,8 @@ def test_glob_caps_results_and_flags_truncated(tmp_path):
     assert result.content["truncated"] is True
     assert len(result.content["files"]) == GLOB_MAX_RESULTS
     assert result.content["total_matches"] == GLOB_MAX_RESULTS + 5
+    # P1-1：截断不是死胡同 —— 带可操作 hint
+    assert str(GLOB_MAX_RESULTS) in result.content["hint"]
 
 
 @pytest.mark.parametrize(
@@ -371,6 +373,7 @@ def test_grep_content_mode_caps_matches_at_100(tmp_path):
     assert result.content["truncated"] is True
     assert len(result.content["matches"]) == GREP_CONTENT_MAX_MATCHES
     assert result.content["num_matches"] == 150
+    assert "output_mode=files" in result.content["hint"]
 
 
 def test_grep_files_mode_caps_at_200_and_flags_truncated(tmp_path):
@@ -387,6 +390,7 @@ def test_grep_files_mode_caps_at_200_and_flags_truncated(tmp_path):
     assert result.content["truncated"] is True
     assert len(result.content["files"]) == GREP_FILES_MAX_MATCHES
     assert result.content["num_matches"] == GREP_FILES_MAX_MATCHES + 3
+    assert "截断" in result.content["hint"]
 
 
 def test_grep_skips_default_ignored_dirs(tmp_path):

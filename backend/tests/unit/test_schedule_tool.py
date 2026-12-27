@@ -85,6 +85,12 @@ class TestScheduleToolRegistration:
         registry = ToolRegistry()
 
         register_all_tools(registry, scheduler_service_getter=getter)
+        # 2026-12-27 P1-2: schedule 组默认延迟 —— 显式加载后再断言 getter 传递。
+        from backend.tools.tool_groups import get_deferred_group_manager
+
+        mgr = get_deferred_group_manager(registry)
+        if mgr is not None:
+            mgr.load("schedule")
 
         for name in (
             "schedule_task",

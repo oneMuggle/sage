@@ -39,6 +39,7 @@ from .file_guard import (
     compute_file_version,
     file_write_lock,
 )
+from .result_hints import read_page_hints
 
 logger = logging.getLogger(__name__)
 
@@ -490,7 +491,8 @@ class ReadFileTool(BaseTool):
             start = max(0, offset - 1)
             end = min(len(lines), start + limit)
             selected_content = "\n".join(lines[start:end])
-
+            _hint_total = len(lines) - (1 if lines and lines[-1] == "" else 0)  # M1: 剔除尾随幻影行
+            next_offset, page_hint = read_page_hints(start, end, _hint_total, truncated, max_bytes)
             version = compute_file_version(str(file_path))
             if not truncated and not via_reference and _read_dedup_enabled():
                 self._record_read_dedup(dedup_key, file_stat, len(lines), version)
@@ -506,6 +508,7 @@ class ReadFileTool(BaseTool):
                     "max_read_bytes": max_bytes if truncated else None,
                     # LocalBridge P0: 整文件原始字节版本（与分页/截断无关）
                     "version": version,
+                    "next_offset": next_offset, **({"hint": page_hint} if page_hint else {}),
                 },
                 display={
                     "kind": "read",
