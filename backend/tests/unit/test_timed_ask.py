@@ -679,3 +679,45 @@ async def test_await_question_answer_registers_late_for_legacy_timeout(monkeypat
     )  # noqa: SLF001
     assert answer.answered_by == "timeout"
     assert [r.request_id for r in gate.late_pending()] == ["req-legacy-late"]
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-27：snooze（首次有效操作 → 暂缓自动超时）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio()
+async def test_gate_snooze_defers_timeout_until_answered():
+    """snooze 后跳过剩余超时（等待不按 timeout 收口），answer 仍可唤醒。"""
+    gate = UserQuestionGate()
+    req = QuestionRequest.create(question="q", options=_OPTIONS)
+    task = asyncio.get_running_loop().create_task(gate.request(req, timeout=0.05))
+    await asyncio.sleep(0.02)
+    assert gate.snooze(req.request_id) is True
+    await asyncio.sleep(0.1)  # 越过原 timeout 也未收口
+    assert not task.done()
+    assert gate.answer(req.request_id, ["A"]) is True
+    answer = await asyncio.wait_for(task, timeout=1)
+    assert answer.answered_by == "gui"
+    assert answer.answers == ("A",)
+
+
+def test_gate_snooze_unknown_returns_false():
+    gate = UserQuestionGate()
+    assert gate.snooze("no-such-id") is False
+
+
+@pytest.mark.asyncio()
+async def test_gate_snooze_hard_cap_bounds_wait(monkeypatch):
+    """硬上限：snooze 后无人应答 → 到 SNOOZE_HARD_CAP_S 仍按超时收口（不永久挂起）。"""
+    from backend.services import question_gate as qg
+
+    monkeypatch.setattr(qg, "SNOOZE_HARD_CAP_S", 0.2)
+    gate = UserQuestionGate()
+    req = QuestionRequest.create(question="q", options=_OPTIONS)
+    task = asyncio.get_running_loop().create_task(gate.request(req, timeout=0.05))
+    await asyncio.sleep(0.01)
+    assert gate.snooze(req.request_id) is True
+    answer = await asyncio.wait_for(task, timeout=1)
+    assert answer.answered_by == "timeout"
+    assert answer.answers == ()

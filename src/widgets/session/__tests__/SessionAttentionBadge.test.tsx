@@ -10,7 +10,7 @@ import { SessionAttentionBadge } from '../SessionAttentionBadge';
 beforeEach(() => {
   vi.useRealTimers();
   usePermissionState.setState({ currentRequest: null, pendingBySession: {} });
-  useQuestionState.setState({ currentQuestion: null, pendingBySession: {} });
+  useQuestionState.setState({ currentQuestion: null, pendingBySession: {}, snoozedIds: {} });
   useChatStreamStore.setState({ sessions: {} });
 });
 
@@ -73,7 +73,8 @@ describe('SessionAttentionBadge', () => {
             { label: 'B', description: null },
           ],
           multi_select: false,
-          created_at: nowSecs,
+          // 2026-12-27: 越过 60s 隐藏宽限（宽限内徽章只显示静态 kind 标签）
+          created_at: nowSecs - 61,
           timed: true,
           timeout_secs: 120,
           expires_at: nowSecs + 120,

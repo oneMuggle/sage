@@ -10,8 +10,8 @@ import { Clock } from 'lucide-react';
 
 import { useQuestionState } from '../../entities/question/questionState';
 import {
+  displayRemainingMs,
   formatInteractionCountdown,
-  interactionRemainingMs,
   pendingInteractionKindLabelKey,
 } from '../../features/pending-interaction/pendingInteractionRegistry';
 import {
@@ -29,6 +29,9 @@ export function PendingInteractionBanner({ sessionId }: PendingInteractionBanner
   // 2026-12-26：Chat 页 QuestionDock 接管该会话的提问时，横幅对 question 让位
   // （Dock 自带的折叠 slim 行 / 表单是同一条提示，避免同屏双显）。
   const dockSessionId = useQuestionState((s) => s.dockSessionId);
+  // 2026-12-27（ZCode hiddenGrace / snooze）：question 项在宽限期（60s）内或
+  // 已 snooze 时不显示倒计时（displayRemainingMs 统一规则）。
+  const snoozedIds = useQuestionState((s) => s.snoozedIds);
   const interactions = useSessionPendingInteractions(sessionId).filter(
     (item) =>
       !(item.kind === 'question' && dockSessionId != null && dockSessionId === (sessionId ?? null)),
@@ -36,7 +39,7 @@ export function PendingInteractionBanner({ sessionId }: PendingInteractionBanner
   // 评审 M1：只有存在「还在倒计时」（remaining > 0）的项才启动 1s tick ——
   // step_confirm / 已到 0:00 的项不空转重渲染。
   const ticking = interactions.some((item) => {
-    const remaining = interactionRemainingMs(item, Date.now());
+    const remaining = displayRemainingMs(item, Date.now(), snoozedIds);
     return remaining !== null && remaining > 0;
   });
   const nowMs = useInteractionNow(ticking);
@@ -50,7 +53,7 @@ export function PendingInteractionBanner({ sessionId }: PendingInteractionBanner
       className="mx-4 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning"
     >
       {interactions.map((item) => {
-        const remaining = interactionRemainingMs(item, nowMs);
+        const remaining = displayRemainingMs(item, nowMs, snoozedIds);
         const subtitle = item.kind === 'approval' && item.toolName ? item.toolName : item.title;
         return (
           <span

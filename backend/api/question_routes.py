@@ -121,4 +121,29 @@ async def answer_question(
     return {"ok": True}
 
 
+@router.post("/{request_id}/snooze")
+async def snooze_question(request_id: str, request: Request) -> Dict[str, Any]:
+    """暂缓提问的自动超时（2026-12-27，ZCode snooze 语义）。
+
+    用户在提问面板内首次有效操作后由前端调用：gate 跳过该请求的剩余超时
+    （受 SNOOZE_HARD_CAP_S 硬上限约束，到上限仍按原超时收口）。错误语义
+    与 answer 一致（HTTP 恒 200 + ok 字段；Origin 守卫例外返回真 403）。
+
+    - gate 未初始化          → ``{"ok": false, "error": "question_gate_not_initialized"}``
+    - id 未知 / 已解析 / 超时 → ``{"ok": false, "error": "unknown_or_expired"}``
+    """
+    forbidden = forbidden_origin_response(request)
+    if forbidden is not None:
+        return forbidden  # type: ignore[return-value]
+
+    gate = get_question_gate()
+    if gate is None:
+        return {"ok": False, "error": "question_gate_not_initialized"}
+
+    if not gate.snooze(request_id):
+        return {"ok": False, "error": "unknown_or_expired"}
+
+    return {"ok": True}
+
+
 __all__ = ["router"]
