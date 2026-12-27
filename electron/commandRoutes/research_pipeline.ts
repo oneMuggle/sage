@@ -127,6 +127,24 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
       reason: args.reason ?? null,
     }),
   },
+  research_pipeline_jump: {
+    method: 'POST',
+    path: (args) => `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/jump`,
+    body: (args) => ({
+      target_stage: args.target_stage,
+      reason: args.reason ?? null,
+    }),
+  },
+  research_pipeline_complete: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/complete`,
+  },
+  research_pipeline_entry_suggestion: {
+    method: 'GET',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/entry-suggestion`,
+  },
   research_pipeline_reset: {
     method: 'POST',
     path: (args) =>

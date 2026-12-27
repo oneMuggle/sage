@@ -63,6 +63,7 @@ from .checkpoints import (
     reopen_stage,
     skip_stage_checkpoint,
 )
+from .flex_router import create_pipeline_flex_router
 from .handoff import validate_stage_kind
 from .integrity_modes import run_all_modes
 from .integrity_router import (
@@ -75,7 +76,6 @@ from .integrity_router import (
     to_integrity_response,
 )
 from .models import (
-    CheckpointRecord,
     LLMCallable,
     PipelineStage,
     PipelineState,
@@ -84,11 +84,15 @@ from .outline_router import create_planning_outline_router
 from .passport_router import register_passport_endpoints
 from .passport_store import MemoryResetBoundaryStore
 from .pipeline_state_machine import (
+    MAX_REVISION_ROUNDS,
+    MAX_REVISION_ROUNDS_CEILING,
+    MIN_REVISION_ROUNDS,
     InvalidPipelineTransition,
     get_next_stage,
 )
 from .process_record_router import create_process_record_router
 from .standalone_fact_check import create_standalone_fact_check_router
+from .state_dto import CheckpointDTO, PipelineStateDTO, to_state_response as _to_state_response
 
 
 class PipelineStore(Protocol):
@@ -149,6 +153,7 @@ class ArtifactListResponse(BaseModel):
 class InitPipelineRequest(BaseModel):
     project_id: str
     start_stage: Optional[str] = None
+    max_revision_rounds: Optional[int] = None
 
 
 class AdvanceRequest(BaseModel):
@@ -164,6 +169,7 @@ class ReopenRequest(BaseModel):
 
 class ResetPipelineRequest(BaseModel):
     start_stage: Optional[str] = None
+    max_revision_rounds: Optional[int] = None
 
 
 class ConfirmCheckpointRequest(BaseModel):
@@ -180,29 +186,6 @@ class IntegrityCheckRequest(BaseModel):
     stage: str = ""
     #: 是否用项目最新护照的文献池做确定性引用接地（默认开启）。
     ground_with_passport: bool = True
-
-
-class CheckpointDTO(BaseModel):
-    id: str
-    project_id: str
-    stage: str
-    status: str
-    created_at: str
-    confirmed_at: Optional[str] = None
-    user_decision: Optional[str] = None
-    revision_round: int = 0
-    note: Optional[str] = None
-
-
-class PipelineStateDTO(BaseModel):
-    project_id: str
-    current_stage: str
-    status: str
-    revision_round: int
-    checkpoints: List[CheckpointDTO] = Field(default_factory=list)
-    created_at: str
-    updated_at: str
-    next_stage_hint: Optional[str] = None
 
 
 class StandaloneIntegrityCheckRequest(BaseModel):
@@ -275,6 +258,22 @@ def _default_outline_store():
     return repo
 
 
+def _default_writing_statuses_lister(workspace_id: str) -> List[str]:
+    """入口建议探测：按项目（workspace_id）列出写作会话状态（fail-open）。"""
+    try:
+        from backend.data.database import get_database
+        from backend.research_writing.store import WritingSessionRepository
+
+        repo = WritingSessionRepository(get_database())
+        repo.ensure_schema()
+        return [
+            session.status.value
+            for session in repo.list_sessions_by_workspace_id(workspace_id)
+        ]
+    except Exception:  # noqa: BLE001 — 探测 fail-open，不影响建议返回
+        return []
+
+
 def create_research_pipeline_router(
     llm_provider: Optional[Callable[[], LLMCallable]] = None,
     store: Optional[PipelineStore] = None,
@@ -288,6 +287,7 @@ def create_research_pipeline_router(
     passport_root_factory: Optional[Callable[[], Path]] = None,
     outline_store: Optional[Any] = None,
     outline_store_factory: Optional[Callable[[], Any]] = None,
+    writing_statuses_lister: Optional[Callable[[str], List[str]]] = None,
 ) -> APIRouter:
     """创建流水线路由。
 
@@ -382,10 +382,16 @@ def create_research_pipeline_router(
             else PipelineStage.IDEATION
         )
 
+        max_revision_rounds = _parse_max_revision_rounds(body.max_revision_rounds)
+
         def _init_if_absent(state: Optional[PipelineState]) -> PipelineState:
             if state is not None:
                 return state  # 已初始化：幂等，不覆盖并发写入的新状态
-            return init_pipeline(project_id=body.project_id, start_stage=start_stage)
+            return init_pipeline(
+                project_id=body.project_id,
+                start_stage=start_stage,
+                max_revision_rounds=max_revision_rounds,
+            )
 
         state = await store_impl.mutate(body.project_id, _init_if_absent)
         return _to_state_response(state)
@@ -463,6 +469,16 @@ def create_research_pipeline_router(
     router.include_router(
         create_process_record_router(
             _process_record_state, _process_record_artifacts, _resolve_llm
+        )
+    )
+    # 灵活性端点（jump / complete / entry-suggestion 子路由；同样在 `/{project_id}` 之前挂载）。
+    router.include_router(
+        create_pipeline_flex_router(
+            _store,
+            artifact_store_getter=_artifact_store,
+            outline_store_getter=_outline_store,
+            writing_statuses_lister=writing_statuses_lister
+            or _default_writing_statuses_lister,
         )
     )
 
@@ -561,12 +577,25 @@ def create_research_pipeline_router(
         start_stage = (
             _parse_stage(body.start_stage) if body.start_stage else PipelineStage.IDEATION
         )
+        raw_max = body.max_revision_rounds
+        validated_max = (
+            _parse_max_revision_rounds(raw_max) if raw_max is not None else None
+        )
         store_impl = _store()
 
         def _apply(state: Optional[PipelineState]) -> PipelineState:
             if state is None:
                 raise _not_initialized_error(project_id)
-            return init_pipeline(project_id=project_id, start_stage=start_stage)
+            # 缺省时沿用既有上限（不因 reset 丢失项目级配置）
+            return init_pipeline(
+                project_id=project_id,
+                start_stage=start_stage,
+                max_revision_rounds=(
+                    validated_max
+                    if validated_max is not None
+                    else state.max_revision_rounds
+                ),
+            )
 
         updated = await store_impl.mutate(
             project_id, _apply, replace_checkpoints=True
@@ -681,38 +710,19 @@ def _resolve_target_stage(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _to_state_response(state: PipelineState) -> PipelineStateDTO:
-    data = state.to_dict()
-    next_stage_hint: Optional[str] = None
-    try:
-        next_stage_hint = get_next_stage(state.current_stage).value
-    except InvalidPipelineTransition:
-        next_stage_hint = None
-    return PipelineStateDTO(
-        project_id=data["project_id"],
-        current_stage=data["current_stage"],
-        status=data["status"],
-        revision_round=data["revision_round"],
-        checkpoints=[_checkpoint_dto(cp) for cp in data["checkpoints"]],
-        created_at=data["created_at"],
-        updated_at=data["updated_at"],
-        next_stage_hint=next_stage_hint,
-    )
-
-
-def _checkpoint_dto(cp):
-    data = cp.to_dict() if isinstance(cp, CheckpointRecord) else cp
-    return CheckpointDTO(
-        id=data["id"],
-        project_id=data["project_id"],
-        stage=data["stage"],
-        status=data["status"],
-        created_at=data["created_at"],
-        confirmed_at=data.get("confirmed_at"),
-        user_decision=data.get("user_decision"),
-        revision_round=data.get("revision_round", 0),
-        note=data.get("note"),
-    )
+def _parse_max_revision_rounds(raw: Optional[int]) -> int:
+    """None → 默认上限；越界 400（ReopenRequest/Init/Reset 共用）。"""
+    if raw is None:
+        return MAX_REVISION_ROUNDS
+    if not (MIN_REVISION_ROUNDS <= raw <= MAX_REVISION_ROUNDS_CEILING):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"max_revision_rounds 必须在 {MIN_REVISION_ROUNDS}–"
+                f"{MAX_REVISION_ROUNDS_CEILING} 之间"
+            ),
+        )
+    return raw
 
 
 def _artifact_dto(record: ArtifactRecord) -> ArtifactDTO:

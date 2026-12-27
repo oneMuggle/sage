@@ -329,3 +329,175 @@ def test_reset_replaces_state_and_accepts_start_stage(client):
     assert resp.status_code == 400
     resp = client.post("/api/v1/research-pipeline/missing/reset", json={})
     assert resp.status_code == 404
+
+
+def test_init_with_max_revision_rounds_and_bad_values(client):
+    resp = client.post(
+        "/api/v1/research-pipeline/init",
+        json={"project_id": "p1", "max_revision_rounds": 3},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["max_revision_rounds"] == 3
+    for bad in (0, 6):
+        resp_bad = client.post(
+            "/api/v1/research-pipeline/init",
+            json={"project_id": f"p-bad-{bad}", "max_revision_rounds": bad},
+        )
+        assert resp_bad.status_code == 400
+
+
+def test_init_default_max_revision_rounds(client):
+    data = _init(client)
+    assert data["max_revision_rounds"] == 2
+
+
+def test_reset_accepts_max_revision_rounds(client):
+    _init(client)
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/reset",
+        json={"start_stage": "writing", "max_revision_rounds": 4},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["current_stage"] == "writing"
+    assert body["max_revision_rounds"] == 4
+
+
+def test_jump_endpoint_clamps_and_skips(client):
+    _init(client)
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/jump",
+        json={"target_stage": "revision", "reason": "已有初稿"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["current_stage"] == "pre_integrity"
+    by_stage = {}
+    for cp in body["checkpoints"]:
+        by_stage.setdefault(cp["stage"], cp)
+    assert by_stage["literature"]["status"] == "skipped"
+    assert by_stage["literature"]["note"] == "已有初稿"
+    assert by_stage["pre_integrity"]["status"] == "pending"
+
+
+def test_jump_invalid_stage_400_and_uninitialized_404(client):
+    assert (
+        client.post(
+            "/api/v1/research-pipeline/p1/jump", json={"target_stage": "nope"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/research-pipeline/p1/jump", json={"target_stage": "writing"}
+        ).status_code
+        == 404
+    )
+
+
+def test_jump_backward_409(client):
+    _init(client, start_stage="planning")
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/jump", json={"target_stage": "ideation"}
+    )
+    assert resp.status_code == 409
+
+
+def test_jump_mandatory_pending_409(client):
+    _init(client, start_stage="pre_integrity")
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/jump", json={"target_stage": "finalize"}
+    )
+    assert resp.status_code == 409
+
+
+def test_complete_endpoint_marks_completed_and_idempotent(client):
+    assert (
+        client.post("/api/v1/research-pipeline/p-missing/complete").status_code == 404
+    )
+    _init(client)
+    first = client.post("/api/v1/research-pipeline/p1/complete")
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "completed"
+    again = client.post("/api/v1/research-pipeline/p1/complete")
+    assert again.status_code == 200
+    assert again.json()["status"] == "completed"
+    revived = client.post(
+        "/api/v1/research-pipeline/p1/reopen", json={"target_stage": "ideation"}
+    )
+    assert revived.status_code == 200
+    assert revived.json()["status"] == "active"
+
+
+def _flex_client(store, *, outline_items=None, writing_statuses=None):
+    from backend.research_pipeline.outline_store import MemoryPlanningOutlineStore
+
+    outline_store = MemoryPlanningOutlineStore()
+    if outline_items:
+        outline_store.save("p1", outline_items)
+    app = FastAPI()
+    app.include_router(
+        create_research_pipeline_router(
+            store=store,
+            outline_store=outline_store,
+            writing_statuses_lister=lambda _pid: list(writing_statuses or []),
+        )
+    )
+    return TestClient(app)
+
+
+def test_entry_suggestion_uninitialized_returns_ideation(store):
+    client = _flex_client(store)
+    resp = client.get("/api/v1/research-pipeline/p-uninit/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["initialized"] is False
+    assert body["recommended_stage"] == "ideation"
+
+
+def test_entry_suggestion_lists_rq_brief_material(store):
+    client = _flex_client(store)
+    _init(client, "p1")
+    recorded = client.post(
+        "/api/v1/research-pipeline/p1/artifacts",
+        json={"stage": "ideation", "kind": "rq_brief", "metadata": {}},
+    )
+    assert recorded.status_code == 200, recorded.text
+    resp = client.get("/api/v1/research-pipeline/p1/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["initialized"] is True
+    assert body["recommended_stage"] == "ideation"
+    assert any(m["kind"] == "rq_brief" for m in body["materials"])
+
+
+def test_entry_suggestion_outline_with_gap(store):
+    outline_items = [{"id": "i1", "title": "引言", "level": 1}]
+    client = _flex_client(store, outline_items=outline_items)
+    resp = client.get("/api/v1/research-pipeline/p1/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["initialized"] is False
+    assert body["recommended_stage"] == "writing"
+    codes = [g["code"] for g in body["gaps"]]
+    assert "missing_literature_pool" in codes
+
+
+def test_entry_suggestion_assembled_draft_via_writing_lister(store):
+    client = _flex_client(store, writing_statuses=["assembled"])
+    resp = client.get("/api/v1/research-pipeline/p1/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["recommended_stage"] == "pre_integrity"
+    assert any(m["kind"] == "draft" for m in body["materials"])
+
+
+def test_reset_preserves_max_revision_rounds_when_omitted(client):
+    created = client.post(
+        "/api/v1/research-pipeline/init",
+        json={"project_id": "p1", "max_revision_rounds": 4},
+    )
+    assert created.status_code == 200, created.text
+    resp = client.post("/api/v1/research-pipeline/p1/reset", json={})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["max_revision_rounds"] == 4

@@ -6,7 +6,7 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PipelineStepper } from '../PipelineStepper';
 import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
@@ -81,5 +81,31 @@ describe('PipelineStepper', () => {
     fireEvent.click(screen.getAllByRole('button')[finalizeIdx]);
 
     expect(useResearchWorkspaceStore.getState().viewingStage).toBeNull();
+  });
+});
+
+describe('PipelineStepper 向前跳转', () => {
+  beforeEach(() => {
+    useResearchWorkspaceStore.setState({ pipelineState: null, viewingStage: null });
+  });
+
+  it('提供 onFutureStageClick 时 active 状态未来阶段可点并回调', () => {
+    seedStage('ideation');
+    const spy = vi.fn();
+    render(<PipelineStepper onFutureStageClick={spy} />);
+    const futureButton = screen.getByTitle('跳转到「写作」');
+    expect(futureButton).toBeEnabled();
+    fireEvent.click(futureButton);
+    expect(spy).toHaveBeenCalledWith('writing');
+  });
+
+  it('completed 状态未来阶段仍禁用（不可跳转）', () => {
+    seedStage('ideation');
+    const state = useResearchWorkspaceStore.getState().pipelineState;
+    useResearchWorkspaceStore.setState({
+      pipelineState: state ? { ...state, status: 'completed' } : null,
+    });
+    render(<PipelineStepper onFutureStageClick={vi.fn()} />);
+    expect(screen.getByTitle('写作')).toBeDisabled();
   });
 });

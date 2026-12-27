@@ -111,3 +111,33 @@ def test_get_next_stage_revision_defaults_to_post_integrity():
 def test_next_sequential_stage():
     assert next_sequential_stage(PipelineStage.WRITING) == PipelineStage.PRE_INTEGRITY
     assert next_sequential_stage(PipelineStage.FINALIZE) is None
+
+
+def test_validate_transition_revision_to_review_uses_custom_cap():
+    validate_transition(
+        PipelineStage.REVISION,
+        PipelineStage.REVIEW,
+        revision_round=2,
+        max_revision_rounds=3,
+    )
+    with pytest.raises(InvalidPipelineTransition):
+        validate_transition(
+            PipelineStage.REVISION,
+            PipelineStage.REVIEW,
+            revision_round=3,
+            max_revision_rounds=3,
+        )
+
+
+def test_pipeline_state_default_max_revision_rounds_matches_constant():
+    from backend.research_pipeline.models import PipelineState, PipelineStatus
+
+    state = PipelineState(
+        project_id="p1",
+        current_stage=PipelineStage.IDEATION,
+        status=PipelineStatus.ACTIVE,
+        revision_round=0,
+        checkpoints=(),
+    )
+    assert state.max_revision_rounds == MAX_REVISION_ROUNDS
+    assert state.to_dict()["max_revision_rounds"] == MAX_REVISION_ROUNDS

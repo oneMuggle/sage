@@ -105,3 +105,15 @@
 - 前端：`RevisionStage` 开始会话时快照基线稿传 `RrMatrixPanel.previousDraft`；
   面板展示防漂移状态、逐条发现与 token 变化。
 - 评测：benchmark 新类 `revision_drift`（5 例）。
+
+## 九、修订轮次可配 + 早停/达上限裁决提示（2026-12-27）
+
+- `RevisionSession.max_rounds`（默认 `MAX_REVISION_ROUNDS`，范围 1–5）进入 `to_dict`；
+  `start_session(..., max_rounds=...)` 越界抛 CoachError；`complete_round` / `next_round` /
+  `remaining_rounds` 改读 `session.max_rounds`；`StartCoachRequest.max_rounds`（可选 1–5，
+  越界 422）；`RevisionSessionDTO.max_rounds` 用会话值。
+- 前端：`revisionCoachApi.start(..., maxRounds?)`；`RevisionStage` 从
+  `pipelineState.max_revision_rounds` 透传（流水线上限与会话上限同源）。
+- `RrMatrixPanel` 提示：`round_completed` 且路线图项全部处理（total>0 且 open=0 且
+  patch_pending=0）→「早停」提示可直接进入终检（无需开启下一轮）；`max_rounds_reached`
+  且有未处理/待应用项 → 裁决警告（列出未关闭计数，确认后带警告进入终检）。
