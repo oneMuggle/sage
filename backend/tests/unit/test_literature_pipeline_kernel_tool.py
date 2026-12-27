@@ -258,6 +258,12 @@ def test_lazy_export_and_bundle_registration() -> None:
 
     registry = ToolRegistry()
     register_all_tools(registry)
+    # 2026-12-27 P1-2: literature_research 组默认延迟 —— 显式加载后再断言。
+    from backend.tools.tool_groups import get_deferred_group_manager
+
+    _mgr = get_deferred_group_manager(registry)
+    if _mgr is not None:
+        _mgr.load("literature_research")
     assert "literature_pipeline" in registry.list_names()
     assert registry.risk_of("literature_pipeline") is RiskClass.WRITE_LOCAL
 

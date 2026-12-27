@@ -365,8 +365,6 @@ class UsageTracker:
                 creation,
             )
         self._persist(entry, session_id)
-        # L8 PR-B (2026-09-09): 写完 usage_events 后, 同步 upsert 当日 rollup。
-        # 4 个 scope 各自 +1 行, 失败静默 (用量是增强信息)。
         self._upsert_daily_rollup(entry, day)
         return entry
 
@@ -377,6 +375,7 @@ class UsageTracker:
             import uuid
 
             from backend.data.database import _SQLITE_LOCK, get_database
+            from backend.services.session_usage_accounting import accumulate_session_usage
 
             snapshot_json = None
             if entry.price_snapshot is not None:
@@ -419,6 +418,7 @@ class UsageTracker:
                     row,
                 )
                 get_database().get_connection().commit()
+            accumulate_session_usage(session_id, entry.prompt_tokens + entry.completion_tokens, entry.estimated_cost_usd)
         except Exception as exc:  # noqa: BLE001 — fail-open 铁律
             logger.debug("usage_events 落库跳过: %s", exc)
 
