@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.100] - 2026-12-27
+
+### Added
+- feat(orch): 提问 60s 隐藏宽限 + snooze（ZCode 模式，§254 收尾） (#4051)
+- feat(orch): Agent Hive —— 多智能体协作闭环与群（room）模式（P0 协作 + P1 群模式全链路） (#4046)
+- feat(ui): 提问应答写回右对齐用户气泡（QuestionReplyBubbles，§254 续） (#4047)
+- feat(ui): 多题一次问卷面板——clarify 批量并行 + QuestionnairePanel stepper（§254 续） (#4044)
+- feat(ui): 审批/步骤确认 Dock 化——ApprovalDock 非模态面板 + StepConfirm 去遮罩（§254 续） (#4042)
+- feat(orch): M11 P2 精选 —— 上游产出 untrusted+过期提示 / dispatch 入参瘦身 / 记忆工具惰性 manager (#4039)
+- feat(ui): 提问内联化——QuestionDock 非模态面板 / 问答留痕 / 超时泛化 / 总结收口 (#4034)
+- feat(ui): UI 优化批次 3（P2 精选）——CSS 主题首屏预注入、命令面板会话 ID 直达、Welcome/空态 i18n、PanelShell 收口 (#3827)
+- feat(tools): 重型工具组延迟加载（office/design 默认不注入，load_tool_group 按需加载） (#4026)
+- feat(context): 跨轮工具轨迹按龄降级（P1-2 后续项） (#4023)
+- feat(agent): 第二轮——会话续接摘要/已完成 todo 摘要/office_read 提示/子代理超时转后台 (#4019)
+- feat(backend): chat 流 NDJSON 合批——连续 delta 合并（24ms 窗口 / 4KB 上限 / barrier） (#4021)
+- feat(agent): 会话能力优化——出网确认流/附件可寻址/子代理超时部分进展/微压缩 spill (#4016)
+- feat(context): 跨轮工具轨迹回放——工具步骤投影（上下文丢失修复） (#4015)
+- feat(ui): 长会话虚拟化——turn 行虚拟滚动 + live tail 常驻文档流（ZCode 模式） (#4014)
+- feat(ui): Chat 页订阅拆分到叶子组件——流式热字段自订阅 / 结构性切片 / flush 期间零重渲染 (#4010)
+
+### Fixed
+- fix(ui): 清理 MilestoneProgressWidget 确认复制复位定时器（CI vitest flaky） (#4038)
+- fix(orch): 编排/子代理可靠性修复 M1–M10（会话 f62999e2 复盘落地） (#4036)
+
 ## [v0.4.9-alpha.99] - 2026-12-24
 
 ### Added
