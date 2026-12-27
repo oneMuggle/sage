@@ -34,13 +34,13 @@ src/features/research-workspace/
 ├── StagePlaceholder.tsx           # 未实现阶段占位
 ├── stages/
 │   ├── StageView.tsx              # 按阶段分发表
-│   ├── IdeationStage.tsx          # 选题对话（迁移自 IdeationPanel）
+│   ├── IdeationStage.tsx          # 选题对话（迁移自 IdeationPanel；轮数三档选择 + 达顶扩展软着陆）
 │   ├── LiteratureStage.tsx        # 文献列表 + 搜索 + 启用/停用 + 添加/删除
 │   ├── PlanningStage.tsx          # 章节树编辑（增删改 + 上移/下移 + 层级）
 │   ├── WritingStage.tsx           # Markdown 稿件编辑 + 预览（split/edit/preview）
 │   ├── PreIntegrityStage.tsx      # 完整性自检
 │   ├── ReviewStage.tsx            # 模拟审稿结果（决策 + 路线图 + 各审稿人 findings）
-│   ├── RevisionStage.tsx          # 修订教练对话（2 轮苏格拉底）
+│   ├── RevisionStage.tsx          # 修订教练对话（轮次上限读后端 max_rounds）
 │   ├── PostIntegrityStage.tsx     # 终检
 │   └── FinalizeStage.tsx          # 导出（Markdown / PDF）
 └── components/
