@@ -19,6 +19,20 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.101-win7] - 2026-12-27
+
+### Added
+- feat(orch): Agent Hive —— 多智能体协作闭环与群（room）模式（P0 协作 + P1 群模式全链路，main → win7 全量同步） (#4046) (#4030)
+- feat(gateway): M2 认证网关与每用户实例隔离——auth_gateway（登录会话/账号管理/实例反代/监管，main → win7 全量同步） (#3903) (#4030)
+- feat(mcp): WebDAV MCP 原型 + MCP 配置敏感值加密 + MCP 工具执行面门禁（main → win7 全量同步） (#3893) (#4030)
+- feat(deploy): 内网服务器部署 M0——SAGE_BACKEND_HOST + 部署模板（main → win7 全量同步） (#3886) (#4030)
+- feat(research): 科研工作区灵活性 P1——素材探测入口建议 + 向前跳转/阶段性收尾 + 构思收敛判据 + 修订可配/早停/裁决（win7 同步） (#4060) (#4062)
+- feat(research): 科研工作区灵活性 P0——构思轮次可选/软着陆 + 修订上限单一来源（win7 同步） (#4057) (#4058)
+
+### Fixed
+- fix(research): 修订推进 400 修复——REVISION 阶段默认推进 POST_INTEGRITY（win7 同步） (#4057) (#4058)
+- fix(orch): 会话 0129a189 P0 批次——编排降级不静默 + 侦察路由（纯路径强制 code）+ 事实接地 + bash 超时契约（win7 同步） (#4061) (#4064)
+
 ## [v0.4.9-alpha.100-win7] - 2026-12-27
 
 ### Added
