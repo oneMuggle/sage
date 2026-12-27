@@ -309,7 +309,7 @@ def _jump(state, target, reason=None):
 
 def test_init_pipeline_rejects_bad_max_revision_rounds():
     for bad in (0, 6):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="max_revision_rounds"):
             init_pipeline("p1", max_revision_rounds=bad)
     for ok in (1, 5):
         state = init_pipeline("p1", max_revision_rounds=ok)
