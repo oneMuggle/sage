@@ -49,6 +49,7 @@ import {
   ThinkingShimmer,
 } from './MessageMarkdownParts';
 import { PlanningTimeline } from './PlanningTimeline';
+import { QuestionReplyBubbles } from './QuestionReplyBubble';
 import { RetryBanner } from './RetryBanner';
 import { SvgDiagramViewer } from './SvgDiagramViewer';
 import { ThinkingDisplay } from './ThinkingDisplay';
@@ -595,6 +596,9 @@ function MessageComponent({
               })()}
           </div>
         )}
+
+        {/* 2026-12-27: 提问应答写回 —— 已作答的 ask_user_question 派生右对齐用户气泡 */}
+        <QuestionReplyBubbles toolCalls={toolCalls} />
 
         {/* 消息气泡 — 2026-09 step-by-step: 空内容时不渲染,避免空白气泡。
             2026-10-21: 重试期间内容仍是哨兵占位时跳过气泡,
