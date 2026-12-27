@@ -371,6 +371,7 @@
     "research_ideation_start": { "method": "POST", "path": "/api/v1/research-ideation/start" },
     "research_ideation_turn": { "method": "POST", "path": "/api/v1/research-ideation/turn" },
     "research_pipeline_advance": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/advance" },
+    "research_pipeline_auto_advance": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/auto-advance" },
     "research_pipeline_complete": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/complete" },
     "research_pipeline_confirm_checkpoint": { "method": "POST", "path": "/api/v1/research-pipeline/{project_id}/checkpoints/{checkpoint_id}/confirm" },
     "research_pipeline_entry_suggestion": { "method": "GET", "path": "/api/v1/research-pipeline/{project_id}/entry-suggestion" },

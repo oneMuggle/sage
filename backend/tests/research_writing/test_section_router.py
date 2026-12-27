@@ -403,3 +403,42 @@ def test_quality_degrades_gracefully_when_template_missing(env):
     quality = rows["discussion"]["quality"]
     assert quality is not None
     assert quality["counts"].get("uncited_strong_claim") == 1
+
+
+def test_generate_section_passes_max_iterations_override(env, monkeypatch):
+    from backend.research_writing import agent_writer
+
+    captured = {}
+
+    async def _fake_agentic(_brief, plan, **kwargs):
+        captured.update(kwargs)
+        content = "智能体正文 [cite:p1]。"
+        return SectionDraft(
+            content=content,
+            word_count=count_words(content),
+            verification=verify_section_citations(content, plan.source_keys, False, 0),
+        )
+
+    monkeypatch.setattr(agent_writer, "agentic_enabled", lambda: True)
+    monkeypatch.setattr(agent_writer, "write_section_with_tools", _fake_agentic)
+    client = env["client"]
+    session = _create_session(client, env)
+    _to_writing(client, session["id"])
+
+    resp = client.post(
+        f"{BASE}/sessions/{session['id']}/sections/methodology/generate",
+        json={"max_iterations": 9},
+    )
+    assert resp.status_code == 200, resp.text
+    assert captured["max_iterations_override"] == 9
+
+
+def test_generate_section_rejects_bad_max_iterations(env):
+    client = env["client"]
+    session = _create_session(client, env)
+    _to_writing(client, session["id"])
+    resp = client.post(
+        f"{BASE}/sessions/{session['id']}/sections/methodology/generate",
+        json={"max_iterations": 0},
+    )
+    assert resp.status_code == 422

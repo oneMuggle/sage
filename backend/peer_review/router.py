@@ -55,6 +55,8 @@ class RunReviewRequest(BaseModel):
     venue: str = ""
     #: 是否用项目最新护照的文献池校验意见中的 [cite:key]（默认开启）。
     ground_with_passport: bool = True
+    #: agentic 审稿工具循环迭代上限（可选，1–50；缺省用环境默认 6）
+    max_iterations: Optional[int] = Field(default=None, ge=1, le=50)
 
 
 class FindingDTO(BaseModel):
@@ -238,6 +240,7 @@ def create_peer_review_router(
                                     agent_reviewer.review_with_tools,
                                     role,
                                     workspace_path=_workspace,
+                                    max_iterations_override=body.max_iterations,
                                 )
 
                         else:

@@ -501,3 +501,39 @@ def test_reset_preserves_max_revision_rounds_when_omitted(client):
     resp = client.post("/api/v1/research-pipeline/p1/reset", json={})
     assert resp.status_code == 200, resp.text
     assert resp.json()["max_revision_rounds"] == 4
+
+
+def test_auto_advance_endpoint_toggles_and_trust_advance(client):
+    assert (
+        client.post(
+            "/api/v1/research-pipeline/p-missing/auto-advance",
+            json={"enabled": True},
+        ).status_code
+        == 404
+    )
+    _init(client)
+    resp = client.post(
+        "/api/v1/research-pipeline/p1/auto-advance", json={"enabled": True}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["auto_advance"] is True
+
+    advanced = _advance(client, "p1")
+    assert advanced.status_code == 200, advanced.text
+    data = advanced.json()
+    assert data["current_stage"] == "literature"
+    assert data["auto_advance_streak"] == 1
+    ideation_cp = [c for c in data["checkpoints"] if c["stage"] == "ideation"][-1]
+    assert ideation_cp["status"] == "confirmed"
+    assert ideation_cp["user_decision"] == "auto"
+
+
+def test_reset_preserves_auto_advance_flag(client):
+    _init(client)
+    client.post("/api/v1/research-pipeline/p1/auto-advance", json={"enabled": True})
+    _advance(client, "p1")
+    resp = client.post("/api/v1/research-pipeline/p1/reset", json={})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["auto_advance"] is True
+    assert body["auto_advance_streak"] == 0
