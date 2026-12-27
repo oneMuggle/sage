@@ -23,7 +23,13 @@ from .models import (
     PipelineStatus,
     make_checkpoint_id,
 )
-from .pipeline_state_machine import InvalidPipelineTransition, validate_transition
+from .pipeline_state_machine import (
+    MAX_REVISION_ROUNDS,
+    MAX_REVISION_ROUNDS_CEILING,
+    MIN_REVISION_ROUNDS,
+    InvalidPipelineTransition,
+    validate_transition,
+)
 
 #: 强制确认阶段：不允许跳过，必须显式确认（诚信门与评审决定）。
 MANDATORY_STAGES = frozenset(
@@ -33,6 +39,9 @@ MANDATORY_STAGES = frozenset(
         PipelineStage.POST_INTEGRITY,
     }
 )
+
+#: 向前跳转时中间跳过阶段的默认备注。
+DEFAULT_JUMP_NOTE = "向前跳转跳过"
 
 
 class CheckpointError(Exception):  # noqa: N818
@@ -176,6 +185,7 @@ def advance_pipeline(
         state.current_stage,
         target_stage,
         revision_round=state.revision_round,
+        max_revision_rounds=state.max_revision_rounds,
     )
 
     new_revision_round = state.revision_round
@@ -201,6 +211,7 @@ def advance_pipeline(
         status=new_status,
         revision_round=new_revision_round,
         checkpoints=state.checkpoints + (new_cp,),
+        max_revision_rounds=state.max_revision_rounds,
         created_at=state.created_at,
         updated_at=now,
     )
@@ -234,16 +245,104 @@ def reopen_stage(
         status=PipelineStatus.ACTIVE,
         revision_round=state.revision_round,
         checkpoints=state.checkpoints + (new_cp,),
+        max_revision_rounds=state.max_revision_rounds,
         created_at=state.created_at,
         updated_at=now,
     )
 
 
+def jump_to_stage(
+    state: PipelineState,
+    target_stage: PipelineStage,
+    reason: Optional[str] = None,
+) -> PipelineState:
+    """向前跳转（换入口继续）：中间非强制阶段自动记为已跳过。
+
+    落点钳制（对齐 ARS「mid-entry cannot skip」）：current 与 target 之间
+    （不含两端）出现强制阶段时，落点为最早的强制阶段。
+    当前阶段为强制阶段且其 checkpoint 仍 PENDING → CheckpointError（先确认）；
+    非强制 PENDING → 记为 SKIPPED（note=reason 或缺省文案）。
+    回退请使用 :func:`reopen_stage`。
+    """
+    order = PIPELINE_STAGE_ORDER
+    cur_idx = order.index(state.current_stage)
+    tgt_idx = order.index(target_stage)
+    if tgt_idx <= cur_idx:
+        raise InvalidPipelineTransition(
+            f"只能向前跳转（当前 {state.current_stage.value}，目标 {target_stage.value}）；"
+            "回退请使用 reopen"
+        )
+    landing_idx = tgt_idx
+    for idx in range(cur_idx + 1, tgt_idx):
+        if order[idx] in MANDATORY_STAGES:
+            landing_idx = idx
+            break
+    landing = order[landing_idx]
+    note = (reason or "").strip() or DEFAULT_JUMP_NOTE
+    now = datetime.now(timezone.utc)  # noqa: UP017
+
+    checkpoints = list(state.checkpoints)
+    current_cp = find_current_checkpoint(state)
+    if current_cp is not None and current_cp.status == CheckpointStatus.PENDING:
+        if state.current_stage in MANDATORY_STAGES:
+            raise CheckpointError(
+                f"当前强制阶段 {state.current_stage.value} 尚未确认，不能向前跳转"
+            )
+        checkpoints = [
+            replace(cp, status=CheckpointStatus.SKIPPED, confirmed_at=now, note=note)
+            if cp.id == current_cp.id
+            else cp
+            for cp in checkpoints
+        ]
+    for idx in range(cur_idx + 1, landing_idx):
+        skipped_cp = create_checkpoint(
+            state.project_id, order[idx], revision_round=state.revision_round
+        )
+        skipped_cp = replace(
+            skipped_cp, status=CheckpointStatus.SKIPPED, confirmed_at=now, note=note
+        )
+        checkpoints.append(skipped_cp)
+
+    new_revision_round = state.revision_round
+    if landing == PipelineStage.REVISION:
+        new_revision_round = state.revision_round + 1
+    landing_cp = create_checkpoint(
+        state.project_id, landing, revision_round=new_revision_round
+    )
+    checkpoints.append(landing_cp)
+    return PipelineState(
+        project_id=state.project_id,
+        current_stage=landing,
+        status=PipelineStatus.ACTIVE,
+        revision_round=new_revision_round,
+        checkpoints=tuple(checkpoints),
+        max_revision_rounds=state.max_revision_rounds,
+        created_at=state.created_at,
+        updated_at=now,
+    )
+
+
+def complete_pipeline(state: PipelineState) -> PipelineState:
+    """阶段性收尾：任意阶段直接置 COMPLETED（幂等；reopen 可重新激活）。"""
+    if state.status == PipelineStatus.COMPLETED:
+        return state
+    now = datetime.now(timezone.utc)  # noqa: UP017
+    return replace(state, status=PipelineStatus.COMPLETED, updated_at=now)
+
+
 def init_pipeline(
     project_id: str,
     start_stage: PipelineStage = PipelineStage.IDEATION,
+    max_revision_rounds: int = MAX_REVISION_ROUNDS,
 ) -> PipelineState:
     """初始化流水线状态（创建第一个 checkpoint）。"""
+    if not (
+        MIN_REVISION_ROUNDS <= max_revision_rounds <= MAX_REVISION_ROUNDS_CEILING
+    ):
+        raise ValueError(
+            f"max_revision_rounds 必须在 {MIN_REVISION_ROUNDS}–"
+            f"{MAX_REVISION_ROUNDS_CEILING} 之间"
+        )
     now = datetime.now(timezone.utc)  # noqa: UP017
     first_cp = create_checkpoint(project_id, start_stage)
     return PipelineState(
@@ -252,6 +351,7 @@ def init_pipeline(
         status=PipelineStatus.ACTIVE,
         revision_round=0,
         checkpoints=(first_cp,),
+        max_revision_rounds=max_revision_rounds,
         created_at=now,
         updated_at=now,
     )
@@ -295,9 +395,11 @@ def _replace_checkpoint(
 
 
 __all__ = [
+    "DEFAULT_JUMP_NOTE",
     "MANDATORY_STAGES",
     "CheckpointError",
     "advance_pipeline",
+    "complete_pipeline",
     "confirm_checkpoint",
     "confirm_stage_checkpoint",
     "create_checkpoint",
@@ -305,6 +407,7 @@ __all__ = [
     "get_latest_checkpoint",
     "init_pipeline",
     "is_stage_confirmed",
+    "jump_to_stage",
     "reopen_stage",
     "skip_checkpoint",
     "skip_stage_checkpoint",

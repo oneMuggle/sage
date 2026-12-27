@@ -44,13 +44,16 @@ VALID_TRANSITIONS: Dict[PipelineStage, FrozenSet[PipelineStage]] = {
     PipelineStage.FINALIZE: frozenset(),  # 终态，无出边
 }
 
-MAX_REVISION_ROUNDS = 2  # 硬性上限：最多 2 轮修订（1 初修 + 1 重审修订）
+MAX_REVISION_ROUNDS = 2  # 默认上限：2 轮修订（1 初修 + 1 重审修订）；流水线级可配
+MIN_REVISION_ROUNDS = 1
+MAX_REVISION_ROUNDS_CEILING = 5  # max_revision_rounds 可配上限
 
 
 def validate_transition(
     current: PipelineStage,
     target: PipelineStage,
     revision_round: int = 0,
+    max_revision_rounds: int = MAX_REVISION_ROUNDS,
 ) -> None:
     """验证阶段转换是否合法。
 
@@ -61,7 +64,10 @@ def validate_transition(
     target
         目标阶段。
     revision_round
-        当前修订轮次（0 = 尚未修订）。REVISION → REVIEW 仅在 revision_round < MAX_REVISION_ROUNDS 时合法。
+        当前修订轮次（0 = 尚未修订）。REVISION → REVIEW 仅在
+        revision_round < max_revision_rounds 时合法。
+    max_revision_rounds
+        修订轮次上限（流水线级可配，默认 ``MAX_REVISION_ROUNDS``）。
 
     Raises
     ------
@@ -79,10 +85,10 @@ def validate_transition(
     if (
         current == PipelineStage.REVISION
         and target == PipelineStage.REVIEW
-        and revision_round >= MAX_REVISION_ROUNDS
+        and revision_round >= max_revision_rounds
     ):
         raise InvalidPipelineTransition(
-            f"已达最大修订轮次 {MAX_REVISION_ROUNDS}，不允许再次重审"
+            f"已达最大修订轮次 {max_revision_rounds}，不允许再次重审"
         )
 
 
@@ -160,6 +166,8 @@ def next_sequential_stage(current: PipelineStage) -> Optional[PipelineStage]:
 
 __all__ = [
     "MAX_REVISION_ROUNDS",
+    "MAX_REVISION_ROUNDS_CEILING",
+    "MIN_REVISION_ROUNDS",
     "InvalidPipelineTransition",
     "VALID_TRANSITIONS",
     "get_next_stage",

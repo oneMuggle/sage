@@ -387,6 +387,7 @@ def _state_from_snapshot(snapshot: Mapping[str, Any]) -> PipelineState:
         status=PipelineStatus(snapshot["status"]),
         revision_round=int(snapshot["revision_round"]),
         checkpoints=checkpoints,
+        max_revision_rounds=int(snapshot.get("max_revision_rounds") or 2),
         created_at=_parse_ts(snapshot["created_at"]),
         updated_at=_parse_ts(snapshot["updated_at"]),
     )

@@ -296,3 +296,112 @@ def test_reopen_stage_reactivates_completed():
     reopened = reopen_stage(state, PipelineStage.POST_INTEGRITY)
     assert reopened.status == PipelineStatus.ACTIVE
     assert reopened.current_stage == PipelineStage.POST_INTEGRITY
+
+
+# ── max_revision_rounds 可配 / jump_to_stage / complete_pipeline ────────────
+
+
+def _jump(state, target, reason=None):
+    from backend.research_pipeline.checkpoints import jump_to_stage
+
+    return jump_to_stage(state, target, reason=reason)
+
+
+def test_init_pipeline_rejects_bad_max_revision_rounds():
+    for bad in (0, 6):
+        with pytest.raises(ValueError):
+            init_pipeline("p1", max_revision_rounds=bad)
+    for ok in (1, 5):
+        state = init_pipeline("p1", max_revision_rounds=ok)
+        assert state.max_revision_rounds == ok
+
+
+def test_advance_uses_state_max_revision_rounds():
+    state = init_pipeline(
+        "p1", start_stage=PipelineStage.REVISION, max_revision_rounds=3
+    )
+    state = replace(state, revision_round=2)
+    state = _confirm_current(state)
+    # revision_round=2 < max=3 → REVISION→REVIEW 合法
+    assert advance_pipeline(state, PipelineStage.REVIEW).current_stage == PipelineStage.REVIEW
+    capped = replace(state, revision_round=3)
+    with pytest.raises(InvalidPipelineTransition):
+        advance_pipeline(capped, PipelineStage.REVIEW)
+
+
+def test_jump_forward_skips_non_mandatory_stages():
+    state = init_pipeline("p1")
+    jumped = _jump(state, PipelineStage.WRITING, reason="已有初稿")
+    assert jumped.current_stage == PipelineStage.WRITING
+    assert jumped.status == PipelineStatus.ACTIVE
+    by_stage = {}
+    for cp in jumped.checkpoints:
+        by_stage.setdefault(cp.stage, cp)
+    assert by_stage[PipelineStage.IDEATION].status == CheckpointStatus.SKIPPED
+    assert by_stage[PipelineStage.LITERATURE].status == CheckpointStatus.SKIPPED
+    assert by_stage[PipelineStage.PLANNING].status == CheckpointStatus.SKIPPED
+    assert by_stage[PipelineStage.WRITING].status == CheckpointStatus.PENDING
+    assert by_stage[PipelineStage.LITERATURE].note == "已有初稿"
+    assert by_stage[PipelineStage.PLANNING].note == "已有初稿"
+
+
+def test_jump_default_skip_note():
+    jumped = _jump(init_pipeline("p1"), PipelineStage.WRITING)
+    by_stage = {}
+    for cp in jumped.checkpoints:
+        by_stage.setdefault(cp.stage, cp)
+    assert by_stage[PipelineStage.LITERATURE].note == "向前跳转跳过"
+
+
+def test_jump_clamps_at_mandatory_stage():
+    jumped = _jump(init_pipeline("p1"), PipelineStage.REVISION)
+    assert jumped.current_stage == PipelineStage.PRE_INTEGRITY
+    by_stage = {}
+    for cp in jumped.checkpoints:
+        by_stage.setdefault(cp.stage, cp)
+    assert by_stage[PipelineStage.WRITING].status == CheckpointStatus.SKIPPED
+    assert by_stage[PipelineStage.PRE_INTEGRITY].status == CheckpointStatus.PENDING
+
+    review_state = _confirm_current(
+        init_pipeline("p1", start_stage=PipelineStage.REVIEW)
+    )
+    jumped2 = _jump(review_state, PipelineStage.FINALIZE)
+    assert jumped2.current_stage == PipelineStage.POST_INTEGRITY
+    assert jumped2.checkpoints[-2].stage == PipelineStage.REVISION
+    assert jumped2.checkpoints[-2].status == CheckpointStatus.SKIPPED
+    assert jumped2.checkpoints[-1].stage == PipelineStage.POST_INTEGRITY
+    assert jumped2.checkpoints[-1].status == CheckpointStatus.PENDING
+
+
+def test_jump_rejects_backward_and_same():
+    from backend.research_pipeline.checkpoints import jump_to_stage
+
+    state = init_pipeline("p1", start_stage=PipelineStage.PLANNING)
+    for target in (PipelineStage.PLANNING, PipelineStage.IDEATION):
+        with pytest.raises(InvalidPipelineTransition):
+            jump_to_stage(state, target)
+
+
+def test_jump_blocked_when_current_mandatory_pending():
+    from backend.research_pipeline.checkpoints import jump_to_stage
+
+    state = init_pipeline("p1", start_stage=PipelineStage.PRE_INTEGRITY)
+    with pytest.raises(CheckpointError):
+        jump_to_stage(state, PipelineStage.REVISION)
+
+
+def test_jump_preserves_max_revision_rounds():
+    state = init_pipeline("p1", max_revision_rounds=4)
+    jumped = _jump(state, PipelineStage.PLANNING)
+    assert jumped.max_revision_rounds == 4
+
+
+def test_complete_pipeline_sets_completed_idempotent():
+    from backend.research_pipeline.checkpoints import complete_pipeline
+
+    state = init_pipeline("p1")
+    done = complete_pipeline(state)
+    assert done.status == PipelineStatus.COMPLETED
+    assert done.current_stage == PipelineStage.IDEATION
+    again = complete_pipeline(done)
+    assert again == done
