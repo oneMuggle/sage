@@ -187,10 +187,10 @@ def accumulate_session_usage(session_id: Optional[str], total_tokens: int,
 
 ## 实施步骤（跟踪）
 
-- [ ] T1 result_hints + read/grep/glob hint + bash 描述引导（测试 + 实现 + commit）
-- [ ] T2 默认延迟组扩容（测试更新 + 实现 + commit + 记录 eager 体积数字）
-- [ ] T3 会话账目接线（测试 + 实现 + commit）
-- [ ] 全量门禁：目标 pytest 套件 + ruff + check_py38_compat + check_silent_exceptions + architecture-check
+- [x] T1 result_hints + read/grep/glob hint + bash 描述引导（`dfef501a1`）
+- [x] T2 默认延迟组扩容（`cf775f38d`）：eager 工具面 **139 个 30.0k → 58 个 8,848 tokens**（实测 schema 字节 104,987→30,968）
+- [x] T3 会话账目接线（`67f93a67e`）
+- [x] 全量门禁：工具/用量相关 502 passed + tools 目录 11 passed + 编排集成 18 passed；ruff / py38 / silent-exceptions / architecture-check（usage_tracker 1249/1249 棘轮内）全绿
 - [ ] 代码评审（python-reviewer）→ 修复 → push 分支 + 开 PR + 监控 CI
 
 ## 风险评估与依赖
