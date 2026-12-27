@@ -249,7 +249,34 @@ Self-Reflection）。**设计取舍**：不新增第 10 个状态机阶段（保
   单环节 fact-check DTO 透传（`FactCheckAuditDTO`）。
 - 评测：benchmark 新类 `claim_audit`（5 例）。
 
-## 十四、相关文档
+## 十四、灵活性 P1：max_revision_rounds 可配 + 向前跳转 + 阶段性收尾 + 入口建议（2026-12-27）
+
+- **修订上限可配**：`PipelineState.max_revision_rounds`（1–5，默认 `MAX_REVISION_ROUNDS`=2；
+  `MIN_REVISION_ROUNDS` / `MAX_REVISION_ROUNDS_CEILING` 在 `pipeline_state_machine.py`）；
+  `POST /init`、`/reset` 增 `max_revision_rounds` 参数（越界 400）；`validate_transition`
+  的 REVISION→REVIEW 判定改用该上限；SQLite 列 `research_pipelines.max_revision_rounds`
+  （新库 DDL + 旧库 `PRAGMA table_info`→`ALTER TABLE ... DEFAULT 2` 幂等迁移）；
+  `PipelineStateDTO.max_revision_rounds` 下发；护照快照 `_state_from_snapshot` 同步恢复。
+- **向前跳转 `jump_to_stage`**（`POST /{project_id}/jump {target_stage, reason?}`）：
+  仅向前（target≤current → 409，回退用 reopen）；**强制阶段钳制**（对齐 ARS「mid-entry
+  cannot skip」）——current 与 target 之间（不含两端）出现 MANDATORY 阶段时，落点为最早的
+  强制阶段；当前阶段 PENDING 且属强制 → 409（先确认），非强制 PENDING 与中间跳过的非强制
+  阶段记为 SKIPPED（note=reason 或缺省「向前跳转跳过」）；落点 PENDING；status=ACTIVE。
+- **阶段性收尾 `complete_pipeline`**（`POST /{project_id}/complete`）：任意阶段置
+  COMPLETED（幂等；reopen 当前阶段可重新激活）；未初始化 404。
+- **入口建议**（`GET /{project_id}/entry-suggestion`，未初始化也可调用）：纯函数
+  `entry_suggestion.build_entry_suggestion` + 探测（产物 kinds / 规划大纲条目数 / 最新护照
+  papers 数 / 写作会话状态（`WritingSessionRepository.list_sessions_by_workspace_id`）），
+  探测全部 fail-open。推荐规则（从后往前）：review_report→revision；draft 产物或写作会话
+  assembled→pre_integrity；写作会话 outlined·writing 或规划大纲→writing；文献池→planning；
+  rq_brief→literature；否则 ideation；已初始化→当前阶段。gaps：推荐≥writing 且无文献池
+  → `missing_literature_pool`；推荐≥pre_integrity 且无稿件 → `missing_draft`。
+- 架构：状态 DTO 抽到 `state_dto.py`；新端点进 `flex_router.py` 子路由（主 router 保持
+  <800 行）；对话工具新 action `jump`/`complete`/`entry_suggestion`（实现外移到
+  `backend/tools/research_pipeline_actions.py`，outline 单环节 action 一并外移，主工具回到
+  800 行棘轮内）。
+
+## 十五、相关文档
 
 - [§186 科研流水线证据闭环](./186-research-pipeline-evidence-loop.md) — claim 分级 / passport v2 / 写作桥接
 - [§182 文献调研流水线内核](./182-literature-pipeline-kernel.md) — 文献侧确定性编排与契约
