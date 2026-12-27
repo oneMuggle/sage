@@ -54,6 +54,7 @@ def build_pipeline_snapshot(
         "current_stage": data["current_stage"],
         "status": data["status"],
         "revision_round": data["revision_round"],
+        "max_revision_rounds": data["max_revision_rounds"],
         "checkpoints": list(data["checkpoints"]),
         "artifacts": [artifact.to_dict() for artifact in artifacts],
         "created_at": data["created_at"],

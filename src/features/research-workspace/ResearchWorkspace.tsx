@@ -23,11 +23,13 @@ import { SourcePanel } from './SourcePanel';
 import { STAGE_NAMES } from './StagePlaceholder';
 import { PassportPanel } from './components/PassportPanel';
 import { PipelineProgress } from './components/PipelineProgress';
+import { MANDATORY_STAGES } from './components/StageGateBar';
 import { StageSelectModal } from './components/StageSelectModal';
-import { useResearchWorkspaceStore } from './researchWorkspaceStore';
+import { computeJumpLanding } from './jumpPlan';
+import { findPendingCheckpoint, useResearchWorkspaceStore } from './researchWorkspaceStore';
 import { StageView } from './stages/StageView';
 import { StandaloneToolPage, isStandaloneToolId } from './standalone/StandaloneToolPage';
-import { PIPELINE_STAGES, type PipelineStageValue } from './types';
+import { PIPELINE_STAGES, type EntrySuggestionView, type PipelineStageValue } from './types';
 
 export const ResearchWorkspace = memo(function ResearchWorkspace() {
   const navigate = useNavigate();
@@ -45,8 +47,12 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
   const setViewingStage = useResearchWorkspaceStore((s) => s.setViewingStage);
   const resetPipeline = useResearchWorkspaceStore((s) => s.resetPipeline);
   const reopenStage = useResearchWorkspaceStore((s) => s.reopenStage);
+  const jumpStage = useResearchWorkspaceStore((s) => s.jumpStage);
+  const completePipeline = useResearchWorkspaceStore((s) => s.completePipeline);
   const [resetOpen, setResetOpen] = useState(false);
   const [confirmingReopen, setConfirmingReopen] = useState(false);
+  const [jumpTarget, setJumpTarget] = useState<PipelineStageValue | null>(null);
+  const [confirmingComplete, setConfirmingComplete] = useState(false);
   const autoOpenedRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -79,6 +85,13 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
     PIPELINE_STAGES.indexOf(viewingStage) < PIPELINE_STAGES.indexOf(currentStageValue)
       ? viewingStage
       : null;
+  const jumpPlan =
+    jumpTarget && currentStageValue ? computeJumpLanding(currentStageValue, jumpTarget) : null;
+  // 当前强制阶段仍有待确认 checkpoint 时不可前跳（后端 409；前端直接禁用入口）
+  const jumpBlockedByPendingMandatory =
+    pipelineState !== null &&
+    MANDATORY_STAGES.has(pipelineState.current_stage) &&
+    findPendingCheckpoint(pipelineState) !== null;
 
   if (standaloneTool) {
     return <StandaloneToolPage tool={standaloneTool} />;
@@ -120,6 +133,36 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
             >
               单环节工具
             </button>
+            {pipelineState.status === 'active' ? (
+              confirmingComplete ? (
+                <>
+                  <button
+                    className="rounded border border-warning/50 px-2 py-1 text-xs text-warning hover:bg-warning/10"
+                    onClick={() => {
+                      setConfirmingComplete(false);
+                      void completePipeline();
+                    }}
+                    title="确认结束本次流程（之后可重新打开当前阶段）"
+                  >
+                    确认到此为止
+                  </button>
+                  <button
+                    className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover"
+                    onClick={() => setConfirmingComplete(false)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover hover:text-text"
+                  onClick={() => setConfirmingComplete(true)}
+                  title="结束本次流水线（任意阶段可收尾；之后可重新打开）"
+                >
+                  到此为止
+                </button>
+              )
+            ) : null}
             <button
               className="rounded border border-border px-2 py-1 text-xs text-text-muted hover:bg-bg-hover hover:text-text"
               onClick={() => setResetOpen(true)}
@@ -138,8 +181,63 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
         </button>
       </div>
 
-      {/* Pipeline Stepper */}
-      <PipelineStepper />
+      {/* Pipeline Stepper（active 且无待确认强制阶段时，未来阶段可点击 → 向前跳转确认） */}
+      <PipelineStepper
+        onFutureStageClick={jumpBlockedByPendingMandatory ? undefined : setJumpTarget}
+      />
+
+      {/* 向前跳转确认横幅 */}
+      {jumpPlan && jumpTarget ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-primary/30 bg-primary/10 px-3 py-1.5 text-xs text-primary">
+          {jumpPlan.clamped ? (
+            <span>
+              强制阶段「{STAGE_NAMES[jumpPlan.clampedBy ?? jumpPlan.landing]}」不可跳过，将停在「
+              {STAGE_NAMES[jumpPlan.landing]}」
+              {jumpPlan.skipped.length > 0
+                ? `（跳过 ${jumpPlan.skipped.map((s) => STAGE_NAMES[s]).join('、')}）`
+                : ''}
+              。
+            </span>
+          ) : (
+            <span>
+              跳转到「{STAGE_NAMES[jumpPlan.landing]}」
+              {jumpPlan.skipped.length > 0
+                ? `：将跳过 ${jumpPlan.skipped.map((s) => STAGE_NAMES[s]).join('、')}（自动记为已跳过）`
+                : ''}
+              。
+            </span>
+          )}
+          <button
+            className="rounded border border-primary/50 px-2 py-0.5 hover:bg-primary/20"
+            onClick={() => {
+              const landing = jumpPlan.landing;
+              setJumpTarget(null);
+              void jumpStage(landing);
+            }}
+          >
+            确认跳转
+          </button>
+          <button
+            className="rounded border border-border px-2 py-0.5 text-text hover:bg-bg-hover"
+            onClick={() => setJumpTarget(null)}
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
+
+      {/* 阶段性收尾横幅（completed 状态；reopen 当前阶段可重新激活） */}
+      {pipelineState?.status === 'completed' && !jumpPlan ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-success/30 bg-success/10 px-3 py-1.5 text-xs text-success">
+          <span>本次流程已结束（当前阶段：「{STAGE_NAMES[pipelineState.current_stage]}」）。</span>
+          <button
+            className="rounded border border-success/50 px-2 py-0.5 hover:bg-success/20"
+            onClick={() => void reopenStage(pipelineState.current_stage)}
+          >
+            重新打开当前阶段
+          </button>
+        </div>
+      ) : null}
 
       {/* 错误提示 */}
       {error && (
@@ -225,7 +323,10 @@ function ProjectPicker() {
   const [addOpen, setAddOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [projectId, setProjectId] = useState('');
-  const [startStageFor, setStartStageFor] = useState<ProjectSummary | null>(null);
+  const [startStageFor, setStartStageFor] = useState<{
+    project: ProjectSummary;
+    suggestion: EntrySuggestionView | null;
+  } | null>(null);
 
   const loadProjects = useCallback(async () => {
     setProjectsError(null);
@@ -253,7 +354,14 @@ function ProjectPicker() {
       await researchPipelineApi.get(project.id);
       void openProject(project.id);
     } catch {
-      setStartStageFor(project);
+      // 未初始化：先探测项目素材生成入口建议（fail-open，失败按无建议处理）
+      let suggestion: EntrySuggestionView | null = null;
+      try {
+        suggestion = await researchPipelineApi.entrySuggestion(project.id);
+      } catch {
+        suggestion = null;
+      }
+      setStartStageFor({ project, suggestion });
     }
   };
 
@@ -421,11 +529,15 @@ function ProjectPicker() {
       {startStageFor ? (
         <StageSelectModal
           title="选择起始阶段"
-          description={`项目「${startStageFor.name}」尚未初始化流水线。已有稿件或只想跑部分环节时，可选择更靠后的阶段；选定后不可回退。`}
+          description={`项目「${startStageFor.project.name}」尚未初始化流水线。已有稿件或只想跑部分环节时，可选择更靠后的阶段；选定后可通过跳转/重开调整。`}
           hint="提示：已有论文稿可从「完整性自检」或「模拟审稿」起步，并在阶段内使用「导入已有稿件」。"
           confirmLabel="开始"
+          recommendedStage={startStageFor.suggestion?.recommended_stage}
+          materials={startStageFor.suggestion?.materials}
+          gaps={startStageFor.suggestion?.gaps}
+          defaultStage={startStageFor.suggestion?.recommended_stage ?? 'ideation'}
           onConfirm={(stage) => {
-            const target = startStageFor;
+            const target = startStageFor.project;
             setStartStageFor(null);
             void openProject(target.id, stage);
           }}

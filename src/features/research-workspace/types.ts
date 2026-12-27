@@ -45,10 +45,33 @@ export interface PipelineStateView {
   current_stage: PipelineStageValue;
   status: PipelineStatusValue;
   revision_round: number;
+  /** 修订轮次上限（后端 1–5，默认 2）；旧测试夹具可缺省，消费方按 2 兜底。 */
+  max_revision_rounds?: number;
   checkpoints: CheckpointView[];
   created_at: string;
   updated_at: string;
   next_stage_hint: string | null;
+}
+
+export interface EntryMaterialView {
+  kind: string;
+  label: string;
+  detail: string;
+}
+
+export interface EntryGapView {
+  code: string;
+  message: string;
+  backfill_stage: string | null;
+}
+
+/** 入口建议（GET /{project_id}/entry-suggestion，素材探测 Mid-Entry）。 */
+export interface EntrySuggestionView {
+  project_id: string;
+  initialized: boolean;
+  recommended_stage: PipelineStageValue;
+  materials: EntryMaterialView[];
+  gaps: EntryGapView[];
 }
 
 export interface ModeVerdictView {

@@ -138,3 +138,31 @@ async def test_session_to_dict():
     assert data["status"] == "active"
     assert len(data["turns"]) == 1
     assert len(data["rounds"]) == 1
+
+
+async def test_start_session_accepts_max_rounds():
+    session = await start_session("p1", "标题", ROADMAP, max_rounds=3)
+    assert session.max_rounds == 3
+    assert session.to_dict()["max_rounds"] == 3
+    assert remaining_rounds(session) == 2
+
+
+async def test_session_max_rounds_allows_three_rounds():
+    session = await start_session("p1", "标题", ROADMAP, max_rounds=3)
+    closed = await complete_round(session)
+    assert closed.status == CoachStatus.ROUND_COMPLETED
+    second = next_round(closed)
+    closed2 = await complete_round(second)
+    assert closed2.status == CoachStatus.ROUND_COMPLETED
+    third = next_round(closed2)
+    assert third.current_round == 3
+    final = await complete_round(third)
+    assert final.status == CoachStatus.MAX_ROUNDS_REACHED
+    with pytest.raises(CoachError):
+        next_round(final)
+
+
+async def test_start_session_rejects_bad_max_rounds():
+    for bad in (0, 6):
+        with pytest.raises(CoachError):
+            await start_session("p1", "标题", ROADMAP, max_rounds=bad)

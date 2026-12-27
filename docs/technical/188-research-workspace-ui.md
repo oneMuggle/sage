@@ -126,3 +126,15 @@ IPC route 遵循既有领域分文件模式：导出 `Record<string, CommandRout
 - CI：main PR #3490（squash `806f643e2`）、win7 PR #3494（squash `5da9e00d8`）双分支全绿
 
 **门禁陷阱**：`PipelineStepper.tsx` 初版使用硬编码 `text-[10px]` 触发 fontScaleGate 失败，改设计 token `text-ui-xs`（= calc(14px - 4px) = 10px）。该门禁仅在 `src/shared/lib/__tests__/fontScaleGate.test.ts` 中跑，只看 typecheck / eslint 发现不了。
+
+## 9. 灵活性 P1 前端（2026-12-27）
+
+- `PipelineStepper`：active 状态下未来阶段可点（可选 prop `onFutureStageClick`）→
+  `ResearchWorkspace` 跳转确认横幅（`jumpPlan.computeJumpLanding` 与后端同规则：预览
+  跳过列表 / 强制阶段钳制落点）→ `jumpStage`（store → `research_pipeline_jump`）。
+- 工具栏「到此为止」（两步确认 → `completePipeline`）；completed 状态横幅「本次流程已结束」
+  +「重新打开当前阶段」（reopen 当前阶段）。
+- 入口建议向导：ProjectPicker 探测 404 后拉 `entrySuggestion` → `StageSelectModal` 推荐
+  区块（推荐阶段徽标 + 素材/缺口列表，`defaultStage`=推荐值；仍可改选任意阶段）。
+- 新增 IPC：`research_pipeline_jump` / `research_pipeline_complete` /
+  `research_pipeline_entry_suggestion`（manifest 565）。

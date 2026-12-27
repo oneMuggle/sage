@@ -46,10 +46,12 @@ class PipelineStateRepository:
                     current_stage TEXT NOT NULL,
                     status TEXT NOT NULL,
                     revision_round INTEGER NOT NULL DEFAULT 0,
+                    max_revision_rounds INTEGER NOT NULL DEFAULT 2,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
             """)
+            self._migrate_max_revision_rounds(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS research_pipeline_checkpoints (
                     id TEXT PRIMARY KEY,
@@ -69,6 +71,18 @@ class PipelineStateRepository:
             """)
             if not caller_owns_transaction:
                 conn.commit()
+
+    @staticmethod
+    def _migrate_max_revision_rounds(conn) -> None:
+        """旧库补列：``max_revision_rounds``（幂等；默认 2 与既有行为一致）。"""
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(research_pipelines)").fetchall()
+        }
+        if "max_revision_rounds" not in columns:
+            conn.execute(
+                "ALTER TABLE research_pipelines "
+                "ADD COLUMN max_revision_rounds INTEGER NOT NULL DEFAULT 2"
+            )
 
     @contextmanager
     def _transaction(self):
@@ -119,6 +133,7 @@ class PipelineStateRepository:
             status=PipelineStatus(row["status"]),
             revision_round=row["revision_round"],
             checkpoints=tuple(checkpoints),
+            max_revision_rounds=row["max_revision_rounds"],
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
         )
@@ -131,13 +146,14 @@ class PipelineStateRepository:
         conn.execute(
             """INSERT OR REPLACE INTO research_pipelines
                (project_id, current_stage, status, revision_round,
-                created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+                max_revision_rounds, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (
                 state.project_id,
                 state.current_stage.value,
                 state.status.value,
                 state.revision_round,
+                state.max_revision_rounds,
                 state.created_at.isoformat(),
                 state.updated_at.isoformat(),
             ),
