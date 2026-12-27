@@ -13,7 +13,7 @@ import { findPendingCheckpoint, useResearchWorkspaceStore } from '../researchWor
 import type { PipelineStageValue } from '../types';
 
 /** 强制确认阶段（与后端 MANDATORY_STAGES 对齐）。 */
-const MANDATORY_STAGES: ReadonlySet<PipelineStageValue> = new Set([
+export const MANDATORY_STAGES: ReadonlySet<PipelineStageValue> = new Set([
   'pre_integrity',
   'review',
   'post_integrity',

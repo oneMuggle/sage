@@ -22,6 +22,9 @@ vi.mock('../../../shared/api/researchPipelineApi', () => ({
     skipCheckpoint: vi.fn(),
     integrityCheck: vi.fn(),
     reopen: vi.fn(),
+    jump: vi.fn(),
+    complete: vi.fn(),
+    entrySuggestion: vi.fn(),
     reset: vi.fn(),
     getPlanningOutline: vi.fn(),
     savePlanningOutline: vi.fn(),
@@ -772,5 +775,55 @@ describe('researchWorkspaceStore', () => {
       expect(store.revisionSession).toBeNull();
       expect(store.draft).toBe('保留稿');
     });
+  });
+});
+
+describe('jumpStage / completePipeline', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'project-1',
+      pipelineState: makeState(),
+      viewingStage: null,
+      loading: false,
+      error: null,
+    });
+  });
+
+  it('jumpStage 调用 jump API 并清空 viewingStage', async () => {
+    const next = makeState({ current_stage: 'writing' });
+    mockPipeline.jump.mockResolvedValue(next);
+    useResearchWorkspaceStore.setState({ viewingStage: 'ideation' });
+
+    await useResearchWorkspaceStore.getState().jumpStage('revision', '已有初稿');
+
+    expect(mockPipeline.jump).toHaveBeenCalledWith('project-1', 'revision', '已有初稿');
+    const state = useResearchWorkspaceStore.getState();
+    expect(state.pipelineState?.current_stage).toBe('writing');
+    expect(state.viewingStage).toBeNull();
+    expect(state.loading).toBe(false);
+  });
+
+  it('jumpStage 失败写 error', async () => {
+    mockPipeline.jump.mockRejectedValue(new Error('只能向前跳转'));
+    await useResearchWorkspaceStore.getState().jumpStage('planning');
+    expect(useResearchWorkspaceStore.getState().error).toBe('只能向前跳转');
+    expect(useResearchWorkspaceStore.getState().loading).toBe(false);
+  });
+
+  it('completePipeline 调用 complete API 并置 completed 状态', async () => {
+    const done = makeState({ status: 'completed' });
+    mockPipeline.complete.mockResolvedValue(done);
+
+    await useResearchWorkspaceStore.getState().completePipeline();
+
+    expect(mockPipeline.complete).toHaveBeenCalledWith('project-1');
+    expect(useResearchWorkspaceStore.getState().pipelineState?.status).toBe('completed');
+  });
+
+  it('completePipeline 失败写 error', async () => {
+    mockPipeline.complete.mockRejectedValue(new Error('流水线未初始化'));
+    await useResearchWorkspaceStore.getState().completePipeline();
+    expect(useResearchWorkspaceStore.getState().error).toBe('流水线未初始化');
   });
 });

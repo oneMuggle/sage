@@ -44,6 +44,9 @@ vi.mock('../../../shared/api/researchPipelineApi', async (importOriginal) => {
       ...actual.researchPipelineApi,
       get: vi.fn(),
       init: vi.fn(),
+      jump: vi.fn(),
+      complete: vi.fn(),
+      entrySuggestion: vi.fn(),
     },
   };
 });
@@ -394,5 +397,135 @@ describe('ResearchWorkspace ProjectPicker', () => {
     fireEvent.click(screen.getByText('回到当前阶段'));
     expect(useResearchWorkspaceStore.getState().viewingStage).toBeNull();
     expect(screen.queryByText(/正在回看/)).toBeNull();
+  });
+});
+
+describe('ResearchWorkspace 向前跳转 / 阶段性收尾 / 入口建议', () => {
+  const originalJumpStage = useResearchWorkspaceStore.getState().jumpStage;
+  const originalCompletePipeline = useResearchWorkspaceStore.getState().completePipeline;
+  const originalReopenStage = useResearchWorkspaceStore.getState().reopenStage;
+
+  function renderWorkspace(url = '/research') {
+    return render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[url]}>
+          <ResearchWorkspace />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+
+  afterEach(() => {
+    useResearchWorkspaceStore.setState({
+      jumpStage: originalJumpStage,
+      completePipeline: originalCompletePipeline,
+      reopenStage: originalReopenStage,
+    });
+  });
+
+  it('点击未来阶段出现跳转确认横幅，确认后调用 jumpStage', async () => {
+    const jumpSpy = vi.fn().mockResolvedValue(undefined);
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p1',
+      pipelineState: makeState({ current_stage: 'ideation' }),
+      viewingStage: null,
+      loading: false,
+      error: null,
+      jumpStage: jumpSpy as unknown as typeof originalJumpStage,
+    });
+    renderWorkspace();
+
+    fireEvent.click(screen.getByTitle('跳转到「写作」'));
+    expect(screen.getByText(/跳转到「论文写作」/)).toBeInTheDocument();
+    expect(screen.getByText(/将跳过 文献调研、研究规划/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('确认跳转'));
+    await waitFor(() => expect(jumpSpy).toHaveBeenCalledWith('writing'));
+  });
+
+  it('跨强制阶段时提示钳制落点', () => {
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p1',
+      pipelineState: makeState({ current_stage: 'ideation' }),
+      viewingStage: null,
+      loading: false,
+      error: null,
+      jumpStage: vi.fn() as unknown as typeof originalJumpStage,
+    });
+    renderWorkspace();
+
+    fireEvent.click(screen.getByTitle('跳转到「修订」'));
+    expect(screen.getByText(/强制阶段「完整性自检」不可跳过/)).toBeInTheDocument();
+  });
+
+  it('到此为止两步确认后调用 completePipeline', async () => {
+    const completeSpy = vi.fn().mockResolvedValue(undefined);
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p1',
+      pipelineState: makeState({ current_stage: 'planning' }),
+      viewingStage: null,
+      loading: false,
+      error: null,
+      completePipeline: completeSpy as unknown as typeof originalCompletePipeline,
+    });
+    renderWorkspace();
+
+    fireEvent.click(screen.getByText('到此为止'));
+    fireEvent.click(screen.getByText('确认到此为止'));
+    await waitFor(() => expect(completeSpy).toHaveBeenCalled());
+  });
+
+  it('completed 状态展示已结束横幅，可重新打开当前阶段', async () => {
+    const reopenSpy = vi.fn().mockResolvedValue(undefined);
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p1',
+      pipelineState: makeState({ current_stage: 'planning', status: 'completed' }),
+      viewingStage: null,
+      loading: false,
+      error: null,
+      reopenStage: reopenSpy as unknown as typeof originalReopenStage,
+    });
+    renderWorkspace();
+
+    expect(screen.getByText(/本次流程已结束/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('重新打开当前阶段'));
+    await waitFor(() => expect(reopenSpy).toHaveBeenCalledWith('planning'));
+  });
+
+  it('未初始化项目打开选择弹层时展示入口建议（推荐阶段/素材/缺口）', async () => {
+    vi.mocked(projectApi.list).mockResolvedValue([
+      makeProject({ id: 'p-2', name: '科研课题', path: '/ws/research' }),
+    ]);
+    vi.mocked(researchPipelineApi.get).mockRejectedValue(new Error('404'));
+    vi.mocked(researchPipelineApi.entrySuggestion).mockResolvedValue({
+      project_id: 'p-2',
+      initialized: false,
+      recommended_stage: 'pre_integrity',
+      materials: [{ kind: 'draft', label: '已有论文稿', detail: '写作会话已汇编或已登记稿件产物' }],
+      gaps: [
+        {
+          code: 'missing_literature_pool',
+          message: '未检测到文献池（护照）——写作引用接地可能缺失，可回填文献调研',
+          backfill_stage: 'literature',
+        },
+      ],
+    });
+    useResearchWorkspaceStore.setState({
+      activeProjectId: null,
+      pipelineState: null,
+      viewingStage: null,
+      loading: false,
+      error: null,
+    });
+
+    renderWorkspace();
+    fireEvent.click(await screen.findByText('科研课题'));
+
+    expect(
+      await screen.findByText(/检测到 1 项素材，建议从「完整性自检」进入/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/已有论文稿——写作会话已汇编/)).toBeInTheDocument();
+    expect(screen.getByText(/⚠ 未检测到文献池/)).toBeInTheDocument();
+    expect(screen.getByText('建议')).toBeInTheDocument();
   });
 });
