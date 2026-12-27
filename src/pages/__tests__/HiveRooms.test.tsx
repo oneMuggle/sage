@@ -1,7 +1,7 @@
 /**
  * 群协作页（HiveRooms）组件测试 —— mock desktopInvoke，真实 store/client。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../shared/api/desktopInvoke', () => ({
@@ -199,5 +199,39 @@ describe('HiveRooms 页面', () => {
         each: true,
       });
     });
+  });
+
+  it('总览统计条展示', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText('分析仓库')).toBeTruthy());
+    expect(
+      screen.getByText(/总览：进行中 1 · 已暂停 0 · 已收口 0/),
+    ).toBeTruthy();
+  });
+
+  it('选中群后每 5s 轮询刷新当前群', async () => {
+    vi.useFakeTimers();
+    try {
+      renderPage();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      fireEvent.click(screen.getByText('分析仓库'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const getsBefore = invokeMock.mock.calls.filter(
+        (c) => c[0] === 'hive_room_get',
+      ).length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      const getsAfter = invokeMock.mock.calls.filter(
+        (c) => c[0] === 'hive_room_get',
+      ).length;
+      expect(getsAfter).toBeGreaterThan(getsBefore);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

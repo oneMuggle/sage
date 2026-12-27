@@ -56,6 +56,14 @@ class HiveRoomService:
     def list_rooms(self, limit: int = 100) -> List[Dict[str, Any]]:
         return self._store.list_rooms(limit=limit)
 
+    def events(
+        self, room_id: str, after_event_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """增量读房间事件（feed 读口：``after_event_id`` 之后）。"""
+        self._require_room(room_id)
+        events = self._store.list_events(room_id, after_event_id=after_event_id)
+        return {"room_id": room_id, "events": events, "count": len(events)}
+
     def suggest_next(
         self,
         room_id: str,

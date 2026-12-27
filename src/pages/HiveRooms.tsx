@@ -9,6 +9,9 @@ import {
   parseHiveSeats,
   useHiveRoomStore,
 } from '../entities/hive/hiveRoomStore';
+
+/** 选中群后的自动刷新间隔（盯 conductor 驱动中的群实时推进）。 */
+const HIVE_ROOM_POLL_MS = 5000;
 import type { HiveOfferResponse, HiveTaskState } from '../shared/api/hiveClient';
 import { useI18n } from '../shared/lib/i18n';
 import { PageHeader } from '../shared/ui';
@@ -43,6 +46,23 @@ export function HiveRooms() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const currentRoomId = current?.room_id ?? null;
+  useEffect(() => {
+    if (!currentRoomId) return;
+    const timer = window.setInterval(() => {
+      void refreshCurrent();
+    }, HIVE_ROOM_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [currentRoomId, refreshCurrent]);
+
+  const stats = {
+    running: rooms.filter((r) => r.status === 'open' && !Number(r.paused)).length,
+    paused: rooms.filter(
+      (r) => r.status !== 'finished' && !!Number(r.paused),
+    ).length,
+    finished: rooms.filter((r) => r.status === 'finished').length,
+  };
 
   const handleCreate = async () => {
     const title = newTitle.trim();
@@ -100,6 +120,11 @@ export function HiveRooms() {
           </div>
 
           <div className="text-ui-xs text-text-muted">{t('hive.rooms')}</div>
+          <div className="text-ui-xs text-text-secondary">
+            {t('hive.stats')}：{t('hive.status.running')} {stats.running} ·{' '}
+            {t('hive.status.paused')} {stats.paused} ·{' '}
+            {t('hive.status.finished')} {stats.finished}
+          </div>
           {loading && <div className="text-ui-xs text-text-muted">…</div>}
           {error && (
             <div role="alert" className="text-ui-xs text-error">
@@ -131,6 +156,7 @@ export function HiveRooms() {
                     <span className="truncate flex-1">{room.title}</span>
                     <span className="text-ui-3xs text-text-muted">
                       {room.status}
+                      {Number(room.each) ? ' · each' : ''}
                     </span>
                   </button>
                 </li>

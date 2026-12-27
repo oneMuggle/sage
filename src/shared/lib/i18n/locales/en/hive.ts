@@ -5,6 +5,7 @@ export const enHive = {
   'hive.title': 'Hive Rooms',
   'hive.subtitle': 'Multi-agent rooms: seats / task board / messages / review & finish',
   'hive.rooms': 'Rooms',
+  'hive.stats': 'Overview',
   'hive.emptyRooms': 'No rooms yet — enter a title and seats on the left, then click "Open room"',
   'hive.createTitle': 'Room title (what to do)',
   'hive.createSeats': 'Seat roles (comma separated, e.g. researcher, writer)',

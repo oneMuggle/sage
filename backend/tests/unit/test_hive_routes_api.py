@@ -251,3 +251,33 @@ async def test_wakes_endpoint_and_ack(tmp_path, monkeypatch):
 
         bad = await client.post(f"{BASE}/{room_id}/wakes/s9/ack")
         assert bad.status_code == 400
+
+
+@pytest.mark.asyncio()
+async def test_events_endpoint_incremental(tmp_path, monkeypatch):
+    _init_tmp_db(tmp_path, monkeypatch)
+    async with _client() as client:
+        room_id = (
+            await client.post(
+                BASE,
+                json={"title": "群", "seats": [{"agent_id": "researcher"}]},
+            )
+        ).json()["room_id"]
+        await client.post(f"{BASE}/{room_id}/tasks", json={"title": "任务一"})
+
+        full = await client.get(f"{BASE}/{room_id}/events")
+        assert full.status_code == 200
+        assert [e["kind"] for e in full.json()["events"]] == [
+            "open",
+            "seat",
+            "add",
+        ]
+
+        inc = await client.get(
+            f"{BASE}/{room_id}/events", params={"after_event_id": "e2"}
+        )
+        assert [e["event_id"] for e in inc.json()["events"]] == ["e3"]
+        assert inc.json()["count"] == 1
+
+        missing = await client.get(f"{BASE}/room-nope/events")
+        assert missing.status_code == 404

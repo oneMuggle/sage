@@ -109,6 +109,17 @@ def get_room(room_id: str) -> Dict[str, Any]:
     return view
 
 
+@router.get("/{room_id}/events")
+def room_events(
+    room_id: str, after_event_id: Optional[str] = None
+) -> Dict[str, Any]:
+    """增量读房间事件（after_event_id 之后；feed 读口）。"""
+    try:
+        return _service().events(room_id, after_event_id=after_event_id)
+    except ValueError as exc:
+        raise _http_error(exc)
+
+
 @router.post("/{room_id}/say")
 def say(room_id: str, payload: SayIn) -> Dict[str, Any]:
     try:

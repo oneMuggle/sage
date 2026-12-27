@@ -5,6 +5,7 @@ export const zhHive = {
   'hive.title': '群协作',
   'hive.subtitle': '多智能体群（room）协作：成员 / 任务板 / 发言 / 复核收口',
   'hive.rooms': '群列表',
+  'hive.stats': '总览',
   'hive.emptyRooms': '还没有群 —— 在左侧输入标题与成员后点击「开群」',
   'hive.createTitle': '群标题（要做什么）',
   'hive.createSeats': '成员角色（逗号分隔，如 researcher, writer）',
