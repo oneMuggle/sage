@@ -15,6 +15,9 @@ IDEATION → LITERATURE → PLANNING → WRITING → PRE_INTEGRITY → REVIEW �
 - 定义在 `models.py: PipelineStage` 与 `pipeline_state_machine.py: VALID_TRANSITIONS`。
 - `MAX_REVISION_ROUNDS = 2`：进入 REVISION 时 `revision_round` 递增，超限后禁止 REVISION → REVIEW。
 - `PRE_INTEGRITY` / `POST_INTEGRITY` 的 PASS/FAIL 决定下一阶段；`REVIEW` 的 `accept/minor/major` 决定去 FINALIZE 还是 REVISION，`reject` 终止推进（保持当前状态）。
+- `get_next_stage(REVISION)` 默认返回 `POST_INTEGRITY`（终检主路径，2026-12-27 修复：此前 REVISION
+  有两条出边必须显式 `target_stage`，而前端门禁条不传，导致「确认修订完成，进入终检」400）；
+  重审路径 `REVISION → REVIEW` 仍须显式 `target_stage=review`（受 `revision_round` 上限约束）。
 
 ## 二、状态持久化（SQLite）
 

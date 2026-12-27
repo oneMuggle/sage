@@ -200,6 +200,23 @@ def test_full_flow_with_integrity_and_review_decision(client):
     assert review_cp
     assert review_cp[-1]["user_decision"] == "minor"
 
+    # REVISION 无需显式 target_stage：默认推进到终检（原先 400 断点）
+    cp = _current_checkpoint(data)
+    assert _confirm(client, "p1", cp["id"]).status_code == 200
+    resp = _advance(client, "p1")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["current_stage"] == "post_integrity"
+
+
+def test_revision_explicit_review_target(client):
+    _init(client, start_stage="revision")
+    state = client.get("/api/v1/research-pipeline/p1").json()
+    cp = _current_checkpoint(state)
+    assert _confirm(client, "p1", cp["id"]).status_code == 200
+    resp = _advance(client, "p1", target_stage="review")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["current_stage"] == "review"
+
 
 def test_integrity_fail_returns_to_writing(client):
     _init(client)

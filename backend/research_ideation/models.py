@@ -8,6 +8,11 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Tuple
 
+# 构思对话轮次上限（按 turn 计，含首条 agent 发言）；到顶后可通过 /extend 协商扩展
+DEFAULT_MAX_TURNS = 10
+MIN_MAX_TURNS = 4
+MAX_MAX_TURNS = 40
+
 
 class UserIntent(str, Enum):
     """选题对话当前所处阶段。"""
@@ -157,6 +162,6 @@ class IdeationSession:
     initial_direction: str
     turns: Tuple[IdeationTurn, ...]
     brief: Optional[RQBrief]
-    max_turns: int = 10
+    max_turns: int = DEFAULT_MAX_TURNS
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017 — datetime.UTC 仅 Py3.11+
