@@ -178,6 +178,75 @@ def test_bash_timeout_kills_and_reports_failure(tool):
     assert "超时" in result.error
 
 
+def test_bash_timeout_returns_partial_output_and_hint(tool):
+    """超时返回已捕获部分输出 + 可操作 hint（timeout 参数 / run_in_background）。"""
+    # Arrange / Act（会话 0129a189：超时零部分输出、提示无信息量）
+    result = tool.execute(command="echo PARTIAL-MARKER; sleep 30", timeout=1)
+
+    # Assert
+    assert result.success is False
+    assert "超时" in result.error
+    assert "timeout 参数" in result.error
+    assert "run_in_background=true" in result.error
+    assert result.error_info == {"code": "timeout", "retryable": True}
+    assert isinstance(result.content, dict)
+    assert result.content["timed_out"] is True
+    assert "PARTIAL-MARKER" in result.content["stdout"]
+
+
+@pytest.mark.parametrize(
+    ("command", "timeout", "max_timeout", "expected"),
+    [
+        ("timeout 180 python -m pytest x", 120.0, 600.0, 185.0),
+        ("timeout 60 echo hi", 120.0, 600.0, 120.0),  # 只抬不降
+        ("timeout 900 slow-cmd", 120.0, 600.0, 600.0),  # 封顶
+        ("echo timeout 5", 120.0, 600.0, 120.0),  # 非命令位 timeout 词
+        ("sleep 30", 120.0, 600.0, 120.0),
+        ("cd /x && timeout -k 5 180 pytest", 120.0, 600.0, 185.0),
+        # review M5：带单位 DURATION / 选项带参数 / 引号与非命令位防误抬
+        ("timeout 300s pytest x", 120.0, 600.0, 305.0),
+        ("timeout 10m backfill", 120.0, 600.0, 600.0),
+        ("timeout -s KILL 300 cmd", 120.0, 600.0, 305.0),
+        ('grep "timeout 900" file.txt', 120.0, 600.0, 120.0),  # 引号内不抬
+        ("grep timeout 900 file.txt", 120.0, 600.0, 120.0),  # 非命令位不抬
+        ("x=$(timeout 30 helper)", 10.0, 60.0, 35.0),  # 子 shell 命令位
+    ],
+)
+def test_extend_timeout_for_inner_timeout_matrix(
+    command, timeout, max_timeout, expected
+):
+    """命令内嵌 `timeout N`（N+宽限超外层时）→ 外层抬到 N+宽限（≤上限）。"""
+    from backend.tools.bash_tool import extend_timeout_for_inner_timeout
+
+    assert (
+        extend_timeout_for_inner_timeout(command, timeout, max_timeout) == expected
+    )
+
+
+def test_execute_extends_default_timeout_from_inner_timeout(monkeypatch):
+    """未显式传 timeout 参数时按命令内 `timeout N` 抬升；显式参数不被覆盖。"""
+    from backend.tools.base import ToolResult
+    from backend.tools.bash_config import BashConfig
+
+    tool = BashTool(config=BashConfig(timeout_default=1.0, timeout_max=60.0))
+    captured = {}
+
+    def fake_run_foreground(command, cwd, shell, timeout):
+        captured["timeout"] = timeout
+        return ToolResult(
+            success=True,
+            content={"exit_code": 0, "stdout": "", "stderr": "", "truncated": False},
+        )
+
+    monkeypatch.setattr(tool, "_run_foreground", fake_run_foreground)
+
+    tool.execute(command="timeout 30 sleep 0.01")
+    assert captured["timeout"] == 35.0
+
+    tool.execute(command="timeout 30 sleep 0.01", timeout=1)
+    assert captured["timeout"] == 1.0
+
+
 @pytest.mark.skipif(os.name == "nt", reason="进程组语义仅在 POSIX 验证")
 def test_bash_timeout_kills_grandchild_process(tool, tmp_path):
     """超时杀整个进程组：后台孙进程不得存活写 marker。"""
