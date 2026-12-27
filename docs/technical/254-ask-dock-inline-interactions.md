@@ -78,7 +78,7 @@
 
 ## 八、边界与后续里程碑
 
-- **后续**：ZCode 式隐藏宽限 + snooze。审批/步骤确认 Dock 化见 §九；多题一次问卷面板见 §十；回答写回持久用户气泡见 §十一（均已落地）。
+- 审批/步骤确认 Dock 化见 §九；多题一次问卷面板见 §十；回答写回持久用户气泡见 §十一；隐藏宽限 + snooze 见 §十二（全部后续项均已落地）。
 - **棘轮**：`architecture-baseline.json` 已按协议 bump `src/pages/Chat.tsx`(924)、`src/shared/api/types/chatAndEventTypes.ts`(1306)、`backend/orchestration/plan_preflight.py`(964)；`agent.py` 净缩 1 行。
 - **测试**：`QuestionDock.test.tsx`（7）、`AskQuestionRenderer.test.tsx`（10）、`QuestionDialog.test.tsx`（37，含 6 新）、`questionState.test.ts`（+4）、`PendingInteractionBanner.test.tsx`（+2）、`RunSummaryPanel.test.tsx`（+3）、后端 `test_timed_ask.py`（26，含 3 新）、`test_plan_preflight_clarify_batch.py`（1）。
 
@@ -119,3 +119,18 @@
 - **挂载**：`Message.tsx` 工具卡区块之后、正文气泡之前；棘轮 bump `Message.tsx` 1006→1010。
 - **i18n**：`question.reply.label/selected/custom`（zh/en）。
 - **测试**：`QuestionReplyBubble.test.tsx`（6：单选+补充 / 多选保序 / 仅自定义 / pending·未答·超时不渲染 / 非 ask 忽略 / 多条）+ `Message.questionReply.test.tsx`（3 集成）。
+
+## 十二、隐藏宽限 + snooze（2026-12-27 续，ZCode 模式）
+
+提问到达后的自动继续从「立即可见倒计时 → 300s 收口」升级为 ZCode 语义：`0–60s 隐藏宽限（仅静态提示）→ 60–300s 可见倒计时 → ≥300s 自动收口`；**用户首次有效操作 → snooze（暂缓自动超时）**。
+
+- **后端**（`question_gate.py` + `question_routes.py`）：
+  - `UserQuestionGate.request` 改 `asyncio.wait` 循环（不取消 future，超时醒来重判）；`_snoozed: Set[str]` + `snooze(request_id) -> bool`（仅对挂起请求生效）
+  - snooze 后跳过剩余超时继续等应答；**`SNOOZE_HARD_CAP_S=1800` 硬上限**（防「点了一下就走开」挂死，到上限按原超时语义收口 fail-open）；py38 兼容（`asyncio.wait` 传 future 集合）
+  - `POST /api/v1/questions/{request_id}/snooze`（无 body；HTTP 恒 200 + ok；`unknown_or_expired` / `question_gate_not_initialized`）
+- **Electron**：`questions_snooze` command route（POST + url-encode requestId，无 body）+ `electron/ipc-manifest.json` 重生成（561 命令）+ demo handler。
+- **前端**：
+  - `questionState`：`QUESTION_HIDDEN_GRACE_S=60` 常量；`snoozedIds: Record<string,true>` + `markSnoozed`（幂等；resolve/resolveRequest/resolveOnStreamEnd 清理）
+  - `pendingInteractionRegistry.displayRemainingMs(interaction, nowMs, snoozedIds)`：question 项在宽限期内或已 snooze → null（不显示倒计时）；Banner（含 ticking）与 `SessionAttentionBadge` 统一用之（宽限期徽章只显示静态 kind 标签）
+  - `QuestionForm`：宽限内隐藏倒计时；外层 `onMouseDown` / `onKeyDown` → `maybeSnooze()`（乐观 markSnoozed 去重 + `invoke('questions_snooze', {requestId})` 失败静默）；snoozed 后隐藏过期 banner、不再按迟到窗口自动关闭
+- **测试**：后端 +6（snooze 延后超时直到 answer / 未知返回 False / 硬上限 0.2s 收口 / 路由 ok·unknown·未初始化）；前端新增宽限隐藏/过期显示/首次交互 snooze 且去重/banner 宽限与 snoozed/attention badge/store 清理用例，并适配既有倒计时断言（`created_at` 调至 now-61、键事断言放宽为「不得 questions_answer」、beforeEach 补 snoozedIds 重置）；bump `electron/__tests__/commands.test.ts` 1527 / `demoOfficeAndSystemHandlers.ts` 857。
