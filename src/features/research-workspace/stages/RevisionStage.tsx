@@ -16,7 +16,6 @@ import { useResearchWorkspaceStore } from '../researchWorkspaceStore';
 const STATUS_LABELS: Record<string, string> = {
   active: '本轮进行中',
   round_completed: '本轮已结束',
-  max_rounds_reached: '已达 2 轮上限',
   closed: '会话已关闭',
 };
 
@@ -24,8 +23,6 @@ const ROLE_LABELS: Record<string, string> = {
   coach: '教练',
   user: '作者',
 };
-
-const MAX_ROUNDS = 2;
 
 /**
  * 修订前基线稿（按 session.id 暂存于模块级 Map）：切阶段卸载组件后仍保留，
@@ -141,7 +138,7 @@ export const RevisionStage = memo(function RevisionStage() {
           结束本轮
         </button>
       )}
-      {session?.status === 'round_completed' && session.current_round < MAX_ROUNDS && (
+      {session?.status === 'round_completed' && session.current_round < session.max_rounds && (
         <button
           className="rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
           onClick={() => void startNextRound()}
@@ -156,7 +153,11 @@ export const RevisionStage = memo(function RevisionStage() {
   return (
     <StageShell
       title="修订教练"
-      description="教练以苏格拉底式提问引导你逐条回应审稿意见，最多 2 轮。"
+      description={
+        session
+          ? `教练以苏格拉底式提问引导你逐条回应审稿意见，最多 ${session.max_rounds} 轮。`
+          : '教练以苏格拉底式提问引导你逐条回应审稿意见。'
+      }
       actions={actions}
     >
       <div className="flex min-h-0 flex-1 flex-col">
@@ -192,9 +193,13 @@ export const RevisionStage = memo(function RevisionStage() {
           <>
             <div className="flex items-center gap-3 border-b border-border px-4 py-2 text-xs text-text-muted">
               <span>
-                第 {session.current_round} / {MAX_ROUNDS} 轮
+                第 {session.current_round} / {session.max_rounds} 轮
               </span>
-              <span>{STATUS_LABELS[session.status] ?? session.status}</span>
+              <span>
+                {session.status === 'max_rounds_reached'
+                  ? `已达 ${session.max_rounds} 轮上限`
+                  : (STATUS_LABELS[session.status] ?? session.status)}
+              </span>
             </div>
 
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
@@ -353,7 +358,7 @@ export const RevisionStage = memo(function RevisionStage() {
             )}
             {session.status === 'max_rounds_reached' && (
               <p className="border-t border-border bg-surface p-3 text-center text-xs text-text-muted">
-                已完成 2 轮修订，可进入终检。
+                已完成 {session.max_rounds} 轮修订，可进入终检。
               </p>
             )}
           </>
