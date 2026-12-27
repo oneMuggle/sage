@@ -102,6 +102,42 @@ class HiveRoomStore:
             )
             conn.commit()
 
+    # -------------------------------------------------------------- 唤醒游标
+
+    def get_wake_cursors(self, room_id: str) -> Dict[str, str]:
+        """座位 → told_event_id（未记录的座位缺省，等价"从未送达"）。"""
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            "SELECT seat_id, told_event_id FROM hive_seat_cursors "
+            "WHERE room_id = ?",
+            (room_id,),
+        ).fetchall()
+        return {
+            str(r["seat_id"]): str(r["told_event_id"])
+            for r in rows
+            if r["told_event_id"]
+        }
+
+    def set_wake_cursor(
+        self, room_id: str, seat_id: str, event_id: Optional[str]
+    ) -> None:
+        """写座位唤醒游标（upsert）。"""
+        now = int(time.time() * 1000)
+        with _SQLITE_LOCK:
+            conn = self.db.get_connection()
+            conn.execute(
+                """
+                INSERT INTO hive_seat_cursors (
+                    room_id, seat_id, told_event_id, updated_at
+                ) VALUES (?, ?, ?, ?)
+                ON CONFLICT(room_id, seat_id) DO UPDATE SET
+                    told_event_id = excluded.told_event_id,
+                    updated_at = excluded.updated_at
+                """,
+                (room_id, seat_id, event_id, now),
+            )
+            conn.commit()
+
     # ----------------------------------------------------------------- events
 
     def append_event(

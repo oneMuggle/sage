@@ -21,6 +21,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+#: 未读超过此行数时唤醒正文标「…省略 N 条」（dsh-Go 未读 12 条阈值）。
+UNREAD_OMIT_THRESHOLD = 12
+
 
 def ready_task_ids(view: Dict[str, Any]) -> List[str]:
     """就绪任务：open 且 needs 全部 done（悬空依赖视为未满足）。"""
@@ -139,4 +142,122 @@ def no_offer_reason(
     return "exhausted"
 
 
-__all__ = ["idle_seat_ids", "no_offer_reason", "ready_task_ids", "suggest_next"]
+
+
+# ---------------------------------------------------------------------------
+# 唤醒与未读（Agent Hive P1-8）
+# ---------------------------------------------------------------------------
+
+
+def _seq(event_id: Any) -> int:
+    """``e<N>`` → N（非法/缺失 0）；与投影的折叠序一致。"""
+    text = str(event_id or "")
+    if text.startswith("e") and text[1:].isdigit():
+        return int(text[1:])
+    return 0
+
+
+def _visible_unread_messages(
+    view: Dict[str, Any], seat_id: str, told_seq: int
+) -> List[Dict[str, Any]]:
+    """told 游标之后对该座位可见的未读消息（定向仅本人；自己发的不计）。"""
+    own = {seat_id, f"seat:{seat_id}"}
+    out: List[Dict[str, Any]] = []
+    for msg in view.get("messages") or []:
+        if _seq(msg.get("event_id")) <= told_seq:
+            continue
+        if str(msg.get("by") or "") in own:
+            continue
+        to = [str(t) for t in (msg.get("to") or [])]
+        if to and seat_id not in to:
+            continue
+        out.append(msg)
+    return out
+
+
+def pending_wakes(
+    view: Dict[str, Any], told: Optional[Dict[str, str]] = None
+) -> List[Dict[str, Any]]:
+    """按 dsh-Go 唤醒语义计算待唤醒座位（纯函数）。
+
+    - ``by="user"`` 的发言：to 非空仅唤醒 to 中座位；to 空唤醒全体座位
+      （cause=``user_say``）；
+    - 任何人的定向发言（to 含该座位且发言人≠本人）→ cause=``mention``；
+    - Agent 对全员发言（to 空、by≠user）**不叫醒**（并入下次唤醒正文）；
+    - 未读 = told 游标后对该座位可见的消息数（>UNREAD_OMIT_THRESHOLD 时
+      ``omitted`` 记超出数）。
+    """
+    cursor = dict(told or {})
+    wakes: List[Dict[str, Any]] = []
+    seats = view.get("seats") or {}
+    for sid in view.get("seat_order") or []:
+        if sid not in seats:
+            continue
+        unread = _visible_unread_messages(view, sid, _seq(cursor.get(sid)))
+        if not unread:
+            continue
+        own = {sid, f"seat:{sid}"}
+        cause: Optional[str] = None
+        for msg in unread:
+            by = str(msg.get("by") or "")
+            to = [str(t) for t in (msg.get("to") or [])]
+            if by == "user":
+                cause = "user_say"
+                break
+            if sid in to and by not in own:
+                cause = "mention"
+        if cause is None:
+            continue
+        wakes.append(
+            {
+                "seat_id": sid,
+                "cause": cause,
+                "unread": len(unread),
+                "omitted": max(0, len(unread) - UNREAD_OMIT_THRESHOLD),
+                "last_event_id": unread[-1].get("event_id"),
+            }
+        )
+    return wakes
+
+
+def build_wake_text(
+    view: Dict[str, Any], seat_id: str, told_event_id: Optional[str] = None
+) -> str:
+    """按当前最新群状态生成唤醒正文（送达时调用）：未读 + 可认领任务。"""
+    seat = (view.get("seats") or {}).get(seat_id) or {}
+    title = str(view.get("title") or "未命名群")
+    unread = _visible_unread_messages(view, seat_id, _seq(told_event_id))
+    omitted = max(0, len(unread) - UNREAD_OMIT_THRESHOLD)
+    shown = unread[-UNREAD_OMIT_THRESHOLD:] if omitted else unread
+    lines = [f"【群「{title}」唤醒 · 座位 {seat_id} {seat.get('name', seat_id)}】"]
+    note = f"（…省略 {omitted} 条）" if omitted else ""
+    lines.append(f"未读 {len(unread)} 条{note}：")
+    for msg in shown:
+        to = [str(t) for t in (msg.get("to") or [])]
+        to_part = f"（to {','.join(to)}）" if to else ""
+        text = " ".join(str(msg.get("text") or "").split())[:120]
+        lines.append(f"- {msg.get('by')}{to_part}：{text}")
+    mine: List[str] = []
+    tasks = view.get("tasks") or {}
+    for tid in ready_task_ids(view):
+        task = tasks.get(tid) or {}
+        fseat = task.get("for_seat")
+        if fseat and str(fseat) != seat_id:
+            continue
+        suffix = f"（for {fseat}）" if fseat else ""
+        mine.append(f"- {tid} {task.get('title')}{suffix}")
+    if mine:
+        lines.append("当前可认领/指派的任务：")
+        lines.extend(mine)
+    return "\n".join(lines)
+
+
+__all__ = [
+    "UNREAD_OMIT_THRESHOLD",
+    "build_wake_text",
+    "idle_seat_ids",
+    "no_offer_reason",
+    "pending_wakes",
+    "ready_task_ids",
+    "suggest_next",
+]

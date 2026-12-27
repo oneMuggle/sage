@@ -15,10 +15,10 @@ def test_hive_tables_created():
         row[0]
         for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN ('hive_rooms', 'hive_room_events')"
+            "AND name IN ('hive_rooms', 'hive_room_events', 'hive_seat_cursors')"
         ).fetchall()
     }
-    assert names == {"hive_rooms", "hive_room_events"}
+    assert names == {"hive_rooms", "hive_room_events", "hive_seat_cursors"}
 
     room_cols = {row[1] for row in conn.execute("PRAGMA table_info(hive_rooms)")}
     assert {
@@ -56,8 +56,9 @@ def test_migration_registered_and_idempotent():
 
     versions = [v for v, _, _ in MIGRATIONS]
     assert versions == sorted(versions)
-    assert versions[-1] == 54
+    assert versions[-1] == 55
     assert "hive_rooms" in {name for _, name, _ in MIGRATIONS}
+    assert "hive_seat_cursors" in {name for _, name, _ in MIGRATIONS}
 
     conn = get_database().get_connection()
     # conftest 已跑过 init_db → 再造一次应无待应用迁移（幂等）。

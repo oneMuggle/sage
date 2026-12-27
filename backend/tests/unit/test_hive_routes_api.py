@@ -220,3 +220,34 @@ async def test_afresh_endpoint(tmp_path, monkeypatch):
             f"{BASE}/room-nope/afresh", json={"seat_id": "s1"}
         )
         assert no_room.status_code == 404
+
+
+@pytest.mark.asyncio()
+async def test_wakes_endpoint_and_ack(tmp_path, monkeypatch):
+    _init_tmp_db(tmp_path, monkeypatch)
+    async with _client() as client:
+        room_id = (
+            await client.post(
+                BASE,
+                json={
+                    "title": "群",
+                    "seats": [
+                        {"agent_id": "researcher"},
+                        {"agent_id": "writer"},
+                    ],
+                },
+            )
+        ).json()["room_id"]
+        await client.post(f"{BASE}/{room_id}/say", json={"text": "开工吧"})
+
+        wakes = await client.get(f"{BASE}/{room_id}/wakes")
+        assert wakes.status_code == 200
+        assert {w["seat_id"] for w in wakes.json()["wakes"]} == {"s1", "s2"}
+
+        ack = await client.post(f"{BASE}/{room_id}/wakes/s1/ack")
+        assert ack.status_code == 200
+        after = await client.get(f"{BASE}/{room_id}/wakes")
+        assert {w["seat_id"] for w in after.json()["wakes"]} == {"s2"}
+
+        bad = await client.post(f"{BASE}/{room_id}/wakes/s9/ack")
+        assert bad.status_code == 400

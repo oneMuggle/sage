@@ -171,6 +171,24 @@ def trouble(room_id: str, payload: TroubleIn) -> Dict[str, Any]:
         raise _http_error(exc)
 
 
+@router.get("/{room_id}/wakes")
+def room_wakes(room_id: str) -> Dict[str, Any]:
+    """待唤醒座位（人说话/@定向）与按最新群状态生成的唤醒正文。"""
+    try:
+        return _service().wakes(room_id)
+    except ValueError as exc:
+        raise _http_error(exc)
+
+
+@router.post("/{room_id}/wakes/{seat_id}/ack")
+def ack_room_wake(room_id: str, seat_id: str) -> Dict[str, Any]:
+    """推进座位唤醒游标（投递失败不要调用：未读保留即回滚）。"""
+    try:
+        return _service().ack_wake(room_id, seat_id)
+    except ValueError as exc:
+        raise _http_error(exc)
+
+
 @router.post("/{room_id}/afresh")
 def afresh_room(room_id: str, payload: AfreshIn) -> Dict[str, Any]:
     """座位会话丢失换新（afresh）：清座位延续，下次派发重建上下文。"""

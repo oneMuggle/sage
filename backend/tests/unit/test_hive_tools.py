@@ -24,6 +24,7 @@ from backend.tools.hive_tools import (
     HiveRoomSayTool,
     HiveRoomTaskChangeTool,
     HiveRoomViewTool,
+    HiveRoomWakesTool,
     format_room_summary,
     register_hive_tools,
 )
@@ -499,3 +500,45 @@ async def test_afresh_goal_rebuilds_context_and_breaks_followup_chain():
     goal = second["goal"]
     assert "【座位重启（afresh）】" in goal
     assert "先盘点目录" in goal
+
+
+def test_wakes_tool_lists_pending_and_ack_flow():
+    room_id = _open_room()
+    HiveRoomSayTool().execute(room_id=room_id, text="开工吧", by="user")
+    res = HiveRoomWakesTool().execute(room_id=room_id)
+    assert res.success is True
+    assert res.content["count"] == 2
+    assert {w["seat_id"] for w in res.content["wakes"]} == {"s1", "s2"}
+    assert all(w["cause"] == "user_say" for w in res.content["wakes"])
+
+    err = HiveRoomWakesTool().execute(room_id="room-nope")
+    assert err.success is False
+    assert "room_not_found" in err.error
+
+
+@pytest.mark.asyncio()
+async def test_dispatch_acks_on_success_and_keeps_unread_on_failure():
+    room_id = _open_room()
+    HiveRoomAddTaskTool().execute(room_id=room_id, title="结构盘点")
+    HiveRoomSayTool().execute(room_id=room_id, text="开工吧", by="user")
+
+    # 失败派发：trouble 不推进游标 → s1 仍待唤醒
+    failed = _FakeDispatcher("failed")
+    r_fail = await HiveRoomDispatchNextTool(failed).execute(room_id=room_id)
+    assert r_fail.content["outcome"] == "trouble"
+    names = {
+        w["seat_id"]
+        for w in HiveRoomWakesTool().execute(room_id=room_id).content["wakes"]
+    }
+    assert "s1" in names
+
+    # 成功派发（tried s1 → 换 s2）：done 后自动 ack s2
+    ok = _FakeDispatcher("done")
+    r_ok = await HiveRoomDispatchNextTool(ok).execute(room_id=room_id)
+    assert r_ok.content["outcome"] == "done"
+    assert r_ok.content["offer"]["seat_id"] == "s2"
+    names2 = {
+        w["seat_id"]
+        for w in HiveRoomWakesTool().execute(room_id=room_id).content["wakes"]
+    }
+    assert names2 == {"s1"}  # s2 已 ack，s1 未 ack 仍待唤醒

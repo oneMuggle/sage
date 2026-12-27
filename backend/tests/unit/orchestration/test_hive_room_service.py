@@ -364,3 +364,22 @@ def test_afresh_validation_and_semantics():
     view = svc.afresh(room_id, "s1", reason="会话丢失")
     assert view["seats"]["s1"]["last_dispatch_id"] is None
     assert view["seats"]["s1"]["afresh_event"]
+
+
+def test_wakes_and_ack_cursor_flow():
+    svc = HiveRoomService()
+    room_id = _open_two_seat_room(svc)["room_id"]
+    assert svc.wakes(room_id)["wakes"] == []
+
+    svc.say(room_id, "开工吧", by="user")
+    data = svc.wakes(room_id)
+    assert {w["seat_id"] for w in data["wakes"]} == {"s1", "s2"}
+    assert all(w["cause"] == "user_say" for w in data["wakes"])
+    assert "未读 1 条" in data["wakes"][0]["wake_text"]
+
+    ack = svc.ack_wake(room_id, "s1")
+    assert ack["told_event_id"]
+    assert {w["seat_id"] for w in svc.wakes(room_id)["wakes"]} == {"s2"}
+
+    with pytest.raises(ValueError, match="unknown_seat"):
+        svc.ack_wake(room_id, "s9")

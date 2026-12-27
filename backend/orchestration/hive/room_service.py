@@ -341,6 +341,33 @@ class HiveRoomService:
         self._sync_finished_flags(room_id, new_view)
         return new_view
 
+    def wakes(self, room_id: str) -> Dict[str, Any]:
+        """待唤醒座位 + 唤醒正文（正文按当前最新群状态生成）。"""
+        view = self._require_view(room_id)
+        told = self._store.get_wake_cursors(room_id)
+        wakes = room_scheduler.pending_wakes(view, told)
+        for wake in wakes:
+            wake["wake_text"] = room_scheduler.build_wake_text(
+                view, wake["seat_id"], told.get(wake["seat_id"])
+            )
+        return {"room_id": room_id, "rev": view.get("rev"), "wakes": wakes}
+
+    def ack_wake(
+        self, room_id: str, seat_id: str, event_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """推进座位唤醒游标（默认到当前 rev）。
+
+        投递失败（trouble/error）的调用方**不**调用本方法 —— 游标不动即
+        回滚本批未读，下次仍是待唤醒。
+        """
+        view = self._require_view(room_id)
+        sid = str(seat_id or "").strip()
+        if sid not in view["seats"]:
+            raise ValueError(f"unknown_seat: 座位 {sid} 不存在")
+        cursor = str(event_id or view.get("rev") or "")
+        self._store.set_wake_cursor(room_id, sid, cursor or None)
+        return {"room_id": room_id, "seat_id": sid, "told_event_id": cursor}
+
     def afresh(
         self, room_id: str, seat_id: str, reason: str = "", by: str = "user"
     ) -> Dict[str, Any]:

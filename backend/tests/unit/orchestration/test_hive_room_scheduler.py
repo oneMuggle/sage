@@ -17,8 +17,11 @@ from backend.orchestration.hive.room_names import (
     name_seats,
 )
 from backend.orchestration.hive.room_scheduler import (
+    UNREAD_OMIT_THRESHOLD,
+    build_wake_text,
     idle_seat_ids,
     no_offer_reason,
+    pending_wakes,
     ready_task_ids,
     suggest_next,
 )
@@ -204,3 +207,80 @@ def test_no_offer_reason_cases():
     busy = _view(["s1"], [_task("t1"), _task("t2", state="doing", assignee="s1")])
     assert no_offer_reason(busy) == "no_idle_seat"
     assert no_offer_reason(_view(["s1"], [_task("t1", tried=["s1"])])) == "exhausted"
+
+
+# ---------------------------------------------------------------------------
+# 唤醒与未读（P1-8）
+# ---------------------------------------------------------------------------
+
+
+def _msg(eid: str, by: str, text: str, to=None) -> Dict[str, Any]:
+    return {"event_id": eid, "by": by, "text": text, "to": list(to or []), "time": 1}
+
+
+def test_pending_wakes_semantics_and_cursor():
+    view = _view(["s1", "s2"], [_task("t1")])
+    view["title"] = "群"
+    view["messages"] = [
+        _msg("e2", "conductor", "全员通告"),
+        _msg("e3", "user", "开工吧"),
+        _msg("e4", "seat:s1", "收到"),
+        _msg("e5", "seat:s2", "请 s1 复核", ["s1"]),
+    ]
+    wakes = {w["seat_id"]: w for w in pending_wakes(view)}
+    assert wakes["s1"]["cause"] == "user_say"
+    assert wakes["s1"]["unread"] == 3  # e2/e3/e5（自己的 e4 不计）
+    assert wakes["s2"]["cause"] == "user_say"
+    assert wakes["s2"]["unread"] == 3  # e2/e3/e4（e5 定向 s1 不可见）
+
+    # 游标推进后：s1 仅剩 mention（e5），s2 无未读
+    wakes2 = pending_wakes(view, told={"s1": "e3", "s2": "e5"})
+    assert len(wakes2) == 1
+    assert wakes2[0]["seat_id"] == "s1"
+    assert wakes2[0]["cause"] == "mention"
+    assert wakes2[0]["unread"] == 1
+
+
+def test_pending_wakes_agent_broadcast_does_not_wake():
+    view = _view(["s1"], [_task("t1")])
+    view["messages"] = [_msg("e2", "conductor", "全员通告")]
+    assert pending_wakes(view) == []
+
+
+def test_pending_wakes_user_target_only_and_omission():
+    view = _view(["s1", "s2"], [])
+    view["messages"] = [_msg("e2", "user", "只看 s2", ["s2"])]
+    wakes = {w["seat_id"]: w for w in pending_wakes(view)}
+    assert list(wakes) == ["s2"]
+    assert wakes["s2"]["cause"] == "user_say"
+
+    big = _view(["s1"], [])
+    big["messages"] = [_msg(f"e{i}", "user", f"消息{i}") for i in range(10, 31)]
+    wake = pending_wakes(big)[0]
+    assert wake["unread"] == 21
+    assert wake["omitted"] == 21 - UNREAD_OMIT_THRESHOLD
+
+
+def test_build_wake_text_latest_state_and_ready_tasks():
+    t1 = _task("t1")
+    t1["title"] = "结构盘点"
+    t2 = _task("t2", for_seat="s2")
+    t2["title"] = "写报告"
+    view = _view(["s1", "s2"], [t1, t2])
+    view["title"] = "分析仓库"
+    view["messages"] = [
+        _msg("e2", "conductor", "全员通告"),
+        _msg("e3", "user", "开工吧"),
+    ]
+    text = build_wake_text(view, "s1")
+    assert "唤醒 · 座位 s1" in text
+    assert "未读 2 条：" in text
+    assert "- user：开工吧" in text
+    assert "当前可认领/指派的任务：" in text
+    assert "- t1 结构盘点" in text
+    assert "写报告" not in text  # for_seat=s2 的任务不列给 s1
+
+    text2 = build_wake_text(view, "s2", told_event_id="e2")
+    assert "未读 1 条：" in text2
+    assert "- t1 结构盘点" in text2
+    assert "- t2 写报告（for s2）" in text2

@@ -297,6 +297,13 @@ class HiveRoomDispatchNextTool(BaseTool):
                 by=f"seat:{seat_id}",
                 report={"summary": summary_text},
             )
+            # 唤醒送达 → 推进该座位游标（失败路径不 ack：未读保留 = 回滚）。
+            try:
+                svc.ack_wake(room_id, seat_id)
+            except Exception as exc:  # noqa: BLE001 — ack 失败不影响主结果
+                logger.debug(
+                    "wake ack 失败 room=%s seat=%s: %s", room_id, seat_id, exc
+                )
             return ToolResult(
                 success=True,
                 content={

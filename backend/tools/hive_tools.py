@@ -39,6 +39,7 @@ HIVE_ROOM_TOOL_NAMES = (
     "hive_room_review",
     "hive_room_say",
     "hive_room_finish",
+    "hive_room_wakes",
 )
 
 _SUMMARY_MAX_TASKS = 30
@@ -575,6 +576,48 @@ class HiveRoomFinishTool(_HiveToolBase):
         return ToolResult(success=True, content=content)
 
 
+class HiveRoomWakesTool(_HiveToolBase):
+    """查看待唤醒座位（人说话 / @定向 mention）及按最新群状态生成的唤醒正文。"""
+
+    risk = RiskClass.READ
+
+    def _build_schema(self) -> ToolSchema:
+        return ToolSchema(
+            name="hive_room_wakes",
+            description=(
+                "查看群内待唤醒座位：cause=user_say（人说话）或 mention（@定向）；"
+                "unread=未读条数（超过 12 条 omitted 记省略数）；wake_text=按当前"
+                "群状态生成的唤醒正文（未读+可认领任务）。派发成功会自动推进该"
+                "座位游标，失败不推进（未读保留）。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {"room_id": {"type": "string"}},
+                "required": ["room_id"],
+            },
+        )
+
+    def execute(self, **kwargs: Any) -> ToolResult:
+        room_id = str(kwargs.get("room_id") or "").strip()
+        if not room_id:
+            return ToolResult(success=False, error="room_id 不可为空")
+        try:
+            data = self._svc().wakes(room_id)
+        except ValueError as exc:
+            return ToolResult(success=False, error=str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return ToolResult(success=False, error=f"hive_room_wakes 失败: {exc}")
+        wakes = data.get("wakes") or []
+        return ToolResult(
+            success=True,
+            content={
+                "room_id": room_id,
+                "count": len(wakes),
+                "wakes": wakes,
+            },
+        )
+
+
 #: 注册序（与 HIVE_ROOM_TOOL_NAMES 对齐）。
 _HIVE_TOOL_CLASSES = (
     HiveRoomOpenTool,
@@ -585,6 +628,7 @@ _HIVE_TOOL_CLASSES = (
     HiveRoomReviewTool,
     HiveRoomSayTool,
     HiveRoomFinishTool,
+    HiveRoomWakesTool,
 )
 
 
@@ -635,6 +679,7 @@ __all__ = [
     "HiveRoomReviewTool",
     "HiveRoomSayTool",
     "HiveRoomTaskChangeTool",
+    "HiveRoomWakesTool",
     "HiveRoomViewTool",
     "build_room_task_goal",
     "format_room_summary",
