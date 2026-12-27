@@ -10,14 +10,7 @@
 import { useState } from 'react';
 
 import { findPendingCheckpoint, useResearchWorkspaceStore } from '../researchWorkspaceStore';
-import type { PipelineStageValue } from '../types';
-
-/** 强制确认阶段（与后端 MANDATORY_STAGES 对齐）。 */
-export const MANDATORY_STAGES: ReadonlySet<PipelineStageValue> = new Set([
-  'pre_integrity',
-  'review',
-  'post_integrity',
-]);
+import { AUTO_ADVANCE_AWARENESS_GUARD, MANDATORY_STAGES } from '../stageRules';
 
 interface StageGateBarProps {
   /** 前置条件不满足时禁用推进按钮（如草稿为空） */
@@ -44,6 +37,7 @@ export function StageGateBar({
   const error = useResearchWorkspaceStore((s) => s.error);
   const completeStageAndAdvance = useResearchWorkspaceStore((s) => s.completeStageAndAdvance);
   const skipStageAndAdvance = useResearchWorkspaceStore((s) => s.skipStageAndAdvance);
+  const setAutoAdvance = useResearchWorkspaceStore((s) => s.setAutoAdvance);
   const [note, setNote] = useState('');
   const [skipping, setSkipping] = useState(false);
   const [skipReason, setSkipReason] = useState('');
@@ -53,6 +47,10 @@ export function StageGateBar({
   const pending = findPendingCheckpoint(pipelineState);
   const skipAllowed = canSkip ?? !MANDATORY_STAGES.has(pipelineState.current_stage);
   const blocked = Boolean(disabledReason);
+  const autoAdvance = pipelineState.auto_advance === true;
+  const autoStreak = pipelineState.auto_advance_streak ?? 0;
+  const mandatoryStage = MANDATORY_STAGES.has(pipelineState.current_stage);
+  const guardTripped = autoAdvance && !mandatoryStage && autoStreak >= AUTO_ADVANCE_AWARENESS_GUARD;
 
   const handleConfirm = () => {
     if (blocked || loading || skipping) return;
@@ -78,6 +76,18 @@ export function StageGateBar({
         <span className={`shrink-0 text-xs ${pending ? 'text-text-muted' : 'text-success'}`}>
           {pending ? '本阶段待确认' : '本阶段已确认'}
         </span>
+        <label
+          className="flex shrink-0 items-center gap-1 text-xs text-text-muted"
+          title="非强制阶段推进时自动确认（连续 4 次后需再次显式确认；强制阶段不受影响）"
+        >
+          <input
+            type="checkbox"
+            checked={autoAdvance}
+            onChange={(e) => void setAutoAdvance(e.target.checked)}
+            disabled={loading}
+          />
+          自动推进
+        </label>
         {pending ? (
           <input
             className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 text-xs text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
@@ -112,6 +122,17 @@ export function StageGateBar({
           {loading ? '处理中...' : pending ? confirmLabel : '进入下一阶段'}
         </button>
       </div>
+      {pipelineState.current_stage === 'revision' ? (
+        <p className="mt-1 text-xs text-text-muted">
+          修订预算：第 {pipelineState.revision_round} / {pipelineState.max_revision_rounds ?? 2}{' '}
+          轮（达上限后不可再重审，需进入终检）
+        </p>
+      ) : null}
+      {guardTripped ? (
+        <p className="mt-1 text-xs text-warning">
+          连续自动推进已达 {AUTO_ADVANCE_AWARENESS_GUARD} 次，本阶段需显式确认。
+        </p>
+      ) : null}
       {pending && skipAllowed && skipping ? (
         <div className="mt-2 flex items-center gap-2">
           <input

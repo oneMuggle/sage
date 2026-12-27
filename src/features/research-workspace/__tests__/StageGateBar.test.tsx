@@ -21,6 +21,7 @@ vi.mock('../../../shared/api/researchPipelineApi', () => ({
     confirmCheckpoint: vi.fn(),
     skipCheckpoint: vi.fn(),
     integrityCheck: vi.fn(),
+    autoAdvance: vi.fn(),
   },
 }));
 
@@ -195,5 +196,82 @@ describe('StageGateBar', () => {
     fireEvent.click(screen.getByText('跳过本阶段'));
     fireEvent.keyDown(screen.getByPlaceholderText('跳过理由（必填）'), { key: 'Escape' });
     expect(screen.queryByPlaceholderText('跳过理由（必填）')).toBeNull();
+  });
+});
+
+describe('StageGateBar 信任模式 / 预算 / guard', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useResearchWorkspaceStore.setState({
+      activeProjectId: null,
+      pipelineState: null,
+      loading: false,
+      error: null,
+    });
+  });
+
+  it('勾选「自动推进」调用 setAutoAdvance(true)', async () => {
+    seedState('ideation', [makeCheckpoint()]);
+    mockPipeline.autoAdvance.mockResolvedValue({
+      project_id: 'project-1',
+      current_stage: 'ideation',
+      status: 'active',
+      revision_round: 0,
+      auto_advance: true,
+      auto_advance_streak: 0,
+      checkpoints: [makeCheckpoint()],
+      created_at: '2026-12-04T00:00:00Z',
+      updated_at: '2026-12-04T00:00:00Z',
+      next_stage_hint: null,
+    });
+    render(<StageGateBar />);
+
+    fireEvent.click(screen.getByLabelText('自动推进'));
+    await waitFor(() => expect(mockPipeline.autoAdvance).toHaveBeenCalledWith('project-1', true));
+  });
+
+  it('修订阶段显示修订预算行', () => {
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'project-1',
+      pipelineState: {
+        project_id: 'project-1',
+        current_stage: 'revision',
+        status: 'active',
+        revision_round: 1,
+        max_revision_rounds: 3,
+        checkpoints: [makeCheckpoint({ stage: 'revision' })],
+        created_at: '2026-12-04T00:00:00Z',
+        updated_at: '2026-12-04T00:00:00Z',
+        next_stage_hint: null,
+      },
+      loading: false,
+      error: null,
+    });
+    render(<StageGateBar />);
+    expect(
+      screen.getByText(/修订预算：第 1 \/ 3 轮（达上限后不可再重审，需进入终检）/),
+    ).toBeInTheDocument();
+  });
+
+  it('guard 命中（streak=4 非强制）显示显式确认提示', () => {
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'project-1',
+      pipelineState: {
+        project_id: 'project-1',
+        current_stage: 'ideation',
+        status: 'active',
+        revision_round: 0,
+        auto_advance: true,
+        auto_advance_streak: 4,
+        checkpoints: [makeCheckpoint()],
+        created_at: '2026-12-04T00:00:00Z',
+        updated_at: '2026-12-04T00:00:00Z',
+        next_stage_hint: null,
+      },
+      loading: false,
+      error: null,
+    });
+    render(<StageGateBar />);
+    expect(screen.getByText(/连续自动推进已达 4 次，本阶段需显式确认/)).toBeInTheDocument();
   });
 });

@@ -145,6 +145,14 @@ export const researchPipelineRoutes: Record<string, CommandRoute> = {
     path: (args) =>
       `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/entry-suggestion`,
   },
+  research_pipeline_auto_advance: {
+    method: 'POST',
+    path: (args) =>
+      `/api/v1/research-pipeline/${encodeURIComponent(String(args.project_id))}/auto-advance`,
+    body: (args) => ({
+      enabled: args.enabled,
+    }),
+  },
   research_pipeline_reset: {
     method: 'POST',
     path: (args) =>

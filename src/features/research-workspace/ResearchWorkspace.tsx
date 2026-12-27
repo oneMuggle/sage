@@ -23,7 +23,7 @@ import { SourcePanel } from './SourcePanel';
 import { STAGE_NAMES } from './StagePlaceholder';
 import { PassportPanel } from './components/PassportPanel';
 import { PipelineProgress } from './components/PipelineProgress';
-import { MANDATORY_STAGES } from './components/StageGateBar';
+import { MANDATORY_STAGES } from './stageRules';
 import { StageSelectModal } from './components/StageSelectModal';
 import { computeJumpLanding } from './jumpPlan';
 import { findPendingCheckpoint, useResearchWorkspaceStore } from './researchWorkspaceStore';
