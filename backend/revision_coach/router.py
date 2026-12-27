@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.orchestration._lazy_lock import LazyLock
+from backend.research_pipeline.pipeline_state_machine import MAX_REVISION_ROUNDS
 
 from .coach import CoachError, coach_turn, complete_round, next_round, start_session
 from .drift import DriftDisposition, assess_revision_drift
@@ -96,6 +97,7 @@ class RevisionSessionDTO(BaseModel):
     paper_title: str
     status: str
     current_round: int
+    max_rounds: int = MAX_REVISION_ROUNDS
     roadmap: List[str] = Field(default_factory=list)
     turns: List[CoachTurnDTO] = Field(default_factory=list)
     rounds: List[RevisionRoundDTO] = Field(default_factory=list)
@@ -347,6 +349,7 @@ def _to_response(session: RevisionSession) -> RevisionSessionDTO:
         paper_title=data["paper_title"],
         status=data["status"],
         current_round=data["current_round"],
+        max_rounds=MAX_REVISION_ROUNDS,
         roadmap=data["roadmap"],
         turns=[CoachTurnDTO(**turn) for turn in data["turns"]],
         rounds=[RevisionRoundDTO(**round_) for round_ in data["rounds"]],

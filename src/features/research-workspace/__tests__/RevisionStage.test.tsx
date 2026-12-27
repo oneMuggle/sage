@@ -63,6 +63,7 @@ function makeSession(overrides: Partial<RevisionSession> = {}): RevisionSession 
     paper_title: '',
     status: 'active',
     current_round: 1,
+    max_rounds: 2,
     roadmap: ['补充对照实验'],
     turns: [
       { role: 'coach', content: '我们先从补充对照实验开始。', turn_number: 1, created_at: '' },
@@ -270,5 +271,18 @@ describe('RevisionStage 修订补丁闭环', () => {
     mockApi.rrMatrix.mockResolvedValue(EMPTY_MATRIX);
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     expect(await screen.findByText(/共 0 条/)).toBeInTheDocument();
+  });
+});
+
+describe('RevisionStage 轮次上限', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockApi.rrMatrix.mockResolvedValue(EMPTY_MATRIX);
+  });
+
+  it('轮次上限读自 session.max_rounds（动态渲染）', () => {
+    setup(makeSession({ max_rounds: 3 }));
+    expect(screen.getByText('第 1 / 3 轮')).toBeInTheDocument();
+    expect(screen.getByText(/最多 3 轮/)).toBeInTheDocument();
   });
 });

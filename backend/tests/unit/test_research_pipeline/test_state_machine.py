@@ -104,6 +104,10 @@ def test_get_next_stage_sequential():
     assert get_next_stage(PipelineStage.IDEATION) == PipelineStage.LITERATURE
 
 
+def test_get_next_stage_revision_defaults_to_post_integrity():
+    assert get_next_stage(PipelineStage.REVISION) == PipelineStage.POST_INTEGRITY
+
+
 def test_next_sequential_stage():
     assert next_sequential_stage(PipelineStage.WRITING) == PipelineStage.PRE_INTEGRITY
     assert next_sequential_stage(PipelineStage.FINALIZE) is None

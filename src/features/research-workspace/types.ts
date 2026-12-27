@@ -210,6 +210,7 @@ export interface RevisionSession {
   paper_title: string;
   status: string;
   current_round: number;
+  max_rounds: number;
   roadmap: string[];
   turns: RevisionTurn[];
   rounds: RevisionRound[];
