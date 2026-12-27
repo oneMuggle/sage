@@ -47,11 +47,13 @@ class PipelineStateRepository:
                     status TEXT NOT NULL,
                     revision_round INTEGER NOT NULL DEFAULT 0,
                     max_revision_rounds INTEGER NOT NULL DEFAULT 2,
+                    auto_advance INTEGER NOT NULL DEFAULT 0,
+                    auto_advance_streak INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
             """)
-            self._migrate_max_revision_rounds(conn)
+            self._ensure_columns(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS research_pipeline_checkpoints (
                     id TEXT PRIMARY KEY,
@@ -73,16 +75,19 @@ class PipelineStateRepository:
                 conn.commit()
 
     @staticmethod
-    def _migrate_max_revision_rounds(conn) -> None:
-        """旧库补列：``max_revision_rounds``（幂等；默认 2 与既有行为一致）。"""
+    def _ensure_columns(conn) -> None:
+        """旧库补列（幂等）：max_revision_rounds / auto_advance / auto_advance_streak。"""
         columns = {
             row[1] for row in conn.execute("PRAGMA table_info(research_pipelines)").fetchall()
         }
-        if "max_revision_rounds" not in columns:
-            conn.execute(
-                "ALTER TABLE research_pipelines "
-                "ADD COLUMN max_revision_rounds INTEGER NOT NULL DEFAULT 2"
-            )
+        additions = (
+            ("max_revision_rounds", "INTEGER NOT NULL DEFAULT 2"),
+            ("auto_advance", "INTEGER NOT NULL DEFAULT 0"),
+            ("auto_advance_streak", "INTEGER NOT NULL DEFAULT 0"),
+        )
+        for name, ddl in additions:
+            if name not in columns:
+                conn.execute(f"ALTER TABLE research_pipelines ADD COLUMN {name} {ddl}")
 
     @contextmanager
     def _transaction(self):
@@ -134,6 +139,8 @@ class PipelineStateRepository:
             revision_round=row["revision_round"],
             checkpoints=tuple(checkpoints),
             max_revision_rounds=row["max_revision_rounds"],
+            auto_advance=bool(row["auto_advance"]),
+            auto_advance_streak=row["auto_advance_streak"],
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
         )
@@ -146,14 +153,17 @@ class PipelineStateRepository:
         conn.execute(
             """INSERT OR REPLACE INTO research_pipelines
                (project_id, current_stage, status, revision_round,
-                max_revision_rounds, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                max_revision_rounds, auto_advance, auto_advance_streak,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 state.project_id,
                 state.current_stage.value,
                 state.status.value,
                 state.revision_round,
                 state.max_revision_rounds,
+                int(state.auto_advance),
+                state.auto_advance_streak,
                 state.created_at.isoformat(),
                 state.updated_at.isoformat(),
             ),

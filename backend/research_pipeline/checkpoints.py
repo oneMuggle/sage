@@ -43,6 +43,12 @@ MANDATORY_STAGES = frozenset(
 #: 向前跳转时中间跳过阶段的默认备注。
 DEFAULT_JUMP_NOTE = "向前跳转跳过"
 
+#: 信任模式（auto_advance）连续自动确认上限：达此后下一次需显式确认（ARS awareness guard）。
+AUTO_ADVANCE_AWARENESS_GUARD = 4
+
+#: 信任模式下跳过阶段且未填理由时的默认备注。
+TRUST_MODE_SKIP_NOTE = "信任模式跳过"
+
 
 class CheckpointError(Exception):  # noqa: N818
     """checkpoint 操作失败时抛出。"""
@@ -121,7 +127,10 @@ def confirm_stage_checkpoint(
     decision: Optional[str] = None,
     note: Optional[str] = None,
 ) -> PipelineState:
-    """确认当前阶段的 checkpoint，记录用户决策与备注，返回新状态。"""
+    """确认当前阶段的 checkpoint，记录用户决策与备注，返回新状态。
+
+    显式确认会清零信任模式连续自动计数（awareness guard 重新计数）。
+    """
     cp = _find_checkpoint(state, checkpoint_id)
     if cp.stage != state.current_stage:
         raise CheckpointError(
@@ -131,7 +140,10 @@ def confirm_stage_checkpoint(
     confirmed = confirm_checkpoint(cp, user_decision=decision)
     if note is not None:
         confirmed = replace(confirmed, note=note)
-    return _replace_checkpoint(state, confirmed)
+    new_state = _replace_checkpoint(state, confirmed)
+    if state.auto_advance_streak:
+        new_state = replace(new_state, auto_advance_streak=0)
+    return new_state
 
 
 def skip_stage_checkpoint(
@@ -139,7 +151,10 @@ def skip_stage_checkpoint(
     checkpoint_id: str,
     reason: str,
 ) -> PipelineState:
-    """跳过当前阶段的 checkpoint（必须填写理由，强制阶段不可跳过）。"""
+    """跳过当前阶段的 checkpoint（必须填写理由；信任模式下可留空）。
+
+    强制阶段不可跳过；显式跳过会清零信任模式连续自动计数。
+    """
     cp = _find_checkpoint(state, checkpoint_id)
     if cp.stage != state.current_stage:
         raise CheckpointError(
@@ -152,10 +167,15 @@ def skip_stage_checkpoint(
         )
     stripped = reason.strip() if reason else ""
     if not stripped:
-        raise CheckpointError("跳过阶段必须填写理由")
+        if not state.auto_advance:
+            raise CheckpointError("跳过阶段必须填写理由")
+        stripped = TRUST_MODE_SKIP_NOTE
     skipped = skip_checkpoint(cp)
     skipped = replace(skipped, note=stripped)
-    return _replace_checkpoint(state, skipped)
+    new_state = _replace_checkpoint(state, skipped)
+    if state.auto_advance_streak:
+        new_state = replace(new_state, auto_advance_streak=0)
+    return new_state
 
 
 def advance_pipeline(
@@ -165,7 +185,9 @@ def advance_pipeline(
     """推进流水线到 target_stage。
 
     流程：
-    1. 要求当前阶段 checkpoint 已 CONFIRMED/SKIPPED（未决策 → CheckpointError）
+    1. 要求当前阶段 checkpoint 已 CONFIRMED/SKIPPED；信任模式（auto_advance）下
+       非强制阶段的 PENDING checkpoint 自动确认（user_decision="auto"），
+       连续自动达 ``AUTO_ADVANCE_AWARENESS_GUARD`` 次后插回一次显式确认
     2. 验证转换合法性
     3. 创建 target_stage 的 PENDING checkpoint
     4. 返回新的 PipelineState
@@ -175,11 +197,37 @@ def advance_pipeline(
         raise CheckpointError(
             f"阶段 {state.current_stage.value} 无 checkpoint，无法推进"
         )
+    auto_confirmed = False
     if current_cp.status == CheckpointStatus.PENDING:
-        raise CheckpointError(
-            f"阶段 {state.current_stage.value} 尚未确认"
-            f"（checkpoint {current_cp.id} 仍为 pending），请先确认或跳过"
-        )
+        non_mandatory = state.current_stage not in MANDATORY_STAGES
+        if (
+            state.auto_advance
+            and non_mandatory
+            and state.auto_advance_streak < AUTO_ADVANCE_AWARENESS_GUARD
+        ):
+            now_cp = datetime.now(timezone.utc)  # noqa: UP017
+            auto_cp = replace(
+                current_cp,
+                status=CheckpointStatus.CONFIRMED,
+                confirmed_at=now_cp,
+                user_decision=current_cp.user_decision or "auto",
+            )
+            state = _replace_checkpoint(state, auto_cp)
+            auto_confirmed = True
+        elif (
+            state.auto_advance
+            and non_mandatory
+            and state.auto_advance_streak >= AUTO_ADVANCE_AWARENESS_GUARD
+        ):
+            raise CheckpointError(
+                f"连续自动推进已达 {AUTO_ADVANCE_AWARENESS_GUARD} 次，"
+                f"请再次显式确认阶段 {state.current_stage.value}"
+            )
+        else:
+            raise CheckpointError(
+                f"阶段 {state.current_stage.value} 尚未确认"
+                f"（checkpoint {current_cp.id} 仍为 pending），请先确认或跳过"
+            )
 
     validate_transition(
         state.current_stage,
@@ -191,6 +239,8 @@ def advance_pipeline(
     new_revision_round = state.revision_round
     if target_stage == PipelineStage.REVISION:
         new_revision_round = state.revision_round + 1
+
+    new_streak = state.auto_advance_streak + (1 if auto_confirmed else 0)
 
     new_cp = create_checkpoint(
         state.project_id,
@@ -212,6 +262,8 @@ def advance_pipeline(
         revision_round=new_revision_round,
         checkpoints=state.checkpoints + (new_cp,),
         max_revision_rounds=state.max_revision_rounds,
+        auto_advance=state.auto_advance,
+        auto_advance_streak=new_streak,
         created_at=state.created_at,
         updated_at=now,
     )
@@ -246,6 +298,8 @@ def reopen_stage(
         revision_round=state.revision_round,
         checkpoints=state.checkpoints + (new_cp,),
         max_revision_rounds=state.max_revision_rounds,
+        auto_advance=state.auto_advance,
+        auto_advance_streak=0,
         created_at=state.created_at,
         updated_at=now,
     )
@@ -323,6 +377,8 @@ def jump_to_stage(
         revision_round=new_revision_round,
         checkpoints=tuple(checkpoints),
         max_revision_rounds=state.max_revision_rounds,
+        auto_advance=state.auto_advance,
+        auto_advance_streak=0,
         created_at=state.created_at,
         updated_at=now,
     )
@@ -340,6 +396,7 @@ def init_pipeline(
     project_id: str,
     start_stage: PipelineStage = PipelineStage.IDEATION,
     max_revision_rounds: int = MAX_REVISION_ROUNDS,
+    auto_advance: bool = False,
 ) -> PipelineState:
     """初始化流水线状态（创建第一个 checkpoint）。"""
     if not (
@@ -358,7 +415,22 @@ def init_pipeline(
         revision_round=0,
         checkpoints=(first_cp,),
         max_revision_rounds=max_revision_rounds,
+        auto_advance=auto_advance,
+        auto_advance_streak=0,
         created_at=now,
+        updated_at=now,
+    )
+
+
+def set_auto_advance(state: PipelineState, enabled: bool) -> PipelineState:
+    """开关信任模式（自动推进）；变更时清零连续自动计数。"""
+    if state.auto_advance == enabled:
+        return state
+    now = datetime.now(timezone.utc)  # noqa: UP017
+    return replace(
+        state,
+        auto_advance=enabled,
+        auto_advance_streak=0,
         updated_at=now,
     )
 
@@ -401,8 +473,10 @@ def _replace_checkpoint(
 
 
 __all__ = [
+    "AUTO_ADVANCE_AWARENESS_GUARD",
     "DEFAULT_JUMP_NOTE",
     "MANDATORY_STAGES",
+    "TRUST_MODE_SKIP_NOTE",
     "CheckpointError",
     "advance_pipeline",
     "complete_pipeline",
@@ -415,6 +489,7 @@ __all__ = [
     "is_stage_confirmed",
     "jump_to_stage",
     "reopen_stage",
+    "set_auto_advance",
     "skip_checkpoint",
     "skip_stage_checkpoint",
 ]

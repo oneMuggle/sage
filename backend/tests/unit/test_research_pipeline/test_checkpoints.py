@@ -422,3 +422,81 @@ def test_jump_into_revision_increments_round():
     assert jumped.current_stage == PipelineStage.REVISION
     assert jumped.revision_round == 1
     assert jumped.checkpoints[-1].revision_round == 1
+
+
+# ── 信任模式（auto_advance / awareness guard）──────────────────────────────
+
+
+def test_advance_auto_confirms_non_mandatory_in_trust_mode():
+    state = init_pipeline("p1", auto_advance=True)
+    new_state = advance_pipeline(state, PipelineStage.LITERATURE)
+    assert new_state.current_stage == PipelineStage.LITERATURE
+    first = new_state.checkpoints[0]
+    assert first.status == CheckpointStatus.CONFIRMED
+    assert first.user_decision == "auto"
+    assert new_state.auto_advance is True
+    assert new_state.auto_advance_streak == 1
+
+
+def test_advance_mandatory_still_requires_explicit_in_trust_mode():
+    state = init_pipeline(
+        "p1", start_stage=PipelineStage.PRE_INTEGRITY, auto_advance=True
+    )
+    with pytest.raises(CheckpointError, match="尚未确认"):
+        advance_pipeline(state, PipelineStage.REVIEW)
+
+
+def test_advance_guard_requires_explicit_after_four_autos():
+    state = init_pipeline("p1", auto_advance=True)
+    state = replace(state, auto_advance_streak=4)
+    with pytest.raises(CheckpointError, match="显式确认"):
+        advance_pipeline(state, PipelineStage.LITERATURE)
+
+
+def test_explicit_confirm_resets_auto_streak():
+    state = init_pipeline("p1", auto_advance=True)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    assert state.auto_advance_streak == 1
+    state = _confirm_current(state)
+    assert state.auto_advance_streak == 0
+
+
+def test_skip_allows_blank_reason_in_trust_mode():
+    state = init_pipeline("p1", auto_advance=True)
+    cp = find_current_checkpoint(state)
+    skipped = skip_stage_checkpoint(state, cp.id, reason="")
+    assert skipped.checkpoints[0].status == CheckpointStatus.SKIPPED
+    assert skipped.checkpoints[0].note == "信任模式跳过"
+    assert skipped.auto_advance_streak == 0
+
+    plain = init_pipeline("p2")
+    plain_cp = find_current_checkpoint(plain)
+    with pytest.raises(CheckpointError):
+        skip_stage_checkpoint(plain, plain_cp.id, reason="")
+
+
+def test_set_auto_advance_toggles_and_resets_streak():
+    from backend.research_pipeline.checkpoints import set_auto_advance
+
+    state = replace(init_pipeline("p1"), auto_advance_streak=2)
+    enabled = set_auto_advance(state, True)
+    assert enabled.auto_advance is True
+    assert enabled.auto_advance_streak == 0
+    disabled = set_auto_advance(replace(enabled, auto_advance_streak=1), False)
+    assert disabled.auto_advance is False
+    assert disabled.auto_advance_streak == 0
+
+
+def test_init_pipeline_auto_advance_param():
+    state = init_pipeline("p1", auto_advance=True)
+    assert state.auto_advance is True
+    assert state.auto_advance_streak == 0
+
+
+def test_reopen_resets_streak_keeps_flag():
+    state = init_pipeline("p1", auto_advance=True)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    state = advance_pipeline(state, PipelineStage.PLANNING)
+    reopened = reopen_stage(state, PipelineStage.LITERATURE)
+    assert reopened.auto_advance is True
+    assert reopened.auto_advance_streak == 0
