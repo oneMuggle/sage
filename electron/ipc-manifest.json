@@ -349,6 +349,7 @@
     "prompts_update": { "method": "PUT", "path": "/api/v1/prompts/templates/{id}" },
     "questions_answer": { "method": "POST", "path": "/api/v1/questions/{requestId}/answer" },
     "questions_pending": { "method": "GET", "path": "/api/v1/questions/pending" },
+    "questions_snooze": { "method": "POST", "path": "/api/v1/questions/{requestId}/snooze" },
     "refresh_user_profile": { "method": "POST", "path": "/api/v1/memory/profile/refresh" },
     "reject_skill_draft": { "method": "POST", "path": "/api/v1/skill-drafts/{draft_id}/reject" },
     "remote_mcp_listener_start": { "method": "POST", "path": "/api/v1/remote-mcp/listener/start" },

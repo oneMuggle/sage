@@ -42,7 +42,7 @@ function makeQuestion(overrides: Partial<UserQuestion> = {}): UserQuestion {
       { label: 'PDF', description: '排版文档' },
     ],
     multi_select: false,
-    created_at: Date.now() / 1000,
+    created_at: Date.now() / 1000 - 61, // 2026-12-27: 越过 60s 隐藏宽限（倒计时可见）
     ...overrides,
   };
 }
@@ -71,7 +71,12 @@ beforeEach(() => {
   toastErrorMock.mockReset();
   toastSuccessMock.mockReset();
   invokeMock.mockResolvedValue({ ok: true });
-  useQuestionState.setState({ currentQuestion: null, pendingBySession: {}, batchBySession: {} });
+  useQuestionState.setState({
+    currentQuestion: null,
+    pendingBySession: {},
+    batchBySession: {},
+    snoozedIds: {},
+  });
 });
 
 describe('QuestionDialog', () => {
@@ -365,7 +370,8 @@ describe('QuestionDialog', () => {
     const checkbox = optionInput(0);
     fireEvent.click(checkbox);
     fireEvent.keyDown(checkbox, { key: 'Enter' });
-    expect(invokeMock).not.toHaveBeenCalled();
+    // 2026-12-27：键事会发 snooze；关键是不得触发应答提交
+    expect(invokeMock.mock.calls.filter((call) => call[0] === 'questions_answer')).toHaveLength(0);
   });
 
   it('ignores digit shortcuts with modifier keys', () => {
@@ -430,7 +436,8 @@ describe('QuestionDialog — timed ask (P2-X)', () => {
 
     fireEvent.keyDown(screen.getByTestId('question-dialog'), { key: 'Escape' });
 
-    expect(invokeMock).not.toHaveBeenCalled();
+    // 2026-12-27：Esc 属有效操作会发 snooze；关键是不得空提交应答
+    expect(invokeMock.mock.calls.filter((call) => call[0] === 'questions_answer')).toHaveLength(0);
     expect(useQuestionState.getState().currentQuestion).toBeNull();
   });
 
@@ -643,5 +650,50 @@ describe('QuestionDialog — questionnaire batch', () => {
     expect(screen.getByTestId('question-dialog')).toBeInTheDocument();
     expect(screen.getByTestId('question-batch-progress')).toHaveTextContent('第 1/2 题');
     expect(screen.getByTestId('questionnaire-question-text')).toBeInTheDocument();
+  });
+});
+
+// ============================================================================
+// 2026-12-27：ZCode 式隐藏宽限（60s）+ snooze
+// ============================================================================
+
+describe('QuestionDialog — hidden grace & snooze', () => {
+  it('hides the countdown during the 60s hidden grace', () => {
+    seedQuestion({
+      request_id: 'q-grace',
+      timed: true,
+      timeout_secs: 120,
+      expires_at: Date.now() / 1000 + 120,
+      created_at: Date.now() / 1000,
+    });
+    renderDialog();
+    expect(screen.queryByTestId('question-countdown')).toBeNull();
+    expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
+  });
+
+  it('first interaction snoozes the auto-continue timer (questions_snooze, once)', async () => {
+    seedQuestion({
+      request_id: 'q-snooze',
+      timed: true,
+      timeout_secs: 30,
+      expires_at: Date.now() / 1000 - 1,
+      created_at: Date.now() / 1000 - 61,
+    });
+    renderDialog();
+    // 过期 → banner 可见（正常路径）
+    await waitFor(() => {
+      expect(screen.getByTestId('question-timed-out-banner')).toBeInTheDocument();
+    });
+
+    // 首次有效操作（面板内 mousedown）→ snooze：过期 banner 消失 + 仅发一次
+    fireEvent.mouseDown(screen.getByTestId('question-dialog'));
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith('questions_snooze', { requestId: 'q-snooze' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('question-timed-out-banner')).toBeNull();
+    });
+    fireEvent.mouseDown(screen.getByTestId('question-dialog'));
+    expect(invokeMock.mock.calls.filter((call) => call[0] === 'questions_snooze')).toHaveLength(1);
   });
 });

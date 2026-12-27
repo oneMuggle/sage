@@ -263,3 +263,28 @@ async def test_get_pending_with_file_origin_passes(gate, client):
     # Assert
     assert resp.status_code == 200
     assert resp.json() == []
+
+
+async def test_post_snooze_marks_pending_request(gate, client):
+    """2026-12-27：snooze 端点标记挂起请求 → ok；随后 answer 仍可唤醒。"""
+    req = _pending_request()
+    holder = asyncio.create_task(gate.request(req, timeout=5.0))
+    await asyncio.sleep(0)
+    resp = await client.post(f"/api/v1/questions/{req.request_id}/snooze")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}
+    gate.answer(req.request_id, ["Markdown"])
+    await asyncio.wait_for(holder, timeout=1.0)
+
+
+async def test_post_snooze_unknown_id_returns_ok_false(gate, client):
+    resp = await client.post("/api/v1/questions/nope/snooze")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": False, "error": "unknown_or_expired"}
+
+
+async def test_post_snooze_when_gate_uninitialized_returns_ok_false(client):
+    reset_question_gate()
+    resp = await client.post("/api/v1/questions/whatever/snooze")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": False, "error": "question_gate_not_initialized"}

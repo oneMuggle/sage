@@ -10,7 +10,10 @@
 // 倒计时推导与格式化、计数摘要，供 hook/组件与单测直接使用。
 
 import type { PendingPermissionRequest } from '../../entities/permission/permissionState';
-import type { PendingUserQuestion } from '../../entities/question/questionState';
+import {
+  QUESTION_HIDDEN_GRACE_S,
+  type PendingUserQuestion,
+} from '../../entities/question/questionState';
 import type { StepConfirmInfo } from '../../shared/api/types/planModeTypes';
 import type { TranslationKey } from '../../shared/lib/i18n';
 
@@ -172,6 +175,28 @@ export function interactionRemainingMs(
   const at = resolveAutoResolveAtMs(interaction);
   if (at == null) return null;
   return Math.max(0, at - nowMs);
+}
+
+/**
+ * 2026-12-27（ZCode hiddenGrace / snooze）：展示用剩余时间。
+ * question 项在宽限期（created_at + 60s 内）或已 snooze 时返回 null ——
+ * 不显示倒计时（保留静态等待提示）；其余照常 interactionRemainingMs。
+ */
+export function displayRemainingMs(
+  interaction: PendingInteraction,
+  nowMs: number,
+  snoozedIds: Readonly<Record<string, true>>,
+): number | null {
+  if (interaction.kind === 'question') {
+    if (snoozedIds[interaction.id]) return null;
+    if (
+      interaction.createdAt > 0 &&
+      nowMs < (interaction.createdAt + QUESTION_HIDDEN_GRACE_S) * 1000
+    ) {
+      return null;
+    }
+  }
+  return interactionRemainingMs(interaction, nowMs);
 }
 
 /** mm:ss 倒计时文本（向上取整到秒；到零显示 0:00，不自动消失 —— 等后端收口）。 */
