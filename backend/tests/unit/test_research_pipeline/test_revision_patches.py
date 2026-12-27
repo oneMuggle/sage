@@ -251,3 +251,23 @@ def test_rest_session_exposes_max_rounds():
     started = client.post(f"{BASE}/start", json={"project_id": "p1"})
     assert started.status_code == 200, started.text
     assert started.json()["max_rounds"] == MAX_REVISION_ROUNDS
+
+
+def test_rest_start_accepts_max_rounds():
+    client = _client()
+    started = client.post(f"{BASE}/start", json={"project_id": "p1", "max_rounds": 3})
+    assert started.status_code == 200, started.text
+    assert started.json()["max_rounds"] == 3
+    bad = client.post(f"{BASE}/start", json={"project_id": "p1", "max_rounds": 0})
+    assert bad.status_code == 422
+    too_many = client.post(f"{BASE}/start", json={"project_id": "p1", "max_rounds": 6})
+    assert too_many.status_code == 422
+
+
+def test_rest_start_default_max_rounds():
+    from backend.research_pipeline.pipeline_state_machine import MAX_REVISION_ROUNDS
+
+    client = _client()
+    started = client.post(f"{BASE}/start", json={"project_id": "p1"})
+    assert started.status_code == 200, started.text
+    assert started.json()["max_rounds"] == MAX_REVISION_ROUNDS

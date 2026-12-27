@@ -6,6 +6,7 @@
 
 import type {
   CitationCheckResult,
+  EntrySuggestionView,
   FactCheckResult,
   IntegrityCheckResult,
   PassportBoundaryView,
@@ -79,6 +80,41 @@ export const researchPipelineApi = {
         project_id: projectId,
         target_stage: targetStage,
         reason: reason ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 向前跳转（换入口继续）：中间非强制阶段自动记为已跳过，强制阶段落点钳制。 */
+  async jump(projectId: string, targetStage: string, reason?: string): Promise<PipelineStateView> {
+    try {
+      return await invoke<PipelineStateView>('research_pipeline_jump', {
+        project_id: projectId,
+        target_stage: targetStage,
+        reason: reason ?? null,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 阶段性收尾：任意阶段置 completed（幂等；reopen 可重新激活）。 */
+  async complete(projectId: string): Promise<PipelineStateView> {
+    try {
+      return await invoke<PipelineStateView>('research_pipeline_complete', {
+        project_id: projectId,
+      });
+    } catch (error) {
+      throw handleApiError(error);
+    }
+  },
+
+  /** 入口建议：按项目已有素材推荐起始阶段（未初始化也可调用）。 */
+  async entrySuggestion(projectId: string): Promise<EntrySuggestionView> {
+    try {
+      return await invoke<EntrySuggestionView>('research_pipeline_entry_suggestion', {
+        project_id: projectId,
       });
     } catch (error) {
       throw handleApiError(error);

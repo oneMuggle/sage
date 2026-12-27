@@ -26,7 +26,14 @@ function stageIndex(stage: PipelineStageValue): number {
   return PIPELINE_STAGES.indexOf(stage);
 }
 
-export const PipelineStepper = memo(function PipelineStepper() {
+interface PipelineStepperProps {
+  /** 未来阶段点击（向前跳转换入口）。仅 active 状态且提供回调时可点。 */
+  onFutureStageClick?: (stage: PipelineStageValue) => void;
+}
+
+export const PipelineStepper = memo(function PipelineStepper({
+  onFutureStageClick,
+}: PipelineStepperProps) {
   const pipelineState = useResearchWorkspaceStore((s) => s.pipelineState);
   const viewingStage = useResearchWorkspaceStore((s) => s.viewingStage);
   const setViewingStage = useResearchWorkspaceStore((s) => s.setViewingStage);
@@ -41,6 +48,7 @@ export const PipelineStepper = memo(function PipelineStepper() {
 
   const currentIdx = stageIndex(pipelineState.current_stage);
   const activeIdx = viewingStage ? stageIndex(viewingStage) : currentIdx;
+  const canJumpForward = Boolean(onFutureStageClick) && pipelineState.status === 'active';
 
   return (
     <div className="flex h-12 items-center gap-1 border-b border-border bg-surface px-4">
@@ -48,7 +56,8 @@ export const PipelineStepper = memo(function PipelineStepper() {
         const isCompleted = idx < currentIdx;
         const isCurrent = idx === currentIdx;
         const isActive = idx === activeIdx;
-        const isClickable = idx <= currentIdx;
+        const isFutureJump = idx > currentIdx && canJumpForward;
+        const isClickable = idx <= currentIdx || isFutureJump;
 
         return (
           <div key={stage} className="flex items-center gap-1">
@@ -63,8 +72,14 @@ export const PipelineStepper = memo(function PipelineStepper() {
                       : 'text-text-muted'
               } ${isClickable ? 'cursor-pointer' : 'cursor-default'}`}
               disabled={!isClickable}
-              onClick={() => isClickable && setViewingStage(stage)}
-              title={STAGE_LABELS[stage]}
+              onClick={() => {
+                if (idx <= currentIdx) {
+                  setViewingStage(stage);
+                } else if (isFutureJump && onFutureStageClick) {
+                  onFutureStageClick(stage);
+                }
+              }}
+              title={isFutureJump ? `跳转到「${STAGE_LABELS[stage]}」` : STAGE_LABELS[stage]}
             >
               <span
                 className={`flex h-5 w-5 items-center justify-center rounded-full text-ui-xs ${

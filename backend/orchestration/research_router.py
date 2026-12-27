@@ -55,6 +55,17 @@ _CODE_IDENTIFIER_RE = re.compile(
     r"|\b[a-zA-Z_][a-zA-Z0-9_]{2,}\(\)"  # 函数调用（3+ 字符 + 括号）
 )
 
+#: 本地路径判据（2026-12-27，会话 0129a189 复盘）：消息点名本机路径
+#: （POSIX ``/a/b``、``~/a``、Windows ``C:\a``）即本地代码/文件任务 → code。
+#: 「分析这个项目 /home/fz/project/sage」这类纯路径+中文请求无代码关键词，
+#: 旧逻辑会落到默认 web（实测跑了网络检索）。URL 的 ``://`` 不命中；冒号
+#: 分隔符要求前一位非字母数字（review L2）→ ``file:/tmp`` / ``s3:/bucket``
+#: 等 URI scheme 不误判。
+_LOCAL_PATH_RE = re.compile(
+    r"(?:^|[\s\"'（(：]|(?<![A-Za-z0-9]):)"
+    r"(?:~?/[A-Za-z0-9_.\-]+|[A-Za-z]:[\\/][^\s\"'）)]+)"
+)
+
 #: 后端的人类可读标签（进度流事件文案）。
 _BACKEND_LABELS: Dict[ResearchBackend, str] = {
     "academic": "文献调研管线",
@@ -118,10 +129,12 @@ def should_escalate_to_deep(
 
 
 def classify_research_backend(message: str) -> ResearchBackend:
-    """按关键词/标识符路由。失败一律回落 ``web``。
+    """按关键词/标识符/本地路径路由。失败一律回落 ``web``。
 
     优先级：academic > code > web。academic 关键词覆盖面窄且明确，优先判定；
-    code 需要"关键词 + 标识符"同时命中（避免"实现一下"这类日常表述误触发）；
+    code 需要"关键词 + 标识符"同时命中（避免"实现一下"这类日常表述误触发），
+    或消息点名本地路径（POSIX ``/…`` / ``~/…`` / Windows ``C:\\…``）——
+    本地仓库/文件分析请求（如「分析这个项目 /path/to/repo」）不走 web；
     其余一律 web。
     """
     if not message or not message.strip():
@@ -129,7 +142,9 @@ def classify_research_backend(message: str) -> ResearchBackend:
     try:
         if _ACADEMIC_RE.search(message):
             return "academic"
-        if _CODE_KEYWORD_RE.search(message) and _CODE_IDENTIFIER_RE.search(message):
+        if (
+            _CODE_KEYWORD_RE.search(message) and _CODE_IDENTIFIER_RE.search(message)
+        ) or _LOCAL_PATH_RE.search(message):
             return "code"
         return "web"
     except Exception:  # noqa: BLE001 —— 分类器自身崩溃必须降级，不阻断

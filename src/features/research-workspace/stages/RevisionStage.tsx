@@ -32,6 +32,7 @@ const baselineDraftBySession = new Map<string, string>();
 
 export const RevisionStage = memo(function RevisionStage() {
   const activeProjectId = useResearchWorkspaceStore((s) => s.activeProjectId);
+  const pipelineState = useResearchWorkspaceStore((s) => s.pipelineState);
   const report = useResearchWorkspaceStore((s) => s.peerReviewReport);
   const session = useResearchWorkspaceStore((s) => s.revisionSession);
   const setRevisionSession = useResearchWorkspaceStore((s) => s.setRevisionSession);
@@ -64,7 +65,12 @@ export const RevisionStage = memo(function RevisionStage() {
   const startSession = () =>
     run(async () => {
       if (!activeProjectId) return;
-      const created = await revisionCoachApi.start(activeProjectId, '', roadmap);
+      const created = await revisionCoachApi.start(
+        activeProjectId,
+        '',
+        roadmap,
+        pipelineState?.max_revision_rounds,
+      );
       // 快照修订前基线稿，供 R&R 矩阵的修订防漂移评估（drift）比对
       baselineDraftBySession.set(created.id, draft);
       setRevisionSession(created);

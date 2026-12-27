@@ -1,8 +1,8 @@
 """修订教练：领域模型。
 
 苏格拉底式修订对话：教练不直接改稿，而是通过提问引导作者自己决定
-如何回应审稿意见。硬性上限 2 轮修订（1 轮初修 + 1 轮重审修订），
-与 ``research_pipeline`` 的 ``MAX_REVISION_ROUNDS`` 同源。
+如何回应审稿意见。轮次上限可配（会话级 ``max_rounds``，1–5，默认
+``MAX_REVISION_ROUNDS`` = 2，与 ``research_pipeline`` 同源）。
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from enum import Enum
 from typing import Optional, Tuple
 
 from backend.research_pipeline.models import LLMCallable
+from backend.research_pipeline.pipeline_state_machine import MAX_REVISION_ROUNDS
 
 
 class CoachStatus(str, Enum):
@@ -129,6 +130,7 @@ class RevisionSession:
     paper_title: str = ""
     status: CoachStatus = CoachStatus.ACTIVE
     current_round: int = 1
+    max_rounds: int = MAX_REVISION_ROUNDS
     roadmap: Tuple[str, ...] = ()
     turns: Tuple[CoachTurn, ...] = ()
     rounds: Tuple[RevisionRound, ...] = ()
@@ -155,6 +157,7 @@ class RevisionSession:
             "paper_title": self.paper_title,
             "status": self.status.value,
             "current_round": self.current_round,
+            "max_rounds": self.max_rounds,
             "roadmap": list(self.roadmap),
             "turns": [t.to_dict() for t in self.turns],
             "rounds": [r.to_dict() for r in self.rounds],

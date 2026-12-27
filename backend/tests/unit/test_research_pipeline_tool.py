@@ -707,3 +707,45 @@ def test_fact_check_action_errors(tmp_path: Path) -> None:
     )
     assert not failed.success
     assert "llm_unavailable" in (failed.error or "")
+
+
+def test_jump_action_forward_and_clamped(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    result = tool.execute(action="jump", target_stage="revision", reason="已有初稿")
+    assert result.success, result.error
+    state = result.content["state"]
+    assert state["current_stage"] == "pre_integrity"
+    statuses = {}
+    for cp in state["checkpoints"]:
+        statuses.setdefault(cp["stage"], cp["status"])
+    assert statuses["literature"] == "skipped"
+
+
+def test_jump_action_requires_target(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    result = tool.execute(action="jump")
+    assert not result.success
+    assert "target_stage" in result.error
+
+
+def test_complete_action_marks_completed(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    assert tool.execute(action="init").success
+    result = tool.execute(action="complete")
+    assert result.success, result.error
+    assert result.content["state"]["status"] == "completed"
+
+
+def test_entry_suggestion_action(tmp_path: Path) -> None:
+    tool = _tool(tmp_path)
+    result = tool.execute(action="entry_suggestion")
+    assert result.success, result.error
+    assert result.content["initialized"] is False
+    assert result.content["recommended_stage"] == "ideation"
+
+    assert tool.execute(action="init").success
+    result2 = tool.execute(action="entry_suggestion")
+    assert result2.success, result2.error
+    assert result2.content["initialized"] is True

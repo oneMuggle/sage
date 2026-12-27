@@ -107,6 +107,9 @@ class PipelineState:
     status: PipelineStatus
     revision_round: int
     checkpoints: Tuple[CheckpointRecord, ...]
+    # 修订轮次上限（可配，1–5）；字面量默认与 pipeline_state_machine.MAX_REVISION_ROUNDS 同源
+    # （模型层不反向依赖状态机，兼容性由测试断言保证）。
+    max_revision_rounds: int = 2
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
 
@@ -116,6 +119,7 @@ class PipelineState:
             "current_stage": self.current_stage.value,
             "status": self.status.value,
             "revision_round": self.revision_round,
+            "max_revision_rounds": self.max_revision_rounds,
             "checkpoints": [cp.to_dict() for cp in self.checkpoints],
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),

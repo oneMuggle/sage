@@ -112,3 +112,13 @@
 - 测试：agent 4 例（start 透传 / extend 持久化 / 终态拒绝 / 上限拒绝）+ router 5 例
   （start 透传与 422 / extend 200·409·400+422）+ store 1 例（update 写回 max_turns）
   + 前端 IdeationStage 3 例 + ideationStore 3 例。
+
+## 十、构思收敛判据（4 信号）+ 收敛提示条（2026-12-27）
+
+- `intent_detector`：prompt 增 4 项收敛判据信号（`rq_clear` / `falsification_ready` /
+  `direction_settled` / `scope_bounded`，对标 ARS Socratic convergence criteria）；
+  LLM 返回 `signals` 时 ≥3 项为真即判收敛（容忍 "true" 字符串）；未返回 signals 时回退旧
+  `intent` 字符串语义；棘轮不变（仅 EXPLORING→CONVERGING）。
+- 前端 `IdeationStage`：`status==='converging'` 在对话区顶部显示提示条「对话已进入收敛
+  （判据达标），建议现在生成 RQ Brief。」
+- 测试：`test_intent_detector.py` +4 例；`IdeationStage.test.tsx` +2 例。
