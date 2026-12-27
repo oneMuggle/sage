@@ -823,6 +823,7 @@ export function createDemoOfficeAndSystemHandlers(): Record<
     // ── 流控制 ──
     interrupt_agent: () => ({ ok: true }),
     questions_answer: () => ({ ok: true }),
+    questions_snooze: () => ({ ok: true }),
     permissions_answer: () => ({ ok: true }),
   };
 }

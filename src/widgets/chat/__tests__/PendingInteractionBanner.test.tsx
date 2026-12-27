@@ -10,7 +10,12 @@ import { PendingInteractionBanner } from '../PendingInteractionBanner';
 beforeEach(() => {
   vi.useRealTimers();
   usePermissionState.setState({ currentRequest: null, pendingBySession: {} });
-  useQuestionState.setState({ currentQuestion: null, pendingBySession: {}, dockSessionId: null });
+  useQuestionState.setState({
+    currentQuestion: null,
+    pendingBySession: {},
+    dockSessionId: null,
+    snoozedIds: {},
+  });
   useChatStreamStore.setState({ sessions: {} });
 });
 
@@ -47,7 +52,8 @@ function seedQuestion(sessionId: string, nowSecs: number) {
         { label: 'B', description: null },
       ],
       multi_select: false,
-      created_at: nowSecs,
+      // 2026-12-27: 越过 60s 隐藏宽限（宽限内不显示倒计时）
+      created_at: nowSecs - 61,
       timed: true,
       timeout_secs: 60,
       expires_at: nowSecs + 60,
@@ -180,12 +186,13 @@ describe('PendingInteractionBanner', () => {
             { label: 'B', description: null },
           ],
           multi_select: false,
-          created_at: Date.now() / 1000,
+          created_at: Date.now() / 1000 - 61,
         },
         'sess-1',
       );
       renderBanner();
-      expect(screen.getByTestId('pending-interaction-countdown')).toHaveTextContent('5:00');
+      // 默认 300s 自 created_at 起算；宽限 61s 已过 → 剩余 3:59
+      expect(screen.getByTestId('pending-interaction-countdown')).toHaveTextContent('3:59');
     } finally {
       vi.useRealTimers();
     }
@@ -249,5 +256,48 @@ describe('PendingInteractionBanner', () => {
     useQuestionState.setState({ dockSessionId: 'sess-other' });
     renderBanner();
     expect(screen.getByTestId('pending-interaction-question')).toBeInTheDocument();
+  });
+
+  it('hides the question countdown during the 60s hidden grace (2026-12-27)', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      const nowSecs = Date.now() / 1000;
+      useQuestionState.getState().setFromEvent(
+        {
+          request_id: 'q-grace',
+          question: '宽限内提问',
+          options: [
+            { label: 'A', description: null },
+            { label: 'B', description: null },
+          ],
+          multi_select: false,
+          created_at: nowSecs, // 刚到达 → 处于 60s 宽限内
+          timed: true,
+          timeout_secs: 60,
+          expires_at: nowSecs + 60,
+        },
+        'sess-1',
+      );
+      renderBanner();
+      expect(screen.getByTestId('pending-interaction-question')).toBeInTheDocument();
+      expect(screen.queryByTestId('pending-interaction-countdown')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides the question countdown once snoozed (2026-12-27)', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      seedQuestion('sess-1', Date.now() / 1000);
+      useQuestionState.setState({ snoozedIds: { 'q-1': true } });
+      renderBanner();
+      expect(screen.getByTestId('pending-interaction-question')).toBeInTheDocument();
+      expect(screen.queryByTestId('pending-interaction-countdown')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

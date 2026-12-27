@@ -27,7 +27,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,11 @@ DEFAULT_QUESTION_TIMEOUT_S = 300.0
 LATE_ANSWER_TTL_S = 300.0
 #: 迟到登记表容量上限（防长驻进程无界增长；超限按最早过期淘汰）。
 MAX_LATE_ENTRIES = 64
+
+#: 2026-12-27：snooze（用户首次有效操作 → 暂缓自动超时，ZCode 语义）后的
+#: 总等待硬上限（秒）。防「点了一下就走开」导致 agent 永久挂起；到上限后
+#: 仍按原超时语义收口（fail-open）。
+SNOOZE_HARD_CAP_S = 1800.0
 
 
 #: 迟到回答处理回调：接受返回 True（已送达/入账），拒绝返回 False。
@@ -208,6 +213,8 @@ class UserQuestionGate:
         self._pending: Dict[str, Tuple[QuestionRequest, asyncio.Future[QuestionAnswer]]] = {}
         # request_id → _LateEntry（req + expires_at 纪元秒 + handler）
         self._late: Dict[str, _LateEntry] = {}
+        # 2026-12-27：已 snooze（暂缓自动超时）的挂起 request_id
+        self._snoozed: Set[str] = set()
 
     def _prune_late(self) -> None:
         now = time.time()
@@ -271,11 +278,9 @@ class UserQuestionGate:
         future: asyncio.Future[QuestionAnswer] = loop.create_future()
         self._pending[req.request_id] = (req, future)
         try:
-            return await asyncio.wait_for(future, timeout=timeout)
-        # noqa 说明: py3.8 (Win7 LTS) 下 asyncio.TimeoutError 是
-        # concurrent.futures.TimeoutError, 与内建 TimeoutError 不同源;
-        # 必须捕获 asyncio.TimeoutError 才能在两个版本上都走超时分支。
-        except asyncio.TimeoutError:  # noqa: UP041
+            answered = await self._wait_for_answer(req.request_id, future, timeout)
+            if answered is not None:
+                return answered
             answered_by = "timed_out" if req.timed else "timeout"
             logger.info(
                 "用户提问超时（%s），返回空应答: request_id=%s",
@@ -290,6 +295,52 @@ class UserQuestionGate:
             )
         finally:
             self._pending.pop(req.request_id, None)
+            self._snoozed.discard(req.request_id)
+
+    async def _wait_for_answer(
+        self,
+        request_id: str,
+        future: asyncio.Future[QuestionAnswer],
+        timeout: float,
+    ) -> Optional[QuestionAnswer]:
+        """等待应答或超时（2026-12-27 支持 snooze 暂缓超时）。
+
+        - 正常路径：timeout 内 future 完成 → 返回 QuestionAnswer；否则 None（超时）。
+        - snooze（ZCode 语义）：越过 timeout 后若已 snooze → 续等，直到应答或
+          SNOOZE_HARD_CAP_S 硬上限（防「点了一下就走开」永久挂死）；到上限仍
+          无人应答 → None 按原超时语义收口（fail-open）。
+        用 asyncio.wait（不取消 future）而非 wait_for —— snooze 后需继续等同一
+        future（py3.8 兼容：asyncio.wait 直接接受 future 集合）。
+        """
+        started = time.monotonic()
+        deadline = started + float(timeout)
+        hard_deadline = started + max(float(timeout), SNOOZE_HARD_CAP_S)
+        while True:
+            now = time.monotonic()
+            if now < deadline:
+                wait_seconds = deadline - now
+            elif request_id in self._snoozed:
+                wait_seconds = hard_deadline - now
+                if wait_seconds <= 0:
+                    return None
+            else:
+                return None
+            done, _unfinished = await asyncio.wait({future}, timeout=wait_seconds)
+            if future in done:
+                return future.result()
+            # 醒来仍是超时：循环重判（期间可能被 snooze → 续等；否则收口）
+
+    def snooze(self, request_id: str) -> bool:
+        """暂缓该提问的自动超时（2026-12-27，ZCode snooze 语义）。
+
+        仅对仍在挂起等待的请求生效（True）；未知 / 已解析 / 已超时 → False。
+        snooze 后 ``request()`` 跳过剩余超时继续等待（受 SNOOZE_HARD_CAP_S 硬上限约束）。
+        """
+        entry = self._pending.get(request_id)
+        if entry is None or entry[1].done():
+            return False
+        self._snoozed.add(request_id)
+        return True
 
     def answer(
         self,
@@ -363,6 +414,7 @@ class UserQuestionGate:
         """清空所有挂起请求（测试 / 关闭时用）。"""
         self._pending.clear()
         self._late.clear()
+        self._snoozed.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +450,7 @@ __all__ = [
     "DEFAULT_QUESTION_TIMEOUT_S",
     "LATE_ANSWER_TTL_S",
     "MAX_LATE_ENTRIES",
+    "SNOOZE_HARD_CAP_S",
     "init_question_gate",
     "get_question_gate",
     "reset_question_gate",

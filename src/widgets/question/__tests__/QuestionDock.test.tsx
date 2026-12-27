@@ -52,6 +52,7 @@ beforeEach(() => {
     pendingBySession: {},
     batchBySession: {},
     dockSessionId: null,
+    snoozedIds: {},
   });
 });
 
@@ -108,7 +109,8 @@ describe('QuestionDock', () => {
     renderDock('sess-1');
     fireEvent.keyDown(screen.getByTestId('question-dock').parentElement!, { key: 'Escape' });
     expect(screen.getByTestId('question-dock-collapsed')).toBeInTheDocument();
-    expect(invokeMock).not.toHaveBeenCalled();
+    // 2026-12-27：Esc 属有效操作会先发 snooze；关键是不得提交应答
+    expect(invokeMock.mock.calls.filter((call) => call[0] === 'questions_answer')).toHaveLength(0);
     // 提问仍在 store 中（收起 ≠ 跳过；未被空提交）
     expect(useQuestionState.getState().pendingBySession['sess-1']?.request_id).toBe('q-dock-1');
   });
