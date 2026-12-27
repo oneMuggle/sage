@@ -19,6 +19,26 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+## [v0.4.9-alpha.100-win7] - 2026-12-27
+
+### Added
+- feat(orch): 提问 60s 隐藏宽限 + snooze（ZCode 模式，win7 同步） (#4052)
+- feat(ui): 提问应答写回右对齐用户气泡（QuestionReplyBubbles，win7 同步） (#4048)
+- feat(ui): 多题一次问卷面板——clarify 批量并行 + QuestionnairePanel stepper（win7 同步） (#4045)
+- feat(ui): 审批/步骤确认 Dock 化——ApprovalDock 非模态面板 + StepConfirm 去遮罩（win7 同步） (#4043)
+- feat(orch): 编排/子代理可靠性修复 M1–M11（win7 同步） (#4041)
+- feat(ui): 提问内联化——QuestionDock 非模态面板 / 问答留痕 / 超时泛化 / 总结收口（win7 同步） (#4035)
+- feat(agent): Agent 会话能力优化 M1–M10 + 文档归档 §253（win7 同步） (#4031)
+- feat(ui): UI 优化批次 3（P2 精选）——CSS 主题首屏预注入、命令面板会话 ID 直达、Welcome/空态 i18n、PanelShell 收口 (#3827) (#4032)
+- feat(context): 跨轮工具轨迹按龄降级（win7 同步） (#4025)
+- feat(backend): chat 流 NDJSON 合批——连续 delta 合并（24ms 窗口 / 4KB 上限 / barrier） (#4021) (#4022)
+- feat(context): 跨轮工具轨迹回放——工具步骤投影（win7 同步） (#4020)
+- feat(ui): 长会话虚拟化——turn 行虚拟滚动 + live tail 常驻文档流（ZCode 模式） (#4014) (#4017)
+- feat(ui): Chat 页订阅拆分到叶子组件——流式热字段自订阅 / 结构性切片 / flush 期间零重渲染 (#4010) (#4013)
+
+### Fixed
+- fix(ui): 清理 MilestoneProgressWidget 确认复制复位定时器（CI vitest flaky） (#4038) (#4040)
+
 ## [v0.4.9-alpha.99-win7] - 2026-12-24
 
 ### Added
