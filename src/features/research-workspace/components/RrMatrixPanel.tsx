@@ -98,6 +98,23 @@ export function RrMatrixPanel({ session, report, draft, previousDraft }: RrMatri
             ）· 待应用补丁 {summary?.patch_pending ?? 0} · 已回应 {summary?.addressed ?? 0} · 未处理{' '}
             {summary?.open ?? 0}
           </p>
+          {session.status === 'round_completed' &&
+            summary &&
+            summary.total > 0 &&
+            summary.open === 0 &&
+            summary.patch_pending === 0 && (
+              <p className="mb-2 rounded border border-success/30 bg-success/5 p-2 text-success">
+                路线图项已全部处理，可直接确认修订完成进入终检（早停，无需开启下一轮）。
+              </p>
+            )}
+          {session.status === 'max_rounds_reached' &&
+            summary &&
+            (summary.open > 0 || summary.patch_pending > 0) && (
+              <p className="mb-2 rounded border border-warning/40 bg-warning/5 p-2 text-warning">
+                已达修订轮次上限：仍有 {summary.open} 项未处理 / {summary.patch_pending}{' '}
+                项补丁待应用，确认后将带警告进入终检。
+              </p>
+            )}
           {matrix.items.length > 0 ? (
             <table className="w-full border-collapse text-left">
               <thead>

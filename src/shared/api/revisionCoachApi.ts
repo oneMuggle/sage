@@ -39,12 +39,14 @@ export const revisionCoachApi = {
     projectId: string,
     paperTitle = '',
     roadmap: string[] = [],
+    maxRounds?: number,
   ): Promise<RevisionSession> {
     try {
       return await invoke<RevisionSession>('revision_coach_start', {
         project_id: projectId,
         paper_title: paperTitle,
         roadmap,
+        max_rounds: maxRounds ?? null,
       });
     } catch (error) {
       throw handleApiError(error);
