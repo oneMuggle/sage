@@ -74,6 +74,9 @@ from backend.core.legacy.llm_client import (
     RetryEvent,
 )
 from backend.core.legacy.runaway_guard import RunawayGuard
+from backend.core.legacy.tool_error_envelope import (
+    build_typed_error_envelope as _build_typed_error_envelope,
+)
 from backend.data.database import get_database
 from backend.data.session_repo import Message as DbMessage, MessageRepository, SessionRepository
 from backend.domain.scheduler import SchedulerServicePort
@@ -4180,12 +4183,11 @@ class SageAgent:
                                                 )
                                                 if error_info is not None:
                                                     result_content = json.dumps(
-                                                        {
-                                                            "success": False,
-                                                            "error": result.error
-                                                            or "工具执行失败",
-                                                            "error_info": error_info,
-                                                        },
+                                                        _build_typed_error_envelope(
+                                                            result,
+                                                            error_info,
+                                                            failure_content,
+                                                        ),
                                                         ensure_ascii=False,
                                                         default=_json_default,
                                                     )

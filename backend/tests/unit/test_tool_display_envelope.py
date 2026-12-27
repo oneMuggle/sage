@@ -197,6 +197,60 @@ async def test_agent_wraps_typed_error_envelope_and_keeps_error_text():
 
 
 @pytest.mark.asyncio()
+async def test_agent_timeout_failure_includes_partial_content():
+    """2026-12-27: bash 超时失败 → 信封透传部分输出（顶层层级对齐成功形状 + content + display）。"""
+    content = await _run_with_tool_result(
+        ToolResult(
+            success=False,
+            error="命令执行超时（1 秒），子进程组已被终止。",
+            content={
+                "timed_out": True,
+                "exit_code": None,
+                "stdout": "PARTIAL",
+                "stderr": "",
+                "truncated": False,
+            },
+            display={
+                "kind": "terminal",
+                "summary": "timeout after 1s",
+                "details": {"timed_out": True},
+            },
+            error_info={"code": "timeout", "retryable": True},
+        )
+    )
+    parsed = json.loads(content)
+    assert parsed["success"] is False
+    assert parsed["error_info"] == {"code": "timeout", "retryable": True}
+    # review M6：顶层 stdout/stderr/exit_code/truncated 与成功结果形状对齐
+    # （前端 buildShellEvidence 直接可读），content 保留完整 payload，display 透传
+    assert parsed["stdout"] == "PARTIAL"
+    assert parsed["stderr"] == ""
+    assert parsed["exit_code"] is None
+    assert parsed["truncated"] is False
+    assert parsed["content"]["timed_out"] is True
+    assert parsed["display"]["summary"] == "timeout after 1s"
+
+
+@pytest.mark.asyncio()
+async def test_agent_non_timeout_error_never_adds_partial_fields():
+    """非 timeout 错误码即使 content 带 timed_out 也不透传（review L3 收窄）。"""
+    content = await _run_with_tool_result(
+        ToolResult(
+            success=False,
+            error="boom",
+            content={"timed_out": True, "stdout": "LEAK"},
+            error_info={"code": "tool_error", "retryable": False},
+        )
+    )
+    parsed = json.loads(content)
+    assert parsed == {
+        "success": False,
+        "error": "boom",
+        "error_info": {"code": "tool_error", "retryable": False},
+    }
+
+
+@pytest.mark.asyncio()
 async def test_agent_failure_without_error_info_keeps_plain_error_string():
     content = await _run_with_tool_result(
         ToolResult(success=False, error="boom")
