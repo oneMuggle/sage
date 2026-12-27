@@ -69,6 +69,38 @@ class TestClassifyResearchBackend:
     @pytest.mark.parametrize(
         "message",
         [
+            # 会话 0129a189 实测：纯路径 + 「分析这个项目」旧逻辑落到 web。
+            "分析这个项目 /home/fz/project/sage，给出优化建议",
+            "看看 ~/work/demo 里有什么问题",
+            "C:\\Users\\me\\repo 的构建脚本",
+            "请审计 /srv/app 的依赖",
+        ],
+    )
+    def test_code_hits_local_path(self, message: str) -> None:
+        """消息点名本地路径（无代码关键词）→ 本地代码/文件任务 → code。"""
+        assert classify_research_backend(message) == "code"
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "https://example.com/docs/guide 的说明文档",
+            "参考 http://x.io/docs/guide",
+        ],
+    )
+    def test_url_is_not_local_path(self, message: str) -> None:
+        """URL 的 ``://`` 不得被误判为本地路径。"""
+        assert classify_research_backend(message) == "web"
+
+    def test_academic_priority_over_local_path(self) -> None:
+        """同时含学术关键词与本地路径 → 仍优先 academic。"""
+        assert (
+            classify_research_backend("综述这篇论文，样例在 /data/papers/demo")
+            == "academic"
+        )
+
+    @pytest.mark.parametrize(
+        "message",
+        [
             "最近有什么 AI 新闻",
             "搜一下 Python 3.12 新特性",
             "帮我查查这个问题怎么解决",
