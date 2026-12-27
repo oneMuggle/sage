@@ -292,7 +292,10 @@ Self-Reflection）。**设计取舍**：不新增第 10 个状态机阶段（保
 - `set_auto_advance(state, enabled)`（切换清零 streak）；`init_pipeline` 增
   `auto_advance` 参数；`reopen_stage`/`jump_to_stage` 保留 flag、streak 归零；
   `/reset` 保留既有 `auto_advance`（streak 归零）。
-- 端点：`POST /{project_id}/auto-advance {enabled}`（flex 子路由；未初始化 404）。
+- 端点：`POST /{project_id}/auto-advance {enabled}`（flex 子路由；未初始化 404）；
+  前端 StageGateBar 空理由跳过在信任模式下可达（placeholder 提示可留空）；
+  护照快照序列化 `auto_advance`（`_state_from_snapshot` 恢复、streak 归 0；`_states_match` 比较）；
+  对话工具 `reset` 与 REST `/reset` 一致保留 `max_revision_rounds` / `auto_advance`。
 - 过程记录：`statistics` 增 `max_revision_rounds`、`auto_advance`。
 
 ## 十六、相关文档

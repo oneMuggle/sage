@@ -277,7 +277,9 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
           pending !== null &&
           pipelineState?.auto_advance === true &&
           !MANDATORY_STAGES.has(pipelineState.current_stage) &&
-          (pipelineState.auto_advance_streak ?? 0) < AUTO_ADVANCE_AWARENESS_GUARD;
+          (pipelineState.auto_advance_streak ?? 0) < AUTO_ADVANCE_AWARENESS_GUARD &&
+          // 带备注的确认必须走显式 confirm 落库（自动确认无 note 通道，避免静默丢弃）
+          !options?.note;
         if (pending && !canAutoAdvance) {
           confirmedState = await researchPipelineApi.confirmCheckpoint(
             activeProjectId,
@@ -309,7 +311,7 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
         set({ error: '当前阶段没有待确认的检查点，可直接推进' });
         return;
       }
-      if (!reason.trim()) {
+      if (!reason.trim() && pipelineState?.auto_advance !== true) {
         set({ error: '跳过阶段必须填写理由' });
         return;
       }

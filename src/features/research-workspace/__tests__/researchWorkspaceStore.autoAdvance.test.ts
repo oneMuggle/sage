@@ -12,6 +12,7 @@ vi.mock('../../../shared/api/researchPipelineApi', () => ({
   researchPipelineApi: {
     advance: vi.fn(),
     confirmCheckpoint: vi.fn(),
+    skipCheckpoint: vi.fn(),
     autoAdvance: vi.fn(),
   },
 }));
@@ -65,13 +66,40 @@ describe('researchWorkspaceStore 信任模式', () => {
       pipelineState: makeState({ auto_advance: true, auto_advance_streak: 1 }),
     });
 
-    await useResearchWorkspaceStore.getState().completeStageAndAdvance({ note: 'ok' });
+    await useResearchWorkspaceStore.getState().completeStageAndAdvance();
 
     expect(mockPipeline.confirmCheckpoint).not.toHaveBeenCalled();
     expect(mockPipeline.advance).toHaveBeenCalledWith('project-1', {
       decision: undefined,
       integrityPassed: undefined,
     });
+  });
+
+  it('带备注的确认不走快路径（note 经显式 confirm 落库，不静默丢弃）', async () => {
+    const state = makeState({ auto_advance: true, auto_advance_streak: 1 });
+    mockPipeline.confirmCheckpoint.mockResolvedValue(state);
+    mockPipeline.advance.mockResolvedValue(makeState({ current_stage: 'literature' }));
+    useResearchWorkspaceStore.setState({ pipelineState: state });
+
+    await useResearchWorkspaceStore.getState().completeStageAndAdvance({ note: 'ok' });
+
+    expect(mockPipeline.confirmCheckpoint).toHaveBeenCalledWith('project-1', 'cp-1', {
+      decision: undefined,
+      note: 'ok',
+    });
+    expect(mockPipeline.advance).toHaveBeenCalled();
+  });
+
+  it('信任模式下空理由跳过调用 skipCheckpoint("")', async () => {
+    const state = makeState({ auto_advance: true });
+    mockPipeline.skipCheckpoint.mockResolvedValue(state);
+    mockPipeline.advance.mockResolvedValue(makeState({ current_stage: 'literature' }));
+    useResearchWorkspaceStore.setState({ pipelineState: state });
+
+    await useResearchWorkspaceStore.getState().skipStageAndAdvance('');
+
+    expect(mockPipeline.skipCheckpoint).toHaveBeenCalledWith('project-1', 'cp-1', '');
+    expect(mockPipeline.advance).toHaveBeenCalled();
   });
 
   it('强制阶段（pre_integrity）即使信任模式也走显式确认', async () => {

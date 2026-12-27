@@ -749,3 +749,26 @@ def test_entry_suggestion_action(tmp_path: Path) -> None:
     result2 = tool.execute(action="entry_suggestion")
     assert result2.success, result2.error
     assert result2.content["initialized"] is True
+
+
+def test_reset_action_preserves_project_config(tmp_path: Path) -> None:
+    from backend.data.database import Database
+    from backend.research_pipeline.checkpoints import init_pipeline
+    from backend.research_pipeline.store import PipelineStateRepository
+
+    db = Database(str(tmp_path / "test.db"))
+    repo = PipelineStateRepository(db)
+    repo.ensure_schema()
+    repo.save(init_pipeline("proj-1", max_revision_rounds=4, auto_advance=True))
+
+    tool = ResearchPipelineTool(
+        policy=ToolPolicy(workspace_root=str(tmp_path)),
+        db_getter=lambda: db,
+        project_id_getter=lambda: "proj-1",
+    )
+    result = tool.execute(action="reset")
+    assert result.success, result.error
+    state = result.content["state"]
+    assert state["max_revision_rounds"] == 4
+    assert state["auto_advance"] is True
+    assert state["auto_advance_streak"] == 0

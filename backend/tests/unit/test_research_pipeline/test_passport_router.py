@@ -275,3 +275,15 @@ def test_snapshot_roundtrip_preserves_max_revision_rounds():
     snapshot = build_pipeline_snapshot(state, [])
     restored = _state_from_snapshot(snapshot)
     assert restored.max_revision_rounds == 4
+
+
+def test_snapshot_roundtrip_preserves_auto_advance():
+    from backend.research_pipeline.checkpoints import init_pipeline
+    from backend.research_pipeline.passport import build_pipeline_snapshot
+    from backend.research_pipeline.passport_router import _state_from_snapshot
+
+    state = init_pipeline("p1", auto_advance=True)
+    snapshot = build_pipeline_snapshot(state, [])
+    restored = _state_from_snapshot(snapshot)
+    assert restored.auto_advance is True
+    assert restored.auto_advance_streak == 0

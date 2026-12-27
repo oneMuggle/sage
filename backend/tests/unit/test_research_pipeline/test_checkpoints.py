@@ -500,3 +500,38 @@ def test_reopen_resets_streak_keeps_flag():
     reopened = reopen_stage(state, PipelineStage.LITERATURE)
     assert reopened.auto_advance is True
     assert reopened.auto_advance_streak == 0
+
+
+def test_jump_resets_streak_keeps_auto_flag():
+    state = init_pipeline("p1", auto_advance=True)
+    state = replace(state, auto_advance_streak=2)
+    jumped = _jump(state, PipelineStage.PLANNING)
+    assert jumped.auto_advance is True
+    assert jumped.auto_advance_streak == 0
+
+
+def test_set_auto_advance_same_value_is_noop():
+    from backend.research_pipeline.checkpoints import set_auto_advance
+
+    state = replace(init_pipeline("p1", auto_advance=True), auto_advance_streak=2)
+    same = set_auto_advance(state, True)
+    assert same is state
+    assert same.auto_advance_streak == 2
+
+
+def test_guard_boundary_fourth_auto_allows_fifth_requires_explicit():
+    state = init_pipeline("p1", auto_advance=True)
+    state = replace(state, auto_advance_streak=3)
+    state = advance_pipeline(state, PipelineStage.LITERATURE)
+    assert state.auto_advance_streak == 4
+    with pytest.raises(CheckpointError, match="显式确认"):
+        advance_pipeline(state, PipelineStage.PLANNING)
+
+
+def test_skip_mandatory_rejected_even_in_trust_mode_blank_reason():
+    state = init_pipeline(
+        "p1", start_stage=PipelineStage.REVIEW, auto_advance=True
+    )
+    cp = find_current_checkpoint(state)
+    with pytest.raises(CheckpointError, match="强制确认阶段"):
+        skip_stage_checkpoint(state, cp.id, reason="")

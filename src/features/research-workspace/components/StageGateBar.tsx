@@ -63,7 +63,7 @@ export function StageGateBar({
 
   const handleSkipConfirm = () => {
     const reason = skipReason.trim();
-    if (!reason || blocked || loading) return;
+    if ((!reason && !autoAdvance) || blocked || loading) return;
     setSkipping(false);
     setSkipReason('');
     void skipStageAndAdvance(reason);
@@ -137,7 +137,7 @@ export function StageGateBar({
         <div className="mt-2 flex items-center gap-2">
           <input
             className="min-w-0 flex-1 rounded border border-border bg-bg px-2 py-1 text-xs text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
-            placeholder="跳过理由（必填）"
+            placeholder={autoAdvance ? '跳过理由（信任模式可留空）' : '跳过理由（必填）'}
             value={skipReason}
             onChange={(e) => setSkipReason(e.target.value)}
             onKeyDown={(e) => {
@@ -156,7 +156,7 @@ export function StageGateBar({
           <button
             className="shrink-0 rounded border border-border px-2 py-1 text-xs text-text hover:bg-bg-hover disabled:opacity-50"
             onClick={handleSkipConfirm}
-            disabled={loading || blocked || !skipReason.trim()}
+            disabled={loading || blocked || (!autoAdvance && !skipReason.trim())}
           >
             确认跳过
           </button>
