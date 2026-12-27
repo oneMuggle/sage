@@ -16,7 +16,11 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import List, Optional, Sequence, Tuple
 
-from backend.research_pipeline.pipeline_state_machine import MAX_REVISION_ROUNDS
+from backend.research_pipeline.pipeline_state_machine import (
+    MAX_REVISION_ROUNDS,
+    MAX_REVISION_ROUNDS_CEILING,
+    MIN_REVISION_ROUNDS,
+)
 
 from .models import (
     CoachError,
@@ -143,6 +147,7 @@ async def start_session(
     paper_title: str = "",
     roadmap: Optional[Sequence[str]] = None,
     llm_call: Optional[LLMCallable] = None,
+    max_rounds: int = MAX_REVISION_ROUNDS,
 ) -> RevisionSession:
     """开启一次修订会话（进入第 1 轮）。
 
@@ -156,7 +161,13 @@ async def start_session(
         来自审稿报告的修订路线图，按优先级排列。
     llm_call
         LLM 调用。缺省时用确定性开场白。
+    max_rounds
+        轮次上限（1–5，默认 ``MAX_REVISION_ROUNDS``）。
     """
+    if not (MIN_REVISION_ROUNDS <= max_rounds <= MAX_REVISION_ROUNDS_CEILING):
+        raise CoachError(
+            f"max_rounds 必须在 {MIN_REVISION_ROUNDS}–{MAX_REVISION_ROUNDS_CEILING} 之间"
+        )
     items: Tuple[str, ...] = tuple(roadmap or ())
     now = _now()
     session = RevisionSession(
@@ -165,6 +176,7 @@ async def start_session(
         paper_title=paper_title,
         status=CoachStatus.ACTIVE,
         current_round=1,
+        max_rounds=max_rounds,
         roadmap=items,
         turns=(),
         rounds=(RevisionRound(round_number=1, started_at=now, start_turn_index=0),),
@@ -280,7 +292,7 @@ async def complete_round(
 
     status = (
         CoachStatus.MAX_ROUNDS_REACHED
-        if open_round.round_number >= MAX_REVISION_ROUNDS
+        if open_round.round_number >= session.max_rounds
         else CoachStatus.ROUND_COMPLETED
     )
 
@@ -297,8 +309,8 @@ def next_round(session: RevisionSession) -> RevisionSession:
     """
     if session.status != CoachStatus.ROUND_COMPLETED:
         raise CoachError(f"会话状态为 {session.status.value}，不能开启下一轮")
-    if session.current_round >= MAX_REVISION_ROUNDS:
-        raise CoachError(f"已达最大修订轮次 {MAX_REVISION_ROUNDS}")
+    if session.current_round >= session.max_rounds:
+        raise CoachError(f"已达最大修订轮次 {session.max_rounds}")
 
     now = _now()
     next_number = session.current_round + 1
@@ -320,7 +332,7 @@ def next_round(session: RevisionSession) -> RevisionSession:
 
 def remaining_rounds(session: RevisionSession) -> int:
     """还剩几轮可修订。"""
-    return max(0, MAX_REVISION_ROUNDS - session.current_round)
+    return max(0, session.max_rounds - session.current_round)
 
 
 __all__ = [
