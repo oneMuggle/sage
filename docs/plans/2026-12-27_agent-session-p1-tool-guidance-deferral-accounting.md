@@ -191,7 +191,21 @@ def accumulate_session_usage(session_id: Optional[str], total_tokens: int,
 - [x] T2 默认延迟组扩容（`cf775f38d`）：eager 工具面 **139 个 30.0k → 58 个 8,848 tokens**（实测 schema 字节 104,987→30,968）
 - [x] T3 会话账目接线（`67f93a67e`）
 - [x] 全量门禁：工具/用量相关 502 passed + tools 目录 11 passed + 编排集成 18 passed；ruff / py38 / silent-exceptions / architecture-check（usage_tracker 1249/1249 棘轮内）全绿
-- [ ] 代码评审（python-reviewer）→ 修复 → push 分支 + 开 PR + 监控 CI
+- [x] 代码评审（python-reviewer）→ 修复 `fcdf51c94` → push 分支 + 开 PR + 监控 CI
+
+### 代码评审修复（2026-12-27）
+
+- **H1** 字节截断提示改为真实可执行：`offset/limit` 无法越过 `max_bytes` 截断边界 →
+  截断时提示「仅前 N 行为可读前缀；用 grep_search 定位目标行」，前缀内翻页注明截断；同步改测试。
+- **H2** browser 关键词补齐自然表达缺口（`网页`/`网站`/`截图`/`打开.{0,6}链接`/`访问.{0,6}(页面|站点)`），
+  补回归用例（打开这个网页 / 看看这个网页的内容 / 访问这个网站）。
+- **M1** `split("\n")` 尾随换行幻影行：`_hint_total` 剔除尾项，`next_offset` 不再指向空行；补用例。
+- **M2** 关键词误触发收紧（`修改 nginx 配置`/`每天…跑`/`每周例会`/`worklog_service.py` 不再误触），
+  OCR 改 `(?<![A-Za-z0-9_])ocr(?![A-Za-z0-9_])`（中文相邻可触发）；标识符类关键词加词边界。
+- **M3** bash 引导文案按注册表实际可用结构化工具动态生成（不宣传不存在的工具）+ 真实
+  `register_all_tools`/`get_schemas_for_llm` 链路测试；general-purpose 子代理 bash 暂不追加（agent_tool 棘轮 0 slack，有意留待）。
+- **M4** `total_cost` 口径文档化（按已知成本累加、None 记 0、不回填历史、跨事务容忍）+ unknown-cost 用例。
+- **L1** `record_session_groups` 读改写无锁为 M10 既有，记 backlog 不改。
 
 ## 风险评估与依赖
 
