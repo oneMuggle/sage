@@ -355,3 +355,35 @@ describe('batchBySession (2026-12-26 一次问卷)', () => {
     expect(batchForSession(useQuestionState.getState(), 'sess-A')).toBeNull();
   });
 });
+
+describe('snoozedIds (2026-12-27 snooze)', () => {
+  beforeEach(() => {
+    useQuestionState.setState({
+      currentQuestion: null,
+      pendingBySession: {},
+      batchBySession: {},
+      dockSessionId: null,
+      snoozedIds: {},
+    });
+  });
+
+  it('markSnoozed records an id once (idempotent)', () => {
+    useQuestionState.getState().markSnoozed('q-1');
+    expect(useQuestionState.getState().snoozedIds['q-1']).toBe(true);
+    const first = useQuestionState.getState().snoozedIds;
+    useQuestionState.getState().markSnoozed('q-1');
+    expect(useQuestionState.getState().snoozedIds).toBe(first);
+  });
+
+  it('resolveRequest prunes the snoozed id', () => {
+    useQuestionState.getState().markSnoozed('q-1');
+    useQuestionState.getState().resolveRequest('q-1');
+    expect(useQuestionState.getState().snoozedIds['q-1']).toBeUndefined();
+  });
+
+  it('resolve() clears all snoozed ids', () => {
+    useQuestionState.getState().markSnoozed('q-1');
+    useQuestionState.getState().resolve();
+    expect(useQuestionState.getState().snoozedIds).toEqual({});
+  });
+});
