@@ -20,6 +20,9 @@ from backend.research_ideation.literature_verify import (
     verify_seeds,
 )
 from backend.research_ideation.models import (
+    DEFAULT_MAX_TURNS,
+    MAX_MAX_TURNS,
+    MIN_MAX_TURNS,
     FalsificationPrediction,
     IdeaQuality,
     IdeaQualityAxis,
@@ -36,7 +39,6 @@ from backend.research_ideation.store import IdeationSessionRepository
 
 log = logging.getLogger(__name__)
 
-_MAX_TURNS = 10
 _INTENT_DETECT_INTERVAL = 3
 
 _SYSTEM_PROMPT = (
@@ -106,8 +108,14 @@ class ResearchIdeationAgent:
         self,
         initial_direction: str,
         workspace_id: Optional[str] = None,
+        max_turns: Optional[int] = None,
     ) -> IdeationSession:
         """开始一次新的选题对话，返回包含首轮 agent 响应的 session。"""
+        resolved_max_turns = DEFAULT_MAX_TURNS if max_turns is None else max_turns
+        if resolved_max_turns < MIN_MAX_TURNS or resolved_max_turns > MAX_MAX_TURNS:
+            raise ValueError(
+                f"max_turns 必须在 {MIN_MAX_TURNS}–{MAX_MAX_TURNS} 之间"
+            )
         session_id = uuid.uuid4()
         session = IdeationSession(
             id=session_id,
@@ -116,6 +124,7 @@ class ResearchIdeationAgent:
             initial_direction=initial_direction,
             turns=(),
             brief=None,
+            max_turns=resolved_max_turns,
         )
 
         agent_response = await self._call_llm(session)
@@ -145,7 +154,8 @@ class ResearchIdeationAgent:
             raise RuntimeError("Cannot add turns to a finalized session")
         if len(session.turns) >= session.max_turns:
             raise RuntimeError(
-                f"Maximum turns ({session.max_turns}) reached; call finalize()"
+                f"Maximum turns ({session.max_turns}) reached; "
+                "extend the session or call finalize()"
             )
 
         user_turn = IdeationTurn(
@@ -183,6 +193,33 @@ class ResearchIdeationAgent:
         )
         self.repository.update(session)
         return session
+
+    async def extend(
+        self,
+        session_id: uuid.UUID,
+        additional_turns: int,
+    ) -> IdeationSession:
+        """延展会话轮次上限（上限协商：达顶后用户选择继续）。"""
+        session = self.repository.get(session_id)
+        if session is None:
+            raise ValueError(f"Ideation session {session_id} not found")
+        if session.status == UserIntent.BRIEF_READY:
+            raise RuntimeError("Cannot extend a finalized session")
+        if additional_turns < 1:
+            raise ValueError("additional_turns 必须 ≥ 1")
+        new_max = session.max_turns + additional_turns
+        if new_max > MAX_MAX_TURNS:
+            raise RuntimeError(
+                f"max_turns would exceed ceiling {MAX_MAX_TURNS} "
+                f"(current {session.max_turns})"
+            )
+        extended = replace(
+            session,
+            max_turns=new_max,
+            updated_at=datetime.now(timezone.utc),  # noqa: UP017 — datetime.UTC 仅 Py3.11+
+        )
+        self.repository.update(extended)
+        return extended
 
     async def finalize(self, session_id: uuid.UUID) -> IdeationSession:
         """基于当前对话生成 RQ Brief，状态转为 brief_ready。"""

@@ -335,3 +335,14 @@ def test_brief_contract_fields_round_trip(repo):
     assert loaded.brief.user_direction_disposition == UserDirectionDisposition(
         verdict="departed", reason="更强的对照设计"
     )
+
+
+def test_update_persists_max_turns(repo):
+    session = _make_session()
+    repo.create(session)
+    assert session.max_turns == 10
+    extended = replace(session, max_turns=15)
+    repo.update(extended)
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.max_turns == 15

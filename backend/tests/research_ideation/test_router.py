@@ -37,6 +37,7 @@ def mock_agent():
     agent.start = AsyncMock()
     agent.turn = AsyncMock()
     agent.finalize = AsyncMock()
+    agent.extend = AsyncMock()
     return agent
 
 
@@ -454,3 +455,59 @@ def test_quality_report_evidence_is_grounded_against_turns(client, mock_agent):
     codes = [issue["code"] for issue in report["issues"]]
     assert "evidence_not_grounded" not in codes
     assert report["verdict"] == "pass"
+
+
+def test_start_passes_max_turns(client, mock_agent):
+    session = _session()
+    mock_agent.start.return_value = session
+    response = client.post(
+        "/api/v1/research-ideation/start",
+        json={"initial_direction": "方向", "max_turns": 20},
+    )
+    assert response.status_code == 200
+    assert mock_agent.start.call_args.kwargs["max_turns"] == 20
+
+
+def test_start_rejects_out_of_range_max_turns(client):
+    response = client.post(
+        "/api/v1/research-ideation/start",
+        json={"initial_direction": "方向", "max_turns": 3},
+    )
+    assert response.status_code == 422
+
+
+def test_extend_success(client, mock_agent):
+    session = _session()
+    mock_agent.extend.return_value = session
+    response = client.post(
+        "/api/v1/research-ideation/extend",
+        json={"session_id": str(session.id), "additional_turns": 5},
+    )
+    assert response.status_code == 200
+    mock_agent.extend.assert_awaited_once()
+
+
+def test_extend_conflict_returns_409(client, mock_agent):
+    mock_agent.extend.side_effect = RuntimeError("Cannot extend a finalized session")
+    response = client.post(
+        "/api/v1/research-ideation/extend",
+        json={"session_id": str(uuid.uuid4()), "additional_turns": 5},
+    )
+    assert response.status_code == 409
+
+
+def test_extend_invalid_uuid_400_and_range_422(client):
+    assert (
+        client.post(
+            "/api/v1/research-ideation/extend",
+            json={"session_id": "not-a-uuid", "additional_turns": 5},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/v1/research-ideation/extend",
+            json={"session_id": str(uuid.uuid4()), "additional_turns": 0},
+        ).status_code
+        == 422
+    )

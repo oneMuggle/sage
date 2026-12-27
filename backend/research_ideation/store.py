@@ -100,12 +100,13 @@ class IdeationSessionRepository:
         with self._transaction() as conn:
             cursor = conn.execute(
                 """UPDATE ideation_sessions
-                   SET status = ?, turns_json = ?, brief_json = ?, updated_at = ?
+                   SET status = ?, turns_json = ?, brief_json = ?, max_turns = ?, updated_at = ?
                    WHERE id = ?""",
                 (
                     session.status.value,
                     turns_json,
                     brief_json,
+                    session.max_turns,
                     datetime.now(timezone.utc).isoformat(),  # noqa: UP017 — datetime.UTC 仅 Py3.11+
                     str(session.id),
                 ),

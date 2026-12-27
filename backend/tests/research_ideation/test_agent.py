@@ -408,3 +408,51 @@ async def test_finalize_parses_string_boolean_and_score(repo):
     assert brief.idea_quality is not None
     assert brief.idea_quality.axes[0].score == 4
     assert brief.idea_quality.pairwise_wins == 2
+
+
+@pytest.mark.asyncio()
+async def test_start_respects_max_turns(repo):
+    agent = ResearchIdeationAgent(_make_llm_client("你好"), repo)
+
+    session = await agent.start("方向", max_turns=20)
+
+    assert session.max_turns == 20
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.max_turns == 20
+
+
+@pytest.mark.asyncio()
+async def test_extend_persists_new_max_turns(repo):
+    agent = ResearchIdeationAgent(_make_llm_client("你好"), repo)
+    session = await agent.start("方向")
+    assert session.max_turns == 10
+
+    extended = await agent.extend(session.id, 5)
+
+    assert extended.max_turns == 15
+    loaded = repo.get(session.id)
+    assert loaded is not None
+    assert loaded.max_turns == 15
+
+
+@pytest.mark.asyncio()
+async def test_extend_rejects_finalized_session(repo):
+    from dataclasses import replace
+
+    agent = ResearchIdeationAgent(_make_llm_client("你好"), repo)
+    session = await agent.start("方向")
+    finalized = replace(session, status=UserIntent.BRIEF_READY)
+    repo.update(finalized)
+
+    with pytest.raises(RuntimeError, match="finalized"):
+        await agent.extend(session.id, 5)
+
+
+@pytest.mark.asyncio()
+async def test_extend_ceiling_rejected(repo):
+    agent = ResearchIdeationAgent(_make_llm_client("你好"), repo)
+    session = await agent.start("方向", max_turns=40)
+
+    with pytest.raises(RuntimeError, match="exceed"):
+        await agent.extend(session.id, 5)
