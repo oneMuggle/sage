@@ -17,8 +17,9 @@ import json
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
+from backend.compat.win7.pydantic_compat import field_validator
 from backend.data.database import make_with_db_lock
 from backend.data.orch_run_repo import OrchRunRepository
 from backend.orchestration.plan_revisions import (
