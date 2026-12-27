@@ -392,6 +392,9 @@ export const zhSettingsAndModels = {
   'question.questionnaire.prev': '上一题',
   'question.questionnaire.next': '下一题',
   'question.questionnaire.submit': '提交全部',
+  'question.reply.label': '回复提问',
+  'question.reply.selected': '已选',
+  'question.reply.custom': '补充',
 
   // ─── M1 设置：工具权限 ────────────
   'settings.font.ui': '界面字体',
