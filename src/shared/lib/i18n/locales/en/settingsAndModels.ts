@@ -409,6 +409,9 @@ export const enSettingsAndModels = {
   'question.questionnaire.prev': 'Previous',
   'question.questionnaire.next': 'Next',
   'question.questionnaire.submit': 'Submit all',
+  'question.reply.label': 'Replied to question',
+  'question.reply.selected': 'Selected',
+  'question.reply.custom': 'Note',
 
   // ─── M1 settings: tool permissions ─
   'settings.font.ui': 'Interface font',
