@@ -17,6 +17,7 @@ interface IdeationState {
   turns: IdeationTurn[];
   brief: RQBrief | null;
   maxTurns: number;
+  maxTurnsCeiling: number;
   isLoading: boolean;
   error: string | null;
 
@@ -34,6 +35,7 @@ const INITIAL_STATE = {
   turns: [] as IdeationTurn[],
   brief: null as RQBrief | null,
   maxTurns: 10,
+  maxTurnsCeiling: 40,
   isLoading: false,
   error: null as string | null,
 };
@@ -45,6 +47,7 @@ function applySession(session: IdeationSession): Partial<IdeationState> {
     turns: session.turns,
     brief: session.brief,
     maxTurns: session.max_turns,
+    maxTurnsCeiling: session.max_turns_ceiling,
     error: null,
   };
 }
@@ -81,8 +84,8 @@ export const useIdeationStore = create<IdeationState>((set, get) => ({
   },
 
   async extend(additionalTurns: number) {
-    const { sessionId } = get();
-    if (!sessionId) return;
+    const { sessionId, isLoading } = get();
+    if (!sessionId || isLoading) return;
     set({ isLoading: true, error: null });
     try {
       const session = await researchIdeationApi.extend(sessionId, additionalTurns);

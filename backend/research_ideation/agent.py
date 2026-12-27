@@ -206,7 +206,8 @@ class ResearchIdeationAgent:
         if session.status == UserIntent.BRIEF_READY:
             raise RuntimeError("Cannot extend a finalized session")
         if additional_turns < 1:
-            raise ValueError("additional_turns 必须 ≥ 1")
+            # 入参范围由 HTTP DTO 校验（422）；此处仅作防御，按业务约束处理
+            raise RuntimeError("additional_turns 必须 ≥ 1")
         new_max = session.max_turns + additional_turns
         if new_max > MAX_MAX_TURNS:
             raise RuntimeError(

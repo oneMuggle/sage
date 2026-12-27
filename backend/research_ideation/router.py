@@ -174,6 +174,7 @@ class SessionResponse(BaseModel):
     turns: List[IdeationTurnDTO]
     brief: Optional[RQBriefDTO]
     max_turns: int
+    max_turns_ceiling: int = MAX_MAX_TURNS
     created_at: str
     updated_at: str
 
@@ -195,11 +196,14 @@ def create_ideation_router(
     @router.post("/start", response_model=SessionResponse)
     async def start(body: StartRequest):
         agent = agent_factory()
-        session = await agent.start(
-            initial_direction=body.initial_direction,
-            workspace_id=body.workspace_id,
-            max_turns=body.max_turns,
-        )
+        try:
+            session = await agent.start(
+                initial_direction=body.initial_direction,
+                workspace_id=body.workspace_id,
+                max_turns=body.max_turns,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _session_to_response(session)
 
     @router.post("/turn", response_model=SessionResponse)
@@ -337,6 +341,7 @@ def _session_to_response(session: IdeationSession) -> SessionResponse:
         turns=[_turn_to_dto(t) for t in session.turns],
         brief=brief_dto,
         max_turns=session.max_turns,
+        max_turns_ceiling=MAX_MAX_TURNS,
         created_at=session.created_at.isoformat(),
         updated_at=session.updated_at.isoformat(),
     )

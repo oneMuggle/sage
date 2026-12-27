@@ -125,6 +125,7 @@ export interface IdeationSession {
   turns: IdeationTurn[];
   brief: RQBrief | null;
   max_turns: number;
+  max_turns_ceiling: number;
   created_at: string;
   updated_at: string;
 }

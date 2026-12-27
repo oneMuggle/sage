@@ -57,6 +57,7 @@ export const IdeationStage = memo(function IdeationStage() {
     isLoading,
     error,
     maxTurns,
+    maxTurnsCeiling,
     start,
     sendTurn,
     extend,
@@ -88,7 +89,7 @@ export const IdeationStage = memo(function IdeationStage() {
 
   const handleStart = (direction: string, maxTurnsChoice: number) =>
     start(direction, activeProjectId ?? undefined, maxTurnsChoice);
-  const handleExtend = () => extend(5);
+  const handleExtend = (additionalTurns: number) => extend(additionalTurns);
 
   // P2-3：选题质量门禁存在阻塞问题时禁用阶段推进。
   const gateBlockedReason = gateDisabledReason(brief);
@@ -99,7 +100,7 @@ export const IdeationStage = memo(function IdeationStage() {
         {STATUS_LABEL[status] ?? status}
       </span>
       <span className="text-xs text-text-muted">
-        {turns.length}/{maxTurns} 轮
+        {Math.min(turns.length, maxTurns)}/{maxTurns} 轮
       </span>
     </>
   );
@@ -128,6 +129,7 @@ export const IdeationStage = memo(function IdeationStage() {
           onFinalize={finalize}
           onExtend={handleExtend}
           maxTurns={maxTurns}
+          maxTurnsCeiling={maxTurnsCeiling}
         />
       )}
       <StageGateBar disabledReason={gateBlockedReason} confirmLabel="确认构思，进入文献阶段" />
@@ -195,14 +197,16 @@ function ConversationView({
   onFinalize,
   onExtend,
   maxTurns,
+  maxTurnsCeiling,
 }: {
   turns: IdeationTurn[];
   isLoading: boolean;
   error: string | null;
   onSend: (message: string) => Promise<void>;
   onFinalize: () => Promise<void>;
-  onExtend: () => Promise<void>;
+  onExtend: (additionalTurns: number) => Promise<void>;
   maxTurns: number;
+  maxTurnsCeiling: number;
 }) {
   return (
     <>
@@ -222,6 +226,7 @@ function ConversationView({
           isLoading={isLoading}
           turnCount={turns.length}
           maxTurns={maxTurns}
+          maxTurnsCeiling={maxTurnsCeiling}
         />
       </div>
     </>
@@ -250,16 +255,20 @@ function TurnInput({
   isLoading,
   turnCount,
   maxTurns,
+  maxTurnsCeiling,
 }: {
   onSend: (message: string) => Promise<void>;
   onFinalize: () => Promise<void>;
-  onExtend: () => Promise<void>;
+  onExtend: (additionalTurns: number) => Promise<void>;
   isLoading: boolean;
   turnCount: number;
   maxTurns: number;
+  maxTurnsCeiling: number;
 }) {
   const [input, setInput] = useState('');
   const atCap = turnCount >= maxTurns;
+  const atCeiling = maxTurns >= maxTurnsCeiling;
+  const extendBy = Math.max(1, Math.min(5, maxTurnsCeiling - maxTurns));
 
   const handleSend = () => {
     if (!input.trim() || isLoading || atCap) return;
@@ -293,14 +302,20 @@ function TurnInput({
       </div>
       {atCap && (
         <div className="flex items-center justify-between gap-2 rounded border border-warning/40 bg-warning/5 px-2 py-1.5 text-xs text-text">
-          <span>已达轮次上限（{maxTurns} 轮），可继续扩展或现在生成 Brief。</span>
-          <button
-            className="rounded border border-primary px-2 py-1 text-primary hover:bg-primary/5 disabled:opacity-50"
-            disabled={isLoading}
-            onClick={() => void onExtend()}
-          >
-            再聊 5 轮
-          </button>
+          {atCeiling ? (
+            <span>已达全局上限（{maxTurns} 轮），请生成 Brief。</span>
+          ) : (
+            <>
+              <span>已达轮次上限（{maxTurns} 轮），可继续扩展或现在生成 Brief。</span>
+              <button
+                className="rounded border border-primary px-2 py-1 text-primary hover:bg-primary/5 disabled:opacity-50"
+                disabled={isLoading}
+                onClick={() => void onExtend(extendBy)}
+              >
+                再聊 {extendBy} 轮
+              </button>
+            </>
+          )}
         </div>
       )}
       {(turnCount >= 3 || atCap) && (

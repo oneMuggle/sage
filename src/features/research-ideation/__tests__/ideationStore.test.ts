@@ -29,6 +29,7 @@ function makeSession(overrides: Partial<IdeationSession> = {}): IdeationSession 
     turns: [],
     brief: null,
     max_turns: 10,
+    max_turns_ceiling: 40,
     created_at: '',
     updated_at: '',
     ...overrides,
@@ -46,6 +47,7 @@ describe('ideationStore 轮次扩展', () => {
     await useIdeationStore.getState().start('方向', 'p1', 20);
     expect(mockApi.start).toHaveBeenCalledWith('方向', 'p1', 20);
     expect(useIdeationStore.getState().maxTurns).toBe(20);
+    expect(useIdeationStore.getState().maxTurnsCeiling).toBe(40);
   });
 
   it('extend 更新 maxTurns', async () => {
@@ -61,5 +63,11 @@ describe('ideationStore 轮次扩展', () => {
     mockApi.extend.mockRejectedValue(new Error('已达上限'));
     await useIdeationStore.getState().extend(5);
     expect(useIdeationStore.getState().error).toBe('已达上限');
+  });
+
+  it('isLoading 期间 extend 重入被忽略', async () => {
+    useIdeationStore.setState({ sessionId: 's1', isLoading: true });
+    await useIdeationStore.getState().extend(5);
+    expect(mockApi.extend).not.toHaveBeenCalled();
   });
 });

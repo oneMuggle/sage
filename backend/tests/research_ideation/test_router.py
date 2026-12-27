@@ -511,3 +511,20 @@ def test_extend_invalid_uuid_400_and_range_422(client):
         ).status_code
         == 422
     )
+
+
+def test_extend_not_found_returns_404(client, mock_agent):
+    mock_agent.extend.side_effect = ValueError("Ideation session not found")
+    response = client.post(
+        "/api/v1/research-ideation/extend",
+        json={"session_id": str(uuid.uuid4()), "additional_turns": 5},
+    )
+    assert response.status_code == 404
+
+
+def test_session_response_exposes_max_turns_ceiling(client, mock_repo):
+    session = _session()
+    mock_repo.get.return_value = session
+    response = client.get(f"/api/v1/research-ideation/{session.id}")
+    assert response.status_code == 200
+    assert response.json()["max_turns_ceiling"] == 40

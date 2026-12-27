@@ -1,5 +1,5 @@
 /**
- * 修订教练阶段：苏格拉底式 2 轮修订对话。
+ * 修订教练阶段：苏格拉底式修订对话（轮次上限由后端 max_rounds 下发）。
  *
  * 数据来自 peerReviewApi 的改进路线图（store.peerReviewReport.roadmap），
  * 会话通过 revisionCoachApi 建立并保存在 store.revisionSession。

@@ -295,6 +295,7 @@ describe('IdeationStage 轮次上限软着陆', () => {
   });
 
   it('IdleView 选择轮数后以所选值启动', async () => {
+    const originalStart = useIdeationStore.getState().start;
     const startSpy = vi.fn().mockResolvedValue(undefined);
     useIdeationStore.setState({
       sessionId: null,
@@ -304,6 +305,7 @@ describe('IdeationStage 轮次上限软着陆', () => {
       isLoading: false,
       error: null,
       maxTurns: 10,
+      maxTurnsCeiling: 40,
       start: startSpy,
     });
     useResearchWorkspaceStore.setState({ activeProjectId: 'p1' });
@@ -317,5 +319,67 @@ describe('IdeationStage 轮次上限软着陆', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '开始构思' }));
     await waitFor(() => expect(startSpy).toHaveBeenCalledWith('方向A', 'p1', 20));
+    useIdeationStore.setState({ start: originalStart });
+  });
+});
+
+describe('IdeationStage 轮次上限细节', () => {
+  function setupConversation(overrides: Record<string, unknown> = {}) {
+    useIdeationStore.setState({
+      sessionId: 's1',
+      status: 'exploring',
+      turns: Array.from({ length: 10 }, (_, i) => ({
+        role: i % 2 === 0 ? 'agent' : 'user',
+        content: `turn ${i}`,
+        turn_number: i + 1,
+        detected_intent: null,
+      })),
+      brief: null,
+      isLoading: false,
+      error: null,
+      maxTurns: 10,
+      maxTurnsCeiling: 40,
+      ...overrides,
+    });
+    useResearchWorkspaceStore.setState({ activeProjectId: 'p1' });
+    return render(<IdeationStage />);
+  }
+
+  it('达全局上限（40）时隐藏扩展按钮并提示生成 Brief', () => {
+    setupConversation({
+      maxTurns: 40,
+      turns: Array.from({ length: 40 }, (_, i) => ({
+        role: i % 2 === 0 ? 'agent' : 'user',
+        content: `turn ${i}`,
+        turn_number: i + 1,
+        detected_intent: null,
+      })),
+    });
+    expect(screen.getByText(/已达全局上限（40 轮）/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /再聊/ })).not.toBeInTheDocument();
+  });
+
+  it('点击再聊 5 轮调用 extend 并在上限提高后恢复输入', async () => {
+    const originalExtend = useIdeationStore.getState().extend;
+    const extendSpy = vi.fn(async () => {
+      useIdeationStore.setState({ maxTurns: 15 });
+    });
+    setupConversation({ extend: extendSpy });
+    fireEvent.click(screen.getByRole('button', { name: '再聊 5 轮' }));
+    await waitFor(() => expect(extendSpy).toHaveBeenCalledWith(5));
+    await waitFor(() => expect(screen.getByPlaceholderText('输入你的想法...')).not.toBeDisabled());
+    useIdeationStore.setState({ extend: originalExtend });
+  });
+
+  it('超限时标题栏轮数钳制显示（不出现 11/10）', () => {
+    setupConversation({
+      turns: Array.from({ length: 11 }, (_, i) => ({
+        role: i % 2 === 0 ? 'agent' : 'user',
+        content: `turn ${i}`,
+        turn_number: i + 1,
+        detected_intent: null,
+      })),
+    });
+    expect(screen.getByText('10/10 轮')).toBeInTheDocument();
   });
 });

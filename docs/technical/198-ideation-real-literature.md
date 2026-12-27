@@ -102,9 +102,13 @@
   会话不存在 404 / 已 finalize 或超 40 上限 409 / session_id 非法 400 / additional_turns 越界 422；
   `store.update` 同步写回 `max_turns`。`turn()` 达上限报错文案改为提示「extend the session or call finalize()」。
 - 前端：IdleView 三档轮数选择（快速 4 / 标准 10 / 深入 20，默认标准）；对话到顶
-  （`turns.length >= maxTurns`）禁用输入框并展示「已达轮次上限（N 轮）」+「再聊 5 轮」（`/extend`）
-  +「生成 RQ Brief」；`ideationStore.start(direction, workspaceId?, maxTurns?)` / `extend(additionalTurns)`；
-  IPC `research_ideation_extend`（manifest 562）。
+  （`turns.length >= maxTurns`）禁用输入框并展示「已达轮次上限（N 轮）」+「再聊 5 轮」（`/extend`，
+  扩展量 `min(5, ceiling - maxTurns)`）+「生成 RQ Brief」；达全局上限（`maxTurns >= max_turns_ceiling`）
+  时隐藏扩展按钮、提示生成 Brief（`SessionResponse.max_turns_ceiling = MAX_MAX_TURNS` 下发）；
+  标题栏轮数钳制显示 `min(turns.length, maxTurns)/maxTurns`（`max_turns` 按 turn 计，含首条
+  agent 发言，一次 `turn()` 追加 user+agent 两条，可能比上限多 1 条——口径沿用旧语义）；
+  `ideationStore.start(direction, workspaceId?, maxTurns?)` / `extend(additionalTurns)`（isLoading
+  重入保护）；IPC `research_ideation_extend`（manifest 562）。
 - 测试：agent 4 例（start 透传 / extend 持久化 / 终态拒绝 / 上限拒绝）+ router 5 例
   （start 透传与 422 / extend 200·409·400+422）+ store 1 例（update 写回 max_turns）
   + 前端 IdeationStage 3 例 + ideationStore 3 例。
