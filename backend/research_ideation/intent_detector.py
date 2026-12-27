@@ -28,7 +28,7 @@ _SYSTEM_PROMPT = (
     "- falsification_ready：已有可证伪的预期（最小实验 / 指标 / 预期方向）\n"
     "- direction_settled：用户的方向与排除方向已明确\n"
     "- scope_bounded：研究范围边界清晰（不贪大求全）\n\n"
-    '只输出一个 JSON 对象，格式：{"intent": "exploring 或 converging", '
+    '只输出一个 JSON 对象，格式：{"intent": "converging", '
     '"signals": {"rq_clear": true, "falsification_ready": true, '
     '"direction_settled": true, "scope_bounded": true}}\n'
     "不要输出其他内容。"

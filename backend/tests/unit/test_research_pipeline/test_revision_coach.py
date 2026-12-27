@@ -160,3 +160,9 @@ async def test_session_max_rounds_allows_three_rounds():
     assert final.status == CoachStatus.MAX_ROUNDS_REACHED
     with pytest.raises(CoachError):
         next_round(final)
+
+
+async def test_start_session_rejects_bad_max_rounds():
+    for bad in (0, 6):
+        with pytest.raises(CoachError):
+            await start_session("p1", "标题", ROADMAP, max_rounds=bad)

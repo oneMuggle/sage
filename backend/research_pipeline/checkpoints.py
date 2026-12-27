@@ -310,10 +310,16 @@ def jump_to_stage(
         state.project_id, landing, revision_round=new_revision_round
     )
     checkpoints.append(landing_cp)
+    # 与 advance_pipeline 一致：落到 FINALIZE 即终态 completed
+    new_status = (
+        PipelineStatus.COMPLETED
+        if landing == PipelineStage.FINALIZE
+        else PipelineStatus.ACTIVE
+    )
     return PipelineState(
         project_id=state.project_id,
         current_stage=landing,
-        status=PipelineStatus.ACTIVE,
+        status=new_status,
         revision_round=new_revision_round,
         checkpoints=tuple(checkpoints),
         max_revision_rounds=state.max_revision_rounds,

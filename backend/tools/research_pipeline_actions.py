@@ -139,7 +139,7 @@ def run_entry_suggestion(
         if passport_dir is not None:
             papers = read_jsonl(passport_dir / "papers.jsonl")
             passport_paper_count = len(papers)
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 — 探测 fail-open（与路由侧一致）
         artifact_kinds = []
         passport_paper_count = 0
     outline_count = 0

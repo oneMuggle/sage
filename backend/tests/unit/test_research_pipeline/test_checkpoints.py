@@ -405,3 +405,20 @@ def test_complete_pipeline_sets_completed_idempotent():
     assert done.current_stage == PipelineStage.IDEATION
     again = complete_pipeline(done)
     assert again == done
+
+
+def test_jump_to_finalize_marks_completed():
+    state = init_pipeline("p1", start_stage=PipelineStage.POST_INTEGRITY)
+    state = _confirm_current(state)
+    jumped = _jump(state, PipelineStage.FINALIZE)
+    assert jumped.current_stage == PipelineStage.FINALIZE
+    assert jumped.status == PipelineStatus.COMPLETED
+
+
+def test_jump_into_revision_increments_round():
+    state = init_pipeline("p1", start_stage=PipelineStage.REVIEW)
+    state = _confirm_current(state, decision="minor")
+    jumped = _jump(state, PipelineStage.REVISION)
+    assert jumped.current_stage == PipelineStage.REVISION
+    assert jumped.revision_round == 1
+    assert jumped.checkpoints[-1].revision_round == 1

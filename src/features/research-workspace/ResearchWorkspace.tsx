@@ -23,9 +23,10 @@ import { SourcePanel } from './SourcePanel';
 import { STAGE_NAMES } from './StagePlaceholder';
 import { PassportPanel } from './components/PassportPanel';
 import { PipelineProgress } from './components/PipelineProgress';
+import { MANDATORY_STAGES } from './components/StageGateBar';
 import { StageSelectModal } from './components/StageSelectModal';
 import { computeJumpLanding } from './jumpPlan';
-import { useResearchWorkspaceStore } from './researchWorkspaceStore';
+import { findPendingCheckpoint, useResearchWorkspaceStore } from './researchWorkspaceStore';
 import { StageView } from './stages/StageView';
 import { StandaloneToolPage, isStandaloneToolId } from './standalone/StandaloneToolPage';
 import { PIPELINE_STAGES, type EntrySuggestionView, type PipelineStageValue } from './types';
@@ -86,6 +87,11 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
       : null;
   const jumpPlan =
     jumpTarget && currentStageValue ? computeJumpLanding(currentStageValue, jumpTarget) : null;
+  // 当前强制阶段仍有待确认 checkpoint 时不可前跳（后端 409；前端直接禁用入口）
+  const jumpBlockedByPendingMandatory =
+    pipelineState !== null &&
+    MANDATORY_STAGES.has(pipelineState.current_stage) &&
+    findPendingCheckpoint(pipelineState) !== null;
 
   if (standaloneTool) {
     return <StandaloneToolPage tool={standaloneTool} />;
@@ -175,8 +181,10 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
         </button>
       </div>
 
-      {/* Pipeline Stepper（active 状态下未来阶段可点击 → 向前跳转确认） */}
-      <PipelineStepper onFutureStageClick={setJumpTarget} />
+      {/* Pipeline Stepper（active 且无待确认强制阶段时，未来阶段可点击 → 向前跳转确认） */}
+      <PipelineStepper
+        onFutureStageClick={jumpBlockedByPendingMandatory ? undefined : setJumpTarget}
+      />
 
       {/* 向前跳转确认横幅 */}
       {jumpPlan && jumpTarget ? (
@@ -202,9 +210,9 @@ export const ResearchWorkspace = memo(function ResearchWorkspace() {
           <button
             className="rounded border border-primary/50 px-2 py-0.5 hover:bg-primary/20"
             onClick={() => {
-              const target = jumpTarget;
+              const landing = jumpPlan.landing;
               setJumpTarget(null);
-              void jumpStage(target);
+              void jumpStage(landing);
             }}
           >
             确认跳转

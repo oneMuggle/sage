@@ -355,3 +355,47 @@ describe('RevisionStage 早停 / 达上限裁决提示 / 上限透传', () => {
     await waitFor(() => expect(mockApi.start).toHaveBeenCalledWith('p1', '', ['补充对照实验'], 3));
   });
 });
+
+describe('RevisionStage 复验失败时的提示收敛（检阅修复）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockApi.rrMatrix.mockResolvedValue(EMPTY_MATRIX);
+  });
+
+  it('复验未过时不给早停提示', async () => {
+    mockApi.rrMatrix.mockResolvedValue({
+      items: [],
+      summary: {
+        total: 2,
+        applied: 2,
+        patch_pending: 0,
+        addressed: 0,
+        open: 0,
+        verified: 0,
+        verification_failed: 2,
+      },
+      findings_check: null,
+    });
+    setup(makeSession({ status: 'round_completed' }));
+    expect(await screen.findByText(/共 2 条/)).toBeInTheDocument();
+    expect(screen.queryByText(/早停，无需开启下一轮/)).not.toBeInTheDocument();
+  });
+
+  it('max_rounds_reached 且复验未过：裁决警告注明复验未过', async () => {
+    mockApi.rrMatrix.mockResolvedValue({
+      items: [],
+      summary: {
+        total: 2,
+        applied: 2,
+        patch_pending: 0,
+        addressed: 0,
+        open: 0,
+        verified: 0,
+        verification_failed: 2,
+      },
+      findings_check: null,
+    });
+    setup(makeSession({ status: 'max_rounds_reached' }));
+    expect(await screen.findByText(/另有 2 项复验未过/)).toBeInTheDocument();
+  });
+});

@@ -490,3 +490,14 @@ def test_entry_suggestion_assembled_draft_via_writing_lister(store):
     body = resp.json()
     assert body["recommended_stage"] == "pre_integrity"
     assert any(m["kind"] == "draft" for m in body["materials"])
+
+
+def test_reset_preserves_max_revision_rounds_when_omitted(client):
+    created = client.post(
+        "/api/v1/research-pipeline/init",
+        json={"project_id": "p1", "max_revision_rounds": 4},
+    )
+    assert created.status_code == 200, created.text
+    resp = client.post("/api/v1/research-pipeline/p1/reset", json={})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["max_revision_rounds"] == 4

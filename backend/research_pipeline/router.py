@@ -577,16 +577,24 @@ def create_research_pipeline_router(
         start_stage = (
             _parse_stage(body.start_stage) if body.start_stage else PipelineStage.IDEATION
         )
-        max_revision_rounds = _parse_max_revision_rounds(body.max_revision_rounds)
+        raw_max = body.max_revision_rounds
+        validated_max = (
+            _parse_max_revision_rounds(raw_max) if raw_max is not None else None
+        )
         store_impl = _store()
 
         def _apply(state: Optional[PipelineState]) -> PipelineState:
             if state is None:
                 raise _not_initialized_error(project_id)
+            # 缺省时沿用既有上限（不因 reset 丢失项目级配置）
             return init_pipeline(
                 project_id=project_id,
                 start_stage=start_stage,
-                max_revision_rounds=max_revision_rounds,
+                max_revision_rounds=(
+                    validated_max
+                    if validated_max is not None
+                    else state.max_revision_rounds
+                ),
             )
 
         updated = await store_impl.mutate(

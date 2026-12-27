@@ -404,6 +404,10 @@ def _states_match(
         return False
     if data["revision_round"] != snapshot.get("revision_round"):
         return False
+    if data["max_revision_rounds"] != int(
+        snapshot.get("max_revision_rounds") or 2
+    ):
+        return False
     current_checkpoints = [
         (cp["id"], cp["status"]) for cp in data["checkpoints"]
     ]

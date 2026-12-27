@@ -529,3 +529,40 @@ describe('ResearchWorkspace 向前跳转 / 阶段性收尾 / 入口建议', () =
     expect(screen.getByText('建议')).toBeInTheDocument();
   });
 });
+
+describe('ResearchWorkspace 强制阶段待确认时禁用前跳', () => {
+  it('当前强制阶段 PENDING 时未来阶段不可点击', () => {
+    useResearchWorkspaceStore.setState({
+      activeProjectId: 'p1',
+      pipelineState: makeState({
+        current_stage: 'pre_integrity',
+        checkpoints: [
+          {
+            id: 'cp-1',
+            project_id: 'p-1',
+            stage: 'pre_integrity',
+            status: 'pending',
+            created_at: '2026-12-04T00:00:00Z',
+            confirmed_at: null,
+            user_decision: null,
+            revision_round: 0,
+            note: null,
+          },
+        ],
+      }),
+      viewingStage: null,
+      loading: false,
+      error: null,
+    });
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={['/research']}>
+          <ResearchWorkspace />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    // 无「跳转到…」标题 → 未来阶段不可跳转
+    expect(screen.queryByTitle(/跳转到/)).not.toBeInTheDocument();
+    expect(screen.getByTitle('终检')).toBeDisabled();
+  });
+});

@@ -5,7 +5,7 @@
 - PRE_INTEGRITY FAIL → 回退 WRITING（修改后可重新进入完整性检查）
 - REVIEW Accept → FINALIZE（跳过修订）
 - REVIEW Minor/Major → REVISION
-- REVISION → POST_INTEGRITY（重审路径：REVISION → REVIEW，最多 1 次）
+- REVISION → POST_INTEGRITY（重审路径：REVISION → REVIEW，受 max_revision_rounds 上限约束）
 - POST_INTEGRITY FAIL → REVISION（修改后重新进入终稿检查）
 """
 
