@@ -9,9 +9,6 @@ import {
   parseHiveSeats,
   useHiveRoomStore,
 } from '../entities/hive/hiveRoomStore';
-
-/** 选中群后的自动刷新间隔（盯 conductor 驱动中的群实时推进）。 */
-const HIVE_ROOM_POLL_MS = 5000;
 import type { HiveOfferResponse, HiveTaskState } from '../shared/api/hiveClient';
 import { useI18n } from '../shared/lib/i18n';
 import { PageHeader } from '../shared/ui';
@@ -19,6 +16,9 @@ import {
   HiveRoomBoard,
   type HiveTaskChangeOpts,
 } from '../widgets/hive/HiveRoomBoard';
+
+/** 选中群后的自动刷新间隔（盯 conductor 驱动中的群实时推进）。 */
+const HIVE_ROOM_POLL_MS = 5000;
 
 export function HiveRooms() {
   const { t } = useI18n();
