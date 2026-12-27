@@ -20,8 +20,9 @@ interface IdeationState {
   isLoading: boolean;
   error: string | null;
 
-  start: (direction: string, workspaceId?: string) => Promise<void>;
+  start: (direction: string, workspaceId?: string, maxTurns?: number) => Promise<void>;
   sendTurn: (message: string) => Promise<void>;
+  extend: (additionalTurns: number) => Promise<void>;
   finalize: () => Promise<void>;
   reset: () => void;
   loadSession: (session: IdeationSession) => void;
@@ -51,10 +52,10 @@ function applySession(session: IdeationSession): Partial<IdeationState> {
 export const useIdeationStore = create<IdeationState>((set, get) => ({
   ...INITIAL_STATE,
 
-  async start(direction: string, workspaceId?: string) {
+  async start(direction: string, workspaceId?: string, maxTurns?: number) {
     set({ isLoading: true, error: null });
     try {
-      const session = await researchIdeationApi.start(direction, workspaceId);
+      const session = await researchIdeationApi.start(direction, workspaceId, maxTurns);
       set({ ...applySession(session), isLoading: false });
     } catch (error) {
       set({
@@ -75,6 +76,21 @@ export const useIdeationStore = create<IdeationState>((set, get) => ({
       set({
         isLoading: false,
         error: error instanceof Error ? error.message : '发送失败',
+      });
+    }
+  },
+
+  async extend(additionalTurns: number) {
+    const { sessionId } = get();
+    if (!sessionId) return;
+    set({ isLoading: true, error: null });
+    try {
+      const session = await researchIdeationApi.extend(sessionId, additionalTurns);
+      set({ ...applySession(session), isLoading: false });
+    } catch (error) {
+      set({
+        isLoading: false,
+        error: error instanceof Error ? error.message : '扩展轮次失败',
       });
     }
   },

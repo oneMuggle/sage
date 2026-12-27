@@ -2,7 +2,7 @@
  * IdeationStage 测试：种子文献核验徽标（P2-1）+ 选题质量门禁（P2-3）。
  */
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { researchPipelineApi } from '../../../shared/api/researchPipelineApi';
@@ -255,5 +255,67 @@ describe('IdeationStage 选题质量门禁', () => {
     expect(screen.getByText('有改进建议')).toBeInTheDocument();
     expect(screen.getByText('改进建议')).toBeInTheDocument();
     expect(screen.getByText('确认构思，进入文献阶段')).not.toBeDisabled();
+  });
+});
+
+// ── 轮次上限软着陆（max_turns 可选 + 达顶协商扩展）────────────────────────
+
+describe('IdeationStage 轮次上限软着陆', () => {
+  function setupConversation(overrides: Record<string, unknown> = {}) {
+    useIdeationStore.setState({
+      sessionId: 's1',
+      status: 'exploring',
+      turns: Array.from({ length: 10 }, (_, i) => ({
+        role: i % 2 === 0 ? 'agent' : 'user',
+        content: `turn ${i}`,
+        turn_number: i + 1,
+        detected_intent: null,
+      })),
+      brief: null,
+      isLoading: false,
+      error: null,
+      maxTurns: 10,
+      ...overrides,
+    });
+    useResearchWorkspaceStore.setState({ activeProjectId: 'p1' });
+    return render(<IdeationStage />);
+  }
+
+  it('到顶时禁用输入并展示扩展/生成入口', () => {
+    setupConversation();
+    expect(screen.getByText(/已达轮次上限（10 轮）/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '再聊 5 轮' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成 RQ Brief' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('输入你的想法...')).toBeDisabled();
+  });
+
+  it('未到顶时不显示扩展入口', () => {
+    setupConversation({ turns: [] });
+    expect(screen.queryByRole('button', { name: '再聊 5 轮' })).not.toBeInTheDocument();
+  });
+
+  it('IdleView 选择轮数后以所选值启动', async () => {
+    const startSpy = vi.fn().mockResolvedValue(undefined);
+    useIdeationStore.setState({
+      sessionId: null,
+      status: 'idle',
+      turns: [],
+      brief: null,
+      isLoading: false,
+      error: null,
+      maxTurns: 10,
+      start: startSpy,
+    });
+    useResearchWorkspaceStore.setState({ activeProjectId: 'p1' });
+    render(<IdeationStage />);
+
+    fireEvent.change(screen.getByPlaceholderText(/例如：我想研究/), {
+      target: { value: '方向A' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: '构思轮数' }), {
+      target: { value: '20' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始构思' }));
+    await waitFor(() => expect(startSpy).toHaveBeenCalledWith('方向A', 'p1', 20));
   });
 });
