@@ -638,6 +638,38 @@ def build_context(
     )
 
 
+#: 结构化文件/搜索工具可用时追加到 bash 描述的引导（会话 0129a189 P1-1）。
+#: 对标 hermes `tools/schemas.py::_rewrite_terminal`：仅当对应工具真实存在时
+#: 追加、放描述末尾（live A/B 证明放别处几乎无效）——模型 39/41 次 bash 而
+#: read_file/grep_search 0 次使用的实测问题。
+BASH_STRUCTURED_TOOL_GUIDANCE = (
+    " 不要用本工具读/搜/改文本文件（cat/head/tail/sed -n/grep/find/heredoc/sed -i）"
+    "——优先用 read_file、grep_search、glob_search、edit_file、write_file："
+    "它们被权限与审计追踪，输出带截断/续读提示。"
+)
+
+
+def _apply_structured_tool_bash_guidance(registry: Any) -> None:
+    """read_file+grep_search 在注册表时，把「别用 shell 读/搜/改」追加到 bash 描述末尾。
+
+    幂等（已含引导文本则跳过）；任何异常 fail-open（引导增强不拖垮工具注册）。
+    """
+    try:
+        names = set(registry.list_names())
+        if not {"read_file", "grep_search"} <= names:
+            return
+        bash = registry.get("bash")
+        if bash is None:
+            return
+        schema = bash.schema
+        marker = BASH_STRUCTURED_TOOL_GUIDANCE.strip()
+        if marker in (schema.description or ""):
+            return
+        schema.description = (schema.description or "") + BASH_STRUCTURED_TOOL_GUIDANCE
+    except Exception:  # noqa: BLE001 — 引导增强绝不拖垮工具注册
+        logger.debug("bash 结构化工具引导追加失败", exc_info=True)
+
+
 def install_default_bundles(
     registry: Any,
     policy: Any,
@@ -683,6 +715,8 @@ def install_default_bundles(
     }
     eager = tuple(b for b in selected if b.name not in deferred_bundle_names)
     report = install_bundles(ctx, eager, strict=strict)
+    # 2026-12-27 P1-1: 结构化文件/搜索工具已装有 → bash 描述末尾追加「别用 shell 读/搜/改」。
+    _apply_structured_tool_bash_guidance(registry)
     if bundles_by_group:
         try:
             registry.deferred_tool_groups = DeferredToolGroupManager(

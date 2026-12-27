@@ -179,17 +179,19 @@ class GlobSearchTool(BaseTool):
             truncated = total > GLOB_MAX_RESULTS
             files = [file_path for _, file_path in collected[:GLOB_MAX_RESULTS]]
 
-            return ToolResult(
-                success=True,
-                content={
-                    "pattern": pattern,
-                    "root": str(Path(root).resolve()),
-                    "files": files,
-                    "num_files": len(files),
-                    "total_matches": total,
-                    "truncated": truncated,
-                },
-            )
+            payload: Dict[str, Any] = {
+                "pattern": pattern,
+                "root": str(Path(root).resolve()),
+                "files": files,
+                "num_files": len(files),
+                "total_matches": total,
+                "truncated": truncated,
+            }
+            if truncated:
+                from backend.tools.result_hints import glob_truncated_hint
+
+                payload["hint"] = glob_truncated_hint()
+            return ToolResult(success=True, content=payload)
 
         except Exception as e:  # noqa: BLE001 — 工具约定：错误走 ToolResult 不抛
             logger.error("glob_search 执行失败: %s", e)
@@ -392,6 +394,10 @@ class GrepSearchTool(BaseTool):
                     "truncated": truncated,
                 }
             )
+            if truncated:
+                from backend.tools.result_hints import grep_truncated_hint
+
+                payload["hint"] = grep_truncated_hint()
             return ToolResult(success=True, content=payload)
 
         except Exception as e:  # noqa: BLE001 — 工具约定：错误走 ToolResult 不抛
