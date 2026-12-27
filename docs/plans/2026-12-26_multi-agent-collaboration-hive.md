@@ -126,7 +126,7 @@ sage 现有编排是**单中心父子编排**：conductor 一个主控 + 若干�
 - [x] M5c 派发控制器接线（hive_room_dispatch_next：suggest→子代理执行→task 事件回写 done/trouble 换座）+ 整体复核 finished（review 事件为收口门槛、任务变更作废复核）（2026-12-26 P1-3/P1-4 落地）
 - [x] M5d each 模式执行（add_task 自动展开每座位副本 for_seat 锁定 + 合成任务 needs=全部副本 for_seat=第一人；build_room_task_goal 注入「上游任务结果」——needs 依赖升级为信息流）（2026-12-26 P1-6 落地）
 - [x] M6a 轮次预算 60（doing 计轮 / 达 60 停派 round_budget_exhausted / user say 清零）（2026-12-26 P1-4 落地）
-- [ ] M6b 唤醒调度接线（wake/passed、@定向唤醒、resting、未读游标与回滚）
+- [x] M6b 唤醒账本（pending_wakes：user 发言唤醒 to/全体、@定向 mention、Agent 全员发言不叫醒；未读>12 省略；v55 hive_seat_cursors + GET/POST wakes/ack + hive_room_wakes 工具；dispatch 成功 ack / 失败不推进=未读回滚）（2026-12-27 P1-8 落地；resting 静态态属 UI 概念未做）
 - [x] M7a 对话侧 conductor 群工具（hive_room_open/view/add_task/task_change/next_offer/say/finish，multi 模式动态注册 + 摘要格式化）（#9 对话侧；2026-12-26 P1-2 落地）
 - [x] M7b 群协作页 /hive（群列表+开群+视图板：成员/任务板开始-完成-放回/发言/复核/收口/派活建议；electron/commandRoutes/hive.ts 11 条 IPC + manifest 560；hiveClient/hiveRoomStore/HiveRoomBoard；zh/en hive 词典）（#9 前端侧；2026-12-26 P1-5 落地）
 - [ ] M7 群页/蜂巢页 UI + 手动 take/assign/停下（#9）
