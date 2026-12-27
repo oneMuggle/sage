@@ -1,0 +1,46 @@
+# Sage 内网服务器 nginx 反向代理示例（HTTPS 同源部署）
+# 安装：复制到 /etc/nginx/conf.d/sage.conf，修改 server_name 与证书路径后
+#       nginx -t && systemctl reload nginx
+# 参考文档：docs/technical/231-server-deployment.md
+
+server {
+    listen 80;
+    server_name sage.internal;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    # nginx >= 1.25 用 `http2 on;`；旧版改为 `listen 443 ssl http2;`
+    http2 on;
+    server_name sage.internal;
+
+    ssl_certificate     /etc/nginx/certs/sage.internal.crt;
+    ssl_certificate_key /etc/nginx/certs/sage.internal.key;
+
+    # 附件/文档上传与 http_download 上限对齐（100 MiB）
+    client_max_body_size 100m;
+
+    # 注意：P0 共享令牌会以 ?token= 出现在首跳 URL；如保留访问日志，
+    # 请为本站点关闭或脱敏 access_log，避免令牌写入日志。
+    access_log off;
+
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        # 透传带端口的原始 Host：认证网关的 Origin 同源校验依赖它
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 流式响应（聊天 NDJSON / SSE 事件 / 编排进度）不得缓冲
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_request_buffering off;
+
+        # 长连接（聊天流）
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}

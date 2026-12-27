@@ -15,6 +15,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from backend.domain.media import RichMedia, media_envelope
+from backend.domain.risk import RiskClass
 from backend.mcp.client import McpClientError
 from backend.mcp.pool import McpServerPool, get_pool, namespaced_tool_name
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
@@ -29,6 +30,10 @@ class McpTool(BaseTool):
     routes through the pool so a dead server yields a clean per-server
     error without affecting other servers' tools.
     """
+
+    # MCP 服务器可调用任意外部能力（网络/子系统）：按最严格风险声明，
+    # DISCUSS/PLAN 拒绝、INTERACTIVE 逐次审批（不享会话记忆豁免）。
+    risk = RiskClass.EXTERNAL
 
     def __init__(self, pool: McpServerPool, server_name: str, tool_spec: Dict[str, Any]):
         """
@@ -244,6 +249,8 @@ class McpResourceTool(BaseTool):
     resources/list 结果内), execute 走 pool.read_resource。
     """
 
+    risk = RiskClass.EXTERNAL
+
     def __init__(self, pool: McpServerPool, server_name: str, tool_spec: Dict[str, Any]):
         self._pool = pool
         self._server_name = server_name
@@ -295,6 +302,8 @@ class McpPromptTool(BaseTool):
 
     execute → pool.get_prompt → 把模板消息渲染为纯文本返回。
     """
+
+    risk = RiskClass.EXTERNAL
 
     def __init__(self, pool: McpServerPool, server_name: str, tool_spec: Dict[str, Any]):
         self._pool = pool

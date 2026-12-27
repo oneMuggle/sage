@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from typing import Optional
 
 import httpx
 import pytest
@@ -35,7 +36,7 @@ def _make_run(
     run_id: str = "run-m8-1",
     *,
     dispatched: bool = False,
-    complexity: str | None = None,
+    complexity: Optional[str] = None,
 ) -> OrchRun:
     """落一条未派发的 run（plan 仍可编辑窗口）。"""
     now = int(time.time() * 1000)

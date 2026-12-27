@@ -46,7 +46,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sage_core import Message, Role
 
-from backend.config import is_web_mode
+from backend.config import backend_connect_host, backend_host, is_web_mode
 from backend.services.startup_status import (
     STATE_DEGRADED,
     STATE_FAILED,
@@ -111,6 +111,7 @@ from backend.api.feedback_routes import router as feedback_router
 from backend.api.git_status_routes import router as git_status_router
 from backend.api.harness_routes import router as harness_router
 from backend.api.hex_routes import get_chat_service, router as hex_router
+from backend.api.hive_routes import router as hive_router
 from backend.api.hooks_routes import router as hooks_router
 from backend.api.jobs_router import router as jobs_router
 from backend.api.legacy_routes import router as legacy_router
@@ -710,7 +711,8 @@ async def _deferred_startup_init(
             hooks=hooks,
         )
         # 事件驱动触发器：把 scheduler_service 注入全局单例，让
-        # lifecycle 的 on_turn_complete 能通过触发器请求增量进化任务。
+        # MemoryAdapter 的写入路径（store/_resolve_conflict）通过触发器
+        # 请求增量进化任务。
         try:
             from backend.scheduler.evolution_trigger import (
                 set_evolution_trigger_scheduler,
@@ -2219,6 +2221,7 @@ app.include_router(orchestration_events_router, prefix="/api/v1")
 app.include_router(wiki_router, prefix="/api/v1")
 # M6 生态扩展: 用量/成本面板 (内存态 tracker, 与 API_MODE 无关)
 app.include_router(usage_router, prefix="/api/v1")
+app.include_router(hive_router, prefix="/api/v1")  # Hive P1: /api/v1/hive/rooms
 # U18: HTML 会话导出 (POST /sessions/{id}/export, 与 API_MODE 无关)
 app.include_router(export_router, prefix="/api/v1")
 # R19-C/D: 系统维护 (备份清单/手动备份/记忆导出, 与 API_MODE 无关)
@@ -2628,10 +2631,11 @@ if __name__ == "__main__":
     )
 
     port = int(os.environ.get("PYTHON_BACKEND_PORT", "8765"))
+    host = backend_host()
     # v2: 把本机后端地址注入环境变量,让 backend.core.legacy.llm_client.LLMConfig
     # 知道走哪个 proxy URL(默认 http://127.0.0.1:8765,所以在大多数情况下是
     # no-op,但允许 dev/CI 通过环境变量覆盖)。
-    os.environ.setdefault("BACKEND_URL", f"http://127.0.0.1:{port}")
+    os.environ.setdefault("BACKEND_URL", f"http://{backend_connect_host()}:{port}")
 
     # 日志基线修复 #1: 启用 setup_logging()。此前从未被调用,根 logger 保持
     # 默认 WARNING 且无文件 handler → 后端模块 logger.* 的 INFO/DEBUG 全丢。
@@ -2667,7 +2671,7 @@ if __name__ == "__main__":
 
     _elapsed_serve = time.monotonic() - _startup_t0
     print(  # noqa: T201
-        f"[sage-startup] t={_elapsed_serve:.1f}s calling uvicorn.run() on :{port}",
+        f"[sage-startup] t={_elapsed_serve:.1f}s calling uvicorn.run() on {host}:{port}",
         file=sys.stderr,
         flush=True,
     )
@@ -2687,7 +2691,7 @@ if __name__ == "__main__":
     atexit.register(_exit_diag)
 
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
+        uvicorn.run(app, host=host, port=port, log_config=None)
     except SystemExit as exc:
         # uvicorn 在 lifespan 失败时可能调 sys.exit() —— 捕获并写 stderr
         print(  # noqa: T201

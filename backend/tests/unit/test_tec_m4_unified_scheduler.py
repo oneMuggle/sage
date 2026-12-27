@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Dict, List
 from unittest.mock import MagicMock
 
 from backend.scheduler.todo_reminder import (
@@ -23,8 +23,8 @@ class _FakeSchedulerService:
     """Minimal stub that records add/remove calls without APScheduler."""
 
     def __init__(self) -> None:
-        self.jobs: dict[str, dict[str, Any]] = {}
-        self.removed: list[str] = []
+        self.jobs: Dict[str, Dict[str, Any]] = {}
+        self.removed: List[str] = []
 
     def add_interval_job(
         self, fn: Any, minutes: int, job_id: str, **kwargs: Any

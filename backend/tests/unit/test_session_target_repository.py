@@ -11,6 +11,7 @@ upsert 幂等、会话级单飞认领 CAS、lease 心跳、相位/计数写入�
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Optional
 
 from backend.data.database import get_database
 from backend.data.session_target_repository import SessionTargetRepository
@@ -22,7 +23,7 @@ from backend.domain.session_target import (
 )
 
 
-def _raw_lease_expires(session_id: str) -> str | None:
+def _raw_lease_expires(session_id: str) -> Optional[str]:
     conn = get_database().get_connection()
     row = conn.execute(
         "SELECT lease_expires_at FROM session_target WHERE session_id = ?",

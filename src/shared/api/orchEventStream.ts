@@ -36,6 +36,9 @@ const EVENT_TYPES: ReadonlySet<string> = new Set([
   'task.reported',
   // 2026-12-18：停滞分级守护观测事件
   'task.stalled',
+  // Agent Hive P0（2026-12-26）：子代理对等消息 / 升级提问（观测型）
+  'task.peer_message',
+  'task.escalated',
   'task.step.created',
   'task.step.started',
   'task.step.completed',

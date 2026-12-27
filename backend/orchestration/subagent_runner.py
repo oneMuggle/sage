@@ -22,16 +22,14 @@ from backend.chat.specialist_prompt_composer import compose_system_prompt
 from backend.core.lazy import load_attr, module_getattr
 from backend.core.legacy.agent_state import AgentEvent
 from backend.domain.tool_policy import BACKGROUND_ALLOW, ToolPolicy
+from backend.orchestration.agent_collab import deliver_pending_context
 from backend.orchestration.executor import LaneExecutor
 from backend.orchestration.heartbeat import LaneHeartbeatPinger
 from backend.orchestration.models import Lane
 from backend.orchestration.orch_settings import resolve_tool_call_budget
-from backend.orchestration.subagent_messaging import (
-    REPORT_DIRECTIVE,
-    ensure_report_tool_visible,
-)
 from backend.orchestration.tdd_guard import TddGuard
 from backend.orchestration.workflow_mode import resolve_workflow_mode
+from backend.tools.collab_tools import wire_child_collab
 
 # Phase 3 (startup perf): SageAgent / validate_against_schema 惰性解析的源模块
 _AGENT_MODULE = "backend.core.legacy.agent"
@@ -253,6 +251,9 @@ class SubagentRunner:
         # P2-U（2026-12-16）：权限快照（父→子仅收紧交集）与审批通知租约。
         permission_snapshot: Optional[Any] = None,
         approval_lease: Optional[Any] = None,
+        # Agent Hive P0（2026-12-26）：对等协作宿主（ChatDispatcher 混入）——
+        # 接线 ask_peer/answer_peer/task_block/escalate 工具 + inbox 注入。
+        peer_messenger: Optional[Any] = None,
     ) -> None:
         self._llm_config = llm_config
         # P0-3 (2026-08-20): 取消事件 —— ChatDispatcher._cancelled 传入，
@@ -281,6 +282,7 @@ class SubagentRunner:
         # P2-U：父权限快照（None → 执行时从 settings 现取一次）与审批租约。
         self._permission_snapshot = permission_snapshot
         self._approval_lease = approval_lease
+        self._peer_messenger = peer_messenger
         # M3-Task 5: 记忆归属专家 —— 子代理的私有记忆写入应落在父会话
         # 绑定的专家层，而非上下文缺省值 "primary"。显式传入优先；
         # 为 None 时按「父会话绑定 > 环境工具上下文」解析。
@@ -422,8 +424,11 @@ class SubagentRunner:
         # 工具注册表含 report 时补进白名单并追加沟通约定指令（测试桩/
         # 只读换装注册表无 report → 零感知，prompt 逐字不变）。
         # 注意：先于 P2-U 权限快照构造执行 —— 快照允许集须包含 report。
-        if ensure_report_tool_visible(child):
-            user_content += REPORT_DIRECTIVE
+        # Agent Hive P0（2026-12-26）：同时接线协作工具（ask_peer/answer_peer/
+        # task_block/escalate）+ 协作约定 + 同批名册（wire_child_collab）。
+        user_content = wire_child_collab(
+            child, user_content, self._peer_messenger, self._context_task_id
+        )
         # P2-U（2026-12-16）：权限快照（仅收紧交集）+ 审批租约注入。
         # 真实 SageAgent 具备 build_permission_enforcer_from_snapshot；测试桩
         # 无该方法 → 保持旧路径（逐字不变）。
@@ -637,56 +642,18 @@ class SubagentRunner:
         return set_tool_context(rebound)
 
     def _deliver_pending_context(self, messages: List[Dict[str, Any]]) -> None:
-        """O1 (2026-09-08): 拉取 pending steering 消息注入子代理上下文。
+        """O1: 拉取 pending steering（+ 对等子代理 inbox）注入子代理上下文。
 
-        每条消息以 user role 追加（带来源/类型前缀），随后 mark_delivered
-        完成 pending → delivered 生命周期迁移。任何失败只 debug 降级 ——
-        steering 是增强能力，绝不因此杀死或阻塞子任务。repo 未接线
-        （None）时不做任何事（老调用方/测试零感知）。
+        实现迁至 ``agent_collab.deliver_pending_context``（架构棘轮减负）；
+        调用点（run 启动前 / THINKING 迭代边界）不变。
         """
-        if self._context_repo is None or not self._context_task_id:
-            return
-        # P2-S：run 隔离 —— repo 支持 run_id 过滤时传入（旧测试桩窄签名
-        # 经 func_accepts_kwarg 探测后保持原调用形状；探测为 True 后的
-        # TypeError 不二次回退，交下方统一降级）。
-        _list_kwargs: Dict[str, Any] = {"apply_mode": "next_boundary"}
-        if self._run_id and func_accepts_kwarg(
-            self._context_repo.list_pending, "run_id"
-        ):
-            _list_kwargs["run_id"] = self._run_id
-        try:
-            pending = self._context_repo.list_pending(
-                self._context_task_id, **_list_kwargs
-            )
-        except Exception as exc:  # noqa: BLE001 — 拉取失败降级
-            logger.debug(
-                "steering 拉取失败（忽略）task=%s: %s", self._context_task_id, exc
-            )
-            return
-        for message in pending:
-            messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        f"【父代理/用户补充 · {message.message_type}】"
-                        f"{message.content_redacted}"
-                    ),
-                }
-            )
-            try:
-                self._context_repo.mark_delivered(message.context_id)
-            except Exception as exc:  # noqa: BLE001 — 迁移失败降级
-                logger.debug(
-                    "steering mark_delivered 失败（忽略）ctx=%s: %s",
-                    message.context_id,
-                    exc,
-                )
-            logger.info(
-                "steering 已投递 task=%s ctx=%s type=%s",
-                self._context_task_id,
-                message.context_id,
-                message.message_type,
-            )
+        deliver_pending_context(
+            self._context_repo,
+            self._context_task_id,
+            self._run_id,
+            messages,
+            messenger=self._peer_messenger,
+        )
 
     @staticmethod
     def _structured_output(

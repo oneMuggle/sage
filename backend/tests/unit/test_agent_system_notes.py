@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from typing import List
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -64,7 +65,7 @@ def test_drain_invokes_delivery_ack_for_tagged_notes():
     """P1-1：带 delivery_id 的笔记在 drain（真正进入上下文）时回执。"""
     agent = SageAgent()
     agent.begin_accept_steer()
-    acked: list[str] = []
+    acked: List[str] = []
     agent.set_delivery_ack(acked.extend)
 
     assert agent.inject_system_note("note-a", delivery_id="d1") is True

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from typing import Tuple
 from unittest.mock import MagicMock
 
 import pytest
@@ -37,7 +38,7 @@ def _project(
     *,
     title: str = "新项目",
     phase: ResearchPhase = ResearchPhase.TOPIC_SELECTION,
-    phases: tuple[PhaseRecord, ...] = (),
+    phases: Tuple[PhaseRecord, ...] = (),
 ) -> ResearchProject:
     return ResearchProject(
         id=uuid.uuid4(),

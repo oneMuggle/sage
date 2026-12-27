@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
@@ -17,7 +18,9 @@ from backend.api.web_compat_routes import (
 from backend.cli import web
 
 
-def _make_request(host: str | None, port: int = 12345) -> Request:
+def _make_request(
+    host: Optional[str], port: int = 12345, headers: Optional[list] = None
+) -> Request:
     """Build a synthetic Starlette Request with the given client host.
 
     Starlette 0.35's TestClient hardcodes client.host="testclient", so the
@@ -30,7 +33,7 @@ def _make_request(host: str | None, port: int = 12345) -> Request:
         "path": "/api/v1/web/compat",
         "raw_path": b"/api/v1/web/compat",
         "query_string": b"",
-        "headers": [],
+        "headers": list(headers or []),
         "client": None if host is None else (host, port),
         "server": ("127.0.0.1", 8765),
         "scheme": "http",
@@ -95,6 +98,28 @@ def test_is_loopback_rejects_public_address() -> None:
 
 def test_is_loopback_rejects_none_client() -> None:
     assert _is_loopback(_make_request(None)) is False
+
+
+def test_is_loopback_rejects_forwarded_non_loopback_client() -> None:
+    request = _make_request("127.0.0.1", headers=[(b"x-forwarded-for", b"192.168.1.100")])
+    assert _is_loopback(request) is False
+
+
+def test_is_loopback_rejects_forwarded_chain() -> None:
+    request = _make_request(
+        "127.0.0.1", headers=[(b"x-forwarded-for", b"203.0.113.7, 127.0.0.1")]
+    )
+    assert _is_loopback(request) is False
+
+
+def test_is_loopback_rejects_forwarded_real_ip() -> None:
+    request = _make_request("127.0.0.1", headers=[(b"x-real-ip", b"10.0.0.8")])
+    assert _is_loopback(request) is False
+
+
+def test_is_loopback_accepts_loopback_forwarded_client() -> None:
+    request = _make_request("127.0.0.1", headers=[(b"x-forwarded-for", b"127.0.0.1")])
+    assert _is_loopback(request) is True
 
 
 # ── get_web_compat ───────────────────────────────────────────────────────────
@@ -171,7 +196,7 @@ async def test_get_web_compat_rejects_non_loopback(
 # ── open_browser ─────────────────────────────────────────────────────────────
 
 
-def _post_request(host: str | None) -> Request:
+def _post_request(host: Optional[str]) -> Request:
     """Build a synthetic Request for the POST endpoint."""
     scope = {
         "type": "http",

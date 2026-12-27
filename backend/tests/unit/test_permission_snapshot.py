@@ -271,7 +271,11 @@ def test_deny_by_default_takes_precedence_over_allow_rule():
 
 
 def test_deny_by_default_mcp_wildcard():
-    enforcer = build_enforcer_from_snapshot(_snap(allowed=["mcp__srv__*"]))
+    # MCP 工具按 EXECUTE 门禁（docs/technical/233）：用 FULL_ACCESS 隔离
+    # allowlist 语义与模式矩阵（同相邻 plugin wildcard 用例口径）。
+    enforcer = build_enforcer_from_snapshot(
+        _snap(mode=PermissionMode.FULL_ACCESS, allowed=["mcp__srv__*"])
+    )
     assert enforcer.check("mcp__srv__search", {}).allowed is True
     denied = enforcer.check("mcp__other__search", {})
     assert denied.allowed is False

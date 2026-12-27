@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import List
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -13,7 +14,7 @@ def _make_response(content: str) -> LLMResponse:
     return LLMResponse(content=content)
 
 
-def _make_turns(n: int) -> list[IdeationTurn]:
+def _make_turns(n: int) -> List[IdeationTurn]:
     return [
         IdeationTurn(
             role="user" if i % 2 == 0 else "agent",

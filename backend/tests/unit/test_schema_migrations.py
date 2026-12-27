@@ -203,10 +203,9 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             50,
             # v51 观察层 memories_observations/history/FTS + perspective 列（M3）
             51,
-            # v52 实体知识图谱 + 预写答案页（M4）
-            # v53 写作草稿多版本留痕（writing_draft_versions）
-            52,
-            53,
+            # v52 实体知识图谱 + 预写答案页（M4）；v53 写作草稿多版本留痕
+            # v54 蜂巢群事件表（Agent Hive P1）；v55 座位唤醒游标（hive_seat_cursors）
+            52, 53, 54, 55,
         }
         # schema_version 表已建（账本就绪）
     finally:

@@ -10,6 +10,7 @@ import { zhComponents } from './locales/zh/components';
 import { zhContextMenu } from './locales/zh/contextMenu';
 import { zhDesign } from './locales/zh/design';
 import { zhGovernanceFiles } from './locales/zh/governanceFiles';
+import { zhHive } from './locales/zh/hive';
 import { zhPetPack } from './locales/zh/petPack';
 import { zhPlaybook } from './locales/zh/playbook';
 import { zhRules } from './locales/zh/rules';
@@ -32,6 +33,7 @@ export const zh = {
   ...zhContextMenu,
   ...zhDesign,
   ...zhGovernanceFiles,
+  ...zhHive,
   ...zhPetPack,
   ...zhPlaybook,
   ...zhRules,

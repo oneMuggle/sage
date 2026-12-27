@@ -7,6 +7,7 @@ import {
   Brain,
   BookOpen,
   Network,
+  Hexagon,
   Sparkles,
   FileSpreadsheet,
   Folder,
@@ -135,6 +136,7 @@ const advancedNavItems: NavItem[] = [
   { path: '/agents', label: '智能体', labelKey: 'sidebar.nav.agents', icon: Bot },
   { path: '/specialists', label: '专家', labelKey: 'sidebar.nav.specialists', icon: Users },
   { path: '/orchestration', label: '编排', labelKey: 'sidebar.nav.orchestration', icon: Network },
+  { path: '/hive', label: '群协作', labelKey: 'sidebar.nav.hive', icon: Hexagon },
   { path: '/arena', label: 'Arena', labelKey: 'sidebar.nav.arena', icon: UserCog },
   { path: '/help', label: '帮助', labelKey: 'sidebar.nav.help', icon: HelpCircle },
 ];

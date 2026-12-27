@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -21,7 +22,7 @@ def _write_template(
     template_id: str,
     *,
     index_meta: dict,
-    frontmatter: dict | None = None,
+    frontmatter: Optional[dict] = None,
     with_spec: bool = True,
 ) -> Path:
     """在 ``base/<dir_name>/`` 下造一个模板条目（含索引与可选 spec）。"""

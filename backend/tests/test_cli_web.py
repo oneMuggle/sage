@@ -6,7 +6,7 @@ dev sage-web.bat share one tested implementation.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Tuple
 
 import pytest
 
@@ -47,7 +47,7 @@ def test_pick_port_raises_when_all_busy() -> None:
 # ── find_modern_browser ──────────────────────────────────────────────────────
 
 
-def _modern_version_reader(_exe: Path, **_kwargs) -> tuple[int, ...]:
+def _modern_version_reader(_exe: Path, **_kwargs) -> Tuple[int, ...]:
     """Version reader stub — every candidate reports a compatible version."""
     return (120, 0, 6099, 109)
 
@@ -276,7 +276,7 @@ def test_read_browser_version_returns_none_on_timeout() -> None:
 # ── detect_installed_browsers ────────────────────────────────────────────────
 
 
-def _fake_version_reader(_exe: Path, **_kwargs) -> tuple[int, ...]:
+def _fake_version_reader(_exe: Path, **_kwargs) -> Tuple[int, ...]:
     """Mock version reader that returns a compatible version."""
     return (120, 0, 6099, 109)
 

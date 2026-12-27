@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Dict
 from unittest.mock import MagicMock
 
 import pytest
@@ -86,7 +86,7 @@ class TestClaimLease:
         service.create_task(SESSION, "long", "prompt", IdleLevel.SHORT)
         claimed = service.repo.claim_due(IdleLevel.SHORT, limit=1)[0]
         before = claimed.lease_expires_at
-        observed: dict[str, Any] = {}
+        observed: Dict[str, Any] = {}
 
         async def _executor(*_args: Any) -> str:
             await asyncio.sleep(0.2)

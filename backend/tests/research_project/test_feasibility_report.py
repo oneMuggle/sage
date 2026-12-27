@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Optional, Tuple
+
 from backend.research_project.feasibility_report import render_feasibility_report
 from backend.research_project.models import Feasibility, ResearchGap, TopicCard
 
 
 def _gap(
     description: str = "LLM 在专利检索中的系统性评估缺失",
-    evidence_refs: tuple[str, ...] = ("paper_001", "paper_002"),
+    evidence_refs: Tuple[str, ...] = ("paper_001", "paper_002"),
     theme: str = "LLM + 专利检索",
 ) -> ResearchGap:
     return ResearchGap(description=description, evidence_refs=evidence_refs, theme=theme)
@@ -17,10 +19,10 @@ def _gap(
 def _card(
     title: str = "基于 LLM Agent 的专利先验检索方法",
     research_question: str = "LLM Agent 能否替代人工完成专利先验检索？",
-    gap_evidence: tuple[str, ...] = ("缺少自动化专利先验检索的系统评估",),
+    gap_evidence: Tuple[str, ...] = ("缺少自动化专利先验检索的系统评估",),
     matched_pattern: str = "方法迁移",
-    feasibility: Feasibility | None = None,
-    closest_prior_art: tuple[str, ...] = ("Smith 2024 - LLM for IP search",),
+    feasibility: Optional[Feasibility] = None,
+    closest_prior_art: Tuple[str, ...] = ("Smith 2024 - LLM for IP search",),
     risk_notes: str = "LLM 幻觉可能影响检索准确性",
 ) -> TopicCard:
     return TopicCard(
