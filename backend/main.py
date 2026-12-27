@@ -106,6 +106,7 @@ from backend.api.feedback_routes import router as feedback_router
 from backend.api.git_status_routes import router as git_status_router
 from backend.api.harness_routes import router as harness_router
 from backend.api.hex_routes import get_chat_service, router as hex_router
+from backend.api.hive_routes import router as hive_router
 from backend.api.hooks_routes import router as hooks_router
 from backend.api.jobs_router import router as jobs_router
 from backend.api.legacy_routes import router as legacy_router
@@ -330,8 +331,7 @@ def _build_chat_service() -> ChatService:
     else:
         tools = inner_tools
 
-    # 装配 MemoryPort (Memory Integration)
-    # 使用全局单例 MemoryManager，确保 WorkingMemory 跨请求持久存在
+    # 装配 MemoryPort (Memory Integration)：使用全局单例 MemoryManager，确保 WorkingMemory 跨请求持久存在
     memory_manager = get_memory_manager()
     memory_adapter = MemoryAdapter(memory_manager)
     logger.info("MemoryAdapter 已装配（三层记忆系统：Working/Episodic/Semantic，全局单例）")
@@ -515,8 +515,7 @@ def _start_leader_scheduler_services(app: Any, scheduler_service: Any) -> None:
     app.state.scheduler_services_started = True
     scheduler_service.start()
     mark_module("scheduler", STATE_READY)
-    # 进化任务补跑：桌面应用经常在凌晨不在线，启动后检查逾期任务。
-    # 重任务（反思/固化）只在深度空闲时执行，避免抢用户资源。
+    # 进化任务补跑：桌面应用经常在凌晨不在线，启动后检查逾期任务；重任务（反思/固化）只在深度空闲时执行，避免抢用户资源。
     try:
         from backend.scheduler.evolution_maintenance import (  # noqa: PLC0415 — 延迟导入
             start_maintenance,
@@ -1936,6 +1935,7 @@ app.include_router(orchestration_events_router, prefix="/api/v1")
 app.include_router(wiki_router, prefix="/api/v1")
 # M6 生态扩展: 用量/成本面板 (内存态 tracker, 与 API_MODE 无关)
 app.include_router(usage_router, prefix="/api/v1")
+app.include_router(hive_router, prefix="/api/v1")  # Hive P1: /api/v1/hive/rooms
 # U18: HTML 会话导出 (POST /sessions/{id}/export, 与 API_MODE 无关)
 app.include_router(export_router, prefix="/api/v1")
 # R19-C/D: 系统维护 (备份清单/手动备份/记忆导出, 与 API_MODE 无关)

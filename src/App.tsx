@@ -47,6 +47,9 @@ const Office = lazy(() => import('./pages/Office').then((m) => ({ default: m.Off
 const Orchestration = lazy(() =>
   import('./pages/Orchestration').then((m) => ({ default: m.Orchestration })),
 );
+const HiveRooms = lazy(() =>
+  import('./pages/HiveRooms').then((m) => ({ default: m.HiveRooms })),
+);
 const ScheduledTasks = lazy(() =>
   import('./pages/ScheduledTasks').then((m) => ({ default: m.ScheduledTasks })),
 );
@@ -375,6 +378,8 @@ function App() {
             <Route path="knowledge" element={<Knowledge />} />
             <Route path="scheduled" element={<ScheduledTasks />} />
             <Route path="orchestration" element={<Orchestration />} />
+            {/* Agent Hive P1：群协作（rooms） */}
+            <Route path="hive" element={<HiveRooms />} />
             <Route path="help" element={<Help />} />
             {/* 2026-10-29: 用户反馈双向会话页（帮助菜单"反馈问题..."入口） */}
             <Route path="feedback" element={<FeedbackHub />} />

@@ -9,6 +9,7 @@ import { enChatSteerStaging } from './locales/en/chatSteerStaging';
 import { enContextMenu } from './locales/en/contextMenu';
 import { enDesign } from './locales/en/design';
 import { enGovernanceFiles } from './locales/en/governanceFiles';
+import { enHive } from './locales/en/hive';
 import { enPetPack } from './locales/en/petPack';
 import { enPlaybook } from './locales/en/playbook';
 import { enRules } from './locales/en/rules';
@@ -31,6 +32,7 @@ export const en: Record<TranslationKey, string> = {
   ...enContextMenu,
   ...enDesign,
   ...enGovernanceFiles,
+  ...enHive,
   ...enPetPack,
   ...enPlaybook,
   ...enRules,
