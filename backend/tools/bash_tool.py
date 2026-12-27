@@ -79,32 +79,48 @@ def clamp_bash_timeout(value: float) -> float:
     return min(max(float(value), BASH_MIN_TIMEOUT_SECONDS), BASH_MAX_TIMEOUT_SECONDS)
 
 
-#: 命令内嵌 `timeout N` 词元（2026-12-27，会话 0129a189 复盘 P0-4：命令内
-#: `timeout 180` > 外层默认 120 → 硬杀 + 120s 白等 + 零部分输出）。
-_INNER_TIMEOUT_TOKEN_RE = re.compile(r"(?:^|[\s;&|(])timeout(?=\s)")
-_INNER_TIMEOUT_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)?$")
+#: 命令位置的内嵌 `timeout` 词元（2026-12-27，会话 0129a189 复盘 P0-4：命令内
+#: `timeout 180` > 外层默认 120 → 硬杀 + 120s 白等 + 零部分输出）。仅命令位
+#: 命中（行首/换行/; & | ( 之后），避免 `grep timeout 900` 误抬外层超时。
+_INNER_TIMEOUT_TOKEN_RE = re.compile(r"(?:^|[;&|(\n])\s*timeout(?=\s)")
+_INNER_TIMEOUT_DURATION_RE = re.compile(r"^(\d+(?:\.\d+)?)([smhd]?)$")
+_QUOTED_SEGMENT_RE = re.compile(r'"[^"]*"|\'[^\']*\'')
+_TIMEOUT_OPTIONS_WITH_ARG = ("-s", "--signal", "-k", "--kill-after")
+_TIMEOUT_UNIT_SECONDS = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
 INNER_TIMEOUT_GRACE_SECONDS = 5.0
 
 
 def extend_timeout_for_inner_timeout(
     command: str, timeout: float, max_timeout: float
 ) -> float:
-    """命令内嵌 `timeout N` 且 N ≥ 外层超时时，把外层抬到 N+宽限（≤上限）。
+    """命令内嵌 ``timeout [OPTIONS] N CMD`` 的 N（按 N+宽限）超过外层超时时，
+    把外层抬到 ``min(N+宽限, max_timeout)``（只抬不降）。
 
     仅在未显式传 ``timeout`` 参数时由 ``execute`` 调用（显式参数不被覆盖）。
-    支持 ``timeout [OPTIONS] N CMD`` 常见形态（``-k 5`` 等选项的数字参数与
-    DURATION 取最大值近似）；只抬不降；解析不到返回原值（超时 hint 兜底）。
+    解析：先剔除引号段（``grep "timeout 900"`` 不得误抬 5 倍）；仅命令位
+    ``timeout``；支持 s/m/h/d 单位与 ``-s/-k`` 选项参数；遇到 COMMAND 词元即止。
+    解析不到返回原值（超时 hint 兜底引导模型改用 timeout 参数）。
     """
     if not command:
         return timeout
+    scan = _QUOTED_SEGMENT_RE.sub(" ", command)
     durations: List[float] = []
-    for match in _INNER_TIMEOUT_TOKEN_RE.finditer(command):
+    for match in _INNER_TIMEOUT_TOKEN_RE.finditer(scan):
         numbers: List[float] = []
-        for token in command[match.end() :].split()[:6]:
+        tokens = scan[match.end() :].split()
+        idx = 0
+        while idx < len(tokens) and idx < 10:
+            token = tokens[idx]
             if token.startswith("-"):
+                idx += 2 if token in _TIMEOUT_OPTIONS_WITH_ARG else 1
                 continue
-            if _INNER_TIMEOUT_NUMBER_RE.match(token):
-                numbers.append(float(token))
+            duration_match = _INNER_TIMEOUT_DURATION_RE.match(token)
+            if duration_match:
+                numbers.append(
+                    float(duration_match.group(1))
+                    * _TIMEOUT_UNIT_SECONDS[duration_match.group(2)]
+                )
+                idx += 1
                 continue
             break  # 遇到 COMMAND 词元即止
         if numbers:
@@ -114,9 +130,10 @@ def extend_timeout_for_inner_timeout(
     inner = max(durations)
     if inner < 1:
         return timeout
-    return max(
-        float(timeout), min(inner + INNER_TIMEOUT_GRACE_SECONDS, float(max_timeout))
-    )
+    proposed = inner + INNER_TIMEOUT_GRACE_SECONDS
+    if proposed <= timeout:
+        return timeout
+    return min(proposed, float(max_timeout))
 
 
 class BashTool(BaseTool):
@@ -151,8 +168,9 @@ class BashTool(BaseTool):
                 "需要切换目录时写 `cd <dir> && <command>`（cwd 参数不跨调用保留）。"
                 f"默认超时 {self._cfg.timeout_default:.0f} 秒"
                 f"（上限 {self._cfg.timeout_max:.0f}）。"
-                "需要更久时传 timeout 参数（不要用命令内 `timeout N` 代替——"
-                "内层不会放宽工具超时）。"
+                f"需要更久时传 timeout 参数；命令内 `timeout N` 在未显式传 timeout "
+                f"时会自动按 N+{INNER_TIMEOUT_GRACE_SECONDS:g} 秒放宽外层超时"
+                f"（封顶 {self._cfg.timeout_max:.0f} 秒）。"
                 "长时间运行的命令（开发服务器、watch 模式）设 run_in_background=true，"
                 "用 bash_output 读取输出、kill_shell 结束。"
             ),
@@ -414,9 +432,12 @@ class BashTool(BaseTool):
                     p_out_trunc = p_err_trunc = False
                 hint = (
                     f"命令执行超时（{timeout:g} 秒），子进程组已被终止。"
-                    "命令内写 `timeout N` 不会延长工具超时：如需更久请传 timeout 参数"
+                    "如需更久请传 timeout 参数"
                     f"（上限 {self._cfg.timeout_max:g} 秒），或用 run_in_background=true "
                     "后台执行（bash_output 读输出、kill_shell 结束）。"
+                    f"命令内 `timeout N` 仅在未显式传 timeout 时按 "
+                    f"N+{INNER_TIMEOUT_GRACE_SECONDS:g} 秒自动放宽外层"
+                    f"（封顶 {self._cfg.timeout_max:g} 秒），仍超时多为 N 超上限或未解析到。"
                     "已返回超时前捕获的部分输出（stdout/stderr 见 content）。"
                 )
                 return ToolResult(

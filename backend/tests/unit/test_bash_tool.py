@@ -200,15 +200,22 @@ def test_bash_timeout_returns_partial_output_and_hint(tool):
         ("timeout 180 python -m pytest x", 120.0, 600.0, 185.0),
         ("timeout 60 echo hi", 120.0, 600.0, 120.0),  # 只抬不降
         ("timeout 900 slow-cmd", 120.0, 600.0, 600.0),  # 封顶
-        ("echo timeout 5", 120.0, 600.0, 120.0),  # 非命令前缀的 timeout 词
+        ("echo timeout 5", 120.0, 600.0, 120.0),  # 非命令位 timeout 词
         ("sleep 30", 120.0, 600.0, 120.0),
         ("cd /x && timeout -k 5 180 pytest", 120.0, 600.0, 185.0),
+        # review M5：带单位 DURATION / 选项带参数 / 引号与非命令位防误抬
+        ("timeout 300s pytest x", 120.0, 600.0, 305.0),
+        ("timeout 10m backfill", 120.0, 600.0, 600.0),
+        ("timeout -s KILL 300 cmd", 120.0, 600.0, 305.0),
+        ('grep "timeout 900" file.txt', 120.0, 600.0, 120.0),  # 引号内不抬
+        ("grep timeout 900 file.txt", 120.0, 600.0, 120.0),  # 非命令位不抬
+        ("x=$(timeout 30 helper)", 10.0, 60.0, 35.0),  # 子 shell 命令位
     ],
 )
 def test_extend_timeout_for_inner_timeout_matrix(
     command, timeout, max_timeout, expected
 ):
-    """命令内嵌 `timeout N` 且 N ≥ 外层超时 → 外层抬到 N+宽限（≤上限）。"""
+    """命令内嵌 `timeout N`（N+宽限超外层时）→ 外层抬到 N+宽限（≤上限）。"""
     from backend.tools.bash_tool import extend_timeout_for_inner_timeout
 
     assert (
