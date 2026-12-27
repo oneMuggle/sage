@@ -35,12 +35,15 @@ from backend.research_pipeline.artifacts import (
 from backend.research_pipeline.checkpoints import (
     CheckpointError,
     advance_pipeline,
+    complete_pipeline,
     confirm_stage_checkpoint,
     find_current_checkpoint,
     init_pipeline,
+    jump_to_stage,
     reopen_stage,
     skip_stage_checkpoint,
 )
+from backend.research_pipeline.entry_suggestion import build_entry_suggestion
 from backend.research_pipeline.handoff import validate_stage_kind
 from backend.research_pipeline.integrity_modes import run_all_modes
 from backend.research_pipeline.models import PipelineStage, PipelineState
@@ -88,6 +91,9 @@ _ACTIONS = (
     "skip",
     "advance",
     "reopen",
+    "jump",
+    "complete",
+    "entry_suggestion",
     "reset",
     "artifacts",
     "record_artifact",
@@ -144,9 +150,12 @@ class ResearchPipelineTool(BaseTool):
             name="research_pipeline",
             description=(
                 "科研流水线一等工具（9 阶段：选题→文献→规划→写作→完整性→审稿→"
-                "修订→终检→终稿）。status/init/artifacts 查询类；confirm/skip/"
-                "advance/reopen/reset 修改状态 —— confirm/skip/reopen/reset 代表用户决策，"
-                "仅在用户明确要求时调用（reopen 只能回退到已到达阶段；reset 重置整个流水线）。"
+                "修订→终检→终稿）。status/artifacts/entry_suggestion 查询类；confirm/skip/"
+                "advance/reopen/jump/complete/reset 修改状态 —— confirm/skip/reopen/jump/"
+                "complete/reset 代表用户决策，仅在用户明确要求时调用（reopen 只能回退到已到达"
+                "阶段；jump 向前跳转换入口，强制阶段不可跳过、落点自动钳制；complete 阶段性"
+                "收尾置 completed；reset 重置整个流水线）。entry_suggestion 按项目已有素材"
+                "推荐起始阶段（只读，未初始化也可用）。"
                 "单环节工具（不要求流水线已初始化，也不改写状态）：integrity_check"
                 "（7 模式完整性检查，需 paper_content）、citation_check（引用检查，确定性）、"
                 "peer_review（模拟审稿面板，需 paper_content）、outline（按研究问题生成大纲，"
@@ -233,6 +242,12 @@ class ResearchPipelineTool(BaseTool):
                 return self._do_advance(state_repo, project_id, kwargs)
             if action == "reopen":
                 return self._do_reopen(state_repo, project_id, kwargs)
+            if action == "jump":
+                return self._do_jump(state_repo, project_id, kwargs)
+            if action == "complete":
+                return self._do_complete(state_repo, project_id, kwargs)
+            if action == "entry_suggestion":
+                return self._do_entry_suggestion(db, state_repo, project_id)
             if action == "reset":
                 return self._do_reset(state_repo, project_id, kwargs)
             if action == "artifacts":
@@ -402,6 +417,104 @@ class ResearchPipelineTool(BaseTool):
 
         updated = repo.mutate(project_id, _apply)
         return ToolResult(success=True, content={"state": self._state_content(updated)})
+
+    def _do_jump(
+        self,
+        repo: PipelineStateRepository,
+        project_id: str,
+        kwargs: Dict[str, Any],
+    ) -> ToolResult:
+        target_raw = str(kwargs.get("target_stage") or "").strip()
+        if not target_raw:
+            return ToolResult(
+                success=False, error="invalid_argument: jump 需要 target_stage"
+            )
+        target = self._parse_stage(target_raw)
+        reason = kwargs.get("reason")
+
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _NotInitializedError(
+                    f"流水线未初始化: {project_id}（先调用 action=init）"
+                )
+            return jump_to_stage(state, target, reason=str(reason) if reason else None)
+
+        updated = repo.mutate(project_id, _apply)
+        return ToolResult(success=True, content={"state": self._state_content(updated)})
+
+    def _do_complete(
+        self,
+        repo: PipelineStateRepository,
+        project_id: str,
+        kwargs: Dict[str, Any],
+    ) -> ToolResult:
+        def _apply(state: Optional[PipelineState]) -> PipelineState:
+            if state is None:
+                raise _NotInitializedError(
+                    f"流水线未初始化: {project_id}（先调用 action=init）"
+                )
+            return complete_pipeline(state)
+
+        updated = repo.mutate(project_id, _apply)
+        return ToolResult(success=True, content={"state": self._state_content(updated)})
+
+    def _do_entry_suggestion(
+        self,
+        db: Any,
+        repo: PipelineStateRepository,
+        project_id: str,
+    ) -> ToolResult:
+        """按项目已有素材推荐起始阶段（只读；探测全部 fail-open）。"""
+        state = repo.get(project_id)
+        artifact_kinds: List[str] = []
+        passport_paper_count = 0
+        try:
+            artifact_repo = PipelineArtifactRepository(db)
+            artifact_repo.ensure_schema()
+            records = artifact_repo.list(project_id)
+            artifact_kinds = [record.kind for record in records]
+            passport_dir = latest_passport_dir(records)
+            if passport_dir is not None:
+                papers = read_jsonl(passport_dir / "papers.jsonl")
+                passport_paper_count = len(papers)
+        except (OSError, ValueError):
+            artifact_kinds = []
+            passport_paper_count = 0
+        outline_count = 0
+        try:
+            from backend.research_pipeline.outline_store import (
+                PlanningOutlineRepository,
+            )
+
+            outline_repo = PlanningOutlineRepository(db)
+            outline_repo.ensure_schema()
+            outline = outline_repo.get(project_id)
+            if outline:
+                outline_count = len(outline.get("items") or [])
+        except Exception:  # noqa: BLE001 — 探测 fail-open
+            outline_count = 0
+        writing_statuses: List[str] = []
+        try:
+            from backend.research_writing.store import WritingSessionRepository
+
+            writing_repo = WritingSessionRepository(db)
+            writing_repo.ensure_schema()
+            writing_statuses = [
+                session.status.value
+                for session in writing_repo.list_sessions_by_workspace_id(project_id)
+            ]
+        except Exception:  # noqa: BLE001 — 探测 fail-open
+            writing_statuses = []
+        suggestion = build_entry_suggestion(
+            project_id,
+            initialized=state is not None,
+            current_stage=state.current_stage if state else None,
+            artifact_kinds=artifact_kinds,
+            writing_statuses=writing_statuses,
+            outline_count=outline_count,
+            passport_paper_count=passport_paper_count,
+        )
+        return ToolResult(success=True, content=suggestion)
 
     def _do_reset(
         self,

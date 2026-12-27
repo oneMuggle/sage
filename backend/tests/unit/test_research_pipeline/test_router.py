@@ -427,3 +427,66 @@ def test_complete_endpoint_marks_completed_and_idempotent(client):
     )
     assert revived.status_code == 200
     assert revived.json()["status"] == "active"
+
+
+def _flex_client(store, *, outline_items=None, writing_statuses=None):
+    from backend.research_pipeline.outline_store import MemoryPlanningOutlineStore
+
+    outline_store = MemoryPlanningOutlineStore()
+    if outline_items:
+        outline_store.save("p1", outline_items)
+    app = FastAPI()
+    app.include_router(
+        create_research_pipeline_router(
+            store=store,
+            outline_store=outline_store,
+            writing_statuses_lister=lambda _pid: list(writing_statuses or []),
+        )
+    )
+    return TestClient(app)
+
+
+def test_entry_suggestion_uninitialized_returns_ideation(store):
+    client = _flex_client(store)
+    resp = client.get("/api/v1/research-pipeline/p-uninit/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["initialized"] is False
+    assert body["recommended_stage"] == "ideation"
+
+
+def test_entry_suggestion_lists_rq_brief_material(store):
+    client = _flex_client(store)
+    _init(client, "p1")
+    recorded = client.post(
+        "/api/v1/research-pipeline/p1/artifacts",
+        json={"stage": "ideation", "kind": "rq_brief", "metadata": {}},
+    )
+    assert recorded.status_code == 200, recorded.text
+    resp = client.get("/api/v1/research-pipeline/p1/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["initialized"] is True
+    assert body["recommended_stage"] == "ideation"
+    assert any(m["kind"] == "rq_brief" for m in body["materials"])
+
+
+def test_entry_suggestion_outline_with_gap(store):
+    outline_items = [{"id": "i1", "title": "引言", "level": 1}]
+    client = _flex_client(store, outline_items=outline_items)
+    resp = client.get("/api/v1/research-pipeline/p1/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["initialized"] is False
+    assert body["recommended_stage"] == "writing"
+    codes = [g["code"] for g in body["gaps"]]
+    assert "missing_literature_pool" in codes
+
+
+def test_entry_suggestion_assembled_draft_via_writing_lister(store):
+    client = _flex_client(store, writing_statuses=["assembled"])
+    resp = client.get("/api/v1/research-pipeline/p1/entry-suggestion")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["recommended_stage"] == "pre_integrity"
+    assert any(m["kind"] == "draft" for m in body["materials"])

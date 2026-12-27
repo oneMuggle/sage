@@ -258,6 +258,22 @@ def _default_outline_store():
     return repo
 
 
+def _default_writing_statuses_lister(workspace_id: str) -> List[str]:
+    """入口建议探测：按项目（workspace_id）列出写作会话状态（fail-open）。"""
+    try:
+        from backend.data.database import get_database
+        from backend.research_writing.store import WritingSessionRepository
+
+        repo = WritingSessionRepository(get_database())
+        repo.ensure_schema()
+        return [
+            session.status.value
+            for session in repo.list_sessions_by_workspace_id(workspace_id)
+        ]
+    except Exception:  # noqa: BLE001 — 探测 fail-open，不影响建议返回
+        return []
+
+
 def create_research_pipeline_router(
     llm_provider: Optional[Callable[[], LLMCallable]] = None,
     store: Optional[PipelineStore] = None,
@@ -271,6 +287,7 @@ def create_research_pipeline_router(
     passport_root_factory: Optional[Callable[[], Path]] = None,
     outline_store: Optional[Any] = None,
     outline_store_factory: Optional[Callable[[], Any]] = None,
+    writing_statuses_lister: Optional[Callable[[str], List[str]]] = None,
 ) -> APIRouter:
     """创建流水线路由。
 
@@ -455,7 +472,15 @@ def create_research_pipeline_router(
         )
     )
     # 灵活性端点（jump / complete / entry-suggestion 子路由；同样在 `/{project_id}` 之前挂载）。
-    router.include_router(create_pipeline_flex_router(_store))
+    router.include_router(
+        create_pipeline_flex_router(
+            _store,
+            artifact_store_getter=_artifact_store,
+            outline_store_getter=_outline_store,
+            writing_statuses_lister=writing_statuses_lister
+            or _default_writing_statuses_lister,
+        )
+    )
 
     @router.get("/{project_id}", response_model=PipelineStateDTO)
     async def get_state(project_id: str):
