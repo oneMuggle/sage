@@ -130,7 +130,7 @@ class GenerateOutlineRequest(BaseModel):
 
 
 class GenerateSectionRequest(BaseModel):
-    #: agentic 分节写作工具循环迭代上限（可选，1–50；缺省用环境默认 6）
+    # agentic 工具循环迭代上限（可选，1–50；缺省用环境默认 6）
     max_iterations: Optional[int] = Field(default=None, ge=1, le=50)
 
 
@@ -444,9 +444,7 @@ def create_writing_router(
         response_model=SectionStateDTO,
     )
     async def generate_section(
-        session_id: uuid.UUID,
-        section_id: str,
-        body: Optional[GenerateSectionRequest] = None,
+        session_id: uuid.UUID, section_id: str, body: Optional[GenerateSectionRequest] = None
     ):
         repo = writing_repo_factory()
         session = _load_session_or_404(repo, session_id)
@@ -478,9 +476,7 @@ def create_writing_router(
                 fulltext_hits=fulltext_hits,
                 workspace_path=session.workspace_path,
                 style_profile=session.style_profile,
-                max_iterations_override=(
-                    body.max_iterations if body is not None else None
-                ),
+                max_iterations_override=body.max_iterations if body is not None else None,
             )
         if draft is None:
             draft = await writer.generate(
