@@ -79,3 +79,54 @@ async def test_detect_intent_uses_last_six_turns():
     user_msg = messages[-1]["content"]
     assert "turn 5" in user_msg
     assert "turn 4" not in user_msg
+
+
+@pytest.mark.asyncio()
+async def test_detect_intent_signals_three_true_converges():
+    llm_client = MagicMock()
+    llm_client.chat = AsyncMock(
+        return_value=_make_response(
+            '{"intent": "exploring", "signals": {'
+            '"rq_clear": true, "falsification_ready": true, '
+            '"direction_settled": true, "scope_bounded": false}}'
+        )
+    )
+    result = await detect_intent(llm_client, _make_turns(4), UserIntent.EXPLORING)
+    assert result == UserIntent.CONVERGING
+
+
+@pytest.mark.asyncio()
+async def test_detect_intent_signals_two_true_stays_exploring():
+    llm_client = MagicMock()
+    llm_client.chat = AsyncMock(
+        return_value=_make_response(
+            '{"intent": "converging", "signals": {'
+            '"rq_clear": true, "falsification_ready": true, '
+            '"direction_settled": false, "scope_bounded": false}}'
+        )
+    )
+    result = await detect_intent(llm_client, _make_turns(4), UserIntent.EXPLORING)
+    assert result == UserIntent.EXPLORING
+
+
+@pytest.mark.asyncio()
+async def test_detect_intent_signals_string_booleans_tolerated():
+    llm_client = MagicMock()
+    llm_client.chat = AsyncMock(
+        return_value=_make_response(
+            '{"signals": {"rq_clear": "true", "falsification_ready": "true", '
+            '"direction_settled": "true", "scope_bounded": "false"}}'
+        )
+    )
+    result = await detect_intent(llm_client, _make_turns(4), UserIntent.EXPLORING)
+    assert result == UserIntent.CONVERGING
+
+
+@pytest.mark.asyncio()
+async def test_detect_intent_empty_signals_falls_back_to_intent():
+    llm_client = MagicMock()
+    llm_client.chat = AsyncMock(
+        return_value=_make_response('{"intent": "converging", "signals": {}}')
+    )
+    result = await detect_intent(llm_client, _make_turns(4), UserIntent.EXPLORING)
+    assert result == UserIntent.CONVERGING

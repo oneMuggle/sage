@@ -130,6 +130,7 @@ export const IdeationStage = memo(function IdeationStage() {
           onExtend={handleExtend}
           maxTurns={maxTurns}
           maxTurnsCeiling={maxTurnsCeiling}
+          converging={status === 'converging'}
         />
       )}
       <StageGateBar disabledReason={gateBlockedReason} confirmLabel="确认构思，进入文献阶段" />
@@ -198,6 +199,7 @@ function ConversationView({
   onExtend,
   maxTurns,
   maxTurnsCeiling,
+  converging,
 }: {
   turns: IdeationTurn[];
   isLoading: boolean;
@@ -207,9 +209,15 @@ function ConversationView({
   onExtend: (additionalTurns: number) => Promise<void>;
   maxTurns: number;
   maxTurnsCeiling: number;
+  converging: boolean;
 }) {
   return (
     <>
+      {converging ? (
+        <div className="border-b border-success/30 bg-success/10 px-4 py-1.5 text-xs text-success">
+          对话已进入收敛（判据达标），建议现在生成 RQ Brief。
+        </div>
+      ) : null}
       <div className="flex-1 overflow-y-auto px-4 py-3">
         {turns.map((turn) => (
           <TurnBubble key={turn.turn_number} turn={turn} />
