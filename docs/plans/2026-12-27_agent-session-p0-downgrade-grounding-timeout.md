@@ -403,8 +403,24 @@ if error_info is not None:
 - [x] T3 legacy_routes 接线（集成测试 + 实现 + commit `e7ac20e96`）
 - [x] T4 接地 system prompt（测试 + 实现 + commit `b66516985`）
 - [x] T5 bash 超时契约（测试 + 实现 + commit `59b360baa`）
-- [ ] 全量门禁：目标 pytest 套件 + ruff + check_py38_compat + check_silent_exceptions + architecture-check
-- [ ] push 分支 + 开 PR + 监控 CI
+- [x] 全量门禁：目标 pytest 套件（13 套 139 passed + agent 全量 500 passed）+ ruff + check_py38_compat + check_silent_exceptions + architecture-check ✅
+- [x] push 分支 + 开 PR #4061 + 监控 CI（14 pass / 2 skip 全绿）+ 代码评审修复（`96b1aaa19` + `e57832654`）
+
+### 代码评审修复（2026-12-27，PR #4061）
+
+- **H1** 重试守卫改 `preflight_has_output`（preflight None→{} 后 path_probe/session_references
+  恒写入，dict 真值恒真会误触发重试）：分支入口捕获真值判据。
+- **H2** 重试条件加 `mode == "multi"`（拆解异常已降级后不得再重试）。
+- **M1** 重试空 plan（None/空 tasks）返回 None，不覆盖原 plan_tasks。
+- **M2** `fact_context`（同会话已验证账本）与 scout 原文并留（行级去重）。
+- **M3** 侦察事实/未检查包 `<subagent_result trust="untrusted_data">` 围栏 + 关闭标签转义。
+- **M4/M5** timeout 解析支持 s/m/h/d 单位、`-s/-k` 选项参数；引号段剔除 + 仅命令位
+  命中（`grep timeout 900` 不误抬）；schema/hint 文案与新行为一致。
+- **M6/L3** 失败信封顶层提升 `stdout/stderr/exit_code/truncated`（对齐前端
+  `buildShellEvidence`）+ `display` + `content`；仅 `error_info.code == "timeout"` 触发；
+  信封逻辑抽 `backend/core/legacy/tool_error_envelope.py`（守 agent.py 棘轮，5318/5331）。
+- **L2** `_LOCAL_PATH_RE` 冒号分隔符要求前一位非字母数字（`file:/tmp`、`s3:/bucket` 不误判）。
+- **L4/L5** 事实块构建异常仍推进度事件；未检查行级去重 + 极小 max_chars 边界。
 
 ### 实施偏差记录（对照 Task 2/3 原文）
 
