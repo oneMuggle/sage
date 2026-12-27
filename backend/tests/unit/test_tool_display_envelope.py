@@ -197,6 +197,24 @@ async def test_agent_wraps_typed_error_envelope_and_keeps_error_text():
 
 
 @pytest.mark.asyncio()
+async def test_agent_timeout_failure_includes_partial_content():
+    """2026-12-27: bash 超时失败（content.timed_out）→ 信封透传部分输出给模型。"""
+    content = await _run_with_tool_result(
+        ToolResult(
+            success=False,
+            error="命令执行超时（1 秒），子进程组已被终止。",
+            content={"timed_out": True, "stdout": "PARTIAL", "stderr": ""},
+            error_info={"code": "timeout", "retryable": True},
+        )
+    )
+    parsed = json.loads(content)
+    assert parsed["success"] is False
+    assert parsed["error_info"] == {"code": "timeout", "retryable": True}
+    assert parsed["content"]["timed_out"] is True
+    assert parsed["content"]["stdout"] == "PARTIAL"
+
+
+@pytest.mark.asyncio()
 async def test_agent_failure_without_error_info_keeps_plain_error_string():
     content = await _run_with_tool_result(
         ToolResult(success=False, error="boom")

@@ -4179,13 +4179,27 @@ class SageAgent:
                                                     else None
                                                 )
                                                 if error_info is not None:
+                                                    _err_envelope = {
+                                                        "success": False,
+                                                        "error": result.error
+                                                        or "工具执行失败",
+                                                        "error_info": error_info,
+                                                    }
+                                                    # 2026-12-27: 超时类失败（bash）携带
+                                                    # 超时前捕获的部分输出（content.timed_out）。
+                                                    if (
+                                                        isinstance(
+                                                            failure_content, dict
+                                                        )
+                                                        and failure_content.get(
+                                                            "timed_out"
+                                                        )
+                                                    ):
+                                                        _err_envelope["content"] = (
+                                                            failure_content
+                                                        )
                                                     result_content = json.dumps(
-                                                        {
-                                                            "success": False,
-                                                            "error": result.error
-                                                            or "工具执行失败",
-                                                            "error_info": error_info,
-                                                        },
+                                                        _err_envelope,
                                                         ensure_ascii=False,
                                                         default=_json_default,
                                                     )

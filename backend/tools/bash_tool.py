@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -78,6 +79,46 @@ def clamp_bash_timeout(value: float) -> float:
     return min(max(float(value), BASH_MIN_TIMEOUT_SECONDS), BASH_MAX_TIMEOUT_SECONDS)
 
 
+#: 命令内嵌 `timeout N` 词元（2026-12-27，会话 0129a189 复盘 P0-4：命令内
+#: `timeout 180` > 外层默认 120 → 硬杀 + 120s 白等 + 零部分输出）。
+_INNER_TIMEOUT_TOKEN_RE = re.compile(r"(?:^|[\s;&|(])timeout(?=\s)")
+_INNER_TIMEOUT_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)?$")
+INNER_TIMEOUT_GRACE_SECONDS = 5.0
+
+
+def extend_timeout_for_inner_timeout(
+    command: str, timeout: float, max_timeout: float
+) -> float:
+    """命令内嵌 `timeout N` 且 N ≥ 外层超时时，把外层抬到 N+宽限（≤上限）。
+
+    仅在未显式传 ``timeout`` 参数时由 ``execute`` 调用（显式参数不被覆盖）。
+    支持 ``timeout [OPTIONS] N CMD`` 常见形态（``-k 5`` 等选项的数字参数与
+    DURATION 取最大值近似）；只抬不降；解析不到返回原值（超时 hint 兜底）。
+    """
+    if not command:
+        return timeout
+    durations: List[float] = []
+    for match in _INNER_TIMEOUT_TOKEN_RE.finditer(command):
+        numbers: List[float] = []
+        for token in command[match.end() :].split()[:6]:
+            if token.startswith("-"):
+                continue
+            if _INNER_TIMEOUT_NUMBER_RE.match(token):
+                numbers.append(float(token))
+                continue
+            break  # 遇到 COMMAND 词元即止
+        if numbers:
+            durations.append(max(numbers))
+    if not durations:
+        return timeout
+    inner = max(durations)
+    if inner < 1:
+        return timeout
+    return max(
+        float(timeout), min(inner + INNER_TIMEOUT_GRACE_SECONDS, float(max_timeout))
+    )
+
+
 class BashTool(BaseTool):
     """在 shell 中执行命令（同步或后台）。"""
 
@@ -110,6 +151,8 @@ class BashTool(BaseTool):
                 "需要切换目录时写 `cd <dir> && <command>`（cwd 参数不跨调用保留）。"
                 f"默认超时 {self._cfg.timeout_default:.0f} 秒"
                 f"（上限 {self._cfg.timeout_max:.0f}）。"
+                "需要更久时传 timeout 参数（不要用命令内 `timeout N` 代替——"
+                "内层不会放宽工具超时）。"
                 "长时间运行的命令（开发服务器、watch 模式）设 run_in_background=true，"
                 "用 bash_output 读取输出、kill_shell 结束。"
             ),
@@ -169,6 +212,11 @@ class BashTool(BaseTool):
             return ToolResult(success=False, error="command 不能为空")
         if timeout is None:
             timeout = self._cfg.timeout_default
+            # 2026-12-27: 命令内嵌 `timeout N` 且 N ≥ 默认超时 → 外层抬到 N+宽限
+            # （只抬不降；显式传 timeout 参数时不被覆盖）。
+            timeout = extend_timeout_for_inner_timeout(
+                command, timeout, self._cfg.timeout_max
+            )
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):  # noqa: UP038 — py3.8 不支持 X | Y isinstance
             return ToolResult(success=False, error="timeout 必须是数字")
 
@@ -351,9 +399,46 @@ class BashTool(BaseTool):
 
             duration = time.monotonic() - started
             if timed_out:
+                # 2026-12-27: 超时也带回已捕获的部分输出 + 可操作 hint
+                # （会话 0129a189：120s 白等且零部分输出，模型无从继续）。
+                partial: Dict[str, Any] = {}
+                p_out_trunc = p_err_trunc = False
+                try:
+                    partial["stdout"], p_out_trunc, _ = read_capped_output(
+                        stdout_path, cap=self._cfg.output_cap
+                    )
+                    partial["stderr"], p_err_trunc, _ = read_capped_output(
+                        stderr_path, cap=self._cfg.output_cap
+                    )
+                except Exception:  # noqa: BLE001 — 读部分输出失败不遮蔽超时本身
+                    p_out_trunc = p_err_trunc = False
+                hint = (
+                    f"命令执行超时（{timeout:g} 秒），子进程组已被终止。"
+                    "命令内写 `timeout N` 不会延长工具超时：如需更久请传 timeout 参数"
+                    f"（上限 {self._cfg.timeout_max:g} 秒），或用 run_in_background=true "
+                    "后台执行（bash_output 读输出、kill_shell 结束）。"
+                    "已返回超时前捕获的部分输出（stdout/stderr 见 content）。"
+                )
                 return ToolResult(
                     success=False,
-                    error=f"命令执行超时（{timeout:g} 秒），子进程组已被终止",
+                    error=hint,
+                    content=self._decorate(
+                        {
+                            "timed_out": True,
+                            "exit_code": None,
+                            "stdout": partial.get("stdout", ""),
+                            "stderr": partial.get("stderr", ""),
+                            "duration_seconds": round(duration, 3),
+                            "truncated": p_out_trunc or p_err_trunc,
+                        },
+                        shell,
+                        cwd,
+                    ),
+                    display={
+                        "kind": "terminal",
+                        "summary": f"timeout after {timeout:g}s",
+                        "details": {"timed_out": True},
+                    },
                     error_info={"code": "timeout", "retryable": True},
                 )
 
