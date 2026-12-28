@@ -110,6 +110,10 @@ class PipelineState:
     # 修订轮次上限（可配，1–5）；字面量默认与 pipeline_state_machine.MAX_REVISION_ROUNDS 同源
     # （模型层不反向依赖状态机，兼容性由测试断言保证）。
     max_revision_rounds: int = 2
+    # 信任模式（自适应 checkpoint）：非强制阶段推进时自动确认；连续自动次数达
+    # AUTO_ADVANCE_AWARENESS_GUARD 后插回一次显式确认（ARS awareness guard）。
+    auto_advance: bool = False
+    auto_advance_streak: int = 0
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))  # noqa: UP017
 
@@ -120,6 +124,8 @@ class PipelineState:
             "status": self.status.value,
             "revision_round": self.revision_round,
             "max_revision_rounds": self.max_revision_rounds,
+            "auto_advance": self.auto_advance,
+            "auto_advance_streak": self.auto_advance_streak,
             "checkpoints": [cp.to_dict() for cp in self.checkpoints],
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),

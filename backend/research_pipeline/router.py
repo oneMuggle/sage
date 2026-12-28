@@ -595,6 +595,7 @@ def create_research_pipeline_router(
                     if validated_max is not None
                     else state.max_revision_rounds
                 ),
+                auto_advance=state.auto_advance,
             )
 
         updated = await store_impl.mutate(

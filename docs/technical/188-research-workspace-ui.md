@@ -138,3 +138,17 @@ IPC route 遵循既有领域分文件模式：导出 `Record<string, CommandRout
   区块（推荐阶段徽标 + 素材/缺口列表，`defaultStage`=推荐值；仍可改选任意阶段）。
 - 新增 IPC：`research_pipeline_jump` / `research_pipeline_complete` /
   `research_pipeline_entry_suggestion`（manifest 565）。
+
+## 10. 灵活性 P2 前端（2026-12-27）
+
+- `stageRules.ts`（中立模块）：`MANDATORY_STAGES` + `AUTO_ADVANCE_AWARENESS_GUARD = 4`
+  （store 与 StageGateBar 共用，避免循环依赖）。
+- `StageGateBar`：信任模式 checkbox「自动推进」（`setAutoAdvance` → IPC
+  `research_pipeline_auto_advance`，manifest 566）；修订阶段显示「修订预算：第 x / N 轮
+  （达上限后不可再重审，需进入终检）」；guard 命中（streak≥4 非强制）显示「连续自动推进
+  已达 4 次，本阶段需显式确认」。
+- `researchWorkspaceStore.completeStageAndAdvance` 信任快路径：`auto_advance && 非强制 &&
+  streak < 4` 时跳过 `confirmCheckpoint` 直接 `advance`（后端自动确认）；强制阶段/guard/
+  未开启时维持 confirm+advance 旧路径。
+- 文献阶段：`RunsPanel` 的 `llm_step`「自动执行」旁新增「自动推进步数」下拉（1/2/4/8），
+  `LiteratureStage.handleAutoRun` 按所选步数调用 `literatureApi.autoRun(..., steps)`。

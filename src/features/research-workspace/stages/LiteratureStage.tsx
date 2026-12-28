@@ -57,6 +57,7 @@ export const LiteratureStage = memo(function LiteratureStage() {
   const [copyHint, setCopyHint] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
   const [autoRunBusy, setAutoRunBusy] = useState(false);
+  const [autoSteps, setAutoSteps] = useState(1);
   const runInChatPendingRef = useRef(false);
 
   useEffect(() => {
@@ -274,7 +275,7 @@ export const LiteratureStage = memo(function LiteratureStage() {
     setAutoRunBusy(true);
     setError(null);
     try {
-      const result = await literatureApi.autoRun(workspacePath, selectedRunId, 1);
+      const result = await literatureApi.autoRun(workspacePath, selectedRunId, autoSteps);
       await refreshRun(selectedRunId);
       const failed = result.steps.find((s) => !s.ok);
       if (failed) {
@@ -365,6 +366,8 @@ export const LiteratureStage = memo(function LiteratureStage() {
           runInChatBusy={creatingSession}
           onAutoRun={handleAutoRun}
           autoRunBusy={autoRunBusy}
+          autoRunSteps={autoSteps}
+          onAutoRunStepsChange={setAutoSteps}
         />
       )}
       <StageGateBar

@@ -6,7 +6,7 @@
  * 阶段由后端自动记为 skipped checkpoint。
  */
 
-import { MANDATORY_STAGES } from './components/StageGateBar';
+import { MANDATORY_STAGES } from './stageRules';
 import { PIPELINE_STAGES, type PipelineStageValue } from './types';
 
 export interface JumpPlan {

@@ -183,3 +183,54 @@ def test_migrates_legacy_table_without_max_revision_rounds(db):
     loaded = repo.get("legacy")
     assert loaded is not None
     assert loaded.max_revision_rounds == 2
+
+
+def test_auto_advance_fields_persisted_roundtrip(repo):
+    from dataclasses import replace as _replace
+
+    state = init_pipeline("p1", auto_advance=True)
+    state = _replace(state, auto_advance_streak=3)
+    repo.save(state)
+    loaded = repo.get("p1")
+    assert loaded is not None
+    assert loaded.auto_advance is True
+    assert loaded.auto_advance_streak == 3
+
+
+def test_migrates_legacy_table_adds_auto_columns(db):
+    conn = db.get_connection()
+    conn.execute(
+        """CREATE TABLE research_pipelines (
+            project_id TEXT PRIMARY KEY,
+            current_stage TEXT NOT NULL,
+            status TEXT NOT NULL,
+            revision_round INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )"""
+    )
+    conn.execute(
+        """INSERT INTO research_pipelines
+           (project_id, current_stage, status, revision_round, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (
+            "legacy2",
+            "ideation",
+            "active",
+            0,
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-01T00:00:00+00:00",
+        ),
+    )
+    conn.commit()
+    repo = PipelineStateRepository(db)
+    repo.ensure_schema()
+    columns = [
+        row[1] for row in conn.execute("PRAGMA table_info(research_pipelines)").fetchall()
+    ]
+    assert "auto_advance" in columns
+    assert "auto_advance_streak" in columns
+    loaded = repo.get("legacy2")
+    assert loaded is not None
+    assert loaded.auto_advance is False
+    assert loaded.auto_advance_streak == 0

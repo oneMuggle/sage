@@ -65,6 +65,9 @@ interface RunsPanelProps {
   onAutoRun?: () => void;
   /** 自动执行中（禁用「自动执行」防重复点击）。 */
   autoRunBusy?: boolean;
+  /** 自动推进步数（1–8，默认 1）。 */
+  autoRunSteps?: number;
+  onAutoRunStepsChange?: (steps: number) => void;
 }
 
 export function RunsPanel({
@@ -96,6 +99,8 @@ export function RunsPanel({
   runInChatBusy,
   onAutoRun,
   autoRunBusy,
+  autoRunSteps,
+  onAutoRunStepsChange,
 }: RunsPanelProps) {
   return (
     <div className="flex-1 overflow-y-auto px-4 py-3">
@@ -191,6 +196,8 @@ export function RunsPanel({
               runInChatBusy={runInChatBusy}
               onAutoRun={onAutoRun}
               autoRunBusy={autoRunBusy}
+              autoRunSteps={autoRunSteps}
+              onAutoRunStepsChange={onAutoRunStepsChange}
             />
           )}
           <PrismaPanel workspacePath={workspacePath} runId={selectedRunId} />
@@ -255,6 +262,8 @@ interface StepCardProps {
   runInChatBusy?: boolean;
   onAutoRun?: () => void;
   autoRunBusy?: boolean;
+  autoRunSteps?: number;
+  onAutoRunStepsChange?: (steps: number) => void;
 }
 
 function StepCard({
@@ -273,6 +282,8 @@ function StepCard({
   runInChatBusy,
   onAutoRun,
   autoRunBusy,
+  autoRunSteps,
+  onAutoRunStepsChange,
 }: StepCardProps) {
   return (
     <div className="rounded border border-border bg-surface p-3">
@@ -324,13 +335,29 @@ function StepCard({
           {step.output_path && <span>输出：{step.output_path}</span>}
           <div className="flex items-center gap-2">
             {onAutoRun && (
-              <button
-                className="rounded bg-primary px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
-                onClick={onAutoRun}
-                disabled={autoRunBusy}
-              >
-                {autoRunBusy ? '执行中...' : '自动执行'}
-              </button>
+              <>
+                <select
+                  aria-label="自动推进步数"
+                  className="rounded border border-border bg-bg px-1 py-0.5 text-xs text-text"
+                  value={autoRunSteps ?? 1}
+                  onChange={(e) => onAutoRunStepsChange?.(Number(e.target.value))}
+                  disabled={autoRunBusy}
+                  title="连续自动推进的步数（1–8）"
+                >
+                  {[1, 2, 4, 8].map((n) => (
+                    <option key={n} value={n}>
+                      {n} 步
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="rounded bg-primary px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
+                  onClick={onAutoRun}
+                  disabled={autoRunBusy}
+                >
+                  {autoRunBusy ? '执行中...' : '自动执行'}
+                </button>
+              </>
             )}
             {onRunInChat && (
               <button

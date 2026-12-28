@@ -47,6 +47,10 @@ export interface PipelineStateView {
   revision_round: number;
   /** 修订轮次上限（后端 1–5，默认 2）；旧测试夹具可缺省，消费方按 2 兜底。 */
   max_revision_rounds?: number;
+  /** 信任模式：非强制阶段推进时自动确认（连续 4 次后插回显式确认）。 */
+  auto_advance?: boolean;
+  /** 信任模式连续自动确认计数（awareness guard 用）。 */
+  auto_advance_streak?: number;
   checkpoints: CheckpointView[];
   created_at: string;
   updated_at: string;

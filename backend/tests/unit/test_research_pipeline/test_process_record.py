@@ -671,3 +671,13 @@ def test_failure_mode_audit_empty_when_no_integrity_artifacts():
     assert record["failure_mode_audit"]["stages"] == []
     markdown = render_process_record_markdown(record)
     assert "（尚无完整性检查审计记录）" in markdown
+
+
+def test_statistics_include_budget_and_trust_fields():
+    from dataclasses import replace as _replace
+
+    state = _replace(_state(), max_revision_rounds=4, auto_advance=True)
+    record = build_process_record(state, _artifacts(), generated_at=_dt(7, 0))
+    stats = record["statistics"]
+    assert stats["max_revision_rounds"] == 4
+    assert stats["auto_advance"] is True

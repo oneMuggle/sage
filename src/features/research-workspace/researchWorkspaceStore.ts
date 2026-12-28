@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import { projectApi, type ProjectMaterial } from '../../shared/api/projectApi';
 import { researchPipelineApi } from '../../shared/api/researchPipelineApi';
 
+import { AUTO_ADVANCE_AWARENESS_GUARD, MANDATORY_STAGES } from './stageRules';
 import type {
   CheckpointView,
   PassportBoundaryView,
@@ -90,6 +91,8 @@ interface ResearchWorkspaceState {
   jumpStage: (targetStage: PipelineStageValue, reason?: string) => Promise<void>;
   /** 阶段性收尾（任意阶段置 completed；reopen 可重新激活） */
   completePipeline: () => Promise<void>;
+  /** 开关信任模式（非强制阶段推进时自动确认；连续 4 次后插回显式确认） */
+  setAutoAdvance: (enabled: boolean) => Promise<void>;
   /** 重置流水线（可选起始阶段；保留产物/护照/写作会话） */
   resetPipeline: (startStage?: PipelineStageValue) => Promise<void>;
   /** 刷新当前状态 */
@@ -268,7 +271,16 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
       let confirmedState: PipelineStateView | null = null;
       try {
         const pending = findPendingCheckpoint(pipelineState);
-        if (pending) {
+        // 信任模式快路径：非强制阶段自动确认（后端 advance 自动确认并记 provenance），
+        // 跳过 confirmCheckpoint 调用；强制阶段或 awareness guard 命中时仍走显式确认。
+        const canAutoAdvance =
+          pending !== null &&
+          pipelineState?.auto_advance === true &&
+          !MANDATORY_STAGES.has(pipelineState.current_stage) &&
+          (pipelineState.auto_advance_streak ?? 0) < AUTO_ADVANCE_AWARENESS_GUARD &&
+          // 带备注的确认必须走显式 confirm 落库（自动确认无 note 通道，避免静默丢弃）
+          !options?.note;
+        if (pending && !canAutoAdvance) {
           confirmedState = await researchPipelineApi.confirmCheckpoint(
             activeProjectId,
             pending.id,
@@ -299,7 +311,7 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
         set({ error: '当前阶段没有待确认的检查点，可直接推进' });
         return;
       }
-      if (!reason.trim()) {
+      if (!reason.trim() && pipelineState?.auto_advance !== true) {
         set({ error: '跳过阶段必须填写理由' });
         return;
       }
@@ -354,6 +366,19 @@ export const useResearchWorkspaceStore = create<ResearchWorkspaceState>((set, ge
         set({ pipelineState: state, viewingStage: null, loading: false });
       } catch (err) {
         const message = err instanceof Error ? err.message : '收尾失败';
+        set({ error: message, loading: false });
+      }
+    },
+
+    setAutoAdvance: async (enabled) => {
+      const { activeProjectId } = get();
+      if (!activeProjectId) return;
+      set({ loading: true, error: null });
+      try {
+        const state = await researchPipelineApi.autoAdvance(activeProjectId, enabled);
+        set({ pipelineState: state, loading: false });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '切换自动推进失败';
         set({ error: message, loading: false });
       }
     },
