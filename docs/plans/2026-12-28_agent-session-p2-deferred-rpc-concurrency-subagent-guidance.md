@@ -137,7 +137,28 @@ read_file/grep_search。
 - [x] T2 execute_code RPC 按需补装（`5bf567828`）
 - [x] T3 子代理 bash 引导（`695820646`）
 - [x] 全量门禁：工具/子代理相关 369 passed；ruff / py38 / silent-exceptions / architecture-check（agent_tool 1140/1141 棘轮内）全绿
-- [ ] 代码评审（python-reviewer）→ 修复 → push + PR + CI → 合并 + win7 同步 + 归档 §258
+- [x] 代码评审（python-reviewer）→ 修复 `7ab174bde` → push + PR + CI → 合并 + win7 同步 + 归档 §258
+
+### 代码评审修复（2026-12-28）
+
+- **H1** `_serve_rpc` 补装后**无条件**重查 `registry.get(name)`（原 bool 门控在并发
+  TOCTOU 下会把已装好的工具误报「工具不存在」）；`ensure_group_loaded_for_tool` 返回
+  语义改为「调用结束时该工具是否可解析」。
+- **H2** 非内置工具名（`browser_nonexistent` 等前缀伪名）直接 False、不触发整组加载
+  （`ALL_BUILTIN_TOOL_NAMES` 预检）；返回以补装后实查为准。
+- **M3** 按需补装成功 → `record_session_group` 记入当前会话元数据（同 `load_tool_group`）。
+- **M4** bash 引导移到 `_build_role_registry` 的**最终** registry（general=full /
+  profile=filtered），profile 过滤后不再宣传不存在的结构化工具；`tool_bundles` 增公开别名
+  `apply_structured_tool_bash_guidance`（L10）。
+- **M5** `record_session_groups` 锁内单次读取（`_parse_session_meta_row(row)`，去掉二次 SELECT）
+  + 解析失败不回写（避免整列覆盖清空元数据）；锁注释注明单进程作用域。
+- **M6/L7–L9** 补测试：无 mgr / 无 get / `mgr.load` 抛异常冷路径、`browser_nonexistent`
+  不加载组、会话持久化、解析失败不回写、静态拒绝先于补装（`browser_login` 不触发加载）、
+  并发测试 `is_alive` 断言；agent 引导测试改用 `ToolPolicy(workspace_root=tmp_path)` 不泄漏
+  scratch（L8）；`ensure_group_loaded_for_tool` 入 `__all__`（L7）。
+- 说明：方案正文中 `test_ensure_group_loaded_for_tool_loads_browser` 等名称/语义为初稿，
+  以最终提交（`test_ensure_group_loaded_for_tool` / `test_ensure_group_cold_paths` /
+  `test_record_session_groups_serialized`）为准；本文档归档时随 plans 删除。
 
 ## 风险评估
 
