@@ -123,10 +123,10 @@ def _render_session_references(refs: Any) -> str
 
 ## 实施步骤（跟踪）
 
-- [ ] T1 历史会话注入（测试 + 实现 + commit）
-- [ ] T2 read 变更提示（测试 + 实现 + commit）
-- [ ] T3 结果帽 50KiB（测试 + 实现 + commit）
-- [ ] 全量门禁：目标 pytest + ruff + check_py38_compat + check_silent_exceptions + architecture-check
+- [x] T1 历史会话注入（`000ea096a`）
+- [x] T2 read 变更提示（`43407cb1c`）
+- [x] T3 结果帽 50KiB（`c1982e8e7`）
+- [x] 全量门禁：目标/回归 191 passed；ruff / py38 / silent-exceptions / architecture-check（file_tool 876/877）全绿
 - [ ] 代码评审（python-reviewer）→ 修复 → push + PR + CI → 合并 + win7 同步 + 归档 §259
 
 ## 风险评估
