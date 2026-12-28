@@ -369,6 +369,15 @@ mock 通过 `page.addInitScript` 注入 `window.electronAPI.providers.{list,get,
 - `ProvidersManager` 添加表单新增 **排除 tag 正则**（逗号分隔，GitHub 类型，如 `-win7$`）与 **要求资产签名校验** 开关（新源默认 `true` fail-closed）；`providerIpc` 在 `provider:add` / `provider:update` 校验 `excludeTagPatterns`（字符串数组且正则可编译）与 `requireArtifactSignature`（布尔）。
 - 发布侧配合：alpha 阶段内置 `channelMap` 维持三渠道 `true`；首个正式版发布时把 `stable` 切 `false`。macOS 仍无构建产物、Linux 不支持自动安装（不在本轮范围）。
 
+### 11.6 用户友好 release-notes 发布面接线（2026-12-28）
+
+双层更新日志（`release-notes/v{version}.md` 用户说明 + `CHANGELOG.md` 技术明细）此前只在应用内可见，发布面三处补齐：
+
+- **GitHub Release 正文**：`scripts/build-release-body.mjs` 组合 `tier 提示 + release-notes`（win7 变体保留 Downloads 表/Win7 前置/风险声明模板），`release.yml`（main）与 `release-win7.yml`（win7 分支）发布 step 改用 `body_path`；`generate_release_notes: true` 保留，自动 PR 列表追加在正文之后作技术附录。
+- **时序缺口**：说明草稿由 tag push 后的 `generate-release-notes.yml` PR 合入，赶不上本次构建——`release.yml` / `release-win7.yml` 在 electron-builder 之前加 **Ensure user-friendly release notes exist**：tag 提交缺本版说明时用 `generate-release-notes.mjs` 即时生成草稿，随 extraResources 打进安装包（Help 页当前版本才有说明）；组合 body 步骤在说明仍缺失时退回最小模板，不阻断发布。
+- **更新弹窗优先级**：`UpdateDialog` Phase 1 改为 `本地 release-notes || 远端 releaseNotes`（本地友好说明优先；远端 body 历史版本是通用模板 + PR 列表），版本切换时先清空旧 `localReleaseNotes` 并取消未完成读取（防旧版本残留）。
+- **生成器小修**：`generate-release-notes.mjs` `featureName()` 兼容中文破折号 `——`（无空格）与全角冒号切分，修复 H3 标题被截断（`…`）/正文重复。
+
 ---
 
 ## 12. 文件索引
