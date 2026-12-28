@@ -184,6 +184,18 @@ export interface ContextBreakdown {
    * 与 categories 同口径校准）。旧记录无此字段。
    */
   sources?: ContextSource[];
+  /**
+   * P4-T1（ZCode context-composition items 风格）：类别内条目明细——
+   * 工具名/技能名 + 估算 token（按类别降序、最多 20 条；校准后等比缩放）。
+   * 旧记录无此字段。
+   */
+  items?: Record<string, ContextBreakdownItem[]>;
+}
+
+/** 类别内单条条目：只给名字和大小，不带正文 */
+export interface ContextBreakdownItem {
+  name: string;
+  tokens: number;
 }
 
 export interface ContextSource {

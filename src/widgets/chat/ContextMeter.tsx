@@ -17,6 +17,7 @@ import type {
   CacheWarmObservation,
   CompactionStats,
   ContextBreakdown,
+  ContextBreakdownItem,
   ContextSource,
   SessionUsage,
 } from '../../shared/api/usageApi';
@@ -47,6 +48,81 @@ const CATEGORY_META: { key: string; label: string; color: string }[] = [
   { key: 'history_assistant', label: '历史 · 助手消息', color: 'bg-emerald-500' },
   { key: 'history_user', label: '历史 · 用户消息', color: 'bg-violet-500' },
 ];
+
+/**
+ * P4-T1：类别行——有条目明细（tool 名 / 技能名 + 估算 token）时可点击展开
+ * top 条目，用于定位占用最大的工具/技能；无条目时保持纯展示行。
+ */
+function CategoryRow({
+  catKey,
+  label,
+  color,
+  tokens,
+  shownTotal,
+  items,
+}: {
+  catKey: string;
+  label: string;
+  color: string;
+  tokens: number;
+  shownTotal: number;
+  items?: ContextBreakdownItem[];
+}) {
+  const [open, setOpen] = useState(false);
+  const hasItems = Boolean(items && items.length > 0);
+  const rowClass =
+    'flex w-full items-center justify-between gap-2 py-0.5 text-ui-2xs text-text-secondary';
+  const body = (
+    <>
+      <span className="flex items-center gap-1.5">
+        <span className={`h-2 w-2 rounded-full ${color}`} />
+        {label}
+        {hasItems ? <span className="text-text-muted">{open ? '▾' : '▸'}</span> : null}
+      </span>
+      <span className="tabular-nums">
+        {formatTokens(tokens)} · {Math.round((tokens / Math.max(1, shownTotal)) * 100)}%
+      </span>
+    </>
+  );
+  if (!hasItems) {
+    return <span className={rowClass}>{body}</span>;
+  }
+  return (
+    <span className="block">
+      <button
+        type="button"
+        className={`${rowClass} text-left hover:text-text`}
+        aria-expanded={open}
+        data-testid={`context-meter-category-toggle-${catKey}`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {body}
+      </button>
+      {open ? (
+        <span
+          className="mt-0.5 block pl-4 text-ui-2xs text-text-muted"
+          data-testid={`context-meter-category-items-${catKey}`}
+        >
+          {items!.map((item, index) => (
+            <span
+              key={`${item.name}-${index}`}
+              className="flex items-center justify-between gap-2 py-0.5"
+              data-testid={`context-meter-category-item-${catKey}`}
+            >
+              <span className="truncate font-mono" title={item.name}>
+                {item.name}
+              </span>
+              <span className="shrink-0 tabular-nums">{formatTokens(item.tokens)}</span>
+            </span>
+          ))}
+          <span className="block py-0.5">
+            条目为本地估算（随分类校准系数等比缩放），用于定位占用最大的工具/技能。
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 interface ContextMeterProps {
   /** 用量快照（由 useSessionUsage 提供）；null 表示尚无数据。 */
@@ -164,19 +240,15 @@ export function ContextMeter({ usage, placement = 'top', align = 'right' }: Cont
                 const tokens = categories[key] ?? 0;
                 if (tokens <= 0) return null;
                 return (
-                  <span
+                  <CategoryRow
                     key={key}
-                    className="flex items-center justify-between gap-2 py-0.5 text-ui-2xs text-text-secondary"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <span className={`h-2 w-2 rounded-full ${color}`} />
-                      {label}
-                    </span>
-                    <span className="tabular-nums">
-                      {formatTokens(tokens)} ·{' '}
-                      {Math.round((tokens / Math.max(1, shownTotal)) * 100)}%
-                    </span>
-                  </span>
+                    catKey={key}
+                    label={label}
+                    color={color}
+                    tokens={tokens}
+                    shownTotal={shownTotal}
+                    items={breakdown?.items?.[key]}
+                  />
                 );
               })}
               {remaining > 0 && (

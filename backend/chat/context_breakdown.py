@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from backend.chat.token_estimator import (
@@ -41,6 +42,13 @@ from backend.chat.token_estimator import (
 #: 技能清单块标记（与 backend.chat.env_context.build_skills_block 对齐）
 _SKILLS_OPEN = "<available-skills>"
 _SKILLS_CLOSE = "</available-skills>"
+#: 技能清单条目行："- /name：description"（与 context_sources._SKILL_ITEM_RE 对齐）
+_SKILL_LINE_RE = re.compile(r"^- /(?P<name>[^\s:：]+)[:：]")
+
+#: 类别内条目明细上限（ZCode context-composition：top-N 名字+大小，不给正文）
+MAX_CATEGORY_ITEMS = 20
+#: 单条条目名最大长度（超长截断，防止把大段文本带进快照）
+MAX_ITEM_NAME_CHARS = 200
 
 #: 每条消息的角色/分隔符等结构开销（启发式常数,校准吸收误差）
 _MSG_OVERHEAD_TOKENS = 4
@@ -105,6 +113,84 @@ def _msg_field(msg: Dict[str, Any], key: str) -> Any:
     if isinstance(msg, dict):
         return msg.get(key)
     return getattr(msg, key, None)
+
+
+def _truncate_item_name(name: str) -> str:
+    return name if len(name) <= MAX_ITEM_NAME_CHARS else name[:MAX_ITEM_NAME_CHARS]
+
+
+def _sort_and_cap(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    items.sort(key=lambda item: item["tokens"], reverse=True)
+    return items[:MAX_CATEGORY_ITEMS]
+
+
+def _tool_items(tools: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """逐工具 schema 序列化估算 token（「工具定义」类别的条目级构成）。"""
+    items: List[Dict[str, Any]] = []
+    for tool in tools or []:
+        if not isinstance(tool, dict):
+            continue
+        fn = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+        name = str((fn or {}).get("name") or "").strip()
+        if not name:
+            continue
+        tokens = estimate_tokens(json.dumps(tool, ensure_ascii=False, default=str))
+        items.append({"name": _truncate_item_name(name), "tokens": tokens})
+    return _sort_and_cap(items)
+
+
+def _skill_items(system_text: str) -> List[Dict[str, Any]]:
+    """从头部 system 的 ``<available-skills>`` 块按条目行切出技能名 + 估算 token。"""
+    start = system_text.find(_SKILLS_OPEN)
+    if start < 0:
+        return []
+    end = system_text.find(_SKILLS_CLOSE, start)
+    block = system_text[start : (end if end >= 0 else len(system_text))]
+    items: List[Dict[str, Any]] = []
+    current_name: Optional[str] = None
+    current_lines: List[str] = []
+
+    def _flush() -> None:
+        if current_name is not None:
+            items.append(
+                {
+                    "name": _truncate_item_name(current_name),
+                    "tokens": estimate_tokens("\n".join(current_lines)),
+                }
+            )
+
+    for line in block.splitlines():
+        match = _SKILL_LINE_RE.match(line)
+        if match:
+            _flush()
+            current_name = match.group("name")
+            current_lines = [line]
+        elif current_name is not None:
+            current_lines.append(line)
+    _flush()
+    return _sort_and_cap(items)
+
+
+def compute_category_items(
+    messages: List[Dict[str, Any]],
+    tools: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """类别的条目级构成（ZCode context-composition items 风格）：名字 + 估算 token。
+
+    只覆盖可稳定拆名的类别：``tools``（逐工具 schema）与 ``skills``（头部
+    system 的技能清单条目行）。只给名字和大小，不带正文；空类别不出键。
+    """
+    items: Dict[str, List[Dict[str, Any]]] = {}
+    tool_items = _tool_items(tools)
+    if tool_items:
+        items["tools"] = tool_items
+    for msg in messages or []:
+        if _msg_field(msg, "role") == "system":
+            skill_items = _skill_items(str(_msg_field(msg, "content") or ""))
+            if skill_items:
+                items["skills"] = skill_items
+            break
+    return items
 
 
 def compute_context_breakdown(
@@ -252,12 +338,27 @@ def build_breakdown_snapshot(
         "prompt_tokens": int(actual_prompt_tokens or 0) or None,
         "calibrated": calibrated,
     }
+    scale = (float(actual_prompt_tokens) / est_total) if calibrated and est_total else 1.0
+    # P4-T1: 类别内条目明细（工具/技能名+大小，按校准系数等比缩放）；增强信息，失败只省略该字段。
+    try:
+        items = compute_category_items(messages, tools)
+        if items and scale != 1.0:
+            items = {
+                category: [
+                    {**item, "tokens": int(round(item["tokens"] * scale))}
+                    for item in entries
+                ]
+                for category, entries in items.items()
+            }
+        if items:
+            snapshot["items"] = items
+    except Exception:  # noqa: BLE001 — 条目明细失败不影响分类快照
+        logging.getLogger(__name__).debug("context items breakdown skipped", exc_info=True)
     # UX-IA Round 2: 本轮注入上下文的来源明细（SAGE.md / 项目 / 记忆 / 附件…）。
     # 增强信息，失败只省略该字段，不影响分类明细。
     try:
         from backend.chat.context_sources import compute_context_sources
 
-        scale = (float(actual_prompt_tokens) / est_total) if calibrated and est_total else 1.0
         snapshot["sources"] = compute_context_sources(messages, scale)
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).debug("context_sources breakdown skipped", exc_info=True)
@@ -267,8 +368,11 @@ def build_breakdown_snapshot(
 __all__ = [
     "CATEGORY_ORDER",
     "DEFAULT_OUTPUT_RESERVE_TOKENS",
+    "MAX_CATEGORY_ITEMS",
+    "MAX_ITEM_NAME_CHARS",
     "build_breakdown_snapshot",
     "calibrate_breakdown",
+    "compute_category_items",
     "compute_context_breakdown",
     "measure_request_reserve",
 ]
