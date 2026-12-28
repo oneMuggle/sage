@@ -335,3 +335,33 @@ def test_read_file_is_safe_path_handles_exception():
     tool = ReadFileTool()
     # 传入会触发 Path() 解析异常的输入（NUL 字符）
     assert tool._is_safe_path("/tmp/x\0y", "/tmp") is False
+
+
+def test_read_file_changed_since_last_read_hint(tmp_path):
+    """P3-T2：同 key 重读但文件已变 → hint 标明自上次读取后已修改。"""
+    target = tmp_path / "mutable.txt"
+    target.write_text("v1\nline2\nline3", encoding="utf-8")
+    tool = ReadFileTool()
+    first = tool.execute(path=str(target))
+    assert first.success is True
+    assert "hint" not in first.content
+
+    target.write_text("v2-changed\nline2\nline3\nextra", encoding="utf-8")
+    second = tool.execute(path=str(target))
+
+    assert second.success is True
+    assert "v2-changed" in second.content["content"]
+    assert "自上次读取后已修改" in second.content.get("hint", "")
+
+
+def test_read_file_unchanged_reread_still_deduped_no_change_hint(tmp_path):
+    """未变重读仍走 dedup stub，且不带「已修改」提示。"""
+    target = tmp_path / "stable.txt"
+    target.write_text("a\nb\nc", encoding="utf-8")
+    tool = ReadFileTool()
+    tool.execute(path=str(target))
+
+    again = tool.execute(path=str(target))
+
+    assert again.content.get("deduped") is True
+    assert "已修改" not in again.content.get("hint", "")

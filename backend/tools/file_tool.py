@@ -473,8 +473,7 @@ class ReadFileTool(BaseTool):
                         },
                     )
 
-            # BOM 识别: UTF-16/UTF-8 BOM 文件按对应编码解码（并吃掉 BOM），
-            # 无 BOM 时保持既有 utf-8 行为。
+            # BOM 识别: UTF-16/UTF-8 BOM 按对应编码解码（吃掉 BOM）；无 BOM 维持 utf-8。
             encoding = detect_bom_encoding(file_path) or "utf-8"
 
             if truncated:
@@ -492,7 +491,8 @@ class ReadFileTool(BaseTool):
             end = min(len(lines), start + limit)
             selected_content = "\n".join(lines[start:end])
             _hint_total = len(lines) - (1 if lines and lines[-1] == "" else 0)  # M1: 剔除尾随幻影行
-            next_offset, page_hint = read_page_hints(start, end, _hint_total, truncated, max_bytes)
+            _read_changed = not truncated and not via_reference and _read_dedup_enabled() and self._read_dedup.get(dedup_key) is not None
+            next_offset, page_hint = read_page_hints(start, end, _hint_total, truncated, max_bytes, changed=_read_changed)
             version = compute_file_version(str(file_path))
             if not truncated and not via_reference and _read_dedup_enabled():
                 self._record_read_dedup(dedup_key, file_stat, len(lines), version)
