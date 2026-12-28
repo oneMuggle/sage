@@ -61,3 +61,34 @@ def test_grep_and_glob_hints_mention_limits():
     glob_hint = glob_truncated_hint()
     assert "截断" in glob_hint
     assert str(GLOB_MAX_RESULTS) in glob_hint
+
+
+def test_read_changed_note_merged_with_paging():
+    from backend.tools.result_hints import CHANGED_READ_HINT
+
+    next_offset, hint = read_page_hints(0, 2, 3, False, 1024, changed=True)
+    assert next_offset == 3
+    assert "offset=3" in hint
+    assert CHANGED_READ_HINT in hint
+    assert "已修改" in hint
+
+
+def test_read_changed_note_alone_on_last_page():
+    next_offset, hint = read_page_hints(0, 3, 3, False, 1024, changed=True)
+    assert next_offset is None
+    assert "已修改" in hint
+
+
+def test_read_changed_false_keeps_legacy_output():
+    assert read_page_hints(0, 3, 3, False, 1024, changed=False) == (None, "")
+
+
+def test_read_changed_with_truncated_combo():
+    """review L1：truncated + changed 组合——截断提示与变更提示以换行分隔并存。"""
+    from backend.tools.result_hints import CHANGED_READ_HINT
+
+    next_offset, hint = read_page_hints(0, 10, 10, True, 51200, changed=True)
+    assert next_offset is None
+    assert "grep_search" in hint
+    assert CHANGED_READ_HINT in hint
+    assert "\n" in hint

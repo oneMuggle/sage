@@ -101,8 +101,8 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 
 `backend/chat/spill.py`：
 
-- 触发条件：工具结果超过 `cap_tool_result_for_context` 的 cap（默认 102,400
-  字符，`SAGE_TOOL_RESULT_CAP_CHARS` 可覆盖；2026-12-06 起为唯一阈值来源）。
+- 触发条件：工具结果超过 `cap_tool_result_for_context` 的 cap（默认 51,200
+  字符（50 KiB，2026-12-28 P3 自 102,400 下调）；`SAGE_TOOL_RESULT_CAP_CHARS` 可覆盖；2026-12-06 起为唯一阈值来源）。
 - 完整内容写入 `~/.sage/spills/`（会话作用域），模型侧只看到 head + tail 预览 + `spill://<id>` 定位符。
 - `backend/tools/read_spill_tool.py` 提供 `read_spill(locator, offset, limit)` 工具供模型按需取回，分页读取。
 - 跳过条件：`read_file` / `read_spill` 工具结果不触发（避免 read-spill-read 循环）。
@@ -281,7 +281,7 @@ Sage 在 2026-11 之前有 5 个各自为政的压缩层散布在 `backend/core/
 
 | 项 | 状态 |
 |---|---|
-| `SpillStore` | ✅ 已接入 `cap_result_for_context`（v7 P0）；2026-12-06 删除未接线的 `should_spill`/8000 阈值，cap 阈值收敛为唯一默认 102,400（`SAGE_TOOL_RESULT_CAP_CHARS` 可覆盖） |
+| `SpillStore` | ✅ 已接入 `cap_result_for_context`（v7 P0）；2026-12-06 删除未接线的 `should_spill`/8000 阈值，cap 阈值收敛为唯一默认 51,200（50 KiB，2026-12-28 自 102,400 下调；`SAGE_TOOL_RESULT_CAP_CHARS` 可覆盖） |
 | Memory budget 传参 | ✅ `legacy_routes.py` 已传参（原文"未传参"已过时） |
 | 未知模型窗口 | ✅ 回退由 4096 改为 128K（`SAGE_UNKNOWN_CONTEXT_WINDOW` 可覆盖），避免大窗口模型被过早压缩 |
 | EMA 估算校准 | ✅ 按 `provider:model` 隔离（`estimator_for` 注册表），消除小窗口模型对大窗口模型的污染 |
@@ -1283,7 +1283,7 @@ M1–M6 合入后 `compaction.py` 超过 800 行架构棘轮上限，拆出两�
 ### 13.3 P0-2 · 工具结果截断 + Spill 联动
 
 - 新建 `backend/chat/tool_result_cap.py`：纯函数 `cap_tool_result_for_context(content, max_chars, tool_name, spill_store, session_id)`
-- 默认上限 `DEFAULT_TOOL_RESULT_CAP_CHARS = 50_000`，head 70% / tail 30% 分割
+- 默认上限 `DEFAULT_TOOL_RESULT_CAP_CHARS = 51_200`（50 KiB，2026-12-28 P3 自 102,400 下调），head 70% / tail 30% 分割
 - Spill 联动：截断时将完整内容写入 `SpillStore`（若可用），返回预览 + 引用标记
 - `SKIP_SPILL_TOOLS = frozenset({"read_spill"})` 防止递归
 - `agent.py` 委托截断逻辑到新模块，闭包改为调用函数并扣减 `remaining_budget`
