@@ -491,7 +491,7 @@ class ReadFileTool(BaseTool):
             end = min(len(lines), start + limit)
             selected_content = "\n".join(lines[start:end])
             _hint_total = len(lines) - (1 if lines and lines[-1] == "" else 0)  # M1: 剔除尾随幻影行
-            _read_changed = not truncated and not via_reference and _read_dedup_enabled() and self._read_dedup.get(dedup_key) is not None
+            _read_changed = not truncated and not via_reference and _read_dedup_enabled() and self._read_dedup.get(dedup_key) is not None  # 仅同 key · dedup 开启 · 未截断
             next_offset, page_hint = read_page_hints(start, end, _hint_total, truncated, max_bytes, changed=_read_changed)
             version = compute_file_version(str(file_path))
             if not truncated and not via_reference and _read_dedup_enabled():

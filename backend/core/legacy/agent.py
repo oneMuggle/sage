@@ -2673,9 +2673,10 @@ class SageAgent:
         # 后续每轮迭代重复发送 —— read_file 上限 5MiB,一次大读取会把后续每轮
         # 请求拖成巨型 payload（bash 的 30KiB 输出 cap 是唯一既有例外）。
         # UI 事件 (AgentEvent.tool_result) 保留全文,只有进 LLM 的消息被截断。
-        # 单条 100 KB / run 级 512 KB。2026-09-28 从 32 KB/256 KB 上调：
-        # read_file / web_fetch 的常见输出正好落在这个量级，32 KB 会在
-        # 工具侧就截掉模型真正需要的部分。run 级预算上调后仍远小于
+        # 单条 50 KB / run 级 512 KB（单条 2026-12-28 自 100 KB 下调，P3）。
+        # 2026-09-28 曾从 32 KB/256 KB 上调：read_file / web_fetch 的常见输出
+        # 正好落在这个量级，32 KB 会在工具侧就截掉模型真正需要的部分。run 级
+        # 预算上调后仍远小于
         # 派生出来的上下文预算（100k token ≈ 400 KB 纯 ASCII 起步），
         # 由 microcompact / first_aid 在迭代边界兜底。
         tool_cap_chars = int(
@@ -2725,7 +2726,7 @@ class SageAgent:
         _budget_stop_reason: Optional[str] = None
         _iter_message_start: Optional[int] = None
         # Task 8 (M5): 最近一条工具结果携带的截图附件。data URL 可能超过
-        # 单结果 100KB 上限，不能靠截断后的消息内容回读，故用旁路字段。
+        # 单结果 50KB 上限（P3 自 100KB 下调），不能靠截断后的消息内容回读，故用旁路字段。
         self._pending_tool_image_feedback: Optional[Dict[str, str]] = None
 
         try:

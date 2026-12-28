@@ -318,3 +318,70 @@ async def test_decompose_exception_does_not_retry():
     assert len(decompose_calls) == 1, "拆解异常已降级，不得再触发重试"
     states = [e["state"] for e in events]
     assert "task_plan" not in states
+
+
+@pytest.mark.asyncio()
+async def test_downgrade_injects_session_references_when_preflight_none(monkeypatch):
+    """review H2：预检返回 None 时降级块仍注入相关历史会话（session_references）。"""
+    captured_messages: list = []
+
+    async def mock_run_loop(messages, max_iterations=5, **kwargs):
+        from backend.core.legacy.agent_state import AgentEvent, AgentState
+
+        captured_messages.extend(messages)
+        yield AgentEvent(state=AgentState.DONE, iteration=0, content="单任务输出")
+
+    async def always_one_task(message, context=None, progress=None):
+        return _one_task_plan(message, context)
+
+    async def fake_preflight(message, emit=None, session_id=None):
+        return None
+
+    from backend.orchestration.session_reference import (
+        SessionReference,
+        SessionReferenceResolver,
+    )
+
+    ref = SessionReference(
+        session_id="old-1",
+        title="旧会话结论",
+        created_at="",
+        score=1.0,
+        snippet="旧摘要文本",
+    )
+    monkeypatch.setattr(
+        SessionReferenceResolver, "resolve", lambda self, query, limit=3: [ref]
+    )
+
+    with patch("backend.api.legacy_routes.SageAgent") as MockAgent:
+        instance = MockAgent.return_value
+        instance.run_loop = mock_run_loop
+        instance.tool_registry = type(
+            "TR", (), {"register": lambda self, tool: None}
+        )()
+        instance.profile = {"tools": ["list_dir"]}
+
+        with patch("backend.orchestration.planner.Planner") as MockPlanner:
+            MockPlanner.return_value.decompose_request = always_one_task
+            with patch(
+                "backend.orchestration.plan_preflight.run_plan_preflight",
+                fake_preflight,
+            ):
+                async with httpx.AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://test"
+                ) as ac:
+                    events = await _stream_events(
+                        ac,
+                        {
+                            "session_id": "s",
+                            "message": "分析这个项目并给出优化建议",
+                            "orchestration_mode": "force_multi",
+                        },
+                    )
+
+    states = [e["state"] for e in events]
+    assert "task_plan" not in states
+    all_text = "\n".join(str(m.get("content") or "") for m in captured_messages)
+    assert "相关历史会话" in all_text
+    assert "旧会话结论" in all_text
+    assert "old-1" in all_text

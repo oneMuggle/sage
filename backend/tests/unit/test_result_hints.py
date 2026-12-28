@@ -81,3 +81,14 @@ def test_read_changed_note_alone_on_last_page():
 
 def test_read_changed_false_keeps_legacy_output():
     assert read_page_hints(0, 3, 3, False, 1024, changed=False) == (None, "")
+
+
+def test_read_changed_with_truncated_combo():
+    """review L1：truncated + changed 组合——截断提示与变更提示以换行分隔并存。"""
+    from backend.tools.result_hints import CHANGED_READ_HINT
+
+    next_offset, hint = read_page_hints(0, 10, 10, True, 51200, changed=True)
+    assert next_offset is None
+    assert "grep_search" in hint
+    assert CHANGED_READ_HINT in hint
+    assert "\n" in hint

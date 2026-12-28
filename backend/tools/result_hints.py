@@ -64,7 +64,7 @@ def read_page_hints(
             "offset/limit 无法越过截断边界——请用 grep_search 定位目标行。]"
         )
     if changed:
-        hint = f"{hint}{CHANGED_READ_HINT}" if hint else CHANGED_READ_HINT
+        hint = f"{hint}\n{CHANGED_READ_HINT}" if hint else CHANGED_READ_HINT
     return next_offset, hint
 
 

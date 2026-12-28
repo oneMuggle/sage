@@ -75,7 +75,7 @@ def test_env_override_max_chars(monkeypatch):
 # ── P0: Spill 接线（完整原文可回读 + 失败降级） ─────────────────────────────
 
 
-def _cap(content, tmp_path, remaining=512000, cap=102400):
+def _cap(content, tmp_path, remaining=512000, cap=51200):
     store = SpillStore(base_dir=tmp_path)
     return cap_tool_result_for_context(
         content,
