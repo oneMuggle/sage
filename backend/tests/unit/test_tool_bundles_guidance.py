@@ -95,3 +95,17 @@ def test_guidance_wired_in_real_registration():
     assert "grep_search" in desc
     schemas = {s["name"]: s for s in registry.get_schemas_for_llm()}
     assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in schemas["bash"]["description"]
+
+
+def test_guidance_wired_in_agent_full_registry():
+    """P2-T3（§257 review M3 遗留）：general-purpose 子代理 registry 也带 bash 引导。"""
+    from backend.tools.agent_tool import AgentTool
+    from backend.tools.tool_bundles import BASH_STRUCTURED_TOOL_GUIDANCE_MARKER
+
+    tool = AgentTool(llm_client=object())
+    registry = tool._build_full_registry()
+
+    desc = registry.get("bash").schema.description
+    assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in desc
+    assert "read_file" in desc
+    assert "grep_search" in desc

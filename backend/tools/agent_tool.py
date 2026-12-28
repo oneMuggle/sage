@@ -1122,9 +1122,7 @@ class AgentTool(BaseTool):
     def _build_full_registry(self) -> ToolRegistry:
         """只读全集 + 写/编辑/补丁/命令（同一隔离策略与 scratch 根）。"""
         readonly = build_readonly_tool_registry(self._policy)
-        policy = getattr(readonly, "_resolved_policy", None) or _subagent_policy(
-            self._policy
-        )[0]
+        policy = getattr(readonly, "_resolved_policy", None) or _subagent_policy(self._policy)[0]
         registry = ToolRegistry()
         for name in readonly.list_names():
             tool = readonly.get(name)
@@ -1137,4 +1135,6 @@ class AgentTool(BaseTool):
         registry.register(BashOutputTool(policy=policy))
         registry._owned_workspace_root = getattr(readonly, "_owned_workspace_root", None)  # noqa: SLF001
         registry._resolved_policy = policy  # noqa: SLF001
+        from .tool_bundles import _apply_structured_tool_bash_guidance
+        _apply_structured_tool_bash_guidance(registry)  # 2026-12-28 P2-3: 子代理 bash 同款引导
         return registry
