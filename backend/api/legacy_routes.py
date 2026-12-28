@@ -1285,7 +1285,7 @@ async def chat_stream_create(data: ChatRequest, request: Request):
 
                         _dg_block = await apply_downgrade_facts(
                             entry.queue.put,
-                            preflight_context if preflight_has_output else {},
+                            preflight_context,
                             _scout_detail,
                             plan_task_count=len(plan_tasks),
                         )

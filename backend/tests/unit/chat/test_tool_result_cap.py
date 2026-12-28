@@ -53,8 +53,12 @@ def test_skip_spill_tools_contains_read_spill():
 
 
 def test_default_cap_chars_is_single_source():
-    """P0: cap 默认值是唯一来源（run_loop 的 env 默认也引用它）。"""
-    assert DEFAULT_TOOL_RESULT_CAP_CHARS == 102_400
+    """P0: cap 默认值是唯一来源（run_loop 的 env 默认也引用它）。
+
+    P3-T3（2026-12-28）：100 KiB → 50 KiB（对齐 hermes 50k / opencode 50 KiB 口径；
+    超限仍 spill 全文 → read_spill 可回读）。
+    """
+    assert DEFAULT_TOOL_RESULT_CAP_CHARS == 51_200
     assert DEFAULT_TOOL_RESULT_CAP_CHARS >= 10_000
     assert DEFAULT_TOOL_RESULT_CAP_CHARS <= 200_000
 
@@ -71,7 +75,7 @@ def test_env_override_max_chars(monkeypatch):
 # ── P0: Spill 接线（完整原文可回读 + 失败降级） ─────────────────────────────
 
 
-def _cap(content, tmp_path, remaining=512000, cap=102400):
+def _cap(content, tmp_path, remaining=512000, cap=51200):
     store = SpillStore(base_dir=tmp_path)
     return cap_tool_result_for_context(
         content,

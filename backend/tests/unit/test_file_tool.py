@@ -335,3 +335,56 @@ def test_read_file_is_safe_path_handles_exception():
     tool = ReadFileTool()
     # 传入会触发 Path() 解析异常的输入（NUL 字符）
     assert tool._is_safe_path("/tmp/x\0y", "/tmp") is False
+
+
+def test_read_file_changed_since_last_read_hint(tmp_path, monkeypatch):
+    """P3-T2：同 key 重读但文件已变 → hint 标明自上次读取后已修改。"""
+    monkeypatch.delenv("SAGE_READ_DEDUP", raising=False)
+    target = tmp_path / "mutable.txt"
+    target.write_text("v1\nline2\nline3", encoding="utf-8")
+    tool = ReadFileTool()
+    first = tool.execute(path=str(target))
+    assert first.success is True
+    assert "hint" not in first.content
+
+    target.write_text("v2-changed\nline2\nline3\nextra", encoding="utf-8")
+    second = tool.execute(path=str(target))
+
+    assert second.success is True
+    assert "v2-changed" in second.content["content"]
+    assert "自上次读取后已修改" in second.content.get("hint", "")
+
+    # 变更重读后 dedup 记录已刷新：第三次未变重读回到 stub，不再重复提示
+    third = tool.execute(path=str(target))
+    assert third.content.get("deduped") is True
+    assert "已修改" not in third.content.get("hint", "")
+
+
+def test_read_file_unchanged_reread_still_deduped_no_change_hint(tmp_path, monkeypatch):
+    """未变重读仍走 dedup stub，且不带「已修改」提示。"""
+    monkeypatch.delenv("SAGE_READ_DEDUP", raising=False)
+    target = tmp_path / "stable.txt"
+    target.write_text("a\nb\nc", encoding="utf-8")
+    tool = ReadFileTool()
+    tool.execute(path=str(target))
+
+    again = tool.execute(path=str(target))
+
+    assert again.content.get("deduped") is True
+    assert "已修改" not in again.content.get("hint", "")
+
+
+def test_read_file_disabled_dedup_has_no_changed_hint(tmp_path, monkeypatch):
+    """review L3：SAGE_READ_DEDUP=0 时无 dedup 状态 → 文件变更也不提示。"""
+    monkeypatch.setenv("SAGE_READ_DEDUP", "0")
+    target = tmp_path / "off.txt"
+    target.write_text("v1\nx", encoding="utf-8")
+    tool = ReadFileTool()
+    tool.execute(path=str(target))
+
+    target.write_text("v2-changed\nx\ny", encoding="utf-8")
+    second = tool.execute(path=str(target))
+
+    assert second.success is True
+    assert "v2-changed" in second.content["content"]
+    assert "已修改" not in second.content.get("hint", "")
