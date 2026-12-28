@@ -42,8 +42,9 @@ from backend.chat.token_estimator import (
 #: 技能清单块标记（与 backend.chat.env_context.build_skills_block 对齐）
 _SKILLS_OPEN = "<available-skills>"
 _SKILLS_CLOSE = "</available-skills>"
-#: 技能清单条目行："- /name：description"（与 context_sources._SKILL_ITEM_RE 对齐）
-_SKILL_LINE_RE = re.compile(r"^- /(?P<name>[^\s:：]+)[:：]")
+#: 技能清单条目行："- /name：description" 或仅名字的 "- /name"（清单被预算截断
+#: 时有条目只留名字；比 context_sources._SKILL_ITEM_RE 更宽，后者只认带描述的）
+_SKILL_LINE_RE = re.compile(r"^- /(?P<name>[^\s:：]+)(?:[:：]|$)")
 
 #: 类别内条目明细上限（ZCode context-composition：top-N 名字+大小，不给正文）
 MAX_CATEGORY_ITEMS = 20

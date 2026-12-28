@@ -148,16 +148,23 @@ def summarize_cache_waste(
     if len(ordered) < 2:
         return summary
 
-    compaction_times = sorted(int(moment) for moment in (compaction_times_ms or []))
+    compaction_times: List[int] = []
+    for moment in compaction_times_ms or []:
+        try:
+            compaction_times.append(int(moment))
+        except (TypeError, ValueError):
+            continue
+    compaction_times.sort()
     prev: Optional[Dict[str, Any]] = None
     for sample in ordered:
         prompt = _int_field(sample, "prompt_tokens")
         if prompt <= 0:
             continue
         hit = _hit_tokens(sample)
+        # review M1：legacy 行可能只有 cached_tokens（cache_read=0），门控要
+        # 用 hit（max 别名）+ cache_creation，与 _hit_tokens 口径一致。
         cache_activity = (
-            _int_field(sample, "cache_read_tokens")
-            + _int_field(sample, "cache_creation_tokens")
+            hit + _int_field(sample, "cache_creation_tokens")
         ) > 0
         ts = _int_field(sample, "created_at_ms")
         model = str(sample.get("model") or "")
@@ -228,14 +235,15 @@ def load_session_cache_waste(
 ) -> Dict[str, Any]:
     """读 ``usage_events``（主链路行）+ ``compaction_events`` → 汇总账本。
 
-    纯读侧统计（写路径零改动）；DB 不可用返回零值骨架，绝不抛错。
+    纯读侧统计（写路径零改动）；整函数 fail-open——任何失败（DB、TTL 解析、
+    汇总/定价异常）都返回零值骨架，绝不抛错（``session_summary`` 直接调用）。
     """
-    from backend.chat.prompt_cache_attribution import resolve_cache_ttl_seconds
-
-    ttl_seconds = resolve_cache_ttl_seconds()
     try:
+        from backend.chat.prompt_cache_attribution import resolve_cache_ttl_seconds
         from backend.data.database import _SQLITE_LOCK, get_database
 
+        ttl_seconds = resolve_cache_ttl_seconds()
+        window = max(1, int(limit))
         with _SQLITE_LOCK:
             conn = get_database().get_connection()
             rows = conn.execute(
@@ -243,7 +251,7 @@ def load_session_cache_waste(
                 " cache_read_tokens, cache_creation_tokens, created_at"
                 " FROM usage_events WHERE session_id = ? AND task_id IS NULL"
                 " ORDER BY created_at DESC LIMIT ?",
-                (session_id, max(1, int(limit))),
+                (session_id, window),
             ).fetchall()
             samples = [
                 {
@@ -272,16 +280,21 @@ def load_session_cache_waste(
                         ),
                     ).fetchall()
                 ]
-    except Exception:  # noqa: BLE001 — 账本是增强信息，读失败按空账本处理
+        pricing_lookup = None
+        try:
+            from backend.services.usage_tracker import pricing_for_model
+
+            pricing_lookup = pricing_for_model
+        except Exception:  # noqa: BLE001 — 定价不可用则不估算成本
+            logger.debug("cache_waste_ledger: 定价不可用", exc_info=True)
+        return summarize_cache_waste(
+            samples,
+            compaction_times,
+            ttl_seconds,
+            pricing_lookup=pricing_lookup,
+            # review L1：窗口由 limit 决定（否则 limit>500 会被默认窗口静默截断）
+            max_samples=window,
+        )
+    except Exception:  # noqa: BLE001 — 账本是增强信息，任何失败按空账本处理
         logger.debug("cache_waste_ledger: 读取失败", exc_info=True)
         return _empty_ledger()
-    pricing_lookup = None
-    try:
-        from backend.services.usage_tracker import pricing_for_model
-
-        pricing_lookup = pricing_for_model
-    except Exception:  # noqa: BLE001 — 定价不可用则不估算成本
-        logger.debug("cache_waste_ledger: 定价不可用", exc_info=True)
-    return summarize_cache_waste(
-        samples, compaction_times, ttl_seconds, pricing_lookup=pricing_lookup
-    )

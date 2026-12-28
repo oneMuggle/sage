@@ -221,6 +221,27 @@ class TestCategoryItems:
         ) == {}
         assert compute_category_items([], None) == {}
 
+    def test_skill_name_only_lines_not_folded_into_previous(self):
+        """review M2：清单截断产生的仅名字行 "- /b" 单独成条，不并入上一条。"""
+        from backend.chat.context_breakdown import compute_category_items
+        from backend.chat.token_estimator import estimate_tokens
+
+        block = (
+            "<available-skills>\n"
+            "- /a：描述 a\n"
+            "- /b\n"
+            "- /c：描述 c\n"
+            "</available-skills>"
+        )
+        items = compute_category_items(
+            [{"role": "system", "content": "基础 " + block}], None
+        )
+        by_name = {item["name"]: item["tokens"] for item in items["skills"]}
+        assert set(by_name) == {"a", "b", "c"}
+        assert by_name["a"] == estimate_tokens("- /a：描述 a")
+        assert by_name["b"] == estimate_tokens("- /b")
+        assert by_name["c"] == estimate_tokens("- /c：描述 c")
+
     def test_snapshot_includes_items_and_scales(self):
         from backend.chat.context_breakdown import compute_category_items
 

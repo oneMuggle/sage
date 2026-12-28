@@ -235,6 +235,34 @@ def test_max_samples_window_drops_old():
     assert out["miss_count"] == 0
 
 
+def test_legacy_cached_tokens_alias_opens_reported_gate():
+    """review M1：legacy 行只有 cached_tokens（cache_read=0）也算报告过缓存。"""
+    legacy = {
+        "model": "gpt-4o",
+        "endpoint_id": None,
+        "prompt_tokens": 10000,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "cached_tokens": 9000,
+        "created_at_ms": 0,
+    }
+    out = summarize_cache_waste([legacy, _s(prompt=10000, cache=0, ts=60_000)], [], TTL)
+
+    assert out["miss_count"] == 1
+    assert out["missed_tokens"] == 10000
+
+
+def test_compaction_times_tolerate_non_numeric():
+    """review L5：非数值 compaction 时间戳被跳过，不抛错且不影响合法值。"""
+    out = summarize_cache_waste(
+        [_s(prompt=10000, cache=9000, ts=0), _s(prompt=10000, cache=0, ts=60_000)],
+        ["bad", None, 30_000],
+        TTL,
+    )
+
+    assert out["miss_count"] == 0  # 30_000 仍然生效（compaction 豁免）
+
+
 # ==================== DB 接线 ====================
 
 
@@ -325,3 +353,42 @@ def test_load_fails_open(monkeypatch):
 
     assert out["miss_count"] == 0
     assert out["samples"] == 0
+
+
+def test_load_fails_open_on_summarize_error(monkeypatch, setup_test_db):
+    """review M3：汇总/定价阶段异常同样 fail-open（不冒到 session_summary）。"""
+    sid = "s-waste-db-4"
+    ensure_session(setup_test_db, sid)
+    _seed(sid, [(10000, 9000, 1000, None), (10000, 0, 61_000, None)])
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(
+        "backend.chat.cache_waste_ledger.summarize_cache_waste", _boom
+    )
+    out = load_session_cache_waste(sid)
+
+    assert out["miss_count"] == 0
+    assert out["samples"] == 0
+
+
+def test_load_limit_controls_window(setup_test_db):
+    """review L1：limit 决定观测窗口（不被默认 max_samples=500 再截断）。"""
+    sid = "s-waste-db-5"
+    ensure_session(setup_test_db, sid)
+    _seed(
+        sid,
+        [
+            (10000, 9000, 1000, None),
+            (10000, 0, 61_000, None),
+            (10000, 9000, 121_000, None),
+        ],
+    )
+
+    # 全量：A(9000)→B(0) 计 1 次 miss
+    assert load_session_cache_waste(sid)["miss_count"] == 1
+    # limit=2：只看最近两条（B→C，missed=1000 ≤ 噪声地板）→ 0
+    out = load_session_cache_waste(sid, limit=2)
+    assert out["samples"] == 2
+    assert out["miss_count"] == 0
