@@ -1092,16 +1092,17 @@ class AgentTool(BaseTool):
         """M3.1: 角色 → 子代理工具注册表。
 
         - explore / plan：只读白名单（历史行为）；
-        - general-purpose：只读 + 写/编辑/补丁/命令（全部受 ToolPolicy、
-          工作区隔离与审批门禁约束）；
-        - DB profile：从子代理可用全集中按 profile.tools 白名单过滤；
-          tools 缺省（None）→ 只读，显式空列表 → 无工具。
+        - general-purpose：只读 + 写/编辑/补丁/命令（ToolPolicy / 工作区隔离 / 审批门禁约束）；
+        - DB profile：按 profile.tools 白名单从子代理可用全集过滤；tools 缺省 → 只读，显式空列表 → 无工具。
         """
         if role.kind in ("explore", "plan"):
             return build_readonly_tool_registry(self._policy)
 
+        # 2026-12-28 P2-3/评审 M4: bash 引导按最终工具面追加（过滤后不宣传不存在的工具）。
+        from .tool_bundles import apply_structured_tool_bash_guidance
         full = self._build_full_registry()
         if role.kind == "general":
+            apply_structured_tool_bash_guidance(full)
             return full
 
         allowed = role.profile.get("tools") if role.profile else None
@@ -1117,14 +1118,13 @@ class AgentTool(BaseTool):
                     filtered.register(tool)
         filtered._owned_workspace_root = getattr(full, "_owned_workspace_root", None)  # noqa: SLF001
         filtered._resolved_policy = getattr(full, "_resolved_policy", None)  # noqa: SLF001
+        apply_structured_tool_bash_guidance(filtered)
         return filtered
 
     def _build_full_registry(self) -> ToolRegistry:
         """只读全集 + 写/编辑/补丁/命令（同一隔离策略与 scratch 根）。"""
         readonly = build_readonly_tool_registry(self._policy)
-        policy = getattr(readonly, "_resolved_policy", None) or _subagent_policy(
-            self._policy
-        )[0]
+        policy = getattr(readonly, "_resolved_policy", None) or _subagent_policy(self._policy)[0]
         registry = ToolRegistry()
         for name in readonly.list_names():
             tool = readonly.get(name)

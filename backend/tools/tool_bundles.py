@@ -684,6 +684,10 @@ def _apply_structured_tool_bash_guidance(registry: Any) -> None:
         logger.debug("bash 结构化工具引导追加失败", exc_info=True)
 
 
+#: 公开别名（跨模块复用：agent_tool 子代理 registry 按最终工具面追加引导）。
+apply_structured_tool_bash_guidance = _apply_structured_tool_bash_guidance
+
+
 def install_default_bundles(
     registry: Any,
     policy: Any,
