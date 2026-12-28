@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   rollback: vi.fn(),
   canRollback: vi.fn(),
   onStateChanged: vi.fn(),
+  readReleaseNotes: vi.fn(),
 }));
 
 type StatePayload = Extract<UpdateStateChangedEvent, { type: 'state' }>['state'];
@@ -61,6 +62,7 @@ beforeEach(() => {
   mocks.install.mockReset().mockResolvedValue(undefined);
   mocks.rollback.mockReset().mockResolvedValue(undefined);
   mocks.canRollback.mockReset().mockResolvedValue({ allowed: false });
+  mocks.readReleaseNotes.mockReset().mockResolvedValue(null);
   mocks.onStateChanged
     .mockReset()
     .mockImplementation((handler: (event: UpdateStateChangedEvent) => void) => {
@@ -76,6 +78,9 @@ beforeEach(() => {
       rollback: mocks.rollback,
       canRollback: mocks.canRollback,
       onStateChanged: mocks.onStateChanged,
+    },
+    changelogAPI: {
+      readReleaseNotes: mocks.readReleaseNotes,
     },
   };
 });
@@ -320,6 +325,67 @@ describe('UpdateDialog', () => {
     renderDialog();
     await emitState({ type: 'state', state });
     await screen.findByTestId('update-dialog');
+  });
+
+  it('本地 release-notes 优先于远端 releaseNotes 展示（Markdown 渲染）', async () => {
+    mocks.readReleaseNotes.mockResolvedValue(
+      '# Sage v1.2.0\n\n## ✨ 新功能\n\n- 用户友好的本地说明条目',
+    );
+    renderDialog();
+    await emitState({
+      type: 'state',
+      state: updateState({
+        updateAvailable: true,
+        availableUpdate: { version: '1.2.0', releaseNotes: 'GitHub 通用模板正文' },
+        pendingUpdate: null,
+      }),
+    });
+    expect(await screen.findByText('用户友好的本地说明条目')).toBeInTheDocument();
+    expect(mocks.readReleaseNotes).toHaveBeenCalledWith('1.2.0');
+    expect(screen.queryByText('GitHub 通用模板正文')).not.toBeInTheDocument();
+  });
+
+  it('本地说明缺失时回退到远端 releaseNotes', async () => {
+    mocks.readReleaseNotes.mockResolvedValue(null);
+    renderDialog();
+    await emitState({
+      type: 'state',
+      state: updateState({
+        updateAvailable: true,
+        availableUpdate: { version: '1.2.0', releaseNotes: 'GitHub 通用模板正文' },
+        pendingUpdate: null,
+      }),
+    });
+    expect(await screen.findByText('GitHub 通用模板正文')).toBeInTheDocument();
+  });
+
+  it('版本切换时清空上一版本的本地说明（不残留、竞态取消）', async () => {
+    mocks.readReleaseNotes.mockImplementation((version: string) => {
+      if (version === '1.2.0') return Promise.resolve('# old\n\n旧版本本地说明');
+      // 1.3.0 的本地说明永不返回——模拟慢加载/缺失
+      return new Promise<string | null>(() => undefined);
+    });
+    renderDialog();
+    await emitState({
+      type: 'state',
+      state: updateState({
+        updateAvailable: true,
+        availableUpdate: { version: '1.2.0' },
+        pendingUpdate: null,
+      }),
+    });
+    expect(await screen.findByText('旧版本本地说明')).toBeInTheDocument();
+
+    await emitState({
+      type: 'state',
+      state: updateState({
+        updateAvailable: true,
+        availableUpdate: { version: '1.3.0', releaseNotes: '新版本远端说明' },
+        pendingUpdate: null,
+      }),
+    });
+    expect(await screen.findByText('新版本远端说明')).toBeInTheDocument();
+    expect(screen.queryByText('旧版本本地说明')).not.toBeInTheDocument();
   });
 
   it('挂载时经 updates.getState() hydration 已有可用更新 (2026-12-22)', async () => {

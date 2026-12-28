@@ -154,6 +154,23 @@ jobs:
           path: release/components/*
           if-no-files-found: warn
 
+      # 用户友好 release-notes：tag 提交缺本版说明时用 CHANGELOG.md 即时生成草稿
+      # （review PR 在 tag 之后才合并，赶不上本次构建）；随 extraResources 打进安装包。
+      - name: Ensure user-friendly release notes exist
+        shell: bash
+        run: |
+          VERSION="${TAG_NAME#v}"
+          FILE="release-notes/v${VERSION}.md"
+          if [ -f "$FILE" ]; then
+            echo "✓ Release notes present at tag: $FILE"
+          else
+            echo "⚠ $FILE missing at tag — generating draft from CHANGELOG.md"
+            node scripts/generate-release-notes.mjs "$VERSION" \
+              || echo "::warning::failed to generate release notes; falling back to generic release body"
+          fi
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+
       - name: Build frontend + Electron
         run: npm run electron:build
 
@@ -305,6 +322,23 @@ jobs:
         shell: bash
         run: bash scripts/download-models.sh
 
+      # 用户友好 release-notes：tag 提交缺本版说明时用 CHANGELOG.md 即时生成草稿
+      # （review PR 在 tag 之后才合并，赶不上本次构建）；随 extraResources 打进安装包。
+      - name: Ensure user-friendly release notes exist
+        shell: bash
+        run: |
+          VERSION="${TAG_NAME#v}"
+          FILE="release-notes/v${VERSION}.md"
+          if [ -f "$FILE" ]; then
+            echo "✓ Release notes present at tag: $FILE"
+          else
+            echo "⚠ $FILE missing at tag — generating draft from CHANGELOG.md"
+            node scripts/generate-release-notes.mjs "$VERSION" \
+              || echo "::warning::failed to generate release notes; falling back to generic release body"
+          fi
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+
       - name: Build frontend + Electron
         run: npm run electron:build
 
@@ -349,6 +383,53 @@ jobs:
     needs: [build-windows, build-windows-cython]
     runs-on: ubuntu-latest
     steps:
+      # 组合 Release 正文需要仓库内的 release-notes/ 与 scripts/。
+      - name: Checkout (for release-notes)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.12'
+
+      - name: Ensure user-friendly release notes exist
+        shell: bash
+        run: |
+          VERSION="${TAG_NAME#v}"
+          FILE="release-notes/v${VERSION}.md"
+          if [ -f "$FILE" ]; then
+            echo "✓ Release notes present at tag: $FILE"
+          else
+            echo "⚠ $FILE missing at tag — generating draft from CHANGELOG.md"
+            node scripts/generate-release-notes.mjs "$VERSION" \
+              || echo "::warning::failed to generate release notes; falling back to generic release body"
+          fi
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+
+      # Release 正文 = win7 模板（下载表/前置/排查/风险）+ 用户友好 release-notes；
+      # notes 缺失（或无用户可见变更被跳过）时退回 win7 模板本体，不阻断发布。
+      - name: Build GitHub Release body
+        shell: bash
+        run: |
+          VERSION="${TAG_NAME#v}"
+          if [ -f "release-notes/v${VERSION}.md" ]; then
+            node scripts/build-release-body.mjs \
+              --tag "${TAG_NAME}" \
+              --variant win7 \
+              --repo "${REPO}" \
+              --out release-body.md
+          else
+            echo "::warning::release notes missing — using generic win7 release body"
+            printf '## Sage %s (Win7 LTS) — Windows 7 SP1 x64 ONLY\n\nSee [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md) for details.\n' \
+              "${TAG_NAME}" "${REPO}" "${TAG_NAME}" > release-body.md
+          fi
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+
       - name: Download Source installer artifact
         uses: actions/download-artifact@v4
         with:
@@ -395,41 +476,7 @@ jobs:
             artifacts/**/*.exe
             artifacts/components/**/*
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
-          body: |
-            ## Sage ${{ github.ref_name }} (Win7 LTS) — Windows 7 SP1 x64 ONLY
-
-            > ⚠️ **此版本专为 Windows 7 SP1 x64 设计**。
-            > Win10+ 用户请改用 [main release](https://github.com/${{ github.repository }}/releases)。
-
-            > **Tier**: ${{ contains(github.ref_name, '-alpha') && 'ALPHA' || contains(github.ref_name, '-beta') && 'BETA' || contains(github.ref_name, '-rc') && 'RELEASE CANDIDATE' || 'STABLE' }}
-            > ${{ contains(github.ref_name, '-alpha') && '⚠️ 仅供 Sage 贡献者使用。' || contains(github.ref_name, '-beta') && '⚠️ 公开测试版。' || contains(github.ref_name, '-rc') && '✅ 准稳定版。' || '✅ 稳定版，推荐 Win7 用户升级。' }}
-
-            ### Downloads — Win7 LTS 提供三个版本
-
-            | File | 模式 | 备注 |
-            | --- | --- | --- |
-            | `Sage-Setup-*-win7.exe` | 源码模式 | ✅ **推荐**，含内置模型，离线即开即用 |
-            | `Sage-Setup-*-win7-core.exe` | 源码模式（无模型） | 轻量；安装后需通过设置页「组件管理」或 SageDoctor 导入 `.sagepkg` 以启用语义检索/OCR |
-            | `Sage-Setup-*-win7-cython.exe` | Cython 代码保护 | ⚠️ **实验性**，代码保护但有打包风险 |
-            | `embedding-bge-small-zh-*.sagepkg` | 离线组件包 | 配合 core 包必选；语义嵌入模型，签名可在设置页「组件管理」导入 |
-            | `ocr-models-ppocr-*.sagepkg` | 离线组件包 | 可选；OCR 模型组件包 |
-
-            如果不确定该选哪个，请优先使用源码模式（`-win7.exe`，无 `-cython` / `-core` 后缀）。
-
-            ### Win7 前置
-
-            - **KB3033929** (SHA-2 代码签名支持, 2016 年发布) — Win7 SP1 必装, 否则 Sage.exe 启动被拒
-            - x64 only (Electron 21 不支持 Win7 32-bit)
-
-            ### 启动失败排查
-
-            启动后白屏/闪退？Sage 在 `%AppData%\Sage\diagnostic-*.log` 写入诊断报告，
-            请将最近一份附到 GitHub Issue。
-
-            ### 风险声明
-
-            ⚠️ 本分支基于 EOL 技术栈 (Electron 21.4.4 + Python 3.8 + Chromium 106)。
-            详见 [`docs/technical/31-win7-lts.md`](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/technical/31-win7-lts.md) §6。
+          body_path: release-body.md
           # draft: true — 人工 review release notes 后再 publish
           draft: true
           generate_release_notes: true
