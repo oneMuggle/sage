@@ -240,3 +240,46 @@ async def test_retry_returns_none_when_plan_missing_or_empty(plan_value):
         )
 
     assert result is None
+
+
+class TestSessionReferences:
+    """P3-T1：降级注入块纳入 preflight 的相关历史会话线索。"""
+
+    def test_session_references_section_rendered(self):
+        block = build_downgrade_fact_block(
+            {
+                "session_references": [
+                    {
+                        "session_id": "abc-123",
+                        "title": "Sage项目优化建议",
+                        "snippet": "分析这个项目并给出优化建议",
+                    }
+                ]
+            }
+        )
+        assert "相关历史会话" in block
+        assert "Sage项目优化建议" in block
+        assert "abc-123" in block
+        assert "分析这个项目并给出优化建议" in block
+        assert "session_read" in block
+
+    def test_session_references_only_still_injects(self):
+        block = build_downgrade_fact_block(
+            {"session_references": [{"session_id": "s1", "title": "T1"}]}
+        )
+        assert "相关历史会话" in block
+        assert "（会话 s1）" in block
+
+    def test_session_references_cap_and_tolerance(self):
+        refs = [
+            {"session_id": f"s{i}", "title": f"T{i}", "snippet": f"snip{i}"}
+            for i in range(4)
+        ] + ["bad-entry", {"title": "", "session_id": ""}]
+        block = build_downgrade_fact_block({"session_references": refs})
+        assert "T0" in block
+        assert "T2" in block
+        assert "T3" not in block  # 最多 3 条
+
+    def test_empty_or_invalid_session_references_no_section(self):
+        assert build_downgrade_fact_block({"session_references": []}) == ""
+        assert build_downgrade_fact_block({"session_references": "oops"}) == ""
