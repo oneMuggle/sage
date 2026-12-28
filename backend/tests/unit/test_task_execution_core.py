@@ -55,7 +55,12 @@ CREATE TABLE autonomous_goals (
     recoverable_at TEXT,
     progress_updated_at TEXT,
     progress_reminded_at TEXT,
-    fresh_context INTEGER NOT NULL DEFAULT 0
+    fresh_context INTEGER NOT NULL DEFAULT 0,
+    contract TEXT,
+    require_acceptance INTEGER NOT NULL DEFAULT 0,
+    delivery_summary TEXT,
+    acceptance_feedback TEXT,
+    approved_digest TEXT
 )
 """
 

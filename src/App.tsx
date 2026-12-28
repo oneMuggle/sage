@@ -15,7 +15,11 @@ import { UpdateDialog } from './components/UpdateDialog';
 import { loadCurrentSessionId } from './entities/session/storage';
 import { onOpenFeedbackRequest } from './features/feedback/feedbackMenu';
 import { useSettingsStore } from './features/manage-settings/settingsStore';
-import { focusOrchThread, onOrchNotifyClick } from './features/orch-notify/orchNotify';
+import {
+  focusOrchThread,
+  onGoalNotifyClick,
+  onOrchNotifyClick,
+} from './features/orch-notify/orchNotify';
 import { onSessionNotifyClick } from './features/send-message/sessionNotify';
 import { Chat } from './pages/Chat';
 import { Welcome } from './pages/Welcome';
@@ -47,9 +51,7 @@ const Office = lazy(() => import('./pages/Office').then((m) => ({ default: m.Off
 const Orchestration = lazy(() =>
   import('./pages/Orchestration').then((m) => ({ default: m.Orchestration })),
 );
-const HiveRooms = lazy(() =>
-  import('./pages/HiveRooms').then((m) => ({ default: m.HiveRooms })),
-);
+const HiveRooms = lazy(() => import('./pages/HiveRooms').then((m) => ({ default: m.HiveRooms })));
 const ScheduledTasks = lazy(() =>
   import('./pages/ScheduledTasks').then((m) => ({ default: m.ScheduledTasks })),
 );
@@ -247,6 +249,22 @@ function OrchNotifyBridge() {
   return null;
 }
 
+// 2026-12-28 v56：闲时目标通知点击 → 深链到目标详情页。
+// 主进程 'sage:event:goal-notify-click' 回发 {goalId}（待验收/阻塞/完成等终态通知）。
+function GoalNotifyBridge() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const unlisten = onGoalNotifyClick((payload) => {
+      if (!payload.goalId) return;
+      navigate(`/goals/${encodeURIComponent(payload.goalId)}`);
+    });
+    return () => {
+      void unlisten?.then((fn) => fn?.());
+    };
+  }, [navigate]);
+  return null;
+}
+
 // 2026-10-29 (Phase 1.11): 帮助菜单「反馈问题...」→ 主进程回发事件 →
 // 跳转 /feedback。与 SessionNotifyBridge 同构。
 function FeedbackMenuBridge() {
@@ -338,6 +356,7 @@ function App() {
         <AppStartupSettings />
         <SessionNotifyBridge />
         <OrchNotifyBridge />
+        <GoalNotifyBridge />
         <FeedbackMenuBridge />
         <PetSettingsBridge />
         <PetFocusBridge />

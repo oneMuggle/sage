@@ -56,7 +56,7 @@ def test_migration_registered_and_idempotent():
 
     versions = [v for v, _, _ in MIGRATIONS]
     assert versions == sorted(versions)
-    assert versions[-1] == 55
+    assert versions[-1] == 56
     assert "hive_rooms" in {name for _, name, _ in MIGRATIONS}
     assert "hive_seat_cursors" in {name for _, name, _ in MIGRATIONS}
 

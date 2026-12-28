@@ -36,6 +36,22 @@ export function onOrchNotifyClick(
   ).catch(() => undefined);
 }
 
+/** v56：闲时目标通知点击载荷（主进程 'sage:event:goal-notify-click' 回发）。 */
+export interface GoalNotifyClickPayload {
+  goalId: string;
+}
+
+/** v56：闲时目标通知点击 → 回调（导航由调用方负责：/goals/{goalId}）。 */
+export function onGoalNotifyClick(
+  handler: (payload: GoalNotifyClickPayload) => void,
+): Promise<UnlistenFn | undefined> | undefined {
+  const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  if (!api?.listen) return undefined;
+  return listen<GoalNotifyClickPayload>('goal-notify-click', ({ payload }) =>
+    handler(payload),
+  ).catch(() => undefined);
+}
+
 /**
  * 把点击载荷写进编排定位 store + 右侧面板状态。
  *

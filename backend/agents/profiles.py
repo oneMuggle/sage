@@ -22,6 +22,7 @@ from backend.domain.tool_names import (
     DESIGN_TOOLS,
     EXEC_TOOLS,
     GIT_TOOLS,
+    GOAL_TOOLS,
     JOURNAL_TOOLS,
     LITERATURE_TOOLS,
     MEMORY_TOOLS,
@@ -230,6 +231,11 @@ _PRIMARY_SEED_TOOLS = (
     # 与 SCHEDULE_TOOLS 同属"持久化未来行为"族，coordinator-only，
     # 子代理白名单严禁纳入（无人值守续跑不得改写计划）。
     *OFF_PEAK_TOOLS,
+    # 2026-12-28 v56 goal-lifecycle P0：目标立项提案工具 goal_draft —— 在
+    # 对话里把与用户敲定的目标/约束/计划结构化成立项提案（落 goal_proposals，
+    # 用户点「确认立项」才创建 Goal）。WRITE_LOCAL；coordinator-only，
+    # 子代理白名单严禁纳入（无人值守续跑不得改写计划，同 OFF_PEAK_TOOLS）。
+    *GOAL_TOOLS,
     # 2026-10-27 feat/zotero-llm-visible: MCP 工具命名空间通配。primary 作为
     # 用户交互入口，必须能看见运行期注册的 MCP 工具（Zotero 文献库 /
     # drawio 图表等）—— 此前白名单只认内置精确名与插件通配，``mcp__*``

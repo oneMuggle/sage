@@ -118,6 +118,7 @@ from backend.data.migrations.v54_hive_rooms import _v54_hive_rooms
 from backend.data.migrations.v55_hive_seat_cursors import (
     _v55_hive_seat_cursors,
 )
+from backend.data.migrations.v56_goal_lifecycle import _v56_goal_lifecycle
 
 logger = logging.getLogger(__name__)
 
@@ -771,6 +772,7 @@ register_migration(
 )
 register_migration(54, "hive_rooms", _v54_hive_rooms)
 register_migration(55, "hive_seat_cursors", _v55_hive_seat_cursors)
+register_migration(56, "goal_lifecycle", _v56_goal_lifecycle)
 
 
 def ensure_version_table(conn: Any) -> None:

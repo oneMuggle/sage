@@ -78,6 +78,8 @@ export const GOAL_STATUS_MAP: Readonly<Record<GoalStatus, TaskCenterStatus>> = {
   waiting: 'paused',
   blocked: 'awaiting_approval',
   disarmed: 'paused',
+  // v56：待验收 —— 需用户拍板，任务中心按「待确认」展示。
+  awaiting_acceptance: 'awaiting_approval',
   completed: 'succeeded',
   failed: 'failed',
   cancelled: 'cancelled',
@@ -529,6 +531,8 @@ export function normalizeGoalTask(goal: Goal): UnifiedTaskEntry | null {
       degradation: goal.degradation_level,
       round: goal.current_round,
       reasonCode: goal.status_reason?.code ?? null,
+      // v56：原始目标状态 —— resume 动作据此选择 startGoal / resumeGoal
+      goalStatus: goal.status,
     },
   };
 }

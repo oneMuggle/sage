@@ -121,6 +121,10 @@ def normalize_quality_gates(raw: Any) -> List[Dict[str, Any]]:
         description = item.get("description")
         if description:
             entry["description"] = str(description)
+        # v56：门禁可选 cwd（默认由调用方解析目标会话工作区）。
+        cwd = item.get("cwd")
+        if isinstance(cwd, str) and cwd.strip():
+            entry["cwd"] = cwd.strip()
         normalized.append(entry)
         if len(normalized) >= MAX_GATES:
             break
@@ -159,10 +163,14 @@ async def run_quality_gates(
 async def _run_one_gate(
     gate: Dict[str, Any], cwd: Optional[str] = None
 ) -> GateResult:
-    """执行单条门禁；任何异常收口为失败结果。"""
+    """执行单条门禁；任何异常收口为失败结果。
+
+    v56：单条门禁的 ``cwd`` 优先于调用方给的默认 cwd。
+    """
     command = gate["command"]
     description = gate.get("description", "")
     timeout = float(gate.get("timeout_s", DEFAULT_GATE_TIMEOUT_SECONDS))
+    gate_cwd = gate.get("cwd") or cwd
     started = time.monotonic()
 
     def _failed(tail: str) -> GateResult:
@@ -180,7 +188,7 @@ async def _run_one_gate(
             command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            cwd=cwd,
+            cwd=gate_cwd,
         )
     except Exception as exc:  # noqa: BLE001 — 门禁执行器绝不抛错
         return _failed(f"{type(exc).__name__}: {exc}")

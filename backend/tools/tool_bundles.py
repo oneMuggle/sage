@@ -554,6 +554,14 @@ def _install_off_peak(ctx: ToolInstallContext) -> None:
     )
 
 
+def _install_goal(ctx: ToolInstallContext) -> None:
+    # v56 goal-lifecycle P0: 目标立项提案工具 goal_draft（WRITE_LOCAL）——
+    # 只落 goal_proposals 提案，用户点「确认立项」才创建 Goal。
+    from .goal_tool import GoalDraftTool
+
+    ctx.registry.register(GoalDraftTool(policy=ctx.policy))
+
+
 #: 内置工具的完整清单。**顺序即注册顺序**，与 R80 之前的平铺实现逐项对齐。
 BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("shell", _install_shell),
@@ -596,6 +604,7 @@ BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("literature", _install_literature),
     ToolBundle("research_pipeline", _install_research_pipeline),
     ToolBundle("off_peak", _install_off_peak),
+    ToolBundle("goal", _install_goal),
 )
 
 

@@ -29,6 +29,14 @@ export interface OrchNotifyClickTarget {
 /** 主进程回发的 IPC 事件名（渲染进程 listen 用；preload 走通用 sage:event:* 通道）。 */
 export const ORCH_NOTIFY_CLICK_EVENT = 'sage:event:orch-notify-click';
 
+/** v56 goal-lifecycle：闲时目标通知点击事件（渲染进程导航 /goals/{goalId}）。 */
+export const GOAL_NOTIFY_CLICK_EVENT = 'sage:event:goal-notify-click';
+
+/** 闲时目标通知点击载荷。 */
+export interface GoalNotifyClickTarget {
+  goalId: string;
+}
+
 /** 通知标题 / 正文的截断上限（与 M4.3a 之前的内联实现一致）。 */
 const TITLE_MAX_CHARS = 120;
 const BODY_MAX_CHARS = 200;
@@ -75,7 +83,8 @@ export function showPendingNotification(
   const title = (item.title ?? '').slice(0, TITLE_MAX_CHARS);
   const body = (item.body ?? '').slice(0, BODY_MAX_CHARS);
 
-  // 只有带 run_id 的编排通知才有深链；其余队列保持"仅展示"语义。
+  // 只有带 run_id 的编排通知才有深链；v56 起带 goal_id 的闲时目标通知
+  // 点击深链到 /goals/{goalId}；其余队列保持"仅展示"语义。
   let onClick: (() => void) | undefined;
   if (item.run_id) {
     const target = toClickTarget(item);
@@ -86,6 +95,16 @@ export function showPendingNotification(
       win.show();
       win.focus();
       win.webContents.send(ORCH_NOTIFY_CLICK_EVENT, target);
+    };
+  } else if (item.goal_id) {
+    const goalTarget: GoalNotifyClickTarget = { goalId: item.goal_id };
+    onClick = () => {
+      const win = getWindow();
+      if (!win || win.isDestroyed()) return;
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      win.webContents.send(GOAL_NOTIFY_CLICK_EVENT, goalTarget);
     };
   }
 

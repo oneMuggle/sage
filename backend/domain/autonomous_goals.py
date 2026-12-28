@@ -34,6 +34,9 @@ class GoalStatus(str, Enum):
     #: G12：LLM 配额/限流（非普通失败）——到达 recoverable_at 后自动回 PENDING，
     #: 不计入同因失败熔断。
     USAGE_LIMITED = "usage_limited"
+    #: v56：完成判定满足但 require_acceptance=true —— 等用户验收（accept → COMPLETED，
+    #: reject(feedback) → PENDING 并把反馈注入下一轮）。
+    AWAITING_ACCEPTANCE = "awaiting_acceptance"
     COMPLETED = "completed"      # 已完成
     FAILED = "failed"            # 失败
     CANCELLED = "cancelled"      # 已取消
@@ -77,6 +80,8 @@ class GoalReasonCode:
     GATE_FAILED = "gate-failed"
     #: G9：目标显式进入等待（wait_on 屏障）。
     WAIT = "wait"
+    #: v56：长轮落在时间窗外，暂停等窗口（不再是"无原因暂停"）。
+    OUT_OF_WINDOW = "out-of-window"
 
 
 class PricingTier(str, Enum):
@@ -135,6 +140,56 @@ class TimeWindow:
             min_pricing_tier=PricingTier(data.get("min_pricing_tier", "off_peak")),
             timezone=data.get("timezone", LOCAL_TIMEZONE),
         )
+
+
+@dataclass
+class GoalContract:
+    """完成契约（v56，对标 hermes Completion Contract 五字段）。
+
+    契约同时进入 Planner 的每轮请求与 verifier 判定 prompt：用户与 AI 在
+    立项前敲定的"做什么 / 怎么验 / 什么不能做 / 边界在哪 / 何时止损"。
+    所有字段可空；全空时序列化为 None（不落库噪音）。
+    """
+
+    outcome: str = ""
+    verification: str = ""
+    constraints: str = ""
+    boundaries: str = ""
+    stop_when: str = ""
+
+    def is_empty(self) -> bool:
+        return not any(
+            value.strip()
+            for value in (
+                self.outcome,
+                self.verification,
+                self.constraints,
+                self.boundaries,
+                self.stop_when,
+            )
+        )
+
+    def to_dict(self) -> Dict[str, str]:
+        return {
+            "outcome": self.outcome,
+            "verification": self.verification,
+            "constraints": self.constraints,
+            "boundaries": self.boundaries,
+            "stop_when": self.stop_when,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Optional[Dict[str, Any]]) -> Optional[GoalContract]:
+        if not isinstance(data, dict):
+            return None
+        contract = cls(
+            outcome=str(data.get("outcome") or ""),
+            verification=str(data.get("verification") or ""),
+            constraints=str(data.get("constraints") or ""),
+            boundaries=str(data.get("boundaries") or ""),
+            stop_when=str(data.get("stop_when") or ""),
+        )
+        return None if contract.is_empty() else contract
 
 
 @dataclass
@@ -362,6 +417,18 @@ class Goal:
     #: 上一轮结构化 handoff 组 prompt，不延续会话上下文。
     fresh_context: bool = False
 
+    #: v56：完成契约五字段（outcome/verification/constraints/boundaries/stop_when）。
+    contract: Optional[GoalContract] = None
+    #: v56：完成判定满足后进入 AWAITING_ACCEPTANCE 等用户验收
+    #: （False = 存量自动完成行为）。
+    require_acceptance: bool = False
+    #: v56：待验收时生成的确定性交付摘要（markdown）。
+    delivery_summary: Optional[str] = None
+    #: v56：最近一次验收驳回反馈（注入下一轮请求，消费后清空）。
+    acceptance_feedback: Optional[str] = None
+    #: v56：已确认目标定义的指纹（契约/检查点/门禁/描述/预算/时窗）。
+    approved_digest: Optional[str] = None
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -404,6 +471,11 @@ class Goal:
                 else None
             ),
             "fresh_context": self.fresh_context,
+            "contract": self.contract.to_dict() if self.contract else None,
+            "require_acceptance": self.require_acceptance,
+            "delivery_summary": self.delivery_summary,
+            "acceptance_feedback": self.acceptance_feedback,
+            "approved_digest": self.approved_digest,
         }
 
     @classmethod
@@ -454,4 +526,9 @@ class Goal:
                 else None
             ),
             fresh_context=bool(data.get("fresh_context", False)),
+            contract=GoalContract.from_dict(data.get("contract")),
+            require_acceptance=bool(data.get("require_acceptance", False)),
+            delivery_summary=data.get("delivery_summary"),
+            acceptance_feedback=data.get("acceptance_feedback"),
+            approved_digest=data.get("approved_digest"),
         )

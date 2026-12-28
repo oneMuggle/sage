@@ -123,6 +123,34 @@ def build_verifier_prompt(goal: Goal, checkpoint_report: CheckpointReport) -> st
     if not rounds:
         rounds.append("- （尚无历史轮次）")
 
+    # v56：完成契约五字段（非空项）是判定依据的一部分。
+    contract_lines: List[str] = []
+    contract = getattr(goal, "contract", None)
+    if contract is not None and not contract.is_empty():
+        for field_name, label in (
+            ("outcome", "成果"),
+            ("verification", "验收依据"),
+            ("constraints", "约束"),
+            ("boundaries", "边界"),
+            ("stop_when", "停损条件"),
+        ):
+            value = (getattr(contract, field_name) or "").strip()
+            if value:
+                contract_lines.append(f"- {label}：{_clip(value, 200)}")
+    contract_section = (
+        "\n## 完成契约\n" + "\n".join(contract_lines) + "\n"
+        if contract_lines
+        else "\n"
+    )
+
+    # v56 A3：无检查点目标 —— 指引 verifier 依据目标描述/契约与轮次证据判定。
+    no_checkpoint_rule = ""
+    if checkpoint_report.total == 0:
+        no_checkpoint_rule = (
+            "6. 该目标没有配置检查点：请依据「目标」描述（及完成契约）与"
+            "最近轮次的执行证据判定是否真正达成；证据不足以支撑时判 incomplete。\n"
+        )
+
     return f"""你是自主目标的完成度审计员。请只依据下面给出的证据，判断该目标是否真的达成。
 
 ## 目标
@@ -130,7 +158,7 @@ def build_verifier_prompt(goal: Goal, checkpoint_report: CheckpointReport) -> st
 - 描述：{_clip(goal.description, _MAX_DESCRIPTION_CHARS)}
 - 当前轮次：{goal.current_round}
 - 检查点完成度：{checkpoint_report.progress_percentage:.1f}%（通过 {checkpoint_report.passed}/{checkpoint_report.total}）
-
+{contract_section}
 ## 检查点审计清单
 {chr(10).join(checklist)}
 
@@ -144,7 +172,7 @@ def build_verifier_prompt(goal: Goal, checkpoint_report: CheckpointReport) -> st
    而证据只是一个空壳文件或桩实现），判 incomplete，并把该检查点 id 写进 blocked_checks。
 4. 若证据不足以判断，把 confidence 给到 0.6 以下 —— 弱判断不会否决完成判定。
 5. 不要因为"看起来差不多"就判 complete。
-
+{no_checkpoint_rule}
 只输出下面这个 JSON，不要任何额外文字：
 {{"is_complete": true, "confidence": 0.0, "reasoning": "一句话理由", "blocked_checks": []}}"""
 
