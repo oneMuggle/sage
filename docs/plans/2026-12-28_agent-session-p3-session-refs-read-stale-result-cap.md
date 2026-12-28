@@ -127,7 +127,23 @@ def _render_session_references(refs: Any) -> str
 - [x] T2 read 变更提示（`43407cb1c`）
 - [x] T3 结果帽 50KiB（`c1982e8e7`）
 - [x] 全量门禁：目标/回归 191 passed；ruff / py38 / silent-exceptions / architecture-check（file_tool 876/877）全绿
-- [ ] 代码评审（python-reviewer）→ 修复 → push + PR + CI → 合并 + win7 同步 + 归档 §259
+- [x] 代码评审（python-reviewer）→ 修复 `2931b7a71` → push + PR + CI → 合并 + win7 同步 + 归档 §259
+
+### 代码评审修复（2026-12-28）
+
+- **H1** 历史会话引用包 `<subagent_result trust="untrusted_data">` 围栏（`_fence_untrusted`，同
+  scout facts 约定）+ 字段空白/换行折叠为空格 + 单字段 ≤200 字截断（防伪造「必须遵守」小节）。
+- **H2** 降级 `apply_downgrade_facts` 调用改传完整 `preflight_context`（去掉
+  `preflight_has_output` 门控）——预检 None 时 `session_references`/事实账本仍注入；
+  重试判据保留 `preflight_has_output`；补路由级集成测试（preflight None + SessionReference
+  mock → 断言历史会话进入主上下文）。
+- **M1** 坏条目先过滤后计数（原 `refs[:3]` 先切后过滤会被坏项吃配额）。
+- **M2** `snippet == title`（resolver 语义）不重复渲染；title/snippet 限长。
+- **M3** 文档/注释/测试辅助值同步 50 KiB：`docs/technical/185-…` 三处数字、`agent.py` 两处
+  注释、`test_tool_result_cap._cap` 默认参数。
+- **L1** 变更提示与分页提示以换行分隔 + truncated+changed 组合测试；**L2** 无 session_id
+  不渲染空括号；**L3** 新 read 测试补 `SAGE_READ_DEDUP` 环境隔离、第三次重读断言与
+  dedup 关闭用例；**L4** `_read_changed` 行内注释。
 
 ## 风险评估
 
