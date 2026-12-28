@@ -175,9 +175,7 @@ export async function getGoalProposal(proposalId: string): Promise<GoalProposal>
 }
 
 /** v56：确认提案 → 创建目标（幂等） */
-export async function confirmGoalProposal(
-  proposalId: string,
-): Promise<ConfirmProposalResponse> {
+export async function confirmGoalProposal(proposalId: string): Promise<ConfirmProposalResponse> {
   return backendRequest<ConfirmProposalResponse>({
     method: 'POST',
     path: `${BASE}/proposals/${proposalId}/confirm`,

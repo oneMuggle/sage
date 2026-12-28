@@ -91,6 +91,8 @@ export function GoalDetailPage() {
   // v56：验收驳回反馈输入
   const [rejectFeedback, setRejectFeedback] = useState('');
   const [busyAction, setBusyAction] = useState<'accept' | 'reject' | 'checkpoints' | null>(null);
+  // v56：AI 生成检查点的覆盖确认（避免原生 dialog —— 项目禁令）
+  const [overwritePending, setOverwritePending] = useState(false);
 
   // Execution report state (loaded separately)
   const [report, setReport] = useState<{
@@ -421,6 +423,22 @@ export function GoalDetailPage() {
             </div>
           </CardHeader>
           <CardContent>
+            {overwritePending && (
+              <div className="flex items-center gap-2 mb-2 px-3 py-2 bg-warning/10 text-warning text-ui-xs rounded">
+                <span>将覆盖已有检查点（已确认的验收标准会被替换）。</span>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleGenerateCheckpoints(true)}
+                >
+                  确认覆盖
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setOverwritePending(false)}>
+                  取消
+                </Button>
+              </div>
+            )}
             {goal.checkpoints.length === 0 ? (
               <p className="text-ui-xs text-text-muted">
                 尚未配置检查点：完成判定将只由 verifier 依据目标描述判定（建议生成/补充检查点）。
@@ -629,15 +647,15 @@ export function GoalDetailPage() {
     }
   }
 
-  async function handleGenerateCheckpoints() {
+  async function handleGenerateCheckpoints(confirmedOverwrite = false) {
     if (!goalId || busyAction !== null) return;
     const hasExisting = (goal?.checkpoints.length ?? 0) > 0;
-    if (
-      hasExisting &&
-      !window.confirm('将覆盖已有检查点（已确认的验收标准会被替换），继续？')
-    ) {
+    if (hasExisting && !confirmedOverwrite) {
+      // 两步确认：先展示内联告警条，再点「确认覆盖」（不用原生 confirm）
+      setOverwritePending(true);
       return;
     }
+    setOverwritePending(false);
     setBusyAction('checkpoints');
     setError(null);
     try {

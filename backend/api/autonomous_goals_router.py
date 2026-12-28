@@ -99,7 +99,10 @@ def _validate_timezone_name(value: str) -> str:
     if name == "UTC":
         return "UTC"
     try:
-        from zoneinfo import ZoneInfo
+        try:
+            from zoneinfo import ZoneInfo  # py38-ok — ImportError 走下方 backports 兜底
+        except ImportError:  # pragma: no cover — py38 compat
+            from backports.zoneinfo import ZoneInfo
 
         ZoneInfo(name)
     except Exception as exc:  # noqa: BLE001 — 任意解析失败都是非法时区

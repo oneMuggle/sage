@@ -680,8 +680,7 @@ export function CreateGoalModal({ isOpen, onClose }: CreateGoalModalProps) {
           <div>
             <div className="flex items-center justify-between mb-1">
               <h4 className="text-sm font-medium">
-                验收检查点（{preview ? preview.checkpoints.length : 0}{' '}
-                项，完工判定以它们为准）
+                验收检查点（{preview ? preview.checkpoints.length : 0} 项，完工判定以它们为准）
               </h4>
               <Button
                 size="sm"

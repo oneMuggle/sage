@@ -7,7 +7,11 @@
  * - GoalGatesCard：质量门禁展示
  * - GoalAcceptanceFeedbackBanner：最近一次验收驳回反馈
  */
-import type { ExecutionCondition, GoalContract, QualityGate } from '../../entities/autonomous-goals/types';
+import type {
+  ExecutionCondition,
+  GoalContract,
+  QualityGate,
+} from '../../entities/autonomous-goals/types';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../shared/ui/Card';

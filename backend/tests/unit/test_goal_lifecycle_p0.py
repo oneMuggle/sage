@@ -31,10 +31,10 @@ from backend.domain.autonomous_goals import (
     GoalReasonCode,
     GoalStatus,
     TimeWindow,
-    compute_approved_digest,
 )
 from backend.domain.execution_conditions import ConditionType, ExecutionCondition
 from backend.services.checkpoint_manager import CheckpointReport
+from backend.services.goal_digest import compute_approved_digest
 from backend.services.goal_service import GoalService
 from backend.services.goal_verifier import VerifierVerdict
 from backend.utils.timezones import utc_now

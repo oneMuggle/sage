@@ -11,8 +11,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -534,36 +532,3 @@ class Goal:
             acceptance_feedback=data.get("acceptance_feedback"),
             approved_digest=data.get("approved_digest"),
         )
-
-
-def compute_approved_digest(goal: Goal) -> str:
-    """已确认目标定义的稳定指纹（v56）。
-
-    覆盖：名称/描述/契约/检查点定义（不含 verified 状态）/质量门禁/预算/
-    时窗/触发模式/条件/fresh_context。轮次推进不改这些字段，因此目标运行
-    期间 digest 恒定；用户编辑任一字段即变化（P1 计划漂移护栏的基线）。
-    """
-    payload = {
-        "name": goal.name,
-        "description": goal.description,
-        "contract": goal.contract.to_dict() if goal.contract else None,
-        "checkpoints": [
-            {
-                "type": c.type.value,
-                "description": c.description,
-                "verification_command": c.verification_command,
-                "file_path": c.file_path,
-                "expected_pattern": c.expected_pattern,
-                "weight": c.weight,
-            }
-            for c in goal.checkpoints
-        ],
-        "quality_gates": goal.quality_gates,
-        "budget": goal.budget.to_dict(),
-        "time_window": goal.time_window.to_dict(),
-        "trigger_mode": goal.trigger_mode.value,
-        "execution_conditions": [c.to_dict() for c in goal.execution_conditions],
-        "fresh_context": bool(goal.fresh_context),
-    }
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]

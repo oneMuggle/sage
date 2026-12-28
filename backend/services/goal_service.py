@@ -29,7 +29,6 @@ from backend.domain.autonomous_goals import (
     GoalReasonCode,
     GoalStatus,
     TimeWindow,
-    compute_approved_digest,
 )
 from backend.domain.execution_conditions import (
     ConditionType,
@@ -38,6 +37,7 @@ from backend.domain.execution_conditions import (
 )
 from backend.services.checkpoint_manager import CheckpointManager, CheckpointReport
 from backend.services.condition_evaluator import ConditionEvaluator
+from backend.services.goal_digest import compute_approved_digest
 from backend.services.goal_gates import (
     gate_fingerprint,
     gate_max_attempts_for,

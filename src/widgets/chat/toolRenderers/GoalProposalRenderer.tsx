@@ -95,7 +95,7 @@ export function GoalProposalRenderer({ tc }: { tc: ToolCall }) {
   const gates = Array.isArray(payload?.quality_gates) ? payload.quality_gates : [];
   const requireAcceptance = payload?.require_acceptance !== false;
 
-  const confirm = async () => {
+  const confirmProposal = async () => {
     if (!proposalId || state === 'confirming') return;
     setState('confirming');
     setErrorMessage(null);
@@ -109,7 +109,7 @@ export function GoalProposalRenderer({ tc }: { tc: ToolCall }) {
     }
   };
 
-  const dismiss = async () => {
+  const dismissProposal = async () => {
     if (!proposalId || state === 'dismissing') return;
     setState('dismissing');
     setErrorMessage(null);
@@ -216,7 +216,7 @@ export function GoalProposalRenderer({ tc }: { tc: ToolCall }) {
               <button
                 type="button"
                 disabled={state === 'confirming' || state === 'dismissing'}
-                onClick={() => void confirm()}
+                onClick={() => void confirmProposal()}
                 className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 py-0.5 text-primary hover:bg-primary/20 disabled:opacity-50"
               >
                 <Check className="w-3 h-3" aria-hidden="true" />
@@ -225,7 +225,7 @@ export function GoalProposalRenderer({ tc }: { tc: ToolCall }) {
               <button
                 type="button"
                 disabled={state === 'confirming' || state === 'dismissing'}
-                onClick={() => void dismiss()}
+                onClick={() => void dismissProposal()}
                 className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-text-muted hover:text-error disabled:opacity-50"
               >
                 <X className="w-3 h-3" aria-hidden="true" />
