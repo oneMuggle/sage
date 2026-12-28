@@ -14,6 +14,7 @@ import {
   type CoordinatorDisplayArgs,
 } from '../notificationCoordinator';
 import {
+  GOAL_NOTIFY_CLICK_EVENT,
   ORCH_NOTIFY_CLICK_EVENT,
   resolveOutboxDedupeKey,
   resolveOutboxNotificationKind,
@@ -125,6 +126,22 @@ describe('showPendingNotification', () => {
     showPendingNotification({ title: '⏰ 待办紧急' }, () => win as never, coordinator);
     expect(displayed[0].onClick).toBeUndefined();
     expect(win.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it('v56：带 goal_id 的闲时目标通知点击时回发目标深链锚点', () => {
+    const { coordinator, displayed } = makeCoordinator();
+    const win = makeWindow();
+    showPendingNotification(
+      { title: '⏳ 闲时目标待验收：整理文献', kind: 'goal', goal_id: 'goal_abc123' },
+      () => win as never,
+      coordinator,
+    );
+    expect(displayed[0].onClick).toBeTypeOf('function');
+    displayed[0].onClick?.();
+    expect(win.focus).toHaveBeenCalled();
+    expect(win.webContents.send).toHaveBeenCalledWith(GOAL_NOTIFY_CLICK_EVENT, {
+      goalId: 'goal_abc123',
+    });
   });
 
   it('窗口已销毁时点击不炸', () => {

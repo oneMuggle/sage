@@ -440,7 +440,15 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
         scheduled_items = [
             item for item in outbox_items if item.get("kind") == "scheduled_task"
         ]
-        goal_items = [item for item in outbox_items if item.get("kind") == "goal"]
+        # v56 A6：goal_progress（G13 进度提醒）与 goal 终态同属目标桶 ——
+        # 此前它漏出 named_kinds，被错误塞进 background_tasks 桶。
+        from backend.services.notification_outbox import GOAL_PROGRESS_KIND
+
+        goal_items = [
+            item
+            for item in outbox_items
+            if item.get("kind") in ("goal", GOAL_PROGRESS_KIND)
+        ]
         # Phase 1: 闲时任务终态通知独立成桶，Electron 有独立开关（不再混入后台桶）。
         off_peak_items = [
             item for item in outbox_items if item.get("kind") == "off_peak_task"
@@ -463,6 +471,7 @@ def build_router(get_service: Callable[[], SchedulerService | None]) -> APIRoute
             TODO_REMINDER_KIND,
             PROJECT_HEALTH_KIND,
         } | set(ORCH_RUN_KINDS)
+        named_kinds.add(GOAL_PROGRESS_KIND)
         background_items = [
             item for item in outbox_items if item.get("kind") not in named_kinds
         ]

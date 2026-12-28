@@ -20,6 +20,7 @@ from backend.domain.autonomous_goals import (
     ExecutionBudget,
     ExecutionRound,
     Goal,
+    GoalContract,
     GoalStatus,
     TimeWindow,
 )
@@ -53,9 +54,11 @@ class GoalRepository:
                     revision, boot_id, status_reason,
                     quality_gates, wait_on,
                     recoverable_at, progress_updated_at, progress_reminded_at,
-                    fresh_context
+                    fresh_context,
+                    contract, require_acceptance, delivery_summary,
+                    acceptance_feedback, approved_digest
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     goal.id,
@@ -110,6 +113,15 @@ class GoalRepository:
                         else None
                     ),
                     1 if goal.fresh_context else 0,
+                    (
+                        json.dumps(goal.contract.to_dict(), ensure_ascii=False)
+                        if goal.contract is not None
+                        else None
+                    ),
+                    1 if goal.require_acceptance else 0,
+                    goal.delivery_summary,
+                    goal.acceptance_feedback,
+                    goal.approved_digest,
                 ),
             )
             conn.commit()
@@ -159,6 +171,20 @@ class GoalRepository:
 
         return [self._row_to_goal(row) for row in cursor.fetchall()]
 
+    def count(self, status: Optional[GoalStatus] = None) -> int:
+        """v56：目标总数（分页 total 用真实 COUNT，不再拿 limit 截断的列表长度）。"""
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        if status:
+            cursor.execute(
+                "SELECT COUNT(*) AS n FROM autonomous_goals WHERE status = ?",
+                (status.value,),
+            )
+        else:
+            cursor.execute("SELECT COUNT(*) AS n FROM autonomous_goals")
+        row = cursor.fetchone()
+        return int(row["n"]) if row is not None else 0
+
     def update(self, goal: Goal) -> Goal:
         """更新目标"""
         conn = self.db.get_connection()
@@ -195,6 +221,11 @@ class GoalRepository:
                     progress_updated_at = ?,
                     progress_reminded_at = ?,
                     fresh_context = ?,
+                    contract = ?,
+                    require_acceptance = ?,
+                    delivery_summary = ?,
+                    acceptance_feedback = ?,
+                    approved_digest = ?,
                     revision = revision + 1
                 WHERE id = ?
                 """,
@@ -248,6 +279,15 @@ class GoalRepository:
                         else None
                     ),
                     1 if goal.fresh_context else 0,
+                    (
+                        json.dumps(goal.contract.to_dict(), ensure_ascii=False)
+                        if goal.contract is not None
+                        else None
+                    ),
+                    1 if goal.require_acceptance else 0,
+                    goal.delivery_summary,
+                    goal.acceptance_feedback,
+                    goal.approved_digest,
                     goal.id,
                 ),
             )
@@ -279,6 +319,8 @@ class GoalRepository:
                 status_reason = ?, quality_gates = ?, wait_on = ?,
                 recoverable_at = ?, progress_updated_at = ?,
                 progress_reminded_at = ?, fresh_context = ?,
+                contract = ?, require_acceptance = ?, delivery_summary = ?,
+                acceptance_feedback = ?, approved_digest = ?,
                 revision = revision + 1
             WHERE id = ? AND revision = ?
             """,
@@ -332,6 +374,15 @@ class GoalRepository:
                     else None
                 ),
                 1 if goal.fresh_context else 0,
+                (
+                    json.dumps(goal.contract.to_dict(), ensure_ascii=False)
+                    if goal.contract is not None
+                    else None
+                ),
+                1 if goal.require_acceptance else 0,
+                goal.delivery_summary,
+                goal.acceptance_feedback,
+                goal.approved_digest,
                 goal.id,
                 int(expected_revision),
             ),
@@ -507,6 +558,33 @@ class GoalRepository:
                 degradation_level,
                 goal_id,
             ),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+    def transition_to_awaiting_acceptance(
+        self, goal_id: str, delivery_summary: Optional[str]
+    ) -> bool:
+        """v56：完成判定满足且 require_acceptance=true 时迁入待验收（非终态）。
+
+        条件写入：仅当仍在执行态且目标要求人工验收。rowcount=0（并发修改/
+        不需要验收）返回 False，由调用方按原路径收口。
+        """
+        conn = self.db.get_connection()
+        cursor = conn.execute(
+            """
+            UPDATE autonomous_goals
+            SET status = 'awaiting_acceptance',
+                delivery_summary = ?,
+                completed_at = NULL,
+                acceptance_feedback = NULL,
+                status_reason = NULL,
+                revision = revision + 1
+            WHERE id = ?
+              AND status IN ('running', 'pending', 'paused')
+              AND require_acceptance = 1
+            """,
+            (delivery_summary, goal_id),
         )
         conn.commit()
         return cursor.rowcount > 0
@@ -1227,4 +1305,13 @@ class GoalRepository:
                 else None
             ),
             fresh_context=bool(row["fresh_context"]),
+            contract=(
+                GoalContract.from_dict(json.loads(row["contract"]))
+                if row["contract"]
+                else None
+            ),
+            require_acceptance=bool(row["require_acceptance"]),
+            delivery_summary=row["delivery_summary"],
+            acceptance_feedback=row["acceptance_feedback"],
+            approved_digest=row["approved_digest"],
         )

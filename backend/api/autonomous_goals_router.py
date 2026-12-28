@@ -19,16 +19,19 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, List, Optional
+import re
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from backend.domain.autonomous_goals import (
     BlockReason,
     Checkpoint,
+    CheckpointType,
     ExecutionBudget,
     Goal,
+    GoalContract,
     GoalStatus,
     TimeWindow,
 )
@@ -79,18 +82,124 @@ async def _execute_mutation(
 # ─── 请求/响应模型 ───────────────────────────────────────────────────
 
 
-class TimeWindowPayload(BaseModel):
-    """时间窗口配置"""
+#: HH:MM / YYYY-MM-DD 格式正则（v56 条件与时间窗 schema 级校验）。
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-    off_peak_start: str = Field(default="22:00", description="闲时开始 HH:MM")
-    off_peak_end: str = Field(default="06:00", description="闲时结束 HH:MM")
+
+def _validate_timezone_name(value: str) -> str:
+    """校验时区取值：``local`` | ``UTC`` | 合法 IANA 名称。"""
+    name = (value or "").strip()
+    if not name:
+        raise ValueError(
+            "timezone 不能为空；可用 'local' / 'UTC' / IANA 名称（如 Asia/Shanghai）"
+        )
+    if name.lower() == "local":
+        return "local"
+    if name == "UTC":
+        return "UTC"
+    try:
+        try:
+            from zoneinfo import ZoneInfo  # py38-ok — ImportError 走下方 backports 兜底
+        except ImportError:  # pragma: no cover — py38 compat
+            from backports.zoneinfo import ZoneInfo
+
+        ZoneInfo(name)
+    except Exception as exc:  # noqa: BLE001 — 任意解析失败都是非法时区
+        raise ValueError(
+            f"未知时区: {name}（可用 'local' / 'UTC' / IANA 名称）"
+        ) from exc
+    return name
+
+
+def _validate_condition_params(cond_type: str, params: Dict[str, Any]) -> None:
+    """v56：按条件类型校验 params（此前 params 完全自由 → 评估时炸/500）。"""
+    if not isinstance(params, dict):
+        raise ValueError("params 必须是对象")
+    if cond_type == "idle":
+        value = params.get("min_idle_minutes", 15)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))  # noqa: UP038 — py38 兼容
+            or value <= 0
+            or value > 24 * 60
+        ):
+            raise ValueError(
+                "idle 条件 min_idle_minutes 必须是 (0, 1440] 的数字"
+            )
+    elif cond_type == "time_window":
+        start = params.get("start", "22:00")
+        end = params.get("end", "06:00")
+        for label, value in (("start", start), ("end", end)):
+            if not isinstance(value, str) or not _HHMM_RE.match(value):
+                raise ValueError(
+                    f"time_window 条件 {label} 必须是 HH:MM（00:00-23:59）"
+                )
+        weekends = params.get("weekends_off_peak", True)
+        if not isinstance(weekends, bool):
+            raise ValueError(
+                "time_window 条件 weekends_off_peak 必须是布尔值"
+            )
+        holidays = params.get("holidays", [])
+        if not isinstance(holidays, list) or any(
+            not isinstance(h, str) or not _DATE_RE.match(h) for h in holidays
+        ):
+            raise ValueError(
+                "time_window 条件 holidays 必须是 YYYY-MM-DD 列表"
+            )
+    elif cond_type == "resource":
+        for key in ("max_cpu_pct", "max_memory_pct", "max_disk_pct"):
+            if key in params:
+                value = params[key]
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))  # noqa: UP038 — py38 兼容
+                    or not (0 < float(value) <= 100)
+                ):
+                    raise ValueError(
+                        f"resource 条件 {key} 必须是 (0, 100] 的数字"
+                    )
+    # no_active / manual：不需要参数（多余键忽略，保持向前兼容）
+
+
+class TimeWindowPayload(BaseModel):
+    """时间窗口配置（v56：HH:MM / 节假日 / 时区 schema 级校验）。"""
+
+    off_peak_start: str = Field(
+        default="22:00",
+        pattern=r"^([01]\d|2[0-3]):[0-5]\d$",
+        description="闲时开始 HH:MM",
+    )
+    off_peak_end: str = Field(
+        default="06:00",
+        pattern=r"^([01]\d|2[0-3]):[0-5]\d$",
+        description="闲时结束 HH:MM",
+    )
     weekends_off_peak: bool = Field(default=True, description="周末全天闲时")
     holidays: List[str] = Field(default_factory=list, description="节假日列表 YYYY-MM-DD")
-    min_pricing_tier: str = Field(default="off_peak", description="最低定价等级")
-    timezone: str = Field(default="Asia/Shanghai", description="时区")
+    min_pricing_tier: Literal["peak", "standard", "off_peak", "dynamic"] = Field(
+        default="off_peak", description="最低定价等级（保留兼容，不再参与执行判定）"
+    )
+    timezone: str = Field(
+        default="local",
+        description="时区: local | UTC | IANA 名称（如 Asia/Shanghai）",
+    )
 
     class Config:
         extra = "forbid"
+
+    @field_validator("holidays")
+    @classmethod
+    def _validate_holidays(cls, value: List[str]) -> List[str]:
+        for item in value:
+            if not isinstance(item, str) or not _DATE_RE.match(item):
+                raise ValueError("holidays 每项必须是 YYYY-MM-DD 格式")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _validate_timezone(cls, value: str) -> str:
+        return _validate_timezone_name(value)
 
 
 class BudgetPayload(BaseModel):
@@ -106,9 +215,9 @@ class BudgetPayload(BaseModel):
 
 
 class ExecutionConditionPayload(BaseModel):
-    """执行条件配置"""
+    """执行条件配置（v56：type 枚举约束 + params 按类型校验）。"""
 
-    type: str = Field(
+    type: Literal["idle", "time_window", "resource", "no_active", "manual"] = Field(
         description="条件类型: idle / time_window / resource / no_active / manual"
     )
     params: Dict[str, Any] = Field(
@@ -118,6 +227,11 @@ class ExecutionConditionPayload(BaseModel):
 
     class Config:
         extra = "forbid"
+
+    @model_validator(mode="after")
+    def _validate_params(self) -> ExecutionConditionPayload:
+        _validate_condition_params(self.type, self.params)
+        return self
 
 
 class QualityGatePayload(BaseModel):
@@ -135,9 +249,85 @@ class QualityGatePayload(BaseModel):
     description: Optional[str] = Field(
         default=None, max_length=200, description="人类可读说明"
     )
+    cwd: Optional[str] = Field(
+        default=None,
+        max_length=500,
+        description="门禁命令的执行目录（缺省用目标会话绑定工作区）",
+    )
 
     class Config:
         extra = "forbid"
+
+
+class CheckpointIn(BaseModel):
+    """v56：创建目标时随附的检查点（立项即定验收标准）。"""
+
+    id: Optional[str] = Field(default=None, max_length=64, description="检查点 ID（缺省自动生成）")
+    type: Literal["file", "command", "code", "custom"] = Field(
+        default="file", description="检查点类型"
+    )
+    description: str = Field(min_length=1, max_length=500, description="验收要求说明")
+    verification_command: Optional[str] = Field(
+        default=None, max_length=500, description="type=command 的验证命令"
+    )
+    file_path: Optional[str] = Field(
+        default=None, max_length=500, description="type=file 的校验文件路径"
+    )
+    expected_pattern: Optional[str] = Field(
+        default=None, max_length=500, description="期望模式（正则或字面量）"
+    )
+    weight: Optional[float] = Field(
+        default=None, gt=0, le=100, description="G13 加权权重（缺省 1.0）"
+    )
+
+    class Config:
+        extra = "forbid"
+
+    @model_validator(mode="after")
+    def _validate_required_fields(self) -> CheckpointIn:
+        if self.type == "command" and not (self.verification_command or "").strip():
+            raise ValueError("type=command 的检查点必须提供 verification_command")
+        if self.type == "file" and not (self.file_path or "").strip():
+            raise ValueError("type=file 的检查点必须提供 file_path")
+        return self
+
+    def to_domain(self) -> Checkpoint:
+        import uuid as _uuid
+
+        cp_id = (self.id or "").strip() or f"cp_{_uuid.uuid4().hex[:8]}"
+        return Checkpoint(
+            id=cp_id,
+            type=CheckpointType(self.type),
+            description=self.description.strip(),
+            verification_command=(self.verification_command or "").strip() or None,
+            file_path=(self.file_path or "").strip() or None,
+            expected_pattern=(self.expected_pattern or "").strip() or None,
+            verified=False,
+            weight=float(self.weight) if self.weight else 1.0,
+        )
+
+
+class ContractPayload(BaseModel):
+    """v56：完成契约五字段（对标 hermes Completion Contract）。"""
+
+    outcome: str = Field(default="", max_length=2000, description="成果：要达成什么")
+    verification: str = Field(default="", max_length=2000, description="验收依据：怎么验")
+    constraints: str = Field(default="", max_length=2000, description="约束：必须遵守")
+    boundaries: str = Field(default="", max_length=2000, description="边界：明确不可做")
+    stop_when: str = Field(default="", max_length=2000, description="停损条件：何时停止")
+
+    class Config:
+        extra = "forbid"
+
+    def to_domain(self) -> Optional[GoalContract]:
+        contract = GoalContract(
+            outcome=self.outcome.strip(),
+            verification=self.verification.strip(),
+            constraints=self.constraints.strip(),
+            boundaries=self.boundaries.strip(),
+            stop_when=self.stop_when.strip(),
+        )
+        return None if contract.is_empty() else contract
 
 
 class CreateGoalIn(BaseModel):
@@ -168,6 +358,18 @@ class CreateGoalIn(BaseModel):
         default=False,
         description="G14：每轮 prompt 只用不可变目标 + 上一轮结构化交接，不累积历史",
     )
+    checkpoints: List[CheckpointIn] = Field(
+        default_factory=list,
+        description="v56：立项即定的检查点（验收标准）",
+    )
+    contract: Optional[ContractPayload] = Field(
+        default=None,
+        description="v56：完成契约五字段（outcome/verification/constraints/boundaries/stop_when）",
+    )
+    require_acceptance: bool = Field(
+        default=False,
+        description="v56：完成判定满足后进入 AWAITING_ACCEPTANCE 等用户验收",
+    )
 
     class Config:
         extra = "forbid"
@@ -193,9 +395,11 @@ class UpdateGoalIn(BaseModel):
         default=None,
         description="确定性质量门禁（≤5 条，G8）；传空列表即清除",
     )
-    status: Optional[str] = Field(
+    # v56：移除 status 直写 —— 生命周期变更必须走 start/pause/cancel/block/
+    # resume/accept/reject 控制端点（直写会绕过 claim 释放/循环取消/通知）。
+    contract: Optional[ContractPayload] = Field(
         default=None,
-        pattern="^(pending|running|paused|waiting|completed|failed|cancelled|usage_limited)$",
+        description="v56：完成契约五字段（传全空对象即清除）",
     )
     fresh_context: Optional[bool] = Field(
         default=None,
@@ -280,6 +484,21 @@ class GoalOut(BaseModel):
     fresh_context: bool = Field(
         default=False, description="G14：fresh-context 模式开关"
     )
+    contract: Optional[Dict[str, Any]] = Field(
+        default=None, description="v56：完成契约五字段"
+    )
+    require_acceptance: bool = Field(
+        default=False, description="v56：完成后是否进入待验收"
+    )
+    delivery_summary: Optional[str] = Field(
+        default=None, description="v56：待验收交付摘要（确定性汇编）"
+    )
+    acceptance_feedback: Optional[str] = Field(
+        default=None, description="v56：最近一次验收驳回反馈"
+    )
+    approved_digest: Optional[str] = Field(
+        default=None, description="v56：已确认目标定义的指纹"
+    )
 
     @classmethod
     def from_goal(cls, goal: Goal) -> GoalOut:
@@ -317,6 +536,11 @@ class GoalOut(BaseModel):
                 else None
             ),
             fresh_context=goal.fresh_context,
+            contract=goal.contract.to_dict() if goal.contract else None,
+            require_acceptance=goal.require_acceptance,
+            delivery_summary=goal.delivery_summary,
+            acceptance_feedback=goal.acceptance_feedback,
+            approved_digest=goal.approved_digest,
         )
 
 
@@ -344,6 +568,8 @@ class ExecutionReportOut(BaseModel):
     duration_hours: float
     degradation_level: str
     last_error: Optional[str] = None
+    # v56：轮次明细（此前 service 返回但模型未声明 → 被丢弃）
+    rounds: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class GenerateCheckpointsOut(BaseModel):
@@ -403,6 +629,67 @@ class ContinuationStatusOut(BaseModel):
     last_continued_at: Optional[str] = None
 
 
+# ─── v56 提案 / 验收模型 ─────────────────────────────────────────────
+
+
+class ProposalPreviewIn(CreateGoalIn):
+    """v56：立项预览请求（创建输入 + 预览开关）。"""
+
+    generate_plan: bool = Field(
+        default=True, description="用 Planner 生成实施计划预览（只读，不执行）"
+    )
+    generate_checkpoints: bool = Field(
+        default=False, description="用 LLM 额外生成检查点（与手填合并去重）"
+    )
+
+
+class ProposalPreviewOut(BaseModel):
+    """v56：立项预览结果 —— 确认立项前给用户看的「计划 + 验收标准」。"""
+
+    warnings: List[str] = Field(default_factory=list)
+    checkpoints: List[CheckpointOut] = Field(default_factory=list)
+    quality_gates: List[Dict[str, Any]] = Field(default_factory=list)
+    plan: List[Dict[str, str]] = Field(default_factory=list)
+    within_window_now: bool = True
+    next_window_start: Optional[str] = None
+    trigger_mode: str = "immediate"
+    require_acceptance: bool = False
+
+
+class ProposalOut(BaseModel):
+    """v56：立项提案详情。"""
+
+    id: str
+    session_id: Optional[str] = None
+    status: str
+    payload: Dict[str, Any]
+    created_goal_id: Optional[str] = None
+    created_at: str
+    updated_at: Optional[str] = None
+
+    @classmethod
+    def from_row(cls, row: Dict[str, Any]) -> ProposalOut:
+        return cls(**row)
+
+
+class ConfirmProposalOut(BaseModel):
+    """v56：提案确认结果（含落库目标）。"""
+
+    proposal_id: str
+    goal: GoalOut
+
+
+class RejectGoalIn(BaseModel):
+    """v56：验收驳回请求（反馈注入下一轮请求）"""
+
+    feedback: str = Field(
+        min_length=1, max_length=2000, description="驳回反馈"
+    )
+
+    class Config:
+        extra = "forbid"
+
+
 # ─── 服务工厂 ─────────────────────────────────────────────────────────
 
 
@@ -447,11 +734,12 @@ async def list_goals(
             )
 
     goals = await service.list_goals(status=status_enum, limit=limit, offset=offset)
-    all_goals = await service.list_goals(status=status_enum)
+    # v56：total 用真实 COUNT（此前拿默认 limit=50 的列表长度，>50 条被截断）
+    total = await service.count_goals(status_enum)
 
     return GoalListOut(
         items=[GoalOut.from_goal(g) for g in goals],
-        total=len(all_goals),
+        total=total,
         limit=limit,
         offset=offset,
     )
@@ -525,6 +813,9 @@ async def create_goal(
                 ]
             ),
             fresh_context=payload.fresh_context,
+            checkpoints=[cp.to_domain() for cp in payload.checkpoints],
+            contract=payload.contract.to_domain() if payload.contract else None,
+            require_acceptance=payload.require_acceptance,
         )
 
         # 自动生成检查点
@@ -560,6 +851,177 @@ async def create_goal(
         _create,
     )
     return GoalOut(**result)
+
+
+# ─── v56 提案端点（立项 → 确认 → 创建）────────────────────────────────
+
+
+@router.post("/proposals/preview", response_model=ProposalPreviewOut)
+async def preview_goal_proposal(payload: ProposalPreviewIn) -> ProposalPreviewOut:
+    """v56：立项预览 —— 归一化告警 + 检查点（可 AI 生成）+ Planner 计划预览。
+
+    纯只读：不创建目标、不执行任何任务。UI 创建两步化的第二步与
+    提案卡共用的「确认前到底会建出什么」的视图。
+    """
+    from backend.domain.autonomous_goals import PricingTier
+    from backend.services import goal_proposal_service as proposal_svc
+    from backend.services.time_window_manager import TimeWindowManager
+
+    if payload.trigger_mode == "conditional" and not payload.execution_conditions:
+        raise HTTPException(
+            status_code=422,
+            detail="trigger_mode=conditional requires at least one execution condition",
+        )
+
+    warnings: List[str] = []
+    gates_payload = [
+        g.model_dump() if hasattr(g, "model_dump") else g.dict()
+        for g in payload.quality_gates
+    ]
+    normalized_gates = normalize_quality_gates(gates_payload)
+    if len(gates_payload) > len(normalized_gates):
+        warnings.append(
+            f"质量门禁最多保留 {len(normalized_gates)} 条（超出部分已忽略）"
+        )
+
+    checkpoints = [cp.to_domain() for cp in payload.checkpoints]
+    if not checkpoints:
+        warnings.append(
+            "未配置检查点：完成后将仅由 verifier 依据目标描述判定完成（建议补充检查点）"
+        )
+
+    if payload.generate_checkpoints:
+        try:
+            from backend.orchestration.llm_factory import (
+                load_llm_config_from_settings,
+            )
+
+            preview_goal = Goal(
+                id="preview", name=payload.name, description=payload.description
+            )
+            mgr = _get_checkpoint_manager()
+            generated = await mgr.generate_checkpoints(
+                preview_goal, llm_config=load_llm_config_from_settings()
+            )
+            known = {c.description for c in checkpoints}
+            for cp in generated:
+                if cp.description in known:
+                    continue
+                checkpoints.append(cp)
+                known.add(cp.description)
+            checkpoints = checkpoints[:30]
+            if not generated:
+                warnings.append("AI 未生成检查点（LLM 不可用或返回为空）")
+        except Exception as e:  # noqa: BLE001 — 生成失败只告警
+            warnings.append(f"AI 生成检查点失败：{e}")
+
+    plan: List[Dict[str, str]] = []
+    if payload.generate_plan:
+        request_text = payload.description
+        if payload.contract:
+            contract = payload.contract.to_domain()
+            if contract:
+                lines = ["[完成契约]"]
+                for value in (
+                    contract.outcome,
+                    contract.verification,
+                    contract.constraints,
+                    contract.boundaries,
+                    contract.stop_when,
+                ):
+                    if value:
+                        lines.append(f"- {value}")
+                request_text = "\n\n".join([request_text, "\n".join(lines)])
+        plan = await proposal_svc.preview_plan_steps(request_text)
+        if not plan:
+            warnings.append("实施计划预览不可用（Planner 未返回或 LLM 配置缺失）")
+
+    # 时间窗判定（当前是否在闲时 + 下次窗口开始）
+    within_window_now = True
+    next_window_start: Optional[str] = None
+    try:
+        tw_payload = payload.time_window
+        time_window = (
+            TimeWindow(
+                off_peak_start=tw_payload.off_peak_start,
+                off_peak_end=tw_payload.off_peak_end,
+                weekends_off_peak=tw_payload.weekends_off_peak,
+                holidays=tw_payload.holidays,
+                min_pricing_tier=PricingTier(tw_payload.min_pricing_tier),
+                timezone=tw_payload.timezone,
+            )
+            if tw_payload
+            else TimeWindow()
+        )
+        tw_mgr = TimeWindowManager()
+        within_window_now = tw_mgr.is_off_peak(time_window)
+        if not within_window_now:
+            probe = Goal(
+                id="preview",
+                name=payload.name,
+                description=payload.description,
+                time_window=time_window,
+            )
+            next_window_start = tw_mgr.get_next_execution_time(probe).isoformat()
+    except Exception:  # noqa: BLE001 — 预览判定失败不阻断
+        logger.debug("proposal window preview failed", exc_info=True)
+
+    return ProposalPreviewOut(
+        warnings=warnings,
+        checkpoints=[CheckpointOut.from_checkpoint(c) for c in checkpoints],
+        quality_gates=normalized_gates,
+        plan=plan,
+        within_window_now=within_window_now,
+        next_window_start=next_window_start,
+        trigger_mode=payload.trigger_mode,
+        require_acceptance=payload.require_acceptance,
+    )
+
+
+@router.get("/proposals/{proposal_id}", response_model=ProposalOut)
+async def get_goal_proposal(proposal_id: str) -> ProposalOut:
+    """v56：查询对话侧生成的立项提案。"""
+    from backend.data.goal_proposal_repository import GoalProposalRepository
+
+    row = GoalProposalRepository().get(proposal_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    return ProposalOut.from_row(row)
+
+
+@router.post("/proposals/{proposal_id}/confirm", response_model=ConfirmProposalOut)
+async def confirm_goal_proposal(proposal_id: str) -> ConfirmProposalOut:
+    """v56：确认提案 → 创建 Goal（幂等：重复确认返回首次目标）。"""
+    from backend.services import goal_proposal_service as proposal_svc
+
+    service = _get_goal_service()
+    try:
+        goal, _proposal = await proposal_svc.confirm_proposal(
+            proposal_id, service
+        )
+    except proposal_svc.GoalProposalError as err:
+        raise HTTPException(
+            status_code=err.status_code,
+            detail={"code": err.code, "detail": err.message},
+        ) from err
+    return ConfirmProposalOut(
+        proposal_id=proposal_id, goal=GoalOut.from_goal(goal)
+    )
+
+
+@router.post("/proposals/{proposal_id}/dismiss", response_model=ProposalOut)
+async def dismiss_goal_proposal(proposal_id: str) -> ProposalOut:
+    """v56：忽略提案（不再可确认；幂等）。"""
+    from backend.data.goal_proposal_repository import GoalProposalRepository
+
+    repo = GoalProposalRepository()
+    row = repo.get(proposal_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    if row["status"] == "pending":
+        repo.mark_dismissed(proposal_id)
+        row = repo.get(proposal_id) or row
+    return ProposalOut.from_row(row)
 
 
 @router.get("/{goal_id}", response_model=GoalOut)
@@ -621,8 +1083,6 @@ async def update_goal(
             goal.name = payload.name
         if payload.description is not None:
             goal.description = payload.description
-        if payload.status is not None:
-            goal.status = GoalStatus(payload.status)
         if payload.time_window is not None:
             tw = payload.time_window
             from backend.domain.autonomous_goals import PricingTier
@@ -662,6 +1122,8 @@ async def update_goal(
             )
         if payload.fresh_context is not None:
             goal.fresh_context = payload.fresh_context
+        if payload.contract is not None:
+            goal.contract = payload.contract.to_domain()
 
         if goal.trigger_mode is TriggerMode.CONDITIONAL and not goal.execution_conditions:
             raise HTTPException(
@@ -764,7 +1226,13 @@ async def pause_goal(
 
 
 @router.post("/{goal_id}/wait", response_model=GoalOut)
-async def wait_goal(goal_id: str, payload: WaitGoalIn) -> GoalOut:
+async def wait_goal(
+    goal_id: str,
+    payload: WaitGoalIn,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """显式进入等待（G9）：等待不消耗轮预算，屏障满足或超时后唤醒。
 
     等待必须有真实载体：job/session/delegation 需存在非终态作业，
@@ -780,21 +1248,45 @@ async def wait_goal(goal_id: str, payload: WaitGoalIn) -> GoalOut:
         wait_on["pid"] = payload.pid
     if payload.seconds is not None:
         wait_on["seconds"] = payload.seconds
-    try:
+
+    async def _wait() -> Dict[str, Any]:
         goal = await service.enter_wait(goal_id, wait_on, reason=payload.reason)
-        return GoalOut.from_goal(goal)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service,
+            operation_id,
+            goal_id,
+            "wait_goal",
+            payload.model_dump(),
+            _wait,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
 
 
 @router.delete("/{goal_id}/wait", response_model=GoalOut)
-async def resolve_goal_wait(goal_id: str) -> GoalOut:
+async def resolve_goal_wait(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
     """提前解除等待：WAITING → PENDING（下一轮驱动继续执行）。"""
     service = _get_goal_service()
-    goal = await service.resolve_wait(goal_id)
-    if goal is None:
-        raise HTTPException(status_code=404, detail="Goal not found")
-    return GoalOut.from_goal(goal)
+
+    async def _resolve() -> Dict[str, Any]:
+        goal = await service.resolve_wait(goal_id)
+        if goal is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        return GoalOut.from_goal(goal).model_dump()
+
+    result = await _execute_mutation(
+        service, operation_id, goal_id, "resolve_wait", None, _resolve
+    )
+    return GoalOut(**result)
 
 
 @router.post("/{goal_id}/cancel", response_model=GoalOut)
@@ -868,6 +1360,61 @@ async def resume_goal(
     return GoalOut(**result)
 
 
+# ─── v56 人工验收端点（AWAITING_ACCEPTANCE）───────────────────────────
+
+
+@router.post("/{goal_id}/accept", response_model=GoalOut)
+async def accept_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
+    """v56：验收通过 —— 待验收 → 已完成（终态）。"""
+    service = _get_goal_service()
+
+    async def _accept() -> Dict[str, Any]:
+        goal = await service.accept_goal(goal_id)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service, operation_id, goal_id, "accept_goal", None, _accept
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
+
+
+@router.post("/{goal_id}/reject", response_model=GoalOut)
+async def reject_goal(
+    goal_id: str,
+    payload: RejectGoalIn,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
+    """v56：验收驳回 —— 待验收 → pending，反馈注入下一轮请求。"""
+    service = _get_goal_service()
+
+    async def _reject() -> Dict[str, Any]:
+        goal = await service.reject_goal(goal_id, payload.feedback)
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service,
+            operation_id,
+            goal_id,
+            "reject_goal",
+            payload.model_dump(),
+            _reject,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
+
+
 # ─── 续跑控制端点（TEC M1）────────────────────────────────────────────
 
 
@@ -906,7 +1453,12 @@ def _continuation_status_out(
 
 
 @router.post("/{goal_id}/continue", response_model=ContinuationStatusOut)
-async def continue_goal(goal_id: str) -> ContinuationStatusOut:
+async def continue_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> ContinuationStatusOut:
     """授权会话续跑该目标（用户显式 resume）。
 
     进程重启/会话分叉不会自动继承续跑权，必须经由本端点再次授权。
@@ -915,22 +1467,46 @@ async def continue_goal(goal_id: str) -> ContinuationStatusOut:
     from backend.services.goal_continuation_driver import get_continuation_driver
 
     driver = get_continuation_driver()
-    driver.arm(goal.session_id, goal_id)
-    # 会话此刻多半空闲——踢一轮；若正在跑用户回合，驱动会自行让路。
-    driver.notify_session_settled(goal.session_id)
-    return _continuation_status_out(goal_id, goal.session_id)
+
+    async def _continue() -> Dict[str, Any]:
+        driver.arm(goal.session_id, goal_id)
+        # 会话此刻多半空闲——踢一轮；若正在跑用户回合，驱动会自行让路。
+        driver.notify_session_settled(goal.session_id)
+        return _continuation_status_out(goal_id, goal.session_id).model_dump()
+
+    result = await _execute_mutation(
+        _get_goal_service(),
+        operation_id,
+        goal_id,
+        "continue_goal",
+        None,
+        _continue,
+    )
+    return ContinuationStatusOut(**result)
 
 
 @router.post("/{goal_id}/disarm", response_model=ContinuationStatusOut)
-async def disarm_goal(goal_id: str) -> ContinuationStatusOut:
+async def disarm_goal(
+    goal_id: str,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> ContinuationStatusOut:
     """撤销会话续跑授权 + 设置目标状态为 DISARMED（不自动执行）。"""
     goal = await _resolve_continuation_goal(goal_id)
     from backend.services.goal_continuation_driver import get_continuation_driver
 
-    get_continuation_driver().disarm(goal.session_id)
     service = _get_goal_service()
-    await service.disarm_execution(goal_id)
-    return _continuation_status_out(goal_id, goal.session_id)
+
+    async def _disarm() -> Dict[str, Any]:
+        get_continuation_driver().disarm(goal.session_id)
+        await service.disarm_execution(goal_id)
+        return _continuation_status_out(goal_id, goal.session_id).model_dump()
+
+    result = await _execute_mutation(
+        service, operation_id, goal_id, "disarm_goal", None, _disarm
+    )
+    return ContinuationStatusOut(**result)
 
 
 @router.get("/{goal_id}/continuation", response_model=ContinuationStatusOut)
@@ -955,36 +1531,68 @@ async def get_execution_report(goal_id: str) -> ExecutionReportOut:
 
 
 @router.post("/{goal_id}/generate-checkpoints", response_model=GenerateCheckpointsOut)
-async def generate_checkpoints(goal_id: str) -> GenerateCheckpointsOut:
-    """使用 LLM 生成检查点"""
+async def generate_checkpoints(
+    goal_id: str,
+    overwrite: bool = Query(
+        default=False,
+        description="v56：目标已有检查点时是否允许覆盖（默认拒绝，返回 409）",
+    ),
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GenerateCheckpointsOut:
+    """使用 LLM 生成检查点（v56：默认不静默覆盖已有检查点）。"""
     service = _get_goal_service()
     checkpoint_mgr = _get_checkpoint_manager()
 
-    goal = await service.get_goal(goal_id)
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
+    async def _generate() -> Dict[str, Any]:
+        goal = await service.get_goal(goal_id)
+        if not goal:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        if goal.checkpoints and not overwrite:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "目标已有检查点；如确认覆盖请传 overwrite=true，"
+                    "避免静默丢弃已确认的验收标准"
+                ),
+            )
 
-    try:
-        from backend.orchestration.llm_factory import load_llm_config_from_settings
+        try:
+            from backend.orchestration.llm_factory import (
+                load_llm_config_from_settings,
+            )
 
-        llm_config = load_llm_config_from_settings()
-    except Exception as e:
-        raise HTTPException(
-            status_code=503,
-            detail=f"LLM not available: {e}",
+            llm_config = load_llm_config_from_settings()
+        except Exception as e:
+            raise HTTPException(
+                status_code=503,
+                detail=f"LLM not available: {e}",
+            )
+
+        checkpoints = await checkpoint_mgr.generate_checkpoints(
+            goal, llm_config=llm_config
         )
 
-    checkpoints = await checkpoint_mgr.generate_checkpoints(goal, llm_config=llm_config)
+        if checkpoints:
+            goal.checkpoints = checkpoints
+            await service.update_goal(goal)
 
-    if checkpoints:
-        goal.checkpoints = checkpoints
-        await service.update_goal(goal)
+        return GenerateCheckpointsOut(
+            goal_id=goal_id,
+            generated_count=len(checkpoints),
+            checkpoints=[CheckpointOut.from_checkpoint(c) for c in checkpoints],
+        ).model_dump()
 
-    return GenerateCheckpointsOut(
-        goal_id=goal_id,
-        generated_count=len(checkpoints),
-        checkpoints=[CheckpointOut.from_checkpoint(c) for c in checkpoints],
+    result = await _execute_mutation(
+        service,
+        operation_id,
+        goal_id,
+        "generate_checkpoints",
+        {"overwrite": overwrite},
+        _generate,
     )
+    return GenerateCheckpointsOut(**result)
 
 
 # ─── Idle 端点 ──────────────────────────────────────────────────────

@@ -224,15 +224,20 @@ class TestGoalsExecutionControl:
     @pytest.mark.asyncio()
     async def test_pause_goal(self, client):
         """测试暂停目标"""
+        from backend.data.goal_repository import GoalRepository
+        from backend.domain.autonomous_goals import GoalStatus
+
         create_resp = await client.post(
             "/api/v1/goals", json={"name": "Pause Test", "description": "Test"}
         )
         goal_id = create_resp.json()["id"]
 
-        # 直接通过 update 设为 running（避免后台 _execute_loop 干扰）
-        await client.put(
-            f"/api/v1/goals/{goal_id}", json={"status": "running"}
-        )
+        # v56：PUT status 直写已移除；直接经仓储设为 running（避免后台
+        # _execute_loop 干扰），模拟"运行中被暂停"的状态前提。
+        repo = GoalRepository()
+        goal = repo.get(goal_id)
+        goal.status = GoalStatus.RUNNING
+        repo.update(goal)
 
         # 再暂停
         resp = await client.post(f"/api/v1/goals/{goal_id}/pause")
