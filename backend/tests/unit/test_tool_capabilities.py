@@ -333,3 +333,22 @@ def test_rpc_loads_deferred_group_on_demand(monkeypatch):
     assert resp["ok"] is True
     assert resp["value"].get("stub") is True
     assert "browser_cookies" in registry.list_names()
+
+
+def test_rpc_denied_tool_does_not_trigger_group_load(monkeypatch):
+    """review M6：静态拒绝在补装之前——browser_login 被拒且不触发 browser 组加载。"""
+    from backend.domain.network_policy import NetworkPolicy
+    from backend.domain.tool_policy import ToolPolicy
+    from backend.tools import ToolRegistry, register_all_tools
+
+    monkeypatch.delenv("SAGE_DEFERRED_TOOL_GROUPS", raising=False)
+    registry = ToolRegistry()
+    register_all_tools(registry, policy=ToolPolicy(), network_policy=NetworkPolicy())
+    tool = ExecuteCodeTool(registry=registry)
+
+    resp = _call_rpc(tool, registry, "browser_login")
+    assert resp["ok"] is False
+    assert "执行面工具" in resp["error"]
+    # 静态拒绝先于按需补装：browser 组保持未加载
+    assert "browser_login" not in registry.list_names()
+    assert "browser_navigate" not in registry.list_names()
