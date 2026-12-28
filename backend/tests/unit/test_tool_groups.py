@@ -396,3 +396,42 @@ def test_record_session_groups_parse_failure_no_overwrite(monkeypatch):
     record_session_groups("s-bad", ["office"])
     assert state["updates"] == 0
     assert state["metadata"] == "{not-json"
+
+
+def test_record_session_groups_holds_write_txn_during_merge(setup_test_db, monkeypatch):
+    """P4-T3：读-改-写在 BEGIN IMMEDIATE 写事务内——读取与写回之间并发写者必须
+    等待（多进程/多 worker 下不得穿插提交造成丢组）。"""
+    import sqlite3
+
+    from backend.data.database import get_database
+    from backend.data.session_repo import SessionRepository
+    from backend.tools.tool_groups import record_session_groups
+
+    session = SessionRepository().create("s-txn")
+    db_path = get_database().db_path
+    real_get = SessionRepository.get
+    unlocked = {"seen": False}
+
+    def spy_get(self, session_id):
+        row = real_get(self, session_id)
+        # 模拟另一进程在「本进程读取之后、写回之前」尝试写入：写锁已被
+        # BEGIN IMMEDIATE 持有 → 第二连接拿不到写锁（旧实现下能拿到）。
+        other = sqlite3.connect(db_path, timeout=0.05)
+        try:
+            try:
+                other.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError:
+                pass  # 期望：写锁被我方事务持有，拿不到
+            else:
+                unlocked["seen"] = True
+        finally:
+            other.close()
+        return row
+
+    monkeypatch.setattr(SessionRepository, "get", spy_get)
+    record_session_groups(session.id, ["office"])
+    monkeypatch.setattr(SessionRepository, "get", real_get)
+
+    assert unlocked["seen"] is False
+    row = SessionRepository().get(session.id)
+    assert json.loads(row.metadata)["tool_groups"] == ["office"]

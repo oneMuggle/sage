@@ -163,6 +163,110 @@ class TestSnapshot:
         assert sum(snap["categories"].values()) == snap["estimated_total"]
 
 
+class TestCategoryItems:
+    """P4-T1：类别内条目明细（ZCode context-composition items 风格）。"""
+
+    def test_tool_items_sorted_desc_and_capped(self):
+        from backend.chat.context_breakdown import compute_category_items
+
+        tools = [
+            {"type": "function", "function": {
+                "name": f"tool_{i:02d}",
+                "description": "d" * (i * 40),
+                "parameters": {"type": "object", "properties": {}}}}
+            for i in range(25)
+        ]
+        items = compute_category_items([{"role": "user", "content": "hi"}], tools)
+        tool_items = items["tools"]
+        assert len(tool_items) == 20
+        tokens = [item["tokens"] for item in tool_items]
+        assert tokens == sorted(tokens, reverse=True)
+        assert all(t > 0 for t in tokens)
+        assert tool_items[0]["name"] == "tool_24"  # 描述最长 → token 最大
+
+    def test_tool_item_name_truncated_to_200(self):
+        from backend.chat.context_breakdown import (
+            MAX_ITEM_NAME_CHARS,
+            compute_category_items,
+        )
+
+        tools = [{"type": "function", "function": {
+            "name": "x" * 260, "description": "d", "parameters": {}}}]
+        items = compute_category_items([{"role": "user", "content": "hi"}], tools)
+        assert len(items["tools"][0]["name"]) == MAX_ITEM_NAME_CHARS
+
+    def test_skill_items_parsed_from_skills_block(self):
+        from backend.chat.context_breakdown import compute_category_items
+
+        block = (
+            "<available-skills>\n"
+            "- /alpha：第一个技能\n"
+            "  补充说明 alpha\n"
+            "- /beta：第二个技能\n"
+            "</available-skills>"
+        )
+        items = compute_category_items(
+            [{"role": "system", "content": "基础提示 " + block}], None
+        )
+        names = [item["name"] for item in items["skills"]]
+        assert set(names) == {"alpha", "beta"}
+        assert all(item["tokens"] > 0 for item in items["skills"])
+        assert "</available-skills>" not in str(items)
+
+    def test_category_items_empty_when_none(self):
+        from backend.chat.context_breakdown import compute_category_items
+
+        assert compute_category_items(
+            [{"role": "system", "content": "无技能块"}], None
+        ) == {}
+        assert compute_category_items([], None) == {}
+
+    def test_skill_name_only_lines_not_folded_into_previous(self):
+        """review M2：清单截断产生的仅名字行 "- /b" 单独成条，不并入上一条。"""
+        from backend.chat.context_breakdown import compute_category_items
+        from backend.chat.token_estimator import estimate_tokens
+
+        block = (
+            "<available-skills>\n"
+            "- /a：描述 a\n"
+            "- /b\n"
+            "- /c：描述 c\n"
+            "</available-skills>"
+        )
+        items = compute_category_items(
+            [{"role": "system", "content": "基础 " + block}], None
+        )
+        by_name = {item["name"]: item["tokens"] for item in items["skills"]}
+        assert set(by_name) == {"a", "b", "c"}
+        assert by_name["a"] == estimate_tokens("- /a：描述 a")
+        assert by_name["b"] == estimate_tokens("- /b")
+        assert by_name["c"] == estimate_tokens("- /c：描述 c")
+
+    def test_snapshot_includes_items_and_scales(self):
+        from backend.chat.context_breakdown import compute_category_items
+
+        est = build_breakdown_snapshot(_messages(), _TOOLS, None)
+        assert "items" in est
+        scaled = build_breakdown_snapshot(
+            _messages(), _TOOLS, est["estimated_total"] * 2
+        )
+        raw_items = compute_category_items(_messages(), _TOOLS)
+        assert scaled["items"]["tools"][0]["name"] == raw_items["tools"][0]["name"]
+        # 校准系数恰为 2 → 条目 tokens 等比翻倍（round）
+        raw_first = raw_items["tools"][0]["tokens"]
+        assert scaled["items"]["tools"][0]["tokens"] == round(raw_first * 2)
+        # 无 tools / 无 skills 块 → 不产生 items 键
+        bare = build_breakdown_snapshot(
+            [
+                {"role": "system", "content": "s"},
+                {"role": "user", "content": "u"},
+            ],
+            None,
+            None,
+        )
+        assert "items" not in bare
+
+
 class TestMeasureReserve:
     def test_reserve_scales_with_content_and_output(self):
         from backend.chat.context_breakdown import (

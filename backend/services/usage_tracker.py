@@ -5,8 +5,7 @@
 
 有意只做内存态 (YAGNI: 不新增 DB 表):
 - 最近 ``RECORD_CAP`` 条 UsageRecord 的 ring buffer;
-- 按日 (本地 YYYY-MM-DD) 聚合字典;
-- 按模型聚合字典。
+- 按日 (本地 YYYY-MM-DD) 与按模型两个聚合字典。
 
 模块级单例 ``usage_tracker`` 供 LLMClient 与 /api/v1/usage 共享。
 """
@@ -22,13 +21,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
+from backend.chat.cache_waste_ledger import load_session_cache_waste
+
 logger = logging.getLogger(__name__)
 
 RECORD_CAP = 1000
 
-# RT23 (round23): 编排子任务级 token 归因 —— dispatcher 在子任务执行前
-# 设置 ContextVar，_persist 落库时自动携带 task_id。ContextVar 天然随
-# asyncio 任务树传播，无需改 LLMClient 接口。
+# RT23 (round23): 编排子任务级 token 归因 —— dispatcher 在子任务执行前设置
+# ContextVar，_persist 落库时自动携带 task_id（随 asyncio 任务树传播，无需改接口）。
 current_task_id: ContextVar = ContextVar("current_task_id", default=None)
 
 
@@ -929,10 +929,10 @@ class UsageTracker:
                 "p95_latency_ms": latency_stats["p95_latency_ms"],
                 "max_latency_ms": latency_stats["max_latency_ms"],
                 "latency_by_model": model_latency_stats,
-                # P2: 最近两次主链路请求的 prompt cache 破坏归因（content-free）
                 "cache_attribution": self.prompt_cache_attribution(session_id),
-                # P2-E: TTL 过期机会观测（cache warmer 决策输入，content-free）
                 "cache_warm_observation": self.cache_warm_observation(session_id),
+                # P4-T2: 会话级缓存浪费账本（pi cache-stats，content-free）
+                "cache_waste": load_session_cache_waste(session_id),
             }
         )
         return summary
