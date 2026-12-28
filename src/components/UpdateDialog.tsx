@@ -153,14 +153,20 @@ export function UpdateDialog() {
   useEffect(() => {
     const version = state?.availableUpdate?.version ?? state?.pendingUpdate?.version;
     if (!version) return;
+    // 版本切换先清空旧说明（防旧版本残留）；远端 releaseNotes 仍作加载期 fallback。
+    let cancelled = false;
+    setLocalReleaseNotes(null);
     window.electronAPI?.changelogAPI
       ?.readReleaseNotes(version)
       .then((content) => {
-        if (mountedRef.current) setLocalReleaseNotes(content);
+        if (mountedRef.current && !cancelled) setLocalReleaseNotes(content);
       })
       .catch(() => {
         /* ignore */
       });
+    return () => {
+      cancelled = true;
+    };
   }, [state?.availableUpdate?.version, state?.pendingUpdate?.version]);
 
   // ── Helpers ────────────────────────────────────────────────────────────
@@ -282,8 +288,10 @@ export function UpdateDialog() {
   // ── Phase 1: Update available (not yet downloaded) ──────────────────────
   const version = state?.availableUpdate?.version ?? '';
   const releaseNotes = state?.availableUpdate?.releaseNotes;
-  const effectiveReleaseNotes = releaseNotes || localReleaseNotes || null;
-  const isLocalNotes = !releaseNotes && !!localReleaseNotes;
+  // 本地 release-notes 是用户友好说明（Markdown），优先于远端 releaseNotes
+  //（GitHub release body，历史版本是通用模板 + PR 列表），缺失时才回退。
+  const effectiveReleaseNotes = localReleaseNotes || releaseNotes || null;
+  const isLocalNotes = !!localReleaseNotes;
   return (
     <DialogShell
       ariaLabel={t('updateDialog.newVersion').replace('{version}', version)}

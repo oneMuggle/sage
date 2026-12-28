@@ -64,6 +64,24 @@ jobs:
           node-version: '22.12'
           cache: 'npm'
 
+      # 用户友好 release-notes：tag 提交里没有本版本说明时用 CHANGELOG.md 即时
+      # 生成草稿（generate-release-notes.yml 的 review PR 在 tag 之后才合并，赶不上
+      # 本次构建）。生成后随 extraResources 打进安装包，Help 页当前版本才有说明。
+      - name: Ensure user-friendly release notes exist
+        shell: bash
+        run: |
+          VERSION="${TAG_NAME#v}"
+          FILE="release-notes/v${VERSION}.md"
+          if [ -f "$FILE" ]; then
+            echo "✓ Release notes present at tag: $FILE"
+          else
+            echo "⚠ $FILE missing at tag — generating draft from CHANGELOG.md"
+            node scripts/generate-release-notes.mjs "$VERSION" \
+              || echo "::warning::failed to generate release notes; falling back to generic release body"
+          fi
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+
       - name: Sync version from git tag to package.json
         # electron-builder reads version from package.json, but git tag is the source of truth.
         # Tag format: v0.4.9-alpha.61 → package.json version: 0.4.9-alpha.61
@@ -271,6 +289,28 @@ jobs:
           Copy-Item -Path $source.FullName -Destination $dest -Force
           Write-Host "Copied $($source.FullName) -> $dest"
 
+      # Release 正文 = tier 提示 + 用户友好 release-notes（build-release-body.mjs 组合）；
+      # notes 实在缺失时退回最小模板，不阻断发布。GitHub 自动生成的 PR 列表
+      #（generate_release_notes: true）仍会追加在正文之后作为技术附录。
+      - name: Build GitHub Release body
+        shell: bash
+        run: |
+          VERSION="${TAG_NAME#v}"
+          if [ -f "release-notes/v${VERSION}.md" ]; then
+            node scripts/build-release-body.mjs \
+              --tag "${TAG_NAME}" \
+              --variant main \
+              --repo "${REPO}" \
+              --out release-body.md
+          else
+            printf '## 🧪 Sage %s\n\nSee [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md) for details.\n' \
+              "${TAG_NAME}" "${REPO}" "${TAG_NAME}" > release-body.md
+            echo "::warning::release notes missing — using generic release body"
+          fi
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+
       - name: Upload artifacts to GitHub Release (versioned)
         uses: softprops/action-gh-release@v2
         with:
@@ -280,13 +320,7 @@ jobs:
             release/*/sage_*_amd64.deb
             release/*/Sage-Setup-*.exe
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
-          body: |
-            ## 🧪 Sage ${{ github.ref_name }}
-
-            > **This is a ${{ contains(github.ref_name, '-alpha') && 'ALPHA' || contains(github.ref_name, '-beta') && 'BETA' || contains(github.ref_name, '-rc') && 'RELEASE CANDIDATE' || 'STABLE' }} release.**
-            > ${{ contains(github.ref_name, '-alpha') && '⚠️ 仅供 Sage 贡献者使用，可能含已知 bug。' || contains(github.ref_name, '-beta') && '⚠️ 公开测试版，欢迎反馈 issue。' || contains(github.ref_name, '-rc') && '✅ 准稳定版，推荐广泛测试。' || '✅ 稳定版，推荐所有用户升级。' }}
-
-            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md) for details.
+          body_path: release-body.md
           draft: true
           generate_release_notes: true
           fail_on_unmatched_files: false
