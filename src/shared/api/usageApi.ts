@@ -141,6 +141,8 @@ export interface SessionUsage {
   cache_attribution?: CacheAttribution | null;
   /** P2-E: TTL 过期机会观测（cache warmer 决策输入，content-free） */
   cache_warm_observation?: CacheWarmObservation | null;
+  /** P4-T2: 会话级缓存浪费账本（pi cache-stats 口径，content-free） */
+  cache_waste?: CacheWaste | null;
   // U17 (round4): 最近一次请求的模型与 prompt 用量——ContextMeter 数据源。
   // 上一轮 prompt_tokens 即当前上下文占用的最佳代理;无记录时为 null。
   last_model: string | null;
@@ -276,6 +278,36 @@ export interface CacheWarmObservation {
   missed_tokens: number;
   /** 近到期子集的 missed tokens */
   missed_tokens_near_expiry: number;
+}
+
+/** P4-T2: 会话级缓存浪费账本（backend/chat/cache_waste_ledger.py，content-free） */
+export interface CacheWaste {
+  /** 观测窗口内的主链路请求数 */
+  samples: number;
+  /** 计数在内的缓存 miss 次数（超过噪声地板 1024 tokens 的相邻对） */
+  miss_count: number;
+  /** 本应命中缓存却被按全价重新计费的 token 合计 */
+  missed_tokens: number;
+  /** 多花的美元估算（未知定价的模型不累加） */
+  missed_cost_usd: number;
+  /** 按原因分解：route_changed / ttl_expired / history_rewrite / unknown */
+  by_reason: Record<string, CacheWasteReasonStat>;
+  /** 最近 miss 明细（最多 10 条，时间升序） */
+  misses: CacheWasteMissDetail[];
+}
+
+export interface CacheWasteReasonStat {
+  count: number;
+  missed_tokens: number;
+}
+
+export interface CacheWasteMissDetail {
+  at_ms: number;
+  missed_tokens: number;
+  idle_seconds: number;
+  reason: 'route_changed' | 'ttl_expired' | 'history_rewrite' | 'unknown';
+  model_changed?: boolean;
+  endpoint_changed?: boolean;
 }
 
 export async function fetchSessionUsage(sessionId: string): Promise<SessionUsage> {

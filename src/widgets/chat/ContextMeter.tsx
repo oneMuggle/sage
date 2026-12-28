@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   CacheAttribution,
   CacheWarmObservation,
+  CacheWaste,
   CompactionStats,
   ContextBreakdown,
   ContextBreakdownItem,
@@ -279,6 +280,7 @@ export function ContextMeter({ usage, placement = 'top', align = 'right' }: Cont
             stats={usage.compaction_stats ?? null}
             attribution={usage.cache_attribution ?? null}
             warmObservation={usage.cache_warm_observation ?? null}
+            cacheWaste={usage.cache_waste ?? null}
           />
           <ContextSourceList sources={breakdown?.sources} />
         </span>
@@ -424,20 +426,37 @@ const CACHE_BREAK_REASON_LABELS: Record<string, string> = {
   unknown: '原因未知',
 };
 
+/** P4-T2：缓存浪费原因标签（与后端 cache_waste_ledger.REASON_KEYS 对齐） */
+const CACHE_WASTE_REASON_LABELS: Record<string, string> = {
+  route_changed: '路由切换',
+  ttl_expired: '缓存过期',
+  history_rewrite: '历史改写',
+  unknown: '其他',
+};
+
 function CompactionStatsBlock({
   stats,
   attribution,
   warmObservation,
+  cacheWaste,
 }: {
   stats?: CompactionStats | null;
   attribution?: CacheAttribution | null;
   warmObservation?: CacheWarmObservation | null;
+  cacheWaste?: CacheWaste | null;
 }) {
   const hasStats = Boolean(stats && stats.total_events > 0);
   const breakReason = attribution?.kind === 'break' ? (attribution.reason ?? 'unknown') : null;
   const routeChanged = attribution?.kind === 'route_changed';
   const hasWarm = Boolean(warmObservation) && (warmObservation?.ttl_expired_count ?? 0) > 0;
-  if (!hasStats && !breakReason && !hasWarm && !routeChanged) return null;
+  const hasWaste = Boolean(cacheWaste && cacheWaste.miss_count > 0);
+  if (!hasStats && !breakReason && !hasWarm && !routeChanged && !hasWaste) return null;
+  const wasteReasonText = hasWaste
+    ? Object.entries(cacheWaste?.by_reason ?? {})
+        .filter(([, stat]) => (stat?.count ?? 0) > 0)
+        .map(([reason, stat]) => `${CACHE_WASTE_REASON_LABELS[reason] ?? reason} ×${stat.count}`)
+        .join('、')
+    : '';
   const failureEntries = stats
     ? Object.entries(stats.failure_classes ?? {}).filter(([, count]) => count > 0)
     : [];
@@ -493,6 +512,17 @@ function CompactionStatsBlock({
             ? `（近到期 ${warmObservation.near_expiry_count} 次）`
             : ''}
           ，约 {formatTokens(warmObservation.missed_tokens)} tokens 可省
+        </span>
+      ) : null}
+      {hasWaste && cacheWaste ? (
+        <span
+          className="mt-1 block text-ui-2xs text-warning"
+          data-testid="context-meter-cache-waste"
+        >
+          缓存浪费（本会话）{cacheWaste.miss_count} 次 · {formatTokens(cacheWaste.missed_tokens)}{' '}
+          tokens
+          {cacheWaste.missed_cost_usd > 0 ? ` · 约 $${cacheWaste.missed_cost_usd.toFixed(4)}` : ''}
+          {wasteReasonText ? `（${wasteReasonText}）` : ''}
         </span>
       ) : null}
     </span>
