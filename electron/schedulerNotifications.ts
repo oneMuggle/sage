@@ -23,6 +23,8 @@ export interface PendingNotificationItem {
   /** 2026-11-23 M4.3a: 编排深链锚点（点击通知跳到对应 run / task） */
   run_id?: string;
   task_id?: string;
+  /** v56 goal-lifecycle: 闲时目标通知深链锚点（点击跳 /goals/{goal_id}） */
+  goal_id?: string;
   /**
    * TEC M0.8: outbox 行 ID（后端回执用）。
    * 每条从 outbox 拉到的条目都带此字段；Electron 展示后连同它一起 POST 回执，

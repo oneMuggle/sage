@@ -11,7 +11,12 @@ from datetime import datetime, time, timedelta
 from typing import Optional
 
 from backend.domain.autonomous_goals import Goal, PricingTier, TimeWindow
-from backend.utils.timezones import LOCAL_TIMEZONE, ensure_utc, local_now
+from backend.utils.timezones import (
+    LOCAL_TIMEZONE,
+    ensure_utc,
+    local_now,
+    resolve_timezone,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +26,28 @@ class TimeWindowManager:
 
     def __init__(self, default_timezone: str = LOCAL_TIMEZONE) -> None:
         self.default_timezone = default_timezone
+
+    def _resolve_now(
+        self,
+        time_window: TimeWindow,
+        now: Optional[datetime] = None,
+    ) -> datetime:
+        """v56：按 time_window.timezone 解析当前时刻（'local' | 'UTC' | IANA）。
+
+        此前 timezone 是死字段（恒用 local_now，API 默认还写 Asia/Shanghai）；
+        现在真正按目标时区计算窗口/周末/节假日。显式传入 now 的调用方
+        （测试/调度判定）原样使用。
+        """
+        if now is not None:
+            return now
+        tz_name = (time_window.timezone or "").strip() or self.default_timezone
+        try:
+            return datetime.now(resolve_timezone(tz_name))
+        except Exception:  # noqa: BLE001 — 非法时区回退本地
+            logger.warning(
+                "invalid timezone %r; falling back to local time", tz_name
+            )
+            return local_now()
 
     def is_off_peak(
         self,
@@ -35,8 +62,7 @@ class TimeWindowManager:
         2. 检查是否为周末且 weekends_off_peak=True → 全天闲时
         3. 检查当前时间是否在 off_peak_start ~ off_peak_end 之间
         """
-        if now is None:
-            now = local_now()
+        now = self._resolve_now(time_window, now)
 
         # 1. 节假日检查
         date_str = now.strftime("%Y-%m-%d")
@@ -82,8 +108,7 @@ class TimeWindowManager:
         - 接近闲时（06:00-09:00, 18:00-22:00）→ STANDARD (0.7x)
         - 其他时间 → PEAK (1.0x)
         """
-        if now is None:
-            now = local_now()
+        now = self._resolve_now(time_window, now)
 
         # 闲时窗口内
         if self.is_off_peak(time_window, now):
@@ -97,6 +122,30 @@ class TimeWindowManager:
         # 其他时间为高峰
         return PricingTier.PEAK
 
+    @staticmethod
+    def _active_hours(goal: Goal) -> float:
+        """v56：活跃执行时长（小时）—— 已完成轮次耗时之和。
+
+        与 ``GoalService._budget_stop_reason`` 的 active-seconds 口径对齐；
+        此前此处用 ``started_at`` 起算的墙钟，跨夜等待/暂停会被误算成执行
+        时长，导致次日恢复时被"最大时长"拦下。
+        """
+        total = 0.0
+        for record in goal.rounds:
+            if record.completed_at is None:
+                continue
+            try:
+                total += max(
+                    0.0,
+                    (
+                        ensure_utc(record.completed_at)
+                        - ensure_utc(record.started_at)
+                    ).total_seconds(),
+                )
+            except TypeError:
+                continue
+        return total / 3600.0
+
     def should_execute_now(
         self,
         goal: Goal,
@@ -107,48 +156,30 @@ class TimeWindowManager:
 
         逻辑：
         1. 检查是否在目标配置的时间窗口内
-        2. 检查定价等级是否符合要求
-        3. 检查是否有足够的预算
+        2. 检查预算（轮次 / 活跃时长 / token）
+
+        v56：移除恒真的定价等级比较（is_off_peak 为真时定价必为 OFF_PEAK，
+        ``min_pricing_tier`` 死字段不再参与判定）；时长预算改为活跃时长口径。
         """
-        if now is None:
-            now = local_now()
+        now = self._resolve_now(goal.time_window, now)
 
         # 1. 时间窗口检查
         if not self.is_off_peak(goal.time_window, now):
             logger.info(f"Goal {goal.id}: not in off-peak window")
             return False
 
-        # 2. 定价等级检查
-        current_tier = self.get_pricing_tier(goal.time_window, now)
-        tier_priority = {
-            PricingTier.OFF_PEAK: 0,
-            PricingTier.STANDARD: 1,
-            PricingTier.PEAK: 2,
-            PricingTier.DYNAMIC: 3,
-        }
-
-        if tier_priority[current_tier] > tier_priority[goal.time_window.min_pricing_tier]:
-            logger.info(
-                f"Goal {goal.id}: current tier {current_tier.value} "
-                f"exceeds minimum {goal.time_window.min_pricing_tier.value}"
-            )
-            return False
-
-        # 3. 预算检查
+        # 2. 预算检查
         if goal.current_round >= goal.budget.max_rounds:
             logger.info(f"Goal {goal.id}: max rounds reached ({goal.budget.max_rounds})")
             return False
 
-        if goal.started_at:
-            elapsed_hours = (
-                ensure_utc(now) - ensure_utc(goal.started_at)
-            ).total_seconds() / 3600
-            if elapsed_hours >= goal.budget.max_hours:
-                logger.info(
-                    f"Goal {goal.id}: max hours reached "
-                    f"({elapsed_hours:.1f} >= {goal.budget.max_hours})"
-                )
-                return False
+        active_hours = self._active_hours(goal)
+        if active_hours >= goal.budget.max_hours:
+            logger.info(
+                f"Goal {goal.id}: max hours reached "
+                f"({active_hours:.1f} >= {goal.budget.max_hours})"
+            )
+            return False
 
         if goal.total_tokens_used >= goal.budget.max_tokens:
             logger.info(
@@ -171,8 +202,7 @@ class TimeWindowManager:
         如果当前在闲时，返回现在。
         如果当前不在闲时，返回下一个闲时开始时间。
         """
-        if now is None:
-            now = local_now()
+        now = self._resolve_now(goal.time_window, now)
 
         if self.is_off_peak(goal.time_window, now):
             return now

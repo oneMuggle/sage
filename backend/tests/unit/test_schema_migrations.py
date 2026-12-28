@@ -206,6 +206,9 @@ def test_init_db_with_empty_registry_is_noop(tmp_path):
             # v52 实体知识图谱 + 预写答案页（M4）；v53 写作草稿多版本留痕
             # v54 蜂巢群事件表（Agent Hive P1）；v55 座位唤醒游标（hive_seat_cursors）
             52, 53, 54, 55,
+            # v56 目标生命周期 P0（contract/require_acceptance/delivery_summary/
+            #     acceptance_feedback/approved_digest + goal_proposals）
+            56,
         }
         # schema_version 表已建（账本就绪）
     finally:

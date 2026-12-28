@@ -49,7 +49,7 @@ class ConditionEvaluator:
         self._goal_service = goal_service
         self._foreground_activity_probe = foreground_activity_probe
 
-    def evaluate(
+    def evaluate(  # noqa: PLR0911 — 每条件分支独立 return + 异常兜底
         self,
         condition: ExecutionCondition,
         now: Optional[datetime] = None,
@@ -66,18 +66,28 @@ class ConditionEvaluator:
         ct = condition.type
         params = condition.params
 
-        if ct == ConditionType.IDLE:
-            return self._evaluate_idle(params)
-        elif ct == ConditionType.TIME_WINDOW:
-            return self._evaluate_time_window(params, now)
-        elif ct == ConditionType.RESOURCE:
-            return self._evaluate_resource(params)
-        elif ct == ConditionType.NO_ACTIVE_TASKS:
-            return self._evaluate_no_active_tasks()
-        elif ct == ConditionType.MANUAL:
-            return False  # 手动触发永不自动满足
-        else:
-            logger.warning(f"Unknown condition type: {ct}, treating as unsatisfied")
+        # v56：单个条件评估异常（非法 params 等）按"未满足"处理 —— 此前异常
+        # 会一路冒泡到执行循环外层 except 把目标置 FAILED。
+        try:
+            if ct == ConditionType.IDLE:
+                return self._evaluate_idle(params)
+            elif ct == ConditionType.TIME_WINDOW:
+                return self._evaluate_time_window(params, now)
+            elif ct == ConditionType.RESOURCE:
+                return self._evaluate_resource(params)
+            elif ct == ConditionType.NO_ACTIVE_TASKS:
+                return self._evaluate_no_active_tasks()
+            elif ct == ConditionType.MANUAL:
+                return False  # 手动触发永不自动满足
+            else:
+                logger.warning(f"Unknown condition type: {ct}, treating as unsatisfied")
+                return False
+        except Exception:  # noqa: BLE001 — 条件评估失败保守按未满足处理
+            logger.warning(
+                "Condition %s evaluation failed; treating as unsatisfied",
+                getattr(ct, "value", ct),
+                exc_info=True,
+            )
             return False
 
     def evaluate_all(
@@ -175,11 +185,16 @@ class ConditionEvaluator:
             if not satisfied:
                 all_ok = False
 
+            try:
+                detail = self._get_condition_detail(condition)
+            except Exception:  # noqa: BLE001 — 诊断文本失败不影响评估结果
+                detail = "详情不可用"
+
             results.append({
                 "type": condition.type.value,
                 "params": condition.params,
                 "satisfied": satisfied,
-                "detail": self._get_condition_detail(condition),
+                "detail": detail,
             })
 
         return {"all_satisfied": all_ok, "conditions": results}

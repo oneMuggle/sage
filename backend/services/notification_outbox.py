@@ -181,11 +181,13 @@ def push_goal_notification(goal: Any) -> None:
         "blocked",
         "paused",
         "usage_limited",
+        "awaiting_acceptance",
     ):
         return
 
     name = (getattr(goal, "name", "") or getattr(goal, "id", "")).strip()[:60]
     error = getattr(goal, "last_error", None)
+    delivery_summary = getattr(goal, "delivery_summary", None)
 
     titles = {
         "completed": f"✅ 闲时目标完成：{name}",
@@ -193,8 +195,13 @@ def push_goal_notification(goal: Any) -> None:
         "blocked": f"⏸ 闲时目标已阻塞：{name}",
         "paused": f"⏸ 闲时目标已暂停：{name}",
         "usage_limited": f"🕒 闲时目标配额受限已暂停：{name}",
+        "awaiting_acceptance": f"⏳ 闲时目标待验收：{name}",
     }
-    body = (error or "").strip()[:200]
+    if status == "awaiting_acceptance":
+        # v56：待验收通知的正文给交付摘要（无摘要时退回错误文案）。
+        body = (delivery_summary or error or "").strip()[:200]
+    else:
+        body = (error or "").strip()[:200]
     recoverable_at = getattr(goal, "recoverable_at", None)
     if status == "usage_limited" and recoverable_at is not None:
         body = (

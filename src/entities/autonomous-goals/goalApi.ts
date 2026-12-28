@@ -6,6 +6,7 @@
 import { backendRequest } from '../../shared/api/backendRequest';
 
 import type {
+  ConfirmProposalResponse,
   ContinuationStatus,
   CreateGoalInput,
   ExecutionReport,
@@ -13,7 +14,10 @@ import type {
   Goal,
   GoalListResponse,
   GoalPlanRevisionsResponse,
+  GoalProposal,
   GoalStatus,
+  ProposalPreviewInput,
+  ProposalPreviewResponse,
   UpdateGoalInput,
 } from './types';
 
@@ -122,11 +126,69 @@ export async function getExecutionReport(goalId: string): Promise<ExecutionRepor
   });
 }
 
-/** 使用 LLM 生成检查点 */
-export async function generateCheckpoints(goalId: string): Promise<GenerateCheckpointsResponse> {
+/** 使用 LLM 生成检查点（v56：目标已有检查点时需显式 overwrite=true） */
+export async function generateCheckpoints(
+  goalId: string,
+  overwrite = false,
+): Promise<GenerateCheckpointsResponse> {
+  const query = overwrite ? '?overwrite=true' : '';
   return backendRequest<GenerateCheckpointsResponse>({
     method: 'POST',
-    path: `${BASE}/${goalId}/generate-checkpoints`,
+    path: `${BASE}/${goalId}/generate-checkpoints${query}`,
+  });
+}
+
+/** v56：验收通过（AWAITING_ACCEPTANCE → completed） */
+export async function acceptGoal(goalId: string): Promise<Goal> {
+  return backendRequest<Goal>({
+    method: 'POST',
+    path: `${BASE}/${goalId}/accept`,
+  });
+}
+
+/** v56：验收驳回（反馈注入下一轮请求） */
+export async function rejectGoal(goalId: string, feedback: string): Promise<Goal> {
+  return backendRequest<Goal>({
+    method: 'POST',
+    path: `${BASE}/${goalId}/reject`,
+    body: { feedback },
+  });
+}
+
+/** v56：立项预览（Planner 只读计划 + 检查点 + 归一化告警） */
+export async function previewGoalProposal(
+  input: ProposalPreviewInput,
+): Promise<ProposalPreviewResponse> {
+  return backendRequest<ProposalPreviewResponse>({
+    method: 'POST',
+    path: `${BASE}/proposals/preview`,
+    body: input,
+  });
+}
+
+/** v56：查询对话侧立项提案 */
+export async function getGoalProposal(proposalId: string): Promise<GoalProposal> {
+  return backendRequest<GoalProposal>({
+    method: 'GET',
+    path: `${BASE}/proposals/${proposalId}`,
+  });
+}
+
+/** v56：确认提案 → 创建目标（幂等） */
+export async function confirmGoalProposal(
+  proposalId: string,
+): Promise<ConfirmProposalResponse> {
+  return backendRequest<ConfirmProposalResponse>({
+    method: 'POST',
+    path: `${BASE}/proposals/${proposalId}/confirm`,
+  });
+}
+
+/** v56：忽略提案 */
+export async function dismissGoalProposal(proposalId: string): Promise<GoalProposal> {
+  return backendRequest<GoalProposal>({
+    method: 'POST',
+    path: `${BASE}/proposals/${proposalId}/dismiss`,
   });
 }
 

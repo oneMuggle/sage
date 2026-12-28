@@ -36,6 +36,14 @@ import { Button } from '../../shared/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../shared/ui/Card';
 import { GoalProgress } from '../../widgets/autonomous-goals/GoalProgress';
 
+import {
+  GoalAcceptanceFeedbackBanner,
+  GoalAcceptancePanel,
+  GoalConditionsCard,
+  GoalContractCard,
+  GoalGatesCard,
+} from './GoalLifecyclePanels';
+
 const STATUS_LABEL: Record<GoalStatus, string> = {
   pending: '等待中',
   running: '运行中',
@@ -43,6 +51,7 @@ const STATUS_LABEL: Record<GoalStatus, string> = {
   waiting: '等待屏障',
   blocked: '受阻',
   disarmed: '已解除续跑',
+  awaiting_acceptance: '待验收',
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',
@@ -56,6 +65,7 @@ const STATUS_VARIANT: Record<GoalStatus, 'default' | 'secondary' | 'outline' | '
   waiting: 'outline',
   blocked: 'destructive',
   disarmed: 'outline',
+  awaiting_acceptance: 'default',
   completed: 'default',
   failed: 'destructive',
   cancelled: 'outline',
@@ -78,6 +88,9 @@ export function GoalDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [continuation, setContinuation] = useState<ContinuationStatus | null>(null);
+  // v56：验收驳回反馈输入
+  const [rejectFeedback, setRejectFeedback] = useState('');
+  const [busyAction, setBusyAction] = useState<'accept' | 'reject' | 'checkpoints' | null>(null);
 
   // Execution report state (loaded separately)
   const [report, setReport] = useState<{
@@ -243,6 +256,23 @@ export function GoalDetailPage() {
           </CardContent>
         </Card>
 
+        {/* v56：待验收面板 —— 交付摘要 + 通过 / 驳回（反馈注入下一轮） */}
+        {goal.status === 'awaiting_acceptance' && (
+          <GoalAcceptancePanel
+            deliverySummary={goal.delivery_summary}
+            feedback={rejectFeedback}
+            busy={busyAction !== null}
+            onFeedbackChange={setRejectFeedback}
+            onAccept={() => void handleAccept()}
+            onReject={() => void handleReject()}
+          />
+        )}
+
+        {/* 验收驳回反馈（待处理时注入下一轮） */}
+        {goal.acceptance_feedback && goal.status !== 'awaiting_acceptance' && (
+          <GoalAcceptanceFeedbackBanner feedback={goal.acceptance_feedback} />
+        )}
+
         {/* 会话续跑（TEC M1） */}
         {goal.session_id && (
           <Card>
@@ -359,24 +389,51 @@ export function GoalDetailPage() {
           </CardContent>
         </Card>
 
-        {/* Checkpoints */}
-        {goal.checkpoints.length > 0 && (
-          <Card>
-            <CardHeader>
+        {/* v56：完成契约 / 执行条件 / 质量门禁 */}
+        {goal.contract && <GoalContractCard contract={goal.contract} />}
+        {goal.execution_conditions && goal.execution_conditions.length > 0 && (
+          <GoalConditionsCard conditions={goal.execution_conditions} />
+        )}
+        {goal.quality_gates && goal.quality_gates.length > 0 && (
+          <GoalGatesCard gates={goal.quality_gates} />
+        )}
+
+        {/* Checkpoints（v56：无检查点也可 AI 生成 —— 无检查点目标此前永不完成） */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
               <CardTitle>
                 检查点 ({goal.checkpoints.filter((c) => c.verified).length}/
                 {goal.checkpoints.length})
               </CardTitle>
-            </CardHeader>
-            <CardContent>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyAction !== null || goal.status === 'running'}
+                onClick={() => void handleGenerateCheckpoints()}
+              >
+                {busyAction === 'checkpoints'
+                  ? '生成中...'
+                  : goal.checkpoints.length > 0
+                    ? 'AI 重新生成'
+                    : 'AI 生成检查点'}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {goal.checkpoints.length === 0 ? (
+              <p className="text-ui-xs text-text-muted">
+                尚未配置检查点：完成判定将只由 verifier 依据目标描述判定（建议生成/补充检查点）。
+              </p>
+            ) : (
               <ul className="space-y-2">
                 {goal.checkpoints.map((cp) => (
                   <CheckpointItem key={cp.id} checkpoint={cp} />
                 ))}
               </ul>
-            </CardContent>
-          </Card>
-        )}
+            )}
+          </CardContent>
+        </Card>
 
         {/* Execution report */}
         {report && (
@@ -538,6 +595,58 @@ export function GoalDetailPage() {
       setContinuation(status);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleAccept() {
+    if (!goalId || busyAction !== null) return;
+    setBusyAction('accept');
+    setError(null);
+    try {
+      const updated = await goalApi.acceptGoal(goalId);
+      setGoal(updated);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleReject() {
+    if (!goalId || busyAction !== null) return;
+    const feedback = rejectFeedback.trim();
+    if (!feedback) return;
+    setBusyAction('reject');
+    setError(null);
+    try {
+      const updated = await goalApi.rejectGoal(goalId, feedback);
+      setGoal(updated);
+      setRejectFeedback('');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleGenerateCheckpoints() {
+    if (!goalId || busyAction !== null) return;
+    const hasExisting = (goal?.checkpoints.length ?? 0) > 0;
+    if (
+      hasExisting &&
+      !window.confirm('将覆盖已有检查点（已确认的验收标准会被替换），继续？')
+    ) {
+      return;
+    }
+    setBusyAction('checkpoints');
+    setError(null);
+    try {
+      await goalApi.generateCheckpoints(goalId, hasExisting);
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
     }
   }
 }

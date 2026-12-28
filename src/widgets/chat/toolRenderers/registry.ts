@@ -18,6 +18,7 @@ import { BashToolRenderer } from './BashToolRenderer';
 import { FetchToolRenderer } from './FetchToolRenderer';
 import { FileReadToolRenderer } from './FileReadToolRenderer';
 import { FileWriteToolRenderer } from './FileWriteToolRenderer';
+import { GoalProposalRenderer } from './GoalProposalRenderer';
 import { SearchToolRenderer } from './SearchToolRenderer';
 import { WebSearchToolRenderer } from './WebSearchToolRenderer';
 import { getToolVariant, type ToolVariant } from './variants';
@@ -51,6 +52,9 @@ const REGISTRY = new Map<string, ToolRenderer>([
 
   // 2026-12-26：问答留痕 —— ask_user_question 专用卡（verdict + 只读问答记录）
   ['ask_user_question', AskQuestionRenderer],
+
+  // v56 goal-lifecycle：目标立项提案卡（确认立项 / 忽略）
+  ['goal_draft', GoalProposalRenderer],
 ]);
 
 function normalizeToolNames(names: string | string[]): string[] {

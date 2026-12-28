@@ -80,6 +80,9 @@ class AutonomousGoalScheduler:
         # 让它们与本轮 pending 扫描同步参与启动判定（不自动续跑失败语义）。
         self._restore_usage_limited()
 
+        # v56 A4：唤醒屏障已满足的 WAITING 目标（无循环停泊时的悬空兜底）。
+        self._resolve_met_waits()
+
         # 先扫描 pending 目标，再 dispatch 闲时任务（O6：避免长闲时任务
         # 推迟本轮目标启动）。
         pending_goals = await self.goal_service.list_goals(
@@ -159,6 +162,20 @@ class AutonomousGoalScheduler:
             return restored
         except Exception as exc:  # noqa: BLE001 — 恢复失败不拖垮调度 tick
             logger.warning("usage-limited restore failed (ignored): %s", exc)
+            return 0
+
+    def _resolve_met_waits(self) -> int:
+        """v56 A4：唤醒屏障已满足的 WAITING 目标（fail-open）。"""
+        try:
+            resolver = getattr(self.goal_service, "resolve_met_waits", None)
+            if resolver is None:
+                return 0
+            resolved = int(resolver() or 0)
+            if resolved:
+                logger.info("waiting goals resolved to pending: %d", resolved)
+            return resolved
+        except Exception as exc:  # noqa: BLE001 — 恢复失败不拖垮调度 tick
+            logger.warning("waiting goal resolve failed (ignored): %s", exc)
             return 0
 
     def _sweep_stale_progress_reminders(self) -> int:
