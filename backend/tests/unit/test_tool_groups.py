@@ -263,3 +263,136 @@ def test_eager_plus_deferred_equals_all_builtin_names(monkeypatch):
     for group in mgr.available_groups():
         assert mgr.load(group)[1] == "loaded"
     assert set(registry.list_names()) == set(ALL_BUILTIN_TOOL_NAMES)
+
+
+def test_ensure_group_loaded_for_tool(monkeypatch):
+    """P2-T1：延迟组按需补装兜底——返回「调用结束时该工具是否可解析」（review H1/H2）。"""
+    from backend.tools.tool_groups import ensure_group_loaded_for_tool
+
+    monkeypatch.delenv(ENV_DEFERRED_GROUPS, raising=False)
+    registry = _default_registry()
+    assert "browser_navigate" not in registry.list_names()
+
+    assert ensure_group_loaded_for_tool(registry, "browser_navigate") is True
+    assert "browser_navigate" in registry.list_names()
+    # 已在表内 / 非延迟内置工具 → 已可用，仍返回 True（幂等语义）
+    assert ensure_group_loaded_for_tool(registry, "browser_navigate") is True
+    assert ensure_group_loaded_for_tool(registry, "bash") is True
+    assert ensure_group_loaded_for_tool(registry, "") is False
+    # review H2：前缀伪工具名不得加载整组、不得虚报 True
+    fresh = _default_registry()
+    assert ensure_group_loaded_for_tool(fresh, "browser_nonexistent") is False
+    assert "browser_launch" not in fresh.list_names()
+
+
+def test_ensure_group_cold_paths(monkeypatch):
+    """review M6：无管理器 / 无 get 的 registry / mgr.load 抛异常 → fail-open False。"""
+    from backend.tools.tool_groups import ensure_group_loaded_for_tool
+
+    class _NoMgrRegistry:
+        def get(self, name):
+            return None
+
+        def list_names(self):
+            return []
+
+    # 真走到「无延迟组管理器」分支（工具缺失且 registry 无 deferred_tool_groups）
+    assert ensure_group_loaded_for_tool(_NoMgrRegistry(), "browser_navigate") is False
+    # registry 无 get → 异常兜底 False
+    assert ensure_group_loaded_for_tool(object(), "browser_navigate") is False
+
+    monkeypatch.delenv(ENV_DEFERRED_GROUPS, raising=False)
+    registry = _default_registry()
+    mgr = get_deferred_group_manager(registry)
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(type(mgr), "load", _boom)
+    assert ensure_group_loaded_for_tool(registry, "browser_navigate") is False
+
+
+def test_ensure_group_persists_current_session(monkeypatch):
+    """review M3：按需补装的组记入当前会话元数据（跨轮重放，与 load_tool_group 同语义）。"""
+    from backend.tools import context as tool_context
+    from backend.tools.tool_groups import ensure_group_loaded_for_tool
+
+    monkeypatch.delenv(ENV_DEFERRED_GROUPS, raising=False)
+    state = _patch_session_store(monkeypatch, "s-ensure")
+    monkeypatch.setattr(
+        tool_context,
+        "current_tool_context",
+        lambda: SimpleNamespace(session_id="s-ensure"),
+    )
+
+    registry = _default_registry()
+    assert ensure_group_loaded_for_tool(registry, "browser_navigate") is True
+    meta = json.loads(state["metadata"])
+    assert meta["tool_groups"] == ["browser"]
+
+
+def test_record_session_groups_serialized(monkeypatch):
+    """P2-T1（§257 review L1）：并发首轮激活不同组不得互相覆盖（读改写加锁）。"""
+    import threading
+    import time as time_module
+
+    from backend.data.session_repo import SessionRepository
+    from backend.tools.tool_groups import record_session_groups
+
+    state = {"metadata": None}
+    active = {"n": 0, "overlap": False}
+
+    def fake_get(self, sid):
+        active["n"] += 1
+        if active["n"] > 1:
+            active["overlap"] = True
+        # 拉长临界区：无锁实现下第二个线程会读到旧 metadata → 合并覆盖丢组
+        time_module.sleep(0.05)
+        row = SimpleNamespace(metadata=state["metadata"])
+        active["n"] -= 1
+        return row
+
+    def fake_update(self, sid, **kwargs):
+        if "metadata" in kwargs:
+            state["metadata"] = kwargs["metadata"]
+        return True
+
+    monkeypatch.setattr(SessionRepository, "get", fake_get)
+    monkeypatch.setattr(SessionRepository, "update", fake_update)
+
+    t1 = threading.Thread(target=record_session_groups, args=("s-race", ["office"]))
+    t2 = threading.Thread(target=record_session_groups, args=("s-race", ["browser"]))
+    t1.start()
+    t2.start()
+    t1.join(5)
+    t2.join(5)
+
+    assert not t1.is_alive()
+    assert not t2.is_alive()
+    assert active["overlap"] is False, "读改写在锁内串行，不得并发进入 get"
+    meta = json.loads(state["metadata"])
+    assert set(meta["tool_groups"]) == {"office", "browser"}
+
+
+def test_record_session_groups_parse_failure_no_overwrite(monkeypatch):
+    """review M5：metadata 解析失败时不回写（避免整列覆盖清空既有元数据）。"""
+    from backend.data.session_repo import SessionRepository
+    from backend.tools.tool_groups import record_session_groups
+
+    state = {"metadata": "{not-json", "updates": 0}
+
+    monkeypatch.setattr(
+        SessionRepository,
+        "get",
+        lambda self, sid: SimpleNamespace(metadata=state["metadata"]),
+    )
+
+    def fake_update(self, sid, **kwargs):
+        state["updates"] += 1
+        return True
+
+    monkeypatch.setattr(SessionRepository, "update", fake_update)
+
+    record_session_groups("s-bad", ["office"])
+    assert state["updates"] == 0
+    assert state["metadata"] == "{not-json"

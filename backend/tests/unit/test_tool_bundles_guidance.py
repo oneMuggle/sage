@@ -95,3 +95,50 @@ def test_guidance_wired_in_real_registration():
     assert "grep_search" in desc
     schemas = {s["name"]: s for s in registry.get_schemas_for_llm()}
     assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in schemas["bash"]["description"]
+
+
+def test_guidance_wired_in_agent_full_registry(tmp_path):
+    """P2-T3（§257 review M3 遗留）：general-purpose 子代理 registry 也带 bash 引导。"""
+    from backend.domain.tool_policy import ToolPolicy
+    from backend.tools.agent_tool import AgentTool
+    from backend.tools.subagent_roles import BUILTIN_ROLES
+    from backend.tools.tool_bundles import BASH_STRUCTURED_TOOL_GUIDANCE_MARKER
+
+    tool = AgentTool(
+        policy=ToolPolicy(workspace_root=str(tmp_path)), llm_client=object()
+    )
+    registry = tool._build_role_registry(BUILTIN_ROLES["general-purpose"])
+
+    desc = registry.get("bash").schema.description
+    assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in desc
+    assert "read_file" in desc
+    assert "grep_search" in desc
+
+
+def test_guidance_reflects_filtered_profile_registry(tmp_path):
+    """review M4：profile 过滤后的 registry 引导只宣传实际可用的结构化工具。"""
+    from backend.domain.tool_policy import ToolPolicy
+    from backend.tools.agent_tool import AgentTool
+    from backend.tools.subagent_roles import SubagentRole
+    from backend.tools.tool_bundles import BASH_STRUCTURED_TOOL_GUIDANCE_MARKER
+
+    role = SubagentRole(
+        role_id="reader-writer",
+        label="Reader",
+        description="",
+        kind="profile",
+        profile={"id": "reader-writer", "tools": ["bash", "read_file", "grep_search"]},
+    )
+    tool = AgentTool(
+        policy=ToolPolicy(workspace_root=str(tmp_path)), llm_client=object()
+    )
+    registry = tool._build_role_registry(role)
+
+    desc = registry.get("bash").schema.description
+    assert BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in desc
+    assert "read_file" in desc
+    assert "grep_search" in desc
+    # 过滤后不在注册表内的工具不得被宣传
+    assert "write_file" not in desc
+    assert "edit_file" not in desc
+    assert "glob_search" not in desc

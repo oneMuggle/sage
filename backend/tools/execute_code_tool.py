@@ -411,6 +411,17 @@ class ExecuteCodeTool(BaseTool):
                 else:
                     tool = registry.get(name)
                     if tool is None:
+                        # 2026-12-28 P2-2: 延迟组工具（browser_* 等 RPC 白名单成员）
+                        # 未加载时按需补装（静态拒绝门禁在上，不扩大权限面）。
+                        # 补装后无条件重查（review H1：并发下另一线程已装好时
+                        # ensure 返回值不代表可用性，以重查结果为准）。
+                        from backend.tools.tool_groups import (
+                            ensure_group_loaded_for_tool,
+                        )
+
+                        ensure_group_loaded_for_tool(registry, name)
+                        tool = registry.get(name)
+                    if tool is None:
                         ok, value, error = False, None, f"工具不存在: {name}"
                     else:
                         result = tool.execute(**arguments)
