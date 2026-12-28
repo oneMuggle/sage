@@ -133,10 +133,10 @@ read_file/grep_search。
 
 ## 实施步骤（跟踪）
 
-- [ ] T1 ensure_group_loaded_for_tool + 并发锁（测试 + 实现 + commit）
-- [ ] T2 execute_code RPC 按需补装（测试 + 实现 + commit）
-- [ ] T3 子代理 bash 引导（测试 + 实现 + commit）
-- [ ] 全量门禁：目标 pytest + ruff + check_py38_compat + check_silent_exceptions + architecture-check
+- [x] T1 ensure_group_loaded_for_tool + 并发锁（`effc5a134`）
+- [x] T2 execute_code RPC 按需补装（`5bf567828`）
+- [x] T3 子代理 bash 引导（`695820646`）
+- [x] 全量门禁：工具/子代理相关 369 passed；ruff / py38 / silent-exceptions / architecture-check（agent_tool 1140/1141 棘轮内）全绿
 - [ ] 代码评审（python-reviewer）→ 修复 → push + PR + CI → 合并 + win7 同步 + 归档 §258
 
 ## 风险评估
