@@ -301,3 +301,35 @@ def test_rpc_invalid_name_type_rejected():
     assert resp["ok"] is False
     assert "非空字符串" in resp["error"]
     assert registry.calls == []
+
+
+def test_rpc_loads_deferred_group_on_demand(monkeypatch):
+    """P2-T2（§257 review H2）：RPC 白名单工具属默认延迟组（browser_*）时按需补装。"""
+    from backend.domain.network_policy import NetworkPolicy
+    from backend.domain.tool_policy import ToolPolicy
+    from backend.tools import ToolRegistry, register_all_tools
+    from backend.tools.base import ToolResult
+
+    monkeypatch.delenv("SAGE_DEFERRED_TOOL_GROUPS", raising=False)
+    registry = ToolRegistry()
+    register_all_tools(registry, policy=ToolPolicy(), network_policy=NetworkPolicy())
+    assert "browser_cookies" not in registry.list_names()
+
+    tool = ExecuteCodeTool(registry=registry)
+    orig_get = registry.get
+
+    def _patched_get(name):
+        entry = orig_get(name)
+        if entry is not None and name == "browser_cookies":
+            entry.execute = lambda **kw: ToolResult(
+                success=True, content={"ok": True, "stub": True}
+            )
+        return entry
+
+    monkeypatch.setattr(registry, "get", _patched_get)
+
+    resp = _call_rpc(tool, registry, "browser_cookies")
+    # 按需补装后正常走到工具执行（不再报「工具不存在」）
+    assert resp["ok"] is True
+    assert resp["value"].get("stub") is True
+    assert "browser_cookies" in registry.list_names()
