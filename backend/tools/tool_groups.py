@@ -303,7 +303,37 @@ def get_deferred_group_manager(registry: Any) -> Optional[DeferredToolGroupManag
     return mgr if isinstance(mgr, DeferredToolGroupManager) else None
 
 
+def ensure_group_loaded_for_tool(registry: Any, tool_name: str) -> bool:
+    """直调路径兜底：目标工具属于默认延迟组时按需补装（幂等/fail-open）。
+
+    RPC（execute_code）等绕过 chat 层激活信号的路径：``registry.get(name)``
+    为 None 时先调本函数补装对应组再重查（2026-12-28 P2-1，§257 review H2）。
+    返回是否**新装成功**（已在表内 / 非组工具 / 无延迟组管理器 → False）。
+    """
+    try:
+        if not tool_name or registry.get(tool_name) is not None:
+            return False
+        mgr = get_deferred_group_manager(registry)
+        if mgr is None:
+            return False
+        loaded_any = False
+        for group in groups_for_tool_names([tool_name]):
+            if group not in mgr.available_groups():
+                continue
+            _, status = mgr.load(group)
+            if status == "loaded":
+                loaded_any = True
+        return loaded_any
+    except Exception:  # noqa: BLE001 — 兜底补装失败按未加载处理
+        logger.debug("tool_groups: 按需补装失败", exc_info=True)
+        return False
+
+
 # --- 会话级持久化（sessions.metadata.tool_groups） --------------------------
+
+#: 会话组元数据读-改-写互斥锁（2026-12-28 P2-1，§257 review L1：并发首轮激活
+#: 不同组时无锁会互相覆盖丢组；触发频率极低，DB IO 放锁内换正确性）。
+_SESSION_GROUPS_LOCK = threading.Lock()
 
 
 def _read_session_meta(session_id: Optional[str]) -> Dict[str, Any]:  # noqa: PLR0911 — 守卫式早返回
@@ -349,22 +379,27 @@ def record_session_groups(session_id: Optional[str], groups: Iterable[str]) -> N
     try:
         from backend.data.session_repo import SessionRepository
 
-        repo = SessionRepository()
-        row = repo.get(str(session_id))
-        if row is None:
-            return
-        meta = _read_session_meta(session_id)
-        current = [
-            str(g) for g in (meta.get(SESSION_META_KEY) or []) if str(g) in TOOL_GROUPS
-        ]
-        merged = list(current)
-        for g in additions:
-            if g not in merged:
-                merged.append(g)
-        if merged == current:
-            return
-        meta[SESSION_META_KEY] = merged
-        repo.update(str(session_id), metadata=json.dumps(meta, ensure_ascii=False))
+        with _SESSION_GROUPS_LOCK:
+            repo = SessionRepository()
+            row = repo.get(str(session_id))
+            if row is None:
+                return
+            meta = _read_session_meta(session_id)
+            current = [
+                str(g)
+                for g in (meta.get(SESSION_META_KEY) or [])
+                if str(g) in TOOL_GROUPS
+            ]
+            merged = list(current)
+            for g in additions:
+                if g not in merged:
+                    merged.append(g)
+            if merged == current:
+                return
+            meta[SESSION_META_KEY] = merged
+            repo.update(
+                str(session_id), metadata=json.dumps(meta, ensure_ascii=False)
+            )
     except Exception:  # noqa: BLE001 — 持久化失败仅丢跨轮重放，不阻断工具加载
         logger.debug("tool_groups: 会话元数据写入失败", exc_info=True)
 

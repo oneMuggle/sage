@@ -263,3 +263,64 @@ def test_eager_plus_deferred_equals_all_builtin_names(monkeypatch):
     for group in mgr.available_groups():
         assert mgr.load(group)[1] == "loaded"
     assert set(registry.list_names()) == set(ALL_BUILTIN_TOOL_NAMES)
+
+
+def test_ensure_group_loaded_for_tool_loads_browser(monkeypatch):
+    """P2-T1：RPC 等直调路径的延迟组按需补装兜底（幂等/fail-open）。"""
+    from backend.tools.tool_groups import ensure_group_loaded_for_tool
+
+    monkeypatch.delenv(ENV_DEFERRED_GROUPS, raising=False)
+    registry = _default_registry()
+    assert "browser_navigate" not in registry.list_names()
+
+    assert ensure_group_loaded_for_tool(registry, "browser_navigate") is True
+    assert "browser_navigate" in registry.list_names()
+    # 已在注册表 / 组已加载 → 不重复报 True
+    assert ensure_group_loaded_for_tool(registry, "browser_navigate") is False
+    # 非延迟组工具
+    assert ensure_group_loaded_for_tool(registry, "bash") is False
+    # 无延迟组管理器（env 关闭）→ False 不抛
+    monkeypatch.setenv(ENV_DEFERRED_GROUPS, "none")
+    full_registry = _default_registry()
+    assert ensure_group_loaded_for_tool(full_registry, "browser_navigate") is False
+
+
+def test_record_session_groups_serialized(monkeypatch):
+    """P2-T1（§257 review L1）：并发首轮激活不同组不得互相覆盖（读改写加锁）。"""
+    import threading
+    import time as time_module
+
+    from backend.data.session_repo import SessionRepository
+    from backend.tools.tool_groups import record_session_groups
+
+    state = {"metadata": None}
+    active = {"n": 0, "overlap": False}
+
+    def fake_get(self, sid):
+        active["n"] += 1
+        if active["n"] > 1:
+            active["overlap"] = True
+        # 拉长临界区：无锁实现下第二个线程会读到旧 metadata → 合并覆盖丢组
+        time_module.sleep(0.05)
+        row = SimpleNamespace(metadata=state["metadata"])
+        active["n"] -= 1
+        return row
+
+    def fake_update(self, sid, **kwargs):
+        if "metadata" in kwargs:
+            state["metadata"] = kwargs["metadata"]
+        return True
+
+    monkeypatch.setattr(SessionRepository, "get", fake_get)
+    monkeypatch.setattr(SessionRepository, "update", fake_update)
+
+    t1 = threading.Thread(target=record_session_groups, args=("s-race", ["office"]))
+    t2 = threading.Thread(target=record_session_groups, args=("s-race", ["browser"]))
+    t1.start()
+    t2.start()
+    t1.join(5)
+    t2.join(5)
+
+    assert active["overlap"] is False, "读改写在锁内串行，不得并发进入 get"
+    meta = json.loads(state["metadata"])
+    assert set(meta["tool_groups"]) == {"office", "browser"}
