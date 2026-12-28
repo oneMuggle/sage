@@ -638,6 +638,52 @@ def build_context(
     )
 
 
+#: 结构化文件/搜索工具可用时追加到 bash 描述的引导（会话 0129a189 P1-1）。
+#: 对标 hermes `tools/schemas.py::_rewrite_terminal`：仅当对应工具真实存在时
+#: 追加、放描述末尾（live A/B 证明放别处几乎无效）——模型 39/41 次 bash 而
+#: read_file/grep_search 0 次使用的实测问题。文案按实际可用工具动态生成
+#: （review M3：不宣传注册表里不存在的工具）。
+BASH_STRUCTURED_TOOL_GUIDANCE_MARKER = "不要用本工具读/搜/改文本文件"
+_BASH_GUIDANCE_TOOLS = (
+    "read_file",
+    "grep_search",
+    "glob_search",
+    "edit_file",
+    "write_file",
+)
+
+
+def _build_bash_guidance(available: Any) -> str:
+    """按实际可用结构化工具生成引导文案（至少含 read_file/grep_search 调用方才会用）。"""
+    names = set(available)
+    tools = [name for name in _BASH_GUIDANCE_TOOLS if name in names]
+    return (
+        f" {BASH_STRUCTURED_TOOL_GUIDANCE_MARKER}"
+        "（cat/head/tail/sed -n/grep/find/heredoc/sed -i）"
+        f"——优先用 {'、'.join(tools)}：它们被权限与审计追踪，输出带截断/续读提示。"
+    )
+
+
+def _apply_structured_tool_bash_guidance(registry: Any) -> None:
+    """read_file+grep_search 在注册表时，把「别用 shell 读/搜/改」追加到 bash 描述末尾。
+
+    文案按实际可用结构化工具动态生成；幂等（已含 marker 则跳过）；异常 fail-open。
+    """
+    try:
+        names = set(registry.list_names())
+        if not {"read_file", "grep_search"} <= names:
+            return
+        bash = registry.get("bash")
+        if bash is None:
+            return
+        schema = bash.schema
+        if BASH_STRUCTURED_TOOL_GUIDANCE_MARKER in (schema.description or ""):
+            return
+        schema.description = (schema.description or "") + _build_bash_guidance(names)
+    except Exception:  # noqa: BLE001 — 引导增强绝不拖垮工具注册
+        logger.debug("bash 结构化工具引导追加失败", exc_info=True)
+
+
 def install_default_bundles(
     registry: Any,
     policy: Any,
@@ -683,6 +729,8 @@ def install_default_bundles(
     }
     eager = tuple(b for b in selected if b.name not in deferred_bundle_names)
     report = install_bundles(ctx, eager, strict=strict)
+    # 2026-12-27 P1-1: 结构化文件/搜索工具已装有 → bash 描述末尾追加「别用 shell 读/搜/改」。
+    _apply_structured_tool_bash_guidance(registry)
     if bundles_by_group:
         try:
             registry.deferred_tool_groups = DeferredToolGroupManager(
