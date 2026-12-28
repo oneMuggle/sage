@@ -11,66 +11,71 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from 'fs';
-import { join, dirname } from 'path';
+import { join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, '..');
-const changelogPath = join(rootDir, 'CHANGELOG.md');
-const releaseNotesDir = join(rootDir, 'release-notes');
-
-const targetVersion = process.argv[2] || null;
 
 // Commit types that carry no user-visible meaning.
 const INTERNAL_TYPES = new Set(['chore', 'docs', 'test', 'ci', 'build', 'style', 'revert']);
 
 const CONVENTIONAL_RE = /^(feat|fix|perf|refactor|chore|docs|test|ci|build|style|revert)(\([^)]+\))?(!)?:\s*(.+)$/;
 
-const changelog = readFileSync(changelogPath, 'utf-8');
-const entries = parseChangelog(changelog);
+function main() {
+  const targetVersion = process.argv[2] || null;
+  const changelogPath = join(rootDir, 'CHANGELOG.md');
+  const releaseNotesDir = join(rootDir, 'release-notes');
 
-if (entries.length === 0) {
-  console.error('No dated versions found in CHANGELOG.md');
-  process.exit(1);
+  const changelog = readFileSync(changelogPath, 'utf-8');
+  const entries = parseChangelog(changelog);
+
+  if (entries.length === 0) {
+    console.error('No dated versions found in CHANGELOG.md');
+    process.exit(1);
+  }
+
+  const entry = targetVersion
+    ? entries.find((e) => e.version === targetVersion || e.version === `v${targetVersion}`)
+    : entries[0];
+
+  if (!entry) {
+    console.error(`Version ${targetVersion} not found in CHANGELOG.md`);
+    console.error('Available versions:', entries.map((e) => e.version).join(', '));
+    process.exit(1);
+  }
+
+  const version = entry.version.replace(/^v/, '');
+  // win7 独有：没有用户可见变更的版本跳过生成并清理残留草稿。
+  const hasContent =
+    entry.major.length + entry.improvements.length + entry.fixes.length + entry.other.length > 0;
+  if (!hasContent) {
+    const existing = join(releaseNotesDir, `v${version}.md`);
+    if (existsSync(existing)) unlinkSync(existing);
+    console.log(`Skipped release notes for v${version}: no user-facing changes`);
+    return;
+  }
+  const releaseNotes = generateReleaseNotes(entry);
+
+  if (!existsSync(releaseNotesDir)) {
+    mkdirSync(releaseNotesDir, { recursive: true });
+  }
+
+  const outputPath = join(releaseNotesDir, `v${version}.md`);
+  writeFileSync(outputPath, releaseNotes, 'utf-8');
+
+  console.log(`Generated release notes: release-notes/v${version}.md`);
+  console.log('---');
+  console.log(releaseNotes);
 }
 
-const entry = targetVersion
-  ? entries.find((e) => e.version === targetVersion || e.version === `v${targetVersion}`)
-  : entries[0];
-
-if (!entry) {
-  console.error(`Version ${targetVersion} not found in CHANGELOG.md`);
-  console.error('Available versions:', entries.map((e) => e.version).join(', '));
-  process.exit(1);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
 }
-
-const version = entry.version.replace(/^v/, '');
-const hasContent =
-  entry.major.length + entry.improvements.length + entry.fixes.length + entry.other.length > 0;
-
-if (!hasContent) {
-  const existing = join(releaseNotesDir, `v${version}.md`);
-  if (existsSync(existing)) unlinkSync(existing);
-  console.log(`Skipped release notes for v${version}: no user-facing changes`);
-  process.exit(0);
-}
-
-const releaseNotes = generateReleaseNotes(entry);
-
-if (!existsSync(releaseNotesDir)) {
-  mkdirSync(releaseNotesDir, { recursive: true });
-}
-
-const outputPath = join(releaseNotesDir, `v${version}.md`);
-writeFileSync(outputPath, releaseNotes, 'utf-8');
-
-console.log(`Generated release notes: release-notes/v${version}.md`);
-console.log('---');
-console.log(releaseNotes);
 
 // ─── Parsing ────────────────────────────────────────────────────────────────
 
-function parseChangelog(markdown) {
+export function parseChangelog(markdown) {
   const entries = [];
   const versionRegex = /^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})\s*$/gm;
   const matches = Array.from(markdown.matchAll(versionRegex));
@@ -132,8 +137,7 @@ function classifyBody(body) {
 }
 
 function classifyBullet(raw, sectionName) {
-  // 旧条目常用 **type(scope): ...** 加粗包裹前缀，先去除加粗再归类。
-  const text = raw.trim().replace(/\*\*/g, '');
+  const text = raw.trim();
   const match = text.match(CONVENTIONAL_RE);
 
   if (match) {
@@ -191,7 +195,7 @@ function cleanText(text) {
 
 // ─── Rendering ──────────────────────────────────────────────────────────────
 
-function generateReleaseNotes(entry) {
+export function generateReleaseNotes(entry) {
   const version = entry.version.replace(/^v/, '');
   const lines = [];
 
@@ -271,8 +275,9 @@ function changelogBranch(version) {
 }
 
 /** Short heading for a feature entry. */
-function featureName(text) {
-  const parts = text.split(/\s+[—–]\s+|\s*:\s*|\s*[,，]\s*/);
+export function featureName(text) {
+  // 中文破折号 `——`（无空格）与全角冒号也是常见分隔符。
+  const parts = text.split(/\s*[—–]{2,}\s*|\s+[—–]\s+|\s*[:：]\s*|\s*[,，]\s*/);
   let name = (parts[0] || text).trim();
   if (!isBalanced(name)) name = text.trim();
   if (name.length > 48 && isBalanced(name.slice(0, 48))) name = `${name.slice(0, 48).trim()}…`;
