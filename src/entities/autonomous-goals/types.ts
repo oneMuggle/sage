@@ -13,6 +13,7 @@ export type GoalStatus =
   | 'waiting'
   | 'blocked'
   | 'disarmed'
+  | 'awaiting_acceptance'
   | 'completed'
   | 'failed'
   | 'cancelled'
@@ -78,6 +79,17 @@ export interface QualityGate {
   max_attempts?: number;
   timeout_s?: number;
   description?: string;
+  /** v56：门禁命令的执行目录（缺省用目标会话绑定工作区） */
+  cwd?: string;
+}
+
+/** v56：完成契约五字段（对标 hermes Completion Contract）。 */
+export interface GoalContract {
+  outcome: string;
+  verification: string;
+  constraints: string;
+  boundaries: string;
+  stop_when: string;
 }
 
 export type WaitKind = 'job' | 'session' | 'pid' | 'seconds' | 'delegation';
@@ -130,6 +142,16 @@ export interface Goal {
   progress_updated_at?: string | null;
   /** 3D G14：fresh-context 模式（每轮只带目标 + 上轮结构化交接） */
   fresh_context?: boolean;
+  /** v56：完成契约五字段 */
+  contract?: GoalContract | null;
+  /** v56：完成后是否进入待验收（false = 自动完成） */
+  require_acceptance?: boolean;
+  /** v56：待验收交付摘要（确定性汇编的 markdown） */
+  delivery_summary?: string | null;
+  /** v56：最近一次验收驳回反馈 */
+  acceptance_feedback?: string | null;
+  /** v56：已确认目标定义的指纹 */
+  approved_digest?: string | null;
 }
 
 export interface GoalListResponse {
@@ -152,6 +174,8 @@ export interface ExecutionReport {
   duration_hours: number;
   degradation_level: string;
   last_error: string | null;
+  /** v56：轮次明细（后端 ExecutionReportOut.rounds） */
+  rounds?: Array<Record<string, unknown>>;
 }
 
 export interface GenerateCheckpointsResponse {
@@ -215,6 +239,72 @@ export interface CreateGoalInput {
   quality_gates?: QualityGate[];
   /** 3D G14：fresh-context 模式 */
   fresh_context?: boolean;
+  /** v56：立项即定的检查点（验收标准） */
+  checkpoints?: CheckpointInput[];
+  /** v56：完成契约五字段 */
+  contract?: Partial<GoalContract>;
+  /** v56：完成后是否进入待验收 */
+  require_acceptance?: boolean;
+}
+
+/** v56：创建目标时的检查点输入（id/verified 由后端生成/维护） */
+export interface CheckpointInput {
+  id?: string;
+  type: CheckpointType;
+  description: string;
+  verification_command?: string | null;
+  file_path?: string | null;
+  expected_pattern?: string | null;
+  weight?: number;
+}
+
+// ---------- v56：立项提案 ----------
+
+export interface GoalProposalPayload {
+  name: string;
+  description: string;
+  contract: GoalContract | null;
+  checkpoints: Checkpoint[];
+  quality_gates: QualityGate[];
+  budget: ExecutionBudget;
+  time_window: TimeWindow;
+  trigger_mode: TriggerMode;
+  execution_conditions: ExecutionCondition[];
+  fresh_context: boolean;
+  require_acceptance: boolean;
+  session_id: string | null;
+  plan?: Array<{ task_id: string; description: string }>;
+}
+
+export interface GoalProposal {
+  id: string;
+  session_id: string | null;
+  status: 'pending' | 'confirmed' | 'dismissed';
+  payload: GoalProposalPayload;
+  created_goal_id: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface ProposalPreviewInput extends CreateGoalInput {
+  generate_plan?: boolean;
+  generate_checkpoints?: boolean;
+}
+
+export interface ProposalPreviewResponse {
+  warnings: string[];
+  checkpoints: Checkpoint[];
+  quality_gates: QualityGate[];
+  plan: Array<{ task_id: string; description: string }>;
+  within_window_now: boolean;
+  next_window_start: string | null;
+  trigger_mode: TriggerMode;
+  require_acceptance: boolean;
+}
+
+export interface ConfirmProposalResponse {
+  proposal_id: string;
+  goal: Goal;
 }
 
 export interface UpdateGoalInput {
@@ -278,6 +368,7 @@ export function auditAutonomousGoalsTypesGovernance(
     state.status === 'waiting' ||
     state.status === 'blocked' ||
     state.status === 'disarmed' ||
+    state.status === 'awaiting_acceptance' ||
     state.status === 'failed' ||
     state.status === 'cancelled' ||
     state.status === 'usage_limited'

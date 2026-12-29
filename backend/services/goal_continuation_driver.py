@@ -43,7 +43,9 @@ logger = logging.getLogger(__name__)
 #: 一轮续跑返回这些结果时停止本会话的自动连跑。
 #: usage_limited：目标已收口 USAGE_LIMITED，由调度器在 recoverable_at
 #: 到期后回 PENDING 自动重启，不需要会话驱动连跑。
-_STOP_OUTCOMES = ("paused", "failed", "deferred", "skipped", "usage_limited")
+#: v56：deferred（时间窗外/执行条件未满足）不在停止集 —— 保持 armed 按
+#: 低频轮询等待不可执行期过去（此前 deferred 直接 disarm，续跑永久停摆）。
+_STOP_OUTCOMES = ("paused", "failed", "skipped", "usage_limited")
 
 
 def _resolve_goal_status(goal_id: str) -> Optional[GoalStatus]:
@@ -65,6 +67,7 @@ class GoalContinuationDriver:
         poll_seconds: float = 5.0,
         heartbeat_interval: float = 30.0,
         goal_status_resolver: Optional[Callable[[str], Optional[GoalStatus]]] = None,
+        deferred_poll_seconds: Optional[float] = None,
     ) -> None:
         self._target_repo = target_repo or SessionTargetRepository()
         self._goal_service_factory = goal_service_factory or GoalService
@@ -72,6 +75,13 @@ class GoalContinuationDriver:
         self._poll_seconds = poll_seconds
         self._heartbeat_interval = heartbeat_interval
         self._goal_status_resolver = goal_status_resolver or _resolve_goal_status
+        # v56：deferred（时间窗外/条件未满足）的低频轮询间隔。默认不短于
+        # 60s，避免每 5s 反复评估条件；测试可显式传更小值。
+        self._deferred_poll_seconds = (
+            float(deferred_poll_seconds)
+            if deferred_poll_seconds is not None
+            else max(float(poll_seconds), 60.0)
+        )
         # 进程内授权：仅显式 arm 的会话才会续跑。
         self._armed: Set[str] = set()
         # 用户回合进行中/刚结束的会话，暂时让路。
@@ -172,13 +182,18 @@ class GoalContinuationDriver:
                     # blocked），按轮询间隔重试；等待不消耗轮预算。
                     await asyncio.sleep(self._poll_seconds)
                     continue
+                if outcome == "deferred":
+                    # v56：时间窗外/执行条件未满足 —— 保持 armed 低频轮询，
+                    # 等待不可执行期过去（不 disarm）。
+                    await asyncio.sleep(self._deferred_poll_seconds)
+                    continue
                 if outcome == "blocked":
                     if self._record_blocked_round(session_id, target.goal_id):
                         return
                 elif outcome in _STOP_OUTCOMES:
                     if outcome in ("paused", "usage_limited"):
                         self._target_repo.set_phase(session_id, PHASE_PAUSED)
-                    # failed 已在 run_single_round 写终态；deferred/skipped 保持 active
+                    # failed 已在 run_single_round 写终态；skipped 保持 active
                     self.disarm(session_id)
                     return
                 else:
@@ -248,6 +263,7 @@ class GoalContinuationDriver:
         {
             GoalStatus.BLOCKED,
             GoalStatus.DISARMED,
+            GoalStatus.AWAITING_ACCEPTANCE,
             GoalStatus.COMPLETED,
             GoalStatus.FAILED,
             GoalStatus.CANCELLED,

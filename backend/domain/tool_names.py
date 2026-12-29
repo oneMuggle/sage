@@ -314,6 +314,12 @@ RESEARCH_PIPELINE_TOOLS = ("research_pipeline",)
 # coordinator-only，子代理白名单不纳入。
 OFF_PEAK_TOOLS = ("enqueue_off_peak",)
 
+# 目标立项提案工具（2026-12-28 v56 goal-lifecycle P0）：``goal_draft`` 生成
+# 结构化「闲时目标」立项提案（契约/检查点/门禁/预算/时窗），落
+# ``goal_proposals`` 表等用户确认后才创建 Goal。WRITE_LOCAL 风险面；
+# 与 OFF_PEAK_TOOLS 同族 coordinator-only，子代理白名单严禁纳入。
+GOAL_TOOLS = ("goal_draft",)
+
 # 子智能体执行报告工具（2026-11-30 feat/agent-orchestration-enhancement M4）：
 # ``report`` 由子智能体在任务完成时调用，提交结构化摘要/改动文件/遗留问题。
 # 与 ``agent`` 同组（ORCH_TOOLS）—— 都服务于 in-loop 编排面。
@@ -359,6 +365,7 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(LITERATURE_TOOLS)
         | set(RESEARCH_PIPELINE_TOOLS)
         | set(OFF_PEAK_TOOLS)
+        | set(GOAL_TOOLS)
         | set(REPORT_TOOLS)
         | set(TOOL_GROUP_TOOLS)
     )
@@ -659,6 +666,7 @@ __all__ = [
     "EXEC_TOOLS",
     "FILE_TOOLS",
     "GIT_TOOLS",
+    "GOAL_TOOLS",
     "JOURNAL_TOOLS",
     "LITERATURE_TOOLS",
     "MCP_TOOL_PREFIX",

@@ -1,21 +1,28 @@
 /**
- * CreateGoalModal 交互回归测试 —— 覆盖「点击创建按钮无响应」缺陷。
+ * CreateGoalModal 交互回归测试（v56 两步化：表单 → 预览确认 → 创建）。
  *
- * 背景：footer 的「创建」按钮 onClick 曾写成 `() => void handleSubmit`
- * （只引用不调用），且按钮位于 <form> 之外、无原生提交兜底，点击完全无响应。
- * 此前的测试只覆盖审计辅助函数，无法发现该类交互失效。
+ * 背景：footer 按钮位于 <form> 之外（Modal footer 插槽），点击与回车必须
+ * 共用同一入口；v56 起先调 previewGoalProposal 展示「实施计划/检查点/门禁」
+ * 预览，用户点「确认创建」才真正创建目标（先确认后执行）。
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { createMock } = vi.hoisted(() => ({ createMock: vi.fn() }));
+const { createMock, previewMock } = vi.hoisted(() => ({
+  createMock: vi.fn(),
+  previewMock: vi.fn(),
+}));
 
 vi.mock('../../../entities/autonomous-goals/goalStore', () => ({
   useGoalStore: (selector: (state: { create: typeof createMock }) => unknown) =>
     selector({ create: createMock }),
 }));
 
-import type { Goal } from '../../../entities/autonomous-goals/types';
+vi.mock('../../../entities/autonomous-goals/goalApi', () => ({
+  previewGoalProposal: previewMock,
+}));
+
+import type { Goal, ProposalPreviewResponse } from '../../../entities/autonomous-goals/types';
 import { CreateGoalModal } from '../CreateGoalModal';
 
 const SYNTHETIC_GOAL: Goal = {
@@ -56,13 +63,30 @@ const SYNTHETIC_GOAL: Goal = {
   quality_gates: [],
 };
 
+const SYNTHETIC_PREVIEW: ProposalPreviewResponse = {
+  warnings: [],
+  checkpoints: [],
+  quality_gates: [],
+  plan: [],
+  within_window_now: true,
+  next_window_start: null,
+  trigger_mode: 'immediate',
+  require_acceptance: true,
+};
+
 const EXPECTED_INPUT = {
   name: '重构认证模块',
   description: '把旧的认证逻辑重构掉',
   time_window: { off_peak_start: '22:00', off_peak_end: '06:00' },
-  budget: { max_rounds: 10, max_hours: 8 },
+  budget: {
+    max_rounds: 10,
+    max_hours: 8,
+    max_tokens: 1_000_000,
+    stop_on_failure: false,
+  },
   trigger_mode: 'immediate',
   execution_conditions: [],
+  require_acceptance: true,
 };
 
 function renderModal() {
@@ -81,6 +105,12 @@ function fillRequiredFields() {
   });
 }
 
+/** 第一步 → 第二步：点击「下一步：预览确认」并等待预览完成。 */
+async function goToPreview() {
+  fireEvent.click(screen.getByRole('button', { name: '下一步：预览确认' }));
+  await screen.findByRole('button', { name: '确认创建' });
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => {
@@ -89,18 +119,27 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-describe('CreateGoalModal 创建按钮交互', () => {
+describe('CreateGoalModal 两步化创建交互', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    previewMock.mockResolvedValue(SYNTHETIC_PREVIEW);
   });
 
-  it('点击「创建」按钮提交表单、调用 create 并关闭弹窗', async () => {
+  it('表单 → 预览 → 确认创建：调用 create 并关闭弹窗', async () => {
     const pending = deferred<Goal>();
     createMock.mockReturnValue(pending.promise);
     const { onClose } = renderModal();
     fillRequiredFields();
 
-    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+    await goToPreview();
+    expect(previewMock).toHaveBeenCalledTimes(1);
+    expect(previewMock).toHaveBeenCalledWith({
+      ...EXPECTED_INPUT,
+      generate_plan: true,
+      generate_checkpoints: false,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '确认创建' }));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     expect(createMock).toHaveBeenCalledWith(EXPECTED_INPUT);
@@ -111,36 +150,77 @@ describe('CreateGoalModal 创建按钮交互', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
-  it('名称为空时回车提交展示内联校验错误且不调用 create', async () => {
+  it('预览返回的检查点随创建一并提交', async () => {
+    previewMock.mockResolvedValue({
+      ...SYNTHETIC_PREVIEW,
+      checkpoints: [
+        {
+          id: 'cp_1',
+          type: 'command',
+          description: 'pytest 通过',
+          file_path: null,
+          verification_command: 'pytest -q',
+          expected_pattern: null,
+          verified: false,
+          weight: 1,
+        },
+      ],
+    });
+    createMock.mockResolvedValue(SYNTHETIC_GOAL);
+    renderModal();
+    fillRequiredFields();
+
+    await goToPreview();
+    expect(screen.getByText(/pytest 通过/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '确认创建' }));
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
+    expect(createMock).toHaveBeenCalledWith({
+      ...EXPECTED_INPUT,
+      checkpoints: [
+        {
+          id: 'cp_1',
+          type: 'command',
+          description: 'pytest 通过',
+          verification_command: 'pytest -q',
+          file_path: null,
+          expected_pattern: null,
+          weight: 1,
+        },
+      ],
+    });
+  });
+
+  it('名称为空时回车提交展示内联校验错误且不调用预览', async () => {
     const { form } = renderModal();
 
     fireEvent.submit(form);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('请填写目标名称和描述');
+    expect(previewMock).not.toHaveBeenCalled();
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it('表单回车提交与按钮点击共用同一路径', async () => {
-    createMock.mockResolvedValue(SYNTHETIC_GOAL);
-    const { onClose, form } = renderModal();
-    fillRequiredFields();
-
-    fireEvent.submit(form);
-
-    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
-    expect(createMock).toHaveBeenCalledWith(EXPECTED_INPUT);
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-  });
-
-  it('提交进行中重复提交不会创建多个目标', async () => {
-    const pending = deferred<Goal>();
-    createMock.mockReturnValue(pending.promise);
+  it('表单回车提交与按钮点击共用同一路径（先进预览）', async () => {
     const { form } = renderModal();
     fillRequiredFields();
 
-    fireEvent.click(screen.getByRole('button', { name: '创建' }));
     fireEvent.submit(form);
-    fireEvent.submit(form);
+
+    await waitFor(() => expect(previewMock).toHaveBeenCalledTimes(1));
+    await screen.findByRole('button', { name: '确认创建' });
+  });
+
+  it('确认创建进行中重复点击不会创建多个目标', async () => {
+    const pending = deferred<Goal>();
+    createMock.mockReturnValue(pending.promise);
+    renderModal();
+    fillRequiredFields();
+    await goToPreview();
+
+    const confirmBtn = screen.getByRole('button', { name: '确认创建' });
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     pending.resolve(SYNTHETIC_GOAL);
@@ -152,7 +232,8 @@ describe('CreateGoalModal 创建按钮交互', () => {
     const { onClose } = renderModal();
     fillRequiredFields();
     fireEvent.click(screen.getByRole('radio', { name: '闲时执行' }));
-    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+    await goToPreview();
+    fireEvent.click(screen.getByRole('button', { name: '确认创建' }));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     expect(createMock).toHaveBeenCalledWith({
@@ -175,7 +256,8 @@ describe('CreateGoalModal 创建按钮交互', () => {
     fillRequiredFields();
     fireEvent.click(screen.getByRole('radio', { name: '闲时执行' }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'manual' } });
-    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+    await goToPreview();
+    fireEvent.click(screen.getByRole('button', { name: '确认创建' }));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     expect(createMock).toHaveBeenCalledWith(
@@ -186,10 +268,10 @@ describe('CreateGoalModal 创建按钮交互', () => {
     );
   });
 
-  it('名称或描述为空时「创建」按钮保持禁用', () => {
+  it('名称或描述为空时「下一步」按钮保持禁用', () => {
     renderModal();
 
-    expect(screen.getByRole('button', { name: '创建' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '下一步：预览确认' })).toBeDisabled();
   });
 
   it('创建失败时展示错误信息且不关闭弹窗', async () => {
@@ -197,11 +279,12 @@ describe('CreateGoalModal 创建按钮交互', () => {
     const { onClose } = renderModal();
     fillRequiredFields();
 
-    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+    await goToPreview();
+    fireEvent.click(screen.getByRole('button', { name: '确认创建' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('后端不可用');
     expect(onClose).not.toHaveBeenCalled();
     // 按钮恢复可用，允许用户重试
-    expect(screen.getByRole('button', { name: '创建' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '确认创建' })).toBeEnabled();
   });
 });

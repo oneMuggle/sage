@@ -286,6 +286,7 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "literature_pipeline": ToolCapability.WRITE,
     "research_pipeline": ToolCapability.WRITE,
     "enqueue_off_peak": ToolCapability.WRITE,
+    "goal_draft": ToolCapability.WRITE,
 }
 
 #: 未知工具默认能力（fail-safe：既不静默放行执行，也不过度拦截读）。

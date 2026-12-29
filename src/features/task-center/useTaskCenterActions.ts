@@ -6,7 +6,12 @@ import { useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
-import { cancelGoal, pauseGoal, startGoal } from '../../entities/autonomous-goals/goalApi';
+import {
+  cancelGoal,
+  pauseGoal,
+  resumeGoal,
+  startGoal,
+} from '../../entities/autonomous-goals/goalApi';
 import { useEvolutionRunStore } from '../../entities/evolution/evolutionRunStore';
 import { useLaneBoardStore } from '../../entities/orchestration/laneBoardStore';
 import { useOrchestrationFocusStore } from '../../entities/orchestration/orchestrationFocusStore';
@@ -92,7 +97,14 @@ export function useTaskCenterActions(): TaskCenterActions {
   const resume = useCallback(async (entry: UnifiedTaskEntry) => {
     if (entry.source !== 'goal' || !entry.cancelRef) return;
     try {
-      await startGoal(entry.cancelRef.rawId);
+      // v56：disarmed / usage_limited 的目标经 startGoal（claim_and_start
+      // 只接受 pending/paused）必 400 —— 改走 resume 控制端点回 PENDING。
+      const goalStatus = entry.meta.goalStatus;
+      if (goalStatus === 'disarmed' || goalStatus === 'usage_limited') {
+        await resumeGoal(entry.cancelRef.rawId);
+      } else {
+        await startGoal(entry.cancelRef.rawId);
+      }
     } catch (err) {
       toast.error(toMessage(err));
     }

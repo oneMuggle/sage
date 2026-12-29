@@ -27,6 +27,7 @@ _DOUBLE_QUOTED = re.compile(r'"([a-z][a-z0-9_]+)"')
 # 明确「只加进 primary、不进 researcher」，因此不归入任何专家能力包。
 _INTENTIONALLY_UNPACKED = {
     "office_delete", "literature_pipeline", "research_pipeline", "report", "enqueue_off_peak",
+    "goal_draft",
 }
 
 

@@ -186,7 +186,11 @@ def _always_runnable_status(goal_id: str) -> GoalStatus:
     return GoalStatus.RUNNING
 
 
-def _driver_with(repo: FakeTargetRepo, outcomes: Sequence[str]) -> GoalContinuationDriver:
+def _driver_with(
+    repo: FakeTargetRepo,
+    outcomes: Sequence[str],
+    deferred_poll_seconds: Optional[float] = None,
+) -> GoalContinuationDriver:
     """构造测试用驱动：注入假仓库 + 可控 outcome 的 GoalService 工厂。"""
     service = FakeGoalService(outcomes)
     return GoalContinuationDriver(
@@ -196,6 +200,7 @@ def _driver_with(repo: FakeTargetRepo, outcomes: Sequence[str]) -> GoalContinuat
         poll_seconds=0.0,  # 测试不要等
         heartbeat_interval=3600.0,  # 测试不要触发心跳
         goal_status_resolver=_always_runnable_status,
+        deferred_poll_seconds=deferred_poll_seconds,
     ), service
 
 
@@ -305,16 +310,21 @@ class TestSettledTriggersRound:
         finally:
             driver.reset()
 
-    async def test_deferred_stops_but_keeps_active_phase(self):
+    async def test_deferred_keeps_armed_and_retries(self):
+        """v56：deferred（窗外/条件未满足）不再 disarm —— 保持 armed 重试。"""
         repo = FakeTargetRepo()
-        driver, service = _driver_with(repo, ["deferred"])
+        driver, service = _driver_with(
+            repo, ["deferred", "completed"], deferred_poll_seconds=0.0
+        )
         try:
             driver.arm("sess-1", "goal-1")
             driver.notify_session_settled("sess-1")
             task = driver._inflight.get("sess-1")
             if task is not None:
                 await asyncio.wait_for(task, timeout=2.0)
-            assert repo.rows["sess-1"].phase == PHASE_ACTIVE
+            # deferred 后仍 armed 并重试了下一轮（第二轮 completed 才收口）
+            assert len(service.calls) == 2
+            assert repo.rows["sess-1"].phase == PHASE_COMPLETE
             assert driver.is_armed("sess-1") is False
         finally:
             driver.reset()
