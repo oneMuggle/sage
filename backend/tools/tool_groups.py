@@ -352,10 +352,10 @@ def _record_loaded_group_for_current_session(group: str) -> None:
 
 # --- 会话级持久化（sessions.metadata.tool_groups） --------------------------
 
-#: 会话组元数据读-改-写互斥锁（2026-12-28 P2-1，§257 review L1：并发首轮激活
-#: 不同组时无锁会互相覆盖丢组；触发频率极低，DB IO 放锁内换正确性）。
-#: 作用域 = 单进程（后端单 worker）；多进程/多 worker 写者需改用 SQL 原子 merge。
-_SESSION_GROUPS_LOCK = threading.Lock()
+# 读-改-写在 _SQLITE_LOCK + BEGIN IMMEDIATE 写事务内完成（2026-12-28 P4-T3）：
+# SQLite 写锁在 SELECT 之前取得并持有到 commit，多进程/多 worker 并发写同一
+# 会话时后到者必读到先到者已提交结果，不再互相覆盖丢组（§258 留下的多进程
+# 尾巴；线程锁 _SESSION_GROUPS_LOCK 已由事务 + _SQLITE_LOCK 取代）。
 
 
 def _parse_session_meta_row(row: Any) -> Optional[Dict[str, Any]]:
@@ -401,38 +401,56 @@ def get_session_groups(session_id: Optional[str]) -> Tuple[str, ...]:
 
 
 def record_session_groups(session_id: Optional[str], groups: Iterable[str]) -> None:
-    """把（新）激活组并入会话元数据（去重保序；fail-open，失败不上抛）。"""
+    """把（新）激活组并入会话元数据（去重保序；fail-open，失败不上抛）。
+
+    读-改-写在同一 ``BEGIN IMMEDIATE`` 事务内完成（2026-12-28 P4-T3，多进程
+    安全）：连接正处于其它事务中（in_transaction）时跳过本次持久化，不嵌套。
+    """
     if not session_id:
         return
     additions = [str(g) for g in groups if str(g) in TOOL_GROUPS]
     if not additions:
         return
     try:
+        from backend.data.database import _SQLITE_LOCK, get_database
         from backend.data.session_repo import SessionRepository
 
-        with _SESSION_GROUPS_LOCK:
-            repo = SessionRepository()
-            row = repo.get(str(session_id))
-            if row is None:
+        with _SQLITE_LOCK:
+            conn = get_database().get_connection()
+            if getattr(conn, "in_transaction", False):
+                logger.debug("tool_groups: 连接在事务中，跳过会话组持久化")
                 return
-            meta = _parse_session_meta_row(row)
-            if meta is None:
-                return  # 解析失败不回写：避免整列覆盖清空既有元数据（review M5）
-            current = [
-                str(g)
-                for g in (meta.get(SESSION_META_KEY) or [])
-                if str(g) in TOOL_GROUPS
-            ]
-            merged = list(current)
-            for g in additions:
-                if g not in merged:
-                    merged.append(g)
-            if merged == current:
-                return
-            meta[SESSION_META_KEY] = merged
-            repo.update(
-                str(session_id), metadata=json.dumps(meta, ensure_ascii=False)
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                repo = SessionRepository()
+                row = repo.get(str(session_id))
+                if row is None:
+                    conn.rollback()
+                    return
+                meta = _parse_session_meta_row(row)
+                if meta is None:
+                    conn.rollback()
+                    return  # 解析失败不回写：避免整列覆盖清空既有元数据（review M5）
+                current = [
+                    str(g)
+                    for g in (meta.get(SESSION_META_KEY) or [])
+                    if str(g) in TOOL_GROUPS
+                ]
+                merged = list(current)
+                for g in additions:
+                    if g not in merged:
+                        merged.append(g)
+                if merged == current:
+                    conn.rollback()
+                    return
+                meta[SESSION_META_KEY] = merged
+                repo.update(
+                    str(session_id), metadata=json.dumps(meta, ensure_ascii=False)
+                )
+                conn.commit()  # repo.update 已 commit 时为 no-op（兜底闭合事务）
+            except BaseException:
+                conn.rollback()
+                raise
     except Exception:  # noqa: BLE001 — 持久化失败仅丢跨轮重放，不阻断工具加载
         logger.debug("tool_groups: 会话元数据写入失败", exc_info=True)
 

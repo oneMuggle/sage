@@ -206,4 +206,59 @@ describe('ContextMeter', () => {
       '端点或模型切换',
     );
   });
+
+  it('展示本会话缓存浪费账本（P4-T2：次数/token/成本 + 原因分解）', () => {
+    render(
+      <ContextMeter
+        usage={usageFixture({
+          cache_waste: {
+            samples: 6,
+            miss_count: 2,
+            missed_tokens: 50_000,
+            missed_cost_usd: 0.45,
+            by_reason: {
+              route_changed: { count: 0, missed_tokens: 0 },
+              ttl_expired: { count: 1, missed_tokens: 30_000 },
+              history_rewrite: { count: 0, missed_tokens: 0 },
+              unknown: { count: 1, missed_tokens: 20_000 },
+            },
+            misses: [],
+          },
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('context-meter'));
+    const row = screen.getByTestId('context-meter-cache-waste');
+    expect(row.textContent).toContain('缓存浪费');
+    expect(row.textContent).toContain('2 次');
+    expect(row.textContent).toContain('50.0k');
+    expect(row.textContent).toContain('$0.45');
+    expect(row.textContent).toContain('缓存过期 ×1');
+    expect(row.textContent).toContain('其他 ×1');
+  });
+
+  it('缓存浪费为 0 次时不渲染该行（无其他缓存证据时整块不渲染）', () => {
+    const { container } = render(
+      <ContextMeter
+        usage={usageFixture({
+          cache_waste: {
+            samples: 2,
+            miss_count: 0,
+            missed_tokens: 0,
+            missed_cost_usd: 0,
+            by_reason: {
+              route_changed: { count: 0, missed_tokens: 0 },
+              ttl_expired: { count: 0, missed_tokens: 0 },
+              history_rewrite: { count: 0, missed_tokens: 0 },
+              unknown: { count: 0, missed_tokens: 0 },
+            },
+            misses: [],
+          },
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('context-meter'));
+    expect(screen.queryByTestId('context-meter-cache-waste')).toBeNull();
+    expect(container.querySelector('[data-testid="context-meter-compaction-stats"]')).toBeNull();
+  });
 });
