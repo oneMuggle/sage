@@ -43,6 +43,7 @@ export const TOOL_CAPABILITY_PACKS: readonly ToolCapabilityPack[] = [
       'grep_search',
       'codebase_search',
       'symbol_search',
+      'lsp',
       'file_summary',
     ],
     requiresMode: 'read_only',
