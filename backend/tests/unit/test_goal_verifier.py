@@ -171,9 +171,10 @@ class TestVerdictParsing:
 
     def test_unparseable_falls_back(self):
         verdict = _parse_verdict("garbage text", fallback=self._fallback())
+        # v57：解析失败独立来源（与调用失败分开计数）；is_complete 仍取启发式
         assert verdict.is_complete is False
-        assert verdict.confidence == 0.3
-        assert verdict.source == "heuristic"
+        assert verdict.confidence == 0.0
+        assert verdict.source == "parse-failed"
 
     def test_confidence_clamped_to_unit_interval(self):
         verdict = _parse_verdict(

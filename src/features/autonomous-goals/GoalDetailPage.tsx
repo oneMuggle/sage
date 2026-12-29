@@ -90,7 +90,9 @@ export function GoalDetailPage() {
   const [continuation, setContinuation] = useState<ContinuationStatus | null>(null);
   // v56：验收驳回反馈输入
   const [rejectFeedback, setRejectFeedback] = useState('');
-  const [busyAction, setBusyAction] = useState<'accept' | 'reject' | 'checkpoints' | null>(null);
+  const [busyAction, setBusyAction] = useState<'accept' | 'reject' | 'checkpoints' | 'append' | null>(null);
+  // v57：追加检查点（每行一条 custom 检查点）
+  const [newCheckpointsText, setNewCheckpointsText] = useState('');
   // v56：AI 生成检查点的覆盖确认（避免原生 dialog —— 项目禁令）
   const [overwritePending, setOverwritePending] = useState(false);
 
@@ -450,6 +452,26 @@ export function GoalDetailPage() {
                 ))}
               </ul>
             )}
+            {/* v57：追加检查点（验收标准可增补，不重置轮次） */}
+            {goal.status !== 'completed' && goal.status !== 'failed' && goal.status !== 'cancelled' && (
+              <div className="mt-3 pt-3 border-t border-border space-y-1.5">
+                <textarea
+                  value={newCheckpointsText}
+                  onChange={(e) => setNewCheckpointsText(e.target.value)}
+                  placeholder="追加检查点（每行一条验收标准，完工判定将包含它们）"
+                  rows={2}
+                  className="w-full border border-border rounded-md px-3 py-2 text-sm bg-surface focus:outline-none focus:border-primary resize-none"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAction !== null || !newCheckpointsText.trim()}
+                  onClick={() => void handleAppendCheckpoints()}
+                >
+                  {busyAction === 'append' ? '追加中...' : '追加检查点'}
+                </Button>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -660,6 +682,29 @@ export function GoalDetailPage() {
     setError(null);
     try {
       await goalApi.generateCheckpoints(goalId, hasExisting);
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleAppendCheckpoints() {
+    if (!goalId || busyAction !== null) return;
+    const descriptions = newCheckpointsText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (descriptions.length === 0) return;
+    setBusyAction('append');
+    setError(null);
+    try {
+      await goalApi.appendCheckpoints(
+        goalId,
+        descriptions.map((description) => ({ type: 'custom', description })),
+      );
+      setNewCheckpointsText('');
       await loadData();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));

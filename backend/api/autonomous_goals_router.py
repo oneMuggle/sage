@@ -690,6 +690,17 @@ class RejectGoalIn(BaseModel):
         extra = "forbid"
 
 
+class AppendCheckpointsIn(BaseModel):
+    """v57：追加检查点请求（验收标准可增补，不重置轮次）。"""
+
+    checkpoints: List[CheckpointIn] = Field(
+        default_factory=list, description="要追加的检查点（空列表 400）"
+    )
+
+    class Config:
+        extra = "forbid"
+
+
 # ─── 服务工厂 ─────────────────────────────────────────────────────────
 
 
@@ -1409,6 +1420,41 @@ async def reject_goal(
             "reject_goal",
             payload.model_dump(),
             _reject,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return GoalOut(**result)
+
+
+@router.post("/{goal_id}/checkpoints", response_model=GoalOut)
+async def append_goal_checkpoints(
+    goal_id: str,
+    payload: AppendCheckpointsIn,
+    operation_id: Optional[str] = Header(
+        default=None, alias="X-Operation-Id", description=_OPERATION_ID_DESCRIPTION
+    ),
+) -> GoalOut:
+    """v57：追加检查点（验收标准可增补，不重置轮次；刷新 approved_digest）。"""
+    service = _get_goal_service()
+    if not payload.checkpoints:
+        raise HTTPException(
+            status_code=400, detail="checkpoints must not be empty"
+        )
+
+    async def _append() -> Dict[str, Any]:
+        goal = await service.append_checkpoints(
+            goal_id, [cp.to_domain() for cp in payload.checkpoints]
+        )
+        return GoalOut.from_goal(goal).model_dump()
+
+    try:
+        result = await _execute_mutation(
+            service,
+            operation_id,
+            goal_id,
+            "append_checkpoints",
+            payload.model_dump(),
+            _append,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

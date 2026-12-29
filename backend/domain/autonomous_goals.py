@@ -82,6 +82,9 @@ class GoalReasonCode:
     WAIT = "wait"
     #: v56：长轮落在时间窗外，暂停等窗口（不再是"无原因暂停"）。
     OUT_OF_WINDOW = "out-of-window"
+    #: v57：目标定义在执行期间被绕过 update 路径改写（approved_digest 不符），
+    #: 自动阻塞等待用户确认。
+    DEFINITION_DRIFT = "definition-drift"
 
 
 class PricingTier(str, Enum):
@@ -304,6 +307,9 @@ class ExecutionRound:
     #: （``{"recoverable_at": iso}``）；普通轮为 None。此类轮不计入
     #: 同因失败熔断，由执行循环把目标收口为 USAGE_LIMITED。
     usage_limited: Optional[Dict[str, Any]] = None
+    #: v57：本轮被轮内预算硬栅栏截断的维度（"token-budget" | "time-budget"）；
+    #: 未触顶为 None。触顶即停止派发剩余子任务（部分进展保留）。
+    budget_cut: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -328,6 +334,7 @@ class ExecutionRound:
             "gap_fingerprint": self.gap_fingerprint,
             "gate_failure": self.gate_failure,
             "usage_limited": self.usage_limited,
+            "budget_cut": self.budget_cut,
         }
 
     @classmethod
@@ -354,6 +361,7 @@ class ExecutionRound:
             gap_fingerprint=data.get("gap_fingerprint"),
             gate_failure=data.get("gate_failure"),
             usage_limited=data.get("usage_limited"),
+            budget_cut=data.get("budget_cut"),
         )
 
 
