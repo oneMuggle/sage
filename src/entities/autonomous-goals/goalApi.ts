@@ -6,6 +6,7 @@
 import { backendRequest } from '../../shared/api/backendRequest';
 
 import type {
+  CheckpointInput,
   ConfirmProposalResponse,
   ContinuationStatus,
   CreateGoalInput,
@@ -187,6 +188,18 @@ export async function dismissGoalProposal(proposalId: string): Promise<GoalPropo
   return backendRequest<GoalProposal>({
     method: 'POST',
     path: `${BASE}/proposals/${proposalId}/dismiss`,
+  });
+}
+
+/** v57：追加检查点（验收标准可增补，不重置轮次；刷新 approved_digest） */
+export async function appendCheckpoints(
+  goalId: string,
+  checkpoints: CheckpointInput[],
+): Promise<Goal> {
+  return backendRequest<Goal>({
+    method: 'POST',
+    path: `${BASE}/${goalId}/checkpoints`,
+    body: { checkpoints },
   });
 }
 

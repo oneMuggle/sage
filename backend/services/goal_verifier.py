@@ -117,6 +117,15 @@ def build_verifier_prompt(goal: Goal, checkpoint_report: CheckpointReport) -> st
             f"- 第 {record.round_number} 轮：任务成功 "
             f"{record.tasks_succeeded}/{record.tasks_executed}"
         )
+        # v57：证据窗口 —— 工具活动 / 上轮复核 / 门禁失败进 prompt
+        # （有界：每项限长，仍只回看最近 3 轮）。
+        if not record.tool_activity:
+            line += "，本轮无工具动作"
+        if record.verifier_verdict:
+            line += f"，上轮复核：{_clip(record.verifier_verdict, 24)}"
+        if record.gate_failure:
+            gate_cmd = record.gate_failure.get("command", "")
+            line += f"，门禁失败：{_clip(gate_cmd, 80)}"
         if record.error_message:
             line += f"，错误：{_clip(record.error_message, 120)}"
         rounds.append(line)
@@ -194,8 +203,16 @@ def _parse_verdict(raw: str, fallback: VerifierVerdict) -> VerifierVerdict:
                 payload = None
 
     if not isinstance(payload, dict):
+        # v57：解析失败独立来源 —— 判定仍回落启发式（fail-open：不否决、
+        # 无检查点路径也不据此完成），但 source 标记 parse-failed 供调用方
+        # 与「调用失败」分开计数/熔断。
         logger.warning("GoalVerifier: 无法解析 verifier 响应，回落启发式判定")
-        return fallback
+        return replace(
+            fallback,
+            source="parse-failed",
+            confidence=0.0,
+            reasoning="verifier 响应无法解析（非 JSON），回落检查点启发式",
+        )
 
     blocked_checks = []
     raw_checks = payload.get("blocked_checks")
@@ -257,7 +274,8 @@ class GoalVerifier:
         if raw is None:
             # 调用失败：既没拿到判定，也没有 next_action 可指引下一轮。
             # 标记 source="failed" 交给调用方按 fail-closed 收口；
-            # 响应本身解析不出来（坏 JSON）仍回落启发式判定，保持 fail-open。
+            # 响应本身解析不出来（坏 JSON）回落启发式判定并标记
+            # source="parse-failed"（v57：与调用失败分开计数，语义保持 fail-open）。
             return VerifierVerdict(
                 is_complete=heuristic,
                 confidence=0.0,
