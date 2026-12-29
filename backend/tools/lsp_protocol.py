@@ -100,9 +100,14 @@ def read_message(stream: Any) -> Optional[Dict[str, Any]]:
     if body is None or len(body) < length:
         raise LspProtocolError("unexpected EOF in LSP body")
     try:
-        return json.loads(body.decode("utf-8"))
+        parsed = json.loads(body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         raise LspProtocolError("malformed JSON in LSP body") from None
+    # review M8: JSON-RPC 消息根必须是对象——null 帧会与 EOF 哨兵混淆，
+    # 非 dict 帧会让调用方 .get 抛未捕获异常。
+    if not isinstance(parsed, dict):
+        raise LspProtocolError("LSP message root is not a JSON object")
+    return parsed
 
 
 def path_to_uri(path: str) -> str:
@@ -226,7 +231,13 @@ def format_locations(locations: List[Dict[str, Any]], workspace_root: str) -> st
         if root and path:
             try:
                 rel = os.path.relpath(path, root)
-                if not rel.startswith(".."):
+                # review L10: 只把 ".." 或 "../x" 视为工作区外，避免误伤 "..foo.py"
+                outside = (
+                    rel == ".."
+                    or rel.startswith(".." + os.sep)
+                    or (bool(os.altsep) and rel.startswith(".." + str(os.altsep)))
+                )
+                if not outside:
                     display = rel
             except ValueError:
                 pass

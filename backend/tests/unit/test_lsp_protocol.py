@@ -70,6 +70,14 @@ def test_read_message_rejects_oversize_body():
         read_message(stream)
 
 
+def test_read_message_rejects_non_dict_body():
+    """review M8：JSON 根必须对象——null/数组/标量帧 → 协议错误（非 EOF 哨兵）。"""
+    for body in (b"null", b"[1, 2]", b"42"):
+        stream = io.BytesIO(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        with pytest.raises(LspProtocolError):
+            read_message(stream)
+
+
 def test_path_uri_roundtrip(tmp_path):
     p = tmp_path / "目录 with space" / "demo.py"
     p.parent.mkdir(parents=True)

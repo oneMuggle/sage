@@ -74,6 +74,10 @@ def main():
             uri = opened.get("uri") if opened else ""
             text = (opened.get("text") if opened else "") or ""
             if method == "textDocument/definition":
+                if "CRASH" in text:
+                    sys.stderr.write("boom-crash from fake server\n")
+                    sys.stderr.flush()
+                    sys.exit(3)
                 if "SLEEP" in text:
                     time.sleep(5)
                 send({"jsonrpc": "2.0", "id": msg_id, "result": [{
@@ -99,8 +103,16 @@ def main():
             elif method == "textDocument/implementation":
                 send({"jsonrpc": "2.0", "id": msg_id, "result": None})
             elif method == "textDocument/hover":
-                if params.get("position", {}).get("line") == 9:
+                pos_line = params.get("position", {}).get("line")
+                if pos_line == 9:
                     send({"jsonrpc": "2.0", "id": msg_id, "result": None})
+                elif pos_line == 42:
+                    send({"jsonrpc": "2.0", "id": msg_id,
+                          "error": {"code": -32603, "message": "hover exploded"}})
+                elif pos_line == 11:
+                    send({"jsonrpc": "2.0", "id": msg_id, "result": {
+                        "contents": {"kind": "markdown", "value": "x" * 20000},
+                    }})
                 else:
                     send({"jsonrpc": "2.0", "id": msg_id, "result": {
                         "contents": {"kind": "markdown", "value": "**hover text**"},
@@ -339,3 +351,58 @@ def test_timeout_resolution(monkeypatch):
     assert resolve_lsp_timeout() == 1.5
     monkeypatch.setenv("SAGE_LSP_TIMEOUT", "abc")
     assert resolve_lsp_timeout() == 20.0
+
+
+def test_json_rpc_error_returns_server_error(tmp_path, monkeypatch):
+    script = _write_server(tmp_path)
+    _env_for(monkeypatch, script)
+    ws = _workspace(tmp_path)
+
+    result = _tool(ws).execute(
+        operation="hover", file_path="demo.py", line=43, character=1
+    )
+
+    assert result.success is False
+    assert result.error_info["code"] == "lsp_server_error"
+    assert "hover exploded" in (result.error or "")
+
+
+def test_server_exit_carries_stderr_tail(tmp_path, monkeypatch):
+    script = _write_server(tmp_path)
+    _env_for(monkeypatch, script)
+    ws = _workspace(tmp_path)
+    (ws / "crash.py").write_text("# CRASH\nx = 1\n", encoding="utf-8")
+
+    result = _tool(ws).execute(
+        operation="goToDefinition", file_path="crash.py", line=1, character=1
+    )
+
+    assert result.success is False
+    assert result.error_info["code"] == "lsp_server_error"
+    assert "boom-crash" in (result.error or "")
+
+
+def test_hover_contents_truncated(tmp_path, monkeypatch):
+    script = _write_server(tmp_path)
+    _env_for(monkeypatch, script)
+    ws = _workspace(tmp_path)
+
+    result = _tool(ws).execute(
+        operation="hover", file_path="demo.py", line=12, character=1
+    )
+
+    assert result.success is True
+    contents = result.content["hover"]["contents"]
+    assert contents.endswith("…[已截断]")
+    assert len(contents) < 17000
+    assert result.content["rendered"] == contents
+
+
+def test_invalid_env_override_falls_back_to_defaults(monkeypatch):
+    monkeypatch.setenv("SAGE_LSP_SERVERS", json.dumps({".py": {"command": []}}))
+    server = resolve_lsp_server(".py")
+    assert server is not None
+    assert server[0] == ["pyright-langserver", "--stdio"]
+    # 空串按未设置处理，不禁用默认表
+    monkeypatch.setenv("SAGE_LSP_SERVERS", "")
+    assert resolve_lsp_server(".py") is not None

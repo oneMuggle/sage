@@ -26,8 +26,8 @@ def register_subagent_read_extras(registry: Any, policy: Any) -> None:
     """把扩展只读工具（lsp / 会话历史）注册进子代理注册表。"""
     from .lsp_tool import LspTool
     from .session_read_tool import build_subagent_session_read_tool
-    from .session_search_tool import SessionSearchTool
+    from .session_search_tool import build_subagent_session_search_tool
 
     registry.register(LspTool(policy=policy))
-    registry.register(SessionSearchTool(policy=policy))
+    registry.register(build_subagent_session_search_tool(policy))
     registry.register(build_subagent_session_read_tool(policy))

@@ -20,6 +20,7 @@ run 最多 ``SUBAGENT_SESSION_READ_MAX_CALLS`` 次调用、单次 ``limit`` 上�
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Dict, List, Optional
 
 from backend.tools.base import BaseTool, ToolResult, ToolSchema
@@ -54,6 +55,7 @@ class SessionReadTool(BaseTool):
         self._max_chars = max_chars
         self._forbid_current_session = forbid_current_session
         self._calls_used = 0
+        self._budget_lock = threading.Lock()
 
     def _build_schema(self) -> ToolSchema:
         return ToolSchema(
@@ -77,7 +79,10 @@ class SessionReadTool(BaseTool):
                     },
                     "limit": {
                         "type": "integer",
-                        "description": "最多返回条数 (默认 20, 上限 100)",
+                        "description": (
+                            f"最多返回条数 (默认 {DEFAULT_SESSION_READ_LIMIT}, "
+                            f"上限 {self._max_limit})"
+                        ),
                     },
                 },
                 "required": ["session_id"],
@@ -100,10 +105,11 @@ class SessionReadTool(BaseTool):
             return 0
         return max(0, n)
 
-    def _is_current_session(self, session_id: str) -> bool:
+    @staticmethod
+    def _current_session_id() -> Optional[str]:
         ctx = current_tool_context()
         current = getattr(ctx, "session_id", None) if ctx is not None else None
-        return bool(current) and str(current) == session_id
+        return str(current) if current else None
 
     @staticmethod
     def _message_dict(message: Any, content: str, truncated: bool) -> Dict[str, Any]:
@@ -135,21 +141,44 @@ class SessionReadTool(BaseTool):
         if not session_id or not str(session_id).strip():
             return ToolResult(success=False, error="session_id 不能为空")
         sid = str(session_id).strip()
-        if self._forbid_current_session and self._is_current_session(sid):
-            return ToolResult(
-                success=False,
-                error=(
-                    "session_read 在子代理中不得读取当前会话原文（内容已在"
-                    "上下文中）；请读取 session_search 或上下文给出的线索会话"
-                ),
-                error_info={"code": "session_read_current_session_forbidden"},
-            )
-        if self._max_calls is not None and self._calls_used >= self._max_calls:
-            return ToolResult(
-                success=False,
-                error=f"session_read 调用次数已达子代理预算上限（{self._max_calls} 次）",
-                error_info={"code": "session_read_budget_exhausted"},
-            )
+        if self._forbid_current_session:
+            current = self._current_session_id()
+            if not current:
+                # review H2 fail-closed：上下文缺失（如同步 execute 遗弃线程
+                # 通路不复制 contextvars）时无法确认目标是不是父会话 → 直接
+                # 拒绝，不能 fail-open 放行父会话原文。
+                return ToolResult(
+                    success=False,
+                    error=(
+                        "子代理上下文缺少当前会话标识，session_read 按 fail-closed "
+                        "拒绝（无法确认目标不是父会话）"
+                    ),
+                    error_info={"code": "session_read_context_missing"},
+                )
+            if current == sid:
+                return ToolResult(
+                    success=False,
+                    error=(
+                        "session_read 在子代理中不得读取当前会话原文（内容已在"
+                        "上下文中）；请读取 session_search 或上下文给出的线索会话"
+                    ),
+                    error_info={"code": "session_read_current_session_forbidden"},
+                )
+        reserved = False
+        if self._max_calls is not None:
+            with self._budget_lock:
+                if self._calls_used >= self._max_calls:
+                    return ToolResult(
+                        success=False,
+                        error=(
+                            f"session_read 调用次数已达子代理预算上限"
+                            f"（{self._max_calls} 次）"
+                        ),
+                        error_info={"code": "session_read_budget_exhausted"},
+                    )
+                # review L14：锁内「检查+占位」原子化；repo 失败回滚
+                self._calls_used += 1
+                reserved = True
         clamped_limit = self._clamp_limit(limit, self._max_limit)
         clamped_offset = self._clamp_offset(offset)
         try:
@@ -162,9 +191,10 @@ class SessionReadTool(BaseTool):
                 offset=clamped_offset,
             )
         except Exception as exc:  # noqa: BLE001 — 检索失败回传 LLM 可读错误
+            if reserved:
+                with self._budget_lock:
+                    self._calls_used -= 1
             return ToolResult(success=False, error=f"读取会话消息失败: {exc}")
-        if self._max_calls is not None:
-            self._calls_used += 1
         content: List[Dict[str, Any]] = []
         omitted = 0
         truncated = False
