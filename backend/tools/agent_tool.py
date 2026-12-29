@@ -114,7 +114,7 @@ logger = logging.getLogger(__name__)
 
 # 子代理委托白名单（实际注册边界见 build_readonly_tool_registry，未注册即不可见）：
 # 浏览器通道除 tabs 外全给（navigate 受网络门禁与逐次审批）；grep/glob/symbol
-# 强制工作区边界（P2-J）；lsp 为只读语义导航（P5-T1，见 subagent_extras）。
+# 强制工作区边界（P2-J）；lsp / session_search / session_read 见 subagent_extras（P5）。
 SUBAGENT_TOOL_WHITELIST: Tuple[str, ...] = (
     "read_file",
     "list_dir",
@@ -122,6 +122,8 @@ SUBAGENT_TOOL_WHITELIST: Tuple[str, ...] = (
     "glob_search",
     "symbol_search",
     "lsp",
+    "session_search",
+    "session_read",
     "web_search",
     "web_fetch",
     "http_download",
