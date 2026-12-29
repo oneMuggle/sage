@@ -37,6 +37,7 @@ from backend.domain.execution_conditions import (
 )
 from backend.services.checkpoint_manager import CheckpointManager, CheckpointReport
 from backend.services.condition_evaluator import ConditionEvaluator
+from backend.services.goal_budget_infer import infer_explicit_budget
 from backend.services.goal_digest import compute_approved_digest
 from backend.services.goal_gates import (
     gate_fingerprint,
@@ -90,6 +91,18 @@ AUDIT_VERIFIER_FAILURE_THRESHOLD = 3
 
 #: Phase 2：每 N 轮注入一次终态审计提示（禁止把轮次/心跳当进展）。
 AUDIT_EVERY_ROUNDS = 5
+
+#: v57：verifier 连续「响应解析失败」阈值（与调用失败分开计数/熔断）。
+VERIFIER_PARSE_FAILURE_THRESHOLD = 3
+
+#: v57：verifier 连续「判定 not_met」阈值（不论缺口是否相同）。
+CONSECUTIVE_NOT_MET_THRESHOLD = 5
+
+#: v57：轮内预算看门狗巡检间隔（秒）。
+BUDGET_WATCH_INTERVAL_SECONDS = 15.0
+
+#: v57：单目标检查点总数上限（追加检查点时守卫）。
+MAX_CHECKPOINTS_PER_GOAL = 30
 
 #: G9：显式等待的硬过期上限（秒）。屏障目标始终未到达时也必须唤醒，
 #: 防止目标无限期挂起（fail-open）。
@@ -218,6 +231,11 @@ class GoalService:
             if contract is not None and not contract.is_empty()
             else None
         )
+        # v57 G4：显式预算识别 —— 目标文本/契约里写明的数值上限（最多 N 轮 /
+        # N 小时内 / N 万 tokens 等）只按「收紧」语义落到预算上。
+        effective_budget = self._tighten_budget_with_inference(
+            budget or ExecutionBudget(), description, normalized_contract
+        )
         goal = Goal(
             id=f"goal_{uuid.uuid4().hex[:12]}",
             name=name,
@@ -225,7 +243,7 @@ class GoalService:
             status=GoalStatus.PENDING,
             session_id=session_id,
             time_window=time_window or TimeWindow(),
-            budget=budget or ExecutionBudget(),
+            budget=effective_budget,
             checkpoints=list(checkpoints or []),
             trigger_mode=trigger_mode,
             execution_conditions=execution_conditions or [],
@@ -502,6 +520,47 @@ class GoalService:
         goal.completed_at = None
         updated = self.goal_repo.update(goal)
         logger.info("Goal %s rejected with feedback → pending", goal_id)
+        return updated
+
+    async def append_checkpoints(
+        self, goal_id: str, checkpoints: List[Checkpoint]
+    ) -> Goal:
+        """v57：追加检查点（验收标准可增补，不重置轮次）。
+
+        非终态目标均可追加（运行中的追加在下一轮 verify_all 生效）；
+        id 重复的条目忽略，去重后为空 / 超上限（30）拒绝。
+        update_goal 会刷新 approved_digest（追加属用户确认路径）。
+        """
+        goal = self.goal_repo.get(goal_id)
+        if not goal:
+            raise ValueError(f"Goal not found: {goal_id}")
+        if goal.status in (
+            GoalStatus.COMPLETED,
+            GoalStatus.FAILED,
+            GoalStatus.CANCELLED,
+        ):
+            raise ValueError(
+                f"Cannot append checkpoints to terminal goal {goal.status.value}"
+            )
+        existing_ids = {c.id for c in goal.checkpoints}
+        appended = [
+            c for c in (checkpoints or []) if c.id not in existing_ids
+        ]
+        if not appended:
+            raise ValueError(
+                "checkpoints to append must be non-empty and ids must be unique"
+            )
+        total = len(goal.checkpoints) + len(appended)
+        if total > MAX_CHECKPOINTS_PER_GOAL:
+            raise ValueError(
+                f"checkpoint limit exceeded: {total} > "
+                f"{MAX_CHECKPOINTS_PER_GOAL}"
+            )
+        goal.checkpoints = [*goal.checkpoints, *appended]
+        updated = await self.update_goal(goal)
+        logger.info(
+            "Goal %s appended %d checkpoint(s)", goal_id, len(appended)
+        )
         return updated
 
     def resolve_met_waits(self) -> int:
@@ -1066,6 +1125,24 @@ class GoalService:
                     )
                     break
 
+                # v57 G5：定义漂移护栏 —— approved_digest 是最后一次用户确认
+                # 的定义指纹；执行期间定义字段被绕过 update 路径改写时阻塞等确认。
+                drift_detail = self._definition_drift_detail(goal)
+                if drift_detail is not None:
+                    applied = self._apply_auto_block(
+                        goal,
+                        GoalReasonCode.DEFINITION_DRIFT,
+                        drift_detail,
+                        expected_revision=int(goal.revision),
+                    )
+                    if not applied:
+                        continue
+                    claim_held = False
+                    logger.warning(
+                        "Goal %s auto-blocked: %s", goal_id, drift_detail
+                    )
+                    break
+
                 # 2. 执行一轮（v36：轮次账本 + revision 快照）
                 revision_before = int(goal.revision)
                 round_id = self._begin_round(
@@ -1415,6 +1492,125 @@ class GoalService:
                 "detail": f"达到 token 预算 {goal.budget.max_tokens}",
             }
         return None
+
+    @staticmethod
+    def _tighten_budget_with_inference(
+        budget: ExecutionBudget,
+        description: str,
+        contract: Optional[GoalContract],
+    ) -> ExecutionBudget:
+        """v57 G4：显式预算识别 —— 只收紧不放宽（推断值 < 当前值才覆盖）。"""
+        text = description or ""
+        if contract is not None:
+            text += "\n" + "\n".join(
+                value
+                for value in (
+                    contract.outcome,
+                    contract.verification,
+                    contract.constraints,
+                    contract.boundaries,
+                    contract.stop_when,
+                )
+                if value
+            )
+        inferred = infer_explicit_budget(text)
+        if not inferred:
+            return budget
+        max_rounds = budget.max_rounds
+        if "max_rounds" in inferred and inferred["max_rounds"] < max_rounds:
+            max_rounds = int(inferred["max_rounds"])
+        max_hours = budget.max_hours
+        if "max_hours" in inferred and inferred["max_hours"] < max_hours:
+            max_hours = float(inferred["max_hours"])
+        max_tokens = budget.max_tokens
+        if "max_tokens" in inferred and inferred["max_tokens"] < max_tokens:
+            max_tokens = int(inferred["max_tokens"])
+        if (
+            max_rounds == budget.max_rounds
+            and max_hours == budget.max_hours
+            and max_tokens == budget.max_tokens
+        ):
+            return budget
+        logger.info(
+            "goal budget tightened from explicit text: rounds=%s hours=%s tokens=%s",
+            max_rounds, max_hours, max_tokens,
+        )
+        return ExecutionBudget(
+            max_rounds=max_rounds,
+            max_hours=max_hours,
+            max_tokens=max_tokens,
+            stop_on_failure=budget.stop_on_failure,
+        )
+
+    def _round_budget_exceeded(
+        self,
+        goal: Goal,
+        tokens_used: int,
+        elapsed_seconds: float,
+    ) -> Optional[Tuple[str, str]]:
+        """v57 G2：轮内预算硬栅栏判据 —— 返回 (原因码, 说明) 或 None。
+
+        token：goal.total_tokens_used + 本轮已用 ≥ max_tokens；
+        时长：已完成轮活跃秒数 + 本轮已耗时 ≥ max_hours。
+        """
+        if goal.total_tokens_used + tokens_used >= goal.budget.max_tokens:
+            return (
+                GoalReasonCode.TOKEN_BUDGET,
+                f"轮内 token 预算触顶（{goal.total_tokens_used + tokens_used}"
+                f" ≥ {goal.budget.max_tokens}）",
+            )
+        active_hours = (
+            self._active_seconds(goal) + max(0.0, elapsed_seconds)
+        ) / 3600
+        if active_hours >= goal.budget.max_hours:
+            return (
+                GoalReasonCode.TIME_BUDGET,
+                f"轮内活跃时长预算触顶（{active_hours:.2f}h ≥ "
+                f"{goal.budget.max_hours}h）",
+            )
+        return None
+
+    @staticmethod
+    def _derived_no_progress_streak(rounds: List[ExecutionRound]) -> int:
+        """v57 G3：从轮次记录推导尾部「连续无进展」轮数（两阶段 nudge 用）。
+
+        无进展 = 无成功子任务且检查点完成数未超前轮（checkpoints_verified
+        是各轮结算时的累计值）；usage_limited 轮为配额断点，不计数也不延续。
+        """
+        streak = 0
+        for idx in range(len(rounds) - 1, -1, -1):
+            record = rounds[idx]
+            if record.usage_limited:
+                break
+            prev_verified = (
+                rounds[idx - 1].checkpoints_verified if idx > 0 else 0
+            )
+            if (
+                record.tasks_succeeded > 0
+                or record.checkpoints_verified > prev_verified
+            ):
+                break
+            streak += 1
+        return streak
+
+    @staticmethod
+    def _definition_drift_detail(goal: Goal) -> Optional[str]:
+        """v57 G5：定义漂移检测 —— 当前定义指纹与已批准指纹不一致时返回说明。
+
+        ``approved_digest`` 由 create/update（用户编辑路径）维护；执行期间
+        定义字段（契约/检查点/门禁/预算/时窗…）不应被其他路径改写。
+        空 digest（v56 前的旧目标）跳过。
+        """
+        if not goal.approved_digest:
+            return None
+        current = compute_approved_digest(goal)
+        if current == goal.approved_digest:
+            return None
+        return (
+            "目标定义在执行期间被修改（approved_digest 不符："
+            f"{goal.approved_digest} → {current}）；已停止等待用户确认，"
+            "请检查目标定义后 resume"
+        )
 
     @staticmethod
     def _next_no_progress_streak(
@@ -1908,6 +2104,16 @@ class GoalService:
                 f"{feedback[:1500]}\n"
                 "请针对反馈修正后再次完成目标；不要重复已被驳回的做法。"
             )
+        # v57 G3：无进展两阶段 —— 连续无进展 ≥1 轮注入 nudge（要求改变
+        # 策略）；≥3 轮仍由外层自动阻塞（阈值不变）。
+        no_progress_streak = GoalService._derived_no_progress_streak(goal.rounds)
+        if no_progress_streak >= 1:
+            text += (
+                f"\n\n[无进展提醒] 最近 {no_progress_streak} 轮没有产生可验证"
+                "进展（无成功子任务且检查点完成度未提升）。请改变策略：重读"
+                "检查点与证据、缩小任务粒度、先解决阻塞点，不要重复上一轮"
+                "的做法；连续 3 轮无进展将自动阻塞。"
+            )
         if not audit_required:
             return text, False
         return (
@@ -1959,6 +2165,8 @@ class GoalService:
         error_message = None
         #: G12：本轮因 LLM 配额/限流提前终止的标记（非 None 时收口 USAGE_LIMITED）
         usage_limited: Optional[Dict[str, Any]] = None
+        #: v57 G2：本轮被轮内预算硬栅栏截断的维度（token-budget/time-budget）
+        budget_cut: Optional[str] = None
 
         try:
             # 1. 初始化编排系统注册表
@@ -2029,6 +2237,26 @@ class GoalService:
             execution_results = []
 
             for task in plan.tasks:
+                # v57 G2：任务间预算硬栅栏 —— token/活跃时长触顶即停止派发
+                # 剩余子任务（已完成进展保留；本轮按正常轮返回，外层
+                # _budget_stop_reason 在轮边界收口 PAUSED）。
+                round_tokens = max(
+                    0,
+                    tracker.session_usage_since(usage_session_id, since_ms)
+                    - tokens_before,
+                )
+                exceeded = self._round_budget_exceeded(
+                    goal,
+                    round_tokens,
+                    (utc_now() - started_at).total_seconds(),
+                )
+                if exceeded is not None:
+                    budget_cut = exceeded[0]
+                    logger.warning(
+                        "Goal %s round %d budget fence before task %s: %s",
+                        goal_id, round_number, task.task_id, exceeded[1],
+                    )
+                    break
                 tasks_executed += 1
 
                 # 设置 task packet
@@ -2054,6 +2282,40 @@ class GoalService:
                     background_mode=BACKGROUND_DENY,
                 )
 
+                # v57 G2：任务执行期间的预算看门狗 —— 每 BUDGET_WATCH_INTERVAL_SECONDS
+                # 巡检；触顶置位 interrupt_event（子代理收到优雅中断，完成
+                # 当前步骤后收尾返回），并记录截断维度。
+                watchdog_state: Dict[str, Any] = {}
+
+                async def _budget_watchdog(
+                    _state: Dict[str, Any] = watchdog_state,
+                    _evt: asyncio.Event = interrupt_event,
+                ) -> None:
+                    while True:
+                        await asyncio.sleep(BUDGET_WATCH_INTERVAL_SECONDS)
+                        watch_tokens = max(
+                            0,
+                            tracker.session_usage_since(
+                                usage_session_id, since_ms
+                            )
+                            - tokens_before,
+                        )
+                        watch_exceeded = self._round_budget_exceeded(
+                            goal,
+                            watch_tokens,
+                            (utc_now() - started_at).total_seconds(),
+                        )
+                        if watch_exceeded is not None:
+                            _state["cut"] = watch_exceeded[0]
+                            logger.warning(
+                                "Goal %s round %d budget watchdog (%s): %s",
+                                goal_id, round_number,
+                                watch_exceeded[0], watch_exceeded[1],
+                            )
+                            _evt.set()
+                            return
+
+                watchdog_task = asyncio.create_task(_budget_watchdog())
                 try:
                     task_registry.mark_running(task.task_id)
                     result = await agent_runner(task, agent_id="default")
@@ -2102,6 +2364,15 @@ class GoalService:
                             recoverable_at.isoformat(),
                         )
                         break
+                finally:
+                    watchdog_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await watchdog_task
+
+                # v57 G2：看门狗已触发 → 停止派发剩余任务（部分进展保留）。
+                if watchdog_state.get("cut"):
+                    budget_cut = str(watchdog_state["cut"])
+                    break
 
             # Phase 2：部分失败也保留首个任务错误 —— 同因熔断/审计需要证据。
             if error_message is None:
@@ -2152,6 +2423,7 @@ class GoalService:
                 reply_fingerprint=reply_fingerprint,
                 tool_activity=tool_activity,
                 usage_limited=usage_limited,
+                budget_cut=budget_cut,
             )
 
         except asyncio.CancelledError:
@@ -2227,6 +2499,17 @@ class GoalService:
             GoalStatus.AWAITING_ACCEPTANCE,
         ):
             return "skipped"
+
+        # v57 G5：定义漂移护栏 —— 与长轮同一口径（阻塞等用户确认）。
+        drift_detail = self._definition_drift_detail(goal)
+        if drift_detail is not None:
+            self._apply_auto_block(
+                goal, GoalReasonCode.DEFINITION_DRIFT, drift_detail
+            )
+            logger.warning(
+                "Goal %s auto-blocked: %s", goal_id, drift_detail
+            )
+            return "blocked"
 
         # G9：等待相位 —— 屏障未满足直接返回 "waiting"（不认领、不耗轮）；
         # 满足后唤醒为 PENDING 再走正常单轮流程。
@@ -2591,7 +2874,7 @@ class GoalService:
         """尾部连续"审计 verifier 调用失败"的轮数。
 
         没跑 verifier 的轮次（source 为空）不打断连续性；一旦出现一次
-        非 failed 的判定（llm/heuristic）即中断。
+        非 failed 的判定（llm/heuristic/parse-failed）即中断。
         """
         streak = 0
         for record in reversed(rounds):
@@ -2599,6 +2882,42 @@ class GoalService:
             if not source:
                 continue
             if source != "failed":
+                break
+            streak += 1
+        return streak
+
+    @staticmethod
+    def _verifier_parse_failure_streak(rounds: List[ExecutionRound]) -> int:
+        """v57：尾部连续「verifier 响应解析失败（parse-failed）」的轮数。
+
+        与调用失败（``failed``）分开计数：没跑 verifier 的轮次跳过，
+        其它来源（llm/heuristic/failed）打断连续性。
+        """
+        streak = 0
+        for record in reversed(rounds):
+            source = record.verifier_source
+            if not source:
+                continue
+            if source != "parse-failed":
+                break
+            streak += 1
+        return streak
+
+    @staticmethod
+    def _consecutive_not_met_streak(rounds: List[ExecutionRound]) -> int:
+        """v57：尾部连续「复核判定 not_met」的轮数（不论缺口是否相同）。
+
+        没跑 verifier 的轮次（verdict 为空）不打断；调用失败 / 解析失败轮
+        有各自的独立熔断计数，不参与也不打断本计数。
+        """
+        streak = 0
+        for record in reversed(rounds):
+            verdict = record.verifier_verdict
+            if not verdict:
+                continue
+            if record.verifier_source in ("failed", "parse-failed"):
+                continue
+            if verdict != "not_met":
                 break
             streak += 1
         return streak
@@ -2633,6 +2952,24 @@ class GoalService:
             detail = (
                 f"连续 {gap_streak} 轮出现同一缺口（{scope}），"
                 "已自动阻塞（请调整目标或补充证据）"
+            )
+            return GoalReasonCode.VERIFIER_IMPOSSIBLE, detail
+
+        # v57：连续 not_met 熔断（不论缺口是否相同；5 轮）。
+        not_met_streak = self._consecutive_not_met_streak(goal.rounds)
+        if not_met_streak >= CONSECUTIVE_NOT_MET_THRESHOLD:
+            detail = (
+                f"连续 {not_met_streak} 轮复核判定未达成（not_met），"
+                "已自动阻塞（请调整目标或补充证据）"
+            )
+            return GoalReasonCode.VERIFIER_IMPOSSIBLE, detail
+
+        # v57：verifier 响应解析失败熔断（与调用失败分开计数；3 轮）。
+        parse_streak = self._verifier_parse_failure_streak(goal.rounds)
+        if parse_streak >= VERIFIER_PARSE_FAILURE_THRESHOLD:
+            detail = (
+                f"连续 {parse_streak} 次 verifier 响应解析失败，"
+                "已自动阻塞（请检查模型端点/响应格式）"
             )
             return GoalReasonCode.VERIFIER_IMPOSSIBLE, detail
 
