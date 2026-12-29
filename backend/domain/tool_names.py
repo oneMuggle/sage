@@ -176,6 +176,10 @@ PATCH_TOOLS = ("apply_patch",)
 # stdlib ast 提取 Python 符号 + 内存倒排索引，按名称/概念搜定义处。READ。
 SYMBOL_TOOLS = ("symbol_search",)
 
+# P5-T1 (2026-12-29): lsp —— 语言服务器只读语义导航（定义/引用/实现/hover）。
+# 扩展名 → stdio 语言服务器（SAGE_LSP_SERVERS 可覆盖），READ 级。
+LSP_TOOLS = ("lsp",)
+
 # 浏览器自动化（2026-09-06 对标增强 G7）：CDP 驱动本机 Chrome/Edge。
 # launch=EXEC / navigate=EXTERNAL（逐次审批）/ snapshot+screenshot=READ /
 # interact+close+cookies+tabs=WRITE_LOCAL / downloads=READ /
@@ -348,6 +352,7 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(CHECKPOINT_TOOLS)
         | set(PATCH_TOOLS)
         | set(SYMBOL_TOOLS)
+        | set(LSP_TOOLS)
         | set(BROWSER_TOOLS)
         | set(SKILL_TOOLS)
         | set(PROFILE_TOOLS)
@@ -688,6 +693,7 @@ __all__ = [
     "SELF_STATUS_TOOLS",
     "SKILL_TOOLS",
     "SYMBOL_TOOLS",
+    "LSP_TOOLS",
     "TODO_TOOLS",
     "WEB_FETCH_TOOLS",
     "WEB_SEARCH_TOOLS",

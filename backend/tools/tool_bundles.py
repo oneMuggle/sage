@@ -72,6 +72,7 @@ from .git_tool import (
 )
 from .image_gen_tool import ImageGenerationTool
 from .literature_pipeline_tool import LiteraturePipelineTool
+from .lsp_tool import LspTool
 from .memory_tool import (
     MemoryExpandTool,
     MemoryReflectTool,
@@ -403,6 +404,8 @@ def _install_checkpoint(ctx: ToolInstallContext) -> None:
 def _install_symbol_search(ctx: ToolInstallContext) -> None:
     # G4: symbol_search —— 代码库 Python 符号索引（ast 提取定义处，READ）
     ctx.registry.register(SymbolSearchTool(policy=ctx.policy))
+    # P5-T1: lsp —— 语言服务器只读语义导航（定义/引用/实现/hover，READ）
+    ctx.registry.register(LspTool(policy=ctx.policy))
 
 
 def _install_browser(ctx: ToolInstallContext) -> None:
