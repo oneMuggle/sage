@@ -119,6 +119,7 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "session_search": ToolCapability.READ,
     # v2 (2026-12): session_read — 分页读取单会话消息历史（READ 级）
     "session_read": ToolCapability.READ,
+    "lsp": ToolCapability.READ,  # P5-T1：语言服务器只读语义导航（READ，workspace 边界）
     # --- Office 只读面 ---
     "office_list": ToolCapability.READ,
     "office_read": ToolCapability.READ,
@@ -171,8 +172,7 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "project_diagnose": ToolCapability.READ,
     "runtime_exec": ToolCapability.EXECUTE,
     "repl": ToolCapability.EXECUTE,
-    # execute_code 与 bash 同级：子进程可执行任意代码（RPC 禁止面见
-    # execute_code_tool._rpc_denial_reason）。
+    # execute_code 与 bash 同级：子进程可执行任意代码（RPC 禁止面见 execute_code_tool._rpc_denial_reason）。
     "execute_code": ToolCapability.EXECUTE,
     # --- Git ---
     "git_branch": ToolCapability.READ,

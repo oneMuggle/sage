@@ -113,6 +113,10 @@ class TestReadonlyWhitelist:
             "grep_search",
             "glob_search",
             "symbol_search",
+            # P5：只读语义导航 + 子代理预算版会话历史检索
+            "lsp",
+            "session_search",
+            "session_read",
             "web_search",
             "web_fetch",
             "http_download",

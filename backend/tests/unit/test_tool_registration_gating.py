@@ -104,6 +104,26 @@ def test_http_download_is_in_subagent_whitelist():
     assert "http_download" in SUBAGENT_TOOL_WHITELIST
 
 
+def test_subagent_registry_exposes_lsp_readonly_tool():
+    """P5-T1：lsp 是本地只读工具（不受网络模式门禁），进只读子代理注册表。"""
+    registry = build_readonly_tool_registry(
+        network_policy=NetworkPolicy(mode=NetworkMode.OFFLINE)
+    )
+    names = set(registry.list_names())
+    assert "lsp" in names
+    assert "lsp" in SUBAGENT_TOOL_WHITELIST
+
+
+def test_subagent_registry_exposes_session_history_tools():
+    """P5-T2：会话历史工具进只读子代理面（session_read 为预算版）。"""
+    registry = build_readonly_tool_registry(
+        network_policy=NetworkPolicy(mode=NetworkMode.OFFLINE)
+    )
+    names = set(registry.list_names())
+    assert {"session_search", "session_read"} <= names
+    assert {"session_search", "session_read"} <= set(SUBAGENT_TOOL_WHITELIST)
+
+
 def test_default_none_policy_reads_settings(monkeypatch):
     """network_policy=None 时从 settings 读 —— 生产路径不显式传参。"""
     calls = []

@@ -112,20 +112,18 @@ from backend.utils.py_compat import TIMEOUT_ERRORS
 
 logger = logging.getLogger(__name__)
 
-# Delegation whitelist for sub-agents (Round 6 B2: 浏览器通道已并入——
-# launch/snapshot/interact/cookies/close 为本地或受审批操作，navigate 为
-# EXTERNAL 逐次审批且受网络模式门禁)。2026-11-17 (M1 收尾): 补
-# browser_screenshot / browser_downloads（均为 READ，截图取证 + 等下载落盘）；
-# 不给 browser_tabs —— 多标签属主对话/researcher 的统筹职责，最小权限。
-# P2-J (2026-12-13): 侦察工具面 —— grep/glob（强制工作区边界）/symbol
-# （以 workspace 为根）均为 READ 级，与主 agent 口径一致。
-# 实际注册边界见 build_readonly_tool_registry（未注册即不可见）。
+# 子代理委托白名单（实际注册边界见 build_readonly_tool_registry，未注册即不可见）：
+# 浏览器通道除 tabs 外全给（navigate 受网络门禁与逐次审批）；grep/glob/symbol
+# 强制工作区边界（P2-J）；lsp / session_search / session_read 见 subagent_extras（P5）。
 SUBAGENT_TOOL_WHITELIST: Tuple[str, ...] = (
     "read_file",
     "list_dir",
     "grep_search",
     "glob_search",
     "symbol_search",
+    "lsp",
+    "session_search",
+    "session_read",
     "web_search",
     "web_fetch",
     "http_download",
@@ -333,6 +331,8 @@ def build_readonly_tool_registry(
     registry.register(BrowserCookiesTool(policy=policy))
     registry.register(BrowserCloseTool(policy=policy))
     registry.register(MemorySearchTool(policy=policy))
+    from .subagent_extras import register_subagent_read_extras
+    register_subagent_read_extras(registry, policy)
     registry._owned_workspace_root = owned_root  # noqa: SLF001 — lifecycle metadata
     registry._resolved_policy = policy  # noqa: SLF001 — M3.1 角色工具集复用同一隔离策略
     return registry
