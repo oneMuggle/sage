@@ -65,7 +65,7 @@
 
 **Steps:**
 
-- [ ] Step 1：写失败测试 `test_lsp_protocol.py`：
+- [x] Step 1：写失败测试 `test_lsp_protocol.py`：
   - `test_encode_message_framing`：`encode_message({"jsonrpc": "2.0", "id": 1})` 以 `b"Content-Length: N\r\n\r\n"` 开头，正文可 `json.loads`，N == 正文 UTF-8 字节数（含中文）。
   - `test_read_message_roundtrip`：`io.BytesIO(encode_message(msg))` → 读回 msg；两个连续帧顺序读回；EOF 后返回 None。
   - `test_read_message_rejects_oversize_body` / `test_read_message_rejects_bad_header`：`LspProtocolError`。
@@ -74,9 +74,9 @@
   - `test_normalize_locations_single_array_link_null`：单 Location / 数组 / `LocationLink`（targetUri+targetSelectionRange）/ None → 归一化 1-based 列表。
   - `test_normalize_hover_variants`：MarkupContent / 字符串 / MarkedString 列表 / None。
   - `test_format_locations_relativizes_workspace`：workspace 内 `rel:line:character`，外留绝对。
-- [ ] Step 2：`pytest tests/unit/test_lsp_protocol.py -q`（RED：模块不存在）。
-- [ ] Step 3：实现 `lsp_protocol.py` 至 GREEN。
-- [ ] Step 4：写失败测试 `test_lsp_tool.py`（假 server 脚本写入 `tmp_path`，`monkeypatch.setenv("SAGE_LSP_SERVERS", json.dumps({".py": {"command": [sys.executable, "-u", str(script)], "language_id": "python"}}))`）：
+- [x] Step 2：`pytest tests/unit/test_lsp_protocol.py -q`（RED：模块不存在）。
+- [x] Step 3：实现 `lsp_protocol.py` 至 GREEN。
+- [x] Step 4：写失败测试 `test_lsp_tool.py`（假 server 脚本写入 `tmp_path`，`monkeypatch.setenv("SAGE_LSP_SERVERS", json.dumps({".py": {"command": [sys.executable, "-u", str(script)], "language_id": "python"}}))`）：
   - `test_definition_returns_normalized_locations`：fake server 对 `textDocument/definition` 回 `[{"uri": <file uri>, "range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}}}]` → `content["locations"][0]` 的 `line==2, character==3`（1-based）、`path` 相对；`rendered` 含 `demo.py:2:3`。
   - `test_hover_markdown_contents` / `test_hover_null_gives_note`。
   - `test_find_references_includes_declaration_flag`：fake server 收到 `includeDeclaration=False` 则回 error，否则正常回 locations（断言 params context.includeDeclaration）。
@@ -88,10 +88,10 @@
   - `test_timeout_returns_lsp_timeout`：fake server 对查询 sleep；`SAGE_LSP_TIMEOUT=0.4` → `lsp_timeout`，且总耗时 < 3s。
   - `test_requires_workspace_root`：`ToolPolicy()`（无 workspace_root）→ error。
   - `test_workspace_file_without_server_registry_unavailable`：env `SAGE_LSP_SERVERS=none` → `lsp_unavailable`。
-- [ ] Step 5：`pytest tests/unit/test_lsp_tool.py -q`（RED）。实现 `lsp_tool.py` 至 GREEN。
-- [ ] Step 6：注册与守卫：`tool_bundles.py`（import + register）；`tool_names.py`（LSP_TOOLS + ALL_BUILTIN + `__all__`）；`permissions.py`（READ）；`test_tool_bundles_parity.py` 两处黄金列表 `"symbol_search",` 后插 `"lsp",`；`agent_tool.py` whitelist + 只读注册表（配合 T2 的 `subagent_extras`，或本任务先直接注册再在 T2 挪入 helper——以 helper 一次落地为准，见 T2）；`test_tool_registration_gating.py` 只在 readonly 测试里断言 `"lsp" in names`（ONLINE）。
-- [ ] Step 7：跑 `pytest tests/unit/test_lsp_protocol.py tests/unit/test_lsp_tool.py tests/unit/test_tool_bundles_parity.py tests/unit/test_tool_names.py tests/unit/test_tool_capabilities.py tests/unit/test_tool_registration_gating.py -q` + `node scripts/architecture-check.mjs`（GREEN）。
-- [ ] Step 8：Commit：`feat(tools): 新增 lsp 只读工具（语言服务器语义导航：定义/引用/实现/hover）`
+- [x] Step 5：`pytest tests/unit/test_lsp_tool.py -q`（RED）。实现 `lsp_tool.py` 至 GREEN。
+- [x] Step 6：注册与守卫：`tool_bundles.py`（import + register）；`tool_names.py`（LSP_TOOLS + ALL_BUILTIN + `__all__`）；`permissions.py`（READ）；`test_tool_bundles_parity.py` 两处黄金列表 `"symbol_search",` 后插 `"lsp",`；`agent_tool.py` whitelist + 只读注册表（配合 T2 的 `subagent_extras`，或本任务先直接注册再在 T2 挪入 helper——以 helper 一次落地为准，见 T2）；`test_tool_registration_gating.py` 只在 readonly 测试里断言 `"lsp" in names`（ONLINE）。
+- [x] Step 7：跑 `pytest tests/unit/test_lsp_protocol.py tests/unit/test_lsp_tool.py tests/unit/test_tool_bundles_parity.py tests/unit/test_tool_names.py tests/unit/test_tool_capabilities.py tests/unit/test_tool_registration_gating.py -q` + `node scripts/architecture-check.mjs`（GREEN）。
+- [x] Step 8：Commit：`feat(tools): 新增 lsp 只读工具（语言服务器语义导航：定义/引用/实现/hover）`
 
 ---
 
@@ -123,7 +123,7 @@
 
 **Steps:**
 
-- [ ] Step 1：写失败测试 `test_session_read_tool.py`（monkeypatch `backend.data.session_repo.MessageRepository.get_by_session` 返回假消息对象列表 `SimpleNamespace(id=..., session_id=..., role=..., content=..., created_at=...)`）：
+- [x] Step 1：写失败测试 `test_session_read_tool.py`（monkeypatch `backend.data.session_repo.MessageRepository.get_by_session` 返回假消息对象列表 `SimpleNamespace(id=..., session_id=..., role=..., content=..., created_at=...)`）：
   - `test_default_tool_behavior_unchanged`：`SessionReadTool()` 上限 100、content 键集合与旧版一致（无 truncated 键）。
   - `test_subagent_variant_clamps_limit_to_30`：`build_subagent_session_read_tool()` 传 `limit=100` → content `limit == 30`；传 `limit=5` → 5。
   - `test_subagent_budget_exhausted_after_three_calls`：成功 3 次后第 4 次 → `success False`、`error_info["code"] == "session_read_budget_exhausted"`、文案含 `3`。
@@ -131,20 +131,20 @@
   - `test_subagent_forbids_current_session`：`monkeypatch` `backend.tools.session_read_tool.current_tool_context` 返回 `SimpleNamespace(session_id="s-parent")`；目标 `s-parent` → `session_read_current_session_forbidden`；目标 `s-old` → 正常读取。
   - `test_main_tool_allows_current_session`：默认工具（forbid=False）读当前会话不受限。
   - `test_budget_counts_only_executed_calls`：参数校验失败（空 session_id / 禁止当前会话）不消耗预算。
-- [ ] Step 2：`pytest tests/unit/test_session_read_tool.py -q`（RED）。
-- [ ] Step 3：实现 `session_read_tool.py` 改造 + `subagent_extras.py` + `agent_tool.py` 接线；`test_tool_registration_gating.py` 加只读注册表断言（`session_search/session_read/lsp in names`、`session_read` 为子代理预算版：实例属性 `_max_calls == 3` 或行为断言）；`test_tool_registration_gating` 里既有断言不回归。
-- [ ] Step 4：`pytest tests/unit/test_session_read_tool.py tests/unit/test_tool_groups.py tests/unit/test_tool_registration_gating.py tests/unit/test_profiles_default_tools.py tests/unit/test_profiles_bash_migration.py tests/unit/test_tool_bundles_parity.py tests/unit/test_tool_names.py tests/unit/test_tool_capabilities.py -q`（GREEN）+ `node scripts/architecture-check.mjs`（agent_tool ≤ 基线）。
-- [ ] Step 5：Commit：`feat(tools): 子代理接入 session_search/session_read（预算与权限细化）`
+- [x] Step 2：`pytest tests/unit/test_session_read_tool.py -q`（RED）。
+- [x] Step 3：实现 `session_read_tool.py` 改造 + `subagent_extras.py` + `agent_tool.py` 接线；`test_tool_registration_gating.py` 加只读注册表断言（`session_search/session_read/lsp in names`、`session_read` 为子代理预算版：实例属性 `_max_calls == 3` 或行为断言）；`test_tool_registration_gating` 里既有断言不回归。
+- [x] Step 4：`pytest tests/unit/test_session_read_tool.py tests/unit/test_tool_groups.py tests/unit/test_tool_registration_gating.py tests/unit/test_profiles_default_tools.py tests/unit/test_profiles_bash_migration.py tests/unit/test_tool_bundles_parity.py tests/unit/test_tool_names.py tests/unit/test_tool_capabilities.py -q`（GREEN）+ `node scripts/architecture-check.mjs`（agent_tool ≤ 基线）。
+- [x] Step 5：Commit：`feat(tools): 子代理接入 session_search/session_read（预算与权限细化）`
 
 ---
 
 ## 门禁（全部任务后）
 
-- [ ] `cd backend && /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest tests/unit/test_lsp_protocol.py tests/unit/test_lsp_tool.py tests/unit/test_session_read_tool.py tests/unit/test_tool_bundles_parity.py tests/unit/test_tool_names.py tests/unit/test_tool_capabilities.py tests/unit/test_tool_registration_gating.py tests/unit/test_tool_groups.py -q`
-- [ ] `node scripts/architecture-check.mjs`（agent_tool ≤ 基线；新文件 <800）
-- [ ] `/home/fz/anaconda3/envs/sage-backend/bin/python scripts/check_py38_compat.py`（0 violations）
-- [ ] `/home/fz/anaconda3/envs/sage-backend/bin/python scripts/check_silent_exceptions.py`（39/39）
-- [ ] `cd backend && /home/fz/anaconda3/envs/sage-backend/bin/python -m ruff check .`
+- [x] `cd backend && /home/fz/anaconda3/envs/sage-backend/bin/python -m pytest tests/unit/test_lsp_protocol.py tests/unit/test_lsp_tool.py tests/unit/test_session_read_tool.py tests/unit/test_tool_bundles_parity.py tests/unit/test_tool_names.py tests/unit/test_tool_capabilities.py tests/unit/test_tool_registration_gating.py tests/unit/test_tool_groups.py -q`
+- [x] `node scripts/architecture-check.mjs`（agent_tool ≤ 基线；新文件 <800）
+- [x] `/home/fz/anaconda3/envs/sage-backend/bin/python scripts/check_py38_compat.py`（0 violations）
+- [x] `/home/fz/anaconda3/envs/sage-backend/bin/python scripts/check_silent_exceptions.py`（39/39）
+- [x] `cd backend && /home/fz/anaconda3/envs/sage-backend/bin/python -m ruff check .`
 - [ ] python-reviewer 评审 → 修复 → push + PR → CI 绿 → squash merge main → win7 cherry-pick 同步 → 文档归档 §261（`docs/technical/261-agent-session-p5-lsp-tool-subagent-session-read.md` + README 目录 + 删除本计划）→ 清理分支/worktree → 更新记忆。
 
 ## 会话 0129a189 复盘 backlog（本批完成后清零）
