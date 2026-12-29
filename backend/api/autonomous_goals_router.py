@@ -23,7 +23,21 @@ import re
 from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field
+
+# win7 py38 钉 pydantic 1.10，v2 专有符号走兼容垫片 / try-except 别名（2.x 下等价）。
+from backend.compat.win7.pydantic_compat import field_validator
+
+try:
+    from pydantic import model_validator
+
+    PYDANTIC_V2 = True
+except ImportError:  # pragma: no cover — win7 py38 钉 pydantic 1.10
+    from pydantic import (  # type: ignore
+        root_validator as model_validator,
+    )
+
+    PYDANTIC_V2 = False
 
 from backend.domain.autonomous_goals import (
     BlockReason,
@@ -228,10 +242,22 @@ class ExecutionConditionPayload(BaseModel):
     class Config:
         extra = "forbid"
 
-    @model_validator(mode="after")
-    def _validate_params(self) -> ExecutionConditionPayload:
-        _validate_condition_params(self.type, self.params)
-        return self
+    if PYDANTIC_V2:
+
+        @model_validator(mode="after")
+        def _validate_params(self) -> ExecutionConditionPayload:
+            _validate_condition_params(self.type, self.params)
+            return self
+
+    else:  # pragma: no cover — win7 py38 + pydantic 1.10
+
+        @model_validator
+        @classmethod
+        def _validate_params(cls, values: Dict[str, Any]) -> Dict[str, Any]:
+            ctype = values.get("type")
+            if ctype:
+                _validate_condition_params(ctype, values.get("params") or {})
+            return values
 
 
 class QualityGatePayload(BaseModel):
@@ -283,13 +309,27 @@ class CheckpointIn(BaseModel):
     class Config:
         extra = "forbid"
 
-    @model_validator(mode="after")
-    def _validate_required_fields(self) -> CheckpointIn:
-        if self.type == "command" and not (self.verification_command or "").strip():
-            raise ValueError("type=command 的检查点必须提供 verification_command")
-        if self.type == "file" and not (self.file_path or "").strip():
-            raise ValueError("type=file 的检查点必须提供 file_path")
-        return self
+    if PYDANTIC_V2:
+
+        @model_validator(mode="after")
+        def _validate_required_fields(self) -> CheckpointIn:
+            if self.type == "command" and not (self.verification_command or "").strip():
+                raise ValueError("type=command 的检查点必须提供 verification_command")
+            if self.type == "file" and not (self.file_path or "").strip():
+                raise ValueError("type=file 的检查点必须提供 file_path")
+            return self
+
+    else:  # pragma: no cover — win7 py38 + pydantic 1.10
+
+        @model_validator
+        @classmethod
+        def _validate_required_fields(cls, values: Dict[str, Any]) -> Dict[str, Any]:
+            ctype = values.get("type")
+            if ctype == "command" and not (values.get("verification_command") or "").strip():
+                raise ValueError("type=command 的检查点必须提供 verification_command")
+            if ctype == "file" and not (values.get("file_path") or "").strip():
+                raise ValueError("type=file 的检查点必须提供 file_path")
+            return values
 
     def to_domain(self) -> Checkpoint:
         import uuid as _uuid
