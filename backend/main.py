@@ -1197,6 +1197,18 @@ async def lifespan(app: FastAPI):
             logger.info("task recovery: restored %d interrupted goal(s) to PENDING", _recovered)
     except Exception:
         logger.exception("task recovery scan failed (ignored)")
+    # G21：崩溃对账 —— 非 RUNNING 目标的开放轮账本行结算（不改目标状态）。
+    try:
+        from backend.services.task_recovery import recover_orphaned_goal_rounds
+
+        _orphaned_rounds = recover_orphaned_goal_rounds() if is_leader else 0
+        if _orphaned_rounds:
+            logger.info(
+                "task recovery: settled %d orphaned open goal round(s)",
+                _orphaned_rounds,
+            )
+    except Exception:
+        logger.exception("orphaned goal round recovery failed (ignored)")
     # TEC M0.4: 定时任务认领租约过期的回收（进程崩溃时 _fire 的 finally 不会执行）。
     try:
         from backend.services.task_recovery import recover_interrupted_scheduled_tasks

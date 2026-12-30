@@ -159,6 +159,35 @@ def _validate_condition_params(cond_type: str, params: Dict[str, Any]) -> None:
                     raise ValueError(
                         f"resource 条件 {key} 必须是 (0, 100] 的数字"
                     )
+    elif cond_type == "file":
+        path = params.get("path")
+        if not isinstance(path, str) or not path.strip() or len(path) > 500:
+            raise ValueError("file 条件 path 必须是 1-500 字符的非空字符串")
+        mode = params.get("mode", "exists")
+        if mode not in ("exists", "modified_within"):
+            raise ValueError("file 条件 mode 必须是 exists 或 modified_within")
+        within = params.get("within_minutes", 60)
+        if (
+            isinstance(within, bool)
+            or not isinstance(within, (int, float))  # noqa: UP038 — py38 兼容
+            or not (0 < float(within) <= 10080)
+        ):
+            raise ValueError("file 条件 within_minutes 必须是 (0, 10080] 的数字")
+    elif cond_type == "task":
+        task_id = params.get("task_id")
+        if (
+            not isinstance(task_id, str)
+            or not task_id.strip()
+            or len(task_id) > 200
+        ):
+            raise ValueError("task 条件 task_id 必须是 1-200 字符的非空字符串")
+        within = params.get("within_minutes", 120)
+        if (
+            isinstance(within, bool)
+            or not isinstance(within, (int, float))  # noqa: UP038 — py38 兼容
+            or not (0 < float(within) <= 10080)
+        ):
+            raise ValueError("task 条件 within_minutes 必须是 (0, 10080] 的数字")
     # no_active / manual：不需要参数（多余键忽略，保持向前兼容）
 
 
@@ -217,8 +246,13 @@ class BudgetPayload(BaseModel):
 class ExecutionConditionPayload(BaseModel):
     """执行条件配置（v56：type 枚举约束 + params 按类型校验）。"""
 
-    type: Literal["idle", "time_window", "resource", "no_active", "manual"] = Field(
-        description="条件类型: idle / time_window / resource / no_active / manual"
+    type: Literal[
+        "idle", "time_window", "resource", "no_active", "manual", "file", "task"
+    ] = Field(
+        description=(
+            "条件类型: idle / time_window / resource / no_active / manual "
+            "/ file（G19 文件事件）/ task（G19 定时任务事件）"
+        )
     )
     params: Dict[str, Any] = Field(
         default_factory=dict,
@@ -308,13 +342,21 @@ class CheckpointIn(BaseModel):
 
 
 class ContractPayload(BaseModel):
-    """v56：完成契约五字段（对标 hermes Completion Contract）。"""
+    """v56：完成契约五字段（对标 hermes Completion Contract）；G20 增 evidence。"""
 
     outcome: str = Field(default="", max_length=2000, description="成果：要达成什么")
     verification: str = Field(default="", max_length=2000, description="验收依据：怎么验")
     constraints: str = Field(default="", max_length=2000, description="约束：必须遵守")
     boundaries: str = Field(default="", max_length=2000, description="边界：明确不可做")
     stop_when: str = Field(default="", max_length=2000, description="停损条件：何时停止")
+    evidence: str = Field(
+        default="",
+        max_length=4000,
+        description=(
+            "G20：外部证据要求（每行 'file <glob>' / 'cmd <command>'，"
+            "其他行按提示处理）；完成前必须验证通过"
+        ),
+    )
 
     class Config:
         extra = "forbid"
@@ -326,6 +368,7 @@ class ContractPayload(BaseModel):
             constraints=self.constraints.strip(),
             boundaries=self.boundaries.strip(),
             stop_when=self.stop_when.strip(),
+            evidence=self.evidence.strip(),
         )
         return None if contract.is_empty() else contract
 
@@ -939,6 +982,7 @@ async def preview_goal_proposal(payload: ProposalPreviewIn) -> ProposalPreviewOu
                     contract.constraints,
                     contract.boundaries,
                     contract.stop_when,
+                    contract.evidence,
                 ):
                     if value:
                         lines.append(f"- {value}")
@@ -1033,6 +1077,20 @@ async def dismiss_goal_proposal(proposal_id: str) -> ProposalOut:
         repo.mark_dismissed(proposal_id)
         row = repo.get(proposal_id) or row
     return ProposalOut.from_row(row)
+
+
+@router.get("/inbox")
+async def get_goal_inbox(
+    recent_days: int = Query(default=7, ge=1, le=90),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> Dict[str, Any]:
+    """G21：目标结果收件箱 —— 待验收 / 需注意 / 已恢复 / 最近完成 四桶聚合。
+
+    必须注册在 ``GET /{goal_id}`` 之前，否则路径会被动态段吞掉。
+    """
+    from backend.services.goal_inbox import build_goal_inbox
+
+    return build_goal_inbox(recent_days=recent_days, limit=limit)
 
 
 @router.get("/{goal_id}", response_model=GoalOut)

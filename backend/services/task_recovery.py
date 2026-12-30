@@ -26,9 +26,10 @@ WAITING（G9）目标不持有 claim，lease / 孤儿扫描都找不到，额外
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import timedelta
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 from backend.data.database import get_database
 from backend.data.goal_repository import GoalRepository
@@ -44,6 +45,17 @@ _active_loop_tasks: Dict[str, asyncio.Task] = {}
 #: G11：中断轮结算的活跃时长上界。心跳缺失或异常滞后时，按
 #: ``started_at + cap`` 封顶，避免崩溃恢复把停机间隙计入活跃时长。
 INTERRUPTED_ROUND_SETTLE_CAP_SECONDS = 3600
+
+#: G21：最近一次启动期恢复报告（收件箱 / 诊断用）。
+#: 结构：``{"recovered_at": ISO-8601, "goals": [...], "orphaned_rounds": [...]}``。
+_last_recovery_report: Optional[Dict[str, Any]] = None
+
+
+def get_last_recovery_report() -> Optional[Dict[str, Any]]:
+    """返回最近一次启动期恢复报告（深拷贝）；尚未恢复过返回 None。"""
+    if _last_recovery_report is None:
+        return None
+    return json.loads(json.dumps(_last_recovery_report, ensure_ascii=False))
 
 
 def register_loop_task(goal_id: str, task: asyncio.Task) -> None:
@@ -76,13 +88,16 @@ def _notify_recovered_pause(repo: GoalRepository, goal_id: str) -> None:
         logger.debug("goal recovery notification failed", exc_info=True)
 
 
-def _settle_interrupted_rounds(repo: GoalRepository, goal_id: str) -> None:
+def _settle_interrupted_rounds(repo: GoalRepository, goal_id: str) -> int:
     """G11：结算被打断轮次的活跃时长（fail-open）。
 
     ``reset_running_to_paused()`` 会按重启时刻收口开放轮账本行——把
     进程崩溃后的停机间隙也算进活跃时长。这里先行按最后心跳
     （``min(heartbeat_at or started_at, started_at + cap)``）结算，
     让 ``_active_seconds`` 拿到真实量级的时长。
+
+    Returns:
+        本次补进 JSON 轮次的结算数（异常时返回 0）。
     """
     try:
         settled = repo.settle_interrupted_rounds(
@@ -94,12 +109,14 @@ def _settle_interrupted_rounds(repo: GoalRepository, goal_id: str) -> None:
                 goal_id,
                 settled,
             )
+        return int(settled or 0)
     except Exception:  # noqa: BLE001 — 结算失败退回 reset 的保守收口
         logger.warning(
             "goal %s: interrupted round settle failed (ignored)",
             goal_id,
             exc_info=True,
         )
+        return 0
 
 
 def recover_interrupted_goals(
@@ -109,16 +126,21 @@ def recover_interrupted_goals(
 
     Phase 2：回退到 PAUSED（不是 PENDING），重启后需用户显式 resume。
     返回本次恢复的目标数量。应在后端启动时调用一次（main.py startup hook）。
+
+    G21：同时把本次恢复明细记录到模块级报告（``get_last_recovery_report()``
+    可取），供收件箱 / 诊断展示"上次崩溃后系统替我做了什么"。
     """
+    global _last_recovery_report
     repo = goal_repo or GoalRepository()
     recovered = 0
     recovered_ids: Set[str] = set()
+    recovered_entries: List[Dict[str, Any]] = []
 
     # 1. lease 过期扫描
     expired = repo.find_expired_claims()
     for goal in expired:
         # G11：reset 之前按最后心跳结算中断轮（reset 会按 now 收口过记时长）
-        _settle_interrupted_rounds(repo, goal.id)
+        settled = _settle_interrupted_rounds(repo, goal.id)
         if repo.reset_running_to_paused(goal.id):
             logger.warning(
                 "Recovered lease-expired goal %s → PAUSED (lease_expires_at passed)",
@@ -127,6 +149,13 @@ def recover_interrupted_goals(
             _notify_recovered_pause(repo, goal.id)
             recovered += 1
             recovered_ids.add(goal.id)
+            recovered_entries.append(
+                {
+                    "goal_id": goal.id,
+                    "reason": "lease_expired",
+                    "settled_rounds": settled,
+                }
+            )
 
     # 2. 进程内孤儿扫描（当前进程刚启动，_active_loop_tasks 为空，
     #    所有 claim_running=1 的都是孤儿）
@@ -135,7 +164,7 @@ def recover_interrupted_goals(
     for goal in orphans:
         if goal.id in recovered_ids:
             continue  # 已被上一步处理
-        _settle_interrupted_rounds(repo, goal.id)
+        settled = _settle_interrupted_rounds(repo, goal.id)
         if repo.reset_running_to_paused(goal.id):
             logger.warning(
                 "Recovered orphaned goal %s → PAUSED (no active asyncio.Task)",
@@ -144,6 +173,13 @@ def recover_interrupted_goals(
             _notify_recovered_pause(repo, goal.id)
             recovered += 1
             recovered_ids.add(goal.id)
+            recovered_entries.append(
+                {
+                    "goal_id": goal.id,
+                    "reason": "orphan",
+                    "settled_rounds": settled,
+                }
+            )
 
     # 3. WAITING 扫描（G9）：等待中的目标不持有 claim，lease/孤儿扫描
     #    都找不到它们，需显式回退。与 RUNNING 恢复一致：不自动续跑。
@@ -157,6 +193,13 @@ def recover_interrupted_goals(
         _notify_recovered_pause(repo, goal.id)
         recovered += 1
         recovered_ids.add(goal.id)
+        recovered_entries.append(
+            {
+                "goal_id": goal.id,
+                "reason": "waiting",
+                "settled_rounds": 0,
+            }
+        )
     if waiting_changed != len(waiting_goals):  # pragma: no cover — 并发写边界
         logger.info(
             "Task recovery: waiting reset changed %d row(s) for %d scanned goal(s)",
@@ -164,9 +207,58 @@ def recover_interrupted_goals(
             len(waiting_goals),
         )
 
+    _last_recovery_report = {
+        "recovered_at": utc_now().isoformat(),
+        "goals": recovered_entries,
+        "orphaned_rounds": [],
+    }
     if recovered > 0:
         logger.info("Task recovery: restored %d goal(s) to PAUSED", recovered)
     return recovered
+
+
+def recover_orphaned_goal_rounds(
+    goal_repo: Optional[GoalRepository] = None,
+) -> int:
+    """G21：崩溃对账 —— 结算非 RUNNING 目标的开放轮账本行（不改目标状态）。
+
+    RUNNING 目标在 ``recover_interrupted_goals()`` 里随 reset 一起结算；
+    但 PAUSED / BLOCKED / CANCELLED 等非 RUNNING 状态目标遗留的开放轮
+    账本行（崩溃前最后一段）不会被任何扫描覆盖。这里按最后心跳统一
+    结算，让活跃时长统计闭环。fail-safe：任何异常仅告警，返回 0。
+
+    Returns:
+        本次结算的开放轮总数。
+    """
+    global _last_recovery_report
+    try:
+        repo = goal_repo or GoalRepository()
+        settled_total = 0
+        orphaned: List[Dict[str, Any]] = []
+        for goal_id in repo.find_goals_with_orphaned_open_rounds():
+            settled = _settle_interrupted_rounds(repo, goal_id)
+            if settled:
+                orphaned.append(
+                    {"goal_id": goal_id, "settled_rounds": settled}
+                )
+                settled_total += settled
+        if _last_recovery_report is None:
+            _last_recovery_report = {
+                "recovered_at": utc_now().isoformat(),
+                "goals": [],
+                "orphaned_rounds": [],
+            }
+        _last_recovery_report["orphaned_rounds"] = orphaned
+        if settled_total:
+            logger.info(
+                "Task recovery: settled %d orphaned goal round(s) across %d goal(s)",
+                settled_total,
+                len(orphaned),
+            )
+        return settled_total
+    except Exception:  # noqa: BLE001 — 对账失败不得阻断启动
+        logger.exception("orphaned goal round recovery failed (ignored)")
+        return 0
 
 
 def recover_interrupted_scheduled_tasks(

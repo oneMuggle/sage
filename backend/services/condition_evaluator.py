@@ -10,6 +10,8 @@ ConditionEvaluator 评估 ExecutionCondition 是否满足。
 - RESOURCE: 系统资源检查（当前乐观默认，无 psutil）
 - NO_ACTIVE_TASKS: 检查是否有 RUNNING 状态的 Goal
 - MANUAL: 永不自动满足（需用户手动触发）
+- FILE: G19 文件事件（存在 / 最近 N 分钟被修改）
+- TASK: G19 定时任务事件（最近 N 分钟成功执行）
 """
 
 from __future__ import annotations
@@ -43,11 +45,14 @@ class ConditionEvaluator:
         time_window_manager: TimeWindowManager,
         goal_service: Optional[GoalService] = None,
         foreground_activity_probe: Optional[Callable[[], bool]] = None,
+        task_repository: Optional[object] = None,
     ) -> None:
         self._idle_detector = idle_detector
         self._time_window_manager = time_window_manager
         self._goal_service = goal_service
         self._foreground_activity_probe = foreground_activity_probe
+        # G19：TASK 条件读取定时任务仓储；None 时惰性构建
+        self._task_repository = task_repository
 
     def evaluate(  # noqa: PLR0911 — 每条件分支独立 return + 异常兜底
         self,
@@ -79,6 +84,10 @@ class ConditionEvaluator:
                 return self._evaluate_no_active_tasks()
             elif ct == ConditionType.MANUAL:
                 return False  # 手动触发永不自动满足
+            elif ct == ConditionType.FILE:
+                return self._evaluate_file(params, now)
+            elif ct == ConditionType.TASK:
+                return self._evaluate_task(params, now)
             else:
                 logger.warning(f"Unknown condition type: {ct}, treating as unsatisfied")
                 return False
@@ -303,6 +312,77 @@ class ConditionEvaluator:
             )
             return False
 
+    # ─── G19：事件触发条件 ──────────────────────────────────────────
+
+    def _evaluate_file(self, params: dict, now: Optional[datetime] = None) -> bool:
+        """G19：文件事件条件。
+
+        ``mode="exists"``（默认）判文件存在；``mode="modified_within"``
+        判文件存在且最近 ``within_minutes`` 分钟内被修改。
+        """
+        import time
+        from pathlib import Path
+
+        raw_path = str(params.get("path") or "").strip()
+        if not raw_path:
+            return False
+        path = Path(raw_path).expanduser()
+        if not path.exists():
+            return False
+        mode = str(params.get("mode") or "exists")
+        if mode != "modified_within":
+            return True
+        try:
+            within = float(params.get("within_minutes", 60))
+            mtime = path.stat().st_mtime
+            now_ts = now.timestamp() if now is not None else time.time()
+            return (now_ts - mtime) <= within * 60.0
+        except OSError:
+            return False
+
+    def _evaluate_task(self, params: dict, now: Optional[datetime] = None) -> bool:
+        """G19：定时任务事件条件 —— 任务最近成功执行且成功时刻在窗口内。"""
+        import time
+
+        task_id = str(params.get("task_id") or "").strip()
+        if not task_id:
+            return False
+        row = self._load_task_row(task_id)
+        if not row or row.get("last_status") != "succeeded":
+            return False
+        last_run = row.get("last_run")
+        if not isinstance(last_run, (int, float)):  # noqa: UP038 — py38 兼容
+            return False
+        try:
+            within = float(params.get("within_minutes", 120))
+        except (TypeError, ValueError):
+            return False
+        now_ms = (now.timestamp() if now is not None else time.time()) * 1000.0
+        delta_ms = now_ms - float(last_run)
+        return 0 <= delta_ms <= within * 60_000.0
+
+    def _load_task_row(self, task_id: str) -> Optional[dict]:
+        """读取定时任务行（惰性构建仓储；失败返回 None）。"""
+        try:
+            repo = self._task_repository
+            if repo is None:
+                from backend.data.database import get_database
+                from backend.services.scheduler_repository import (
+                    ScheduledTaskRepository,
+                )
+
+                repo = ScheduledTaskRepository(get_database())
+                self._task_repository = repo
+            getter = getattr(repo, "get", None)
+            if getter is None:
+                return None
+            return getter(task_id)
+        except Exception:  # noqa: BLE001 — 读取失败保守按未满足
+            logger.warning(
+                "task condition lookup failed task_id=%s", task_id, exc_info=True
+            )
+            return None
+
     def _get_condition_detail(  # noqa: PLR0911 — 每个条件分支返回独立诊断
         self, condition: ExecutionCondition
     ) -> str:
@@ -329,6 +409,16 @@ class ConditionEvaluator:
 
         elif ct == ConditionType.MANUAL:
             return "需用户手动触发"
+
+        elif ct == ConditionType.FILE:
+            path = condition.params.get("path", "")
+            mode = condition.params.get("mode", "exists")
+            return f"文件 {path}（模式 {mode}）"
+
+        elif ct == ConditionType.TASK:
+            task_id = condition.params.get("task_id", "")
+            within = condition.params.get("within_minutes", 120)
+            return f"定时任务 {task_id} 最近 {within} 分钟内成功执行"
 
         return "未知条件"
 

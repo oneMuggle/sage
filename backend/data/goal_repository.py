@@ -876,6 +876,25 @@ class GoalRepository:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def find_goals_with_orphaned_open_rounds(self) -> List[str]:
+        """G21：返回遗留开放轮账本行、且目标已非 RUNNING 的目标 ID 列表。
+
+        启动期崩溃对账用：RUNNING 目标的开放轮在 reset 时随
+        ``recover_interrupted_goals`` 结算；非 RUNNING 状态（PAUSED /
+        BLOCKED / CANCELLED 等）目标遗留的开放行不会被任何扫描覆盖。
+        """
+        conn = self.db.get_connection()
+        rows = conn.execute(
+            """
+            SELECT DISTINCT r.goal_id AS goal_id
+            FROM goal_execution_rounds r
+            JOIN autonomous_goals g ON g.id = r.goal_id
+            WHERE r.completed_at IS NULL AND g.status != 'running'
+            ORDER BY r.goal_id ASC
+            """
+        ).fetchall()
+        return [str(row["goal_id"]) for row in rows]
+
     # ─── G11：中断轮心跳结算 ────────────────────────────────────────
 
     def settle_interrupted_rounds(

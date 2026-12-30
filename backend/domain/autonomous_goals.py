@@ -152,6 +152,9 @@ class GoalContract:
     契约同时进入 Planner 的每轮请求与 verifier 判定 prompt：用户与 AI 在
     立项前敲定的"做什么 / 怎么验 / 什么不能做 / 边界在哪 / 何时止损"。
     所有字段可空；全空时序列化为 None（不落库噪音）。
+
+    G20：``evidence`` 为外部证据要求（每行 ``file <glob>`` / ``cmd <command>``，
+    其他行按 advisory 提示处理），完成判定前由确定性评估器逐条验证。
     """
 
     outcome: str = ""
@@ -159,6 +162,7 @@ class GoalContract:
     constraints: str = ""
     boundaries: str = ""
     stop_when: str = ""
+    evidence: str = ""
 
     def is_empty(self) -> bool:
         return not any(
@@ -169,6 +173,7 @@ class GoalContract:
                 self.constraints,
                 self.boundaries,
                 self.stop_when,
+                self.evidence,
             )
         )
 
@@ -179,6 +184,7 @@ class GoalContract:
             "constraints": self.constraints,
             "boundaries": self.boundaries,
             "stop_when": self.stop_when,
+            "evidence": self.evidence,
         }
 
     @classmethod
@@ -191,6 +197,7 @@ class GoalContract:
             constraints=str(data.get("constraints") or ""),
             boundaries=str(data.get("boundaries") or ""),
             stop_when=str(data.get("stop_when") or ""),
+            evidence=str(data.get("evidence") or ""),
         )
         return None if contract.is_empty() else contract
 
@@ -310,6 +317,8 @@ class ExecutionRound:
     #: v57：本轮被轮内预算硬栅栏截断的维度（"token-budget" | "time-budget"）；
     #: 未触顶为 None。触顶即停止派发剩余子任务（部分进展保留）。
     budget_cut: Optional[str] = None
+    #: G20：本轮外部证据评估结果（EvidenceResult.to_dict 列表）；无契约证据为 None。
+    evidence_results: Optional[List[Dict[str, Any]]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -335,6 +344,7 @@ class ExecutionRound:
             "gate_failure": self.gate_failure,
             "usage_limited": self.usage_limited,
             "budget_cut": self.budget_cut,
+            "evidence_results": self.evidence_results,
         }
 
     @classmethod
@@ -362,6 +372,7 @@ class ExecutionRound:
             gate_failure=data.get("gate_failure"),
             usage_limited=data.get("usage_limited"),
             budget_cut=data.get("budget_cut"),
+            evidence_results=data.get("evidence_results"),
         )
 
 
