@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 
@@ -55,8 +56,10 @@ export function formatUpdateDialogJson(
  *   2. "downloading"      — download progress events are flowing (0–100 %)
  *   3. "ready to install" — state.pendingUpdate is set
  *
- * The dialog is NOT dismissible by backdrop click or ESC — the user must
- * explicitly choose an action (install / download / defer / rollback).
+ * P0-3 (2026-12-30): rendered as a non-blocking notice anchored to the
+ * bottom-right corner (no backdrop, no aria-modal, no focus trap) so users
+ * can keep working while an update is pending. The close button or ESC
+ * defers the current version, same as the "Later" button.
  *
  * "Defer" records the current version; the dialog only reappears when a
  * different (newer) version is discovered.
@@ -74,22 +77,7 @@ export function UpdateDialog() {
   const [localReleaseNotes, setLocalReleaseNotes] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
-
-  // ── Focus management (M1) ──────────────────────────────────────────────
-  useEffect(() => {
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    // Defer until the dialog is actually rendered
-    const frame = requestAnimationFrame(() => {
-      const firstButton = dialogRef.current?.querySelector<HTMLElement>('button');
-      firstButton?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      previousFocusRef.current?.focus?.();
-    };
-  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -215,15 +203,33 @@ export function UpdateDialog() {
     dismissedVersion != null &&
     currentDisplayVersion != null &&
     dismissedVersion === currentDisplayVersion;
+  const isVisible = !isDismissed && (hasPendingUpdate || isUpdateAvailable || isDownloading);
 
-  if (isDismissed) return null;
-  if (!hasPendingUpdate && !isUpdateAvailable && !isDownloading) return null;
+  // ESC 关闭通知（等同「稍后」——记下当前版本）；hooks 须在早退之前注册。
+  useEffect(() => {
+    if (!isVisible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleDefer();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVisible, handleDefer]);
+
+  if (!isVisible) return null;
 
   // ── Phase 3: Download complete — ready to install ───────────────────────
   if (hasPendingUpdate) {
     const version = state!.pendingUpdate!.version;
     return (
-      <DialogShell ariaLabel={t('updateDialog.readyToInstall')} dialogRef={dialogRef} error={error}>
+      <DialogShell
+        ariaLabel={t('updateDialog.readyToInstall')}
+        dialogRef={dialogRef}
+        error={error}
+        onClose={handleDefer}
+      >
         <h3 className="text-sm font-semibold text-text mb-2">{t('updateDialog.readyToInstall')}</h3>
         <p className="text-xs text-text-secondary mb-4">
           {t('updateDialog.readyMessage').replace('{version}', version)}
@@ -252,6 +258,7 @@ export function UpdateDialog() {
         ariaLabel={t('updateDialog.downloading').replace('{version}', version)}
         dialogRef={dialogRef}
         error={error}
+        onClose={handleDefer}
       >
         <h3 className="text-sm font-semibold text-text mb-2">
           {t('updateDialog.downloading').replace('{version}', version)}
@@ -297,6 +304,7 @@ export function UpdateDialog() {
       ariaLabel={t('updateDialog.newVersion').replace('{version}', version)}
       dialogRef={dialogRef}
       error={error}
+      onClose={handleDefer}
     >
       <h3 className="text-sm font-semibold text-text mb-2">
         {t('updateDialog.newVersion').replace('{version}', version)}
@@ -393,24 +401,35 @@ interface DialogShellProps {
   children: React.ReactNode;
   dialogRef: React.RefObject<HTMLDivElement>;
   error: string | null;
+  onClose: () => void;
 }
 
-function DialogShell({ ariaLabel, children, dialogRef, error }: DialogShellProps) {
+function DialogShell({ ariaLabel, children, dialogRef, error, onClose }: DialogShellProps) {
+  const { t } = useI18n();
   return (
     <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+      className="fixed bottom-4 right-4 z-50"
       role="presentation"
       data-testid="update-dialog-overlay"
     >
       <div
         ref={dialogRef}
         role="dialog"
-        aria-modal="true"
         aria-label={ariaLabel}
         data-testid="update-dialog"
-        className="bg-surface border border-border rounded-lg w-full max-w-[480px] mx-4 p-5 shadow-xl outline-none"
+        className="bg-surface border border-border rounded-lg w-[420px] max-w-[calc(100vw-2rem)] p-5 shadow-xl outline-none"
       >
-        <div className="mb-2 flex items-center justify-end gap-1.5 text-ui-2xs"></div>
+        <div className="mb-2 flex items-center justify-end gap-1.5 text-ui-2xs">
+          <button
+            type="button"
+            data-testid="update-dialog-close"
+            aria-label={t('updateDialog.close')}
+            onClick={onClose}
+            className="rounded p-1 text-muted hover:bg-bg-hover"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
         {error && (
           <div
             role="alert"

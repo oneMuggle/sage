@@ -11,8 +11,7 @@ import {
 import { TaskCenterRuntimeHost } from '../../features/task-center/TaskCenterRuntimeHost';
 import { useResizableSidebar } from '../../shared/lib/useResizableSidebar';
 import { PageSkeleton } from '../../shared/ui';
-import { EndpointStatusBanner } from '../system/EndpointStatusBanner';
-import { StartupStatusIndicator } from '../system/StartupStatusIndicator';
+import { SystemStatusRegion } from '../system/SystemStatusRegion';
 import { TaskbarAttentionBridge } from '../system/TaskbarAttentionBridge';
 import { DeliveryDrawerHost } from '../task-center/DeliveryDrawerHost';
 
@@ -178,10 +177,8 @@ export function Layout() {
             onToggleMobileSidebar={isMobile ? () => setMobileOpen((prev) => !prev) : undefined}
             mobileSidebarOpen={mobileOpen}
           />
-          {/* 第二轮 C3: 云端模型端点不可达 / 系统断网时的全局提示 */}
-          <EndpointStatusBanner />
-          {/* Progressive readiness: 后台服务 warmup 进度 / 降级提示（L3 后自动隐藏） */}
-          <StartupStatusIndicator />
+          {/* P0-3: 全局系统状态单槽（后端/端点/启动三源按严重度只显一条，其余折叠） */}
+          <SystemStatusRegion />
           <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col overflow-hidden">
             <ErrorBoundary
               fallback={(error, reset) => (

@@ -11,7 +11,7 @@ vi.mock('../Sidebar', () => ({
   ),
 }));
 vi.mock('../Titlebar', () => ({ Titlebar: () => null }));
-vi.mock('../../system/EndpointStatusBanner', () => ({ EndpointStatusBanner: () => null }));
+vi.mock('../../system/SystemStatusRegion', () => ({ SystemStatusRegion: () => null }));
 vi.mock('../../../features/task-center/TaskCenterRuntimeHost', () => ({
   TaskCenterRuntimeHost: () => null,
 }));

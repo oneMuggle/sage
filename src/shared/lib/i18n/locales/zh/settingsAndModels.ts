@@ -32,6 +32,11 @@ export const zhSettingsAndModels = {
   'updateDialog.rollbackConfirm': '确定要回退到上一版本吗？回退后需要重启应用。',
   'updateDialog.rollbackNotAvailable': '当前无法回退：{reason}',
   'updateDialog.operationFailed': '操作失败：{message}',
+  'updateDialog.close': '关闭',
+
+  // ─── 系统状态单槽（SystemStatusRegion） ──
+  'statusRegion.more': '另有 {count} 条状态提示',
+  'statusRegion.collapse': '收起状态提示',
 
   // ─── 装饰主题 ─────────────────────
   'theme.name.mint_blue': '薄荷蓝',

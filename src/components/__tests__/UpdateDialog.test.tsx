@@ -410,4 +410,46 @@ describe('UpdateDialog', () => {
     expect(await screen.findByTestId('update-dialog')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/2\.0\.0/)).toBeInTheDocument());
   });
+
+  it('P0-3: 渲染为非阻塞通知（无 aria-modal 属性）', async () => {
+    renderDialog();
+    await emitState({ type: 'state', state: updateState() });
+    const dialog = await screen.findByTestId('update-dialog');
+    expect(dialog).not.toHaveAttribute('aria-modal');
+  });
+
+  it('P0-3: 关闭按钮把当前版本记为稍后（后续同版本状态不再弹）', async () => {
+    renderDialog();
+    await emitState({
+      type: 'state',
+      state: updateState({
+        updateAvailable: true,
+        availableUpdate: { version: '1.2.0' },
+      }),
+    });
+    fireEvent.click(await screen.findByTestId('update-dialog-close'));
+    expect(screen.queryByTestId('update-dialog')).not.toBeInTheDocument();
+    await emitState({
+      type: 'state',
+      state: updateState({
+        updateAvailable: true,
+        availableUpdate: { version: '1.2.0' },
+      }),
+    });
+    expect(screen.queryByTestId('update-dialog')).not.toBeInTheDocument();
+  });
+
+  it('P0-3: Esc 关闭通知（等同稍后提醒）', async () => {
+    renderDialog();
+    await emitState({
+      type: 'state',
+      state: updateState({
+        updateAvailable: true,
+        availableUpdate: { version: '1.2.0' },
+      }),
+    });
+    await screen.findByTestId('update-dialog');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('update-dialog')).not.toBeInTheDocument();
+  });
 });

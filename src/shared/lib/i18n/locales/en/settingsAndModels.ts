@@ -37,6 +37,11 @@ export const enSettingsAndModels = {
     'Are you sure you want to roll back? The application will restart.',
   'updateDialog.rollbackNotAvailable': 'Rollback unavailable: {reason}',
   'updateDialog.operationFailed': 'Operation failed: {message}',
+  'updateDialog.close': 'Close',
+
+  // ─── System status region ─────────
+  'statusRegion.more': '{count} more status notice(s)',
+  'statusRegion.collapse': 'Collapse status notices',
 
   // ─── Decorative themes ───────────
   'theme.name.mint_blue': 'Mint Blue',

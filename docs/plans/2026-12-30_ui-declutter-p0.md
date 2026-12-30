@@ -245,12 +245,12 @@
   - `EndpointStatusBanner.tsx`: `export interface EndpointBannerModel {online: boolean; issue: EndpointIssue|null; dismissed: boolean; relevant: boolean; checking: boolean; endpointBaseUrl: string|null; host: string; text: string; recheck: (silent:boolean)=>Promise<void>; openSettings: () => void}`; `useEndpointBannerState()`（原组件全部状态/监听/recheck/恢复静默 recheck/endpoint 解析/relevant/text/openSettings 收容）；`EndpointBannerView({model})`；组合壳。保留 formatEndpointStatusMarkdown/Json。
   - `SystemStatusRegion`: 组合三者，判级——backend `auth_failed`/`failed` 100 > backend `starting`/`reconnecting` 90 > endpoint（`!online` 或 `issue && !dismissed && relevant`）80 > startup `degraded` 70 > startup `warming` 60 > backend `recovered` 50。无任何候选 → null。`<div data-testid="system-status-region" className="shrink-0">` 渲染 primary.node；若 `rest.length > 0` 渲染 toggle button `data-testid="system-status-region-toggle"` aria-expanded，文案 expanded ? t('statusRegion.collapse') : fillTemplate(t('statusRegion.more'), {count: String(rest.length)})；expanded 时 `rest.map((x) => <div key={x.key}>{x.node}</div>)`。
 
-- [ ] **Step 1: 写失败测试** `SystemStatusRegion.test.tsx`（mock 三个 hook 或 stores/IPC）：
+- [x] **Step 1: 写失败测试** `SystemStatusRegion.test.tsx`（mock 三个 hook 或 stores/IPC）：
   1. 三源皆空 → render 空。
   2. backend auth_failed + endpoint 故障 + startup degraded → 只渲染最高级（backend banner testid 存在），无 endpoint/startup banner；toggle 存在且文案含 `1`。
   3. 点 toggle → endpoint 第二条出现。
-- [ ] **Step 2: 跑测试确认失败。**
-- [ ] **Step 3: 实现**（上述三个 hook/view 拆分 + SystemStatusRegion + App/Layout 接线 + 删 CSS + UpdateDialog 非模态化）。
+- [x] **Step 2: 跑测试确认失败。**
+- [x] **Step 3: 实现**（上述三个 hook/view 拆分 + SystemStatusRegion + App/Layout 接线 + 删 CSS + UpdateDialog 非模态化）。
   - UpdateDialog DialogShell 改动：外层 `fixed inset-0 bg-black/50 flex items-center justify-center z-50` → `fixed bottom-4 right-4 z-50`（保留 `data-testid="update-dialog-overlay"`）；内层去 `aria-modal="true"`；卡片 `w-[420px] max-w-[calc(100vw-2rem)] p-5 shadow-xl outline-none`；头部空 div 填关闭按钮：
     ```tsx
     <button type="button" data-testid="update-dialog-close" aria-label={t('updateDialog.close')} onClick={handleDefer} className="rounded p-1 text-text-muted hover:bg-bg-hover">
@@ -259,8 +259,8 @@
     ```
     顶层 effect 加 Esc → handleDefer（仅可见时，注意不与其它 dialog 冲突的现有模式）；删 mount rAF 自动聚焦。handleDefer 已记 dismissedVersion（同版本隐藏），无需改。
   - UpdateDialog.test.tsx 增补：无 aria-modal；点击 `update-dialog-close` 后消失；Escape 后消失。
-- [ ] **Step 4: 跑测试**（SystemStatusRegion、UpdateDialog、test_backend_status_banner、EndpointStatusBanner 相关、StartupStatusIndicator 相关、Layout.panelCoordination、tailwindBgTokens.guard、tailwindPalette.guard）+ `npx tsc --noEmit`。
-- [ ] **Step 5: commit** `feat(ui): SystemStatusRegion 单槽横幅治理 + BackendStatusBanner 主题化 + UpdateDialog 非阻塞 notice（P0-3）`。
+- [x] **Step 4: 跑测试**（SystemStatusRegion、UpdateDialog、test_backend_status_banner、EndpointStatusBanner 相关、StartupStatusIndicator 相关、Layout.panelCoordination、tailwindBgTokens.guard、tailwindPalette.guard）+ `npx tsc --noEmit`。
+- [x] **Step 5: commit** `feat(ui): SystemStatusRegion 单槽横幅治理 + BackendStatusBanner 主题化 + UpdateDialog 非阻塞 notice（P0-3）`。
 
 ---
 

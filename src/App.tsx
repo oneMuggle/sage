@@ -34,7 +34,6 @@ import { InAppPet } from './widgets/pet/InAppPet';
 import { PetFocusBridge } from './widgets/pet/PetFocusBridge';
 import { TaskCenterPetBridge } from './widgets/pet/TaskCenterPetBridge';
 import { QuestionDialog } from './widgets/question';
-import { BackendStatusBanner } from './widgets/system/BackendStatusBanner';
 import { ShortcutHelpOverlay } from './widgets/system/ShortcutHelpOverlay';
 
 // R24-D6: 路由级代码分割 —— 首屏只加载 Chat/Welcome，低频页面
@@ -351,7 +350,6 @@ function App() {
           setCommandOpen={setCommandOpen}
           setShortcutHelpOpen={setShortcutHelpOpen}
         />
-        <BackendStatusBanner />
         <AppStartupRestore />
         <AppStartupSettings />
         <SessionNotifyBridge />
