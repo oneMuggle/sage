@@ -27,6 +27,8 @@ import { useSettings } from '../../features/manage-settings/useSettings';
 import { sessionApi } from '../../shared/api/sessionApi';
 import { fetchSessionUsage } from '../../shared/api/usageApi';
 
+import { formatTokens } from './contextMetrics';
+
 interface SessionModelPickerProps {
   sessionId: string | null;
   placement?: 'top' | 'bottom';
@@ -34,12 +36,6 @@ interface SessionModelPickerProps {
 
 /** 当前占用超过目标窗口该比例时，切换前先提示（历史会被截断）。 */
 const SWITCH_RISK_RATIO = 0.8;
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
 
 /** 尚未确认的切换：已预检出「历史会被截断」风险，等用户显式点头。 */
 interface PendingSwitch {

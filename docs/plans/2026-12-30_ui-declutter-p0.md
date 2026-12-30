@@ -310,11 +310,11 @@
     return String(total);
   }
   ```
-- [ ] **Step 1: 写失败测试** contextMetrics.test.ts（formatTokens: 999→'999', 1500→'1.5k', 2_000_000→'2.0M'；常量值 0.7/0.9）。
-- [ ] **Step 2: 跑测试确认失败。**
-- [ ] **Step 3: 实现 + 删死代码 + 文案同步。**
-- [ ] **Step 4: 跑测试 + tsc。**
-- [ ] **Step 5: commit** `refactor(ui): 上下文指标收敛——常量单一来源 + formatTokens 去重 + 删死代码 ContextPressureBadge（P0-5）`。
+- [x] **Step 1: 写失败测试** contextMetrics.test.ts（formatTokens: 999→'999', 1500→'1.5k', 2_000_000→'2.0M'；常量值 0.7/0.9）。
+- [x] **Step 2: 跑测试确认失败。**
+- [x] **Step 3: 实现 + 删死代码 + 文案同步。**
+- [x] **Step 4: 跑测试 + tsc。**
+- [x] **Step 5: commit** `refactor(ui): 上下文指标收敛——常量单一来源 + formatTokens 去重 + 删死代码 ContextPressureBadge（P0-5）`。
 
 ---
 
