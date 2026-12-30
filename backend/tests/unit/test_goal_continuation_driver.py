@@ -584,3 +584,96 @@ class TestRecordBlockedRound:
     def test_blocked_threshold_constant_is_three(self):
         """确保文档化的阈值常量与实际驱动行为一致。"""
         assert BLOCKED_AFTER_CONSECUTIVE_ROUNDS == 3
+
+
+@pytest.mark.asyncio()
+class TestRearmGeneration:
+    """G17：arm 代际不变量 —— disarm 后又 arm 时旧驱动循环须退出并由
+    ``_on_done`` 续上新代际，避免无人驱动的悬挂 armed 状态。"""
+
+    async def test_arm_and_disarm_bump_generation(self):
+        repo = FakeTargetRepo()
+        driver = GoalContinuationDriver(
+            target_repo=repo, goal_status_resolver=_always_runnable_status
+        )
+        try:
+            assert driver._generation.get("sess-1", 0) == 0
+            driver.arm("sess-1", "goal-1")
+            assert driver._generation["sess-1"] == 1
+            driver.disarm("sess-1")
+            assert driver._generation["sess-1"] == 2
+            driver.arm("sess-1", "goal-1")
+            assert driver._generation["sess-1"] == 3
+        finally:
+            driver.reset()
+
+    async def test_stale_loop_exits_and_on_done_reschedules_new_generation(self):
+        repo = FakeTargetRepo()
+        service = FakeGoalService(["continued", "continued", "completed"])
+        driver = GoalContinuationDriver(
+            target_repo=repo,
+            goal_service_factory=lambda: service,
+            lease_seconds=120,
+            poll_seconds=0.03,
+            heartbeat_interval=3600.0,
+            goal_status_resolver=_always_runnable_status,
+        )
+        try:
+            driver.arm("sess-1", "goal-1")
+            driver.notify_session_settled("sess-1")
+            for _ in range(200):
+                if service.calls:
+                    break
+                await asyncio.sleep(0.002)
+            assert len(service.calls) == 1
+            old_task = driver._inflight["sess-1"]
+
+            # 旧循环尚在 poll sleep 时 disarm + 再 arm（代际 1 → 3，任务
+            # 调度快照仍是代际 1）。旧循环醒来看到代际不符应退出，
+            # _on_done 见代际差 + 仍 armed → 立即续上新代际驱动。
+            driver.disarm("sess-1")
+            driver.arm("sess-1", "goal-1")
+            await asyncio.wait_for(old_task, timeout=2.0)
+
+            for _ in range(400):
+                if repo.rows["sess-1"].phase == PHASE_COMPLETE:
+                    break
+                await asyncio.sleep(0.005)
+            assert service.calls == ["goal-1", "goal-1", "goal-1"]
+            assert repo.rows["sess-1"].phase == PHASE_COMPLETE
+            assert driver.is_armed("sess-1") is False
+        finally:
+            driver.reset()
+
+    async def test_halted_session_does_not_reschedule_stale_loop(self):
+        repo = FakeTargetRepo()
+        service = FakeGoalService(["continued", "continued"])
+        driver = GoalContinuationDriver(
+            target_repo=repo,
+            goal_service_factory=lambda: service,
+            lease_seconds=120,
+            poll_seconds=0.03,
+            heartbeat_interval=3600.0,
+            goal_status_resolver=_always_runnable_status,
+        )
+        try:
+            driver.arm("sess-1", "goal-1")
+            driver.notify_session_settled("sess-1")
+            for _ in range(200):
+                if service.calls:
+                    break
+                await asyncio.sleep(0.002)
+            old_task = driver._inflight["sess-1"]
+
+            driver.disarm("sess-1")
+            driver.arm("sess-1", "goal-1")
+            # 用户回合进行中：即使代际变了也不得续调度。
+            driver.notify_user_run_started("sess-1")
+            await asyncio.wait_for(old_task, timeout=2.0)
+            await asyncio.sleep(0.05)
+
+            assert service.calls == ["goal-1"]
+            # halted 只让路不解除授权。
+            assert driver.is_armed("sess-1") is True
+        finally:
+            driver.reset()

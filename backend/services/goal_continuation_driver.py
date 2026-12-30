@@ -88,6 +88,15 @@ class GoalContinuationDriver:
         self._halted: Set[str] = set()
         # 每会话至多一个在飞的驱动循环。
         self._inflight: Dict[str, asyncio.Task] = {}
+        # G17：arm 代际计数 —— arm()/disarm() 递增；在途驱动循环据此判定
+        # 自己是否已被新代际取代（disarm 后又 arm 时旧循环须退出）。
+        self._generation: Dict[str, int] = {}
+        # G17：在飞任务调度时的代际快照（_on_done 据此判断是否需要续调度）。
+        self._inflight_generation: Dict[str, int] = {}
+
+    def _bump_generation(self, session_id: str) -> None:
+        """G17：推进 arm 代际——旧代际在途驱动循环据此自行退出。"""
+        self._generation[session_id] = self._generation.get(session_id, 0) + 1
 
     # ─── 授权（armed，进程内）──────────────────────────────────────
 
@@ -96,6 +105,7 @@ class GoalContinuationDriver:
         target = self._target_repo.upsert(session_id, goal_id)
         self._armed.add(session_id)
         self._halted.discard(session_id)
+        self._bump_generation(session_id)
         logger.info("continuation armed: session=%s goal=%s", session_id, goal_id)
         return target
 
@@ -103,6 +113,7 @@ class GoalContinuationDriver:
         """撤销授权（不删 durable 记录，保留可见性）。"""
         self._armed.discard(session_id)
         self._halted.discard(session_id)
+        self._bump_generation(session_id)
         logger.info("continuation disarmed: session=%s", session_id)
 
     def is_armed(self, session_id: str) -> bool:
@@ -113,6 +124,8 @@ class GoalContinuationDriver:
         self._armed.clear()
         self._halted.clear()
         self._inflight.clear()
+        self._generation.clear()
+        self._inflight_generation.clear()
 
     # ─── 事件入口 ──────────────────────────────────────────────────
 
@@ -150,18 +163,37 @@ class GoalContinuationDriver:
             logger.debug("continuation: no running loop, skip scheduling %s", session_id)
             return
         self._inflight[session_id] = task
+        self._inflight_generation[session_id] = self._generation.get(
+            session_id, 0
+        )
         task.add_done_callback(lambda t, sid=session_id: self._on_done(sid, t))
 
     def _on_done(self, session_id: str, task: asyncio.Task) -> None:
         if self._inflight.get(session_id) is task:
             self._inflight.pop(session_id, None)
+            scheduled_gen = self._inflight_generation.pop(session_id, None)
+            # G17：旧代际任务退出（disarm 后又 arm 的代际变更）而当前仍授权
+            # → 续上驱动。此前新 arm 的 _schedule 因 _inflight 冲突被跳过，
+            # 不续调度会无人驱动；_inflight 单飞保证不会并存两条循环。
+            if (
+                scheduled_gen is not None
+                and scheduled_gen != self._generation.get(session_id, 0)
+                and self.is_armed(session_id)
+                and session_id not in self._halted
+            ):
+                self._schedule(session_id, 0.0)
 
     async def _drive(self, session_id: str, delay: float) -> None:
         """驱动循环：每轮至多跑一个目标回合，直到终止条件。"""
         try:
+            my_gen = self._generation.get(session_id, 0)
             if delay > 0:
                 await asyncio.sleep(delay)
-            while self.is_armed(session_id) and session_id not in self._halted:
+            while (
+                self.is_armed(session_id)
+                and session_id not in self._halted
+                and self._generation.get(session_id, 0) == my_gen
+            ):
                 target = self._target_repo.get(session_id)
                 if not self._target_is_runnable(session_id, target):
                     return
