@@ -22,6 +22,8 @@ class ConditionType(str, Enum):
     RESOURCE = "resource"             # 系统资源充足
     NO_ACTIVE_TASKS = "no_active"     # 无其他运行中 Agent 任务
     MANUAL = "manual"                 # 用户手动触发
+    FILE = "file"                     # G19：文件已生成 / 新近修改
+    TASK = "task"                     # G19：定时任务最近成功执行
 
 
 class TriggerMode(str, Enum):
@@ -109,4 +111,31 @@ def manual_condition() -> ExecutionCondition:
     return ExecutionCondition(
         type=ConditionType.MANUAL,
         params={},
+    )
+
+
+def file_condition(
+    path: str,
+    mode: str = "exists",
+    within_minutes: int = 60,
+) -> ExecutionCondition:
+    """G19：创建文件事件条件（文件存在 / 最近 N 分钟内被修改）"""
+    return ExecutionCondition(
+        type=ConditionType.FILE,
+        params={
+            "path": path,
+            "mode": mode,
+            "within_minutes": within_minutes,
+        },
+    )
+
+
+def task_condition(
+    task_id: str,
+    within_minutes: int = 120,
+) -> ExecutionCondition:
+    """G19：创建定时任务事件条件（任务最近 N 分钟内成功执行）"""
+    return ExecutionCondition(
+        type=ConditionType.TASK,
+        params={"task_id": task_id, "within_minutes": within_minutes},
     )
