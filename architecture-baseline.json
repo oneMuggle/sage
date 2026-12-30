@@ -40,7 +40,7 @@
     "backend/services/arena_draw_engine.py": 1054,
     "backend/services/project_wiki_generator.py": 903,
     "backend/services/scheduler.py": 2075,
-    "backend/services/goal_service.py": 3236,
+    "backend/services/goal_service.py": 3415,
     "backend/services/job_registry.py": 1157,
     "backend/services/usage_tracker.py": 1249,
     "backend/tests/api/test_permission_routes.py": 831,

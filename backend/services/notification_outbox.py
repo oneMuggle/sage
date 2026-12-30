@@ -197,6 +197,23 @@ def push_goal_notification(goal: Any) -> None:
         "usage_limited": f"🕒 闲时目标配额受限已暂停：{name}",
         "awaiting_acceptance": f"⏳ 闲时目标待验收：{name}",
     }
+    block_repeat = 1
+    if status == "blocked":
+        # G18：同因重复阻塞归并 —— repeat 来自 status_reason/block_reason
+        # JSON（字符串数字，容错解析）；> 1 时标题带重复次数。
+        reason = getattr(goal, "status_reason", None) or getattr(
+            goal, "block_reason", None
+        )
+        if isinstance(reason, dict):
+            try:
+                block_repeat = max(1, int(reason.get("repeat", "1")))
+            except (TypeError, ValueError):
+                block_repeat = 1
+        if block_repeat > 1:
+            titles["blocked"] = (
+                f"⏸ 闲时目标已阻塞：{name}"
+                f"（同一原因第 {block_repeat} 次阻塞）"
+            )
     if status == "awaiting_acceptance":
         # v56：待验收通知的正文给交付摘要（无摘要时退回错误文案）。
         body = (delivery_summary or error or "").strip()[:200]
@@ -216,6 +233,8 @@ def push_goal_notification(goal: Any) -> None:
         "body": body,
         "created_at": utc_now().isoformat(),
     }
+    if status == "blocked":
+        payload["repeat"] = block_repeat
     push_notification("goal", str(getattr(goal, "id", "unknown")), payload)
 
 
