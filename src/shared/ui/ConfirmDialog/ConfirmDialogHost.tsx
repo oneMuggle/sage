@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 
+import { useOptionalT } from '../../lib/i18n';
 import { Button } from '../Button';
 import {
   Dialog,
@@ -21,6 +22,7 @@ import { resolveConfirm, subscribeConfirm, type ConfirmOptions } from './confirm
 
 export function ConfirmDialogHost() {
   const [opts, setOpts] = useState<ConfirmOptions | null>(null);
+  const t = useOptionalT();
 
   useEffect(() => subscribeConfirm(setOpts), []);
 
@@ -35,13 +37,13 @@ export function ConfirmDialogHost() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" onClick={() => resolveConfirm(false)}>
-              {opts.cancelLabel ?? '取消'}
+              {opts.cancelLabel ?? t('common.cancel')}
             </Button>
             <Button
               variant={opts.danger ? 'danger' : 'primary'}
               onClick={() => resolveConfirm(true)}
             >
-              {opts.confirmLabel ?? '确认'}
+              {opts.confirmLabel ?? t('common.confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -25,16 +25,12 @@ import type {
 import { useOptionalI18n } from '../../shared/lib/i18n';
 import { resolvedContextWindow } from '../../shared/lib/modelWindows';
 
-function formatTokens(total: number): string {
-  if (total >= 1_000_000) return `${(total / 1_000_000).toFixed(1)}M`;
-  if (total >= 1_000) return `${(total / 1_000).toFixed(1)}k`;
-  return String(total);
-}
+import { CONTEXT_ERROR_RATIO, CONTEXT_WARN_RATIO, formatTokens } from './contextMetrics';
 
 /** 占用率 → 颜色档位: <70% 常态, 70-90% 注意, ≥90% 临近压缩/截断 */
 function toneClass(pct: number): { bar: string; text: string } {
-  if (pct >= 0.9) return { bar: 'bg-error', text: 'text-error' };
-  if (pct >= 0.7) return { bar: 'bg-warning', text: 'text-warning' };
+  if (pct >= CONTEXT_ERROR_RATIO) return { bar: 'bg-error', text: 'text-error' };
+  if (pct >= CONTEXT_WARN_RATIO) return { bar: 'bg-warning', text: 'text-warning' };
   return { bar: 'bg-accent', text: 'text-text-secondary' };
 }
 
@@ -199,7 +195,7 @@ export function ContextMeter({ usage, placement = 'top', align = 'right' }: Cont
             style={{ width: `${Math.max(2, Math.round(pct * 100))}%` }}
           />
         </span>
-        <span className={pct >= 0.9 ? text : undefined}>{Math.round(pct * 100)}%</span>
+        <span className={pct >= CONTEXT_ERROR_RATIO ? text : undefined}>{Math.round(pct * 100)}%</span>
       </button>
 
       {open && (
@@ -266,15 +262,13 @@ export function ContextMeter({ usage, placement = 'top', align = 'right' }: Cont
               )}
               <span className="mt-1.5 block border-t border-border pt-1.5 text-ui-2xs text-text-muted">
                 {breakdown?.calibrated
-                  ? '按上一轮请求 provider 实报 prompt 等比校准的分类估算'
-                  : '本地估算口径（未获 provider 实报校准），仅示意占比'}
+                  ? '按上一轮 provider 实报校准的估算'
+                  : '本地估算（未校准）'}
                 {cached > 0 ? ` · 缓存命中 ${formatTokens(cached)}` : ''}
               </span>
             </span>
           ) : (
-            <span className="block text-ui-2xs text-text-muted">
-              暂无分类明细（该请求记录早于明细分桶上线，或明细采集失败）。
-            </span>
+            <span className="block text-ui-2xs text-text-muted">暂无分类明细</span>
           )}
           <CompactionStatsBlock
             stats={usage.compaction_stats ?? null}
@@ -409,7 +403,7 @@ export function ContextSourceList({ sources }: { sources?: ContextSource[] | nul
         </span>
       )}
       <span className="block text-ui-sm text-text-secondary mb-2">
-        此清单是已记录的来源类别与预算统计，不是发送前预览，也不证明每条事实或引用已核验。单条文件/记忆标识未采集时不虚构跳转。
+        已记录的来源与预算统计（非发送前预览）
       </span>
       {sources.map((s) => (
         <ContextSourceRow key={s.key} source={s} />

@@ -9,7 +9,7 @@ import { PendingInteractionBanner } from '../PendingInteractionBanner';
 
 beforeEach(() => {
   vi.useRealTimers();
-  usePermissionState.setState({ currentRequest: null, pendingBySession: {} });
+  usePermissionState.setState({ currentRequest: null, pendingBySession: {}, dockSessionId: null });
   useQuestionState.setState({
     currentQuestion: null,
     pendingBySession: {},
@@ -101,7 +101,7 @@ describe('PendingInteractionBanner', () => {
     }
   });
 
-  it('shows step_confirm without countdown and without starting a timer', () => {
+  it('hides the step_confirm row while StepConfirmDialog owns the slot (P0-2)', () => {
     vi.useFakeTimers();
     try {
       useChatStreamStore.getState().setStepConfirm('sess-1', {
@@ -110,15 +110,49 @@ describe('PendingInteractionBanner', () => {
       });
       renderBanner();
 
-      const row = screen.getByTestId('pending-interaction-step_confirm');
-      expect(row).toHaveTextContent('待确认');
-      expect(row).toHaveTextContent('执行步骤 1');
-      expect(screen.queryByTestId('pending-interaction-countdown')).toBeNull();
-      // 评审 M1：无倒计时项不启动 1s tick
+      // 槽位存在 = StepConfirmDialog 已渲染 → 横幅让位（同屏只渲染一处）
+      expect(screen.queryByTestId('pending-interaction-step_confirm')).toBeNull();
+      expect(screen.queryByTestId('pending-interaction-banner')).toBeNull();
+      // 无倒计时项不启动 1s tick
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps approval visible while step_confirm yields to its dialog (P0-2)', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      seedApproval('sess-1', Date.now() / 1000);
+      useChatStreamStore.getState().setStepConfirm('sess-1', {
+        goal: '执行步骤 1',
+        stepId: 'step-1',
+      });
+      renderBanner();
+
+      expect(screen.getByTestId('pending-interaction-approval')).toBeInTheDocument();
+      expect(screen.queryByTestId('pending-interaction-step_confirm')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides the approval row while ApprovalDock owns that session (P0-2)', () => {
+    const nowSecs = Date.now() / 1000;
+    seedApproval('sess-1', nowSecs);
+    usePermissionState.setState({ dockSessionId: 'sess-1' });
+    renderBanner();
+    expect(screen.queryByTestId('pending-interaction-approval')).toBeNull();
+    expect(screen.queryByTestId('pending-interaction-banner')).toBeNull();
+  });
+
+  it('keeps the approval row when the approval dock owns another session', () => {
+    const nowSecs = Date.now() / 1000;
+    seedApproval('sess-1', nowSecs);
+    usePermissionState.setState({ dockSessionId: 'sess-other' });
+    renderBanner();
+    expect(screen.getByTestId('pending-interaction-approval')).toBeInTheDocument();
   });
 
   it('ignores pending interactions of other sessions', () => {

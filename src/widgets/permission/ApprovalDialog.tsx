@@ -30,6 +30,9 @@ export function ApprovalDialog() {
   // request 只通知一次; 非 Electron / 不支持平台静默跳过。
   useEffect(() => {
     if (!currentRequest) return;
+    // P0-2 (2026-12-30): 窗口已聚焦时用户就在屏前（Dock/横幅可见），
+    // 不再发 OS 通知 —— 只对「不在窗口前」的场景通知，避免打扰。
+    if (typeof document !== 'undefined' && document.hasFocus()) return;
     const bridge = window.electronAPI?.notifyApproval;
     if (typeof bridge !== 'function') return;
     const sub = currentRequest.subagent;
