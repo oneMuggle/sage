@@ -250,7 +250,7 @@ class TestGoalServiceV56:
         )
         goal.status = GoalStatus.RUNNING
         goal.current_round = 1
-        outcome = self.service._complete_or_await_acceptance(
+        outcome = await self.service._complete_or_await_acceptance(
             goal, goal.id, int(goal.revision), _report()
         )
         assert outcome == "awaiting_acceptance"
@@ -261,7 +261,7 @@ class TestGoalServiceV56:
         # require_acceptance=False → 直接完成
         goal2 = await self.service.create_goal(name="g2", description="d")
         goal2.status = GoalStatus.RUNNING
-        outcome2 = self.service._complete_or_await_acceptance(
+        outcome2 = await self.service._complete_or_await_acceptance(
             goal2, goal2.id, int(goal2.revision), _report()
         )
         assert outcome2 == "completed"
@@ -271,7 +271,7 @@ class TestGoalServiceV56:
     async def test_complete_discards_when_revision_changed(self):
         goal = await self.service.create_goal(name="g", description="d")
         goal.status = GoalStatus.RUNNING
-        outcome = self.service._complete_or_await_acceptance(
+        outcome = await self.service._complete_or_await_acceptance(
             goal, goal.id, int(goal.revision) + 99, _report()
         )
         assert outcome == "discarded"
