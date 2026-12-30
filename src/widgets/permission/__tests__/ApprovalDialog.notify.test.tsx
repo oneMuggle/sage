@@ -52,12 +52,16 @@ beforeEach(() => {
   toastErrorMock.mockReset();
   notifyMock.mockClear();
   usePermissionState.setState({ currentRequest: null });
+  // P0-2：窗口聚焦时抑制 OS 通知 —— 既有用例默认窗口未聚焦（需要通知的场景）
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   (window as unknown as { electronAPI?: unknown }).electronAPI = {
     notifyApproval: (...args: unknown[]) => notifyMock(...args),
   };
 });
 
 afterEach(() => {
+  // 只还原 hasFocus spy —— vi.restoreAllMocks() 会重置模块级 notifyMock 的实现
+  vi.mocked(document.hasFocus).mockRestore();
   delete (window as unknown as { electronAPI?: unknown }).electronAPI;
 });
 
@@ -135,6 +139,14 @@ describe('ApprovalDialog OS notification', () => {
     renderDialog();
     usePermissionState.getState().setFromEvent(makeRequest());
     // 让微队列跑完 —— 不应有未捕获异常,也不应触发
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it('skips the OS notification while the window has focus (P0-2)', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    renderDialog();
+    usePermissionState.getState().setFromEvent(makeRequest());
     await new Promise((r) => setTimeout(r, 10));
     expect(notifyMock).not.toHaveBeenCalled();
   });

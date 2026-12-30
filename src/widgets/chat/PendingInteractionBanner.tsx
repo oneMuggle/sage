@@ -8,6 +8,7 @@
  */
 import { Clock } from 'lucide-react';
 
+import { usePermissionState } from '../../entities/permission/permissionState';
 import { useQuestionState } from '../../entities/question/questionState';
 import {
   displayRemainingMs,
@@ -18,6 +19,7 @@ import {
   useInteractionNow,
   useSessionPendingInteractions,
 } from '../../features/pending-interaction/usePendingInteractions';
+import { selectSessionSlots, useChatStreamStore } from '../../features/send-message/chatStreamStore';
 import { useI18n } from '../../shared/lib/i18n';
 
 export interface PendingInteractionBannerProps {
@@ -26,16 +28,27 @@ export interface PendingInteractionBannerProps {
 
 export function PendingInteractionBanner({ sessionId }: PendingInteractionBannerProps) {
   const { t } = useI18n();
-  // 2026-12-26：Chat 页 QuestionDock 接管该会话的提问时，横幅对 question 让位
-  // （Dock 自带的折叠 slim 行 / 表单是同一条提示，避免同屏双显）。
-  const dockSessionId = useQuestionState((s) => s.dockSessionId);
+  // P0-2 (2026-12-30): 挂起交互单一出口 —— 三类交互各自的内联 Dock/Dialog
+  // 接管本会话时横幅让位（避免同屏双显）：question→QuestionDock（dockSessionId）、
+  // approval→ApprovalDock（dockSessionId）、step_confirm→StepConfirmDialog（槽位）。
+  const questionDockSessionId = useQuestionState((s) => s.dockSessionId);
+  const approvalDockSessionId = usePermissionState((s) => s.dockSessionId);
+  const stepConfirmTakenOver = useChatStreamStore(
+    (s) => sessionId != null && selectSessionSlots(s, sessionId).stepConfirm != null,
+  );
   // 2026-12-27（ZCode hiddenGrace / snooze）：question 项在宽限期（60s）内或
   // 已 snooze 时不显示倒计时（displayRemainingMs 统一规则）。
   const snoozedIds = useQuestionState((s) => s.snoozedIds);
-  const interactions = useSessionPendingInteractions(sessionId).filter(
-    (item) =>
-      !(item.kind === 'question' && dockSessionId != null && dockSessionId === (sessionId ?? null)),
-  );
+  const interactions = useSessionPendingInteractions(sessionId).filter((item) => {
+    if (item.kind === 'approval') {
+      return !(approvalDockSessionId != null && approvalDockSessionId === sessionId);
+    }
+    if (item.kind === 'question') {
+      return !(questionDockSessionId != null && questionDockSessionId === sessionId);
+    }
+    if (item.kind === 'step_confirm') return !stepConfirmTakenOver;
+    return true;
+  });
   // 评审 M1：只有存在「还在倒计时」（remaining > 0）的项才启动 1s tick ——
   // step_confirm / 已到 0:00 的项不空转重渲染。
   const ticking = interactions.some((item) => {

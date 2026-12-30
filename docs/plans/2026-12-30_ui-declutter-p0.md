@@ -57,7 +57,7 @@
 'activityTray.region': '运行详情',
 ```
 
-- [ ] **Step 1: 写失败测试** `src/widgets/chat/__tests__/ActivityTray.test.tsx`（6 用例）：
+- [x] **Step 1: 写失败测试** `src/widgets/chat/__tests__/ActivityTray.test.tsx`（6 用例）：
   1. `board=null && agentId=null && streamingState=null` → render 空（queryByTestId('activity-tray') null）。
   2. 有 board 时默认折叠：`activity-tray-toggle` 存在、`aria-expanded="false"`、`activity-tray-detail` 不存在。
   3. 点击 toggle → detail 出现、`aria-expanded="true"`。
@@ -66,9 +66,9 @@
   6. 手动展开后再 rerender 保持展开（不因同 run 重复收起）。
   （board fixture：`{runId:'orch-1', plan:[], statuses:{}, progress:{total:3,done:2,running:0,queued:0,failed:1,cancelled:0}}` 等最小形状。）
 
-- [ ] **Step 2: 跑测试确认失败**：`npx vitest run src/widgets/chat/__tests__/ActivityTray.test.tsx` → module 不存在 FAIL。
+- [x] **Step 2: 跑测试确认失败**：`npx vitest run src/widgets/chat/__tests__/ActivityTray.test.tsx` → module 不存在 FAIL。
 
-- [ ] **Step 3: 实现 ActivityTray.tsx**：
+- [x] **Step 3: 实现 ActivityTray.tsx**：
   ```tsx
   import { ChevronDown, Loader2 } from 'lucide-react';
   import { useEffect, useRef, useState } from 'react';
@@ -137,8 +137,8 @@
     );
   }
   ```
-- [ ] **Step 4: `src/widgets/chat/index.ts` 加 `export { ActivityTray } from './ActivityTray';`**
-- [ ] **Step 5: Chat.tsx:744-769 整块替换**（4 面板 + 注释 → 一处挂载）：
+- [x] **Step 4: `src/widgets/chat/index.ts` 加 `export { ActivityTray } from './ActivityTray';`**
+- [x] **Step 5: Chat.tsx:744-769 整块替换**（4 面板 + 注释 → 一处挂载）：
   ```tsx
   <ActivityTray
     sessionId={currentSessionId}
@@ -151,8 +151,8 @@
   />
   ```
   import 行里把 ActiveAgentIndicator/WaveBar/SubagentLivePanel/RunSummaryPanel 换成 ActivityTray（若 Chat.tsx 其他地方仍用则保留）。
-- [ ] **Step 6: 跑测试**：`npx vitest run src/widgets/chat/__tests__/ActivityTray.test.tsx src/pages/__tests__/Chat` + `npx tsc --noEmit`。
-- [ ] **Step 7: 校验 Chat.tsx 行数 ≤ 926**，`git commit -m "feat(ui): ActivityTray 收口 Chat 底部运行态面板（P0-1）"`。
+- [x] **Step 6: 跑测试**：`npx vitest run src/widgets/chat/__tests__/ActivityTray.test.tsx src/pages/__tests__/Chat` + `npx tsc --noEmit`。
+- [x] **Step 7: 校验 Chat.tsx 行数 ≤ 926**，`git commit -m "feat(ui): ActivityTray 收口 Chat 底部运行态面板（P0-1）"`。
 
 ---
 
@@ -170,12 +170,12 @@
 - Consumes: `useQuestionState((s)=>s.dockSessionId)`、`usePermissionState((s)=>s.dockSessionId)`（permissionStore）、`useChatStreamStore((s)=> sessionId!=null && selectSessionSlots(s, sessionId).stepConfirm != null)`、`interactionsFromPermissions({[request_id]: req})[0]`、`displayRemainingMs(item, nowMs, snoozedIds)`、`formatInteractionCountdown(ms)`、`useInteractionNow(active, 1000)`、`t('pendingInteraction.countdownPrefix')`（workspaceAndTools.ts:537）。
 - Produces: 无新导出（行为变更）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
   - PendingInteractionBanner.test.tsx 新增/改写：approval 在 `usePermissionState.dockSessionId === sessionId` 时 banner 不显示；dockSessionId 是其它会话时仍显示；step_confirm 槽位（`selectSessionSlots(s, sessionId).stepConfirm` 非空）存在时 banner 不让位…不对——槽位存在 = StepConfirmDialog 已渲染 → banner 让位（不显示）。既有「step_confirm 渲染」用例改写为让位语义。
   - ApprovalDialog.notify.test.tsx：beforeEach `vi.spyOn(document, 'hasFocus').mockReturnValue(false)`；新增用例「hasFocus=true 时不调用 notifyApproval」。
   - ApprovalDock.test.tsx：seed 一个 permission request（`created_at=nowMs, expires_at=nowMs+90_000`），断 `approval-dock-countdown` 存在、文案含 `剩余` 与 `1:30`。
-- [ ] **Step 2: 跑测试确认失败。**
-- [ ] **Step 3: 实现**
+- [x] **Step 2: 跑测试确认失败。**
+- [x] **Step 3: 实现**
   - PendingInteractionBanner 过滤逻辑改为：
     ```tsx
     const questionDockSessionId = useQuestionState((s) => s.dockSessionId);
@@ -218,8 +218,8 @@
     )}
     ```
     （`interactionsFromPermissions` / `displayRemainingMs` / `formatInteractionCountdown` / `useInteractionNow` 的 import 路径与 PendingInteractionBanner 一致；Clock 来自 lucide-react；`useI18n` 若 ApprovalDock 尚未用则加。）
-- [ ] **Step 4: 跑测试**（3 个测试文件 + PendingInteractionBanner 相关页内测试）绿。
-- [ ] **Step 5: commit** `fix(ui): 挂起交互单一出口——Dock 接管让位泛化 + OS 通知聚焦抑制 + ApprovalDock 倒计时（P0-2）`。
+- [x] **Step 4: 跑测试**（3 个测试文件 + PendingInteractionBanner 相关页内测试）绿。
+- [x] **Step 5: commit** `fix(ui): 挂起交互单一出口——Dock 接管让位泛化 + OS 通知聚焦抑制 + ApprovalDock 倒计时（P0-2）`。
 
 ---
 
