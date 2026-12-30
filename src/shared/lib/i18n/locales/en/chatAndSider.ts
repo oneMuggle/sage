@@ -1040,6 +1040,12 @@ export const enChatAndSider = {
   'settings.network.browserUse.policies.delete_failed': 'Failed to delete the site policy',
   'settings.network.browserUse.policies.delete_title': 'Delete site policy',
   'settings.network.browserUse.policies.delete_message': 'Delete the site policy for {domain}?',
+
+  // ─── Chat activity tray (P0-1 UI declutter) ────────
+  'activityTray.running': 'Running · round {round}',
+  'activityTray.summary': 'This run: {done}/{total} done',
+  'activityTray.summary_failed': ' · {failed} failed',
+  'activityTray.region': 'Run details',
   ...enChatAndSiderBrowserExtension,
 };
 

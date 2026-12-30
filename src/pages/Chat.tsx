@@ -41,14 +41,7 @@ import { useStore } from '../shared/lib/store';
 import { useIsMobile } from '../shared/lib/useIsMobile';
 import { useCurrentWorkspace } from '../shared/lib/workspaceContext';
 import { LoadingState } from '../shared/ui/LoadingState';
-import {
-  ActiveAgentIndicator,
-  ChatInput,
-  MessageList,
-  RunSummaryPanel,
-  SubagentLivePanel,
-  WaveBar,
-} from '../widgets/chat';
+import { ActivityTray, ChatInput, MessageList } from '../widgets/chat';
 import { ChatSessionNotices } from '../widgets/chat/ChatSessionNotices';
 import { KeyboardShortcutsHelp } from '../widgets/chat/KeyboardShortcutsHelp';
 import { MemoryWriteHints } from '../widgets/chat/MemoryWriteHints';
@@ -741,26 +734,16 @@ export function Chat() {
               弹出，等用户 continue/skip/abort。固定浮层，覆盖全屏。 */}
           {stepConfirm && <StepConfirmDialog step={stepConfirm} onConfirm={handleStepConfirm} />}
 
-          {/* 阶段 4 + P2: 流式处理时显示当前活跃 agent + 迭代轮次 + 阶段 */}
-          <ActiveAgentIndicator
+          {/* P0-1 (2026-12-30): 底部 4 个运行态面板（活跃 agent / 波次条 /
+              子代理实时面板 / 运行摘要）收口为 ActivityTray —— 胶囊 + 可展开
+              托盘，默认折叠，run 结束自动展开摘要。 */}
+          <ActivityTray
+            sessionId={currentSessionId}
+            board={effectiveTaskBoard}
             agentId={currentAgentId}
             iteration={iteration}
             iterationOffset={iterationOffset}
             streamingState={streamingState}
-          />
-
-          {/* live-events P0 (2026-09-06): 编排子代理实时执行面板 —— 派发后
-          conductor 阻塞在 dispatch_subagents 内,这里逐行展示每个子任务的
-          实时步骤,消除"只能被动等待"的黑盒感。 */}
-          {effectiveTaskBoard && <WaveBar sessionId={currentSessionId} />}
-          <SubagentLivePanel sessionId={currentSessionId} board={effectiveTaskBoard} />
-
-          {/* P2-6 运行后摘要：编排 run 终态时补一段「结果 / 碰了什么 / 哪些失败」。
-              与 SubagentLivePanel 互斥（一个渲染运行中、一个渲染结束后），
-              位置相邻，用户视线不用跳。普通对话无 taskBoard → 组件自行返回 null。 */}
-          <RunSummaryPanel
-            sessionId={currentSessionId}
-            board={effectiveTaskBoard}
             onRerunFailed={
               effectiveTaskBoard
                 ? () => void handleRerunFailed(effectiveTaskBoard.runId)
