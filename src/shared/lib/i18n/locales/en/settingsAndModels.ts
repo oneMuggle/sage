@@ -37,6 +37,11 @@ export const enSettingsAndModels = {
     'Are you sure you want to roll back? The application will restart.',
   'updateDialog.rollbackNotAvailable': 'Rollback unavailable: {reason}',
   'updateDialog.operationFailed': 'Operation failed: {message}',
+  'updateDialog.close': 'Close',
+
+  // ─── System status region ─────────
+  'statusRegion.more': '{count} more status notice(s)',
+  'statusRegion.collapse': 'Collapse status notices',
 
   // ─── Decorative themes ───────────
   'theme.name.mint_blue': 'Mint Blue',
@@ -62,7 +67,11 @@ export const enSettingsAndModels = {
   'common.save': 'Save',
   'common.loading': 'Loading...',
   'common.error': 'Error',
+  'common.error_title': 'Something went wrong',
   'common.retry': 'Retry',
+
+  // ─── Attention badge ──────────────
+  'attn.pending_count': '{count} pending',
 
   // ─── Navigation ─────────────────────
   'nav.back': 'Back',

@@ -5,6 +5,7 @@ export { MemoryWriteHints } from './MemoryWriteHints';
 export { Message } from './Message';
 export { TopicSeparator } from './TopicSeparator';
 export { ActiveAgentIndicator } from './ActiveAgentIndicator';
+export { ActivityTray } from './ActivityTray';
 export { SubagentLivePanel } from './SubagentLivePanel';
 
 export { RunSummaryPanel } from './RunSummaryPanel';

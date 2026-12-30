@@ -1,25 +1,37 @@
 import { useEffect, useState } from 'react';
-import './BackendStatusBanner.css';
 
-type BannerState = 'ok' | 'starting' | 'reconnecting' | 'failed' | 'recovered' | 'auth_failed';
+export type BackendBannerState =
+  | 'ok'
+  | 'starting'
+  | 'reconnecting'
+  | 'failed'
+  | 'recovered'
+  | 'auth_failed';
 
 const RECOVERED_VISIBLE_MS = 2000;
 
+export interface BackendBannerModel {
+  state: BackendBannerState;
+  attempt: number;
+}
+
 /**
- * Backend lifecycle banner.
+ * Backend lifecycle banner state.
  *
- * Listens to four IPC channels from the Electron main process:
+ * Listens to five IPC channels from the Electron main process:
  *   - `backend:starting`  → "starting…" (cold-start race window)
  *   - `backend:ready`      → clear the banner
  *   - `backend:disconnected` → "reconnecting" / "please restart Sage"
  *   - `backend:reconnected` → "recovered" (auto-clears after 2s)
+ *   - `backend:auth-failed` → 401 probe mismatch (only a restart clears it)
  *
  * Task 0 review round 1, finding #6: the renderer now gets explicit
  * starting/ready events, not just the post-mortem disconnected/reconnected
  * pair, so the banner no longer flashes empty on cold start.
  */
-export function BackendStatusBanner() {
-  const [state, setState] = useState<BannerState>('ok');
+// eslint-disable-next-line react-refresh/only-export-components
+export function useBackendBannerState(): BackendBannerModel {
+  const [state, setState] = useState<BackendBannerState>('ok');
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -97,16 +109,21 @@ export function BackendStatusBanner() {
     };
   }, []);
 
+  return { state, attempt };
+}
+
+const VARIANT_CLASS: Record<Exclude<BackendBannerState, 'ok'>, string> = {
+  auth_failed: 'bg-error/10 text-error border-error/30',
+  failed: 'bg-error/10 text-error border-error/30',
+  recovered: 'bg-success/10 text-success border-success/30',
+  starting: 'bg-warning/10 text-warning border-warning/30',
+  reconnecting: 'bg-warning/10 text-warning border-warning/30',
+};
+
+export function BackendBannerView({ model }: { model: BackendBannerModel }) {
+  const { state, attempt } = model;
   if (state === 'ok') return null;
 
-  const variant =
-    state === 'auth_failed'
-      ? 'error'
-      : state === 'failed' || state === 'starting'
-        ? 'warning'
-        : state === 'recovered'
-          ? 'success'
-          : 'warning';
   const message =
     state === 'starting'
       ? '后端服务正在启动…'
@@ -122,15 +139,24 @@ export function BackendStatusBanner() {
     <div
       role="status"
       data-testid={`backend-banner-${state}`}
-      className={`banner banner-${variant}`}
+      className={`border-b px-4 py-1.5 text-center text-xs ${VARIANT_CLASS[state]}`}
     >
       {message}
     </div>
   );
 }
 
+/**
+ * BackendStatusBanner — 独立挂载形态（P0-3 后生产入口由 SystemStatusRegion
+ * 统一裁决单槽展示；保留本壳兼容既有测试与独立使用）。
+ */
+export function BackendStatusBanner() {
+  const model = useBackendBannerState();
+  return <BackendBannerView model={model} />;
+}
+
 export interface BackendStatusBannerAuditInput {
-  bannerState: 'ok' | 'starting' | 'reconnecting' | 'failed' | 'recovered' | 'auth_failed';
+  bannerState: BackendBannerState;
   reconnectAttempt: number;
   recoveredVisibleMs: number;
 }

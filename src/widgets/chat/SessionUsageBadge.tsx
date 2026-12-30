@@ -14,11 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionUsage } from '../../shared/api/usageApi';
 import { useI18n } from '../../shared/lib/i18n';
 
-function formatTokens(total: number): string {
-  if (total >= 1_000_000) return `${(total / 1_000_000).toFixed(1)}M`;
-  if (total >= 1_000) return `${(total / 1_000).toFixed(1)}k`;
-  return String(total);
-}
+import { formatTokens } from './contextMetrics';
 
 interface SessionUsageBadgeProps {
   /** 用量快照（由 useSessionUsage 提供）；null 表示尚无数据。 */

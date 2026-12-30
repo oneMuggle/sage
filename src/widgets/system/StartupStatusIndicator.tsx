@@ -6,6 +6,8 @@
  * - L3 + 有降级：常驻「N 项功能降级」提示，悬停可看逐模块状态。
  *
  * 数据来自主进程轮询的 `/health/ready` 快照（事件 + 初始快照双通道）。
+ * P0-3 起状态判定收敛进 useStartupStatusState，生产入口由 SystemStatusRegion
+ * 统一裁决（单槽）；StartupStatusIndicator 壳保留兼容既有测试/独立使用。
  */
 import { useEffect, useState } from 'react';
 
@@ -51,7 +53,14 @@ export function describeModules(snapshot: StartupStatusSnapshot): string {
     .join('\n');
 }
 
-export function StartupStatusIndicator() {
+export interface StartupStatusModel {
+  snapshot: StartupStatusSnapshot | null;
+  degraded: Array<[string, StartupStatusSnapshot['modules'][string]]>;
+  level: 'hidden' | 'warming' | 'degraded';
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useStartupStatusState(): StartupStatusModel {
   const [snapshot, setSnapshot] = useState<StartupStatusSnapshot | null>(null);
 
   useEffect(() => {
@@ -74,14 +83,22 @@ export function StartupStatusIndicator() {
     };
   }, []);
 
-  if (!snapshot) return null;
+  if (!snapshot) return { snapshot: null, degraded: [], level: 'hidden' };
 
   const degraded = Object.entries(snapshot.modules).filter(
     ([, entry]) => entry.state === 'degraded' || entry.state === 'failed',
   );
-  if (snapshot.phase === 'L3' && degraded.length === 0) return null;
+  if (snapshot.phase === 'L3' && degraded.length === 0) {
+    return { snapshot, degraded, level: 'hidden' };
+  }
+  return { snapshot, degraded, level: snapshot.phase === 'L3' ? 'degraded' : 'warming' };
+}
 
-  if (snapshot.phase === 'L3') {
+export function StartupStatusView({ model }: { model: StartupStatusModel }) {
+  const { snapshot, degraded, level } = model;
+  if (!snapshot || level === 'hidden') return null;
+
+  if (level === 'degraded') {
     return (
       <div
         role="status"
@@ -116,4 +133,9 @@ export function StartupStatusIndicator() {
       </div>
     </div>
   );
+}
+
+export function StartupStatusIndicator() {
+  const model = useStartupStatusState();
+  return <StartupStatusView model={model} />;
 }

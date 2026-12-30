@@ -83,6 +83,6 @@ describe('ContextMeter 来源明细', () => {
 
   it('保留“非内容验真”的口径声明', () => {
     openPanel([{ key: 'skills', tokens: 500, count: 1, identifiable: true, items: [] }]);
-    expect(screen.getByTestId('context-meter-sources').textContent).toContain('不是发送前预览');
+    expect(screen.getByTestId('context-meter-sources').textContent).toContain('非发送前预览');
   });
 });
