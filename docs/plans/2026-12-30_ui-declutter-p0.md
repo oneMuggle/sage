@@ -279,11 +279,11 @@
 - i18n：`common.error_title` zh '出错了' / en 'Something went wrong'；`attn.pending_count` zh '{count} 项待处理' / en '{count} pending'
 - Test: `ErrorState.test.tsx` / `LoadingState.test.tsx` / `AttnBadge.test.tsx` 加「无隐藏 copy spans」+ en 本地化用例；`MessageList.test.tsx` 删 :106-108 copy 断言；`MessageList.virtual.test.tsx` :155 `[data-message-list-audit=…]` 换非审计选择器；ErrorStateIndex.p147 / LoadingStateIndex.p147 若引用被删导出则改
 
-- [ ] **Step 1: grep 全部引用面**：`rg -n "auditChatPageGovernance|auditErrorStateGovernance|auditLoadingStateGovernance|auditAttnBadgeGovernance|message-list-audit|error-state-copy|loading-state-copy|attn-badge-copy" src/`
-- [ ] **Step 2: 写/改测试（失败）**。
-- [ ] **Step 3: 实现清理 + i18n 默认文案。**
-- [ ] **Step 4: 跑测试**（受影响测试文件全部 + `npx tsc --noEmit`）。
-- [ ] **Step 5: commit** `refactor(ui): 清理隐形审计 DOM/脚手架 + 默认文案走 i18n（P0-4）`。
+- [x] **Step 1: grep 全部引用面**：`rg -n "auditChatPageGovernance|auditErrorStateGovernance|auditLoadingStateGovernance|auditAttnBadgeGovernance|message-list-audit|error-state-copy|loading-state-copy|attn-badge-copy" src/`
+- [x] **Step 2: 写/改测试（失败）**。
+- [x] **Step 3: 实现清理 + i18n 默认文案。**
+- [x] **Step 4: 跑测试**（受影响测试文件全部 + `npx tsc --noEmit`）。
+- [x] **Step 5: commit** `refactor(ui): 清理隐形审计 DOM/脚手架 + 默认文案走 i18n（P0-4）`。
 
 ---
 

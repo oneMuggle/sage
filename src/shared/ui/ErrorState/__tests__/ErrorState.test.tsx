@@ -1,11 +1,8 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
-import {
-  ErrorState,
-  formatErrorStateAuditJson,
-  formatErrorStateAuditSnapshot,
-} from '../ErrorState';
+import { I18nProvider } from '../../../lib/i18n';
+import { ErrorState } from '../ErrorState';
 
 describe('ErrorState', () => {
   it('renders default title and the message', () => {
@@ -38,40 +35,19 @@ describe('ErrorState', () => {
     expect(alert).toHaveAttribute('aria-live', 'assertive');
   });
 
-  it('formats audit snapshot and JSON and supports copy controls (Phase P102)', () => {
-    expect(
-      formatErrorStateAuditSnapshot({
-        title: '网络错误',
-        message: '连接超时',
-        hasRetry: true,
-        retryLabel: '重新连接',
-      }),
-    ).toBe('errorState|title=网络错误|msg=连接超时|retry=1|retryLabel=重新连接');
-    expect(formatErrorStateAuditSnapshot({})).toBe(
-      'errorState|title=出错了|msg=none|retry=0|retryLabel=重试',
-    );
-    expect(
-      JSON.parse(
-        formatErrorStateAuditJson({
-          title: '出错了',
-          message: '未知异常',
-          hasRetry: false,
-          retryLabel: '重试',
-        }),
-      ),
-    ).toEqual({
-      title: '出错了',
-      message: '未知异常',
-      hasRetry: false,
-      retryLabel: '重试',
-    });
+  it('不渲染隐藏的审计 copy spans（P0-4 清理）', () => {
+    const { container } = render(<ErrorState message="msg" />);
+    expect(container.querySelector('[data-testid^="error-state-copy"]')).toBeNull();
+    expect(screen.queryByText('已复制快照')).toBeNull();
+  });
 
-    render(<ErrorState message="msg" />);
-    const snapBtn = screen.getByTestId('error-state-copy-snapshot');
-    const jsonBtn = screen.getByTestId('error-state-copy-json');
-    fireEvent.click(snapBtn);
-    expect(snapBtn).toHaveTextContent('已复制快照');
-    fireEvent.click(jsonBtn);
-    expect(jsonBtn).toHaveTextContent('已复制JSON');
+  it('默认文案走 i18n（en locale）', () => {
+    render(
+      <I18nProvider defaultLocale="en">
+        <ErrorState message="boom" onRetry={() => undefined} />
+      </I18nProvider>,
+    );
+    expect(screen.getByText('Something went wrong')).toBeInTheDocument();
+    expect(screen.getByText('Retry')).toBeInTheDocument();
   });
 });

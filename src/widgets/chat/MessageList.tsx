@@ -52,28 +52,6 @@ interface VirtualScrollHandle {
   scrollToOffset: (offset: number, opts?: { align?: 'start' | 'center' | 'end' | 'auto' }) => void;
 }
 
-export interface MessageListAuditInput {
-  totalCount: number;
-  visibleCount: number;
-  hiddenCount: number;
-  turnCount: number;
-  streaming: boolean;
-}
-
-export function formatMessageListAuditSnapshot(input: MessageListAuditInput): string {
-  return `total=${input.totalCount}|visible=${input.visibleCount}|hidden=${input.hiddenCount}|turns=${input.turnCount}|streaming=${input.streaming ? 1 : 0}`;
-}
-
-export function formatMessageListAuditJson(input: MessageListAuditInput): string {
-  return JSON.stringify({
-    totalCount: input.totalCount,
-    visibleCount: input.visibleCount,
-    hiddenCount: input.hiddenCount,
-    turnCount: input.turnCount,
-    streaming: input.streaming,
-  });
-}
-
 interface MessageListProps {
   messages: MessageType[];
   /** right-panel R1 批次 B: 当前会话 ID —— 拉取产物列表建立
@@ -293,79 +271,9 @@ export function MessageList({
     virtualScrollRef.current = virtualize ? virtualizer : null;
   });
 
-  const [copiedSnapshot, setCopiedSnapshot] = useState(false);
-  const [copiedJson, setCopiedJson] = useState(false);
-  const auditInput: MessageListAuditInput = {
-    totalCount: messages.length,
-    visibleCount: visible.length,
-    hiddenCount,
-    turnCount: turnItems.length,
-    streaming: Boolean(streamingMessageId),
-  };
-  const auditSnapshot = formatMessageListAuditSnapshot(auditInput);
-  const auditJson = formatMessageListAuditJson(auditInput);
-  /* v8 ignore start */
-  const handleCopySnapshot = async () => {
-    setCopiedSnapshot(true);
-    try {
-      await navigator.clipboard?.writeText(auditSnapshot);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-  const handleCopyJson = async () => {
-    setCopiedJson(true);
-    try {
-      await navigator.clipboard?.writeText(auditJson);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-  /* v8 ignore stop */
-  const auditControls = (
-    <span className="sr-only">
-      <span
-        role="status"
-        tabIndex={0}
-        data-testid="message-list-audit-copy"
-        data-message-list-audit={auditSnapshot}
-        aria-label="复制消息列表审计快照"
-        onClick={() => void handleCopySnapshot()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            void handleCopySnapshot();
-          }
-        }}
-      >
-        {copiedSnapshot ? '已复制' : '快照'}
-      </span>
-      <span
-        role="status"
-        tabIndex={0}
-        data-testid="message-list-audit-copy-json"
-        data-message-list-audit-json={auditJson}
-        aria-label="复制消息列表审计 JSON"
-        onClick={() => void handleCopyJson()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            void handleCopyJson();
-          }
-        }}
-      >
-        {copiedJson ? '已复制 JSON' : 'JSON'}
-      </span>
-    </span>
-  );
-
   if (messages.length === 0) {
     return (
-      <div
-        data-message-list-audit={auditSnapshot}
-        className="flex flex-col items-center justify-center h-full text-muted"
-      >
-        {auditControls}
+      <div className="flex flex-col items-center justify-center h-full text-muted">
         <Sparkles className="w-8 h-8 mb-3 text-primary/40" />
         <p className="text-lg mb-1">{t('chat.empty.title')}</p>
         <p className="text-sm mb-4">{t('chat.empty.subtitle')}</p>
@@ -476,10 +384,8 @@ export function MessageList({
       />
       <div
         ref={rootRef}
-        data-message-list-audit={auditSnapshot}
         className={virtualize ? 'p-4' : 'p-4 space-y-4'}
       >
-        {auditControls}
         {!virtualize && hiddenCount > 0 && (
           <button
             data-testid="load-earlier"

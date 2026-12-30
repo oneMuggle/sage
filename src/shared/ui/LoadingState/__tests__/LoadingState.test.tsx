@@ -1,16 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 
-import {
-  LoadingState,
-  formatLoadingStateAuditJson,
-  formatLoadingStateAuditSnapshot,
-} from '../LoadingState';
+import { I18nProvider } from '../../../lib/i18n';
+import { LoadingState } from '../LoadingState';
 
 describe('LoadingState', () => {
   it('renders spinner variant by default', () => {
     render(<LoadingState />);
-    expect(screen.getByText('加载中…')).toBeInTheDocument();
+    expect(screen.getByText('加载中...')).toBeInTheDocument();
   });
 
   it('renders custom label', () => {
@@ -31,37 +28,18 @@ describe('LoadingState', () => {
     expect(status).toHaveAttribute('aria-live', 'polite');
   });
 
-  it('formats audit snapshot and JSON and supports copy controls (Phase P102)', () => {
-    expect(
-      formatLoadingStateAuditSnapshot({
-        variant: 'skeleton',
-        label: '正在加载会话',
-        rows: 5,
-      }),
-    ).toBe('loadingState|variant=skeleton|label=正在加载会话|rows=5');
-    expect(formatLoadingStateAuditSnapshot({})).toBe(
-      'loadingState|variant=spinner|label=加载中…|rows=3',
-    );
-    expect(
-      JSON.parse(
-        formatLoadingStateAuditJson({
-          variant: 'spinner',
-          label: '请稍候',
-          rows: 2,
-        }),
-      ),
-    ).toEqual({
-      variant: 'spinner',
-      label: '请稍候',
-      rows: 2,
-    });
+  it('不渲染隐藏的审计 copy spans（P0-4 清理）', () => {
+    const { container } = render(<LoadingState />);
+    expect(container.querySelector('[data-testid^="loading-state-copy"]')).toBeNull();
+    expect(screen.queryByText('已复制快照')).toBeNull();
+  });
 
-    render(<LoadingState />);
-    const snapBtn = screen.getByTestId('loading-state-copy-snapshot');
-    const jsonBtn = screen.getByTestId('loading-state-copy-json');
-    fireEvent.click(snapBtn);
-    expect(snapBtn).toHaveTextContent('已复制快照');
-    fireEvent.click(jsonBtn);
-    expect(jsonBtn).toHaveTextContent('已复制JSON');
+  it('默认文案走 i18n（en locale）', () => {
+    render(
+      <I18nProvider defaultLocale="en">
+        <LoadingState />
+      </I18nProvider>,
+    );
+    expect(screen.getByText('Loading...')).toBeInTheDocument();
   });
 });

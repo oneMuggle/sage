@@ -61,7 +61,11 @@ export const zhSettingsAndModels = {
   'common.save': '保存',
   'common.loading': '加载中...',
   'common.error': '出错',
+  'common.error_title': '出错了',
   'common.retry': '重试',
+
+  // ─── 待办徽标 ─────────────────────
+  'attn.pending_count': '{count} 项待处理',
 
   // ─── 导航 ──────────────────────────
   'nav.back': '后退',

@@ -67,7 +67,11 @@ export const enSettingsAndModels = {
   'common.save': 'Save',
   'common.loading': 'Loading...',
   'common.error': 'Error',
+  'common.error_title': 'Something went wrong',
   'common.retry': 'Retry',
+
+  // ─── Attention badge ──────────────
+  'attn.pending_count': '{count} pending',
 
   // ─── Navigation ─────────────────────
   'nav.back': 'Back',

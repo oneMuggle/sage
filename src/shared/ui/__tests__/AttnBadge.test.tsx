@@ -1,11 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import {
-  AttnBadge,
-  formatAttnBadgeAuditJson,
-  formatAttnBadgeAuditSnapshot,
-} from '../AttnBadge';
+import { I18nProvider } from '../../lib/i18n';
+import { AttnBadge } from '../AttnBadge';
 
 describe('AttnBadge', () => {
   it('renders nothing when count is zero, negative or non-finite', () => {
@@ -57,35 +54,18 @@ describe('AttnBadge', () => {
     expect(badge).toHaveClass('bg-accent');
   });
 
-  it('formats audit snapshot and JSON and supports copy controls (Phase P102)', () => {
-    expect(
-      formatAttnBadgeAuditSnapshot({
-        count: 120,
-        capped: true,
-        title: '120 项待处理',
-      }),
-    ).toBe('attnBadge|count=120|capped=1|title=120 项待处理');
-    expect(formatAttnBadgeAuditSnapshot({})).toBe('attnBadge|count=0|capped=0|title=none');
-    expect(
-      JSON.parse(
-        formatAttnBadgeAuditJson({
-          count: 5,
-          capped: false,
-          title: '5 项待处理',
-        }),
-      ),
-    ).toEqual({
-      count: 5,
-      capped: false,
-      title: '5 项待处理',
-    });
+  it('不渲染隐藏的审计 copy spans（P0-4 清理）', () => {
+    const { container } = render(<AttnBadge count={3} />);
+    expect(container.querySelector('[data-testid^="attn-badge-copy"]')).toBeNull();
+    expect(screen.queryByText('已复制快照')).toBeNull();
+  });
 
-    render(<AttnBadge count={3} />);
-    const snapBtn = screen.getByTestId('attn-badge-copy-snapshot');
-    const jsonBtn = screen.getByTestId('attn-badge-copy-json');
-    fireEvent.click(snapBtn);
-    expect(snapBtn).toHaveTextContent('已复制快照');
-    fireEvent.click(jsonBtn);
-    expect(jsonBtn).toHaveTextContent('已复制JSON');
+  it('默认 title 走 i18n（en locale）', () => {
+    render(
+      <I18nProvider defaultLocale="en">
+        <AttnBadge count={3} />
+      </I18nProvider>,
+    );
+    expect(screen.getByRole('status')).toHaveAttribute('title', '3 pending');
   });
 });
