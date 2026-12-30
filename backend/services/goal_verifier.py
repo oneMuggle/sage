@@ -132,7 +132,7 @@ def build_verifier_prompt(goal: Goal, checkpoint_report: CheckpointReport) -> st
     if not rounds:
         rounds.append("- （尚无历史轮次）")
 
-    # v56：完成契约五字段（非空项）是判定依据的一部分。
+    # v56：完成契约五字段（非空项）是判定依据的一部分；G20 增 evidence。
     contract_lines: List[str] = []
     contract = getattr(goal, "contract", None)
     if contract is not None and not contract.is_empty():
@@ -142,6 +142,7 @@ def build_verifier_prompt(goal: Goal, checkpoint_report: CheckpointReport) -> st
             ("constraints", "约束"),
             ("boundaries", "边界"),
             ("stop_when", "停损条件"),
+            ("evidence", "外部证据"),
         ):
             value = (getattr(contract, field_name) or "").strip()
             if value:

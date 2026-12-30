@@ -319,3 +319,130 @@ class TestGoalsValidation:
         """测试无效状态过滤"""
         resp = await client.get("/api/v1/goals?status=invalid_status")
         assert resp.status_code == 400
+
+
+class TestGoalsP3Routes:
+    """P3：G19 事件条件校验 / G20 contract.evidence / G21 收件箱路由"""
+
+    @pytest.mark.asyncio()
+    async def test_create_conditional_goal_with_file_and_task_conditions(
+        self, client
+    ):
+        payload = {
+            "name": "事件触发目标",
+            "description": "文件落地或定时任务成功后执行",
+            "trigger_mode": "conditional",
+            "execution_conditions": [
+                {
+                    "type": "file",
+                    "params": {
+                        "path": "reports/final.pdf",
+                        "mode": "modified_within",
+                        "within_minutes": 30,
+                    },
+                },
+                {
+                    "type": "task",
+                    "params": {"task_id": "task-nightly-1", "within_minutes": 120},
+                },
+            ],
+        }
+        resp = await client.post("/api/v1/goals", json=payload)
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["trigger_mode"] == "conditional"
+        assert data["execution_conditions"] == payload["execution_conditions"]
+
+    @pytest.mark.asyncio()
+    async def test_create_goal_rejects_invalid_file_condition(self, client):
+        base = {
+            "name": "非法文件条件",
+            "description": "should be rejected",
+            "trigger_mode": "conditional",
+        }
+        bad_params = (
+            {"mode": "exists"},  # 缺 path
+            {"path": "x.txt", "mode": "bogus"},
+            {"path": "x.txt", "mode": "modified_within", "within_minutes": 0},
+        )
+        for params in bad_params:
+            resp = await client.post(
+                "/api/v1/goals",
+                json={
+                    **base,
+                    "execution_conditions": [{"type": "file", "params": params}],
+                },
+            )
+            assert resp.status_code == 422, params
+
+    @pytest.mark.asyncio()
+    async def test_create_goal_rejects_invalid_task_condition(self, client):
+        base = {
+            "name": "非法任务条件",
+            "description": "should be rejected",
+            "trigger_mode": "conditional",
+        }
+        bad_params = (
+            {"within_minutes": 120},  # 缺 task_id
+            {"task_id": "   ", "within_minutes": 120},
+            {"task_id": "t-1", "within_minutes": 99999},
+        )
+        for params in bad_params:
+            resp = await client.post(
+                "/api/v1/goals",
+                json={
+                    **base,
+                    "execution_conditions": [{"type": "task", "params": params}],
+                },
+            )
+            assert resp.status_code == 422, params
+
+    @pytest.mark.asyncio()
+    async def test_create_goal_persists_contract_evidence(self, client):
+        evidence = (
+            "file reports/final.pdf\n"
+            "cmd pytest -q tests/final_test.py\n"
+            "人工确认口吻"
+        )
+        payload = {
+            "name": "契约目标",
+            "description": "带外部证据要求",
+            "contract": {"outcome": "生成最终报告", "evidence": evidence},
+        }
+        resp = await client.post("/api/v1/goals", json=payload)
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["contract"]["outcome"] == "生成最终报告"
+        assert data["contract"]["evidence"] == evidence
+        # 回读一致
+        detail = await client.get(f"/api/v1/goals/{data['id']}")
+        assert detail.status_code == 200
+        assert detail.json()["contract"]["evidence"] == evidence
+
+    @pytest.mark.asyncio()
+    async def test_goal_inbox_route(self, client):
+        resp = await client.get("/api/v1/goals/inbox")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "generated_at" in data
+        assert "recovery" in data
+        counts = data["counts"]
+        for key in (
+            "awaiting_acceptance",
+            "needs_attention",
+            "recovered",
+            "recent_completed",
+        ):
+            assert key in counts
+            assert isinstance(data[key], list)
+        assert counts["total"] == (
+            counts["awaiting_acceptance"]
+            + counts["needs_attention"]
+            + counts["recovered"]
+            + counts["recent_completed"]
+        )
+
+    @pytest.mark.asyncio()
+    async def test_goal_inbox_rejects_bad_recent_days(self, client):
+        resp = await client.get("/api/v1/goals/inbox?recent_days=0")
+        assert resp.status_code == 422

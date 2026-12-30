@@ -39,6 +39,11 @@ from backend.services.checkpoint_manager import CheckpointManager, CheckpointRep
 from backend.services.condition_evaluator import ConditionEvaluator
 from backend.services.goal_budget_infer import infer_explicit_budget
 from backend.services.goal_digest import compute_approved_digest
+from backend.services.goal_evidence import (
+    evaluate_evidence,
+    failed_evidence_fingerprint,
+    hard_failures,
+)
 from backend.services.goal_gates import (
     gate_fingerprint,
     gate_max_attempts_for,
@@ -651,6 +656,22 @@ class GoalService:
                 )
             else:
                 lines.append("- 全部通过")
+        if goal.rounds and goal.rounds[-1].evidence_results:
+            evidence_results = goal.rounds[-1].evidence_results
+            evidence_failures = hard_failures(evidence_results)
+            checks = [i for i in evidence_results if not i.get("advisory")]
+            lines.append("")
+            lines.append("### 外部证据")
+            if evidence_failures:
+                for item in evidence_failures[:10]:
+                    lines.append(
+                        f"- ✗ {item.get('requirement', '')}"
+                        f"（{str(item.get('detail') or '')[:160]}）"
+                    )
+            else:
+                lines.append(
+                    f"- 全部满足（{len(checks) or len(evidence_results)} 项）"
+                )
         if goal.rounds and goal.rounds[-1].llm_review:
             lines.append("")
             lines.append(f"### 复核意见\n{goal.rounds[-1].llm_review}")
@@ -2124,6 +2145,9 @@ class GoalService:
         prompt 只含两块确定性内容：目标本身不随轮次变化；handoff 从上轮
         ``ExecutionRound`` 与检查点派生（status / summary / evidence /
         nextSteps / blocker），各字段限长防止上下文膨胀。
+
+        G22：增补预算行、检查点验证 hint、budget_cut 提示、复核意见、
+        近 3 轮轨迹与外部证据缺口（既有行格式不动，只插新行）。
         """
         verified = sum(1 for c in goal.checkpoints if c.verified)
         lines = [
@@ -2142,16 +2166,28 @@ class GoalService:
                 f"{goal.completion_percentage:.1f}%，检查点 "
                 f"{verified}/{len(goal.checkpoints)} 通过。"
             ),
+            (
+                f"预算：轮次 {goal.current_round}/{goal.budget.max_rounds}，"
+                f"tokens {goal.total_tokens_used}/{goal.budget.max_tokens}，"
+                f"时限 {goal.budget.max_hours}h"
+            ),
         ])
         pending_checkpoints = [c for c in goal.checkpoints if not c.verified]
         if pending_checkpoints:
             lines.append("待达成检查点：")
             for checkpoint in pending_checkpoints[:7]:
+                hint = (
+                    checkpoint.verification_command
+                    or checkpoint.file_path
+                    or ""
+                )
+                suffix = f"（验证：{hint[:80]}）" if hint else ""
                 lines.append(
                     "- "
                     + GoalService._truncate_handoff_field(
                         checkpoint.description, 120
                     )
+                    + suffix
                 )
         lines.extend(["", "## 上一轮交接"])
         if not goal.rounds:
@@ -2193,6 +2229,42 @@ class GoalService:
                     "阻塞：上一轮质量门禁失败"
                     f"（{last_round.gate_failure.get('command', '?')}）。"
                 )
+            if last_round.budget_cut:
+                lines.append(
+                    f"截断：上一轮因 {last_round.budget_cut} 预算触顶提前终止"
+                    "（部分进展已保留）。"
+                )
+            review_text = (last_round.llm_review or "").strip()
+            summary_source = (
+                last_round.error_message or last_round.llm_review or ""
+            ).strip()
+            if review_text and review_text != summary_source:
+                lines.append(
+                    "复核意见："
+                    + GoalService._truncate_handoff_field(review_text)
+                )
+            recent_parts = []
+            for record in goal.rounds[-3:]:
+                part = (
+                    f"第 {record.round_number} 轮 成功 "
+                    f"{record.tasks_succeeded}/{record.tasks_executed}"
+                )
+                if record.verifier_verdict:
+                    part += f"｜verdict {record.verifier_verdict}"
+                if record.budget_cut:
+                    part += f"｜截断 {record.budget_cut}"
+                recent_parts.append(part)
+            lines.append("最近轮次：" + "；".join(recent_parts))
+            evidence_gaps = hard_failures(last_round.evidence_results)
+            if evidence_gaps:
+                missing = "、".join(
+                    str(item.get("requirement") or "")
+                    for item in evidence_gaps[:5]
+                )
+                lines.append(
+                    "证据缺口："
+                    + GoalService._truncate_handoff_field(missing)
+                )
         lines.extend([
             "",
             "请只依据以上目标与交接继续推进；不要假设任何更早会话的上下文。",
@@ -2201,7 +2273,11 @@ class GoalService:
 
     @staticmethod
     def _contract_text(goal: Goal) -> str:
-        """v56：完成契约块（五字段非空项，注入 Planner 请求与 fresh prompt）。"""
+        """v56：完成契约块（非空项，注入 Planner 请求与 fresh prompt）。
+
+        G20：增 ``evidence`` 字段（外部证据要求，限长 1000 —— 多行条目
+        语法需要比单段 400 字更宽的空间）。
+        """
         contract = goal.contract
         if contract is None or contract.is_empty():
             return ""
@@ -2211,12 +2287,14 @@ class GoalService:
             ("constraints", "约束（必须遵守）"),
             ("boundaries", "边界（明确不可做）"),
             ("stop_when", "停损条件（何时停止）"),
+            ("evidence", "外部证据（完成前必须验证）"),
         )
         lines = ["[完成契约]"]
         for field_name, label in labels:
             value = (getattr(contract, field_name) or "").strip()
             if value:
-                lines.append(f"- {label}：{value[:400]}")
+                limit = 1000 if field_name == "evidence" else 400
+                lines.append(f"- {label}：{value[:limit]}")
         return "\n".join(lines)
 
     @staticmethod
@@ -2285,6 +2363,24 @@ class GoalService:
                 "检查点与证据、缩小任务粒度、先解决阻塞点，不要重复上一轮"
                 "的做法；连续 3 轮无进展将自动阻塞。"
             )
+        # G20：上一轮外部证据评估存在硬失败项时，把缺口注入本轮请求。
+        evidence_failures = (
+            hard_failures(goal.rounds[-1].evidence_results)
+            if goal.rounds
+            else []
+        )
+        if evidence_failures:
+            gap_lines = ["\n\n[外部证据] 上一轮完成前的外部证据未满足："]
+            for item in evidence_failures[:5]:
+                gap_lines.append(
+                    f"- {item.get('requirement', '')}"
+                    f"（{str(item.get('detail') or '')[:200]}）"
+                )
+            gap_lines.append(
+                "请先生成缺失的文件 / 修复命令使其通过，再声明完成；"
+                "外部证据未通过前不会判定完成。"
+            )
+            text += "\n".join(gap_lines)
         if not audit_required:
             return text, False
         return (
@@ -2935,7 +3031,8 @@ class GoalService:
             # 目标描述/契约与轮次证据直接判定；拿不到 LLM 判定时保守不完成。
             verdict = await self.verifier.verify(goal, checkpoint_report)
             self._record_verdict(goal, verdict)
-            if verdict.source == "llm" and verdict.is_complete:
+            approved = verdict.source == "llm" and verdict.is_complete
+            if approved and await self._evidence_allows_completion(goal):
                 logger.info(
                     "Goal %s: no checkpoints, verifier approved completion",
                     goal.id,
@@ -2956,7 +3053,52 @@ class GoalService:
             )
             return False
 
+        if not await self._evidence_allows_completion(goal):
+            return False
+
         logger.info("Goal %s: checkpoints satisfied, marking as complete", goal.id)
+        return True
+
+    async def _evidence_allows_completion(self, goal: Goal) -> bool:
+        """G20：完成前外部证据闸门 —— 契约 evidence 硬失败则不判完成。
+
+        评估结果写入本轮 ``evidence_results``；硬失败时本轮 ``next_action``
+        指向缺失证据并把失败项指纹写进 ``gap_fingerprint``（缺失时补位，
+        复用 P1 的重复缺口熔断通道）。无 evidence 声明 / 全过 / 仅
+        advisory → True。评估器自身永不抛错（fail-closed 在结果里体现）。
+        """
+        contract = goal.contract
+        evidence_text = (
+            (contract.evidence or "").strip() if contract is not None else ""
+        )
+        if not evidence_text:
+            return True
+        results = await evaluate_evidence(
+            evidence_text, cwd=self._default_gate_cwd(goal)
+        )
+        result_dicts = [result_.to_dict() for result_ in results]
+        failures = hard_failures(result_dicts)
+        if goal.rounds:
+            last_round = goal.rounds[-1]
+            last_round.evidence_results = result_dicts
+            if failures:
+                missing = ", ".join(
+                    str(item.get("requirement") or "") for item in failures
+                )
+                last_round.next_action = f"补齐外部证据：{missing[:300]}"
+                fingerprint = failed_evidence_fingerprint(result_dicts)
+                if fingerprint and not last_round.gap_fingerprint:
+                    last_round.gap_fingerprint = fingerprint
+        if failures:
+            logger.info(
+                "Goal %s: evidence gate not satisfied (%d failed): %s",
+                goal.id,
+                len(failures),
+                "; ".join(
+                    str(item.get("requirement") or "") for item in failures
+                )[:200],
+            )
+            return False
         return True
 
     def _record_verdict(self, goal: Goal, verdict: VerifierVerdict) -> None:
