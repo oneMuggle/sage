@@ -131,7 +131,7 @@ describe('MessageList 长会话虚拟化（§250）', () => {
     expect(v.options.every((o) => o.enabled === false)).toBe(true);
   });
 
-  it('长会话虚拟化：只挂载虚拟行 + live tail；audit 显示全量可见、无加载更早', () => {
+  it('长会话虚拟化：只挂载虚拟行 + live tail；无加载更早、无审计 DOM', () => {
     // 60 条交替消息 → 30 个 turn 行（≥ 24 阈值）
     const { container } = render(
       <MessageList messages={makeMessages(60)} scrollRef={fakeScrollRef()} runStatus="completed" />,
@@ -149,12 +149,9 @@ describe('MessageList 长会话虚拟化（§250）', () => {
     expect(liveTail!.textContent).toContain('内容 60');
     // 虚拟化下没有「加载更早」按钮
     expect(screen.queryByTestId('load-earlier')).toBeNull();
-    // audit：全量可见（hidden=0）且 turns=30
-    expect(
-      container.querySelector(
-        '[data-message-list-audit="total=60|visible=60|hidden=0|turns=30|streaming=0"]',
-      ),
-    ).not.toBeNull();
+    // P0-4: 审计 DOM 已清理（此前由 data-message-list-audit 断言全量可见；
+    // 现由「无加载更早按钮 + 虚拟行挂载」共同保证）
+    expect(container.querySelector('[data-message-list-audit]')).toBeNull();
     // virtualizer 配置：enabled / count=29（30 行 - live tail 1）/ overscan /
     // anchorTo=end（仅保留 key 变化锚定视口）+ scrollEndThreshold=-1（禁用
     // virtual-core 虚拟距底 wasAtEnd —— 贴底补偿改由真实容器距离谓词承担）

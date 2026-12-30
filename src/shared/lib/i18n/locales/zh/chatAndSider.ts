@@ -1076,6 +1076,11 @@ export const zhChatAndSider = {
   'settings.network.browserUse.policies.delete_title': '删除站点策略',
   'settings.network.browserUse.policies.delete_message': '确定要删除 {domain} 的站点策略吗？',
 
+  // ─── Chat 底部活动托盘（P0-1 UI 去杂乱） ────────
+  'activityTray.running': '运行中 · 第 {round} 轮',
+  'activityTray.summary': '本次运行：完成 {done}/{total}',
+  'activityTray.summary_failed': ' · 失败 {failed}',
+  'activityTray.region': '运行详情',
   // ─── 设置页 · 更新 ────────────────
 } as const;
 

@@ -32,6 +32,11 @@ export const zhSettingsAndModels = {
   'updateDialog.rollbackConfirm': '确定要回退到上一版本吗？回退后需要重启应用。',
   'updateDialog.rollbackNotAvailable': '当前无法回退：{reason}',
   'updateDialog.operationFailed': '操作失败：{message}',
+  'updateDialog.close': '关闭',
+
+  // ─── 系统状态单槽（SystemStatusRegion） ──
+  'statusRegion.more': '另有 {count} 条状态提示',
+  'statusRegion.collapse': '收起状态提示',
 
   // ─── 装饰主题 ─────────────────────
   'theme.name.mint_blue': '薄荷蓝',
@@ -56,7 +61,11 @@ export const zhSettingsAndModels = {
   'common.save': '保存',
   'common.loading': '加载中...',
   'common.error': '出错',
+  'common.error_title': '出错了',
   'common.retry': '重试',
+
+  // ─── 待办徽标 ─────────────────────
+  'attn.pending_count': '{count} 项待处理',
 
   // ─── 导航 ──────────────────────────
   'nav.back': '后退',

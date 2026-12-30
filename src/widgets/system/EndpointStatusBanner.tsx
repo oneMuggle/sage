@@ -1,5 +1,7 @@
 // 对话阅读体验 C3（docs/mcp-chat-reading-nav-optimization.md §10.6）：云端模型端点不可达
 // 时的全局提示条，挂在标题栏下方，所有页面可见。系统断网时单独提示。
+// P0-3 起状态判定收敛进 useEndpointBannerState，生产入口由 SystemStatusRegion
+// 统一裁决（单槽）；EndpointStatusBanner 壳保留兼容既有测试/独立使用。
 import { CloudOff, RefreshCw, Settings, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -67,7 +69,21 @@ function isOnline(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine !== false;
 }
 
-export function EndpointStatusBanner() {
+export interface EndpointBannerModel {
+  online: boolean;
+  issue: EndpointIssue | null;
+  dismissed: boolean;
+  relevant: boolean;
+  checking: boolean;
+  endpointBaseUrl: string | null;
+  host: string;
+  text: string;
+  recheck: (silent: boolean) => Promise<void>;
+  openSettings: () => void;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useEndpointBannerState(): EndpointBannerModel {
   const { t } = useI18n();
   const navigate = useNavigate();
   const issue = useEndpointStatusStore((s) => s.issue);
@@ -119,6 +135,62 @@ export function EndpointStatusBanner() {
     };
   }, []);
 
+  // 用户已换成别的对话端点时，旧端点的提示不再相关
+  const relevant =
+    issue != null &&
+    (!issue.baseUrl || !endpoint?.baseUrl || isSameEndpoint(issue.baseUrl, endpoint.baseUrl));
+
+  const host = issue?.host ?? issue?.baseUrl ?? '—';
+  let text = '';
+  if (issue) {
+    const key =
+      issue.kind === 'timeout'
+        ? 'endpoint.offline_timeout'
+        : issue.kind === 'server'
+          ? 'endpoint.offline_server'
+          : 'endpoint.offline_network';
+    text =
+      fillTemplate(t(key), { host, status: issue.status ?? '' }) +
+      (issue.model ? fillTemplate(t('endpoint.offline_model'), { model: issue.model }) : '');
+  }
+
+  const openSettings = useCallback(() => {
+    try {
+      localStorage.setItem(SETTINGS_TAB_STORAGE_KEY, 'endpoints');
+    } catch {
+      /* ignore */
+    }
+    navigate('/settings');
+  }, [navigate]);
+
+  return {
+    online,
+    issue,
+    dismissed,
+    relevant,
+    checking,
+    endpointBaseUrl: endpoint?.baseUrl ?? null,
+    host,
+    text,
+    recheck,
+    openSettings,
+  };
+}
+
+export function EndpointBannerView({ model }: { model: EndpointBannerModel }) {
+  const { t } = useI18n();
+  const {
+    online,
+    issue,
+    dismissed,
+    relevant,
+    checking,
+    endpointBaseUrl,
+    text,
+    recheck,
+    openSettings,
+  } = model;
+
   if (!online) {
     return (
       <div
@@ -132,35 +204,7 @@ export function EndpointStatusBanner() {
     );
   }
 
-  // 用户已换成别的对话端点时，旧端点的提示不再相关
-  const relevant =
-    issue != null &&
-    (!issue.baseUrl || !endpoint?.baseUrl || isSameEndpoint(issue.baseUrl, endpoint.baseUrl));
   if (!issue || dismissed || !relevant) return null;
-
-  const host = issue.host ?? issue.baseUrl ?? '—';
-  const key =
-    issue.kind === 'timeout'
-      ? 'endpoint.offline_timeout'
-      : issue.kind === 'server'
-        ? 'endpoint.offline_server'
-        : 'endpoint.offline_network';
-  const text =
-    fillTemplate(t(key), { host, status: issue.status ?? '' }) +
-    (issue.model ? fillTemplate(t('endpoint.offline_model'), { model: issue.model }) : '');
-
-  const openSettings = () => {
-    try {
-      localStorage.setItem(SETTINGS_TAB_STORAGE_KEY, 'endpoints');
-    } catch {
-      /* ignore */
-    }
-    navigate('/settings');
-  };
-
-  /* v8 ignore start */
-
-  /* v8 ignore stop */
 
   return (
     <div
@@ -176,7 +220,7 @@ export function EndpointStatusBanner() {
         type="button"
         data-testid="endpoint-banner-recheck"
         onClick={() => void recheck(false)}
-        disabled={checking || !endpoint?.baseUrl}
+        disabled={checking || !endpointBaseUrl}
         className="flex items-center gap-1 px-2 py-0.5 rounded hover:bg-bg-hover disabled:opacity-50"
       >
         <RefreshCw className={`w-3 h-3 ${checking ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -203,4 +247,9 @@ export function EndpointStatusBanner() {
       </button>
     </div>
   );
+}
+
+export function EndpointStatusBanner() {
+  const model = useEndpointBannerState();
+  return <EndpointBannerView model={model} />;
 }

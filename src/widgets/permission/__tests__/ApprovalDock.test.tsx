@@ -133,4 +133,22 @@ describe('ApprovalDock', () => {
     expect(screen.getByTestId('permission-deny-feedback')).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
   });
+
+  it('shows the countdown row for the pending approval (P0-2)', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+      const nowSecs = Date.now() / 1000;
+      usePermissionState.getState().setFromEvent(
+        makeRequest({ created_at: nowSecs, expires_at: nowSecs + 90 }),
+        'sess-1',
+      );
+      renderDock('sess-1');
+      // 横幅让位给 Dock 后，倒计时由 Dock 自己展示
+      const countdown = screen.getByTestId('approval-dock-countdown');
+      expect(countdown).toHaveTextContent('剩余 1:30');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
