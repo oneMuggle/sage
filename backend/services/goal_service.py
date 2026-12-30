@@ -46,6 +46,7 @@ from backend.services.goal_gates import (
     run_quality_gates,
 )
 from backend.services.goal_verifier import GoalVerifier, VerifierVerdict, heuristic_complete
+from backend.services.goal_wrapup import GoalWrapup, append_wrapup
 from backend.services.notification_outbox import push_goal_notification
 from backend.services.task_recovery import (
     get_active_goal_ids,
@@ -114,6 +115,12 @@ WAIT_POLL_INTERVAL_SECONDS = 15.0
 #: G9：允许作为等待屏障的 kind 集合。
 WAIT_KINDS = frozenset({"job", "session", "pid", "seconds", "delegation"})
 
+#: G16：自动进入等待时的 status_reason.detail。
+AUTO_WAIT_REASON = "自动等待：目标会话仍有活跃后台作业"
+
+#: G16：等待续期的最小间隔（秒）—— 避免轮询期间每次刷新 since 都写库。
+WAIT_RENEW_MIN_INTERVAL_SECONDS = 60.0
+
 #: G12：LLM 限流未附带 retry_after 时的默认恢复等待（秒）。
 USAGE_RECOVERY_DEFAULT_SECONDS = 3600.0
 
@@ -165,11 +172,14 @@ class GoalService:
         job_registry: Optional[Any] = None,
         idle_detector: Optional[Any] = None,
         condition_evaluator: Optional[ConditionEvaluator] = None,
+        goal_wrapup: Optional[GoalWrapup] = None,
     ) -> None:
         self.goal_repo = goal_repository or GoalRepository()
         self.checkpoint_mgr = checkpoint_manager or CheckpointManager()
         self.time_window_mgr = time_window_manager or TimeWindowManager()
         self.verifier = verifier or GoalVerifier()
+        # G15：收尾总结（tool-less，fail-open；构造不触 LLM，惰性建客户端）。
+        self.wrapup = goal_wrapup if goal_wrapup is not None else GoalWrapup()
         # G9：等待屏障需要观测真实后台作业（JobRegistry）。未注入时，
         # job/session/delegation 类等待一律拒绝进入（fail-closed）。
         self.job_registry = job_registry
@@ -581,6 +591,8 @@ class GoalService:
         resolved = 0
         for goal in waiting or []:
             try:
+                # G16：等待对象仍活跃则续期，硬到期从最后一次活动起算。
+                self._renew_wait_if_active(goal)
                 if not self._wait_barrier_met(goal):
                     continue
                 goal.status = GoalStatus.PENDING
@@ -647,7 +659,7 @@ class GoalService:
             lines.append(f"### 最后错误\n{goal.last_error}")
         return "\n".join(lines)[:4000]
 
-    def _complete_or_await_acceptance(
+    async def _complete_or_await_acceptance(
         self,
         goal: Goal,
         goal_id: str,
@@ -660,10 +672,19 @@ class GoalService:
         rounds/checkpoints 会缺最后一轮）。这里先 CAS 持久化本轮，再按
         ``require_acceptance`` 决定进 AWAITING_ACCEPTANCE 还是直接终态。
 
+        G15：交付摘要 = 确定性证据汇编 + 可选 LLM 收尾总结（fail-open，
+        失败仅保留确定性摘要，绝不影响完成判定与状态迁移）。
+
         返回 ``"completed"`` | ``"awaiting_acceptance"`` | ``"discarded"``
         （CAS 冲突——用户并发修改，本轮写回丢弃）。
         """
         goal.acceptance_feedback = None  # 驳回反馈已被本轮消费
+        base_summary = self._build_delivery_summary(goal, checkpoint_report)
+        narrative = await self._summarize_wrapup(
+            goal, checkpoint_report, base_summary
+        )
+        summary = append_wrapup(base_summary, narrative)
+        goal.delivery_summary = summary
         if not self._save_goal_cas(goal, revision_before):
             logger.warning(
                 "Goal %s: completion save discarded (revision changed)",
@@ -671,7 +692,6 @@ class GoalService:
             )
             return "discarded"
         if goal.require_acceptance:
-            summary = self._build_delivery_summary(goal, checkpoint_report)
             transition = getattr(
                 self.goal_repo, "transition_to_awaiting_acceptance", None
             )
@@ -694,6 +714,22 @@ class GoalService:
                 "Goal %s completed at round %d", goal_id, goal.current_round,
             )
         return "completed"
+
+    async def _summarize_wrapup(
+        self,
+        goal: Goal,
+        checkpoint_report: CheckpointReport,
+        base_summary: str,
+    ) -> Optional[str]:
+        """G15：LLM 收尾总结（fail-open —— 任何异常都返回 None）。"""
+        wrapup = getattr(self, "wrapup", None)
+        if wrapup is None:
+            return None
+        try:
+            return await wrapup.summarize(goal, checkpoint_report, base_summary)
+        except Exception:  # noqa: BLE001 — 收尾总结失败绝不影响收口
+            logger.debug("Goal %s wrapup failed", goal.id, exc_info=True)
+            return None
 
     # ─── G9 显式等待（WAITING 相位 / 等待屏障） ──────────────────────
 
@@ -919,6 +955,112 @@ class GoalService:
             except (TypeError, ValueError):
                 return True
             return not self._pid_alive(pid)
+        return True
+
+    # ─── G16 自动等待 + 等待续期 ─────────────────────────────────────
+
+    def _maybe_auto_wait(
+        self, goal: Goal, expected_revision: Optional[int] = None
+    ) -> str:
+        """G16：无进展轮遇活跃后台作业时自动进入 WAITING(kind=session)。
+
+        直接在调用方持有的 goal 上附加 wait_on（保留本轮 rounds/完成度），
+        由 CAS/update 一次落库。返回 ``"waiting"`` | ``"none"`` | ``"discarded"``。
+        """
+        if self.job_registry is None or not goal.session_id:
+            return "none"
+        if not self._session_has_live_jobs(str(goal.session_id)):
+            return "none"
+        try:
+            normalized = self._validate_wait_on(
+                {"kind": "session", "session_id": goal.session_id}
+            )
+        except ValueError:
+            return "none"
+        normalized["since"] = utc_now().isoformat()
+        goal.status = GoalStatus.WAITING
+        goal.wait_on = normalized
+        goal.status_reason = {
+            "code": GoalReasonCode.WAIT,
+            "detail": AUTO_WAIT_REASON,
+        }
+        if expected_revision is not None:
+            if not self._save_goal_cas(goal, expected_revision):
+                logger.warning(
+                    "Goal %s: auto-wait discarded (revision changed)", goal.id
+                )
+                return "discarded"
+        else:
+            self.goal_repo.update(goal)
+        self.goal_repo.release_claim(goal.id)
+        logger.info(
+            "Goal %s auto-waiting on live session jobs (%s)",
+            goal.id,
+            goal.session_id,
+        )
+        return "waiting"
+
+    def _wait_target_active(  # noqa: PLR0911 — fail-open 多出口，按等待类型独立短路
+        self, wait_on: Dict[str, Any]
+    ) -> bool:
+        """G16：等待对象是否仍活跃（不含硬到期判据；异常一律 False）。"""
+        kind = wait_on.get("kind")
+        if kind == "job":
+            job_id = wait_on.get("job_id")
+            if not job_id or self.job_registry is None:
+                return False
+            try:
+                snapshot = self.job_registry.status_of(str(job_id))
+            except Exception:  # noqa: BLE001 — 观测失败视为不活跃
+                return False
+            if snapshot is None:
+                return False
+            status = getattr(snapshot, "status", snapshot)
+            return not getattr(status, "is_terminal", True)
+        if kind in ("session", "delegation"):
+            session_id = wait_on.get("session_id")
+            if not session_id:
+                return False
+            return self._session_has_live_jobs(str(session_id))
+        if kind == "pid":
+            try:
+                pid = int(wait_on.get("pid"))
+            except (TypeError, ValueError):
+                return False
+            return self._pid_alive(pid)
+        return False
+
+    def _renew_wait_if_active(self, goal: Goal) -> bool:  # noqa: PLR0911 — 多种早退条件
+        """G16：等待对象仍活跃时续期 ``wait_on.since``。
+
+        硬到期 ``MAX_BARRIER_WAIT_SECONDS`` 从最后一次观察到的活动起算，
+        避免长作业被误唤醒。``seconds`` 类型不续期（其语义就是固定时长）；
+        两次续期至少间隔 ``WAIT_RENEW_MIN_INTERVAL_SECONDS``（避免轮询写库）。
+        """
+        wait_on = goal.wait_on
+        if not isinstance(wait_on, dict):
+            return False
+        if wait_on.get("kind") not in ("job", "session", "delegation", "pid"):
+            return False
+        since = self._parse_wait_since(wait_on.get("since"))
+        if since is None:
+            return False
+        now = utc_now()
+        if (now - since).total_seconds() < WAIT_RENEW_MIN_INTERVAL_SECONDS:
+            return False
+        if not self._wait_target_active(wait_on):
+            return False
+        updated = dict(wait_on)
+        updated["since"] = now.isoformat()
+        goal.wait_on = updated
+        try:
+            self.goal_repo.update(goal)
+        except Exception:  # noqa: BLE001 — 续期失败不影响等待主流程
+            logger.debug("wait renew failed for %s", goal.id, exc_info=True)
+            return False
+        logger.info(
+            "Goal %s wait renewed (%s still active)", goal.id, wait_on.get("kind")
+        )
         return True
 
     # ─── 执行循环 ──────────────────────────────────────────────────
@@ -1276,7 +1418,7 @@ class GoalService:
                     self._finish_round(round_id, round_result)
                     # v56：先 CAS 持久化本轮（rounds/检查点/完成度），再按
                     # require_acceptance 分流 AWAITING_ACCEPTANCE / COMPLETED。
-                    outcome = self._complete_or_await_acceptance(
+                    outcome = await self._complete_or_await_acceptance(
                         goal, goal_id, revision_before, checkpoint_report
                     )
                     if outcome == "discarded":
@@ -1312,6 +1454,18 @@ class GoalService:
                     claim_held = False
                     logger.warning("Goal %s auto-blocked: %s", goal_id, detail)
                     break
+
+                # G16：无进展轮但目标会话仍有活跃后台作业 → 自动 WAIT，
+                # 不计入无进展熔断（空转往往只是在等后台任务）。
+                if _round_made_no_progress(
+                    previous_percentage, checkpoint_report, round_result
+                ):
+                    auto_wait = self._maybe_auto_wait(goal, revision_before)
+                    if auto_wait == "discarded":
+                        continue
+                    if auto_wait == "waiting":
+                        claim_held = False
+                        continue
 
                 # 5.1 Phase 2：无进展熔断（连续 N 轮零成功且完成度未涨）
                 no_progress_streak = self._next_no_progress_streak(
@@ -1732,6 +1886,8 @@ class GoalService:
         claim_held = False
         parked = self.goal_repo.get(goal_id)
         while parked is not None and parked.status is GoalStatus.WAITING:
+            # G16：等待对象仍活跃则续期，硬到期从最后一次活动起算。
+            self._renew_wait_if_active(parked)
             if self._wait_barrier_met(parked):
                 resolved = await self.resolve_wait(
                     goal_id, reason="等待屏障满足"
@@ -1778,6 +1934,17 @@ class GoalService:
                 break
         return streak
 
+    @staticmethod
+    def _block_repeat_count(goal: Goal, code: str) -> int:
+        """G18：同因重复阻塞计数 —— 上次阻塞 code 相同则续计，否则从 1 起。"""
+        prev = goal.block_reason
+        if isinstance(prev, dict) and prev.get("code") == code:
+            try:
+                return max(1, int(prev.get("repeat", "1"))) + 1
+            except (TypeError, ValueError):
+                return 2
+        return 1
+
     def _apply_auto_block(
         self,
         goal: Goal,
@@ -1790,9 +1957,13 @@ class GoalService:
         ``expected_revision`` 非空时走 CAS；若用户在此期间编辑/暂停/取消，
         本轮熔断写回被丢弃（返回 False），不覆盖用户操作。
         """
+        # G18：同因重复阻塞归并 —— repeat 写入 JSON，resume 清空后从 1 重计。
+        repeat = self._block_repeat_count(goal, code)
+        block = BlockReason(code=code, detail=detail).to_dict()
+        block["repeat"] = str(repeat)
         goal.status = GoalStatus.BLOCKED
-        goal.block_reason = BlockReason(code=code, detail=detail).to_dict()
-        goal.status_reason = goal.block_reason
+        goal.block_reason = block
+        goal.status_reason = dict(block)
         goal.last_error = detail
         if expected_revision is not None:
             if not self._save_goal_cas(goal, expected_revision):
@@ -2514,6 +2685,8 @@ class GoalService:
         # G9：等待相位 —— 屏障未满足直接返回 "waiting"（不认领、不耗轮）；
         # 满足后唤醒为 PENDING 再走正常单轮流程。
         if goal.status is GoalStatus.WAITING:
+            # G16：等待对象仍活跃则续期，硬到期从最后一次活动起算。
+            self._renew_wait_if_active(goal)
             if not self._wait_barrier_met(goal):
                 logger.info(
                     "Goal %s: continuation parked (waiting on barrier)",
@@ -2652,7 +2825,7 @@ class GoalService:
 
             if await self._review_completion(goal, checkpoint_report):
                 self._finish_round(round_id, round_result)
-                outcome = self._complete_or_await_acceptance(
+                outcome = await self._complete_or_await_acceptance(
                     goal, goal_id, revision_before, checkpoint_report
                 )
                 if outcome == "discarded":
@@ -2709,6 +2882,12 @@ class GoalService:
                 return "continued"
 
             if _round_made_no_progress(previous_percentage, checkpoint_report, round_result):
+                # G16：会话仍有活跃后台作业 → 自动 WAIT（不计无进展熔断）。
+                auto_wait = self._maybe_auto_wait(goal, int(goal.revision))
+                if auto_wait == "waiting":
+                    return "waiting"
+                if auto_wait == "discarded":
+                    return "continued"
                 logger.info(
                     "Goal %s: round %d made no progress (%.1f%%, %d tasks succeeded)",
                     goal_id, goal.current_round,
