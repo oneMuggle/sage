@@ -16,8 +16,8 @@ import { describe, expect, it } from 'vitest';
 
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
-/** 2026-12-15 基线：929 处 / 129 文件（去注释后统计；只允许下调）。 */
-const BASELINE = 929;
+/** 2026-12-31 基线：895 处 / 124 文件（UI 去杂乱 P1 批次 B 下调，只允许下调）。 */
+const BASELINE = 895;
 
 const PALETTE_INSTANCE =
   /\b(?:bg|text|border|ring|fill|stroke|divide|outline|shadow|accent|caret|placeholder|from|via|to)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/g;

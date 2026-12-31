@@ -33,6 +33,10 @@ export { Tooltip } from './Tooltip/Tooltip';
 // UI-R2-P2-2: 二级页面统一 48px 顶栏
 export { PageHeader } from './PageHeader';
 
+// 2026-12-31 UI 去杂乱 P1 批次 B：统一提示横幅与空态占位
+export { Notice } from './Notice/Notice';
+export { EmptyState } from './EmptyState/EmptyState';
+
 export function auditSharedUiBarrelGovernance(
   state: {
     exportedComponentCount?: number;

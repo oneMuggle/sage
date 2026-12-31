@@ -98,8 +98,6 @@ export function ChatNoticeStack({ notices }: ChatNoticeStackProps) {
           {n.node}
         </div>
       ))}
-      <div className="flex items-center justify-end gap-1 px-5 py-0.5 border-b border-border text-ui-2xs text-text-muted">
-      </div>
       {rest.length > 0 && (
         <button
           type="button"

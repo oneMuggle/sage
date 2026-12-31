@@ -15,10 +15,10 @@
 
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { toast } from 'sonner';
 
 import { projectApi, type ProjectSummary } from '../../../shared/api/projectApi';
 import { useI18n } from '../../../shared/lib/i18n';
+import { notify } from '../../../shared/lib/notify';
 
 interface AllowedPathsEditorProps {
   project: ProjectSummary;
@@ -61,7 +61,7 @@ export function AllowedPathsEditor({ project, onUpdated }: AllowedPathsEditorPro
     const trimmed = pendingInput.trim();
     if (!trimmed) return;
     if (draft.includes(trimmed)) {
-      toast.error(t('sider.project.allowed_paths_failed').replace('{message}', '规则已存在'));
+      notify.error(t('sider.project.allowed_paths_failed').replace('{message}', '规则已存在'));
       return;
     }
     setDraft((prev) => [...prev, trimmed]);
@@ -76,12 +76,12 @@ export function AllowedPathsEditor({ project, onUpdated }: AllowedPathsEditorPro
     setSaving(true);
     try {
       const next = await projectApi.updateAllowedPaths(project.id, draft);
-      toast.success(t('sider.project.allowed_paths_saved').replace('{count}', String(next.length)));
+      notify.success(t('sider.project.allowed_paths_saved').replace('{count}', String(next.length)));
       setDraft(next);
       setEditing(false);
       onUpdated?.(next);
     } catch (err) {
-      toast.error(t('sider.project.allowed_paths_failed').replace('{message}', errorMessage(err)));
+      notify.error(t('sider.project.allowed_paths_failed').replace('{message}', errorMessage(err)));
     } finally {
       setSaving(false);
     }
