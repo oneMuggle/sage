@@ -1,9 +1,10 @@
-import { Dialog } from '@headlessui/react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { AssistantRecommendation, TaskScenario } from '../../entities/welcome/recommendations';
 import { projectApi, type ProjectSummary } from '../../shared/api/projectApi';
 import { useI18n } from '../../shared/lib/i18n';
+import { DialogOverlay, DialogPortal } from '../../shared/ui/Dialog';
 
 import { TaskModelAdvisor } from './TaskModelAdvisor';
 import { taskBriefPrompt, type TaskBrief } from './taskBrief';
@@ -121,24 +122,26 @@ export function TaskBriefDialog({
   /* v8 ignore stop */
 
   return (
-    <Dialog
+    <DialogPrimitive.Root
       open
-      onClose={() => {
-        if (!submitting) onClose();
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !submitting) onClose();
       }}
-      className="relative z-50"
     >
-      <div className="fixed inset-0 bg-black/40" aria-hidden="true" />
-      <div className="fixed inset-0 flex items-center justify-center p-4">
-        <Dialog.Panel className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-border bg-surface-elevated dark:bg-surface p-4 shadow-lg">
-          <Dialog.Title className="text-ui-xl font-semibold">
+      <DialogPortal>
+        <DialogOverlay />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          className="fixed left-1/2 top-1/2 z-50 w-full max-w-2xl max-h-[90vh] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-surface-elevated dark:bg-surface p-4 shadow-lg animate-fade-enter focus:outline-none"
+        >
+          <DialogPrimitive.Title className="text-ui-xl font-semibold">
             {en ? 'Describe the deliverable' : '明确这次交付'}
-          </Dialog.Title>
-          <Dialog.Description className="text-ui-sm text-text-secondary mt-1">
+          </DialogPrimitive.Title>
+          <DialogPrimitive.Description className="text-ui-sm text-text-secondary mt-1">
             {en
               ? 'This brief starts a task in the existing chat. Permissions and review steps remain unchanged.'
               : '简报将进入现有对话执行流程，不绕过文件权限、审批和验收。'}
-          </Dialog.Description>
+          </DialogPrimitive.Description>
           <fieldset disabled={submitting} className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="sm:col-span-2 text-ui-sm">
               {en ? 'Goal' : '任务目标'}
@@ -294,9 +297,9 @@ export function TaskBriefDialog({
                   : '进入对话执行'}
             </button>
           </div>
-        </Dialog.Panel>
-      </div>
-    </Dialog>
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    </DialogPrimitive.Root>
   );
 }
 

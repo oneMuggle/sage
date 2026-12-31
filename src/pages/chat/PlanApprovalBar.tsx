@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { ExecutionModePicker, type ExecutionMode } from '../../components/ExecutionModePicker';
 import { PlanCard } from '../../components/PlanCard';
 import { ResearchSummaryCard } from '../../components/ResearchSummaryCard';
 import type { TaskBoardState } from '../../features/send-message/chatStreamStore';
@@ -31,6 +30,9 @@ export interface PlanApprovalBarProps {
   executionModeReasoning?: string;
 }
 
+/** 执行模式：单 agent 串行 / 编排并行（原 ExecutionModePicker 类型，组件内联后归此处）。 */
+type ExecutionMode = 'single' | 'multi';
+
 export function PlanApprovalBar({
   planApprovalFor,
   currentSessionId,
@@ -50,17 +52,14 @@ export function PlanApprovalBar({
   // 2026-10-28: Plan Mode 增强 —— 执行模式智能推荐。
   // recommendedExecutionMode 来自后端分类器（single/multi/ask_user）；
   // modeOverride 是用户的显式覆盖，优先于推荐值。
-  // 交互口径（计划文档 §3.1.2）：
+  // 交互口径（2026-12-31 去杂乱 P1 批次 B 内联化）：
   // - single/multi → 批准栏显示"推荐：X"，用户可下拉覆盖
-  // - ask_user    → 自动弹出 ExecutionModePicker；用户取消 → 停止执行，
-  //                 保留 plan 待审阅（不擅自选默认值）
+  // - ask_user    → 批准栏内联二选一（单 agent / 编排模式），
+  //                 未选前批准按钮禁用（不擅自选默认值）
   const [modeOverride, setModeOverride] = useState<ExecutionMode | null>(null);
-  const [modePickerDismissed, setModePickerDismissed] = useState(false);
 
-  // 新一轮推荐到达时重置"已忽略选择"标记与用户覆盖 —— 否则上一轮关掉的
-  // 弹窗会让本轮的 ask_user 推荐静默失效，上一轮的模式覆盖也会污染新一轮。
+  // 新一轮推荐到达时重置用户覆盖 —— 否则上一轮的模式覆盖会污染新一轮。
   useEffect(() => {
-    setModePickerDismissed(false);
     setModeOverride(null);
   }, [recommendedExecutionMode]);
 
@@ -72,9 +71,6 @@ export function PlanApprovalBar({
 
   // 生效模式：用户覆盖 > 分类器推荐。ask_user 不算生效模式（需用户明确选）。
   const effectiveMode: ExecutionMode | null = modeOverride ?? recommendedMode;
-
-  const showModePicker =
-    recommendedExecutionMode === 'ask_user' && !modePickerDismissed && modeOverride === null;
 
   const modeLabel = (mode: ExecutionMode): string =>
     mode === 'single' ? '单 agent（串行）' : '编排模式（并行）';
@@ -248,23 +244,25 @@ export function PlanApprovalBar({
                   <option value="multi">强制编排</option>
                 </select>
               )}
-              {recommendedExecutionMode === 'ask_user' && modePickerDismissed && (
-                <>
-                  <span
-                    className="text-xs text-text-secondary shrink-0"
-                    data-testid="plan-mode-pending"
-                  >
-                    执行模式待选择
-                  </span>
+              {recommendedExecutionMode === 'ask_user' && modeOverride === null && (
+                <div data-testid="plan-mode-chooser" className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    data-testid="plan-mode-select-open"
-                    className="text-xs rounded border border-primary text-primary px-1 py-0.5 shrink-0"
-                    onClick={() => setModePickerDismissed(false)}
+                    data-testid="plan-mode-choose-single"
+                    className="text-xs rounded border border-primary text-primary px-1 py-0.5 shrink-0 hover:bg-primary/10 transition-colors"
+                    onClick={() => setModeOverride('single')}
                   >
-                    选择执行模式
+                    单 agent（串行）
                   </button>
-                </>
+                  <button
+                    type="button"
+                    data-testid="plan-mode-choose-multi"
+                    className="text-xs rounded border border-primary text-primary px-1 py-0.5 shrink-0 hover:bg-primary/10 transition-colors"
+                    onClick={() => setModeOverride('multi')}
+                  >
+                    编排模式（并行）
+                  </button>
+                </div>
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -305,6 +303,14 @@ export function PlanApprovalBar({
               </button>
             </div>
           </div>
+          {executionModeReasoning && (
+            <p
+              data-testid="plan-mode-reasoning"
+              className="mt-1 px-3 text-xs text-text-secondary"
+            >
+              {executionModeReasoning}
+            </p>
+          )}
         </div>
       )}
       {preflightPhase && !taskBoard && (
@@ -364,12 +370,6 @@ export function PlanApprovalBar({
           />
         </div>
       )}
-      <ExecutionModePicker
-        open={showModePicker}
-        reasoning={executionModeReasoning}
-        onSelect={(mode) => setModeOverride(mode)}
-        onClose={() => setModePickerDismissed(true)}
-      />
     </>
   );
 }
