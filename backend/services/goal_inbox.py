@@ -11,6 +11,10 @@
 
 另带 ``recovery``：最近一次启动期恢复报告（task_recovery 记录），让用户
 看到"上次崩溃后系统替我做了什么"。
+
+G23：每条目带 ``actions``（确定性推导的可用动作 id 列表，与既有端点
+一一对应：``accept`` / ``reject`` / ``resume`` / ``cancel``），前端收件箱
+视图据此渲染「一键处理」按钮，动作本身仍走既有端点。
 """
 
 from __future__ import annotations
@@ -53,6 +57,25 @@ def _reason(goal: Goal) -> Tuple[Optional[str], Optional[str]]:
     return reason_code, reason_detail
 
 
+def _actions_for(goal: Goal) -> List[str]:
+    """G23：按状态确定性推导收件箱可用动作（与既有端点一一对应）。
+
+    - AWAITING_ACCEPTANCE → ``["accept", "reject"]``
+    - BLOCKED / USAGE_LIMITED / PAUSED（recovered）→ ``["resume", "cancel"]``
+    - FAILED / COMPLETED 等 → ``[]``（终态不可逆，无可执行动作）
+    """
+    status = goal.status
+    if status == GoalStatus.AWAITING_ACCEPTANCE:
+        return ["accept", "reject"]
+    if status in (
+        GoalStatus.BLOCKED,
+        GoalStatus.USAGE_LIMITED,
+        GoalStatus.PAUSED,
+    ):
+        return ["resume", "cancel"]
+    return []
+
+
 def _inbox_item(goal: Goal, needs_action: bool) -> Dict[str, Any]:
     reason_code, reason_detail = _reason(goal)
     summary = (
@@ -71,6 +94,7 @@ def _inbox_item(goal: Goal, needs_action: bool) -> Dict[str, Any]:
         "updated_at": _iso(updated),
         "completed_at": _iso(goal.completed_at),
         "needs_action": needs_action,
+        "actions": _actions_for(goal),
     }
 
 

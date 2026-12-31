@@ -446,3 +446,63 @@ class TestGoalsP3Routes:
     async def test_goal_inbox_rejects_bad_recent_days(self, client):
         resp = await client.get("/api/v1/goals/inbox?recent_days=0")
         assert resp.status_code == 422
+
+
+class TestGoalsP4Routes:
+    """G23/G24 路由：收件箱条目 actions 字段 + 恢复历史端点。"""
+
+    @pytest.mark.asyncio()
+    async def test_goal_inbox_items_include_actions(self, client):
+        resp = await client.get("/api/v1/goals/inbox")
+        assert resp.status_code == 200
+        data = resp.json()
+        for bucket in (
+            "awaiting_acceptance",
+            "needs_attention",
+            "recovered",
+            "recent_completed",
+        ):
+            assert isinstance(data[bucket], list)
+            for item in data[bucket]:
+                assert isinstance(item["actions"], list)
+
+    @pytest.mark.asyncio()
+    async def test_goal_recovery_history_route(
+        self, client, monkeypatch, tmp_path
+    ):
+        import json
+
+        from backend.services import task_recovery
+
+        history_file = tmp_path / "goal_recovery_reports.json"
+        history_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "recovered_at": "2026-12-31T08:00:00+00:00",
+                        "goals": [],
+                        "orphaned_rounds": [],
+                    },
+                    {
+                        "recovered_at": "2026-12-31T07:00:00+00:00",
+                        "goals": [],
+                        "orphaned_rounds": [],
+                    },
+                ]
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(
+            task_recovery, "_default_history_path", lambda: history_file
+        )
+        resp = await client.get("/api/v1/goals/recovery/history?limit=1")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["count"] == 1
+        assert data["items"][0]["recovered_at"] == "2026-12-31T08:00:00+00:00"
+
+    @pytest.mark.asyncio()
+    async def test_goal_recovery_history_rejects_bad_limit(self, client):
+        for bad in ("0", "51"):
+            resp = await client.get(f"/api/v1/goals/recovery/history?limit={bad}")
+            assert resp.status_code == 422
