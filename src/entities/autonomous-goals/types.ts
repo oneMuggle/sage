@@ -161,6 +161,55 @@ export interface GoalListResponse {
   offset: number;
 }
 
+// ---------- G21/G23：目标结果收件箱 ----------
+
+/** G23：收件箱条目可执行的确定性动作（与既有端点一一对应）。 */
+export type GoalInboxAction = 'accept' | 'reject' | 'resume' | 'cancel';
+
+export interface GoalInboxItem {
+  goal_id: string;
+  name: string;
+  status: GoalStatus;
+  reason_code: string | null;
+  reason_detail: string;
+  summary: string;
+  updated_at: string | null; // ISO 8601
+  completed_at: string | null; // ISO 8601
+  needs_action: boolean;
+  actions: GoalInboxAction[];
+}
+
+export interface GoalInboxCounts {
+  awaiting_acceptance: number;
+  needs_attention: number;
+  recovered: number;
+  recent_completed: number;
+  total: number;
+}
+
+export interface GoalInboxRecoveryEntry {
+  goal_id: string;
+  reason: string;
+  settled_rounds: number;
+}
+
+/** G21：最近一次启动期恢复报告（收件箱 recovery 字段）。 */
+export interface GoalInboxRecoveryReport {
+  recovered_at: string; // ISO 8601
+  goals: GoalInboxRecoveryEntry[];
+  orphaned_rounds: Array<{ goal_id: string; settled_rounds: number }>;
+}
+
+export interface GoalInboxResponse {
+  generated_at: string; // ISO 8601
+  counts: GoalInboxCounts;
+  awaiting_acceptance: GoalInboxItem[];
+  needs_attention: GoalInboxItem[];
+  recovered: GoalInboxItem[];
+  recent_completed: GoalInboxItem[];
+  recovery: GoalInboxRecoveryReport | null;
+}
+
 export interface ExecutionReport {
   goal_id: string;
   goal_name: string;

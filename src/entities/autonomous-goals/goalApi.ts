@@ -13,6 +13,7 @@ import type {
   ExecutionReport,
   GenerateCheckpointsResponse,
   Goal,
+  GoalInboxResponse,
   GoalListResponse,
   GoalPlanRevisionsResponse,
   GoalProposal,
@@ -237,6 +238,20 @@ export async function listGoalPlanRevisions(
   return backendRequest<GoalPlanRevisionsResponse>({
     method: 'GET',
     path: `${BASE}/${goalId}/plan/revisions?${params.toString()}`,
+  });
+}
+
+/** G21/G23：目标结果收件箱（待验收/需注意/已恢复/最近完成 四桶 + 条目可用动作） */
+export async function getGoalInbox(
+  recentDays = 7,
+  limit = 20,
+): Promise<GoalInboxResponse> {
+  const params = new URLSearchParams();
+  params.set('recent_days', String(recentDays));
+  params.set('limit', String(limit));
+  return backendRequest<GoalInboxResponse>({
+    method: 'GET',
+    path: `${BASE}/inbox?${params.toString()}`,
   });
 }
 

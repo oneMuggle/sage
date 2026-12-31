@@ -29,11 +29,13 @@ import asyncio
 import json
 import logging
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from backend.data.database import get_database
 from backend.data.goal_repository import GoalRepository
 from backend.services.scheduler_repository import ScheduledTaskRepository
+from backend.utils.sage_home import sage_home
 from backend.utils.timezones import utc_now
 
 logger = logging.getLogger(__name__)
@@ -50,12 +52,90 @@ INTERRUPTED_ROUND_SETTLE_CAP_SECONDS = 3600
 #: 结构：``{"recovered_at": ISO-8601, "goals": [...], "orphaned_rounds": [...]}``。
 _last_recovery_report: Optional[Dict[str, Any]] = None
 
+#: G24：持久化历史最多保留的报告条数。
+RECOVERY_HISTORY_MAX = 10
+
 
 def get_last_recovery_report() -> Optional[Dict[str, Any]]:
     """返回最近一次启动期恢复报告（深拷贝）；尚未恢复过返回 None。"""
     if _last_recovery_report is None:
         return None
     return json.loads(json.dumps(_last_recovery_report, ensure_ascii=False))
+
+
+# ─── G24：恢复报告持久化（用户目录 JSON，fail-open）───────────────────────
+
+
+def _default_history_path() -> Path:
+    """恢复历史文件路径：``sage_home()/goal_recovery_reports.json``。"""
+    return sage_home() / "goal_recovery_reports.json"
+
+
+def _load_history(path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """读历史（缺失 / 损坏 / 非数组 → []，绝不抛错）。"""
+    target = path or _default_history_path()
+    try:
+        raw = target.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except FileNotFoundError:
+        return []
+    except Exception:  # noqa: BLE001 — 读失败按空历史处理
+        logger.warning("recovery history read failed: %s", target, exc_info=True)
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def _write_history(
+    history: List[Dict[str, Any]], path: Optional[Path] = None
+) -> None:
+    """原子写历史（tmp + os.replace）；失败仅告警。"""
+    target = path or _default_history_path()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(
+            json.dumps(history, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        tmp.replace(target)
+    except Exception:  # noqa: BLE001 — 持久化失败不得阻断恢复主流程
+        logger.warning("recovery history write failed: %s", target, exc_info=True)
+
+
+def persist_last_recovery_report(path: Optional[Path] = None) -> None:
+    """G24：把最近一次恢复报告 upsert 进持久化历史（按 recovered_at 去重）。
+
+    ``recover_interrupted_goals()`` 与 ``recover_orphaned_goal_rounds()``
+    结束时各调用一次；同一 ``recovered_at`` 的报告替换而不追加，截断到
+    最近 ``RECOVERY_HISTORY_MAX`` 条。无报告时静默返回。
+    """
+    if _last_recovery_report is None:
+        return
+    report = json.loads(
+        json.dumps(_last_recovery_report, ensure_ascii=False)
+    )
+    history = _load_history(path)
+    key = report.get("recovered_at")
+    replaced = False
+    for index, item in enumerate(history):
+        if item.get("recovered_at") == key:
+            history[index] = report
+            replaced = True
+            break
+    if not replaced:
+        history.append(report)
+    _write_history(history[-RECOVERY_HISTORY_MAX:], path)
+
+
+def get_recovery_history(
+    path: Optional[Path] = None, limit: int = 20
+) -> List[Dict[str, Any]]:
+    """G24：返回持久化的恢复报告历史（按 recovered_at 倒序，深拷贝）。"""
+    history = _load_history(path)
+    history.sort(key=lambda item: str(item.get("recovered_at") or ""), reverse=True)
+    capped = max(int(limit), 1)
+    return json.loads(json.dumps(history[:capped], ensure_ascii=False))
 
 
 def register_loop_task(goal_id: str, task: asyncio.Task) -> None:
@@ -212,6 +292,7 @@ def recover_interrupted_goals(
         "goals": recovered_entries,
         "orphaned_rounds": [],
     }
+    persist_last_recovery_report()  # G24：持久化（fail-open）
     if recovered > 0:
         logger.info("Task recovery: restored %d goal(s) to PAUSED", recovered)
     return recovered
@@ -249,6 +330,7 @@ def recover_orphaned_goal_rounds(
                 "orphaned_rounds": [],
             }
         _last_recovery_report["orphaned_rounds"] = orphaned
+        persist_last_recovery_report()  # G24：持久化（同 recovered_at upsert）
         if settled_total:
             logger.info(
                 "Task recovery: settled %d orphaned goal round(s) across %d goal(s)",
