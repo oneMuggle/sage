@@ -13,9 +13,9 @@ interface SkillScoreBadgeProps {
 }
 
 const tierColors = {
-  hot: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
-  warm: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
-  cold: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400',
+  hot: 'bg-success/10 text-success',
+  warm: 'bg-warning/10 text-warning',
+  cold: 'bg-bg-muted text-text-secondary',
 };
 
 const tierLabels = {
@@ -37,7 +37,7 @@ export function SkillScoreBadge({ score, showDetails = false }: SkillScoreBadgeP
         {tierLabels[tier]} · {overall}
       </span>
       {showDetails && (
-        <span className="text-xs text-gray-500 dark:text-gray-400">
+        <span className="text-xs text-text-secondary">
           使用 {Math.round(score.usage_freq)}% · 成功率 {Math.round(score.success_rate)}%
         </span>
       )}

@@ -1,16 +1,26 @@
 import { Toaster as SonnerToaster } from 'sonner';
 
+import { MAX_VISIBLE_TOASTS } from '../../shared/lib/notify';
+
 import { useTheme } from './useTheme';
 
 /**
  * 顶层 Toast 容器。订阅当前主题，让 toast 颜色随 light/dark 切换。
  *
- * 业务侧调用：import { toast } from 'sonner'; toast.success('保存成功')
+ * 业务侧调用：import { notify } from 'shared/lib/notify'; notify.success('保存成功')
+ * （不要再直接 import 'sonner' —— 见 notifyGuard.guard.test.ts）
  */
 export function ToastProvider() {
   const { resolved } = useTheme();
   return (
-    <SonnerToaster theme={resolved} position="top-right" richColors closeButton duration={4000} />
+    <SonnerToaster
+      theme={resolved}
+      position="top-right"
+      richColors
+      closeButton
+      duration={4000}
+      visibleToasts={MAX_VISIBLE_TOASTS}
+    />
   );
 }
 // eslint-disable-next-line react-refresh/only-export-components
@@ -52,7 +62,7 @@ export function auditToastProviderGovernance(
   const maxToasts =
     typeof state.maxToasts === 'number' && Number.isFinite(state.maxToasts)
       ? Math.max(1, Math.min(20, Math.trunc(state.maxToasts)))
-      : 5;
+      : MAX_VISIBLE_TOASTS;
   const durationMs =
     typeof state.durationMs === 'number' && Number.isFinite(state.durationMs)
       ? Math.max(1000, Math.min(30000, Math.round(state.durationMs)))

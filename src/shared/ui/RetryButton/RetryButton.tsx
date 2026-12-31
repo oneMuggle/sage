@@ -75,9 +75,9 @@ export function RetryButton({
         data-cooldown-ms={cooldown}
         className={clsx(
           'px-4 py-2 rounded-md text-white font-medium',
-          'bg-blue-600 hover:bg-blue-700',
+          'bg-primary hover:bg-primary-hover',
           'disabled:opacity-50 disabled:cursor-not-allowed',
-          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500',
+          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
           className,
         )}
       >
