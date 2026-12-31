@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -99,8 +100,11 @@ def test_service_constructor_prunes_expired_rows(setup_test_db, tmp_path):
     from backend.services.scheduler import SchedulerService
 
     conn = setup_test_db.get_connection()
-    _insert_occurrence(conn, "task-x:old", "completed", "2000-01-01T00:00:00+00:00")
-    _insert_occurrence(conn, "task-x:new", "completed", "2026-12-01T00:00:00+00:00")
+    now = datetime.now(timezone.utc)  # noqa: UP017 — datetime.UTC 是 Py 3.11+
+    old_ts = (now - timedelta(days=400)).isoformat()
+    new_ts = (now - timedelta(days=1)).isoformat()
+    _insert_occurrence(conn, "task-x:old", "completed", old_ts)
+    _insert_occurrence(conn, "task-x:new", "completed", new_ts)
     conn.commit()
 
     SchedulerService(
