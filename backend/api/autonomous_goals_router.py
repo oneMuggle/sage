@@ -1093,6 +1093,20 @@ async def get_goal_inbox(
     return build_goal_inbox(recent_days=recent_days, limit=limit)
 
 
+@router.get("/recovery/history")
+async def get_goal_recovery_history(
+    limit: int = Query(default=20, ge=1, le=50),
+) -> Dict[str, Any]:
+    """G24：启动期恢复报告历史（用户目录 JSON 持久化，最近在前）。
+
+    与 ``/inbox`` 一样注册在 ``GET /{goal_id}`` 之前，避免路径歧义。
+    """
+    from backend.services.task_recovery import get_recovery_history
+
+    items = get_recovery_history(limit=limit)
+    return {"items": items, "count": len(items)}
+
+
 @router.get("/{goal_id}", response_model=GoalOut)
 async def get_goal(goal_id: str) -> GoalOut:
     """获取目标详情"""
