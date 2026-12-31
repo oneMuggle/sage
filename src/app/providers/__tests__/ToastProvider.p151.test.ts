@@ -7,7 +7,7 @@ describe('ToastProvider P151 governance audit', () => {
     const res = auditToastProviderGovernance();
     expect(res.module).toBe('src/app/providers/ToastProvider.tsx');
     expect(res.phase).toBe('P151');
-    expect(res.maxToasts).toBe(5);
+    expect(res.maxToasts).toBe(4);
     expect(res.durationMs).toBe(4000);
     expect(res.healthy).toBe(true);
   });
