@@ -1,14 +1,18 @@
 /**
  * PlanApprovalBar.mode-recommendation.test.tsx — 计划模式执行模式推荐 UI 测试。
  *
- * 覆盖 PlanApprovalBar 新增的 recommendedExecutionMode / executionModeReasoning props：
- * - recommendedMode=single → 显示"推荐：单 agent（串行）" + 下拉覆盖
- * - recommendedMode=multi → 显示"推荐：编排模式（并行）"
- * - recommendedMode=ask_user → ExecutionModePicker 自动弹出
- * - ask_user + dismissed → "选择执行模式"重开按钮出现
+ * 2026-12-31 UI 去杂乱 P1 批次 B：ask_user 不再弹出 ExecutionModePicker 模态
+ * 对话框（连同「任务复杂度 ambiguous」混排文案一起删除），改为在批准栏内
+ * 联直接二选一（plan-mode-chooser）。
+ *
+ * 覆盖：
+ * - recommendedMode=single/multi → 显示"推荐：X" + 下拉覆盖
+ * - recommendedMode=null → 不显示推荐
+ * - recommendedMode=ask_user → 内联 chooser 直接出现（无 dialog 弹窗）
  * - ask_user + 未选 → 批准按钮 disabled
- * - 新推荐到达 → modePickerDismissed 重置（useEffect）
- * - executionModeReasoning → 传入 ExecutionModePicker
+ * - 点内联「单 agent（串行）」→ modeOverride 生效，批准按钮启用
+ * - executionModeReasoning → 内联 plan-mode-reasoning 显示
+ * - 新推荐到达 → modeOverride 重置（useEffect）
  */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -58,33 +62,34 @@ describe('PlanApprovalBar — mode recommendation UI', () => {
     expect(screen.queryByTestId('plan-mode-select')).toBeNull();
   });
 
-  it('recommendedMode=ask_user → ExecutionModePicker 自动弹出', () => {
+  it('recommendedMode=ask_user → 内联选择器直接出现，无模态弹窗', () => {
     renderBar({
       recommendedExecutionMode: 'ask_user',
       executionModeReasoning: '步骤多但依赖链不明确',
     });
-    expect(screen.getByText('选择执行模式')).toBeInTheDocument();
-    expect(screen.getByText('步骤多但依赖链不明确')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-mode-chooser')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-mode-choose-single')).toHaveTextContent('单 agent（串行）');
+    expect(screen.getByTestId('plan-mode-choose-multi')).toHaveTextContent('编排模式（并行）');
+    // 不再弹模态对话框，也没有可关闭/重开态
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('取消（保留 plan 待审阅）')).toBeNull();
+    expect(screen.queryByTestId('plan-mode-select-open')).toBeNull();
+    expect(screen.queryByTestId('plan-mode-pending')).toBeNull();
+    expect(screen.queryByText(/ambiguous/)).toBeNull();
   });
 
-  it('ask_user + 用户关闭 picker → "选择执行模式"重开按钮出现', () => {
-    renderBar({ recommendedExecutionMode: 'ask_user' });
-    // picker 标题是 <h3>"选择执行模式"
-    expect(screen.getByRole('heading', { name: '选择执行模式' })).toBeInTheDocument();
-    // 先关闭 picker
-    fireEvent.click(screen.getByText('取消（保留 plan 待审阅）'));
-    // picker 标题消失
-    expect(screen.queryByRole('heading', { name: '选择执行模式' })).toBeNull();
-    // 重开按钮出现（按钮文本也是"选择执行模式"，但 role=button 可区分）
-    expect(screen.getByTestId('plan-mode-select-open')).toBeInTheDocument();
+  it('executionModeReasoning → 内联显示在批准栏下方', () => {
+    renderBar({
+      recommendedExecutionMode: 'ask_user',
+      executionModeReasoning: '步骤多但依赖链不明确',
+    });
+    const reasoning = screen.getByTestId('plan-mode-reasoning');
+    expect(reasoning).toHaveTextContent('步骤多但依赖链不明确');
   });
 
-  it('重开按钮点击 → ExecutionModePicker 重新弹出', () => {
+  it('ask_user 无 reasoning → 不渲染 plan-mode-reasoning', () => {
     renderBar({ recommendedExecutionMode: 'ask_user' });
-    fireEvent.click(screen.getByText('取消（保留 plan 待审阅）'));
-    expect(screen.queryByRole('heading', { name: '选择执行模式' })).toBeNull();
-    fireEvent.click(screen.getByTestId('plan-mode-select-open'));
-    expect(screen.getByRole('heading', { name: '选择执行模式' })).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-mode-reasoning')).toBeNull();
   });
 
   it('ask_user + 未选 → 批准按钮 disabled', () => {
@@ -95,18 +100,25 @@ describe('PlanApprovalBar — mode recommendation UI', () => {
     expect(orchBtn).toBeDisabled();
   });
 
-  it('ask_user + 用户在 picker 中选 single → 批准按钮启用', () => {
+  it('ask_user + 点内联「单 agent（串行）」→ 批准按钮启用', () => {
     renderBar({ recommendedExecutionMode: 'ask_user' });
-    fireEvent.click(screen.getByText('单 agent（串行）'));
-    // picker 关闭后，批准按钮应启用
-    const approveBtn = screen.getByTestId('plan-approve');
-    expect(approveBtn).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId('plan-mode-choose-single'));
+    expect(screen.getByTestId('plan-approve')).not.toBeDisabled();
+    expect(screen.getByTestId('plan-approve-orch')).not.toBeDisabled();
   });
 
-  it('single/multi → 批准按钮始终启用（无需 picker）', () => {
+  it('ask_user + 点内联「编排模式（并行）」→ 批准按钮启用且模式生效', () => {
+    renderBar({ recommendedExecutionMode: 'ask_user' });
+    fireEvent.click(screen.getByTestId('plan-mode-choose-multi'));
+    expect(screen.getByTestId('plan-approve')).not.toBeDisabled();
+    expect(screen.getByTestId('plan-approve-orch')).not.toBeDisabled();
+  });
+
+  it('single/multi → 批准按钮始终启用（无需选择）', () => {
     renderBar({ recommendedExecutionMode: 'single' });
     expect(screen.getByTestId('plan-approve')).not.toBeDisabled();
     expect(screen.getByTestId('plan-approve-orch')).not.toBeDisabled();
+    expect(screen.queryByTestId('plan-mode-chooser')).toBeNull();
   });
 
   it('推荐覆盖时，下拉可强制选 single/multi', () => {
@@ -114,5 +126,18 @@ describe('PlanApprovalBar — mode recommendation UI', () => {
     const select = screen.getByTestId('plan-mode-select');
     fireEvent.change(select, { target: { value: 'single' } });
     expect(screen.getByTestId('plan-approve')).not.toBeDisabled();
+  });
+
+  it('新推荐到达 → modeOverride 重置（ask_user 重新要求选择）', () => {
+    const { rerender } = renderBar({ recommendedExecutionMode: 'ask_user' });
+    fireEvent.click(screen.getByTestId('plan-mode-choose-single'));
+    expect(screen.getByTestId('plan-approve')).not.toBeDisabled();
+    // 新一轮推荐到达（值变化触发 useEffect 重置 override）
+    rerender(<PlanApprovalBar {...makeProps({ recommendedExecutionMode: 'multi' })} />);
+    expect(screen.queryByTestId('plan-mode-chooser')).toBeNull();
+    rerender(<PlanApprovalBar {...makeProps({ recommendedExecutionMode: 'ask_user' })} />);
+    // override 已被重置 → chooser 出现、批准按钮回到 disabled
+    expect(screen.getByTestId('plan-mode-chooser')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-approve')).toBeDisabled();
   });
 });

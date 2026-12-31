@@ -19,8 +19,7 @@ export function ErrorState({ title, message, onRetry, retryLabel, className }: E
       aria-live="assertive"
       className={clsx(
         'flex flex-col items-center gap-3 p-6 rounded-lg border',
-        'bg-red-50 border-red-200 text-red-900',
-        'dark:bg-red-950/30 dark:border-red-800 dark:text-red-100',
+        'bg-error/5 border-error/30 text-text',
         className,
       )}
     >
@@ -33,7 +32,7 @@ export function ErrorState({ title, message, onRetry, retryLabel, className }: E
         <button
           type="button"
           onClick={onRetry}
-          className="mt-2 px-4 py-2 rounded-md bg-red-600 text-white hover:bg-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"
+          className="mt-2 px-4 py-2 rounded-md bg-error text-text-inverse hover:bg-error/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error"
         >
           {retryLabel ?? t('common.retry')}
         </button>

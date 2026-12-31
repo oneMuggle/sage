@@ -25,7 +25,9 @@ describe('reportActionFailure (U4)', () => {
     const msg = reportActionFailure('保存排序失败', new Error('500 Internal'));
     expect(msg).toBe('保存排序失败：500 Internal');
     expect(warnSpy).toHaveBeenCalledTimes(1);
-    expect(toast.error).toHaveBeenCalledWith('保存排序失败：500 Internal');
+    expect(toast.error).toHaveBeenCalledWith('保存排序失败：500 Internal', {
+      id: 'action-failure:保存排序失败',
+    });
     warnSpy.mockRestore();
   });
 

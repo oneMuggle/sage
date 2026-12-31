@@ -81,7 +81,7 @@ export function SessionUsageBadge({ usage }: SessionUsageBadgeProps) {
   const hitRatePct = (usage.cache_hit_rate * 100).toFixed(0);
   const hitRateTone =
     usage.cache_hit_rate >= 0.5
-      ? 'text-emerald-600 dark:text-emerald-400'
+      ? 'text-success'
       : usage.cache_hit_rate >= 0.2
         ? 'text-text-secondary'
         : 'text-text-muted';

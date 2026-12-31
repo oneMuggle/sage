@@ -1,4 +1,5 @@
 import { useOptionalT, type TranslationKey } from '../../shared/lib/i18n';
+import { EmptyState } from '../../shared/ui';
 import {
   Select,
   SelectContent,
@@ -119,7 +120,7 @@ export function ModelPicker({
             models.map((model) => renderModelItem(model, false))
           )
         ) : (
-          <div className="px-2 py-1.5 text-sm text-muted">{t('welcome.model.empty')}</div>
+          <EmptyState title={t('welcome.model.empty')} compact />
         )}
       </SelectContent>
     </Select>

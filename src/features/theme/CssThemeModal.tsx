@@ -11,11 +11,12 @@
  * - 取消按钮
  */
 
-import { Dialog, Transition } from '@headlessui/react';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { useEffect, useMemo, useState } from 'react';
 
 import { themeCssClient } from '../../shared/api/themeCssClient';
 import { confirmDialog } from '../../shared/ui/ConfirmDialog/confirmService';
+import { DialogOverlay, DialogPortal } from '../../shared/ui/Dialog';
 
 import { CodeMirrorThemeEditor } from './CodeMirrorThemeEditor';
 import { injectPreviewCss } from './backgroundInjector';
@@ -186,136 +187,112 @@ export function CssThemeModal({ open, onClose, initialTheme, onSaved }: CssTheme
   /* v8 ignore stop */
 
   return (
-    <Transition appear show={open} as={Fragment}>
-      <Dialog as="div" className="relative z-50" onClose={onClose}>
-        <Transition.Child
-          as={Fragment}
-          enter="ease-out duration-200"
-          enterFrom="opacity-0"
-          enterTo="opacity-100"
-          leave="ease-in duration-150"
-          leaveFrom="opacity-100"
-          leaveTo="opacity-0"
+    <DialogPrimitive.Root
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <DialogPortal>
+        <DialogOverlay />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          className="fixed left-1/2 top-1/2 z-50 w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl bg-surface-elevated dark:bg-surface shadow-xl animate-fade-enter focus:outline-none"
         >
-          <div className="fixed inset-0 bg-overlay" />
-        </Transition.Child>
-
-        <div className="fixed inset-0 overflow-y-auto">
-          <div className="flex min-h-full items-center justify-center p-4">
-            <Transition.Child
-              as={Fragment}
-              enter="ease-out duration-200"
-              enterFrom="opacity-0 scale-95"
-              enterTo="opacity-100 scale-100"
-              leave="ease-in duration-150"
-              leaveFrom="opacity-100 scale-100"
-              leaveTo="opacity-0 scale-95"
-            >
-              <Dialog.Panel className="w-full max-w-3xl transform overflow-hidden rounded-xl bg-surface-elevated dark:bg-surface shadow-xl transition-all">
-                {/* 头部 */}
-                <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-                  <Dialog.Title as="h3" className="text-lg font-semibold">
-                    {isEditMode ? `编辑主题：${name}` : '新建自定义主题'}
-                  </Dialog.Title>
-                  <div className="flex items-center gap-1.5 text-ui-2xs">
-                  </div>
-                </div>
-
-                {/* 内容 */}
-                <div className="px-6 py-4 space-y-4 max-h-[70vh] overflow-y-auto">
-                  {/* 名称 */}
-                  <div>
-                    <label htmlFor="theme-name" className="block text-sm font-medium mb-1">
-                      主题名称
-                    </label>
-                    <input
-                      id="theme-name"
-                      type="text"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      maxLength={32}
-                      className="w-full px-3 py-2 border border-border rounded-radius-md bg-bg"
-                    />
-                    {name.length > 32 && (
-                      <p className="text-xs text-error mt-1">名称最多 32 字符</p>
-                    )}
-                  </div>
-
-                  {/* 封面图 */}
-                  <div>
-                    <label htmlFor="theme-cover" className="block text-sm font-medium mb-1">
-                      封面图（可选，≤ 2MB）
-                    </label>
-                    <input
-                      id="theme-cover"
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      onChange={handleCoverChange}
-                      className="block w-full text-sm"
-                    />
-                    {cover && !coverError && (
-                      <img
-                        src={cover}
-                        alt="cover"
-                        className="mt-2 w-32 h-20 object-cover rounded"
-                      />
-                    )}
-                    {coverError && <p className="text-xs text-error mt-1">{coverError}</p>}
-                  </div>
-
-                  {/* CSS 编辑器 */}
-                  <div>
-                    <label className="block text-sm font-medium mb-1">
-                      CSS（仅允许 16 个白名单变量）
-                    </label>
-                    <CodeMirrorThemeEditor
-                      value={css}
-                      onChange={setCss}
-                      error={!validation.ok ? validation.error : undefined}
-                    />
-                    {!validation.ok && validation.error && (
-                      <p className="mt-2 text-xs text-error">{validation.error}</p>
-                    )}
-                  </div>
-                </div>
-
-                {/* 底部 */}
-                <div className="px-6 py-4 border-t border-border flex justify-between">
-                  <div>
-                    {isEditMode && (
-                      <button
-                        type="button"
-                        onClick={handleDelete}
-                        className="px-4 py-2 text-sm text-error hover:bg-error/10 rounded-radius-md"
-                      >
-                        删除
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="px-4 py-2 text-sm border border-border rounded-radius-md hover:bg-bg-hover"
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSave}
-                      disabled={!canSave || saving}
-                      className="px-4 py-2 text-sm bg-primary text-white rounded-radius-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary-hover"
-                    >
-                      {saving ? '保存中…' : '保存'}
-                    </button>
-                  </div>
-                </div>
-              </Dialog.Panel>
-            </Transition.Child>
+          {/* 头部 */}
+          <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+            <DialogPrimitive.Title className="text-lg font-semibold">
+              {isEditMode ? `编辑主题：${name}` : '新建自定义主题'}
+            </DialogPrimitive.Title>
+            <div className="flex items-center gap-1.5 text-ui-2xs"></div>
           </div>
-        </div>
-      </Dialog>
-    </Transition>
+
+          {/* 内容 */}
+          <div className="px-6 py-4 space-y-4 max-h-[70vh] overflow-y-auto">
+            {/* 名称 */}
+            <div>
+              <label htmlFor="theme-name" className="block text-sm font-medium mb-1">
+                主题名称
+              </label>
+              <input
+                id="theme-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={32}
+                className="w-full px-3 py-2 border border-border rounded-radius-md bg-bg"
+              />
+              {name.length > 32 && <p className="text-xs text-error mt-1">名称最多 32 字符</p>}
+            </div>
+
+            {/* 封面图 */}
+            <div>
+              <label htmlFor="theme-cover" className="block text-sm font-medium mb-1">
+                封面图（可选，≤ 2MB）
+              </label>
+              <input
+                id="theme-cover"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleCoverChange}
+                className="block w-full text-sm"
+              />
+              {cover && !coverError && (
+                <img src={cover} alt="cover" className="mt-2 w-32 h-20 object-cover rounded" />
+              )}
+              {coverError && <p className="text-xs text-error mt-1">{coverError}</p>}
+            </div>
+
+            {/* CSS 编辑器 */}
+            <div>
+              <label className="block text-sm font-medium mb-1">
+                CSS（仅允许 16 个白名单变量）
+              </label>
+              <CodeMirrorThemeEditor
+                value={css}
+                onChange={setCss}
+                error={!validation.ok ? validation.error : undefined}
+              />
+              {!validation.ok && validation.error && (
+                <p className="mt-2 text-xs text-error">{validation.error}</p>
+              )}
+            </div>
+          </div>
+
+          {/* 底部 */}
+          <div className="px-6 py-4 border-t border-border flex justify-between">
+            <div>
+              {isEditMode && (
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  className="px-4 py-2 text-sm text-error hover:bg-error/10 rounded-radius-md"
+                >
+                  删除
+                </button>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-sm border border-border rounded-radius-md hover:bg-bg-hover"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={!canSave || saving}
+                className="px-4 py-2 text-sm bg-primary text-white rounded-radius-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-primary-hover"
+              >
+                {saving ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </div>
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    </DialogPrimitive.Root>
   );
 }
 

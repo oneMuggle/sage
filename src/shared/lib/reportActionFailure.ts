@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { notify } from './notify';
 
 export interface ReportActionFailureOptions {
   /** Fallback text when error carries no message. */
@@ -31,7 +31,7 @@ export function reportActionFailure(
   const message = `${context}：${detail}`;
   console.warn(`[ActionFailure] ${message}`, error);
   if (options.notify !== false) {
-    toast.error(message);
+    notify.error(message, { dedupeKey: `action-failure:${context}` });
   }
   return message;
 }
