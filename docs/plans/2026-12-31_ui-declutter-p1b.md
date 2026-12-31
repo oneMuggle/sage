@@ -76,11 +76,11 @@ export const notify: Notify;
 
 实现要点：内部 `emit(tone, message, options)` 调 `toast[tone](message, { ...(dedupeKey ? { id: dedupeKey } : {}), ... })`；只在传了对应字段时才带该 option 键（保持 `toHaveBeenCalledWith` 类断言友好）。
 
-- [ ] **步骤 1（RED）**：写 `notify.test.ts`：mock `sonner`（`vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))`），断言 ① 四 tone 分派正确；② `dedupeKey` → 第二参含 `{ id: 'k' }`；③ 无 options 时第二参为 `{}`；④ `description/duration` 透传；⑤ `MAX_VISIBLE_TOASTS === 4`。同时写 `notifyGuard.guard.test.ts`（见步骤 4）。跑：`npx vitest run src/shared/lib/__tests__/notify.test.ts src/__tests__/notifyGuard.guard.test.ts` → FAIL（模块不存在）。
-- [ ] **步骤 2（GREEN）**：实现 `notify.ts`；改 `ToastProvider.tsx`（`import { MAX_VISIBLE_TOASTS } from '../../shared/lib/notify'`，Toaster 加 `visibleToasts={MAX_VISIBLE_TOASTS}`，审计函数默认值 5 → `MAX_VISIBLE_TOASTS`）；改 `ToastProvider.p151.test.ts` 期望 4；改 `reportActionFailure.ts` 走 `notify.error(..., { dedupeKey })`。
-- [ ] **步骤 3**：更新 `reportActionFailure.test.ts` / `.p179.test.ts` 的 `toHaveBeenCalledWith` 断言（新增第二参 `expect.objectContaining({ id: expect.stringContaining('action-failure:') })`）。跑 `npx vitest run src/shared/lib/__tests__/ src/app/providers/__tests__/ToastProvider.p151.test.ts src/app/providers/__tests__/ToastProvider.test.tsx` → PASS。
-- [ ] **步骤 4**：`notifyGuard.guard.test.ts` —— 扫描 src 生产源码（跳过 `__tests__`/`*.test.*`），收集 `from 'sonner'` 文件集合；断言 ⊆ `BASELINE`（**107 个文件路径清单**：即当前 108 减 `src/shared/lib/reportActionFailure.ts`，实现时用 `grep -rl "from 'sonner'" src --include=*.ts --include=*.tsx | grep -v __tests__ | grep -v '\.test\.'` 生成，含 `src/app/providers/ToastProvider.tsx` 与 `src/shared/lib/notify.ts` 两个白名单项）。失败信息列出新增文件并提示「改用 shared/lib/notify」。
-- [ ] **步骤 5**：`npx eslint src/shared/lib/notify.ts src/app/providers/ToastProvider.tsx src/shared/lib/reportActionFailure.ts` + `npx tsc --noEmit` → 0 error。commit：`feat(ui): notify() 统一通知封装 + Toaster 可见上限 + sonner 直调棘轮`。
+- [x] **步骤 1（RED）**：写 `notify.test.ts`：mock `sonner`（`vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }))`），断言 ① 四 tone 分派正确；② `dedupeKey` → 第二参含 `{ id: 'k' }`；③ 无 options 时第二参为 `{}`；④ `description/duration` 透传；⑤ `MAX_VISIBLE_TOASTS === 4`。同时写 `notifyGuard.guard.test.ts`（见步骤 4）。跑：`npx vitest run src/shared/lib/__tests__/notify.test.ts src/__tests__/notifyGuard.guard.test.ts` → FAIL（模块不存在）。
+- [x] **步骤 2（GREEN）**：实现 `notify.ts`；改 `ToastProvider.tsx`（`import { MAX_VISIBLE_TOASTS } from '../../shared/lib/notify'`，Toaster 加 `visibleToasts={MAX_VISIBLE_TOASTS}`，审计函数默认值 5 → `MAX_VISIBLE_TOASTS`）；改 `ToastProvider.p151.test.ts` 期望 4；改 `reportActionFailure.ts` 走 `notify.error(..., { dedupeKey })`。
+- [x] **步骤 3**：更新 `reportActionFailure.test.ts` / `.p179.test.ts` 的 `toHaveBeenCalledWith` 断言（新增第二参 `expect.objectContaining({ id: expect.stringContaining('action-failure:') })`）。跑 `npx vitest run src/shared/lib/__tests__/ src/app/providers/__tests__/ToastProvider.p151.test.ts src/app/providers/__tests__/ToastProvider.test.tsx` → PASS。
+- [x] **步骤 4**：`notifyGuard.guard.test.ts` —— 扫描 src 生产源码（跳过 `__tests__`/`*.test.*`），收集 `from 'sonner'` 文件集合；断言 ⊆ `BASELINE`（**107 个文件路径清单**：即当前 108 减 `src/shared/lib/reportActionFailure.ts`，实现时用 `grep -rl "from 'sonner'" src --include=*.ts --include=*.tsx | grep -v __tests__ | grep -v '\.test\.'` 生成，含 `src/app/providers/ToastProvider.tsx` 与 `src/shared/lib/notify.ts` 两个白名单项）。失败信息列出新增文件并提示「改用 shared/lib/notify」。
+- [x] **步骤 5**：`npx eslint src/shared/lib/notify.ts src/app/providers/ToastProvider.tsx src/shared/lib/reportActionFailure.ts` + `npx tsc --noEmit` → 0 error。commit：`feat(ui): notify() 统一通知封装 + Toaster 可见上限 + sonner 直调棘轮`。
 
 ---
 
@@ -129,11 +129,11 @@ export interface EmptyStateProps {
 ```
 - 容器：`flex flex-col items-center justify-center gap-1 text-center text-text-muted` + compact 档位；title `font-medium text-text-secondary`。
 
-- [ ] **步骤 1（RED）**：写 `Notice.test.tsx`（四 tone 渲染/role/icon=false/actions）、`EmptyState.test.tsx`（title+description+action+compact 档位）。跑 → FAIL。
-- [ ] **步骤 2（GREEN）**：实现两个组件 + 两个 index；桶导出（**不**新增 audit 脚手架）。
-- [ ] **步骤 3**：ChatNoticeStack 删空行 + run `npx vitest run src/widgets/chat/__tests__/ChatNoticeStack.test.tsx src/widgets/chat/__tests__/ChatNoticeStack.p193.test.ts`。
-- [ ] **步骤 4**：ErrorState / RetryButton token 化 + 4 处采用；跑 `npx vitest run src/shared/ui/__tests__/ErrorStateIndex.p147.test.ts src/shared/ui/__tests__/RetryButton*.test.ts src/widgets/session/__tests__/ src/widgets/welcome/__tests__/ src/shared/ui/__tests__/uiIndex.p146.test.ts`。
-- [ ] **步骤 5**：`npx eslint` 相关文件 + `npx tsc --noEmit`；commit：`feat(ui): Notice/EmptyState 基础件 + ErrorState/RetryButton 语义 token 化 + ChatNoticeStack 空边框行修复`。
+- [x] **步骤 1（RED）**：写 `Notice.test.tsx`（四 tone 渲染/role/icon=false/actions）、`EmptyState.test.tsx`（title+description+action+compact 档位）。跑 → FAIL。
+- [x] **步骤 2（GREEN）**：实现两个组件 + 两个 index；桶导出（**不**新增 audit 脚手架）。
+- [x] **步骤 3**：ChatNoticeStack 删空行 + run `npx vitest run src/widgets/chat/__tests__/ChatNoticeStack.test.tsx src/widgets/chat/__tests__/ChatNoticeStack.p193.test.ts`。
+- [x] **步骤 4**：ErrorState / RetryButton token 化 + 4 处采用；跑 `npx vitest run src/shared/ui/__tests__/ErrorStateIndex.p147.test.ts src/shared/ui/__tests__/RetryButton*.test.ts src/widgets/session/__tests__/ src/widgets/welcome/__tests__/ src/shared/ui/__tests__/uiIndex.p146.test.ts`。
+- [x] **步骤 5**：`npx eslint` 相关文件 + `npx tsc --noEmit`；commit：`feat(ui): Notice/EmptyState 基础件 + ErrorState/RetryButton 语义 token 化 + ChatNoticeStack 空边框行修复`。
 
 ---
 
@@ -167,11 +167,11 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
 **SkillScoreBadge**：`tierColors` → `hot: 'bg-success/10 text-success'`、`warm: 'bg-warning/10 text-warning'`、`cold: 'bg-bg-muted text-text-secondary'`；`text-gray-500 dark:text-gray-400` → `text-text-secondary`。
 **SessionUsageBadge**：`text-emerald-600 dark:text-emerald-400` → `text-success`。
 
-- [ ] **步骤 1（RED）**：`Badge.test.tsx` 增补：各变体渲染含对应语义类（如 `success` → `bg-success/10`、`text-success`；`destructive` → `bg-error/10`）。跑 → FAIL（新变体不存在）。
-- [ ] **步骤 2（GREEN）**：重写 `Badge.tsx`；迁移两个徽章组件。
-- [ ] **步骤 3**：`npx vitest run src/shared/ui/__tests__/Badge*.test.ts* src/widgets/skills/ src/widgets/chat/__tests__/SessionUsageBadge*` → PASS。
-- [ ] **步骤 4**：跑 `npx vitest run src/__tests__/tailwindPalette.guard.test.ts`，按失败信息里的实测总数下调 `BASELINE` 到实测值，重跑 PASS。
-- [ ] **步骤 5**：`npx eslint` + `npx tsc --noEmit`；commit：`feat(ui): Badge 语义变体 + 徽章原生色迁移 + palette 棘轮下调`。
+- [x] **步骤 1（RED）**：`Badge.test.tsx` 增补：各变体渲染含对应语义类（如 `success` → `bg-success/10`、`text-success`；`destructive` → `bg-error/10`）。跑 → FAIL（新变体不存在）。
+- [x] **步骤 2（GREEN）**：重写 `Badge.tsx`；迁移两个徽章组件。
+- [x] **步骤 3**：`npx vitest run src/shared/ui/__tests__/Badge*.test.ts* src/widgets/skills/ src/widgets/chat/__tests__/SessionUsageBadge*` → PASS。
+- [x] **步骤 4**：跑 `npx vitest run src/__tests__/tailwindPalette.guard.test.ts`，按失败信息里的实测总数下调 `BASELINE` 到实测值，重跑 PASS。
+- [x] **步骤 5**：`npx eslint` + `npx tsc --noEmit`；commit：`feat(ui): Badge 语义变体 + 徽章原生色迁移 + palette 棘轮下调`。
 
 ---
 
@@ -203,21 +203,21 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
 1. 生产源码 `@headlessui/react` importers ⊆ `['src/widgets/sidebar/sections/GitDiffDrawer.tsx', 'src/features/rules/EffectiveRulesDrawer.tsx', 'src/features/rules/RuleEditorShell.tsx', 'src/features/rules/AiRulePatchDrawer.tsx']`；
 2. 生产源码 `fixed inset-0` 出现总数 ≤ 实测值（当前 40；本任务完成后按实测重新统计写入，只降不升；失败信息列 top 文件）。
 
-- [ ] **步骤 1（RED）**：先写 `modalBase.guard.test.ts`（基线先填当前值 8 文件/40 处，改完再收紧）+ 重写 `PlanApprovalBar.mode-recommendation.test.tsx` 新用例。跑 `npx vitest run src/pages/chat/__tests__/PlanApprovalBar.mode-recommendation.test.tsx` → FAIL（chooser 不存在）。
-- [ ] **步骤 2（GREEN）**：改 `PlanApprovalBar.tsx` 内联选择；删 `ExecutionModePicker.tsx` 及其测试；跑该测试 PASS。
-- [ ] **步骤 3**：重写 `Modal.tsx` 为 Radix 实现；跑 `npx vitest run src/shared/ui/__tests__/Modal.test.tsx src/shared/ui/__tests__/Modal.p184.test.ts` 及 16 个调用方的相关测试（至少：`TodoExtractDialog`、`CreateGoalModal`、`ForkTreeModal`、`NewMemoryModal`、`WorkspaceBindModal`、`AddProjectDialog`、`DeleteProjectDialog`、`WikiSettingsDialog`、`PresentationDialog`、`RewindDialog` 等各自 __tests__）。
-- [ ] **步骤 4**：转换 `TaskBriefDialog` / `ArchivesModal` / `CssThemeModal`；跑各自测试（`src/features/task-brief/__tests__/`、`src/widgets/session/__tests__/ArchivesModal.test.tsx`、`src/features/theme/__tests__/`）。
-- [ ] **步骤 5**：`grep -rn "from '@headlessui/react'\|fixed inset-0" src --include=*.tsx | grep -v __tests__ | grep -v '\.test\.'` 实测新值 → 收紧 `modalBase.guard.test.ts` 两条基线，重跑 PASS。
-- [ ] **步骤 6**：`npx eslint` 改动文件 + `npx tsc --noEmit`；commit：`refactor(ui): 弹窗基座收敛 Radix Dialog + ExecutionModePicker 内联进 PlanApprovalBar`。
+- [x] **步骤 1（RED）**：先写 `modalBase.guard.test.ts`（基线先填当前值 8 文件/40 处，改完再收紧）+ 重写 `PlanApprovalBar.mode-recommendation.test.tsx` 新用例。跑 `npx vitest run src/pages/chat/__tests__/PlanApprovalBar.mode-recommendation.test.tsx` → FAIL（chooser 不存在）。
+- [x] **步骤 2（GREEN）**：改 `PlanApprovalBar.tsx` 内联选择；删 `ExecutionModePicker.tsx` 及其测试；跑该测试 PASS。
+- [x] **步骤 3**：重写 `Modal.tsx` 为 Radix 实现；跑 `npx vitest run src/shared/ui/__tests__/Modal.test.tsx src/shared/ui/__tests__/Modal.p184.test.ts` 及 16 个调用方的相关测试（至少：`TodoExtractDialog`、`CreateGoalModal`、`ForkTreeModal`、`NewMemoryModal`、`WorkspaceBindModal`、`AddProjectDialog`、`DeleteProjectDialog`、`WikiSettingsDialog`、`PresentationDialog`、`RewindDialog` 等各自 __tests__）。
+- [x] **步骤 4**：转换 `TaskBriefDialog` / `ArchivesModal` / `CssThemeModal`；跑各自测试（`src/features/task-brief/__tests__/`、`src/widgets/session/__tests__/ArchivesModal.test.tsx`、`src/features/theme/__tests__/`）。
+- [x] **步骤 5**：`grep -rn "from '@headlessui/react'\|fixed inset-0" src --include=*.tsx | grep -v __tests__ | grep -v '\.test\.'` 实测新值 → 收紧 `modalBase.guard.test.ts` 两条基线，重跑 PASS。
+- [x] **步骤 6**：`npx eslint` 改动文件 + `npx tsc --noEmit`；commit：`refactor(ui): 弹窗基座收敛 Radix Dialog + ExecutionModePicker 内联进 PlanApprovalBar`。
 
 ---
 
 ## Task 5: 收尾验证
 
-- [ ] 全量前端回归 `npx vitest run src/`（后台跑完整日志，失败逐条修）。
-- [ ] `node scripts/architecture-check.mjs`。
-- [ ] `npx tsc --noEmit`、改动文件 `npx eslint`。
-- [ ] 更新本计划勾选状态；写交付总结（含各守卫基线前后数值）。
+- [x] 全量前端回归 `npx vitest run src/`（后台跑完整日志，失败逐条修）。
+- [x] `node scripts/architecture-check.mjs`。
+- [x] `npx tsc --noEmit`、改动文件 `npx eslint`。
+- [x] 更新本计划勾选状态；写交付总结（含各守卫基线前后数值）。
 
 ## 风险评估
 
@@ -228,3 +228,25 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
 | 采用 EmptyState/Notice 改动 DOM 结构触发测试断言 | 文案逐字保持；只换包裹元素；先跑对应测试 |
 | palette 基线计算错（Task 2 未落地就数） | 严格按 Task 顺序执行；用守卫测试失败信息里的实测值写回 |
 | 并发会话占用归档 § 编号 | 归档阶段以 origin/main 实际编号为准（§266 已被占用，本批预计 §267，撞号顺延） |
+
+## 交付总结（2026-12-31）
+
+**提交**：Task 1 `527756008`、Task 2 `b235d81ef`、Task 3 `ffe231415`、Task 4 `3d8dd9062`。
+
+**任务落地**：
+
+- Task 1：`shared/lib/notify.ts` 统一通知封装（四 tone + `dedupeKey` → sonner `{ id }` + `MAX_VISIBLE_TOASTS = 4`）；`ToastProvider` 加 `visibleToasts={MAX_VISIBLE_TOASTS}`；`reportActionFailure.ts` 改走 `notify.error`；新增 `notifyGuard.guard.test.ts` 棘轮。
+- Task 2：新增 `shared/ui/Notice`（四 tone）与 `shared/ui/EmptyState`（title/description/action/compact）基础件并桶导出；`ErrorState` / `RetryButton` 语义 token 化 + 4 处采用；`ChatNoticeStack` 空边框行修复。
+- Task 3：`Badge` 增补 success/error 等语义变体并重写；两个徽章组件原生色迁移到语义 token；`tailwindPalette` 基线下调。
+- Task 4：`shared/ui/Modal` 重写为 Radix Dialog 基座（16 个调用方零改动全绿）；`TaskBriefDialog` / `ArchivesModal` / `CssThemeModal` 三弹窗从 `@headlessui/react` 迁移到 Radix Dialog 原语；`ExecutionModePicker` 组件删除，`ask_user` 内联为 `PlanApprovalBar` 批准栏二选一（`plan-mode-chooser`）+ `plan-mode-reasoning` 行；新增 `modalBase.guard.test.ts` 两条棘轮。
+
+**守卫基线前后数值**：
+
+| 守卫 | 前 | 后 |
+|---|---|---|
+| `notifyGuard.guard.test.ts`（sonner 直调文件集） | 108 文件 | 108 文件 Set（`reportActionFailure.ts` 迁出 −1，`notify.ts` 白名单 +1；行为面净减 1 个直调文件） |
+| `tailwindPalette.guard.test.ts`（BASELINE 处数） | 929 | 895 |
+| `modalBase.guard.test.ts`（headlessui importers） | 8 文件 | 4 文件 Set（余 4 抽屉：GitDiffDrawer / EffectiveRulesDrawer / RuleEditorShell / AiRulePatchDrawer） |
+| `modalBase.guard.test.ts`（`fixed inset-0` 处数） | 40 | 31 |
+
+**收尾验证**：全量 `npx vitest run src/` → 1494 文件 / 8105 通过（3 skipped）/ 0 失败；`node scripts/architecture-check.mjs` → All files within limits；`npx tsc --noEmit` exit 0；改动文件 `npx eslint` exit 0。
