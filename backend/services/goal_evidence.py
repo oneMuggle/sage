@@ -12,6 +12,15 @@
   宁可多一轮也不放行未验证的完成）；
 - **输出有界**：命令失败详情截到 ``MAX_EVIDENCE_TAIL_CHARS``；
 - **无状态**：重试 / 熔断由 GoalService 复用 P1 的 gap_fingerprint 通道。
+
+G26：``cmd`` 证据默认在宿主 shell 执行，新增两道收紧（配置即生效）：
+
+- **命令白名单**（``SAGE_GOAL_EVIDENCE_CMD_ALLOWLIST``，逗号分隔命令前缀）：
+  未配置 / 空 → 不限制（向后兼容）；已配置 → 命令必须命中某前缀
+  （``cmd == entry`` 或 ``cmd.startswith(entry + " ")``），否则**不启动
+  子进程**直接判失败（fail-closed）；
+- **环境脱敏**：子进程 env 为 ``os.environ`` 副本剥离
+  ``SAGE_LOCAL_AUTH_TOKEN``（本地授权 token 绝不透传给证据命令）。
 """
 
 from __future__ import annotations
@@ -19,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +42,10 @@ DEFAULT_EVIDENCE_CMD_TIMEOUT_SECONDS = 60.0
 MAX_EVIDENCE_TAIL_CHARS = 500
 #: 单条 requirement 原文最长（防止巨型行）。
 MAX_REQUIREMENT_CHARS = 300
+#: G26：cmd 白名单环境变量（逗号分隔命令前缀，如 ``pytest,npm test``）。
+EVIDENCE_CMD_ALLOWLIST_ENV = "SAGE_GOAL_EVIDENCE_CMD_ALLOWLIST"
+#: G26：绝不透传给证据子进程的本进程授权凭据环境变量。
+_STRIPPED_SUBPROCESS_ENV_KEYS = ("SAGE_LOCAL_AUTH_TOKEN",)
 
 
 @dataclass
@@ -131,6 +145,38 @@ def _evaluate_file(req: Dict[str, str], cwd: Optional[str]) -> EvidenceResult:
         )
 
 
+def _cmd_allowlist() -> List[str]:
+    """G26：解析 ``SAGE_GOAL_EVIDENCE_CMD_ALLOWLIST``（逗号分隔前缀）。
+
+    未配置 / 空白 → []（表示不限制，向后兼容）。
+    """
+    raw = os.environ.get(EVIDENCE_CMD_ALLOWLIST_ENV, "")
+    entries: List[str] = []
+    for part in raw.split(","):
+        entry = part.strip()
+        if entry and entry not in entries:
+            entries.append(entry)
+    return entries
+
+
+def _cmd_allowed(target: str, allowlist: List[str]) -> bool:
+    """G26：命令须命中某前缀（``cmd == entry`` 或 ``entry + 空格`` 开头）。"""
+    if not allowlist:
+        return True
+    command = target.strip()
+    return any(
+        command == entry or command.startswith(entry + " ") for entry in allowlist
+    )
+
+
+def _sanitized_env() -> Dict[str, str]:
+    """G26：子进程环境脱敏 —— 剥离本进程授权凭据（绝不透传给证据命令）。"""
+    env = dict(os.environ)
+    for key in _STRIPPED_SUBPROCESS_ENV_KEYS:
+        env.pop(key, None)
+    return env
+
+
 async def _evaluate_cmd(
     req: Dict[str, str],
     cwd: Optional[str],
@@ -148,12 +194,17 @@ async def _evaluate_cmd(
             detail=detail,
         )
 
+    if not _cmd_allowed(target, _cmd_allowlist()):
+        # G26：白名单已配置且未命中 → 不启动子进程，fail-closed。
+        return _result(False, f"命令不在白名单内（{EVIDENCE_CMD_ALLOWLIST_ENV}）")
+
     try:
         proc = await asyncio.create_subprocess_shell(
             target,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=cwd,
+            env=_sanitized_env(),
         )
     except Exception as exc:  # noqa: BLE001 — 证据评估器绝不抛错
         return _result(False, f"命令启动失败：{type(exc).__name__}: {exc}")

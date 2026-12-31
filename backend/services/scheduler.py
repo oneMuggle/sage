@@ -123,6 +123,16 @@ def _compute_backoff(attempt: int) -> int:
     return delay + jitter
 
 
+def _notify_goal_watcher_task_succeeded(task_id: str) -> None:
+    """G25：定时任务成功 → 事件条件 watcher 提前触发（fail-open）。"""
+    try:
+        from backend.services.goal_condition_watcher import notify_task_succeeded
+
+        notify_task_succeeded(task_id)
+    except Exception:  # noqa: BLE001 — watcher 通知不得影响任务记录
+        logger.debug("goal condition watcher notify failed (ignored)", exc_info=True)
+
+
 def _run_evolution_task(
     name: str, task: Any, trigger: str = "scheduled", run_id: str = ""
 ) -> Optional[Dict[str, Any]]:
@@ -1856,6 +1866,8 @@ class SchedulerService:
                 )
                 self._tasks[task.id] = updated
                 self._persist(updated)
+            if not error:
+                _notify_goal_watcher_task_succeeded(task.id)  # G25：TASK 条件事件
             return
         with self._lock:
             if task.id not in self._tasks:
@@ -1952,6 +1964,8 @@ class SchedulerService:
                     # 若本次是退避重试，成功后恢复常规 cron 节奏。
                     self._restore_cron_if_retry(self._tasks[task.id])
             self._persist(self._tasks[task.id])
+        if not error:
+            _notify_goal_watcher_task_succeeded(task.id)  # G25：TASK 条件事件
 
     # ---------- persistence ----------
 

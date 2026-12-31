@@ -15,6 +15,7 @@ from typing import Any, Dict, List
 import pytest
 
 from backend.services.goal_evidence import (
+    EVIDENCE_CMD_ALLOWLIST_ENV,
     MAX_EVIDENCE_REQUIREMENTS,
     EvidenceResult,
     evaluate_evidence,
@@ -232,3 +233,88 @@ class TestManualAndHelpers:
         empty = EvidenceResult.from_dict({})
         assert empty.kind == "manual"
         assert empty.passed is False
+
+
+class TestG26CmdAllowlistAndEnv:
+    """G26：cmd 白名单（fail-closed）+ 子进程环境脱敏。"""
+
+    def test_cmd_allowlist_env_parsing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from backend.services.goal_evidence import _cmd_allowlist
+
+        monkeypatch.delenv(EVIDENCE_CMD_ALLOWLIST_ENV, raising=False)
+        assert _cmd_allowlist() == []
+        monkeypatch.setenv(
+            EVIDENCE_CMD_ALLOWLIST_ENV, "  , pytest ,,npm test , pytest "
+        )
+        assert _cmd_allowlist() == ["pytest", "npm test"]
+
+    def test_cmd_allowed_helper_matrix(self) -> None:
+        from backend.services.goal_evidence import _cmd_allowed
+
+        assert _cmd_allowed("pytest -q", []) is True  # 未配置 → 不限制
+        assert _cmd_allowed("pytest -q", ["pytest"]) is True
+        assert _cmd_allowed("pytest", ["pytest"]) is True  # 精确等值
+        assert _cmd_allowed("pytestx -q", ["pytest"]) is False  # 须词边界
+        assert _cmd_allowed("npm test -- --runInBand", ["npm test"]) is True
+        assert _cmd_allowed("rm -rf /", ["pytest", "npm test"]) is False
+
+    @pytest.mark.asyncio()
+    async def test_allowlist_unset_allows_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(EVIDENCE_CMD_ALLOWLIST_ENV, raising=False)
+        results = await evaluate_evidence(
+            f"cmd {_py('print(1)')}", cwd=str(tmp_path)
+        )
+        assert results[0].passed is True
+
+    @pytest.mark.asyncio()
+    async def test_allowlist_block_fails_closed_without_spawning(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(EVIDENCE_CMD_ALLOWLIST_ENV, "pytest")
+        marker = tmp_path / "spawned.txt"
+        code = f"open({str(marker)!r}, 'w').write('x')"
+        results = await evaluate_evidence(f"cmd {_py(code)}", cwd=str(tmp_path))
+        assert results[0].passed is False
+        assert "命令不在白名单内" in results[0].detail
+        assert EVIDENCE_CMD_ALLOWLIST_ENV in results[0].detail
+        # fail-closed：未命中白名单时绝不启动子进程
+        assert not marker.exists()
+
+    @pytest.mark.asyncio()
+    async def test_allowlist_prefix_match_allows(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(EVIDENCE_CMD_ALLOWLIST_ENV, f'"{sys.executable}"')
+        results = await evaluate_evidence(
+            f"cmd {_py('print(1)')}", cwd=str(tmp_path)
+        )
+        assert results[0].passed is True
+
+    def test_sanitized_env_strips_auth_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from backend.services.goal_evidence import _sanitized_env
+
+        monkeypatch.setenv("SAGE_LOCAL_AUTH_TOKEN", "unit-test-secret")
+        monkeypatch.setenv("SAGE_SANITIZE_MARKER", "keep")
+        env = _sanitized_env()
+        assert "SAGE_LOCAL_AUTH_TOKEN" not in env
+        assert env.get("SAGE_SANITIZE_MARKER") == "keep"
+
+    @pytest.mark.asyncio()
+    async def test_cmd_subprocess_does_not_inherit_auth_token(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SAGE_LOCAL_AUTH_TOKEN", "unit-test-secret")
+        code = (
+            "import os, sys; "
+            "print('has_token=' + str('SAGE_LOCAL_AUTH_TOKEN' in os.environ)); "
+            "sys.exit(1)"
+        )
+        results = await evaluate_evidence(f"cmd {_py(code)}", cwd=str(tmp_path))
+        assert results[0].passed is False
+        assert "has_token=False" in results[0].detail

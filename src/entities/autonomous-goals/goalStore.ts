@@ -11,6 +11,8 @@ import type {
   ContinuationStatus,
   CreateGoalInput,
   Goal,
+  GoalInboxAction,
+  GoalInboxResponse,
   GoalStatus,
   UpdateGoalInput,
 } from './types';
@@ -21,6 +23,9 @@ interface GoalState {
   loading: boolean;
   error: string | null;
   statusFilter: GoalStatus | null;
+  /** G21/G23：结果收件箱快照（未加载为 null）。 */
+  inbox: GoalInboxResponse | null;
+  inboxLoading: boolean;
 
   // Actions
   load: (status?: GoalStatus) => Promise<void>;
@@ -34,6 +39,8 @@ interface GoalState {
   resume: (goalId: string) => Promise<ContinuationStatus>;
   disarmContinuation: (goalId: string) => Promise<ContinuationStatus>;
   refreshOne: (goalId: string) => Promise<void>;
+  loadInbox: (recentDays?: number) => Promise<void>;
+  inboxAct: (goalId: string, action: GoalInboxAction, feedback?: string) => Promise<void>;
   clearError: () => void;
 }
 
@@ -48,6 +55,8 @@ export const useGoalStore = create<GoalState>((set, get) => ({
   loading: false,
   error: null,
   statusFilter: null,
+  inbox: null,
+  inboxLoading: false,
 
   async load(status?: GoalStatus) {
     set({ loading: true, error: null });
@@ -179,6 +188,41 @@ export const useGoalStore = create<GoalState>((set, get) => ({
     } catch (error: unknown) {
       // Silent refresh failure — don't overwrite main error state
       console.warn('Goal refresh failed:', getErrorMessage(error));
+    }
+  },
+
+  async loadInbox(recentDays?: number) {
+    set({ inboxLoading: true, error: null });
+    try {
+      const inbox = await goalApi.getGoalInbox(recentDays ?? 7);
+      set({ inbox, inboxLoading: false });
+    } catch (error: unknown) {
+      set({ inboxLoading: false, error: getErrorMessage(error) });
+    }
+  },
+
+  async inboxAct(goalId: string, action: GoalInboxAction, feedback?: string) {
+    try {
+      if (action === 'accept') {
+        await goalApi.acceptGoal(goalId);
+        toast.success('已验收通过');
+      } else if (action === 'reject') {
+        await goalApi.rejectGoal(goalId, (feedback ?? '').trim());
+        toast.success('已驳回，反馈将注入下一轮');
+      } else if (action === 'resume') {
+        // G23：恢复走 POST /{id}/resume（BLOCKED/PAUSED/USAGE_LIMITED → PENDING），
+        // 不是 continueGoal（会话续跑授权）。
+        await goalApi.resumeGoal(goalId);
+        toast.success('已恢复为等待中');
+      } else if (action === 'cancel') {
+        await goalApi.cancelGoal(goalId);
+        toast.success('已取消目标');
+      }
+      await get().loadInbox();
+    } catch (error: unknown) {
+      set({ error: getErrorMessage(error) });
+      toast.error('收件箱操作失败');
+      throw error;
     }
   },
 

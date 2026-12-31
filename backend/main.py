@@ -829,11 +829,16 @@ async def _deferred_startup_init(
             from backend.services.autonomous_goal_scheduler import (
                 get_autonomous_scheduler,
             )
+            from backend.services.goal_condition_watcher import (
+                start_condition_watcher,
+            )
 
             autonomous_scheduler = get_autonomous_scheduler()
             autonomous_scheduler.register_to_scheduler(
                 scheduler_service, cron_expr="*/5 * * * *", loop=main_loop
             )
+            # G25：事件条件 watcher（FILE 快照 diff + TASK 成功通知 → 提前 tick）
+            start_condition_watcher(autonomous_scheduler, loop=main_loop)
         except Exception:
             logger.exception("autonomous goal scheduler registration failed (ignored)")
 
