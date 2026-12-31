@@ -14,6 +14,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { sessionApi, type LineageArchive } from '../../shared/api';
 import type { Message as MessageType } from '../../shared/lib/store';
 import { formatDateTime } from '../../shared/lib/timeFormatter';
+import { EmptyState, Notice } from '../../shared/ui';
 import { MessageList } from '../chat/MessageList';
 
 interface ArchivesModalProps {
@@ -119,8 +120,8 @@ export function ArchivesModal({ isOpen, onClose, sessionId }: ArchivesModalProps
 
                 <div className="px-6 py-4 max-h-[70vh] overflow-y-auto">
                   {error && (
-                    <div role="alert" className="mb-3 p-2 rounded bg-error/10 text-error text-sm">
-                      {error}
+                    <div className="mb-3">
+                      <Notice tone="error">{error}</Notice>
                     </div>
                   )}
                   {loading && <p className="text-sm text-muted">加载归档列表...</p>}
@@ -128,7 +129,7 @@ export function ArchivesModal({ isOpen, onClose, sessionId }: ArchivesModalProps
                   {!loading && !selected && (
                     <div className="flex flex-col gap-2">
                       {archives.length === 0 && !error && (
-                        <p className="text-sm text-muted">该会话暂无压缩归档</p>
+                        <EmptyState title="该会话暂无压缩归档" compact />
                       )}
                       {archives.map((archive) => (
                         <button

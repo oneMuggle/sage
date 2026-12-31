@@ -1,4 +1,5 @@
 import type { Session } from '../../shared/lib/store';
+import { EmptyState } from '../../shared/ui';
 
 import { SessionItem } from './SessionItem';
 
@@ -75,7 +76,7 @@ export function SessionList({
   onUnarchive,
 }: SessionListProps) {
   if (sessions.length === 0) {
-    return <div className="px-3 py-4 text-xs text-text-muted text-center">暂无对话记录</div>;
+    return <EmptyState title="暂无对话记录" compact />;
   }
 
   /* v8 ignore start */
