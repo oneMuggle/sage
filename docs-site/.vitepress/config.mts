@@ -1,21 +1,26 @@
 import process from 'node:process'
 import { defineConfig } from 'vitepress'
 
+// '/' 是合并站点里的静态宣传页（非 VitePress 路由）；带 target="_self" 让
+// VitePress 路由器跳过点击拦截，走整页加载。
+const siteBase = process.env.SITE_BASE || '/sage/'
+
 export default defineConfig({
   lang: 'zh-CN',
   title: 'Sage 文档',
   description:
     'Sage — 本地优先的记忆型 AI 桌面助手，能按格式要求直接交稿的 Office 写作代理。用户指南与开发者文档。',
-  base: process.env.SITE_BASE || '/sage/',
+  base: siteBase,
   lastUpdated: true,
   themeConfig: {
     nav: [
-      { text: '首页', link: '/' },
+      { text: '首页', link: '/', target: '_self' },
       { text: '指南', link: '/guide/quickstart' },
       { text: '开发', link: '/develop/architecture' },
       { text: '参考', link: '/reference/config' },
       { text: 'GitHub', link: 'https://github.com/oneMuggle/sage' },
     ],
+    logoLink: { link: siteBase, target: '_self' },
     sidebar: {
       '/guide/': [
         {
