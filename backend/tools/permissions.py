@@ -287,6 +287,9 @@ TOOL_CAPABILITIES: Dict[str, ToolCapability] = {
     "research_pipeline": ToolCapability.WRITE,
     "enqueue_off_peak": ToolCapability.WRITE,
     "goal_draft": ToolCapability.WRITE,
+    # 软著材料生成：scan 只读扫描；generate 落盘 docx（WRITE）。
+    "software_copyright_scan": ToolCapability.READ,
+    "software_copyright_generate": ToolCapability.WRITE,
 }
 
 #: 未知工具默认能力（fail-safe：既不静默放行执行，也不过度拦截读）。
@@ -726,6 +729,9 @@ _BOUNDARY_SPECS: Dict[str, Tuple[Tuple[str, Optional[str]], ...]] = {
     "office_apply_word_style": (("file_path", None),),
     "office_fill_latex_template": (("template_path", None),),
     "office_extract_latex_project": (("zip_path", None),),
+    # 软著 generate 落盘 <workspace>/soft_copyright/：扫描目录与输出目录都
+    # 是写入/读取边界（output_dir 相对路径按原样交给后续判定）。
+    "software_copyright_generate": (("workspace_path", None), ("output_dir", None)),
 }
 
 

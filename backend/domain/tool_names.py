@@ -324,6 +324,11 @@ OFF_PEAK_TOOLS = ("enqueue_off_peak",)
 # 与 OFF_PEAK_TOOLS 同族 coordinator-only，子代理白名单严禁纳入。
 GOAL_TOOLS = ("goal_draft",)
 
+# 软著材料生成工具（2027-01-01 feat/soft-copyright-materials）：确定性扫描 +
+# 生成源程序文档/用户说明书。scan 为 READ，generate 为 WRITE_LOCAL；
+# coordinator-only，子代理白名单严禁纳入（与 LITERATURE_TOOLS 同模式）。
+SOFT_COPYRIGHT_TOOLS = ("software_copyright_scan", "software_copyright_generate")
+
 # 子智能体执行报告工具（2026-11-30 feat/agent-orchestration-enhancement M4）：
 # ``report`` 由子智能体在任务完成时调用，提交结构化摘要/改动文件/遗留问题。
 # 与 ``agent`` 同组（ORCH_TOOLS）—— 都服务于 in-loop 编排面。
@@ -371,6 +376,7 @@ ALL_BUILTIN_TOOL_NAMES = tuple(
         | set(RESEARCH_PIPELINE_TOOLS)
         | set(OFF_PEAK_TOOLS)
         | set(GOAL_TOOLS)
+        | set(SOFT_COPYRIGHT_TOOLS)
         | set(REPORT_TOOLS)
         | set(TOOL_GROUP_TOOLS)
     )
@@ -692,6 +698,7 @@ __all__ = [
     "SCHEDULE_TOOLS",
     "SELF_STATUS_TOOLS",
     "SKILL_TOOLS",
+    "SOFT_COPYRIGHT_TOOLS",
     "SYMBOL_TOOLS",
     "LSP_TOOLS",
     "TODO_TOOLS",

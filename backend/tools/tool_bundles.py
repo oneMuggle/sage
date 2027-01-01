@@ -565,6 +565,19 @@ def _install_goal(ctx: ToolInstallContext) -> None:
     ctx.registry.register(GoalDraftTool(policy=ctx.policy))
 
 
+def _install_soft_copyright(ctx: ToolInstallContext) -> None:
+    # 2027-01-01 feat/soft-copyright-materials: 软著材料自动生成两件套 ——
+    # scan（READ，扫描统计+事实底座）/ generate（WRITE_LOCAL，落
+    # <workspace>/soft_copyright/ 的源代码 + 用户说明书 docx）。
+    from .soft_copyright_tool import (
+        SoftwareCopyrightGenerateTool,
+        SoftwareCopyrightScanTool,
+    )
+
+    ctx.registry.register(SoftwareCopyrightScanTool(policy=ctx.policy))
+    ctx.registry.register(SoftwareCopyrightGenerateTool(policy=ctx.policy))
+
+
 #: 内置工具的完整清单。**顺序即注册顺序**，与 R80 之前的平铺实现逐项对齐。
 BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("shell", _install_shell),
@@ -608,6 +621,7 @@ BUNDLES: Tuple[ToolBundle, ...] = (
     ToolBundle("research_pipeline", _install_research_pipeline),
     ToolBundle("off_peak", _install_off_peak),
     ToolBundle("goal", _install_goal),
+    ToolBundle("soft_copyright", _install_soft_copyright),
 )
 
 
