@@ -37,6 +37,7 @@ from backend.domain.tool_names import (
     SCHEDULE_TOOLS,
     SELF_STATUS_TOOLS,
     SKILL_TOOLS,
+    SOFT_COPYRIGHT_TOOLS,
     SYMBOL_TOOLS,
     TODO_TOOLS,
     WEB_FETCH_TOOLS,
@@ -236,6 +237,11 @@ _PRIMARY_SEED_TOOLS = (
     # 用户点「确认立项」才创建 Goal）。WRITE_LOCAL；coordinator-only，
     # 子代理白名单严禁纳入（无人值守续跑不得改写计划，同 OFF_PEAK_TOOLS）。
     *GOAL_TOOLS,
+    # 2027-01-01 feat/soft-copyright-materials：软著材料生成两件套 ——
+    # scan（READ，扫描统计+事实底座）/ generate（WRITE_LOCAL，生成源代码文档
+    # + 用户说明书 docx）。coordinator-only，子代理白名单严禁纳入
+    # （与 LITERATURE_TOOLS / GOAL_TOOLS 同模式）。
+    *SOFT_COPYRIGHT_TOOLS,
     # 2026-10-27 feat/zotero-llm-visible: MCP 工具命名空间通配。primary 作为
     # 用户交互入口，必须能看见运行期注册的 MCP 工具（Zotero 文献库 /
     # drawio 图表等）—— 此前白名单只认内置精确名与插件通配，``mcp__*``

@@ -2274,6 +2274,12 @@ from backend.patent.router import create_patent_router
 app.include_router(create_patent_router())
 
 
+# Soft copyright: /api/v1/soft-copyright（软著材料自动生成——源代码文档 / 用户说明书）
+from backend.soft_copyright.router import create_soft_copyright_router
+
+app.include_router(create_soft_copyright_router())
+
+
 # Off-Peak 闲时任务: /api/v1/off-peak
 from backend.api.off_peak_router import router as off_peak_router
 

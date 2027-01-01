@@ -268,6 +268,10 @@ class TestBuiltinToolDeclarations:
             "research_pipeline": RiskClass.WRITE_LOCAL,
             # 2026-12-25 M10: 延迟工具组加载元工具（仅补装注册表，READ 面）
             "load_tool_group": RiskClass.READ,
+            # 2027-01-01 feat/soft-copyright-materials: 软著材料两件套 ——
+            # scan 只读扫描；generate 落盘 docx（WRITE_LOCAL 面）
+            "software_copyright_scan": RiskClass.READ,
+            "software_copyright_generate": RiskClass.WRITE_LOCAL,
         }
         for name, risk in expected.items():
             assert registry.risk_of(name) is risk, f"{name} risk mismatch"
