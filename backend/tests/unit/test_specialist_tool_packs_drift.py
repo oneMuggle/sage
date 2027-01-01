@@ -28,6 +28,9 @@ _DOUBLE_QUOTED = re.compile(r'"([a-z][a-z0-9_]+)"')
 _INTENTIONALLY_UNPACKED = {
     "office_delete", "literature_pipeline", "research_pipeline", "report", "enqueue_off_peak",
     "goal_draft",
+    # 2027-01-01 feat/soft-copyright-materials：软著材料两件套 coordinator-only，
+    # 与 goal_draft / literature_pipeline 同模式，不进任何专家能力包。
+    "software_copyright_scan", "software_copyright_generate",
 }
 
 
