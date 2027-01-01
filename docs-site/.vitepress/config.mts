@@ -1,3 +1,4 @@
+import process from 'node:process'
 import { defineConfig } from 'vitepress'
 
 export default defineConfig({
@@ -5,10 +6,11 @@ export default defineConfig({
   title: 'Sage 文档',
   description:
     'Sage — 本地优先的记忆型 AI 桌面助手，能按格式要求直接交稿的 Office 写作代理。用户指南与开发者文档。',
-  base: '/sage/',
+  base: process.env.SITE_BASE || '/sage/',
   lastUpdated: true,
   themeConfig: {
     nav: [
+      { text: '首页', link: '/' },
       { text: '指南', link: '/guide/quickstart' },
       { text: '开发', link: '/develop/architecture' },
       { text: '参考', link: '/reference/config' },
