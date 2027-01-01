@@ -12,10 +12,12 @@ from collections.abc import Mapping
 from typing import Any, Dict, List, Sequence, Tuple
 
 from .manual_facts import ProjectFacts
+from .source_collector import strip_xml_illegal_chars
 
 BLOCK_KINDS = ("h1", "h2", "b", "p")
 MAX_BLOCKS = 5000
 MAX_BLOCK_CHARS = 10000
+MAX_TOTAL_CHARS = 2_000_000
 
 LANGUAGE_BY_EXT: Dict[str, str] = {
     "py": "Python",
@@ -48,6 +50,7 @@ def normalize_blocks(blocks: Sequence[Any]) -> List[Tuple[str, str]]:
     if len(blocks) > MAX_BLOCKS:
         raise ValueError(f"blocks 数量超过上限 {MAX_BLOCKS}")
     normalized: List[Tuple[str, str]] = []
+    total_chars = 0
     for index, item in enumerate(blocks):
         if isinstance(item, Mapping):
             kind = item.get("kind")
@@ -60,8 +63,14 @@ def normalize_blocks(blocks: Sequence[Any]) -> List[Tuple[str, str]]:
             raise ValueError(f"blocks[{index}].kind 无效：{kind!r}")
         if not isinstance(text, str) or not text.strip():
             raise ValueError(f"blocks[{index}].text 不能为空")
+        text = strip_xml_illegal_chars(text)
+        if not text.strip():
+            raise ValueError(f"blocks[{index}].text 不能为空")
         if len(text) > MAX_BLOCK_CHARS:
             raise ValueError(f"blocks[{index}].text 超过 {MAX_BLOCK_CHARS} 字符")
+        total_chars += len(text)
+        if total_chars > MAX_TOTAL_CHARS:
+            raise ValueError(f"blocks 总字符数超过上限 {MAX_TOTAL_CHARS}")
         normalized.append((kind, text))
     return normalized
 
@@ -253,7 +262,7 @@ def build_draft_blocks(facts: ProjectFacts) -> List[Tuple[str, str]]:
             "与相关操作步骤等信息。",
         )
     )
-    return blocking
+    return [(kind, strip_xml_illegal_chars(text)) for kind, text in blocking]
 
 
 __all__ = [
@@ -261,6 +270,7 @@ __all__ = [
     "LANGUAGE_BY_EXT",
     "MAX_BLOCK_CHARS",
     "MAX_BLOCKS",
+    "MAX_TOTAL_CHARS",
     "build_draft_blocks",
     "normalize_blocks",
 ]

@@ -8,6 +8,7 @@ from backend.soft_copyright.manual_blocks import (
     BLOCK_KINDS,
     MAX_BLOCK_CHARS,
     MAX_BLOCKS,
+    MAX_TOTAL_CHARS,
     build_draft_blocks,
     normalize_blocks,
 )
@@ -122,3 +123,19 @@ def test_normalize_blocks_rejects_bad_shape() -> None:
         normalize_blocks([("p",)])
     with pytest.raises(ValueError, match="格式"):
         normalize_blocks([("p", "a", "b")])
+
+
+def test_normalize_blocks_rejects_total_chars_over_cap() -> None:
+    per_block = MAX_BLOCK_CHARS
+    blocks = [("p", "x" * per_block)] * (MAX_TOTAL_CHARS // per_block + 1)
+    with pytest.raises(ValueError, match="总字符数"):
+        normalize_blocks(blocks)
+
+
+def test_normalize_blocks_strips_xml_illegal_chars() -> None:
+    assert normalize_blocks([("p", "a\x00b\x07c")]) == [("p", "abc")]
+
+
+def test_normalize_blocks_rejects_text_with_only_control_chars() -> None:
+    with pytest.raises(ValueError, match="text"):
+        normalize_blocks([("p", "\x00\x07")])

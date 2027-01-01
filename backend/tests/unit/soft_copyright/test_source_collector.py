@@ -171,6 +171,44 @@ def test_max_files_truncates_with_warning(tmp_path: Path) -> None:
     assert "上限" in result.warnings[-1]
 
 
+def test_symlink_pointing_outside_root_is_skipped_with_warning(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    _write_text(outside / "secret.py", "secret = 1\n")
+    root = tmp_path / "root"
+    root.mkdir()
+    _write_text(root / "keep.py", "keep = 1\n")
+    try:
+        (root / "link.py").symlink_to(outside / "secret.py")
+    except (OSError, NotImplementedError):
+        pytest.skip("当前环境不支持符号链接")
+
+    result = collect_source_lines(root)
+
+    assert [f.rel_path for f in result.files] == ["keep.py"]
+    assert result.lines == ["keep = 1"]
+    assert any("符号链接" in warning for warning in result.warnings)
+
+
+def test_total_bytes_cap_truncates_with_warning(tmp_path: Path) -> None:
+    _write_text(tmp_path / "a.py", "a" * 20 + "\n")
+    _write_text(tmp_path / "b.py", "b" * 20 + "\n")
+    _write_text(tmp_path / "c.py", "c" * 20 + "\n")
+
+    result = collect_source_lines(tmp_path, max_total_bytes=45)
+
+    assert [f.rel_path for f in result.files] == ["a.py", "b.py"]
+    assert any("总字节数" in warning for warning in result.warnings)
+
+
+def test_read_text_lines_strips_xml_illegal_control_chars(tmp_path: Path) -> None:
+    path = tmp_path / "ctrl.py"
+    path.write_bytes(b"a\x00b\x07c\td = 1\n")
+
+    lines = read_text_lines(path)
+
+    assert lines == ["abc\td = 1"]
+
+
 def test_missing_root_raises_value_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="扫描根目录"):
         collect_source_lines(tmp_path / "not_there")

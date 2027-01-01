@@ -24,7 +24,7 @@ MAX_DEPENDENCIES = 40
 MAX_DOCSTRING_CHARS = 120
 
 _VERSION_RE = re.compile(r"^\s*version\s*=\s*[\"']([^\"']+)[\"']", re.MULTILINE)
-_DEP_LIST_RE = re.compile(r"dependencies\s*=\s*\[(.*?)\]", re.DOTALL)
+_DEP_START_RE = re.compile(r"dependencies\s*=\s*\[")
 _QUOTED_RE = re.compile(r"[\"']([^\"']+)[\"']")
 _SCRIPT_LINE_RE = re.compile(r"^([A-Za-z0-9_.\-]+)\s*=")
 
@@ -60,11 +60,11 @@ def _decode_bytes(data: bytes) -> str:
         return data.decode("gbk", errors="replace")
 
 
-def _read_text(path: Path) -> str:
+def _read_text(path: Path) -> Optional[str]:
     try:
         return _decode_bytes(path.read_bytes())
     except OSError:
-        return ""
+        return None
 
 
 def _read_readme_excerpt(root: Path, max_chars: int) -> Tuple[str, Optional[str]]:
@@ -84,8 +84,11 @@ def _read_readme_excerpt(root: Path, max_chars: int) -> Tuple[str, Optional[str]
     if readme_path is None:
         return "", "未找到 README 文件，开发背景将使用通用表述"
 
+    readme_text = _read_text(readme_path)
+    if readme_text is None:
+        return "", f"README 文件无法读取：{readme_path.name}"
     pieces: List[str] = []
-    for raw in _read_text(readme_path).splitlines():
+    for raw in readme_text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("```"):
             continue
@@ -96,19 +99,28 @@ def _read_readme_excerpt(root: Path, max_chars: int) -> Tuple[str, Optional[str]
     return joined, None
 
 
-def _detect_version(root: Path) -> str:
+def _detect_version(root: Path, warnings: List[str]) -> str:
     """从 pyproject.toml / package.json 检测项目版本号（找不到返回空串）。"""
     pyproject = root / "pyproject.toml"
     if pyproject.is_file():
-        match = _VERSION_RE.search(_read_text(pyproject))
-        if match:
-            return match.group(1).strip()
+        pyproject_text = _read_text(pyproject)
+        if pyproject_text is None:
+            warnings.append("pyproject.toml 无法读取，未检测出版本号")
+        else:
+            match = _VERSION_RE.search(pyproject_text)
+            if match:
+                return match.group(1).strip()
     package_json = root / "package.json"
     if package_json.is_file():
+        package_text = _read_text(package_json)
+        if package_text is None:
+            warnings.append("package.json 无法读取，未检测出版本号")
+            return ""
         try:
-            data = json.loads(_read_text(package_json))
+            data = json.loads(package_text)
         except (ValueError, TypeError):
-            data = None
+            warnings.append("package.json 解析失败，未检测出版本号")
+            return ""
         if isinstance(data, dict) and isinstance(data.get("version"), str):
             return data["version"].strip()
     return ""
@@ -139,13 +151,13 @@ def _extract_entry_points(root: Path, warnings: List[str]) -> List[str]:
 
     pyproject = root / "pyproject.toml"
     if pyproject.is_file():
-        for name in _extract_pyproject_scripts(_read_text(pyproject)):
+        for name in _extract_pyproject_scripts(_read_text(pyproject) or ""):
             _add(name)
 
     package_json = root / "package.json"
     if package_json.is_file():
         try:
-            data = json.loads(_read_text(package_json))
+            data = json.loads(_read_text(package_json) or "")
         except (ValueError, TypeError):
             data = None
         if isinstance(data, dict):
@@ -178,6 +190,24 @@ def _parse_requirements(text: str) -> List[str]:
     return deps
 
 
+def _iter_dependency_blocks(text: str) -> List[str]:
+    """提取 ``dependencies = [...]`` 的方括号内容块（括号配对，支持嵌套）。"""
+    blocks: List[str] = []
+    for match in _DEP_START_RE.finditer(text):
+        depth = 1
+        start = match.end()
+        for index in range(start, len(text)):
+            char = text[index]
+            if char == "[":
+                depth += 1
+            elif char == "]":
+                depth -= 1
+                if depth == 0:
+                    blocks.append(text[start:index])
+                    break
+    return blocks
+
+
 def _extract_dependencies(root: Path, warnings: List[str]) -> List[str]:
     deps: List[str] = []
 
@@ -188,13 +218,13 @@ def _extract_dependencies(root: Path, warnings: List[str]) -> List[str]:
 
     requirements = root / "requirements.txt"
     if requirements.is_file():
-        for dep in _parse_requirements(_read_text(requirements)):
+        for dep in _parse_requirements(_read_text(requirements) or ""):
             _add(dep)
 
     package_json = root / "package.json"
     if package_json.is_file():
         try:
-            data = json.loads(_read_text(package_json))
+            data = json.loads(_read_text(package_json) or "")
         except (ValueError, TypeError):
             data = None
         if isinstance(data, dict):
@@ -206,8 +236,8 @@ def _extract_dependencies(root: Path, warnings: List[str]) -> List[str]:
 
     pyproject = root / "pyproject.toml"
     if pyproject.is_file():
-        text = _read_text(pyproject)
-        for block in _DEP_LIST_RE.findall(text):
+        text = _read_text(pyproject) or ""
+        for block in _iter_dependency_blocks(text):
             for dep in _QUOTED_RE.findall(block):
                 _add(dep)
 
@@ -276,7 +306,7 @@ def extract_project_facts(
     warnings.extend(collected.warnings)
 
     name = (software_name or "").strip() or root.resolve().name
-    ver = (version or "").strip() or _detect_version(root)
+    ver = (version or "").strip() or _detect_version(root, warnings)
 
     readme_excerpt, readme_warning = _read_readme_excerpt(root, readme_max_chars)
     if readme_warning:

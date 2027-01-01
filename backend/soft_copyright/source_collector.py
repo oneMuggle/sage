@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, List, Optional, Sequence, Tuple
@@ -35,6 +36,14 @@ DEFAULT_EXCLUDE_DIRS: Tuple[str, ...] = (
 DEFAULT_EXTENSIONS: Tuple[str, ...] = ("py",)
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_FILES = 2000
+MAX_TOTAL_BYTES = 64 * 1024 * 1024
+
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def strip_xml_illegal_chars(text: str) -> str:
+    """去除 XML 1.0 不允许的控制字符（保留 \\t \\n \\r）。"""
+    return _XML_ILLEGAL_RE.sub("", text)
 
 
 @dataclass
@@ -95,7 +104,7 @@ def read_text_lines(path: Path) -> List[str]:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("gbk", errors="replace")
-    return [line.rstrip() for line in text.splitlines()]
+    return [strip_xml_illegal_chars(line.rstrip()) for line in text.splitlines()]
 
 
 def _matches_extension(name: str, extensions: Tuple[str, ...]) -> bool:
@@ -107,10 +116,15 @@ def _walk_source_paths(
     scan_root: Path,
     extensions: Tuple[str, ...],
     exclude_dirs: Tuple[str, ...],
+    warnings: List[str],
 ) -> Iterator[Path]:
     """排序遍历 ``scan_root``，产出扩展名命中且不在排除目录内的文件路径。"""
     excluded = frozenset(exclude_dirs)
-    for root, dirs, names in os.walk(str(scan_root)):
+
+    def _on_walk_error(exc: OSError) -> None:
+        warnings.append(f"跳过无法访问的目录: {exc}")
+
+    for root, dirs, names in os.walk(str(scan_root), onerror=_on_walk_error):
         dirs[:] = sorted(name for name in dirs if name not in excluded)
         for name in sorted(names):
             if _matches_extension(name, extensions):
@@ -124,6 +138,7 @@ def collect_source_lines(
     exclude_dirs: Optional[Sequence[str]] = None,
     max_file_bytes: int = MAX_FILE_BYTES,
     max_files: int = MAX_FILES,
+    max_total_bytes: int = MAX_TOTAL_BYTES,
 ) -> CollectedSource:
     """确定性地收集 ``scan_root`` 下源码文件的全部文本行。
 
@@ -133,6 +148,7 @@ def collect_source_lines(
     scan_root = Path(scan_root)
     if not scan_root.is_dir():
         raise ValueError(f"扫描根目录不存在或不是目录: {scan_root!s}")
+    root_resolved = scan_root.resolve()
 
     exts = normalize_extensions(extensions)
     excluded = normalize_exclude_dirs(exclude_dirs)
@@ -141,12 +157,23 @@ def collect_source_lines(
     lines: List[str] = []
     warnings: List[str] = []
     truncated = False
+    collected_bytes = 0
 
-    for path in _walk_source_paths(scan_root, exts, excluded):
+    for path in _walk_source_paths(scan_root, exts, excluded, warnings):
         if len(files) >= max_files:
             truncated = True
             break
         rel_path = path.relative_to(scan_root).as_posix()
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError) as exc:
+            warnings.append(f"跳过无法解析的文件 {rel_path}: {exc}")
+            continue
+        try:
+            resolved.relative_to(root_resolved)
+        except ValueError:
+            warnings.append(f"跳过指向扫描根目录之外的符号链接 {rel_path}")
+            continue
         try:
             size_bytes = path.stat().st_size
         except OSError as exc:
@@ -158,6 +185,11 @@ def collect_source_lines(
                 f"{rel_path}（{size_bytes} 字节）"
             )
             continue
+        if collected_bytes + size_bytes > max_total_bytes:
+            warnings.append(
+                f"源码总字节数超过上限 {max_total_bytes}，其余文件已截断"
+            )
+            break
         try:
             file_lines = read_text_lines(path)
         except OSError as exc:
@@ -171,6 +203,7 @@ def collect_source_lines(
             )
         )
         lines.extend(file_lines)
+        collected_bytes += size_bytes
 
     if truncated:
         warnings.append(f"源码文件数超过上限 {max_files}，其余文件已截断")
@@ -183,10 +216,12 @@ __all__ = [
     "DEFAULT_EXTENSIONS",
     "MAX_FILE_BYTES",
     "MAX_FILES",
+    "MAX_TOTAL_BYTES",
     "CollectedSource",
     "SourceFileInfo",
     "collect_source_lines",
     "normalize_exclude_dirs",
     "normalize_extensions",
     "read_text_lines",
+    "strip_xml_illegal_chars",
 ]

@@ -1,7 +1,7 @@
 # 269 — 软著材料自动生成（`soft_copyright` 域 + REST + Agent 工具）
 
 > 关联：技术 §177（Word 版式控制与模板填充 P0）。历史：2026-11-26 曾用独立脚本（`软著/_build/`）以 LLM_Multi 为样例手工跑通软著材料（源代码文档 + 用户说明书 + 合作协议），本章把「从程序代码一键生成软著材料」产品化进 Sage 后端。
-> 交付：分支 `feat/soft-copyright-materials`（PR 号合并时回填）。**无新迁移**、**无新增依赖**（python-docx / fastapi / pydantic 均为既有）。
+> 交付：分支 `feat/soft-copyright-materials`（PR #4116）。**无新迁移**、**无新增依赖**（python-docx / fastapi / pydantic 均为既有）。
 
 ## 1. 背景
 

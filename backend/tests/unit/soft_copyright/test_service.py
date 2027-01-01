@@ -244,6 +244,40 @@ def test_generate_materials_rejects_unsafe_software_name(tmp_path: Path) -> None
         generate_materials(str(ws), software_name="甲/乙")
 
 
+def test_generate_materials_rejects_windows_illegal_name_chars(tmp_path: Path) -> None:
+    ws = _make_project(tmp_path / "项目")
+
+    with pytest.raises(OfficePathError, match="非法字符"):
+        generate_materials(str(ws), software_name="C:foo")
+    with pytest.raises(OfficePathError, match="非法字符"):
+        generate_materials(str(ws), software_name="甲<乙")
+
+
+def test_generate_materials_rejects_directory_target(tmp_path: Path) -> None:
+    ws = _make_project(tmp_path / "项目")
+    out_dir = ws / "soft_copyright"
+    (out_dir / "示例软件V1.0_源代码.docx").mkdir(parents=True)
+
+    with pytest.raises(ValueError, match="目录"):
+        generate_materials(
+            str(ws), software_name="示例软件", version="V1.0", overwrite=True
+        )
+
+
+def test_generate_materials_partial_existing_target_refuses_before_writing(
+    tmp_path: Path,
+) -> None:
+    ws = _make_project(tmp_path / "项目")
+    out_dir = ws / "soft_copyright"
+    out_dir.mkdir(parents=True)
+    (out_dir / "示例软件V1.0_用户说明书.docx").write_bytes(b"stale")
+
+    with pytest.raises(OutputTargetExistsError, match="overwrite"):
+        generate_materials(str(ws), software_name="示例软件", version="V1.0")
+
+    assert not (out_dir / "示例软件V1.0_源代码.docx").exists()
+
+
 def test_atomic_write_failure_leaves_no_partial_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

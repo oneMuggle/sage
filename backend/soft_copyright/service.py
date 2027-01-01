@@ -14,11 +14,13 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from backend.office.errors import OfficePathError
 from backend.office.models import OfficeDocType
 from backend.office.path_safety import resolve_within, validate_supported_filename
 from backend.office.storage import validate_workspace
@@ -36,9 +38,32 @@ from .source_collector import collect_source_lines
 
 DEFAULT_OUTPUT_SUBDIR = "soft_copyright"
 
+_WINDOWS_ILLEGAL_CHARS_RE = re.compile(r'[<>:"|?*\x00-\x1f]')
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
 
 class OutputTargetExistsError(ValueError):
     """目标文件已存在且未显式允许覆盖（``overwrite=True``）。"""
+
+
+def _validate_windows_filename(filename: str) -> None:
+    """补充校验输出文件名在 Windows 上也合法（非法字符 / 保留设备名）。"""
+    if _WINDOWS_ILLEGAL_CHARS_RE.search(filename):
+        raise OfficePathError(f"输出文件名包含非法字符：{filename!r}")
+    stem = filename.split(".", 1)[0].rstrip(" .")
+    if stem.upper() in _WINDOWS_RESERVED_NAMES:
+        raise OfficePathError(f"输出文件名使用了 Windows 保留设备名：{filename!r}")
+
+
+def _resolve_target(workspace: Path, out_dir: Path, filename: str) -> Path:
+    """校验文件名（含 Windows 口径）并锁定目标路径在工作区内。"""
+    validated = validate_supported_filename(filename, OfficeDocType.WORD)
+    _validate_windows_filename(validated)
+    return resolve_within(workspace, out_dir / validated)
 
 
 def _resolve_scan_root(workspace: Path, sub_dir: Optional[str]) -> Path:
@@ -67,7 +92,10 @@ def _resolve_output_dir(workspace: Path, output_dir: Optional[str]) -> Path:
 
 
 def _check_targets(targets: Sequence[Path], overwrite: bool) -> None:
-    """未允许覆盖时，任一目标已存在即拒绝。"""
+    """目标是目录时一律拒绝；未允许覆盖时，任一目标已存在即拒绝。"""
+    for target in targets:
+        if target.is_dir():
+            raise ValueError(f"目标路径已存在且为目录，无法写入：{target}")
     if overwrite:
         return
     for target in targets:
@@ -178,18 +206,12 @@ def generate_materials(
     targets: List[Path] = []
     source_path: Optional[Path] = None
     if include_source:
-        filename = validate_supported_filename(
-            source_filename(full_name), OfficeDocType.WORD
-        )
-        source_path = out_dir / filename
+        source_path = _resolve_target(workspace, out_dir, source_filename(full_name))
         targets.append(source_path)
     manual_path: Optional[Path] = None
     manual_inputs: Optional[Tuple[List[Tuple[str, str]], str]] = None
     if include_manual:
-        filename = validate_supported_filename(
-            manual_filename(full_name), OfficeDocType.WORD
-        )
-        manual_path = out_dir / filename
+        manual_path = _resolve_target(workspace, out_dir, manual_filename(full_name))
         targets.append(manual_path)
         manual_inputs = _manual_payload(facts, blocks)
 
@@ -250,10 +272,8 @@ def generate_manual(
     facts = extract_project_facts(workspace, software_name=software_name, version=version)
     full_name = compose_full_name(facts.software_name, facts.version or None)
 
-    filename = validate_supported_filename(
-        manual_filename(full_name), OfficeDocType.WORD
-    )
-    manual_path = out_dir / filename
+    filename = manual_filename(full_name)
+    manual_path = _resolve_target(workspace, out_dir, filename)
     block_list, header_text = _manual_payload(facts, blocks)
 
     _check_targets([manual_path], overwrite)

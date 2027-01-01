@@ -109,6 +109,8 @@ class SoftwareCopyrightScanTool(BaseTool):
             )
         except (OfficePathError, ValueError) as exc:
             return ToolResult(success=False, error=str(exc))
+        except OSError as exc:
+            return ToolResult(success=False, error=f"io_error: {exc}")
         return ToolResult(success=True, content=result)
 
 
@@ -260,11 +262,17 @@ class SoftwareCopyrightGenerateTool(BaseTool):
             return ToolResult(success=False, error=str(exc))
         except (OfficePathError, ValueError) as exc:
             return ToolResult(success=False, error=str(exc))
+        except OSError as exc:
+            return ToolResult(success=False, error=f"io_error: {exc}")
         for key in ("source", "manual"):
             produced = result.get(key)
             if produced:
                 final = Path(produced)
-                _record_artifact_safely(str(final), final.stat().st_size)
+                try:
+                    size = final.stat().st_size
+                except OSError:
+                    size = 0
+                _record_artifact_safely(str(final), size, str(path))
         return ToolResult(success=True, content=result)
 
 

@@ -145,7 +145,7 @@ def test_generate_records_artifacts(
     monkeypatch.setattr(
         tool_module,
         "_record_artifact_safely",
-        lambda path, size, *a, **kw: recorded.append((path, size)),
+        lambda path, size, *a, **kw: recorded.append((path, size, a)),
     )
 
     result = _gen_tool(tmp_path).execute(
@@ -154,11 +154,58 @@ def test_generate_records_artifacts(
 
     assert result.success, result.error
     assert len(recorded) == 2
-    assert all(size > 0 for _, size in recorded)
-    assert {Path(p).name for p, _ in recorded} == {
+    assert all(size > 0 for _path, size, _args in recorded)
+    assert all(args == (str(project),) for _path, _size, args in recorded)
+    assert {Path(p).name for p, _size, _args in recorded} == {
         "演示软件_源代码.docx",
         "演示软件_用户说明书.docx",
     }
+
+
+def test_generate_returns_io_error_on_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _make_project(tmp_path)
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("权限不足")
+
+    monkeypatch.setattr(tool_module, "generate_materials", _boom)
+
+    result = _gen_tool(tmp_path).execute(
+        workspace_path=str(project), software_name="演示软件"
+    )
+
+    assert not result.success
+    assert "io_error" in (result.error or "")
+
+
+def test_scan_returns_io_error_on_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _make_project(tmp_path)
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("权限不足")
+
+    monkeypatch.setattr(tool_module, "scan_project", _boom)
+
+    result = _scan_tool(tmp_path).execute(workspace_path=str(project))
+
+    assert not result.success
+    assert "io_error" in (result.error or "")
+
+
+def test_generate_rejects_directory_target(tmp_path: Path) -> None:
+    project = _make_project(tmp_path)
+    (project / "soft_copyright" / "演示软件_源代码.docx").mkdir(parents=True)
+
+    result = _gen_tool(tmp_path).execute(
+        workspace_path=str(project), software_name="演示软件", overwrite=True
+    )
+
+    assert not result.success
+    assert "目录" in (result.error or "")
 
 
 def test_tool_metadata_and_schema(tmp_path: Path) -> None:
