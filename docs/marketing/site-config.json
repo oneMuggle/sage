@@ -1,0 +1,8 @@
+{
+  "downloads": {
+    "windows": "https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/Sage-Setup-latest.exe",
+    "linuxAppImage": "https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/Sage-latest.AppImage",
+    "linuxDeb": "https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/sage-latest_amd64.deb",
+    "windows7": "https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101-win7/Sage-Setup-0.4.9-alpha.101-win7.exe"
+  }
+}
