@@ -1,5 +1,5 @@
 // Sage landing page — scroll reveal, slideshow controls, demo video fallback
-/* global document, IntersectionObserver, requestAnimationFrame, setTimeout, clearTimeout */
+/* global document, fetch, IntersectionObserver, requestAnimationFrame, setTimeout, clearTimeout */
 // Scroll reveal
 const observerOptions = {
   threshold: 0.1,
@@ -131,3 +131,21 @@ demoVideo.addEventListener('playing', () => {
   clearTimeout(hintTimer);
   frame.classList.add('playing');
 });
+
+// Runtime download config: site-config.json overrides embedded GitHub direct links
+// (intranet deployments can point downloads at an internal mirror by editing that file)
+fetch('site-config.json')
+  .then((res) => (res.ok ? res.json() : Promise.reject(new Error('site-config unavailable'))))
+  .then((config) => {
+    const downloads = config && config.downloads;
+    if (!downloads) return;
+    document.querySelectorAll('[data-download]').forEach((link) => {
+      const target = downloads[link.dataset.download];
+      if (typeof target === 'string' && target.trim() !== '') {
+        link.setAttribute('href', target);
+      }
+    });
+  })
+  .catch(() => {
+    // keep embedded defaults
+  });
