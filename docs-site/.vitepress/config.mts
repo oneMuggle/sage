@@ -1,19 +1,26 @@
+import process from 'node:process'
 import { defineConfig } from 'vitepress'
+
+// '/' 是合并站点里的静态宣传页（非 VitePress 路由）；带 target="_self" 让
+// VitePress 路由器跳过点击拦截，走整页加载。
+const siteBase = process.env.SITE_BASE || '/sage/'
 
 export default defineConfig({
   lang: 'zh-CN',
   title: 'Sage 文档',
   description:
     'Sage — 本地优先的记忆型 AI 桌面助手，能按格式要求直接交稿的 Office 写作代理。用户指南与开发者文档。',
-  base: '/sage/',
+  base: siteBase,
   lastUpdated: true,
   themeConfig: {
     nav: [
+      { text: '首页', link: '/', target: '_self' },
       { text: '指南', link: '/guide/quickstart' },
       { text: '开发', link: '/develop/architecture' },
       { text: '参考', link: '/reference/config' },
       { text: 'GitHub', link: 'https://github.com/oneMuggle/sage' },
     ],
+    logoLink: { link: siteBase, target: '_self' },
     sidebar: {
       '/guide/': [
         {
@@ -34,6 +41,14 @@ export default defineConfig({
             { text: '技能与 MCP', link: '/guide/skills' },
             { text: '多代理编排', link: '/guide/orchestration' },
             { text: '远程网关', link: '/guide/remote' },
+            { text: '闲时目标', link: '/guide/goals' },
+            { text: '定时任务与待办', link: '/guide/tasks' },
+            { text: '专家（数字员工）', link: '/guide/specialists' },
+            { text: '项目工作台', link: '/guide/workbench' },
+            { text: '受控浏览器', link: '/guide/browser' },
+            { text: '本地模型与 OCR', link: '/guide/local-models' },
+            { text: '自建服务与内网部署', link: '/guide/selfhosted' },
+            { text: '终端模式（Console）', link: '/guide/console' },
           ],
         },
         {
