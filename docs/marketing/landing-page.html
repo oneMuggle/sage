@@ -26,8 +26,14 @@
         <a href="#showcase">亮点</a>
         <a href="#demo">演示</a>
         <a href="#architecture">架构</a>
+        <a href="guide/quickstart.html">文档</a>
         <a href="https://github.com/oneMuggle/sage" target="_blank">GitHub</a>
-        <a href="https://github.com/oneMuggle/sage/releases" class="btn btn-primary" target="_blank">下载</a>
+        <a
+          href="https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/Sage-Setup-latest.exe"
+          data-download="windows"
+          class="btn btn-primary"
+          target="_blank"
+        >下载</a>
       </nav>
     </div>
   </header>
@@ -48,7 +54,12 @@
           三层记忆 · 渐进式自演化 · 完全本地存储 · 透明可控
         </p>
         <div class="hero-cta animate-in delay-3">
-          <a href="https://github.com/oneMuggle/sage/releases" class="btn btn-primary" target="_blank">
+          <a
+            href="https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/Sage-Setup-latest.exe"
+            data-download="windows"
+            class="btn btn-primary"
+            target="_blank"
+          >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
@@ -102,7 +113,7 @@
           <div class="feature-card">
             <div class="feature-icon">🛠️</div>
             <h3>编码与本地代理</h3>
-            <p>文件读写 / patch / bash / git / LSP 符号搜索 / 浏览器 / 子代理并行编排；危险操作需人工审批。</p>
+            <p>文件读写 / patch / bash / git / LSP 符号搜索 / 受控浏览器（站点授权、敏感操作确认）/ 子代理并行编排；危险操作需人工审批。</p>
           </div>
           <div class="feature-card">
             <div class="feature-icon">🧩</div>
@@ -112,7 +123,7 @@
           <div class="feature-card">
             <div class="feature-icon">📚</div>
             <h3>本地知识库</h3>
-            <p>本地 Wiki + RAG 服务 + 浏览器剪藏扩展，@ 引用文件/文档/表格进入对话，数据不出本机。</p>
+            <p>本地 Wiki + RAG 服务 + 浏览器剪藏扩展，@ 引用文件/文档/表格进入对话；本地 OCR 与 ONNX embedding 模型，数据不出本机。</p>
           </div>
           <div class="feature-card">
             <div class="feature-icon">📱</div>
@@ -123,6 +134,26 @@
             <div class="feature-icon">🔄</div>
             <h3>人类在环的自演化</h3>
             <p>代理可从错误中提出改进，但必须经人审批后生效，全程可审计、可回滚。</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon">🎯</div>
+            <h3>闲时目标（自主目标）</h3>
+            <p>闲时自主目标生命周期：目标定义 → 检查点轮次 → 验证器与证据校验 → 结果收件箱一键处理；崩溃后自动对账恢复，历史可查。</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon">⏰</div>
+            <h3>定时任务与待办</h3>
+            <p>定时任务支持自动执行或仅提醒；任务中心汇聚对话 / 编排 / 目标 / 待办等六类来源；待办含子任务、提醒、工作日志与日报周报。</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon">👔</div>
+            <h3>专家（数字员工）</h3>
+            <p>从模板或向导创建专家角色，配置技能、工具能力与知识绑定；支持导入导出分发、版本历史回滚与质量评测。</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon">🗂️</div>
+            <h3>项目工作台</h3>
+            <p>按项目组织对话 / 规则 / 知识 / 设置；规则中心统一管理全局规则与项目规则，Plan Mode 提供执行模式推荐、调研摘要与步骤确认。</p>
           </div>
         </div>
       </div>
@@ -446,17 +477,37 @@
           <h2>开始使用 Sage</h2>
           <p>本地优先的 AI 办公体验，从下载开始</p>
           <div class="cta-buttons">
-            <a href="https://github.com/oneMuggle/sage/releases" class="btn btn-primary" target="_blank">
+            <a
+              href="https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/Sage-Setup-latest.exe"
+              data-download="windows"
+              class="btn btn-primary"
+              target="_blank"
+            >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                 <polyline points="7 10 12 15 17 10"/>
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
-              下载最新版本
+              下载 Windows 版
             </a>
-            <a href="https://github.com/oneMuggle/sage/releases?q=tag%3Av*-lts" class="btn btn-secondary" target="_blank">
-              Windows 7 LTS
-            </a>
+            <a
+              href="https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/Sage-latest.AppImage"
+              data-download="linuxAppImage"
+              class="btn btn-secondary"
+              target="_blank"
+            >Linux (.AppImage)</a>
+            <a
+              href="https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101/sage-latest_amd64.deb"
+              data-download="linuxDeb"
+              class="btn btn-secondary"
+              target="_blank"
+            >Linux (.deb)</a>
+            <a
+              href="https://github.com/oneMuggle/sage/releases/download/v0.4.9-alpha.101-win7/Sage-Setup-0.4.9-alpha.101-win7.exe"
+              data-download="windows7"
+              class="btn btn-secondary"
+              target="_blank"
+            >Windows 7 LTS</a>
             <a href="https://github.com/oneMuggle/sage" class="btn btn-secondary" target="_blank">
               在 GitHub 上查看
             </a>
@@ -475,7 +526,7 @@
         <div class="footer-links">
           <a href="https://github.com/oneMuggle/sage" target="_blank">GitHub</a>
           <a href="https://github.com/oneMuggle/sage/releases" target="_blank">Releases</a>
-          <a href="https://github.com/oneMuggle/sage/blob/release/win7/docs/README.md" target="_blank">文档</a>
+          <a href="guide/quickstart.html">文档</a>
         </div>
       </div>
     </div>

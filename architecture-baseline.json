@@ -3,10 +3,17 @@
   "files": {
     "backend/adapters/out/memory/adapter.py": 1130,
     "backend/adapters/out/skill/inproc.py": 1199,
+<<<<<<< HEAD
     "backend/agents/profiles.py": 1344,
     "backend/api/arena_routes.py": 873,
     "backend/api/autonomous_goals_router.py": 1795,
     "backend/api/legacy_routes.py": 3928,
+=======
+    "backend/agents/profiles.py": 1341,
+    "backend/api/arena_routes.py": 873,
+    "backend/api/autonomous_goals_router.py": 1755,
+    "backend/api/legacy_routes.py": 3908,
+>>>>>>> origin/main
     "backend/api/llm_proxy_routes.py": 1296,
     "backend/api/office_routes.py": 876,
     "backend/api/orch_routes.py": 851,
@@ -24,7 +31,11 @@
     "backend/data/database.py": 2959,
     "backend/data/session_repo.py": 1279,
     "backend/data/settings_canonicalizer.py": 1146,
+<<<<<<< HEAD
     "backend/main.py": 2738,
+=======
+    "backend/main.py": 2400,
+>>>>>>> origin/main
     "backend/mcp/pool.py": 967,
     "backend/memory/episodic.py": 1054,
     "backend/memory/semantic.py": 851,
@@ -40,7 +51,11 @@
     "backend/scheduler/evolution.py": 3661,
     "backend/services/arena_draw_engine.py": 1054,
     "backend/services/project_wiki_generator.py": 903,
+<<<<<<< HEAD
     "backend/services/scheduler.py": 2087,
+=======
+    "backend/services/scheduler.py": 2089,
+>>>>>>> origin/main
     "backend/services/goal_service.py": 3557,
     "backend/services/job_registry.py": 1157,
     "backend/services/usage_tracker.py": 1249,
@@ -110,7 +125,11 @@
     "src/shared/lib/i18n/locales/en/chatAndSider.ts": 1072,
     "src/shared/lib/i18n/locales/en/settingsAndModels.ts": 803,
     "src/shared/lib/i18n/locales/zh/chatAndSider.ts": 1106,
+<<<<<<< HEAD
     "src/shared/types/electron-api.d.ts": 1081,
+=======
+    "src/shared/types/electron-api.d.ts": 1038,
+>>>>>>> origin/main
     "src/widgets/chat/ChatInput.tsx": 1006,
     "src/widgets/chat/Message.tsx": 1029,
     "tests/electron/test_stub_backend.py": 896,

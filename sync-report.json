@@ -1,21 +1,35 @@
 {
-  "timestamp": "2026-11-09T13:52:03",
+  "timestamp": "2027-01-02T00:53:14",
   "source": "origin/main",
   "target": "origin/release/win7",
   "branch": "sync/win7-main",
-  "status": "CONFLICT（2 个文件需人工处理）",
+  "status": "CONFLICT（5 个文件需人工处理）",
   "conflicts": [
+    {
+      "path": ".github/workflows/release.yml",
+      "cls": "A"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "cls": "A"
+    },
     {
       "path": "architecture-baseline.json",
       "cls": "A"
     },
     {
-      "path": "backend/main.py",
+      "path": "backend/api/autonomous_goals_router.py",
+      "cls": "B"
+    },
+    {
+      "path": "scripts/generate-release-notes.mjs",
       "cls": "A"
     }
   ],
-  "auto_resolved": [],
-  "source_sha": "6c0ab03d",
-  "target_sha": "afb537a5",
-  "commits_behind": 3
+  "auto_resolved": [
+    "package-lock.json"
+  ],
+  "source_sha": "2ba45a9f5",
+  "target_sha": "290385ef1",
+  "commits_behind": 34
 }

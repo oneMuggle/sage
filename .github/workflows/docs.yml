@@ -1,6 +1,6 @@
-# Sage 文档站（docs-site）构建与 GitHub Pages 部署
+# Sage 合并站点（宣传页 + 文档站）构建与 GitHub Pages 部署
 #
-# 触发：main 分支 docs-site/** 或本 workflow 变更；或手动 workflow_dispatch。
+# 触发：main 分支 docs-site/**、docs/marketing/** 或本 workflow 变更；或手动 workflow_dispatch。
 # 首次部署前需在仓库 Settings → Pages 把 Source 设为 "GitHub Actions"。
 # 站点地址：https://onemuggle.github.io/sage/ （VitePress base='/sage/'）
 
@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - 'docs-site/**'
+      - 'docs/marketing/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -44,9 +45,9 @@ jobs:
         working-directory: docs-site
         run: npm ci
 
-      - name: Build docs
+      - name: Build site
         working-directory: docs-site
-        run: npm run docs:build
+        run: npm run site:build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

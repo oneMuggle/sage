@@ -19,7 +19,21 @@ Win7 LTS adds `-win7` suffix after tier (e.g. `vX.Y.Z-beta.N-win7`).
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 ## [v0.4.9-alpha.101-win7] - 2026-12-27
+=======
+## [v0.4.9-alpha.101] - 2026-12-27
+
+### Added
+- feat(research): 科研工作区灵活性 P1——素材探测入口建议 + 向前跳转/阶段性收尾 + 构思收敛判据 + 修订可配/早停/裁决 (#4060)
+- feat(research): 科研工作区灵活性 P0——构思轮次可选/软着陆 + 修订上限单一来源 (#4057)
+
+### Fixed
+- fix(research): 修订推进 400 修复——REVISION 阶段默认推进 POST_INTEGRITY (#4057)
+- fix(orch): 会话 0129a189 P0 批次——编排降级不静默 + 侦察路由（纯路径强制 code）+ 事实接地 + bash 超时契约 (#4061)
+
+## [v0.4.9-alpha.100] - 2026-12-27
+>>>>>>> origin/main
 
 ### Added
 - feat(orch): Agent Hive —— 多智能体协作闭环与群（room）模式（P0 协作 + P1 群模式全链路，main → win7 全量同步） (#4046) (#4030)

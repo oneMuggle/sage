@@ -10,7 +10,11 @@
  * user-facing sections. A human reviews and polishes it before merge.
  */
 
+<<<<<<< HEAD
 import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from 'fs';
+=======
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+>>>>>>> origin/main
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -46,6 +50,7 @@ function main() {
   }
 
   const version = entry.version.replace(/^v/, '');
+<<<<<<< HEAD
   // win7 独有：没有用户可见变更的版本跳过生成并清理残留草稿。
   const hasContent =
     entry.major.length + entry.improvements.length + entry.fixes.length + entry.other.length > 0;
@@ -55,6 +60,8 @@ function main() {
     console.log(`Skipped release notes for v${version}: no user-facing changes`);
     return;
   }
+=======
+>>>>>>> origin/main
   const releaseNotes = generateReleaseNotes(entry);
 
   if (!existsSync(releaseNotesDir)) {
